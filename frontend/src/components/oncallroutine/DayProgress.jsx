@@ -13,6 +13,9 @@ import CircularGauge from '../ui/CircularGauge.jsx'
 import { hmOf, progressPct, progressState } from './routineModel.js'
 import { DayStatusBadge } from './routineUi.jsx'
 
+/** Halka kutusunun kenarı (px) — `CircularGauge size` ile aynı olmalı. */
+const GAUGE_SIZE = 76
+
 const GAUGE_COLOR = {
   done: 'var(--success)',
   partial: 'color-mix(in oklab, var(--success) 60%, var(--warning))',
@@ -32,8 +35,10 @@ function DayProgressImpl({ sheet, progress, onComplete, onReopen, canComplete, c
   return (
     <Card data-slot="or-progress" data-state={state} className="gap-3 rounded-xl px-4 py-4">
       <div className="flex flex-wrap items-center gap-4">
-        <div className="relative shrink-0">
-          <CircularGauge value={state === 'unknown' ? 0 : (pct ?? 0)} size={76} stroke={7}
+        {/* Sabit boyutlu kutu ŞART: App.css `.wr-gauge` SVG'yi `position: absolute` yapar; boyutsuz kutu 0 × 0 kalır,
+            etiket köşeye kayar ve metin sütunu halkanın üstüne biner (2026-12-02 ekran görüntüsü). */}
+        <div className="relative shrink-0" data-slot="or-progress-gauge" style={{ width: GAUGE_SIZE, height: GAUGE_SIZE }}>
+          <CircularGauge value={state === 'unknown' ? 0 : (pct ?? 0)} size={GAUGE_SIZE} stroke={7}
             color={state === 'open' && pct === 100 ? GAUGE_COLOR.open : GAUGE_COLOR[state]}
             label={Number.isFinite(required) ? t('or.prog.gaugeAria', resolved, required) : t('or.prog.unknown')} />
           <span className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center" aria-hidden="true">
