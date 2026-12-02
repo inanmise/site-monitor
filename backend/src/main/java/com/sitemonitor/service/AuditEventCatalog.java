@@ -435,7 +435,8 @@ public final class AuditEventCatalog {
             "WEEKLY_REPORT_RESEND",
             "WEEKLY_REPORT_SAVE",
             "WEEKLY_REPORT_SUBMIT",
-            "WEEKLY_REPORT_TRANSFER"
+            "WEEKLY_REPORT_TRANSFER",
+            "WEEKLY_REPORT_WITHDRAW"   // onaydan geri çekme (2026-11-26, P3)
     );
 
     private static final Set<String> TYPE_SET = Set.copyOf(TYPES);

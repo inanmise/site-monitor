@@ -31,6 +31,12 @@ public interface WeeklyReportRepository extends JpaRepository<WeeklyReport, Long
     /** E-posta ile hızlı onay — token ile rapor bulma. */
     Optional<WeeklyReport> findByApprovalToken(String approvalToken);
 
+    /**
+     * Yeniden onaya gönderimle YERİNİ YENİSİNE bırakmış belirteç (2026-11-26, inceleme D4) — eski postadaki bağlantı "bu arada
+     * yeni sürüm onaya gönderildi" desin (nötr sayfa, güvenlik olayı YOK). Yalnız belirteç bulunamadığında okunur (nadir).
+     */
+    Optional<WeeklyReport> findFirstBySupersededApprovalToken(String supersededApprovalToken);
+
     /** Yeni hafta şablonunun kaynağı — takımın en güncel raporu. */
     Optional<WeeklyReport> findFirstByTeamIdOrderByReportYearDescWeekNoDesc(Long teamId);
 
@@ -57,16 +63,82 @@ public interface WeeklyReportRepository extends JpaRepository<WeeklyReport, Long
     // sekme, iki pod ya da uygulama içi onay ∥ e-posta bağlantısı yarışında ikinci istek 0 alır ve güncel durumu görür.
     // Durum + onay alanları TEK ifadede yazılır — tam varlık kaydı (save) yarışan bir geçişi geri alamaz.
 
-    /** DRAFT → PENDING_APPROVAL; düzenleme kilidi biter, yeni onay belirteci yazılır. */
+    /**
+     * DRAFT → PENDING_APPROVAL; düzenleme kilidi biter, yeni onay belirteci yazılır. Geri çekilmiş raporun satırda kalan
+     * eski belirteci {@code supersededApprovalToken}'a taşınır (inceleme D4 — eski bağlantı nötr "yeni sürüm gönderildi" der);
+     * belirteç yoksa (iade / onay sildi) önceki taşınmış değer korunur. SET ifadeleri ESKİ satır değerlerini okur (SQL
+     * standardı — PostgreSQL / H2); yine de taşıma atamadan önce yazılır.
+     */
     @Modifying
     @Transactional
     @Query("UPDATE WeeklyReport r SET r.status = 'PENDING_APPROVAL', r.version = r.version + 1,"
             + " r.editingUserId = null, r.editingBy = null, r.editingHeartbeat = null,"
             + " r.submittedBy = :by, r.submittedAt = :at, r.updatedBy = :by, r.updatedAt = :at,"
-            + " r.approvalToken = :token, r.approvalTokenExpiresAt = :expiresAt, r.score = :score"
+            + " r.supersededApprovalToken = COALESCE(r.approvalToken, r.supersededApprovalToken),"
+            + " r.approvalToken = :token, r.approvalTokenExpiresAt = :expiresAt, r.score = :score,"
+            + " r.kpiSnapshot = null"
             + " WHERE r.id = :id AND r.status = 'DRAFT'")
     int claimSubmit(@Param("id") Long id, @Param("by") String by, @Param("at") String at,
                     @Param("token") String token, @Param("expiresAt") String expiresAt, @Param("score") Integer score);
+
+    /**
+     * PENDING_APPROVAL → DRAFT (onaydan geri çekme, 2026-11-26, P3): sürüm +1, belirtecin SÜRESİ biter. Belirteç BİLEREK
+     * silinmez — PO'nun elindeki bağlantı "takım raporu geri çekti" diyebilsin ({@code approvalTokenStatus} → withdrawn).
+     * Belirteç + DRAFT yalnız bu geçişten sonra oluşur (onay / iade belirteci siler); tüm bağlantı sahiplenmeleri
+     * PENDING_APPROVAL istediği için bağlantı karar VEREMEZ; yeniden onaya gönderim belirteci değiştirir.
+     */
+    @Modifying
+    @Transactional
+    @Query("UPDATE WeeklyReport r SET r.status = 'DRAFT', r.version = r.version + 1,"
+            + " r.approvalTokenExpiresAt = null, r.updatedBy = :by, r.updatedAt = :at"
+            + " WHERE r.id = :id AND r.status = 'PENDING_APPROVAL'")
+    int claimWithdraw(@Param("id") Long id, @Param("by") String by, @Param("at") String at);
+
+    /**
+     * {@link #claimWithdraw} + istemcinin açtığı SÜRÜM (inceleme D1): eski sekme, kendisinden sonra yapılmış bir yeniden
+     * gönderimi geri çekemez. 0 satır + rapor hâlâ onay bekliyor = "rapor değişti, yenileyin".
+     */
+    @Modifying
+    @Transactional
+    @Query("UPDATE WeeklyReport r SET r.status = 'DRAFT', r.version = r.version + 1,"
+            + " r.approvalTokenExpiresAt = null, r.updatedBy = :by, r.updatedAt = :at"
+            + " WHERE r.id = :id AND r.status = 'PENDING_APPROVAL' AND r.version = :version")
+    int claimWithdrawAtVersion(@Param("id") Long id, @Param("version") int version, @Param("by") String by, @Param("at") String at);
+
+    /**
+     * Gönderim anı gösterge görüntüsü (2026-11-26, P16) — YALNIZ aynı gönderim döngüsünde: rapor hâlâ onay bekliyor,
+     * {@code submittedAt} bu gönderimin anı VE onay belirteci bu gönderimin belirteci (her gönderimde yeni ve tekil —
+     * inceleme D11: aynı saniyede geri çek + yeniden gönder de eski görüntüyü yeni döngüye yazamaz). 0 satır = döngü değişti
+     * (canlı sayıya düşülür).
+     */
+    @Modifying
+    @Transactional
+    @Query("UPDATE WeeklyReport r SET r.kpiSnapshot = :snapshot"
+            + " WHERE r.id = :id AND r.status = 'PENDING_APPROVAL' AND r.submittedAt = :submittedAt"
+            + " AND r.approvalToken = :token")
+    int writeKpiSnapshot(@Param("id") Long id, @Param("submittedAt") String submittedAt, @Param("token") String token,
+                         @Param("snapshot") String snapshot);
+
+    /**
+     * Aktarım (inceleme D2): raporun gönderim anı görüntüsü ESKİ takımın göstergeleriydi — temizlenir, yeni takım canlı
+     * sayılarla gösterilir. Yalnız bu kolon.
+     */
+    @Modifying
+    @Transactional
+    @Query("UPDATE WeeklyReport r SET r.kpiSnapshot = null WHERE r.id = :id AND r.kpiSnapshot IS NOT NULL")
+    int clearKpiSnapshot(@Param("id") Long id);
+
+    /**
+     * Bildirim kutusu (2026-11-26, P5): kurum geneli AÇIK haftalık rapor işleri — onay bekleyenler ve {@code since}'tan sonra
+     * iade edilenler. DAR sütunlar {@code [id, teamId, reportYear, weekNo, status, submittedAt, submittedBy, rejectedAt,
+     * rejectedBy]}; kapsam süzgeci çağrıda bellekte. Tavan {@code page} (çağıran 500), 5 sn sorgu sınırı. İndeks idx_wr_status.
+     */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("SELECT r.id, r.teamId, r.reportYear, r.weekNo, r.status, r.submittedAt, r.submittedBy, r.rejectedAt, r.rejectedBy"
+            + " FROM WeeklyReport r WHERE r.status = 'PENDING_APPROVAL'"
+            + " OR (r.status = 'REJECTED' AND r.rejectedAt >= :since) ORDER BY r.id DESC")
+    List<Object[]> findInboxOpenRows(@Param("since") String since, org.springframework.data.domain.Pageable page);
 
     /** PENDING_APPROVAL → APPROVED (uygulama içi onay); belirteç ve kilit temizlenir, iade notu silinir. */
     @Modifying
@@ -77,6 +149,19 @@ public interface WeeklyReportRepository extends JpaRepository<WeeklyReport, Long
             + " r.approvedBy = :by, r.approvedAt = :at, r.rejectNote = null, r.updatedBy = :by, r.updatedAt = :at"
             + " WHERE r.id = :id AND r.status = 'PENDING_APPROVAL'")
     int claimApprove(@Param("id") Long id, @Param("by") String by, @Param("at") String at);
+
+    /**
+     * {@link #claimApprove} + PO'nun açtığı SÜRÜM (inceleme O1): geri çek → düzenle → yeniden gönder sonrasında eski sayfa,
+     * görmediği içeriği onaylayamaz. 0 satır + rapor hâlâ onay bekliyor = "rapor değişti, yenileyin".
+     */
+    @Modifying
+    @Transactional
+    @Query("UPDATE WeeklyReport r SET r.status = 'APPROVED', r.version = r.version + 1,"
+            + " r.editingUserId = null, r.editingBy = null, r.editingHeartbeat = null,"
+            + " r.approvalToken = null, r.approvalTokenExpiresAt = null,"
+            + " r.approvedBy = :by, r.approvedAt = :at, r.rejectNote = null, r.updatedBy = :by, r.updatedAt = :at"
+            + " WHERE r.id = :id AND r.status = 'PENDING_APPROVAL' AND r.version = :version")
+    int claimApproveAtVersion(@Param("id") Long id, @Param("version") int version, @Param("by") String by, @Param("at") String at);
 
     /** E-posta bağlantısıyla onay — {@link #claimApprove} + belirteç HÂLÂ bu belirteç (yeniden gönderimle yenilenmemiş). */
     @Modifying
@@ -97,6 +182,16 @@ public interface WeeklyReportRepository extends JpaRepository<WeeklyReport, Long
             + " r.rejectNote = :note, r.rejectedBy = :by, r.rejectedAt = :at, r.updatedBy = :by, r.updatedAt = :at"
             + " WHERE r.id = :id AND r.status = 'PENDING_APPROVAL'")
     int claimReject(@Param("id") Long id, @Param("note") String note, @Param("by") String by, @Param("at") String at);
+
+    /** {@link #claimReject} + PO'nun açtığı SÜRÜM (inceleme O1). */
+    @Modifying
+    @Transactional
+    @Query("UPDATE WeeklyReport r SET r.status = 'REJECTED', r.version = r.version + 1,"
+            + " r.approvalToken = null, r.approvalTokenExpiresAt = null,"
+            + " r.rejectNote = :note, r.rejectedBy = :by, r.rejectedAt = :at, r.updatedBy = :by, r.updatedAt = :at"
+            + " WHERE r.id = :id AND r.status = 'PENDING_APPROVAL' AND r.version = :version")
+    int claimRejectAtVersion(@Param("id") Long id, @Param("version") int version, @Param("note") String note,
+                             @Param("by") String by, @Param("at") String at);
 
     /** E-posta bağlantısıyla iade — {@link #claimReject} + belirteç hâlâ bu belirteç. */
     @Modifying
@@ -161,4 +256,21 @@ public interface WeeklyReportRepository extends JpaRepository<WeeklyReport, Long
     @Query("UPDATE WeeklyReport r SET r.editingUserId = null, r.editingBy = null, r.editingHeartbeat = null"
             + " WHERE r.id = :id AND r.editingUserId = :userId")
     int releaseEditingLock(@Param("id") Long id, @Param("userId") Long userId);
+
+    /**
+     * Görsel silmeden önce (inceleme M2, 2026-12-02): bu görsele bağlantı içerebilecek BAŞKA raporlar — dar ve sınırlı.
+     * Yalnız görselin takımı, görselin yüklenmesinden (eksi pay) SONRA içeriği yazılmış raporlar ({@code updatedAt}
+     * yalnız artar; görsele bağlantı ancak yüklemeden sonra yazılabilir), kimlik sırasıyla anahtar kümeli sayfa,
+     * 5 sn sorgu zaman aşımı. {@code :pattern} yalnız sabit yol + rakamlardan oluşur (LIKE joker karakteri taşımaz);
+     * öneki eşleşen başka kimlikler ({@code 12} ↔ {@code 123}) çağıranda tam sınırla elenir.
+     */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("SELECT r.id, r.weekLabel, r.contentJson FROM WeeklyReport r WHERE r.teamId = :team AND r.id <> :rid"
+            + " AND r.id > :after AND (r.updatedAt >= :since OR r.updatedAt IS NULL) AND r.contentJson LIKE :pattern"
+            + " ORDER BY r.id ASC")
+    List<Object[]> findImageReferenceCandidates(@Param("team") Long team, @Param("rid") Long rid,
+                                                @Param("after") Long after, @Param("since") String since,
+                                                @Param("pattern") String pattern,
+                                                org.springframework.data.domain.Pageable page);
 }

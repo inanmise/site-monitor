@@ -137,19 +137,25 @@ class WeeklyReportControllerTest {
     }
 
     @Test
-    @DisplayName("POST /weekly-reports carry_notes=true → service.create(..., true); yokken false")
+    @DisplayName("POST /weekly-reports carry_notes=true → service.create(..., true); yokken false; yanıt metne çevrilen görsel sayısını taşır (M2)")
     void create_carryNotesFlag() throws Exception {
-        when(service.create(any(), anyInt(), anyInt(), any(), anyBoolean())).thenReturn(report(9L, 2L, "DRAFT"));
+        when(service.createWithInfo(any(), anyInt(), anyInt(), any(), eq(true)))
+                .thenReturn(new com.sitemonitor.service.WeeklyReportService.Created(report(9L, 2L, "DRAFT"), 3));
+        when(service.createWithInfo(any(), anyInt(), anyInt(), any(), eq(false)))
+                .thenReturn(new com.sitemonitor.service.WeeklyReportService.Created(report(10L, 2L, "DRAFT"), 0));
         mvc.perform(post("/api/weekly-reports").session(userSession())
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{\"team_id\":2,\"year\":2026,\"week_no\":37,\"carry_notes\":true}"))
-                .andExpect(status().isOk());
-        org.mockito.Mockito.verify(service).create(eq(2L), eq(2026), eq(37), any(), eq(true));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(9))
+                .andExpect(jsonPath("$.carry_images_removed").value(3));
+        org.mockito.Mockito.verify(service).createWithInfo(eq(2L), eq(2026), eq(37), any(), eq(true));
         mvc.perform(post("/api/weekly-reports").session(userSession())
                         .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                         .content("{\"team_id\":2,\"year\":2026,\"week_no\":38}"))
-                .andExpect(status().isOk());
-        org.mockito.Mockito.verify(service).create(eq(2L), eq(2026), eq(38), any(), eq(false));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.carry_images_removed").value(0));
+        org.mockito.Mockito.verify(service).createWithInfo(eq(2L), eq(2026), eq(38), any(), eq(false));
     }
 
     @Test

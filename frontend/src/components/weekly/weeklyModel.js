@@ -4,6 +4,7 @@
  */
 import { csvRows } from '../../utils/csv.js'
 import { STATUS_COUNT_KEYS, statusCounts } from './editorModel.js'
+import { inApprovalQueue } from './weeklyRules.js'
 
 /** Satırın durum dağılımı hücreleri (liste satırı / pano takımı `status_counts` taşır; yoksa boş hücreler). */
 const countCells = (sc) => (sc && typeof sc === 'object' ? STATUS_COUNT_KEYS.map(({ key }) => statusCounts({ status_counts: sc })[key]) : STATUS_COUNT_KEYS.map(() => ''))
@@ -24,9 +25,10 @@ export function statusFacets(reports) {
 }
 
 /** Onayımı bekleyenler: PENDING_APPROVAL + (admin → hepsi; takım yöneticisi/PO → kendi takımı). */
-export function approvalQueue(reports, { isAdmin, isAudit, teamId }) {
-  if (isAudit) return []
-  return (reports || []).filter((r) => r.status === 'PENDING_APPROVAL' && (isAdmin || r.team_id === teamId))
+export function approvalQueue(reports, ctx) {
+  if (ctx?.isAudit) return []
+  // P1 (2026-11-26): sunucu satırda `can_approve` gönderiyorsa o; yoksa bugünkü kural (global yönetici hepsi, diğerleri kendi takımı)
+  return (reports || []).filter((r) => inApprovalQueue(r, ctx))
 }
 
 export function filterByStatus(reports, chip, ctx) {

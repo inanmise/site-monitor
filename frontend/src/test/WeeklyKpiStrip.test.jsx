@@ -9,6 +9,7 @@ const t = (key, ...a) => {
     'wr.kpiRenewedSub': `yenilenen: ${a[0]}`, 'wr.kpiAlarms': 'Bu Hafta Açılan Alarm',
     'wr.kpiCritical': 'Kritik', 'wr.kpiCriticalDomainsSub': `domain: ${a[0]}`,
     'wr.kpiUptime': 'Uptime', 'wr.kpiPt': 'puan',
+    'wr.kpiDeltaGood': 'iyi yönde', 'wr.kpiDeltaBad': 'kötü yönde',
   }
   return m[key] ?? key
 }
@@ -30,14 +31,20 @@ describe('WeeklyKpiStrip', () => {
     // Sparkline: expiring + alarms kartlarında (svg.spark)
     expect(container.querySelectorAll('svg.spark').length).toBeGreaterThanOrEqual(2)
     // Delta polaritesi: expiring artışı KÖTÜ (5>3 → bad), uptime artışı İYİ (99.5>99.0 → good)
-    expect(container.querySelector('.wr-kpi-delta--bad')).toBeTruthy()
-    expect(container.querySelector('.wr-kpi-delta--good')).toBeTruthy()
+    expect(container.querySelector('[data-slot="wr-kpi-delta"][data-good="false"]')).toBeTruthy()
+    expect(container.querySelector('[data-slot="wr-kpi-delta"][data-good="true"]')).toBeTruthy()
+    // P13: iyi / kötü yalnız renkle değil METİNLE de söylenir (ekran okuyucu)
+    expect(container.textContent).toContain('kötü yönde')
+    expect(container.textContent).toContain('iyi yönde')
+    // 5 kart, her biri kendi anahtarıyla
+    expect([...container.querySelectorAll('[data-slot="wr-kpi"]')].map((el) => el.dataset.key))
+      .toEqual(['total', 'expiring', 'alarms', 'critical', 'uptime'])
   })
 
   it('önceki hafta yoksa windowed kartlar delta göstermez (snapshot placeholder yok)', () => {
     const noPrev = { current: kpis.current, previous: null, trend8w: [] }
     const { container } = render(<WeeklyKpiStrip kpis={noPrev} loading={false} t={t} />)
-    expect(container.querySelector('.wr-kpi-delta')).toBeNull()
+    expect(container.querySelector('[data-slot="wr-kpi-delta"]')).toBeNull()
   })
 
   it('snapshot kartlar (toplam cert, kritik) hiç delta taşımaz', () => {
@@ -45,13 +52,13 @@ describe('WeeklyKpiStrip', () => {
     const { container, getByText } = render(<WeeklyKpiStrip kpis={kpis} loading={false} t={t} />)
     expect(getByText('domain: 1')).toBeTruthy()
     // İki delta tag olmalı: expiring(bad) + alarms(good, 4<6 düşüş=iyi) + uptime(good) → toplam 3
-    expect(container.querySelectorAll('.wr-kpi-delta').length).toBe(3)
+    expect(container.querySelectorAll('[data-slot="wr-kpi-delta"]').length).toBe(3)
   })
 
   it('yükleniyor + veri yok → loading göstergesi; kpis null → hiçbir şey', () => {
     const { container, rerender } = render(<WeeklyKpiStrip kpis={null} loading={true} t={t} />)
-    expect(container.querySelector('.wr-kpi-strip--loading')).toBeTruthy()
+    expect(container.querySelector('[data-slot="wr-kpi-strip"][data-state="loading"]')).toBeTruthy()
     rerender(<WeeklyKpiStrip kpis={null} loading={false} t={t} />)
-    expect(container.querySelector('.wr-kpi-strip')).toBeNull()
+    expect(container.querySelector('[data-slot="wr-kpi-strip"]')).toBeNull()
   })
 })

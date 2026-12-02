@@ -2718,97 +2718,11 @@ body[data-sticky-bar] .app-body { padding-bottom: 12px; }
 /* Tam ekran düzenleme — uygulama menüsü/başlığının üstünde, köşesiz */
 .wr-editor .w-md-editor-fullscreen { border-radius: 0; z-index: 9999; }
 
-/* KPI şeridi — 1px ayraçlı grid; kutu-gölgesi/gradient yok */
-.wr-kpi-strip {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 1px; background: var(--border); border: 1px solid var(--border);
-  border-radius: 10px; overflow: hidden; margin-bottom: 22px;
-}
-.wr-kpi-strip--loading { display: block; background: var(--bg-card); color: var(--text-light); padding: 18px; text-align: center; }
-.wr-kpi { background: var(--bg-card); padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
-.wr-kpi-top { display: flex; align-items: center; gap: 6px; }
-.wr-kpi-icon { color: var(--text-light); }
-.wr-kpi-label { font-size: .68rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-light); }
-.wr-kpi-val { font-size: 2.5rem; font-weight: 300; line-height: 1; color: var(--text); }
-.wr-kpi-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 20px; }
-.wr-kpi-delta { font-size: .74rem; font-weight: 700; white-space: nowrap; }
-.wr-kpi-delta--good { color: var(--ok, #16a34a); }
-.wr-kpi-delta--bad { color: var(--danger, #dc3545); }
-.wr-kpi-sub { font-size: .72rem; color: var(--text-light); }
-.wr-kpi-spark { margin-left: auto; display: inline-flex; }
+/* Haftalık rapor özet şeritleri (KPI / özet / izleme) 2026-11-26 (P13) shadcn + Tailwind'e taşındı; eski .wr-kpi* /
+   .wr-sum* / .wr-mon* kuralları silindi. Kalan iki kural bileşenlerin kendi SVG'leri için: Sparkline (.spark) ve
+   CircularGauge (.wr-gauge, gösterge kutusunu doldurur). */
 .spark { display: block; }
-
-/* ── 01 · Özet — executive brief (yönetici paragrafı + sağlık skoru + aksiyon kolonları) ── */
-.wr-sum { margin-bottom: 20px; }
-.wr-sum-hdr {
-  display: flex; gap: 24px; align-items: center; flex-wrap: wrap;
-  padding-bottom: 18px; margin-bottom: 18px; border-bottom: 1px solid var(--border);
-}
-.wr-sum-para { flex: 1 1 340px; font-size: 16px; line-height: 1.8; color: var(--text); }
-.wr-sum-score { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 120px; }
-.wr-sum-gauge { position: relative; width: 96px; height: 96px; display: flex; align-items: center; justify-content: center; }
 .wr-gauge { position: absolute; inset: 0; }
-.wr-sum-score-num { font-size: 40px; font-weight: 300; line-height: 1; }
-.wr-sum-delta { font-size: .82rem; font-weight: 700; }
-.wr-sum-delta--up { color: var(--ok, #16a34a); }
-.wr-sum-delta--down { color: var(--danger, #dc3545); }
-.wr-sum-score-lbl { font-size: .66rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--text-light); }
-
-.wr-sum-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; }
-.wr-sum-col-hdr {
-  display: flex; align-items: center; gap: 6px; margin-bottom: 8px;
-  font-size: .68rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--text-light);
-}
-.wr-sum-list { display: flex; flex-direction: column; }
-.wr-sum-row {
-  display: flex; align-items: center; gap: 10px; padding: 7px 10px;
-  border-bottom: 1px solid var(--border); border-left: 4px solid transparent;
-}
-.wr-sum-row:last-child { border-bottom: none; }
-/* Kritiklik sol şeridi (renk dolgusu değil): tier1 kırmızı → tier4 gri */
-.wr-sum-tier1 { border-left-color: var(--danger, #dc3545); }
-.wr-sum-name { flex: 1 1 auto; font-size: .86rem; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wr-sum-type { font-size: .64rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--text-light); }
-.wr-sum-days { font-size: .82rem; font-weight: 600; color: var(--text); white-space: nowrap; }
-.wr-sum-alarm { color: var(--danger, #dc3545); font-size: .7rem; }
-.wr-sum-empty { font-size: .82rem; color: var(--text-light); padding: 8px 10px; }
-
-
-/* İzleme Göstergeleri (04 · İzleme) — izleme türü bazında kart grid'i; KPI şeridiyle uyumlu executive görünüm
-   (dikişsiz 1px-ayraç grid, uppercase etiket, büyük hafif band-renkli erişim oranı, hizalı etiket/değer satırları) */
-.wr-mon { margin-top: 22px; }
-.wr-mon--loading { color: var(--text-light); padding: 14px; text-align: center; }
-.wr-mon-title { font-size: .68rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--text-light); margin-bottom: 10px; }
-.wr-mon-grid {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 1px; background: var(--border); border: 1px solid var(--border);
-  border-radius: 10px; overflow: hidden;
-}
-.wr-mon-card { background: var(--bg-card); padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
-.wr-mon-card-top { display: flex; align-items: center; gap: 7px; }
-.wr-mon-icon { color: var(--text-light); flex: 0 0 auto; }
-.wr-mon-card-name { font-size: .68rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-light); }
-.wr-mon-rate { font-size: 2.3rem; font-weight: 300; line-height: 1; display: flex; align-items: baseline; gap: 6px; }
-.wr-mon-rate-pct { font-size: .95rem; font-weight: 400; color: var(--text-light); }
-.wr-mon-rate--good .wr-mon-rate-num { color: var(--ok, #16a34a); }
-.wr-mon-rate--amber .wr-mon-rate-num { color: var(--severity-warn, #d97706); }
-.wr-mon-rate--bad .wr-mon-rate-num { color: var(--danger, #dc3545); }
-.wr-mon-rate--na .wr-mon-rate-num { color: var(--text-light); }
-.wr-mon-delta { font-size: .72rem; font-weight: 700; }
-.wr-mon-delta.up { color: var(--ok, #16a34a); }
-.wr-mon-delta.down { color: var(--danger, #dc3545); }
-.wr-mon-metrics { display: flex; flex-direction: column; }
-.wr-mon-metric { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--border); }
-.wr-mon-metric:last-child { border-bottom: none; }
-.wr-mon-metric-lbl { font-size: .63rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--text-light); }
-.wr-mon-metric-val { font-size: .82rem; font-weight: 700; color: var(--text); white-space: nowrap; }
-.wr-mon-metric-val.danger { color: var(--danger, #dc3545); }
-.wr-mon-empty { font-size: .78rem; color: var(--text-light); padding: 10px 0; }
-.wr-mon-top { border-top: 1px solid var(--border); padding-top: 8px; }
-.wr-mon-top-hdr { font-size: .6rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--text-light); margin-bottom: 4px; }
-.wr-mon-top-row { display: flex; justify-content: space-between; gap: 8px; font-size: .74rem; padding: 1px 0; }
-.wr-mon-top-name { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wr-mon-top-val { color: var(--text-light); font-weight: 600; white-space: nowrap; }
 
 
 /* Yazdır / PDF — A4 tek geçiş: sidebar + aksiyon barları + butonlar gizli, bölüm başlarında sayfa kesme */
@@ -2817,7 +2731,7 @@ body[data-sticky-bar] .app-body { padding-bottom: 12px; }
   .app-layout, .app-main, .wr-editor { display: block !important; margin: 0 !important; }
   .wr-editor { box-shadow: none !important; border: none !important; padding: 0 !important; }
 /* yazdırırken özet daima açık */
-  .wr-kpi-strip, .wr-sum, .wr-sum-row, .wr-mon-card { break-inside: avoid; }
+  [data-slot="wr-kpi-strip"], [data-slot="wr-sum"], [data-slot="wr-sum-row"], [data-slot="wr-mon-card"] { break-inside: avoid; }
   body { background: #fff !important; }
 }
 

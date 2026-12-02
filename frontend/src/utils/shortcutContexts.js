@@ -37,3 +37,5 @@ export const INCIDENT_HISTORY_CONTEXT = 'incident-history'
  * bağlantılar, `Shift+D` bölümü tamamla, `C` günü tamamla, `[`/`]` önceki / sonraki gün, `T` bugün. Sayfa kuruluyken kayıtlı.
  */
 export const OR_PAGE_CONTEXT = 'or-page'
+/** Haftalık rapor düzenleyicisinin bağlamı (2026-11-26, P11): Ctrl/⌘+S kaydet — yalnız rapor düzenlenebilirken kurulur. */
+export const WEEKLY_EDITOR_CONTEXT = 'weekly-editor'

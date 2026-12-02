@@ -24,6 +24,12 @@ final class WeeklyReportClaimStubs {
         when(repo.claimRejectByToken(any(), any(), any(), any(), any())).thenReturn(1);
         when(repo.claimResend(any(), anyInt(), any(), any())).thenReturn(1);
         when(repo.claimReopen(any(), any(), any())).thenReturn(1);
+        when(repo.claimWithdraw(any(), any(), any())).thenReturn(1);                  // P3 (2026-11-26)
+        when(repo.claimWithdrawAtVersion(any(), anyInt(), any(), any())).thenReturn(1);   // inceleme O1 / D1
+        when(repo.claimApproveAtVersion(any(), anyInt(), any(), any())).thenReturn(1);
+        when(repo.claimRejectAtVersion(any(), anyInt(), any(), any(), any())).thenReturn(1);
+        when(repo.writeKpiSnapshot(any(), any(), any(), any())).thenReturn(1);        // P16 (2026-11-26), D11: gönderime bağlı
+        when(repo.clearKpiSnapshot(any())).thenReturn(1);                             // D2: devir görüntüyü siler
         when(repo.markSent(any(), any(), any())).thenReturn(1);
         when(repo.updateContent(any(), anyInt(), any(), any(), any(), any())).thenReturn(1);
         when(repo.setEditingLock(any(), any(), any(), any())).thenReturn(1);

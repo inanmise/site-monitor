@@ -176,8 +176,12 @@ class WeeklyReportTokenRedactionTest {
 
         when(reportRepo.findByTeamIdAndReportYearAndWeekNo(any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
                 .thenReturn(Optional.empty());
-        assertThat(service.create(2L, 2026, 40, SCOPED_ADMIN_T2).getTeamId()).isEqualTo(2L);
-        assertThat(service.create(null, 2026, 41, USER_T2).getTeamId()).isEqualTo(2L);
+        // Geç giriş kuralı (2026-11-26, P4): yönetici olmayan yalnız bu / bir önceki ISO haftaya rapor açar
+        java.time.LocalDate today = WeeklyReportService.today(), prev = today.minusWeeks(1);
+        int y = today.get(java.time.temporal.WeekFields.ISO.weekBasedYear()), w = today.get(java.time.temporal.WeekFields.ISO.weekOfWeekBasedYear());
+        int py = prev.get(java.time.temporal.WeekFields.ISO.weekBasedYear()), pw = prev.get(java.time.temporal.WeekFields.ISO.weekOfWeekBasedYear());
+        assertThat(service.create(2L, y, w, SCOPED_ADMIN_T2).getTeamId()).isEqualTo(2L);
+        assertThat(service.create(null, py, pw, USER_T2).getTeamId()).isEqualTo(2L);
         assertThat(service.create(7L, 2026, 40, GLOBAL_ADMIN).getTeamId()).isEqualTo(7L);
     }
 }

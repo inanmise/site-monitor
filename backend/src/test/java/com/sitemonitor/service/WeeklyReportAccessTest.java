@@ -159,7 +159,10 @@ class WeeklyReportAccessTest {
 
         assertThat(service.create(7L, 2026, 37, ADMIN).getTeamId()).isEqualTo(7L);     // ADMIN: kapalı takıma açar
         assertThatThrownBy(() -> service.create(7L, 2026, 37, USER_OFF)).isInstanceOf(SecurityException.class).hasMessageContaining("WEEKLY_REPORTS_DISABLED");
-        assertThat(service.create(2L, 2026, 37, USER_ON).getTeamId()).isEqualTo(2L);
+        // Geç giriş kuralı (2026-11-26, P4): kullanıcı yalnız düzenleme penceresindeki haftaya rapor açar → bu hafta
+        java.time.LocalDate today = WeeklyReportService.today();
+        assertThat(service.create(2L, today.get(java.time.temporal.WeekFields.ISO.weekBasedYear()),
+                today.get(java.time.temporal.WeekFields.ISO.weekOfWeekBasedYear()), USER_ON).getTeamId()).isEqualTo(2L);
     }
 
     @Test

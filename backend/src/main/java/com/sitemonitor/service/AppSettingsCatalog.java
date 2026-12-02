@@ -357,6 +357,8 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.weekly-report.deadline-day",  "monitoring", Type.ENUM,
                 java.util.List.of("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")),
         new Setting("site.monitor.weekly-report.deadline-time", "monitoring", Type.STRING),
+        // İade edilen raporun takımca düzeltilebileceği gün (2026-11-26, P4; 0–60, 0 = yalnız hafta penceresi) — canlı.
+        new Setting("site.monitor.weekly-report.rejected-edit-days", "monitoring", Type.INT),
         // Kullanılabilirlik hedefi (%) — izleme kartlarındaki 30 günlük SLA satırı bununla karşılaştırılır (2026-09-12, #11).
         new Setting("site.monitor.sla.target-pct",             "monitoring", Type.DOUBLE),
         // Kurumsal vekilin CONNECT tüneline izin verdiği portlar (2026-09-24) — Port İzleme formunda kullanıcıya gösterilir,
@@ -726,6 +728,8 @@ public final class AppSettingsCatalog {
      * Kapı: {@code SettingsScopedAdminGateTest}.
      */
     public static final java.util.Set<String> GLOBAL_ONLY = withRetentionKeys(java.util.Set.of(
+        // Haftalık rapor iade süresi (2026-11-26, P4): bütün takımların düzenleme penceresini genişletir — kurum geneli karar
+        "site.monitor.weekly-report.rejected-edit-days",
         // Kendi kendini izleme alıcıları / kanalları (2026-10-11): sistem sağlığı bildirimini kime gideceği global karar
         "site.monitor.watchdog.recipients",
         "site.monitor.watchdog.push-users",
