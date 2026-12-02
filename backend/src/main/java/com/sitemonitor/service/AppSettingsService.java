@@ -408,6 +408,8 @@ public class AppSettingsService {
                     "Saat dilimi tanınmadı — Europe/Istanbul ya da UTC gibi bir IANA dilim adı yazın.",
                     "Unknown time zone — enter an IANA zone name such as Europe/Istanbul or UTC."));
         }
+        // Nabız izleme (2026-11-26): tam sayı ayarlarının kayıt aralığı — alan hatası TAM anahtar (okumada ayrıca sıkıştırılır).
+        validateHeartbeatRange(s.key(), val);
         // Kendi kendini izleme (2026-10-11): aralıklar ve alıcı biçimleri — hangi uçtan yazılırsa yazılsın aynı kural.
         if (com.sitemonitor.service.watchdog.WatchdogSettings.isKey(s.key())) {
             com.sitemonitor.service.watchdog.WatchdogSettings.validate(s.key(), val);
@@ -484,6 +486,51 @@ public class AppSettingsService {
                     throw new IllegalArgumentException(s.key() + Msg.t(": geçersiz değer (", ": invalid value (") + s.enumOptions() + ")");
             }
             default -> { /* STRING, CSV — serbest */ }
+        }
+    }
+
+    /**
+     * Nabız izleme tam sayı ayarlarının kayıt aralığı (2026-11-26) — {@code HeartbeatSettings} sabitleri tek kaynak. Aralık
+     * dışı değer kaydedilmez (okuyan kod ayrıca sıkıştırır: bozuk bir değer alımı durdurmaz). Sayı olmayan değeri aşağıdaki
+     * INT kuralı söyler. Anahtar → {alt, üst, TR etiket, EN etiket}.
+     */
+    static final Map<String, Object[]> HEARTBEAT_RANGES = Map.of(
+            com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_IP_PER_MINUTE, new Object[]{
+                    com.sitemonitor.service.heartbeat.HeartbeatSettings.MIN_IP_PER_MINUTE,
+                    com.sitemonitor.service.heartbeat.HeartbeatSettings.MAX_IP_PER_MINUTE,
+                    "IP başına dakikalık sinyal sınırı", "per-IP signals per minute"},
+            com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_MONITOR_PER_MINUTE, new Object[]{
+                    com.sitemonitor.service.heartbeat.HeartbeatSettings.MIN_MONITOR_PER_MINUTE,
+                    com.sitemonitor.service.heartbeat.HeartbeatSettings.MAX_MONITOR_PER_MINUTE,
+                    "izleme başına dakikalık sinyal sınırı", "per-monitor signals per minute"},
+            com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_AUTH_FAIL, new Object[]{
+                    com.sitemonitor.service.heartbeat.HeartbeatSettings.MIN_AUTH_FAIL,
+                    com.sitemonitor.service.heartbeat.HeartbeatSettings.MAX_AUTH_FAIL,
+                    "IP başına 10 dakikadaki geçersiz anahtar sınırı", "per-IP invalid keys per 10 minutes"},
+            com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_MAX_MESSAGE, new Object[]{
+                    com.sitemonitor.service.heartbeat.HeartbeatSettings.MIN_MAX_MESSAGE,
+                    com.sitemonitor.service.heartbeat.HeartbeatSettings.MAX_MAX_MESSAGE,
+                    "saklanan ileti uzunluğu (0 = ileti saklanmaz)", "stored message length (0 = no message is stored)"},
+            com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_SILENCE_MINUTES, new Object[]{
+                    com.sitemonitor.service.heartbeat.HeartbeatSettings.MIN_SILENCE_MINUTES,
+                    com.sitemonitor.service.heartbeat.HeartbeatSettings.MAX_SILENCE_MINUTES,
+                    "alım sessizliği koruması dakikası (0 = kapalı)", "ingestion silence guard minutes (0 = off)"},
+            com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_MAX_KEY_OVERLAP_HOURS, new Object[]{
+                    com.sitemonitor.service.heartbeat.HeartbeatSettings.MIN_MAX_KEY_OVERLAP_HOURS,
+                    com.sitemonitor.service.heartbeat.HeartbeatSettings.MAX_MAX_KEY_OVERLAP_HOURS,
+                    "anahtar yenilemede eski anahtarın en uzun geçerlilik süresi (saat)",
+                    "longest validity of the previous key after rotation (hours)"});
+
+    private static void validateHeartbeatRange(String key, String val) {
+        Object[] r = HEARTBEAT_RANGES.get(key);
+        if (r == null) return;
+        int v;
+        try { v = Integer.parseInt(val.trim()); } catch (NumberFormatException e) { return; }   // INT kuralı söyler
+        int min = (Integer) r[0], max = (Integer) r[1];
+        if (v < min || v > max) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException(key, Msg.t(
+                    "Nabız izleme: " + r[2] + " " + min + "–" + max + " arasında olmalı (girilen: " + v + ").",
+                    "Heartbeat monitoring: " + r[3] + " must be between " + min + " and " + max + " (entered: " + v + ")."));
         }
     }
 

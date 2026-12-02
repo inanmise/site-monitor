@@ -3,7 +3,7 @@
 // MonitorCardTitle'ın VARSAYILANI. Eskiden URL / host / alan adı tek satıra kırpılıyordu ("odeme-servisleri-yedek-bol…"),
 // Alan Adı ve Sentetik başlıkları iki satıra sınırlıydı; tam metin yalnız fareyle `title`'da görünüyordu (dokunmatikte hiç).
 //
-// jsdom yerleşim yapmaz — bu kapı GERÇEK tarayıcıda, on bir kart türünde, Zengin ve Kompakt yoğunlukta (Uptime'da yoğunluk
+// jsdom yerleşim yapmaz — bu kapı GERÇEK tarayıcıda, on iki kart türünde, Zengin ve Kompakt yoğunlukta (Uptime'da yoğunluk
 // seçici yok, yalnız Zengin), 390 / 768 dokunmatik ve 1280 genişlikte ölçer:
 //   - başlık metni ve ad / kompakt alt satır kendi kutusuna sığar (scrollWidth ≤ clientWidth), üç nokta yok, satır sınırı
 //     (`-webkit-line-clamp`) yok, `white-space: nowrap` yok; kartın içinde kalır; sayfa yatay taşmaz;
@@ -18,6 +18,7 @@ const LONG_HOST = 'odeme-servisleri-yedek-bolge-2.cok-uzun-bir-alt-alan-adi.exam
 const LONG_NAME = `Ödeme servisleri yedek bölge 2 — ${LONG_HOST} uç noktası (Kurumsal ve Bireysel Bankacılık Ağ Operasyonları / Takım A)`
 const LONG_SCENARIO = MONITORS.scripted[2].name
 const LONG_DBQ = MONITORS.dbquery[1].name
+const LONG_HB = MONITORS.heartbeat[1].name   // nabız (12. tür): gerçek uzunlukta iş adı
 
 // Ortak mock'a dokunmadan (başka tarayıcı testleri aynı veriyi kullanır) yalnız bu kapı için uzun ad / hedef eklenir:
 // her türün 3. satırı (i = 2) uzun host'u taşır; adı olmayan türlere (ping, port, dns, domain) de uzun ad verilir.
@@ -51,6 +52,7 @@ const TYPES = [
   { tab: 'domain', title: LONG_HOST, name: '[data-slot="domain-name"]', compactName: null },
   { tab: 'scripted', title: LONG_SCENARIO, name: '[data-slot="scripted-target"] span.font-mono', compactName: '[data-slot="scripted-target"] span.font-mono', nameText: LONG_HOST },
   { tab: 'dbquery', title: LONG_DBQ, name: null, compactName: null },
+  { tab: 'heartbeat', title: LONG_HB, name: null, compactName: null },
   { tab: 'uptime', title: LONG_HOST, name: null, compactName: null, noDensity: true },
 ]
 

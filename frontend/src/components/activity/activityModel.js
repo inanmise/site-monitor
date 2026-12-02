@@ -58,7 +58,7 @@ export function seriesTotal(points) {
 // ── Süzgeç sözlüğü (2026-11-05, E) ──────────────────────────────────────────────────────────────
 
 /** İzleme türleri — ActivityLog.TYPES ile AYNI sıra (rozet rengi orada). Monitör başvurusu (`TYPE:id`) bu listeden. */
-export const TYPE_KEYS = ['CERT', 'DOMAIN', 'HTTP', 'UPTIME', 'PORT', 'PING', 'DNS', 'KEYWORD', 'PAGE', 'PAGESPEED', 'SCRIPTED', 'DBQUERY']
+export const TYPE_KEYS = ['CERT', 'DOMAIN', 'HTTP', 'UPTIME', 'PORT', 'PING', 'DNS', 'KEYWORD', 'PAGE', 'PAGESPEED', 'SCRIPTED', 'DBQUERY', 'HEARTBEAT']
 /** Sonuç durumları — TIMEOUT dahil (2026-11-05, G: durum seçicide yoktu, "Hata" KPI'si onu sayıp süzmüyordu). */
 export const STATUSES = ['SUCCESS', 'WARNING', 'ERROR', 'TIMEOUT', 'UNKNOWN']
 /** Aralık seçenekleri; `custom` = özel tarih aralığı (`afrom` / `ato`). */
@@ -467,6 +467,10 @@ export function reasonLabel(code, t, params = {}) {
   const dbKey = `dbq.fail.${c}`
   const db = t(dbKey)
   if (db && db !== dbKey) return db
+  // Nabız İzleme kodları (`HB_LATE` / `HB_FAIL` / `HB_OVERRUN`, 2026-11-26)
+  const hbKey = `hbm.fail.${c}`
+  const hb = t(hbKey)
+  if (hb && hb !== hbKey) return hb
   return c
 }
 

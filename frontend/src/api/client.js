@@ -3396,6 +3396,40 @@ export const api = {
     // Alarm anındaki sorgu sonucu (paylaşımla okuyana satır yok: hidden)
     dbQueryAlertRows:      (alertId) => request(`/monitoring/dbquery/alerts/${encodeURIComponent(alertId)}/rows`, { withStatus: true }),
 
+    // Nabız İzleme (12. tür, 2026-11-26) — pasif tür: işler SiteMonitor'e sinyal gönderir, "Şimdi kontrol et" yok.
+    // withStatus: alan hataları (400 VALIDATION_FAILED), 403 HEARTBEAT_KEY_OWN_TEAM, 409 HEARTBEAT_KEY_CHANGED / DUPLICATE_RECORD
+    // ve sunucu iletisi çağırana gövdeyle döner. Anahtar (`key`) YALNIZ oluşturma / yenileme yanıtında bir kez gelir —
+    // çağıran onu yalnız açılış penceresinin ref'inde tutar (hiçbir depoya, tosta, URL'ye yazılmaz).
+    getHeartbeatMonitors:    () => request('/monitoring/heartbeat', { withStatus: true }),
+    createHeartbeatMonitor:  (data) => request('/monitoring/heartbeat', { method: 'POST', body: JSON.stringify(data), withStatus: true }),
+    updateHeartbeatMonitor:  (id, data) => request(`/monitoring/heartbeat/${id}`, { method: 'PUT', body: JSON.stringify(data), withStatus: true }),
+    deleteHeartbeatMonitor:  (id) => request(`/monitoring/heartbeat/${id}`, { method: 'DELETE', withStatus: true }),
+    // Anahtar yenileme: { overlap_minutes: 0 | 60 | 1440, expected_hint? } → { key, key_hint, key_created_at, prev_key_expires_at, data }
+    rotateHeartbeatKey:      (id, { overlap_minutes = 0, expected_hint } = {}) => request(`/monitoring/heartbeat/${id}/key`, {
+      method: 'POST', withStatus: true,
+      body: JSON.stringify(expected_hint !== undefined ? { overlap_minutes, expected_hint } : { overlap_minutes }),
+    }),
+    // Yenileme sonrası örtüşmeyi (eski anahtarın geçerlilik süresini) hemen bitirir
+    revokePreviousHeartbeatKey: (id) => request(`/monitoring/heartbeat/${id}/key/previous`, { method: 'DELETE', withStatus: true }),
+    // Zamanlama önizlemesi (dbquery gövdesi + grace_seconds) → next[] + deadlines[]; 20 sn'de yanıt yoksa "bilinmiyor"
+    heartbeatSchedulePreview: (schedule, { signal } = {}) => request('/monitoring/heartbeat/schedule-preview', {
+      method: 'POST', body: JSON.stringify(schedule), withStatus: true, timeoutMs: 20_000, ...(signal ? { signal } : {}),
+    }),
+    getHeartbeatHistory: (id, q = {}) => {
+      const qs = new URLSearchParams(
+        Object.fromEntries(Object.entries(q || {}).filter(([, v]) => v != null && v !== '')),
+      ).toString()
+      return request(`/monitoring/heartbeat/${id}/history${qs ? `?${qs}` : ''}`, { withStatus: true })
+    },
+    getHeartbeatSeries: (id, { from, to, days, metric } = {}) => {
+      const qs = new URLSearchParams(
+        Object.fromEntries(Object.entries({ from, to, days, metric }).filter(([, v]) => v != null && v !== '')),
+      ).toString()
+      return request(`/monitoring/heartbeat/${id}/response-series${qs ? `?${qs}` : ''}`)
+    },
+    // Beklenen anlar ve sonuçları (zamanında / geç / kaçırıldı / başarısız / sürüyor / bekleniyor) — 1 / 7 / 30 gün
+    getHeartbeatTimeline: (id, days = 7) => request(`/monitoring/heartbeat/${id}/timeline?days=${encodeURIComponent(days)}`, { withStatus: true }),
+
     // Senaryo İzleme (Scripted Check / k6) — 10. tür
     getScriptedMonitors:   () => request('/monitoring/scripted'),
     createScriptedMonitor: (data) => request('/monitoring/scripted', { method: 'POST', body: JSON.stringify(data) }),

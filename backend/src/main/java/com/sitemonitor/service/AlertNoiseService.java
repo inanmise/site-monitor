@@ -65,7 +65,12 @@ public class AlertNoiseService {
     static final int SUGGESTIONS_MAX = 12;
 
     static final String PATTERN_NORMAL = "NORMAL";
-    /** "Düşük" sınıfı alarm tipleri — aynı host'u birden çok türün izlediğini bunlarla anlarız. */
+    /**
+     * "Düşük" sınıfı alarm tipleri — aynı host'u birden çok türün izlediğini bunlarla anlarız.
+     * <p>R7 (2026-11-26): HEARTBEAT_LATE / HEARTBEAT_FAIL / HEARTBEAT_OVERRUN bilinçli DIŞARIDA — nabız İŞ alarmıdır (zamanlanmış
+     * iş gecikti / başarısız bildirdi / süresini aştı), bir host'un erişilemezliği değil; hedefi host değil izleme adıdır.
+     * "_FAIL ile biten yeni tür" refleksiyle EKLEMEYİN (kapı: HeartbeatNotAnOutageGateTest).
+     */
     private static final Set<String> DOWN_CLASS = Set.of("ACCESSIBILITY", "HTTP_DOWN", "PORT_DOWN", "PING_DOWN",
             "DNS_FAILURE", "KEYWORD", "PAGE_DOWN", "PAGESPEED_DOWN", "SCRIPTED_FAIL", "DBQUERY_FAIL");
 

@@ -160,6 +160,8 @@ public final class AuditEventCatalog {
             "GUIDE_LINK_CREATE",
             "GUIDE_LINK_DELETE",
             "GUIDE_LINK_UPDATE",
+            "HEARTBEAT_KEY_PREVIOUS_REVOKE", // nabız izleme: yenilemeden sonra hâlâ geçerli ESKİ anahtar hemen kapatıldı (2026-11-26)
+            "HEARTBEAT_KEY_ROTATE",       // nabız izleme: sinyal anahtarı üretildi / yenilendi — ipucu + örtüşme süresi; anahtar / özet ASLA
             "HOLIDAY_CALENDAR_SAVE",      // kurum tatil / özel gün takvimi kaydedildi (veritabanı sorgu izlemesi, 2026-10-31)
             "HTTP_DIAGNOSTICS_RUN",       // HTTP izlemesinde uçtan uca tanılama çalıştırıldı (2026-10-02)
             "INCIDENT_ACTION_ADD",        // postmortem aksiyonu eklendi (2026-10-11)
@@ -512,6 +514,8 @@ public final class AuditEventCatalog {
         if (t.startsWith("PAGE_DIAGNOSTICS") || t.startsWith("PAGESPEED_DIAGNOSTICS")) return MONITOR;
         // Veritabanı sorgu izlemesi (2026-10-31): takım bağlantıları ve sorgu şablonları izleme yapılandırmasıdır — aynı kova
         if (t.startsWith("DBQUERY_")) return MONITOR;
+        // Nabız izleme (2026-11-26): sinyal anahtarı üretme / yenileme / eskiyi kapatma bir izleme yapılandırmasıdır — aynı kova
+        if (t.startsWith("HEARTBEAT_")) return MONITOR;
         // Sayfa Bütünlüğü kaynak analizi (2026-10-31) — izleme üzerinde kullanıcının istediği ölçüm, aynı kova; bütçesi
         // (2026-11, F1) izleme yapılandırmasıdır — aynı kova
         if (t.startsWith("PAGE_RESOURCE_")) return MONITOR;

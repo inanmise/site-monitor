@@ -48,6 +48,7 @@ public class MonitoringControllerCsvWriter implements MonitorCsvWriter {
             case "domain" -> c.createDomain(b, session);
             case "scripted" -> c.createScripted(b, session);
             case "dbquery" -> c.createDbQuery(b, session);
+            case "heartbeat" -> c.createHeartbeat(heartbeatBody(b, true), session);
             default -> throw new IllegalArgumentException("type");
         });
     }
@@ -67,8 +68,40 @@ public class MonitoringControllerCsvWriter implements MonitorCsvWriter {
             case "domain" -> c.updateDomain(id, b, session);
             case "scripted" -> c.updateScripted(id, b, session);
             case "dbquery" -> c.updateDbQuery(id, b, session);
+            case "heartbeat" -> c.updateHeartbeat(id, heartbeatBody(b, false), session);
             default -> throw new IllegalArgumentException("type");
         });
+    }
+
+    /** Nabız gövdesinde camelCase ortak anahtarların snake_case karşılığı (tel sözleşmesi snake_case). */
+    private static final Map<String, String> HEARTBEAT_SNAKE = Map.of(
+            "teamId", "team_id", "groupName", "group_name", "alertLevel", "alert_level",
+            "notifyEmail", "notify_email", "notifyWebhook", "notify_webhook", "notificationGroupId", "notification_group_id",
+            "nocNotify", "noc_notify", "nocGroupIds", "noc_group_ids", "intervalSeconds", "interval_seconds",
+            "changeNote", "change_note");
+
+    /**
+     * Nabız satırının gövdesi (2026-12-02): içe aktarım servisi takımı ortak {@code teamId} anahtarıyla yazar — nabız uçlarının
+     * tel sözleşmesi snake_case olduğundan ortak camelCase anahtarlar snake_case'e çevrilir (ikisi birden varsa snake kazanır).
+     * OLUŞTURMADA izleme HER ZAMAN duraklatılmış ve ANAHTARSIZ kaydedilir ({@code active=false}, {@code generate_key=false}):
+     * anahtar CSV'de taşınmaz, kullanıcı anahtarı arayüzde üretip izlemeyi devam ettirir — anahtarsız etkin izleme yanlış
+     * "gecikti" alarmı açmasın. Güncellemede anahtara dokunulmaz.
+     */
+    static Map<String, Object> heartbeatBody(Map<String, Object> body, boolean create) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> e : body.entrySet()) {
+            String snake = HEARTBEAT_SNAKE.get(e.getKey());
+            if (snake != null) {
+                if (!body.containsKey(snake)) out.put(snake, e.getValue());
+            } else {
+                out.put(e.getKey(), e.getValue());
+            }
+        }
+        if (create) {
+            out.put("generate_key", false);
+            out.put("active", false);
+        }
+        return out;
     }
 
     private interface Call {

@@ -109,8 +109,8 @@ public class HolidayCalendarSeed {
 
     /**
      * Takvime gün yazıldı — tatil kaydının ({@code HolidayCalendarController.save}) yaptığının aynısı: özet bayatlar (bu pod +
-     * önbellek veri yolu {@code holidays}) ve tatile bakan zamanlamalı izlemelerin (veritabanı sorgusu, sentetik, Sayfa Hızı)
-     * planı yeniden kurulur. Hiçbir adım fırlatmaz.
+     * önbellek veri yolu {@code holidays}) ve tatile bakan zamanlamalı izlemelerin (veritabanı sorgusu, sentetik, Sayfa Hızı,
+     * nabız) planı yeniden kurulur. Hiçbir adım fırlatmaz.
      */
     static void announceCalendarChange(HolidayCalendarService calendar, SchedulerService s) {
         try {
@@ -135,6 +135,12 @@ public class HolidayCalendarSeed {
             s.pageSpeedCalendarChanged();
         } catch (RuntimeException e) {
             log.warn("Tatil takvimi değişikliği Sayfa Hızı izlemelerinin planına işlenemedi — bir sonraki vade hesabında yenilenir: {}",
+                    e.getClass().getSimpleName());
+        }
+        try {
+            s.heartbeatCalendarChanged();   // nabız izleme (2026-11-26): tatilde beklemeyen izlemelerin beklenen anı
+        } catch (RuntimeException e) {
+            log.warn("Tatil takvimi değişikliği nabız izlemelerine işlenemedi — tarama sonraki turda yeniden hesaplar: {}",
                     e.getClass().getSimpleName());
         }
     }

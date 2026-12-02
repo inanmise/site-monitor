@@ -37,7 +37,8 @@ class MonitorResponseFieldsTest {
     private static final List<String> BUILDERS = List.of(
             "enrichDomain", "enrichHttp", "enrichKeyword", "enrichPing", "enrichPort",
             "enrichDns", "enrichPage", "enrichPageSpeed", "enrichScripted",
-            "enrichDbQuery");   // veritabanı sorgu izlemesi (2026-10-31)
+            "enrichDbQuery",    // veritabanı sorgu izlemesi (2026-10-31)
+            "enrichHeartbeat"); // nabız izleme (2026-11-26)
 
     /**
      * Yanıtta bulunması ZORUNLU alanlar.

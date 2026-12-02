@@ -220,6 +220,42 @@ class AppSettingsServiceTest {
     }
 
     @Test
+    @DisplayName("Nabız izleme (2026-11-26): tam sayı ayarları aralık dışında 400 (alan = tam anahtar), sınır değerler kaydedilir")
+    void heartbeatRanges() {
+        record R(String key, int min, int max) {}
+        java.util.List<R> rs = java.util.List.of(
+                new R(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_IP_PER_MINUTE, 10, 10_000),
+                new R(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_MONITOR_PER_MINUTE, 1, 600),
+                new R(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_AUTH_FAIL, 5, 1000),
+                new R(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_MAX_MESSAGE, 0, 500),
+                new R(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_SILENCE_MINUTES, 0, 240),
+                new R(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_MAX_KEY_OVERLAP_HOURS, 0, 168));
+        assertThat(AppSettingsService.HEARTBEAT_RANGES.keySet()).as("her tam sayı nabız ayarının aralığı var")
+                .containsExactlyInAnyOrderElementsOf(rs.stream().map(R::key).toList());
+        for (R r : rs) {
+            for (int bad : new int[]{r.min() - 1, r.max() + 1}) {
+                assertThatThrownBy(() -> service.save(values(r.key(), String.valueOf(bad)), "admin"))
+                        .as("%s = %d", r.key(), bad)
+                        .isInstanceOfSatisfying(com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException.class,
+                                ex -> assertThat(ex.getFields()).containsKey(r.key()))
+                        .hasMessageContaining(String.valueOf(r.min())).hasMessageContaining(String.valueOf(r.max()));
+            }
+            assertThat(repo.findBySettingKey(r.key())).as("reddedilen değer yazılmadı: %s", r.key()).isEmpty();
+            service.save(values(r.key(), String.valueOf(r.min())), "admin");
+            assertThat(service.getInt(r.key(), -99)).isEqualTo(r.min());
+            service.save(values(r.key(), String.valueOf(r.max())), "admin");
+            assertThat(service.getInt(r.key(), -99)).isEqualTo(r.max());
+            service.save(values(r.key(), ""), "admin");   // boş = varsayılana dön
+        }
+        // Sayı olmayan değeri genel INT kuralı söyler; BOOL anahtarları aralık kuralına girmez
+        assertThatThrownBy(() -> service.save(values(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_IP_PER_MINUTE, "abc"), "admin"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("site.monitor.heartbeat.ip-per-minute");
+        service.save(values(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_INGEST_ENABLED, "false"), "admin");
+        assertThat(service.getBoolean(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_INGEST_ENABLED, true)).isFalse();
+        service.save(values(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_INGEST_ENABLED, ""), "admin");
+    }
+
+    @Test
     @DisplayName("elle k6 sonuç beklemesi: kayıtta 1–90 dışı 400 (alan hatası); okumada aralık dışı ortam değeri 90'a kırpılır")
     void scriptedManualWait_boundsAndReadClamp() {
         String key = ScriptedCheckerService.MANUAL_WAIT_KEY;

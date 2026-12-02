@@ -47,6 +47,14 @@ public interface DbSizeSource {
     /** Son 24 saatte {@code table} (izleme seri tablosu) içinde en çok satır üreten izlemeler (en çok {@code limit}). */
     List<long[]> hotMonitors(String table, String sinceIso, int limit);
 
+    /**
+     * Zaman kolonu {@code checked_at} olmayan seri tabloları için (nabız olayları {@code received_at}, 2026-11-26). Varsayılan:
+     * üç bağımsız değişkenli sürüm (test sahteleri değişmeden çalışır); gerçek kaynak kolonu kullanır.
+     */
+    default List<long[]> hotMonitors(String table, String timeColumn, String sinceIso, int limit) {
+        return hotMonitors(table, sinceIso, limit);
+    }
+
     record TableSize(String name, long totalBytes, long tableBytes, long indexBytes, long liveRows, long deadRows,
                      long insTotal, long delTotal) {}
 

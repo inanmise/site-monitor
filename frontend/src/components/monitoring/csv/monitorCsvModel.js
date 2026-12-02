@@ -8,12 +8,12 @@
  *    uygulanan satırın `message`'ı ucun uyarısıdır (varsa).
  *  - Gerçek koşum önizlemenin `plan_token`'ını yollar; arada veri değiştiyse 409 `CSV_PLAN_CHANGED` (hiçbir satır yazılmaz).
  *  - Sırlar ASLA taşınmaz: `secrets` = içe aktarmadan sonra elle girilmesi gereken alanlar (`basic_auth_pass`,
- *    `custom_headers`, `env:<AD>`).
+ *    `custom_headers`, `env:<AD>`, nabızda `heartbeat_key`).
  * Bu dosya React'tan bağımsızdır (birim testi `monitorCsvModel.test.js`).
  */
 
-/** CSV'si olan on tür — sunucunun `MonitorCsvSpec.TYPES` listesiyle AYNI sıra (kapı testi Java kaynağını okur). */
-export const MONITOR_CSV_TYPES = ['http', 'keyword', 'page', 'pagespeed', 'ping', 'port', 'dns', 'domain', 'scripted', 'dbquery']
+/** CSV'si olan on bir tür — sunucunun `MonitorCsvSpec.TYPES` listesiyle AYNI sıra (kapı testi Java kaynağını okur). */
+export const MONITOR_CSV_TYPES = ['http', 'keyword', 'page', 'pagespeed', 'ping', 'port', 'dns', 'domain', 'scripted', 'dbquery', 'heartbeat']
 
 /** Satır eylemleri (sunucu `A_*`). */
 export const CSV_ACTIONS = ['create', 'update', 'unchanged', 'error']
@@ -91,6 +91,8 @@ export function secretLabel(t, code) {
   if (s.startsWith('env:')) return t('mcsv.secret.env', s.slice(4))
   if (s === 'basic_auth_pass') return t('mcsv.secret.basic_auth_pass')
   if (s === 'custom_headers') return t('mcsv.secret.custom_headers')
+  // Nabız izleme (2026-12-02): anahtar CSV'de taşınmaz — yeni satır duraklatılmış ve anahtarsız oluşturulur
+  if (s === 'heartbeat_key') return t('mcsv.secret.heartbeat_key')
   return s
 }
 

@@ -1,7 +1,7 @@
 import {
   Globe, ShieldAlert, Network, Plug, Server, Clock, Shuffle, AlertCircle,
   Target, Radio, ScanSearch, FlaskConical, CalendarDays, Link2, Ban, Zap, Gauge, Bell,
-  ListX, DatabaseZap, FileDiff,
+  ListX, DatabaseZap, FileDiff, HeartPulse, TimerOff, Hourglass,
 } from 'lucide-react'
 
 /**
@@ -88,6 +88,12 @@ export const ALERT_TYPE_META = {
   DBQUERY_FAIL:      { icon: DatabaseZap,  color: '#dc2626' },
   DBQUERY_THRESHOLD: { icon: DatabaseZap,  color: '#b45309' },
   DBQUERY_SLOW:      { icon: DatabaseZap,  color: '#0f766e' },
+
+  // ── Nabız izleme (12. tür) ─────────────────────────────────────────────────
+  // İŞ alarmları (kesinti DEĞİL): gecikme amber, başarısız iş kırmızı, süre aşımı turuncu.
+  HEARTBEAT_LATE:    { icon: TimerOff,     color: '#b45309' },
+  HEARTBEAT_FAIL:    { icon: HeartPulse,   color: '#dc2626' },
+  HEARTBEAT_OVERRUN: { icon: Hourglass,    color: '#c2410c' },
 }
 
 /** Sözlükte olmayan (yeni eklenmiş) bir tip için nötr görsel kimlik — asla boş dönmez. */

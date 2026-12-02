@@ -45,6 +45,7 @@ export const NOC_TYPE_ICON = {
   PORT: TAB_META.port.Icon,
   DOMAIN: TAB_META.domain.Icon,
   DBQUERY: TAB_META.dbquery.Icon,
+  HEARTBEAT: TAB_META.heartbeat.Icon,
 }
 
 /** Tür etiketi (kısa) — `noc.type.<TÜR>`. */

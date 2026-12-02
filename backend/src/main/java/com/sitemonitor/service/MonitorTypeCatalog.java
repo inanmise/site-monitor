@@ -34,7 +34,8 @@ public final class MonitorTypeCatalog {
 
     /** Ekranda/PDF'te tür sırası — frontend WeeklyMonitoringStrip.ORDER ile AYNI. */
     public static final List<String> ORDER =
-            List.of("cert", "domain", "http", "ping", "port", "dns", "keyword", "page", "pagespeed", "scripted", "dbquery");
+            List.of("cert", "domain", "http", "ping", "port", "dns", "keyword", "page", "pagespeed", "scripted", "dbquery",
+                    "heartbeat");
 
     /**
      * Tür → o türe ait {@code AlertEvent.alertType} kümesi.
@@ -60,14 +61,16 @@ public final class MonitorTypeCatalog {
             Map.entry("page",     Set.of("PAGE_DOWN", "PAGE_INTEGRITY")),
             Map.entry("scripted", Set.of("SCRIPTED_FAIL", "SCRIPTED_SLOW")),
             Map.entry("pagespeed", Set.of("PAGESPEED_DOWN", "PAGESPEED_SLOW")),
-            Map.entry("dbquery",  Set.of("DBQUERY_FAIL", "DBQUERY_THRESHOLD", "DBQUERY_SLOW")));
+            Map.entry("dbquery",  Set.of("DBQUERY_FAIL", "DBQUERY_THRESHOLD", "DBQUERY_SLOW")),
+            // 12. tür (nabız, 2026-11-26): İŞ alarmları — kesinti / fırtına ailesine GİRMEZ (EscalationService R7 notu).
+            Map.entry("heartbeat", Set.of("HEARTBEAT_LATE", "HEARTBEAT_FAIL", "HEARTBEAT_OVERRUN")));
 
     /** Tür → Türkçe etiket (e-posta + PDF ortak). */
     public static final Map<String, String> LABELS_TR = Map.ofEntries(
             Map.entry("cert", "Sertifika"), Map.entry("domain", "Alan Adı"), Map.entry("http", "HTTP/Website"),
             Map.entry("ping", "Ping"), Map.entry("port", "Port"), Map.entry("dns", "DNS"), Map.entry("keyword", "Keyword"),
             Map.entry("page", "Sayfa Bütünlüğü"), Map.entry("pagespeed", "Sayfa Hızı"), Map.entry("scripted", "Sentetik (k6)"),
-            Map.entry("dbquery", "Veritabanı Sorgusu"));
+            Map.entry("dbquery", "Veritabanı Sorgusu"), Map.entry("heartbeat", "Nabız (Zamanlanmış İş)"));
 
     /** alertType → tür (ters eşleme, tek sefer kurulur). */
     private static final Map<String, String> TYPE_OF_ALERT = buildReverse();

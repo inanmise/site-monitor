@@ -327,6 +327,36 @@ class RequestLoggingFilterTest {
     }
 
     @Test
+    @DisplayName("2026-11-26: nabız uçları — X-Heartbeat-Key başlığı maskeli, sinyal / anahtar yanıtı gövdeleri hiç loglanmaz")
+    void trace_heartbeat_keyHeaderMaskedAndBodiesNeverLogged() throws Exception {
+        logbackLogger.setLevel(Level.TRACE);
+        String key = "hbk_GIZLIANAHTAR0123456789abcdefghijklmnopqrs";
+        String requestBody = "{\"message\":\"GIZLI-IS-ILETISI\"}";
+        String responseBody = "{\"success\":true,\"key\":\"" + key + "\"}";
+        for (String uri : new String[] { "/api/public/heartbeat/hb_abcdefghijklmnopqrstuv",
+                "/api/public/heartbeat/hb_abcdefghijklmnopqrstuv/fail", "/api/monitoring/heartbeat",
+                "/api/monitoring/heartbeat/7/key", "/api;x=1/monitoring/heartbeat/7/key" }) {
+            assertThat(RequestLoggingFilter.bodyNeverLogged(new MockHttpServletRequest("POST", uri))).as(uri).isTrue();
+            appender.list.clear();
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", uri);
+            req.setContentType("application/json");
+            req.addHeader("X-Heartbeat-Key", key);
+            req.setContent(requestBody.getBytes(StandardCharsets.UTF_8));
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            filter.doFilter(req, resp, (request, response) -> {
+                request.getInputStream().readAllBytes();
+                response.setContentType("application/json");
+                response.getOutputStream().write(responseBody.getBytes(StandardCharsets.UTF_8));
+            });
+            assertThat(resp.getContentAsString()).as("yanıt bozulmaz").isEqualTo(responseBody);
+            String all = appender.list.stream().map(ILoggingEvent::getFormattedMessage).reduce("", (a, b) -> a + "\n" + b);
+            assertThat(all).as(uri).contains(RequestLoggingFilter.BODY_OMITTED)
+                    .doesNotContain("GIZLIANAHTAR").doesNotContain("GIZLI-IS-ILETISI");
+        }
+        assertThat(RequestLoggingFilter.bodyNeverLogged(new MockHttpServletRequest("GET", "/api/monitoring/http"))).isFalse();
+    }
+
+    @Test
     @DisplayName("TRACE kapalı (INFO): filtre baypas — yanıt sarmalanmaz")
     void nonTrace_bypassesWrapping() throws Exception {
         logbackLogger.setLevel(Level.INFO);

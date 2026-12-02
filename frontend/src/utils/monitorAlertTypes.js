@@ -26,6 +26,7 @@ export const MONITOR_ALERT_TYPES = {
   pagespeed: ['PAGESPEED_DOWN', 'PAGESPEED_SLOW'],
   scripted:  ['SCRIPTED_FAIL', 'SCRIPTED_SLOW'],
   dbquery:   ['DBQUERY_FAIL', 'DBQUERY_THRESHOLD', 'DBQUERY_SLOW'],
+  heartbeat: ['HEARTBEAT_LATE', 'HEARTBEAT_FAIL', 'HEARTBEAT_OVERRUN'],
 }
 
 /** Bilinmeyen tür → boş dizi; AlertHistory bunu "süzme yok" sayar (mevcut davranış korunur). */

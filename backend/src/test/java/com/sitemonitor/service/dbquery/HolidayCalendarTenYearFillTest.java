@@ -114,6 +114,7 @@ class HolidayCalendarTenYearFillTest {
         verify(s, times(1)).dbQueryCalendarChanged();
         verify(s, times(1)).scriptedCalendarChanged();
         verify(s, times(1)).pageSpeedCalendarChanged();
+        verify(s, times(1)).heartbeatCalendarChanged();   // nabız izleme (2026-11-26)
 
         fill.run();
         assertThat(count(j, COUNT_ALL)).isEqualTo(HolidayCalendarDataset.DAYS.size());
@@ -150,6 +151,7 @@ class HolidayCalendarTenYearFillTest {
         verify(s).dbQueryCalendarChanged();
         verify(s).scriptedCalendarChanged();
         verify(s).pageSpeedCalendarChanged();
+        verify(s).heartbeatCalendarChanged();   // nabız izleme (2026-11-26)
 
         // İkinci tur (aynı pod / yeni pod) hiçbir şey yazmaz — nişan
         j.update("DELETE FROM holiday_days WHERE holiday_date >= '2030-01-01' AND holiday_date <= '2030-12-31'");
@@ -175,6 +177,7 @@ class HolidayCalendarTenYearFillTest {
         assertThat((Boolean) ReflectionTestUtils.getField(fill, "doneSeen")).isTrue();
         verify(cal, never()).invalidate();
         verify(s, never()).dbQueryCalendarChanged();
+        verify(s, never()).heartbeatCalendarChanged();
         // Sonraki turlar da (yeni pod dahil) boş takvime gün yazmaz
         fill.run();
         new HolidayCalendarTenYearFill(j, provider(s), cal).run();

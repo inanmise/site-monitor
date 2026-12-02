@@ -30,6 +30,7 @@ const PAGES = {
   PortMonitorPage: 'port/PortMonitorCard.jsx',
   ScriptedMonitorPage: 'scripted/ScriptedMonitorCard.jsx',
   DbQueryMonitorPage: 'dbquery/DbQueryMonitorCard.jsx',
+  HeartbeatMonitorPage: 'heartbeat/HeartbeatMonitorCard.jsx',
 }
 
 /**

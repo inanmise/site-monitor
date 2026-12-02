@@ -15,7 +15,7 @@ const VIEWPORTS = [
   { name: 'tablet', width: 768, height: 1024, touch: true },
   { name: 'laptop', width: 1280, height: 800, touch: false },
 ]
-const GROUPS = ['nav.secAvailability', 'nav.secDomainDns', 'nav.secContent', 'nav.secData']
+const GROUPS = ['nav.secAvailability', 'nav.secDomainDns', 'nav.secContent', 'nav.secData', 'nav.secJobs']   // + Zamanlanmış işler (nabız, 2026-11-26)
 
 const settle = (page) => page.evaluate(() => Promise.all(document.getAnimations()
   .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => null))))

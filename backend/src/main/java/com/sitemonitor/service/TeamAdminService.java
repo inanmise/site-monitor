@@ -118,6 +118,16 @@ public class TeamAdminService {
     }
 
     /**
+     * Nabız izlemesi (12. tür, 2026-11-26): etki önizlemesi sayar, {@link #moveAll} izlemelerle birlikte taşır. Ad TÜM
+     * takımlarda tekildir (alarm anahtarı, {@code ux_hbm_name_lower}) — taşımada ad çakışması olamaz, plan adımı yok.
+     * Takım belgesi (bağlantı / şablon) yoktur. Alan enjeksiyonu: kurucu ve elle kurulan testler değişmesin; yokken atlanır.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.HeartbeatMonitorRepository heartbeatRepo;
+
+    void setHeartbeatRepo(com.sitemonitor.repository.HeartbeatMonitorRepository r) { this.heartbeatRepo = r; }
+
+    /**
      * Alarm iletimi (2026-11-05): etki önizlemesi takımın sahibi olduğu ve ona gelen iletimleri BİLGİ olarak sayar (silmeyi
      * ENGELLEMEZ — takımla birlikte silinir); {@link #moveAll} sahibi olduğu iletimleri hedefe taşır, gelenleri siler. Alan
      * enjeksiyonu: kurucu ve elle kurulan testler değişmesin; yokken bölüm atlanır.
@@ -157,6 +167,7 @@ public class TeamAdminService {
         m.put("KEYWORD", keywordRepo); m.put("PAGE", pageRepo); m.put("PAGESPEED", pageSpeedRepo);
         m.put("SCRIPTED", scriptedRepo); m.put("DOMAIN", domainRepo);
         if (dbQueryRepo != null) m.put("DBQUERY", dbQueryRepo);
+        if (heartbeatRepo != null) m.put("HEARTBEAT", heartbeatRepo);
         return m;
     }
 
@@ -237,13 +248,14 @@ public class TeamAdminService {
         }
     }
 
-    /** Takım başına aktif izleme sayımları — {@link #monitorRepos()} ile aynı on tür (sorgu tam varlık okumaz). */
+    /** Takım başına aktif izleme sayımları — {@link #monitorRepos()} ile aynı türler (sorgu tam varlık okumaz). */
     private List<java.util.function.Supplier<List<Object[]>>> monitorCounters() {
         List<java.util.function.Supplier<List<Object[]>>> out = new ArrayList<>(List.of(
                 httpRepo::countActiveByTeam, portRepo::countActiveByTeam, pingRepo::countActiveByTeam,
                 dnsRepo::countActiveByTeam, keywordRepo::countActiveByTeam, pageRepo::countActiveByTeam,
                 pageSpeedRepo::countActiveByTeam, scriptedRepo::countActiveByTeam, domainRepo::countActiveByTeam));
         if (dbQueryRepo != null) out.add(dbQueryRepo::countActiveByTeam);
+        if (heartbeatRepo != null) out.add(heartbeatRepo::countActiveByTeam);
         return out;
     }
 
@@ -448,6 +460,8 @@ public class TeamAdminService {
         n += moveMonitors(scriptedRepo, from, to, (m, t) -> m.setTeamId(t));
         n += moveMonitors(domainRepo, from, to, (m, t) -> m.setTeamId(t));
         if (dbQueryRepo != null) n += moveMonitors(dbQueryRepo, from, to, (m, t) -> m.setTeamId(t));
+        // Nabız: canlı durum / anahtar kolonları varlıkta updatable = false — kayıt yalnız yapılandırma kolonlarını yazar
+        if (heartbeatRepo != null) n += moveMonitors(heartbeatRepo, from, to, (m, t) -> m.setTeamId(t));
         moved.put("monitors", n);
         // Bağlantılar ve şablonlar izlemelerle AYNI işlemde taşınır (izleme başka takımın bağlantısına bağlı kalmasın).
         moved.put("dbq_connections", dbConnectionRepo == null ? 0 : dbConnectionRepo.moveTeam(from, to));

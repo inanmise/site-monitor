@@ -676,6 +676,29 @@ Prod 20.211'den eskiyse geçerlidir. Ayrıntı: [`CHANGELOG.md`](../CHANGELOG.md
 - [ ] **(< 20.210)** Görsel aracında bir PNG'yi AVIF'e dönüştürün; sonuç `image/avif` olmalı. Tarayıcı konsolunda CSP
       hatası olmamalı.
 
+### Nabız izleme (12. tür) — bir kerelik
+Nabız izlemeyi getiren sürümden eskiyse geçerlidir. Ayrıntı: [`RUNBOOK.md` → Nabız izleme](RUNBOOK.md#nabız-izleme).
+
+**Öncesi**
+- [ ] **[ENGEL] Ağ geçidi:** NetScaler / Route `POST /api/public/heartbeat/…` isteklerini (gövde ≤ 8 KiB, başlık
+      `X-Heartbeat-Key`) uygulamaya geçirmeli; WAF kuralı bu başlığı ya da yolu kesmemeli. Kurum dışındaki iş sunucuları
+      sinyal gönderecekse dış erişim kuralı ayrıca açılır (yalnız bu yol).
+- [ ] **Kullanıcı duyurusu:** zamanlanmış işler için yeni izleme türü "Nabız izleme". İlk gerçek işleri dağıtım BİTTİKTEN
+      sonra bağlayın: dağıtım sırasında eski sürümlü pod'a düşen sinyal 401 alır.
+
+**Sonrası**
+- [ ] Yol açık mı: `curl -s -o /dev/null -w "%{http_code}\n" -X POST https://<host>/api/public/heartbeat/hb_yok` → **401**
+      (`HEARTBEAT_UNAUTHORIZED`). 404 / 403 / HTML → ağ geçidi kuralı eksik.
+- [ ] Deneme izlemesi: Nabız izleme → Yeni (aralık 1 saat), gösterilen anahtarla `curl -fsS -X POST -H "X-Heartbeat-Key: …"
+      https://<host>/api/public/heartbeat/<kimlik>` → 200; kart "Zamanında". Sonra izlemeyi silin.
+- [ ] Uygulama günlüğünde `Nabız alımı SESSİZ` / `Nabız alımı KAPALI` yok (tüm pod'lar:
+      `kubectl logs $L | grep -E "Nabız alım"`).
+- [ ] **Grafana panosu revizyon 19** (`GrafanaDashboardGenerator.DASHBOARD_REVISION`; nabız izleme panelleri) — Ayarlar →
+      Grafana panosu → JSON indir ve aynı UID ile içe aktarın.
+
+**Geri alma:** tablolar (`heartbeat_monitors`, `heartbeat_events`) ve `heartbeat` ayar grubu kalır, eski sürüm okumaz. Eski
+sürümde işlerin sinyalleri 401 alır ve nabız alarmı açılmaz — geri almadan önce işi bağlı takımlara haber verin.
+
 ### Kapsam ve sürüm
 - [ ] Dağıtılan şey **tag'lenmiş sürüm** (`git checkout v$VERSION`); çalışma ağacındaki commit'lenmemiş iş
       bu dağıtıma dahil değildir.

@@ -35,6 +35,7 @@ import PingMonitorPage from '../components/PingMonitorPage.jsx'
 import PortMonitorPage from '../components/PortMonitorPage.jsx'
 import DnsMonitorPage from '../components/DnsMonitorPage.jsx'
 import DbQueryMonitorPage from '../components/DbQueryMonitorPage.jsx'
+import HeartbeatMonitorPage from '../components/HeartbeatMonitorPage.jsx'
 
 const PAGES = [
   ['Http', HttpMonitorPage, 'getHttpMonitors', (i) => ({ url: `https://h${i}.example.com/`, method: 'GET', status: 'up' })],
@@ -46,6 +47,7 @@ const PAGES = [
   ['Port', PortMonitorPage, 'getPortMonitors', (i) => ({ host: `t${i}.example.com`, port: 443, protocol: 'TCP', status: 'open', standalone: true })],
   ['Dns', DnsMonitorPage, 'getDnsMonitors', (i) => ({ domain: `n${i}.example.com`, record_type: 'A', value: '203.0.113.10', standalone: true })],
   ['DbQuery', DbQueryMonitorPage, 'getDbQueryMonitors', () => ({ purpose: 'Bekleyen sipariş sayısını izler', profile_id: 3, profile: { id: 3, name: 'Sipariş DB', db_type: 'POSTGRESQL', host: 'db.example.com', port: 5432, database_name: 'orders' }, sql_text: 'SELECT count(*) FROM orders', rules: [], status: 'OK', breach_level: 'NONE', last_check: '2026-09-26T09:00:00' })],
+  ['Heartbeat', HeartbeatMonitorPage, 'getHeartbeatMonitors', () => ({ purpose: 'Gece yedeği bitince sinyal gönderir', state: 'UP', has_key: true, key_hint: 'k3Qa', last_success_at: '2026-09-26T09:00:00', last_signal: 'SUCCESS', schedule_mode: 'INTERVAL', interval_seconds: 3600, grace_seconds: 300, allowed_sources: [], can_rotate_key: true })],
 ]
 const N = 12
 const ADD = /^(Yeni Monitör|Yeni İzleme|İzleme Ekle|New Monitor|Add Monitor)$/

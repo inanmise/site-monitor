@@ -187,7 +187,9 @@ class IdentityMaskGateTest {
 
     private static final java.util.regex.Pattern TRACE_PUT = java.util.regex.Pattern.compile(
             "[.]put[(][ ]*\"[^\"]+\"[ ]*,[^;]*?[.]get(IpAddress|UserAgent|IpCity|IpCountry|IpOrg|IpReverseHost"
-                    + "|LastLoginIp|PrevLoginIp|LastFailedLoginIp)[(][)]");
+                    + "|LastLoginIp|PrevLoginIp|LastFailedLoginIp"
+                    // Nabız izlemesi (2026-12-03): sinyal kaynağının IP'si (olay satırı) ve izlemenin son kaynak IP'si
+                    + "|LastSourceIp|SourceIp)[(][)]");
 
     /** Maskeyi kendisi uygulamayan ama güvenli olan üreticiler — gerekçesiyle. Eskiyen istisna da kırmızıdır. */
     private static final Map<String, String> TRACE_ALLOWED = Map.of(
@@ -197,7 +199,10 @@ class IdentityMaskGateTest {
             "AlarmFeedAdminController.java", "alarm akışı çağrı günlüğü: IP / user-agent kişinin değil DIŞ sistemin (izleme "
                     + "ekibi sunucusu); uç yalnız global yönetici (requireGlobal) — maskenin koruduğu görüntüleyici yok",
             "AuditService.java", "fallbackJson yalnız pod içindeki denetim yedek DOSYASININ satırını yazar (veritabanı yazılamazken; "
-                    + "yeniden oynatılıp audit_log'a girer) — hiçbir API yanıtı değil, maskenin koruduğu görüntüleyici yok");
+                    + "yeniden oynatılıp audit_log'a girer) — hiçbir API yanıtı değil, maskenin koruduğu görüntüleyici yok",
+            "EscalationService.java", "withHeartbeatLiveValues nabız POSTASININ gönderim anı bağlamıdır (takım adresi / kişiler); "
+                    + "last_source_ip RESOLVED_CONTEXT_KEYS'te YOK — saklanan context_json'a (alarm uçları) girmez "
+                    + "(HeartbeatAlertMailTest.snapshotWhitelistHasNoKeyMaterial)");
 
     @Test
     @DisplayName("kaynak kapısı: kimlik izini Map satırına koyan her denetleyici / servis IdentityMask'ten geçer (ya da gerekçeli istisna)")
@@ -217,8 +222,23 @@ class IdentityMaskGateTest {
         }
         assertThat(offenders).as("kimlik izini maskesiz döndüren üretici").isEmpty();
         assertThat(producers).as("tarama vakum değil").contains("AdminController.java", "NotificationGroupController.java",
-                "RetentionAdminController.java", "MonitoringController.java", "LoginIssueController.java");
+                "RetentionAdminController.java", "MonitoringController.java", "LoginIssueController.java",
+                "ActivityDetailService.java");   // nabız sinyal satırı (source_ip / user_agent) — etkinlik ayrıntısı
         assertThat(producers).as("eskiyen istisna").containsAll(TRACE_ALLOWED.keySet());
+    }
+
+    @Test
+    @DisplayName("nabız izlemesi (2026-12-03): sinyal kaynağı IP'si ve tarayıcısı kimlik izi alanıdır — satır maskede düşer")
+    void heartbeatSignalTraceIsIdentityField() {
+        assertThat(IdentityMask.FIELDS).contains("source_ip", "last_source_ip", "user_agent");
+        Map<String, Object> payload = Map.of("data", List.of(
+                Map.of("id", 7, "last_source_ip", "192.0.2.77", "name", "gece-yedegi"),
+                Map.of("signal", "SUCCESS", "source_ip", "198.51.100.77", "user_agent", "curl/8.4.0")));
+        String visible = JSON.writeValueAsString(IdentityMask.apply(payload, true, null));
+        assertThat(visible).contains("192.0.2.77").contains("198.51.100.77").contains("curl/8.4.0");   // pozitif kontrol
+        String masked = JSON.writeValueAsString(IdentityMask.apply(payload, false, null));
+        assertThat(masked).doesNotContain("192.0.2.77").doesNotContain("198.51.100.77").doesNotContain("curl/8.4.0")
+                .contains("gece-yedegi").contains("SUCCESS");
     }
 
     @Test

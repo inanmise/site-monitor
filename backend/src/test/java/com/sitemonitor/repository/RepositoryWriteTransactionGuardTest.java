@@ -61,6 +61,7 @@ class RepositoryWriteTransactionGuardTest {
             "PortMonitorRepository#renameGroupForTeam",
             "ScriptedMonitorRepository#renameGroupForTeam",
             "DbQueryMonitorRepository#renameGroupForTeam",      // veritabanı sorgu izlemesi (2026-10-31) — aynı çağıran
+            "HeartbeatMonitorRepository#renameGroupForTeam",    // nabız izleme (2026-11-26) — aynı çağıran
             "AlertEventRepository#renameGroupForTeamAndTypes",
             // Domain yeniden adlandırma — AdminController#updateInventory (@Transactional, satır ~219).
             // Dört tablo aynı anda dönmezse geçmiş eski, envanter yeni domain'i gösterir.

@@ -1,6 +1,7 @@
 package com.sitemonitor.service.monitorcsv;
 
 import com.sitemonitor.model.DbConnectionProfile;
+import com.sitemonitor.model.HeartbeatMonitor;
 import com.sitemonitor.model.NocNotificationGroup;
 import com.sitemonitor.model.NotificationGroup;
 import com.sitemonitor.model.Team;
@@ -8,6 +9,7 @@ import com.sitemonitor.repository.DbConnectionProfileRepository;
 import com.sitemonitor.repository.DbQueryMonitorRepository;
 import com.sitemonitor.repository.DnsMonitorRepository;
 import com.sitemonitor.repository.DomainMonitorRepository;
+import com.sitemonitor.repository.HeartbeatMonitorRepository;
 import com.sitemonitor.repository.HttpMonitorRepository;
 import com.sitemonitor.repository.KeywordMonitorRepository;
 import com.sitemonitor.repository.NocNotificationGroupRepository;
@@ -74,6 +76,7 @@ class MonitorCsvServiceIntegrationTest {
     @Autowired DomainMonitorRepository domainRepo;
     @Autowired ScriptedMonitorRepository scriptedRepo;
     @Autowired DbQueryMonitorRepository dbQueryRepo;
+    @Autowired HeartbeatMonitorRepository heartbeatRepo;
 
     String sfx;
     Team teamA;
@@ -145,6 +148,7 @@ class MonitorCsvServiceIntegrationTest {
             case "domain" -> domainRepo;
             case "scripted" -> scriptedRepo;
             case "dbquery" -> dbQueryRepo;
+            case "heartbeat" -> heartbeatRepo;
             default -> throw new IllegalArgumentException(type);
         };
         return (JpaRepository<Object, Long>) r;
@@ -269,6 +273,19 @@ class MonitorCsvServiceIntegrationTest {
                 b.put("mail_columns_mode", "SELECTED");
                 b.put("mail_subject_template", "{ad}");
             }
+            case "heartbeat" -> {
+                // Nabızda teyit / kurtarma alanı yok (alarm sinyalin kendisiyle açılır / kapanır)
+                b.remove("confirmAttempts");
+                b.remove("recoveryChecks");
+                b.put("purpose", "Gece yedekleme işi\nikinci satır");
+                b.put("schedule_mode", "INTERVAL");
+                b.put("interval_seconds", 900);
+                b.put("windows", List.of(Map.of("days", List.of(1, 2, 3, 4, 5), "from", "08:00", "to", "20:00")));
+                b.put("skip_holidays", true);
+                b.put("grace_seconds", 600);
+                b.put("max_runtime_seconds", 1200);
+                b.put("allowed_sources", List.of("10.0.0.0/8", "192.0.2.5"));
+            }
             default -> throw new IllegalArgumentException(type);
         }
         return b;
@@ -301,10 +318,13 @@ class MonitorCsvServiceIntegrationTest {
             "http", List.of("basic_auth_pass", "custom_headers"),
             "keyword", List.of("basic_auth_pass", "custom_headers"),
             "pagespeed", List.of("basic_auth_pass"),
-            "scripted", List.of("env:TOKEN"));
+            "scripted", List.of("env:TOKEN"),
+            // Nabız anahtarı CSV'de hiç taşınmaz: oluşturulan izleme anahtarsız → her satır bu sırrı listeler
+            "heartbeat", List.of("heartbeat_key"));
 
     @ParameterizedTest(name = "{0}: dışa aktar → kaynağı sil → önizleme (yazmaz) → içe aktar = kaynak; yeniden = değişiklik yok; tek hücre = tek alan")
-    @ValueSource(strings = {"http", "keyword", "page", "pagespeed", "ping", "port", "dns", "domain", "scripted", "dbquery"})
+    @ValueSource(strings = {"http", "keyword", "page", "pagespeed", "ping", "port", "dns", "domain", "scripted", "dbquery",
+            "heartbeat"})
     void roundTrip(String type) throws Exception {
         String name = ("http".equals(type) ? "=CSV Formül " : "CSV " + type + " ") + sfx;
         MonitorCsvWriter.Result created = writer.create(type, sourceBody(type, name), admin);
@@ -351,21 +371,93 @@ class MonitorCsvServiceIntegrationTest {
         MonitorCsvService.ImportResult again = service.importCsv(type, csvB, true, admin);
         assertThat(again.rows().get(0).action()).as("aynı dosya: " + again.rows().get(0).changed()).isEqualTo(MonitorCsvService.A_UNCHANGED);
 
-        // Tek hücre: confirm_attempts 2 → 4 → yalnız o alan
+        // Tek hücre: confirm_attempts 2 → 4 → yalnız o alan (nabızda teyit sütunu yok: grace_seconds 600 → 900)
+        boolean hb = "heartbeat".equals(type);
+        String cell = hb ? "grace_seconds" : "confirm_attempts";
         String changedCsv = MonitorCsvCodec.row(new ArrayList<>(rows(csvB).get(0).keySet()));
         Map<String, String> row = new LinkedHashMap<>(rows(csvB).get(0));
-        row.put("confirm_attempts", "4");
+        row.put(cell, hb ? "900" : "4");
         changedCsv += MonitorCsvCodec.row(new ArrayList<>(row.values()));
         MonitorCsvService.ImportResult upd = service.importCsv(type, changedCsv, true, admin);
         assertThat(upd.rows().get(0).action()).isEqualTo(MonitorCsvService.A_UPDATE);
-        assertThat(upd.rows().get(0).changed()).containsExactly("confirm_attempts");
+        assertThat(upd.rows().get(0).changed()).containsExactly(cell);
         assertThat(upd.rows().get(0).secrets()).as("güncellemede saklı sırlar korunur; yalnız eksik olanlar")
                 .containsExactlyInAnyOrderElementsOf(EXPECTED_SECRETS.getOrDefault(type, List.of()));
         MonitorCsvService.ImportResult updReal = service.importCsv(type, changedCsv, false, admin);
         assertThat(updReal.rows().get(0).status()).as(updReal.rows().get(0).message()).isEqualTo(MonitorCsvService.S_DONE);
         Object stored = service.load(type).stream().filter(e -> teamB.getId().equals(MonitorCsvService.teamOf(e))).findFirst().orElseThrow();
-        assertThat(MonitorCsvSpec.prop("confirmAttempts").apply(stored)).isEqualTo(4);
+        assertThat(MonitorCsvSpec.prop(hb ? "graceSeconds" : "confirmAttempts").apply(stored)).isEqualTo(hb ? 900 : 4);
         assertThat(auditRows()).as("gerçek koşum izleme denetimini yazar").isGreaterThan(auditBefore);
+        if (hb) {
+            // CSV ile oluşan nabız izlemesi DURAKLATILMIŞ ve ANAHTARSIZ; güncelleme anahtara dokunmaz
+            assertThat(rr.paused()).isTrue();
+            HeartbeatMonitor m = (HeartbeatMonitor) stored;
+            assertThat(m.getActive()).isFalse();
+            assertThat(m.getKeyHash()).isNull();
+            assertThat(m.getPublicId()).isNotBlank();
+        }
+    }
+
+    @Test
+    @DisplayName("nabız: dosya active=true + key_set=true + başka ortamın public_id'si yazsa da izleme DURAKLATILMIŞ ve ANAHTARSIZ oluşur; "
+            + "anahtar / özet / ipucu dışa aktarılmaz; anahtarlı izlemenin yeniden içe aktarımı sır istemez, değişiklik yok")
+    void heartbeatCreatedPausedAndKeylessKeyNeverExported() throws Exception {
+        String name = "CSV Nabız " + sfx;
+        String csv = "name,team,group_name,tags,active,interval_seconds,grace_seconds,key_set,public_id,ping_url\n"
+                + name + ",CSV Kaynak " + sfx + ",G,t,true,900,600,true,hb_baskaOrtamKimligi0000,"
+                + "https://uat.example.invalid/api/public/heartbeat/hb_baskaOrtamKimligi0000\n";
+        MonitorCsvService.ImportResult dry = service.importCsv("heartbeat", csv, true, admin);
+        MonitorCsvService.RowResult d = dry.rows().get(0);
+        assertThat(d.action()).as(d.message() + " / " + d.field()).isEqualTo(MonitorCsvService.A_CREATE);
+        assertThat(d.paused()).isTrue();
+        assertThat(d.secrets()).containsExactly(MonitorCsvSpec.SECRET_HEARTBEAT_KEY);
+        assertThat(heartbeatRepo.findAll()).noneMatch(m -> name.equals(m.getName()));
+
+        MonitorCsvService.ImportResult real = service.importCsv("heartbeat", csv, false, dry.planToken(), admin);
+        assertThat(real.rows().get(0).status()).as(real.rows().get(0).message()).isEqualTo(MonitorCsvService.S_DONE);
+        HeartbeatMonitor m = heartbeatRepo.findAll().stream().filter(x -> name.equals(x.getName())).findFirst().orElseThrow();
+        assertThat(m.getActive()).as("dosyadaki active=true yok sayılır — anahtarsız izleme etkin olamaz").isFalse();
+        assertThat(m.getKeyHash()).isNull();
+        assertThat(m.getPublicId()).as("bilgi sütunu public_id taşınmaz — hedef kendi kimliğini üretir")
+                .isNotBlank().isNotEqualTo("hb_baskaOrtamKimligi0000");
+        assertThat(m.getGraceSeconds()).isEqualTo(600);
+
+        // Anahtar verilir (hedefli UPDATE — varlık alanı güncellenemez); dışa aktarımda yalnız key_set=true
+        String hash = "f".repeat(64);
+        jdbc.update("UPDATE heartbeat_monitors SET key_hash = ?, key_hint = ? WHERE id = ?", hash, "…wxyz", m.getId());
+        String out = service.export("heartbeat", admin, teamA.getId(), null).csv();
+        assertThat(out).doesNotContain(hash).doesNotContain("…wxyz").doesNotContain("hbk_");
+        Map<String, String> r = rows(out).get(0);
+        assertThat(r.get(MonitorCsvSpec.H_KEY_SET)).isEqualTo("true");
+        assertThat(r.get(MonitorCsvSpec.H_PUBLIC_ID)).isEqualTo(m.getPublicId());
+        assertThat(r.get(MonitorCsvSpec.H_PING_URL)).endsWith("/api/public/heartbeat/" + m.getPublicId());
+
+        MonitorCsvService.RowResult again = service.importCsv("heartbeat", out, true, admin).rows().get(0);
+        assertThat(again.action()).as(again.changed().toString()).isEqualTo(MonitorCsvService.A_UNCHANGED);
+        assertThat(again.secrets()).as("anahtarı olan izleme sır istemez").isEmpty();
+    }
+
+    @Test
+    @DisplayName("nabız önizleme denetimleri: geçersiz izinli kaynak / tolerans / aralık sütun adıyla satır hatası; ad başka takımda kullanılıyorsa hata")
+    void heartbeatPreviewChecks() {
+        assertThat(writer.create("heartbeat", sourceBody("heartbeat", "CSV Nabız Küresel " + sfx), admin).ok()).isTrue();
+        String head = "name,team,group_name,tags,interval_seconds,grace_seconds,max_runtime_seconds,allowed_sources\n";
+        String csv = head
+                + "N1 " + sfx + ",CSV Hedef " + sfx + ",G,t,900,600,,\"[\"\"intranet.example\"\"]\"\n"
+                + "N2 " + sfx + ",CSV Hedef " + sfx + ",G,t,900,10,,\n"
+                + "N3 " + sfx + ",CSV Hedef " + sfx + ",G,t,30,600,,\n"
+                + "N4 " + sfx + ",CSV Hedef " + sfx + ",G,t,900,600,30,\n"
+                + "CSV Nabız Küresel " + sfx + ",CSV Hedef " + sfx + ",G,t,900,600,,\n"
+                + "N6 " + sfx + ",CSV Hedef " + sfx + ",G,t,900,600,1200,\"[\"\"10.0.0.0/8\"\",\"\"2001:db8::/32\"\"]\"\n";
+        MonitorCsvService.ImportResult r = service.importCsv("heartbeat", csv, true, admin);
+        assertThat(r.rows().get(0).field()).isEqualTo("allowed_sources");
+        assertThat(r.rows().get(1).field()).isEqualTo("grace_seconds");
+        assertThat(r.rows().get(2).field()).isEqualTo("interval_seconds");
+        assertThat(r.rows().get(3).field()).isEqualTo("max_runtime_seconds");
+        assertThat(r.rows().get(4).action()).isEqualTo(MonitorCsvService.A_ERROR);
+        assertThat(r.rows().get(4).field()).isEqualTo("name");
+        assertThat(r.rows().get(5).action()).as(r.rows().get(5).message()).isEqualTo(MonitorCsvService.A_CREATE);
+        assertThat(r.rows().get(5).paused()).isTrue();
     }
 
     @Test

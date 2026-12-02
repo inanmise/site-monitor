@@ -90,6 +90,7 @@ class HolidayCalendarControllerTest {
         // Takvim değişti: tatile bakan sorgu izlemelerinin planı yeniden kurulur
         verify(scheduler, times(1)).dbQueryCalendarChanged();
         verify(scheduler, times(1)).scriptedCalendarChanged();   // k6r D2: zamanlamalı sentetik izlemeler de
+        verify(scheduler, times(1)).heartbeatCalendarChanged();  // nabız izleme (2026-11-26): beklenen an yeniden hesaplanır
 
         when(holidays.replaceAll(any(), any())).thenReturn(new HolidayCalendarService.Change(0, 0, 0, 1));
         mvc.perform(put("/api/admin/holidays").session(session("ADMIN", null))
@@ -99,6 +100,7 @@ class HolidayCalendarControllerTest {
                 anyString(), anyString(), anyString(), any());
         verify(scheduler, times(1)).dbQueryCalendarChanged();   // değişiklik yoksa plan da yeniden kurulmaz
         verify(scheduler, times(1)).scriptedCalendarChanged();   // k6r D2: zamanlamalı sentetik izlemeler de
+        verify(scheduler, times(1)).heartbeatCalendarChanged();  // nabız: değişiklik yoksa çağrılmaz
     }
 
     @Test

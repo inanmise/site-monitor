@@ -98,6 +98,9 @@ class DeferredIndexBuilderTest {
         EXPECTED.put("idx_dnsr_fail", "dns_records(monitor_id, checked_at) WHERE value IS NULL OR value = ''");
         // 2026-11-17 performans incelemesi: Sayfa Hızı ihlal anları listesi izleme başına (taşınabilir)
         EXPECTED.put("idx_psr_monitor_reason_checked", "pagespeed_resources(monitor_id, keep_reason, checked_at)");
+        // Nabız izleme olay serisi (2026-11-26, 12. tür): saklama / küme son sinyali / 24 sa sayımı — taşınabilir. İzleme başına
+        // (monitor_id, received_at) entity indeksi (ad çakışması kapısı: aynı ad iki yerde olamaz)
+        EXPECTED.put("idx_hbe_received_at", "heartbeat_events(received_at)");
     }
     /** TEKİL indeksler — {@code CREATE UNIQUE INDEX …}, {@code ux_} öneki. */
     private static final Set<String> UNIQUE = Set.of("ux_push_eventless_key_user", "ux_der_mon_exp_thr", "ux_audit_seq");
@@ -186,6 +189,16 @@ class DeferredIndexBuilderTest {
             assertThat(tables).as("%s tablosu %s gerçek bir tablo olmalı (yanlış ad sessiz no-op olur)", s.name(), s.table())
                     .contains(s.table());
         }
+    }
+
+    @Test
+    @DisplayName("Nabız olayları: zaman dizini katalogda, izleme başına bileşik dizin entity'de (tek kaynak, ikisi birlikte yok)")
+    void heartbeatEventIndexes_oneSourceEach() throws Exception {
+        assertThat(DeferredIndexBuilder.CATALOG).extracting(Spec::name)
+                .contains("idx_hbe_received_at").doesNotContain("idx_hbe_mon_recv");
+        String entity = Files.readString(MAIN.resolve("model/HeartbeatEvent.java"), StandardCharsets.UTF_8);
+        assertThat(entity).as("izleme başına (monitor_id, received_at) dizini entity'de")
+                .containsPattern("@Index\\s*\\(\\s*name\\s*=\\s*\"idx_hbe_mon_recv\"\\s*,\\s*columnList\\s*=\\s*\"monitor_id,\\s*received_at\"");
     }
 
     @Test

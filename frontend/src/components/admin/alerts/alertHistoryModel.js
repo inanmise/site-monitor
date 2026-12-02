@@ -432,7 +432,7 @@ export const closesAutomatically = (type) => !!type && !MANUAL_CLOSE_TYPES.has(S
 const TYPE_TAB = [
   [/^ACCESSIBILITY$/, 'uptime'],
   [/^HTTP_/, 'http'], [/^DOMAIN_EXPIRY$/, 'http'], [/^DNS_/, 'dns'], [/^PORT_/, 'port'], [/^PING_/, 'ping'], [/^KEYWORD/, 'keyword'],
-  [/^PAGESPEED_/, 'pagespeed'], [/^PAGE_/, 'page'], [/^SCRIPTED_/, 'scripted'], [/^DOMAINMON_/, 'domain'], [/^DBQUERY_/, 'dbquery'],
+  [/^PAGESPEED_/, 'pagespeed'], [/^PAGE_/, 'page'], [/^SCRIPTED_/, 'scripted'], [/^DOMAINMON_/, 'domain'], [/^DBQUERY_/, 'dbquery'], [/^HEARTBEAT_/, 'heartbeat'],
 ]
 export function alertSourceTab(type) {
   const s = String(type || '')

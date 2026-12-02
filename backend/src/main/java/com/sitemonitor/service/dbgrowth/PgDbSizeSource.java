@@ -148,7 +148,16 @@ public class PgDbSizeSource implements DbSizeSource {
 
     @Override
     public List<long[]> hotMonitors(String table, String sinceIso, int limit) {
-        return readJdbc.query("SELECT monitor_id, COUNT(*) FROM " + table + " WHERE checked_at >= ? AND monitor_id IS NOT NULL "
+        return hotMonitors(table, "checked_at", sinceIso, limit);
+    }
+
+    /** Yalnız bilinen zaman kolonları (SQL'e yapıştırıldığı için) — başka bir değer çağıran hatasıdır. */
+    static final java.util.Set<String> HOT_TIME_COLUMNS = java.util.Set.of("checked_at", "received_at");
+
+    @Override
+    public List<long[]> hotMonitors(String table, String timeColumn, String sinceIso, int limit) {
+        if (!HOT_TIME_COLUMNS.contains(timeColumn)) throw new IllegalArgumentException("zaman kolonu: " + timeColumn);
+        return readJdbc.query("SELECT monitor_id, COUNT(*) FROM " + table + " WHERE " + timeColumn + " >= ? AND monitor_id IS NOT NULL "
                 + "GROUP BY monitor_id ORDER BY 2 DESC LIMIT " + Math.max(1, Math.min(limit, 20)),
                 (rs, i) -> new long[]{rs.getLong(1), rs.getLong(2)}, sinceIso);
     }

@@ -74,6 +74,18 @@ class MonitorBulkEditTest {
                 .isEqualTo("interval_seconds");
         assertThat(fieldOf(() -> MonitorBulkEdit.parse(body("type", "http", "action", "interval", "ids", List.of(1), "interval_seconds", "60"))))
                 .isEqualTo("interval_seconds");
+        // Nabız (2026-12-02): beklenen aralık 1 dk – 7 gün (HeartbeatMonitor sınırları)
+        assertThat(MonitorBulkEdit.TYPES).contains("heartbeat");
+        assertThat(MonitorBulkEdit.parse(body("type", "heartbeat", "action", "interval", "ids", List.of(1), "interval_seconds", 7 * 86_400)).intervalSeconds())
+                .isEqualTo(7 * 86_400);
+        assertThat(MonitorBulkEdit.parse(body("type", "heartbeat", "action", "interval", "ids", List.of(1), "interval_seconds", 60)).intervalSeconds())
+                .isEqualTo(60);
+        assertThat(fieldOf(() -> MonitorBulkEdit.parse(body("type", "heartbeat", "action", "interval", "ids", List.of(1), "interval_seconds", 30))))
+                .isEqualTo("interval_seconds");
+        assertThat(fieldOf(() -> MonitorBulkEdit.parse(body("type", "heartbeat", "action", "interval", "ids", List.of(1), "interval_seconds", 7 * 86_400 + 1))))
+                .isEqualTo("interval_seconds");
+        assertThat(MonitorBulkEdit.minInterval("heartbeat")).isEqualTo(com.sitemonitor.model.HeartbeatMonitor.MIN_INTERVAL_SECONDS);
+        assertThat(MonitorBulkEdit.maxInterval("heartbeat")).isEqualTo(com.sitemonitor.model.HeartbeatMonitor.MAX_INTERVAL_SECONDS);
         for (String t : MonitorBulkEdit.TYPES) {
             assertThat(MonitorBulkEdit.minInterval(t)).isPositive();
             assertThat(MonitorBulkEdit.maxInterval(t)).isGreaterThan(MonitorBulkEdit.minInterval(t));

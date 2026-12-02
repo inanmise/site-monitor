@@ -63,7 +63,9 @@ import java.util.function.Predicate;
  *   <li>panoda "down": son kontrol başarısız YA DA açık alarm HIGH/CRITICAL → {@code down}; yalnız UYARI seviyeli açık alarm
  *       (yavaşlık, yaklaşan bitiş) ve son kontrol başarılı → {@code degraded}. Alan adı kaydı izlemesi bir erişim kesintisi
  *       değildir: sorunu en fazla {@code degraded}. Veritabanı sorgu izlemesinde yalnız sorgunun çalıştırılamaması (son
- *       kontrol başarısız ya da açık sorgu hatası alarmı) {@code down}; kural ihlali / yavaş sorgu en fazla {@code degraded};</li>
+ *       kontrol başarısız ya da açık sorgu hatası alarmı) {@code down}; kural ihlali / yavaş sorgu en fazla {@code degraded}.
+ *       Nabız izlemesi (zamanlanmış iş, 2026-11-26) bir İŞ alarmıdır: gecikme / başarısızlık / süre aşımı en fazla
+ *       {@code degraded} (kullanılabilirlik ölçüsü de yok — rollup'a girmez);</li>
  *   <li>aksi → {@code up}.</li>
  * </ol>
  *
@@ -483,6 +485,9 @@ public class StatusPageService {
                 boolean severe = lvl != null && SEVERE_LEVELS.contains(String.valueOf(lvl).toUpperCase(Locale.ROOT));
                 if (!failed && !severe) yield M_DEGRADED;            // yalnız uyarı seviyeli açık alarm
                 if ("domain".equals(row.get("type"))) yield M_DEGRADED;   // kayıt sorunu erişim kesintisi değildir
+                // Nabız (12. tür, 2026-11-26): zamanlanmış işin gecikmesi / başarısızlığı / süre aşımı İŞ alarmıdır (R7) — hizmet
+                // erişilemez demek değildir; seviye ne olursa olsun en fazla degraded.
+                if ("heartbeat".equals(row.get("type"))) yield M_DEGRADED;
                 // Veritabanı sorgusu (2026-10-31 inceleme O4): yalnız sorgunun ÇALIŞTIRILAMAMASI kesintidir (son kontrol
                 // başarısız ya da açık sorgu hatası alarmı); kural ihlali / yavaş sorgu iş göstergesidir — en fazla degraded.
                 if ("dbquery".equals(row.get("type")))

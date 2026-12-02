@@ -37,7 +37,16 @@ class MonitorEndpointGateParityTest {
 
     private static final List<String> TYPES = List.of(
             "Port", "Dns", "Keyword", "Http", "Ping", "Page", "PageSpeed", "Domain", "Scripted",
-            "DbQuery");   // veritabanı sorgu izlemesi (11. tür, 2026-10-31)
+            "DbQuery",    // veritabanı sorgu izlemesi (11. tür, 2026-10-31)
+            "Heartbeat"); // nabız izleme (12. tür, 2026-11-26)
+
+    /**
+     * Bilerek TETİK UCU OLMAYAN türler (gerekçe zorunlu). Nabız pasif türdür: işin kendisi SiteMonitor'e sinyal gönderir;
+     * SiteMonitor bir şeyi ölçmez, "Şimdi kontrol et" anlamsızdır. Bu türde {@code trigger<Tür>} ucu OLMAMALI (biri yanlışlıkla
+     * eklerse kapı kırmızı) ve beklenen sayıdan düşülür.
+     */
+    private static final Map<String, String> NO_TRIGGER = Map.of(
+            "Heartbeat", "pasif tür: iş sinyal gönderir, Şimdi kontrol et yoktur");
 
     /**
      * Fiil → BEKLENEN yetki kuralı.
@@ -72,6 +81,11 @@ class MonitorEndpointGateParityTest {
             String expected = EXPECTED_GATE.get(verb);
             for (String type : TYPES) {
                 int start = indexOfMethod(lines, verb + type);
+                if ("trigger".equals(verb) && NO_TRIGGER.containsKey(type)) {
+                    if (start >= 0) offenders.add(verb + type + " (satır " + (start + 1) + "): bu türün tetik ucu olmamalı — "
+                            + NO_TRIGGER.get(type));
+                    continue;
+                }
                 if (start < 0) continue;          // sayıya girmez → aşağıdaki tam-sayı iddiası kırılır
                 checked++;
                 if (bodyUsesAdminGate(lines, start)) {
@@ -91,7 +105,7 @@ class MonitorEndpointGateParityTest {
         // taşınan uçlardaki bir regresyon sessizce yeşil kalırdı. Eksik uç artık KIRMIZI.
         assertThat(checked)
                 .as("her fiil × tür kombinasyonu bulunmalı; eksikse kapı o ucu hiç ölçmüyor demektir")
-                .isEqualTo(VERBS.size() * TYPES.size());
+                .isEqualTo(VERBS.size() * TYPES.size() - NO_TRIGGER.size());
 
         assertThat(offenders)
                 .as("kardeşlerinden ayrı (daha dar) yetki kuralı kullanan uç: arayüzde açıklamasız "
@@ -153,6 +167,34 @@ class MonitorEndpointGateParityTest {
             recent.add(l);
         }
         return false;
+    }
+
+    /**
+     * Nabız sinyal anahtarı (2026-11-26): anahtarı üreten / yenileyen / eski anahtarı kapatan uçlar YALNIZ izlemenin KENDİ
+     * takımına açıktır ({@code SessionScope.canOperateTeamOwn}) — takım erişim paylaşımı ve 7/24 açmaz (anahtarı değiştirmek
+     * sahibin işini kırar). Uçların İLK yetki kuralı bu olmalı; paylaşımı da sayan {@code canOperateTeam} / {@code canExecuteTeam}
+     * gövdede HİÇ geçmemeli.
+     */
+    @Test
+    @DisplayName("nabız anahtar uçları yalnız kendi takım kapsamıyla açılır (paylaşım / 7/24 değil)")
+    void heartbeatKeyEndpointsUseOwnTeamGate() throws Exception {
+        List<String> lines = Files.readAllLines(SOURCE, StandardCharsets.UTF_8);
+        for (String method : List.of("rotateHeartbeatKey", "revokePreviousHeartbeatKey")) {
+            int start = indexOfMethod(lines, method);
+            assertThat(start).as(method + " bulunamadı").isGreaterThanOrEqualTo(0);
+            String first = null;
+            for (int i = start + 1; i < lines.size(); i++) {
+                String l = lines.get(i);
+                if (l.equals("    }")) break;
+                String t = l.stripLeading();
+                if (t.startsWith("*") || t.startsWith("//") || t.startsWith("/*")) continue;
+                assertThat(l).as(method + ": paylaşımı da sayan kapı kullanılmamalı")
+                        .doesNotContain("canOperateTeam(").doesNotContain("canExecuteTeam(");
+                if (first == null && l.contains("SessionScope.canOperateTeamOwn(")) first = "canOperateTeamOwn";
+                if (first == null && (l.contains("canDeleteTeamResource(") || l.contains("SessionScope.canManage("))) first = "başka";
+            }
+            assertThat(first).as(method + " ilk yetki kuralı").isEqualTo("canOperateTeamOwn");
+        }
     }
 
     @Test

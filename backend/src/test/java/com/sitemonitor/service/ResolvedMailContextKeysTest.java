@@ -65,7 +65,12 @@ class ResolvedMailContextKeysTest {
             Map.entry("resolved_rule_summary",     "withDbQueryResolvedValues — kural özeti (çözüm anı)"),
             Map.entry("resolved_row_count",        "withDbQueryResolvedValues — DbQueryCheck.rowCount (çözüm anı)"),
             Map.entry("resolved_row_count_capped", "withDbQueryResolvedValues — DbQueryCheck.rowCountCapped (çözüm anı)"),
-            Map.entry("resolved_duration_ms",      "withDbQueryResolvedValues — DbQueryCheck.durationMs (çözüm anı)"));
+            Map.entry("resolved_duration_ms",      "withDbQueryResolvedValues — DbQueryCheck.durationMs (çözüm anı)"),
+            // Nabız (12. tür, 2026-11-26): EscalationService.withHeartbeatResolvedValues — çözüm ANINDA izleme satırından;
+            // yalnız sinyal alarm anından sonra geldiyse yazılır (duraklatma / silmeyle kapanışta yok).
+            Map.entry("resolved_hb_signal",          "withHeartbeatResolvedValues — kapanışı getiren sinyal (çözüm anı)"),
+            Map.entry("resolved_hb_arrival_at",      "withHeartbeatResolvedValues — sinyalin varış anı (çözüm anı)"),
+            Map.entry("resolved_hb_late_by_seconds", "withHeartbeatResolvedValues — LATE: beklenen ana göre gecikme (çözüm anı)"));
 
     /** {@code strCtx(ctx, "anahtar")} — şablonun bağlam okuma yüzeyi. */
     private static final Pattern CTX_READ = Pattern.compile("strCtx\\(\\s*ctx\\s*,\\s*\"([a-z0-9_]+)\"");

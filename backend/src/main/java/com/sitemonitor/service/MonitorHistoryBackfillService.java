@@ -51,22 +51,24 @@ public class MonitorHistoryBackfillService {
      * genişlediğinde artır. Yalnız kod düzeltmesi yapıldıysa artırma — gereksiz tam tarama olur.
      *
      * <p>v1: ilk sürüm (8 tür) · v2: PAGESPEED eklendi. DBQUERY (2026-10-31) kapsama girdi ama sürüm ARTIRILMADI: tür
-     * yeni — özellik ÖNCESİ denetim satırı yok, ikinci bir tam tarama boşa olurdu.
+     * yeni — özellik ÖNCESİ denetim satırı yok, ikinci bir tam tarama boşa olurdu. HEARTBEAT (12. tür, 2026-11-26) aynı
+     * gerekçeyle sürüm artırmadan kapsama girdi.
      */
     private static final int BACKFILL_VERSION = 2;
 
     /** Denetimdeki kaynak türü → geçmiş türü. Buraya girmeyen kayıt taşınmaz (sessiz değil: sayılır). */
-    private static final Map<String, String> KIND_BY_RESOURCE = Map.of(
-            "PORT_MONITOR", MonitorHistoryService.PORT,
-            "DNS_MONITOR", MonitorHistoryService.DNS,
-            "KEYWORD_MONITOR", MonitorHistoryService.KEYWORD,
-            "HTTP_MONITOR", MonitorHistoryService.HTTP,
-            "PAGE_MONITOR", MonitorHistoryService.PAGE,
-            "SCRIPTED_MONITOR", MonitorHistoryService.SCRIPTED,
-            "DOMAIN_MONITOR", MonitorHistoryService.DOMAIN,
-            "PING_MONITOR", MonitorHistoryService.PING,
-            "PAGESPEED_MONITOR", MonitorHistoryService.PAGESPEED,
-            "DBQUERY_MONITOR", MonitorHistoryService.DBQUERY);
+    private static final Map<String, String> KIND_BY_RESOURCE = Map.ofEntries(
+            Map.entry("PORT_MONITOR", MonitorHistoryService.PORT),
+            Map.entry("DNS_MONITOR", MonitorHistoryService.DNS),
+            Map.entry("KEYWORD_MONITOR", MonitorHistoryService.KEYWORD),
+            Map.entry("HTTP_MONITOR", MonitorHistoryService.HTTP),
+            Map.entry("PAGE_MONITOR", MonitorHistoryService.PAGE),
+            Map.entry("SCRIPTED_MONITOR", MonitorHistoryService.SCRIPTED),
+            Map.entry("DOMAIN_MONITOR", MonitorHistoryService.DOMAIN),
+            Map.entry("PING_MONITOR", MonitorHistoryService.PING),
+            Map.entry("PAGESPEED_MONITOR", MonitorHistoryService.PAGESPEED),
+            Map.entry("DBQUERY_MONITOR", MonitorHistoryService.DBQUERY),
+            Map.entry("HEARTBEAT_MONITOR", MonitorHistoryService.HEARTBEAT));
 
     /** Denetim olayı → geçmiş olayı. */
     private static final Map<String, String> EVENT_BY_ACTION = Map.of(
@@ -75,17 +77,18 @@ public class MonitorHistoryBackfillService {
             "MONITOR_DELETE", MonitorHistoryService.DELETE);
 
     /** Geçmiş türü → kimlik kolonlarının yazılacağı tablo (ilk oluşturanı kartta göstermek için). */
-    private static final Map<String, String> TABLE_BY_KIND = Map.of(
-            MonitorHistoryService.PORT, "port_monitors",
-            MonitorHistoryService.DNS, "dns_monitors",
-            MonitorHistoryService.KEYWORD, "keyword_monitors",
-            MonitorHistoryService.HTTP, "http_monitors",
-            MonitorHistoryService.PAGE, "page_monitors",
-            MonitorHistoryService.SCRIPTED, "scripted_monitors",
-            MonitorHistoryService.DOMAIN, "domain_monitors",
-            MonitorHistoryService.PING, "ping_monitors",
-            MonitorHistoryService.PAGESPEED, "pagespeed_monitors",
-            MonitorHistoryService.DBQUERY, "dbquery_monitors");
+    private static final Map<String, String> TABLE_BY_KIND = Map.ofEntries(
+            Map.entry(MonitorHistoryService.PORT, "port_monitors"),
+            Map.entry(MonitorHistoryService.DNS, "dns_monitors"),
+            Map.entry(MonitorHistoryService.KEYWORD, "keyword_monitors"),
+            Map.entry(MonitorHistoryService.HTTP, "http_monitors"),
+            Map.entry(MonitorHistoryService.PAGE, "page_monitors"),
+            Map.entry(MonitorHistoryService.SCRIPTED, "scripted_monitors"),
+            Map.entry(MonitorHistoryService.DOMAIN, "domain_monitors"),
+            Map.entry(MonitorHistoryService.PING, "ping_monitors"),
+            Map.entry(MonitorHistoryService.PAGESPEED, "pagespeed_monitors"),
+            Map.entry(MonitorHistoryService.DBQUERY, "dbquery_monitors"),
+            Map.entry(MonitorHistoryService.HEARTBEAT, "heartbeat_monitors"));
 
     private final AuditLogRepository auditRepo;
     private final MonitorChangeLogRepository changeRepo;

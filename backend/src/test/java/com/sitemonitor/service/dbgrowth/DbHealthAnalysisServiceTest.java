@@ -210,6 +210,31 @@ class DbHealthAnalysisServiceTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    @DisplayName("nabız izlemesi (2026-11-26): heartbeat_events received_at ile okunur, sıcak izleme türü heartbeat")
+    void hotMonitorsIncludeHeartbeatEventsWithReceivedAt() {
+        java.util.Map<String, String> columns = new java.util.concurrent.ConcurrentHashMap<>();
+        FakeDbSizeSource src = new FakeDbSizeSource() {
+            @Override public List<long[]> hotMonitors(String table, String timeColumn, String sinceIso, int limit) {
+                columns.put(table, timeColumn);
+                return super.hotMonitors(table, timeColumn, sinceIso, limit);
+            }
+        };
+        src.hot.put("heartbeat_events", List.of(new long[]{42, 9000}));
+        RetentionService retention = mock(RetentionService.class);
+        when(retention.effectiveDays(any())).thenAnswer(inv -> ((RetentionPolicy) inv.getArgument(0)).defaultDays());
+        DbHealthAnalysisService s = new DbHealthAnalysisService(jdbc, src, growth, retention);
+        s.setClock(() -> NOW, nanos::get);
+        Map<String, Object> r = s.run("admin").orElseThrow();
+        assertThat(columns).containsEntry("heartbeat_events", "received_at").containsEntry("port_checks", "checked_at");
+        List<Map<String, Object>> hot = (List<Map<String, Object>>) r.get("hot_monitors");
+        assertThat(hot).hasSize(1);
+        assertThat(hot.get(0).get("table")).isEqualTo("heartbeat_events");
+        assertThat(hot.get(0).get("type")).isEqualTo("heartbeat");
+        assertThat(hot.get(0).get("monitor_id")).isEqualTo(42L);
+    }
+
+    @Test
     @DisplayName("budama: en yeni 50 koşu kalır; 180 günden eskiler silinir")
     void prune() {
         for (int i = 0; i < 60; i++) {

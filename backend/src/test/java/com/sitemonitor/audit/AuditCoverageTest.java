@@ -161,6 +161,19 @@ class AuditCoverageTest {
         EXEMPT.put("OnCallRoutineShareController#addComment", "Nöbet rutini sorun yanıtı: " + routine);
         EXEMPT.put("OnCallRoutineShareController#deleteComment", "Nöbet rutini sorun yanıtı silme: " + routine);
         EXEMPT.put("OnCallRoutineShareController#assign", "Nöbet rutini sorun sorumlusu: " + routine);
+        // Nabız izleme (12. tür, 2026-11-26): genel sinyal alım ucu makinelerden gelir (oturum yok, kişi yok); her kabul edilen
+        // sinyal heartbeat_events'e kendi satırı olarak yazılır — o tablo bu ucun kaydıdır. Ret sebepleri sayaçta
+        // (sitemonitor.heartbeat.ingest.total{outcome}); denetim kaydı yazılsa her dakikalık iş denetimi doldururdu.
+        EXEMPT.put("HeartbeatPingController#success",
+                "Nabız sinyali (başarı) — makine sinyali, oturum / kişi yok; kabul edilen her sinyal heartbeat_events'te kayıtlı, "
+              + "ret sebepleri sayaçta. Denetim yazılsa dakikada bir çalışan her iş denetim günlüğünü doldururdu.");
+        EXEMPT.put("HeartbeatPingController#signal",
+                "Nabız sinyali (start / fail / success) — makine sinyali, heartbeat_events'te kayıtlı (bkz. success).");
+        EXEMPT.put("HeartbeatPingController#wrongMethod",
+                "Nabız ucunda POST dışı yöntem — yalnız 405 + Allow: POST döner, hiçbir durum değişmez (sayaçta bad_request).");
+        EXEMPT.put("MonitoringController#heartbeatSchedulePreview",
+                "Nabız izleme ZAMANLAMA ÖNİZLEMESİ (2026-11-26): sentetik / sayfa hızı önizlemesinin aynısı — sonraki beklenen "
+              + "anları ve son anları saf hesapla bulur, hiçbir kayıt değiştirmez. Kayıt (MONITOR_CREATE / MONITOR_UPDATE) denetlenir.");
     }
 
     /** Bir kaynak dosyadaki metot adı → gövde. */

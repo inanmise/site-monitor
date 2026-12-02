@@ -107,7 +107,8 @@ class RetentionSqlIdentityTest {
                         "pagespeed-checks",    // Sayfa Hızı ölçüm serisi (2026-08)
                         "user-push-deliveries",   // Kişi-webhook teslimat günlüğü (2026-08, 3 yıl saklama)
                         "alarm-feed-requests",    // Alarm akışı dış çağrı günlüğü (2026-10-30, dakikada bir çağrı)
-                        "dbquery-checks");        // Veritabanı sorgu izlemesi çalıştırma serisi (2026-10-31)
+                        "dbquery-checks",         // Veritabanı sorgu izlemesi çalıştırma serisi (2026-10-31)
+                        "heartbeat-events");      // Nabız izleme olay serisi (2026-11-26, dakikalık işte günde ≈ 2880 satır)
     }
 
     @Test

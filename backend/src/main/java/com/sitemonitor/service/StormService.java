@@ -110,6 +110,10 @@ public class StormService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.repository.DbQueryMonitorRepository dbQueryRepo;
 
+    /** Nabız izlemesi (12. tür, 2026-11-26) — yalnız grup çözümü için; fırtına ÜYESİ değil (R7), paydaya girmez. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.HeartbeatMonitorRepository heartbeatRepo;
+
     /** Kişi-push kanalı — alan enjeksiyonu (constructor/test büyütmemek için, pageRepo deseni).
      *  Fırtına yolunda push HİÇ YOKTU: ürünün en ciddi olayında (12 monitör birden düştü) yalnız
      *  kişi-push'u kullanan nöbetçi hiçbir bildirim almıyordu. null-güvenli çağrılır. */
@@ -1136,6 +1140,9 @@ public class StormService {
                     + (pageSpeedRepo != null ? pageSpeedRepo.countByActiveTrue() : 0)
                     // Veritabanı sorgusu: DBQUERY_FAIL storm ÜYESİ (DOWN_ALERT_TYPES içinde) → paydada da olmalı.
                     + (dbQueryRepo != null ? dbQueryRepo.countByActiveTrue() : 0);
+            // Nabız izlemesi (12. tür) BİLEREK YOK (R7): HEARTBEAT_* iş alarmıdır, DOWN_ALERT_TYPES dışında → fırtına üyesi
+            // olamaz; paydaya eklemek yüzde eşiğini şişirip gerçek kesinti fırtınasını geciktirirdi. "Yeni _FAIL türü" refleksiyle
+            // eklemeyin — kapı: HeartbeatNotAnOutageGateTest + StormServiceTest.everyStormMemberTypeHasADenominatorSource.
         } catch (Exception e) {
             return cachedTotal > 0 ? cachedTotal : 0;
         }
@@ -1168,6 +1175,7 @@ public class StormService {
                     + (scriptedRepo != null ? scriptedRepo.countByTeamIdAndActiveTrue(teamId) : 0)
                     + (pageSpeedRepo != null ? pageSpeedRepo.countByTeamIdAndActiveTrue(teamId) : 0)
                     + (dbQueryRepo != null ? dbQueryRepo.countByTeamIdAndActiveTrue(teamId) : 0);
+            // Nabız (12. tür) bilerek yok — totalActiveMonitors'taki R7 notu.
         } catch (Exception e) {
             return c != null ? c[0] : 0;
         }
@@ -1237,6 +1245,7 @@ public class StormService {
             + " UNION ALL SELECT team_id, COUNT(*) FROM scripted_monitors WHERE active = true AND team_id IS NOT NULL GROUP BY team_id"
             + " UNION ALL SELECT team_id, COUNT(*) FROM pagespeed_monitors WHERE active = true AND team_id IS NOT NULL GROUP BY team_id"
             + " UNION ALL SELECT team_id, COUNT(*) FROM dbquery_monitors WHERE active = true AND team_id IS NOT NULL GROUP BY team_id"
+            // heartbeat_monitors BİLEREK YOK (R7): nabız alarmı fırtına üyesi değil — totalActiveMonitors notu.
             + ") x GROUP BY team_id";
     private volatile Map<Long, Long> activeByTeam;
     private volatile long activeByTeamAtMs;
@@ -1776,6 +1785,10 @@ public class StormService {
                         pageSpeedRepo != null ? pageSpeedRepo.findFirstByUrlOrderByIdAsc(d).map(m -> m.getGroupName()).orElse(null) : null;
                 case EscalationService.TYPE_DBQUERY_FAIL, EscalationService.TYPE_DBQUERY_THRESHOLD, EscalationService.TYPE_DBQUERY_SLOW ->
                         dbQueryRepo != null ? dbQueryRepo.findFirstByNameOrderByIdAsc(d).map(m -> m.getGroupName()).orElse(null) : null;
+                // Nabız (12. tür): fırtına kapısı (DOWN_ALERT_TYPES) buraya hiç ulaştırmaz — DBQUERY_THRESHOLD gibi zararsız eşleme,
+                // ileride grup çözümü başka bir yerden çağrılırsa "Grupsuz" kovaya düşmesin.
+                case EscalationService.TYPE_HEARTBEAT_LATE, EscalationService.TYPE_HEARTBEAT_FAIL, EscalationService.TYPE_HEARTBEAT_OVERRUN ->
+                        heartbeatRepo != null ? heartbeatRepo.findFirstByNameOrderByIdAsc(d).map(m -> m.getGroupName()).orElse(null) : null;
                 // Yavaşlık da AYNI monitörden gelir: türü ayrı tutup grubu çözmemek alarmı
                 // "Grupsuz" fırtına kovasına düşürürdü (Sayfa/Sentetik aileleri gibi çiftli).
                 case EscalationService.TYPE_PING_DOWN, EscalationService.TYPE_PING_SLOW ->
@@ -1819,6 +1832,9 @@ public class StormService {
             case EscalationService.TYPE_DBQUERY_FAIL, EscalationService.TYPE_DBQUERY_THRESHOLD, EscalationService.TYPE_DBQUERY_SLOW ->
                     dbQueryRepo == null ? null
                     : dbQueryRepo.findById(id).map(m -> Optional.ofNullable(m.getGroupName())).orElse(null);
+            case EscalationService.TYPE_HEARTBEAT_LATE, EscalationService.TYPE_HEARTBEAT_FAIL, EscalationService.TYPE_HEARTBEAT_OVERRUN ->
+                    heartbeatRepo == null ? null
+                    : heartbeatRepo.findById(id).map(m -> Optional.ofNullable(m.getGroupName())).orElse(null);
             case EscalationService.TYPE_PING_DOWN, EscalationService.TYPE_PING_SLOW ->
                     pingRepo.findById(id).map(m -> Optional.ofNullable(m.getGroupName())).orElse(null);
             case EscalationService.TYPE_DNS_FAILURE ->
@@ -2955,6 +2971,7 @@ public class StormService {
             case EscalationService.TYPE_SCRIPTED_FAIL -> "Sentetik Senaryo Başarısız";
             case EscalationService.TYPE_PAGESPEED_DOWN-> "Sayfa Hızı Erişilemez";
             case EscalationService.TYPE_DBQUERY_FAIL  -> "Veritabanı Sorgusu Çalıştırılamıyor";
+            // HEARTBEAT_* BİLEREK YOK (R7): nabız alarmı DOWN_ALERT_TYPES dışında, fırtına kök nedeni olamaz.
             case "MIXED"                              -> "Karışık (çok tipli)";
             default                                   -> "Kesinti";
         };

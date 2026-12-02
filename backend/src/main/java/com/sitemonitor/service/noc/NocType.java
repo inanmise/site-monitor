@@ -8,7 +8,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 7/24 bildirimi taşıyan on bir izleme türü — sözleşmedeki tür anahtarları ({@code SSL}, {@code PING}, …).
+ * 7/24 bildirimi taşıyan on iki izleme türü — sözleşmedeki tür anahtarları ({@code SSL}, {@code PING}, …).
  *
  * <p>Her tür, NOC akışının ihtiyaç duyduğu bütün eşlemeleri TEK yerde taşır: tablo, arayüz sekmesi (derin
  * bağlantı), etkinlik günlüğü türü, değişiklik geçmişi türü, denetim kaynağı ve yazma izni. Bir eşlemenin
@@ -39,7 +39,10 @@ public enum NocType {
             "DOMAIN_MONITOR", "monitoring.crud", "Alan Adı"),
     // Veritabanı sorgu izlemesi (11. tür, 2026-10-31).
     DBQUERY("dbquery_monitors", "dbquery", ActivityLogService.DBQUERY, MonitorHistoryService.DBQUERY,
-            "DBQUERY_MONITOR", "monitoring.crud", "Veritabanı Sorgusu");
+            "DBQUERY_MONITOR", "monitoring.crud", "Veritabanı Sorgusu"),
+    // Nabız izlemesi (12. tür, 2026-11-26) — zamanlanmış işin sinyali. Hedef = izleme adı (alarm anahtarı, küresel tekil).
+    HEARTBEAT("heartbeat_monitors", "heartbeat", ActivityLogService.HEARTBEAT, MonitorHistoryService.HEARTBEAT,
+            "HEARTBEAT_MONITOR", "monitoring.crud", "Nabız İzleme");
 
     public final String table;
     /** Arayüz sekmesi — {@code ?tab=<sekme>&monitor=<id>} (SSL: {@code &domain=}). */
@@ -86,6 +89,7 @@ public enum NocType {
         if (t.startsWith("PAGE_")) return PAGE;
         if (t.startsWith("SCRIPTED_")) return SCRIPTED;
         if (t.startsWith("DBQUERY_")) return DBQUERY;
+        if (t.startsWith("HEARTBEAT_")) return HEARTBEAT;
         if (t.startsWith("PORT_")) return PORT;
         if (t.startsWith("DNS_")) return DNS;
         if (t.equals(EscalationService.TYPE_KEYWORD) || t.startsWith("KEYWORD_")) return KEYWORD;

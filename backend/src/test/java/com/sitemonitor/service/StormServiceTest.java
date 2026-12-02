@@ -364,6 +364,35 @@ class StormServiceTest {
     }
 
     @Test
+    @DisplayName("Nabız (12. tür, R7): HEARTBEAT_* fırtına üyesi DEĞİL — evaluate bireysel gönderir, paydaya nabız izlemesi girmez, "
+            + "takım paydası SQL'i heartbeat_monitors okumaz")
+    void heartbeatIsNotCounted() {
+        enabledAccountWide();
+        com.sitemonitor.repository.HeartbeatMonitorRepository hbRepo =
+                mock(com.sitemonitor.repository.HeartbeatMonitorRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(storm, "heartbeatRepo", hbRepo);
+        for (String t : EscalationService.HEARTBEAT_ALERT_TYPES) {
+            assertThat(EscalationService.DOWN_ALERT_TYPES).as(t).doesNotContain(t);
+            assertThat(REPO_FIELD_BY_ALERT_TYPE).as(t).doesNotContainKey(t);
+            AlertEvent e = down(1, t, 7L);
+            assertThat(storm.evaluate(e, null)).as(t).isEqualTo(StormService.StormAction.SEND_INDIVIDUAL);
+        }
+        verifyNoInteractions(stormRepo);
+        // Payda: nabız deposu HİÇ sorulmaz (kuruluş ve takım paydası)
+        injectFieldRepos();
+        stubTotalMonitors(2, 2, 2, 2, 2, 2, 2);
+        when(hbRepo.countByActiveTrue()).thenReturn(1_000L);
+        when(hbRepo.countByTeamIdAndActiveTrue(anyLong())).thenReturn(1_000L);
+        assertThat(storm.totalActiveMonitors()).isEqualTo(14L);
+        storm.totalActiveMonitorsForTeam(7L);
+        verify(hbRepo, never()).countByActiveTrue();
+        verify(hbRepo, never()).countByTeamIdAndActiveTrue(anyLong());
+        assertThat(StormService.SQL_ACTIVE_BY_TEAM).doesNotContain("heartbeat_monitors");
+        // Kök neden etiketi yalnız DOWN türleri listeler — nabız genel "Kesinti" dalına bile ulaşmaz (fırtına kurulamaz)
+        assertThat(EscalationService.HEARTBEAT_ALERT_TYPES).noneMatch(EscalationService.DOWN_ALERT_TYPES::contains);
+    }
+
+    @Test
     @DisplayName("Payda sentetik, sayfa ve sayfa hızı izlemelerini de sayar")
     void denominatorIncludesPageAndScripted() {
         injectFieldRepos();

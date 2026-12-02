@@ -289,6 +289,11 @@ class AlertForwardRoutingTest {
         assertThat(AlertForwardService.typeKeyOfAlert("KEYWORD_CHANGED")).isEqualTo("keyword");
         assertThat(AlertForwardService.typeKeyOfAlert("PAGESPEED_SLOW")).isEqualTo("pagespeed");
         assertThat(AlertForwardService.typeKeyOfAlert("DBQUERY_THRESHOLD")).isEqualTo("dbquery");
+        // Nabız (12. tür, 2026-11-26): üç tür de "heartbeat" kapsamına düşer (iletim "tür" seçimi)
+        assertThat(AlertForwardService.typeKeyOfAlert("HEARTBEAT_LATE")).isEqualTo("heartbeat");
+        assertThat(AlertForwardService.typeKeyOfAlert("HEARTBEAT_FAIL")).isEqualTo("heartbeat");
+        assertThat(AlertForwardService.typeKeyOfAlert("HEARTBEAT_OVERRUN")).isEqualTo("heartbeat");
+        assertThat(AlertForwardService.TYPE_KEYS).contains("heartbeat");
         assertThat(AlertForwardService.typeKeyOfAlert("DOMAINMON_EXPIRY")).isEqualTo("domain");
         assertThat(AlertForwardService.typeKeyOfAlert("NOPE")).isNull();
         for (String k : AlertForwardService.TYPE_KEYS) {

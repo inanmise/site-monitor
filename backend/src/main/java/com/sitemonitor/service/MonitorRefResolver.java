@@ -44,6 +44,9 @@ public class MonitorRefResolver {
     /** Veritabanı sorgu izlemesi (11. tür, 2026-10-31) — alan enjeksiyonu: elle kurulan testler değişmesin; yokken aile çözülmez. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.repository.DbQueryMonitorRepository dbQueryMonitorRepo;
+    /** Nabız izlemesi (12. tür, 2026-11-26) — alan enjeksiyonu (dbquery emsali): yokken aile çözülmez. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.HeartbeatMonitorRepository heartbeatMonitorRepo;
 
     /**
      * Dar sütunlu okuma (performans 2026-11-06, PF2 #1): aile başına yalnız {@code (anahtar, ad, id)} — tam varlık listesi
@@ -56,17 +59,25 @@ public class MonitorRefResolver {
 
     /** Aile → (varlık, anahtar alanı, silinmiş satır süzgeci). Anahtar alanı {@link #resolve}'un eski {@code index} çağrılarıyla aynı. */
     private record RefSource(String entity, String keyField, boolean softDelete) {}
-    private static final Map<String, RefSource> REF_SOURCES = Map.of(
-            "http",      new RefSource("HttpMonitor",      "url",    false),
-            "port",      new RefSource("PortMonitor",      "host",   true),
-            "keyword",   new RefSource("KeywordMonitor",   "url",    false),
-            "ping",      new RefSource("PingMonitor",      "host",   false),
-            "dns",       new RefSource("DnsMonitor",       "domain", true),
-            "domain",    new RefSource("DomainMonitor",    "domain", false),
-            "page",      new RefSource("PageMonitor",      "url",    false),
-            "scripted",  new RefSource("ScriptedMonitor",  "name",   false),
-            "pagespeed", new RefSource("PageSpeedMonitor", "url",    false),
-            "dbquery",   new RefSource("DbQueryMonitor",   "name",   false));
+    private static final Map<String, RefSource> REF_SOURCES = Map.ofEntries(
+            Map.entry("http",      new RefSource("HttpMonitor",      "url",    false)),
+            Map.entry("port",      new RefSource("PortMonitor",      "host",   true)),
+            Map.entry("keyword",   new RefSource("KeywordMonitor",   "url",    false)),
+            Map.entry("ping",      new RefSource("PingMonitor",      "host",   false)),
+            Map.entry("dns",       new RefSource("DnsMonitor",       "domain", true)),
+            Map.entry("domain",    new RefSource("DomainMonitor",    "domain", false)),
+            Map.entry("page",      new RefSource("PageMonitor",      "url",    false)),
+            Map.entry("scripted",  new RefSource("ScriptedMonitor",  "name",   false)),
+            Map.entry("pagespeed", new RefSource("PageSpeedMonitor", "url",    false)),
+            Map.entry("dbquery",   new RefSource("DbQueryMonitor",   "name",   false)),
+            // Nabız (12. tür): alarm anahtarı = izleme adı (tüm takımlarda tekil)
+            Map.entry("heartbeat", new RefSource("HeartbeatMonitor", "name",   false)));
+
+    /** İsteğe bağlı depolu aile (alan enjeksiyonu) bean yokken çözülmez — elle kurulan testlerde JPQL varlık adı bile yok olabilir. */
+    private boolean familyUnavailable(String fam) {
+        return ("dbquery".equals(fam) && dbQueryMonitorRepo == null)
+                || ("heartbeat".equals(fam) && heartbeatMonitorRepo == null);
+    }
 
     /** {@code (anahtar, ad, id)} satırları — kimliğe göre sıralı; silinmiş Port/DNS satırı yok. */
     private Map<String, Object[]> refIndex(RefSource src) {
@@ -91,8 +102,7 @@ public class MonitorRefResolver {
         Map<String, Map<String, List<Object[]>>> out = new HashMap<>();
         for (Map.Entry<String, ? extends java.util.Collection<String>> e : keysByFamily.entrySet()) {
             RefSource src = REF_SOURCES.get(e.getKey());
-            if (src == null || e.getValue() == null || e.getValue().isEmpty()
-                    || ("dbquery".equals(e.getKey()) && dbQueryMonitorRepo == null)) continue;
+            if (src == null || e.getValue() == null || e.getValue().isEmpty() || familyUnavailable(e.getKey())) continue;
             List<String> keys = new java.util.ArrayList<>(new java.util.LinkedHashSet<>(e.getValue()));
             keys.removeIf(java.util.Objects::isNull);
             Map<String, List<Object[]>> byKey = new HashMap<>();
@@ -220,7 +230,7 @@ public class MonitorRefResolver {
         if (em != null) {
             for (String fam : fams) {
                 RefSource src = REF_SOURCES.get(fam);
-                if (src == null || ("dbquery".equals(fam) && dbQueryMonitorRepo == null)) continue;
+                if (src == null || familyUnavailable(fam)) continue;
                 idx.put(fam, refIndex(src));
             }
             return refs(events, idx, byEvent);
@@ -238,6 +248,8 @@ public class MonitorRefResolver {
         if (fams.contains("pagespeed")) idx.put("pagespeed", index(pageSpeedMonitorRepo.findAll(), m -> m.getUrl(),    m -> m.getName(), m -> m.getId()));
         if (fams.contains("dbquery") && dbQueryMonitorRepo != null)
             idx.put("dbquery", index(dbQueryMonitorRepo.findAll(), m -> m.getName(), m -> m.getName(), m -> m.getId()));
+        if (fams.contains("heartbeat") && heartbeatMonitorRepo != null)
+            idx.put("heartbeat", index(heartbeatMonitorRepo.findAll(), m -> m.getName(), m -> m.getName(), m -> m.getId()));
         return refs(events, idx, byEvent);
     }
 
@@ -256,8 +268,10 @@ public class MonitorRefResolver {
         if (ref == null) return p;
         // Genel Bakış canlı sekme geçişinde `domain` paramını uygular (App onNav); `q` yalnız ilk yüklemede okunur (QA ISSUE-001).
         if ("cert".equals(ref.family())) { if (domain != null && !domain.isBlank()) p.put("domain", domain); return p; }
-        // Ad anahtarlı aileler (sentetik, veritabanı sorgusu): ad yalnız takım içinde tekil — derin bağlantı kimlikle verilmez
-        if (ref.monitorId() != null && !"scripted".equals(ref.family()) && !"dbquery".equals(ref.family())) p.put("monitor", ref.monitorId());
+        // Ad anahtarlı aileler (sentetik, veritabanı sorgusu, nabız): derin bağlantı kimlikle verilmez (ad anahtarlı ailelerin
+        // ortak kuralı — sayfa adı arama kutusuyla bulur)
+        if (ref.monitorId() != null && !"scripted".equals(ref.family()) && !"dbquery".equals(ref.family())
+                && !"heartbeat".equals(ref.family())) p.put("monitor", ref.monitorId());
         return p;
     }
 
@@ -281,6 +295,7 @@ public class MonitorRefResolver {
         if (type.startsWith("PAGE_"))      return "page";
         if (type.startsWith("SCRIPTED_"))  return "scripted";
         if (type.startsWith("DBQUERY_"))   return "dbquery";
+        if (type.startsWith("HEARTBEAT_")) return "heartbeat";
         if ("HTTP_DOWN".equals(type) || "HTTP_SSL".equals(type) || "HTTP_SLOW".equals(type) || "DOMAIN_EXPIRY".equals(type)) return "http";
         return "cert";
     }
@@ -291,6 +306,7 @@ public class MonitorRefResolver {
             case "ping" -> "ping"; case "dns" -> "dns";  case "domain" -> "domain";
             case "page" -> "page"; case "scripted" -> "scripted"; case "pagespeed" -> "pagespeed";
             case "dbquery" -> "dbquery";
+            case "heartbeat" -> "heartbeat";
             default -> "dashboard";
         };
     }

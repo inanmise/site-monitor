@@ -345,24 +345,26 @@ describe('Nav — çok takımlı kullanıcı', () => {
 })
 
 describe('Nav — İzleme alt grupları akordeon (2026-11-05; tekli 2026-11-26)', () => {
-  const GROUPS = ['nav.secAvailability', 'nav.secDomainDns', 'nav.secContent', 'nav.secData']
+  const GROUPS = ['nav.secAvailability', 'nav.secDomainDns', 'nav.secContent', 'nav.secData', 'nav.secJobs']
   const subTrigger = (container, key) => container.querySelector(`[data-nav-subgroup-trigger="${key}"]`)
   const subList = (container, key) => container.querySelector(`[data-nav-subgroup="${key}"] [data-slot="nav-subgroup-list"]`)
   afterEach(() => { try { localStorage.removeItem('nav-subsection-open'); localStorage.removeItem('nav-section-open') } catch { /* yok */ } })
 
-  it('dört alt grup sırayla, her biri kendi ikonu ve sekmeleriyle; İzleme Panosu ve Durum Sayfası gruba girmez', () => {
+  it('beş alt grup sırayla (Zamanlanmış işler 2026-11-26), her biri kendi ikonu ve sekmeleriyle; İzleme Panosu ve Durum Sayfası gruba girmez', () => {
     const { container } = render(withSidebar(<Nav {...DEFAULT_PROPS} />))
     const triggers = [...container.querySelectorAll('[data-nav-subgroup-trigger]')]
     expect(triggers.map((b) => b.getAttribute('data-nav-subgroup-trigger'))).toEqual(GROUPS)
     expect(triggers.map((b) => b.textContent)).toEqual([
       expect.stringMatching(/Erişilebilirlik|Availability/), expect.stringMatching(/Alan Adı ve DNS|Domains and DNS/),
-      expect.stringMatching(/İçerik ve Deneyim|Content and experience/), expect.stringMatching(/Veri ve iş kuralları|Data and business rules/)])
-    expect(triggers.map(iconName)).toEqual(['lucide-radio-tower', 'lucide-earth', 'lucide-app-window', 'lucide-database-zap'])
+      expect.stringMatching(/İçerik ve Deneyim|Content and experience/), expect.stringMatching(/Veri ve iş kuralları|Data and business rules/),
+      expect.stringMatching(/Zamanlanmış işler|Scheduled jobs/)])
+    expect(triggers.map(iconName)).toEqual(['lucide-radio-tower', 'lucide-earth', 'lucide-app-window', 'lucide-database-zap', 'lucide-timer'])
     const tabsOf = (key) => [...subList(container, key).querySelectorAll('[data-tour]')].map((b) => b.getAttribute('data-tour'))
     expect(tabsOf('nav.secAvailability')).toEqual(['nav-tab-http', 'nav-tab-ping', 'nav-tab-port'])
     expect(tabsOf('nav.secDomainDns')).toEqual(['nav-tab-dns', 'nav-tab-domain'])
     expect(tabsOf('nav.secContent')).toEqual(['nav-tab-keyword', 'nav-tab-page', 'nav-tab-pagespeed', 'nav-tab-scripted'])
     expect(tabsOf('nav.secData')).toEqual(['nav-tab-dbquery'])
+    expect(tabsOf('nav.secJobs')).toEqual(['nav-tab-heartbeat'])
     for (const id of ['monitoring', 'status']) expect(tabButton(container, id).closest('[data-nav-subgroup]')).toBeNull()
     // Başlık gerçek bir düğme (klavye odağına girer), alt menünün içinde
     triggers.forEach((b) => { expect(b.tagName).toBe('BUTTON'); expect(b.closest('[data-sidebar="menu-sub"]')).not.toBeNull() })
@@ -631,7 +633,7 @@ describe('Nav — ikon kipi: ipuçları ve yana açılan bölüm menüsü', () =
     pressMenuTrigger(mon)
     const menu = screen.getByRole('menu')
     expect(within(menu).getByText(/^(Availability|Erişilebilirlik)$/)).toBeInTheDocument()
-    expect(within(menu).getAllByRole('menuitem')).toHaveLength(12)   // 10 tür (Veritabanı sorgusu 2026-10-31) + İzleme Panosu (2026-09-30) + Durum Sayfası (2026-10-01)
+    expect(within(menu).getAllByRole('menuitem')).toHaveLength(13)   // 11 tür (Veritabanı sorgusu 2026-10-31, Nabız 2026-11-26) + İzleme Panosu (2026-09-30) + Durum Sayfası (2026-10-01)
     fireEvent.click(within(menu).getByRole('menuitem', { name: /^Ping$/ }))
     expect(onTabChange).toHaveBeenCalledWith('ping')
   })

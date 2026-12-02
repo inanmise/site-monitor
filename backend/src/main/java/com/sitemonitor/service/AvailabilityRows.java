@@ -39,6 +39,13 @@ public final class AvailabilityRows {
 
     private static final String PLANNED = NOT_MANUAL + " AND " + NOT_RECHECK;
 
+    /**
+     * Nabız olayının SONUÇ satırı (12. tür, 2026-11-26): SUCCESS / FAIL / MISSED. START bir sonuç değildir ({@code ok} NULL),
+     * OVERRUN bir çalışmanın ARA hâlidir (çalışma sonra SUCCESS / FAIL ya da MISSED ile ayrıca sonuçlanır — iki kez sayılmasın;
+     * {@code HeartbeatEventRepository.weeklyStatsByMonitor} ile aynı küme). Elle / teyit satırı yoktur (pasif tür).
+     */
+    static final String HEARTBEAT_RESULT = "signal IN ('SUCCESS', 'FAIL', 'MISSED')";
+
     /** Tablo → satır süzgeci (öncü {@code AND} yok). Listede olmayan tablo: her satır sayılır. */
     static final Map<String, String> COUNTED = Map.ofEntries(
             Map.entry("http_checks", PLANNED),
@@ -50,6 +57,9 @@ public final class AvailabilityRows {
             Map.entry("scripted_checks", PLANNED),
             Map.entry("pagespeed_checks", PLANNED),
             Map.entry("dbquery_checks", PLANNED),
+            // Nabız: kart "zamanında %"ı ve trendi (MonitorSparklineService) — saatlik / günlük erişilebilirlik özeti YOK
+            // (plan Q9: zamanında oranı bir erişilebilirlik ölçüsü değil).
+            Map.entry("heartbeat_events", HEARTBEAT_RESULT),
             // DNS teyit / kurtarma yeniden kontrolleri satır yazmaz (yalnız elle kontrol yazar).
             Map.entry("dns_records", NOT_MANUAL),
             // Alan adı kaydının erişilebilirlik özeti / kart SLA'sı yok — tutarlılık için (gelecekte bir okuyucu çıkarsa).

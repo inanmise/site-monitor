@@ -50,7 +50,7 @@ public final class GrafanaDashboardGenerator {
      * Pano içerik revizyonu — içerik (panel, sorgu, değişken) değişen HER sürümde artır ve
      * {@code src/test/resources/grafana/dashboard-content.sha256} dosyasını güncelle (kapı mesajı yeni satırı yazar).
      */
-    public static final int DASHBOARD_REVISION = 18;
+    public static final int DASHBOARD_REVISION = 19;
     /** "Kritik / yüksek alarm açıldı" anotasyonunun penceresi (sn) — açılış zamanı bu kadar yeni olan alarmlar. */
     static final int ALERT_OPENED_WINDOW_S = 900;
     /** Aktarıcı tazelik eşiği (sn) — sunucunun {@code max(180, 3 × refresh-seconds)} kuralının varsayılan değeri. */
@@ -88,6 +88,8 @@ public final class GrafanaDashboardGenerator {
         TYPE_LABELS.put("pagespeed", new String[]{"Sayfa hızı", "Page speed"});
         TYPE_LABELS.put("scripted", new String[]{"Sentetik (k6)", "Synthetic (k6)"});
         TYPE_LABELS.put("dbquery", new String[]{"Veritabanı sorgusu", "Database query"});
+        // 2026-12-02 (revizyon 19): 12. tür — nabız izleme (zamanlanmış işin kendi gönderdiği sinyal)
+        TYPE_LABELS.put("heartbeat", new String[]{"Nabız (zamanlanmış iş)", "Heartbeat (scheduled job)"});
     }
 
     /**
@@ -1410,6 +1412,7 @@ public final class GrafanaDashboardGenerator {
             baselineAdoption();
             scriptedRuns();
             pageSpeed();
+            heartbeat();
         }
 
         /**
@@ -1606,6 +1609,131 @@ public final class GrafanaDashboardGenerator {
                     {0, t("Eşik içinde", "Within budget"), GREEN}, {1, t("Aştı", "Over budget"), AMBER}})));
             table.sortBy(t("Yükleme", "Load"), true);
             add(table);
+        }
+
+        /**
+         * Nabız izleme (revizyon 19, 2026-12-02 — 12. tür): zamanlanmış işlerin kendi gönderdiği sinyallere göre durum
+         * (geç kalan / başarısız / süre aşımı / anahtarsız), durumlar zaman içinde, son 24 saatin sinyalleri, genel sinyal
+         * ucunun reddettiği istekler (pod başına birikimli sayaç → {@code rate}) ve alım sessizliği koruması (yalnız tarama
+         * lideri yazar). Toplamlar takım süzgecine uyar, tür süzgecinden bağımsızdır (yalnız nabız). Kaynak okunamazsa
+         * "veri yok" (sahte 0 yok; kaynaklar {@code heartbeat} / {@code heartbeat_signals}). Nabız alarmı bir İŞ alarmıdır,
+         * kesinti değildir — erişilebilirlik panellerine girmez.
+         */
+        void heartbeat() {
+            String mons = MonitoringMetricNames.HEARTBEAT_MONITORS;
+            String HL = "team, team_id, state";
+            add(stat(t("Nabız — geç kalan", "Heartbeat — late"),
+                    t("Beklenen sinyali tolerans süresi içinde gelmeyen ETKİN nabız izlemeleri (iş çalışmadı ya da sinyal "
+                                    + "gönderemedi). Takım süzgecine uyar, tür süzgecinden bağımsızdır. Veri yoksa kaynak okunamadı.",
+                            "ACTIVE heartbeat monitors whose expected signal did not arrive within the grace period (the job did not "
+                                    + "run or could not send its signal). Follows the team filter, not the type filter. No data means the "
+                                    + "source could not be read."),
+                    guard("sum(max by (" + HL + ") (" + metric(mons, TEAM, "state=\"late\"") + "))", "heartbeat"), "short",
+                    thresholds(GREEN, null, RED, 1), "background", links() ? url("tab=heartbeat") : null).size(4, 8));
+            add(stat(t("Nabız — başarısız / süre aşımı", "Heartbeat — failed / overrun"),
+                    t("Son sonucu başarısız bildiren ya da başladıktan sonra en uzun çalışma süresini aşan etkin nabız izlemeleri.",
+                            "Active heartbeat monitors whose last result reported a failure, or that ran past their maximum run "
+                                    + "time after starting."),
+                    guard("sum(max by (" + HL + ") (" + metric(mons, TEAM, "state=~\"failed|overrun\"") + "))", "heartbeat"),
+                    "short", thresholds(GREEN, null, AMBER, 1), "background", links() ? url("tab=heartbeat") : null).size(4, 8));
+            add(stat(t("Nabız — anahtarsız", "Heartbeat — no key"),
+                    t("Etkin ama sinyal anahtarı üretilmemiş nabız izlemeleri (ör. CSV ile oluşturulup anahtarı verilmemiş): "
+                                    + "hiçbir sinyal kabul edilmez, izleme çalışmaz. Arayüzde anahtar üretilmeli.",
+                            "Active heartbeat monitors without a signal key (e.g. created by CSV and never given a key): no signal is "
+                                    + "accepted, the monitor does not work. Generate a key in the UI."),
+                    guard("sum(max by (" + HL + ") (" + metric(mons, TEAM, "state=\"no_key\"") + "))", "heartbeat"), "short",
+                    thresholds(GREEN, null, AMBER, 1), "background", null).size(4, 8));
+
+            Panel states = new Panel("timeseries", t("Nabız izlemeleri (durum)", "Heartbeat monitors (state)"),
+                    t("Nabız izlemelerinin durumu zaman içinde, yığılmış: zamanında, çalışıyor, ilk sinyal bekleniyor, geç kalan, "
+                                    + "başarısız, süre aşımı, anahtarsız, duraklatılmış. Takım süzgecine uyar.",
+                            "Heartbeat monitors by state over time, stacked: up, running, waiting for the first signal, late, failed, "
+                                    + "overrun, no key, paused. Follows the team filter."));
+            states.w = 12; states.h = 8;
+            String[][] st = {{"up", t("Zamanında", "Up"), GREEN}, {"running", t("Çalışıyor", "Running"), BLUE},
+                    {"waiting", t("İlk sinyal bekleniyor", "Waiting"), "#5C6F82"}, {"late", t("Geç kalan", "Late"), RED},
+                    {"failed", t("Başarısız", "Failed"), DARK_RED}, {"overrun", t("Süre aşımı", "Overrun"), PURPLE},
+                    {"no_key", t("Anahtarsız", "No key"), AMBER}, {"paused", t("Duraklatılmış", "Paused"), GREY}};
+            Map<String, String> sc = new LinkedHashMap<>();
+            for (String[] x : st) {
+                states.target("sum(max by (" + HL + ") (" + metric(mons, TEAM, "state=\"" + x[0] + "\"") + "))", x[1], false);
+                sc.put(x[1], x[2]);
+            }
+            states.timeseries("short", true, "line");
+            states.fixedColors(sc);
+            add(states);
+
+            Panel sig = new Panel("piechart", t("Nabız sinyalleri (24 sa)", "Heartbeat signals (24 h)"),
+                    t("Son 24 saatte kaydedilen nabız olayları, sinyale göre — kurum geneli, takım süzgecinden bağımsız. SUCCESS: "
+                                    + "iş başarıyla bitti · FAIL: iş başarısız bildirdi · START: iş başladı · MISSED: beklenen sinyal gelmedi "
+                                    + "(sistem yazar) · OVERRUN: en uzun çalışma süresi aşıldı (sistem yazar). Veri yoksa kaynak okunamadı.",
+                            "Heartbeat events recorded in the last 24 hours, by signal — organisation-wide, independent of the team "
+                                    + "filter. SUCCESS: the job finished · FAIL: the job reported a failure · START: the job started · "
+                                    + "MISSED: an expected signal did not arrive (written by the system) · OVERRUN: the maximum run time was "
+                                    + "exceeded (written by the system). No data means the source could not be read."));
+            sig.w = 8; sig.h = 8;
+            String[][] ss = {{"SUCCESS", t("Başarılı", "Success"), GREEN}, {"FAIL", t("Başarısız", "Fail"), RED},
+                    {"START", t("Başladı", "Start"), BLUE}, {"MISSED", t("Kaçırıldı", "Missed"), AMBER},
+                    {"OVERRUN", t("Süre aşımı", "Overrun"), PURPLE}};
+            Map<String, String> sigc = new LinkedHashMap<>();
+            for (String[] x : ss) {
+                sig.target(guard("max(" + metric(MonitoringMetricNames.HEARTBEAT_SIGNALS, "signal=\"" + x[0] + "\"") + ")",
+                        "heartbeat_signals"), x[1], true);
+                sigc.put(x[1], x[2]);
+            }
+            sig.options(pieOptions());
+            sig.fixedColors(sigc);
+            add(sig);
+
+            Panel rejected = new Panel("timeseries", t("Reddedilen nabız sinyalleri (oran)", "Rejected heartbeat signals (rate)"),
+                    t("Genel nabız sinyal ucunun kabul ETMEDİĞİ istekler, sonuca göre (saniyede; pod başına birikimli sayaçların "
+                                    + "toplamı): yinelenen sinyal, geçersiz / eksik anahtar, adreste anahtar, izin verilmeyen kaynak, "
+                                    + "duraklatılmış izleme, sınır aşımı … Ani artış yanlış yapılandırılmış bir işi ya da tarama girişimini "
+                                    + "gösterir. Pod yeniden başlayınca sayaç sıfırlanır (oran bunu sayaç sıfırlaması olarak okur).",
+                            "Requests the public heartbeat endpoint did NOT accept, by outcome (per second; the sum of per-pod "
+                                    + "cumulative counters): duplicate signal, invalid / missing key, key in the URL, source not allowed, "
+                                    + "paused monitor, rate limit … A spike points to a misconfigured job or a scanning attempt. A pod "
+                                    + "restart resets its counter (the rate reads it as a counter reset)."));
+            rejected.w = 10; rejected.h = 8;
+            rejected.target("sum by (outcome) (rate(" + metric(MonitoringMetricNames.HEARTBEAT_INGEST, RT, "outcome!=\"accepted\"")
+                    + "[5m]))", "{{outcome}}", false);
+            rejected.timeseries("reqps", false, "line");
+            add(rejected);
+
+            Panel silent = stat(t("Nabız alım sessizliği", "Heartbeat ingestion silence"),
+                    t("1: hiçbir nabız sinyali gelmiyor (ya da alım kapalı) — yeni \"geç kaldı\" alarmları tutuluyor (hepsinin birden "
+                                    + "açılmaması için; sorun büyük olasılıkla ağ / giriş yolunda, işlerde değil). Yalnız tarama lideri "
+                                    + "yazar; veri yoksa karar taze değil ya da lider bu sürümde değil.",
+                            "1: no heartbeat signal is arriving (or ingestion is off) — new \"late\" alarms are held (so they do not "
+                                    + "all open at once; the problem is most likely the network / ingress path, not the jobs). Written by "
+                                    + "the sweep leader only; no data means the decision is not fresh or the leader runs an older version."),
+                    "max(" + metric(MonitoringMetricNames.HEARTBEAT_INGEST_SILENT, RT) + ")", "none",
+                    thresholds(GREEN, null, RED, 1), "background", null).size(6, 8);
+            silent.mappings(List.<Object>of(valueMap(new Object[][]{
+                    {0, t("Sinyal geliyor", "Signals arriving"), GREEN},
+                    {1, t("Sessiz — geç alarmları tutuluyor", "Silent — late alarms held"), RED}})));
+            add(silent);
+
+            if (!o.perMonitor()) return;
+            Panel oldest = new Panel("timeseries", t("Son başarılı sinyal yaşı (en eski 10)", "Age of the last successful signal (oldest 10)"),
+                    t("Son başarılı sinyali en eski olan 10 nabız izlemesi, zaman içinde (saniye). Duraklatılmış, anahtarsız ya da "
+                                    + "hiç başarılı sinyal göndermemiş izlemenin değeri yoktur (0 sayılmaz).",
+                            "The 10 heartbeat monitors whose last successful signal is the oldest, over time (seconds). A paused monitor, "
+                                    + "one without a key or one that never sent a successful signal has no value (not 0)."));
+            oldest.w = 12; oldest.h = 8;
+            oldest.target("topk(10, " + mon(MonitoringMetricNames.HEARTBEAT_LAST_SUCCESS_AGE) + ")", "{{monitor}}", false);
+            oldest.timeseries("s", false, "line");
+            add(oldest);
+
+            Panel dur = new Panel("timeseries", t("Son çalışma süresi (en uzun 10)", "Last run duration (longest 10)"),
+                    t("Başlangıç ve bitiş sinyali gönderen işlerin son çalışma süresi, en uzun 10 izleme. Başlangıç sinyali "
+                                    + "göndermeyen işin süresi bilinmez (değer yok).",
+                            "The last run duration of jobs that send a start and a finish signal, the 10 longest. A job that sends no "
+                                    + "start signal has no known duration (no value)."));
+            dur.w = 12; dur.h = 8;
+            dur.target("topk(10, " + mon(MonitoringMetricNames.HEARTBEAT_RUN_DURATION) + ")", "{{monitor}}", false);
+            dur.timeseries("ms", false, "line");
+            add(dur);
         }
 
         // ── Sertifikalar ve alan adları ──────────────────────────────────────────────────────────────────

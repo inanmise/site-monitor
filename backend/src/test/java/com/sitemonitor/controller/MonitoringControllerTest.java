@@ -132,6 +132,9 @@ class MonitoringControllerTest {
     // Veritabanı sorgu izlemesi (11. tür, 2026-10-31): controller alanları required=false; dilimde sahte verilir
     @MockitoBean com.sitemonitor.repository.DbQueryMonitorRepository dbQueryMonitorRepo;
     @MockitoBean com.sitemonitor.repository.DbQueryCheckRepository dbQueryCheckRepo;
+    // Nabız izleme (12. tür, 2026-11-26) — isteğe bağlı depolar (yoksa uçlar 503)
+    @MockitoBean com.sitemonitor.repository.HeartbeatMonitorRepository heartbeatMonitorRepo;
+    @MockitoBean com.sitemonitor.repository.HeartbeatEventRepository heartbeatEventRepo;
     @MockitoBean com.sitemonitor.repository.DbQueryAlertRowsRepository dbQueryAlertRowsRepo;
     @MockitoBean com.sitemonitor.repository.DbConnectionProfileRepository dbConnectionRepo;
     @MockitoBean com.sitemonitor.service.dbquery.DbQueryCheckerService dbQueryChecker;
@@ -2199,6 +2202,15 @@ class MonitoringControllerTest {
         specs.put("dbquery", new Spec(() -> { when(dbQueryMonitorRepo.findById(1L)).thenReturn(Optional.of(dqm));
             when(dbQueryCheckRepo.seriesRaw(eq(1L), anyString(), anyString(), anyInt())).thenReturn(rawDbQuery); },
             "/api/monitoring/dbquery/1/response-series", 100));
+        // Nabız izleme (2026-11-26): seri [receivedAt, durationMs, ok, signal] — yalnız süreli sonuçlar (SUCCESS / FAIL);
+        // başarısız çalışmanın süresi de gerçek bir ölçümdür → ortalamaya girer (varsayılan 50), kesinti işareti ok=false.
+        var hbm = new com.sitemonitor.model.HeartbeatMonitor(); hbm.setId(1L); hbm.setTeamId(1L);
+        List<Object[]> rawHeartbeat = List.of(
+                new Object[]{ "2026-08-06T10:05:00", 100L, true,  "SUCCESS" },
+                new Object[]{ "2026-08-06T10:25:00", 0L,   false, "FAIL"    });
+        specs.put("heartbeat", new Spec(() -> { when(heartbeatMonitorRepo.findById(1L)).thenReturn(Optional.of(hbm));
+            when(heartbeatEventRepo.seriesRaw(eq(1L), anyString(), anyString(), anyInt())).thenReturn(rawHeartbeat); },
+            "/api/monitoring/heartbeat/1/response-series"));
         specs.put("ssl",      new Spec(() -> { when(inventoryRepo.findByDomain("a.com")).thenReturn(Optional.of(inv("a.com")));
             when(certCheckRepo.responseSeriesRaw(eq("a.com"), anyString(), anyString(), anyInt())).thenReturn(raw); },
             "/api/monitoring/uptime/a.com/ssl/response-series"));

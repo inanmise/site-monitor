@@ -78,6 +78,7 @@ class CheckRepositoryBulkDeleteGateTest {
         for (String k : List.of("DbQueryCheckRepository#deleteByMonitorId", "PageSpeedCheckRepository#deleteByMonitorId",
                 "PageSpeedResourceRepository#deleteByMonitorId", "PageSpeedResourceRepository#deleteByMonitorIdAndKeepReason",
                 "DbQueryAlertRowsRepository#deleteByMonitorId", "MonitorChangeLogRepository#deleteByCreatedAtBefore",
+                "HeartbeatEventRepository#deleteByMonitorId",
                 "UserPushDeliveryRepository#deleteByCreatedAtBefore")) {
             assertThat(found).as(k).doesNotContain(k);
         }

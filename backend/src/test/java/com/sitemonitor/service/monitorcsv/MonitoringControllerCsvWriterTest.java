@@ -56,4 +56,35 @@ class MonitoringControllerCsvWriterTest {
         assertThat(MonitoringControllerCsvWriter.warnings(Map.of("warnings", List.of("1", "2", "3", "4"))))
                 .isEqualTo("1 · 2 · 3");
     }
+
+    @Test
+    @DisplayName("nabız gövdesi: ortak camelCase anahtarlar snake_case'e; oluşturmada generate_key=false + active=false (dosya ne derse desin); güncellemede anahtara dokunulmaz")
+    void heartbeatBody() {
+        Map<String, Object> in = new LinkedHashMap<>();
+        in.put("name", "Gece yedeği");
+        in.put("teamId", 7L);
+        in.put("groupName", "G");
+        in.put("alertLevel", "HIGH");
+        in.put("notificationGroupId", 3L);
+        in.put("nocGroupIds", List.of(1L, 2L));
+        in.put("active", true);
+        in.put("grace_seconds", 600);
+        in.put("allowed_sources", List.of("10.0.0.0/8"));
+
+        Map<String, Object> created = MonitoringControllerCsvWriter.heartbeatBody(in, true);
+        assertThat(created).containsEntry("team_id", 7L).containsEntry("group_name", "G").containsEntry("alert_level", "HIGH")
+                .containsEntry("notification_group_id", 3L).containsEntry("noc_group_ids", List.of(1L, 2L))
+                .containsEntry("grace_seconds", 600).containsEntry("allowed_sources", List.of("10.0.0.0/8"))
+                .containsEntry("generate_key", false).containsEntry("active", false)
+                .doesNotContainKeys("teamId", "groupName", "alertLevel", "notificationGroupId", "nocGroupIds");
+
+        Map<String, Object> updated = MonitoringControllerCsvWriter.heartbeatBody(in, false);
+        assertThat(updated).containsEntry("active", true).doesNotContainKey("generate_key").containsEntry("team_id", 7L);
+
+        // ikisi birden varsa snake kazanır (camel kopyası düşer)
+        Map<String, Object> both = new LinkedHashMap<>();
+        both.put("teamId", 1L);
+        both.put("team_id", 2L);
+        assertThat(MonitoringControllerCsvWriter.heartbeatBody(both, false)).containsEntry("team_id", 2L).hasSize(1);
+    }
 }

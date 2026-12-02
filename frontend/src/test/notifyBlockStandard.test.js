@@ -24,7 +24,7 @@ const COMPONENTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 const MONITOR_FORMS = [
   'PingMonitorPage', 'DnsMonitorPage', 'DomainMonitorPage', 'HttpMonitorPage',
   'KeywordMonitorPage', 'PageMonitorPage', 'PageSpeedMonitorPage', 'PortMonitorPage',
-  'ScriptedMonitorPage', 'DbQueryMonitorPage',
+  'ScriptedMonitorPage', 'DbQueryMonitorPage', 'HeartbeatMonitorPage',
 ]
 
 const read = (form) => fs.readFileSync(path.join(COMPONENTS, `${form}.jsx`), 'utf8')
@@ -40,11 +40,13 @@ describe('bildirim bloğu standardı', () => {
     // tatil — tek bir aralık seçimi o kipi ifade edemez. Kural "kendi çubuğunu yazma" olarak kalır (aşağıdaki kapı).
     // Sentetik İzleme (2026-10-31, k6r D2) de aynı ortak zamanlama düzenleyicisini taşır (aralık + cron + pencereler).
     // Sayfa Hızı (2026-11-15, 2. sürüm madde 14) da aynı düzenleyiciyi taşır (aralık + cron + pencereler + tatil).
-    const SCHEDULE_FORMS = ['DbQueryMonitorPage', 'ScriptedMonitorPage', 'PageSpeedMonitorPage']
+    // Nabız İzleme (2026-11-26, 12. tür): beklenen sinyal zamanı aynı düzenleyiciyle tanımlanır (wording="heartbeat").
+    const SCHEDULE_FORMS = ['DbQueryMonitorPage', 'ScriptedMonitorPage', 'PageSpeedMonitorPage', 'HeartbeatMonitorPage']
     const missing = MONITOR_FORMS.filter(f => !SCHEDULE_FORMS.includes(f) && !/<IntervalSlider/.test(read(f)))
     expect(missing).toEqual([])
     expect(read('ScriptedMonitorPage'), 'sentetik izleme: ortak zamanlama düzenleyicisi (ScheduleEditor) yok').toMatch(/<ScheduleEditor\b/)
     expect(read('PageSpeedMonitorPage'), 'Sayfa Hızı: ortak zamanlama düzenleyicisi (ScheduleEditor) yok').toMatch(/<ScheduleEditor\b/)
+    expect(read('HeartbeatMonitorPage'), 'Nabız İzleme: ortak zamanlama düzenleyicisi (ScheduleEditor) yok').toMatch(/<ScheduleEditor\b/)
     expect(read('DbQueryMonitorPage') + fs.readFileSync(path.join(COMPONENTS, 'dbquery', 'DbQueryMonitorForm.jsx'), 'utf8'),
       'veritabanı sorgusu: ortak zamanlama düzenleyicisi (ScheduleEditor) yok').toMatch(/<ScheduleEditor\b|<ScheduleSection\b/)
   })

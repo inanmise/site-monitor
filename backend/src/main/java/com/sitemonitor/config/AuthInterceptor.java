@@ -63,6 +63,24 @@ public class AuthInterceptor implements HandlerInterceptor {
             // AlarmFeedController'da (çağrı günlüğü + denetim).
             "/api/public/alarm-feed");
 
+    /**
+     * Nabız sinyali (2026-11-26): zamanlanmış işler oturumsuz {@code POST /api/public/heartbeat/<genel kimlik>[/start|/fail|/success]}
+     * gönderir — yetki = {@code X-Heartbeat-Key} başlığı (HeartbeatIngestService: sabit zamanlı doğrulama, küme çapında oran
+     * sınırları, gövde ≤ 8 KiB). Karar NORMALİZE yolla verilir (BK1): kalan kısım tam olarak bu desene uymalı — {@code ;x}
+     * matris içeriği yönlendiricinin kırptığı yoldan önce zaten atılmıştır, {@code %2F} gibi kodlanmış ayraç ise desene
+     * uymaz (korumalı kalır, 401).
+     */
+    static final String HEARTBEAT_PREFIX = "/api/public/heartbeat/";
+    private static final java.util.regex.Pattern HEARTBEAT_REST =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9_]{3,40}(/(start|fail|success))?$");
+
+    /** Normalize yol genel nabız ucu mu (ön ek + tam desen; uzunluk desenden önce sınırlı). */
+    static boolean isHeartbeatPath(String path) {
+        if (path == null || !path.startsWith(HEARTBEAT_PREFIX)) return false;
+        String rest = path.substring(HEARTBEAT_PREFIX.length());
+        return rest.length() <= 48 && HEARTBEAT_REST.matcher(rest).matches();
+    }
+
     /** Endpoints a user with mustChangePassword=true is still allowed to call. */
     private static final Set<String> FORCED_CHANGE_WHITELIST = Set.of(
             "/api/me",
@@ -219,7 +237,7 @@ public class AuthInterceptor implements HandlerInterceptor {
         // DispatcherServlet ise matris içeriğini kırpıp isteği korumalı uca yönlendiriyordu (oturumsuz 200).
         // Yol çözülemezse (null) istek KORUMALI sayılır — PUBLIC'e ya da "API değil" dalına düşmez.
         String path = RequestPathFirewallFilter.lookupPath(req);
-        if (path != null && (!path.startsWith("/api/") || PUBLIC.contains(path))) return true;
+        if (path != null && (!path.startsWith("/api/") || PUBLIC.contains(path) || isHeartbeatPath(path))) return true;
         if (path == null) path = "";
 
         // 1. Valid session check

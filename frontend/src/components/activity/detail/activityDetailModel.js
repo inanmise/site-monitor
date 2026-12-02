@@ -26,7 +26,17 @@ export const TZ = 'Europe/Istanbul'
 export const CHECK_TYPE_OF = Object.freeze({
   CERT: 'cert', DOMAIN: 'domain', HTTP: 'http', UPTIME: 'uptime', PORT: 'port', PING: 'ping', DNS: 'dns',
   KEYWORD: 'keyword', PAGE: 'page', PAGESPEED: 'pagespeed', SCRIPTED: 'scripted', DBQUERY: 'dbquery',
+  HEARTBEAT: 'heartbeat',
 })
+
+/** Nabız olayının sinyali → etkinlik neden kodu (sunucu `ActivityLogService`: MISSED ve geç SUCCESS = HB_LATE). */
+function heartbeatReasonCode(r) {
+  const sig = upper(r?.signal)
+  if (sig === 'FAIL') return 'HB_FAIL'
+  if (sig === 'OVERRUN') return 'HB_OVERRUN'
+  if (sig === 'MISSED' || (sig === 'SUCCESS' && r?.late === true)) return 'HB_LATE'
+  return null
+}
 
 /** Ortak `CheckFailurePanel` (Neden / Etkisi / Ne yapmalı) ile çizilen türler. Keyword, HTTP ve DB sorgusunun kendi paneli var. */
 export const FAILURE_PANEL_TYPES = new Set(['ping', 'port', 'dns', 'page', 'pagespeed', 'uptime', 'domain', 'cert', 'scripted'])
@@ -56,7 +66,23 @@ export function activityFailed(a) {
   if (type === 'SCRIPTED') {
     return upper(a.failure_reason) !== 'SCRIPT_NO_CHECKS' && !upper(a.result_summary).startsWith('NO_CHECKS')
   }
+  // Nabız İzleme (2026-11-26): sunucu iş alarmını WARNING yazar (kesinti değil). Başarısız / süresini aşan çalışma, sinyal
+  // satırının kendi sağlığıyla (`rowHealth` → down) aynı kalsın diye başarısız sayılır; HB_LATE hem kaçırılan sinyal hem geç
+  // gelen başarı olabilir — denetim satırı yokken başarısız SAYILMAZ (geç başarı "başarısız" denmesin).
+  if (type === 'HEARTBEAT') {
+    const code = upper(a.failure_reason)
+    return code === 'HB_FAIL' || code === 'HB_OVERRUN'
+  }
   return false
+}
+
+/**
+ * Kök neden paneli ("aynı anda başka ne bozuldu?", `/related`) bu izleme türüne uyar mı. Paneldeki öneriler ağ kökenlidir
+ * (DNS / ağ / TLS / vekil geneli, aynı sunucu); bir nabız izlemesinin (HEARTBEAT) başarısızlığı dış bir işin kendi sonucudur
+ * — ağ önerisi yanıltır, panel çizilmez (2026-12-02).
+ */
+export function relatedApplies(monitorType) {
+  return upper(monitorType) !== 'HEARTBEAT'
 }
 
 /**
@@ -264,6 +290,14 @@ export function rowHealth(type, row) {
   const r = plainObject(row)
   if (!r) return 'unknown'
   switch (type) {
+    case 'heartbeat': {
+      // Nabız olayı: başarısız / kaçırıldı / süre aşımı sorunlu, geç gelen başarı uyarı, zamanında başarı sağlıklı, başlama
+      // sinyali (iş sürüyor) ya da bilinmeyen sinyal bilinmiyor — asla "up"
+      const sig = upper(r.signal)
+      if (sig === 'FAIL' || sig === 'MISSED' || sig === 'OVERRUN') return 'down'
+      if (sig === 'SUCCESS') return r.late === true ? 'warn' : (r.ok === false ? 'down' : 'up')
+      return 'unknown'
+    }
     case 'dbquery': {
       const s = upper(r.status)
       if (s === 'OK') return 'up'
@@ -343,7 +377,7 @@ export function rowHttpStatus(row) {
 export function rowCheckedAt(row) {
   const r = plainObject(row)
   if (!r) return null
-  return str(r.checked_at) || str(r.created_at) || str(r.activity_time) || null
+  return str(r.checked_at) || str(r.received_at) || str(r.created_at) || str(r.activity_time) || null
 }
 
 /** Sayfa hızı eşik aşımının neden kodu (teşhis paneli yok — kısa ad eşik aşılan ölçülerden). */
@@ -389,6 +423,15 @@ export function rowReason(type, row, monitor, t) {
     const code = str(r.failure_reason) || upper(r.status) || 'UNKNOWN'
     return { code, short: msg || code, tone: health === 'warn' ? 'warning' : 'danger' }
   }
+  if (type === 'heartbeat') {
+    const code = str(r.failure_reason) || heartbeatReasonCode(r)
+    if (!code) return null
+    const key = `hbm.fail.${code}`
+    const label = t(key)
+    const msg = firstLine(r.message) || firstLine(r.error)
+    const name = label && label !== key ? label : code
+    return { code, short: msg ? `${name} · ${msg}` : name, tone: health === 'warn' ? 'warning' : 'danger' }
+  }
   return null
 }
 
@@ -423,6 +466,11 @@ export function pseudoCheck(type, a) {
     case 'keyword': return { ...base, found: false }
     case 'http': return { ...base, error_detail: a.failure_detail ?? null }
     case 'dbquery': return { ...base, status: 'FAIL', error_message: base.error }
+    case 'heartbeat': {
+      const code = upper(a.failure_reason)
+      const signal = code === 'HB_FAIL' ? 'FAIL' : code === 'HB_OVERRUN' ? 'OVERRUN' : code === 'HB_LATE' ? 'MISSED' : null
+      return { ...base, signal, message: base.error, received_at: base.checked_at }
+    }
     default: return base
   }
 }
@@ -669,6 +717,12 @@ export function measuresOf(type, row, t) {
   if (type === 'dbquery') {
     const rows = num(r.row_count); if (rows != null) push('rows', rows)
     const mv = num(r.metric_value); if (mv != null) push('metric', mv)
+  }
+  if (type === 'heartbeat') {
+    const sig = upper(r.signal)
+    if (sig) push('signal', t(`hbm.signal.${sig}`) === `hbm.signal.${sig}` ? sig : t(`hbm.signal.${sig}`))
+    if (r.exit_code != null && r.exit_code !== '') push('exitCode', r.exit_code, { mono: true })
+    push('runId', str(r.run_id) || null, { mono: true })
   }
   return out
 }

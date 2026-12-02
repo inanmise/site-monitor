@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { CalendarClock, CalendarDays, CalendarOff, CalendarX2, CircleAlert, Clock, ExternalLink, Moon, Plus, RefreshCw, Repeat, Timer, Trash2, X } from 'lucide-react'
 import { api } from '../../api/client'
 import { useLanguage, useT } from '../../i18n/index.jsx'
@@ -33,6 +33,28 @@ export const SCHEDULE_CODES = {
 /** Koda göre ek ipucu (ileti her zaman sunucudan; ipucu yalnız gerektiğinde). */
 const CODE_HINT = { DBQUERY_CRON_TOO_FREQUENT: 'dbq.sched.hint.tooFrequent', DBQUERY_CRON_INVALID: 'dbq.sched.hint.cronInvalid' }
 
+/**
+ * Metin anahtarları — `wording` (isteğe bağlı) dbquery metninin yerine geçecek anahtarları verir. Verilmezse her yer
+ * `dbq.sched.<anahtar>` okur (bugünkü çıktı birebir). Nabız izleme (12. tür, 2026-11-26) "çalışma" yerine "beklenen
+ * sinyal" der ve önizlemede her beklenen anın "en geç" saatini (sunucunun `deadlines[]`) gösterir.
+ */
+export const SCHEDULE_WORDINGS = Object.freeze({
+  heartbeat: Object.freeze({
+    intervalLabel: 'hbm.sched.intervalLabel', intervalHint: 'hbm.sched.intervalHint',
+    'windows.hint': 'hbm.sched.windows.hint', 'windows.empty': 'hbm.sched.windows.empty', 'blackouts.hint': 'hbm.sched.blackouts.hint',
+    skipHolidays: 'hbm.sched.skipHolidays', skipHolidaysHint: 'hbm.sched.skipHolidaysHint', skipHolidaysHintViewer: 'hbm.sched.skipHolidaysHintViewer',
+    skipDates: 'hbm.sched.skipDates', skipDatesHint: 'hbm.sched.skipDatesHint',
+    previewTitle: 'hbm.sched.previewTitle', previewNeedsCron: 'hbm.sched.previewNeedsCron', previewNeedsInterval: 'hbm.sched.previewNeedsInterval',
+    neverRunsTitle: 'hbm.sched.neverRunsTitle', neverRunsBody: 'hbm.sched.neverRunsBody',
+  }),
+})
+const WordingContext = createContext(null)
+/** Anahtar seçici: bağlamdaki sözlükte varsa o, yoksa `dbq.sched.<anahtar>`. */
+function useWordKey() {
+  const w = useContext(WordingContext)
+  return useCallback((key) => (w && w[key]) || `dbq.sched.${key}`, [w])
+}
+
 /** Önizleme isteği bekleme süresi (ms). */
 export const SCHEDULE_PREVIEW_DEBOUNCE_MS = 500
 const CONTROL = 'h-9 pointer-coarse:h-10'
@@ -60,13 +82,14 @@ const FULL_SELECT = '[&>[data-slot=native-select-wrapper]]:w-full'
  * `previewApi` (isteğe bağlı, 2026-10-31 — Sentetik İzleme aynı düzenleyiciyi kullanır): önizleme çağrısı
  * `(gövde, { signal }) => Promise<yanıt>`; verilmezse `api.monitoring.dbQuerySchedulePreview` (bugünkü davranış).
  */
-export default function ScheduleEditor({ value, onChange, fieldErrors, disabled = false, minIntervalSeconds, canEditHolidays = false, previewApi }) {
+export default function ScheduleEditor({ value, onChange, fieldErrors, disabled = false, minIntervalSeconds, canEditHolidays = false, previewApi, wording, previewExtra }) {
   const t = useT()
   const { lang } = useLanguage()
   const v = value || {}
   const mode = v.schedule_mode === 'CRON' ? 'CRON' : 'INTERVAL'
   const minInterval = effectiveMinInterval(minIntervalSeconds)
-  const preview = useSchedulePreview(v, minInterval, previewApi)
+  const words = SCHEDULE_WORDINGS[wording] || null
+  const preview = useSchedulePreview(v, minInterval, previewApi, previewExtra)
   const codes = preview.codes || {}
   // Önizlemenin "hiç çalışmaz" ve "kip geçersiz" iletileri kendi yerlerinde çizilir — alan altında tekrarlanmaz
   const own = {}
@@ -82,7 +105,8 @@ export default function ScheduleEditor({ value, onChange, fieldErrors, disabled 
   const set = (patch) => { if (!disabled) onChange?.(patch) }
 
   return (
-    <div data-slot="dbq-schedule-editor" data-mode={mode} className="flex min-w-0 flex-col gap-4">
+    <WordingContext.Provider value={words}>
+    <div data-slot="dbq-schedule-editor" data-mode={mode} data-wording={wording || undefined} className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-col gap-1.5" data-field="schedule_mode">
         <span className="text-sm font-semibold">{t('dbq.sched.modeLabel')}</span>
         <SegmentedControl value={mode} onChange={(m) => set({ schedule_mode: m })} ariaLabel={t('dbq.sched.modeLabel')}
@@ -108,12 +132,13 @@ export default function ScheduleEditor({ value, onChange, fieldErrors, disabled 
 
       <PreviewPanel preview={preview} error={errs.schedule && errs.schedule !== neverRunsMessage ? errs.schedule : null} neverRunsMessage={neverRunsMessage} lang={lang} t={t} mode={mode} />
     </div>
+    </WordingContext.Provider>
   )
 }
 
 /** Canlı önizleme durumu — idle | loading | ok | unknown. `previewApi` ref'te: her çizimde yeni işlev etkiyi tetiklemez. */
-function useSchedulePreview(v, minInterval, previewApi) {
-  const body = previewBody(v)
+function useSchedulePreview(v, minInterval, previewApi, previewExtra) {
+  const body = previewExtra && typeof previewExtra === 'object' ? { ...previewBody(v), ...previewExtra } : previewBody(v)
   const key = JSON.stringify(body)
   const seq = useRef(0)
   const apiRef = useRef(previewApi)
@@ -166,6 +191,7 @@ function useSchedulePreview(v, minInterval, previewApi) {
 /** Aralık seçici — hazır değerler + "Özel" (sayı + birim). */
 function IntervalPicker({ seconds, disabled, error, minSeconds, onChange }) {
   const t = useT()
+  const k = useWordKey()
   const presets = intervalPresetsFor(minSeconds, seconds)
   const preset = INTERVAL_PRESETS.includes(Number(seconds))
   const [custom, setCustom] = useState(!preset && seconds != null)
@@ -196,9 +222,9 @@ function IntervalPicker({ seconds, disabled, error, minSeconds, onChange }) {
 
   return (
     <div data-field="interval_seconds" className="flex min-w-0 flex-col gap-2">
-      <span className="inline-flex items-center gap-1.5 text-sm font-semibold"><Timer aria-hidden="true" className="size-4" />{t('dbq.sched.intervalLabel')}</span>
+      <span className="inline-flex items-center gap-1.5 text-sm font-semibold"><Timer aria-hidden="true" className="size-4" />{t(k('intervalLabel'))}</span>
       <ToggleGroup type="single" variant="outline" spacing={1} value={selected} disabled={disabled}
-        aria-label={t('dbq.sched.intervalLabel')} className="flex w-full flex-wrap"
+        aria-label={t(k('intervalLabel'))} className="flex w-full flex-wrap"
         onValueChange={(val) => {
           if (!val) return
           if (val === 'custom') { setCustom(true); emitCustom(amount, unit); return }
@@ -225,7 +251,7 @@ function IntervalPicker({ seconds, disabled, error, minSeconds, onChange }) {
           </div>
         </div>
       )}
-      <p className="m-0 text-xs text-muted-foreground">{t('dbq.sched.intervalHint', durationText(minSeconds, t))}</p>
+      <p className="m-0 text-xs text-muted-foreground">{t(k('intervalHint'), durationText(minSeconds, t))}</p>
       {(error || problem) && <FieldError>{error || t(`dbq.sched.v.${problem}`, durationText(minSeconds, t))}</FieldError>}
     </div>
   )
@@ -272,6 +298,7 @@ function CronInput({ expr, disabled, error, codeHint, onChange }) {
 /** İzinli / yasak pencere listesi. */
 function WindowList({ kind, list, disabled, errs, onChange }) {
   const t = useT()
+  const k = useWordKey()
   const rows = Array.isArray(list) ? list : []
   const Icon = kind === 'blackouts' ? CalendarX2 : Clock
   const update = (i, w) => onChange(rows.map((r, j) => (j === i ? w : r)))
@@ -280,9 +307,9 @@ function WindowList({ kind, list, disabled, errs, onChange }) {
     <section data-slot={`dbq-${kind}`} data-field={kind} className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
       <div className="flex flex-col gap-0.5">
         <span className="inline-flex items-center gap-1.5 text-sm font-semibold"><Icon aria-hidden="true" className="size-4" />{t(`dbq.sched.${kind}.title`)}</span>
-        <span className="text-xs text-muted-foreground">{t(`dbq.sched.${kind}.hint`)}</span>
+        <span className="text-xs text-muted-foreground">{t(k(`${kind}.hint`))}</span>
       </div>
-      {rows.length === 0 && <p className="m-0 text-xs text-muted-foreground italic">{t(`dbq.sched.${kind}.empty`)}</p>}
+      {rows.length === 0 && <p className="m-0 text-xs text-muted-foreground italic">{t(k(`${kind}.empty`))}</p>}
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
         {rows.map((w, i) => (
           <li key={i}>
@@ -355,6 +382,7 @@ function WindowRow({ kind, index, w, disabled, serverErr, onChange, onRemove }) 
  */
 function HolidayToggle({ checked, disabled, canEdit = false, lang, onChange }) {
   const t = useT()
+  const k = useWordKey()
   const id = useId()
   const [coverage, reloadCoverage] = useHolidayCoverage(checked)
   return (
@@ -362,10 +390,10 @@ function HolidayToggle({ checked, disabled, canEdit = false, lang, onChange }) {
       <div className="flex min-h-9 items-center gap-2 pointer-coarse:min-h-10">
         <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={(b) => onChange(b === true)} />
         <Label htmlFor={id} className="cursor-pointer self-stretch font-semibold">
-          <CalendarOff aria-hidden="true" className="size-4" />{t('dbq.sched.skipHolidays')}
+          <CalendarOff aria-hidden="true" className="size-4" />{t(k('skipHolidays'))}
         </Label>
       </div>
-      <p className="m-0 text-xs text-muted-foreground">{t(canEdit ? 'dbq.sched.skipHolidaysHint' : 'dbq.sched.skipHolidaysHintViewer')}</p>
+      <p className="m-0 text-xs text-muted-foreground">{t(k(canEdit ? 'skipHolidaysHint' : 'skipHolidaysHintViewer'))}</p>
       {/* Takvim bitiyor / bitti (2.A): "tatillerde çalışma" açıkken tatilde sessizce çalışmaya başlamasın — uyarı (+ global
           yöneticiye sabit tatilleri ekle). Kapsam okunamazsa / eski sunucuda hiçbir şey çizilmez. */}
       {checked && <HolidayCoverageNotice coverage={coverage} canEdit={canEdit} onAdded={reloadCoverage} />}
@@ -480,6 +508,7 @@ function HolidayDaysPopover({ lang }) {
 /** Ek tarihler — seçilen gün listeye eklenir; çiplerden kaldırılır. */
 function SkipDates({ dates, disabled, error, lang, onChange }) {
   const t = useT()
+  const k = useWordKey()
   const list = Array.isArray(dates) ? dates : []
   const [pick, setPick] = useState('')
   const [problem, setProblem] = useState(null)
@@ -492,8 +521,8 @@ function SkipDates({ dates, disabled, error, lang, onChange }) {
   return (
     <section data-slot="dbq-skip-dates" data-field="skip_dates" className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
       <div className="flex flex-col gap-0.5">
-        <span className="text-sm font-semibold">{t('dbq.sched.skipDates')}</span>
-        <span className="text-xs text-muted-foreground">{t('dbq.sched.skipDatesHint')}</span>
+        <span className="text-sm font-semibold">{t(k('skipDates'))}</span>
+        <span className="text-xs text-muted-foreground">{t(k('skipDatesHint'))}</span>
       </div>
       <div className="max-w-xs">
         <DateTimeField dateOnly value={pick} onChange={(d) => (d ? add(d) : setPick(''))} disabled={disabled || list.length >= 100}
@@ -524,15 +553,18 @@ function SkipDates({ dates, disabled, error, lang, onChange }) {
 
 /** Sonraki 10 çalışma + etkin aralık + "hiç çalışmaz". */
 function PreviewPanel({ preview, error, neverRunsMessage, lang, t, mode }) {
+  const k = useWordKey()
   const d = preview.data
   const runs = Array.isArray(d?.next) ? d.next : []
+  // Nabız izleme: her beklenen anın "en geç" saati (sunucunun `deadlines[]`, aynı sıra). Yalnız sözlük varken çizilir.
+  const deadlines = useContext(WordingContext) && Array.isArray(d?.deadlines) ? d.deadlines : null
   return (
     <section data-slot="dbq-schedule-preview" data-state={preview.state} data-field="schedule"
       className="flex min-w-0 flex-col gap-2 rounded-lg border bg-card p-3" aria-live="polite">
-      <span className="inline-flex items-center gap-1.5 text-sm font-semibold"><CalendarClock aria-hidden="true" className="size-4" />{t('dbq.sched.previewTitle')}</span>
+      <span className="inline-flex items-center gap-1.5 text-sm font-semibold"><CalendarClock aria-hidden="true" className="size-4" />{t(k('previewTitle'))}</span>
       {preview.state === 'idle' && (
         <p className="m-0 text-xs text-muted-foreground">
-          {preview.reason === 'cronEmpty' ? t('dbq.sched.previewNeedsCron') : t('dbq.sched.previewNeedsInterval')}
+          {preview.reason === 'cronEmpty' ? t(k('previewNeedsCron')) : t(k('previewNeedsInterval'))}
         </p>
       )}
       {preview.state === 'loading' && <p className="m-0 text-xs text-muted-foreground">{t('dbq.sched.previewLoading')}</p>}
@@ -542,8 +574,8 @@ function PreviewPanel({ preview, error, neverRunsMessage, lang, t, mode }) {
         </p>
       )}
       {preview.state === 'ok' && (d?.never_runs || neverRunsMessage) && (
-        <AlertBanner tone="warning" title={t('dbq.sched.neverRunsTitle')} className="mb-0">
-          <span data-slot="dbq-schedule-never-runs" className="[overflow-wrap:anywhere]">{neverRunsMessage || t('dbq.sched.neverRunsBody')}</span>
+        <AlertBanner tone="warning" title={t(k('neverRunsTitle'))} className="mb-0">
+          <span data-slot="dbq-schedule-never-runs" className="[overflow-wrap:anywhere]">{neverRunsMessage || t(k('neverRunsBody'))}</span>
         </AlertBanner>
       )}
       {preview.state === 'ok' && !d?.never_runs && !neverRunsMessage && d?.valid === false && runs.length === 0 && (
@@ -553,9 +585,12 @@ function PreviewPanel({ preview, error, neverRunsMessage, lang, t, mode }) {
         <>
           <ol data-slot="dbq-next-runs" className="m-0 grid list-none grid-cols-1 gap-1 p-0 sm:grid-cols-2">
             {runs.slice(0, 10).map((iso, i) => (
-              <li key={`${iso}-${i}`} className="flex items-baseline gap-2 rounded-md bg-muted/40 px-2 py-1 text-sm tabular-nums">
+              <li key={`${iso}-${i}`} className={cn('flex items-baseline gap-2 rounded-md bg-muted/40 px-2 py-1 text-sm tabular-nums', deadlines && 'flex-wrap')}>
                 <span className="w-5 shrink-0 text-right text-xs text-muted-foreground">{i + 1}.</span>
                 <span className="[overflow-wrap:anywhere]">{formatRun(iso, lang)}</span>
+                {deadlines?.[i] && (
+                  <span data-slot="dbq-next-run-deadline" className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{t('hbm.sched.deadline', formatRun(deadlines[i], lang))}</span>
+                )}
               </li>
             ))}
           </ol>

@@ -81,6 +81,11 @@ describe('sırlar ve metinler', () => {
     expect(secretLabel(t, 'custom_headers')).toBe('mcsv.secret.custom_headers')
     expect(secretLabel(t, 'env:TOKEN')).toBe('mcsv.secret.env(TOKEN)')
     expect(secretLabel(t, 'other')).toBe('other')
+    // Nabız izleme (2026-12-02): anahtar CSV'de taşınmaz — kod sunucunun SECRET_HEARTBEAT_KEY sabitiyle aynı
+    const spec = javaSrc('MonitorCsvSpec.java')
+    const code = /SECRET_HEARTBEAT_KEY\s*=\s*"([^"]+)"/.exec(spec)?.[1]
+    expect(code).toBe('heartbeat_key')
+    expect(secretLabel(t, code)).toBe('mcsv.secret.heartbeat_key')
   })
   it('sır gereken satırlar: önizlemede uygulanacaklar, sonuçta uygulananlar', () => {
     const rows = [

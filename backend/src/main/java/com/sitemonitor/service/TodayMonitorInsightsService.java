@@ -112,6 +112,9 @@ public class TodayMonitorInsightsService {
     /** Veritabanı sorgu izlemesi (11. tür, 2026-10-31) — alan enjeksiyonu, isteğe bağlı (yapıcıyla kurulan testler bozulmasın). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.repository.DbQueryMonitorRepository dbQueryRepo;
+    /** Nabız izleme (12. tür, 2026-11-26) — alan enjeksiyonu, isteğe bağlı. "Bayat" kuralı alarmla aynı (LATE). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.HeartbeatMonitorRepository heartbeatRepo;
     private final ScriptedMonitorRepository scriptedRepo;
     /** Tatil takvimi — zamanlamalı sentetik izlemenin "kaçırılan planlı koşum" kuralı için (k6r inceleme #3); isteğe bağlı. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -191,9 +194,10 @@ public class TodayMonitorInsightsService {
         List<Supplier<List<? extends MonitorSchedule>>> sources = List.of(
                 httpRepo::findAll, portRepo::findAll, pingRepo::findAll, dnsRepo::findAll, keywordRepo::findAll,
                 pageRepo::findAll, pageSpeedRepo::findAll, scriptedRepo::findAll, domainRepo::findAll);
-        if (dbQueryRepo != null) {
+        if (dbQueryRepo != null || heartbeatRepo != null) {
             List<Supplier<List<? extends MonitorSchedule>>> all = new ArrayList<>(sources);
-            all.add(dbQueryRepo::findAll);
+            if (dbQueryRepo != null) all.add(dbQueryRepo::findAll);
+            if (heartbeatRepo != null) all.add(heartbeatRepo::findAll);
             sources = all;
         }
         for (Supplier<List<? extends MonitorSchedule>> src : sources) {
@@ -326,8 +330,18 @@ public class TodayMonitorInsightsService {
         for (Object[] r : activityRepo.lastCheckPerMonitor(since))
             if (r[2] != null) last.put(key((String) r[0], ((Number) r[1]).longValue()), (String) r[2]);
         List<Map<String, Object>> items = new ArrayList<>();
+        Set<LocalDate> hbHolidays = null;   // nabız satırı varken bir kez okunur
         for (MonitorSchedule m : monitors.values()) {
             if (!Boolean.TRUE.equals(m.getActive())) continue;   // duraklatılmış → kendi kartında (paused)
+            // Nabız (12. tür, 2026-11-26): "bayat" = alarmla AYNI kural (HeartbeatEvaluator — LATE sorunu). Aralığın katı ya da
+            // planlı koşum kuralı burada YANLIŞ olurdu: sinyali iş gönderir, pencere / cron dışında beklemek gecikme değildir.
+            // PlannedSchedule dalından ÖNCE (nabız izlemesi de PlannedSchedule'dır).
+            if (m instanceof com.sitemonitor.model.HeartbeatMonitor hb) {
+                if (hbHolidays == null) hbHolidays = holidays();
+                Map<String, Object> row = heartbeatStaleRow(hb, now, hbHolidays);
+                if (row != null) items.add(row);
+                continue;
+            }
             // Envanter-türevi DNS/Port: alanı aktif envanterde değilse süpürme BİLEREK atlıyor (öksüz) → bayat değil.
             if (!m.scheduleStandalone() && !activeDomains.contains(String.valueOf(hostOf(m.scheduleTarget())))) continue;
             int interval = m.getIntervalSeconds() != null && m.getIntervalSeconds() > 0 ? m.getIntervalSeconds() : STALE_FLOOR_SEC;
@@ -381,6 +395,40 @@ public class TodayMonitorInsightsService {
         }
         items.sort(Comparator.comparingLong((Map<String, Object> m) -> -(Long) m.get("age_min")));
         return items;
+    }
+
+    /**
+     * Nabız izlemesinin "bayat" satırı (2026-11-26): değerlendirici LATE sorunu bildirirse (anahtarı olan etkin izleme, son
+     * andan sonra sonuç sinyali yok, izinli bir çalışmanın içinde değil) satır; aksi halde null. {@code last_check} = son SONUÇ
+     * sinyali (SUCCESS / FAIL); hiç gelmediyse null + {@code never}; yaş son sonuçtan (yoksa kurulma anından); beklenen =
+     * aralık + tolerans (dk, yukarı yuvarlanır); {@code late_by_min} = son andan bu yana geçen süre. Karar hesaplanamazsa null.
+     */
+    static Map<String, Object> heartbeatStaleRow(com.sitemonitor.model.HeartbeatMonitor m, Instant now, Set<LocalDate> holidays) {
+        if (m == null || now == null) return null;
+        long nowMs = now.toEpochMilli();
+        com.sitemonitor.service.heartbeat.HeartbeatEvaluator.Verdict v;
+        try {
+            v = com.sitemonitor.service.heartbeat.HeartbeatEvaluator.evaluate(
+                    com.sitemonitor.service.heartbeat.HeartbeatEvaluator.of(m), nowMs, holidays == null ? Set.of() : holidays);
+        } catch (Exception e) {
+            log.debug("today/monitors nabız kararı hesaplanamadı (#{}): {}", m.getId(), e.toString());
+            return null;
+        }
+        if (!v.problems().contains(com.sitemonitor.service.heartbeat.HeartbeatEvaluator.PROBLEM_LATE)) return null;
+        Long last = m.getLastTerminalMs();
+        long refMs = last != null ? last : m.getArmedMs() != null ? m.getArmedMs() : nowMs;
+        int interval = m.getIntervalSeconds() != null && m.getIntervalSeconds() > 0
+                ? m.getIntervalSeconds() : com.sitemonitor.model.HeartbeatMonitor.DEFAULT_INTERVAL_SECONDS;
+        int grace = m.getGraceSeconds() != null && m.getGraceSeconds() >= 0
+                ? m.getGraceSeconds() : com.sitemonitor.model.HeartbeatMonitor.DEFAULT_GRACE_SECONDS;
+        Map<String, Object> row = row(m);
+        row.put("last_check", last == null ? null : com.sitemonitor.service.heartbeat.HeartbeatAlarmText.iso(last));
+        row.put("age_min", Math.max(0L, (nowMs - refMs) / 60_000L));
+        row.put("never", last == null);
+        row.put("interval_sec", interval);
+        row.put("expected_min", ((long) interval + grace + 59) / 60);
+        row.put("late_by_min", v.lateBySeconds() / 60);
+        return row;
     }
 
     /** Tatil günleri (servis 60 sn bellekli); okunamaz / servis yok → boş küme. */

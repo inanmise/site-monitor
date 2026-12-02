@@ -23,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 
 /**
  * {@link MonitorSparklineService#monitorRefs} GERÇEK şema üstünde (Hibernate'in varlıklardan kurduğu tablolar; 2026-11-14,
- * Kişisel Panom "7 günlük erişilebilirlik"): sorgu dokuz izleme tablosunun HEPSİNDE {@code id, team_id, name, active}
+ * Kişisel Panom "7 günlük erişilebilirlik"): sorgu on izleme tablosunun (nabız dahil) HEPSİNDE {@code id, team_id, name, active}
  * sütunlarını, Port'ta ayrıca {@code standalone, host}, DNS'te {@code standalone, domain} sütunlarını okur — biri bir tabloda
  * yoksa kutu üretimde sürekli 503 verirdi; elle kurulan tek tabloluk birim testi bunu göremez. Bu test varlıklardan birine
  * sütun adı değişikliği gelirse kırmızıya döner. Envanter TÜREVİ Port / DNS satırı envanterin takımını taşır (inceleme
@@ -40,10 +40,10 @@ class MonitorRefsSchemaTest {
     @Autowired DnsMonitorRepository dnsRepo;
 
     @Test
-    @DisplayName("dokuz izleme tablosunun hepsinde sorgu geçerli (id, team_id, name, active; Port / DNS: standalone + host / alan adı); türev satır takımını taşır")
+    @DisplayName("on izleme tablosunun hepsinde (nabız dahil) sorgu geçerli (id, team_id, name, active; Port / DNS: standalone + host / alan adı); türev satır takımını taşır")
     void everyMonitorTableHasTheColumns() {
         MonitorSparklineService svc = new MonitorSparklineService(new JdbcTemplate(dataSource));
-        assertThat(MonitorSparklineService.KINDS).hasSize(9);
+        assertThat(MonitorSparklineService.KINDS).hasSize(10);   // + nabız (12. tür, 2026-11-26)
         for (String type : MonitorSparklineService.KINDS.keySet()) {
             assertThatCode(() -> svc.monitorRefs(type)).as(type).doesNotThrowAnyException();
         }

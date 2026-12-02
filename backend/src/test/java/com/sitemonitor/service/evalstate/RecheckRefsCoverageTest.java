@@ -56,7 +56,10 @@ class RecheckRefsCoverageTest {
                 Map.entry("SCRIPTED_FAIL", "scripted"), Map.entry("SCRIPTED_SLOW", "scripted"),
                 Map.entry("PAGESPEED_DOWN", "pagespeed"), Map.entry("PAGESPEED_SLOW", "pagespeed"),
                 Map.entry("DBQUERY_FAIL", "dbquery"), Map.entry("DBQUERY_THRESHOLD", "dbquery"),
-                Map.entry("DBQUERY_SLOW", "dbquery")));
+                Map.entry("DBQUERY_SLOW", "dbquery"),
+                // Nabız izleme (12. tür, 2026-11-26) — teyit yeniden kontrolü yalnız satırı yeniden okur
+                Map.entry("HEARTBEAT_LATE", "heartbeat"), Map.entry("HEARTBEAT_FAIL", "heartbeat"),
+                Map.entry("HEARTBEAT_OVERRUN", "heartbeat")));
         assertThat(expected.keySet()).containsExactlyInAnyOrderElementsOf(EscalationService.MONITORING_ALERT_TYPES);
         Map<String, String> actual = new TreeMap<>();
         for (String t : expected.keySet()) actual.put(t, RecheckRefs.monitorType(t));
@@ -71,6 +74,24 @@ class RecheckRefsCoverageTest {
         assertThat(RecheckRefs.monitorType("")).isNull();
         assertThat(RecheckRefs.monitorType(null)).isNull();
         assertThat(RecheckRefs.monitorType("PAGESPEEDX")).isNull();
+    }
+
+    @Test
+    @DisplayName("Nabız: üç tür heartbeat'e eşlenir, değer kümesinde var; isStillMonitored'da HEARTBEAT_ dalı ad + anahtar + etkinlik bakar")
+    void heartbeatMapping() throws IOException {
+        for (String t : EscalationService.HEARTBEAT_ALERT_TYPES) {
+            assertThat(RecheckRefs.monitorType(t)).as(t).isEqualTo("heartbeat");
+        }
+        assertThat(RecheckRefs.MONITOR_TYPES).contains(com.sitemonitor.service.monitoring.ManualEvalInbox.TYPE_HEARTBEAT);
+        assertThat(com.sitemonitor.service.monitoring.ManualEvalInbox.TYPE_HEARTBEAT).isEqualTo("heartbeat");
+        assertThat(RecheckRefs.monitorType("HEARTBEATX")).as("önek alt çizgiyle").isNull();
+        String scheduler = Files.readString(Path.of("src/main/java/com/sitemonitor/service/SchedulerService.java"),
+                StandardCharsets.UTF_8);
+        int at = scheduler.indexOf("boolean isStillMonitored(MonitoringOutageService.SweepItem item)");
+        assertThat(at).as("isStillMonitored bulunamadı").isPositive();
+        String body = scheduler.substring(at, scheduler.indexOf("\n    }", at));
+        assertThat(body).contains("startsWith(\"HEARTBEAT_\")").contains("heartbeatMonitorRepo.findById(id)")
+                .contains("getKeyHash() != null");
     }
 
     @Test

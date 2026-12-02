@@ -254,5 +254,10 @@ class ReAlertIntervalOverrideTest {
         assertThat(ReAlertIntervals.isKey("site.monitor.storm.quiet-minutes")).isFalse();
         assertThat(ReAlertIntervals.keyForAlertType("KEYWORD_SLOW")).isEqualTo("site.monitor.realert.keyword-minutes");
         assertThat(ReAlertIntervals.keyForAlertType("NOT_A_TYPE")).isNull();
+        // Nabız izleme (12. tür, 2026-11-26): üç alarm türü de kendi ailesinin anahtarına düşer
+        for (String t : List.of("HEARTBEAT_LATE", "HEARTBEAT_FAIL", "HEARTBEAT_OVERRUN")) {
+            assertThat(ReAlertIntervals.keyForAlertType(t)).as(t).isEqualTo("site.monitor.realert.heartbeat-minutes");
+        }
+        assertThat(ReAlertIntervals.isKey("site.monitor.realert.heartbeat-minutes")).isTrue();
     }
 }

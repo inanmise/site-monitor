@@ -1,4 +1,4 @@
-import { ShieldCheck, Globe, Activity, Radio, Network, Server, Search, ScanSearch, Gauge, FlaskConical, DatabaseSearch } from 'lucide-react'
+import { ShieldCheck, Globe, Activity, Radio, Network, Server, Search, ScanSearch, Gauge, FlaskConical, DatabaseSearch, HeartPulse } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 /** Tür → {ikon, etiket anahtarı, türe-özgü ekstra metrik etiketi + birimi}. */
@@ -14,8 +14,9 @@ export const TYPE_META = {
   pagespeed:{icon: Gauge,       labelKey: 'wr.monTypePageSpeed',extraLabel: 'wr.monExtraResp',   extraUnit: 'ms' },
   scripted:{ icon: FlaskConical,labelKey: 'wr.monTypeScripted',extraLabel: 'wr.monExtraResp',     extraUnit: 'ms' },
   dbquery: { icon: DatabaseSearch,labelKey: 'wr.monTypeDbQuery',extraLabel: 'wr.monExtraResp',     extraUnit: 'ms' },
+  heartbeat: { icon: HeartPulse,  labelKey: 'wr.monTypeHeartbeat',extraLabel: 'wr.monExtraResp',   extraUnit: 'ms' },
 }
-export const ORDER = ['cert', 'domain', 'http', 'ping', 'port', 'dns', 'keyword', 'page', 'pagespeed', 'scripted', 'dbquery']
+export const ORDER = ['cert', 'domain', 'http', 'ping', 'port', 'dns', 'keyword', 'page', 'pagespeed', 'scripted', 'dbquery', 'heartbeat']
 
 /** Backend snake_case (SNAKE_CASE) → normalize; camelCase fallback güvenlik için. */
 function norm(x) {

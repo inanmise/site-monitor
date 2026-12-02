@@ -49,6 +49,8 @@ public class MonitorHistoryService {
     public static final String PAGESPEED = "PAGESPEED";
     /** Veritabanı sorgu izlemesi (11. tür, 2026-10-31) — yol "dbquery". */
     public static final String DBQUERY = "DBQUERY";
+    /** Nabız izlemesi (12. tür, 2026-11-26) — yol "heartbeat". Anahtar değeri ve özeti ASLA geçmişe yazılmaz. */
+    public static final String HEARTBEAT = "HEARTBEAT";
     public static final String SCRIPTED = "SCRIPTED";
     public static final String DOMAIN = "DOMAIN";
     public static final String PING = "PING";
@@ -61,6 +63,7 @@ public class MonitorHistoryService {
             Map.entry("port", PORT), Map.entry("dns", DNS), Map.entry("keyword", KEYWORD),
             Map.entry("http", HTTP), Map.entry("page", PAGE), Map.entry("pagespeed", PAGESPEED),
             Map.entry("dbquery", DBQUERY),
+            Map.entry("heartbeat", HEARTBEAT),
             Map.entry("scripted", SCRIPTED),
             Map.entry("domain", DOMAIN), Map.entry("ping", PING),
             Map.entry("inventory", INVENTORY), Map.entry("group", GROUP),

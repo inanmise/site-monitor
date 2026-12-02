@@ -45,7 +45,7 @@ function formFile(form) {
 const MONITOR_FORMS = [
   'PingMonitorPage', 'DnsMonitorPage', 'DomainMonitorPage', 'HttpMonitorPage',
   'KeywordMonitorPage', 'PageMonitorPage', 'PageSpeedMonitorPage', 'PortMonitorPage',
-  'ScriptedMonitorPage', 'DbQueryMonitorPage',
+  'ScriptedMonitorPage', 'DbQueryMonitorPage', 'HeartbeatMonitorPage',
 ]
 
 /**
@@ -116,7 +116,7 @@ const NOC_MONITOR_LINKS = [
 const NOC_TYPE_OF = {
   PingMonitorPage: 'PING', DnsMonitorPage: 'DNS', DomainMonitorPage: 'DOMAIN', HttpMonitorPage: 'HTTP',
   KeywordMonitorPage: 'KEYWORD', PageMonitorPage: 'PAGE', PageSpeedMonitorPage: 'PAGESPEED', PortMonitorPage: 'PORT',
-  ScriptedMonitorPage: 'SCRIPTED', DbQueryMonitorPage: 'DBQUERY',
+  ScriptedMonitorPage: 'SCRIPTED', DbQueryMonitorPage: 'DBQUERY', HeartbeatMonitorPage: 'HEARTBEAT',
 }
 
 describe('İzleme formu bağlantı kapısı (7/24 izleme ekibi)', () => {

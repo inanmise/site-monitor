@@ -35,6 +35,9 @@ class RunbookNoteServiceTest {
             "PAGE_INTEGRITY,         https://p.example.com/,  PAGE,      https://p.example.com/",
             "PAGESPEED_SLOW,         https://s.example.com/,  PAGESPEED, https://s.example.com/",
             "SCRIPTED_FAIL,          Ödeme akışı,             SCRIPTED,  Ödeme akışı",
+            "HEARTBEAT_LATE,         Gece yedeği,             HEARTBEAT, Gece yedeği",
+            "HEARTBEAT_FAIL,         Gece yedeği,             HEARTBEAT, Gece yedeği",
+            "HEARTBEAT_OVERRUN,      Gece yedeği,             HEARTBEAT, Gece yedeği",
     })
     @DisplayName("keyFor: izleme türleri hedefin kendi anahtarına eşlenir")
     void keyFor_monitorFamilies(String alertType, String domain, String type, String target) {

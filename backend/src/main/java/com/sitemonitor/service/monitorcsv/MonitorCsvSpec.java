@@ -1,9 +1,11 @@
 package com.sitemonitor.service.monitorcsv;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sitemonitor.controller.HeartbeatPingController;
 import com.sitemonitor.model.DbQueryMonitor;
 import com.sitemonitor.model.DnsMonitor;
 import com.sitemonitor.model.DomainMonitor;
+import com.sitemonitor.model.HeartbeatMonitor;
 import com.sitemonitor.model.HttpMonitor;
 import com.sitemonitor.model.KeywordMonitor;
 import com.sitemonitor.model.PageMonitor;
@@ -28,7 +30,7 @@ import java.util.function.Function;
 
 /**
  * İzleme CSV dışa / içe aktarımının SÜTUN SÖZLEŞMESİ (2026-11-19, kullanıcı isteği: "UAT'tan prod'a izleme taşıma, toplu
- * kurulum"). On tür, her biri için SABİT sütun listesi (snake_case başlık adları kalıcıdır — arayüz ve kullanıcıların
+ * kurulum"). On bir tür (2026-12-02: + nabız izleme), her biri için SABİT sütun listesi (snake_case başlık adları kalıcıdır — arayüz ve kullanıcıların
  * dosyaları bunlara bağlıdır).
  *
  * <p><b>Bir sütun = (başlık, gövde anahtarı, tür, güncel değer).</b> Gövde anahtarı izleme uçlarının (MonitoringController
@@ -67,7 +69,12 @@ public final class MonitorCsvSpec {
         /** k6 ortam değişkenleri — JSON liste [{name, value, secret}]; gizli değerler boş. */
         ENV,
         /** Yalnız bilgi (dışa aktarılır, içe aktarımda yazılmaz). */
-        INFO
+        INFO,
+        /**
+         * Yalnız bilgi METNİ (2026-12-02, nabız izleme: {@code public_id}, {@code ping_url}) — dışa aktarılır, içe aktarımda HİÇ
+         * okunmaz (ayrıştırılmaz, karşılaştırılmaz, "sır" listesini beslemez). {@link #INFO}'dan farkı: değer true / false değil.
+         */
+        INFO_TEXT
     }
 
     /**
@@ -80,7 +87,7 @@ public final class MonitorCsvSpec {
      */
     public record Column(String header, String bodyKey, Kind kind, Function<Object, Object> current, String nullAs,
                          boolean upper) {
-        public boolean info() { return kind == Kind.INFO; }
+        public boolean info() { return kind == Kind.INFO || kind == Kind.INFO_TEXT; }
     }
 
     /**
@@ -121,9 +128,20 @@ public final class MonitorCsvSpec {
     public static final String H_BASIC_AUTH_PASS_SET = "basic_auth_pass_set";
     public static final String H_CUSTOM_HEADERS_SET = "custom_headers_set";
 
+    /**
+     * Nabız izleme (2026-12-02): anahtarın KENDİSİ, özeti ve ipucu hiçbir sütunda yoktur. Yeni satır her zaman bu sırrı
+     * listeler (izleme DURAKLATILMIŞ ve anahtarsız oluşturulur; kullanıcı anahtarı arayüzde üretip izlemeyi devam ettirir).
+     */
+    public static final String SECRET_HEARTBEAT_KEY = "heartbeat_key";
+    /** Nabız: "kaynakta anahtarı vardı" bayrağı ({@link Kind#INFO}). */
+    public static final String H_KEY_SET = "key_set";
+    /** Nabız: genel kimlik ve sinyal adresi — yalnız bilgi metni ({@link Kind#INFO_TEXT}; ortamlar arası taşınmaz). */
+    public static final String H_PUBLIC_ID = "public_id";
+    public static final String H_PING_URL = "ping_url";
+
     /** Desteklenen türler — arayüz listesiyle (frontend {@code MONITOR_CSV_TYPES}) aynı sıra. */
     public static final List<String> TYPES = List.of("http", "keyword", "page", "pagespeed", "ping", "port", "dns", "domain",
-            "scripted", "dbquery");
+            "scripted", "dbquery", "heartbeat");
 
     static final ObjectMapper JSON = new ObjectMapper();
 
@@ -141,6 +159,7 @@ public final class MonitorCsvSpec {
         m.put("domain", domain());
         m.put("scripted", scripted());
         m.put("dbquery", dbQuery());
+        m.put("heartbeat", heartbeat());
         SPECS = Collections.unmodifiableMap(m);
     }
 
@@ -480,6 +499,48 @@ public final class MonitorCsvSpec {
         l.add(col("mail_subject_template", "mail_subject_template", Kind.TEXT, prop("mailSubjectTemplate")));
         tail(l);
         return spec("dbquery", DbQueryMonitor.class, "monitoring.crud", true, l, "connection", "purpose", "sql_text");
+    }
+
+    /**
+     * Nabız izleme (2026-12-02, 12. tür). Gövde anahtarları nabız uçlarının tel sözleşmesindeki gibi snake_case (dbquery ile
+     * aynı ortak anahtarlar; uç {@code dbqBody} kuralıyla camelCase'i de okur). Teyit / kurtarma sütunu YOK (nabız alarmı
+     * sinyalin kendisiyle açılır / kapanır). Anahtarın kendisi, özeti ve ipucu dışa aktarılmaz; {@code key_set} yalnız
+     * "kaynakta anahtarı vardı" bayrağı, {@code public_id} / {@code ping_url} yalnız bilgi metnidir (ortamlar arası taşınmaz:
+     * hedef ortam kendi kimliğini üretir). Ad TÜM takımlarda tekildir (alarm anahtarı = ad).
+     */
+    private static TypeSpec heartbeat() {
+        List<Column> l = new ArrayList<>();
+        l.add(col(H_NAME, "name", Kind.TEXT, prop("name")));
+        l.add(col(H_TEAM, "team_id", Kind.TEXT, prop("teamId")));   // anahtar — kimliğe çevrilir, güncellemede yazılmaz
+        l.add(col("group_name", "group_name", Kind.TEXT, prop("groupName")));
+        l.add(col("tags", "tags", Kind.TEXT, prop("tags")));
+        l.add(p("active", Kind.BOOL));
+        l.add(col("purpose", "purpose", Kind.LONG_TEXT, prop("purpose")));
+        l.add(col("interval_seconds", "interval_seconds", Kind.INT, prop("intervalSeconds")));
+        plannedSchedule(l);
+        l.add(col("grace_seconds", "grace_seconds", Kind.INT, prop("graceSeconds")));
+        l.add(col("max_runtime_seconds", "max_runtime_seconds", Kind.INT, prop("maxRuntimeSeconds")));
+        l.add(col("allowed_sources", "allowed_sources", Kind.JSON,
+                e -> jsonList(((HeartbeatMonitor) e).getAllowedSourcesJson())));
+        l.add(new Column("alert_level", "alert_level", Kind.TEXT, prop("alertLevel"), "WARNING", true));
+        l.add(col("notify_email", "notify_email", Kind.BOOL, prop("notifyEmail")));
+        l.add(col("notify_webhook", "notify_webhook", Kind.BOOL, prop("notifyWebhook")));
+        l.add(col("notification_group", "notification_group_id", Kind.NOTIFY_GROUP, prop("notificationGroupId")));
+        l.add(new Column("noc_notify", "noc_notify", Kind.BOOL, prop("nocNotify"), "false", false));
+        l.add(col("noc_groups", "noc_group_ids", Kind.NOC_GROUPS,
+                e -> NocGroupIds.parse((String) prop("nocGroupIds").apply(e))));
+        l.add(secretFlag(H_KEY_SET, e -> nonBlank(((HeartbeatMonitor) e).getKeyHash())));
+        l.add(col(H_PUBLIC_ID, null, Kind.INFO_TEXT, prop("publicId")));
+        l.add(col(H_PING_URL, null, Kind.INFO_TEXT, e -> pingPath(((HeartbeatMonitor) e).getPublicId())));
+        return spec("heartbeat", HeartbeatMonitor.class, "monitoring.crud", true, l);
+    }
+
+    /**
+     * Nabız sinyal adresinin YOLU ({@code /api/public/heartbeat/<publicId>}); kimlik yoksa null. Dışa aktarım, taban adres
+     * ({@code site.monitor.app.base-url}) ayarlıysa önüne ekler — liste satırının {@code ping_url} kuralı.
+     */
+    static String pingPath(String publicId) {
+        return publicId == null || publicId.isBlank() ? null : HeartbeatPingController.PATH + "/" + publicId;
     }
 
     /** k6 ortam değişkenleri: gizli olanların DEĞERİ boş (sır asla dışarı çıkmaz). */

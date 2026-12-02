@@ -166,6 +166,92 @@ class MonitoringMetricsModelTest {
     }
 
     @Test
+    @DisplayName("nabız: takım × durum sıfırlarla (yalnız nabızı olan takım); değer satırı yalnız ölçülmüş izlemede — duraklatılmış / "
+            + "anahtarsız / hiç başarmamış yok; bilinmeyen durum sayılmaz; tavan sorunlu izlemeyi korur")
+    void heartbeatFamilies() {
+        List<MonitoringMetricsModel.HeartbeatRow> rows = List.of(
+                new MonitoringMetricsModel.HeartbeatRow(1, "Gece yedekleme", "Yedek", 14L, "UP", 120L, 45_000L),
+                new MonitoringMetricsModel.HeartbeatRow(2, "Fatura işi", null, 14L, "LATE", 7200L, 30_000L),
+                new MonitoringMetricsModel.HeartbeatRow(3, "Duraklatılmış", null, 14L, "PAUSED", 99L, 10L),
+                new MonitoringMetricsModel.HeartbeatRow(4, "Anahtarsız", null, 15L, "NO_KEY", null, null),
+                new MonitoringMetricsModel.HeartbeatRow(5, "Yeni iş", null, 15L, "WAITING", null, null),
+                new MonitoringMetricsModel.HeartbeatRow(6, "Takımsız iş", null, null, "FAILED", 30L, null),
+                new MonitoringMetricsModel.HeartbeatRow(7, "Tanınmayan", null, 16L, "TUHAF", 5L, 5L));
+        Families f = new Families();
+        MonitoringMetricsModel.heartbeats(f, rows, DIR, true, 100);
+
+        assertThat(value(f, HEARTBEAT_MONITORS, Map.of("team_id", "14", "state", "up"))).isEqualTo(1);
+        assertThat(value(f, HEARTBEAT_MONITORS, Map.of("team_id", "14", "state", "late"))).isEqualTo(1);
+        assertThat(value(f, HEARTBEAT_MONITORS, Map.of("team_id", "14", "state", "paused"))).isEqualTo(1);
+        assertThat(value(f, HEARTBEAT_MONITORS, Map.of("team_id", "14", "state", "failed"))).isEqualTo(0);   // sıfır dahil
+        assertThat(value(f, HEARTBEAT_MONITORS, Map.of("team_id", "15", "state", "no_key"))).isEqualTo(1);
+        assertThat(value(f, HEARTBEAT_MONITORS, Map.of("team_id", "15", "state", "waiting"))).isEqualTo(1);
+        assertThat(value(f, HEARTBEAT_MONITORS, Map.of("team_id", "0", "state", "failed"))).isEqualTo(1);
+        // Tanınmayan durumdaki tek izlemesi olan takım hiç satır almaz (sahte "up" yok)
+        assertThat(has(f, HEARTBEAT_MONITORS, Map.of("team_id", "16"))).isFalse();
+        assertThat(f.get(HEARTBEAT_MONITORS)).hasSize(3 * MonitoringMetricsModel.HEARTBEAT_STATES.size());
+        assertThat(MonitoringMetricsModel.HEARTBEAT_STATES)
+                .containsExactly("paused", "no_key", "failed", "overrun", "late", "running", "waiting", "up");
+
+        // İzleme başına: ölçülmüş izlemeler (1, 2, 6); duraklatılmış / anahtarsız / hiç başarmamış / tanınmayan satırsız
+        assertThat(value(f, HEARTBEAT_LAST_SUCCESS_AGE, Map.of("monitor_id", "1", "type", "heartbeat"))).isEqualTo(120);
+        assertThat(value(f, HEARTBEAT_LAST_SUCCESS_AGE, Map.of("monitor_id", "2"))).isEqualTo(7200);
+        assertThat(value(f, HEARTBEAT_RUN_DURATION, Map.of("monitor_id", "1"))).isEqualTo(45_000);
+        assertThat(value(f, HEARTBEAT_LAST_SUCCESS_AGE, Map.of("monitor_id", "6", "team_id", "0"))).isEqualTo(30);
+        assertThat(has(f, HEARTBEAT_RUN_DURATION, Map.of("monitor_id", "6"))).as("süre bilinmiyor → satır yok").isFalse();
+        for (String id : List.of("3", "4", "5", "7")) {
+            assertThat(has(f, HEARTBEAT_LAST_SUCCESS_AGE, Map.of("monitor_id", id))).as("izleme " + id).isFalse();
+            assertThat(has(f, HEARTBEAT_RUN_DURATION, Map.of("monitor_id", id))).as("izleme " + id).isFalse();
+        }
+        // Nabızın adresi yok: hedef etiketi boş — genel kimlik etikete yazılmaz
+        assertThat(f.get(HEARTBEAT_LAST_SUCCESS_AGE)).allSatisfy(r -> assertThat(r.labels().get("target")).isEmpty());
+
+        // İzleme başına kapalı → yalnız toplamlar
+        Families off = new Families();
+        MonitoringMetricsModel.heartbeats(off, rows, DIR, false, 100);
+        assertThat(off.get(HEARTBEAT_LAST_SUCCESS_AGE)).isEmpty();
+        assertThat(off.get(HEARTBEAT_MONITORS)).isNotEmpty();
+
+        // Tavan 1: sorunlu (geç / başarısız) izleme önce — ad sırasıyla "Fatura işi" (LATE), sağlıklı "Gece yedekleme" düşer
+        Families capped = new Families();
+        MonitoringMetricsModel.heartbeats(capped, rows, DIR, true, 1);
+        assertThat(capped.get(HEARTBEAT_LAST_SUCCESS_AGE)).hasSize(1);
+        assertThat(value(capped, HEARTBEAT_LAST_SUCCESS_AGE, Map.of("monitor_id", "2"))).isEqualTo(7200);
+        assertThat(capped.capped()).containsKey("monitors");
+
+        // Okunamayan kaynak (null) → hiç satır
+        Families none = new Families();
+        MonitoringMetricsModel.heartbeats(none, null, DIR, true, 100);
+        assertThat(none.get(HEARTBEAT_MONITORS)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("nabız sinyalleri: beş sinyal sıfırlarla, ok bölmesi toplanır, küçük harf okunur, bilinmeyen sinyal atlanır; "
+            + "alım sonuçları her sonuç sıfırla")
+    void heartbeatSignalsAndIngest() {
+        Families f = new Families();
+        MonitoringMetricsModel.heartbeatSignals(f, List.<Object[]>of(
+                new Object[]{"SUCCESS", true, 40L},
+                new Object[]{"SUCCESS", false, 2},
+                new Object[]{"fail", false, 3L},
+                new Object[]{"UNKNOWN", true, 9L},
+                new Object[]{null, true, 1L}));
+        assertThat(value(f, HEARTBEAT_SIGNALS, Map.of("signal", "SUCCESS"))).isEqualTo(42);
+        assertThat(value(f, HEARTBEAT_SIGNALS, Map.of("signal", "FAIL"))).isEqualTo(3);
+        assertThat(value(f, HEARTBEAT_SIGNALS, Map.of("signal", "MISSED"))).isEqualTo(0);
+        assertThat(f.get(HEARTBEAT_SIGNALS)).hasSize(MonitoringMetricsModel.HEARTBEAT_SIGNALS.size());
+        assertThat(has(f, HEARTBEAT_SIGNALS, Map.of("signal", "UNKNOWN"))).isFalse();
+
+        Families g = new Families();
+        MonitoringMetricsModel.heartbeatIngest(g, Map.of("accepted", 12L, "unauthorized", 3L),
+                com.sitemonitor.service.heartbeat.HeartbeatIngestService.OUTCOMES);
+        assertThat(value(g, HEARTBEAT_INGEST, Map.of("outcome", "accepted"))).isEqualTo(12);
+        assertThat(value(g, HEARTBEAT_INGEST, Map.of("outcome", "unauthorized"))).isEqualTo(3);
+        assertThat(value(g, HEARTBEAT_INGEST, Map.of("outcome", "duplicate"))).isEqualTo(0);
+        assertThat(g.get(HEARTBEAT_INGEST)).hasSize(com.sitemonitor.service.heartbeat.HeartbeatIngestService.OUTCOMES.size());
+    }
+
+    @Test
     @DisplayName("izlemeler: durum kodu, up 1/0 (gecikmiş/duraklatılmış yok), yanıt / son kontrol / alarm alanları; toplamlar her durumu sıfırla yazar")
     void monitorRowsAndAggregates() {
         Families f = new Families();

@@ -46,6 +46,11 @@ describe('monitorBulkEditModel — Java ile aynı sabitler', () => {
     expect(minInterval('domain')).toBe(3600)
     expect(maxInterval('dbquery')).toBe(604800)
     expect(maxInterval('ping')).toBe(86400)
+    // Nabız izleme (2026-12-02): Java'da AYRI satırlar (sorgu metinleri bozulmasın) — beklenen aralık 1 dk – 7 gün
+    expect(minBody).toContain('case "heartbeat" -> 60')
+    expect(java).toContain('if ("heartbeat".equals(type)) return 7 * 86_400;')
+    expect(minInterval('heartbeat')).toBe(60)
+    expect(maxInterval('heartbeat')).toBe(604800)
     for (const t of TYPES) {
       const opts = intervalOptions(t)
       expect(opts.length).toBeGreaterThan(0)
@@ -68,6 +73,7 @@ describe('monitorBulkEditModel — Java ile aynı sabitler', () => {
     // zamanlama düzenleyicili türler (sentetik / sorgu / Sayfa Hızı): düzenleyicinin hazır aralıkları, tür tabanından itibaren
     expect([...INTERVALS_BY_TYPE.scripted]).toEqual(INTERVAL_PRESETS.filter((x) => x >= 60))
     expect([...INTERVALS_BY_TYPE.dbquery]).toEqual(INTERVAL_PRESETS.filter((x) => x >= 60))
+    expect([...INTERVALS_BY_TYPE.heartbeat]).toEqual(INTERVAL_PRESETS.filter((x) => x >= 60))
     expect([...INTERVALS_BY_TYPE.pagespeed]).toEqual(INTERVAL_PRESETS.filter((x) => x >= 300))
     expect(Object.keys(INTERVALS_BY_TYPE).sort()).toEqual([...TYPES].sort())
   })

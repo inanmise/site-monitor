@@ -38,7 +38,7 @@ public final class MonitorBulkEdit {
 
     /** Tür anahtarları (izleme sayfası = `nocType` küçük harf). */
     public static final List<String> TYPES = List.of("http", "keyword", "page", "pagespeed", "ping", "port", "dns", "domain",
-            "scripted", "dbquery");
+            "scripted", "dbquery", "heartbeat");
     public static final List<String> ACTIONS = List.of("interval", "alert_level", "channels", "tags");
     public static final List<String> LEVELS = List.of("WARNING", "HIGH", "CRITICAL");
     public static final List<String> GROUP_MODES = List.of("keep", "default", "set");
@@ -49,6 +49,7 @@ public final class MonitorBulkEdit {
     public static int minInterval(String type) {
         return switch (type) {
             case "page", "scripted", "dbquery" -> 60;
+            case "heartbeat" -> 60;   // nabız (2026-12-02): beklenen aralık en az 1 dk
             case "pagespeed" -> 300;
             case "domain" -> 3600;
             default -> 30;
@@ -57,6 +58,8 @@ public final class MonitorBulkEdit {
 
     /** Aralık üst sınırı (sn): veritabanı sorgusu 7 gün, diğerleri 1 gün (formdaki en büyük seçenek). */
     public static int maxInterval(String type) {
+        // Nabız (2026-12-02): beklenen aralık 1 dk – 7 gün (HeartbeatMonitor sınırları) — haftalık işler
+        if ("heartbeat".equals(type)) return 7 * 86_400;
         return "dbquery".equals(type) ? 7 * 86_400 : 86_400;
     }
 

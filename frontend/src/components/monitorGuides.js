@@ -779,6 +779,90 @@ Open the form with **+ New Monitor**. The form is split into sections; the butto
 - "Check now" records the result but **never opens an alert** (standard rule); a healthy result can close an open alert.
 `
 
+const HEARTBEAT_TR = `
+## Nabız izlemesi nasıl eklenir?
+
+Nabız izlemesi **pasiftir**: SiteMonitor hiçbir yere bağlanmaz. Zamanlanmış işiniz (cron, Windows Görev Zamanlayıcı, toplu iş, yedekleme) her çalıştığında SiteMonitor'e küçük bir **sinyal** (HTTP POST) gönderir. Beklenen sinyal **tolerans** süresi içinde gelmezse, iş **başarısız** sinyali gönderirse ya da **en uzun çalışma süresini** aşarsa alarm açılır. Bu alarmlar bir **iş alarmıdır**, kesinti değildir: kullanılabilirlik yüzdenizi düşürmez.
+
+**+ Yeni İzleme** ile formu açın.
+
+### Temel
+- **Ad** — Tüm takımlarda tekildir; alarmın anahtarıdır.
+- **Takım**, **Grup**, **Etiketler** — standart.
+- **Bu iş ne yapar?** — İsteğe bağlı kısa açıklama (en çok 2000 karakter); alarm mailinde görünür.
+
+### Beklenen sinyal zamanı
+- **Aralık** (en az 1 dk) ya da **cron** (İstanbul saati). Örnek: her gün 02:00 çalışan yedek için \`0 2 * * *\`.
+- **İzinli pencereler**, **yasak pencereler**, **resmî tatilleri atla** ve **ek tarihler** — bu dönemlerde sinyal beklenmez, gecikme sayılmaz.
+- Önizleme sonraki 10 beklenen anı ve her birinin **en geç** saatini (beklenen an + tolerans) gösterir.
+
+### Tolerans ve çalışma süresi
+- **Tolerans** — Beklenen andan sonra sinyalin gelmesi için tanınan süre (30 sn – 24 sa; varsayılan 5 dk). Süre dolunca **Gecikti** alarmı açılır.
+- **En uzun çalışma süresi** — İsteğe bağlı. İş başlarken \`/start\` gönderiyorsa ve bu süre içinde bitiş sinyali gelmezse **Süre aşımı** alarmı açılır.
+
+### Anahtar — yalnız bir kez gösterilir
+- Kaydettiğinizde SiteMonitor işe özel bir **anahtar** üretir ve **yalnız bir kez** gösterir. Kopyalayın ve işin çalıştığı sunucuda saklayın (ör. izinleri 600 olan bir dosyada ya da \`SM_HEARTBEAT_KEY\` ortam değişkeninde). Pencere kapandıktan sonra anahtar bir daha görüntülenemez.
+- Anahtar \`X-Heartbeat-Key\` başlığıyla gönderilir; **adrese yazılmaz** (adreste anahtar olan istek reddedilir).
+- Anahtarı kaybederseniz ya da sızdığını düşünürseniz **Anahtarı yenile**: yenisi üretilir, eskisi hemen ya da seçtiğiniz süre (1 saat / 1 gün) sonra geçersiz olur. Yalnız izlemenin kendi takımı yenileyebilir.
+
+### Sinyal gönderme
+- **Başarı**: \`POST <adres>\` — **Başarısız**: \`POST <adres>/fail\` (gövdeye kısa bir hata metni ekleyebilirsiniz; en çok 8 KB) — **Başladı**: \`POST <adres>/start\`.
+- İsteğe bağlı başlıklar: \`X-Heartbeat-Exit-Code\` (çıkış kodu), \`X-Heartbeat-Run-Id\` (aynı çalışmanın başlangıç ve bitişini eşler).
+- **Bağlantı** sekmesinde bash, sarmalayıcı betik ve PowerShell örnekleri hazırdır; kopyalayıp kullanabilirsiniz.
+- **İzinli kaynaklar** — İsteğe bağlı IP / CIDR listesi (en çok 20). Doluysa yalnız bu adreslerden gelen sinyal kabul edilir.
+
+### Durumlar
+- **Zamanında** — son sinyal beklenen sürede geldi. **Çalışıyor** — iş başladı, bitiş bekleniyor. **İlk sinyal bekleniyor** — henüz hiç sinyal gelmedi.
+- **Gecikti**, **Başarısız**, **Süre aşımı** — sorun durumları; alarm açılır.
+- **Anahtar yok** — anahtar üretilmemiş; iş sinyal gönderemez, alarm açılmaz. Kart **Anahtar oluştur** önerir.
+
+### Alarm ve bildirim
+- Standart: alarm seviyesi, e-posta / push kanalları, bildirim grubu, 7/24 ekibi. "Şimdi kontrol et" yoktur — durum yalnız işin sinyalleriyle değişir.
+- Gecikme alarmı ilk zamanında başarı sinyaliyle, başarısızlık alarmı ilk başarı sinyaliyle kendiliğinden kapanır.
+`
+
+const HEARTBEAT_EN = `
+## How do I add a heartbeat monitor?
+
+A heartbeat monitor is **passive**: SiteMonitor connects to nothing. Each time your scheduled job (cron, Windows Task Scheduler, batch job, backup) runs, it sends SiteMonitor a small **signal** (HTTP POST). An alert opens when the expected signal does not arrive within the **grace** period, when the job sends a **failure** signal, or when it runs longer than its **maximum runtime**. These are **business alerts**, not outages: they don't lower your availability.
+
+Open the form with **+ New Monitor**.
+
+### Basics
+- **Name** — Unique across all teams; it is the alert key.
+- **Team**, **Group**, **Tags** — standard.
+- **What does this job do?** — An optional short description (up to 2000 characters); shown in the alert email.
+
+### Expected signal time
+- **Interval** (at least 1 min) or **cron** (Istanbul time). Example: \`0 2 * * *\` for a backup that runs every day at 02:00.
+- **Allowed windows**, **blackout windows**, **skip public holidays** and **extra dates** — no signal is expected then, so nothing counts as late.
+- The preview shows the next 10 expected moments and the **latest** time for each (expected moment + grace).
+
+### Grace and runtime
+- **Grace** — How long after the expected moment the signal may still arrive (30 s – 24 h; 5 min by default). When it runs out, a **Late** alert opens.
+- **Maximum runtime** — Optional. When the job sends \`/start\` and no end signal arrives within this time, an **Overrun** alert opens.
+
+### Key — shown only once
+- When you save, SiteMonitor generates a **key** for the job and shows it **only once**. Copy it and keep it on the server that runs the job (e.g. in a file with permissions 600, or in the \`SM_HEARTBEAT_KEY\` environment variable). Once the window is closed, the key can't be shown again.
+- The key is sent in the \`X-Heartbeat-Key\` header; it is **never put in the address** (a request with the key in the address is refused).
+- If you lose the key or think it leaked, use **Rotate key**: a new one is generated and the old one stops working at once or after the period you choose (1 hour / 1 day). Only the monitor's own team can rotate it.
+
+### Sending signals
+- **Success**: \`POST <address>\` — **Failure**: \`POST <address>/fail\` (you may put a short error text in the body; up to 8 KB) — **Started**: \`POST <address>/start\`.
+- Optional headers: \`X-Heartbeat-Exit-Code\` (exit code), \`X-Heartbeat-Run-Id\` (pairs the start and the end of one run).
+- The **Connection** tab has ready-made bash, wrapper-script and PowerShell examples to copy.
+- **Allowed sources** — An optional list of IP addresses / CIDR ranges (up to 20). When set, only signals from these addresses are accepted.
+
+### States
+- **On time** — the last signal arrived in time. **Running** — the job started, its end is awaited. **Waiting for the first signal** — no signal has arrived yet.
+- **Late**, **Failed**, **Overrun** — problem states; an alert opens.
+- **No key** — no key was generated; the job can't send signals and no alert opens. The card offers **Create key**.
+
+### Alerting
+- Standard: alert level, email / push channels, notification group, 24/7 team. There is no "Check now" — the state changes only with the job's signals.
+- A late alert closes by itself with the next on-time success signal, a failure alert with the next success signal.
+`
+
 export const MONITOR_GUIDES = {
   http:     { tr: HTTP_TR + NOC_TR,     en: HTTP_EN + NOC_EN },
   port:     { tr: PORT_TR + NOC_TR,     en: PORT_EN + NOC_EN },
@@ -790,4 +874,5 @@ export const MONITOR_GUIDES = {
   pagespeed: { tr: PAGESPEED_TR + NOC_TR, en: PAGESPEED_EN + NOC_EN },
   scripted: { tr: SCRIPTED_TR + NOC_TR, en: SCRIPTED_EN + NOC_EN },
   dbquery:  { tr: DBQUERY_TR + NOC_TR,  en: DBQUERY_EN + NOC_EN },
+  heartbeat: { tr: HEARTBEAT_TR + NOC_TR, en: HEARTBEAT_EN + NOC_EN },
 }

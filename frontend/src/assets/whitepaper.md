@@ -822,6 +822,7 @@ Her tür, hedeflerini ve sonuçlarını kendi tablolarında tutar ve kendi alarm
 | Alan adı tescili | `domain_monitors` | `domain_checks` | Vade, bilinmiyor, durum kodu, kayıt değişikliği |
 | Senaryo (k6) | `scripted_monitors` | `scripted_checks` | Senaryo başarısız, yavaş koşum |
 | Veritabanı sorgusu | `dbquery_monitors` (+ `db_connection_profiles`) | `dbquery_checks` (+ `dbquery_alert_rows`) | Sorgu hatası, eşik (uyarı / kritik), yavaş sorgu |
+| Nabız izleme | `heartbeat_monitors` | `heartbeat_events` | Nabız gecikti, iş başarısız, iş süresi aşıldı |
 | Durum İzleme | `certificate_inventory` (ayrı hedef yok) | `uptime_checks` | Erişilebilirlik |
 
 Tür bazında alarm üretimini tamamen kapatmak isterseniz **Ayarlar → Genel** altındaki `monitoring` grubunda her tür için bir alarm anahtarı bulunur — monitörleri silmeden yalnız bildirimi susturur.
@@ -949,6 +950,26 @@ Sayfanın açılıp açılmadığını değil, ne kadar hızlı ve ne kadar ağ�
 **Kişisel Panom ve Grafana.** **Kutu ekle** penceresinde iki kutu vardır: **En yavaş sayfalar** (son ölçüme göre sıralı liste) ve **Bütçeyi aşan sayfalar** (renkli panel; tıklayınca "Eşik aşıldı" süzgeciyle açılır). Grafana panosu sayfa hızı izlemelerinin durumlarını, aşılan eşikleri ve (izleme başına seriler açıksa) en yavaş sayfaları ve son ölçüm tablosunu gösterir.
 
 Ne zaman kullanmalı? Bir sayfanın yavaşlamasını ya da şişmesini kullanıcılar şikâyet etmeden yakalamak istediğinizde. Örneğin ana sayfanız için yükleme süresi 3 saniye, görsel bütçesi 1500 KB ve asgari sayfa boyutu 50 KB tanımlarsınız; bir yayından sonra sıkıştırılmamış bir banner görsel bütçesini aşar, bir bakım sayfası da asgari boyutun altında kalır — ikisi de "Sayfa Hızı Eşiği Aşıldı" alarmıyla bildirilir.
+
+### 10.12 Nabız İzleme
+
+Diğer türlerin tersine **pasiftir**: SiteMonitor hiçbir yere bağlanmaz. Zamanlanmış işiniz (cron, Windows Görev Zamanlayıcı, yedekleme, toplu iş) her çalıştığında izlemenin **sinyal adresine** kısa bir `POST` gönderir; beklenen sinyal tolerans içinde gelmezse alarm açılır. Böylece "gece yedeği hiç çalışmadı" ya da "toplu iş takıldı" gibi, hiçbir web adresinin göstermediği sorunlar da yakalanır.
+
+**Beklenen sinyal zamanı.** Sinyalin ne zaman beklendiğini **aralık** (en az 1 dakika) ya da **cron** ifadesiyle (İstanbul saati) tanımlarsınız; izinli / yasak pencereler, resmî tatiller ve ek tarihler Veritabanı Sorgu İzleme'dekiyle aynıdır — bu dönemlerde sinyal beklenmez, gecikme sayılmaz. Önizleme sonraki 10 beklenen anı ve her birinin **en geç** saatini (beklenen an + tolerans) gösterir.
+
+**Tolerans ve en uzun çalışma süresi.** **Tolerans** (30 saniye – 24 saat, varsayılan 5 dakika) beklenen andan sonra sinyalin gelmesi için tanınan süredir; dolunca **"Nabız Gecikti"** alarmı açılır. İsteğe bağlı **en uzun çalışma süresi**, işi başlarken `/start` gönderen işler içindir: bu süre içinde bitiş sinyali gelmezse **"İş Süresi Aşıldı"** alarmı açılır. İş başarısız bittiğini `/fail` ile bildirirse **"Zamanlanmış İş Başarısız"** alarmı açılır. Bunlar iş alarmlarıdır, erişilebilirlik kesintisi sayılmaz.
+
+**Anahtar yalnız bir kez gösterilir.** İzlemeyi kaydettiğinizde SiteMonitor işe özel bir anahtar üretir ve **yalnız bir kez** gösterir; pencere kapanınca bir daha görülemez (ekranda yalnız son dört karakteri durur). Anahtarı işin sunucusunda saklayın (ör. izinleri 600 olan bir dosyada ya da `SM_HEARTBEAT_KEY` ortam değişkeninde). Anahtar `X-Heartbeat-Key` başlığıyla gönderilir; adrese yazılmış bir anahtar reddedilir. Anahtarı kaybederseniz ya da sızdığını düşünürseniz **Anahtarı yenile**: yenisi üretilir, eskisi hemen ya da seçtiğiniz süre (1 saat / 1 gün) sonunda geçersiz olur. Anahtarı yalnız izlemenin kendi takımı üretip yenileyebilir; erişim paylaşımıyla düzenleyen bir kişi yenileyemez.
+
+**Sinyal gönderme.** Başarı için `POST <adres>`, başarısızlık için `POST <adres>/fail` (gövdeye en çok 8 KB kısa bir hata metni eklenebilir), başlangıç için `POST <adres>/start`. İsteğe bağlı başlıklar `X-Heartbeat-Exit-Code` (çıkış kodu) ve `X-Heartbeat-Run-Id` (aynı çalışmanın başlangıcını ve bitişini eşler). **Bağlantı** sekmesinde bash, sarmalayıcı betik, PowerShell ve cron örnekleri hazırdır. **İzinli kaynaklar** (en çok 20 IP adresi ya da CIDR aralığı) doluysa yalnız bu adreslerden gelen sinyal kabul edilir.
+
+**Durumlar.** Kart ve ayrıntı penceresi sunucunun durumunu gösterir: **Zamanında**, **Çalışıyor** (iş başladı, bitiş bekleniyor), **İlk sinyal bekleniyor**, **Gecikti**, **Başarısız**, **Süre aşımı**, **Anahtar yok** (iş sinyal gönderemez, alarm açılmaz; kart **Anahtar oluştur** önerir) ve **Duraklatıldı**. Bilinmeyen bir durum asla yeşil gösterilmez. Kartın altındaki şerit son 24 saatin sinyallerini saat saat gösterir: sinyal gelmeyen saat gridir (günde bir çalışan bir işte olağandır), sorunlu saat kırmızı, zamanında olan yeşildir. Yanında son 30 günün **zamanında oranı** durur.
+
+**Ayrıntı penceresi.** **Sinyaller** sekmesi gelen her sinyali (zaman, tür, süre, çıkış kodu, ileti) listeler; **Zaman çizelgesi** her beklenen anı ve sonucunu (zamanında / geç / kaçırıldı / başarısız / sürüyor / bekleniyor) gösterir; **Bağlantı** sinyal adresini, anahtar bilgisini, izinli kaynakları ve örnekleri içerir; **Grafik** çalışma sürelerini çizer.
+
+**Alım sessizliği koruması.** Ağ geçidi ya da vekil koptuğunda hiçbir işin sinyali gelmez ve tüm takımlar aynı anda sahte gecikme alarmı alırdı. Belirli bir süre (varsayılan 15 dakika) HİÇBİR işten sinyal gelmezse ve bu sürede birden çok izlemenin beklenen anı dolarsa gecikme alarmları açılmaz; sayfanın üstünde "Sinyal alımı sessiz" uyarısı görünür.
+
+Ne zaman kullanmalı? Sonucu bir web sayfasında görünmeyen her zamanlanmış iş için. Örneğin her gece 02:00'de çalışan ERP yedeği için cron `0 2 * * *`, tolerans 30 dakika ve en uzun çalışma süresi 3 saat tanımlarsınız: yedek hiç başlamazsa 02:30'da, başlayıp 05:00'e kadar bitmezse süre aşımı, hata koduyla biterse başarısızlık alarmı alırsınız.
 
 ## 11. Bakım Pencereleri
 
@@ -1358,6 +1379,8 @@ HTTP / Website, Port, Ping, DNS, Keyword, Sayfa Bütünlüğü, Sayfa Hızı ve 
 **Erişilebilirlik neyi sayar.** Erişilebilirlik oranları (kartın 30 günlük satırı, dönem etiketleri, son beş nokta ve haftalık erişilebilirlik raporu) yalnız planlı kontrolleri sayar: elle yapılan **Şimdi kontrol et**, alarmın teyit ve düzelme için yaptığı yeniden kontroller ve ICMP'nin ölçemediği ping kontrolleri sayılmaz. Bu yüzden bazı izlemelerin oranı önceki sürüme göre yükselebilir. Kartın durumu yine en son kontrolden okunur. Yalnız ölçülemeyen kontrolleri olan bir ping izlemesi oran yerine gri "—" ve nedenini gösterir; %0 göstermez.
 
 **Port İzleme vekil üzerinden.** Port formundaki **Kurumsal vekil** alanı varsayılan olarak **Doğrudan**dır; mevcut izlemelerin yolu değişmez. **Her zaman vekil üzerinden** ya da **Envanterle aynı** seçilirse TCP, TLS, HTTP ve Banner kontrolleri kurumsal vekilin `CONNECT` tüneliyle yapılır; sonuç hedefe *vekilin ağından* erişilebildiğini gösterir ve yanıt süresine vekil geçişi eklenir. Vekiller tünele yalnız izin verdikleri portlarda izin verir: form, **vekil üzerinden denetlenebilen portları** her zaman gösterir (varsayılan 443, 8443; Ayarlar → İzleme → *Vekilin CONNECT izni verdiği portlar*). Vekil seçiliyken listede olmayan bir port yazılırsa ya da tür **UDP** seçilirse form uyarır: UDP HTTP vekilinden geçemez ve her zaman doğrudan yapılır. Vekil bir tüneli reddederse kontrol "port kapalı" değil, **"vekil tüneli reddetti"** hatasıyla (izinli portlar mesajda) sonuçlanır.
+
+**Nabız İzleme.** Bu sekme aynı düzeni izler ama tür pasif olduğu için **Şimdi Kontrol Et** yoktur: durum yalnız işin gönderdiği sinyallerle değişir. Kartta son sinyal, sıradaki beklenen an (ve en geç saati) ve son çalışma süresi, altta son 24 saatin sinyal şeridi durur. Ayrıntı penceresinde **Sinyaller**, **Zaman çizelgesi**, **Bağlantı** (sinyal adresi, anahtar ve örnekler) ve **Grafik** sekmeleri vardır. Kaydettiğiniz anda gösterilen anahtarı kopyalamayı unutmayın; bir daha gösterilmez. Ayrıntı için bkz. [10.12 Nabız İzleme](#1012-nabiz-izleme).
 
 Bir monitöre tıkladığınızda sekmeli detay penceresi açılır:
 

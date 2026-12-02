@@ -10,6 +10,7 @@ import PortMonitorPage from '../components/PortMonitorPage.jsx'
 import DnsMonitorPage from '../components/DnsMonitorPage.jsx'
 import ScriptedMonitorPage from '../components/ScriptedMonitorPage.jsx'
 import DbQueryMonitorPage from '../components/DbQueryMonitorPage.jsx'
+import HeartbeatMonitorPage from '../components/HeartbeatMonitorPage.jsx'
 import UptimePage from '../components/UptimePage.jsx'
 import { readSearchParam } from '../hooks/useUrlQuerySync.js'
 
@@ -46,6 +47,7 @@ const PAGES = [
   ['Dns', 'dns', DnsMonitorPage, 'getDnsMonitors', (i) => ({ domain: host(i), record_type: 'A', value: '203.0.113.10', standalone: true })],
   ['Scripted', 'scripted', ScriptedMonitorPage, 'getScriptedMonitors', () => ({ status: 'up', script: 'export default function () {}', env: [] })],
   ['DbQuery', 'dbquery', DbQueryMonitorPage, 'getDbQueryMonitors', () => ({ purpose: 'Bekleyen sipariş', profile_id: 3, profile: { id: 3, name: 'Sipariş DB', db_type: 'POSTGRESQL', host: 'db.example.com', port: 5432, database_name: 'orders' }, sql_text: 'SELECT 1', rules: [], status: 'OK', breach_level: 'NONE' })],
+  ['Heartbeat', 'heartbeat', HeartbeatMonitorPage, 'getHeartbeatMonitors', () => ({ purpose: 'Gece yedeği', state: 'UP', has_key: true, last_success_at: '2026-09-26T09:00:00', schedule_mode: 'INTERVAL', grace_seconds: 300, allowed_sources: [] })],
 ]
 const row = (fields, i) => ({
   id: i, name: host(i), team_id: 5, team_name: 'Takım A', group_name: 'Grup', tags: 'prod', active: true,

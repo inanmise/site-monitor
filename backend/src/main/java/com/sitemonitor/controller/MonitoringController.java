@@ -186,6 +186,7 @@ public class MonitoringController {
             case PingMonitor m -> m.getHost();
             case ScriptedMonitor m -> m.getName();
             case DbQueryMonitor m -> m.getName();
+            case HeartbeatMonitor m -> m.getName();
             case null, default -> null;
         };
     }
@@ -702,6 +703,7 @@ public class MonitoringController {
             case MonitorHistoryService.PAGE -> pageMonitorRepo.findById(id);
             case MonitorHistoryService.PAGESPEED -> pageSpeedMonitorRepo.findById(id);
             case MonitorHistoryService.DBQUERY -> dbQueryMonitorRepo == null ? java.util.Optional.empty() : dbQueryMonitorRepo.findById(id);
+            case MonitorHistoryService.HEARTBEAT -> heartbeatMonitorRepo == null ? java.util.Optional.empty() : heartbeatMonitorRepo.findById(id);
             case MonitorHistoryService.SCRIPTED -> scriptedMonitorRepo.findById(id);
             case MonitorHistoryService.DOMAIN -> domainMonitorRepo.findById(id);
             case MonitorHistoryService.PING -> pingMonitorRepo.findById(id);
@@ -725,6 +727,7 @@ public class MonitoringController {
             case MonitorHistoryService.PAGE      -> ((com.sitemonitor.model.PageMonitor) entity).getTeamId();
             case MonitorHistoryService.PAGESPEED -> ((com.sitemonitor.model.PageSpeedMonitor) entity).getTeamId();
             case MonitorHistoryService.DBQUERY   -> ((DbQueryMonitor) entity).getTeamId();
+            case MonitorHistoryService.HEARTBEAT -> ((HeartbeatMonitor) entity).getTeamId();
             case MonitorHistoryService.SCRIPTED  -> ((com.sitemonitor.model.ScriptedMonitor) entity).getTeamId();
             case MonitorHistoryService.DOMAIN    -> ((com.sitemonitor.model.DomainMonitor) entity).getTeamId();
             case MonitorHistoryService.PING      -> ((com.sitemonitor.model.PingMonitor) entity).getTeamId();
@@ -742,6 +745,7 @@ public class MonitoringController {
             case MonitorHistoryService.PAGE -> pageMonitorRepo.save((com.sitemonitor.model.PageMonitor) entity);
             case MonitorHistoryService.PAGESPEED -> pageSpeedMonitorRepo.save((com.sitemonitor.model.PageSpeedMonitor) entity);
             case MonitorHistoryService.DBQUERY -> dbqRepo().save((DbQueryMonitor) entity);
+            case MonitorHistoryService.HEARTBEAT -> hbRepo().save((HeartbeatMonitor) entity);
             case MonitorHistoryService.SCRIPTED -> scriptedMonitorRepo.save((com.sitemonitor.model.ScriptedMonitor) entity);
             case MonitorHistoryService.DOMAIN -> domainMonitorRepo.save((com.sitemonitor.model.DomainMonitor) entity);
             case MonitorHistoryService.PING -> pingMonitorRepo.save((com.sitemonitor.model.PingMonitor) entity);
@@ -801,6 +805,7 @@ public class MonitoringController {
         String[] fields = MonitorHistoryService.SCRIPTED.equals(resolved) ? SCRIPTED_FIELDS
                 : MonitorHistoryService.PAGESPEED.equals(resolved) ? PAGESPEED_FIELDS
                 : MonitorHistoryService.DBQUERY.equals(resolved) ? DBQUERY_FIELDS
+                : MonitorHistoryService.HEARTBEAT.equals(resolved) ? HEARTBEAT_FIELDS
                 : MonitorHistoryService.KEYWORD.equals(resolved) ? KEYWORD_RESTORE_FIELDS : MON_FIELDS;
         Map<String, Object> before = AuditDiff.snapshot(entity, fields);
         Map<String, Object> snapshot;
@@ -819,13 +824,17 @@ public class MonitoringController {
         List<String> routingSkipped = new ArrayList<>();
         boolean dbqKind = MonitorHistoryService.DBQUERY.equals(resolved);
         boolean kwKind = MonitorHistoryService.KEYWORD.equals(resolved);
+        // Nabız (2026-11-26): anahtar ipucu geri YAZILMAZ — anahtar yalnız anahtar ucuyla değişir (ipucu geri dönerse yanlış
+        // anahtarı anlatırdı; kolon zaten güncellenemez). İzinli kaynaklar güvenlik alanıdır: paylaşımla geri yüklenmez.
+        boolean hbKind = MonitorHistoryService.HEARTBEAT.equals(resolved);
+        if (hbKind) skip.add("keyHint");
         if (routingLocked) {
             for (String f : fields) {
                 // Veritabanı sorgu izlemesinin bağlantısı, sorgusu, kuralları ve mail içeriği (inceleme 2026-10-31, K2) takım
                 // belgesidir — paylaşımla geri yüklenmez (güncellemeyle aynı küme: DBQUERY_SHARED_LOCKED). Anahtar kelime
                 // izlemesinin posta konusu şablonu da (kw sözleşmesi §8.3: KEYWORD_SHARED_LOCKED).
                 if (SHARED_NOTIFY_KEYS.contains(f) || (dbqKind && DBQUERY_SHARED_LOCKED.containsValue(f))
-                        || (kwKind && KEYWORD_SHARED_LOCKED.contains(f))) {
+                        || (kwKind && KEYWORD_SHARED_LOCKED.contains(f)) || (hbKind && "allowedSourcesJson".equals(f))) {
                     skip.add(f);
                     // Yalnız kayıttakinden FARKLI olan "geri yüklenmedi" sayılır (inceleme 6): durum kaydı her alanı (null
                     // dâhil) taşıdığı için eskiden her geri yüklemede altı alan "atlandı" deniyordu
@@ -904,6 +913,13 @@ public class MonitoringController {
                                 + "mail içeriği ya da bildirim ayarları); bunları izlemenin takımı geri yükleyebilir.",
                         "This entry differs only in fields that can't be restored through team access sharing (query, connection, "
                                 + "rules, mail content or notification settings); the monitor's team can restore them."));
+            }
+            if (hbKind && routingSkipped.contains("allowedSourcesJson")) {
+                throw new SecurityException(com.sitemonitor.util.Msg.t(
+                        "Bu kayıttaki fark yalnız takım erişim paylaşımıyla geri yüklenemeyen alanlarda (izinli kaynaklar ya da bildirim "
+                                + "ayarları); bunları izlemenin takımı geri yükleyebilir.",
+                        "This entry differs only in fields that can't be restored through team access sharing (allowed sources or "
+                                + "notification settings); the monitor's team can restore them."));
             }
             if (kwKind && routingSkipped.contains("rulesJson")) {
                 throw new SecurityException(com.sitemonitor.util.Msg.t(
@@ -994,6 +1010,15 @@ public class MonitoringController {
         // Zamanlama alanlarından biri geri döndüyse eski plan (next_run_at) geçersiz (inceleme 2026-10-31, D5 / K6): sıfırlama
         // zamanlayıcının hedefli yazımıyla yapılır — bağlantı noktası dbqRestoredScheduleChanged.
         boolean dbqScheduleChanged = dbq != null && applied.stream().anyMatch(DBQUERY_SCHEDULE_PROPS::contains);
+        // Nabız izlemesi (2026-11-26): ad tüm takımlarda tekil (alarm anahtarı), zamanlama bugünkü kurallarla doğrulanır (geçersizse
+        // 400, HİÇBİR ŞEY yazılmaz — varlık ayrık); kayıttan sonra vade önbelleği silinir, etkinlik / ad değişimi güncellemeyle aynı.
+        HeartbeatMonitor hb = entity instanceof HeartbeatMonitor hm ? hm : null;
+        String hbOldName = hb != null && before.get("name") != null ? before.get("name").toString() : null;
+        boolean hbNameChanged = hb != null && hbOldName != null && !hbOldName.equals(hb.getName());
+        if (hbNameChanged && hbRepo().existsDuplicateName(hb.getName(), hb.getId())) throw hbDuplicateName();
+        boolean hbSchedChanged = hb != null && applied.stream().anyMatch(com.sitemonitor.service.ScriptedSchedule.PROPS::contains);
+        if (hbSchedChanged) restoreHeartbeatSchedule(hb);
+        boolean hbDueReset = hb != null && (hbSchedChanged || applied.contains("graceSeconds"));
         // Geri alma da bir GÜNCELLEMEDİR: kaydın "son değiştiren/son değişiklik" künyesi
         // güncellenmezse kart, geri almayı yapan kişiyi ve zamanı hiç göstermez.
         touchUpdated(entity, session);
@@ -1003,6 +1028,8 @@ public class MonitoringController {
             // Ad tüm takımlarda tekil (K1): ad geri dönüyorsa denetim + kayıt aynı ad kilidi altında; yarış = 409
             boolean nameChanged = dbqOldName != null && !dbqOldName.equals(dbq.getName());
             dbqUniqueSave(dbq.getName(), dbq.getId(), nameChanged, () -> { saveRestored(resolved, entity); return dbq; });
+        } else if (hb != null) {
+            hbUniqueSave(hb.getName(), hb.getId(), hbNameChanged, () -> { saveRestored(resolved, entity); return hb; });
         } else {
             saveRestored(resolved, entity);
         }
@@ -1016,6 +1043,14 @@ public class MonitoringController {
             closeAlertsOnPause(before.get("active") instanceof Boolean b ? b : null, dbq.getActive(),
                     dbqOldName != null ? dbqOldName : dbq.getName(), DBQUERY_ALERT_TYPES, owner);
             if (dbqOldName != null && !dbqOldName.equals(dbq.getName())) rekeyDbQueryAlarms(dbq, dbqOldName);
+        } else if (hb != null) {
+            if (hbDueReset) hbScheduleChanged(hb.getId());
+            Boolean hbWasActive = before.get("active") instanceof Boolean wa ? wa : null;
+            closeAlertsOnPause(hbWasActive, hb.getActive(), hbOldName != null ? hbOldName : hb.getName(), HB_ALERT_TYPES,
+                    ownerCtx(hb.getId(), hb.getTeamId(), null));
+            if (hbWasActive != null && hbWasActive.booleanValue() != Boolean.TRUE.equals(hb.getActive()))
+                hbActiveChanged(hb.getId(), Boolean.TRUE.equals(hb.getActive()));
+            if (hbNameChanged) rekeyHeartbeatAlarms(hb, hbOldName);
         } else if (k6 != null) {
             if (k6ScheduleChanged && k6.getId() != null
                     && (k6PlannedBefore || com.sitemonitor.service.ScriptedSchedule.hasPlan(k6))) scriptedReplan(k6.getId());   // k6r D2
@@ -11838,5 +11873,1074 @@ public class MonitoringController {
     private static int sev(AlertEvent e) {
         if (e == null || e.getAlertLevel() == null) return 0;
         return switch (e.getAlertLevel()) { case "CRITICAL" -> 3; case "HIGH" -> 2; case "WARNING" -> 1; default -> 0; };
+    }
+
+    // ── Nabız izleme (12. tür, 2026-11-26) ─────────────────────────────────────────────────────────────────────────
+    //
+    // PASİF tür: zamanlanmış işler SiteMonitor'e sinyal gönderir (HeartbeatPingController, /api/public/heartbeat); "Şimdi
+    // kontrol et" YOK (tetik ucu yok — MonitorEndpointGateParityTest NO_TRIGGER). Karar liderin taramasındadır (HeartbeatSweep /
+    // HeartbeatEvaluator); bu uçlar yalnız TANIMI yönetir. Anahtar YALNIZ oluşturma / yenileme yanıtında BİR KEZ döner
+    // (Cache-Control: no-store) — saklanan yalnız SHA-256 özeti ve ipucudur; hiçbir satır, günlük, denetim kaydı anahtarı taşımaz.
+    // Gövde dbquery gibi: ortak anahtarlar dbqBody ile camelCase'e çevrilir, türe özgü anahtarlar dbqVal ile önce snake_case,
+    // yoksa camelCase okunur. Ad TÜM takımlarda tekildir (alarm anahtarı = ad; PostgreSQL ux_hbm_name_lower + 64 şeritli kilit).
+
+    /** Tanım deposu — isteğe bağlı: @WebMvcTest dilimlerinde yoktur (uçlar o zaman 503 döner). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private HeartbeatMonitorRepository heartbeatMonitorRepo;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private HeartbeatEventRepository heartbeatEventRepo;
+    /** Yaşam döngüsü kancaları (vade önbelleğini sil / devamda yeniden kur) — hedefli UPDATE, karar vermez. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.heartbeat.HeartbeatLifecycle heartbeatLifecycle;
+    /** Veritabanı saati (kurulma anı, anahtar damgası, değerlendirme "şimdi"si) — yoksa pod saati. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.heartbeat.HeartbeatClock heartbeatClock;
+    /** Alım sessizliği koruması (yalnız liderde anlamlı) — liste zarfındaki {@code ingest_silent}. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.heartbeat.HeartbeatSweep heartbeatSweep;
+
+    /** Değişiklik geçmişi / denetim farkı / geri yükleme alanları (sözleşme §2.7). Geri yükleme {@code keyHint}'i ATLAR. */
+    private static final String[] HEARTBEAT_FIELDS = {
+            "name", "active", "teamId", "groupName", "tags", "purpose",
+            "scheduleMode", "intervalSeconds", "cronExpression", "windowsJson", "blackoutJson", "skipHolidays", "skipDatesJson",
+            "graceSeconds", "maxRuntimeSeconds", "allowedSourcesJson",
+            "alertLevel", "notifyEmail", "notifyWebhook", "notificationGroupId", "nocNotify", "nocGroupIds", "keyHint" };
+
+    /** Alarm türleri (EscalationService sabitleri) — rozet, silme, duraklatma, yeniden anahtarlama. */
+    private static final Set<String> HB_ALERT_TYPES = Set.copyOf(EscalationService.HEARTBEAT_ALERT_TYPES);
+    /** Aktivite akışı türü (kalıcı). */
+    static final String ACT_HEARTBEAT = ActivityLogService.HEARTBEAT;
+    static final int HB_NAME_MAX = 200, HB_PURPOSE_MAX = 2000, HB_SOURCES_MAX = 20, HB_SOURCES_RAW_MAX = 4000;
+    /** Anahtar yenilemede eski anahtarın geçerli kalacağı süre seçenekleri (dk). */
+    static final List<Integer> HB_OVERLAP_MINUTES = List.of(0, 60, 1440);
+    /** Zamanlama hata alanları (kodlu zamanlama hatası yalnız bunlardan oluşuyorsa yanıt kodu o kod olur). */
+    private static final Set<String> HB_SCHEDULE_FIELDS = Set.of("schedule", "schedule_mode", "interval_seconds",
+            "cron_expression", "windows", "blackouts", "skip_dates");
+
+    private HeartbeatMonitorRepository hbRepo() {
+        if (heartbeatMonitorRepo == null) throw hbUnavailable();
+        return heartbeatMonitorRepo;
+    }
+
+    private HeartbeatEventRepository hbEventRepo() {
+        if (heartbeatEventRepo == null) throw hbUnavailable();
+        return heartbeatEventRepo;
+    }
+
+    private static DbQueryApiException hbUnavailable() {
+        return new DbQueryApiException(503, "HEARTBEAT_UNAVAILABLE", com.sitemonitor.util.Msg.t(
+                "Nabız izleme bu sunucuda hazır değil; birkaç dakika sonra yeniden deneyin.",
+                "Heartbeat monitoring isn't ready on this server; try again in a few minutes."));
+    }
+
+    private ResponseEntity<Map<String, Object>> hbNotFound() {
+        return notFound(com.sitemonitor.util.Msg.t("Nabız izlemesi bulunamadı.", "Heartbeat monitor not found."));
+    }
+
+    static DbQueryApiException hbDuplicateName() {
+        return DbQueryApiException.conflict("DUPLICATE_RECORD", "name", com.sitemonitor.util.Msg.t(
+                "Bu ad başka bir nabız izlemesinde kullanılıyor — alarmlar adla eşlendiği için ad tüm takımlarda tekil olmalı.",
+                "This name is already used by another heartbeat monitor — alarms are matched by name, so the name must be unique across all teams."), null);
+    }
+
+    static DbQueryApiException hbKeyOwnTeam() {
+        return new DbQueryApiException(403, "HEARTBEAT_KEY_OWN_TEAM", com.sitemonitor.util.Msg.t(
+                "Sinyal anahtarını yalnız izlemenin kendi takımı oluşturabilir, yenileyebilir ya da eski anahtarı kapatabilir — "
+                        + "takım erişim paylaşımı ve 7/24 bunu açmaz.",
+                "Only the monitor's own team can create or rotate the signal key or end the previous key — team access sharing "
+                        + "and 24/7 don't allow it."));
+    }
+
+    static DbQueryApiException hbKeyChanged(String currentHint) {
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("key_hint", currentHint);
+        return DbQueryApiException.conflict("HEARTBEAT_KEY_CHANGED", null, com.sitemonitor.util.Msg.t(
+                "Anahtar siz pencereyi açtıktan sonra başka biri tarafından değiştirildi · Yeni anahtar üretilmedi · Sayfayı "
+                        + "yenileyip güncel anahtarı görün, gerekirse yeniden deneyin.",
+                "The key was changed by someone else after you opened the dialog · No new key was created · Reload to see the "
+                        + "current key and try again if needed."), extra);
+    }
+
+    /** Veritabanı saati (ms); okunamazsa pod saati. */
+    private long hbNowMs() {
+        try {
+            if (heartbeatClock != null) return heartbeatClock.nowMs();
+        } catch (RuntimeException e) {
+            log.debug("Nabız saati okunamadı, pod saati kullanılıyor: {}", e.getClass().getSimpleName());
+        }
+        return System.currentTimeMillis();
+    }
+
+    private static String hbIso(Long ms) {
+        return ms == null ? null : ISO.format(Instant.ofEpochMilli(ms));
+    }
+
+    /** Anahtarı üreten / yenileyen kişinin görünen adı (yoksa kullanıcı adı) — denetim değil, künye. */
+    private static String hbActorName(HttpSession session) {
+        Object d = session == null ? null : session.getAttribute("displayName");
+        if (d != null && !d.toString().isBlank()) return d.toString();
+        return actor(session);
+    }
+
+    /** Sinyal adresi: {@code site.monitor.app.base-url} tanımlıysa tam adres, değilse yalnız yol. */
+    private String hbPingUrl(String publicId) {
+        if (publicId == null) return null;
+        String path = com.sitemonitor.controller.HeartbeatPingController.PATH + "/" + publicId;
+        String base = null;
+        try {
+            base = appSettings.getString("site.monitor.app.base-url", "");
+        } catch (RuntimeException e) {
+            base = null;
+        }
+        if (base == null || base.isBlank()) return path;
+        String b = base.trim();
+        int end = b.length();
+        while (end > 0 && b.charAt(end - 1) == '/') end--;
+        return b.substring(0, end) + path;
+    }
+
+    /**
+     * Alım sessizliği (liste zarfı): yalnız TAZE karar bilinir (koruma tarama liderinin belleğinde; takipçide ya da duran turda
+     * karar bayattır). Bilinmiyorsa {@code null} — alanlar yazılmaz (bilinmiyor ≠ "sessiz değil").
+     */
+    private com.sitemonitor.service.heartbeat.HeartbeatSweep.IngestSilence hbIngestSilence() {
+        if (heartbeatSweep == null) return null;
+        try {
+            com.sitemonitor.service.heartbeat.HeartbeatSweep.IngestSilence s = heartbeatSweep.ingestSilence();
+            return s != null && s.fresh() ? s : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Saklı izinli kaynaklar (JSON dizi) → liste; bozuk kolon boş liste. */
+    private static List<String> hbSourcesList(String json) {
+        List<String> out = new ArrayList<>();
+        for (Object o : dbqJsonList(json)) if (o != null && !o.toString().isBlank()) out.add(o.toString());
+        return out;
+    }
+
+    /**
+     * Gövdedeki izinli kaynaklar (dizi ya da virgül / boşlukla ayrılmış metin) → kanonik liste (alarm akışının kuralı:
+     * IPv4 / IPv6 / CIDR, alan adı asla). Geçersiz öğe {@code allowed_sources[N]} alan hatası; 20'den çok öğe
+     * {@code allowed_sources}. Hata varsa {@code null}.
+     */
+    static List<String> hbParseSources(Object raw, Map<String, String> errs) {
+        List<String> parts = new ArrayList<>();
+        if (raw == null) return new ArrayList<>();
+        if (raw instanceof java.util.Collection<?> c) {
+            if (c.size() > HB_SOURCES_MAX * 10) {
+                errs.put("allowed_sources", hbSourcesTooMany());
+                return null;
+            }
+            for (Object o : c) parts.add(o == null ? "" : o.toString());
+        } else {
+            String s = raw.toString();
+            if (s.length() > HB_SOURCES_RAW_MAX) {
+                errs.put("allowed_sources", hbSourcesTooMany());
+                return null;
+            }
+            for (String p : s.split("[,;\\s]+")) parts.add(p);
+        }
+        List<String> out = new ArrayList<>();
+        boolean bad = false;
+        for (int i = 0; i < parts.size(); i++) {
+            String t = parts.get(i) == null ? "" : parts.get(i).trim();
+            if (t.isEmpty()) continue;
+            String norm = t.length() > 64 ? null : com.sitemonitor.service.alarmfeed.IpAllowList.normalizeEntry(t);
+            if (norm == null) {
+                bad = true;
+                errs.putIfAbsent("allowed_sources[" + i + "]", com.sitemonitor.util.Msg.t(
+                        "Geçersiz kaynak · Yalnız IPv4 / IPv6 adresi ya da ağ aralığı (ör. 10.0.0.0/24) yazılabilir, alan adı kabul "
+                                + "edilmez · Adresi düzeltin ya da satırı silin.",
+                        "Invalid source · Only an IPv4 / IPv6 address or a network range (e.g. 10.0.0.0/24) is allowed, a host name "
+                                + "is not · Fix the address or remove the line."));
+            } else if (!out.contains(norm)) {
+                out.add(norm);
+            }
+        }
+        if (out.size() > HB_SOURCES_MAX) {
+            errs.put("allowed_sources", hbSourcesTooMany());
+            return null;
+        }
+        return bad ? null : out;
+    }
+
+    private static String hbSourcesTooMany() {
+        return com.sitemonitor.util.Msg.t(
+                "En çok " + HB_SOURCES_MAX + " adres ya da ağ aralığı girilebilir · Birden çok sunucu için ortak bir ağ aralığı (CIDR) "
+                        + "yazın.",
+                "At most " + HB_SOURCES_MAX + " addresses or network ranges can be entered · For several servers write a common "
+                        + "network range (CIDR).");
+    }
+
+    private static String hbSourcesJson(List<String> sources) {
+        if (sources == null || sources.isEmpty()) return null;
+        try {
+            return SCRIPTED_MAPPER.writeValueAsString(sources);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Etiket: dize (sözleşme sapması 1 — öteki on bir tür gibi) ya da liste (virgülle birleştirilir); boş → null. */
+    private static String hbTags(Object raw) {
+        if (raw == null) return null;
+        String s;
+        if (raw instanceof java.util.Collection<?> c) {
+            List<String> parts = new ArrayList<>();
+            for (Object o : c) if (o != null && !o.toString().isBlank()) parts.add(o.toString().trim());
+            s = String.join(",", parts);
+        } else {
+            s = raw.toString().trim();
+        }
+        return s.isEmpty() ? null : s;
+    }
+
+    /**
+     * Türe özgü alanlar (zamanlama hariç) — yalnız gövdede GELEN anahtar yazılır (oluşturmada eksik = varsayılan). Hatalar
+     * {@code errs}'e (yan etkiden ÖNCE topluca fırlatılır). Bildirim grubu / 7/24 burada DEĞİL (takım kesinleşince uygulanır).
+     */
+    private void hbApplyFields(HeartbeatMonitor m, Map<String, Object> body, boolean create, Map<String, String> errs) {
+        if (create || body.containsKey("name")) {
+            Object v = body.get("name");
+            String s = v == null ? null : v.toString().trim();
+            if (s == null || s.isEmpty()) {
+                errs.put("name", com.sitemonitor.util.Msg.t("İzlemeye bir ad verin — alarm ve posta bu adla anılır.",
+                        "Give the monitor a name — alarms and mails use this name."));
+            } else if (s.length() > HB_NAME_MAX) {
+                errs.put("name", com.sitemonitor.util.Msg.t("Ad en çok " + HB_NAME_MAX + " karakter olabilir.",
+                        "The name can be at most " + HB_NAME_MAX + " characters."));
+            } else if (dbqHasControl(s)) {
+                errs.put("name", com.sitemonitor.util.Msg.t("Ad satır sonu ya da denetim karakteri içeremez.",
+                        "The name can't contain line breaks or control characters."));
+            } else {
+                m.setName(s);
+            }
+        }
+        if (body.containsKey("tags")) m.setTags(hbTags(body.get("tags")));
+        if (dbqHas(body, "purpose")) {
+            Object v = dbqVal(body, "purpose");
+            String s = v == null ? null : v.toString().trim();
+            if (s != null && s.length() > HB_PURPOSE_MAX) {
+                errs.put("purpose", com.sitemonitor.util.Msg.t("Amaç en çok " + HB_PURPOSE_MAX + " karakter olabilir.",
+                        "The purpose can be at most " + HB_PURPOSE_MAX + " characters."));
+            } else {
+                m.setPurpose(s == null || s.isEmpty() ? null : s);
+            }
+        }
+        if (dbqHas(body, "grace_seconds")) {
+            Integer g = dbqInt(dbqVal(body, "grace_seconds"));
+            if (g == null || g < HeartbeatMonitor.MIN_GRACE_SECONDS || g > HeartbeatMonitor.MAX_GRACE_SECONDS) {
+                errs.put("grace_seconds", com.sitemonitor.util.Msg.t(
+                        "Tolerans " + HeartbeatMonitor.MIN_GRACE_SECONDS + " saniye ile 24 saat arasında olmalı · Tolerans, beklenen "
+                                + "andan sonra sinyalin gecikebileceği süredir · Bu sınırlar içinde bir değer seçin.",
+                        "The grace period must be between " + HeartbeatMonitor.MIN_GRACE_SECONDS + " seconds and 24 hours · It is how "
+                                + "late a signal may arrive after the expected time · Choose a value within these limits."));
+            } else {
+                m.setGraceSeconds(g);
+            }
+        }
+        if (dbqHas(body, "max_runtime_seconds")) {
+            Object v = dbqVal(body, "max_runtime_seconds");
+            Integer r = dbqInt(v);
+            if (r == null) {
+                m.setMaxRuntimeSeconds(null);
+            } else if (r < HeartbeatMonitor.MIN_RUNTIME_SECONDS || r > HeartbeatMonitor.MAX_RUNTIME_SECONDS) {
+                errs.put("max_runtime_seconds", com.sitemonitor.util.Msg.t(
+                        "En uzun çalışma süresi 60 saniye ile 24 saat arasında olmalı (boş = denetlenmez) · İş bu süreyi aşarsa "
+                                + "\"süresini aştı\" alarmı açılır · Bu sınırlar içinde bir değer seçin ya da alanı boş bırakın.",
+                        "The maximum run time must be between 60 seconds and 24 hours (empty = not checked) · If the job runs "
+                                + "longer, an overrun alarm opens · Choose a value within these limits or leave the field empty."));
+            } else {
+                m.setMaxRuntimeSeconds(r);
+            }
+        }
+        if (dbqHas(body, "allowed_sources")) {
+            List<String> sources = hbParseSources(dbqVal(body, "allowed_sources"), errs);
+            if (sources != null) m.setAllowedSourcesJson(hbSourcesJson(sources));
+        }
+        if (body.containsKey("alertLevel")) m.setAlertLevel(com.sitemonitor.model.MonitorAlertPrefs.normalize(body.get("alertLevel")));
+        if (body.get("notifyEmail") instanceof Boolean b) m.setNotifyEmail(b);
+        if (body.get("notifyWebhook") instanceof Boolean b) m.setNotifyWebhook(b);
+    }
+
+    /** Zamanlama çözümü: tanım (null = gövdede zamanlama yok) + kodlu zamanlama hatasının kodu. */
+    private record HbSched(com.sitemonitor.service.dbquery.DbQuerySchedule.Spec spec, String code) {}
+
+    /**
+     * Gövdedeki zamanlama — oluşturmada her zaman (eksik = varsayılan 1 sa aralık), güncellemede yalnız zamanlama anahtarı ya da
+     * aralık geldiyse. Saklı planın AYNISI yeniden doğrulanmaz ({@code samePlan}, L1). Düz aralık türün sınırlarıyla (60 sn – 7 gün)
+     * BURADA denetlenir — {@code ScriptedSchedule.validate} düz aralığı denetlemez (eski kayıtlar için), nabızda ise aralık
+     * beklenen sinyal sıklığının ta kendisidir.
+     */
+    private HbSched hbSchedule(Map<String, Object> body, HeartbeatMonitor current, boolean create, Map<String, String> errs) {
+        boolean intervalSent = body.get("intervalSeconds") != null || body.get("interval_seconds") != null;
+        if (!create && !com.sitemonitor.service.ScriptedSchedule.present(body) && !intervalSent) return new HbSched(null, null);
+        com.sitemonitor.service.dbquery.DbQuerySchedule.Spec spec;
+        try {
+            spec = com.sitemonitor.service.ScriptedSchedule.fromBody(body, current, com.sitemonitor.service.ScriptedSchedule.Kind.HEARTBEAT);
+        } catch (RuntimeException e) {
+            errs.putIfAbsent("schedule", com.sitemonitor.util.Msg.t("Zamanlama okunamadı · Alanları gözden geçirin.",
+                    "The schedule couldn't be read · Review the fields."));
+            return new HbSched(null, null);
+        }
+        if (current != null && com.sitemonitor.service.ScriptedSchedule.samePlan(spec,
+                com.sitemonitor.service.heartbeat.HeartbeatSchedule.specOf(current))) return new HbSched(spec, null);
+        boolean cron = com.sitemonitor.service.dbquery.DbQuerySchedule.MODE_CRON.equalsIgnoreCase(String.valueOf(spec.mode()));
+        if (!cron) {
+            Integer iv = spec.intervalSeconds();
+            if (iv == null || iv < HeartbeatMonitor.MIN_INTERVAL_SECONDS || iv > HeartbeatMonitor.MAX_INTERVAL_SECONDS) {
+                errs.putIfAbsent("interval_seconds", com.sitemonitor.util.Msg.t(
+                        "Beklenen sinyal aralığı " + HeartbeatMonitor.MIN_INTERVAL_SECONDS + " saniye ile 7 gün arasında olmalı · Daha "
+                                + "kısa aralık dakikadan sık çalışan işler içindir; bunlar için nabız uygun değildir · Aralığı bu sınırlar "
+                                + "içinde seçin.",
+                        "The expected signal interval must be between " + HeartbeatMonitor.MIN_INTERVAL_SECONDS + " seconds and 7 days · "
+                                + "A shorter interval is for jobs that run more often than every minute; heartbeat monitoring does not "
+                                + "suit them · Choose an interval within these limits."));
+            }
+        }
+        String code = null;
+        List<com.sitemonitor.service.ScriptedSchedule.FieldError> problems = com.sitemonitor.service.ScriptedSchedule.validate(
+                spec, Instant.now(), scriptedHolidays(), com.sitemonitor.service.ScriptedSchedule.Kind.HEARTBEAT);
+        for (com.sitemonitor.service.ScriptedSchedule.FieldError fe : problems == null
+                ? List.<com.sitemonitor.service.ScriptedSchedule.FieldError>of() : problems) {
+            errs.putIfAbsent(fe.field() == null ? "schedule" : fe.field(), fe.message());
+            if (code == null && com.sitemonitor.service.ScriptedSchedule.CODED.contains(fe.code())) code = fe.code();
+        }
+        return new HbSched(spec, code);
+    }
+
+    /** Alan hataları → 400 (kodlu zamanlama hatası yalnız zamanlama alanlarındaysa o kod, aksi VALIDATION_FAILED). */
+    private static void hbThrow(Map<String, String> errs, String scheduleCode) {
+        if (errs.isEmpty()) return;
+        String code;
+        String message;
+        if (scheduleCode != null && HB_SCHEDULE_FIELDS.containsAll(errs.keySet())) {
+            code = scheduleCode;
+            message = errs.values().iterator().next();
+        } else if (errs.size() == 1) {
+            code = "VALIDATION_FAILED";
+            message = errs.values().iterator().next();
+        } else {
+            code = "VALIDATION_FAILED";
+            message = com.sitemonitor.util.Msg.t("İzleme kaydedilemedi: işaretli alanları düzeltin.",
+                    "The monitor couldn't be saved: fix the marked fields.");
+        }
+        throw new DbQueryApiException(400, code, message, errs, null);
+    }
+
+    /** Tanımı izlemeye yazar (düz aralık: kolonlar null + aralık; planlı: kolonlar + ETKİN aralık; aynı CRON planı korunur). */
+    private void hbApplySchedule(com.sitemonitor.service.dbquery.DbQuerySchedule.Spec spec, HeartbeatMonitor m, HeartbeatMonitor stored) {
+        if (spec == null || m == null) return;
+        com.sitemonitor.service.ScriptedSchedule.apply(spec, m, Instant.now(), scriptedHolidays(), stored);
+    }
+
+    /** Zamanlama alanlarının kopyası (plan / vade önbelleği sıfırlama kararı + aynı CRON planında saklı etkin aralık). */
+    private static HeartbeatMonitor hbScheduleCopy(HeartbeatMonitor m) {
+        HeartbeatMonitor c = new HeartbeatMonitor();
+        c.setScheduleMode(m.getScheduleMode());
+        c.setIntervalSeconds(m.getIntervalSeconds());
+        c.setCronExpression(m.getCronExpression());
+        c.setWindowsJson(m.getWindowsJson());
+        c.setBlackoutJson(m.getBlackoutJson());
+        c.setSkipHolidays(m.getSkipHolidays());
+        c.setSkipDatesJson(m.getSkipDatesJson());
+        c.setGraceSeconds(m.getGraceSeconds());
+        return c;
+    }
+
+    /** Beklenen anı etkileyen tanım değişti mi (zamanlama ya da tolerans — tolerans erken sinyal penceresini de belirler). */
+    private static boolean hbPlanChanged(HeartbeatMonitor before, HeartbeatMonitor after) {
+        return !com.sitemonitor.service.ScriptedSchedule.sameSchedule(before, after)
+                || !Objects.equals(before.getGraceSeconds(), after.getGraceSeconds());
+    }
+
+    private void hbScheduleChanged(Long id) {
+        if (heartbeatLifecycle != null && id != null) heartbeatLifecycle.scheduleChanged(id);
+    }
+
+    private void hbActiveChanged(Long id, boolean active) {
+        if (heartbeatLifecycle != null && id != null) heartbeatLifecycle.activeChanged(id, active);
+    }
+
+    /** Ad kilidi şeritleri (pod içi yarış; pod'lar arası yarışı PostgreSQL'de {@code ux_hbm_name_lower} keser). */
+    private static final Object[] HB_NAME_LOCKS = new Object[64];
+    static {
+        for (int i = 0; i < HB_NAME_LOCKS.length; i++) HB_NAME_LOCKS[i] = new Object();
+    }
+
+    /** Ad tekilliğinin KESİN kararı + kayıt (dbqUniqueSave'in aynısı): ad değişmiyorsa denetim yok. */
+    private <T> T hbUniqueSave(String name, Long excludeId, boolean checkName, java.util.function.Supplier<T> save) {
+        if (!checkName || name == null) return hbTranslateNameViolation(save);
+        String key = name.trim().toLowerCase(java.util.Locale.ROOT);
+        synchronized (HB_NAME_LOCKS[Math.floorMod(key.hashCode(), HB_NAME_LOCKS.length)]) {
+            if (hbRepo().existsDuplicateName(name, excludeId)) throw hbDuplicateName();
+            return hbTranslateNameViolation(save);
+        }
+    }
+
+    private static <T> T hbTranslateNameViolation(java.util.function.Supplier<T> save) {
+        try {
+            return save.get();
+        } catch (org.springframework.dao.DataIntegrityViolationException e) {
+            if (hbNameViolation(e)) throw hbDuplicateName();
+            throw e;
+        }
+    }
+
+    /**
+     * Ad tekil indeksi ihlali mi ({@code ux_hbm_name_lower}; ya da SQLSTATE 23505 ve iletide genel kimlik indeksi
+     * {@code ux_hbm_public_id} geçmiyorsa — o 131 bitlik rastgele değerin çakışmasıdır, ad değil). Zincir sınırlı yürünür.
+     */
+    static boolean hbNameViolation(Throwable t) {
+        boolean unique = false;
+        Throwable c = t;
+        for (int guard = 0; c != null && guard < com.sitemonitor.util.CauseChain.MAX_DEPTH; guard++, c = c.getCause()) {
+            String msg = c.getMessage() == null ? "" : c.getMessage().toLowerCase(java.util.Locale.ROOT);
+            if (msg.contains(com.sitemonitor.service.heartbeat.HeartbeatMonitorSchemaPatch.NAME_INDEX)) return true;
+            if (msg.contains("public_id")) return false;
+            if (c instanceof org.hibernate.exception.ConstraintViolationException cv) {
+                String n = cv.getConstraintName() == null ? "" : cv.getConstraintName().toLowerCase(java.util.Locale.ROOT);
+                if (n.contains(com.sitemonitor.service.heartbeat.HeartbeatMonitorSchemaPatch.NAME_INDEX)) return true;
+                if (n.contains("public_id")) return false;
+                if ("23505".equals(cv.getSQLState())) unique = true;
+            }
+            if (c instanceof org.springframework.dao.DuplicateKeyException) unique = true;
+            if (c instanceof java.sql.SQLException se && "23505".equals(se.getSQLState())) unique = true;
+        }
+        return unique;
+    }
+
+    /** Yeni genel kimlik ({@code hb_} + 22 karakter, gizli değil) — çakışma 131 bitte pratikte yok; yine de denenir. */
+    private static String hbNewPublicId(HeartbeatMonitorRepository repo) {
+        String id = com.sitemonitor.service.heartbeat.HeartbeatKeys.newPublicId();
+        for (int i = 0; i < 4; i++) {
+            try {
+                if (!repo.existsByPublicId(id)) return id;
+            } catch (RuntimeException e) {
+                return id;   // okunamadı: tekil indeks son sözü söyler
+            }
+            id = com.sitemonitor.service.heartbeat.HeartbeatKeys.newPublicId();
+        }
+        return id;
+    }
+
+    /**
+     * Paylaşımla (team access grant) yazana KİLİTLİ izinli kaynaklar (güvenlik alanı, §2.7): kayıtlı değerle aynıysa gövdeden
+     * düşer (tam yük gönderen form), farklıysa 403. Kendi kapsamıyla yazanda hiçbir şey değişmez.
+     */
+    void guardSharedHeartbeatSources(HttpSession session, Long teamId, Map<String, Object> body, HeartbeatMonitor m) {
+        if (body == null || m == null || SessionScope.canOperateTeamOwn(session, teamId)) return;
+        if (!dbqHas(body, "allowed_sources")) return;
+        Map<String, String> ignored = new LinkedHashMap<>();
+        List<String> sent = hbParseSources(dbqVal(body, "allowed_sources"), ignored);
+        List<String> stored = hbSourcesList(m.getAllowedSourcesJson());
+        if (sent == null || !new java.util.TreeSet<>(sent).equals(new java.util.TreeSet<>(stored))) {
+            throw new SecurityException(com.sitemonitor.util.Msg.t(
+                    "Takım erişim paylaşımıyla nabız izlemesinin izinli kaynakları değiştirilemez — bu bir güvenlik ayarıdır; "
+                            + "izlemenin takımı değiştirebilir.",
+                    "The allowed sources of a heartbeat monitor can't be changed through team access sharing — it is a security "
+                            + "setting; the monitor's team can change it."));
+        }
+        body.remove("allowed_sources");
+        body.remove("allowedSources");
+    }
+
+    /** İzleme → açık HEARTBEAT_* alarmları (tek sorgu; ad tüm takımlarda tekil, sahiplik bağlamdan). */
+    private Map<Long, List<AlertEvent>> openHeartbeatAlarms(List<HeartbeatMonitor> monitors) {
+        Set<String> names = monitors.stream().map(HeartbeatMonitor::getName).filter(Objects::nonNull).collect(Collectors.toSet());
+        if (names.isEmpty()) return Map.of();
+        List<AlertEvent> open;
+        try {
+            open = alertEventRepo.findOpenByDomainIn(names).stream().filter(e -> HB_ALERT_TYPES.contains(e.getAlertType())).toList();
+        } catch (RuntimeException e) {
+            log.warn("Nabız izlemesi açık alarmları okunamadı: {}", e.getClass().getSimpleName());
+            return Map.of();
+        }
+        if (open.isEmpty()) return Map.of();
+        Map<Long, List<AlertEvent>> out = new HashMap<>();
+        for (HeartbeatMonitor m : monitors) {
+            Map<String, Object> owner = ownerCtx(m.getId(), m.getTeamId(), null);
+            List<AlertEvent> mine = open.stream()
+                    .filter(a -> m.getName() != null && m.getName().equals(a.getDomain()) && EscalationService.closableBy(a, owner))
+                    .toList();
+            if (!mine.isEmpty()) out.put(m.getId(), mine);
+        }
+        return out;
+    }
+
+    /** Ad değişti: bu izlemenin açık alarmları yeni ada taşınır (sahiplik: EscalationService.closableBy). */
+    private void rekeyHeartbeatAlarms(HeartbeatMonitor m, String oldName) {
+        Map<String, Object> owner = ownerCtx(m.getId(), m.getTeamId(), null);
+        for (String t : HB_ALERT_TYPES) {
+            for (AlertEvent a : alertEventRepo.findOpenAlerts(oldName, t)) {
+                if (!EscalationService.closableBy(a, owner)) continue;
+                rekeyOpenAlarm(a, m.getName());
+            }
+        }
+    }
+
+    /**
+     * Liste satırı (tel sözleşmesi §3). Durum / sorunlar / beklenen an değerlendiriciden ({@code HeartbeatEvaluator}) — alarm
+     * kararıyla AYNI kural; {@code due_ms} önbelleği OKUNMAZ. Varlık asla doğrudan serileştirilmez (anahtar özeti sızmasın).
+     */
+    Map<String, Object> enrichHeartbeat(HeartbeatMonitor m, Map<Long, String> teams, List<AlertEvent> open, long nowMs,
+                                        Set<java.time.LocalDate> holidays) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("id", m.getId());
+        item.put("name", m.getName());
+        item.put("active", Boolean.TRUE.equals(m.getActive()));
+        item.put("team_id", m.getTeamId());
+        item.put("team_name", m.getTeamId() == null || teams == null ? null : teams.get(m.getTeamId()));
+        item.put("group_name", m.getGroupName());
+        item.put("tags", m.getTags());
+        item.put("purpose", m.getPurpose());
+        item.putAll(com.sitemonitor.service.ScriptedSchedule.api(m));
+        int grace = m.getGraceSeconds() == null ? HeartbeatMonitor.DEFAULT_GRACE_SECONDS : m.getGraceSeconds();
+        item.put("grace_seconds", grace);
+        item.put("max_runtime_seconds", m.getMaxRuntimeSeconds());
+        item.put("allowed_sources", hbSourcesList(m.getAllowedSourcesJson()));
+        item.put("public_id", m.getPublicId());
+        item.put("ping_url", hbPingUrl(m.getPublicId()));
+        item.put("has_key", m.getKeyHash() != null);
+        item.put("key_hint", m.getKeyHint());
+        item.put("key_created_at", m.getKeyCreatedAt());
+        item.put("key_created_by_name", m.getKeyCreatedByName());
+        Long prevExp = m.getPrevKeyExpiresMs();
+        item.put("prev_key_expires_at", m.getPrevKeyHash() != null && prevExp != null && prevExp > nowMs ? hbIso(prevExp) : null);
+        com.sitemonitor.service.heartbeat.HeartbeatEvaluator.Verdict v;
+        try {
+            v = com.sitemonitor.service.heartbeat.HeartbeatEvaluator.evaluate(
+                    com.sitemonitor.service.heartbeat.HeartbeatEvaluator.of(m), nowMs, holidays == null ? Set.of() : holidays);
+        } catch (RuntimeException e) {
+            v = null;   // bozuk tanım: durum bilinmiyor (asla UP değil)
+        }
+        item.put("state", v == null ? null : v.state());
+        item.put("problems", v == null ? List.of() : v.problems());
+        item.put("expectation", v != null && v.expectation());
+        item.put("last_signal", m.getLastSignal());
+        item.put("last_ping_at", hbIso(m.getLastPingMs()));
+        item.put("last_success_at", hbIso(m.getLastSuccessMs()));
+        item.put("last_success_late", Boolean.TRUE.equals(m.getLastSuccessLate()));
+        item.put("last_fail_at", hbIso(m.getLastFailMs()));
+        item.put("last_start_at", hbIso(m.getLastStartMs()));
+        item.put("run_open", v != null && v.runOpen());
+        item.put("last_run_ms", m.getLastRunMs());
+        item.put("last_exit_code", m.getLastExitCode());
+        item.put("last_message", m.getLastMessage());
+        item.put("last_source_ip", m.getLastSourceIp());
+        item.put("next_expected_at", v == null ? null : hbIso(v.dueMs()));
+        item.put("deadline_at", v == null ? null : hbIso(v.deadlineMs()));
+        item.put("late_since", v == null ? null : hbIso(v.lateSinceMs()));
+        item.put("missed_periods", v == null ? 0 : v.missedPeriods());
+        List<AlertEvent> alarms = open == null ? List.of() : open;
+        item.put("open_alerts", alarms.size());
+        item.put("open_alert_level", alarms.stream().max(java.util.Comparator.comparingInt(MonitoringController::sev))
+                .map(AlertEvent::getAlertLevel).orElse(null));
+        item.put("alert_level", com.sitemonitor.model.MonitorAlertPrefs.effectiveLevel(m.getAlertLevel()));
+        item.put("notify_email", m.getNotifyEmail());
+        item.put("notify_webhook", m.getNotifyWebhook());
+        item.put("notification_group_id", m.getNotificationGroupId());
+        item.put("noc_notify", Boolean.TRUE.equals(m.getNocNotify()));   // 7/24 (null = kapalı)
+        item.put("noc_group_ids", com.sitemonitor.service.noc.NocGroupIds.parse(m.getNocGroupIds()));
+        item.put("created_at", m.getCreatedAt());
+        item.put("created_by_name", m.getCreatedByName());
+        item.put("updated_at", m.getUpdatedAt());
+        item.put("updated_by_name", m.getUpdatedByName());
+        return item;
+    }
+
+    /**
+     * Satır bayrakları: ortak üç bayrak ({@code withCheckFlag}) + {@code can_check} HER ZAMAN false (pasif tür, tetik yok) +
+     * {@code can_rotate_key} = anahtar ucunun kapısı ({@code monitoring.crud/edit} + KENDİ kapsam — paylaşım / 7/24 açmaz).
+     */
+    private List<Map<String, Object>> withHeartbeatFlags(HttpSession session, List<Map<String, Object>> rows) {
+        withCheckFlag(session, rows);
+        boolean perm = permissionService.allows(session, "monitoring.crud", "edit");
+        for (Map<String, Object> row : rows) {
+            Object t = row.get("team_id");
+            Long team = t instanceof Number n ? Long.valueOf(n.longValue()) : null;
+            row.put("can_check", false);
+            row.put("can_rotate_key", perm && SessionScope.canOperateTeamOwn(session, team));
+        }
+        return rows;
+    }
+
+    /** Anahtar taşıyan yanıt: önbelleğe alınmaz (tarayıcı / ara vekil). */
+    private static ResponseEntity<Map<String, Object>> hbNoStore(Object data) {
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put("success", true);
+        envelope.put("data", data);
+        envelope.put("timestamp", ISO.format(Instant.now()));
+        return ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CACHE_CONTROL, "no-store")
+                .header(org.springframework.http.HttpHeaders.PRAGMA, "no-cache")
+                .body(envelope);
+    }
+
+    /** Tek satırın yanıtı (oluştur / güncelle / anahtar / geri yükleme sonrası). */
+    private Map<String, Object> hbRow(HttpSession session, HeartbeatMonitor m) {
+        Map<String, Object> out = enrichHeartbeat(m, teamNameMap(), openHeartbeatAlarms(List.of(m)).get(m.getId()), hbNowMs(),
+                scriptedHolidays());
+        withHeartbeatFlags(session, List.of(out));
+        // Kimlik izi (2026-12-03): son sinyalin kaynak IP'si yalnız global admin + AUDIT'e (IdentityMask, öbür izlerle aynı kural)
+        return IdentityMask.apply(out, IdentityMask.visibleTo(session), null);
+    }
+
+    /**
+     * Geçmiş satırı (tel sözleşmesi §3 "Event row") — ileti alımda maskelenmiştir. {@code source_ip} / {@code user_agent}
+     * kimlik izidir: çağıran ({@code heartbeatHistory}) satırı {@link IdentityMask}'ten geçirir.
+     */
+    public static Map<String, Object> hbEventRow(HeartbeatEvent e) {
+        Map<String, Object> r = new LinkedHashMap<>();
+        r.put("id", e.getId());
+        r.put("received_at", e.getReceivedAt());
+        r.put("signal", e.getSignal());
+        r.put("ok", e.getOk());
+        r.put("late", Boolean.TRUE.equals(e.getLate()));
+        r.put("expected_at", e.getExpectedAt());
+        r.put("duration_ms", e.getDurationMs());
+        r.put("run_id", e.getRunId());
+        r.put("exit_code", e.getExitCode());
+        r.put("message", e.getMessage());
+        r.put("source_ip", e.getSourceIp());
+        r.put("user_agent", e.getUserAgent());
+        return r;
+    }
+
+    @GetMapping("/heartbeat")
+    public ResponseEntity<Map<String, Object>> listHeartbeat(HttpSession session) {
+        permissionService.require(session, "monitoring.read", "view");
+        HeartbeatMonitorRepository repo = hbRepo();
+        // IDOR: yalnız oturumun görüntüleyebildiği takımların izlemeleri (global admin → hepsi; paylaşım / 7/24 okuma dahil)
+        List<HeartbeatMonitor> monitors = repo.findAllByOrderByNameAsc().stream()
+                .filter(m -> SessionScope.canViewMonitoring(session, m.getTeamId())).toList();
+        Map<Long, String> teams = teamNameMap();
+        Map<Long, List<AlertEvent>> alarms = openHeartbeatAlarms(monitors);
+        long now = hbNowMs();
+        Set<java.time.LocalDate> holidays = scriptedHolidays();
+        List<Map<String, Object>> rows = monitors.stream()
+                .map(m -> enrichHeartbeat(m, teams, alarms.get(m.getId()), now, holidays))
+                .collect(Collectors.toCollection(ArrayList::new));
+        withHeartbeatFlags(session, rows);
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put("success", true);
+        envelope.put("data", rows);
+        envelope.put("timestamp", ISO.format(Instant.now()));
+        // Alım sessizliği koruması: yalnız taze kararda bilinir (bilinmiyorsa alan YOK — "sessiz değil" demek değildir)
+        var silence = hbIngestSilence();
+        if (silence != null) {
+            envelope.put("ingest_silent", silence.silent());
+            if (silence.silent() && silence.sinceMs() != null) envelope.put("ingest_silent_since", hbIso(silence.sinceMs()));
+        }
+        // Kimlik izi (2026-12-03): last_source_ip yalnız global admin + AUDIT'e (IdentityMask, öbür izlerle aynı kural)
+        return ResponseEntity.ok(IdentityMask.apply(envelope, IdentityMask.visibleTo(session), null));
+    }
+
+    @PostMapping("/heartbeat")
+    public ResponseEntity<Map<String, Object>> createHeartbeat(@RequestBody Map<String, Object> raw, HttpSession session) {
+        permissionService.require(session, "monitoring.crud", "edit");
+        Map<String, Object> body = dbqBody(raw);
+        { var _gt = requireGroupAndTags(body, true); if (_gt != null) return _gt; }   // grup + etiket zorunlu (2026-09-18)
+        HeartbeatMonitorRepository repo = hbRepo();
+        Long teamId = resolveWriteTeam(session, body);
+        if (teamId == null) return badRequest("Takım seçimi zorunludur; izleme oluşturulamıyor.");
+        // Paylaşımla erişilen takımda YENİ nabız izlemesi yok: oluşturma yanıtı anahtarı döndürür ve anahtar yalnız takımın
+        // kendisine aittir (yenileme de kendi kapsamı ister) — Kopyala da bu uçtan geçer.
+        if (!SessionScope.canOperateTeamOwn(session, teamId)) throw new SecurityException(com.sitemonitor.util.Msg.t(
+                "Paylaşımla erişilen takımda nabız izlemesi oluşturulamaz — sinyal anahtarı takımın kendisine aittir.",
+                "A heartbeat monitor can't be created in a team you reach through access sharing — the signal key belongs to the team itself."));
+        HeartbeatMonitor m = new HeartbeatMonitor();
+        m.setTeamId(teamId);
+        m.setActive(true);                                            // varsayılan: yeni izleme aktif
+        if (body.get("active") instanceof Boolean b) m.setActive(b);  // Kopyala / CSV: pasif doğabilir
+        Map<String, String> errs = new LinkedHashMap<>();
+        hbApplyFields(m, body, true, errs);
+        HbSched sched = hbSchedule(body, null, true, errs);
+        hbThrow(errs, sched.code());
+        // Ad TÜM takımlarda tekil — erken ret; kesin karar kayıtta ad kilidi altında
+        if (repo.existsDuplicateName(m.getName(), null)) throw hbDuplicateName();
+        hbApplySchedule(sched.spec(), m, null);
+        if (body.containsKey("groupName")) m.setGroupName(monitoringGroupService.getOrCreateFor(m, teamId, body.get("groupName") == null ? null : body.get("groupName").toString(), actor(session)));
+        m.setNotificationGroupId(applyNotificationGroup(body, m.getTeamId(), m.getNotificationGroupId()));
+        applyNoc(body, m);   // 7/24 (NOC) — yalnız gövdede GELEN anahtar yazılır
+        long nowMs = hbNowMs();
+        m.setPublicId(hbNewPublicId(repo));
+        m.setArmedMs(nowMs);   // kurulma anı: ilk beklenen an bundan sayılır
+        // Anahtar varsayılan olarak hemen üretilir (anahtarsız etkin izleme alarm üretmez — sapma 4); CSV yazıcısı false gönderir.
+        String key = null;
+        if (!Boolean.FALSE.equals(dbqVal(body, "generate_key"))) {
+            key = com.sitemonitor.service.heartbeat.HeartbeatKeys.newKey();
+            m.setKeyHash(com.sitemonitor.service.heartbeat.HeartbeatKeys.hash(key));
+            m.setKeyHint(com.sitemonitor.service.heartbeat.HeartbeatKeys.hint(key));
+            m.setKeyCreatedAt(hbIso(nowMs));
+            m.setKeyCreatedByName(hbActorName(session));
+        }
+        String now = ISO.format(Instant.now());
+        m.setCreatedAt(now);
+        m.setUpdatedAt(now);
+        monitorHistory.stampCreated(m, session);
+        monitorHistory.stampUpdated(m, session);
+        HeartbeatMonitor saved = hbUniqueSave(m.getName(), null, true, () -> repo.save(m));
+        auditService.recordAction("MONITOR_CREATE", session, "HEARTBEAT_MONITOR", String.valueOf(saved.getId()), saved.getName(),
+                AuditDiff.diff(null, AuditDiff.snapshot(saved, HEARTBEAT_FIELDS)));
+        var lifecycleRow = monitorHistory.record(MonitorHistoryService.HEARTBEAT, saved.getId(), saved.getName(), saved.getTeamId(),
+                MonitorHistoryService.CREATE, null, AuditDiff.snapshot(saved, HEARTBEAT_FIELDS), changeNote(body), session);
+        activityLog.recordLifecycle(ACT_HEARTBEAT, saved.getId(), saved.getName(), saved.getName(), saved.getTeamId(), "CREATED", actor(session), null, changeRefs(lifecycleRow));
+        Map<String, Object> out = hbRow(session, saved);
+        out.put("warnings", com.sitemonitor.service.heartbeat.HeartbeatSchedule.warnings(
+                com.sitemonitor.service.heartbeat.HeartbeatSchedule.specOf(saved),
+                saved.getGraceSeconds() == null ? HeartbeatMonitor.DEFAULT_GRACE_SECONDS : saved.getGraceSeconds()));
+        if (key != null) out.put("key", key);   // YALNIZ bu yanıtta, bir kez
+        return hbNoStore(out);
+    }
+
+    @PutMapping("/heartbeat/{id}")
+    public ResponseEntity<Map<String, Object>> updateHeartbeat(@PathVariable Long id, @RequestBody Map<String, Object> raw, HttpSession session) {
+        permissionService.require(session, "monitoring.crud", "edit");
+        Map<String, Object> body = dbqBody(raw);
+        { var _gt = requireGroupAndTags(body, false); if (_gt != null) return _gt; }   // gönderilip boş bırakılmışsa 400
+        HeartbeatMonitorRepository repo = hbRepo();
+        HeartbeatMonitor m = repo.findById(id).orElse(null);
+        if (m == null) return hbNotFound();
+        ResponseEntity<Map<String, Object>> hiddenResp = hiddenMonitor(session, m.getTeamId());
+        if (hiddenResp != null) return hiddenResp;
+        if (!canOperateTeam(session, m.getTeamId())) throw new SecurityException("Bu takımın izlemesini düzenleyemezsiniz");
+        Map<String, Object> _before = AuditDiff.snapshot(m, HEARTBEAT_FIELDS);
+        guardSharedNotificationFields(session, m.getTeamId(), body, m);   // paylaşım bildirim yönlendirmesini değiştirmez
+        guardSharedHeartbeatSources(session, m.getTeamId(), body, m);     // paylaşım izinli kaynakları değiştirmez (güvenlik)
+        String oldName = m.getName();
+        Boolean wasActive = m.getActive();
+        HeartbeatMonitor schedBefore = hbScheduleCopy(m);
+        Map<String, String> errs = new LinkedHashMap<>();
+        hbApplyFields(m, body, false, errs);
+        HbSched sched = hbSchedule(body, schedBefore, false, errs);
+        hbThrow(errs, sched.code());
+        Long intendedTeam = body.containsKey("teamId") ? resolveTeamChange(session, m.getTeamId(), body.get("teamId")) : m.getTeamId();
+        // Ad TÜM takımlarda TEKİLDİR (alarm anahtarı): yalnız ad DEĞİŞİYORSA denetlenir
+        boolean nameChanged = !Objects.equals(oldName, m.getName());
+        if (nameChanged && repo.existsDuplicateName(m.getName(), id)) throw hbDuplicateName();
+        if (body.containsKey("teamId")) m.setTeamId(intendedTeam);
+        hbApplySchedule(sched.spec(), m, schedBefore);
+        if (body.containsKey("groupName")) m.setGroupName(monitoringGroupService.getOrCreateFor(m, m.getTeamId(), body.get("groupName") == null ? null : body.get("groupName").toString(), actor(session)));
+        m.setNotificationGroupId(applyNotificationGroup(body, m.getTeamId(), m.getNotificationGroupId()));
+        applyNoc(body, m);   // 7/24 (NOC) — yalnız gövdede GELEN anahtar yazılır
+        if (body.get("active") instanceof Boolean b) m.setActive(b);
+        m.setUpdatedAt(ISO.format(Instant.now()));
+        monitorHistory.stampUpdated(m, session);
+        HeartbeatMonitor saved = hbUniqueSave(m.getName(), id, nameChanged, () -> repo.save(m));
+        // Beklenen anın önbelleği (due_ms) yeni tanımdan yeniden hesaplanır — çapa SIFIRLANMAZ (gerçek gecikme gizlenmez)
+        if (hbPlanChanged(schedBefore, saved)) hbScheduleChanged(saved.getId());
+        // Duraklatma: açık alarmlar ESKİ ad anahtarıyla sessizce kapanır. Devam: bekleme şimdiden başlar (armed_ms = şimdi).
+        boolean nowActive = Boolean.TRUE.equals(saved.getActive());
+        closeAlertsOnPause(wasActive, saved.getActive(), oldName, HB_ALERT_TYPES, ownerCtx(saved.getId(), saved.getTeamId(), null));
+        if (Boolean.TRUE.equals(wasActive) != nowActive) hbActiveChanged(saved.getId(), nowActive);
+        // Ad değişti: açık alarm(lar) yeni ada taşınır — YALNIZ bu izlemenin olayı (EscalationService.closableBy)
+        if (nameChanged && oldName != null) rekeyHeartbeatAlarms(saved, oldName);
+        auditService.recordAction("MONITOR_UPDATE", session, "HEARTBEAT_MONITOR", String.valueOf(saved.getId()), saved.getName(),
+                AuditDiff.diff(_before, AuditDiff.snapshot(saved, HEARTBEAT_FIELDS)));
+        var changeRow = monitorHistory.record(MonitorHistoryService.HEARTBEAT, saved.getId(), saved.getName(), saved.getTeamId(),
+                MonitorHistoryService.UPDATE, _before, AuditDiff.snapshot(saved, HEARTBEAT_FIELDS), changeNote(body), session);
+        noteConfigChanged(changeRow, ACT_HEARTBEAT, saved.getName(), session);
+        // Kayıt sonrası canlı kolonlar (armed_ms / due_ms) hedefli UPDATE'le değişmiş olabilir — yanıt taze satırdan
+        HeartbeatMonitor fresh = repo.findById(id).orElse(saved);
+        Map<String, Object> out = hbRow(session, fresh);
+        out.put("warnings", com.sitemonitor.service.heartbeat.HeartbeatSchedule.warnings(
+                com.sitemonitor.service.heartbeat.HeartbeatSchedule.specOf(fresh),
+                fresh.getGraceSeconds() == null ? HeartbeatMonitor.DEFAULT_GRACE_SECONDS : fresh.getGraceSeconds()));
+        return ok(out);
+    }
+
+    /** Kalıcı silme: olaylar + izleme TEK işlemde; açık alarmlar sessizce kapanır (yalnız bu izlemenin). */
+    @org.springframework.transaction.annotation.Transactional
+    @DeleteMapping("/heartbeat/{id}")
+    public ResponseEntity<Map<String, Object>> deleteHeartbeat(@PathVariable Long id, HttpSession session) {
+        permissionService.require(session, "monitoring.crud", "edit");
+        HeartbeatMonitorRepository repo = hbRepo();
+        HeartbeatMonitor m = repo.findById(id).orElse(null);
+        if (m == null) return hbNotFound();
+        ResponseEntity<Map<String, Object>> hiddenResp = hiddenMonitor(session, m.getTeamId());
+        if (hiddenResp != null) return hiddenResp;
+        if (!SessionScope.canDeleteTeamResource(session, m.getTeamId())) throw new SecurityException("Silme yetkisi yok (yalnız takım yöneticisi/ADMIN)");
+        Map<String, Object> _before = AuditDiff.snapshot(m, HEARTBEAT_FIELDS);
+        escalationService.resolveOpenAlertsSilently(m.getName(), HB_ALERT_TYPES, "Sistem (izleme silindi)",
+                ownerCtx(m.getId(), m.getTeamId(), null));
+        hbEventRepo().deleteByMonitorId(m.getId());   // TOPLU silme (CheckRepositoryBulkDeleteGateTest)
+        repo.delete(m);
+        auditService.recordAction("MONITOR_DELETE", session, "HEARTBEAT_MONITOR", String.valueOf(m.getId()), m.getName(), null);
+        var lifecycleRow = monitorHistory.record(MonitorHistoryService.HEARTBEAT, m.getId(), m.getName(), m.getTeamId(),
+                MonitorHistoryService.DELETE, _before, null, null, session);
+        activityLog.recordLifecycle(ACT_HEARTBEAT, m.getId(), m.getName(), m.getName(), m.getTeamId(), "DELETED", actor(session), null, changeRefs(lifecycleRow));
+        return ok(Map.of("deleted", true));
+    }
+
+    /**
+     * Sinyal anahtarını üretir (ilk anahtar) ya da yeniler. Yalnız izlemenin KENDİ takımı ({@code canOperateTeamOwn}; paylaşım ve
+     * 7/24 açmaz → 403 {@code HEARTBEAT_KEY_OWN_TEAM}). Gövde {@code {overlap_minutes: 0|60|1440, expected_hint?}}: örtüşme
+     * süresince ESKİ anahtar da geçer (işler sırayla güncellensin); {@code expected_hint} pencere açıldığındaki ipucudur — o
+     * arada başkası yenilediyse 409 {@code HEARTBEAT_KEY_CHANGED}. Yazım CAS'tır (eski özet hâlâ yerindeyse). Anahtar yanıtta
+     * BİR KEZ döner (no-store); denetim kaydında yalnız ipucu, örtüşme ve "ilk mi" — anahtar / özet ASLA.
+     */
+    @PostMapping("/heartbeat/{id}/key")
+    public ResponseEntity<Map<String, Object>> rotateHeartbeatKey(@PathVariable Long id,
+                                                                  @RequestBody(required = false) Map<String, Object> body,
+                                                                  HttpSession session) {
+        permissionService.require(session, "monitoring.crud", "edit");
+        HeartbeatMonitorRepository repo = hbRepo();
+        HeartbeatMonitor m = repo.findById(id).orElse(null);
+        if (m == null) return hbNotFound();
+        ResponseEntity<Map<String, Object>> hiddenResp = hiddenMonitor(session, m.getTeamId());
+        if (hiddenResp != null) return hiddenResp;
+        if (!SessionScope.canOperateTeamOwn(session, m.getTeamId())) throw hbKeyOwnTeam();
+        boolean first = m.getKeyHash() == null;
+        int overlap = first ? 0 : hbOverlapMinutes(body);
+        if (body != null && body.containsKey("expected_hint")) {
+            Object h = body.get("expected_hint");
+            String expected = h == null || h.toString().isBlank() ? null : h.toString();
+            if (!Objects.equals(expected, m.getKeyHint())) throw hbKeyChanged(m.getKeyHint());
+        }
+        long nowMs = hbNowMs();
+        String key = com.sitemonitor.service.heartbeat.HeartbeatKeys.newKey();
+        String hash = com.sitemonitor.service.heartbeat.HeartbeatKeys.hash(key);
+        String hint = com.sitemonitor.service.heartbeat.HeartbeatKeys.hint(key);
+        String at = hbIso(nowMs);
+        String by = hbActorName(session);
+        String oldHint = m.getKeyHint();
+        Long prevExpires = !first && overlap > 0 ? nowMs + overlap * 60_000L : null;
+        int changed = first
+                ? repo.setFirstKey(id, hash, hint, at, by)
+                : repo.rotateKeyIfHash(id, m.getKeyHash(), hash, hint, at, by, prevExpires == null ? null : m.getKeyHash(), prevExpires);
+        if (changed == 0) {
+            String current = repo.findById(id).map(HeartbeatMonitor::getKeyHint).orElse(null);
+            throw hbKeyChanged(current);
+        }
+        auditService.recordAction("HEARTBEAT_KEY_ROTATE", session, "HEARTBEAT_MONITOR", String.valueOf(id), m.getName(),
+                AuditDetail.of("hint", hint, "previous_hint", oldHint, "overlap_minutes", overlap, "first", first));
+        // Değişiklik geçmişi: yenileme bir keyHint değişikliği olarak görünür (anahtar / özet yok)
+        Map<String, Object> hbBefore = new HashMap<>();
+        hbBefore.put("keyHint", oldHint);
+        Map<String, Object> hbAfter = new HashMap<>();
+        hbAfter.put("keyHint", hint);
+        monitorHistory.record(MonitorHistoryService.HEARTBEAT, id, m.getName(), m.getTeamId(), MonitorHistoryService.UPDATE,
+                hbBefore, hbAfter, first ? "Anahtar oluşturuldu" : "Anahtar yenilendi", session);
+        HeartbeatMonitor fresh = repo.findById(id).orElse(m);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("key", key);   // YALNIZ bu yanıtta, bir kez
+        out.put("key_hint", hint);
+        out.put("key_created_at", at);
+        out.put("prev_key_expires_at", hbIso(prevExpires));
+        out.put("data", hbRow(session, fresh));
+        return hbNoStore(out);
+    }
+
+    /** Örtüşme süresi (dk): 0 / 60 / 1440 ve {@code site.monitor.heartbeat.max-key-overlap-hours} (0–168) altında; aksi 400. */
+    private int hbOverlapMinutes(Map<String, Object> body) {
+        Object raw = body == null ? null : body.get("overlap_minutes");
+        if (raw == null) return 0;
+        Integer v = dbqInt(raw);
+        if (v == null) return 0;
+        if (!HB_OVERLAP_MINUTES.contains(v)) {
+            throw DbQueryApiException.field(null, "overlap_minutes", com.sitemonitor.util.Msg.t(
+                    "Örtüşme süresi yalnız 0, 60 ya da 1440 dakika olabilir.", "The overlap can only be 0, 60 or 1440 minutes."));
+        }
+        int maxHours = 24;
+        try {
+            maxHours = appSettings.getInt(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_MAX_KEY_OVERLAP_HOURS,
+                    com.sitemonitor.service.heartbeat.HeartbeatSettings.DEFAULT_MAX_KEY_OVERLAP_HOURS);
+        } catch (RuntimeException e) {
+            maxHours = com.sitemonitor.service.heartbeat.HeartbeatSettings.DEFAULT_MAX_KEY_OVERLAP_HOURS;
+        }
+        maxHours = Math.max(0, Math.min(168, maxHours));
+        if (v > maxHours * 60) {
+            throw DbQueryApiException.field(null, "overlap_minutes", com.sitemonitor.util.Msg.t(
+                    "Bu örtüşme süresi izin verilen en uzun süreyi (" + maxHours + " saat) aşıyor · Eski anahtarın geçerli kalacağı "
+                            + "süre yönetici ayarıyla sınırlıdır · Daha kısa bir süre seçin.",
+                    "This overlap is longer than the allowed maximum (" + maxHours + " hours) · How long the old key stays valid "
+                            + "is limited by an administrator setting · Choose a shorter period."));
+        }
+        return v;
+    }
+
+    /** Yenileme sonrası örtüşmeyi şimdi bitirir: ESKİ anahtar artık geçmez (kapı anahtar ucuyla aynı). */
+    @DeleteMapping("/heartbeat/{id}/key/previous")
+    public ResponseEntity<Map<String, Object>> revokePreviousHeartbeatKey(@PathVariable Long id, HttpSession session) {
+        permissionService.require(session, "monitoring.crud", "edit");
+        HeartbeatMonitorRepository repo = hbRepo();
+        HeartbeatMonitor m = repo.findById(id).orElse(null);
+        if (m == null) return hbNotFound();
+        ResponseEntity<Map<String, Object>> hiddenResp = hiddenMonitor(session, m.getTeamId());
+        if (hiddenResp != null) return hiddenResp;
+        if (!SessionScope.canOperateTeamOwn(session, m.getTeamId())) throw hbKeyOwnTeam();
+        int changed = repo.revokePreviousKey(id);
+        auditService.recordAction("HEARTBEAT_KEY_PREVIOUS_REVOKE", session, "HEARTBEAT_MONITOR", String.valueOf(id), m.getName(),
+                AuditDetail.of("hint", m.getKeyHint(), "revoked", changed > 0));
+        HeartbeatMonitor fresh = repo.findById(id).orElse(m);
+        return ok(hbRow(session, fresh));
+    }
+
+    /**
+     * Zamanlama önizlemesi: sonraki 10 beklenen an (UTC ISO) + her birinin SON anı ({@code deadlines}, tolerans =
+     * {@code grace_seconds}, yoksa 300 sn) + etkin aralık + kayıt uyarıları ({@code HB_WINDOW_SHORTER_THAN_INTERVAL}). Saf hesap
+     * (veritabanına gitmez; tatil takvimi 60 sn önbellekten). Yazmaz → denetim muafiyeti.
+     */
+    @PostMapping("/heartbeat/schedule-preview")
+    public ResponseEntity<Map<String, Object>> heartbeatSchedulePreview(@RequestBody(required = false) Map<String, Object> body,
+                                                                        HttpSession session) {
+        permissionService.require(session, "monitoring.read", "view");
+        Instant now = Instant.now();
+        Set<java.time.LocalDate> holidays = scriptedHolidays();
+        Map<String, Object> out = new LinkedHashMap<>(com.sitemonitor.service.ScriptedSchedule.preview(body, now, holidays,
+                com.sitemonitor.service.ScriptedSchedule.Kind.HEARTBEAT));
+        Integer g = body == null ? null : dbqInt(dbqVal(body, "grace_seconds"));
+        int grace = g == null || g < HeartbeatMonitor.MIN_GRACE_SECONDS || g > HeartbeatMonitor.MAX_GRACE_SECONDS
+                ? HeartbeatMonitor.DEFAULT_GRACE_SECONDS : g;
+        List<Long> dues = new ArrayList<>();
+        Object next = out.get("next");
+        if (next instanceof List<?> l) {
+            for (Object o : l) {
+                try {
+                    dues.add(LocalDateTime.parse(String.valueOf(o)).toInstant(ZoneOffset.UTC).toEpochMilli());
+                } catch (RuntimeException e) {
+                    dues.add(null);
+                }
+            }
+        }
+        List<String> deadlines = new ArrayList<>();
+        for (Long d : com.sitemonitor.service.heartbeat.HeartbeatSchedule.deadlines(dues, grace)) deadlines.add(hbIso(d));
+        out.put("deadlines", deadlines);
+        out.put("grace_seconds", grace);
+        List<String> warnings = List.of();
+        if (Boolean.TRUE.equals(out.get("valid"))) {
+            Map<String, Object> src = new LinkedHashMap<>();
+            if (body != null) {
+                for (String k : com.sitemonitor.service.ScriptedSchedule.KEYS) if (body.containsKey(k)) src.put(k, body.get(k));
+                Object iv = body.get("interval_seconds") != null ? body.get("interval_seconds") : body.get("intervalSeconds");
+                if (iv != null) src.put("interval_seconds", iv);
+            }
+            try {
+                warnings = com.sitemonitor.service.heartbeat.HeartbeatSchedule.warnings(
+                        com.sitemonitor.service.dbquery.DbQuerySchedule.fromApi(src), grace);
+            } catch (RuntimeException e) {
+                warnings = List.of();
+            }
+        }
+        out.put("warnings", warnings);
+        return ok(out);
+    }
+
+    /** Kontrol geçmişi zarfı (ortak); {@code only=problem} = FAIL / MISSED / OVERRUN ya da geç gelen başarı. */
+    @GetMapping("/heartbeat/{id}/history")
+    public ResponseEntity<?> heartbeatHistory(@PathVariable Long id, HttpSession session,
+            @RequestParam(required = false) String from, @RequestParam(required = false) String to,
+            @RequestParam(required = false) String days,
+            @RequestParam(defaultValue = "all") String status,
+            @RequestParam(required = false) String only,
+            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "50") int size,
+            @RequestParam(required = false) String format,
+            jakarta.servlet.http.HttpServletResponse response) {
+        // İzin denetimi varlık denetiminden ÖNCE: yetkisiz çağıran id sayımı yapamasın
+        permissionService.require(session, "monitoring.read", "view");
+        HeartbeatMonitor mon = hbRepo().findById(id).orElse(null);
+        if (mon == null) return hbNotFound();
+        HeartbeatEventRepository events = hbEventRepo();
+        boolean onlyProblem = "problem".equalsIgnoreCase(only) || "fail".equalsIgnoreCase(only);
+        String effStatus = onlyProblem ? "fail" : status;
+        // Kimlik izi (2026-12-03): sinyalin source_ip / user_agent'ı yalnız global admin + AUDIT'e — JSON ve CSV aynı satırdan
+        // (IdentityMask, öbür kimlik izleriyle aynı kural; alarm ayrıntısındaki "son sinyaller" de bu ucu okur)
+        boolean identityVisible = IdentityMask.visibleTo(session);
+        // Sayaçlar SONUÇ sinyallerini sayar (START sonuç değildir); sayfa START'ı da listeler → sayfa sayacı ≠ total (varsayılan false)
+        var src = new CheckHistoryService.Source<Map<String, Object>>() {
+            public org.springframework.data.domain.Page<Map<String, Object>> page(String f, String t, boolean fail, org.springframework.data.domain.Pageable p) {
+                var rows = fail ? events.findProblemHistory(id, f, t, p) : events.findHistory(id, f, t, p);
+                return rows.map(e -> IdentityMask.apply(hbEventRow(e), identityVisible, null));
+            }
+            public long total(String f, String t) { return events.countResults(id, f, t); }
+            public long fail(String f, String t) { return events.countProblems(id, f, t); }
+            @Override public boolean pageCountMatches(boolean fail) { return fail; }   // sorunlu sayfanın COUNT'u = fail()
+            public List<Object[]> histogram(String f, String t, int len) { return events.historyHistogram(id, f, t, len); }
+            public List<Object[]> bounds() { return events.historyBounds(id); }
+        };
+        List<CsvColumn<Map<String, Object>>> cols = List.of(
+                new CsvColumn<>("received_at", r -> r.get("received_at")),
+                new CsvColumn<>("signal", r -> r.get("signal")),
+                new CsvColumn<>("ok", r -> r.get("ok")),
+                new CsvColumn<>("late", r -> r.get("late")),
+                new CsvColumn<>("expected_at", r -> r.get("expected_at")),
+                new CsvColumn<>("duration_ms", r -> r.get("duration_ms")),
+                new CsvColumn<>("run_id", r -> r.get("run_id")),
+                new CsvColumn<>("exit_code", r -> r.get("exit_code")),
+                new CsvColumn<>("message", r -> r.get("message")),
+                new CsvColumn<>("source_ip", r -> r.get("source_ip")));
+        return runHistory(session, mon.getTeamId(), src, "heartbeat", mon.getName(), HB_ALERT_TYPES,
+                from, to, days, effStatus, page, size, format, "heartbeat-history-" + id, cols, response);
+    }
+
+    /**
+     * Çalışma süresi grafiği — süreli sonuçlar (SUCCESS / FAIL); aynı huniden (buildResponseSeries). Kesinti işareti = zamanında
+     * başarı OLMAYAN sonuç (başarısız ya da geç). START / MISSED / OVERRUN seride yok (süreleri yok).
+     */
+    @GetMapping("/heartbeat/{id}/response-series")
+    public ResponseEntity<Map<String, Object>> heartbeatResponseSeries(@PathVariable Long id,
+            @RequestParam(required = false) String from, @RequestParam(required = false) String to,
+            @RequestParam(defaultValue = "30") int days,
+            @RequestParam(defaultValue = "duration") String metric, HttpSession session) {
+        permissionService.require(session, "monitoring.read", "view");
+        HeartbeatMonitor mon = hbRepo().findById(id).orElse(null);
+        if (mon == null) return hbNotFound();
+        var deny = denyIfNotViewable(session, mon.getTeamId());   // IDOR
+        if (deny != null) return deny;
+        String[] range = resolveRange(from, to, days);
+        // seriesRaw: [receivedAt, durationMs, ok, signal]
+        List<Object[]> raw = hbEventRepo().seriesRaw(id, range[0], range[1], SERIES_RAW_CAP);
+        List<Object[]> projected = new ArrayList<>(raw.size());
+        for (Object[] r : raw) {
+            Object v = r.length > 1 ? r[1] : null;
+            boolean up = r.length > 2 && Boolean.TRUE.equals(r[2]);
+            projected.add(new Object[]{ r[0], v instanceof Number n ? Long.valueOf(n.longValue()) : null, up });
+        }
+        Map<String, Object> out = new LinkedHashMap<>(buildResponseSeries(projected, range[0], range[1], false));
+        out.put("metric", "duration");
+        return ok(out);
+    }
+
+    /** Beklenen anlar ve sonuçları (zamanında / geç / kaçırıldı / başarısız / sürüyor / bekleniyor) — 1 / 7 / 30 gün. */
+    @GetMapping("/heartbeat/{id}/timeline")
+    public ResponseEntity<Map<String, Object>> heartbeatTimeline(@PathVariable Long id,
+            @RequestParam(defaultValue = "7") int days, HttpSession session) {
+        permissionService.require(session, "monitoring.read", "view");
+        HeartbeatMonitor mon = hbRepo().findById(id).orElse(null);
+        if (mon == null) return hbNotFound();
+        var deny = denyIfNotViewable(session, mon.getTeamId());   // IDOR
+        if (deny != null) return deny;
+        int d = days <= 1 ? 1 : days <= 7 ? 7 : 30;
+        long now = hbNowMs();
+        long fromMs = now - d * 86_400_000L;
+        List<Object[]> rows = hbEventRepo().timelineRaw(id, hbIso(fromMs), hbIso(now),
+                com.sitemonitor.service.heartbeat.HeartbeatHistory.MAX_ROWS);
+        return ok(com.sitemonitor.service.heartbeat.HeartbeatHistory.timeline(mon, rows, fromMs, now, now, scriptedHolidays()));
+    }
+
+    // ── /Nabız izleme ──────────────────────────────────────────────────────────────────────────────────────────────
+
+    /** Geri yüklenen nabız izlemesinin zamanlaması bugünkü kurallarla doğrulanır + kolon / etkin aralık yazılır (kayıttan ÖNCE). */
+    private void restoreHeartbeatSchedule(HeartbeatMonitor m) {
+        com.sitemonitor.service.dbquery.DbQuerySchedule.Spec spec = com.sitemonitor.service.heartbeat.HeartbeatSchedule.specOf(m);
+        Map<String, String> errs = new LinkedHashMap<>();
+        String code = null;
+        boolean cron = com.sitemonitor.service.dbquery.DbQuerySchedule.MODE_CRON.equalsIgnoreCase(String.valueOf(spec.mode()));
+        Integer iv = spec.intervalSeconds();
+        if (!cron && (iv == null || iv < HeartbeatMonitor.MIN_INTERVAL_SECONDS || iv > HeartbeatMonitor.MAX_INTERVAL_SECONDS)) {
+            errs.put("interval_seconds", com.sitemonitor.util.Msg.t(
+                    "Bu kayda geri dönülemez: beklenen sinyal aralığı 60 saniye ile 7 gün arasında olmalı.",
+                    "This entry can't be restored: the expected signal interval must be between 60 seconds and 7 days."));
+        }
+        for (com.sitemonitor.service.ScriptedSchedule.FieldError fe : com.sitemonitor.service.ScriptedSchedule.validate(spec,
+                Instant.now(), scriptedHolidays(), com.sitemonitor.service.ScriptedSchedule.Kind.HEARTBEAT)) {
+            errs.putIfAbsent(fe.field() == null ? "schedule" : fe.field(), fe.message());
+            if (code == null && com.sitemonitor.service.ScriptedSchedule.CODED.contains(fe.code())) code = fe.code();
+        }
+        hbThrow(errs, code);
+        com.sitemonitor.service.ScriptedSchedule.apply(spec, m, Instant.now(), scriptedHolidays());
     }
 }

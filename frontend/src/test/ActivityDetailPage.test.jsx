@@ -208,6 +208,19 @@ describe('ActivityDetailPage — tam ayrıntı', () => {
     expect(document.querySelector('[data-slot="act-dt-alarm"]')).toBeNull()
   })
 
+  it('nabız (HEARTBEAT) başarısız çalışma: başlık "başarısız" ama ağ kökenli kök neden paneli çizilmez', async () => {
+    api.getActivityFullDetail.mockResolvedValue(fullBody({
+      data: { ...base, monitor_type: 'HEARTBEAT', target: 'gece-yedekleme', result_status: 'WARNING', result_summary: 'iş başarısız',
+        failure_reason: 'HB_FAIL', failure_detail: null, error_class: null, alert_event_id: null },
+      check: null, previous_check: null, next_check: null, alarm: null,
+      links: { ...fullBody().links, monitor: { tab: 'heartbeat', params: { monitor: 9 } } },
+    }))
+    renderPage()
+    await screen.findByRole('heading', { level: 2, name: LONG })
+    expect(document.querySelector('[data-slot="act-dt-alarm"]')).toHaveAttribute('data-state', 'none')   // başarısız sayıldı
+    expect(screen.queryByTestId('related-panel')).toBeNull()
+  })
+
   it('hata avı O2: sayfa hızı eşik aşımı (SLOW, ok=true) "Uyarı" + aşılan ölçüler — asla "Sağlıklı"; kıyas "sorun başladı"', async () => {
     api.getActivityFullDetail.mockResolvedValue(fullBody({
       data: { ...base, monitor_type: 'PAGESPEED', monitor_id: 3, target: 'https://www.example.com/', result_status: 'WARNING',

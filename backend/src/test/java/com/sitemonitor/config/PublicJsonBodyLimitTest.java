@@ -433,6 +433,43 @@ class PublicJsonBodyLimitTest {
         return out;
     }
 
+    @Test
+    @DisplayName("nabız sinyali (2026-11-26): /api/public/heartbeat/<kimlik>[/sinyal] 8 KiB; aşan → 413 zincirsiz, chunked sayılır")
+    void heartbeatPathCap() throws Exception {
+        assertThat(PublicBodyLimitFilter.capFor("/api/public/heartbeat/hb_abc")).isEqualTo(8L * 1024);
+        assertThat(PublicBodyLimitFilter.capFor("/api/public/heartbeat/hb_abc/fail")).isEqualTo(8L * 1024);
+        assertThat(PublicBodyLimitFilter.capFor("/api/monitoring/heartbeat")).isEqualTo(-1);
+
+        MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/public/heartbeat/hb_abcdef/fail");
+        req.setContentType("text/plain");
+        req.setContent(new byte[8 * 1024 + 1]);
+        MockHttpServletResponse res = new MockHttpServletResponse();
+        AtomicBoolean called = new AtomicBoolean();
+        new PublicBodyLimitFilter().doFilter(req, res, (r, s) -> called.set(true));
+        assertThat(res.getStatus()).isEqualTo(413);
+        assertThat(res.getContentAsString(StandardCharsets.UTF_8)).contains("PAYLOAD_TOO_LARGE");
+        assertThat(called).isFalse();
+
+        MockHttpServletRequest chunked = new MockHttpServletRequest("POST", "/api/public/heartbeat/hb_abcdef") {
+            @Override public long getContentLengthLong() { return -1; }
+            @Override public int getContentLength() { return -1; }
+        };
+        chunked.setContentType("application/json");
+        chunked.setContent(new byte[8 * 1024 + 1]);
+        List<HttpServletRequest> seen = new ArrayList<>();
+        new PublicBodyLimitFilter().doFilter(chunked, new MockHttpServletResponse(), (r, s) -> seen.add((HttpServletRequest) r));
+        assertThat(seen).hasSize(1);
+        ServletInputStream in = seen.get(0).getInputStream();
+        assertThatThrownBy(() -> drain(in)).isInstanceOf(PublicBodyLimitFilter.BodyLimitExceededException.class);
+
+        MockHttpServletRequest ok = new MockHttpServletRequest("POST", "/api/public/heartbeat/hb_abcdef/start");
+        ok.setContentType("text/plain");
+        ok.setContent("yedek başladı".getBytes(StandardCharsets.UTF_8));
+        seen.clear();
+        new PublicBodyLimitFilter().doFilter(ok, new MockHttpServletResponse(), (r, s) -> seen.add((HttpServletRequest) r));
+        assertThat(drain(seen.get(0).getInputStream())).isEqualTo(ok.getContentAsByteArray().length);
+    }
+
     private static long drain(InputStream in) throws IOException {
         byte[] buf = new byte[8192];
         long total = 0;

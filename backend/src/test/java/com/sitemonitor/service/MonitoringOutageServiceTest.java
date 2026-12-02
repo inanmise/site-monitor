@@ -1044,6 +1044,68 @@ class MonitoringOutageServiceTest {
         }
     }
 
+    // ── Nabız izlemesi (12. tür, 2026-11-26) ───────────────────────────────────
+    //
+    // Nabız alarmı İŞ alarmıdır (R7): iş sinyal göndermedi / başarısız bildirdi / süresini aştı.
+    // Hata cümlesi ağ sözcüğü içerse bile ([HB_…] öneki metin işaretlerinden ÖNCE okunur) filo
+    // kesinti bastırmasına girmez; üç tür de yalnız nabız anahtarına bağlıdır.
+
+    @Test
+    @DisplayName("Nabız: [HB_…] hatası ağ sözcüğü içerse bile CONFIG sınıfı — kesinti bastırmasına girmez")
+    void heartbeatNeverNetworkClass() {
+        String late = com.sitemonitor.service.heartbeat.HeartbeatAlarmText.itemError(
+                com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CODE_LATE,
+                "Connect timed out — connection refused, çözümlenemeyen host");
+        String fail = com.sitemonitor.service.heartbeat.HeartbeatAlarmText.itemError(
+                com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CODE_FAIL, "request timed out");
+        String over = com.sitemonitor.service.heartbeat.HeartbeatAlarmText.itemError(
+                com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CODE_OVERRUN, "ConnectException");
+        for (String e : List.of(late, fail, over)) {
+            assertThat(MonitoringOutageService.classifyError(e, "nightly-backup")).as(e).isEqualTo("CONFIG");
+            assertThat(MonitoringOutageService.isOutageClass(e, "nightly-backup")).as(e).isFalse();
+        }
+        // Hata metni = hedef adı kuralı ([HB_ öneki) da devreye girmez
+        assertThat(MonitoringOutageService.classifyError("[HB_LATE] nightly-backup", "nightly-backup")).isEqualTo("CONFIG");
+        // Önek tam olmalı: düz metin eski kurallarla sınıflanır
+        assertThat(MonitoringOutageService.isOutageClass("HB_LATE Connect timed out", "x")).isTrue();
+    }
+
+    @Test
+    @DisplayName("Nabız: ağ sözcüklü ≥3 HEARTBEAT_FAIL DOWN bastırılmaz — her biri alarm hattına girer")
+    void heartbeatFailuresAreNeverSuppressedAsOutage() {
+        String err = com.sitemonitor.service.heartbeat.HeartbeatAlarmText.itemError(
+                com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CODE_FAIL, "connection refused timeout");
+        java.util.List<MonitoringOutageService.SweepItem> items = new java.util.ArrayList<>();
+        for (String name : List.of("job-a", "job-b", "job-c", "job-d")) {
+            items.add(new MonitoringOutageService.SweepItem(EscalationService.TYPE_HEARTBEAT_FAIL, name,
+                    com.sitemonitor.service.heartbeat.HeartbeatAlarmText.DETAIL, false, err,
+                    Map.of("monitor_confirm_attempts", 0), MonitoringOutageServiceTest::up));
+        }
+
+        service.handleSweepResults(EscalationService.TYPE_HEARTBEAT_FAIL, items);
+
+        for (String name : List.of("job-a", "job-b", "job-c", "job-d")) {
+            verify(escalationService).processConfirmedOutage(
+                    eq(name), eq(EscalationService.TYPE_HEARTBEAT_FAIL), anyString(), anyMap());
+        }
+    }
+
+    @Test
+    @DisplayName("Nabız: üç tür yalnız site.monitor.heartbeat.alert-enabled anahtarına bağlı (uptime kapalıyken susmaz)")
+    void alertEnabled_heartbeatKey() {
+        assertThat(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_ALERT_ENABLED)
+                .isEqualTo("site.monitor.heartbeat.alert-enabled");
+        when(appSettings.getBoolean(anyString(), anyBoolean())).thenReturn(true);
+        when(appSettings.getBoolean(eq("site.monitor.uptime.alert-enabled"), anyBoolean())).thenReturn(false);
+        for (String t : EscalationService.HEARTBEAT_ALERT_TYPES) {
+            assertThat(service.alertEnabled(t)).as("uptime kapalıyken açık kalmalı: " + t).isTrue();
+        }
+        when(appSettings.getBoolean(eq("site.monitor.heartbeat.alert-enabled"), anyBoolean())).thenReturn(false);
+        for (String t : EscalationService.HEARTBEAT_ALERT_TYPES) {
+            assertThat(service.alertEnabled(t)).as("nabız anahtarı kapalıyken susmalı: " + t).isFalse();
+        }
+    }
+
     // ── Kod incelemesi 2026-09-09 ─────────────────────────────────────────────
 
     @Test

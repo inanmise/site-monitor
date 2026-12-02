@@ -683,6 +683,7 @@ Each type stores its targets and results in its own tables and raises its own al
 | Domain registration | `domain_monitors` | `domain_checks` | Expiry, unknown, status code, registration changed |
 | Synthetic (k6) | `scripted_monitors` | `scripted_checks` | Journey failed, slow run |
 | Database query | `dbquery_monitors` (+ `db_connection_profiles`) | `dbquery_checks` (+ `dbquery_alert_rows`) | Query failure, threshold (warning / critical), slow query |
+| Heartbeat | `heartbeat_monitors` | `heartbeat_events` | Heartbeat late, job failed, job overran its runtime |
 | Status | `certificate_inventory` (no separate target) | `uptime_checks` | Accessibility |
 
 If you want to switch off alerting for a whole type without deleting the monitors, the `monitoring` group under **Settings → General** has a per-type alert switch that silences notifications while the checks keep running.
@@ -814,6 +815,26 @@ Page Speed measures not whether a page opens but how fast and how heavy it is: t
 **Personal dashboard and Grafana.** The **Add widget** dialog offers two widgets: **Slowest pages** (a list ordered by the last measurement) and **Pages over budget** (a colour panel that opens the page with the "threshold exceeded" filter). The Grafana dashboard shows the states of the page speed monitors, the thresholds exceeded and, with per-monitor series on, the slowest pages and a last-measurement table.
 
 When should you use it? When you want to catch a page that slows down or bloats before users complain. For example, you set a 3-second load time, a 1500 KB image budget and a 50 KB minimum page size for your home page; after a release an uncompressed banner goes over the image budget and a maintenance page stays under the minimum size — both are reported with a "Page Speed Over Threshold" alarm.
+
+### 10.12 Heartbeat Monitoring
+
+Unlike the other types it is **passive**: SiteMonitor connects to nothing. Each time your scheduled job (cron, Windows Task Scheduler, a backup, a batch job) runs, it sends a short `POST` to the monitor's **signal address**; when the expected signal does not arrive within the grace period, an alert opens. This catches problems no web address shows, such as "the nightly backup never ran" or "the batch job got stuck".
+
+**Expected signal time.** You define when a signal is expected with an **interval** (at least 1 minute) or a **cron** expression (Istanbul time); allowed / blackout windows, public holidays and extra dates work as in Database Query Monitoring — no signal is expected then, so nothing counts as late. The preview shows the next 10 expected moments and the **latest** time for each (expected moment + grace period).
+
+**Grace period and maximum runtime.** The **grace period** (30 seconds – 24 hours, 5 minutes by default) is how long after the expected moment the signal may still arrive; when it runs out, a **"Heartbeat Late"** alert opens. The optional **maximum runtime** is for jobs that send `/start` when they begin: if no end signal arrives within that time, a **"Job Overran Its Runtime"** alert opens. If the job reports a failure with `/fail`, a **"Scheduled Job Failed"** alert opens. These are job alerts; they do not count as availability outages.
+
+**The key is shown only once.** When you save the monitor, SiteMonitor generates a key for the job and shows it **only once**; once the window is closed it can't be seen again (only its last four characters stay on screen). Keep the key on the job's server (for example in a file with permissions 600 or in the `SM_HEARTBEAT_KEY` environment variable). The key goes in the `X-Heartbeat-Key` header; a key put in the address is refused. If you lose the key or think it leaked, use **Rotate key**: a new one is generated and the old one stops working at once or after the period you choose (1 hour / 1 day). Only the monitor's own team can create or rotate the key; someone editing through an access share can't.
+
+**Sending signals.** For success send `POST <address>`, for a failure `POST <address>/fail` (a short error text of up to 8 KB may go in the body), for the start `POST <address>/start`. The optional headers are `X-Heartbeat-Exit-Code` (exit code) and `X-Heartbeat-Run-Id` (pairs the start and the end of one run). The **Connection** tab has ready-made bash, wrapper-script, PowerShell and cron examples. When **Allowed sources** (up to 20 IP addresses or CIDR ranges) is set, only signals from these addresses are accepted.
+
+**States.** The card and the detail window show the server's state: **On time**, **Running** (the job started, its end is awaited), **Waiting for the first signal**, **Late**, **Failed**, **Overrun**, **No key** (the job can't send signals and no alert opens; the card offers **Create key**) and **Paused**. An unknown state is never shown in green. The strip at the bottom of the card shows the last 24 hours of signals hour by hour: an hour without a signal is grey (normal for a job that runs once a day), an hour with a problem is red, an on-time hour is green. Next to it is the **on-time rate** of the last 30 days.
+
+**Detail window.** The **Signals** tab lists every signal received (time, type, duration, exit code, message); **Timeline** shows every expected moment and its outcome (on time / late / missed / failed / running / pending); **Connection** holds the signal address, the key details, the allowed sources and the examples; **Chart** draws the run times.
+
+**Intake silence guard.** When the gateway or the proxy breaks, no job's signal arrives and every team would get false late alerts at the same moment. When NO job sends a signal for a set time (15 minutes by default) and the expected moment of several monitors passes in that time, late alerts are not opened; a "Signal intake is silent" warning appears at the top of the page.
+
+When should you use it? For any scheduled job whose result does not show on a web page. For example, for an ERP backup that runs every night at 02:00 you set the cron `0 2 * * *`, a 30-minute grace period and a maximum runtime of 3 hours: if the backup never starts you get an alert at 02:30, if it starts and is still running at 05:00 an overrun alert, and if it ends with an error code a failure alert.
 
 ## 11. Maintenance Windows
 
@@ -1223,6 +1244,8 @@ In HTTP / Website, Port, Ping, DNS, Keyword, Page Integrity, Page Speed and Synt
 **What availability counts.** Availability figures (the card's 30-day line, the period labels, the last five checks and the weekly availability report) count only scheduled checks: a manual **Check now**, the rechecks an alert makes to confirm an outage or a recovery, and ping checks that ICMP could not measure are left out. Some monitors' figures may therefore rise compared with the previous release. The card's state is still read from the latest check. A ping monitor that has only unmeasurable checks shows a grey "—" with the reason instead of a figure; it never shows 0%.
 
 **Port monitoring through the proxy.** The **Corporate proxy** field on the Port form is **Direct** by default, so existing monitors keep their route. Choose **Always via proxy** or **Same as inventory** and TCP, TLS, HTTP and Banner checks run through the corporate proxy `CONNECT` tunnel; the result then shows the target is reachable *from the proxy network*, and the response time includes the proxy hop. Proxies only open tunnels to the ports they allow, so the form always lists the **ports that can be checked through the proxy** (443 and 8443 by default; see Settings → Monitoring → *Ports the proxy allows CONNECT to*). With the proxy selected, the form warns you if the port is not on that list or if the type is **UDP**: UDP cannot go through an HTTP proxy and always runs directly. If the proxy refuses a tunnel, the check fails with **"proxy refused the tunnel"** (with the allowed ports in the message) rather than reporting the port as closed.
+
+**Heartbeat Monitoring.** This tab follows the same layout, but because the type is passive there is no **Check Now**: the state changes only with the signals the job sends. A card shows the last signal, the next expected moment (with its latest time) and the last run time, with the signal strip of the last 24 hours underneath. The detail window has **Signals**, **Timeline**, **Connection** (signal address, key and examples) and **Chart** tabs. Remember to copy the key shown when you save; it is never shown again. For details, see [10.12 Heartbeat Monitoring](#1012-heartbeat-monitoring).
 
 Clicking a monitor opens a tabbed detail window:
 

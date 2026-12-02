@@ -27,6 +27,7 @@
 | `/metrics` dışarıdan açık mı? | [/metrics erişimi](#metrics-erişimi) |
 | Grafana panosu boş / "veri yok", Prometheus kazıma ayarı | [Grafana panosu ve Prometheus](#grafana-panosu-ve-prometheus) |
 | Kullanıcının ilettiği istek kimliğini günlükte bulmak, JSON günlük, iz (trace) | [Günlükler ve izleme](#günlükler-ve-izleme) |
+| Zamanlanmış işin nabzı gelmiyor, iş 401 / 429 alıyor, nabız anahtarı kayboldu, "Nabız alımı SESSİZ" | [Nabız izleme](#nabız-izleme) |
 | "Uygulama sorunu: …" e-postası / dış izleyici `/api/public/health/watchdog` 503 | [Kendi kendini izleme](#kendi-kendini-izleme) |
 | İki pod: hangi pod izliyor, liderlik el değiştirmiyor, aynı bildirim iki kez geldi, 1 → 2 pod geçişi | [Çok pod](#çok-pod) |
 
@@ -752,6 +753,93 @@ değişmeyen değer); taban kurulurken (en az örnek sayısı dolana dek) kural 
 Sürüm geçişi: eski pod bu yeni alanları üretmez, `sql-fix` ve `…/health` uçlarına 404 döner, olağan dışı / donmuş kuralları
 okurken düşürür ve kaydederken reddeder — bu kuralları bütün podlar yeni sürümdeyken tanımlayın. Eski pod bağlantı
 denemesini saatlik haktan düşürmez, etkileşimli denetim kapısı ve postada ölçü maskelemesi yoktur.
+
+## Nabız izleme
+
+12. izleme türü (`?tab=heartbeat`, 2026-11-26): SiteMonitor bir yeri yoklamaz; **zamanlanmış iş** (yedek, gece aktarımı,
+cron betiği) bittiğinde SiteMonitor'e sinyal gönderir. Beklenen sinyal gelmezse, iş "başarısız" bildirirse ya da çalışma
+izin verilen süreyi aşarsa alarm açılır. Alarm türleri: `HEARTBEAT_LATE` (beklenen sinyal tolerans dolana dek gelmedi),
+`HEARTBEAT_FAIL` (iş başarısız bildirdi — teyitsiz açılır), `HEARTBEAT_OVERRUN` (`/start` ile başlayan çalışma azami süreyi
+aştı). Üçü de **iş alarmıdır, kesinti değildir**: fırtınaya girmez, ağ kesintisi bastırmasına girmez, durum sayfasında en çok
+"kısmen etkilenmiş" görünür.
+
+**İşten gönderim.** Adres izlemenin "Bağlantı" sekmesindedir:
+`POST https://<host>/api/public/heartbeat/<kimlik>` (başarı; `/success` de olur), `…/start` (başladı), `…/fail` (başarısız).
+Anahtar **yalnız başlıkta** gider: `X-Heartbeat-Key: hbk_…`. İsteğe bağlı: `X-Heartbeat-Run-Id` (≤ 64, harf / rakam / `._:-` —
+başlangıç ile sonucu eşler), `X-Heartbeat-Exit-Code` (tam sayı; başarı yolunda sıfır dışı kod BAŞARISIZ sayılır), gövde
+≤ 8 KiB (JSON `{"message", "run_id", "exit_code"}` ya da düz metin = ileti). Yanıt `200` +
+`{"success":true,"signal":…,"next_expected_at":…,"deadline_at":…}`. Örnek (cron):
+
+```bash
+curl -fsS -m 10 --retry 3 -X POST -H "X-Heartbeat-Key: $SM_HEARTBEAT_KEY" \
+  https://<host>/api/public/heartbeat/hb_XXXXXXXXXXXXXXXXXXXXXX
+```
+
+**Hata kodları (işin günlüğünde görülür).**
+
+| Yanıt | Kod | Ne yapılır |
+|---|---|---|
+| 400 | `HEARTBEAT_KEY_IN_URL` | Anahtar adreste gönderilmiş; kaydedilmedi. Başlığa taşıyın ve **anahtarı yenileyin** (adres günlüklere yazılmış olabilir). |
+| 400 | `VALIDATION_FAILED` | `run_id` / `exit_code` / gövde biçimi; alan adı yanıtta. |
+| 401 | `HEARTBEAT_KEY_MISSING` / `HEARTBEAT_UNAUTHORIZED` | Başlık yok / anahtar yanlış ya da süresi dolmuş, kimlik yok, anahtar hiç üretilmemiş (hepsi aynı yanıt). |
+| 403 | `HEARTBEAT_SOURCE_DENIED` | İzlemenin "izinli kaynaklar" listesinde bu IP yok. |
+| 404 / 405 | `HEARTBEAT_UNKNOWN_SIGNAL` / — | Yanlış son ek / POST dışında yöntem. |
+| 413 | `PAYLOAD_TOO_LARGE` | Gövde 8 KiB'tan büyük. |
+| 429 | `RATE_LIMITED` | IP başına dakikada `ip-per-minute` (600), izleme başına `monitor-per-minute` (30) ya da 10 dk'da `auth-fail-per-10min` (30) yanlış anahtar. `Retry-After` kadar bekleyin. |
+| 503 | `HEARTBEAT_DISABLED` / `DB_UNAVAILABLE` / `LOCK_CONFLICT` | Alım kapalı ya da veritabanı geçici olarak yok; `curl --retry` yeter. |
+
+Yanlış anahtar sınırı yalnız **başarısız** denemeleri durdurur; doğru anahtarlı istek o IP'den yine kabul edilir (NAT arkasında
+başka bir işin hatası sizi kilitlemez).
+
+**Anahtar.** Yalnız oluştururken ve yenilerken **bir kez** gösterilir; sunucuda yalnız SHA-256 özeti tutulur, kimse sonradan
+göremez. Kaybolduysa izleme → Bağlantı → **Anahtarı yenile**: örtüşme "hemen" / "1 saat" / "24 saat" (`max-key-overlap-hours`
+24) seçilir; örtüşmede eski anahtar da kabul edilir, "Önceki anahtarı şimdi bitir" süreyi kapatır. Yenilemeyi yalnız izlemenin
+KENDİ takımı yapabilir (erişim paylaşımı ve 7/24 değil). Denetim kaydı: `HEARTBEAT_KEY_ROTATE` / `HEARTBEAT_KEY_PREVIOUS_REVOKE`
+(ipucu ve örtüşme; anahtar / özet asla). CSV içe aktarılan izleme **duraklatılmış ve anahtarsız** oluşur; anahtarı üretip
+etkinleştirmek gerekir. Anahtar günlüklere yazılmaz (`X-Heartbeat-Key` maskelenir, gövdeler hiç loglanmaz).
+
+**Zamanlama.** "Aralık" (son sonuçtan itibaren her N dakika / saat) ya da cron (Europe/Istanbul), + izinli pencereler,
+engelli aralıklar, tatiller, ek atlanacak günler. Son an = beklenen an + tolerans (`grace`, varsayılan 5 dk). Cron'da sinyal
+tetikten en çok min(tolerans, 10 dk) ÖNCE gelirse o tetiğe sayılır (iş sunucusunun saat kayması). Pencere dışına düşen aralık,
+pencere açılınca bir tam aralık bekler. Zamanlama değişince "son başarı" sıfırlanmaz: gerçek gecikme gizlenmez. Duraklatılan
+izleme yeniden açılınca bekleme süresi sayılmaz.
+
+**Alım sessizliği koruması.** Kümeye son `ingest-silence-minutes` (15) boyunca HİÇ nabız gelmediyse ve bu sürede en az 3
+izlemenin son anı dolduysa, sorun büyük ihtimalle SiteMonitor'ün önündedir (NetScaler / Route / alım kapalı), işlerde değil:
+yeni `HEARTBEAT_LATE` alarmları açılmaz, açık olanlar kalır (BAŞARISIZ / AŞIM etkilenmez). Uygulama günlüğünde bir WARN,
+sayfada bant ve `sitemonitor_heartbeat_ingest_silent` = 1. Kontrol:
+
+```bash
+L="-n $NS -l app.kubernetes.io/instance=$REL --prefix --tail=-1"
+kubectl logs $L | grep -E "Nabız alım"           # sessizliğe giriş / çıkış
+curl -s -o /dev/null -w "%{http_code}\n" -X POST https://<host>/api/public/heartbeat/hb_yok   # 401 beklenir (yol açık)
+```
+
+401 yerine 404 / 403 / HTML dönüyorsa ağ geçidi yolu kesiyordur (NetScaler / Route kuralı `/api/public/heartbeat/` POST'unu
+geçirmeli; gövde ≤ 8 KiB). Sessizlik koruması `ingest-silence-minutes=0` ile kapanır.
+
+**Değerlendirme** yalnız tarama liderinde çalışır (`heartbeat-sweep` kilidi, 15 sn'de bir; "Şimdi kontrol et" yoktur).
+Hüküm yalnız veritabanından okunur (son sinyaller + veritabanı saati + takvim); lider değişince yeni lider aynı sonucu
+hesaplar, lidersiz anda gelen sinyaller kaybolmaz. `HEARTBEAT_LATE` / `OVERRUN` 5 sn sonra bir kez yeniden okunur (tik
+sırasında gelen sinyal alarmı açtırmaz).
+
+**Ayarlar** (Ayarlar → Genel → Nabız izleme, yalnız global yönetici): `alert-enabled`, `ingest-enabled`, `ip-per-minute`,
+`monitor-per-minute`, `auth-fail-per-10min`, `max-message-chars` (500; 0 = iletiyi saklama), `ingest-silence-minutes`,
+`max-key-overlap-hours`. Olay geçmişi `site.monitor.metrics.heartbeat.retention-days` (90 gün). Dikkat:
+`site.monitor.heartbeat.retention-days` sistem nabız tablosunun anahtarıdır, bununla ilgisi yoktur.
+
+**Sorgular.**
+
+```sql
+-- izlemelerin son sinyali ve durumu
+SELECT id, name, active, last_signal, to_timestamp(last_ping_ms / 1000) AS son_sinyal,
+       to_timestamp(due_ms / 1000) AS beklenen, key_hash IS NOT NULL AS anahtar_var
+  FROM heartbeat_monitors ORDER BY last_ping_ms DESC NULLS LAST;
+-- küme çapında son alım (sessizlik koruması bunu okur)
+SELECT MAX(received_at) FROM heartbeat_events;
+-- aynı adlı eski kayıtlar (ux_hbm_name_lower kurulamadıysa)
+SELECT LOWER(name), COUNT(*) FROM heartbeat_monitors GROUP BY 1 HAVING COUNT(*) > 1;
+```
 
 ## Alarm iletimi
 

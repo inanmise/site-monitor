@@ -121,6 +121,18 @@ public class MonitoringOverviewService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.repository.DbQueryCheckRepository dbQueryCheckRepo;
 
+    /**
+     * Nabız izleme (12. tür, 2026-11-26) — alan enjeksiyonu, isteğe bağlı (yoksa tür panoda görünmez). Durum alarmla AYNI
+     * kuraldan ({@link com.sitemonitor.service.heartbeat.HeartbeatEvaluator}) türetilir; saat veritabanına çapalı
+     * ({@link com.sitemonitor.service.heartbeat.HeartbeatClock}) ve YALNIZ etkin bir nabız satırı varken okunur.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.HeartbeatMonitorRepository heartbeatMonitorRepo;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.HeartbeatEventRepository heartbeatEventRepo;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.heartbeat.HeartbeatClock heartbeatClock;
+
     /** Tatil takvimi — zamanlamalı sentetik izlemenin "kaçırılan planlı koşum" kuralı için (k6r inceleme #3). İsteğe bağlı:
      *  yoksa (yapıcıyla kurulan testler) tatil yok sayılır. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -379,6 +391,8 @@ public class MonitoringOverviewService {
         types.add(summarize(scriptedSpec(), canViewTeam, teamNames, openByKey, from, now, nowI, rows));
         if (dbQueryMonitorRepo != null && dbQueryCheckRepo != null)
             types.add(summarize(dbQuerySpec(), canViewTeam, teamNames, openByKey, from, now, nowI, rows));
+        if (heartbeatMonitorRepo != null && heartbeatEventRepo != null)
+            types.add(summarize(heartbeatSpec(), canViewTeam, teamNames, openByKey, from, now, nowI, rows));
 
         // Pencerede çözülen alarmlar (tür başına) — kapsam: alarm satırının takımı görüş kapsamında (global → hepsi).
         // Gruplu sayım (tip, damgalı takım): sessiz kapanış sorguda elenir, kapsam takım sütunu üzerinden burada.
@@ -482,6 +496,10 @@ public class MonitoringOverviewService {
             } catch (Exception e) { log.debug("{} pencere sayımı okunamadı: {}", spec.type(), e.toString()); statsUnavailable = true; }
         }
         double avgSum = 0; long avgWeight = 0;
+        // Nabız (12. tür): veritabanı saati ve tatil takvimi türde ETKİN satır varken bir kez okunur (saat başka türde hiç
+        // çapalanmaz — nabız izlemesi olmayan kurulumda tek bir saat deyimi çalışmaz).
+        long hbNowMs = Long.MIN_VALUE;
+        Set<java.time.LocalDate> hbHolidays = Set.of();
 
         for (M m : visible) {
             Long id = spec.id().apply(m);
@@ -525,9 +543,19 @@ public class MonitoringOverviewService {
                 if (!Boolean.TRUE.equals(e.getAcknowledged())) allAcked = false;
             }
 
+            // Nabız: karar değerlendiriciden (alarmla aynı kural — son olayın "ok"u değil: geç gelen bir başarı ok=false
+            // taşır ama sorun bitmiştir).
+            com.sitemonitor.service.heartbeat.HeartbeatEvaluator.Verdict hbv = null;
+            if (m instanceof com.sitemonitor.model.HeartbeatMonitor hm && isActive && !isDeleted) {
+                if (hbNowMs == Long.MIN_VALUE) { hbNowMs = heartbeatNowMs(nowI); hbHolidays = holidays(); }
+                hbv = heartbeatVerdict(hm, hbNowMs, hbHolidays);
+            }
+
             String status;
             if (isDeleted) status = "deleted";
             else if (!isActive) status = "paused";
+            // Nabız ASLA "gecikmiş" (stale) olmaz: gecikme ZATEN alarmdır (LATE); bekleme / anahtarsız → "bilinmiyor"
+            else if (m instanceof com.sitemonitor.model.HeartbeatMonitor) status = heartbeatStatus(hbv, !open.isEmpty());
             else if (c == null) status = "unknown";
             else if (!open.isEmpty() || Boolean.FALSE.equals(ok)) status = "down";
             else if (m instanceof com.sitemonitor.model.DbQueryMonitor dq ? isDbQueryStale(dq, nowI)
@@ -599,6 +627,12 @@ public class MonitoringOverviewService {
                 row.put("rule_unevaluable", c instanceof com.sitemonitor.model.DbQueryCheck dc && dbQueryUnevaluable(dc));
                 row.put("unknown_runs", dq.getUnknownRuns() == null ? 0 : dq.getUnknownRuns());
             }
+            // Nabız (12. tür): değerlendiricinin durumu + sonraki beklenen an (UTC ISO). İşin mesajı kurum geneline çıkmaz.
+            if (m instanceof com.sitemonitor.model.HeartbeatMonitor) {
+                row.put("hb_state", hbv != null ? hbv.state()
+                        : !isActive ? com.sitemonitor.service.heartbeat.HeartbeatEvaluator.STATE_PAUSED : null);
+                row.put("next_expected_at", hbv != null ? com.sitemonitor.service.heartbeat.HeartbeatAlarmText.iso(hbv.dueMs()) : null);
+            }
             rows.add(row);
         }
 
@@ -624,6 +658,43 @@ public class MonitoringOverviewService {
     static boolean dbQueryUnevaluable(com.sitemonitor.model.DbQueryCheck c) {
         return c != null && Boolean.TRUE.equals(c.getOk())
                 && com.sitemonitor.model.DbQueryCheck.STATUS_UNKNOWN.equals(c.getStatus());
+    }
+
+    /**
+     * Nabız satırının pano durumu (2026-11-26, 12. tür): açık alarm ya da değerlendiricinin sorunu (LATE / FAIL / OVERRUN)
+     * → "down"; henüz hiç sonuç sinyali gelmedi (WAITING) ya da anahtar üretilmedi (NO_KEY) → "unknown" (yeşil SAYILMAZ);
+     * karar hesaplanamadı → "unknown"; aksi halde "up". "stale" ASLA üretilmez: beklenen sinyalin gelmemesi zaten LATE
+     * alarmıdır (aralığın katı kuralı burada yanlış olurdu — günlük cron her gece "gecikmiş" görünürdü).
+     */
+    static String heartbeatStatus(com.sitemonitor.service.heartbeat.HeartbeatEvaluator.Verdict v, boolean hasOpenAlarm) {
+        if (hasOpenAlarm) return "down";
+        if (v == null) return "unknown";
+        if (v.hasProblem()) return "down";
+        String s = v.state();
+        if (com.sitemonitor.service.heartbeat.HeartbeatEvaluator.STATE_WAITING.equals(s)
+                || com.sitemonitor.service.heartbeat.HeartbeatEvaluator.STATE_NO_KEY.equals(s)) return "unknown";
+        return "up";
+    }
+
+    /** Nabız kararı (saf değerlendirici); bozuk satırda null — çağıran "bilinmiyor" gösterir. */
+    static com.sitemonitor.service.heartbeat.HeartbeatEvaluator.Verdict heartbeatVerdict(
+            com.sitemonitor.model.HeartbeatMonitor m, long nowMs, Set<java.time.LocalDate> holidays) {
+        try {
+            return com.sitemonitor.service.heartbeat.HeartbeatEvaluator.evaluate(
+                    com.sitemonitor.service.heartbeat.HeartbeatEvaluator.of(m), nowMs, holidays == null ? Set.of() : holidays);
+        } catch (Exception e) {
+            log.debug("nabız kararı hesaplanamadı (#{}): {}", m.getId(), e.toString());
+            return null;
+        }
+    }
+
+    /** Nabzın "şimdi"si: veritabanına çapalı saat (alarmla aynı); saat yok / okunamaz → uygulama saati. */
+    private long heartbeatNowMs(Instant nowI) {
+        com.sitemonitor.service.heartbeat.HeartbeatClock clock = heartbeatClock;
+        if (clock != null) {
+            try { return clock.nowMs(); } catch (Exception e) { log.debug("nabız saati okunamadı: {}", e.toString()); }
+        }
+        return nowI.toEpochMilli();
     }
 
     /** Veritabanı sorgusunun planlı çalışmasından sonra "gecikmiş" sayılmadan önce tanınan pay: max(2 × tarama tıkı, 5 dk). */
@@ -897,6 +968,23 @@ public class MonitoringOverviewService {
                 dbQueryCheckRepo::weeklyStatsByMonitor);
     }
 
+    /**
+     * Nabız izleme (12. tür, 2026-11-26): hedef = ad (alarm anahtarı); "kontrol" = SON SONUÇ olayı (START hariç;
+     * {@code findLatestTerminalPerMonitor} MAX biçimi); ok = ZAMANINDA başarı; an = {@code received_at}; süre = çalışma
+     * süresi; hata metni YOK (işin mesajı kurum geneline çıkmaz). Pencere sayımı {@code weeklyStatsByMonitor}: sonuç = SUCCESS
+     * + FAIL + MISSED, başarı = zamanında başarı. Ortalama yanıt türü DEĞİL ({@link #AVG_RESPONSE_TYPES}).
+     */
+    private TypeSpec<com.sitemonitor.model.HeartbeatMonitor, com.sitemonitor.model.HeartbeatEvent> heartbeatSpec() {
+        return new TypeSpec<>("heartbeat", heartbeatMonitorRepo::findAllByOrderByNameAsc,
+                com.sitemonitor.model.HeartbeatMonitor::getId, com.sitemonitor.model.HeartbeatMonitor::getName,
+                com.sitemonitor.model.HeartbeatMonitor::getName, com.sitemonitor.model.HeartbeatMonitor::getTeamId,
+                com.sitemonitor.model.HeartbeatMonitor::getActive, m -> false, com.sitemonitor.model.HeartbeatMonitor::getIntervalSeconds,
+                heartbeatEventRepo::findLatestTerminalPerMonitor, com.sitemonitor.model.HeartbeatEvent::getMonitorId,
+                c -> Boolean.TRUE.equals(c.getOk()), com.sitemonitor.model.HeartbeatEvent::getReceivedAt,
+                com.sitemonitor.model.HeartbeatEvent::getDurationMs, c -> null,
+                heartbeatEventRepo::weeklyStatsByMonitor);
+    }
+
     private static String nz(String a, String b) { return a != null && !a.isBlank() ? a : b; }
 
     /**
@@ -915,6 +1003,7 @@ public class MonitoringOverviewService {
             case PageSpeedMonitor x -> x.getGroupName();
             case ScriptedMonitor x -> x.getGroupName();
             case com.sitemonitor.model.DbQueryMonitor x -> x.getGroupName();
+            case com.sitemonitor.model.HeartbeatMonitor x -> x.getGroupName();
             case null, default -> null;
         };
         return g == null || g.isBlank() ? null : g.trim();

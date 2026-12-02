@@ -13,9 +13,9 @@
 /** Çubuğun `nocType` değeri → toplu düzenleme türü (sunucunun `type` anahtarı). */
 export const TYPE_OF_NOC = Object.freeze({
   HTTP: 'http', KEYWORD: 'keyword', PAGE: 'page', PAGESPEED: 'pagespeed', PING: 'ping', PORT: 'port', DNS: 'dns',
-  DOMAIN: 'domain', SCRIPTED: 'scripted', DBQUERY: 'dbquery',
+  DOMAIN: 'domain', SCRIPTED: 'scripted', DBQUERY: 'dbquery', HEARTBEAT: 'heartbeat',
 })
-export const TYPES = Object.freeze(['http', 'keyword', 'page', 'pagespeed', 'ping', 'port', 'dns', 'domain', 'scripted', 'dbquery'])
+export const TYPES = Object.freeze(['http', 'keyword', 'page', 'pagespeed', 'ping', 'port', 'dns', 'domain', 'scripted', 'dbquery', 'heartbeat'])
 export const ACTIONS = Object.freeze(['interval', 'alert_level', 'channels', 'tags'])
 export const LEVELS = Object.freeze(['WARNING', 'HIGH', 'CRITICAL'])
 export const MAX_ITEMS = 200
@@ -36,16 +36,19 @@ export const INTERVALS_BY_TYPE = Object.freeze({
   page: Object.freeze([60, 300, 600, 900, 1800, 3600, 43200, 86400]),
   domain: Object.freeze([3600, 21600, 43200, 86400]),
   scripted: SCHEDULED, dbquery: SCHEDULED,
+  // Nabız izleme (2026-12-02): beklenen sinyal aralığı aynı zamanlama düzenleyicisinden (≥ 60 sn hazır aralıklar)
+  heartbeat: SCHEDULED,
   pagespeed: Object.freeze(SCHEDULED.filter((s) => s >= 300)),
 })
 
 export function minInterval(type) {
-  if (type === 'page' || type === 'scripted' || type === 'dbquery') return 60
+  if (type === 'page' || type === 'scripted' || type === 'dbquery' || type === 'heartbeat') return 60
   if (type === 'pagespeed') return 300
   if (type === 'domain') return 3600
   return 30
 }
-export const maxInterval = (type) => (type === 'dbquery' ? 7 * 86400 : 86400)
+// Veritabanı sorgusu ve nabız (beklenen aralık 1 dk – 7 gün) 7 gün, diğerleri 1 gün — Java MonitorBulkEdit.maxInterval
+export const maxInterval = (type) => (type === 'dbquery' || type === 'heartbeat' ? 7 * 86400 : 86400)
 
 export const intervalOptions = (type) => INTERVALS_BY_TYPE[type] ?? []
 

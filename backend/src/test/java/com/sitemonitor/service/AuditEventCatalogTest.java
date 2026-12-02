@@ -167,6 +167,21 @@ class AuditEventCatalogTest {
     }
 
     @Test
+    @DisplayName("nabız izleme (2026-11-26): anahtar yenileme / eski anahtarı kapatma katalogda ve İZLEME kategorisinde; ret olayları yine GÜVENLİK")
+    void heartbeatKeyEventsAreMonitor() {
+        for (String t : List.of("HEARTBEAT_KEY_ROTATE", "HEARTBEAT_KEY_PREVIOUS_REVOKE")) {
+            assertThat(AuditEventCatalog.contains(t)).as(t).isTrue();
+            assertThat(AuditEventCatalog.categoryOf(t)).as(t).isEqualTo(AuditEventCatalog.MONITOR)
+                    .isEqualTo(AuditEventCatalog.categoryOf("MONITOR_UPDATE"));
+        }
+        // Güvenlik reddi önekten önce gelir (uydurma bir *_DENIED türü bile GÜVENLİK sayılır)
+        assertThat(AuditEventCatalog.categoryOf("HEARTBEAT_KEY_DENIED")).isEqualTo(AuditEventCatalog.SECURITY);
+        // Sistem nabzı (System Health) olayı yok: HEARTBEAT_ öneki yalnız nabız izlemesinindir
+        assertThat(AuditEventCatalog.TYPES.stream().filter(t -> t.startsWith("HEARTBEAT_")).toList())
+                .containsExactlyInAnyOrder("HEARTBEAT_KEY_ROTATE", "HEARTBEAT_KEY_PREVIOUS_REVOKE");
+    }
+
+    @Test
     @org.junit.jupiter.api.DisplayName("veritabanı büyümesi (2026-11-13): analiz SİSTEM, kapasite kaydı AYAR")
     void dbGrowthEvents() {
         assertThat(AuditEventCatalog.contains("DB_HEALTH_ANALYSIS_RUN")).isTrue();

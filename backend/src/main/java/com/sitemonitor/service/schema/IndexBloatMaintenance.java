@@ -110,6 +110,7 @@ public class IndexBloatMaintenance implements SchedulingConfigurer {
     /**
      * İzinli tablolar — saklama motorunun YAŞA göre sildiği (RetentionCatalog yaş kuralı), sürekli eklenen ve zaman sıralı
      * anahtar taşıyan tablolar; şişme burada birikir. Kontrol serileri (11 izleme türü + sertifika / erişilebilirlik),
+     * nabız izleme olayları ({@code heartbeat_events}, 12. tür — dakikalık işlerde günde ≈ 2880 satır, 90 gün),
      * {@code activity_log} (365 gün, en büyük tablo), saatlik özet, HTTP / sistem metrik örnekleri ve kalp atışı. Dışarıda:
      * denetim günlüğü (hash zinciri, güvenlik kaydı), bildirim / push günlükleri (küçük, benzersiz dizinli), varlık tabloları.
      * Kapı: {@code IndexBloatMaintenanceTest.allowedTablesHaveAgeRetention}.
@@ -118,7 +119,7 @@ public class IndexBloatMaintenance implements SchedulingConfigurer {
             "page_checks", "page_resource_issues", "port_checks", "keyword_results", "ping_checks", "http_checks",
             "dns_records", "uptime_checks", "certificate_checks", "scripted_checks", "domain_checks", "pagespeed_checks",
             "pagespeed_resources", "dbquery_checks", "activity_log", "monitor_check_hourly", "http_metric_minute",
-            "system_metric_samples", "system_heartbeat");
+            "system_metric_samples", "system_heartbeat", "heartbeat_events");
 
     /**
      * Bir koşunun özeti (test + günlük). {@code skippedForTime}: şişmiş olduğu hâlde 7 günlük bütçe atlamasındaki indeksler.

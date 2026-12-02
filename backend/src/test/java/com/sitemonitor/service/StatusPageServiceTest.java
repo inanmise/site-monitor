@@ -176,6 +176,25 @@ class StatusPageServiceTest {
     }
 
     @Test
+    @DisplayName("Nabız (12. tür): zamanlanmış iş sorunu İŞ alarmıdır — son kontrol başarısız ve KRİTİK açık alarm olsa da en fazla "
+            + "degraded; sağlıklı nabız çalışıyor; aynı satır başka türde kesinti")
+    void heartbeatDegradedOnly() {
+        // Sinyal gecikti / iş başarısız bildirdi: son kontrol başarısız + kritik açık alarm → yine de kesinti değil
+        Map<String, Object> failed = withAlert(row("heartbeat", 40, "Gece yedeği", "Gece yedeği", 14L, "SY", null, "down"),
+                "CRITICAL", ago(5), false);
+        assertThat(monitorHealth(failed, false)).isEqualTo(M_DEGRADED);
+        // Açık alarm yok ama son kontrol başarısız (ör. alarm henüz teyit edilmedi) → yine en fazla bozulmuş
+        assertThat(monitorHealth(row("heartbeat", 41, "Saatlik aktarım", "Saatlik aktarım", 14L, "SY", null, "down"), false))
+                .isEqualTo(M_DEGRADED);
+        // Sağlıklı nabız
+        assertThat(monitorHealth(row("heartbeat", 42, "Rapor işi", "Rapor işi", 14L, "SY", null, "up"), false))
+                .isEqualTo(M_UP);
+        // Aynı biçim başka bir türde (http) kesintidir — kural yalnız heartbeat'e özgü
+        Map<String, Object> http = withAlert(row("http", 43, "a", "https://a", 14L, "SY", null, "down"), "CRITICAL", ago(5), false);
+        assertThat(monitorHealth(http, false)).isEqualTo(M_DOWN);
+    }
+
+    @Test
     @DisplayName("kw son inceleme O-6: yalnız içerik değişimi (KEYWORD_CHANGED) açık → en fazla degraded; başka keyword alarmı ya da "
             + "başarısız son kontrol → kesinti (bugünkü)")
     void monitorHealth_keywordContentChangeIsNotOutage() {

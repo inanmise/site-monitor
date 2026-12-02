@@ -63,6 +63,11 @@ public class ManualEvalInbox {
     public static final String TYPE_PAGESPEED = "pagespeed";
     /** Veritabanı sorgu izlemesi (11. tür, 2026-10-31) — = checkDue öneki, kalıcı. */
     public static final String TYPE_DBQUERY = "dbquery";
+    /**
+     * Nabız izlemesi (12. tür, 2026-11-26) — YALNIZ sabit (RecheckRefs eşlemesi, kalıcı ad). Gelen kutusu dağıtımında
+     * ({@code SchedulerService.dispatchManualEval}) YOK: pasif türün elle kontrolü olmaz, bu türde satır hiç yazılmaz.
+     */
+    public static final String TYPE_HEARTBEAT = "heartbeat";
     public static final String TYPE_SCRIPTED = "scripted";
     public static final String TYPE_PORT = "port";
     public static final String TYPE_PING = "ping";

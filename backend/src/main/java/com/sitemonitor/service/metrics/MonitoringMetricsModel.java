@@ -402,6 +402,128 @@ public final class MonitoringMetricsModel {
         }
     }
 
+    // ── Nabız izleme (2026-12-02, 12. tür) ────────────────────────────────────────────────────────────────
+
+    /** Nabız durum kovaları (Prometheus etiketi küçük harf) — {@code HeartbeatEvaluator.STATES} ile AYNI sıra. */
+    public static final List<String> HEARTBEAT_STATES = lower(com.sitemonitor.service.heartbeat.HeartbeatEvaluator.STATES);
+    /** Nabız sinyal kovaları — {@code HeartbeatEvaluator.SIGNALS} ile aynı (sunucu adı, büyük harf). */
+    public static final List<String> HEARTBEAT_SIGNALS = com.sitemonitor.service.heartbeat.HeartbeatEvaluator.SIGNALS;
+
+    private static List<String> lower(List<String> l) {
+        List<String> out = new ArrayList<>(l.size());
+        for (String x : l) out.add(x.toLowerCase(Locale.ROOT));
+        return List.copyOf(out);
+    }
+
+    /**
+     * Bir nabız izlemesi + bu turdaki durumu ({@code HeartbeatEvaluator.evaluate}; sunucu adı, büyük harf).
+     * {@code lastSuccessAgeSeconds} / {@code runDurationMs} null = bilinmiyor (satır YAZILMAZ).
+     */
+    public record HeartbeatRow(long id, String name, String group, Long teamId, String state, Long lastSuccessAgeSeconds,
+                               Long runDurationMs) {
+        /**
+         * Değer satırı yazılır mı: duraklatılmış / anahtarsız izlemenin "son başarı" yaşı anlamsızdır; tanınmayan durum adı
+         * (toplamlarda da sayılmaz) değer satırı da almaz.
+         */
+        boolean measured() {
+            String st = state == null ? "" : state.toUpperCase(Locale.ROOT);
+            return HEARTBEAT_STATES.contains(st.toLowerCase(Locale.ROOT))
+                    && !com.sitemonitor.service.heartbeat.HeartbeatEvaluator.STATE_PAUSED.equals(st)
+                    && !com.sitemonitor.service.heartbeat.HeartbeatEvaluator.STATE_NO_KEY.equals(st);
+        }
+    }
+
+    /**
+     * Nabız izlemeleri → takım × durum toplamları (sıfırlar dahil; yalnız nabız izlemesi olan takımlar) + (açıksa) izleme
+     * başına son başarı yaşı ve son çalışma süresi. Duraklatılmış / anahtarsız / hiç başarmamış izlemenin değer satırları
+     * YAZILMAZ (bilinmiyor ≠ 0). Hedef etiketi boştur (nabızın adresi yok; genel kimlik etikete yazılmaz). İzleme başına
+     * satırların tavanı {@code monitors} ailesinin tavan işaretiyle bildirilir; sorunlu (geç / başarısız / aşan) izlemeler
+     * önce korunur. Bilinmeyen durum adı satırı atlar (sayılmaz — sahte "up" yok).
+     */
+    public static void heartbeats(Families f, List<HeartbeatRow> rows, TeamDirectory teams, boolean perEntity, int maxEntities) {
+        if (rows == null) return;
+        Map<String, long[]> states = new TreeMap<>();
+        Map<String, String[]> parts = new HashMap<>();
+        for (HeartbeatRow r : rows) {
+            int i = r.state() == null ? -1 : HEARTBEAT_STATES.indexOf(r.state().toLowerCase(Locale.ROOT));
+            if (i < 0) continue;
+            String key = TeamDirectory.id(r.teamId());
+            parts.putIfAbsent(key, new String[]{teams.name(r.teamId()), key});
+            states.computeIfAbsent(key, k -> new long[HEARTBEAT_STATES.size()])[i]++;
+        }
+        for (Map.Entry<String, long[]> e : states.entrySet()) {
+            String[] p = parts.get(e.getKey());
+            for (int i = 0; i < HEARTBEAT_STATES.size(); i++) {
+                f.add(MonitoringMetricNames.HEARTBEAT_MONITORS, e.getValue()[i], "team", p[0], "team_id", p[1],
+                        "state", HEARTBEAT_STATES.get(i));
+            }
+        }
+        if (!perEntity) return;
+        List<HeartbeatRow> measured = new ArrayList<>();
+        for (HeartbeatRow r : rows) {
+            if (r.measured() && (r.lastSuccessAgeSeconds() != null || r.runDurationMs() != null)) measured.add(r);
+        }
+        measured.sort(Comparator.<HeartbeatRow>comparingInt(r -> heartbeatProblem(r.state()) ? 0 : 1)
+                .thenComparing(r -> String.valueOf(r.name()).toLowerCase(Locale.ROOT))
+                .thenComparingLong(HeartbeatRow::id));
+        int limit = Math.max(0, maxEntities);
+        if (measured.size() > limit) {
+            f.markCapped("monitors");
+            measured = measured.subList(0, limit);
+        }
+        for (HeartbeatRow r : measured) {
+            String[] kv = {
+                    "type", "heartbeat",
+                    "team", teams.name(r.teamId()),
+                    "team_id", TeamDirectory.id(r.teamId()),
+                    "group", r.group(),
+                    "monitor", r.name(),
+                    "monitor_id", String.valueOf(r.id()),
+                    "target", ""};
+            if (r.lastSuccessAgeSeconds() != null && r.lastSuccessAgeSeconds() >= 0)
+                f.add(MonitoringMetricNames.HEARTBEAT_LAST_SUCCESS_AGE, r.lastSuccessAgeSeconds(), kv);
+            if (r.runDurationMs() != null && r.runDurationMs() >= 0)
+                f.add(MonitoringMetricNames.HEARTBEAT_RUN_DURATION, r.runDurationMs(), kv);
+        }
+    }
+
+    private static boolean heartbeatProblem(String state) {
+        String st = state == null ? "" : state.toUpperCase(Locale.ROOT);
+        return com.sitemonitor.service.heartbeat.HeartbeatEvaluator.STATE_LATE.equals(st)
+                || com.sitemonitor.service.heartbeat.HeartbeatEvaluator.STATE_FAILED.equals(st)
+                || com.sitemonitor.service.heartbeat.HeartbeatEvaluator.STATE_OVERRUN.equals(st);
+    }
+
+    /**
+     * Son 24 sa nabız olayları — {@code HeartbeatEventRepository.signalCountsSince}: {@code [signal, ok, sayı]} (tek gruplu
+     * sorgu). Sinyal başına toplam, beş sinyal sıfırlar dahil; bilinmeyen sinyal adı atlanır.
+     */
+    public static void heartbeatSignals(Families f, List<Object[]> rows) {
+        Map<String, Long> bySignal = new LinkedHashMap<>();
+        for (String s : HEARTBEAT_SIGNALS) bySignal.put(s, 0L);
+        for (Object[] r : rows == null ? List.<Object[]>of() : rows) {
+            if (r == null || r.length < 3 || r[0] == null) continue;
+            String sig = String.valueOf(r[0]).trim().toUpperCase(Locale.ROOT);
+            if (!bySignal.containsKey(sig)) continue;
+            long n = asLongOr(r[2], 0);
+            if (n > 0) bySignal.merge(sig, n, Long::sum);
+        }
+        for (Map.Entry<String, Long> e : bySignal.entrySet()) {
+            f.add(MonitoringMetricNames.HEARTBEAT_SIGNALS, e.getValue(), "signal", e.getKey());
+        }
+    }
+
+    /**
+     * Bu pod'un genel sinyal ucu sonuçları (birikimli) — {@code HeartbeatIngestService.counters()}; her bilinen sonuç sıfır
+     * dahil yazılır (sayacın kendisi bellekte; okuma hatası olamaz).
+     */
+    public static void heartbeatIngest(Families f, Map<String, Long> counters, List<String> outcomes) {
+        for (String o : outcomes) {
+            Long n = counters == null ? null : counters.get(o);
+            f.add(MonitoringMetricNames.HEARTBEAT_INGEST, n == null ? 0 : n, "outcome", o);
+        }
+    }
+
     // ── Alarmlar ─────────────────────────────────────────────────────────────────────────────────────────
 
     /** Envanter alan adı → SY / UG takımı (alarm sahipliği ve sertifika UG etiketi). */

@@ -39,9 +39,25 @@ public class MonitorSparklineService {
      * "bütçe uyumu" sayısı olarak döner ({@code breach}, {@code budget_pct}).
      */
     record Kind(String table, String monitorTable, String msCol, String failExpr, String breachExpr,
-                String undecidedExpr, String budgetDefinedExpr) {
+                String undecidedExpr, String budgetDefinedExpr, String timeCol) {
+        Kind(String table, String monitorTable, String msCol, String failExpr, String breachExpr,
+             String undecidedExpr, String budgetDefinedExpr) {
+            this(table, monitorTable, msCol, failExpr, breachExpr, undecidedExpr, budgetDefinedExpr, CHECKED_AT);
+        }
         Kind(String table, String monitorTable, String msCol, String failExpr) { this(table, monitorTable, msCol, failExpr, null, null, null); }
+        /** Zaman sütunu farklı olan tür (nabız olayları {@code received_at}). */
+        static Kind withTime(String table, String monitorTable, String msCol, String failExpr, String timeCol) {
+            return new Kind(table, monitorTable, msCol, failExpr, null, null, null, timeCol);
+        }
+        /**
+         * İç SELECT'in zaman sütunu: kontrol tablolarında {@code checked_at} (SQL bayt bayt aynı), farklı sütunda
+         * {@code <sütun> AS checked_at} — dış sorgular takma adı okur.
+         */
+        String timeSelect() { return CHECKED_AT.equals(timeCol) ? CHECKED_AT : timeCol + " AS " + CHECKED_AT; }
     }
+
+    /** Kontrol tablolarının ortak zaman sütunu (ve dış sorguların takma adı). */
+    static final String CHECKED_AT = "checked_at";
 
     /**
      * Sayfa Hızı bütçe uyumu ifadeleri (inceleme B1 / F7). {@code breach}: kanıtlı eşik aşımı. {@code undecided}: aşım yok ama
@@ -89,6 +105,24 @@ public class MonitorSparklineService {
         // Veritabanı sorgusu (2026-10-31): kesinti YALNIZ sorgunun çalıştırılamaması (ok = FALSE). Kural ihlali (status
         // BREACH, ok = TRUE) iş alarmıdır — SLA'yı düşürmez (kart ihlali kendi rozetiyle gösterir).
         KINDS.put("dbquery",   new Kind("dbquery_checks",   "dbquery_monitors",   "duration_ms", verdict("ok", "error_message IS NOT NULL")));
+        // Nabız izleme (12. tür, 2026-11-26): "kontrol" = SONUÇ olayı (SUCCESS / FAIL / MISSED — süzgeç AvailabilityRows;
+        // START sonuç değil, OVERRUN bir çalışmanın ara hâli). Hata = ZAMANINDA başarı DEĞİL (geç başarı, FAIL, MISSED) —
+        // kartın "zamanında %" SLA'sı; süre = çalışma süresi. Zaman sütunu received_at (alım anı, veritabanı saati).
+        KINDS.put("heartbeat", Kind.withTime("heartbeat_events", "heartbeat_monitors", "duration_ms",
+                verdict("ok", "signal <> 'SUCCESS'"), "received_at"));
+    }
+
+    /**
+     * ERİŞİLEBİLİRLİK ölçüsü olan türler (2026-11-26): {@link #KINDS} eksi nabız. Nabzın oranı "zamanında %"dır — bir
+     * erişilebilirlik ölçüsü DEĞİL (plan Q9: saatlik / günlük erişilebilirlik özetlerine, durum sayfası uptime'ına ve yönetici erişilebilirlik
+     * bölümüne girmez). Kurum geneli erişilebilirlik / SLA toplayıcıları (7 günlük erişilebilirlik, İstatistikler SLA'sı)
+     * {@code KINDS.keySet()} yerine bunu dolaşmalı.
+     */
+    public static final Set<String> AVAILABILITY_TYPES;
+    static {
+        Set<String> s = new LinkedHashSet<>(KINDS.keySet());
+        s.remove("heartbeat");
+        AVAILABILITY_TYPES = Collections.unmodifiableSet(s);
     }
 
     /** {@code col = FALSE} → hata; hüküm sütunu boş (eski satır) ise {@code legacyFail} kuralı. */
@@ -290,9 +324,10 @@ public class MonitorSparklineService {
         // H paketi (2026-11-26): yalnız erişilebilirliğe SAYILAN satırlar (AvailabilityRows — özet kovalarıyla aynı süzgeç).
         IdFilter f = IdFilter.of(ids, restrict);
         String counted = AvailabilityRows.andCounted(k.table());
+        String tc = k.timeCol();
         String bucketSql = "SELECT t.monitor_id, t.bucket, COUNT(*) AS n, SUM(t.fail) AS fail, AVG(t.ms) AS ms FROM ("
-                + "  SELECT monitor_id, substr(checked_at,1,13) AS bucket, " + k.msCol() + " AS ms, " + k.failExpr() + " AS fail"
-                + "    FROM " + k.table() + " WHERE checked_at >= ?" + counted + f.sql()
+                + "  SELECT monitor_id, substr(" + tc + ",1,13) AS bucket, " + k.msCol() + " AS ms, " + k.failExpr() + " AS fail"
+                + "    FROM " + k.table() + " WHERE " + tc + " >= ?" + counted + f.sql()
                 + ") t GROUP BY t.monitor_id, t.bucket ORDER BY t.monitor_id, t.bucket";
         jdbc.query(bucketSql, rs -> {
             long id = rs.getLong(1);
@@ -312,9 +347,9 @@ public class MonitorSparklineService {
 
         // Son 5 kontrol — pencere fonksiyonu; hata verirse (eski motor) yalnız kovalarla dönülür.
         String lastSql = "SELECT monitor_id, checked_at, ms, fail FROM ("
-                + "  SELECT monitor_id, checked_at, " + k.msCol() + " AS ms, " + k.failExpr() + " AS fail,"
-                + "         ROW_NUMBER() OVER (PARTITION BY monitor_id ORDER BY checked_at DESC) AS rn"
-                + "    FROM " + k.table() + " WHERE checked_at >= ?" + counted + f.sql()
+                + "  SELECT monitor_id, " + k.timeSelect() + ", " + k.msCol() + " AS ms, " + k.failExpr() + " AS fail,"
+                + "         ROW_NUMBER() OVER (PARTITION BY monitor_id ORDER BY " + tc + " DESC) AS rn"
+                + "    FROM " + k.table() + " WHERE " + tc + " >= ?" + counted + f.sql()
                 + ") t WHERE t.rn <= " + LAST_N + " ORDER BY monitor_id, checked_at ASC";
         try {
             jdbc.query(lastSql, rs -> {
@@ -417,10 +452,11 @@ public class MonitorSparklineService {
         IdFilter f = IdFilter.of(ids, restrict);   // O-7: görünür kümeyle daralt
         // H paketi (2026-11-26, rapor B1 / B2): elle tetik, teyit / kurtarma ve ICMP'nin ölçemediği ping satırı sayılmaz.
         String counted = AvailabilityRows.andCounted(k.table());
-        sql.append(" FROM (SELECT monitor_id, checked_at, ").append(k.failExpr()).append(" AS fail");
+        String tc = k.timeCol();
+        sql.append(" FROM (SELECT monitor_id, ").append(k.timeSelect()).append(", ").append(k.failExpr()).append(" AS fail");
         if (budget) sql.append(", ").append(k.breachExpr()).append(" AS breach, ").append(k.undecidedExpr()).append(" AS undecided");
         sql.append(" FROM ").append(k.table())
-           .append(" WHERE checked_at >= ?").append(counted).append(f.sql()).append(") t GROUP BY monitor_id");
+           .append(" WHERE ").append(tc).append(" >= ?").append(counted).append(f.sql()).append(") t GROUP BY monitor_id");
         args.add(from);
         args.addAll(f.args());
         int head = budget ? 6 : 4;   // pencere sütunlarının başladığı indeks (1 tabanlı)
@@ -446,8 +482,9 @@ public class MonitorSparklineService {
         StringBuilder badSql = new StringBuilder("SELECT t.monitor_id, t.bucket, COUNT(*)");
         List<Object> badArgs = new ArrayList<>();
         for (String wf : winFrom) { badSql.append(", SUM(CASE WHEN t.checked_at >= ? THEN 1 ELSE 0 END)"); badArgs.add(wf); }
-        badSql.append(" FROM (SELECT monitor_id, checked_at, substr(checked_at,1,13) AS bucket, ").append(k.failExpr())
-              .append(" AS fail FROM ").append(k.table()).append(" WHERE checked_at >= ?").append(counted).append(f.sql())
+        badSql.append(" FROM (SELECT monitor_id, ").append(k.timeSelect()).append(", substr(").append(tc).append(",1,13) AS bucket, ")
+              .append(k.failExpr())
+              .append(" AS fail FROM ").append(k.table()).append(" WHERE ").append(tc).append(" >= ?").append(counted).append(f.sql())
               .append(") t WHERE t.fail = 1")
               .append(" GROUP BY t.monitor_id, t.bucket ORDER BY t.monitor_id, t.bucket DESC");
         badArgs.add(from);

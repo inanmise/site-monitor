@@ -126,7 +126,7 @@ export function trendPointLabels(point, bucket, locale = 'tr-TR') {
 // ── Favori izlemelerin yanıt süresi ──────────────────────────────────────────────────────────────────────────────
 
 /** Yanıt süresi ölçen türler — sunucu `MonitorSparklineService.KINDS` ile aynı (alan adı kaydı izlemesi süre ölçmez). */
-export const FAV_CHART_TYPES = Object.freeze(['http', 'ping', 'port', 'dns', 'keyword', 'page', 'pagespeed', 'scripted', 'dbquery'])
+export const FAV_CHART_TYPES = Object.freeze(['http', 'ping', 'port', 'dns', 'keyword', 'page', 'pagespeed', 'scripted', 'dbquery', 'heartbeat'])
 export const FAV_HOURS = 24
 /** Gösterilen satır sayısı (boyuta göre); TV'de kısa — duvar ekranı kaydırılamaz, kutu ~300 px'lik hücreye sığmalı. */
 export const FAV_ROWS = Object.freeze({ sm: 3, md: 5, lg: 8 })

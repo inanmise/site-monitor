@@ -28,7 +28,7 @@ import {
  * Test kancaları: `data-slot="mbe-action|mbe-interval|mbe-level|mbe-email|mbe-webhook|mbe-group-mode|mbe-need|mbe-cap|
  * mbe-server-error|mbe-row-change"`.
  */
-const CRON_TYPES = new Set(['scripted', 'pagespeed', 'dbquery'])
+const CRON_TYPES = new Set(['scripted', 'pagespeed', 'dbquery', 'heartbeat'])
 
 /**
  * Düğme grubu alanı: etiket + ipucu GRUBA bağlı (`role="group"` + `aria-labelledby` / `aria-describedby`) — Field'in

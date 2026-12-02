@@ -40,6 +40,7 @@ export const TAB_META = {
   pagespeed:          { Icon: Gauge,         section: 'nav.groupMonitoring' },
   scripted:           { Icon: Workflow,      section: 'nav.groupMonitoring' },
   dbquery:            { Icon: DatabaseSearch, section: 'nav.groupMonitoring' },
+  heartbeat:          { Icon: HeartPulse,     section: 'nav.groupMonitoring' },
   warnings:           { Icon: TriangleAlert, section: 'nav.groupAlerts' },
   incidents:          { Icon: Siren,         section: 'nav.groupAlerts' },
   maintenance:        { Icon: Wrench,        section: 'nav.groupAlerts' },
@@ -68,12 +69,12 @@ export const TAB_META = {
 }
 
 /** Sunucu araması (`/api/search`) izleme tür kimlikleri — GlobalSearchService.MONITOR_KINDS ile aynı. */
-export const MONITOR_KINDS = ['http', 'ping', 'port', 'dns', 'keyword', 'page', 'pagespeed', 'scripted', 'domain', 'dbquery']
+export const MONITOR_KINDS = ['http', 'ping', 'port', 'dns', 'keyword', 'page', 'pagespeed', 'scripted', 'domain', 'dbquery', 'heartbeat']
 
 /** İzleme türü → kenar çubuğundaki sekme etiketi (sonuç satırının sağındaki tür adı). */
 export const MONITOR_LABEL_KEY = {
   http: 'nav.http', ping: 'nav.ping', port: 'nav.port', dns: 'nav.dns', domain: 'nav.domainmon',
-  keyword: 'nav.keyword', page: 'nav.page', pagespeed: 'nav.pagespeed', scripted: 'nav.scripted', dbquery: 'nav.dbquery',
+  keyword: 'nav.keyword', page: 'nav.page', pagespeed: 'nav.pagespeed', scripted: 'nav.scripted', dbquery: 'nav.dbquery', heartbeat: 'nav.heartbeat',
 }
 
 /** Sonuç türü → ikon (izleme türleri TAB_META'dan). */

@@ -90,6 +90,7 @@ const NOUN_PREFIXES = [
   // Veritabanı Sorgu İzleme (2026-10-31): bağlantı + şablon + tatil takvimi olayları nesne + eylem kuralıyla etiketlenir
   ['DBQUERY_CONNECTION', 'audit.noun.dbqueryConnection'],
   ['DBQUERY_TEMPLATE', 'audit.noun.dbqueryTemplate'],
+  ['HEARTBEAT_KEY', 'audit.noun.heartbeatKey'],
   ['HOLIDAY_CALENDAR', 'audit.noun.holidayCalendar'],
   ['NOTIFICATION_GROUP', 'audit.noun.notificationGroup'],
   ['WEEKLY_AVAILABILITY', 'audit.noun.weeklyAvailability'],
@@ -158,6 +159,9 @@ const SPECIAL = {
   SCHEMA_PATCH: 'audit.ev.SCHEMA_PATCH',
   SECRET_REENCRYPT: 'audit.ev.SECRET_REENCRYPT',   // gizli anahtar döndürme (2026-10-11)
   SCRIPTED_SECRET_REVEAL: 'audit.ev.SCRIPTED_SECRET_REVEAL',   // sentetik izlemenin gizli env değeri gösterildi (2026-10-19)
+  // Nabız izleme (2026-11-26): anahtar üretme / yenileme ve önceki anahtarı erken kapatma — '_ROTATE' eylem eki yok
+  HEARTBEAT_KEY_ROTATE: 'audit.ev.HEARTBEAT_KEY_ROTATE',
+  HEARTBEAT_KEY_PREVIOUS_REVOKE: 'audit.ev.HEARTBEAT_KEY_PREVIOUS_REVOKE',
   USER_PROVISION_FROM_AD: 'audit.ev.USER_PROVISION_FROM_AD',   // AD'den kullanıcı çekme (2026-11-11)
   WATCHDOG_EVALUATE: 'audit.ev.WATCHDOG_EVALUATE',   // kendi kendini izleme (2026-10-11)
   WATCHDOG_TEST: 'audit.ev.WATCHDOG_TEST',

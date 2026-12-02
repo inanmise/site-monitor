@@ -37,6 +37,7 @@ import { groupPushRows } from '../admin/alerts/alertHistoryModel.js'
 import AlertOnCall from '../admin/alerts/AlertOnCall.jsx'
 import AlertIncidentLink from '../admin/alerts/AlertIncidentLink.jsx'
 import DbQueryAlertRows from '../dbquery/DbQueryAlertRows.jsx'
+import HeartbeatAlertEvents from '../heartbeat/HeartbeatAlertEvents.jsx'
 import PageIssueList from '../page/PageIssueList.jsx'
 import LiveDuration from './LiveDuration.jsx'
 import IncidentCheckEvidence from './IncidentCheckEvidence.jsx'
@@ -431,6 +432,8 @@ export default function IncidentDetailSheet({
 
           {/* Türe özgü ayrıntı: veritabanı sorgusu satırları (yalnız DBQUERY_*), sayfa bütünlüğü sorunlu kaynakları */}
           {!foreign && <DbQueryAlertRows alertId={incident.id} alertType={incident.alert_type} />}
+          {!foreign && <HeartbeatAlertEvents alertType={incident.alert_type} monitorId={incident.monitor?.monitor_id ?? null}
+            openedAt={incident.started_at} resolvedAt={incident.resolved_at} />}
           {Array.isArray(pageIssues) && pageIssues.length > 0 && (
             <section data-slot="incident-page-issues">
               <h3 className={SECTION}>{t('alh.pageIssuesTitle')}</h3>

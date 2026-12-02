@@ -5,6 +5,7 @@ import com.sitemonitor.model.CertificateCheck;
 import com.sitemonitor.model.CertificateInventory;
 import com.sitemonitor.model.DnsMonitor;
 import com.sitemonitor.model.EscalationContact;
+import com.sitemonitor.model.HeartbeatMonitor;
 import com.sitemonitor.model.HttpMonitor;
 import com.sitemonitor.model.MonitorChangeLog;
 import com.sitemonitor.model.NotificationGroup;
@@ -16,6 +17,7 @@ import com.sitemonitor.repository.CertificateCheckRepository;
 import com.sitemonitor.repository.CertificateInventoryRepository;
 import com.sitemonitor.repository.DnsMonitorRepository;
 import com.sitemonitor.repository.EscalationContactRepository;
+import com.sitemonitor.repository.HeartbeatMonitorRepository;
 import com.sitemonitor.repository.HttpMonitorRepository;
 import com.sitemonitor.repository.MonitorChangeLogRepository;
 import com.sitemonitor.repository.NotificationGroupRepository;
@@ -79,6 +81,7 @@ class DataQualityQueriesTest {
     @Autowired PortMonitorRepository portRepo;
     @Autowired DnsMonitorRepository dnsRepo;
     @Autowired PingMonitorRepository pingRepo;
+    @Autowired HeartbeatMonitorRepository heartbeatRepo;
 
     JdbcTemplate jdbc;
     NocConfigService nocConfig;
@@ -280,7 +283,7 @@ class DataQualityQueriesTest {
     }
 
     @Test
-    @DisplayName("dokuz türün HER sorgusu gerçek şemada hatasız koşar (kolon adı yanlışsa yükleme sessizce o türü atlardı)")
+    @DisplayName("izleme türlerinin HER sorgusu gerçek şemada hatasız koşar (kolon adı yanlışsa yükleme sessizce o türü atlardı)")
     void everyMonitorQueryRuns() {
         for (NocType t : NocType.values()) {
             if (t == NocType.SSL) continue;
@@ -288,6 +291,31 @@ class DataQualityQueriesTest {
             org.assertj.core.api.Assertions.assertThatCode(() -> source().load(t, Map.of(), out))
                     .as("%s sorgusu", t).doesNotThrowAnyException();
         }
+    }
+
+    @Test
+    @DisplayName("nabız izlemesi (2026-11-26): ad hedef olarak listelenir, yinelenen anahtarı yok, takım / grup / aktiflik okunur")
+    void heartbeatMonitorFacts() {
+        Team a = team("A", "a@example.com", null, null, true);
+        HeartbeatMonitor hb = new HeartbeatMonitor();
+        hb.setName("Gece yedeği");
+        hb.setTeamId(a.getId());
+        hb.setActive(false);
+        hb.setGroupName("Yedekler");
+        hb.setPublicId("hb_CCCCCCCCCCCCCCCCCCCCCC");
+        hb.setArmedMs(1_700_000_000_000L);
+        heartbeatRepo.save(hb);   // source() önce flush'lar
+        List<MonitorFact> out = new java.util.ArrayList<>();
+        source().load(NocType.HEARTBEAT, Map.of(), out);
+        assertThat(out).hasSize(1);
+        MonitorFact m = out.get(0);
+        assertThat(m.type()).isEqualTo(NocType.HEARTBEAT);
+        assertThat(m.name()).isEqualTo("Gece yedeği");
+        assertThat(m.teamId()).isEqualTo(a.getId());
+        assertThat(m.active()).isFalse();
+        assertThat(m.standalone()).isTrue();
+        assertThat(m.groupName()).isEqualTo("Yedekler");
+        assertThat(m.dupKey()).isNull();
     }
 
     private void port(String host, int port, Long team, boolean standalone) {
@@ -399,9 +427,9 @@ class DataQualityQueriesTest {
         long[] large = measure(stats);
         assertThat(large[0]).as("JdbcTemplate sorgu sayısı").isEqualTo(small[0]);
         assertThat(large[1]).as("JPA hazırlanan cümle sayısı").isEqualTo(small[1]);
-        // takımlar + üyeler + hata sayısı + 10 izleme türü (JDBC; 2026-10-31 veritabanı sorgusu) · envanter + kişiler +
-        // gruplar + duraklatma geçmişi (JPA)
-        assertThat(large[0]).as("JdbcTemplate sorguları").isEqualTo(13);
+        // takımlar + üyeler + hata sayısı + 11 izleme türü (JDBC; 2026-10-31 veritabanı sorgusu, 2026-11-26 nabız izlemesi) ·
+        // envanter + kişiler + gruplar + duraklatma geçmişi (JPA)
+        assertThat(large[0]).as("JdbcTemplate sorguları").isEqualTo(14);
         assertThat(large[1]).as("JPA cümleleri").isEqualTo(4);
     }
 

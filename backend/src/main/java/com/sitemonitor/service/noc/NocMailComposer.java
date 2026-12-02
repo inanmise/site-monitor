@@ -87,6 +87,11 @@ public final class NocMailComposer {
             case "DBQUERY_FAIL" -> "Veritabanı sorgusu çalıştırılamıyor";
             case "DBQUERY_THRESHOLD" -> "Veritabanı sorgu kuralı ihlal edildi";
             case "DBQUERY_SLOW" -> "Veritabanı sorgusu yavaş";
+            // Nabız (12. tür, 2026-11-26): etiketler TÜRE ÖZGÜ ve tekil — AlarmFeedRows.typeLabel bunlardan türer
+            // (AlarmFeedRowsTest.labelsAreUniquePerAlertType). Ağ sözcüğü yok: İŞ alarmı (R7), kesinti değil.
+            case "HEARTBEAT_LATE" -> "Zamanlanmış iş sinyali gecikti";
+            case "HEARTBEAT_FAIL" -> "Zamanlanmış iş başarısız bildirdi";
+            case "HEARTBEAT_OVERRUN" -> "Zamanlanmış iş süresini aştı";
             case "DNS_CHANGED" -> "DNS kaydı değişti";
             case "DNS_UNEXPECTED" -> "DNS beklenmeyen değer döndürüyor";
             case "DNS_INCONSISTENT" -> "DNS çözümleyicileri tutarsız";

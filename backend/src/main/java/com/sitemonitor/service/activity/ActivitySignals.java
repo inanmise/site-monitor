@@ -75,12 +75,13 @@ public final class ActivitySignals {
     /**
      * Hedefin host'u (küçük harf) — aynı host'ta düşen izlemeleri bulmak için. Biçimler (yazıcıların hedefleri): URL
      * (HTTP / keyword / sayfa / sayfa hızı), {@code host:port} (port, erişilebilirlik), {@code alan_adı TİP} (DNS), düz
-     * host / alan adı (ping, sertifika, alan adı). Ad anahtarlı türler (sentetik, veritabanı sorgusu) host taşımaz → null.
+     * host / alan adı (ping, sertifika, alan adı). Ad anahtarlı türler (sentetik, veritabanı sorgusu, nabız) host taşımaz
+     * → null (nabızda hedef izlemenin adıdır; ağ kodu da yoktur).
      */
     public static String hostOf(String type, String target) {
         if (target == null || target.isBlank()) return null;
         String t = type == null ? "" : type.toUpperCase(Locale.ROOT);
-        if (t.equals("SCRIPTED") || t.equals("DBQUERY")) return null;
+        if (t.equals("SCRIPTED") || t.equals("DBQUERY") || t.equals("HEARTBEAT")) return null;
         String v = target.trim();
         if (v.length() > 500) v = v.substring(0, 500);
         if (v.contains("://")) {

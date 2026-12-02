@@ -296,7 +296,12 @@ public final class DeferredIndexBuilder {
             // (keep_reason, checked_at) varken planlayıcı onu geriye tarıyor, BAŞKA izlemelerin BREACH satırlarını okuyup
             // monitor_id'yi süzgeçle eliyordu. Eşitlikler önde, sıra arkada: yalnız bu izlemenin satırları, sıralı. Mevcut
             // idx_psr_monitor_reason (monitor_id, keep_reason) düşürülmez (entity indeksi). Taşınabilir (H2'de sade hâli).
-            Spec.portable("CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_psr_monitor_reason_checked ON pagespeed_resources(monitor_id, keep_reason, checked_at)"));
+            Spec.portable("CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_psr_monitor_reason_checked ON pagespeed_resources(monitor_id, keep_reason, checked_at)"),
+            // heartbeat_events (12. tür nabız izleme, 2026-11-26): saklama budaması (received_at < kesim), küme geneli son sinyal
+            // (MAX(received_at) — alım sessizliği koruması) ve 24 saatlik sinyal sayımı (Grafana). İzleme başına bileşik indeks
+            // (monitor_id, received_at) entity'de (yeni, boş tabloyla birlikte kurulur — dbquery_checks emsali); burada yalnız
+            // zaman aralığı. SONA eklendi: katalog sırası testlerde konumla okunur.
+            Spec.portable("CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_hbe_received_at ON heartbeat_events(received_at)"));
 
     /** Bir koşunun özeti. {@code locked=false} → kilit alınamadı, hiçbir şey denenmedi. */
     public record Result(int built, int rebuilt, int valid, int skipped, int failed, boolean locked, long millis) {}

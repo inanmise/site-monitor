@@ -116,6 +116,8 @@ class SchedulerClusterScheduleTest {
     @Mock ThreadPoolTaskExecutor certCheckExecutor;
     @Mock com.sitemonitor.service.retention.RetentionService retentionService;
     @Mock com.sitemonitor.service.report.CertificateInventoryReportService certificateInventoryReportService;
+    /** Nabız taraması (12. tür) — alan enjeksiyonu; yalnız liderde çağrılmalı. */
+    @Mock com.sitemonitor.service.heartbeat.HeartbeatSweep heartbeatSweep;
 
     private static final AtomicInteger SEQ = new AtomicInteger();
     private static final long SEC = 1_000L;
@@ -515,6 +517,7 @@ class SchedulerClusterScheduleTest {
         s.runPingChecks();
         s.runDnsChecks();
         s.runDbQueryChecks();   // 11. tür (2026-10-31) — 15. tarama girişi
+        s.runHeartbeatChecks(); // 12. tür (2026-11-26) — 16. tarama girişi (pasif: DB okuması)
     }
 
     @Test
@@ -525,6 +528,8 @@ class SchedulerClusterScheduleTest {
         List<Long> probes = recordPortProbes();
         SchedulerService a = pod("pod-a");
         SchedulerService b = pod("pod-b");
+        ReflectionTestUtils.setField(a, "heartbeatSweep", heartbeatSweep);
+        ReflectionTestUtils.setField(b, "heartbeatSweep", heartbeatSweep);
 
         a.runPortChecks();                                       // a kirayı alır, yoklar
         assertThat(a.isSweepLeader()).isTrue();
@@ -537,8 +542,13 @@ class SchedulerClusterScheduleTest {
         org.mockito.Mockito.verifyNoInteractions(portMonitorRepo, pingMonitorRepo, dnsMonitorRepo, keywordMonitorRepo,
                 httpMonitorRepo, domainMonitorRepo, domainCheckRepo, inventoryRepo, monitoringOutageService,
                 escalationService, portCheckerService, pingCheckerService, dnsCheckerService, keywordCheckerService,
-                httpCheckerService, uptimeHttpCheckerService, domainCheckerService, activityLog);
+                httpCheckerService, uptimeHttpCheckerService, domainCheckerService, activityLog, heartbeatSweep);
         assertThat(probes).hasSize(1);
+
+        a.runHeartbeatChecks();                                   // nabız: yalnız lider tarar (kilit altında, bir tur)
+        verify(heartbeatSweep, times(1)).run();
+        assertThat(db.queryForObject("SELECT COUNT(*) FROM scheduler_lock WHERE name = 'heartbeat-sweep'", Integer.class))
+                .as("tur bitince kilit bırakılır").isZero();
 
         advance(60 * SEC);                                        // lider taramaya devam eder (alarm durumu tek pod'da)
         b.runPortChecks();

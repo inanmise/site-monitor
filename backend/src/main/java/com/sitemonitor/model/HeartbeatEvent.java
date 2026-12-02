@@ -1,0 +1,83 @@
+package com.sitemonitor.model;
+
+import jakarta.persistence.*;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+/**
+ * Nabız izlemesinin tek olayı (ekle-yalnız seri, 2026-11-26): gelen sinyal (SUCCESS / FAIL / START) ya da süpürmenin
+ * kaydettiği sonuç (MISSED = beklenen sinyal gelmedi, OVERRUN = çalışma azami süreyi aştı).
+ *
+ * <p>{@code ok} = "zamanında başarı": zamanında SUCCESS true; geç SUCCESS / FAIL / MISSED / OVERRUN false; START null (bir
+ * sonuç değildir — sparkline / SLA / haftalık özet START'ı SAYMAZ: {@code AvailabilityRows} {@code ok IS NOT NULL}).
+ *
+ * <p>{@code dedupe_key} (nullable TEKİL): {@code miss:<izleme>:<vadeMs>}, {@code over:<izleme>:<startMs>},
+ * {@code run:<izleme>:<SİNYAL>:<runId>} — tekillik ihlali "zaten kayıtlı" demektir (iki pod / yeniden deneme aynı olayı
+ * iki kez yazmaz). İleti maskelidir ({@code HeartbeatMessage}); işin ham metni ve anahtar asla saklanmaz.
+ */
+@Entity
+@Table(name = "heartbeat_events",
+       uniqueConstraints = @UniqueConstraint(name = "ux_hbe_dedupe", columnNames = "dedupe_key"),
+       indexes = @Index(name = "idx_hbe_mon_recv", columnList = "monitor_id,received_at"))
+@Data
+@NoArgsConstructor
+public class HeartbeatEvent {
+
+    public static final String SIGNAL_SUCCESS = "SUCCESS", SIGNAL_FAIL = "FAIL", SIGNAL_START = "START",
+            SIGNAL_MISSED = "MISSED", SIGNAL_OVERRUN = "OVERRUN";
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(name = "monitor_id", nullable = false)
+    private Long monitorId;
+
+    /** UTC ISO saniye ({@code yyyy-MM-dd'T'HH:mm:ss}) — saklama / geçmiş kuralı bu kolondan okur. */
+    @Column(name = "received_at", nullable = false, length = 30)
+    private String receivedAt;
+
+    /** Alınma anı (epoch ms, veritabanı saatine çapalı). */
+    @Column(name = "received_ms", nullable = false)
+    private Long receivedMs;
+
+    /** {@link #SIGNAL_SUCCESS} | {@link #SIGNAL_FAIL} | {@link #SIGNAL_START} | {@link #SIGNAL_MISSED} | {@link #SIGNAL_OVERRUN}. */
+    @Column(name = "signal", nullable = false, length = 10)
+    private String signal;
+
+    /** Zamanında başarı (true) / değil (false) / sonuç değil — START (null). */
+    @Column
+    private Boolean ok;
+
+    /** Sinyal tolerans sonundan SONRA geldi (yalnız SUCCESS / FAIL). */
+    @Column
+    private Boolean late;
+
+    /** Bu olayın yanıtladığı ya da kaçırdığı beklenen an (UTC ISO). */
+    @Column(name = "expected_at", length = 30)
+    private String expectedAt;
+
+    /** Çalışma süresi (ms): eşleşen START'tan bu sinyale (SUCCESS / FAIL) ya da OVERRUN anına. */
+    @Column(name = "duration_ms")
+    private Long durationMs;
+
+    @Column(name = "run_id", length = 64)
+    private String runId;
+
+    @Column(name = "exit_code")
+    private Integer exitCode;
+
+    /** Maskeli ileti (≤ 500). */
+    @Column(length = 500)
+    private String message;
+
+    @Column(name = "source_ip", length = 50)
+    private String sourceIp;
+
+    /** Denetim karakterlerinden arındırılmış User-Agent (≤ 200). */
+    @Column(name = "user_agent", length = 200)
+    private String userAgent;
+
+    @Column(name = "dedupe_key", length = 120)
+    private String dedupeKey;
+}
