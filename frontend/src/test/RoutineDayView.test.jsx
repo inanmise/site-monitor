@@ -43,6 +43,7 @@ vi.mock('../api/client', () => ({
       day: vi.fn(), signals: vi.fn(), setItemState: vi.fn(), bulkItemState: vi.fn(), saveItemNote: vi.fn(),
       events: vi.fn(), reopenDay: vi.fn(), completeDay: vi.fn(), template: vi.fn(), people: vi.fn(), assign: vi.fn(),
       clearAssignment: vi.fn(), saveDayNote: vi.fn(), saveHandoverNote: vi.fn(), ackHandover: vi.fn(), problems: vi.fn(),
+      calendar: vi.fn(),
       problemImageUrl: (id, imageId) => `/api/oncall-routines/problems/${id}/images/${imageId}`,
     },
   }),
@@ -62,7 +63,7 @@ import {
 
 const or = () => api.oncallRoutines
 const OR_FNS = ['day', 'signals', 'setItemState', 'bulkItemState', 'saveItemNote', 'events', 'reopenDay', 'completeDay',
-  'template', 'people', 'assign', 'clearAssignment', 'saveDayNote', 'saveHandoverNote', 'ackHandover', 'problems']
+  'template', 'people', 'assign', 'clearAssignment', 'saveDayNote', 'saveHandoverNote', 'ackHandover', 'problems', 'calendar']
 const tr = (k, ...a) => TR[k].replace(/\{(\d+)\}/g, (_, i) => String(a[Number(i)] ?? ''))
 const slot = (name, root = document) => root.querySelector(`[data-slot="${name}"]`)
 const row = (key) => document.querySelector(`[data-slot="or-task"][data-key="${key}"]`)
@@ -595,5 +596,118 @@ describe('DayView — günü tamamla / yeniden aç', () => {
     fireEvent.click(within(dlg).getByRole('button', { name: TR['dlg.cancel'] }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(or().reopenDay).not.toHaveBeenCalled()
+  })
+})
+
+describe('DayView — tarih başlığı, tatil açıklaması, aylık takvim (2026-12-03)', () => {
+  const holidaySheet = (over = {}) => buildDaySheet({
+    date: '2026-10-29', workday: false, holiday_name: 'Cumhuriyet Bayramı', non_workday_reason: 'HOLIDAY',
+    locked_reason: 'NOT_WORKDAY', groups: [], day: { status: 'NOT_WORKDAY' },
+    previous_workday: { date: '2026-10-28', status: 'COMPLETED', pending_total: 0, pending: [] },
+    ...over,
+  })
+
+  it('bugün: büyük tarih (26 Kasım 2026, Perşembe), "Bugün" çipi, ay yaprağı KAS; sonraki gün kapalı', async () => {
+    const { onDateChange } = renderDay()
+    await loaded()
+    const head = slot('or-date-header')
+    expect(head.dataset.date).toBe(TODAY)
+    expect(head.dataset.kind).toBe('WORKDAY')
+    expect(head.dataset.relative).toBe('today')
+    expect(slot('or-date-title').textContent).toContain('26 Kasım 2026')
+    expect(slot('or-date-title').textContent).toContain(TR['or.weekday.4'])
+    expect(slot('or-date-tile').textContent).toContain('KAS')
+    expect(slot('or-date-tile').textContent).toContain('26')
+    expect(slot('or-date-relative').textContent).toBe(TR['or.date.today'])
+    expect(slot('or-date-kind')).toBeNull()
+    expect(slot('or-day-next')).toBeDisabled()
+    fireEvent.click(slot('or-day-prev'))
+    expect(onDateChange).toHaveBeenCalledWith('2026-11-25')
+    // hafta şeridi okunur aralık
+    expect(slot('or-week-strip-range').textContent).toBe(tr('or.week.rangeLabel', '23–29 Kasım 2026'))
+  })
+
+  it('resmî tatil: başlık çipi, neden bloğu (tatil adı + açıklama), önceki iş gününe git, ilerleme "—"', async () => {
+    or().day.mockImplementation(() => Promise.resolve(ok(holidaySheet())))
+    const { onDateChange } = renderDay({ date: '2026-10-29' })
+    await loaded()
+    const head = slot('or-date-header')
+    expect(head.dataset.kind).toBe('HOLIDAY')
+    expect(head.dataset.relative).toBe('ago')
+    expect(slot('or-date-relative').textContent).toBe(tr('or.date.daysAgo', 28))
+    expect(slot('or-date-kind').textContent).toBe(tr('or.date.holiday', 'Cumhuriyet Bayramı'))
+    expect(slot('or-date-tile').textContent).toContain('EKİ')
+    const block = slot('or-not-workday')
+    expect(block.dataset.kind).toBe('HOLIDAY')
+    expect(block.textContent).toContain(tr('or.day.holiday', 'Cumhuriyet Bayramı'))
+    expect(block.textContent).toContain(tr('or.day.holidayBody', '29 Ekim 2026'))
+    expect(block.textContent).toContain(TR['or.day.notWorkdayHint'])
+    expect(slot('or-day-next')).not.toBeDisabled()
+    fireEvent.click(slot('or-not-workday-prev'))
+    expect(onDateChange).toHaveBeenCalledWith('2026-10-28')
+    // İlerleme kartı 0/0 değil "—" ve tatil metni
+    const prog = slot('or-progress')
+    expect(prog.textContent).toContain('—')
+    expect(prog.textContent).not.toContain('0/0')
+    expect(slot('or-progress-text').textContent).toBe(TR['or.prog.holiday'])
+    expect(slot('or-controls')).toBeNull()
+    expect(slot('or-bottom-bar')).toBeNull()
+  })
+
+  it('hafta sonu: "Pazar: takımın çalışma günü değil", çip "Hafta sonu"; hafta sonu tatili ayrı çip', async () => {
+    or().day.mockImplementation(() => Promise.resolve(ok(buildDaySheet({
+      date: '2026-11-22', workday: false, holiday_name: 'Pazar Bayramı', non_workday_reason: 'WEEKEND',
+      locked_reason: 'NOT_WORKDAY', groups: [], day: { status: 'NOT_WORKDAY' }, previous_workday: null,
+    }))))
+    renderDay({ date: '2026-11-22' })
+    await loaded()
+    expect(slot('or-date-header').dataset.kind).toBe('WEEKEND')
+    expect(slot('or-date-kind').textContent).toBe(TR['or.date.weekend'])
+    expect(slot('or-date-kind-holiday').textContent).toBe(tr('or.date.holiday', 'Pazar Bayramı'))
+    const block = slot('or-not-workday')
+    expect(block.dataset.kind).toBe('WEEKEND')
+    expect(block.textContent).toContain(tr('or.day.weekendTitle', TR['or.weekday.7']))
+    expect(block.textContent).toContain(tr('or.day.weekendHolidayBody', 'Pazar Bayramı'))
+    expect(slot('or-not-workday-prev')).toBeNull()
+    expect(slot('or-progress-text').textContent).toBe(TR['or.prog.weekend'])
+  })
+
+  it('eski sunucu (gerekçe yok, tatil adı yok), hafta içi gün: "Takımın çalışma günü değil"', async () => {
+    or().day.mockImplementation(() => Promise.resolve(ok(buildDaySheet({
+      date: '2026-11-24', workday: false, holiday_name: null, non_workday_reason: undefined,
+      locked_reason: 'NOT_WORKDAY', groups: [], day: { status: 'NOT_WORKDAY' }, previous_workday: null,
+    }))))
+    renderDay({ date: '2026-11-24' })
+    await loaded()
+    expect(slot('or-date-kind').textContent).toBe(TR['or.date.offDay'])
+    expect(slot('or-not-workday').textContent).toContain(tr('or.day.weekendTitle', TR['or.weekday.2']))
+  })
+
+  it('tatil ama rutin sürüyor (takım tatilleri atlamıyor): bilgi bandı + çip; görevler çizilir', async () => {
+    or().day.mockImplementation(() => Promise.resolve(ok(buildDaySheet({ holiday_name: 'Deneme Bayramı' }))))
+    renderDay()
+    await loaded()
+    expect(slot('or-date-header').dataset.kind).toBe('HOLIDAY_WORKING')
+    expect(slot('or-date-kind').textContent).toBe(tr('or.date.holidayWorking', 'Deneme Bayramı'))
+    expect(slot('or-holiday-working').textContent).toBe(tr('or.day.holidayWorking', 'Deneme Bayramı'))
+    expect(rows().length).toBeGreaterThan(0)
+    expect(slot('or-not-workday')).toBeNull()
+  })
+
+  it('"m" kısayolu aylık takvimi açar; takvimden gün seçmek o güne gider', async () => {
+    or().calendar.mockImplementation((team, { from, to }) => Promise.resolve(ok({
+      from, to, today: TODAY, routine_since: '2026-09-01',
+      days: [{ date: '2026-11-18', workday: true, status: 'COMPLETED', required: 5, done: 5, skipped: 0 }],
+    })))
+    const { onDateChange } = renderDay()
+    await loaded()
+    expect(slot('or-cal')).toBeNull()
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true, cancelable: true })) })
+    await waitFor(() => expect(slot('or-cal')).not.toBeNull())
+    await waitFor(() => expect(slot('or-cal').dataset.state).toBe('ok'))
+    expect(or().calendar).toHaveBeenCalledWith(TEAM_ID, expect.objectContaining({ from: '2026-11-01', to: '2026-11-30' }))
+    fireEvent.click(document.querySelector('[data-slot="or-cal-day"][data-date="2026-11-18"]'))
+    expect(onDateChange).toHaveBeenCalledWith('2026-11-18')
+    await waitFor(() => expect(slot('or-cal')).toBeNull())
   })
 })

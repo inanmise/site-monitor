@@ -176,6 +176,34 @@ class OnCallRoutineControllerTest {
     // ── Okuma ────────────────────────────────────────────────────────────────────────────────
 
     @Test
+    @DisplayName("bugün resmî tatilse /me ve takım listesi tatil adını ve gerekçeyi (HOLIDAY) taşır; iş gününde ikisi de null")
+    @SuppressWarnings("unchecked")
+    void todayHolidayOnMeAndOverview() {
+        configure();
+        rig.at(java.time.Instant.parse("2026-11-26T07:00:00Z"));   // Perşembe 10:00
+        com.sitemonitor.service.dbquery.HolidayCalendarService hol = mock(com.sitemonitor.service.dbquery.HolidayCalendarService.class);
+        java.time.LocalDate thu = java.time.LocalDate.parse("2026-11-26");
+        when(hol.days()).thenReturn(Set.of(thu));
+        when(hol.names()).thenReturn(Map.of(thu, "Deneme Bayramı"));
+        rig.svc.holidays = hol;
+        try {
+            MockHttpSession s = member(10L, TEAM, "USER");
+            List<Map<String, Object>> me = (List<Map<String, Object>>) data(ctrl.me(s)).get("teams");
+            assertThat(me).hasSize(1);
+            assertThat(me.get(0)).containsEntry("workday", false).containsEntry("non_workday_reason", "HOLIDAY")
+                    .containsEntry("holiday_name", "Deneme Bayramı");
+            List<Map<String, Object>> teams = (List<Map<String, Object>>) data(ctrl.overview(s)).get("teams");
+            Map<String, Object> today = (Map<String, Object>) teams.get(0).get("today");
+            assertThat(today).containsEntry("workday", false).containsEntry("non_workday_reason", "HOLIDAY")
+                    .containsEntry("holiday_name", "Deneme Bayramı");
+        } finally {
+            rig.svc.holidays = null;
+        }
+        List<Map<String, Object>> me = (List<Map<String, Object>>) data(ctrl.me(member(10L, TEAM, "USER"))).get("teams");
+        assertThat(me.get(0)).containsEntry("workday", true).containsEntry("non_workday_reason", null).containsEntry("holiday_name", null);
+    }
+
+    @Test
     @DisplayName("okuma: üye, AUDIT, global ve kapsamlı yönetici okur; başka takım, paylaşım ve 7/24 operatörü 404; izinsiz rol 403")
     void readMatrix() {
         configure();

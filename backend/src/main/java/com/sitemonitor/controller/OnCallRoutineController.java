@@ -302,6 +302,8 @@ public class OnCallRoutineController {
                 Map<String, Object> t = new LinkedHashMap<>();
                 t.put("date", s.date().toString());
                 t.put("workday", s.workday());
+                t.put("non_workday_reason", c.nonWorkdayReason(s.date()));
+                t.put("holiday_name", c.holidayName(s.date()));
                 t.put("status", s.status());
                 t.put("required", s.progress().required());
                 t.put("resolved", s.progress().resolved());
@@ -369,6 +371,8 @@ public class OnCallRoutineController {
             m.put("team_name", c.teamName());
             m.put("date", s.date().toString());
             m.put("workday", s.workday());
+            m.put("non_workday_reason", c.nonWorkdayReason(s.date()));
+            m.put("holiday_name", c.holidayName(s.date()));
             m.put("status", s.status());
             m.put("required", s.progress().required());
             m.put("resolved", s.progress().resolved());

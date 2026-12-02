@@ -529,6 +529,58 @@ class OnCallRoutineServiceH2Test {
         assertThat(st).containsKeys("day_start", "reminders");   // eski alanlar yerinde
     }
 
+    @Test
+    @DisplayName("tatil gerekçesi: gün sayfası, hafta şeridi ve takvim hücreleri non_workday_reason + holiday_name taşır; hafta sonu tatili WEEKEND; tatiller atlanmıyorsa gün iş günü kalır")
+    @SuppressWarnings("unchecked")
+    void nonWorkdayReasonOnWire() {
+        TeamCtx base = configured();
+        LocalDate sat = LocalDate.parse("2026-11-28");
+        LocalDate sun = LocalDate.parse("2026-11-29");
+        Map<LocalDate, String> names = Map.of(WED, "Test Bayramı", sun, "Pazar Bayramı");
+        TeamCtx c = new TeamCtx(base.teamId(), base.teamName(), base.teamActive(), base.row(), base.template(),
+                base.templateUnreadable(), base.settings(), names.keySet(), names, base.rotation());
+        assertThat(c.nonWorkdayReason(WED)).isEqualTo("HOLIDAY");
+        assertThat(c.nonWorkdayReason(sat)).isEqualTo("WEEKEND");
+        assertThat(c.nonWorkdayReason(sun)).as("hafta sonuna denk gelen tatil hafta sonudur").isEqualTo("WEEKEND");
+        assertThat(c.nonWorkdayReason(THU)).isNull();
+        assertThat(c.holidayName(sun)).isEqualTo("Pazar Bayramı");
+        assertThat(c.holidayName(THU)).isNull();
+
+        Map<String, Object> sheet = svc.day(c, WORKER, WED);
+        assertThat(sheet.get("workday")).isEqualTo(false);
+        assertThat(sheet.get("non_workday_reason")).isEqualTo("HOLIDAY");
+        assertThat(sheet.get("holiday_name")).isEqualTo("Test Bayramı");
+        assertThat(sheet.get("skip_holidays")).isEqualTo(true);
+        assertThat(svc.day(c, WORKER, THU).get("non_workday_reason")).isNull();
+
+        List<Map<String, Object>> week = (List<Map<String, Object>>) ((Map<String, Object>) sheet.get("week")).get("days");
+        Map<String, Map<String, Object>> byDate = new java.util.HashMap<>();
+        for (Map<String, Object> d : week) byDate.put((String) d.get("date"), d);
+        assertThat(byDate.get(WED.toString())).containsEntry("non_workday_reason", "HOLIDAY").containsEntry("holiday_name", "Test Bayramı");
+        assertThat(byDate.get(sun.toString())).containsEntry("non_workday_reason", "WEEKEND").containsEntry("holiday_name", "Pazar Bayramı");
+        assertThat(byDate.get(THU.toString())).containsEntry("non_workday_reason", null).containsEntry("workday", true);
+
+        List<Map<String, Object>> cal = (List<Map<String, Object>>) svc.calendar(c, LocalDate.parse("2026-11-23"), sun).get("days");
+        Map<String, Object> wedCell = cal.stream().filter(d -> WED.toString().equals(d.get("date"))).findFirst().orElseThrow();
+        assertThat(wedCell).containsEntry("workday", false).containsEntry("non_workday_reason", "HOLIDAY")
+                .containsEntry("holiday_name", "Test Bayramı").containsEntry("status", "NOT_WORKDAY");
+        Map<String, Object> satCell = cal.stream().filter(d -> sat.toString().equals(d.get("date"))).findFirst().orElseThrow();
+        assertThat(satCell).containsEntry("non_workday_reason", "WEEKEND").containsEntry("holiday_name", null);
+
+        // Takım tatilleri atlamıyorsa: tatil günü iş günüdür, ad yine gelir (ekran "rutin sürüyor" diyebilsin)
+        OnCallRoutineSettings.Settings st = base.settings();
+        OnCallRoutineSettings.Settings keep = new OnCallRoutineSettings.Settings(st.enabled(), st.workdays(), false, st.dayStart(),
+                st.reminders(), st.completionNotice(), st.handoverNotice());
+        TeamCtx working = new TeamCtx(base.teamId(), base.teamName(), base.teamActive(), base.row(), base.template(),
+                base.templateUnreadable(), keep, names.keySet(), names, base.rotation());
+        assertThat(working.nonWorkdayReason(WED)).isNull();
+        Map<String, Object> ws = svc.day(working, WORKER, WED);
+        assertThat(ws.get("workday")).isEqualTo(true);
+        assertThat(ws.get("holiday_name")).isEqualTo("Test Bayramı");
+        assertThat(ws.get("skip_holidays")).isEqualTo(false);
+        assertThat(ws.get("non_workday_reason")).isNull();
+    }
+
     // ── Yaşam döngüsü ────────────────────────────────────────────────────────────────────────
 
     @Test

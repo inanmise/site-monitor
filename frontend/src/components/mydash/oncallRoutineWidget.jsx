@@ -26,7 +26,10 @@ function TeamRow({ r, t, onClick }) {
   const resolved = Number(r.resolved)
   const known = Number.isFinite(required) && Number.isFinite(resolved) && required > 0
   const facts = []
-  if (r.workday === false || r.code === 'NOT_WORKDAY') facts.push(t('mydash.or.notWorkday'))
+  if (r.workday === false || r.code === 'NOT_WORKDAY') {
+    const holiday = r.non_workday_reason === 'HOLIDAY' && typeof r.holiday_name === 'string' && r.holiday_name.trim()
+    facts.push(holiday ? t('mydash.or.holiday', r.holiday_name.trim()) : t('mydash.or.notWorkday'))
+  }
   else if (known) facts.push(t(required === 1 ? 'mydash.or.progress.one' : 'mydash.or.progress', Math.min(resolved, required), required))
   if (Number(r.overdue) > 0) facts.push(t('mydash.or.overdue', Number(r.overdue)))
   if (Number(r.problems_open) > 0) facts.push(countText(t, 'mydash.or.problems', Number(r.problems_open)))
@@ -106,7 +109,7 @@ export function OncallRoutineWidget({ frame, refreshKey }) {
     : s.pending > 0 ? countText(t, 'mydash.or.pendingCount', s.pending)
     : s.tone === 'success' ? t('mydash.or.allDone')
     : s.tone === 'warning' ? t('mydash.or.awaiting')
-    : allNonWork ? t('mydash.or.notWorkday')
+    : allNonWork ? (s.teams.every((r) => r.non_workday_reason === 'HOLIDAY') ? t('mydash.or.holidayShort') : t('mydash.or.notWorkday'))
     : t('mydash.or.unknown')
   return (
     <WidgetCard frame={frame} Icon={ListTodo} title={t('mydash.w.oncall_routine')} tab="oncallroutines"

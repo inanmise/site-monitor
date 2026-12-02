@@ -3,11 +3,13 @@
  * `çözülen/zorunlu` sayısıyla. Seçili gün vurgulu (`aria-current`); hafta sonu / tatil soluk. Üstte hafta gezintisi.
  */
 import { memo } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Flag } from 'lucide-react'
 import { Button } from '@/components/shadcn/button'
 import { cn } from '@/lib/utils'
-import { useT } from '../../i18n/index.jsx'
+import { useLanguage, useT } from '../../i18n/index.jsx'
+import { localeFor } from '../../i18n/dateLocale.js'
 import { dayStatusTone, isoWeekday, shortDate } from './routineModel.js'
+import { weekRangeText } from './routineDates.js'
 import { statusIcon } from './routineUi.jsx'
 
 const TONE_TEXT = {
@@ -17,13 +19,15 @@ const TONE_TEXT = {
 
 function WeekStripImpl({ week, date, today, onSelect, onShiftWeek, onToday }) {
   const t = useT()
+  const { lang } = useLanguage()
+  const locale = localeFor(lang)
   const days = Array.isArray(week?.days) ? week.days : []
   const isThisWeek = days.some((d) => d.date === today)
   return (
     <nav data-slot="or-week-strip" aria-label={t('or.week.stripLabel')} className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="m-0 text-sm font-medium tabular-nums">
-          {week?.from && week?.to ? t('or.week.range', shortDate(week.from), shortDate(week.to, true)) : t('or.week.title')}
+        <p className="m-0 text-sm font-medium tabular-nums" data-slot="or-week-strip-range">
+          {week?.from && week?.to ? t('or.week.rangeLabel', weekRangeText(week.from, week.to, locale)) : t('or.week.title')}
         </p>
         <div className="flex items-center gap-1">
           <Button type="button" variant="outline" size="icon" className="size-8 pointer-coarse:size-10" data-slot="or-week-prev"
@@ -61,16 +65,22 @@ function WeekStripImpl({ week, date, today, onSelect, onShiftWeek, onToday }) {
                 data-holiday={holiday ? 'true' : undefined}
                 disabled={d.date > today && !selected}
                 onClick={() => onSelect(d.date)}
-                className={cn('flex h-auto min-h-14 w-full min-w-0 flex-col items-center gap-0.5 rounded-lg px-0.5 py-1.5',
-                  selected && 'ring-2 ring-primary/40', !d.workday && 'opacity-60')}>
+                className={cn('relative flex h-auto min-h-14 w-full min-w-0 flex-col items-center gap-0.5 rounded-lg px-0.5 py-1.5',
+                  selected && 'ring-2 ring-primary/40',
+                  // Tatil soluklaştırılmaz (tatil yazısının kontrastı korunur), hafif amber zeminle ayrılır
+                  !d.workday && (holiday ? 'bg-amber-500/10 dark:bg-amber-500/15' : 'opacity-60'))}>
                 <span className={cn('text-[11px] leading-none font-medium uppercase', d.date === today ? 'text-primary' : 'text-muted-foreground')}>
                   {t(`or.weekdayShort.${wd}`)}
                 </span>
                 <span className="text-sm leading-none font-semibold tabular-nums">{Number(d.date.slice(8, 10))}</span>
                 <Icon aria-hidden="true" className={cn('size-3.5', TONE_TEXT[tone])} />
-                <span className="text-[10px] leading-none text-muted-foreground tabular-nums">
-                  {showCount ? `${d.resolved ?? 0}/${d.required}` : ' '}
+                <span className={cn('text-[10px] leading-none tabular-nums', holiday && !d.workday ? 'font-medium text-amber-700 dark:text-amber-300' : 'text-muted-foreground')}
+                  data-slot={holiday && !d.workday ? 'or-week-day-holiday' : undefined}>
+                  {showCount ? `${d.resolved ?? 0}/${d.required}` : (holiday && !d.workday ? t('or.week.holidayShort') : ' ')}
                 </span>
+                {holiday && (
+                  <Flag aria-hidden="true" className="absolute top-1 right-1 size-2.5 text-amber-700 dark:text-amber-300" />
+                )}
               </Button>
             </li>
           )

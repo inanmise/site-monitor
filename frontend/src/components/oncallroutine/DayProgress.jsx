@@ -12,6 +12,7 @@ import { useT } from '../../i18n/index.jsx'
 import CircularGauge from '../ui/CircularGauge.jsx'
 import { hmOf, progressPct, progressState } from './routineModel.js'
 import { DayStatusBadge } from './routineUi.jsx'
+import { nonWorkdayKind } from './routineDates.js'
 
 /** Halka kutusunun kenarı (px) — `CircularGauge size` ile aynı olmalı. */
 const GAUGE_SIZE = 76
@@ -32,6 +33,9 @@ function DayProgressImpl({ sheet, progress, onComplete, onReopen, canComplete, c
   const required = progress?.required == null ? NaN : Number(progress.required)
   const day = sheet?.day || {}
   const completed = state === 'done' || state === 'partial'
+  // İş günü olmayan gün: halka "—" der (0/0 değil), metin nedeni söyler
+  const offKind = sheet?.workday === false ? nonWorkdayKind(sheet) : null
+  const offText = offKind === 'HOLIDAY' ? t('or.prog.holiday') : offKind === 'WEEKEND' ? t('or.prog.weekend') : t('or.prog.notWorkday')
   return (
     <Card data-slot="or-progress" data-state={state} className="gap-3 rounded-xl px-4 py-4">
       <div className="flex flex-wrap items-center gap-4">
@@ -40,10 +44,10 @@ function DayProgressImpl({ sheet, progress, onComplete, onReopen, canComplete, c
         <div className="relative shrink-0" data-slot="or-progress-gauge" style={{ width: GAUGE_SIZE, height: GAUGE_SIZE }}>
           <CircularGauge value={state === 'unknown' ? 0 : (pct ?? 0)} size={GAUGE_SIZE} stroke={7}
             color={state === 'open' && pct === 100 ? GAUGE_COLOR.open : GAUGE_COLOR[state]}
-            label={Number.isFinite(required) ? t('or.prog.gaugeAria', resolved, required) : t('or.prog.unknown')} />
+            label={offKind ? offText : Number.isFinite(required) ? t('or.prog.gaugeAria', resolved, required) : t('or.prog.unknown')} />
           <span className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center" aria-hidden="true">
-            <span className="text-base leading-none font-semibold tabular-nums">{Number.isFinite(required) ? `${resolved}/${required}` : '—'}</span>
-            {pct != null && <span className="mt-0.5 text-[10px] leading-none text-muted-foreground tabular-nums">{t('or.prog.pct', pct)}</span>}
+            <span className="text-base leading-none font-semibold tabular-nums">{!offKind && Number.isFinite(required) ? `${resolved}/${required}` : '—'}</span>
+            {pct != null && !offKind && <span className="mt-0.5 text-[10px] leading-none text-muted-foreground tabular-nums">{t('or.prog.pct', pct)}</span>}
           </span>
         </div>
         <div className="flex min-w-[9rem] flex-1 basis-0 flex-col gap-1.5">
@@ -51,7 +55,7 @@ function DayProgressImpl({ sheet, progress, onComplete, onReopen, canComplete, c
           <p className="m-0 text-sm font-medium" data-slot="or-progress-text">
             {Number.isFinite(required) && required > 0
               ? t('or.prog.text', resolved, required)
-              : sheet?.workday === false ? t('or.prog.notWorkday')
+              : sheet?.workday === false ? offText
                 : Number.isFinite(required) ? t('or.prog.noRequired') : t('or.prog.unknown')}
           </p>
           {completed && (

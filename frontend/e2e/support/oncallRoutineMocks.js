@@ -74,6 +74,8 @@ const weekdayOf = (d) => { const w = new Date(toMs(d)).getUTCDay(); return w ===
 const mondayOf = (d) => orAddDays(d, 1 - weekdayOf(d))
 const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && fromMs(toMs(s)) === s
 const isWorkday = (d) => weekdayOf(d) <= 5 && !HOLIDAYS[d]
+/** Sunucunun `non_workday_reason` kuralı: hafta içi tatil HOLIDAY, hafta sonu (tatil olsa da) WEEKEND, iş günü null. */
+const nonWorkdayReason = (d) => (isWorkday(d) ? null : (weekdayOf(d) <= 5 ? 'HOLIDAY' : 'WEEKEND'))
 const hmMin = (hm) => (typeof hm === 'string' && /^\d{2}:\d{2}$/.test(hm) ? Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3)) : null)
 const clone = (v) => JSON.parse(JSON.stringify(v))
 
@@ -457,8 +459,8 @@ function openProblems(st) {
     .sort((a, b) => (rank[a.severity] ?? 3) - (rank[b.severity] ?? 3) || String(b.created_at).localeCompare(String(a.created_at))))
 }
 
-function previousWorkday(st) {
-  let d = orAddDays(OR_TODAY, -1)
+function previousWorkday(st, from = OR_TODAY) {
+  let d = orAddDays(from, -1)
   for (let i = 0; i < 10 && !isWorkday(d); i++) d = orAddDays(d, -1)
   const pending = itemsOf(groupsFor(st, d, { periods: false }))
     .filter((it) => it.required && ['PENDING', 'MISSED'].includes(it.state))
@@ -492,7 +494,8 @@ function daySheet(st, date) {
   const groups = groupsFor(st, date)
   const open = openProblems(st)
   return {
-    team_id: OR_TEAM_ID, date, today: OR_TODAY, now: OR_NOW, workday, holiday_name: HOLIDAYS[date] || null, recorded,
+    team_id: OR_TEAM_ID, date, today: OR_TODAY, now: OR_NOW, workday, holiday_name: HOLIDAYS[date] || null,
+    non_workday_reason: nonWorkdayReason(date), skip_holidays: true, recorded,
     configured: true, locked_reason: locked, editable: workday && recorded && locked == null, can_work: true,
     can_reopen: completed && inWindow, can_edit_template: true,
     // Sunucu gün sayfasına tamamlama bildirimini ekler (OnCallRoutineSettings.noticeWire) — pencere /template istemez
@@ -500,7 +503,7 @@ function daySheet(st, date) {
     day: { ...publicDay(st, date), status: !workday ? 'NOT_WORKDAY' : (recorded ? d.status : 'NONE') },
     week: weekStrip(st, date),
     groups,
-    previous_workday: date === OR_TODAY ? previousWorkday(st) : null,
+    previous_workday: date >= OR_ROUTINE_SINCE ? previousWorkday(st, date) : null,
     responsible: responsibleFor(st, date),
     handover: mondayOf(date) === OR_WEEK_KEY ? previousHandover(st) : { show: false },
     handover_current: handoverCurrent(st, mondayOf(date)),
@@ -517,7 +520,7 @@ function weekSheet(st, weekParam) {
     const c = dayCounts(st, date)
     const rec = date <= OR_TODAY && isWorkday(date) && date >= OR_ROUTINE_SINCE ? dayRec(st, date) : null
     return {
-      date, workday: isWorkday(date), holiday_name: HOLIDAYS[date] || null, status,
+      date, workday: isWorkday(date), holiday_name: HOLIDAYS[date] || null, non_workday_reason: nonWorkdayReason(date), status,
       required: c.required, resolved: c.resolved, done: c.done, skipped: c.skipped,
       problems_opened: st.problems.filter((p) => p.day === date).length,
       completed_by_name: rec?.completed_by_name ?? null, completed_at: rec?.completed_at ?? null,
@@ -579,7 +582,7 @@ function calendarDays(st, from, to) {
     const c = dayCounts(st, d)
     const rec = d <= OR_TODAY && isWorkday(d) && d >= OR_ROUTINE_SINCE ? dayRec(st, d) : null
     out.push({
-      date: d, workday: isWorkday(d), holiday_name: HOLIDAYS[d] || null, status: wireStatus(st, d),
+      date: d, workday: isWorkday(d), holiday_name: HOLIDAYS[d] || null, non_workday_reason: nonWorkdayReason(d), status: wireStatus(st, d),
       required: c.required, done: c.done, skipped: c.skipped, resolved: c.resolved,
       problems_opened: st.problems.filter((p) => p.day === d).length,
       completed_late: !!rec?.completed_late, responsible_name: isWorkday(d) ? scheduleOf(d).name : null,

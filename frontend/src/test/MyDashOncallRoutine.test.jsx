@@ -162,6 +162,30 @@ describe('Panom — Nöbet rutinim: çizim', () => {
     expect(widget()).toHaveAttribute('data-tone', 'muted')
   })
 
+  it('resmî tatil: satır tatilin adını söyler; hepsi tatilse ton etiketi "Resmî tatil" (2026-12-03)', async () => {
+    api.oncallRoutines.me.mockResolvedValue(ok([
+      team(1, { status: 'NOT_WORKDAY', workday: false, pending: 0, non_workday_reason: 'HOLIDAY', holiday_name: 'Cumhuriyet Bayramı' }),
+      team(2, { status: 'NOT_WORKDAY', workday: false, pending: 0, non_workday_reason: 'HOLIDAY', holiday_name: 'Cumhuriyet Bayramı' }),
+    ]))
+    const r1 = render(<Shell initial={layout()}><MyDashPage /></Shell>)
+    await waitFor(() => expect(widget()?.querySelector('[data-slot="mydash-or-list"]')).not.toBeNull())
+    const facts = [...widget().querySelectorAll('[data-slot="mydash-or-facts"]')].map((e) => e.textContent)
+    expect(facts[0]).toContain(EN['mydash.or.holiday'].replace('{0}', 'Cumhuriyet Bayramı'))
+    expect(widget().textContent).toContain(EN['mydash.or.holidayShort'])
+    expect(widget()).toHaveAttribute('data-tone', 'muted')
+    r1.unmount()
+    resetRoutineBadgeForTests()
+    clearSharedFetches()
+    // Hafta sonu (gerekçe WEEKEND, ad yok): eski metin
+    api.oncallRoutines.me.mockResolvedValue(ok([
+      team(1, { status: 'NOT_WORKDAY', workday: false, pending: 0, non_workday_reason: 'WEEKEND', holiday_name: null }),
+    ]))
+    render(<Shell initial={layout()}><MyDashPage /></Shell>)
+    await waitFor(() => expect(widget()?.querySelector('[data-slot="mydash-or-list"]')).not.toBeNull())
+    expect(widget().querySelector('[data-slot="mydash-or-facts"]').textContent).toContain(EN['mydash.or.notWorkday'])
+    expect(widget().textContent).not.toContain(EN['mydash.or.holidayShort'])
+  })
+
   it('sayı 1 iken İngilizce tekil: "1 overdue task", "1 open problem", "0 / 1 task" (çoğul -s yok)', async () => {
     api.oncallRoutines.me.mockResolvedValue(ok([team(1, { required: 1, resolved: 0, pending: 1, overdue: 1, problems_open: 1 })]))
     render(<Shell initial={layout()}><MyDashPage /></Shell>)

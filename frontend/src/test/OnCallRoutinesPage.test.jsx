@@ -195,6 +195,24 @@ describe('OnCallRoutinesPage — okuma ve durumlar', () => {
     expect(meta().textContent).toContain(tr('or.page.todayCount', 8, 8))
   })
 
+  it('bugün resmî tatil: başlık tatilin adını söyler; hafta sonunda "çalışma günü değil" (2026-12-03)', async () => {
+    overview().mockImplementation(() => Promise.resolve(ok(buildOverview({ teams: [buildOverviewTeam({
+      today: { date: '2026-11-26', workday: false, non_workday_reason: 'HOLIDAY', holiday_name: 'Deneme Bayramı',
+        status: 'NOT_WORKDAY', required: 0, resolved: 0, overdue: 0, problems_open: 0 },
+    })] }))))
+    const r = await renderPage()
+    expect(slot('or-header-today')).toBeNull()
+    expect(slot('or-header-today-off').dataset.kind).toBe('HOLIDAY')
+    expect(slot('or-header-today-off').textContent).toBe(tr('or.page.todayHoliday', 'Deneme Bayramı'))
+    r.unmount()
+    overview().mockImplementation(() => Promise.resolve(ok(buildOverview({ teams: [buildOverviewTeam({
+      today: { date: '2026-11-28', workday: false, non_workday_reason: 'WEEKEND', holiday_name: null,
+        status: 'NOT_WORKDAY', required: 0, resolved: 0, overdue: 0, problems_open: 0 },
+    })] }))))
+    await renderPage()
+    expect(slot('or-header-today-off').textContent).toBe(TR['or.page.todayOff'])
+  })
+
   it('takım seçici yalnız birden çok takımda çizilir', async () => {
     const first = await renderPage()
     expect(slot('or-team-picker')).not.toBeNull()

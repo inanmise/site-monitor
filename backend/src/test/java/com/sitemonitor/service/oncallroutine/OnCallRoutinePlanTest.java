@@ -75,16 +75,41 @@ class OnCallRoutinePlanTest {
     }
 
     @Test
-    @DisplayName("maddeleşmiş satır sanalın yerini alır; düzenlenen görev anlık görüntüsünü korur (snapshotDiffers)")
+    @DisplayName("maddeleşmiş satır sanalın yerini alır; açık günde görevin ŞABLONDAKİ son hâli gösterilir (2026-12-03)")
     void materialisedRow() {
         Row r = row(10, "d1", "DAY", "2026-11-25", "2026-11-25", "Eski başlık", "DONE");
         Sheet s = OnCallRoutinePlan.sheet(template(), S, Set.of(), WED, List.of(r), false);
         Item i = s.find("DAY", "2026-11-25", "d1");
         assertThat(i.row()).isNotNull();
-        assertThat(i.title()).isEqualTo("Eski başlık");
-        assertThat(i.snapshotDiffers()).isTrue();
+        assertThat(i.title()).isEqualTo("Kuyruklar");          // işaretlendiği andaki "Eski başlık" değil
+        assertThat(i.windowTo()).isEqualTo("10:30");            // bölümün güncel penceresi (satırda yoktu)
+        assertThat(i.snapshotDiffers()).isFalse();
         assertThat(i.resolved()).isTrue();
+        assertThat(i.state()).isEqualTo("DONE");
         assertThat(s.items().stream().filter(x -> x.taskId().equals("d1")).count()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("açık gün: zorunluluk da güncel şablondan — işaretlendikten sonra isteğe bağlı yapılan görev zorunlu sayılmaz")
+    void materialisedRowFollowsTemplateRequired() {
+        // d2 şablonda isteğe bağlı; satır zorunluyken açılmış ve hâlâ bekliyor
+        Row r = row(12, "d2", "DAY", "2026-11-25", "2026-11-25", "Eski isteğe bağlı", "PENDING");
+        Sheet s = OnCallRoutinePlan.sheet(template(), S, Set.of(), WED, List.of(r), false);
+        Item i = s.find("DAY", "2026-11-25", "d2");
+        assertThat(i.title()).isEqualTo("İsteğe bağlı");
+        assertThat(i.requiredFlag()).isFalse();
+        assertThat(i.required()).isFalse();
+        assertThat(s.required()).extracting(Item::taskId).doesNotContain("d2");
+    }
+
+    @Test
+    @DisplayName("tamamlanmış (donmuş) gün değişmez: satırın kayıt anındaki hâli gösterilir")
+    void frozenDayKeepsSnapshot() {
+        Row r = row(13, "d1", "DAY", "2026-11-25", "2026-11-25", "Eski başlık", "DONE");
+        Sheet s = OnCallRoutinePlan.sheet(template(), S, Set.of(), WED, List.of(r), true);
+        Item i = s.find("DAY", "2026-11-25", "d1");
+        assertThat(i.title()).isEqualTo("Eski başlık");
+        assertThat(i.sectionTitle()).isEqualTo("Sabah");
     }
 
     @Test

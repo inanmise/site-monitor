@@ -15,7 +15,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -224,17 +223,15 @@ public final class OnCallRoutinePlan {
                     k.monthDay(), k.nth(), wf, wt, null, false, false, so == null ? 999 : so, to == null ? 999 : to);
         }
         LocalDate due = parseDay(r.dueDay(), p.due());
-        boolean required = r.required() && (OnCallRoutineCodes.KIND_DAY.equals(r.periodKind()) || !day.isBefore(due));
-        boolean differs = !Objects.equals(r.title(), k.title())
-                || !Objects.equals(blankToNull(r.description()), blankToNull(k.description()))
-                || !Objects.equals(OnCallRoutineTemplate.readLinks(r.linksJson()), k.links())
-                || !Objects.equals(csv(k.signals()), blankToNull(r.signals()))
-                || r.required() != k.required()
-                || !Objects.equals(r.windowFrom(), wf) || !Objects.equals(r.windowTo(), wt);
-        return new Item(r.taskId(), sec.id(), r.sectionTitle() != null ? r.sectionTitle() : sec.title(), r.periodKind(),
-                r.periodKey(), due, r.title(), r.description(), OnCallRoutineTemplate.readLinks(r.linksJson()),
-                splitCsv(r.signals()), r.required(), required, r.frequency(), k.weekday(), k.monthlyRule(), k.monthDay(),
-                k.nth(), r.windowFrom(), r.windowTo(), r, false, differs, so == null ? 999 : so, to == null ? 999 : to);
+        // Açık gün (2026-12-03, kullanıcı isteği: "işaretlendikten sonra şablonda değişen görevin SON hâli gösterilmeli"):
+        // görev şablonda hâlâ varken içerik (başlık, açıklama, bağlantılar, sayaçlar, zaman penceresi, bölüm adı) ve
+        // zorunluluk GÜNCEL şablondan gelir — kimin ne zaman işaretlediği, notu ve durumu satırdan. Satırın kayıt anındaki
+        // kopyası (dışa aktarım, olay geçmişi) değişmez; tamamlanmış / donmuş gün ise yalnız satırlardan çizilir (fromRow) —
+        // "tamamlanmış günler değişmez". Hedef gün satırdaki kalır (kapanış işi onu okur).
+        boolean required = k.required() && (OnCallRoutineCodes.KIND_DAY.equals(r.periodKind()) || !day.isBefore(due));
+        return new Item(r.taskId(), sec.id(), sec.title(), r.periodKind(), r.periodKey(), due, k.title(), k.description(),
+                k.links(), k.signals(), k.required(), required, k.frequency(), k.weekday(), k.monthlyRule(), k.monthDay(),
+                k.nth(), wf, wt, r, false, false, so == null ? 999 : so, to == null ? 999 : to);
     }
 
     private static Item fromRow(Row r, OnCallRoutineTemplate.Located loc, LocalDate day, boolean removed, Integer so, Integer to) {
