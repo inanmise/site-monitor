@@ -106,7 +106,9 @@ public final class SqlSensitiveColumns {
         pair(p, "pg_user_mapping", "umoptions");
         pair(p, "pg_user_mappings", "umoptions");
         pair(p, "tech_error_approval_tokens", "token_hash");
-        pair(p, "weekly_reports", "approval_token");
+        // superseded_approval_token: onaya yeniden gönderilince eski bağlantının belirteci (ham) — eski bağlantı nötr sayfa
+        // gösterir; gene de bir bağlantı belirtecidir, maskelenir
+        pair(p, "weekly_reports", "approval_token", "superseded_approval_token");
         pair(p, "audit_log", "session_id");
         // k6 ortam değişkenleri (gizli değerler şifreli ama ad / değer yapısı da maskelenir) + düzenleme taslağı (form
         // içinde düz metin gizli değer taşıyabilir) + şablonların ortam tanımları

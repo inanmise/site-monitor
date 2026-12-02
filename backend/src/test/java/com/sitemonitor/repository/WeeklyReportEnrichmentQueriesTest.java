@@ -2,6 +2,7 @@ package com.sitemonitor.repository;
 
 import com.sitemonitor.model.AppUser;
 import com.sitemonitor.model.WeeklyReport;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -29,7 +30,12 @@ class WeeklyReportEnrichmentQueriesTest {
     @Autowired WeeklyReportRepository reportRepo;
     @Autowired AppUserRepository userRepo;
 
+    /**
+     * Hem önce hem sonra: test işlemi kapalı, yazılanlar KESİNLEŞİR ve aynı Spring bağlamını paylaşan öteki `@DataJpaTest`
+     * sınıflarına sızar (PerformanceProjectionQueriesTest `ux_weekly_report_team_week` tekil dizinine takıldı).
+     */
     @BeforeEach
+    @AfterEach
     void clean() {
         reportRepo.deleteAll();
         userRepo.deleteAll();
