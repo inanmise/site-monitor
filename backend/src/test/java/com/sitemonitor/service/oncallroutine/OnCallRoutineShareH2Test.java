@@ -30,6 +30,9 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
+import java.sql.Connection;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -43,6 +46,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.sql.DataSource;
 
 import static com.sitemonitor.service.oncallroutine.OnCallRoutineTestRig.A;
 import static com.sitemonitor.service.oncallroutine.OnCallRoutineTestRig.B;
@@ -51,6 +55,7 @@ import static com.sitemonitor.service.oncallroutine.OnCallRoutineTestRig.TEAM;
 import static com.sitemonitor.service.oncallroutine.OnCallRoutineTestRig.THU_0930;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -82,6 +87,7 @@ class OnCallRoutineShareH2Test {
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager txm;
     @Autowired NotificationLogRepository logs;
+    @Autowired DataSource dataSource;
 
     OnCallRoutineTestRig rig;
     OnCallRoutineShareService shares;
@@ -439,6 +445,32 @@ class OnCallRoutineShareH2Test {
         assertThat(rig.countEvents(OnCallRoutineCodes.EV_PROBLEM_ASSIGN)).isEqualTo(2);
     }
 
+    @Test
+    @DisplayName("sorumlu 409: güncel sürüm + güncel sorumlu (kart biçimi; kaldırılmışsa null)")
+    void assignConflictCarriesCurrentAssignee() {
+        TeamCtx c = configured();
+        ProblemRow pr = problem(c);
+        ProblemRow a1 = shares.assign(pr, pr.version(), B.id(), A, c);
+        CodedConflictException ex = catchThrowableOfType(CodedConflictException.class,
+                () -> shares.assign(pr, pr.version(), A.id(), A, c));
+        assertThat(ex.getCode()).isEqualTo("CONCURRENT_MODIFICATION");
+        assertThat(ex.getExtra()).containsEntry("current_version", a1.version());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> cur = (Map<String, Object>) ex.getExtra().get("current_assignee");
+        assertThat(cur).containsEntry("user_id", B.id()).containsEntry("name", "Kişi B").containsEntry("deleted", false)
+                .containsEntry("is_me", false);
+        // B oturumundan bakınca "ben"
+        CodedConflictException asB = catchThrowableOfType(CodedConflictException.class,
+                () -> shares.assign(pr, pr.version(), null, B, c));
+        assertThat(((Map<?, ?>) asB.getExtra().get("current_assignee")).get("is_me")).isEqualTo(true);
+        // kaldırılınca null (anahtar VAR — istemci bunu "kaldırıldı" diye okur)
+        ProblemRow cleared = shares.assign(a1, a1.version(), null, A, c);
+        CodedConflictException none = catchThrowableOfType(CodedConflictException.class,
+                () -> shares.assign(a1, a1.version(), B.id(), A, c));
+        assertThat(none.getExtra()).containsKey("current_assignee").containsEntry("current_version", cleared.version());
+        assertThat(none.getExtra().get("current_assignee")).isNull();
+    }
+
     // ── Z5 — yanıtlar ─────────────────────────────────────────────────────────────────────────
 
     @Test
@@ -574,6 +606,45 @@ class OnCallRoutineShareH2Test {
     }
 
     @Test
+    @DisplayName("kart bildirilenleri: çok bildirilen sorun ya da aynı kişiye defalarca bildirim başka sorunu / kişiyi dışarıda bırakmaz")
+    void cardRecipientsNotCrowdedOut() {
+        String at = "2026-11-26T06:31:00";
+        long pa = 7_000_001L;
+        long pb = 7_000_002L;
+        // B sorunu: tek alıcı, EN ESKİ satır
+        Long sb = rig.shares.insertShare(TEAM, "SHARE", "PROBLEM", pb, null, "d1", "2026-11-26", "İkinci", "LOW",
+                null, null, null, null, A.id(), A.name(), at);
+        rig.shares.insertRecipient(sb, TEAM, "SHARE", pb, D_EXTERNAL, "Dış Kişi", true, "PENDING", null, null, "PENDING", null, at);
+        // A sorunu: önce C (eski), sonra B'ye 100 kez, sonra 25 farklı kişiye (en yeniler)
+        Long sa = rig.shares.insertShare(TEAM, "SHARE", "PROBLEM", pa, null, "d1", "2026-11-26", "Birinci", "HIGH",
+                null, null, null, null, A.id(), A.name(), at);
+        rig.shares.insertRecipient(sa, TEAM, "SHARE", pa, C_PASSIVE, "Pasif Kişi", false, "PENDING", null, null, "PENDING", null, at);
+        for (int i = 0; i < 100; i++) {
+            rig.shares.insertRecipient(sa, TEAM, "SHARE", pa, B.id(), "Kişi B", false, "PENDING", null, null, "PENDING", null, at);
+        }
+        List<OnCallRoutineShareStore.CardRecipient> two = rig.shares.cardRecipients(List.of(pa, pb), 20);
+        // eski "en yeni 80 satır" sınırı B sorununu da C'yi de düşürüyordu
+        assertThat(two).filteredOn(r -> r.problemId().equals(pb)).extracting(OnCallRoutineShareStore.CardRecipient::userId)
+                .containsExactly(D_EXTERNAL);
+        assertThat(two).filteredOn(r -> r.problemId().equals(pa)).extracting(OnCallRoutineShareStore.CardRecipient::userId)
+                .containsExactly(B.id(), C_PASSIVE);
+        // kişi başına EN YENİ satır: B'nin 100 satırından en büyük kimlikli olan
+        Long newestB = jdbc.queryForObject("SELECT MAX(id) FROM oncall_routine_share_recipients WHERE problem_id = ? AND user_id = ?",
+                Long.class, pa, B.id());
+        assertThat(two).filteredOn(r -> r.problemId().equals(pa) && r.userId().equals(B.id()))
+                .extracting(OnCallRoutineShareStore.CardRecipient::id).containsExactly(newestB);
+        for (long u = 9_100L; u < 9_125L; u++) {
+            rig.shares.insertRecipient(sa, TEAM, "SHARE", pa, u, "Kişi " + u, false, "PENDING", null, null, "PENDING", null, at);
+        }
+        List<OnCallRoutineShareStore.CardRecipient> capped = rig.shares.cardRecipients(List.of(pa, pb), 20);
+        // sorun başına en çok 20 kişi (en yeniler), en yeniden eskiye; B sorunu yine görünür
+        assertThat(capped).filteredOn(r -> r.problemId().equals(pa)).hasSize(20)
+                .extracting(OnCallRoutineShareStore.CardRecipient::userId).first().isEqualTo(9_124L);
+        assertThat(capped).filteredOn(r -> r.problemId().equals(pb)).hasSize(1);
+        assertThat(rig.shares.cardRecipients(List.of(pa), 0)).isEmpty();
+    }
+
+    @Test
     @DisplayName("seçenekler: üyeler, nöbetçi yok, yöneticiler, görev ilgili kişileri (silinmiş dahil), kalıplar, sınırlar")
     void options() {
         TeamCtx c = configured();
@@ -584,5 +655,81 @@ class OnCallRoutineShareH2Test {
         List<Map<String, Object>> managers = (List<Map<String, Object>>) o.get("managers");
         assertThat(managers).singleElement().satisfies(m -> assertThat(m).containsEntry("user_id", B.id()).containsEntry("role", "LEADER"));
         assertThat(o).containsEntry("sent_last_hour", 0);
+    }
+
+    /** JDBC deyim sayacı: bağlantı üzerinden açılan her deyimi sayar (prepareStatement / createStatement / prepareCall). */
+    static DataSource counting(DataSource ds, AtomicInteger n) {
+        return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class},
+                (proxy, m, args) -> {
+                    Object r = invoke(ds, m, args);
+                    if (r instanceof Connection con && m.getName().equals("getConnection")) {
+                        return Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class},
+                                (p2, m2, a2) -> {
+                                    String name = m2.getName();
+                                    if (name.equals("prepareStatement") || name.equals("createStatement") || name.equals("prepareCall")) {
+                                        n.incrementAndGet();
+                                    }
+                                    return invoke(con, m2, a2);
+                                });
+                    }
+                    return r;
+                });
+    }
+
+    static Object invoke(Object target, java.lang.reflect.Method m, Object[] args) throws Throwable {
+        try {
+            return m.invoke(target, args);
+        } catch (InvocationTargetException e) {
+            throw e.getCause();
+        }
+    }
+
+    @Test
+    @DisplayName("sorgu sayısı sabit: kart alanları, gelen kutusu ve yanıtlar sorun / satır sayısından bağımsız")
+    void queryCountsAreConstant() {
+        TeamCtx c = configured();
+        AtomicInteger n = new AtomicInteger();
+        OnCallRoutineShareStore counted = new OnCallRoutineShareStore(new JdbcTemplate(counting(dataSource, n)));
+        OnCallRoutineShareService viaCounted = new OnCallRoutineShareService(counted, rig.store, rig.svc, rig.users, rig.teams, txm);
+        Perms pb = new Perms(true, false, false, true, B.id(), (x, y) -> false);
+        OnCallRoutineShareStore original = rig.svc.shareStore;
+        int[] cards = new int[2];
+        int[] inbox = new int[2];
+        int[] comments = new int[2];
+        try {
+            rig.svc.shareStore = counted;
+            for (int round = 0; round < 2; round++) {
+                int problems = round == 0 ? 1 : 12;
+                for (int i = 0; i < problems; i++) {
+                    ProblemRow pr = rig.svc.createProblem(c, THU, "d1", "DAY", "2026-11-26", "HIGH", "Sorun " + round + "-" + i,
+                            false, A).problem();
+                    String at = "2026-11-26T06:3" + i % 10 + ":00";
+                    Long sid = rig.shares.insertShare(TEAM, "SHARE", "PROBLEM", pr.id(), null, "d1", "2026-11-26", "Sorun", "HIGH",
+                            null, null, null, null, A.id(), A.name(), at);
+                    for (long u : new long[] {B.id(), D_EXTERNAL, C_PASSIVE}) {
+                        rig.shares.insertRecipient(sid, TEAM, "SHARE", pr.id(), u, "Kişi " + u, u == D_EXTERNAL, "PENDING", null, null,
+                                "PENDING", null, at);
+                    }
+                    rig.shares.insertComment(pr.id(), TEAM, "Bakıyorum " + i, A.id(), A.name(), at);
+                }
+                List<ProblemRow> list = rig.store.openProblems(TEAM, 200);
+                n.set(0);
+                rig.svc.problemsWire(c, pb, list, THU);
+                cards[round] = n.get();
+                n.set(0);
+                viaCounted.inbox(B.id(), false);
+                inbox[round] = n.get();
+                n.set(0);
+                viaCounted.comments(list.get(0), B.id());
+                comments[round] = n.get();
+            }
+        } finally {
+            rig.svc.shareStore = original;
+        }
+        // 1 sorun ile 13 sorun (39 alıcı satırı) aynı sayıda deyim: kart 3 (yanıt sayıları, bildirilenler, görülmemiş),
+        // gelen kutusu 2 (satırlar + görülmemiş sayısı; takım adları depo dışında), yanıtlar 1
+        assertThat(cards).containsExactly(3, 3);
+        assertThat(inbox).containsExactly(2, 2);
+        assertThat(comments).containsExactly(1, 1);
     }
 }

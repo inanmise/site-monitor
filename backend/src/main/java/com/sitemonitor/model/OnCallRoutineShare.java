@@ -16,7 +16,9 @@ import lombok.NoArgsConstructor;
         indexes = {
                 @Index(name = "idx_ors_problem", columnList = "problem_id, id"),
                 @Index(name = "idx_ors_sender_created", columnList = "sender_id, created_at"),
-                @Index(name = "idx_ors_team_created", columnList = "team_id, created_at")
+                @Index(name = "idx_ors_team_created", columnList = "team_id, created_at"),
+                // görev notu için "10 dk içinde bildirildi mi" (item_id)
+                @Index(name = "idx_ors_item", columnList = "item_id, id")
         })
 @Data
 @NoArgsConstructor

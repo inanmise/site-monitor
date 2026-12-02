@@ -62,10 +62,11 @@ export default function RoutineGuide() {
   if (!open) {
     return (
       <div data-slot="or-guide" data-open="false" className="flex min-w-0">
-        <Button type="button" variant="ghost" size="sm" className="h-auto min-h-9 whitespace-normal text-left pointer-coarse:min-h-10"
+        <Button type="button" variant="ghost" size="sm"
+          className="h-auto min-h-9 min-w-0 max-w-full shrink whitespace-normal text-left pointer-coarse:min-h-10"
           data-slot="or-guide-show" aria-expanded="false" onClick={() => set(true)}>
           <BookOpen aria-hidden="true" />
-          <span className="[overflow-wrap:anywhere]">{t('or.guide.show')}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{t('or.guide.show')}</span>
           <ChevronDown aria-hidden="true" />
         </Button>
       </div>

@@ -19,7 +19,7 @@ import SearchableSelect from '../../ui/SearchableSelect.jsx'
 import { useToast } from '../../ui/Toast.jsx'
 import { codeOf, thrownResult } from '../routineModel.js'
 import { PersonName, serverText } from '../routineUi.jsx'
-import { assigneeOf, isOldServer } from './shareModel.js'
+import { assigneeOf, conflictProblem, isOldServer } from './shareModel.js'
 
 const ACTION = 'pointer-coarse:min-h-10'
 /** Sunucu bu değeri oturumdaki kişi olarak çözer ("Kendime ata" — üye listesini okumadan). */
@@ -82,8 +82,16 @@ export default function ProblemAssignee({ teamId, problem, canWork = false, onCh
     }
     const code = codeOf(res)
     if (code === 'CONCURRENT_MODIFICATION') {
-      // Sunucu yalnız `current_version` döner: üst bileşen sorunu sessizce yeniden okur (seçim kutusu açık kalır;
-      // yeni sürümle yeniden kaydedilebilir)
+      const fresh = conflictProblem(cur, res)
+      if (fresh) {
+        // Sunucu güncel sorumluyu + sürümü döndü: kart yeniden okumadan güncellenir, kimin atandığı söylenir (seçim kutusu
+        // açık kalır; yeni sürümle yeniden kaydedilebilir)
+        onChange(fresh)
+        const who = assigneeOf(fresh)
+        toast.info(who ? t('or.assign.changedTo', who.name || t('or.assign.unnamed')) : t('or.assign.clearedMeanwhile'))
+        return
+      }
+      // Eski sunucu (yalnız `current_version`): üst bileşen sorunu sessizce yeniden okur
       onChange(res.current?.id != null ? res.current : { ...cur })
       toast.info(t('or.assign.changedMeanwhile'))
       return

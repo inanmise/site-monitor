@@ -565,4 +565,45 @@ class OnCallRoutineControllerTest {
                 .satisfies(e -> assertThat(codeOf(e)).isEqualTo("ROUTINE_MODULE_HIDDEN"));
         assertThat(rig.store.team(TEAM).deleted()).isFalse();
     }
+
+    @Test
+    @DisplayName("hazır mesaj kalıplarını yalnız takım yöneticisi / genel yönetici değiştirir; üye aynı listeyle diğer ayarları kaydeder")
+    void messageTemplatesManagerOnly() {
+        configure();
+        // Şablon ve ayar düzenleme yetkisi olan ama takımı YÖNETMEYEN üye
+        MockHttpSession editor = member(12, TEAM, "TEAM_ADMIN");
+        editor.setAttribute("manageTeamIds", List.of());
+        Map<String, Object> change = new HashMap<>();
+        change.put("version", settingsVersion());
+        change.put("settings", Map.of("message_templates", List.of("Sabah ilk iş bakabilir misin?")));
+        assertThatThrownBy(() -> ctrl.saveSettings(TEAM, change, editor, new MockHttpServletRequest()))
+                .isInstanceOf(CodedForbiddenException.class)
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("MESSAGE_TEMPLATES_MANAGER_ONLY"));
+        assertThat(auditCount(OnCallRoutineCodes.AUDIT_SETTINGS_SAVE)).isZero();
+
+        // Aynı (boş) listeyi gönderen üye diğer ayarları kaydedebilir
+        Map<String, Object> same = new HashMap<>();
+        same.put("version", settingsVersion());
+        same.put("settings", Map.of("message_templates", List.of(), "enabled", true));
+        data(ctrl.saveSettings(TEAM, same, editor, new MockHttpServletRequest()));
+
+        // Takımın yöneticisi değiştirir; denetim yazılır
+        Map<String, Object> byManager = new HashMap<>();
+        byManager.put("version", settingsVersion());
+        byManager.put("settings", Map.of("message_templates", List.of("Sabah ilk iş bakabilir misin?")));
+        data(ctrl.saveSettings(TEAM, byManager, member(13, TEAM, "TEAM_ADMIN"), new MockHttpServletRequest()));
+        assertThat(auditCount(OnCallRoutineCodes.AUDIT_SETTINGS_SAVE)).isPositive();
+        assertThat(rig.store.team(TEAM).settingsJson()).contains("Sabah ilk iş bakabilir misin?");
+
+        // Kayıtlı listeyle aynısını gönderen yönetici olmayan üye de engellenmez
+        Map<String, Object> keep = new HashMap<>();
+        keep.put("version", settingsVersion());
+        keep.put("settings", Map.of("message_templates", List.of("Sabah ilk iş bakabilir misin?"), "enabled", true));
+        data(ctrl.saveSettings(TEAM, keep, editor, new MockHttpServletRequest()));
+    }
+
+    int settingsVersion() {
+        Integer v = jdbc.queryForObject("SELECT settings_version FROM oncall_routine_teams WHERE team_id = ?", Integer.class, TEAM);
+        return v == null ? 0 : v;
+    }
 }

@@ -422,25 +422,22 @@ public class OnCallRoutineShareStore {
 
     /**
      * Sorunların elle bildirim + atama alıcıları — sorun + kişi başına EN YENİ satır, sorun başına en çok {@code perProblem}
-     * kişi (tek sınırlı sorgu: en yeni {@code problemIds × perProblem × 2} satır okunur).
+     * kişi (en yeni kişiler). Tek sorgu, sıralama veritabanında (pencere işlevleri): çok bildirilen bir sorun ya da aynı kişiye
+     * defalarca bildirim başka sorunların / kişilerin satırlarını dışarıda BIRAKMAZ (eski "en yeni N satır" sınırı bırakıyordu
+     * — kart "kimseye bildirilmedi" gösteriyordu). {@code idx_orsr_problem (problem_id, id)} ile okunur.
      */
     public List<CardRecipient> cardRecipients(Collection<Long> problemIds, int perProblem) {
-        if (problemIds == null || problemIds.isEmpty()) return List.of();
+        if (problemIds == null || problemIds.isEmpty() || perProblem <= 0) return List.of();
         RowMapper<CardRecipient> m = (rs, n) -> new CardRecipient(lng(rs, "id"), lng(rs, "problem_id"), lng(rs, "user_id"),
                 rs.getString("user_name"), Boolean.TRUE.equals(rs.getObject("external", Boolean.class)), rs.getString("kind"),
                 rs.getString("seen_at"), rs.getString("created_at"));
-        List<CardRecipient> all = jdbc.query("SELECT id, problem_id, user_id, user_name, external, kind, seen_at, created_at "
+        return jdbc.query("SELECT id, problem_id, user_id, user_name, external, kind, seen_at, created_at FROM ("
+                + "SELECT x.*, ROW_NUMBER() OVER (PARTITION BY x.problem_id ORDER BY x.id DESC) AS rp FROM ("
+                + "SELECT id, problem_id, user_id, user_name, external, kind, seen_at, created_at, "
+                + "ROW_NUMBER() OVER (PARTITION BY problem_id, user_id ORDER BY id DESC) AS ru "
                 + "FROM oncall_routine_share_recipients WHERE kind IN ('SHARE', 'ASSIGN') AND problem_id IN ("
-                + marks(problemIds.size()) + ") ORDER BY id DESC LIMIT ?", m, concat(problemIds, problemIds.size() * perProblem * 2));
-        Map<Long, Integer> per = new HashMap<>();
-        Set<String> seen = new HashSet<>();
-        List<CardRecipient> out = new ArrayList<>();
-        for (CardRecipient r : all) {
-            if (!seen.add(r.problemId() + ":" + r.userId())) continue;
-            int n = per.merge(r.problemId(), 1, Integer::sum);
-            if (n <= perProblem) out.add(r);
-        }
-        return out;
+                + marks(problemIds.size()) + ")) x WHERE x.ru = 1) y WHERE y.rp <= ? ORDER BY id DESC",
+                m, concat(problemIds, perProblem));
     }
 
     /** Sorun → kişinin görülmemiş satır sayısı. */

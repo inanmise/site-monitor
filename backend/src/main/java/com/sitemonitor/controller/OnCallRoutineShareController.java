@@ -39,6 +39,12 @@ import java.util.function.LongSupplier;
  * kaynak): bildirmek, yanıt yazmak, sorumlu atamak = takımda ÇALIŞMA yetkisi (genel yönetici, takım yöneticisi, üye — paylaşım
  * ve 7/24 asla); yanıtları okumak = rutini okuma; gelen kutusu / "Gördüm" = yalnız kişinin kendi satırları. Silinmiş rutine
  * yazılamaz (409 {@code ROUTINE_DELETED}).
+ *
+ * <p>DİKKAT (karar 2026-12-02): bu sınıf {@link OnCallRoutineController} bean'inin PAKET-İÇİ yardımcılarını
+ * ({@code readable}, {@code perms}, {@code problemCtx}) doğrudan çağırır. Bugün iki denetleyicide de AOP vekili yok (projede
+ * {@code @Aspect} yok, sınıfta {@code @Transactional} yok), çağrı gerçek nesneye gider. Rutin denetleyicisine bir vekil
+ * eklenirse (CGLIB), paket-içi yöntemler vekili atlar ve vekilin alanları boş olur — o gün bu yardımcılar ayrı bir bileşene
+ * (ör. {@code OnCallRoutineAccess}) taşınmalı.
  */
 @RestController
 @RequestMapping("/api/oncall-routines")

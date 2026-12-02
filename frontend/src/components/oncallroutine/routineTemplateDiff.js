@@ -3,7 +3,9 @@
  *
  * <p>İki şablon (`{ sections: [{ id, title, window_from, window_to, tasks: [...] }] }`) karşılaştırılır; kimlikler
  * kalıcıdır (`s-…` / `t-…`), eşleştirme kimlikle yapılır. Sonuç: bölümler ve görevler için eklenen / silinen / adı
- * değişen / taşınan, görevlerde sıklık, zorunlu, etkin, açıklama, zaman aralığı, bağlantılar ve canlı sayaçlar.
+ * değişen / taşınan, görevlerde sıklık, zorunlu, etkin, açıklama, zaman aralığı, bağlantılar, canlı sayaçlar ve "İlgili kişiler"
+ * (`contact_user_ids`, 2026-12-02: eklenen / çıkarılan kişi SAYISI; adı bilinen kişiler — çağıranın verdiği `names` haritası —
+ * adlarıyla, bilinmeyenler yalnız sayıyla).
  *
  * <p>GİZLİLİK: bağlantılar yalnız ETİKET + ANA MAKİNE (host) olarak döner — tam adres asla (bağlantılarda belirteç
  * olabilir; sürüm geçmişi takımın herkesine açık). "Taşındı": ortak öğelerin sırası en uzun artan alt dizi (LIS) ile
@@ -102,17 +104,31 @@ function emptyDiff() {
     sections: { added: [], removed: [], renamed: [], moved: [], window: [] },
     tasks: {
       added: [], removed: [], renamed: [], moved: [], frequency: [], required: [], active: [], description: [],
-      window: [], links: [], signals: [],
+      window: [], links: [], signals: [], contacts: [],
     },
     count: 0,
   }
 }
 
+/** Görevin ilgili kişi anahtarları (opak kimlik metni; boş / yinelenen / geçersiz düşer). */
+function contactKeys(task) {
+  const raw = Array.isArray(task?.contact_user_ids) ? task.contact_user_ids : []
+  const out = new Set()
+  for (const v of raw) {
+    if (v == null || (typeof v !== 'string' && typeof v !== 'number')) continue
+    const k = String(v).trim()
+    if (k) out.add(k)
+  }
+  return out
+}
+
 /**
  * İki şablonun farkı. `prev` null / boş olabilir (ilk sürüm → her şey "eklendi").
+ * @param {object} [opts]
+ * @param {Map<string, string>} [opts.names] — ilgili kişi kimliği (metin) → ad; verilmezse yalnız sayılar.
  * @returns {{sections: object, tasks: object, count: number}}
  */
-export function diffTemplates(prev, next) {
+export function diffTemplates(prev, next, { names = null } = {}) {
   const d = emptyDiff()
   const ps = sectionsOf(prev)
   const ns = sectionsOf(next)
@@ -167,6 +183,17 @@ export function diffTemplates(prev, next) {
       const sAdd = [...nsig].filter((k) => !psig.has(k))
       const sRem = [...psig].filter((k) => !nsig.has(k))
       if (sAdd.length || sRem.length) d.tasks.signals.push({ id: t.id, title, added: sAdd, removed: sRem })
+      const pc = contactKeys(p)
+      const nc = contactKeys(t)
+      const cAdd = [...nc].filter((k) => !pc.has(k))
+      const cRem = [...pc].filter((k) => !nc.has(k))
+      if (cAdd.length || cRem.length) {
+        const named = (keys) => keys.map((k) => (names && typeof names.get === 'function' ? names.get(k) : null))
+          .filter((n) => typeof n === 'string' && n.trim())
+        d.tasks.contacts.push({
+          id: t.id, title, added: cAdd.length, removed: cRem.length, added_names: named(cAdd), removed_names: named(cRem),
+        })
+      }
     }
   }
   for (const [id, { task, sectionId }] of pTasks) {

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  addIds, assignedToMe, assigneeOf, chipGroups, hasId, hourText, isOldServer, notifiedRows, pickableId, reasonKey,
+  addIds, assignedToMe, assigneeOf, chipGroups, conflictProblem, hasId, hourText, isOldServer, notifiedRows, pickableId, reasonKey,
   searchable, selectedPeople, shareBody, shareFromUrl, shareSummary, stampText, toggleId,
 } from '../components/oncallroutine/share/shareModel.js'
 
@@ -101,6 +101,19 @@ describe('shareModel', () => {
     expect(assigneeOf({ assignee: { user_id: null, name: 'Eski Kişi', deleted: true } })).toMatchObject({ deleted: true, userId: null })
     const list = [{ id: 1, assignee: { is_me: true } }, { id: 2, assignee: null }, { id: 3 }]
     expect(assignedToMe(list).map((p) => p.id)).toEqual([1])
+  })
+
+  it('conflictProblem: 409 güncel sorumlu + sürüm; alan yoksa (eski sunucu) null', () => {
+    const pr = { id: 9, version: 2, assignee: null, status: 'OPEN' }
+    const cur = { user_id: 'u-7', name: 'Selin', active: true, deleted: false, is_me: false }
+    expect(conflictProblem(pr, { code: 'CONCURRENT_MODIFICATION', current_version: 5, current_assignee: cur }))
+      .toEqual({ id: 9, version: 5, assignee: cur, status: 'OPEN' })
+    expect(conflictProblem(pr, { current_version: 6, current_assignee: null })).toEqual({ ...pr, version: 6, assignee: null })
+    expect(conflictProblem(pr, { current_version: 6 })).toBeNull()          // eski sunucu: yeniden okumaya düş
+    expect(conflictProblem(pr, { current_assignee: 'bozuk' })).toBeNull()
+    expect(conflictProblem(pr, { current_assignee: cur }).version).toBe(2)   // sürüm yoksa eldeki kalır
+    expect(conflictProblem(null, { current_assignee: cur })).toBeNull()
+    expect(conflictProblem(pr, null)).toBeNull()
   })
 
   it('chipGroups: nöbetçi / yöneticiler / ilgili kişiler; kendisi, pasif ve silinmiş ilgili kişi çıkar', () => {

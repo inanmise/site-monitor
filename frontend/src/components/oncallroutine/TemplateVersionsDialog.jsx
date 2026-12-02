@@ -47,6 +47,25 @@ function DiffLine({ kind, children }) {
   )
 }
 
+/**
+ * "İlgili kişiler" değişikliği: adı bilinenler adıyla, kalanlar sayıyla ("+ Ayşe · + 2 kişi daha · − 1 kişi").
+ * Adlar yalnız sürüm penceresine verilen güncel şablonun kişi listesinden gelir; eski sürümde kalmış kişinin adı bilinmez.
+ */
+export function contactParts(t, x) {
+  const side = (sign, names, count) => {
+    const list = (Array.isArray(names) ? names : []).map((n) => `${sign} ${n}`)
+    const rest = Math.max(0, (Number(count) || 0) - list.length)
+    if (rest > 0) {
+      const text = list.length
+        ? (rest === 1 ? t('or.tpl.ver.contactsMore.one', rest) : t('or.tpl.ver.contactsMore', rest))
+        : (rest === 1 ? t('or.tpl.ver.contactsCount.one', rest) : t('or.tpl.ver.contactsCount', rest))
+      list.push(`${sign} ${text}`)
+    }
+    return list
+  }
+  return [...side('+', x.added_names, x.added), ...side('−', x.removed_names, x.removed)]
+}
+
 /** Farkı okunur satırlara çevirir. */
 function DiffView({ diff }) {
   const t = useT()
@@ -96,6 +115,9 @@ function DiffView({ diff }) {
       ]
       return <DiffLine key={`ts-${x.id}`} kind="changed">{t('or.tpl.ver.taskSignals', x.title, parts.join(' · '))}</DiffLine>
     }),
+    ...(tk.contacts || []).map((x) => (
+      <DiffLine key={`tc-${x.id}`} kind="changed">{t('or.tpl.ver.taskContacts', x.title, contactParts(t, x).join(' · '))}</DiffLine>
+    )),
   ]
   if (!sectionRows.length && !taskRows.length) {
     return <p data-slot="or-tpl-ver-nodiff" className="text-sm text-muted-foreground">{t('or.tpl.ver.noDiff')}</p>
@@ -118,7 +140,7 @@ function DiffView({ diff }) {
   )
 }
 
-export default function TemplateVersionsDialog({ open, onClose, teamId, currentVersion, onLoadVersion, canLoad = true }) {
+export default function TemplateVersionsDialog({ open, onClose, teamId, currentVersion, onLoadVersion, canLoad = true, contactNames = null }) {
   const t = useT()
   const [list, setList] = useState({ loading: false, error: null, info: null, items: null })
   const [selected, setSelected] = useState(null)
@@ -213,8 +235,8 @@ export default function TemplateVersionsDialog({ open, onClose, teamId, currentV
     if (sel?.status !== 'ok') return null
     if (prevVersion != null && prev?.status !== 'ok') return null
     if (prevUnknown) return null
-    return diffTemplates(prevVersion != null ? prev.data.template : null, sel.data.template)
-  }, [sel, prev, prevVersion, prevUnknown])
+    return diffTemplates(prevVersion != null ? prev.data.template : null, sel.data.template, { names: contactNames })
+  }, [sel, prev, prevVersion, prevUnknown, contactNames])
 
   const choose = (v) => {
     setSelected(v)

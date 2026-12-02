@@ -577,6 +577,12 @@ export default function RoutineTemplateEditor({
     for (const p of meta?.contactPeople || []) if (p && p.user_id != null) m.set(String(p.user_id), p)
     return m
   }, [meta?.contactPeople])
+  // Sürüm farkı için kimlik → ad (yalnız adı okunabilen kişiler; bilinmeyen kişi farkta sayıyla görünür)
+  const contactNames = useMemo(() => {
+    const m = new Map()
+    for (const [k, p] of contactPeople) if (typeof p?.name === 'string' && p.name.trim()) m.set(k, p.name)
+    return m
+  }, [contactPeople])
   // Eski sunucu (contact_people yok) seçiciyi göstermez — kayıtta alan düşer ve kişi listesi okunamaz
   const contactsTeamId = meta && Array.isArray(meta.contactPeople) ? teamId : null
 
@@ -1297,7 +1303,7 @@ export default function RoutineTemplateEditor({
       <WikiImportDialog open={importOpen} onClose={() => setImportOpen(false)} draftSections={sections}
         lang={lang === 'en' ? 'en' : 'tr'} limits={limits} onImport={onImport} />
       <TemplateVersionsDialog open={versionsOpen} onClose={() => setVersionsOpen(false)} teamId={teamId}
-        currentVersion={meta?.version ?? null} canLoad={editable} onLoadVersion={onLoadVersion} />
+        currentVersion={meta?.version ?? null} canLoad={editable} onLoadVersion={onLoadVersion} contactNames={contactNames} />
     </div>
   )
 }

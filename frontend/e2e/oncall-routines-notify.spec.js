@@ -233,6 +233,36 @@ for (const vp of VIEWPORTS) {
       await finish(page, st, `assignee-comments-${vp.name}`)
     })
 
+    test('düzenleme penceresi geçmiş günün notu: not salt okunur ama "Notify" var; kaynak ITEM_NOTE', async ({ page }) => {
+      test.setTimeout(120_000)
+      const { st, box } = await boot(page)
+      const past = '2026-11-18'   // bugünden 8 gün önce — 7 günlük pencerenin dışında (TOO_OLD)
+      st.items.set(`DAY:${past}:t-batch`, {
+        state: 'DONE', state_by_name: OR_MEHMET.name, state_at: `${past}T06:30:00Z`, skip_reason: null, version: 3,
+        note: 'Mutabakat işi 40 dk gecikti; ilgili ekibe bilgi verildi, ertesi gün izlenecek.', note_version: 2,
+        note_by_name: OR_MEHMET.name, note_at: `${past}T06:31:00Z`,
+      })
+      await page.goto(`/?tab=oncallroutines&or_day=${past}`)
+      const batch = page.locator(`[data-slot="or-task"][data-key="DAY:${past}:t-batch"]`)
+      await expect(batch).toBeVisible({ timeout: 30_000 })
+      await batch.locator('[data-slot="or-task-note-toggle"]').click()
+      await expect(batch.locator('[data-slot="or-task-note"] textarea')).toHaveAttribute('readonly', '')
+      const notify = batch.locator('[data-slot="or-task-note-notify"]')
+      await expect(notify).toBeVisible()
+      await checkLayout(page, `past note notify ${vp.name}`, PAGE)
+      await notify.click()
+      const dlg = page.locator('[data-slot="or-share-dialog"]')
+      await expect(dlg).toHaveAttribute('data-state', 'ok', { timeout: 15_000 })
+      await dlg.locator('[data-slot="or-share-member"]').filter({ hasText: OR_SELIN.name }).click()
+      await page.locator('[data-slot="or-share-send"]').click()
+      await expect(page.locator('[data-slot="or-share-result"]')).toBeVisible({ timeout: 15_000 })
+      expect(box.shares).toHaveLength(1)
+      expect(box.shares[0]).toMatchObject({ source: 'ITEM_NOTE', user_ids: [OR_SELIN.user_id] })
+      expect(box.shares[0].item_id).toEqual(expect.any(Number))
+      await page.locator('[data-slot="or-share-done"]').click()
+      await finish(page, st, `past-note-${vp.name}`)
+    })
+
     test('"Shared with me": görülmemiş sayısı; "Mark as seen" işaretler; "Open" soruna gider', async ({ page }) => {
       test.setTimeout(120_000)
       const { st, box } = await boot(page)

@@ -161,7 +161,7 @@ export default function WeekView({ teamId, week = null, onWeekChange, onOpenDay,
     const ctx = weekContextDate(days, item, minDate)
     return (
       <TaskRow key={key} item={item} today={todayRow?.date || null} nowMs={nowMs} contextDate={ctx} teamId={teamId}
-        editable={canWork && !!ctx} canEditTemplate={canEditTemplate} panel={panel?.key === key ? panel.panel : null}
+        editable={canWork && !!ctx} canShare={!!canWork} canEditTemplate={canEditTemplate} panel={panel?.key === key ? panel.panel : null}
         onToggle={onToggle} onSkip={onSkip} onPanel={onPanel} onNoteSaved={onNoteSaved} onClearNote={onClearNote}
         onProblemCreated={onProblemCreated} onImagesDone={onImagesDone} onEditTemplate={onEditTemplateRow} />
     )

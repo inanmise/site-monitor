@@ -330,10 +330,12 @@ function NoteEditorImpl({
 export const NoteEditor = memo(NoteEditorImpl)
 
 /**
- * Görev notu: çipler "Sorun yok", "Takip ediliyor", "Bilgi verildi"; en fazla 1000 karakter. Kaydedilmiş, boş olmayan not
- * "Kişiye bildir" ile seçilen kişilere iletilebilir (2026-12-02; yazma yetkisi olan, satırı kayıtlı not).
+ * Görev notu: çipler "Sorun yok", "Takip ediliyor", "Bilgi verildi"; en fazla 1000 karakter. KAYITLI, boş olmayan not
+ * "Kişiye bildir" ile seçilen kişilere iletilebilir (2026-12-02). Düğme notun düzenlenebilir olmasına DEĞİL, kişinin takımda
+ * çalışma yetkisine (`canShare` = günün / haftanın `can_work` — paylaşım ucunun sunucu kapısı `requireWork` ile aynı kural)
+ * bağlıdır: düzenleme penceresi geçmiş günün notu da bildirilebilir; salt okunur izleyici (AUDIT, yalnız okuma) bildiremez.
  */
-export default function TaskNote({ teamId, contextDate, item, onSaved, onClose, readOnly }) {
+export default function TaskNote({ teamId, contextDate, item, onSaved, onClose, readOnly, canShare = false }) {
   const t = useT()
   const chips = useMemo(() => [t('or.note.chip.ok'), t('or.note.chip.tracking'), t('or.note.chip.informed')], [t])
   const save = useCallback((note, version) => api.oncallRoutines.saveItemNote(teamId, {
@@ -347,14 +349,17 @@ export default function TaskNote({ teamId, contextDate, item, onSaved, onClose, 
       chips={chips}
       placeholder={t('or.note.taskPlaceholder')} />
   )
-  const shareable = !readOnly && item.item_id != null && String(item.note || '').trim() !== ''
-  if (!shareable) return editor
+  const shareable = !!canShare && item.item_id != null && String(item.note || '').trim() !== ''
+  // Sarmalayıcı HER ZAMAN aynı: ilk not kaydedilince düğme eklenir ama düzenleyici yeniden kurulmaz (yoksa "Kaydedildi"
+  // durumu, odak ve taslak kaybolurdu).
   return (
     <div className="flex min-w-0 flex-col gap-1">
       {editor}
-      <NotifyButton teamId={teamId} slot="or-task-note-notify" taskId={item.task_id}
-        source={{ kind: 'ITEM_NOTE', itemId: item.item_id }}
-        sourceLabel={[item.title, String(item.note).trim().slice(0, 160)].filter(Boolean).join(' — ')} />
+      {shareable && (
+        <NotifyButton teamId={teamId} slot="or-task-note-notify" taskId={item.task_id}
+          source={{ kind: 'ITEM_NOTE', itemId: item.item_id }}
+          sourceLabel={[item.title, String(item.note).trim().slice(0, 160)].filter(Boolean).join(' — ')} />
+      )}
     </div>
   )
 }

@@ -448,13 +448,13 @@ export default function DayView({
     const key = keyOf(item)
     return (
       <TaskRow key={key} item={item} today={sheet?.today} nowMs={nowMs} contextDate={contextDate} teamId={teamId}
-        editable={editable} canEditTemplate={!!sheet?.can_edit_template} signals={liveSignals ? signals : null}
+        editable={editable} canShare={!!sheet?.can_work} canEditTemplate={!!sheet?.can_edit_template} signals={liveSignals ? signals : null}
         signalsLoading={liveSignals && signalsLoading} showSignals={liveSignals}
         panel={panel?.key === key ? panel.panel : null}
         onToggle={onToggle} onSkip={onSkip} onPanel={onPanel} onNoteSaved={onNoteSaved} onClearNote={onClearNote}
         onProblemCreated={onProblemCreated} onImagesDone={onImagesDone} onHistory={onHistory} onEditTemplate={onEditTemplateRow} />
     )
-  }, [sheet?.today, sheet?.can_edit_template, nowMs, contextDate, teamId, editable, signals, signalsLoading, panel, liveSignals,
+  }, [sheet?.today, sheet?.can_edit_template, sheet?.can_work, nowMs, contextDate, teamId, editable, signals, signalsLoading, panel, liveSignals,
     onToggle, onSkip, onPanel, onNoteSaved, onClearNote, onProblemCreated, onImagesDone, onHistory, onEditTemplateRow])
 
   // ── Durumlar ──────────────────────────────────────────────────────────────────

@@ -17,7 +17,13 @@ import lombok.NoArgsConstructor;
                 @Index(name = "idx_orsr_share", columnList = "share_id"),
                 @Index(name = "idx_orsr_user_seen", columnList = "user_id, seen_at"),
                 @Index(name = "idx_orsr_state_claimed", columnList = "state, claimed_at"),
-                @Index(name = "idx_orsr_mail_due", columnList = "mail_state, mail_due_at")
+                @Index(name = "idx_orsr_mail_due", columnList = "mail_state, mail_due_at"),
+                // sorun kartı "Bildirilenler" / görülmemiş / önceki alıcılar / yanıt postası aralığı (problem_id IN …)
+                @Index(name = "idx_orsr_problem", columnList = "problem_id, id"),
+                // hatırlatma adayları (son 24 sa aralığı, her tur) + saklama (AGE created_at)
+                @Index(name = "idx_orsr_created", columnList = "created_at"),
+                // takılı hatırlatma (SENDING → UNKNOWN)
+                @Index(name = "idx_orsr_remind", columnList = "remind_state, reminded_at")
         })
 @Data
 @NoArgsConstructor

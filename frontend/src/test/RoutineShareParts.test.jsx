@@ -222,4 +222,27 @@ describe('sorun sorumlusu', () => {
     expect($('or-problem-assignee-actions')).toBeNull()
     expect($('or-problem-assignee-name').textContent).toContain(TR['or.assign.passive'])
   })
+
+  it('409 güncel sorumluyu taşıyorsa kart yeniden okumadan güncellenir ve kimin atandığı söylenir', async () => {
+    const onChange = vi.fn()
+    const current = { user_id: THIRD.user_id, name: THIRD.name, active: true, deleted: false, is_me: false }
+    or().setProblemAssignee.mockResolvedValueOnce(fail(409, 'CONCURRENT_MODIFICATION',
+      { current_version: 7, current_assignee: current, error: 'Başkası değiştirdi.' }))
+    render(<ProblemAssignee teamId={12} problem={problem({ version: 2 })} canWork onChange={onChange} />)
+    await act(async () => { fireEvent.click($('or-problem-assign-me')) })
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ id: 55, version: 7, assignee: current }))
+    await waitFor(() => expect(document.body.textContent).toContain(TR['or.assign.changedTo'].replace('{0}', THIRD.name)))
+    expect(document.body.textContent).not.toContain(TR['or.assign.changedMeanwhile'])
+  })
+
+  it('409 sorumlu kaldırılmışsa (current_assignee: null) "kaldırıldı" der ve kartı boş sorumluyla günceller', async () => {
+    const onChange = vi.fn()
+    or().setProblemAssignee.mockResolvedValueOnce(fail(409, 'CONCURRENT_MODIFICATION', { current_version: 4, current_assignee: null }))
+    render(<ProblemAssignee teamId={12} problem={problem({ version: 2, assignee: { user_id: OTHER.user_id, name: OTHER.name } })}
+      canWork onChange={onChange} />)
+    await act(async () => { fireEvent.click($('or-problem-assign-clear')) })
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ id: 55, version: 4, assignee: null }))
+    await waitFor(() => expect(document.body.textContent).toContain(TR['or.assign.clearedMeanwhile']))
+  })
 })

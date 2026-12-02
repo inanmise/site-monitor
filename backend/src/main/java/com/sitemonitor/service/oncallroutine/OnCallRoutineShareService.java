@@ -581,8 +581,10 @@ public class OnCallRoutineShareService {
             ProblemRow pr = store.lockProblem(current.id());
             if (pr == null) throw OnCallRoutineErrors.problemNotFound();
             if (pr.version() != version) {
+                // Karar (2026-12-02): kart yeniden okumadan güncellensin — güncel sürüm + güncel sorumlu (kart alanıyla aynı biçim)
                 Map<String, Object> extra = new LinkedHashMap<>();
                 extra.put("current_version", pr.version());
+                extra.put("current_assignee", currentAssignee(pr, a.id()));
                 throw OnCallRoutineErrors.concurrent(extra);
             }
             // Aynı kişi → değişiklik yok (silinmiş sorumlunun kalan adı temizlenebilir)
@@ -607,6 +609,31 @@ public class OnCallRoutineShareService {
         });
         if (notify[0]) svc.kickNotices();
         return out;
+    }
+
+    /**
+     * 409 yanıtındaki güncel sorumlu — kart alanı {@code assignee} ile aynı biçim ({@code user_id} opak kimliğe yanıt
+     * kapısında çevrilir). Sorumlu yoksa {@code null}; kişi silinmişse kimlik {@code null}, ad anlık görüntüsü kalır.
+     */
+    Map<String, Object> currentAssignee(ProblemRow pr, Long me) {
+        if (pr.assigneeId() == null) {
+            if (pr.assigneeName() == null || pr.assigneeName().isBlank()) return null;
+            Map<String, Object> gone = new LinkedHashMap<>();
+            gone.put("user_id", null);
+            gone.put("name", pr.assigneeName());
+            gone.put("active", false);
+            gone.put("deleted", true);
+            gone.put("is_me", false);
+            return gone;
+        }
+        AppUser u = users.findById(pr.assigneeId()).orElse(null);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("user_id", u == null ? null : pr.assigneeId());
+        m.put("name", u == null ? pr.assigneeName() : nameOf(u));
+        m.put("active", u != null && Boolean.TRUE.equals(u.getActive()));
+        m.put("deleted", u == null);
+        m.put("is_me", pr.assigneeId().equals(me));
+        return m;
     }
 
     // ═══════════════════════════════════════════════════════════════════════════════════════════

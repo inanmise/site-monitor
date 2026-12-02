@@ -173,6 +173,20 @@ export function assigneeOf(problem) {
   }
 }
 
+/**
+ * Sorumlu atamasının 409 yanıtı (karar 2026-12-02): sunucu `current_assignee` (kart `assignee` biçimi ya da `null`) ve
+ * `current_version` döndüyse güncel sorunu kurar — kart yeniden okumadan güncellenir. Alan YOKSA (eski sunucu) `null`
+ * döner; çağıran yeniden okumaya düşer. `current_version` sayı değilse eldeki sürüm kalır.
+ */
+export function conflictProblem(problem, res) {
+  if (!problem || !res || typeof res !== 'object') return null
+  if (!Object.prototype.hasOwnProperty.call(res, 'current_assignee')) return null
+  const cur = res.current_assignee
+  if (cur !== null && typeof cur !== 'object') return null
+  const version = Number.isInteger(res.current_version) ? res.current_version : problem.version
+  return { ...problem, assignee: cur, version }
+}
+
 /** "Bana atananlar" süzgeci: yalnız sorumlusu oturumdaki kişi olan sorunlar. */
 export function assignedToMe(list) {
   return (Array.isArray(list) ? list : []).filter((p) => p?.assignee?.is_me === true)

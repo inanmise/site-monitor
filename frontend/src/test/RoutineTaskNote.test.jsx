@@ -463,3 +463,43 @@ describe('TaskNote — taslak biçimi ve geri yükleme (inceleme #3)', () => {
     expect(readNoteDraft(null)).toBeNull()
   })
 })
+
+describe('TaskNote — "Kişiye bildir" düğmesi (karar 2026-12-02: çalışma yetkisi + KAYITLI not)', () => {
+  const notify = () => slot('or-task-note-notify')
+
+  it('düzenleme penceresi geçmiş gün (salt okunur editör) ama çalışma yetkisi var → düğme görünür', () => {
+    renderNote({ item_id: 501, note: 'Kuyruk boşaltıldı', note_version: 1 }, { readOnly: true, canShare: true })
+    expect(area()).toHaveAttribute('readonly')
+    expect(notify()).not.toBeNull()
+    expect(notify().textContent).toContain(TR['or.share.notify'])
+  })
+
+  it('salt okunur izleyici (çalışma yetkisi yok) → düğme yok; düzenlenebilir olsa da yok', () => {
+    renderNote({ item_id: 501, note: 'Kuyruk boşaltıldı', note_version: 1 }, { readOnly: true, canShare: false })
+    expect(notify()).toBeNull()
+  })
+
+  it('kayıtlı not yok (satır kimliği ya da metin boş) → düğme yok; yazılmış ama kaydedilmemiş metin düğme açmaz', () => {
+    const { unmount } = renderNote({ item_id: null, note: 'Not var', note_version: 1 }, { canShare: true })
+    expect(notify()).toBeNull()
+    unmount()
+    renderNote({ item_id: 501, note: '   ', note_version: 1 }, { canShare: true })
+    expect(notify()).toBeNull()
+    fireEvent.change(area(), { target: { value: 'Henüz kaydedilmedi' } })
+    expect(notify()).toBeNull()
+  })
+
+  it('ilk not kaydedilince düğme eklenir ama düzenleyici YENİDEN KURULMAZ: "Kaydedildi" durumu ve alan aynı kalır', async () => {
+    save().mockReturnValue(savedResponse('Disk %92, temizlik başlatıldı'))
+    const utils = renderNote({ item_id: 501, note: null, note_version: 0 }, { canShare: true })
+    const before = area()
+    fireEvent.change(before, { target: { value: 'Disk %92, temizlik başlatıldı' } })
+    fireEvent.blur(before)
+    await waitFor(() => expect(status()).toHaveAttribute('data-status', 'saved'))
+    // üst bileşen kaydedilen maddeyle yeniden çizer (gün sayfası onSaved ile maddeyi günceller)
+    rerenderItem(utils, { item_id: 501, note: 'Disk %92, temizlik başlatıldı', note_version: 1 }, { canShare: true })
+    expect(notify()).not.toBeNull()
+    expect(area()).toBe(before)
+    expect(status()).toHaveAttribute('data-status', 'saved')
+  })
+})
