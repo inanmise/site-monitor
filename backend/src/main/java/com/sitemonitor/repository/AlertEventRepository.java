@@ -654,6 +654,141 @@ public interface AlertEventRepository extends JpaRepository<AlertEvent, Long> {
                                           @Param("start") String start, @Param("end") String end, Pageable pageable);
 
     /**
+     * Haftalık raporun "Sistemden ekle → kesintiler" listesi (2026-11-26, P15): {@link #findOutageCalendarRows} ile AYNI dar
+     * sütunlar ve pencere kuralı (haftayla kesişen: {@code created_at < son ∧ (created_at ≥ baş ∨ açık ∨ resolved_at ≥ baş)}),
+     * ama TAKIMA ön süzülmüş — damga takım ya da alan adının envanter SY / UG'si (Alarm Geçmişi listesinin geniş kuralı).
+     * Kesin sahiplik çağıranda ({@code AlertOwnership.ownerTeamIds}). En yeni önce ({@code created_at DESC, id DESC}), tavan
+     * {@code pageable}.
+     *
+     * <p>Tek sorgu yerine ÜÇ ayrık parça (2026-11-26, inceleme D9 — gerçek PostgreSQL planı ile ölçüldü): tek sorgunun
+     * {@code ORDER BY created_at DESC LIMIT} biçimi takımın haftada tavandan az kesintisi olduğunda (olağan durum)
+     * {@code idx_ae_created_at} üzerinde GERİ YÖNLÜ tarama seçiyor ve yılın tüm alarmlarını okuyordu (300 000 satırlık
+     * laboratuvarda 296 949 satır). Parçalar, her biri kendi dizininden, aynı kümeyi verir:
+     * <ol>
+     *   <li>{@link #findWeeklyOutageRowsOpenedIn} — hafta İÇİNDE açılan ({@code baş ≤ created_at < son}; tarama haftayla
+     *   sınırlı);</li>
+     *   <li>{@link #findWeeklyOutageRowsStillOpen} — haftadan ÖNCE açılıp hâlâ açık ({@code resolved = false});</li>
+     *   <li>{@link #findWeeklyOutageRowsResolvedSince} — haftadan önce açılıp hafta başından SONRA çözülen
+     *   ({@code resolved = true ∧ resolved_at ≥ baş}).</li>
+     * </ol>
+     * Birinci parçanın her satırı ({@code created_at ≥ baş}) diğerlerinin her satırından ({@code < baş}) yenidir; sonuç =
+     * birinci parça, ardından ikinci ve üçüncünün sıralı birleşimi, tavanda kesilir ({@link #mergeWeeklyOutageParts}) — tek
+     * sorgunun ilk N satırıyla BİREBİR aynı. Önceki parça tavanı doldurduysa sonrakiler sorulmaz. Her parçanın sorgu sınırı
+     * 5 sn. Bilinen sınır: çok eski bir haftada üçüncü parça o haftadan bu yana çözülen alarmları okur (Kesinti Takvimi ile
+     * aynı pencere kuralı; "Sistemden ekle" düzenleme penceresindeki haftalar için kullanılır).
+     */
+    default List<Object[]> findWeeklyOutageRows(Collection<String> types, Collection<String> contextTypes, Long team,
+                                                String start, String end, Pageable pageable) {
+        int limit = pageable == null || pageable.isUnpaged() ? Integer.MAX_VALUE : pageable.getPageSize();
+        if (limit <= 0) return List.of();
+        List<Object[]> openedIn = findWeeklyOutageRowsOpenedIn(types, contextTypes, team, start, end,
+                org.springframework.data.domain.PageRequest.of(0, limit));
+        int remaining = limit - openedIn.size();
+        if (remaining <= 0) return mergeWeeklyOutageParts(openedIn, List.of(), List.of(), limit);
+        org.springframework.data.domain.Pageable rest = org.springframework.data.domain.PageRequest.of(0, remaining);
+        List<Object[]> stillOpen = findWeeklyOutageRowsStillOpen(types, contextTypes, team, start, rest);
+        List<Object[]> resolvedSince = findWeeklyOutageRowsResolvedSince(types, contextTypes, team, start, rest);
+        return mergeWeeklyOutageParts(openedIn, stillOpen, resolvedSince, limit);
+    }
+
+    /**
+     * Üç parçayı tek sorgunun sırasında birleştirir: hafta içinde açılanlar (zaten sıralı), ardından haftadan önce açılan iki
+     * kolun {@code created_at DESC, id DESC} birleşimi; en çok {@code limit} satır. Satır biçimi
+     * {@link #findWeeklyOutageRows} ile aynı (0 = id, 5 = created_at).
+     */
+    static List<Object[]> mergeWeeklyOutageParts(List<Object[]> openedIn, List<Object[]> stillOpen,
+                                                 List<Object[]> resolvedSince, int limit) {
+        List<Object[]> out = new java.util.ArrayList<>(Math.min(limit, openedIn.size() + stillOpen.size() + resolvedSince.size()));
+        for (Object[] r : openedIn) {
+            if (out.size() >= limit) return out;
+            out.add(r);
+        }
+        List<Object[]> before = new java.util.ArrayList<>(stillOpen.size() + resolvedSince.size());
+        before.addAll(stillOpen);
+        before.addAll(resolvedSince);
+        before.sort(WEEKLY_OUTAGE_ORDER);
+        for (Object[] r : before) {
+            if (out.size() >= limit) break;
+            out.add(r);
+        }
+        return out;
+    }
+
+    /** {@code created_at DESC, id DESC} — tek sorgunun ORDER BY'ı (dizgi karşılaştırması, veritabanıyla aynı ISO biçim). */
+    java.util.Comparator<Object[]> WEEKLY_OUTAGE_ORDER = (a, b) -> {
+        String ca = a[5] == null ? "" : a[5].toString(), cb = b[5] == null ? "" : b[5].toString();
+        int c = cb.compareTo(ca);
+        if (c != 0) return c;
+        long ia = a[0] instanceof Number n ? n.longValue() : Long.MIN_VALUE;
+        long ib = b[0] instanceof Number n ? n.longValue() : Long.MIN_VALUE;
+        return Long.compare(ib, ia);
+    };
+
+    /** Kesinti adayları, 1. parça: hafta içinde açılanlar ({@link #findWeeklyOutageRows}). */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("""
+            SELECT e.id, e.domain, e.alertType, e.alertLevel, e.teamId, e.createdAt, e.resolvedAt, e.resolved,
+                   CASE WHEN e.alertType IN :contextTypes THEN e.contextJson ELSE NULL END
+              FROM AlertEvent e
+             WHERE e.alertType IN :types
+               AND e.createdAt >= :start AND e.createdAt < :end
+               AND (e.teamId = :team OR EXISTS (
+                       SELECT 1 FROM CertificateInventory ti
+                        WHERE ti.domain = e.domain AND (ti.teamId = :team OR ti.ugTeamId = :team)))
+             ORDER BY e.createdAt DESC, e.id DESC
+            """)
+    List<Object[]> findWeeklyOutageRowsOpenedIn(@Param("types") Collection<String> types,
+                                                @Param("contextTypes") Collection<String> contextTypes,
+                                                @Param("team") Long team,
+                                                @Param("start") String start, @Param("end") String end, Pageable pageable);
+
+    /** Kesinti adayları, 2. parça: haftadan önce açılıp hâlâ açık ({@link #findWeeklyOutageRows}). */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("""
+            SELECT e.id, e.domain, e.alertType, e.alertLevel, e.teamId, e.createdAt, e.resolvedAt, e.resolved,
+                   CASE WHEN e.alertType IN :contextTypes THEN e.contextJson ELSE NULL END
+              FROM AlertEvent e
+             WHERE e.alertType IN :types
+               AND e.resolved = false
+               AND e.createdAt < :start
+               AND (e.teamId = :team OR EXISTS (
+                       SELECT 1 FROM CertificateInventory ti
+                        WHERE ti.domain = e.domain AND (ti.teamId = :team OR ti.ugTeamId = :team)))
+             ORDER BY e.createdAt DESC, e.id DESC
+            """)
+    List<Object[]> findWeeklyOutageRowsStillOpen(@Param("types") Collection<String> types,
+                                                 @Param("contextTypes") Collection<String> contextTypes,
+                                                 @Param("team") Long team,
+                                                 @Param("start") String start, Pageable pageable);
+
+    /**
+     * Kesinti adayları, 3. parça: haftadan önce açılıp hafta başından sonra çözülen ({@link #findWeeklyOutageRows}).
+     * {@code resolved} NOT NULL'dır; {@code resolved = true} ikinci parçayla ayrık tutar (açık satırın {@code resolved_at}'i
+     * dolu olsa bile ikinci parçadadır — tek sorgu onu bir kez verirdi).
+     */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("""
+            SELECT e.id, e.domain, e.alertType, e.alertLevel, e.teamId, e.createdAt, e.resolvedAt, e.resolved,
+                   CASE WHEN e.alertType IN :contextTypes THEN e.contextJson ELSE NULL END
+              FROM AlertEvent e
+             WHERE e.alertType IN :types
+               AND e.resolvedAt >= :start
+               AND e.resolved = true
+               AND e.createdAt < :start
+               AND (e.teamId = :team OR EXISTS (
+                       SELECT 1 FROM CertificateInventory ti
+                        WHERE ti.domain = e.domain AND (ti.teamId = :team OR ti.ugTeamId = :team)))
+             ORDER BY e.createdAt DESC, e.id DESC
+            """)
+    List<Object[]> findWeeklyOutageRowsResolvedSince(@Param("types") Collection<String> types,
+                                                     @Param("contextTypes") Collection<String> contextTypes,
+                                                     @Param("team") Long team,
+                                                     @Param("start") String start, Pageable pageable);
+
+    /**
      * Alarm Geçmişi listesi. {@code activeFrom} (2026-09-28, "aralıkta aktif olanlar" kipi): verilirse alarm, o andan
      * SONRA hâlâ açıksa ya da o anda/sonrasında çözüldüyse girer — {@code until} ile birlikte "pencereyle KESİŞEN"
      * (açılış ≤ bitiş VE (açık YA DA çözüm ≥ başlangıç)) koşulunu kurar; önceki haftadan devredenler de listelenir.

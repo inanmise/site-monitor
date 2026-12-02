@@ -1,5 +1,6 @@
 import Sparkline from './ui/Sparkline.jsx'
 import { ShieldCheck, CalendarClock, Bell, AlertTriangle, Activity } from 'lucide-react'
+import { cn } from '@/lib/utils'
 
 /** Sayı kartı için hafta-üstü delta (yön + yüzde + iyi/kötü polaritesi). goodWhenUp: artış iyi mi (uptime) kötü mü (alarm). */
 function countDelta(cur, prev, goodWhenUp) {
@@ -11,14 +12,25 @@ function countDelta(cur, prev, goodWhenUp) {
   return { dir, text: pct != null ? `${Math.abs(pct)}%` : `${diff > 0 ? '+' : ''}${diff}`, good: (dir === 'up') === goodWhenUp }
 }
 
-function DeltaTag({ d }) {
+/** Delta etiketi: yön oku + değer; iyi/kötü rengi ek olarak METİNLE de söylenir (renk tek başına bilgi taşımaz). */
+function DeltaTag({ d, t }) {
   if (!d) return null
-  return <span className={`wr-kpi-delta wr-kpi-delta--${d.good ? 'good' : 'bad'}`}>{d.dir === 'up' ? '▲' : '▼'} {d.text}</span>
+  return (
+    <span data-slot="wr-kpi-delta" data-good={d.good ? 'true' : 'false'}
+      className={cn('text-xs font-bold whitespace-nowrap', d.good ? 'text-success' : 'text-destructive')}>
+      {d.dir === 'up' ? '▲' : '▼'} {d.text}
+      <span className="sr-only"> — {t(d.good ? 'wr.kpiDeltaGood' : 'wr.kpiDeltaBad')}</span>
+    </span>
+  )
 }
 
 /**
  * Executive KPI şeridi — canlı cert/alarm/uptime (bu hafta + önceki haftaya delta + 8-hafta sparkline).
  * Veri {@code api.weeklyReports.kpis(id)}'den; delta yalnız windowed kartlarda (dolan/alarm/uptime).
+ *
+ * 2026-11-26 (P13): shadcn / Tailwind'e taşındı (eski `.wr-kpi*` App.css kuralları silindi); veri ve davranış aynı.
+ * Kap genişliğine göre (container query) 1 / 2 / 3 / 5 sütun — dar özet kartında sayılar ezilmez. Test kancaları:
+ * `wr-kpi-strip` (+ `data-state="loading"`), `wr-kpi` (+ `data-key`), `wr-kpi-delta` (+ `data-good`).
  */
 /** Backend snake_case (spring.jackson SNAKE_CASE) → normalize; camelCase fallback güvenlik için. */
 function norm(k) {
@@ -35,7 +47,12 @@ function norm(k) {
 }
 
 export default function WeeklyKpiStrip({ kpis, loading, t }) {
-  if (loading && !kpis) return <div className="wr-kpi-strip wr-kpi-strip--loading">…</div>
+  if (loading && !kpis) {
+    return (
+      <div data-slot="wr-kpi-strip" data-state="loading" role="status"
+        className="mb-5 rounded-xl border bg-card px-4 py-4 text-center text-sm text-muted-foreground">…</div>
+    )
+  }
   if (!kpis?.current) return null
   const c = norm(kpis.current)
   const p = norm(kpis.previous)
@@ -62,23 +79,30 @@ export default function WeeklyKpiStrip({ kpis, loading, t }) {
   ]
 
   return (
-    <div className="wr-kpi-strip">
-      {cards.map((card) => {
-        const Icon = card.icon
-        return (
-          <div key={card.key} className="wr-kpi">
-            <div className="wr-kpi-top"><Icon size={14} className="wr-kpi-icon" /><span className="wr-kpi-label">{card.label}</span></div>
-            <div className="wr-kpi-val">{card.value}</div>
-            <div className="wr-kpi-foot">
-              <DeltaTag d={card.delta} />
-              {card.sub && <span className="wr-kpi-sub">{card.sub}</span>}
-              {card.spark && card.spark.length > 1 && (
-                <span className="wr-kpi-spark"><Sparkline data={card.spark} color={card.sparkColor} width={70} height={20} /></span>
-              )}
+    <div className="@container mb-5">
+      {/* 1 px ayraçlı ızgara: zemin = kenarlık rengi, kartlar kart rengi (gölge / degrade yok) */}
+      <div data-slot="wr-kpi-strip"
+        className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border bg-border @xs:grid-cols-2 @xl:grid-cols-3 @4xl:grid-cols-5">
+        {cards.map((card) => {
+          const Icon = card.icon
+          return (
+            <div key={card.key} data-slot="wr-kpi" data-key={card.key} className="flex min-w-0 flex-col gap-1.5 bg-card px-4 py-3.5">
+              <div className="flex min-w-0 items-start gap-1.5">
+                <Icon aria-hidden="true" className="mt-px size-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 text-[.68rem] font-bold tracking-wider text-muted-foreground uppercase [overflow-wrap:anywhere]">{card.label}</span>
+              </div>
+              <div className="text-4xl leading-none font-light tabular-nums">{card.value}</div>
+              <div className="flex min-h-5 min-w-0 flex-wrap items-center gap-2">
+                <DeltaTag d={card.delta} t={t} />
+                {card.sub && <span className="text-xs text-muted-foreground">{card.sub}</span>}
+                {card.spark && card.spark.length > 1 && (
+                  <span className="ml-auto inline-flex"><Sparkline data={card.spark} color={card.sparkColor} width={70} height={20} /></span>
+                )}
+              </div>
             </div>
-          </div>
-        )
-      })}
+          )
+        })}
+      </div>
     </div>
   )
 }

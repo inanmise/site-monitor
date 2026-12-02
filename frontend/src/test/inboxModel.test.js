@@ -51,10 +51,14 @@ describe('inboxModel', () => {
   })
 
   it('kindMeta: her tür ikon + kutucuk tonu; bilinmeyen tür varsayılana düşer (zil)', () => {
-    for (const k of ['alert_open', 'alert_resolved', 'maintenance_active', 'maintenance_soon', 'weekly_due', 'exception_expired']) {
+    for (const k of ['alert_open', 'alert_resolved', 'maintenance_active', 'maintenance_soon', 'weekly_due', 'weekly_approval', 'weekly_rejected', 'exception_expired']) {
       expect(kindMeta(k).icon).toBeTypeOf('object')
       expect(kindMeta(k).tile).toMatch(/^bg-/)
+      expect(kindMeta(k), k + ' kendi kaydına sahip (varsayılan zile düşmez)').not.toBe(kindMeta('yeni_tur'))
     }
+    // Haftalık rapor (2026-11-26, P5): onay bekleyen ve iade edilen rapor kendi ikonuyla — zil (varsayılan) DEĞİL
+    expect(kindMeta('weekly_approval').icon).not.toBe(kindMeta('yeni_tur').icon)
+    expect(kindMeta('weekly_rejected').icon).not.toBe(kindMeta('weekly_approval').icon)
     expect(kindMeta('yeni_tur').tile).toContain('bg-muted')
     expect(kindMeta('alert_open').tile).not.toMatch(/border-l|inset/)   // sol şerit yok (kalıcı karar)
   })

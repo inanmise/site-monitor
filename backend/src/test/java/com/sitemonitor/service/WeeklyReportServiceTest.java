@@ -76,7 +76,7 @@ class WeeklyReportServiceTest {
         when(teamRepo.findById(2L)).thenReturn(Optional.of(team(2L, "TakimA", "takim@test.com")));
         when(emailService.sendHtml(any(), any(), anyString(), anyString(), any())).thenReturn("SENT");
         when(emailService.buildWeeklyReportSubmittedHtml(any(), any(), any(), any())).thenReturn("<html/>");
-        when(emailService.buildWeeklyReportRejectedHtml(any(), any(), any(), any())).thenReturn("<html/>");
+        when(emailService.buildWeeklyReportRejectedHtml(any(), any(), any(), any(), anyBoolean())).thenReturn("<html/>");
         when(emailService.buildWeeklyReportHtml(any(), any(), any(), any(), anyBoolean())).thenReturn("<html/>");
         when(emailService.buildWeeklyReportHtml(any(), any(), any(), any(), anyBoolean(), any())).thenReturn("<html/>");
         when(emailService.buildWeeklyReportHtml(any(), any(), any(), any(), anyBoolean(), any(), any(), any(), any())).thenReturn("<html/>");
@@ -90,6 +90,9 @@ class WeeklyReportServiceTest {
         AppUser plain = new AppUser();
         plain.setId(10L); plain.setTeamId(2L); plain.setOrgRole("TECH");
         when(userRepo.findById(10L)).thenReturn(Optional.of(plain));
+        // Onay yetkisi yalnız org rolünü okur (inceleme O2 — fotoğraflı tam satır değil)
+        when(userRepo.findOrgRoleById(13L)).thenReturn(List.of("PO"));
+        when(userRepo.findOrgRoleById(10L)).thenReturn(List.of("TECH"));
     }
 
     private static Team team(Long id, String name, String email) {
@@ -141,32 +144,78 @@ class WeeklyReportServiceTest {
         prevReport.setContentJson(prev);
         when(reportRepo.findFirstByTeamIdOrderByReportYearDescWeekNoDesc(2L))
                 .thenReturn(Optional.of(prevReport));
-        when(reportRepo.findByTeamIdAndReportYearAndWeekNo(2L, 2026, 25)).thenReturn(Optional.empty());
+        // Geç giriş kuralı (2026-11-26, P4): USER yalnız düzenleme penceresindeki haftaya rapor açar → bu hafta
+        LocalDate today = WeeklyReportService.today();
+        int y = today.get(WeekFields.ISO.weekBasedYear()), w = today.get(WeekFields.ISO.weekOfWeekBasedYear());
+        when(reportRepo.findByTeamIdAndReportYearAndWeekNo(2L, y, w)).thenReturn(Optional.empty());
 
-        WeeklyReport created = service.create(null, 2026, 25, USER_T2);
+        WeeklyReport created = service.create(null, y, w, USER_T2);
 
         assertThat(created.getStatus()).isEqualTo("DRAFT");
         assertThat(created.getContentJson()).contains("\"total\":0").contains("\"urgent\":0");
         assertThat(created.getContentJson()).contains("https://jira/x").contains("https://jira/y");
         assertThat(created.getContentJson()).contains("İnternet");
         assertThat(created.getContentJson()).doesNotContain("eski not").doesNotContain("detay");
-        assertThat(created.getWeekLabel()).startsWith("2026-W25");
+        assertThat(created.getWeekLabel()).startsWith(String.format("%d-W%02d", y, w));
     }
 
     @Test
     @DisplayName("create: önceki rapor yoksa default şablon; aynı hafta varsa 409")
     void create_defaultTemplate_andDuplicate() {
         when(reportRepo.findFirstByTeamIdOrderByReportYearDescWeekNoDesc(2L)).thenReturn(Optional.empty());
-        when(reportRepo.findByTeamIdAndReportYearAndWeekNo(2L, 2026, 24)).thenReturn(Optional.empty());
+        LocalDate today = WeeklyReportService.today();
+        int y = today.get(WeekFields.ISO.weekBasedYear()), w = today.get(WeekFields.ISO.weekOfWeekBasedYear());
+        when(reportRepo.findByTeamIdAndReportYearAndWeekNo(2L, y, w)).thenReturn(Optional.empty());
 
-        WeeklyReport created = service.create(null, 2026, 24, USER_T2);
+        WeeklyReport created = service.create(null, y, w, USER_T2);
         // Tohum sablonundaki kanal adi URUN VERISI (WeeklyReportService:136) ve bilincli olarak
         // supurulmedi; test onu AYNEN yansitmak zorunda (bkz. kimlik-tarama muafiyet listesi).
         assertThat(created.getContentJson()).contains("Çağrı Merkezi").contains("Web Kanalı");
 
-        when(reportRepo.findByTeamIdAndReportYearAndWeekNo(2L, 2026, 24))
+        when(reportRepo.findByTeamIdAndReportYearAndWeekNo(2L, y, w))
                 .thenReturn(Optional.of(created));
-        assertThatThrownBy(() -> service.create(null, 2026, 24, USER_T2))
+        assertThatThrownBy(() -> service.create(null, y, w, USER_T2))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("DUPLICATE_WEEK");
+    }
+
+    @Test
+    @DisplayName("2026-11-26 (P4): yönetici olmayan pencere DIŞI haftaya rapor açamaz (400 alan week); global yönetici açar; var olan hafta önce DUPLICATE_WEEK")
+    void create_outsideWindow_onlyGlobalAdmin() {
+        when(reportRepo.findFirstByTeamIdOrderByReportYearDescWeekNoDesc(2L)).thenReturn(Optional.empty());
+        LocalDate old = WeeklyReportService.today().minusWeeks(3);
+        int y = old.get(WeekFields.ISO.weekBasedYear()), w = old.get(WeekFields.ISO.weekOfWeekBasedYear());
+        when(reportRepo.findByTeamIdAndReportYearAndWeekNo(2L, y, w)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.create(null, y, w, USER_T2))
+                .isInstanceOf(com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException.class)
+                .hasMessageContaining("global yönetici");
+        try {
+            service.create(null, y, w, USER_T2);
+        } catch (com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException e) {
+            assertThat(e.getFields()).containsOnlyKeys("week");
+        }
+        verify(reportRepo, never()).save(any());
+
+        // İki hafta önce = pencere dışı (yalnız bu ve bir önceki hafta)
+        LocalDate twoAgo = WeeklyReportService.today().minusWeeks(2);
+        int y2 = twoAgo.get(WeekFields.ISO.weekBasedYear()), w2 = twoAgo.get(WeekFields.ISO.weekOfWeekBasedYear());
+        when(reportRepo.findByTeamIdAndReportYearAndWeekNo(2L, y2, w2)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.create(null, y2, w2, TADMIN_T2))
+                .isInstanceOf(com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException.class);
+
+        // Bir önceki hafta pencere içinde
+        LocalDate prev = WeeklyReportService.today().minusWeeks(1);
+        int y1 = prev.get(WeekFields.ISO.weekBasedYear()), w1 = prev.get(WeekFields.ISO.weekOfWeekBasedYear());
+        when(reportRepo.findByTeamIdAndReportYearAndWeekNo(2L, y1, w1)).thenReturn(Optional.empty());
+        assertThat(service.create(null, y1, w1, USER_T2).getStatus()).isEqualTo("DRAFT");
+
+        // Global yönetici pencere dışını açar
+        assertThat(service.create(2L, y, w, ADMIN).getStatus()).isEqualTo("DRAFT");
+
+        // Var olan hafta: DUPLICATE_WEEK pencere hatasından ÖNCE (bugünkü yanıt korunur)
+        when(reportRepo.findByTeamIdAndReportYearAndWeekNo(2L, y, w)).thenReturn(Optional.of(report(9L, 2L, "DRAFT")));
+        assertThatThrownBy(() -> service.create(null, y, w, USER_T2))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("DUPLICATE_WEEK");
     }
@@ -656,7 +705,7 @@ class WeeklyReportServiceTest {
         verify(emailService).sendHtml(eq(new String[]{"takim@test.com"}), isNull(),
                 contains("iade edildi"), anyString(), isNull());
         verify(emailService).buildWeeklyReportRejectedHtml(eq("TakimA"), anyString(),
-                contains("internet kanalı eksik"), eq("PO İki"));
+                contains("internet kanalı eksik"), eq("PO İki"), anyBoolean());
     }
 
     // ── Tekrar işleme: revize (reopen) + tekrar gönder (resend) ───────────────
@@ -949,7 +998,7 @@ class WeeklyReportServiceTest {
         verify(emailService).sendHtml(eq(new String[]{"takim@test.com"}), isNull(),
                 contains("iade edildi"), anyString(), isNull());
         verify(emailService).buildWeeklyReportRejectedHtml(eq("TakimA"), anyString(),
-                contains("Madde 4 eksik"), anyString());
+                contains("Madde 4 eksik"), anyString(), anyBoolean());
     }
 
     @Test
@@ -1019,19 +1068,19 @@ class WeeklyReportServiceTest {
     void approve_fallsBackToAdManager() {
         when(reportRepo.findById(5L)).thenReturn(Optional.of(report(5L, 2L, "PENDING_APPROVAL")));
         when(contactRepo.findByTeamIdAndRoleAndActiveTrue(2L, "MANAGER")).thenReturn(List.of());
-        AppUser member = new AppUser();
-        member.setId(50L); member.setTeamId(2L); member.setActive(true); member.setManagerId(70L);
-        when(userRepo.findByTeamIdOrderByUsernameAsc(2L)).thenReturn(List.of(member));
-        AppUser mgr = new AppUser();
-        mgr.setId(70L); mgr.setActive(true); mgr.setEmail("mudur@example.com"); mgr.setDisplayName("Ali Müdür");
-        when(userRepo.findById(70L)).thenReturn(Optional.of(mgr));
+        // Dar okumalar (inceleme D10): üyelerin müdür kimlikleri tek kolon, müdür satırları tek IN sorgusu
+        when(userRepo.findActiveMemberManagerIds(eq(2L), any())).thenReturn(List.of(70L, 70L));
+        when(userRepo.findActiveContactRowsByIds(any())).thenReturn(
+                List.<Object[]>of(new Object[]{70L, "mudur", "Ali Müdür", "mudur@example.com"}));
 
         Map<String, Object> out = service.approve(5L, PO_T2);
 
         assertThat(((WeeklyReport) out.get("data")).getStatus()).isEqualTo("APPROVED");
         ArgumentCaptor<String[]> toCap = ArgumentCaptor.forClass(String[].class);
         verify(emailService).sendHtml(toCap.capture(), any(), anyString(), anyString(), any());
-        assertThat(toCap.getValue()).contains("mudur@example.com");
+        assertThat(toCap.getValue()).containsExactly("mudur@example.com");   // aynı müdür bir kez
+        verify(userRepo, never()).findByTeamIdOrderByUsernameAsc(any());        // fotoğraflı üye varlıkları okunmaz
+        verify(userRepo, never()).findById(70L);                                 // müdür başına findById yok
     }
 
     @Test
@@ -1398,5 +1447,205 @@ class WeeklyReportServiceTest {
         // 4) hiçbiri → boş
         when(userRepo.findByTeamIdOrderByUsernameAsc(2L)).thenReturn(List.of());
         assertThat(service.resolveManagerPushRecipients(team(3L, "B", null), 3L)).isEmpty();
+    }
+
+    // ── İnceleme M2 (2026-12-02): taşınan notlarda başka raporun görselleri + görsel silme denetimi ─────────────────
+
+    private static final String IMG = WeeklyReportService.IMAGE_PATH;
+
+    @Test
+    @DisplayName("M2 stripForeignImages: kendi görseli kalır, başkasınınki metne döner; bağlantı / dış görsel / satır sonu / tavanlar")
+    void m2_stripForeignImagesRule() {
+        java.util.function.Function<String, String> ph = WeeklyReportService::imageNotCopiedText;
+        // kendi görseli kalır
+        var own = WeeklyReportService.stripForeignImages("a ![Grafik](" + IMG + "5) b", java.util.Set.of(5L), ph);
+        assertThat(own.removed()).isZero();
+        assertThat(own.text()).isEqualTo("a ![Grafik](" + IMG + "5) b");
+        // başkasınınki metne döner (istek yok → Türkçe)
+        var foreign = WeeklyReportService.stripForeignImages("a ![Grafik](" + IMG + "7) b", java.util.Set.of(5L), ph);
+        assertThat(foreign.removed()).isEqualTo(1);
+        assertThat(foreign.text()).isEqualTo("a [Görsel kopyalanmadı: Grafik] b");
+        // ownIds null → her rapor görseli başkasınındır; tam adres + sorgu da sayılır; boş alt metin "Adsız görsel"
+        var all = WeeklyReportService.stripForeignImages(
+                "![](" + IMG + "5)\n![x](https://h.example" + IMG + "9?v=1)", null, ph);
+        assertThat(all.removed()).isEqualTo(2);
+        assertThat(all.text()).isEqualTo("[Görsel kopyalanmadı: Adsız görsel]\n[Görsel kopyalanmadı: x]");
+        // dokunulmayanlar: düz bağlantı, dış görsel, kimliksiz yol, alt metinde satır sonu, adreste satır sonu
+        for (String keep : List.of("[a](" + IMG + "7)", "![b](https://example.com/x.png)", "![c](" + IMG + "x)",
+                "![d\ne](" + IMG + "7)", "![f](" + IMG + "\n7)", "![g] (" + IMG + "7)")) {
+            var r = WeeklyReportService.stripForeignImages(keep, java.util.Set.of(), ph);
+            assertThat(r.removed()).as(keep).isZero();
+            assertThat(r.text()).as(keep).isEqualTo(keep);
+        }
+        // alt metin / adres tavanları: aşan aday olduğu gibi kalır
+        String longAlt = "![" + "a".repeat(WeeklyReportService.MAX_IMAGE_ALT) + "](" + IMG + "7)";
+        assertThat(WeeklyReportService.stripForeignImages(longAlt, null, ph).removed()).isZero();
+        String longUrl = "![a](" + IMG + "7?" + "q".repeat(WeeklyReportService.MAX_IMAGE_URL) + ")";
+        assertThat(WeeklyReportService.stripForeignImages(longUrl, null, ph).removed()).isZero();
+        // aday tavanı: 10 001 görselin yalnız ilk 10 000'i incelenir, sonuncusu olduğu gibi kalır
+        StringBuilder many = new StringBuilder();
+        for (int i = 0; i <= WeeklyReportService.MAX_IMAGE_REFS; i++) many.append("![](").append(IMG).append(i + 1).append(")");
+        var capped = WeeklyReportService.stripForeignImages(many.toString(), null, alt -> "#");
+        assertThat(capped.removed()).isEqualTo(WeeklyReportService.MAX_IMAGE_REFS);
+        assertThat(capped.text()).endsWith("#![](" + IMG + (WeeklyReportService.MAX_IMAGE_REFS + 1) + ")");
+        // görsel yolu yoksa aynı metin döner
+        assertThat(WeeklyReportService.stripForeignImages("düz metin", null, ph).text()).isEqualTo("düz metin");
+        assertThat(WeeklyReportService.stripForeignImages(null, null, ph).text()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("M2 referencesImage: tam kimlik sınırı (12 ≠ 123), ikinci geçiş, metin sonu, null")
+    void m2_referencesImageRule() {
+        assertThat(WeeklyReportService.referencesImage("![a](" + IMG + "12)", 12)).isTrue();
+        assertThat(WeeklyReportService.referencesImage("![a](" + IMG + "123)", 12)).isFalse();
+        assertThat(WeeklyReportService.referencesImage("![a](" + IMG + "123)", 123)).isTrue();
+        assertThat(WeeklyReportService.referencesImage("x " + IMG + "1212 y " + IMG + "12\"", 12)).isTrue();
+        assertThat(WeeklyReportService.referencesImage("x " + IMG + "12", 12)).isTrue();
+        assertThat(WeeklyReportService.referencesImage("x " + IMG + "1", 12)).isFalse();
+        assertThat(WeeklyReportService.referencesImage(null, 12)).isFalse();
+    }
+
+    @Test
+    @DisplayName("M2 carryTemplateCounted: dört not alanındaki başka rapor görselleri sayılarak metne döner; kendi kimliği korunur")
+    void m2_carryCountsRemovedImages() throws Exception {
+        String prev = "{\"version\":1,\"item1\":{\"notes_md\":\"a ![g1](" + IMG + "1)\"},\"item2\":{\"notes_md\":\"\"},"
+                + "\"item3\":{\"notes_md\":\"![g3](" + IMG + "3) ve ![g4](" + IMG + "4)\"},"
+                + "\"item4\":{\"channels\":[{\"id\":\"c\",\"notes_md\":\"![k](" + IMG + "8)\"}]}}";
+        var carried = WeeklyReportService.carryTemplateCounted(prev, "2026-W47", java.util.Set.of(4L));
+        assertThat(carried.imagesRemoved()).isEqualTo(3);
+        var root = new ObjectMapper().readTree(carried.json());
+        assertThat(root.path("item1").path("notes_md").asText()).contains("[Görsel kopyalanmadı: g1]").doesNotContain(IMG);
+        assertThat(root.path("item3").path("notes_md").asText()).contains("[Görsel kopyalanmadı: g3]").contains(IMG + "4)");
+        assertThat(root.path("item4").path("channels").get(0).path("notes_md").asText()).contains("[Görsel kopyalanmadı: k]");
+        // eski giriş aynı kuralı uygular (taşıma → yeni rapor, kendi görseli yok)
+        assertThat(WeeklyReportService.carryTemplate(prev, "2026-W47")).doesNotContain(IMG);
+    }
+
+    @Test
+    @DisplayName("M2 createWithInfo: notlar taşınınca başka rapor görselleri metne döner ve sayısı döner; taşımasız 0")
+    void m2_createReportsRemovedImageCount() {
+        WeeklyReport prev = report(40L, 2L, "APPROVED");
+        prev.setContentJson("{\"version\":1,\"item1\":{\"notes_md\":\"![g](" + IMG + "77)\"},\"item2\":{},\"item3\":{\"notes_md\":\"\"},"
+                + "\"item4\":{\"channels\":[]}}");
+        when(reportRepo.findFirstByTeamIdOrderByReportYearDescWeekNoDesc(2L)).thenReturn(Optional.of(prev));
+        when(reportRepo.findByTeamIdAndReportYearAndWeekNo(eq(2L), anyInt(), anyInt())).thenReturn(Optional.empty());
+        LocalDate today = WeeklyReportService.today();
+        int y = today.get(WeekFields.ISO.weekBasedYear()), w = today.get(WeekFields.ISO.weekOfWeekBasedYear());
+        var carried = service.createWithInfo(2L, y, w, USER_T2, true);
+        assertThat(carried.carryImagesRemoved()).isEqualTo(1);
+        assertThat(carried.report().getContentJson()).contains("Görsel kopyalanmadı: g").doesNotContain(IMG);
+        var plain = service.createWithInfo(2L, y, w, USER_T2, false);
+        assertThat(plain.carryImagesRemoved()).isZero();
+    }
+
+    private com.sitemonitor.model.WeeklyReportImage m2Image(long id, long reportId, String createdAt) {
+        com.sitemonitor.model.WeeklyReportImage img = new com.sitemonitor.model.WeeklyReportImage();
+        img.setId(id); img.setReportId(reportId); img.setTeamId(2L); img.setCreatedAt(createdAt);
+        img.setCaption("Grafik"); img.setContentType("image/png"); img.setSizeBytes(10L);
+        return img;
+    }
+
+    private static Object[] m2Row(long id, String label, String content) { return new Object[] { id, label, content }; }
+
+    @Test
+    @DisplayName("M2 deleteImage: başka raporun kayıtlı içeriği kullanıyorsa 409 WEEKLY_IMAGE_IN_USE + used_by; önek eşleşmesi (123) sayılmaz; silinmez")
+    void m2_deleteImageRefusedWhenUsedElsewhere() {
+        var img = m2Image(12L, 5L, "2026-11-20T10:00:00");
+        when(imageRepo.findById(12L)).thenReturn(Optional.of(img));
+        when(reportRepo.findById(5L)).thenReturn(Optional.of(report(5L, 2L, "DRAFT")));
+        when(reportRepo.findImageReferenceCandidates(eq(2L), eq(5L), eq(0L), eq("2026-11-20T09:50:00"),
+                eq("%" + IMG + "12%"), any())).thenReturn(List.of(
+                m2Row(6L, "2026-W48", "{\"n\":\"![a](" + IMG + "123)\"}"),
+                m2Row(7L, "2026-W49", "{\"n\":\"![a](" + IMG + "12)\"}")));
+        assertThatThrownBy(() -> service.deleteImage(12L, ADMIN))
+                .isInstanceOfSatisfying(com.sitemonitor.config.GlobalExceptionHandler.CodedConflictException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo("WEEKLY_IMAGE_IN_USE");
+                    assertThat(e.getMessage()).contains("2026-W49").doesNotContain("2026-W48").doesNotContain("diğerleri");
+                    @SuppressWarnings("unchecked")
+                    List<Map<String, Object>> usedBy = (List<Map<String, Object>>) e.getExtra().get("used_by");
+                    assertThat(usedBy).hasSize(1);
+                    assertThat(usedBy.get(0)).containsEntry("report_id", 7L).containsEntry("week_label", "2026-W49");
+                    assertThat(e.getExtra()).containsEntry("used_more", false);
+                });
+        verify(imageRepo, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("M2 deleteImage: kullanan başka rapor yoksa silinir ve künye döner (sorgu tek sayfa)")
+    void m2_deleteImageWithoutReferenceDeletes() {
+        var img = m2Image(12L, 5L, "2026-11-20T10:00:00");
+        when(imageRepo.findById(12L)).thenReturn(Optional.of(img));
+        when(reportRepo.findById(5L)).thenReturn(Optional.of(report(5L, 2L, "DRAFT")));
+        when(reportRepo.findImageReferenceCandidates(anyLong(), anyLong(), anyLong(), anyString(), anyString(), any()))
+                .thenReturn(List.<Object[]>of(m2Row(6L, "2026-W48", "{\"n\":\"" + IMG + "120\"}")));
+        Map<String, Object> meta = service.deleteImage(12L, ADMIN);
+        assertThat(meta).containsEntry("image_id", 12L).containsEntry("report_id", 5L);
+        verify(imageRepo).delete(img);
+        verify(reportRepo, times(1)).findImageReferenceCandidates(anyLong(), anyLong(), anyLong(), anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("M2 deleteImage: beşten fazla kullanan → used_by 5 + used_more; metin 've diğerleri' der")
+    void m2_deleteImageMoreThanShown() {
+        var img = m2Image(12L, 5L, null);   // yüklenme anı yok → alt sınır yok ("")
+        when(imageRepo.findById(12L)).thenReturn(Optional.of(img));
+        when(reportRepo.findById(5L)).thenReturn(Optional.of(report(5L, 2L, "DRAFT")));
+        List<Object[]> rows = new java.util.ArrayList<>();
+        for (long i = 1; i <= 7; i++) rows.add(m2Row(100 + i, "2026-W" + (30 + i), IMG + "12)"));
+        when(reportRepo.findImageReferenceCandidates(eq(2L), eq(5L), eq(0L), eq(""), anyString(), any())).thenReturn(rows);
+        assertThatThrownBy(() -> service.deleteImage(12L, ADMIN))
+                .isInstanceOfSatisfying(com.sitemonitor.config.GlobalExceptionHandler.CodedConflictException.class, e -> {
+                    assertThat(e.getCode()).isEqualTo("WEEKLY_IMAGE_IN_USE");
+                    assertThat((List<?>) e.getExtra().get("used_by")).hasSize(5);
+                    assertThat(e.getExtra()).containsEntry("used_more", true);
+                    assertThat(e.getMessage()).contains("2026-W31").contains("2026-W35").doesNotContain("2026-W36")
+                            .contains("ve diğerleri");
+                });
+        verify(imageRepo, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("M2 deleteImage: tavan dolup kullanım bulunmazsa 409 WEEKLY_IMAGE_USE_UNKNOWN (silinmez); anahtar kümeli sayfa ilerler")
+    void m2_deleteImageUnknownAfterCap() {
+        var img = m2Image(12L, 5L, "2026-11-20T10:00:00");
+        when(imageRepo.findById(12L)).thenReturn(Optional.of(img));
+        when(reportRepo.findById(5L)).thenReturn(Optional.of(report(5L, 2L, "DRAFT")));
+        when(reportRepo.findImageReferenceCandidates(anyLong(), anyLong(), anyLong(), anyString(), anyString(), any()))
+                .thenAnswer(inv -> {
+                    long after = inv.getArgument(2);
+                    List<Object[]> page = new java.util.ArrayList<>();
+                    for (int i = 1; i <= WeeklyReportService.IMAGE_REF_PAGE; i++) page.add(m2Row(after + i, "W", IMG + "129"));
+                    return page;
+                });
+        assertThatThrownBy(() -> service.deleteImage(12L, ADMIN))
+                .isInstanceOfSatisfying(com.sitemonitor.config.GlobalExceptionHandler.CodedConflictException.class,
+                        e -> assertThat(e.getCode()).isEqualTo("WEEKLY_IMAGE_USE_UNKNOWN"));
+        ArgumentCaptor<Long> after = ArgumentCaptor.forClass(Long.class);
+        verify(reportRepo, times(WeeklyReportService.IMAGE_REF_MAX_PAGES))
+                .findImageReferenceCandidates(anyLong(), anyLong(), after.capture(), anyString(), anyString(), any());
+        assertThat(after.getAllValues()).containsExactly(0L, 50L, 100L, 150L, 200L, 250L);
+        verify(imageRepo, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("M2 deleteImage: denetim sorgusu düşerse hata yukarı çıkar, görsel silinmez")
+    void m2_deleteImageQueryFailureKeepsImage() {
+        var img = m2Image(12L, 5L, "2026-11-20T10:00:00");
+        when(imageRepo.findById(12L)).thenReturn(Optional.of(img));
+        when(reportRepo.findById(5L)).thenReturn(Optional.of(report(5L, 2L, "DRAFT")));
+        when(reportRepo.findImageReferenceCandidates(anyLong(), anyLong(), anyLong(), anyString(), anyString(), any()))
+                .thenThrow(new org.springframework.dao.QueryTimeoutException("zaman aşımı"));
+        assertThatThrownBy(() -> service.deleteImage(12L, ADMIN))
+                .isInstanceOf(org.springframework.dao.QueryTimeoutException.class);
+        verify(imageRepo, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("M2 imageRefSince: yüklenme anı eksi 10 dk; boş / bozuk → \"\" (alt sınır yok); kesirli saniye okunur")
+    void m2_imageRefSince() {
+        assertThat(WeeklyReportService.imageRefSince("2026-11-20T10:00:00")).isEqualTo("2026-11-20T09:50:00");
+        assertThat(WeeklyReportService.imageRefSince("2026-11-20T00:05:00.123")).isEqualTo("2026-11-19T23:55:00");
+        assertThat(WeeklyReportService.imageRefSince(null)).isEmpty();
+        assertThat(WeeklyReportService.imageRefSince("bozuk")).isEmpty();
     }
 }

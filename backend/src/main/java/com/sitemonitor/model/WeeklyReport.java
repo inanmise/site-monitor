@@ -88,6 +88,15 @@ public class WeeklyReport {
     @Column(name = "approval_token_expires_at")
     private String approvalTokenExpiresAt;
 
+    /**
+     * Yeniden onaya gönderimle yerini yenisine bırakmış SON belirteç (2026-11-26, inceleme D4): eski postadaki bağlantı nötr
+     * "bu arada yeni sürüm onaya gönderildi" sayfası gösterir (güvenlik olayı değil). YALNIZ {@code claimSubmit} yazar
+     * (hedefli UPDATE) — varlık kaydı ezmez. Karar veremez (yalnız sayfa metni).
+     */
+    @JsonIgnore
+    @Column(name = "superseded_approval_token", length = 64, insertable = false, updatable = false)
+    private String supersededApprovalToken;
+
     /** İyimser kilitleme sayacı — her içerik/durum değişiminde artar; istemci
      *  yüklediği sürümü kayıtta geri gönderir, uyuşmazlık 409 VERSION_CONFLICT. */
     @Column(nullable = false)
@@ -107,4 +116,14 @@ public class WeeklyReport {
     /** Onaya gönderim anındaki sağlık skoru (0-100, WeeklyScoreCalculator) — liste sütunu; null = eski kayıt. */
     @Column(name = "score")
     private Integer score;
+
+    /**
+     * Onaya gönderim anının gösterge görüntüsü (2026-11-26, P16): müdür postası / önizleme / tekrar gönderim, PO'nun gördüğü
+     * sayıları kullanır. JSON {@code {"v":1,"submitted_at":…,"kpi":{…}}}. YALNIZ hedefli koşullu UPDATE yazar
+     * ({@code WeeklyReportRepository.writeKpiSnapshot}, {@code claimSubmit} temizler) — varlık kaydı (aktarım, etiket onarımı)
+     * asla ezmez ve yazmaz. API yanıtında yer almaz (boyut). NULL = eski rapor / yazılamadı → canlı sayılar (bugünkü çıktı).
+     */
+    @JsonIgnore
+    @Column(name = "kpi_snapshot", columnDefinition = "TEXT", insertable = false, updatable = false)
+    private String kpiSnapshot;
 }

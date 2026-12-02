@@ -55,6 +55,9 @@ export default function WeeklyReportCreate({ initial, isAdmin, teams = [], teamI
   // Sunucunun takım alanı hatası (K8: 400 VALIDATION_FAILED field=team_id) — takım adımının altında; takım değişince silinir
   const [teamError, setTeamError] = useState(null)
   const teamErrorId = useId()
+  // P4 (2026-11-26): sunucunun hafta alanı hatası (400 VALIDATION_FAILED field=week) — hafta adımının altında; hafta değişince silinir
+  const [weekError, setWeekError] = useState(null)
+  const weekErrorId = useId()
 
   const teamKey = team ? `${team}:${year}` : null
   useEffect(() => {
@@ -75,28 +78,32 @@ export default function WeeklyReportCreate({ initial, isAdmin, teams = [], teamI
   const checking = !!teamKey && existing.key !== teamKey
   const existingId = !checking && existing.map ? existing.map[week] : null
   const validWeek = Number.isInteger(week) && week >= 1 && week <= 53 && year >= 2000 && year <= 2100
+  // P4: global yönetici olmayan, düzenleme penceresi dışındaki hafta için rapor AÇAMAZ (sunucu 400 field=week) — seçtirilmez;
+  // o haftanın raporu zaten varsa "Aç" yine sunulur.
   const readOnlyForMe = !isAdmin && validWeek && !isEditableWeek({ report_year: year, week_no: week })
-  const canCreate = validWeek && !!team && !existingId && !checking && !busy
+  const canCreate = validWeek && !!team && !existingId && !checking && !busy && !readOnlyForMe
   const isThis = year === now.year && week === now.week
   const isLast = year === prev.year && week === prev.week
   const teamName_ = isAdmin ? (teams.find((tm) => String(tm.id) === String(team))?.name ?? '') : (teamName ?? '')
 
-  function pick(y, w) { setYear(y); setWeek(w); setPicked('') }
+  function pick(y, w) { setYear(y); setWeek(w); setPicked(''); setWeekError(null) }
   function pickDate(dateStr) {
     setPicked(dateStr)
     if (!dateStr) return
     const d = new Date(dateStr + 'T12:00:00')
     if (d.getFullYear() < 2000 || d.getFullYear() > 2100) return
     const info = isoWeekInfo(d)
-    setYear(info.year); setWeek(info.week)
+    setYear(info.year); setWeek(info.week); setWeekError(null)
   }
   async function create() {
     if (!canCreate) return
     setBusy(true)
     setTeamError(null)
+    setWeekError(null)
     try {
       const r = await onCreate({ teamId: team, year, week, carry })
       if (r?.field === 'team_id') setTeamError(r.error)
+      else if (r?.field === 'week') setWeekError(r.error)
     } finally { setBusy(false) }
   }
 
@@ -153,7 +160,8 @@ export default function WeeklyReportCreate({ initial, isAdmin, teams = [], teamI
                   isMarked={(y, w) => (y === year && existing.map ? existing.map[w] != null : false)} />
               </div>
             </div>
-            <div data-slot="wr-new-week" className="mt-3 flex min-w-0 items-start gap-3 rounded-lg border bg-muted/30 p-3">
+            <div data-field="week" data-invalid={weekError ? true : undefined} className="mt-3 flex min-w-0 flex-col gap-1.5">
+            <div data-slot="wr-new-week" className="flex min-w-0 items-start gap-3 rounded-lg border bg-muted/30 p-3">
               <CalendarDays aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <p className="flex flex-wrap items-center gap-2">
@@ -177,11 +185,17 @@ export default function WeeklyReportCreate({ initial, isAdmin, teams = [], teamI
                   </p>
                 )}
                 {readOnlyForMe && (
-                  <p className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
-                    <Lock aria-hidden="true" className="mt-px size-3.5 shrink-0" /> {t('wr.new.outsideWindow')}
+                  <p data-slot="wr-new-outside" className="flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+                    <Lock aria-hidden="true" className="mt-px size-3.5 shrink-0" /> {existingId ? t('wr.new.outsideWindow') : t('wr.new.outsideWindowBlocked')}
                   </p>
                 )}
               </div>
+            </div>
+            {weekError && (
+              <div role="alert" data-slot="wr-create-week-error">
+                <FieldError id={weekErrorId}>{weekError}</FieldError>
+              </div>
+            )}
             </div>
           </Step>
 

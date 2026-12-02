@@ -45,7 +45,6 @@ const EXEMPT = new Map([
   ['dns-diff-col', 'DnsDetailModal diff sütunu'],
   ['dev-row--expandable', 'DeviceHistoryPanel açılabilir satır işareti'],
   ['dev-list--failed', 'DeviceHistoryPanel başarısız giriş listesi'],
-  ['wr-sum-col', 'WeeklySummaryBrief sütunu'],
 ])
 
 function walk(dir, out = []) {

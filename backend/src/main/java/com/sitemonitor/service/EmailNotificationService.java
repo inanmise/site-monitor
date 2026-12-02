@@ -3204,6 +3204,16 @@ public class EmailNotificationService {
     /** Takıma iade/düzeltme talebi bildirimi — not satır sonlarıyla korunur. */
     public String buildWeeklyReportRejectedHtml(String teamName, String weekLabel,
                                                 String note, String rejectedBy) {
+        return buildWeeklyReportRejectedHtml(teamName, weekLabel, note, rejectedBy, true);
+    }
+
+    /**
+     * İade postası. {@code teamCanFix} (2026-11-26, P4): takım raporu gerçekten düzenleyebiliyorsa (hafta penceresi içinde ya
+     * da iade süresi açık) bugünkü "güncelleyip tekrar onaya gönderebilirsiniz" cümlesi birebir; değilse takıma yapamayacağı bir
+     * şey söylenmez — nötr yönlendirme. Posta ailesi gibi yalnız Türkçe (alıcı dili bilinmiyor).
+     */
+    public String buildWeeklyReportRejectedHtml(String teamName, String weekLabel,
+                                                String note, String rejectedBy, boolean teamCanFix) {
         String by = rejectedBy != null ? rejectedBy : "PO";
         MailDoc d = MailDoc.create("[Site Monitor] " + teamName + " — " + weekLabel + " raporu iade edildi")
                 .preheader(weekLabel + " haftalık raporunuz " + by + " tarafından düzeltme talebiyle iade edildi.")
@@ -3213,7 +3223,9 @@ public class EmailNotificationService {
         d.paragraph(weekLabel + " haftalık raporunuz " + by + " tarafından düzeltme talebiyle iade edildi.");
         // Not çok satırlı olabilir (madde listesi) — escBr ile satır sonları korunur (eskiden tek paragrafa eziliyordu).
         d.alert(Tone.WARNING, "Düzeltme notu", note != null && !note.isBlank() ? note : "—");
-        d.paragraph("Raporu güncelleyip tekrar onaya gönderebilirsiniz.");
+        d.paragraph(teamCanFix
+                ? "Raporu güncelleyip tekrar onaya gönderebilirsiniz."
+                : "Bu haftanın raporu artık ekip tarafından düzenlenemiyor; düzeltme gerekiyorsa bir global yöneticiden raporu güncellemesini isteyin.");
         d.footerMeta("Site Monitor — Haftalık Rapor", nowStamp());
         return d.html();
     }

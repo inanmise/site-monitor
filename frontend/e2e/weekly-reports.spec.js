@@ -8,6 +8,8 @@
 //     ikinci bir kayıt yapılmaz (FE-8) — sahte saatle (60 sn aralık).
 //   - Onay: mail_status → doğru ileti (SENT / QUEUED_RETRY / SKIPPED_DISABLED / SKIPPED pasif / FAILED — UIA-G2).
 //   - 409 WEEKLY_REPORT_STATE_CHANGED sunucu metni; İade et notu zorunlu, POST gövdesinde not.
+//   - 2026-11-26 (paket 1–3): gönderim / onay penceresinde alıcı önizlemesi (P12) adlarıyla; düzenleyicide SLA /
+//     postmortem öneri rozetleri (P14) yerleşim ölçüsüne girer. Paketlerin kendi akışları: weekly-reports-p123.spec.js.
 import { test, expect } from '@playwright/test'
 import { mockApi } from './support/monitorMocks.js'
 import { VIEWPORTS, json, pathIs, checkLayout } from './support/layoutAudit.js'
@@ -37,7 +39,17 @@ const report = (id, status, extra = {}) => ({
 const DRAFT = report(11, 'DRAFT')
 const PENDING = report(12, 'PENDING_APPROVAL', { report_year: PREV.year, week_no: PREV.week, submitted_at: '2026-11-14T10:00:00' })
 
-const TEAM_ID_ERROR = 'You can only open a weekly report for your own team; a member of that team or a global administrator opens another team\'s report.'
+// Alıcı önizlemesi (P12) — uzun AD adları sarar, kırpılmaz
+const PO_NAME = 'Ayşe Yılmaz-Karaosmanoğlu (Dijital Kanallar Direktörlüğü / Ürün Sahibi)'
+const MANAGER_NAME = 'Mehmet Can Demirbilek (Teknoloji Grup Müdürlüğü / Kanal Yönetimi)'
+const RECIPIENTS = {
+  submit: { to: [{ name: PO_NAME, email: 'ayse.yilmaz-karaosmanoglu@example.com' }], cc: [], passive_hidden: 0 },
+  approve: { to: [{ name: MANAGER_NAME, email: 'mehmet.demirbilek@example.com' }], cc: [{ name: 'SY-A takımı', email: 'sy-a@example.com' }], passive_hidden: 1 },
+  reject: { to: [{ name: 'SY-A takımı', email: 'sy-a@example.com' }], passive_hidden: 0 },
+  problems: [],
+}
+
+const TEAM_ID_ERROR ='You can only open a weekly report for your own team; a member of that team or a global administrator opens another team\'s report.'
 const STATE_CHANGED = 'This report has already been approved — no second e-mail was sent to the manager. Nothing else is needed.'
 
 /**
@@ -106,7 +118,16 @@ async function weeklyMock(page, opts = {}) {
       return send({ success: true })
     }
     if (sub === '/comments' || sub === '/mails') return send({ success: true, data: [] })
-    return send({ success: true, data: null })   // kpis, monitoring-stats, previous, suggestions
+    // Paket 1–3 (2026-11-26): alıcı önizlemesi (P12), geri çekme (P3), sistemden ekle (P15), yeni öneri alanları (P14)
+    if (sub === '/recipients') return send({ success: true, data: RECIPIENTS })
+    if (sub === '/withdraw') {
+      state.withdraws = [...(state.withdraws || []), Number(one[1])]
+      if (row) row.status = 'DRAFT'
+      return send({ success: true })
+    }
+    if (sub === '/facts') return send({ success: true, data: { kind: new URL(req.url()).searchParams.get('kind'), rows: [], truncated: false } })
+    if (sub === '/suggestions') return send({ success: true, data: { alarms_opened: 3, critical_certs: 0, open_incidents: 2, sla_breached_incidents: 1, open_postmortems: 1 } })
+    return send({ success: true, data: null })   // kpis, monitoring-stats, previous
   })
   return state
 }
@@ -211,6 +232,10 @@ for (const vp of VIEWPORTS) {
       await bar.getByRole('button', { name: 'Submit for Approval', exact: true }).click()
       const dlg = page.getByRole('dialog').filter({ hasText: 'Submit for approval?' })
       await expect(dlg).toBeVisible()
+      // P12: postanın kime gideceği adlarıyla (uzun AD adı sarar)
+      const rcp = dlg.locator('[data-slot="wr-recipients"][data-kind="submit"]')
+      await expect(rcp).toHaveAttribute('data-state', 'ok')
+      await expect(rcp.locator('[data-slot="wr-recipients-to"]')).toContainText(PO_NAME)
       await checkLayout(page, `submit dialog@${vp.name}`, '[role="dialog"]')
       // …otomatik kayıt (60 sn aralık) başlar ve uçuşta kalır
       await page.clock.runFor(61_000)
@@ -256,7 +281,15 @@ for (const vp of VIEWPORTS) {
         await approveBtn.click()
         const dlg = page.getByRole('dialog').filter({ hasText: 'Approve Report' })
         await expect(dlg).toBeVisible()
-        if (i === 0) await checkLayout(page, `approve dialog@${vp.name}`, '[role="dialog"]')
+        if (i === 0) {
+          // P12: yöneticiye gidecek posta (To + Cc + pasif sayısı)
+          const rcp = dlg.locator('[data-slot="wr-recipients"][data-kind="approve"]')
+          await expect(rcp).toHaveAttribute('data-state', 'ok')
+          await expect(rcp.locator('[data-slot="wr-recipients-to"]')).toContainText(MANAGER_NAME)
+          await expect(rcp.locator('[data-slot="wr-recipients-cc"]')).toContainText('sy-a@example.com')
+          await expect(rcp.locator('[data-slot="wr-recipients-passive"]')).toBeVisible()
+          await checkLayout(page, `approve dialog@${vp.name}`, '[role="dialog"]')
+        }
         await dlg.getByRole('button', { name: 'Approve', exact: true }).click()
         await expect.poll(() => state.approves.length).toBe(i + 1)
         await expect(toast(page, expected[i]), `mail_status ${statuses[i]}`).toBeVisible()
@@ -296,7 +329,8 @@ for (const vp of VIEWPORTS) {
       await modal.getByRole('textbox').fill(note)
       await modal.getByRole('button', { name: 'Return', exact: true }).click()
       await expect.poll(() => state.rejects.length).toBe(1)
-      expect(state.rejects[0]).toEqual({ note })
+      // İade gövdesi notla birlikte okunan sürümü de taşır (eşzamanlı değişiklik → 409, inceleme düzeltmesi)
+      expect(state.rejects[0]).toEqual({ note, version: 4 })
       await expect(toast(page, 'Report returned — the team has been notified')).toBeVisible()
       await expect(modal).toHaveCount(0)
     })

@@ -1,4 +1,4 @@
-import { Bell, Siren, CheckCircle2, Wrench, CalendarDays, ClipboardX } from 'lucide-react'
+import { Bell, Siren, CheckCircle2, Wrench, CalendarDays, ClipboardX, FileCheck2, Undo2 } from 'lucide-react'
 
 /**
  * Bildirim kutusu modeli (2026-09-26, v3 yeniden tasarım) — saf yardımcılar, React yok.
@@ -15,6 +15,9 @@ export const KIND_META = {
   maintenance_active: { icon: Wrench,       tile: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' },
   maintenance_soon:   { icon: Wrench,       tile: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' },
   weekly_due:         { icon: CalendarDays, tile: 'bg-primary/10 text-primary' },
+  // Haftalık rapor (2026-11-26, P5): onayımı bekleyen rapor · iade edilmiş, hâlâ düzeltilebilir rapor
+  weekly_approval:    { icon: FileCheck2,   tile: 'bg-primary/10 text-primary' },
+  weekly_rejected:    { icon: Undo2,        tile: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' },
   exception_expired:  { icon: ClipboardX,   tile: 'bg-orange-500/15 text-orange-700 dark:text-orange-300' },
 }
 const DEFAULT_META = { icon: Bell, tile: 'bg-muted text-muted-foreground' }

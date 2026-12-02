@@ -117,9 +117,32 @@ public class TodayPanelController {
         // (kapsamlı müdür "ADMIN" rolüyle gelir ama global değildir — SessionScope.isGlobalAdmin).
         Object u = session.getAttribute("username");
         List<Map<String, Object>> items = inboxService.build(teamId -> SessionScope.canView(session, teamId), own,
-                        u != null ? u.toString() : null, SessionScope.isGlobalAdmin(session)).stream()
+                        u != null ? u.toString() : null, SessionScope.isGlobalAdmin(session), weeklyContext(session)).stream()
                 .map(TodayPanelController::inboxItem).toList();
         return ResponseEntity.ok(Map.of("success", true, "data", items));
+    }
+
+    /** Haftalık rapor onay / iade haberleri (2026-11-26, P5) — servis yoksa (dilim / elle kurulan testler) bugünkü kutu. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.WeeklyReportService weeklyReportService;
+
+    /**
+     * Kişinin haftalık rapor bağlamı: yalnız {@code weekly_reports.read/view} izni olan oturuma. Onay yetkisi P1 kuralıyla ve
+     * TEMBEL (inceleme O2): kutu onu yalnız kişinin takımında onay bekleyen rapor varken sorar — o zaman da yalnız org rolü
+     * (dar sorgu; fotoğraflı tam kullanıcı satırı ASLA). İade süresi ayar belleğinden. Okunamazsa null — haftalık onay / iade
+     * satırı yok, kutu düşmez.
+     */
+    private com.sitemonitor.service.InboxService.WeeklyContext weeklyContext(HttpSession session) {
+        if (weeklyReportService == null || !permissionService.allows(session, "weekly_reports.read", "view")) return null;
+        try {
+            com.sitemonitor.service.WeeklyReportService.Actor a = WeeklyReportController.actorOf(session);
+            if (a.teamId() == null) return null;
+            com.sitemonitor.service.WeeklyReportService svc = weeklyReportService;
+            return new com.sitemonitor.service.InboxService.WeeklyContext(a.teamId(),
+                    () -> svc.approverOfOwnTeam(a), a.isAudit(), svc.rejectedEditDays());
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static Map<String, Object> inboxItem(com.sitemonitor.service.InboxService.Item i) {

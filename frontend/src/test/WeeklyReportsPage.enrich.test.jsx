@@ -111,14 +111,14 @@ describe('WeeklyReportsPage — zenginleştirme (2026-09-13)', () => {
     pressMenuTrigger(within(row).getByLabelText(/İşlemler|Actions/))   // D2: KebabMenu (Radix DropdownMenu)
     fireEvent.click(screen.getByText(/^Onayla$|^Approve$/))
     await waitFor(() => expect(confirmMock).toHaveBeenCalled())
-    await waitFor(() => expect(api.weeklyReports.approve).toHaveBeenCalledWith(10))
+    await waitFor(() => expect(api.weeklyReports.approve).toHaveBeenCalledWith(10, 1))   // liste satırının sürümü
     // kebab → İade Et → not → gönder
     pressMenuTrigger(within(document.querySelector('[data-testid="wr-table"] tbody tr')).getByLabelText(/İşlemler|Actions/))
     fireEvent.click(screen.getByText(/^İade Et$|^Return$|^Reject$/))
     const dlg = await screen.findByRole('dialog')
     fireEvent.change(within(dlg).getByRole('textbox'), { target: { value: 'eksik' } })
     fireEvent.click(within(dlg).getByText(/^İade Et$|^Return$|^Reject$/))
-    await waitFor(() => expect(api.weeklyReports.reject).toHaveBeenCalledWith(10, 'eksik'))
+    await waitFor(() => expect(api.weeklyReports.reject).toHaveBeenCalledWith(10, 'eksik', 1))
   })
 
   it('URL derin bağlantı: w_id açık raporu mount\'ta yükler; detayda Δ rozetleri, öneri "Uygula", geçen haftanın notu, komşu hafta', async () => {

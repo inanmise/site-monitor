@@ -370,6 +370,334 @@ public class WeeklyReportService {
                 .stream().noneMatch(c -> c.getEmail() != null && !c.getEmail().isBlank());
     }
 
+    // ── Düzenleme / onay görünürlüğü (2026-11-26, P1 / P3 / P4) ──────────────────────────────────────────────────
+
+    /** İade edilen raporun takımca düzeltilebileceği gün (0–60) — canlı ayar; okunamazsa 0 (bugünkü kural, temkinli). */
+    public int rejectedEditDays() {
+        try {
+            return WeeklyReportEditRule.clampDays(appSettings.getInt(WeeklyReportEditRule.KEY, WeeklyReportEditRule.DEFAULT_DAYS));
+        } catch (Exception e) {
+            log.warn("Haftalık rapor iade süresi okunamadı — yalnız hafta penceresi uygulanıyor: {}", e.toString());
+            return 0;
+        }
+    }
+
+    /**
+     * Bir aktörün liste / detay bayrakları — TEK değerlendirme (P1 / P3 / P4). Onay yetkisi kişinin BİRİNCİL takımı için bir
+     * kez okunur ({@link #accessView}); kalan kurallar saf (satır başına sorgu yok). Kurallar {@link #requireCanModify},
+     * {@link #requireCanApprove} ve {@link #requireCanWithdraw} ile birebir aynıdır — istisna atmadan değerlendirir.
+     *
+     * @param ownTeamApprover aktör kendi birincil takımının onaylayıcısı mı (matris izni ya da org rolü PO)
+     * @param crudAllowed     rolün {@code weekly_reports.crud/edit} matris izni (inceleme D6) — düzenle / geri çek / sil
+     *                        uçları bunu ister; kapalıysa bu bayraklar false (buton görünüp 403 vermesin)
+     */
+    public record AccessView(Actor actor, int graceDays, Instant now, boolean ownTeamApprover, boolean crudAllowed) {
+        /** Eski 4 bileşenli biçim (testler / çağıranlar) — yazma izni var sayılır. */
+        public AccessView(Actor actor, int graceDays, Instant now, boolean ownTeamApprover) {
+            this(actor, graceDays, now, ownTeamApprover, true);
+        }
+
+        /**
+         * Onay YETKİSİ (duruma bakmaz): global yönetici her takım; diğerleri yalnız birincil takımı. Onay ucunun kapısıyla aynı:
+         * {@code weekly_reports.approve} matris izni VEYA org rolü PO ({@link #isTeamManager}).
+         */
+        public boolean canApprove(WeeklyReport r) {
+            return actor.isAdmin() || (ownTeamApprover && actor.teamId() != null && Objects.equals(actor.teamId(), r.getTeamId()));
+        }
+
+        /** Zaman kuralı: hafta penceresi ∨ iade süresi — süre yalnız iade SON kararsa ({@link WeeklyReportEditRule}, D3). */
+        public boolean timeAllows(WeeklyReport r) {
+            return WeeklyReportEditRule.timeAllows(r.getReportYear(), r.getWeekNo(), graceStamp(r), graceDays, now);
+        }
+
+        private boolean teamWriter(WeeklyReport r) {
+            return crudAllowed && !actor.isAudit() && actor.teamId() != null && Objects.equals(actor.teamId(), r.getTeamId())
+                    && timeAllows(r);
+        }
+
+        /** Kaydet / görsel / onaya gönder: global yönetici her zaman; takım üyesi DRAFT / REJECTED + zaman kuralı + yazma izni. */
+        public boolean canEdit(WeeklyReport r) {
+            if (actor.isAdmin()) return crudAllowed;
+            return teamWriter(r) && ("DRAFT".equals(r.getStatus()) || "REJECTED".equals(r.getStatus()));
+        }
+
+        /** Onaydan geri çekme: yalnız PENDING_APPROVAL; global yönetici ya da zaman kuralındaki takım üyesi (+ yazma izni). */
+        public boolean canWithdraw(WeeklyReport r) {
+            if (!"PENDING_APPROVAL".equals(r.getStatus())) return false;
+            if (actor.isAdmin()) return crudAllowed;
+            return teamWriter(r);
+        }
+
+        /**
+         * Silme ({@link #requireCanDelete} ile aynı kural): global yönetici her rapor; takımın TEAM_ADMIN'i kendi takımının
+         * hafta penceresi içindeki DRAFT / REJECTED raporu — iade süresi silmeyi AÇMAZ (P4). USER / PO / AUDIT / kapsamlı
+         * müdür asla. Silme ucu {@code weekly_reports.crud/edit} ister (D6).
+         */
+        public boolean canDelete(WeeklyReport r) {
+            if (!crudAllowed) return false;
+            if (actor.isAdmin()) return true;
+            if (!actor.isTeamAdmin() || actor.teamId() == null || !Objects.equals(actor.teamId(), r.getTeamId())) return false;
+            if (r.getReportYear() == null || r.getWeekNo() == null) return false;
+            LocalDate today = now == null ? null : now.atZone(IST).toLocalDate();
+            if (!WeeklyReportEditRule.inEditWindow(r.getReportYear(), r.getWeekNo(), today)) return false;
+            return "DRAFT".equals(r.getStatus()) || "REJECTED".equals(r.getStatus());
+        }
+
+        /** İade süresinin bitişi (UTC ISO) — YALNIZ süre bu raporda gerçekten geçerliyse (iade son karar, D3) ve sürüyorsa. */
+        public String editUntil(WeeklyReport r) {
+            Instant until = WeeklyReportEditRule.graceUntil(graceStamp(r), graceDays);
+            return until == null || now.isAfter(until) ? null : ISO.format(until);
+        }
+    }
+
+    /** İade süresinin dayanağı (D3): iade raporun son kararıysa iade anı, değilse null ({@link WeeklyReportEditRule#graceRejectedAt}). */
+    static String graceStamp(WeeklyReport r) {
+        return r == null ? null
+                : WeeklyReportEditRule.graceRejectedAt(r.getStatus(), r.getRejectedAt(), r.getSubmittedAt(), r.getApprovedAt());
+    }
+
+    /**
+     * Aktörün bayrak görünümü — onay yetkisi için en çok BİR dar okuma (yalnız org rolü); okunamazsa onay yetkisi yok sayılır.
+     * Yazma izni ({@code weekly_reports.crud/edit}) matris belleğinden okunur (sorgu yok).
+     */
+    public AccessView accessView(Actor a) {
+        boolean approver = false;
+        if (a != null && !a.isAdmin() && a.teamId() != null) {
+            try {
+                approver = isTeamManager(a.teamId(), a);
+            } catch (Exception e) {
+                log.warn("Haftalık rapor onay yetkisi okunamadı (user={}): {}", a.userId(), e.toString());
+            }
+        }
+        return new AccessView(a, rejectedEditDays(), Instant.now(), approver, crudAllowed(a));
+    }
+
+    /** Rolün {@code weekly_reports.crud/edit} izni (D6). ADMIN izinleri kaldırılamaz; okunamazsa izin yok sayılır. */
+    private boolean crudAllowed(Actor a) {
+        if (a == null) return false;
+        if (a.isAdmin()) return true;
+        try {
+            return permissionService.allows(a.systemRole(), "weekly_reports.crud", "edit");
+        } catch (Exception e) {
+            log.warn("Haftalık rapor yazma izni okunamadı (user={}): {}", a.userId(), e.toString());
+            return false;
+        }
+    }
+
+    /** Onay yetkisi (P1, istisna atmaz) — {@link #requireCanApprove} ile TEK kural. */
+    public boolean canApprove(WeeklyReport r, Actor a) {
+        return a.isAdmin() || isTeamManager(r.getTeamId(), a);
+    }
+
+    /** Kişinin kendi birincil takımında onaylayıcı olup olmadığı (bildirim kutusu, P5) — global yönetici dahil. */
+    public boolean approverOfOwnTeam(Actor a) {
+        if (a == null) return false;
+        if (a.isAdmin()) return true;
+        return a.teamId() != null && isTeamManager(a.teamId(), a);
+    }
+
+    /**
+     * Onaylayıcı (P1): görünen ad (PO kişisinde boş olabilir) + tür: {@code po | po_contact | team_admin}. ({@code role} türü
+     * 2026-11-26 inceleme D7'den beri üretilmez — global / kapsamlı yöneticiler takım onaylayıcısı olarak listelenmez.)
+     */
+    public record Approver(String name, String kind) { }
+
+    /** Onaylayıcı listesi + kırpmadan önceki toplam. */
+    public record Approvers(List<Approver> items, int total) { }
+
+    static final int APPROVERS_MAX = 20;
+    /** Takımın birincil üyelerinden okunan aday tavanı — büyük takımda da sorgu sınırlı. */
+    static final int APPROVER_CANDIDATES_MAX = 500;
+
+    /**
+     * Raporun takımının onaylayıcıları (P1, ad listesi — kimlik / adres YOK; inceleme D7): birincil üye AKTİF kullanıcılardan
+     * org rolü PO olanlar ve TEAM_ADMIN'ler (rolün {@code weekly_reports.approve} matris izni açıksa — {@link #isTeamManager}
+     * kuralı), artı takımın PO eskalasyon kişileri (e-posta bağlantısıyla onaylar). ADMIN rolündeki hesaplar (global ya da
+     * kapsamlı yönetici) ve matristen izin almış diğer roller takım onaylayıcısı olarak LİSTELENMEZ (her takımı ya da kendi
+     * kapsamını onaylarlar; listede PO gibi görünmesinler). Kullanıcı adı ön eki kuralıyla girişe kapalı hesap ve yalnız pasife
+     * ait PO adresi listelenmez. Aynı kişi (e-posta ya da ad) bir kez. Okuma hatası FIRLAR — çağıran "okunamadı" der.
+     */
+    public Approvers approvers(Long teamId) {
+        List<Approver> out = new ArrayList<>();
+        if (teamId == null) return new Approvers(out, 0);
+        Set<String> seen = new HashSet<>();
+        Map<String, Boolean> roleAllows = new HashMap<>();
+        boolean prefixActive = false;
+        try {
+            prefixActive = usernamePrefix != null && usernamePrefix.active();
+        } catch (Exception e) {
+            log.debug("Haftalık rapor onaylayıcıları: ön ek kuralı okunamadı — süzülmüyor: {}", e.toString());
+        }
+        for (Object[] row : userRepo.findActiveApproverRowsByTeam(teamId,
+                org.springframework.data.domain.PageRequest.of(0, APPROVER_CANDIDATES_MAX))) {
+            String username = str(row, 1);
+            String orgRole = str(row, 6);
+            String systemRole = str(row, 7);
+            String kind;
+            if ("PO".equals(orgRole)) {
+                kind = "po";
+            } else if ("TEAM_ADMIN".equals(systemRole) && roleAllows.computeIfAbsent(systemRole,
+                    sr -> permissionService.allows(sr, "weekly_reports.approve", "execute"))) {
+                kind = "team_admin";
+            } else {
+                continue;   // ADMIN (global / kapsamlı) ve matristen izin almış diğer roller listelenmez (D7)
+            }
+            if (prefixActive && username != null && !usernamePrefix.allows(username)) continue;
+            String name = personName(str(row, 2), str(row, 3), str(row, 4), username);
+            String email = str(row, 5);
+            String key = email != null && !email.isBlank() ? "e:" + email.trim().toLowerCase(Locale.ROOT)
+                    : "n:" + (name == null ? "" : name.toLowerCase(Locale.ROOT));
+            if (!seen.add(key)) continue;
+            out.add(new Approver(name, kind));
+        }
+        for (EscalationContact c : reachable(contactRepo.findByTeamIdAndRoleAndActiveTrue(teamId, "PO"),
+                "haftalık rapor onaylayıcı listesi takım " + teamId)) {
+            if (c.getEmail() == null || c.getEmail().isBlank()) continue;   // bağlantı postası gidemez → bağlantıyla onaylayamaz
+            String email = c.getEmail().trim();
+            if (passiveOnlyAddress(email)) continue;
+            if (!seen.add("e:" + email.toLowerCase(Locale.ROOT))) continue;
+            String name = c.getName() != null && !c.getName().isBlank() ? c.getName().trim() : null;
+            out.add(new Approver(name, "po_contact"));
+        }
+        out.sort(Comparator.comparingInt(a -> APPROVER_KIND_ORDER.indexOf(a.kind())));   // kararlı: tür içi sıra korunur
+        int total = out.size();
+        return new Approvers(out.size() > APPROVERS_MAX ? new ArrayList<>(out.subList(0, APPROVERS_MAX)) : out, total);
+    }
+
+    private static final List<String> APPROVER_KIND_ORDER = List.of("po", "po_contact", "team_admin");
+
+    private static String str(Object[] row, int i) {
+        return row != null && row.length > i && row[i] != null ? row[i].toString() : null;
+    }
+
+    /** Görünen ad → ad + soyad → kullanıcı adı. */
+    private static String personName(String displayName, String first, String last, String username) {
+        if (displayName != null && !displayName.isBlank()) return displayName.trim();
+        String full = ((first == null ? "" : first.trim()) + " " + (last == null ? "" : last.trim())).trim();
+        return !full.isEmpty() ? full : username;
+    }
+
+    /** Adres yalnız pasif kullanıcılara mı ait (gönderimde düşer)? Süzgeç yoksa ya da okunamazsa hayır. */
+    private boolean passiveOnlyAddress(String email) {
+        if (inactiveGuard == null || email == null || email.isBlank()) return false;
+        try {
+            return inactiveGuard.isInactiveOnlyEmail(email.trim());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    // ── Alıcı önizlemesi (2026-11-26, P12) ─────────────────────────────────────────────────────────────────────
+
+    /** Posta alıcısı: ad (boş olabilir) + adres. Seçim kuralı gönderimle ORTAK ({@link #poRecipients},
+     *  {@link #managerCandidates}). */
+    record Recipient(String name, String email) { }
+
+    /**
+     * Onaya gönder / onayla / iade postalarının alıcıları (P12) — HİÇBİR ŞEY YAZMAZ, rapor okuma kapısı dışında istisna atmaz.
+     * Seçim gönderimle aynı; yalnız pasif kullanıcılara ait adresler listelenmez ({@code passive_hidden} sayar). Bir blok
+     * okunamazsa {@code unreadable: true} + {@code *_UNREADABLE} kodu — asla "alıcı yok".
+     */
+    public Map<String, Object> recipients(Long id, Actor actor) {
+        WeeklyReport r = get(id, actor);
+        Long teamId = r.getTeamId();
+        Set<String> problems = new LinkedHashSet<>();
+        Team team = null;
+        boolean teamUnreadable = false;
+        try {
+            team = teamRepo.findById(teamId).orElse(null);
+        } catch (Exception e) {
+            teamUnreadable = true;
+            log.warn("Haftalık rapor alıcı önizlemesi: takım okunamadı (report={}): {}", id, e.toString());
+        }
+        String teamEmail = team != null && team.getEmail() != null && !team.getEmail().isBlank() ? team.getEmail().trim() : null;
+        String teamName = team != null ? team.getName() : null;
+
+        Map<String, Object> submit = new LinkedHashMap<>();
+        try {
+            List<Recipient> po = poRecipients(teamId);
+            int hidden = putRecipients(submit, "to", po);
+            submit.put("cc", List.of());
+            submit.put("passive_hidden", hidden);
+            if (po.isEmpty()) problems.add("PO_CONTACT_MISSING");
+            else if (hidden == po.size()) problems.add("PO_RECIPIENTS_PASSIVE");
+        } catch (Exception e) {
+            unreadableBlock(submit, true);
+            problems.add("SUBMIT_UNREADABLE");
+            log.warn("Haftalık rapor alıcı önizlemesi: PO alıcıları okunamadı (report={}): {}", id, e.toString());
+        }
+
+        Map<String, Object> approve = new LinkedHashMap<>();
+        if (teamUnreadable) {
+            unreadableBlock(approve, true);
+            problems.add("APPROVE_UNREADABLE");
+        } else {
+            try {
+                List<Recipient> managers = managerCandidates(teamId);
+                int hidden = putRecipients(approve, "to", managers);
+                List<Recipient> cc = teamEmail == null ? List.of() : List.of(new Recipient(teamName, teamEmail));
+                hidden += putRecipients(approve, "cc", cc);
+                approve.put("passive_hidden", hidden);
+                if (managers.isEmpty()) problems.add("MANAGER_CONTACT_MISSING");
+                else if (((List<?>) approve.get("to")).isEmpty()) problems.add("MANAGER_RECIPIENTS_PASSIVE");
+                teamEmailProblems(problems, teamEmail);
+            } catch (Exception e) {
+                unreadableBlock(approve, true);
+                problems.add("APPROVE_UNREADABLE");
+                log.warn("Haftalık rapor alıcı önizlemesi: müdür alıcıları okunamadı (report={}): {}", id, e.toString());
+            }
+        }
+
+        Map<String, Object> reject = new LinkedHashMap<>();
+        if (teamUnreadable) {
+            unreadableBlock(reject, false);
+            problems.add("REJECT_UNREADABLE");
+        } else {
+            List<Recipient> to = teamEmail == null ? List.of() : List.of(new Recipient(teamName, teamEmail));
+            reject.put("passive_hidden", putRecipients(reject, "to", to));
+            teamEmailProblems(problems, teamEmail);
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("submit", submit);
+        out.put("approve", approve);
+        out.put("reject", reject);
+        out.put("problems", new ArrayList<>(problems));
+        return out;
+    }
+
+    /** Takım e-postası kodları — onay CC'si ve iade alıcısı aynı adres: kod bir kez yazılır (küme). */
+    private void teamEmailProblems(Set<String> problems, String teamEmail) {
+        if (teamEmail == null) problems.add("TEAM_EMAIL_MISSING");
+        else if (passiveOnlyAddress(teamEmail)) problems.add("TEAM_EMAIL_PASSIVE");
+    }
+
+    /** Pasif olmayan alıcıları {@code [{name, email}]} olarak yazar; gizlenen (pasif) sayısını döner. */
+    private int putRecipients(Map<String, Object> block, String key, List<Recipient> list) {
+        List<Map<String, Object>> shown = new ArrayList<>();
+        int hidden = 0;
+        Set<String> seen = new HashSet<>();
+        for (Recipient rc : list) {
+            if (rc.email() == null || rc.email().isBlank()) continue;
+            if (!seen.add(rc.email().trim().toLowerCase(Locale.ROOT))) continue;
+            if (passiveOnlyAddress(rc.email())) { hidden++; continue; }
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("name", rc.name() == null || rc.name().isBlank() ? null : rc.name().trim());
+            m.put("email", rc.email().trim());
+            shown.add(m);
+        }
+        block.put(key, shown);
+        return hidden;
+    }
+
+    private static void unreadableBlock(Map<String, Object> block, boolean withCc) {
+        block.clear();
+        block.put("to", List.of());
+        if (withCc) block.put("cc", List.of());
+        block.put("passive_hidden", 0);
+        block.put("unreadable", true);
+    }
+
     // ── Oluşturma — şablon kopyalama ──────────────────────────────────────────
 
     public WeeklyReport create(Long requestedTeamId, int year, int weekNo, Actor actor) {
@@ -381,6 +709,18 @@ public class WeeklyReportService {
      *                   false → yalnız yapı (kanallar, takip URL'leri) kalıtılır (2026-09-13).
      */
     public WeeklyReport create(Long requestedTeamId, int year, int weekNo, Actor actor, boolean carryNotes) {
+        return createWithInfo(requestedTeamId, year, weekNo, actor, carryNotes).report();
+    }
+
+    /** Oluşturulan rapor + "geçen haftadan devam" ile metne çevrilen başka-rapor görseli sayısı (inceleme M2). */
+    public record Created(WeeklyReport report, int carryImagesRemoved) { }
+
+    /**
+     * {@link #create(Long, int, int, Actor, boolean)} + taşımada metne çevrilen görsel sayısı (yanıtta
+     * {@code carry_images_removed}). Yeni raporun henüz görseli yoktur: taşınan notlardaki her rapor görseli eski
+     * rapora aittir ve "[Görsel kopyalanmadı: <ad>]" olur ({@link #carryTemplateCounted}).
+     */
+    public Created createWithInfo(Long requestedTeamId, int year, int weekNo, Actor actor, boolean carryNotes) {
         // Başka takım istenirse SESSİZCE kendi takıma çevrilmez (2026-10-22, WR-2): kapsamlı müdür B'yi seçip "Yeni rapor"
         // dediğinde rapor A'da açılıyor (ya da A'nın haftası doluysa DUPLICATE_WEEK) ve kullanıcı bunu fark etmiyordu.
         // Global yönetici dışındaki aktör yalnız kendi (birincil) takımına rapor açar → alan hatası (400 VALIDATION_FAILED).
@@ -402,11 +742,22 @@ public class WeeklyReportService {
         if (reportRepo.findByTeamIdAndReportYearAndWeekNo(teamId, year, weekNo).isPresent()) {
             throw new IllegalStateException("DUPLICATE_WEEK");
         }
+        // Geç giriş (2026-11-26, P4): global yönetici OLMAYAN biri düzenleme penceresi dışındaki haftaya rapor açamaz —
+        // eskiden açılabiliyordu ama takım o raporu ne düzenleyebiliyor ne silebiliyordu (takılı taslak).
+        if (!actor.isAdmin() && !inEditWindow(year, weekNo)) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("week",
+                    com.sitemonitor.util.Msg.t(
+                            "Bu hafta için rapor yalnız global yönetici açabilir: ekip yalnız içinde bulunulan ve bir önceki ISO haftanın raporunu oluşturur.",
+                            "Only a global administrator can open a report for this week: a team can only create the report of the current or the previous ISO week."));
+        }
 
-        // Şablon: takımın en güncel raporunun yapısı (kanallar + takip URL'leri); istenirse notlar da taşınır
-        String content = reportRepo.findFirstByTeamIdOrderByReportYearDescWeekNoDesc(teamId)
-                .map(prev -> carryNotes ? carryTemplate(prev.getContentJson(), prev.getWeekLabel()) : resetTemplate(prev.getContentJson()))
-                .orElseGet(() -> templateForTeam(team));   // ilk rapor: takım kanal şablonu (2026-09-13) ya da varsayılan
+        // Şablon: takımın en güncel raporunun yapısı (kanallar + takip URL'leri); istenirse notlar da taşınır — başka
+        // raporun görselleri metne çevrilerek (inceleme M2; yeni raporun henüz görseli yok)
+        Carried carried = reportRepo.findFirstByTeamIdOrderByReportYearDescWeekNoDesc(teamId)
+                .map(prev -> carryNotes ? carryTemplateCounted(prev.getContentJson(), prev.getWeekLabel(), Set.of())
+                        : new Carried(resetTemplate(prev.getContentJson()), 0))
+                .orElseGet(() -> new Carried(templateForTeam(team), 0));   // ilk rapor: takım kanal şablonu (2026-09-13) ya da varsayılan
+        String content = carried.json();
 
         String now = now();
         WeeklyReport r = new WeeklyReport();
@@ -420,7 +771,7 @@ public class WeeklyReportService {
         r.setCreatedAt(now);
         r.setUpdatedBy(actor.display());
         r.setUpdatedAt(now);
-        return reportRepo.save(r);
+        return new Created(reportRepo.save(r), carried.imagesRemoved());
     }
 
     // ── Takım transferi (toplu / tekil) ──────────────────────────────────────
@@ -455,6 +806,10 @@ public class WeeklyReportService {
             r.setUpdatedBy(actor.display());
             r.setUpdatedAt(now);
             reportRepo.save(r);
+            // Gönderim anı gösterge görüntüsü ESKİ takımın sayılarıydı (inceleme D2) — temizlenir; yeni takım canlı sayıyla
+            // gösterilir (müdür postası / önizleme / tekrar gönderim). Hedefli tek kolon (varlık kaydı bu kolona yazmaz).
+            reportRepo.clearKpiSnapshot(id);
+            r.setKpiSnapshot(null);
             // Görsellerin takım izolasyonunu da hedef takıma taşı
             imageRepo.findByReportIdOrderByIdAsc(id).forEach(img -> {
                 img.setTeamId(targetTeamId);
@@ -622,6 +977,10 @@ public class WeeklyReportService {
         r.setApprovalTokenExpiresAt(expiresAt);
         r = afterClaim(r);
         systemComment(r, "SUBMIT", actor, null);
+        // Gönderim anı gösterge görüntüsü (2026-11-26, P16): PO postasındaki sayılar müdür postasında / önizlemede / tekrar
+        // gönderimde de aynı kalsın. Sahiplenmeden SONRA kendi koşullu UPDATE'iyle; yazılamazsa canlı sayıya düşülür.
+        Map<String, Object> kpi = emailKpiSummary(r);
+        writeKpiSnapshot(r, at, token, kpi);   // bu gönderime bağlı: an + bu gönderimin tekil belirteci (D11)
 
         String teamName = "Takım";
         List<String> poEmails = List.of();
@@ -639,7 +998,7 @@ public class WeeklyReportService {
             poHtml = emailService.buildWeeklyReportHtml(
                     teamName, r.getWeekLabel(), resolvePoDisplayName(r.getTeamId()),
                     r.getContentJson(), true, imageDisplayWidths(inline),
-                    null, null, null, approveUrl(token), emailKpiSummary(r));
+                    null, null, null, approveUrl(token), kpi);
             if (poEmails.isEmpty()) {
                 poMail = "SKIPPED_NO_CONTACT";
                 log.warn("Haftalık rapor onaya gönderildi ama PO kontağı yok: team={} report={}", teamName, id);
@@ -671,14 +1030,28 @@ public class WeeklyReportService {
      * gönderim "Tekrar gönder" ile.
      */
     public Map<String, Object> approve(Long id, Actor actor) {
+        return approve(id, actor, null);
+    }
+
+    /**
+     * {@link #approve(Long, Actor)} + PO'nun açtığı SÜRÜM (2026-11-26, inceleme O1). {@code version} verilirse karar YALNIZ o
+     * sürüme verilir: rapor siz açtıktan sonra değiştiyse (geri çekilip düzenlenip yeniden gönderildi) 409
+     * {@code WEEKLY_REPORT_STATE_CHANGED} + "rapor değişti, yenileyin" — görülmemiş içerik onaylanamaz. {@code null} (eski
+     * istemci) = bugünkü davranış.
+     */
+    public Map<String, Object> approve(Long id, Actor actor, Integer version) {
         WeeklyReport r = get(id, actor);
         requireCanApprove(r, actor);
+        requireOpenedVersion(r, version, "approve");
         requireStatus(r, "PENDING_APPROVAL");
         ManagerRecipients managers = resolveManagerRecipients(r); // MANAGER yoksa 409 fırlatır — durum değişmeden
 
         String at = now();
-        if (claim(id, "PENDING_APPROVAL", () -> reportRepo.claimApprove(id, actor.display(), at)) == 0) {
-            throw lostTransition(id, "approve");
+        java.util.function.IntSupplier op = version == null
+                ? () -> reportRepo.claimApprove(id, actor.display(), at)
+                : () -> reportRepo.claimApproveAtVersion(id, version, actor.display(), at);
+        if (claim(id, "PENDING_APPROVAL", op) == 0) {
+            throw lostTransitionAtVersion(id, "approve", version);
         }
         mirrorApproved(r, actor.display(), at);
         r = afterClaim(r);
@@ -791,6 +1164,14 @@ public class WeeklyReportService {
 
     /** Kaybeden istek için güncel durumu okuyup açıklayıcı 409'u kurar. */
     private StateChangedException lostTransition(Long id, String action) {
+        return lostTransitionAtVersion(id, action, null);
+    }
+
+    /**
+     * {@link #lostTransition(Long, String)} + sürüme bağlı sahiplenme (inceleme O1 / D1): sürüm verilmiş ve rapor HÂLÂ onay
+     * bekliyorsa yalnız sürüm değişmiştir (geri çekilip yeniden gönderildi / düzenlendi) → "rapor değişti, yenileyin".
+     */
+    private StateChangedException lostTransitionAtVersion(Long id, String action, Integer version) {
         WeeklyReport cur = null;
         try {
             cur = reportRepo.findById(id).orElse(null);
@@ -799,8 +1180,156 @@ public class WeeklyReportService {
         }
         String st = cur == null ? null : cur.getStatus();
         log.info("Haftalık rapor durum geçişi başka bir istekte (posta gönderilmedi): id={} işlem={} güncel={}", id, action, st);
+        if (version != null && "PENDING_APPROVAL".equals(st)) {
+            return new StateChangedException(versionChangedMessage(action), st);
+        }
+        return new StateChangedException(lostText(action, cur), st);
+    }
+
+    /** {@link #lostMessage} + geri çekmede hiç gönderilmemiş / revizyona açılmış taslak ayrımı (inceleme D5). */
+    private static String lostText(String action, WeeklyReport cur) {
+        String st = cur == null ? null : cur.getStatus();
+        if ("DRAFT".equals(st) && cur.getApprovalToken() == null) {
+            // Belirteçsiz taslak geri çekilmiş DEĞİL (geri çekme belirteci bırakır): hiç gönderilmemiş, iade sonrası kaydedilmiş
+            // ya da revizyona açılmış rapor — "takım geri çekti" / "zaten geri çekilmiş" demeyiz (D5).
+            if ("withdraw".equals(action)) return notInApprovalMessage();
+            if ("approve".equals(action) || "reject".equals(action)) return lostMessage("change", st);
+        }
+        return lostMessage(action, st);
+    }
+
+    /**
+     * Sürüme bağlı istek, açılan sürümle eşleşmiyor (O1 / D1) — istek bu sürüme ait değil: rapor siz açtıktan sonra değişti.
+     * Önce durum (onay bekliyor mu) denetlenir; bekliyorsa ve sürüm farklıysa 409 "rapor değişti". {@code version} null →
+     * hiçbir şey yapılmaz (eski istemci).
+     */
+    private static void requireOpenedVersion(WeeklyReport r, Integer version, String action) {
+        if (version == null) return;
+        if (!"PENDING_APPROVAL".equals(r.getStatus())) {
+            throw new StateChangedException(lostText(action, r), r.getStatus());
+        }
+        if (r.getVersion() != version) {
+            throw new StateChangedException(versionChangedMessage(action), r.getStatus());
+        }
+    }
+
+    /** Açılan sürüm artık güncel değil (O1 / D1) — karar / geri çekme yapılmadı. */
+    static String versionChangedMessage(String action) {
+        if ("withdraw".equals(action)) {
+            return com.sitemonitor.util.Msg.t(
+                    "Rapor siz açtıktan sonra değişti (yeniden onaya gönderilmiş ya da düzenlenmiş olabilir); onaydan geri çekilmedi. Sayfayı yenileyip raporun son hâline bakın.",
+                    "The report changed after you opened it (it may have been submitted again or edited); it was not withdrawn. Reload the page and look at the latest version.");
+        }
+        return com.sitemonitor.util.Msg.t(
+                "Rapor siz açtıktan sonra değişti (geri çekilip düzenlenmiş ve yeniden onaya gönderilmiş olabilir); karar verilmedi ve e-posta gönderilmedi. Sayfayı yenileyip raporun son hâlini inceleyin.",
+                "The report changed after you opened it (it may have been withdrawn, edited and submitted again); no decision was made and no e-mail was sent. Reload the page and review the latest version.");
+    }
+
+    /** Geri çekme: rapor onayda değil — hiç gönderilmemiş, iade edilmiş ya da revizyona açılmış taslak (inceleme D5). */
+    static String notInApprovalMessage() {
+        return com.sitemonitor.util.Msg.t(
+                "Rapor onayda değil; onaydan geri çekilecek bir gönderim yok. Sayfayı yenileyin.",
+                "The report is not pending approval; there is no submission to withdraw. Refresh the page.");
+    }
+
+    /**
+     * Bağlantı yolunun kaybı (P3): rapor bu arada GERİ ÇEKİLDİYSE (DRAFT ve aynı belirteç hâlâ satırda — belirteç ve DRAFT
+     * yalnız geri çekmeden sonra birlikte olur) "takım geri çekti" denir; aksi hâlde {@link #lostMessage} kuralı.
+     */
+    private StateChangedException lostTransition(Long id, String action, String token) {
+        WeeklyReport cur = null;
+        try {
+            cur = reportRepo.findById(id).orElse(null);
+        } catch (Exception e) {
+            log.warn("Haftalık rapor güncel durumu okunamadı (id={}): {}", id, e.toString());
+        }
+        String st = cur == null ? null : cur.getStatus();
+        log.info("Haftalık rapor durum geçişi başka bir istekte (posta gönderilmedi): id={} işlem={} güncel={}", id, action, st);
+        if (cur != null && "DRAFT".equals(st) && token != null && token.equals(cur.getApprovalToken())) {
+            return new StateChangedException(withdrawnLinkMessage(), st);
+        }
         return new StateChangedException(lostMessage(action, st), st);
     }
+
+    /** Takım raporu onaydan geri çekti (P3) — e-posta bağlantısının nötr sayfası ve kaybeden bağlantı isteği için. */
+    public static String withdrawnLinkMessage() {
+        return com.sitemonitor.util.Msg.t(
+                "Bu rapor takım tarafından onaydan geri çekildi; bu bağlantı artık kullanılamaz. Takım raporu yeniden onaya gönderdiğinde yeni bir e-posta alırsınız.",
+                "The team withdrew this report from approval; this link can no longer be used. You will get a new e-mail when the team submits the report for approval again.");
+    }
+
+    /**
+     * Eski bağlantı (inceleme D4): rapor bu arada geri çekilip YENİDEN onaya gönderildi, belirteç yenilendi. Nötr sayfa —
+     * güvenlik olayı değil (meşru eski posta); karar verilmez.
+     */
+    public static String supersededLinkMessage() {
+        return com.sitemonitor.util.Msg.t(
+                "Bu bağlantı artık kullanılmıyor: rapor bu arada yeniden onaya gönderildi (raporun daha yeni bir sürümü onayınızı bekliyor). En son gelen onay e-postasındaki bağlantıyı kullanın; dilerseniz raporu Site Monitor'de açıp oradan da karar verebilirsiniz.",
+                "This link is no longer used: the report was submitted for approval again in the meantime (a newer version of the report is waiting for your approval). Use the link in the most recent approval e-mail; you can also open the report in Site Monitor and decide there.");
+    }
+
+    /** Yerini yenisine bırakmış belirtecin raporu; yoksa ya da okunamazsa null (bugünkü "bulunamadı" yoluna düşer). */
+    private WeeklyReport supersededReport(String token) {
+        if (token == null || token.isBlank()) return null;
+        try {
+            return reportRepo.findFirstBySupersededApprovalToken(token.trim()).orElse(null);
+        } catch (Exception e) {
+            log.warn("Haftalık rapor eski onay bağlantısı denetlenemedi: {}", e.toString());
+            return null;
+        }
+    }
+
+    /**
+     * Belirteç bulunamadı: yerini yenisine bırakmışsa nötr {@link StateChangedException} (sayfa nötr, güvenlik olayı YOK —
+     * D4), değilse bugünkü {@link IllegalArgumentException} (geçersiz bağlantı — güvenlik olayı yazılır).
+     */
+    private RuntimeException unknownOrSuperseded(String tok, boolean approve) {
+        WeeklyReport s = supersededReport(tok);
+        if (s != null) {
+            log.info("Haftalık rapor eski onay bağlantısı kullanıldı (yeniden gönderilmiş rapor): id={} durum={}", s.getId(), s.getStatus());
+            return new StateChangedException(supersededLinkMessage(), s.getStatus());
+        }
+        return new IllegalArgumentException(invalidLinkMessage(approve));
+    }
+
+    /** Belirteç bulunamadı (geçersiz / kullanılmış) — bağlantı sayfası metni. Türkçe metin önceki sürümle aynı. */
+    static String invalidLinkMessage(boolean approve) {
+        return approve
+                ? com.sitemonitor.util.Msg.t("Onay bağlantısı geçersiz veya kullanılmış",
+                        "The approval link is invalid or has already been used")
+                : com.sitemonitor.util.Msg.t("İade bağlantısı geçersiz veya kullanılmış",
+                        "The return link is invalid or has already been used");
+    }
+
+    /** Belirtecin süresi doldu — takımın ne yapacağını da söyler (geri çekip yeniden gönderme yeni bağlantı üretir). */
+    static String expiredLinkMessage() {
+        return com.sitemonitor.util.Msg.t(
+                "Onay bağlantısının süresi dolmuş. Takım raporu onaydan geri çekip yeniden onaya gönderdiğinde yeni bir bağlantı gelir; dilerseniz raporu Site Monitor'de açıp oradan da karar verebilirsiniz.",
+                "The approval link has expired. When the team withdraws the report and submits it again you get a new link; you can also open the report in Site Monitor and decide there.");
+    }
+
+    /** Rapor onay beklemiyor (bağlantı yolu). Türkçe metinler önceki sürümle aynı. */
+    static String notPendingLinkMessage(String status) {
+        return "APPROVED".equals(status)
+                ? com.sitemonitor.util.Msg.t("Bu rapor zaten onaylanmış", "This report has already been approved")
+                : com.sitemonitor.util.Msg.t("Rapor onay bekleme durumunda değil", "The report is not pending approval");
+    }
+
+    /**
+     * Bağlantıyla verilen kararın yorum dizisindeki yazarı (P2): PO'nun adı + " (e-posta bağlantısı)"; kullanıcı kimliği YOK
+     * (oturum yok — yorum, kişinin kendi yorumu gibi düzenlenebilir / silinebilir olmamalı).
+     */
+    static Actor linkCommentActor(String name, Long teamId) {
+        // PO kullanıcısı yoksa onaylayan adı zaten "PO (e-posta onayı)" — yorumda çift parantez yazılmaz
+        String base = name == null || name.isBlank() || PO_LINK_FALLBACK.equals(name.trim()) ? "PO" : name.trim();
+        String suffix = " (e-posta bağlantısı)";
+        String label = base + suffix;
+        if (label.length() > 120) label = base.substring(0, Math.max(1, 120 - suffix.length())) + suffix;
+        return new Actor(null, "email-approval", label, teamId, "ADMIN");
+    }
+
+    /** PO kullanıcısı yokken bağlantıyla karar verenin adı (önceki sürümle aynı — {@code approvedBy} / {@code rejectedBy}). */
+    static final String PO_LINK_FALLBACK = "PO (e-posta onayı)";
 
     public static String lostMessage(String action, String status) {
         if (action.endsWith("_link")) {
@@ -830,6 +1359,25 @@ public class WeeklyReportService {
         if ("reopen".equals(action) && "DRAFT".equals(status)) {
             return com.sitemonitor.util.Msg.t("Rapor zaten revizyona açılmış. Sayfayı yenileyin.",
                     "The report has already been reopened for revision. Refresh the page.");
+        }
+        // Onay / iade isteği bir geri çekmeyle yarıştı (P3): PENDING_APPROVAL → DRAFT yalnız geri çekmeyle olur.
+        if (("approve".equals(action) || "reject".equals(action)) && "DRAFT".equals(status)) {
+            return com.sitemonitor.util.Msg.t("Rapor bu arada takım tarafından onaydan geri çekildi; karar verilmedi ve e-posta gönderilmedi. Sayfayı yenileyin.",
+                    "The team withdrew the report from approval in the meantime; no decision was made and no e-mail was sent. Refresh the page.");
+        }
+        if ("withdraw".equals(action)) {
+            if ("DRAFT".equals(status)) {
+                return com.sitemonitor.util.Msg.t("Rapor zaten onaydan geri çekilmiş. Sayfayı yenileyin.",
+                        "The report has already been withdrawn from approval. Refresh the page.");
+            }
+            if ("APPROVED".equals(status)) {
+                return com.sitemonitor.util.Msg.t("Rapor bu arada onaylandı; onaydan geri çekilemez. Değişiklik gerekiyorsa raporu revizyona açın.",
+                        "The report was approved in the meantime and can no longer be withdrawn. Reopen it for revision if a change is needed.");
+            }
+            if ("REJECTED".equals(status)) {
+                return com.sitemonitor.util.Msg.t("Rapor bu arada iade edildi; geri çekmeye gerek yok — düzenleyip yeniden onaya gönderebilirsiniz.",
+                        "The report was returned in the meantime; there is no need to withdraw it — edit it and submit it for approval again.");
+            }
         }
         if ("resend".equals(action) && "APPROVED".equals(status)) {
             return com.sitemonitor.util.Msg.t("Rapor şu an başka bir istekle müdüre yeniden gönderildi ya da bu arada değişti — ikinci bir e-posta gönderilmedi. Sayfayı yenileyip gerekirse tekrar deneyin.",
@@ -935,6 +1483,18 @@ public class WeeklyReportService {
         WeeklyReport r = (token == null || token.isBlank())
                 ? null : reportRepo.findByApprovalToken(token.trim()).orElse(null);
         if (r == null) {
+            // Yeniden onaya gönderimle yerini yenisine bırakmış belirteç (inceleme D4): meşru eski posta — nötr "yeni sürüm
+            // onaya gönderildi" sayfası, güvenlik olayı değil. Bilinmeyen belirteç bugünkü gibi not_found.
+            WeeklyReport s = supersededReport(token);
+            if (s != null) {
+                Team team = teamRepo.findById(s.getTeamId()).orElse(null);
+                out.put("team_name", team != null ? team.getName() : "—");
+                out.put("week_label", s.getWeekLabel());
+                out.put("status", s.getStatus());
+                out.put("valid", false);
+                out.put("reason", "superseded");
+                return out;
+            }
             out.put("valid", false);
             out.put("reason", "not_found");
             return out;
@@ -943,6 +1503,8 @@ public class WeeklyReportService {
         out.put("team_name", team != null ? team.getName() : "—");
         out.put("week_label", r.getWeekLabel());
         out.put("status", r.getStatus());
+        // Geri çekilmiş (P3): belirteç + DRAFT yalnız geri çekmeden sonra — süre dolmadan önce söylenir (geri çekme süreyi bitirir).
+        if ("DRAFT".equals(r.getStatus())) { out.put("valid", false); out.put("reason", "withdrawn"); return out; }
         if (tokenExpired(r)) { out.put("valid", false); out.put("reason", "expired"); return out; }
         if (!"PENDING_APPROVAL".equals(r.getStatus())) {
             out.put("valid", false);
@@ -1118,14 +1680,16 @@ public class WeeklyReportService {
      *  geri alır, gönderilmiş posta yeniden denenebilirdi). Bağlantıya çift tık / uygulama içi onayla yarış: kaybeden
      *  {@link StateChangedException} alır, müdüre ikinci posta gitmez. */
     public Map<String, Object> approveViaToken(String token) {
-        if (token == null || token.isBlank()) throw new IllegalArgumentException("Geçersiz onay bağlantısı");
+        if (token == null || token.isBlank()) throw new IllegalArgumentException(invalidLinkMessage(true));
         String tok = token.trim();
-        WeeklyReport r = reportRepo.findByApprovalToken(tok)
-                .orElseThrow(() -> new IllegalArgumentException("Onay bağlantısı geçersiz veya kullanılmış"));
-        if (tokenExpired(r)) throw new IllegalStateException("Onay bağlantısının süresi dolmuş");
+        WeeklyReport r = reportRepo.findByApprovalToken(tok).orElse(null);
+        if (r == null) throw unknownOrSuperseded(tok, true);
+        // Geri çekilmiş rapor (P3): belirteç + DRAFT yalnız geri çekmeden sonra olur — süresi dolmuş sayılmadan ÖNCE söylenir
+        // (geri çekme süreyi de bitirir); nötr sayfa, güvenlik olayı değil.
+        if ("DRAFT".equals(r.getStatus())) throw new StateChangedException(withdrawnLinkMessage(), r.getStatus());
+        if (tokenExpired(r)) throw new IllegalStateException(expiredLinkMessage());
         if (!"PENDING_APPROVAL".equals(r.getStatus())) {
-            throw new IllegalStateException("APPROVED".equals(r.getStatus())
-                    ? "Bu rapor zaten onaylanmış" : "Rapor onay bekleme durumunda değil");
+            throw new IllegalStateException(notPendingLinkMessage(r.getStatus()));
         }
         if (approverInactive(r)) throw new ApproverInactiveException(approverInactiveMessage(), r.getId(), r.getTeamId());
         if (approverPrefixRefused(r)) throw new ApproverUsernamePrefixException(r.getId(), r.getTeamId());
@@ -1136,10 +1700,12 @@ public class WeeklyReportService {
         Long id = r.getId();
         String at = now();
         if (claim(id, "PENDING_APPROVAL", () -> reportRepo.claimApproveByToken(id, tok, approver, at)) == 0) {
-            throw lostTransition(id, "approve_link");
+            throw lostTransition(id, "approve_link", tok);
         }
         mirrorApproved(r, approver, at);
         r = afterClaim(r);
+        // Karar izi (2026-11-26, P2): bağlantıyla verilen onay da yorum dizisine yazılır — yalnız kazanan yol.
+        systemComment(r, "APPROVE", linkCommentActor(approver, r.getTeamId()), null);
 
         String mailStatus = sendApprovalMail(r, actor, managers);
         markSentIfDelivered(r, mailStatus);
@@ -1156,14 +1722,14 @@ public class WeeklyReportService {
      *  birleştirir. Token = yetki (requireCanApprove YOK). Session reject'ten farkı: <b>açıklama OPSİYONEL</b>.
      *  2026-10-21 (MP-39): geçiş önce {@link WeeklyReportRepository#claimRejectByToken} ile alınır, posta sonra. */
     public Map<String, Object> rejectViaToken(String token, String note) {
-        if (token == null || token.isBlank()) throw new IllegalArgumentException("Geçersiz iade bağlantısı");
+        if (token == null || token.isBlank()) throw new IllegalArgumentException(invalidLinkMessage(false));
         String tok = token.trim();
-        WeeklyReport r = reportRepo.findByApprovalToken(tok)
-                .orElseThrow(() -> new IllegalArgumentException("İade bağlantısı geçersiz veya kullanılmış"));
-        if (tokenExpired(r)) throw new IllegalStateException("Bağlantının süresi dolmuş");
+        WeeklyReport r = reportRepo.findByApprovalToken(tok).orElse(null);
+        if (r == null) throw unknownOrSuperseded(tok, false);
+        if ("DRAFT".equals(r.getStatus())) throw new StateChangedException(withdrawnLinkMessage(), r.getStatus());   // P3
+        if (tokenExpired(r)) throw new IllegalStateException(expiredLinkMessage());
         if (!"PENDING_APPROVAL".equals(r.getStatus())) {
-            throw new IllegalStateException("APPROVED".equals(r.getStatus())
-                    ? "Bu rapor zaten onaylanmış" : "Rapor onay bekleme durumunda değil");
+            throw new IllegalStateException(notPendingLinkMessage(r.getStatus()));
         }
         if (approverInactive(r)) throw new ApproverInactiveException(approverInactiveMessage(), r.getId(), r.getTeamId());
         if (approverPrefixRefused(r)) throw new ApproverUsernamePrefixException(r.getId(), r.getTeamId());
@@ -1174,10 +1740,13 @@ public class WeeklyReportService {
         Long id = r.getId();
         String at = now();
         if (claim(id, "PENDING_APPROVAL", () -> reportRepo.claimRejectByToken(id, tok, finalNote, rejecter, at)) == 0) {
-            throw lostTransition(id, "reject_link");
+            throw lostTransition(id, "reject_link", tok);
         }
         mirrorRejected(r, finalNote, rejecter, at);
         r = afterClaim(r);
+        // Karar izi (P2): iade de yorum dizisine yazılır; not yalnız PO yazdıysa (boş nottaki varsayılan metin yoruma girmez).
+        systemComment(r, "REJECT", linkCommentActor(rejecter, r.getTeamId()),
+                note != null && !note.isBlank() ? note.trim() : null);
 
         String rjStatus = sendRejectMail(r, finalNote, rejecter, actor);
         log.info("Haftalık rapor e-posta linki ile İADE edildi: id={} team={} by={} mail={}",
@@ -1200,7 +1769,11 @@ public class WeeklyReportService {
             teamName = team != null ? team.getName() : "Takım";
             teamEmail = team != null && team.getEmail() != null && !team.getEmail().isBlank()
                     ? team.getEmail().trim() : null;
-            rjHtml = emailService.buildWeeklyReportRejectedHtml(teamName, r.getWeekLabel(), note, rejecterName);
+            // P4: iade postasının son cümlesi takımın raporu gerçekten düzeltip düzeltemeyeceğini söyler (hafta penceresi ∨
+            // iade süresi > 0). Eskiden pencere dışı iadede de "güncelleyip tekrar gönderebilirsiniz" yazıyordu.
+            boolean teamCanFix = (r.getReportYear() != null && r.getWeekNo() != null && inEditWindow(r.getReportYear(), r.getWeekNo()))
+                    || rejectedEditDays() > 0;
+            rjHtml = emailService.buildWeeklyReportRejectedHtml(teamName, r.getWeekLabel(), note, rejecterName, teamCanFix);
             if (teamEmail != null) {
                 rjStatus = emailService.sendHtml(new String[]{teamEmail}, null,
                         "[Site Monitor] " + teamName + " — " + r.getWeekLabel() + " raporu iade edildi", rjHtml, null);
@@ -1256,7 +1829,7 @@ public class WeeklyReportService {
                     String dn = u.getDisplayName();
                     return (dn != null && !dn.isBlank()) ? dn : u.getUsername();
                 })
-                .orElse("PO (e-posta onayı)");
+                .orElse(PO_LINK_FALLBACK);
     }
 
     /** Onaylanmış raporu (değiştirmeden, yeniden onaysız) müdüre TEKRAR gönderir
@@ -1278,6 +1851,7 @@ public class WeeklyReportService {
         r.setUpdatedBy(actor.display());
         r.setUpdatedAt(at);
         r = afterClaim(r);
+        systemComment(r, "RESEND", actor, null);   // P2: yeniden gönderim de karar izine yazılır
 
         String mailStatus = sendApprovalMail(r, actor, managers);
         markSentIfDelivered(r, mailStatus);
@@ -1324,6 +1898,47 @@ public class WeeklyReportService {
         return r;
     }
 
+    /**
+     * Onaydan geri çekme (2026-11-26, P3): PENDING_APPROVAL → DRAFT. Takım (kendi raporu, zaman kuralı içinde) ya da global
+     * yönetici. Koşullu geçiş {@link WeeklyReportRepository#claimWithdraw} — onay / iade / e-posta bağlantısıyla yarışta
+     * yalnız BİRİ kazanır; kaybeden açıklayıcı 409 alır. Onay belirteci SİLİNMEZ (süresi biter): PO'nun elindeki bağlantı
+     * "takım raporu geri çekti" der, karar veremez ({@link #approveViaToken}). Posta gönderilmez; yorum dizisine WITHDRAW
+     * düşer. Yeniden onaya gönderim yeni belirteç ve yeni PO postası üretir.
+     */
+    public WeeklyReport withdraw(Long id, Actor actor) {
+        return withdraw(id, actor, null);
+    }
+
+    /**
+     * {@link #withdraw(Long, Actor)} + istemcinin açtığı SÜRÜM (2026-11-26, inceleme D1): eski sekme, kendisinden sonra yapılmış
+     * yeniden gönderimi geri çekemez (409 "rapor değişti"). {@code null} = eski istemci, bugünkü davranış.
+     */
+    public WeeklyReport withdraw(Long id, Actor actor, Integer version) {
+        WeeklyReport r = get(id, actor);
+        requireCanWithdraw(r, actor);
+        if (!"PENDING_APPROVAL".equals(r.getStatus())) {
+            throw new StateChangedException(lostText("withdraw", r), r.getStatus());
+        }
+        requireOpenedVersion(r, version, "withdraw");
+        String at = now();
+        java.util.function.IntSupplier op = version == null
+                ? () -> reportRepo.claimWithdraw(id, actor.display(), at)
+                : () -> reportRepo.claimWithdrawAtVersion(id, version, actor.display(), at);
+        if (claim(id, "PENDING_APPROVAL", op) == 0) {
+            throw lostTransitionAtVersion(id, "withdraw", version);
+        }
+        r.setStatus("DRAFT");
+        r.setVersion(r.getVersion() + 1);
+        r.setApprovalTokenExpiresAt(null);
+        r.setUpdatedBy(actor.display());
+        r.setUpdatedAt(at);
+        r = afterClaim(r);
+        systemComment(r, "WITHDRAW", actor, null);
+        log.info("Haftalık rapor onaydan geri çekildi (PENDING_APPROVAL→DRAFT): id={} team={} by={}",
+                id, r.getTeamId(), actor.display());
+        return r;
+    }
+
     private static boolean mailSent(String s) {
         return "SENT".equals(s) || (s != null && s.startsWith("QUEUED_RETRY"));
     }
@@ -1333,25 +1948,54 @@ public class WeeklyReportService {
 
     /** MANAGER kontakları (pasifler hariç); yoksa AD müdürleri; ikisi de yoksa MANAGER_CONTACT_MISSING (409). */
     private ManagerRecipients resolveManagerRecipients(WeeklyReport r) {
-        List<EscalationContact> managers = reachable(contactRepo
-                .findByTeamIdAndRoleAndActiveTrue(r.getTeamId(), "MANAGER"), "haftalık rapor onayı takım " + r.getTeamId()).stream()
-                .filter(c -> c.getEmail() != null && !c.getEmail().isBlank())
-                .toList();
-        if (!managers.isEmpty()) {
-            return new ManagerRecipients(managers.stream().map(c -> c.getEmail().trim()).toArray(String[]::new),
-                    managers.get(0).getName());
-        }
-        // MANAGER escalation contact yoksa AD müdürüne düş: takım üyelerinin
-        // bağlı olduğu müdür(ler)in (manager_id → AppUser) e-postaları.
-        List<AppUser> adManagers = resolveTeamManagerUsers(r.getTeamId());
-        if (adManagers.isEmpty()) {
+        List<Recipient> managers = managerCandidates(r.getTeamId());
+        if (managers.isEmpty()) {
             throw new IllegalStateException("MANAGER_CONTACT_MISSING");
         }
-        AppUser first = adManagers.get(0);
-        return new ManagerRecipients(adManagers.stream().map(m -> m.getEmail().trim()).toArray(String[]::new),
-                (first.getDisplayName() != null && !first.getDisplayName().isBlank())
-                        ? first.getDisplayName() : first.getUsername());
+        return new ManagerRecipients(managers.stream().map(Recipient::email).toArray(String[]::new), managers.get(0).name());
     }
+
+    /**
+     * Onay postasının müdür alıcıları — gönderim ({@link #resolveManagerRecipients}) ve önizleme ({@link #recipients}) ORTAK
+     * kuralı: MANAGER kontakları (pasif kullanıcıya bağlı olanlar hariç, e-postalı); yoksa AD müdürleri (takım üyelerinin
+     * bağlı olduğu aktif, e-postalı müdürler). Adresler kırpılmış.
+     */
+    private List<Recipient> managerCandidates(Long teamId) {
+        List<Recipient> out = new ArrayList<>();
+        for (EscalationContact c : reachable(contactRepo.findByTeamIdAndRoleAndActiveTrue(teamId, "MANAGER"),
+                "haftalık rapor onayı takım " + teamId)) {
+            if (c.getEmail() == null || c.getEmail().isBlank()) continue;
+            out.add(new Recipient(c.getName(), c.getEmail().trim()));
+        }
+        if (!out.isEmpty()) return out;
+        // MANAGER escalation contact yoksa AD müdürüne düş: takım üyelerinin bağlı olduğu müdür(ler)in e-postaları — DAR
+        // okumalarla (inceleme D10): üyelerin müdür kimlikleri tek kolon, müdürler tek IN sorgusu (müdür başına findById /
+        // fotoğraflı üye varlıkları YOK). Sıra üye kullanıcı adı sırasıyla (ilk müdür postanın hitabı).
+        List<Long> ids = new ArrayList<>(new LinkedHashSet<>(userRepo.findActiveMemberManagerIds(teamId,
+                org.springframework.data.domain.PageRequest.of(0, MEMBER_MANAGER_SCAN_MAX))));
+        Map<Long, Recipient> byId = new HashMap<>();
+        for (int i = 0; i < ids.size(); i += MANAGER_ROWS_CHUNK) {
+            for (Object[] row : userRepo.findActiveContactRowsByIds(ids.subList(i, Math.min(i + MANAGER_ROWS_CHUNK, ids.size())))) {
+                Long mid = row != null && row.length > 0 && row[0] instanceof Number n ? n.longValue() : null;
+                String email = str(row, 3);
+                if (mid == null || email == null || email.isBlank()) continue;
+                String dn = str(row, 2);
+                byId.put(mid, new Recipient(dn != null && !dn.isBlank() ? dn : str(row, 1), email.trim()));
+            }
+        }
+        for (Long mid : ids) {
+            Recipient rc = byId.get(mid);
+            if (rc != null) out.add(rc);
+        }
+        return out;
+    }
+
+    /** AD müdür zinciri için okunan üye satırı tavanı (tek kolon). */
+    static final int MEMBER_MANAGER_SCAN_MAX = 5000;
+    /** Müdür satırları IN parçası. */
+    static final int MANAGER_ROWS_CHUNK = 500;
+    /** PO yedek alıcı satırı tavanı. */
+    static final int PO_RECIPIENT_ROWS_MAX = 200;
 
     /** Müdüre rapor maili gönderir + kaydeder; mailStatus döner. Alıcılar {@link #resolveManagerRecipients} ile önceden
      *  çözülür (approve, e-posta onayı ve resend ortak kullanır). Durum geçişi bu çağrıdan ÖNCE kesinleşmiştir: hazırlama
@@ -1377,7 +2021,7 @@ public class WeeklyReportService {
             String approvedAt = r.getApprovedAt() != null ? r.getApprovedAt() : now();
             html = emailService.buildWeeklyReportHtml(
                     teamName, r.getWeekLabel(), m.managerName(), r.getContentJson(), true,
-                    imageDisplayWidths(inline), approver, approvedAt, now(), null, emailKpiSummary(r));
+                    imageDisplayWidths(inline), approver, approvedAt, now(), null, kpiFor(r));
             mailStatus = emailService.sendHtml(to, cc, approvalSubject(teamName, r), html, inline);
         } catch (Exception e) {
             mailStatus = failedStatus(e);
@@ -1403,16 +2047,25 @@ public class WeeklyReportService {
     /** PENDING → REJECTED; düzeltme notu Team.email'e mail ile gider.
      *  2026-10-21 (MP-39): geçiş önce {@link WeeklyReportRepository#claimReject} ile alınır, posta yalnız kazanandan. */
     public WeeklyReport reject(Long id, String note, Actor actor) {
+        return reject(id, note, actor, null);
+    }
+
+    /** {@link #reject(Long, String, Actor)} + PO'nun açtığı SÜRÜM (inceleme O1; {@code null} = eski istemci, bugünkü davranış). */
+    public WeeklyReport reject(Long id, String note, Actor actor, Integer version) {
         if (note == null || note.isBlank()) {
             throw new IllegalArgumentException("İade notu zorunludur");
         }
         WeeklyReport r = get(id, actor);
         requireCanApprove(r, actor);
+        requireOpenedVersion(r, version, "reject");
         requireStatus(r, "PENDING_APPROVAL");
         String finalNote = note.trim();
         String at = now();
-        if (claim(id, "PENDING_APPROVAL", () -> reportRepo.claimReject(id, finalNote, actor.display(), at)) == 0) {
-            throw lostTransition(id, "reject");
+        java.util.function.IntSupplier op = version == null
+                ? () -> reportRepo.claimReject(id, finalNote, actor.display(), at)
+                : () -> reportRepo.claimRejectAtVersion(id, version, finalNote, actor.display(), at);
+        if (claim(id, "PENDING_APPROVAL", op) == 0) {
+            throw lostTransitionAtVersion(id, "reject", version);
         }
         mirrorRejected(r, finalNote, actor.display(), at);
         r = afterClaim(r);
@@ -1433,7 +2086,67 @@ public class WeeklyReportService {
         // DRAFT'ta alanlar null → ilgili satırlar gizlenir.
         return emailService.buildWeeklyReportHtml(teamName, r.getWeekLabel(), managerName,
                 r.getContentJson(), false, null,
-                r.getApprovedBy(), r.getApprovedAt(), r.getSentAt(), null, emailKpiSummary(r));
+                r.getApprovedBy(), r.getApprovedAt(), r.getSentAt(), null, kpiFor(r));
+    }
+
+    // ── Gönderim anı gösterge görüntüsü (2026-11-26, P16) ─────────────────────────────────────────────────────
+
+    /** Görüntü JSON'u tavanı — aşarsa yazılmaz (canlı sayıya düşülür). */
+    static final int KPI_SNAPSHOT_MAX_CHARS = 256 * 1024;
+
+    /**
+     * Gösterge haritasını bu gönderim döngüsünün görüntüsü olarak yazar — YALNIZ rapor hâlâ onay bekliyor, {@code submittedAt}
+     * bu gönderim anı ve onay belirteci bu gönderimin belirteciyse ({@link WeeklyReportRepository#writeKpiSnapshot};
+     * inceleme D11: belirteç her gönderimde yeni ve tekil — aynı saniyedeki geri çek + yeniden gönderim de eski görüntüyü
+     * yeni döngüye yazamaz). Hata yutulur (WARN); posta akışını hiçbir koşulda durdurmaz.
+     */
+    private void writeKpiSnapshot(WeeklyReport r, String submittedAt, String token, Map<String, Object> kpi) {
+        if (kpi == null || r == null || r.getId() == null || submittedAt == null || token == null) return;
+        try {
+            Map<String, Object> snap = new LinkedHashMap<>();
+            snap.put("v", 1);
+            snap.put("submitted_at", submittedAt);
+            snap.put("kpi", kpi);
+            String json = objectMapper.writeValueAsString(snap);
+            if (json.length() > KPI_SNAPSHOT_MAX_CHARS) {
+                log.warn("Haftalık rapor gösterge görüntüsü çok büyük ({} karakter) — yazılmadı, canlı sayılar kullanılacak (id={})",
+                        json.length(), r.getId());
+                return;
+            }
+            if (reportRepo.writeKpiSnapshot(r.getId(), submittedAt, token, json) > 0) {
+                r.setKpiSnapshot(json);
+            } else {
+                log.info("Haftalık rapor gösterge görüntüsü yazılmadı — gönderim döngüsü bu arada değişti (id={})", r.getId());
+            }
+        } catch (Exception e) {
+            log.warn("Haftalık rapor gösterge görüntüsü yazılamadı (id={}) — canlı sayılar kullanılacak: {}", r.getId(), e.toString());
+        }
+    }
+
+    /** Postanın gösterge haritası: bu onay döngüsünün görüntüsü varsa O, yoksa canlı hesap (eski rapor — bugünkü çıktı). */
+    private Map<String, Object> kpiFor(WeeklyReport r) {
+        Map<String, Object> snap = kpiSnapshotOf(r);
+        return snap != null ? snap : emailKpiSummary(r);
+    }
+
+    /**
+     * Görüntü bu döngüye mi ait (rapor onay bekliyor ya da onaylı VE görüntünün gönderim anı raporun {@code submittedAt}'i)?
+     * Geri çekilmiş / revizyona açılmış (DRAFT) raporda, bozuk ya da başka sürüm JSON'da {@code null} → canlı.
+     */
+    @SuppressWarnings("unchecked")
+    Map<String, Object> kpiSnapshotOf(WeeklyReport r) {
+        String json = r == null ? null : r.getKpiSnapshot();
+        if (json == null || json.isBlank()) return null;
+        if (!"PENDING_APPROVAL".equals(r.getStatus()) && !"APPROVED".equals(r.getStatus())) return null;
+        try {
+            Map<String, Object> m = objectMapper.readValue(json, Map.class);
+            if (!(m.get("v") instanceof Number v) || v.intValue() != 1) return null;
+            if (r.getSubmittedAt() == null || !r.getSubmittedAt().equals(m.get("submitted_at"))) return null;
+            return m.get("kpi") instanceof Map<?, ?> k ? (Map<String, Object>) k : null;
+        } catch (Exception e) {
+            log.warn("Haftalık rapor gösterge görüntüsü okunamadı (id={}) — canlı sayılar kullanılıyor: {}", r.getId(), e.toString());
+            return null;
+        }
     }
 
     /** E-posta hero KPI + executive özet map'i — WeeklyReportKpiService'ten (KPI chip'leri + varsa sağlık skoru,
@@ -1586,6 +2299,7 @@ public class WeeklyReportService {
         WeeklyReport r = reportRepo.findById(img.getReportId())
                 .orElseThrow(() -> new NoSuchElementException("Report not found for image: " + imageId));
         requireCanModify(r, actor);
+        requireImageNotUsedElsewhere(img, r);   // inceleme M2: eski taşımalarla başka raporda kalmış bağlantı kırılmasın
         imageRepo.delete(img);
 
         Map<String, Object> meta = new LinkedHashMap<>();
@@ -1597,6 +2311,95 @@ public class WeeklyReportService {
         meta.put("content_type", img.getContentType());
         meta.put("size_bytes", img.getSizeBytes());
         return meta;
+    }
+
+    /** Görsel silme denetimi: sayfa boyu, sayfa tavanı, mesajda adı geçen rapor sayısı, saat kayması payı (sn). */
+    static final int IMAGE_REF_PAGE = 50;
+    static final int IMAGE_REF_MAX_PAGES = 6;
+    static final int IMAGE_REF_SHOWN = 5;
+    static final long IMAGE_REF_SLACK_SECONDS = 600;
+    /** 409 kodları (kalıcı — ön yüz bunları okur). */
+    public static final String IMAGE_IN_USE = "WEEKLY_IMAGE_IN_USE";
+    public static final String IMAGE_USE_UNKNOWN = "WEEKLY_IMAGE_USE_UNKNOWN";
+
+    /**
+     * Silinecek görsel BAŞKA bir raporun kayıtlı içeriğinde kullanılıyorsa (eski "notları taşı" kopyaları, elle
+     * yapıştırılmış bağlantı) 409 {@value #IMAGE_IN_USE} + {@code used_by [{report_id, week_label}]} (≤
+     * {@value #IMAGE_REF_SHOWN}) + {@code used_more}; hiçbir şey silinmez. Sorgu dar ve sınırlı
+     * ({@link WeeklyReportRepository#findImageReferenceCandidates}: aynı takım, görselin yüklenmesinden — eksi
+     * {@value #IMAGE_REF_SLACK_SECONDS} sn pod saat payı — sonra yazılmış içerik, LIKE + tam kimlik sınırı, anahtar kümeli
+     * {@value #IMAGE_REF_PAGE}'lik en çok {@value #IMAGE_REF_MAX_PAGES} sayfa, 5 sn zaman aşımı). Tavan dolduysa ve
+     * kullanım bulunmadıysa sonuç bilinmez → 409 {@value #IMAGE_USE_UNKNOWN} (güvenli taraf: silinmez). Veritabanı
+     * hatası yukarı çıkar (503) — yine hiçbir şey silinmez.
+     */
+    private void requireImageNotUsedElsewhere(WeeklyReportImage img, WeeklyReport own) {
+        Long team = own.getTeamId() != null ? own.getTeamId() : img.getTeamId();
+        if (team == null || img.getId() == null) return;
+        String since = imageRefSince(img.getCreatedAt());
+        String pattern = "%" + IMAGE_PATH + img.getId() + "%";
+        List<Map<String, Object>> usedBy = new ArrayList<>();
+        boolean more = false;
+        boolean complete = false;
+        long after = 0L;
+        for (int page = 0; page < IMAGE_REF_MAX_PAGES && !complete; page++) {
+            List<Object[]> rows = reportRepo.findImageReferenceCandidates(team, own.getId(), after, since, pattern,
+                    org.springframework.data.domain.PageRequest.of(0, IMAGE_REF_PAGE));
+            if (rows.size() < IMAGE_REF_PAGE) complete = true;
+            for (Object[] row : rows) {
+                after = ((Number) row[0]).longValue();
+                if (!referencesImage(row[2] == null ? null : row[2].toString(), img.getId())) continue;
+                if (usedBy.size() >= IMAGE_REF_SHOWN) { more = true; continue; }
+                Map<String, Object> ref = new LinkedHashMap<>();
+                ref.put("report_id", after);
+                ref.put("week_label", row[1]);
+                usedBy.add(ref);
+            }
+            if (more) break;
+        }
+        if (!usedBy.isEmpty()) {
+            if (!complete) more = true;   // taranmayan aday kaldı: liste alt sınır
+            StringBuilder weeks = new StringBuilder();
+            for (Map<String, Object> ref : usedBy) {
+                if (!weeks.isEmpty()) weeks.append(", ");
+                Object label = ref.get("week_label");
+                weeks.append(label == null || label.toString().isBlank() ? "#" + ref.get("report_id") : label);
+            }
+            String tail = more ? com.sitemonitor.util.Msg.t(" ve diğerleri", " and others") : "";
+            Map<String, Object> extra = new LinkedHashMap<>();
+            extra.put("used_by", usedBy);
+            extra.put("used_more", more);
+            throw new com.sitemonitor.config.GlobalExceptionHandler.CodedConflictException(IMAGE_IN_USE,
+                    com.sitemonitor.util.Msg.t(
+                            "Bu görsel başka bir haftalık raporda da kullanılıyor (" + weeks + tail + ") — silinirse orada"
+                                    + " kırık görünür. Görseli yalnız bu rapordan çıkarmak için metindeki bağlantısını silip"
+                                    + " kaydetmeniz yeterli.",
+                            "This image is also used in another weekly report (" + weeks + tail + ") — deleting it would"
+                                    + " break it there. To remove it from this report only, delete its link from the text"
+                                    + " and save."),
+                    extra);
+        }
+        if (!complete) {
+            log.warn("Haftalık rapor görseli silinmedi: başka raporlarda kullanımı {} adayda denetlenemedi (image={}, team={})",
+                    IMAGE_REF_PAGE * IMAGE_REF_MAX_PAGES, img.getId(), team);
+            throw new com.sitemonitor.config.GlobalExceptionHandler.CodedConflictException(IMAGE_USE_UNKNOWN,
+                    com.sitemonitor.util.Msg.t(
+                            "Görselin başka raporlarda kullanılıp kullanılmadığı denetlenemedi; güvenlik için silinmedi."
+                                    + " Görseli bu rapordan çıkarmak için metindeki bağlantısını silip kaydetmeniz yeterli.",
+                            "Could not check whether the image is used in other reports; it was not deleted for safety."
+                                    + " To remove it from this report, delete its link from the text and save."));
+        }
+    }
+
+    /** Görselin yüklenme anı eksi pod saat payı; okunamazsa "" (alt sınır yok — her rapor aday). */
+    static String imageRefSince(String createdAt) {
+        if (createdAt == null || createdAt.isBlank()) return "";
+        try {
+            java.time.LocalDateTime t = java.time.LocalDateTime.parse(createdAt.trim().length() >= 19
+                    ? createdAt.trim().substring(0, 19) : createdAt.trim());
+            return ISO.format(t.minusSeconds(IMAGE_REF_SLACK_SECONDS).toInstant(ZoneOffset.UTC));
+        } catch (RuntimeException e) {
+            return "";
+        }
     }
 
     /** Raporu görselleriyle birlikte siler. Silme yetkisi = düzenleme yetkisi:
@@ -1748,34 +2551,74 @@ public class WeeklyReportService {
      *  kendi takımının DRAFT/REJECTED raporunu yalnız mevcut + önceki ISO
      *  haftasında değiştirebilir. */
     private void requireCanModify(WeeklyReport r, Actor a) {
+        requireCanModify(r, a, true);
+    }
+
+    /**
+     * @param allowGrace true → iade süresi de sayılır (P4: iade edilen rapor, pencere dışına düşse de iadeden sonraki N gün
+     *                   takımca düzeltilir); false → yalnız hafta penceresi (silme — iade süresi silmeyi açmaz).
+     */
+    private void requireCanModify(WeeklyReport r, Actor a, boolean allowGrace) {
         if (a.isAdmin()) return;
-        if (a.isAudit()) throw new SecurityException("AUDIT rolü rapor düzenleyemez");
+        if (a.isAudit()) throw new SecurityException(com.sitemonitor.util.Msg.t(
+                "AUDIT rolü rapor düzenleyemez", "The AUDIT role cannot edit reports"));
         if (!Objects.equals(a.teamId(), r.getTeamId())) {
-            throw new SecurityException("Başka takımın raporu düzenlenemez");
+            throw new SecurityException(com.sitemonitor.util.Msg.t(
+                    "Başka takımın raporu düzenlenemez", "Another team's report cannot be edited"));
         }
-        if (!inEditWindow(r.getReportYear(), r.getWeekNo())) {
-            throw new SecurityException(
-                    "Yalnızca içinde bulunulan ve bir önceki haftanın raporları düzenlenebilir");
+        boolean timeOk = allowGrace
+                ? WeeklyReportEditRule.timeAllows(r.getReportYear(), r.getWeekNo(), graceStamp(r), rejectedEditDays(), Instant.now())
+                : r.getReportYear() != null && r.getWeekNo() != null && inEditWindow(r.getReportYear(), r.getWeekNo());
+        if (!timeOk) {
+            throw new SecurityException(editWindowMessage(allowGrace));
         }
         requireStatus(r, "DRAFT", "REJECTED");
     }
 
-    /** Rapor haftası, içinde bulunulan veya bir önceki ISO haftası mı?
-     *  weekBasedYear kullanılır — yıl sınırında (1 Ocak / 53. hafta) doğru çalışır. */
-    static boolean inEditWindow(int reportYear, int weekNo) {
-        LocalDate today = today();
-        for (LocalDate d : List.of(today, today.minusWeeks(1))) {
-            if (d.get(WeekFields.ISO.weekBasedYear()) == reportYear
-                    && d.get(WeekFields.ISO.weekOfWeekBasedYear()) == weekNo) {
-                return true;
-            }
+    /** Düzenleme penceresi metni — Türkçe ilk cümle önceki sürümle aynı; iade süresi açıksa ona da değinir. */
+    private String editWindowMessage(boolean allowGrace) {
+        int days = allowGrace ? rejectedEditDays() : 0;
+        if (days > 0) {
+            return com.sitemonitor.util.Msg.t(
+                    "Yalnızca içinde bulunulan ve bir önceki haftanın raporları düzenlenebilir (iade edilen rapor iadeden sonraki "
+                            + days + " gün içinde de düzeltilebilir). Bu rapor için bir global yöneticiden yardım isteyin.",
+                    "Only the reports of the current and the previous week can be edited (a returned report can also be fixed within "
+                            + days + " days after it was returned). Ask a global administrator for help with this report.");
         }
-        return false;
+        return com.sitemonitor.util.Msg.t(
+                "Yalnızca içinde bulunulan ve bir önceki haftanın raporları düzenlenebilir",
+                "Only the reports of the current and the previous week can be edited");
+    }
+
+    /** Rapor haftası, içinde bulunulan veya bir önceki ISO haftası mı?
+     *  weekBasedYear kullanılır — yıl sınırında (1 Ocak / 53. hafta) doğru çalışır. Kural {@link WeeklyReportEditRule}'da. */
+    static boolean inEditWindow(int reportYear, int weekNo) {
+        return WeeklyReportEditRule.inEditWindow(reportYear, weekNo, today());
     }
 
     private void requireCanApprove(WeeklyReport r, Actor a) {
-        if (a.isAdmin() || isTeamManager(r.getTeamId(), a)) return;
-        throw new SecurityException("Onay yetkisi yok — takımın PO'su, TEAM_ADMIN'i veya ADMIN gerekir");
+        if (canApprove(r, a)) return;
+        throw new SecurityException(com.sitemonitor.util.Msg.t(
+                "Onay yetkisi yok — takımın PO'su, TEAM_ADMIN'i veya ADMIN gerekir",
+                "No approval permission — the team's PO, its TEAM_ADMIN or an ADMIN is required"));
+    }
+
+    /**
+     * Onaydan geri çekme yetkisi (P3): global yönetici her rapor; diğerleri kendi takımının raporu ve zaman kuralı (hafta
+     * penceresi — {@link AccessView#canWithdraw} ile aynı kural). İade süresi onay bekleyen raporu AÇMAZ (D3: iade son karar
+     * değil — rapor yeniden gönderilmiş). AUDIT asla.
+     */
+    private void requireCanWithdraw(WeeklyReport r, Actor a) {
+        if (a.isAdmin()) return;
+        if (a.isAudit()) throw new SecurityException(com.sitemonitor.util.Msg.t(
+                "AUDIT rolü raporu onaydan geri çekemez", "The AUDIT role cannot withdraw a report from approval"));
+        if (!Objects.equals(a.teamId(), r.getTeamId())) {
+            throw new SecurityException(com.sitemonitor.util.Msg.t(
+                    "Başka takımın raporu onaydan geri çekilemez", "Another team's report cannot be withdrawn from approval"));
+        }
+        if (!WeeklyReportEditRule.timeAllows(r.getReportYear(), r.getWeekNo(), graceStamp(r), rejectedEditDays(), Instant.now())) {
+            throw new SecurityException(editWindowMessage(graceStamp(r) != null));
+        }
     }
 
     /**
@@ -1786,10 +2629,11 @@ public class WeeklyReportService {
      */
     private void requireCanDelete(WeeklyReport r, Actor a) {
         if (!a.isAdmin() && !a.isTeamAdmin()) {
-            throw new SecurityException(
-                    "Rapor silme yetkisi yok — ADMIN veya takımın TEAM_ADMIN'i gerekir");
+            throw new SecurityException(com.sitemonitor.util.Msg.t(
+                    "Rapor silme yetkisi yok — ADMIN veya takımın TEAM_ADMIN'i gerekir",
+                    "No permission to delete the report — an ADMIN or the team's TEAM_ADMIN is required"));
         }
-        requireCanModify(r, a);
+        requireCanModify(r, a, false);   // iade süresi silmeyi açmaz (P4)
     }
 
     /** Aktör, verilen takımın yöneticisi mi? = takımın TEAM_ADMIN'i ya da orgRole=PO'su.
@@ -1802,8 +2646,9 @@ public class WeeklyReportService {
         if (!Objects.equals(a.teamId(), teamId)) return false;
         if (permissionService.allows(a.systemRole(), "weekly_reports.approve", "execute")) return true;
         if (a.userId() != null) {
-            return userRepo.findById(a.userId())
-                    .map(u -> "PO".equals(u.getOrgRole())).orElse(false);
+            // YALNIZ org rolü okunur (inceleme O2) — fotoğraflı tam kullanıcı satırı değil (bildirim kutusu yoklaması da buradan)
+            List<String> roles = userRepo.findOrgRoleById(a.userId());
+            return roles != null && !roles.isEmpty() && "PO".equals(roles.get(0));
         }
         return false;
     }
@@ -1817,18 +2662,28 @@ public class WeeklyReportService {
     }
 
     private List<String> resolvePoEmails(Long teamId) {
-        List<String> emails = reachable(contactRepo.findByTeamIdAndRoleAndActiveTrue(teamId, "PO"), "haftalık rapor PO takım " + teamId).stream()
-                .map(EscalationContact::getEmail)
-                .filter(e -> e != null && !e.isBlank())
-                .map(String::trim)
-                .toList();
-        if (!emails.isEmpty()) return emails;
-        // Fallback: orgRole=PO kullanıcıların email'leri
-        return userRepo.findByTeamIdAndOrgRoleAndActiveTrue(teamId, "PO").stream()
-                .map(AppUser::getEmail)
-                .filter(e -> e != null && !e.isBlank())
-                .map(String::trim)
-                .toList();
+        return poRecipients(teamId).stream().map(Recipient::email).toList();
+    }
+
+    /**
+     * PO postasının alıcıları — gönderim ({@link #resolvePoEmails}) ve önizleme ({@link #recipients}) ORTAK kuralı: takımın PO
+     * kontakları (pasif kullanıcıya bağlı olanlar hariç, e-postalı); yoksa org rolü PO olan aktif kullanıcılar.
+     */
+    private List<Recipient> poRecipients(Long teamId) {
+        List<Recipient> out = new ArrayList<>();
+        for (EscalationContact c : reachable(contactRepo.findByTeamIdAndRoleAndActiveTrue(teamId, "PO"), "haftalık rapor PO takım " + teamId)) {
+            if (c.getEmail() == null || c.getEmail().isBlank()) continue;
+            out.add(new Recipient(c.getName(), c.getEmail().trim()));
+        }
+        if (!out.isEmpty()) return out;
+        // Fallback: orgRole=PO kullanıcıların email'leri — DAR satırlar (inceleme D10: fotoğraflı varlık okunmaz)
+        for (Object[] row : userRepo.findActivePoRecipientRows(teamId,
+                org.springframework.data.domain.PageRequest.of(0, PO_RECIPIENT_ROWS_MAX))) {
+            String email = str(row, 4);
+            if (email == null || email.isBlank()) continue;
+            out.add(new Recipient(personName(str(row, 1), str(row, 2), str(row, 3), str(row, 0)), email.trim()));
+        }
+        return out;
     }
 
     String validateAndNormalizeContent(String contentJson) {
@@ -1916,34 +2771,131 @@ public class WeeklyReportService {
      * {@code **Geçen haftadan devam (etiket)**} satırıyla açılır — kişi neyin miras olduğunu görsün.
      */
     static String carryTemplate(String prevContentJson, String prevLabel) {
+        return carryTemplateCounted(prevContentJson, prevLabel, Set.of()).json();
+    }
+
+    /** Taşınan şablon + kaç başka-rapor görselinin metne çevrildiği (inceleme M2). */
+    record Carried(String json, int imagesRemoved) { }
+
+    /**
+     * {@link #carryTemplate} + başka raporun görselleri (inceleme M2, 2026-11-26): taşınan notlardaki
+     * {@code ![alt](/api/weekly-reports/images/<id>)} görseli YALNIZ eski raporundur — onay / müdür postası yalnız raporun
+     * KENDİ görsellerini gömer (kırık görsel), eski rapordan silinince bu rapor da kırılırdı. {@code ownIds} dışındaki her
+     * rapor görseli "[Görsel kopyalanmadı: <ad>]" metnine döner (ön yüzün {@code weeklyCarry.stripForeignImages} kuralı);
+     * sayısı döner. Yeni raporun henüz görseli yoktur ({@code ownIds} boş) — taşınan her rapor görseli metne döner.
+     */
+    static Carried carryTemplateCounted(String prevContentJson, String prevLabel, Set<Long> ownIds) {
         ObjectMapper om = TEMPLATE_MAPPER;
         try {
             ObjectNode root = (ObjectNode) om.readTree(prevContentJson);
             String head = "**Geçen haftadan devam (" + (prevLabel == null ? "" : prevLabel) + ")**\n\n";
+            int[] removed = { 0 };
             ObjectNode i1 = root.withObject("item1");
             for (String k : List.of("total", "urgent", "high", "medium", "low")) i1.put(k, 0);
             resetStatusCounts(i1);   // önem sayılarıyla AYNI kural: yeni haftada sıfırdan (anlık görüntü)
-            i1.put("notes_md", carry(i1.path("notes_md").asText(""), head));
+            i1.put("notes_md", carry(i1.path("notes_md").asText(""), head, ownIds, removed));
             ObjectNode i2 = root.withObject("item2");
             for (String k : List.of("open_incidents", "problem_records", "postmortems")) i2.put(k, 0);
-            i2.put("notes_md", carry(i2.path("notes_md").asText(""), head));
+            i2.put("notes_md", carry(i2.path("notes_md").asText(""), head, ownIds, removed));
             ObjectNode i3 = root.withObject("item3");
-            i3.put("notes_md", carry(i3.path("notes_md").asText(""), head));
+            i3.put("notes_md", carry(i3.path("notes_md").asText(""), head, ownIds, removed));
             JsonNode channels = root.path("item4").path("channels");
             if (channels.isArray()) {
                 for (JsonNode ch : channels) {
-                    if (ch instanceof ObjectNode chObj) chObj.put("notes_md", carry(chObj.path("notes_md").asText(""), head));
+                    if (ch instanceof ObjectNode chObj) {
+                        chObj.put("notes_md", carry(chObj.path("notes_md").asText(""), head, ownIds, removed));
+                    }
                 }
             }
-            return om.writeValueAsString(root);
+            return new Carried(om.writeValueAsString(root), removed[0]);
         } catch (Exception e) {
-            return resetTemplate(prevContentJson);
+            return new Carried(resetTemplate(prevContentJson), 0);
         }
     }
 
-    private static String carry(String notes, String head) {
+    private static String carry(String notes, String head, Set<Long> ownIds, int[] removed) {
         if (notes == null || notes.isBlank()) return "";
-        return notes.startsWith("**Geçen haftadan devam") ? notes : head + notes;
+        Stripped s = stripForeignImages(notes, ownIds, WeeklyReportService::imageNotCopiedText);
+        removed[0] += s.removed();
+        String text = s.text();
+        return text.startsWith("**Geçen haftadan devam") ? text : head + text;
+    }
+
+    /** Rapor görseli yolu (düzenleyicinin yüklemede eklediği biçim; ön yüz {@code weeklyCarry.IMAGE_PATH} ile aynı). */
+    static final String IMAGE_PATH = "/api/weekly-reports/images/";
+    /** Bir görselin alt metni / adres bölümü bu kadar karakteri geçemez (tarama sınırlı kalsın — ön yüzle aynı). */
+    static final int MAX_IMAGE_ALT = 500;
+    static final int MAX_IMAGE_URL = 2000;
+    /** Metin başına incelenen görsel adayı tavanı (ön yüzle aynı); sonrası olduğu gibi kalır. */
+    static final int MAX_IMAGE_REFS = 10_000;
+
+    record Stripped(String text, int removed) { }
+
+    /** Taşınmayan görselin yerine yazılan metin (Türkçe / İngilizce — isteğin diline göre). */
+    static String imageNotCopiedText(String alt) {
+        String name = alt == null || alt.isBlank()
+                ? com.sitemonitor.util.Msg.t("Adsız görsel", "Untitled image") : alt.trim();
+        return com.sitemonitor.util.Msg.t("[Görsel kopyalanmadı: " + name + "]", "[Image not copied: " + name + "]");
+    }
+
+    /**
+     * Başka raporun görsel bağlantılarını metinden çıkarır — ön yüzün {@code weeklyCarry.stripForeignImages} kuralının
+     * BİREBİR karşılığı: {@code ![alt](…/api/weekly-reports/images/<id>…)} görseli, {@code ownIds} içinde değilse
+     * {@code placeholder(alt)} metni olur; {@code ownIds} null ise her rapor görseli başkasınındır. Doğrusal tarama (düzenli
+     * ifade yok): her aday için alt metin ≤ {@value #MAX_IMAGE_ALT}, adres ≤ {@value #MAX_IMAGE_URL} karakter ileri okunur;
+     * en çok {@value #MAX_IMAGE_REFS} aday; satır sonu bir adayı bitirir; kimlik ≤ 18 rakam.
+     */
+    static Stripped stripForeignImages(String md, Set<Long> ownIds, java.util.function.Function<String, String> placeholder) {
+        String s = md == null ? "" : md;
+        if (!s.contains(IMAGE_PATH)) return new Stripped(s, 0);
+        StringBuilder out = new StringBuilder();
+        int copied = 0, from = 0, removed = 0;
+        for (int n = 0; n < MAX_IMAGE_REFS; n++) {
+            int bang = s.indexOf("![", from);
+            if (bang < 0) break;
+            int j = bang + 2;
+            int altEnd = Math.min(s.length(), j + MAX_IMAGE_ALT);
+            while (j < altEnd && s.charAt(j) != ']' && s.charAt(j) != '\n') j++;
+            if (j >= altEnd || s.charAt(j) != ']' || j + 1 >= s.length() || s.charAt(j + 1) != '(') { from = bang + 2; continue; }
+            int k = j + 2;
+            int urlEnd = Math.min(s.length(), k + MAX_IMAGE_URL);
+            while (k < urlEnd && s.charAt(k) != ')' && s.charAt(k) != '\n') k++;
+            if (k >= urlEnd || s.charAt(k) != ')') { from = bang + 2; continue; }
+            String target = s.substring(j + 2, k);
+            int p = target.indexOf(IMAGE_PATH);
+            if (p < 0) { from = k + 1; continue; }
+            int q = p + IMAGE_PATH.length();
+            int digitsStart = q;
+            while (q < target.length() && q - digitsStart < 18 && target.charAt(q) >= '0' && target.charAt(q) <= '9') q++;
+            if (q == digitsStart) { from = k + 1; continue; }
+            long id = Long.parseLong(target.substring(digitsStart, q));
+            if (ownIds != null && ownIds.contains(id)) { from = k + 1; continue; }
+            out.append(s, copied, bang).append(placeholder.apply(s.substring(bang + 2, j).trim()));
+            removed++;
+            copied = k + 1;
+            from = k + 1;
+        }
+        if (removed == 0) return new Stripped(s, 0);
+        out.append(s, copied, s.length());
+        return new Stripped(out.toString(), removed);
+    }
+
+    /**
+     * Metin {@code imageId} kimlikli rapor görseline bağlantı veriyor mu (yolun ardından rakam gelmez — 12 ≠ 123)? Doğrusal;
+     * görsel silme denetiminin (inceleme M2) LIKE adayını doğrular.
+     */
+    static boolean referencesImage(String content, long imageId) {
+        if (content == null) return false;
+        String needle = IMAGE_PATH + imageId;
+        int from = 0;
+        for (int n = 0; n < MAX_IMAGE_REFS; n++) {
+            int at = content.indexOf(needle, from);
+            if (at < 0) return false;
+            int end = at + needle.length();
+            if (end >= content.length() || content.charAt(end) < '0' || content.charAt(end) > '9') return true;
+            from = end;
+        }
+        return false;
     }
 
     /**

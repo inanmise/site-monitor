@@ -369,6 +369,58 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
     List<AppUser> findByTeamIdAndOrgRoleAndActiveTrue(Long teamId, String orgRole);
 
     /**
+     * Haftalık rapor onaylayıcı adayları (2026-11-26, P1): takımın BİRİNCİL üyesi AKTİF kullanıcılar — onay kuralı oturumun
+     * birincil takımına bakar. DAR sütunlar {@code [id, username, displayName, firstName, lastName, email, orgRole,
+     * systemRole]} (fotoğraf / gizli alan yok); tavan {@code page}, 5 sn sorgu sınırı.
+     */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("SELECT u.id, u.username, u.displayName, u.firstName, u.lastName, u.email, u.orgRole, u.systemRole "
+         + "FROM AppUser u WHERE u.teamId = :teamId AND u.active = true ORDER BY u.id")
+    List<Object[]> findActiveApproverRowsByTeam(@Param("teamId") Long teamId, Pageable page);
+
+    /**
+     * Haftalık rapor onay yetkisinin org rolü (inceleme O2): YALNIZ {@code org_role} — fotoğraflı tam satır okunmaz (bildirim
+     * kutusu yoklaması dahil). Satır yoksa boş liste; 5 sn sorgu sınırı.
+     */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("SELECT u.orgRole FROM AppUser u WHERE u.id = :id")
+    List<String> findOrgRoleById(@Param("id") Long id);
+
+    /**
+     * Haftalık rapor PO postası yedek alıcıları (inceleme D10): takımın BİRİNCİL üyesi, org rolü PO, AKTİF kullanıcılar —
+     * DAR sütunlar {@code [username, displayName, firstName, lastName, email]}; tavan {@code page}, 5 sn sınır.
+     * ({@link #findByTeamIdAndOrgRoleAndActiveTrue} ile aynı küme, fotoğrafsız.)
+     */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("SELECT u.username, u.displayName, u.firstName, u.lastName, u.email FROM AppUser u "
+         + "WHERE u.teamId = :teamId AND u.orgRole = 'PO' AND u.active = true ORDER BY u.id")
+    List<Object[]> findActivePoRecipientRows(@Param("teamId") Long teamId, Pageable page);
+
+    /**
+     * Takımın AD müdür zinciri (inceleme D10): AKTİF birincil üyelerin {@code manager_id}'si, üye kullanıcı adı sırasıyla
+     * (eski {@code findByTeamIdOrderByUsernameAsc} gezinmesiyle aynı sıra — ilk müdür postanın hitabıdır). Tek kolon,
+     * tavan {@code page}, 5 sn sınır; tekilleştirme çağıranda.
+     */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("SELECT u.managerId FROM AppUser u WHERE u.teamId = :teamId AND u.active = true AND u.managerId IS NOT NULL "
+         + "ORDER BY u.username")
+    List<Long> findActiveMemberManagerIds(@Param("teamId") Long teamId, Pageable page);
+
+    /**
+     * Verilen kimliklerden AKTİF ve e-postası olan kullanıcılar — DAR {@code [id, username, displayName, email]} (inceleme
+     * D10: müdür başına {@code findById} yerine tek sorgu; çağıran ≤ 500'lük parçalarla çağırır). 5 sn sınır.
+     */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("SELECT u.id, u.username, u.displayName, u.email FROM AppUser u "
+         + "WHERE u.id IN :ids AND u.active = true AND u.email IS NOT NULL")
+    List<Object[]> findActiveContactRowsByIds(@Param("ids") java.util.Collection<Long> ids);
+
+    /**
      * Takımın AKTİF üyeleri (birincil ya da ek üyelik) verilen kurum rolüyle — teknik hata raporu PO onaylayıcıları
      * (2026-10-17, S6). {@link #findByTeamIdAndOrgRoleAndActiveTrue} yalnız birincil takıma bakar.
      */

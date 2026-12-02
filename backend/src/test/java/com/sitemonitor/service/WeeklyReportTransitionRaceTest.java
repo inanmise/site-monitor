@@ -115,7 +115,7 @@ class WeeklyReportTransitionRaceTest {
         when(appSettings.getString(anyString(), any())).thenAnswer(i -> i.getArgument(1));
         when(email.fromAddress()).thenReturn("sitemonitor@test");
         when(email.sendHtml(any(), any(), anyString(), anyString(), any())).thenReturn("SENT");
-        when(email.buildWeeklyReportRejectedHtml(any(), any(), any(), any())).thenReturn("<html>iade</html>");
+        when(email.buildWeeklyReportRejectedHtml(any(), any(), any(), any(), anyBoolean())).thenReturn("<html>iade</html>");
         when(email.buildWeeklyReportHtml(any(), any(), any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any()))
                 .thenReturn("<html>rapor</html>");
         when(push.weeklyManagerEnabled()).thenReturn(true);

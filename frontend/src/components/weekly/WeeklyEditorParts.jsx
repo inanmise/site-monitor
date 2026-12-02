@@ -127,7 +127,7 @@ export function SaveState({ editable, dirty, busy, lastAutoSave, conflict, compa
         tone === 'warn' && 'text-amber-700 dark:text-amber-400', tone === 'ok' && 'text-success',
         tone === 'danger' && 'text-destructive', tone === 'muted' && 'text-muted-foreground')}>
       {Icon ? <Icon aria-hidden="true" className="size-3.5 shrink-0" /> : <Spinner decorative size={13} />}
-      <span className="truncate">{text}</span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{text}</span>
     </span>
   )
 }

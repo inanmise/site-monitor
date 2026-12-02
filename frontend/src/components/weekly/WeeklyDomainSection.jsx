@@ -1,12 +1,14 @@
-import { useId, useMemo, useState } from 'react'
+import { useId, useMemo, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ChevronDown, Copy, FilePenLine, Layers, ListPlus, Plus, Trash2 } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import { useIsMobile } from '../../hooks/use-mobile.js'
 import { useDialog } from '../ui/Dialog.jsx'
+import { useToast } from '../ui/Toast.jsx'
 import KebabMenu from '../ui/KebabMenu.jsx'
 import StatusBlock from '../ui/StatusBlock.jsx'
 import { MarkdownView, MdField } from './WeeklyMdField.jsx'
 import { PrevNoteToggle } from './WeeklyListExtras.jsx'
+import { insertMarkdown } from './weeklyCarry.js'
 import { domainSummary, duplicateChannelIndexes } from './editorModel.js'
 import { useElementWidthState } from '../../hooks/useElementWidth.js'
 import { Badge } from '@/components/shadcn/badge'
@@ -67,9 +69,13 @@ function useNarrow() {
 /**
  * Düzenleyici. `channels` → `onChange(next)` (tüm dizi); `templateNames` takım kanal şablonu ("Şablondan tamamla");
  * `prevChannels` geçen haftanın kanalları (aynı ada göre "geçen haftanın notu"); `prevWeekLabel` etiket.
+ * `prepareNote(note)` → `{ text, removed }`: geçen haftanın notu eklenmeden önce başka raporun görselleri çıkarılır
+ * (inceleme M2 — sayfanın kuralı); verilmezse not olduğu gibi eklenir.
  */
-export function DomainWorkEditor({ channels, onChange, reportId, templateNames = [], prevChannels = [], prevWeekLabel }) {
+export function DomainWorkEditor({ channels, onChange, reportId, templateNames = [], prevChannels = [], prevWeekLabel, onUploaded, prepareNote }) {
+  const insertRef = useRef(null)    // açık panelin MdField'ı (tek seferde bir panel açık)
   const t = useT()
+  const toast = useToast()
   const { showConfirm } = useDialog()
   const [narrow, setBox] = useNarrow()
   const list = useMemo(() => channels || [], [channels])
@@ -130,6 +136,23 @@ export function DomainWorkEditor({ channels, onChange, reportId, templateNames =
   }
   const toggle = (id) => setOpenId((cur) => (cur === id ? null : id))
 
+  /**
+   * Geçen haftanın notu bu alanın notuna: imleç konumuna (yoksa sona); başka raporun görselleri çıkarılır. İleti
+   * notun nereye girdiğini ve alınmayan görsel sayısını söyler (eskiden bu yolda hiç ileti yoktu — L7).
+   */
+  function insertPrevNote(idx, ch, note) {
+    const { text, removed } = prepareNote ? prepareNote(note) : { text: String(note ?? ''), removed: 0 }
+    let where = insertRef.current?.(text)
+    if (!where) {
+      const r = insertMarkdown(ch.notes_md, text, null)
+      if (r.value === String(ch.notes_md ?? '')) return
+      setAt(idx, { notes_md: r.value })
+      where = 'end'
+    }
+    toast.success(t(where === 'caret' ? 'wr.prevInserted' : 'wr.prevInsertedEnd'))
+    if (removed > 0) toast.info(t('wr.prevImagesNotCopied', removed), 8000)
+  }
+
   const nameError = (ch, idx) => (!String(ch.name ?? '').trim() ? t('wr.dc.nameRequired') : dups.has(idx) ? t('wr.dc.nameDuplicate') : null)
   const nameInput = (ch, idx, className) => {
     const err = nameError(ch, idx)
@@ -174,8 +197,9 @@ export function DomainWorkEditor({ channels, onChange, reportId, templateNames =
     return (
       <div id={`${panelBase}-p-${ch.id}`} data-slot="wr-domain-panel" className="flex min-w-0 flex-col gap-2">
         <MdField value={ch.notes_md} editable reportId={reportId} label={t('wr.ed.notesFor', rowName(ch, idx))}
-          onChange={(v) => setAt(idx, { notes_md: v })} height={200} />
-        <PrevNoteToggle open={!!prevOpen[ch.id]} onToggle={() => setPrevOpen((o) => ({ ...o, [ch.id]: !o[ch.id] }))} note={prev} weekLabel={prevWeekLabel} />
+          onChange={(v) => setAt(idx, { notes_md: v })} height={200} insertRef={insertRef} onUploaded={onUploaded} />
+        <PrevNoteToggle open={!!prevOpen[ch.id]} onToggle={() => setPrevOpen((o) => ({ ...o, [ch.id]: !o[ch.id] }))} note={prev} weekLabel={prevWeekLabel}
+          onInsert={(md) => insertPrevNote(idx, ch, md)} />
       </div>
     )
   }

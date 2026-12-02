@@ -4,7 +4,7 @@ import { useT } from '../i18n/index.jsx'
 import ModalShell from './ui/ModalShell.jsx'
 import { Kbd, KbdGroup } from '@/components/shadcn/kbd'
 import { GO_SHORTCUTS, isMacPlatform } from '../utils/keyboardShortcuts.js'
-import { TE_EDITOR_CONTEXT, INCIDENT_HISTORY_CONTEXT, OR_PAGE_CONTEXT, activeShortcutContexts } from '../utils/shortcutContexts.js'
+import { TE_EDITOR_CONTEXT, INCIDENT_HISTORY_CONTEXT, OR_PAGE_CONTEXT, WEEKLY_EDITOR_CONTEXT, activeShortcutContexts } from '../utils/shortcutContexts.js'
 
 /**
  * "Klavye kısayolları" listesi (2026-10-02, öneri 24) — KeyboardShortcuts'ın İLK AÇILIŞTA yüklenen penceresi
@@ -102,6 +102,12 @@ export default function ShortcutsDialog({ open, onClose, tabs = [] }) {
           { id: 'te-save', label: t('shortcuts.teSave'), chords: [[MOD, 'S']] },
           { id: 'te-section-next', label: t('shortcuts.teSectionNext'), chords: [[ALT, '↓']] },
           { id: 'te-section-prev', label: t('shortcuts.teSectionPrev'), chords: [[ALT, '↑']] },
+        ],
+      },
+      // Haftalık rapor düzenleyicisi (2026-11-26, P11): yalnız rapor düzenlenebilirken
+      contexts.has(WEEKLY_EDITOR_CONTEXT) && {
+        id: 'weekly-editor', title: t('shortcuts.grp.weeklyEditor'), hint: t('shortcuts.weeklyEditorHint'), rows: [
+          { id: 'wr-save', label: t('shortcuts.wrSave'), chords: [[MOD, 'S']] },
         ],
       },
       // Olay ve Hata Geçmişi (2026-11-20, "Hızlı Giriş"): yalnız sayfa açıkken
