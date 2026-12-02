@@ -1,9 +1,51 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-02T19:02:12Z",
+  "generatedAt": "2026-12-02T20:29:38Z",
   "repo": "inanmise/site-monitor",
-  "count": 879,
+  "count": 880,
   "releases": [
+    {
+      "version": "20.229.0",
+      "tag": "v20.229.0",
+      "releasedAt": "2026-12-02T20:29:30Z",
+      "commit": "791feef430d97e69fdd000c0a387778db7df7784",
+      "prevVersion": "20.228.2",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 1,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "791feef4",
+          "subject": "haftalık rapor eski onay belirteci SQL Playground'da maskelenir; kalıcı yazan sorgu testi verisini sonrasında da temizler"
+        },
+        {
+          "type": "docs",
+          "scope": null,
+          "breaking": false,
+          "sha": "d500b2a0",
+          "subject": "kullanım kılavuzu PDF'leri main ile birleştirildikten sonra yeniden üretildi"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "9a645b80",
+          "subject": "haftalık raporlar — düzenleme kuralı, geri çekme, alıcılar, olay ve alarm özetleri, görsel paneli, önceki haftadan taşıma, KPI anlık görüntüsü ve gelen kutusu öğeleri"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.228.2",
       "tag": "v20.228.2",
