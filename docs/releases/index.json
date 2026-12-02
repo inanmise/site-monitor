@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-11-26T12:49:52Z",
+  "generatedAt": "2026-12-02T19:02:12Z",
   "repo": "inanmise/site-monitor",
-  "count": 878,
+  "count": 879,
   "releases": [
+    {
+      "version": "20.228.2",
+      "tag": "v20.228.2",
+      "releasedAt": "2026-12-02T19:01:56Z",
+      "commit": "2af75e3ce048847a7432f3b75a16b38824776451",
+      "prevVersion": "20.228.1",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "2af75e3c",
+          "subject": "Nöbet Rutinleri ilerleme kartında halka, etiket ve metin üst üste binmiyor"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.228.1",
       "tag": "v20.228.1",
