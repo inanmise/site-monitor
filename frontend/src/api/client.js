@@ -847,6 +847,11 @@ function historyQuery(params) {
   ).toString()
 }
 
+/** Haftalık rapor onay / geri çekme gövdesi: yalnız geçerli sürüm varsa `{version}` (yoksa gövde yok — eski davranış). */
+function versionBody(version) {
+  return Number.isInteger(version) && version >= 0 ? { body: JSON.stringify({ version }) } : {}
+}
+
 async function request(path, options = {}) {
   // FormData gönderiminde Content-Type'ı tarayıcı belirler (multipart boundary)
   const isForm = options.body instanceof FormData
@@ -2102,8 +2107,9 @@ export const api = {
     create: (payload) => request('/weekly-reports', {
       method: 'POST', body: JSON.stringify(payload),
     }),
+    // withStatus (inceleme 2026-11-26, L11): 403 (düzenleme süresi doldu) otomatik kaydı durdursun — gövde şekli aynı
     save: (id, contentJson, version) => request(`/weekly-reports/${id}`, {
-      method: 'PUT', body: JSON.stringify({ content_json: contentJson, version }),
+      method: 'PUT', body: JSON.stringify({ content_json: contentJson, version }), withStatus: true,
     }),
     lock: (id, force = false) => request(`/weekly-reports/${id}/lock${force ? '?force=true' : ''}`, { method: 'POST' }),
     unlock: (id) => request(`/weekly-reports/${id}/unlock`, { method: 'POST' }),
@@ -2111,10 +2117,19 @@ export const api = {
     submit: (id) => request(`/weekly-reports/${id}/submit`, { method: 'POST' }),
     triggerReminder: () => request('/weekly-reports/reminders/trigger', { method: 'POST', timeoutMs: LONG_JOB_TIMEOUT_MS }),
     reopen: (id) => request(`/weekly-reports/${id}/reopen`, { method: 'POST' }),
+    // Onaydan geri çek (2026-11-26, P3): PENDING_APPROVAL → DRAFT; kaybeden 409 WEEKLY_REPORT_STATE_CHANGED. Eski pod 404/405.
+    // `version` (inceleme O1 / D1): raporun açıldığı sürüm — bu arada değiştiyse 409; tam sayı değilse gönderilmez (eski davranış).
+    withdraw: (id, version) => request(`/weekly-reports/${id}/withdraw`, { method: 'POST', withStatus: true, ...versionBody(version) }),
+    // Alıcı önizlemesi (P12): hiçbir şey yazmaz. Eski pod 404/405 → "bu sürümde yok".
+    recipients: (id, { signal } = {}) => request(`/weekly-reports/${id}/recipients`, { timeoutMs: 20000, signal, withStatus: true }),
+    // Sistemden ekle (P15): raporun takımı + ISO haftası; kind = incidents | outages | maintenance | renewals
+    facts: (id, kind, { signal } = {}) => request(`/weekly-reports/${id}/facts?kind=${encodeURIComponent(kind)}`, { timeoutMs: 30000, signal, withStatus: true }),
     resend: (id) => request(`/weekly-reports/${id}/resend`, { method: 'POST' }),
-    approve: (id) => request(`/weekly-reports/${id}/approve`, { method: 'POST' }),
-    reject: (id, note) => request(`/weekly-reports/${id}/reject`, {
-      method: 'POST', body: JSON.stringify({ note }),
+    // Onay / iade gövdesinde isteğe bağlı `version` (inceleme O1): rapor PO açtıktan sonra değiştiyse 409
+    // WEEKLY_REPORT_STATE_CHANGED (karar verilmez, posta gitmez). Eski pod alanı yok sayar.
+    approve: (id, version) => request(`/weekly-reports/${id}/approve`, { method: 'POST', ...versionBody(version) }),
+    reject: (id, note, version) => request(`/weekly-reports/${id}/reject`, {
+      method: 'POST', body: JSON.stringify(Number.isInteger(version) && version >= 0 ? { note, version } : { note }),
     }),
     preview: (id) => request(`/weekly-reports/${id}/preview`),
     transfer: (ids, targetTeamId) => request('/weekly-reports/transfer', {

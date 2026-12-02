@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { MessageSquare, Send, ArrowUpFromLine, CheckCircle, Undo2, RotateCcw } from 'lucide-react'
+import { MessageSquare, Send, ArrowUpFromLine, CheckCircle, Undo2, RotateCcw, CornerUpLeft, Mail, Info } from 'lucide-react'
 import { api, formatDate } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
 import UserBadge from '../ui/UserBadge.jsx'
@@ -16,7 +16,9 @@ import { cn } from '@/lib/utils'
  * notu artık burada da görünür. AUDIT yalnız okur (`canWrite=false`). Rapor id'si değişince
  * yeniden yüklenir; dış durum geçişlerinde (onay/iade) ebeveyn `nonce` artırarak tazeler.
  */
-const KIND_ICON = { SUBMIT: ArrowUpFromLine, APPROVE: CheckCircle, REJECT: Undo2, REOPEN: RotateCcw }
+// 2026-11-26: WITHDRAW (P3 onaydan geri çekme) ve RESEND (P2 tekrar gönderim) sistem satırları; bilinmeyen tür genel etiket
+const KIND_ICON = { SUBMIT: ArrowUpFromLine, APPROVE: CheckCircle, REJECT: Undo2, REOPEN: RotateCcw, WITHDRAW: CornerUpLeft, RESEND: Mail }
+const KNOWN_KINDS = new Set(Object.keys(KIND_ICON))
 /** Sistem satırının TÜM çerçeve tonu (sol şerit değil) — eski .wr-cm-item--approve/reject/submit. */
 const KIND_BORDER = {
   APPROVE: 'border-green-300 dark:border-green-800',
@@ -98,13 +100,13 @@ export default function WeeklyComments({ reportId, canWrite, nonce = 0, classNam
         <ul className="flex max-h-[28rem] flex-col gap-2 overflow-y-auto">
           {list.map((c) => {
             const sys = c.kind && c.kind !== 'COMMENT'
-            const Icon = KIND_ICON[c.kind]
+            const Icon = KIND_ICON[c.kind] || (sys ? Info : null)
             return (
               <li key={c.id} data-slot="wr-comment" data-kind={String(c.kind || 'COMMENT').toLowerCase()} data-system={sys || undefined}
                 className={cn('rounded-lg border bg-card px-2.5 py-2', sys && cn('border-dashed bg-muted/50', KIND_BORDER[c.kind]))}>
                 <div className="flex flex-wrap items-center gap-1.5 text-[.78em] text-muted-foreground">
                   {Icon && <Icon size={12} aria-hidden="true" />}
-                  {sys && <b className="text-foreground">{t(`wr.cm.kind.${c.kind}`)}</b>}
+                  {sys && <b className="text-foreground">{KNOWN_KINDS.has(c.kind) ? t(`wr.cm.kind.${c.kind}`) : t('wr.cm.kindOther')}</b>}
                   <UserBadge username={c.author} inline size="sm" />
                   <time dateTime={c.created_at}>{formatDate(c.created_at)}</time>
                 </div>

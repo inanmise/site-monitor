@@ -78,7 +78,7 @@ class WeeklyReportApproverInactiveTest {
         when(mailRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(emailService.fromAddress()).thenReturn("sitemonitor@test");
         when(emailService.sendHtml(any(), any(), anyString(), anyString(), any())).thenReturn("SENT");
-        when(emailService.buildWeeklyReportRejectedHtml(any(), any(), any(), any())).thenReturn("<html/>");
+        when(emailService.buildWeeklyReportRejectedHtml(any(), any(), any(), any(), anyBoolean())).thenReturn("<html/>");
         when(emailService.buildWeeklyReportHtml(any(), any(), any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any()))
                 .thenReturn("<html/>");
         when(imageRepo.findByReportIdOrderByIdAsc(anyLong())).thenReturn(List.of());

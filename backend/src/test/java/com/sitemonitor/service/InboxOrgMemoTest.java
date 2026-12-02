@@ -86,8 +86,9 @@ class InboxOrgMemoTest {
         // a: takım 1 (SY) · b: takım 2 (SY) · ug: SY 2, UG 3 · teamless.example.com envanterde yok
         when(inventoryRepo.findActiveDomainTeams()).thenReturn(List.<Object[]>of(
                 new Object[]{"a.example.com", 1L, null}, new Object[]{"b.example.com", 2L, null}, new Object[]{"ug.example.com", 2L, 3L}));
-        Team t1 = new Team(); t1.setId(1L); t1.setName("Takım A");
-        Team t2 = new Team(); t2.setId(2L); t2.setName("Takım B");
+        // Haftalık rapor modülü açık (2026-11-26, P5): modülü kapalı olduğu bilinen takım "rapor eksik" satırı almaz
+        Team t1 = new Team(); t1.setId(1L); t1.setName("Takım A"); t1.setWeeklyReportsEnabled(true);
+        Team t2 = new Team(); t2.setId(2L); t2.setName("Takım B"); t2.setWeeklyReportsEnabled(true);
         when(teamRepo.findAll()).thenReturn(List.of(t1, t2));
         when(alertEventRepo.findAllOpenOrderBySeverity()).thenReturn(List.of(
                 ev(1, "a.example.com", 1L, "CRITICAL", false, 0), ev(2, "b.example.com", 2L, "WARNING", false, 0),

@@ -17,6 +17,16 @@ public interface MaintenanceWindowRepository extends JpaRepository<MaintenanceWi
     List<MaintenanceWindow> findByActiveTrue();
 
     /**
+     * Haftalık raporun "Sistemden ekle" bakım pencereleri (2026-11-26, inceleme D9): YALNIZ takımın etkin pencereleri ve
+     * takımsız "tüm izlemeler" pencereleri; tavan {@code page}, 5 sn sorgu sınırı.
+     */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("SELECT w FROM MaintenanceWindow w WHERE w.active = true AND (w.teamId = :team"
+            + " OR (w.teamId IS NULL AND w.allMonitors = true)) ORDER BY w.id")
+    List<MaintenanceWindow> findActiveForTeamOrOrg(@Param("team") Long team, org.springframework.data.domain.Pageable page);
+
+    /**
      * Duraklat / sürdür (H paketi 2026-11-26): YALNIZ {@code active} + {@code updated_at} — okunan varlığın bütünü
      * kaydedilmez (eşzamanlı düzenleme geri yazılmasın). Durum zaten istenen değerdeyse 0 satır (iz / denetim yok).
      */

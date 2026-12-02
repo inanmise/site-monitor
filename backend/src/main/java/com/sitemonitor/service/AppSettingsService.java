@@ -94,7 +94,9 @@ public class AppSettingsService {
      */
     private static final Map<String, int[]> INT_READ_CLAMPS = Map.of(
             ScriptedCheckerService.MANUAL_WAIT_KEY,
-            new int[]{ScriptedCheckerService.MANUAL_WAIT_MIN_SEC, ScriptedCheckerService.MANUAL_WAIT_MAX_SEC});
+            new int[]{ScriptedCheckerService.MANUAL_WAIT_MIN_SEC, ScriptedCheckerService.MANUAL_WAIT_MAX_SEC},
+            // Haftalık rapor iade süresi (2026-11-26, P4): 0–60 gün.
+            WeeklyReportEditRule.KEY, new int[]{WeeklyReportEditRule.MIN_DAYS, WeeklyReportEditRule.MAX_DAYS});
 
     public int getInt(String key, int fallback) {
         String v = resolve(key);
@@ -441,6 +443,16 @@ public class AppSettingsService {
                 throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("scripted_manual_wait_seconds", Msg.t(
                         "Elle k6 kontrolünün sonuç bekleme süresi 1–90 saniye olmalı: tarayıcı isteği 120 saniyede keser, sunucu ondan önce yanıt vermeli.",
                         "The manual k6 check result wait must be 1–90 seconds: the browser stops waiting at 120 seconds, so the server must answer before that."));
+            }
+        }
+        // Haftalık rapor iade süresi (2026-11-26, P4): 0 (yalnız hafta penceresi) – 60 gün.
+        if (WeeklyReportEditRule.KEY.equals(s.key())) {
+            Integer v = null;
+            try { v = Integer.parseInt(val.trim()); } catch (NumberFormatException ignore) { /* aşağıdaki INT kuralı söyler */ }
+            if (v != null && (v < WeeklyReportEditRule.MIN_DAYS || v > WeeklyReportEditRule.MAX_DAYS)) {
+                throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("weekly_rejected_edit_days", Msg.t(
+                        "İade edilen raporun düzeltme süresi 0–60 gün olmalı (0 = yalnız içinde bulunulan ve önceki hafta).",
+                        "The correction period for a returned report must be 0–60 days (0 = only the current and the previous week)."));
             }
         }
         // Alan adı aktif kurtarma aralığı (2026-11-15): 0 (pasif) ya da 10 sn – 1 sa.

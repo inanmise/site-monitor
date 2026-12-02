@@ -212,7 +212,7 @@ describe('WeeklyReportsPage — PKG-8b hata düzeltmeleri', () => {
     api.weeklyReports.approve.mockResolvedValue({ success: true, ...(status ? { mail_status: status } : {}) })
     renderPage({ globalAdmin: true })
     fireEvent.click((await screen.findAllByRole('button', { name: /^(Approve|Onayla)$/ }))[0])
-    await waitFor(() => expect(api.weeklyReports.approve).toHaveBeenCalledWith(12))
+    await waitFor(() => expect(api.weeklyReports.approve).toHaveBeenCalledWith(12, 4))
     await waitFor(() => expect(toastMock[tone]).toHaveBeenCalled())
     expect(toastMock[tone].mock.calls[0][0]).toBe(EN[key])
     if (tone !== 'success') expect(toastMock.success).not.toHaveBeenCalled()

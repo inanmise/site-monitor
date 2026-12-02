@@ -61,18 +61,41 @@ public class WeeklyReportController {
             @RequestParam(required = false) Integer year,
             HttpSession session) {
         permissionService.require(session, "weekly_reports.read", "view");
-        List<WeeklyReport> reports = service.list(teamId, year, actor(session));
+        Actor actor = actor(session);
+        List<WeeklyReport> reports = service.list(teamId, year, actor);
         // Liste görünümünde content_json taşınmaz (boyut) — özet alanlar yeter
         Map<Long, String> mailStatuses = service.lastMailStatuses(
                 reports.stream().map(WeeklyReport::getId).toList());
         Map<Long, Long> commentCounts = service.commentCounts(reports.stream().map(WeeklyReport::getId).toList());
+        // Satır bayrakları (2026-11-26, P1 / P3 / P4) — tek değerlendirme, satır başına sorgu YOK (onay yetkisi bir kez okunur)
+        WeeklyReportService.AccessView av = accessViewOrNull(actor);
         List<Map<String, Object>> summaries = reports.stream().map(r -> {
             Map<String, Object> m = summary(r);
             m.put("last_mail_status", mailStatuses.get(r.getId()));
             m.put("comment_count", commentCounts.getOrDefault(r.getId(), 0L));   // yorum rozeti (2026-09-13)
+            m.put("rejected_at", r.getRejectedAt());
+            if (av != null) {
+                m.put("can_approve", av.canApprove(r));
+                m.put("can_edit", av.canEdit(r));
+                m.put("can_withdraw", av.canWithdraw(r));
+                m.put("can_delete", av.canDelete(r));
+            }
             return m;
         }).toList();
-        return ok(Map.of("data", summaries));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("data", summaries);
+        if (av != null) body.put("rejected_edit_days", av.graceDays());
+        return ok(body);
+    }
+
+    /** Bayrak görünümü; okunamazsa null — bayraklar yazılmaz (istemci bugünkü kurala düşer). */
+    private WeeklyReportService.AccessView accessViewOrNull(Actor a) {
+        try {
+            return service.accessView(a);
+        } catch (Exception e) {
+            log.warn("Haftalık rapor bayrakları hesaplanamadı (user={}): {}", a.userId(), e.toString());
+            return null;
+        }
     }
 
     /** Raporun mail gönderim geçmişi — Geçmiş modal'ı. */
@@ -160,6 +183,21 @@ public class WeeklyReportController {
             if (!"RESOLVED".equalsIgnoreCase(st) && !"CLOSED".equalsIgnoreCase(st)) open += ((Number) row[1]).longValue();
         }
         m.put("open_incidents", open);
+        // SLA'sı aşılan olaylar + yayımlanmamış postmortemler (2026-11-26, P14) — raporun takımı + ISO haftası (İstanbul
+        // Pazartesi 00:00 → sonraki Pazartesi). Takım kuralı daha dar: olayın takımı ya da (takımsızsa) oluşturan takım.
+        // Okuma hatası iki alanı yazmaz, {@code incidents_error} der (asla 0).
+        var week = com.sitemonitor.service.WeeklyReportFactsService.weekBoundsOrNull(r.getReportYear(), r.getWeekNo());
+        if (week != null) {
+            try {
+                long sla = incidentRepo.countWeeklySlaBreached(r.getTeamId(), week.fromIso(), week.toIso());
+                long pm = incidentRepo.countWeeklyOpenPostmortems(r.getTeamId(), week.fromIso(), week.toIso());
+                m.put("sla_breached_incidents", sla);
+                m.put("open_postmortems", pm);
+            } catch (Exception e) {
+                log.warn("Haftalık rapor önerisi: olay sayıları okunamadı (rapor={}): {}", id, e.toString());
+                m.put("incidents_error", true);
+            }
+        }
         try {
             var k = kpiService.compute(r.getTeamId(), r.getReportYear(), r.getWeekNo());
             if (k != null && k.current() != null) {
@@ -220,7 +258,96 @@ public class WeeklyReportController {
         data.put("lock_holder", service.lockHeldByOther(r, a)
                 ? Map.of("name", r.getEditingBy(), "heartbeat_at", r.getEditingHeartbeat())
                 : null);
+        // Yetki bayrakları + onaylayıcılar (2026-11-26, P1 / P3 / P4). Okunamazsa bayrak yazılmaz (istemci bugünkü kural);
+        // onaylayıcılar okunamazsa "okunamadı" — asla "onaylayan yok".
+        WeeklyReportService.AccessView av = accessViewOrNull(a);
+        if (av != null) {
+            data.put("can_approve", av.canApprove(r));
+            data.put("can_edit", av.canEdit(r));
+            data.put("can_withdraw", av.canWithdraw(r));
+            data.put("can_delete", av.canDelete(r));
+            data.put("edit_until", av.editUntil(r));
+            data.put("rejected_edit_days", av.graceDays());
+        }
+        try {
+            WeeklyReportService.Approvers ap = service.approvers(r.getTeamId());
+            if (ap == null) throw new IllegalStateException("approvers null");
+            List<Map<String, Object>> rows = new java.util.ArrayList<>();
+            for (WeeklyReportService.Approver x : ap.items()) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("name", x.name());
+                m.put("kind", x.kind());
+                rows.add(m);
+            }
+            data.put("approvers", rows);
+            data.put("approvers_total", ap.total());
+        } catch (Exception e) {
+            log.warn("Haftalık rapor onaylayıcıları okunamadı (rapor={}): {}", id, e.toString());
+            data.put("approvers", null);
+            data.put("approvers_unreadable", true);
+        }
         return ok(Map.of("data", data));
+    }
+
+    /**
+     * Onaydan geri çekme (2026-11-26, P3): PENDING_APPROVAL → DRAFT. Kural serviste (takım + zaman kuralı ya da global
+     * yönetici); kaybeden / durumu değişmiş istek 409 {@code WEEKLY_REPORT_STATE_CHANGED} + {@code current_status}.
+     */
+    @PostMapping("/{id}/withdraw")
+    public ResponseEntity<Map<String, Object>> withdraw(
+            @PathVariable Long id, @RequestBody(required = false) Map<String, Object> body,
+            HttpSession session, HttpServletRequest request) {
+        permissionService.require(session, "weekly_reports.crud", "edit");
+        // İsteğe bağlı gövde {version} (inceleme D1): açılan sürüm — eski sekme daha yeni bir gönderimi geri çekemez
+        Integer version = openedVersion(body);
+        WeeklyReport r = version == null ? service.withdraw(id, actor(session)) : service.withdraw(id, actor(session), version);
+        auditService.recordAction("WEEKLY_REPORT_WITHDRAW", session, request,
+                "WEEKLY_REPORT", id.toString(),
+                "{\"team_id\":" + r.getTeamId() + ",\"week\":\"" + jsonText(r.getWeekLabel()) + "\"}");
+        return ok(Map.of("data", r));
+    }
+
+    /**
+     * Alıcı önizlemesi (2026-11-26, P12): onaya gönder / onayla / iade postalarının alıcıları — gönderimle aynı seçim, pasif
+     * adresler listelenmez. HİÇBİR ŞEY yazmaz; rapor okuma kapısı dışında hata vermez (blok okunamazsa {@code unreadable}).
+     */
+    @GetMapping("/{id}/recipients")
+    public ResponseEntity<Map<String, Object>> recipients(@PathVariable Long id, HttpSession session) {
+        permissionService.require(session, "weekly_reports.read", "view");
+        return ok(Map.of("data", service.recipients(id, actor(session))));
+    }
+
+    /**
+     * Sistemden ekle (2026-11-26, P15): raporun takımı + ISO haftası için olay kayıtları / kesintiler / bakım / sertifika
+     * yenilemeleri. Rapor okuma kapısı; bilinmeyen tür 400 ({@code kind}); okuma hatası 503 (asla "kayıt yok").
+     * Her tür ayrıca KENDİ ekranının okuma iznini ister (inceleme O3 — {@link
+     * com.sitemonitor.service.WeeklyReportFactsService#KIND_PERMISSIONS}): izin yoksa sorgu KOŞMAZ, yanıt
+     * {@code {kind, hidden: true, reason: "permission"}} (403 değil — arayüz "yetkiniz yok" der).
+     */
+    @GetMapping("/{id}/facts")
+    public ResponseEntity<Map<String, Object>> facts(@PathVariable Long id,
+                                                     @RequestParam(required = false) String kind,
+                                                     HttpSession session) {
+        permissionService.require(session, "weekly_reports.read", "view");
+        WeeklyReport r = service.get(id, actor(session));
+        String k = com.sitemonitor.service.WeeklyReportFactsService.normalizeKind(kind);   // bilinmeyen → 400 kind
+        String[] need = com.sitemonitor.service.WeeklyReportFactsService.KIND_PERMISSIONS.get(k);
+        if (need != null && !permissionService.allows(session, need[0], need[1])) {
+            return ok(Map.of("data", com.sitemonitor.service.WeeklyReportFactsService.hiddenForPermission(k)));
+        }
+        if (factsService == null) {
+            throw new org.springframework.dao.DataAccessResourceFailureException("haftalık rapor sistem verisi servisi yok");
+        }
+        return ok(Map.of("data", factsService.facts(r, k)));
+    }
+
+    /** P15 servisi — alan enjeksiyonu (WebMvcTest dilimleri onu tanımlamaz; mevcut yapıcı değişmez). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.WeeklyReportFactsService factsService;
+
+    /** Denetim ayrıntısındaki JSON metni için tırnak / ters bölü kaçışı. */
+    private static String jsonText(String s) {
+        return s == null ? "" : s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     /** Executive KPI şeridi — canlı cert/alarm/uptime (bu hafta + önceki hafta + son 8 hafta trendi).
@@ -272,11 +399,14 @@ public class WeeklyReportController {
             throw new IllegalArgumentException("year ve week_no zorunludur");
         }
         boolean carry = Boolean.TRUE.equals(body.get("carry_notes"));   // geçen haftadan devam (2026-09-13)
-        WeeklyReport r = service.create(teamId, year, weekNo, a, carry);
+        WeeklyReportService.Created created = service.createWithInfo(teamId, year, weekNo, a, carry);
+        WeeklyReport r = created.report();
         auditService.recordAction("WEEKLY_REPORT_CREATE", session, request,
                 "WEEKLY_REPORT", r.getId().toString(),
                 "{\"team_id\":" + r.getTeamId() + ",\"week\":\"" + r.getWeekLabel() + "\"}");
-        return ok(Map.of("data", r));
+        // inceleme M2: taşınan notlardaki başka-rapor görselleri "[Görsel kopyalanmadı: …]" metnine çevrildi — kaç tane
+        // (arayüz "N görsel kopyalanmadı, yeniden yükleyin" der); taşıma yoksa 0
+        return ok(Map.of("data", r, "carry_images_removed", created.carryImagesRemoved()));
     }
 
     @PutMapping("/{id}")
@@ -306,8 +436,12 @@ public class WeeklyReportController {
 
     @PostMapping("/{id}/approve")
     public ResponseEntity<Map<String, Object>> approve(
-            @PathVariable Long id, HttpSession session, HttpServletRequest request) {
-        Map<String, Object> result = service.approve(id, actor(session));
+            @PathVariable Long id, @RequestBody(required = false) Map<String, Object> body,
+            HttpSession session, HttpServletRequest request) {
+        // İsteğe bağlı gövde {version} (inceleme O1): PO'nun açtığı sürüm — yoksa (eski istemci) bugünkü davranış
+        Integer version = openedVersion(body);
+        Map<String, Object> result = version == null ? service.approve(id, actor(session))
+                : service.approve(id, actor(session), version);
         WeeklyReport r = (WeeklyReport) result.get("data");
         auditService.recordAction("WEEKLY_REPORT_APPROVE", session, request,
                 "WEEKLY_REPORT", id.toString(),
@@ -317,9 +451,13 @@ public class WeeklyReportController {
 
     @PostMapping("/{id}/reject")
     public ResponseEntity<Map<String, Object>> reject(
-            @PathVariable Long id, @RequestBody Map<String, String> body,
+            @PathVariable Long id, @RequestBody Map<String, Object> body,
             HttpSession session, HttpServletRequest request) {
-        WeeklyReport r = service.reject(id, body.get("note"), actor(session));
+        Object rawNote = body == null ? null : body.get("note");
+        String note = rawNote == null ? null : rawNote.toString();
+        Integer version = openedVersion(body);   // inceleme O1 — isteğe bağlı
+        WeeklyReport r = version == null ? service.reject(id, note, actor(session))
+                : service.reject(id, note, actor(session), version);
         auditService.recordAction("WEEKLY_REPORT_REJECT", session, request,
                 "WEEKLY_REPORT", id.toString(),
                 "{\"team_id\":" + r.getTeamId() + "}");
@@ -533,13 +671,22 @@ public class WeeklyReportController {
         String week = esc(String.valueOf(st.getOrDefault("week_label", "—")));
         if (!Boolean.TRUE.equals(st.get("valid"))) {
             String reason = String.valueOf(st.get("reason"));
+            // Metinler istek dilinde (2026-11-26, P6 — Accept-Language; Türkçe metinler önceki sürümle aynı, yalnız süresi
+            // dolmuş bağlantı çözüm yolunu söyler).
             String msg = switch (reason) {
-                case "already_approved" -> "Bu rapor zaten onaylanmış. Ek bir işlem gerekmiyor.";
-                case "expired"          -> "Onay bağlantısının süresi dolmuş. Ekipten raporu tekrar onaya göndermesini isteyebilirsiniz.";
-                case "not_pending"      -> "Rapor şu an onay bekleme durumunda değil.";
+                case "already_approved" -> com.sitemonitor.util.Msg.t("Bu rapor zaten onaylanmış. Ek bir işlem gerekmiyor.",
+                        "This report has already been approved. Nothing else is needed.");
+                case "expired"          -> com.sitemonitor.util.Msg.t(
+                        "Onay bağlantısının süresi dolmuş. Ekipten raporu onaydan geri çekip yeniden onaya göndermesini isteyin — yeni bir bağlantı gelir; dilerseniz raporu Site Monitor'de açıp oradan da karar verebilirsiniz.",
+                        "The approval link has expired. Ask the team to withdraw the report and submit it again — you will get a new link; you can also open the report in Site Monitor and decide there.");
+                case "not_pending"      -> com.sitemonitor.util.Msg.t("Rapor şu an onay bekleme durumunda değil.",
+                        "The report is not pending approval right now.");
+                case "withdrawn"        -> WeeklyReportService.withdrawnLinkMessage();
+                case "superseded"       -> WeeklyReportService.supersededLinkMessage();   // D4: yeniden gönderilmiş — nötr
                 case "approver_inactive" -> WeeklyReportService.approverInactiveMessage();
                 case "username_prefix"  -> WeeklyReportService.approverPrefixMessage();
-                default                 -> "Onay bağlantısı geçersiz veya daha önce kullanılmış.";
+                default                 -> com.sitemonitor.util.Msg.t("Onay bağlantısı geçersiz veya daha önce kullanılmış.",
+                        "The approval link is invalid or has already been used.");
             };
             if ("approver_inactive".equals(reason) || "username_prefix".equals(reason)) {
                 // Pasif hesabın bağlantısı (2026-10-02) / girişe kapalı hesabın bağlantısı (ön ek kuralı, 2026-10-21 inceleme):
@@ -547,31 +694,40 @@ public class WeeklyReportController {
                 Object rid = st.get("report_id");
                 auditService.recordSecurityEvent("WEEKLY_REPORT_LINK_DENIED", request, null,
                         "WEEKLY_REPORT", rid == null ? "email-token" : String.valueOf(rid), reason + " (link opened)");
-                return htmlPage("Onay Verilemez",
+                return htmlPage(com.sitemonitor.util.Msg.t("Onay Verilemez", "Approval Not Possible"),
                     "<div class='wk'>" + team + " · " + week + "</div>"
                     + "<p class='msg'>" + esc(msg) + "</p>", "#dc2626");
             }
-            return htmlPage("Haftalık Rapor Onayı",
+            // Geri çekilmiş (P3) / yeniden gönderilmiş (D4) rapor ve diğer nedenler: nötr sayfa, güvenlik olayı YOK.
+            return htmlPage(pageTitle(),
                 "<div class='wk'>" + team + " · " + week + "</div>"
                 + "<p class='msg'>" + esc(msg) + "</p>", "#64748b");
         }
         String body =
             "<div class='wk'>" + team + " · " + week + "</div>"
-            + "<p class='msg'>Bu haftalık raporu onaylayabilir ya da düzeltme için ekibe iade edebilirsiniz. "
-            + "Onayladığınızda rapor müdüre otomatik iletilir; iade ettiğinizde ekibe (opsiyonel) notunuzla bilgi gider.</p>"
+            + "<p class='msg'>" + esc(com.sitemonitor.util.Msg.t(
+                    "Bu haftalık raporu onaylayabilir ya da düzeltme için ekibe iade edebilirsiniz. "
+                    + "Onayladığınızda rapor müdüre otomatik iletilir; iade ettiğinizde ekibe (opsiyonel) notunuzla bilgi gider.",
+                    "You can approve this weekly report or return it to the team for a fix. "
+                    + "When you approve, the report is sent to the manager automatically; when you return it, the team is told, with your note if you write one.")) + "</p>"
             + "<form method='post' action='/api/weekly-reports/approve-link/confirm'>"
             + "<input type='hidden' name='token' value='" + esc(token) + "'>"
-            + "<button type='submit' class='btn'>✅ Raporu Onayla</button>"
+            + "<button type='submit' class='btn'>✅ " + esc(com.sitemonitor.util.Msg.t("Raporu Onayla", "Approve the Report")) + "</button>"
             + "</form>"
-            + "<div class='sep'>— veya —</div>"
+            + "<div class='sep'>" + esc(com.sitemonitor.util.Msg.t("— veya —", "— or —")) + "</div>"
             + "<form method='post' action='/api/weekly-reports/approve-link/reject'>"
             + "<input type='hidden' name='token' value='" + esc(token) + "'>"
-            + "<div class='alt'>İade nedeni (opsiyonel)</div>"
-            + "<textarea name='reason' rows='3' class='ta' maxlength='" + REJECT_NOTE_MAX
-            + "' placeholder='Ekibe iletilecek kısa düzeltme notu…'></textarea>"
-            + "<button type='submit' class='btn2'>↩ İade Et</button>"
+            // Etiket gerçek <label> (2026-11-26, P6) — ekran okuyucu alanı adıyla okur
+            + "<label class='alt' for='wr-reason'>" + esc(com.sitemonitor.util.Msg.t("İade nedeni (opsiyonel)", "Reason for returning (optional)")) + "</label>"
+            + "<textarea id='wr-reason' name='reason' rows='3' class='ta' maxlength='" + REJECT_NOTE_MAX
+            + "' placeholder='" + esc(com.sitemonitor.util.Msg.t("Ekibe iletilecek kısa düzeltme notu…", "A short note for the team on what to fix…")) + "'></textarea>"
+            + "<button type='submit' class='btn2'>↩ " + esc(com.sitemonitor.util.Msg.t("İade Et", "Return")) + "</button>"
             + "</form>";
-        return htmlPage("Haftalık Rapor Onayı", body, "#15803d");
+        return htmlPage(pageTitle(), body, "#15803d");
+    }
+
+    private static String pageTitle() {
+        return com.sitemonitor.util.Msg.t("Haftalık Rapor Onayı", "Weekly Report Approval");
     }
 
     /**
@@ -593,10 +749,13 @@ public class WeeklyReportController {
             // Ham posta durumu (ör. "FAILED: smtp.kurum:25 …") oturumsuz ziyaretçiye GÖSTERİLMEZ (2026-10-22, AUTH-14):
             // yalnız gitti / gitmedi.
             String note = mailDelivered(mail)
-                ? "Rapor müdüre e-posta ile iletildi."
-                : "Rapor onaylandı; müdür e-postası gönderilemedi ya da atlandı. Uygulamadan tekrar gönderebilirsiniz.";
-            return htmlPage("Onaylandı",
-                "<p class='msg'><strong>Rapor onaylandı.</strong><br>" + note + "</p>", "#15803d");
+                ? com.sitemonitor.util.Msg.t("Rapor müdüre e-posta ile iletildi.", "The report was e-mailed to the manager.")
+                : com.sitemonitor.util.Msg.t(
+                        "Rapor onaylandı; müdür e-postası gönderilemedi ya da atlandı. Uygulamadan tekrar gönderebilirsiniz.",
+                        "The report was approved; the e-mail to the manager could not be sent or was skipped. You can send it again from the application.");
+            return htmlPage(com.sitemonitor.util.Msg.t("Onaylandı", "Approved"),
+                "<p class='msg'><strong>" + esc(com.sitemonitor.util.Msg.t("Rapor onaylandı.", "The report was approved."))
+                + "</strong><br>" + esc(note) + "</p>", "#15803d");
         } catch (WeeklyReportService.ApproverInactiveException e) {
             return linkDenied(request, e, "approve");
         } catch (WeeklyReportService.StateChangedException e) {
@@ -607,7 +766,7 @@ public class WeeklyReportController {
             // kullanılmaya çalışılması, denetimde görülmesi gereken ilk sinyaldir.
             auditService.recordSecurityEvent("WEEKLY_REPORT_APPROVE", request, null,
                     "WEEKLY_REPORT", "email-token", linkFailureAuditText(e));
-            return htmlPage("Onay Başarısız", "<p class='msg'>" + esc(msg) + "</p>", "#dc2626");
+            return htmlPage(com.sitemonitor.util.Msg.t("Onay Başarısız", "Approval Failed"), "<p class='msg'>" + esc(msg) + "</p>", "#dc2626");
         }
     }
 
@@ -622,10 +781,13 @@ public class WeeklyReportController {
             String mail = String.valueOf(res.get("mail_status"));
             auditTokenDecision("WEEKLY_REPORT_REJECT", request, res, reason);
             String note = mailDelivered(mail)
-                ? "İade bilgisi ve notunuz ekibe e-posta ile iletildi."
-                : "Rapor iade edildi; ekip bilgilendirme e-postası gönderilemedi ya da atlandı.";
-            return htmlPage("İade Edildi",
-                "<p class='msg'><strong>Rapor iade edildi.</strong><br>" + note + "</p>", "#d97706");
+                ? com.sitemonitor.util.Msg.t("İade bilgisi ve notunuz ekibe e-posta ile iletildi.",
+                        "The team was told by e-mail that the report was returned, with your note.")
+                : com.sitemonitor.util.Msg.t("Rapor iade edildi; ekip bilgilendirme e-postası gönderilemedi ya da atlandı.",
+                        "The report was returned; the e-mail to the team could not be sent or was skipped.");
+            return htmlPage(com.sitemonitor.util.Msg.t("İade Edildi", "Returned"),
+                "<p class='msg'><strong>" + esc(com.sitemonitor.util.Msg.t("Rapor iade edildi.", "The report was returned."))
+                + "</strong><br>" + esc(note) + "</p>", "#d97706");
         } catch (WeeklyReportService.ApproverInactiveException e) {
             return linkDenied(request, e, "reject");
         } catch (WeeklyReportService.StateChangedException e) {
@@ -634,7 +796,7 @@ public class WeeklyReportController {
             String msg = linkFailureText(e, "reject");
             auditService.recordSecurityEvent("WEEKLY_REPORT_REJECT", request, null,
                     "WEEKLY_REPORT", "email-token", linkFailureAuditText(e));
-            return htmlPage("İade Başarısız", "<p class='msg'>" + esc(msg) + "</p>", "#dc2626");
+            return htmlPage(com.sitemonitor.util.Msg.t("İade Başarısız", "Return Failed"), "<p class='msg'>" + esc(msg) + "</p>", "#dc2626");
         }
     }
 
@@ -690,7 +852,7 @@ public class WeeklyReportController {
     private ResponseEntity<String> decisionAlreadyTaken(WeeklyReportService.StateChangedException e, String action) {
         log.info("Haftalık rapor e-posta bağlantısı ({}) eşzamanlı bir kararın arkasından geldi — işlem yapılmadı, güncel durum={}",
                 action, e.currentStatus());
-        return htmlPage("Haftalık Rapor Onayı", "<p class='msg'>" + esc(e.getMessage()) + "</p>", "#64748b");
+        return htmlPage(pageTitle(), "<p class='msg'>" + esc(e.getMessage()) + "</p>", "#64748b");
     }
 
     /**
@@ -702,7 +864,8 @@ public class WeeklyReportController {
                                               WeeklyReportService.ApproverInactiveException e, String action) {
         auditService.recordSecurityEvent("WEEKLY_REPORT_LINK_DENIED", request, null, "WEEKLY_REPORT",
                 e.reportId() == null ? "email-token" : String.valueOf(e.reportId()), e.reason() + " (" + action + ")");
-        return htmlPage("Onay Verilemez", "<p class='msg'>" + esc(e.getMessage()) + "</p>", "#dc2626");
+        return htmlPage(com.sitemonitor.util.Msg.t("Onay Verilemez", "Approval Not Possible"),
+                "<p class='msg'>" + esc(e.getMessage()) + "</p>", "#dc2626");
     }
 
     /**
@@ -751,13 +914,18 @@ public class WeeklyReportController {
     /** Login'siz onay sayfası — executive tasarım (lacivert bant + ENTERPRISE wordmark + durum şeridi + footer).
      *  {@code accent} = duruma göre renk (yeşil/gri/kırmızı): ince şerit + buton. Rota/mantık/token akışı DEĞİŞMEZ. */
     private ResponseEntity<String> htmlPage(String title, String bodyHtml, String accent) {
-        String html = "<!DOCTYPE html><html lang='tr'><head><meta charset='UTF-8'>"
+        // Sayfa dili istek dilinde (2026-11-26, P6 — Accept-Language); Türkçe çıktı önceki sürümle aynı.
+        String lang = "en".equals(com.sitemonitor.util.Msg.lang()) ? "en" : "tr";
+        String html = "<!DOCTYPE html><html lang='" + lang + "'><head><meta charset='UTF-8'>"
             + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
             + "<title>" + esc(title) + " — Site Monitor</title>"
             // Sayfa meta'sı + favicon seti (2026-10-08): e-posta bağlantısıyla açılan girişsiz sayfa da açıklama ve marka
             // ikonunu taşır (BRAND.md §7) — sekmede/yer iminde jenerik dünya ikonu görünmesin.
-            + "<meta name='description' content='Site Monitor haftalık hizmet raporu onayı: e-postadaki bağlantıyla"
-            + " raporu giriş yapmadan onaylayın ya da gerekçesiyle iade edin.'>"
+            + "<meta name='description' content='" + com.sitemonitor.util.Msg.t(
+                    "Site Monitor haftalık hizmet raporu onayı: e-postadaki bağlantıyla"
+                    + " raporu giriş yapmadan onaylayın ya da gerekçesiyle iade edin.",
+                    "Site Monitor weekly service report approval: approve the report from the link in the e-mail without"
+                    + " signing in, or return it with a reason.") + "'>"
             + "<link rel='icon' href='/favicon.ico' sizes='32x32'><link rel='icon' href='/favicon.svg' type='image/svg+xml'>"
             + "<style>"
             + "body{margin:0;background:#eef1f4;font-family:'Segoe UI',-apple-system,Arial,sans-serif;color:#1F2937;-webkit-font-smoothing:antialiased}"
@@ -775,7 +943,7 @@ public class WeeklyReportController {
             + ".btn{display:inline-block;margin-top:20px;background:" + accent + ";color:#fff;border:none;"
             + "border-radius:8px;padding:13px 30px;font-size:15px;font-weight:800;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.12)}"
             + ".sep{margin:22px 0 4px;text-align:center;font-size:12px;font-weight:700;letter-spacing:.06em;color:#94a3b8}"
-            + ".alt{margin-top:12px;font-size:12px;font-weight:700;color:#64748b}"
+            + ".alt{display:block;margin-top:12px;font-size:12px;font-weight:700;color:#64748b}"
             + ".ta{display:block;width:100%;box-sizing:border-box;margin-top:6px;border:1px solid #E5E8EC;border-radius:8px;"
             + "padding:10px 12px;font-size:14px;font-family:inherit;color:#1F2937;resize:vertical}"
             + ".ta:focus{outline:none;border-color:#d97706}"
@@ -784,10 +952,11 @@ public class WeeklyReportController {
             + ".ft{padding:14px 28px;border-top:1px solid #E5E8EC;font-size:11px;color:#94a3b8;text-align:center}"
             + "</style></head><body><div class='card'>"
             + "<div class='hd'><span class='wm'>Site Monitor</span><span class='ent'>ENTERPRISE</span>"
-            + "<div class='kick'>Haftalık Rapor Onayı</div><div class='t'>" + esc(title) + "</div></div>"
+            + "<div class='kick'>" + esc(pageTitle()) + "</div><div class='t'>" + esc(title) + "</div></div>"
             + "<div class='strip'></div>"
             + "<div class='bd'>" + bodyHtml + "</div>"
-            + "<div class='ft'>Site Monitor — Sertifika &amp; İzleme Platformu</div>"   // kurum adı YOK (kimlik sızıntısı kuralı)
+            + "<div class='ft'>" + com.sitemonitor.util.Msg.t("Site Monitor — Sertifika &amp; İzleme Platformu",
+                    "Site Monitor — Certificate &amp; Monitoring Platform") + "</div>"   // kurum adı YOK (kimlik sızıntısı kuralı)
             + "</div></body></html>";
         return ResponseEntity.ok().contentType(MediaType.valueOf("text/html;charset=UTF-8")).body(html);
     }
@@ -801,6 +970,11 @@ public class WeeklyReportController {
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private Actor actor(HttpSession session) {
+        return actorOf(session);
+    }
+
+    /** Oturumdan aktör — bildirim kutusu da aynı kuralı kullanır ({@code TodayPanelController}, P5). */
+    static Actor actorOf(HttpSession session) {
         Object userId = session.getAttribute("userId");
         Object teamId = session.getAttribute("teamId");
         return new Actor(
@@ -875,6 +1049,30 @@ public class WeeklyReportController {
         if (v == null) return null;
         if (v instanceof Number n) return n.intValue();
         try { return Integer.parseInt(v.toString()); } catch (Exception e) { return null; }
+    }
+
+    /**
+     * Onay / iade / geri çekme gövdesindeki isteğe bağlı {@code version} (inceleme O1 / D1): yoksa ya da boşsa {@code null}
+     * (eski istemci — bugünkü davranış). Tam sayı ≥ 0 değilse 400 alan {@code version} (sessizce yok sayılmaz: sürüm
+     * korumasını isteyen istemcinin hatası görünsün).
+     */
+    static Integer openedVersion(Map<String, Object> body) {
+        Object v = body == null ? null : body.get("version");
+        if (v == null || (v instanceof String s && s.isBlank())) return null;
+        Integer out = null;
+        if (v instanceof Integer || v instanceof Long || v instanceof Short) {
+            long l = ((Number) v).longValue();
+            if (l >= 0 && l <= Integer.MAX_VALUE) out = (int) l;
+        } else if (v instanceof String s && s.length() <= 10 && s.trim().chars().allMatch(c -> c >= '0' && c <= '9')) {
+            long l = Long.parseLong(s.trim());
+            if (l <= Integer.MAX_VALUE) out = (int) l;
+        }
+        if (out == null) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("version",
+                    com.sitemonitor.util.Msg.t("Sürüm (version) 0 ya da daha büyük bir tam sayı olmalı.",
+                            "The version must be a whole number of 0 or more."));
+        }
+        return out;
     }
 
     private List<Long> toLongList(Object v) {

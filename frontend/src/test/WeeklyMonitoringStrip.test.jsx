@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { render } from './test-utils.jsx'
-import WeeklyMonitoringStrip, { ORDER, TYPE_META } from '../components/WeeklyMonitoringStrip.jsx'
+import WeeklyMonitoringStrip, { ORDER, TYPE_META, rateBand } from '../components/WeeklyMonitoringStrip.jsx'
+
+const card = (type) => `[data-slot="wr-mon-card"][data-type="${type}"]`
 
 const t = (key, ...a) => {
   const m = {
@@ -11,6 +13,7 @@ const t = (key, ...a) => {
     'wr.monLblResolved': 'Çözülen', 'wr.monLblOpen': 'Açık',
     'wr.monExtraExpiring': '≤30 gün', 'wr.monExtraResp': 'Ort. Yanıt', 'wr.monExtraClosed': 'Kapalı Port', 'wr.monExtraChanges': 'Değişim',
     'wr.monTop3': 'En Sorunlu 3', 'wr.monAlarmsShort': `${a[0]} alarm`, 'wr.monNoMonitors': 'İzleme yok',
+    'wr.monBand.good': 'İyi', 'wr.monBand.amber': 'Dikkat', 'wr.monBand.bad': 'Düşük', 'wr.monBand.na': 'Bilinmiyor',
   }
   return m[key] ?? key
 }
@@ -28,17 +31,23 @@ const stats = {
 describe('WeeklyMonitoringStrip', () => {
   it('stats null → hiçbir şey render etmez', () => {
     const { container } = render(<WeeklyMonitoringStrip stats={null} t={t} />)
-    expect(container.querySelector('.wr-mon')).toBeNull()
+    expect(container.querySelector('[data-slot="wr-mon"]')).toBeNull()
   })
 
   it('kart grid + oran renk eşikleri (99.8 yeşil / 98 amber / 96 kırmızı) + boş kart + delta + top-3', () => {
     const { container, getByText } = render(<WeeklyMonitoringStrip stats={stats} t={t} />)
     expect(getByText('Sertifika')).toBeTruthy()
-    expect(container.querySelector('.wr-mon-rate--good')).toBeTruthy()   // cert 99.8
-    expect(container.querySelector('.wr-mon-rate--amber')).toBeTruthy()  // domain 98
-    expect(container.querySelector('.wr-mon-rate--bad')).toBeTruthy()    // http 96
+    expect(container.querySelector(card('cert')).dataset.band).toBe('good')     // cert 99.8
+    expect(container.querySelector(card('domain')).dataset.band).toBe('amber')  // domain 98
+    expect(container.querySelector(card('http')).dataset.band).toBe('bad')      // http 96
+    // P13: bant yalnız renkle değil METİNLE de söylenir
+    expect(container.querySelector(card('cert')).querySelector('[data-slot="wr-mon-band"]').textContent).toBe('İyi')
+    expect(container.querySelector(card('domain')).querySelector('[data-slot="wr-mon-band"]').textContent).toBe('Dikkat')
+    expect(container.querySelector(card('http')).querySelector('[data-slot="wr-mon-band"]').textContent).toBe('Düşük')
+    // oranı olmayan kart (port, izleme yok) bant metni göstermez — 'bilinmiyor' yeşil sayılmaz
+    expect(container.querySelector(card('port')).querySelector('[data-slot="wr-mon-band"]')).toBeNull()
     expect(getByText('İzleme yok')).toBeTruthy()                          // port aktif 0
-    expect(container.querySelector('.wr-mon-delta.down')).toBeTruthy()    // http kötüleşti
+    expect(container.querySelector(card('http')).querySelector('[data-slot="wr-mon-delta"]').dataset.dir).toBe('down')  // http kötüleşti
     expect(getByText('a.com')).toBeTruthy()                               // http top-3
   })
 
@@ -54,7 +63,7 @@ describe('WeeklyMonitoringStrip', () => {
 
   it('loading + veri yok → yükleniyor göstergesi', () => {
     const { container } = render(<WeeklyMonitoringStrip stats={null} loading={true} t={t} />)
-    expect(container.querySelector('.wr-mon--loading')).toBeTruthy()
+    expect(container.querySelector('[data-slot="wr-mon"][data-state="loading"]')).toBeTruthy()
   })
 
   it('SOZLESME: ORDER ile TYPE_META ayni anahtar kumesini tasir', () => {
@@ -70,8 +79,28 @@ describe('WeeklyMonitoringStrip', () => {
       { type: 'pagespeed', active_monitors: 3, total_checks: 40, success_rate: 97.5, extra: 210, top3: [] },
     ] }} />)
 
-    expect(container.querySelectorAll('.wr-mon-card')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-slot="wr-mon-card"]')).toHaveLength(1)
     expect(container.textContent).toContain('Sayfa Hızı')
     expect(container.textContent).toContain('97.5')
+  })
+
+  it('rateBand eşikleri: ≥99.5 iyi, ≥97 dikkat, altı düşük, null bilinmiyor', () => {
+    expect(rateBand(99.5)).toBe('good')
+    expect(rateBand(99.49)).toBe('amber')
+    expect(rateBand(97)).toBe('amber')
+    expect(rateBand(96.99)).toBe('bad')
+    expect(rateBand(null)).toBe('na')
+    expect(rateBand(undefined)).toBe('na')
+  })
+
+  it('P13: en sorunlu izleme adı KESİLMEZ (truncate / nowrap yok, title özniteliğine saklanmaz)', () => {
+    const long = 'Kurumsal İnternet Şubesi Giriş Sayfası (Bölüm / Dijital Kanallar / Uygulama Geliştirme)'
+    const { getByText, container } = render(<WeeklyMonitoringStrip t={t} stats={{ types: [
+      { type: 'http', active_monitors: 1, total_checks: 10, success_rate: 90, top3: [{ name: long, success_rate: 90, alarms: 1 }] },
+    ] }} />)
+    const el = getByText(long)
+    expect(el.getAttribute('data-slot')).toBe('wr-mon-top-name')
+    expect(el.className).not.toMatch(/truncate|whitespace-nowrap|text-ellipsis/)
+    expect(container.querySelector('[title]')).toBeNull()
   })
 })

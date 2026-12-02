@@ -229,7 +229,13 @@ public class InboxService {
      * yönetici — kapsamlı müdür değil). İki-arg {@link #build(Predicate, List)} eski davranışıyla kalır (testler).
      */
     public List<Item> build(Predicate<Long> canViewTeam, List<Long> ownTeamIds, String username, boolean globalAdmin) {
-        List<Item> out = new ArrayList<>(build(canViewTeam, ownTeamIds));
+        return build(canViewTeam, ownTeamIds, username, globalAdmin, null);
+    }
+
+    /** {@link #build(Predicate, List, String, boolean)} + haftalık rapor onay / iade satırları (P5; {@code weekly} null = yok). */
+    public List<Item> build(Predicate<Long> canViewTeam, List<Long> ownTeamIds, String username, boolean globalAdmin,
+                            WeeklyContext weekly) {
+        List<Item> out = new ArrayList<>(build(canViewTeam, ownTeamIds, weekly));
         List<Item> issues = issueItems(username, globalAdmin);
         if (issues.isEmpty()) return out;
         out.addAll(issues);
@@ -296,6 +302,10 @@ public class InboxService {
     }
 
     public List<Item> build(Predicate<Long> canViewTeam, List<Long> ownTeamIds) {
+        return build(canViewTeam, ownTeamIds, (WeeklyContext) null);
+    }
+
+    public List<Item> build(Predicate<Long> canViewTeam, List<Long> ownTeamIds, WeeklyContext weekly) {
         List<Item> out = new ArrayList<>();
         Instant now = Instant.now();
         OrgInbox org = orgInbox(now);
@@ -346,6 +356,8 @@ public class InboxService {
                 int year = today.get(WeekFields.ISO.weekBasedYear()), week = today.get(WeekFields.ISO.weekOfWeekBasedYear());
                 for (Long tid : ownTeamIds) {
                     if (tid == null) continue;
+                    // P5: modülü kapalı (ya da pasif) olduğu BİLİNEN takımda "rapor eksik" haberi yok — takım sayfayı bile göremez
+                    if (org.weeklyOffTeams() != null && org.weeklyOffTeams().contains(tid)) continue;
                     String status = weeklyReportRepo.findByTeamIdAndReportYearAndWeekNo(tid, year, week).map(WeeklyReport::getStatus).orElse("MISSING");
                     if ("MISSING".equals(status) || "DRAFT".equals(status) || "REJECTED".equals(status))
                         out.add(new Item("weekly:" + tid + ":" + year + "-" + week, "weekly_due", "WARNING", "W" + week, status + " · " + d.timeText(),
@@ -354,6 +366,13 @@ public class InboxService {
                 }
             }
         } catch (Exception ex) { log.debug("inbox: haftalık rapor düştü: {}", ex.toString()); }
+
+        // Onayımı bekleyen / iade edilen haftalık raporlar (P5) — kurum belleğinden, süzgeç bellekte
+        try { weeklyItems(org, weekly, now, out); }
+        catch (Exception ex) { log.debug("inbox: haftalık onay / iade satırları düştü: {}", ex.toString()); }
+        // Rapor başına TEK öğe (inceleme D8): bu haftanın raporu iade edildiyse "iade edildi" öğesi kazanır — aynı takım /
+        // hafta için "rapor zamanı" (weekly_due) öğesi düşer.
+        dropDueShadowedByRejected(out);
 
         // Süresi dolan istisnalar (gün kesimi çağrı anında)
         if (org.exceptions() != null) {
@@ -382,7 +401,47 @@ public class InboxService {
      * listede yok, eski davranış: her blok kendi try/catch'inde). {@code complete} değilse görüntü saklanmaz.
      */
     record OrgInbox(List<Object[]> inventory, Map<Long, String> teamNames, List<AlertRow> open, List<AlertRow> resolved,
-                    List<MaintenanceWindow> windows, List<WeakAlgorithmException> exceptions, boolean complete) {}
+                    List<MaintenanceWindow> windows, List<WeakAlgorithmException> exceptions, boolean complete,
+                    Set<Long> weeklyOffTeams, List<WeeklyOpenRow> weeklyOpen) {
+        /** Haftalık rapor blokları olmadan (eski 7-arg biçim — testler): kapalı takım bilinmiyor, açık rapor yok. */
+        OrgInbox(List<Object[]> inventory, Map<Long, String> teamNames, List<AlertRow> open, List<AlertRow> resolved,
+                 List<MaintenanceWindow> windows, List<WeakAlgorithmException> exceptions, boolean complete) {
+            this(inventory, teamNames, open, resolved, windows, exceptions, complete, null, null);
+        }
+    }
+
+    /**
+     * Onay bekleyen ya da yakın zamanda iade edilmiş haftalık rapor (2026-11-26, P5) — KURUM GENELİ, dar sütunlar; kişiye göre
+     * süzme çağrıda ({@link WeeklyContext}).
+     */
+    record WeeklyOpenRow(Long id, Long teamId, Integer year, Integer week, String status, String submittedAt,
+                         String submittedBy, String rejectedAt, String rejectedBy) {}
+
+    /**
+     * Kişinin haftalık rapor bağlamı (P5): birincil takımı, o takımın onaylayıcısı mı (P1 kuralı — global yönetici dahil),
+     * AUDIT mi ve iade süresi (gün). {@code null} bağlam = haftalık onay / iade satırları yok (bugünkü davranış).
+     */
+    public record WeeklyContext(Long primaryTeamId, java.util.function.BooleanSupplier approverCheck, boolean audit, int graceDays) {
+        /** Önceden bilinen onay yetkisiyle (testler / eski çağıranlar). */
+        public WeeklyContext(Long primaryTeamId, boolean approver, boolean audit, int graceDays) {
+            this(primaryTeamId, approver ? () -> true : () -> false, audit, graceDays);
+        }
+
+        /**
+         * Kişi birincil takımının onaylayıcısı mı — TEMBEL (inceleme O2): {@link InboxService} yalnız takımda onay bekleyen
+         * rapor varken ve en çok bir kez sorar; yoklama başına kullanıcı satırı okunmaz. Hata / yok → false.
+         */
+        public boolean approver() {
+            try {
+                return approverCheck != null && approverCheck.getAsBoolean();
+            } catch (RuntimeException e) {
+                return false;
+            }
+        }
+    }
+
+    /** Açık haftalık rapor satır tavanı (kurum geneli, en yeni önce). */
+    static final int WEEKLY_OPEN_MAX = 500;
 
     private OrgInbox orgInbox(Instant now) {
         return orgMemo.get("org", cacheMs, false, () -> loadOrgInbox(now), o -> o.complete() ? Long.MAX_VALUE : 0L);
@@ -394,10 +453,37 @@ public class InboxService {
         List<Object[]> inventory = activeInventory();
         if (inventory == null) complete = false;
         Map<Long, String> teamNames = new HashMap<>();
+        Set<Long> weeklyOff = null;   // null = bilinmiyor (takımlar okunamadı / depo yok) → süzgeç yok, bugünkü davranış
         if (teamRepo != null) {
-            try { for (Team t : teamRepo.findAll()) if (t.getId() != null) teamNames.put(t.getId(), t.getName()); }
+            try {
+                Set<Long> off = new HashSet<>();
+                for (Team t : teamRepo.findAll()) {
+                    if (t.getId() == null) continue;
+                    teamNames.put(t.getId(), t.getName());
+                    // P5: modülü kapalı ya da pasif takım — haftalık rapor satırı üretmez
+                    if (!Boolean.TRUE.equals(t.getActive()) || !Boolean.TRUE.equals(t.getWeeklyReportsEnabled())) off.add(t.getId());
+                }
+                weeklyOff = java.util.Collections.unmodifiableSet(off);
+            }
             catch (Exception e) { log.debug("inbox: takımlar okunamadı: {}", e.toString()); complete = false; }
         }
+        // Onay bekleyen / yakın zamanda iade edilmiş haftalık raporlar (P5) — kişiden bağımsız, en çok WEEKLY_OPEN_MAX satır.
+        // Pencere ayardan bağımsız (en uzun iade süresi + 1 gün): bellek kişiye / ayara göre değişmez, süre çağrıda uygulanır.
+        List<WeeklyOpenRow> weeklyOpen = null;
+        try {
+            String since = ISO.format(now.minus(WeeklyReportEditRule.MAX_DAYS + 1L, ChronoUnit.DAYS));
+            List<WeeklyOpenRow> rows = new ArrayList<>();
+            List<Object[]> raw = weeklyReportRepo.findInboxOpenRows(since,
+                    org.springframework.data.domain.PageRequest.of(0, WEEKLY_OPEN_MAX));
+            if (raw != null) {
+                for (Object[] r : raw) {
+                    if (r == null || r.length < 9) continue;
+                    rows.add(new WeeklyOpenRow(asLong(r[0]), asLong(r[1]), asInt(r[2]), asInt(r[3]), str(r[4]), str(r[5]),
+                            str(r[6]), str(r[7]), str(r[8])));
+                }
+            }
+            weeklyOpen = java.util.Collections.unmodifiableList(rows);
+        } catch (Exception ex) { log.debug("inbox: açık haftalık raporlar düştü: {}", ex.toString()); complete = false; }
         List<AlertEvent> openEvents = null;
         try { openEvents = alertEventRepo.findAllOpenOrderBySeverity(); }
         catch (Exception ex) { log.debug("inbox: açık alarmlar düştü: {}", ex.toString()); complete = false; }
@@ -442,7 +528,61 @@ public class InboxService {
                 open == null ? null : java.util.Collections.unmodifiableList(open),
                 resolved == null ? null : java.util.Collections.unmodifiableList(resolved),
                 windows == null ? null : java.util.Collections.unmodifiableList(new ArrayList<>(windows)),
-                exceptions == null ? null : java.util.Collections.unmodifiableList(new ArrayList<>(exceptions)), complete);
+                exceptions == null ? null : java.util.Collections.unmodifiableList(new ArrayList<>(exceptions)), complete,
+                weeklyOff, weeklyOpen);
+    }
+
+    private static Integer asInt(Object o) { return o instanceof Number n ? n.intValue() : null; }
+
+    private static String str(Object o) { return o == null ? null : o.toString(); }
+
+    /**
+     * Aynı rapor için iki öğe olmasın (D8): {@code weekly_rejected} öğesi olan (takım, yıl, hafta) için {@code weekly_due}
+     * çıkarılır. Anahtar biçimi {@code weekly:<takım>:<yıl>-<hafta>} (weekly_due) ile karşılaştırılır; öğe sayısı sınırlı.
+     */
+    static void dropDueShadowedByRejected(List<Item> out) {
+        Set<String> rejected = new HashSet<>();
+        for (Item i : out) {
+            if (!"weekly_rejected".equals(i.kind()) || i.params() == null) continue;
+            Object team = i.params().get("team"), year = i.params().get("w_year"), week = i.params().get("w_week");
+            if (team != null && year != null && week != null) rejected.add("weekly:" + team + ":" + year + "-" + week);
+        }
+        if (rejected.isEmpty()) return;
+        out.removeIf(i -> "weekly_due".equals(i.kind()) && rejected.contains(i.key()));
+    }
+
+    /**
+     * Haftalık rapor onay / iade satırları (P5) — yalnız kişinin BİRİNCİL takımı, modülü açık (kapalı olduğu biliniyorsa
+     * yok). Onay: kişi o takımın onaylayıcısı (P1). İade: AUDIT değil ve rapor hâlâ düzenlenebilir (P4 zaman kuralı).
+     */
+    private void weeklyItems(OrgInbox org, WeeklyContext ctx, Instant now, List<Item> out) {
+        if (ctx == null || ctx.primaryTeamId() == null || org.weeklyOpen() == null) return;
+        Long team = ctx.primaryTeamId();
+        if (org.weeklyOffTeams() != null && org.weeklyOffTeams().contains(team)) return;
+        String teamName = org.teamNames().get(team);
+        Boolean approver = null;   // tembel: yalnız takımın onay bekleyen raporu varsa, en çok bir kez (O2)
+        for (WeeklyOpenRow r : org.weeklyOpen()) {
+            if (r.id() == null || !team.equals(r.teamId())) continue;
+            Map<String, Object> params = new LinkedHashMap<>();
+            params.put("team", team);
+            if (r.year() != null) params.put("w_year", r.year());
+            if (r.week() != null) params.put("w_week", r.week());
+            params.put("w_id", r.id());
+            String title = "W" + (r.week() == null ? "?" : r.week());
+            if ("PENDING_APPROVAL".equals(r.status())) {
+                if (approver == null) approver = ctx.approver();
+                if (!approver) continue;
+                out.add(new Item("weekly-approval:" + r.id() + ":" + r.submittedAt(), "weekly_approval", "INFO", title,
+                        r.submittedBy(), r.submittedAt(), "weeklyreports", params).withTeam(team, teamName));
+            } else if ("REJECTED".equals(r.status()) && !ctx.audit()
+                    && WeeklyReportEditRule.timeAllows(r.year(), r.week(),
+                            // iade süresi yalnız iade son kararsa (D3); REJECTED satırda onay anı yoktur
+                            WeeklyReportEditRule.graceRejectedAt(r.status(), r.rejectedAt(), r.submittedAt(), null),
+                            ctx.graceDays(), now)) {
+                out.add(new Item("weekly-rejected:" + r.id() + ":" + r.rejectedAt(), "weekly_rejected", "WARNING", title,
+                        r.rejectedBy(), r.rejectedAt(), "weeklyreports", params).withTeam(team, teamName));
+            }
+        }
     }
 
     /**
@@ -460,7 +600,8 @@ public class InboxService {
     }
 
     private static int rank(Item i) {
-        return switch (i.kind()) { case "alert_open" -> "CRITICAL".equalsIgnoreCase(i.level()) ? 5 : 4; case "weekly_due" -> 3; case "maintenance_active" -> 2; case "exception_expired" -> 2; case "maintenance_soon" -> 1;
+        return switch (i.kind()) { case "alert_open" -> "CRITICAL".equalsIgnoreCase(i.level()) ? 5 : 4;
+            case "weekly_due", "weekly_approval", "weekly_rejected" -> 3; case "maintenance_active" -> 2; case "exception_expired" -> 2; case "maintenance_soon" -> 1;
             // sorun bildirimi haberleri (yanıt / durum / yeniden açma): haftalık rapor seviyesi — kişiye yönelik, bekleyen iş
             default -> i.kind().startsWith("issue_") ? 3 : 0; };
     }

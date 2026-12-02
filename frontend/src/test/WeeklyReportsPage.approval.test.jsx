@@ -113,7 +113,7 @@ describe('WeeklyReportsPage — onay akışı', () => {
 
     fireEvent.click((await screen.findAllByRole('button', { name: /^Approve$|^Onayla$/i }))[0])
 
-    await waitFor(() => expect(api.weeklyReports.approve).toHaveBeenCalledWith(10))
+    await waitFor(() => expect(api.weeklyReports.approve).toHaveBeenCalledWith(10, 3))   // açıldığı sürümle (inceleme LM1)
     await waitFor(() => expect(api.weeklyReports.get.mock.calls.length).toBeGreaterThan(before))
     expect(toastMock.success).toHaveBeenCalled()
   })

@@ -232,6 +232,41 @@ public class MaintenanceService {
         return null;
     }
 
+    /**
+     * [{@code from}, {@code to}) aralığıyla KESİŞEN oluşumlar ({@code [start, end]} çiftleri, eskiden yeniye) — haftalık
+     * raporun "Sistemden ekle → bakım" listesi (2026-11-26, P15). Aynı occurrence kuralı ({@link #activeOccurrenceEnd}):
+     * aralıktan önce başlayıp içine taşan oluşum da girer (süre kadar geriye bakılır). Duraklatılmış pencere hiç oluşum
+     * vermez. Sınırlı: aralık en çok 32 gün sayılır (haftalık kullanım 8 gün), en çok {@code max} oluşum.
+     */
+    public List<Instant[]> occurrencesBetween(MaintenanceWindow w, Instant from, Instant to, int max) {
+        List<Instant[]> out = new ArrayList<>();
+        if (w == null || from == null || to == null || !to.isAfter(from) || max <= 0) return out;
+        if (!Boolean.TRUE.equals(w.getActive())) return out;
+        Instant anchor = parse(w.getStartAt());
+        if (anchor == null) return out;
+        long dur = durMin(w);
+        String rec = rec(w);
+        if ("NONE".equals(rec)) {
+            Instant end = anchor.plus(Duration.ofMinutes(dur));
+            if (anchor.isBefore(to) && end.isAfter(from)) out.add(new Instant[] { anchor, end });
+            return out;
+        }
+        ZoneId zone = zoneOf(w);
+        ZonedDateTime anchorZ = anchor.atZone(zone);
+        LocalTime tod = anchorZ.toLocalTime();
+        LocalDate anchorDate = anchorZ.toLocalDate();
+        Instant cappedTo = to.isAfter(from.plus(Duration.ofDays(32))) ? from.plus(Duration.ofDays(32)) : to;
+        LocalDate d = from.atZone(zone).toLocalDate().minusDays(dur / 1440 + 1);
+        LocalDate last = cappedTo.atZone(zone).toLocalDate().plusDays(1);
+        for (int i = 0; i < 80 && !d.isAfter(last) && out.size() < max; i++, d = d.plusDays(1)) {   // ≤ 32 + 31 + 2 gün
+            if (d.isBefore(anchorDate) || !matchesRecurrence(w, rec, d)) continue;
+            Instant start = ZonedDateTime.of(d, tod, zone).toInstant();
+            Instant end = start.plus(Duration.ofMinutes(dur));
+            if (start.isBefore(cappedTo) && end.isAfter(from)) out.add(new Instant[] { start, end });
+        }
+        return out;
+    }
+
     /** paused | active | completed | upcoming */
     public String computeStatus(MaintenanceWindow w, Instant now) {
         if (!Boolean.TRUE.equals(w.getActive())) return "paused";

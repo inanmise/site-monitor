@@ -6,8 +6,10 @@ import lombok.NoArgsConstructor;
 
 /**
  * Haftalık rapor yorum dizisi (2026-09-13, ikinci tur): PO ↔ takım gidiş-gelişi tek yerde.
- * {@code kind}: COMMENT (serbest yorum) · SUBMIT · APPROVE · REJECT (iade notu) · REOPEN — durum
- * geçişleri sistem tarafından yorum olarak düşer, iade notu da burada yaşar (rapordaki alan korunur).
+ * {@code kind}: COMMENT (serbest yorum) · SUBMIT · APPROVE · REJECT (iade notu) · REOPEN · WITHDRAW (onaydan geri çekme,
+ * 2026-11-26) · RESEND (müdüre yeniden gönderim, 2026-11-26) — durum geçişleri sistem tarafından yorum olarak düşer, iade
+ * notu da burada yaşar (rapordaki alan korunur). E-posta bağlantısıyla verilen kararın yazarı "PO adı (e-posta bağlantısı)",
+ * {@code authorId} boştur (2026-11-26, P2).
  * Rapor silinince yorumlar da silinir (service.delete + öksüz retention politikası).
  */
 @Entity

@@ -1,4 +1,4 @@
-import { ArrowUp, ArrowDown, Sparkles, Eye, EyeOff } from 'lucide-react'
+import { ArrowUp, ArrowDown, Sparkles, Eye, EyeOff, CornerDownLeft } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import { STATUS_CHIPS, scoreBand, delta } from './weeklyModel.js'
 import { Badge } from '@/components/shadcn/badge'
@@ -7,6 +7,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { TableHead } from '@/components/shadcn/table'
 import { ToggleGroup, ToggleGroupItem } from '@/components/shadcn/toggle-group'
 import { cn } from '@/lib/utils'
+import { MarkdownView } from './WeeklyMdField.jsx'
 
 /*
  * Haftalık Raporlar liste/detay yardımcı parçaları — shadcn (ToggleGroup, TableHead + Button, Badge, Collapsible).
@@ -117,40 +118,51 @@ export function DeltaBadge({ cur, prev, goodWhenDown = true, neutral = false }) 
 }
 
 /** Sistemden öneri rozeti: değer elle girilenden farklıysa "Uygula". */
-export function SuggestBadge({ value, current, onApply, label }) {
+export function SuggestBadge({ value, current, onApply, label, prefix, slot }) {
   const t = useT()
   if (value == null) return null
   const same = Number(current) === Number(value)
   return (
-    <Badge variant="outline" data-slot="wr-suggest" data-same={same || undefined} title={label}
-      className={cn('gap-1 rounded-full border-primary px-2 py-0.5 text-[.92em] font-semibold text-primary',
+    <Badge variant="outline" data-slot={slot || 'wr-suggest'} data-same={same || undefined} title={label}
+      className={cn('gap-1 overflow-visible rounded-full border-primary px-2 py-0.5 text-[.92em] font-semibold text-primary',
         same ? 'opacity-70' : 'border-dashed')}>
-      <Sparkles aria-hidden="true" /> {t('wr.sugSystem')} {value}
+      <Sparkles aria-hidden="true" /> {prefix || t('wr.sugSystem')} {value}
       {!same && (
-        <Button type="button" variant="link" size="xs" className="h-auto px-1 py-0 text-[1em] font-bold"
-          onClick={() => onApply(Number(value))}>{t('wr.sugApply')}</Button>
+        <Button type="button" variant="link" size="xs" data-slot="wr-suggest-apply"
+          className="relative h-auto px-1 py-0 text-[1em] font-bold pointer-coarse:after:absolute pointer-coarse:after:-inset-x-1 pointer-coarse:after:-inset-y-3.5 pointer-coarse:after:content-['']"
+          onClick={() => onApply(Number(value))}>{t('wr.sugApply')}{prefix && label && <span className="sr-only"> — {label}</span>}</Button>
       )}
     </Badge>
   )
 }
 
-/** "Geçen haftanın notu" — bölüm altında açılır-kapanır ham not (markdown metni). shadcn Collapsible. */
-export function PrevNoteToggle({ open, onToggle, note, weekLabel }) {
+/**
+ * Geçen haftanın notu (2026-11-26, P7): biçimli (Markdown) gösterilir; düzenlenebilirken "Bu haftanın notuna ekle"
+ * (`onInsert`) notu imleç konumuna (yoksa sona) ekler — yazar sonra düzenler. `onInsert` verilmezse düğme yok.
+ */
+export function PrevNoteToggle({ open, onToggle, note, weekLabel, onInsert }) {
   const t = useT()
-  if (!note) return null
+  if (!note || !String(note).trim()) return null
   return (
     <Collapsible open={open} onOpenChange={() => onToggle()} className="mt-1 mb-2.5">
       <CollapsibleTrigger asChild>
-        <Button type="button" variant="link" size="sm" className="h-auto gap-1 px-1 py-0.5 text-[.84em] font-semibold">
+        <Button type="button" variant="link" size="sm" className="h-auto gap-1 px-1 py-0.5 text-[.84em] font-semibold pointer-coarse:min-h-10">
           {open ? <EyeOff aria-hidden="true" className="size-3" /> : <Eye aria-hidden="true" className="size-3" />}
           {open ? t('wr.prevHide') : t('wr.prevShow', weekLabel || '')}
         </Button>
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <pre data-slot="wr-prev-note"
-          className="mt-1.5 max-h-60 overflow-auto rounded-md border bg-muted/50 px-2.5 py-2 font-[inherit] text-[.86em] whitespace-pre-wrap text-muted-foreground">
-          {note}
-        </pre>
+        <div data-slot="wr-prev-note" className="mt-1.5 flex min-w-0 flex-col gap-2 rounded-md border bg-muted/50 px-2.5 py-2">
+          <MarkdownView value={note} className="max-h-60 overflow-auto text-[.9em] text-muted-foreground" />
+          {onInsert && (
+            <div className="flex justify-end">
+              <Button type="button" variant="outline" size="sm" data-slot="wr-prev-insert" className="pointer-coarse:h-10"
+                onClick={() => onInsert(String(note))}>
+                <CornerDownLeft aria-hidden="true" /> {t('wr.prevInsert')}
+              </Button>
+            </div>
+          )}
+        </div>
       </CollapsibleContent>
     </Collapsible>
   )

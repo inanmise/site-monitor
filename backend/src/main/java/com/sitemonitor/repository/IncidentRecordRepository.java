@@ -277,4 +277,41 @@ public interface IncidentRecordRepository extends JpaRepository<IncidentRecord, 
              WHERE i.id IN :ids
             """)
     List<LinkState> findLinkStates(@Param("ids") Collection<Long> ids);
+
+    // ── Haftalık rapor önerileri / "Sistemden ekle" (2026-11-26, P14 / P15) ────────────────────────────────────────
+    // Takım kuralı (bilinçli DAR): olay o takıma atanmış YA DA atanmamış ve o takımca oluşturulmuş — başka takıma atanmış
+    // olay raporun takımına sayılmaz. Hafta [from, to) UTC ISO metni (İstanbul Pzt 00:00 → sonraki Pzt 00:00), sözlüksel
+    // karşılaştırma (idx_inc_occurred_at). Her sorgu 5 sn sınırlı.
+
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("""
+            SELECT COUNT(i) FROM IncidentRecord i
+             WHERE i.occurredAt >= :from AND i.occurredAt < :to AND i.slaBreached = TRUE
+               AND (i.teamId = :team OR (i.teamId IS NULL AND i.createdByTeamId = :team))
+            """)
+    long countWeeklySlaBreached(@Param("team") Long team, @Param("from") String from, @Param("to") String to);
+
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("""
+            SELECT COUNT(p) FROM IncidentPostmortem p, IncidentRecord i
+             WHERE p.incidentId = i.id AND p.status <> 'PUBLISHED'
+               AND i.occurredAt >= :from AND i.occurredAt < :to
+               AND (i.teamId = :team OR (i.teamId IS NULL AND i.createdByTeamId = :team))
+            """)
+    long countWeeklyOpenPostmortems(@Param("team") Long team, @Param("from") String from, @Param("to") String to);
+
+    /** Haftanın olayları — DAR sütunlar {@code [id, title, occurredAt, resolvedAt, severity, status, slaBreached,
+     *  durationMinutes, category]}, eski → yeni, tavan {@code page}. */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("""
+            SELECT i.id, i.title, i.occurredAt, i.resolvedAt, i.severity, i.status, i.slaBreached, i.durationMinutes, i.category
+              FROM IncidentRecord i
+             WHERE i.occurredAt >= :from AND i.occurredAt < :to
+               AND (i.teamId = :team OR (i.teamId IS NULL AND i.createdByTeamId = :team))
+             ORDER BY i.occurredAt ASC, i.id ASC
+            """)
+    List<Object[]> findWeeklyFacts(@Param("team") Long team, @Param("from") String from, @Param("to") String to, Pageable page);
 }

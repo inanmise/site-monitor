@@ -1153,6 +1153,8 @@ public class SchedulerService {
         patch("ALTER TABLE weekly_reports ADD COLUMN editing_user_id BIGINT");
         patch("ALTER TABLE weekly_reports ADD COLUMN editing_heartbeat TEXT");
         patch("ALTER TABLE weekly_reports ADD COLUMN score INTEGER");   // 2026-09-13 gönderim anı skoru (liste sütunu)
+        patch("ALTER TABLE weekly_reports ADD COLUMN kpi_snapshot TEXT");   // 2026-11-26 P16 gönderim anı gösterge görüntüsü
+        patch("ALTER TABLE weekly_reports ADD COLUMN superseded_approval_token VARCHAR(64)");   // 2026-11-26 D4 eski bağlantı nötr sayfa
         patch("ALTER TABLE teams ADD COLUMN weekly_channels TEXT");   // 2026-09-13 takım kanal şablonu (JSON dizi)
         // 2026-09-16 modül görünürlüğü: VARSAYILAN KAPALI. Kolon dolu tabloya eklenirken NULL doğar;
         // NULL = kapalı sayılır (Boolean.TRUE.equals), ayrıca mevcut satırlar açıkça false'a çekilir.

@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef, useId } from 'react'
 import {
   AlertTriangle, ArrowLeft, ArrowRightLeft, Bell, CheckCircle, ChevronDown, ChevronLeft, ChevronRight, Clock,
   FileChartColumn, FilePenLine, HelpCircle, History, Lock, Mail, MoreHorizontal, Plus, Printer, RefreshCcw,
-  Save, Send, Sparkles, Trash2, Undo2, Eye, CalendarDays, Hourglass,
+  Save, Send, Sparkles, Trash2, Undo2, Eye, CalendarDays, Hourglass, CornerUpLeft, Users, CalendarClock,
 } from 'lucide-react'
 import WeeklyKpiStrip from './WeeklyKpiStrip.jsx'
 import WeeklySummaryBrief from './WeeklySummaryBrief.jsx'
@@ -48,6 +48,20 @@ import {
   matchesSearch, thisWeekSummary,
 } from './weekly/weeklyModel.js'
 import { useElementWidthState } from '../hooks/useElementWidth.js'
+import WeeklyRecipients from './weekly/WeeklyRecipients.jsx'
+import WeeklyImagesPanel from './weekly/WeeklyImagesPanel.jsx'
+import {
+  approversInfo, canApproveReport, canDeleteReport, canModifyReport, canWithdrawReport, editableByRejectedWindow,
+  mergeDetailFlags, rejectedEditUntil,
+} from './weekly/weeklyRules.js'
+import { carryNumbers, insertMarkdown, notCopiedImageName, reportImageIds, stripForeignImages } from './weekly/weeklyCarry.js'
+import { isFileDrag } from './techerror/capture/useFileDropGuard.js'
+import WeeklySectionTools from './weekly/WeeklySectionTools.jsx'
+import { useUnsavedWork } from '../utils/unsavedWork.js'
+import { isSaveShortcut } from './techerror/editorKeys.js'
+import { WEEKLY_EDITOR_CONTEXT, registerShortcutContext } from '../utils/shortcutContexts.js'
+import { hasOpenOverlay } from '../utils/keyboardShortcuts.js'
+import { isEndpointUnsupported } from './page/resourcescan/resourceScanReportModel.js'
 import ModalShell from './ui/ModalShell.jsx'
 import Field from './ui/Field.jsx'
 import AlertBanner from './ui/AlertBanner.jsx'
@@ -67,6 +81,8 @@ import { useStickyBottomBar } from '../hooks/useStickyBottomBar.js'
 
 /** Oturum kesintisi yedekleri için localStorage anahtar öneki. */
 const DRAFT_BACKUP_PREFIX = 'wr.draft.'
+/** L11: düzeltme süresi bitişi en fazla bu kadarlık dilimlerle beklenir (setTimeout 24,8 günü aşınca hemen çalışır). */
+const GRACE_CHUNK_MS = 6 * 60 * 60 * 1000
 
 
 /**
@@ -159,27 +175,41 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
   const [transferModal, setTransferModal] = useState(null) // { ids: [...] } | null
   const [transferTeamId, setTransferTeamId] = useState('')
   const [transferring, setTransferring] = useState(false)
+  // L11 (inceleme 2026-11-26): iade sonrası düzeltme süresi sayfa açıkken doldu ve son değişiklikler kaydedilemedi — bu
+  // rapor için editör salt okunur (otomatik kayıt her dakika reddedilip hata göstermesin), metin ekranda kalır
+  const [graceEnded, setGraceEnded] = useState(null)   // rapor id
 
   const effTeamId = isAdmin ? (selTeamId ? Number(selTeamId) : null) : teamId
-  // Düzenleme/silme: ADMIN her durum + her hafta; diğerleri kendi takımının
-  // DRAFT/REJECTED raporunu yalnız mevcut + önceki ISO haftasında (backend kuralıyla aynı)
-  const canModifyRow = (r) => isAdmin || (!isAudit
-    && r.team_id === teamId
-    && (r.status === 'DRAFT' || r.status === 'REJECTED')
-    && isEditableWeek(r))
+  // İade sonrası düzeltme süresi (P4, gün): sunucu liste / detay yanıtında söyler (`rejected_edit_days`); bilinmiyorsa
+  // null → istemci yedek kuralı yalnız hafta penceresi (eski pod uzatmayı uygulamaz).
+  const [rejectedEditDays, setRejectedEditDays] = useState(null)
+  // Yetki kuralları (2026-11-26, P1 / P3 / P4) — weekly/weeklyRules.js: sunucu bayrağı (`can_edit`, `can_approve`,
+  // `can_withdraw`) varsa o, yoksa bugünkü kural. Düzenleme: ADMIN her durum + her hafta; diğerleri kendi takımının
+  // DRAFT/REJECTED raporunu mevcut + önceki ISO haftasında ya da iade sonrası süre içinde (backend kuralıyla aynı).
+  const ruleCtx = { isAdmin, isAudit, isTeamAdmin, teamId, rejectedEditDays }
+  const canModifyRow = (r) => canModifyReport(r, ruleCtx)
   // Silme: düzenleme yetkisine EK olarak yönetici rolü gerekir — salt USER (ve PO,
-  // systemRole=USER) silemez; yalnız ADMIN ya da takımın TEAM_ADMIN'i (backend ile aynı).
-  const canDeleteRow = (r) => (isAdmin || isTeamAdmin) && canModifyRow(r)
+  // systemRole=USER) silemez; yalnız ADMIN ya da takımın TEAM_ADMIN'i (backend ile aynı). İade süresi silmeyi açmaz.
+  const canDeleteRow = (r) => canDeleteReport(r, ruleCtx)
   // Düzenleme = yetki + kilit (kilit başkasındaysa salt-okunur)
-  const editable = !!report && canModifyRow(report) && lockHeld
+  const editable = !!report && canModifyRow(report) && lockHeld && graceEnded !== report.id
   const weekLocked = !!report && !isAdmin && !isAudit && report.team_id === teamId
-    && (report.status === 'DRAFT' || report.status === 'REJECTED') && !isEditableWeek(report)
+    && (report.status === 'DRAFT' || report.status === 'REJECTED') && !isEditableWeek(report) && !canModifyRow(report)
   const canSubmit = editable && report.status === 'DRAFT'
-  const showApproval = !!report && report.status === 'PENDING_APPROVAL' && !isAudit
+  const showApproval = !!report && report.status === 'PENDING_APPROVAL' && canApproveReport(report, ruleCtx)
+  // P3: onaydan geri çek (PENDING, takım üyesi ya da global yönetici, zaman kuralı içinde)
+  const canWithdraw = !!report && canWithdrawReport(report, ruleCtx)
+  // P4: yalnız iade süresi sayesinde düzenlenebilir (hafta penceresi kapanmış) — bant bitiş anını söyler
+  const rejectedUntil = report && editableByRejectedWindow(report, ruleCtx) ? rejectedEditUntil(report, rejectedEditDays) : null
+  // L11: aynı bitiş anı, "şimdi"den bağımsız (bant süre dolunca kalkar; zamanlayıcı ise bitişi bekler) — yalnız hafta
+  // penceresi kapalıyken ve düzenleme bu sürenin sayesinde açıkken
+  const graceUntil = report && !isAdmin && !isAudit && !isEditableWeek(report) && canModifyRow(report)
+    ? rejectedEditUntil(report, rejectedEditDays) : null
   // Gönderilmiş raporu tekrar işleme: Revize Et (taslağa döndür) / Tekrar Gönder
   const canReopen = !!report && report.status === 'APPROVED'
     && (isAdmin || (!isAudit && report.team_id === teamId && isEditableWeek(report)))
-  const canResend = !!report && report.status === 'APPROVED' && !isAudit
+  const canResend = !!report && report.status === 'APPROVED' && canApproveReport(report, ruleCtx)
+  const approvers = report?.status === 'PENDING_APPROVAL' ? approversInfo(report) : null
 
   useEffect(() => {
     if (isAdmin) api.admin.getTeams().then((res) => { if (res?.success) setTeams(res.data ?? []) })
@@ -271,6 +301,7 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
       if (!current()) return   // daha yeni bir liste isteği var — bu yanıt bayat
       if (res?.success) {
         setReports(res.data ?? [])
+        if (Number.isInteger(res.rejected_edit_days)) setRejectedEditDays(res.rejected_edit_days)
         // Açık rapor (süzgeç değişimiyle) listeden kaybolduysa listeye dön
         if (selectedId && !res.data?.some((r) => r.id === selectedId)) {
           setSelectedId(null)
@@ -310,7 +341,10 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
     const res = await api.weeklyReports.get(id)
     if (stale()) return   // kullanıcı listeye döndü / başka rapora geçti / sayfa söküldü
     if (res?.success) {
-      const r = res.data.report
+      // Sunucu bayrakları (can_approve / can_edit / can_withdraw / approvers / edit_until — P1 / P3 / P4) sarmalayıcıda;
+      // rapor nesnesine katılır (eski pod göndermez → bugünkü kural)
+      const r = mergeDetailFlags(res.data.report, res.data)
+      if (Number.isInteger(res.data.rejected_edit_days)) setRejectedEditDays(res.data.rejected_edit_days)
       setReport({ ...r, images: res.data.images })
       setManagerMissing(!!res.data.manager_contact_missing)
       setTeamChannels(Array.isArray(res.data.team_channels) ? res.data.team_channels : [])
@@ -323,6 +357,10 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
       setDirty(false)
       setLastAutoSave(null)
       setConflict(null)
+      // L11: süre dolumu / 403 ile durmuş otomatik kayıt yeni okumada sıfırlanır (sunucu bayrağı yeniden karar verir)
+      setGraceEnded(null)
+      graceHandledRef.current = null
+      saveForbiddenRef.current = null
       // Düzenleme kilidi: yetkimiz varsa almayı dene; başkasındaysa salt-okunur bant
       setLockHeld(false)
       setLockHolder(res.data.lock_holder ?? null)
@@ -413,11 +451,81 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
     setContent((prev) => {
       const next = structuredClone(prev)
       let obj = next
-      for (let i = 0; i < path.length - 1; i++) obj = obj[path[i]]
+      // Eksik bölüm nesnesi (eski / elle düzeltilmiş içerik) oluşturulur — "Uygula" rozeti çökmesin
+      for (let i = 0; i < path.length - 1; i++) {
+        if (!obj[path[i]] || typeof obj[path[i]] !== 'object') obj[path[i]] = {}
+        obj = obj[path[i]]
+      }
       obj[path[path.length - 1]] = value
       return next
     })
     setDirty(true)
+  }
+
+  // P7 / P15: bölüm notlarına imleç konumunda ekleme — her bölümün MdField'ı kendi işlevini buraya bağlar
+  const insertRefs = { item1: useRef(null), item2: useRef(null), item3: useRef(null) }
+
+  /**
+   * Bölüm notuna Markdown ekler (imleç konumuna; editör bağlı değilse ya da imleç yoksa sona). Dönüş: 'caret' | 'end'
+   * (nereye eklendiği — ileti doğru yeri söylesin, L7) | false (eklenecek bir şey yok).
+   */
+  function insertIntoSection(section, md) {
+    const ref = insertRefs[section]
+    const where = ref?.current?.(md)
+    if (where) return where === 'caret' ? 'caret' : 'end'
+    const cur = liveRef.current.content?.[section]?.notes_md
+    const r = insertMarkdown(cur, md, null)
+    if (r.value === String(cur ?? '')) return false
+    patch([section, 'notes_md'], r.value)
+    return 'end'
+  }
+
+  /** "Sistemden ekle" tablosu bölüm notuna — ileti tablonun gerçekten nereye girdiğini söyler. */
+  function insertFacts(section, md) {
+    const where = insertIntoSection(section, md)
+    if (where) toast.success(t(where === 'caret' ? 'wr.facts.inserted' : 'wr.facts.insertedEnd'))
+  }
+
+  /**
+   * Geçen haftanın notu bu haftanın notuna (M2): başka raporun görselleri ÇIKARILIR (yerlerine "görsel kopyalanmadı"
+   * metni) — onay / müdür postası yalnız raporun kendi görsellerini gömer, eski raporun görseli silinince bu rapor da
+   * kırılırdı. Kaç görselin alınmadığı söylenir (gerekirse yeniden yüklensin).
+   */
+  function prevNoteForInsert(note) {
+    return stripForeignImages(note, reportImageIds(liveRef.current.report?.images),
+      (alt) => t('wr.prevImageNotCopied', notCopiedImageName(alt) ?? t('wr.img.zoomUntitled')))
+  }
+  function insertPrevNote(section, note) {
+    const { text, removed } = prevNoteForInsert(note)
+    const where = insertIntoSection(section, text)
+    if (!where) return
+    toast.success(t(where === 'caret' ? 'wr.prevInserted' : 'wr.prevInsertedEnd'))
+    if (removed > 0) toast.info(t('wr.prevImagesNotCopied', removed), 8000)
+  }
+
+  /** P7: geçen haftanın sayılarını getir — 'empty' yalnız boş / 0 alanlar; 'overwrite' dolu alanların üzerine (onaylı). */
+  async function carryFromPrev(section, mode) {
+    if (!prevContent) return
+    if (mode === 'overwrite') {
+      const ok = await showConfirm({
+        title: t('wr.carry.overwriteTitle'),
+        message: t('wr.carry.overwriteMsg', prevReport?.week_label || ''),
+        confirmText: t('wr.carry.overwriteCta'),
+        cancelText: t('wr.cancel'),
+      })
+      if (!ok) return
+    }
+    const { next, changed } = carryNumbers(liveRef.current.content, prevContent, section, mode)
+    if (!changed.length) { toast.info(t('wr.carry.nothing')); return }
+    setContent(next)
+    setDirty(true)
+    toast.success(t('wr.carry.done', changed.length))
+  }
+
+  /** P10: yeni yüklenen görselin meta'sı rapor görselleri listesine (panel). */
+  function addImageMeta(meta) {
+    if (!meta || meta.id == null) return
+    setReport((p) => (p ? { ...p, images: [...(Array.isArray(p.images) ? p.images.filter((x) => x?.id !== meta.id) : []), meta] } : p))
   }
 
   /** Madde 1 önem alanları — Toplam elle girilmez, dört alanın toplamından türetilir. */
@@ -445,6 +553,10 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
   const savePromiseRef = useRef(null)
   // Son kaydın sonucu: 'ok' | 'skipped' | 'failed' (hata kendi iletisini zaten gösterdi) — gönderim neden durduğunu söyler
   const lastSaveRef = useRef('ok')
+  // L11: düzenleme süresi (iade penceresi) bu raporda dolumu işlendi mi (döngü olmasın) / kayıt 403 aldı mı
+  // (otomatik kayıt aynı raporda her 30 sn'de yeniden reddedilmesin) — rapor id; yeni okuma ikisini de sıfırlar
+  const graceHandledRef = useRef(null)
+  const saveForbiddenRef = useRef(null)
   const liveDirty = () => !!liveRef.current.content && JSON.stringify(liveRef.current.content) !== savedJsonRef.current
 
   async function save(showToast = true) {
@@ -490,6 +602,12 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
         if (stillOpen()) { writeBackupNow(); setConflict(res.error) }
         return false
       }
+      if (res?.status === 403 && stillOpen()) {
+        // L11: düzenleme süresi doldu ya da yetki kalktı — otomatik kayıt bu raporda durur (her turda aynı ret gelirdi);
+        // yazılanlar yerel yedekte kalır, rapor yeniden açılınca sunucu bayrağı karar verir
+        saveForbiddenRef.current = rid
+        writeBackupNow(true)
+      }
       toast.error(res?.error || t('wr.saveFailed'))
       return false
     } catch (e) {
@@ -524,9 +642,10 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
   const liveRef = useRef({})
   liveRef.current = { report, content, dirty, editable, save, lockHeld, conflict, canModifyRow }
 
-  function writeBackupNow() {
+  /** `force` (L11): düzenleme süresi az önce doldu — editör artık "düzenlenemez" görünse de yazılanlar yedeğe alınır. */
+  function writeBackupNow(force = false) {
     const { report: r, content: c, dirty: d, editable: e } = liveRef.current
-    if (!r || !c || !d || !e) return
+    if (!r || !c || !d || (!e && !force)) return
     try {
       localStorage.setItem(DRAFT_BACKUP_PREFIX + r.id, JSON.stringify({
         content_json: JSON.stringify(c),
@@ -542,18 +661,62 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
     return () => clearTimeout(id)
   }, [content, dirty, editable])
 
-  // Sekme kapanırken / 401 oturum yönlendirmesinde: son hali yedekle + kilidi bırak
+  // Sekme kapanırken / 401 oturum yönlendirmesinde: son hali yedekle + kilidi bırak.
+  // P11 (2026-11-26): kaydedilmemiş değişiklik varken tarayıcı "sayfadan ayrıl?" diye SORAR (beforeunload); kilit
+  // bırakma `pagehide`'a taşındı — eskiden beforeunload'da gidiyordu, kullanıcı "kal" dese de kilit düşüyordu.
   useEffect(() => {
-    const handleUnload = () => {
+    const handleBeforeUnload = (e) => {
+      writeBackupNow()
+      const { dirty: d, editable: ed } = liveRef.current
+      if (d && ed) {
+        e.preventDefault()
+        e.returnValue = ''   // eski tarayıcılar: metin gösterilmez, yalnız soru açılır
+      }
+    }
+    const handlePageHide = () => {
       writeBackupNow()
       const { report: r, lockHeld: held } = liveRef.current
       if (r && held) {
         try { navigator.sendBeacon(`/api/weekly-reports/${r.id}/unlock`) } catch { /* */ }
       }
     }
-    window.addEventListener('beforeunload', handleUnload)
-    return () => window.removeEventListener('beforeunload', handleUnload)
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    window.addEventListener('pagehide', handlePageHide)
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      window.removeEventListener('pagehide', handlePageHide)
+    }
   }, [])
+
+  // P11: başka pencereden gelen "şu raporu aç" isteği (Görsel paneli deseni) kaydedilmemiş taslağı sessizce bırakmasın
+  useUnsavedWork(dirty && editable)
+
+  // P11: Ctrl/⌘+S kaydeder (yalnız düzenlenebilirken; pencere / menü açıkken değil). Odak alandaysa önce bırakılır —
+  // yarım yazılmış sayı alanı bulanıklaşmada değerini yazsın — sonra kayıt, odak geri.
+  useEffect(() => {
+    if (!editable) return undefined
+    const off = registerShortcutContext(WEEKLY_EDITOR_CONTEXT)
+    const onKey = (e) => {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+      if (!isSaveShortcut(e)) return
+      // L6: editör açıkken tarayıcının "Sayfayı farklı kaydet" penceresi hiç açılmaz — pencere / menü açıkken de
+      // (orada kaydetmeyiz: odak o pencerede, yazılan alan bizim değil)
+      e.preventDefault()
+      if (hasOpenOverlay(document)) return
+      const ae = document.activeElement
+      const blurred = !!ae && ae !== document.body && typeof ae.blur === 'function'
+      if (blurred) ae.blur()
+      setTimeout(() => {
+        const live = liveRef.current
+        if (live.editable && live.conflict) toast.error(t('wr.saveResolveConflict'))
+        else if (live.editable && live.dirty && !savingRef.current) live.save?.()
+        else if (live.editable && !live.dirty) toast.info(t('wr.saveNothing'))
+        if (blurred && ae.isConnected && typeof ae.focus === 'function') ae.focus({ preventScroll: true })
+      }, 0)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => { window.removeEventListener('keydown', onKey); off() }
+  }, [editable]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Component kapanırken kilidi bırak (terk edilen kilit 3 dk'da zaten bayatlar)
   useEffect(() => () => {
@@ -567,6 +730,8 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
     if (!editable || !dirty || conflict) return
     const id = setInterval(async () => {
       if (liveRef.current.conflict) return
+      // L11: sunucu bu raporda kaydı reddetti (403 — düzenleme süresi doldu / yetki kalktı): her dakika aynı ret gelmesin
+      if (saveForbiddenRef.current != null && saveForbiddenRef.current === liveRef.current.report?.id) return
       if (await liveRef.current.save?.(false)) setLastAutoSave(new Date())
     }, 60000)
     return () => clearInterval(id)
@@ -588,6 +753,59 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
     }, 45000)
     return () => clearInterval(id)
   }, [report?.id, lockHeld]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // L11 (inceleme 2026-11-26): iade sonrası düzeltme süresi sayfa açıkken dolar — sunucu o andan sonra her kaydı reddeder.
+  // Bitiş anında önce kaydedilmemiş değişiklik kaydedilir; başarılıysa bilgi verilir ve rapor yeniden okunur (sunucu
+  // bayrağı salt okunura çevirir), kaydedilemediyse yazılanlar yerel yedeğe alınır ve editör bu raporda salt okunur kalır
+  // (bant söyler). İlk kurulumda süre ZATEN dolmuşsa beklenmez: sunucu bu okumada "düzenlenebilir" dedi (saat farkı) —
+  // ilk 403 kaydı durdurur. Uzun süreler 6 saatlik dilimlerle beklenir (setTimeout taşmasın).
+  useEffect(() => {
+    const rid = report?.id
+    if (rid == null || graceUntil == null || !lockHeld) return undefined
+    if (graceHandledRef.current === rid || Date.now() >= graceUntil) return undefined
+    let timer = null
+    let stopped = false
+    const fire = async () => {
+      if (stopped || liveRef.current.report?.id !== rid || graceHandledRef.current === rid) return
+      graceHandledRef.current = rid
+      const saved = liveDirty() ? await saveAll() : true
+      if (liveRef.current.report?.id !== rid) return
+      if (saved) {
+        toast.info(t('wr.graceEnded'), 10000)
+        loadReport(rid)
+      } else {
+        writeBackupNow(true)
+        setGraceEnded(rid)
+        toast.error(t('wr.graceEndedUnsaved'), 12000)
+      }
+    }
+    const arm = () => {
+      if (stopped) return
+      const left = graceUntil - Date.now()
+      if (left > 0) timer = setTimeout(arm, Math.min(left, GRACE_CHUNK_MS))
+      else fire()
+    }
+    arm()
+    return () => { stopped = true; if (timer != null) clearTimeout(timer) }
+  }, [graceUntil, report?.id, lockHeld]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // L1: rapor açıkken not alanının DIŞINA bırakılan dosya tarayıcıyı o dosyaya götürmesin (kaydedilmemiş taslak
+  // kaybolurdu). Alanın kendi bırakma işleyicisi önce çalışır ve olayı işaretler; buraya gelen işlenmemiş bırakmadır.
+  useEffect(() => {
+    if (selectedId == null) return undefined
+    const over = (e) => { if (isFileDrag(e)) e.preventDefault() }
+    const drop = (e) => {
+      if (!isFileDrag(e) || e.defaultPrevented) return
+      e.preventDefault()
+      if (liveRef.current.editable) toast.info(t('wr.img.dropOutside'))
+    }
+    window.addEventListener('dragover', over)
+    window.addEventListener('drop', drop)
+    return () => {
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('drop', drop)
+    }
+  }, [selectedId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Mail gönderim geçmişi ────────────────────────────────────────────────
 
@@ -680,6 +898,8 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
     const ok = await showConfirm({
       title: t('wr.submitConfirmTitle'),
       message: pending ? t('wr.submitConfirmWarn', pending) : t('wr.submitConfirmMsg'),
+      // P12: postanın kime gideceği adlarıyla (okunamazsa "okunamadı", asla "alıcı yok")
+      body: <WeeklyRecipients reportId={report.id} kind="submit" />,
       confirmText: t('wr.submit'),
       cancelText: t('wr.cancel'),
     })
@@ -718,28 +938,81 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
     loadList()
   }
 
+  /**
+   * Açık raporun ya da liste satırının bilinen sürümü (inceleme O1 / D1): onay / iade / geri çekme gövdesinde gider —
+   * rapor bu arada değiştiyse (yeniden gönderildi, geri çekilip tekrar gönderildi, düzenlendi) sunucu 409 verir, eski
+   * görünüm üzerinden karar verilmez. Bilinmiyorsa gönderilmez (bugünkü davranış).
+   */
+  function openedVersion(id) {
+    const live = liveRef.current.report
+    const v = live?.id === id ? (versionRef.current[id] ?? live.version) : reports.find((r) => r.id === id)?.version
+    return Number.isInteger(v) && v >= 0 ? v : undefined
+  }
+
+  /**
+   * Karar / geri çekme öncesi (L2): düzenlenebilir raporda kaydedilmemiş değişiklik varsa ÖNCE kaydedilir — eylemden
+   * sonraki yeniden okuma yazılanları silerdi, onay postası da sunucudaki son kayıtla gider. Kaydedilemezse eylem yapılmaz.
+   */
+  async function saveBeforeAction() {
+    if (!liveRef.current.editable || !liveDirty()) return true
+    if (await saveAll()) return true
+    if (lastSaveRef.current !== 'failed' && !liveRef.current.conflict) toast.info(t('wr.actionNotSaved'))
+    return false
+  }
+
+  /** Sunucu "rapor bu arada değişti" dedi (409 WEEKLY_REPORT_STATE_CHANGED — LM1): metin gösterilir, rapor + liste yeniden okunur. */
+  const isStateChanged = (res) => res?.code === 'WEEKLY_REPORT_STATE_CHANGED'
+  function stateChanged(res, rid) {
+    toast.error(res?.error || t('wr.stateChangedReloading'))
+    if (rid != null && liveRef.current.report?.id === rid) reloadAndFocus(rid)
+    loadList()
+  }
+
+  // L9: durum değiştiren eylemden sonra tetik düğmesi kaybolur (Onayla / Geri çek / Tekrar gönder) — odak <body>'ye
+  // düşmesin, rapor başlığına gelsin. Yeniden okuma İŞLENDİKTEN sonra (efekt) ve yalnız odak gerçekten kaybolduysa.
+  const [focusNonce, setFocusNonce] = useState(0)
+  useEffect(() => {
+    if (!focusNonce || typeof document === 'undefined') return
+    const ae = document.activeElement
+    if (ae && ae !== document.body && ae.isConnected) return
+    const h = document.querySelector('[data-wr-editor-header] [data-slot="page-title"]')
+    if (!h) return
+    if (!h.hasAttribute('tabindex')) h.setAttribute('tabindex', '-1')
+    h.focus()
+  }, [focusNonce])
+  async function reloadAndFocus(rid) {
+    await loadReport(rid)
+    setFocusNonce((n) => n + 1)
+  }
+
   async function approve() {
+    const rid = report.id
     const ok = await showConfirm({
       title: t('wr.approveConfirmTitle'),
       message: t('wr.approveConfirmMsg'),
+      body: <WeeklyRecipients reportId={rid} kind="approve" />,
       confirmText: t('wr.approve'),
       cancelText: t('wr.cancel'),
     })
     if (!ok) return
+    if (!(await saveBeforeAction())) return
     setBusy(true)
     try {
-      const res = await api.weeklyReports.approve(report.id)
+      const res = await api.weeklyReports.approve(rid, openedVersion(rid))
       if (res?.success) {
         mailOutcomeToast(res.mail_status, 'approved')
-        loadReport(report.id); loadList()
+        reloadAndFocus(rid); loadList()
+      } else if (isStateChanged(res)) {
+        // Rapor bu arada geri çekildi / değişti: karar verilmedi, posta gitmedi — eski görünüm yeniden okunur
+        stateChanged(res, rid)
       } else if (isUnsureResult(res)) {
         // Sonuç bilinmiyor (inceleme 2026-11-15): onay sunucuda tamamlanmış olabilir — rapor yeniden okunur
-        unsureOutcome(res, report.id)
+        unsureOutcome(res, rid)
       } else {
         toast.error(res?.error || t('wr.actionFailed'))
       }
     } catch (e) {
-      if (isUnsureResult(e)) unsureOutcome(e, report.id)
+      if (isUnsureResult(e)) unsureOutcome(e, rid)
       else failToast(e)
     } finally {
       setBusy(false)
@@ -748,18 +1021,25 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
 
   // Listeden onay (2026-09-13): önizleme açmadan tek tık; sunucu yetkiyi doğrular
   async function approveById(id) {
-    const ok = await showConfirm({ title: t('wr.approveConfirmTitle'), message: t('wr.approveConfirmMsg'), confirmText: t('wr.approve'), cancelText: t('wr.cancel') })
+    const ok = await showConfirm({
+      title: t('wr.approveConfirmTitle'), message: t('wr.approveConfirmMsg'),
+      body: <WeeklyRecipients reportId={id} kind="approve" />, confirmText: t('wr.approve'), cancelText: t('wr.cancel'),
+    })
     if (!ok) return
     setBusy(true)
     try {
-      const res = await api.weeklyReports.approve(id)
+      const res = await api.weeklyReports.approve(id, openedVersion(id))
       if (res?.success) { mailOutcomeToast(res.mail_status, 'approved'); loadList() }
+      else if (isStateChanged(res)) stateChanged(res, id)
       else if (isUnsureResult(res)) unsureOutcome(res, null)
       else toast.error(res?.error || t('wr.actionFailed'))
     } catch (e) { if (isUnsureResult(e)) unsureOutcome(e, null); else failToast(e) } finally { setBusy(false) }
   }
   async function approveSelected() {
-    const ids = [...selectedIds].filter((id) => reports.find((r) => r.id === id)?.status === 'PENDING_APPROVAL')
+    const ids = [...selectedIds].filter((id) => {
+      const r = reports.find((x) => x.id === id)
+      return r?.status === 'PENDING_APPROVAL' && canApproveReport(r, ruleCtx)
+    })
     if (!ids.length) { toast.error(t('wr.bulkApproveNone')); return }
     const ok = await showConfirm({ title: t('wr.bulkApproveTitle'), message: t('wr.bulkApproveMsg', ids.length), confirmText: t('wr.approve'), cancelText: t('wr.cancel') })
     if (!ok) return
@@ -768,7 +1048,7 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
     try {
       for (const id of ids) {
         try {
-          const r = await api.weeklyReports.approve(id)
+          const r = await api.weeklyReports.approve(id, openedVersion(id))
           if (r?.success) { okN++; if (r.mail_status && r.mail_status !== 'SENT') mailNotSent++ } else fail++
         } catch { fail++ }
       }
@@ -831,28 +1111,80 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
 
   // Onaylı raporu (yeniden onaysız) müdüre tekrar gönderir
   async function resendReport() {
+    const rid = report.id
     const ok = await showConfirm({
       title: t('wr.resend'),
       message: t('wr.resendConfirm'),
+      body: <WeeklyRecipients reportId={rid} kind="approve" />,
       confirmText: t('wr.resend'),
       cancelText: t('wr.cancel'),
     })
     if (!ok) return
+    if (!(await saveBeforeAction())) return
     setBusy(true)
     try {
-      const res = await api.weeklyReports.resend(report.id)
+      const res = await api.weeklyReports.resend(rid)
       if (res?.success) {
         mailOutcomeToast(res.mail_status, 'resend')
-        loadReport(report.id); loadList()
+        reloadAndFocus(rid); loadList()
+      } else if (isStateChanged(res)) {
+        // Rapor bu arada revize edildi / durumu değişti: posta gitmedi — eski görünüm yeniden okunur (LM1)
+        stateChanged(res, rid)
       } else if (isUnsureResult(res)) {
         // Sonuç bilinmiyor (inceleme 2026-11-15): posta gitmiş olabilir — ikinci tıklama müdüre ikinci kez gönderirdi.
         // Rapor ve posta geçmişi yeniden okunur; metin önce kontrol etmeyi söyler
-        unsureOutcome(res, report.id)
+        unsureOutcome(res, rid)
       } else {
         toast.error(res?.error || t('wr.actionFailed'))
       }
     } catch (e) {
-      if (isUnsureResult(e)) unsureOutcome(e, report.id)
+      if (isUnsureResult(e)) unsureOutcome(e, rid)
+      else failToast(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /**
+   * Onaydan geri çek (P3): PENDING_APPROVAL → DRAFT (onay bağlantısı artık karar veremez). Yarış kaybedilirse / durum
+   * değiştiyse sunucu 409 WEEKLY_REPORT_STATE_CHANGED + metin döner — metin gösterilir, rapor yeniden okunur. Eski sürüm
+   * (404 / 405) "bu sürümde yok". Sonuç bilinmiyorsa (zaman aşımı / ağ geçidi) rapor yeniden okunur, körlemesine tekrar yok.
+   */
+  async function withdrawReport() {
+    const rid = report?.id
+    if (rid == null) return
+    const ok = await showConfirm({
+      title: t('wr.withdrawTitle'),
+      message: t('wr.withdrawConfirm'),
+      confirmText: t('wr.withdraw'),
+      cancelText: t('wr.cancel'),
+    })
+    if (!ok) return
+    if (!(await saveBeforeAction())) return
+    setBusy(true)
+    try {
+      const res = await api.weeklyReports.withdraw(rid, openedVersion(rid))
+      if (res?.success) {
+        toast.success(t('wr.withdrawOk'))
+        reloadAndFocus(rid); loadList()
+      } else if (res?.code === 'WEEKLY_REPORT_STATE_CHANGED' || res?.status === 409) {
+        toast.error(res?.error || t('wr.withdrawLostText'))
+        reloadAndFocus(rid); loadList()
+      } else if (res?.status === 403) {
+        // Bayrak geri çekmeyi sunuyordu ama sunucu reddetti (L8: hafta penceresi sayfa açıkken kapandı, yetki değişti):
+        // metin gösterilir, rapor yeniden okunur — düğme bayrağın yeni hâline göre kalkar
+        toast.error(res?.error || t('wr.actionFailed'))
+        reloadAndFocus(rid); loadList()
+      } else if (isEndpointUnsupported(res)) {
+        toast.error(t('wr.withdrawUnsupported'))
+        loadReport(rid)
+      } else if (isUnsureResult(res)) {
+        unsureOutcome(res, rid)
+      } else {
+        toast.error(res?.error || t('wr.actionFailed'))
+      }
+    } catch (e) {
+      if (isUnsureResult(e)) unsureOutcome(e, rid)
       else failToast(e)
     } finally {
       setBusy(false)
@@ -861,20 +1193,31 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
 
   async function doReject() {
     if (!rejectModal?.note?.trim()) { toast.error(t('wr.rejectNoteRequired')); return }
+    const rid = rejectModal.id ?? report?.id
+    if (rid == null) return
+    // Açık rapor iade ediliyorsa kaydedilmemiş yazılar önce kaydedilir (L2); listeden iadede editör açık değildir
+    if (report?.id === rid && !(await saveBeforeAction())) return
     setBusy(true)
     try {
-      const rid = rejectModal.id ?? report?.id
-      const res = await api.weeklyReports.reject(rid, rejectModal.note.trim())
+      const res = await api.weeklyReports.reject(rid, rejectModal.note.trim(), openedVersion(rid))
       if (res?.success) {
         setRejectModal(null)
         toast.success(t('wr.rejectOk'))
-        if (report?.id === rid) loadReport(rid)
+        if (report?.id === rid) reloadAndFocus(rid)
         loadList()
+      } else if (isStateChanged(res)) {
+        // Rapor bu arada geri çekildi / değişti: iade edilmedi (LM1) — pencere kapanır, eski görünüm yeniden okunur
+        setRejectModal(null)
+        stateChanged(res, rid)
+      } else if (isUnsureResult(res)) {
+        setRejectModal(null)
+        unsureOutcome(res, report?.id === rid ? rid : null)
       } else {
         toast.error(res?.error || t('wr.actionFailed'))
       }
     } catch (e) {
-      failToast(e)
+      if (isUnsureResult(e)) { setRejectModal(null); unsureOutcome(e, report?.id === rid ? rid : null) }
+      else failToast(e)
     } finally {
       setBusy(false)
     }
@@ -939,6 +1282,10 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
     if (res?.success) {
       setNewReport(null)
       toast.success(t('wr.created'))
+      // M2 (2026-12-02): "geçen haftanın notlarıyla" başka raporun görselleri taşınmaz — sunucu kaçının metne döndüğünü
+      // söyler. Alan YOKSA (eski pod) bilinmiyor: hiçbir şey denmez (0 sayılmaz).
+      const removedImages = res.carry_images_removed
+      if (Number.isSafeInteger(removedImages) && removedImages > 0) toast.info(t('wr.carryImagesNotCopied', removedImages), 8000)
       setYear(y)
       await loadList()
       loadYears()
@@ -948,6 +1295,10 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
       // K8 (2026-10-22): global olmayan aktörün yabancı team_id'si 400 VALIDATION_FAILED field=team_id — sunucu metni
       // oluşturma ekranında TAKIM adımının altında gösterilir (yalnız bildirim değil); ekran açık kalır.
       return { field: 'team_id', error: res.error || res.fields?.team_id || t('wr.actionFailed') }
+    } else if (res?.field === 'week' || res?.fields?.week != null) {
+      // P4 (2026-11-26): global yönetici olmayan, düzenleme penceresi DIŞINDAKİ bir hafta için rapor açamaz — 400
+      // VALIDATION_FAILED field=week; sunucu metni HAFTA adımının altında, ekran açık kalır.
+      return { field: 'week', error: res.error || res.fields?.week || t('wr.new.outsideWindowBlocked') }
     } else {
       toast.error(res?.error?.includes('DUPLICATE_WEEK') ? t('wr.duplicateWeek') : (res?.error || t('wr.actionFailed')))
     }
@@ -1074,7 +1425,7 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
 
   const teamLabel = (tid) => (isAdmin ? (teams.find((tm) => tm.id === tid)?.name ?? tid) : (teamName ?? tid))
   const weekText = (r) => formatWeekRange(r.report_year, r.week_no, lang)
-  const queueCtx = { isAdmin, isAudit, teamId }
+  const queueCtx = ruleCtx
   // Süzme hattı: hafta ("Haftaya git") → arama → durum çipi → sıralama. Çip sayaçları hafta + arama kapsamında.
   const scoped = useMemo(() => (weekFilter != null ? reports.filter((r) => r.week_no === weekFilter) : reports)
     .filter((r) => matchesSearch(r, q, { teamName: String(teamLabel(r.team_id) ?? ''), weekText: weekText(r) })),
@@ -1092,7 +1443,7 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
     { label: t('wr.open'), icon: <Eye aria-hidden="true" />, onClick: () => setSelectedId(r.id) },
     { label: t('wr.preview'), icon: <Mail aria-hidden="true" />, onClick: () => openPreviewById(r.id) },
     { label: t('wr.history'), icon: <History aria-hidden="true" />, onClick: () => openMailHistory(r) },
-    ...(r.status === 'PENDING_APPROVAL' && !isAudit ? [
+    ...(r.status === 'PENDING_APPROVAL' && canApproveReport(r, ruleCtx) ? [
       { label: t('wr.approve'), icon: <CheckCircle aria-hidden="true" />, onClick: () => approveById(r.id) },
       { label: t('wr.reject'), icon: <Undo2 aria-hidden="true" />, onClick: () => setRejectModal({ note: '', id: r.id }) },
     ] : []),
@@ -1191,7 +1542,34 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
   const statusCallout = report && (
     report.status === 'PENDING_APPROVAL' ? (
       <AlertBanner tone="info" icon={Send} className="mb-0">
-        {report.submitted_at ? t('wr.ed.pendingSince', formatDate(report.submitted_at)) : t('wr.ed.pending')}
+        <span className="flex min-w-0 flex-col gap-1.5">
+          <span>{report.submitted_at ? t('wr.ed.pendingSince', formatDate(report.submitted_at)) : t('wr.ed.pending')}</span>
+          {/* P1: kim onaylayabilir — adlarıyla (sunucu göndermezse satır yok; okunamazsa "okunamadı", asla "kimse") */}
+          {approvers?.state === 'unreadable' && (
+            <span data-slot="wr-approvers" data-state="unreadable" className="text-xs">{t('wr.approvers.unreadable')}</span>
+          )}
+          {approvers?.state === 'ok' && (
+            <span data-slot="wr-approvers" data-state={approvers.list.length ? 'ok' : 'none'} className="flex min-w-0 flex-col gap-1 text-xs">
+              {approvers.list.length ? (
+                <>
+                  <span className="flex items-center gap-1 font-semibold"><Users aria-hidden="true" className="size-3.5 shrink-0" /> {t('wr.approvers.title')}</span>
+                  <span className="flex min-w-0 flex-wrap gap-1.5">
+                    {approvers.list.map((a) => (
+                      <Badge key={`${a.name}|${a.kind || ''}`} variant="outline" data-slot="wr-approver" data-kind={a.kind || undefined}
+                        className="h-auto overflow-visible rounded-md px-2 py-0.5 text-left whitespace-normal [overflow-wrap:anywhere]">
+                        {a.name}{a.kind && <span className="text-muted-foreground"> · {t(`wr.approvers.kind.${a.kind}`)}</span>}
+                      </Badge>
+                    ))}
+                    {approvers.more > 0 && <Badge variant="outline" className="h-auto rounded-md px-2 py-0.5">{t('wr.approvers.more', approvers.more)}</Badge>}
+                  </span>
+                  <span className="text-muted-foreground">{t('wr.approvers.admins')}</span>
+                </>
+              ) : (
+                <span className="font-medium text-amber-700 dark:text-amber-400">{t('wr.approvers.none')}</span>
+              )}
+            </span>
+          )}
+        </span>
       </AlertBanner>
     ) : report.status === 'APPROVED' ? (
       <AlertBanner tone="success" icon={CheckCircle} className="mb-0">
@@ -1213,6 +1591,10 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
         <DropdownMenuItem className="sm:hidden" disabled={busy} onSelect={() => openPreview()}><Eye aria-hidden="true" /> {t('wr.preview')}</DropdownMenuItem>
         <DropdownMenuItem disabled={busy} onSelect={() => window.print()}><Printer aria-hidden="true" /> {t('wr.print')}</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => openMailHistory(report)}><History aria-hidden="true" /> {t('wr.history')}</DropdownMenuItem>
+        {/* P3: onaylayan da olan takım üyesi — eylem çubuğunda Onayla / İade var, geri çekme burada */}
+        {canWithdraw && showApproval && (
+          <DropdownMenuItem disabled={busy} data-slot="wr-withdraw-menu" onSelect={() => withdrawReport()}><CornerUpLeft aria-hidden="true" /> {t('wr.withdraw')}</DropdownMenuItem>
+        )}
         {canDeleteRow(report) && (
           <>
             <DropdownMenuSeparator />
@@ -1351,7 +1733,7 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
 
       {view === 'editor' && report && content && (
         <>
-          <PageHeader data-brief="" icon={FileChartColumn} className="mb-0"
+          <PageHeader data-brief="" data-wr-editor-header="" icon={FileChartColumn} className="mb-0"
             title={formatWeekRange(report.report_year, report.week_no, lang)}
             description={t('wr.ed.headerDesc', String(teamLabel(report.team_id) ?? ''))}
             meta={(
@@ -1383,6 +1765,22 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
           )}
           {weekLocked && (
             <AlertBanner tone="info" icon={Lock} className="mb-0">{t('wr.weekLockedBanner')}</AlertBanner>
+          )}
+          {/* P4: hafta penceresi kapandı ama iade sonrası düzeltme süresi açık — bitiş anı söylenir */}
+          {rejectedUntil != null && (
+            <div data-slot="wr-rejected-window">
+              <AlertBanner tone="warning" icon={CalendarClock} className="mb-0">
+                {t('wr.rejectedWindowBanner', formatDate(new Date(rejectedUntil).toISOString()))}
+              </AlertBanner>
+            </div>
+          )}
+          {/* L11: süre sayfa açıkken doldu, son değişiklikler kaydedilemedi — metin ekranda ve yerel yedekte */}
+          {graceEnded === report.id && (
+            <div data-slot="wr-grace-ended">
+              <AlertBanner tone="warning" icon={CalendarClock} role="alert" className="mb-0">
+                {t('wr.graceEndedBanner')}
+              </AlertBanner>
+            </div>
           )}
           {!lockHeld && lockHolder && canModifyRow(report) && (
             <AlertBanner tone="warning" icon={Lock} className="mb-0"
@@ -1432,6 +1830,9 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
 
               {/* ── 1 · Proaktif iyileştirme kayıtları ── */}
               <SectionCard sectionKey="item1" n={1} filled={outline[0].filled} description={t('wr.ed.help1')}>
+                <WeeklySectionTools section="item1" editable={editable} busy={busy} prevContent={prevContent} prevWeekLabel={prevReport?.week_label}
+                  onCarry={(mode) => carryFromPrev('item1', mode)} facts reportId={report.id} weekLabel={weekText(report)} defaultKind="outages"
+                  onInsertFacts={(md) => insertFacts('item1', md)} />
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
                   <NumInput label={t('wr.urgent')} tone="urgent" value={i1.urgent} editable={editable} onChange={(v) => patchSeverity('urgent', v)} extra={deltaFor(i1.urgent, prevContent?.item1.urgent)} />
                   <NumInput label={t('wr.high')} tone="high" value={i1.high} editable={editable} onChange={(v) => patchSeverity('high', v)} extra={deltaFor(i1.high, prevContent?.item1.high)} />
@@ -1478,20 +1879,40 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
                     onChange={(v) => patch(['item1', 'tracking_url'], v)} />
                 </div>
                 <MdField value={i1.notes_md} editable={editable} reportId={report.id} label={t('wr.ed.notesFor', sectionTitle(t, 'item1'))}
-                  onChange={(v) => patch(['item1', 'notes_md'], v)} height={180} />
-                <PrevNoteToggle open={!!prevOpen.item1} onToggle={() => setPrevOpen((o) => ({ ...o, item1: !o.item1 }))} note={prevContent?.item1?.notes_md} weekLabel={prevReport?.week_label} />
+                  onChange={(v) => patch(['item1', 'notes_md'], v)} height={180} insertRef={insertRefs.item1} onUploaded={addImageMeta} />
+                <PrevNoteToggle open={!!prevOpen.item1} onToggle={() => setPrevOpen((o) => ({ ...o, item1: !o.item1 }))} note={prevContent?.item1?.notes_md} weekLabel={prevReport?.week_label}
+                  onInsert={editable ? (md) => insertPrevNote('item1', md) : undefined} />
               </SectionCard>
 
               {/* ── 2 · İhlal edilen olay / problem kayıtları, açık postmortem'ler ── */}
               <SectionCard sectionKey="item2" n={2} filled={outline[1].filled} description={t('wr.ed.help2')}>
+                <WeeklySectionTools section="item2" editable={editable} busy={busy} prevContent={prevContent} prevWeekLabel={prevReport?.week_label}
+                  onCarry={(mode) => carryFromPrev('item2', mode)} facts reportId={report.id} weekLabel={weekText(report)} defaultKind="incidents"
+                  onInsertFacts={(md) => insertFacts('item2', md)} />
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <NumInput label={t('wr.openIncidents')} value={i2.open_incidents} editable={editable} onChange={(v) => patch(['item2', 'open_incidents'], v)}
                     extra={deltaFor(i2.open_incidents, prevContent?.item2.open_incidents)}
-                    below={suggest && editable
-                      ? <span className="flex"><SuggestBadge value={suggest.open_incidents} current={i2.open_incidents} label={t('wr.openIncidents')} onApply={(v) => patch(['item2', 'open_incidents'], v)} /></span>
-                      : null} />
+                    below={suggest && editable ? (
+                      <span data-slot="wr-suggest-incidents" className="flex min-w-0 flex-wrap gap-1.5">
+                        <SuggestBadge value={suggest.open_incidents} current={i2.open_incidents} label={t('wr.openIncidents')} onApply={(v) => patch(['item2', 'open_incidents'], v)} />
+                        {/* P14: bu haftanın SLA'sı ihlal edilen olay kayıtları (olay sayıları okunamadıysa rozet yok, uyarı var) */}
+                        {suggest.incidents_error !== true && Number.isInteger(suggest.sla_breached_incidents) && (
+                          <SuggestBadge value={suggest.sla_breached_incidents} current={i2.open_incidents} prefix={t('wr.sug.slaBreached')}
+                            label={t('wr.sug.slaBreachedTitle')} slot="wr-suggest-sla" onApply={(v) => patch(['item2', 'open_incidents'], v)} />
+                        )}
+                        {suggest.incidents_error === true && (
+                          <span data-slot="wr-suggest-error" className="text-xs text-muted-foreground">{t('wr.sug.incidentsUnreadable')}</span>
+                        )}
+                      </span>
+                    ) : null} />
                   <NumInput label={t('wr.problemRecords')} value={i2.problem_records} editable={editable} onChange={(v) => patch(['item2', 'problem_records'], v)} extra={deltaFor(i2.problem_records, prevContent?.item2.problem_records)} />
-                  <NumInput label={t('wr.postmortems')} value={i2.postmortems} editable={editable} onChange={(v) => patch(['item2', 'postmortems'], v)} extra={deltaFor(i2.postmortems, prevContent?.item2.postmortems)} />
+                  <NumInput label={t('wr.postmortems')} value={i2.postmortems} editable={editable} onChange={(v) => patch(['item2', 'postmortems'], v)} extra={deltaFor(i2.postmortems, prevContent?.item2.postmortems)}
+                    below={suggest && editable && suggest.incidents_error !== true && Number.isInteger(suggest.open_postmortems) ? (
+                      <span className="flex min-w-0 flex-wrap gap-1.5">
+                        <SuggestBadge value={suggest.open_postmortems} current={i2.postmortems} prefix={t('wr.sug.openPostmortems')}
+                          label={t('wr.sug.openPostmortemsTitle')} slot="wr-suggest-postmortems" onApply={(v) => patch(['item2', 'postmortems'], v)} />
+                      </span>
+                    ) : null} />
                 </div>
                 {deltaCaption}
                 {/* Her kayıt türü için ayrı takip bağlantısı (çip); eski raporlardaki genel bağlantı doluysa o da gösterilir */}
@@ -1506,22 +1927,28 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
                   ) : null}
                 </div>
                 <MdField value={i2.notes_md} editable={editable} reportId={report.id} label={t('wr.ed.notesFor', sectionTitle(t, 'item2'))}
-                  onChange={(v) => patch(['item2', 'notes_md'], v)} height={180} />
-                <PrevNoteToggle open={!!prevOpen.item2} onToggle={() => setPrevOpen((o) => ({ ...o, item2: !o.item2 }))} note={prevContent?.item2?.notes_md} weekLabel={prevReport?.week_label} />
+                  onChange={(v) => patch(['item2', 'notes_md'], v)} height={180} insertRef={insertRefs.item2} onUploaded={addImageMeta} />
+                <PrevNoteToggle open={!!prevOpen.item2} onToggle={() => setPrevOpen((o) => ({ ...o, item2: !o.item2 }))} note={prevContent?.item2?.notes_md} weekLabel={prevReport?.week_label}
+                  onInsert={editable ? (md) => insertPrevNote('item2', md) : undefined} />
               </SectionCard>
 
               {/* ── 3 · Haftalık temaslar ── */}
               <SectionCard sectionKey="item3" n={3} filled={outline[2].filled} description={t('wr.ed.help3')}>
+                <WeeklySectionTools section="item3" editable={editable} busy={busy} prevContent={prevContent} prevWeekLabel={prevReport?.week_label}
+                  facts reportId={report.id} weekLabel={weekText(report)} defaultKind="maintenance"
+                  onInsertFacts={(md) => insertFacts('item3', md)} />
                 <MdField value={content?.item3?.notes_md} editable={editable} reportId={report.id} label={t('wr.ed.notesFor', sectionTitle(t, 'item3'))}
-                  onChange={(v) => patch(['item3', 'notes_md'], v)} height={240} />
-                <PrevNoteToggle open={!!prevOpen.item3} onToggle={() => setPrevOpen((o) => ({ ...o, item3: !o.item3 }))} note={prevContent?.item3?.notes_md} weekLabel={prevReport?.week_label} />
+                  onChange={(v) => patch(['item3', 'notes_md'], v)} height={240} insertRef={insertRefs.item3} onUploaded={addImageMeta} />
+                <PrevNoteToggle open={!!prevOpen.item3} onToggle={() => setPrevOpen((o) => ({ ...o, item3: !o.item3 }))} note={prevContent?.item3?.notes_md} weekLabel={prevReport?.week_label}
+                  onInsert={editable ? (md) => insertPrevNote('item3', md) : undefined} />
               </SectionCard>
 
               {/* ── 4 · Alan bazlı kritik işler — alan listesi (2026-09-27: sekmeler yerine tablo / kart; veri aynı) ── */}
               <SectionCard sectionKey="item4" n={4} filled={outline[3].filled} description={t('wr.ed.help4')}>
                 {editable ? (
                   <DomainWorkEditor key={report.id} channels={channels} reportId={report.id}
-                    onChange={(next) => patch(['item4', 'channels'], next)}
+                    onChange={(next) => patch(['item4', 'channels'], next)} onUploaded={addImageMeta}
+                    prepareNote={prevNoteForInsert}
                     templateNames={teamChannels} prevChannels={prevContent?.channels} prevWeekLabel={prevReport?.week_label} />
                 ) : (
                   <DomainWorkView key={report.id} channels={channels} />
@@ -1534,6 +1961,18 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
               className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-4 xl:max-h-[calc(100dvh-2rem)] xl:self-start xl:overflow-y-auto print:hidden">
               <EditorOutline outline={outline} className="hidden xl:flex" />
               <ReportDetailsCard report={report} content={content} teamName={String(teamLabel(report.team_id) ?? '')} />
+              {/* P10: rapor görselleri — metinde kullanılmayanlar işaretli, yalnız onlar silinebilir */}
+              <WeeklyImagesPanel images={report.images} content={content} savedJson={savedJsonRef.current} editable={editable}
+                onDeleted={(id) => setReport((p) => (p ? { ...p, images: (p.images || []).filter((x) => x?.id !== id) } : p))}
+                onRecheck={async () => {
+                  // Sonucu bilinmeyen silmeden sonra YALNIZ görsel listesi yeniden okunur — taslak / sürüm / kilit dokunulmaz
+                  const rid = report.id
+                  const res = await api.weeklyReports.get(rid)
+                  if (!res?.success || !Array.isArray(res.data?.images)) return null
+                  setReport((p) => (p && p.id === rid ? { ...p, images: res.data.images } : p))
+                  return res.data.images
+                }}
+                onOpenReport={async (id) => { if (id !== report.id && await leaveReport()) setSelectedId(id) }} />
               {/* Yorum dizisi (2026-09-13, ikinci tur): PO ↔ takım gidiş-gelişi; durum geçişinde tazelenir */}
               {/* key: rapor değişince yorum kutusu SIFIRDAN kurulur — A'da yazılan taslak B'ye taşınıp orada gönderilebiliyordu */}
               <WeeklyComments key={report.id} reportId={report.id} canWrite={!isAudit} nonce={report.status} />
@@ -1545,11 +1984,11 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
               üstte tam genişlik, eylemler altta. */}
           <div ref={stickyBarRef} data-slot="wr-actions" role="toolbar" aria-label={t('wr.actions')}
             className="sticky bottom-0 z-20 flex min-w-0 flex-col gap-2 border-t bg-card/95 py-2.5 pr-14 pb-[max(0.625rem,env(safe-area-inset-bottom))] backdrop-blur supports-[backdrop-filter]:bg-card/85 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3 print:hidden">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 sm:flex-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 sm:min-w-fit sm:flex-1">
               <SaveState editable={editable} dirty={dirty} busy={busy} lastAutoSave={lastAutoSave} conflict={conflict} compact={phone} />
               {editable && <ValidationSummary issues={issues} compact={phone} />}
             </div>
-            <div className="flex flex-wrap items-center justify-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2 sm:ml-auto">
               {moreMenu}
               <Button type="button" variant="outline" className="hidden sm:inline-flex" onClick={openPreview} disabled={busy}>
                 <Eye aria-hidden="true" /> {t('wr.preview')}
@@ -1562,6 +2001,11 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
               {canSubmit && !conflict && (
                 <Button type="button" onClick={submit} disabled={busy}>
                   <Send aria-hidden="true" /> {t('wr.submit')}
+                </Button>
+              )}
+              {canWithdraw && !showApproval && (
+                <Button type="button" variant="outline" data-slot="wr-withdraw" onClick={withdrawReport} disabled={busy}>
+                  <CornerUpLeft aria-hidden="true" /> {t('wr.withdraw')}
                 </Button>
               )}
               {showApproval && (
@@ -1596,10 +2040,14 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
           <Button onClick={doReject} disabled={busy}>{t('wr.reject')}</Button>
         </>}>
         {rejectModal && (
-          <Field label={t('wr.rejectNote')} required className="mb-0">
-            {({ id }) => <Textarea id={id} rows={5} value={rejectModal.note}
-              onChange={(e) => setRejectModal((m) => ({ ...m, note: e.target.value }))} />}
-          </Field>
+          <div className="flex min-w-0 flex-col gap-3">
+            <Field label={t('wr.rejectNote')} required className="mb-0">
+              {({ id }) => <Textarea id={id} rows={5} value={rejectModal.note}
+                onChange={(e) => setRejectModal((m) => ({ ...m, note: e.target.value }))} />}
+            </Field>
+            {/* P12: iade postası takıma gider — kime gideceği adlarıyla (okunamazsa "okunamadı", asla "alıcı yok") */}
+            {(rejectModal.id ?? report?.id) != null && <WeeklyRecipients reportId={rejectModal.id ?? report?.id} kind="reject" />}
+          </div>
         )}
       </ModalShell>
 

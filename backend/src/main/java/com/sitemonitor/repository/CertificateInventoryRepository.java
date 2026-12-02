@@ -86,6 +86,25 @@ public interface CertificateInventoryRepository extends JpaRepository<Certificat
      */
     @Query("SELECT c.domain, c.teamId, c.ugTeamId FROM CertificateInventory c WHERE c.domain IN :domains")
     List<Object[]> findDomainOwnersIn(@Param("domains") Collection<String> domains);
+
+    /**
+     * {@link #findDomainOwnersIn} + 5 sn sorgu sınırı — haftalık raporun "Sistemden ekle" kesinti sahipliği (2026-11-26,
+     * inceleme D9; istek yolu). Çağıran ≤ 500'lük parçalarla çağırır.
+     */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("SELECT c.domain, c.teamId, c.ugTeamId FROM CertificateInventory c WHERE c.domain IN :domains")
+    List<Object[]> findDomainOwnersInBounded(@Param("domains") Collection<String> domains);
+
+    /**
+     * Haftalık raporun sertifika yenilemeleri (2026-11-26, inceleme D9): YALNIZ takımın (SY ya da UG) AKTİF envanter alan
+     * adları — kurum geneli liste değil; tavan {@code page}, 5 sn sorgu sınırı.
+     */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("SELECT c.domain FROM CertificateInventory c WHERE c.active = true AND (c.teamId = :team OR c.ugTeamId = :team) "
+            + "ORDER BY c.domain")
+    List<String> findActiveDomainsOfTeam(@Param("team") Long team, org.springframework.data.domain.Pageable page);
     List<CertificateInventory> findByTeamIdAndActiveTrueOrderByDomainAsc(Long teamId);
     List<CertificateInventory> findByTeamIdOrderByDomainAsc(Long teamId);
     /** Takımın UG olarak bağlı olduğu TÜM kayıtlar (pasif/silinmiş dahil) — takım taşıma/silme etkisi (2026-09-28). */
