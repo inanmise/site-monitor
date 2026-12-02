@@ -71,6 +71,8 @@ public class OnCallRoutineService {
     @Autowired(required = false) HolidayCalendarService holidays;
     @Autowired(required = false) IncidentRecordRepository incidents;
     @Autowired(required = false) ObjectProvider<OnCallRoutineJob> job;
+    /** "Kişiye bildir" kart alanları (2026-12-02) — yoksa kart alanları gönderilmez. */
+    @Autowired(required = false) OnCallRoutineShareStore shareStore;
 
     /** Saat (testlerde sabitlenir). */
     Clock clock = Clock.systemUTC();
@@ -112,7 +114,17 @@ public class OnCallRoutineService {
         }
 
         public boolean enabled() {
-            return row != null && row.enabled();
+            return row != null && row.enabled() && !row.deleted();
+        }
+
+        /** Rutin yumuşak silinmiş (2026-12-02): okunur, yazılamaz; iş ve bildirimler durur. */
+        public boolean deleted() {
+            return row != null && row.deleted();
+        }
+
+        /** Gün rutinin silinmiş olduğu döneme düşüyor (kapanmış aralık ya da şu anki silinme). */
+        public boolean inDeletedSpan(LocalDate d) {
+            return row != null && row.inDeletedSpan(d);
         }
 
         public LocalTime dayStart() {
@@ -446,6 +458,7 @@ public class OnCallRoutineService {
         if (row != null && !OnCallRoutineCodes.DAY_OPEN.equals(row.status())) return row.status();
         if (d.isAfter(today)) return OnCallRoutineCodes.DAY_FUTURE;
         if (!c.workday(d)) return OnCallRoutineCodes.DAY_NOT_WORKDAY;
+        if (c.inDeletedSpan(d)) return OnCallRoutineCodes.DAY_DELETED;
         if (c.paused(d)) return OnCallRoutineCodes.DAY_PAUSED;
         if (row != null) return row.status();
         return OnCallRoutineCodes.DAY_NONE;
@@ -531,10 +544,12 @@ public class OnCallRoutineService {
 
     String lockedReason(TeamCtx c, Perms p, LocalDate d, DayRow row, LocalDate today) {
         if (!c.configured()) return "NOT_CONFIGURED";
+        if (c.deleted()) return "DELETED";
         if (!p.canWork()) return "NO_PERMISSION";
         if (d.isAfter(today)) return "FUTURE";
         if (d.isBefore(today.minusDays(OnCallRoutineCodes.EDIT_WINDOW_DAYS))) return "TOO_OLD";
         if (!c.workday(d)) return "NOT_WORKDAY";
+        if (c.inDeletedSpan(d)) return "DELETED";
         if (c.paused(d)) return "PAUSED";
         if (row != null && OnCallRoutineCodes.completed(row.status())) return "COMPLETED";
         return null;
@@ -633,7 +648,7 @@ public class OnCallRoutineService {
         for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
             DayRow r = rowByDay.get(d.toString());
             if (!d.isBefore(liveFrom) && !d.isAfter(today) && c.workday(d) && !c.paused(d) && c.configured()
-                    && (r == null || OnCallRoutineCodes.DAY_OPEN.equals(r.status()))) {
+                    && !c.inDeletedSpan(d) && (r == null || OnCallRoutineCodes.DAY_OPEN.equals(r.status()))) {
                 live.add(d);
             }
         }
@@ -744,7 +759,69 @@ public class OnCallRoutineService {
             out.add(OnCallRoutineWire.problem(pr, imgs.getOrDefault(pr.id(), List.of()), incidentWire(pr, inc, p), today,
                     p.canWork(), canDeleteProblem(p, pr)));
         }
+        enrichShares(out, list, p);
         return out;
+    }
+
+    /**
+     * "Kişiye bildir" (2026-12-02) kart alanları: {@code assignee}, {@code comment_count}, {@code notified} (kişi başına en
+     * yeni elle bildirim / atama: ad, takım dışı, gördü mü), {@code my_unseen}. Sabit sorgu sayısı (sayılar, alıcılar, kişiler,
+     * görülmemiş). Okunamazsa alanlar YOK (bilinmiyor — istemci "kimse" demez); sorun listesi yine döner.
+     */
+    private void enrichShares(List<Map<String, Object>> out, List<ProblemRow> list, Perms p) {
+        if (shareStore == null || list.isEmpty()) return;
+        try {
+            List<Long> ids = list.stream().map(ProblemRow::id).toList();
+            Map<Long, Integer> counts = shareStore.commentCounts(ids);
+            Map<Long, List<Map<String, Object>>> notified = new HashMap<>();
+            for (OnCallRoutineShareStore.CardRecipient r : shareStore.cardRecipients(ids, OnCallRoutineCodes.MAX_CARD_SHARES)) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("user_id", r.userId());
+                m.put("name", r.userName());
+                m.put("external", r.external());
+                m.put("kind", r.kind());
+                m.put("seen_at", OnCallRoutineWire.z(r.seenAt()));
+                m.put("at", OnCallRoutineWire.z(r.createdAt()));
+                m.put("is_me", r.userId() != null && r.userId().equals(p.me()));
+                notified.computeIfAbsent(r.problemId(), k -> new ArrayList<>()).add(m);
+            }
+            Map<Long, Integer> unseen = shareStore.unseenByProblem(p.me(), ids);
+            Set<Long> assignees = new HashSet<>();
+            for (ProblemRow pr : list) if (pr.assigneeId() != null) assignees.add(pr.assigneeId());
+            Map<Long, Person> people = persons(assignees);
+            for (int i = 0; i < list.size(); i++) {
+                ProblemRow pr = list.get(i);
+                Map<String, Object> m = out.get(i);
+                Map<String, Object> a = null;
+                if (pr.assigneeId() != null) {
+                    Person person = people.get(pr.assigneeId());
+                    a = new LinkedHashMap<>();
+                    a.put("user_id", person == null ? null : pr.assigneeId());
+                    a.put("name", person == null ? pr.assigneeName() : person.name());
+                    a.put("active", person != null && person.active());
+                    a.put("deleted", person == null);
+                    a.put("is_me", pr.assigneeId().equals(p.me()));
+                } else if (pr.assigneeName() != null && !pr.assigneeName().isBlank()) {
+                    // kişi silindi: kimlik düştü, ad anlık görüntüsü kaldı ("silinmiş hesap")
+                    a = new LinkedHashMap<>();
+                    a.put("user_id", null);
+                    a.put("name", pr.assigneeName());
+                    a.put("active", false);
+                    a.put("deleted", true);
+                    a.put("is_me", false);
+                }
+                m.put("assignee", a);
+                m.put("comment_count", counts.getOrDefault(pr.id(), 0));
+                List<Map<String, Object>> nl = notified.getOrDefault(pr.id(), List.of());
+                // en eskiden yeniye (kart "Bildirilenler" sırası)
+                List<Map<String, Object>> ordered = new ArrayList<>(nl);
+                java.util.Collections.reverse(ordered);
+                m.put("notified", ordered);
+                m.put("my_unseen", unseen.getOrDefault(pr.id(), 0));
+            }
+        } catch (RuntimeException e) {
+            log.debug("Sorun kartı bildirim alanları okunamadı (alanlar gönderilmez): {}", e.toString());
+        }
     }
 
     public static boolean canDeleteProblem(Perms p, ProblemRow pr) {
@@ -1136,6 +1213,7 @@ public class OnCallRoutineService {
         return tx.execute(st -> {
             store.ensureTeamRow(teamId, now);
             TeamRow row = store.lockTeam(teamId);
+            if (row.deleted()) throw OnCallRoutineErrors.routineDeleted();
             OnCallRoutineTemplate.Read old = OnCallRoutineTemplate.readStored(row.templateJson());
             if (row.templateJson() != null && !old.unreadable() && OnCallRoutineTemplate.toJson(old.template()).equals(json)) {
                 Map<String, Object> d = new LinkedHashMap<>();
@@ -1198,6 +1276,7 @@ public class OnCallRoutineService {
         return tx.execute(st -> {
             store.ensureTeamRow(teamId, now);
             TeamRow row = store.lockTeam(teamId);
+            if (row.deleted()) throw OnCallRoutineErrors.routineDeleted();
             Settings stored = OnCallRoutineSettings.read(row.settingsJson());
             Settings next = OnCallRoutineSettings.apply(stored, patch);
             if (next.equals(stored)) {
@@ -1236,6 +1315,136 @@ public class OnCallRoutineService {
             audit.put("after", OnCallRoutineSettings.toWire(next));
             return new SaveResult(true, d, audit);
         });
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════════════════════
+    // Yumuşak silme / geri getirme / sıfırdan başlama (2026-12-02)
+    // ═══════════════════════════════════════════════════════════════════════════════════════════
+
+    /** Silme / geri getirme sonucu: {@code changed} false = zaten o durumdaydı (yazma ve denetim yok). */
+    public record DeleteResult(boolean changed, Map<String, Object> data, Map<String, Object> audit) { }
+
+    /** Silinme durumunun tel biçimi ({@code deleted: null} = silinmemiş). */
+    public static Map<String, Object> deletedWire(TeamRow row, boolean canRestore) {
+        if (row == null || !row.deleted()) return null;
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("at", OnCallRoutineWire.z(row.deletedAt()));
+        m.put("by_name", row.deletedByName());
+        m.put("can_restore", canRestore);
+        return m;
+    }
+
+    private Map<String, Object> stateWire(TeamRow row, boolean changed) {
+        Map<String, Object> d = new LinkedHashMap<>();
+        d.put("changed", changed);
+        d.put("deleted", row != null && row.deleted());
+        d.put("deleted_at", row == null ? null : OnCallRoutineWire.z(row.deletedAt()));
+        d.put("deleted_by_name", row == null ? null : row.deletedByName());
+        d.put("restored_at", row == null ? null : OnCallRoutineWire.z(row.restoredAt()));
+        d.put("restored_by_name", row == null ? null : row.restoredByName());
+        d.put("template_version", row == null ? 0 : row.templateVersion());
+        d.put("tasks_active", row == null ? 0 : row.tasksActive());
+        d.put("enabled", row != null && row.enabled() && !row.deleted());
+        return d;
+    }
+
+    /**
+     * Rutini siler (yumuşak): takım satırı kilitli, tek işlem. Şablonu hiç kaydedilmemiş takım → 409 ROUTINE_NOT_CONFIGURED;
+     * zaten silinmiş → değişiklik yok. Koşullu UPDATE ({@code deleted_at IS NULL}): iki pod → tek değişiklik, tek olay.
+     */
+    public DeleteResult deleteRoutine(Long teamId, Actor actor) {
+        Instant now = now();
+        String at = OnCallRoutineStore.ts(now);
+        String today = today().toString();
+        return tx.execute(st -> {
+            TeamRow row = store.lockTeam(teamId);
+            if (row == null || row.templateVersion() <= 0) throw OnCallRoutineErrors.notConfigured();
+            if (row.deleted()) return new DeleteResult(false, stateWire(row, false), null);
+            if (store.markDeleted(teamId, at, actor.id(), actor.name()) != 1) {
+                return new DeleteResult(false, stateWire(store.team(teamId), false), null);
+            }
+            Map<String, Object> det = new LinkedHashMap<>();
+            det.put("template_version", row.templateVersion());
+            det.put("tasks_active", row.tasksActive());
+            det.put("was_enabled", row.enabled());
+            event(teamId, today, OnCallRoutineCodes.EV_ROUTINE_DELETE, null, null, actor, at, det);
+            TeamRow after = store.team(teamId);
+            return new DeleteResult(true, stateWire(after, true), det);
+        });
+    }
+
+    /**
+     * Rutini geri getirir: silinme günü ile bugünden önceki gün arası kapanmış silinme aralığı olur (aynı gün silip geri
+     * getirmek aralık bırakmaz). {@code enabled} ayardan ve etkin görev sayısından yeniden hesaplanır; {@code enabled_since}
+     * korunur (silinen günler aralıkla dışlanır, istatistik geçmişi kaybolmaz). Silinmemiş → değişiklik yok.
+     */
+    public DeleteResult restoreRoutine(Long teamId, Actor actor) {
+        Instant now = now();
+        String at = OnCallRoutineStore.ts(now);
+        LocalDate today = today();
+        return tx.execute(st -> {
+            TeamRow row = store.lockTeam(teamId);
+            if (row == null || row.templateVersion() <= 0) throw OnCallRoutineErrors.notConfigured();
+            if (!row.deleted()) return new DeleteResult(false, stateWire(row, false), null);
+            String ranges = closedRanges(row, today);
+            Settings s = OnCallRoutineSettings.read(row.settingsJson());
+            boolean enabled = s.enabled() && row.tasksActive() > 0;
+            String since = enabled && row.enabledSince() == null ? today.toString() : row.enabledSince();
+            if (store.markRestored(teamId, row.deletedAt(), ranges, at, actor.name(), enabled, since) != 1) {
+                return new DeleteResult(false, stateWire(store.team(teamId), false), null);
+            }
+            Map<String, Object> det = new LinkedHashMap<>();
+            det.put("deleted_at", OnCallRoutineWire.z(row.deletedAt()));
+            det.put("deleted_by_name", row.deletedByName());
+            det.put("enabled", enabled);
+            event(teamId, today.toString(), OnCallRoutineCodes.EV_ROUTINE_RESTORE, null, null, actor, at, det);
+            return new DeleteResult(true, stateWire(store.team(teamId), true), det);
+        });
+    }
+
+    /**
+     * Sıfırdan başlar: yalnız silinmiş rutin (değilse 409 ROUTINE_NOT_DELETED). Silinme kalkar, şablon BOŞ yeni sürüm olur
+     * (eski şablon sürüm geçmişinde kalır, kaynak {@code FRESH}), rutin etkin değil (etkin görev yok); ayarlar ve gün kayıtları
+     * korunur. Koşullu UPDATE (okunan silinme anı + şablon sürümü).
+     */
+    public DeleteResult startFresh(Long teamId, Actor actor) {
+        Instant now = now();
+        String at = OnCallRoutineStore.ts(now);
+        LocalDate today = today();
+        Template empty = Template.empty();
+        String json = OnCallRoutineTemplate.toJson(empty);
+        return tx.execute(st -> {
+            TeamRow row = store.lockTeam(teamId);
+            if (row == null || !row.deleted()) throw OnCallRoutineErrors.notDeleted();
+            String ranges = closedRanges(row, today);
+            if (store.startFresh(teamId, row.deletedAt(), row.templateVersion(), json, ranges, at, actor.id(), actor.name()) != 1) {
+                throw OnCallRoutineErrors.concurrent(new LinkedHashMap<>(Map.of("current_version", row.templateVersion())));
+            }
+            int version = row.templateVersion() + 1;
+            OnCallRoutineTemplate.Read old = OnCallRoutineTemplate.readStored(row.templateJson());
+            OnCallRoutineTemplateDiff.Summary sum = OnCallRoutineTemplateDiff.summary(old.template(), empty);
+            store.insertTemplateVersion(teamId, version, json, OnCallRoutineWire.json(sum.toMap()), OnCallRoutineCodes.SOURCE_FRESH,
+                    at, actor.name());
+            store.pruneTemplateVersions(teamId, OnCallRoutineCodes.MAX_TEMPLATE_VERSIONS);
+            Map<String, Object> det = new LinkedHashMap<>();
+            det.put("previous_version", row.templateVersion());
+            det.put("version", version);
+            det.put("deleted_at", OnCallRoutineWire.z(row.deletedAt()));
+            event(teamId, today.toString(), OnCallRoutineCodes.EV_ROUTINE_START_FRESH, null, null, actor, at, det);
+            return new DeleteResult(true, stateWire(store.team(teamId), true), det);
+        });
+    }
+
+    /** Silinme günü → dünü kapanmış aralık olarak ekler (aynı gün → değişmez). */
+    static String closedRanges(TeamRow row, LocalDate today) {
+        LocalDate from = row.deletedDay();
+        if (from == null) return row.deletedRangesJson();
+        return OnCallRoutineDeletion.append(row.deletedRangesJson(), from, today.minusDays(1));
+    }
+
+    /** Silinmiş rutinler (yönetici listesi; görünür takımlarla sınırlı — çağıran süzer). */
+    public List<TeamRow> deletedRoutines(int limit) {
+        return store.deletedTeams(limit);
     }
 
     public List<Map<String, Object>> versions(Long teamId) {
@@ -1287,6 +1496,38 @@ public class OnCallRoutineService {
         return out.size() > MAX_PEOPLE ? new ArrayList<>(out.subList(0, MAX_PEOPLE)) : out;
     }
 
+    /**
+     * Şablon görevlerindeki "ilgili kişiler"in (Z2, 2026-12-02) ad / durum listesi — TEK toplu okuma (≤ görev × 10 kimlik).
+     * Silinmiş kişi {@code deleted: true} (kimlik telde opak çevrilemez → null olur; arayüz "silinmiş hesap" der).
+     */
+    public List<Map<String, Object>> contactPeople(Template t) {
+        Set<Long> ids = new LinkedHashSet<>();
+        if (t != null) {
+            for (OnCallRoutineTemplate.Section s : t.sections()) {
+                for (OnCallRoutineTemplate.Task task : s.tasks()) ids.addAll(task.contactUserIds());
+            }
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (ids.isEmpty()) return out;
+        Map<Long, Person> found;
+        try {
+            found = persons(ids);
+        } catch (RuntimeException e) {
+            log.debug("İlgili kişiler okunamadı: {}", e.toString());
+            return out;
+        }
+        for (Long id : ids) {
+            Person p = found.get(id);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("user_id", id);
+            m.put("name", p == null ? null : p.name());
+            m.put("active", p != null && p.active());
+            m.put("deleted", p == null);
+            out.add(m);
+        }
+        return out;
+    }
+
     public boolean activeMember(Long teamId, Long userId) {
         if (userId == null) return false;
         for (Object[] r : users.findActiveMemberRowsOfTeams(List.of(teamId))) {
@@ -1311,11 +1552,16 @@ public class OnCallRoutineService {
                 "The date must be yyyy-MM-dd (e.g. 2026-11-26).");
     }
 
-    /** Gün yazımı ön koşulları: yapılandırılmış, gelecekte değil, pencere içinde, duraklatılmamış. */
+    /**
+     * Gün yazımı ön koşulları: yapılandırılmış, silinmemiş, gelecekte değil, pencere içinde, rutinin silinmiş olduğu bir gün
+     * değil, duraklatılmamış.
+     */
     public void checkDayWrite(TeamCtx c, LocalDate d, LocalDate today) {
         if (!c.configured()) throw OnCallRoutineErrors.notConfigured();
+        if (c.deleted()) throw OnCallRoutineErrors.routineDeleted();
         if (d.isAfter(today)) throw OnCallRoutineErrors.dayInFuture();
         if (d.isBefore(today.minusDays(OnCallRoutineCodes.EDIT_WINDOW_DAYS))) throw OnCallRoutineErrors.dayLocked();
+        if (c.inDeletedSpan(d)) throw OnCallRoutineErrors.deletedDay();
         if (c.paused(d)) throw OnCallRoutineErrors.paused();
     }
 
@@ -1904,8 +2150,11 @@ public class OnCallRoutineService {
     public DayRow reopenDay(TeamCtx c, LocalDate d, Integer version, Actor a) {
         LocalDate today = today();
         if (!c.configured()) throw OnCallRoutineErrors.notConfigured();
+        if (c.deleted()) throw OnCallRoutineErrors.routineDeleted();
         if (d.isAfter(today)) throw OnCallRoutineErrors.dayInFuture();
         if (d.isBefore(today.minusDays(OnCallRoutineCodes.EDIT_WINDOW_DAYS))) throw OnCallRoutineErrors.dayLocked();
+        // Silinmiş dönemdeki gün yeniden açılmaz: açılırsa kapanış onu işlemez (silinen gün) ve hep açık kalırdı
+        if (c.inDeletedSpan(d)) throw OnCallRoutineErrors.deletedDay();
         String at = stamp();
         return tx.execute(st -> {
             DayRow day = store.lockDay(c.teamId(), d.toString());
@@ -2311,19 +2560,40 @@ public class OnCallRoutineService {
                 inserted += store.insertItemIfAbsent(c.teamId(), i, OnCallRoutineCodes.MISSED, OnCallRoutineCodes.SRC_CLOSE,
                         v.version(), now);
             }
-            int missed = store.missPending(c.teamId(), kind, key, at);
+            // Hedef günü rutinin silinmiş olduğu güne düşen bekleyen görev MISSED yapılmaz (2026-12-02)
+            int missed = store.missPending(c.teamId(), kind, key, at, deletedDaysOf(c, kind, key, lastDay));
             store.markPeriodClosed(c.teamId(), kind, key);
             return inserted + missed;
         });
         return n == null ? 0 : n;
     }
 
-    /** Dönem görevi kapanışta maddeleşmeli mi: hedef günü rutin başladıktan sonra ve duraklatılmamış bir günde. */
+    /**
+     * Dönem görevi kapanışta maddeleşmeli mi: hedef günü rutin başladıktan sonra, rutinin silinmiş olmadığı ve duraklatılmamış
+     * bir günde.
+     */
     static boolean periodItemDue(Item i, String enabledSince, TeamCtx c) {
         LocalDate due = i.dueDay();
         if (due == null) return true;
         if (enabledSince != null && due.toString().compareTo(enabledSince) < 0) return false;
+        if (c.inDeletedSpan(due)) return false;
         return !c.paused(due);
+    }
+
+    /** Dönemin rutinin silinmiş olduğu günleri ({@code yyyy-MM-dd}; en çok 31). Silinme hiç olmadıysa boş. */
+    static List<String> deletedDaysOf(TeamCtx c, String kind, String key, LocalDate lastDay) {
+        if (c.row() == null || (!c.deleted() && c.row().deletedRanges().isEmpty())) return List.of();
+        LocalDate first;
+        try {
+            first = OnCallRoutineCodes.KIND_MONTH.equals(kind) ? java.time.YearMonth.parse(key).atDay(1) : LocalDate.parse(key);
+        } catch (RuntimeException e) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        for (LocalDate d = first; !d.isAfter(lastDay) && out.size() < 31; d = d.plusDays(1)) {
+            if (c.inDeletedSpan(d)) out.add(d.toString());
+        }
+        return out;
     }
 
     /** Devir özetini saklar (bir kez) — dönemin günleri önce kapanmış olmalı (çağıran sağlar). */
@@ -2354,8 +2624,11 @@ public class OnCallRoutineService {
     /** Kullanıcı silinince devralma satırları (ad anlık görüntüleri kalır). */
     public void deleteUser(Long userId) {
         if (userId == null) return;
-        ownTransaction(() -> store.deleteAssignmentsOfUser(userId),
-                "Nöbet rutini devralmaları kullanıcıyla silinemedi (kullanıcı " + userId + ")");
+        ownTransaction(() -> {
+            store.deleteAssignmentsOfUser(userId);
+            // "Kişiye bildir" (2026-12-02): silinen kişi sorun sorumlusu olarak kalmaz
+            store.clearAssigneeOfUser(userId);
+        }, "Nöbet rutini devralmaları / sorun sorumlulukları kullanıcıyla temizlenemedi (kullanıcı " + userId + ")");
     }
 
     /**

@@ -27,6 +27,7 @@ const EMPTY = Object.freeze({ data: null, ok: false, at: 0 })
 
 let state = EMPTY
 let badge = null          // kararlı nesne: sayı / seviye değişmedikçe aynı başvuru (menü boşuna yeniden çizilmez)
+let inboxUnseen = null    // "Bana iletilenler" görülmemiş sayısı (Kişiye bildir, 2026-12-02) — null = bilinmiyor
 let reqSeq = 0            // başlatılan isteklerin sırası
 let appliedSeq = 0        // yazılan en yeni isteğin sırası — geç gelen ESKİ yanıt yenisini ezmez
 let timer = null
@@ -52,12 +53,25 @@ export function badgeOf(snapshot) {
   return { count: n, level }
 }
 
+/**
+ * "Bana iletilenler" görülmemiş sayısı (`/me` → `inbox.unseen`, Kişiye bildir 2026-12-02) ya da null (bilinmiyor / eski
+ * sunucu / okunamadı — asla 0 sayılmaz).
+ */
+export function inboxUnseenOf(snapshot) {
+  if (!snapshot?.ok) return null
+  const raw = snapshot.data?.inbox?.unseen
+  if (raw == null) return null
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null
+}
+
 function apply(res) {
   const ok = !!(res && res.success !== false && res.data && typeof res.data === 'object')
   state = ok ? { data: res.data, ok: true, at: Date.now() } : { data: null, ok: false, at: Date.now() }
   const next = badgeOf(state)
   const same = next === badge || (next && badge && next.count === badge.count && next.level === badge.level)
   if (!same) badge = next
+  inboxUnseen = inboxUnseenOf(state)
   emit()
 }
 
@@ -120,6 +134,7 @@ function subscribe(listener) {
 }
 
 const getBadge = () => badge
+const getInbox = () => inboxUnseen
 const getNull = () => null
 const noSubscribe = () => () => {}
 
@@ -129,6 +144,11 @@ const noSubscribe = () => () => {}
  */
 export function useRoutineBadge(enabled = true) {
   return useSyncExternalStore(enabled ? subscribe : noSubscribe, enabled ? getBadge : getNull, getNull)
+}
+
+/** "Bana iletilenler" görülmemiş sayısı (null = bilinmiyor) — rozetle AYNI yoklayıcı (ek istek yok). */
+export function useRoutineInboxUnseen(enabled = true) {
+  return useSyncExternalStore(enabled ? subscribe : noSubscribe, enabled ? getInbox : getNull, getNull)
 }
 
 /**
@@ -148,6 +168,7 @@ function resetState() {
   appliedSeq = reqSeq   // süren isteklerin yanıtı artık yazılmaz
   state = EMPTY
   badge = null
+  inboxUnseen = null
   emit()
 }
 
@@ -164,4 +185,5 @@ export function resetRoutineBadgeForTests() {
   appliedSeq = reqSeq
   state = EMPTY
   badge = null
+  inboxUnseen = null
 }

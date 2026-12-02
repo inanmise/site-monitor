@@ -2126,6 +2126,16 @@ public class SchedulerService {
         // Anomali konusu görselleri (2026-10-18): yuva kimliği iss:<bölüm>:<konu>:<n> 40 karakteri aşabilir (bölüm + konu
         // kimliği 40'ar) — TechErrorReportImage.slotId 120. PostgreSQL'de VARCHAR büyütmek tabloyu yeniden yazmaz.
         patch("ALTER TABLE tech_error_report_images ALTER COLUMN slot_id TYPE VARCHAR(120)");
+        // Nöbet rutini yumuşak silme (2026-12-02): NULL = silinmemiş (eski satırlar). Yalnız hedefli koşullu UPDATE yazar.
+        patch("ALTER TABLE oncall_routine_teams ADD COLUMN deleted_at VARCHAR(30)");
+        patch("ALTER TABLE oncall_routine_teams ADD COLUMN deleted_by_id BIGINT");
+        patch("ALTER TABLE oncall_routine_teams ADD COLUMN deleted_by_name VARCHAR(200)");
+        patch("ALTER TABLE oncall_routine_teams ADD COLUMN restored_at VARCHAR(30)");
+        patch("ALTER TABLE oncall_routine_teams ADD COLUMN restored_by_name VARCHAR(200)");
+        patch("ALTER TABLE oncall_routine_teams ADD COLUMN deleted_ranges TEXT");
+        // Nöbet rutini "Kişiye bildir" (2026-12-02): sorunun sorumlusu. NULL = atanmamış (eski satırlar).
+        patch("ALTER TABLE oncall_routine_problems ADD COLUMN assignee_id BIGINT");
+        patch("ALTER TABLE oncall_routine_problems ADD COLUMN assignee_name VARCHAR(200)");
 
         // ── Filtrelenen alanlara eksik indeksler (2026-10-08 denetimi) — ERTELENMİŞ kurulum ──
         // Büyük, sürekli büyüyen tablolarda (uptime_checks, audit_log, activity_log, alert_events, push / bildirim

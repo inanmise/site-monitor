@@ -8,6 +8,7 @@ import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
 import { DAY_NOTE_MAX, shortDate } from './routineModel.js'
 import { NoteEditor } from './TaskNote.jsx'
+import NotifyButton from './share/NotifyButton.jsx'
 
 /** Sonraki nöbetçiye not (geçerli devir dönemi). */
 export default function HandoverNote({ teamId, handoverCurrent, canWrite, onSaved }) {
@@ -31,8 +32,11 @@ export default function HandoverNote({ teamId, handoverCurrent, canWrite, onSave
   )
 }
 
-/** Günün notu (tamamlama e-postasına girer; tamamlanmış günde de yazılabilir). */
-export function DayNote({ teamId, date, day, canWrite, onSaved }) {
+/**
+ * Günün notu (tamamlama e-postasına girer; tamamlanmış günde de yazılabilir). Kaydedilmiş not "Kişiye bildir" ile
+ * seçilen kişilere iletilebilir (`canShare` = rutinde çalışma yetkisi, 2026-12-02).
+ */
+export function DayNote({ teamId, date, day, canWrite, canShare = false, onSaved }) {
   const t = useT()
   const save = useCallback((note, version) => api.oncallRoutines.saveDayNote(teamId, date, { note, note_version: version }),
     [teamId, date])
@@ -45,6 +49,10 @@ export function DayNote({ teamId, date, day, canWrite, onSaved }) {
       <NoteEditor slot="or-day-note" label={t('or.dayNote.label')} value={day?.note || ''} version={day?.note_version || 0}
         save={save} onSaved={onSaved} readOnly={!canWrite} rows={3} maxLength={DAY_NOTE_MAX}
         draftKey={`sm.or.daynote.${teamId}.${date}`} placeholder={t('or.dayNote.placeholder')} />
+      {canShare && String(day?.note || '').trim() !== '' && (
+        <NotifyButton teamId={teamId} slot="or-day-note-notify" source={{ kind: 'DAY_NOTE', day: date }}
+          sourceLabel={String(day.note).trim().slice(0, 160)} />
+      )}
     </Card>
   )
 }

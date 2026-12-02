@@ -50,6 +50,8 @@ public class OnCallRoutineJob {
     private final OnCallRoutineNotifier notifier;
 
     @Autowired(required = false) SchedulerService scheduler;
+    /** "Kişiye bildir" gönderici (2026-12-02) — yoksa (dilim testleri) atlanır. */
+    @Autowired(required = false) OnCallRoutineShareSender shareSender;
 
     @Value("${site.monitor.oncall-routine.tick-ms:60000}")
     long tickMs = 60_000;
@@ -100,6 +102,7 @@ public class OnCallRoutineJob {
     boolean anyWork(Instant now) {
         try {
             if (store.anyEnabled()) return true;
+            if (shareSender != null && shareSender.anyWork(now)) return true;
             if (store.existsStaleSending(OnCallRoutineStore.ts(now.minus(OnCallRoutineCodes.STALE_SENDING)))) return true;
             return store.existsPendingNotice(OnCallRoutineStore.ts(now.minus(Duration.ofHours(OnCallRoutineCodes.NOTICE_WINDOW_HOURS))));
         } catch (RuntimeException e) {
@@ -119,6 +122,7 @@ public class OnCallRoutineJob {
         try {
             s.offloadSideJob(SideJob.heavy(OnCallRoutineCodes.NOTIFY_JOB_NAME, () -> {
                 if (!closing) notifier.sendPendingCompletions(clock.instant(), this::stopping);
+                if (!closing && shareSender != null) shareSender.process(clock.instant(), this::stopping);
             }));
         } catch (RuntimeException e) {
             log.debug("Nöbet rutini bildirim tetiği kuyruğa alınamadı (sonraki tur gönderir): {}", e.toString());
@@ -143,6 +147,19 @@ public class OnCallRoutineJob {
             if (stopping()) return new TickResult(stale, 0, 0, 0, 0, 0);
             completions = notifier.sendPendingCompletions(now, this::stopping);
             if (stopping()) return new TickResult(stale, completions, 0, 0, 0, 0);
+            // 2b) "Kişiye bildir" — rutini etkin takım olmasa da (silinmiş / duraklatılmış rutinin yanıtları) bekleyenler gider
+            if (shareSender != null) {
+                try {
+                    OnCallRoutineShareSender.Result sr = shareSender.process(now, this::stopping);
+                    if (sr.total() > 0) {
+                        log.info("Kişiye bildir: {} gönderim, {} yanıt özeti, {} hatırlatma, {} yarıda kalmış", sr.sent(), sr.digests(),
+                                sr.reminders(), sr.stale());
+                    }
+                } catch (RuntimeException e) {
+                    log.warn("Kişiye bildir gönderimi koşamadı: {}", e.toString());
+                }
+                if (stopping()) return new TickResult(stale, completions, 0, 0, 0, 0);
+            }
             List<TeamRow> enabled = store.enabledTeams(MAX_TEAMS);
             if (enabled.isEmpty()) return new TickResult(stale, completions, 0, 0, 0, 0);
             List<TeamCtx> ctxs = svc.ctxs(enabled.stream().map(TeamRow::teamId).toList());
@@ -238,6 +255,8 @@ public class OnCallRoutineJob {
     static boolean closeDue(TeamCtx c, LocalDate d, String enabledSince, Instant now, DayRow row) {
         if (enabledSince == null || d.toString().compareTo(enabledSince) < 0) return false;
         if (!c.workday(d) || c.paused(d)) return false;
+        // Rutinin silinmiş olduğu gün (2026-12-02): geri getirildikten sonra da MISSED / INCOMPLETE yapılmaz
+        if (c.inDeletedSpan(d)) return false;
         if (now.isBefore(OnCallRoutineCalendar.at(d.plusDays(1), CLOSE_AFTER))) return false;
         if (row != null && !OnCallRoutineCodes.DAY_OPEN.equals(row.status())) return false;
         return !reopenedAndEditable(row, d, OnCallRoutineCalendar.localDate(now));

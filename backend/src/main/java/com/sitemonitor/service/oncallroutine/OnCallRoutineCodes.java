@@ -24,6 +24,54 @@ public final class OnCallRoutineCodes {
     /** Tamamlanma bildirimini hemen gönderen yan iş adı (kilitsiz; her bildirim sahiplenmeyle korunur). */
     public static final String NOTIFY_JOB_NAME = "oncall-routine-notify";
 
+    // ── "Kişiye bildir" (2026-12-02) — tetikleyiciler, türler, sınırlar ─────────────────────────────
+    public static final String TRIGGER_SHARE = "ONCALL_ROUTINE_SHARE";
+    public static final String TRIGGER_SHARE_REMINDER = "ONCALL_ROUTINE_SHARE_REMINDER";
+    public static final String TRIGGER_PROBLEM_RESOLVED = "ONCALL_ROUTINE_PROBLEM_RESOLVED";
+    public static final String TRIGGER_PROBLEM_REPLY = "ONCALL_ROUTINE_PROBLEM_REPLY";
+    public static final String TRIGGER_PROBLEM_ASSIGNED = "ONCALL_ROUTINE_PROBLEM_ASSIGNED";
+    public static final List<String> SHARE_TRIGGERS = List.of(TRIGGER_SHARE, TRIGGER_SHARE_REMINDER, TRIGGER_PROBLEM_RESOLVED,
+            TRIGGER_PROBLEM_REPLY, TRIGGER_PROBLEM_ASSIGNED);
+
+    public static final String SHARE = "SHARE";
+    public static final String SHARE_ASSIGN = "ASSIGN";
+    public static final String SHARE_RESOLVED = "RESOLVED";
+    public static final String SHARE_REPLY = "REPLY";
+    public static final List<String> SHARE_KINDS = List.of("SHARE", "ASSIGN", "RESOLVED", "REPLY");
+
+    public static final String SRC_PROBLEM = "PROBLEM";
+    public static final String SRC_ITEM_NOTE = "ITEM_NOTE";
+    public static final String SRC_DAY_NOTE = "DAY_NOTE";
+    public static final List<String> SHARE_SOURCES = List.of("PROBLEM", "ITEM_NOTE", "DAY_NOTE");
+
+    /** Alıcı ya da kanal atlanma nedenleri (yanıt ve satır) — kalıcı, ön yüz {@code or.share.reason.<KOD>}. */
+    public static final List<String> SHARE_SKIP_REASONS = List.of(
+            "SELF", "INACTIVE", "NOT_FOUND", "RECENTLY_NOTIFIED", "DUPLICATE", "NO_EMAIL", "MAIL_UNAVAILABLE", "PUSH_OFF",
+            "OPTED_OUT", "PREFERENCE", "NO_USERNAME", "MAINTENANCE", "NOT_MEMBER", "ROUTINE_DELETED", "MODULE_HIDDEN",
+            "ERROR");
+
+    /** Tek gönderimde en çok alıcı. */
+    public static final int MAX_SHARE_RECIPIENTS = 20;
+    public static final int SHARE_MESSAGE_MAX = 500;
+    /** Gönderen başına saatte en çok elle bildirim (DB sayımı — küme geneli). */
+    public static final int SHARES_PER_HOUR = 30;
+    /** Aynı kaynak + aynı alıcı bu süre içinde ikinci kez bildirilmez. */
+    public static final Duration SHARE_REPEAT = Duration.ofMinutes(10);
+    /** Görülmemiş bildirime TEK hatırlatma push'u bu süre sonra; gönderimden sonra bu pencere geçince hatırlatma yok. */
+    public static final Duration SHARE_REMIND_AFTER = Duration.ofMinutes(30);
+    public static final Duration SHARE_REMIND_WINDOW = Duration.ofHours(24);
+    /** Yanıt e-postası alıcı başına sorun başına en çok bu aralıkla (birleştirilmiş). */
+    public static final Duration REPLY_MAIL_GAP = Duration.ofMinutes(10);
+    public static final int SHARE_EXCERPT_MAX = 1000;
+    public static final int COMMENT_MAX = 2000;
+    public static final int MAX_COMMENTS = 200;
+    public static final int MAX_TASK_CONTACTS = 10;
+    public static final int MAX_MESSAGE_TEMPLATES = 10;
+    public static final int MESSAGE_TEMPLATE_MAX = 120;
+    public static final int SHARE_SEARCH_MAX = 20;
+    /** Kartta gösterilen en çok bildirim (sorun başına). */
+    public static final int MAX_CARD_SHARES = 20;
+
     // ── Sınırlar ─────────────────────────────────────────────────────────────────────────────────
     public static final int EDIT_WINDOW_DAYS = 7;
     public static final int REMINDER_CATCHUP_MIN = 30;
@@ -48,7 +96,9 @@ public final class OnCallRoutineCodes {
             "PERIOD_MISMATCH", "ITEM_CHANGED", "NOTE_CHANGED", "DAY_COMPLETED", "DAY_NOT_READY", "DAY_LOCKED",
             "DAY_IN_FUTURE", "NOT_WORKDAY", "CONCURRENT_MODIFICATION", "VERSION_NOT_FOUND", "PROBLEM_NOT_FOUND",
             "PROBLEM_IMAGE_LIMIT", "IMAGE_NOT_FOUND", "INCIDENT_NOT_FOUND", "HANDOVER_NOT_DUE", "ASSIGN_NOT_ALLOWED",
-            "ASSIGNEE_NOT_MEMBER", "EXPORT_TOO_LARGE", "EXPORT_BUSY", "RATE_LIMITED", "VALIDATION_FAILED");
+            "ASSIGNEE_NOT_MEMBER", "EXPORT_TOO_LARGE", "EXPORT_BUSY", "RATE_LIMITED", "VALIDATION_FAILED", "ROUTINE_DELETED",
+            "ROUTINE_NOT_DELETED", "SHARE_SOURCE_NOT_FOUND", "SHARE_NO_RECIPIENT", "COMMENT_NOT_FOUND",
+            "MESSAGE_TEMPLATES_MANAGER_ONLY");
 
     // ── Olay türleri (§2.9) ──────────────────────────────────────────────────────────────────────
     public static final String EV_ITEM_DONE = "ITEM_DONE";
@@ -71,11 +121,22 @@ public final class OnCallRoutineCodes {
     public static final String EV_HANDOVER_ACK = "HANDOVER_ACK";
     public static final String EV_TAKEOVER = "TAKEOVER";
     public static final String EV_TAKEOVER_CLEAR = "TAKEOVER_CLEAR";
+    /** Yumuşak silme (2026-12-02) — takım düzeyi olay (gün yok). */
+    public static final String EV_ROUTINE_DELETE = "ROUTINE_DELETE";
+    public static final String EV_ROUTINE_RESTORE = "ROUTINE_RESTORE";
+    public static final String EV_ROUTINE_START_FRESH = "ROUTINE_START_FRESH";
+    /** "Kişiye bildir" (2026-12-02). */
+    public static final String EV_SHARE = "SHARE";
+    public static final String EV_PROBLEM_ASSIGN = "PROBLEM_ASSIGN";
+    public static final String EV_PROBLEM_COMMENT = "PROBLEM_COMMENT";
+    public static final String EV_PROBLEM_COMMENT_DELETE = "PROBLEM_COMMENT_DELETE";
 
     public static final List<String> EVENT_KINDS = List.of(
             "ITEM_DONE", "ITEM_PENDING", "ITEM_SKIPPED", "ITEM_NOTE", "SECTION_DONE", "PROBLEM_OPEN", "PROBLEM_UPDATE",
             "PROBLEM_RESOLVE", "PROBLEM_REOPEN", "PROBLEM_DELETE", "PROBLEM_IMAGE", "INCIDENT_LINK", "DAY_COMPLETE",
-            "DAY_REOPEN", "DAY_NOTE", "DAY_CLOSE", "HANDOVER_NOTE", "HANDOVER_ACK", "TAKEOVER", "TAKEOVER_CLEAR");
+            "DAY_REOPEN", "DAY_NOTE", "DAY_CLOSE", "HANDOVER_NOTE", "HANDOVER_ACK", "TAKEOVER", "TAKEOVER_CLEAR",
+            "ROUTINE_DELETE", "ROUTINE_RESTORE", "ROUTINE_START_FRESH", "SHARE", "PROBLEM_ASSIGN", "PROBLEM_COMMENT",
+            "PROBLEM_COMMENT_DELETE");
 
     // ── Gün durumları (§1.6) ─────────────────────────────────────────────────────────────────────
     public static final String DAY_OPEN = "OPEN";
@@ -87,11 +148,13 @@ public final class OnCallRoutineCodes {
     public static final String DAY_NOT_WORKDAY = "NOT_WORKDAY";
     public static final String DAY_FUTURE = "FUTURE";
     public static final String DAY_PAUSED = "PAUSED";
+    /** Rutinin silinmiş olduğu gün (2026-12-02) — satırı olmayan ya da kapanmamış gün; yalnız telde. */
+    public static final String DAY_DELETED = "DELETED";
 
     /** Satırda saklanan gün durumları. */
     public static final List<String> DAY_STATUSES = List.of("OPEN", "COMPLETED", "COMPLETED_PARTIAL", "INCOMPLETE", "MISSED");
     /** Yalnız telde görülen (satırı olmayan) gün durumları. */
-    public static final List<String> WIRE_DAY_STATUSES = List.of("NONE", "NOT_WORKDAY", "FUTURE", "PAUSED");
+    public static final List<String> WIRE_DAY_STATUSES = List.of("NONE", "NOT_WORKDAY", "FUTURE", "PAUSED", "DELETED");
 
     public static boolean completed(String dayStatus) {
         return DAY_COMPLETED.equals(dayStatus) || DAY_COMPLETED_PARTIAL.equals(dayStatus);
@@ -144,10 +207,12 @@ public final class OnCallRoutineCodes {
 
     // ── Kilit nedenleri (gün sayfası) ────────────────────────────────────────────────────────────
     public static final List<String> LOCKED_REASONS = List.of(
-            "COMPLETED", "TOO_OLD", "FUTURE", "NO_PERMISSION", "PAUSED", "NOT_WORKDAY", "NOT_CONFIGURED");
+            "COMPLETED", "TOO_OLD", "FUTURE", "NO_PERMISSION", "PAUSED", "NOT_WORKDAY", "NOT_CONFIGURED", "DELETED");
 
     // ── Şablon sürüm kaynağı ─────────────────────────────────────────────────────────────────────
-    public static final List<String> TEMPLATE_SOURCES = List.of("EDITOR", "IMPORT", "SAMPLE", "RESTORE");
+    public static final List<String> TEMPLATE_SOURCES = List.of("EDITOR", "IMPORT", "SAMPLE", "RESTORE", "FRESH");
+    /** Sıfırdan başlama (2026-12-02) — silinmiş rutinin boş şablonla yeni sürümü. */
+    public static final String SOURCE_FRESH = "FRESH";
 
     // ── Bildirimler (§2.10) ──────────────────────────────────────────────────────────────────────
     public static final String NOTICE_COMPLETE = "COMPLETE";
@@ -167,7 +232,8 @@ public final class OnCallRoutineCodes {
 
     public static final List<String> NOTICE_REASONS = List.of(
             "DISABLED", "MAINTENANCE", "NO_RESPONSIBLE", "RESPONSIBLE_INACTIVE", "NOTHING_PENDING", "NO_TEAM",
-            "TEAM_INACTIVE", "CHANNELS_OFF", "NO_RECIPIENT", "MISSED", "INTERRUPTED", "ERROR", "MODULE_HIDDEN");
+            "TEAM_INACTIVE", "CHANNELS_OFF", "NO_RECIPIENT", "MISSED", "INTERRUPTED", "ERROR", "MODULE_HIDDEN",
+            "ROUTINE_DELETED");
 
     // ── Denetim türleri (§4.5) ───────────────────────────────────────────────────────────────────
     public static final String AUDIT_TEMPLATE_SAVE = "ONCALL_ROUTINE_TEMPLATE_SAVE";
@@ -181,4 +247,7 @@ public final class OnCallRoutineCodes {
     public static final String AUDIT_INCIDENT_LINK = "ONCALL_ROUTINE_INCIDENT_LINK";
     public static final String AUDIT_EXPORT = "ONCALL_ROUTINE_EXPORT";
     public static final String AUDIT_ADMIN_SETTINGS_SAVE = "ONCALL_ROUTINE_ADMIN_SETTINGS_SAVE";
+    public static final String AUDIT_DELETE = "ONCALL_ROUTINE_DELETE";
+    public static final String AUDIT_RESTORE = "ONCALL_ROUTINE_RESTORE";
+    public static final String AUDIT_START_FRESH = "ONCALL_ROUTINE_START_FRESH";
 }

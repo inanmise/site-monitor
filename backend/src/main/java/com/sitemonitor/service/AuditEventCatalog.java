@@ -265,6 +265,9 @@ public final class AuditEventCatalog {
             "ONCALL_ROUTINE_INCIDENT_LINK",       // sorun bir olay kaydına bağlandı / bağ kaldırıldı
             "ONCALL_ROUTINE_EXPORT",              // rutin geçmişi dışa aktarıldı (aralık + satır sayıları)
             "ONCALL_ROUTINE_ADMIN_SETTINGS_SAVE", // modül görünürlüğü / yönetici bildirim anahtarları (anahtar adları)
+            "ONCALL_ROUTINE_DELETE",              // rutin silindi (yumuşak; şablon sürümü, etkin görev sayısı)
+            "ONCALL_ROUTINE_RESTORE",             // silinmiş rutin geri getirildi
+            "ONCALL_ROUTINE_START_FRESH",         // silinmiş rutinde sıfırdan başlandı (boş şablon yeni sürüm)
             "TEAM_ACCESS_GRANT_CREATE",   // takım erişim paylaşımı eklendi (2026-10-12)
             "TEAM_ACCESS_GRANT_DELETE",   // takım erişim paylaşımı kaldırıldı (2026-10-12)
             "TEAM_ACCESS_GRANT_UPDATE",   // takım erişim paylaşımı değişti (2026-10-12)

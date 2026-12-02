@@ -46,12 +46,26 @@ public final class OnCallRoutineTemplate {
 
     public record Link(String label, String url) { }
 
+    /**
+     * Görev. {@code contactUserIds} (2026-12-02, "Kişiye bildir" Z2): göreve bağlı sorun / not bildirilirken önceden seçili
+     * gelen "ilgili kişiler" (≤ {@link OnCallRoutineCodes#MAX_TASK_CONTACTS}, iç kullanıcı kimliği; telde opak). Boş liste
+     * tel / kanonik JSON'a YAZILMAZ — eski şablonların JSON'u birebir aynı kalır.
+     */
     public record Task(String id, String title, String description, List<Link> links, List<String> signals,
                        boolean required, boolean active, String frequency, Integer weekday, String monthlyRule,
-                       Integer monthDay, Integer nth, String windowFrom, String windowTo) {
+                       Integer monthDay, Integer nth, String windowFrom, String windowTo, List<Long> contactUserIds) {
         public Task {
             links = links == null ? List.of() : List.copyOf(links);
             signals = signals == null ? List.of() : List.copyOf(signals);
+            contactUserIds = contactUserIds == null ? List.of() : List.copyOf(contactUserIds);
+        }
+
+        /** İlgili kişisiz görev (eski biçim). */
+        public Task(String id, String title, String description, List<Link> links, List<String> signals,
+                    boolean required, boolean active, String frequency, Integer weekday, String monthlyRule,
+                    Integer monthDay, Integer nth, String windowFrom, String windowTo) {
+            this(id, title, description, links, signals, required, active, frequency, weekday, monthlyRule, monthDay, nth,
+                    windowFrom, windowTo, List.of());
         }
     }
 
@@ -197,7 +211,8 @@ public final class OnCallRoutineTemplate {
                         if (strict) throw field("template", "Şablonda en çok " + MAX_LINKS + " bağlantı olabilir. Bazı bağlantıları kaldırın.",
                                 "A template can have at most " + MAX_LINKS + " links. Remove some links.");
                         t = new Task(t.id(), t.title(), t.description(), List.of(), t.signals(), t.required(), t.active(),
-                                t.frequency(), t.weekday(), t.monthlyRule(), t.monthDay(), t.nth(), t.windowFrom(), t.windowTo());
+                                t.frequency(), t.weekday(), t.monthlyRule(), t.monthDay(), t.nth(), t.windowFrom(), t.windowTo(),
+                                t.contactUserIds());
                     }
                     ids.add(t.id());
                     tasks.add(t);
@@ -279,7 +294,43 @@ public final class OnCallRoutineTemplate {
             }
         }
         String[] win = window(tm.get("window_from"), tm.get("window_to"), p, strict);
-        return new Task(tid, title, desc, links, signals, required, activeFlag, freq, weekday, rule, monthDay, nth, win[0], win[1]);
+        List<Long> contacts = contacts(tm.get("contact_user_ids"), p, strict);
+        return new Task(tid, title, desc, links, signals, required, activeFlag, freq, weekday, rule, monthDay, nth, win[0], win[1],
+                contacts);
+    }
+
+    /**
+     * Görevin ilgili kişileri (2026-12-02, Z2): pozitif tam sayı kimlikler, tekrarsız, ≤ {@link OnCallRoutineCodes#MAX_TASK_CONTACTS}.
+     * JSON null öğe (silinmiş hesabın opak kimliği okunamadı) sessizce düşer; sayı olmayan öğe katı okumada alan hatası.
+     * Opak kimlikler DENETLEYİCİDE iç kimliğe çevrilir (bu sınıf yalnız sayı görür).
+     */
+    private static List<Long> contacts(Object raw, String p, boolean strict) {
+        if (raw == null) return List.of();
+        if (!(raw instanceof List<?> list)) {
+            if (strict) throw field(p + "contact_user_ids", "İlgili kişi listesi bozuk. Sayfayı yenileyip yeniden deneyin.",
+                    "The related people list is broken. Reload the page and try again.");
+            return List.of();
+        }
+        if (strict && list.size() > OnCallRoutineCodes.MAX_TASK_CONTACTS * 4) {
+            throw field(p + "contact_user_ids", "Bir göreve en çok " + OnCallRoutineCodes.MAX_TASK_CONTACTS + " ilgili kişi eklenebilir.",
+                    "A task can have at most " + OnCallRoutineCodes.MAX_TASK_CONTACTS + " related people.");
+        }
+        java.util.LinkedHashSet<Long> out = new java.util.LinkedHashSet<>();
+        for (Object o : list) {
+            if (o == null) continue;
+            if (o instanceof Number n && n.doubleValue() == Math.rint(n.doubleValue()) && n.longValue() > 0) {
+                out.add(n.longValue());
+            } else if (strict) {
+                throw field(p + "contact_user_ids", "İlgili kişi kimliği geçersiz. Kişiyi listeden yeniden seçin.",
+                        "A related person id is invalid. Pick the person from the list again.");
+            }
+        }
+        if (out.size() > OnCallRoutineCodes.MAX_TASK_CONTACTS) {
+            if (strict) throw field(p + "contact_user_ids", "Bir göreve en çok " + OnCallRoutineCodes.MAX_TASK_CONTACTS + " ilgili kişi eklenebilir.",
+                    "A task can have at most " + OnCallRoutineCodes.MAX_TASK_CONTACTS + " related people.");
+            return new ArrayList<>(out).subList(0, OnCallRoutineCodes.MAX_TASK_CONTACTS);
+        }
+        return new ArrayList<>(out);
     }
 
     private static List<Link> links(Object raw, String p, boolean strict) {
@@ -491,6 +542,8 @@ public final class OnCallRoutineTemplate {
         m.put("nth", k.nth());
         m.put("window_from", k.windowFrom());
         m.put("window_to", k.windowTo());
+        // Boşsa yazılmaz (eski şablonların kanonik JSON'u aynı kalır — "değişiklik yok" kararı bozulmaz)
+        if (!k.contactUserIds().isEmpty()) m.put("contact_user_ids", new ArrayList<>(k.contactUserIds()));
         return m;
     }
 

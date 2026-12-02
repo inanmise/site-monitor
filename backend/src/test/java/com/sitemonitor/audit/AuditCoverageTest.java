@@ -154,6 +154,13 @@ class AuditCoverageTest {
         EXEMPT.put("OnCallRoutineController#deleteProblemImage", "Nöbet rutini sorun görseli silme: " + routine);
         EXEMPT.put("OnCallRoutineController#saveDayNote", "Nöbet rutini günün notu: " + routine);
         EXEMPT.put("OnCallRoutineController#saveHandoverNote", "Nöbet rutini devir notu: " + routine);
+        // "Kişiye bildir" (2026-12-02): rutin alan geçmişi (SHARE / PROBLEM_ASSIGN / PROBLEM_COMMENT*) + her e-posta kararı
+        // notification_logs satırı + push teslimat satırları iz bırakır; gördüm işareti kişinin kendi satırıdır
+        EXEMPT.put("OnCallRoutineShareController#share", "Nöbet rutini kişiye bildir: " + routine);
+        EXEMPT.put("OnCallRoutineShareController#seen", "Nöbet rutini bildirimi görüldü işareti (kişinin kendi satırı): " + routine);
+        EXEMPT.put("OnCallRoutineShareController#addComment", "Nöbet rutini sorun yanıtı: " + routine);
+        EXEMPT.put("OnCallRoutineShareController#deleteComment", "Nöbet rutini sorun yanıtı silme: " + routine);
+        EXEMPT.put("OnCallRoutineShareController#assign", "Nöbet rutini sorun sorumlusu: " + routine);
     }
 
     /** Bir kaynak dosyadaki metot adı → gövde. */

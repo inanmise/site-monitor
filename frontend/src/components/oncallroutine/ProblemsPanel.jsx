@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, MessageSquarePlus, RefreshCw } from 'lucide-react'
+import { ChevronDown, ChevronUp, MessageSquarePlus, RefreshCw, UserCheck } from 'lucide-react'
 import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
 import { Badge } from '@/components/shadcn/badge'
@@ -11,6 +11,7 @@ import AlertBanner from '../ui/AlertBanner.jsx'
 import ProblemCard from './ProblemCard.jsx'
 import ProblemComposer from './ProblemComposer.jsx'
 import { serverText } from './ProblemImages.jsx'
+import { assignedToMe } from './share/shareModel.js'
 
 /** Çözülen sorunlar sayfa boyu ("Daha fazla" ile sonraki sayfa). */
 export const RESOLVED_PAGE_SIZE = 10
@@ -55,6 +56,11 @@ export default function ProblemsPanel({
   const list = useMemo(() => (Array.isArray(problems) ? problems : []), [problems])
   const openCount = Math.max(Number(total) || 0, list.length)
   const [composerOpen, setComposerOpen] = useState(false)
+  // "Bana atananlar" (Kişiye bildir Z4): yalnız sorumlusu ben olan açık sorunlar — sunucu `assignee` alanını gönderiyorsa
+  const [mineOnly, setMineOnly] = useState(false)
+  const assignSupported = list.some((p) => p && Object.prototype.hasOwnProperty.call(p, 'assignee'))
+  const mine = useMemo(() => assignedToMe(list), [list])
+  const shown = mineOnly && assignSupported ? mine : list
   const [resolvedOpen, setResolvedOpen] = useState(false)
   const [resolved, setResolved] = useState(EMPTY_RESOLVED)
   const [highlightId, setHighlightId] = useState(null)
@@ -71,6 +77,7 @@ export default function ProblemsPanel({
     setResolved(EMPTY_RESOLVED)
     setResolvedOpen(false)
     setComposerOpen(false)
+    setMineOnly(false)
   }, [teamId])
   useEffect(() => () => { seq.current += 1; abortRef.current?.abort() }, [])
 
@@ -180,12 +187,21 @@ export default function ProblemsPanel({
             {openCount}
           </Badge>
         </h3>
-        {mayCreate && !composerOpen && (
-          <Button ref={addBtnRef} type="button" size="sm" variant="outline" className="pointer-coarse:min-h-10"
-            data-slot="or-problem-add-general" onClick={() => setComposerOpen(true)}>
-            <MessageSquarePlus aria-hidden="true" />{t('or.prob.addGeneral')}
-          </Button>
-        )}
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {assignSupported && (
+            <Button type="button" size="sm" variant={mineOnly ? 'secondary' : 'ghost'} className="pointer-coarse:min-h-10"
+              aria-pressed={mineOnly} data-slot="or-problems-mine" onClick={() => setMineOnly((v) => !v)}>
+              <UserCheck aria-hidden="true" />{t('or.assign.mineFilter')}
+              <Badge variant="outline" className="rounded-md tabular-nums">{mine.length}</Badge>
+            </Button>
+          )}
+          {mayCreate && !composerOpen && (
+            <Button ref={addBtnRef} type="button" size="sm" variant="outline" className="pointer-coarse:min-h-10"
+              data-slot="or-problem-add-general" onClick={() => setComposerOpen(true)}>
+              <MessageSquarePlus aria-hidden="true" />{t('or.prob.addGeneral')}
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="flex min-w-0 flex-col gap-3 px-4">
@@ -194,9 +210,9 @@ export default function ProblemsPanel({
             onClose={closeComposer} />
         )}
 
-        {list.length > 0 ? (
+        {shown.length > 0 ? (
           <ul className="flex min-w-0 flex-col gap-2" data-slot="or-problems-open">
-            {list.map((p) => (
+            {shown.map((p) => (
               <li key={p.id} className="min-w-0">
                 <ProblemCard teamId={teamId} teamName={teamName} problem={p} canWork={canWork}
                   highlighted={highlightId != null && String(p.id) === highlightId}
@@ -205,7 +221,9 @@ export default function ProblemsPanel({
             ))}
           </ul>
         ) : (
-          <p className="text-sm text-muted-foreground" data-slot="or-problems-empty">{t('or.prob.noneOpen')}</p>
+          <p className="text-sm text-muted-foreground" data-slot="or-problems-empty">
+            {mineOnly && assignSupported && list.length > 0 ? t('or.assign.mineEmpty') : t('or.prob.noneOpen')}
+          </p>
         )}
         {openCount > list.length && (
           <p className="text-xs text-muted-foreground" data-slot="or-problems-more-open">

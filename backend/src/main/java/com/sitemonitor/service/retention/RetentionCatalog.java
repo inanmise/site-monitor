@@ -645,6 +645,25 @@ public final class RetentionCatalog {
                 "problem_id NOT IN (SELECT p.id FROM oncall_routine_problems p)", DataClass.PERSONAL,
                 "Nöbet rutini sorun görselleri (ekran görüntüleri): sorunu silinmiş ya da yaşlanıp silinmiş görsel burada "
                 + "temizlenir."),
+        // ── Nöbet rutini "Kişiye bildir" (2026-12-02) ────────────────────────────────────────────────────────────
+        age("oncall-routine-shares", "oncall_routine_shares", "created_at", "site.monitor.oncall-routine.retention-days",
+                730, 90, false, DataClass.PERSONAL,
+                "Nöbet rutini 'kişiye bildir' gönderimleri: elle bildirim / atama / çözüldü / yanıt başına TEK satır — "
+                + "kaynağın başlık / önem / not kopyası, gönderenin adı ve mesajı."),
+        age("oncall-routine-share-recipients", "oncall_routine_share_recipients", "created_at",
+                "site.monitor.oncall-routine.retention-days", 730, 90, false, DataClass.PERSONAL,
+                "Nöbet rutini 'kişiye bildir' alıcıları: kişi başına TEK satır — alıcının adı, kanal sonuçları (e-posta / "
+                + "push), görüldü ve hatırlatma zamanı. 'En çok bir kez' kapısıdır."),
+        orphan("oncall-routine-shares-orphan", "oncall_routine_shares",
+                "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = oncall_routine_shares.team_id)", DataClass.PERSONAL,
+                "Nöbet rutini 'kişiye bildir' gönderimleri: takımı silinmiş satır burada temizlenir."),
+        orphan("oncall-routine-share-recipients-orphan", "oncall_routine_share_recipients",
+                "share_id NOT IN (SELECT s.id FROM oncall_routine_shares s)", DataClass.PERSONAL,
+                "Nöbet rutini 'kişiye bildir' alıcıları: gönderimi silinmiş ya da yaşlanıp silinmiş satır burada temizlenir."),
+        orphan("oncall-routine-problem-comments-orphan", "oncall_routine_problem_comments",
+                "problem_id NOT IN (SELECT p.id FROM oncall_routine_problems p)", DataClass.PERSONAL,
+                "Nöbet rutini sorun yanıtları (düz metin, yazanın adı): sorunu silinmiş ya da yaşlanıp silinmiş yanıt burada "
+                + "temizlenir; açık sorunun yanıtı yaşlanıp silinmez."),
         orphan("alert-forwards-orphan", "alert_forwards",
                 "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = alert_forwards.owner_team_id) "
                 + "OR NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = alert_forwards.recipient_team_id)", DataClass.PERSONAL,

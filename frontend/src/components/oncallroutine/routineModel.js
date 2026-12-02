@@ -9,7 +9,7 @@
 
 /** Gün durum kodları (sunucu §1.6; kalıcı). Wire-only kodlar dahil. */
 export const DAY_STATUSES = Object.freeze([
-  'OPEN', 'COMPLETED', 'COMPLETED_PARTIAL', 'INCOMPLETE', 'MISSED', 'NONE', 'NOT_WORKDAY', 'FUTURE', 'PAUSED',
+  'OPEN', 'COMPLETED', 'COMPLETED_PARTIAL', 'INCOMPLETE', 'MISSED', 'NONE', 'NOT_WORKDAY', 'FUTURE', 'PAUSED', 'DELETED',
 ])
 /** Madde durumları (kalıcı). */
 export const ITEM_STATES = Object.freeze(['PENDING', 'DONE', 'SKIPPED', 'MISSED'])
@@ -520,14 +520,16 @@ export const ERROR_CODES = Object.freeze([
   'ITEM_CHANGED', 'NOTE_CHANGED', 'DAY_COMPLETED', 'DAY_NOT_READY', 'DAY_LOCKED', 'DAY_IN_FUTURE', 'NOT_WORKDAY',
   'CONCURRENT_MODIFICATION', 'VERSION_NOT_FOUND', 'PROBLEM_NOT_FOUND', 'PROBLEM_IMAGE_LIMIT', 'IMAGE_NOT_FOUND',
   'INCIDENT_NOT_FOUND', 'HANDOVER_NOT_DUE', 'ASSIGN_NOT_ALLOWED', 'ASSIGNEE_NOT_MEMBER', 'EXPORT_TOO_LARGE', 'EXPORT_BUSY',
-  'RATE_LIMITED', 'VALIDATION_FAILED',
+  'RATE_LIMITED', 'VALIDATION_FAILED', 'ROUTINE_DELETED', 'ROUTINE_NOT_DELETED', 'SHARE_SOURCE_NOT_FOUND', 'SHARE_NO_RECIPIENT',
+  'COMMENT_NOT_FOUND', 'MESSAGE_TEMPLATES_MANAGER_ONLY',
 ])
 
 /** Olay geçmişi türleri (§2.9) — her biri `or.ev.<TÜR>` metnine sahiptir. */
 export const EVENT_KINDS = Object.freeze([
   'ITEM_DONE', 'ITEM_PENDING', 'ITEM_SKIPPED', 'ITEM_NOTE', 'SECTION_DONE', 'PROBLEM_OPEN', 'PROBLEM_UPDATE',
   'PROBLEM_RESOLVE', 'PROBLEM_REOPEN', 'PROBLEM_DELETE', 'PROBLEM_IMAGE', 'INCIDENT_LINK', 'DAY_COMPLETE', 'DAY_REOPEN',
-  'DAY_NOTE', 'DAY_CLOSE', 'HANDOVER_NOTE', 'HANDOVER_ACK', 'TAKEOVER', 'TAKEOVER_CLEAR',
+  'DAY_NOTE', 'DAY_CLOSE', 'HANDOVER_NOTE', 'HANDOVER_ACK', 'TAKEOVER', 'TAKEOVER_CLEAR', 'ROUTINE_DELETE',
+  'ROUTINE_RESTORE', 'ROUTINE_START_FRESH', 'SHARE', 'PROBLEM_ASSIGN', 'PROBLEM_COMMENT', 'PROBLEM_COMMENT_DELETE',
 ])
 
 /** Canlı sayaç anahtarları (§6, sunucu `OnCallRoutineSignals.KEYS` sırası). */
@@ -590,7 +592,27 @@ export function weekWithDayCounts(week, date, counts) {
 }
 
 /** Sunucunun gün yazımını (not / sorun / tik / tamamlama) reddettiği kilit nedenleri (`checkDayWrite`). */
-export const DAY_WRITE_LOCKS = Object.freeze(['NOT_CONFIGURED', 'NO_PERMISSION', 'FUTURE', 'TOO_OLD', 'PAUSED'])
+export const DAY_WRITE_LOCKS = Object.freeze(['NOT_CONFIGURED', 'NO_PERMISSION', 'FUTURE', 'TOO_OLD', 'PAUSED', 'DELETED'])
+
+/**
+ * Rutinin silinme durumu (2026-12-02) — sunucu `deleted` alanı. `deleted: null` = silinmemiş; anahtar YOK = bilinmiyor (eski
+ * sunucu ya da okunamadı) — bilinmeyen "silinmemiş" sayılmaz, arayüz bant göstermez ama silme düğmesi de göstermez.
+ * Dönen: { known, deleted, at, byName, canRestore }.
+ */
+export function deletionState(data) {
+  if (!data || typeof data !== 'object' || !Object.prototype.hasOwnProperty.call(data, 'deleted')) {
+    return { known: false, deleted: false, at: null, byName: null, canRestore: false }
+  }
+  const d = data.deleted
+  if (d == null || typeof d !== 'object') return { known: true, deleted: false, at: null, byName: null, canRestore: false }
+  return {
+    known: true,
+    deleted: true,
+    at: typeof d.at === 'string' ? d.at : null,
+    byName: typeof d.by_name === 'string' && d.by_name.trim() ? d.by_name : null,
+    canRestore: d.can_restore === true,
+  }
+}
 
 /** Bu güne not / sorun yazılabilir mi (çalışma izni + gelecek, 7 günden eski ya da duraklatılmış değil). */
 export function dayWritable(sheet) {

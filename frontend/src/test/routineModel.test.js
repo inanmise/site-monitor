@@ -795,9 +795,10 @@ describe('routineModel — metin yardımcıları', () => {
 
 describe('gün / devir yazılabilirliği ve canlı hafta sayıları (inceleme #8 / #16)', () => {
   it('dayWritable: çalışma izni + sunucunun gün yazımını reddettiği kilitlerden biri değil', () => {
-    expect(DAY_WRITE_LOCKS).toEqual(['NOT_CONFIGURED', 'NO_PERMISSION', 'FUTURE', 'TOO_OLD', 'PAUSED'])
+    // DELETED (2026-12-02): rutin silinmiş ya da gün rutin silinmişken geçmiş — sunucu her gün yazımını reddeder
+    expect(DAY_WRITE_LOCKS).toEqual(['NOT_CONFIGURED', 'NO_PERMISSION', 'FUTURE', 'TOO_OLD', 'PAUSED', 'DELETED'])
     expect(dayWritable({ can_work: true, locked_reason: null })).toBe(true)
-    // Tamamlanmış / iş günü olmayan gün de not ve sorun alır (sunucu yalnız bu beşini reddeder)
+    // Tamamlanmış / iş günü olmayan gün de not ve sorun alır (sunucu yalnız bu altısını reddeder)
     expect(dayWritable({ can_work: true, locked_reason: 'COMPLETED' })).toBe(true)
     expect(dayWritable({ can_work: true, locked_reason: 'NOT_WORKDAY' })).toBe(true)
     for (const r of DAY_WRITE_LOCKS) expect(dayWritable({ can_work: true, locked_reason: r }), r).toBe(false)

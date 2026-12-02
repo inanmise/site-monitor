@@ -62,6 +62,8 @@ public class OnCallRoutineNotifier {
     static final String SKIP_TEAM_INACTIVE = "SKIPPED: takım pasif";
     static final String SKIP_NO_ADDRESS = "SKIPPED: takımın e-posta adresi yok";
     static final String SKIP_MAINTENANCE = "SKIPPED: sistem bakımı";
+    /** Rutin silinmiş ya da olay silinme / geri getirme öncesine ait (2026-12-02) — geriye dönük gönderilmez. */
+    static final String SKIP_ROUTINE_DELETED = "SKIPPED: rutin silindi";
     static final String FAILED_RECIPIENTS = "FAILED: alıcılar okunamadı";
     static final String FAILED_UNKNOWN = "FAILED: sonuç bilinmiyor — gönderen pod durdu; yeniden gönderilmedi";
     static final String MAIL_OFF = "SKIPPED: e-posta kanalı kapalı (takım ayarı)";
@@ -339,6 +341,11 @@ public class OnCallRoutineNotifier {
             return;
         }
         TeamCtx c = svc.ctx(teamId);
+        if (suppressedByDeletion(c, parseStamp(d.completedAt()))) {
+            finalDecision(d, ref, OnCallRoutineCodes.NOTICE_COMPLETE, "ROUTINE_DELETED", teamName, subject, SKIP_ROUTINE_DELETED,
+                    OnCallRoutineCodes.TRIGGER_DONE, at);
+            return;
+        }
         OnCallRoutineSettings.Notice cfg = c.settings().completionNotice();
         if (!adminOn(OnCallRoutineVisibility.KEY_COMPLETION_NOTICE)) {
             finalDecision(d, ref, OnCallRoutineCodes.NOTICE_COMPLETE, "DISABLED", teamName, subject, SKIP_ADMIN_OFF,
@@ -598,7 +605,8 @@ public class OnCallRoutineNotifier {
             OnCallRoutineSettings.Notice cfg = complete ? c.settings().completionNotice() : c.settings().handoverNotice();
             // e-posta yeniden denemesi (PARTIAL) e-posta kanalı ister; FAILED en az bir kanal
             boolean channelLeft = mailOnly ? cfg.mail() : (cfg.mail() || cfg.push());
-            if (!cfg.enabled() || !channelLeft) stopped = "takım ayarı kapalı";
+            if (suppressedByDeletion(c, parseStamp(r.createdAt()))) stopped = "rutin silindi";
+            else if (!cfg.enabled() || !channelLeft) stopped = "takım ayarı kapalı";
         }
         String at = OnCallRoutineStore.ts(now);
         if (complete) {
@@ -672,7 +680,7 @@ public class OnCallRoutineNotifier {
         if (!adminOn(OnCallRoutineVisibility.KEY_PUSH_REMINDERS)) return 0;
         OnCallRoutineSettings.Reminders rem = c.settings().reminders();
         // Pasif takıma hatırlatma yok (tamamlama / devir bildirimleri de pasif takımda SKIPPED)
-        if (!rem.enabled() || !c.enabled() || !c.configured() || !c.teamActive()) return 0;
+        if (!rem.enabled() || !c.enabled() || !c.configured() || !c.teamActive()) return 0;   // silinmiş rutin: c.enabled() false
         LocalDate today = OnCallRoutineCalendar.localDate(now);
         if (!c.workday(today) || c.paused(today) || !visible(c.teamId())) return 0;
         DayRow day = store.day(c.teamId(), today.toString());
@@ -707,6 +715,24 @@ public class OnCallRoutineNotifier {
         List<Slot> open = new ArrayList<>();
         for (Slot s : due) if (store.notice(c.teamId(), s.kind(), s.ref()) == null) open.add(s);
         if (open.isEmpty()) return 0;
+        // Geri getirmeden ÖNCE gelmiş yuva (rutin o an silinmişti): geriye dönük gönderilmez — karar satırı yazılır
+        // (2026-12-02). Hatırlatmalar yalnız push'tur ve notification_logs satırı yazmaz (mevcut tasarım).
+        Instant restored = c.row() == null ? null : c.row().restoredInstant();
+        if (restored != null) {
+            String atSkip = OnCallRoutineStore.ts(now);
+            List<Slot> live = new ArrayList<>();
+            for (Slot s : open) {
+                Instant slotAt = slotInstant(c, s, today);
+                if (slotAt != null && slotAt.isBefore(restored)) {
+                    store.claim(c.teamId(), s.kind(), s.ref(), OnCallRoutineCodes.N_SKIPPED, "ROUTINE_DELETED", null, atSkip,
+                            SchedulerService.instanceId());
+                } else {
+                    live.add(s);
+                }
+            }
+            open = live;
+            if (open.isEmpty()) return 0;
+        }
         if (muted()) {
             log.info("Nöbet rutini hatırlatması sistem bakımı nedeniyle atlandı (takım {}, {} yuva)", c.teamName(), open.size());
             return 0;
@@ -745,6 +771,24 @@ public class OnCallRoutineNotifier {
     }
 
     record Slot(String kind, String ref, String hhmm, String sectionId, boolean firstSlot) { }
+
+    /** Yuvanın anı: REMINDER / SECTION saatleri, DUE gün başlangıcı. */
+    static Instant slotInstant(TeamCtx c, Slot s, LocalDate today) {
+        if (OnCallRoutineCodes.NOTICE_DUE.equals(s.kind())) return OnCallRoutineCalendar.at(today, c.dayStart());
+        return s.hhmm() == null ? null : at(today, s.hhmm());
+    }
+
+    /**
+     * Bildirim silinme nedeniyle susturulur mu (2026-12-02): rutin şu an silinmiş ya da olay ({@code event}) son geri getirme /
+     * sıfırdan başlama anından ÖNCE (rutin o an silinmişti) — kaçan bildirim geriye dönük gönderilmez. Olay anı bilinmiyorsa
+     * yalnız şu anki silinme sayılır.
+     */
+    static boolean suppressedByDeletion(TeamCtx c, Instant event) {
+        if (c == null || c.row() == null) return false;
+        if (c.row().deleted()) return true;
+        Instant restored = c.row().restoredInstant();
+        return restored != null && event != null && event.isBefore(restored);
+    }
 
     static Instant at(LocalDate d, String hhmm) {
         try {
@@ -839,6 +883,10 @@ public class OnCallRoutineNotifier {
         if (store.notice(teamId, OnCallRoutineCodes.NOTICE_HANDOVER, key) != null) return false;
         String at = OnCallRoutineStore.ts(now);
         String subject = OnCallRoutineMail.handoverSubject(c.teamName(), prev.first(), prev.last(), false);
+        if (suppressedByDeletion(c, prev.end())) {
+            handoverDecision(c, key, "ROUTINE_DELETED", subject, SKIP_ROUTINE_DELETED, at);
+            return true;
+        }
         if (!c.teamActive()) {
             handoverDecision(c, key, "TEAM_INACTIVE", subject, SKIP_TEAM_INACTIVE, at);
             return true;

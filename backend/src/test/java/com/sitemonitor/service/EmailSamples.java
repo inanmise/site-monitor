@@ -210,6 +210,50 @@ final class EmailSamples {
         var hoTr = com.sitemonitor.service.mail.OnCallRoutineMail.handover(ho, false);
         add("oncall-routine-handover-tr", "reminder", com.sitemonitor.service.mail.OnCallRoutineMail.handoverSubject(team, from, to, false),
                 hoTr.html(), hoTr.text(), "ok");
+        oncallRoutineShare(team, person);
+    }
+
+    /**
+     * "Kişiye bildir" (2026-12-02): elle bildirim (TR, takım içi — düğmeli), takım dışı kişiye görev notu (EN — düğmesiz),
+     * atama, çözüldü ve birleşik yanıt özeti (12 yanıt, son 10 listelenir).
+     */
+    private void oncallRoutineShare(String team, String person) {
+        var share = new com.sitemonitor.service.mail.OnCallRoutineShareMail.Share("SHARE", "PROBLEM", team, 7L, "2026-11-26",
+                "Ödeme ağ geçidi sağlık ekranı ve kart işlemleri zaman aşımı oranı kontrolü (gün içinde iki kez)", "HIGH",
+                "Kart işlemlerinde zaman aşımı oranı %3 — ilgili ekip arandı, 14:00'te tekrar bakılacak. " + TR,
+                "Bu konuya bugün bakabilir misin? Uygulama ekibiyle konuştum, log'lar ekte. " + TR, person, false, 41L, 901L,
+                List.of(), 0, BASE);
+        var tr = com.sitemonitor.service.mail.OnCallRoutineShareMail.mail(share, false);
+        add("oncall-routine-share-tr", "reminder", com.sitemonitor.service.mail.OnCallRoutineShareMail.subject(share, false),
+                tr.html(), tr.text(), "ok");
+        var ext = new com.sitemonitor.service.mail.OnCallRoutineShareMail.Share("SHARE", "ITEM_NOTE", team, 7L, "2026-11-26",
+                "Toplu işlem kuyruklarının ve gece sonu raporlarının kontrolü", null,
+                "Gece sonu raporu 06:10'da tamamlandı; kuyrukta 3 iş bekliyor.", null, person, true, null, 902L, List.of(), 0, BASE);
+        var en = com.sitemonitor.service.mail.OnCallRoutineShareMail.mail(ext, true);
+        add("oncall-routine-share-external-en", "reminder", com.sitemonitor.service.mail.OnCallRoutineShareMail.subject(ext, true),
+                en.html(), en.text(), "ok");
+        var assign = new com.sitemonitor.service.mail.OnCallRoutineShareMail.Share("ASSIGN", "PROBLEM", team, 7L, "2026-11-26",
+                "Disk doluluk kontrolü", "MEDIUM", "Log diski %81 — temizlik talebi açıldı.", null, person, false, 42L, 903L,
+                List.of(), 0, BASE);
+        var as = com.sitemonitor.service.mail.OnCallRoutineShareMail.mail(assign, false);
+        add("oncall-routine-assigned-tr", "reminder", com.sitemonitor.service.mail.OnCallRoutineShareMail.subject(assign, false),
+                as.html(), as.text(), "ok");
+        var resolved = new com.sitemonitor.service.mail.OnCallRoutineShareMail.Share("RESOLVED", "PROBLEM", team, 7L, "2026-11-26",
+                "Disk doluluk kontrolü", "MEDIUM", "Log diski %81 — temizlik talebi açıldı.",
+                "Eski log'lar arşivlendi, disk %42'ye indi.", "Mehmet Demir", false, 42L, 904L, List.of(), 0, BASE);
+        var rs = com.sitemonitor.service.mail.OnCallRoutineShareMail.mail(resolved, false);
+        add("oncall-routine-resolved-tr", "reminder", com.sitemonitor.service.mail.OnCallRoutineShareMail.subject(resolved, false),
+                rs.html(), rs.text(), "ok");
+        List<com.sitemonitor.service.mail.OnCallRoutineShareMail.Reply> replies = new ArrayList<>();
+        for (int i = 1; i <= 12; i++) {
+            replies.add(new com.sitemonitor.service.mail.OnCallRoutineShareMail.Reply(i % 2 == 0 ? person : "Mehmet Demir",
+                    "2026-11-26T0" + (i % 10) + ":1" + (i % 6) + ":00", "Yanıt " + i + ": kontrol edildi, durum aynı. " + TR));
+        }
+        var reply = new com.sitemonitor.service.mail.OnCallRoutineShareMail.Share("REPLY", "PROBLEM", team, 7L, "2026-11-26",
+                "Ödeme ağ geçidi sağlık ekranı", "HIGH", null, null, null, false, 41L, 905L, replies, replies.size(), BASE);
+        var rp = com.sitemonitor.service.mail.OnCallRoutineShareMail.mail(reply, false);
+        add("oncall-routine-replies-tr", "reminder", com.sitemonitor.service.mail.OnCallRoutineShareMail.subject(reply, false),
+                rp.html(), rp.text(), "ok");
     }
 
     // ── Alarm iletimi bilgi postası (2026-11-05) ────────────────────────────

@@ -3,7 +3,7 @@
  * Ekranın her yerinde aynı ton dili: bilinmeyen / kayıt yok hiçbir zaman yeşil değildir.
  */
 import { useEffect, useState } from 'react'
-import { CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleX, Clock3, PauseCircle, CalendarOff, CircleSlash } from 'lucide-react'
+import { CheckCheck, CircleCheck, CircleDashed, CircleDot, CircleX, Clock3, PauseCircle, CalendarOff, CircleSlash, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/shadcn/badge'
 import { cn } from '@/lib/utils'
 import { useT } from '../../i18n/index.jsx'
@@ -29,6 +29,7 @@ const STATUS_ICON = {
   NOT_WORKDAY: CalendarOff,
   FUTURE: Clock3,
   PAUSED: PauseCircle,
+  DELETED: Trash2,
 }
 
 /** Gün durumu simgesi (bilinmeyen kod → boş daire). */

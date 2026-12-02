@@ -88,6 +88,14 @@ public class OnCallRoutineProblem {
     @Column(name = "resolved_day", length = 10)
     private String resolvedDay;
 
+    /** Sorumlu (2026-12-02, "Kişiye bildir" Z4): takımın etkin üyesi; NULL = atanmamış. Yalnız hedefli UPDATE yazar. */
+    @JsonIgnore
+    @Column(name = "assignee_id")
+    private Long assigneeId;
+
+    @Column(name = "assignee_name", length = 200)
+    private String assigneeName;
+
     @Column(nullable = false)
     private Integer version = 0;
 }

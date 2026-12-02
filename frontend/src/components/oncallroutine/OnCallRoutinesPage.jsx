@@ -6,12 +6,16 @@
  * Adres: `or_team` (varsayılandan farklıysa), `or_view` (bugün yazılmaz), `or_day`, `or_week`, `or_pending=1`, `or_from` /
  * `or_to`, `or_problem`. Takım değişince görünüm kalır, gün / hafta düşer. Kaydedilmemiş şablon / ayar varken görünüm ya da
  * takım değiştirmek önce sorar.
+ *
+ * Kişiye bildir (2026-12-02): başlıkta "Bana iletilenler" (görülmemiş sayısıyla) — bana iletilen sorun / notlar ve atamalar.
+ * Posta bağlantısının `or_share` anahtarı (alıcı satırı) açılışta bir kez "görüldü" işaretlenir ve adresten silinir.
  */
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ListTodo, CalendarCheck2, CalendarRange, History, BarChart3, ClipboardList, Settings2, TriangleAlert, RefreshCw, EyeOff, Lock,
-  Users,
+  Users, Inbox,
 } from 'lucide-react'
+import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { Skeleton } from '@/components/shadcn/skeleton'
 import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-select'
@@ -34,6 +38,11 @@ import WeekView from './WeekView.jsx'
 import HistoryView from './HistoryView.jsx'
 import RoutineStats from './RoutineStats.jsx'
 import RoutineTeamSettings from './RoutineTeamSettings.jsx'
+import RoutineDeletedBanner from './RoutineDeletedBanner.jsx'
+import RoutineGuide from './RoutineGuide.jsx'
+import ShareInbox from './share/ShareInbox.jsx'
+import { shareFromUrl } from './share/shareModel.js'
+import { refreshRoutineBadge, useRoutineInboxUnseen } from './useRoutineBadge.js'
 
 const RoutineTemplateEditor = lazy(() => import('./RoutineTemplateEditor.jsx'))
 
@@ -70,7 +79,25 @@ export default function OnCallRoutinesPage({ meName = null }) {
   const [clockOffsetMs, setClockOffsetMs] = useState(0)
   // Gün sayfasının canlı bugün özeti (tikten sonra): başlıktaki sayı genel bakışın bağlanma anındaki değerinde kalmasın
   const [liveToday, setLiveToday] = useState(null)
+  // Silme / geri getirme / sıfırdan başlama sonrası görünümler yeniden okunsun (anahtarlara eklenir)
+  const [reloadKey, setReloadKey] = useState(0)
   const seq = useRef(0)
+  // Kişiye bildir: "Bana iletilenler" paneli + posta bağlantısının alıcı satırı (açılışta görüldü işaretlenir)
+  const [inboxOpen, setInboxOpen] = useState(false)
+  const [shareRid, setShareRid] = useState(() => shareFromUrl(typeof window !== 'undefined' ? window.location.search : ''))
+  const inboxUnseen = useRoutineInboxUnseen(!!overview && overview.module_visible !== false)
+
+  useEffect(() => {
+    if (shareRid == null) return undefined
+    let gone = false
+    ;(async () => {
+      try { await api.oncallRoutines.markSeen({ ids: [shareRid] }) } catch { /* işaretlenemedi — satır gelen kutusunda kalır */ }
+      if (gone) return
+      setShareRid(null)
+      refreshRoutineBadge({ immediate: true })
+    })()
+    return () => { gone = true }
+  }, [shareRid])
 
   useEffect(() => registerShortcutContext(OR_PAGE_CONTEXT), [])
 
@@ -110,6 +137,7 @@ export default function OnCallRoutinesPage({ meName = null }) {
     or_from: view === 'history' || view === 'stats' ? range.from : null,
     or_to: view === 'history' || view === 'stats' ? range.to : null,
     or_problem: view === 'today' ? problem : null,
+    or_share: shareRid,
   })
 
   /** Kaydedilmemiş şablon / ayar varken önce sorar; true = devam. */
@@ -145,6 +173,29 @@ export default function OnCallRoutinesPage({ meName = null }) {
     setView('today')
   }, [team?.today?.date])
 
+  /** Rutin silindi / geri getirildi / sıfırdan başlandı: genel bakış ve açık görünüm yeniden okunur. */
+  const onDeletionChanged = useCallback(() => {
+    setTplDirty(false)
+    setLiveToday(null)
+    loadOverview({ silent: true })
+    setReloadKey((k) => k + 1)
+  }, [loadOverview])
+
+  /** "Bana iletilenler"den bir satır açıldı: takımı / günü / sorunu göster (kaydedilmemiş şablon varsa önce sorar). */
+  const openShared = useCallback(async (item) => {
+    if (!item || item.team_id == null) return
+    setInboxOpen(false)
+    if ((view === 'template' || view === 'settings') && !(await confirmLeave())) return
+    setTplDirty(false)
+    setTplFocus(null)
+    if (String(item.team_id) !== String(tid)) setTeamId(String(item.team_id))
+    setView('today')
+    setWeek(null)
+    const today = overview?.teams?.find((x) => String(x.team_id) === String(item.team_id))?.today?.date
+    setDay(item.day && item.day !== today ? item.day : null)
+    setProblem(item.problem_id != null ? String(item.problem_id) : null)
+  }, [confirmLeave, overview, tid, view])
+
   const editTemplate = useCallback((taskId) => {
     setTplFocus(taskId || null)
     setView('template')
@@ -168,17 +219,29 @@ export default function OnCallRoutinesPage({ meName = null }) {
             : t('or.page.todayOff')}
         </span>
       ) : null}
-      actions={overview?.teams?.length > 1 ? (
-        <div className="w-full min-w-0 sm:w-72" data-slot="or-team-picker">
-          <span id="or-team-picker-label" className="sr-only">{t('or.page.team')}</span>
-          <SearchableSelect value={tid != null ? String(tid) : ''} wrapLabels ariaLabelledBy="or-team-picker-label"
-            onChange={(v) => changeTeam(v)} placeholder={t('or.page.teamPlaceholder')}
-            options={overview.teams.map((x) => ({ value: String(x.team_id), label: x.team_name || t('or.page.teamUnnamed', x.team_id) }))} />
-          {overview.truncated === true && (
-            <p className="m-0 mt-1 text-xs text-muted-foreground" data-slot="or-teams-truncated">{t('or.page.teamsTruncated', overview.teams.length)}</p>
+      actions={overview && overview.module_visible !== false ? (
+        <div className="flex w-full min-w-0 flex-wrap items-start gap-2 sm:w-auto sm:justify-end">
+          <Button type="button" variant="outline" className="pointer-coarse:min-h-10" data-slot="or-inbox-open-btn"
+            onClick={() => setInboxOpen(true)}>
+            <Inbox aria-hidden="true" />{t('or.inbox.title')}
+            {inboxUnseen != null && inboxUnseen > 0 && (
+              <Badge className="rounded-md tabular-nums" data-slot="or-inbox-unseen">{inboxUnseen}</Badge>
+            )}
+          </Button>
+          {overview?.teams?.length > 1 && (
+            <div className="w-full min-w-0 sm:w-72" data-slot="or-team-picker">
+              <span id="or-team-picker-label" className="sr-only">{t('or.page.team')}</span>
+              <SearchableSelect value={tid != null ? String(tid) : ''} wrapLabels ariaLabelledBy="or-team-picker-label"
+                onChange={(v) => changeTeam(v)} placeholder={t('or.page.teamPlaceholder')}
+                options={overview.teams.map((x) => ({ value: String(x.team_id), label: x.team_name || t('or.page.teamUnnamed', x.team_id) }))} />
+              {overview.truncated === true && (
+                <p className="m-0 mt-1 text-xs text-muted-foreground" data-slot="or-teams-truncated">{t('or.page.teamsTruncated', overview.teams.length)}</p>
+              )}
+            </div>
           )}
         </div>
       ) : null} />
+    <ShareInbox open={inboxOpen} onClose={() => setInboxOpen(false)} onOpenItem={openShared} />
     </div>
   )
 
@@ -229,10 +292,13 @@ export default function OnCallRoutinesPage({ meName = null }) {
 
   const viewOptions = VIEWS.map((v) => ({ value: v, label: t(`or.view.${v}`), icon: VIEW_ICONS[v] }))
   const canEditTemplate = !!team.can_edit_template
+  // Silinme durumu: nesne = silindi, null = silinmemiş, alan yok = bilinmiyor (eski sunucu — bant yok)
+  const deleted = team.deleted && typeof team.deleted === 'object' ? team.deleted : null
 
   return (
     <div data-slot="or-page" data-team={tid} data-view={view} className="flex min-w-0 flex-col gap-4">
       {header}
+      <RoutineGuide />
       <div className="flex min-w-0 flex-col gap-2" data-slot="or-view-switch-wrap">
         <div className="hidden sm:block">
           <SegmentedControl value={view} onChange={changeView} options={viewOptions} ariaLabel={t('or.page.viewSwitch')}
@@ -246,37 +312,42 @@ export default function OnCallRoutinesPage({ meName = null }) {
         </div>
       </div>
 
-      {!team.can_work && (view === 'today' || view === 'week') && (
+      {deleted && (
+        <RoutineDeletedBanner key={`del-${tid}`} teamId={tid} teamName={team.team_name} deleted={deleted}
+          onChanged={onDeletionChanged} onStartedFresh={() => { setTplFocus(null); setView('template') }} />
+      )}
+
+      {!deleted && !team.can_work && (view === 'today' || view === 'week') && (
         <AlertBanner tone="info" icon={Lock} className="mb-0"><span data-slot="or-readonly">{t('or.page.readOnly')}</span></AlertBanner>
       )}
 
       {view === 'today' && (
-        <DayView key={`d-${tid}`} teamId={tid} teamName={team.team_name} member={!!team.member} canManage={!!team.can_manage}
+        <DayView key={`d-${tid}-${reloadKey}`} teamId={tid} teamName={team.team_name} member={!!team.member} canManage={!!team.can_manage}
           date={day} pendingOnly={pending} onPendingChange={setPending} onDateChange={setDay}
           onEditTemplate={canEditTemplate ? editTemplate : undefined} focusProblemId={problem} meName={meName}
           onTodayProgress={setLiveToday} />
       )}
       {view === 'week' && (
-        <WeekView key={`w-${tid}`} teamId={tid} week={week} onWeekChange={setWeek} onOpenDay={openDay} meName={meName}
+        <WeekView key={`w-${tid}-${reloadKey}`} teamId={tid} week={week} onWeekChange={setWeek} onOpenDay={openDay} meName={meName}
           canEditTemplate={canEditTemplate} onEditTemplate={canEditTemplate ? editTemplate : undefined} />
       )}
       {view === 'history' && (
-        <HistoryView key={`h-${tid}`} teamId={tid} teamName={team.team_name} from={range.from} to={range.to}
+        <HistoryView key={`h-${tid}-${reloadKey}`} teamId={tid} teamName={team.team_name} from={range.from} to={range.to}
           onRangeChange={(r) => setRange({ from: r?.from ?? null, to: r?.to ?? null })} onOpenDay={openDay} clockOffsetMs={clockOffsetMs} />
       )}
       {view === 'stats' && (
-        <RoutineStats key={`s-${tid}`} teamId={tid} teamName={team.team_name} from={range.from} to={range.to}
+        <RoutineStats key={`s-${tid}-${reloadKey}`} teamId={tid} teamName={team.team_name} from={range.from} to={range.to}
           onRangeChange={(r) => setRange({ from: r?.from ?? null, to: r?.to ?? null })} clockOffsetMs={clockOffsetMs} />
       )}
       {view === 'template' && (
         <LazySection sectionKey={`tpl-${tid}`} label={t('or.view.template')}>
-          <RoutineTemplateEditor key={`t-${tid}`} teamId={tid} teamName={team.team_name} canEdit={canEditTemplate}
+          <RoutineTemplateEditor key={`t-${tid}-${reloadKey}`} teamId={tid} teamName={team.team_name} canEdit={canEditTemplate}
             focusTaskId={tplFocus} onDirtyChange={setTplDirty} onSaved={() => loadOverview({ silent: true })} meName={meName} />
         </LazySection>
       )}
       {view === 'settings' && (
-        <RoutineTeamSettings key={`c-${tid}`} teamId={tid} canEdit={canEditTemplate} onSaved={() => loadOverview({ silent: true })}
-          meName={meName} />
+        <RoutineTeamSettings key={`c-${tid}-${reloadKey}`} teamId={tid} teamName={team.team_name} canEdit={canEditTemplate} canManage={!!team.can_manage}
+          onSaved={() => loadOverview({ silent: true })} onDeleted={onDeletionChanged} meName={meName} />
       )}
     </div>
   )

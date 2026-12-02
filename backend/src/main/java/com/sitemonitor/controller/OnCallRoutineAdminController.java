@@ -6,14 +6,18 @@ import com.sitemonitor.repository.TeamRepository;
 import com.sitemonitor.service.AppSettingsService;
 import com.sitemonitor.service.AuditDetail;
 import com.sitemonitor.service.AuditService;
+import com.sitemonitor.service.PermissionService;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineCodes;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineService;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineService.TeamCtx;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.DayRow;
+import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.TeamRow;
+import com.sitemonitor.service.oncallroutine.OnCallRoutineWire;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineVisibility;
 import com.sitemonitor.util.Msg;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -45,11 +49,17 @@ import java.util.Set;
 public class OnCallRoutineAdminController {
 
     static final int MAX_OVERVIEW = 500;
+    /** Silinen rutinler listesinin üst sınırı (en yeni silinen önce). */
+    static final int MAX_DELETED = 500;
 
     private final AppSettingsService settings;
     private final TeamRepository teams;
     private final OnCallRoutineService svc;
     private final AuditService auditService;
+
+    /** Satır başına "geri getirebilir" kapısı için (yoksa {@code can_restore} hep false). */
+    @Autowired(required = false)
+    private PermissionService permissionService;
 
     public OnCallRoutineAdminController(AppSettingsService settings, TeamRepository teams, OnCallRoutineService svc,
                                         AuditService auditService) {
@@ -146,6 +156,7 @@ public class OnCallRoutineAdminController {
             m.put("configured", c.configured());
             m.put("enabled", c.enabled());
             m.put("tasks_active", c.row() == null ? 0 : c.row().tasksActive());
+            m.put("deleted", OnCallRoutineService.deletedWire(c.row(), canRestore(session, c.teamId())));
             m.put("today_status", c.configured() ? svc.wireStatus(c, today, todayRows.get(c.teamId()), today) : null);
             Map<String, Integer> counts = last30.getOrDefault(c.teamId(), Map.of());
             Map<String, Object> l = new LinkedHashMap<>();
@@ -163,6 +174,52 @@ public class OnCallRoutineAdminController {
         body.put("success", true);
         body.put("data", rows);
         return ResponseEntity.ok(body);
+    }
+
+    /**
+     * Silinen rutinler (2026-12-02): kurum geneli görüntüleyici hepsini, kapsamlı müdür kendi kapsamını görür. Satır başına
+     * {@code can_restore} = rutin sayfasındaki geri getirme kapısı (takım yöneticisi / global admin + izin + modül açık).
+     */
+    @GetMapping("/deleted")
+    public ResponseEntity<Map<String, Object>> deleted(HttpSession session) {
+        requireReader(session);
+        boolean global = SessionScope.isGlobalViewer(session);
+        Set<Long> scope = global ? null : OnCallRoutineVisibility.ownTeamIds(session);
+        List<TeamRow> found = new ArrayList<>();
+        for (TeamRow r : svc.deletedRoutines(MAX_DELETED)) {
+            if (scope == null || scope.contains(r.teamId())) found.add(r);
+        }
+        Map<Long, String> names = new HashMap<>();
+        if (!found.isEmpty()) {
+            for (Team t : teams.findAllById(found.stream().map(TeamRow::teamId).toList())) names.put(t.getId(), t.getName());
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (TeamRow r : found) {
+            if (!names.containsKey(r.teamId())) continue;   // takım silinmiş (satırları da silinir — yarış)
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("team_id", r.teamId());
+            m.put("team_name", names.get(r.teamId()));
+            m.put("deleted_at", OnCallRoutineWire.z(r.deletedAt()));
+            m.put("deleted_by_name", r.deletedByName());
+            m.put("template_version", r.templateVersion());
+            m.put("tasks_active", r.tasksActive());
+            m.put("module_visible", OnCallRoutineVisibility.visible(r.teamId()));
+            m.put("can_restore", canRestore(session, r.teamId()));
+            rows.add(m);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("success", true);
+        body.put("data", rows);
+        return ResponseEntity.ok(body);
+    }
+
+    private boolean canRestore(HttpSession session, Long teamId) {
+        if (permissionService == null) return false;
+        try {
+            return OnCallRoutineController.canDeleteRoutine(session, permissionService, teamId);
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     // ── Yardımcılar ──────────────────────────────────────────────────────────────────────────────

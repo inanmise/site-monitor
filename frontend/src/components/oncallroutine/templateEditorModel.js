@@ -48,7 +48,7 @@ export const MONTHLY_RULES = Object.freeze(['FIRST_WORKDAY', 'LAST_WORKDAY', 'DA
 export const WEEKDAYS = Object.freeze([1, 2, 3, 4, 5, 6, 7])
 export const NTHS = Object.freeze([1, 2, 3, 4, 5])
 /** Kayıt kaynağı ipucu (sunucu sürüm satırına yazar). */
-export const SAVE_SOURCES = Object.freeze(['EDITOR', 'IMPORT', 'SAMPLE', 'RESTORE'])
+export const SAVE_SOURCES = Object.freeze(['EDITOR', 'IMPORT', 'SAMPLE', 'RESTORE', 'FRESH'])
 export const DEFAULT_WEEKDAY = 5
 export const ID_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/
 const HM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/
@@ -102,9 +102,31 @@ const intOrNull = (v) => {
 }
 const hmOrNull = (v) => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null)
 
-/** Görev biçimi (eksik alanlar varsayılanla). Bilinmeyen anahtarlar düşer. */
+/** Görev başına en çok ilgili kişi (sunucu OnCallRoutineCodes.MAX_TASK_CONTACTS). */
+export const TASK_CONTACTS_MAX = 10
+
+/**
+ * Görevin "ilgili kişileri" (Kişiye bildir Z2, 2026-12-02): opak kimlikler (sayıya ÇEVRİLMEZ), tekrarsız, sıra korunur.
+ * Sunucu en çok 10 kabul eder; fazlası doğrulamada hata olur (sessizce kesilmez).
+ */
+export function contactIdsOf(t) {
+  const raw = Array.isArray(t?.contact_user_ids) ? t.contact_user_ids : []
+  const seen = new Set()
+  const out = []
+  for (const v of raw) {
+    if (v == null || (typeof v !== 'string' && typeof v !== 'number')) continue
+    const k = String(v).trim()
+    if (!k || seen.has(k)) continue
+    seen.add(k)
+    out.push(v)
+  }
+  return out
+}
+
+/** Görev biçimi (eksik alanlar varsayılanla). Bilinmeyen anahtarlar düşer; ilgili kişiler yalnız varsa taşınır. */
 export function normalizeTask(t) {
   const freq = FREQUENCIES.includes(t?.frequency) ? t.frequency : 'DAILY'
+  const contacts = contactIdsOf(t)
   return {
     id: strOr(t?.id),
     title: strOr(t?.title),
@@ -122,6 +144,7 @@ export function normalizeTask(t) {
     nth: intOrNull(t?.nth),
     window_from: hmOrNull(t?.window_from),
     window_to: hmOrNull(t?.window_to),
+    ...(contacts.length ? { contact_user_ids: contacts } : {}),
   }
 }
 
@@ -186,6 +209,7 @@ export function toWire(tpl) {
         nth: rule === 'NTH_WEEKDAY' ? intOrNull(t.nth) : null,
         window_from: hmOrNull(t.window_from),
         window_to: hmOrNull(t.window_to),
+        ...(contactIdsOf(t).length ? { contact_user_ids: contactIdsOf(t) } : {}),
       }
     }),
   }))
@@ -522,6 +546,7 @@ export function validateTemplate(tpl, limits = DEFAULT_LIMITS, { signalKeys = nu
       else if (new Set(sig).size !== sig.length || (known && sig.some((k) => !known.has(k)))) {
         errors[`${tp}.signals`] = err('or.tpl.v.signalUnknown')
       }
+      if (contactIdsOf(t).length > TASK_CONTACTS_MAX) errors[`${tp}.contact_user_ids`] = err('or.tpl.v.contactsMax', [TASK_CONTACTS_MAX])
     }
   }
   if (badIds && !errors.template) errors.template = err('or.tpl.v.ids')
@@ -674,6 +699,7 @@ export function taskSummary(task) {
     signals: (task.signals || []).length,
     description: !!strOr(task.description).trim(),
     window: !!(hmOrNull(task.window_from) || hmOrNull(task.window_to)),
+    ...(contactIdsOf(task).length ? { contacts: contactIdsOf(task).length } : {}),
   }
 }
 
@@ -724,9 +750,26 @@ const boolOr = (v, d) => (typeof v === 'boolean' ? v : d)
 export const isHm = (v) => typeof v === 'string' && HM_RE.test(v.trim())
 
 /** Gevşek okuma: geçersiz değer → varsayılan (sunucunun okuma kuralı). Her zaman tam, bağımsız bir nesne döner. */
+/** Takımın hazır mesaj kalıpları (Kişiye bildir Z7): en çok 10, kalıp başına 120 karakter (sunucu OnCallRoutineCodes). */
+export const MESSAGE_TEMPLATES_MAX = 10
+export const MESSAGE_TEMPLATE_MAX_CHARS = 120
+
+/** Kayıtlı kalıplar: metin, kırpılmış, boş değil, tekrarsız. */
+export function messageTemplatesOf(raw) {
+  const list = Array.isArray(raw?.message_templates) ? raw.message_templates : []
+  const out = []
+  for (const x of list) {
+    if (typeof x !== 'string') continue
+    const v = x.trim()
+    if (v && !out.includes(v)) out.push(v)
+  }
+  return out
+}
+
 export function normalizeSettings(raw) {
   const r = raw && typeof raw === 'object' ? raw : {}
   const d = DEFAULT_SETTINGS
+  const templates = messageTemplatesOf(r)
   const wd = Array.isArray(r.workdays)
     ? [...new Set(r.workdays.filter((x) => Number.isInteger(x) && x >= 1 && x <= 7))].sort((a, b) => a - b)
     : null
@@ -751,6 +794,7 @@ export function normalizeSettings(raw) {
     },
     completion_notice: notice('completion_notice'),
     handover_notice: notice('handover_notice'),
+    ...(templates.length ? { message_templates: templates } : {}),
   }
 }
 
@@ -786,6 +830,10 @@ export function settingsPatch(base, form) {
     if (Object.keys(sub).length) out[k] = sub
   }
   if (out.reminders?.times) out.reminders.times = [...new Set(out.reminders.times.filter(Boolean))]
+  // Mesaj kalıpları (Z7): boş satırlar gönderilmez; yalnız gerçekten değiştiyse (sunucu yönetici kapısı ister)
+  const bt = messageTemplatesOf(b)
+  const ft = (Array.isArray(f.message_templates) ? f.message_templates : []).map((x) => String(x ?? '').trim()).filter(Boolean)
+  if (JSON.stringify(bt) !== JSON.stringify(ft)) out.message_templates = ft
   return out
 }
 
@@ -806,6 +854,12 @@ export function validateSettings(form, patch = null) {
     if (!p[k]) continue
     const n = f[k] || {}
     if (n.enabled && !n.mail && !n.push) out[`settings.${k}.mail`] = err('or.set.v.channelRequired')
+  }
+  if ('message_templates' in p) {
+    const rows = (f.message_templates || []).map((x) => String(x ?? '').trim()).filter(Boolean)
+    if (rows.length > MESSAGE_TEMPLATES_MAX) out['settings.message_templates'] = err('or.set.v.templatesMax', [MESSAGE_TEMPLATES_MAX])
+    else if (rows.some((x) => x.length > MESSAGE_TEMPLATE_MAX_CHARS)) out['settings.message_templates'] = err('or.set.v.templateTooLong', [MESSAGE_TEMPLATE_MAX_CHARS])
+    else if (new Set(rows).size !== rows.length) out['settings.message_templates'] = err('or.set.v.templateDuplicate')
   }
   return out
 }

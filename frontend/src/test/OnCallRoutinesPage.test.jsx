@@ -446,3 +446,49 @@ describe('OnCallRoutinesPage — kaydedilmemiş değişiklik', () => {
     expect(slot('or-page').dataset.team).toBe(String(TEAM_ID))
   })
 })
+
+describe('OnCallRoutinesPage — silinmiş rutin (2026-12-02)', () => {
+  const DELETED = { at: '2026-12-01T07:30:00Z', by_name: 'Mehmet Can Öztürk (Dijital Kanallar / Müdür Yardımcısı)', can_restore: true }
+  const withTeam = (over) => ok(buildOverview({ teams: [buildOverviewTeam(over)] }))
+
+  it('silinmiş rutin: üstte silinme bandı; çalışma izni olmasa da "salt okunur" bandı ayrıca çizilmez', async () => {
+    overview().mockImplementation(() => Promise.resolve(withTeam({ can_work: false, can_edit_template: false, deleted: DELETED })))
+    await renderPage()
+    expect(slot('or-deleted')).not.toBeNull()
+    expect(slot('or-deleted-restore')).not.toBeNull()
+    expect(slot('or-readonly')).toBeNull()
+  })
+
+  it.each([
+    ['silinmemiş (null)', { deleted: null }],
+    ['alan yok (eski sunucu)', {}],
+  ])('%s → silinme bandı yok', async (_n, over) => {
+    overview().mockImplementation(() => Promise.resolve(withTeam(over)))
+    await renderPage()
+    expect(slot('or-deleted')).toBeNull()
+  })
+
+  it('geri getirince genel bakış yeniden okunur ve görünüm yeniden bağlanır (gün sayfası tazelenir)', async () => {
+    overview().mockImplementationOnce(() => Promise.resolve(withTeam({ can_work: false, deleted: DELETED })))
+      .mockImplementation(() => Promise.resolve(withTeam({ deleted: null })))
+    api.oncallRoutines.restoreRoutine.mockResolvedValue(ok({ changed: true, deleted: false }))
+    await renderPage()
+    const before = slot('stub-day')
+    fireEvent.click(slot('or-deleted-restore'))
+    await waitFor(() => expect(slot('or-deleted')).toBeNull())
+    expect(overview()).toHaveBeenCalledTimes(2)
+    expect(slot('stub-day')).not.toBe(before)
+  })
+
+  it('sıfırdan başlayınca şablon görünümüne geçilir', async () => {
+    overview().mockImplementationOnce(() => Promise.resolve(withTeam({ can_work: false, deleted: DELETED })))
+      .mockImplementation(() => Promise.resolve(withTeam({ deleted: null, configured: false, tasks_active: 0 })))
+    api.oncallRoutines.startFresh.mockResolvedValue(ok({ changed: true, template_version: 5 }))
+    await renderPage()
+    fireEvent.click(slot('or-deleted-fresh'))
+    const box = await waitFor(() => { const c = slot('alert-dialog-content'); expect(c).not.toBeNull(); return c })
+    fireEvent.click(within(box).getAllByRole('button').at(-1))
+    await waitFor(() => expect(slot('or-page').dataset.view).toBe('template'))
+    expect(api.oncallRoutines.startFresh).toHaveBeenCalledWith(TEAM_ID)
+  })
+})
