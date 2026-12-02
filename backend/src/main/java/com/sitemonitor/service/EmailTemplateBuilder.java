@@ -1061,7 +1061,8 @@ public class EmailTemplateBuilder {
         }
         addIf(out, "Son Başarılı Sinyal", hbTimeText(strCtx(c, "last_success_at")));
         addIf(out, "Son Sinyal", hbSignalLabel(strCtx(c, "last_signal")));
-        addIf(out, "Son Kaynak IP", strCtx(c, "last_source_ip"));
+        // Sinyal kaynağının IP'si / tarayıcısı BİLEREK yok (2026-12-03): kimlik izidir (IdentityMask) — posta takıma gider,
+        // iz yalnız global yönetici + AUDIT'e görünür (izleme ekranı, kontrol geçmişi).
         addIf(out, "Doğrulama", confirmationText(c));
     }
 

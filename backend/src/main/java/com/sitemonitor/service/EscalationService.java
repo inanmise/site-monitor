@@ -121,7 +121,7 @@ public class EscalationService {
     private com.sitemonitor.repository.DbQueryCheckRepository dbQueryCheckRepo;
     /**
      * Nabız izlemesi (12. tür, 2026-11-26): alarm / çözüm postasının GÖNDERİM ANINDAKİ canlı değerleri (son başarı, son sinyal,
-     * kaynak IP, zamanlama metni; çözümde varış ve gecikme). Alan enjeksiyonu + isteğe bağlı: elle kurulan testlerde yoksa posta
+     * zamanlama metni; çözümde varış ve gecikme — kimlik izi, ör. kaynak IP, HİÇ). Alan enjeksiyonu + isteğe bağlı: elle kurulan testlerde yoksa posta
      * alarm anı bağlamıyla gider. Anahtar / ipucu kolonları ASLA okunmaz.
      */
     @Autowired(required = false)
@@ -4330,13 +4330,17 @@ public class EscalationService {
     }
 
     /**
-     * Alarm / eskalasyon / yeniden uyarı / elle gönderim postasının CANLI nabız değerleri: izlemenin amacı, zamanlama metni, son
-     * başarı, son sinyal, son kaynak IP — GÖNDERİM ANINDAKİ izleme satırından (günler sonraki yeniden uyarı da güncel durumu
-     * söyler). Beklenen / en geç an ve kaçırılan dönem alarm anı bağlamından kalır. Anahtar, anahtar ipucu ve işin iletisi
-     * BURADAN EKLENMEZ (ileti yalnız FAIL alarmının kendi bağlamında, alımda maskelenmiş). Okunamazsa bağlam olduğu gibi kalır.
+     * Alarm / eskalasyon / yeniden uyarı / elle gönderim / zamanlı eskalasyon adımı postasının CANLI nabız değerleri: izlemenin
+     * amacı, zamanlama metni, son başarı, son sinyal — GÖNDERİM ANINDAKİ izleme satırından (günler sonraki yeniden uyarı da güncel
+     * durumu söyler). Beklenen / en geç an ve kaçırılan dönem alarm anı bağlamından kalır. Anahtar, anahtar ipucu ve işin iletisi
+     * BURADAN EKLENMEZ (ileti yalnız FAIL alarmının kendi bağlamında, alımda maskelenmiş). Kimlik izi (kaynak IP, tarayıcı —
+     * {@code IdentityMask.FIELDS}) postaya HİÇ girmez (koordinatör kararı 2026-12-03: posta takıma gider, iz yalnız global yönetici
+     * + AUDIT'e görünür): eski bir bağlamda kalmış olsa da silinir. Okunamazsa bağlam (iz alanları atılmış) olduğu gibi kalır.
      */
     void withHeartbeatLiveValues(Map<String, Object> ctx) {
-        if (ctx == null || heartbeatMonitorRepo == null) return;
+        if (ctx == null) return;
+        stripHeartbeatIdentityTrace(ctx);
+        if (heartbeatMonitorRepo == null) return;
         Long id = heartbeatMonitorId(ctx);
         if (id == null) return;
         try {
@@ -4350,10 +4354,21 @@ public class EscalationService {
             if (m.getLastSuccessMs() != null)
                 ctx.put("last_success_at", com.sitemonitor.service.heartbeat.HeartbeatAlarmText.iso(m.getLastSuccessMs()));
             if (m.getLastSignal() != null) ctx.put("last_signal", m.getLastSignal());
-            if (m.getLastSourceIp() != null && !m.getLastSourceIp().isBlank()) ctx.put("last_source_ip", m.getLastSourceIp());
         } catch (Exception e) {
             log.debug("Nabız postası canlı değerleri okunamadı (izleme #{}): {}", id, e.toString());
         }
+    }
+
+    /**
+     * Nabız postası bağlamından kimlik izi alanlarını atar ({@code IdentityMask.FIELDS}: kaynak IP, tarayıcı, konum …). Posta
+     * şablonu bunları zaten okumaz; bu, eski bir pod'un ya da gelecekteki bir satırın bağlama koyduğu izin de postaya
+     * girmemesinin ikinci kilididir.
+     */
+    static void stripHeartbeatIdentityTrace(Map<String, Object> ctx) {
+        if (ctx == null) return;
+        try {
+            ctx.keySet().removeAll(com.sitemonitor.controller.IdentityMask.FIELDS);
+        } catch (UnsupportedOperationException ignore) { /* değişmez harita: kopya üzerinden çalışan yollar ayrıca atar */ }
     }
 
     /**
@@ -4362,7 +4377,11 @@ public class EscalationService {
      * değişikliğiyle kapanan alarmda eski bir sinyal "varış" sanılmaz. Okunamazsa bağlam aynen döner.
      */
     Map<String, Object> withHeartbeatResolvedValues(Map<String, Object> ctx, String alertType) {
-        if (ctx == null || heartbeatMonitorRepo == null || !isHeartbeat(alertType)) return ctx;
+        if (ctx == null || !isHeartbeat(alertType)) return ctx;
+        // Kimlik izi çözüm postasına da girmez (2026-12-03) — paylaşılan haritayı değiştirmemek için kopya üzerinde.
+        ctx = new LinkedHashMap<>(ctx);
+        stripHeartbeatIdentityTrace(ctx);
+        if (heartbeatMonitorRepo == null) return ctx;
         Long id = heartbeatMonitorId(ctx);
         if (id == null) return ctx;
         try {
@@ -4629,7 +4648,7 @@ public class EscalationService {
         // Olay kimliği: e-postadaki "Olay detayını görüntüle / Olaya yorum yap" derin linklerini besler.
         // put (putIfAbsent DEĞİL): saklanmış eski bir anlık görüntüdeki bayat kimlik canlı olayı ezmesin.
         if (alertEventId != null) enrichedCtx.put("alert_event_id", alertEventId);
-        // Nabız (2026-11-26): son başarı / son sinyal / kaynak IP / zamanlama metni GÖNDERİM ANINDAKİ izleme satırından.
+        // Nabız (2026-11-26): son başarı / son sinyal / zamanlama metni GÖNDERİM ANINDAKİ izleme satırından; kimlik izi (kaynak IP) atılır.
         if (isHeartbeat(alertType)) withHeartbeatLiveValues(enrichedCtx);
         // Envanter bağlamı — YALNIZ sertifika alarmlarında. Sertifikayı kimin nasıl yenileyeceğini
         // belirleyen operasyonel bayraklar (Netscaler/WAF/sunucuda değiştirilecek...) ve takımın kendi
@@ -6326,9 +6345,9 @@ public class EscalationService {
                                  "inventory_id",
                                  // Nabız (12. tür, 2026-11-26): HeartbeatAlarmText.CTX_KEYS — "purpose", "duration_ms" yukarıda zaten
                                  // var. İşin iletisi (hb_message) yalnız FAIL bağlamında, alımda maskelenmiş, ≤ 200; anahtar / ipucu
-                                 // HİÇBİR bağlam anahtarında yoktur (kapı: HeartbeatAlertMailTest). last_source_ip BİLEREK
-                                 // YOK (2026-12-03): kimlik izidir (IdentityMask), saklanan context_json ise alarm uçlarında
-                                 // maskesiz döner — posta onu gönderim anında izleme satırından okur (withHeartbeatLiveValues).
+                                 // HİÇBİR bağlam anahtarında yoktur (kapı: HeartbeatAlertMailTest). Son kaynak IP / tarayıcı
+                                 // (kimlik izi, IdentityMask) ne bağlamda ne postada yer alır (2026-12-03): saklanan context_json
+                                 // alarm uçlarında maskesiz döner, posta ise takıma gider.
                                  "hb_state", "expected_at", "deadline_at", "last_success_at", "last_signal", "missed_periods",
                                  "schedule_text", "run_started_at", "max_runtime_seconds", "exit_code", "hb_message",
                                  "late_by_seconds", "run_id");

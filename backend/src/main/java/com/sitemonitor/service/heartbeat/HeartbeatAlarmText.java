@@ -23,19 +23,19 @@ public final class HeartbeatAlarmText {
 
     /**
      * Alarm bağlamı anahtarları — tarama yazar, posta / 7/24 / alarm ayrıntısı okur ({@code EscalationService}
-     * {@code RESOLVED_CONTEXT_KEYS} bunları saklar — {@link #CTX_LAST_SOURCE_IP} HARİÇ: kimlik izidir, saklanan
-     * {@code context_json} alarm uçlarında maskesiz döner; posta değeri gönderim anında izleme satırından okur, 2026-12-03).
+     * {@code RESOLVED_CONTEXT_KEYS} bunların hepsini saklar). Sinyal kaynağının IP'si / tarayıcısı BİLEREK yok (2026-12-03):
+     * kimlik izidir ({@code IdentityMask}) — saklanan {@code context_json} alarm uçlarında maskesiz döner, posta takıma gider.
      * İleti ({@link #CTX_MESSAGE}) yalnız FAIL'de, ≤ 200, alımda maskelenmiş.
      */
     public static final String CTX_STATE = "hb_state", CTX_EXPECTED_AT = "expected_at", CTX_DEADLINE_AT = "deadline_at",
             CTX_LAST_SUCCESS_AT = "last_success_at", CTX_LAST_SIGNAL = "last_signal", CTX_MISSED = "missed_periods",
             CTX_SCHEDULE_TEXT = "schedule_text", CTX_RUN_STARTED_AT = "run_started_at",
             CTX_MAX_RUNTIME = "max_runtime_seconds", CTX_EXIT_CODE = "exit_code", CTX_MESSAGE = "hb_message",
-            CTX_LATE_BY = "late_by_seconds", CTX_PURPOSE = "purpose", CTX_LAST_SOURCE_IP = "last_source_ip",
+            CTX_LATE_BY = "late_by_seconds", CTX_PURPOSE = "purpose",
             CTX_RUN_ID = "run_id", CTX_DURATION_MS = "duration_ms";
     public static final List<String> CTX_KEYS = List.of(CTX_STATE, CTX_EXPECTED_AT, CTX_DEADLINE_AT, CTX_LAST_SUCCESS_AT,
             CTX_LAST_SIGNAL, CTX_MISSED, CTX_SCHEDULE_TEXT, CTX_RUN_STARTED_AT, CTX_MAX_RUNTIME, CTX_EXIT_CODE, CTX_MESSAGE,
-            CTX_LATE_BY, CTX_PURPOSE, CTX_LAST_SOURCE_IP, CTX_RUN_ID, CTX_DURATION_MS);
+            CTX_LATE_BY, CTX_PURPOSE, CTX_RUN_ID, CTX_DURATION_MS);
     /** Bağlamdaki iletinin üst sınırı (karakter). */
     public static final int CTX_MESSAGE_MAX = 200;
 

@@ -542,7 +542,6 @@ final class EmailSamples {
                 com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CTX_MISSED, 2,
                 com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CTX_LAST_SUCCESS_AT, "2026-09-24T23:06:40",
                 com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CTX_LAST_SIGNAL, "SUCCESS",
-                com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CTX_LAST_SOURCE_IP, "10.20.30.40",
                 "monitor_confirm_attempts", 1, "team_name", "Takım A", "alert_event_id", 97L);
     }
 

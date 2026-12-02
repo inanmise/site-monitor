@@ -199,10 +199,7 @@ class IdentityMaskGateTest {
             "AlarmFeedAdminController.java", "alarm akışı çağrı günlüğü: IP / user-agent kişinin değil DIŞ sistemin (izleme "
                     + "ekibi sunucusu); uç yalnız global yönetici (requireGlobal) — maskenin koruduğu görüntüleyici yok",
             "AuditService.java", "fallbackJson yalnız pod içindeki denetim yedek DOSYASININ satırını yazar (veritabanı yazılamazken; "
-                    + "yeniden oynatılıp audit_log'a girer) — hiçbir API yanıtı değil, maskenin koruduğu görüntüleyici yok",
-            "EscalationService.java", "withHeartbeatLiveValues nabız POSTASININ gönderim anı bağlamıdır (takım adresi / kişiler); "
-                    + "last_source_ip RESOLVED_CONTEXT_KEYS'te YOK — saklanan context_json'a (alarm uçları) girmez "
-                    + "(HeartbeatAlertMailTest.snapshotWhitelistHasNoKeyMaterial)");
+                    + "yeniden oynatılıp audit_log'a girer) — hiçbir API yanıtı değil, maskenin koruduğu görüntüleyici yok");
 
     @Test
     @DisplayName("kaynak kapısı: kimlik izini Map satırına koyan her denetleyici / servis IdentityMask'ten geçer (ya da gerekçeli istisna)")

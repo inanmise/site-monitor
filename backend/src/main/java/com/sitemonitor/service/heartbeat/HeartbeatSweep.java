@@ -501,7 +501,7 @@ public class HeartbeatSweep {
         putIf(ctx, HeartbeatAlarmText.CTX_LAST_SUCCESS_AT, HeartbeatAlarmText.iso(m.getLastSuccessMs()));
         putIf(ctx, HeartbeatAlarmText.CTX_LAST_SIGNAL, m.getLastSignal());
         putIf(ctx, HeartbeatAlarmText.CTX_SCHEDULE_TEXT, HeartbeatAlarmText.scheduleText(HeartbeatSchedule.specOf(m)));
-        putIf(ctx, HeartbeatAlarmText.CTX_LAST_SOURCE_IP, m.getLastSourceIp());
+        // Son kaynak IP BİLEREK yok (2026-12-03): kimlik izidir — alarm bağlamı posta / 7/24 / alarm ayrıntısına gider.
         return ctx;
     }
 

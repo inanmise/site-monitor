@@ -11,10 +11,12 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -36,6 +38,12 @@ class HeartbeatAlertMailTest {
     /** Bağlama sızmış varsayımsal anahtar / ipucu — şablon bunları OKUMAMALI. */
     private static final String STRAY_KEY = "hbk_Q2xhdWRlU2VjcmV0S2V5VmFsdWVfMTIzNDU2Nzg5MA";
     private static final String STRAY_HINT = "hbk_Q2xh";
+    /** Bağlama sızmış varsayımsal kimlik izi (eski bir yapı ya da gelecekteki bir hata) — HİÇBİR posta okumamalı (2026-12-03). */
+    private static final String STRAY_IP = "10.20.30.40";
+    private static final String STRAY_SIGNAL_IP = "198.51.100.88";
+    private static final String STRAY_UA = "GateCron/7.3 (yedek-sunucusu)";
+    /** İzleme satırındaki son kaynak IP (canlı değer yolu bunu okuyabilirdi) — postada YOK. */
+    private static final String ROW_IP = "203.0.113.45";
 
     @BeforeEach
     void setUp() {
@@ -53,7 +61,10 @@ class HeartbeatAlertMailTest {
         c.put(HeartbeatAlarmText.CTX_SCHEDULE_TEXT, "Cron 0 2 * * * · tatillerde beklenmez (İstanbul saati)");
         c.put(HeartbeatAlarmText.CTX_LAST_SUCCESS_AT, "2026-11-25T23:04:10");   // 26.11 02:04 İstanbul
         c.put(HeartbeatAlarmText.CTX_LAST_SIGNAL, "SUCCESS");
-        c.put(HeartbeatAlarmText.CTX_LAST_SOURCE_IP, "10.20.30.40");
+        // Başıboş kimlik izi — hiçbir posta satırı bunları okumaz (2026-12-03)
+        c.put("last_source_ip", STRAY_IP);
+        c.put("source_ip", STRAY_SIGNAL_IP);
+        c.put("user_agent", STRAY_UA);
         // Başıboş anahtar / ipucu — hiçbir satır bunları okumaz
         c.put("key_hint", STRAY_HINT);
         c.put("heartbeat_key", STRAY_KEY);
@@ -106,6 +117,12 @@ class HeartbeatAlertMailTest {
         return new EmailTemplateBuilder.AlertMail(type, "HIGH", "Gece yedeği", msg, null, ctx, "SY-Takım A");
     }
 
+    /** Kimlik izi (kaynak IP, tarayıcı) postanın HİÇBİR yerinde — etiket de değer de yok (2026-12-03). */
+    private static void noIdentityTrace(String out) {
+        assertThat(out).doesNotContain(STRAY_IP).doesNotContain(STRAY_SIGNAL_IP).doesNotContain(STRAY_UA)
+                .doesNotContain(ROW_IP).doesNotContain("Kaynak IP").doesNotContain("Source IP").doesNotContain("GateCron");
+    }
+
     private static void noKeyAnywhere(String out) {
         assertThat(out).doesNotContain("hbk_").doesNotContain(STRAY_KEY).doesNotContain(STRAY_HINT)
                 .doesNotContain("X-Heartbeat-Key").doesNotContain("/api/public/heartbeat");
@@ -130,7 +147,7 @@ class HeartbeatAlertMailTest {
                 "Zamanlama", "Cron 0 2 * * *",
                 "Sorun", "Beklenen sinyal gelmedi (beklenen 05:00, en geç 05:15)",
                 "Beklenen An", "En Geç", "05:15", "Gecikme", "30 dk", "Kaçırılan Dönem",
-                "Son Başarılı Sinyal", "Son Sinyal", "Başarılı (iş tamamlandı)", "Son Kaynak IP", "10.20.30.40",
+                "Son Başarılı Sinyal", "Son Sinyal", "Başarılı (iş tamamlandı)",
                 "Zamanlanmış işin çalışıp çalışmadığını kontrol edin");
         assertThat(html).contains("Nabız İzleme").contains("Zamanlanmış İş Sinyali Gecikti")
                 .doesNotContain("Sertifika İzleme").doesNotContain("CA/PKI").doesNotContain("[HB_");
@@ -140,6 +157,8 @@ class HeartbeatAlertMailTest {
         assertThat(text).contains("tab=heartbeat&monitor=17");
         noKeyAnywhere(html);
         noKeyAnywhere(text);
+        noIdentityTrace(html);
+        noIdentityTrace(text);
     }
 
     @Test
@@ -275,13 +294,106 @@ class HeartbeatAlertMailTest {
                     .doesNotContain("public_id").doesNotContain("key_hash");
         }
         List<String> missing = HeartbeatAlarmText.CTX_KEYS.stream()
-                .filter(k -> !HeartbeatAlarmText.CTX_LAST_SOURCE_IP.equals(k))
                 .filter(k -> !EscalationService.RESOLVED_CONTEXT_KEYS.contains(k)).toList();
         assertThat(missing).as("snapshot'ta saklanmayan nabız bağlam anahtarları").isEmpty();
-        // Kimlik izi (2026-12-03): son kaynak IP saklanan alarm bağlamına (context_json — alarm uçlarında maskesiz döner) GİRMEZ
-        assertThat(EscalationService.RESOLVED_CONTEXT_KEYS).doesNotContain(HeartbeatAlarmText.CTX_LAST_SOURCE_IP);
+        // Kimlik izi (2026-12-03): nabız bağlam anahtarlarında da, saklanan alarm bağlamında (context_json — alarm uçlarında
+        // maskesiz döner) da kimlik izi alanı YOK
+        for (String f : com.sitemonitor.controller.IdentityMask.FIELDS) {
+            assertThat(HeartbeatAlarmText.CTX_KEYS).as("kimlik izi alanı nabız bağlamında: %s", f).doesNotContain(f);
+        }
         for (String f : com.sitemonitor.controller.IdentityMask.FIELDS) {
             assertThat(EscalationService.RESOLVED_CONTEXT_KEYS).as("kimlik izi alanı snapshot'ta: %s", f).doesNotContain(f);
         }
+    }
+
+    // ── Kimlik izi hiçbir posta yolunda yok (koordinatör kararı 2026-12-03) ────────────────────────────────────
+
+    /** Türün alarm anı bağlamı (başıboş kimlik izi dahil) — her çağrıda taze kopya. */
+    private static Map<String, Object> ctxOf(String type) {
+        if (EscalationService.TYPE_HEARTBEAT_FAIL.equals(type)) return failCtx();
+        if (EscalationService.TYPE_HEARTBEAT_OVERRUN.equals(type)) return overrunCtx();
+        return lateCtx();
+    }
+
+    /** Gönderim anında okunan izleme satırı: son kaynak IP'si DOLU — canlı değer yolu onu postaya taşımamalı. */
+    private static EscalationService liveService() {
+        com.sitemonitor.model.HeartbeatMonitor row = new com.sitemonitor.model.HeartbeatMonitor();
+        row.setId(17L);
+        row.setName("Gece yedeği");
+        row.setPurpose("CANLI-AMAC gece yedeği");
+        row.setLastSignal("SUCCESS");
+        long t = Instant.parse("2026-11-26T02:47:00Z").toEpochMilli();
+        row.setLastSuccessMs(t);
+        row.setLastTerminalMs(t);
+        row.setLastSourceIp(ROW_IP);
+        com.sitemonitor.repository.HeartbeatMonitorRepository repo =
+                org.mockito.Mockito.mock(com.sitemonitor.repository.HeartbeatMonitorRepository.class);
+        when(repo.findById(17L)).thenReturn(Optional.of(row));
+        EscalationService es = org.mockito.Mockito.mock(EscalationService.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        ReflectionTestUtils.setField(es, "heartbeatMonitorRepo", repo);
+        return es;
+    }
+
+    @Test
+    @DisplayName("kimlik izi (kaynak IP, tarayıcı) HİÇBİR nabız posta yolunda yok — açılış, eskalasyon, yeniden hatırlatma, elle "
+            + "yeniden gönderim, zamanlı eskalasyon adımı ve çözüm; üç tür, HTML ve düz metin")
+    void noIdentityTraceOnAnyMailPath() {
+        // Bu tetikleyicilerin hepsi postayı aynı yoldan kurar: canlı değerler (sendCombinedAlert ve zamanlı adım
+        // withHeartbeatLiveValues'u çağırır) → EmailTemplateBuilder.buildHtml / buildText; çözüm ise
+        // withHeartbeatResolvedValues → buildResolvedHtml / buildResolvedText.
+        List<String> triggers = List.of("INITIAL", "ESCALATION", "DAILY_REALERT", "MANUAL", "ESCALATION_STEP", "RESOLUTION");
+        EscalationService es = liveService();
+        for (String type : EscalationService.HEARTBEAT_ALERT_TYPES) {
+            for (String trigger : triggers) {
+                String html;
+                String text;
+                if ("RESOLUTION".equals(trigger)) {
+                    Map<String, Object> ctx = es.withHeartbeatResolvedValues(ctxOf(type), type);
+                    for (String f : com.sitemonitor.controller.IdentityMask.FIELDS) {
+                        assertThat(ctx).as("%s/%s çözüm bağlamında %s", type, trigger, f).doesNotContainKey(f);
+                    }
+                    assertThat(ctx).as("%s pozitif kontrol: canlı çözüm değeri okundu", type)
+                            .containsKey("resolved_hb_arrival_at");
+                    html = b.buildResolvedHtml("Gece yedeği", type, "Sistem (otomatik)", "2026-11-26T02:47:30",
+                            "2026-11-26T02:15:20", ctx, "SY-Takım A");
+                    text = b.buildResolvedText("Gece yedeği", type, "Sistem (otomatik)", "2026-11-26T02:47:30",
+                            "2026-11-26T02:15:20", ctx);
+                } else {
+                    Map<String, Object> ctx = ctxOf(type);
+                    es.withHeartbeatLiveValues(ctx);
+                    for (String f : com.sitemonitor.controller.IdentityMask.FIELDS) {
+                        assertThat(ctx).as("%s/%s posta bağlamında %s", type, trigger, f).doesNotContainKey(f);
+                    }
+                    var m = mail(type, ctx);
+                    html = b.buildHtml(m);
+                    text = b.buildText(m);
+                    // Pozitif kontrol: canlı değer yolu GERÇEKTEN izleme satırını okudu (amaç oradan geldi)
+                    assertThat(html).as("%s/%s canlı amaç", type, trigger).contains("CANLI-AMAC gece yedeği");
+                    assertThat(m.message()).as("%s/%s ileti", type, trigger).doesNotContain(ROW_IP)
+                            .doesNotContain(STRAY_IP).doesNotContain(STRAY_UA);
+                }
+                noIdentityTrace(html);
+                noIdentityTrace(text);
+                noKeyAnywhere(html);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("çözüm bağlamı kopya üzerinde temizlenir — saklanan / paylaşılan alarm bağlamı haritası değişmez")
+    void resolvedValuesNeverMutateTheSharedContext() {
+        EscalationService es = liveService();
+        Map<String, Object> shared = lateCtx();
+        Map<String, Object> before = new LinkedHashMap<>(shared);
+        Map<String, Object> out = es.withHeartbeatResolvedValues(shared, EscalationService.TYPE_HEARTBEAT_LATE);
+        assertThat(shared).isEqualTo(before);
+        assertThat(out).isNotSameAs(shared).doesNotContainKey("last_source_ip").doesNotContainKey("user_agent");
+        // İzleme deposu yoksa (elle kurulan servis) da iz atılır
+        EscalationService bare = org.mockito.Mockito.mock(EscalationService.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        Map<String, Object> live = lateCtx();
+        bare.withHeartbeatLiveValues(live);
+        assertThat(live).doesNotContainKey("last_source_ip").doesNotContainKey("source_ip").doesNotContainKey("user_agent");
+        assertThat(bare.withHeartbeatResolvedValues(lateCtx(), EscalationService.TYPE_HEARTBEAT_FAIL))
+                .doesNotContainKey("last_source_ip");
     }
 }
