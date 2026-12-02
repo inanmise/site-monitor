@@ -94,16 +94,34 @@ function measureRail(page) {
         }
       }
     }
-    // Halka (göstergenin kutusu) ile metin sütunu yatayda ancak alt alta dizildiyse kesişebilir
-    const ring = prog.querySelector('svg')?.closest('div')
+    // Halkanın KENDİSİ (SVG) ölçülür — kutusu değil: App.css `.wr-gauge` SVG'yi akıştan çıkarır, boyutsuz kutu 0 × 0
+    // kalır ve kutuyla ölçmek çakışmayı görmez (2026-12-02: v20.228.1'deki ölçüm bu yüzden kaçırdı).
+    const svg = prog.querySelector('svg')
+    const box = prog.querySelector('[data-slot="or-progress-gauge"]')
     const text = prog.querySelector('[data-slot="or-progress-text"]')?.parentElement
-    let ringTextOverlap = false
-    if (ring && text) {
-      const a = r(ring)
+    // Ortadaki etiket iki satır ("3/14", "%21") — ikisinin birleşik kutusu ölçülür
+    const parts = box ? [...box.querySelectorAll('span[aria-hidden="true"] > span')].map(r) : []
+    const label = parts.length ? {
+      left: Math.min(...parts.map((p) => p.left)), right: Math.max(...parts.map((p) => p.right)),
+      top: Math.min(...parts.map((p) => p.top)), bottom: Math.max(...parts.map((p) => p.bottom)),
+    } : null
+    let ringTextOverlap = true
+    let gauge = null
+    if (svg && box && text && label) {
+      const a = r(svg)
       const b = r(text)
       const horiz = a.left < b.right - 1 && b.left < a.right - 1
       const vert = a.top < b.bottom - 1 && b.top < a.bottom - 1
       ringTextOverlap = horiz && vert
+      const k = r(box)
+      const l = label
+      gauge = {
+        svg: { w: a.width, h: a.height },
+        box: { w: k.width, h: k.height },
+        // etiketin merkezi halkanın merkezinden en çok bu kadar sapar (yatay / dikey, px)
+        dx: Math.abs((l.left + l.right) / 2 - (a.left + a.right) / 2),
+        dy: Math.abs((l.top + l.bottom) / 2 - (a.top + a.bottom) / 2),
+      }
     }
     const overflowingButtons = []
     for (const btn of [...resp.querySelectorAll('button'), ...prog.querySelectorAll('button')]) {
@@ -116,6 +134,7 @@ function measureRail(page) {
       prog: r(prog).toJSON(),
       outside,
       ringTextOverlap,
+      gauge,
       overflowingButtons,
     }
   })
@@ -135,6 +154,12 @@ function expectArrangement(m, label) {
   expect(Math.min(m.resp.width, m.prog.width), `${label}: card wide enough`).toBeGreaterThanOrEqual(260)
   expect(m.outside, `${label}: element outside its card`).toEqual([])
   expect(m.ringTextOverlap, `${label}: gauge overlaps the progress text`).toBe(false)
+  expect(m.gauge, `${label}: gauge box, svg and centre label found`).not.toBeNull()
+  // Kutu halkayla aynı boyutta (0 × 0 değil) ve etiket halkanın ortasında
+  expect(m.gauge.box, `${label}: gauge box has the ring's size`).toEqual(m.gauge.svg)
+  expect(m.gauge.svg.w, `${label}: ring drawn at full size`).toBeGreaterThanOrEqual(70)
+  expect(m.gauge.dx, `${label}: label centred horizontally on the ring`).toBeLessThanOrEqual(2)
+  expect(m.gauge.dy, `${label}: label centred vertically on the ring`).toBeLessThanOrEqual(2)
   expect(m.overflowingButtons, `${label}: button text overflows`).toEqual([])
 }
 

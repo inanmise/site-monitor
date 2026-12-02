@@ -2,6 +2,10 @@
  * Skoru dolduran ince dairesel gösterge (0-100) — inline SVG, kütüphane yok. Sadece halka çizer;
  * merkezdeki büyük rakamı ebeveyn HTML olarak üstüne bindirir (tema/font kontrolü kolay olsun diye).
  * Renk band'a göre CSS token'ından gelir (yeşil/amber/kırmızı).
+ *
+ * DİKKAT: SVG App.css `.wr-gauge` ile `position: absolute; inset: 0` — akışta yer KAPLAMAZ. Ebeveyn `position: relative`
+ * ve tam `size × size` boyutlu olmalı (WeeklySummaryBrief `.wr-sum-gauge` 96 px, DayProgress `or-progress-gauge` 76 px);
+ * boyutsuz ebeveyn 0 × 0 kalır ve üstüne bindirilen etiket / komşu metin halkanın üstüne kayar.
  */
 export default function CircularGauge({ value = 0, size = 96, stroke = 8, color = 'var(--ok, #16a34a)', label }) {
   const v = Math.max(0, Math.min(100, Number(value) || 0))
