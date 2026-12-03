@@ -408,10 +408,12 @@ describe('ProblemImages — ekleme', () => {
     await waitFor(() => expect(onChange).toHaveBeenCalledTimes(1))
     expect(prepareImage.mock.calls[0][0].name.startsWith('sorun-pano-')).toBe(true)
 
+    // 2026-12-03: pano notları kanal raporu yuvasının not satırında (`or-problem-capture-note`) — aynı metinler
+    const captureNote = () => slot('or-problem-capture-note')?.textContent || null
     await act(async () => { fireEvent.click(slot('or-problem-image-paste')) })
-    await waitFor(() => expect(problemText()).toBe(tx('or.prob.clipDenied', pasteKey())))
+    await waitFor(() => expect(captureNote()).toBe(tx('or.prob.clipDenied', pasteKey())))
     await act(async () => { fireEvent.click(slot('or-problem-image-paste')) })
-    await waitFor(() => expect(problemText()).toBe(tx('or.prob.clipEmpty', pasteKey())))
+    await waitFor(() => expect(captureNote()).toBe(tx('or.prob.clipEmpty', pasteKey())))
     expect(or().uploadProblemImage).toHaveBeenCalledTimes(1)
   })
 

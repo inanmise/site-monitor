@@ -155,10 +155,13 @@ export function useSlotCapture({
   const names = slotNames ? { ...DEFAULT_SLOT_NAMES, ...slotNames } : DEFAULT_SLOT_NAMES
   const textsRef = useRef(texts)
   textsRef.current = texts
+  // Etiket de güncel okunur: belleklenmiş işleyiciler (yapıştırma, kırpma) eski çizimin etiketini söylemesin
+  const labelRef = useRef(label)
+  labelRef.current = label
   /** Metin: çağıranın verdiği (`texts[ad](t, kısayollar, etiket)`) ya da kanal raporunun varsayılanı. */
   const say = (name, fallback) => {
     const fn = textsRef.current?.[name]
-    return typeof fn === 'function' ? fn(t, keys, label) : fallback()
+    return typeof fn === 'function' ? fn(t, keys, labelRef.current) : fallback()
   }
   const [note, setNote] = useState(null)            // { tone: 'muted' | 'error', text }
   const [frame, setFrame] = useState(null)
