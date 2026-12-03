@@ -183,7 +183,7 @@ export default function WeekView({ teamId, week = null, onWeekChange, onOpenDay,
     note: (k) => { if (!k) return false; setPanel({ key: k, panel: 'note' }) },
     problem: (k) => { if (!k || !canWork) return false; setPanel({ key: k, panel: 'problem' }) },
     skip: (k) => { if (!k || !canWork) return false; setPanel({ key: k, panel: 'skip' }) },
-    links: (k) => { const it = k && findItem(dataRef.current, k); if (!it?.links?.length) return false; openAllLinks(it.links) },
+    links: (k) => { const it = k && findItem(dataRef.current, k); if (!it?.links?.length) return false; openAllLinks(it.links, globalThis.window, k) },
   }
   useRoutineKeys(state === 'ok', keyActions)
 
