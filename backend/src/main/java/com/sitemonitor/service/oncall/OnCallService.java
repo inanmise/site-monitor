@@ -99,6 +99,7 @@ public class OnCallService {
     void memoClearLocal() {
         memoGeneration.incrementAndGet();
         memo.clear();
+        upcomingMemo.clear();
     }
 
     /** Çizelge / yer değiştirme değişti: bu pod'un belleği hemen, öteki pod'larınki veri yoluyla. */
@@ -238,6 +239,52 @@ public class OnCallService {
             out.put(e.getKey(), new OnCallPerson(e.getKey(), u.id(), u.username(), u.displayName(), u.email(),
                     !Boolean.FALSE.equals(u.active()), e.getValue().override(),
                     e.getValue().end() == null ? null : ISO.format(e.getValue().end())));
+        }
+        return out;
+    }
+
+    // ── Görevlerim (2026-12-03, D1 günlük akış) ──────────────────────────────────────────────
+
+    /** Bildirim kutusu "Görevlerim" yaklaşan nöbet penceresi bellek tavanı (takım kümesi başına). */
+    private final TtlMemo<Map<Long, List<OnCallRotation.Slot>>> upcomingMemo = new TtlMemo<>(256);
+
+    /**
+     * Takımların {@code [now, now + window)} aralığındaki nöbet dilimleri — {@link OnCallRotation#timelineCounted} ile AYNI
+     * kural (yer değiştirme önce, rotasyon devirleri), yalnız ETKİN çizelgeler; takım kümesi başına {@link #CACHE_MS} bellekli
+     * (çizelge / yer değiştirme değişince kuşakla düşer). Kişiye göre süzme çağıranda (dilim kimliği). Pencere en çok 7 gün;
+     * takım başına en çok {@link OnCallRotation#MAX_TIMELINE} dilim. Hata → boş harita (kutu düşmez).
+     */
+    public Map<Long, List<OnCallRotation.Slot>> upcomingSlots(Collection<Long> teamIds, Duration window) {
+        if (teamIds == null || teamIds.isEmpty() || window == null || window.isNegative() || window.isZero()) return Map.of();
+        Duration w = window.compareTo(Duration.ofDays(7)) > 0 ? Duration.ofDays(7) : window;
+        Set<Long> ids = new java.util.TreeSet<>();
+        for (Long t : teamIds) if (t != null) ids.add(t);
+        if (ids.isEmpty()) return Map.of();
+        try {
+            return upcomingMemo.get(memoGeneration.get() + "|upcoming:" + w.toMinutes() + ":" + ids, CACHE_MS, false,
+                    () -> computeUpcoming(ids, Instant.now(), w));
+        } catch (Exception e) {
+            log.debug("Yaklaşan nöbet dilimleri okunamadı: {}", e.toString());
+            return Map.of();
+        }
+    }
+
+    Map<Long, List<OnCallRotation.Slot>> computeUpcoming(Set<Long> teamIds, Instant now, Duration window) {
+        Map<Long, OnCallSchedule> byTeam = new HashMap<>();
+        for (OnCallSchedule s : schedules.findByTeamIdIn(teamIds)) {
+            if (Boolean.TRUE.equals(s.getEnabled())) byTeam.put(s.getTeamId(), s);
+        }
+        if (byTeam.isEmpty()) return Map.of();
+        Map<Long, List<OnCallRotation.Override>> ovr = new HashMap<>();
+        for (OnCallOverride o : overrides.findByTeamIdInAndEndsAtGreaterThan(byTeam.keySet(), ISO.format(now))) {
+            ovr.computeIfAbsent(o.getTeamId(), k -> new ArrayList<>()).add(toOverride(o));
+        }
+        Map<Long, List<OnCallRotation.Slot>> out = new LinkedHashMap<>();
+        Instant to = now.plus(window);
+        for (OnCallSchedule s : byTeam.values()) {
+            List<OnCallRotation.Slot> slots = OnCallRotation.timelineCounted(config(s), ovr.getOrDefault(s.getTeamId(), List.of()),
+                    now, to, OnCallRotation.MAX_TIMELINE).slots();
+            if (!slots.isEmpty()) out.put(s.getTeamId(), slots);
         }
         return out;
     }
