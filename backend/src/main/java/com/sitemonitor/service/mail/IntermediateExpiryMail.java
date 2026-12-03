@@ -23,8 +23,24 @@ public final class IntermediateExpiryMail {
 
     private IntermediateExpiryMail() {}
 
-    /** Tek satır. {@code subject} = ara sertifikanın X.500 konusu; {@code notAfter} = UTC ISO. */
-    public record Row(String domain, String subject, String notAfter, int daysRemaining) { }
+    /**
+     * Tek satır. {@code subject} = ara sertifikanın X.500 konusu; {@code notAfter} = UTC ISO; {@code uploaded} = dosyadan
+     * izlenen (yüklenen) sertifika — bağlı sunucusu yoktur, metin "yenilenmiş zinciri yükleyin" der (S1 inceleme L12).
+     */
+    public record Row(String domain, String subject, String notAfter, int daysRemaining, boolean uploaded) {
+        public Row(String domain, String subject, String notAfter, int daysRemaining) {
+            this(domain, subject, notAfter, daysRemaining, false);
+        }
+    }
+
+    static final String UPLOADED_SUFFIX = " (yüklenen)";
+    static final String NOTE_SERVER = "Ne yapılmalı: sertifikayı veren CA'nın güncel ara sertifikasını sunucuya (yük dengeleyici, "
+            + "WAF, web sunucusu) kurun. Çoğu durumda yaprak sertifikayı yenilemeniz gerekmez.";
+    static final String NOTE_UPLOADED = "Yüklenen sertifikaların bağlı olduğu bir sunucu yoktur: CA'nın güncel ara sertifikasını "
+            + "içeren yenilenmiş zinciri Site Monitor'e yükleyin (Yüklenen sertifikalar → Yenile) ve sertifikanın kullanıldığı "
+            + "uygulamada (anahtar deposu, güven deposu) ara sertifikayı güncelleyin.";
+    static final String NOTE_ONCE = "Bu bildirim her ara sertifika için bir kez gider (eşik değiştirilse de yeniden "
+            + "gönderilmez); ara sertifika değişince yeni zincir yeniden değerlendirilir.";
 
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd.MM.yyyy");
     private static final ZoneId ORG_ZONE = ZoneId.of("Europe/Istanbul");
@@ -41,6 +57,7 @@ public final class IntermediateExpiryMail {
     public static MailDoc.Mail build(String teamName, List<Row> rows, String appUrl) {
         List<Row> all = rows == null ? List.of() : rows;
         int nearest = all.stream().mapToInt(Row::daysRemaining).min().orElse(0);
+        long uploaded = all.stream().filter(Row::uploaded).count();
         Tone tone = nearest <= 7 ? Tone.DESTRUCTIVE : Tone.WARNING;
         MailDoc d = MailDoc.create(subject(teamName, all))
                 .preheader(all.size() + " sertifikanın ara sertifikası " + daysPhrase(nearest) + " — yaprak sertifika "
@@ -48,30 +65,42 @@ public final class IntermediateExpiryMail {
                 .kicker("Ara sertifika bitişi");
         d.badges(Badge.tint(all.size() + " SERTİFİKA", tone), Badge.outline(blank(teamName) ? "Site Monitor" : teamName));
         d.title((blank(teamName) ? "" : teamName + " — ") + "Ara sertifika bitişi yaklaşıyor",
-                "Aşağıdaki uçların sunduğu zincirdeki ara sertifika, yaprak sertifikadan önce doluyor. Ara sertifika dolunca "
-                        + "tarayıcılar ve istemciler zinciri doğrulayamaz; yaprak sertifika geçerli olsa da site güvensiz görünür.");
+                uploaded == 0
+                        ? "Aşağıdaki uçların sunduğu zincirdeki ara sertifika, yaprak sertifikadan önce doluyor. Ara sertifika "
+                                + "dolunca tarayıcılar ve istemciler zinciri doğrulayamaz; yaprak sertifika geçerli olsa da site "
+                                + "güvensiz görünür."
+                        : "Aşağıdaki sertifikaların zincirindeki ara sertifika, yaprak sertifikadan önce doluyor. Ara sertifika "
+                                + "dolunca istemciler zinciri doğrulayamaz; yaprak sertifika geçerli olsa da bağlantı güvensiz "
+                                + "sayılır.");
         d.stats(List.of(Stat.of("Sertifika", String.valueOf(all.size())),
                 new Stat("En yakın bitiş", daysShort(nearest), tone.strong, null)));
         String base = appUrl == null ? "" : appUrl.replaceAll("/+$", "");
         List<List<Cell>> cells = new ArrayList<>();
         for (Row r : all) {
             String url = base.isBlank() ? "" : base + "/?tab=dashboard&domain=" + urlEncode(r.domain()) + "&open=cert";
+            String suffix = r.uploaded() ? UPLOADED_SUFFIX : "";
             cells.add(List.of(
-                    url.isBlank() ? Cell.of(r.domain()) : Cell.html(MailKit.link(url, r.domain()), r.domain()),
+                    url.isBlank() ? Cell.of(r.domain() + suffix)
+                            : Cell.html(MailKit.link(url, r.domain()) + suffix, r.domain() + suffix),
                     Cell.of(shortSubject(r.subject())),
                     Cell.of(day(r.notAfter())),
                     Cell.of(daysShort(r.daysRemaining()), (r.daysRemaining() <= 7 ? Tone.DESTRUCTIVE : Tone.WARNING).strong, true)));
         }
         d.table(List.of(Col.of("Sertifika"), Col.opt("Ara sertifika"), Col.nw("Bitiş"), Col.nw("Kalan")), cells);
-        d.note("Ne yapılmalı: sertifikayı veren CA'nın güncel ara sertifikasını sunucuya (yük dengeleyici, WAF, web sunucusu) "
-                + "kurun. Çoğu durumda yaprak sertifikayı yenilemeniz gerekmez. Bu bildirim her ara sertifika ve eşik için bir "
-                + "kez gider; ara sertifika değişince yeni zincir yeniden değerlendirilir.");
+        d.note(noteText(uploaded, all.size()));
         if (!base.isBlank()) d.button(base + "/?tab=warnings", "Uyarılar'ı aç →");
         String why = "Bu e-posta, takımınızın sorumlu olduğu sertifikaların ara sertifikası yakında dolacağı için gönderildi. "
                 + "Bildirimi Ayarlar → Genel → Sertifika izleme bölümünden kapatabilir ya da eşiğini değiştirebilirsiniz.";
         d.footerWhyCustom(why, why);
         d.footerMeta("Site Monitor — Ara sertifika bitişi", "Site Monitor");
         return d.build();
+    }
+
+    /** Ne yapılmalı notu: yalnız sunucu, yalnız yüklenen ya da ikisi (karışık özet). */
+    static String noteText(long uploaded, int total) {
+        if (uploaded <= 0) return NOTE_SERVER + " " + NOTE_ONCE;
+        if (uploaded >= total) return "Ne yapılmalı: " + NOTE_UPLOADED + " " + NOTE_ONCE;
+        return NOTE_SERVER + " " + NOTE_UPLOADED + " " + NOTE_ONCE;
     }
 
     /** "12 gün sonra bitiyor" / "bugün bitiyor". */

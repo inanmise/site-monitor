@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ExternalLink, Globe, Plus, RefreshCw } from 'lucide-react'
 import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
+import { usePermissions } from '../../contexts/PermissionsProvider.jsx'
 import { navigateTo } from '../../utils/navigate.js'
 import { usePagination } from '../../hooks/usePagination.js'
 import PaginationBar from '../ui/PaginationBar.jsx'
@@ -12,7 +13,7 @@ import { Checkbox } from '@/components/shadcn/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/shadcn/collapsible'
 import { cn } from '@/lib/utils'
 import RegistrableCreateDialog from './RegistrableCreateDialog.jsx'
-import { BULK_MAX, coverageResult, isUncovered, summaryTone, visibleItems } from './registrableCoverageModel.js'
+import { BULK_MAX, canCreateItem, coverageResult, inventoryListDenied, isUncovered, summaryTone, visibleItems } from './registrableCoverageModel.js'
 
 const TONE = {
   bad: 'border-destructive/40 bg-destructive/5 dark:bg-destructive/10',
@@ -41,10 +42,13 @@ const tn = (t, key, n, ...rest) => (n === 1 ? t(`${key}.one`, n, ...rest) : t(ke
  *
  * Test kancaları: `reg-coverage` (`data-state` loading | ok | failed, `data-tone`), `reg-coverage-summary`,
  * `reg-coverage-toggle`, `reg-coverage-row` (`data-registrable`, `data-state`), `reg-coverage-create`,
- * `reg-coverage-select`, `reg-coverage-bulk`, `reg-coverage-retry`, `reg-coverage-show-all`.
+ * `reg-coverage-select`, `reg-coverage-bulk`, `reg-coverage-retry`, `reg-coverage-show-all`, `reg-coverage-paused-exists`.
  */
 export default function RegistrableCoverageCard({ className, onCreated, defaultOpen = false }) {
   const t = useT()
+  // Yüklü izin anlık görüntüsünde `inventory.list/view` YOKSA uç hiç çağrılmaz (her açılışta ACCESS_DENIED güvenlik
+  // olayı yazılmasın — S1 inceleme L7); yüklenmemiş / bilinmeyen anlık görüntüde bugünkü gibi sorulur.
+  const denied = inventoryListDenied(usePermissions())
   const [state, setState] = useState({ status: 'loading', data: null })
   const [open, setOpen] = useState(defaultOpen)
   const [showAll, setShowAll] = useState(false)
@@ -66,15 +70,15 @@ export default function RegistrableCoverageCard({ className, onCreated, defaultO
     setState((s) => (r.status === 'failed' && s.data ? { ...s, refreshing: false, refreshFailed: true } : { ...r, refreshing: false, refreshFailed: false }))
   }, [])
 
-  useEffect(() => { load(false) }, [load])
+  useEffect(() => { if (!denied) load(false) }, [load, denied])
 
   const items = state.data?.items
   const shown = useMemo(() => visibleItems(items, showAll), [items, showAll])
   const pager = usePagination(shown, { listKey: 'registrable-coverage', preset: 'panel', resetDeps: [showAll] })
-  const selectable = useMemo(() => (items || []).filter((i) => isUncovered(i) && i.can_create), [items])
+  const selectable = useMemo(() => (items || []).filter(canCreateItem), [items])
   const chosen = useMemo(() => selectable.filter((i) => selected.has(i.registrable)), [selectable, selected])
 
-  if (state.status === 'unsupported' || state.status === 'forbidden') return null
+  if (denied || state.status === 'unsupported' || state.status === 'forbidden') return null
 
   const summary = state.data?.summary
   const tone = state.status === 'ok' ? summaryTone(summary) : 'unknown'
@@ -189,7 +193,8 @@ function CoverageRow({ item, t, selected, onToggle, selectDisabled, onCreate }) 
   const hosts = item.hosts || []
   const more = Math.max(0, (item.host_count ?? hosts.length) - HOSTS_SHOWN)
   const teams = (item.teams || []).map((tm) => tm.name || t('regcov.teamUnnamed'))
-  const canSelect = uncovered && item.can_create
+  const canSelect = canCreateItem(item)
+  const pausedExists = item.state === 'paused' && item.monitor?.id != null
   return (
     <li data-slot="reg-coverage-row" data-registrable={item.registrable} data-state={item.state}
       className="flex min-w-0 flex-wrap items-start gap-x-2.5 gap-y-2 rounded-lg border bg-background px-3 py-2.5">
@@ -221,7 +226,7 @@ function CoverageRow({ item, t, selected, onToggle, selectDisabled, onCreate }) 
         )}
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-1 sm:flex-col sm:items-end">
-        {uncovered && item.can_create && (
+        {canSelect && (
           <Button type="button" variant="outline" size="sm" data-slot="reg-coverage-create" className="pointer-coarse:h-10"
             aria-label={t('a11y.rowAction', item.registrable, t('regcov.create.button'))} onClick={() => onCreate(item)}>
             <Plus aria-hidden="true" />{t('regcov.create.button')}
@@ -234,7 +239,10 @@ function CoverageRow({ item, t, selected, onToggle, selectDisabled, onCreate }) 
             <ExternalLink aria-hidden="true" />{t('regcov.openMonitor')}
           </Button>
         )}
-        {uncovered && !item.can_create && (
+        {pausedExists && (
+          <span data-slot="reg-coverage-paused-exists" className="max-w-[14rem] text-[11px] text-muted-foreground sm:text-right">{t('regcov.pausedExists')}</span>
+        )}
+        {uncovered && !canSelect && !pausedExists && (
           <span data-slot="reg-coverage-no-create" className="max-w-[14rem] text-[11px] text-muted-foreground sm:text-right">{t('regcov.cannotCreate')}</span>
         )}
       </div>

@@ -2523,6 +2523,16 @@ public class SchedulerService {
                 .count();
     }
 
+    /**
+     * Toplu kesinti kuralının taban satırları (S1 inceleme H1): YALNIZ sıklaştırmayla tura eklenen alan adları çıkarılır —
+     * kural kendi aralığıyla vadesi gelen satırlar üzerinden karar verir. Küme boşsa listenin kendisi (bugünkü davranış).
+     */
+    static List<Map<String, Object>> outageBaseOf(List<Map<String, Object>> results, Set<String> excluded) {
+        if (results == null) return List.of();
+        if (excluded == null || excluded.isEmpty()) return results;
+        return results.stream().filter(r -> r == null || !excluded.contains(r.get("domain"))).toList();
+    }
+
     /** Full sweep: runs at the top of every hour (configurable via site.monitor.scheduler.cron). */
     @Scheduled(cron = "${site.monitor.scheduler.cron:0 0 * * * *}")
     public void scheduledHourlyCheck() {
@@ -2555,12 +2565,15 @@ public class SchedulerService {
             }
             log.info("Hourly scheduled check triggered [instance={}]", INSTANCE_ID);
             // Alan başına sıklık: vadesi gelmeyenler bu turda atlanır (elle runCheck() hepsini koşturur).
-            List<Map<String, Object>> due = dueForScheduledSweep(loadDomainsFromInventory());
+            SweepPlan plan = scheduledSweepPlan(loadDomainsFromInventory(), true);
+            List<Map<String, Object>> due = plan.due();
             if (due.isEmpty()) {
                 log.warn("Hourly check: no domain due (inventory empty or all on longer intervals) — skipping");
             } else {
                 handedOff = true;
-                runCheckForDomains(due, true, lock, com.sitemonitor.service.health.ClusterHealthStore.KIND_HOURLY);   // kilidi o bırakır
+                // Yalnız sıklaştırmayla eklenen satırlar toplu kesinti oranına girmez (S1 inceleme H1)
+                runCheckForDomains(due, true, lock, com.sitemonitor.service.health.ClusterHealthStore.KIND_HOURLY,
+                        plan.tightenedOnly());   // kilidi o bırakır
             }
         } finally {
             if (!handedOff) releaseLock(lock);
@@ -2632,9 +2645,12 @@ public class SchedulerService {
         // süzgeç (dueForScheduledSweep) uygulanmazsa saatlik süpürmenin atladığı alanı 5 dk sonra stale
         // süpürmesi yakalar ve sıklık ayarı hiç çalışmaz. Satırlar artık loadDomainsFromInventory'den gelir
         // (alan başına timeout_seconds de taşınır — önceden stale süpürmesi onu düşürüyordu).
+        // Sıklaştırma (S1 madde 2) bayat turda UYGULANMAZ (allowTighten=false, S1 inceleme H1): bayat tur 5 dk'da bir küçük
+        // bir alt küme koşar; yalnız sıklaştırmayla seçilen kalıcı hatalı satırlar onu doldurup toplu ağ kesintisi oranını
+        // aşıyor (sahte kesinti kaydı + yönetici postası, turun yeni alarmları bastırılıyor) ve ek sorgu atıyordu.
         List<Map<String, Object>> staleDomains = dueForScheduledSweep(loadDomainsFromInventory().stream()
                 .filter(row -> !freshDomains.contains((String) row.get("domain")))
-                .toList());
+                .toList(), false);
 
         if (staleDomains.isEmpty()) {
             log.debug("Stale sweep: all active domains are fresh");
@@ -3633,13 +3649,15 @@ public class SchedulerService {
 
     /** Koordinatörün toplaması — iş parçacığını işaretleyip (SW-L3) çağırır; işaret her durumda kaldırılır. */
     private com.sitemonitor.service.certsweep.CertRunCoordinator.Gathered gatherChunked(List<Map<String, Object>> domains,
-            String runId, String kind, boolean evictCaches, LockTicket certLock) {
+            String runId, String kind, boolean evictCaches, LockTicket certLock, Set<String> outageExcluded) {
         certRunCoordinating.set(Boolean.TRUE);
         try {
+            // outageExcluded (S1 inceleme H1): koordinatörün aykırı pod sayımı ve kısmi ikinci görüş kararı da toplu kesinti
+            // kuralının tabanını (outageBaseOf) kullanır — yalnız sıklaştırmayla gelen satırlar sayılmaz.
             return certRunCoordinator.gather(domains, new com.sitemonitor.service.certsweep.CertRunCoordinator.Request(
                     runId, kind, evictCaches, () -> lockStillHeld(certLock), this::certRunClosing,
                     Math.max(1L, certCheckMaxWaitSeconds) * 1000L, this::getMinNetworkErrors,
-                    this::getErrorRateThreshold));
+                    this::getErrorRateThreshold, outageExcluded));
         } finally {
             certRunCoordinating.remove();
         }
@@ -3666,6 +3684,17 @@ public class SchedulerService {
      * @param kind    küme tarama durumundaki tür ({@code hourly} / {@code full} / {@code stale}) — turun sonucu bu satıra yazılır
      */
     private void runCheckForDomains(List<Map<String, Object>> domains, boolean evictCaches, LockTicket preHeld, String kind) {
+        runCheckForDomains(domains, evictCaches, preHeld, kind, Set.of());
+    }
+
+    /**
+     * @param outageExcluded YALNIZ sıklaştırmayla (S1 madde 2) tura eklenen alan adları — toplu ağ kesintisi kuralı
+     *                       ({@code min-errors} / oran) bunlar OLMADAN, kendi aralığıyla vadesi gelen satırlar üzerinden
+     *                       karar verir (S1 inceleme H1: kalıcı hatalı seyrek satırlar her saat tura girip oranı şişirmesin).
+     *                       Kaydetme, alarm işleme ve tur toplamları değişmez. Boş küme = bugünkü davranış.
+     */
+    private void runCheckForDomains(List<Map<String, Object>> domains, boolean evictCaches, LockTicket preHeld, String kind,
+                                    Set<String> outageExcluded) {
         // 1. In-process guard (fast fail for same JVM)
         if (!running.compareAndSet(false, true)) {
             log.warn("Check already in progress (runId={}) — skipping duplicate trigger", currentRunId.get());
@@ -3704,7 +3733,7 @@ public class SchedulerService {
         try {
             // ── R3-4 cert run (gather) — toplama: parçalı koordinatör (anahtar açık + başka canlı pod) ya da klasik ──
             com.sitemonitor.service.certsweep.CertRunCoordinator.Gathered chunked = certRunCoordinator == null ? null
-                    : gatherChunked(domains, runId, kind, evictCaches, certLock);
+                    : gatherChunked(domains, runId, kind, evictCaches, certLock, outageExcluded);
             List<Map<String, Object>> results;
             if (chunked == null) {
                 results = gatherCertResults(domains, runId);
@@ -3749,8 +3778,13 @@ public class SchedulerService {
 
             long errors   = results.stream().filter(r -> "error".equals(r.get("status"))).count();
             long warnings = results.stream().filter(r -> Boolean.TRUE.equals(r.get("warning"))).count();
-            long networkErrors = networkErrorCount(results);
-            double networkErrorRate = results.isEmpty() ? 0.0 : (double) networkErrors / results.size();
+            List<Map<String, Object>> outageBase = outageBaseOf(results, outageExcluded);
+            long networkErrors = networkErrorCount(outageBase);
+            double networkErrorRate = outageBase.isEmpty() ? 0.0 : (double) networkErrors / outageBase.size();
+            if (outageBase.size() != results.size()) {
+                log.info("Toplu kesinti oranı {} satır üzerinden — yalnız sıklaştırmayla eklenen {} satır sayılmadı (runId={})",
+                        outageBase.size(), results.size() - outageBase.size(), runId);
+            }
             log.info("Check complete — runId={}, Total={}, Warning={}, Error={}, NetworkErrors={} (rate={}) [instance={}]",
                     runId, results.size(), warnings, errors, networkErrors,
                     String.format("%.2f", networkErrorRate), INSTANCE_ID);
@@ -3775,7 +3809,7 @@ public class SchedulerService {
             // ekleyen pod atar), çözüm = koşullu UPDATE (postayı yalnız kapatan pod atar), bekleyen postalar satırda
             // (herhangi bir pod yeniden dener). min-errors'tan küçük tur kesintiyi KAPATAMAZ. false = bu turun yeni
             // alarmları bastırılır (şüpheli tur ya da hâlâ açık kesinti).
-            boolean processAlarms = networkOutage().onRun(networkErrors, results.size(), networkErrorRate,
+            boolean processAlarms = networkOutage().onRun(networkErrors, outageBase.size(), networkErrorRate,
                     suspectedOutage, minErrors, rateThreshold);
 
             if (!processAlarms) {
@@ -4050,12 +4084,16 @@ public class SchedulerService {
      *                  (kendi aralığı değil).
      */
     public String nextCertificateSweepAt(String domain, Integer checkIntervalHours, boolean tightened) {
-        if (tightened || checkIntervalHours == null || checkIntervalHours <= 1 || domain == null) return nextCertificateSweepAt();
+        if (checkIntervalHours == null || checkIntervalHours <= 1 || domain == null) return nextCertificateSweepAt();
         try {
             String checkedAt = latestCheckRepo.findById(domain).map(lc -> lc.getCheckedAt()).orElse(null);
             Instant last = parseIsoInstant(checkedAt);
             if (last == null) return nextCertificateSweepAt();
-            Instant dueFrom = last.plus(checkIntervalHours, ChronoUnit.HOURS).minus(5, ChronoUnit.MINUTES);
+            // Sıklaştırılmış kayıt: 55 dk tabanından SONRAKİ ilk saatlik tur (S1 inceleme L2 — süzgeçle aynı taban;
+            // "bir sonraki tur" tabanın içindeyse o tur kaydı atlar).
+            Instant dueFrom = tightened
+                    ? last.plus(com.sitemonitor.service.certexpiry.CertIntervalTightening.FLOOR).minusSeconds(1)
+                    : last.plus(checkIntervalHours, ChronoUnit.HOURS).minus(5, ChronoUnit.MINUTES);
             // A5 D-5 (2026-09-29/30): cron alanları `from`'un DİLİMİNDE değerlendirilir; sertifika sweep'inin @Scheduled(cron)'u
             // dilim vermez → prod konteynerinde UTC'de koşar (TZ verilmiyor). İki dal da AYNI dilimi kullanır (eskiden vade
             // ilerideyse UTC, değilse sunucu dilimi — yerelde farklı iki saat). JVM varsayılanı OKUNMAZ (OrgCalendarDayGate).
@@ -4466,7 +4504,18 @@ public class SchedulerService {
      *                     yalnız yüklemeyle değişir) {@code false} verir.
      */
     List<Map<String, Object>> dueForScheduledSweep(List<Map<String, Object>> domains, boolean allowTighten) {
+        return scheduledSweepPlan(domains, allowTighten).due();
+    }
+
+    /**
+     * Süpürme planı: vadesi gelen satırlar + bunlardan YALNIZ sıklaştırmayla (kendi aralığı dolmadan) eklenenlerin alan adları
+     * (saatlik tur bu kümeyi toplu kesinti oranından çıkarır — S1 inceleme H1).
+     */
+    record SweepPlan(List<Map<String, Object>> due, Set<String> tightenedOnly) {}
+
+    SweepPlan scheduledSweepPlan(List<Map<String, Object>> domains, boolean allowTighten) {
         Instant now = Instant.now();
+        Set<String> tightenedOnly = new HashSet<>();
         List<Map<String, Object>> due = new ArrayList<>(domains.size());
         int skipped = 0;
         int tightened = 0;
@@ -4504,6 +4553,7 @@ public class SchedulerService {
             if (tighten != null && com.sitemonitor.service.certexpiry.CertIntervalTightening.pastFloor(
                     parseIsoInstant(lc == null ? null : lc.getCheckedAt()), now) && tighten.apply(domain) != null) {
                 due.add(d);
+                if (domain != null) tightenedOnly.add(domain);
                 tightened++;
             } else {
                 skipped++;
@@ -4511,7 +4561,7 @@ public class SchedulerService {
         }
         if (skipped > 0) log.info("Scheduled sweep: {} domain(s) skipped — own interval not due yet", skipped);
         if (tightened > 0) log.info("Scheduled sweep: {} domain(s) checked before their own interval — tightened (error / alert / expiry / plan)", tightened);
-        return due;
+        return new SweepPlan(due, tightenedOnly.isEmpty() ? Set.of() : Set.copyOf(tightenedOnly));
     }
 
     /** Sıklaştırmanın açık sertifika alarmı okuması — isteğe bağlı (elle kurulan testlerde yok → "alarm yok" sayılır). */
@@ -4538,12 +4588,17 @@ public class SchedulerService {
                 openAlarm.addAll(certTightenAlertRepo.findOpenDomainsByAlertTypes(EscalationService.CERT_ALERT_TYPES));
             }
             ThresholdResolution th = ThresholdResolution.load(thresholdRepo, null);
-            java.time.LocalDate today = com.sitemonitor.service.certexpiry.CertIntervalTightening.today(Instant.now());
+            Instant nowAt = Instant.now();
+            java.time.LocalDate today = com.sitemonitor.service.certexpiry.CertIntervalTightening.today(nowAt);
             return domain -> {
                 var lc = latestByDomain.get(domain);
                 CertificateInventory i = inv.get(domain);
+                // Elle yüklenen sertifika ağ süpürmesine girmez — sıklaştırma nedeni de yok (S1 inceleme L2)
+                if (i != null && i.isManual()) return null;
                 return com.sitemonitor.service.certexpiry.CertIntervalTightening.reason(
-                        lc == null ? null : lc.getStatus(), lc == null ? null : lc.getDaysRemaining(),
+                        lc == null ? null : lc.getStatus(),
+                        lc == null ? null : com.sitemonitor.service.certexpiry.CertIntervalTightening.daysLeft(
+                                lc.getNotAfter(), lc.getDaysRemaining(), nowAt),
                         th.warningDays(i == null ? null : i.getTier()), openAlarm.contains(domain),
                         i == null ? null : i.getRenewalPlannedAt(), today);
             };
@@ -4558,7 +4613,7 @@ public class SchedulerService {
      * saatlikken null. Kaydın son kontrolü verilmezse okunur.
      */
     public String certTighteningReason(CertificateInventory inv, com.sitemonitor.model.LatestCheck lc) {
-        if (inv == null || inv.getDomain() == null) return null;
+        if (inv == null || inv.getDomain() == null || inv.isManual()) return null;
         Integer hours = inv.getCheckIntervalHours();
         if (hours == null || hours <= 1) return null;
         Map<String, com.sitemonitor.model.LatestCheck> m = new HashMap<>();

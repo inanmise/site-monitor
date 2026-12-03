@@ -6326,6 +6326,37 @@ class MonitoringControllerTest {
     }
 
     @Test
+    @DisplayName("S1 inceleme L11: alan adı izlemesi oluşturulunca / silinince kayıt alanı kapsamı önbelleği bu pod'da düşer "
+            + "(az önce oluşturulan izleme 'izlenmiyor' görünmez); kapsam servisi atarsa kayıt yine başarılı")
+    void createDeleteDomain_invalidatesRegistrableCoverage() throws Exception {
+        MonitoringController controller = org.springframework.test.util.AopTestUtils.getTargetObject(
+                applicationContext.getBean(MonitoringController.class));
+        com.sitemonitor.service.RegistrableCoverageService cov =
+                org.mockito.Mockito.mock(com.sitemonitor.service.RegistrableCoverageService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "registrableCoverage", cov);
+        try {
+            when(domainMonitorRepo.existsDuplicate(anyString(), any(), any())).thenReturn(false);
+            when(publicSuffixService.registrableDomain(anyString())).thenReturn("x.example.com");
+            when(domainMonitorRepo.save(any(com.sitemonitor.model.DomainMonitor.class)))
+                    .thenAnswer(a -> { com.sitemonitor.model.DomainMonitor d = a.getArgument(0); d.setId(91L); return d; });
+            mvc.perform(post("/api/monitoring/domain").session(session("ADMIN"))
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content("{\"groupName\":\"Grup A\",\"tags\":\"t\",\"domain\":\"x.example.com\",\"teamId\":1}"))
+                    .andExpect(status().isOk());
+            verify(cov, org.mockito.Mockito.times(1)).invalidate();
+
+            var m = new com.sitemonitor.model.DomainMonitor();
+            m.setId(5L); m.setDomain("ornek.com.tr"); m.setTeamId(3L);
+            when(domainMonitorRepo.findById(5L)).thenReturn(Optional.of(m));
+            org.mockito.Mockito.doThrow(new IllegalStateException("boom")).when(cov).invalidate();
+            mvc.perform(delete("/api/monitoring/domain/5").session(session("ADMIN"))).andExpect(status().isOk());
+            verify(cov, org.mockito.Mockito.times(2)).invalidate();
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(controller, "registrableCoverage", null);
+        }
+    }
+
+    @Test
     @DisplayName("inceleme 7: paylaşımla oluşturulan alan adı izlemesi kritik gün eşiğini AYAR varsayılanıyla kaydeder (sınıf varsayılanı 7 değil); "
             + "farklı değer 403; kendi takımında serbest")
     void createDomain_inGrantTeam_criticalDaysUsesSettingDefault() throws Exception {

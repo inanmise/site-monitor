@@ -656,10 +656,12 @@ public class CertificateService {
             log.debug("Sıklaştırma için açık sertifika alarmları okunamadı: {}", e.toString());
             return null;
         }
-        java.time.LocalDate today = com.sitemonitor.service.certexpiry.CertIntervalTightening.today(Instant.now());
+        Instant nowAt = Instant.now();
+        java.time.LocalDate today = com.sitemonitor.service.certexpiry.CertIntervalTightening.today(nowAt);
         return (c, inv) -> {
             if (inv == null || inv.isManual() || inv.getCheckIntervalHours() == null || inv.getCheckIntervalHours() <= 1) return null;
-            return com.sitemonitor.service.certexpiry.CertIntervalTightening.reason(c.getStatus(), c.getDaysRemaining(),
+            return com.sitemonitor.service.certexpiry.CertIntervalTightening.reason(c.getStatus(),
+                    com.sitemonitor.service.certexpiry.CertIntervalTightening.daysLeft(c.getNotAfter(), c.getDaysRemaining(), nowAt),
                     thresholds.warningDays(inv.getTier()), openAlarm.contains(c.getDomain()), inv.getRenewalPlannedAt(), today);
         };
     }
@@ -1195,9 +1197,18 @@ public class CertificateService {
                 .map(c -> {
                     CertificateDto dto = toDto(c);
                     applyNoc(dto, active.get(c.getDomain()));
+                    clearLastKnownIfManual(dto, active.get(c.getDomain()));   // diğer yüzeylerle aynı kural (S1 inceleme L10)
                     return dto;
                 })
                 .collect(Collectors.toList());
+    }
+
+    /** Elle yüklenen sertifikada "son bilinen bitiş" yoktur (ağ ucu değil) — {@link #applyManual} ile aynı kural. */
+    static void clearLastKnownIfManual(CertificateDto dto, CertificateInventory inv) {
+        if (inv == null || !inv.isManual()) return;
+        dto.setLastKnownNotAfter(null);
+        dto.setLastKnownDays(null);
+        dto.setLastKnownSeenAt(null);
     }
 
     /**
@@ -1257,9 +1268,21 @@ public class CertificateService {
     }
 
     public List<CertificateDto> getHistory(String domain, int limit) {
-        return checkRepo.findTopByDomainOrderByCheckedAtDesc(domain, limit).stream()
+        List<CertificateDto> out = checkRepo.findTopByDomainOrderByCheckedAtDesc(domain, limit).stream()
                 .map(this::toDtoFromCheck)
                 .collect(Collectors.toList());
+        // Son bilinen bitiş (S1 inceleme M1): sertifika penceresi SSL sekmesini bu yanıtın İLK satırından çizer; geçmiş satırı
+        // last_ok_* taşımaz. En yeni satır hatalıysa latest_checks TEK okumayla — elle yüklenen sertifikada (via=upload) yok.
+        if (!out.isEmpty() && "error".equals(out.get(0).getStatus())) {
+            try {
+                latestRepo.findById(domain)
+                        .filter(lc -> !com.sitemonitor.service.CertificateHealthRules.VIA_UPLOAD.equals(lc.getVia()))
+                        .ifPresent(lc -> out.get(0).applyLastKnown(lc));
+            } catch (RuntimeException e) {
+                log.debug("Son bilinen bitiş geçmiş yanıtına eklenemedi ({}): {}", domain, e.getMessage());
+            }
+        }
+        return out;
     }
 
     public Map<String, Object> getStatsForTeams(java.util.Collection<Long> teamIds) {

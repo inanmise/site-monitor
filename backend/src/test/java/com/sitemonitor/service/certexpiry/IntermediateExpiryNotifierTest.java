@@ -76,7 +76,8 @@ class IntermediateExpiryNotifierTest {
                 + "serial_key VARCHAR(128) NOT NULL, threshold_days INT NOT NULL, intermediate_subject VARCHAR(500), "
                 + "not_after VARCHAR(40), days_remaining INT, team_id BIGINT, ug_team_id BIGINT, state VARCHAR(16), "
                 + "detail VARCHAR(255), claimed_at VARCHAR(30), claimed_by VARCHAR(100), finished_at VARCHAR(30), "
-                + "created_at VARCHAR(30), CONSTRAINT uk_cin_domain_serial_thr UNIQUE (domain, serial_key, threshold_days))");
+                + "created_at VARCHAR(30), attempts INT, team_results VARCHAR(255), "
+                + "CONSTRAINT uk_cin_domain_serial UNIQUE (domain, serial_key))");
         settings = mock(AppSettingsService.class);
         when(settings.getBoolean(IntermediateExpiryNotifier.KEY, false)).thenReturn(true);
         when(settings.getInt(IntermediateExpiryNotifier.KEY_DAYS, IntermediateExpiryNotifier.DEFAULT_DAYS)).thenReturn(30);
@@ -105,13 +106,14 @@ class IntermediateExpiryNotifierTest {
         return new IntermediateExpiryNotifier(jdbc, settings, escalation, email, logRepo, teamRepo, inventoryRepo, provider);
     }
 
-    private void inv(String domain, Long team, Long ug, boolean active) {
+    private CertificateInventory inv(String domain, Long team, Long ug, boolean active) {
         CertificateInventory c = new CertificateInventory();
         c.setDomain(domain);
         c.setTeamId(team);
         c.setUgTeamId(ug);
         c.setActive(active);
         inventory.add(c);
+        return c;
     }
 
     /** Yaprak + 12 gün sonra dolan ara + 5 gün sonra dolan kendinden imzalı kök + dolmuş ara. */
@@ -130,7 +132,15 @@ class IntermediateExpiryNotifierTest {
     }
 
     private Map<String, Object> notice(String domain) {
-        return jdbc.queryForMap("SELECT state, detail, serial_key, days_remaining, team_id, ug_team_id FROM cert_intermediate_notices WHERE domain = ?", domain);
+        return jdbc.queryForMap("SELECT state, detail, serial_key, days_remaining, team_id, ug_team_id, attempts, team_results, not_after "
+                + "FROM cert_intermediate_notices WHERE domain = ?", domain);
+    }
+
+    /** sendHtml'e giden alıcı dizileri (çağrı sırasıyla). */
+    private List<String> mailedTo() {
+        return org.mockito.Mockito.mockingDetails(email).getInvocations().stream()
+                .filter(i -> i.getMethod().getName().equals("sendHtml"))
+                .map(i -> String.join(",", (String[]) i.getArgument(0))).toList();
     }
 
     private long sends() {
@@ -329,14 +339,224 @@ class IntermediateExpiryNotifierTest {
     }
 
     @Test
-    @DisplayName("alıcılar okunamadı: FAILED + iz; satır FAILED (yeniden gönderilmez, iz kalıcı)")
+    @DisplayName("alıcılar okunamadı: iz + satır RETRY (deneme 1, takım F); kalıcı FAILED DEĞİL (S1 inceleme M3)")
     void recipientsUnreadable() {
         when(escalation.teamEmailsForMonitor(1L, null)).thenThrow(new IllegalStateException("db"));
         latest("a.example.com", chain("AB"), 5, "valid");
         inv("a.example.com", 1L, null, true);
         notifier().runOnce(NOW);
-        assertThat(notice("a.example.com")).containsEntry("STATE", "FAILED");
+        assertThat(notice("a.example.com")).containsEntry("STATE", "RETRY").containsEntry("ATTEMPTS", 1)
+                .containsEntry("TEAM_RESULTS", "1:F");
         assertThat(logs).singleElement().satisfies(l -> assertThat(l.getEmailStatus()).isEqualTo("FAILED: alıcılar okunamadı"));
+    }
+
+    @Test
+    @DisplayName("M3: geçici hata yeniden denenir — yalnız ulaşılamayan takıma, 30 dk aralıkla; ulaşan takıma ikinci e-posta yok")
+    void transientFailureIsRetriedForFailedTeamOnly() {
+        when(escalation.teamEmailsForMonitor(1L, null)).thenThrow(new IllegalStateException("db"))
+                .thenReturn(List.of("sy@example.com"));
+        latest("a.example.com", chain("AB"), 5, "valid");
+        inv("a.example.com", 1L, 2L, true);
+        IntermediateExpiryNotifier n = notifier();
+
+        IntermediateExpiryNotifier.Result first = n.runOnce(NOW);
+        assertThat(first.claimed()).isEqualTo(1);
+        assertThat(mailedTo()).containsExactly("ug@example.com");
+        assertThat(notice("a.example.com")).containsEntry("STATE", "RETRY").containsEntry("TEAM_RESULTS", "1:F,2:D");
+
+        // Aralık dolmadan yeniden deneme yok
+        IntermediateExpiryNotifier.Result early = n.runOnce(NOW.plusSeconds(20 * 60));
+        assertThat(early.retried()).isZero();
+        assertThat(mailedTo()).hasSize(1);
+
+        IntermediateExpiryNotifier.Result retry = n.runOnce(NOW.plusSeconds(31 * 60));
+        assertThat(retry.retried()).isEqualTo(1);
+        assertThat(retry.claimed()).isZero();
+        assertThat(mailedTo()).containsExactly("ug@example.com", "sy@example.com");   // UG'ye ikinci kez gitmedi
+        assertThat(notice("a.example.com")).containsEntry("STATE", "SENT").containsEntry("ATTEMPTS", 2)
+                .containsEntry("TEAM_RESULTS", "1:D,2:D");
+
+        // Bitti: sonraki turlar bir şey göndermez
+        n.runOnce(NOW.plusSeconds(3 * 3600));
+        assertThat(mailedTo()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("M3: SMTP FAILED ve push yok → yeniden denenir; push anahtarı yeni denemede ':r2' ekiyle (ilk denemenin satırları durdurmaz)")
+    void smtpFailedRetriedWithNewPushKey() {
+        when(email.sendHtml(any(String[].class), any(), anyString(), anyString(), any(), any(), anyBoolean(), any()))
+                .thenReturn("FAILED: 550", "SENT");
+        latest("a.example.com", chain("AB"), 5, "valid");
+        inv("a.example.com", 1L, null, true);
+        IntermediateExpiryNotifier n = notifier();
+        UserPushService push = mock(UserPushService.class);
+        when(push.enqueueTeamNoticeLocalized(eq(1L), anyString(), anyString(), anyString(), anyString(), any(), anyString(), any()))
+                .thenReturn(Map.of("queued", 0));
+        n.setPush(push);
+        n.runOnce(NOW);
+        assertThat(notice("a.example.com")).containsEntry("STATE", "RETRY");
+        n.runOnce(NOW.plusSeconds(31 * 60));
+        assertThat(notice("a.example.com")).containsEntry("STATE", "SENT");
+        org.mockito.ArgumentCaptor<String> keys = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(push, times(2)).enqueueTeamNoticeLocalized(eq(1L), anyString(), anyString(), anyString(), anyString(), any(),
+                keys.capture(), any());
+        assertThat(keys.getAllValues().get(0)).isEqualTo("cin:1:a.example.com/AB");
+        assertThat(keys.getAllValues().get(1)).isEqualTo("cin:1:a.example.com/AB:r2");
+    }
+
+    @Test
+    @DisplayName("M3: hep başarısız → 6. denemeden sonra vazgeçilir (FAILED + her ulaşılamayan takım için iz); 7. tur göndermez")
+    void retryCapGivesUpWithTrace() {
+        when(email.sendHtml(any(String[].class), any(), anyString(), anyString(), any(), any(), anyBoolean(), any())).thenReturn("FAILED: 451");
+        latest("a.example.com", chain("AB"), 5, "valid");
+        inv("a.example.com", 1L, null, true);
+        IntermediateExpiryNotifier n = notifier();
+        Instant t = NOW;
+        int gaveUp = 0;
+        for (int i = 0; i < IntermediateExpiryNotifier.MAX_ATTEMPTS + 2; i++) {
+            gaveUp += n.runOnce(t).gaveUp();
+            t = t.plusSeconds(31 * 60);
+        }
+        assertThat(sends()).isEqualTo(IntermediateExpiryNotifier.MAX_ATTEMPTS);
+        assertThat(gaveUp).isEqualTo(1);
+        assertThat(notice("a.example.com")).containsEntry("STATE", "FAILED")
+                .containsEntry("ATTEMPTS", IntermediateExpiryNotifier.MAX_ATTEMPTS);
+        assertThat(logs).filteredOn(l -> IntermediateExpiryNotifier.STATUS_GAVE_UP.equals(l.getEmailStatus()))
+                .singleElement().satisfies(l -> assertThat(l.getRecipientName()).isEqualTo("Takım 1"));
+    }
+
+    @Test
+    @DisplayName("M3: ara sertifika yeniden denemeden önce dolduysa ya da envanter pasifleştiyse yeniden denenmez, iz kalır")
+    void retryClosedWhenExpiredOrInactive() {
+        when(escalation.teamEmailsForMonitor(1L, null)).thenThrow(new IllegalStateException("db"));
+        latest("a.example.com", chain("AB"), 5, "valid");
+        latest("b.example.com", chain("BC"), 5, "valid");
+        inv("a.example.com", 1L, null, true);
+        CertificateInventory b = inv("b.example.com", 1L, null, true);
+        IntermediateExpiryNotifier n = notifier();
+        n.runOnce(NOW);
+        assertThat(notice("a.example.com")).containsEntry("STATE", "RETRY");
+        assertThat(notice("b.example.com")).containsEntry("STATE", "RETRY");
+
+        b.setActive(false);
+        // b envanterde pasifleşti → yeniden denenmez; a yeniden denenir (alıcılar hâlâ okunamıyor → yine RETRY)
+        IntermediateExpiryNotifier.Result r1 = n.runOnce(NOW.plusSeconds(31 * 60));
+        assertThat(r1.retried()).isEqualTo(1);
+        assertThat(notice("b.example.com")).containsEntry("STATE", "FAILED").containsEntry("DETAIL", IntermediateExpiryNotifier.SKIP_RETRY_INACTIVE);
+        assertThat(notice("a.example.com")).containsEntry("STATE", "RETRY").containsEntry("ATTEMPTS", 2);
+        // a.example.com ara sertifikası 2026-12-15'te doluyor → ertesi gün yeniden deneme yapılmaz
+        IntermediateExpiryNotifier.Result r2 = n.runOnce(Instant.parse("2026-12-16T09:00:00Z"));
+        assertThat(r2.retried()).isZero();
+        assertThat(notice("a.example.com")).containsEntry("STATE", "FAILED").containsEntry("DETAIL", IntermediateExpiryNotifier.SKIP_RETRY_EXPIRED);
+        assertThat(logs).extracting(NotificationLog::getEmailStatus)
+                .contains(IntermediateExpiryNotifier.SKIP_RETRY_EXPIRED, IntermediateExpiryNotifier.SKIP_RETRY_INACTIVE);
+        assertThat(sends()).isZero();
+    }
+
+    @Test
+    @DisplayName("M3: iki pod aynı RETRY satırını yeniden denemeye çalışır — koşullu sahiplenme yüzünden tek gönderim")
+    void twoPodsOneRetry() throws Exception {
+        when(escalation.teamEmailsForMonitor(1L, null)).thenThrow(new IllegalStateException("db"))
+                .thenReturn(List.of("sy@example.com"));
+        latest("a.example.com", chain("AB"), 5, "valid");
+        inv("a.example.com", 1L, null, true);
+        notifier().runOnce(NOW);
+        IntermediateExpiryNotifier a = notifier(), b = notifier();
+        Instant later = NOW.plusSeconds(31 * 60);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch go = new CountDownLatch(1);
+            Future<IntermediateExpiryNotifier.Result> fa = pool.submit(() -> { go.await(); return a.runOnce(later); });
+            Future<IntermediateExpiryNotifier.Result> fb = pool.submit(() -> { go.await(); return b.runOnce(later); });
+            go.countDown();
+            int retried = fa.get(30, TimeUnit.SECONDS).retried() + fb.get(30, TimeUnit.SECONDS).retried();
+            assertThat(retried).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(sends()).isEqualTo(1);
+        assertThat(notice("a.example.com")).containsEntry("STATE", "SENT");
+    }
+
+    @Test
+    @DisplayName("L9: eşik 30 → 45 değişince daha önce bildirilen ara sertifika yeniden bildirilmez")
+    void thresholdChangeDoesNotRenotify() {
+        latest("a.example.com", chain("AB"), 5, "valid");
+        inv("a.example.com", 1L, null, true);
+        IntermediateExpiryNotifier n = notifier();
+        assertThat(n.runOnce(NOW).claimed()).isEqualTo(1);
+        when(settings.getInt(IntermediateExpiryNotifier.KEY_DAYS, IntermediateExpiryNotifier.DEFAULT_DAYS)).thenReturn(45);
+        IntermediateExpiryNotifier.Result again = n.runOnce(NOW.plusSeconds(3600));
+        assertThat(again.claimed()).isZero();
+        assertThat(again.alreadyClaimed()).isEqualTo(1);
+        assertThat(sends()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("M4: bitiş UTC ISO biçiminde saklanır; saklama kuralı ara sertifika dolmadan satırı silmez, bitişten 30 gün sonra siler")
+    void retentionKeepsRowUntilIntermediateExpired() {
+        latest("a.example.com", chain("AB"), 5, "valid");
+        inv("a.example.com", 1L, null, true);
+        notifier().runOnce(NOW);
+        assertThat(notice("a.example.com")).containsEntry("NOT_AFTER", "2026-12-15T09:00:00");
+        // Çok eski oluşturma anı: eski kural (created_at) bunu silerdi
+        jdbc.update("UPDATE cert_intermediate_notices SET created_at = '2025-01-01T00:00:00'");
+        var policy = com.sitemonitor.service.retention.RetentionCatalog.ALL.stream()
+                .filter(p -> p.id().equals("cert-intermediate-notices")).findFirst().orElseThrow();
+        assertThat(policy.timeColumn()).isEqualTo("not_after");
+        assertThat(policy.settingKey()).isEqualTo(IntermediateExpiryNotifier.KEY_RETENTION);
+        java.time.format.DateTimeFormatter iso = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
+                .withZone(java.time.ZoneOffset.UTC);
+        // Bugün (bitişten önce) ve bitişten 29 gün sonra: kesim = an - 30 gün → silinmez
+        for (Instant at : List.of(NOW, Instant.parse("2027-01-13T09:00:00Z"))) {
+            assertThat(jdbc.update(policy.deleteSql(), iso.format(at.minus(java.time.Duration.ofDays(30))))).isZero();
+        }
+        // Bitişten 31 gün sonra: silinir
+        assertThat(jdbc.update(policy.deleteSql(), iso.format(Instant.parse("2027-01-15T09:00:00Z").minus(java.time.Duration.ofDays(30)))))
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("L12: yüklenen (manuel) sertifika — e-posta 'yenilenmiş zinciri yükleyin' der, satırda '(yüklenen)'; push metni de")
+    void uploadedCertificateText() {
+        latest("up.example.com", chain("AB"), 5, "valid");
+        inv("up.example.com", 1L, null, true).setCertSource(CertificateInventory.SOURCE_MANUAL);
+        IntermediateExpiryNotifier n = notifier();
+        UserPushService push = mock(UserPushService.class);
+        when(push.enqueueTeamNoticeLocalized(eq(1L), anyString(), anyString(), anyString(), anyString(), any(), anyString(), any()))
+                .thenReturn(Map.of("queued", 1));
+        n.setPush(push);
+        n.runOnce(NOW);
+        org.mockito.ArgumentCaptor<String> text = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(email).sendHtml(any(String[].class), any(), anyString(), anyString(), text.capture(), any(), anyBoolean(), any());
+        assertThat(text.getValue()).contains("up.example.com (yüklenen)").contains("yenilenmiş zinciri Site Monitor'e yükleyin")
+                .doesNotContain("sunucuya (yük dengeleyici");
+        org.mockito.ArgumentCaptor<UserPushService.LocalizedText> msg = org.mockito.ArgumentCaptor.forClass(UserPushService.LocalizedText.class);
+        verify(push).enqueueTeamNoticeLocalized(eq(1L), anyString(), anyString(), anyString(), anyString(), msg.capture(), anyString(), any());
+        assertThat(msg.getValue().tr()).startsWith("up.example.com (yüklenen) ara sertifikası");
+        assertThat(msg.getValue().en()).contains("up.example.com (uploaded)");
+    }
+
+    @Test
+    @DisplayName("L6: zamanlanmış tur paylaşılan havuzda değil yan iş koşucusunda (kilit adıyla, sabit gecikmeli)")
+    void scheduledRunIsSideJob() {
+        SchedulerService s = mock(SchedulerService.class);
+        when(s.offloadSideJob(any())).thenReturn(true);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<SchedulerService> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(s);
+        IntermediateExpiryNotifier n = new IntermediateExpiryNotifier(jdbc, settings, escalation, email, logRepo, teamRepo, inventoryRepo, provider);
+        n.scheduledRun();
+        org.mockito.ArgumentCaptor<com.sitemonitor.service.schedule.SideJob> job =
+                org.mockito.ArgumentCaptor.forClass(com.sitemonitor.service.schedule.SideJob.class);
+        verify(s).offloadSideJob(job.capture());
+        assertThat(job.getValue().name()).isEqualTo(IntermediateExpiryNotifier.LOCK);
+        assertThat(job.getValue().fixedDelayMs()).isEqualTo(3_600_000L);
+        verify(s, never()).callWithSchedulerLock(anyString(), any(java.util.function.Supplier.class));   // gövde koşucuda
+        // Koşucu almazsa gövde burada koşar (kilitle)
+        when(s.offloadSideJob(any())).thenReturn(false);
+        n.scheduledRun();
+        verify(s).callWithSchedulerLock(eq(IntermediateExpiryNotifier.LOCK), any(java.util.function.Supplier.class));
     }
 
     @Test
@@ -385,14 +605,38 @@ class IntermediateExpiryNotifierTest {
     }
 
     @Test
-    @DisplayName("satır durumu: hepsi ulaştı SENT, bir kısmı PARTIAL, hiçbiri FAILED, denenmedi SKIPPED")
+    @DisplayName("satır durumu: hepsi ulaştı SENT; ulaşılamayan varsa tavana kadar RETRY, tavanda PARTIAL / FAILED (vazgeçildi); denenmedi SKIPPED")
     void rowState() {
         var D = IntermediateExpiryNotifier.Delivery.DELIVERED;
         var F = IntermediateExpiryNotifier.Delivery.FAILED;
         var N = IntermediateExpiryNotifier.Delivery.NONE;
         assertThat(IntermediateExpiryNotifier.rowState(List.of(D, D))[0]).isEqualTo("SENT");
-        assertThat(IntermediateExpiryNotifier.rowState(List.of(D, F))[0]).isEqualTo("PARTIAL");
-        assertThat(IntermediateExpiryNotifier.rowState(List.of(F, N))[0]).isEqualTo("FAILED");
+        assertThat(IntermediateExpiryNotifier.rowState(List.of(D, F))[0]).isEqualTo("RETRY");
+        assertThat(IntermediateExpiryNotifier.rowState(List.of(F, N))[0]).isEqualTo("RETRY");
+        assertThat(IntermediateExpiryNotifier.rowState(List.of(D, N))[0]).isEqualTo("PARTIAL");
         assertThat(IntermediateExpiryNotifier.rowState(List.of(N))[0]).isEqualTo("SKIPPED");
+        int cap = IntermediateExpiryNotifier.MAX_ATTEMPTS;
+        var partial = IntermediateExpiryNotifier.decide(Map.of(1L, D, 2L, F), cap);
+        assertThat(partial.state()).isEqualTo("PARTIAL");
+        assertThat(partial.gaveUp()).isTrue();
+        var failed = IntermediateExpiryNotifier.decide(Map.of(1L, F), cap);
+        assertThat(failed.state()).isEqualTo("FAILED");
+        assertThat(failed.gaveUp()).isTrue();
+        assertThat(IntermediateExpiryNotifier.decide(Map.of(1L, F), cap - 1).state()).isEqualTo("RETRY");
+    }
+
+    @Test
+    @DisplayName("takım sonucu kodlama: encode / decode gidiş-dönüş; bozuk parça yok sayılır")
+    void teamResultsCodec() {
+        var D = IntermediateExpiryNotifier.Delivery.DELIVERED;
+        var F = IntermediateExpiryNotifier.Delivery.FAILED;
+        var N = IntermediateExpiryNotifier.Delivery.NONE;
+        Map<Long, IntermediateExpiryNotifier.Delivery> m = new java.util.LinkedHashMap<>();
+        m.put(7L, D); m.put(9L, F); m.put(11L, N);
+        assertThat(IntermediateExpiryNotifier.encode(m)).isEqualTo("7:D,9:F,11:N");
+        assertThat(IntermediateExpiryNotifier.decode("7:D,9:F,11:N")).isEqualTo(m);
+        assertThat(IntermediateExpiryNotifier.decode("x:D,9:Q,:F,5:,12:F")).containsOnlyKeys(12L);
+        assertThat(IntermediateExpiryNotifier.decode(null)).isEmpty();
+        assertThat(IntermediateExpiryNotifier.encode(Map.of())).isNull();
     }
 }

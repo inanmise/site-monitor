@@ -721,11 +721,12 @@ public final class RetentionCatalog {
                 "TLS notu değişim günlüğü (önceki → yeni not, neden kodları, alan adı, takım kimliği; kişi verisi yok). "
                 + "Sertifika kontrol serisinden türer → aynı pencere (aynı ayar anahtarı). Satır yalnız not DEĞİŞİNCE doğar."),
         // ── Ara sertifika bitiş bildirimi (2026-12-03, S1 madde 12) ─────────────────────────────────
-        age("cert-intermediate-notices", "cert_intermediate_notices", "created_at", "site.monitor.series.certificate.retention-days",
-                180, 30, false, DataClass.OPERATIONAL,
-                "Ara sertifika bitiş bildirimi talepleri (alan adı, ara sertifika seri no, eşik, takım kimlikleri, gönderim "
-                + "durumu; kişi verisi yok). Satır, (alan, seri, eşik) başına bildirimin bir kez gitmesini sağlar; ara sertifika "
-                + "dolduktan sonra işlevi kalmaz → sertifika kontrol serisiyle aynı pencere."),
+        age("cert-intermediate-notices", "cert_intermediate_notices", "not_after", "site.monitor.cert.intermediate-notice.retention-days",
+                30, 7, false, DataClass.OPERATIONAL,
+                "Ara sertifika bitiş bildirimi talepleri (alan adı, ara sertifika seri no, takım kimlikleri, gönderim durumu, "
+                + "deneme sayısı; kişi verisi yok). Satır, (alan, seri) başına bildirimin bir kez gitmesini sağlar; bu yüzden "
+                + "yaşı oluşturma anından DEĞİL ara sertifikanın bitişinden (not_after) sayılır: ara sertifika dolmadan satır "
+                + "silinmez, yoksa aynı ara sertifika için ikinci bildirim giderdi. Bitişten bu kadar gün sonra silinir."),
         orphan("tls-grade-status-orphan", "tls_grade_status",
                 "NOT EXISTS (SELECT 1 FROM certificate_inventory i WHERE i.id = tls_grade_status.inventory_id)",
                 DataClass.OPERATIONAL,

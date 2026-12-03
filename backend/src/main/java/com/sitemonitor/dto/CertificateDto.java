@@ -396,14 +396,25 @@ public class CertificateDto {
                 com.sitemonitor.service.CertificateHealthRules.VIA_UPLOAD.equals(c.getVia()));
         dto.secure = dto.securityFlags.isEmpty();
         // Son bilinen bitiş (S1 madde 1) — yalnız hatalı satırda; kalan gün OKUMA anında hesaplanır.
-        if ("error".equals(c.getStatus()) && c.getLastOkNotAfter() != null && !c.getLastOkNotAfter().isBlank()) {
-            Integer days = com.sitemonitor.service.certexpiry.CertLastKnown.daysUntil(c.getLastOkNotAfter(), java.time.Instant.now());
-            if (days != null) {
-                dto.lastKnownNotAfter = c.getLastOkNotAfter();
-                dto.lastKnownDays = days;
-                dto.lastKnownSeenAt = c.getLastOkCheckedAt();
-            }
-        }
+        dto.applyLastKnown(c);
         return dto;
+    }
+
+    /**
+     * Son bilinen bitişi verilen {@code latest_checks} satırından yazar — yalnız o satır HATALIYSA ve son başarılı okuması
+     * varsa (S1 madde 1). Sertifika penceresinin {@code /history} yanıtı geçmiş satırından kurulur ({@code last_ok_*} taşımaz);
+     * en yeni satır hatalıysa servis bu yöntemi {@code latest_checks}'in kendisiyle çağırır (S1 inceleme M1). Bu nesneyi döner.
+     */
+    public CertificateDto applyLastKnown(LatestCheck c) {
+        if (c == null || !"error".equals(c.getStatus()) || c.getLastOkNotAfter() == null || c.getLastOkNotAfter().isBlank()) {
+            return this;
+        }
+        Integer days = com.sitemonitor.service.certexpiry.CertLastKnown.daysUntil(c.getLastOkNotAfter(), java.time.Instant.now());
+        if (days != null) {
+            this.lastKnownNotAfter = c.getLastOkNotAfter();
+            this.lastKnownDays = days;
+            this.lastKnownSeenAt = c.getLastOkCheckedAt();
+        }
+        return this;
     }
 }

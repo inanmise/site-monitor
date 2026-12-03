@@ -10,7 +10,7 @@ import { Button } from '@/components/shadcn/button'
 import { Input } from '@/components/shadcn/input'
 import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-select'
 import { cn } from '@/lib/utils'
-import { DEFAULT_TAGS, createBody, defaultTeamOf, failureText, teamNameOf } from './registrableCoverageModel.js'
+import { DEFAULT_TAGS, createBody, defaultTeamOf, failureText, lockedTeam, teamNameOf } from './registrableCoverageModel.js'
 import { isUnsureResult } from '../../utils/unsureResult.js'
 
 /** `/monitoring/defaults` okumasının üst sınırı — gelmezse sunucu varsayılanlarıyla oluşturulur. */
@@ -69,7 +69,11 @@ export default function RegistrableCreateDialog({ items, onClose, onCreated }) {
       tags: !tags.trim() && t('regcov.err.tags'),
       team: single && !teamId && t('regcov.err.team'),
     })) return
-    const noc = await nocConfirm.ask({ type: 'DOMAIN', monitorId: null, nocNotify: false, locked: false })
+    // Yalnız erişim paylaşımıyla yazılan takımda 7/24 paylaşılmaz (sunucu 403): soru o zaman sorulmaz; karışık toplu
+    // oluşturmada sorulur ama paylaşım takımı satırları 7/24'sız kaydedilir (S1 inceleme L8).
+    const teamOfItem = (item) => (single ? teamId : defaultTeamOf(item))
+    const allLocked = items.every((item) => lockedTeam(item, teamOfItem(item)))
+    const noc = await nocConfirm.ask({ type: 'DOMAIN', monitorId: null, nocNotify: false, locked: allLocked })
     if (!noc || !aliveRef.current) return
     setPhase('running')
     const defaults = await loadDefaults()
@@ -81,17 +85,19 @@ export default function RegistrableCreateDialog({ items, onClose, onCreated }) {
         break
       }
       const item = items[i]
-      const team = single ? teamId : defaultTeamOf(item)
+      const team = teamOfItem(item)
+      const locked = lockedTeam(item, team)
       setRows((rs) => rs.map((r, k) => (k === i ? { ...r, state: 'running' } : r)))
       let state = 'failed', message = null
       if (team == null) {
         message = t('regcov.res.noTeam')
       } else {
         try {
-          const res = await api.monitoring.createDomainMonitor(createBody(item, { teamId: team, groupName, tags, nocNotify: noc.nocNotify, defaults }))
+          const res = await api.monitoring.createDomainMonitor(createBody(item, { teamId: team, groupName, tags, nocNotify: noc.nocNotify && !locked, defaults }))
           if (res?.success) {
             state = 'done'
             created++
+            if (noc.nocNotify && locked) message = t('regcov.res.nocShared')
             try { noc.done(res.data?.id) } catch { /* bilgi amaçlı */ }
           } else if (isUnsureResult(res)) {
             // Yanıt yok / ağ geçidi kesti: izleme oluşmuş olabilir — körlemesine tekrar denenmez, liste yeniden okunur

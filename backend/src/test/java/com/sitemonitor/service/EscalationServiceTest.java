@@ -1372,8 +1372,15 @@ class EscalationServiceTest {
         lc.setDomain(domain);
         lc.setStatus("error");
         lc.setLastOkNotAfter(ISO.format(java.time.Instant.now().plus(java.time.Duration.ofDays(daysFromNow)).plusSeconds(3600)));
-        lc.setLastOkCheckedAt("2026-11-28T10:00:00");
+        lc.setLastOkCheckedAt(ISO.format(java.time.Instant.now().minus(java.time.Duration.ofDays(5))));
         return lc;
+    }
+
+    /** Son başarılı okumanın görüldüğü İstanbul günü (gg.aa.yyyy) — ileti kanıtında yazılan. */
+    private static String seenDayOf(com.sitemonitor.model.LatestCheck lc) {
+        return java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy").format(
+                java.time.LocalDateTime.parse(lc.getLastOkCheckedAt()).toInstant(java.time.ZoneOffset.UTC)
+                        .atZone(java.time.ZoneId.of("Europe/Istanbul")));
     }
 
     @Test
@@ -1399,7 +1406,8 @@ class EscalationServiceTest {
         String domain = "lk-on.example.com";
         when(appSettings.getBoolean(eq(com.sitemonitor.service.certexpiry.CertLastKnown.KEY_UNREACHABLE_LEVEL), org.mockito.ArgumentMatchers.anyBoolean()))
                 .thenReturn(true);
-        when(latestCheckRepo.findByDomainIn(anyCollection())).thenReturn(List.of(lastOk(domain, 3)));
+        com.sitemonitor.model.LatestCheck lc = lastOk(domain, 3);
+        when(latestCheckRepo.findByDomainIn(anyCollection())).thenReturn(List.of(lc));
         when(contactRepo.findByTeamIdAndActiveTrueOrderByRoleAsc(OWNER)).thenReturn(List.of());
         when(alertEventRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
@@ -1409,7 +1417,31 @@ class EscalationServiceTest {
         verify(alertEventRepo, atLeast(1)).save(captor.capture());
         AlertEvent saved = captor.getAllValues().get(0);
         assertThat(saved.getAlertLevel()).isEqualTo("CRITICAL");
-        assertThat(saved.getMessage()).contains("Son görülen sertifika 3 gün sonra bitiyor").contains("28.11.2026 tarihinde görüldü");
+        assertThat(saved.getMessage()).contains("Son görülen sertifika 3 gün sonra bitiyor")
+                .contains(seenDayOf(lc) + " tarihinde görüldü");
+    }
+
+    @Test
+    @DisplayName("S1 inceleme L5: son başarılı okuma 30 günden eski (ya da anı okunamıyor) → seviye YÜKSELMEZ, UYARI aynen")
+    void lastKnown_on_tooOldReading_staysWarning() {
+        String domain = "lk-old.example.com";
+        when(appSettings.getBoolean(eq(com.sitemonitor.service.certexpiry.CertLastKnown.KEY_UNREACHABLE_LEVEL), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenReturn(true);
+        com.sitemonitor.model.LatestCheck old = lastOk(domain, 3);
+        old.setLastOkCheckedAt(ISO.format(java.time.Instant.now().minus(java.time.Duration.ofDays(
+                com.sitemonitor.service.certexpiry.CertLastKnown.MAX_RAISE_AGE_DAYS + 1))));
+        com.sitemonitor.model.LatestCheck unknownAge = lastOk("lk-noage.example.com", 3);
+        unknownAge.setLastOkCheckedAt(null);
+        when(latestCheckRepo.findByDomainIn(anyCollection())).thenReturn(List.of(old, unknownAge));
+        when(contactRepo.findByTeamIdAndMinAlertLevelAndActiveTrue(OWNER, "WARNING")).thenReturn(List.of());
+        when(alertEventRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.processResults(List.of(errorResult(domain, "NETWORK"), errorResult("lk-noage.example.com", "NETWORK")));
+
+        ArgumentCaptor<AlertEvent> captor = ArgumentCaptor.forClass(AlertEvent.class);
+        verify(alertEventRepo, atLeast(2)).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(AlertEvent::getAlertLevel).containsOnly("WARNING");
+        assertThat(captor.getAllValues()).extracting(AlertEvent::getMessage).noneMatch(m -> m != null && m.contains("Son görülen"));
     }
 
     @Test

@@ -122,9 +122,31 @@ public class CertRunCoordinator {
      * @param maxWaitMs     ilerlemesiz bekleme tavanı (ms, {@code sweep-max-wait-seconds})
      * @param minErrors     toplu kesinti kuralının {@code min-errors} değeri (aykırı pod kuralı için)
      * @param rateThreshold toplu kesinti kuralının oran eşiği (aykırı pod kuralı için)
+     * @param outageExcluded YALNIZ sıklaştırmayla (S1) tura eklenen alan adları — {@code SchedulerService.outageBaseOf} gibi
+     *                       aykırı pod sayımı ve kısmi ikinci görüşün kesinti kararı bunlar OLMADAN hesaplanır (S1 inceleme H1:
+     *                       kalıcı hatalı sıklaştırılmış uçlar bir pod'u aykırı göstermesin); boş = bugünkü davranış
      */
     public record Request(String runId, String kind, boolean evictCaches, BooleanSupplier lockHeld, BooleanSupplier stopping,
-                          long maxWaitMs, IntSupplier minErrors, DoubleSupplier rateThreshold) {}
+                          long maxWaitMs, IntSupplier minErrors, DoubleSupplier rateThreshold, Set<String> outageExcluded) {
+
+        public Request {
+            outageExcluded = outageExcluded == null || outageExcluded.isEmpty() ? Set.of() : Set.copyOf(outageExcluded);
+        }
+
+        /** Sıklaştırma dışlaması olmadan (bugünkü davranış). */
+        public Request(String runId, String kind, boolean evictCaches, BooleanSupplier lockHeld, BooleanSupplier stopping,
+                       long maxWaitMs, IntSupplier minErrors, DoubleSupplier rateThreshold) {
+            this(runId, kind, evictCaches, lockHeld, stopping, maxWaitMs, minErrors, rateThreshold, Set.of());
+        }
+    }
+
+    /**
+     * Toplu kesinti kararına (ve aykırı pod sayımına) GİRMEYEN sonuç mu — {@code SchedulerService.outageBaseOf}'un kuralı:
+     * alan adı yalnız sıklaştırmayla tura eklenenler arasında. Boş sonuç sayılır (aynı kural).
+     */
+    static boolean outageExcluded(Map<String, Object> r, Set<String> excluded) {
+        return r != null && excluded != null && !excluded.isEmpty() && excluded.contains(r.get("domain"));
+    }
 
     /**
      * Parçalı toplamanın sonucu.
@@ -1129,12 +1151,25 @@ public class CertRunCoordinator {
             }
             Map<String, List<Integer>> byWorker = new LinkedHashMap<>();
             for (int i = 0; i < n; i++) byWorker.computeIfAbsent(by[i], k -> new ArrayList<>()).add(i);
+            // S1 inceleme H1: sayım toplu kesinti kuralının tabanıyla aynı — yalnız sıklaştırmayla gelen satırlar sayılmaz
+            // (yeniden ölçülecek hatalar aşağıda yine pod'un TÜM hatalarıdır).
+            Set<String> excluded = req.outageExcluded();
+            Map<String, Integer> counted = new HashMap<>();
             Map<String, Integer> ne = new HashMap<>();
+            int totalCounted = 0;
             int totalNe = 0;
             for (Map.Entry<String, List<Integer>> e : byWorker.entrySet()) {
+                int cnt = 0;
                 int c = 0;
-                for (int i : e.getValue()) if (outlierFailure(results.get(i))) c++;
+                for (int i : e.getValue()) {
+                    Map<String, Object> r = results.get(i);
+                    if (outageExcluded(r, excluded)) continue;
+                    cnt++;
+                    if (outlierFailure(r)) c++;
+                }
+                counted.put(e.getKey(), cnt);
                 ne.put(e.getKey(), c);
+                totalCounted += cnt;
                 totalNe += c;
             }
             List<CertChunkSpec> chunks = new ArrayList<>();
@@ -1144,9 +1179,9 @@ public class CertRunCoordinator {
             for (Map.Entry<String, List<Integer>> e : byWorker.entrySet()) {
                 String w = e.getKey();
                 if (w == null || "?".equals(w)) continue;
-                int nw = e.getValue().size();
+                int nw = counted.get(w);
                 int nev = ne.get(w);
-                int otherN = n - nw;
+                int otherN = totalCounted - nw;
                 int otherNe = totalNe - nev;
                 if (!outlier(nw, nev, otherN, otherNe, minErrors, threshold)) continue;
                 if (w.isBlank() || w.length() > CertChunkSpec.MAX_WORKER_CHARS) continue;
@@ -1253,8 +1288,12 @@ public class CertRunCoordinator {
             try {
                 int minErrors = req.minErrors().getAsInt();
                 double threshold = req.rateThreshold().getAsDouble();
-                List<Map<String, Object>> list = new ArrayList<>(results);
-                for (Map.Entry<Integer, Map<String, Object>> en : overlay.entrySet()) list.set(en.getKey(), en.getValue());
+                List<Map<String, Object>> all = new ArrayList<>(results);
+                for (Map.Entry<Integer, Map<String, Object>> en : overlay.entrySet()) all.set(en.getKey(), en.getValue());
+                // S1 inceleme H1: onRun'un tabanı sıklaştırmayla gelen satırlar olmadan (SchedulerService.outageBaseOf)
+                Set<String> excluded = req.outageExcluded();
+                List<Map<String, Object>> list = excluded.isEmpty() ? all
+                        : all.stream().filter(r -> !outageExcluded(r, excluded)).toList();
                 long ne = runner.networkErrorCount(list);
                 double rate = list.isEmpty() ? 0.0 : (double) ne / list.size();
                 return ne >= minErrors && rate >= threshold;
