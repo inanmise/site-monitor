@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-03T09:28:09Z",
+  "generatedAt": "2026-12-03T09:56:10Z",
   "repo": "inanmise/site-monitor",
-  "count": 886,
+  "count": 887,
   "releases": [
+    {
+      "version": "20.233.1",
+      "tag": "v20.233.1",
+      "releasedAt": "2026-12-03T09:56:02Z",
+      "commit": "679b2a50c36c147c61838696ea96a6160a663fe6",
+      "prevVersion": "20.233.0",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "679b2a50",
+          "subject": "tanılama geçmişinde çalıştıranın IP'si yalnız global yönetici / AUDIT'e görünür"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.233.0",
       "tag": "v20.233.0",
