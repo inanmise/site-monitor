@@ -34,6 +34,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatchers;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -57,6 +58,7 @@ class AdminControllerTest {
     @MockitoBean com.sitemonitor.service.AdminHistoryService adminHistoryService;             // sekme değişiklik geçmişi (2026-09-20)
     @MockitoBean com.sitemonitor.service.AdminActivityFeedService activityFeedService;       // çapraz değişiklik akışı (2026-11-13)
     @MockitoBean com.sitemonitor.service.MonitorRefResolver monitorRefs;                     // alarm → izleme (2026-11-19)
+    @MockitoBean com.sitemonitor.service.AlertLiveContextService alertLiveContext;       // "Şu an" kartı (İ1, 2026-12-03)
     @MockitoBean com.sitemonitor.service.UserPushRecipientResolver userPushRecipientResolver;
     @MockitoBean com.sitemonitor.service.WebhookService webhookService;
     @MockitoBean com.sitemonitor.service.InboxService inboxServiceMemo;          // zil belleği (performans 2026-11-06)
@@ -6047,5 +6049,149 @@ class AdminControllerTest {
                 any(), any(), any(), anyBoolean(), any(), cap.capture());
         assertThat(cap.getValue().getSort().toList().stream().map(Sort.Order::getProperty).toList())
                 .containsExactly("createdAt", "id");
+    }
+
+    // ── İ1 madde 2 (2026-12-03): alarm penceresinin canlı bağlamı ─────────────────────────────────────────────────────
+
+    private void liveContextFixture(Long pickTeam, boolean certain) {
+        AlertEvent ev = alarmRow(7L, "https://a.example.com", "HTTP_DOWN", 2L);
+        ev.setContextJson("{\"failure_reason\":\"TLS_TRUST\",\"monitor_confirm_attempts\":3,\"monitor_confirm_interval_ms\":30000}");
+        AlertEvent other = alarmRow(9L, "https://a.example.com", "HTTP_SLOW", 2L);
+        other.setAlertLevel("WARNING");
+        other.setCreatedAt("2026-11-18T11:00:00");
+        AlertEvent foreign = alarmRow(10L, "https://a.example.com", "HTTP_SLOW", 3L);   // başka takımın alarmı
+        foreign.setCreatedAt("2026-11-18T12:00:00");   // en yeni — liste en yeniden eskiye
+        when(alertEventRepo.findById(7L)).thenReturn(Optional.of(ev));
+        when(alertEventRepo.findByDomainAndResolvedFalse("https://a.example.com")).thenReturn(List.of(ev, other, foreign));
+        when(monitorRefs.pick(any(), any())).thenReturn(Map.of(7L,
+                new com.sitemonitor.service.MonitorRefResolver.Pick("Ana site", "http", "http", 11L, pickTeam, certain)));
+        Map<String, Object> live = new java.util.LinkedHashMap<>();
+        live.put("last_check_at", "2026-12-03T08:00:00");
+        live.put("status", "down");
+        live.put("error_short", "HTTP 503 Service Unavailable");
+        live.put("failure_reason", "HTTP_STATUS");
+        when(alertLiveContext.lastCheck("http", 11L)).thenReturn(live);
+    }
+
+    private void allowMonitoring(boolean read, boolean trigger) {
+        when(permissionService.allows(any(jakarta.servlet.http.HttpSession.class), eq("monitoring.read"), eq("view"))).thenReturn(read);
+        when(permissionService.allows(any(jakarta.servlet.http.HttpSession.class), eq("monitoring.trigger"), eq("execute"))).thenReturn(trigger);
+    }
+
+    @Test
+    @DisplayName("live-context: son kontrol + okunur arıza etiketi + Şimdi kontrol et izni + aynı anahtardaki görünür açık alarmlar + arıza sınıfı + teyit bilgisi")
+    void alertLiveContext_full() throws Exception {
+        liveContextFixture(2L, true);
+        allowMonitoring(true, true);
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(authSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.resolved").value(false))
+                .andExpect(jsonPath("$.monitor_ref.monitor_id").value(11))
+                .andExpect(jsonPath("$.live.status").value("down"))
+                .andExpect(jsonPath("$.live.last_check_at").value("2026-12-03T08:00:00"))
+                .andExpect(jsonPath("$.live.failure_label").value(org.hamcrest.Matchers.containsString("503")))
+                .andExpect(jsonPath("$.can_check").value(true))
+                .andExpect(jsonPath("$.related_open.length()").value(2))
+                .andExpect(jsonPath("$.related_open[0].id").value(10))
+                .andExpect(jsonPath("$.related_open[1].id").value(9))
+                .andExpect(jsonPath("$.failure_class.code").value("TLS_TRUST"))
+                .andExpect(jsonPath("$.failure_class.first_step").isNotEmpty())
+                .andExpect(jsonPath("$.confirm_info").exists());
+    }
+
+    @Test
+    @DisplayName("live-context: izleme okuma izni yok / seçim kesin değil → live ve can_check YAZILMAZ (asla 'kontrol yok' denmez)")
+    void alertLiveContext_gates() throws Exception {
+        liveContextFixture(2L, true);
+        allowMonitoring(false, true);
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(authSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.live").doesNotExist())
+                .andExpect(jsonPath("$.can_check").doesNotExist());
+        liveContextFixture(2L, false);
+        allowMonitoring(true, true);
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(authSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.live").doesNotExist());
+        verify(alertLiveContext, never()).lastCheck(any(), any());
+    }
+
+    @Test
+    @DisplayName("live-context: okuma hatası → live_error (kontrol yok DEĞİL); hiç kontrol yok → status none; tetik izni yok → can_check false")
+    void alertLiveContext_unreadableAndNone() throws Exception {
+        liveContextFixture(2L, true);
+        allowMonitoring(true, false);
+        when(alertLiveContext.lastCheck("http", 11L))
+                .thenThrow(new com.sitemonitor.service.AlertLiveContextService.Unreadable(new RuntimeException("db")));
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(authSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.live").doesNotExist())
+                .andExpect(jsonPath("$.live_error").value(true))
+                .andExpect(jsonPath("$.can_check").value(false));
+        doReturn(null).when(alertLiveContext).lastCheck("http", 11L);   // stub zaten fırlatıyor — when() onu çağırırdı
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(authSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.live.status").value("none"))
+                .andExpect(jsonPath("$.live_error").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("live-context: takım kullanıcısı — izlemenin takımını göremiyorsa live yok; başka takımın aynı anahtardaki alarmı listelenmez; kapsam dışı alarm reddedilir")
+    void alertLiveContext_scopedUser() throws Exception {
+        liveContextFixture(5L, true);            // izleme 5. takımda, kullanıcı yalnız 2'yi görür
+        allowMonitoring(true, true);
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(userSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.live").doesNotExist())
+                .andExpect(jsonPath("$.related_open.length()").value(1))
+                .andExpect(jsonPath("$.related_open[0].id").value(9));
+        liveContextFixture(2L, true);
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(userSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.live.status").value("down"))
+                .andExpect(jsonPath("$.can_check").value(true));   // USER üyesi olduğu takımın izlemesini "Şimdi kontrol et"le tetikleyebilir (izleme sayfasının can_check kuralı)
+        allowMonitoring(true, false);
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(userSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.can_check").value(false));   // tetik izni yok
+        AlertEvent outside = alarmRow(20L, "https://b.example.com", "HTTP_DOWN", 3L);
+        when(alertEventRepo.findById(20L)).thenReturn(Optional.of(outside));
+        mvc.perform(get("/api/admin/alerts/20/live-context").session(userSession()))
+                .andExpect(status().is4xxClientError());
+    }
+
+    @Test
+    @DisplayName("live-context: kapalı alarmda aynı anahtar listesi okunmaz; sertifika ailesinde live yok")
+    void alertLiveContext_resolvedAndCert() throws Exception {
+        liveContextFixture(2L, true);
+        allowMonitoring(true, true);
+        AlertEvent closed = alarmRow(7L, "https://a.example.com", "HTTP_DOWN", 2L);
+        closed.setResolved(true);
+        when(alertEventRepo.findById(7L)).thenReturn(Optional.of(closed));
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(authSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.resolved").value(true))
+                .andExpect(jsonPath("$.related_open").doesNotExist());
+        verify(alertEventRepo, never()).findByDomainAndResolvedFalse(any());
+        when(monitorRefs.pick(any(), any())).thenReturn(Map.of(7L,
+                new com.sitemonitor.service.MonitorRefResolver.Pick("a.example.com", "cert", "dashboard", 4L, 2L, true)));
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(authSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.live").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("GET /alerts/{id}: teyit bilgisi tüm türlerde, arıza sınıfı okuyucunun dilinde; canlı bağlam tekil kayda EKLENMEZ")
+    void getAlert_confirmInfoAndFailureClass() throws Exception {
+        liveContextFixture(2L, true);
+        allowMonitoring(true, true);
+        mvc.perform(get("/api/admin/alerts/7").session(authSession()).header("X-Lang", "en"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.confirm_info").exists())
+                .andExpect(jsonPath("$.failure_class.code").value("TLS_TRUST"))
+                .andExpect(jsonPath("$.failure_class.label").value(com.sitemonitor.service.failure.FailureClassText.of("TLS_TRUST", null, "en").label()))
+                .andExpect(jsonPath("$.live").doesNotExist())
+                .andExpect(jsonPath("$.related_open").doesNotExist());
+        verify(alertLiveContext, never()).lastCheck(any(), any());
     }
 }
