@@ -106,8 +106,8 @@ public class WatchdogNotifier {
         } else {
             anyAttempt = true;
             try {
-                webhooks.send(WatchdogSettings.webhookType(settings), url, subject, plain(items), level(items, test));
-                webhookStatus = "SENT";
+                webhookStatus = WebhookService.statusOf(
+                        webhooks.send(WatchdogSettings.webhookType(settings), url, subject, plain(items), level(items, test)));
                 anyOk = true;
             } catch (Exception e) {
                 webhookStatus = "FAILED: " + clip(e.getMessage(), 180);

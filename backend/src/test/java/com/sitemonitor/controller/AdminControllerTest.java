@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -2252,6 +2253,35 @@ class AdminControllerTest {
         when(contactRepo.findById(6L)).thenReturn(Optional.of(noHook));
         mvc.perform(post("/api/admin/contacts/6/webhook-test").session(authSession()))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("İ3 §3: webhook testi 202 (Teams Workflows) → ACCEPTED + accepted:true, günlüğe 'ACCEPTED: 202 …' (SENT değil)")
+    void contactWebhookTest_accepted202() throws Exception {
+        EscalationContact c = contact("po@test.com", "PO"); c.setId(5L); c.setTeamId(1L);
+        c.setWebhookUrl("https://prod-1.westeurope.logic.azure.com/workflows/x"); c.setWebhookType("TEAMS_WORKFLOW");
+        when(contactRepo.findById(5L)).thenReturn(Optional.of(c));
+        when(webhookService.send(any(), any(), any(), any(), any())).thenReturn(com.sitemonitor.service.WebhookService.STATUS_ACCEPTED);
+
+        mvc.perform(post("/api/admin/contacts/5/webhook-test").session(authSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.data.accepted").value(true));
+        ArgumentCaptor<NotificationLog> logCap = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(notificationLogRepo).save(logCap.capture());
+        assertThat(logCap.getValue().getWebhookStatus()).isEqualTo(com.sitemonitor.service.WebhookService.STATUS_ACCEPTED);
+    }
+
+    @Test
+    @DisplayName("İ3 §3: kişi webhook türü — TEAMS / TEAMS_WORKFLOW / SLACK (harf serbest) ya da boş; saklı eski değer aynen; başka değer 400")
+    void normalizeWebhookType_rules() {
+        assertThat(AdminController.normalizeWebhookType("teams_workflow", null)).isEqualTo("TEAMS_WORKFLOW");
+        assertThat(AdminController.normalizeWebhookType("Slack", "TEAMS")).isEqualTo("SLACK");
+        assertThat(AdminController.normalizeWebhookType("  ", "TEAMS")).isNull();
+        assertThat(AdminController.normalizeWebhookType(null, "TEAMS")).isNull();
+        assertThat(AdminController.normalizeWebhookType("LEGACY", "LEGACY")).isEqualTo("LEGACY");
+        assertThatThrownBy(() -> AdminController.normalizeWebhookType("DISCORD", "TEAMS"))
+                .isInstanceOf(com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException.class);
     }
 
     @Test

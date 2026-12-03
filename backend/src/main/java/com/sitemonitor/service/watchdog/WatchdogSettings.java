@@ -129,7 +129,10 @@ public final class WatchdogSettings {
 
     public static String webhookType(AppSettingsService s) {
         String v = s == null ? "TEAMS" : s.getString(KEY_WEBHOOK_TYPE, "TEAMS");
-        return "SLACK".equalsIgnoreCase(v == null ? "" : v.trim()) ? "SLACK" : "TEAMS";
+        String t = v == null ? "" : v.trim();
+        if ("SLACK".equalsIgnoreCase(t)) return "SLACK";
+        if (com.sitemonitor.service.WebhookService.TYPE_TEAMS_WORKFLOW.equalsIgnoreCase(t)) return com.sitemonitor.service.WebhookService.TYPE_TEAMS_WORKFLOW;
+        return "TEAMS";
     }
 
     static int clamp(int v, int min, int max) { return Math.max(min, Math.min(max, v)); }

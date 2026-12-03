@@ -3407,7 +3407,9 @@ public class EscalationService {
                 // JSON doğrulaması (2026-10-01): yanıt GELDİ ama gövde doğrulamadan geçmedi — "istek başarısız" yanıltır.
                 if (Boolean.TRUE.equals(ctx.get("json_assertion_failed"))) {
                     Object why = ctx.get("last_error");
-                    return "KRİTİK: " + url + " yanıtı JSON doğrulamasından geçmedi" +
+                    // İ3 §15: API kuralı (başlık / son adres / boyut / çoklu JSON) düştüyse "API doğrulaması" der
+                    boolean api = why != null && why.toString().startsWith(com.sitemonitor.service.http.HttpApiRules.FAIL_PREFIX);
+                    return "KRİTİK: " + url + (api ? " yanıtı API doğrulamasından geçmedi" : " yanıtı JSON doğrulamasından geçmedi") +
                             (status != null ? " (durum " + status + ")" : "") +
                             (why != null ? " — " + why : "") + ". " +
                             "Ardışık doğrulama denemeleri başarısız oldu. " +
@@ -3957,8 +3959,7 @@ public class EscalationService {
             if (!sent.add(c.getWebhookUrl().trim())) continue;
             String webhookStatus;
             try {
-                webhookService.send(c.getWebhookType(), c.getWebhookUrl(), subject, text, "INFO");
-                webhookStatus = "SENT";
+                webhookStatus = WebhookService.statusOf(webhookService.send(c.getWebhookType(), c.getWebhookUrl(), subject, text, "INFO"));
             } catch (Exception e) {
                 webhookStatus = "FAILED: " + e.getMessage();
                 log.warn("Çözüm webhook'u başarısız [{}]: {}", WebhookService.maskUrl(c.getWebhookUrl()), e.getMessage());
@@ -4417,8 +4418,8 @@ public class EscalationService {
         String webhookStatus = "SKIPPED";
         if (contact.getWebhookUrl() != null && !contact.getWebhookUrl().isBlank()) {
             try {
-                webhookService.send(contact.getWebhookType(), contact.getWebhookUrl(), subject, webhookMessage, level);
-                webhookStatus = "SENT";
+                webhookStatus = WebhookService.statusOf(
+                        webhookService.send(contact.getWebhookType(), contact.getWebhookUrl(), subject, webhookMessage, level));
             } catch (Exception e) {
                 webhookStatus = "FAILED: " + e.getMessage();
             }
@@ -5392,8 +5393,8 @@ public class EscalationService {
                 saveLog(alertEventId, c, subject, htmlBody, "SKIPPED", webhookStatus, trigger);
             } else if (c.getWebhookUrl() != null && !c.getWebhookUrl().isBlank()) {
                 try {
-                    webhookService.send(c.getWebhookType(), c.getWebhookUrl(), subject, webhookMessage, level);
-                    webhookStatus = "SENT";
+                    webhookStatus = WebhookService.statusOf(
+                            webhookService.send(c.getWebhookType(), c.getWebhookUrl(), subject, webhookMessage, level));
                 } catch (Exception e) {
                     webhookStatus = "FAILED: " + e.getMessage();
                 }
@@ -6979,6 +6980,8 @@ public class EscalationService {
                                  // H paketi (2026-11-26, deneyim 1–2): erişilebilirlik alarmının ENVANTER kimliği — çözüm /
                                  // yeniden gönderim postasının "Site Monitor'de Görüntüle" bağlantısı Durum İzleme satırını açar.
                                  "inventory_id",
+                                 // İ3 §15 (2026-12-03): HTTP API doğrulama kurallarının özeti — yeniden gönderim / çözüm postası.
+                                 "api_rules",
                                  // Nabız (12. tür, 2026-11-26): HeartbeatAlarmText.CTX_KEYS — "purpose", "duration_ms" yukarıda zaten
                                  // var. İşin iletisi (hb_message) yalnız FAIL bağlamında, alımda maskelenmiş, ≤ 200; anahtar / ipucu
                                  // HİÇBİR bağlam anahtarında yoktur (kapı: HeartbeatAlertMailTest). Son kaynak IP / tarayıcı

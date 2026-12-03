@@ -33,6 +33,7 @@ import { cn } from '@/lib/utils'
 import { userRefValue } from '../../utils/userRef'
 import { changedFields } from '../../utils/changedFields.js'
 import { contactUserDeleted } from './contactsCoverageModel.js'
+import { looksLikeWorkflowsUrl, webhookStatusKind, webhookTypeLabel, webhookTypeOptions, WebhookStatusBadge } from './webhookTypes.jsx'
 
 const ROLES  = ['PO', 'TECH', 'MANAGER', 'CLEVEL']
 const LEVELS = ['WARNING', 'HIGH', 'CRITICAL']
@@ -239,6 +240,8 @@ export default function EscalationContacts({ teams = [], systemRole, isAdmin: is
     try {
       const r = await api.admin.testContactWebhook(c.id)
       if (r?.success && r.data?.status === 'SENT') toast.success(t('ec.testWebhookSent', r.data.target || ''))
+      // İ3 §3: 202 — uç isteği kuyruğa aldı (Teams Workflows) ama kanala teslim doğrulanamadı; başarı DEMEZ
+      else if (r?.success && r.data?.status === 'ACCEPTED') toast.info(t('ec.testWebhookAccepted', r.data.target || ''))
       else toast.error(t('ec.testWebhookFailed', r?.data?.error || r?.error || '—'))
     } catch (e) {
       toast.error(t('ec.testWebhookFailed', e?.message || '—'))
@@ -470,14 +473,16 @@ export default function EscalationContacts({ teams = [], systemRole, isAdmin: is
                     )}
                   </div>
                 </TableCell>
-                <TableCell className="hidden md:table-cell">{c.webhook_url ? <ToneBadge tone="success">{c.webhook_type}</ToneBadge> : '—'}</TableCell>
+                <TableCell className="hidden md:table-cell">{c.webhook_url ? <ToneBadge tone="success" data-webhook-type={c.webhook_type || 'TEAMS'}>{webhookTypeLabel(t, c.webhook_type)}</ToneBadge> : '—'}</TableCell>
                 <TableCell className="hidden md:table-cell">{(() => {
                   if (!c.webhook_url) return '—'
                   const d = deliveries[String(c.email || '').trim().toLowerCase()]
                   if (!d) return <span className={hint}>{t('ec.lastDeliveryNone')}</span>
                   return (
                     <span data-slot="ec-delivery" className="inline-flex flex-col items-start gap-0.5" title={d.detail || ''}>
-                      <ToneBadge tone={d.status === 'SENT' ? 'success' : 'danger'}>{d.status}{d.trigger === 'WEBHOOK_TEST' ? ` · ${t('ec.lastDeliveryTest')}` : ''}</ToneBadge>
+                      {webhookStatusKind(d.status)
+                        ? <span className="inline-flex flex-wrap items-center gap-1"><WebhookStatusBadge t={t} status={d.status} />{d.trigger === 'WEBHOOK_TEST' && <span className="text-[0.85em] text-muted-foreground">{t('ec.lastDeliveryTest')}</span>}</span>
+                        : <ToneBadge tone="danger">{d.status}{d.trigger === 'WEBHOOK_TEST' ? ` · ${t('ec.lastDeliveryTest')}` : ''}</ToneBadge>}
                       <span className="font-mono text-[0.85em] text-muted-foreground">{formatDateSec(d.at)}</span>
                     </span>
                   )
@@ -587,13 +592,20 @@ export default function EscalationContacts({ teams = [], systemRole, isAdmin: is
               <SearchableSelect id={id}
                 value={form.webhook_type}
                 onChange={v => setForm({ ...form, webhook_type: v })}
-                options={[
-                  { value: 'TEAMS', label: 'Microsoft Teams' },
-                  { value: 'SLACK', label: 'Slack' },
-                ]}
+                options={webhookTypeOptions(t)}
               />
             )}
           </Field>
+          {/* İ3 §3: Teams Workflows (Power Automate) adresi eski MessageCard biçimini işleyemez — Adaptive Card önerilir */}
+          {looksLikeWorkflowsUrl(form.webhook_url) && form.webhook_type !== 'TEAMS_WORKFLOW' && (
+            <div data-slot="ec-workflow-hint" className="min-w-0 sm:col-span-2">
+              <AlertBanner tone="info" className="mb-0" title={t('webhook.workflowHintTitle')}
+                actions={<Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10"
+                  onClick={() => setForm({ ...form, webhook_type: 'TEAMS_WORKFLOW' })}>{t('webhook.workflowHintAction')}</Button>}>
+                {t('webhook.workflowHintBody')}
+              </AlertBanner>
+            </div>
+          )}
           <ActiveCheckbox checked={form.active} label={t('ec.formActive')}
             onChange={v => setForm({ ...form, active: v })} />
         </div>

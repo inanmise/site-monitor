@@ -15,6 +15,7 @@ import { clockTime } from './nocCallModel.js'
 import { samePersonText } from '../../../utils/pushPrefs.js'
 import ForwardBadge, { FORWARD_TONE } from '../../forwards/ForwardBadge.jsx'
 import { isForwardLog } from '../../forwards/forwardModel.js'
+import { WebhookStatusBadge } from '../webhookTypes.jsx'
 
 /**
  * Bildirim teslimatları — e-posta günlüğü (mail önizlemesi sandbox iframe'de) ve webhook (push) partileri.
@@ -248,7 +249,13 @@ export function NotifLogCard({ log: l, alertLevel }) {
         <EmailStatusBadge status={l.email_status} />
         {l.email_status?.startsWith('FAILED') && <span className="ml-2 text-xs break-all text-destructive">{l.email_status.replace('FAILED: ', '')}</span>}
       </DetailRow>
-      {l.webhook_status && l.webhook_status !== 'SKIPPED' && <DetailRow label={t('alh.notif.webhook')}>{l.webhook_status}</DetailRow>}
+      {l.webhook_status && l.webhook_status !== 'SKIPPED' && (
+        <DetailRow label={t('alh.notif.webhook')}>
+          {/* İ3 §3: ACCEPTED (202, Teams Workflows) "kabul edildi — teslim doğrulanamadı" — yeşil "gönderildi" değil */}
+          <WebhookStatusBadge t={t} status={l.webhook_status} />
+          {l.webhook_status.startsWith('FAILED') && <span className="ml-2 text-xs break-all text-destructive">{l.webhook_status.replace('FAILED: ', '')}</span>}
+        </DetailRow>
+      )}
       <DetailRow label={t('alh.notif.sentAt')}>{sentDate}</DetailRow>
     </NotifCard>
   )

@@ -962,6 +962,7 @@ public class EmailTemplateBuilder {
             addIf(out, "Eşik", strCtx(c, "threshold_ms") != null ? strCtx(c, "threshold_ms") + " ms" : null);
             addIf(out, "Sertifika Kalan Gün", strCtx(c, "ssl_days_remaining"));
             addIf(out, "Detay", strCtx(c, "detail"));
+            addIf(out, "API Kuralları", strCtx(c, "api_rules"));   // İ3 §15 — yalnız kural listesi tanımlı izlemede
             addIf(out, "Hata", firstNonNull(strCtx(c, "error"), strCtx(c, "last_error")));
             addIf(out, "Son Kontrol", strCtx(c, "checked_at") != null ? formatHuman(strCtx(c, "checked_at")) : null);
         } else if (isDomain(m.alertType())) {
