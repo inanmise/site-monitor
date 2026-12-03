@@ -1277,7 +1277,8 @@ public class AdminController {
                     m.put("summary", d.getSummary());
                     return m;
                 }).toList();
-        return ok(Map.of("data", data));
+        // source_ip = tanılamayı ÇALIŞTIRAN kişinin istemci IP'si (kimlik izi): yalnız global yönetici + AUDIT görür (2026-12-03)
+        return ok(IdentityMask.forSession(Map.of("data", data), session));
     }
 
     /** Tek geçmiş kaydı — saklanan tam sonucu (resultJson) yeniden gösterim için. */
@@ -1303,7 +1304,7 @@ public class AdminController {
         m.put("success", d.getSuccess());
         m.put("summary", d.getSummary());
         m.put("result_json", d.getResultJson());
-        return ok(Map.of("data", m));
+        return ok(IdentityMask.forSession(Map.of("data", m), session));   // kimlik izi kapısı (source_ip)
     }
 
     /** "3/4 kombinasyon OK" tarzı kısa CONNECTION özeti. */
