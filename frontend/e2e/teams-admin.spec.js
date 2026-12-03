@@ -184,8 +184,10 @@ for (const vp of VIEWPORTS) {
       const menu = page.getByRole('menu')
       await expect(menu).toBeVisible()
       // 2026-10-11: "Nöbet çizelgesi" onuncu öğe (nöbet rotasyonu); 2026-10-12: "Erişimi paylaş" on birinci (erişim paylaşımı);
-      // 2026-12-03 (Y2): takım adresine "Test postası gönder" on ikinci (yalnız takım e-postası olan, yönetilen satırda)
-      await expect(menu.getByRole('menuitem')).toHaveCount(12)
+      // 2026-12-03 (Y2): takım adresine "Test postası gönder" (yalnız takım e-postası olan, yönetilen satırda);
+      // (İ3 §13): "Çalışma kılavuzları" — toplam on üç
+      await expect(menu.getByRole('menuitem')).toHaveCount(13)
+      await expect(menu.getByRole('menuitem', { name: /Çalışma kılavuzları|Runbook guides/ })).toBeVisible()
       await expect(menu.getByRole('menuitem', { name: /Nöbet çizelgesi|On-call schedule/ })).toBeVisible()
       await expect(menu.getByRole('menuitem', { name: /Erişimi paylaş|Share access/ })).toBeVisible()
       await expect(menu.getByRole('menuitem', { name: /Takım adresine test postası|Test mail to team address/ })).toBeVisible()

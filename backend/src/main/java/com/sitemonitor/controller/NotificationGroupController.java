@@ -236,7 +236,11 @@ public class NotificationGroupController {
             throw new SecurityException("Bu takımda bildirim grubu oluşturamazsınız");
 
         var in = groupService.validate(str(body.get("name")), emails(body.get("emails")), bool(body.get("is_default")));
+        // Takım sohbet kanalı (İ3 §9): kaydetmeden ÖNCE doğrulanır (bozuk adres yarım grup bırakmaz)
+        NotificationGroupService.WebhookInput wh = body.containsKey("webhook_url")
+                ? NotificationGroupService.validateWebhook(body.get("webhook_url"), body.get("webhook_type")) : null;
         NotificationGroup saved = groupService.create(teamId, in, actor(session), actorName(session));
+        boolean whChanged = wh != null && groupService.applyWebhook(saved, wh);
 
         // Anlık görüntü YAZILIR: "neyi ekledi" sorusunun cevabı yalnız burada kalır. Daha önce
         // null geçiliyordu; geçmişte oluşturma satırı görünüyor ama İÇERİĞİ (adresler, varsayılan
@@ -245,7 +249,24 @@ public class NotificationGroupController {
         auditService.recordAction("NOTIFICATION_GROUP_CREATE", session, "NOTIFICATION_GROUP",
                 String.valueOf(saved.getId()), saved.getName(),
                 AuditDiff.snapshotJson(AuditDiff.snapshot(saved, FIELDS)));
+        if (whChanged) auditWebhook(session, saved);
         return ok(groupService.toDto(saved));
+    }
+
+    /** Kanal değişikliği ayrı denetim satırı — adres YAZILMAZ (kimlik bilgisi), yalnız işlem / tür / ana makine. */
+    private void auditWebhook(HttpSession session, NotificationGroup g) {
+        boolean set = g.getWebhookUrlEnc() != null;
+        String detail = "{\"action\":\"" + (set ? "set" : "cleared") + "\""
+                + (set ? ",\"type\":\"" + g.getWebhookType() + "\",\"host\":\"" + jsonSafe(g.getWebhookHost()) + "\"" : "") + "}";
+        auditService.recordAction("NOTIFICATION_GROUP_WEBHOOK_SAVE", session, "NOTIFICATION_GROUP",
+                String.valueOf(g.getId()), g.getName(), detail);
+    }
+
+    private static String jsonSafe(String v) {
+        if (v == null) return "";
+        StringBuilder b = new StringBuilder();
+        for (char c : v.toCharArray()) if (c >= 0x20 && c != '"' && c != '\\') b.append(c);
+        return b.toString();
     }
 
     /** POST'un kapsam çözümü: açıkça verilen takım, yoksa yazılabilir ilk takım. */
@@ -279,11 +300,20 @@ public class NotificationGroupController {
                 body.containsKey("emails") ? emails(body.get("emails")) : NotificationGroupService.parseEmails(g.getEmails()),
                 bool(body.get("is_default")));
         if (!body.containsKey("is_default")) in = in.keepingDefault();
+        // Kanal yalnız gövdede varsa değişir (değişen-alan gövdesi): boş dize / null = kaldır. Önce doğrulanır.
+        NotificationGroupService.WebhookInput wh = body.containsKey("webhook_url")
+                ? NotificationGroupService.validateWebhook(body.get("webhook_url"), body.get("webhook_type")) : null;
+        // Adres yazılmadan yalnız tür: kanal kayıtlıysa tür değişir (adres ekrana dönmediği için yeniden yazılması gerekmez).
+        boolean typeOnly = wh == null && body.containsKey("webhook_type") && body.get("webhook_type") != null;
+        if (typeOnly) NotificationGroupService.checkWebhookType(g, body.get("webhook_type"));   // geçersiz → 400 (kayıttan ÖNCE)
         NotificationGroup saved = groupService.update(g, in, actor(session), actorName(session));
+        boolean whChanged = wh != null ? groupService.applyWebhook(saved, wh)
+                : typeOnly && groupService.changeWebhookType(saved, body.get("webhook_type"));
 
         auditService.recordAction("NOTIFICATION_GROUP_UPDATE", session, "NOTIFICATION_GROUP",
                 String.valueOf(id), saved.getName(),
                 AuditDiff.diff(before, AuditDiff.snapshot(saved, FIELDS)));
+        if (whChanged) auditWebhook(session, saved);
         return ok(groupService.toDto(saved));
     }
 

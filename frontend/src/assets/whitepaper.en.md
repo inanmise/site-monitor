@@ -598,9 +598,20 @@ Email is not the only channel. Alongside an email address, each escalation conta
 | Platform | Format | Note |
 |---|---|---|
 | Microsoft Teams | MessageCard | The card colour follows the alert level |
+| Microsoft Teams Workflows (Power Automate) | Adaptive Card | Select "Microsoft Teams Workflows" as the type on the contact record; when the address is a Power Automate address (for example `….logic.azure.com`) the form suggests this type |
 | Slack | Slack message payload | Select `SLACK` as the type on the contact record |
 
 Webhook deliveries land in the same audit trail as email: every attempt appears in the notification log with its recipient, subject and outcome. The timeout is ten seconds, and a failed webhook never blocks the email — the two channels are independent.
+
+**Teams Workflows and the "accepted" state (3 December 2026).** Microsoft is replacing the old Teams "Incoming Webhook" connectors with Workflows (Power Automate) flows. The Teams Workflows type sends the notification as an Adaptive Card: a title in the level colour, a level line and the message paragraph by paragraph; the "What to do" note sits in a highlighted box. A Workflows address answers the request at once with `202 Accepted` and runs the flow later. So Site Monitor does not count this answer as "sent": the delivery record says **Accepted — delivery to the channel not confirmed** (an information tone, not green). Whether the message reached the channel is shown in the flow's run history in Teams. Old Teams (MessageCard) and Slack deliveries are unchanged.
+
+**A notification group's Teams / Slack channel.** A notification group (Admin → Notification groups → Edit) can carry an optional Teams / Slack channel address; left empty, nothing changes. The channel follows the group's e-mail: whenever the group receives the team's alert mail (opening, level increase, daily reminder, manual resend, timed escalation step, resolution, quiet-hours digest, storm), the same notification is also posted to the channel.
+
+- The address is stored encrypted and never shown on any screen again. A saved channel is shown only by its type and server name; type a new address to change it, use **Remove channel** to delete it.
+- When the type is left empty it is taken from the address (Power Automate → Teams Workflows, Slack → Slack, anything else → Teams). The type of a saved channel can be changed without typing the address again.
+- If an escalation contact's webhook points to the same address, the channel gets one message.
+- If the monitor's e-mail channel is off, or a manual resend removed all of the group's addresses, nothing is posted to the channel either.
+- Every decision shows in the alert's notification history as a **Takım kanalı: <group name>** row (storm messages write no separate row). If the address can't be read because the encryption key changed, the row says "kanal adresi okunamadı"; enter the address in the group again.
 
 ### 9.3 The Weekly Availability Email
 
@@ -707,6 +718,15 @@ The **Status** tab gives you an HTTP availability snapshot of the domains in you
 Watches whether a URL is up and returning the status code you expect. You configure the method (GET, HEAD or POST), the expected status (patterns such as `200`, `2xx` or `200-399`; blank means 200–399), redirect following and the request timeout. TLS verification is off by default — you are measuring availability, and internal or self-signed certificates should not get in the way — but switching it on turns an invalid certificate into an alert. You can also add optional SSL and domain expiry reminders.
 
 When should you use it? Whenever you need to know that a service is reachable from outside and answering correctly. You might check your payment API's health endpoint once a minute with `GET /health` and alert your team after three consecutive non-`200` responses — so that you find out before your customers do.
+
+**API validation rules (3 December 2026).** **Switch to a rule list** in the advanced request section replaces the single JSON path with up to 10 rules; you choose "all must pass" (AND) or "one is enough" (OR). Rule kinds:
+
+- **JSON field** — a path with equals, not equal, less than, greater than, contains, exists or a regular expression (the safe RE2 engine).
+- **Response header** — the header exists, equals or contains (the header name is case-insensitive).
+- **Final address** — the address after redirects must start with the given prefix.
+- **Response size** — the response body must be within the given byte range.
+
+When a rule fails, the monitor goes down with the reason "API doğrulaması başarısız" (API validation failed). The card, the check history and the alert mail say which rule failed and why. A single JSON "equals" or "exists" rule is stored in the old form, so an older version decides the same. Rules that need the body (JSON, size) can't be used with the HEAD method. End-to-end diagnosis evaluates only the single JSON assertion for now.
 
 ### 10.3 Port Monitoring
 
@@ -1389,6 +1409,13 @@ Your own record: the actions you have taken and the sign-ins recorded against yo
 
 **Saved views.** The **Views** menu on list toolbars saves the filter and sort state under a name. **Make default** makes a view the list default: when you come to the list with an address without filters (from the menu, as the landing tab), that view opens; a view opened from a link (shared address, e-mail, notification) always comes first. **Copy link** copies the address of the current view or of a saved view; whoever opens it sees the same filters (their permissions decide which records they see; personal choices such as columns and density are not part of the link). The ready-made filters of All certificates and the older saved views of Inventory and the Audit log are now in the same menu: your older views are listed and copied to the new structure on your first new save (the older record is not deleted). If your preferences have not loaded yet, the menu shows the older views for applying only.
 
+**My on-call (3 December 2026).** If you are on call in a team that has an on-call schedule, the **My on-call** card on this page lists your own on-call slots for the next 60 days: team, start and end (Istanbul time); slots in progress and slots from an override are marked. Only your own slots are shown; nobody else's on-call or contact details appear.
+
+- **Add to calendar (.ics)** downloads your slots as a file you can import into Outlook or Google Calendar.
+- With **Remind me before my on-call starts** turned on (off by default) you get a push and / or e-mail the chosen time (15 minutes – 8 hours) before each of your slots starts. The message says how long is left and how many alerts are open for the team.
+- The reminder goes out once even with several pods; it is not sent during a system maintenance.
+- The team's weekly on-call notice and alert routing are not affected.
+
 ### 14.22 Audit Log
 
 The security and compliance trail, open to global administrators and auditors only. It shows the timestamp, the actor, the client address with its geographic location, the event type, the affected resource, the outcome and the before-and-after diff, alongside any anomaly flags. Records are append-only and hash-chained.
@@ -1419,6 +1446,8 @@ The **Privileged access** tab (global administrators and AUDIT) lists global and
 **Test mail:** **Send test mail** in a notification group's row menu (or **Test mail to team address** in a team's row menu) sends a short test to every address and shows the result per address (accepted, queued, rejected, inactive account, e-mail channel off, invalid). The last successful test shows as a badge next to the group. Three tries per minute per person.
 
 **Access share reminder:** when turned on in Settings → General → Person lifecycle (off by default), the managers of the team that gave a share — and, for a share given to a person, that person — get one e-mail when it ends within 7 days and again within 1 day; an extended share notifies again for its new date. The **Write access without end date** tile on the Access sharing screen filters Edit / Delete shares without an end date.
+
+**Team runbook guides (3 December 2026).** **Runbook guides** in the team menu keeps the team's default "what to do when an alert comes in" text for each monitor type (HTTP, Keyword, Ping, … and Certificate). When a monitor has no guide of its own ("Guide & Notes"), this guide is added to the end of the team's alert notifications of that type. The monitor's own guide comes first, then the owner team's guide (SY first, then UG). Certificate and accessibility alerts take a guide only from here. The team's members and manager write the guides; access sharing and the 24/7 team only read them. Saving an empty text deletes the guide. If two people save at the same time, the second one is told who saved it and when, and can load the latest text. The monitor's "Guide & Notes" tab shows the inherited guide read-only with the label **Inherited from the team guide**.
 
 ### 14.25 Permissions
 
