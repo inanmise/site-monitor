@@ -281,13 +281,13 @@ public class MaintenanceEndVerifier {
         try {
             if (!keys.isEmpty()) openAlarms = (int) Math.min(Integer.MAX_VALUE, alertRepo.countByResolvedFalseAndDomainIn(keys));
         } catch (RuntimeException e) {
+            openAlarms = -1;   // bilinmiyor — postada not yazılmaz, ekranda "—"
             log.debug("Bakım sonu doğrulaması: açık alarm sayısı okunamadı: {}", e.toString());
         }
         long healthy = rows.stream().filter(r -> "healthy".equals(r.state())).count();
         long failing = rows.stream().filter(r -> "failing".equals(r.state())).count();
         long unchecked = rows.size() - healthy - failing;
-        String counts = "toplam " + rows.size() + " · sağlıklı " + healthy + " · sorunlu " + failing + " · bekleyen " + unchecked
-                + " · açık alarm " + openAlarms;
+        String counts = formatCounts(rows.size(), healthy, failing, unchecked, openAlarms);
         String subject = AlertNoiseMails.verifySubject(windowName, (int) failing, (int) unchecked);
         if (muted()) {
             saveLog(windowName, List.of(), subject, SKIP_MUTED);
@@ -356,6 +356,40 @@ public class MaintenanceEndVerifier {
 
     private static int rank(String state) {
         return "failing".equals(state) ? 0 : "unchecked".equals(state) ? 1 : 2;
+    }
+
+    /**
+     * Sayıların saklama biçimi (dil bağımsız, ekran kendi dilinde yazar): {@code t=5;h=3;f=1;u=1;a=2} — toplam, sağlıklı,
+     * sorunlu, bekleyen (bitişten sonra henüz kontrol edilmemiş), açık alarm. Açık alarm okunamazsa {@code a=-1}.
+     */
+    static String formatCounts(long total, long healthy, long failing, long unchecked, long openAlarms) {
+        return "t=" + total + ";h=" + healthy + ";f=" + failing + ";u=" + unchecked + ";a=" + openAlarms;
+    }
+
+    /** {@link #formatCounts} → {@code {total, healthy, failing, unchecked, open_alarms}}; okunamayan / eski biçim → {@code null}. */
+    public static Map<String, Long> parseCounts(String counts) {
+        if (counts == null || counts.isBlank() || counts.length() > 255) return null;
+        Map<String, Long> out = new java.util.LinkedHashMap<>();
+        for (String part : counts.split(";", 8)) {
+            int eq = part.indexOf('=');
+            if (eq <= 0) return null;
+            String k = switch (part.substring(0, eq)) {
+                case "t" -> "total";
+                case "h" -> "healthy";
+                case "f" -> "failing";
+                case "u" -> "unchecked";
+                case "a" -> "open_alarms";
+                default -> null;
+            };
+            if (k == null) continue;
+            try {
+                long v = Long.parseLong(part.substring(eq + 1).trim());
+                out.put(k, k.equals("open_alarms") && v < 0 ? null : v);
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return out.containsKey("total") ? out : null;
     }
 
     private void finish(Long id, String claimedAt, String state, String counts, String detail, String finishedAt) {

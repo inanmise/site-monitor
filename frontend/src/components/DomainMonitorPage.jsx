@@ -11,6 +11,7 @@ import { useUrlQuerySync, readUrlParam, readUrlInt, readSearchParam } from '../h
 import { useTeamOptions } from '../hooks/useTeamOptions.js'
 import { formTeamSelect, routingLockOf, useMonitorTeamPick, withRoutingDefaults } from '../hooks/useMonitorTeamPick.js'
 import { useMonitorResume } from '../hooks/useMonitorResume.js'
+import { usePauseChanged } from './monitoring/pause/usePausePlan.js'
 import CopyLinkButton from './ui/CopyLinkButton.jsx'
 import MonitorCheckRunModal from './check/MonitorCheckRunModal.jsx'
 import CheckTeamPicker, { monitorTeamBuckets } from './check/CheckTeamPicker.jsx'
@@ -280,6 +281,11 @@ export default function DomainMonitorPage({ systemRole, teamId, teamName, myTeam
   const { resume, isResuming } = useMonitorResume(api.monitoring.updateDomainMonitor, (r) => {
     load(); setMonitors((prev) => prev.map((x) => (x.id === r.id ? { ...x, active: true } : x)))
     setSelected((cur) => (cur && cur.id === r.id ? { ...cur, active: true } : cur))
+  })
+  // Süreli duraklatma (İ2 §7): karttan / pencereden duraklatılınca ya da planı değişince liste ve açık pencerenin kopyası
+  usePauseChanged('domain', (id, active) => {
+    load(); setMonitors((prev) => prev.map((x) => (x.id === id ? { ...x, active } : x)))
+    setSelected((cur) => (cur && cur.id === id ? { ...cur, active } : cur))
   })
 
   const checkable = monitors.filter(canCheckRow)

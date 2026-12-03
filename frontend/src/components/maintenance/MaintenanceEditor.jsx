@@ -29,6 +29,7 @@ const TZ_LIST = (() => {
 export const EMPTY_FORM = {
   name: '', description: '', allMonitors: false, targets: [], timezone: DEFAULT_TZ,
   mode: 'once', startAt: '', endAt: '', durationMinutes: 60, recurrence: 'WEEKLY', daysOfWeek: [], dayOfMonth: 1,
+  verifyAtEnd: false,
 }
 
 /** Sunucu penceresi → form durumu (düzenleme). */
@@ -44,6 +45,7 @@ export function formFromWindow(w) {
     recurrence: rec || 'WEEKLY',
     daysOfWeek: w.days_of_week ? String(w.days_of_week).split(',').map(Number).filter((n) => n >= 1 && n <= 7) : [],
     dayOfMonth: Number(w.day_of_month) >= 1 ? Number(w.day_of_month) : 1,
+    verifyAtEnd: w.verify_at_end === true,
   }
 }
 
@@ -104,6 +106,8 @@ export function buildPayload(f, options) {
     timezone: f.timezone, startAt: f.startAt, durationMinutes: Math.max(1, Number(minutes) || 1), recurrence: rec,
     daysOfWeek: rec === 'WEEKLY' ? f.daysOfWeek.join(',') : null,
     dayOfMonth: rec === 'MONTHLY' ? Number(f.dayOfMonth) : null,
+    // İ2 §10: "tüm izlemeler" penceresinde kullanılamaz (sunucu da reddeder) — o durumda kapalı gönderilir
+    verifyAtEnd: !f.allMonitors && f.verifyAtEnd === true,
   }
 }
 
@@ -119,6 +123,33 @@ export function AllMonitorsCheckbox({ checked, onChange, label, allowed = true }
     <div className="flex items-center gap-2">
       <Checkbox id={id} checked={!!checked} disabled={!allowed} onCheckedChange={(v) => onChange(v === true)} />
       <Label htmlFor={id} className="cursor-pointer font-normal">{label}</Label>
+    </div>
+  )
+}
+
+/**
+ * "Bitişte doğrula ve özet gönder" (İ2 §10, 2026-12-03; pencere başına, varsayılan kapalı): bakım bitince hedef izlemeler
+ * hemen kontrol edilir ve birkaç dakika sonra pencereyi açan kişiye + takıma tek özet gider. "Tüm izlemeler" penceresinde
+ * kullanılamaz — kutu kilitli ve nedeni yazılı. Sunucu alan hatası (`verifyAtEnd`) kutunun altında.
+ */
+export function VerifyAtEndOption({ checked, onChange, allMonitors, error }) {
+  const t = useT()
+  const id = useId(), hintId = useId(), errId = useId()
+  const locked = !!allMonitors
+  return (
+    <div data-slot="mw-verify-at-end" data-field="verifyAtEnd" className="mb-3.5 flex min-w-0 flex-col gap-1 sm:col-span-2">
+      <div className="flex items-start gap-2">
+        <Checkbox id={id} checked={!locked && !!checked} disabled={locked} className="mt-0.5"
+          aria-describedby={[hintId, error ? errId : null].filter(Boolean).join(' ')} aria-invalid={error ? true : undefined}
+          onCheckedChange={(v) => onChange(v === true)} />
+        <Label htmlFor={id} className={cn('flex min-w-0 flex-col items-start gap-0.5 font-normal', !locked && 'cursor-pointer')}>
+          <span className="font-semibold">{t('mw.verifyAtEnd')}</span>
+          <span id={hintId} className="text-xs leading-snug text-muted-foreground">
+            {locked ? t('mw.verifyAtEndAllMonitors') : t('mw.verifyAtEndHint')}
+          </span>
+        </Label>
+      </div>
+      {error && <FieldError id={errId}>{error}</FieldError>}
     </div>
   )
 }
@@ -164,6 +195,7 @@ export default function MaintenanceEditor({ open, mode, initial, monitorOptions,
   const [form, setForm] = useState(EMPTY_FORM)
   const [errors, setErrors] = useState({})
   const [serverError, setServerError] = useState(null)
+  const [serverFields, setServerFields] = useState({})
   const onceId = useId(), recurId = useId()
 
   useEffect(() => {
@@ -171,6 +203,7 @@ export default function MaintenanceEditor({ open, mode, initial, monitorOptions,
     setForm(initial || EMPTY_FORM)
     setErrors({})
     setServerError(null)
+    setServerFields({})
   }, [open, initial])
 
   const set = (patch) => setForm((f) => ({ ...f, ...(typeof patch === 'function' ? patch(f) : patch) }))
@@ -208,8 +241,13 @@ export default function MaintenanceEditor({ open, mode, initial, monitorOptions,
     setErrors(e)
     if (Object.keys(e).length) { setServerError(null); return }
     setServerError(null)
+    setServerFields({})
     const res = await onSave(buildPayload(form, monitorOptions))
-    if (res && !res.success) setServerError(res.error || t('mw.saveError'))
+    if (res && !res.success) {
+      // Sunucunun alan hatası (ör. "bitişte doğrulama tüm izlemelerde olmaz") alanın altında; diğerleri üst bantta
+      if (res.field === 'verifyAtEnd') setServerFields({ verifyAtEnd: res.error || t('mw.saveError') })
+      else setServerError(res.error || t('mw.saveError'))
+    }
   }
 
   const err = (k) => (errors[k] ? t(errors[k]) : undefined)
@@ -245,6 +283,10 @@ export default function MaintenanceEditor({ open, mode, initial, monitorOptions,
           )}
           {errors.targets && <FieldError>{t(errors.targets)}</FieldError>}
         </fieldset>
+
+        {/* İ2 §10: bakım sonu doğrulaması */}
+        <VerifyAtEndOption checked={form.verifyAtEnd} allMonitors={form.allMonitors} error={serverFields.verifyAtEnd}
+          onChange={(v) => { set({ verifyAtEnd: v }); setServerFields((x) => ({ ...x, verifyAtEnd: undefined })) }} />
 
         {/* Zamanlama */}
         <fieldset data-slot="mw-schedule" className="flex min-w-0 flex-col gap-3 rounded-lg border px-3.5 py-3 sm:col-span-2">

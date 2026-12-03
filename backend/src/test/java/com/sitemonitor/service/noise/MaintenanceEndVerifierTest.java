@@ -181,7 +181,10 @@ class MaintenanceEndVerifierTest {
         assertThat(mailTo.get(0)).containsExactly("ayse@example.com", "odeme@example.com");
         assertThat(mailSubjects.get(0)).contains("Ödeme altyapısı yaması");
         String counts = jdbc.queryForObject("SELECT counts FROM maintenance_end_checks WHERE window_id = 31", String.class);
-        assertThat(counts).contains("sağlıklı 1").contains("sorunlu 1").contains("bekleyen 1").contains("açık alarm 1");
+        assertThat(counts).isEqualTo("t=3;h=1;f=1;u=1;a=1");
+        assertThat(MaintenanceEndVerifier.parseCounts(counts))
+                .containsEntry("total", 3L).containsEntry("healthy", 1L).containsEntry("failing", 1L)
+                .containsEntry("unchecked", 1L).containsEntry("open_alarms", 1L);
         assertThat(verifyLogs()).singleElement().satisfies(l -> {
             assertThat(l.getEmailStatus()).isEqualTo("SENT · push 3");
             assertThat(l.getAlertEventId()).isZero();
@@ -265,5 +268,18 @@ class MaintenanceEndVerifierTest {
         assertThat(verifyLogs()).singleElement().extracting(NotificationLog::getEmailStatus)
                 .isEqualTo(MaintenanceEndVerifier.SKIP_NO_RECIPIENT);
         verify(email, times(0)).sendHtml(any(String[].class), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), any());
+    }
+
+    @org.junit.jupiter.api.Test
+    @org.junit.jupiter.api.DisplayName("sayılar dil bağımsız saklanır; eski / bozuk biçim null, okunamayan açık alarm yok sayılır")
+    void countsFormatAndParse() {
+        assertThat(MaintenanceEndVerifier.formatCounts(4, 2, 1, 1, -1)).isEqualTo("t=4;h=2;f=1;u=1;a=-1");
+        assertThat(MaintenanceEndVerifier.parseCounts("t=4;h=2;f=1;u=1;a=-1"))
+                .containsEntry("total", 4L).containsEntry("open_alarms", null);
+        assertThat(MaintenanceEndVerifier.parseCounts("toplam 3 · sağlıklı 3")).isNull();
+        assertThat(MaintenanceEndVerifier.parseCounts("t=x;h=1")).isNull();
+        assertThat(MaintenanceEndVerifier.parseCounts("h=1")).isNull();
+        assertThat(MaintenanceEndVerifier.parseCounts(null)).isNull();
+        assertThat(MaintenanceEndVerifier.parseCounts("t=2;zz=9")).containsOnlyKeys("total");
     }
 }

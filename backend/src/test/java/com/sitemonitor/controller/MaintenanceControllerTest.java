@@ -696,13 +696,16 @@ class MaintenanceControllerTest {
         c.setWindowId(1L);
         c.setState("SENT");
         c.setOccurrenceEnd("2026-01-01T11:00:00");
-        c.setCounts("toplam 3 · sağlıklı 3");
+        c.setCounts("t=3;h=3;f=0;u=0;a=-1");
         when(endChecks.findForWindows(List.of(1L))).thenReturn(List.of(c));
         mvc.perform(get("/api/monitoring/maintenance").session(session()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].verify_at_end").value(true))
                 .andExpect(jsonPath("$.data[0].last_verify.state").value("SENT"))
-                .andExpect(jsonPath("$.data[0].last_verify.counts").value("toplam 3 · sağlıklı 3"))
+                .andExpect(jsonPath("$.data[0].last_verify.counts.total").value(3))
+                .andExpect(jsonPath("$.data[0].last_verify.counts.healthy").value(3))
+                .andExpect(jsonPath("$.data[0].last_verify.counts.failing").value(0))
+                .andExpect(jsonPath("$.data[0].last_verify.counts.open_alarms").doesNotExist())
                 .andExpect(jsonPath("$.data[1].verify_at_end").value(false))
                 .andExpect(jsonPath("$.data[1].last_verify").doesNotExist());
         when(endChecks.findForWindows(any())).thenThrow(new IllegalStateException("db"));

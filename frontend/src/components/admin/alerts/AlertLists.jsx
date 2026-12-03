@@ -24,7 +24,7 @@ import {
 import { cn } from '@/lib/utils'
 import {
   AlertLevelBadge, AlertStateBadge, AlertTypeIcon, AlertTypeChip, AlertSourceLink, AlertResolvedBy, OpenDurationBadge, AlertMonitorName,
-  RepeatBadge, SendFailedBadge, WhyOpenChips, ActBlockedNote, StormBadge, NocSentBadge, AlertMonitorTypeBadge,
+  RepeatBadge, SendFailedBadge, WhyOpenChips, ActBlockedNote, StormBadge, FlapBadge, NocSentBadge, AlertMonitorTypeBadge,
 } from './AlertBadges.jsx'
 import { levelClass, alertRowName } from './alertHistoryModel.js'
 import { NocCallIndicator } from './NocCallLog.jsx'
@@ -189,6 +189,7 @@ export function OpenAlertCard({
         <RepeatBadge count={a.repeat_count} />
         <SendFailedBadge count={a.email_failed_count} />
         <StormBadge stormId={a.storm_id} />
+        <FlapBadge brake={a.flap_brake} />
         <NocSentBadge sentAt={a.noc_sent_at} viaStorm={a.noc_via_storm} />
         {a.days_remaining != null && (
           <Badge variant="outline" className="rounded-full border-destructive/30 bg-destructive/10 font-bold text-destructive">{t('alh.days', a.days_remaining)}</Badge>
@@ -375,6 +376,7 @@ export function AlertRowsList({
                         <AlertLevelBadge level={a.alert_level} />
                         {all && <AlertStateBadge resolved={a.resolved} />}
                         <RepeatBadge count={a.repeat_count} />
+                        <FlapBadge brake={a.flap_brake} />
                         <NocSentBadge sentAt={a.noc_sent_at} viaStorm={a.noc_via_storm} />
                         <span className={cn(LAYER, 'ml-auto')}><KebabMenu items={menuItems(a)} label={t('alh.moreActions')} rowLabel={name} /></span>
                       </div>
@@ -460,6 +462,7 @@ export function AlertRowsList({
                           <span className="line-clamp-2 font-semibold [overflow-wrap:anywhere]" title={a.domain}>{a.domain}</span>
                           <MaintenanceBadge target={a.domain} />
                           <RepeatBadge count={a.repeat_count} />
+                          <FlapBadge brake={a.flap_brake} />
                           <NocSentBadge sentAt={a.noc_sent_at} viaStorm={a.noc_via_storm} />
                         </div>
                         <AlertMonitorName alert={a} className="mt-0.5" />

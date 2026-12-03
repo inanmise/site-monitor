@@ -53,6 +53,7 @@ import { shouldCheckAfterSave, startCheckAfterSave } from '../utils/checkAfterSa
 import ChangeNoteField from './history/ChangeNoteField.jsx'
 import { formTeamSelect, routingLockOf, useMonitorTeamPick, withRoutingDefaults } from '../hooks/useMonitorTeamPick.js'
 import { useMonitorResume } from '../hooks/useMonitorResume.js'
+import { usePauseChanged } from './monitoring/pause/usePausePlan.js'
 import { useCardDensity } from '../hooks/useCardDensity.js'
 import CardDensityToggle from './ui/CardDensityToggle.jsx'
 import ModalShell from './ui/ModalShell.jsx'
@@ -327,6 +328,11 @@ export default function KeywordMonitorPage({ systemRole, teamId, teamName, myTea
   const { resume, isResuming } = useMonitorResume(api.monitoring.updateKeywordMonitor, (r) => {
     load(); setMonitors((prev) => prev.map((x) => (x.id === r.id ? { ...x, active: true } : x)))
     setSelected((cur) => (cur && cur.id === r.id ? { ...cur, active: true } : cur))
+  })
+  // Süreli duraklatma (İ2 §7): karttan / pencereden duraklatılınca ya da planı değişince liste ve açık pencerenin kopyası
+  usePauseChanged('keyword', (id, active) => {
+    load(); setMonitors((prev) => prev.map((x) => (x.id === id ? { ...x, active } : x)))
+    setSelected((cur) => (cur && cur.id === id ? { ...cur, active } : cur))
   })
 
   const checkable = monitors.filter(canCheckRow)

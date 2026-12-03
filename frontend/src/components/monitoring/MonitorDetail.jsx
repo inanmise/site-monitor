@@ -14,6 +14,7 @@ import MonitorForwardsPill from '../forwards/MonitorForwardsPill.jsx'
 import { forwardTypeKey } from '../forwards/forwardModel.js'
 import FavoriteToggle from './FavoriteToggle.jsx'
 import QuickMaintenanceAction from '../maintenance/QuickMaintenanceAction.jsx'
+import TimedPauseAction, { PausePlanNote } from './pause/TimedPauseAction.jsx'
 import { maintenanceTargetOf } from '../maintenance/maintenanceTargets.js'
 import { Badge } from '@/components/shadcn/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/shadcn/card'
@@ -89,6 +90,12 @@ export function MonitorDetailModal({ open = true, onClose, status = 'unknown', b
         {/* Tek tıkla bakım (İ1 madde 1, 2026-12-03) — kartla aynı hedef kuralı; izin / kapsam yoksa çizilmez */}
         {noc?.monitor && noc.monitor.active !== false && (
           <QuickMaintenanceAction target={maintenanceTargetOf(noc.type, noc.monitor)} teamId={noc.monitor.team_id} variant="icon" />
+        )}
+        {/* Süreli duraklatma (İ2 §7, 2026-12-03) — kartla aynı kural; duraklatılmış izlemede otomatik devam notu + plan menüsü */}
+        {noc?.monitor && noc.monitor.active === false && <PausePlanNote type={noc.type} id={noc.monitor.id} />}
+        {noc?.monitor && (
+          <TimedPauseAction type={noc.type} monitor={noc.monitor} canEditRow={noc.canEdit}
+            rowLabel={typeof title === 'string' ? title : (noc.rowLabel || noc.monitor.name)} />
         )}
         {/* Telefonda daralabilir (içteki MonitorModalActions flex-wrap ile satır atlar — çok düğmeli başlık 390 px'i taşmasın);
             masaüstünde eski davranış (tek satır, shrink-0). */}

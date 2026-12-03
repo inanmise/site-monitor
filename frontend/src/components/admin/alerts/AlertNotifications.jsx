@@ -63,6 +63,10 @@ const MAIL_TRIGGER = {
   ACK_EXPIRED:     { Icon: Timer, textKey: 'alh.trigger.ackExpired',     cls: 'daily' },
   // 2026-12-03 (İ1 madde 4): sahiplenme bildirimi KARAR satırı — e-posta gitmez; push sayısı ya da atlama nedeni
   ACK_NOTICE:      { Icon: UserCheck, textKey: 'alh.trigger.ackNotice',  cls: 'other' },
+  // 2026-12-03 (İ2): otomatik seviye yükseltme (§8), kimseye ulaşmayan alarm ağı (§11), titreşim özeti (§14)
+  AUTO_RAISE:      { Icon: TrendingUp,  textKey: 'alh.trigger.autoRaise',    cls: 'escalation' },
+  UNREACHED_NET:   { Icon: ShieldAlert, textKey: 'alh.trigger.unreachedNet', cls: 'escalation' },
+  FLAP_DIGEST:     { Icon: RefreshCcw,  textKey: 'alh.trigger.flapDigest',   cls: 'other' },
   // 2026-10-01: sessiz saat — bildirim takımın özetine devredildi (KARAR satırı) ve pencere sonunda giden özet e-postası.
   QUIET_HOURS:   { Icon: Moon, textKey: 'alh.trigger.quietHours',  cls: 'quiet' },
   QUIET_DIGEST:  { Icon: Moon, textKey: 'alh.trigger.quietDigest', cls: 'quiet' },

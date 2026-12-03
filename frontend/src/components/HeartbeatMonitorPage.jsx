@@ -44,6 +44,7 @@ import { useMonitorDeepLink } from '../hooks/useMonitorDeepLink.js'
 import ChangeNoteField from './history/ChangeNoteField.jsx'
 import { formTeamSelect, routingLockOf, useMonitorTeamPick, withRoutingDefaults } from '../hooks/useMonitorTeamPick.js'
 import { useMonitorResume } from '../hooks/useMonitorResume.js'
+import { usePauseChanged } from './monitoring/pause/usePausePlan.js'
 import { useCardDensity } from '../hooks/useCardDensity.js'
 import CardDensityToggle from './ui/CardDensityToggle.jsx'
 import { Button } from '@/components/shadcn/button'
@@ -290,6 +291,11 @@ export default function HeartbeatMonitorPage({ systemRole, teamId, teamName, myT
   const { resume, isResuming } = useMonitorResume(api.monitoring.updateHeartbeatMonitor, (r) => {
     load(); setMonitors((prev) => prev.map((x) => (x.id === r.id ? { ...x, active: true } : x)))
     setSelected((cur) => (cur && cur.id === r.id ? { ...cur, active: true } : cur))
+  })
+  // Süreli duraklatma (İ2 §7): karttan / pencereden duraklatılınca ya da planı değişince liste ve açık pencerenin kopyası
+  usePauseChanged('heartbeat', (id, active) => {
+    load(); setMonitors((prev) => prev.map((x) => (x.id === id ? { ...x, active } : x)))
+    setSelected((cur) => (cur && cur.id === id ? { ...cur, active } : cur))
   })
   // Liste yoklaması + açık ayrıntının kopyası TEK yanıttan; pencere tazelemesi liste son 30 sn içinde yüklendiyse çağırmaz.
   const listSyncedAtRef = useRef(0)

@@ -258,7 +258,7 @@ public class MonitorPausePlanController {
     }
 
     private static ResponseEntity<Map<String, Object>> notFound() {
-        return error(404, "NOT_FOUND", Msg.t("İzleme bulunamadı ya da görme yetkiniz yok — listeyi yenileyin.",
+        return error(404, "MONITOR_NOT_FOUND", Msg.t("İzleme bulunamadı ya da görme yetkiniz yok — listeyi yenileyin.",
                 "Monitor not found or you cannot see it — refresh the list."));
     }
 

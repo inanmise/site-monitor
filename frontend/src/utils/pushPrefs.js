@@ -81,6 +81,8 @@ export const PUSH_TYPE_ALIASES = {
   oncall: 'oncall',
   // Nöbet Rutinleri (2026-11-26): tamamlandı / hatırlatma / nöbet devri push'ları (tür ONCALL_ROUTINE)
   oncall_routine: 'oncall_routine',
+  // Bakım sonu doğrulaması (İ2 §10, 2026-12-03): bakım bitince takıma giden özet push'u (tür MAINTENANCE)
+  maintenance: 'maintenance',
 }
 
 /**

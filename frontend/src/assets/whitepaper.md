@@ -692,6 +692,14 @@ Fırtına gruplamasından bağımsız ikinci bir bastırma katmanı daha vardır
 
 Alan adı vade alarmının seviyesi kart durumu katmanlarını aynen izler: kalan gün kritik eşiğin altındaysa CRITICAL, uyarı eşiği ile kritik eşik arasındaysa WARNING. Ayrıca her gün saat 16:00'da (Europe/Istanbul, `DOMAIN_CRITICAL_CHECK_CRON`) ikinci bir sweep yalnız kritik eşiğe girmiş domainleri yeniden kontrol eder: aynı gün yenilenen bir domainin açık `DOMAINMON_EXPIRY` alarmı ertesi sabahı beklemeden otomatik kapanır; hâlâ kritik olan domain için günlük tekilleştirme sayesinde ikinci bir bildirim gitmez.
 
+### 8.9 Alarm Gürültüsü ve Ulaşma
+
+Üç ayar gürültüyü azaltır ve önemli alarmın sessiz kalmasını önler. Üçü de **Ayarlar → Genel → Alarm Gürültüsü ve Ulaşma** altındadır, yalnız global yönetici değiştirir ve **varsayılan kapalıdır** — kapalıyken bildirimler bugünkü gibi gider.
+
+- **Titreşim freni.** Aynı alarm (aynı hedef ve tür) kısa bir pencerede (varsayılan 2 saat) çok kez açılırsa (varsayılan 4) eşiği aşan açılış ekibe bir kez "titreşiyor" notuyla gider; aynı pencerede sonraki açılışlar tek tek bildirilmez, takıma saatlik tek bir **titreşim özeti** (e-posta + push) gider. Frenlenen alarm, kararlılık süresi boyunca (varsayılan 15 dakika) kesintisiz sağlıklı kalmadan kapanmaz; arada yeniden hata görülürse süre baştan sayılır. Alarm Geçmişi'nde böyle bir alarmda **Titreşiyor** (ya da **Titreşiyor · özette**) rozeti görünür. Değişiklik alarmları (DNS / alan adı değişti) frenlenmez. Her karar bildirim günlüğüne yazılır; hiçbir açılış sessizce kaybolmaz.
+- **Uzayan kesintide otomatik seviye yükseltme.** Bir kesinti alarmı ayarlanan süre boyunca (ör. 60 dakika) açık ve onaylanmamış kalırsa seviyesi bir kez ayarlanan seviyeye (HIGH ya da CRITICAL) yükseltilir ve yeni seviyenin alıcılarına "[OTOMATİK YÜKSELTME]" konulu bildirim gider. Alarm arada onaylanırsa yükseltilmez. Fırtına üyesi, bakımdaki ve sahipsiz alarm yükseltilmez; bu atlamalar alarmın bildirim geçmişinde görünür.
+- **Kimseye ulaşmayan alarm için güvenlik ağı.** Yüksek ya da kritik bir alarm hiçbir kanaldan (e-posta, push, webhook, 7/24) teslim edilemediyse — takım adresi yanlış, push kapalı, grup boş gibi — bekleme süresinden (varsayılan 10 dakika) sonra sahip takımın liderine ve o anki nöbetçisine; ikisi de yoksa global yöneticilere **bir kez** e-posta + push gider. Kuyruktaki e-posta, bekleyen push ve sessiz saat özeti bu sürede sonuçlanır; yolda olan bildirim için uyarı gönderilmez. Sahipsiz alarm (takımı olmayan) bu ağa girmez.
+
 ---
 
 ## 9. Bildirim Sistemi
@@ -990,6 +998,8 @@ Sertifikalar için kural şöyledir: bakımdaki alan adında sertifika **kusur**
 Bakım sekmesindeki hızlı işlemler — **Şimdi bakım başlat** ile açılan pencere, pencereyi duraklatma ve sürdürme — da pencerenin değişiklik geçmişine kim ve ne zaman bilgisiyle yazılır.
 
 **Tek tıkla bakım.** Bir izleme kartındaki, izleme ayrıntı penceresinin başlığındaki ya da açık bir alarmın penceresindeki **Bakıma al** düğmesi aynı izlemeyi hazır bir süreyle (30 dk, 1 sa, 2 sa, 4 sa) ya da **Özel süre…** ile yazdığınız süre ve isteğe bağlı bir notla bakıma alır. Pencere Bakım sekmesindeki **Şimdi bakım başlat** ile aynı yoldan açılır: aynı yetki (bakım yönetimi + izlemenin takımını yönetmek) ve aynı süre tavanı (takım yöneticisi 7 gün, global yönetici 30 gün) geçerlidir; düğme yalnız bunlara sahipseniz görünür. Bakım alarm anahtarına göre çalıştığı için aynı adresteki başka izlemeler de susar — pencere bunları "etkilenecek izlemeler" listesinde gösterir (göremediğiniz izlemeler yalnız sayı olarak). İzleme zaten bakımdaysa menü bunu söyler ve **Bakımı şimdi bitir** ile pencereyi kapatabilirsiniz (tekrarlayan pencere duraklatılır).
+
+**Bitişte doğrulama.** Bakım penceresi formundaki **Bitişte doğrula ve özet gönder** seçeneği (pencere başına, varsayılan kapalı) açıksa pencerenin her oluşumu bittiğinde hedef izlemeler hemen kontrol edilir; birkaç dakika sonra pencereyi açan kişiye ve sahip takımın adresine **tek** bir özet e-posta, takıma push gider: hangi izleme sağlıklı, hangisi sorunlu, hangisi bitişten sonra henüz kontrol edilmedi. Bakım listesinde pencerenin altında son doğrulamanın sonucu yazar. Seçenek "tüm izlemeler" penceresinde kullanılamaz (hedefleri tek tek seçin). Sertifika, alan adı ve nabız izlemeleri kendi düzenlerinde kontrol edildiği için özete girmez. Sistem bakımı bildirimleri susturuyorsa özet gönderilmez.
 
 Ne zaman kullanmalı? Örneğin her Pazar 02:00–04:00 arası veritabanı bakımınız varsa haftalık bir pencere tanımlarsınız: ilgili monitörler o aralıkta susar, 04:01'de sorun devam ediyorsa normal alarm düzeni kaldığı yerden çalışır.
 
@@ -1415,6 +1425,8 @@ Bir monitöre tıkladığınızda sekmeli detay penceresi açılır:
 - **Notlar** — monitöre özel serbest metin defteri.
 
 Detay penceresinde ayrıca **Şimdi Kontrol Et** (yetkiliyseniz), **Bağlantıyı Kopyala**, düzenle, kopyala ve duraklat/sil eylemleri bulunur. Bir monitörü silmeden geçici olarak susturmak isterseniz "Aktif" anahtarını kapatmanız yeterlidir.
+
+**Süreli duraklatma.** Kartta ve ayrıntı penceresinin başlığındaki kum saati düğmesi izlemeyi **1 saat**, **1 gün**, **1 hafta**, seçtiğiniz bir **tarihe kadar** ya da **süresiz** duraklatır; isteğe bağlı bir neden yazabilirsiniz. Süreli seçimde izleme o anda kendiliğinden devam eder (birden çok pod'da bir kez; pod'lar o an kapalıysa ilk fırsatta). Duraklatılmış kartta **Otomatik devam: <zaman>** notu görünür ve aynı düğme devam zamanını değiştirir ya da planı kaldırır. Duraklatma ve devam elle yapılanla aynı yoldan geçer: aynı yetki, değişiklik geçmişi ve alarm kapanışı. Planın kurulmasından sonra izlemeyi elle devam ettirip yeniden duraklattıysanız eski plan iptal olur (izleme kendiliğinden açılmaz). Otomatik devam başarısız olursa kart bunu söyler; elle devam ettirin.
 
 Monitör davranışlarının ayrıntısı için bkz. [10. İzleme Türleri](#10-izleme-turleri).
 

@@ -160,7 +160,7 @@ public class MaintenanceController {
                 v.put("state", c.getState());
                 v.put("occurrence_end", c.getOccurrenceEnd());
                 v.put("summary_due_at", c.getSummaryDueAt());
-                v.put("counts", c.getCounts());
+                v.put("counts", com.sitemonitor.service.noise.MaintenanceEndVerifier.parseCounts(c.getCounts()));
                 v.put("finished_at", c.getFinishedAt());
                 out.put(c.getWindowId(), v);
             }

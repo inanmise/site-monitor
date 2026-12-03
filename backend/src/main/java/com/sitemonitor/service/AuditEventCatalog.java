@@ -234,7 +234,7 @@ public final class AuditEventCatalog {
             "MONITOR_NOTE_ADD",
             "MONITOR_NOTE_DELETE",
             "MONITOR_NOTE_EDIT",
-            "MONITOR_PAUSE_SCHEDULE", // süreli duraklatma planı kuruldu / kaldırıldı (İ2 §7, 2026-12-03); devam MONITOR_UPDATE
+            "MONITOR_PAUSE_SCHEDULE", // süreli duraklatma planı kuruldu / kaldırıldı — İ2 §7, 2026-12-03 — devam MONITOR_UPDATE
             "MONITOR_RENEWAL_PLANNED",
             "MONITOR_RENEWAL_PLAN_CLEARED",
             "MONITOR_RESTORE",
