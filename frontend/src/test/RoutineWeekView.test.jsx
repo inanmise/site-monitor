@@ -33,6 +33,19 @@ vi.mock('../hooks/useElementWidth.js', async (orig) => ({
   ...(await orig()),
   useElementWidth: () => [() => {}, widthBox.w],
 }))
+// Ekran paylaşımı (sorun yazma kutusunun "Ekrandan al"ı, 2026-12-03): kare okuma / kırpma tarayıcı olmadan taklit
+vi.mock('../components/techerror/capture/frameReader.js', async (importOriginal) => {
+  const mod = await importOriginal()
+  return {
+    ...mod,
+    attachVideo: vi.fn(async () => ({ pause: () => {}, srcObject: null })),
+    readVideoFrame: vi.fn(async () => ({ width: 1600, height: 900, canvas: document.createElement('canvas'), uniform: false })),
+    cropFrameToFile: vi.fn(),
+    releaseFrame: vi.fn(),
+    startLivePaint: vi.fn(() => () => {}),
+    frameUniform: vi.fn(() => false),
+  }
+})
 const { withApiFallback } = await vi.hoisted(() => import('./apiMock.js'))
 vi.mock('../api/client', () => ({
   formatDate: (s) => s ?? '',
@@ -49,6 +62,7 @@ import { api } from '../api/client'
 import { refreshRoutineBadge } from '../components/oncallroutine/useRoutineBadge.js'
 import WeekView, { WEEK_TABLE_MIN_PX, weekContextDate } from '../components/oncallroutine/WeekView.jsx'
 import { TR } from '../i18n/tr.js'
+import { captureSession } from '../components/techerror/capture/captureSession.js'
 import { LANG_STORAGE_KEY } from '../i18n/dateLocale.js'
 import {
   KEY, ME, MONTH_KEY, OTHER, PREV_WEEK_KEY, TEAM_ID, TODAY, WEEK_KEY, YESTERDAY,
@@ -506,5 +520,37 @@ describe('WeekView — devir ve hata', () => {
     renderWeek()
     await waitFor(() => expect(slot('or-load-failed')).not.toBeNull())
     expect(within(slot('or-load-failed')).getByText(TR['or.day.loadFailedNetwork'])).toBeTruthy()
+  })
+})
+
+describe('WeekView — ekran paylaşımı (inceleme 2026-12-03)', () => {
+  afterEach(() => {
+    captureSession.stop('test')
+    delete navigator.mediaDevices
+  })
+
+  it('haftalık maddenin sorun kutusunda başlayan paylaşım hafta görünümünden çıkınca durur; kendiliğinden kapanma bir kez söylenir', async () => {
+    const track = { label: 'Qlik Sense', kind: 'video', stop: vi.fn(), addEventListener: () => {}, getSettings: () => ({ displaySurface: 'window' }) }
+    const stream = { getTracks: () => [track], getVideoTracks: () => [track] }
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getDisplayMedia: vi.fn(async () => stream) } })
+    const view = renderWeek()
+    await loaded()
+    fireEvent.click(slot('or-task-problem', taskRow(KEY.weekly)))
+    fireEvent.click(await screen.findByRole('button', { name: /^Ekrandan al/ }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Vazgeç' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(captureSession.getState().status).toBe('live')
+    // Kapanma bildirimi hafta görünümünde de var (gün görünümü bağlı değil)
+    act(() => captureSession.stop('idle'))
+    await waitFor(() => expect(toastMock.info).toHaveBeenCalledWith(TR['te.cap.stoppedIdle'], 8000))
+    expect(toastMock.info).toHaveBeenCalledTimes(1)
+    // Yeniden paylaş → hafta görünümünden çık: kapsam hafta görünümünde tutulduğu için paylaşım durur
+    fireEvent.click(screen.getByRole('button', { name: /^Ekrandan al/ }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Vazgeç' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(captureSession.getState().status).toBe('live')
+    view.unmount()
+    await waitFor(() => expect(captureSession.getState()).toMatchObject({ status: 'off', stopReason: 'left' }))
+    expect(track.stop).toHaveBeenCalled()
   })
 })
