@@ -66,6 +66,10 @@ export const WIDGET_CATALOG = Object.freeze([
   // kaynak menü rozetiyle aynı `/api/oncall-routines/me`; modül bu kullanıcıya açıksa (`@oncall_routines`). Yalnız "Kutu
   // ekle"den — varsayılan düzende ve hazır düzenlerde YOK
   { type: 'oncall_routine',        size: 'md', tab: 'oncallroutines', perm: ['oncall_routines.read', '@oncall_routines'] },
+  // Bana düşenler (2026-12-03, D1): bildirim kutusunun "Görevlerim" satırları (onay / geciken aksiyon / başlayacak nöbet /
+  // iletilen alarm / haftalık rapor işleri). Kaynak bildirim kutusu ucu; izinler sunucuda tür başına. Sayfa yok; yalnız
+  // "Kutu ekle"den — varsayılan düzende ve hazır düzenlerde YOK
+  { type: 'my_tasks',              size: 'md', tab: null,        perm: null },
   // Renkli panel kutuları (2026-10-13): tek gösterge, her zaman renkli panel — "Kutu ekle"de ayrı grup (statDefs.js)
   ...STAT_DEFS.map((d) => ({ type: d.type, size: 'sm', tab: d.tab, perm: d.perm, group: 'stat' })),
 ])

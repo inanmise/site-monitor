@@ -1,4 +1,4 @@
-import { Bell, Siren, CheckCircle2, Wrench, CalendarDays, ClipboardX, FileCheck2, Undo2 } from 'lucide-react'
+import { Bell, Siren, CheckCircle2, Wrench, CalendarDays, ClipboardX, FileCheck2, Undo2, ListTodo, UserRoundCheck, Forward } from 'lucide-react'
 
 /**
  * Bildirim kutusu modeli (2026-09-26, v3 yeniden tasarım) — saf yardımcılar, React yok.
@@ -19,7 +19,24 @@ export const KIND_META = {
   weekly_approval:    { icon: FileCheck2,   tile: 'bg-primary/10 text-primary' },
   weekly_rejected:    { icon: Undo2,        tile: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' },
   exception_expired:  { icon: ClipboardX,   tile: 'bg-orange-500/15 text-orange-700 dark:text-orange-300' },
+  // Görevlerim (2026-12-03, D1): onayımı bekleyen kanal raporu · geciken aksiyonum · başlayacak nöbetim · bana iletilen alarm
+  approval_pending:   { icon: FileCheck2,     tile: 'bg-primary/10 text-primary' },
+  action_overdue:     { icon: ListTodo,       tile: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' },
+  oncall_upcoming:    { icon: UserRoundCheck, tile: 'bg-sky-500/15 text-sky-700 dark:text-sky-300' },
+  forward_received:   { icon: Forward,        tile: 'bg-violet-500/15 text-violet-700 dark:text-violet-300' },
 }
+
+/**
+ * Görev türleri (2026-12-03, D1) — sunucu `InboxTaskService.KINDS` ile AYNI sıra ve adlar (kapı `inboxTasks.test.js` Java
+ * kaynağını okur). "Görevlerim" sekmesi / Panom "Bana düşenler" kutusu bunları ve kişiye düşen haftalık rapor işlerini
+ * ({@link TASK_VIEW_KINDS}) listeler.
+ */
+export const TASK_KINDS = Object.freeze(['approval_pending', 'action_overdue', 'oncall_upcoming', 'forward_received'])
+/** "Görevlerim" görünümü: yeni görev türleri + haftalık rapor işleri (yazılacak / onayımı bekleyen / iade edilen). */
+export const TASK_VIEW_KINDS = Object.freeze(new Set([...TASK_KINDS, 'weekly_due', 'weekly_approval', 'weekly_rejected']))
+export const isTaskItem = (it) => Boolean(it && TASK_VIEW_KINDS.has(it.kind))
+/** Bağlantısız (bilgi) satır mı — gidecek sekme yok (yaklaşan nöbet, okuma kapsamı dışında iletilen alarm). */
+export const isInfoOnly = (it) => !it?.tab
 const DEFAULT_META = { icon: Bell, tile: 'bg-muted text-muted-foreground' }
 export const kindMeta = (kind) => KIND_META[kind] || DEFAULT_META
 

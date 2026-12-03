@@ -90,6 +90,8 @@ import CheckTeamPicker, { NO_TEAM } from './components/check/CheckTeamPicker.jsx
 import AnnouncementBanner from './components/AnnouncementBanner.jsx'
 import { LastLoginNotice } from './components/LastLoginInfo.jsx'
 import GapsPrompt from './components/gaps/GapsPrompt.jsx'
+import ResumeStrip from './components/ResumeStrip.jsx'
+import { clearResume, rememberResume, takeResumeForLogin } from './utils/sessionResume.js'
 import { LoadingBlock, Spinner } from './components/ui/Progress.jsx'
 import StatusBlock from './components/ui/StatusBlock.jsx'
 import CollapsibleSection from './components/ui/CollapsibleSection.jsx'
@@ -428,6 +430,8 @@ export default function App() {
   // Kullanıcının kendi giriş güvenliği özeti (backend `login_info`): giriş yanıtından VE /me'den
   // gelir. AuthContext yok — üç tüketiciye (uyarı şeridi, Etkinliklerim, kullanıcı menüsü) prop.
   const [loginInfo, setLoginInfo] = useState(null)
+  // "Kaldığınız yere dönün" (2026-12-03, D1): oturum düşmeden önceki sayfa — aynı kişi girince bir kez teklif edilir
+  const [resumeOffer, setResumeOffer] = useState(null)
   // Kullanıcı menüsü başlık kartı (2026-09-27): /me ve giriş yanıtındaki AD profil alanları (ad soyad, e-posta).
   // Ayrı istek YOK — aynı yük. Telefon/sicil taşınmaz.
   const [profile, setProfile] = useState(null)
@@ -735,6 +739,9 @@ export default function App() {
         // Giriş güvenliği özeti — F5 sonrası login yanıtı yoktur, bu yüzden /me de aynı bloğu
         // döndürür; alınmazsa özet ve kullanıcı menüsü sayfa yenilemede boşalır.
         setLoginInfo(res.login_info ?? null)
+        // D1: adreste derin bağlantı yoksa ve aynı kişiyse. Kayıt TÜKETİLİR — ikinci açılış çağrısı (StrictMode'un çift
+        // etkisi, /me yeniden okuması) null döner ve gösterilen şeridi SİLMEMELİ (yalnız teklif varsa yazılır)
+        { const offer = takeResumeForLogin(res.username); if (offer) setResumeOffer(offer) }
         setProfile(profileFrom(res))
         setPushOptOut(!!res.push_opt_out)
         setPushQuiet(res.push_quiet ?? null)
@@ -921,7 +928,8 @@ export default function App() {
 
     // Hareketsizlik çıkışı (UIM-1, 2026-10-22): /logout düşse de (uykudan uyanış, ağ kopması) istemci oturumu KAPANIR —
     // eskiden `await api.logout()` reddedince temizlik hiç koşmuyor, uygulama verisiyle ekranda kalıyordu.
-    const doAutoLogout = () => logoutRef.current?.()
+    // D1: hareketsizlik çıkışından önce bulunulan sayfa (göreli yol) kaydedilir — aynı kişi girince "Kaldığınız yere dönün"
+    const doAutoLogout = () => { rememberResume(); return logoutRef.current?.() }
 
     // Sayaç `base` anından kurulur (kendi etkinliği: şimdi; öteki sekmenin etkinliği: onun damgası). Uyarı ve çıkıştan
     // ÖNCE öteki SiteMonitor sekmelerinin (ör. Görsel paneli penceresi) damgasına bakılır: daha yeniyse sayaç ondan
@@ -1398,6 +1406,7 @@ export default function App() {
     emitSessionReset()
     // Kişisel Panom: önceki oturumun süren paylaşılan kutu istekleri yeni kullanıcıya geçmesin (2026-10-13)
     clearSharedFetches()
+    setResumeOffer(null)   // D1: dönüş şeridi bu oturumundu
     // Kullanıcı adı ön eki sinyali bu oturuma aitti: sonraki girişte yeni bir kesim yine pencere + yönlendirme açsın
     resetUsernamePrefixSignal()
     // Uçuştaki (bu oturumun) her dalga artık eski: sonraki girişin dalgaları tabanın üstünden başlar
@@ -1471,6 +1480,7 @@ export default function App() {
       cancelText: t('app.cancel'),
     })
     if (!ok) return
+    clearResume()   // D1: elle çıkış — dönülecek yer teklif edilmez (paylaşılan makine)
     clearTimeout(logoutTimer.current)
     clearTimeout(warnTimer.current)
     clearInterval(countdownInterval.current)
@@ -1822,6 +1832,7 @@ export default function App() {
     setIdleCfg(idleConfigFrom(userData))
     setMustChangePwd(!!userData.must_change_password)
     setLoginInfo(userData.login_info ?? null)
+    { const offer = takeResumeForLogin(userData.username); if (offer) setResumeOffer(offer) }   // D1: aynı kişi + başka derin bağlantı yok → tek tık dönüş
     setProfile(profileFrom(userData))
     setPushOptOut(!!userData.push_opt_out)
     setPushQuiet(userData.push_quiet ?? null)
@@ -2257,6 +2268,8 @@ export default function App() {
         <ThemePreviewBar />
         {/* Yalnız şüpheli durumda (önceki girişten bu yana başarısız deneme varsa) görünür. */}
         <LastLoginNotice info={loginInfo} />
+        {/* D1: oturum düşmeden önceki sayfaya tek tık dönüş — kendiliğinden yönlendirme yok */}
+        <ResumeStrip target={resumeOffer} onDone={() => setResumeOffer(null)} />
         {/* Giriş sonrası eksikler penceresi (2026-11-15): profil + kendi takımlarının veri kalitesi; menüden de açılır */}
         <GapsPrompt username={user} myTeamIds={myTeamIds} manageTeamIds={manageTeamIds} globalAdmin={globalAdmin}
           prefsSettled={prefsCtl.status === 'ready' || prefsCtl.status === 'failed'} />
