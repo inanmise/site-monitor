@@ -1281,6 +1281,40 @@ class AdminControllerTest {
     }
 
     @Test
+    @DisplayName("tanılama geçmişi (2026-12-03): source_ip (çalıştıranın IP'si) yalnız global yönetici / AUDIT'e; takım kullanıcısında düşer")
+    void diagnosticsHistory_sourceIpIsIdentityTrace() throws Exception {
+        com.sitemonitor.model.CertificateInventory own = new com.sitemonitor.model.CertificateInventory();
+        own.setDomain("own-inventory.example.test");
+        own.setTeamId(2L);
+        when(inventoryRepo.findByDomain("own-inventory.example.test")).thenReturn(Optional.of(own));
+        com.sitemonitor.model.DiagnosticRun d = new com.sitemonitor.model.DiagnosticRun();
+        d.setId(31L); d.setDomain("own-inventory.example.test"); d.setRunType("CONNECTION");
+        d.setExecutedBy("Başka Kişi"); d.setExecutedAt("2026-12-03T10:00:00");
+        d.setSourceIp("10.20.30.40"); d.setSuccess(true); d.setSummary("4/4 kombinasyon OK"); d.setResultJson("{}");
+        when(diagnosticHistoryService.history("own-inventory.example.test")).thenReturn(List.of(d));
+        when(diagnosticHistoryService.get(31L)).thenReturn(d);
+
+        // Takım kullanıcısı: satırlar gelir, IP düşer, bayrak söyler
+        mvc.perform(get("/api/admin/diagnostics/history?domain=own-inventory.example.test").session(userSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].run_type").value("CONNECTION"))
+                .andExpect(jsonPath("$.data[0].executed_by").value("Başka Kişi"))
+                .andExpect(jsonPath("$.data[0].source_ip").doesNotExist())
+                .andExpect(jsonPath("$.identity_masked").value(true));
+        mvc.perform(get("/api/admin/diagnostics/history/31").session(userSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.summary").value("4/4 kombinasyon OK"))
+                .andExpect(jsonPath("$.data.source_ip").doesNotExist())
+                .andExpect(jsonPath("$.identity_masked").value(true));
+
+        // Global yönetici: IP görünür
+        mvc.perform(get("/api/admin/diagnostics/history/31").session(authSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.source_ip").value("10.20.30.40"))
+                .andExpect(jsonPath("$.identity_masked").value(false));
+    }
+
+    @Test
     @DisplayName("KALICI SİLME (2026-10-07): DELETE /inventory/{id} kaydı servisle kalıcı siler — yumuşak silme yazılmaz; geçmiş + denetim")
     void deleteInventory_authenticated_permanent() throws Exception {
         CertificateInventory inv = inventory("example.com");
