@@ -58,8 +58,13 @@ import java.util.Set;
  *
  * İş yalnız TARAMA LİDERİNDE koşar (vade önbelleği liderindir) ve {@code scheduler_lock} {@value #LOCK} altında. Her karar bir
  * {@code notification_logs} satırı (tetik {@value #TRIGGER}, alarm kimliği 0). Otuz dakikadan eski SENDING satırı UNKNOWN olur,
- * yeniden gönderilmez. Sistem bakımı susturması açıkken özet gönderilmez (iz bırakır). Bitişin üzerinden {@link #LOOKBACK_MS}
- * geçmiş oluşum (pod'lar kapalıydı) işlenmez.
+ * yeniden gönderilmez. Sistem bakımı susturması açıkken özet gönderilmez (iz bırakır); susturma bitip telafisi beklenirken özet
+ * bekler. Bitişin üzerinden {@link #LOOKBACK_MS} geçmiş oluşum (pod'lar kapalıydı) işlenmez.
+ *
+ * <p><b>Kapsam (inceleme 2026-12-03 ORTA-8):</b> özet yalnız pencerenin SAHİP takımının ETKİN izlemelerini listeler (sahipsiz
+ * pencerede yalnız takımsız izlemeler) — aynı hedef anahtarını taşıyan başka takımın izlemesi ve açık alarmı özete girmez
+ * (özet takım posta kutusuna gider). Duraklatılmış izleme "bekliyor" sayılmaz, listede olmaz (yalnız sayısı yazılır); son
+ * kontrolü okunamayan izleme "okunamadı" durumundadır, "bekliyor" değil.
  */
 @Slf4j
 @Service
@@ -113,6 +118,7 @@ public class MaintenanceEndVerifier {
             "UPDATE maintenance_end_checks SET state = 'UNKNOWN', detail = ?, finished_at = ? "
             + "WHERE id = ? AND state = 'SENDING' AND claimed_at = ?";
     static final String SQL_PRUNE = "DELETE FROM maintenance_end_checks WHERE occurrence_end < ?";
+    static final String SQL_ANY_CHECK = "SELECT id FROM maintenance_end_checks FETCH FIRST 1 ROWS ONLY";
 
     private static final DateTimeFormatter ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
 
@@ -135,6 +141,7 @@ public class MaintenanceEndVerifier {
 
     @Autowired(required = false) private UserPushService push;
     @Autowired(required = false) private SystemMaintenanceService systemMaintenance;
+    @Autowired(required = false) private com.sitemonitor.repository.CertificateInventoryRepository inventoryRepo;
 
     public MaintenanceEndVerifier(JdbcTemplate jdbc, AppSettingsService appSettings, MaintenanceWindowRepository windows,
                                   MaintenanceService maintenance, AlertKeyOwnershipService keyOwnership,
@@ -160,6 +167,12 @@ public class MaintenanceEndVerifier {
 
     void setPush(UserPushService p) { this.push = p; }
     void setSystemMaintenance(SystemMaintenanceService s) { this.systemMaintenance = s; }
+    void setInventoryRepo(com.sitemonitor.repository.CertificateInventoryRepository r) { this.inventoryRepo = r; }
+
+    /** Pencerenin kapsamındaki izleme mi: sahip takımınki (sahipsiz pencerede takımsız). */
+    static boolean inScope(Long ownerTeam, Long monitorTeam) {
+        return ownerTeam != null ? ownerTeam.equals(monitorTeam) : monitorTeam == null;
+    }
 
     /** Tur sonucu. */
     public record Result(int claimed, int forced, int summaries, int stale) { }
@@ -169,8 +182,19 @@ public class MaintenanceEndVerifier {
     public void scheduledRun() {
         SchedulerService s = scheduler.getIfAvailable();
         if (s == null || s.sideJobsStopping() || !s.sweepLeaderHint()) return;
+        // Ucuz ön kapı (inceleme 2026-12-03, DÜŞÜK-4): doğrulamalı pencere ve bekleyen satır yoksa kilit alınmaz.
+        if (!hasWork()) return;
         Runnable body = () -> runLocked(s);
         if (!s.offloadSideJob(SideJob.fixedDelay(LOCK, Math.max(30_000L, tickMs), body))) body.run();
+    }
+
+    /** Tur gerekiyor mu: etkin doğrulamalı pencere ya da herhangi bir doğrulama satırı var mı. Okuma hatası = gerekiyor. */
+    boolean hasWork() {
+        try {
+            return windows.existsByVerifyAtEndTrueAndActiveTrue() || !jdbc.queryForList(SQL_ANY_CHECK).isEmpty();
+        } catch (RuntimeException e) {
+            return true;
+        }
     }
 
     void runLocked(SchedulerService s) {
@@ -199,7 +223,9 @@ public class MaintenanceEndVerifier {
             }
         }
         int summaries = 0;
-        for (Map<String, Object> r : jdbc.queryForList(SQL_DUE, ISO.format(now))) {
+        // Susturma bitti ama telafisi bekleniyor (inceleme 2026-12-03 ORTA-3): özet bekler, satır WAITING kalır.
+        boolean holdSummaries = !muted() && held();
+        for (Map<String, Object> r : holdSummaries ? List.<Map<String, Object>>of() : jdbc.queryForList(SQL_DUE, ISO.format(now))) {
             Long id = ((Number) r.get("id")).longValue();
             Long windowId = r.get("window_id") instanceof Number n ? n.longValue() : null;
             String end = String.valueOf(r.get("occurrence_end"));
@@ -236,6 +262,7 @@ public class MaintenanceEndVerifier {
         try {
             for (AlertKeyOwnershipService.KeyMonitor m : keyOwnership.monitorsOn(maintenance.targetsOf(w), MAX_MONITORS)) {
                 if (!VERIFIED_FAMILIES.contains(m.type()) || m.id() == null) continue;
+                if (!inScope(w.getTeamId(), m.teamId()) || Boolean.FALSE.equals(m.active())) continue;
                 if (s != null && s.forceMonitorDue(m.type(), m.id())) n++;
             }
         } catch (RuntimeException e) {
@@ -258,9 +285,13 @@ public class MaintenanceEndVerifier {
             return new String[]{ST_SKIPPED, null, SKIP_OPTION_OFF};
         }
         List<String> keys = maintenance.targetsOf(w);
+        Long ownerTeam = w.getTeamId();
         List<AlertNoiseMails.VerifyRow> rows = new ArrayList<>();
+        int paused = 0;
         for (AlertKeyOwnershipService.KeyMonitor m : keyOwnership.monitorsOn(keys, MAX_MONITORS)) {
             if (!VERIFIED_FAMILIES.contains(m.type()) || m.id() == null) continue;
+            if (!inScope(ownerTeam, m.teamId())) continue;           // başka takımın izlemesi özete girmez
+            if (Boolean.FALSE.equals(m.active())) { paused++; continue; }   // duraklatılmış: kontrol edilmez, "bekliyor" değil
             String state = "unchecked";
             String checkedAt = null;
             try {
@@ -272,23 +303,20 @@ public class MaintenanceEndVerifier {
                     else if ("down".equals(st) || "warn".equals(st)) state = "failing";
                 }
             } catch (RuntimeException e) {
+                state = "unreadable";   // okunamadı — "henüz kontrol edilmedi" denmez
+                checkedAt = null;
                 log.debug("Bakım sonu doğrulaması: {} #{} son kontrolü okunamadı", m.type(), m.id());
             }
             rows.add(new AlertNoiseMails.VerifyRow(m.name() == null ? m.key() : m.name(), MonitorTypeCatalog.label(m.type()),
                     state, checkedAt));
         }
-        int openAlarms = 0;
-        try {
-            if (!keys.isEmpty()) openAlarms = (int) Math.min(Integer.MAX_VALUE, alertRepo.countByResolvedFalseAndDomainIn(keys));
-        } catch (RuntimeException e) {
-            openAlarms = -1;   // bilinmiyor — postada not yazılmaz, ekranda "—"
-            log.debug("Bakım sonu doğrulaması: açık alarm sayısı okunamadı: {}", e.toString());
-        }
+        int openAlarms = openAlarmsInScope(keys, ownerTeam);
         long healthy = rows.stream().filter(r -> "healthy".equals(r.state())).count();
         long failing = rows.stream().filter(r -> "failing".equals(r.state())).count();
-        long unchecked = rows.size() - healthy - failing;
-        String counts = formatCounts(rows.size(), healthy, failing, unchecked, openAlarms);
-        String subject = AlertNoiseMails.verifySubject(windowName, (int) failing, (int) unchecked);
+        long unreadable = rows.stream().filter(r -> "unreadable".equals(r.state())).count();
+        long unchecked = rows.size() - healthy - failing - unreadable;
+        String counts = formatCounts(rows.size(), healthy, failing, unchecked, openAlarms, unreadable, paused);
+        String subject = AlertNoiseMails.verifySubject(windowName, (int) failing, (int) unchecked, (int) unreadable);
         if (muted()) {
             saveLog(windowName, List.of(), subject, SKIP_MUTED);
             return new String[]{ST_SKIPPED, counts, SKIP_MUTED};
@@ -327,7 +355,8 @@ public class MaintenanceEndVerifier {
             mailRows.sort((a, b) -> rank(a.state()) - rank(b.state()));
             int omitted = Math.max(0, mailRows.size() - MAIL_ROWS);
             if (omitted > 0) mailRows = mailRows.subList(0, MAIL_ROWS);
-            MailDoc.Mail mail = AlertNoiseMails.verifySummary(windowName, occurrenceEnd, mailRows, openAlarms, omitted, safeAppUrl());
+            MailDoc.Mail mail = AlertNoiseMails.verifySummary(windowName, occurrenceEnd, mailRows, openAlarms, omitted, paused,
+                    safeAppUrl());
             status = email.sendHtml(recipients.toArray(new String[0]), null, subject, mail.html(), mail.text(), null, false, null);
             delivered = status != null && (status.startsWith("SENT") || status.startsWith("QUEUED"));
             failed = status == null || status.startsWith("FAILED");
@@ -336,9 +365,10 @@ public class MaintenanceEndVerifier {
         int queued = 0;
         if (push != null && w.getTeamId() != null) {
             try {
-                String msg = windowName + " bakımı bitti — " + healthy + " sağlıklı, " + failing + " sorunlu, " + unchecked + " bekliyor";
+                String msg = windowName + " bakımı bitti — " + healthy + " sağlıklı, " + failing + " sorunlu, " + unchecked + " bekliyor"
+                        + (unreadable > 0 ? ", " + unreadable + " okunamadı" : "");
                 String msgEn = windowName + " maintenance ended — " + healthy + " healthy, " + failing + " failing, "
-                        + unchecked + " pending";
+                        + unchecked + " pending" + (unreadable > 0 ? ", " + unreadable + " unreadable" : "");
                 Map<String, Object> pr = push.enqueueTeamNoticeLocalized(w.getTeamId(), TRIGGER, failing > 0 ? "HIGH" : "WARNING",
                         "MAINTENANCE", windowName, new UserPushService.LocalizedText(msg, msgEn),
                         "mverify:" + w.getId() + ":" + occurrenceEnd, Set.of());
@@ -355,15 +385,50 @@ public class MaintenanceEndVerifier {
     }
 
     private static int rank(String state) {
-        return "failing".equals(state) ? 0 : "unchecked".equals(state) ? 1 : 2;
+        return "failing".equals(state) ? 0 : "unreadable".equals(state) ? 1 : "unchecked".equals(state) ? 2 : 3;
     }
 
     /**
-     * Sayıların saklama biçimi (dil bağımsız, ekran kendi dilinde yazar): {@code t=5;h=3;f=1;u=1;a=2} — toplam, sağlıklı,
-     * sorunlu, bekleyen (bitişten sonra henüz kontrol edilmemiş), açık alarm. Açık alarm okunamazsa {@code a=-1}.
+     * Kapsamdaki açık alarm sayısı (ORTA-8): hedef anahtarlardaki açık alarmlardan sahip takımı pencerenin sahibi olanlar
+     * ({@link com.sitemonitor.service.AlertOwnership}); sahipsiz pencerede sahipsiz alarmlar. Okunamazsa {@code -1}.
      */
+    int openAlarmsInScope(List<String> keys, Long ownerTeam) {
+        if (keys == null || keys.isEmpty()) return 0;
+        try {
+            Map<String, com.sitemonitor.model.CertificateInventory> inv = new java.util.HashMap<>();
+            int n = 0;
+            for (com.sitemonitor.model.AlertEvent e : alertRepo.findTop500ByResolvedFalseAndDomainIn(keys)) {
+                Set<Long> owners;
+                if (inventoryRepo != null && e.getDomain() != null && com.sitemonitor.service.AlertOwnership.routesLikeInventory(e)) {
+                    com.sitemonitor.model.CertificateInventory ci = inv.computeIfAbsent(e.getDomain(),
+                            d -> inventoryRepo.findByDomain(d).orElse(null));
+                    owners = com.sitemonitor.service.AlertOwnership.ownerTeamIds(e, ci == null ? null : ci.getTeamId(),
+                            ci == null ? null : ci.getUgTeamId());
+                } else {
+                    owners = com.sitemonitor.service.AlertOwnership.ownerTeamIds(e, null, null);
+                }
+                if (ownerTeam != null ? owners.contains(ownerTeam) : owners.isEmpty()) n++;
+            }
+            return n;
+        } catch (RuntimeException e) {
+            log.debug("Bakım sonu doğrulaması: açık alarm sayısı okunamadı: {}", e.toString());
+            return -1;   // bilinmiyor — postada not yazılmaz, ekranda "—"
+        }
+    }
+
+    /**
+     * Sayıların saklama biçimi (dil bağımsız, ekran kendi dilinde yazar): {@code t=5;h=3;f=1;u=1;a=2;x=0;p=1} — toplam,
+     * sağlıklı, sorunlu, bekleyen (bitişten sonra henüz kontrol edilmemiş), açık alarm, son kontrolü okunamayan, listelenmeyen
+     * duraklatılmış izleme. Açık alarm okunamazsa {@code a=-1}.
+     */
+    static String formatCounts(long total, long healthy, long failing, long unchecked, long openAlarms, long unreadable,
+                               long paused) {
+        return "t=" + total + ";h=" + healthy + ";f=" + failing + ";u=" + unchecked + ";a=" + openAlarms
+                + ";x=" + unreadable + ";p=" + paused;
+    }
+
     static String formatCounts(long total, long healthy, long failing, long unchecked, long openAlarms) {
-        return "t=" + total + ";h=" + healthy + ";f=" + failing + ";u=" + unchecked + ";a=" + openAlarms;
+        return formatCounts(total, healthy, failing, unchecked, openAlarms, 0, 0);
     }
 
     /** {@link #formatCounts} → {@code {total, healthy, failing, unchecked, open_alarms}}; okunamayan / eski biçim → {@code null}. */
@@ -379,6 +444,8 @@ public class MaintenanceEndVerifier {
                 case "f" -> "failing";
                 case "u" -> "unchecked";
                 case "a" -> "open_alarms";
+                case "x" -> "unreadable";
+                case "p" -> "paused";
                 default -> null;
             };
             if (k == null) continue;
@@ -449,6 +516,12 @@ public class MaintenanceEndVerifier {
     private boolean muted() {
         if (systemMaintenance == null) return false;
         try { return systemMaintenance.notificationsMuted(); } catch (RuntimeException e) { return false; }
+    }
+
+    /** Susturma sürüyor ya da bitip telafisi bekleniyor mu (inceleme 2026-12-03 ORTA-3). */
+    private boolean held() {
+        if (systemMaintenance == null) return false;
+        try { return systemMaintenance.notificationsHeld(); } catch (RuntimeException e) { return false; }
     }
 
     private String safeAppUrl() {

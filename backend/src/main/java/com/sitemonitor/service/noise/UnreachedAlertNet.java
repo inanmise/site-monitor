@@ -58,7 +58,10 @@ import java.util.Set;
  *       {@code grace} dakikadan eski olmalı (girişimin sonucu henüz yazılmamış olabilir).</li>
  *   <li><b>Bekle (satır yok):</b> ilk bildirimi tamamlanmamış, aktif fırtına üyesi, bakım penceresinde, e-postası kuyrukta
  *       (421 yeniden denemesi), sessiz saat özetini bekleyen, push'u bir saatten kısa süredir PENDING alarm; sistem bakımı
- *       susturması açıkken tur hiç sahiplenmez.</li>
+ *       susturması açıkken ya da bitip telafisi beklenirken tur hiç sahiplenmez (telafi ertelenen ilk bildirimleri gönderir).
+ *       Adaylar imleçle sayfalanır: bekleyenler sonrakileri aç bırakmaz.</li>
+ *   <li><b>Bilerek kapalı kanal:</b> izlemenin e-postası VE push'u kapalıysa ({@code mail_disabled} + {@code push_disabled})
+ *       ağ tetiklenmez — "kimse duymadı" değil, "kimse duymasın" kararıdır; karar satırı bir kez yazılır.</li>
  *   <li><b>Teslim edildi:</b> herhangi bir SENT e-posta / webhook satırı (sahiplenme bildirimi, otomatik yükseltme ve ağ
  *       satırları hariç) ya da SENT push → {@code DELIVERED} işareti (bildirim yok; aday listesi küçük kalır).</li>
  *   <li><b>Tek sefer:</b> {@code alert_unreached_notices} satırı gönderimden ÖNCE INSERT ile sahiplenilir (benzersiz
@@ -98,6 +101,8 @@ public class UnreachedAlertNet {
 
     static final String SKIP_OWNERLESS = "SKIPPED: sahipsiz alarm — kimseye ulaşmayan alarm ağına girmez";
     static final String SKIP_NO_RECIPIENT = "SKIPPED: kimseye ulaşmayan alarm — lider, nöbetçi ve global yönetici yok";
+    static final String SKIP_CHANNELS_OFF =
+            "SKIPPED: izlemenin e-posta ve push bildirimleri bilerek kapalı — kimseye ulaşmayan alarm ağı tetiklenmedi";
     static final String STATUS_RESULT_UNKNOWN =
             "FAILED: sonuç bilinmiyor — ulaşmayan alarm bildirimini gönderen pod yarıda durdu; yeniden gönderilmedi";
 
@@ -121,6 +126,13 @@ public class UnreachedAlertNet {
     static final String SQL_PRUNE = "DELETE FROM alert_unreached_notices WHERE created_at < ?";
 
     private static final DateTimeFormatter ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
+    private static final tools.jackson.databind.ObjectMapper JSON = new tools.jackson.databind.ObjectMapper();
+
+    /** Aday imleci (pod belleği; createdAt + id). Sayfa tam dolmadıysa başa döner. */
+    /** Sayfa boyu (testlerde küçültülür). */
+    int batch = BATCH;
+    private volatile String cursorTs = "";
+    private volatile long cursorId = 0L;
 
     private final JdbcTemplate jdbc;
     private final AppSettingsService appSettings;
@@ -239,8 +251,8 @@ public class UnreachedAlertNet {
     public Result runOnce(Instant now) {
         AlertNoiseSettings.Config cfg = AlertNoiseSettings.read(appSettings);
         if (!cfg.netEnabled()) return Result.offResult();
-        if (muted()) {
-            log.debug("Kimseye ulaşmayan alarm ağı: sistem bakımı susturması açık — bu tur sahiplenme yok");
+        if (held()) {
+            log.debug("Kimseye ulaşmayan alarm ağı: sistem bakımı susturması (ya da telafisi) sürüyor — bu tur sahiplenme yok");
             return Result.offResult();
         }
         int stale = expireStale(now);
@@ -248,7 +260,16 @@ public class UnreachedAlertNet {
         List<String> levels = "CRITICAL".equals(cfg.netMinLevel()) ? List.of("CRITICAL") : List.of("HIGH", "CRITICAL");
         String graceCut = ISO.format(now.minus(cfg.netGraceMinutes(), ChronoUnit.MINUTES));
         String from = ISO.format(now.minus(LOOKBACK_HOURS, ChronoUnit.HOURS));
-        List<AlertEvent> candidates = alertRepo.findUnreachedNetCandidates(levels, from, graceCut, PageRequest.of(0, BATCH));
+        List<AlertEvent> candidates = alertRepo.findUnreachedNetCandidates(levels, from, graceCut, cursorTs, cursorId,
+                PageRequest.of(0, batch));
+        if (candidates.size() < batch) {
+            cursorTs = "";
+            cursorId = 0L;
+        } else {
+            AlertEvent last = candidates.get(candidates.size() - 1);
+            cursorTs = last.getCreatedAt() == null ? "" : last.getCreatedAt();
+            cursorId = last.getId() == null ? 0L : last.getId();
+        }
         if (candidates.isEmpty()) return new Result(0, 0, 0, 0, stale, false);
 
         // Toplu okuma: kayıtlar ve push satırları aday başına sorgu atmadan.
@@ -279,6 +300,14 @@ public class UnreachedAlertNet {
                     continue;
                 }
                 String claimedAt = ISO.format(now);
+                if (channelsDeliberatelyOff(ev)) {
+                    // İzlemenin e-postası VE push'u bilerek kapalı: ağ tetiklenmez; karar bir kez yazılır, aday listesinden çıkar
+                    if (!claim(ev.getId(), claimedAt)) continue;
+                    saveLog(ev.getId(), "-", List.of(), subjectOf(ev), SKIP_CHANNELS_OFF, "-");
+                    finish(ev.getId(), claimedAt, ST_SKIPPED, null, SKIP_CHANNELS_OFF, ISO.format(now));
+                    skipped++;
+                    continue;
+                }
                 if (!claim(ev.getId(), claimedAt)) continue;
                 String[] out = notify(ev, evd.reasons(), appUrl);
                 finish(ev.getId(), claimedAt, out[0], out[1], out[2], ISO.format(now));
@@ -465,9 +494,25 @@ public class UnreachedAlertNet {
         }
     }
 
-    private boolean muted() {
+    /** Susturma sürüyor ya da bitip telafisi bekleniyor mu (inceleme 2026-12-03 ORTA-3: ağ telafiyi bekler). */
+    private boolean held() {
         if (systemMaintenance == null) return false;
-        try { return systemMaintenance.notificationsMuted(); } catch (RuntimeException e) { return false; }
+        try { return systemMaintenance.notificationsHeld(); } catch (RuntimeException e) { return false; }
+    }
+
+    /**
+     * İzlemenin e-posta VE push bildirimi alarm anında bilerek kapalı mıydı (alarm bağlamı {@code mail_disabled} +
+     * {@code push_disabled}). Bağlam okunamazsa false (ağ bugünkü gibi çalışır).
+     */
+    static boolean channelsDeliberatelyOff(AlertEvent ev) {
+        String json = ev == null ? null : ev.getContextJson();
+        if (json == null || json.isBlank()) return false;
+        try {
+            tools.jackson.databind.JsonNode n = JSON.readTree(json);
+            return n.path("mail_disabled").asBoolean(false) && n.path("push_disabled").asBoolean(false);
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     private String safeAppUrl() {

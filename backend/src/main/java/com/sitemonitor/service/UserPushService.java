@@ -955,6 +955,18 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
     public Map<String, Object> enqueueTeamNoticeLocalized(Long teamId, String trigger, String alertLevel, String monitorType,
                                                           String monitorName, LocalizedText message, String dedupeKey,
                                                           java.util.Set<String> excludeUsernames) {
+        return enqueueTeamNoticeLocalized(teamId, trigger, alertLevel, monitorType, monitorName, message, dedupeKey,
+                excludeUsernames, noticeFamilies(monitorType));
+    }
+
+    /**
+     * Takım bildirimi — kişisel aile süzgeci için aileler AÇIKÇA verilir (İ2 titreşim özeti, 2026-12-03 inceleme ŞÜPHELİ-3:
+     * özetteki alarmların aileleri; kişinin listesinde hiçbiri yoksa {@code SKIPPED_USER_TYPE}). {@code null} = süzgeç yok.
+     */
+    public Map<String, Object> enqueueTeamNoticeLocalized(Long teamId, String trigger, String alertLevel, String monitorType,
+                                                          String monitorName, LocalizedText message, String dedupeKey,
+                                                          java.util.Set<String> excludeUsernames,
+                                                          java.util.Collection<String> families) {
         // Anahtar kolona SIĞDIRILIR (ALERTS-12): yazım ve "zaten var" araması aynı değeri kullanır.
         dedupeKey = UserPushDelivery.fitDedupeKey(dedupeKey);
         java.util.Set<String> excluded = new java.util.HashSet<>();
@@ -974,7 +986,7 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
         // Kişisel tercihler (2026-10-04): seviye / susturma çözümde, aile burada (bildirimin türü biliniyorsa) — sessiz saat
         // eşlemesinden ÖNCE (aile süzgeci sessiz saat nedenini ezer).
         List<UserPushRecipientResolver.Recipient> recipients = UserPushRecipientResolver.withFamilies(
-                        resolver.resolve(teamId, alertLevel), noticeFamilies(monitorType)).stream()
+                        resolver.resolve(teamId, alertLevel), families).stream()
                 .map(r -> UserPushRecipientResolver.SKIPPED_USER_QUIET_HOURS.equals(r.skipReason()) ? r.withSkip(null) : r)
                 .toList();
         if (recipients.isEmpty()) { out.put("reason", "SKIPPED_NO_RECIPIENTS"); return out; }
@@ -1213,7 +1225,7 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
     }
 
     /** Fırtına üyelerinin izleme aileleri (tekil, sıralı); bilinmeyen tür atlanır. Boş = aile bilinmiyor. */
-    static List<String> memberFamilies(List<AlertEvent> members) {
+    public static List<String> memberFamilies(List<AlertEvent> members) {
         if (members == null) return null;
         java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
         for (AlertEvent m : members) {

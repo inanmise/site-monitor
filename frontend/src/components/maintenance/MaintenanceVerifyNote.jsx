@@ -25,6 +25,8 @@ export function verifyNoteModel(w) {
   const c = v.counts && typeof v.counts === 'object' ? v.counts : null
   const counts = c ? {
     total: num(c.total), healthy: num(c.healthy), failing: num(c.failing), unchecked: num(c.unchecked), openAlarms: num(c.open_alarms),
+    // inceleme 2026-12-03 (ORTA-8): durumu okunamayan ve duraklatılmış (kontrol edilmeyen) izlemeler ayrı sayılır
+    unreadable: num(c.unreadable), paused: num(c.paused),
   } : null
   const base = { state, counts, occurrenceEnd: v.occurrence_end || null, summaryDueAt: v.summary_due_at || null, finishedAt: v.finished_at || null }
   if (state === 'WAITING') return { ...base, kind: 'waiting', tone: 'info' }
@@ -34,8 +36,9 @@ export function verifyNoteModel(w) {
   if (state === 'SKIPPED') return { ...base, kind: 'skipped', tone: 'muted' }
   // SENT / PARTIAL: sayılar okunabiliyorsa sorunlu > 0 uyarı, bekleyen > 0 nötr, hepsi sağlıklıysa başarı
   if (!counts || counts.total == null) return { ...base, kind: 'done', tone: 'muted' }
+  // okunamayan izleme varken sonuç "temiz" sayılmaz (bilinmeyen ≠ sağlıklı)
   const tone = (counts.failing ?? 0) > 0 ? 'warning'
-    : (counts.unchecked == null || counts.unchecked > 0 || counts.healthy == null) ? 'muted' : 'success'
+    : (counts.unchecked == null || counts.unchecked > 0 || counts.healthy == null || (counts.unreadable ?? 0) > 0) ? 'muted' : 'success'
   return { ...base, kind: 'done', tone }
 }
 
@@ -80,6 +83,8 @@ export default function MaintenanceVerifyNote({ w, className }) {
       text = c && c.total != null
         ? t('mw.verify.done', when, c.healthy ?? '—', c.failing ?? '—', c.unchecked ?? '—')
         : t('mw.verify.doneNoCounts', when)
+      if (c && (c.unreadable ?? 0) > 0) text += ' · ' + t('mw.verify.unreadableCount', c.unreadable)
+      if (c && (c.paused ?? 0) > 0) text += ' · ' + t('mw.verify.pausedCount', c.paused)
     }
   }
   return (

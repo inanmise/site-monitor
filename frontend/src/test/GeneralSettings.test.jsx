@@ -124,6 +124,25 @@ describe('GeneralSettings', () => {
     expect(screen.getByRole('switch').getAttribute('aria-describedby')).toBeTruthy()
   })
 
+  it('ENUM seçenek adları sözlükten çevrilir (general.optv.*); sözlükte olmayan değer ham kalır; gönderilen değer kodun kendisi', async () => {
+    const items = [...ITEMS, { key: 'site.monitor.alerts.auto-raise.level', group: 'http', type: 'ENUM', value: 'HIGH',
+      options: ['HIGH', 'CRITICAL'], default: 'HIGH' }]
+    api.admin.getGeneralSettings.mockResolvedValue({ success: true, data: items })
+    const { container } = render(<GeneralSettings />)
+    await ready(container)
+    const selects = [...container.querySelectorAll('select[data-slot="native-select"]')]
+    const raise = selects.find((sel) => [...sel.options].some((o) => o.value === 'CRITICAL'))
+    expect([...raise.options].map((o) => o.textContent)).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^(Yüksek|High)$/), expect.stringMatching(/^(Kritik|Critical)$/)]))
+    expect([...raise.options].map((o) => o.value)).toEqual(['HIGH', 'CRITICAL'])
+    const mode = selects.find((sel) => [...sel.options].some((o) => o.value === 'lax'))
+    expect([...mode.options].map((o) => o.textContent)).toEqual(['strict', 'lax'])
+    fireEvent.change(raise, { target: { value: 'CRITICAL' } })
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(api.admin.saveGeneralSettings).toHaveBeenCalled())
+    expect(api.admin.saveGeneralSettings.mock.calls[0][0].values['site.monitor.alerts.auto-raise.level']).toBe('CRITICAL')
+  })
+
   it('BOOL girdisi dizeye cevrilerek gonderilir ("true"/"false")', async () => {
     const { container } = render(<GeneralSettings />)
     await ready(container)

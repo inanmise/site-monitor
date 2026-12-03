@@ -121,6 +121,23 @@ public record QuietHours(LocalTime start, LocalTime end, Set<DayOfWeek> days, St
         return occurrenceAt(now) != null;
     }
 
+    /**
+     * {@code now} anında ya da öncesinde BİTMİŞ en son pencere oluşumunun bitişi (İ2 §8, otomatik yükseltme onaysız süreyi
+     * pencere bitişinden sayar); son 9 günde bitmiş oluşum yoksa {@code null}. Sınırlı döngü (en çok 10 gün).
+     */
+    public Instant lastEndBefore(Instant now) {
+        if (now == null) return null;
+        LocalDate today = now.atZone(ZONE).toLocalDate();
+        for (int back = 0; back <= 9; back++) {
+            LocalDate startDay = today.minusDays(back);
+            if (!days.isEmpty() && !days.contains(startDay.getDayOfWeek())) continue;
+            LocalDate endDay = end.isAfter(start) ? startDay : startDay.plusDays(1);
+            Instant e = LocalDateTime.of(endDay, end).atZone(ZONE).toInstant();
+            if (!e.isAfter(now)) return e;   // başlangıç günü geriye gittikçe bitiş de geriye gider: ilk bulunan en sonuncudur
+        }
+        return null;
+    }
+
     static int levelValue(String level) {
         return switch (level == null ? "" : level) {
             case "CRITICAL" -> 3;

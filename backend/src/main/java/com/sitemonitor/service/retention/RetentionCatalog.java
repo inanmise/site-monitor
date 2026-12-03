@@ -820,8 +820,9 @@ public final class RetentionCatalog {
                 + "MaintenanceEndVerifier her turda bitişi 90 günden eski satırları siler. Kişisel veri yok."),
         info("monitor-pause-plans", "monitor_pause_plans", Mode.EXTERNAL, DataClass.PERSONAL,
                 "Süreli duraklatma planları (izleme başına TEK satır: devam anı, neden, duraklatanın adı). Otomatik devam "
-                + "işi izlemeyi açınca satırı siler; elle sürdürülen / silinen izlemenin planı vadesinde silinir; kullanıcı "
-                + "planı kaldırabilir. Vade en çok 90 gün sonrası olduğu için satır birikmez.")
+                + "işi izlemeyi açınca satırı siler; izleme herhangi bir yoldan elle sürdürülünce plan hemen silinir; silinmiş "
+                + "ya da yeniden açılmış izlemenin bekleyen ya da başarısız planını saatlik temizlik siler; kullanıcı planı "
+                + "kaldırabilir. Vade en çok 90 gün sonrası olduğu için satır birikmez.")
     );
 
     /** Yalnız gerçekten satır silen kurallar (çalıştırma sırasında). */

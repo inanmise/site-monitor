@@ -77,11 +77,19 @@ public class MonitorPausePlanController {
         Set<Long> ids = new LinkedHashSet<>();
         rows.forEach(p -> ids.add(p.getMonitorId()));
         Map<Long, Target> targets = plans.readAll(type, ids);
+        List<MonitorPausePlan> paused = new ArrayList<>();
+        for (MonitorPausePlan p : rows) {
+            Target t = targets.get(p.getMonitorId());
+            if (t != null && !t.active()) paused.add(p);
+        }
+        // plan kurulduktan sonra elle sürdürülüp yeniden duraklatılan izlemenin planı da geçersizdir (iş vadesinde siler)
+        Set<Long> resumed = plans.resumedSincePlan(type, paused);
         List<Map<String, Object>> items = new ArrayList<>();
         for (MonitorPausePlan p : rows) {
             Target t = targets.get(p.getMonitorId());
             // silinmiş / açık izlemenin planı geçersizdir (iş vadesinde siler) — rozet olarak gösterilmez
-            if (t == null || t.active() || !SessionScope.canViewMonitoring(session, t.teamId())) continue;
+            if (t == null || t.active() || resumed.contains(p.getMonitorId())
+                    || !SessionScope.canViewMonitoring(session, t.teamId())) continue;
             items.add(dto(p, t, session));
         }
         return ok(Map.of("type", type, "items", items));
@@ -105,6 +113,8 @@ public class MonitorPausePlanController {
         if (!SessionScope.canOperateTeam(session, target.teamId())) return forbidden();
         if (monitoring == null) return unavailable();
 
+        // otomatik devam işi bu planı ŞU AN işliyorsa hiçbir şey değiştirilmez (inceleme 2026-12-03, DÜŞÜK-1)
+        if (plans.resumingNow(type, id)) return busy();
         boolean paused = false;
         if (target.active()) {
             ResponseEntity<Map<String, Object>> res = MonitorPausePlanService.update(monitoring, type, id,
@@ -119,7 +129,11 @@ public class MonitorPausePlanController {
             hadPlan = plans.cancel(type, id);
         } else {
             hadPlan = plans.find(type, id).isPresent();
-            plan = plans.upsert(type, id, resumeAt, reason, displayName(session), strAttr(session, "username"));
+            try {
+                plan = plans.upsert(type, id, resumeAt, reason, displayName(session), strAttr(session, "username"));
+            } catch (MonitorPausePlanService.PlanBusyException busy) {
+                return busy();
+            }
         }
         auditService.recordAction("MONITOR_PAUSE_SCHEDULE", session, request, "MONITOR", type + ":" + id,
                 AuditDetail.of("type", type, "monitor_id", id, "name", target.name(),
@@ -265,6 +279,12 @@ public class MonitorPausePlanController {
     private static ResponseEntity<Map<String, Object>> forbidden() {
         return error(403, "FORBIDDEN", Msg.t("Bu takımın izlemesini duraklatamazsınız — takım yöneticinize başvurun.",
                 "You cannot pause this team's monitor — ask your team administrator."));
+    }
+
+    private static ResponseEntity<Map<String, Object>> busy() {
+        return error(409, "PAUSE_PLAN_BUSY", Msg.t(
+                "Bu izlemenin süreli duraklatması şu an otomatik olarak sona eriyor — birkaç saniye sonra sayfayı yenileyip yeniden deneyin.",
+                "This monitor's timed pause is ending automatically right now — refresh the page in a few seconds and try again."));
     }
 
     private static ResponseEntity<Map<String, Object>> unavailable() {

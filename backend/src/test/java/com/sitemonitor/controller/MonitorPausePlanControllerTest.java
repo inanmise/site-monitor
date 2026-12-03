@@ -207,6 +207,64 @@ class MonitorPausePlanControllerTest {
         verify(mc, never()).updatePing(anyLong(), any(), any());
     }
 
+    @Test
+    @DisplayName("DÜŞÜK-1: otomatik devam planı ŞU AN işliyorsa 409 PAUSE_PLAN_BUSY — duraklatma da plan da yazılmaz")
+    void busyWhileResuming() {
+        when(svc.read("ping", 5L)).thenReturn(Optional.of(new Target("ping", 5L, "x", 3L, true)));
+        when(svc.resumingNow("ping", 5L)).thenReturn(true);
+        ResponseEntity<Map<String, Object>> r = ctl.schedule("ping", 5L, Map.of("minutes", 60), admin(),
+                new MockHttpServletRequest());
+        assertThat(r.getStatusCode().value()).isEqualTo(409);
+        assertThat(r.getBody().get("code")).isEqualTo("PAUSE_PLAN_BUSY");
+        verify(mc, never()).updatePing(anyLong(), any(), any());
+        verify(svc, never()).upsert(anyString(), anyLong(), any(), any(), any(), any());
+        verify(audit, never()).recordAction(anyString(), any(jakarta.servlet.http.HttpSession.class),
+                any(jakarta.servlet.http.HttpServletRequest.class), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("DÜŞÜK-1: koşullu yazım devam işine yenilirse (PlanBusyException) 409, denetim yazılmaz")
+    void upsertLostToResume() {
+        when(svc.read("ping", 5L)).thenReturn(Optional.of(new Target("ping", 5L, "x", 3L, false)));
+        doThrow(new MonitorPausePlanService.PlanBusyException())
+                .when(svc).upsert(anyString(), anyLong(), any(), any(), any(), any());
+        ResponseEntity<Map<String, Object>> r = ctl.schedule("ping", 5L, Map.of("minutes", 60), admin(),
+                new MockHttpServletRequest());
+        assertThat(r.getStatusCode().value()).isEqualTo(409);
+        assertThat(r.getBody().get("code")).isEqualTo("PAUSE_PLAN_BUSY");
+        verify(audit, never()).recordAction(anyString(), any(jakarta.servlet.http.HttpSession.class),
+                any(jakarta.servlet.http.HttpServletRequest.class), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("ORTA-7: plan kurulduktan sonra elle sürdürülüp yeniden duraklatılan izlemenin planı rozet olarak dönmez")
+    void listHidesPlanResumedSince() {
+        MonitorPausePlan a = plan(1L), b = plan(2L);
+        when(svc.forType("ping")).thenReturn(List.of(a, b));
+        when(svc.readAll(eq("ping"), any())).thenReturn(Map.of(
+                1L, new Target("ping", 1L, "a", 9L, false),
+                2L, new Target("ping", 2L, "b", 9L, false)));
+        when(svc.resumedSincePlan(eq("ping"), any())).thenReturn(Set.of(2L));
+        ResponseEntity<Map<String, Object>> r = ctl.list("ping", member(9L));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> items = (List<Map<String, Object>>) ((Map<String, Object>) r.getBody().get("data")).get("items");
+        assertThat(items).extracting(m -> m.get("monitor_id")).containsExactly(1L);
+    }
+
+    @Test
+    @DisplayName("ŞÜPHELİ-4: başarısız planın nedeni kartta görünür (last_error yalnız FAILED'de)")
+    void failedPlanCarriesReason() {
+        MonitorPausePlan f = plan(1L);
+        f.setState(MonitorPausePlanService.STATE_FAILED);
+        f.setLastError("HTTP 403");
+        when(svc.forType("ping")).thenReturn(List.of(f));
+        when(svc.readAll(eq("ping"), any())).thenReturn(Map.of(1L, new Target("ping", 1L, "a", 9L, false)));
+        ResponseEntity<Map<String, Object>> r = ctl.list("ping", member(9L));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> items = (List<Map<String, Object>>) ((Map<String, Object>) r.getBody().get("data")).get("items");
+        assertThat(items.get(0).get("last_error")).isEqualTo("HTTP 403");
+    }
+
     private static MonitorPausePlan plan(long id) {
         MonitorPausePlan p = new MonitorPausePlan();
         p.setMonitorType("ping");

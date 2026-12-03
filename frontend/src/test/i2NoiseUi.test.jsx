@@ -50,6 +50,31 @@ describe('bakım sonu doğrulaması — durum kodları ve görünüm modeli', ()
   })
 })
 
+describe('bakım sonu doğrulaması — okunamayan ve duraklatılmış izlemeler (inceleme 2026-12-03, ORTA-8)', () => {
+  it('okunamayan izleme varken sonuç temiz sayılmaz; iki sayı da kendi dilinde yazılır', () => {
+    const counts = { total: 4, healthy: 3, failing: 0, unchecked: 0, unreadable: 1, paused: 2, open_alarms: 0 }
+    expect(verifyNoteModel({ verify_at_end: true, last_verify: { state: 'SENT', counts } })).toMatchObject({ kind: 'done', tone: 'muted' })
+    expect(verifyNoteModel({ verify_at_end: true, last_verify: { state: 'SENT', counts: { ...counts, unreadable: 0 } } }))
+      .toMatchObject({ tone: 'success' })
+    const w = { verify_at_end: true, timezone: 'Europe/Istanbul', last_verify: { state: 'SENT', occurrence_end: '2026-12-03T10:00:00', counts } }
+    const { container } = render(<MaintenanceVerifyNote w={w} />)
+    const el = container.querySelector('[data-slot="mw-verify"]')
+    expect(el.dataset.tone).toBe('muted')
+    expect(el.textContent).toMatch(/okunamayan: 1|unreadable: 1/)
+    expect(el.textContent).toMatch(/kontrol edilmeyen: 2|not checked: 2/)
+    expect(el.textContent).not.toMatch(/mw\.verify/)
+  })
+
+  it('eski sunucu (sayılarda unreadable / paused yok) bugünkü metni yazar', () => {
+    const w = { verify_at_end: true, timezone: 'Europe/Istanbul', last_verify: { state: 'SENT', occurrence_end: '2026-12-03T10:00:00',
+      counts: { total: 2, healthy: 2, failing: 0, unchecked: 0 } } }
+    const { container } = render(<MaintenanceVerifyNote w={w} />)
+    const el = container.querySelector('[data-slot="mw-verify"]')
+    expect(el.dataset.tone).toBe('success')
+    expect(el.textContent).not.toMatch(/okunamayan:|kontrol edilmeyen:|unreadable:|not checked:/)
+  })
+})
+
 describe('bakım formu — "Bitişte doğrula ve özet gönder"', () => {
   it('varsayılan kapalı; pencereden okunur; gövdeye girer; "tüm izlemeler"de kapalı gönderilir', () => {
     expect(EMPTY_FORM.verifyAtEnd).toBe(false)

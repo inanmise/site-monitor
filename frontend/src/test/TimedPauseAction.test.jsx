@@ -188,3 +188,25 @@ describe('PausePlanNote', () => {
     expect(container.querySelector('[data-slot="monitor-pause-plan"]')).toBeNull()
   })
 })
+
+describe('PausePlanNote — başarısız devamın nedeni (inceleme 2026-12-03, ŞÜPHELİ-4)', () => {
+  it('FAILED planın sunucu nedeni kartta yazılır; nedensiz FAILED eski metni yazar; PLANNED neden göstermez', async () => {
+    api.monitoring.pausePlans.list.mockResolvedValueOnce({ success: true, data: { items: [
+      { monitor_id: 21, resume_at: '2026-12-04T10:00:00', state: 'FAILED', last_error: 'HTTP 403' },
+      { monitor_id: 22, resume_at: '2026-12-04T10:00:00', state: 'FAILED' },
+      { monitor_id: 23, resume_at: '2026-12-04T10:00:00', state: 'PLANNED', last_error: 'eski' },
+    ] } })
+    const { container, rerender } = render(<PausePlanNote type="HTTP" id={21} />)
+    await waitFor(() => expect(container.querySelector('[data-slot="monitor-pause-plan"]')).not.toBeNull())
+    const note = () => container.querySelector('[data-slot="monitor-pause-plan"]')
+    expect(note().dataset.state).toBe('failed')
+    expect(note().textContent).toContain('HTTP 403')
+    rerender(<PausePlanNote type="HTTP" id={22} />)
+    expect(note().dataset.state).toBe('failed')
+    expect(note().textContent).not.toMatch(/\(\)|undefined|null/)
+    rerender(<PausePlanNote type="HTTP" id={23} />)
+    expect(note().dataset.state).toBe('planned')
+    expect(note().textContent).not.toContain('eski')
+  })
+})
+

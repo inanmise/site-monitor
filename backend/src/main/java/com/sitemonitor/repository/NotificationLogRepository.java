@@ -243,4 +243,7 @@ public interface NotificationLogRepository extends JpaRepository<NotificationLog
 
     /** Karar satırı tekilliği (İ2): bu alarm için bu tetik + durumla satır var mı. */
     boolean existsByAlertEventIdAndTriggerAndEmailStatus(Long alertEventId, String trigger, String emailStatus);
+
+    /** Bu alarm için bu tetikle {@code since} anından sonra yazılmış satır var mı (İ2 §8: onay süresinin dolduğu an). */
+    boolean existsByAlertEventIdAndTriggerAndSentAtGreaterThanEqual(Long alertEventId, String trigger, String since);
 }
