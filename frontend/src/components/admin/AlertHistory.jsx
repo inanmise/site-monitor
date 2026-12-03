@@ -156,6 +156,11 @@ export default function AlertHistory({ domain = null, urlSync = false, types = n
   const [nocFocus, setNocFocus] = useState(null)      // { id, n } — masaüstü detayında formu odakla
   const [quickCall, setQuickCall] = useState(null)    // telefon: alttan hızlı giriş açık olan uyarı
   const [linkedNocCall, setLinkedNocCall] = useState(() => (urlSync ? readUrlParam('n_call', null) === '1' : false))
+  // "Alarmı aç ve üstlen" (2026-12-03, D1): e-postadaki ikinci buton `act=ack` taşır — TEK KULLANIMLIK. Alarm açılınca kişi
+  // o alarmda işlem yapabiliyorsa onay (sahiplen) penceresi HAZIRLANIR; tek başına hiçbir şey onaylanmaz. İşlem yapamıyorsa
+  // yalnız detay + neden açılmadığını söyleyen bilgi. Parametre URL'den silinir (yenilemede pencere tekrar açılmasın).
+  const [linkedAck, setLinkedAck] = useState(() => (urlSync ? readUrlParam('act', null) === 'ack' : false))
+  const pendingAckRef = useRef(null)
   const linkFetchSeq = useRef(0)
 
   // Sayfalama standardı: süzgeç/sekme DEĞERİ değişince sayfa 1 (aynı render'da), mount'ta ASLA; page/ps yalnız sekmede.
@@ -292,9 +297,11 @@ export default function AlertHistory({ domain = null, urlSync = false, types = n
       linkFetchSeq.current++
       setLinkedAlertId(p.alert != null ? String(p.alert) : null)
       setLinkedNocCall(p.n_call != null && String(p.n_call) === '1')
+      setLinkedAck(p.act != null && String(p.act) === 'ack' && p.alert != null)
+      pendingAckRef.current = null
     }
     const onNav = (e) => { if (e?.detail?.tab === 'alerthistory') apply(e.detail.params || {}) }
-    const onPop = () => apply({ view: readUrlParam('view', null), type: readUrlParam('type', ''), q: readUrlParam('q', ''), src: readUrlParam('src', ''), alert: readUrlParam('alert', null), n_call: readUrlParam('n_call', null),
+    const onPop = () => apply({ view: readUrlParam('view', null), type: readUrlParam('type', ''), q: readUrlParam('q', ''), src: readUrlParam('src', ''), alert: readUrlParam('alert', null), n_call: readUrlParam('n_call', null), act: readUrlParam('act', null),
       team: readUrlParam('team', ''), [CAL_KEY]: readUrlParam(CAL_KEY, null), [CAL_MONTH_KEY]: readUrlParam(CAL_MONTH_KEY, null) })
     window.addEventListener('sm:navigate', onNav)
     window.addEventListener('popstate', onPop)
@@ -332,8 +339,9 @@ export default function AlertHistory({ domain = null, urlSync = false, types = n
     if (hit && linkOpenedRef.current !== linkedAlertId) {
       linkOpenedRef.current = linkedAlertId
       if (linkedNocCall && nocCanWrite) logCall(hit)
-      else setDetail(hit)
+      else { if (linkedAck) pendingAckRef.current = String(hit.id); setDetail(hit) }
       setLinkedNocCall(false)
+      setLinkedAck(false)
     } else if (!hit && linkOpenedRef.current !== linkedAlertId && linkFetchedRef.current !== linkedAlertId) {
       // Uyarı bu sayfada/süzgeçte değilse (fırtına, kapalı uyarı, eski olay — 7/24 bağlantısı, Kontrol Geçmişi'nin kesinti
       // çizelgesi, bildirim satırı; E2 2026-09-28e: eskiden yalnız 7/24 bağlantısı açılıyordu) tekil uçtan açılır. Liste
@@ -343,13 +351,18 @@ export default function AlertHistory({ domain = null, urlSync = false, types = n
       const my = ++linkFetchSeq.current
       const wanted = linkedAlertId
       const wantCall = linkedNocCall
+      const wantAck = linkedAck
       Promise.resolve().then(() => api.admin.getAlert(wanted)).catch(() => null).then((res) => {
         const one = res?.success && res.data && !Array.isArray(res.data) && String(res.data.id) === String(wanted)
           ? { ...res.data, page_issues: res.page_issues, confirm_info: res.confirm_info } : null   // E2: sayfa bütünlüğü sorunlu kaynakları (varsa)
         if (my !== linkFetchSeq.current || !one || linkOpenedRef.current === wanted) return
         linkOpenedRef.current = wanted
         setLinkedNocCall(false)
-        if (wantCall && res.noc_can_write === true) { setNocCanWrite(true); logCall(one) } else setDetail(one)
+        setLinkedAck(false)
+        if (wantCall && res.noc_can_write === true) { setNocCanWrite(true); logCall(one) } else {
+          if (wantAck) pendingAckRef.current = String(one.id)
+          setDetail(one)
+        }
       })
     }
     const id = setTimeout(() => {
@@ -358,12 +371,12 @@ export default function AlertHistory({ domain = null, urlSync = false, types = n
     try {
       // `n_call` de tüketilir: geri gelindiğinde form yeniden açılmasın.
       const url = new URL(window.location.href)
-      if (url.searchParams.has('alert') || url.searchParams.has('n_call')) {
-        url.searchParams.delete('alert'); url.searchParams.delete('n_call'); window.history.replaceState({}, '', url)
+      if (url.searchParams.has('alert') || url.searchParams.has('n_call') || url.searchParams.has('act')) {
+        url.searchParams.delete('alert'); url.searchParams.delete('n_call'); url.searchParams.delete('act'); window.history.replaceState({}, '', url)
       }
     } catch { /* yoksay */ }
     return () => clearTimeout(id)
-  }, [linkedAlertId, alerts, loaded, linkedNocCall, nocCanWrite, logCall])
+  }, [linkedAlertId, alerts, loaded, linkedNocCall, nocCanWrite, logCall, linkedAck])
 
   // Takım adı dizini (2026-10-01, performans): satır başına `teams.find` (satır × takım) yerine bir kez kurulan
   // id → ad haritası. İlk eşleşme kazanır (eski `find` ile aynı); bulunamayan / adsız takım null.
@@ -485,6 +498,18 @@ export default function AlertHistory({ domain = null, urlSync = false, types = n
   // 7/24 operatörü başka takımın uyarısını GÖRÜR ama sahiplenemez/çözemez (sunucu 403); alerts.actions izni olmayan
   // (AUDIT) hiçbir uyarıda bu eylemleri yapamaz — bkz. actBlockReason. Dönüş: neden anahtarı ya da null.
   const actBlocked = (a) => actBlockReason(a, { canAct, nocCanWrite, globalViewer, myTeamIds })
+  // `act=ack` bağlantısı: detay o alarmla açılınca TEK KEZ karar — açık + sahiplenilmemiş + işlem yapılabilir → onay
+  // penceresi (not kişiden, onay düğmesi kişide); aksi hâlde yalnız detay + nedeni söyleyen bilgi. Hiçbir koşulda
+  // kendiliğinden onaylamaz.
+  useEffect(() => {
+    const want = pendingAckRef.current
+    if (!want || !detail || String(detail.id) !== want) return
+    pendingAckRef.current = null
+    if (detail.resolved) { toast.info(t('alh.ackLink.resolved')); return }
+    if (detail.acknowledged) { toast.info(t('alh.ackLink.already')); return }
+    if (actBlocked(detail)) { toast.info(t('alh.ackLink.blocked')); return }
+    ack(detail)
+  }, [detail])   // eslint-disable-line react-hooks/exhaustive-deps
   const toggleSelect = (id) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const selectable = alerts.filter((a) => !actBlocked(a))
   const allSelected = selectable.length > 0 && selectable.every((a) => selected.has(a.id))
