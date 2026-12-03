@@ -74,6 +74,10 @@ public class AdminController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.service.oncall.OnCallService onCallService;
 
+    /** Takım × aile çalışma kılavuzu (İ3 §13) — takım silinince kılavuzları da silinir. Dilim testinde null. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.TeamGuideRepository teamGuideRepo;
+
     /** Nöbet rutinleri (2026-11-26) — takım silinince rutin satırları da silinir (kendi işleminde). Dilim testinde null. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.service.oncallroutine.OnCallRoutineService onCallRoutineService;
@@ -4307,6 +4311,9 @@ public class AdminController {
         }
         userService.deleteTeam(id);
         if (onCallService != null) onCallService.deleteForTeam(id);
+        if (teamGuideRepo != null) {   // takım × aile kılavuzu (İ3 §13) — hata yalnız WARN, yetim kuralı temizler
+            try { teamGuideRepo.deleteByTeamId(id); } catch (Exception e) { log.warn("Takım kılavuzları silinemedi (takım {}): {}", id, e.toString()); }
+        }
         if (onCallRoutineService != null) onCallRoutineService.deleteForTeam(id);   // kendi try'ı: hata = WARN, yetim kuralı temizler
         int grantsRemoved = teamAccessGrants != null ? teamAccessGrants.deleteForTeam(id) : 0;   // sahibi ya da alıcısı bu takım
         if (grantsRemoved > 0) auditService.recordAction("TEAM_ACCESS_GRANT_DELETE", session, request, "TEAM", id.toString(),

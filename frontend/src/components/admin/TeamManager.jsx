@@ -6,7 +6,7 @@ import SearchableSelect from '../ui/SearchableSelect.jsx'
 import KebabMenu from '../ui/KebabMenu.jsx'
 import {
   UsersRound, PenLine, Headset, Plus, CircleCheck, CirclePause, TriangleAlert, Siren, History, Gauge, ScanSearch,
-  Trash2, Users, UserPlus, BellRing, CalendarClock, Share2, Forward, Star, LayoutList, LayoutGrid,
+  Trash2, Users, UserPlus, BellRing, CalendarClock, BookOpen, Share2, Forward, Star, LayoutList, LayoutGrid,
 } from 'lucide-react'
 import { usePermissions } from '../../contexts/PermissionsProvider.jsx'
 import UserEditModal from './UserEditModal.jsx'
@@ -21,6 +21,7 @@ import UserDetailPanel from './UserDetailPanel.jsx'
 import TeamDeleteImpactModal from './TeamDeleteImpactModal.jsx'
 import TeamLdapAuditModal from './TeamLdapAuditModal.jsx'
 import OnCallScheduleModal from './oncall/OnCallScheduleModal.jsx'   // nöbet çizelgesi (2026-10-11)
+import TeamGuidesDialog from './teams/TeamGuidesDialog.jsx'   // takım × aile çalışma kılavuzu (İ3 §13)
 import { navigateTo, applyTabView } from '../../utils/navigate.js'
 import { Download, Send, SlidersHorizontal } from 'lucide-react'
 import MonitorStatsBar from '../MonitorStatsBar.jsx'
@@ -202,6 +203,7 @@ export default function TeamManager({ systemRole, ownTeamId, myTeamIds, onTeamsC
   const [impactTeam, setImpactTeam] = useState(null)    // silme etki modalı
   const [ldapAuditTeam, setLdapAuditTeam] = useState(null)   // AD ile üyelik denetimi (2026-09-26)
   const [oncallTeam, setOncallTeam] = useState(null)         // nöbet çizelgesi penceresi (2026-10-11)
+  const [guideTeam, setGuideTeam] = useState(null)           // çalışma kılavuzları penceresi (İ3 §13, 2026-12-03)
   const [oncallNow, setOncallNow] = useState({})             // takım kimliği → şu anki nöbetçi {name, until}
   // Kapsam panosu (2026-11-13): nöbet okuması hangi takımlar için BAŞARILI oldu (null = okunamadı / henüz) — yanıtta
   // olmayan ama sorulan takım "nöbetçi yok"tur; sorulmamış / okunamamış takım "bilinmiyor".
@@ -848,6 +850,8 @@ export default function TeamManager({ systemRole, ownTeamId, myTeamIds, onTeamsC
       { label: t('fwd.teamMenu'), icon: <Forward />, onClick: () => jumpAdmin('forwards', { g_fteam: String(team.id) }), hidden: !canSeeForwards },
       // Nöbet çizelgesi (2026-10-11): herkes görür; yönetemeyen salt okunur görür (uç kapsamı uygular)
       { label: t('oncall.menu'), icon: <CalendarClock />, onClick: () => setOncallTeam(team) },
+      // Çalışma kılavuzları (İ3 §13): herkes okur; yazabilmeyen salt okunur görür (uç takımın kendi kapsamını ister)
+      { label: t('tguide.menu'), icon: <BookOpen />, onClick: () => setGuideTeam(team) },
       { label: t('hist.title'), icon: <History />, onClick: () => setHistFilter({ id: team.id, name: team.name }) },
       // Veri Kalitesi (2026-10-10): takımın puanı + düzeltme listesi (sayfa görüş kapsamını sunucuda uygular)
       { label: t('dq.teamMenu'), icon: <Gauge />, onClick: () => navigateTo('dataquality', { dq_team: String(team.id) }) },
@@ -1148,6 +1152,7 @@ export default function TeamManager({ systemRole, ownTeamId, myTeamIds, onTeamsC
         onCreateGroup={(teamId) => { setFixDialog(null); jumpAdmin('notifyGroups', { g_team: String(teamId) }) }} />
       <TeamBulkContact open={fixDialog?.kind === 'contact'} teams={fixDialog?.kind === 'contact' ? fixDialog.teams : []}
         users={users} canManage={canManageTeam} onClose={() => setFixDialog(null)} onDone={afterFix} />
+      {guideTeam && <TeamGuidesDialog team={guideTeam} onClose={() => setGuideTeam(null)} />}
       {oncallTeam && (
         <OnCallScheduleModal team={oncallTeam} onClose={() => setOncallTeam(null)} onSaved={() => loadOncall()} />
       )}

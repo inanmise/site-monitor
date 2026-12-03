@@ -591,6 +591,18 @@ public final class RetentionCatalog {
                 "Haftalık nöbet bildirimi gönderim kaydı (2026-11-15): takım × hafta başına TEK satır — durum, neden kodu, e-posta "
                 + "sonucu, push adedi (kişisel veri yok). 'Takım × hafta en çok bir kez' kapısıdır; pencere son sonucu buradan "
                 + "gösterir. Yılda takım başına 52 satır; bir yıl + birkaç hafta (400 gün) yeter."),
+        orphan("oncall-reminder-prefs-orphan", "oncall_reminder_prefs",
+                "NOT EXISTS (SELECT 1 FROM app_users u WHERE u.id = oncall_reminder_prefs.user_id)", DataClass.PERSONAL,
+                "Kişisel nöbet başlangıç hatırlatması tercihi (İ3 §12): kişi başına tek satır; kişi silinince yetim kalan satır "
+                + "burada temizlenir (hatırlatma işi silinmiş kişiyi zaten atlar)."),
+        info("oncall-start-reminders", "oncall_start_reminders", Mode.EXTERNAL, DataClass.PERSONAL,
+                "Kişisel nöbet başlangıç hatırlatması talep satırları (İ3 §12): kişi × takım × nöbet başlangıcı başına tek satır "
+                + "(çift gönderimi önler) — durum, e-posta / push sonucu. Hatırlatma işi 30 günden eski satırları saatte bir siler; "
+                + "metin ya da adres tutmaz."),
+        orphan("team-guides-orphan", "team_guides",
+                "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = team_guides.team_id)", DataClass.OPERATIONAL,
+                "Takım × izleme ailesi çalışma kılavuzu (İ3 §13): takım silinince aynı anda silinir; silme hatası ya da eski bir "
+                + "sürümün takım silmesi yetim satır bırakırsa burada temizlenir."),
         orphan("oncall-weekly-notices-orphan", "oncall_weekly_notices",
                 "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = oncall_weekly_notices.team_id)", DataClass.OPERATIONAL,
                 "Haftalık nöbet bildirimi gönderim kaydı: takım silinince OnCallService aynı anda siler; silme hatası ya da "

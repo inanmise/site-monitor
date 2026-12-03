@@ -21,6 +21,7 @@ import { SignInSummary, SecurityCallout, DevicesCard, TypeBreakdownCard, Notific
 import { useActivitySummary } from './myactivity/useActivitySummary.js'
 import LandingTabCard from './myactivity/LandingTabCard.jsx'
 import PushPreferencesCard from './myactivity/PushPreferencesCard.jsx'
+import MyOnCallCard from './myactivity/MyOnCallCard.jsx'
 import PushHistorySection from './myactivity/PushHistorySection.jsx'
 import {
   presetRange, DEFAULT_RANGE, EV, matchesQuery, deviceStats, heatmapOf, relTime, typeBreakdown,
@@ -293,6 +294,8 @@ export default function MyAuditLog({ loginInfo = null, onChangePassword = null, 
           {onPushOptOutChange && <NotificationCard pushOptOut={pushOptOut} onChange={onPushOptOutChange} />}
           {/* Bildirim tercihlerim (2026-10-04): susturma, seviye, türler, push dili, kendine test — opt-out'un hemen altında */}
           {onPushOptOutChange && <PushPreferencesCard optOut={pushOptOut} />}
+          {/* Nöbetlerim (İ3 §12, 2026-12-03): kendi nöbet dilimleri, .ics, kişisel başlangıç hatırlatması (varsayılan kapalı) */}
+          <MyOnCallCard />
           {/* Kişisel push sessiz saati (2026-10-01) — yalnız kayıt işlevi verildiyse (App) */}
           {onPushQuietSave && <PushQuietHoursCard value={pushQuiet} onSave={onPushQuietSave} />}
           {/* Açılış sekmesi (2026-10-02, öneri 23) — seçenekler App'ten (görünürlük kuralları); kişisel tercih belgesine yazılır */}

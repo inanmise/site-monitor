@@ -1,0 +1,325 @@
+package com.sitemonitor.service.oncall;
+
+import com.sitemonitor.model.AppUser;
+import com.sitemonitor.model.NotificationLog;
+import com.sitemonitor.model.OnCallReminderPref;
+import com.sitemonitor.model.OnCallSchedule;
+import com.sitemonitor.model.OnCallStartReminder;
+import com.sitemonitor.model.Team;
+import com.sitemonitor.repository.AlertEventRepository;
+import com.sitemonitor.repository.AppUserRepository;
+import com.sitemonitor.repository.NotificationLogRepository;
+import com.sitemonitor.repository.OnCallOverrideRepository;
+import com.sitemonitor.repository.OnCallReminderPrefRepository;
+import com.sitemonitor.repository.OnCallScheduleRepository;
+import com.sitemonitor.repository.OnCallStartReminderRepository;
+import com.sitemonitor.repository.TeamRepository;
+import com.sitemonitor.service.EmailNotificationService;
+import com.sitemonitor.service.SchedulerService;
+import com.sitemonitor.service.SystemMaintenanceService;
+import com.sitemonitor.service.UserPushService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+/**
+ * Kişisel nöbet başlangıç hatırlatması (İ3 §12, 2026-12-03). Gerçek SQL (H2): tercih, çizelge, talep satırı ve
+ * {@code notification_logs}; test işlemi KAPALI ({@code NOT_SUPPORTED}) — her adım kendi işleminde kesinleşir. İki servis
+ * örneği = iki pod (aynı veritabanı). Varsayılan kapalı: tercih yoksa tek {@code exists} sorgusu, kilit / hesap yok.
+ */
+@DataJpaTest
+@Transactional(propagation = Propagation.NOT_SUPPORTED)
+@TestPropertySource(properties = "spring.jpa.hibernate.ddl-auto=create-drop")
+class OnCallStartReminderServiceTest {
+
+    @Autowired OnCallScheduleRepository schedules;
+    @Autowired OnCallOverrideRepository overrides;
+    @Autowired OnCallReminderPrefRepository prefs;
+    @Autowired OnCallStartReminderRepository reminders;
+    @Autowired NotificationLogRepository logs;
+
+    private final AppUserRepository users = mock(AppUserRepository.class);
+    private final TeamRepository teams = mock(TeamRepository.class);
+    private final EmailNotificationService email = mock(EmailNotificationService.class);
+    private final UserPushService push = mock(UserPushService.class);
+    private final SystemMaintenanceService maintenance = mock(SystemMaintenanceService.class);
+    private final AlertEventRepository alerts = mock(AlertEventRepository.class);
+
+    /** Pazartesi 2026-12-07 09:00 İstanbul = 06:00Z — kişi 10'un nöbeti başlar. */
+    static final Instant START = Instant.parse("2026-12-07T06:00:00Z");
+
+    private final AtomicInteger mails = new AtomicInteger();
+    private final List<String> pushTexts = new CopyOnWriteArrayList<>();
+    private final List<String> pushKeys = new CopyOnWriteArrayList<>();
+    private volatile String mailResult = "SENT";
+    private ExecutorService pool;
+    private AppUser person;
+
+    @BeforeEach
+    void setUp() {
+        reminders.deleteAll();
+        prefs.deleteAll();
+        logs.deleteAll();
+        overrides.deleteAll();
+        schedules.deleteAll();
+        mails.set(0);
+        pushTexts.clear();
+        pushKeys.clear();
+        mailResult = "SENT";
+        pool = Executors.newFixedThreadPool(2);
+        Team t = new Team();
+        t.setId(5L);
+        t.setName("Ödeme Sistemleri ve Kart Operasyonları Takımı (Genel Müdürlük / İstanbul)");
+        t.setActive(true);
+        when(teams.findById(5L)).thenReturn(Optional.of(t));
+        person = user(10L, true, "ayse@example.com");
+        when(users.findById(anyLong())).thenAnswer(i -> i.getArgument(0).equals(10L) ? Optional.of(person) : Optional.empty());
+        when(email.getEmailFrom()).thenReturn("noreply@example.com");
+        when(email.sendHtml(any(String[].class), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), any()))
+                .thenAnswer(i -> { mails.incrementAndGet(); return mailResult; });
+        when(push.enqueueDirectLocalized(anyList(), any(), anyString(), anyString(), anyString(), any(), any(), anyString()))
+                .thenAnswer(i -> {
+                    UserPushService.LocalizedText txt = i.getArgument(6);
+                    pushTexts.add(txt.tr());
+                    pushKeys.add(i.getArgument(7));
+                    return Map.of("queued", 1);
+                });
+        when(alerts.countOpenByTeam()).thenReturn(List.<Object[]>of(new Object[]{5L, 3L}));
+        OnCallSchedule s = new OnCallSchedule();
+        s.setTeamId(5L);
+        s.setEnabled(true);
+        s.setRotation(OnCallSchedule.WEEKLY);
+        s.setAnchor("2026-12-07T09:00");
+        s.setMemberIds("10,11");
+        schedules.save(s);
+    }
+
+    @AfterEach
+    void tearDown() {
+        pool.shutdownNow();
+    }
+
+    private static AppUser user(long id, boolean active, String mail) {
+        AppUser u = new AppUser();
+        u.setId(id);
+        u.setUsername("N" + id);
+        u.setDisplayName("Ayşe Yılmaz (Dijital Kanallar / Ödeme Sistemleri Uzmanı)");
+        u.setEmail(mail);
+        u.setActive(active);
+        return u;
+    }
+
+    private void pref(boolean enabled, int minutes, boolean push, boolean mail) {
+        OnCallReminderPref p = new OnCallReminderPref();
+        p.setUserId(10L);
+        p.setEnabled(enabled);
+        p.setMinutesBefore(minutes);
+        p.setPush(push);
+        p.setMail(mail);
+        prefs.save(p);
+    }
+
+    private OnCallStartReminderService pod(Instant now) {
+        OnCallStartReminderService s = new OnCallStartReminderService(prefs, reminders,
+                new OnCallService(schedules, overrides, users), users, teams, logs);
+        s.setEmail(email);
+        s.setPush(push);
+        s.setSystemMaintenance(maintenance);
+        s.setAlertEvents(alerts);
+        s.appUrl = "https://sm.example.com";
+        s.clock = Clock.fixed(now, ZoneOffset.UTC);
+        return s;
+    }
+
+    private List<NotificationLog> traces() {
+        return logs.findAll().stream().filter(l -> OnCallStartReminderService.TRIGGER.equals(l.getTrigger())).toList();
+    }
+
+    @Test
+    @DisplayName("pencere dışı: başlangıca 61 dk varken 60 dk tercihi gönderilmez; sürmekte olan nöbet hatırlatılmaz")
+    void outsideWindowAndInProgress() {
+        pref(true, 60, true, true);
+        assertThat(pod(START).tick(START.minusSeconds(61 * 60)).sent()).isZero();
+        assertThat(pod(START).tick(START.plusSeconds(5 * 60)).sent()).isZero();
+        assertThat(reminders.count()).isZero();
+        assertThat(mails.get()).isZero();
+        assertThat(pushTexts).isEmpty();
+    }
+
+    @Test
+    @DisplayName("iki pod aynı anda: TEK e-posta + TEK push + TEK iz satırı; ikinci tur yeniden göndermez")
+    void onceAcrossTwoPods() throws Exception {
+        pref(true, 60, true, true);
+        Instant now = START.minusSeconds(60 * 60);
+        OnCallStartReminderService a = pod(now), b = pod(now);
+        CyclicBarrier go = new CyclicBarrier(2);
+        Future<OnCallStartReminderService.TickResult> fa = pool.submit(() -> { go.await(5, TimeUnit.SECONDS); return a.tick(now); });
+        Future<OnCallStartReminderService.TickResult> fb = pool.submit(() -> { go.await(5, TimeUnit.SECONDS); return b.tick(now); });
+        int sent = fa.get(30, TimeUnit.SECONDS).sent() + fb.get(30, TimeUnit.SECONDS).sent();
+        assertThat(sent).isEqualTo(1);
+        assertThat(mails.get()).isEqualTo(1);
+        assertThat(pushTexts).hasSize(1);
+        assertThat(pushKeys.get(0)).isEqualTo("oncall-start:5:10:2026-12-07T06:00:00");
+        assertThat(traces()).hasSize(1);
+        assertThat(traces().get(0).getEmailStatus()).startsWith("SENT").contains("push: queued");
+        assertThat(traces().get(0).getRecipientRole()).isEqualTo("ONCALL");
+        assertThat(reminders.findAll()).singleElement().extracting(OnCallStartReminder::getStatus).isEqualTo("SENT");
+        // Sonraki tur (bir dakika sonra) aynı dilimi yeniden göndermez.
+        assertThat(pod(now.plusSeconds(60)).tick(now.plusSeconds(60)).sent()).isZero();
+        assertThat(mails.get()).isEqualTo(1);
+        assertThat(traces()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("metin GERÇEK kalan süreyi söyler (tercih 60, kalan 20 dk); açık alarm sayısı ve İstanbul saati")
+    void textUsesRealRemaining() {
+        pref(true, 60, true, false);
+        Instant now = START.minusSeconds(20 * 60);
+        assertThat(pod(now).tick(now).sent()).isEqualTo(1);
+        assertThat(pushTexts.get(0)).contains("20 dk sonra").contains("Pzt 09:00").contains("Açık alarm: 3.");
+        assertThat(mails.get()).isZero();   // e-posta tercihi kapalı
+        assertThat(traces().get(0).getEmailStatus()).startsWith("SKIPPED: e-posta kapalı");
+    }
+
+    @Test
+    @DisplayName("açık alarm sayısı okunamazsa '0' denmez — push metninde sayı hiç yazılmaz")
+    void unreadableOpenAlertsNotZero() {
+        when(alerts.countOpenByTeam()).thenThrow(new RuntimeException("db"));
+        pref(true, 30, true, false);
+        Instant now = START.minusSeconds(30 * 60);
+        assertThat(pod(now).tick(now).sent()).isEqualTo(1);
+        assertThat(pushTexts.get(0)).doesNotContain("Açık alarm");
+    }
+
+    @Test
+    @DisplayName("yarıda kalmış talep (SENDING > 15 dk): iki pod → tek UNKNOWN + tek iz; yeniden gönderilmez")
+    void staleSendingUnknownOnce() {
+        pref(true, 60, true, true);
+        OnCallStartReminder r = new OnCallStartReminder();
+        r.setUserId(10L);
+        r.setTeamId(5L);
+        r.setSlotStart("2026-12-07T06:00:00");
+        r.setStatus("SENDING");
+        r.setClaimedAt("2026-12-07T04:40:00");
+        r.setCreatedAt("2026-12-07T04:40:00");
+        reminders.save(r);
+        Instant now = START.minusSeconds(40 * 60);   // talep 20 dk önce
+        OnCallStartReminderService.TickResult ra = pod(now).tick(now), rb = pod(now).tick(now);
+        assertThat(ra.unknown() + rb.unknown()).isEqualTo(1);
+        assertThat(reminders.findAll()).singleElement().extracting(OnCallStartReminder::getStatus).isEqualTo("UNKNOWN");
+        assertThat(traces()).singleElement().extracting(NotificationLog::getEmailStatus)
+                .isEqualTo(OnCallStartReminderService.FAILED_UNKNOWN);
+        assertThat(mails.get()).isZero();
+        assertThat(pushTexts).isEmpty();
+    }
+
+    @Test
+    @DisplayName("sistem bakımı susturması: gönderim yok, SKIPPED satırı + tek iz; o dilim bir daha denenmez")
+    void maintenanceSkipped() {
+        when(maintenance.notificationsMuted()).thenReturn(true);
+        pref(true, 60, true, true);
+        Instant now = START.minusSeconds(50 * 60);
+        assertThat(pod(now).tick(now).skipped()).isEqualTo(1);
+        when(maintenance.notificationsMuted()).thenReturn(false);
+        assertThat(pod(now.plusSeconds(60)).tick(now.plusSeconds(60)).sent()).isZero();
+        assertThat(mails.get()).isZero();
+        assertThat(pushTexts).isEmpty();
+        assertThat(traces()).singleElement().extracting(NotificationLog::getEmailStatus)
+                .isEqualTo(OnCallStartReminderService.SKIPPED_MAINTENANCE);
+    }
+
+    @Test
+    @DisplayName("pasif hesap ve kapalı tercih: hiçbir şey yazılmaz / gönderilmez")
+    void passiveAndDisabled() {
+        pref(false, 60, true, true);
+        Instant now = START.minusSeconds(60 * 60);
+        assertThat(pod(now).tick(now).sent()).isZero();
+        pref(true, 60, true, true);
+        person = user(10L, false, "ayse@example.com");
+        assertThat(pod(now).tick(now).sent()).isZero();
+        assertThat(reminders.count()).isZero();
+        assertThat(traces()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("e-posta adresi yok + push açık: push gider (SENT), iz satırı e-postanın neden gitmediğini söyler")
+    void noEmailPushStillSent() {
+        person = user(10L, true, null);
+        pref(true, 60, true, true);
+        Instant now = START.minusSeconds(60 * 60);
+        assertThat(pod(now).tick(now).sent()).isEqualTo(1);
+        assertThat(mails.get()).isZero();
+        assertThat(traces().get(0).getEmailStatus()).startsWith(OnCallStartReminderService.SKIPPED_NO_EMAIL);
+    }
+
+    @Test
+    @DisplayName("yalnız e-posta, sunucu reddetti: FAILED satırı (SKIPPED değil)")
+    void mailFailedIsFailed() {
+        mailResult = "FAILED: 550 mailbox";
+        pref(true, 60, false, true);
+        Instant now = START.minusSeconds(60 * 60);
+        assertThat(pod(now).tick(now).failed()).isEqualTo(1);
+        assertThat(reminders.findAll()).singleElement().extracting(OnCallStartReminder::getStatus).isEqualTo("FAILED");
+        assertThat(pushTexts).isEmpty();
+    }
+
+    @Test
+    @DisplayName("varsayılan kapalı: açık tercih yoksa tek exists sorgusu — kilit, çizelge, talep yok")
+    void offByDefaultIsOneQuery() {
+        OnCallReminderPrefRepository p = mock(OnCallReminderPrefRepository.class);
+        OnCallStartReminderRepository r = mock(OnCallStartReminderRepository.class);
+        OnCallService oc = mock(OnCallService.class);
+        SchedulerService sch = mock(SchedulerService.class);
+        when(p.existsByEnabledTrue()).thenReturn(false);
+        OnCallStartReminderService s = new OnCallStartReminderService(p, r, oc, users, teams, logs);
+        s.setScheduler(sch);
+        s.scheduledTick();
+        verify(p).existsByEnabledTrue();
+        verify(p, never()).findByEnabledTrueOrderByUserIdAsc(any());
+        verifyNoInteractions(r, oc, sch);
+    }
+
+    @Test
+    @DisplayName("leadMinutes: en yakın dakika, en az 1")
+    void leadMinutesRule() {
+        assertThat(OnCallStartReminderService.leadMinutes(START.minusSeconds(3600), START)).isEqualTo(60);
+        assertThat(OnCallStartReminderService.leadMinutes(START.minusSeconds(59 * 60 + 40), START)).isEqualTo(60);
+        assertThat(OnCallStartReminderService.leadMinutes(START.minusSeconds(10), START)).isEqualTo(1);
+        assertThat(OnCallStartReminderService.leadMinutes(START.plusSeconds(10), START)).isEqualTo(1);
+        List<Integer> m = new ArrayList<>(OnCallStartReminderService.MINUTES);
+        assertThat(m).containsExactly(15, 30, 60, 120, 240, 480);
+    }
+}

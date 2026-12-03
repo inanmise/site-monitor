@@ -94,6 +94,7 @@ const COMMON_KEYS = {
   TLS_GRADE_DROP: 'userpush.trigger.TLS_GRADE_DROP',
   CERT_INTERMEDIATE_EXPIRY: 'userpush.trigger.CERT_INTERMEDIATE_EXPIRY',   // ara sertifika bitiş bildirimi (2026-12-03): e-posta + push
   ONCALL_WEEKLY: 'userpush.trigger.ONCALL_WEEKLY',   // haftalık nöbet bildirimi (2026-11-15): e-posta + push
+  ONCALL_START: 'userpush.trigger.ONCALL_START',   // kişisel nöbet başlangıç hatırlatması (İ3 §12, 2026-12-03): e-posta + push
   DOMAIN_EXPIRY_REMINDER: 'userpush.trigger.DOMAIN_EXPIRY_REMINDER',
   TECH_ERROR_REPORT: 'logtrig.TECH_ERROR_REPORT',
   TECH_ERROR_REPORT_TEST: 'logtrig.TECH_ERROR_REPORT_TEST',

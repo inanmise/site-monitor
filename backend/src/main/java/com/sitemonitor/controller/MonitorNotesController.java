@@ -62,6 +62,13 @@ public class MonitorNotesController {
     /** Rehber hedef yetkisi (2026-09-28): rehber takım kolonu taşımaz → hedefi izleyen izlemelerin takımından türetilir. */
     private final com.sitemonitor.service.MonitorTargetTeams targetTeams;
 
+    /** Takım × aile kılavuzu (İ3 §13) — yoksa (dilim testleri) devralma etiketi çıkmaz. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.TeamGuideRepository teamGuideRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.TeamRepository teamRepo;
+
     /** Not satırını uygulamanın JSON adlandırmasıyla haritaya çevirmek için (yoksa satırlar bayraksız döner — bugünkü hâl). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private tools.jackson.databind.ObjectMapper objectMapper;
@@ -90,10 +97,61 @@ public class MonitorNotesController {
                         .stream().filter(n -> noteVisible(session, n)).toList();
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("guide", guide);
+        // İ3 §13 (2026-12-03): izlemenin kendi rehberi yoksa bildirime sahip takımın aile kılavuzu eklenir — pencere bunu
+        // "takım kılavuzundan devralındı" diye gösterir (yalnız okunur; düzenleme Takımlar sayfasında).
+        if (guide == null || guide.getGuide() == null || guide.getGuide().isBlank()) {
+            Map<String, Object> inherited = inheritedTeamGuide(t, tg);
+            if (inherited != null) data.put("team_guide", inherited);
+        }
         data.put("notes", withModifyFlags(session, notes));
         // K5 (2026-10-22): rehberi düzenleme / not ekleme kapısı da yanıtta — arayüz sunucunun reddedeceği düğmeyi göstermesin
         data.put("can_edit_guide", canWrite(session) && targetTeams.canOperate(session, t, tg));
         return ok(Map.of("data", data));
+    }
+
+    /**
+     * Hedefin sahip takımlarından (sıra: izleme takımı, envanter SY, UG) bu ailede kılavuzu olan İLKİ — bildirim yolunun
+     * ({@code RunbookNoteService.plainGuide} 5 argümanlı) okuduğu metinle aynı kaynak. Okunamazsa null (etiket çıkmaz).
+     */
+    private Map<String, Object> inheritedTeamGuide(String type, String target) {
+        if (teamGuideRepo == null) return null;
+        String family = type.toLowerCase(java.util.Locale.ROOT);
+        if (!com.sitemonitor.service.TeamGuides.known(family)) return null;
+        try {
+            java.util.LinkedHashSet<Long> teams = new java.util.LinkedHashSet<>();
+            for (com.sitemonitor.service.MonitorTargetTeams.Owner o : targetTeams.owners(type, target)) {
+                if (o.teamId() != null) teams.add(o.teamId());
+                if (o.ugTeamId() != null) teams.add(o.ugTeamId());
+            }
+            if (teams.isEmpty()) return null;
+            List<com.sitemonitor.model.TeamGuide> rows = teamGuideRepo.findByTeamIdInAndFamily(teams, family);
+            for (Long team : teams) {
+                for (com.sitemonitor.model.TeamGuide g : rows) {
+                    if (!team.equals(g.getTeamId()) || g.getGuide() == null || g.getGuide().isBlank()) continue;
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("team_id", team);
+                    m.put("team_name", teamName(team));
+                    m.put("family", family);
+                    m.put("guide", g.getGuide());
+                    m.put("updated_at", g.getUpdatedAt() == null ? null : g.getUpdatedAt() + "Z");
+                    m.put("updated_by", g.getUpdatedBy());
+                    return m;
+                }
+            }
+            return null;
+        } catch (Exception e) {
+            log.warn("Takım kılavuzu okunamadı ({} {}): {}", type, com.sitemonitor.service.SecretMask.logUrl(target), e.toString());
+            return null;
+        }
+    }
+
+    private String teamName(Long teamId) {
+        if (teamRepo == null) return null;
+        try {
+            return teamRepo.findById(teamId).map(com.sitemonitor.model.Team::getName).orElse(null);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** Rehberi kaydet (hedef başına tek satır — upsert). */

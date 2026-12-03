@@ -38,6 +38,14 @@ public final class RunbookNote {
     public static final String TITLE = "Ne yapılmalı";
     public static final String SUBTITLE = "İzlemenin rehberinden";
     public static final String HINT = "Rehberin tamamı: Site Monitor → izleme detayı → \"Rehber & Notlar\" sekmesi.";
+    /**
+     * Not TAKIM × aile kılavuzundan geldiyse (İ3 §13, 2026-12-03) bağlamdaki işaret — değer {@value #SOURCE_TEAM}. Yoksa
+     * not izlemenin kendi rehberidir (alt başlık / ipucu bugünküyle aynı).
+     */
+    public static final String SOURCE_KEY = "runbook_source";
+    public static final String SOURCE_TEAM = "team";
+    public static final String TEAM_SUBTITLE = "Takımın çalışma kılavuzundan";
+    public static final String TEAM_HINT = "Kılavuzun tamamı: Site Monitor → Yönetim → Takımlar → takım menüsü → \"Çalışma kılavuzları\".";
     static final String ELLIPSIS = "…";
 
     private static final Pattern FENCE = Pattern.compile("(?m)^\\s*(```|~~~).*$");
@@ -154,15 +162,22 @@ public final class RunbookNote {
         String text = fromContext(ctx);
         if (d == null || text == null) return;
         String body = truncate(text, EMAIL_MAX);
-        String html = MailKit.space(MailKit.paragraph(MailKit.escBr(body)), 12) + MailKit.note(MailKit.esc(HINT));
-        d.card(TITLE, SUBTITLE, html, body + "\n" + HINT);
+        boolean team = fromTeam(ctx);
+        String hint = team ? TEAM_HINT : HINT;
+        String html = MailKit.space(MailKit.paragraph(MailKit.escBr(body)), 12) + MailKit.note(MailKit.esc(hint));
+        d.card(TITLE, team ? TEAM_SUBTITLE : SUBTITLE, html, body + "\n" + hint);
+    }
+
+    /** Not takım × aile kılavuzundan mı geldi (bağlam işareti). */
+    public static boolean fromTeam(Map<String, Object> ctx) {
+        return ctx != null && SOURCE_TEAM.equals(ctx.get(SOURCE_KEY));
     }
 
     /** Düz metin alarm e-postası için aynı bölüm (EmailTemplateBuilder.buildText) — rehber yoksa "". */
     public static String textBlock(Map<String, Object> ctx) {
         String text = fromContext(ctx);
         if (text == null) return "";
-        return "\n" + TITLE + ":\n" + truncate(text, EMAIL_MAX) + "\n" + HINT + "\n";
+        return "\n" + TITLE + ":\n" + truncate(text, EMAIL_MAX) + "\n" + (fromTeam(ctx) ? TEAM_HINT : HINT) + "\n";
     }
 
     /**
@@ -170,9 +185,15 @@ public final class RunbookNote {
      * karakter); yoksa {@code message} AYNEN döner.
      */
     public static String webhookMessage(String message, String plainGuide) {
+        return webhookMessage(message, plainGuide, false);
+    }
+
+    /** {@link #webhookMessage(String, String)} — takım kılavuzunda ipucu Takımlar sayfasını gösterir (İ3 §13). */
+    public static String webhookMessage(String message, String plainGuide, boolean fromTeam) {
         if (plainGuide == null || plainGuide.isBlank()) return message;
         String flat = plainGuide.replaceAll("\\s+", " ").strip();
         if (flat.isEmpty()) return message;
-        return (message == null ? "" : message) + "\n\n" + TITLE + ": " + truncate(flat, WEBHOOK_MAX) + "\n\n" + HINT;
+        return (message == null ? "" : message) + "\n\n" + TITLE + ": " + truncate(flat, WEBHOOK_MAX) + "\n\n"
+                + (fromTeam ? TEAM_HINT : HINT);
     }
 }

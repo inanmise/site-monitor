@@ -50,6 +50,8 @@ class MonitorNotesControllerTest {
     @MockitoBean com.sitemonitor.repository.DbQueryMonitorRepository dbQueryRepo;
     @MockitoBean com.sitemonitor.repository.HeartbeatMonitorRepository heartbeatRepo;
     @MockitoBean com.sitemonitor.repository.CertificateInventoryRepository inventoryRepo;
+    @MockitoBean com.sitemonitor.repository.TeamGuideRepository teamGuideRepo;   // İ3 §13 devralınan takım kılavuzu
+    @MockitoBean com.sitemonitor.repository.TeamRepository teamRepo;
 
     // Web-context altyapısı (interceptor/filter) için gerekli mock'lar
     @MockitoBean RememberMeService rememberMeService;
@@ -217,6 +219,34 @@ class MonitorNotesControllerTest {
             rows.add(m);
         }
         when(pingRepo.findByHost("1.2.3.4")).thenReturn(rows);
+    }
+
+    @Test
+    @DisplayName("İ3 §13: izleme rehberi yoksa sahip takımın aile kılavuzu 'team_guide' olarak döner; rehber varsa dönmez")
+    void get_inheritedTeamGuide() throws Exception {
+        pingOwnedBy(1L);
+        when(noteRepo.findByMonitorTypeAndTargetAndDeletedAtIsNullOrderByCreatedAtDesc("PING", "1.2.3.4")).thenReturn(List.of());
+        com.sitemonitor.model.TeamGuide tg = new com.sitemonitor.model.TeamGuide();
+        tg.setTeamId(1L); tg.setFamily("ping"); tg.setGuide("Takımın ping adımı"); tg.setUpdatedBy("Mehmet Kaya");
+        when(teamGuideRepo.findByTeamIdInAndFamily(any(), org.mockito.ArgumentMatchers.eq("ping"))).thenReturn(List.of(tg));
+        com.sitemonitor.model.Team team = new com.sitemonitor.model.Team();
+        team.setId(1L); team.setName("Altyapı Ağ ve Güvenlik Operasyonları Takımı");
+        when(teamRepo.findById(1L)).thenReturn(Optional.of(team));
+
+        when(guideRepo.findByMonitorTypeAndTarget("PING", "1.2.3.4")).thenReturn(Optional.empty());
+        mvc.perform(get("/api/monitoring/notes?type=PING&target=1.2.3.4").session(teamSession("USER", 1L)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.team_guide.guide").value("Takımın ping adımı"))
+                .andExpect(jsonPath("$.data.team_guide.team_id").value(1))
+                .andExpect(jsonPath("$.data.team_guide.team_name").value("Altyapı Ağ ve Güvenlik Operasyonları Takımı"))
+                .andExpect(jsonPath("$.data.team_guide.family").value("ping"));
+
+        MonitorGuide own = new MonitorGuide();
+        own.setGuide("Kendi rehberi");
+        when(guideRepo.findByMonitorTypeAndTarget("PING", "1.2.3.4")).thenReturn(Optional.of(own));
+        mvc.perform(get("/api/monitoring/notes?type=PING&target=1.2.3.4").session(teamSession("USER", 1L)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.team_guide").doesNotExist());
     }
 
     @Test

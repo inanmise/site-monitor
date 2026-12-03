@@ -1144,6 +1144,16 @@ export const api = {
   users: {
     directory: () => request('/users/directory'),
   },
+  /**
+   * Takım × izleme ailesi çalışma kılavuzu (İ3 §13, 2026-12-03). save: boş metin kaydı siler; `version` okunan sürüm
+   * (0 = kayıt yok) — eskiyse 409 CONCURRENT_MODIFICATION + current_version. Alan hatası (`field`) alanın altına yazılsın
+   * diye withStatus.
+   */
+  teamGuides: {
+    list: (teamId) => request(`/teams/${encodeURIComponent(teamId)}/guides`, { withStatus: true }),
+    save: (teamId, family, guide, version) => request(`/teams/${encodeURIComponent(teamId)}/guides/${encodeURIComponent(family)}`,
+      { method: 'PUT', body: JSON.stringify({ guide, version }), withStatus: true }),
+  },
   // Takım erişim paylaşımı (2026-10-12): yönettiği takımların paylaşımları + kendisiyle paylaşılanlar. Hata gövdesi
   // (`field` / `code`) form alanına yazılabilsin diye withStatus.
   teamAccess: {
@@ -1538,6 +1548,9 @@ export const api = {
     savePushPreferences: (body) => request('/me/push-preferences', { method: 'PUT', body: JSON.stringify(body), withStatus: true }),
     pushSnooze: (body) => request('/me/push-snooze', { method: 'POST', body: JSON.stringify(body), withStatus: true }),
     pushSelfTest: () => request('/me/push-test', { method: 'POST', withStatus: true }),
+    // Nöbetlerim (İ3 §12, 2026-12-03): kişinin KENDİ nöbet dilimleri + başlangıç hatırlatması tercihi (varsayılan kapalı)
+    myOnCall: (days) => request(`/me/oncall${days ? `?days=${encodeURIComponent(days)}` : ''}`, { withStatus: true }),
+    saveOnCallReminder: (body) => request('/me/oncall/reminder', { method: 'PUT', body: JSON.stringify(body), withStatus: true }),
     getPushHistory: (params = {}) => {
       const qs = new URLSearchParams()
       Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') qs.append(k, v) })
