@@ -16,6 +16,9 @@ public interface MaintenanceWindowRepository extends JpaRepository<MaintenanceWi
     /** Etkin (duraklatılmamış) pencereler — cache refresh'i için. */
     List<MaintenanceWindow> findByActiveTrue();
 
+    /** Bitişte doğrulanacak etkin pencereler (İ2 §10) — doğrulama işinin tek sorgusu. */
+    List<MaintenanceWindow> findByVerifyAtEndTrueAndActiveTrue();
+
     /**
      * Haftalık raporun "Sistemden ekle" bakım pencereleri (2026-11-26, inceleme D9): YALNIZ takımın etkin pencereleri ve
      * takımsız "tüm izlemeler" pencereleri; tavan {@code page}, 5 sn sorgu sınırı.

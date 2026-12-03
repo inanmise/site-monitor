@@ -72,4 +72,12 @@ public class MaintenanceWindow {
 
     @Column(name = "created_by")
     private String createdBy;
+
+    /**
+     * Bitişte doğrula ve özet gönder (İ2 §10, 2026-12-03; VARSAYILAN KAPALI): her oluşum bitince hedef izlemelerin vadesi
+     * sıfırlanır (bir sonraki turda normal zamanlanmış kontrol) ve ~5 dk sonra pencereyi açana + sahip takıma özet gider.
+     * NULL = kapalı (eski satır). Tüm izlemeleri kapsayan pencerede kullanılamaz.
+     */
+    @Column(name = "verify_at_end")
+    private Boolean verifyAtEnd;
 }

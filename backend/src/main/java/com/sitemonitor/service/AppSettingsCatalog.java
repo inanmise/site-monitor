@@ -492,6 +492,17 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.cert.interval-tighten",                 "cert-expiry", Type.BOOL),
         new Setting("site.monitor.cert.intermediate-notice",              "cert-expiry", Type.BOOL),
         new Setting("site.monitor.cert.intermediate-notice-days",         "cert-expiry", Type.INT),
+        // Alarm gürültüsü ve ulaşma (İ2, 2026-12-03): titreşim freni, uzayan alarmda otomatik yükseltme, kimseye ulaşmayan
+        // alarm ağı — hepsi VARSAYILAN KAPALI, kurum geneli (GLOBAL_ONLY). Kurallar: service/noise/AlertNoiseSettings.
+        new Setting("site.monitor.alerts.flap.enabled",                  "alert-noise", Type.BOOL),
+        new Setting("site.monitor.alerts.flap.min-openings",             "alert-noise", Type.INT),
+        new Setting("site.monitor.alerts.flap.window-hours",             "alert-noise", Type.INT),
+        new Setting("site.monitor.alerts.flap.stable-minutes",           "alert-noise", Type.INT),
+        new Setting("site.monitor.alerts.auto-raise.minutes",            "alert-noise", Type.INT),
+        new Setting("site.monitor.alerts.auto-raise.level",              "alert-noise", Type.ENUM, List.of("HIGH", "CRITICAL")),
+        new Setting("site.monitor.alerts.unreached-net.enabled",         "alert-noise", Type.BOOL),
+        new Setting("site.monitor.alerts.unreached-net.min-level",       "alert-noise", Type.ENUM, List.of("HIGH", "CRITICAL")),
+        new Setting("site.monitor.alerts.unreached-net.grace-minutes",   "alert-noise", Type.INT),
         new Setting("site.monitor.tls-grade.drop-notify",           "tls-grade", Type.BOOL),
         new Setting("site.monitor.tls-grade.drop-notify-min-grade", "tls-grade", Type.ENUM, java.util.List.of("A", "B", "C", "D", "F")),
         // Kendi kendini izleme (2026-10-11) — Ayarlar → Genel → Kendi kendini izleme. Aralıklar WatchdogSettings.validate;
@@ -783,6 +794,16 @@ public final class AppSettingsCatalog {
         "site.monitor.cert.interval-tighten",
         "site.monitor.cert.intermediate-notice",
         "site.monitor.cert.intermediate-notice-days",
+        // Alarm gürültüsü ve ulaşma (İ2): her takımın alarm bildirimini değiştirir — kurum geneli karar
+        "site.monitor.alerts.flap.enabled",
+        "site.monitor.alerts.flap.min-openings",
+        "site.monitor.alerts.flap.window-hours",
+        "site.monitor.alerts.flap.stable-minutes",
+        "site.monitor.alerts.auto-raise.minutes",
+        "site.monitor.alerts.auto-raise.level",
+        "site.monitor.alerts.unreached-net.enabled",
+        "site.monitor.alerts.unreached-net.min-level",
+        "site.monitor.alerts.unreached-net.grace-minutes",
         // Haftalık rapor iade süresi (2026-11-26, P4): bütün takımların düzenleme penceresini genişletir — kurum geneli karar
         "site.monitor.weekly-report.rejected-edit-days",
         // Kendi kendini izleme alıcıları / kanalları (2026-10-11): sistem sağlığı bildirimini kime gideceği global karar

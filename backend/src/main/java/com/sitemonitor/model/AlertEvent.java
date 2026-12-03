@@ -150,6 +150,24 @@ public class AlertEvent {
     @Column(name = "resolution_notify_at", length = 30, insertable = false, updatable = false)
     private String resolutionNotifyAt;
 
+    /**
+     * Titreşim freni (İ2 §14, 2026-12-03): bu açılışta frenin kararı — {@code NOTICE} (eşiği aşan açılış: normal alıcılara
+     * "titreşiyor" notuyla TEK bildirim) ya da {@code SUPPRESSED} (pencere içindeki sonraki açılış: tek tek bildirilmez, saatlik
+     * özete girer). NULL = fren uygulanmadı (ayar kapalı ya da eşik altı). Yalnız hedefli UPDATE yazar
+     * ({@code AlertEventRepository.setFlapBrake}); varlık kaydı ezmesin diye salt okunur. Alarm penceresi rozeti bunu okur.
+     */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    @Column(name = "flap_brake", length = 16, insertable = false, updatable = false)
+    private String flapBrake;
+
+    /**
+     * Titreşim freninin kapanış bekletmesi (İ2 §14): frenlenen alarmın ilk "kapanabilir" anı (ISO UTC). Kapanış bu andan
+     * {@code stable-minutes} dakika sonra yapılır; arada DOWN görülürse sıfırlanır. Yalnız hedefli koşullu UPDATE yazar.
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "flap_healthy_since", length = 30, insertable = false, updatable = false)
+    private String flapHealthySince;
+
     /** Monitörün grubu (group_name) — per-group storm scoping için oluşturulurken damgalanır (yalnız
      *  per-group modu açıkken StormService tarafından çözülür); cert-envanteri/grupsuz izlemede null. */
     @Column(name = "group_name")

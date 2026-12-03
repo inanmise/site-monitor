@@ -123,6 +123,7 @@ final class EmailSamples {
         oncallRoutine();
         intermediateExpiry();
         userLifecycle();
+        alertNoise();
         addHtml("smtp-test", "smtp", "[Site Monitor] SMTP test e-postası", smtp.buildTestHtml(smtpSettings), "ok");
         return List.copyOf(out);
     }
@@ -195,6 +196,44 @@ final class EmailSamples {
         var m = com.sitemonitor.service.mail.IntermediateExpiryMail.build(TR, rows, "https://sitemonitor.example.com");
         add("cert-intermediate-expiry", "reminder", com.sitemonitor.service.mail.IntermediateExpiryMail.subject(TR, rows),
                 m.html(), m.text(), "warn");
+    }
+
+    // ── Gürültü ve ulaşma (İ2, 2026-12-03) ──────────────────────────────────
+
+    /**
+     * Titreşim özeti (uzun takım adı, açık + kapanmış alarmlar), kimseye ulaşmayan alarm (lider + nöbetçi ve global
+     * yönetici kitleleri) ve bakım sonu doğrulaması (sağlıklı / sorunlu / denetlenemeyen, açık alarm).
+     */
+    private void alertNoise() {
+        String team = "Dijital Kanallar Mobil Bankacılık Uygulama Geliştirme (" + TR + ")";
+        var rows = List.of(
+                new com.sitemonitor.service.mail.AlertNoiseMails.FlapRow(4211L, "https://odeme.example.com.tr/saglik", "HTTP_DOWN",
+                        "HIGH", "2026-12-03T07:05:00", true),
+                new com.sitemonitor.service.mail.AlertNoiseMails.FlapRow(4215L, "10.20.30.40:1521", "PORT_DOWN",
+                        "CRITICAL", "2026-12-03T07:22:00", false));
+        String hour = "03.12.2026 10:00";
+        var flap = com.sitemonitor.service.mail.AlertNoiseMails.flapDigest(team, hour, rows, 3, BASE);
+        add("alert-flap-digest", "alert", com.sitemonitor.service.mail.AlertNoiseMails.flapSubject(team, hour, 7),
+                flap.html(), flap.text(), "warn");
+        var un = com.sitemonitor.service.mail.AlertNoiseMails.unreached(4300L, "odeme.example.com.tr", "HTTP_DOWN", "CRITICAL",
+                "2026-12-03T06:40:00", List.of(team), List.of("SKIPPED: e-posta kanalı kapalı", "Push gönderilmedi"),
+                "LEADER_ONCALL", BASE);
+        add("alert-unreached", "alert", com.sitemonitor.service.mail.AlertNoiseMails.unreachedSubject("odeme.example.com.tr", 4300L),
+                un.html(), un.text(), "critical");
+        var unAdmins = com.sitemonitor.service.mail.AlertNoiseMails.unreached(4301L, "10.20.30.40:1521", "PORT_DOWN", "HIGH",
+                "2026-12-03T06:45:00", List.of(team), List.of(), "GLOBAL_ADMINS", BASE);
+        add("alert-unreached-admins", "alert", com.sitemonitor.service.mail.AlertNoiseMails.unreachedSubject("10.20.30.40:1521", 4301L),
+                unAdmins.html(), unAdmins.text(), "critical");
+        var vrows = List.of(
+                new com.sitemonitor.service.mail.AlertNoiseMails.VerifyRow("Ödeme Ağ Geçidi Sağlık Kontrolü (Canlı Ortam)", "HTTP",
+                        "healthy", "2026-12-03T08:02:00"),
+                new com.sitemonitor.service.mail.AlertNoiseMails.VerifyRow("Kart Doğrulama Veritabanı Portu", "Port", "failing",
+                        "2026-12-03T08:03:00"),
+                new com.sitemonitor.service.mail.AlertNoiseMails.VerifyRow("Gece Raporu Sentetik Senaryosu", "Sentetik", "unchecked", null));
+        String window = "Kart altyapısı sürüm geçişi — " + TR;
+        var verify = com.sitemonitor.service.mail.AlertNoiseMails.verifySummary(window, "2026-12-03T08:00:00", vrows, 2, 0, BASE);
+        add("maintenance-verify-summary", "reminder", com.sitemonitor.service.mail.AlertNoiseMails.verifySubject(window, 1, 1),
+                verify.html(), verify.text(), "warn");
     }
 
     // ── Haftalık nöbet bildirimi (2026-11-15) ───────────────────────────────

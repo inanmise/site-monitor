@@ -48,6 +48,9 @@ public class MaintenanceController {
     private final MonitorHistoryService monitorHistory;
     /** Hedef anahtarı → sahip takımlar (takım kapsamı kapısı + /active süzgeci). */
     private final AlertKeyOwnershipService targetOwnership;
+    /** Bakım sonu doğrulaması okuması (İ2 §10) — dilim testlerinde yok (alan yazılmaz). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.MaintenanceEndCheckRepository endChecks;
 
     /**
      * Bakım süresi TAVANI (dk, 2026-09-28). Eskiden sınır yoktu: {@code minutes:100000} ≈ 70 gün sessizlik tek
@@ -64,7 +67,7 @@ public class MaintenanceController {
     /** Bakım penceresinin geçmişte tutulan alanları. */
     private static final String[] MAINTENANCE_FIELDS = {
         "name", "description", "targetsJson", "startAt", "durationMinutes",
-        "daysOfWeek", "dayOfMonth", "active", "teamId"
+        "daysOfWeek", "dayOfMonth", "active", "teamId", "verifyAtEnd"
     };
 
     /** Denetimde gösterilecek hedef anahtarı sayısı — tamamı ürün geçmişinde zaten duruyor. */
@@ -129,10 +132,43 @@ public class MaintenanceController {
         // Kapsam: kendi takımının pencereleri + HERKESİ etkileyenler. "allMonitors" penceresi senin
         // izlemelerini de bastırdığı için gizlenmesi zarar verir (alarm neden gelmiyor sorusu cevapsız
         // kalır); takımsız legacy kayıtlar da aynı nedenle görünür bırakılıyor. Global admin/AUDIT hepsini görür.
-        List<Map<String, Object>> data = repo.findAllByOrderByStartAtDesc().stream()
-                .filter(w -> canSeeWindow(session, w.getTeamId(), w.getAllMonitors()))
-                .map(w -> dto(w, now)).toList();
+        List<MaintenanceWindow> visible = repo.findAllByOrderByStartAtDesc().stream()
+                .filter(w -> canSeeWindow(session, w.getTeamId(), w.getAllMonitors())).toList();
+        Map<Long, Map<String, Object>> verifies = lastVerifies(visible);
+        List<Map<String, Object>> data = visible.stream().map(w -> {
+            Map<String, Object> m = dto(w, now);
+            if (verifies != null && Boolean.TRUE.equals(w.getVerifyAtEnd())) m.put("last_verify", verifies.get(w.getId()));
+            if (verifies == null && Boolean.TRUE.equals(w.getVerifyAtEnd())) m.put("last_verify_error", true);
+            return m;
+        }).toList();
         return ok(Map.of("data", data));
+    }
+
+    /**
+     * Doğrulama açık pencerelerin SON bakım sonu doğrulaması (İ2 §10) — tek sorgu. {@code null} = okunamadı (satır
+     * {@code last_verify_error: true} taşır; arayüz "doğrulama yok" demez). Kayıt {@code {state, occurrence_end, counts,
+     * finished_at}}; doğrulama açık hiçbir pencere yoksa sorgu yok.
+     */
+    private Map<Long, Map<String, Object>> lastVerifies(List<MaintenanceWindow> windows) {
+        Map<Long, Map<String, Object>> out = new HashMap<>();
+        List<Long> ids = windows.stream().filter(w -> Boolean.TRUE.equals(w.getVerifyAtEnd())).map(MaintenanceWindow::getId).toList();
+        if (ids.isEmpty() || endChecks == null) return out;
+        try {
+            for (com.sitemonitor.model.MaintenanceEndCheck c : endChecks.findForWindows(ids)) {
+                if (out.containsKey(c.getWindowId())) continue;
+                Map<String, Object> v = new LinkedHashMap<>();
+                v.put("state", c.getState());
+                v.put("occurrence_end", c.getOccurrenceEnd());
+                v.put("summary_due_at", c.getSummaryDueAt());
+                v.put("counts", c.getCounts());
+                v.put("finished_at", c.getFinishedAt());
+                out.put(c.getWindowId(), v);
+            }
+            return out;
+        } catch (RuntimeException e) {
+            log.debug("Bakım sonu doğrulamaları okunamadı: {}", e.toString());
+            return null;
+        }
     }
 
     /**
@@ -466,6 +502,8 @@ public class MaintenanceController {
         }
         if (body.containsKey("daysOfWeek")) w.setDaysOfWeek(csvDays(body.get("daysOfWeek")));
         if (body.get("dayOfMonth") instanceof Number n) w.setDayOfMonth(n.intValue());
+        // İ2 §10: bitişte doğrulama + özet (varsayılan KAPALI; anahtar yoksa dokunulmaz)
+        if (body.containsKey("verifyAtEnd")) w.setVerifyAtEnd(Boolean.TRUE.equals(body.get("verifyAtEnd")) ? Boolean.TRUE : null);
     }
 
     /**
@@ -479,6 +517,13 @@ public class MaintenanceController {
         String rec = w.getRecurrence() == null ? "NONE" : w.getRecurrence();
         if ("WEEKLY".equals(rec) && !hasAnyDayOfWeek(w.getDaysOfWeek()))
             throw new IllegalArgumentException("Haftalık bakım için en az bir gün seçin");
+        // "Tüm izlemeler" penceresinin bitişte doğrulanması kurumun her izlemesini bir anda yokladığı için reddedilir (İ2 §10)
+        if (Boolean.TRUE.equals(w.getVerifyAtEnd()) && Boolean.TRUE.equals(w.getAllMonitors())) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("verifyAtEnd",
+                    com.sitemonitor.util.Msg.t(
+                            "Bitişte doğrulama \"tüm izlemeler\" penceresinde kullanılamaz — hedefleri seçin ya da seçeneği kapatın.",
+                            "End verification cannot be used on an \"all monitors\" window — pick the targets or turn the option off."));
+        }
     }
 
     private static boolean hasAnyDayOfWeek(String csv) {
@@ -520,6 +565,7 @@ public class MaintenanceController {
         m.put("team_id",          w.getTeamId());
         m.put("created_at",       w.getCreatedAt());
         m.put("created_by",       w.getCreatedBy());
+        m.put("verify_at_end",    Boolean.TRUE.equals(w.getVerifyAtEnd()));
         return m;
     }
 
