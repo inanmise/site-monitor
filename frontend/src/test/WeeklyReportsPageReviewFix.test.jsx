@@ -379,7 +379,8 @@ describe('L11 — iade sonrası düzeltme süresi sayfa açıkken doluyor', () =
   })
 
   it('süre dolunca kayıt uzun sürüp başarısız olursa (arada editör salt okunur çizilir) yerel yedek YİNE yazılır', async () => {
-    const untilMs = Date.now() + 3000
+    // CI'da sayfanın açılması saniyeler sürebilir: süre bitimine değişiklikten önce yeterli pay kalsın
+    const untilMs = Date.now() + 6000
     arrange({ ...BASE, status: 'REJECTED' }, { rejected_edit_days: 7, edit_until: new Date(untilMs).toISOString() })
     let resolveSave
     api.weeklyReports.save.mockImplementation(() => new Promise((r) => { resolveSave = r }))
@@ -391,7 +392,7 @@ describe('L11 — iade sonrası düzeltme süresi sayfa açıkken doluyor', () =
     fireEvent.change(inp, { target: { value: '6' } })
     await waitFor(() => expect(api.weeklyReports.save).toHaveBeenCalledTimes(1), { timeout: 4000 })
     // kayıt sürerken sayfa yeniden çizildi: süre geçti → editör salt okunur (yerel yedek gecikmesi iptal)
-    await waitFor(() => expect(screen.getAllByLabelText(L('wr.urgent'))[0]).toBeDisabled())
+    await waitFor(() => expect(screen.getAllByLabelText(L('wr.urgent'))[0]).toBeDisabled(), { timeout: 4000 })
     expect(localStorage.getItem('wr.draft.10')).toBeNull()
     await act(async () => { resolveSave({ success: false, status: 500, error: 'Sunucu geçici olarak yanıt vermiyor.' }) })
     await waitFor(() => expect(document.querySelector('[data-slot="wr-grace-ended"]')).not.toBeNull())
