@@ -92,6 +92,8 @@ public interface NotificationLogRepository extends JpaRepository<NotificationLog
      * kurulumda satırın {@code emailStatus}'u "SKIPPED: alıcı yok" olduğundan alarm ekranda "kimseye ulaşmadı" görünüyordu.
      * <p>İ1 inceleme L7 (2026-12-03): sahiplenme bildiriminin karar satırları ({@code trigger = 'ACK_NOTICE'}) alarmın teslimi
      * değildir — sayılmaz (havuz görevi almadığında yazılan {@code FAILED:} satırı alarmı "e-posta başarısız" göstermesin).
+     * <p>İ2 §11 (2026-12-03): kimseye ulaşmayan alarm ağının lidere / nöbetçiye giden güvenlik bildirimi
+     * ({@code trigger = 'UNREACHED_NET'}) de takımın teslimi değildir — alarm "kimseye ulaşmadı" görünmeye devam eder.
      */
     @Query("""
        SELECT n.alertEventId,
@@ -100,7 +102,7 @@ public interface NotificationLogRepository extends JpaRepository<NotificationLog
               SUM(CASE WHEN n.webhookStatus = 'SENT' THEN 1 ELSE 0 END)
        FROM NotificationLog n
        WHERE n.alertEventId IN :ids AND (n.recipientRole IS NULL OR n.recipientRole <> 'NOC')
-         AND (n.trigger IS NULL OR n.trigger <> 'ACK_NOTICE')
+         AND (n.trigger IS NULL OR n.trigger NOT IN ('ACK_NOTICE', 'UNREACHED_NET'))
        GROUP BY n.alertEventId
     """)
     List<Object[]> countByAlertIds(@Param("ids") Collection<Long> ids);
@@ -231,4 +233,14 @@ public interface NotificationLogRepository extends JpaRepository<NotificationLog
             """)
     long countTechErrorSendLog(@Param("channelId") Long channelId, @Param("triggers") Collection<String> triggers,
                                @Param("cls") String cls);
+
+    /**
+     * Kimseye ulaşmayan alarm ağı (İ2 §11): alarm başına teslim kararı için dar okuma — [alertEventId, emailStatus,
+     * webhookStatus, trigger]. Gövde / alıcı listesi okunmaz.
+     */
+    @Query("SELECT n.alertEventId, n.emailStatus, n.webhookStatus, n.trigger FROM NotificationLog n WHERE n.alertEventId IN :ids")
+    List<Object[]> findDeliveryRowsByAlertIds(@Param("ids") Collection<Long> ids);
+
+    /** Karar satırı tekilliği (İ2): bu alarm için bu tetik + durumla satır var mı. */
+    boolean existsByAlertEventIdAndTriggerAndEmailStatus(Long alertEventId, String trigger, String emailStatus);
 }

@@ -804,7 +804,24 @@ public final class RetentionCatalog {
                 + "başına bir satır — tür, izleme kimliği, yanıt süresi (ms) ve bu değerin öğrenilen bantı ihlal edip "
                 + "etmediği. Değerlendirici bantı bu tablodan okur; elle / teyit / kurtarma kontrolleri yazmaz. İzleme "
                 + "başına en yeni 1500 satır tutulur (gerisi budanır), hedef değişince / taban çizgisi kapatılınca o "
-                + "izlemenin satırları silinir. Hiçbir izleme açmadıkça boş. Kişisel veri yok.")
+                + "izlemenin satırları silinir. Hiçbir izleme açmadıkça boş. Kişisel veri yok."),
+        // ── Gürültü ve ulaşma (2026-12-03, İ2) ───────────────────────────────────────────────────────────────────────
+        info("alert-flap-digests", "alert_flap_digests", Mode.EXTERNAL, DataClass.OPERATIONAL,
+                "Titreşim freni saatlik özet postası sahiplenmesi (takım × saat başına TEK satır: durum, alarm sayısı). "
+                + "Özet bir kez gitsin diye yazılır; FlapDigestJob her turda 90 günden eski satırları siler. Fren kapalıyken "
+                + "boş. Kişisel veri yok."),
+        info("alert-unreached-notices", "alert_unreached_notices", Mode.EXTERNAL, DataClass.OPERATIONAL,
+                "Kimseye ulaşmayan alarm güvenlik ağı (alarm başına TEK satır: teslim edildi işareti ya da bildirim durumu, "
+                + "alıcı kümesi türü). 'Alarm başına bir kez' kapısıdır; UnreachedAlertNet her turda 90 günden eski satırları "
+                + "siler (aday penceresi 48 saat). Ağ kapalıyken boş. Kişisel veri yok."),
+        info("maintenance-end-checks", "maintenance_end_checks", Mode.EXTERNAL, DataClass.OPERATIONAL,
+                "Bakım sonu doğrulaması (pencere × bitiş anı başına TEK satır: durum, sağlıklı / sorunlu / denetlenemeyen "
+                + "sayıları). Özet postası bir kez gitsin ve bakım listesi son sonucu göstersin diye yazılır; "
+                + "MaintenanceEndVerifier her turda bitişi 90 günden eski satırları siler. Kişisel veri yok."),
+        info("monitor-pause-plans", "monitor_pause_plans", Mode.EXTERNAL, DataClass.PERSONAL,
+                "Süreli duraklatma planları (izleme başına TEK satır: devam anı, neden, duraklatanın adı). Otomatik devam "
+                + "işi izlemeyi açınca satırı siler; elle sürdürülen / silinen izlemenin planı vadesinde silinir; kullanıcı "
+                + "planı kaldırabilir. Vade en çok 90 gün sonrası olduğu için satır birikmez.")
     );
 
     /** Yalnız gerçekten satır silen kurallar (çalıştırma sırasında). */

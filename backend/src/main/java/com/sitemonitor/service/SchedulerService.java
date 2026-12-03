@@ -955,6 +955,9 @@ public class SchedulerService {
         patch("ALTER TABLE oncall_weekly_notices ADD COLUMN mail_log_id BIGINT");   // kuyruktaki e-postanın günlük satırı (2026-11-17)
         patch("ALTER TABLE alert_events ADD COLUMN forward_emails TEXT");  // alarm iletimiyle bildirilenler (2026-11-05)
         patch("ALTER TABLE alert_events ADD COLUMN ack_expires_at VARCHAR(30)");  // süreli onay (2026-11-19)
+        patch("ALTER TABLE alert_events ADD COLUMN flap_brake VARCHAR(16)");          // titreşim freni (İ2 §14)
+        patch("ALTER TABLE alert_events ADD COLUMN flap_healthy_since VARCHAR(30)");  // titreşim kapanış bekletmesi (İ2 §14)
+        patch("ALTER TABLE maintenance_windows ADD COLUMN verify_at_end BOOLEAN");    // bakım sonu doğrulaması (İ2 §10)
         patch("ALTER TABLE sql_query_history ADD COLUMN cancelled BOOLEAN"); // SQL Playground "Durdur" (2026-11-13)
         // Sertifika alarmında gerçek son geçerlilik anı (kapalı alarm kartı artık hesaplamaz, okur).
         patch("ALTER TABLE alert_events ADD COLUMN not_after TEXT");
@@ -10226,6 +10229,27 @@ public class SchedulerService {
             m.setSkippedSince(null);
         } catch (Exception e) {
             log.debug("Sorgu izlemesinin atlanma sayacı temizlenemedi ({}): {}", m.getName(), e.toString());
+        }
+    }
+
+    /**
+     * Bakım sonu doğrulaması (İ2 §10): izlemenin küme vadesini sıfırlar — sonraki tarama tikinde (dağıtık kipte gönderim
+     * tikinde) ilk görüş olarak hemen kontrol edilir. Bu pod'un önbelleği de temizlenir; çağıran TARAMA LİDERİ olmalıdır
+     * (önbellek liderinkidir). Planlı (zamanlamalı) izlemelerde planın sonraki koşusu geçerlidir — anahtarın silinmesi zararsızdır.
+     *
+     * @return sıfırlandı mı (hata = false, yutulur)
+     */
+    public boolean forceMonitorDue(String type, Long monitorId) {
+        if (type == null || monitorId == null) return false;
+        String key = type + ":" + monitorId;
+        lastMonitorCheckAt.remove(key);
+        if (clusterSchedule == null) return true;
+        try {
+            clusterSchedule.forget(key);
+            return true;
+        } catch (Exception e) {
+            log.debug("İzlemenin küme vadesi sıfırlanamadı ({}): {}", key, e.getClass().getSimpleName());
+            return false;
         }
     }
 

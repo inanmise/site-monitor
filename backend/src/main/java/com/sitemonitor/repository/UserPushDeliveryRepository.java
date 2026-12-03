@@ -410,4 +410,11 @@ public interface UserPushDeliveryRepository extends JpaRepository<UserPushDelive
     @Transactional
     @Query("DELETE FROM UserPushDelivery d WHERE d.createdAt < :cutoff")
     int deleteByCreatedAtBefore(@Param("cutoff") String cutoff);
+
+    /**
+     * Kimseye ulaşmayan alarm ağı (İ2 §11): alarm başına push teslimi — [alertEventId, status, createdAt] (dar okuma; ileti /
+     * alıcı adı okunmaz).
+     */
+    @Query("SELECT d.alertEventId, d.status, d.createdAt FROM UserPushDelivery d WHERE d.alertEventId IN :ids")
+    List<Object[]> findStatusRowsByAlertIds(@Param("ids") java.util.Collection<Long> ids);
 }

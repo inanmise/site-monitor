@@ -578,4 +578,16 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
     @Query(value = "UPDATE app_users SET ad_verified_at = :at WHERE id = :id AND (ad_verified_at IS NULL OR ad_verified_at < :at)",
            nativeQuery = true)
     int markAdVerified(@Param("id") Long id, @Param("at") String at);
+
+    // ── İ2 §11 (2026-12-03): kimseye ulaşmayan alarm ağının alıcıları ───────────────────────────────────────
+
+    /** Aktif hesapların iletişim satırı — [id, username, displayName, email, pushOptOut, pushLang] (foto / takım yüklenmez). */
+    @Query("SELECT u.id, u.username, u.displayName, u.email, u.pushOptOut, u.pushLang FROM AppUser u "
+         + "WHERE u.id IN :ids AND u.active = true")
+    List<Object[]> findNetRecipientRowsByIds(@Param("ids") Collection<Long> ids);
+
+    /** Aktif GLOBAL yöneticilerin iletişim satırı ({@link #countActiveGlobalAdmins} ile aynı yüklem) — aynı kolonlar. */
+    @Query("SELECT u.id, u.username, u.displayName, u.email, u.pushOptOut, u.pushLang FROM AppUser u "
+         + "WHERE u.active = true AND u.systemRole = 'ADMIN' AND (u.authSource IS NULL OR UPPER(u.authSource) <> 'LDAP')")
+    List<Object[]> findActiveGlobalAdminContactRows();
 }

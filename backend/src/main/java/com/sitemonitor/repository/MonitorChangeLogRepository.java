@@ -363,6 +363,15 @@ public interface MonitorChangeLogRepository extends JpaRepository<MonitorChangeL
     boolean existsByResourceKindAndEventType(String resourceKind, String eventType);
 
     /**
+     * Süreli duraklatma (İ2 §7): plan kurulduktan SONRA izleme elle sürdürüldü mü (değişiklik geçmişinde {@link #ACTIVE_RESUMED}
+     * satırı). Varsa plan geçersizdir — sonradan yeniden (süresiz) duraklatılan izleme plan saatinde kendiliğinden açılmaz.
+     */
+    @Query("SELECT COUNT(c) > 0 FROM MonitorChangeLog c WHERE c.resourceKind = :kind AND c.resourceId = :id "
+         + "AND c.createdAt >= :since AND c.changes LIKE :pattern")
+    boolean existsActiveChangeSince(@Param("kind") String kind, @Param("id") Long id, @Param("since") String since,
+                                    @Param("pattern") String pattern);
+
+    /**
      * Nişanın SÜRÜMÜ ({@code seq} kolonunda). Geri doldurma kapsamı sonradan genişleyebilir:
      * yeni bir izleme türü eklendiğinde o türün eski denetim satırları hâlâ taşınmamıştır ve
      * "koştu" nişanı ikinci koşuyu sonsuza dek engellerdi — tür sessizce geçmişsiz kalırdı.

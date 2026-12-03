@@ -461,6 +461,10 @@ public class AppSettingsService {
                         "The correction period for a returned report must be 0–60 days (0 = only the current and the previous week)."));
             }
         }
+        // Alarm gürültüsü ve ulaşma (İ2, 2026-12-03): titreşim / yükseltme / ağ aralıkları — alan hatası TAM anahtar.
+        if (com.sitemonitor.service.noise.AlertNoiseSettings.isKey(s.key())) {
+            com.sitemonitor.service.noise.AlertNoiseSettings.validate(s.key(), val);
+        }
         // Ara sertifika bitiş bildirimi eşiği (2026-12-03, S1 madde 12): 1–365 gün.
         if (com.sitemonitor.service.certexpiry.IntermediateExpiryNotifier.KEY_DAYS.equals(s.key())) {
             Integer v = null;
