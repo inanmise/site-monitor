@@ -12,6 +12,7 @@ import com.sitemonitor.model.PageResourceIssue;
 import com.sitemonitor.model.PageSpeedCheck;
 import com.sitemonitor.model.PageSpeedResource;
 import com.sitemonitor.service.failure.CheckFailure;
+import com.sitemonitor.service.failure.FailureClassText;
 import com.sitemonitor.repository.AlertThresholdRepository;
 import com.sitemonitor.repository.CertificateInventoryRepository;
 import com.sitemonitor.repository.DnsMonitorRepository;
@@ -806,6 +807,39 @@ public class SchedulerService {
     }
 
     /** İki kanal bayrağını birlikte uygular — çağrı yerlerinde tek sarmalayıcı kalsın. */
+    /**
+     * İ1 madde 6 (2026-12-03): ham sonuçtaki arıza sınıfını ({@code failure_reason} + {@code failure_detail}) şekillenmiş
+     * sonuca taşır — YALNIZ ham sonuç taşıyorsa (eski sürüm işçisi / sınıfsız sonuç → çıktı birebir eskisi).
+     */
+    static void copyFailureClass(Map<String, Object> raw, Map<String, Object> out) {
+        if (raw == null || out == null) return;
+        if (raw.get(CheckFailure.KEY_REASON) instanceof String s && !s.isBlank()) out.put(CheckFailure.KEY_REASON, s);
+        if (raw.get(CheckFailure.KEY_DETAIL) instanceof String d && !d.isBlank()) out.put(CheckFailure.KEY_DETAIL, d);
+    }
+
+    /**
+     * İ1 madde 6: arıza sınıfını alarm bağlamına koyar — YALNIZ {@code site.monitor.notify.failure-class} AÇIKKEN ve kod
+     * katalogdaysa ({@link CheckFailure#reasonOf}). Kapalıyken bağlam bayt bayt bugünkü (eşdeğer altın kayıtlar değişmez).
+     * {@code failure_detail} yalnız dolu ve tavan içindeyse (anlık görüntü anahtarı; posta yer tutucuları ondan doldurur).
+     */
+    void putFailureClass(Map<String, Object> ctx, Map<String, Object> r) {
+        if (ctx == null || r == null || !failureClassOn()) return;
+        String code = CheckFailure.reasonOf(r);
+        if (code == null) return;
+        ctx.put(CheckFailure.KEY_REASON, code);
+        String detail = CheckFailure.detailOf(r);
+        if (detail != null) ctx.put(CheckFailure.KEY_DETAIL, detail);
+    }
+
+    /** Ayar canlı okunur; okunamazsa kapalı (bugünkü davranış). */
+    boolean failureClassOn() {
+        try {
+            return appSettings != null && appSettings.getBoolean(FailureClassText.KEY, false);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     static Map<String, Object> chanCtx(Map<String, Object> ctx, Boolean notifyEmail, Boolean notifyWebhook) {
         return mailCtx(pushCtx(ctx, notifyWebhook), notifyEmail);
     }
@@ -6644,6 +6678,7 @@ public class SchedulerService {
         failCtx.put("monitor_id", m.getId());   // e-posta CTA deep-link (?tab=dns&monitor=<id>)
         if (alarmTeamOf(m.getStandalone(), m.getTeamId()) != null) failCtx.put("team_id", m.getTeamId()); if (Boolean.TRUE.equals(m.getStandalone())) failCtx.put("standalone", true);   // standalone → alarm takıma
         if (m.getNotificationGroupId() != null) failCtx.put("notification_group_id", m.getNotificationGroupId());
+        if (!success) putFailureClass(failCtx, r);   // İ1 madde 6
         // Y-A3-2 (2026-09-29): chanCtx(ctx, izleme) — kanal bayrakları + SEÇİLİ alarm seviyesi (diğer DNS alarmlarıyla parite;
         // 3-argümanlı sürüm alert_level damgalamıyor, DNS_FAILURE hep WARNING açılıyordu).
         return new MonitoringOutageService.SweepItem(
@@ -6676,6 +6711,13 @@ public class SchedulerService {
         if (cfgError) out.put(MonitoringOutageService.CTX_CONFIG_ERROR, true);
         // JSON doğrulaması düştü (2026-10-01): yalnız bayrak taşınır — ileti "istek başarısız" yerine nedeni söylesin.
         if (Boolean.TRUE.equals(r.get("json_assertion_failed"))) out.put("json_assertion_failed", true);
+        // İ1 madde 6: HTTP tablosunda neden kolonu yok — aktivite satırının kuralı (error_detail.kind, sonra hata metni)
+        if (!ok && !cfgError) {
+            String reason = ActivityLogService.httpReason(false, r.get("error") instanceof String e ? e : null,
+                    r.get("http_status") instanceof Number n ? n.intValue() : null,
+                    r.get("error_detail") instanceof String d ? d : null);
+            if (reason != null) out.put(CheckFailure.KEY_REASON, reason);
+        }
         return out;
     }
 
@@ -6685,6 +6727,7 @@ public class SchedulerService {
         out.put("status", Boolean.TRUE.equals(r.getOrDefault("open", false)) ? "up" : "down");
         out.put("error", r.get("error"));
         out.put("response_ms", r.get("response_ms"));
+        copyFailureClass(r, out);   // İ1 madde 6: yalnız ham sonuç taşıyorsa (yoksa çıktı birebir eskisi)
         return out;
     }
 
@@ -6700,6 +6743,7 @@ public class SchedulerService {
         out.put("rtt_ms", r.get("rtt_ms"));
         out.put("packet_loss", r.get("packet_loss"));
         out.put("na", na);
+        copyFailureClass(r, out);   // İ1 madde 6
         return out;
     }
 
@@ -6944,6 +6988,7 @@ public class SchedulerService {
         ctx.put("monitor_recovery_interval_ms", m.getRecoveryIntervalSeconds() != null ? m.getRecoveryIntervalSeconds() * 1000L : null);
         if (alarmTeamOf(m.getStandalone(), m.getTeamId()) != null) ctx.put("team_id", m.getTeamId()); if (Boolean.TRUE.equals(m.getStandalone())) ctx.put("standalone", true);
         if (m.getNotificationGroupId() != null) ctx.put("notification_group_id", m.getNotificationGroupId());
+        putFailureClass(ctx, r);   // İ1 madde 6 — ayar kapalıyken bağlam birebir eskisi
         return new MonitoringOutageService.SweepItem(
                 EscalationService.TYPE_PORT_DOWN, m.getHost(),
                 m.getPort() + "/" + m.getProtocol(),
@@ -7106,6 +7151,7 @@ public class SchedulerService {
         if (Boolean.TRUE.equals(r.get("na"))) ctx.put("na", true);
         // D-A3-5: ICMP ölçülemedi (ortam izin vermiyor) → kalem ÜRETİLMEZ (null): ne açar ne kapatır ne sayacı sıfırlar.
         if ("skipped".equals(r.get("status"))) return null;
+        putFailureClass(ctx, r);   // İ1 madde 6
         return new MonitoringOutageService.SweepItem(
                 EscalationService.TYPE_PING_DOWN, m.getHost(), "ICMP",
                 "up".equals(r.get("status")), (String) r.get("error"),
@@ -7155,6 +7201,7 @@ public class SchedulerService {
         if (r.get("response_ms") != null) ctx.put("response_ms", r.get("response_ms"));
         if (Boolean.TRUE.equals(r.get(MonitoringOutageService.CTX_CONFIG_ERROR))) ctx.put(MonitoringOutageService.CTX_CONFIG_ERROR, true);   // D-A3-6
         if (Boolean.TRUE.equals(r.get("json_assertion_failed"))) ctx.put("json_assertion_failed", true);   // 2026-10-01: ileti nedeni söylesin
+        putFailureClass(ctx, r);   // İ1 madde 6
         return new MonitoringOutageService.SweepItem(
                 EscalationService.TYPE_HTTP_DOWN, m.getUrl(),
                 m.getMethod() != null ? m.getMethod() : "GET",
@@ -8266,9 +8313,11 @@ public class SchedulerService {
         boolean integrityUp = cfgError || Boolean.TRUE.equals(r.get("integrity_up"));
         String err = cfgError ? null : (String) r.get("error");
         if (cfgError) ctx.put(MonitoringOutageService.CTX_CONFIG_ERROR, true);   // D-A3-6: asılı alarm SESSİZ kapanır
+        Map<String, Object> pageDownCtx = new LinkedHashMap<>(ctx);
+        if (!mainUp) putFailureClass(pageDownCtx, r);   // İ1 madde 6 — yalnız sayfa kesintisi kalemi (bütünlük kalemi değil)
         downSweep.add(new MonitoringOutageService.SweepItem(
                 EscalationService.TYPE_PAGE_DOWN, m.getUrl(), "sayfa",
-                mainUp, err, chanCtx(new LinkedHashMap<>(ctx), m),
+                mainUp, err, chanCtx(pageDownCtx, m),
                 () -> { Map<String, Object> p = recheckPage(m, false, "SINGLE_PAGE");
                         return Map.of("status", Boolean.TRUE.equals(p.get("config_error"))
                                 || Boolean.TRUE.equals(p.get("main_up")) ? "up" : "down"); }));
@@ -11034,9 +11083,11 @@ public class SchedulerService {
         if (r.get("error") != null) ctx.put("error", r.get("error"));
         boolean up = Boolean.TRUE.equals(r.get("up"));
         String detail = (String) r.get("detail");
+        Map<String, Object> failCtx = new LinkedHashMap<>(ctx);
+        if (!up) putFailureClass(failCtx, r);   // İ1 madde 6 — yavaşlık kalemine taşınmaz
         sweep.add(new MonitoringOutageService.SweepItem(
                 EscalationService.TYPE_SCRIPTED_FAIL, m.getName(), detail,
-                up, up ? null : detail, chanCtx(new LinkedHashMap<>(ctx), m),
+                up, up ? null : detail, chanCtx(failCtx, m),
                 () -> { Map<String, Object> p = recheckScripted(m, false);
                         // "skipped" ÜÇÜNCÜ bir cevap: kontrol yürütülemediyse ne up ne down deriz.
                         // "down" desek havuz darlığı sahte kesinti TEYİT ederdi; "up" desek gerçek

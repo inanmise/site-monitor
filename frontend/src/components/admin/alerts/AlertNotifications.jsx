@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ShieldAlert, TrendingUp, RefreshCcw, Bell, CheckCircle, Mail, ChevronUp, ChevronDown, CloudLightning, Timer, Moon, Wrench, Headset, Forward } from 'lucide-react'
+import { ShieldAlert, TrendingUp, RefreshCcw, Bell, CheckCircle, Mail, ChevronUp, ChevronDown, CloudLightning, Timer, Moon, Wrench, Headset, Forward, UserCheck } from 'lucide-react'
 import { useT, useDateLocale } from '../../../i18n/index.jsx'
 import { mailPreviewSrcDoc, mailLogoVariant, MAIL_PREVIEW_SANDBOX } from '../../../utils/mailPreview.js'
 import UserBadge from '../../ui/UserBadge.jsx'
@@ -38,7 +38,7 @@ const NOTIF_TONE = {
 }
 
 /** Push tetiği → ton anahtarı. */
-const PUSH_TRIGGER_CLS = { OPEN: 'initial', ESCALATION: 'escalation', RE_ALERT: 'daily', RESEND: 'manual', RESOLVE: 'resolution', ACK_EXPIRED: 'daily' }
+const PUSH_TRIGGER_CLS = { OPEN: 'initial', ESCALATION: 'escalation', RE_ALERT: 'daily', RESEND: 'manual', RESOLVE: 'resolution', ACK_EXPIRED: 'daily', ACK: 'other' }
 
 /** E-posta tetikleyicisi → ikon + etiket + ton. */
 const MAIL_TRIGGER = {
@@ -59,6 +59,8 @@ const MAIL_TRIGGER = {
   ESCALATION_STEP: { Icon: Timer, textKey: 'alh.trigger.escalationStep', cls: 'escalation' },
   // 2026-11-19: süreli onayın süresi doldu — alarm hâlâ açık, normal alıcılara giden hatırlatma (ya da atlanma kararı)
   ACK_EXPIRED:     { Icon: Timer, textKey: 'alh.trigger.ackExpired',     cls: 'daily' },
+  // 2026-12-03 (İ1 madde 4): sahiplenme bildirimi KARAR satırı — e-posta gitmez; push sayısı ya da atlama nedeni
+  ACK_NOTICE:      { Icon: UserCheck, textKey: 'alh.trigger.ackNotice',  cls: 'other' },
   // 2026-10-01: sessiz saat — bildirim takımın özetine devredildi (KARAR satırı) ve pencere sonunda giden özet e-postası.
   QUIET_HOURS:   { Icon: Moon, textKey: 'alh.trigger.quietHours',  cls: 'quiet' },
   QUIET_DIGEST:  { Icon: Moon, textKey: 'alh.trigger.quietDigest', cls: 'quiet' },

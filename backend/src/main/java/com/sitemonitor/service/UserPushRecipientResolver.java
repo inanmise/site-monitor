@@ -228,6 +228,24 @@ public class UserPushRecipientResolver {
         return new ArrayList<>(out.values());
     }
 
+    /**
+     * Sahiplenme bildirimi alıcıları (İ1 madde 4, 2026-12-03): bu alarmın push'unu daha önce ALMIŞ hesaplar — kişisel kurallar
+     * {@link #resolve} sırasıyla (opt-out → tercih: seviye / aile / erteleme → kişisel sessiz saat) UYGULANIR; çözüm push'unun
+     * muafiyeti burada yoktur (sahiplenme bilgisi telefondaki alarmı kapatmaz). Pasif / silinmiş hesap listeye girmez.
+     */
+    public List<Recipient> resolveAckNotice(List<String> usernames, String alertLevel, java.util.Collection<String> families) {
+        Map<String, Recipient> out = new LinkedHashMap<>();
+        java.time.Instant now = java.time.Instant.now(clock);
+        for (String raw : usernames == null ? List.<String>of() : usernames) {
+            String username = raw == null ? "" : raw.trim();
+            if (username.isEmpty() || "-".equals(username) || out.containsKey(username)) continue;
+            AppUser u = userRepo.findByUsername(username).orElse(null);
+            if (u == null || !Boolean.TRUE.equals(u.getActive()) || u.getUsername() == null) continue;
+            out.put(username, contactRecipient(u, alertLevel, families, now));
+        }
+        return new ArrayList<>(out.values());
+    }
+
     /** Takım + seviye + olayın izleme aileleri → alıcılar ({@link #resolve(Long, String)} + {@link #withFamilies}). */
     public List<Recipient> resolve(Long teamId, String alertLevel, java.util.Collection<String> families) {
         return withFamilies(resolve(teamId, alertLevel), families);

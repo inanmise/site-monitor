@@ -123,6 +123,9 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.userpush.critical-bypass-cap", "userpush",   Type.BOOL),
         // Zamana bağlı eskalasyon adımı kişiye push da gönderir (2026-10-04, onaylı öneri 6; vars. AÇIK, adım yoksa etkisiz).
         new Setting("site.monitor.escalation.step-push-enabled", "userpush",   Type.BOOL),
+        // Sahiplenme bildirimi (İ1 madde 4, 2026-12-03): biri alarmı sahiplenince o alarmın push'unu almış diğer kişilere kısa
+        // push. VARSAYILAN KAPALI; kurum geneli → GLOBAL_ONLY (aşağıda). Anahtar: UserPushService.ACK_NOTICE_KEY.
+        new Setting("site.monitor.userpush.ack-notice",          "userpush",   Type.BOOL),
         // İngilizce push şablonları + başlık (2026-10-04, onaylı öneri 5): push dili İngilizce olan kişiye bunlar gider;
         // boşsa gömülü İngilizce varsayılan (PushI18n.DEFAULT_TEMPLATES_EN) / Türkçe başlık. Yer tutucular Türkçeyle aynı.
         new Setting("site.monitor.userpush.title.en",            "userpush",   Type.STRING),
@@ -186,6 +189,9 @@ public final class AppSettingsCatalog {
         // izlemenin detayından açılır). Kapalı = öğrenen bant hiç çalışmaz, SLOW hattı sabit eşikle birebir eskisi gibi.
         // CANLI (BaselineService, 30 sn yapılandırma yenilemesi); kurum geneli → GLOBAL_ONLY (aşağıda). Anahtar: BaselineService.KEY_ENABLED.
         new Setting("site.monitor.baseline.enabled",             "monitoring", Type.BOOL),
+        // İ1 madde 6 (2026-12-03): alarm e-postası / push / 7/24 postası / merkezi akışta arıza sınıfı + ilk adım. VARSAYILAN
+        // KAPALI (kapalı = bildirimler bayt bayt bugünkü); kurum geneli → GLOBAL_ONLY (aşağıda). Anahtar: FailureClassText.KEY.
+        new Setting("site.monitor.notify.failure-class",         "monitoring", Type.BOOL),
         new Setting("site.monitor.http.rdap-base-url",           "monitoring", Type.STRING),
         // Sayfa Bütünlüğü (9. tür) — alarm aç/kapa + kaynak-doğrulama eşzamanlılığı (nezaket + tek-pod yük).
         new Setting("site.monitor.page.alert-enabled",           "monitoring", Type.BOOL),
@@ -881,6 +887,9 @@ public final class AppSettingsCatalog {
         "site.monitor.eval-state.read-enabled",
         // 2026-11-12: dinamik taban çizgisi ana anahtarı — tüm izlemelerin öğrenen-bant değerlendirmesini açar/kapar; kurum geneli.
         "site.monitor.baseline.enabled",
+        // 2026-12-03 (İ1): arıza sınıfı bildirimde ve sahiplenme bildirimi — kurum geneli bildirim içeriği / alıcı kararı.
+        "site.monitor.notify.failure-class",
+        "site.monitor.userpush.ack-notice",
         // 2026-10-29 (çok pod Sürüm 3-3): dağıtık kontroller — TÜM pod'ların kontrol yükünü ve iş yerleşimini belirler.
         "site.monitor.checks.distributed.enabled",
         "site.monitor.checks.distributed.types",

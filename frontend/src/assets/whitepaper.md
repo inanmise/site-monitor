@@ -716,6 +716,8 @@ Alan adı izleme (`DOMAINMON_*`) e-postalarının detay tablosu her gönderimde 
 
 Alarm e-postasındaki **Site Monitor'de Görüntüle** bağlantısı alarmı üreten izlemenin sayfasını açar ve o izlemenin ayrıntısını gösterir (ör. bir HTTP izlemesinin açtığı alan adı vade alarmı HTTP sayfasına gider). İzleme bilinmiyorsa sayfa, arama kutusuna hedef yazılmış olarak açılır. Erişilebilirlik alarmları Durum İzleme sayfasına, sertifika alarmları Sertifika Panosu'ndaki sertifika penceresine gider. İzleme o arada silinmişse sayfa "izleme bulunamadı" der. Eski e-postalardaki bağlantılar da çalışır.
 
+**Hata türü ve ilk adım (isteğe bağlı).** Yönetici **Ayarlar → Genel → İzleme Alarmları** altındaki "Bildirimlerde arıza sınıfı ve ilk adım" anahtarını açarsa (varsayılan kapalı), nedeni bilinen bir alarmın (ör. "TLS — güven zinciri", "Bağlantı reddedildi") e-postasına **Arıza sınıfı** kutusu ("Hata türü" ve "İlk adım"), kişi push'una kısa bir etiket, 7/24 e-postasına ve merkezi alarm akışına bir "Hata türü" satırı eklenir. Neden bilinmiyorsa ya da anahtar kapalıysa bildirimler bugünküyle aynıdır. Keyword ve veritabanı sorgu alarmları kendi neden satırlarını zaten taşıdığı için bu kutuyu almaz.
+
 ### 9.2 Webhook Desteği
 
 E-posta tek kanal değildir. Her eskalasyon kişisine e-posta adresinin yanında bir webhook adresi tanımlayabilirsiniz:
@@ -777,6 +779,8 @@ Kişi push'u alarmı kurumsal bildirim ağ geçidi üzerinden doğrudan telefonu
 Tercih tanımlamadıysanız her şey eskisi gibi çalışır. Alarmın **düzeldi** push'u, açılış push'unu aldıysanız tercihlerinizden ve susturmadan etkilenmez — telefonunuzdaki alarm kapanır. Kodla giriş push'u da tercihlerden etkilenmez.
 
 **Push bildirimlerim (Etkinliklerim).** Son 7 ya da 30 gün içinde size gönderilen ve gönderilmeyen her push'u, güne göre gruplanmış olarak gösterir: zaman, alarm (hedef, tür, seviye, takım), durum (Geldi / Kuyrukta / Özetlendi / Gelmedi), gelmediyse **neden** ("Push susturulmuştu", "Saatlik push sınırı doldu", "Sistem bakımı" …) ve size giden metnin kendisi. Üstteki çipler dönemin özetini verir (gelen, gelmeyen, özetlenen, en sık gelmeme nedenleri); Tümü / Gelenler / Gelmeyenler süzgeci listeyi daraltır. Üyesi olduğunuz takımın alarmları için olay düzeyinde verilen kararlar da ("Takımınızın alarmı — push gönderilmedi: bildirim alarm fırtınasına devredildi") listelenir; başka takımların alarmları hiç görünmez, artık göremediğiniz bir alarmın satırı hedefsiz "Başka takımın alarmı" olarak kalır. Kodla giriş push'ları güvenlik gereği hiçbir yere kaydedilmez ve burada listelenmez. Telefonda liste kart görünümüne geçer.
+
+**Sahiplenme bildirimi.** Yönetici **Ayarlar → Webhook Bildirimleri** sayfasındaki "Alarm sahiplenilince alanlara push gönder" anahtarını açtıysa (varsayılan kapalı), biri bir alarmı onayladığında o alarmın push'unu daha önce almış diğer kişilere kısa bir push gider: "<seviye> alarm sahiplenildi: <hedef> — <ad>". Onaylayan kişi ve kendi diğer hesapları bu push'u almaz; onay notu push'a yazılmaz. Kişisel tercihleriniz, saat tavanı ve sistem bakımı aynen geçerlidir; aynı kişinin aynı alarmı yeniden onaylaması (not ya da süre değişikliği) yeni bildirim üretmez. Her karar alarmın bildirim geçmişinde "Sahiplenme bildirimi" satırıyla görünür.
 
 **Saat tavanı özeti.** Kişi başına saatlik push tavanını (varsayılan 30) aşan bildirimler artık sessizce kaybolmaz: ilk taşmadan **15 dakika** sonra (Ayarlar → Webhook Bildirimleri → Saat tavanı; 5–120 dk) size tek bir özet push'u gider — "Site Monitor: saat tavanı nedeniyle 14 bildirim gönderilmedi (3 kritik, 11 uyarı). Son: site-x - KRİTİK (14:05). Ayrıntılar Site Monitor'da." Kişi başına bu aralıkta en çok bir özet gider; özetin kendisi tavana takılmaz. Sessiz saatiniz ya da susturmanız sürüyorsa özet pencere bitince gelir (içinde izin verdiğiniz bir kritik varsa hemen gelir); "push istemiyorum" ya da sistem bakımı susturması özeti gönderilmeden kayda geçirir. Yönetici isterse **Kritik alarmlar tavana takılmasın** anahtarıyla KRİTİK alarm push'larını tavandan tamamen muaf tutar (varsayılan kapalı). Teslimat günlüğünde özetlenen satırlar özete, özet de kapsadığı satırlara bağlıdır.
 
@@ -982,6 +986,8 @@ Pencere aktifken etkisi kesindir: hedef monitör için alarm açılmaz ve hiçbi
 Sertifikalar için kural şöyledir: bakımdaki alan adında sertifika **kusur** alarmları (zincir kopuk, ad uyuşmazlığı, güvenilmeyen ya da iptal edilmiş sertifika, kontrol hatası) açılmaz, tırmanmaz ve hatırlatılmaz; gönderilmeyen her bildirim, bildirim günlüğünde "bakım penceresi" nedeniyle görünür. **Süre bitiyor** alarmı ise bakımda da açılır — bakım, bitmekte olan bir sertifikayı gizlemez. Pencere bittiğinde kusur sürüyorsa alarm normal kurallarla açılır; düzelen alarmların kapanması değişmez.
 
 Bakım sekmesindeki hızlı işlemler — **Şimdi bakım başlat** ile açılan pencere, pencereyi duraklatma ve sürdürme — da pencerenin değişiklik geçmişine kim ve ne zaman bilgisiyle yazılır.
+
+**Tek tıkla bakım.** Bir izleme kartındaki, izleme ayrıntı penceresinin başlığındaki ya da açık bir alarmın penceresindeki **Bakıma al** düğmesi aynı izlemeyi hazır bir süreyle (30 dk, 1 sa, 2 sa, 4 sa) ya da **Özel süre…** ile yazdığınız süre ve isteğe bağlı bir notla bakıma alır. Pencere Bakım sekmesindeki **Şimdi bakım başlat** ile aynı yoldan açılır: aynı yetki (bakım yönetimi + izlemenin takımını yönetmek) ve aynı süre tavanı (takım yöneticisi 7 gün, global yönetici 30 gün) geçerlidir; düğme yalnız bunlara sahipseniz görünür. Bakım alarm anahtarına göre çalıştığı için aynı adresteki başka izlemeler de susar — pencere bunları "etkilenecek izlemeler" listesinde gösterir (göremediğiniz izlemeler yalnız sayı olarak). İzleme zaten bakımdaysa menü bunu söyler ve **Bakımı şimdi bitir** ile pencereyi kapatabilirsiniz (tekrarlayan pencere duraklatılır).
 
 Ne zaman kullanmalı? Örneğin her Pazar 02:00–04:00 arası veritabanı bakımınız varsa haftalık bir pencere tanımlarsınız: ilgili monitörler o aralıkta susar, 04:01'de sorun devam ediyorsa normal alarm düzeni kaldığı yerden çalışır.
 
@@ -1387,6 +1393,7 @@ Bir monitöre tıkladığınızda sekmeli detay penceresi açılır:
 - **Kontrol geçmişi** — sayfalanmış, her satırda sonuç, süre ve varsa hata mesajı.
 - **Alarm geçmişi** — bu monitörden açılmış alarmlar, onay ve çözüm bilgileriyle.
 - **Süre grafiği** — 24 saat / 7 gün / 30 gün / 90 gün hazır aralıkları ve özel aralık seçimi; ortalama, min–maks bandı ve p95 birlikte çizilir, kesinti aralıkları kırmızı taranır. Ping grafiğinde paket kaybı ikinci eksende görünür. Varsayılan aralık 24 saattir.
+- **Alarm dönemleri ve değişiklik işaretleri** — tüm izleme türlerinin grafiği, seçili aralıkta bu izlemeden açılmış alarmları gölgeli dönem olarak, izlemenin ayarlarının değiştiği anları kesikli çizgi olarak gösterir; "bu yavaşlama şu değişiklikten sonra mı başladı?" sorusu tek bakışta cevaplanır. Alarm dönemleri yalnız alarm geçmişini okuma izniniz varsa çizilir.
 - **Notlar** — monitöre özel serbest metin defteri.
 
 Detay penceresinde ayrıca **Şimdi Kontrol Et** (yetkiliyseniz), **Bağlantıyı Kopyala**, düzenle, kopyala ve duraklat/sil eylemleri bulunur. Bir monitörü silmeden geçici olarak susturmak isterseniz "Aktif" anahtarını kapatmanız yeterlidir.
@@ -1422,6 +1429,8 @@ Kayıtları konuya göre katlanabilir gruplar hâlinde toplayabilirsiniz — ayn
 > **Onaylama ve çözme artık gerekçe notu ister.** Her iki işlemde de kısa bir açıklama yazmanız zorunludur. Sebebi basit: altı ay sonra alarm geçmişine bakan kişi "kim kapattı" değil "**neden** kapatıldı" sorusunun cevabını arar. Not, alarm kaydında saklanır ve satır açıldığında görünür.
 
 Satırı genişlettiğinizde bildirim geçmişi (alıcı, konu, e-posta ve webhook durumu, tetikleyici tipi) ile onay ve çözüm bilgileri — notlarıyla birlikte — açılır.
+
+**Şu an kartı.** Alarm penceresi, alarmı üreten izlemenin **son kontrolünü** de gösterir: ne zaman yapıldı, sonuç (sağlıklı / sorunlu / uyarı / bilinmiyor) ve hata türü. Yetkiniz varsa **Şimdi kontrol et** izlemeyi hemen yeniden sınar; elle kontrol hiçbir zaman alarm açmaz, sağlıklı sonuç açık alarmı kapatabilir. Son kontrol okunamazsa kart "okunamadı" der — asla "sağlıklı" demez. Kartın altında aynı adreste açık olan diğer alarmlar (görebildikleriniz) ve alarm anındaki **hata türü** ile **ilk adım** önerisi listelenir.
 
 ### 14.18 Haftalık Raporlar
 

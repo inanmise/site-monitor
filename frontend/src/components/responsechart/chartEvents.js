@@ -1,8 +1,8 @@
 /**
  * Yanıt süresi grafiği — OLAY KATMANI modeli (saf; 2026-11-05, dbq2 C2).
  *
- * <p>Veritabanı sorgu izlemesinin seri yanıtı iki EK alan taşır (başka türler göndermez → grafik bugünkü gibi):
- *  - `alarms: [{ from, to | null, level, type }]` — aralıktaki bu izlemenin DBQUERY_* alarmları (`to` null = sürüyor);
+ * <p>İzleme türlerinin seri yanıtı iki EK alan taşır (önce yalnız veritabanı sorgusu; İ1 2026-12-03'ten beri on tür — alan yoksa grafik bugünkü gibi):
+ *  - `alarms: [{ from, to | null, level, type }]` — aralıktaki bu izlemenin alarmları (İ1, 2026-12-03: tüm türlerde; yalnız alerts.read ile) (`to` null = sürüyor);
  *  - `changes: [{ at, event, fields: [alan adı …] }]` — izlemenin değişiklik geçmişi (`event` CREATE | UPDATE | RESTORE …);
  *    YALNIZ alan ANAHTARLARI (camelCase, `history/changeFields.fieldLabel` ile etiketlenir), değer yok.
  * Alan `null` = sunucu o bilgiyi OKUYAMADI (asla "olay yok" sayılmaz — `alarmsUnreadable` / `changesUnreadable`); boş dizi =

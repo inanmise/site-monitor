@@ -19,35 +19,18 @@ import MaintenanceAgenda from './maintenance/MaintenanceAgenda.jsx'
 import MaintenanceList from './maintenance/MaintenanceList.jsx'
 import MaintenanceEditor, { EMPTY_FORM, formFromWindow } from './maintenance/MaintenanceEditor.jsx'
 import MaintenanceQuickModal from './maintenance/MaintenanceQuickModal.jsx'
-import { DAY_MS, TILE_PRED, nextOccurrence, occurrences, parseIso, sortWindows, toIso } from './maintenance/maintenanceSchedule.js'
+import { DAY_MS, TILE_PRED, nextOccurrence, occurrences, sortWindows, toIso } from './maintenance/maintenanceSchedule.js'
 import { countText, useScheduleText } from './maintenance/maintenanceUi.jsx'
 import { Wrench, Plus, Play, RefreshCw, History, CalendarDays, List as ListIcon, BellOff, Clock, CalendarRange, Repeat, Pause, Archive } from 'lucide-react'
 import { Button } from '@/components/shadcn/button'
 import { Skeleton } from '@/components/shadcn/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/shadcn/tabs'
+import { MON_TYPES } from './maintenance/maintenanceTargets.js'
+import { endNowPlan } from './maintenance/quickMaintenanceModel.js'
 
 const ChangeHistoryTab = lazy(() => import('./history/ChangeHistoryTab.jsx'))
 
-const MON_TYPES = [
-  ['http', 'getHttpMonitors', m => m.url],
-  ['port', 'getPortMonitors', m => m.host],
-  ['keyword', 'getKeywordMonitors', m => m.url],
-  ['ping', 'getPingMonitors', m => m.host],
-  ['page', 'getPageMonitors', m => m.url],
-  ['pagespeed', 'getPageSpeedMonitors', m => m.url],
-  ['dns', 'getDnsMonitors', m => m.domain],
-  ['domain', 'getDomainMonitors', m => m.domain],
-  ['cert', 'getUptimeOverview', m => m.domain],
-  // Sentetik: iki farklılık var — liste ucu {monitors:[…]} ile sarmalıyor ve alarm anahtarı
-  // monitörün ADI (SweepItem.domain = m.getName()), diğer türlerdeki url/host/domain değil.
-  // Motor tarafı zaten hazırdı (isUnderMaintenance sentetik alarmın da geçtiği yolda); eksik
-  // olan yalnız bu listeydi, bu yüzden planlı kesintide sentetik monitörler susturulamıyor,
-  // tek çare "tüm monitörler" bayrağıyla her şeyi birden susturmaktı.
-  ['scripted', 'getScriptedMonitors', m => m.name, d => d?.monitors || []],
-  // Veritabanı sorgusu (11. tür): alarm anahtarı izlemenin ADI (k6 emsali) — bakım hedefi de ad.
-  ['dbquery', 'getDbQueryMonitors', m => m.name],
-  ['heartbeat', 'getHeartbeatMonitors', m => m.name],
-]
+// Tür → alarm anahtarı eşlemesi ortak modülde (İ1 madde 1: kart / pencere / alarm "Bakıma al" düğmesi de okur).
 
 const VIEWS = ['list', 'agenda', 'calendar']
 /** Özet kartları — süzgeç mantığı `maintenanceSchedule.TILE_PRED` (saf); burada yalnız ikon + ton. */
@@ -185,13 +168,11 @@ export default function MaintenanceWindowsPage({ systemRole, teamId, teamName, g
       title: t('mw.endNow'), message: recurring ? t('mw.endNowRecurringConfirm', w.name) : t('mw.endNowConfirm', w.name),
       confirmText: t('mw.endNow'), variant: 'warning',
     })) return
-    let res
-    if (recurring) res = await api.monitoring.maintenance.pause(w.id)
-    else {
-      const start = parseIso(w.start_at)
-      const elapsed = start == null ? 1 : Math.max(1, Math.floor((Date.now() - start) / 60_000))
-      res = await api.monitoring.maintenance.update(w.id, { durationMinutes: elapsed })
-    }
+    // Kural tek yerde (quickMaintenanceModel.endNowPlan) — kart / alarm penceresinin "Bakımı şimdi bitir"i de onu kullanır
+    const plan = endNowPlan(w)
+    const res = plan.kind === 'pause'
+      ? await api.monitoring.maintenance.pause(w.id)
+      : await api.monitoring.maintenance.update(w.id, { durationMinutes: plan.durationMinutes })
     if (!res?.success) { toast.error(res?.error || t('mw.saveError')); return }
     toast.success(t('mw.ended')); load()
   }

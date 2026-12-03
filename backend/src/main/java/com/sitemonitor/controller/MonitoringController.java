@@ -4204,8 +4204,11 @@ public class MonitoringController {
         var deny = denyIfNotViewable(session, kmon.getTeamId());   // IDOR (H3)
         if (deny != null) return deny;
         String[] range = resolveRange(from, to, days);
-        return ok(buildResponseSeries(keywordResultRepo.responseSeriesRaw(id, range[0], range[1], SERIES_RAW_CAP),
-                range[0], range[1], false));
+        Map<String, Object> out = new LinkedHashMap<>(buildResponseSeries(
+                keywordResultRepo.responseSeriesRaw(id, range[0], range[1], SERIES_RAW_CAP), range[0], range[1], false));
+        putSeriesMarks(out, session, MonitorHistoryService.KEYWORD, kmon.getId(), kmon.getUrl(), KEYWORD_ALERT_TYPES,
+                ownerCtx(kmon.getId(), kmon.getTeamId(), null), range[0], range[1], null);
+        return ok(out);
     }
 
     @GetMapping("/ping/{id}/response-series")
@@ -4218,8 +4221,12 @@ public class MonitoringController {
         var deny = denyIfNotViewable(session, pmon.getTeamId());   // IDOR (H3)
         if (deny != null) return deny;
         String[] range = resolveRange(from, to, days);
-        return ok(buildResponseSeries(pingCheckRepo.responseSeriesRaw(id, range[0], range[1], SERIES_RAW_CAP),
-                range[0], range[1], true));
+        Map<String, Object> out = new LinkedHashMap<>(buildResponseSeries(
+                pingCheckRepo.responseSeriesRaw(id, range[0], range[1], SERIES_RAW_CAP), range[0], range[1], true));
+        putSeriesMarks(out, session, MonitorHistoryService.PING, pmon.getId(), pmon.getHost(),
+                Set.of(EscalationService.TYPE_PING_DOWN, EscalationService.TYPE_PING_SLOW),
+                ownerCtx(pmon.getId(), pmon.getTeamId(), null), range[0], range[1], null);
+        return ok(out);
     }
 
     @GetMapping("/port/{id}/response-series")
@@ -4234,8 +4241,12 @@ public class MonitoringController {
         var deny = denyIfNotViewable(session, effectiveTeam(pomon.getHost(), pomon.getStandalone(), pomon.getTeamId()));   // IDOR (H3)
         if (deny != null) return deny;
         String[] range = resolveRange(from, to, days);
-        return ok(buildResponseSeries(portCheckRepo.responseSeriesRaw(id, range[0], range[1], SERIES_RAW_CAP),
-                range[0], range[1], false));   // withLoss=false — port'ta paket kaybı yok
+        Map<String, Object> out = new LinkedHashMap<>(buildResponseSeries(
+                portCheckRepo.responseSeriesRaw(id, range[0], range[1], SERIES_RAW_CAP), range[0], range[1], false));   // withLoss=false — port'ta paket kaybı yok
+        putSeriesMarks(out, session, MonitorHistoryService.PORT, pomon.getId(), pomon.getHost(),
+                Set.of(EscalationService.TYPE_PORT_DOWN, EscalationService.TYPE_PORT_SLOW),
+                ownerCtxDual(pomon.getId(), pomon.getStandalone(), pomon.getTeamId()), range[0], range[1], null);
+        return ok(out);
     }
 
     @GetMapping("/dns/{id}/response-series")
@@ -4248,8 +4259,11 @@ public class MonitoringController {
         var deny = denyIfNotViewable(session, effectiveTeam(dmon.getDomain(), dmon.getStandalone(), dmon.getTeamId()));   // IDOR (H3)
         if (deny != null) return deny;
         String[] range = resolveRange(from, to, days);
-        return ok(buildResponseSeries(dnsRecordRepo.responseSeriesRaw(id, range[0], range[1], SERIES_RAW_CAP),
-                range[0], range[1], false));   // withLoss=false — DNS'te paket kaybı yok
+        Map<String, Object> out = new LinkedHashMap<>(buildResponseSeries(
+                dnsRecordRepo.responseSeriesRaw(id, range[0], range[1], SERIES_RAW_CAP), range[0], range[1], false));   // withLoss=false — DNS'te paket kaybı yok
+        putSeriesMarks(out, session, MonitorHistoryService.DNS, dmon.getId(), dmon.getDomain(), DNS_ALERT_TYPES,
+                ownerCtxDual(dmon.getId(), dmon.getStandalone(), dmon.getTeamId()), range[0], range[1], null);
+        return ok(out);
     }
 
     /** from/to verilmişse onları (to normalize), yoksa son `days` günü kullan. */
@@ -5440,8 +5454,13 @@ public class MonitoringController {
         var deny = denyIfNotViewable(session, hmon.getTeamId());   // IDOR (H3)
         if (deny != null) return deny;
         String[] range = resolveRange(from, to, days);
-        return ok(buildResponseSeries(httpCheckRepo.responseSeriesRaw(id, range[0], range[1], SERIES_RAW_CAP),
-                range[0], range[1], false));
+        Map<String, Object> out = new LinkedHashMap<>(buildResponseSeries(
+                httpCheckRepo.responseSeriesRaw(id, range[0], range[1], SERIES_RAW_CAP), range[0], range[1], false));
+        putSeriesMarks(out, session, MonitorHistoryService.HTTP, hmon.getId(), hmon.getUrl(),
+                Set.of(EscalationService.TYPE_HTTP_DOWN, EscalationService.TYPE_HTTP_SSL, EscalationService.TYPE_HTTP_SLOW,
+                        EscalationService.TYPE_DOMAIN_EXPIRY),
+                ownerCtx(hmon.getId(), hmon.getTeamId(), null), range[0], range[1], null);
+        return ok(out);
     }
 
     /** Ortak: HTTP feature alanlarını (tags, notify, SSL/Domain toggle'ları + gün eşikleri) body'den uygular. */
@@ -5861,8 +5880,12 @@ public class MonitoringController {
         if (deny != null) return deny;
         String[] range = resolveRange(from, to, days);
         // Seri değeri = kırık kaynak sayısı (buildResponseSeries yeniden kullanılır; frontend "kırık kaynak" etiketler).
-        return ok(buildResponseSeries(pageCheckRepo.responseSeriesRaw(id, range[0], range[1], SERIES_RAW_CAP),
-                range[0], range[1], false));
+        Map<String, Object> out = new LinkedHashMap<>(buildResponseSeries(
+                pageCheckRepo.responseSeriesRaw(id, range[0], range[1], SERIES_RAW_CAP), range[0], range[1], false));
+        putSeriesMarks(out, session, MonitorHistoryService.PAGE, mon.getId(), mon.getUrl(),
+                Set.of(EscalationService.TYPE_PAGE_DOWN, EscalationService.TYPE_PAGE_INTEGRITY),
+                ownerCtx(mon.getId(), mon.getTeamId(), null), range[0], range[1], null);
+        return ok(out);
     }
 
 
@@ -6461,7 +6484,9 @@ public class MonitoringController {
         out.put("metric", metric);
         // Ölçüm kipi değişimleri (2026-11-15, madde 10): grafiğin olay katmanında NÖTR işaret — iki yanındaki toplamlar
         // karşılaştırılamaz. Yalnız sayfa alınabilen ölçümler arasında; bu izlemede hiç değişim yoksa boş liste.
-        out.put("changes", pageSpeedModeChanges(raw, 6, 5));
+        putSeriesMarks(out, session, MonitorHistoryService.PAGESPEED, mon.getId(), mon.getUrl(),
+                Set.of(EscalationService.TYPE_PAGESPEED_DOWN, EscalationService.TYPE_PAGESPEED_SLOW),
+                ownerCtx(mon.getId(), mon.getTeamId(), null), range[0], range[1], pageSpeedModeChanges(raw, 6, 5));
         return ok(out);
     }
 
@@ -7701,8 +7726,8 @@ public class MonitoringController {
         if ("rows".equals(m)) out.put("unit", "rows");
         else if ("value".equals(m)) out.put("unit", "value");
         // dbq2 C2: grafikte gölgeli alarm dönemleri + değişiklik işaretleri (okunamazsa null — asla uydurma boş liste)
-        out.put("alarms", dbqSeriesAlarms(mon, range[0], range[1]));
-        out.put("changes", dbqSeriesChanges(mon, range[0], range[1]));
+        putSeriesMarks(out, session, MonitorHistoryService.DBQUERY, mon.getId(), mon.getName(), DBQUERY_ALERT_TYPES,
+                ownerCtx(mon.getId(), mon.getTeamId(), null), range[0], range[1], null);
         return ok(out);
     }
 
@@ -7710,21 +7735,21 @@ public class MonitoringController {
     static final int DBQUERY_SERIES_MARKS_MAX = 200;
 
     /**
-     * Aralıkla KESİŞEN bu izlemenin DBQUERY_* alarmları ({@code findOverlappingNewest} — Kontrol Geçmişi ile aynı kural,
-     * veritabanında sınırlı okuma):
-     * {@code [{from, to, level, type}]}, eskiden yeniye, en yeni {@value #DBQUERY_SERIES_MARKS_MAX}. Alarm anahtarı izleme
-     * adıdır; sahiplik bağlamı başka (silinmiş, aynı adlı) izlemenin alarmını eler. {@code to} null = hâlâ açık. Okunamazsa null.
+     * Aralıkla KESİŞEN bu izlemenin alarmları ({@code findOverlappingNewest} — Kontrol Geçmişi ile aynı kural, veritabanında
+     * sınırlı okuma): {@code [{from, to, level, type}]}, eskiden yeniye, en yeni {@value #DBQUERY_SERIES_MARKS_MAX}. Alarm anahtarı
+     * türün anahtarıdır (url / host / domain / ad); sahiplik bağlamı başka (silinmiş, aynı anahtarlı) izlemenin alarmını eler.
+     * {@code to} null = hâlâ açık. Okunamazsa null. (dbq2 C2 → İ1 madde 5, 2026-12-03: tüm türler.)
      */
-    private List<Map<String, Object>> dbqSeriesAlarms(DbQueryMonitor mon, String from, String to) {
-        if (mon.getName() == null) return List.of();
+    private List<Map<String, Object>> seriesAlarms(Long monitorId, String key, java.util.Collection<String> types,
+            Map<String, Object> owner, String from, String to) {
+        if (key == null || key.isBlank() || types == null || types.isEmpty()) return List.of();
         try {
-            Map<String, Object> owner = ownerCtx(mon.getId(), mon.getTeamId(), null);
             List<AlertEvent> rows = new ArrayList<>();
-            // Veritabanında sınırlı (D12): en yeni 2 × üst sınır satır — sahiplik süzgecinin elediği (aynı adlı, silinmiş başka
+            // Veritabanında sınırlı (D12): en yeni 2 × üst sınır satır — sahiplik süzgecinin elediği (aynı anahtarlı, silinmiş başka
             // izlemenin) alarmlara pay; süzgeçten sonra en çok üst sınır kadar
-            for (AlertEvent a : alertEventRepo.findOverlappingNewest(mon.getName(), DBQUERY_ALERT_TYPES, from, to,
+            for (AlertEvent a : alertEventRepo.findOverlappingNewest(key, types, from, to,
                     org.springframework.data.domain.PageRequest.of(0, 2 * DBQUERY_SERIES_MARKS_MAX))) {
-                if (!EscalationService.closableBy(a, owner)) continue;
+                if (owner != null && !EscalationService.closableBy(a, owner)) continue;
                 rows.add(a);
                 if (rows.size() >= DBQUERY_SERIES_MARKS_MAX) break;   // sorgu yeniden eskiye — en yeniler kalır
             }
@@ -7742,7 +7767,7 @@ public class MonitoringController {
             }
             return out;
         } catch (RuntimeException e) {
-            log.warn("Veritabanı sorgu izlemesi grafik alarm dönemleri okunamadı (#{}): {}", mon.getId(), e.getClass().getSimpleName());
+            log.warn("İzleme grafiği alarm dönemleri okunamadı (#{}): {}", monitorId, e.getClass().getSimpleName());
             return null;
         }
     }
@@ -7752,11 +7777,10 @@ public class MonitoringController {
      * {@value #DBQUERY_SERIES_MARKS_MAX}; {@code fields} = değişen alanların ANAHTARLARI (değer YOK — sorgu metni, kural, parola
      * izi gönderilmez). Okunamazsa null.
      */
-    private List<Map<String, Object>> dbqSeriesChanges(DbQueryMonitor mon, String from, String to) {
-        if (mon.getId() == null) return List.of();
+    private List<Map<String, Object>> seriesChanges(String kind, Long monitorId, String from, String to) {
+        if (monitorId == null || kind == null) return List.of();
         try {
-            List<Object[]> rows = changeLogRepo.changeMarks(MonitorHistoryService.DBQUERY, mon.getId(), from, to,
-                    DBQUERY_SERIES_MARKS_MAX);
+            List<Object[]> rows = changeLogRepo.changeMarks(kind, monitorId, from, to, DBQUERY_SERIES_MARKS_MAX);
             List<Map<String, Object>> out = new ArrayList<>(rows.size());
             for (int i = rows.size() - 1; i >= 0; i--) {
                 Object[] r = rows.get(i);
@@ -7769,9 +7793,33 @@ public class MonitoringController {
             }
             return out;
         } catch (RuntimeException e) {
-            log.warn("Veritabanı sorgu izlemesi grafik değişiklik işaretleri okunamadı (#{}): {}", mon.getId(), e.getClass().getSimpleName());
+            log.warn("İzleme grafiği değişiklik işaretleri okunamadı (#{}): {}", monitorId, e.getClass().getSimpleName());
             return null;
         }
+    }
+
+    /**
+     * Grafik olay katmanı (İ1 madde 5): alarm dönemleri YALNIZ alarm okuma izni ({@code alerts.read/view}) olan oturuma eklenir —
+     * izni olmayanın yanıtında {@code alarms} anahtarı hiç yoktur (grafik bugünkü gibi alarm katmanı çizmez; "okunamadı" da demez).
+     * Değişiklik işaretleri izlemenin okuma kapısıyla (çağıran zaten denetledi) gelir. {@code extraChanges} (Sayfa Hızı ölçüm kipi)
+     * değişiklik listesine ZAMANA göre eklenir; değişiklik okunamazsa {@code changes} null kalır (kip işaretleri de çizilmez —
+     * yarım liste "olay yok" sanılmasın).
+     */
+    private void putSeriesMarks(Map<String, Object> out, HttpSession session, String changeKind, Long monitorId, String key,
+            java.util.Collection<String> types, Map<String, Object> owner, String from, String to,
+            List<Map<String, Object>> extraChanges) {
+        if (permissionService.allows(session, "alerts.read", "view")) {
+            out.put("alarms", seriesAlarms(monitorId, key, types, owner, from, to));
+        }
+        List<Map<String, Object>> changes = seriesChanges(changeKind, monitorId, from, to);
+        if (changes != null && extraChanges != null && !extraChanges.isEmpty()) {
+            List<Map<String, Object>> merged = new ArrayList<>(changes);
+            merged.addAll(extraChanges);
+            merged.sort(java.util.Comparator.comparing(m -> String.valueOf(m.get("at"))));
+            if (merged.size() > DBQUERY_SERIES_MARKS_MAX) merged = new ArrayList<>(merged.subList(merged.size() - DBQUERY_SERIES_MARKS_MAX, merged.size()));
+            changes = merged;
+        }
+        out.put("changes", changes);
     }
 
     /** Değişiklik JSON'unun ({@code {"alan":{"from":…,"to":…}}}) üst düzey anahtarları — en çok 100; çözülemezse boş. */
@@ -10001,8 +10049,12 @@ public class MonitoringController {
         String[] range = resolveRange(from, to, days);
         // Diğer 6 türle aynı huni: ham [ts, durationMs, ok] satırları buildResponseSeries'ten geçer.
         // Ham Object[] dönüşü frontend'te s.ts=undefined yapıp ResponseTimeChart'ı çökertiyordu.
-        return ok(buildResponseSeries(scriptedCheckRepo.responseSeriesRaw(id, range[0], range[1], SERIES_RAW_CAP),
-                range[0], range[1], false));
+        Map<String, Object> out = new LinkedHashMap<>(buildResponseSeries(
+                scriptedCheckRepo.responseSeriesRaw(id, range[0], range[1], SERIES_RAW_CAP), range[0], range[1], false));
+        putSeriesMarks(out, session, MonitorHistoryService.SCRIPTED, mon.getId(), mon.getName(),
+                Set.of(EscalationService.TYPE_SCRIPTED_FAIL, EscalationService.TYPE_SCRIPTED_SLOW),
+                ownerCtx(mon.getId(), mon.getTeamId(), null), range[0], range[1], null);
+        return ok(out);
     }
 
     /**
@@ -12901,6 +12953,8 @@ public class MonitoringController {
         }
         Map<String, Object> out = new LinkedHashMap<>(buildResponseSeries(projected, range[0], range[1], false));
         out.put("metric", "duration");
+        putSeriesMarks(out, session, MonitorHistoryService.HEARTBEAT, mon.getId(), mon.getName(), HB_ALERT_TYPES,
+                ownerCtx(mon.getId(), mon.getTeamId(), null), range[0], range[1], null);
         return ok(out);
     }
 
