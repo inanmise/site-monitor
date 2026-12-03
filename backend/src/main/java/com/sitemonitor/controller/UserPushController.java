@@ -87,6 +87,8 @@ public class UserPushController {
             // Saat tavanı özeti + kritik muafiyeti (öneri 2), eskalasyon adımı push'u (öneri 6)
             "site.monitor.userpush.overflow-summary-enabled", "site.monitor.userpush.overflow-summary-minutes",
             "site.monitor.userpush.critical-bypass-cap", "site.monitor.escalation.step-push-enabled",
+            // Sahiplenme bildirimi (İ1 madde 4, 2026-12-03) — GLOBAL_ONLY; listede olmazsa sayfanın kaydı SESSİZCE düşerdi
+            "site.monitor.userpush.ack-notice",
             // İngilizce başlık + şablonlar (öneri 5)
             "site.monitor.userpush.title.en",
             "site.monitor.userpush.template.down.en", "site.monitor.userpush.template.slow.en",

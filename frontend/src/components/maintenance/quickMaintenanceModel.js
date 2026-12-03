@@ -66,7 +66,12 @@ export function noteError(note) {
 export function quickWindowName(prefix, name) {
   const n = String(name ?? '').trim()
   const full = n ? `${prefix}: ${n}` : prefix
-  return full.length > 120 ? `${full.slice(0, 119)}…` : full
+  if (full.length <= 120) return full
+  // 119 UTF-16 birimi; son birim yarım vekil çiftiyse (emoji) o da atılır — bozuk karakter yazılmaz
+  let cut = full.slice(0, 119)
+  const last = cut.charCodeAt(cut.length - 1)
+  if (last >= 0xD800 && last <= 0xDBFF) cut = cut.slice(0, -1)
+  return `${cut}…`
 }
 
 /** `POST /quick` gövdesi — yalnız tek hedef; not boşsa anahtar hiç gönderilmez (eski sunucu aynı gövdeyi görür). */
