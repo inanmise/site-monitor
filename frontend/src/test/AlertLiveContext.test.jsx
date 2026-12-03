@@ -8,7 +8,7 @@ import { render } from './test-utils.jsx'
 // aynı hedefte açık alarmlar, alarm anındaki arıza sınıfı. Bilinmeyen / okunamayan ASLA yeşil değildir.
 
 const { apiMock } = vi.hoisted(() => ({
-  apiMock: { admin: { getAlertLiveContext: vi.fn() }, monitoring: { triggerHttpCheck: vi.fn(), triggerPingCheck: vi.fn() } },
+  apiMock: { admin: { getAlertLiveContext: vi.fn() }, monitoring: { triggerHttpCheck: vi.fn(), triggerPingCheck: vi.fn(), triggerScriptedCheck: vi.fn() } },
 }))
 vi.mock('../api/client', () => ({ api: apiMock, formatDate: (s) => s ?? '' }))
 import { api } from '../api/client'
@@ -52,9 +52,18 @@ describe('alertExtraFrom — sözleşme', () => {
     const server = m[1].split(',').map((s) => s.trim().replace(/"/g, '')).sort()
     expect(Object.keys(LIVE_TRIGGER).sort()).toEqual(server)
   })
-  it('yalnız "up" yeşil; bilinmeyen / kontrol yok gri', () => {
+  it('yalnız "up" yeşil; bilinmeyen / kontrol yok / "kontrol çalıştı" gri', () => {
     expect(LIVE_TONE.up.className).toMatch(/success/)
-    for (const k of ['down', 'warn', 'unknown', 'none']) expect(LIVE_TONE[k].className).not.toMatch(/success/)
+    for (const k of ['down', 'warn', 'unknown', 'none', 'ran']) expect(LIVE_TONE[k].className).not.toMatch(/success/)
+  })
+  it('KAPI: "kontrol çalıştı" durumu sunucunun AlertLiveContextService.STATUS_RAN sabitiyle aynı', () => {
+    const src = readFileSync(resolve(__dirname, '../../../backend/src/main/java/com/sitemonitor/service/AlertLiveContextService.java'), 'utf8')
+    const ran = src.match(/STATUS_RAN = "([a-z_]+)"/)[1]
+    const ms = src.match(/KEY_RESPONSE_MS = "([a-z_]+)"/)[1]
+    const days = src.match(/KEY_DAYS_LEFT = "([a-z_]+)"/)[1]
+    expect(ran).toBe('ran')
+    expect(Object.keys(LIVE_TONE)).toContain(ran)
+    expect([ms, days]).toEqual(['response_ms', 'days_left'])
   })
 })
 
@@ -125,6 +134,54 @@ describe('AlertLiveCard', () => {
     await waitFor(() => expect(onChecked).toHaveBeenCalledTimes(1))
     expect(document.querySelector('[data-slot="alert-live-result"]').getAttribute('data-ok')).toBe('true')
     expect(document.querySelector('[data-slot="alert-live-check"]').disabled).toBe(false)
+  })
+
+  it('M1: kesinti olmayan tür → "kontrol çalıştı" (nötr, asla yeşil / sağlıklı değil) + türün değeri', () => {
+    const slow = { ...ALERT, alert_type: 'HTTP_SLOW' }
+    const { rerender } = render(<AlertLiveCard alert={slow} extra={extra({ live: { status: 'ran', last_check_at: '2026-12-03T08:15:00', response_ms: 1834.6 } })} />)
+    let card = document.querySelector('[data-slot="alert-live"]')
+    expect(card.getAttribute('data-status')).toBe('ran')
+    const badge = card.querySelector('[data-slot="alert-live-status"]')
+    expect(badge.className).not.toMatch(/success/)
+    expect(badge.textContent).toMatch(/Kontrol çalıştı|Check ran/)
+    expect(badge.textContent).not.toMatch(/sağlıklı|healthy/i)
+    expect(card.querySelector('[data-slot="alert-live-ran-hint"]')).not.toBeNull()
+    expect(card.querySelector('[data-slot="alert-live-response"]').textContent).toContain('1835 ms')
+    expect(card.querySelector('[data-slot="alert-live-days"]')).toBeNull()
+    // Süre dolumu: kalan gün; geçmişte → "N gün önce doldu" (eksi sayı basılmaz)
+    rerender(<AlertLiveCard alert={{ ...ALERT, alert_type: 'DOMAIN_EXPIRY' }} extra={extra({ live: { status: 'ran', days_left: 12 } })} />)
+    card = document.querySelector('[data-slot="alert-live"]')
+    expect(card.querySelector('[data-slot="alert-live-days"]').textContent).toMatch(/12/)
+    expect(card.querySelector('[data-slot="alert-live-response"]')).toBeNull()
+    rerender(<AlertLiveCard alert={{ ...ALERT, alert_type: 'DOMAIN_EXPIRY' }} extra={extra({ live: { status: 'ran', days_left: -3 } })} />)
+    expect(document.querySelector('[data-slot="alert-live-days"]').textContent).toMatch(/3/)
+    expect(document.querySelector('[data-slot="alert-live-days"]').textContent).not.toMatch(/-3/)
+    // Bilinmeyen bir durum kodu da yeşil değil, ham anahtar basılmaz
+    rerender(<AlertLiveCard alert={ALERT} extra={extra({ live: { status: 'weird' } })} />)
+    card = document.querySelector('[data-slot="alert-live"]')
+    expect(card.querySelector('[data-slot="alert-live-status"]').className).not.toMatch(/success/)
+    expect(card.textContent).not.toMatch(/alh\.live/)
+  })
+
+  it('L4: sentetik kontrol yalnız sıraya alındıysa "sıraya alındı" der, "tamamlandı" demez; atlandıysa sebebi (başarısız)', async () => {
+    const onChecked = vi.fn()
+    const k6 = extra({ monitor_ref: { name: 'Giriş akışı', type: 'scripted', tab: 'scripted', monitor_id: 8 } })
+    api.monitoring.triggerScriptedCheck.mockResolvedValueOnce({ success: true, data: { queued: true } })
+    render(<AlertLiveCard alert={{ ...ALERT, alert_type: 'SCRIPTED_FAIL' }} extra={k6} onChecked={onChecked} />)
+    fireEvent.click(document.querySelector('[data-slot="alert-live-check"]'))
+    await waitFor(() => expect(document.querySelector('[data-slot="alert-live-result"]')).not.toBeNull())
+    let res = document.querySelector('[data-slot="alert-live-result"]')
+    expect(res.getAttribute('data-queued')).toBe('true')
+    expect(res.textContent).toMatch(/sıraya alındı|queued/i)
+    expect(res.textContent).not.toMatch(/tamamlandı|Check done/i)
+    expect(onChecked).not.toHaveBeenCalled()
+    api.monitoring.triggerScriptedCheck.mockResolvedValueOnce({ success: true, data: { skipped: true, skipped_reason: 'k6 havuzu dolu' } })
+    fireEvent.click(document.querySelector('[data-slot="alert-live-check"]'))
+    await waitFor(() => expect(document.querySelector('[data-slot="alert-live-result"]').getAttribute('data-ok')).toBe('false'))
+    res = document.querySelector('[data-slot="alert-live-result"]')
+    expect(res.textContent).toContain('k6 havuzu dolu')
+    expect(res.textContent).not.toMatch(/tamamlandı|Check done/i)
+    expect(onChecked).not.toHaveBeenCalled()
   })
 
   it('çift tıklama tek istek', async () => {

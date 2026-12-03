@@ -17,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -335,8 +336,8 @@ public class MaintenanceController {
      *   <li>{@code affected}: bakım ANAHTAR bazlı olduğundan bu hedefteki HER izleme de susar — okuyucunun görebildikleri
      *       ({@link SessionScope#canViewMonitoring}), en çok {@value #PREVIEW_MAX_AFFECTED}; görülemeyenler yalnız
      *       {@code hidden_count} olarak (adı sızmaz). Okunamazsa {@code affected: null} + {@code affected_error}.</li>
-     *   <li>{@code active}: bu anahtarları şu an susturan görünür pencereler ({@code can_end}: okuyucu
-     *       {@code PUT} / duraklatma ile bitirebilir mi).</li>
+     *   <li>{@code active}: bu anahtarları şu an susturan görünür pencereler ({@code can_end}: "bitir"in göndereceği istek
+     *       gerçekten geçer mi — {@link #canEndNow}).</li>
      * </ul>
      * Kapı: {@code maintenance.view/view}. Hedef yok → 400 {@code targets}.
      */
@@ -412,12 +413,39 @@ public class MaintenanceController {
             a.put("end_at", ISO.format(end));
             a.put("recurrence", w.getRecurrence() == null ? "NONE" : w.getRecurrence());
             a.put("all_monitors", Boolean.TRUE.equals(w.getAllMonitors()));
-            a.put("can_end", canManagePerm && SessionScope.canManage(session, w.getTeamId()));
+            a.put("can_end", canEndNow(w, session, canManagePerm, nowI));
             active.add(a);
             if (active.size() >= 20) break;
         }
         out.put("active", active);
         return ok(Map.of("data", out));
+    }
+
+    /**
+     * "Bakımı şimdi bitir" bu okuyucu için GERÇEKTEN geçer mi (İ1 inceleme L2, 2026-12-03) — istemcinin göndereceği isteğin
+     * kapısının aynısı ({@code quickMaintenanceModel.endNowPlan}): tekrarlayan pencere DURAKLATILIR ({@code PUT /{id}/toggle}
+     * → {@link #requireManageable} yeter); tek seferlik pencere KISALTILIR ({@code PUT /{id}} ile süre = geçen dakika, en az 1)
+     * → {@link #requireManageable} + sonucun {@link #requireWindowScope}'u (tüm izlemeler, başka takımın da sahip olduğu hedef,
+     * kapsamlı süre tavanı). Hiçbir şey yazılmaz; okuma hatası "bitiremez" sayılır (düğme 403 alacak bir isteği önermez).
+     */
+    private boolean canEndNow(MaintenanceWindow w, HttpSession session, boolean canManagePerm, Instant now) {
+        if (!canManagePerm || !SessionScope.canManage(session, w.getTeamId())) return false;
+        String rec = w.getRecurrence();
+        if (rec != null && !rec.isBlank() && !"NONE".equalsIgnoreCase(rec.trim())) return true;
+        Instant start = MaintenanceService.startInstant(w.getStartAt());
+        long elapsed = start == null ? 1 : Math.max(1, Duration.between(start, now).toMinutes());
+        MaintenanceWindow probe = new MaintenanceWindow();
+        probe.setAllMonitors(w.getAllMonitors());
+        probe.setTargetsJson(w.getTargetsJson());
+        probe.setDurationMinutes((int) Math.min(Integer.MAX_VALUE, elapsed));
+        try {
+            requireWindowScope(probe, session);
+            return true;
+        } catch (SecurityException | IllegalArgumentException e) {
+            return false;
+        } catch (RuntimeException e) {
+            return false;   // kapsam okunamadı (ör. sahip sorgusu düştü) → istek 403/503 alabilir, önerme
+        }
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────────

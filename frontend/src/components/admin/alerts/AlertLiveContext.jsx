@@ -25,9 +25,14 @@ export const LIVE_TRIGGER = Object.freeze({
   dbquery: 'triggerDbQueryCheck', domain: 'triggerDomainCheck',
 })
 
-/** Son kontrol durumu → rozet görünümü; `up` dışındaki HER durum yeşil değildir (bilinmeyen / kontrol yok gri). */
+/**
+ * Son kontrol durumu → rozet görünümü; `up` dışındaki HER durum yeşil değildir (bilinmeyen / kontrol yok gri). `up` yalnız
+ * KESİNTİ türü alarmlarda gelir (sunucu `AlertLiveContextService.forAlarm`, İ1 inceleme M1); yavaşlık, sertifika / alan adı
+ * süresi, DNS / içerik değişimi, sorgu eşiği gibi türlerde kontrolün çalışması sorunun bittiği anlamına gelmez → `ran` (nötr).
+ */
 export const LIVE_TONE = Object.freeze({
   up: { variant: 'outline', className: 'border-success/40 bg-success/10 text-success' },
+  ran: { variant: 'secondary', className: '' },
   down: { variant: 'destructive', className: '' },
   warn: { variant: 'warning', className: '' },
   unknown: { variant: 'secondary', className: '' },
@@ -102,7 +107,14 @@ export function AlertLiveCard({ alert: a, extra, onChecked, className }) {
       if (alive.current) setBusy(false)
     }
     if (!alive.current) return
-    if (res?.success) {
+    if (res?.success && res.data?.skipped) {
+      // Sentetik (k6) kontrol hiç yürütülemedi, kayıt yazılmadı (İ1 inceleme L4) — "tamamlandı" denmez, sebebi söylenir
+      const reason = res.data.skipped_code === 'MANUAL_POOL_BUSY' ? t('scripted.manualPoolBusy') : (res.data.skipped_reason || '')
+      setResult({ ok: false, text: t('alh.live.skipped', reason) })
+    } else if (res?.success && res.data?.queued) {
+      // Koşum sunucunun bekleme penceresini aştı, arkada sürüyor — sonuç birkaç saniye içinde gelir; kart yeniden okunmaz
+      setResult({ ok: true, queued: true, text: t('alh.live.queued') })
+    } else if (res?.success) {
       setResult({ ok: true, text: t('alh.live.checked') })
       onChecked?.()
     } else {
@@ -112,7 +124,10 @@ export function AlertLiveCard({ alert: a, extra, onChecked, className }) {
 
   const closedNow = !a?.resolved && extra.resolved === true
   const statusText = extra.liveError ? t('alh.live.unreadable')
-    : status === 'none' ? t('alh.live.none') : t('alh.live.status.' + status)
+    : status === 'none' ? t('alh.live.none') : LIVE_TONE[status] ? t('alh.live.status.' + status) : t('alh.live.status.unknown')
+  // Türün kendi değeri (yalnız sunucu gönderdiyse): yavaşlıkta yanıt süresi, süre dolumu alarmında kalan gün
+  const responseMs = Number.isFinite(live?.response_ms) ? Math.round(live.response_ms) : null
+  const daysLeft = Number.isFinite(live?.days_left) ? Math.trunc(live.days_left) : null
   return (
     <Card data-slot="alert-live" data-status={status} className={cn('mt-4 gap-0 py-0 shadow-none', className)}>
       <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
@@ -132,6 +147,19 @@ export function AlertLiveCard({ alert: a, extra, onChecked, className }) {
         {live?.recheck && <Badge variant="outline" className="h-auto rounded-md text-[11px]">{t('alh.live.recheck')}</Badge>}
       </div>
       <div className="flex flex-col gap-1.5 px-4 py-2.5 text-sm">
+        {status === 'ran' && (
+          <div data-slot="alert-live-ran-hint" className="text-xs text-muted-foreground">{t('alh.live.ranHint')}</div>
+        )}
+        {responseMs != null && (
+          <div data-slot="alert-live-response" className="tabular-nums">
+            <span className="font-semibold">{t('alh.live.responseMs')}:</span> {t('alh.live.ms', responseMs)}
+          </div>
+        )}
+        {daysLeft != null && (
+          <div data-slot="alert-live-days" className="tabular-nums">
+            {daysLeft < 0 ? t('alh.live.daysExpired', -daysLeft) : <><span className="font-semibold">{t('alh.live.daysLeft')}:</span> {daysLeft}</>}
+          </div>
+        )}
         {live?.failure_label && (
           <div data-slot="alert-live-failure" className="[overflow-wrap:anywhere]">
             <span className="font-semibold">{t('alh.live.failure')}:</span> {live.failure_label}
@@ -151,7 +179,7 @@ export function AlertLiveCard({ alert: a, extra, onChecked, className }) {
           </div>
         )}
         {result && (
-          <div role="status" data-slot="alert-live-result" data-ok={result.ok ? 'true' : 'false'}
+          <div role="status" data-slot="alert-live-result" data-ok={result.ok ? 'true' : 'false'} data-queued={result.queued ? 'true' : undefined}
             className={cn('text-xs [overflow-wrap:anywhere]', result.ok ? 'text-muted-foreground' : 'text-destructive')}>
             {result.text}
           </div>

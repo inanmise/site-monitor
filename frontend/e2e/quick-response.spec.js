@@ -34,6 +34,14 @@ const LIVE = {
     first_step: 'Hizmetin çalıştığını ve portun dinlendiğini kontrol edin; güvenlik duvarı ya da yük dengeleyici kuralını gözden geçirin.' },
   confirm_info: { confirm_attempts: 3, confirm_interval_ms: 30000, recovery_checks: 3, recovery_interval_ms: 60000 },
 }
+// İ1 inceleme M1: kesinti olmayan tür (yavaşlık) — sağlıklı son kontrol "Kontrol çalıştı" (nötr) + yanıt süresi
+const SLOW = { ...ALERT, id: 504, alert_type: 'HTTP_SLOW', alert_level: 'WARNING', message: 'Yanıt süresi eşiği aşıldı (2000 ms)' }
+const LIVE_SLOW = {
+  success: true, resolved: false,
+  monitor_ref: { name: LONG_NAME, type: 'http', tab: 'http', monitor_id: 101 },
+  live: { status: 'ran', last_check_at: ago(45_000), response_ms: 2481 },
+  can_check: true,
+}
 const PREVIEW = {
   success: true, data: {
     can_start: true, max_minutes: 43200, keys: [LONG_URL],
@@ -62,11 +70,13 @@ async function routes(page) {
   await page.route((u) => new URL(u).pathname.startsWith('/api/admin/alerts'), async (route) => {
     const p = new URL(route.request().url()).pathname
     if (p === '/api/admin/alerts') {
-      return route.fulfill(json({ success: true, data: [ALERT], total: 1, type_counts: { HTTP_DOWN: 1 }, level_counts: { CRITICAL: 1 },
-        unacked_total: 1, stale_total: 0, stale_hours: 24, can_act: true, noc_can_write: false }))
+      return route.fulfill(json({ success: true, data: [ALERT, SLOW], total: 2, type_counts: { HTTP_DOWN: 1, HTTP_SLOW: 1 },
+        level_counts: { CRITICAL: 1, WARNING: 1 }, unacked_total: 2, stale_total: 0, stale_hours: 24, can_act: true, noc_can_write: false }))
     }
     if (p === '/api/admin/alerts/501') return route.fulfill(json({ success: true, data: ALERT }))
     if (p === '/api/admin/alerts/501/live-context') { sink.live++; return route.fulfill(json(LIVE)) }
+    if (p === '/api/admin/alerts/504') return route.fulfill(json({ success: true, data: SLOW }))
+    if (p === '/api/admin/alerts/504/live-context') return route.fulfill(json(LIVE_SLOW))
     return route.fallback()
   })
   await page.route((u) => new URL(u).pathname === '/api/monitoring/http/101/check', (r) => { sink.check++; return r.fulfill(json({ success: true, data: { ok: false } })) })
@@ -130,6 +140,27 @@ for (const vp of GATE_VIEWPORTS) {
       expect(sink.quick[0]).toMatchObject({ minutes: 60, description: 'Sürüm geçişi — ödeme arka ucu yeniden başlatılıyor',
         targets: [{ type: 'http', target: LONG_URL, name: LONG_NAME }] })
       await expect(dlg).toHaveCount(0)
+    })
+
+    test('kesinti olmayan alarm: "Kontrol çalıştı" (asla yeşil sağlıklı değil) + yanıt süresi; taşma yok', async ({ page }) => {
+      test.setTimeout(120_000)
+      await routes(page)
+      await page.goto('/?tab=alerthistory')
+      const open = page.locator('[data-alert-card][data-alert-id="504"] [data-alert-open], [data-alert-row][data-alert-id="504"]').first()
+      await open.waitFor({ timeout: 60_000 })
+      await open.click()
+      const detail = page.locator('[data-slot="alert-detail"][data-alert-id="504"]')
+      const live = detail.locator('[data-slot="alert-live"]')
+      await expect(live).toBeVisible({ timeout: 20_000 })
+      await expect(live).toHaveAttribute('data-status', 'ran')
+      const badge = live.locator('[data-slot="alert-live-status"]')
+      await expect(badge).toHaveText(/Kontrol çalıştı|Check ran/)
+      expect(await badge.getAttribute('class')).not.toMatch(/success/)
+      await expect(live.locator('[data-slot="alert-live-ran-hint"]')).toBeVisible()
+      await expect(live.locator('[data-slot="alert-live-response"]')).toContainText('2481 ms')
+      await page.waitForTimeout(400)
+      await expectLayout(page, '[data-slot="alert-detail"]', { touch: vp.touch, label: `yavaşlık alarmı @${vp.name}` })
+      await live.screenshot({ path: `${SHOTS}/alert-live-ran-${vp.name}.png` })
     })
 
     test('izleme kartı: Bakıma al ikonu eylem satırında, ızgara taşmaz; ping grafiğinde alarm dönemi + değişiklik', async ({ page }) => {

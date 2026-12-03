@@ -31,6 +31,17 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
     @Query("SELECT u FROM AppUser u WHERE UPPER(u.username) = UPPER(:username) AND u.active = true")
     Optional<AppUser> findByUsernameAndActiveTrue(@Param("username") String username);
 
+    /**
+     * Sahiplenme bildiriminin alıcı tercihleri (İ1 inceleme M2) — dar okuma, foto / takım birleşimi YOK: {@code [username,
+     * displayName, active, pushOptOut, pushLang, pushMinLevel, pushFamilies, pushSnoozeUntil, pushSnoozeCritical, pushQuietStart,
+     * pushQuietEnd, pushQuietDays, pushQuietMinLevel]}. {@code upperNames} BÜYÜK harf (eşleşme {@link #findByUsername} gibi
+     * büyük-küçük harf duyarsız); boş koleksiyonla çağrılmaz.
+     */
+    @Query("SELECT u.username, u.displayName, u.active, u.pushOptOut, u.pushLang, u.pushMinLevel, u.pushFamilies, "
+         + "u.pushSnoozeUntil, u.pushSnoozeCritical, u.pushQuietStart, u.pushQuietEnd, u.pushQuietDays, u.pushQuietMinLevel "
+         + "FROM AppUser u WHERE UPPER(u.username) IN :upperNames")
+    List<Object[]> findPushPrefRowsByUpperUsernames(@Param("upperNames") java.util.Collection<String> upperNames);
+
     /** SICAK YOL (her /api/** isteği): tek-oturum supersede kontrolü için YALNIZ activeSessionId
      *  kolonunu çeker — tam AppUser entity'sini hidrate etmez ve EAGER teamIds (app_user_teams)
      *  join'ini tetiklemez. Eski findByUsername iki SELECT'e mal oluyordu; bu tek hafif indexli okuma. */

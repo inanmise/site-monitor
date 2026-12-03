@@ -1019,7 +1019,9 @@ public class EscalationService {
         values.put("acknowledgedAt", at);
         values.put("ackExpiresAt", expiresAt);   // süresiz onay eski süreyi siler (null yazılır)
         if (trimmed != null) values.put("acknowledgedNote", trimmed);
-        if (writer.writeValues(event.getId(), values, true) == 0) {
+        // İ1 inceleme L3: onaysızdan onaylıya geçişi YALNIZ bir çağrı yapar (koşullu yazım) — bildirim yalnız o çağrıda gider
+        int written = writer.writeAck(event.getId(), values);
+        if (written == 0) {
             // İnceleme AL-1: onay YAZILMADI — çağıran "onaylandı" demesin, denetim kaydı yazmasın, toplu işlem atlandı saysın.
             if (alertEventRepo.findById(event.getId()).isEmpty())
                 throw new NoSuchElementException("Alert not found: " + event.getId());
@@ -1036,24 +1038,83 @@ public class EscalationService {
         if (trimmed != null) out.setAcknowledgedNote(trimmed);
         // Aktivite (2026-11-05): onay YAZILDI (0 satırda yukarıda fırlatıldı — kapanmış alarmın onayı satır üretmez)
         noteAlert(out, ActivityLogService.ACTION_ALERT_ACKNOWLEDGED, null, null, actorOr(by), null);
-        // Sahiplenme bildirimi (İ1 madde 4): aynı kişinin YENİDEN onayı (not düzeltme, süre değiştirme) yeni bildirim değildir
-        boolean sameOwner = Boolean.TRUE.equals(event.getAcknowledged()) && Objects.equals(event.getAcknowledgedBy(), by);
-        if (!sameOwner) ackNotice(out);
+        // Sahiplenme bildirimi (İ1 madde 4): YALNIZ bu çağrı alarmı onaysızdan onaylıya taşıdıysa (İ1 inceleme L3). Yeniden
+        // onay — aynı kişinin not / süre değişikliği ya da BAŞKA kişinin aynı alarmı onaylaması — yeni bildirim değildir.
+        if (written == AlertEventFieldWriter.ACK_TRANSITION) dispatchAckNotice(out);
         return out;
     }
+
+    /**
+     * Sahiplenme bildiriminin yürütücüsü (İ1 inceleme M2): {@code notifyExecutor} — bildirim işi İSTEK iş parçacığında, toplu
+     * onayın döngüsünde ya da çağıranın işleminde KOŞMAZ. Alan enjeksiyonu isteğe bağlı: elle kurulan testte yoksa iş çağıranda
+     * koşar (eski davranış).
+     */
+    @Autowired(required = false) @org.springframework.beans.factory.annotation.Qualifier("notifyExecutor")
+    private java.util.concurrent.Executor ackNoticeExecutor;
+
+    void setAckNoticeExecutor(java.util.concurrent.Executor executor) { this.ackNoticeExecutor = executor; }
+
+    /**
+     * İ1 inceleme M2: sahiplenme bildirimini onay KALICILAŞTIKTAN sonra arka plana verir. Ayar kapalıyken hiçbir şey yapılmaz
+     * (bellek okuması — bugünkü davranış). Sahiplenen kişi istek iş parçacığında okunur (arka planda oturum yoktur). Çağıran bir
+     * işlemin içindeyse iş, işlem İŞLENDİKTEN sonra verilir (geri alınırsa hiç verilmez). Havuz görevi alamazsa (pod kapanıyor,
+     * kuyruk dolu, ret) bildirim gitmez ama karar satırı yazılır ({@code FAILED:} — sessiz kayıp yok).
+     */
+    private void dispatchAckNotice(AlertEvent acked) {
+        if (userPushService == null || !userPushService.ackNoticeEnabled()) return;
+        String actor = ActivityLogService.currentUser();
+        Runnable submit = () -> submitAckNotice(acked, actor);
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()
+                && org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override public void afterCommit() { submit.run(); }
+                    });
+        } else {
+            submit.run();
+        }
+    }
+
+    private void submitAckNotice(AlertEvent acked, String actor) {
+        java.util.concurrent.Executor ex = ackNoticeExecutor;
+        Runnable task = () -> ackNotice(acked, actor);
+        if (ex == null) { task.run(); return; }
+        try {
+            if (ex instanceof org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor tpe) {
+                java.util.concurrent.ThreadPoolExecutor pool = tpe.getThreadPoolExecutor();
+                // Üretim havuzunun ret işleyicisi kapanışta yalnız uyarır, kuyruk doluysa ÇAĞIRANDA koşturur — ikisi de burada
+                // önceden yakalanır: iş istek iş parçacığında koşmaz, kaybolursa karar satırı yazılır.
+                if (pool.isShutdown()) { writeAckDecision(acked, STATUS_ACK_NOTICE_REJECTED_SHUTDOWN); return; }
+                if (pool.getQueue().remainingCapacity() == 0) { writeAckDecision(acked, STATUS_ACK_NOTICE_REJECTED_FULL); return; }
+            }
+            ex.execute(task);
+        } catch (RuntimeException e) {
+            log.warn("Sahiplenme bildirimi kuyruğa alınamadı (olay #{}): {}", acked.getId(), e.getClass().getSimpleName());
+            writeAckDecision(acked, STATUS_ACK_NOTICE_REJECTED + " (" + e.getClass().getSimpleName() + ")");
+        }
+    }
+
+    /** Havuz görevi almadı — karar satırı ({@code FAILED:}; e-posta denenmedi, push gönderilmedi). */
+    static final String STATUS_ACK_NOTICE_REJECTED =
+            "FAILED: sahiplenme bildirimi gönderilemedi — bildirim havuzu görevi almadı; push gönderilmedi, e-posta denenmedi";
+    static final String STATUS_ACK_NOTICE_REJECTED_SHUTDOWN =
+            "FAILED: sahiplenme bildirimi gönderilemedi — pod kapanıyordu (bildirim havuzu kapalı); push gönderilmedi, e-posta denenmedi";
+    static final String STATUS_ACK_NOTICE_REJECTED_FULL =
+            "FAILED: sahiplenme bildirimi gönderilemedi — bildirim kuyruğu dolu; push gönderilmedi, e-posta denenmedi";
 
     /** Sahiplenme bildiriminin {@code notification_logs} tetikleyicisi (kalıcı; arayüz etiketi {@code logtrig.ACK_NOTICE}). */
     public static final String TRIGGER_ACK_NOTICE = "ACK_NOTICE";
 
     /**
-     * İ1 madde 4 (2026-12-03): sahiplenme push'u + TEK karar satırı. Ayar kapalıyken ({@code OFF}) hiçbir şey yazılmaz — bugünkü
-     * davranış bayt bayt aynı. Satırın e-posta durumu her zaman {@code SKIPPED:} önekli (e-posta denenmez; bekçinin teslim
-     * oranına sayılmaz) ve kararı söyler. Hiçbir istisna sahiplenmeyi etkilemez.
+     * İ1 madde 4 (2026-12-03): sahiplenme push'u + TEK karar satırı — {@code notifyExecutor}'da, onay kalıcılaştıktan sonra
+     * koşar ({@link #dispatchAckNotice}; İ1 inceleme M2). Ayar kapalıyken ({@code OFF}) hiçbir şey yazılmaz — bugünkü davranış
+     * bayt bayt aynı. Satırın e-posta durumu {@code SKIPPED:} önekli (e-posta denenmez) ve kararı söyler; yalnız havuz görevi
+     * almadığında {@code FAILED:} ({@link #STATUS_ACK_NOTICE_REJECTED}). Hiçbir istisna sahiplenmeyi etkilemez.
      */
-    private void ackNotice(AlertEvent acked) {
+    private void ackNotice(AlertEvent acked, String actor) {
         if (userPushService == null) return;
         try {
-            UserPushService.AckNoticeOutcome o = userPushService.enqueueAck(acked, ActivityLogService.currentUser());
+            UserPushService.AckNoticeOutcome o = userPushService.enqueueAck(acked, actor);
             if (o == null || "OFF".equals(o.decision())) return;
             String status = switch (o.decision()) {
                 case "QUEUED" -> "SKIPPED: e-posta gönderilmez — sahiplenme bildirimi push ile " + o.queued() + " kişiye kuyruğa alındı"
@@ -1065,6 +1126,15 @@ public class EscalationService {
                 case "BLOCKED" -> "SKIPPED: sahiplenme bildirimi — push kanal kararı (" + o.reason() + ")";
                 default -> "SKIPPED: sahiplenme bildirimi hazırlanamadı (iç hata)";
             };
+            writeAckDecision(acked, status);
+        } catch (Exception e) {
+            log.warn("Sahiplenme bildirimi karar satırı yazılamadı (olay #{}): {}", acked.getId(), e.getClass().getSimpleName());
+        }
+    }
+
+    /** Sahiplenme bildiriminin TEK karar satırı ({@code notification_logs}, trigger {@value #TRIGGER_ACK_NOTICE}, rol PUSH). */
+    private void writeAckDecision(AlertEvent acked, String status) {
+        try {
             NotificationLog entry = new NotificationLog();
             entry.setAlertEventId(acked.getId());
             entry.setSentAt(now());

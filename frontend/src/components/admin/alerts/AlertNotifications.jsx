@@ -38,6 +38,8 @@ const NOTIF_TONE = {
 }
 
 /** Push tetiği → ton anahtarı. */
+/** Sahiplenme bildirimi push'unun tetiği (sunucu {@code UserPushService.TRIGGER_ACK}). */
+export const ACK_PUSH_TRIGGER = 'ACK'
 const PUSH_TRIGGER_CLS = { OPEN: 'initial', ESCALATION: 'escalation', RE_ALERT: 'daily', RESEND: 'manual', RESOLVE: 'resolution', ACK_EXPIRED: 'daily', ACK: 'other' }
 
 /** E-posta tetikleyicisi → ikon + etiket + ton. */
@@ -249,8 +251,8 @@ export function NotifLogCard({ log: l, alertLevel }) {
 }
 
 /** Bölüm başlığındaki sayaç rozeti. */
-function Count({ muted = false, children }) {
-  return <Badge variant="secondary" className={cn('rounded-full font-semibold', muted && 'text-muted-foreground')}>{children}</Badge>
+function Count({ muted = false, children, ...rest }) {
+  return <Badge variant="secondary" {...rest} className={cn('rounded-full font-semibold', muted && 'text-muted-foreground')}>{children}</Badge>
 }
 const EMPTY = 'py-2.5 text-sm text-muted-foreground'
 const SECTION_TRIGGER = 'justify-start gap-2 py-3 font-semibold hover:no-underline [&>svg:last-child]:ml-auto'
@@ -262,8 +264,12 @@ const SECTION_TRIGGER = 'justify-start gap-2 py-3 font-semibold hover:no-underli
 export default function AlertNotificationsPanel({ history, loadingHistory, loadFailed, pushGroups, alertLevel }) {
   const t = useT()
   const [openSection, setOpenSection] = useState('')
-  const sentGroups = pushGroups.filter((g) => g[0]?.status === 'SENT').length
-  const skippedGroups = pushGroups.length - sentGroups
+  // Sahiplenme bildirimi (İ1 inceleme L7, 2026-12-03): alarmın İLETİLDİĞİ sayılmaz — listede kendi tetik etiketiyle durur,
+  // başlıkta ayrı sayaçta; "N gönderim / atlandı" yalnız alarm push'larını sayar.
+  const alarmGroups = pushGroups.filter((g) => g[0]?.trigger !== ACK_PUSH_TRIGGER)
+  const ackGroups = pushGroups.length - alarmGroups.length
+  const sentGroups = alarmGroups.filter((g) => g[0]?.status === 'SENT').length
+  const skippedGroups = alarmGroups.length - sentGroups
   // 7/24 ekibine giden e-postalar (2026-10-04): bölüm başlığı kapalıyken de "7/24'e iletildi" görünsün
   const nocSent = history.some((l) => isNocLog(l) && nocDelivered(l.email_status))
   // Alarm iletimi (2026-11-05): başka takıma iletilen posta da başlıktan görünsün (7/24 deseni)
@@ -298,6 +304,7 @@ export default function AlertNotificationsPanel({ history, loadingHistory, loadF
           {t('alh.webhookSection')}
           <Count>{t('alh.push.sendCount', sentGroups)}</Count>
           {skippedGroups > 0 && <Count muted>{t('alh.push.skipCount', skippedGroups)}</Count>}
+          {ackGroups > 0 && <Count muted data-slot="push-ack-count">{t('alh.push.ackCount', ackGroups)}</Count>}
         </AccordionTrigger>
         <AccordionContent className="flex flex-col gap-2">
           {pushGroups.length === 0 && <div className={EMPTY}>{t('alh.webhookNone')}</div>}

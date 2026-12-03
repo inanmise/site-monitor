@@ -367,8 +367,10 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
      * Sahiplenen ve aynı kişinin diğer hesapları ({@link PushSamePersonGuard#siblingsOf}) alıcı değildir. Kanal kapıları
      * ({@link #channelBlockReason}: tür / takım katmanı, izleme push'u kapalı kararı, genel sessiz saat) ve kişisel kurallar
      * (opt-out, seviye, aile, erteleme, kişisel sessiz saat — {@link UserPushRecipientResolver#resolveAckNotice}) aynen; aynı kişi
-     * kuralı ve saat tavanı uygulanır. Tekilleştirme {@code ACK:<acknowledged_at>} (UNIQUE): iki pod / çift çağrı ikinci satır
-     * yazamaz. Sahiplenmenin SERBEST METİN notu push'a GİRMEZ (push uygulaması şirket ağı dışında). E-posta yok. Hiçbir istisna
+     * kuralı ve saat tavanı uygulanır. "Bir kez" kararı onay yazımının kendisidir: onaysızdan onaylıya geçişi YALNIZ bir çağrı
+     * yapar ({@link AlertEventFieldWriter#writeAck}) ve bu yöntem yalnız o çağrıdan sonra, {@code notifyExecutor}'da koşar (İ1
+     * inceleme L3 / M2). Tekilleştirme anahtarı {@code ACK:<acknowledged_at>} yalnız aynı saniyede aynı kişiye ikinci satırı
+     * durdurur. Okumalar dardır (önceki alıcıların yalnız adları, alıcıların yalnız push tercihleri). Sahiplenmenin SERBEST METİN notu push'a GİRMEZ (push uygulaması şirket ağı dışında). E-posta yok. Hiçbir istisna
      * yayılmaz — sahiplenme yanıtı asla etkilenmez.
      */
     public AckNoticeOutcome enqueueAck(AlertEvent acked, String ackerUsername) {
@@ -389,12 +391,12 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
                     catch (RuntimeException e) { log.debug("sahiplenen kişinin kardeş hesapları okunamadı: {}", e.toString()); }
                 }
             }
+            // Dar okuma (İ1 inceleme M2): yalnız SENT kişi satırlarının kullanıcı adları — tam teslimat varlıkları değil
             LinkedHashMap<String, Boolean> prior = new LinkedHashMap<>();
-            for (UserPushDelivery d : deliveryRepo.findByAlertEventIdOrderByIdAsc(acked.getId())) {
-                if (!"SENT".equals(d.getStatus()) || d.getUsername() == null || SYSTEM_USER.equals(d.getUsername())) continue;
-                if (TRIGGER_ACK.equals(d.getTrigger()) || "RESOLVE".equals(d.getTrigger())) continue;
-                if (excludedKeys.contains(PushSamePersonGuard.key(d.getUsername()))) continue;
-                prior.putIfAbsent(d.getUsername(), Boolean.TRUE);
+            for (String u : deliveryRepo.findAckPriorUsernames(acked.getId(), SYSTEM_USER)) {
+                if (u == null || SYSTEM_USER.equals(u)) continue;
+                if (excludedKeys.contains(PushSamePersonGuard.key(u))) continue;
+                prior.putIfAbsent(u, Boolean.TRUE);
             }
             if (prior.isEmpty()) return AckNoticeOutcome.of("NO_PRIOR");
             Long teamId = acked.getTeamId();

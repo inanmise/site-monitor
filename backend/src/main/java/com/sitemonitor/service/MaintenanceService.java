@@ -323,6 +323,12 @@ public class MaintenanceService {
         catch (Exception e) { return ZoneId.of("Europe/Istanbul"); }
     }
 
+    /**
+     * Pencerenin başlangıç anı — motorun OKUDUĞU ayrıştırma ({@link #parse}); okunamazsa null. Hızlı bakım önizlemesinin
+     * "bakımı şimdi bitir" kısaltmasının süresini (geçen dakika) istemcinin göndereceği değerle aynı hesaplaması için (İ1 L2).
+     */
+    public static Instant startInstant(String iso) { return parse(iso); }
+
     /** UTC ISO ("yyyy-MM-ddTHH:mm:ss", zone'suz) → Instant; offset/Z varsa doğrudan Instant.parse. */
     private static Instant parse(String iso) {
         if (iso == null || iso.isBlank()) return null;
