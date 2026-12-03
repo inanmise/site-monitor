@@ -11,6 +11,7 @@ import { Input } from '@/components/shadcn/input'
 import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-select'
 import { cn } from '@/lib/utils'
 import { DEFAULT_TAGS, createBody, defaultTeamOf, failureText, teamNameOf } from './registrableCoverageModel.js'
+import { isUnsureResult } from '../../utils/unsureResult.js'
 
 /** `/monitoring/defaults` okumasının üst sınırı — gelmezse sunucu varsayılanlarıyla oluşturulur. */
 const DEFAULTS_WAIT_MS = 4000
@@ -38,20 +39,26 @@ export default function RegistrableCreateDialog({ items, onClose, onCreated }) {
   const fe = useFormErrors(items.map((i) => i.registrable).join('|'))
   const nocConfirm = useNocSaveConfirm()
 
+  // Kurulumda İKİ bayrak da sıfırlanır: StrictMode (geliştirme) bağla → sök → bağla yapar; yalnız sökümde kalan
+  // `stopRef = true` ilk gönderimde her satırı "durduruldu" diye atlatıyordu (e2e 2026-12-03).
   useEffect(() => {
     aliveRef.current = true
+    stopRef.current = false
     return () => { aliveRef.current = false; stopRef.current = true }
   }, [])
 
   async function loadDefaults() {
+    let timer = null
     try {
       const res = await Promise.race([
         api.monitoring.monitorDefaults?.(),
-        new Promise((resolve) => setTimeout(() => resolve(null), DEFAULTS_WAIT_MS)),
+        new Promise((resolve) => { timer = setTimeout(() => resolve(null), DEFAULTS_WAIT_MS) }),
       ])
       return res?.success ? (res.data?.domain || null) : null
     } catch {
       return null
+    } finally {
+      clearTimeout(timer)
     }
   }
 
@@ -66,7 +73,7 @@ export default function RegistrableCreateDialog({ items, onClose, onCreated }) {
     if (!noc || !aliveRef.current) return
     setPhase('running')
     const defaults = await loadDefaults()
-    let created = 0
+    let created = 0, unsure = 0
     for (let i = 0; i < items.length; i++) {
       if (!aliveRef.current) return
       if (stopRef.current) {
@@ -86,11 +93,16 @@ export default function RegistrableCreateDialog({ items, onClose, onCreated }) {
             state = 'done'
             created++
             try { noc.done(res.data?.id) } catch { /* bilgi amaçlı */ }
+          } else if (isUnsureResult(res)) {
+            // Yanıt yok / ağ geçidi kesti: izleme oluşmuş olabilir — körlemesine tekrar denenmez, liste yeniden okunur
+            message = t('regcov.res.unknown')
+            unsure++
           } else {
             message = failureText(res, t('regcov.res.failed'))
           }
-        } catch (e) {
-          message = e?.message || t('regcov.res.unknown')
+        } catch {
+          message = t('regcov.res.unknown')
+          unsure++
         }
       }
       if (!aliveRef.current) return
@@ -98,7 +110,7 @@ export default function RegistrableCreateDialog({ items, onClose, onCreated }) {
     }
     if (!aliveRef.current) return
     setPhase('done')
-    if (created > 0) onCreated?.()
+    if (created > 0 || unsure > 0) onCreated?.()
   }
 
   const running = phase === 'running'

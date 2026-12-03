@@ -4526,8 +4526,9 @@ public class SchedulerService {
     java.util.function.Function<String, String> certTighteningRule(List<String> domains,
                                                                    Map<String, com.sitemonitor.model.LatestCheck> latestByDomain) {
         if (domains == null || domains.isEmpty()) return null;
-        if (!appSettings.getBoolean(com.sitemonitor.service.certexpiry.CertIntervalTightening.KEY, false)) return null;
         try {
+            if (appSettings == null
+                    || !appSettings.getBoolean(com.sitemonitor.service.certexpiry.CertIntervalTightening.KEY, false)) return null;
             Map<String, CertificateInventory> inv = new HashMap<>();
             for (CertificateInventory i : inventoryRepo.findByDomainIn(domains)) {
                 if (i.getDomain() != null) inv.putIfAbsent(i.getDomain(), i);

@@ -220,6 +220,22 @@ class AppSettingsServiceTest {
     }
 
     @Test
+    @DisplayName("S1 madde 12: ara sertifika bildirim eşiği 1–365 dışında 400 (alan cert_intermediate_notice_days); sınırlar kaydedilir")
+    void intermediateNoticeDays_bounds() {
+        String key = com.sitemonitor.service.certexpiry.IntermediateExpiryNotifier.KEY_DAYS;
+        for (String bad : new String[]{"0", "366", "-5"}) {
+            assertThatThrownBy(() -> service.save(values(key, bad), "admin"))
+                    .isInstanceOfSatisfying(com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException.class,
+                            e -> assertThat(e.getMessage()).contains("1–365"));
+        }
+        assertThat(repo.findBySettingKey(key)).isEmpty();
+        service.save(values(key, "1"), "admin");
+        assertThat(service.getInt(key, -1)).isEqualTo(1);
+        service.save(values(key, "365"), "admin");
+        assertThat(service.getInt(key, -1)).isEqualTo(365);
+    }
+
+    @Test
     @DisplayName("Nabız izleme (2026-11-26): tam sayı ayarları aralık dışında 400 (alan = tam anahtar), sınır değerler kaydedilir")
     void heartbeatRanges() {
         record R(String key, int min, int max) {}

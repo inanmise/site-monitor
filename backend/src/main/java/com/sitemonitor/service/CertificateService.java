@@ -638,8 +638,12 @@ public class CertificateService {
      */
     java.util.function.BiFunction<LatestCheck, CertificateInventory, String> tighteningRule(
             List<CertificateInventory> activeInventory, ThresholdResolution thresholds) {
-        if (appSettings == null
-                || !appSettings.getBoolean(com.sitemonitor.service.certexpiry.CertIntervalTightening.KEY, false)) return null;
+        try {
+            if (appSettings == null
+                    || !appSettings.getBoolean(com.sitemonitor.service.certexpiry.CertIntervalTightening.KEY, false)) return null;
+        } catch (RuntimeException e) {
+            return null;
+        }
         boolean any = false;
         for (CertificateInventory i : activeInventory) {
             if (i.getCheckIntervalHours() != null && i.getCheckIntervalHours() > 1 && !i.isManual()) { any = true; break; }

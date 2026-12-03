@@ -102,4 +102,35 @@ class CertInventorySummaryTest {
         assertThat(CertInventorySamples.empty().active()).isZero();
         assertThat(CertInventorySamples.empty().passive()).isEqualTo(2);
     }
+    @Test
+    @DisplayName("S1 madde 1: ulaşılamayan uç — son görülen sertifika listede 'son görülen' + görüldüğü günle; kovalar değişmez (bilinmeyen)")
+    void unreachableRowShowsLastKnown() {
+        com.sitemonitor.model.CertificateInventory inv = new com.sitemonitor.model.CertificateInventory();
+        inv.setDomain("down.example.com");
+        inv.setActive(true);
+        inv.setTeamId(1L);
+        CertificateDto err = new CertificateDto();
+        err.setStatus("error");
+        err.setLastKnownNotAfter("2026-12-15T21:30:00");
+        err.setLastKnownDays(12);
+        err.setLastKnownSeenAt("2026-11-28T08:00:00");
+        com.sitemonitor.model.CertificateInventory plain = new com.sitemonitor.model.CertificateInventory();
+        plain.setDomain("never.example.com");
+        plain.setActive(true);
+        CertificateDto err2 = new CertificateDto();
+        err2.setStatus("error");
+
+        CertInventoryMail.Report r = CertInventorySummary.of("Kasım 2026", List.of(inv, plain), java.util.Map.of(1L, "Takım A"),
+                java.util.Map.of("down.example.com", err, "never.example.com", err2), null);
+        assertThat(r.buckets().unknown()).isEqualTo(2);
+        assertThat(r.buckets().within30()).isZero();
+        assertThat(r.errors()).isEqualTo(2);
+        assertThat(r.upcoming()).singleElement().satisfies(c -> {
+            assertThat(c.domain()).isEqualTo("down.example.com");
+            assertThat(c.daysLeft()).isEqualTo(12);
+            assertThat(c.expiry()).isEqualTo("16.12.2026");
+            assertThat(c.status()).isEqualTo("ulaşılamıyor — son görülen sertifika (28.11.2026 tarihinde görüldü)");
+        });
+        assertThat(r.later()).isEmpty();   // son görülen bilgisi olmayan hatalı satır listelenmez
+    }
 }

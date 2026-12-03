@@ -812,7 +812,9 @@ public class CertificateController {
         out.put("checked_at", lc == null ? null : lc.getCheckedAt());
         // Sıklaştırma (2026-12-03, S1 madde 2): neden varsa sıradaki kontrol bir sonraki saatlik tur; yoksa alan başına sıklık.
         String tightened = schedulerService.certTighteningReason(inv, lc);
-        out.put("next_check_at", schedulerService.nextCertificateSweepAt(domain, inv.getCheckIntervalHours(), tightened != null));   // alan başına sıklık (2026-09-12)
+        out.put("next_check_at", tightened != null
+                ? schedulerService.nextCertificateSweepAt(domain, inv.getCheckIntervalHours(), true)
+                : schedulerService.nextCertificateSweepAt(domain, inv.getCheckIntervalHours()));   // alan başına sıklık (2026-09-12)
         out.put("check_interval_hours", inv.getCheckIntervalHours());
         if (tightened != null) out.put("interval_tightened", tightened);
         out.put("tls_mode_used", lc == null ? null : lc.getTlsModeUsed());

@@ -3814,9 +3814,19 @@ public class EscalationService {
      * sorgu YOK. Okuma hatası boş harita (seviye bugünkü gibi WARNING — bilinmeyen yükseltmez). Elle yüklenen sertifika
      * sonucu ağ hatası taşımaz — aday olmaz.
      */
+    /** Ayar okuması — okunamazsa / ayar servisi yoksa KAPALI (bugünkü davranış). */
+    private boolean lastKnownLevelEnabled() {
+        if (appSettings == null) return false;
+        try {
+            return appSettings.getBoolean(com.sitemonitor.service.certexpiry.CertLastKnown.KEY_UNREACHABLE_LEVEL, false);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     Map<String, LastKnown> lastKnownForUnreachable(List<Map<String, Object>> results) {
         if (results == null || results.isEmpty()) return Map.of();
-        if (!appSettings.getBoolean(com.sitemonitor.service.certexpiry.CertLastKnown.KEY_UNREACHABLE_LEVEL, false)) return Map.of();
+        if (!lastKnownLevelEnabled()) return Map.of();
         List<String> domains = new ArrayList<>();
         for (Map<String, Object> r : results) {
             if (!"error".equals(r.get("status")) || isManualResult(r)) continue;

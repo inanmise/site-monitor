@@ -98,7 +98,8 @@ export default function RenewalAdvice({ onSelectDomain, canPlanRow }) {
     if (a.code === 'UNREACHABLE' && Number.isFinite(a.last_known_days)) {
       const lk = a.last_known_days
       const key = lk < 0 ? 'renewal.msg.UNREACHABLE_LK_EXPIRED' : lk === 0 ? 'renewal.msg.UNREACHABLE_LK_TODAY' : 'renewal.msg.UNREACHABLE_LK'
-      msg = t(key, Math.abs(lk), a.last_known_seen_at ? formatDateOnly(a.last_known_seen_at) : '—')
+      const seen = a.last_known_seen_at ? formatDateOnly(a.last_known_seen_at) : '—'
+      msg = lk === 0 ? t(key, seen) : t(key, Math.abs(lk), seen)
     }
     return { message: msg.startsWith('renewal.msg.') ? a.message : msg, action: act.startsWith('renewal.act.') ? a.action : act }
   }, [t])
