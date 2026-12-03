@@ -422,7 +422,162 @@ public class NotificationGroupService {
         m.put("created_by", g.getCreatedBy());
         m.put("created_by_name", g.getCreatedByName());
         m.put("updated_by", g.getUpdatedBy());
+        // Takım sohbet kanalı (İ3 §9): adres ASLA dönmez — yalnız var mı, tür ve ana makine adı
+        m.put("has_webhook", g.getWebhookUrlEnc() != null && !g.getWebhookUrlEnc().isBlank());
+        m.put("webhook_type", g.getWebhookUrlEnc() == null ? null : g.getWebhookType());
+        m.put("webhook_host", g.getWebhookUrlEnc() == null ? null : g.getWebhookHost());
         return m;
+    }
+
+    // ── Takım sohbet kanalı (İ3 §9, 2026-12-03) ─────────────────────────────────────────────────────────────
+
+    /** Adres üst sınırı (Teams Workflows adresleri ~300 karakter; imza parametreleri dahil). */
+    public static final int MAX_WEBHOOK_URL = 2000;
+    /** "Kanal var mı" ucuz kapısının ömrü (bu pod kaydederken hemen düşer; diğer podlar en çok bu kadar gecikir). */
+    static final long ANY_WEBHOOK_TTL_MS = 60_000;
+
+    private SecretCipher cipher;
+    private volatile long anyWebhookCheckedAt;
+    private volatile boolean anyWebhookCached;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setCipher(SecretCipher cipher) { this.cipher = cipher; }
+
+    /** Gönderilecek kanal: grubun kimliği / adı / takımı, ÇÖZÜLMÜŞ adres ve tür. {@code toString} adresi YAZMAZ. */
+    public record GroupWebhook(Long groupId, String groupName, Long teamId, String url, String type, List<String> emails) {
+        public GroupWebhook { emails = emails == null ? List.of() : List.copyOf(emails); }
+        @java.lang.Override public String toString() { return "GroupWebhook[" + groupId + ", " + type + "]"; }
+    }
+
+    /** Doğrulanmış giriş (kaydetmeye hazır). {@code clear} = kanal kaldırılır. */
+    public record WebhookInput(boolean clear, String url, String type, String host) {
+        @java.lang.Override public String toString() { return "WebhookInput[clear=" + clear + ", " + type + ", " + host + "]"; }
+    }
+
+    /**
+     * Gövdeden gelen kanal alanlarını doğrular. {@code url} boş / null = kanalı kaldır. Kural: mutlak {@code https://} adres,
+     * ana makine adı dolu, boşluk / denetim karakteri yok, ≤ {@value #MAX_WEBHOOK_URL}. Tür verilmezse adresten çıkarılır
+     * (Workflows → {@code TEAMS_WORKFLOW}, Slack → {@code SLACK}, yoksa {@code TEAMS}). Hatalar alan adlı 400.
+     */
+    public static WebhookInput validateWebhook(Object rawUrl, Object rawType) {
+        if (rawUrl != null && !(rawUrl instanceof String)) throw fieldError("webhook_url",
+                "Kanal adresi metin olmalı", "The channel address must be text");
+        String url = rawUrl == null ? "" : ((String) rawUrl).trim();
+        if (url.isEmpty()) return new WebhookInput(true, null, null, null);
+        if (url.length() > MAX_WEBHOOK_URL) throw fieldError("webhook_url",
+                "Kanal adresi çok uzun (en çok " + MAX_WEBHOOK_URL + " karakter)",
+                "The channel address is too long (at most " + MAX_WEBHOOK_URL + " characters)");
+        for (int i = 0; i < url.length(); i++) {
+            char c = url.charAt(i);
+            if (c <= 0x20 || c == 0x7f) throw fieldError("webhook_url",
+                    "Kanal adresinde boşluk ya da görünmez karakter var; adresi Teams / Slack'ten yeniden kopyalayın",
+                    "The channel address contains a space or an invisible character; copy it again from Teams / Slack");
+        }
+        java.net.URI uri;
+        try { uri = java.net.URI.create(url); } catch (IllegalArgumentException e) { uri = null; }
+        if (uri == null || !"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getHost().isBlank()
+                || uri.getRawUserInfo() != null) {
+            throw fieldError("webhook_url",
+                    "Kanal adresi https:// ile başlayan geçerli bir Teams / Slack webhook adresi olmalı",
+                    "The channel address must be a valid Teams / Slack webhook address starting with https://");
+        }
+        String type;
+        if (rawType == null || (rawType instanceof String t0 && t0.isBlank())) {
+            type = WebhookService.looksLikeWorkflowsUrl(url) ? WebhookService.TYPE_TEAMS_WORKFLOW
+                    : uri.getHost().toLowerCase(java.util.Locale.ROOT).endsWith("slack.com") ? "SLACK" : "TEAMS";
+        } else {
+            String t = rawType instanceof String t1 ? t1.trim().toUpperCase(java.util.Locale.ROOT) : "";
+            if (!WebhookService.TYPES.contains(t)) throw fieldError("webhook_type",
+                    "Kanal türü TEAMS, TEAMS_WORKFLOW ya da SLACK olmalı", "The channel type must be TEAMS, TEAMS_WORKFLOW or SLACK");
+            type = t;
+        }
+        return new WebhookInput(false, url, type, uri.getHost().toLowerCase(java.util.Locale.ROOT));
+    }
+
+    private static RuntimeException fieldError(String field, String tr, String en) {
+        return new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException(field, com.sitemonitor.util.Msg.t(tr, en));
+    }
+
+    /**
+     * Kanalı yazar (hedefli UPDATE; şifreli). Şifreleyici yoksa kaydedilmez (düz metin ASLA yazılmaz). Bellekteki varlığa da
+     * işlenir (yanıt DTO'su doğru olsun). Dönüş: kanal değişti mi (aynı adres + tür = değişmedi).
+     */
+    public boolean applyWebhook(NotificationGroup g, WebhookInput in) {
+        if (g == null || g.getId() == null || in == null) return false;
+        if (in.clear()) {
+            if (g.getWebhookUrlEnc() == null) return false;
+            groupRepo.updateWebhook(g.getId(), null, null, null);
+            g.setWebhookUrlEnc(null); g.setWebhookType(null); g.setWebhookHost(null);
+            anyWebhookCheckedAt = 0;
+            return true;
+        }
+        if (cipher == null) throw new IllegalStateException("SecretCipher yok — kanal adresi şifrelenemedi");
+        String current = g.getWebhookUrlEnc() == null ? null : cipher.decrypt(g.getWebhookUrlEnc());
+        if (in.url().equals(current) && in.type().equals(g.getWebhookType())) return false;
+        String enc = cipher.encrypt(in.url());
+        groupRepo.updateWebhook(g.getId(), enc, in.type(), in.host());
+        g.setWebhookUrlEnc(enc); g.setWebhookType(in.type()); g.setWebhookHost(in.host());
+        // Bu pod'da kapı hemen açılır (yeni kanal bir sonraki alarmda kaçmaz); diğer podlar en çok ANY_WEBHOOK_TTL_MS sonra görür.
+        anyWebhookCached = true;
+        anyWebhookCheckedAt = System.currentTimeMillis();
+        return true;
+    }
+
+    /**
+     * Yalnız TÜR değişikliği (adres yazılı kalmadan — adres ekrana hiç dönmediği için kullanıcı onu yeniden yazmadan Workflows
+     * biçimine geçebilmeli). Kanal yoksa alan adlı 400; aynı tür = değişmedi.
+     */
+    public boolean changeWebhookType(NotificationGroup g, Object rawType) {
+        if (g == null || g.getId() == null) return false;
+        String t = checkWebhookType(g, rawType);
+        if (t.equals(g.getWebhookType())) return false;
+        groupRepo.updateWebhook(g.getId(), g.getWebhookUrlEnc(), t, g.getWebhookHost());
+        g.setWebhookType(t);
+        return true;
+    }
+
+    /** Yalnız-tür değişikliğinin doğrulaması (kaydetmeden ÖNCE çağrılır): bilinen tür + kayıtlı kanal; normalize tür döner. */
+    public static String checkWebhookType(NotificationGroup g, Object rawType) {
+        String t = rawType instanceof String t1 ? t1.trim().toUpperCase(java.util.Locale.ROOT) : "";
+        if (!WebhookService.TYPES.contains(t)) throw fieldError("webhook_type",
+                "Kanal türü TEAMS, TEAMS_WORKFLOW ya da SLACK olmalı", "The channel type must be TEAMS, TEAMS_WORKFLOW or SLACK");
+        if (g == null || g.getWebhookUrlEnc() == null) throw fieldError("webhook_url",
+                "Önce kanal adresini girin", "Enter the channel address first");
+        return t;
+    }
+
+    /** Herhangi bir etkin grupta kanal var mı — 60 sn önbellek; okunamazsa "var" (sorgu yapılır, kanal kaçmaz). */
+    public boolean anyWebhookConfigured() {
+        long now = System.currentTimeMillis();
+        if (anyWebhookCheckedAt != 0 && now - anyWebhookCheckedAt < ANY_WEBHOOK_TTL_MS) return anyWebhookCached;
+        try {
+            anyWebhookCached = groupRepo.anyActiveWebhook() > 0;
+        } catch (RuntimeException e) {
+            log.debug("Bildirim grubu kanal kapısı okunamadı: {}", e.toString());
+            anyWebhookCached = true;
+        }
+        anyWebhookCheckedAt = now;
+        return anyWebhookCached;
+    }
+
+    /**
+     * Bir takımın alarm postası hangi gruba gidiyorsa ({@link #overrideFor} — AYNI zincir) o grubun kanalı; grup
+     * uygulanmıyorsa ya da grubun kanalı yoksa null. Adres ÇÖZÜLEMEZSE {@code url} null bir kayıt döner (çağıran iz yazar). Kapı ({@link #anyWebhookConfigured}) kapalıyken
+     * hiçbir sorgu yapılmaz.
+     */
+    public GroupWebhook webhookFor(Long teamId, Long stampedGroupId) {
+        if (teamId == null || !anyWebhookConfigured()) return null;
+        Override ov = overrideFor(teamId, stampedGroupId);
+        if (ov == null || !ov.applies() || ov.groupId() == null) return null;
+        Optional<NotificationGroup> g = groupRepo.findById(ov.groupId());
+        if (g.isEmpty() || g.get().getWebhookUrlEnc() == null || g.get().getWebhookUrlEnc().isBlank()) return null;
+        String url = cipher == null ? null : cipher.decrypt(g.get().getWebhookUrlEnc());
+        if (url == null || url.isBlank()) {
+            // Sessiz kalmaz: adres null döner, çağıran "okunamadı" satırı yazar (notification_logs)
+            log.warn("Bildirim grubu {} kanal adresi çözülemedi (anahtar değişmiş olabilir) — kanala gönderilmedi", ov.groupId());
+            url = null;
+        }
+        return new GroupWebhook(g.get().getId(), g.get().getName(), teamId, url, g.get().getWebhookType(), ov.emails());
     }
 
     private static String nowIso() {

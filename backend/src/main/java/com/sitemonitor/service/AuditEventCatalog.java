@@ -279,6 +279,7 @@ public final class AuditEventCatalog {
             "NOTIFICATION_GROUP_REASSIGN",
             "NOTIFICATION_GROUP_TEST",    // bildirim grubuna test postası (adres sayıları + sonuç sınıfları; Y2, 2026-12-03)
             "NOTIFICATION_GROUP_UPDATE",
+            "NOTIFICATION_GROUP_WEBHOOK_SAVE",   // grubun Teams / Slack kanalı eklendi / değişti / kaldırıldı (İ3 §9, 2026-12-03)
             "PAGE_DIAGNOSTICS_RUN",       // Sayfa Bütünlüğü izlemesinde uçtan uca tanılama çalıştırıldı (2026-10-05)
             "PAGE_RESOURCE_BUDGET_SAVE",  // Sayfa Bütünlüğü izlemesinin kaynak analizi bütçesi kaydedildi (2026-11, F1)
             "PAGE_RESOURCE_IMAGE_DOWNLOAD", // kaynak analizinin bulduğu bir görsel sunucu üzerinden indirildi (2026-11-14)
