@@ -685,6 +685,17 @@ public final class RetentionCatalog {
                 + "ekleyen / güncelleyenin kullanıcı adı. Takımı yönetenin kararıyla silinir (ASLA otomatik değil); takım silme ve "
                 + "taşıma aynı işlemde siler / taşır, kullanıcı silme üye listesinden çıkarır. Sahibi ya da alıcısı olan takımı "
                 + "yok olmuş satır burada temizlenir."),
+        // ── Kişi yaşam döngüsü (Y2, 2026-12-03) ─────────────────────────────────────────────────────────────────
+        info("ad-account-sync-runs", "ad_account_sync_runs", Mode.BOUNDED, DataClass.PERSONAL,
+                "Gecelik AD hesap eşitlemesi turları: tur başına TEK satır — durum, sayılar, pasife alınan hesapların kullanıcı "
+                + "adı ve nedeni, alan farkı (yalnız alan ADLARI, değer yok). Her turda en yeni 90 tur dışındaki satırlar "
+                + "silinir → en fazla ~90 satır."),
+        orphan("recipient-test-stamps-orphan", "recipient_test_stamps",
+                "(kind = 'GROUP' AND NOT EXISTS (SELECT 1 FROM notification_groups g WHERE g.id = recipient_test_stamps.target_id)) "
+                + "OR (kind = 'TEAM' AND NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = recipient_test_stamps.target_id))",
+                DataClass.OPERATIONAL,
+                "Bildirim grubu / takım adresi test postası damgaları: hedef başına TEK satır (son test ve son başarılı test "
+                + "zamanı, deneyenin adı, sınıf sayıları). Grubu ya da takımı silinmiş satır burada temizlenir."),
         info("schema-table-registry", "schema_table_registry", Mode.BOUNDED, DataClass.OPERATIONAL,
                 "Tablo kayıt defteri (SQL Playground, 2026-09-11): tablo başına TEK satır — ilk görülme anı ve son veri "
                 + "değişimi. Tablo sayısı kadar satır; asla silinmez (silinirse 'oluşturma' bilgisi kaybolur)."),

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useId } from 'react'
-import { Users, Star, Mail, Plus, Trash2, Pencil, History, CircleAlert, BellOff, MailX, UserX } from 'lucide-react'
+import { Users, Star, Mail, Plus, Trash2, Pencil, History, CircleAlert, BellOff, MailX, UserX, Send } from 'lucide-react'
 import { changedFields } from '../../utils/changedFields.js'
 import { api, formatDateSec } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
@@ -17,6 +17,7 @@ import NotificationGroupHistory from './NotificationGroupHistory.jsx'
 import GroupBulkActions from './bulk/GroupBulkActions.jsx'
 import { addCapped } from './bulk/bulkModel.js'
 import ToneBadge from './ToneBadge.jsx'
+import { useRecipientTestMail, stampTime } from './userlife/RecipientTestMail.jsx'
 import HintPopover from '../ui/HintPopover.jsx'
 import MonitorStatsBar from '../MonitorStatsBar.jsx'
 import { usageOf, filterGroups, groupKpis, recipientState, deadGroups, emailCount } from './notifyGroupCleanupModel.js'
@@ -55,6 +56,9 @@ export default function NotificationGroups({ teams = [], systemRole }) {
   const [groups, setGroups] = useState([])
   // Kullanım sayıları (grup id → referans adedi) — null = henüz/okunamadı (rozet "—"; bilinmeyen ≠ kullanılmıyor).
   const [usageCounts, setUsageCounts] = useState(null)
+  // Test postası damgaları (Y2 §10): grup id → { last_at, last_ok_at, … }; null = okunamadı / henüz
+  const [testStamps, setTestStamps] = useState(null)
+  const runRecipientTest = useRecipientTestMail()
   const [stampedCounts, setStampedCounts] = useState(null)
   const [writableTeamIds, setWritableTeamIds] = useState([])
   const [teamEmails, setTeamEmails] = useState({})
@@ -101,6 +105,20 @@ export default function NotificationGroups({ teams = [], systemRole }) {
     } catch { setUsageCounts(null); setStampedCounts(null) }
   }
 
+  async function loadTestStamps(list) {
+    const ids = (list || []).filter((g) => g.active !== false).map((g) => g.id)
+    if (ids.length === 0 || typeof api.notificationGroups.testStamps !== 'function') { setTestStamps(null); return }
+    try {
+      const r = await api.notificationGroups.testStamps({ ids })
+      setTestStamps(r?.success ? (r.data?.groups || {}) : null)
+    } catch { setTestStamps(null) }
+  }
+
+  async function testGroup(g) {
+    const d = await runRecipientTest({ kind: 'group', id: g.id, name: g.name, count: (g.emails ?? []).length })
+    if (d) loadTestStamps(groups)
+  }
+
   async function load() {
     setLoading(true)
     loadUsageCounts()
@@ -108,6 +126,7 @@ export default function NotificationGroups({ teams = [], systemRole }) {
       const res = await api.notificationGroups.list()
       if (res?.success) {
         setGroups(res.data?.groups ?? [])
+        loadTestStamps(res.data?.groups ?? [])
         setWritableTeamIds((res.data?.writable_team_ids ?? []).map(String))
         setTeamEmails(res.data?.team_emails ?? {})
         setLoadError(null)
@@ -461,6 +480,7 @@ export default function NotificationGroups({ teams = [], systemRole }) {
                         {!g.active && <ToneBadge tone="muted" className="line-through">{t('ng.deletedBadge')}</ToneBadge>}
                         {g.active !== false && <UsageBadge count={usageOf(g, usageCounts)} isDefault={g.is_default === true} t={t} />}
                         {g.active !== false && <RecipientBadge state={recipientState(g)} t={t} />}
+                        {g.active !== false && <TestStampBadge stamp={testStamps?.[String(g.id)]} t={t} />}
                       </span>
                     </TableCell>
                     <TableCell className="whitespace-nowrap">{teamMap[String(g.team_id)] ?? `#${g.team_id}`}</TableCell>
@@ -491,6 +511,9 @@ export default function NotificationGroups({ teams = [], systemRole }) {
                           { label: t('ng.histBtn'), icon: <History size={14} />, onClick: () => openHistory(g) },
                           ...(g.can_write ? [
                             { label: t('ng.edit'), icon: <Pencil size={14} />, onClick: () => openEdit(g) },
+                            ...(g.active && (g.emails ?? []).length > 0
+                              ? [{ label: t('rtest.menu'), icon: <Send size={14} />, onClick: () => testGroup(g) }]
+                              : []),
                             ...(g.active && !g.is_default
                               ? [{ label: t('ng.makeDefault'), icon: <Star size={14} />, onClick: () => makeDefault(g) }]
                               : []),
@@ -749,4 +772,18 @@ function UsageBadge({ count, isDefault = false, t }) {
     return <ToneBadge tone="warning" data-slot="ng-usage" data-usage="0"><BellOff aria-hidden="true" /> {t('ng.unused')}</ToneBadge>
   }
   return <ToneBadge tone="neutral" data-slot="ng-usage" data-usage={count}>{t('ng.usageCount', count)}</ToneBadge>
+}
+
+/** Son test postası rozeti (Y2 §10): son BAŞARILI test zamanı; son test sorunluysa uyarı. Hiç test yoksa çizilmez. */
+function TestStampBadge({ stamp, t }) {
+  if (!stamp || !stamp.last_at) return null
+  const okAt = stampTime(stamp.last_ok_at)
+  const lastProblem = !stamp.last_ok_at || stamp.last_ok_at !== stamp.last_at
+  return (
+    <ToneBadge tone={lastProblem ? 'warning' : 'muted'} className="h-auto max-w-full rounded-md text-left whitespace-normal [overflow-wrap:anywhere] overflow-visible" data-slot="ng-test-stamp" data-problem={lastProblem ? 'true' : undefined}>
+      {lastProblem
+        ? (okAt ? t('rtest.stampProblemSince', stampTime(stamp.last_at), okAt) : t('rtest.stampProblem', stampTime(stamp.last_at)))
+        : t('rtest.stampOk', okAt)}
+    </ToneBadge>
+  )
 }

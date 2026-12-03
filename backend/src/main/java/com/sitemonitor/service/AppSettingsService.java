@@ -381,6 +381,10 @@ public class AppSettingsService {
         if (com.sitemonitor.service.techerror.TechErrorReportSettings.isKey(s.key())) {
             com.sitemonitor.service.techerror.TechErrorReportSettings.validate(s.key(), val);
         }
+        // Kişi yaşam döngüsü (Y2, 2026-12-03): AD eşitlemesi cron biçimi ve eşik aralıkları.
+        if (com.sitemonitor.service.adsync.UserLifecycleSettings.isKey(s.key())) {
+            com.sitemonitor.service.adsync.UserLifecycleSettings.validate(s.key(), val);
+        }
         // Nöbet rutinleri görünürlüğü (2026-11-26): takım kimlikleri CSV.
         if (com.sitemonitor.service.oncallroutine.OnCallRoutineVisibility.isTeamIdsKey(s.key())) {
             com.sitemonitor.service.oncallroutine.OnCallRoutineVisibility.validate(s.key(), val);

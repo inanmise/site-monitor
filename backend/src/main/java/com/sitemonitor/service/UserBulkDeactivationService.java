@@ -124,6 +124,17 @@ public class UserBulkDeactivationService {
         this.clock = clock;
     }
 
+    /**
+     * Ayrılış etki analizi (Y2 §5, 2026-12-03) — önizleme satırlarına kişi başı "neyi tek başına taşıyor" özeti ekler.
+     * İsteğe bağlı: bean yoksa önizleme bugünkü gibi (alan yok). Analiz düşerse önizleme yine döner ({@code impact_error}).
+     */
+    private com.sitemonitor.service.userlife.UserImpactService impactService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setImpactService(com.sitemonitor.service.userlife.UserImpactService impactService) {
+        this.impactService = impactService;
+    }
+
     // ── Ölçüt ────────────────────────────────────────────────────────────────
 
     /** Normalize edilmiş ölçüt. {@code teamIds} yalnız {@code scope=teams} iken dolu; {@code inactiveDays} null = süzgeç yok. */
@@ -309,6 +320,7 @@ public class UserBulkDeactivationService {
             if (rows.size() >= MAX_TARGETS) break;
             rows.add(row(u));
         }
+        addImpact(rows, out);
         out.put("targets", rows);
         out.put("targets_truncated", p.total() > MAX_TARGETS);
         Map<String, Object> excluded = new LinkedHashMap<>();
@@ -319,6 +331,41 @@ public class UserBulkDeactivationService {
         out.put("criteria", c.toMap());
         out.put("inactive_cutoff", p.cutoff() == null ? null : ISO_Z.format(p.cutoff()));
         return out;
+    }
+
+    /**
+     * Önizleme satırlarına etki özeti (Y2 §5): KÜME birlikte analiz edilir — "tek kişi" kalan alıcılar kümenin tamamı
+     * çıkarılarak hesaplanır. Satıra {@code impact {critical, warning, info, codes}}, köke {@code impact_summary}; analiz
+     * düşerse {@code impact_error: true} (önizleme yine döner — uyarı bloklamaz).
+     */
+    private void addImpact(List<Map<String, Object>> rows, Map<String, Object> out) {
+        com.sitemonitor.service.userlife.UserImpactService svc = impactService;
+        if (svc == null || rows.isEmpty()) return;
+        try {
+            List<Long> ids = new ArrayList<>();
+            for (Map<String, Object> r : rows) if (r.get("id") instanceof Long id) ids.add(id);
+            var a = svc.analyze(ids);
+            int withCritical = 0, critical = 0, warning = 0;
+            for (Map<String, Object> r : rows) {
+                var ui = r.get("id") instanceof Long id ? a.byUser().get(id) : null;
+                if (ui == null) continue;
+                Map<String, Object> sum = com.sitemonitor.service.userlife.UserImpactService.summaryOf(ui);
+                r.put("impact", sum);
+                int c = (Integer) sum.get("critical");
+                critical += c;
+                warning += (Integer) sum.get("warning");
+                if (c > 0) withCritical++;
+            }
+            Map<String, Object> s = new LinkedHashMap<>();
+            s.put("users_with_critical", withCritical);
+            s.put("critical", critical);
+            s.put("warning", warning);
+            s.put("unreadable", a.unreadable());
+            out.put("impact_summary", s);
+        } catch (RuntimeException e) {
+            log.warn("Toplu pasife alma önizlemesi: etki analizi okunamadı: {}", e.toString());
+            out.put("impact_error", true);
+        }
     }
 
     private static Map<String, Object> row(Candidate u) {

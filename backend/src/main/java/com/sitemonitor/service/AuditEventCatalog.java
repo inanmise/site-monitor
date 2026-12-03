@@ -277,6 +277,7 @@ public final class AuditEventCatalog {
             "NOTIFICATION_GROUP_DEFAULT",
             "NOTIFICATION_GROUP_DELETE",
             "NOTIFICATION_GROUP_REASSIGN",
+            "NOTIFICATION_GROUP_TEST",    // bildirim grubuna test postası (adres sayıları + sonuç sınıfları; Y2, 2026-12-03)
             "NOTIFICATION_GROUP_UPDATE",
             "PAGE_DIAGNOSTICS_RUN",       // Sayfa Bütünlüğü izlemesinde uçtan uca tanılama çalıştırıldı (2026-10-05)
             "PAGE_RESOURCE_BUDGET_SAVE",  // Sayfa Bütünlüğü izlemesinin kaynak analizi bütçesi kaydedildi (2026-11, F1)
@@ -290,6 +291,7 @@ public final class AuditEventCatalog {
             "PLATFORM_CREATE",
             "PLATFORM_DELETE",
             "PLATFORM_UPDATE",
+            "PRIVILEGED_ACCESS_EXPORT",   // Ayrıcalıklı erişim panosu CSV / JSON dışa aktarıldı (satır sayısı; Y2, 2026-12-03)
             "PORT_DIAGNOSTICS_RUN",       // Port izlemesinde uçtan uca tanılama çalıştırıldı (2026-10-05)
             "PUSH_PREFS_UPDATE",          // kişi push tercihlerini (seviye / aileler / dil) değiştirdi (2026-10-04)
             "PUSH_SELF_TEST",             // kişi kendine test push'u gönderdi (2026-10-04)
@@ -358,6 +360,7 @@ public final class AuditEventCatalog {
             "TEAM_MEMBER_REMOVE",
             "TEAM_DELETE",
             "TEAM_UPDATE",
+            "TEAM_EMAIL_TEST",            // takım e-posta adresine test postası (Y2, 2026-12-03)
             "TEAM_BULK_UPDATE",
             "TEAM_WEEKLY_NOTIFICATIONS",
             "TECH_ERROR_CHANNEL_CREATE",  // kanal teknik hata raporu: kanal açıldı (2026-10-13)
@@ -396,6 +399,9 @@ public final class AuditEventCatalog {
             "TOUR_DISMISSED",
             "USER_CREATE",
             "USER_DELETE",
+            "USER_AD_SYNC_DEACTIVATE",    // gece AD eşitlemesi: AD'de kapalı / bulunamayan / süresi dolmuş hesabı pasife aldı (sistem; Y2)
+            "USER_AD_SYNC_ABORT",         // gece AD eşitlemesi eşik aşıldığı için durdu — hiçbir hesap değişmedi (sistem; Y2)
+            "USER_AD_SYNC_RUN",           // yönetici gece AD eşitlemesini elle başlattı (Y2)
             "USER_FIELD_UNLOCK",          // global yönetici: LDAP alan kilidini kaldır (2026-09-30)
             "USER_LDAP_RESYNC",           // yönetici: kullanıcıyı AD'den yeniden eşitle (2026-09-26)
             "USER_PROVISION_FROM_AD",     // yönetici: AD'den kullanıcı çek (giriş olmadan ekle, 2026-11-11)
