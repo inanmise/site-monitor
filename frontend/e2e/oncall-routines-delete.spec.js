@@ -5,7 +5,7 @@
 //     bandı (kim / ne zaman), gün salt okunur; "Restore" → bant kalkar, gün yeniden okunur. Gövdeler / istek sayıları sözleşmeyle.
 //  2) Üye (can_restore yok): bant yalnız bilgi ("your team manager can restore"), düğme yok.
 //  3) "Start afresh": onaylı; şablon görünümüne geçer.
-//  4) Rehber: ilk ziyarette açık, "Hide the guide" → yeniden yüklemede kapalı, tek satırla yeniden açılır; haftalık görev bölümü
+//  4) Rehber: her açılışta kapalı, tek satırla açılır, × kapatır, açık bırakılsa da yeniden yüklemede yine kapalı; haftalık görev bölümü
 //     ve örneği sığar.
 // Her adımda (layoutAudit): sayfa yatay kaymaz, ad / uzun metin kırpılmaz, dokunmatikte hedefler ≥ 40 px. Tam sayfa görüntüsü
 // EN SONDA alınır (fullPage görüntüsü Chromium'un dokunmatik öykünmesini sıfırlar).
@@ -74,21 +74,12 @@ function deletionMock({ initial = null, canRestore = true } = {}) {
   return { box, transform, hooks }
 }
 
-/** Saat sabit (İstanbul 11:41), dil İngilizce; sayfa açılır. `guideClosed` = rehber kapalı başlasın (rehber testi dışında). */
-async function boot(page, { del, search = '', guideClosed = true } = {}) {
+/** Saat sabit (İstanbul 11:41), dil İngilizce; sayfa açılır (rehber her açılışta kapalı gelir). */
+async function boot(page, { del, search = '' } = {}) {
   await page.clock.setFixedTime(new Date(OR_NOW))
-  await page.addInitScript((closed) => {
-    try {
-      localStorage.setItem('site-monitor-lang', 'en')
-      if (closed) {
-        // Rehber kişisel anahtarı: sahip bilinmiyorsa taban, biliniyorsa `:<sahip>` — ikisi de yazılır
-        localStorage.setItem('sm.or.guide', 'closed')
-        const owner = localStorage.getItem('sm.storage.owner')
-        if (owner) localStorage.setItem(`sm.or.guide:${owner}`, 'closed')
-        localStorage.setItem('sm.or.guide:demo', 'closed')
-      }
-    } catch { /* depolama yok */ }
-  }, guideClosed)
+  await page.addInitScript(() => {
+    try { localStorage.setItem('site-monitor-lang', 'en') } catch { /* depolama yok */ }
+  })
   await mockApi(page)
   const st = await mockOncallRoutines(page, del ? { transform: del.transform, hooks: del.hooks } : {})
   await page.goto(`/?tab=oncallroutines${search}`)
@@ -188,10 +179,13 @@ for (const vp of VIEWPORTS) {
       await finish(page, st, `start-fresh-${vp.name}`)
     })
 
-    test('rehber: ilk ziyarette açık, gizle → yeniden yüklemede kapalı, yeniden açılır; haftalık bölüm ve örnek sığar', async ({ page }) => {
+    test('rehber: her açılışta kapalı, göster → açılır, açık bırakıp yeniden yüklemede yine kapalı; haftalık bölüm ve örnek sığar', async ({ page }) => {
       test.setTimeout(90_000)
-      const st = await boot(page, { guideClosed: false })
+      const st = await boot(page)
       const guide = page.locator('[data-slot="or-guide"]')
+      await expect(guide).toHaveAttribute('data-open', 'false')
+      await checkLayout(page, `guide closed ${vp.name}`, PAGE)
+      await guide.locator('[data-slot="or-guide-show"]').click()
       await expect(guide).toHaveAttribute('data-open', 'true')
       await expect(guide).toContainText(tx('or.guide.title'))
       await expect(guide.locator('[data-slot="or-guide-section"]')).toHaveCount(9)
@@ -204,14 +198,14 @@ for (const vp of VIEWPORTS) {
       await expect(guide).toContainText(tx('or.guide.s.weekly.2'))
       await checkLayout(page, `guide weekly ${vp.name}`, '[data-slot="or-guide"]')
 
+      // × kapatır; açık bırakılsa da yeniden yüklemede yine kapalı gelir (durum saklanmaz)
       await guide.locator('[data-slot="or-guide-hide"]').click()
       await expect(guide).toHaveAttribute('data-open', 'false')
+      await guide.locator('[data-slot="or-guide-show"]').click()
+      await expect(guide).toHaveAttribute('data-open', 'true')
       await page.reload()
       await expect(page.locator(`${PAGE}[data-team="${OR_TEAM_ID}"]`)).toBeVisible({ timeout: 30_000 })
       await expect(page.locator('[data-slot="or-guide"]')).toHaveAttribute('data-open', 'false')
-      await checkLayout(page, `guide closed ${vp.name}`, PAGE)
-      await page.locator('[data-slot="or-guide-show"]').click()
-      await expect(page.locator('[data-slot="or-guide"]')).toHaveAttribute('data-open', 'true')
 
       // Şablon düzenleyicide sıklık ipucu
       await page.goto('/?tab=oncallroutines&or_view=template')

@@ -1,7 +1,7 @@
 /**
- * "Nöbet rutini nasıl yapılır?" rehberi (2026-12-02) — Nöbet Rutinleri sayfasının üstünde. İlk ziyarette AÇIK; kişi kapatınca
- * kapalı kalır (kişisel depo `sm.or.guide`, `sm.or.` öneki kişisel → çıkışta silinir, kullanıcı tercihlerine yansıtılmaz) ve
- * tek satırlık "Rehberi göster" ile yeniden açılır.
+ * "Nöbet rutini nasıl yapılır?" rehberi (2026-12-02) — Nöbet Rutinleri sayfasının üstünde. Sayfa her açıldığında KAPALI gelir
+ * (kullanıcı kararı 2026-12-03); tek satırlık "Rehberi göster" açar, sağ üstteki × kapatır. Açık / kapalı durumu hiçbir yerde
+ * saklanmaz — o ziyaret boyunca geçerlidir.
  *
  * İçerik kodla birebir: haftalık görevin son günü ve kapanışı (OnCallRoutineCalendar.weeklyDueDay, iş kapanışı), atlama nedeni
  * 3–300, 7 günlük düzenleme penceresi, 16:30 / 17:30 varsayılan hatırlatmalar, silme / geri getirme kuralları. Kural değişirse
@@ -15,11 +15,7 @@ import { useT } from '../../i18n/index.jsx'
 import { Button } from '@/components/shadcn/button'
 import { Card } from '@/components/shadcn/card'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/shadcn/accordion'
-import { personalKey } from '../../utils/personalStorage.js'
 import { SHORTCUTS_EVENT } from '../../utils/keyboardShortcuts.js'
-
-/** Depo anahtarının tabanı (kişisel önek `sm.or.`). Değer `closed` = kapalı; yok / başka = açık. */
-export const GUIDE_KEY = 'sm.or.guide'
 
 /** Rehber bölümleri ve her bölümün madde sayısı (anahtar `or.guide.s.<id>.<n>`, başlık `or.guide.s.<id>.title`). */
 export const GUIDE_SECTIONS = Object.freeze([
@@ -34,30 +30,11 @@ export const GUIDE_SECTIONS = Object.freeze([
   { id: 'delete', items: 5 },
 ])
 
-export function readGuideOpen() {
-  try {
-    return globalThis.localStorage?.getItem(personalKey(GUIDE_KEY)) !== 'closed'
-  } catch {
-    return true
-  }
-}
-
-function writeGuideOpen(open) {
-  try {
-    const k = personalKey(GUIDE_KEY)
-    if (open) globalThis.localStorage?.removeItem(k)
-    else globalThis.localStorage?.setItem(k, 'closed')
-  } catch { /* depo kapalı — yalnız bu oturumda */ }
-}
-
 export default function RoutineGuide() {
   const t = useT()
-  const [open, setOpen] = useState(readGuideOpen)
-
-  const set = useCallback((v) => {
-    setOpen(v)
-    writeGuideOpen(v)
-  }, [])
+  // Her açılışta kapalı; durum saklanmaz (eski sürümün `sm.or.guide` kaydı kişisel depodadır, çıkışta silinir)
+  const [open, setOpen] = useState(false)
+  const set = useCallback((v) => setOpen(v), [])
 
   if (!open) {
     return (

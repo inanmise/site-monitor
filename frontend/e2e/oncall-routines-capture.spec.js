@@ -142,8 +142,6 @@ async function boot(page, context) {
   await context.addInitScript(() => {
     try {
       localStorage.setItem('site-monitor-lang', 'en')
-      localStorage.setItem('sm.or.guide', 'closed')
-      localStorage.setItem('sm.or.guide:demo', 'closed')
     } catch { /* depolama yok */ }
   })
   await mockDisplayCapture(context)
