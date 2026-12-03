@@ -13,7 +13,7 @@ describe('PageHeader', () => {
     )
     const header = document.querySelector('[data-slot="page-header"]')
     expect(header?.tagName).toBe('HEADER')
-    expect(screen.getByRole('heading', { level: 2, name: 'Genel Bakış' })).toHaveAttribute('data-slot', 'page-title')
+    expect(screen.getByRole('heading', { level: 1, name: 'Genel Bakış' })).toHaveAttribute('data-slot', 'page-title')
     expect(screen.getByText('Bir bakışta durum')).toHaveAttribute('data-slot', 'page-description')
     expect(screen.getByTestId('meta-chip').closest('[data-slot="page-meta"]')).not.toBeNull()
     // İkon yalnız süs: erişilebilirlik ağacında yok (aria-hidden)

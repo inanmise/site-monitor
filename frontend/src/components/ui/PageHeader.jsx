@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils'
  *
  * Props:
  *  - icon: lucide bileşeni (ikon kutusu; telefonda gizli — yer dar)
- *  - title, description: metin (title zorunlu; h2 — sayfa hiyerarşisi App başlığının altında)
+ *  - title, description: metin (title zorunlu; h1 — sayfanın tek h1'i, D3 2026-12-03; önceden h2)
  *  - meta: React düğümü — Badge/çip listesi (opsiyonel)
  *  - actions: React düğümü — Button'lar (opsiyonel)
  *  - children: başlığın ALTINA tam genişlik ek içerik (ör. uyarı şeridi)
@@ -34,7 +34,10 @@ export default function PageHeader({ icon: Icon, title, description, meta, actio
             </span>
           )}
           <div className="min-w-0">
-            <h2 data-slot="page-title" className="text-xl leading-tight font-bold tracking-tight sm:text-2xl">{title}</h2>
+            {/* h1 (D3, 2026-12-03, öneri 14): sayfanın TEK h1'i — görünüm aynı (boy / kalınlık sınıflardan). Klavyeyle sekme
+                değişince odak buraya gelir (utils/pageFocus — geçici tabindex); odak halkası yalnız klavye odağında. */}
+            <h1 data-slot="page-title"
+              className="rounded-sm text-xl leading-tight font-bold tracking-tight outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:text-2xl">{title}</h1>
             {description && (
               <p data-slot="page-description" className="mt-0.5 max-w-[78ch] text-sm text-muted-foreground">{description}</p>
             )}
