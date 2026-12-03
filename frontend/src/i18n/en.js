@@ -33517,13 +33517,13 @@ export const EN = {
   "alh.relatedOpenLink": "Alert #{0}",
   "alh.failureClass": "Failure type",
   "alh.failureFirstStep": "First step",
-  "userpush.ackNotice": "Push to recipients when an alert is acknowledged",
+  "userpush.ackNotice": "Notify the others who got the push when an alert is acknowledged",
   "userpush.ackNoticeHint": "When someone acknowledges an alert, the people who already got its push receive an \"X acknowledged\" push (not the person who acknowledged). No e-mail is sent; personal push rules (quiet hours, snooze, type filter) apply as usual.",
-  "help.set.site.monitor.userpush.ack-notice": "What it does: When an alert is acknowledged, the people who got its open / escalation / reminder push receive a short \"acknowledged\" push; the person who acknowledged and their other accounts are left out.\nBenefit: When 3–4 people get the same alert at night and one starts working on it, the others do not start the same work again.\nRecommended value: false (default, today's behaviour). true for teams with several people on call. No e-mail is sent; every decision is written to the notification log.",
+  "help.set.site.monitor.userpush.ack-notice": "What it does: When an alert is acknowledged, the people who got its open / escalation / reminder push receive a short \"acknowledged\" push; the person who acknowledged and their other accounts are left out.\nBenefit: When 3–4 people get the same alert at night and one starts working on it, the others do not start the same work again.\nRecommended: false (default, today's behaviour). true for teams with several people on call. No e-mail is sent; every decision is written to the notification log.",
   "userpush.trigger.ACK": "Acknowledged",
   "logtrig.ACK_NOTICE": "Acknowledgement notice",
   "alh.trigger.ackNotice": "Acknowledgement Notice",
   "general.lbl.site.monitor.notify.failure-class": "Failure class and first step in notifications",
-  "help.set.site.monitor.notify.failure-class": "What it does: Adds \"Failure type: TLS — trust chain (TLS phase) · First step: …\" to the e-mail of an access / connection alert, a short label to the end of the push, and the same label to the 24/7 mail and the central alarm feed. The label is the same classification as in Check History.\nBenefit: Instead of \"unreachable\" it shows at a glance whether it is DNS, the connection, TLS or the HTTP status, so it is clear who should look (network / application / certificate).\nRecommended value: false (default, today's behaviour). Once on, only alerts of new sweeps carry the class; the mail of an alert without a known cause does not change.",
+  "help.set.site.monitor.notify.failure-class": "What it does: Adds \"Failure type: TLS — trust chain (TLS phase) · First step: …\" to the e-mail of an access / connection alert, a short label to the end of the push, and the same label to the 24/7 mail and the central alarm feed. The label is the same classification as in Check History.\nBenefit: Instead of \"unreachable\" it shows at a glance whether it is DNS, the connection, TLS or the HTTP status, so it is clear who should look (network / application / certificate).\nRecommended: false (default, today's behaviour). Once on, only alerts of new sweeps carry the class; the mail of an alert without a known cause does not change.",
   // ── İ1 sonu
 }

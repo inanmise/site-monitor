@@ -199,6 +199,8 @@ function QuickMaintenanceDialog({ target, initialMinutes, preview, onRetry, onEn
   const [serverError, setServerError] = useState(null)
   const [saving, setSaving] = useState(false)
   const alive = useRef(true)
+  // Çift tıklama iki pencere başlatmasın: durum güncellemesi bir sonraki çizime kadar görünmez, kilit ref ile tutulur
+  const savingRef = useRef(false)
   useEffect(() => () => { alive.current = false }, [])
 
   const ok = preview.kind === 'ok'
@@ -209,6 +211,7 @@ function QuickMaintenanceDialog({ target, initialMinutes, preview, onRetry, onEn
       : (preview.message || t('qm.reason.scope'))
 
   async function submit() {
+    if (savingRef.current) return
     const e = {}
     const m = Number(minutes)
     if (minutes === '' || !Number.isInteger(m) || m < 1) e.duration = t('mw.durationRequired')
@@ -217,13 +220,14 @@ function QuickMaintenanceDialog({ target, initialMinutes, preview, onRetry, onEn
     setErrors(e)
     if (Object.keys(e).length) return
     setServerError(null)
+    savingRef.current = true
     setSaving(true)
     let res = null
     try {
       res = await api.monitoring.maintenance.quick(quickBody({
         target, minutes: m, note, name: quickWindowName(t('qm.namePrefix'), target.name),
       }))
-    } catch { res = null }
+    } catch { res = null } finally { savingRef.current = false }
     if (!alive.current) return
     setSaving(false)
     if (res?.success) { onStarted(res, m); return }
@@ -246,7 +250,8 @@ function QuickMaintenanceDialog({ target, initialMinutes, preview, onRetry, onEn
         </Button>
       </>}>
       {serverError && <AlertBanner tone="danger" role="alert" title={t('qm.startFailed')}>{serverError}</AlertBanner>}
-      {blocked && <AlertBanner tone="warning" data-slot="quick-maintenance-blocked">{blockText}</AlertBanner>}
+      {/* AlertBanner data-* özniteliklerini geçirmez — kanca saran öğede */}
+      {blocked && <div data-slot="quick-maintenance-blocked" className="mb-3"><AlertBanner tone="warning">{blockText}</AlertBanner></div>}
       <p className="mt-0 mb-3 text-[0.86em] text-muted-foreground">{t('qm.hint')}</p>
 
       <div data-slot="quick-maintenance-target" className="mb-3.5 rounded-lg border bg-muted/30 px-3.5 py-2.5 text-sm">
@@ -258,7 +263,7 @@ function QuickMaintenanceDialog({ target, initialMinutes, preview, onRetry, onEn
       </div>
 
       {ok && preview.active.length > 0 && (
-        <AlertBanner tone="info" data-slot="quick-maintenance-already">
+        <div data-slot="quick-maintenance-already" className="mb-3"><AlertBanner tone="info">
           <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
             {preview.active.slice(0, 3).map((w) => {
               const end = parseIso(w.end_at)
@@ -274,7 +279,7 @@ function QuickMaintenanceDialog({ target, initialMinutes, preview, onRetry, onEn
               )
             })}
           </ul>
-        </AlertBanner>
+        </AlertBanner></div>
       )}
 
       <DurationPicker label={t('mw.durationLabel')} minutes={minutes} onChange={setMinutes} error={errors.duration} />

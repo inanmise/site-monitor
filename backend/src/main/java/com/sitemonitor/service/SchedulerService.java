@@ -806,7 +806,6 @@ public class SchedulerService {
                 .orElse(false);
     }
 
-    /** İki kanal bayrağını birlikte uygular — çağrı yerlerinde tek sarmalayıcı kalsın. */
     /**
      * İ1 madde 6 (2026-12-03): ham sonuçtaki arıza sınıfını ({@code failure_reason} + {@code failure_detail}) şekillenmiş
      * sonuca taşır — YALNIZ ham sonuç taşıyorsa (eski sürüm işçisi / sınıfsız sonuç → çıktı birebir eskisi).
@@ -840,6 +839,7 @@ public class SchedulerService {
         }
     }
 
+    /** İki kanal bayrağını birlikte uygular — çağrı yerlerinde tek sarmalayıcı kalsın. */
     static Map<String, Object> chanCtx(Map<String, Object> ctx, Boolean notifyEmail, Boolean notifyWebhook) {
         return mailCtx(pushCtx(ctx, notifyWebhook), notifyEmail);
     }

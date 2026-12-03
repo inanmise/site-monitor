@@ -33550,7 +33550,7 @@ export const TR = {
   "alh.relatedOpenLink": "Alarm #{0}",
   "alh.failureClass": "Hata türü",
   "alh.failureFirstStep": "İlk adım",
-  "userpush.ackNotice": "Alarm sahiplenilince alanlara push gönder",
+  "userpush.ackNotice": "Alarm sahiplenilince push'u almış diğer kişilere bildir",
   "userpush.ackNoticeHint": "Bir alarmı biri sahiplendiğinde, o alarmın push'unu daha önce almış kişilere \"X sahiplendi\" push'u gider (sahiplenen hariç). E-posta gönderilmez; kişisel push kuralları (sessiz saat, erteleme, tür süzgeci) aynen uygulanır.",
   "help.set.site.monitor.userpush.ack-notice": "Ne işe yarar: Bir alarm sahiplenildiğinde, o alarmın açılış / tırmanma / hatırlatma push'unu almış kişilere kısa bir \"sahiplenildi\" push'u gönderir; sahiplenen kişi ve aynı kişinin diğer hesapları hariç.\nFaydası: Gece aynı alarmı alan 3–4 kişiden biri işe başlayınca diğerleri aynı işe ikinci kez başlamaz.\nÖnerilen değer: false (varsayılan, bugünkü davranış). Nöbetçi ekipler çoksa true. E-posta gönderilmez; her karar bildirim günlüğüne yazılır.",
   "userpush.trigger.ACK": "Sahiplenildi",

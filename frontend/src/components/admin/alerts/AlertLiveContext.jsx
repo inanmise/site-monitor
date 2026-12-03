@@ -96,9 +96,10 @@ export function AlertLiveCard({ alert: a, extra, onChecked, className }) {
     setBusy(true)
     setResult(null)
     let res = null
-    try { res = await api.monitoring[fn](monitorRef.monitorId) } catch { res = null }
+    try { res = await api.monitoring[fn](monitorRef.monitorId) } catch { res = null } finally {
+      if (alive.current) setBusy(false)
+    }
     if (!alive.current) return
-    setBusy(false)
     if (res?.success) {
       setResult({ ok: true, text: t('alh.live.checked') })
       onChecked?.()
