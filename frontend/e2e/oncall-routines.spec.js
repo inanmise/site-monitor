@@ -3,6 +3,7 @@
 //  1) Bugün: başlık sayacı (1/5, 1 gecikmiş), önceki iş günü bandı, 6 bağlantılı görev + "Tümünü aç", gecikme rozeti, canlı
 //     sayaç tonları; tıkla işaretle, (dizüstü) j / k / x kısayolları, hızlı not çipi (800 ms sonra kaydedilir, Esc kapatır),
 //     "Atla…" gerekçesiyle; alt çubuk sayacı.
+// 1b) Bağlantılar: tarayıcı bir tıklamada yalnız ilkini açar → "Sıradakini aç" kalan beşi gerçek yeni sekmede birer birer açar.
 //  2) Sorun: görev satırından sorun kutusu, PNG YAPIŞTIRILIR, kayıt + görselin ayrı yüklenmesi, görev "yapıldı" olur.
 //  3) Bölümü tamamla + Geri al (toplu istek iki yönde), yapışkan alt çubuk son görevi örtmez, günü tamamla penceresi
 //     (bekleyen 4 görev → atlama gerekçesi zorunlu) → COMPLETED_PARTIAL.
@@ -209,6 +210,54 @@ for (const vp of VIEWPORTS) {
       await expect(bar).not.toContainText(tx('or.bar.overdue', 1))
 
       await finish(page, st, `or-today-${vp.name}`)
+    })
+
+    test('bağlantılar: tarayıcı bir tıklamada yalnız ilkini açarsa "Sıradakini aç" kalanları birer birer açar', async ({ page }) => {
+      test.setTimeout(120_000)
+      // Gerçek tarayıcının açılır pencere kuralı: tıklamanın İLK window.open'ı açılır, aynı tıklamadaki ötekiler null döner.
+      // (Playwright Chromium'u açılır pencere engeli kapalı başlatır; davranış burada taklit edilir.)
+      await page.addInitScript(() => {
+        window.__orOpened = []
+        let lastClick = -1
+        let clicks = 0
+        window.addEventListener('click', () => { clicks += 1 }, true)
+        window.open = (url) => {
+          if (clicks === lastClick) return null
+          lastClick = clicks
+          window.__orOpened.push(String(url))
+          return { opener: window }
+        }
+      })
+      // Sıradaki bağlantı gerçek <a target="_blank">: yeni sekme açılır, dış adres yanıtlanır
+      await page.context().route(/^https:\/\/[^/]*example\.internal\//, (r) => r.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>dış</title>' }))
+      const st = await openRoutines(page)
+      const alarm = row(page, dayKey('t-alarm'))
+      await alarm.locator('[data-slot="or-task-open-links"]').click()
+      await expect.poll(() => page.evaluate(() => window.__orOpened.length)).toBe(1)
+      const box = alarm.locator('[data-slot="or-links-blocked"]')
+      await expect(box).toHaveAttribute('data-left', '5')
+      await expect(box).toContainText(tx('or.task.popupBlocked', 5))
+      await expect(box).toContainText(tx('or.task.popupAllow'))
+      const next = box.locator('[data-slot="or-links-next"]')
+      await expect(next).toContainText(tx('or.task.openNext', 2, 6, ''))
+      await checkLayout(page, `links blocked ${vp.name}`, PAGE)
+      await expectInViewport(next, vp, 'open next')
+
+      // Her tıklama bir sonrakini GERÇEK yeni sekmede açar; liste biter, kutu kaybolur
+      const hrefs = await page.evaluate(() => [...document.querySelectorAll('[data-slot="or-task"][data-key*="t-alarm"] [data-slot="or-task-link"]')].map((a) => a.href))
+      for (let i = 1; i < 6; i += 1) {
+        await expect(next).toHaveAttribute('href', hrefs[i])
+        const popup = page.context().waitForEvent('page')
+        await next.click()
+        const p = await popup
+        await p.waitForLoadState('domcontentloaded')
+        expect(p.url()).toBe(hrefs[i])
+        await p.close()
+      }
+      await expect(box).toHaveCount(0)
+      // "Sıradakini aç" window.open kullanmaz: toplam yine bir
+      expect(await page.evaluate(() => window.__orOpened.length)).toBe(1)
+      await finish(page, st, `or-links-${vp.name}`)
     })
 
     test('sorun: satırdan aç, görsel yapıştır, kaydet + görseli yükle', async ({ page }) => {

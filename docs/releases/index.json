@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-03T04:05:48Z",
+  "generatedAt": "2026-12-03T07:05:24Z",
   "repo": "inanmise/site-monitor",
-  "count": 883,
+  "count": 884,
   "releases": [
+    {
+      "version": "20.232.1",
+      "tag": "v20.232.1",
+      "releasedAt": "2026-12-03T07:05:16Z",
+      "commit": "39aa78e277b8649319e23f452a65d081db9034fc",
+      "prevVersion": "20.232.0",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 1,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "docs",
+          "scope": null,
+          "breaking": false,
+          "sha": "39aa78e2",
+          "subject": "kılavuzda marka adı \"Site Monitor\", eksik nokta düzeltildi"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "d0d9b4c3",
+          "subject": "nöbet rutini \"Tümünü aç\" engellenen bağlantıları kaybetmez — \"Sıradakini aç\" ile birer birer açılır"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.232.0",
       "tag": "v20.232.0",

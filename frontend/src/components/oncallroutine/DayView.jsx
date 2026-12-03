@@ -454,7 +454,7 @@ export default function DayView({
     note: (k) => { if (!k) return false; setPanel({ key: k, panel: 'note' }) },
     problem: (k) => { if (!k || !editable) return false; setPanel({ key: k, panel: 'problem' }) },
     skip: (k) => { if (!k || !editable) return false; setPanel({ key: k, panel: 'skip' }) },
-    links: (k) => { const it = k && findItem(sheetRef.current, k); if (!it?.links?.length) return false; openAllLinks(it.links) },
+    links: (k) => { const it = k && findItem(sheetRef.current, k); if (!it?.links?.length) return false; openAllLinks(it.links, globalThis.window, k) },
     section: (k) => {
       if (!k) return false
       for (const g of sheetRef.current?.groups || []) for (const s of g.sections || []) {

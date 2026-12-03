@@ -516,11 +516,101 @@ describe('DayView — bağlantılar ve canlı sayaçlar', () => {
     expect(openSpy.mock.calls.every((c) => c[1] === '_blank')).toBe(true)
     expect(slot('or-links-blocked', row(KEY.dash))).toBeNull()
 
+    // Hiçbiri açılamazsa (site için yeni sekme tümüyle engelli) bütün bağlantılar sırada kalır
     openSpy.mockImplementation(() => null)
     fireEvent.click(btn)
     const blocked = slot('or-links-blocked', row(KEY.dash))
     expect(blocked).not.toBeNull()
-    expect(blocked.textContent).toContain(TR['or.task.popupBlocked'])
+    expect(blocked.textContent).toContain(TR['or.task.popupBlockedAll'])
+    expect(blocked.getAttribute('data-left')).toBe('6')
+    expect(slot('or-links-next', blocked).getAttribute('href')).toBe(sixLinks()[0].url)
+  })
+
+  it('tarayıcı bir tıklamada yalnız ilkini açarsa kalanlar "Sıradakini aç" ile birer birer açılır; liste bitince odak "Tümünü aç"a döner', async () => {
+    renderDay()
+    await loaded()
+    // Gerçek tarayıcı davranışı: tıklamanın ilk window.open'ı açılır, aynı tıklamadaki ötekiler null döner
+    let first = true
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => { if (first) { first = false; return {} } return null })
+    const btn = within(row(KEY.dash)).getByRole('button', { name: tr('or.task.openAll', 6) })
+    fireEvent.click(btn)
+    expect(openSpy).toHaveBeenCalledTimes(6)
+    const box = slot('or-links-blocked', row(KEY.dash))
+    expect(box.getAttribute('data-left')).toBe('5')
+    expect(box.textContent).toContain(tr('or.task.popupBlocked', 5))
+    expect(box.textContent).toContain(TR['or.task.popupAllow'])
+    const links = sixLinks()
+    // Sıradaki GERÇEK bir bağlantıdır (tarayıcı engellemez): yeni sekme, noopener
+    let next = slot('or-links-next', row(KEY.dash))
+    expect(next.tagName).toBe('A')
+    expect(next.getAttribute('href')).toBe(links[1].url)
+    expect(next).toHaveAttribute('target', '_blank')
+    expect(next.getAttribute('rel')).toContain('noopener')
+    expect(next.textContent).toContain(tr('or.task.openNext', 2, 6, links[1].label))
+    await waitFor(() => expect(document.activeElement).toBe(next))
+    // Tıklamayı jsdom gezinmesi sanmasın: varsayılan davranış yalnız bu testte durdurulur
+    const stopNav = (e) => e.preventDefault()
+    document.addEventListener('click', stopNav)
+    try {
+      for (let i = 2; i < 6; i += 1) {
+        const clicked = slot('or-links-next', row(KEY.dash))
+        fireEvent.click(clicked)
+        // Tarayıcı bağlantıyı olay BİTTİKTEN sonra izler: href tıklama olayı içinde DEĞİŞMEZ (yoksa sonraki adres açılırdı)
+        expect(clicked.getAttribute('href')).toBe(links[i - 1].url)
+        await waitFor(() => expect(slot('or-links-next', row(KEY.dash)).getAttribute('href')).toBe(links[i].url))
+        expect(slot('or-links-next', row(KEY.dash)).textContent).toContain(tr('or.task.openNext', i + 1, 6, links[i].label))
+      }
+      expect(slot('or-links-blocked', row(KEY.dash)).getAttribute('data-left')).toBe('1')
+      expect(slot('or-links-blocked', row(KEY.dash)).textContent).toContain(tr('or.task.popupBlocked.one', 1))
+      // Çift tıklama aynı adresi iki kez düşürmez (ikinci tıklama hâlâ aynı adresi gösterir)
+      const last = slot('or-links-next', row(KEY.dash))
+      fireEvent.click(last)
+      fireEvent.click(last)
+    } finally {
+      document.removeEventListener('click', stopNav)
+    }
+    await waitFor(() => expect(slot('or-links-blocked', row(KEY.dash))).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(btn))
+    // "Sıradakini aç" window.open çağırmaz (gerçek bağlantı): toplam yine 6
+    expect(openSpy).toHaveBeenCalledTimes(6)
+  })
+
+  it('"Kapat" sıradaki listesini kapatır; hepsi açılırsa liste hiç çıkmaz', async () => {
+    renderDay()
+    await loaded()
+    let first = true
+    vi.spyOn(window, 'open').mockImplementation(() => { if (first) { first = false; return {} } return null })
+    fireEvent.click(within(row(KEY.dash)).getByRole('button', { name: tr('or.task.openAll', 6) }))
+    expect(slot('or-links-blocked', row(KEY.dash))).not.toBeNull()
+    fireEvent.click(slot('or-links-blocked-close', row(KEY.dash)))
+    expect(slot('or-links-blocked', row(KEY.dash))).toBeNull()
+  })
+
+  it('klavye kısayolu (o) açamadığı bağlantıları o satırın "Sıradakini aç"ına iletir; başka satır etkilenmez', async () => {
+    renderDay()
+    await loaded()
+    let first = true
+    vi.spyOn(window, 'open').mockImplementation(() => { if (first) { first = false; return {} } return null })
+    const { openAllLinks } = await import('../components/oncallroutine/TaskRow.jsx')
+    act(() => { openAllLinks(sixLinks(), window, KEY.dash) })
+    const box = slot('or-links-blocked', row(KEY.dash))
+    expect(box).not.toBeNull()
+    expect(box.getAttribute('data-left')).toBe('5')
+    expect(slot('or-links-next', box).getAttribute('href')).toBe(sixLinks()[1].url)
+    expect(document.querySelectorAll('[data-slot="or-links-blocked"]')).toHaveLength(1)
+  })
+
+  it('sayfada "o" tuşu odaktaki görevin bağlantılarını açar, açılamayanları o satırda "Sıradakini aç"a koyar', async () => {
+    renderDay()
+    await loaded()
+    let first = true
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => { if (first) { first = false; return {} } return null })
+    act(() => { document.querySelector(`[data-slot="or-task-check"][data-key="${KEY.dash}"]`).focus() })
+    fireEvent.keyDown(window, { key: 'o' })
+    expect(openSpy).toHaveBeenCalledTimes(6)
+    const box = slot('or-links-blocked', row(KEY.dash))
+    expect(box).not.toBeNull()
+    expect(box.getAttribute('data-left')).toBe('5')
   })
 
   it('sayaç çipleri: değer + ton; okunamayan "—" nötr; kısmi "≥ n"; gizli çizilmez', async () => {

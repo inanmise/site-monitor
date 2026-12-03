@@ -1,11 +1,12 @@
 /**
  * Nöbet Rutinleri — görev satırı. Hızlı akış: kutuya (ya da başlığa) tek tık = yapıldı ↔ bekliyor; not, sorun ve atlama
- * satırın İÇİNDE açılır (pencere yok). Bağlantılar çip, "Tümünü aç" hepsini yeni sekmede açar (açılır pencere engeli
- * satırın altında söylenir). Yapılan görev üstü çizilmez, renkli şerit yoktur: onay işareti + soluk başlık.
+ * satırın İÇİNDE açılır (pencere yok). Bağlantılar çip, "Tümünü aç" hepsini yeni sekmede açmayı dener; tarayıcı bir
+ * tıklamada yalnız bir yeni sekmeye izin verdiğinden açılamayanlar satırın altında "Sıradakini aç" ile birer birer açılır.
+ * Yapılan görev üstü çizilmez, renkli şerit yoktur: onay işareti + soluk başlık.
  *
  * `memo` + kararlı işlevler: bir satırda işaret ya da yazı diğer satırları yeniden çizmez.
  */
-import { memo, useId, useRef, useState } from 'react'
+import { memo, useEffect, useId, useRef, useState } from 'react'
 import {
   CircleCheck, ExternalLink, StickyNote, TriangleAlert, History, PencilLine, SkipForward, Eraser, CircleAlert, Clock3,
   Undo2, Ban,
@@ -69,21 +70,44 @@ export function returnFocusToRow(key, doc = globalThis.document) {
 /** Açıklama uzun mu ("Devamı" düğmesi). */
 const longText = (s) => !!s && (s.length > 220 || s.split('\n').length > 3)
 
+/** Klavye kısayolu (`o`) açamadığı bağlantıları satıra bu olayla iletir: `{ key, links: [{ href, label }], total }`. */
+export const LINKS_BLOCKED_EVENT = 'sm:or-links-blocked'
+
+/** Bağlantı listesinin imzası: şablon değişince bekleyen "sıradaki" listesi eski bağlantılarla kalmaz. */
+const linksSignature = (links) => (links || []).map((l) => String(l?.url ?? '')).join('\n')
+
 /**
- * Bütün bağlantıları açar. `window.open(url, '_blank')` engellenirse null döner (noopener ile her zaman null döndüğü için
- * kullanılmaz; açılan pencerenin `opener`'ı elle kesilir). Dönüş: engellenen bağlantı sayısı.
+ * Bütün bağlantıları yeni sekmede açmayı dener; açılamayanları SIRASIYLA döner (`{ href, label }`).
+ * Tarayıcılar bir tıklamada yalnız BİR yeni sekmeye izin verir: ilki açılır, aynı tıklamadaki ötekiler açılır pencere
+ * sayılıp engellenir (`window.open` null döner). Site için açılır pencere izni verildiyse hepsi açılır. `noopener` ile
+ * `window.open` her zaman null döndüğünden kullanılmaz; açılan pencerenin `opener`'ı elle kesilir.
  */
-export function openAllLinks(links, win = globalThis.window) {
-  let blocked = 0
+export function openLinks(links, win = globalThis.window) {
+  const blocked = []
   for (const l of links || []) {
     const href = safeHref(l?.url, ['http:', 'https:'])
     if (!href) continue
     let w = null
     try { w = win.open(href, '_blank') } catch { w = null }
-    if (!w) { blocked += 1; continue }
+    if (!w) { blocked.push({ href, label: linkLabel(l) }); continue }
     try { w.opener = null } catch { /* çapraz köken */ }
   }
   return blocked
+}
+
+/**
+ * Klavye kısayolunun yolu: bağlantıları açmayı dener, `key` verilirse açılamayanları o satıra iletir (satır
+ * "Sıradakini aç"ı gösterir). Dönüş: engellenen bağlantı sayısı.
+ */
+export function openAllLinks(links, win = globalThis.window, key = null) {
+  const blocked = openLinks(links, win)
+  if (key && blocked.length) {
+    const total = (links || []).filter((l) => safeHref(l?.url, ['http:', 'https:'])).length
+    try {
+      win.dispatchEvent(new CustomEvent(LINKS_BLOCKED_EVENT, { detail: { key, links: blocked, total, sig: linksSignature(links) } }))
+    } catch { /* olay gönderilemedi: yalnız engellenen sayısı döner */ }
+  }
+  return blocked.length
 }
 
 function TaskRowImpl({
@@ -95,7 +119,10 @@ function TaskRowImpl({
   const uid = useId()
   const key = keyOf(item)
   const [descOpen, setDescOpen] = useState(false)
-  const [blocked, setBlocked] = useState(0)
+  // Açılamayan bağlantılar (sıradaki önde): { links: [{ href, label }], total, sig }
+  const [pending, setPending] = useState(null)
+  const openAllRef = useRef(null)
+  const nextRef = useRef(null)
   const [skipText, setSkipText] = useState('')
   const [skipErr, setSkipErr] = useState(null)
   const skipRef = useRef(null)
@@ -104,6 +131,52 @@ function TaskRowImpl({
   const skipped = item.state === 'SKIPPED'
   const missed = item.state === 'MISSED'
   const links = Array.isArray(item.links) ? item.links : []
+  const sig = linksSignature(links)
+  // Şablon değiştiyse eski "sıradaki" listesi gösterilmez
+  const queue = pending && pending.sig === sig && pending.links.length ? pending : null
+
+  // Klavye kısayolu (`o`) bu satırın bağlantılarını açamadıysa sıradaki listesi buradan gösterilir
+  useEffect(() => {
+    const onBlocked = (e) => {
+      const d = e?.detail
+      if (!d || d.key !== key || !Array.isArray(d.links) || !d.links.length) return
+      setPending({ links: d.links, total: d.total || d.links.length, sig: d.sig })
+    }
+    window.addEventListener(LINKS_BLOCKED_EVENT, onBlocked)
+    return () => window.removeEventListener(LINKS_BLOCKED_EVENT, onBlocked)
+  }, [key])
+
+  const openAll = () => {
+    const blockedLinks = openLinks(links)
+    if (!blockedLinks.length) { setPending(null); return }
+    const total = links.filter((l) => safeHref(l?.url, ['http:', 'https:'])).length
+    setPending({ links: blockedLinks, total, sig })
+    // Odak "Sıradakini aç"a: Enter ile hemen sıradaki açılır
+    setTimeout(() => nextRef.current?.focus?.(), 0)
+  }
+  // Sıradaki bağlantı gerçek bir bağlantıdır (tarayıcı engellemez); tıklanınca listeden düşer
+  // Tarayıcı bağlantıyı tıklama olayı BİTTİKTEN sonra izler: liste olay içinde ilerlerse (React aynı olayda yeniden çizer)
+  // `href` o an değişir ve bir SONRAKİ adres açılırdı. Bu yüzden bir sonraki göreve bırakılır; çift tıklama aynı adresi
+  // iki kez düşürmesin diye yalnız tıklanan adres hâlâ öndeyse ilerlenir.
+  const openedNext = (e) => {
+    const href = e?.currentTarget?.getAttribute?.('href')
+    setTimeout(() => {
+      setPending((p) => {
+        if (!p || !p.links.length || p.links[0].href !== href) return p
+        const rest = p.links.slice(1)
+        return rest.length ? { ...p, links: rest } : null
+      })
+    }, 0)
+  }
+  // Liste kapanınca (son bağlantı açıldı ya da "Kapat") odak kaybolan düğmede kalmaz: "Tümünü aç"a döner
+  const hadQueue = useRef(false)
+  useEffect(() => {
+    if (hadQueue.current && !queue) {
+      const a = document.activeElement
+      if (!a || a === document.body || !a.isConnected) openAllRef.current?.focus?.()
+    }
+    hadQueue.current = !!queue
+  }, [queue])
   const sigKeys = Array.isArray(item.signals) ? item.signals : []
   const problems = Number(item.problems_open) || 0
   const hasNote = !!(item.note && String(item.note).trim())
@@ -217,19 +290,43 @@ function TaskRowImpl({
                 )
               })}
               {links.length > 1 && (
-                <Button type="button" variant="ghost" size="sm" data-slot="or-task-open-links"
+                <Button ref={openAllRef} type="button" variant="ghost" size="sm" data-slot="or-task-open-links"
                   className="h-7 px-2 text-xs text-primary pointer-coarse:h-10"
-                  onClick={() => setBlocked(openAllLinks(links))}>
+                  onClick={openAll}>
                   {t('or.task.openAll', links.length)}
                 </Button>
               )}
             </div>
           )}
-          {blocked > 0 && (
-            <p data-slot="or-links-blocked" role="status" className="mt-1.5 mb-0 flex items-start gap-1.5 text-xs text-amber-800 dark:text-amber-200">
-              <Ban aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-              <span>{t('or.task.popupBlocked')}</span>
-            </p>
+          {queue && (
+            <div data-slot="or-links-blocked" data-left={queue.links.length}
+              className="mt-1.5 flex flex-col gap-1.5 rounded-md border border-amber-300/70 bg-amber-50/60 px-2.5 py-2 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
+              <p role="status" className="m-0 flex items-start gap-1.5">
+                <Ban aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                <span className="[overflow-wrap:anywhere]">
+                  {queue.links.length >= queue.total
+                    ? t('or.task.popupBlockedAll')
+                    : t(queue.links.length === 1 ? 'or.task.popupBlocked.one' : 'or.task.popupBlocked', queue.links.length)}
+                  {' '}{t('or.task.popupAllow')}
+                </span>
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button asChild variant="outline" size="sm"
+                  className="h-auto min-h-8 max-w-full gap-1.5 whitespace-normal bg-card px-2 py-1 text-left text-xs pointer-coarse:min-h-10">
+                  <a ref={nextRef} href={queue.links[0].href} target="_blank" rel="noopener noreferrer" data-slot="or-links-next"
+                    onClick={openedNext}>
+                    <ExternalLink aria-hidden="true" className="size-3 shrink-0" />
+                    <span className="[overflow-wrap:anywhere]">
+                      {t('or.task.openNext', queue.total - queue.links.length + 1, queue.total, queue.links[0].label)}
+                    </span>
+                  </a>
+                </Button>
+                <Button type="button" variant="ghost" size="sm" data-slot="or-links-blocked-close"
+                  className="h-8 px-2 text-xs pointer-coarse:h-10" onClick={() => setPending(null)}>
+                  {t('or.close')}
+                </Button>
+              </div>
+            </div>
           )}
 
           {showSignals && sigKeys.length > 0 && (
