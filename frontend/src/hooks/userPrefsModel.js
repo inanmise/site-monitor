@@ -57,6 +57,10 @@ export const LOCAL_PREF_KEYS = Object.freeze([
   'sm.noc.noAsk',
   // Giriş sonrası eksikler penceresi (2026-11-15): "daha sonra hatırlat" / "bir daha gösterme" — başka cihazda da geçerli.
   'sm.gaps.state',
+  // D2 (2026-12-03): sekme başlığında okunmamış sayı ('1'), masaüstü bildirimi ({on, minLevel}) ve eski görünüm kayıtlarının
+  // (certtable-presets, inventory-saved-views, sm.audit.savedViews — üçü de yukarıda aynalı) yeni yapıya kopyalandığı
+  // listeler. İşaret de aynalanır: başka cihaz (eski kayıt oraya da sunucudan gelir) silinmiş eski görünümü geri getirmez.
+  'sm.notify.title', 'sm.notify.desktop', 'sm.views.migrated',
 ])
 
 /** Tema tercihinin localStorage anahtarı — ThemeProvider (i18n/theme.jsx) ile aynı. */
@@ -83,6 +87,8 @@ export const MAX_LOCAL_VALUE = 16 * 1024
 export const MAX_FAVORITES = 200
 export const MAX_VIEWS_PER_LIST = 50
 export const MAX_VIEW_NAME = 60
+/** Görünüm parametre değerinin üst sınırı — sunucu `UserPreferencesService.MAX_PARAM_VALUE`. */
+export const MAX_PARAM_VALUE = 500
 
 /** Favori olabilen izleme türleri — sekme kimlikleriyle aynı. */
 export const MONITOR_TYPES = Object.freeze(['http', 'ping', 'port', 'dns', 'domain', 'keyword', 'page', 'pagespeed', 'scripted', 'dbquery', 'heartbeat'])
@@ -241,7 +247,7 @@ export function upsertView(savedViews, listKey, name, params) {
   const at = list.findIndex((v) => sameName(v.name, clean))
   const view = { name: clean, params: { ...(params || {}) } }
   if (at >= 0) {
-    const next = [...list]; next[at] = view
+    const next = [...list]; next[at] = list[at].default === true ? { ...view, default: true } : view
     return { savedViews: withList(savedViews, listKey, next), full: false, replaced: true }
   }
   if (list.length >= MAX_VIEWS_PER_LIST) return { savedViews, full: true, replaced: false }
@@ -262,6 +268,124 @@ export function renameView(savedViews, listKey, oldName, newName) {
 export function deleteView(savedViews, listKey, name) {
   return withList(savedViews, listKey, viewsFor(savedViews, listKey).filter((v) => v.name !== name))
 }
+
+// ── Varsayılan görünüm + bağlantı (D2, 2026-12-03) ─────────────────────────────────────────────────────────────
+
+/** Listenin varsayılan görünümü (`default: true`, liste başına en çok bir — sunucu da ilkini tutar) ya da null. */
+export function defaultViewOf(savedViews, listKey) {
+  return viewsFor(savedViews, listKey).find((v) => v.default === true) || null
+}
+
+/** Varsayılan görünümü seçer (`name` null = varsayılanı kaldır); ad listede yoksa belge değişmez. */
+export function setDefaultView(savedViews, listKey, name) {
+  const list = viewsFor(savedViews, listKey)
+  if (name != null && !list.some((v) => v.name === name)) return savedViews
+  const next = list.map((v) => {
+    const rest = Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'default'))
+    return name != null && v.name === name ? { ...rest, default: true } : rest
+  })
+  return withList(savedViews, listKey, next)
+}
+
+/**
+ * Görünümün paylaşılabilir adresi (yol + sorgu; `origin` verilirse tam adres). Yalnız sayfanın adresten OKUDUĞU
+ * parametreler girer (`linkKeys` / `linkPrefix` verilmişse yalnız onlar — ör. sütun seçimi gibi kişisel görünüm
+ * ayarları paylaşılmaz); `extra` sabit parametreler (ör. Yönetim sekmesinin `g_tab`).
+ */
+export function viewLink(tab, params, { origin = '', path = '/', extra = null, linkKeys = null, linkPrefix = null } = {}) {
+  const sp = new URLSearchParams()
+  sp.set('tab', tab)
+  for (const [k, v] of Object.entries(extra || {})) if (v != null && v !== '') sp.set(k, String(v))
+  for (const [k, v] of Object.entries(params || {})) {
+    if (v == null || v === '' || k === 'tab') continue
+    const allowed = (!linkKeys && !linkPrefix) || (linkKeys && linkKeys.includes(k)) || (linkPrefix && k.startsWith(linkPrefix))
+    if (allowed) sp.set(k, String(v))
+  }
+  return `${origin}${path}?${sp.toString()}`
+}
+
+/**
+ * Adres-tabanlı görünüm listeleri (liste anahtarı = sekme): sayfa durumunu bağlanırken ADRESTEN okur, bu yüzden varsayılan
+ * görünüm App'te sekmeye geçilmeden önce adrese yazılır (ek istek / yeniden bağlama yok). Yeni bir adres-tabanlı
+ * `SavedViewsMenu` tüketicisi buraya eklenir; durum-tabanlılar (Tüm Sertifikalar, Envanter, Denetim, Kullanıcılar)
+ * varsayılanı bileşende uygular.
+ */
+export const URL_VIEW_TABS = Object.freeze([
+  ...MONITOR_TYPES, 'monitoring', 'alerthistory', 'stats', 'incident-history', 'activity', 'incidents',
+])
+
+/** Sekmenin (adres-tabanlı liste) varsayılan görünüm parametreleri ya da null. */
+export function urlDefaultViewParams(savedViews, tab) {
+  if (!URL_VIEW_TABS.includes(tab)) return null
+  const v = defaultViewOf(savedViews, tab)
+  return v && v.params && Object.keys(v.params).length ? { ...v.params } : null
+}
+
+/** Adres yalnız sekme (+ oturum bildirimi) mi taşıyor — varsayılan görünüm uygulanabilir mi (derin bağlantı kazanır). */
+export function searchHasOnlyTab(search) {
+  try { return [...new URLSearchParams(search).keys()].every((k) => k === 'tab' || k === 'session') } catch { return false }
+}
+
+/**
+ * Durum tabanlı listelerde (Tüm Sertifikalar, Envanter, Denetim Kaydı, Kullanıcılar) adreste bu listenin durum parametresi
+ * yok mu — `keys` tam adlar, `prefix` önekli aile. Hiçbiri tanımsızsa temiz SAYILMAZ (temkinli: bilinmeyen = uygulama).
+ */
+export function searchIsCleanFor(search, { keys = [], prefix = null } = {}) {
+  if (!keys.length && !prefix) return false
+  try {
+    return [...new URLSearchParams(search).keys()].every((k) => !keys.includes(k) && !(prefix && k.startsWith(prefix)))
+  } catch { return false }
+}
+
+// ── Eski görünüm kayıtlarının taşınması (D2) ─────────────────────────────────────────────────────────────────────
+// Tüm Sertifikalar ön ayarları (`certtable-presets`), Envanter (`inventory-saved-views`) ve Denetim Kaydı
+// (`sm.audit.savedViews`) görünümleri artık ortak "Görünümler" menüsünde. Eski kayıtlar OKUNUR (yeni yapıda henüz yoksa
+// menüde görünür), İLK yazımda (kaydet / adlandır / sil / varsayılan) yeni yapıya kopyalanır ve liste anahtarı
+// `sm.views.migrated` işaretine eklenir. Eski anahtar SİLİNMEZ (karışık sürüm / geri alma: eski sürüm onu okumaya devam
+// eder). Eski anahtarlar kişisel tercih aynasında olduğundan işaret de aynalanır (başka cihaz silinmiş eski görünümü geri
+// getirmesin) ve kişisel depodadır (çıkışta silinir, girişte sunucudan geri gelir).
+
+export const VIEWS_MIGRATED_KEY = 'sm.views.migrated'
+
+function readMigrated(storage) {
+  try {
+    const raw = JSON.parse(storage?.getItem(VIEWS_MIGRATED_KEY) || '[]')
+    return Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : []
+  } catch { return [] }
+}
+
+const defaultStorage = () => { try { return globalThis.localStorage || null } catch { return null } }
+
+export function isViewsMigrated(listKey, storage = defaultStorage()) {
+  return readMigrated(storage).includes(listKey)
+}
+
+/** Liste anahtarını taşındı olarak işaretler (tercih aynası sunucuya da götürür). */
+export function markViewsMigrated(listKey, storage = defaultStorage()) {
+  const cur = readMigrated(storage)
+  if (cur.includes(listKey)) return
+  try { storage?.setItem(VIEWS_MIGRATED_KEY, JSON.stringify([...cur, listKey].slice(-40))) } catch { /* kapalı depo */ }
+}
+
+/**
+ * Gösterilecek liste: yeni yapı + (taşınmadıysa) eski kayıtlar — ad çakışmasında yeni yapı kazanır; tavan 50, adlar ≤ 60
+ * (sunucu kuralı), boş/ geçersiz kayıt düşer. Değer > 500 karakter parametreler düşer (sunucu reddederdi).
+ */
+export function mergeLegacyViews(current, legacy) {
+  const out = [...(current || [])]
+  for (const v of legacy || []) {
+    if (out.length >= MAX_VIEWS_PER_LIST) break
+    const name = String(v?.name ?? '').trim().slice(0, MAX_VIEW_NAME)
+    if (!name || out.some((x) => sameName(x.name, name))) continue
+    const params = {}
+    for (const [k, val] of Object.entries(v?.params || {})) {
+      if (/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(k) && val != null && val !== '' && String(val).length <= MAX_PARAM_VALUE) params[k] = String(val)
+    }
+    out.push({ name, params })
+  }
+  return out
+}
+
 
 /**
  * URL'deki sayfa-durumu parametrelerinden görünüm parametrelerini seçer. `keys` tam adlar, `prefix` önekli aile
@@ -314,3 +438,19 @@ export function resolveLandingTab(value, allowedIds) {
   if (typeof value !== 'string' || !LANDING_RE.test(value)) return null
   return Array.isArray(allowedIds) && allowedIds.includes(value) ? value : null
 }
+
+/** Telefon eşiği — `hooks/use-mobile.js` ile aynı (< 768 px). */
+export const PHONE_LANDING_MAX_WIDTH = 768
+
+/**
+ * Cihaza göre açılış sekmesi (D2 2026-12-03): telefonda (`isPhone`) önce `landingTabPhone`, geçersiz/izinsiz ya da
+ * boşsa genel `landingTab`. Masaüstünde yalnız `landingTab`. İkisi de geçersizse null (Pano).
+ */
+export function resolveDeviceLanding({ landingTab, landingTabPhone } = {}, allowedIds, isPhone) {
+  if (isPhone) {
+    const phone = resolveLandingTab(landingTabPhone, allowedIds)
+    if (phone) return phone
+  }
+  return resolveLandingTab(landingTab, allowedIds)
+}
+

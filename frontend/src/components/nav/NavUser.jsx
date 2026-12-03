@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import {
   ChevronsUpDown, Users, MonitorSmartphone, Settings, Bug, Lock, Compass, Sun, Moon, Languages, LogOut, BookOpenText,
-  Clock, ShieldAlert, PanelLeftClose, PanelLeftOpen, Keyboard, Check, ClipboardList,
+  Clock, ShieldAlert, PanelLeftClose, PanelLeftOpen, Keyboard, Check, ClipboardList, SlidersHorizontal,
 } from 'lucide-react'
 import { openGapsDialog } from '../gaps/gapsBus.js'
 import { gapsBadgeCount, sessionGapsCount, useGapsSummary } from '../gaps/useGapsSummary.js'
@@ -248,6 +248,8 @@ export default function NavUser({
                 </div>
                 <div data-slot="user-menu-group" data-group="preferences">
                   <Caption>{t('nav.menuPreferences')}</Caption>
+                  {/* Tercihlerim (D2, 2026-12-03): tüm kişisel tercihler tek yerde (Etkinliklerim → Tercihlerim bölümü) */}
+                  <Row icon={<SlidersHorizontal />} data-slot="user-menu-prefs" onSelect={pick(() => onGo('myactivity', { ma_sec: 'prefs' }))}>{t('nav.myPrefs')}</Row>
                   {/* Tema (2026-10-05): yalnız AÇIK temalar, renk örneği + ad; etkin olan işaretli. Dokunmatik 44 px hedef, iki
                       sütun (telefonda tek bakışta hepsi). Değişim anında uygulanır, sayfa açık kalır. */}
                   <div className="flex flex-col gap-1.5 px-2 py-1" data-slot="user-menu-themes">
@@ -331,6 +333,8 @@ export default function NavUser({
               <DropdownMenuSeparator />
               <DropdownMenuGroup data-slot="user-menu-group" data-group="preferences">
                 <GroupLabel>{t('nav.menuPreferences')}</GroupLabel>
+                {/* Tercihlerim (D2, 2026-12-03): tema, dil, açılış sayfası ve bildirim tercihleri tek bölümde */}
+                <Item icon={<SlidersHorizontal />} data-slot="user-menu-prefs" onSelect={() => onGo('myactivity', { ma_sec: 'prefs' })}>{t('nav.myPrefs')}</Item>
                 {/* Tema / Dil: alt menüde radyo — etkin olan işaretli, geçerli değer satırda görünür. Tema listesi (2026-10-05)
                     yalnız yöneticinin AÇIK bıraktığı temalar: renk örneği + ad + şema (components/theme/ThemePicker). */}
                 <DropdownMenuSub>

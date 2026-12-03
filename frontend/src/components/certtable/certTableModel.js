@@ -192,6 +192,32 @@ export function toUrlMapping(f, { sortBy, scope }) {
   m.c_scope = scope === 'all' ? 'all' : null   // "Tüm takımlar" paylaşılan bağlantıda da taşınır
   return m
 }
+// ── Kayıtlı görünüm (D2 2026-12-03 — ortak "Görünümler" menüsü; eski "Ön ayarlar" taşındı) ─────────────────
+/** Görünümün ADRES anahtarları (bağlantıya girer, "adres temiz mi" kararı bunlara bakar). `c_cols` kişisel — girmez. */
+export const VIEW_URL_KEYS = Object.freeze([...Object.values(URL_KEYS), 'c_sort', 'c_scope'])
+/** Görünüm parametreleri: adres eşlemesi (boşlar yazılmaz) + sütun seçimi (`c_cols`, virgüllü). */
+export function viewParamsOf(filters, { sortBy, scope, cols } = {}) {
+  const out = {}
+  for (const [k, v] of Object.entries(toUrlMapping({ ...EMPTY_FILTERS, ...(filters || {}) }, { sortBy, scope }))) {
+    if (v != null && v !== '') out[k] = String(v)
+  }
+  if (Array.isArray(cols) && cols.length) out.c_cols = normalizeCols(cols).join(',')
+  return out
+}
+/** Görünüm parametreleri → durum (süzgeçler adres kurallarıyla doğrulanır; bilinmeyen sütun düşer). */
+export function stateFromViewParams(params) {
+  const p = params || {}
+  const filters = filtersFromUrl((k, d) => (p[k] != null && p[k] !== '' ? String(p[k]) : d))
+  const sortBy = typeof p.c_sort === 'string' && p.c_sort ? p.c_sort : 'priority|asc'
+  const scope = p.c_scope === 'all' ? 'all' : 'mine'
+  const cols = typeof p.c_cols === 'string' && p.c_cols ? normalizeCols(p.c_cols.split(',')) : null
+  return { filters, sortBy, scope, cols: cols && cols.length ? cols : null }
+}
+/** Eski `certtable-presets` kayıtları → ortak görünüm biçimi (silinmez; ilk yazımda yeni yapıya kopyalanır). */
+export function legacyPresetViews() {
+  return readPresets().map((p) => ({ name: p.name, params: viewParamsOf(p.filters, { sortBy: p.sortBy, cols: p.cols }) }))
+}
+
 /** Mount'ta URL → süzgeçler (yalnız bilinen değerler; bozuk değer yok sayılır). */
 export function filtersFromUrl(readParam) {
   const f = { ...EMPTY_FILTERS }

@@ -18,11 +18,14 @@ import AuditDetailPanel from './audit/AuditDetailPanel.jsx'
 import AuditTable from './audit/AuditTable.jsx'
 import AuditCardList from './audit/AuditCardList.jsx'
 import AuditFilterBar, { ActiveFilterChips } from './audit/AuditFilterBar.jsx'
-import AuditViewsMenu from './audit/AuditViewsMenu.jsx'
+import SavedViewsMenu from '../ui/SavedViewsMenu.jsx'
 import { AuditStatTiles, AuditInsights } from './audit/AuditSummary.jsx'
 import { formatExact } from './audit/AuditBits.jsx'
 import { eventLabel, OUTCOME_KEYS } from './audit/auditFormat.js'
-import { EMPTY_FILTERS, URL_PREFIX, readUrlFilters, writeUrlFilters, normalizeFilters, toApiParams, filterChips, activeFilterCount, splitTypes } from './audit/auditFilters.js'
+import {
+  EMPTY_FILTERS, URL_PREFIX, readUrlFilters, writeUrlFilters, normalizeFilters, toApiParams, filterChips, activeFilterCount, splitTypes,
+  QUICK_VIEWS, filtersToUrlParams, filtersFromUrlParams, legacyAuditViews,
+} from './audit/auditFilters.js'
 import { downloadAuditExport, exportCap } from './audit/auditExport.js'
 import { INTEGRITY_INCOMPLETE, INTEGRITY_RUNNING, integrityFailure, isIntegrityNotice } from './audit/integrityModel.js'
 import { Badge } from '@/components/shadcn/badge'
@@ -120,6 +123,10 @@ export default function AuditLogViewer({ fullScope = true, teamNames }) {
   }, [sp])
   const patchFilters = useCallback((patch) => setFilters(f => normalizeFilters({ ...f, ...patch })), [])
   const clearFilters = useCallback(() => applyFilters(EMPTY_FILTERS), [applyFilters])
+  // Hazır denetim senaryoları (eski AuditViewsMenu'nün "Hazır görünümler"i) — ortak Görünümler menüsünde ayrı grup (D2)
+  const auditQuickViews = useMemo(() => QUICK_VIEWS.map((v) => ({
+    key: v.key, label: t('audit.preset.' + v.key), params: filtersToUrlParams({ ...EMPTY_FILTERS, ...v.filter }),
+  })), [t])
   useEffect(() => { writeUrlFilters(filters) }, [filters])
 
   // ── Liste (R12: yalnız EN SON isteğin yanıtı ekrana yazar) ──
@@ -275,7 +282,10 @@ export default function AuditLogViewer({ fullScope = true, teamNames }) {
             <span aria-hidden="true" className={cn('size-2 rounded-full', autoRefresh ? 'animate-pulse bg-success motion-reduce:animate-none' : 'bg-muted-foreground')} />
             {t('audit.autoRefresh')}
           </Button>
-          <AuditViewsMenu filters={filters} onApply={applyFilters} />
+          {/* Görünümler (D2 2026-12-03): hazır denetim senaryoları + kayıtlı görünümler ortak menüde (varsayılan, bağlantı) */}
+          <SavedViewsMenu listKey="system" tab="system" prefix={URL_PREFIX} snapshot={() => filtersToUrlParams(filters)}
+            onApply={(p) => applyFilters(filtersFromUrlParams(p))} applyDefault legacy={legacyAuditViews} quickViews={auditQuickViews}
+            size="sm" className="h-10 md:pointer-fine:h-8" />
           <div className="flex items-center gap-0.5">
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>

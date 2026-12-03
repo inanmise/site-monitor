@@ -38,6 +38,19 @@ describe('CommandPalette', () => {
     api.users.directory.mockResolvedValue({ success: true, data: [] })
   })
 
+  // D2 (2026-12-03, öneri 4): "Tercihlerim" hızlı eylemi Etkinliklerim'in tercih bölümüne gider
+  it('"Tercihlerim" hızlı eylemi sm:navigate ile myactivity + ma_sec=prefs açar', () => {
+    const nav = vi.fn()
+    window.addEventListener('sm:navigate', nav)
+    try {
+      render(<CommandPalette tabs={TABS} onTabChange={() => {}} />)
+      openWithKey()
+      fireEvent.click(actionRow(/My preferences|Tercihlerim/))
+      expect(nav).toHaveBeenCalledTimes(1)
+      expect(nav.mock.calls[0][0].detail).toMatchObject({ tab: 'myactivity', params: { ma_sec: 'prefs' } })
+    } finally { window.removeEventListener('sm:navigate', nav) }
+  })
+
   it('kapalı başlar; Ctrl+K açar (etiketli dialog); Esc kapatır; odak tetiğe döner', async () => {
     render(<><button type="button">tetik</button><CommandPalette tabs={TABS} onTabChange={() => {}} /></>)
     const trigger = screen.getByRole('button', { name: 'tetik' })

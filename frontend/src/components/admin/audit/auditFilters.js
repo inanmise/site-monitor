@@ -70,6 +70,44 @@ export function readUrlFilters(search = typeof window !== 'undefined' ? window.l
   return normalizeFilters(raw)
 }
 
+/** Süzgeç → adres parametreleri (`a_*`; boşlar yazılmaz) — kayıtlı görünüm ve paylaşılan bağlantı (D2 2026-12-03). */
+export function filtersToUrlParams(f) {
+  const n = normalizeFilters(f)
+  const out = {}
+  for (const k of KEYS) {
+    const v = n[k]
+    if (k === 'anomalyOnly') { if (v) out[URL_PREFIX + k] = '1'; continue }
+    if (v != null && v !== '') out[URL_PREFIX + k] = String(v)
+  }
+  return out
+}
+
+/** Adres parametreleri (`a_*`) → süzgeç (bilinmeyen / bozuk değer güvenli varsayılana döner). */
+export function filtersFromUrlParams(params) {
+  return readUrlFilters('?' + new URLSearchParams(Object.entries(params || {}).map(([k, v]) => [k, String(v)])).toString())
+}
+
+/**
+ * Eski `sm.audit.savedViews` kayıtları (ve ondan da eski `auditSavedViews`) → ortak görünüm biçimi. Hiçbiri silinmez;
+ * ilk yazımda yeni yapıya kopyalanır. Aynı ad iki anahtarda varsa yenisi (`sm.audit.savedViews`) kazanır.
+ */
+export const LEGACY_SAVED_VIEWS_KEY = 'sm.audit.savedViews'
+export const OLDEST_SAVED_VIEWS_KEY = 'auditSavedViews'
+function readLegacy(key) {
+  try {
+    const raw = JSON.parse(localStorage.getItem(key) || '[]')
+    return Array.isArray(raw) ? raw.filter((v) => v && typeof v.name === 'string' && v.name.trim()) : []
+  } catch { return [] }
+}
+export function legacyAuditViews() {
+  const out = []
+  for (const v of [...readLegacy(LEGACY_SAVED_VIEWS_KEY), ...readLegacy(OLDEST_SAVED_VIEWS_KEY)]) {
+    if (out.some((x) => x.name.trim().toLocaleLowerCase('tr') === v.name.trim().toLocaleLowerCase('tr'))) continue
+    out.push({ name: v.name, params: filtersToUrlParams(v.filters) })
+  }
+  return out
+}
+
 /** Süzgeci adrese yazar (replaceState — geçmişi şişirmez); boş değerler SİLİNİR. Diğer paramlara dokunmaz. */
 export function writeUrlFilters(f) {
   try {
