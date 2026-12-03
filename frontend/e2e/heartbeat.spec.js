@@ -68,6 +68,8 @@ for (const vp of GATE_VIEWPORTS) {
       await expect(dlg).toContainText('/api/public/heartbeat/hb01x7Kp2mQ9vT4rW8yZ')
       await expect(dlg).toContainText('SM_HEARTBEAT_KEY')
       await expect(dlg).toContainText('10.20.30.0/24')
+      // run_id önerisi (inceleme 2026-12-03): her çalışmada farklı değer; tekrar gönderim bir kez sayılır
+      await expect(dlg.locator('[data-slot="hbm-conn-runid"]')).toContainText(/X-Heartbeat-Run-Id/)
       expect(await page.locator('body').textContent()).not.toContain(KEY)
       await expectLayout(page, '[role="dialog"]', { touch: vp.touch, label: `${vp.name} bağlantı` })
       await dlg.getByRole('tab', { name: /Zaman çizelgesi|Timeline/ }).click()

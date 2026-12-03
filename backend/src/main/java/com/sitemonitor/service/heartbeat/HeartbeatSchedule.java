@@ -20,9 +20,10 @@ import java.util.Set;
  *   <li><b>INTERVAL</b>: {@code c = A + aralık}; izinliyse vade {@code c}; değilse ilk izinli an {@code w}'den bir TAM aralık
  *       sonrası ({@link DbQuerySchedule#nextAfter} = {@code w + aralık}'tan itibaren ilk izinli an). Pencere açıldıktan,
  *       tatil ya da yasak bittikten sonra iş bir tam aralık alır.</li>
- *   <li><b>CRON</b>: {@code vade = nextAfter(A + erken)}, {@code erken = min(tolerans, 10 dk)} — bir tetikten en çok
- *       {@code erken} önce gelen sinyal o tetiğe sayılır (iş makinesinin saat kayması). Yasak / tatil / ek tarihteki tetik
- *       beklenmez.</li>
+ *   <li><b>CRON</b>: {@code t1 = nextAfter(A)}; {@code t1 − A ≤ erken} ise sinyal t1'e sayılır ve vade bir sonraki tetik,
+ *       değilse vade t1. {@code erken = min(tolerans, 10 dk, periyot / 2)} — bir tetikten en çok {@code erken} önce gelen
+ *       sinyal o tetiğe sayılır (iş makinesinin saat kayması); yarım periyot tavanı kısa periyotlu cron'da tetik atlatmaz.
+ *       Yasak / tatil / ek tarihteki tetik beklenmez.</li>
  *   <li><b>Son an</b> {@code D = vade + tolerans}. Pencere dışına düşen son an yine geçerlidir (beklenen çalışma gelmedi).</li>
  * </ul>
  *
@@ -39,6 +40,14 @@ public final class HeartbeatSchedule {
     public static final int MAX_MISSED = 1000;
     /** Süzgeçli / cron tanımda kaçırılan dönemi sayarken en çok adım (her adım bir {@code nextAfter}). */
     public static final int MAX_MISSED_FILTERED = 100;
+    /**
+     * Bir kesintide yazılan kaçırılan dönem (MISSED) satırı üst sınırı: kesintinin İLK bu kadar dönemi birer satır olur
+     * (inceleme 2026-12-03 — eskiden kesinti başına tek satır). Sonraki dönemler satır yazmaz (alarm açık kalır, oran yalnız bu
+     * dönemleri sayar) — belgelenmiş sınır (RUNBOOK "Nabız izleme").
+     */
+    public static final int MAX_MISSED_ROWS = 100;
+    /** Aynı çalışmanın tekrar gönderim penceresi sınırları: periyodun yarısı, en az 30 sn, en çok 12 sa. */
+    public static final long RETRY_WINDOW_MIN_MS = 30_000L, RETRY_WINDOW_MAX_MS = 12L * 3_600_000L;
     /** Kayıt uyarısı: izinli pencere aralık + toleranstan kısa (bloklamaz). */
     public static final String WARN_WINDOW_SHORT = "HB_WINDOW_SHORTER_THAN_INTERVAL";
 
@@ -63,9 +72,19 @@ public final class HeartbeatSchedule {
         return spec != null && DbQuerySchedule.MODE_CRON.equalsIgnoreCase(String.valueOf(spec.mode()).trim());
     }
 
-    /** CRON erken toleransı (ms): {@code min(tolerans, 10 dk)}, ≥ 0. */
+    /** CRON erken toleransının tavanı (ms): {@code min(tolerans, 10 dk)}, ≥ 0 — gerçek pencere {@link #earlyMs(int, long)}. */
     public static long earlyMs(int graceSeconds) {
         return Math.max(0L, Math.min(graceSeconds * 1000L, CRON_EARLY_MAX_MS));
+    }
+
+    /**
+     * CRON erken penceresi (ms): {@code min(tolerans, 10 dk, periyot / 2)} — periyot = sayılacak tetik ile bir sonraki tetik
+     * arası. Yarı periyot tavanı (inceleme 2026-12-03): 5 dk'lık cron + 10 dk tolerans eskiden 10 dk'lık pencereyle iki tetiği
+     * atlıyordu; erken gelen sinyal en çok yarım periyot önceden o tetiğe sayılır.
+     */
+    public static long earlyMs(int graceSeconds, long periodMs) {
+        long max = earlyMs(graceSeconds);
+        return periodMs <= 0 ? max : Math.min(max, periodMs / 2);
     }
 
     /**
@@ -77,8 +96,17 @@ public final class HeartbeatSchedule {
         if (spec == null) return null;
         try {
             if (cron(spec)) {
-                Instant t = DbQuerySchedule.nextAfter(spec, Instant.ofEpochMilli(anchorMs + earlyMs(graceSeconds)), holidays);
-                return t == null ? null : t.toEpochMilli();
+                // Çapadan sonraki ilk tetik t1. Çapa t1'in erken penceresi içindeyse (iş sunucusunun saat kayması: sinyal
+                // tetikten biraz önce geldi) sinyal t1'e sayılır, vade bir sonraki tetik t2; değilse vade t1. Pencere en çok
+                // yarım periyot (t2 − t1) / 2 — en çok iki nextAfter, bir tetik asla atlanmaz.
+                Instant t1 = DbQuerySchedule.nextAfter(spec, Instant.ofEpochMilli(anchorMs), holidays);
+                if (t1 == null) return null;
+                long e0 = earlyMs(graceSeconds);
+                if (e0 <= 0 || t1.toEpochMilli() - anchorMs > e0) return t1.toEpochMilli();
+                Instant t2 = DbQuerySchedule.nextAfter(spec, t1, holidays);
+                if (t2 == null) return null;
+                long early = earlyMs(graceSeconds, t2.toEpochMilli() - t1.toEpochMilli());
+                return t1.toEpochMilli() - anchorMs <= early ? t2.toEpochMilli() : t1.toEpochMilli();
             }
             Integer iv = spec.intervalSeconds();
             if (iv == null || iv <= 0) return null;
@@ -138,6 +166,35 @@ public final class HeartbeatSchedule {
             t = next;
         }
         return Math.max(1, count);
+    }
+
+    /**
+     * Son anı GEÇMİŞ beklenen anlar, {@code dueMs}'ten başlayıp sırayla, en çok {@code cap} — her biri bir MISSED satırı.
+     * Düz aralıkta aritmetik; süzgeçli / cron tanımda her adım bir {@code nextAfter} ({@link #missedPeriods} ile aynı yürüyüş).
+     */
+    public static List<Long> missedDues(DbQuerySchedule.Spec spec, Long dueMs, int graceSeconds, long nowMs,
+                                        Set<LocalDate> holidays, int cap) {
+        List<Long> out = new ArrayList<>();
+        if (spec == null || dueMs == null || cap <= 0) return out;
+        long grace = Math.max(0, graceSeconds) * 1000L;
+        Long t = dueMs;
+        while (t != null && t + grace < nowMs && out.size() < cap) {
+            out.add(t);
+            Long next = nextExpected(spec, t, holidays);
+            if (next == null || next <= t) break;
+            t = next;
+        }
+        return out;
+    }
+
+    /**
+     * Aynı çalışmanın (aynı run_id + sinyal) tekrar gönderimini yeni çalışmadan ayıran pencere: periyodun (aralık; cron'da
+     * kayıtlı etkin aralık) yarısı, {@link #RETRY_WINDOW_MIN_MS} – {@link #RETRY_WINDOW_MAX_MS} arasına sıkıştırılır.
+     */
+    public static long retryWindowMs(DbQuerySchedule.Spec spec) {
+        Integer iv = spec == null ? null : spec.intervalSeconds();
+        long period = iv == null || iv <= 0 ? 3_600_000L : iv * 1000L;
+        return Math.max(RETRY_WINDOW_MIN_MS, Math.min(RETRY_WINDOW_MAX_MS, period / 2));
     }
 
     /** Şu an sinyal BEKLENİYOR mu (pencere dışında / tatilde false) — yalnız arayüz notu. */

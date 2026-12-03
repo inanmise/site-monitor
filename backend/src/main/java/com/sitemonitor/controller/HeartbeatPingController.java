@@ -99,7 +99,9 @@ public class HeartbeatPingController {
         byte[] body;
         try {
             body = readBody(request);
-        } catch (TooLarge t) {
+        } catch (TooLarge | com.sitemonitor.config.PublicBodyLimitFilter.BodyLimitExceededException t) {
+            // Bildirilen uzunluk ya da okurken aşım; parçalı (chunked) gövdeyi genel gövde sınırı filtresi sayar ve
+            // BodyLimitExceededException (bir IOException) fırlatır — "okunamadı" (400) değil 413 (inceleme 2026-12-03)
             ingest.count("too_large");
             Map<String, Object> extra = new LinkedHashMap<>();
             extra.put("max_kb", BODY_MAX / 1024);

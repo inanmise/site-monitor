@@ -151,14 +151,27 @@ public interface HeartbeatMonitorRepository extends JpaRepository<HeartbeatMonit
                         @Param("hint") String hint, @Param("at") String createdAt, @Param("by") String createdBy,
                         @Param("prevHash") String prevHash, @Param("prevExpires") Long prevExpiresMs);
 
-    /** İlk anahtar (CAS: hâlâ anahtarsız). PostgreSQL türsüz {@code :old IS NULL}'u tiplendiremediği için ayrı deyim. */
+    /**
+     * İlk anahtar (CAS: hâlâ anahtarsız). PostgreSQL türsüz {@code :old IS NULL}'u tiplendiremediği için ayrı deyim. Aynı
+     * UPDATE izlemeyi YENİDEN KURAR ({@code armed_ms = :armed}, {@code due_ms = NULL}): anahtarsız izleme sinyal alamaz, çapası
+     * oluşturma anında kalmıştı — günler sonra üretilen ilk anahtar o eski çapadan sahte bir LATE + kaçırılan dönem açıyordu
+     * (inceleme 2026-12-03). Beklenti anahtar anından başlar.
+     */
     @Transactional
     @Modifying
     @Query(value = "UPDATE heartbeat_monitors SET key_hash = :hash, key_hint = :hint, key_created_at = :at, "
-         + "key_created_by_name = :by, prev_key_hash = NULL, prev_key_expires_ms = NULL "
+         + "key_created_by_name = :by, prev_key_hash = NULL, prev_key_expires_ms = NULL, armed_ms = :armed, due_ms = NULL "
          + "WHERE id = :id AND key_hash IS NULL", nativeQuery = true)
     int setFirstKey(@Param("id") Long id, @Param("hash") String hash, @Param("hint") String hint,
-                    @Param("at") String createdAt, @Param("by") String createdBy);
+                    @Param("at") String createdAt, @Param("by") String createdBy, @Param("armed") long armedMs);
+
+    /**
+     * Çapanın yeniden okunması — {@code [lastTerminalMs, armedMs]} (tek satır ya da boş). Süpürme kaçırılan dönem satırlarını
+     * yazmadan önce bakar: turun okuduğu çapa arada değiştiyse (sinyal geldi / yeniden kuruldu) satır yazılmaz, sonraki tur
+     * yeniden karar verir.
+     */
+    @Query("SELECT m.lastTerminalMs, m.armedMs FROM HeartbeatMonitor m WHERE m.id = :id")
+    List<Object[]> anchorOf(@Param("id") Long id);
 
     /** Örtüşmeyi şimdi bitir: önceki anahtar artık geçmez. */
     @Transactional

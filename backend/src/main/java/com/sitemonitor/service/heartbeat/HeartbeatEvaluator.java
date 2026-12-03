@@ -13,8 +13,9 @@ import java.util.Set;
  * belleği karar vermez — yeni lider ilk turda aynı kararı yeniden hesaplar.
  *
  * <ul>
- *   <li>{@code LATE} = vade var ∧ {@code now > son an} ∧ ¬(çalışma açık ∧ azami süre tanımlı ∧ {@code now ≤ başlangıç +
- *       azami süre}) — izinli bir çalışma sürerken geç sayılmaz.</li>
+ *   <li>{@code LATE} = vade var ∧ {@code now > son an} ∧ ¬{@link #withinAllowedRun izinli uzun çalışma} — son andan ÖNCE
+ *       başlamış, azami süresi dolmamış bir çalışma sürerken geç sayılmaz. Alım yolu ({@link #answer}) gelen sonucun geç olup
+ *       olmadığına AYNI kuralla karar verir (inceleme 2026-12-03: sonuç başlangıç + azami süre içinde geldiyse geç değil).</li>
  *   <li>{@code OVERRUN} = çalışma açık ({@code last_start > last_terminal}) ∧ azami süre tanımlı ∧ {@code now > başlangıç +
  *       azami süre}.</li>
  *   <li>{@code FAIL} = {@code last_fail > coalesce(last_success, 0)}.</li>
@@ -79,7 +80,7 @@ public final class HeartbeatEvaluator {
         Long deadline = HeartbeatSchedule.deadlineMs(due, r.graceSeconds());
         boolean open = runOpen(r.lastStartMs(), r.lastTerminalMs());
         Long maxMs = r.maxRuntimeSeconds() == null || r.maxRuntimeSeconds() <= 0 ? null : r.maxRuntimeSeconds() * 1000L;
-        boolean withinRun = open && maxMs != null && nowMs <= r.lastStartMs() + maxMs;
+        boolean withinRun = withinAllowedRun(r.lastStartMs(), r.lastTerminalMs(), r.maxRuntimeSeconds(), deadline, nowMs);
         boolean late = r.active() && deadline != null && nowMs > deadline && !withinRun;
         boolean overrun = r.active() && open && maxMs != null && nowMs > r.lastStartMs() + maxMs;
         boolean fail = r.active() && r.lastFailMs() != null
@@ -109,15 +110,40 @@ public final class HeartbeatEvaluator {
     }
 
     /**
+     * İzinli uzun çalışma — değerlendirmenin (LATE) ve alım yolunun (gelen sonuç geç mi) TEK kuralı. Bir çalışma:
+     * <ul>
+     *   <li>başlangıcı var ve bu dönemin çalışması (önceki sonuçtan SONRA başladı),</li>
+     *   <li>son andan ÖNCE (ya da tam son anda) başladı — son andan sonra başlayan çalışma zaten geç başlamıştır,</li>
+     *   <li>azami süre tanımlı ve {@code atMs ≤ başlangıç + azami süre}.</li>
+     * </ul>
+     * Son an yoksa (bozuk tanım) yalnız azami süre bakılır.
+     */
+    public static boolean withinAllowedRun(Long startMs, Long prevTerminalMs, Integer maxRuntimeSeconds, Long deadlineMs,
+                                           long atMs) {
+        if (startMs == null || maxRuntimeSeconds == null || maxRuntimeSeconds <= 0) return false;
+        if (prevTerminalMs != null && startMs <= prevTerminalMs) return false;
+        if (deadlineMs != null && startMs > deadlineMs) return false;
+        return atMs <= startMs + maxRuntimeSeconds * 1000L;
+    }
+
+    /**
      * Gelen sonuç sinyalinin cevapladığı beklenen an ve gecikmesi (alım yolu): sinyalden ÖNCEKİ çapanın vadesi;
-     * {@code late} = sinyal son andan sonra geldi. Vade yoksa (bozuk tanım) {@code expected} null, geç değil.
+     * {@code late} = sinyal son andan sonra geldi ve izinli uzun çalışmanın sonucu DEĞİL ({@link #withinAllowedRun} —
+     * {@code runStartMs} = eşlenen START anı). Vade yoksa (bozuk tanım) {@code expected} null, geç değil.
      */
     public record Answer(Long expectedMs, boolean late) {}
 
-    public static Answer answer(Row before, long signalMs, Set<LocalDate> holidays) {
+    public static Answer answer(Row before, long signalMs, Long runStartMs, Set<LocalDate> holidays) {
         long anchor = HeartbeatSchedule.anchor(before.lastTerminalMs(), before.armedMs());
         Long due = HeartbeatSchedule.dueMs(before.spec(), anchor, before.graceSeconds(), holidays);
         Long deadline = HeartbeatSchedule.deadlineMs(due, before.graceSeconds());
-        return new Answer(due, deadline != null && signalMs > deadline);
+        boolean late = deadline != null && signalMs > deadline
+                && !withinAllowedRun(runStartMs, before.lastTerminalMs(), before.maxRuntimeSeconds(), deadline, signalMs);
+        return new Answer(due, late);
+    }
+
+    /** Eşlenen başlangıç bilinmeden (yalnız son an) — {@link #answer(Row, long, Long, Set)} {@code runStartMs = null}. */
+    public static Answer answer(Row before, long signalMs, Set<LocalDate> holidays) {
+        return answer(before, signalMs, null, holidays);
     }
 }

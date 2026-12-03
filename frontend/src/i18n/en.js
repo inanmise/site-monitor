@@ -33206,6 +33206,7 @@ export const EN = {
   "hbm.conn.endpointFail": "the job failed (a short error text may go in the body, up to 8 KB)",
   "hbm.conn.endpointStart": "the job started (for the maximum runtime)",
   "hbm.conn.headers": "The key goes in the {0} header, never in the address. Optional headers: X-Heartbeat-Exit-Code, X-Heartbeat-Run-Id.",
+  "hbm.conn.runIdHint": "X-Heartbeat-Run-Id should differ on every run (recommended, e.g. a date). The same value sent again within half a period counts as a retry and is recorded once; in a later run the same value is a new run.",
   "hbm.conn.keyCreated": "Created: {0}",
   "hbm.conn.keyCreatedBy": "Created: {0} · {1}",
   "hbm.conn.keyHint": "Key ending in {0}",

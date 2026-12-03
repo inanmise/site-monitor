@@ -20,7 +20,7 @@ const H = 'm-0 text-sm font-semibold'
  * örnekler (anahtar ortam değişkeninden). Yenileme düğmesi yalnız `can_rotate_key` (izlemenin kendi takımı).
  *
  * Test kancaları: `hbm-conn`, `hbm-conn-url`, `hbm-conn-key` (+ `data-has-key`), `hbm-conn-rotate`, `hbm-conn-prev`,
- * `hbm-conn-revoke`, `hbm-conn-sources`, `hbm-conn-grant-note`.
+ * `hbm-conn-revoke`, `hbm-conn-sources`, `hbm-conn-grant-note`, `hbm-conn-runid` (run_id önerisi).
  */
 export default function HeartbeatConnectionTab({ monitor: m, onRotate, onChanged }) {
   const t = useT()
@@ -64,6 +64,7 @@ export default function HeartbeatConnectionTab({ monitor: m, onRotate, onChanged
           <li className="[overflow-wrap:anywhere]"><code className="font-mono text-foreground">POST …/start</code> — {t('hbm.conn.endpointStart')}</li>
         </ul>
         <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{t('hbm.conn.headers', KEY_HEADER)}</p>
+        <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="hbm-conn-runid">{t('hbm.conn.runIdHint')}</p>
       </section>
 
       <section className={SECTION} data-slot="hbm-conn-key" data-has-key={m?.has_key === true ? 'true' : 'false'}>

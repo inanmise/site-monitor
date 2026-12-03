@@ -33239,6 +33239,7 @@ export const TR = {
   "hbm.conn.endpointFail": "iş başarısız bitti (gövdeye kısa bir hata metni eklenebilir, en çok 8 KB)",
   "hbm.conn.endpointStart": "iş başladı (en uzun çalışma süresi için)",
   "hbm.conn.headers": "Anahtar {0} başlığıyla gönderilir, adrese yazılmaz. İsteğe bağlı başlıklar: X-Heartbeat-Exit-Code, X-Heartbeat-Run-Id.",
+  "hbm.conn.runIdHint": "X-Heartbeat-Run-Id her çalışmada farklı olmalı (önerilen, ör. tarih). Aynı değer yarım periyot içinde yeniden gelirse tekrar gönderim sayılır ve bir kez kaydedilir; sonraki çalışmada aynı değer yeni çalışmadır.",
   "hbm.conn.keyCreated": "Oluşturulma: {0}",
   "hbm.conn.keyCreatedBy": "Oluşturulma: {0} · {1}",
   "hbm.conn.keyHint": "Anahtar {0} ile bitiyor",

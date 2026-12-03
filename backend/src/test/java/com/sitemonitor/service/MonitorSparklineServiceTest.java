@@ -632,6 +632,9 @@ class MonitorSparklineServiceTest {
         jdbc.update(ins, 9L, ISO.format(base.minus(20, ChronoUnit.MINUTES)), "SUCCESS", false, true, 3000L);    // GEÇ başarı
         jdbc.update(ins, 9L, ISO.format(base.minus(10, ChronoUnit.MINUTES)), "FAIL", false, false, 500L);
         jdbc.update(ins, 9L, ISO.format(base.minus(5, ChronoUnit.MINUTES)), "MISSED", false, null, null);
+        // İnceleme 2026-12-03: ok null sonuç satırı sayılmaz — duraklatılmış izlemenin sinyali ve geç sonuçla cevaplanmış MISSED
+        jdbc.update(ins, 9L, ISO.format(base.minus(45, ChronoUnit.MINUTES)), "SUCCESS", null, null, 900L);
+        jdbc.update(ins, 9L, ISO.format(base.minus(25, ChronoUnit.MINUTES)), "MISSED", null, null, null);
 
         Map<String, Object> a = svc.availability("heartbeat", 30, Set.of(9L)).get(9L);
         assertThat(a).containsEntry("n", 4).containsEntry("fail", 3);   // START + OVERRUN dışarıda

@@ -766,7 +766,7 @@ aştı). Üçü de **iş alarmıdır, kesinti değildir**: fırtınaya girmez, a
 **İşten gönderim.** Adres izlemenin "Bağlantı" sekmesindedir:
 `POST https://<host>/api/public/heartbeat/<kimlik>` (başarı; `/success` de olur), `…/start` (başladı), `…/fail` (başarısız).
 Anahtar **yalnız başlıkta** gider: `X-Heartbeat-Key: hbk_…`. İsteğe bağlı: `X-Heartbeat-Run-Id` (≤ 64, harf / rakam / `._:-` —
-başlangıç ile sonucu eşler), `X-Heartbeat-Exit-Code` (tam sayı; başarı yolunda sıfır dışı kod BAŞARISIZ sayılır), gövde
+başlangıç ile sonucu eşler; **her çalışmada farklı olması önerilir**, ör. `yedek-$(date +%Y%m%d)`), `X-Heartbeat-Exit-Code` (tam sayı; başarı yolunda sıfır dışı kod BAŞARISIZ sayılır), gövde
 ≤ 8 KiB (JSON `{"message", "run_id", "exit_code"}` ya da düz metin = ileti). Yanıt `200` +
 `{"success":true,"signal":…,"next_expected_at":…,"deadline_at":…}`. Örnek (cron):
 
@@ -774,6 +774,13 @@ başlangıç ile sonucu eşler), `X-Heartbeat-Exit-Code` (tam sayı; başarı yo
 curl -fsS -m 10 --retry 3 -X POST -H "X-Heartbeat-Key: $SM_HEARTBEAT_KEY" \
   https://<host>/api/public/heartbeat/hb_XXXXXXXXXXXXXXXXXXXXXX
 ```
+
+**run_id ve tekrar gönderim.** Aynı `run_id` + aynı sinyal **yarım periyot** içinde (aralığın yarısı; en az 30 sn, en çok
+12 sa) yeniden gelirse ve araya yeni bir `/start` girmemişse bu bir **tekrar gönderimdir** (`curl --retry`): yanıt `200` +
+`"duplicate":true`, ikinci satır yazılmaz, çift sayılmaz. Aynı değer bir **sonraki çalışmada** (ör. her gece sabit
+`nightly-backup`) yeni çalışmadır ve sayılır — tekillik anahtarı çalışmanın dönemini taşır (`run:<izleme>:<SİNYAL>:<runId>#<önceki
+sonuç / başlangıç anı>`), iki pod'a aynı anda düşen iki kopya yine tek satırdır. Yarım periyottan geç gelen kopya yeni çalışma
+sayılır; bu yüzden her çalışmada farklı bir değer önerilir.
 
 **Hata kodları (işin günlüğünde görülür).**
 
@@ -783,13 +790,19 @@ curl -fsS -m 10 --retry 3 -X POST -H "X-Heartbeat-Key: $SM_HEARTBEAT_KEY" \
 | 400 | `VALIDATION_FAILED` | `run_id` / `exit_code` / gövde biçimi; alan adı yanıtta. |
 | 401 | `HEARTBEAT_KEY_MISSING` / `HEARTBEAT_UNAUTHORIZED` | Başlık yok / anahtar yanlış ya da süresi dolmuş, kimlik yok, anahtar hiç üretilmemiş (hepsi aynı yanıt). |
 | 403 | `HEARTBEAT_SOURCE_DENIED` | İzlemenin "izinli kaynaklar" listesinde bu IP yok. |
-| 404 / 405 | `HEARTBEAT_UNKNOWN_SIGNAL` / — | Yanlış son ek / POST dışında yöntem. |
-| 413 | `PAYLOAD_TOO_LARGE` | Gövde 8 KiB'tan büyük. |
+| 404 / 405 | `HEARTBEAT_UNKNOWN_SIGNAL` / — | Yanlış son ek / POST dışında yöntem. Son ek büyük / küçük harf duyarsızdır (`/FAIL` = `/fail`). |
+| 413 | `PAYLOAD_TOO_LARGE` | Gövde 8 KiB'tan büyük (uzunluk bildirilmeyen parçalı gövde de). |
 | 429 | `RATE_LIMITED` | IP başına dakikada `ip-per-minute` (600), izleme başına `monitor-per-minute` (30) ya da 10 dk'da `auth-fail-per-10min` (30) yanlış anahtar. `Retry-After` kadar bekleyin. |
 | 503 | `HEARTBEAT_DISABLED` / `DB_UNAVAILABLE` / `LOCK_CONFLICT` | Alım kapalı ya da veritabanı geçici olarak yok; `curl --retry` yeter. |
 
 Yanlış anahtar sınırı yalnız **başarısız** denemeleri durdurur; doğru anahtarlı istek o IP'den yine kabul edilir (NAT arkasında
 başka bir işin hatası sizi kilitlemez).
+
+**Kaynak IP ve kenar (X-Forwarded-For).** İzinli kaynaklar ve IP başına sınır istemci adresini `ClientIpResolver` ile okur
+(varsayılan: `X-Forwarded-For`'un en soldaki değeri). Bu yüzden nabız yolu **kenarda kısıtlanmalı** ve kenar (NetScaler / Route /
+Ingress) `X-Forwarded-For`'u kendisi yazmalıdır: kenarı atlayıp pod'a / yönlendiriciye doğrudan ulaşan biri izinli bir IP'yi
+başlıkta taklit edebilir; kenar başlığı hiç yazmazsa bütün nabız trafiği tek adresten (kenarın) geliyor görünür — IP başına
+sınır (`ip-per-minute`) tüm işleri tek kovada sayar ve izinli kaynak listesi işe yaramaz.
 
 **Anahtar.** Yalnız oluştururken ve yenilerken **bir kez** gösterilir; sunucuda yalnız SHA-256 özeti tutulur, kimse sonradan
 göremez. Kaybolduysa izleme → Bağlantı → **Anahtarı yenile**: örtüşme "hemen" / "1 saat" / "24 saat" (`max-key-overlap-hours`
@@ -800,9 +813,12 @@ etkinleştirmek gerekir. Anahtar günlüklere yazılmaz (`X-Heartbeat-Key` maske
 
 **Zamanlama.** "Aralık" (son sonuçtan itibaren her N dakika / saat) ya da cron (Europe/Istanbul), + izinli pencereler,
 engelli aralıklar, tatiller, ek atlanacak günler. Son an = beklenen an + tolerans (`grace`, varsayılan 5 dk). Cron'da sinyal
-tetikten en çok min(tolerans, 10 dk) ÖNCE gelirse o tetiğe sayılır (iş sunucusunun saat kayması). Pencere dışına düşen aralık,
+tetikten en çok min(tolerans, 10 dk, periyodun yarısı) ÖNCE gelirse o tetiğe sayılır (iş sunucusunun saat kayması) — 5
+dakikalık cron'da en çok 2,5 dk; erken pencere kısa periyotta bir tetiği atlatmaz. Pencere dışına düşen aralık,
 pencere açılınca bir tam aralık bekler. Zamanlama değişince "son başarı" sıfırlanmaz: gerçek gecikme gizlenmez. Duraklatılan
-izleme yeniden açılınca bekleme süresi sayılmaz.
+izleme yeniden açılınca bekleme süresi sayılmaz. Anahtarsız oluşturulan izlemede beklenti **ilk anahtarın üretildiği andan**
+başlar (oluşturmadan anahtara kadar geçen süre gecikme sayılmaz). `/start` ile başlayan ve son andan ÖNCE başlamış bir çalışma
+izlemenin "En uzun çalışma süresi" içinde sonuçlanırsa sonucu geç sayılmaz; son andan sonra başlayan çalışmanın sonucu geçtir.
 
 **Alım sessizliği koruması.** Kümeye son `ingest-silence-minutes` (15) boyunca HİÇ nabız gelmediyse ve bu sürede en az 3
 izlemenin son anı dolduysa, sorun büyük ihtimalle SiteMonitor'ün önündedir (NetScaler / Route / alım kapalı), işlerde değil:
@@ -822,6 +838,12 @@ geçirmeli; gövde ≤ 8 KiB). Sessizlik koruması `ingest-silence-minutes=0` il
 Hüküm yalnız veritabanından okunur (son sinyaller + veritabanı saati + takvim); lider değişince yeni lider aynı sonucu
 hesaplar, lidersiz anda gelen sinyaller kaybolmaz. `HEARTBEAT_LATE` / `OVERRUN` 5 sn sonra bir kez yeniden okunur (tik
 sırasında gelen sinyal alarmı açtırmaz).
+
+**Kaçırılan dönemler ve oran.** Kaçırılan HER beklenen an için bir `MISSED` satırı yazılır (alınma anı = o anın son anı);
+uzun kesintide **ilk 100 dönem** (`HeartbeatSchedule.MAX_MISSED_ROWS`) satır olur — sonrası satır yazmaz (alarm açık kalır,
+"zamanında %" yalnız bu dönemleri sayar). Bir dönemin `MISSED` satırı yazıldıktan sonra o dönemin GEÇ sonucu gelirse dönem
+bir kez sayılır (`MISSED` satırı sayılmaz olur, geç sonuç başarısızdır). Duraklatılmış izlemeye gelen sinyal yalnız geçmişe
+yazılır, orana girmez. Kart oranı ve haftalık özet aynı kuralı okur.
 
 **Ayarlar** (Ayarlar → Genel → Nabız izleme, yalnız global yönetici): `alert-enabled`, `ingest-enabled`, `ip-per-minute`,
 `monitor-per-minute`, `auth-fail-per-10min`, `max-message-chars` (500; 0 = iletiyi saklama), `ingest-silence-minutes`,

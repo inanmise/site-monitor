@@ -14,7 +14,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
 
 /**
  * Nabız olayları (ekle-yalnız seri). Tek izleme sorguları proje kuralıyla ({@code monitorId IN (:id, :id) … ORDER BY
@@ -30,8 +29,6 @@ public interface HeartbeatEventRepository extends JpaRepository<HeartbeatEvent, 
     String PROBLEM = "(e.signal IN ('FAIL', 'MISSED', 'OVERRUN') OR e.late = true)";
 
     boolean existsByDedupeKey(String dedupeKey);
-
-    Optional<HeartbeatEvent> findFirstByDedupeKey(String dedupeKey);
 
     /**
      * İzleme başına SON SONUÇ olayı (START hariç) — tek toplu sorgu, MAX biçimi ({@code LatestPerMonitorQueryGateTest}
@@ -51,12 +48,30 @@ public interface HeartbeatEventRepository extends JpaRepository<HeartbeatEvent, 
     long countPingsSince(@Param("id") Long monitorId, @Param("since") String sinceIso);
 
     /**
-     * Eşleşen başlangıç: {@code run_id}'li START (tekillik anahtarı {@code run:<izleme>:START:<runId>}).
+     * Aynı (izleme, sinyal, run_id) olan EN SON olay, {@code from}'dan bu yana — tekrar gönderim tespiti ve START eşlemesi
+     * (inceleme 2026-12-03: tekillik anahtarı artık çalışmanın dönemini taşır, anahtarla bulunamaz). Pencere çağıranın
+     * (yarım periyot / eşleme penceresi); {@code idx_hbe_mon_recv} aralığından okunur, en çok bir satır.
      */
-    default Optional<HeartbeatEvent> findStartByRunId(Long monitorId, String runId) {
-        if (monitorId == null || runId == null || runId.isBlank()) return Optional.empty();
-        return findFirstByDedupeKey("run:" + monitorId + ":START:" + runId);
-    }
+    @QueryHints(@jakarta.persistence.QueryHint(name = "jakarta.persistence.query.timeout",
+            value = HeartbeatMonitorRepository.PING_QUERY_TIMEOUT_MS))
+    @Query("SELECT e FROM HeartbeatEvent e WHERE e.monitorId IN (:id, :id) AND e.receivedAt >= :from "
+         + "AND e.signal = :signal AND e.runId = :runId ORDER BY e.monitorId DESC, e.receivedAt DESC, e.id DESC LIMIT 1")
+    List<HeartbeatEvent> latestRunSignal(@Param("id") Long monitorId, @Param("signal") String signal,
+                                         @Param("runId") String runId, @Param("from") String fromIso);
+
+    /** Verilen tekillik anahtarlarından KAYITLI olanlar (kaçırılan dönem satırları — tek sorgu, tekil dizin). */
+    @Query("SELECT e.dedupeKey FROM HeartbeatEvent e WHERE e.dedupeKey IN :keys")
+    List<String> existingDedupeKeys(@Param("keys") Collection<String> keys);
+
+    /**
+     * Geç bir sonuç (SUCCESS / FAIL) bir dönemi cevapladı: o vadenin MISSED satırı artık sonuç SAYILMAZ ({@code ok = NULL})
+     * — dönem geç sonuçla bir kez sayılır (inceleme 2026-12-03). Satır geçmişte kalır (zaman çizelgesi zaten cevaplanmış
+     * vadenin MISSED yuvasını atlar).
+     */
+    @Transactional
+    @Modifying
+    @Query(value = "UPDATE heartbeat_events SET ok = NULL WHERE dedupe_key = :key AND ok = FALSE", nativeQuery = true)
+    int clearMissedResult(@Param("key") String missKey);
 
     /**
      * Küme genelinde son GELEN sinyal (SUCCESS / FAIL / START; süpürmenin MISSED / OVERRUN satırları sayılmaz) — alım
@@ -140,12 +155,12 @@ public interface HeartbeatEventRepository extends JpaRepository<HeartbeatEvent, 
     List<HeartbeatEvent> recentUntil(@Param("id") Long monitorId, @Param("until") String untilIso, @Param("limit") int limit);
 
     /**
-     * Haftalık izleme özeti: [monitorId, toplam sonuç, ZAMANINDA BAŞARI (ok), ort. süre ms, süreli satır] — sonuçlar
-     * SUCCESS + FAIL + MISSED (OVERRUN bir çalışmanın ara hâlidir; START sonuç değildir).
+     * Haftalık izleme özeti: [monitorId, toplam sonuç, ZAMANINDA BAŞARI (ok), ort. süre ms, süreli satır] — sayılan sonuç
+     * kuralı {@link HeartbeatEvent#COUNTED_JPQL} (kart oranıyla aynı: SUCCESS + FAIL + MISSED, ok dolu).
      */
     @Query("SELECT e.monitorId, COUNT(e), SUM(CASE WHEN e.ok = true THEN 1L ELSE 0L END), AVG(e.durationMs), "
          + "SUM(CASE WHEN e.durationMs IS NOT NULL THEN 1L ELSE 0L END) "
-         + "FROM HeartbeatEvent e WHERE e.monitorId IN :ids AND e.signal IN ('SUCCESS', 'FAIL', 'MISSED') "
+         + "FROM HeartbeatEvent e WHERE e.monitorId IN :ids AND " + HeartbeatEvent.COUNTED_JPQL + " "
          + "AND e.receivedAt >= :from AND e.receivedAt <= :to GROUP BY e.monitorId")
     List<Object[]> weeklyStatsByMonitor(@Param("ids") Collection<Long> ids, @Param("from") String from,
                                         @Param("to") String to);

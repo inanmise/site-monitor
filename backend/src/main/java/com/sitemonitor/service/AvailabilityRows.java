@@ -40,11 +40,13 @@ public final class AvailabilityRows {
     private static final String PLANNED = NOT_MANUAL + " AND " + NOT_RECHECK;
 
     /**
-     * Nabız olayının SONUÇ satırı (12. tür, 2026-11-26): SUCCESS / FAIL / MISSED. START bir sonuç değildir ({@code ok} NULL),
-     * OVERRUN bir çalışmanın ARA hâlidir (çalışma sonra SUCCESS / FAIL ya da MISSED ile ayrıca sonuçlanır — iki kez sayılmasın;
-     * {@code HeartbeatEventRepository.weeklyStatsByMonitor} ile aynı küme). Elle / teyit satırı yoktur (pasif tür).
+     * Nabız olayının SONUÇ satırı (12. tür, 2026-11-26): SUCCESS / FAIL / MISSED ve {@code ok} dolu — TEK kaynak
+     * {@link com.sitemonitor.model.HeartbeatEvent#COUNTED_SQL} ({@code HeartbeatEventRepository.weeklyStatsByMonitor} aynı
+     * kuralın JPQL kopyasını okur). START bir sonuç değildir, OVERRUN bir çalışmanın ARA hâlidir (iki kez sayılmasın); {@code ok}
+     * null satır sayılmaz: duraklatılmış izlemeye gelen sinyal ve geç sonuçla cevaplanmış dönemin MISSED satırı (inceleme
+     * 2026-12-03). Elle / teyit satırı yoktur (pasif tür).
      */
-    static final String HEARTBEAT_RESULT = "signal IN ('SUCCESS', 'FAIL', 'MISSED')";
+    static final String HEARTBEAT_RESULT = com.sitemonitor.model.HeartbeatEvent.COUNTED_SQL;
 
     /** Tablo → satır süzgeci (öncü {@code AND} yok). Listede olmayan tablo: her satır sayılır. */
     static final Map<String, String> COUNTED = Map.ofEntries(

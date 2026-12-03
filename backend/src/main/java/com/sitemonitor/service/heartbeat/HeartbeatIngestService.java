@@ -425,9 +425,18 @@ public class HeartbeatIngestService {
         Set<LocalDate> days = safeHolidays();
         HeartbeatEvaluator.Row before = HeartbeatEvaluator.of(m);
         boolean terminal = SIGNAL_SUCCESS.equals(signal) || SIGNAL_FAIL.equals(signal);
-        HeartbeatEvaluator.Answer ans = terminal ? HeartbeatEvaluator.answer(before, now, days) : null;
+        // Aynı çalışmanın tekrar gönderimi (aynı run_id + sinyal, yarım periyot içinde, araya yeni çalışma girmemiş): satır
+        // yazılmaz, durum değişmez — çift sayılmaz. Aynı run_id SONRAKİ çalışmada yeni satırdır (inceleme 2026-12-03).
+        if (b.runId() != null && isRetry(m, before, signal, b.runId(), paused, now)) {
+            Long due = paused ? null : HeartbeatSchedule.dueMs(before.spec(),
+                    HeartbeatSchedule.anchor(before.lastTerminalMs(), before.armedMs()), before.graceSeconds(), days);
+            return new Accepted(signal, true, paused, HeartbeatAlarmText.iso(now), HeartbeatAlarmText.iso(due),
+                    HeartbeatAlarmText.iso(HeartbeatSchedule.deadlineMs(due, before.graceSeconds())));
+        }
+        Long runStart = terminal ? pairedStart(m, before, b.runId(), now) : null;
+        // Duraklatılmış izleme: yalnız geçmiş — beklenti yok, sonuç SAYILMAZ (ok / late / beklenen an boş)
+        HeartbeatEvaluator.Answer ans = terminal && !paused ? HeartbeatEvaluator.answer(before, now, runStart, days) : null;
         boolean late = ans != null && ans.late();
-        Long runStart = terminal ? pairedStart(m, b.runId(), now) : null;
         Long durationMs = runStart == null ? null : Math.max(0L, now - runStart);
         Long newDue = terminal ? HeartbeatSchedule.dueMs(before.spec(), HeartbeatSchedule.anchor(now, before.armedMs()),
                 before.graceSeconds(), days) : null;
@@ -437,8 +446,8 @@ public class HeartbeatIngestService {
         e.setReceivedMs(now);
         e.setReceivedAt(HeartbeatAlarmText.iso(now));
         e.setSignal(signal);
-        e.setOk(terminal ? (SIGNAL_SUCCESS.equals(signal) && !late) : null);
-        e.setLate(terminal ? late : null);
+        e.setOk(ans != null ? (SIGNAL_SUCCESS.equals(signal) && !late) : null);
+        e.setLate(ans != null ? late : null);
         e.setExpectedAt(ans == null ? null : HeartbeatAlarmText.iso(ans.expectedMs()));
         e.setDurationMs(durationMs);
         e.setRunId(b.runId());
@@ -446,7 +455,10 @@ public class HeartbeatIngestService {
         e.setMessage(b.message());
         e.setSourceIp(fit(ip, 50));
         e.setUserAgent(userAgent);
-        e.setDedupeKey(b.runId() == null ? null : "run:" + m.getId() + ":" + signal + ":" + b.runId());
+        e.setDedupeKey(runKey(m.getId(), signal, b.runId(), before, paused, now));
+        // Geç sonuç bir dönemi cevaplıyorsa o vadenin MISSED satırı artık sonuç sayılmaz — dönem bir kez sayılır
+        String answeredMiss = ans != null && late && ans.expectedMs() != null
+                ? HeartbeatSweep.missKey(m.getId(), ans.expectedMs()) : null;
 
         boolean duplicate;
         try {
@@ -460,11 +472,12 @@ public class HeartbeatIngestService {
                             fit(ip, 50), newDue);
                     default -> monitorRepo.recordStart(m.getId(), now, b.runId(), fit(ip, 50));
                 }
+                if (answeredMiss != null) eventRepo.clearMissedResult(answeredMiss);
                 return false;
             }));
         } catch (DataIntegrityViolationException dup) {
             if (e.getDedupeKey() == null) throw dup;
-            duplicate = true;   // aynı (run_id, sinyal) zaten kayıtlı — durum değişmez
+            duplicate = true;   // aynı çalışmanın aynı sinyali zaten kayıtlı (yarışan iki kopya) — durum değişmez
         }
         if (!duplicate && terminal) recordActivity(m, e);
         Long due = paused ? null : (terminal ? newDue : m.getDueMs());
@@ -478,17 +491,69 @@ public class HeartbeatIngestService {
     }
 
     /**
-     * Sonuç sinyalinin eşleştiği başlangıç: aynı {@code run_id}'li START; yoksa son sonuçtan sonraki en son START
-     * (azami süre ile 24 sa'in büyüğü içinde). Bulunamazsa null (süre bilinmez).
+     * run_id'li sinyalin tekillik anahtarı: {@code run:<izleme>:<SİNYAL>:<runId>#<dönem>}. Dönem = sinyalden ÖNCEKİ canlı durum
+     * (sonuç sinyali: son sonuç anı; START: son başlangıç anı; yoksa 0) — aynı run_id bir sonraki çalışmada başka anahtar
+     * üretir, aynı çalışmanın yarışan iki kopyası (iki pod, aynı önceki durum) AYNI anahtarı üretir ve tekil dizin birini
+     * keser. Duraklatılmış izlemede durum ilerlemez: dönem {@code p<alınma anı>}. run_id yoksa null (tekillik yok).
+     * {@code #} run_id'de geçemez — anahtar belirsiz değil; uzunluk en çok 4 + 19 + 1 + 7 + 1 + 64 + 2 + 19 &lt; 120.
      */
-    private Long pairedStart(HeartbeatMonitor m, String runId, long now) {
+    static String runKey(Long monitorId, String signal, String runId, HeartbeatEvaluator.Row before, boolean paused, long now) {
+        if (runId == null) return null;
+        String epoch;
+        if (paused) epoch = "p" + now;
+        else if (SIGNAL_START.equals(signal)) epoch = String.valueOf(before.lastStartMs() == null ? 0L : before.lastStartMs());
+        else epoch = String.valueOf(before.lastTerminalMs() == null ? 0L : before.lastTerminalMs());
+        return "run:" + monitorId + ":" + signal + ":" + runId + "#" + epoch;
+    }
+
+    /**
+     * Aynı çalışmanın tekrar gönderimi mi: aynı (run_id, sinyal) olayı {@link HeartbeatSchedule#retryWindowMs yarım periyot}
+     * içinde kayıtlı VE araya yeni bir çalışma girmemiş (sonuç sinyali: o olaydan sonra START yok; START: çalışma hâlâ açık ve
+     * o başlangıç). Duraklatılmış izlemede durum ilerlemediği için yalnız pencereye bakılır. Okuma hatası = tekrar değil (satır
+     * yazılır; yarışan kopyayı tekil anahtar keser).
+     */
+    private boolean isRetry(HeartbeatMonitor m, HeartbeatEvaluator.Row before, String signal, String runId, boolean paused,
+                            long now) {
+        long window = HeartbeatSchedule.retryWindowMs(before.spec());
+        HeartbeatEvent prev;
+        try {
+            List<HeartbeatEvent> rows = eventRepo.latestRunSignal(m.getId(), signal, runId,
+                    HeartbeatAlarmText.iso(now - window - 1_000L));
+            prev = rows == null || rows.isEmpty() ? null : rows.get(0);
+        } catch (RuntimeException ex) {
+            log.debug("nabız tekrar denetimi okunamadı (izleme={}): {}", m.getId(), ex.getClass().getSimpleName());
+            return false;
+        }
+        if (prev == null || prev.getReceivedMs() == null || now - prev.getReceivedMs() > window) return false;
+        long p = prev.getReceivedMs();
+        if (paused) return true;
+        if (SIGNAL_START.equals(signal)) {
+            return HeartbeatEvaluator.runOpen(before.lastStartMs(), before.lastTerminalMs()) && before.lastStartMs() <= p;
+        }
+        return before.lastStartMs() == null || before.lastStartMs() <= p;
+    }
+
+    /**
+     * Sonuç sinyalinin eşleştiği başlangıç: bu çalışmanın (önceki sonuçtan SONRA gelen) aynı {@code run_id}'li START'ı; yoksa
+     * son sonuçtan sonraki en son START. Her ikisi de azami süre ile 24 sa'in büyüğü içinde. Bulunamazsa null (süre bilinmez).
+     */
+    private Long pairedStart(HeartbeatMonitor m, HeartbeatEvaluator.Row before, String runId, long now) {
+        long window = Math.max(PAIR_WINDOW_MS, m.getMaxRuntimeSeconds() == null ? 0L : m.getMaxRuntimeSeconds() * 1000L);
         if (runId != null) {
-            HeartbeatEvent s = eventRepo.findStartByRunId(m.getId(), runId).orElse(null);
-            if (s != null && s.getReceivedMs() <= now) return s.getReceivedMs();
+            try {
+                List<HeartbeatEvent> rows = eventRepo.latestRunSignal(m.getId(), SIGNAL_START, runId,
+                        HeartbeatAlarmText.iso(now - window));
+                HeartbeatEvent s = rows == null || rows.isEmpty() ? null : rows.get(0);
+                if (s != null && s.getReceivedMs() != null && s.getReceivedMs() <= now
+                        && (before.lastTerminalMs() == null || s.getReceivedMs() > before.lastTerminalMs())) {
+                    return s.getReceivedMs();
+                }
+            } catch (RuntimeException ex) {
+                log.debug("nabız başlangıç eşlemesi okunamadı (izleme={}): {}", m.getId(), ex.getClass().getSimpleName());
+            }
         }
         Long start = m.getLastStartMs();
         if (!HeartbeatEvaluator.runOpen(start, m.getLastTerminalMs())) return null;
-        long window = Math.max(PAIR_WINDOW_MS, m.getMaxRuntimeSeconds() == null ? 0L : m.getMaxRuntimeSeconds() * 1000L);
         return start <= now && now - start <= window ? start : null;
     }
 

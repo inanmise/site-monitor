@@ -41,8 +41,10 @@ import java.util.function.Supplier;
  *       yeniden hesaplar.</li>
  *   <li>{@code due_ms} önbelleği yalnız DEĞİŞTİYSE ve okunan çapa (son sonuç + kurulma anı) değişmediyse yazılır
  *       ({@link HeartbeatMonitorRepository#updateDueIfAnchor}).</li>
- *   <li>MISSED satırı vade başına BİR kez ({@code miss:<izleme>:<vadeMs>}), OVERRUN satırı başlangıç başına BİR kez
- *       ({@code over:<izleme>:<startMs>}) — tekil {@code dedupe_key}: iki pod / yeniden deneme ikinci satırı yazamaz.</li>
+ *   <li>MISSED satırı KAÇIRILAN HER vade için BİR kez ({@code miss:<izleme>:<vadeMs>}, alınma anı = o vadenin son anı;
+ *       kesintinin ilk {@link HeartbeatSchedule#MAX_MISSED_ROWS} dönemi — inceleme 2026-12-03, eskiden kesinti başına tek
+ *       satır), OVERRUN satırı başlangıç başına BİR kez ({@code over:<izleme>:<startMs>}) — tekil {@code dedupe_key}: iki pod /
+ *       yeniden deneme ikinci satırı yazamaz. Satırlardan önce çapa yeniden okunur: tur sırasında sinyal geldiyse yazılmaz.</li>
  *   <li>Üç türün SweepItem'ları MOS'a sırayla beslenir: LATE → FAIL → OVERRUN. {@code alert-enabled=false} iken ERKEN
  *       DÖNÜLMEZ — MOS kapalı türü sessiz uzlaştırmaya çevirir, açık alarmlar kapanmaya devam eder.</li>
  * </ol>
@@ -231,7 +233,7 @@ public class HeartbeatSweep {
                 if (isLate && holdLate) {
                     held++;   // yeni gecikme öğesi tutulur — açık LATE alarmı da dokunulmadan kalır
                 } else {
-                    if (isLate) recordMissed(m, v, now);
+                    if (isLate) recordMissed(m, v, now, days);
                     late.add(lateItem(m, v, now));
                 }
                 if (v.problems().contains(HeartbeatEvaluator.PROBLEM_OVERRUN)) recordOverrun(m, v, now);
@@ -360,11 +362,53 @@ public class HeartbeatSweep {
 
     // ── Olay satırları (vade / başlangıç başına bir kez) ─────────────────────
 
-    private void recordMissed(HeartbeatMonitor m, HeartbeatEvaluator.Verdict v, long now) {
+    /**
+     * Kaçırılan HER vade için bir MISSED satırı (en çok {@link HeartbeatSchedule#MAX_MISSED_ROWS}, kesintinin ilk dönemleri):
+     * bilinen anahtarlar bellekten, kalanlar TEK sorguyla ({@link HeartbeatEventRepository#existingDedupeKeys}) elenir; yeni
+     * satırdan önce çapa yeniden okunur (arada sinyal geldiyse yazılmaz — sonraki tur yeniden karar verir). Satırın alınma anı
+     * o vadenin son anıdır (oran / geçmiş dönemi doğru zamana koyar).
+     */
+    private void recordMissed(HeartbeatMonitor m, HeartbeatEvaluator.Verdict v, long now, Set<LocalDate> days) {
         if (v.dueMs() == null) return;
-        HeartbeatEvent e = baseEvent(m, HeartbeatEvent.SIGNAL_MISSED, now, missKey(m.getId(), v.dueMs()));
-        e.setExpectedAt(HeartbeatAlarmText.iso(v.dueMs()));
-        insertOnce(m, e, HeartbeatAlarmText.clock(v.dueMs(), now));
+        int grace = m.getGraceSeconds() == null ? HeartbeatMonitor.DEFAULT_GRACE_SECONDS : m.getGraceSeconds();
+        List<Long> dues = HeartbeatSchedule.missedDues(HeartbeatSchedule.specOf(m), v.dueMs(), grace, now, days,
+                HeartbeatSchedule.MAX_MISSED_ROWS);
+        Map<String, Long> todo = new LinkedHashMap<>();
+        for (Long due : dues) {
+            String key = missKey(m.getId(), due);
+            if (!recorded.contains(key)) todo.put(key, due);
+        }
+        if (todo.isEmpty()) return;
+        try {
+            List<String> existing = eventRepo.existingDedupeKeys(new ArrayList<>(todo.keySet()));
+            if (existing != null) for (String k : existing) {
+                if (todo.remove(k) != null) remember(k);
+            }
+        } catch (RuntimeException ex) {
+            warn("event", "Nabız kaçırılan dönem satırları okunamadı (izleme={}): {}", m.getId(), ex);
+            return;
+        }
+        if (todo.isEmpty() || anchorMoved(m)) return;
+        for (Map.Entry<String, Long> t : todo.entrySet()) {
+            long due = t.getValue();
+            HeartbeatEvent e = baseEvent(m, HeartbeatEvent.SIGNAL_MISSED, Math.min(now, due + grace * 1000L), t.getKey());
+            e.setExpectedAt(HeartbeatAlarmText.iso(due));
+            insertNew(m, e, HeartbeatAlarmText.clock(due, now));
+        }
+    }
+
+    /** Turun okuduğu çapa (son sonuç + kurulma anı) satırda hâlâ aynı mı — değiştiyse true (okunamazsa false: yazılır). */
+    private boolean anchorMoved(HeartbeatMonitor m) {
+        try {
+            List<Object[]> rows = monitorRepo.anchorOf(m.getId());
+            if (rows == null || rows.isEmpty() || rows.get(0) == null || rows.get(0).length < 2) return false;
+            Object[] r = rows.get(0);
+            Long term = r[0] instanceof Number n ? n.longValue() : null;
+            Long armed = r[1] instanceof Number n ? n.longValue() : null;
+            return !Objects.equals(term, m.getLastTerminalMs()) || !Objects.equals(armed, m.getArmedMs());
+        } catch (RuntimeException ex) {
+            return false;
+        }
     }
 
     private void recordOverrun(HeartbeatMonitor m, HeartbeatEvaluator.Verdict v, long now) {
@@ -407,6 +451,17 @@ public class HeartbeatSweep {
                 remember(key);
                 return;
             }
+        } catch (RuntimeException ex) {
+            warn("event", "Nabız olay satırı yazılamadı (izleme={}): {}", m.getId(), ex);
+            return;
+        }
+        insertNew(m, e, expectedClock);
+    }
+
+    /** Varlığı önceden elenmiş satırı yaz; tekil dizin ihlali = başka pod yazdı. */
+    private void insertNew(HeartbeatMonitor m, HeartbeatEvent e, String expectedClock) {
+        String key = e.getDedupeKey();
+        try {
             HeartbeatEvent saved = eventRepo.save(e);
             remember(key);
             recordActivity(m, saved != null ? saved : e, expectedClock);

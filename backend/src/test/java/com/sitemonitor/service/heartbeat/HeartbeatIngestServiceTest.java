@@ -226,6 +226,135 @@ class HeartbeatIngestServiceTest {
         assertThat(svc.counters().get("duplicate")).isEqualTo(1L);
     }
 
+    // ── İnceleme 2026-12-03 ──────────────────────────────────────────────────
+
+    /**
+     * Sabit run_id (ör. her gece {@code nightly-backup}): eskiden süresiz tekillik ikinci geceden itibaren her şeyi yutuyordu.
+     * Aynı çalışmanın tekrarı (gece içinde) bir kez sayılır, sonraki gece yeni çalışmadır.
+     */
+    @Test
+    void fixedRunId_threeNights_threeSuccesses_retryCountedOnce() {
+        jdbc.update("UPDATE heartbeat_monitors SET interval_seconds = 86400 WHERE id = ?", m.getId());
+        long day = 24 * HOUR;
+        for (int night = 1; night <= 3; night++) {
+            now.set(T0 + night * day);
+            Accepted a = svc.ingest(req(m.getPublicId(), "SUCCESS", key, "nightly-backup", null, null, null, null, IP));
+            assertThat(a.duplicate()).as("gece " + night).isFalse();
+            now.set(T0 + night * day + 5 * MIN);
+            Accepted again = svc.ingest(req(m.getPublicId(), "SUCCESS", key, "nightly-backup", null, null, null, null, IP));
+            assertThat(again.duplicate()).as("gece " + night + " tekrar").isTrue();
+        }
+        List<HeartbeatEvent> ev = eventsOf();
+        assertThat(ev).hasSize(3).allSatisfy(e -> {
+            assertThat(e.getSignal()).isEqualTo("SUCCESS");
+            assertThat(e.getOk()).isTrue();
+        });
+        assertThat(ev).extracting(HeartbeatEvent::getDedupeKey).doesNotHaveDuplicates();
+        assertThat(reload().getLastSuccessMs()).isEqualTo(T0 + 3 * day);
+        assertThat(svc.counters().get("duplicate")).isEqualTo(3L);
+    }
+
+    @Test
+    void fixedRunId_startAndSuccess_eachNightPairsItsOwnStart() {
+        jdbc.update("UPDATE heartbeat_monitors SET interval_seconds = 86400 WHERE id = ?", m.getId());
+        long day = 24 * HOUR;
+        for (int night = 1; night <= 3; night++) {
+            now.set(T0 + night * day - 10 * MIN);
+            assertThat(svc.ingest(req(m.getPublicId(), "START", key, "nightly-backup", null, null, null, null, IP))
+                    .duplicate()).isFalse();
+            now.set(T0 + night * day - 10 * MIN + 30_000L);   // START tekrarı (çalışma açık)
+            assertThat(svc.ingest(req(m.getPublicId(), "START", key, "nightly-backup", null, null, null, null, IP))
+                    .duplicate()).isTrue();
+            now.set(T0 + night * day);
+            assertThat(svc.ingest(req(m.getPublicId(), "SUCCESS", key, "nightly-backup", null, null, null, null, IP))
+                    .duplicate()).isFalse();
+        }
+        List<HeartbeatEvent> ev = eventsOf();
+        assertThat(ev.stream().filter(e -> "START".equals(e.getSignal()))).hasSize(3);
+        assertThat(ev.stream().filter(e -> "SUCCESS".equals(e.getSignal())))
+                .hasSize(3).allSatisfy(e -> assertThat(e.getDurationMs()).isEqualTo(10 * MIN));
+    }
+
+    @Test
+    void sameRunConcurrentCopies_oneRow() throws Exception {
+        now.set(T0 + 20 * MIN);
+        java.util.concurrent.CyclicBarrier gate = new java.util.concurrent.CyclicBarrier(2);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<Accepted> call = () -> {
+                gate.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                return svc.ingest(req(m.getPublicId(), "SUCCESS", key, "copy-1", null, null, null, null, IP));
+            };
+            var f1 = pool.submit(call);
+            var f2 = pool.submit(call);
+            Accepted a1 = f1.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            Accepted a2 = f2.get(30, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(List.of(a1.duplicate(), a2.duplicate())).containsExactlyInAnyOrder(false, true);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(eventsOf()).hasSize(1);
+    }
+
+    @Test
+    void runKey_format() {
+        HeartbeatEvaluator.Row before = HeartbeatEvaluator.of(m);
+        assertThat(HeartbeatIngestService.runKey(5L, "SUCCESS", "nightly-backup", before, false, T0))
+                .isEqualTo("run:5:SUCCESS:nightly-backup#0");
+        assertThat(HeartbeatIngestService.runKey(5L, "SUCCESS", "r", before, true, T0)).isEqualTo("run:5:SUCCESS:r#p" + T0);
+        assertThat(HeartbeatIngestService.runKey(5L, "SUCCESS", null, before, false, T0)).isNull();
+        String longest = HeartbeatIngestService.runKey(Long.MAX_VALUE, "SUCCESS", "x".repeat(64), before, true, Long.MAX_VALUE);
+        assertThat(longest.length()).isLessThanOrEqualTo(120);
+    }
+
+    /** Uzun çalışma: START son andan önce + sonuç START + azami süre içinde → geç değil (değerlendirmeyle AYNI kural). */
+    @Test
+    void longRunWithinMaxRuntime_resultIsNotLate() {
+        jdbc.update("UPDATE heartbeat_monitors SET max_runtime_seconds = 1800 WHERE id = ?", m.getId());
+        now.set(T0 + 55 * MIN);
+        svc.ingest(req(m.getPublicId(), "START", key, "r-a", null, null, null, null, IP));
+        // son an T0 + 65 dk geçti ama çalışma 30 dk içinde: değerlendirme geç demez
+        assertThat(HeartbeatEvaluator.evaluate(HeartbeatEvaluator.of(reload()), T0 + 80 * MIN, Set.of()).late()).isFalse();
+        now.set(T0 + 80 * MIN);
+        svc.ingest(req(m.getPublicId(), "SUCCESS", key, "r-a", null, null, null, null, IP));
+        HeartbeatEvent done = eventsOf().get(1);
+        assertThat(done.getLate()).isFalse();
+        assertThat(done.getOk()).isTrue();
+        assertThat(reload().getLastSuccessLate()).isFalse();
+
+        // son andan SONRA başlayan çalışma geç başlamıştır: sonucu geç
+        now.set(T0 + 150 * MIN);   // çapa T0 + 80 → vade T0 + 140, son an T0 + 145
+        svc.ingest(req(m.getPublicId(), "START", key, "r-b", null, null, null, null, IP));
+        assertThat(HeartbeatEvaluator.evaluate(HeartbeatEvaluator.of(reload()), T0 + 151 * MIN, Set.of()).late()).isTrue();
+        now.set(T0 + 155 * MIN);
+        svc.ingest(req(m.getPublicId(), "SUCCESS", key, "r-b", null, null, null, null, IP));
+        assertThat(eventsOf().get(3).getLate()).isTrue();
+        assertThat(reload().getLastSuccessLate()).isTrue();
+    }
+
+    /** MISSED yazılmış bir dönemde gelen geç sonuç: dönem BİR kez başarısız sayılır (MISSED satırı sayılmaz olur). */
+    @Test
+    void lateResultAfterMissed_periodCountedOnce() {
+        HeartbeatEvent miss = new HeartbeatEvent();
+        miss.setMonitorId(m.getId());
+        miss.setSignal("MISSED");
+        miss.setOk(false);
+        miss.setReceivedMs(T0 + 65 * MIN);
+        miss.setReceivedAt(HeartbeatAlarmText.iso(T0 + 65 * MIN));
+        miss.setExpectedAt(HeartbeatAlarmText.iso(T0 + HOUR));
+        miss.setDedupeKey(HeartbeatSweep.missKey(m.getId(), T0 + HOUR));
+        events.saveAndFlush(miss);
+        now.set(T0 + 80 * MIN);
+        svc.ingest(req("SUCCESS"));
+        List<HeartbeatEvent> ev = eventsOf();
+        assertThat(ev.get(0).getOk()).as("cevaplanan dönemin MISSED satırı sayılmaz").isNull();
+        assertThat(ev.get(1).getLate()).isTrue();
+        assertThat(ev.get(1).getOk()).isFalse();
+        Integer counted = jdbc.queryForObject("SELECT COUNT(*) FROM heartbeat_events WHERE monitor_id = ? AND "
+                + HeartbeatEvent.COUNTED_SQL, Integer.class, m.getId());
+        assertThat(counted).as("dönem bir kez sayılır").isEqualTo(1);
+    }
+
     @Test
     void olderOutOfOrderSignal_isHistoryOnly() {
         now.set(T0 + 50 * MIN);
@@ -248,10 +377,47 @@ class HeartbeatIngestServiceTest {
         assertThat(a.nextExpectedAt()).isNull();
         HeartbeatMonitor r = monitors.findById(paused.getId()).orElseThrow();
         assertThat(r.getLastTerminalMs()).isNull();
-        assertThat(events.findAll()).anyMatch(e -> e.getMonitorId().equals(paused.getId()));
+        // İnceleme 2026-12-03: duraklatılmış izlemenin sinyali SONUÇ SAYILMAZ (ok / late / beklenen an boş)
+        HeartbeatEvent e = events.findAll().stream().filter(x -> x.getMonitorId().equals(paused.getId())).findFirst()
+                .orElseThrow();
+        assertThat(e.getOk()).isNull();
+        assertThat(e.getLate()).isNull();
+        assertThat(e.getExpectedAt()).isNull();
+        Integer counted = jdbc.queryForObject("SELECT COUNT(*) FROM heartbeat_events WHERE monitor_id = ? AND "
+                + HeartbeatEvent.COUNTED_SQL, Integer.class, paused.getId());
+        assertThat(counted).isZero();
     }
 
     // ── Anahtar ──────────────────────────────────────────────────────────────
+
+    /**
+     * İnceleme 2026-12-03 (YÜKSEK): anahtarsız oluşturulan izlemenin çapası oluşturma anında kalıyordu; günler sonra üretilen
+     * ilk anahtar o çapadan sahte LATE + yüzlerce kaçırılan dönem açıyordu. İlk anahtar izlemeyi aynı UPDATE'te yeniden kurar.
+     */
+    @Test
+    void firstKeyAfterDays_rearmsTheMonitor_noFalseLate() {
+        HeartbeatMonitor keyless = save("anahtarsiz-olusturuldu", true, null, null);   // armed T0, generate_key:false
+        now.set(T0 + 5 * 24 * HOUR);
+        String k2 = HeartbeatKeys.newKey();
+        assertThat(monitors.setFirstKey(keyless.getId(), HeartbeatKeys.hash(k2), HeartbeatKeys.hint(k2),
+                HeartbeatAlarmText.iso(now.get()), "Test", now.get())).isEqualTo(1);
+        HeartbeatMonitor fresh = monitors.findById(keyless.getId()).orElseThrow();
+        assertThat(fresh.getArmedMs()).isEqualTo(now.get());
+        assertThat(fresh.getDueMs()).isNull();
+
+        HeartbeatEvaluator.Verdict first = HeartbeatEvaluator.evaluate(HeartbeatEvaluator.of(fresh), now.get(), Set.of());
+        assertThat(first.late()).as("ilk süpürme alarm açmaz").isFalse();
+        assertThat(first.problems()).isEmpty();
+        assertThat(first.missedPeriods()).isZero();
+        assertThat(first.state()).isEqualTo(HeartbeatEvaluator.STATE_WAITING);
+        assertThat(first.dueMs()).isEqualTo(now.get() + HOUR);
+
+        // beklenti anahtar anından işler: bir aralık + tolerans sonra tek dönem geç
+        long later = now.get() + HOUR + 5 * MIN + 1;
+        HeartbeatEvaluator.Verdict v = HeartbeatEvaluator.evaluate(HeartbeatEvaluator.of(fresh), later, Set.of());
+        assertThat(v.late()).isTrue();
+        assertThat(v.missedPeriods()).isEqualTo(1);
+    }
 
     @Test
     void missingKey_401() {

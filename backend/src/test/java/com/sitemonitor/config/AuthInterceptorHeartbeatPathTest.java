@@ -37,7 +37,15 @@ class AuthInterceptorHeartbeatPathTest {
         assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat/hb_abc/start")).isTrue();
         assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat/hb_abc/fail")).isTrue();
         assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat/hb_abc/success")).isTrue();
-        assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat/hb_abc/other")).isFalse();
+        // Sonek harf dizisi: denetleyici büyük / küçük harf duyarsız tanır, bilinmeyeni 404 HEARTBEAT_UNKNOWN_SIGNAL ile
+        // reddeder — oturum hatasına (401) düşmez (inceleme 2026-12-03)
+        assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat/hb_abc/other")).isTrue();
+        assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat/hb_abc/FAIL")).isTrue();
+        assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat/hb_abc/Start")).isTrue();
+        assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat/hb_abc/" + "a".repeat(16))).isTrue();
+        assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat/hb_abc/" + "a".repeat(17))).isFalse();
+        assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat/hb_abc/st4rt")).isFalse();
+        assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat/hb_abc/")).isFalse();
         assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat/hb_abc/start/x")).isFalse();
         assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat/")).isFalse();
         assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat")).isFalse();
@@ -55,13 +63,25 @@ class AuthInterceptorHeartbeatPathTest {
         assertThat(allowed("/api/public/heartbeat/hb_abcdef")).isTrue();
         assertThat(allowed("/api/public/heartbeat/hb_abcdef/start")).isTrue();
         assertThat(allowed("/api/public/heartbeat/hb_abcdef/fail")).isTrue();
+        // büyük harfli sonek de oturumsuz denetleyiciye ulaşır (denetleyici /FAIL = /fail)
+        assertThat(allowed("/api/public/heartbeat/hb_abcdef/FAIL")).isTrue();
+        assertThat(allowed("/api/public/heartbeat/hb_abcdef/SUCCESS")).isTrue();
     }
 
     @Test
     @DisplayName("korumalı kalır: komşu yollar, kodlanmış eğik çizgi, tırmanma, yönetim uçları")
     void neighboursStayProtected() throws Exception {
         assertThat(allowed("/api/public/heartbeat/hb_abcdef/start/extra")).isFalse();
+        // normalize yolda "hb_abcdef/x" harf soneki gibi görünür — ham adresteki kodlanmış ayraç açmaz (inceleme 2026-12-03)
         assertThat(allowed("/api/public/heartbeat/hb_abcdef%2Fx")).isFalse();
+        assertThat(allowed("/api/public/heartbeat/hb_abcdef%2fstart")).isFalse();
+        assertThat(allowed("/api/public/heartbeat/hb_abcdef%5Cstart")).isFalse();
+        assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat/hb_abcdef/fail",
+                "/api/public/heartbeat/hb_abcdef/fail")).isTrue();
+        assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat/hb_abcdef/fail",
+                "/api/public/heartbeat/hb_abcdef%2Ffail")).isFalse();
+        assertThat(AuthInterceptor.isHeartbeatPath("/api/public/heartbeat/hb_abcdef/fail",
+                "/api/public/heartbeat/" + "%41".repeat(200))).isFalse();
         assertThat(allowed("/api/public/heartbeat/hb_abcdef/../../../admin/system")).isFalse();
         assertThat(allowed("/api/public/heartbeat")).isFalse();
         assertThat(allowed("/api/monitoring/heartbeat")).isFalse();

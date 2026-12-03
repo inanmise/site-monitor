@@ -547,7 +547,7 @@ class MonitoringControllerHeartbeatTest {
         assertThat(r.getResponse().getContentAsString()).contains("HEARTBEAT_KEY_OWN_TEAM");
         verify(heartbeatMonitorRepo, never()).rotateKeyIfHash(anyLong(), anyString(), anyString(), anyString(), anyString(),
                 anyString(), any(), any());
-        verify(heartbeatMonitorRepo, never()).setFirstKey(anyLong(), anyString(), anyString(), anyString(), anyString());
+        verify(heartbeatMonitorRepo, never()).setFirstKey(anyLong(), anyString(), anyString(), anyString(), anyString(), anyLong());
     }
 
     @Test
@@ -557,7 +557,7 @@ class MonitoringControllerHeartbeatTest {
         m.setKeyHash(null);
         m.setKeyHint(null);
         when(heartbeatMonitorRepo.findById(7L)).thenReturn(Optional.of(m));
-        when(heartbeatMonitorRepo.setFirstKey(eq(7L), anyString(), anyString(), anyString(), anyString())).thenReturn(1);
+        when(heartbeatMonitorRepo.setFirstKey(eq(7L), anyString(), anyString(), anyString(), anyString(), anyLong())).thenReturn(1);
         MvcResult r = postJson("/api/monitoring/heartbeat/7/key", "{\"overlap_minutes\":1440}", member5());
         assertThat(r.getResponse().getStatus()).isEqualTo(200);
         String body = r.getResponse().getContentAsString();
@@ -566,6 +566,10 @@ class MonitoringControllerHeartbeatTest {
                 anyString(), any(), any());
         verify(monitorHistory).record(eq(MonitorHistoryService.HEARTBEAT), eq(7L), anyString(), anyLong(),
                 eq(MonitorHistoryService.UPDATE), any(), any(), eq("Anahtar oluşturuldu"), any(HttpSession.class));
+        // İnceleme 2026-12-03: ilk anahtar izlemeyi ŞİMDİ yeniden kurar (eski oluşturma çapası sahte LATE açmasın)
+        long before = System.currentTimeMillis() - 60_000L, after = System.currentTimeMillis() + 60_000L;
+        verify(heartbeatMonitorRepo).setFirstKey(eq(7L), anyString(), anyString(), anyString(), anyString(),
+                org.mockito.ArgumentMatchers.longThat(v -> v >= before && v <= after));
     }
 
     @Test

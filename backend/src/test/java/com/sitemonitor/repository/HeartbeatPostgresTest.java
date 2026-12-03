@@ -202,8 +202,12 @@ class HeartbeatPostgresTest {
         HeartbeatMonitor m = repo.save(monitor("it-hb-key-" + UUID.randomUUID()));
         try {
             String h1 = HeartbeatKeys.hash(HeartbeatKeys.newKey()), h2 = HeartbeatKeys.hash(HeartbeatKeys.newKey());
-            assertThat(repo.setFirstKey(m.getId(), h1, "…aaaa", "2027-01-15T08:00:00", "Test")).isEqualTo(1);
-            assertThat(repo.setFirstKey(m.getId(), h2, "…bbbb", "2027-01-15T08:00:00", "Test")).isZero();
+            assertThat(repo.setFirstKey(m.getId(), h1, "…aaaa", "2027-01-15T08:00:00", "Test", 77_000L)).isEqualTo(1);
+            HeartbeatMonitor first = repo.findById(m.getId()).orElseThrow();
+            assertThat(first.getArmedMs()).as("ilk anahtar izlemeyi yeniden kurar").isEqualTo(77_000L);
+            assertThat(first.getDueMs()).isNull();
+            assertThat(repo.setFirstKey(m.getId(), h2, "…bbbb", "2027-01-15T08:00:00", "Test", 88_000L)).isZero();
+            assertThat(repo.findById(m.getId()).orElseThrow().getArmedMs()).as("ikinci deneme yazmaz").isEqualTo(77_000L);
             assertThat(repo.rotateKeyIfHash(m.getId(), h2, h2, "…bbbb", "2027-01-15T09:00:00", "Test", h1, 99L))
                     .as("okunan özet değişmiş").isZero();
             assertThat(repo.rotateKeyIfHash(m.getId(), h1, h2, "…bbbb", "2027-01-15T09:00:00", "Test", h1, 99L)).isEqualTo(1);

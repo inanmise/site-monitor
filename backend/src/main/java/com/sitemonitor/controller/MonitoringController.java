@@ -12709,7 +12709,7 @@ public class MonitoringController {
         String oldHint = m.getKeyHint();
         Long prevExpires = !first && overlap > 0 ? nowMs + overlap * 60_000L : null;
         int changed = first
-                ? repo.setFirstKey(id, hash, hint, at, by)
+                ? repo.setFirstKey(id, hash, hint, at, by, nowMs)
                 : repo.rotateKeyIfHash(id, m.getKeyHash(), hash, hint, at, by, prevExpires == null ? null : m.getKeyHash(), prevExpires);
         if (changed == 0) {
             String current = repo.findById(id).map(HeartbeatMonitor::getKeyHint).orElse(null);

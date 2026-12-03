@@ -66,6 +66,39 @@ class HeartbeatWeeklyStatsQueriesTest {
         }
     }
 
+    /**
+     * İnceleme 2026-12-03: {@code ok} null sonuç satırı SAYILMAZ — duraklatılmış izlemeye gelen sinyal (yalnız geçmiş) ve geç
+     * bir sonuçla cevaplanmış dönemin MISSED satırı. Kart oranı ({@code AvailabilityRows}) ile haftalık özet AYNI kuralı okur.
+     */
+    @Test
+    @DisplayName("haftalık istatistik = kart kuralı: ok null satır (duraklatılmış sinyal, cevaplanmış MISSED) sayılmaz")
+    void weeklyStatsSkipsUncountedRows() {
+        try {
+            event(21L, "SUCCESS", null, 1_000L, "2026-11-23T01:00:00");      // duraklatılmışken gelen sinyal
+            event(21L, "MISSED", null, null, "2026-11-23T02:05:00");          // sonra geç sonuçla cevaplandı
+            event(21L, "SUCCESS", false, 2_000L, "2026-11-23T02:20:00");      // o dönemin geç sonucu (bir kez)
+            event(21L, "MISSED", false, null, "2026-11-23T03:05:00");         // cevaplanmamış dönem
+            List<Object[]> rows = repo.weeklyStatsByMonitor(List.of(21L), "2026-11-23T00:00:00", "2026-11-23T23:59:59");
+            assertThat(rows).hasSize(1);
+            assertThat(((Number) rows.get(0)[1]).longValue()).as("sayılan sonuç").isEqualTo(2L);
+            assertThat(((Number) rows.get(0)[2]).longValue()).as("zamanında başarı").isZero();
+        } finally {
+            repo.deleteByMonitorId(21L);
+        }
+    }
+
+    @Test
+    @DisplayName("tek kural: AvailabilityRows nabız süzgeci = HeartbeatEvent.COUNTED_SQL; haftalık sorgu COUNTED_JPQL'i okur")
+    void countedRuleIsOneSource() throws Exception {
+        assertThat(com.sitemonitor.service.AvailabilityRows.counted("heartbeat_events"))
+                .isEqualTo(HeartbeatEvent.COUNTED_SQL);
+        assertThat(HeartbeatEvent.COUNTED_JPQL.replace("e.", "")).isEqualTo(HeartbeatEvent.COUNTED_SQL);
+        String jpql = HeartbeatEventRepository.class
+                .getMethod("weeklyStatsByMonitor", java.util.Collection.class, String.class, String.class)
+                .getAnnotation(org.springframework.data.jpa.repository.Query.class).value();
+        assertThat(jpql).contains(HeartbeatEvent.COUNTED_JPQL);
+    }
+
     @Test
     @DisplayName("izleme silme: olaylar TOPLU silinir (yalnız o izlemenin), dönen sayı silinen satır")
     void deleteByMonitorIdIsBulkAndScoped() {

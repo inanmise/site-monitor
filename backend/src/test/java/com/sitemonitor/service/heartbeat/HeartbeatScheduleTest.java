@@ -112,6 +112,30 @@ class HeartbeatScheduleTest {
                 .isEqualTo(ist("2026-12-01T02:00:00"));
     }
 
+    /**
+     * İnceleme 2026-12-03: 5 dakikalık cron + 10 dk tolerans. Eskiden {@code nextAfter(A + 10 dk)} tetiğin hemen ardından
+     * gelen sinyalde iki tetiği atlıyordu (10:00:05 → vade 10:15). Erken pencere yarım periyodu (2,5 dk) aşmaz.
+     */
+    @Test
+    void cron_shortPeriod_earlyWindowNeverSkipsATrigger() {
+        Spec s = cron("*/5 * * * *");
+        // tetikten 5 sn sonra gelen sinyal 10:00 tetiğine sayıldı → sonraki vade 10:05 (10:15 değil)
+        assertThat(HeartbeatSchedule.dueMs(s, ist("2026-12-01T10:00:05"), 600, Set.of()))
+                .isEqualTo(ist("2026-12-01T10:05:00"));
+        // 2 dk erken (yarım periyot içinde) → 10:05 tetiğine sayılır, vade 10:10
+        assertThat(HeartbeatSchedule.dueMs(s, ist("2026-12-01T10:03:00"), 600, Set.of()))
+                .isEqualTo(ist("2026-12-01T10:10:00"));
+        // 3 dk erken (yarım periyot 2,5 dk dışında) → hâlâ 10:05 beklenir
+        assertThat(HeartbeatSchedule.dueMs(s, ist("2026-12-01T10:02:00"), 600, Set.of()))
+                .isEqualTo(ist("2026-12-01T10:05:00"));
+        // tam tetik anında gelen sinyal o tetiğe sayılır → bir sonraki tetik
+        assertThat(HeartbeatSchedule.dueMs(s, ist("2026-12-01T10:05:00"), 600, Set.of()))
+                .isEqualTo(ist("2026-12-01T10:10:00"));
+        assertThat(HeartbeatSchedule.earlyMs(600, 5 * MIN)).isEqualTo(150_000L);
+        assertThat(HeartbeatSchedule.earlyMs(600, 24 * HOUR)).isEqualTo(HeartbeatSchedule.CRON_EARLY_MAX_MS);
+        assertThat(HeartbeatSchedule.earlyMs(600, 0)).isEqualTo(HeartbeatSchedule.CRON_EARLY_MAX_MS);
+    }
+
     @Test
     void cron_holidayTriggerIsNotExpected() {
         Spec s = new Spec("CRON", 86_400, "0 2 * * *", List.of(), List.of(), true, List.of());
@@ -149,6 +173,34 @@ class HeartbeatScheduleTest {
         int n = HeartbeatSchedule.missedPeriods(s, due, 60, due + 30L * 86_400_000L, Set.of());
         assertThat(n).isEqualTo(HeartbeatSchedule.MAX_MISSED_FILTERED);
         assertThat(HeartbeatSchedule.missedPeriods(s, due, 60, due + 5 * MIN, Set.of())).isBetween(3, 5);
+    }
+
+    /** İnceleme 2026-12-03: kaçırılan her dönem bir MISSED satırı — kesintinin ilk MAX_MISSED_ROWS dönemi. */
+    @Test
+    void missedDues_eachPassedDueOnce_capped() {
+        Spec s = interval(3600);
+        long due = ist("2026-12-01T11:00:00");
+        assertThat(HeartbeatSchedule.missedDues(s, due, 300, due + 5 * MIN, Set.of(), 100)).isEmpty();
+        assertThat(HeartbeatSchedule.missedDues(s, due, 300, due + 2 * HOUR + 6 * MIN, Set.of(), 100))
+                .containsExactly(due, due + HOUR, due + 2 * HOUR);
+        assertThat(HeartbeatSchedule.missedDues(s, due, 300, due + 5000 * HOUR, Set.of(), HeartbeatSchedule.MAX_MISSED_ROWS))
+                .hasSize(HeartbeatSchedule.MAX_MISSED_ROWS).startsWith(due, due + HOUR);
+        // cron: her tetik (tatil atlanır)
+        Spec c = new Spec("CRON", 86_400, "0 2 * * *", List.of(), List.of(), true, List.of());
+        long d1 = ist("2026-12-01T02:00:00");
+        assertThat(HeartbeatSchedule.missedDues(c, d1, 300, ist("2026-12-03T03:00:00"),
+                Set.of(LocalDate.parse("2026-12-02")), 100)).containsExactly(d1, ist("2026-12-03T02:00:00"));
+        assertThat(HeartbeatSchedule.missedDues(s, null, 300, due + 10 * HOUR, Set.of(), 100)).isEmpty();
+        assertThat(HeartbeatSchedule.missedDues(s, due, 300, due + 10 * HOUR, Set.of(), 0)).isEmpty();
+    }
+
+    @Test
+    void retryWindow_isHalfThePeriodClamped() {
+        assertThat(HeartbeatSchedule.retryWindowMs(interval(3600))).isEqualTo(30 * MIN);
+        assertThat(HeartbeatSchedule.retryWindowMs(interval(60))).isEqualTo(HeartbeatSchedule.RETRY_WINDOW_MIN_MS);
+        assertThat(HeartbeatSchedule.retryWindowMs(interval(7 * 86_400))).isEqualTo(HeartbeatSchedule.RETRY_WINDOW_MAX_MS);
+        assertThat(HeartbeatSchedule.retryWindowMs(cron("0 2 * * *"))).isEqualTo(12 * HOUR);
+        assertThat(HeartbeatSchedule.retryWindowMs(null)).isEqualTo(30 * MIN);
     }
 
     @Test

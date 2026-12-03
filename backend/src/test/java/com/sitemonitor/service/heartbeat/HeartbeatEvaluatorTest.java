@@ -151,6 +151,44 @@ class HeartbeatEvaluatorTest {
                 .isEqualTo(new HeartbeatEvaluator.Answer(T0 + HOUR, true));
     }
 
+    /**
+     * İnceleme 2026-12-03: izinli uzun çalışma — değerlendirme (LATE) ve alım yolu (gelen sonuç geç mi) AYNI yardımcıyı
+     * ({@link HeartbeatEvaluator#withinAllowedRun}) okur. Saatlik, tolerans 5 dk: vade T0 + 60, son an T0 + 65 dk.
+     * Sütunlar: başlangıç, önceki sonuç, azami süre (sn), an, izinli mi.
+     */
+    @Test
+    void allowedLongRun_oneRuleForEvaluateAndAnswer() {
+        Object[][] table = {
+                {T0 + 55 * MIN, null, 1800, T0 + 80 * MIN, true},     // son andan önce başladı, 30 dk içinde
+                {T0 + 55 * MIN, null, 1800, T0 + 86 * MIN, false},    // azami süre doldu
+                {T0 + 65 * MIN, null, 1800, T0 + 80 * MIN, true},     // tam son anda başladı
+                {T0 + 66 * MIN, null, 1800, T0 + 80 * MIN, false},    // son andan SONRA başladı → geç başladı
+                {null, null, 1800, T0 + 80 * MIN, false},             // başlangıç yok
+                {T0 + 55 * MIN, null, null, T0 + 80 * MIN, false},    // azami süre tanımsız
+                {T0 + 55 * MIN, null, 0, T0 + 80 * MIN, false},       // azami süre 0
+        };
+        for (Object[] t : table) {
+            Long start = (Long) t[0];
+            Long prev = (Long) t[1];
+            Integer max = (Integer) t[2];
+            long at = (Long) t[3];
+            boolean allowed = (Boolean) t[4];
+            String row = java.util.Arrays.toString(t);
+            long deadline = T0 + 65 * MIN;
+            assertThat(HeartbeatEvaluator.withinAllowedRun(start, prev, max, deadline, at)).as(row).isEqualTo(allowed);
+            Row r = row(true, true, max, prev, null, null, start);
+            Verdict v = eval(r, at);
+            assertThat(v.late()).as("değerlendirme " + row).isEqualTo(!allowed);
+            assertThat(HeartbeatEvaluator.answer(r, at, start, Set.of()).late()).as("alım " + row).isEqualTo(!allowed);
+        }
+        // önceki sonuçtan önce başlayan çalışma bu dönemin değil
+        assertThat(HeartbeatEvaluator.withinAllowedRun(T0 + 10 * MIN, T0 + 20 * MIN, 1800, T0 + 85 * MIN, T0 + 30 * MIN))
+                .isFalse();
+        // son an bilinmiyorsa (bozuk tanım) yalnız azami süre
+        assertThat(HeartbeatEvaluator.withinAllowedRun(T0, null, 60, null, T0 + 59_000L)).isTrue();
+        assertThat(HeartbeatEvaluator.withinAllowedRun(T0, null, 60, null, T0 + 61_000L)).isFalse();
+    }
+
     @Test
     void of_readsMonitorColumns() {
         HeartbeatMonitor m = new HeartbeatMonitor();

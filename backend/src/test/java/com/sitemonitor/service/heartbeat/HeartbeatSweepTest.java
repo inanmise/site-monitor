@@ -290,7 +290,8 @@ class HeartbeatSweepTest {
         for (String type : HeartbeatAlarmText.ALERT_TYPES) {
             assertThat(fed(type)).extracting(MonitoringOutageService.SweepItem::domain).containsExactly("gece-yedegi");
         }
-        verify(eventRepo, never()).existsByDedupeKey(HeartbeatSweep.missKey(5L, DUE));
+        verify(eventRepo, never()).existingDedupeKeys(org.mockito.ArgumentMatchers.argThat(
+                keys -> keys != null && keys.contains(HeartbeatSweep.missKey(5L, DUE))));
     }
 
     @Test
@@ -320,18 +321,65 @@ class HeartbeatSweepTest {
         assertThat(e.getDedupeKey()).isEqualTo("miss:1:" + DUE);
         assertThat(e.getMonitorId()).isEqualTo(1L);
         assertThat(e.getOk()).isFalse();
-        assertThat(e.getReceivedMs()).isEqualTo(NOW);
+        // alınma anı = o vadenin son anı (oran / geçmiş dönemi doğru zamana koyar — inceleme 2026-12-03)
+        assertThat(e.getReceivedMs()).isEqualTo(DEADLINE);
         assertThat(e.getExpectedAt()).isEqualTo(HeartbeatAlarmText.iso(DUE));
-        verify(eventRepo, times(1)).existsByDedupeKey("miss:1:" + DUE);
+        verify(eventRepo, times(1)).existingDedupeKeys(List.of("miss:1:" + DUE));
     }
 
     @Test
-    @DisplayName("Başka pod satırı zaten yazdıysa (existsByDedupeKey) ikinci satır yazılmaz")
+    @DisplayName("Başka pod satırı zaten yazdıysa (existingDedupeKeys) ikinci satır yazılmaz")
     void missedRowAlreadyWrittenByAnotherPod() {
-        when(eventRepo.existsByDedupeKey(anyString())).thenReturn(true);
+        when(eventRepo.existingDedupeKeys(any())).thenAnswer(i -> new ArrayList<>(i.<java.util.Collection<String>>getArgument(0)));
         monitors(late(1, "gece-yedegi"));
         sweep.run();
         verify(eventRepo, never()).save(any());
+    }
+
+    /**
+     * İnceleme 2026-12-03: üst üste kaçırılan dönemlerin HER biri bir kez sayılır (eskiden kesinti başına tek MISSED satırı).
+     * Satırların alınma anı kendi son anlarıdır; bir sonraki turda yeni satır yazılmaz.
+     */
+    @Test
+    @DisplayName("Üst üste kaçırılan 3 dönem → 3 MISSED satırı (vade başına bir), alınma anı = vadenin son anı")
+    void consecutiveMissedPeriods_eachOnce() {
+        long now3 = T0 + 3 * 3_600_000L + 6 * 60_000L;   // vadeler T0+1s, +2s, +3s; son anları +1s5d, +2s5d, +3s5d geçti
+        dbNow.set(now3);
+        monitors(late(1, "gece-yedegi"));
+        sweep.run();
+        sweep.run();
+        ArgumentCaptor<HeartbeatEvent> ev = ArgumentCaptor.forClass(HeartbeatEvent.class);
+        verify(eventRepo, times(3)).save(ev.capture());
+        assertThat(ev.getAllValues()).extracting(HeartbeatEvent::getDedupeKey).containsExactly(
+                "miss:1:" + DUE, "miss:1:" + (DUE + 3_600_000L), "miss:1:" + (DUE + 7_200_000L));
+        assertThat(ev.getAllValues()).extracting(HeartbeatEvent::getReceivedMs).containsExactly(
+                DEADLINE, DEADLINE + 3_600_000L, DEADLINE + 7_200_000L);
+        assertThat(ev.getAllValues()).allSatisfy(e -> assertThat(e.getOk()).isFalse());
+        verify(eventRepo, times(1)).existingDedupeKeys(any());   // ikinci tur bellekten — sorgu yok
+    }
+
+    @Test
+    @DisplayName("Uzun kesinti: en çok MAX_MISSED_ROWS satır (kesintinin ilk dönemleri)")
+    void longOutage_missedRowsCapped() {
+        dbNow.set(T0 + 500L * 3_600_000L);
+        monitors(late(1, "gece-yedegi"));
+        sweep.run();
+        ArgumentCaptor<HeartbeatEvent> ev = ArgumentCaptor.forClass(HeartbeatEvent.class);
+        verify(eventRepo, times(HeartbeatSchedule.MAX_MISSED_ROWS)).save(ev.capture());
+        assertThat(ev.getAllValues().get(0).getDedupeKey()).isEqualTo("miss:1:" + DUE);
+    }
+
+    @Test
+    @DisplayName("Tur sırasında çapa değiştiyse (sinyal geldi) MISSED satırı yazılmaz — sonraki tur yeniden karar verir")
+    void anchorMovedDuringTick_noMissedRow() {
+        when(monitorRepo.anchorOf(1L)).thenReturn(List.<Object[]>of(new Object[] {NOW - 1_000L, T0}));
+        monitors(late(1, "gece-yedegi"));
+        sweep.run();
+        verify(eventRepo, never()).save(any());
+        // çapa aynıysa yazılır
+        when(monitorRepo.anchorOf(1L)).thenReturn(List.<Object[]>of(new Object[] {null, T0}));
+        sweep.run();
+        verify(eventRepo, times(1)).save(any());
     }
 
     @Test

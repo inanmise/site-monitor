@@ -140,6 +140,36 @@ class HeartbeatPingControllerTest {
                 .contentType("text/plain").content(new byte[8 * 1024])).andExpect(status().isOk());
     }
 
+    /**
+     * İnceleme 2026-12-03: Content-Length olmayan (chunked) gövdeyi genel gövde sınırı filtresi sayar ve 8 KiB'yi aşınca
+     * okuma {@code BodyLimitExceededException} (bir IOException) fırlatır — eskiden "gövde okunamadı" 400'üne düşüyordu.
+     */
+    @Test
+    @DisplayName("chunked 8 KiB üstü gövde (süzgeç sayar) → 413 PAYLOAD_TOO_LARGE, 400 değil; alım çağrılmaz")
+    void chunkedTooLarge_is413() throws Exception {
+        org.springframework.mock.web.MockHttpServletRequest raw =
+                new org.springframework.mock.web.MockHttpServletRequest("POST", "/api/public/heartbeat/" + ID) {
+                    @Override public long getContentLengthLong() { return -1; }
+                    @Override public int getContentLength() { return -1; }
+                };
+        raw.setContent(new byte[8 * 1024 + 1]);
+        raw.setContentType("text/plain");
+        raw.addHeader("X-Heartbeat-Key", "k");
+        java.util.concurrent.atomic.AtomicReference<jakarta.servlet.http.HttpServletRequest> filtered =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        new com.sitemonitor.config.PublicBodyLimitFilter().doFilter(raw,
+                new org.springframework.mock.web.MockHttpServletResponse(),
+                (rq, rs) -> filtered.set((jakarta.servlet.http.HttpServletRequest) rq));
+        assertThat(filtered.get()).as("süzgeç zinciri çağırdı (uzunluk bildirilmedi)").isNotNull();
+
+        var res = new HeartbeatPingController(ingest).success(ID, filtered.get());
+        assertThat(res.getStatusCode().value()).isEqualTo(413);
+        assertThat(res.getBody()).containsEntry("code", "PAYLOAD_TOO_LARGE").containsEntry("max_kb", 8);
+        verify(ingest, never()).ingest(any());
+        verify(ingest).count("too_large");
+        verify(ingest, never()).count("bad_request");
+    }
+
     @Test
     @DisplayName("ret → durum, kod, alan ve Retry-After")
     void refusalMapped() throws Exception {
