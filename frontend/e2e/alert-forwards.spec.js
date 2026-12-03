@@ -67,6 +67,7 @@ async function mock(page, calls, opts = {}) {
   let listReads = 0
   await page.addInitScript(() => {
     try { localStorage.setItem('sm.tour', JSON.stringify({ status: 'dismissed', version: 99 })) } catch { /* yoksay */ }
+    try { sessionStorage.setItem('sm.gaps.prompted', 'demo') } catch { /* yoksay */ }   // giriş eksikleri penceresi tıklamayı örtmesin
   })
   await page.route((u) => new URL(u).pathname.startsWith('/api/'), async (route) => {
     const req = route.request()
