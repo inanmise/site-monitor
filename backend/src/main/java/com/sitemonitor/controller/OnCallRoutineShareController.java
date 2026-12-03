@@ -6,6 +6,7 @@ import com.sitemonitor.service.PermissionService;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineCodes;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineErrors;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineService;
+import com.sitemonitor.service.oncallroutine.OnCallRoutineVisibility;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineService.Perms;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineService.TeamCtx;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineShareService;
@@ -82,6 +83,8 @@ public class OnCallRoutineShareController {
         TeamCtx c = routines.readable(teamId, session);
         Perms p = routines.perms(session, c);
         OnCallRoutineController.requireWork(c, p);
+        // Yorum ve atama ile tutarlı: şablonu olmayan (kurulmamış) rutine bildirim yazılmaz (409 NOT_CONFIGURED)
+        OnCallRoutineController.requireConfigured(c);
         Object rawIds = body.get("user_ids");
         if (rawIds != null && !(rawIds instanceof List<?>)) {
             throw OnCallRoutineErrors.field("user_ids", "Kişiler bir liste olarak gönderilmeli.", "The people must be sent as a list.");
@@ -159,11 +162,21 @@ public class OnCallRoutineShareController {
                 if (o instanceof Map<?, ?> m && m.get("team_id") instanceof Long teamId) {
                     @SuppressWarnings("unchecked")
                     Map<String, Object> mm = (Map<String, Object>) m;
-                    mm.put("can_open", OnCallRoutineController.canRead(session, permissionService, teamId));
+                    mm.put("can_open", canOpen(session, permissionService, teamId));
                 }
             }
         }
         return OnCallRoutineController.ok(data);
+    }
+
+    /**
+     * Gelen kutusu satırı açılabilir mi — rutin OKUMA kapısının ({@code readable}) aynısı: okuma izni + kendi kapsam (paylaşım /
+     * 7/24 yok) + MODÜL GÖRÜNÜRLÜĞÜ ({@link OnCallRoutineVisibility}; yalnız kurum geneli görüntüleyici gizli takımı da okur —
+     * okuma kapısı onu da geçirir). Satır açılamıyorsa istemci "Aç" bağlantısı çizmez. Görünürlük {@code canRead}'in
+     * içindedir (readable kapısıyla aynı kural, tek kaynak) — burada ikinci kez denetlenmez.
+     */
+    static boolean canOpen(HttpSession session, PermissionService ps, Long teamId) {
+        return OnCallRoutineController.canRead(session, ps, teamId);
     }
 
     @PostMapping("/shares/seen")
@@ -236,7 +249,7 @@ public class OnCallRoutineShareController {
             assignee = UserPublicIds.resolve(userPublicIds, body.get("user_id"), session);
             if (assignee == null) throw OnCallRoutineErrors.assigneeNotMember();
         }
-        ProblemRow updated = shares.assign(pc.pr(), version, assignee, OnCallRoutineController.actor(session), pc.c());
+        ProblemRow updated = shares.assign(pc.pr(), version, assignee, OnCallRoutineController.actor(session), pc.c(), pc.p());
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("problem", svc.problemWire(pc.c(), pc.p(), updated));
         return OnCallRoutineController.ok(data);

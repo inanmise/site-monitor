@@ -103,16 +103,22 @@ describe('shareModel', () => {
     expect(assignedToMe(list).map((p) => p.id)).toEqual([1])
   })
 
-  it('conflictProblem: 409 güncel sorumlu + sürüm; alan yoksa (eski sunucu) null', () => {
+  it('conflictProblem: 409 tam güncel sorunu (current) döndürür; alan yoksa / bozuksa null — sürüm ileri taşınmaz', () => {
     const pr = { id: 9, version: 2, assignee: null, status: 'OPEN' }
-    const cur = { user_id: 'u-7', name: 'Selin', active: true, deleted: false, is_me: false }
-    expect(conflictProblem(pr, { code: 'CONCURRENT_MODIFICATION', current_version: 5, current_assignee: cur }))
-      .toEqual({ id: 9, version: 5, assignee: cur, status: 'OPEN' })
-    expect(conflictProblem(pr, { current_version: 6, current_assignee: null })).toEqual({ ...pr, version: 6, assignee: null })
-    expect(conflictProblem(pr, { current_version: 6 })).toBeNull()          // eski sunucu: yeniden okumaya düş
-    expect(conflictProblem(pr, { current_assignee: 'bozuk' })).toBeNull()
-    expect(conflictProblem(pr, { current_assignee: cur }).version).toBe(2)   // sürüm yoksa eldeki kalır
-    expect(conflictProblem(null, { current_assignee: cur })).toBeNull()
+    const cur = { id: 9, version: 5, status: 'RESOLVED', severity: 'HIGH', assignee: { user_id: 'u-7', name: 'Selin', is_me: false } }
+    expect(conflictProblem(pr, { code: 'CONCURRENT_MODIFICATION', current: cur })).toBe(cur)
+    expect(conflictProblem({ ...pr, id: '9' }, { current: cur })).toBe(cur)     // kimlik metin / sayı farkı önemsiz
+    // eski sunucu: yalnız sürüm / sorumlu alanları — sürüm ileri taşınmaz, yeniden okumaya düş
+    expect(conflictProblem(pr, { current_version: 6, current_assignee: null })).toBeNull()
+    expect(conflictProblem(pr, { current_version: 6 })).toBeNull()
+    expect(conflictProblem(pr, {})).toBeNull()
+    expect(conflictProblem(pr, { current: 'bozuk' })).toBeNull()
+    expect(conflictProblem(pr, { current: [cur] })).toBeNull()
+    expect(conflictProblem(pr, { current: { ...cur, id: 10 } })).toBeNull()    // başka sorun
+    expect(conflictProblem(pr, { current: { ...cur, id: null } })).toBeNull()
+    expect(conflictProblem(pr, { current: { ...cur, version: '5' } })).toBeNull()
+    expect(conflictProblem(pr, { current: { ...cur, version: 5.5 } })).toBeNull()
+    expect(conflictProblem(null, { current: cur })).toBeNull()
     expect(conflictProblem(pr, null)).toBeNull()
   })
 

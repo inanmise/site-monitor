@@ -132,6 +132,31 @@ public class OnCallRoutineStore {
                 + "ORDER BY deleted_at DESC, team_id LIMIT ?", TEAM, limit);
     }
 
+    /**
+     * Silinmiş rutinler — KAPSAM SQL'de (2026-12-03): sınır kapsamdan SONRA uygulanır; kapsamlı müdürün kendi satırları
+     * kurum genelindeki ilk {@code limit} satırın dışında kalsa da listelenir. {@code teamIds} null = hepsi; boş = hiçbiri.
+     * Kimlikler 1000'lik parçalarda sorulur, sonuçlar aynı sırayla birleşip kesilir.
+     */
+    public List<TeamRow> deletedTeams(Collection<Long> teamIds, int limit) {
+        if (teamIds == null) return deletedTeams(limit);
+        if (teamIds.isEmpty() || limit <= 0) return List.of();
+        List<Long> ids = new ArrayList<>(new java.util.LinkedHashSet<>(teamIds));
+        ids.remove(null);
+        List<TeamRow> out = new ArrayList<>();
+        for (int i = 0; i < ids.size(); i += 1000) {
+            List<Long> part = ids.subList(i, Math.min(ids.size(), i + 1000));
+            List<Object> args = new ArrayList<>(part);
+            args.add(limit);
+            out.addAll(jdbc.query("SELECT " + TEAM_COLS + " FROM oncall_routine_teams WHERE deleted_at IS NOT NULL AND team_id IN ("
+                    + marks(part.size()) + ") ORDER BY deleted_at DESC, team_id LIMIT ?", TEAM, args.toArray()));
+        }
+        if (ids.size() > 1000) {
+            out.sort(java.util.Comparator.comparing(TeamRow::deletedAt, java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
+                    .thenComparing(TeamRow::teamId));
+        }
+        return out.size() > limit ? new ArrayList<>(out.subList(0, limit)) : out;
+    }
+
     // ── Yumuşak silme (2026-12-02) — çağıran takım satırını kilitler, değerleri o satırdan hesaplar ──────────────
 
     /** Siler: yalnız silinmemiş satır (iki pod → tek değişiklik). 1 = silindi. {@code enabled = FALSE} da yazılır. */

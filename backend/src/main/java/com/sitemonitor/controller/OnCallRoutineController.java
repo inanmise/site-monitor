@@ -93,7 +93,7 @@ import java.util.function.LongSupplier;
 @RequestMapping("/api/oncall-routines")
 public class OnCallRoutineController {
 
-    static final String R_READ = "oncall_routines.read";
+    static final String R_READ = OnCallRoutineCodes.PERM_READ;
     static final String R_WORK = "oncall_routines.work";
     static final String R_MANAGE = "oncall_routines.manage";
 

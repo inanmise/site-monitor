@@ -185,10 +185,9 @@ public class OnCallRoutineAdminController {
         requireReader(session);
         boolean global = SessionScope.isGlobalViewer(session);
         Set<Long> scope = global ? null : OnCallRoutineVisibility.ownTeamIds(session);
-        List<TeamRow> found = new ArrayList<>();
-        for (TeamRow r : svc.deletedRoutines(MAX_DELETED)) {
-            if (scope == null || scope.contains(r.teamId())) found.add(r);
-        }
+        // Kapsam SQL'de, sınır kapsamdan SONRA (2026-12-03): kurum genelinde 500'den çok silinmiş rutin varken kapsamlı müdürün
+        // kendi satırları listeden düşmez
+        List<TeamRow> found = new ArrayList<>(svc.deletedRoutines(scope, MAX_DELETED));
         Map<Long, String> names = new HashMap<>();
         if (!found.isEmpty()) {
             for (Team t : teams.findAllById(found.stream().map(TeamRow::teamId).toList())) names.put(t.getId(), t.getName());

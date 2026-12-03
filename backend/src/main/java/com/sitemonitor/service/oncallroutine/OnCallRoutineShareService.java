@@ -9,6 +9,7 @@ import com.sitemonitor.service.SystemMaintenanceService;
 import com.sitemonitor.service.UserPushRecipientResolver;
 import com.sitemonitor.service.UserPushService;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineService.Actor;
+import com.sitemonitor.service.oncallroutine.OnCallRoutineService.Perms;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineService.Responsible;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineService.TeamCtx;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineShareStore.CommentRow;
@@ -136,6 +137,9 @@ public class OnCallRoutineShareService {
         }
     }
 
+    /** Kilit altındaki kararın sonucu: yazılan gönderim (yoksa null) + kilit altında "yakın zamanda bildirildi" bulunanlar. */
+    record Locked(Long shareId, Set<Long> recent) { }
+
     public Map<String, Object> share(TeamCtx c, ShareRequest req, Actor a) {
         if (c.deleted()) throw OnCallRoutineErrors.routineDeleted();
         String message = message(req.message());
@@ -169,28 +173,53 @@ public class OnCallRoutineShareService {
         }
         for (int i = 0; i < unresolved; i++) decisions.add(skipped(null, null, false, "NOT_FOUND"));
 
-        List<Decision> to = decisions.stream().filter(Decision::recipient).toList();
+        List<Decision> candidates = decisions.stream().filter(Decision::recipient).toList();
         Long shareId = null;
-        if (!to.isEmpty()) {
+        Set<Long> recentUnderLock = Set.of();
+        if (!candidates.isEmpty()) {
             String at = OnCallRoutineStore.ts(now);
-            shareId = tx.execute(st -> {
+            String since = OnCallRoutineStore.ts(now.minus(OnCallRoutineCodes.SHARE_REPEAT));
+            Locked locked = tx.execute(st -> {
+                // Takım satırı kilidi (sıra: takım → …): iki sekme / iki pod aynı anda gönderirse saatlik sınır ve "10 dk içinde
+                // bildirildi" denetimi kilit altında, INSERT ile AYNI işlemde yeniden yapılır — çift bildirim / sınır aşımı yok.
+                OnCallRoutineStore.TeamRow row = store.lockTeam(c.teamId());
+                if (row == null) throw OnCallRoutineErrors.notConfigured();
+                if (row.deleted()) throw OnCallRoutineErrors.routineDeleted();
+                rateLimit(a, now);
+                Set<Long> again = shares.recentlyNotified(src.kind(), src.problemId(), src.itemId(), c.teamId(), src.day(),
+                        candidates.stream().map(Decision::userId).toList(), since);
+                List<Decision> send = candidates.stream().filter(d -> !again.contains(d.userId())).toList();
+                if (send.isEmpty()) return new Locked(null, again);
                 Long sid = shares.insertShare(c.teamId(), OnCallRoutineCodes.SHARE, src.kind(), src.problemId(), src.itemId(),
                         src.taskId(), src.day(), src.title(), src.severity(), src.excerpt(), message, null, null, a.id(), a.name(), at);
-                for (Decision d : to) {
+                for (Decision d : send) {
                     shares.insertRecipient(sid, c.teamId(), OnCallRoutineCodes.SHARE, src.problemId(), d.userId(), d.name(),
                             d.external(), d.mailState(), d.mailReason(), null, d.pushState(), d.pushReason(), at);
                 }
                 Map<String, Object> det = new LinkedHashMap<>();
                 det.put("source", src.kind());
-                det.put("recipients", to.size());
-                long ext = to.stream().filter(Decision::external).count();
+                det.put("recipients", send.size());
+                long ext = send.stream().filter(Decision::external).count();
                 if (ext > 0) det.put("external", ext);
                 if (src.title() != null) det.put("title", src.title());
                 svc.event(c.teamId(), src.day(), OnCallRoutineCodes.EV_SHARE, src.taskId(), src.problemId(), a, at, det);
-                return sid;
+                return new Locked(sid, again);
             });
-            svc.kickNotices();
+            if (locked != null) {
+                shareId = locked.shareId();
+                recentUnderLock = locked.recent();
+            }
+            if (shareId != null) svc.kickNotices();
         }
+        if (!recentUnderLock.isEmpty()) {
+            List<Decision> fixed = new ArrayList<>();
+            for (Decision d : decisions) {
+                fixed.add(d.recipient() && recentUnderLock.contains(d.userId())
+                        ? skipped(d.userId(), d.name(), d.external(), "RECENTLY_NOTIFIED") : d);
+            }
+            decisions = fixed;
+        }
+        List<Decision> to = decisions.stream().filter(Decision::recipient).toList();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("share_id", shareId);
         out.put("source", src.kind());
@@ -355,11 +384,9 @@ public class OnCallRoutineShareService {
         return m;
     }
 
+    /** Dar kişi okuması (fotoğraf ve takım koleksiyonu yüklenmez) — {@link OnCallRoutineShareUsers}. */
     Map<Long, AppUser> loadUsers(Collection<Long> ids) {
-        Map<Long, AppUser> out = new HashMap<>();
-        if (ids == null || ids.isEmpty()) return out;
-        for (AppUser u : users.findAllById(ids)) if (u != null && u.getId() != null) out.put(u.getId(), u);
-        return out;
+        return OnCallRoutineShareUsers.load(users, ids);
     }
 
     /** Takımın etkin üyeleri (birincil + çoklu üyelik). Okunamazsa null (kimse "takım dışı" sayılmaz). */
@@ -563,12 +590,12 @@ public class OnCallRoutineShareService {
      * Sorumluyu atar ya da kaldırır ({@code assigneeId} null). Sorumlu takımın ETKİN üyesi olmalı. Sürüm CAS'ı; aynı kişi →
      * değişiklik yok. Yeni sorumlu atayan değilse aynı işlemde ASSIGN bildirimi kurulur (iş tetiklenir).
      */
-    public ProblemRow assign(ProblemRow current, int version, Long assigneeId, Actor a, TeamCtx c) {
+    public ProblemRow assign(ProblemRow current, int version, Long assigneeId, Actor a, TeamCtx c, Perms p) {
         if (c.deleted()) throw OnCallRoutineErrors.routineDeleted();
         AppUser assignee = null;
         if (assigneeId != null) {
             if (!svc.activeMember(c.teamId(), assigneeId)) throw OnCallRoutineErrors.assigneeNotMember();
-            assignee = users.findById(assigneeId).orElse(null);
+            assignee = OnCallRoutineShareUsers.one(users, assigneeId);
             if (assignee == null || !Boolean.TRUE.equals(assignee.getActive())) throw OnCallRoutineErrors.assigneeNotMember();
         }
         String assigneeName = assignee == null ? null : nameOf(assignee);
@@ -581,16 +608,18 @@ public class OnCallRoutineShareService {
             ProblemRow pr = store.lockProblem(current.id());
             if (pr == null) throw OnCallRoutineErrors.problemNotFound();
             if (pr.version() != version) {
-                // Karar (2026-12-02): kart yeniden okumadan güncellensin — güncel sürüm + güncel sorumlu (kart alanıyla aynı biçim)
+                // Sorun güncellemesiyle aynı sözleşme (2026-12-03): TAM güncel sorun — kart yeniden okumadan bütünüyle
+                // güncellenir (yalnız sorumlu + sürüm verilseydi kartın başka alanları eski kalıp sürüm ileri taşınırdı)
                 Map<String, Object> extra = new LinkedHashMap<>();
-                extra.put("current_version", pr.version());
-                extra.put("current_assignee", currentAssignee(pr, a.id()));
+                extra.put("current", svc.problemsWire(c, p, List.of(pr), svc.today()).get(0));
                 throw OnCallRoutineErrors.concurrent(extra);
             }
             // Aynı kişi → değişiklik yok (silinmiş sorumlunun kalan adı temizlenebilir)
             if (Objects.equals(pr.assigneeId(), assigneeId) && (assigneeId != null || pr.assigneeName() == null)) return pr;
             int n = store.assignProblem(pr.id(), pr.version(), assigneeId, assigneeName, a.name(), at);
             if (n != 1) throw OnCallRoutineErrors.concurrent(new LinkedHashMap<>());
+            // Sorumlu değişti: eski atamaların bekleyen hatırlatmaları artık anlamsız (yeni ASSIGN satırı aşağıda yazılır)
+            shares.skipRemindersOfProblem(pr.id(), List.of(OnCallRoutineCodes.SHARE_ASSIGN));
             Map<String, Object> det = new LinkedHashMap<>();
             if (assigneeName != null) det.put("assignee", assigneeName);
             else det.put("cleared", true);
@@ -609,31 +638,6 @@ public class OnCallRoutineShareService {
         });
         if (notify[0]) svc.kickNotices();
         return out;
-    }
-
-    /**
-     * 409 yanıtındaki güncel sorumlu — kart alanı {@code assignee} ile aynı biçim ({@code user_id} opak kimliğe yanıt
-     * kapısında çevrilir). Sorumlu yoksa {@code null}; kişi silinmişse kimlik {@code null}, ad anlık görüntüsü kalır.
-     */
-    Map<String, Object> currentAssignee(ProblemRow pr, Long me) {
-        if (pr.assigneeId() == null) {
-            if (pr.assigneeName() == null || pr.assigneeName().isBlank()) return null;
-            Map<String, Object> gone = new LinkedHashMap<>();
-            gone.put("user_id", null);
-            gone.put("name", pr.assigneeName());
-            gone.put("active", false);
-            gone.put("deleted", true);
-            gone.put("is_me", false);
-            return gone;
-        }
-        AppUser u = users.findById(pr.assigneeId()).orElse(null);
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("user_id", u == null ? null : pr.assigneeId());
-        m.put("name", u == null ? pr.assigneeName() : nameOf(u));
-        m.put("active", u != null && Boolean.TRUE.equals(u.getActive()));
-        m.put("deleted", u == null);
-        m.put("is_me", pr.assigneeId().equals(me));
-        return m;
     }
 
     // ═══════════════════════════════════════════════════════════════════════════════════════════
@@ -795,6 +799,12 @@ public class OnCallRoutineShareService {
     public int onResolved(ProblemRow pr, Actor resolver) {
         try {
             if (pr == null || !OnCallRoutineCodes.PROBLEM_RESOLVED.equals(pr.status()) || pr.resolvedAt() == null) return 0;
+            // Çözülen sorunun bekleyen elle bildirim / atama hatırlatmaları gönderilmez (gönderimde de denetlenir)
+            try {
+                shares.skipRemindersOfProblem(pr.id(), List.of(OnCallRoutineCodes.SHARE, OnCallRoutineCodes.SHARE_ASSIGN));
+            } catch (RuntimeException e) {
+                log.debug("Çözülen sorunun hatırlatmaları kapatılamadı (gönderimde yeniden denetlenir): {}", e.toString());
+            }
             String ref = "res:" + pr.resolvedAt();
             if (shares.existsShare(pr.id(), OnCallRoutineCodes.SHARE_RESOLVED, ref)) return 0;
             TeamRowView tv = teamView(pr.teamId());

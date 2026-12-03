@@ -209,10 +209,12 @@ describe('sorun sorumlusu', () => {
 
   it('409 güncel hâli okutur ve söyler; çözülmüş sorunda düğme yok; silinmiş / pasif rozet', async () => {
     const onChange = vi.fn()
+    // eski sunucu: `current` yok, yalnız sürüm — sürüm ileri TAŞINMAZ, kart aynen geri verilir (sayfa yeniden okur)
     or().setProblemAssignee.mockResolvedValueOnce(fail(409, 'CONCURRENT_MODIFICATION', { current_version: 3, error: 'Başkası değiştirdi.' }))
-    const { rerender } = render(<ProblemAssignee teamId={12} problem={problem()} canWork onChange={onChange} />)
+    const { rerender } = render(<ProblemAssignee teamId={12} problem={problem({ version: 2 })} canWork onChange={onChange} />)
     await act(async () => { fireEvent.click($('or-problem-assign-me')) })
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ id: 55 }))
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange.mock.calls[0][0]).toMatchObject({ id: 55, version: 2 })
     await waitFor(() => expect(document.body.textContent).toContain(TR['or.assign.changedMeanwhile']))
 
     rerender(<ProblemAssignee teamId={12} problem={problem({ status: 'RESOLVED', assignee: { user_id: null, name: 'Eski Çalışan', deleted: true } })} canWork onChange={onChange} />)
@@ -223,26 +225,33 @@ describe('sorun sorumlusu', () => {
     expect($('or-problem-assignee-name').textContent).toContain(TR['or.assign.passive'])
   })
 
-  it('409 güncel sorumluyu taşıyorsa kart yeniden okumadan güncellenir ve kimin atandığı söylenir', async () => {
+  it('409 tam güncel sorunu (current) taşıyorsa kart yeniden okumadan onunla değişir ve kimin atandığı söylenir', async () => {
     const onChange = vi.fn()
-    const current = { user_id: THIRD.user_id, name: THIRD.name, active: true, deleted: false, is_me: false }
-    or().setProblemAssignee.mockResolvedValueOnce(fail(409, 'CONCURRENT_MODIFICATION',
-      { current_version: 7, current_assignee: current, error: 'Başkası değiştirdi.' }))
+    const assignee = { user_id: THIRD.user_id, name: THIRD.name, active: true, deleted: false, is_me: false }
+    const current = { ...problem({ version: 7 }), assignee, comment_count: 3, severity: 'CRITICAL' }
+    or().setProblemAssignee.mockResolvedValueOnce(fail(409, 'CONCURRENT_MODIFICATION', { current, error: 'Başkası değiştirdi.' }))
     render(<ProblemAssignee teamId={12} problem={problem({ version: 2 })} canWork onChange={onChange} />)
     await act(async () => { fireEvent.click($('or-problem-assign-me')) })
     expect(onChange).toHaveBeenCalledTimes(1)
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ id: 55, version: 7, assignee: current }))
+    expect(onChange.mock.calls[0][0]).toEqual(current)                 // sunucunun TAM sorunu (yorum sayısı, önem dahil)
     await waitFor(() => expect(document.body.textContent).toContain(TR['or.assign.changedTo'].replace('{0}', THIRD.name)))
     expect(document.body.textContent).not.toContain(TR['or.assign.changedMeanwhile'])
   })
 
-  it('409 sorumlu kaldırılmışsa (current_assignee: null) "kaldırıldı" der ve kartı boş sorumluyla günceller', async () => {
+  it('409 current sorumlusuz geldiyse "kaldırıldı" der; başka sorunun current\'ı kabul edilmez', async () => {
     const onChange = vi.fn()
-    or().setProblemAssignee.mockResolvedValueOnce(fail(409, 'CONCURRENT_MODIFICATION', { current_version: 4, current_assignee: null }))
+    const current = { ...problem({ version: 4 }), assignee: null }
+    or().setProblemAssignee.mockResolvedValueOnce(fail(409, 'CONCURRENT_MODIFICATION', { current }))
     render(<ProblemAssignee teamId={12} problem={problem({ version: 2, assignee: { user_id: OTHER.user_id, name: OTHER.name } })}
       canWork onChange={onChange} />)
     await act(async () => { fireEvent.click($('or-problem-assign-clear')) })
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ id: 55, version: 4, assignee: null }))
+    expect(onChange.mock.calls[0][0]).toEqual(current)
     await waitFor(() => expect(document.body.textContent).toContain(TR['or.assign.clearedMeanwhile']))
+
+    onChange.mockClear()
+    or().setProblemAssignee.mockResolvedValueOnce(fail(409, 'CONCURRENT_MODIFICATION', { current: { ...current, id: 99 } }))
+    await act(async () => { fireEvent.click($('or-problem-assign-me')) })
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange.mock.calls[0][0]).toMatchObject({ id: 55, version: 2 })   // sürüm ileri taşınmadı
   })
 })

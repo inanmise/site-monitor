@@ -21,6 +21,8 @@ public final class OnCallRoutineCodes {
     public static final String TRIGGER_HANDOVER = "ONCALL_ROUTINE_HANDOVER";
     public static final String PUSH_TYPE = "ONCALL_ROUTINE";
     public static final String LOCK_NAME = "oncall-routine";
+    /** Rutin okuma izni (matris anahtarı; denetleyicinin {@code R_READ} değeri bununla aynı). */
+    public static final String PERM_READ = "oncall_routines.read";
     /** Tamamlanma bildirimini hemen gönderen yan iş adı (kilitsiz; her bildirim sahiplenmeyle korunur). */
     public static final String NOTIFY_JOB_NAME = "oncall-routine-notify";
 

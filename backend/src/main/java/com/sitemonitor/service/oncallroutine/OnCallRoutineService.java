@@ -1447,6 +1447,11 @@ public class OnCallRoutineService {
         return store.deletedTeams(limit);
     }
 
+    /** Silinmiş rutinler, kapsam SQL'de ({@code teamIds} null = hepsi) — sınır kapsamdan sonra. */
+    public List<TeamRow> deletedRoutines(Collection<Long> teamIds, int limit) {
+        return store.deletedTeams(teamIds, limit);
+    }
+
     public List<Map<String, Object>> versions(Long teamId) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (OnCallRoutineStore.VersionRow v : store.versions(teamId, OnCallRoutineCodes.MAX_TEMPLATE_VERSIONS)) {

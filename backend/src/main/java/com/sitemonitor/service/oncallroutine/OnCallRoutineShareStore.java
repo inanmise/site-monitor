@@ -252,10 +252,21 @@ public class OnCallRoutineShareStore {
     /** Gönderim sonucu — yalnız bu iddia hâlâ yerindeyse. {@code mailState} WAIT kalırsa yanıt özeti gönderir. */
     public int finish(Long id, String claimedAt, String mailState, String mailReason, String mailStatus, String mailAt,
                       Long mailLogId, String pushState, String pushReason, String at) {
+        return finish(id, claimedAt, mailState, mailReason, mailStatus, mailAt, mailLogId, pushState, pushReason, null, at);
+    }
+
+    /**
+     * Gönderim sonucu + hatırlatma kararı ({@code remindState}: {@link #REMIND_NO_ACCESS} — alıcı paylaşılan öğeyi açamaz,
+     * hatırlatma üretilmez; null = karar yok). Satırda daha önce yazılmış bir hatırlatma durumu (ör. yeniden atamada
+     * {@link #REMIND_SKIPPED}) ezilmez.
+     */
+    public int finish(Long id, String claimedAt, String mailState, String mailReason, String mailStatus, String mailAt,
+                      Long mailLogId, String pushState, String pushReason, String remindState, String at) {
         return jdbc.update("UPDATE oncall_routine_share_recipients SET state = 'DONE', mail_state = ?, mail_reason = ?, "
-                + "mail_status = ?, mail_at = ?, mail_log_id = ?, push_state = ?, push_reason = ?, finished_at = ? "
+                + "mail_status = ?, mail_at = ?, mail_log_id = ?, push_state = ?, push_reason = ?, "
+                + "remind_state = COALESCE(remind_state, ?), finished_at = ? "
                 + "WHERE id = ? AND state = 'SENDING' AND claimed_at = ?", mailState, mailReason, fit(mailStatus, 255), mailAt,
-                mailLogId, pushState, pushReason, at, id, claimedAt);
+                mailLogId, pushState, pushReason, remindState, at, id, claimedAt);
     }
 
     public List<RecipientRow> staleSending(String before, int limit) {
@@ -270,12 +281,24 @@ public class OnCallRoutineShareStore {
         return n != null && n > 0;
     }
 
+    /**
+     * Yarıda kalmış iddia → UNKNOWN. E-postası özet bekleyen (WAIT — hiç denenmemiş) satırın {@code mail_state}'i de UNKNOWN
+     * olur: aksi hâlde satır sonsuza dek WAIT kalır ve bayat {@code mail_due_at}'i yeni yanıtların 10 dakikalık aralığını bozar.
+     */
     public int markUnknown(Long id, String claimedAt, String at) {
-        return jdbc.update("UPDATE oncall_routine_share_recipients SET state = 'UNKNOWN', finished_at = ? "
+        return jdbc.update("UPDATE oncall_routine_share_recipients SET state = 'UNKNOWN', "
+                + "mail_state = CASE WHEN mail_state = 'WAIT' THEN 'UNKNOWN' ELSE mail_state END, finished_at = ? "
                 + "WHERE id = ? AND state = 'SENDING' AND claimed_at = ?", at, id, claimedAt);
     }
 
     // ── Yanıt e-postası özeti (Z5) ───────────────────────────────────────────────────────────
+
+    /**
+     * Özet bekleyen satırın TEK durum koşulu: e-posta WAIT ve ana gönderim bitti (DONE). Hem özet kuyruğu
+     * ({@link #dueDigests}) hem bekleyen özet zamanı ({@link #waitingReplyDue}) bunu kullanır — yarıda kalmış (UNKNOWN) bir
+     * satır özeti ne tetikler ne de yeni yanıtın zamanını belirler.
+     */
+    static final String DIGEST_WAITING = "kind = 'REPLY' AND mail_state = 'WAIT' AND state = 'DONE'";
 
     /** Kişinin bu sorun için son YANIT e-postası anı (gönderilen / kuyruğa alınan / gönderilmekte olan); yoksa null. */
     public String lastReplyMailAt(Long problemId, Long userId, String since) {
@@ -287,20 +310,20 @@ public class OnCallRoutineShareStore {
 
     /** Kişinin bu sorun için bekleyen (WAIT) yanıt özeti zamanı; yoksa null. */
     public String waitingReplyDue(Long problemId, Long userId) {
-        List<String> l = jdbc.queryForList("SELECT MIN(mail_due_at) FROM oncall_routine_share_recipients WHERE kind = 'REPLY' "
-                + "AND problem_id = ? AND user_id = ? AND mail_state = 'WAIT'", String.class, problemId, userId);
+        List<String> l = jdbc.queryForList("SELECT MIN(mail_due_at) FROM oncall_routine_share_recipients WHERE "
+                + DIGEST_WAITING + " AND problem_id = ? AND user_id = ?", String.class, problemId, userId);
         return l.isEmpty() ? null : l.get(0);
     }
 
     /** Zamanı gelmiş özet satırları (yalnız ana gönderimi bitmiş — DONE — satırlar). */
     public List<RecipientRow> dueDigests(String now, int limit) {
-        return jdbc.query("SELECT " + RCPT_COLS + " FROM oncall_routine_share_recipients WHERE mail_state = 'WAIT' "
-                + "AND state = 'DONE' AND mail_due_at <= ? ORDER BY id LIMIT ?", RCPT, now, limit);
+        return jdbc.query("SELECT " + RCPT_COLS + " FROM oncall_routine_share_recipients WHERE " + DIGEST_WAITING
+                + " AND mail_due_at <= ? ORDER BY id LIMIT ?", RCPT, now, limit);
     }
 
     public boolean existsDueDigest(String now) {
         Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM (SELECT 1 FROM oncall_routine_share_recipients "
-                + "WHERE mail_state = 'WAIT' AND state = 'DONE' AND mail_due_at <= ? LIMIT 1) x", Integer.class, now);
+                + "WHERE " + DIGEST_WAITING + " AND mail_due_at <= ? LIMIT 1) x", Integer.class, now);
         return n != null && n > 0;
     }
 
@@ -308,6 +331,41 @@ public class OnCallRoutineShareStore {
     public int claimDigest(Long id, String at) {
         return jdbc.update("UPDATE oncall_routine_share_recipients SET mail_state = 'SENDING', mail_at = ? "
                 + "WHERE id = ? AND mail_state = 'WAIT'", at, id);
+    }
+
+    /** Bir kişi × sorun grubunun zamanı gelmiş özet satırları (yalnız kimlikler; en çok {@code limit}). */
+    public List<Long> dueDigestIds(Long problemId, Long userId, String now, int limit) {
+        return jdbc.queryForList("SELECT id FROM oncall_routine_share_recipients WHERE " + DIGEST_WAITING
+                + " AND problem_id = ? AND user_id = ? AND mail_due_at <= ? ORDER BY id LIMIT ?", Long.class, problemId, userId,
+                now, limit);
+    }
+
+    /**
+     * Grup iddiası — TEK koşullu UPDATE: verilen satırların hâlâ özet bekleyenleri SENDING olur ({@code mail_at} = iddia
+     * damgası). Çağıran sorun satırının kilidini tutar (iki pod aynı grubu bölüştürüp iki posta üretmesin).
+     */
+    public int claimDigestIds(Collection<Long> ids, String at) {
+        if (ids == null || ids.isEmpty()) return 0;
+        List<Object> args = new ArrayList<>();
+        args.add(at);
+        args.addAll(ids);
+        return jdbc.update("UPDATE oncall_routine_share_recipients SET mail_state = 'SENDING', mail_at = ? WHERE id IN ("
+                + marks(ids.size()) + ") AND " + DIGEST_WAITING, args.toArray());
+    }
+
+    /** Verilen kimliklerden bu iddiayla SENDING olanlar (iddia sayısı kimlik sayısından azsa kimin alındığını bulur). */
+    public List<RecipientRow> claimedDigestRows(Collection<Long> ids, String at) {
+        if (ids == null || ids.isEmpty()) return List.of();
+        List<Object> args = new ArrayList<>(ids);
+        args.add(at);
+        return jdbc.query("SELECT " + RCPT_COLS + " FROM oncall_routine_share_recipients WHERE id IN (" + marks(ids.size())
+                + ") AND mail_state = 'SENDING' AND mail_at = ? ORDER BY id", RCPT, args.toArray());
+    }
+
+    public List<RecipientRow> recipientsByIds(Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) return List.of();
+        return jdbc.query("SELECT " + RCPT_COLS + " FROM oncall_routine_share_recipients WHERE id IN (" + marks(ids.size())
+                + ") ORDER BY id", RCPT, ids.toArray());
     }
 
     public int finishDigest(Long id, String claimedAt, String mailState, String mailReason, String mailStatus, Long mailLogId) {
@@ -362,6 +420,43 @@ public class OnCallRoutineShareStore {
     public int markReminderMuted(Long id) {
         return jdbc.update("UPDATE oncall_routine_share_recipients SET remind_state = 'MUTED' WHERE id = ? "
                 + "AND remind_state IS NULL AND reminded_at IS NULL", id);
+    }
+
+    /** Hatırlatma artık anlamsız (sorun çözüldü / atama başkasına geçti / sorun yok): gönderilmez. */
+    public static final String REMIND_SKIPPED = "SKIPPED";
+    /** Alıcı paylaşılan öğeyi açamaz (takım dışı — postada bağlantı yok —, modül gizli ya da okuma izni yok): hatırlatılmaz. */
+    public static final String REMIND_NO_ACCESS = "NO_ACCESS";
+
+    /** Tek satırın hatırlatmasını kapatır — yalnız henüz hatırlatılmamış ve görülmemişse (iki pod → tek değişiklik). */
+    public int skipReminder(Long id, String state) {
+        return jdbc.update("UPDATE oncall_routine_share_recipients SET remind_state = ? WHERE id = ? AND reminded_at IS NULL "
+                + "AND seen_at IS NULL AND (remind_state IS NULL OR remind_state = 'MUTED')", state, id);
+    }
+
+    /**
+     * Sorunun bekleyen (henüz hatırlatılmamış) hatırlatmalarını kapatır — yeniden atamada eski ASSIGN satırları, çözümde
+     * SHARE + ASSIGN satırları. {@code idx_orsr_problem} ile okunur.
+     */
+    public int skipRemindersOfProblem(Long problemId, Collection<String> kinds) {
+        if (problemId == null || kinds == null || kinds.isEmpty()) return 0;
+        List<Object> args = new ArrayList<>();
+        args.add(REMIND_SKIPPED);
+        args.add(problemId);
+        args.addAll(kinds);
+        return jdbc.update("UPDATE oncall_routine_share_recipients SET remind_state = ? WHERE problem_id = ? AND kind IN ("
+                + marks(kinds.size()) + ") AND reminded_at IS NULL AND seen_at IS NULL "
+                + "AND (remind_state IS NULL OR remind_state = 'MUTED')", args.toArray());
+    }
+
+    /** Hatırlatma kararı için sorunların durumu ve sorumlusu: id → [status, assignee_id]; silinmiş sorun listede yok. */
+    public Map<Long, Object[]> problemStates(Collection<Long> problemIds) {
+        Map<Long, Object[]> out = new HashMap<>();
+        if (problemIds == null || problemIds.isEmpty()) return out;
+        jdbc.query("SELECT id, status, assignee_id FROM oncall_routine_problems WHERE id IN (" + marks(problemIds.size()) + ")",
+                (ResultSet rs) -> {
+                    out.put(lng(rs, "id"), new Object[] {rs.getString("status"), lng(rs, "assignee_id")});
+                }, problemIds.toArray());
+        return out;
     }
 
     public List<RecipientRow> staleReminders(String before, int limit) {
@@ -436,8 +531,8 @@ public class OnCallRoutineShareStore {
                 + "SELECT id, problem_id, user_id, user_name, external, kind, seen_at, created_at, "
                 + "ROW_NUMBER() OVER (PARTITION BY problem_id, user_id ORDER BY id DESC) AS ru "
                 + "FROM oncall_routine_share_recipients WHERE kind IN ('SHARE', 'ASSIGN') AND problem_id IN ("
-                + marks(problemIds.size()) + ")) x WHERE x.ru = 1) y WHERE y.rp <= ? ORDER BY id DESC",
-                m, concat(problemIds, perProblem));
+                + marks(problemIds.size()) + ")) x WHERE x.ru = 1) y WHERE y.rp <= ? ORDER BY id DESC LIMIT ?",
+                m, concat(problemIds, perProblem, (long) problemIds.size() * perProblem));
     }
 
     /** Sorun → kişinin görülmemiş satır sayısı. */
@@ -544,16 +639,18 @@ public class OnCallRoutineShareStore {
 
     /**
      * Etkin kullanıcılar arasında ad / kullanıcı adı araması (küçük harfe çevrilmiş {@code LIKE}, joker kaçışlı; fotoğraf
-     * sütunu okunmaz). En çok {@code limit} satır, ada göre.
+     * sütunu okunmaz). E-posta PARÇASI eşleşmez (adres tahminiyle kişi listesi çıkarılmasın) — e-posta yalnız TAM adres
+     * verilince (büyük / küçük harf duyarsız) eşleşir. En çok {@code limit} satır, ada göre.
      */
     public List<PersonHit> searchActiveUsers(String q, int limit) {
-        String needle = "%" + likeEscape(q.toLowerCase(java.util.Locale.ROOT)) + "%";
+        String lower = q.toLowerCase(java.util.Locale.ROOT);
+        String needle = "%" + likeEscape(lower) + "%";
         return jdbc.query("SELECT id, username, display_name, first_name, last_name, team_id FROM app_users WHERE active = TRUE "
                         + "AND (LOWER(display_name) LIKE ? ESCAPE '!' OR LOWER(username) LIKE ? ESCAPE '!' "
-                        + "OR LOWER(email) LIKE ? ESCAPE '!') ORDER BY display_name, username, id LIMIT ?",
+                        + "OR LOWER(TRIM(email)) = ?) ORDER BY display_name, username, id LIMIT ?",
                 (rs, n) -> new PersonHit(lng(rs, "id"), rs.getString("username"), rs.getString("display_name"),
                         rs.getString("first_name"), rs.getString("last_name"), lng(rs, "team_id")),
-                needle, needle, needle, limit);
+                needle, needle, lower.trim(), limit);
     }
 
     static String likeEscape(String s) {
@@ -576,11 +673,11 @@ public class OnCallRoutineShareStore {
 
     // ── yardımcılar ──────────────────────────────────────────────────────────────────────────
 
-    private static Object[] concat(Collection<Long> ids, Object tail) {
-        Object[] out = new Object[ids.size() + 1];
+    private static Object[] concat(Collection<Long> ids, Object... tail) {
+        Object[] out = new Object[ids.size() + tail.length];
         int i = 0;
         for (Long id : ids) out[i++] = id;
-        out[i] = tail;
+        for (Object t : tail) out[i++] = t;
         return out;
     }
 }

@@ -60,6 +60,8 @@ final class OnCallRoutineTestRig {
     final Map<Long, Object[]> people = new ConcurrentHashMap<>();
     final Map<Long, Boolean> members = new ConcurrentHashMap<>();
     final Map<Long, Team> teamRows = new ConcurrentHashMap<>();
+    /** Kişinin sistem rolü (yoksa varsayılan USER). */
+    final Map<Long, String> roles = new ConcurrentHashMap<>();
 
     OnCallRoutineTestRig(JdbcTemplate jdbc, PlatformTransactionManager txm) {
         this.jdbc = jdbc;
@@ -102,6 +104,19 @@ final class OnCallRoutineTestRig {
             Object[] p = people.get((Long) i.getArgument(0));
             return p == null ? Optional.empty() : Optional.of(appUser(p));
         });
+        // "Kişiye bildir" dar kişi satırı (2026-12-03) — tam varlıkla aynı alanlar
+        when(users.findShareUserRows(any())).thenAnswer(i -> {
+            List<Object[]> out = new ArrayList<>();
+            for (Object id : (Collection<?>) i.getArgument(0)) {
+                Object[] p = people.get((Long) id);
+                if (p == null) continue;
+                AppUser u = appUser(p);
+                out.add(new Object[] {u.getId(), u.getUsername(), u.getDisplayName(), u.getFirstName(), u.getLastName(), u.getEmail(),
+                        u.getActive(), u.getPushOptOut(), u.getPushLang(), u.getPushMinLevel(), u.getPushFamilies(),
+                        u.getPushSnoozeUntil(), u.getPushSnoozeCritical(), u.getSystemRole()});
+            }
+            return out;
+        });
         when(users.findAllById(any())).thenAnswer(i -> {
             List<AppUser> out = new ArrayList<>();
             for (Object id : (Iterable<?>) i.getArgument(0)) {
@@ -124,6 +139,8 @@ final class OnCallRoutineTestRig {
         u.setActive((Boolean) p[4]);
         if (p.length > 5 && p[5] instanceof String lang) u.setPushLang(lang);
         if (p.length > 6 && p[6] instanceof Boolean optOut) u.setPushOptOut(optOut);
+        String role = roles.get(u.getId());
+        if (role != null) u.setSystemRole(role);
         return u;
     }
 

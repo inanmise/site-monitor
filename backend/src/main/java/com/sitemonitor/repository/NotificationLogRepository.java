@@ -67,6 +67,16 @@ public interface NotificationLogRepository extends JpaRepository<NotificationLog
     boolean existsByTriggerAndSubjectAndSentAtGreaterThanEqual(String trigger, String subject, String sentAt);
 
     /**
+     * Nöbet rutini "Kişiye bildir" (2026-12-03): yarıda kalan alıcı satırının izi bu KİŞİYE (adres) yazıldı mı — aynı konulu
+     * başka bir alıcının satırı bu kişiyi izlenmiş saymaz.
+     */
+    boolean existsByTriggerAndSubjectAndRecipientEmailAndSentAtGreaterThanEqual(String trigger, String subject,
+                                                                               String recipientEmail, String sentAt);
+
+    /** Aynı kural, konusuz (yanıt özetinin konusu yanıt sayısına göre değişir). */
+    boolean existsByTriggerAndRecipientEmailAndSentAtGreaterThanEqual(String trigger, String recipientEmail, String sentAt);
+
+    /**
      * Tek satırın posta durumu (dar okuma — gövde / alıcı listesi okunmaz). Haftalık nöbet bildiriminin kuyruktaki (421)
      * e-postası bu satırın yazılan sonucundan uzlaştırılır (2026-11-17).
      */

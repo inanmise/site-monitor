@@ -8,6 +8,7 @@ import com.sitemonitor.repository.NotificationLogRepository;
 import com.sitemonitor.repository.TeamRepository;
 import com.sitemonitor.service.AppSettingsService;
 import com.sitemonitor.service.EmailNotificationService;
+import com.sitemonitor.service.PermissionService;
 import com.sitemonitor.service.SchedulerService;
 import com.sitemonitor.service.SecretMask;
 import com.sitemonitor.service.SystemMaintenanceService;
@@ -22,6 +23,8 @@ import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.ProblemRow;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -64,6 +67,9 @@ public class OnCallRoutineShareSender {
     @Autowired(required = false) SystemMaintenanceService systemMaintenance;
     @Autowired(required = false) AppSettingsService appSettings;
     @Autowired(required = false) OnCallRoutineVisibility visibility;
+    @Autowired(required = false) PermissionService permissions;
+    /** Yanıt özeti grup iddiası sorun satırı kilidi altında (yoksa — elle kurulan testler — kilitsiz tek UPDATE). */
+    @Autowired(required = false) PlatformTransactionManager txm;
 
     Clock clock = Clock.systemUTC();
 
@@ -94,6 +100,26 @@ public class OnCallRoutineShareSender {
         } catch (RuntimeException e) {
             return true;
         }
+    }
+
+    /**
+     * Alıcı paylaşılan öğeyi açabilir mi (hatırlatma kararı): takım ÜYESİ (takım dışı alıcının postasında bağlantı yok —
+     * rutini açamaz), modül o takım için açık ve rolü rutini okuyabiliyor. İzin servisi yoksa (elle kurulan testler) izin
+     * denetimi atlanır; izin okunamazsa açabilir sayılır (bir okuma hatası hatırlatmayı susturmasın).
+     */
+    boolean canOpen(RecipientRow r, AppUser u) {
+        if (r == null || u == null || r.external()) return false;
+        if (!visible(r.teamId())) return false;
+        if (permissions == null) return true;
+        try {
+            return permissions.allows(u.getSystemRole(), OnCallRoutineCodes.PERM_READ, "view");
+        } catch (RuntimeException e) {
+            return true;
+        }
+    }
+
+    static boolean remindable(String kind) {
+        return OnCallRoutineCodes.SHARE.equals(kind) || OnCallRoutineCodes.SHARE_ASSIGN.equals(kind);
     }
 
     String baseUrl() {
@@ -184,7 +210,7 @@ public class OnCallRoutineShareSender {
         try {
             ShareRow s = shares.share(r.shareId());
             Team team = s == null ? null : teams.findById(r.teamId()).orElse(null);
-            AppUser u = users.findById(r.userId()).orElse(null);
+            AppUser u = OnCallRoutineShareUsers.one(users, r.userId());
             String gate = null;
             if (s == null || team == null || u == null) gate = "NOT_FOUND";
             else if (!Boolean.TRUE.equals(u.getActive())) gate = "INACTIVE";
@@ -229,7 +255,9 @@ public class OnCallRoutineShareSender {
                 logId = saveLog(trigger, personName(u, r), u.getEmail(), subject, skipText(mailReason) + pushNote(pushState, pushReason),
                         null);
             }
-            shares.finish(r.id(), claimedAt, mailState, mailReason, mailStatus, mailAt, logId, pushState, pushReason,
+            // Hatırlatma kararı gönderimde verilir ve satırda kalır: açamayacağı öğe için kimseye "hâlâ bakmadın" denmez
+            String remindState = remindable(r.kind()) && !canOpen(r, u) ? OnCallRoutineShareStore.REMIND_NO_ACCESS : null;
+            shares.finish(r.id(), claimedAt, mailState, mailReason, mailStatus, mailAt, logId, pushState, pushReason, remindState,
                     OnCallRoutineStore.ts(now()));
             return true;
         } catch (RuntimeException e) {
@@ -390,16 +418,17 @@ public class OnCallRoutineShareSender {
     // ═══════════════════════════════════════════════════════════════════════════════════════════
 
     int sendDigests(Instant now, BooleanSupplier stop) {
-        List<RecipientRow> due = shares.dueDigests(OnCallRoutineStore.ts(now), MAX_DIGESTS);
+        String nowTs = OnCallRoutineStore.ts(now);
+        List<RecipientRow> due = shares.dueDigests(nowTs, MAX_DIGESTS);
         if (due.isEmpty()) return 0;
-        // (sorun, kişi) başına bir e-posta — aynı gruptaki bekleyen satırlar birleşir
-        Map<String, List<RecipientRow>> groups = new LinkedHashMap<>();
-        for (RecipientRow r : due) groups.computeIfAbsent(r.problemId() + ":" + r.userId(), k -> new ArrayList<>()).add(r);
+        // (sorun, kişi) başına bir e-posta — grup TOPLUCA sahiplenilir (iki pod grubu bölüştürüp iki posta üretmez)
+        Map<String, RecipientRow> groups = new LinkedHashMap<>();
+        for (RecipientRow r : due) groups.putIfAbsent(r.problemId() + ":" + r.userId(), r);
         int n = 0;
-        for (List<RecipientRow> g : groups.values()) {
+        for (RecipientRow g : groups.values()) {
             if (stopped(stop)) break;
             try {
-                if (sendDigest(g)) n++;
+                if (sendDigest(g.problemId(), g.userId(), nowTs)) n++;
             } catch (RuntimeException e) {
                 log.warn("Kişiye bildir yanıt özeti gönderilemedi: {}", e.toString());
             }
@@ -407,10 +436,33 @@ public class OnCallRoutineShareSender {
         return n;
     }
 
-    boolean sendDigest(List<RecipientRow> group) {
+    static final int MAX_GROUP = 200;
+
+    /**
+     * Grup iddiası (2026-12-03): sorun satırının kilidi altında grubun zamanı gelmiş özet satırları TEK koşullu UPDATE ile
+     * SENDING olur. Aynı grubu sahiplenmeye çalışan ikinci pod kilidi bekler, sonra bekleyen satır bulamaz — tek posta.
+     * Kilit sırası sorun → alıcı satırları (yanıt ekleme ve atama ile aynı). İşlem yalnız iddiayı kapsar; posta işlem dışında.
+     */
+    List<RecipientRow> claimDigestGroup(Long problemId, Long userId, String nowTs, String at) {
+        if (txm == null) return claimDigestRows(problemId, userId, nowTs, at);
+        List<RecipientRow> out = new TransactionTemplate(txm).execute(st -> {
+            if (problemId != null) store.lockProblem(problemId);
+            return claimDigestRows(problemId, userId, nowTs, at);
+        });
+        return out == null ? List.of() : out;
+    }
+
+    private List<RecipientRow> claimDigestRows(Long problemId, Long userId, String nowTs, String at) {
+        List<Long> ids = shares.dueDigestIds(problemId, userId, nowTs, MAX_GROUP);
+        if (ids.isEmpty()) return List.of();
+        int n = shares.claimDigestIds(ids, at);
+        if (n <= 0) return List.of();
+        return n == ids.size() ? shares.recipientsByIds(ids) : shares.claimedDigestRows(ids, at);
+    }
+
+    boolean sendDigest(Long problemId, Long userId, String nowTs) {
         String at = OnCallRoutineStore.ts(now());
-        List<RecipientRow> mine = new ArrayList<>();
-        for (RecipientRow r : group) if (shares.claimDigest(r.id(), at) == 1) mine.add(r);
+        List<RecipientRow> mine = claimDigestGroup(problemId, userId, nowTs, at);
         if (mine.isEmpty()) return false;
         RecipientRow first = mine.get(0);
         String state = OnCallRoutineShareStore.C_FAILED, reason = "ERROR", status = null;
@@ -423,7 +475,7 @@ public class OnCallRoutineShareSender {
             List<CommentRow> comments = shares.commentsByIds(commentIds);
             ShareRow s0 = byId.get(first.shareId());
             Team team = teams.findById(first.teamId()).orElse(null);
-            AppUser u = users.findById(first.userId()).orElse(null);
+            AppUser u = OnCallRoutineShareUsers.one(users, first.userId());
             ProblemRow pr = first.problemId() == null ? null : store.problem(first.problemId());
             boolean en = u != null && "en".equalsIgnoreCase(u.getPushLang());
             String teamName = team == null ? null : team.getName();
@@ -480,11 +532,31 @@ public class OnCallRoutineShareSender {
         List<RecipientRow> rows = shares.remindCandidates(OnCallRoutineStore.ts(now.minus(OnCallRoutineCodes.SHARE_REMIND_WINDOW)),
                 OnCallRoutineStore.ts(now.minus(OnCallRoutineCodes.SHARE_REMIND_AFTER)), MAX_REMINDERS);
         if (rows.isEmpty()) return 0;
+        // Sorunların güncel durumu tek sorguda: çözülen sorun ya da başkasına geçmiş atama hatırlatılmaz. Okunamazsa bu tur
+        // hiçbir hatırlatma gönderilmez (eski bir hatırlatma yanlışlıkla gitmesin; sonraki tur yeniden dener).
+        Set<Long> problemIds = new HashSet<>();
+        for (RecipientRow r : rows) if (r.problemId() != null) problemIds.add(r.problemId());
+        Map<Long, Object[]> states;
+        try {
+            states = shares.problemStates(problemIds);
+        } catch (RuntimeException e) {
+            log.debug("Hatırlatma için sorun durumları okunamadı (sonraki tur): {}", e.toString());
+            return 0;
+        }
         boolean muted = muted();
         int n = 0;
         for (RecipientRow r : rows) {
             if (stopped(stop)) break;
             try {
+                if (obsoleteReminder(r, states)) {
+                    shares.skipReminder(r.id(), OnCallRoutineShareStore.REMIND_SKIPPED);
+                    continue;
+                }
+                if (r.external()) {
+                    // Gönderimde karar verilmemiş eski satır: takım dışı alıcı öğeyi açamaz (postasında bağlantı yok)
+                    shares.skipReminder(r.id(), OnCallRoutineShareStore.REMIND_NO_ACCESS);
+                    continue;
+                }
                 if (muted) {
                     // Bakım: iddia yok; TEK iz (bakım bitince bir kez gönderilir)
                     if (r.remindState() == null && shares.markReminderMuted(r.id()) == 1) {
@@ -502,11 +574,15 @@ public class OnCallRoutineShareSender {
                 try {
                     ShareRow s = shares.share(r.shareId());
                     Team team = teams.findById(r.teamId()).orElse(null);
-                    AppUser u = users.findById(r.userId()).orElse(null);
-                    if (s != null && team != null && u != null && Boolean.TRUE.equals(u.getActive()) && !routineDeleted(r.teamId())
-                            && visible(r.teamId())) {
-                        String[] res = sendPush(s, r, u, team.getName(), true);
-                        state = res[0];
+                    AppUser u = OnCallRoutineShareUsers.one(users, r.userId());
+                    if (s != null && team != null && u != null && Boolean.TRUE.equals(u.getActive()) && !routineDeleted(r.teamId())) {
+                        // Alıcı öğeyi açamıyorsa (modül takıma gizli, rolü rutini okuyamıyor) hatırlatma üretilmez
+                        if (canOpen(r, u)) {
+                            String[] res = sendPush(s, r, u, team.getName(), true);
+                            state = res[0];
+                        } else {
+                            state = OnCallRoutineShareStore.REMIND_NO_ACCESS;
+                        }
                     }
                 } finally {
                     shares.finishReminder(r.id(), at, state);
@@ -517,6 +593,18 @@ public class OnCallRoutineShareSender {
             }
         }
         return n;
+    }
+
+    /**
+     * Hatırlatma artık anlamsız mı: sorunun kaydı yok, sorun ÇÖZÜLDÜ ya da (atama satırında) sorumlu artık bu kişi değil.
+     * Görev / gün notu bildirimlerinin sorunu yoktur — onlar için hep anlamlı.
+     */
+    static boolean obsoleteReminder(RecipientRow r, Map<Long, Object[]> states) {
+        if (r.problemId() == null) return false;
+        Object[] st = states == null ? null : states.get(r.problemId());
+        if (st == null) return true;
+        if (OnCallRoutineCodes.PROBLEM_RESOLVED.equals(st[0])) return true;
+        return OnCallRoutineCodes.SHARE_ASSIGN.equals(r.kind()) && !java.util.Objects.equals(st[1], r.userId());
     }
 
     // ═══════════════════════════════════════════════════════════════════════════════════════════
@@ -530,7 +618,9 @@ public class OnCallRoutineShareSender {
             try {
                 if (shares.markUnknown(r.id(), r.claimedAt(), OnCallRoutineStore.ts(now())) != 1) continue;
                 n++;
-                traceUnknown(r, r.claimedAt());
+                // E-posta yalnız ön kararı PENDING olan satırda denenmiş olabilir; WAIT (özet bekliyordu) / SKIPPED satırda
+                // posta hiç denenmedi — "posta hatası" izi yazılmaz
+                traceUnknown(r, r.claimedAt(), pending(r.mailState()), false);
             } catch (RuntimeException e) {
                 log.debug("Yarıda kalmış bildirim satırı kapatılamadı: {}", e.toString());
             }
@@ -539,7 +629,7 @@ public class OnCallRoutineShareSender {
             try {
                 if (shares.markDigestUnknown(r.id(), r.mailAt()) != 1) continue;
                 n++;
-                traceUnknown(r, r.mailAt());
+                traceUnknown(r, r.mailAt(), true, true);
             } catch (RuntimeException e) {
                 log.debug("Yarıda kalmış yanıt özeti kapatılamadı: {}", e.toString());
             }
@@ -554,26 +644,48 @@ public class OnCallRoutineShareSender {
         return n;
     }
 
-    /** UNKNOWN izi — iddia anından beri aynı tetik + konuyla satır yazılmışsa (pod göndermiş, sonucu yazamamış) yazılmaz. */
-    void traceUnknown(RecipientRow r, String claimedAt) {
+    /** Yarıda kalan satırda e-posta HİÇ denenmediyse (özet bekliyordu / ön kararla atlanmıştı) iz metni — başarısızlık değil. */
+    static final String UNKNOWN_NO_MAIL_TRACE = "SKIPPED: sonuç bilinmiyor — gönderen pod durdu; e-posta gönderilmedi";
+
+    /**
+     * UNKNOWN izi (tek satır). İddia anından beri AYNI kişiye (adres) aynı tetik + konuyla satır yazılmışsa — pod göndermiş,
+     * sonucu yazamamış — yazılmaz; aynı konulu başka bir alıcının satırı bu kişiyi "izlenmiş" saymaz. Yanıt özetinde konu
+     * yanıt sayısına göre değiştiğinden ({@code byAddressOnly}) tetik + adres + zaman yeter.
+     *
+     * @param mailAttempted e-posta denenmiş olabilir mi (değilse metin {@link #UNKNOWN_NO_MAIL_TRACE}, "posta hatası" değil)
+     */
+    void traceUnknown(RecipientRow r, String claimedAt, boolean mailAttempted, boolean byAddressOnly) {
         String trigger = triggerOf(r.kind());
         String subject = fallbackSubject();
+        String address = "";
+        String name = r.userName();
         try {
+            AppUser u = OnCallRoutineShareUsers.one(users, r.userId());
+            if (u != null) {
+                address = u.getEmail() == null ? "" : u.getEmail().trim();
+                name = personName(u, r);
+            }
             ShareRow s = shares.share(r.shareId());
             Team team = teams.findById(r.teamId()).orElse(null);
-            AppUser u = users.findById(r.userId()).orElse(null);
             boolean en = u != null && "en".equalsIgnoreCase(u.getPushLang());
             if (s != null) subject = OnCallRoutineShareMail.subject(info(s, r, team == null ? null : team.getName(), List.of(), 0), en);
         } catch (RuntimeException ignored) {
-            // genel konu
+            // genel konu, adres yok
         }
         boolean traced = false;
         try {
-            traced = claimedAt != null && notificationLogs.existsByTriggerAndSubjectAndSentAtGreaterThanEqual(trigger, subject, claimedAt);
+            traced = claimedAt != null && (byAddressOnly
+                    ? notificationLogs.existsByTriggerAndRecipientEmailAndSentAtGreaterThanEqual(trigger, address, claimedAt)
+                    : notificationLogs.existsByTriggerAndSubjectAndRecipientEmailAndSentAtGreaterThanEqual(trigger, subject, address,
+                    claimedAt));
         } catch (RuntimeException ignored) {
             // okunamazsa iz yazılır
         }
-        if (!traced) saveLog(trigger, r.userName(), null, subject, UNKNOWN_TRACE, null);
+        if (traced) return;
+        String status = mailAttempted ? UNKNOWN_TRACE
+                : UNKNOWN_NO_MAIL_TRACE + (OnCallRoutineShareStore.C_SKIPPED.equals(r.mailState()) && r.mailReason() != null
+                        ? " (" + r.mailReason() + ")" : "");
+        saveLog(trigger, name, address, subject, status, null);
     }
 
     // ── Günlük ───────────────────────────────────────────────────────────────────────────────

@@ -194,6 +194,79 @@ class OnCallRoutineSharePostgresTest {
                 Set.of(5001L, 5002L), "2025-01-01T00:00:00")).isNotNull();
     }
 
+    private Long recipientOf(String kind, long problemId, String mailState, String mailDueAt) {
+        String at = OnCallRoutineStore.ts(Instant.now());
+        Long sid = shares().insertShare(team, kind, OnCallRoutineCodes.SRC_PROBLEM, problemId, null, "t1", "2026-11-26", "Başlık",
+                "LOW", "Not", null, null, null, 10L, "Kişi A", at);
+        return shares().insertRecipient(sid, team, kind, problemId, 11L, "Kişi B", false, mailState, null, mailDueAt, "PENDING",
+                null, at);
+    }
+
+    private String col(String column, Long id) {
+        return jdbc().queryForObject("SELECT " + column + " FROM oncall_routine_share_recipients WHERE id = ?", String.class, id);
+    }
+
+    @Test
+    @DisplayName("inceleme 2026-12-03: grup özet iddiası tek UPDATE, yarıda kalan WAIT → UNKNOWN, hatırlatma kapatma, e-posta tam adres — "
+            + "gerçek PostgreSQL'de")
+    void reviewFixStatementsOnPostgres() {
+        long problem = 880_000_000L + ThreadLocalRandom.current().nextInt(1_000_000);
+        // Grup: 3 özet bekleyen satır; biri başka bir iddiayla alınmış → toplu iddia kalanları alır, kim alındı damgayla okunur
+        List<Long> ids = new ArrayList<>();
+        for (int i = 0; i < 3; i++) ids.add(recipientOf(OnCallRoutineCodes.SHARE_REPLY, problem, "WAIT", "2026-11-26T06:10:00"));
+        jdbc().update("UPDATE oncall_routine_share_recipients SET state = 'DONE' WHERE team_id = ?", team);
+        assertThat(shares().dueDigestIds(problem, 11L, "2026-11-26T07:00:00", 200)).containsExactlyElementsOf(ids);
+        assertThat(shares().waitingReplyDue(problem, 11L)).isEqualTo("2026-11-26T06:10:00");
+        assertThat(shares().claimDigest(ids.get(0), "2026-11-26T07:00:00")).isEqualTo(1);
+        assertThat(shares().claimDigestIds(ids, "2026-11-26T07:00:01")).isEqualTo(2);
+        assertThat(shares().claimDigestIds(ids, "2026-11-26T07:00:02")).isZero();
+        assertThat(shares().claimedDigestRows(ids, "2026-11-26T07:00:01")).extracting(OnCallRoutineShareStore.RecipientRow::id)
+                .containsExactlyElementsOf(ids.subList(1, 3));
+        assertThat(shares().waitingReplyDue(problem, 11L)).isNull();
+        // Ana gönderimi yarıda kalan WAIT satırı: SENDING iken de, UNKNOWN olunca da yeni yanıtın zamanını belirlemez
+        Long w = recipientOf(OnCallRoutineCodes.SHARE_REPLY, problem, "WAIT", "2026-11-26T06:20:00");
+        assertThat(shares().claim(w, "2026-11-26T06:00:00", "olu-pod")).isEqualTo(1);
+        assertThat(shares().waitingReplyDue(problem, 11L)).isNull();
+        assertThat(shares().markUnknown(w, "2026-11-26T06:00:00", "2026-11-26T06:30:00")).isEqualTo(1);
+        assertThat(col("state", w)).isEqualTo("UNKNOWN");
+        assertThat(col("mail_state", w)).isEqualTo("UNKNOWN");
+        assertThat(shares().dueDigests("2026-11-26T09:00:00", 500)).extracting(OnCallRoutineShareStore.RecipientRow::id)
+                .doesNotContain(w);
+        // Hatırlatma kapatma: yalnız istenen türler, yalnız görülmemiş + hatırlatılmamış satırlar
+        long p2 = problem + 1;
+        Long share = recipientOf(OnCallRoutineCodes.SHARE, p2, "PENDING", null);
+        Long assign = recipientOf(OnCallRoutineCodes.SHARE_ASSIGN, p2, "PENDING", null);
+        Long seen = recipientOf(OnCallRoutineCodes.SHARE, p2, "PENDING", null);
+        Long reminded = recipientOf(OnCallRoutineCodes.SHARE, p2, "PENDING", null);
+        jdbc().update("UPDATE oncall_routine_share_recipients SET seen_at = '2026-11-26T06:00:00' WHERE id = ?", seen);
+        jdbc().update("UPDATE oncall_routine_share_recipients SET reminded_at = '2026-11-26T06:00:00', remind_state = 'SENT' "
+                + "WHERE id = ?", reminded);
+        assertThat(shares().skipRemindersOfProblem(p2, List.of(OnCallRoutineCodes.SHARE_ASSIGN))).isEqualTo(1);
+        assertThat(col("remind_state", assign)).isEqualTo(OnCallRoutineShareStore.REMIND_SKIPPED);
+        assertThat(col("remind_state", share)).isNull();
+        assertThat(shares().skipRemindersOfProblem(p2, List.of(OnCallRoutineCodes.SHARE, OnCallRoutineCodes.SHARE_ASSIGN)))
+                .isEqualTo(1);
+        assertThat(col("remind_state", share)).isEqualTo(OnCallRoutineShareStore.REMIND_SKIPPED);
+        assertThat(col("remind_state", seen)).isNull();
+        assertThat(col("remind_state", reminded)).isEqualTo("SENT");
+        assertThat(shares().skipReminder(share, OnCallRoutineShareStore.REMIND_NO_ACCESS)).as("kapanmış satır").isZero();
+        // Kişi araması: e-posta parçası eşleşmez, tam adres (harf / boşluk duyarsız) eşleşir
+        String tag = "zqpg" + ThreadLocalRandom.current().nextInt(1_000_000);
+        try {
+            jdbc().update("INSERT INTO app_users (username, display_name, email, active, system_role) VALUES (?, ?, ?, TRUE, 'USER')",
+                    tag, "Zq Arama " + tag, " " + tag + ".kisi@ornek.example ");
+            assertThat(shares().searchActiveUsers(tag + ".kisi", 20)).isEmpty();
+            assertThat(shares().searchActiveUsers("ornek.example", 20)).extracting(OnCallRoutineShareStore.PersonHit::username)
+                    .doesNotContain(tag);
+            assertThat(shares().searchActiveUsers(tag + ".KISI@ORNEK.EXAMPLE", 20))
+                    .extracting(OnCallRoutineShareStore.PersonHit::username).containsExactly(tag);
+            assertThat(shares().searchActiveUsers(tag, 20)).extracting(OnCallRoutineShareStore.PersonHit::username)
+                    .containsExactly(tag);
+        } finally {
+            jdbc().update("DELETE FROM app_users WHERE username = ?", tag);
+        }
+    }
+
     private static void assertIndexed(String plan, String table, String index) {
         assertThat(plan).as(plan).doesNotContain("Seq Scan on " + table).contains(index);
     }

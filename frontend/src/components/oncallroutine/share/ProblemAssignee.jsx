@@ -84,15 +84,15 @@ export default function ProblemAssignee({ teamId, problem, canWork = false, onCh
     if (code === 'CONCURRENT_MODIFICATION') {
       const fresh = conflictProblem(cur, res)
       if (fresh) {
-        // Sunucu güncel sorumluyu + sürümü döndü: kart yeniden okumadan güncellenir, kimin atandığı söylenir (seçim kutusu
-        // açık kalır; yeni sürümle yeniden kaydedilebilir)
+        // Sunucu TAM güncel sorunu döndü: kart yeniden okumadan bütünüyle güncellenir, kimin atandığı söylenir (seçim
+        // kutusu açık kalır; yeni sürümle yeniden kaydedilebilir)
         onChange(fresh)
         const who = assigneeOf(fresh)
         toast.info(who ? t('or.assign.changedTo', who.name || t('or.assign.unnamed')) : t('or.assign.clearedMeanwhile'))
         return
       }
-      // Eski sunucu (yalnız `current_version`): üst bileşen sorunu sessizce yeniden okur
-      onChange(res.current?.id != null ? res.current : { ...cur })
+      // Tam sorun yok (eski sunucu): sürüm İLERİ TAŞINMAZ — eldeki sorunla bildirilir, üst bileşen sessizce yeniden okur
+      onChange({ ...cur })
       toast.info(t('or.assign.changedMeanwhile'))
       return
     }

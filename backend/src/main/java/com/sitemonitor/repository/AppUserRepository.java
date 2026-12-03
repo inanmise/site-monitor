@@ -187,6 +187,16 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
          + "WHERE u.active = true AND (u.teamId IN :teamIds OR tid IN :teamIds)")
     List<Object[]> findActiveMemberRowsOfTeams(@Param("teamIds") Collection<Long> teamIds);
 
+    /**
+     * Nöbet rutini "Kişiye bildir" (2026-12-03): alıcı / sorumlu kararı ve gönderim için DAR satır — AD fotoğrafı (base64
+     * TEXT) ve takım koleksiyonu yüklenmez. Satır: {@code [Long id, String username, String displayName, String firstName,
+     * String lastName, String email, Boolean active, Boolean pushOptOut, String pushLang, String pushMinLevel,
+     * String pushFamilies, String pushSnoozeUntil, Boolean pushSnoozeCritical, String systemRole]}. Boş koleksiyonla çağrılmaz.
+     */
+    @Query("SELECT u.id, u.username, u.displayName, u.firstName, u.lastName, u.email, u.active, u.pushOptOut, u.pushLang, "
+         + "u.pushMinLevel, u.pushFamilies, u.pushSnoozeUntil, u.pushSnoozeCritical, u.systemRole FROM AppUser u WHERE u.id IN :ids")
+    List<Object[]> findShareUserRows(@Param("ids") Collection<Long> ids);
+
     /** Kimlik → etkin bayrağı (dar: fotoğraf vb. okunmaz) — eskalasyon kişisi listesinin {@code user_active} alanı. */
     @Query("SELECT u.id, u.active FROM AppUser u WHERE u.id IN :ids")
     List<Object[]> findActiveFlagsByIds(@Param("ids") Collection<Long> ids);

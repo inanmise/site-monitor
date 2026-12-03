@@ -89,6 +89,9 @@ class OnCallRoutineShareH2Test {
     @Autowired NotificationLogRepository logs;
     @Autowired DataSource dataSource;
 
+    static final Perms PA = new Perms(true, true, true, true, A.id(), (x, y) -> false);
+    static final Perms PB = new Perms(true, false, false, true, B.id(), (x, y) -> false);
+
     OnCallRoutineTestRig rig;
     OnCallRoutineShareService shares;
     final EmailNotificationService email = mock(EmailNotificationService.class);
@@ -278,7 +281,7 @@ class OnCallRoutineShareH2Test {
         assertThat(dc.deleted()).isTrue();
         assertThatThrownBy(() -> shares.share(dc, toPeople(pr, B.id()), A)).isInstanceOf(CodedConflictException.class);
         assertThatThrownBy(() -> shares.addComment(pr, "yanıt", A, dc, A.id())).isInstanceOf(CodedConflictException.class);
-        assertThatThrownBy(() -> shares.assign(pr, pr.version(), B.id(), A, dc)).isInstanceOf(CodedConflictException.class);
+        assertThatThrownBy(() -> shares.assign(pr, pr.version(), B.id(), A, dc, PA)).isInstanceOf(CodedConflictException.class);
     }
 
     // ── Gönderici ─────────────────────────────────────────────────────────────────────────────
@@ -431,44 +434,47 @@ class OnCallRoutineShareH2Test {
     void assign() {
         TeamCtx c = configured();
         ProblemRow pr = problem(c);
-        assertThatThrownBy(() -> shares.assign(pr, pr.version(), D_EXTERNAL, A, c)).isInstanceOf(FieldValidationException.class);
-        ProblemRow a1 = shares.assign(pr, pr.version(), B.id(), A, c);
+        assertThatThrownBy(() -> shares.assign(pr, pr.version(), D_EXTERNAL, A, c, PA)).isInstanceOf(FieldValidationException.class);
+        ProblemRow a1 = shares.assign(pr, pr.version(), B.id(), A, c, PA);
         assertThat(a1.assigneeId()).isEqualTo(B.id());
         assertThat(a1.assigneeName()).isEqualTo("Kişi B");
         assertThat(rows()).hasSize(1).allSatisfy(r -> assertThat(r.kind()).isEqualTo(OnCallRoutineCodes.SHARE_ASSIGN));
-        ProblemRow same = shares.assign(a1, a1.version(), B.id(), A, c);
+        ProblemRow same = shares.assign(a1, a1.version(), B.id(), A, c, PA);
         assertThat(same.version()).isEqualTo(a1.version());
-        ProblemRow self = shares.assign(a1, a1.version(), A.id(), A, c);
+        ProblemRow self = shares.assign(a1, a1.version(), A.id(), A, c, PA);
         assertThat(self.assigneeId()).isEqualTo(A.id());
         assertThat(rows()).hasSize(1);   // kendini atama bildirimi yok
-        assertThatThrownBy(() -> shares.assign(a1, a1.version(), B.id(), A, c)).isInstanceOf(CodedConflictException.class);
+        assertThatThrownBy(() -> shares.assign(a1, a1.version(), B.id(), A, c, PA)).isInstanceOf(CodedConflictException.class);
         assertThat(rig.countEvents(OnCallRoutineCodes.EV_PROBLEM_ASSIGN)).isEqualTo(2);
     }
 
     @Test
-    @DisplayName("sorumlu 409: güncel sürüm + güncel sorumlu (kart biçimi; kaldırılmışsa null)")
-    void assignConflictCarriesCurrentAssignee() {
+    @DisplayName("sorumlu 409: sorun güncellemesi gibi TAM güncel sorun (sürüm, sorumlu, durum — kart biçimi; kaldırılmışsa null)")
+    @SuppressWarnings("unchecked")
+    void assignConflictCarriesCurrentProblem() {
         TeamCtx c = configured();
         ProblemRow pr = problem(c);
-        ProblemRow a1 = shares.assign(pr, pr.version(), B.id(), A, c);
+        ProblemRow a1 = shares.assign(pr, pr.version(), B.id(), A, c, PA);
         CodedConflictException ex = catchThrowableOfType(CodedConflictException.class,
-                () -> shares.assign(pr, pr.version(), A.id(), A, c));
+                () -> shares.assign(pr, pr.version(), A.id(), A, c, PA));
         assertThat(ex.getCode()).isEqualTo("CONCURRENT_MODIFICATION");
-        assertThat(ex.getExtra()).containsEntry("current_version", a1.version());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> cur = (Map<String, Object>) ex.getExtra().get("current_assignee");
-        assertThat(cur).containsEntry("user_id", B.id()).containsEntry("name", "Kişi B").containsEntry("deleted", false)
-                .containsEntry("is_me", false);
+        assertThat(ex.getExtra()).doesNotContainKey("current_assignee");   // yalnız tam sorun (eski kısmi alan yok)
+        Map<String, Object> cur = (Map<String, Object>) ex.getExtra().get("current");
+        assertThat(cur).containsEntry("id", pr.id()).containsEntry("version", a1.version()).containsEntry("status", "OPEN")
+                .containsEntry("severity", "HIGH").containsKey("notified").containsKey("comment_count");
+        assertThat((Map<String, Object>) cur.get("assignee")).containsEntry("user_id", B.id()).containsEntry("name", "Kişi B")
+                .containsEntry("deleted", false).containsEntry("is_me", false);
         // B oturumundan bakınca "ben"
         CodedConflictException asB = catchThrowableOfType(CodedConflictException.class,
-                () -> shares.assign(pr, pr.version(), null, B, c));
-        assertThat(((Map<?, ?>) asB.getExtra().get("current_assignee")).get("is_me")).isEqualTo(true);
-        // kaldırılınca null (anahtar VAR — istemci bunu "kaldırıldı" diye okur)
-        ProblemRow cleared = shares.assign(a1, a1.version(), null, A, c);
+                () -> shares.assign(pr, pr.version(), null, B, c, PB));
+        assertThat(((Map<String, Object>) ((Map<String, Object>) asB.getExtra().get("current")).get("assignee")).get("is_me"))
+                .isEqualTo(true);
+        // kaldırılınca sorunun sorumlusu null, sürüm güncel
+        ProblemRow cleared = shares.assign(a1, a1.version(), null, A, c, PA);
         CodedConflictException none = catchThrowableOfType(CodedConflictException.class,
-                () -> shares.assign(a1, a1.version(), B.id(), A, c));
-        assertThat(none.getExtra()).containsKey("current_assignee").containsEntry("current_version", cleared.version());
-        assertThat(none.getExtra().get("current_assignee")).isNull();
+                () -> shares.assign(a1, a1.version(), B.id(), A, c, PA));
+        Map<String, Object> noneCur = (Map<String, Object>) none.getExtra().get("current");
+        assertThat(noneCur).containsEntry("version", cleared.version()).containsEntry("assignee", null);
     }
 
     // ── Z5 — yanıtlar ─────────────────────────────────────────────────────────────────────────
@@ -569,7 +575,7 @@ class OnCallRoutineShareH2Test {
         TeamCtx c = configured();
         ProblemRow pr = problem(c);
         shares.share(c, toPeople(pr, B.id(), D_EXTERNAL), A);
-        shares.assign(pr, pr.version(), B.id(), A, c);
+        shares.assign(pr, pr.version(), B.id(), A, c, PA);
         shares.addComment(pr, "not", A, c, A.id());
         RecipientRow ext = rows().stream().filter(r -> r.userId().equals(D_EXTERNAL)).findFirst().orElseThrow();
         shares.markSeen(D_EXTERNAL, List.of(ext.id()), null);
@@ -597,7 +603,7 @@ class OnCallRoutineShareH2Test {
     void deletedAssignee() {
         TeamCtx c = configured();
         ProblemRow pr = problem(c);
-        shares.assign(pr, pr.version(), B.id(), A, c);
+        shares.assign(pr, pr.version(), B.id(), A, c, PA);
         rig.svc.deleteUser(B.id());
         Perms pa = new Perms(true, false, false, true, A.id(), (x, y) -> false);
         @SuppressWarnings("unchecked")

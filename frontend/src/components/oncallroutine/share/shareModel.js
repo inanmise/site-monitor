@@ -174,17 +174,18 @@ export function assigneeOf(problem) {
 }
 
 /**
- * Sorumlu atamasının 409 yanıtı (karar 2026-12-02): sunucu `current_assignee` (kart `assignee` biçimi ya da `null`) ve
- * `current_version` döndüyse güncel sorunu kurar — kart yeniden okumadan güncellenir. Alan YOKSA (eski sunucu) `null`
- * döner; çağıran yeniden okumaya düşer. `current_version` sayı değilse eldeki sürüm kalır.
+ * Sorumlu atamasının 409 yanıtı (2026-12-03): sunucu, sorun güncellemesiyle AYNI sözleşmeyle TAM güncel sorunu (`current`)
+ * döner — kart bütünüyle onunla değişir (yalnız sorumlu + sürüm alınsaydı kartın başka alanları eski kalıp sürüm ileri
+ * taşınırdı). Yalnız aynı kimlikli, sürümü sayı olan tam sorun kabul edilir; yoksa (eski sunucu / bozuk gövde) `null` döner —
+ * çağıran sürümü ileri TAŞIMAZ, sorunu yeniden okur.
  */
 export function conflictProblem(problem, res) {
   if (!problem || !res || typeof res !== 'object') return null
-  if (!Object.prototype.hasOwnProperty.call(res, 'current_assignee')) return null
-  const cur = res.current_assignee
-  if (cur !== null && typeof cur !== 'object') return null
-  const version = Number.isInteger(res.current_version) ? res.current_version : problem.version
-  return { ...problem, assignee: cur, version }
+  const cur = res.current
+  if (!cur || typeof cur !== 'object' || Array.isArray(cur)) return null
+  if (cur.id == null || String(cur.id) !== String(problem.id)) return null
+  if (!Number.isInteger(cur.version)) return null
+  return cur
 }
 
 /** "Bana atananlar" süzgeci: yalnız sorumlusu oturumdaki kişi olan sorunlar. */
