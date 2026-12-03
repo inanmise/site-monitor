@@ -83,7 +83,9 @@ export function AlertLiveCard({ alert: a, extra, onChecked, className }) {
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState(null)   // { ok, text }
   const alive = useRef(true)
-  useEffect(() => () => { alive.current = false }, [])
+  // Kurulumda yeniden true: StrictMode bağla-çöz-bağla döngüsünde temizlik bayrağı düşürür, ikinci bağlanış kaldırmazsa
+  // yanıt hiç uygulanmaz (düğme "kontrol ediliyor"da kalır)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   if (!extra?.hasLive) return null
   const live = extra.live
   const status = extra.liveError ? 'unknown' : (live?.status || 'unknown')

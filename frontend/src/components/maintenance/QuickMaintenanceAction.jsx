@@ -201,7 +201,9 @@ function QuickMaintenanceDialog({ target, initialMinutes, preview, onRetry, onEn
   const alive = useRef(true)
   // Çift tıklama iki pencere başlatmasın: durum güncellemesi bir sonraki çizime kadar görünmez, kilit ref ile tutulur
   const savingRef = useRef(false)
-  useEffect(() => () => { alive.current = false }, [])
+  // Kurulumda yeniden true: StrictMode bağla-çöz-bağla döngüsünde temizlik bayrağı düşürür, ikinci bağlanış kaldırmazsa
+  // yanıt hiç uygulanmaz (düğme "kontrol ediliyor"da kalır)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
 
   const ok = preview.kind === 'ok'
   const maxMinutes = ok ? preview.maxMinutes : DEFAULT_MAX_MINUTES
