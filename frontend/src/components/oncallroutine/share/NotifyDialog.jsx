@@ -148,10 +148,11 @@ export default function NotifyDialog({ open, onClose, teamId, source, sourceLabe
     sendingRef.current = true
     setBusy(true); setError(null); setFieldErrors({})
     let res
-    try { res = await api.oncallRoutines.share(teamId, shareBody(source, selected, msg)) } catch (e) { res = thrownResult(e) }
-    sendingRef.current = false
+    try { res = await api.oncallRoutines.share(teamId, shareBody(source, selected, msg)) } catch (e) { res = thrownResult(e) } finally {
+      sendingRef.current = false
+      if (alive.current) setBusy(false)
+    }
     if (!alive.current) return
-    setBusy(false)
     if (res === null) return
     if (res?.success) {
       const sum = shareSummary(res.data)

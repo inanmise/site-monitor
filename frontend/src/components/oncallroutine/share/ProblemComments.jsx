@@ -77,9 +77,10 @@ export default function ProblemComments({ problemId, count = null, onCountChange
     if (busy) return
     setBusy('add'); setDraftErr(null)
     let res
-    try { res = await api.oncallRoutines.addComment(problemId, { body: text }) } catch (e) { res = thrownResult(e) }
+    try { res = await api.oncallRoutines.addComment(problemId, { body: text }) } catch (e) { res = thrownResult(e) } finally {
+      if (alive.current) setBusy(null)
+    }
     if (!alive.current) return
-    setBusy(null)
     if (res === null) return
     if (res?.success && res.data?.comment) {
       setDraft('')
@@ -100,9 +101,10 @@ export default function ProblemComments({ problemId, count = null, onCountChange
     if (!yes || !alive.current) return
     setBusy(c.id)
     let res
-    try { res = await api.oncallRoutines.deleteComment(problemId, c.id) } catch (e) { res = thrownResult(e) }
+    try { res = await api.oncallRoutines.deleteComment(problemId, c.id) } catch (e) { res = thrownResult(e) } finally {
+      if (alive.current) setBusy(null)
+    }
     if (!alive.current) return
-    setBusy(null)
     if (res === null) return
     if (res?.success || codeOf(res) === 'COMMENT_NOT_FOUND') {
       setState((s) => ({ ...s, items: s.items.filter((x) => x.id !== c.id) }))

@@ -255,8 +255,9 @@ export default function ProblemCard({ teamId, teamName, problem, canWork = false
     const cur = problemRef.current
     setSeenBusy(true)
     let res
-    try { res = await api.oncallRoutines.markSeen({ problem_id: cur.id }) } catch (e) { res = thrownResult(e) }
-    if (alive.current) setSeenBusy(false)
+    try { res = await api.oncallRoutines.markSeen({ problem_id: cur.id }) } catch (e) { res = thrownResult(e) } finally {
+      if (alive.current) setSeenBusy(false)
+    }
     if (res === null) return
     if (res?.success) {
       const me = cur.notified
