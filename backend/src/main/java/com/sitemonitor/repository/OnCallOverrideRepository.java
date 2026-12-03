@@ -19,6 +19,9 @@ public interface OnCallOverrideRepository extends JpaRepository<OnCallOverride, 
     /** Birden çok takım için aynı (alarm bildirim yolu — tek sorgu). */
     List<OnCallOverride> findByTeamIdInAndEndsAtGreaterThan(Collection<Long> teamIds, String since);
 
+    /** Kişinin bitmemiş yer değiştirmeleri ("Nöbetlerim", İ3 §12) — çizelge üyesi olmadığı takımları da bulur. */
+    List<OnCallOverride> findByUserIdAndEndsAtGreaterThan(Long userId, String since);
+
     /** Bitişinden uzun süre geçmiş satırların budanması (servis kaydederken). */
     @Modifying
     @Transactional

@@ -4392,9 +4392,11 @@ public class EscalationService {
         String message = escalationStepNote(delayMinutes) + "\n\n" + body;
         // Runbook notu (2026-10-01) — anlık yolla (sendCombinedAlert) aynı kural: rehber varsa e-posta ve webhook
         // sonuna "Ne yapılmalı"; yoksa ikisi de bugünküyle aynı. Adım başına tek sorgu.
-        String runbook = runbookNotes != null ? runbookNotes.plainGuide(type, domain, mailCtx) : null;
-        mailCtx = withFailureClass(withRunbook(mailCtx, runbook), type);
-        String webhookMessage = com.sitemonitor.service.mail.RunbookNote.webhookMessage(message, runbook);
+        RunbookNoteService.Note runbookNote = runbookNotes != null ? runbookNotes.guideNote(type, domain, mailCtx, syTeamId, ugTeamId) : null;   // İ3 §13: izleme > takım × aile
+        String runbook = runbookNote == null ? null : runbookNote.text();
+        boolean runbookFromTeam = runbookNote != null && runbookNote.fromTeam();
+        mailCtx = withFailureClass(withRunbook(mailCtx, runbook, runbookFromTeam), type);
+        String webhookMessage = com.sitemonitor.service.mail.RunbookNote.webhookMessage(message, runbook, runbookFromTeam);
 
         String email = contact.getEmail() != null ? contact.getEmail().trim() : "";
         String emailStatus;
@@ -4462,11 +4464,17 @@ public class EscalationService {
      * (e-posta tavanına kırpılmış). Çağıranın haritası değişmez — push/NOC ona bakmaya devam eder.
      */
     static Map<String, Object> withRunbook(Map<String, Object> ctx, String plainGuide) {
+        return withRunbook(ctx, plainGuide, false);
+    }
+
+    /** {@link #withRunbook(Map, String)} — takım × aile kılavuzu (İ3 §13) ise kopyaya kaynak işareti de eklenir. */
+    static Map<String, Object> withRunbook(Map<String, Object> ctx, String plainGuide, boolean fromTeam) {
         if (plainGuide == null || plainGuide.isBlank()) return ctx;
         Map<String, Object> out = new LinkedHashMap<>();
         if (ctx != null) out.putAll(ctx);
         out.put(com.sitemonitor.service.mail.RunbookNote.CTX_KEY,
                 com.sitemonitor.service.mail.RunbookNote.truncate(plainGuide, com.sitemonitor.service.mail.RunbookNote.EMAIL_MAX));
+        if (fromTeam) out.put(com.sitemonitor.service.mail.RunbookNote.SOURCE_KEY, com.sitemonitor.service.mail.RunbookNote.SOURCE_TEAM);
         return out;
     }
 
@@ -5340,14 +5348,16 @@ public class EscalationService {
         // SONUNA "Ne yapılmalı" eklenir. Gönderim başına TEK sorgu — sonuç aşağıdaki tüm e-posta/webhook alıcılarında
         // yeniden kullanılır. Rehber yoksa (yaygın durum) mailCtx == certContext ve webhookMessage == message: çıktı
         // bayt bayt bugünküyle aynı. Kişi push'u ve 7/24 (NOC) bu notu ALMAZ (kendi uzunluk sözleşmeleri var).
-        String runbook = runbookNotes != null ? runbookNotes.plainGuide(alertType, domain, certContext) : null;
-        Map<String, Object> mailCtx = withFailureClass(withRunbook(certContext, runbook), alertType);
+        RunbookNoteService.Note runbookNote = runbookNotes != null ? runbookNotes.guideNote(alertType, domain, certContext, syTeamId, ugTeamId) : null;   // İ3 §13: izleme > takım × aile
+        String runbook = runbookNote == null ? null : runbookNote.text();
+        boolean runbookFromTeam = runbookNote != null && runbookNote.fromTeam();
+        Map<String, Object> mailCtx = withFailureClass(withRunbook(certContext, runbook, runbookFromTeam), alertType);
         Map<String, Object> sendCtx = mailCtx;
         if (dbqMail != null) {
             sendCtx = dbqMail.apply(mailCtx, true);
             mailCtx = dbqMail.apply(mailCtx, false);   // günlük + önizleme gövdesi: satırsız
         }
-        String webhookMessage = com.sitemonitor.service.mail.RunbookNote.webhookMessage(message, runbook);
+        String webhookMessage = com.sitemonitor.service.mail.RunbookNote.webhookMessage(message, runbook, runbookFromTeam);
 
         // 3. Tek email — tüm alıcılara. skipMail ise gövde YİNE kurulur: webhook satırlarının
         // saveLog'u ve Bildirim Geçmişi önizlemesi aynı gövdeyi kullanıyor.

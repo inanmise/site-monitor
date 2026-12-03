@@ -64,6 +64,7 @@ class RunbookNoteNotificationTest {
     @Mock AppSettingsService appSettings;
     @Mock SmtpMailService smtpMailService;
     @Mock MonitorGuideRepository guideRepo;
+    @Mock TeamGuideRepository teamGuideRepo;
 
     static final Long TEAM = 9L;
     static final String KW = "https://kw.example.com/odeme";
@@ -181,6 +182,61 @@ class RunbookNoteNotificationTest {
         assertThat(on.webhookPayloads()).containsExactlyElementsOf(off.webhookPayloads());
         assertThat(String.join("\n", on.logRows())).doesNotContain(RunbookNote.TITLE);
         verify(guideRepo, times(1)).findByMonitorTypeAndTarget("KEYWORD", KW);   // gönderim başına TEK sorgu
+    }
+
+    private void enableTeamGuides() {
+        RunbookNoteService svc = new RunbookNoteService(guideRepo);
+        svc.setTeamGuideRepo(teamGuideRepo);
+        ReflectionTestUtils.setField(service, "runbookNotes", svc);
+    }
+
+    @Test
+    @DisplayName("İ3 §13: takım kılavuzu deposu VAR ama takımın bu ailede kılavuzu yok → çıktı özellik kapalıyla BAYT BAYT aynı")
+    void teamGuideRepoWithoutGuide_byteIdentical() {
+        Sent off = fireKeywordAlarm();
+        enableTeamGuides();
+        when(guideRepo.findByMonitorTypeAndTarget(anyString(), anyString())).thenReturn(Optional.empty());
+        when(teamGuideRepo.findByTeamIdInAndFamily(anyCollection(), anyString())).thenReturn(List.of());
+        Sent on = fireKeywordAlarm();
+        assertThat(on.logRows()).containsExactlyElementsOf(off.logRows());
+        assertThat(on.webhookPayloads()).containsExactlyElementsOf(off.webhookPayloads());
+        verify(teamGuideRepo, times(1)).findByTeamIdInAndFamily(List.of(TEAM), "keyword");   // gönderim başına TEK sorgu
+    }
+
+    @Test
+    @DisplayName("İ3 §13: izleme rehberi yok, takımın keyword kılavuzu var → e-posta ve webhook sonunda takım kılavuzu (alt başlık + ipucu takımın)")
+    void teamGuide_appendedWithTeamSource() {
+        Sent off = fireKeywordAlarm();
+        enableTeamGuides();
+        when(guideRepo.findByMonitorTypeAndTarget(anyString(), anyString())).thenReturn(Optional.empty());
+        com.sitemonitor.model.TeamGuide tg = new com.sitemonitor.model.TeamGuide();
+        tg.setTeamId(TEAM);
+        tg.setFamily("keyword");
+        tg.setGuide("**Önbelleği** temizle, sonra servisi yeniden başlat");
+        when(teamGuideRepo.findByTeamIdInAndFamily(anyCollection(), eq("keyword"))).thenReturn(List.of(tg));
+        Sent on = fireKeywordAlarm();
+        String mailRow = on.logRows().stream().filter(r -> r.contains("takim9@example.com")).findFirst().orElseThrow();
+        assertThat(mailRow).contains(RunbookNote.TITLE).contains(RunbookNote.TEAM_SUBTITLE)
+                .contains("Önbelleği temizle, sonra servisi yeniden başlat").doesNotContain(RunbookNote.SUBTITLE);
+        String offMail = off.logRows().stream().filter(r -> r.contains("takim9@example.com")).findFirst().orElseThrow();
+        assertThat(pureInsertion(offMail, mailRow)).contains(RunbookNote.TEAM_SUBTITLE);
+        String offMsg = off.webhookMessages().get(0);
+        for (String m : on.webhookMessages()) {
+            assertThat(m).isEqualTo(offMsg + "\n\nNe yapılmalı: Önbelleği temizle, sonra servisi yeniden başlat\n\n" + RunbookNote.TEAM_HINT);
+        }
+    }
+
+    @Test
+    @DisplayName("İ3 §13: izleme rehberi VARSA takım kılavuzu kullanılmaz ve sorgulanmaz")
+    void monitorGuideWinsOverTeamGuide() {
+        enableTeamGuides();
+        MonitorGuide g = new MonitorGuide();
+        g.setGuide("İzlemenin adımı");
+        when(guideRepo.findByMonitorTypeAndTarget("KEYWORD", KW)).thenReturn(Optional.of(g));
+        Sent on = fireKeywordAlarm();
+        String mailRow = on.logRows().stream().filter(r -> r.contains("takim9@example.com")).findFirst().orElseThrow();
+        assertThat(mailRow).contains("İzlemenin adımı").contains(RunbookNote.SUBTITLE).doesNotContain(RunbookNote.TEAM_SUBTITLE);
+        verify(teamGuideRepo, never()).findByTeamIdInAndFamily(anyCollection(), anyString());
     }
 
     @Test
