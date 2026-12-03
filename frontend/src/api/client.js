@@ -7,6 +7,7 @@ import { announceNocCoverageChange, isNocCoverageWrite } from '../utils/nocCover
 import { announceInventoryAdded, inventoryAddedDomain } from '../utils/inventoryEvent.js'
 import { assignLocation, isAccountInactivePayload, signalAccountInactive } from '../utils/accountInactive.js'
 import { claimExpiredRedirect, signalSessionExpired } from '../utils/sessionExpiry.js'
+import { rememberResume } from '../utils/sessionResume.js'
 import { isMaintenancePayload, signalMaintenance } from '../utils/systemMaintenance.js'
 import { isUsernamePrefixPayload, prefixesOf, signalUsernamePrefix } from '../utils/usernamePrefix.js'
 import { downloadBlob } from '../utils/csvExport.js'
@@ -934,6 +935,8 @@ async function handleResponse(path, res, opts, withStatus) {
     if (typeof window !== 'undefined' &&
         sessionStorage.getItem('sm.session.active') === '1') {
       try { sessionStorage.removeItem('sm.session.active') } catch {}
+      // "Kaldığınız yere dönün" (2026-12-03, D1): bulunulan sayfa (yalnız göreli yol) bu sekmeye, sahibin özetiyle yazılır
+      rememberResume()
       // Döngü sigortası (2026-10-09): 60 sn içinde 2 yönlendirme olduysa sayfa yeniden YÜKLENMEZ; giriş formu yerinde
       // açılır (utils/sessionExpiry.js — çok kopyalı yanlış kurulumda yükle → 401 → yükle döngüsü olmasın)
       if (claimExpiredRedirect()) assignLocation('/?session=expired')

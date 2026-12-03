@@ -11,6 +11,8 @@ import { Button } from '@/components/shadcn/button'
 import { Card } from '@/components/shadcn/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/shadcn/table'
 import { cn } from '@/lib/utils'
+import CopySummaryMenu from '../../ui/CopySummaryMenu.jsx'   // D1 (2026-12-03): paylaşılabilir özet — arama kayıtları girmez
+import { nocRowSummary } from '../../../utils/shareSummary.js'
 
 const CH_ICON = { email: Mail, webhook: Webhook, push: Smartphone }
 
@@ -116,6 +118,17 @@ function AlarmTitle({ row, t }) {
   )
 }
 
+/** Satır özeti — bağlantı alarm ayrıntısının mutlak adresi; arayan / aranan kişi adı yazılmaz (utils/shareSummary). */
+function SummaryMenu({ row, nowMs, t, locale }) {
+  const name = row.monitor?.name || row.domain
+  const build = () => {
+    let origin = ''
+    try { origin = window.location.origin + window.location.pathname } catch { /* jsdom */ }
+    return nocRowSummary(row, { t, locale, nowMs, link: `${origin}${alertHref(row)}` })
+  }
+  return <CopySummaryMenu variant="icon" rowLabel={name} build={build} />
+}
+
 function Team({ row, t }) {
   if (!row.team_name) return <span className="text-xs text-muted-foreground">{t('app.noTeam')}</span>
   return (
@@ -159,7 +172,10 @@ export default function NocConsoleList({ items, narrow, nowMs, onCall }) {
               <Team row={row} t={t} />
               <Channels row={row} t={t} />
               <LastCall row={row} nowMs={nowMs} t={t} locale={locale} />
-              <CallButton row={row} onCall={onCall} t={t} block />
+              <div className="flex min-w-0 items-center gap-2">
+                <div className="min-w-0 flex-1"><CallButton row={row} onCall={onCall} t={t} block /></div>
+                <SummaryMenu row={row} nowMs={nowMs} t={t} locale={locale} />
+              </div>
             </Card>
           </li>
         ))}
@@ -175,7 +191,7 @@ export default function NocConsoleList({ items, narrow, nowMs, onCall }) {
           <TableHead className="w-[10rem]">{t('noc.con.col.team')}</TableHead>
           <TableHead className="w-[13rem]">{t('noc.con.col.channels')}</TableHead>
           <TableHead className="w-[12rem]">{t('noc.con.col.call')}</TableHead>
-          <TableHead className="w-[6.5rem] text-right"><span className="sr-only">{t('noc.con.col.action')}</span></TableHead>
+          <TableHead className="w-[9rem] text-right"><span className="sr-only">{t('noc.con.col.action')}</span></TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -192,7 +208,12 @@ export default function NocConsoleList({ items, narrow, nowMs, onCall }) {
             <TableCell className="align-top whitespace-normal"><Team row={row} t={t} /></TableCell>
             <TableCell className="align-top whitespace-normal"><Channels row={row} t={t} /></TableCell>
             <TableCell className="align-top whitespace-normal"><LastCall row={row} nowMs={nowMs} t={t} locale={locale} /></TableCell>
-            <TableCell className="text-right align-top"><CallButton row={row} onCall={onCall} t={t} /></TableCell>
+            <TableCell className="text-right align-top">
+              <div className="flex flex-wrap items-start justify-end gap-1">
+                <CallButton row={row} onCall={onCall} t={t} />
+                <SummaryMenu row={row} nowMs={nowMs} t={t} locale={locale} />
+              </div>
+            </TableCell>
           </TableRow>
         ))}
       </TableBody>
