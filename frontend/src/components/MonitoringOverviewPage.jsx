@@ -418,11 +418,15 @@ export default function MonitoringOverviewPage() {
       </>,
       content: <>
         <p className="m-0 mb-2 text-xs text-muted-foreground md:hidden">{t('mo.types.hint')}</p>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {/* Sütun sayısı bölümün GENİŞLİĞİNDEN (container query): 768 px dokunmatik tablette yan menü açıkken iki sütun kartları
+            ~180 px'e sıkıştırıp sayaç etiketlerini kesiyordu (R1 e2e). */}
+        <div className="@container/motypes">
+        <div className="grid grid-cols-1 gap-3 @lg/motypes:grid-cols-2 @4xl/motypes:grid-cols-3">
           {typeList.map((ty) => (
             <OverviewTypeCard key={ty.type} type={ty} active={types.includes(ty.type)} nowMs={nowMs} windowLabel={windowLabel} alertsUnknown={alertsUnknown}
               onSelect={pickType} onOpen={(tab) => navigateTo(tab)} />
           ))}
+        </div>
         </div>
       </> },
   ] : []
