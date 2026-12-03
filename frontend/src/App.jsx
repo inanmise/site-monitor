@@ -139,9 +139,13 @@ const TechErrorReportsPage = lazy(() => import('./components/techerror/TechError
 const OnCallRoutinesPage = lazy(() => import('./components/oncallroutine/OnCallRoutinesPage'))
 // Görsel paneli (2026-10-18): raporun yalnız görsel yuvaları, ayrı pencerede (`te_view=images`) — kenar çubuksuz kabuk
 const ImagesPanelPage = lazy(() => import('./components/techerror/capture/ImagesPanelPage'))
+// Nöbet rutini Görsel paneli (2026-12-03): takımın açık sorunlarının görsel alanları, ayrı pencerede (`or_view=images`)
+const RoutineImagesPanelPage = lazy(() => import('./components/oncallroutine/RoutineImagesPanelPage'))
 import {
   OPEN_RESULT_BLOCKED, OPEN_RESULT_OPENED, hasOpenDialog, imagesPanelReportFromSearch, isReportEditorSearch, onOpenReportRequest,
 } from './components/techerror/capture/panelWindow.js'   // bağımlılıksız, küçük
+// Nöbet rutini Görsel panelinin açılış / "Ana pencerede aç" yardımcıları — yalnız panelWindow.js'i içe alır (küçük)
+import { isRoutineDaySearch, onOpenRoutineRequest, routinePanelFromSearch } from './components/oncallroutine/routinePanelWindow.js'
 import { hasUnsavedWork } from './utils/unsavedWork.js'
 // Sekmeler arası etkinlik (2026-10-18): öteki SiteMonitor sekmesi etkinken bu sekme hareketsizlik çıkışı yapmaz
 import {
@@ -381,6 +385,11 @@ export default function App() {
   const t = useT()
   // Görsel paneli penceresi mi (açılışta bir kez; panel adresi değişmez): kenar çubuğu / pano verisi yüklenmez
   const [imagesPanelReport] = useState(() => imagesPanelReportFromSearch())
+  // Nöbet rutini Görsel paneli penceresi mi (2026-12-03; aynı kural): `{ teamId, day }` ya da null
+  const [routinePanel] = useState(() => (imagesPanelReport ? null : routinePanelFromSearch()))
+  // Herhangi bir Görsel paneli penceresi: pano verisi, ağ yoklaması, katalog okumaları yapılmaz; "Ana pencerede aç" isteğine
+  // yanıt verilmez (panel kendisi ana pencere değildir)
+  const panelMode = !!(imagesPanelReport || routinePanel)
   const [user, setUser] = useState(null)
   const [systemRole, setSystemRole] = useState('USER')
   // Faz 3b: yalnız global (yerel/bootstrap) admin global-only sekmeleri görür;
@@ -1076,18 +1085,18 @@ export default function App() {
   const lastDataLoadRef = useRef(0)
   // Görsel paneli penceresi pano verisini yüklemez (yalnız raporun görselleri — 2026-10-18)
   useEffect(() => {
-    if (user && !imagesPanelReport) {
+    if (user && !panelMode) {
       loadAliveRef.current = true
       lastDataLoadRef.current = Date.now()
       runLoadWave(INITIAL_LOAD_WAVE)
     }
-  }, [user, runLoadWave, imagesPanelReport])
+  }, [user, runLoadWave, panelMode])
   const refreshDataIfDue = useCallback(() => {
     if (Date.now() - lastDataLoadRef.current < DATA_REFRESH_MS - 1000) return
     lastDataLoadRef.current = Date.now()
     loadData()
   }, [loadData, DATA_REFRESH_MS])
-  useVisibleInterval(refreshDataIfDue, user && !imagesPanelReport ? DATA_REFRESH_MS : 0, false)
+  useVisibleInterval(refreshDataIfDue, user && !panelMode ? DATA_REFRESH_MS : 0, false)
 
   // Yeni eklenen alan adı "ısınıyor" (2026-09-28): ilk kontrol arka planda biterken kart boş değil "hesaplanıyor"
   // gösterir; veri gelene dek sertifika + kart ekleri kısa aralıklarla yeniden istenir. Döngü + oturuma bağlılık
@@ -1118,29 +1127,29 @@ export default function App() {
       })
     }
   }, [])
-  useVisibleInterval(networkTick, user && !imagesPanelReport ? 60_000 : 0)
+  useVisibleInterval(networkTick, user && !panelMode ? 60_000 : 0)
 
   // Zayıf-algoritma rozetleri: login'de BİR KEZ (5 dk'lık loadData'dan çıkarıldı). Zayıf-algoritma
   // verisi ancak cert sweep'iyle (~saatlik) değişir → sık çekmeye gerek yok; sayfa yenilenince tazelenir.
   useEffect(() => {
-    if (!user || imagesPanelReport) return
+    if (!user || panelMode) return
     let alive = true
     Promise.resolve(api.admin.getWeakAlgorithms())
       .then(r => { if (alive && r?.success) setWeakAlgStats(r) })
       .catch(() => { /* rozet en iyi-çaba: ağ hatası işlenmemiş ret bırakmasın (2026-10-09) */ })
     return () => { alive = false }
-  }, [user, imagesPanelReport])
+  }, [user, panelMode])
 
   // Platform kataloğu (pano platform süzgecinin seçenek adları/sırası): login'de BİR KEZ — aktif liste her oturuma
   // açık (GET /admin/platforms). Okunamazsa süzgeç yine çalışır: seçenekler veriden türer, ad = platform_name ya da kod.
   useEffect(() => {
-    if (!user || imagesPanelReport) return
+    if (!user || panelMode) return
     let alive = true
     api.admin.listPlatforms()
       .then(r => { if (alive && r?.success && Array.isArray(r.data)) setPlatformCatalog(r.data) })
       .catch(() => { /* katalog yok → veriden türet */ })
     return () => { alive = false }
-  }, [user, imagesPanelReport])
+  }, [user, panelMode])
 
   // Süpersede edilen oturumu HIZLI yakala: kısa aralıklı hafif yoklama + sekmeye/pencereye
   // dönünce anında kontrol. Oturum başka yerden düşürüldüyse ping 401 döner ve client.js
@@ -1193,7 +1202,7 @@ export default function App() {
   const openReqUi = useRef({ t, toast })
   openReqUi.current = { t, toast }
   useEffect(() => onOpenReportRequest(({ reportId, channelId }) => {
-    if (!userRef.current || imagesPanelReport) return null
+    if (!userRef.current || panelMode) return null
     const front = () => { try { window.focus() } catch { /* yok */ } }
     if (isReportEditorSearch(window.location.search, reportId)) return { result: OPEN_RESULT_OPENED, run: front }
     if (appModalOpenRef.current || hasOpenDialog() || hasUnsavedWork()) {
@@ -1208,7 +1217,28 @@ export default function App() {
         front()
       },
     }
-  }), [imagesPanelReport])
+  }), [panelMode])
+
+  // NÖBET RUTİNİ GÖRSEL PANELİNİN "Ana pencerede aç"ı (2026-12-03): kanal raporu panelinin kuralının aynısı — gün UYGULAMA
+  // İÇİNDE açılır; bu pencerede açık pencere ya da kaydedilmemiş iş varsa açılmaz (panel ve bu pencere "önce kapatın / kaydedin"
+  // der). Zaten o takımın o günündeysek yalnız öne gelinir.
+  useEffect(() => onOpenRoutineRequest(({ teamId, day }) => {
+    if (!userRef.current || panelMode) return null
+    const front = () => { try { window.focus() } catch { /* yok */ } }
+    if (isRoutineDaySearch(window.location.search, teamId, day)) return { result: OPEN_RESULT_OPENED, run: front }
+    if (appModalOpenRef.current || hasOpenDialog() || hasUnsavedWork()) {
+      return { result: OPEN_RESULT_BLOCKED, run: () => { front(); openReqUi.current.toast.info(openReqUi.current.t('or.cap.mainBusyHere'), 10000) } }
+    }
+    const params = { or_team: teamId, or_view: 'today', ...(day ? { or_day: day } : {}) }
+    return {
+      result: OPEN_RESULT_OPENED,
+      run: () => {
+        if (tabRef.current === 'oncallroutines') applyTabView('oncallroutines', params)
+        else tabChangeRef.current?.('oncallroutines', params)
+        front()
+      },
+    }
+  }), [panelMode])
 
   useEffect(() => {
     const handle = () => {
@@ -2091,6 +2121,7 @@ export default function App() {
     authChecked, user, mustChangePwd, tab, validTabs: VALID_TABS, restricted: restrictedTab,
     accountInactive: accountInactiveNotice, maintenance: maintNotice, sessionExpired: sessionExpiredNotice,
     imagesPanel: !!imagesPanelReport,
+    routineImagesPanel: !!routinePanel,
   }))
 
   // Açık sertifika penceresinin CANLI satırı (UIM-17): liste her kontrol / tazelemede yenilenir; pencere açılış anının
@@ -2158,7 +2189,7 @@ export default function App() {
 
   // GÖRSEL PANELİ (2026-10-18): ayrı pencerede raporun yalnız görsel yuvaları — kenar çubuğu, gezinme ve pano verisi yok.
   // Oturum kuralları (hareketsizlik, pasif hesap, bakım, 401) ana kabukla aynı yoldan işler.
-  if (imagesPanelReport) {
+  if (panelMode) {
     return (
       <>
         <AccountInactiveDialog open={inactiveDialogOpen} onExpire={finishInactiveLogout} />
@@ -2168,7 +2199,9 @@ export default function App() {
           onExpire={finishMaintenanceLogout} onChanged={refreshMaintenance}
           style={inactivityH ? { marginTop: inactivityH } : undefined} />
         <Suspense fallback={<LoadingBlock label={t('app.loading')} />}>
-          <ImagesPanelPage reportId={imagesPanelReport} />
+          {imagesPanelReport
+            ? <ImagesPanelPage reportId={imagesPanelReport} />
+            : <RoutineImagesPanelPage teamId={routinePanel.teamId} day={routinePanel.day} />}
         </Suspense>
       </>
     )

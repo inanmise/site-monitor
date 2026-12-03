@@ -54,6 +54,10 @@ import HandoverPanel from './HandoverPanel.jsx'
 import HandoverNote, { DayNote } from './HandoverNote.jsx'
 import CompleteDayDialog from './CompleteDayDialog.jsx'
 import ProblemsPanel from './ProblemsPanel.jsx'
+import { CaptureStopNotice, useCaptureScope } from '../techerror/capture/CaptureParts.jsx'
+import { RoutineImageFillProvider } from './RoutineImageFill.jsx'
+import { onProblemsChanged, postProblemsChanged } from './routineImageSync.js'
+import { routinePanelOpenedFor } from './routinePanelWindow.js'
 
 /** Bugünün sayfası yoklama aralığı (görünürken). */
 export const DAY_POLL_MS = 30_000
@@ -61,6 +65,8 @@ export const DAY_POLL_MS = 30_000
 export const SIGNALS_POLL_MS = 60_000
 /** Bölümü tamamla → "Geri al" süresi. */
 export const UNDO_MS = 10_000
+/** Görsel paneli açıksa pencereye dönülünce gün en çok bu sıklıkla yeniden okunur (panel kapanırken süren yükleme kaçmasın). */
+export const PANEL_FOCUS_RELOAD_MS = 5000
 const EMPTY_KEYS = Object.freeze(new Set())
 
 /** Kapalı bölümler kişisel depoda (`sm.or.open.<takım>` = kapalı anahtarların listesi; varsayılan açık). */
@@ -115,6 +121,8 @@ export default function DayView({
   const abort = useRef(null)
   const problemsRef = useRef(null)
   const bottomRef = useStickyBottomBar()
+  // Ekran paylaşımı oturumu (sorun görselleri "Ekrandan al", 2026-12-03): gün sayfası bağlıyken tutulur; sayfadan çıkınca durur
+  useCaptureScope()
 
   const setSheet = useCallback((fn) => {
     setSheetState((prev) => {
@@ -176,6 +184,24 @@ export default function DayView({
 
   const isToday = !!sheet && sheet.date === sheet.today
   useVisibleInterval(() => load({ silent: true }), isToday ? DAY_POLL_MS : 0, false)
+
+  // Görsel paneli (ya da aynı takımın başka penceresi) sorunu / görseli değiştirdi → sessiz yeniden okuma (2026-12-03). Bu
+  // pencere paneli açtıysa pencereye dönülünce de (panel kapanırken süren yüklemenin iletisi kaçmış olabilir)
+  useEffect(() => onProblemsChanged(teamId, () => load({ silent: true })), [teamId, load])
+  useEffect(() => {
+    let last = Date.now()
+    const h = () => {
+      if (document.visibilityState !== 'visible' || !routinePanelOpenedFor(teamId) || Date.now() - last < PANEL_FOCUS_RELOAD_MS) return
+      last = Date.now()
+      load({ silent: true })
+    }
+    window.addEventListener('focus', h)
+    document.addEventListener('visibilitychange', h)
+    return () => {
+      window.removeEventListener('focus', h)
+      document.removeEventListener('visibilitychange', h)
+    }
+  }, [teamId, load])
 
   // ── Canlı sayaçlar ────────────────────────────────────────────────────────────
   const sigKeys = useMemo(() => signalKeysOf(sheet), [sheet])
@@ -274,7 +300,8 @@ export default function DayView({
       return next
     })
     refreshRoutineBadge()
-  }, [setSheet])
+    if (data.problem) postProblemsChanged(teamId)
+  }, [setSheet, teamId])
   const onProblemCreated = useLatestCallback((data) => applyProblemData(data))
   const onImagesDone = useLatestCallback((problem) => applyProblemData({ problem }))
   const onProblemChange = useCallback((problem) => {
@@ -289,7 +316,8 @@ export default function DayView({
     })
     // Görev satırlarının açık sorun sayısı sunucudan (sessiz yeniden okuma)
     load({ silent: true })
-  }, [load, setSheet])
+    postProblemsChanged(teamId)
+  }, [load, setSheet, teamId])
   const onProblemDelete = useCallback((id) => {
     setSheet((s) => {
       if (!s) return s
@@ -298,7 +326,8 @@ export default function DayView({
         open_problems_total: Math.max(0, (s.open_problems_total ?? 0) - (wasOpen ? 1 : 0)) }
     })
     load({ silent: true })
-  }, [load, setSheet])
+    postProblemsChanged(teamId)
+  }, [load, setSheet, teamId])
   const onHistory = useLatestCallback((item) => setEventsFor({ taskId: item.task_id, title: item.title }))
   const onEditTemplateRow = useLatestCallback((item) => onEditTemplate?.(item.task_id))
 
@@ -512,7 +541,8 @@ export default function DayView({
         <ProblemsPanel teamId={teamId} teamName={teamName} date={sheet.date} problems={sheet.open_problems || []}
           total={sheet.open_problems_total ?? (sheet.open_problems || []).length} canWork={!!sheet.can_work}
           canCreate={dayWritable(sheet) && sheet.workday !== false}
-          focusProblemId={focusProblemId} onProblemCreated={applyProblemData} onProblemChange={onProblemChange} onProblemDelete={onProblemDelete} />
+          focusProblemId={focusProblemId} onProblemCreated={applyProblemData} onProblemChange={onProblemChange} onProblemDelete={onProblemDelete}
+          imagesPanel={!!sheet.can_work && !sheet.deleted} />
       </div>
       {sheet.workday && (
         <DayNote teamId={teamId} date={sheet.date} day={sheet.day} canWrite={dayWritable(sheet)} canShare={!!sheet.can_work}
@@ -527,7 +557,10 @@ export default function DayView({
   )
 
   return (
+    // Sorun görsellerinin "Sıralı doldur"u (2026-12-03): görev satırlarındaki yazma kutuları ve sorun kartları aynı sağlayıcıda
+    <RoutineImageFillProvider readOnly={!sheet.can_work || !!sheet.deleted}>
     <div data-slot="or-day" data-date={sheet.date} data-status={sheet.day?.status || 'NONE'} className="@container/page flex flex-col gap-4 pb-2">
+      <CaptureStopNotice />
       {weekStrip}
       {/* Tek kopya, yerleşimi ızgara belirler: dar ekranda ray → liste → paneller; ≥ 900 px liste solda iki satıra yayılır,
           ray sağ üstte, paneller hemen altında. (Ray iki kez çizilseydi not editörü ve sorun paneli ikişer kez bağlanırdı.) */}
@@ -641,6 +674,7 @@ export default function DayView({
       )}
       <DayEventsSheet teamId={teamId} date={sheet.date} filter={eventsFor} onClose={() => setEventsFor(null)} />
     </div>
+    </RoutineImageFillProvider>
   )
 }
 
