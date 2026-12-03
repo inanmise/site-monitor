@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { BellRing, History, LayoutGrid, SearchCheck, ShieldCheck, UserCog, Users, X } from 'lucide-react'
+import { BellRing, History, KeyRound, LayoutGrid, SearchCheck, ShieldCheck, UserCog, Users, X } from 'lucide-react'
 import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
 import { useServerPagination } from '../../hooks/useServerPagination.js'
@@ -11,6 +11,7 @@ import TeamsTab from './userdetail/TeamsTab.jsx'
 import NotificationsTab from './userdetail/NotificationsTab.jsx'
 import PermissionsTab from './userdetail/PermissionsTab.jsx'
 import ChangesTab from './userdetail/ChangesTab.jsx'
+import EffectiveAccessTab from './userlife/EffectiveAccessTab.jsx'
 import { SectionCard } from './userdetail/parts.jsx'
 import { useSection, unwrap } from './userdetail/useSection.js'
 import { effectivePermissions, fullNameOf, teamIdsOf } from './userdetail/userDetailModel.js'
@@ -64,6 +65,7 @@ export default function UserDetailPanel({ user, teams = [], isAdmin, globalAdmin
     if (initialTab === 'directory') return showDirectory ? 'directory' : 'overview'
     if (initialTab === 'permissions' && !isAdmin) return 'overview'
     if (initialTab === 'changes' && !canSeeHistory) return 'overview'
+    if (initialTab === 'access' && !isAdmin) return 'overview'
     return initialTab || 'overview'
   })
   const bodyRef = useRef(null)
@@ -96,6 +98,11 @@ export default function UserDetailPanel({ user, teams = [], isAdmin, globalAdmin
     sp.bind(unwrap(await api.admin.history('USER', user.id, { page: sp.apiPage, size: sp.pageSize }), t('ud.errChanges')))
   ), canSeeHistory)
 
+  // Etkin erişim (Y2 §11): sekme açılınca okunur (sunucu: users.list + kapsam; kapsam dışı 404)
+  const [accessOpened, setAccessOpened] = useState(() => initialTab === 'access')
+  const access = useSection(`ea:${user.id}`, async () => unwrap(await api.admin.userEffectiveAccess(user.id), t('eacc.err')).data,
+    !!isAdmin && accessOpened)
+
   const perms = useMemo(() => effectivePermissions(matrix.data, user.system_role), [matrix.data, user.system_role])
 
   // Odak iadesi: kapanışta tetikleyiciye (satır / kart).
@@ -111,6 +118,7 @@ export default function UserDetailPanel({ user, teams = [], isAdmin, globalAdmin
   }, [])
 
   const openTab = (next) => {
+    if (next === 'access') setAccessOpened(true)
     setTab(next)
     if (bodyRef.current) bodyRef.current.scrollTop = 0
   }
@@ -122,6 +130,7 @@ export default function UserDetailPanel({ user, teams = [], isAdmin, globalAdmin
       count: membership.data ? membership.data.memberships.length : (membership.loading ? null : teamIds.length) },
     { key: 'notifications', label: t('ud.tabNotifications'), icon: BellRing, count: contacts.data ? contacts.data.length : null },
     isAdmin && { key: 'permissions', label: t('ud.tabPermissions'), icon: ShieldCheck, count: perms ? perms.granted : null },
+    isAdmin && { key: 'access', label: t('eacc.tab'), icon: KeyRound },
     canSeeHistory && { key: 'changes', label: t('ud.tabChanges'), icon: History, count: history.data ? Number(history.data.total ?? 0) : null },
     showDirectory && { key: 'directory', label: t('ud.tabDirectory'), icon: SearchCheck },
   ].filter(Boolean)
@@ -192,6 +201,11 @@ export default function UserDetailPanel({ user, teams = [], isAdmin, globalAdmin
             {isAdmin && (
               <TabsContent value="permissions" className="mt-0">
                 <PermissionsTab role={user.system_role} section={matrix} perms={perms} />
+              </TabsContent>
+            )}
+            {isAdmin && (
+              <TabsContent value="access" className="mt-0">
+                <EffectiveAccessTab section={access} />
               </TabsContent>
             )}
             {canSeeHistory && (

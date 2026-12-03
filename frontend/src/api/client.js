@@ -2198,6 +2198,15 @@ export const api = {
     }),
     /** Toplu işlem (2026-11-13): { action: delete | set_team | make_default, ids, team_id? } → satır satır sonuç. */
     bulk: (body) => request('/notification-groups/bulk', { method: 'POST', body: JSON.stringify(body) }),
+    /** Test postası (Y2, 2026-12-03): adres başına sonuç sınıfı (accepted / queued / rejected / inactive / disabled / invalid). */
+    testMail: (id) => request(`/notification-groups/${id}/test-mail`, { method: 'POST', withStatus: true }),
+    /** Son test damgaları: `{ team }` → takımın grupları + takım adresi, `{ ids }` → yalnız o gruplar (≤ 500). */
+    testStamps: ({ team = null, ids = null } = {}) => {
+      const qs = new URLSearchParams()
+      if (team != null && team !== '') qs.set('team', String(team))
+      if (Array.isArray(ids) && ids.length) qs.set('ids', ids.slice(0, 500).join(','))
+      return request(`/notification-groups/test-stamps?${qs.toString()}`, { withStatus: true })
+    },
   },
 
   /**
@@ -2786,6 +2795,18 @@ export const api = {
     bulkDeactivate: (body) => request('/admin/users/bulk-deactivate', { method: 'POST', body: JSON.stringify(body), timeoutMs: LONG_JOB_TIMEOUT_MS }),
     bulkDeactivateUndo: (opId) => request(`/admin/users/bulk-deactivate/${opId}/undo`, { method: 'POST', timeoutMs: LONG_JOB_TIMEOUT_MS }),
     bulkOperations: () => request('/admin/users/bulk-operations'),
+    // Kişi yaşam döngüsü (Y2, 2026-12-03): ayrılma etkisi, etkin erişim, ayrıcalıklı erişim panosu, AD eşitlemesi
+    userImpact: (id) => request(`/admin/users/${id}/impact`, { withStatus: true }),
+    userEffectiveAccess: (id) => request(`/admin/users/${id}/effective-access`, { withStatus: true }),
+    privilegedAccess: ({ fresh = false } = {}) => request(`/admin/privileged-access${fresh ? '?fresh=1' : ''}`, { withStatus: true }),
+    /** CSV dosyası indirir (denetlenir); `format=json` Excel için satırları döner. */
+    privilegedAccessCsv: () => downloadIncidentsCsv('?format=csv', EXPORT_FETCH_TIMEOUT_MS, '/admin/privileged-access/export', 'ayricalikli-erisim'),
+    privilegedAccessJson: () => request('/admin/privileged-access/export?format=json', { withStatus: true, timeoutMs: EXPORT_FETCH_TIMEOUT_MS }),
+    adSync: () => request('/admin/ad-sync', { withStatus: true }),
+    adSyncRun: (dryRun) => request('/admin/ad-sync/run', { method: 'POST', body: JSON.stringify({ dry_run: !!dryRun }), withStatus: true }),
+    adSyncDrift: () => request('/admin/ad-sync/drift', { withStatus: true }),
+    /** Takım adresine test postası (Y2): adres başına sonuç sınıfı; kişi başı dakikada 3. */
+    teamTestMail: (id) => request(`/admin/teams/${id}/test-mail`, { method: 'POST', withStatus: true }),
     // Takım sayaçları / etki / taşıma / üyelik (2026-09-20)
     teamStats: () => request('/admin/teams/stats'),
     bulkTeams: (body) => request('/admin/teams/bulk', { method: 'POST', body: JSON.stringify(body) }),   // toplu takım işlemi (2026-09-20)

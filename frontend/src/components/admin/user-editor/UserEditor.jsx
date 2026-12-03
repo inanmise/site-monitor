@@ -11,6 +11,7 @@ import { useFormErrors } from '../../../hooks/useFormErrors.js'
 import { focusFormError } from '../../../utils/formErrors.js'
 import { usePermissions } from '../../../contexts/PermissionsProvider.jsx'
 import AdminAutoResetModal from '../AdminAutoResetModal.jsx'
+import UserImpactPanel from '../userlife/UserImpactPanel.jsx'
 import { TerminateModal } from '../useractivity/UactModals.jsx'
 import UserEditorHeader from './UserEditorHeader.jsx'
 import UserEditorFooter from './UserEditorFooter.jsx'
@@ -190,6 +191,16 @@ export default function UserEditor({
       return
     }
     if (!isAdd && changes.length === 0) return
+    // Pasife alma: önce ayrılma etkisi (Y2 §5) — uyarır, engellemez
+    if (!isAdd && user?.id != null && changes.some((c) => c.key === 'active' && c.from === true && c.to === false)) {
+      const ok = await showConfirm({
+        title: t('uimp.deactivateTitle'),
+        message: t('uimp.deactivateMsg', user.display_name || user.username || ''),
+        body: <UserImpactPanel userId={user.id} context="deactivate" />,
+        confirmText: t('uimp.deactivateOk'), cancelText: t('dlg.cancel'), variant: 'danger',
+      })
+      if (!ok) return
+    }
     fe.reset()
     setServerError(null)
     setSaving(true)

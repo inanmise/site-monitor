@@ -17,6 +17,7 @@ const UserManager = lazy(() => import('./UserManager.jsx'))
 const TeamAccessManager = lazy(() => import('./access/TeamAccessManager.jsx'))
 const AlertForwardManager = lazy(() => import('./forwards/AlertForwardManager.jsx'))
 const AdminChangeFeed = lazy(() => import('./AdminChangeFeed.jsx'))
+const PrivilegedAccessPanel = lazy(() => import('./userlife/PrivilegedAccessPanel.jsx'))
 
 const TAB_GROUPS = [
   {
@@ -46,6 +47,8 @@ const TAB_GROUPS = [
       { id: 'users', labelKey: 'admin.tabUsers', adminOnly: false },
       // Erişim paylaşımı (2026-10-12): herkes görür ("Sizinle paylaşılanlar"); paylaşım ekleme takımı yönetene açık
       { id: 'sharing', labelKey: 'admin.tabSharing', adminOnly: false },
+      // Ayrıcalıklı erişim (Y2 §11, 2026-12-03): yalnız global yönetici + AUDIT (sunucu da 403 verir)
+      { id: 'privileged', labelKey: 'admin.tabPrivileged', adminOnly: false, globalViewer: true },
     ],
   },
   {
@@ -66,7 +69,8 @@ export default function AdminPanel({ systemRole, ownTeamId, myTeamIds, currentUs
   // yenilemede / derin bağda (izleme penceresinden "iletim ekle") sekme kaybolmasın; snapshot gelince izin yoksa varsayılana
   // iner. Sekme şeridinde izinli sekme yalnız izin varken (ya da o an açıkken) görünür.
   const { canView, loaded: permsLoaded } = usePermissions()
-  const permitted = (tb) => !tb.perm || canView(tb.perm) || !permsLoaded
+  const globalViewer = !!globalAdmin || systemRole === 'AUDIT'
+  const permitted = (tb) => (!tb.globalViewer || globalViewer) && (!tb.perm || canView(tb.perm) || !permsLoaded)
   // Alt sekme URL'de (`g_tab`): yenileme/derin bağlantı ilk sekmeye düşmesin (2026-09-20). Bilinmeyen
   // ya da yetkisiz sekme adı varsayılana iner (adminOnly sekmeyi TEAM_ADMIN URL'den açamaz).
   const [activeTab, setActiveTab] = useState(() => {
@@ -123,7 +127,8 @@ export default function AdminPanel({ systemRole, ownTeamId, myTeamIds, currentUs
 
   // Görünür gruplar (adminOnly süzgeci) — hem sekme şeridi hem telefon seçicisi aynı listeden çizer.
   const groups = TAB_GROUPS
-    .map((g) => ({ ...g, tabs: g.tabs.filter((tab) => (!tab.adminOnly || isAdmin) && (!tab.perm || canView(tab.perm) || tab.id === activeTab)) }))
+    .map((g) => ({ ...g, tabs: g.tabs.filter((tab) => (!tab.adminOnly || isAdmin) && (!tab.globalViewer || globalViewer)
+      && (!tab.perm || canView(tab.perm) || tab.id === activeTab)) }))
     .filter((g) => g.tabs.length > 0)
 
   // Panel ve şerit tam içerik genişliğinde (kullanıcı 2026-09-26: "sayfanın yalnız bir kısmını kullanıyor"):
@@ -149,6 +154,7 @@ export default function AdminPanel({ systemRole, ownTeamId, myTeamIds, currentUs
           {activeTab === 'teams'      && <TeamManager systemRole={systemRole} ownTeamId={ownTeamId} myTeamIds={myTeamIds} onTeamsChange={loadTeams} globalAdmin={globalAdmin} currentUsername={currentUsername} onJump={jump}
             manageTeamIds={manageTeamIds} />}
           {activeTab === 'sharing'    && <TeamAccessManager />}
+          {activeTab === 'privileged' && globalViewer && <PrivilegedAccessPanel />}
           {activeTab === 'changes'    && <AdminChangeFeed />}
           {activeTab === 'users'      && <UserManager systemRole={systemRole} ownTeamId={ownTeamId} currentUsername={currentUsername} teams={teams} globalAdmin={globalAdmin} />}
           </LazySection>

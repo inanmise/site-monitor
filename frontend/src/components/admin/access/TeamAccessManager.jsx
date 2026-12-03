@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarClock, Info, PenLine, Plus, RefreshCw, Share2, Trash2, UserRound, UsersRound } from 'lucide-react'
+import { CalendarClock, Info, Infinity as InfinityIcon, PenLine, Plus, RefreshCw, Share2, Trash2, UserRound, UsersRound } from 'lucide-react'
 import { api, formatDate, formatDateOnly } from '../../../api/client'
 import { useT } from '../../../i18n/index.jsx'
 import { useDialog } from '../../ui/Dialog.jsx'
@@ -111,6 +111,7 @@ export default function TeamAccessManager() {
     { key: 'USER', Icon: UserRound, cls: 'valid', label: t('access.kpi.people'), value: state.status === 'loading' ? '…' : sum.people },
     { key: 'expiring', Icon: CalendarClock, cls: 'warning', label: t('access.kpi.expiring'), value: state.status === 'loading' ? '…' : sum.expiring, hint: t('access.kpi.expiringHint') },
     { key: 'inactive', Icon: Info, cls: 'paused', label: t('access.kpi.inactive'), value: state.status === 'loading' ? '…' : sum.inactive, hint: t('access.kpi.inactiveHint') },
+    { key: 'permanent_write', Icon: InfinityIcon, cls: sum.permanentWrite > 0 ? 'warning' : 'paused', label: t('access.kpi.permanentWrite'), value: state.status === 'loading' ? '…' : sum.permanentWrite, hint: t('access.kpi.permanentWriteHint') },
   ]
   // Tür ve durum KPI'ları birbirini dışlar (tek kutu vurgulanır); Toplam yalnız ikisini temizler
   const kpiActive = stateFilter || type || null

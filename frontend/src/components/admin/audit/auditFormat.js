@@ -143,6 +143,13 @@ const NOUN_PREFIXES = [
 /** Kurala uymayan / özel anlamlı türler — doğrudan sözlükten. */
 const SPECIAL = {
   LOGIN: 'audit.ev.LOGIN',
+  // Kişi yaşam döngüsü (Y2, 2026-12-03)
+  USER_AD_SYNC_DEACTIVATE: 'audit.ev.USER_AD_SYNC_DEACTIVATE',
+  USER_AD_SYNC_ABORT: 'audit.ev.USER_AD_SYNC_ABORT',
+  USER_AD_SYNC_RUN: 'audit.ev.USER_AD_SYNC_RUN',
+  PRIVILEGED_ACCESS_EXPORT: 'audit.ev.PRIVILEGED_ACCESS_EXPORT',
+  TEAM_EMAIL_TEST: 'audit.ev.TEAM_EMAIL_TEST',
+  NOTIFICATION_GROUP_TEST: 'audit.ev.NOTIFICATION_GROUP_TEST',
   LOGIN_FAILED: 'audit.ev.LOGIN_FAILED',
   LOGOUT: 'audit.ev.LOGOUT',
   ACCOUNT_LOCKED: 'audit.ev.ACCOUNT_LOCKED',

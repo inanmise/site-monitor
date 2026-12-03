@@ -469,6 +469,15 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.oncall-routine.push-reminders",    "oncall-routine", Type.BOOL),
         new Setting("site.monitor.oncall-routine.completion-notice", "oncall-routine", Type.BOOL),
         new Setting("site.monitor.oncall-routine.handover-notice",   "oncall-routine", Type.BOOL),
+        // ── Kişi yaşam döngüsü (Y2, 2026-12-03): gece AD hesap eşitlemesi (AD'de kapalı / bulunamayan / süresi dolmuş LDAP
+        //    hesaplarını otomatik pasife alır; AD okunamazsa hiçbir şey yapmaz; eşik aşılırsa durur) + süresi yaklaşan erişim
+        //    paylaşımı hatırlatması (varsayılan KAPALI). Ayarlar → Genel → "Kullanıcı yaşam döngüsü"; hepsi GLOBAL_ONLY (aşağıda).
+        //    Kurallar UserLifecycleSettings.validate (cron biçimi, aralıklar) — AppSettingsService uygular.
+        new Setting("site.monitor.ad-sync.enabled",                  "user-lifecycle", Type.BOOL),
+        new Setting("site.monitor.ad-sync.cron",                     "user-lifecycle", Type.STRING),
+        new Setting("site.monitor.ad-sync.max-deactivate-pct",       "user-lifecycle", Type.INT),
+        new Setting("site.monitor.ad-sync.max-deactivate-min",       "user-lifecycle", Type.INT),
+        new Setting("site.monitor.team-access.expiry-notice",        "user-lifecycle", Type.BOOL),
         // Sertifika izleme (2026-12-03, S1 "bitişi kaçırmama") — Ayarlar → Genel → Sertifika izleme. Hepsi varsayılan KAPALI
         // (kapalıyken çıktı birebir aynı); kurum geneli karar → GLOBAL_ONLY (aşağıda).
         new Setting("site.monitor.cert.unreachable-level-from-last-known", "cert-expiry", Type.BOOL),
@@ -875,6 +884,12 @@ public final class AppSettingsCatalog {
         "site.monitor.oncall-routine.push-reminders",
         "site.monitor.oncall-routine.completion-notice",
         "site.monitor.oncall-routine.handover-notice",
+        // Kişi yaşam döngüsü (Y2): hesapları otomatik pasife alan eşitleme ve paylaşım hatırlatması kurum geneli karar
+        "site.monitor.ad-sync.enabled",
+        "site.monitor.ad-sync.cron",
+        "site.monitor.ad-sync.max-deactivate-pct",
+        "site.monitor.ad-sync.max-deactivate-min",
+        "site.monitor.team-access.expiry-notice",
         // 2026-10-18: Grafana panosu (etiket eşleyicisi altyapı adı taşır) ve ölçüm aktarıcısı (tüm pod'ların yükü) — kurum geneli.
         "site.monitor.grafana.title",
         "site.monitor.grafana.uid",
