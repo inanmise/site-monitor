@@ -128,8 +128,21 @@ describe('incidentHistoryModel — form', () => {
     expect(payloadFromForm({ ...valid, duration_minutes: '', error_budget_burn_pct: '' })).not.toHaveProperty('duration_minutes')
     expect(payloadFromForm({ ...valid, duration_minutes: 0 }).duration_minutes).toBe(0)
     expect(previewKind('create', 'RESOLVED')).toBe('NEW')
+    expect(previewKind('create', 'RESOLVED', 'OPEN')).toBe('NEW')
+    expect(previewKind('edit', 'OPEN', 'OPEN')).toBe('UPDATED')
+  })
+
+  it('önizleme türü: "çözüldü" YALNIZ Çözüldü\'ye geçişte (IncidentController.update ile aynı) — zaten çözülmüş kaydın düzenlemesi "güncellendi"', () => {
+    // geçiş: okunan durum Çözüldü değil, formda Çözüldü
+    expect(previewKind('edit', 'RESOLVED', 'OPEN')).toBe('RESOLVED')
+    expect(previewKind('edit', 'RESOLVED', 'INVESTIGATING')).toBe('RESOLVED')
+    expect(previewKind('edit', 'RESOLVED', 'MITIGATED')).toBe('RESOLVED')
+    // zaten çözülmüş kaydın düzenlemesi (başlık / not düzeltmesi) → güncellendi
+    expect(previewKind('edit', 'RESOLVED', 'RESOLVED')).toBe('UPDATED')
+    // çözülmüş kaydı yeniden açma → güncellendi
+    expect(previewKind('edit', 'OPEN', 'RESOLVED')).toBe('UPDATED')
+    // okunan durum bilinmiyorsa (eski çağrı) geçiş sayılır — sunucu da önceki durum Çözüldü değilse RESOLVED gönderir
     expect(previewKind('edit', 'RESOLVED')).toBe('RESOLVED')
-    expect(previewKind('edit', 'OPEN')).toBe('UPDATED')
   })
 
   it('görsel adı tekilleştirme: markdown alanlarındaki ve ayrılmış adlar çakışmaz', () => {

@@ -3510,8 +3510,6 @@ public class EmailNotificationService {
         return com.sitemonitor.service.mail.CertInventoryMail.build(report, liveBaseUrl(), nowStamp()).html();
     }
 
-    private static String nzText(String s) { return s == null || s.isBlank() ? "—" : s; }
-
     // pctColor / pctText: haftalık e-postayla birlikte WeeklyAvailabilityMail'e taşındı (2026-09-28).
 
     // ── Olay & Hata bildirimi (manuel SRE kaydı) ─────────────────────────────
@@ -3523,9 +3521,10 @@ public class EmailNotificationService {
     }
 
     /**
-     * Olay & Hata bildirimi — önem rozeti, künye, RCA / iş etkisi / çözüm bölümleri ve olayı açma
-     * CTA'sı. {@code inc} = controller dto (snake_case alanlar). forEmail=false: UI önizlemesi (iframe) —
-     * markdown görselleri /api/incidents/images/{id} URL'siyle kalır (CID'e çevrilmez).
+     * Olay & Hata bildirimi — YÖNETİCİ ÖZETİ düzeni (2026-12-03; {@link com.sitemonitor.service.mail.IncidentRecordMail}):
+     * önem renkli üst kenarlı lacivert band, durum şeridi, kutucuklar, zaman çizelgesi, olayı açma düğmesi, bölüm kartları
+     * ve yalnız dolu alanlardan künye. {@code inc} = controller dto (snake_case alanlar). forEmail=false: UI önizlemesi
+     * (iframe) — markdown görselleri /api/incidents/images/{id} URL'siyle kalır (CID'e çevrilmez).
      */
     public String buildIncidentNotificationHtml(Map<String, Object> inc, String managerName,
                                                 String kind, String ctaUrl, boolean forEmail) {
@@ -3537,122 +3536,36 @@ public class EmailNotificationService {
      * ({@code IncidentNotificationService.mailImagePlan}, gönderim ve önizleme aynı plan). Kümede olmayan
      * {@code /api/incidents/images/{id}} görseli (bütçeye sığmayan, okunamayan, başka olayın) kısa bir metin notuna döner
      * ("Görsel e-postaya eklenmedi …"). {@code null} = eski davranış (her görsel referansı CID / URL olarak kalır).
+     * Düzen {@link com.sitemonitor.service.mail.IncidentRecordMail}'de; burada yalnız markdown bölümleri işlenir ve damga eklenir.
      */
     public String buildIncidentNotificationHtml(Map<String, Object> inc, String managerName,
                                                 String kind, String ctaUrl, boolean forEmail, Set<Long> embedded) {
-        boolean resolved = "RESOLVED".equals(kind);
-        boolean isNew = "NEW".equals(kind);
-        String sev = str(inc.get("severity"));
-        String title = str(inc.get("title"));
-        String teamName = str(inc.get("team_name"));
-        String status = str(inc.get("status"));
-        String eyebrow = resolved ? "Olay Çözüldü" : isNew ? "Yeni Olay Bildirimi" : "Olay Güncellendi";
-        Tone sevTone = switch (sev) {
-            case "CRITICAL" -> Tone.DESTRUCTIVE;
-            case "HIGH", "MEDIUM" -> Tone.WARNING;
-            case "LOW" -> Tone.NEUTRAL;
-            default -> Tone.INFO;
-        };
-
-        MailDoc d = MailDoc.create("[Site Monitor] " + eyebrow + " — " + title).wide()
-                .preheader(sevBadgeText(sev) + " · " + teamName + " — " + title)
-                .kicker(eyebrow);
-        d.badges(sevTone == Tone.DESTRUCTIVE ? Badge.solid(sevBadgeText(sev), sevTone) : Badge.tint(sevBadgeText(sev), sevTone),
-                Badge.tint(statusText(status), statusTone(status)));
-        d.title(title, sevBadgeText(sev) + " · " + teamName);
-        String manager = managerName != null && !managerName.isBlank() ? managerName : "Yetkili";
-        d.paragraphHtml("<strong>Sayın " + esc(manager) + ",</strong>", "Sayın " + manager + ",");
-        d.paragraphHtml(resolved ? "Ekibinize ait bir olay/hata kaydı <strong>çözüldü</strong>. Çözüm özeti aşağıdadır."
-                        : isNew ? "Ekibinize ait yeni bir olay/hata kaydı oluşturuldu. Yönetici özeti aşağıdadır."
-                        : "Ekibinize ait bir olay/hata kaydı güncellendi. Güncel yönetici özeti aşağıdadır.",
-                resolved ? "Ekibinize ait bir olay/hata kaydı çözüldü. Çözüm özeti aşağıdadır."
-                        : isNew ? "Ekibinize ait yeni bir olay/hata kaydı oluşturuldu. Yönetici özeti aşağıdadır."
-                        : "Ekibinize ait bir olay/hata kaydı güncellendi. Güncel yönetici özeti aşağıdadır.");
-        if (resolved) {
-            String resolvedAt = fmtOrDash(formatIstanbul(str(inc.get("resolved_at"))));
-            String dur = inc.get("duration_minutes") != null ? inc.get("duration_minutes") + " dk" : "—";
-            d.alertHtml(Tone.SUCCESS, "Bu olay çözüldü",
-                    "Çözülme: <strong>" + esc(resolvedAt) + "</strong> &middot; Süre: <strong>" + esc(dur) + "</strong>",
-                    "Bu olay çözüldü — Çözülme: " + resolvedAt + " · Süre: " + dur);
-        }
-        d.button(ctaUrl, "Olay kaydını açmak için tıklayınız →");
-
-        List<Row> facts = new ArrayList<>();
-        facts.add(Row.of("Önem", sevBadgeText(sev)));
-        facts.add(new Row("Durum", MailKit.strong(statusText(status), statusColor(status)), statusText(status)));
-        facts.add(Row.of("Takım", nzText(teamName)));
-        facts.add(Row.of("Kanal", nzText(str(inc.get("channel")))));
-        facts.add(Row.of("Servis / Domain", nzText(str(inc.get("service")))));
-        facts.add(Row.of("Kategori", nzText(str(inc.get("category")))));
-        facts.add(Row.of("Oluş Zamanı", fmtOrDash(formatIstanbul(str(inc.get("occurred_at"))))));
-        facts.add(Row.of("Tespit Zamanı", fmtOrDash(formatIstanbul(str(inc.get("detected_at"))))));
-        facts.add(Row.of("Çözülme Zamanı", fmtOrDash(formatIstanbul(str(inc.get("resolved_at"))))));
-        if (inc.get("duration_minutes") != null) facts.add(Row.of("Süre", inc.get("duration_minutes") + " dk"));
-        if (Boolean.TRUE.equals(inc.get("sla_breached"))) facts.add(new Row("SLA", MailKit.strong("İHLAL EDİLDİ", Tone.DESTRUCTIVE.strong), "İHLAL EDİLDİ"));
-        if (inc.get("error_budget_burn_pct") != null) facts.add(Row.of("Error Budget Tüketimi", inc.get("error_budget_burn_pct") + "%"));
-        // Teknik hata adedi + kesinti kaynaklı mı (2026-11-20): satır YALNIZ değer girilmişse eklenir — bu alanları taşımayan
-        // (ya da boş bırakılmış) kayıtta e-posta bayt bayt eskisiyle aynıdır. Bilinmeyen (null) cevap "Hayır" YAZILMAZ.
-        Long techErrors = incidentCount(inc.get("tech_error_count"));
-        if (techErrors != null) facts.add(Row.of("Teknik hata adedi", String.format(TR_LOCALE, "%,d", techErrors)));
-        Object outage = inc.get("outage_related");
-        if (Boolean.TRUE.equals(outage)) {
-            String outageId = str(inc.get("outage_id")).strip();
-            facts.add(Row.of("Kesinti kaynaklı", outageId.isEmpty() ? "Evet" : "Evet · Kesinti ID: " + outageId));
-        } else if (Boolean.FALSE.equals(outage)) {
-            facts.add(Row.of("Kesinti kaynaklı", "Hayır"));
-        }
-        // Runbook bağlantısı (2026-11-20, "Hızlı Giriş"): satır YALNIZ değer varsa — boş kayıtta e-posta eskisiyle aynı.
-        String runbook = str(inc.get("runbook_url")).strip();
-        if (!runbook.isEmpty()) facts.add(Row.of("Runbook", runbook));
-        d.card("Olay Künyesi", null, MailKit.keyValue(facts), kvText(facts));
-
-        incidentSection(d, "Kök Neden (RCA)", str(inc.get("rca_summary")), forEmail, true, embedded);
-        incidentSection(d, "Teknik Açıklama", str(inc.get("description")), forEmail, false, embedded);
-        incidentSection(d, "İş Etkisi", str(inc.get("business_impact")), forEmail, true, embedded);
-        incidentSection(d, "Çözüm / Müdahale Adımları", str(inc.get("resolution_steps")), forEmail, true, embedded);
-        d.button(ctaUrl, "Olay kaydını açmak için tıklayınız →");
-        d.footerMeta("Site Monitor — Olay & Hata Bildirimi", "Oluşturuldu: " + nowStamp());
-        return d.html();
+        return buildIncidentNotificationHtml(inc, managerName, kind, ctaUrl, forEmail, embedded, null);
     }
-
-    private static String kvText(List<Row> rows) {
-        StringBuilder t = new StringBuilder();
-        for (Row r : rows) t.append(r.label()).append(": ").append(r.text()).append('\n');
-        return t.toString();
-    }
-
-    /** Olay e-postasındaki adetlerin binlik ayracı (1.250) — e-posta Türkçedir. */
-    private static final java.util.Locale TR_LOCALE = java.util.Locale.forLanguageTag("tr-TR");
 
     /**
-     * Olay haritasındaki teknik hata adedi → negatif olmayan tam sayı (0 … 10^15); değer yoksa ya da tam sayı olarak
-     * okunamıyorsa null (satır çizilmez). Kayıt yolunda değer {@code Long}'dur (IncidentController.dto); önizleme yolunda
-     * formun gövdesi DOĞRULANMADAN gelir (JSON sayısı ya da rakam metni olabilir) — bozuk değer e-postaya yazılmaz.
+     * {@code recipients}: postanın GERÇEKTEN gittiği kaynaklar (takımın varsayılan bildirim grubu / takım adresi / takım lideri;
+     * {@code IncidentNotificationService.resolveRecipients}) — altlıktaki "neden aldınız" cümlesi bunlardan kurulur.
+     * {@code null} = bilinmiyor: cümle alıcı kaynağı saymaz.
      */
-    private static Long incidentCount(Object o) {
-        if (o instanceof Number n) {
-            double v = n.doubleValue();
-            if (Double.isNaN(v) || v < 0 || v > 1e15 || v != Math.rint(v)) return null;
-            return (n instanceof Double || n instanceof Float) ? Long.valueOf((long) v) : Long.valueOf(n.longValue());
-        }
-        if (o instanceof String s) {
-            String t = s.strip();
-            if (t.isEmpty() || t.length() > 16) return null;
-            for (int i = 0; i < t.length(); i++) {
-                char c = t.charAt(i);
-                if (c < '0' || c > '9') return null;
-            }
-            long v = Long.parseLong(t);
-            return v > 1_000_000_000_000_000L ? null : Long.valueOf(v);
-        }
-        return null;
+    public String buildIncidentNotificationHtml(Map<String, Object> inc, String managerName,
+                                                String kind, String ctaUrl, boolean forEmail, Set<Long> embedded,
+                                                com.sitemonitor.service.mail.IncidentRecordMail.Recipients recipients) {
+        Map<String, Object> m = inc == null ? Map.of() : inc;
+        List<com.sitemonitor.service.mail.IncidentRecordMail.Section> sections = List.of(
+                incidentSection("Kök Neden (RCA)", m.get("rca_summary"), forEmail, true, embedded),
+                incidentSection("İş Etkisi", m.get("business_impact"), forEmail, true, embedded),
+                incidentSection("Çözüm / Müdahale Adımları", m.get("resolution_steps"), forEmail, true, embedded),
+                incidentSection("Teknik Açıklama", m.get("description"), forEmail, false, embedded));
+        return com.sitemonitor.service.mail.IncidentRecordMail.build(new com.sitemonitor.service.mail.IncidentRecordMail.Input(
+                m, managerName, kind, ctaUrl, sections, nowStamp(), recipients)).html();
     }
 
-    /** Olay bölüm kartı (markdown gövde); {@code always=false} ise boş gövdede kart çizilmez. */
-    private void incidentSection(MailDoc d, String title, String md, boolean forEmail, boolean always, Set<Long> embedded) {
-        String body = textBlock(md, forEmail, embedded);
-        if (body.isBlank() && !always) return;
-        d.card(title, null, body.isBlank() ? MailKit.note("—") : body, md == null || md.isBlank() ? "—" : md);
+    /** Olay bölüm kartı girdisi: markdown → e-posta-güvenli HTML ({@link #textBlock}); {@code always=false} ise boş gövdede kart çizilmez. */
+    private com.sitemonitor.service.mail.IncidentRecordMail.Section incidentSection(String title, Object raw, boolean forEmail,
+                                                                                   boolean always, Set<Long> embedded) {
+        String md = raw instanceof String s ? s : null;
+        return new com.sitemonitor.service.mail.IncidentRecordMail.Section(title, md, textBlock(md, forEmail, embedded), always);
     }
 
     /** E-postaya GÖMÜLMEYEN görselin yerine giden not (gönderim ve önizleme aynı metin). */
@@ -3752,37 +3665,10 @@ public class EmailNotificationService {
 
     private static String fmtOrDash(String s) { return (s == null || s.isBlank()) ? "—" : s; }
 
-    private static String sevBadgeText(String sev) {
-        if (sev == null || sev.isBlank()) return "—";
-        return switch (sev) {
-            case "CRITICAL" -> "KRİTİK"; case "HIGH" -> "YÜKSEK";
-            case "MEDIUM"   -> "ORTA";   case "LOW"  -> "DÜŞÜK";
-            default -> sev;
-        };
-    }
-
-    private static String statusText(String st) {
-        if (st == null || st.isBlank()) return "—";
-        return switch (st) {
-            case "OPEN" -> "Açık"; case "INVESTIGATING" -> "İnceleniyor";
-            case "MITIGATED" -> "Hafifletildi"; case "RESOLVED" -> "Çözüldü";
-            default -> st;
-        };
-    }
-
-    private static Tone statusTone(String st) {
-        if (st == null) return Tone.NEUTRAL;
-        return switch (st) {
-            case "RESOLVED"      -> Tone.SUCCESS;
-            case "OPEN"          -> Tone.DESTRUCTIVE;
-            case "INVESTIGATING", "MITIGATED" -> Tone.WARNING;
-            default              -> Tone.NEUTRAL;
-        };
-    }
-
-    /** Durum rengi (künye "Durum" hücresi) — severity renk deseninin eşi. */
-    private static String statusColor(String st) {
-        return statusTone(st).strong;
+    private static String kvText(List<Row> rows) {
+        StringBuilder t = new StringBuilder();
+        for (Row r : rows) t.append(r.label()).append(": ").append(r.text()).append('\n');
+        return t.toString();
     }
 
     // ── Haftalık rapor özet bloğu (KPI / skor / izleme göstergeleri / alan adı koruması) ──

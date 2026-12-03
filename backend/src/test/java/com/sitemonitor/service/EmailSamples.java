@@ -784,30 +784,56 @@ final class EmailSamples {
     // ── #33 Olay & Hata bildirimi ────────────────────────────────────────────
 
     private void incidents() {
-        Map<String, Object> inc = map("title", "Ödeme servisi kesintisi — kart işlemleri reddediliyor", "team_name", "Takım A",
-                "severity", "CRITICAL", "status", "INVESTIGATING", "channel", "Mobil · İnternet", "service", LONG_HOST,
-                "category", "Altyapı", "occurred_at", "2026-09-26T06:40:00", "detected_at", "2026-09-26T06:45:00",
-                "sla_breached", true, "error_budget_burn_pct", 38,
+        // Yönetici özeti düzeni (2026-12-03): YENİ = kısmi veri (yüksek önem, inceleniyor, müşteri adedi var, teknik hata / süre
+        // yok, SLA henüz belli değil → 3 kutucuk), ÇÖZÜLDÜ = 4 kutucuk dolu (kritik, SLA ihlali, kesinti kimliği, runbook, kodlar),
+        // GÜNCELLENDİ = asgari kayıt (kutucuk satırı hiç çizilmez), ÇÖZÜLDÜ (ihlal yok) = orta önem, 1 günü aşan süre, aynı
+        // dakikada tespit, nötr "İhlal yok" SLA kutucuğu (yeşil değil), teknik hata girilmemiş → 3 kutucuk.
+        String team = "Dijital Kanallar Mobil Bankacılık ve Uzun Adlı Uygulama Geliştirme Ekibi";
+        Map<String, Object> inc = map("title", "Ödeme servisi kesintisi — kart işlemleri reddediliyor (" + TR + ")", "team_name", team,
+                "severity", "HIGH", "status", "INVESTIGATING", "channel", "Mobil · İnternet Şubesi", "service", LONG_HOST,
+                "category", "INFRASTRUCTURE", "occurred_at", "2026-09-26T06:40:00", "detected_at", "2026-09-26T06:45:00",
+                "sla_breached", false, "affected_customers", 3_400,
                 "rca_summary", "Yük dengeleyicideki **sertifika zinciri** eksik dağıtıldı.\n\n| Bileşen | Durum |\n| --- | --- |\n| LB-1 | Hatalı |\n| LB-2 | Sağlıklı |",
                 "description", "- İstemci TLS el sıkışması `unknown_ca` ile düştü\n- [ ] Ara sertifika eklenecek\n- [x] Trafik LB-2'ye alındı\n\n![Grafik](/api/incidents/images/9)",
-                "business_impact", "Kart ile ödeme adımında işlemlerin yaklaşık %35'i reddedildi.",
-                "resolution_steps", "1. Trafik sağlıklı düğüme yönlendirildi.\n2. Zincir yeniden dağıtılacak.");
+                "business_impact", "Kart ile ödeme adımında işlemlerin yaklaşık %35'i reddedildi.");
         addHtml("incident-new", "incident", "[Site Monitor] Yeni Olay",
-                svc.buildIncidentNotificationHtml(inc, "Müdür Bey", "NEW", BASE + "/?tab=incident-history&incident=12"), "ok");
+                svc.buildIncidentNotificationHtml(inc, "Ayşe Yılmaz (Dijital Kanallar / Grup Müdürü)", "NEW",
+                        BASE + "/?tab=incident-history&incident=12", true, null,
+                        new com.sitemonitor.service.mail.IncidentRecordMail.Recipients(true, false, true)), "ok");
         Map<String, Object> res = new LinkedHashMap<>(inc);
+        res.put("severity", "CRITICAL");
         res.put("status", "RESOLVED");
         res.put("resolved_at", "2026-09-26T08:10:00");
         res.put("duration_minutes", 90);
-        // Teknik hata adedi + kesinti kaynaklı (2026-11-20): yalnız bu örnek taşır — diğer ikisi "girilmemiş" hâli gösterir.
+        res.put("affected_customers", 1_250);
+        res.put("affected_transactions", 18_200);
+        res.put("sla_breached", true);
+        res.put("error_budget_burn_pct", 38.5);
+        res.put("problem_types", "Konfigürasyon,Plansız Değişiklik");
+        res.put("error_code", "E-TLS-0042");
+        res.put("tags", "ödeme, tls,sertifika");
+        res.put("runbook_url", "https://confluence.example.com/display/SRE/Odeme+Servisi+TLS+Zinciri+Runbook+Uzun+Bir+Sayfa+Adi");
+        res.put("resolution_steps", "1. Trafik sağlıklı düğüme yönlendirildi.\n2. Zincir yeniden dağıtıldı.\n3. İzleme 30 dk boyunca temiz.");
+        // Teknik hata adedi + kesinti kaynaklı (2026-11-20): yalnız bu örnek taşır — diğerleri "girilmemiş" hâli gösterir.
         res.put("tech_error_count", 12_450L);
         res.put("outage_related", Boolean.TRUE);
         res.put("outage_id", "INC-2026-0926-ODEME-KART-ISLEMLERI");
         addHtml("incident-resolved", "incident", "[Site Monitor] Olay Çözüldü",
-                svc.buildIncidentNotificationHtml(res, "Müdür Bey", "RESOLVED", BASE + "/?tab=incident-history&incident=12"), "ok");
+                svc.buildIncidentNotificationHtml(res, "Müdür Bey", "RESOLVED", BASE + "/?tab=incident-history&incident=12", true, null,
+                        new com.sitemonitor.service.mail.IncidentRecordMail.Recipients(false, true, true)), "ok");
         Map<String, Object> upd = map("title", "Raporlama gecikmesi", "team_name", "Takım A", "severity", "LOW", "status", "MITIGATED",
                 "occurred_at", "2026-09-26T06:40:00");
         addHtml("incident-updated", "incident", "[Site Monitor] Olay Güncellendi",
                 svc.buildIncidentNotificationHtml(upd, null, "UPDATED", BASE + "/?tab=incident-history&incident=13"), "ok");
+        Map<String, Object> met = map("title", "Mobil uygulamada giriş yavaşlığı", "team_name", "Takım B", "severity", "MEDIUM",
+                "status", "RESOLVED", "category", "APPLICATION", "occurred_at", "2026-09-27T11:05:00",
+                "detected_at", "2026-09-27T11:05:00", "resolved_at", "2026-09-28T13:20:00", "duration_minutes", 1_575,
+                "sla_breached", false, "outage_related", Boolean.FALSE,
+                "rca_summary", "Oturum servisinin bağlantı havuzu tükendi.",
+                "business_impact", "Girişler ortalama 8 sn sürdü; işlem kaybı yok.",
+                "resolution_steps", "Havuz boyutu 40'tan 80'e çıkarıldı.");
+        addHtml("incident-resolved-no-breach", "incident", "[Site Monitor] Olay Çözüldü",
+                svc.buildIncidentNotificationHtml(met, "Müdür Bey", "RESOLVED", BASE + "/?tab=incident-history&incident=14"), "ok");
     }
 
     // ── #26–28 Haftalık rapor (PO onayı / müdür / iade) + onaya sunuldu ──────

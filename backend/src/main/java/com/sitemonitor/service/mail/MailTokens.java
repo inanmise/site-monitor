@@ -42,6 +42,32 @@ public final class MailTokens {
      */
     public static final String DARK_CANVAS = "#09090b";
 
+    /** Lacivert band zemini — slate-900 (teknik hata raporu kapağı, olay bildirimi bandı). */
+    public static final String NAVY = "#0f172a";
+    /** Lacivert band üstündeki ikincil yazı — slate-300. */
+    public static final String NAVY_SUB = "#cbd5e1";
+    /** Koyu zemin (lacivert band) üstündeki ana yazı. */
+    public static final String ON_DARK = "#ffffff";
+    /** Zaman çizelgesi bağlantı çizgisi / boş adım halkası — zinc-300 (kenarlıktan bir ton koyu, kart üstünde seçilir). */
+    public static final String LINE_STRONG = "#d4d4d8";
+
+    // ── Olay önem paleti (olay bildirimi bandı): üst kenar · hap zemini · hap yazısı ──────────────────
+    // Hap renkleri lacivert zemin üstünde okunur kontrastla seçildi (beyaz yazı: kırmızı 4,8:1, turuncu-700 5,2:1).
+    public static final String SEV_CRITICAL_EDGE = "#dc2626";
+    public static final String SEV_CRITICAL_PILL_BG = "#dc2626";
+    public static final String SEV_CRITICAL_PILL_FG = "#ffffff";
+    public static final String SEV_HIGH_EDGE = "#ea580c";
+    public static final String SEV_HIGH_PILL_BG = "#c2410c";
+    public static final String SEV_HIGH_PILL_FG = "#ffffff";
+    public static final String SEV_MEDIUM_EDGE = "#f59e0b";
+    public static final String SEV_MEDIUM_PILL_BG = "#fbbf24";
+    public static final String SEV_MEDIUM_PILL_FG = "#451a03";
+    public static final String SEV_LOW_EDGE = "#94a3b8";
+    public static final String SEV_LOW_PILL_BG = "#e2e8f0";
+    public static final String SEV_LOW_PILL_FG = NAVY;
+    /** Önemi bilinmeyen kaydın band üst kenarı — slate-500 (nötr). */
+    public static final String SEV_UNKNOWN_EDGE = "#64748b";
+
     /** Yazı ailesi — web font YÜKLENMEZ; Inter kuruluysa o, değilse sistem fontu. Outlook için
      *  head'deki MSO bloğu Segoe UI'ı zorlar (ilk font kurulu değilse Word Times New Roman'a düşer). */
     public static final String FONT = "Inter,'Segoe UI',-apple-system,BlinkMacSystemFont,Roboto,'Helvetica Neue',Arial,sans-serif";

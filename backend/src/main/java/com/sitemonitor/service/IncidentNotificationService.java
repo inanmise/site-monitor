@@ -4,6 +4,7 @@ import com.sitemonitor.model.AppUser;
 import com.sitemonitor.model.IncidentImage;
 import com.sitemonitor.model.Team;
 import com.sitemonitor.service.incident.IncidentImageValidator;
+import com.sitemonitor.service.mail.IncidentRecordMail;
 import com.sitemonitor.service.mail.TechErrorMailImages;
 import com.sitemonitor.service.page.scan.ImageDimensions;
 import com.sitemonitor.service.techerror.TechErrorPdfInput;
@@ -137,32 +138,9 @@ public class IncidentNotificationService {
         Team team = teamRepo.findById(tid.longValue()).orElse(null);
         if (team == null) { log.warn("Incident notify: team {} not found", teamIdObj); return; }
 
-        // Takim bileseni: varsayilan bildirim grubu varsa takim mailinin YERINE gecer.
-        // Damga yok -- olay bir monitore bagli degildir, bu yuzden takim seviyesinde cozulur.
-        List<String> recipients = new ArrayList<>();
-        NotificationGroupService.Override ov = notificationGroups.overrideFor(team.getId());
-        if (ov != null && ov.applies()) {
-            recipients.addAll(ov.emails());
-        } else if (team.getEmail() != null && !team.getEmail().isBlank()) {
-            recipients.add(team.getEmail().trim());
-        }
-
-        String managerName = null;
-        if (team.getLeaderId() != null) {
-            AppUser mgr = userRepo.findById(team.getLeaderId()).orElse(null);
-            if (mgr != null && !Boolean.TRUE.equals(mgr.getActive())) {
-                // Pasif takım lideri (2026-10-02, kullanıcı kararı): pasif kullanıcıya hiçbir bildirim gitmez — ne alıcı
-                // olur ne de e-postada "müdür" olarak adı geçer. İz: WARN (olay postası bildirim günlüğüne yazılmaz).
-                log.warn("Incident notify: takım {} lideri pasif kullanıcı ({}) — alıcılardan çıkarıldı", team.getId(), mgr.getUsername());
-                mgr = null;
-            }
-            if (mgr != null) {
-                managerName = (mgr.getDisplayName() != null && !mgr.getDisplayName().isBlank())
-                        ? mgr.getDisplayName() : mgr.getUsername();
-                String me = mgr.getEmail();
-                if (me != null && !me.isBlank() && !recipients.contains(me.trim())) recipients.add(me.trim());
-            }
-        }
+        Resolved res = resolveRecipients(team, true);
+        List<String> recipients = res.emails();
+        String managerName = res.managerName();
         if (recipients.isEmpty()) {
             log.warn("Incident notify: team {} has no group/email and no (active) manager email — skipped", team.getId());
             return;
@@ -175,7 +153,8 @@ public class IncidentNotificationService {
         // Görsel planı (2026-11-20, "Hızlı Giriş"): görseller ≤ 1000 px kopyayla gömülür, toplam bütçeyi aşan / okunamayan
         // görselin yerine kısa bir not gider — önizleme AYNI planı kullanır (gönderilenle aynı görünüm).
         MailImagePlan plan = mailImagePlan(dto, null);
-        String html = emailService.buildIncidentNotificationHtml(dto, managerName, kind, ctaUrl, true, plan.embedded());
+        String html = emailService.buildIncidentNotificationHtml(dto, managerName, kind, ctaUrl, true, plan.embedded(),
+                res.sources());
         String prefix = "RESOLVED".equals(kind) ? "Olay Çözüldü"
                       : "NEW".equals(kind)      ? "Yeni Olay"
                                                 : "Olay Güncellendi";
@@ -204,15 +183,15 @@ public class IncidentNotificationService {
         if (dto == null) return "";
         Map<String, Object> inc = new java.util.LinkedHashMap<>(dto);
         String managerName = null;
+        IncidentRecordMail.Recipients sources = null;
         if (dto.get("team_id") instanceof Number tid) {
             Team team = teamRepo.findById(tid.longValue()).orElse(null);
             if (team != null) {
                 inc.put("team_name", team.getName());   // form'daki team_id'ye göre güncel takım adı
-                if (team.getLeaderId() != null) {
-                    AppUser mgr = userRepo.findById(team.getLeaderId()).orElse(null);
-                    if (mgr != null) managerName = (mgr.getDisplayName() != null && !mgr.getDisplayName().isBlank())
-                            ? mgr.getDisplayName() : mgr.getUsername();
-                }
+                // Gönderimle AYNI çözüm: pasif lider önizlemede de adlandırılmaz; altlık cümlesi aynı kaynakları sayar.
+                Resolved res = resolveRecipients(team, false);
+                managerName = res.managerName();
+                sources = res.sources();
             }
         }
         String base = baseUrl();
@@ -220,7 +199,50 @@ public class IncidentNotificationService {
         String ctaUrl = base + "/?tab=incident-history" + (incId != null ? "&incident=" + incId : "");
         String norm = ("NEW".equals(kind) || "RESOLVED".equals(kind)) ? kind : "UPDATED";
         return emailService.buildIncidentNotificationHtml(inc, managerName, norm, ctaUrl, false,
-                mailImagePlan(inc, viewer).embedded());
+                mailImagePlan(inc, viewer).embedded(), sources);
+    }
+
+    /** Takımın olay postası alıcıları: adresler, e-postada adı geçen lider ve altlık cümlesi için GERÇEK kaynaklar. */
+    record Resolved(List<String> emails, String managerName, IncidentRecordMail.Recipients sources) { }
+
+    /**
+     * Gönderim ve önizlemenin TEK alıcı çözümü. Takımın varsayılan bildirim grubu varsa takım adresinin YERİNE geçer (damga
+     * yok — olay bir izlemeye bağlı değildir, takım düzeyinde çözülür); etkin takım lideri e-postası varsa eklenir. Pasif lider
+     * (2026-10-02, kullanıcı kararı) ne alıcı olur ne de e-postada adı geçer; {@code warn} yalnız gönderimde iz bırakır.
+     */
+    Resolved resolveRecipients(Team team, boolean warn) {
+        List<String> emails = new ArrayList<>();
+        boolean group = false;
+        boolean teamAddress = false;
+        NotificationGroupService.Override ov = notificationGroups.overrideFor(team.getId());
+        if (ov != null && ov.applies()) {
+            emails.addAll(ov.emails());
+            group = true;
+        } else if (team.getEmail() != null && !team.getEmail().isBlank()) {
+            emails.add(team.getEmail().trim());
+            teamAddress = true;
+        }
+        String managerName = null;
+        boolean leader = false;
+        if (team.getLeaderId() != null) {
+            AppUser mgr = userRepo.findById(team.getLeaderId()).orElse(null);
+            if (mgr != null && !Boolean.TRUE.equals(mgr.getActive())) {
+                // İz: WARN (olay postası bildirim günlüğüne yazılmaz).
+                if (warn) log.warn("Incident notify: takım {} lideri pasif kullanıcı ({}) — alıcılardan çıkarıldı",
+                        team.getId(), mgr.getUsername());
+                mgr = null;
+            }
+            if (mgr != null) {
+                managerName = (mgr.getDisplayName() != null && !mgr.getDisplayName().isBlank())
+                        ? mgr.getDisplayName() : mgr.getUsername();
+                String me = mgr.getEmail();
+                if (me != null && !me.isBlank()) {
+                    leader = true;
+                    if (!emails.contains(me.trim())) emails.add(me.trim());
+                }
+            }
+        }
+        return new Resolved(emails, managerName, new IncidentRecordMail.Recipients(group, teamAddress, leader));
     }
 
     private static final Pattern INC_IMG_ID = Pattern.compile("/api/incidents/images/(\\d{1,18})");

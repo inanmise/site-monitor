@@ -177,9 +177,9 @@ class IncidentMailImagePlanTest {
     @DisplayName("önizleme gönderimle AYNI planı kurucuya verir (gömülen kimlik kümesi)")
     void previewUsesSamePlan() {
         image(5, 9L, "sre1", png(20, 20));
-        when(emailService.buildIncidentNotificationHtml(anyMap(), any(), anyString(), anyString(), anyBoolean(), any()))
+        when(emailService.buildIncidentNotificationHtml(anyMap(), any(), anyString(), anyString(), anyBoolean(), any(), any()))
                 .thenReturn("<html/>");
         service.previewHtml(dto(9L, "![a](/api/incidents/images/5) ![b](/api/incidents/images/77)"), "NEW", "sre1");
-        verify(emailService).buildIncidentNotificationHtml(anyMap(), any(), eq("NEW"), anyString(), eq(false), eq(Set.of(5L)));
+        verify(emailService).buildIncidentNotificationHtml(anyMap(), any(), eq("NEW"), anyString(), eq(false), eq(Set.of(5L)), any());
     }
 }
