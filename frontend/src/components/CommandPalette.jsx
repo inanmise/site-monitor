@@ -3,11 +3,15 @@ import {
   FolderOpen, Tag, History, Trash2, Plus, Globe, RefreshCw, Bug, Sun, Moon, Languages, LifeBuoy, Compass,
   SearchX, ChevronDown, Star, Keyboard,
 } from 'lucide-react'
-import { api } from '../api/client'
 import { useUserPrefs } from '../hooks/useUserPrefs.js'
 import { useT, useLanguage } from '../i18n/index.jsx'
 import { useTheme } from '../i18n/theme.jsx'
-import { navigateTo } from '../utils/navigate.js'
+import { navigateTo, applyTabView } from '../utils/navigate.js'
+import { usePermissions } from '../contexts/PermissionsProvider.jsx'
+import { dateLocale } from '../i18n/dateLocale.js'
+import { alertTypeLabel } from '../utils/alertTypeMeta.js'
+import { settingsItems, adminItems, viewItems, guideItems } from './palette/paletteLocal.js'
+import { cachedGuideHeadings, loadGuideHeadings } from './help/guideHeadings.js'
 import { SHORTCUTS_EVENT } from '../utils/keyboardShortcuts.js'
 import { useIsMobile } from '../hooks/use-mobile.js'
 import IssueReportModal from './IssueReportModal.jsx'
@@ -24,8 +28,9 @@ import { Spinner } from '@/components/shadcn/spinner'
 import PaletteRow from './palette/PaletteRow.jsx'
 import {
   TAB_META, MONITOR_LABEL_KEY, GROUP_CAP, MIN_QUERY, iconFor, groupHits, matches, certificateState, CERT_STATE_BADGE,
-  readRecents, writeRecents, pushRecent, itemValue,
+  readRecents, writeRecents, pushRecent, itemValue, REMOUNT_KINDS, alarmState,
 } from './palette/paletteModel.js'
+import { api } from '../api/client'
 
 /**
  * Komut paleti (2026-09-12 #1; 2026-09-26 shadcn yeniden tasarımı): Ctrl/Cmd+K ya da kenar çubuğu / mobil üst
@@ -80,9 +85,22 @@ function indexCerts(res) {
   return out
 }
 
+/** Sunucunun UTC damgası (bölgesiz) → İstanbul saatiyle kısa metin; okunamazsa null. */
+function fmtStamp(s) {
+  if (!s || typeof s !== 'string') return null
+  const d = new Date(/[zZ]$|[+-]\d\d:?\d\d$/.test(s) ? s : `${s}Z`)
+  if (Number.isNaN(d.getTime())) return null
+  try {
+    return d.toLocaleString(dateLocale(), { timeZone: 'Europe/Istanbul', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+  } catch { return null }
+}
+
+const ALARM_LEVELS = new Set(['WARNING', 'HIGH', 'CRITICAL'])
+const ALARM_STATE_BADGE = { open: 'destructive', acked: 'warning', resolved: 'secondary' }
+
 export default function CommandPalette({ tabs = [], onTabChange, globalAdmin, systemRole }) {
   const t = useT()
-  const { toggle: toggleLang } = useLanguage()
+  const { toggle: toggleLang, lang } = useLanguage()
   const { isDark, toggle: toggleTheme } = useTheme()
   const isMobile = useIsMobile()
   const [open, setOpen] = useState(false)
@@ -258,8 +276,35 @@ export default function CommandPalette({ tabs = [], onTabChange, globalAdmin, sy
     ...f, label: f.name || t('palette.favUnnamed', t(MONITOR_LABEL_KEY[f.type] || 'nav.http'), f.id),
   })), [prefs.favorites, t])
   const showFavorites = !needle && favItems.length > 0
+
+  // ── İstemci kaynakları (2026-12-03, D1 — tek giriş noktası): ayar bölümü, yönetim alt sekmesi, kayıtlı görünüm,
+  // kılavuz başlığı. Her biri ekranın KENDİ görünürlük kuralıyla (paletteLocal.js); izin bilinmiyorsa gösterilmez.
+  const { canView, loaded: permsLoaded } = usePermissions()
+  const tabIds = useMemo(() => new Set(tabs.map((tb) => tb.id)), [tabs])
+  // Ayarlar sekmesi kenar çubuğunda DEĞİL, kullanıcı menüsünde (NavUser: rol ADMIN) — `tabs` listesine hiç girmez; görünürlük
+  // App'in kuralıyla aynı (`systemRole === 'ADMIN'`, kapsamlı müdür dahil; GLOBAL_ONLY bölümler yalnız global yöneticiye)
+  const settingsVisible = tabIds.has('settings') || systemRole === 'ADMIN'
+  const settingRows = useMemo(() => settingsItems({ t, needle, settingsVisible, globalAdmin: isAdmin === true }),
+    [t, needle, settingsVisible, isAdmin])
+  const adminRows = useMemo(() => adminItems({ t, needle, adminVisible: tabIds.has('admin'), systemRole, canView, permsLoaded }),
+    [t, needle, tabIds, systemRole, canView, permsLoaded])
+  const viewRows = useMemo(() => (prefs.ready ? viewItems({ needle, tabs, viewsFor: prefs.viewsFor }) : []),
+    [prefs.ready, prefs.viewsFor, needle, tabs])
+  const [guide, setGuide] = useState(() => cachedGuideHeadings(lang))   // dizi | null (yüklenmedi) | 'failed'
+  useEffect(() => {
+    if (!open || needle.length < MIN_QUERY) return undefined
+    const cached = cachedGuideHeadings(lang)
+    if (cached) { setGuide(cached); return undefined }
+    let alive = true
+    loadGuideHeadings(lang).then((list) => { if (alive) setGuide(list ?? 'failed') })
+    return () => { alive = false }
+  }, [open, needle, lang])
+  const guideRows = useMemo(() => (Array.isArray(guide) ? guideItems({ needle, headings: guide, minQuery: MIN_QUERY }) : []), [guide, needle])
+  const guideFailed = guide === 'failed' && active
   const totalCount = pageItems.length + actions.length + liveGroups.reduce((n, g) => n + g.items.length, 0) + (showRecents ? recents.length : 0)
     + (showFavorites ? favItems.length : 0)
+    + settingRows.length + adminRows.length + Math.min(viewRows.length, expanded.has('views') ? Infinity : GROUP_CAP)
+    + Math.min(guideRows.length, expanded.has('guide') ? Infinity : GROUP_CAP)
 
   const remember = useCallback((it) => {
     const next = pushRecent(readRecents(), it)
@@ -272,6 +317,10 @@ export default function CommandPalette({ tabs = [], onTabChange, globalAdmin, sy
     if (!it) return
     remember(it)
     if (it.kind === 'tab') { if (onTabChange) onTabChange(it.id); else navigateTo(it.id); return }
+    // Kılavuz başlığı (D1): Yardım çekmecesi o bölümle açılır; odak çekmecede kalsın (açan öğeye geri çekilmez)
+    if (it.kind === 'guide') { openerRef.current = null; dispatch('sm:help', { section: it.section || String(it.id) }); return }
+    // Sayfası param'ı yalnız bağlanırken okuyan hedefler (D1): aynı sekmedeyken de doğru yere iner
+    if (REMOUNT_KINDS.has(it.kind) && it.tab) { applyTabView(it.tab, it.params || {}); return }
     navigateTo(it.tab, it.params || undefined)
   }, [onTabChange, remember])
 
@@ -329,6 +378,40 @@ export default function CommandPalette({ tabs = [], onTabChange, globalAdmin, sy
       return <PaletteRow key={itemValue(it.kind, it.id)} value={itemValue(it.kind, it.id)} Icon={iconFor('incident')} label={it.label}
         sub={it.sub} meta={metaChips(it)} trailing={<span>{t('palette.incidentKind')}</span>} onSelect={() => go(it)} />
     }
+    if (it.kind === 'alarm') {
+      // Alarm numarası (D1): tür · seviye · açılış; durum rozeti yalnız sunucu söylediyse (eski sunucu → rozet yok)
+      const m = it.meta || {}
+      const st = alarmState(m)
+      const sub = [m.alert_type ? alertTypeLabel(t, m.alert_type) : null,
+        ALARM_LEVELS.has(m.level) ? t(`alh.level.${String(m.level).toLowerCase()}`) : null,
+        fmtStamp(m.created_at)].filter(Boolean).join(' · ')
+      return <PaletteRow key={itemValue(it.kind, it.id)} value={itemValue(it.kind, it.id)} Icon={iconFor('alarm')} label={it.label}
+        sub={sub || null} meta={metaChips(it)}
+        trailing={<>
+          {ALARM_STATE_BADGE[st] && <Badge variant={ALARM_STATE_BADGE[st]} data-alarm-state={st}>{t(`palette.alarm.${st}`)}</Badge>}
+          <span className="tabular-nums">#{it.id}</span>
+        </>} onSelect={() => go(it)} />
+    }
+    if (it.kind === 'maintenance') {
+      const m = it.meta || {}
+      const sub = [m.recurrence && m.recurrence !== 'NONE' ? t(`mw.rec.${m.recurrence}`) : null,
+        m.all_monitors === true ? t('mw.allMonitors') : null].filter(Boolean).join(' · ')
+      return <PaletteRow key={itemValue(it.kind, it.id)} value={itemValue(it.kind, it.id)} Icon={iconFor('maintenance')} label={it.label}
+        sub={sub || null} meta={metaChips(it)}
+        trailing={<>
+          {m.active === false && <Badge variant="secondary">{t('palette.inactive')}</Badge>}
+          <span>{t('palette.maintKind')}</span>
+        </>} onSelect={() => go(it)} />
+    }
+    if (it.kind === 'channel') {
+      const m = it.meta || {}
+      return <PaletteRow key={itemValue(it.kind, it.id)} value={itemValue(it.kind, it.id)} Icon={iconFor('channel')} label={it.label}
+        sub={it.sub} meta={metaChips(it)}
+        trailing={<>
+          {m.active === false && <Badge variant="secondary">{t('palette.inactive')}</Badge>}
+          <span>{t('palette.channelKind')}</span>
+        </>} onSelect={() => go(it)} />
+    }
     if (it.kind === 'user') {
       return <PaletteRow key={itemValue(it.kind, it.id)} value={itemValue(it.kind, it.id)} Icon={iconFor('user')}
         label={<UserBadge userId={it.user?.id} username={it.user?.username} displayName={it.label} size="sm" inline />}
@@ -363,6 +446,34 @@ export default function CommandPalette({ tabs = [], onTabChange, globalAdmin, sy
   }
 
   const liveHeading = (key) => t(`palette.kind.${key}`)
+
+  // İstemci satırları (D1): ayar / yönetim / görünüm / kılavuz — tür adı sağda, kılavuz satırı bölüm numarasıyla
+  const localRow = (it) => (
+    <PaletteRow key={itemValue(it.kind, it.id)} value={itemValue(it.kind, it.id)} Icon={iconFor(it.kind)} label={it.label} sub={it.sub}
+      trailing={<span>{t(`palette.kindOne.${it.kind}`)}</span>} onSelect={() => go(it)} />
+  )
+  const cappedRows = (key, rows) => {
+    const isOpen = expanded.has(key)
+    const shown = isOpen ? rows : rows.slice(0, GROUP_CAP)
+    const hidden = rows.length - shown.length
+    return (
+      <>
+        {shown.map(localRow)}
+        {hidden > 0 && (
+          <CommandItem value={`more:${key}`}
+            onSelect={() => {
+              const first = rows[GROUP_CAP]
+              userMoved.current = true
+              setSelected(itemValue(first.kind, first.id))
+              setExpanded((s) => new Set(s).add(key))
+            }}
+            className="min-h-9 cursor-pointer justify-center gap-1 text-xs text-muted-foreground">
+            <ChevronDown aria-hidden="true" className="size-3.5" /> {t('palette.more', hidden)}
+          </CommandItem>
+        )}
+      </>
+    )
+  }
 
   const actionsGroup = actions.length > 0 ? (
     <CommandGroup heading={t('palette.actions')}>
@@ -451,6 +562,23 @@ export default function CommandPalette({ tabs = [], onTabChange, globalAdmin, sy
               {needle ? pagesGroup : actionsGroup}
               {needle ? actionsGroup : pagesGroup}
 
+              {/* Tek giriş noktası (D1): ayar bölümleri, yönetim alt sekmeleri, kayıtlı görünümler (istemci) */}
+              {settingRows.length > 0 && (
+                <CommandGroup heading={t('palette.kind.setting')} data-group="settings">
+                  {settingRows.map(localRow)}
+                </CommandGroup>
+              )}
+              {adminRows.length > 0 && (
+                <CommandGroup heading={t('palette.kind.admintab')} data-group="admin">
+                  {adminRows.map(localRow)}
+                </CommandGroup>
+              )}
+              {viewRows.length > 0 && (
+                <CommandGroup heading={t('palette.kind.view')} data-group="views">
+                  {cappedRows('views', viewRows)}
+                </CommandGroup>
+              )}
+
               {active && loading && liveGroups.length === 0 && (
                 <div role="status" aria-busy="true" aria-label={t('palette.searching')} className="px-2.5 pt-2 pb-1">
                   <div className="pb-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{t('palette.searching')}</div>
@@ -471,6 +599,16 @@ export default function CommandPalette({ tabs = [], onTabChange, globalAdmin, sy
                   {groupRows(g)}
                 </CommandGroup>
               ))}
+
+              {/* Kılavuz başlıkları (D1): yalnız etkin dilin kılavuzu, ilk sorguda tembel yüklenir */}
+              {guideRows.length > 0 && (
+                <CommandGroup heading={t('palette.kind.guide')} data-group="guide">
+                  {cappedRows('guide', guideRows)}
+                </CommandGroup>
+              )}
+              {guideFailed && (
+                <p data-slot="palette-guide-failed" role="status" className="px-2.5 py-2 text-xs text-muted-foreground">{t('palette.guideFailed')}</p>
+              )}
             </CommandList>
 
             {!isMobile && (

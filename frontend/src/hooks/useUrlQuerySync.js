@@ -33,6 +33,7 @@ export const PAGE_STATE_PARAMS = ['group', 'tag', 'team', 'q', 'stat', 'sort', '
   'pidx', 'psdx',           // Sayfa Bütünlüğü / Sayfa Hızı uçtan uca tanılama çalıştırması (2026-10-05; yalnız KAYITLI sonucu açar)
   'prs',                    // Sayfa Bütünlüğü → Kaynak analizi: seçili analiz (r177; görünüm / ikinci analiz `prs_` önekiyle)
   'hbs',                    // Nabız İzleme durum süzgeci (12. tür, 2026-11-26; heartbeatModel STATES)
+  'window',                 // Bakım Pencereleri tek pencere odağı (window=<id> — komut paleti / gelen kutusu, 2026-12-03 D1)
   'open']        // UYGULAMA düzeyi tek seferlik "vardığında aç" (cert | noc — utils/monitorDeepLink.js DEEP_OPEN_PARAM, 2026-09-28); tüketilince silinir
 
 /**

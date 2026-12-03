@@ -26,9 +26,13 @@ public class GlobalSearchService {
      * yalnız ad gösteriyordu, "hangi takımın / hangi grubun" sorusu cevapsızdı. Etiket ve grup adı ARAMAYA da girer.
      */
     public record Hit(String kind, String id, String label, String sub, Long teamId, String tab, Map<String, Object> params,
-                      String teamName, String groupName, String tags, Integer tier) {
+                      String teamName, String groupName, String tags, Integer tier, Map<String, Object> meta) {
         public Hit(String kind, String id, String label, String sub, Long teamId, String tab, Map<String, Object> params) {
-            this(kind, id, label, sub, teamId, tab, params, null, null, null, null);
+            this(kind, id, label, sub, teamId, tab, params, null, null, null, null, null);
+        }
+        public Hit(String kind, String id, String label, String sub, Long teamId, String tab, Map<String, Object> params,
+                   String teamName, String groupName, String tags, Integer tier) {
+            this(kind, id, label, sub, teamId, tab, params, teamName, groupName, tags, tier, null);
         }
     }
 
@@ -121,6 +125,150 @@ public class GlobalSearchService {
             String needle = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
             if (needle.length() >= MIN_QUERY || idOf(needle) != null) out.addAll(searchIncidents(needle, incidents));
         }
+        return out;
+    }
+
+    // ── Alarm numarası, bakım penceresi, kanal (2026-12-03, D1 "tek giriş noktası") ─────────────────────────────────
+
+    /** Her ek kaynakta en çok sonuç. */
+    static final int MAX_EXTRA = 6;
+
+    /**
+     * Ek kaynakların kapsamı — her alan null = o kaynakta arama YOK (çağıran izni denetler; izin yoksa nesneyi vermez).
+     * Her kapsamın {@code teams} alanı: null = tüm takımlar, dolu = yalnız bu takımlar, boş = hiçbiri — LIMIT'ten ÖNCE SQL'de.
+     *
+     * <ul>
+     *   <li>{@code alarms} — {@code alerts.read} + alarm OKUMA kuralı ({@code AdminController.requireAlertReadScope}): damgalı
+     *       takım ya da alan adının envanter SY / UG takımı kapsamda. 7/24 konsolu ve global görüntüleyici tümü.</li>
+     *   <li>{@code maintenance} — {@code maintenance.view} + {@code MaintenanceController.canSeeWindow}: kapsamdaki takımın
+     *       penceresi, "tüm izlemeler" penceresi ve takımsız (eski) pencere.</li>
+     *   <li>{@code channels} — {@code tech_error_reports.read} + modül görünürlüğü + {@code TechErrorReportController.visibleTeamIds}.</li>
+     * </ul>
+     */
+    public record Extras(Collection<Long> alarmTeams, boolean alarms,
+                         Collection<Long> maintenanceTeams, boolean maintenance,
+                         Collection<Long> channelTeams, boolean channels) {
+        public static final Extras NONE = new Extras(null, false, null, false, null, false);
+    }
+
+    /** {@link #search(String, Predicate, IncidentScope)} + alarm numarası / bakım penceresi / kanal (ek kapsamlar). */
+    public List<Hit> search(String q, Predicate<Long> canViewTeam, IncidentScope incidents, Extras extras) {
+        List<Hit> out = search(q, canViewTeam, incidents);
+        if (extras == null) return out;
+        String needle = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
+        if (extras.alarms()) {
+            Long id = alarmIdOf(needle);
+            if (id != null) out.addAll(searchAlarm(id, extras.alarmTeams()));
+        }
+        if (needle.length() >= MIN_QUERY && needle.length() <= 200) {
+            if (extras.maintenance()) out.addAll(searchMaintenance(needle, extras.maintenanceTeams()));
+            if (extras.channels()) out.addAll(searchChannels(needle, extras.channelTeams()));
+        }
+        return out;
+    }
+
+    /**
+     * Alarm numarası: {@code #4812}, {@code 4812}, {@code alarm 4812}, {@code alarm #4812}, {@code alert 4812} → kimlik;
+     * başka metin → null. Doğrusal, sınırlı (en çok 18 hane).
+     */
+    static Long alarmIdOf(String needle) {
+        if (needle == null) return null;
+        String s = needle.trim().toLowerCase(Locale.ROOT);
+        for (String p : new String[]{ "alarm", "alert" }) {
+            if (s.startsWith(p)) { s = s.substring(p.length()).trim(); break; }
+        }
+        return idOf(s);
+    }
+
+    private List<Hit> searchAlarm(long id, Collection<Long> teams) {
+        List<Hit> out = new ArrayList<>();
+        if (teams != null && teams.isEmpty()) return out;
+        try {
+            List<Object> args = new ArrayList<>();
+            args.add(id);
+            String scopeSql = "";
+            if (teams != null) {
+                List<Long> ids = teams.stream().filter(Objects::nonNull).distinct().toList();
+                if (ids.isEmpty()) return out;
+                String marks = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+                scopeSql = " AND (ae.team_id IN (" + marks + ") OR EXISTS (SELECT 1 FROM certificate_inventory ci WHERE ci.domain = ae.domain"
+                        + " AND (ci.team_id IN (" + marks + ") OR ci.ug_team_id IN (" + marks + "))))";
+                args.addAll(ids); args.addAll(ids); args.addAll(ids);
+            }
+            jdbc.query("SELECT ae.id, ae.domain, ae.alert_type, ae.alert_level, ae.resolved, ae.acknowledged, ae.team_id, ae.created_at"
+                    + " FROM alert_events ae WHERE ae.id = ?" + scopeSql + " LIMIT 1", rs -> {
+                long rid = rs.getLong("id");
+                long tid = rs.getLong("team_id"); Long teamId = rs.wasNull() ? null : tid;
+                String domain = rs.getString("domain");
+                Map<String, Object> meta = new LinkedHashMap<>();
+                meta.put("alert_type", rs.getString("alert_type"));
+                meta.put("level", rs.getString("alert_level"));
+                meta.put("resolved", rs.getBoolean("resolved"));
+                meta.put("acknowledged", rs.getBoolean("acknowledged"));
+                meta.put("created_at", rs.getString("created_at"));
+                out.add(new Hit("alarm", String.valueOf(rid), domain != null && !domain.isBlank() ? domain : "#" + rid, "#" + rid,
+                        teamId, "alerthistory", Map.of("alert", String.valueOf(rid)), null, null, null, null, meta));
+            }, args.toArray());
+        } catch (Exception e) { log.debug("palet: alarm numarası araması düştü: {}", e.toString()); }
+        return out;
+    }
+
+    private static String likeOf(String needle) {
+        return "%" + needle.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+    }
+
+    private List<Hit> searchMaintenance(String needle, Collection<Long> teams) {
+        List<Hit> out = new ArrayList<>();
+        try {
+            List<Object> args = new ArrayList<>(List.of(likeOf(needle)));
+            String scopeSql = "";
+            if (teams != null) {
+                List<Long> ids = teams.stream().filter(Objects::nonNull).distinct().toList();
+                // Kural (canSeeWindow): takımsız pencere ve "tüm izlemeler" penceresi herkese görünür.
+                scopeSql = ids.isEmpty() ? " AND (mw.team_id IS NULL OR mw.all_monitors = TRUE)"
+                        : " AND (mw.team_id IS NULL OR mw.all_monitors = TRUE OR mw.team_id IN ("
+                          + String.join(",", java.util.Collections.nCopies(ids.size(), "?")) + "))";
+                args.addAll(ids);
+            }
+            jdbc.query("SELECT mw.id, mw.name, mw.team_id, mw.all_monitors, mw.active, mw.start_at, mw.recurrence, t.name AS team_name"
+                    + " FROM maintenance_windows mw LEFT JOIN teams t ON t.id = mw.team_id"
+                    + " WHERE LOWER(mw.name) LIKE ? ESCAPE '!'" + scopeSql + " ORDER BY mw.start_at DESC, mw.id DESC LIMIT " + MAX_EXTRA, rs -> {
+                long rid = rs.getLong("id");
+                long tid = rs.getLong("team_id"); Long teamId = rs.wasNull() ? null : tid;
+                Map<String, Object> meta = new LinkedHashMap<>();
+                meta.put("all_monitors", rs.getBoolean("all_monitors"));
+                meta.put("active", rs.getBoolean("active"));
+                meta.put("start_at", rs.getString("start_at"));
+                meta.put("recurrence", rs.getString("recurrence"));
+                out.add(new Hit("maintenance", String.valueOf(rid), rs.getString("name"), null, teamId, "maintenance",
+                        Map.of("window", String.valueOf(rid)), rs.getString("team_name"), null, null, null, meta));
+            }, args.toArray());
+        } catch (Exception e) { log.debug("palet: bakım penceresi araması düştü: {}", e.toString()); }
+        return out;
+    }
+
+    private List<Hit> searchChannels(String needle, Collection<Long> teams) {
+        List<Hit> out = new ArrayList<>();
+        try {
+            List<Object> args = new ArrayList<>(List.of(likeOf(needle)));
+            String scopeSql = "";
+            if (teams != null) {
+                List<Long> ids = teams.stream().filter(Objects::nonNull).distinct().toList();
+                if (ids.isEmpty()) return out;
+                scopeSql = " AND c.team_id IN (" + String.join(",", java.util.Collections.nCopies(ids.size(), "?")) + ")";
+                args.addAll(ids);
+            }
+            jdbc.query("SELECT c.id, c.name, c.team_id, c.active, t.name AS team_name FROM tech_error_channels c"
+                    + " LEFT JOIN teams t ON t.id = c.team_id WHERE LOWER(c.name) LIKE ? ESCAPE '!'" + scopeSql
+                    + " ORDER BY c.active DESC, c.name, c.id LIMIT " + MAX_EXTRA, rs -> {
+                long rid = rs.getLong("id");
+                long tid = rs.getLong("team_id"); Long teamId = rs.wasNull() ? null : tid;
+                Map<String, Object> meta = new LinkedHashMap<>();
+                meta.put("active", rs.getBoolean("active"));
+                out.add(new Hit("channel", String.valueOf(rid), rs.getString("name"), null, teamId, "channelreports",
+                        Map.of("te_view", "channel", "te_ch", String.valueOf(rid)), rs.getString("team_name"), null, null, null, meta));
+            }, args.toArray());
+        } catch (Exception e) { log.debug("palet: kanal araması düştü: {}", e.toString()); }
         return out;
     }
 

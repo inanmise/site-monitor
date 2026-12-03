@@ -14,6 +14,8 @@ import MaintenanceBadge from '../../ui/MaintenanceBadge.jsx'
 import ModalShell from '../../ui/ModalShell.jsx'
 import CopyLinkButton from '../../ui/CopyLinkButton.jsx'
 import CopyableRef from '../../ui/CopyableRef.jsx'
+import CopySummaryMenu from '../../ui/CopySummaryMenu.jsx'   // D1 (2026-12-03): paylaşılabilir özet (düz metin / Markdown)
+import { alertSummary } from '../../../utils/shareSummary.js'
 import { AckBadge } from '../../incidents/IncidentBadges.jsx'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetClose } from '@/components/shadcn/sheet'
 import { Button } from '@/components/shadcn/button'
@@ -212,6 +214,9 @@ export function AlertDetailBody({
         {/* Sahiplen/çöz/tekrar bildir kapalı (7/24 operatörü başka takımın uyarısında ya da alerts.actions izni yok) — nedeni yazılır */}
         {open && actBlocked && <ActBlockedNote reason={actBlocked === true ? 'team' : actBlocked} />}
         <CopyLinkButton variant="outline" className="h-9 pointer-coarse:h-10" url={alertLink(a)} />
+        <CopySummaryMenu build={() => alertSummary(a, {
+          t, locale, nowMs, teamName, link: alertLink(a), monitorName: live.extra?.monitorRef?.name ?? monitorRefOf(a)?.name,
+        })} />
       </div>
 
       {open && <WhyOpenChips alert={a} push={push} className="mt-3" />}

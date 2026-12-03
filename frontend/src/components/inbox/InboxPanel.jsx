@@ -1,4 +1,4 @@
-import { Bell, BellOff, CheckCheck, Eye, EyeOff, History, Inbox, MoreHorizontal, Trash2, X } from 'lucide-react'
+import { Bell, BellOff, CheckCheck, Eye, EyeOff, History, Inbox, ListTodo, MoreHorizontal, Trash2, X } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import AlertBanner from '../ui/AlertBanner.jsx'
 import PaginationBar from '../ui/PaginationBar.jsx'
@@ -156,7 +156,15 @@ export default function InboxPanel({ inbox, view, onViewChange, mobile = false, 
             {t('inbox.tabAll')}
             {inbox.allItems.length > 0 && <Badge variant="secondary" className="h-4 min-w-4 px-1 text-[10px] tabular-nums">{inbox.allItems.length}</Badge>}
           </TabsTrigger>
-          <TabsTrigger value="history" className="h-10 max-w-40 flex-1 gap-1.5"><History aria-hidden="true" /> {t('inbox.tabHistory')}</TabsTrigger>
+          {/* Görevlerim (2026-12-03, D1): onay / aksiyon / nöbet / iletilen alarm + haftalık rapor işleri */}
+          <TabsTrigger value="tasks" data-slot="inbox-tab-tasks" className="h-10 max-w-40 flex-1 gap-1.5">
+            {t('inbox.tabTasks')}
+            {inbox.taskItems?.length > 0 && <Badge variant="secondary" className="h-4 min-w-4 px-1 text-[10px] tabular-nums">{inbox.taskItems.length}</Badge>}
+          </TabsTrigger>
+          {/* Telefonda (dört sekme) yalnız ikon — ad ekran okuyucuda ve ipucunda kalır (sekme şeridi taşmasın) */}
+          <TabsTrigger value="history" className="h-10 max-w-40 flex-1 gap-1.5" title={mobile ? t('inbox.tabHistory') : undefined}>
+            <History aria-hidden="true" /> <span className={cn(mobile && 'sr-only')}>{t('inbox.tabHistory')}</span>
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="unread" className={listCls} onKeyDown={rowKeyNav}>
@@ -165,6 +173,9 @@ export default function InboxPanel({ inbox, view, onViewChange, mobile = false, 
         <TabsContent value="all" className={listCls} onKeyDown={rowKeyNav}>
           {listBody(inbox.allItems, empty(BellOff, t('inbox.emptyTitle'),
             inbox.dismissedCount > 0 ? t('inbox.emptyCleared', inbox.dismissedCount) : t('inbox.emptyHint')))}
+        </TabsContent>
+        <TabsContent value="tasks" className={listCls} onKeyDown={rowKeyNav}>
+          {listBody(inbox.taskItems || [], empty(ListTodo, t('inbox.tasksEmpty'), t('inbox.tasksEmptyHint')))}
         </TabsContent>
         <TabsContent value="history" className="flex min-h-0 flex-1 flex-col">
           <div className={listCls} onKeyDown={rowKeyNav}>
