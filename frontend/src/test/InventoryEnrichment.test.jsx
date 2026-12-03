@@ -180,19 +180,17 @@ describe('Domain Envanteri — zenginleştirme', () => {
     expect(await within(dlg).findByText(/Import complete|İçe aktarma tamamlandı/)).toBeInTheDocument()
   })
 
-  it('#13 kayıtlı görünüm: ad verip kaydet → localStorage; uygula → süzgeç geri gelir', async () => {
+  // D2 (2026-12-03): Envanter görünümleri ortak "Görünümler" menüsünde (kayıt kişisel tercih belgesine; SavedViewsMenu
+  // testleri). Eski `inventory-saved-views` kayıtları tercihler yüklenmeden de salt okunur görünür ve uygulanır.
+  it('#13 kayıtlı görünüm: eski kayıt (inventory-saved-views) menüde görünür, uygulanınca süzgeç geri gelir, anahtar silinmez', async () => {
+    localStorage.setItem('inventory-saved-views', JSON.stringify([{ name: 'PCI', filters: { q: 'pci' } }]))
     renderIm()
     await screen.findByText('a.example.com')
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'pci' } })
-    await waitFor(() => expect(rowsShown()).toEqual(['a.example.com']))
-    fireEvent.click(screen.getByRole('button', { name: /^Views|^Görünümler/ }))
-    fireEvent.change(screen.getByPlaceholderText(/View name|Görünüm adı/), { target: { value: 'PCI' } })
-    fireEvent.click(screen.getByRole('button', { name: /^Save$|^Kaydet$/ }))
-    expect(JSON.parse(localStorage.getItem('inventory-saved-views'))[0]).toMatchObject({ name: 'PCI', filters: expect.objectContaining({ q: 'pci' }) })
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
     await waitFor(() => expect(rowsShown()).toHaveLength(3))
-    // görünüm menüsü kayıttan sonra açık kalır → kayıtlı görünüme tıkla
-    fireEvent.click(screen.getByRole('button', { name: 'PCI' }))
+    pressMenuTrigger(screen.getByRole('button', { name: /^Views|^Görünümler/ }))
+    expect(document.querySelector('[data-slot="saved-views-save"]')).toBeNull()
+    fireEvent.click(screen.getByRole('menuitem', { name: /PCI/ }))
     await waitFor(() => expect(rowsShown()).toEqual(['a.example.com']))
+    expect(JSON.parse(localStorage.getItem('inventory-saved-views'))[0].name).toBe('PCI')
   })
 })

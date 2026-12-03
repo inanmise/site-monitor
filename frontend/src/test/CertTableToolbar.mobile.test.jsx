@@ -14,8 +14,8 @@ const FACETS = { all: 42, teams: [{ id: 1, name: 'Takım A', count: 5 }], no_tea
 function renderBar(filters) {
   const props = {
     filters: { ...EMPTY_FILTERS, ...filters }, onFilter: vi.fn(), onReset: vi.fn(), facets: FACETS, cols: defaultCols(), onCols: vi.fn(),
-    density: 'compact', onDensity: vi.fn(), sortBy: 'priority|asc', onSort: vi.fn(), presets: [], onSavePreset: vi.fn(),
-    onApplyPreset: vi.fn(), onDeletePreset: vi.fn(), exportUrl: '/x.csv', total: 3, onColFilters: vi.fn(),
+    density: 'compact', onDensity: vi.fn(), sortBy: 'priority|asc', onSort: vi.fn(),
+    viewsMenu: <button type="button" data-slot="views-menu-stub">Views</button>, exportUrl: '/x.csv', total: 3, onColFilters: vi.fn(),
   }
   render(<CertTableToolbar {...props} />)
   return props
@@ -36,10 +36,10 @@ describe('CertTableToolbar — telefon', () => {
     expect(p.onReset).toHaveBeenCalled()
   })
 
-  it('araç düğmeleri ikon + erişilebilir ad (Sütunlar, Ön ayarlar, CSV) — ad aria-label\'dan gelir', () => {
+  it('araç düğmeleri ikon + erişilebilir ad (Sütunlar, Görünümler, CSV) — ad aria-label\'dan gelir', () => {
     renderBar({})
     expect(screen.getByRole('button', { name: /sütunlar|columns/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /ön ayarlar|presets/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Views' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /csv/i })).toBeInTheDocument()
   })
 })

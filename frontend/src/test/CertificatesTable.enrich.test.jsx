@@ -5,7 +5,7 @@ import { pressMenuTrigger } from './helpers/dropdownMenu.js'
 
 // Tüm Sertifikalar zenginleştirmesi (2026-09-13): tazeleme sinyali, facet'li durum menüsü, başlıktan sıralama,
 // URL derin bağlantı, satır seçimi + toplu işlem, satır menüsü, paylaşılan sertifika süzgeci, bayat rozeti,
-// boş durum eylemi, ön ayar kaydet/uygula.
+// boş durum eylemi, ön ayar (D2'den beri ortak Görünümler menüsü) uygula.
 const { withApiFallback } = await vi.hoisted(() => import('./apiMock.js'))
 
 vi.mock('../api/client', () => ({
@@ -156,20 +156,21 @@ describe('CertificatesTable — zenginleştirme (2026-09-13)', () => {
     await waitFor(() => expect(lastQuery().filter_status).toBeUndefined())
   })
 
-  it('ön ayar: adla kaydedilir (localStorage), sıfırlama sonrası uygulanınca süzgeçler geri gelir', async () => {
-    window.history.replaceState({}, '', '/?tab=all&c_win=90')
+  // D2 (2026-12-03): ön ayarlar ortak "Görünümler" menüsüne taşındı. Eski `certtable-presets` kayıtları tercihler
+  // yüklenmeden de (salt okunur) menüde görünür ve uygulanır; kaydetme tercihlerle olur (SavedViewsMenu testleri).
+  it('eski ön ayar (certtable-presets) Görünümler menüsünde görünür; uygulanınca süzgeçler geri gelir, anahtar silinmez', async () => {
+    localStorage.setItem('certtable-presets', JSON.stringify([{ name: '90 gün', filters: { window: '90' }, sortBy: 'priority|asc' }]))
     render(<CertificatesTable onRowClick={() => {}} />)
     await screen.findByText('a.example.com')
-    fireEvent.click(screen.getByRole('button', { name: /Ön ayarlar|Presets/ }))
-    fireEvent.change(screen.getByPlaceholderText(/Ön ayar adı|Preset name/), { target: { value: '90 gün' } })
-    fireEvent.click(screen.getByText(/^Kaydet$|^Save$/))
-    expect(JSON.parse(localStorage.getItem('certtable-presets'))[0]).toMatchObject({ name: '90 gün', filters: { window: '90' } })
-    fireEvent.click(document.querySelector('[data-filter-chip="clear"]'))
-    await waitFor(() => expect(lastQuery().filter_window).toBeUndefined())
-    // Popover hâlâ açık olabilir (dış tıklama pointerdown ister); kapalıysa aç
-    if (!document.querySelector('[data-preset-apply]')) fireEvent.click(screen.getByRole('button', { name: /Ön ayarlar|Presets/ }))
-    fireEvent.click(document.querySelector('[data-preset-apply]'))
+    const trigger = document.querySelector('[data-slot="saved-views-trigger"]')
+    expect(trigger).not.toBeNull()
+    pressMenuTrigger(trigger)
+    // Tercihler yokken salt okunur: kaydet yok, açıklama var
+    expect(document.querySelector('[data-slot="saved-views-save"]')).toBeNull()
+    expect(document.querySelector('[data-slot="saved-views-readonly"]')).not.toBeNull()
+    fireEvent.click(screen.getByRole('menuitem', { name: /90 gün/ }))
     await waitFor(() => expect(lastQuery().filter_window).toBe('90'))
+    expect(JSON.parse(localStorage.getItem('certtable-presets'))[0].name).toBe('90 gün')
   })
 
   it('CSV bağlantısı süzgeç + görünür sütunları taşır', async () => {

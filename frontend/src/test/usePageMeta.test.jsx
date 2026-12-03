@@ -15,6 +15,7 @@ import { VALID_TABS, NOT_FOUND_TAB } from '../utils/appRoutes.js'
 import { appMetaKey, applyPageMeta, formatTitle, pageMetaKey, setSubPageMeta, tabMetaKey } from '../utils/pageMeta.js'
 import { EN } from '../i18n/en.js'
 import { TR } from '../i18n/tr.js'
+import { publishInboxUnread, setTitlePref } from '../utils/notifyPrefs.js'
 
 const description = () => document.head.querySelector('meta[name="description"]')?.getAttribute('content')
 
@@ -32,6 +33,20 @@ beforeEach(() => {
 })
 
 describe('usePageMeta', () => {
+  // D2 (2026-12-03, öneri 5): okunmamış sayı ön eki yalnız kişisel tercih AÇIKKEN; kapalıyken başlık bugünkü gibi
+  it('okunmamış sayı ön eki: tercih kapalıyken yok; açıkken "(3) " ve sayı değişince güncellenir; 0 → ön ek yok', () => {
+    render(<Probe metaKey={tabMetaKey('dashboard')} />)
+    act(() => { publishInboxUnread('t', 3) })
+    expect(document.title).toBe('Certificate dashboard · SiteMonitor')
+    act(() => { setTitlePref(true) })
+    expect(document.title).toBe('(3) Certificate dashboard · SiteMonitor')
+    act(() => { publishInboxUnread('t', 120) })
+    expect(document.title).toBe('(99+) Certificate dashboard · SiteMonitor')
+    act(() => { publishInboxUnread('t', 0) })
+    expect(document.title).toBe('Certificate dashboard · SiteMonitor')
+    act(() => { publishInboxUnread('t', null); setTitlePref(false) })
+  })
+
   it('başlık "<Sayfa> · SiteMonitor" + meta açıklaması yazılır (meta etiketi yoksa oluşturulur)', () => {
     render(<Probe metaKey={tabMetaKey('dashboard')} />)
     expect(document.title).toBe('Certificate dashboard · SiteMonitor')

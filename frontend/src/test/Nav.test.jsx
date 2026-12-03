@@ -536,6 +536,18 @@ describe('Nav — kullanıcı menüsü (2026-09-27 yeniden tasarım)', () => {
     expect(onTabChange).toHaveBeenCalledWith('help')
   })
 
+  // D2 (2026-12-03, öneri 4): tüm kişisel tercihler tek bölümde — Tercihler grubunun ilk öğesi
+  it('"Tercihlerim" Tercihler grubunda; Etkinliklerim'in tercih bölümüne gider (ma_sec=prefs)', () => {
+    const onTabChange = vi.fn()
+    const { container } = render(withSidebar(<Nav {...DEFAULT_PROPS} onTabChange={onTabChange} />))
+    openUserMenu(container)
+    const prefsGroup = menu().querySelector('[data-group="preferences"]')
+    const item = within(prefsGroup).getByRole('menuitem', { name: /^(My preferences|Tercihlerim)$/ })
+    expect(item).toHaveAttribute('data-slot', 'user-menu-prefs')
+    fireEvent.click(item)
+    expect(onTabChange).toHaveBeenCalledWith('myactivity', { ma_sec: 'prefs' })
+  })
+
   // 2026-10-05 (temalar): alt menü iki radyo yerine yöneticinin AÇIK bıraktığı temaları listeler — her satır renk örneği +
   // ad + şema ipucu (erişilebilir ad "Koyu Koyu şema" gibi ad + şema), etkin olanda onay. Eski "^(Dark|Koyu)$" tam eşleşmesi
   // bilinçli olarak "ad ile başlar"a çevrildi; seçim davranışı (anında uygula, menü açık kalsın) aynen korunur.

@@ -1,5 +1,5 @@
 import { useId, useState, useRef } from 'react'
-import { X, Download, Bookmark, Columns3, GripVertical, ShieldAlert, ListFilter, Search, Building2, SlidersHorizontal, Hash, Rows3, AlignJustify } from 'lucide-react'
+import { X, Download, Columns3, GripVertical, ShieldAlert, ListFilter, Search, Building2, SlidersHorizontal, Hash, Rows3, AlignJustify } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import { useIsMobile } from '../../hooks/use-mobile.js'
 import SearchableSelect from '../ui/SearchableSelect.jsx'
@@ -13,7 +13,6 @@ import { TABLE_COLUMNS, COLUMN_BY_KEY, STATUS_OPTIONS, WINDOW_OPTIONS, TIER_OPTI
 import { Button } from '@/components/shadcn/button'
 import { Badge } from '@/components/shadcn/badge'
 import { Card, CardContent } from '@/components/shadcn/card'
-import { Input } from '@/components/shadcn/input'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/shadcn/input-group'
 import { Label } from '@/components/shadcn/label'
 import { Checkbox } from '@/components/shadcn/checkbox'
@@ -52,16 +51,14 @@ const COUNT = 'h-4 min-w-4 px-1 text-[10px] font-semibold tabular-nums'
 
 export default function CertTableToolbar({
   filters, onFilter, onReset, facets, cols, onCols, density, onDensity, sortBy, onSort,
-  presets, onSavePreset, onApplyPreset, onDeletePreset, exportUrl, total, teamNames = {},
+  viewsMenu = null, exportUrl, total, teamNames = {},
   colFilters = false, onColFilters = null,   // kolon süzgeç satırı anahtarı (2026-09-22)
   scope = 'mine', onScope = null, visibleToAll = false,   // "Takımlarım | Tüm takımlar" (org geneli görünürlük, 2026-09-26)
 }) {
   const t = useT()
   const isMobile = useIsMobile()   // yalnız DAVRANIŞ farkı: facet'ler telefonda Sheet'te
   const [colsOpen, setColsOpen] = useState(false)
-  const [presetOpen, setPresetOpen] = useState(false)
   const [sheetOpen, setSheetOpen] = useState(false)
-  const [presetName, setPresetName] = useState('')
   const dragFrom = useRef(null)
   const idBase = useId()
 
@@ -121,7 +118,6 @@ export default function CertTableToolbar({
   const trustOpts = [{ value: '', label: t('tbl.filterAll') }, ...trustFilterOptions(t, facets)]
   const gradeOpts = [{ value: '', label: t('tbl.filterAll') }, ...gradeFilterOptions(t, facets)]
 
-  const savePreset = () => { onSavePreset(presetName.trim()); setPresetName('') }
   const clearSearch = () => set('domain', '')
   /** Esc: yazılanı temizler (kullanıcı imleci kutudayken ikinci Esc pencereyi kapatmaz — yalnız dolu kutuda tüketilir). */
   const escClears = (key) => (e) => { if (e.key === 'Escape' && filters[key]) { e.preventDefault(); e.stopPropagation(); set(key, '') } }
@@ -184,7 +180,6 @@ export default function CertTableToolbar({
   /** Araç düğmesi içeriği: md+ ikon + etiket, telefonda yalnız ikon (ad aria-label'da; ipucu tetiğin DIŞINA sarılır —
    *  Tooltip → PopoverTrigger → Button zinciri asChild ile çalışır, tersi tetiği kaybeder). */
   const colsLabel = `${t('tbl.columns')} (${cols.length}/${TABLE_COLUMNS.length})`
-  const presetsLabel = `${t('tbl.presets')}${presets.length ? ` (${presets.length})` : ''}`
   const toolContent = (Icon, label) => (<><Icon size={14} aria-hidden="true" /><span className="hidden md:inline">{label}</span></>)
 
   return (
@@ -268,7 +263,7 @@ export default function CertTableToolbar({
 
           {/* Sütun seçici — shadcn Popover + Checkbox; görünen sütunlar sürükle-bırak ile sıralanır */}
           <div className="flex" data-tour="ct-columns">
-            <Popover open={colsOpen} onOpenChange={(o) => { setColsOpen(o); if (o) setPresetOpen(false) }}>
+            <Popover open={colsOpen} onOpenChange={setColsOpen}>
               <SimpleTooltip content={isMobile ? colsLabel : null}>
                 <PopoverTrigger asChild>
                   <Button type="button" variant="secondary" size="sm" aria-label={colsLabel} className="pointer-coarse:h-10">{toolContent(Columns3, colsLabel)}</Button>
@@ -318,39 +313,9 @@ export default function CertTableToolbar({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t('tbl.actionsGroup')}>
-          {/* Ön ayarlar — shadcn Popover: kayıtlı listeler + yeni ad */}
-          <div className="flex" data-tour="ct-presets">
-            <Popover open={presetOpen} onOpenChange={(o) => { setPresetOpen(o); if (o) setColsOpen(false) }}>
-              <SimpleTooltip content={isMobile ? presetsLabel : null}>
-                <PopoverTrigger asChild>
-                  <Button type="button" variant="secondary" size="sm" aria-label={presetsLabel} className="pointer-coarse:h-10">{toolContent(Bookmark, presetsLabel)}</Button>
-                </PopoverTrigger>
-              </SimpleTooltip>
-              <PopoverContent align="end" collisionPadding={8} aria-label={t('tbl.presets')}
-                className="z-(--z-menu) flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-1.5 p-2">
-                {presets.length === 0 && <span className="px-1 text-xs text-muted-foreground">{t('tbl.presetsEmpty')}</span>}
-                {presets.map((p) => (
-                  <div key={p.name} className="flex items-center gap-1">
-                    <Button type="button" variant="ghost" size="sm" data-preset-apply={p.name}
-                      className="h-8 min-w-0 flex-1 justify-start truncate px-1.5 font-normal"
-                      onClick={() => { onApplyPreset(p); setPresetOpen(false) }}>{p.name}</Button>
-                    <Button type="button" variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive"
-                      aria-label={t('tbl.presetDelete', p.name)} onClick={() => onDeletePreset(p.name)}>
-                      <X aria-hidden="true" className="size-3" />
-                    </Button>
-                  </div>
-                ))}
-                <div className="mt-1 flex gap-1.5">
-                  <Input className="h-8 min-w-0 flex-1" placeholder={t('tbl.presetNamePh')} aria-label={t('tbl.presetNamePh')}
-                    value={presetName} maxLength={40}
-                    onChange={(e) => setPresetName(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter' && presetName.trim()) savePreset() }} />
-                  <Button type="button" size="sm" disabled={!presetName.trim()} onClick={savePreset}>{t('tbl.presetSave')}</Button>
-                </div>
-                <span className="px-1 text-xs text-muted-foreground">{t('tbl.presetNote')}</span>
-              </PopoverContent>
-            </Popover>
-          </div>
+          {/* Görünümler (D2 2026-12-03): eski "Ön ayarlar" ortak kayıtlı görünüm menüsüne taşındı (eski kayıtlar okunur,
+              ilk yazımda yeni yapıya kopyalanır) — tur kancası `ct-presets` korunur */}
+          <div className="flex" data-tour="ct-presets">{viewsMenu}</div>
           <SimpleTooltip content={isMobile ? t('tbl.csvTitle') : null}>
             <Button asChild variant="secondary" size="sm" className="pointer-coarse:h-10">
               <a href={exportUrl} download title={t('tbl.csvTitle')} aria-label={t('tbl.csvLabel')} data-tour="ct-csv">

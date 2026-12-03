@@ -14,6 +14,7 @@ import MonitorHowBox from './ui/MonitorHowBox.jsx'
 import { LoadingBlock, ProgressBar } from './ui/Progress.jsx'
 import { useServerPagination } from '../hooks/useServerPagination.js'
 import { useUrlQuerySync, readUrlParam } from '../hooks/useUrlQuerySync.js'
+import SavedViewsMenu from './ui/SavedViewsMenu.jsx'
 import { useVisibleInterval } from '../hooks/useVisibleInterval.js'
 import { copyText } from '../utils/copyText.js'
 import { downloadCsv } from '../utils/csvExport.js'
@@ -23,7 +24,8 @@ import CertTableToolbar from './certtable/CertTableToolbar.jsx'
 import CertBulkBar from './certtable/CertBulkBar.jsx'
 import CertFilterRow from './certtable/CertFilterRow.jsx'   // kolon süzgeç satırı (2026-09-22)
 import { TABLE_COLUMNS, COLUMN_BY_KEY, STATUS_OPTIONS, EMPTY_FILTERS, LEVEL_TEXT, URL_KEYS,
-  readView, writeView, readPresets, writePresets, savePreset, readCols, writeCols, normalizeCols, csvColumnsFor,
+  readView, writeView, readCols, writeCols, normalizeCols, csvColumnsFor, VIEW_URL_KEYS, viewParamsOf, stateFromViewParams,
+  legacyPresetViews,
   filtersFromUrl, toQuery, toUrlMapping, levelOf, lifetimePct, isStale, relTime, shortFp } from './certtable/certTableModel.js'
 import TrustBadge from './certtable/TrustBadge.jsx'   // Güven rozeti + neden açıklaması (2026-10-09)
 import TlsGradeBadge from './tlsgrade/TlsGradeBadge.jsx'   // TLS notu rozeti + "Neden B?" (2026-10-10)
@@ -74,6 +76,9 @@ const M_CELL = cn(
 )
 const M_CELL_PLAIN = 'max-sm:flex max-sm:w-auto max-sm:justify-end max-sm:px-0 max-sm:py-[3px]'
 
+// Varsayılan görünüm yalnız adres bu listenin durumundan temizken (`c_*` + e-posta / palet bağlantısının `domain`ı yok)
+const CLEAN_KEYS = Object.freeze(['domain'])
+
 /**
  * Tüm Sertifikalar (2026-09-13 zenginleştirme): sunucu sayfalı liste + facet'li süzgeçler + URL eşitleme
  * (`c_*`) + başlıktan sıralama + satır seçimi/toplu işlem + satır menüsü + kayıtlı görünüm/ön ayarlar +
@@ -111,7 +116,6 @@ export default function CertificatesTable({ onRowClick, refreshKey, onCheckNow, 
   const [cols, setCols] = useState(readCols)   // kayıtlı seçim + hiç görülmemiş yeni varsayılan sütunlar (2026-09-22)
   const [density, setDensity] = useState(() => readView()?.density === 'compact' ? 'compact' : 'comfortable')
   const [colFilters, setColFilters] = useState(() => !!readView()?.colFilters)   // kolon süzgeç satırı açık mı (2026-09-22)
-  const [presets, setPresets] = useState(() => readPresets())
 
   const [rawCerts, setCerts] = useState([])
   // Silme KALICI + iyimser (2026-10-07): az önce silinen kayıt (bu ya da başka bir yüzeyde) sayfadan ANINDA düşer; başka
@@ -207,16 +211,15 @@ export default function CertificatesTable({ onRowClick, refreshKey, onCheckNow, 
   function changeDensity(d) { setDensity(d); writeView({ density: d }) }
   function changeColFilters(v) { setColFilters(v); writeView({ colFilters: v }) }
   function selectStatus(val) { updateFilters({ ...filters, status: val }); writeView({ filterStatus: val }) }
-  function savePresetNamed(name) {
-    const next = savePreset(presets, { name, filters, sortBy, cols })
-    setPresets(next); writePresets(next); toast.success(t('tbl.presetSaved', name))
+  // Kayıtlı görünüm (D2): ortak menü — anlık görüntü süzgeç + sıralama + kapsam + sütunlar; uygulama aynı setter'larla
+  const viewSnapshot = () => viewParamsOf(filters, { sortBy, scope, cols })
+  function applyViewParams(params) {
+    const v = stateFromViewParams(params)
+    updateFilters(v.filters)
+    changeSort(v.sortBy)
+    if (v.scope !== scope) changeScope(v.scope)
+    if (v.cols) changeCols(v.cols)
   }
-  function applyPreset(p) {
-    updateFilters({ ...EMPTY_FILTERS, ...(p.filters || {}) })
-    if (p.sortBy) changeSort(p.sortBy)
-    if (Array.isArray(p.cols) && p.cols.length) changeCols(p.cols)
-  }
-  function deletePreset(name) { const next = presets.filter((p) => p.name !== name); setPresets(next); writePresets(next) }
 
   // ── Seçim ──
   const toggleSel = (d) => setSelected((s) => { const n = new Set(s); if (n.has(d)) n.delete(d); else n.add(d); return n })
@@ -304,8 +307,10 @@ export default function CertificatesTable({ onRowClick, refreshKey, onCheckNow, 
         filters={filters} onFilter={updateFilters} onReset={reset} facets={facets}
         cols={cols} onCols={changeCols} density={density} onDensity={changeDensity}
         colFilters={colFilters} onColFilters={changeColFilters}
-        sortBy={sortBy} onSort={changeSort} presets={presets} onSavePreset={savePresetNamed}
-        onApplyPreset={applyPreset} onDeletePreset={deletePreset} exportUrl={exportUrl} total={p.total} teamNames={teamNamesRef.current}
+        sortBy={sortBy} onSort={changeSort}
+        viewsMenu={<SavedViewsMenu listKey="all" tab="all" keys={CLEAN_KEYS} prefix="c_" linkKeys={VIEW_URL_KEYS} snapshot={viewSnapshot} onApply={applyViewParams}
+          applyDefault legacy={legacyPresetViews} size="sm" className="pointer-coarse:h-10" labelClassName="hidden md:inline" />}
+        exportUrl={exportUrl} total={p.total} teamNames={teamNamesRef.current}
         scope={scope} onScope={changeScope} visibleToAll={visibleToAll} />
 
       {/* TLS notu dağılımı (2026-10-10): facet sayıları (süzgeçlerle tutarlı), çipe dokununca o nota süzer; son düşüşler */}
