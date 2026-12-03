@@ -132,6 +132,7 @@ export default function ShortcutsDialog({ open, onClose, tabs = [] }) {
           { id: 'or-day-prev', label: t('shortcuts.orDayPrev'), chords: [['[']] },
           { id: 'or-day-next', label: t('shortcuts.orDayNext'), chords: [[']']] },
           { id: 'or-today', label: t('shortcuts.orToday'), chords: [['T']] },
+          { id: 'or-calendar', label: t('shortcuts.orCalendar'), chords: [['M']] },
         ],
       },
     ].filter(Boolean)

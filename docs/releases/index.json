@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-02T20:29:38Z",
+  "generatedAt": "2026-12-03T00:17:42Z",
   "repo": "inanmise/site-monitor",
-  "count": 880,
+  "count": 881,
   "releases": [
+    {
+      "version": "20.230.0",
+      "tag": "v20.230.0",
+      "releasedAt": "2026-12-03T00:17:34Z",
+      "commit": "24405fbde1b99785db166bd98663b5f7fa1611b6",
+      "prevVersion": "20.229.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "24405fbd",
+          "subject": "nöbet rutinlerinde tarih ve tatil görünümü, aylık takvim, işaretli görev şablonun son hâliyle"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.229.0",
       "tag": "v20.229.0",

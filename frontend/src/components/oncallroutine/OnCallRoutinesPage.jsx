@@ -160,6 +160,13 @@ export default function OnCallRoutinesPage({ meName = null }) {
           {team.today.required != null && <span className="tabular-nums">{t('or.page.todayCount', team.today.resolved ?? 0, team.today.required)}</span>}
           {Number(team.today.overdue) > 0 && <span className="font-medium text-destructive">{t('or.bar.overdue', team.today.overdue)}</span>}
         </span>
+      ) : team?.today?.workday === false && team?.configured ? (
+        <span className="inline-flex flex-wrap items-center gap-2 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="or-header-today-off"
+          data-kind={team.today.non_workday_reason || undefined}>
+          {team.today.non_workday_reason === 'HOLIDAY' && team.today.holiday_name
+            ? t('or.page.todayHoliday', team.today.holiday_name)
+            : t('or.page.todayOff')}
+        </span>
       ) : null}
       actions={overview?.teams?.length > 1 ? (
         <div className="w-full min-w-0 sm:w-72" data-slot="or-team-picker">

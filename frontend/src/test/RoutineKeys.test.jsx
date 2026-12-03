@@ -25,13 +25,13 @@ import OnCallRoutinesPage from '../components/oncallroutine/OnCallRoutinesPage.j
 
 const KEY_A = 'DAY:2026-11-26:t-a1'
 const KEY_B = 'WEEK:2026-11-23:t-w2'
-const NAMES = ['next', 'prev', 'toggle', 'note', 'problem', 'skip', 'links', 'section', 'complete', 'dayPrev', 'dayNext', 'today']
+const NAMES = ['next', 'prev', 'toggle', 'note', 'problem', 'skip', 'links', 'section', 'complete', 'dayPrev', 'dayNext', 'today', 'calendar']
 
 /** Tuş → beklenen eylem (Caps Lock açıkken de aynı; Shift+D bölüm). */
 const ACTION_TABLE = [
   [{ key: 'j' }, 'next'], [{ key: 'k' }, 'prev'], [{ key: 'x' }, 'toggle'], [{ key: 'n' }, 'note'],
   [{ key: 'p' }, 'problem'], [{ key: 's' }, 'skip'], [{ key: 'o' }, 'links'], [{ key: 'c' }, 'complete'],
-  [{ key: 't' }, 'today'], [{ key: '[' }, 'dayPrev'], [{ key: ']' }, 'dayNext'],
+  [{ key: 't' }, 'today'], [{ key: '[' }, 'dayPrev'], [{ key: ']' }, 'dayNext'], [{ key: 'm' }, 'calendar'], [{ key: 'M' }, 'calendar'],
   [{ key: 'D', shiftKey: true }, 'section'], [{ key: 'd', shiftKey: true }, 'section'],
   [{ key: 'J' }, 'next'], [{ key: 'X' }, 'toggle'], [{ key: 'C' }, 'complete'],
 ]

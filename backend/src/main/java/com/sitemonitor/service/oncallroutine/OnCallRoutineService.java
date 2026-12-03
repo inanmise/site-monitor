@@ -123,6 +123,21 @@ public class OnCallRoutineService {
             return OnCallRoutineCalendar.isWorkday(d, settings, holidays);
         }
 
+        /**
+         * İş günü olmayan günün nedeni: {@code HOLIDAY} (haftanın günü takımın iş günü ama resmî tatil ve tatiller
+         * atlanıyor), {@code WEEKEND} (haftanın günü takımın iş günü değil — o gün tatil olsa da); iş günüyse null.
+         */
+        public String nonWorkdayReason(LocalDate d) {
+            if (d == null || workday(d)) return null;
+            boolean weekdayWorks = settings != null && settings.workdays().contains(d.getDayOfWeek().getValue());
+            return weekdayWorks && settings.skipHolidays() && holidays != null && holidays.contains(d) ? "HOLIDAY" : "WEEKEND";
+        }
+
+        /** Resmî tatil adı (tatil takviminde yoksa null). */
+        public String holidayName(LocalDate d) {
+            return d == null || holidayNames == null ? null : holidayNames.get(d);
+        }
+
         /** Rutin bu gün duraklatılmış mı (ayar kapalı ve gün duraklatma tarihinden sonra). */
         public boolean paused(LocalDate d) {
             if (settings.enabled()) return false;
@@ -477,9 +492,10 @@ public class OnCallRoutineService {
         m.put("weekday", d.getDayOfWeek().getValue());
         boolean workday = c.workday(d);
         m.put("workday", workday);
-        m.put("non_workday_reason", workday ? null : (c.settings().skipHolidays() && c.holidays().contains(d)
-                && c.settings().workdays().contains(d.getDayOfWeek().getValue()) ? "HOLIDAY" : "WEEKEND"));
-        m.put("holiday_name", c.holidayNames().get(d));
+        m.put("non_workday_reason", c.nonWorkdayReason(d));
+        m.put("holiday_name", c.holidayName(d));
+        // Tatil atlanmıyorsa tatil gününün rutini sürer; ekran bunu söyleyebilsin diye takım ayarı da gider
+        m.put("skip_holidays", c.settings().skipHolidays());
         m.put("recorded", recorded);
         m.put("editable", locked == null);
         m.put("locked_reason", locked);
@@ -593,7 +609,7 @@ public class OnCallRoutineService {
 
     // ── Hafta şeridi ─────────────────────────────────────────────────────────────────────────────
 
-    public record DayCell(LocalDate date, boolean workday, String holidayName, String status, Integer required,
+    public record DayCell(LocalDate date, boolean workday, String holidayName, String nonWorkdayReason, String status, Integer required,
                           Integer resolved, Integer done, Integer skipped, Integer problemsOpened, String responsibleName,
                           String completedByName, String completedAt, boolean completedLate, boolean today) { }
 
@@ -652,7 +668,7 @@ public class OnCallRoutineService {
             }
             Integer po = r != null && r.problemsOpened() != null && !OnCallRoutineCodes.DAY_OPEN.equals(r.status())
                     ? r.problemsOpened() : probs.getOrDefault(d.toString(), 0);
-            out.add(new DayCell(d, c.workday(d), c.holidayNames().get(d), status, req, res, done, skipped, po,
+            out.add(new DayCell(d, c.workday(d), c.holidayName(d), c.nonWorkdayReason(d), status, req, res, done, skipped, po,
                     r == null ? null : r.responsibleName(), r == null ? null : r.completedByName(),
                     r == null ? null : OnCallRoutineWire.z(r.completedAt()),
                     r != null && r.completedLate() && OnCallRoutineCodes.completed(r.status()), d.equals(today)));
@@ -672,6 +688,7 @@ public class OnCallRoutineService {
             dm.put("date", cell.date().toString());
             dm.put("workday", cell.workday());
             dm.put("holiday_name", cell.holidayName());
+            dm.put("non_workday_reason", cell.nonWorkdayReason());
             dm.put("status", cell.status());
             dm.put("required", cell.required());
             dm.put("resolved", cell.resolved());
@@ -923,6 +940,7 @@ public class OnCallRoutineService {
         m.put("date", cell.date().toString());
         m.put("workday", cell.workday());
         m.put("holiday_name", cell.holidayName());
+        m.put("non_workday_reason", cell.nonWorkdayReason());
         m.put("status", cell.status());
         m.put("required", cell.required());
         if (full) m.put("resolved", cell.resolved());

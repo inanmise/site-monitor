@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CheckCheck, RotateCcw, History, ChevronsDownUp, ChevronsUpDown, CalendarX2, CircleSlash, PauseCircle, Lock, ListTodo,
-  TriangleAlert, Info, RefreshCw, CircleDashed,
+  TriangleAlert, Info, RefreshCw, CircleDashed, Flag, ArrowLeft,
 } from 'lucide-react'
 import { Button } from '@/components/shadcn/button'
 import { Switch } from '@/components/shadcn/switch'
@@ -22,7 +22,8 @@ import { Spinner } from '@/components/shadcn/spinner'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/shadcn/sheet'
 import { cn } from '@/lib/utils'
 import { api } from '../../api/client'
-import { useT } from '../../i18n/index.jsx'
+import { useLanguage, useT } from '../../i18n/index.jsx'
+import { localeFor } from '../../i18n/dateLocale.js'
 import { useToast } from '../ui/Toast.jsx'
 import { useDialog } from '../ui/Dialog.jsx'
 import AlertBanner from '../ui/AlertBanner.jsx'
@@ -45,6 +46,8 @@ import TaskRow, { openAllLinks, returnFocusToRow, rowCheckSelector } from './Tas
 import SectionCard from './SectionCard.jsx'
 import RoutineBand from './RoutineBand.jsx'
 import WeekStrip from './WeekStrip.jsx'
+import DayHeader from './DayHeader.jsx'
+import { holidayButWorking, holidayNameOf, isoWeekday, longDate, nonWorkdayKind } from './routineDates.js'
 import DayProgress from './DayProgress.jsx'
 import ResponsibleCard from './ResponsibleCard.jsx'
 import HandoverPanel from './HandoverPanel.jsx'
@@ -101,6 +104,7 @@ export default function DayView({
   const [completedBanner, setCompletedBanner] = useState(false)
   const [bulkBusy, setBulkBusy] = useState(null)
   const [eventsFor, setEventsFor] = useState(null)
+  const [calOpen, setCalOpen] = useState(false)
   // "Yalnız bekleyenler" açıkken az önce işaretlenen satır kaybolmaz (odak, geri alma ve ritim bozulmasın); süzgeç / gün /
   // takım değişince sıfırlanır — kapsam anahtarıyla, etkisiz (render sırasında) türetilir
   const keepScope = `${teamId}|${date || ''}|${pendingOnly ? 1 : 0}`
@@ -368,6 +372,14 @@ export default function DayView({
     onDateChange?.(n >= sh.today ? null : n)
   })
   const onStripToday = useLatestCallback(() => onDateChange?.(null))
+  // Tarih başlığı: önceki / sonraki gün (dir) ya da takvimden seçilen gün (target); gelecek gün açılmaz
+  const onHeaderNav = useLatestCallback((dir, target) => {
+    const sh = sheetRef.current
+    if (!sh) return
+    const n = target || addDays(sh.date, dir)
+    if (!n || n > sh.today) return
+    onDateChange?.(n === sh.today ? null : n)
+  })
   const completed = isCompletedStatus(sheet?.day?.status)
   const canDoComplete = canComplete(sheet)
   // Alt çubuğun tonu ilerleme kartıyla aynı kural (kısmen tamamlanan gün yeşil "Tamam" değil)
@@ -425,8 +437,10 @@ export default function DayView({
     dayPrev: () => { if (!sheet) return false; onDateChange?.(addDays(sheet.date, -1)) },
     dayNext: () => { if (!sheet || sheet.date >= sheet.today) return false; const n = addDays(sheet.date, 1); onDateChange?.(n === sheet.today ? null : n) },
     today: () => { if (!sheet || sheet.date === sheet.today) return false; onDateChange?.(null) },
+    // Takvim yalnız tarih başlığı çiziliyken açılır (kurulmamış rutinde başlık yok; açık kalan bayrak kısayolları kapatırdı)
+    calendar: () => { if (!sheet || sheet.configured === false || sheet.locked_reason === 'NOT_CONFIGURED') return false; setCalOpen(true) },
   }
-  useRoutineKeys(state === 'ok' && !completeOpen, keyActions)
+  useRoutineKeys(state === 'ok' && !completeOpen && !calOpen, keyActions)
 
   // ── Satır çizimi ──────────────────────────────────────────────────────────────
   const liveSignals = !!sheet && sheet.date === sheet.today
@@ -466,8 +480,13 @@ export default function DayView({
   }
 
   const weekStrip = (
-    <WeekStrip week={stripWeek} date={sheet.date} today={sheet.today}
-      onSelect={onStripSelect} onShiftWeek={onStripShift} onToday={onStripToday} />
+    <div data-slot="or-date-card" className="flex flex-col gap-3 rounded-xl border bg-card px-3 py-3 shadow-xs sm:px-4">
+      <DayHeader teamId={teamId} sheet={sheet} onDateChange={onHeaderNav} calendarOpen={calOpen} onCalendarOpenChange={setCalOpen} />
+      <div className="border-t pt-3">
+        <WeekStrip week={stripWeek} date={sheet.date} today={sheet.today}
+          onSelect={onStripSelect} onShiftWeek={onStripShift} onToday={onStripToday} />
+      </div>
+    </div>
   )
   const lockBanner = <LockBanner sheet={sheet} onToday={() => onDateChange?.(null)} />
   const prev = sheet.previous_workday
@@ -532,9 +551,13 @@ export default function DayView({
             </AlertBanner>
           )}
 
+          {holidayButWorking(sheet) && (
+            <AlertBanner tone="info" icon={Flag} className="mb-0">
+              <span data-slot="or-holiday-working">{t('or.day.holidayWorking', holidayNameOf(sheet))}</span>
+            </AlertBanner>
+          )}
           {sheet.workday === false ? (
-            <StatusBlock icon={CalendarX2} title={sheet.holiday_name ? t('or.day.holiday', sheet.holiday_name) : t('or.day.notWorkday')}
-              description={t('or.day.notWorkdayHint')} className="rounded-xl border" />
+            <NonWorkdayBlock sheet={sheet} onDateChange={onDateChange} />
           ) : sheet.recorded === false ? (
             <StatusBlock icon={CircleSlash} title={t('or.day.notRecordedTitle')} description={t('or.day.notRecorded')} className="rounded-xl border" />
           ) : (
@@ -617,6 +640,44 @@ export default function DayView({
           onCompleted={onCompleted} onReload={() => load({ silent: true })} />
       )}
       <DayEventsSheet teamId={teamId} date={sheet.date} filter={eventsFor} onClose={() => setEventsFor(null)} />
+    </div>
+  )
+}
+
+/**
+ * İş günü olmayan günün açıklaması (2026-12-03): resmî tatilde tatilin adı ve neden rutin olmadığı, hafta sonunda takımın
+ * çalışma günü olmadığı; haftalık / aylık görevin son günü bu güne denk gelirse önceki iş gününe alındığı. Önceki iş günü
+ * biliniyorsa oraya tek tıkla gidilir. Gerekçe yoksa (eski sunucu) genel metin.
+ */
+export function NonWorkdayBlock({ sheet, onDateChange }) {
+  const t = useT()
+  const { lang } = useLanguage()
+  const locale = localeFor(lang)
+  const kind = nonWorkdayKind(sheet)
+  const holiday = holidayNameOf(sheet)
+  const wd = isoWeekday(sheet.date)
+  const when = longDate(sheet.date, locale)
+  const prev = sheet.previous_workday?.date
+  let title
+  let description
+  if (kind === 'HOLIDAY') {
+    title = holiday ? t('or.day.holiday', holiday) : t('or.day.holidayUnnamed')
+    description = t('or.day.holidayBody', when)
+  } else {
+    title = wd ? t('or.day.weekendTitle', t(`or.weekday.${wd}`)) : t('or.day.notWorkday')
+    description = holiday ? t('or.day.weekendHolidayBody', holiday) : t('or.day.weekendBody')
+  }
+  return (
+    <div data-slot="or-not-workday" data-kind={kind || 'UNKNOWN'}>
+      <StatusBlock icon={kind === 'HOLIDAY' ? Flag : CalendarX2} title={title}
+        description={<>{description}<span className="mt-1 block">{t('or.day.notWorkdayHint')}</span></>}
+        actions={prev ? (
+          <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" data-slot="or-not-workday-prev"
+            onClick={() => onDateChange?.(prev === sheet.today ? null : prev)}>
+            <ArrowLeft aria-hidden="true" />{t('or.day.goPrevWorkday', shortDate(prev))}
+          </Button>
+        ) : null}
+        className="rounded-xl border" />
     </div>
   )
 }

@@ -3,7 +3,7 @@
  * tuşla ve genel "g + harf" dizisinin ikinci tuşunda ÇALIŞMAZ (`shortcutEligible`). `g`, `/`, `?` genel kalır.
  *
  *   j / k  sonraki / önceki görev   x  yapıldı ↔ bekliyor   n  not   p  sorun   s  atla   o  bağlantıları aç
- *   Shift+D  odaktaki bölümü tamamla   c  günü tamamla   [ / ]  önceki / sonraki gün   t  bugün
+ *   Shift+D  odaktaki bölümü tamamla   c  günü tamamla   [ / ]  önceki / sonraki gün   t  bugün   m  aylık takvim
  */
 import { useEffect, useRef } from 'react'
 import { MODIFIER_KEYS, SEQUENCE_MS, letterOf, shortcutEligible } from '../../utils/keyboardShortcuts.js'
@@ -27,6 +27,7 @@ export function routineKeyAction(e) {
     case 'o': return 'links'
     case 'c': return 'complete'
     case 't': return 'today'
+    case 'm': return 'calendar'
     default: return null
   }
 }
