@@ -24,6 +24,7 @@ import AppearanceCard from './myactivity/AppearanceCard.jsx'
 import NotifyDisplayCard from './myactivity/NotifyDisplayCard.jsx'
 import MyPreferencesSection from './myactivity/MyPreferencesSection.jsx'
 import PushPreferencesCard from './myactivity/PushPreferencesCard.jsx'
+import MyOnCallCard from './myactivity/MyOnCallCard.jsx'
 import PushHistorySection from './myactivity/PushHistorySection.jsx'
 import {
   presetRange, DEFAULT_RANGE, EV, matchesQuery, deviceStats, heatmapOf, relTime, typeBreakdown,
@@ -293,6 +294,8 @@ export default function MyAuditLog({ loginInfo = null, onChangePassword = null, 
           <DevicesCard summary={s} loading={summary.loading} onOpenDevices={() => setDevicesOpen(true)} />
           <TypeBreakdownCard summary={s} loading={summary.loading} activeType={outcome ? null : eventType}
             onPick={(type) => { setEventType(type); setOutcome('') }} />
+          {/* Nöbetlerim (İ3 §12, 2026-12-03): kendi nöbet dilimleri, .ics, kişisel başlangıç hatırlatması (varsayılan kapalı) */}
+          <MyOnCallCard />
         </aside>
       </div>
 

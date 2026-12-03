@@ -36,6 +36,8 @@ export default function MonitorNotes({ type, target, canManage = true }) {
   const { showConfirm } = useDialog()
   const toast = useToast()
   const [guide, setGuide] = useState(null)
+  // İ3 §13 (2026-12-03): izlemenin rehberi yoksa sunucu sahip takımın aile kılavuzunu döner (bildirime eklenen metin)
+  const [teamGuide, setTeamGuide] = useState(null)
   const [notes, setNotes] = useState([])
   const [loading, setLoading] = useState(true)
 
@@ -59,7 +61,7 @@ export default function MonitorNotes({ type, target, canManage = true }) {
     try {
       const res = await api.monitoring.getMonitorNotes(type, target)
       if (seq !== loadSeq.current) return
-      if (res?.success) { setGuide(res.data.guide || null); setNotes(res.data.notes || []) }
+      if (res?.success) { setGuide(res.data.guide || null); setTeamGuide(res.data.team_guide || null); setNotes(res.data.notes || []) }
       else toast.error(res?.error || t('mnote.notesLoadFailed'))
     } catch (e) {
       // Ağ hatası (request() fırlatır) — işlenmemiş ret yerine okunur ileti (2026-10-22)
@@ -192,6 +194,17 @@ export default function MonitorNotes({ type, target, canManage = true }) {
               {guide.updated_by && (
                 <div className="mt-2 text-xs text-muted-foreground">{t('mnote.updatedBy')}: {guide.updated_by} · {fmt(guide.updated_at)}</div>
               )}
+            </div>
+          ) : teamGuide?.guide ? (
+            <div data-slot="note-inherited-guide" className="rounded-lg border border-dashed bg-muted/30 px-3.5 py-3">
+              <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                <Badge variant="secondary" className="rounded-md overflow-visible whitespace-normal">{t('mnote.inheritedBadge')}</Badge>
+                <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                  {t('mnote.inheritedFrom', teamGuide.team_name || t('mnote.inheritedTeamUnknown'), t(`tguide.family.${teamGuide.family}`))}
+                </span>
+              </div>
+              <div className="mnote-md"><MarkdownEditor value={teamGuide.guide} editable={false} /></div>
+              <div className="mt-2 text-xs text-muted-foreground">{t('mnote.inheritedHint')}</div>
             </div>
           ) : (
             <StatusBlock tone="neutral" icon={MessageSquareText} description={t('mnote.guideEmpty')}

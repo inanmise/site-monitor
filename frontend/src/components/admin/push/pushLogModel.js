@@ -21,6 +21,8 @@ export const TRIGGERS = ['OPEN', 'ESCALATION', 'RE_ALERT', 'RESOLVE', 'RESEND', 
   'ALERT_FORWARD_ADDED',
   // 2026-11-15: haftalık nöbet bildirimi (takım üyelerine push)
   'ONCALL_WEEKLY',
+  // 2026-12-03 (İ3 §12): kişisel nöbet başlangıç hatırlatması (kişinin kendisine push)
+  'ONCALL_START',
   // 2026-11-19: süreli onayın süresi doldu — alarm hâlâ açık, hatırlatma
   'ACK_EXPIRED',
   // 2026-12-03 (İ1 madde 4): sahiplenme bildirimi — alarmın push'unu almış kişilere "X sahiplendi"
