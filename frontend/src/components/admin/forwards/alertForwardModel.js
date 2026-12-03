@@ -17,7 +17,7 @@ export const SCOPE_KINDS = Object.freeze(['ALL', 'TYPES', 'MONITORS'])
 /** Alıcı: takımın tamamı (takım adresi + push kuralları) | takımın seçilen üyeleri. */
 export const RECIPIENT_KINDS = Object.freeze(['TEAM', 'MEMBERS'])
 /** İzleme türleri — Java `MonitorTypeCatalog.ORDER` (cert = envanter kaydı: sertifika + erişilebilirlik alarmları). */
-export const FORWARD_TYPES = Object.freeze(['cert', 'domain', 'http', 'ping', 'port', 'dns', 'keyword', 'page', 'pagespeed', 'scripted', 'dbquery'])
+export const FORWARD_TYPES = Object.freeze(['cert', 'domain', 'http', 'ping', 'port', 'dns', 'keyword', 'page', 'pagespeed', 'scripted', 'dbquery', 'heartbeat'])
 /**
  * Sunucu durumları — öncelik sırası sunucuda (paused > expired > recipient_inactive > no_targets > no_recipients > active).
  * `unknown` (hata avı 2026-11-06): "Seçilen izlemeler" kapsamlı satırda izleme dizini okunamadı — durum BİLİNMİYOR: etkin
@@ -51,6 +51,7 @@ export const TYPE_LABEL_KEYS = Object.freeze({
   pagespeed: 'nav.pagespeed',
   scripted: 'nav.scripted',
   dbquery: 'nav.dbquery',
+  heartbeat: 'nav.heartbeat',
 })
 
 const DAY_MS = 86_400_000

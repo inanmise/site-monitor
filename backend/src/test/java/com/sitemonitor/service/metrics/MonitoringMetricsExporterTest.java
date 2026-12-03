@@ -220,6 +220,113 @@ class MonitoringMetricsExporterTest {
         assertThat(gauge(MonitoringMetricNames.EXPORTER_SOURCE, "source", "pagespeed")).isEqualTo(0);
     }
 
+    static com.sitemonitor.model.HeartbeatMonitor heartbeat(long id, String name, boolean active, boolean key,
+                                                            Long lastTerminalMs, Long lastSuccessMs, Long lastRunMs) {
+        com.sitemonitor.model.HeartbeatMonitor m = new com.sitemonitor.model.HeartbeatMonitor();
+        m.setId(id); m.setName(name); m.setTeamId(14L); m.setActive(active);
+        m.setIntervalSeconds(900); m.setGraceSeconds(600);
+        m.setKeyHash(key ? "a".repeat(64) : null);
+        m.setArmedMs(NOW.toEpochMilli() - 3 * 3_600_000L);
+        m.setLastTerminalMs(lastTerminalMs); m.setLastSuccessMs(lastSuccessMs); m.setLastRunMs(lastRunMs);
+        return m;
+    }
+
+    @Test
+    @DisplayName("nabız: durum bu turun anına göre değerlendirilir → takım × durum, son başarı yaşı / çalışma süresi; sinyaller 24 sa; "
+            + "takvim ya da depo okunamazsa aile düşer, kaynak 0; depo yoksa kaynak satırı yok")
+    void heartbeatMeters() {
+        exporter.refresh();
+        assertThat(exists(MonitoringMetricNames.HEARTBEAT_MONITORS)).as("depo yokken aile yok").isFalse();
+        assertThat(exists(MonitoringMetricNames.EXPORTER_SOURCE, "source", "heartbeat")).isFalse();
+        assertThat(exists(MonitoringMetricNames.EXPORTER_SOURCE, "source", "heartbeat_signals")).isFalse();
+
+        com.sitemonitor.repository.HeartbeatMonitorRepository hbm = mock(com.sitemonitor.repository.HeartbeatMonitorRepository.class);
+        com.sitemonitor.repository.HeartbeatEventRepository hbe = mock(com.sitemonitor.repository.HeartbeatEventRepository.class);
+        com.sitemonitor.service.dbquery.HolidayCalendarService cal = mock(com.sitemonitor.service.dbquery.HolidayCalendarService.class);
+        exporter.setHeartbeatMonitorRepo(hbm);
+        exporter.setHeartbeatEventRepo(hbe);
+        exporter.setHolidays(cal);
+        long now = NOW.toEpochMilli();
+        when(hbm.findAllByOrderByNameAsc()).thenReturn(List.of(
+                // 2 dk önce başarılı (çapa + 15 dk + 10 dk tolerans henüz gelmedi) → UP
+                heartbeat(41L, "Gece yedekleme", true, true, now - 120_000L, now - 120_000L, 45_000L),
+                // 2 sa önce son sinyal → son an (çapa + 25 dk) çoktan geçti → LATE
+                heartbeat(42L, "Fatura işi", true, true, now - 7_200_000L, now - 7_200_000L, 30_000L),
+                // Duraklatılmış — yaş satırı yazılmaz
+                heartbeat(43L, "Duraklatılmış", false, true, now - 60_000L, now - 60_000L, 1_000L),
+                // Anahtarsız (CSV ile oluşan) → NO_KEY, yaş yok
+                heartbeat(44L, "Anahtarsız", true, false, null, null, null)));
+        when(cal.days()).thenReturn(java.util.Set.of());
+        when(hbe.signalCountsSince(anyString())).thenReturn(List.<Object[]>of(
+                new Object[]{"SUCCESS", true, 30L}, new Object[]{"FAIL", false, 2L}));
+
+        exporter.refresh();
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_MONITORS, "team_id", "14", "state", "up")).isEqualTo(1);
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_MONITORS, "team_id", "14", "state", "late")).isEqualTo(1);
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_MONITORS, "team_id", "14", "state", "paused")).isEqualTo(1);
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_MONITORS, "team_id", "14", "state", "no_key")).isEqualTo(1);
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_MONITORS, "team_id", "14", "state", "failed")).isEqualTo(0);
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_LAST_SUCCESS_AGE, "monitor_id", "41")).isEqualTo(120);
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_LAST_SUCCESS_AGE, "monitor_id", "42")).isEqualTo(7200);
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_RUN_DURATION, "monitor_id", "41")).isEqualTo(45_000);
+        assertThat(exists(MonitoringMetricNames.HEARTBEAT_LAST_SUCCESS_AGE, "monitor_id", "43")).as("duraklatılmış → yok").isFalse();
+        assertThat(exists(MonitoringMetricNames.HEARTBEAT_LAST_SUCCESS_AGE, "monitor_id", "44")).as("anahtarsız → yok").isFalse();
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_SIGNALS, "signal", "SUCCESS")).isEqualTo(30);
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_SIGNALS, "signal", "MISSED")).isEqualTo(0);
+        assertThat(gauge(MonitoringMetricNames.EXPORTER_SOURCE, "source", "heartbeat")).isEqualTo(1);
+        assertThat(gauge(MonitoringMetricNames.EXPORTER_SOURCE, "source", "heartbeat_signals")).isEqualTo(1);
+        // Sinyaller son 24 saatten (UTC, aktarıcının saatiyle) okunur
+        verify(hbe, atLeastOnce()).signalCountsSince(startsWith("2026-10-17T08:00:00"));
+
+        // Tatil takvimi okunamazsa vade yanlış hesaplanıp sahte "geç" yazılmasın: aile düşer, kaynak 0
+        when(cal.days()).thenThrow(new org.springframework.dao.QueryTimeoutException("x"));
+        exporter.refresh();
+        assertThat(exists(MonitoringMetricNames.HEARTBEAT_MONITORS)).as("okunamadı → aile düşer, sahte 0 yok").isFalse();
+        assertThat(exists(MonitoringMetricNames.HEARTBEAT_LAST_SUCCESS_AGE)).isFalse();
+        assertThat(gauge(MonitoringMetricNames.EXPORTER_SOURCE, "source", "heartbeat")).isEqualTo(0);
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_SIGNALS, "signal", "SUCCESS")).as("ayrı kaynak etkilenmez").isEqualTo(30);
+
+        when(hbe.signalCountsSince(anyString())).thenThrow(new org.springframework.dao.QueryTimeoutException("y"));
+        exporter.refresh();
+        assertThat(exists(MonitoringMetricNames.HEARTBEAT_SIGNALS)).isFalse();
+        assertThat(gauge(MonitoringMetricNames.EXPORTER_SOURCE, "source", "heartbeat_signals")).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("nabız pod ölçüleri: alım sonuçları her sonuç sıfırla; sessizlik yalnız kararı TAZE olan pod'da (lider) yazılır, "
+            + "taze değilse seri yok; servis yoksa ikisi de yok")
+    void heartbeatPodMeters() {
+        exporter.refresh();
+        assertThat(exists(MonitoringMetricNames.HEARTBEAT_INGEST)).isFalse();
+        assertThat(exists(MonitoringMetricNames.HEARTBEAT_INGEST_SILENT)).isFalse();
+
+        com.sitemonitor.service.heartbeat.HeartbeatIngestService ingest = mock(com.sitemonitor.service.heartbeat.HeartbeatIngestService.class);
+        com.sitemonitor.service.heartbeat.HeartbeatSweep sweep = mock(com.sitemonitor.service.heartbeat.HeartbeatSweep.class);
+        exporter.setHeartbeatIngest(ingest);
+        exporter.setHeartbeatSweep(sweep);
+        when(ingest.counters()).thenReturn(Map.of("accepted", 7L, "unauthorized", 2L));
+        when(sweep.ingestSilence()).thenReturn(
+                new com.sitemonitor.service.heartbeat.HeartbeatSweep.IngestSilence(true, "no_pings", 1L, 1L, true));
+
+        exporter.refresh();
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_INGEST, "outcome", "accepted")).isEqualTo(7);
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_INGEST, "outcome", "unauthorized")).isEqualTo(2);
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_INGEST, "outcome", "duplicate")).isEqualTo(0);
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_INGEST_SILENT)).isEqualTo(1);
+
+        // Karar taze değil (bu pod lider değil) → seri YOK (bilinmiyor ≠ 0)
+        when(sweep.ingestSilence()).thenReturn(
+                new com.sitemonitor.service.heartbeat.HeartbeatSweep.IngestSilence(false, null, null, null, false));
+        exporter.refresh();
+        assertThat(exists(MonitoringMetricNames.HEARTBEAT_INGEST_SILENT)).isFalse();
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_INGEST, "outcome", "accepted")).isEqualTo(7);
+
+        when(sweep.ingestSilence()).thenReturn(
+                new com.sitemonitor.service.heartbeat.HeartbeatSweep.IngestSilence(false, null, null, 5L, true));
+        exporter.refresh();
+        assertThat(gauge(MonitoringMetricNames.HEARTBEAT_INGEST_SILENT)).isEqualTo(0);
+    }
+
     @Test
     @DisplayName("tam tur: izleme, alarm, sertifika, alan adı, fırtına, bildirim, push, kendi sağlığı, lider, kilit, veritabanı, bakım")
     void fullRefresh() {

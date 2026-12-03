@@ -148,8 +148,8 @@ async function check(page, label, rootSel) {
   expect(m.small, `${label}: dokunma hedefi 40 px'ten küçük`).toEqual([])
 }
 
-const DETAIL = ['http', 'keyword', 'page', 'pagespeed', 'domain', 'ping', 'port', 'dns', 'scripted', 'dbquery', 'uptime']
-const FORMS = ['http', 'keyword', 'page', 'pagespeed', 'domain', 'ping', 'port', 'dns', 'scripted', 'dbquery']
+const DETAIL = ['http', 'keyword', 'page', 'pagespeed', 'domain', 'ping', 'port', 'dns', 'scripted', 'dbquery', 'heartbeat', 'uptime']
+const FORMS = ['http', 'keyword', 'page', 'pagespeed', 'domain', 'ping', 'port', 'dns', 'scripted', 'dbquery', 'heartbeat']
 const PAGES = [
   { key: 'pano', url: '/?tab=dashboard' },
   { key: 'dikkat', url: '/?tab=warnings' },

@@ -116,6 +116,11 @@ class MonitoringAlertLevelWordTest {
         m.put(EscalationService.TYPE_DOMAINMON_BLACKLIST, Map.of("domain", "example.com"));
         m.put(EscalationService.TYPE_DOMAINMON_CHANGED, Map.of("domain", "example.com"));
         m.put(EscalationService.TYPE_ACCESSIBILITY, Map.of("port", 443));
+        // Nabız (12. tür, 2026-11-26): taramanın sistem cümlesi [HB_…] önekiyle last_error'da
+        m.put(EscalationService.TYPE_HEARTBEAT_LATE, Map.of("last_error", "[HB_LATE] Beklenen sinyal gelmedi (beklenen 05:00, en geç 05:15)"));
+        m.put(EscalationService.TYPE_HEARTBEAT_FAIL, Map.of("last_error", "[HB_FAIL] İş başarısız bildirdi (çıkış kodu 2)",
+                "hb_message", "disk dolu"));
+        m.put(EscalationService.TYPE_HEARTBEAT_OVERRUN, Map.of("last_error", "[HB_OVERRUN] Çalışma azami süreyi aştı (başlangıç 05:00, azami 30 dk)"));
         return m;
     }
 

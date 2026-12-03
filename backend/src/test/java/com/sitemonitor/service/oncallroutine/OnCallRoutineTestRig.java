@@ -36,7 +36,8 @@ final class OnCallRoutineTestRig {
     static final Long TEAM = 7L;
     static final String TEAM_NAME = "Ödeme Sistemleri";
     /** Silme sırası (görsel → sorun → … → takım satırı). */
-    static final List<String> TABLES = List.of("oncall_routine_problem_images", "oncall_routine_problems",
+    static final List<String> TABLES = List.of("oncall_routine_share_recipients", "oncall_routine_shares",
+            "oncall_routine_problem_comments", "oncall_routine_problem_images", "oncall_routine_problems",
             "oncall_routine_items", "oncall_routine_events", "oncall_routine_notices", "oncall_routine_handovers",
             "oncall_routine_assignments", "oncall_routine_days", "oncall_routine_template_versions", "oncall_routine_teams");
 
@@ -53,10 +54,14 @@ final class OnCallRoutineTestRig {
     final AppUserRepository users = mock(AppUserRepository.class);
     final OnCallRoutineStore store;
     final OnCallRoutineService svc;
+    /** "Kişiye bildir" deposu (2026-12-02) — servis kart alanlarını buradan okur. */
+    final OnCallRoutineShareStore shares;
     /** id → [id, username, displayName, email, active]; üyeler takımın etkin üyeleri. */
     final Map<Long, Object[]> people = new ConcurrentHashMap<>();
     final Map<Long, Boolean> members = new ConcurrentHashMap<>();
     final Map<Long, Team> teamRows = new ConcurrentHashMap<>();
+    /** Kişinin sistem rolü (yoksa varsayılan USER). */
+    final Map<Long, String> roles = new ConcurrentHashMap<>();
 
     OnCallRoutineTestRig(JdbcTemplate jdbc, PlatformTransactionManager txm) {
         this.jdbc = jdbc;
@@ -68,6 +73,8 @@ final class OnCallRoutineTestRig {
                 + "created_at VARCHAR(30), created_by_name VARCHAR(200), data VARBINARY(10485760) NOT NULL)");
         this.store = new OnCallRoutineStore(jdbc);
         this.svc = new OnCallRoutineService(store, teams, users, txm);
+        this.shares = new OnCallRoutineShareStore(jdbc);
+        this.svc.shareStore = shares;
         at(THU_0930);
         team(TEAM, TEAM_NAME, true);
         when(teams.findById(any())).thenAnswer(i -> Optional.ofNullable(teamRows.get((Long) i.getArgument(0))));
@@ -95,17 +102,46 @@ final class OnCallRoutineTestRig {
         });
         when(users.findById(anyLong())).thenAnswer(i -> {
             Object[] p = people.get((Long) i.getArgument(0));
-            if (p == null) return Optional.empty();
-            AppUser u = new AppUser();
-            u.setId((Long) p[0]);
-            u.setUsername((String) p[1]);
-            u.setDisplayName((String) p[2]);
-            u.setEmail((String) p[3]);
-            u.setActive((Boolean) p[4]);
-            return Optional.of(u);
+            return p == null ? Optional.empty() : Optional.of(appUser(p));
+        });
+        // "Kişiye bildir" dar kişi satırı (2026-12-03) — tam varlıkla aynı alanlar
+        when(users.findShareUserRows(any())).thenAnswer(i -> {
+            List<Object[]> out = new ArrayList<>();
+            for (Object id : (Collection<?>) i.getArgument(0)) {
+                Object[] p = people.get((Long) id);
+                if (p == null) continue;
+                AppUser u = appUser(p);
+                out.add(new Object[] {u.getId(), u.getUsername(), u.getDisplayName(), u.getFirstName(), u.getLastName(), u.getEmail(),
+                        u.getActive(), u.getPushOptOut(), u.getPushLang(), u.getPushMinLevel(), u.getPushFamilies(),
+                        u.getPushSnoozeUntil(), u.getPushSnoozeCritical(), u.getSystemRole()});
+            }
+            return out;
+        });
+        when(users.findAllById(any())).thenAnswer(i -> {
+            List<AppUser> out = new ArrayList<>();
+            for (Object id : (Iterable<?>) i.getArgument(0)) {
+                Object[] p = people.get((Long) id);
+                if (p != null) out.add(appUser(p));
+            }
+            return out;
         });
         person(10L, "N10", "Kişi A", true, true);
         person(11L, "N11", "Kişi B", true, true);
+    }
+
+    /** Kişi satırından kullanıcı ([id, username, displayName, email, active] + isteğe bağlı push dili / kapatma). */
+    AppUser appUser(Object[] p) {
+        AppUser u = new AppUser();
+        u.setId((Long) p[0]);
+        u.setUsername((String) p[1]);
+        u.setDisplayName((String) p[2]);
+        u.setEmail((String) p[3]);
+        u.setActive((Boolean) p[4]);
+        if (p.length > 5 && p[5] instanceof String lang) u.setPushLang(lang);
+        if (p.length > 6 && p[6] instanceof Boolean optOut) u.setPushOptOut(optOut);
+        String role = roles.get(u.getId());
+        if (role != null) u.setSystemRole(role);
+        return u;
     }
 
     void clean() {

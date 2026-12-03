@@ -47,12 +47,17 @@ public class DbHealthAnalysisService {
     static final int KEEP_DAYS = 180;
     static final long UNUSED_INDEX_MIN_BYTES = 50L << 20;
     static final int HOT_LIMIT = 5;
-    /** Seri tabloları → izleme türü (bağlantı {@code ?tab=<tür>&monitor=<id>}). */
+    /**
+     * Seri tabloları → izleme türü (bağlantı {@code ?tab=<tür>&monitor=<id>}) ve zaman kolonu. Nabız olayları (2026-11-26)
+     * {@code received_at} ile zamanlanır — {@code checked_at} kolonu yoktur.
+     */
     static final List<String[]> HOT_TABLES = List.of(
-            new String[]{"port_checks", "port"}, new String[]{"ping_checks", "ping"}, new String[]{"http_checks", "http"},
-            new String[]{"keyword_results", "keyword"}, new String[]{"page_checks", "page"},
-            new String[]{"pagespeed_checks", "pagespeed"}, new String[]{"scripted_checks", "scripted"},
-            new String[]{"dns_records", "dns"}, new String[]{"domain_checks", "domain"}, new String[]{"dbquery_checks", "dbquery"});
+            new String[]{"port_checks", "port", "checked_at"}, new String[]{"ping_checks", "ping", "checked_at"},
+            new String[]{"http_checks", "http", "checked_at"}, new String[]{"keyword_results", "keyword", "checked_at"},
+            new String[]{"page_checks", "page", "checked_at"}, new String[]{"pagespeed_checks", "pagespeed", "checked_at"},
+            new String[]{"scripted_checks", "scripted", "checked_at"}, new String[]{"dns_records", "dns", "checked_at"},
+            new String[]{"domain_checks", "domain", "checked_at"}, new String[]{"dbquery_checks", "dbquery", "checked_at"},
+            new String[]{"heartbeat_events", "heartbeat", "received_at"});
     public static final List<String> SECTIONS = List.of("policies", "vacuum", "hot_monitors", "index_bloat", "unused_indexes");
 
     private static final DateTimeFormatter ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
@@ -298,7 +303,7 @@ public class DbHealthAnalysisService {
         for (String[] t : HOT_TABLES) {
             if (!budget.left()) { skipped = true; break; }
             try {
-                for (long[] r : source.hotMonitors(t[0], since, HOT_LIMIT)) all.add(new Object[]{t[0], t[1], r[0], r[1]});
+                for (long[] r : source.hotMonitors(t[0], t[2], since, HOT_LIMIT)) all.add(new Object[]{t[0], t[1], r[0], r[1]});
             } catch (RuntimeException e) {
                 failed = true;
                 log.debug("Analiz: {} son 24 saat sayımı okunamadı: {}", t[0], e.toString());

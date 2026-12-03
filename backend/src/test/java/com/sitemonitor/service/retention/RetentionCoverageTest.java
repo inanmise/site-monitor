@@ -99,6 +99,7 @@ class RetentionCoverageTest {
             Map.entry("pagespeed_monitors", "Monitör tanımı."),
             Map.entry("scripted_monitors", "Monitör tanımı."),
             Map.entry("dbquery_monitors", "Monitör tanımı (veritabanı sorgu izlemesi, 2026-10-31)."),
+            Map.entry("heartbeat_monitors", "Monitör tanımı (nabız izleme, 2026-11-26) — olay serisi heartbeat-events kuralında."),
             Map.entry("holiday_days", "Kurum tatil takvimi (2026-10-31) — gün başına TEK satır, global yönetici elle yönetir (yılda ~20 gün)."),
             Map.entry("scripted_script_versions",
                     "k6 script sürüm geçmişi — monitör tanımının parçası ve geri dönüş kaynağı; "
@@ -187,6 +188,28 @@ class RetentionCoverageTest {
                 .filter(k -> !known.contains(k))
                 .distinct().sorted().toList();
         assertThat(missing).as("AppSettingsCatalog'a eklenmemiş anahtarlar: %s", missing).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Nabız olayları: 90 gün yaş kuralı (kendi anahtarı — sistem nabzınınki DEĞİL), öksüz kuralı, Kontrol Geçmişi eşlemesi")
+    void heartbeatEventsPolicies() {
+        RetentionPolicy age = RetentionCatalog.byId("heartbeat-events").orElseThrow();
+        assertThat(age.table()).isEqualTo("heartbeat_events");
+        assertThat(age.timeColumn()).isEqualTo("received_at");
+        assertThat(age.settingKey()).isEqualTo(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_RETENTION_DAYS)
+                .isNotEqualTo("site.monitor.heartbeat.retention-days");   // sistem nabzı (system_heartbeat) — ilgisiz
+        assertThat(age.defaultDays()).isEqualTo(com.sitemonitor.service.heartbeat.HeartbeatSettings.DEFAULT_RETENTION_DAYS);
+        assertThat(age.minDays()).isEqualTo(com.sitemonitor.service.heartbeat.HeartbeatSettings.MIN_RETENTION_DAYS);
+        assertThat(age.batched()).as("yüksek hacimli seri → parçalı silme").isTrue();
+        assertThat(age.mode()).isEqualTo(RetentionPolicy.Mode.AGE);
+
+        RetentionPolicy orphan = RetentionCatalog.byId("heartbeat-events-orphan").orElseThrow();
+        assertThat(orphan.mode()).isEqualTo(RetentionPolicy.Mode.ORPHAN_ONLY);
+        assertThat(orphan.where()).contains("heartbeat_monitors").contains("heartbeat_events.monitor_id");
+
+        assertThat(RetentionCatalog.policyIdForHistoryKind("heartbeat")).isEqualTo("heartbeat-events");
+        assertThat(RetentionCatalog.byId("system-heartbeat").orElseThrow().settingKey())
+                .as("eski sistem nabzı anahtarı yerinde").isEqualTo("site.monitor.heartbeat.retention-days");
     }
 
     /** @Entity sınıflarının tablo adları + raw-DDL tablolar. */

@@ -44,12 +44,24 @@ class BackfillScopeTest {
         return out;
     }
 
+    /**
+     * Haritanın gövdesi ({@code Map.of(} ya da — on bir çiftten sonra zorunlu — {@code Map.ofEntries(}; 12. tür nabız
+     * 2026-11-26 ile on bire çıktı). Bulunamazsa null.
+     */
+    private static String mapBody(String src, String field) {
+        int i = src.indexOf(field + " = Map.of(");
+        if (i < 0) i = src.indexOf(field + " = Map.ofEntries(");
+        if (i < 0) return null;
+        int end = src.indexOf("));", i);   // Map.ofEntries(... Map.entry(...)) — son girişin kapanışı
+        int endOf = src.indexOf(");", i);
+        return src.substring(i, src.startsWith(field + " = Map.ofEntries(", i) && end > 0 ? end + 2 : endOf);
+    }
+
     /** Bir haritanın içindeki string anahtarlar. */
     private static Set<String> mapKeys(String field) throws Exception {
         String src = Files.readString(BACKFILL);
-        int i = src.indexOf(field + " = Map.of(");
-        if (i < 0) return Set.of();
-        String body = src.substring(i, src.indexOf(");", i));
+        String body = mapBody(src, field);
+        if (body == null) return Set.of();
         Set<String> out = new LinkedHashSet<>();
         Matcher m = Pattern.compile("\"([A-Za-z_]+)\"").matcher(body);
         while (m.find()) out.add(m.group(1));
@@ -94,8 +106,8 @@ class BackfillScopeTest {
                 .map(r -> r.replace("_MONITOR", ""))
                 .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
         String src = Files.readString(BACKFILL);
-        int i = src.indexOf("TABLE_BY_KIND = Map.of(");
-        String body = src.substring(i, src.indexOf(");", i));
+        String body = mapBody(src, "TABLE_BY_KIND");
+        assertThat(body).as("TABLE_BY_KIND okunamadı").isNotNull();
 
         assertThat(kinds.stream().filter(k -> !body.contains("MonitorHistoryService." + k + ",")).toList())
                 .as("künye tablosu eşlemesi eksik tür")

@@ -79,4 +79,34 @@ public class OnCallRoutineTeam {
 
     @Column(name = "created_at", length = 30, nullable = false)
     private String createdAt;
+
+    /**
+     * Yumuşak silme (2026-12-02): dolu = takımın rutini SİLİNDİ (şablon + ayarlar durur; gün kayıtları, işaretler, sorunlar,
+     * devirler korunur). Yalnız hedefli koşullu UPDATE yazar ({@code OnCallRoutineStore.markDeleted / markRestored /
+     * startFresh}). NULL (eski satır dahil) = silinmemiş. Silerken {@code enabled = FALSE} de yazılır — sütunu bilmeyen eski
+     * sürüm pod rutini "kapalı" görür.
+     */
+    @Column(name = "deleted_at", length = 30)
+    private String deletedAt;
+
+    @JsonIgnore
+    @Column(name = "deleted_by_id")
+    private Long deletedById;
+
+    @Column(name = "deleted_by_name", length = 200)
+    private String deletedByName;
+
+    /** Son geri getirme / sıfırdan başlama anı (UTC) — bu andan önceki olayların bildirimi bir daha gönderilmez. */
+    @Column(name = "restored_at", length = 30)
+    private String restoredAt;
+
+    @Column(name = "restored_by_name", length = 200)
+    private String restoredByName;
+
+    /**
+     * Kapanmış silinme aralıkları (JSON {@code [{"from":"yyyy-MM-dd","to":"yyyy-MM-dd"}]}, İstanbul günü, uçlar dahil, en
+     * çok 100 — en eski düşer). Bu günler kapanışta MISSED / INCOMPLETE yapılmaz, istatistikte beklenen sayılmaz.
+     */
+    @Column(name = "deleted_ranges", columnDefinition = "TEXT")
+    private String deletedRanges;
 }

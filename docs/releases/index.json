@@ -1,9 +1,128 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-03T00:17:42Z",
+  "generatedAt": "2026-12-03T03:18:23Z",
   "repo": "inanmise/site-monitor",
-  "count": 881,
+  "count": 882,
   "releases": [
+    {
+      "version": "20.231.0",
+      "tag": "v20.231.0",
+      "releasedAt": "2026-12-03T03:18:16Z",
+      "commit": "1d7c9f8d52408ba730aace322c398471310176f6",
+      "prevVersion": "20.230.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 2,
+        "fix": 6,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 3,
+        "other": 3
+      },
+      "changes": [
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "1d7c9f8d",
+          "subject": "haftalık kesinti planı testi yalnız alert_events sorgularını sayar"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "753a0002",
+          "subject": "haftalık rapor iade süresi bitişinde editör salt okunur olur; Nabız türü not ve alarm sahipliği testlerinde"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "03868e12",
+          "subject": "Kişiye bildir işlem bayrakları finally ile temizlenir (Gördüm, gönder, yorum ekle / sil)"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "72092d8d",
+          "subject": "alarm iletimi e2e'sinde giriş eksikleri penceresi bastırıldı"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "6183012c",
+          "subject": "haftalık rapor süre dolumu testinde yavaş CI için süre payı"
+        },
+        {
+          "type": "docs",
+          "scope": null,
+          "breaking": false,
+          "sha": "bf4a3df8",
+          "subject": "kullanım kılavuzu PDF'leri iki paket birleştirildikten sonra yeniden üretildi"
+        },
+        {
+          "type": "docs",
+          "scope": null,
+          "breaking": false,
+          "sha": "fce51115",
+          "subject": "kullanım kılavuzu PDF'leri main ile birleştirildikten sonra yeniden üretildi"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "35b31e00",
+          "subject": "nabız izlemesi bağımsız inceleme düzeltmeleri — ilk anahtar yeniden kurar, izinli uzun çalışma tek kural, sabit run_id her çalışmada sayılır, kaçırılan dönemler doğru sayılır"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "d54d2a8f",
+          "subject": "nabız alarm postalarında sinyal kaynağı IP'si ve tarayıcısı gösterilmez"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "d99e0172",
+          "subject": "nabız izlemesi — 12. izleme türü (zamanlanmış işler sinyal gönderir, gelmezse / başarısız derse alarm)"
+        },
+        {
+          "type": "docs",
+          "scope": null,
+          "breaking": false,
+          "sha": "c5077b1e",
+          "subject": "kullanım kılavuzu PDF'leri main ile birleştirildikten sonra yeniden üretildi"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "df61eb8f",
+          "subject": "Kişiye bildir inceleme düzeltmeleri — eski hatırlatmalar, erişemeyen alıcı, yarıda kalan yanıt postası, kilit altında tekrar ve sınır, toplu özet iddiası"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "7ed11037",
+          "subject": "Kişiye bildir — sorumlu çakışmasında güncel kişi, salt okunur notta Bildir, şablon farkında ilgili kişiler, kart alıcıları pencere sorgusu, indeksler"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "43d1bc1c",
+          "subject": "Nöbet Rutinleri yumuşak silme, sayfa içi rehber ve \"Kişiye bildir\""
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.230.0",
       "tag": "v20.230.0",

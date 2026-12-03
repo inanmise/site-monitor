@@ -60,7 +60,7 @@ export function statusSwatch(status) {
     case 'OPEN': return { className: 'bg-primary/15 ring-1 ring-primary ring-inset', style: undefined }
     case 'NOT_WORKDAY':
     case 'FUTURE': return { className: 'bg-muted/50', style: undefined }
-    default: return { className: 'bg-muted', style: undefined }   // NONE / PAUSED
+    default: return { className: 'bg-muted', style: undefined }   // NONE / PAUSED / DELETED
   }
 }
 
@@ -261,8 +261,8 @@ function monthStartOf(date) {
   return new Date(y, m - 1, 1)
 }
 
-function Legend({ t, showPaused }) {
-  const items = showPaused ? [...LEGEND_ORDER, 'PAUSED'] : LEGEND_ORDER
+function Legend({ t, showPaused, showDeleted }) {
+  const items = [...LEGEND_ORDER, ...(showPaused ? ['PAUSED'] : []), ...(showDeleted ? ['DELETED'] : [])]
   return (
     <ul data-slot="or-heat-legend" aria-label={t('or.hist.legendAria')}
       className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
@@ -291,6 +291,7 @@ export default function RoutineHeatmap({ days = [], from, to, today, onOpenDay =
     return m
   }, [days])
   const showPaused = useMemo(() => [...byDate.values()].some((d) => d.status === 'PAUSED'), [byDate])
+  const showDeleted = useMemo(() => [...byDate.values()].some((d) => d.status === 'DELETED'), [byDate])
   const valid = isIsoDate(from) && isIsoDate(to) && from <= to
   const fromText = valid ? shortDate(from, true) : ''
   const toText = valid ? shortDate(to, true) : ''
@@ -330,7 +331,7 @@ export default function RoutineHeatmap({ days = [], from, to, today, onOpenDay =
         <MonthCalendar key={to} initialMonth={monthStartOf(to)} events={events} dense ariaLabel={ariaLabel}
           onDayClick={(key) => { if (!isFutureDay(key, normalizeStatus(byDate.get(key)?.status), today)) onOpenDay(key) }} />
       )}
-      <Legend t={t} showPaused={showPaused} />
+      <Legend t={t} showPaused={showPaused} showDeleted={showDeleted} />
     </div>
   )
 }

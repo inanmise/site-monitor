@@ -512,7 +512,8 @@ class MonitorHistoryServiceTest {
         void allEightMonitorTypesRegistered() {
             assertThat(MonitorHistoryService.KIND_BY_PATH.keySet()).contains(
                     "port", "dns", "keyword", "http", "page", "scripted", "domain", "ping",
-                    "inventory", "group", "maintenance");
+                    "inventory", "group", "maintenance", "pagespeed", "dbquery", "heartbeat");
+            assertThat(MonitorHistoryService.KIND_BY_PATH).containsEntry("heartbeat", MonitorHistoryService.HEARTBEAT);
         }
     }
 }

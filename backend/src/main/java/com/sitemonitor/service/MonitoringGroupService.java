@@ -74,6 +74,9 @@ public class MonitoringGroupService {
     /** Veritabanı sorgu izlemesi (11. tür, 2026-10-31) — alan enjeksiyonu: elle kurulan testler değişmesin; yokken tür atlanır. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.repository.DbQueryMonitorRepository dbQueryRepo;
+    /** Nabız izlemesi (12. tür, 2026-11-26) — alan enjeksiyonu (dbquery emsali); yokken tür atlanır. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.HeartbeatMonitorRepository heartbeatRepo;
 
     public record GroupInfo(Long id, Long teamId, String teamName, String type, String name, int count) {}
 
@@ -142,6 +145,7 @@ public class MonitoringGroupService {
             case "ScriptedMonitor" -> "scripted";
             case "PageSpeedMonitor" -> "pagespeed";
             case "DbQueryMonitor"  -> "dbquery";
+            case "HeartbeatMonitor" -> "heartbeat";
             default                -> "";
         };
     }
@@ -181,6 +185,7 @@ public class MonitoringGroupService {
             countInto(counts, "page",     pageRepo.groupCountsByTeam());   // aynı eksik "page"de de vardı
             countInto(counts, "pagespeed", pageSpeedRepo.groupCountsByTeam());
             if (dbQueryRepo != null) countInto(counts, "dbquery", dbQueryRepo.groupCountsByTeam());
+            if (heartbeatRepo != null) countInto(counts, "heartbeat", heartbeatRepo.groupCountsByTeam());
         }
 
         Map<Long, String> teamNames = new HashMap<>();
@@ -211,6 +216,7 @@ public class MonitoringGroupService {
             case "page"    -> pageRepo.groupCountsByTeam();
             case "pagespeed"-> pageSpeedRepo.groupCountsByTeam();
             case "dbquery"  -> dbQueryRepo == null ? List.of() : dbQueryRepo.groupCountsByTeam();
+            case "heartbeat" -> heartbeatRepo == null ? List.of() : heartbeatRepo.groupCountsByTeam();
             default        -> List.of();
         };
     }
@@ -317,6 +323,7 @@ public class MonitoringGroupService {
             case "scripted"-> scriptedRepo.renameGroupForTeam(teamId, oldName, newName);
             case "pagespeed"-> pageSpeedRepo.renameGroupForTeam(teamId, oldName, newName);
             case "dbquery"  -> dbQueryRepo == null ? 0 : dbQueryRepo.renameGroupForTeam(teamId, oldName, newName);
+            case "heartbeat" -> heartbeatRepo == null ? 0 : heartbeatRepo.renameGroupForTeam(teamId, oldName, newName);
             default        -> 0;
         };
     }

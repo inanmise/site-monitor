@@ -27,6 +27,7 @@ export const LANDING_TAB_ORDER = Object.freeze([
   { id: 'pagespeed', labelKey: 'nav.pagespeed' },
   { id: 'scripted', labelKey: 'nav.scripted' },
   { id: 'dbquery', labelKey: 'nav.dbquery' },
+  { id: 'heartbeat', labelKey: 'nav.heartbeat' },
   { id: 'warnings', labelKey: 'nav.warnings' },
   { id: 'incidents', labelKey: 'nav.incidents' },
   { id: 'maintenance', labelKey: 'nav.maintenance' },

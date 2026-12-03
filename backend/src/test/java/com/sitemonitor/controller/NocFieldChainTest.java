@@ -33,7 +33,8 @@ class NocFieldChainTest {
 
     /** Dokuz izleme türü (envanter AdminController'da). */
     private static final List<String> TYPES = List.of("Ping", "Http", "Keyword", "Page", "PageSpeed", "Scripted", "Domain", "Port", "Dns",
-            "DbQuery");   // veritabanı sorgu izlemesi (2026-10-31)
+            "DbQuery",    // veritabanı sorgu izlemesi (2026-10-31)
+            "Heartbeat"); // nabız izleme (2026-11-26)
 
     private static String read(Path p) throws Exception {
         return Files.readString(p, StandardCharsets.UTF_8);
@@ -52,7 +53,8 @@ class NocFieldChainTest {
     @DisplayName("on varlık da NocTarget (noc_notify + noc_group_ids kolonları)")
     void entitiesImplementNocTarget() throws Exception {
         for (String cls : List.of("PingMonitor", "HttpMonitor", "KeywordMonitor", "PageMonitor", "PageSpeedMonitor",
-                "ScriptedMonitor", "DomainMonitor", "PortMonitor", "DnsMonitor", "DbQueryMonitor", "CertificateInventory")) {
+                "ScriptedMonitor", "DomainMonitor", "PortMonitor", "DnsMonitor", "DbQueryMonitor", "HeartbeatMonitor",
+                "CertificateInventory")) {
             Class<?> c = Class.forName("com.sitemonitor.model." + cls);
             assertThat(NocTarget.class.isAssignableFrom(c)).as(cls).isTrue();
             String src = read(Path.of("src", "main", "java", "com", "sitemonitor", "model", cls + ".java"));
@@ -79,7 +81,7 @@ class NocFieldChainTest {
     @DisplayName("geçmiş/denetim alan listeleri 7/24 alanlarını taşır (yalnız 7/24 değişen düzenleme de iz bırakır)")
     void historyFieldLists() throws Exception {
         String mc = read(MC), ac = read(AC);
-        for (String arr : List.of("MON_FIELDS", "SCRIPTED_FIELDS", "PAGESPEED_FIELDS", "DBQUERY_FIELDS")) {
+        for (String arr : List.of("MON_FIELDS", "SCRIPTED_FIELDS", "PAGESPEED_FIELDS", "DBQUERY_FIELDS", "HEARTBEAT_FIELDS")) {
             String body = arrayBody(mc, arr);
             assertThat(body).as(arr).contains("\"nocNotify\"").contains("\"nocGroupIds\"");
         }
@@ -143,12 +145,19 @@ class NocFieldChainTest {
     @DisplayName("her türün 7/24 izni = o türün güncelleme ucunun matris izni (SSL: envanter düzenleme)")
     void togglePermissionMatchesUpdateEndpoint() throws Exception {
         String mc = read(MC);
-        Map<com.sitemonitor.service.noc.NocType, String> endpoint = Map.of(
-                com.sitemonitor.service.noc.NocType.PING, "updatePing", com.sitemonitor.service.noc.NocType.HTTP, "updateHttp",
-                com.sitemonitor.service.noc.NocType.KEYWORD, "updateKeyword", com.sitemonitor.service.noc.NocType.PAGE, "updatePage",
-                com.sitemonitor.service.noc.NocType.PAGESPEED, "updatePageSpeed", com.sitemonitor.service.noc.NocType.SCRIPTED, "updateScripted",
-                com.sitemonitor.service.noc.NocType.DOMAIN, "updateDomain", com.sitemonitor.service.noc.NocType.PORT, "updatePort",
-                com.sitemonitor.service.noc.NocType.DNS, "updateDns", com.sitemonitor.service.noc.NocType.DBQUERY, "updateDbQuery");
+        // Map.of en çok 10 çift alır — 11. tür (nabız, 2026-11-26) ile ofEntries
+        Map<com.sitemonitor.service.noc.NocType, String> endpoint = Map.ofEntries(
+                Map.entry(com.sitemonitor.service.noc.NocType.PING, "updatePing"),
+                Map.entry(com.sitemonitor.service.noc.NocType.HTTP, "updateHttp"),
+                Map.entry(com.sitemonitor.service.noc.NocType.KEYWORD, "updateKeyword"),
+                Map.entry(com.sitemonitor.service.noc.NocType.PAGE, "updatePage"),
+                Map.entry(com.sitemonitor.service.noc.NocType.PAGESPEED, "updatePageSpeed"),
+                Map.entry(com.sitemonitor.service.noc.NocType.SCRIPTED, "updateScripted"),
+                Map.entry(com.sitemonitor.service.noc.NocType.DOMAIN, "updateDomain"),
+                Map.entry(com.sitemonitor.service.noc.NocType.PORT, "updatePort"),
+                Map.entry(com.sitemonitor.service.noc.NocType.DNS, "updateDns"),
+                Map.entry(com.sitemonitor.service.noc.NocType.DBQUERY, "updateDbQuery"),
+                Map.entry(com.sitemonitor.service.noc.NocType.HEARTBEAT, "updateHeartbeat"));
         List<String> wrong = new ArrayList<>();
         for (var e : endpoint.entrySet()) {
             String body = endpointBody(mc, e.getValue());

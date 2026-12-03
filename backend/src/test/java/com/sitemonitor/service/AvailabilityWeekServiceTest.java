@@ -274,7 +274,8 @@ class AvailabilityWeekServiceTest {
         assertThat(cached.build(ALL)).containsEntry("monitors", 2L);          // önce geniş kapsam doldurur
         assertThat(cached.build(teams(5L))).containsEntry("monitors", 1L).containsEntry("below_target", 0L);
         assertThat(cached.build(teams(9L))).containsEntry("monitors", 1L).containsEntry("below_target", 1L);
-        for (String type : MonitorSparklineService.KINDS.keySet()) verify(sparklineService, times(1)).monitorRefs(type);
+        for (String type : MonitorSparklineService.AVAILABILITY_TYPES) verify(sparklineService, times(1)).monitorRefs(type);
+        verify(sparklineService, never()).monitorRefs("heartbeat");   // nabız erişilebilirlik ölçüsü değil
         verify(sparklineService, times(1)).availabilityAll("http", 30);
 
         memoClock[0] += 60_001;

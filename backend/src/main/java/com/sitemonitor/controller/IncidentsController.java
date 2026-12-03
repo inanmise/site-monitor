@@ -64,6 +64,9 @@ public class IncidentsController {
     /** Veritabanı sorgu izlemesi (11. tür, 2026-10-31) — alan enjeksiyonu, isteğe bağlı (WebMvc dilimi / elle kurulan test). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.repository.DbQueryMonitorRepository dbQueryMonitorRepo;
+    /** Nabız izlemesi (12. tür, 2026-11-26) — dbquery emsali alan enjeksiyonu, isteğe bağlı. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.HeartbeatMonitorRepository heartbeatMonitorRepo;
     private final CertificateInventoryRepository inventoryRepo;
     private final com.sitemonitor.repository.TeamRepository teamRepo;   // takım sütunu (2026-09-18)
     private final PermissionService permissionService;
@@ -826,6 +829,11 @@ public class IncidentsController {
         // alarmı). DBQUERY_SLOW yukarıdaki `_SLOW` kuralına takılır.
         else if ("DBQUERY_FAIL".equals(type))     { code = "QUERY";     cat = "down"; }
         else if ("DBQUERY_THRESHOLD".equals(type)) { code = "THRESHOLD"; cat = "content"; }
+        // Nabız (12. tür, 2026-11-26): zamanlanmış iş alarmı — İŞ alarmı (R7), kesinti DEĞİL → "content" (iş / koşul
+        // sorunu). Tür adlarında "_SLOW" yok (yukarıdaki yavaşlık kuralına bilerek düşmez).
+        else if ("HEARTBEAT_LATE".equals(type))    { code = "LATE";      cat = "content"; }
+        else if ("HEARTBEAT_FAIL".equals(type))    { code = "JOB_FAIL";  cat = "content"; }
+        else if ("HEARTBEAT_OVERRUN".equals(type)) { code = "OVERRUN";   cat = "content"; }
         else { code = type; cat = "unknown"; }
         return Map.of("code", code, "category", cat);
     }
@@ -926,6 +934,9 @@ public class IncidentsController {
         // Veritabanı sorgusu: alarm anahtarı izleme ADI (k6 emsali).
         if (fams.contains("dbquery") && dbQueryMonitorRepo != null)
             idx.put("dbquery", index(dbQueryMonitorRepo.findAll(), m -> m.getName(), m -> m.getName(), m -> m.getId(), m -> m.getTeamId()));
+        // Nabız: alarm anahtarı izleme ADI (dbquery emsali).
+        if (fams.contains("heartbeat") && heartbeatMonitorRepo != null)
+            idx.put("heartbeat", index(heartbeatMonitorRepo.findAll(), m -> m.getName(), m -> m.getName(), m -> m.getId(), m -> m.getTeamId()));
         return idx;
     }
 
@@ -958,6 +969,7 @@ public class IncidentsController {
         if (type.startsWith("PAGE_"))     return "page";
         if (type.startsWith("SCRIPTED_")) return "scripted";
         if (type.startsWith("DBQUERY_"))  return "dbquery";
+        if (type.startsWith("HEARTBEAT_")) return "heartbeat";
         if ("HTTP_DOWN".equals(type) || "HTTP_SSL".equals(type) || "HTTP_SLOW".equals(type) || "DOMAIN_EXPIRY".equals(type)) return "http";
         return "cert";   // EXPIRY / CHAIN_BROKEN / REVOKED / MISMATCH / ACCESSIBILITY
     }
@@ -970,6 +982,7 @@ public class IncidentsController {
             case "page" -> "page"; case "scripted" -> "scripted";
             case "pagespeed" -> "pagespeed";
             case "dbquery" -> "dbquery";
+            case "heartbeat" -> "heartbeat";
             default -> "dashboard";
         };
     }

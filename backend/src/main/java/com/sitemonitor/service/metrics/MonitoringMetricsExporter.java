@@ -169,6 +169,12 @@ public class MonitoringMetricsExporter {
     /** Sayfa Hızı (2026-11-14, madde 20): izlemeler + izleme başına son ölçüm (iki indeksli sorgu, kurum aileleri turunda). */
     private com.sitemonitor.repository.PageSpeedMonitorRepository pageSpeedMonitorRepo;
     private com.sitemonitor.repository.PageSpeedCheckRepository pageSpeedCheckRepo;
+    // Nabız izleme (2026-12-02) — durum, son başarı yaşı, sinyaller (kurum); alım sonuçları + sessizlik (pod belleği)
+    private com.sitemonitor.repository.HeartbeatMonitorRepository heartbeatMonitorRepo;
+    private com.sitemonitor.repository.HeartbeatEventRepository heartbeatEventRepo;
+    private com.sitemonitor.service.dbquery.HolidayCalendarService holidays;
+    private com.sitemonitor.service.heartbeat.HeartbeatIngestService heartbeatIngest;
+    private com.sitemonitor.service.heartbeat.HeartbeatSweep heartbeatSweep;
     private JdbcTemplate jdbc;
     private WatchdogService watchdog;
     private ClusterScheduleService cluster;
@@ -266,6 +272,11 @@ public class MonitoringMetricsExporter {
     @Autowired(required = false) public void setBaselineConfigRepo(com.sitemonitor.repository.MonitorBaselineConfigRepository v) { this.baselineConfigRepo = v; }
     @Autowired(required = false) public void setPageSpeedMonitorRepo(com.sitemonitor.repository.PageSpeedMonitorRepository v) { this.pageSpeedMonitorRepo = v; }
     @Autowired(required = false) public void setPageSpeedCheckRepo(com.sitemonitor.repository.PageSpeedCheckRepository v) { this.pageSpeedCheckRepo = v; }
+    @Autowired(required = false) public void setHeartbeatMonitorRepo(com.sitemonitor.repository.HeartbeatMonitorRepository v) { this.heartbeatMonitorRepo = v; }
+    @Autowired(required = false) public void setHeartbeatEventRepo(com.sitemonitor.repository.HeartbeatEventRepository v) { this.heartbeatEventRepo = v; }
+    @Autowired(required = false) @Lazy public void setHolidays(com.sitemonitor.service.dbquery.HolidayCalendarService v) { this.holidays = v; }
+    @Autowired(required = false) @Lazy public void setHeartbeatIngest(com.sitemonitor.service.heartbeat.HeartbeatIngestService v) { this.heartbeatIngest = v; }
+    @Autowired(required = false) @Lazy public void setHeartbeatSweep(com.sitemonitor.service.heartbeat.HeartbeatSweep v) { this.heartbeatSweep = v; }
     @Autowired(required = false) public void setJdbc(JdbcTemplate v) { this.jdbc = v; }
     @Autowired(required = false) @Lazy public void setWatchdog(WatchdogService v) { this.watchdog = v; }
     @Autowired(required = false) @Lazy public void setCluster(ClusterScheduleService v) { this.cluster = v; }
@@ -660,6 +671,19 @@ public class MonitoringMetricsExporter {
             if (ps != null) MonitoringMetricsModel.pageSpeed(f, ps, teams, perEntity, maxEntities);
         }
 
+        // Nabız izleme (2026-12-02): izleme + bu turun durumu (HeartbeatEvaluator, tatil takvimiyle) → takım × durum ve
+        // izleme başına son başarı yaşı / çalışma süresi; son 24 sa sinyaller (tek gruplu sorgu). Okunamazsa aile düşer
+        // (source_up = 0) — sahte 0 yok. Depo yoksa kaynak satırı da yazılmaz.
+        if (teams != null && heartbeatMonitorRepo != null) {
+            List<MonitoringMetricsModel.HeartbeatRow> hb = read(sources, "heartbeat", () -> readHeartbeatRows(now));
+            if (hb != null) MonitoringMetricsModel.heartbeats(f, hb, teams, perEntity, maxEntities);
+        }
+        if (heartbeatEventRepo != null) {
+            String hbSince = ISO.format(now.minus(Duration.ofHours(24)));
+            List<Object[]> signals = read(sources, "heartbeat_signals", () -> heartbeatEventRepo.signalCountsSince(hbSince));
+            if (signals != null) MonitoringMetricsModel.heartbeatSignals(f, signals);
+        }
+
         // Envanter sahipleri (alarm sahipliği + sertifika UG takımı) — bir kez okunur
         Map<String, Owners> owners = read(sources, "inventory", () -> {
             if (inventoryRepo == null) return null;
@@ -808,6 +832,7 @@ public class MonitoringMetricsExporter {
         // olamaz), elle kontrol gelen kutusu derinliği küme genelinden (tek COUNT; okunamazsa seri düşer, sahte 0 yok)
         podRuntime(f);
         evalStateMeters(f);
+        heartbeatPodMeters(f);
         Long depth = read(sources, "eval_inbox", () -> inbox == null ? null : Long.valueOf(inbox.depth()));
         if (depth != null) f.add(MonitoringMetricNames.EVAL_INBOX_DEPTH, depth);
         // Veritabanı büyümesi (2026-11-13): 5 dakikalık hesaptan; PostgreSQL değilse ya da okunamazsa seri YOK (sahte 0 yok)
@@ -858,6 +883,7 @@ public class MonitoringMetricsExporter {
         }));
         podRuntime(f);
         evalStateMeters(f);
+        heartbeatPodMeters(f);
         checkJobPodMeters(f);
         certSweepPodMeters(f);
         mergeInto(f, read(sources, "database", () -> {
@@ -1107,6 +1133,52 @@ public class MonitoringMetricsExporter {
             Long skew = sampler.lastClockSkewMs();
             if (skew != null) f.add(MonitoringMetricNames.CLOCK_SKEW, skew / 1000.0);
         }
+    }
+
+    /**
+     * Nabız POD aileleri (2026-12-02, bellekten; okuma hatası olamaz): genel sinyal ucunun bu pod'daki birikimli sonuçları
+     * (alım servisi varsa — her sonuç sıfır dahil) ve alım sessizliği koruması (yalnız kararı TAZE olan pod, yani tarama
+     * lideri yazar; öteki pod'larda seri YOK — bilinmiyor ≠ 0).
+     */
+    void heartbeatPodMeters(Families f) {
+        if (heartbeatIngest != null) {
+            try {
+                MonitoringMetricsModel.heartbeatIngest(f, heartbeatIngest.counters(),
+                        com.sitemonitor.service.heartbeat.HeartbeatIngestService.OUTCOMES);
+            } catch (RuntimeException e) {
+                log.debug("Nabız alım sayaçları okunamadı: {}", e.toString());
+            }
+        }
+        if (heartbeatSweep != null) {
+            try {
+                com.sitemonitor.service.heartbeat.HeartbeatSweep.IngestSilence s = heartbeatSweep.ingestSilence();
+                if (s != null && s.fresh()) f.add(MonitoringMetricNames.HEARTBEAT_INGEST_SILENT, s.silent() ? 1 : 0);
+            } catch (RuntimeException e) {
+                log.debug("Nabız alım sessizliği durumu okunamadı: {}", e.toString());
+            }
+        }
+    }
+
+    /**
+     * Nabız izlemeleri + bu turun durumu. Durum alım / taramanın AYNI kuralıyla ({@code HeartbeatEvaluator.evaluate}) bu
+     * turun anına göre hesaplanır; tatil günleri takvimden (okunamazsa istisna → aile düşer: tatil atlayan izlemenin vadesi
+     * yanlış hesaplanıp sahte "geç" yazılmasın). Nabız izlemesi yoksa takvim okunmaz.
+     */
+    private List<MonitoringMetricsModel.HeartbeatRow> readHeartbeatRows(Instant now) {
+        List<com.sitemonitor.model.HeartbeatMonitor> monitors = heartbeatMonitorRepo.findAllByOrderByNameAsc();
+        List<MonitoringMetricsModel.HeartbeatRow> l = new ArrayList<>();
+        if (monitors.isEmpty()) return l;
+        java.util.Set<java.time.LocalDate> days = holidays == null ? java.util.Set.of() : holidays.days();
+        long nowMs = now.toEpochMilli();
+        for (com.sitemonitor.model.HeartbeatMonitor m : monitors) {
+            if (m == null || m.getId() == null) continue;
+            String state = com.sitemonitor.service.heartbeat.HeartbeatEvaluator
+                    .evaluate(com.sitemonitor.service.heartbeat.HeartbeatEvaluator.of(m), nowMs, days).state();
+            Long age = m.getLastSuccessMs() == null ? null : Math.max(0L, (nowMs - m.getLastSuccessMs()) / 1000L);
+            l.add(new MonitoringMetricsModel.HeartbeatRow(m.getId(), m.getName(), m.getGroupName(), m.getTeamId(), state, age,
+                    m.getLastRunMs()));
+        }
+        return l;
     }
 
     /** Geçici aile kümesini (kaynak tamamen okunduysa) asıl kümeye ekler — yarım okunan kaynak satır bırakmaz. */

@@ -10,7 +10,7 @@
  * Sertifika satırı envanter kimliği taşıyorsa (`monitor_id`, be1) Pano'da alanın SERTİFİKA PENCERESİ açılır
  * (`open=cert`, useCertDeepLink — kartına tıklamakla aynı); kimliksiz eski satır yalnız aramayı süzer (eski davranış).
  */
-const MONITOR_TABS = { DOMAIN: 'domain', HTTP: 'http', PORT: 'port', PING: 'ping', DNS: 'dns', KEYWORD: 'keyword', PAGE: 'page', PAGESPEED: 'pagespeed', SCRIPTED: 'scripted', DBQUERY: 'dbquery' }
+const MONITOR_TABS = { DOMAIN: 'domain', HTTP: 'http', PORT: 'port', PING: 'ping', DNS: 'dns', KEYWORD: 'keyword', PAGE: 'page', PAGESPEED: 'pagespeed', SCRIPTED: 'scripted', DBQUERY: 'dbquery', HEARTBEAT: 'heartbeat' }
 
 export function activityTarget(row) {
   if (!row) return null

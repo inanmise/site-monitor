@@ -852,6 +852,7 @@ public class NocNotificationService {
             if (err != null && !err.toString().isBlank() && !"null".equals(err.toString())) return err.toString();
             return event.getMessage();
         }
+        if (com.sitemonitor.service.EscalationService.isHeartbeat(alertType)) return heartbeatErrorOf(ctx, event);
         if (ctx != null) {
             for (String k : new String[]{"error", "detail", "error_message"}) {
                 Object v = ctx.get(k);
@@ -859,6 +860,33 @@ public class NocNotificationService {
             }
         }
         return event.getMessage();
+    }
+
+    /**
+     * Nabız alarmının 7/24 "Hata" satırı (12. tür, 2026-11-26): taramanın SİSTEM cümlesi (bağlamdaki {@code error}, yoksa
+     * {@code last_error} — ikisi de {@code [HB_…]} önekli sistem metnidir; önek atılır) + işin kendi iletisi
+     * ({@code hb_message} — alımda maskelenmiş, ≤ {@value com.sitemonitor.service.heartbeat.HeartbeatAlarmText#CTX_MESSAGE_MAX},
+     * yalnız FAIL bağlamında). Bağlamın {@code detail} alanı ASLA okunmaz (sabit "nabız" — ve genel kural: ham ayrıntı 7/24'e
+     * gitmez). Anahtar / ipucu bağlamda hiç yoktur. Cümle yoksa saklanan alarm iletisi (o da yalnız sistem cümlesi).
+     */
+    static String heartbeatErrorOf(Map<String, Object> ctx, AlertEvent event) {
+        String sentence = null;
+        if (ctx != null) {
+            for (String k : new String[]{"error", "last_error"}) {
+                Object v = ctx.get(k);
+                if (v == null) continue;
+                String s = com.sitemonitor.service.heartbeat.HeartbeatAlarmText.stripCode(v.toString());
+                if (s != null && !s.isBlank() && !"null".equals(s.trim())) { sentence = s.strip(); break; }
+            }
+        }
+        if (sentence == null && event != null && event.getMessage() != null && !event.getMessage().isBlank())
+            sentence = event.getMessage().strip();
+        Object raw = ctx == null ? null : ctx.get(com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CTX_MESSAGE);
+        String msg = raw == null ? null : raw.toString().strip();
+        if (msg == null || msg.isEmpty() || "null".equals(msg)) return sentence;
+        int max = com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CTX_MESSAGE_MAX;
+        if (msg.length() > max) msg = msg.substring(0, max) + "…";
+        return (sentence == null ? "" : sentence + " — ") + "İşin iletisi: " + msg;
     }
 
     String baseUrl() {

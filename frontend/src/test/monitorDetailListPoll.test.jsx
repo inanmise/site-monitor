@@ -21,13 +21,17 @@ import { api } from '../api/client'
 import PageMonitorPage from '../components/PageMonitorPage.jsx'
 import PageSpeedMonitorPage from '../components/PageSpeedMonitorPage.jsx'
 import DbQueryMonitorPage from '../components/DbQueryMonitorPage.jsx'
+import HeartbeatMonitorPage from '../components/HeartbeatMonitorPage.jsx'
 
 const base = { team_id: 5, team_name: 'Takım A', active: true, checked_at: '2026-09-26T09:00:00', can_edit: true, can_check: true, can_delete: true }
 const PAGES = [
-  // ad, sayfa, liste ucu, satır, "bozuk" durum
+  // ad, sayfa, liste ucu, satır, "bozuk" durum (metin = status alanı; nesne = satıra uygulanan yama)
   ['Page', PageMonitorPage, 'getPageMonitors', { id: 1, name: 'p1', url: 'https://p.example.com/', mode: 'SINGLE', status: 'OK', ...base }, 'DOWN'],
   ['PageSpeed', PageSpeedMonitorPage, 'getPageSpeedMonitors', { id: 1, name: 's1', url: 'https://s.example.com/', status: 'OK', breached_metrics: [], ...base }, 'DOWN'],
   ['DbQuery', DbQueryMonitorPage, 'getDbQueryMonitors', { id: 1, name: 'q1', purpose: 'Sipariş sayısı', profile_id: 3, profile: { id: 3, name: 'Sipariş DB', db_type: 'POSTGRESQL', host: 'db.example.com', port: 5432, database_name: 'orders' }, sql_text: 'SELECT 1', rules: [], status: 'OK', breach_level: 'NONE', last_check: '2026-09-26T09:00:00', ...base }, 'FAIL'],
+  // Nabız izleme (12. tür): durum sunucunun state alanından; kritik açık alarm = kırmızı
+  ['Heartbeat', HeartbeatMonitorPage, 'getHeartbeatMonitors', { id: 1, name: 'h1', purpose: 'Gece yedeği', state: 'UP', has_key: true, key_hint: 'k3Qa', last_success_at: '2026-09-26T09:00:00', last_signal: 'SUCCESS', schedule_mode: 'INTERVAL', interval_seconds: 3600, grace_seconds: 300, allowed_sources: [], ...base },
+    { state: 'LATE', problems: ['LATE'], open_alerts: 1, open_alert_level: 'CRITICAL' }],
 ]
 
 /** Penceredeki durum rozetleri (MonitorStatusBadge `data-status`) — kopya tazelenince değişir. */
@@ -52,7 +56,7 @@ describe.each(PAGES)('%s — ayrıntı penceresi açıkken liste ucu', (name, Pa
     expect(statuses()).not.toContain('down')
 
     // Sunucuda durum bozuldu: bir sonraki liste yanıtı pencereye de yansımalı
-    api.monitoring[listFn].mockResolvedValue({ success: true, data: [{ ...row, status: badStatus }] })
+    api.monitoring[listFn].mockResolvedValue({ success: true, data: [{ ...row, ...(typeof badStatus === 'string' ? { status: badStatus } : badStatus) }] })
     const before = api.monitoring[listFn].mock.calls.length
     await act(async () => { await vi.advanceTimersByTimeAsync(120_000) })
     const calls = api.monitoring[listFn].mock.calls.length - before

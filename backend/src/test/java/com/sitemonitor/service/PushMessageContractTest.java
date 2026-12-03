@@ -279,7 +279,11 @@ class PushMessageContractTest {
                 Map.entry("PAGE_INTEGRITY", "degraded"),
                 Map.entry("DOMAINMON_UNKNOWN", "degraded"),
                 // Veritabanı sorgu kuralı ihlali: sorgu çalıştı (yanıt var), yavaşlık değil — iş kuralı sorunu
-                Map.entry("DBQUERY_THRESHOLD", "degraded"));
+                Map.entry("DBQUERY_THRESHOLD", "degraded"),
+                // Nabız (12. tür, 2026-11-26): zamanlanmış iş alarmı — İŞ alarmı (R7), "yanıt vermiyor" değil
+                Map.entry("HEARTBEAT_LATE", "degraded"),
+                Map.entry("HEARTBEAT_FAIL", "degraded"),
+                Map.entry("HEARTBEAT_OVERRUN", "degraded"));
 
         List<String> wrong = new java.util.ArrayList<>();
         List<String> unmapped = new java.util.ArrayList<>();

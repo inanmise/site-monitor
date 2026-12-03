@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { CheckCircle2, Pencil, RotateCcw, Trash2 } from 'lucide-react'
+import { BellRing, CheckCircle2, Eye, Pencil, RotateCcw, Trash2 } from 'lucide-react'
 import { api } from '../../api/client'
 import { useLanguage, useT } from '../../i18n/index.jsx'
 import { serverFieldErrors } from '../../utils/formErrors.js'
@@ -15,7 +15,12 @@ import { useToast } from '../ui/Toast.jsx'
 import ProblemImages, { serverText } from './ProblemImages.jsx'
 import ProblemIncidentButton, { IncidentChip } from './ProblemIncidentButton.jsx'
 import { SEVERITY_ICON, SeverityToggle, problemNoteProblem } from './ProblemComposer.jsx'
-import { codeOf, istanbulParts, shortDate } from './routineModel.js'
+import { codeOf, istanbulParts, shortDate, thrownResult } from './routineModel.js'
+import { refreshRoutineBadge } from './useRoutineBadge.js'
+import NotifyDialog, { ExternalBadge } from './share/NotifyDialog.jsx'
+import ProblemAssignee from './share/ProblemAssignee.jsx'
+import ProblemComments from './share/ProblemComments.jsx'
+import { hourText, notifiedRows } from './share/shareModel.js'
 
 /** Çözüm notu üst sınırı (sunucu: ≤ 2000). */
 export const RESOLUTION_NOTE_MAX = 2000
@@ -94,6 +99,8 @@ export default function ProblemCard({ teamId, teamName, problem, canWork = false
   const [editSeverity, setEditSeverity] = useState(problem?.severity || 'MEDIUM')
   const [editNote, setEditNote] = useState(problem?.note || '')
   const [editProblem, setEditProblem] = useState(null)
+  const [notifyOpen, setNotifyOpen] = useState(false)
+  const [seenBusy, setSeenBusy] = useState(false)
   const alive = useRef(true)
   const resolveRef = useRef(null)
   const editRef = useRef(null)
@@ -242,6 +249,29 @@ export default function ProblemCard({ teamId, teamName, problem, canWork = false
     toast.error(isUnsureResult(res) ? t('or.prob.unsureDelete') : serverText(res, t, 'or.prob.deleteRefused'), { details: res })
   }
 
+  /** "Gördüm": bu sorunda bana iletilen (bildirim / atama) görülmemiş satırların hepsi işaretlenir. */
+  async function markSeen() {
+    if (seenBusy) return
+    const cur = problemRef.current
+    setSeenBusy(true)
+    let res
+    try { res = await api.oncallRoutines.markSeen({ problem_id: cur.id }) } catch (e) { res = thrownResult(e) } finally {
+      if (alive.current) setSeenBusy(false)
+    }
+    if (res === null) return
+    if (res?.success) {
+      const me = cur.notified
+      const now = new Date().toISOString()
+      cbRef.current.onChange({
+        ...cur, my_unseen: 0,
+        ...(Array.isArray(me) ? { notified: me.map((n) => (n?.is_me && !n.seen_at ? { ...n, seen_at: now } : n)) } : {}),
+      })
+      refreshRoutineBadge({ immediate: true })
+      return
+    }
+    toast.error(serverText(res, t, 'or.inbox.seenFailed'), { details: res })
+  }
+
   const formKeys = (onSubmit, onCancel) => (e) => {
     if (e.isComposing || e.keyCode === 229) return
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); onSubmit() }
@@ -257,6 +287,8 @@ export default function ProblemCard({ teamId, teamName, problem, canWork = false
   const noteId = `${baseId}-note`
   const sevLabelId = `${baseId}-sev`
   const anyBusy = busy != null
+  const notified = notifiedRows(problem)
+  const shareLabel = [problem.task_title || t('or.prob.generalLabel'), note.trim().slice(0, 160)].filter(Boolean).join(' — ')
 
   return (
     <article data-slot="or-problem" data-id={problem.id} data-severity={problem.severity} data-status={problem.status}
@@ -310,6 +342,42 @@ export default function ProblemCard({ teamId, teamName, problem, canWork = false
 
       {problem.incident && (
         <div className="flex min-w-0 flex-wrap items-center gap-2"><IncidentChip incident={problem.incident} /></div>
+      )}
+
+      {Number(problem.my_unseen) > 0 && (
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border border-primary/30 bg-primary/5 px-2.5 py-1.5"
+          data-slot="or-problem-unseen">
+          <span className="text-sm [overflow-wrap:anywhere]">{t('or.share.forYou')}</span>
+          <Button type="button" size="sm" variant="outline" className={ACTION} disabled={seenBusy} data-slot="or-problem-seen" onClick={markSeen}>
+            {seenBusy ? <Spinner /> : <Eye aria-hidden="true" />}{t('or.inbox.seen')}
+          </Button>
+        </div>
+      )}
+
+      <ProblemAssignee teamId={teamId} problem={problem} canWork={!!canWork} onChange={(p) => cbRef.current.onChange(p)} />
+
+      {notified && notified.length > 0 && (
+        <div className="flex min-w-0 flex-col gap-1" data-slot="or-problem-notified">
+          <span className="text-xs font-medium text-muted-foreground">{t('or.share.notifiedLabel')}</span>
+          <ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-1 p-0 text-xs">
+            {notified.map((n) => (
+              <li key={n.key} className="inline-flex min-w-0 flex-wrap items-center gap-1" data-slot="or-problem-notified-person"
+                data-seen={n.seenAt ? 'true' : 'false'}>
+                <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{n.name || t('or.resp.unknownPerson')}</span>
+                {n.external && <ExternalBadge />}
+                <span className="text-muted-foreground">
+                  ({n.kind === 'ASSIGN' ? `${t('or.share.assignedShort')} · ` : ''}
+                  {n.seenAt ? t('or.share.seenAtShort', hourText(n.seenAt) || stampOf(n.seenAt)) : t('or.share.notSeenShort')})
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {Object.prototype.hasOwnProperty.call(problem, 'comment_count') && (
+        <ProblemComments problemId={problem.id} count={problem.comment_count}
+          onCountChange={(n) => { if (n !== problemRef.current.comment_count) cbRef.current.onChange({ ...problemRef.current, comment_count: n }) }} />
       )}
 
       {mode === 'edit' && (
@@ -381,6 +449,12 @@ export default function ProblemCard({ teamId, teamName, problem, canWork = false
               data-slot="or-problem-edit" onClick={startEdit}>
               <Pencil aria-hidden="true" />{t('or.prob.edit')}
             </Button>
+            {!resolved && (
+              <Button type="button" size="sm" variant="ghost" className={ACTION} disabled={anyBusy}
+                data-slot="or-problem-notify" onClick={() => setNotifyOpen(true)}>
+                <BellRing aria-hidden="true" />{t('or.share.notify')}
+              </Button>
+            )}
             {!problem.incident && (
               <ProblemIncidentButton teamId={teamId} teamName={teamName} problem={problem} disabled={anyBusy}
                 onChange={(p) => cbRef.current.onChange(p)} />
@@ -394,6 +468,11 @@ export default function ProblemCard({ teamId, teamName, problem, canWork = false
           </div>
         )}
       </footer>
+      {notifyOpen && (
+        <NotifyDialog open={notifyOpen} onClose={() => setNotifyOpen(false)} teamId={teamId} taskId={problem.task_id || null}
+          source={{ kind: 'PROBLEM', problemId: problem.id }} sourceLabel={shareLabel}
+          onSent={(data) => { if (Number(data?.sent) > 0) cbRef.current.onChange({ ...problemRef.current }) }} />
+      )}
     </article>
   )
 }

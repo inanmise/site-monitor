@@ -87,6 +87,13 @@ public class HolidayCalendarController {
                 log.warn("Tatil takvimi değişikliği Sayfa Hızı izlemelerinin planına işlenemedi — bir sonraki vade hesabında yenilenir: {}",
                         e.getClass().getSimpleName());
             }
+            // Nabız izleme (2026-11-26): tatillerde beklemeyen nabız izlemelerinin beklenen anı yeniden hesaplanır
+            try {
+                if (scheduler != null) scheduler.heartbeatCalendarChanged();
+            } catch (RuntimeException e) {
+                log.warn("Tatil takvimi değişikliği nabız izlemelerine işlenemedi — tarama sonraki turda yeniden hesaplar: {}",
+                        e.getClass().getSimpleName());
+            }
         }
         return ok(view(session));
     }
@@ -140,6 +147,13 @@ public class HolidayCalendarController {
                 if (scheduler != null) scheduler.pageSpeedCalendarChanged();
             } catch (RuntimeException e) {
                 log.warn("Tatil takvimi değişikliği Sayfa Hızı izlemelerinin planına işlenemedi — bir sonraki vade hesabında yenilenir: {}",
+                        e.getClass().getSimpleName());
+            }
+            // Nabız izleme (2026-11-26): tatillerde beklemeyen nabız izlemelerinin beklenen anı yeniden hesaplanır
+            try {
+                if (scheduler != null) scheduler.heartbeatCalendarChanged();
+            } catch (RuntimeException e) {
+                log.warn("Tatil takvimi değişikliği nabız izlemelerine işlenemedi — tarama sonraki turda yeniden hesaplar: {}",
                         e.getClass().getSimpleName());
             }
         }

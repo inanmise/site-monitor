@@ -119,6 +119,13 @@ public class EscalationService {
     private com.sitemonitor.repository.DbConnectionProfileRepository dbConnectionProfileRepo;
     @Autowired(required = false)
     private com.sitemonitor.repository.DbQueryCheckRepository dbQueryCheckRepo;
+    /**
+     * Nabız izlemesi (12. tür, 2026-11-26): alarm / çözüm postasının GÖNDERİM ANINDAKİ canlı değerleri (son başarı, son sinyal,
+     * zamanlama metni; çözümde varış ve gecikme — kimlik izi, ör. kaynak IP, HİÇ). Alan enjeksiyonu + isteğe bağlı: elle kurulan testlerde yoksa posta
+     * alarm anı bağlamıyla gider. Anahtar / ipucu kolonları ASLA okunmaz.
+     */
+    @Autowired(required = false)
+    private com.sitemonitor.repository.HeartbeatMonitorRepository heartbeatMonitorRepo;
 
     /**
      * Takım sessiz saatleri (2026-10-01, onaylı öneri 15) — opt-in erteleme kararı. Alan enjeksiyonu + isteğe bağlı (NOC
@@ -499,6 +506,21 @@ public class EscalationService {
     public static boolean isDbQuery(String t) {
         return TYPE_DBQUERY_FAIL.equals(t) || TYPE_DBQUERY_THRESHOLD.equals(t) || TYPE_DBQUERY_SLOW.equals(t);
     }
+    /**
+     * Nabız izlemesi (12. tür, 2026-11-26): LATE = beklenen sinyal en geç anında gelmedi, FAIL = iş başarısız bildirdi,
+     * OVERRUN = açık çalışma azami süreyi aştı. Üçü de İŞ alarmıdır (R7): kesinti DEĞİL — {@link #DOWN_ALERT_TYPES}'a,
+     * fırtına sayımına, gürültü kesinti listesine ve ağ sınıfına GİRMEZ. Değerler {@code HeartbeatAlarmText.TYPE_*} ile
+     * AYNIDIR (kaynak okuyan {@code MonitorTypeCatalogTest} literal ister). Adlar kalıcıdır.
+     */
+    public static final String TYPE_HEARTBEAT_LATE = "HEARTBEAT_LATE";
+    public static final String TYPE_HEARTBEAT_FAIL = "HEARTBEAT_FAIL";
+    public static final String TYPE_HEARTBEAT_OVERRUN = "HEARTBEAT_OVERRUN";
+    /** Nabız alarm tipleri — taramanın besleme sırası (LATE → FAIL → OVERRUN). */
+    public static final List<String> HEARTBEAT_ALERT_TYPES =
+            List.of(TYPE_HEARTBEAT_LATE, TYPE_HEARTBEAT_FAIL, TYPE_HEARTBEAT_OVERRUN);
+    public static boolean isHeartbeat(String t) {
+        return TYPE_HEARTBEAT_LATE.equals(t) || TYPE_HEARTBEAT_FAIL.equals(t) || TYPE_HEARTBEAT_OVERRUN.equals(t);
+    }
 
     /** İzleme kaynaklı alarm tipleri — kadanslarının sahibi ilgili sweep'lerdir;
      *  cert sweep'inin auto-resolve'u ve startup catch-up bunlara dokunmaz. */
@@ -512,7 +534,8 @@ public class EscalationService {
                    TYPE_PORT_SLOW, TYPE_PING_SLOW,
                    TYPE_PAGE_DOWN, TYPE_PAGE_INTEGRITY, TYPE_SCRIPTED_FAIL, TYPE_SCRIPTED_SLOW,
                    TYPE_PAGESPEED_DOWN, TYPE_PAGESPEED_SLOW,
-                   TYPE_DBQUERY_FAIL, TYPE_DBQUERY_THRESHOLD, TYPE_DBQUERY_SLOW);
+                   TYPE_DBQUERY_FAIL, TYPE_DBQUERY_THRESHOLD, TYPE_DBQUERY_SLOW,
+                   TYPE_HEARTBEAT_LATE, TYPE_HEARTBEAT_FAIL, TYPE_HEARTBEAT_OVERRUN);
 
     /** İzleme türlerinden süre-bitişi ailesi ("N gün kaldı" anlamlı) — {@link #isDurationAlert}. */
     public static final Set<String> EXPIRY_MONITORING_TYPES =
@@ -538,6 +561,10 @@ public class EscalationService {
                    TYPE_PAGE_DOWN, TYPE_SCRIPTED_FAIL, TYPE_PAGESPEED_DOWN,
                    // DBQUERY_FAIL (sorgu çalıştırılamadı) kesintidir; DBQUERY_THRESHOLD (iş kuralı ihlali) ve DBQUERY_SLOW
                    // bilinçli DIŞARIDA — fırtına üyesi olmazlar.
+                   // R7 (2026-11-26): HEARTBEAT_LATE / HEARTBEAT_FAIL / HEARTBEAT_OVERRUN bilinçli DIŞARIDA — nabız İŞ
+                   // alarmıdır (zamanlanmış iş gecikti / başarısız bildirdi / süresini aştı), kesinti değildir: fırtına
+                   // üyesi olmaz, fırtına paydasına sayılmaz. "_FAIL ile biten yeni tür" refleksiyle EKLEMEYİN
+                   // (kapı: HeartbeatNotAnOutageGateTest).
                    TYPE_DBQUERY_FAIL);
 
     /**
@@ -2261,6 +2288,19 @@ public class EscalationService {
         return orphans.size();
     }
 
+    /** Öksüz nabız alarmı temizliği (2026-11-26) — hiçbir nabız izlemesine karşılık gelmeyen açık HEARTBEAT_* alarmlarını
+     *  sessizce kapatır (ad değişimi / silme sonrası). Kimlik = izleme adı (dbquery / k6 emsali). */
+    public int resolveOrphanedHeartbeatAlerts(Set<String> existingNames) {
+        if (existingNames == null) return 0;
+        Set<String> types = Set.copyOf(HEARTBEAT_ALERT_TYPES);
+        Set<String> orphans = orphanAlertKeys(types, existingNames);
+        for (String d : orphans) {
+            resolveOpenAlertsSilently(d, types, "Sistem (öksüz alarm — eşleşen nabız izlemesi yok)");
+        }
+        if (!orphans.isEmpty()) log.info("🧹 Öksüz nabız alarmı temizlendi: {} izleme {}", orphans.size(), orphans);
+        return orphans.size();
+    }
+
     /** Öksüz Domain-izleme alarmı temizliği — hiçbir domain monitörüne karşılık gelmeyen açık
      *  DOMAINMON_* alarmlarını sessizce kapatır (domain rename/silme sonrası). Kimlik = kayıtlı domain. */
     public int resolveOrphanedDomainMonAlerts(Set<String> existingDomains) {
@@ -2750,6 +2790,41 @@ public class EscalationService {
                 + "Bu bir kesinti değildir; süre olağan banda döndüğünde alarm otomatik kapanır.";
     }
 
+    /**
+     * Nabız alarmının iletisi (2026-11-26) — seviye sözcüğü {@link #withLevelWord} ile seviyeden gelir. Gövde taramanın SİSTEM
+     * cümlesidir (bağlamdaki {@code error}, yoksa {@code last_error}; {@code [HB_…]} kod öneki atılır); işin kendi iletisi
+     * ({@code hb_message}), alarm amacı, kaynak IP ya da anahtar BURAYA GİRMEZ — bu ileti alarm akışına, push'a ve webhook'a da
+     * gider. Cümleler ağ sözcüğü içermez (metin işaretiyle sınıflayan eski yollar ağ hatası sanmasın). Bağlam yoksa türün
+     * genel cümlesi.
+     */
+    static String heartbeatMessage(String domain, String alertType, Map<String, Object> ctx) {
+        String sentence = null;
+        if (ctx != null) {
+            for (String k : new String[]{"error", "last_error"}) {
+                Object v = ctx.get(k);
+                if (v == null) continue;
+                String s = com.sitemonitor.service.heartbeat.HeartbeatAlarmText.stripCode(String.valueOf(v));
+                if (s != null && !s.isBlank() && !"null".equalsIgnoreCase(s.trim())) { sentence = s.strip(); break; }
+            }
+        }
+        String fallback;
+        String tail;
+        if (TYPE_HEARTBEAT_FAIL.equals(alertType)) {
+            fallback = "İş başarısız bildirdi";
+            tail = "Bu bir kesinti değildir; iş başarılı sinyal gönderdiğinde alarm otomatik kapanır.";
+        } else if (TYPE_HEARTBEAT_OVERRUN.equals(alertType)) {
+            fallback = "Çalışma azami süreyi aştı";
+            tail = "Bu bir kesinti değildir; iş bitiş sinyali (başarılı ya da başarısız) ya da yeni bir başlangıç sinyali "
+                    + "gönderdiğinde alarm otomatik kapanır.";
+        } else {
+            fallback = "Beklenen sinyal en geç anında gelmedi";
+            tail = "Bu bir kesinti değildir; iş sinyal gönderdiğinde (başarılı ya da başarısız) alarm otomatik kapanır.";
+        }
+        String body = sentence != null ? sentence : fallback;
+        while (body.endsWith(".")) body = body.substring(0, body.length() - 1);
+        return "YÜKSEK: " + domain + " (zamanlanmış iş) — " + body + ". " + tail;
+    }
+
     /** UTC ISO damgayı "gg.aa SS:dd" (Europe/Istanbul) kısa biçime çevirir; bozuksa olduğu gibi. */
     private static String formatIstanbulShort(String iso) {
         try {
@@ -3016,6 +3091,11 @@ public class EscalationService {
                 return "YÜKSEK: " + domain + " veritabanı sorgusu çalışıyor ANCAK YAVAŞ" +
                         (ms != null ? " — " + ms + " ms" : "") + (th != null ? " (eşik " + th + " ms)" : "") + ". " +
                         "Sorgu süresi eşiğin altına indiğinde alarm otomatik kapanır.";
+            }
+            case TYPE_HEARTBEAT_LATE, TYPE_HEARTBEAT_FAIL, TYPE_HEARTBEAT_OVERRUN -> {
+                // Nabız (2026-11-26): YALNIZ sistem cümlesi — işin kendi iletisi (hb_message) iletiye GİRMEZ. Bu ileti alarm
+                // akışının gövdesine, push'un {neden}'ine ve webhook'a da gider; iş metni yalnız sahip / 7/24 postasında.
+                return heartbeatMessage(domain, alertType, ctx);
             }
             case TYPE_DOMAIN_EXPIRY -> {
                 Object dom = ctx.getOrDefault("domain", domain);
@@ -3411,6 +3491,8 @@ public class EscalationService {
             }
             // Veritabanı sorgu çözümünde CANLI güncel değerler (2026-10-31): son çalıştırmanın kural sonuçları.
             if (isDbQuery(event.getAlertType())) certContext = withDbQueryResolvedValues(certContext);
+            // Nabız çözümünde CANLI güncel değerler (2026-11-26): son sinyalin varışı ve gecikmesi (izleme satırından).
+            if (isHeartbeat(event.getAlertType())) certContext = withHeartbeatResolvedValues(certContext, event.getAlertType());
         } else if (MONITORING_ALERT_TYPES.contains(event.getAlertType())) {
             certContext = null;
         } else {
@@ -3769,6 +3851,7 @@ public class EscalationService {
         } catch (Exception ignore) { /* takım adı yalnız etiket */ }
         if (event.getCreatedAt() != null) mailCtx.putIfAbsent("first_alert_at", event.getCreatedAt());
         if (event.getId() != null) mailCtx.put("alert_event_id", event.getId());
+        if (isHeartbeat(type)) withHeartbeatLiveValues(mailCtx);   // nabız: gönderim anındaki son sinyal / başarı
         Integer freshDays = toInt(mailCtx.get("days_remaining"));
         Integer days = freshDays != null ? freshDays : event.getDaysRemaining();
 
@@ -4217,6 +4300,132 @@ public class EscalationService {
         return withDbQueryMask(out, monitorId);
     }
 
+    // ── Nabız (12. tür, 2026-11-26) — posta anının canlı değerleri ─────────────────────────────────────────────────────
+
+    /** Çözüm postasının nabız anahtarları (çözüm ANINDA izleme satırından — alarm anı anlık görüntüsü DEĞİL). */
+    static final String CTX_HB_RESOLVED_SIGNAL = "resolved_hb_signal", CTX_HB_RESOLVED_ARRIVAL = "resolved_hb_arrival_at",
+            CTX_HB_RESOLVED_LATE_BY = "resolved_hb_late_by_seconds";
+
+    /** Bağlamdaki nabız izleme kimliği; yoksa null. */
+    private static Long heartbeatMonitorId(Map<String, Object> ctx) {
+        Object v = ctx == null ? null : ctx.get("monitor_id");
+        if (v instanceof Number n) return n.longValue();
+        if (v != null) {
+            String t = String.valueOf(v).trim();
+            if (t.matches("[0-9]{1,18}")) return Long.parseLong(t);
+        }
+        return null;
+    }
+
+    /** Bağlam zaman değeri → epoch ms: sayı (epoch ms), UTC ISO ({@code yyyy-MM-dd'T'HH:mm:ss}, Z'li ya da Z'siz); yoksa null. */
+    static Long heartbeatCtxMs(Object v) {
+        if (v == null) return null;
+        if (v instanceof Number n) return n.longValue();
+        String s = String.valueOf(v).trim();
+        if (s.isEmpty() || "null".equalsIgnoreCase(s)) return null;
+        if (s.matches("[0-9]{10,15}")) return Long.parseLong(s);
+        try { return Instant.parse(s).toEpochMilli(); } catch (Exception ignore) { /* Z'siz olabilir */ }
+        try { return LocalDateTime.parse(s.replace(' ', 'T')).toInstant(ZoneOffset.UTC).toEpochMilli(); }
+        catch (Exception ignore) { return null; }
+    }
+
+    /**
+     * Alarm / eskalasyon / yeniden uyarı / elle gönderim / zamanlı eskalasyon adımı postasının CANLI nabız değerleri: izlemenin
+     * amacı, zamanlama metni, son başarı, son sinyal — GÖNDERİM ANINDAKİ izleme satırından (günler sonraki yeniden uyarı da güncel
+     * durumu söyler). Beklenen / en geç an ve kaçırılan dönem alarm anı bağlamından kalır. Anahtar, anahtar ipucu ve işin iletisi
+     * BURADAN EKLENMEZ (ileti yalnız FAIL alarmının kendi bağlamında, alımda maskelenmiş). Kimlik izi (kaynak IP, tarayıcı —
+     * {@code IdentityMask.FIELDS}) postaya HİÇ girmez (koordinatör kararı 2026-12-03: posta takıma gider, iz yalnız global yönetici
+     * + AUDIT'e görünür): eski bir bağlamda kalmış olsa da silinir. Okunamazsa bağlam (iz alanları atılmış) olduğu gibi kalır.
+     */
+    void withHeartbeatLiveValues(Map<String, Object> ctx) {
+        if (ctx == null) return;
+        stripHeartbeatIdentityTrace(ctx);
+        if (heartbeatMonitorRepo == null) return;
+        Long id = heartbeatMonitorId(ctx);
+        if (id == null) return;
+        try {
+            com.sitemonitor.model.HeartbeatMonitor m = heartbeatMonitorRepo.findById(id).orElse(null);
+            if (m == null) return;
+            if (m.getPurpose() != null && !m.getPurpose().isBlank()) ctx.put("purpose", m.getPurpose().strip());
+            try {
+                ctx.put("schedule_text", com.sitemonitor.service.heartbeat.HeartbeatAlarmText.scheduleText(
+                        com.sitemonitor.service.heartbeat.HeartbeatSchedule.specOf(m)));
+            } catch (Exception ignore) { /* zamanlama okunamazsa alarm anı metni kalır */ }
+            if (m.getLastSuccessMs() != null)
+                ctx.put("last_success_at", com.sitemonitor.service.heartbeat.HeartbeatAlarmText.iso(m.getLastSuccessMs()));
+            if (m.getLastSignal() != null) ctx.put("last_signal", m.getLastSignal());
+        } catch (Exception e) {
+            log.debug("Nabız postası canlı değerleri okunamadı (izleme #{}): {}", id, e.toString());
+        }
+    }
+
+    /**
+     * Nabız postası bağlamından kimlik izi alanlarını atar ({@code IdentityMask.FIELDS}: kaynak IP, tarayıcı, konum …). Posta
+     * şablonu bunları zaten okumaz; bu, eski bir pod'un ya da gelecekteki bir satırın bağlama koyduğu izin de postaya
+     * girmemesinin ikinci kilididir.
+     */
+    static void stripHeartbeatIdentityTrace(Map<String, Object> ctx) {
+        if (ctx == null) return;
+        try {
+            ctx.keySet().removeAll(com.sitemonitor.controller.IdentityMask.FIELDS);
+        } catch (UnsupportedOperationException ignore) { /* değişmez harita: kopya üzerinden çalışan yollar ayrıca atar */ }
+    }
+
+    /**
+     * Çözüm postasının "ne oldu da kapandı" değerleri (izleme satırından, çözüm anında): kapanışı getiren sinyal ve varış anı,
+     * LATE için beklenen ana göre gecikme. Yalnız sinyal alarm anından SONRA geldiyse yazılır — duraklatma / silme / zamanlama
+     * değişikliğiyle kapanan alarmda eski bir sinyal "varış" sanılmaz. Okunamazsa bağlam aynen döner.
+     */
+    Map<String, Object> withHeartbeatResolvedValues(Map<String, Object> ctx, String alertType) {
+        if (ctx == null || !isHeartbeat(alertType)) return ctx;
+        // Kimlik izi çözüm postasına da girmez (2026-12-03) — paylaşılan haritayı değiştirmemek için kopya üzerinde.
+        ctx = new LinkedHashMap<>(ctx);
+        stripHeartbeatIdentityTrace(ctx);
+        if (heartbeatMonitorRepo == null) return ctx;
+        Long id = heartbeatMonitorId(ctx);
+        if (id == null) return ctx;
+        try {
+            com.sitemonitor.model.HeartbeatMonitor m = heartbeatMonitorRepo.findById(id).orElse(null);
+            if (m == null) return ctx;
+            Map<String, Object> out = new LinkedHashMap<>(ctx);
+            Long terminal = m.getLastTerminalMs();
+            Long success = m.getLastSuccessMs();
+            String signal = null;
+            Long arrival = null;
+            if (TYPE_HEARTBEAT_FAIL.equals(alertType)) {
+                // FAIL alarmı: kapanışı getiren sonraki BAŞARILI sinyal (son başarısızlıktan sonra).
+                if (success != null && (m.getLastFailMs() == null || success > m.getLastFailMs())) {
+                    signal = "SUCCESS";
+                    arrival = success;
+                }
+            } else if (TYPE_HEARTBEAT_OVERRUN.equals(alertType)) {
+                // OVERRUN alarmı: açık çalışmanın başlangıcından SONRA gelen bitiş sinyali ya da yeni başlangıç.
+                Long runStarted = heartbeatCtxMs(ctx.get("run_started_at"));
+                if (runStarted != null && terminal != null && terminal > runStarted) {
+                    arrival = terminal;
+                    signal = terminal.equals(success) ? "SUCCESS" : "FAIL";
+                } else if (runStarted != null && m.getLastStartMs() != null && m.getLastStartMs() > runStarted) {
+                    arrival = m.getLastStartMs();
+                    signal = "START";
+                }
+            } else {
+                // LATE alarmı: beklenen andan SONRA gelen bitiş sinyali (başarılı ya da başarısız) — gecikme beklenen ana göre.
+                Long expected = heartbeatCtxMs(ctx.get("expected_at"));
+                if (expected != null && terminal != null && terminal > expected) {
+                    arrival = terminal;
+                    signal = terminal.equals(success) ? "SUCCESS" : "FAIL";
+                    out.put(CTX_HB_RESOLVED_LATE_BY, (terminal - expected) / 1000L);
+                }
+            }
+            if (arrival == null) return ctx;
+            out.put(CTX_HB_RESOLVED_SIGNAL, signal);
+            out.put(CTX_HB_RESOLVED_ARRIVAL, com.sitemonitor.service.heartbeat.HeartbeatAlarmText.iso(arrival));
+            return out;
+        } catch (Exception e) {
+            return ctx;   // zenginleştirilemezse posta alarm anı bağlamıyla gider
+        }
+    }
+
     /**
      * dbq2 inceleme O2: maskeli kolon ölçüsünü çözüm postasında da gizler (alarm anı özeti + güncel değerler); izleme
      * okunamazsa temkinli (her ölçü maskeli). Maskeli kural yoksa {@code ctx} aynen döner.
@@ -4439,6 +4648,8 @@ public class EscalationService {
         // Olay kimliği: e-postadaki "Olay detayını görüntüle / Olaya yorum yap" derin linklerini besler.
         // put (putIfAbsent DEĞİL): saklanmış eski bir anlık görüntüdeki bayat kimlik canlı olayı ezmesin.
         if (alertEventId != null) enrichedCtx.put("alert_event_id", alertEventId);
+        // Nabız (2026-11-26): son başarı / son sinyal / zamanlama metni GÖNDERİM ANINDAKİ izleme satırından; kimlik izi (kaynak IP) atılır.
+        if (isHeartbeat(alertType)) withHeartbeatLiveValues(enrichedCtx);
         // Envanter bağlamı — YALNIZ sertifika alarmlarında. Sertifikayı kimin nasıl yenileyeceğini
         // belirleyen operasyonel bayraklar (Netscaler/WAF/sunucuda değiştirilecek...) ve takımın kendi
         // yazdığı değişiklik süreci maile taşınır; alarmı alan kişi envanteri açmadan ne yapacağını görür.
@@ -4503,6 +4714,9 @@ public class EscalationService {
             case TYPE_DBQUERY_FAIL  -> "Veritabanı Sorgu Hatası";
             case TYPE_DBQUERY_THRESHOLD -> "Veritabanı Sorgu Eşiği";
             case TYPE_DBQUERY_SLOW  -> "Veritabanı Yavaş Sorgu";
+            case TYPE_HEARTBEAT_LATE    -> "Zamanlanmış İş Gecikti";
+            case TYPE_HEARTBEAT_FAIL    -> "Zamanlanmış İş Başarısız";
+            case TYPE_HEARTBEAT_OVERRUN -> "Zamanlanmış İş Süresini Aştı";
             case TYPE_DOMAIN_EXPIRY -> "Domain Süre Bitişi";
             case TYPE_DOMAINMON_EXPIRY  -> "Alan Adı Süre Bitişi";
             case TYPE_DOMAINMON_UNKNOWN -> "Alan Adı Veri Yok";
@@ -4530,6 +4744,9 @@ public class EscalationService {
             case TYPE_DBQUERY_FAIL  -> "Veritabanı sorgusu çalıştırılamadı";
             case TYPE_DBQUERY_THRESHOLD -> "Veritabanı sorgu kuralı ihlal edildi";
             case TYPE_DBQUERY_SLOW  -> "Veritabanı sorgusu yavaş";
+            case TYPE_HEARTBEAT_LATE    -> "Zamanlanmış iş sinyali gecikti";
+            case TYPE_HEARTBEAT_FAIL    -> "Zamanlanmış iş başarısız bildirdi";
+            case TYPE_HEARTBEAT_OVERRUN -> "Zamanlanmış iş süresini aştı";
             case TYPE_KEYWORD_CHANGED -> "Sayfa içeriği temelden farklı";
             case TYPE_DOMAINMON_UNKNOWN -> "Alan adı kayıt verisi alınamadı";
             case TYPE_DOMAINMON_STATUS  -> "Alan adı durum kodu uyarısı";
@@ -5302,6 +5519,7 @@ public class EscalationService {
             case "pagespeed" -> TYPE_PAGESPEED_DOWN;
             case "scripted" -> TYPE_SCRIPTED_FAIL;
             case "dbquery" -> TYPE_DBQUERY_FAIL;
+            case "heartbeat" -> TYPE_HEARTBEAT_LATE;
             default -> null;
         };
     }
@@ -5916,6 +6134,8 @@ public class EscalationService {
             case TYPE_DBQUERY_SLOW -> "YÜKSEK: " + domain +
                     " veritabanı sorgusu çalışıyor ancak süresi yavaş sorgu eşiğini aştı. " +
                     "Süre eşiğin altına indiğinde alarm otomatik kapanacaktır.";
+            // Nabız (12. tür, 2026-11-26): bağlamsız yeniden gönderim / eskalasyon adımı yedeği — sertifika metnine düşmez.
+            case TYPE_HEARTBEAT_LATE, TYPE_HEARTBEAT_FAIL, TYPE_HEARTBEAT_OVERRUN -> heartbeatMessage(domain, alertType, null);
             case TYPE_HTTP_SSL -> "YÜKSEK: " + domain +
                     " için TLS sertifikası hata veriyor ya da süresi dolmak üzere. " +
                     "Sertifika düzeldiğinde alarm otomatik kapanır.";
@@ -6030,6 +6250,9 @@ public class EscalationService {
                 case TYPE_DBQUERY_FAIL  -> "Veritabanı Sorgu Hatası";
                 case TYPE_DBQUERY_THRESHOLD -> "Veritabanı Sorgu Eşiği";
                 case TYPE_DBQUERY_SLOW  -> "Veritabanı Yavaş Sorgu";
+                case TYPE_HEARTBEAT_LATE    -> "Zamanlanmış İş Gecikmesi";
+                case TYPE_HEARTBEAT_FAIL    -> "Zamanlanmış İş Hatası";
+                case TYPE_HEARTBEAT_OVERRUN -> "Zamanlanmış İş Süre Aşımı";
                 case TYPE_DOMAIN_EXPIRY -> "Domain Süre Bitişi";
                 case TYPE_DOMAINMON_EXPIRY  -> "Alan Adı Süre Bitişi";
                 case TYPE_DOMAINMON_UNKNOWN -> "Alan Adı Veri Yok";
@@ -6119,7 +6342,15 @@ public class EscalationService {
                                  "ps_thresholds", "ps_phases", "ps_partial", "heavy_rows", "heavy_total",
                                  // H paketi (2026-11-26, deneyim 1–2): erişilebilirlik alarmının ENVANTER kimliği — çözüm /
                                  // yeniden gönderim postasının "Site Monitor'de Görüntüle" bağlantısı Durum İzleme satırını açar.
-                                 "inventory_id");
+                                 "inventory_id",
+                                 // Nabız (12. tür, 2026-11-26): HeartbeatAlarmText.CTX_KEYS — "purpose", "duration_ms" yukarıda zaten
+                                 // var. İşin iletisi (hb_message) yalnız FAIL bağlamında, alımda maskelenmiş, ≤ 200; anahtar / ipucu
+                                 // HİÇBİR bağlam anahtarında yoktur (kapı: HeartbeatAlertMailTest). Son kaynak IP / tarayıcı
+                                 // (kimlik izi, IdentityMask) ne bağlamda ne postada yer alır (2026-12-03): saklanan context_json
+                                 // alarm uçlarında maskesiz döner, posta ise takıma gider.
+                                 "hb_state", "expected_at", "deadline_at", "last_success_at", "last_signal", "missed_periods",
+                                 "schedule_text", "run_started_at", "max_runtime_seconds", "exit_code", "hb_message",
+                                 "late_by_seconds", "run_id");
 
     private String snapshotContext(Map<String, Object> ctx) {
         if (ctx == null) return null;
@@ -6220,7 +6451,9 @@ public class EscalationService {
                 || TYPE_HTTP_DOWN.equals(alertType) || TYPE_HTTP_SSL.equals(alertType) || TYPE_HTTP_SLOW.equals(alertType)
                 || TYPE_DOMAIN_EXPIRY.equals(alertType)
                 || isDomainMon(alertType) || isKeywordAux(alertType) || isPage(alertType) || isScripted(alertType)
-                || isPageSpeed(alertType) || isDbQuery(alertType);
+                || isPageSpeed(alertType) || isDbQuery(alertType)
+                // Nabız (2026-11-26): takım YALNIZ olaydan (izlemenin takımı) — envanterin UG takımı hiçbir zaman alıcı değil.
+                || isHeartbeat(alertType);
     }
 
     /**

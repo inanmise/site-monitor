@@ -150,6 +150,27 @@ public final class MonitoringMetricNames {
     /** Son ölçümde ilgili eşiği aşan ETKİN sayfa hızı izlemesi sayısı, takım ve ölçüye göre (sıfırlar dahil). */
     public static final String PAGESPEED_BREACHES = "sitemonitor.pagespeed.breaches";
 
+    // ── Nabız izleme (2026-12-02, 12. tür) — durum, son başarı yaşı, sinyaller, alım ─────────────────────────────────────
+    /** Nabız izlemeleri takım ve duruma göre ({@code HeartbeatEvaluator.STATES} küçük harf; sıfırlar dahil). */
+    public static final String HEARTBEAT_MONITORS = "sitemonitor.heartbeat.monitors";
+    /** İzleme başına son başarılı sinyalin yaşı (sn). Hiç başarı yok / duraklatılmış / anahtarsız → YOK (bilinmiyor ≠ 0). */
+    public static final String HEARTBEAT_LAST_SUCCESS_AGE = "sitemonitor.heartbeat.last.success.age.seconds";
+    /** İzleme başına son çalışmanın süresi (ms; eşleşen START'tan). Bilinmiyorsa YOK. */
+    public static final String HEARTBEAT_RUN_DURATION = "sitemonitor.heartbeat.run.duration.ms";
+    /** Son 24 sa kaydedilen nabız olayları, sinyale göre ({@code SUCCESS | FAIL | START | MISSED | OVERRUN}; sıfırlar dahil; KÜME). */
+    public static final String HEARTBEAT_SIGNALS = "sitemonitor.heartbeat.signals.24h";
+    /**
+     * Alım sessizliği koruması: 1 tutuyor, 0 tutmuyor — yalnız kararı TAZE olan pod (tarama lideri) yazar; öteki pod'larda
+     * YOK. POD ailesi (karar liderin belleğinde; yalnız POD ailesi yayan lider turunda da yayılsın diye) — panoda {@code max}.
+     */
+    public static final String HEARTBEAT_INGEST_SILENT = "sitemonitor.heartbeat.ingest.silent";
+    /**
+     * Bu pod'un açılıştan beri genel sinyal ucu sonuçları, sonuca göre ({@code HeartbeatIngestService.OUTCOMES}; birikimli —
+     * gauge, {@code _total} son eki YOK: Prometheus istemcisi o son eki gauge adından keserdi). Panoda {@code rate()} /
+     * {@code increase()} (pod yeniden başlayınca sıfırlanır — sayaç sıfırlanması gibi işlenir).
+     */
+    public static final String HEARTBEAT_INGEST = "sitemonitor.heartbeat.ingest.outcomes";
+
     // ── Dinamik taban çizgisi (2026-11-12) — benimseme ───────────────────────────────────────────────────────────────
     /** Dinamik taban çizgisi (yanıt-süresi anomalisi) AÇIK izleme sayısı, türe göre (kurum geneli; 7 tür, sıfır dahil). */
     public static final String BASELINE_ENABLED = "sitemonitor.baseline.enabled.monitors";
@@ -264,6 +285,20 @@ public final class MonitoringMetricNames {
         l.add(new Def(PAGESPEED_BREACHES, Scope.AGGREGATE, List.of("team", "team_id", "metric"),
                 "Active page speed monitors whose last measurement went over the threshold, per team and metric (LOAD, TTFB, SIZE, "
                         + "REQUESTS, MINSIZE, JS, IMG, FONT, THIRD; zeros included)"));
+        // Nabız izleme (2026-12-02)
+        l.add(new Def(HEARTBEAT_MONITORS, Scope.AGGREGATE, List.of("team", "team_id", "state"),
+                "Heartbeat monitors per team and state (paused, no_key, failed, overrun, late, running, waiting, up; zeros included)"));
+        l.add(new Def(HEARTBEAT_LAST_SUCCESS_AGE, Scope.ENTITY, MONITOR_LABELS,
+                "Seconds since the last successful heartbeat signal; absent when the monitor is paused, has no key or never succeeded"));
+        l.add(new Def(HEARTBEAT_RUN_DURATION, Scope.ENTITY, MONITOR_LABELS,
+                "Duration of the last finished run (paired with its start signal) in milliseconds; absent when unknown"));
+        l.add(new Def(HEARTBEAT_SIGNALS, Scope.CLUSTER, List.of("signal"),
+                "Heartbeat events recorded in the last 24 hours by signal (SUCCESS, FAIL, START, MISSED, OVERRUN; zeros included)"));
+        l.add(new Def(HEARTBEAT_INGEST_SILENT, Scope.POD, List.of(),
+                "1 while the heartbeat ingestion-silence guard holds on the sweep leader (new late alerts withheld), 0 when not; absent on other pods"));
+        l.add(new Def(HEARTBEAT_INGEST, Scope.POD, List.of("outcome"),
+                "Public heartbeat endpoint outcomes on this pod since it started (accepted, duplicate, unauthorized, key_missing, "
+                        + "key_in_url, source_denied, rate_limited, bad_request, too_large, disabled, error)"));
         // Alarmlar
         l.add(new Def(ALERTS_OPEN, Scope.AGGREGATE,
                 List.of("family", "alert_type", "team", "team_id", "ug_team", "ug_team_id", "level", "acknowledged"),

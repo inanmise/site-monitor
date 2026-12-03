@@ -3,6 +3,7 @@ package com.sitemonitor.controller;
 import com.sitemonitor.config.GlobalExceptionHandler;
 import com.sitemonitor.model.CertificateInventory;
 import com.sitemonitor.model.DbQueryMonitor;
+import com.sitemonitor.model.HeartbeatMonitor;
 import com.sitemonitor.model.HttpMonitor;
 import com.sitemonitor.model.NotificationGroup;
 import com.sitemonitor.model.PageSpeedMonitor;
@@ -10,6 +11,7 @@ import com.sitemonitor.model.PortMonitor;
 import com.sitemonitor.model.Team;
 import com.sitemonitor.repository.CertificateInventoryRepository;
 import com.sitemonitor.repository.DbQueryMonitorRepository;
+import com.sitemonitor.repository.HeartbeatMonitorRepository;
 import com.sitemonitor.repository.HttpMonitorRepository;
 import com.sitemonitor.repository.NotificationGroupRepository;
 import com.sitemonitor.repository.PageSpeedMonitorRepository;
@@ -68,6 +70,7 @@ class MonitorBulkEditControllerTest {
     @Mock PageSpeedMonitorRepository pageSpeedRepo;
     @Mock PortMonitorRepository portRepo;
     @Mock DbQueryMonitorRepository dbQueryRepo;
+    @Mock HeartbeatMonitorRepository heartbeatRepo;
     @Mock CertificateInventoryRepository inventoryRepo;
     @Mock NotificationGroupRepository groupRepo;
     @Mock TeamRepository teamRepo;
@@ -85,6 +88,7 @@ class MonitorBulkEditControllerTest {
         controller.pageSpeedRepo = pageSpeedRepo;
         controller.portRepo = portRepo;
         controller.dbQueryRepo = dbQueryRepo;
+        controller.heartbeatRepo = heartbeatRepo;
         controller.inventoryRepo = inventoryRepo;
         controller.groupRepo = groupRepo;
         controller.teamRepo = teamRepo;
@@ -101,6 +105,7 @@ class MonitorBulkEditControllerTest {
         when(monitoring.updatePageSpeed(anyLong(), anyMap(), any())).thenReturn(ResponseEntity.ok(Map.of("success", true)));
         when(monitoring.updatePort(anyLong(), anyMap(), any())).thenReturn(ResponseEntity.ok(Map.of("success", true)));
         when(monitoring.updateDbQuery(anyLong(), anyMap(), any())).thenReturn(ResponseEntity.ok(Map.of("success", true)));
+        when(monitoring.updateHeartbeat(anyLong(), anyMap(), any())).thenReturn(ResponseEntity.ok(Map.of("success", true)));
     }
 
     private static HttpMonitor http(long id, long team, int interval, String tags) {
@@ -260,6 +265,32 @@ class MonitorBulkEditControllerTest {
                 .andExpect(jsonPath("$.data.results[0].status").value("done"))
                 .andExpect(jsonPath("$.data.results[0].name").value("db.example.com:5432"))
                 .andExpect(jsonPath("$.data.results[0].team_id").value(5));
+    }
+
+    @Test
+    @DisplayName("nabız: snake_case anahtar (tel sözleşmesi); CRON tanımlı izlemede aralık 'schedule_cron'; 7 güne kadar aralık uygulanır")
+    void heartbeatWireAndCron() throws Exception {
+        HeartbeatMonitor plain = new HeartbeatMonitor();
+        plain.setId(1L); plain.setName("Gece yedeği"); plain.setTeamId(5L); plain.setIntervalSeconds(3600);
+        HeartbeatMonitor cron = new HeartbeatMonitor();
+        cron.setId(2L); cron.setName("Ay sonu kapanışı"); cron.setTeamId(5L); cron.setIntervalSeconds(86_400);
+        cron.setScheduleMode(HeartbeatMonitor.MODE_CRON); cron.setCronExpression("0 2 1 * *");
+        when(heartbeatRepo.findById(1L)).thenReturn(Optional.of(plain));
+        when(heartbeatRepo.findById(2L)).thenReturn(Optional.of(cron));
+        call(admin, "{\"type\":\"heartbeat\",\"action\":\"interval\",\"ids\":[1,2],\"interval_seconds\":604800}")
+                .andExpect(jsonPath("$.data.results[0].status").value("done"))
+                .andExpect(jsonPath("$.data.results[1].reason").value("schedule_cron"));
+        verify(monitoring).updateHeartbeat(eq(1L), eq(Map.of("interval_seconds", 604800)), any());
+        verify(monitoring, never()).updateHeartbeat(eq(2L), anyMap(), any());
+
+        call(admin, "{\"type\":\"heartbeat\",\"action\":\"channels\",\"ids\":[1],\"notify_email\":false}")
+                .andExpect(jsonPath("$.data.results[0].status").value("done"));
+        verify(monitoring).updateHeartbeat(eq(1L), eq(Map.of("notify_email", false)), any());
+
+        call(admin, "{\"type\":\"heartbeat\",\"action\":\"alert_level\",\"ids\":[2],\"alert_level\":\"CRITICAL\"}")
+                .andExpect(jsonPath("$.data.results[0].status").value("done"));
+        verify(monitoring).updateHeartbeat(eq(2L), eq(Map.of("alert_level", "CRITICAL")), any());
+        assertThat(MonitorBulkEditController.wire("heartbeat", Map.of("tags", "a,b"))).isEqualTo(Map.of("tags", "a,b"));
     }
 
     @Test

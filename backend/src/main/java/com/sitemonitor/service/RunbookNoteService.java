@@ -43,6 +43,7 @@ public class RunbookNoteService {
             case "page"      -> "PAGE";
             case "pagespeed" -> "PAGESPEED";
             case "dbquery"   -> "DBQUERY";     // hedef = izleme adı (alarm anahtarı, SCRIPTED gibi)
+            case "heartbeat" -> "HEARTBEAT";   // nabız (12. tür): hedef = izleme adı (alarm anahtarı)
             case "scripted"  -> "SCRIPTED";
             case "port"      -> "PORT";
             default          -> null;   // cert ailesi: rehber yüzeyi yok

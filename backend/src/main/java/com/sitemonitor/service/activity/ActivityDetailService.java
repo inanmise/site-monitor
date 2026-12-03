@@ -98,7 +98,7 @@ public class ActivityDetailService {
     /** Değişiklik kaydı taşıyabilen eylemler (eski satırda yaklaşık eşleme). */
     static final Set<String> CHANGE_ACTIONS = Set.of("CREATED", ActivityLogService.ACTION_CONFIG_CHANGED, "DELETED",
             ActivityLogService.ACTION_PAUSED, ActivityLogService.ACTION_RESUMED);
-    /** Uçtan uca tanılaması olan türler (dbquery'de yok). */
+    /** Uçtan uca tanılaması olan türler (dbquery'de ve nabızda yok — nabızda sınanacak bir hedef yok, iş sinyal gönderir). */
     static final Set<String> DIAGNOSABLE = Set.of(ActivityLogService.HTTP, ActivityLogService.KEYWORD, ActivityLogService.PING,
             ActivityLogService.PORT, ActivityLogService.DNS, ActivityLogService.PAGE, ActivityLogService.PAGESPEED,
             ActivityLogService.SCRIPTED, ActivityLogService.DOMAIN, ActivityLogService.CERT, ActivityLogService.UPTIME);
@@ -108,7 +108,8 @@ public class ActivityDetailService {
             Map.entry(ActivityLogService.PORT, "port"), Map.entry(ActivityLogService.PING, "ping"),
             Map.entry(ActivityLogService.DNS, "dns"), Map.entry(ActivityLogService.KEYWORD, "keyword"),
             Map.entry(ActivityLogService.PAGE, "page"), Map.entry(ActivityLogService.PAGESPEED, "pagespeed"),
-            Map.entry(ActivityLogService.SCRIPTED, "scripted"), Map.entry(ActivityLogService.DBQUERY, "dbquery"));
+            Map.entry(ActivityLogService.SCRIPTED, "scripted"), Map.entry(ActivityLogService.DBQUERY, "dbquery"),
+            Map.entry(ActivityLogService.HEARTBEAT, "heartbeat"));
 
     /**
      * Tür → kontrol varlığı (JPQL adı) + anahtar biçimi. Sabit metinler — kullanıcı girdisi sorguya HİÇ girmez (yalnız
@@ -124,6 +125,9 @@ public class ActivityDetailService {
         PAGESPEED("PageSpeedCheck", com.sitemonitor.model.PageSpeedCheck.class, "pagespeed_checks", Key.MONITOR, "pagespeed"),
         SCRIPTED("ScriptedCheck", com.sitemonitor.model.ScriptedCheck.class, "scripted_checks", Key.MONITOR, "scripted"),
         DBQUERY("DbQueryCheck", com.sitemonitor.model.DbQueryCheck.class, "dbquery_checks", Key.MONITOR, "dbquery"),
+        /** Nabız olayı (2026-11-26): zaman kolonu {@code received_at} — dizin {@code idx_hbe_mon_recv (monitor_id, received_at)}. */
+        HEARTBEAT("HeartbeatEvent", com.sitemonitor.model.HeartbeatEvent.class, "heartbeat_events", Key.MONITOR, "heartbeat",
+                "receivedAt", "received_at"),
         DOMAIN("DomainCheck", com.sitemonitor.model.DomainCheck.class, "domain_checks", Key.MONITOR, "domain"),
         CERT("CertificateCheck", com.sitemonitor.model.CertificateCheck.class, "certificate_checks", Key.DOMAIN, "cert"),
         UPTIME("UptimeCheck", com.sitemonitor.model.UptimeCheck.class, "uptime_checks", Key.DOMAIN_PORT, "uptime");
@@ -135,13 +139,23 @@ public class ActivityDetailService {
         final Key key;
         /** Ön yüzün {@code failureOf(type, row)} tür adı. */
         final String uiType;
+        /** Zaman alanı (JPQL özniteliği) — kontrol tablolarında {@code checkedAt}, nabızda {@code receivedAt}. */
+        final String timeField;
+        /** Zaman kolonu (yerel SQL) — kontrol tablolarında {@code checked_at}, nabızda {@code received_at}. */
+        final String timeCol;
 
         CheckTable(String entity, Class<?> type, String table, Key key, String uiType) {
+            this(entity, type, table, key, uiType, "checkedAt", "checked_at");
+        }
+
+        CheckTable(String entity, Class<?> type, String table, Key key, String uiType, String timeField, String timeCol) {
             this.entity = entity;
             this.type = type;
             this.table = table;
             this.key = key;
             this.uiType = uiType;
+            this.timeField = timeField;
+            this.timeCol = timeCol;
         }
 
         static CheckTable of(String activityType) {
@@ -183,9 +197,11 @@ public class ActivityDetailService {
         String op = before ? (strict ? "<" : "<=") : (strict ? ">" : ">=");
         String boundOp = before ? ">=" : "<=";
         String order = before ? "DESC" : "ASC";
-        return "SELECT id, checked_at FROM " + t.table + " WHERE " + t.sqlKeyClause()
-                + " AND checked_at " + op + " :at AND checked_at " + boundOp + " :bound"
-                + " ORDER BY checked_at " + order + " LIMIT " + (strict ? 1 : NEIGHBOUR_FETCH);
+        String tc = t.timeCol;
+        String sel = "checked_at".equals(tc) ? tc : tc + " AS checked_at";
+        return "SELECT id, " + sel + " FROM " + t.table + " WHERE " + t.sqlKeyClause()
+                + " AND " + tc + " " + op + " :at AND " + tc + " " + boundOp + " :bound"
+                + " ORDER BY " + tc + " " + order + " LIMIT " + (strict ? 1 : NEIGHBOUR_FETCH);
     }
 
     enum Key { MONITOR, DOMAIN, DOMAIN_PORT }
@@ -332,13 +348,14 @@ public class ActivityDetailService {
                     check = new LinkedHashMap<>();
                     check.put("type", table.uiType);
                     check.put("match", m.exact ? "exact" : "approximate");
-                    check.put("row", row(table, m.entity, a));
-                    String at = stringField(m.entity, "checkedAt");
+                    boolean idVisible = com.sitemonitor.controller.IdentityMask.visibleTo(session);
+                    check.put("row", identityMasked(table, row(table, m.entity, a), idVisible));
+                    String at = stringField(m.entity, table.timeField);
                     Long id = longField(m.entity, "id");
                     Object pe = neighbour(table, key, at, id, true);
                     Object ne = neighbour(table, key, at, id, false);
-                    prev = pe == null ? null : withActivityId(row(table, pe, a), a, pe, scope);
-                    next = ne == null ? null : withActivityId(row(table, ne, a), a, ne, scope);
+                    prev = pe == null ? null : withActivityId(identityMasked(table, row(table, pe, a), idVisible), a, table, pe, scope);
+                    next = ne == null ? null : withActivityId(identityMasked(table, row(table, ne, a), idVisible), a, table, ne, scope);
                 }
             } catch (Exception e) {
                 log.debug("Aktivite ayrıntısı: kontrol satırı okunamadı (#{}): {}", a.getId(), e.toString());
@@ -515,13 +532,14 @@ public class ActivityDetailService {
         if (at == null) return null;
         String from = ISO.format(at.minusSeconds(APPROX_WINDOW_S));
         String to = ISO.format(at.plusSeconds(APPROX_WINDOW_S)) + "~";   // "~" > "Z" / "." — saniye sonu ekleri de aralıkta
-        List<?> cands = query(table, key, "c.checkedAt >= :from AND c.checkedAt <= :to", "c.checkedAt ASC, c.id ASC")
+        String tf = "c." + table.timeField;
+        List<?> cands = query(table, key, tf + " >= :from AND " + tf + " <= :to", tf + " ASC, c.id ASC")
                 .setParameter("from", from).setParameter("to", to)
                 .setMaxResults(APPROX_CANDIDATES).getResultList();
         Object best = null;
         long bestDiff = Long.MAX_VALUE;
         for (Object c : cands) {
-            Instant ct = parse(stringField(c, "checkedAt"));
+            Instant ct = parse(stringField(c, table.timeField));
             if (ct == null) continue;
             long diff = Math.abs(ct.getEpochSecond() - at.getEpochSecond());
             if (diff <= APPROX_WINDOW_S && diff < bestDiff) {
@@ -607,11 +625,12 @@ public class ActivityDetailService {
      * aç" düğmesi): aynı izlemenin kontrol satırları kontrol anının ± 120 sn'sinde — {@code check_id} eşitse o, yoksa
      * bağsız (eski) satırlardan zamanca en yakını; bulunamazsa null. Tek okuma (dizinli, dar pencere).
      */
-    private Map<String, Object> withActivityId(Map<String, Object> row, ActivityLog anchor, Object entity, ViewScope scope) {
+    private Map<String, Object> withActivityId(Map<String, Object> row, ActivityLog anchor, CheckTable table, Object entity,
+                                               ViewScope scope) {
         if (row == null) return null;
         Long id = null;
         try {
-            id = activityIdFor(anchor, longField(entity, "id"), stringField(entity, "checkedAt"), scope);
+            id = activityIdFor(anchor, longField(entity, "id"), stringField(entity, table.timeField), scope);
         } catch (Exception e) {
             log.debug("Aktivite ayrıntısı: komşu kontrolün aktivite satırı okunamadı (#{}): {}", anchor.getId(), e.toString());
         }
@@ -679,8 +698,46 @@ public class ActivityDetailService {
                 yield r;
             }
             case SCRIPTED -> scriptedRow((com.sitemonitor.model.ScriptedCheck) entity, a);
+            case HEARTBEAT -> heartbeatRow((com.sitemonitor.model.HeartbeatEvent) entity);
             default -> mapper().convertValue(entity, LinkedHashMap.class);
         };
+    }
+
+    /**
+     * Kimlik izi taşıyan kontrol satırı (2026-12-03): nabız sinyalinin {@code source_ip} / {@code user_agent}'ı geçmiş ucuyla
+     * ({@code /heartbeat/{id}/history}) AYNI kuralla düşer — {@link com.sitemonitor.controller.IdentityMask}: yalnız global
+     * admin + AUDIT görür; ötekine satır {@code identity_masked: true} ile, iz anahtarları olmadan gider. Öbür türlerin
+     * satırları kimlik izi taşımaz → aynen döner (maskenin genel alan adları onların biçimine karışmasın).
+     */
+    static Map<String, Object> identityMasked(CheckTable table, Map<String, Object> row, boolean identityVisible) {
+        if (table != CheckTable.HEARTBEAT || row == null) return row;
+        return com.sitemonitor.controller.IdentityMask.apply(row, identityVisible, null);
+    }
+
+    /**
+     * Nabız olayı satırı — geçmiş ucunun olay satırı biçimi ({@code id, received_at, signal, ok, late, expected_at,
+     * duration_ms, run_id, exit_code, message, source_ip, user_agent}) + eş ad {@code checked_at} (= {@code received_at};
+     * ayrıntı sayfasının önceki / bu / sonraki karşılaştırması zamanı bu adla okur — eklemeli). Tekilleştirme anahtarı
+     * asla dönmez (iç ayrıntı); ileti zaten maskeli saklanır. {@code source_ip} / {@code user_agent} kimlik izidir:
+     * {@link #detail} satırı {@link #identityMasked} ile oturum kuralından geçirir.
+     */
+    static Map<String, Object> heartbeatRow(com.sitemonitor.model.HeartbeatEvent e) {
+        if (e == null) return null;
+        Map<String, Object> r = new LinkedHashMap<>();
+        r.put("id", e.getId());
+        r.put("received_at", e.getReceivedAt());
+        r.put("signal", e.getSignal());
+        r.put("ok", e.getOk());
+        r.put("late", e.getLate());
+        r.put("expected_at", e.getExpectedAt());
+        r.put("duration_ms", e.getDurationMs());
+        r.put("run_id", e.getRunId());
+        r.put("exit_code", e.getExitCode());
+        r.put("message", e.getMessage());
+        r.put("source_ip", e.getSourceIp());
+        r.put("user_agent", e.getUserAgent());
+        r.put("checked_at", e.getReceivedAt());
+        return r;
     }
 
     /** Sentetik satır: geçmiş ucuyla aynı eşleyici + {@code checks_json}'daki gizli değerler maskeli (geçmiş ucu kuralı). */
@@ -868,7 +925,8 @@ public class ActivityDetailService {
                 int i = t.indexOf(' ');
                 yield i > 0 ? t.substring(0, i) : t;
             }
-            case ActivityLogService.SCRIPTED, ActivityLogService.DBQUERY -> blank(a.getMonitorName()) ? null : a.getMonitorName();
+            case ActivityLogService.SCRIPTED, ActivityLogService.DBQUERY, ActivityLogService.HEARTBEAT ->
+                    blank(a.getMonitorName()) ? null : a.getMonitorName();
             default -> blank(t) ? null : t;
         };
     }

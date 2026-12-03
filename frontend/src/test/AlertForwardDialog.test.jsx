@@ -79,7 +79,7 @@ describe('AlertForwardDialog — yeni', () => {
     pick(await screen.findByRole('option', { name: OWNER }))
     fireEvent.click(within(form()).getByRole('radio', { name: new RegExp(EN['fwd.scope.types']) }))
     const chips = form().querySelector('[data-slot="fwd-type-chips"]')
-    expect(chips.querySelectorAll('[data-type]')).toHaveLength(11)
+    expect(chips.querySelectorAll('[data-type]')).toHaveLength(12)   // 11 tür + sertifika (nabız 2026-12-02)
     fireEvent.click(chips.querySelector('[data-type="ping"]'))
     fireEvent.click(chips.querySelector('[data-type="cert"]'))
     const picker = combobox(EN['fwd.f.recipientTeam'])

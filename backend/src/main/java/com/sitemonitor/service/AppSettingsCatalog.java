@@ -253,6 +253,20 @@ public final class AppSettingsCatalog {
         // Saklama (RetentionCatalog dbquery-checks / dbquery-alert-rows) — saklama anahtarı olarak kendiliğinden GLOBAL_ONLY.
         new Setting("site.monitor.metrics.dbquery.retention-days",     "dbquery", Type.INT),
         new Setting("site.monitor.dbquery.alert-rows.retention-days",  "dbquery", Type.INT),
+        // Nabız İzleme (12. tür, 2026-11-26) — zamanlanmış işlerin sinyal alımı ve alarmı. Alım anahtarı, kümelik oran
+        // sınırları, ileti uzunluğu, alım sessizliği koruması ve anahtar örtüşme tavanı kurum geneli karar → HEPSİ GLOBAL_ONLY
+        // (aşağıda): kapsamlı bir müdür tüm takımların nabız alımını / alarmını durduramaz, açık oran sınırını gevşetemez.
+        // Tarama tıkı (site.monitor.heartbeat.interval-ms) açılışta okunur, katalogda DEĞİL. Anahtarlar LİTERAL yazılır
+        // (HeartbeatSettings ile aynı): ön yüz etiket / yardım kapıları kataloğu dize olarak tarar. Eski SİSTEM nabzı saklama
+        // anahtarı site.monitor.heartbeat.retention-days (grup retention) bununla ilgisizdir.
+        new Setting("site.monitor.heartbeat.alert-enabled",             "heartbeat", Type.BOOL),
+        new Setting("site.monitor.heartbeat.ingest-enabled",            "heartbeat", Type.BOOL),
+        new Setting("site.monitor.heartbeat.ip-per-minute",             "heartbeat", Type.INT),
+        new Setting("site.monitor.heartbeat.monitor-per-minute",        "heartbeat", Type.INT),
+        new Setting("site.monitor.heartbeat.auth-fail-per-10min",       "heartbeat", Type.INT),
+        new Setting("site.monitor.heartbeat.max-message-chars",         "heartbeat", Type.INT),
+        new Setting("site.monitor.heartbeat.ingest-silence-minutes",    "heartbeat", Type.INT),
+        new Setting("site.monitor.heartbeat.max-key-overlap-hours",     "heartbeat", Type.INT),
         // Senaryo İzleme (10. tür) — k6 alt süreç havuzu, timeout tavanları, çıktı/güvenlik + saklama.
         new Setting("site.monitor.scripted.enabled",                 "scripted", Type.BOOL),
         new Setting("site.monitor.scripted.alert-enabled",           "scripted", Type.BOOL),
@@ -521,6 +535,7 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.realert.pagespeed-minutes",    "realert",    Type.INT),
         new Setting("site.monitor.realert.dbquery-minutes",      "realert",    Type.INT),
         new Setting("site.monitor.realert.scripted-minutes",     "realert",    Type.INT),
+        new Setting("site.monitor.realert.heartbeat-minutes",    "realert",    Type.INT),
         // Kurumsal/iç kök+ara CA paketi (PEM) — bu CA ile imzalı host'lar TRUSTED sayılır.
         // TrustEvaluator okuma anında okur (canlı reload). Boş = yalnız public CA'lar (cacerts).
         // Yeni cihazdan giriş bilgi e-postası (E1). Varsayılan KAPALI: kurumsal kurulumda
@@ -643,6 +658,8 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.notification.retention-days",       "retention", Type.INT),
         new Setting("site.monitor.sql-history.retention-days",        "retention", Type.INT),
         new Setting("site.monitor.heartbeat.retention-days",          "retention", Type.INT),
+        // Nabız İzleme olay serisi (2026-11-26, RetentionCatalog "heartbeat-events") — yukarıdaki SİSTEM nabzı anahtarıyla ilgisiz.
+        new Setting("site.monitor.metrics.heartbeat.retention-days",  "retention", Type.INT),
         // 2026-10-30: alarm akışı çağrı günlüğü (alarm_feed_requests / _callers) — RetentionCatalog "alarm-feed-requests".
         new Setting("site.monitor.alarm-feed.log-retention-days",     "retention", Type.INT),
         new Setting("site.monitor.alarm-feed.body-retention-days",    "retention", Type.INT),
@@ -918,6 +935,17 @@ public final class AppSettingsCatalog {
         "site.monitor.dbquery.unknown-alert-runs",
         "site.monitor.dbquery.writable-account-mode",
         "site.monitor.dbquery.local-timezone",
+        // Nabız izleme (2026-11-26): alım anahtarı (kapatılınca tüm takımların işleri 503 alır), tür alarm anahtarı, kümelik oran
+        // sınırları (gevşetmek ortak uç noktayı yorar; daraltmak işleri reddeder), ileti uzunluğu, alım sessizliği koruması
+        // (kapatılınca ağ geçidi koptuğunda tüm takımlar sahte gecikme alarmı alır) ve anahtar örtüşme tavanı — kurum geneli.
+        "site.monitor.heartbeat.alert-enabled",
+        "site.monitor.heartbeat.ingest-enabled",
+        "site.monitor.heartbeat.ip-per-minute",
+        "site.monitor.heartbeat.monitor-per-minute",
+        "site.monitor.heartbeat.auth-fail-per-10min",
+        "site.monitor.heartbeat.max-message-chars",
+        "site.monitor.heartbeat.ingest-silence-minutes",
+        "site.monitor.heartbeat.max-key-overlap-hours",
         // Senaryo (k6) kurum geneli tavanları (2026-10-31, k6 inceleme A5 / G4): bu tavanların tek amacı "bir izleme öbür
         // kontrolleri aç bırakmasın / üretim sistemine yük bindirmesin" — kapsamlı müdür gevşetemez. Bozuk mem-limit tüm k6
         // koşumlarını düşürüp kurum geneli sahte alarm üretirdi; anomali koruması ve sözdizimi / check'siz koşum politikaları

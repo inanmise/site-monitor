@@ -25,6 +25,7 @@ vi.mock('../api/client', () => ({
       getPortMonitors: vi.fn(), createPortMonitor: vi.fn(), updatePortMonitor: vi.fn(),
       getDomainMonitors: vi.fn(), createDomainMonitor: vi.fn(), updateDomainMonitor: vi.fn(),
       getDbQueryMonitors: vi.fn(), createDbQueryMonitor: vi.fn(), updateDbQueryMonitor: vi.fn(),
+      getHeartbeatMonitors: vi.fn(), createHeartbeatMonitor: vi.fn(), updateHeartbeatMonitor: vi.fn(),
     },
   }),
 }))
@@ -56,6 +57,7 @@ import DnsMonitorPage from '../components/DnsMonitorPage.jsx'
 import PortMonitorPage from '../components/PortMonitorPage.jsx'
 import DomainMonitorPage from '../components/DomainMonitorPage.jsx'
 import DbQueryMonitorPage from '../components/DbQueryMonitorPage.jsx'
+import HeartbeatMonitorPage from '../components/HeartbeatMonitorPage.jsx'
 import InventoryFormModal from '../components/inventory/InventoryFormModal.jsx'
 
 /**
@@ -86,6 +88,8 @@ const PAGES = [
   { type: 'PORT', Page: PortMonitorPage, key: 'Port', row: { id: 1, name: 'mail', host: '10.0.0.1', port: 8443, protocol: 'TCP', status: 'open' } },
   { type: 'DOMAIN', Page: DomainMonitorPage, key: 'Domain', row: { id: 1, name: 'example', domain: 'example.com.tr', status: 'OK', source: 'RDAP', days_remaining: 120 } },
   { type: 'DBQUERY', Page: DbQueryMonitorPage, key: 'DbQuery', row: { id: 1, name: 'Sipariş kuyruğu', purpose: 'Bekleyen sipariş sayısını izler', profile_id: 3, profile: { id: 3, name: 'Sipariş DB', db_type: 'POSTGRESQL' }, sql_text: 'SELECT count(*) FROM orders', rules: [], status: 'OK', last_check: AT } },
+  // Nabız izleme (12. tür, 2026-11-26): pasif — durum sunucunun state alanından; anahtar satırda YOK
+  { type: 'HEARTBEAT', Page: HeartbeatMonitorPage, key: 'Heartbeat', row: { id: 1, name: 'Gece ERP yedeği', purpose: 'Gece yedeği bitince sinyal gönderir', state: 'UP', has_key: true, key_hint: 'k3Qa', last_success_at: AT, last_ping_at: AT, last_signal: 'SUCCESS', schedule_mode: 'INTERVAL', interval_seconds: 3600, grace_seconds: 300, allowed_sources: [], can_edit: true, can_delete: true, can_rotate_key: true } },
 ]
 
 const SWITCH = /7\/24 izleme ekibine bildir|Notify the 24\/7 monitoring team/

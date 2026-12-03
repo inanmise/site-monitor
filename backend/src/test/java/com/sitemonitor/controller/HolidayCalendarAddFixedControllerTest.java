@@ -86,6 +86,7 @@ class HolidayCalendarAddFixedControllerTest {
                 eq("HOLIDAY_CALENDAR"), eq("holidays"), contains("add_fixed"), isNull());
         verify(scheduler, times(1)).dbQueryCalendarChanged();
         verify(scheduler, times(1)).scriptedCalendarChanged();   // k6r D2: zamanlamalı sentetik izlemeler de
+        verify(scheduler, times(1)).heartbeatCalendarChanged();  // nabız izleme (2026-11-26)
 
         when(holidays.addFixed(2028, "Global Yönetici")).thenReturn(0);
         mvc.perform(post("/api/admin/holidays/add-fixed").param("year", "2028").session(session("ADMIN", null)))
@@ -95,5 +96,6 @@ class HolidayCalendarAddFixedControllerTest {
                 anyString(), isNull());
         verify(scheduler, times(1)).dbQueryCalendarChanged();
         verify(scheduler, times(1)).scriptedCalendarChanged();   // k6r D2: zamanlamalı sentetik izlemeler de
+        verify(scheduler, times(1)).heartbeatCalendarChanged();  // nabız izleme (2026-11-26)
     }
 }

@@ -58,6 +58,12 @@ public class NocMonitorService {
         if (dbQuery != null) repos.put(NocType.DBQUERY, dbQuery);
     }
 
+    /** Nabız izlemesi (12. tür, 2026-11-26) — dbquery emsali alan enjeksiyonu (elle kurulan testlerin yapıcısı değişmez). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setHeartbeatRepo(com.sitemonitor.repository.HeartbeatMonitorRepository heartbeat) {
+        if (heartbeat != null) repos.put(NocType.HEARTBEAT, heartbeat);
+    }
+
     /** Canlı izleme varlığı ya da null (yok / silinmiş — silinmiş DNS/Port ve çöp kutusundaki envanter dâhil). */
     public NocTarget load(NocType type, long id) {
         JpaRepository<?, Long> repo = repos.get(type);

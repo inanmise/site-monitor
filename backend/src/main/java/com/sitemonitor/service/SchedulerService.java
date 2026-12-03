@@ -315,6 +315,18 @@ public class SchedulerService {
     @Autowired(required = false)
     private com.sitemonitor.service.dbquery.DbQueryAlertRowsService dbQueryAlertRows;
 
+    /**
+     * Nabız İzleme (12. tür, 2026-11-26) — alan enjeksiyonu, İSTEĞE BAĞLI: elle kurulan testlerde ve dilimli bağlamlarda bean
+     * yokken tarama sessizce hiçbir şey yapmaz (diğer on bir tür bugünküyle aynı). Pasif tür: değerlendirme bir DB okumasıdır
+     * ({@link com.sitemonitor.service.heartbeat.HeartbeatSweep}), uzaktan iş (3-3 CheckJobTypes) ve elle kontrol YOK.
+     */
+    @Autowired(required = false)
+    private com.sitemonitor.repository.HeartbeatMonitorRepository heartbeatMonitorRepo;
+    @Autowired(required = false)
+    private com.sitemonitor.service.heartbeat.HeartbeatSweep heartbeatSweep;
+    @Autowired(required = false)
+    private com.sitemonitor.service.heartbeat.HeartbeatLifecycle heartbeatLifecycle;
+
     @Value("${site.monitor.username:user}")
     private String adminUsername;
 
@@ -773,6 +785,12 @@ public class SchedulerService {
             return scriptedMonitorRepo == null || scriptedMonitorRepo.findById(id).map(m -> Boolean.TRUE.equals(m.getActive())).orElse(false);
         if (t.startsWith("DBQUERY_"))
             return dbQueryMonitorRepo == null || dbQueryMonitorRepo.findById(id).map(m -> Boolean.TRUE.equals(m.getActive())).orElse(false);
+        // Nabız (2026-11-26): izleme etkin, anahtarı üretilmiş (anahtarsız iş sinyal gönderemez) ve ADI hâlâ alarm anahtarı
+        // (zincir sürerken yeniden adlandırıldıysa eski adın zinciri düşer — yeni ad sonraki turda kendi zincirini açar).
+        if (t.startsWith("HEARTBEAT_"))
+            return heartbeatMonitorRepo == null || heartbeatMonitorRepo.findById(id).map(m -> Boolean.TRUE.equals(m.getActive())
+                    && m.getKeyHash() != null
+                    && (item.domain() == null || item.domain().equals(m.getName()))).orElse(false);
         if (t.startsWith("DOMAINMON_"))
             return domainMonitorRepo.findById(id).map(m -> Boolean.TRUE.equals(m.getActive())).orElse(false);
         return true;
@@ -796,8 +814,10 @@ public class SchedulerService {
      * Kanal bayrakları + ALARM SEVİYESİ (2026-09-19): izlemenin seçili seviyesi ({@code alert_level}) sweep
      * bağlamına damgalanır; {@code processConfirmedOutage} bağlamdaki seviyeyi {@code levelFor} yerine kullanır.
      * Bağlam zaten bir seviye taşıyorsa (alan adı süre-bitişi/EPP durumu gibi HESAPLANAN kademe) EZİLMEZ.
+     * Herkese açık (2026-11-26): nabız taraması ({@code service.heartbeat.HeartbeatSweep}) başka pakette — aynı kanal /
+     * seviye damgası tek yerden.
      */
-    static Map<String, Object> chanCtx(Map<String, Object> ctx, com.sitemonitor.model.MonitorAlertPrefs m) {
+    public static Map<String, Object> chanCtx(Map<String, Object> ctx, com.sitemonitor.model.MonitorAlertPrefs m) {
         Map<String, Object> out = chanCtx(ctx, m.getNotifyEmail(), m.getNotifyWebhook());
         out.putIfAbsent("alert_level", com.sitemonitor.model.MonitorAlertPrefs.effectiveLevel(m.getAlertLevel()));
         return out;
@@ -2126,6 +2146,16 @@ public class SchedulerService {
         // Anomali konusu görselleri (2026-10-18): yuva kimliği iss:<bölüm>:<konu>:<n> 40 karakteri aşabilir (bölüm + konu
         // kimliği 40'ar) — TechErrorReportImage.slotId 120. PostgreSQL'de VARCHAR büyütmek tabloyu yeniden yazmaz.
         patch("ALTER TABLE tech_error_report_images ALTER COLUMN slot_id TYPE VARCHAR(120)");
+        // Nöbet rutini yumuşak silme (2026-12-02): NULL = silinmemiş (eski satırlar). Yalnız hedefli koşullu UPDATE yazar.
+        patch("ALTER TABLE oncall_routine_teams ADD COLUMN deleted_at VARCHAR(30)");
+        patch("ALTER TABLE oncall_routine_teams ADD COLUMN deleted_by_id BIGINT");
+        patch("ALTER TABLE oncall_routine_teams ADD COLUMN deleted_by_name VARCHAR(200)");
+        patch("ALTER TABLE oncall_routine_teams ADD COLUMN restored_at VARCHAR(30)");
+        patch("ALTER TABLE oncall_routine_teams ADD COLUMN restored_by_name VARCHAR(200)");
+        patch("ALTER TABLE oncall_routine_teams ADD COLUMN deleted_ranges TEXT");
+        // Nöbet rutini "Kişiye bildir" (2026-12-02): sorunun sorumlusu. NULL = atanmamış (eski satırlar).
+        patch("ALTER TABLE oncall_routine_problems ADD COLUMN assignee_id BIGINT");
+        patch("ALTER TABLE oncall_routine_problems ADD COLUMN assignee_name VARCHAR(200)");
 
         // ── Filtrelenen alanlara eksik indeksler (2026-10-08 denetimi) — ERTELENMİŞ kurulum ──
         // Büyük, sürekli büyüyen tablolarda (uptime_checks, audit_log, activity_log, alert_events, push / bildirim
@@ -7953,6 +7983,7 @@ public class SchedulerService {
      * Satırı türünün elle değerlendirme girişine verir; izleme yok / pasifse false. Giriş aynı sınıftan çağrıldığı için
      * {@code @Async} vekili atlanır — değerlendirme bu iş parçacığında EŞZAMANLI koşar (triggerScriptedCheckAsync deseni).
      * Giriş liderliği yeniden sorar: bu pod bu arada kirayı kaybettiyse sonuç yeni lidere yeniden iletilir.
+     * Nabız ({@code ManualEvalInbox.TYPE_HEARTBEAT}) bilerek YOK: pasif türün elle kontrolü olmaz, satırı da hiç yazılmaz.
      */
     boolean dispatchManualEval(com.sitemonitor.service.monitoring.ManualEvalInbox.Row row) {
         Map<String, Object> raw = com.sitemonitor.service.monitoring.ManualEvalInbox.parse(row.resultJson());
@@ -9682,6 +9713,68 @@ public class SchedulerService {
         }
         try { runDbQueryChecksLocked(); }
         finally { releaseSchedulerLock("dbquery-sweep"); }
+    }
+
+    /**
+     * Nabız İzleme değerlendirme tıkı (12. tür, 2026-11-26) — 16. izleme tarama girişi. Pasif tür: hiçbir hedefe istek
+     * atılmaz, tur bir DB okumasıdır ({@link com.sitemonitor.service.heartbeat.HeartbeatSweep#run}).
+     *
+     * <ul>
+     *   <li>İLK deyim {@code noteSweepTick()} (MP-24 tıkanma ölçüsü — liderlik kapısından ÖNCE), sonra liderlik, sonra
+     *       {@code heartbeat-sweep} kilidi (diğer taramalarla aynı TTL).</li>
+     *   <li>{@code alert-enabled=false} iken ERKEN DÖNÜLMEZ (dbquery'den farklı): MOS kapalı türü sessiz uzlaştırmaya çevirir,
+     *       açık alarmlar kapanmaya devam eder.</li>
+     *   <li>MUAF: 3-3 dağıtık kontrol türü DEĞİL ({@code CheckJobTypes.ALL}'da yok — classicSweepTickExpression /
+     *       classicSweepAlertTypes / checkTypeToggleKey dışı), elle kontrol yok (dispatchManualEval / evaluate*Now /
+     *       forwardManualToLeader dışı; {@code ManualEvalInbox.TYPE_HEARTBEAT} yalnız RecheckRefs için sabit).</li>
+     * </ul>
+     */
+    @Scheduled(fixedDelayString = HEARTBEAT_SWEEP_TICK, initialDelayString = "105000")
+    public void runHeartbeatChecks() {
+        noteSweepTick();   // tıkanma ölçüsü (MP-24): liderlik kapısından ÖNCE
+        if (!isSweepLeader()) return;   // tarama liderliği: alarm hattını besleyen taramalar küme genelinde TEK pod'da
+        if (heartbeatSweep == null) return;
+        if (!tryAcquireSchedulerLock(HEARTBEAT_SWEEP_LOCK, sweepLockTtlMinutes)) {
+            logSkip("Nabız sweep — lock başka instance'da, atlanıyor");
+            return;
+        }
+        try { runHeartbeatChecksLocked(); }
+        finally { releaseSchedulerLock(HEARTBEAT_SWEEP_LOCK); }
+    }
+
+    /** Nabız taramasının kilit adı — kalıcı. */
+    static final String HEARTBEAT_SWEEP_LOCK = "heartbeat-sweep";
+
+    private void runHeartbeatChecksLocked() {
+        if (orphanCleanupDue("heartbeat")) cleanupOrphanHeartbeatAlerts();
+        heartbeatSweep.run();   // asla fırlatmaz
+    }
+
+    /** Öksüz nabız alarmı temizliği (ad değişimi / silme sonrası; kimlik = izleme adı — aktif + pasif tüm adlar). */
+    private void cleanupOrphanHeartbeatAlerts() {
+        if (heartbeatMonitorRepo == null) return;
+        try {
+            java.util.Set<String> names = new java.util.HashSet<>(heartbeatMonitorRepo.findOrphanCheckKeys());
+            escalationService.resolveOrphanedHeartbeatAlerts(names);
+        } catch (Exception e) {
+            log.warn("Öksüz nabız alarmı temizliği başarısız: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Tatil takvimi değişti (tatil kaydı / tohum / 10 yıl doldurma): tatillerde beklemeyen etkin nabız izlemelerinin vade
+     * önbelleği silinir ({@link com.sitemonitor.service.heartbeat.HeartbeatLifecycle#calendarChanged}). Karar vermez — tarama
+     * her turda yeniden hesaplar; yalnız arayüz önbelleği taze kalsın. Hata fırlatmaz.
+     */
+    public void heartbeatCalendarChanged() {
+        com.sitemonitor.service.heartbeat.HeartbeatLifecycle l = heartbeatLifecycle;
+        if (l == null) return;
+        try {
+            l.calendarChanged();
+        } catch (RuntimeException e) {
+            log.warn("Tatil değişimi nabız izlemelerine işlenemedi — tarama sonraki turda yeniden hesaplar: {}",
+                    e.getClass().getSimpleName());
+        }
     }
 
     private void runDbQueryChecksLocked() {
@@ -12924,7 +13017,11 @@ public class SchedulerService {
         return d;
     }
 
-    /** Türün izleme anahtarı (kapalı → kontrol yok, alarm yok): {@code site.monitor.<tür>.alert-enabled}, k6 için {@code scripted.enabled}. */
+    /**
+     * Türün izleme anahtarı (kapalı → kontrol yok, alarm yok): {@code site.monitor.<tür>.alert-enabled}, k6 için
+     * {@code scripted.enabled}. Yalnız 3-3 iş türleri; nabız ({@code heartbeat}) bilerek DIŞARIDA — anahtarı MOS
+     * {@code alertEnabled}'da okunur ve kapalıyken bile tarama koşar (sessiz uzlaştırma).
+     */
     static String checkTypeToggleKey(String type) {
         return com.sitemonitor.service.checks.CheckJobTypes.SCRIPTED.equals(type)
                 ? "site.monitor.scripted.enabled" : "site.monitor." + type + ".alert-enabled";
@@ -12944,6 +13041,11 @@ public class SchedulerService {
     static final String SCRIPTED_SWEEP_TICK = "${site.monitor.scripted.interval-ms:60000}";
     /** Veritabanı sorgu izlemesi tarama tıkı (sözleşme §4) — izleme vadesi kendi zamanlamasından gelir (aralık / cron). */
     static final String DBQUERY_SWEEP_TICK = "${site.monitor.dbquery.interval-ms:30000}";
+    /**
+     * Nabız İzleme değerlendirme tıkı (2026-11-26; açılış özelliği, katalogda yok — {@code HeartbeatSettings.PROP_INTERVAL_MS}).
+     * Klasik / dağıtık tür DEĞİL: {@link #classicSweepTickExpression} bunu bilerek DÖNDÜRMEZ (nabız 3-3 iş türü değildir).
+     */
+    static final String HEARTBEAT_SWEEP_TICK = "${site.monitor.heartbeat.interval-ms:15000}";
     static final String PING_SWEEP_TICK = "${site.monitor.ping.interval-ms:30000}";
     static final String DNS_SWEEP_TICK = "${site.monitor.dns.interval-ms:300000}";
 

@@ -15,7 +15,7 @@ import {
   ScrollText, Logs, UserCheck, Fingerprint, FilePenLine,
   Settings2, Building2, HeartPulse, KeyRound, Database, MessageSquareWarning,
   LifeBuoy, Search, Users, Radar, CloudLightning, SignalHigh, ClipboardCheck, Presentation, FileWarning,
-  RadioTower, Earth, AppWindow, DatabaseZap, ListTodo
+  RadioTower, Earth, AppWindow, DatabaseZap, ListTodo, Timer
 } from 'lucide-react'
 import IssueReportModal from './IssueReportModal.jsx'
 import ModalShell from './ui/ModalShell.jsx'
@@ -146,6 +146,7 @@ function Nav({ activeTab, onTabChange, username, teamName, myTeams = [], systemR
         { id: 'scripted',  Icon: Workflow,      labelKey: 'nav.scripted',  show: true },
         // Veritabanı Sorgu İzleme (11. tür, 2026-10-31): iş kuralını veritabanından ölçer — kendi ara başlığı
         { id: 'dbquery',   Icon: DatabaseSearch, labelKey: 'nav.dbquery', show: true, section: 'nav.secData', sectionIcon: DatabaseZap },
+        { id: 'heartbeat', Icon: HeartPulse,     labelKey: 'nav.heartbeat', show: true, section: 'nav.secJobs', sectionIcon: Timer },
       ],
     },
     {

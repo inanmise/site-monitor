@@ -10,6 +10,7 @@ import com.sitemonitor.repository.CertificateInventoryRepository;
 import com.sitemonitor.repository.DbQueryMonitorRepository;
 import com.sitemonitor.repository.DnsMonitorRepository;
 import com.sitemonitor.repository.DomainMonitorRepository;
+import com.sitemonitor.repository.HeartbeatMonitorRepository;
 import com.sitemonitor.repository.HttpMonitorRepository;
 import com.sitemonitor.repository.KeywordMonitorRepository;
 import com.sitemonitor.repository.NotificationGroupRepository;
@@ -79,6 +80,7 @@ public class MonitorBulkEditController {
     @Autowired(required = false) DomainMonitorRepository domainRepo;
     @Autowired(required = false) ScriptedMonitorRepository scriptedRepo;
     @Autowired(required = false) DbQueryMonitorRepository dbQueryRepo;
+    @Autowired(required = false) HeartbeatMonitorRepository heartbeatRepo;
     @Autowired(required = false) CertificateInventoryRepository inventoryRepo;
     @Autowired(required = false) NotificationGroupRepository groupRepo;
     @Autowired(required = false) TeamRepository teamRepo;
@@ -241,9 +243,12 @@ public class MonitorBulkEditController {
         return null;
     }
 
-    /** Veritabanı sorgusu uçları snake_case okur (dbqBody ortak anahtarları eşler); diğerleri camelCase. */
+    /**
+     * Veritabanı sorgusu ve nabız (2026-12-02) uçları snake_case okur (tel sözleşmesi; dbqBody ortak anahtarları eşler);
+     * diğerleri camelCase.
+     */
     static Map<String, Object> wire(String type, Map<String, Object> patch) {
-        if (!"dbquery".equals(type)) return patch;
+        if (!"dbquery".equals(type) && !"heartbeat".equals(type)) return patch;
         Map<String, Object> out = new LinkedHashMap<>();
         patch.forEach((k, v) -> out.put(switch (k) {
             case "intervalSeconds" -> "interval_seconds";
@@ -272,6 +277,7 @@ public class MonitorBulkEditController {
             case "domain" -> monitoring::updateDomain;
             case "scripted" -> monitoring::updateScripted;
             case "dbquery" -> monitoring::updateDbQuery;
+            case "heartbeat" -> monitoring::updateHeartbeat;
             default -> throw new IllegalStateException(type);
         };
     }
@@ -302,6 +308,10 @@ public class MonitorBulkEditController {
                     m.getIntervalSeconds(), m.getAlertLevel(), m.getNotifyEmail(), m.getNotifyWebhook(), m.getNotificationGroupId(), m.getTags(),
                     cron(m.getScheduleMode())));
             case "dbquery" -> find(dbQueryRepo, id, (m, x) -> new Row(m.getId(), m.getName(), m.getTeamId(),
+                    m.getIntervalSeconds(), m.getAlertLevel(), m.getNotifyEmail(), m.getNotifyWebhook(), m.getNotificationGroupId(), m.getTags(),
+                    cron(m.getScheduleMode())));
+            // Nabız (2026-12-02): CRON tanımlı izlemede aralık beklentiyi belirlemez → "schedule_cron" ile atlanır
+            case "heartbeat" -> find(heartbeatRepo, id, (m, x) -> new Row(m.getId(), m.getName(), m.getTeamId(),
                     m.getIntervalSeconds(), m.getAlertLevel(), m.getNotifyEmail(), m.getNotifyWebhook(), m.getNotificationGroupId(), m.getTags(),
                     cron(m.getScheduleMode())));
             default -> Optional.empty();

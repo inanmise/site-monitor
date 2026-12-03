@@ -258,6 +258,15 @@ public final class RetentionCatalog {
                 "Veritabanı sorgu izlemesi çalıştırma serisi: durum, süre, satır SAYISI, ölçülen değer, kural sonuçları ve maskeli "
                 + "hata metni — satır verisi YOKTUR (izleme bir veri çekme aracı değildir)."),
 
+        // ── Nabız izleme (2026-11-26, 12. tür): gelen sinyaller + süpürmenin kaydettiği kaçırma / aşım olayları ────────────
+        age("heartbeat-events", "heartbeat_events", "received_at", "site.monitor.metrics.heartbeat.retention-days",
+                90, 1, true, DataClass.OPERATIONAL,
+                "Nabız izleme olay serisi: zamanlanmış işin gönderdiği sinyaller (başarı / başarısızlık / başlangıç) ve "
+                + "süpürmenin yazdığı kaçırılan / süresi aşan çalışmalar — zaman, süre, çalışma kimliği, çıkış kodu, kaynak IP, "
+                + "kullanıcı aracısı ve MASKELİ kısa ileti (anahtar asla saklanmaz). Dakikalık bir iş günde ≈ 2880 satır yazar. "
+                + "İzlemenin canlı durumu (son sinyal, sonraki beklenen an) izleme satırında tutulur; eski olayların silinmesi "
+                + "alarm kararını etkilemez. İzleme silinince aynı işlemde silinir."),
+
         new RetentionPolicy("system-heartbeat", "system_heartbeat", "recorded_at", TimeKind.TIMESTAMP,
                 "site.monitor.heartbeat.retention-days", 30, 7, false, "{t}", Mode.AGE, false,
                 DataClass.OPERATIONAL,
@@ -564,6 +573,10 @@ public final class RetentionCatalog {
                 "Takımın kayıtlı veritabanı bağlantıları (2026-10-31): sunucu / port / veritabanı / kullanıcı adı, ŞİFRELİ parola ve "
                 + "ekleyen / güncelleyenin adı. Ekip kararıyla silinir (ASLA otomatik değil; kullanan izleme varken silinemez). Takım "
                 + "silme, bağlantısı olan takımı reddeder (önce taşı); takımı yine de yok olmuş satır burada temizlenir."),
+        orphan("heartbeat-events-orphan", "heartbeat_events",
+                "NOT EXISTS (SELECT 1 FROM heartbeat_monitors m WHERE m.id = heartbeat_events.monitor_id)", DataClass.OPERATIONAL,
+                "İzlemesi silinmiş nabız olayları (2026-11-26). İzleme silinirken aynı işlemde toplu silinir; silme başarısız "
+                + "olursa ya da eski bir pod izlemeyi silerse öksüz kalan satır burada temizlenir."),
         orphan("dbquery-templates-orphan", "dbquery_templates",
                 "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = dbquery_templates.team_id)", DataClass.PERSONAL,
                 "Takımın sorgu şablonları (2026-10-31): takım başına en çok 50 adlandırılmış sorgu + kural kümesi ve ekleyen / "
@@ -645,6 +658,25 @@ public final class RetentionCatalog {
                 "problem_id NOT IN (SELECT p.id FROM oncall_routine_problems p)", DataClass.PERSONAL,
                 "Nöbet rutini sorun görselleri (ekran görüntüleri): sorunu silinmiş ya da yaşlanıp silinmiş görsel burada "
                 + "temizlenir."),
+        // ── Nöbet rutini "Kişiye bildir" (2026-12-02) ────────────────────────────────────────────────────────────
+        age("oncall-routine-shares", "oncall_routine_shares", "created_at", "site.monitor.oncall-routine.retention-days",
+                730, 90, false, DataClass.PERSONAL,
+                "Nöbet rutini 'kişiye bildir' gönderimleri: elle bildirim / atama / çözüldü / yanıt başına TEK satır — "
+                + "kaynağın başlık / önem / not kopyası, gönderenin adı ve mesajı."),
+        age("oncall-routine-share-recipients", "oncall_routine_share_recipients", "created_at",
+                "site.monitor.oncall-routine.retention-days", 730, 90, false, DataClass.PERSONAL,
+                "Nöbet rutini 'kişiye bildir' alıcıları: kişi başına TEK satır — alıcının adı, kanal sonuçları (e-posta / "
+                + "push), görüldü ve hatırlatma zamanı. 'En çok bir kez' kapısıdır."),
+        orphan("oncall-routine-shares-orphan", "oncall_routine_shares",
+                "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = oncall_routine_shares.team_id)", DataClass.PERSONAL,
+                "Nöbet rutini 'kişiye bildir' gönderimleri: takımı silinmiş satır burada temizlenir."),
+        orphan("oncall-routine-share-recipients-orphan", "oncall_routine_share_recipients",
+                "share_id NOT IN (SELECT s.id FROM oncall_routine_shares s)", DataClass.PERSONAL,
+                "Nöbet rutini 'kişiye bildir' alıcıları: gönderimi silinmiş ya da yaşlanıp silinmiş satır burada temizlenir."),
+        orphan("oncall-routine-problem-comments-orphan", "oncall_routine_problem_comments",
+                "problem_id NOT IN (SELECT p.id FROM oncall_routine_problems p)", DataClass.PERSONAL,
+                "Nöbet rutini sorun yanıtları (düz metin, yazanın adı): sorunu silinmiş ya da yaşlanıp silinmiş yanıt burada "
+                + "temizlenir; açık sorunun yanıtı yaşlanıp silinmez."),
         orphan("alert-forwards-orphan", "alert_forwards",
                 "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = alert_forwards.owner_team_id) "
                 + "OR NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = alert_forwards.recipient_team_id)", DataClass.PERSONAL,
@@ -801,6 +833,7 @@ public final class RetentionCatalog {
             case "page"      -> "page-checks";
             case "pagespeed" -> "pagespeed-checks";
             case "dbquery"   -> "dbquery-checks";
+            case "heartbeat" -> "heartbeat-events";
             case "scripted"  -> "series-scripted";
             case "dns"       -> "series-dns";
             case "domain"    -> "series-domain";

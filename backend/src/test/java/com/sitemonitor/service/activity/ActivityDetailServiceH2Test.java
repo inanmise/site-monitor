@@ -158,6 +158,55 @@ class ActivityDetailServiceH2Test {
         assertThat(m(data.get("failure_detail"))).containsEntry("phase", "CONNECT");
     }
 
+    private com.sitemonitor.model.HeartbeatEvent hbEvent(long monitorId, String receivedAt, String ip, String ua) {
+        com.sitemonitor.model.HeartbeatEvent e = new com.sitemonitor.model.HeartbeatEvent();
+        e.setMonitorId(monitorId);
+        e.setReceivedAt(receivedAt);
+        e.setReceivedMs(LocalDateTime.parse(receivedAt).toInstant(ZoneOffset.UTC).toEpochMilli());
+        e.setSignal("SUCCESS");
+        e.setOk(true);
+        e.setLate(false);
+        e.setSourceIp(ip);
+        e.setUserAgent(ua);
+        em.persist(e);
+        return e;
+    }
+
+    @Test
+    @DisplayName("Nabız sinyal satırı (2026-12-03): source_ip / user_agent geçmiş ucuyla AYNI kural — takım üyesine maskeli "
+            + "(bu / önceki / sonraki), global admin'e açık")
+    void heartbeatSignalRow_identityMasked() {
+        hbEvent(7, at(-60), "198.51.100.61", "GateCron/1");
+        com.sitemonitor.model.HeartbeatEvent self = hbEvent(7, at(0), "198.51.100.62", "GateCron/2");
+        hbEvent(7, at(60), "198.51.100.63", "GateCron/3");
+        ActivityLog a = act("HEARTBEAT", 7L, "gece-yedegi", T, "SCHEDULED_CHECK", "SUCCESS");
+        a.setCheckId(self.getId());
+        activityRepo.save(a);
+
+        Map<String, Object> member = svc.detail(a, user(5L));
+        Map<String, Object> row = m(m(member.get("check")).get("row"));
+        assertThat(row).containsEntry("id", self.getId()).containsEntry("signal", "SUCCESS")
+                .doesNotContainKeys("source_ip", "user_agent").containsEntry("identity_masked", true);
+        assertThat(m(member.get("previous_check"))).doesNotContainKeys("source_ip", "user_agent")
+                .containsEntry("identity_masked", true);
+        assertThat(m(member.get("next_check"))).doesNotContainKeys("source_ip", "user_agent");
+        assertThat(String.valueOf(member)).doesNotContain("198.51.100.6").doesNotContain("GateCron");
+
+        Map<String, Object> adm = svc.detail(a, admin());
+        assertThat(m(m(adm.get("check")).get("row"))).containsEntry("source_ip", "198.51.100.62")
+                .containsEntry("user_agent", "GateCron/2").containsEntry("identity_masked", false);
+        assertThat(m(adm.get("previous_check"))).containsEntry("source_ip", "198.51.100.61");
+        assertThat(m(adm.get("next_check"))).containsEntry("source_ip", "198.51.100.63");
+    }
+
+    @Test
+    @DisplayName("Kimlik izi maskesi yalnız nabız satırına uygulanır — öbür türlerin satırı aynen (identity_masked eklenmez)")
+    void identityMaskOnlyForHeartbeatRows() {
+        Map<String, Object> portRow = new java.util.LinkedHashMap<>(Map.of("id", 1L, "open", true));
+        assertThat(ActivityDetailService.identityMasked(ActivityDetailService.CheckTable.PORT, portRow, false)).isSameAs(portRow);
+        assertThat(ActivityDetailService.identityMasked(ActivityDetailService.CheckTable.HEARTBEAT, null, false)).isNull();
+    }
+
     @Test
     @DisplayName("Önceki / sonraki kontrolün activity_id'si: check_id eşleşen satır; yoksa bağsız (eski) satırlardan en yakını; "
             + "başka kontrole bağlı satır seçilmez")

@@ -3,6 +3,7 @@ package com.sitemonitor.service.monitorcsv;
 import com.sitemonitor.controller.SessionScope;
 import com.sitemonitor.model.DbConnectionProfile;
 import com.sitemonitor.model.DbQueryMonitor;
+import com.sitemonitor.model.HeartbeatMonitor;
 import com.sitemonitor.model.MonitorAlertPrefs;
 import com.sitemonitor.model.NocNotificationGroup;
 import com.sitemonitor.model.NotificationGroup;
@@ -12,6 +13,7 @@ import com.sitemonitor.repository.DbConnectionProfileRepository;
 import com.sitemonitor.repository.DbQueryMonitorRepository;
 import com.sitemonitor.repository.DnsMonitorRepository;
 import com.sitemonitor.repository.DomainMonitorRepository;
+import com.sitemonitor.repository.HeartbeatMonitorRepository;
 import com.sitemonitor.repository.HttpMonitorRepository;
 import com.sitemonitor.repository.KeywordMonitorRepository;
 import com.sitemonitor.repository.NocNotificationGroupRepository;
@@ -22,7 +24,9 @@ import com.sitemonitor.repository.PingMonitorRepository;
 import com.sitemonitor.repository.PortMonitorRepository;
 import com.sitemonitor.repository.ScriptedMonitorRepository;
 import com.sitemonitor.repository.TeamRepository;
+import com.sitemonitor.service.AppSettingsService;
 import com.sitemonitor.service.PingCheckerService;
+import com.sitemonitor.service.alarmfeed.IpAllowList;
 import com.sitemonitor.service.dbquery.DbQuerySqlGuard;
 import com.sitemonitor.service.dbquery.DbType;
 import com.sitemonitor.service.keyword.KeywordFold;
@@ -123,17 +127,17 @@ public class MonitorCsvService {
     public MonitorCsvService(HttpMonitorRepository http, KeywordMonitorRepository keyword, PageMonitorRepository page,
                              PageSpeedMonitorRepository pageSpeed, PingMonitorRepository ping, PortMonitorRepository port,
                              DnsMonitorRepository dns, DomainMonitorRepository domain, ScriptedMonitorRepository scripted,
-                             DbQueryMonitorRepository dbQuery, TeamRepository teamRepo,
+                             DbQueryMonitorRepository dbQuery, HeartbeatMonitorRepository heartbeat, TeamRepository teamRepo,
                              NotificationGroupRepository notificationGroupRepo, NocNotificationGroupRepository nocGroupRepo,
                              DbConnectionProfileRepository connectionRepo, MonitorCsvWriter writer) {
-        this(http, keyword, page, pageSpeed, ping, port, dns, domain, scripted, dbQuery, teamRepo, notificationGroupRepo,
+        this(http, keyword, page, pageSpeed, ping, port, dns, domain, scripted, dbQuery, heartbeat, teamRepo, notificationGroupRepo,
                 nocGroupRepo, connectionRepo, writer, System::currentTimeMillis);
     }
 
     MonitorCsvService(HttpMonitorRepository http, KeywordMonitorRepository keyword, PageMonitorRepository page,
                       PageSpeedMonitorRepository pageSpeed, PingMonitorRepository ping, PortMonitorRepository port,
                       DnsMonitorRepository dns, DomainMonitorRepository domain, ScriptedMonitorRepository scripted,
-                      DbQueryMonitorRepository dbQuery, TeamRepository teamRepo,
+                      DbQueryMonitorRepository dbQuery, HeartbeatMonitorRepository heartbeat, TeamRepository teamRepo,
                       NotificationGroupRepository notificationGroupRepo, NocNotificationGroupRepository nocGroupRepo,
                       DbConnectionProfileRepository connectionRepo, MonitorCsvWriter writer, LongSupplier clock) {
         repos.put("http", http);
@@ -146,12 +150,39 @@ public class MonitorCsvService {
         repos.put("domain", domain);
         repos.put("scripted", scripted);
         repos.put("dbquery", dbQuery);
+        if (heartbeat != null) repos.put("heartbeat", heartbeat);
         this.teamRepo = teamRepo;
         this.notificationGroupRepo = notificationGroupRepo;
         this.nocGroupRepo = nocGroupRepo;
         this.connectionRepo = connectionRepo;
         this.writer = writer;
         this.clock = clock;
+    }
+
+    /** Canlı ayarlar — nabız {@code ping_url} sütununun taban adresi için (yoksa yalnız yol yazılır). */
+    private AppSettingsService appSettings;
+
+    @Autowired(required = false)
+    void setAppSettings(AppSettingsService appSettings) {
+        this.appSettings = appSettings;
+    }
+
+    /**
+     * Nabız sinyal adresi: taban adres ({@code site.monitor.app.base-url}) ayarlıysa mutlak, değilse yol — liste satırının
+     * {@code ping_url} kuralı. Ayar okunamazsa yol.
+     */
+    String pingUrl(String path) {
+        if (path == null || path.isEmpty()) return path;
+        String base = null;
+        try {
+            base = appSettings == null ? null : appSettings.getString("site.monitor.app.base-url", "");
+        } catch (RuntimeException ignored) {
+            // ayar okunamadı — yol yazılır
+        }
+        if (base == null || base.isBlank()) return path;
+        String b = base.strip();
+        while (b.endsWith("/")) b = b.substring(0, b.length() - 1);
+        return b + path;
     }
 
     /** Kapanış başladı: sürmekte olan gerçek koşum kalan satırları yazmadan bitirir (bayrak; bekleme yok). */
@@ -248,6 +279,8 @@ public class MonitorCsvService {
                         if (nm != null) names.add(nm);
                     }
                     text = String.join("; ", names);
+                } else if (MonitorCsvSpec.H_PING_URL.equals(c.header())) {
+                    text = Objects.toString(pingUrl(v == null ? null : v.toString()), "");
                 } else text = MonitorCsvCodec.text(c.kind(), v);
                 cells.add(text);
             }
@@ -586,8 +619,11 @@ public class MonitorCsvService {
         }
         Object existing = matches.isEmpty() ? null : matches.get(0);
         if (existing == null && spec.nameUniqueGlobal() && ctx.globalNames.containsKey(lower(name))) {
-            return rb.error(MonitorCsvSpec.H_NAME, Msg.t("Bu ad başka bir takımın veritabanı sorgu izlemesinde kullanılıyor; bu türde adlar tüm takımlarda tekildir.",
-                    "This name is used by another team's database query monitor; names of this type are unique across all teams."));
+            return rb.error(MonitorCsvSpec.H_NAME, "heartbeat".equals(spec.type())
+                    ? Msg.t("Bu ad başka bir takımın nabız izlemesinde kullanılıyor; bu türde adlar tüm takımlarda tekildir.",
+                            "This name is used by another team's heartbeat monitor; names of this type are unique across all teams.")
+                    : Msg.t("Bu ad başka bir takımın veritabanı sorgu izlemesinde kullanılıyor; bu türde adlar tüm takımlarda tekildir.",
+                            "This name is used by another team's database query monitor; names of this type are unique across all teams."));
         }
 
         // Hücreler → gövde değerleri (boş hücre = değiştirme)
@@ -596,6 +632,8 @@ public class MonitorCsvService {
         for (Column c : spec.columns()) {
             String h = c.header();
             if (MonitorCsvSpec.H_NAME.equals(h) || MonitorCsvSpec.H_TEAM.equals(h)) continue;
+            // Yalnız bilgi metni (nabız public_id / ping_url) içe aktarımda HİÇ okunmaz — ayrıştırılmaz, karşılaştırılmaz
+            if (c.kind() == Kind.INFO_TEXT) continue;
             String raw = cells.get(h);
             if (raw == null || raw.isBlank()) continue;
             Object v;
@@ -769,10 +807,79 @@ public class MonitorCsvService {
                     }
                 }
             }
+            case "heartbeat" -> {
+                String hb = heartbeatCheck(values, existing, teamId, session, rb);
+                if (hb != null) return hb;
+            }
             default -> { }
         }
         return null;
     }
+
+    /**
+     * Nabız satırının ucuz denetimleri (2026-12-02): paylaşımla erişilen takımda oluşturma yok (anahtar takımın kendi belgesi —
+     * dbquery kuralı), aralık / tolerans / en uzun süre sınırları ve izinli kaynak listesi (IPv4 / IPv6 / CIDR, en çok
+     * {@link #HEARTBEAT_MAX_SOURCES}). Kayıt ucu yine denetler; bunlar önizlemenin "oluşturulacak" deyip gerçek koşumda reddedilen
+     * satır sayısını azaltır.
+     */
+    private static String heartbeatCheck(Map<String, Object> values, Object existing, Long teamId, HttpSession session,
+                                         RowBuilder rb) {
+        if (existing == null && !SessionScope.canOperateTeamOwn(session, teamId)) {
+            rb.errField = MonitorCsvSpec.H_TEAM;
+            return Msg.t("Paylaşımla erişilen takımda nabız izlemesi oluşturulamaz — sinyal anahtarı takımın kendi belgesidir.",
+                    "A heartbeat monitor can't be created in a team you reach through access sharing — the signal key belongs to the team itself.");
+        }
+        if (values.get("interval_seconds") instanceof Integer i
+                && (i < HeartbeatMonitor.MIN_INTERVAL_SECONDS || i > HeartbeatMonitor.MAX_INTERVAL_SECONDS)) {
+            rb.errField = "interval_seconds";
+            return Msg.t("Beklenen aralık " + HeartbeatMonitor.MIN_INTERVAL_SECONDS + "–" + HeartbeatMonitor.MAX_INTERVAL_SECONDS
+                            + " saniye olmalı (1 dakika – 7 gün).",
+                    "The expected interval must be " + HeartbeatMonitor.MIN_INTERVAL_SECONDS + "–" + HeartbeatMonitor.MAX_INTERVAL_SECONDS
+                            + " seconds (1 minute – 7 days).");
+        }
+        if (values.get("grace_seconds") instanceof Integer g
+                && (g < HeartbeatMonitor.MIN_GRACE_SECONDS || g > HeartbeatMonitor.MAX_GRACE_SECONDS)) {
+            rb.errField = "grace_seconds";
+            return Msg.t("Tolerans " + HeartbeatMonitor.MIN_GRACE_SECONDS + "–" + HeartbeatMonitor.MAX_GRACE_SECONDS
+                            + " saniye olmalı.",
+                    "The grace period must be " + HeartbeatMonitor.MIN_GRACE_SECONDS + "–" + HeartbeatMonitor.MAX_GRACE_SECONDS
+                            + " seconds.");
+        }
+        if (values.get("max_runtime_seconds") instanceof Integer r
+                && (r < HeartbeatMonitor.MIN_RUNTIME_SECONDS || r > HeartbeatMonitor.MAX_RUNTIME_SECONDS)) {
+            rb.errField = "max_runtime_seconds";
+            return Msg.t("En uzun çalışma süresi " + HeartbeatMonitor.MIN_RUNTIME_SECONDS + "–" + HeartbeatMonitor.MAX_RUNTIME_SECONDS
+                            + " saniye olmalı (sınır istemiyorsanız hücreyi boş bırakın).",
+                    "The maximum run time must be " + HeartbeatMonitor.MIN_RUNTIME_SECONDS + "–" + HeartbeatMonitor.MAX_RUNTIME_SECONDS
+                            + " seconds (leave the cell empty for no limit).");
+        }
+        if (values.containsKey("allowed_sources")) {
+            Object v = values.get("allowed_sources");
+            if (!(v instanceof List<?> list)) {
+                rb.errField = "allowed_sources";
+                return Msg.t("\"allowed_sources\" bir JSON liste olmalı (ör. [\"10.0.0.0/8\", \"192.0.2.5\"]).",
+                        "\"allowed_sources\" must be a JSON list (e.g. [\"10.0.0.0/8\", \"192.0.2.5\"]).");
+            }
+            if (list.size() > HEARTBEAT_MAX_SOURCES) {
+                rb.errField = "allowed_sources";
+                return Msg.t("İzinli kaynak en çok " + HEARTBEAT_MAX_SOURCES + " adres / ağ olabilir.",
+                        "There can be at most " + HEARTBEAT_MAX_SOURCES + " allowed source addresses / networks.");
+            }
+            for (Object o : list) {
+                String entry = o == null ? null : o.toString();
+                if (!(o instanceof String) || IpAllowList.normalizeEntry(entry) == null) {
+                    rb.errField = "allowed_sources";
+                    String shown = clip(Objects.toString(entry, ""));
+                    return Msg.t("İzinli kaynak geçersiz: \"" + shown + "\" — IPv4 / IPv6 adresi ya da CIDR yazın (ör. 10.0.0.0/8; ad çözülmez).",
+                            "Invalid allowed source: \"" + shown + "\" — write an IPv4 / IPv6 address or a CIDR (e.g. 10.0.0.0/8; names aren't resolved).");
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Nabız izinli kaynak listesinin üst sınırı (tel sözleşmesi §2.1: en çok 20). */
+    static final int HEARTBEAT_MAX_SOURCES = 20;
 
     /** Satırın, içe aktarımdan sonra arayüzde girilmesi gereken sırları. */
     static List<String> secrets(String type, Map<String, Boolean> info, Map<String, Object> values, Object existing) {
@@ -787,6 +894,12 @@ public class MonitorCsvService {
                 boolean hasHeaders = existing != null && (notBlank(MonitorCsvSpec.prop("customHeadersEnc").apply(existing))
                         || ("keyword".equals(type) && notBlank(MonitorCsvSpec.prop("customHeaders").apply(existing))));
                 if (hadHeaders && !hasHeaders) out.add(MonitorCsvSpec.SECRET_CUSTOM_HEADERS);
+            }
+            case "heartbeat" -> {
+                // Anahtar CSV'de taşınmaz: yeni satır HER ZAMAN anahtarsız (→ duraklatılmış) oluşturulur; güncellenen satırda
+                // yalnız kayıtlı izlemenin henüz anahtarı yoksa hatırlatılır (anahtara dokunulmaz)
+                boolean hasKey = existing instanceof HeartbeatMonitor m && notBlank(m.getKeyHash());
+                if (!hasKey) out.add(MonitorCsvSpec.SECRET_HEARTBEAT_KEY);
             }
             case "scripted" -> {
                 if (values.get("env") instanceof List<?> env) {

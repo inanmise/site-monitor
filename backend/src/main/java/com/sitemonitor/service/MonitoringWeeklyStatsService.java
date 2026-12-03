@@ -75,6 +75,12 @@ public class MonitoringWeeklyStatsService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.repository.DbQueryCheckRepository dbQueryCheckRepo;
 
+    /** Nabız izleme (12. tür, 2026-11-26) — alan enjeksiyonu, isteğe bağlı (yoksa tür boş istatistikle raporlanır). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.HeartbeatMonitorRepository heartbeatMonitorRepo;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.HeartbeatEventRepository heartbeatEventRepo;
+
     private final AlertEventRepository alertEventRepo;
     private final CertificateService certificateService;
     private final WeeklyAvailabilityReportService availabilityService;
@@ -130,6 +136,7 @@ public class MonitoringWeeklyStatsService {
         types.add(pageSpeedType(c));
         types.add(scriptedType(c));
         types.add(dbQueryType(c));
+        types.add(heartbeatType(c));
         return new MonitoringStats(types);
     }
 
@@ -282,6 +289,21 @@ public class MonitoringWeeklyStatsService {
                 .map(m -> new MonRef(m.getId(), m.getName(), m.getCreatedAt())).toList();
         return monitorIdType("dbquery", mons, c,
                 (idl, from, to) -> dbQueryCheckRepo == null ? List.<Object[]>of() : dbQueryCheckRepo.weeklyStatsByMonitor(idl, from, to),
+                ExtraMode.AVG_MS, null);
+    }
+
+    /**
+     * Nabız izleme (12. tür, 2026-11-26): "kontrol" = SONUÇ olayı — SUCCESS + FAIL + MISSED (OVERRUN bir çalışmanın ara
+     * hâlidir, START sonuç değildir); başarı = ZAMANINDA başarı ({@code ok = true}; geç gelen başarı, FAIL ve MISSED başarı
+     * sayılmaz — İzleme Panosu ve kart SLA'sıyla aynı "zamanında %" anlamı). Ek değer = ortalama çalışma süresi (ms; yalnız
+     * süreli satırlar). Hedef = ad (alarm anahtarı).
+     */
+    private TypeStats heartbeatType(Ctx c) {
+        List<MonRef> mons = heartbeatMonitorRepo == null ? List.of() : heartbeatMonitorRepo.findByActiveTrue().stream()
+                .filter(m -> c.teamId().equals(m.getTeamId()))
+                .map(m -> new MonRef(m.getId(), m.getName(), m.getCreatedAt())).toList();
+        return monitorIdType("heartbeat", mons, c,
+                (idl, from, to) -> heartbeatEventRepo == null ? List.<Object[]>of() : heartbeatEventRepo.weeklyStatsByMonitor(idl, from, to),
                 ExtraMode.AVG_MS, null);
     }
 

@@ -370,6 +370,44 @@ class SettingsScopedAdminGateTest {
     }
 
     @Test
+    @DisplayName("2026-11-26: nabız izlemenin bütün grup anahtarları katalogda, grup heartbeat (Genel Ayarlar), doğru tipte ve GLOBAL_ONLY; saklama retention, yeniden uyarı realert (GLOBAL_ONLY değil)")
+    void heartbeatKeys_globalOnly() {
+        List<String> keys = com.sitemonitor.service.heartbeat.HeartbeatSettings.GROUP_KEYS;
+        assertThat(keys).hasSize(8).doesNotHaveDuplicates();
+        for (String key : keys) {
+            AppSettingsCatalog.Setting s = AppSettingsCatalog.byKey(key);
+            assertThat(s).as("katalogda: " + key).isNotNull();
+            assertThat(s.group()).as(key).isEqualTo(com.sitemonitor.service.heartbeat.HeartbeatSettings.GROUP);
+            assertThat(AppSettingsCatalog.isGlobalOnly(key)).as("GLOBAL_ONLY: " + key).isTrue();
+        }
+        assertThat(AppSettingsCatalog.byKey(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_ALERT_ENABLED).type())
+                .isEqualTo(AppSettingsCatalog.Type.BOOL);
+        assertThat(AppSettingsCatalog.byKey(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_INGEST_ENABLED).type())
+                .isEqualTo(AppSettingsCatalog.Type.BOOL);
+        for (String key : keys.subList(2, keys.size())) {
+            assertThat(AppSettingsCatalog.byKey(key).type()).as(key).isEqualTo(AppSettingsCatalog.Type.INT);
+        }
+        // Genel Ayarlar'da düzenlenir (kendi sayfası yok): grup OWN_PAGE_GROUPS'ta değil
+        assertThat(GeneralSettingsController.OWN_PAGE_GROUPS).doesNotContain(com.sitemonitor.service.heartbeat.HeartbeatSettings.GROUP);
+        // Olay saklaması retention sayfasında ve saklama anahtarı olarak kendiliğinden GLOBAL_ONLY; eski SİSTEM nabzı anahtarı ayrı
+        AppSettingsCatalog.Setting ret = AppSettingsCatalog.byKey(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_RETENTION_DAYS);
+        assertThat(ret).isNotNull();
+        assertThat(ret.group()).isEqualTo("retention");
+        assertThat(ret.type()).isEqualTo(AppSettingsCatalog.Type.INT);
+        assertThat(AppSettingsCatalog.isGlobalOnly(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_RETENTION_DAYS)).isTrue();
+        assertThat(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_RETENTION_DAYS)
+                .isNotEqualTo("site.monitor.heartbeat.retention-days");
+        assertThat(AppSettingsCatalog.byKey("site.monitor.heartbeat.retention-days").group()).isEqualTo("retention");
+        // Yeniden uyarı aralığı öteki türler gibi realert grubunda ve müdüre açık (sır taşımaz)
+        AppSettingsCatalog.Setting re = AppSettingsCatalog.byKey(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_REALERT);
+        assertThat(re).isNotNull();
+        assertThat(re.group()).isEqualTo("realert");
+        assertThat(AppSettingsCatalog.isGlobalOnly(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_REALERT)).isFalse();
+        // Tarama tıkı açılış özelliği: katalogda YOK
+        assertThat(AppSettingsCatalog.byKey(com.sitemonitor.service.heartbeat.HeartbeatSettings.PROP_INTERVAL_MS)).isNull();
+    }
+
+    @Test
     @DisplayName("2026-11-13: veritabanı büyümesi — kapasite (dolma tahmini + kendi kendini izleme eşiği) ve görüntü saklaması GLOBAL_ONLY")
     void dbGrowthKeys_globalOnly() {
         assertThat(AppSettingsCatalog.GLOBAL_ONLY).contains(

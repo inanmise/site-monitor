@@ -18,6 +18,7 @@ import DateTimeField from '../ui/DateTimeField.jsx'
 import { CHECK_FAILURE_CODES } from '../checks/checkFailureCodes.js'
 import { KW_FAILURE_CODES } from '../keyword/diagnose/keywordDiagCodes.js'
 import { FAILURE_CODES as DBQ_FAILURE_CODES } from '../dbquery/dbqueryPageModel.js'
+import { REASON_CODES as HB_REASON_CODES } from '../heartbeat/heartbeatModel.js'
 import { TYPES } from './ActivityParts.jsx'
 import MonitorFilterPicker from './MonitorFilterPicker.jsx'
 import {
@@ -32,6 +33,8 @@ import {
  */
 export const REASON_CODES = [...CHECK_FAILURE_CODES, ...KW_FAILURE_CODES.filter((c) => !CHECK_FAILURE_CODES.includes(c)),
   ...DBQ_FAILURE_CODES.filter((c) => !CHECK_FAILURE_CODES.includes(c)),
+  // Nabız İzleme (12. tür, 2026-11-26): geç / kaçırılan sinyal, iş başarısız, süre aşımı — sunucu ActivityLogService
+  ...HB_REASON_CODES,
   // Neden kodu yazılmadan önceki satırlar hata sınıfıyla süzülür (be2: `reason=class:<SINIF>`)
   ...ERROR_CLASSES.map((c) => `class:${c}`)]
 

@@ -470,6 +470,31 @@ class NocNotificationServiceTest {
     }
 
     @Test
+    @DisplayName("Nabız (12. tür): 7/24 'Hata' = sistem cümlesi (kod öneki atılır) + işin maskeli iletisi; ctx 'detail' ASLA")
+    void heartbeatErrorIsSystemSentencePlusJobMessage() {
+        AlertEvent e = alert(81, "HEARTBEAT_FAIL", "HIGH", "Gece yedeği");
+        e.setMessage("YÜKSEK: Gece yedeği (zamanlanmış iş) — İş başarısız bildirdi (çıkış kodu 2). Bu bir kesinti değildir.");
+        Map<String, Object> ctx = new java.util.LinkedHashMap<>();
+        ctx.put("detail", "nabız");
+        ctx.put("last_error", "[HB_FAIL] İş başarısız bildirdi (çıkış kodu 2)");
+        ctx.put("hb_message", "yedek dosyasi yazilamadi: disk dolu");
+        String err = NocNotificationService.errorOf(ctx, e);
+        assertThat(err).isEqualTo("İş başarısız bildirdi (çıkış kodu 2) — İşin iletisi: yedek dosyasi yazilamadi: disk dolu");
+        assertThat(err).doesNotContain("[HB_").doesNotContain("nabız");
+        // "error" varsa önce o (aynı önek kuralı); ileti yoksa yalnız cümle
+        AlertEvent late = alert(82, "HEARTBEAT_LATE", "HIGH", "Saatlik aktarım");
+        assertThat(NocNotificationService.errorOf(Map.of("error", "[HB_LATE] Beklenen sinyal gelmedi", "detail", "nabız"), late))
+                .isEqualTo("Beklenen sinyal gelmedi");
+        // Bağlamda cümle yok → saklanan alarm iletisi (o da yalnız sistem cümlesi), "detail" değil
+        late.setMessage("YÜKSEK: Saatlik aktarım (zamanlanmış iş) — Beklenen sinyal en geç anında gelmedi.");
+        assertThat(NocNotificationService.errorOf(Map.of("detail", "nabız"), late)).isEqualTo(late.getMessage());
+        // Uzun ileti 200 karakterde kesilir
+        String longMsg = "x".repeat(260);
+        String cut = NocNotificationService.errorOf(Map.of("last_error", "[HB_FAIL] İş başarısız bildirdi", "hb_message", longMsg), e);
+        assertThat(cut).endsWith("…").contains("İşin iletisi: " + "x".repeat(200)).doesNotContain("x".repeat(201));
+    }
+
+    @Test
     @DisplayName("fırtına günlük satırı da MASKELİ (on takıma kadar arama listesi taşır)")
     void stormLogRowIsRedacted() {
         monitor(NocType.PORT, 61, true, true, null);

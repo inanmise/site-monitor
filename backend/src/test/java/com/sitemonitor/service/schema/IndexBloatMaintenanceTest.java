@@ -324,7 +324,7 @@ class IndexBloatMaintenanceTest {
             assertThat(p).as("%s RetentionCatalog'da yok", t).isNotEmpty();
             assertThat(p).as("%s yaşa göre silinmiyor", t).anyMatch(x -> x.timeColumn() != null);
         }
-        assertThat(IndexBloatMaintenance.ALLOWED_TABLES).contains("page_checks", "page_resource_issues")
+        assertThat(IndexBloatMaintenance.ALLOWED_TABLES).contains("page_checks", "page_resource_issues", "heartbeat_events")
                 .doesNotContain("audit_log", "app_users", "alert_events").doesNotHaveDuplicates();
     }
 

@@ -70,6 +70,13 @@ function canonicalTypes() {
 const ALL_TYPES = canonicalTypes()
 /** Sertifika izlemesinin kendi sayfası/sekmesi yok (Sertifikalar grubundaki "Durum İzleme"). */
 const MONITOR_TYPES = ALL_TYPES.filter(t => t !== 'cert')
+/**
+ * PASİF türler (2026-11-26, Nabız İzleme): SiteMonitor hiçbir yere bağlanmaz, işler sinyal gönderir — "Şimdi kontrol et",
+ * toplu kontrol ve kontrol tablosu kolonları YOKTUR. Liste katalogdan değil buradan gelir; aşağıdaki test her girdinin
+ * katalogda olduğunu ve sayfasının gerçekten kontrol yüzeyi taşımadığını doğrular (yanlışlıkla muaf tutulan tür kalmaz).
+ */
+const NO_CHECK_TYPES = ['heartbeat']
+const CHECKED_TYPES = MONITOR_TYPES.filter(t => !NO_CHECK_TYPES.includes(t))
 
 /** Kaynaktan bir blok kesip içindeki tırnaklı değerleri toplar; boş çıkarsa test patlar. */
 function valuesIn(src, startMarker, endMarker, pattern, label) {
@@ -238,6 +245,7 @@ describe('İzleme türü yüzeyleri — yeni tür eklenince hepsi güncellenmeli
       dns: 'components/DnsMonitorPage.jsx', domain: 'components/DomainMonitorPage.jsx', keyword: 'components/KeywordMonitorPage.jsx',
       page: 'components/PageMonitorPage.jsx', pagespeed: 'components/PageSpeedMonitorPage.jsx',
       scripted: 'components/ScriptedMonitorPage.jsx', dbquery: 'components/DbQueryMonitorPage.jsx',
+      heartbeat: 'components/HeartbeatMonitorPage.jsx',
       uptime: 'components/UptimePage.jsx', cert: 'App.jsx',
     }
     for (const [type, file] of Object.entries(PAGES)) {
@@ -263,6 +271,7 @@ describe('İzleme türü yüzeyleri — yeni tür eklenince hepsi güncellenmeli
       domain: 'components/DomainMonitorPage.jsx',
       scripted: 'components/ScriptedMonitorPage.jsx',
       dbquery: 'components/DbQueryMonitorPage.jsx',
+      heartbeat: 'components/HeartbeatMonitorPage.jsx',
       dns: 'components/DnsDetailModal.jsx',
     }
     for (const [type, file] of Object.entries(PAGES)) {
@@ -278,7 +287,7 @@ describe('İzleme türü yüzeyleri — yeni tür eklenince hepsi güncellenmeli
     // olmalı: tek anahtar paylaşılırsa bir sayfadaki takım seçimi panonunkini ezer.
     // "Şimdi Kontrol Et (N)" düğmesi ortak başlıkta (MonitorPageHeader `check` prop'u → CheckAllButton, 2026-09-27).
     expect(read('components/monitoring/MonitorPageHeader.jsx'), 'MonitorPageHeader: CheckAllButton yok').toContain('<CheckAllButton')
-    for (const type of MONITOR_TYPES) {
+    for (const type of CHECKED_TYPES) {
       const file = pageFileFor(type)
       const src = read(file)
       expect(src, `${file}: MonitorPageHeader check={…} yok (toplu kontrol düğmesi)`)
@@ -291,7 +300,7 @@ describe('İzleme türü yüzeyleri — yeni tür eklenince hepsi güncellenmeli
   })
 
   it('Her izleme türünün kontrol tablosu kolonu ve eşzamanlılık tavanı var', () => {
-    for (const type of MONITOR_TYPES) {
+    for (const type of CHECKED_TYPES) {
       expect(CHECK_CONCURRENCY_BY_TYPE, `eşzamanlılık tavanı yok: ${type}`).toHaveProperty(type)
       const { targetOf, columns } = monitorCheckColumns(type, (k) => k)
       expect(typeof targetOf, `${type}: targetOf yok`).toBe('function')
@@ -301,6 +310,18 @@ describe('İzleme türü yüzeyleri — yeni tür eklenince hepsi güncellenmeli
       expect(() => columns.forEach(c => c.render({ monitor: {}, data: null })),
         `${type}: data yokken kolon patlıyor`).not.toThrow()
       expect(() => targetOf(undefined), `${type}: monitör yokken targetOf patlıyor`).not.toThrow()
+    }
+  })
+
+  it('Pasif türler (NO_CHECK_TYPES) katalogda var ve sayfaları kontrol yüzeyi TAŞIMAZ', () => {
+    // Muafiyet yalnız gerçekten pasif türler için: listede kalan ama sayfasına toplu kontrol eklenmiş bir tür,
+    // katalogdan çıkmış bir tür ya da yazım hatası burada kırmızıdır.
+    for (const type of NO_CHECK_TYPES) {
+      expect(MONITOR_TYPES, `katalogda yok: ${type}`).toContain(type)
+      const src = read(pageFileFor(type))
+      expect(src, `${type}: pasif türün sayfasında toplu kontrol var`).not.toMatch(/<MonitorPageHeader\b[\s\S]{0,1200}?\bcheck=\{/)
+      expect(src, `${type}: pasif türün sayfası useCheckRun kullanıyor`).not.toContain('useCheckRun')
+      expect(CHECK_CONCURRENCY_BY_TYPE, `${type}: pasif türe eşzamanlılık tavanı verilmiş`).not.toHaveProperty(type)
     }
   })
 

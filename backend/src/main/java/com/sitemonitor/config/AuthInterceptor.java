@@ -63,6 +63,48 @@ public class AuthInterceptor implements HandlerInterceptor {
             // AlarmFeedController'da (çağrı günlüğü + denetim).
             "/api/public/alarm-feed");
 
+    /**
+     * Nabız sinyali (2026-11-26): zamanlanmış işler oturumsuz {@code POST /api/public/heartbeat/<genel kimlik>[/start|/fail|/success]}
+     * gönderir — yetki = {@code X-Heartbeat-Key} başlığı (HeartbeatIngestService: sabit zamanlı doğrulama, küme çapında oran
+     * sınırları, gövde ≤ 8 KiB). Karar NORMALİZE yolla verilir (BK1): kalan kısım tam olarak bu desene uymalı — {@code ;x}
+     * matris içeriği yönlendiricinin kırptığı yoldan önce zaten atılmıştır; HAM adreste kodlanmış ayraç ({@code %2F},
+     * {@code %5C}) varsa yol açık sayılmaz (normalize yolda {@code hb_x%2Fy} → {@code hb_x/y} harf soneki gibi görünür;
+     * korumalı kalır, 401 — {@link #isHeartbeatPath(String, String)}). Sinyal soneki HARF DİZİSİDİR (en çok 16): soneki tanıyan tek yer denetleyicidir — büyük /
+     * küçük harf duyarsız (/FAIL = /fail), bilinmeyen sonek 404 {@code HEARTBEAT_UNKNOWN_SIGNAL}. Eskiden yalnız küçük harfli
+     * üç sonek açıktı; /FAIL ya da yazım hatası oturum hatasıyla (401) dönüyor, iş anahtarı yanlış sanıyordu (inceleme
+     * 2026-12-03). Bu önekte başka uç yoktur (HeartbeatPingController yalnız POST eşler, öteki yöntemler 405).
+     */
+    static final String HEARTBEAT_PREFIX = "/api/public/heartbeat/";
+    private static final java.util.regex.Pattern HEARTBEAT_REST =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9_]{3,40}(/[A-Za-z]{1,16})?$");
+
+    /** Normalize yol genel nabız ucu mu (ön ek + tam desen; uzunluk desenden önce sınırlı). */
+    static boolean isHeartbeatPath(String path) {
+        if (path == null || !path.startsWith(HEARTBEAT_PREFIX)) return false;
+        String rest = path.substring(HEARTBEAT_PREFIX.length());
+        return rest.length() <= 57 && HEARTBEAT_REST.matcher(rest).matches();
+    }
+
+    /**
+     * {@link #isHeartbeatPath(String)} + ham adreste kodlanmış ayraç yok. Ham adres yalnız yüzde dizisi için taranır
+     * (doğrusal, uzunluk sınırlı — normalize yol 57 karakteri zaten geçemez).
+     */
+    static boolean isHeartbeatPath(String path, String rawUri) {
+        return isHeartbeatPath(path) && !encodedSeparator(rawUri);
+    }
+
+    private static boolean encodedSeparator(String raw) {
+        if (raw == null) return false;
+        int n = Math.min(raw.length(), 512);
+        for (int i = 0; i + 2 < n; i++) {
+            if (raw.charAt(i) != '%') continue;
+            char a = raw.charAt(i + 1), b = Character.toLowerCase(raw.charAt(i + 2));
+            if ((a == '2' && b == 'f') || (a == '5' && b == 'c')) return true;
+        }
+        // 512 karakterden uzun ham adres nabız yolu olamaz (normalize kalan ≤ 57) — yine de açık sayma
+        return raw.length() > 512;
+    }
+
     /** Endpoints a user with mustChangePassword=true is still allowed to call. */
     private static final Set<String> FORCED_CHANGE_WHITELIST = Set.of(
             "/api/me",
@@ -219,7 +261,8 @@ public class AuthInterceptor implements HandlerInterceptor {
         // DispatcherServlet ise matris içeriğini kırpıp isteği korumalı uca yönlendiriyordu (oturumsuz 200).
         // Yol çözülemezse (null) istek KORUMALI sayılır — PUBLIC'e ya da "API değil" dalına düşmez.
         String path = RequestPathFirewallFilter.lookupPath(req);
-        if (path != null && (!path.startsWith("/api/") || PUBLIC.contains(path))) return true;
+        if (path != null && (!path.startsWith("/api/") || PUBLIC.contains(path)
+                || isHeartbeatPath(path, req.getRequestURI()))) return true;
         if (path == null) path = "";
 
         // 1. Valid session check

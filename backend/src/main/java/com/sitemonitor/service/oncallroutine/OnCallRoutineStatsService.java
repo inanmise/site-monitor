@@ -112,8 +112,10 @@ public class OnCallRoutineStatsService {
             if (!c.workday(d)) continue;
             if (since != null && d.toString().compareTo(since) < 0) continue;
             if (c.paused(d)) continue;
-            workdays++;
             DayRow r = rowByDay.get(d.toString());
+            // Rutinin silinmiş olduğu gün (2026-12-02) beklenen sayılmaz — o gün silinmeden önce tamamlanmışsa sayılır
+            if (c.inDeletedSpan(d) && (r == null || OnCallRoutineCodes.DAY_OPEN.equals(r.status()))) continue;
+            workdays++;
             if (r == null) {
                 none++;
             } else {

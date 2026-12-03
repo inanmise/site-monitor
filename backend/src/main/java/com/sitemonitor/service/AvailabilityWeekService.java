@@ -219,7 +219,7 @@ public class AvailabilityWeekService {
         boolean partial = !org.unavailableTypes().isEmpty();
 
         Map<String, Acc> byType = new LinkedHashMap<>();
-        for (String type : MonitorSparklineService.KINDS.keySet()) byType.put(type, new Acc());
+        for (String type : MonitorSparklineService.AVAILABILITY_TYPES) byType.put(type, new Acc());
         Acc all = new Acc();
         long unmeasured = 0;
         boolean unmeasuredUnknown = false;
@@ -304,7 +304,8 @@ public class AvailabilityWeekService {
         List<Row> rows = new ArrayList<>();
         List<String> unavailable = new ArrayList<>();
         Map<String, java.util.concurrent.CompletableFuture<TypeRead>> reads = new LinkedHashMap<>();
-        for (String type : MonitorSparklineService.KINDS.keySet()) reads.put(type, typeRead(type));
+        // Nabız (12. tür) bir erişilebilirlik ölçüsü değil ("zamanında %") — yalnız erişilebilirlik türleri okunur.
+        for (String type : MonitorSparklineService.AVAILABILITY_TYPES) reads.put(type, typeRead(type));
         long budget = typeTimeoutMs > 0 ? typeTimeoutMs : 20_000L;
         long deadline = System.nanoTime() + budget * 1_000_000L;
         int readable = 0;

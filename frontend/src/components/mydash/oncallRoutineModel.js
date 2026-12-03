@@ -15,7 +15,7 @@ export const ROUTINE_WIDGET_MAX_TEAMS = 3
 
 /** Kutunun durum rozetinde adı olan gün durum kodları (sunucu §1.6). Bilinmeyen kod "Bilinmiyor" okunur. */
 export const ROUTINE_STATUS_CODES = Object.freeze([
-  'OPEN', 'COMPLETED', 'COMPLETED_PARTIAL', 'INCOMPLETE', 'MISSED', 'NONE', 'NOT_WORKDAY', 'FUTURE', 'PAUSED',
+  'OPEN', 'COMPLETED', 'COMPLETED_PARTIAL', 'INCOMPLETE', 'MISSED', 'NONE', 'NOT_WORKDAY', 'FUTURE', 'PAUSED', 'DELETED',
 ])
 
 const num = (v) => {
@@ -40,7 +40,7 @@ export function teamTone(row) {
   const s = statusCode(row)
   if (completed(s)) return 'success'
   if (s === 'MISSED') return 'danger'
-  if (row.workday !== true || s === 'NOT_WORKDAY' || s === 'PAUSED' || s === 'FUTURE') return 'muted'
+  if (row.workday !== true || s === 'NOT_WORKDAY' || s === 'PAUSED' || s === 'DELETED' || s === 'FUTURE') return 'muted'
   if ((num(row.overdue) ?? 0) > 0) return 'danger'
   if ((num(row.pending) ?? 0) > 0) return 'warning'
   if (s === 'INCOMPLETE') return 'warning'

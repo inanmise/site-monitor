@@ -189,4 +189,26 @@ class NotificationGroupUsageServiceTest {
         assertThat(counts).containsEntry(5L, 3).containsEntry(7L, 3).containsEntry(9L, 4);
         assertThat(counts).doesNotContainKey(1L);   // referansı olmayan grup haritada yok → kullanılmıyor
     }
+
+    @Test
+    @DisplayName("Nabız (12. tür, 2026-11-26): kullanım, sayım ve taşıma nabız izlemelerini de kapsar (alan enjeksiyonu; yokken tür atlanır)")
+    void heartbeat_usageCountsAndReassign() {
+        // Yapıcı enjeksiyonu kullanıldığı için isteğe bağlı alan @InjectMocks ile dolmaz — elle bağla.
+        assertThat(service.usage(GROUP).byType()).doesNotContainKey("heartbeat");   // depo yok → tür atlanır
+        HeartbeatMonitorRepository hbRepo = mock(HeartbeatMonitorRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "heartbeatRepo", hbRepo);
+        HeartbeatMonitor hb = new HeartbeatMonitor();
+        hb.setId(21L); hb.setName("Gece yedeği"); hb.setNotificationGroupId(GROUP);
+        when(hbRepo.findByNotificationGroupId(GROUP)).thenReturn(List.of(hb));
+        when(hbRepo.countByNotificationGroup()).thenReturn(List.<Object[]>of(new Object[]{GROUP, 1L}));
+
+        var u = service.usage(GROUP);
+        assertThat(u.byType()).containsEntry("heartbeat", 1);
+        assertThat(u.items()).extracting("type", "name").containsExactly(org.assertj.core.groups.Tuple.tuple("heartbeat", "Gece yedeği"));
+        assertThat(service.usageCounts()).containsEntry(GROUP, 1);
+
+        var moved = service.reassign(GROUP, 99L);
+        assertThat(moved).containsEntry("heartbeat", 1);
+        verify(hbRepo).saveAll(argThat(rows -> rows.iterator().next().getNotificationGroupId() == 99L));
+    }
 }

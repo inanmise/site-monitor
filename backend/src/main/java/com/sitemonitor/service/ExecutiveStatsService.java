@@ -223,7 +223,8 @@ public class ExecutiveStatsService {
             int monitors = 0, breaches = 0;
             List<Map<String, Object>> worst = new ArrayList<>();
             Map<Long, int[]> slaByTeam = new LinkedHashMap<>();   // takım → [monitör, ihlal]; -1 = takımsız / türev
-            for (String type : MonitorSparklineService.KINDS.keySet()) {
+            // Nabız (12. tür) SLA'ya girmez: oranı "zamanında %"dır, erişilebilirlik değil (plan Q9).
+            for (String type : MonitorSparklineService.AVAILABILITY_TYPES) {
                 Map<Long, Long> teams = sparklineService.monitorTeams(type);
                 Set<Long> ids = new HashSet<>();
                 teams.forEach((id, tid) -> { if (canViewTeam.test(tid)) ids.add(id); });

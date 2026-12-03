@@ -589,6 +589,13 @@ class OnCallRoutineServiceH2Test {
         TeamCtx c = configured();
         svc.applyState(c, THU, "d1", "DAY", "2026-11-26", "DONE", null, null, A, true);
         svc.createProblem(c, THU, "d1", "DAY", "2026-11-26", "LOW", "Not var", false, A);
+        // "Kişiye bildir" satırları (2026-12-02): gönderim + alıcı + yanıt da takım silinince gider
+        Long problemId = rig.jdbc.queryForObject("SELECT MAX(id) FROM oncall_routine_problems", Long.class);
+        Long shareId = rig.shares.insertShare(TEAM, "SHARE", "PROBLEM", problemId, null, "d1", "2026-11-26", "Not var", "LOW",
+                null, null, null, null, A.id(), A.name(), "2026-11-26T06:31:00");
+        rig.shares.insertRecipient(shareId, TEAM, "SHARE", problemId, 11L, "Kişi B", false, "PENDING", null, null, "PENDING",
+                null, "2026-11-26T06:31:00");
+        rig.shares.insertComment(problemId, TEAM, "Bakıyorum", A.id(), A.name(), "2026-11-26T06:32:00");
         rig.person(21L, "N21", "Zeynep Kaya", true, true);
         svc.assign(c, "DAY", "2026-11-26", THU, 21L, "Zeynep Kaya", null, A);
         svc.saveHandoverNote(c, svc.periodForKey(c, "2026-11-23", true), "Devir notu", 0, A);

@@ -159,6 +159,9 @@ public class EmailTemplateBuilder {
     /** Veritabanı sorgu izlemesi ailesi (11. tür, 2026-10-31) — {@link #tabFor} dalı ŞART: yoksa {@link #isCert} true olur
      *  ve posta "Sertifika İzleme" başlığı / sertifika adımlarıyla giderdi. */
     static boolean isDbQuery(String t) { return t != null && t.startsWith("DBQUERY_"); }
+    /** Nabız izlemesi ailesi (12. tür, 2026-11-26) — {@link #tabFor} dalı ŞART: yoksa {@link #isCert} true olur ve posta
+     *  "Sertifika İzleme" başlığı / "CA/PKI ekibinden yeni sertifika" adımlarıyla giderdi. */
+    static boolean isHeartbeat(String t) { return t != null && t.startsWith("HEARTBEAT_"); }
     /**
      * AİLE tanımları — tek tip yerine tür ailesi.
      *
@@ -198,6 +201,7 @@ public class EmailTemplateBuilder {
         if (isScripted(t)) return "scripted";
         if (isHttp(t)) return "http";
         if (isDbQuery(t)) return "dbquery";
+        if (isHeartbeat(t)) return "heartbeat";
         return "dashboard";   // sertifika
     }
 
@@ -222,6 +226,9 @@ public class EmailTemplateBuilder {
             case "DBQUERY_FAIL" -> "Veritabanı Sorgusu Çalıştırılamadı";
             case "DBQUERY_THRESHOLD" -> "Veritabanı Sorgu Kuralı İhlali";
             case "DBQUERY_SLOW" -> "Veritabanı Yavaş Sorgu";
+            case "HEARTBEAT_LATE" -> "Zamanlanmış İş Sinyali Gecikti";
+            case "HEARTBEAT_FAIL" -> "Zamanlanmış İş Başarısız Bildirdi";
+            case "HEARTBEAT_OVERRUN" -> "Zamanlanmış İş Süresini Aştı";
             case "KEYWORD_CHANGED" -> "İçerik Değişikliği";
             default -> "İzleme Uyarısı";
         };
@@ -509,7 +516,8 @@ public class EmailTemplateBuilder {
                 : firstNonNull(strCtx(ctx, "days_remaining"), strCtx(ctx, "days"));
 
         List<Row> rows = new ArrayList<>();
-        rows.add(new Row(isDbQuery(alertType) ? "İzleme" : "Alan Adı", "<strong>" + d + "</strong>", nz(domain)));
+        rows.add(new Row(isDbQuery(alertType) || isHeartbeat(alertType) ? "İzleme" : "Alan Adı",
+                "<strong>" + d + "</strong>", nz(domain)));
         // "Yeni" yalnız süre bitişi alarmının OTOMATİK kapanışında doğrudur (ALERTS-15): kara liste / kilit / durum çözümü ya da
         // elle kapanış alan adının yenilendiğini söylemez.
         boolean renewed = isExpiryType(alertType) && verifiedRecovery(resolvedBy);
@@ -575,6 +583,7 @@ public class EmailTemplateBuilder {
             }
         }
         if (ctx != null && isDbQuery(alertType)) rows.addAll(dbQueryResolvedRows(alertType, ctx));
+        if (ctx != null && isHeartbeat(alertType)) rows.addAll(heartbeatResolvedRows(alertType, ctx));   // nabız (2026-11-26)
         if (hasPageSpeedDetail(alertType, ctx)) rows.addAll(pageSpeedResolvedRows(alertType, ctx));   // Sayfa Hızı (2026-11-14)
         String durHuman = durationHuman(createdAt, resolvedAt);
         // Sentetik cozumu: alarm e-postasinda dolu bir dal vardi ama COZUM e-postasinda YOKTU.
@@ -655,6 +664,9 @@ public class EmailTemplateBuilder {
         if (ctx != null && isDbQuery(alertType)) {   // HTML ile aynı bilgi (veritabanı sorgusu)
             for (Row r : dbQueryResolvedRows(alertType, ctx)) sb.append("\n").append(r.label()).append(": ").append(r.text());
         }
+        if (ctx != null && isHeartbeat(alertType)) {   // HTML ile aynı bilgi (nabız)
+            for (Row r : heartbeatResolvedRows(alertType, ctx)) sb.append("\n").append(r.label()).append(": ").append(r.text());
+        }
         if (hasPageSpeedDetail(alertType, ctx)) {   // HTML ile aynı bilgi (Sayfa Hızı)
             for (Row r : pageSpeedResolvedRows(alertType, ctx)) sb.append("\n").append(r.label()).append(": ").append(r.text());
         }
@@ -732,6 +744,38 @@ public class EmailTemplateBuilder {
             String dur = strCtx(ctx, "resolved_duration_ms");
             if (dur != null) rows.add(Row.of("Süre (güncel)", dur + " ms"));
         }
+        return rows;
+    }
+
+    /**
+     * Nabız alarmı çözüm satırları (12. tür, 2026-11-26; HTML + düz metin ortak): hangi alarm, iş ne için, alarm anında ne
+     * vardı ve kapanışı hangi sinyal ne zaman getirdi. Alarm anı anahtarları olayın anlık görüntüsünden
+     * ({@link EscalationService#RESOLVED_CONTEXT_KEYS}); {@code resolved_hb_*} anahtarları çözüm ANINDA izleme satırından
+     * (EscalationService.withHeartbeatResolvedValues) — sinyal alarmdan sonra gelmediyse (duraklatma, silme) yazılmaz ve satır
+     * çizilmez. Anahtar / anahtar ipucu ASLA okunmaz.
+     */
+    static List<Row> heartbeatResolvedRows(String alertType, Map<String, Object> ctx) {
+        List<Row> rows = new ArrayList<>();
+        rows.add(Row.of("Çözülen Alarm", switch (alertType == null ? "" : alertType) {
+            case "HEARTBEAT_FAIL" -> "Zamanlanmış İş Hatası";
+            case "HEARTBEAT_OVERRUN" -> "Zamanlanmış İş Süre Aşımı";
+            default -> "Zamanlanmış İş Gecikmesi";
+        }));
+        String purpose = strCtx(ctx, "purpose");
+        if (purpose != null) rows.add(Row.of("Alarm Amacı", purpose));
+        String schedule = strCtx(ctx, "schedule_text");
+        if (schedule != null) rows.add(Row.of("Zamanlama", schedule));
+        String was = hbProblem(firstNonNull(strCtx(ctx, "error"), strCtx(ctx, "last_error")));
+        if (was != null) rows.add(Row.of("Sorun (alarm anı)", was));
+        String signal = hbSignalLabel(strCtx(ctx, "resolved_hb_signal"));
+        if (signal != null) {
+            String at = hbTimeText(strCtx(ctx, "resolved_hb_arrival_at"));
+            rows.add(Row.of("Kapanışı Getiren Sinyal", signal + (at != null ? " — " + at : "")));
+        }
+        Long lateBy = hbLong(strCtx(ctx, "resolved_hb_late_by_seconds"));
+        if (lateBy != null && lateBy > 0)
+            rows.add(Row.of("Gecikme", "Sinyal beklenen andan "
+                    + com.sitemonitor.service.heartbeat.HeartbeatAlarmText.duration(lateBy) + " sonra geldi"));
         return rows;
     }
 
@@ -821,6 +865,14 @@ public class EmailTemplateBuilder {
             return "Sorgu sonucu kuralları yeniden sağlıyor — alarm otomatik olarak kapandı.";
         if ("DBQUERY_SLOW".equals(alertType))
             return "Sorgu süresi eşiğin altına indi — alarm otomatik olarak kapandı.";
+        // Nabız (12. tür): kapanış nedeni sinyaldir; ayrıntı (gelen sinyal, varış anı, gecikme) çözüm satırlarındadır. LATE,
+        // takvim değişikliği en geç anı ileri aldığında da kapanır — başlık bu yüzden "sinyal geldi" demez.
+        if (EscalationService.TYPE_HEARTBEAT_LATE.equals(alertType))
+            return "Nabız gecikmesi sona erdi — alarm otomatik olarak kapandı.";
+        if (EscalationService.TYPE_HEARTBEAT_FAIL.equals(alertType))
+            return "İş yeniden başarılı bildirdi — alarm otomatik olarak kapandı.";
+        if (EscalationService.TYPE_HEARTBEAT_OVERRUN.equals(alertType))
+            return "Uzun süren çalışma sona erdi — alarm otomatik olarak kapandı.";
         return "Alarm otomatik olarak kapandı.";
     }
 
@@ -874,9 +926,12 @@ public class EmailTemplateBuilder {
     private List<Row> detailRows(AlertMail m) {
         List<Row> out = new ArrayList<>();
         Map<String, Object> c = m.ctx();
-        out.add(new Row(isHttp(m.alertType()) ? "Adres" : isDbQuery(m.alertType()) ? "İzleme" : "Alan Adı",
+        out.add(new Row(isHttp(m.alertType()) ? "Adres"
+                        : isDbQuery(m.alertType()) || isHeartbeat(m.alertType()) ? "İzleme" : "Alan Adı",
                 "<strong>" + esc(m.domain()) + "</strong>", nz(m.domain())));
-        if (isDbQuery(m.alertType())) {   // veritabanı sorgusu — ne için, nerede, ne zaman, ne döndü (2026-10-31)
+        if (isHeartbeat(m.alertType())) {   // nabız (12. tür, 2026-11-26) — iş ne için, ne zaman bekleniyordu, ne geldi
+            heartbeatDetailRows(out, m.alertType(), c);
+        } else if (isDbQuery(m.alertType())) {   // veritabanı sorgusu — ne için, nerede, ne zaman, ne döndü (2026-10-31)
             addIf(out, "Alarm Amacı", strCtx(c, "purpose"));
             addIf(out, "Bağlantı", dbQueryConnectionText(c));
             addIf(out, "Çalışma Zamanı", strCtx(c, "checked_at") != null ? formatHuman(strCtx(c, "checked_at")) : null);
@@ -970,6 +1025,98 @@ public class EmailTemplateBuilder {
         }
         addIf(out, "Sorumlu Takım", m.teamName());
         return out;
+    }
+
+    // ── Nabız (12. tür, 2026-11-26) alarm-detay yardımcıları ─────────────────
+    /**
+     * Nabız alarmının ayrıntı satırları: amaç, zamanlama, sorun cümlesi, türe göre beklenen / en geç an + gecikme (LATE),
+     * çıkış kodu + işin maskeli iletisi (FAIL), başlangıç + azami süre (OVERRUN), son başarılı sinyal, son sinyal, son kaynak
+     * IP. Anahtar, anahtar ipucu ve ping adresi ASLA yazılmaz (bağlamda da yoktur).
+     */
+    private static void heartbeatDetailRows(List<Row> out, String type, Map<String, Object> c) {
+        addIf(out, "Alarm Amacı", strCtx(c, "purpose"));
+        addIf(out, "Zamanlama", strCtx(c, "schedule_text"));
+        addIf(out, "Sorun", hbProblem(firstNonNull(strCtx(c, "error"), strCtx(c, "last_error"))));
+        if ("HEARTBEAT_LATE".equals(type)) {
+            addIf(out, "Beklenen An", hbTimeText(strCtx(c, "expected_at")));
+            addIf(out, "En Geç", hbTimeText(strCtx(c, "deadline_at")));
+            Long late = hbLong(strCtx(c, "late_by_seconds"));
+            addIf(out, "Gecikme", late == null || late < 0 ? null
+                    : com.sitemonitor.service.heartbeat.HeartbeatAlarmText.duration(late));
+            Long missed = hbLong(strCtx(c, "missed_periods"));
+            addIf(out, "Kaçırılan Dönem", missed == null || missed < 1 ? null : String.valueOf(missed));
+        } else if ("HEARTBEAT_FAIL".equals(type)) {
+            addIf(out, "Çıkış Kodu", strCtx(c, "exit_code"));
+            addIf(out, "Çalışma Süresi", hbDurationMs(strCtx(c, "duration_ms")));
+            addIf(out, "Çalışma Kimliği", strCtx(c, "run_id"));
+            addIf(out, "İşin İletisi (maskeli)", hbMessageText(strCtx(c, "hb_message")));
+        } else if ("HEARTBEAT_OVERRUN".equals(type)) {
+            addIf(out, "Çalışma Başlangıcı", hbTimeText(strCtx(c, "run_started_at")));
+            Long max = hbLong(strCtx(c, "max_runtime_seconds"));
+            // OVERRUN'da duration_ms = başlangıçtan alarm anına geçen süre (HeartbeatSweep) — "azami süre"yle yan yana
+            addIf(out, "Geçen Süre", hbDurationMs(strCtx(c, "duration_ms")));
+            addIf(out, "Azami Süre", max == null || max < 1 ? null
+                    : com.sitemonitor.service.heartbeat.HeartbeatAlarmText.duration(max));
+            addIf(out, "Çalışma Kimliği", strCtx(c, "run_id"));
+        }
+        addIf(out, "Son Başarılı Sinyal", hbTimeText(strCtx(c, "last_success_at")));
+        addIf(out, "Son Sinyal", hbSignalLabel(strCtx(c, "last_signal")));
+        // Sinyal kaynağının IP'si / tarayıcısı BİLEREK yok (2026-12-03): kimlik izidir (IdentityMask) — posta takıma gider,
+        // iz yalnız global yönetici + AUDIT'e görünür (izleme ekranı, kontrol geçmişi).
+        addIf(out, "Doğrulama", confirmationText(c));
+    }
+
+    /** Nabız sorun cümlesi: {@code [HB_…]} kod öneki atılmış, boşsa null. */
+    static String hbProblem(String error) {
+        if (error == null) return null;
+        String s = com.sitemonitor.service.heartbeat.HeartbeatAlarmText.stripCode(error);
+        return s == null || s.isBlank() ? null : s.strip();
+    }
+
+    /** Nabız bağlam zamanı (UTC ISO ya da epoch ms) → İstanbul saatiyle insan-okur metin; okunamazsa null. */
+    static String hbTimeText(String v) {
+        Long ms = EscalationService.heartbeatCtxMs(v);
+        return ms == null ? null : formatHuman(com.sitemonitor.service.heartbeat.HeartbeatAlarmText.iso(ms));
+    }
+
+    /** Sinyal türü → Türkçe etiket (bilinmeyen değer olduğu gibi). */
+    static String hbSignalLabel(String signal) {
+        if (signal == null || signal.isBlank()) return null;
+        return switch (signal.strip().toUpperCase(Locale.ROOT)) {
+            case "SUCCESS" -> "Başarılı (iş tamamlandı)";
+            case "FAIL" -> "Başarısız (iş hata bildirdi)";
+            case "START" -> "Başlangıç (iş çalışmaya başladı)";
+            default -> signal.strip();
+        };
+    }
+
+    /** Milisaniye süresi → "850 ms" / "12 dk"; okunamazsa null. */
+    private static String hbDurationMs(String v) {
+        Long ms = hbLong(v);
+        if (ms == null || ms < 0) return null;
+        return ms < 1000 ? ms + " ms" : com.sitemonitor.service.heartbeat.HeartbeatAlarmText.duration(ms / 1000L);
+    }
+
+    /** İşin maskeli iletisi — bağlamda zaten ≤ 200; yine de sınırlanır (alımda maskelendi, burada yalnız kısaltılır). */
+    private static String hbMessageText(String v) {
+        if (v == null || v.isBlank()) return null;
+        String s = v.strip();
+        int max = com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CTX_MESSAGE_MAX;
+        return s.length() > max ? s.substring(0, max) + "…" : s;
+    }
+
+    private static Long hbLong(String v) {
+        if (v == null) return null;
+        try {
+            return Long.valueOf(v.strip());
+        } catch (NumberFormatException e) {
+            try {
+                double d = Double.parseDouble(v.strip());
+                return Double.isFinite(d) ? Math.round(d) : null;
+            } catch (NumberFormatException ignore) {
+                return null;
+            }
+        }
     }
 
     /** Dinamik taban çizgisinin desteklediği yavaşlık türleri ({@code BaselineTypes} ile aynı yedi tür). */
@@ -1109,6 +1256,24 @@ public class EmailTemplateBuilder {
                         "Kurallar yeniden sağlanınca alarm kendiliğinden kapanır — sonraki çalıştırma zamanlamaya göre yapılır");
             };
         }
+        if (isHeartbeat(m.alertType())) {
+            // Nabız (12. tür): İŞ alarmı — "hedefin erişilebilirliği" ya da "sertifika talebi" adımı değil; zamanlanmış işin
+            // kendisine (zamanlayıcı, çıkış kodu, süre) yönlendirir. Anahtar / anahtar ipucu HİÇBİR adımda yer almaz.
+            return switch (m.alertType()) {
+                case EscalationService.TYPE_HEARTBEAT_FAIL -> List.of(
+                        "Yukarıdaki çıkış kodu ve işin iletisinden hatanın nedenini inceleyin; işin kendi günlüğüne bakın",
+                        "Hatayı giderip işi yeniden çalıştırın (ya da bir sonraki planlı çalışmayı bekleyin)",
+                        "İş yeniden başarılı bildirince alarm kendiliğinden kapanır");
+                case EscalationService.TYPE_HEARTBEAT_OVERRUN -> List.of(
+                        "Çalışmanın neden uzadığını inceleyin (asılı kalan iş, kilit beklemesi, veri hacmi, kaynak yetersizliği)",
+                        "Gerekirse asılı kalan çalışmayı durdurun; süre gerçekçi değilse izlemedeki azami çalışma süresini gözden geçirin",
+                        "İş bitiş (ya da yeni başlangıç) sinyali gönderince alarm kendiliğinden kapanır");
+                default -> List.of(
+                        "Zamanlanmış işin çalışıp çalışmadığını kontrol edin (zamanlayıcı / cron, sunucu, işin günlüğü)",
+                        "İş çalıştıysa son adımda Site Monitor'e sinyal gönderilip gönderilmediğine bakın (ağ geçidi, vekil sunucu, adres)",
+                        "Beklenen sinyal gelince alarm kendiliğinden kapanır");
+            };
+        }
         if ("KEYWORD_CHANGED".equals(m.alertType())) {   // kw 2026-11-05: içerik değişimi — "erişilebilirlik" adımı değil
             return List.of(
                     "Sayfadaki değişikliğin (kaldırılan / eklenen satırlar) planlı olup olmadığını içerik sahibiyle doğrulayın",
@@ -1158,6 +1323,7 @@ public class EmailTemplateBuilder {
         if (isScripted(t)) return "Sentetik İzleme";
         if (isHttp(t)) return "HTTP/Website İzleme";
         if (isDbQuery(t)) return "Veritabanı Sorgu İzleme";
+        if (isHeartbeat(t)) return "Nabız İzleme";
         return "Sertifika İzleme";
     }
 

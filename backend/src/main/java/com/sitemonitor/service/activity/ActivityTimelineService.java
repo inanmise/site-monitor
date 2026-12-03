@@ -51,7 +51,7 @@ public class ActivityTimelineService {
     static final long[] STEPS = {60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400};
     /** Aynı tür adları — {@code ActivityLogService} sabitleri. */
     public static final List<String> TYPES = List.of("CERT", "UPTIME", "HTTP", "PORT", "PING", "DNS", "KEYWORD", "DOMAIN",
-            "PAGE", "SCRIPTED", "PAGESPEED", "DBQUERY");
+            "PAGE", "SCRIPTED", "PAGESPEED", "DBQUERY", "HEARTBEAT");
     static final String NO_DATA = "NO_DATA";
 
     private final JdbcTemplate jdbc;
@@ -455,7 +455,9 @@ public class ActivityTimelineService {
      * HTTP / KEYWORD'de {@code WARNING} yalnız başarısız kontrol + HTTP kodu ile yazılır (durum uyuşmazlığı, gövde
      * doğrulaması, anahtar kelime koşulu; yavaş yanıt SUCCESS) → kesinti, eski (nedensiz) satırlarda da; SCRIPTED
      * {@code WARNING} = senaryo FAIL → kesinti, yalnız {@code SCRIPT_NO_CHECKS} (yapılandırma kusuru) uyarı kalır.
-     * DBQUERY ihlali, sayfa DEGRADED, sayfa hızı SLOW uyarı kalır. Kontrol olmayan satır (alarm açılışı) dokunulmaz.
+     * DBQUERY ihlali, sayfa DEGRADED, sayfa hızı SLOW uyarı kalır. HEARTBEAT (2026-11-26) uyarısı — geç / başarısız /
+     * kaçırılan / süresini aşan çalışma — da uyarı kalır: nabız alarmı bir iş alarmıdır, kesinti DEĞİL (R7; nabız satırı
+     * hiç ERROR yazmaz, bu yüzden {@link #OUTAGE_WARNING_TYPES}'a girmez). Kontrol olmayan satır (alarm açılışı) dokunulmaz.
      * Neden kolonu olmadan yazılmış eski senaryo satırı özetinden tanınır: {@code NO_CHECKS · …} uyarı kalır (ön yüz
      * {@code activityFailed} aynası).
      *
@@ -559,6 +561,7 @@ public class ActivityTimelineService {
                 case "DOMAIN" -> simple(type, id, "SELECT name, domain AS target, team_id, active FROM domain_monitors WHERE id = ?");
                 case "SCRIPTED" -> simple(type, id, "SELECT name, name AS target, team_id, active FROM scripted_monitors WHERE id = ?");
                 case "DBQUERY" -> simple(type, id, "SELECT name, name AS target, team_id, active FROM dbquery_monitors WHERE id = ?");
+                case "HEARTBEAT" -> simple(type, id, "SELECT name, name AS target, team_id, active FROM heartbeat_monitors WHERE id = ?");
                 case "PORT" -> jdbc.queryForObject("SELECT name, host, port, team_id, standalone, active FROM port_monitors WHERE id = ?",
                         (rs, i) -> derived(type, id, rs.getString("name"), rs.getString("host") + ":" + rs.getObject("port"),
                                 rs.getString("host"), rs.getObject("standalone", Boolean.class), rs.getObject("team_id", Long.class),

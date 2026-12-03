@@ -41,6 +41,7 @@ import {
 } from './templateEditorModel.js'
 import WikiImportDialog from './WikiImportDialog.jsx'
 import TemplateVersionsDialog from './TemplateVersionsDialog.jsx'
+import TaskContactsPicker from './share/TaskContactsPicker.jsx'
 
 /**
  * NÖBET RUTİNİ ŞABLON DÜZENLEYİCİSİ (2026-11-26, `or_view=template`; sayfa bunu tembel yükler). Takımın kontrol listesi:
@@ -158,6 +159,12 @@ function FrequencyFields({ task, tp, errors, locked, onChange }) {
             </>
           )}
         </>
+      )}
+      {FREQUENCIES.includes(task.frequency) && (
+        <p data-slot="or-tpl-freq-hint" data-freq={task.frequency}
+          className="m-0 basis-full text-xs text-muted-foreground [overflow-wrap:anywhere]">
+          {t(`or.tpl.freqHint.${task.frequency}`)}
+        </p>
       )}
     </div>
   )
@@ -284,6 +291,7 @@ function SignalsPicker({ task, tp, errors, locked, limits, signalDefs, onChange 
  */
 const TaskRow = memo(function TaskRow({
   task, sectionId, index, count, errors, locked, detailsOpen, dropPos, sectionOptions, signalDefs, limits, actions,
+  teamId = null, contactPeople = null,
 }) {
   const t = useT()
   const uid = useId()
@@ -365,6 +373,7 @@ const TaskRow = memo(function TaskRow({
           {summary.links > 0 && <Badge variant="outline" className={WRAP_BADGE}>{t(summary.links === 1 ? 'or.tpl.sumLinks.one' : 'or.tpl.sumLinks', summary.links)}</Badge>}
           {summary.signals > 0 && <Badge variant="outline" className={WRAP_BADGE}>{t(summary.signals === 1 ? 'or.tpl.sumSignals.one' : 'or.tpl.sumSignals', summary.signals)}</Badge>}
           {summary.window && <Badge variant="outline" className={WRAP_BADGE}>{windowText(t, task.window_from, task.window_to)}</Badge>}
+          {summary.contacts > 0 && <Badge variant="outline" className={WRAP_BADGE} data-slot="or-tpl-contacts-badge">{t(summary.contacts === 1 ? 'or.tpl.sumContacts.one' : 'or.tpl.sumContacts', summary.contacts)}</Badge>}
         </div>
         <CollapsibleContent forceMount hidden={!detailsOpen} data-slot="or-tpl-task-body"
           className="mt-2 grid grid-cols-1 gap-3 border-t border-border pt-3 @lg:grid-cols-2">
@@ -380,16 +389,24 @@ const TaskRow = memo(function TaskRow({
             hint={t('or.tpl.taskWindowHint')} onChange={(p, keys) => onChange(p, keys)} />
           <LinksEditor task={task} tp={tp} errors={errors} locked={locked} limits={limits} onChange={onChange} />
           <SignalsPicker task={task} tp={tp} errors={errors} locked={locked} limits={limits} signalDefs={signalDefs} onChange={onChange} />
+          {teamId != null && (
+            <div data-field={`${tp}.contact_user_ids`} className="@lg:col-span-2">
+              <TaskContactsPicker teamId={teamId} value={task.contact_user_ids || []} known={contactPeople} locked={locked}
+                error={errors[`${tp}.contact_user_ids`]} onChange={(ids) => onChange({ contact_user_ids: ids }, ['contact_user_ids'])} />
+            </div>
+          )}
         </CollapsibleContent>
       </Collapsible>
     </li>
   )
 }, (a, b) => a.task === b.task && a.sectionId === b.sectionId && a.index === b.index && a.count === b.count
   && a.errSig === b.errSig && a.locked === b.locked && a.detailsOpen === b.detailsOpen && a.dropPos === b.dropPos
-  && a.sectionOptions === b.sectionOptions && a.signalDefs === b.signalDefs && a.limits === b.limits && a.actions === b.actions)
+  && a.sectionOptions === b.sectionOptions && a.signalDefs === b.signalDefs && a.limits === b.limits && a.actions === b.actions
+  && a.teamId === b.teamId && a.contactPeople === b.contactPeople)
 
 function SectionCard({
   section, index, count, open, errors, errCount, locked, sectionOptions, signalDefs, limits, actions, details, drop,
+  teamId = null, contactPeople = null,
 }) {
   const t = useT()
   const sp = `template.${section.id}`
@@ -461,7 +478,7 @@ function SectionCard({
                 <TaskRow key={task.id} task={task} sectionId={section.id} index={i} count={tasks.length} errors={errors}
                   errSig={taskErrorSignature(errors, task.id)} locked={locked} detailsOpen={details.has(task.id)}
                   dropPos={drop?.taskId === task.id ? drop.pos : null} sectionOptions={sectionOptions}
-                  signalDefs={signalDefs} limits={limits} actions={actions} />
+                  signalDefs={signalDefs} limits={limits} actions={actions} teamId={teamId} contactPeople={contactPeople} />
               ))}
             </ol>
           ) : (
@@ -555,6 +572,19 @@ export default function RoutineTemplateEditor({
     return defs.map((d) => ({ key: d.key, perm: d.perm ?? null, hidden: !!d.hidden }))
   }, [meta?.signalDefs])
   const signalKeys = useMemo(() => signalDefs.map((d) => d.key), [signalDefs])
+  const contactPeople = useMemo(() => {
+    const m = new Map()
+    for (const p of meta?.contactPeople || []) if (p && p.user_id != null) m.set(String(p.user_id), p)
+    return m
+  }, [meta?.contactPeople])
+  // Sürüm farkı için kimlik → ad (yalnız adı okunabilen kişiler; bilinmeyen kişi farkta sayıyla görünür)
+  const contactNames = useMemo(() => {
+    const m = new Map()
+    for (const [k, p] of contactPeople) if (typeof p?.name === 'string' && p.name.trim()) m.set(k, p.name)
+    return m
+  }, [contactPeople])
+  // Eski sunucu (contact_people yok) seçiciyi göstermez — kayıtta alan düşer ve kişi listesi okunamaz
+  const contactsTeamId = meta && Array.isArray(meta.contactPeople) ? teamId : null
 
   const loadTemplate = useCallback(async () => {
     const my = ++seq.current
@@ -588,6 +618,8 @@ export default function RoutineTemplateEditor({
       canEditTemplate: d.can_edit_template !== false,
       limits: d.limits || null,
       signalDefs: Array.isArray(d.signal_defs) ? d.signal_defs : null,
+      // Kişiye bildir Z2: görevlerin ilgili kişileri (ad / etkin / silinmiş) — kimlik → kişi
+      contactPeople: Array.isArray(d.contact_people) ? d.contact_people : null,
     }
     setMeta(m)
     setBase(baseTpl)
@@ -1229,7 +1261,7 @@ export default function RoutineTemplateEditor({
             {sections.map((s, i) => (
               <SectionCard key={s.id} section={s} index={i} count={sections.length} open={!collapsed.has(s.id)} errors={errors}
                 errCount={errCounts.get(s.id) || 0} locked={locked} sectionOptions={sectionOptions} signalDefs={signalDefs}
-                limits={limits} actions={actions} details={details} drop={drop} />
+                limits={limits} actions={actions} details={details} drop={drop} teamId={contactsTeamId} contactPeople={contactPeople} />
             ))}
           </div>
           {editable && (
@@ -1271,7 +1303,7 @@ export default function RoutineTemplateEditor({
       <WikiImportDialog open={importOpen} onClose={() => setImportOpen(false)} draftSections={sections}
         lang={lang === 'en' ? 'en' : 'tr'} limits={limits} onImport={onImport} />
       <TemplateVersionsDialog open={versionsOpen} onClose={() => setVersionsOpen(false)} teamId={teamId}
-        currentVersion={meta?.version ?? null} canLoad={editable} onLoadVersion={onLoadVersion} />
+        currentVersion={meta?.version ?? null} canLoad={editable} onLoadVersion={onLoadVersion} contactNames={contactNames} />
     </div>
   )
 }

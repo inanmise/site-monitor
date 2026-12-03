@@ -51,7 +51,7 @@ public class ActivityLogService {
 
     public static final String CERT = "CERT", UPTIME = "UPTIME", HTTP = "HTTP", PORT = "PORT",
             PING = "PING", DNS = "DNS", KEYWORD = "KEYWORD", DOMAIN = "DOMAIN", PAGE = "PAGE", SCRIPTED = "SCRIPTED",
-            PAGESPEED = "PAGESPEED", DBQUERY = "DBQUERY";
+            PAGESPEED = "PAGESPEED", DBQUERY = "DBQUERY", HEARTBEAT = "HEARTBEAT";
 
     private static final DateTimeFormatter ISO =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
@@ -191,6 +191,23 @@ public class ActivityLogService {
 
     public static Refs refs(com.sitemonitor.model.DbQueryCheck c) {
         return c == null ? null : Refs.check(c.getId(), null, c.getFailureReason(), c.getFailureDetail());
+    }
+
+    /**
+     * Nabız olayı (2026-11-26): satır bir "kontrol" değil işin gönderdiği sinyal / taramanın kaçırma kaydıdır; neden kodu
+     * {@code HB_LATE} / {@code HB_FAIL} / {@code HB_OVERRUN} (ön yüz etkinlik süzgeci kodları), ayrıntı yok (iletinin kendisi
+     * maskeli de olsa etkinlik akışına girmez).
+     */
+    public static Refs refs(com.sitemonitor.model.HeartbeatEvent e) {
+        if (e == null) return null;
+        String code = switch (e.getSignal() == null ? "" : e.getSignal()) {
+            case "FAIL" -> "HB_FAIL";
+            case "MISSED" -> "HB_LATE";
+            case "OVERRUN" -> "HB_OVERRUN";
+            case "SUCCESS" -> Boolean.TRUE.equals(e.getLate()) ? "HB_LATE" : null;
+            default -> null;
+        };
+        return Refs.check(e.getId(), null, code, null);
     }
 
     public static Refs refs(com.sitemonitor.model.DomainCheck c) {
@@ -893,6 +910,25 @@ public class ActivityLogService {
                           + (metric instanceof Number n && n.doubleValue() != (rows == null ? Double.NaN : rows.doubleValue())
                              ? " · değer " + metricText(n) : "");
                 a.setResultSummary(detail + (ms != null ? " · " + ms + "ms" : ""));
+            }
+            case HEARTBEAT -> {
+                // Nabız alarmı bir KESİNTİ DEĞİL (iş alarmı): başarısız / kaçırılan / süresini aşan çalışma WARNING — ERROR
+                // yazılırsa etkinlik zaman çizelgesi onu kesinti sayardı. Yalnız zamanında başarı SUCCESS.
+                String signal = str(r.get("signal"));   // SUCCESS | FAIL | MISSED | OVERRUN
+                boolean late = truthy(r.get("late"));
+                a.setResultStatus("SUCCESS".equalsIgnoreCase(signal) && !late ? "SUCCESS" : "WARNING");
+                Long dur = asLong(r.get("duration_ms"));
+                Integer exit = asInt(r.get("exit_code"));
+                String expected = str(r.get("expected_clock"));
+                String detail = switch (signal == null ? "" : signal.toUpperCase()) {
+                    case "SUCCESS" -> (late ? "gecikmeli başarılı" : "başarılı")
+                            + (dur != null ? " · " + com.sitemonitor.service.heartbeat.HeartbeatAlarmText.duration(dur / 1000) : "");
+                    case "FAIL" -> "başarısız" + (exit != null ? " · çıkış " + exit : "");
+                    case "MISSED" -> "kaçırıldı" + (expected != null ? " (beklenen " + expected + ")" : "");
+                    case "OVERRUN" -> "süresini aştı";
+                    default -> "-";
+                };
+                a.setResultSummary(detail);
             }
             default -> a.setResultStatus(error != null ? "ERROR" : "SUCCESS");
         }

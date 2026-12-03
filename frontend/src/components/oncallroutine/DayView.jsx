@@ -12,7 +12,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  CheckCheck, RotateCcw, History, ChevronsDownUp, ChevronsUpDown, CalendarX2, CircleSlash, PauseCircle, Lock, ListTodo,
+  CheckCheck, RotateCcw, History, ChevronsDownUp, ChevronsUpDown, CalendarX2, CircleSlash, PauseCircle, Lock, ListTodo, Trash2,
   TriangleAlert, Info, RefreshCw, CircleDashed, Flag, ArrowLeft,
 } from 'lucide-react'
 import { Button } from '@/components/shadcn/button'
@@ -448,13 +448,13 @@ export default function DayView({
     const key = keyOf(item)
     return (
       <TaskRow key={key} item={item} today={sheet?.today} nowMs={nowMs} contextDate={contextDate} teamId={teamId}
-        editable={editable} canEditTemplate={!!sheet?.can_edit_template} signals={liveSignals ? signals : null}
+        editable={editable} canShare={!!sheet?.can_work} canEditTemplate={!!sheet?.can_edit_template} signals={liveSignals ? signals : null}
         signalsLoading={liveSignals && signalsLoading} showSignals={liveSignals}
         panel={panel?.key === key ? panel.panel : null}
         onToggle={onToggle} onSkip={onSkip} onPanel={onPanel} onNoteSaved={onNoteSaved} onClearNote={onClearNote}
         onProblemCreated={onProblemCreated} onImagesDone={onImagesDone} onHistory={onHistory} onEditTemplate={onEditTemplateRow} />
     )
-  }, [sheet?.today, sheet?.can_edit_template, nowMs, contextDate, teamId, editable, signals, signalsLoading, panel, liveSignals,
+  }, [sheet?.today, sheet?.can_edit_template, sheet?.can_work, nowMs, contextDate, teamId, editable, signals, signalsLoading, panel, liveSignals,
     onToggle, onSkip, onPanel, onNoteSaved, onClearNote, onProblemCreated, onImagesDone, onHistory, onEditTemplateRow])
 
   // ── Durumlar ──────────────────────────────────────────────────────────────────
@@ -515,7 +515,7 @@ export default function DayView({
           focusProblemId={focusProblemId} onProblemCreated={applyProblemData} onProblemChange={onProblemChange} onProblemDelete={onProblemDelete} />
       </div>
       {sheet.workday && (
-        <DayNote teamId={teamId} date={sheet.date} day={sheet.day} canWrite={dayWritable(sheet)}
+        <DayNote teamId={teamId} date={sheet.date} day={sheet.day} canWrite={dayWritable(sheet)} canShare={!!sheet.can_work}
           onSaved={(d) => { const dd = d?.day || d; if (dd) setSheet((s) => (s ? { ...s, day: { ...s.day, note: dd.note ?? s.day.note, note_version: dd.note_version ?? s.day.note_version, note_by_name: dd.note_by_name ?? s.day.note_by_name, note_at: dd.note_at ?? s.day.note_at } } : s)) }} />
       )}
       {sheet.handover_current && (
@@ -687,9 +687,12 @@ function LockBanner({ sheet, onToday }) {
   const r = sheet.locked_reason
   // Tamamlanan gün alt çubukta / ilerleme kartında söylenir (yeniden aç orada); burada yalnız kilit nedenleri
   if (!r || r === 'NOT_CONFIGURED' || r === 'NO_PERMISSION' || r === 'NOT_WORKDAY' || r === 'COMPLETED') return null
-  const icon = r === 'PAUSED' ? PauseCircle : Lock
+  // Rutin ŞU AN silinmişse sayfanın üstündeki silinme bandı söyler (geri getir orada); burada yalnız geri getirilmiş rutinin
+  // silinmişken geçen günü (salt okunur) için not
+  if (r === 'DELETED' && sheet.deleted) return null
+  const icon = r === 'PAUSED' ? PauseCircle : r === 'DELETED' ? Trash2 : Lock
   return (
-    <AlertBanner tone={r === 'PAUSED' ? 'warning' : 'info'} icon={icon} className="mb-0"
+    <AlertBanner tone={r === 'PAUSED' || r === 'DELETED' ? 'warning' : 'info'} icon={icon} className="mb-0"
       actions={r === 'FUTURE' || r === 'TOO_OLD'
         ? <Button type="button" size="sm" variant="outline" className="pointer-coarse:h-10" onClick={onToday}>{t('or.week.today')}</Button>
         : null}>

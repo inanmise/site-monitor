@@ -91,7 +91,7 @@ export function useItemActions({ teamId, contextDate, sheetRef, setSheet, reload
       ts.info(who && at ? tt('or.task.changedBy', who, at) : tt('or.task.changedMeanwhile'), 6000)
       return
     }
-    if (code === 'DAY_COMPLETED' || code === 'DAY_LOCKED' || code === 'ROUTINE_PAUSED') {
+    if (code === 'DAY_COMPLETED' || code === 'DAY_LOCKED' || code === 'ROUTINE_PAUSED' || code === 'ROUTINE_DELETED') {
       q.next = null
       setSheet((s) => replaceItem(s, q.confirmed))
       ts.error(serverText(res, tt, 'or.task.saveFailed'), { details: res })

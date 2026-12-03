@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import {
   diffCounts, diffTemplates, frequencyOf, isEmptyDiff, linkHost, lisPositions,
 } from '../components/oncallroutine/routineTemplateDiff.js'
+import { contactParts } from '../components/oncallroutine/TemplateVersionsDialog.jsx'
+import { EN } from '../i18n/en.js'
 
 /**
  * Nöbet rutini şablon sürümleri arası FARK (2026-11-26). Eşleştirme kalıcı kimlikle; "taşındı" en uzun artan alt dizi ile
@@ -146,8 +148,39 @@ describe('diffTemplates', () => {
     ])
   })
 
+  it('ilgili kişiler (contact_user_ids): eklenen / çıkarılan sayısı; adı bilinenler adıyla, bilinmeyen yalnız sayıyla', () => {
+    const prev = tpl(sec('s-a', 'A', [task('t-1', 'Bir', { contact_user_ids: ['u-1', 'u-2'] }), task('t-2', 'İki')]))
+    const next = tpl(sec('s-a', 'A', [task('t-1', 'Bir', { contact_user_ids: ['u-2', 'u-3', 'u-4'] }), task('t-2', 'İki')]))
+    const d = diffTemplates(prev, next, { names: new Map([['u-3', 'Ayşe Yılmaz']]) })
+    expect(d.tasks.contacts).toEqual([{
+      id: 't-1', title: 'Bir', added: 2, removed: 1, added_names: ['Ayşe Yılmaz'], removed_names: [],
+    }])
+    expect(d.count).toBe(1)
+    // ad haritası yoksa yalnız sayılar; sıra değişimi / yinelenen / boş kimlik fark değildir
+    expect(diffTemplates(prev, next).tasks.contacts[0]).toMatchObject({ added: 2, removed: 1, added_names: [], removed_names: [] })
+    const same = tpl(sec('s-a', 'A', [task('t-1', 'Bir', { contact_user_ids: ['u-2', 'u-1', 'u-1', '', null] }), task('t-2', 'İki')]))
+    expect(diffTemplates(prev, same).tasks.contacts).toEqual([])
+    expect(isEmptyDiff(diffTemplates(prev, same))).toBe(true)
+    // sayısal kimlik (genel yönetici) metin kimlikle aynı anahtarda eşleşir
+    const num = tpl(sec('s-a', 'A', [task('t-1', 'Bir', { contact_user_ids: [1, 2] }), task('t-2', 'İki')]))
+    const numNext = tpl(sec('s-a', 'A', [task('t-1', 'Bir', { contact_user_ids: ['1', 2] }), task('t-2', 'İki')]))
+    expect(diffTemplates(num, numNext).tasks.contacts).toEqual([])
+    expect(diffCounts(d)['tasks.contacts']).toBe(1)
+  })
+
   it('bozuk girdi atılmaz', () => {
     expect(diffTemplates({ sections: [null, 5, { id: 's', title: 'X', tasks: [null] }] }, { sections: 'x' }).sections.removed)
       .toEqual([{ id: 's', title: 'X' }])
+  })
+})
+
+describe('contactParts — sürüm farkında "İlgili kişiler" satırı', () => {
+  const t = (k, ...a) => EN[k].replace(/\{(\d+)\}/g, (_, i) => String(a[Number(i)]))
+  it('adı bilinenler adıyla, kalanlar sayıyla; tekil / çoğul ayrı anahtar', () => {
+    expect(contactParts(t, { added: 3, removed: 1, added_names: ['Ayşe'], removed_names: [] }))
+      .toEqual(['+ Ayşe', '+ 2 more people', '− 1 person'])
+    expect(contactParts(t, { added: 2, removed: 0, added_names: ['Ayşe'], removed_names: [] })).toEqual(['+ Ayşe', '+ 1 more person'])
+    expect(contactParts(t, { added: 0, removed: 2, added_names: [], removed_names: [] })).toEqual(['− 2 people'])
+    expect(contactParts(t, { added: 1, removed: 1, added_names: ['A'], removed_names: ['B'] })).toEqual(['+ A', '− B'])
   })
 })

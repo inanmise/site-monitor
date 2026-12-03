@@ -49,22 +49,50 @@ public class OnCallRoutineStore {
     public record TeamRow(Long id, Long teamId, String templateJson, int templateVersion, int tasksActive,
                           String templateUpdatedAt, String templateUpdatedByName, String settingsJson, int settingsVersion,
                           String settingsUpdatedAt, String settingsUpdatedByName, boolean enabled, String enabledSince,
-                          String pausedSince) {
+                          String pausedSince, String deletedAt, String deletedByName, String restoredAt,
+                          String restoredByName, String deletedRangesJson, List<OnCallRoutineDeletion.Range> deletedRanges) {
         /** Şablon kaydedilmiş VE en az bir etkin görev var. */
         public boolean configured() {
             return templateVersion > 0 && tasksActive > 0;
+        }
+
+        /** Rutin yumuşak silinmiş (2026-12-02). NULL = silinmemiş (eski satırlar dahil). */
+        public boolean deleted() {
+            return deletedAt != null && !deletedAt.isBlank();
+        }
+
+        /** Silinme anının İstanbul günü (silinmiş değilse null). */
+        public java.time.LocalDate deletedDay() {
+            return deleted() ? OnCallRoutineDeletion.istanbulDay(deletedAt) : null;
+        }
+
+        /** Gün silinmiş dönemde mi (kapanmış aralık ya da şu anki silinme). */
+        public boolean inDeletedSpan(java.time.LocalDate d) {
+            java.time.LocalDate dd = deletedDay();
+            if (deleted() && dd == null) return true;   // okunamayan silinme anı → güvenli taraf: hepsi silinmiş say
+            return OnCallRoutineDeletion.inSpan(deletedRanges, dd, d);
+        }
+
+        /** Son geri getirme / sıfırdan başlama anı (yoksa null). */
+        public Instant restoredInstant() {
+            return OnCallRoutineDeletion.stamp(restoredAt);
         }
     }
 
     private static final String TEAM_COLS = "id, team_id, template_json, template_version, tasks_active, template_updated_at, "
             + "template_updated_by_name, settings_json, settings_version, settings_updated_at, settings_updated_by_name, "
-            + "enabled, enabled_since, paused_since";
+            + "enabled, enabled_since, paused_since, deleted_at, deleted_by_name, restored_at, restored_by_name, deleted_ranges";
 
-    private static final RowMapper<TeamRow> TEAM = (rs, n) -> new TeamRow(lng(rs, "id"), lng(rs, "team_id"),
-            rs.getString("template_json"), num(rs, "template_version"), num(rs, "tasks_active"),
-            rs.getString("template_updated_at"), rs.getString("template_updated_by_name"), rs.getString("settings_json"),
-            num(rs, "settings_version"), rs.getString("settings_updated_at"), rs.getString("settings_updated_by_name"),
-            rs.getBoolean("enabled"), rs.getString("enabled_since"), rs.getString("paused_since"));
+    private static final RowMapper<TeamRow> TEAM = (rs, n) -> {
+        String ranges = rs.getString("deleted_ranges");
+        return new TeamRow(lng(rs, "id"), lng(rs, "team_id"),
+                rs.getString("template_json"), num(rs, "template_version"), num(rs, "tasks_active"),
+                rs.getString("template_updated_at"), rs.getString("template_updated_by_name"), rs.getString("settings_json"),
+                num(rs, "settings_version"), rs.getString("settings_updated_at"), rs.getString("settings_updated_by_name"),
+                rs.getBoolean("enabled"), rs.getString("enabled_since"), rs.getString("paused_since"),
+                rs.getString("deleted_at"), rs.getString("deleted_by_name"), rs.getString("restored_at"),
+                rs.getString("restored_by_name"), ranges, OnCallRoutineDeletion.parse(ranges));
+    };
 
     public TeamRow team(Long teamId) {
         List<TeamRow> l = jdbc.query("SELECT " + TEAM_COLS + " FROM oncall_routine_teams WHERE team_id = ?", TEAM, teamId);
@@ -83,15 +111,81 @@ public class OnCallRoutineStore {
                 + "ORDER BY team_id LIMIT ?", TEAM, limit);
     }
 
+    /**
+     * İşin işlediği takımlar: etkin VE silinmemiş. {@code deleted_at IS NULL} ayrıca şart — silinmiş rutini sütunu bilmeyen
+     * eski sürüm pod bir şablon / ayar kaydıyla yeniden {@code enabled = TRUE} yapabilir (yuvarlanan dağıtım).
+     */
     public List<TeamRow> enabledTeams(int limit) {
-        return jdbc.query("SELECT " + TEAM_COLS + " FROM oncall_routine_teams WHERE enabled = TRUE ORDER BY team_id LIMIT ?",
-                TEAM, limit);
+        return jdbc.query("SELECT " + TEAM_COLS + " FROM oncall_routine_teams WHERE enabled = TRUE AND deleted_at IS NULL "
+                        + "ORDER BY team_id LIMIT ?", TEAM, limit);
     }
 
     public boolean anyEnabled() {
-        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM (SELECT 1 FROM oncall_routine_teams WHERE enabled = TRUE LIMIT 1) x",
-                Integer.class);
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM (SELECT 1 FROM oncall_routine_teams WHERE enabled = TRUE "
+                + "AND deleted_at IS NULL LIMIT 1) x", Integer.class);
         return n != null && n > 0;
+    }
+
+    /** Silinmiş rutinler (yönetici listesi), en yeni silinen önce. */
+    public List<TeamRow> deletedTeams(int limit) {
+        return jdbc.query("SELECT " + TEAM_COLS + " FROM oncall_routine_teams WHERE deleted_at IS NOT NULL "
+                + "ORDER BY deleted_at DESC, team_id LIMIT ?", TEAM, limit);
+    }
+
+    /**
+     * Silinmiş rutinler — KAPSAM SQL'de (2026-12-03): sınır kapsamdan SONRA uygulanır; kapsamlı müdürün kendi satırları
+     * kurum genelindeki ilk {@code limit} satırın dışında kalsa da listelenir. {@code teamIds} null = hepsi; boş = hiçbiri.
+     * Kimlikler 1000'lik parçalarda sorulur, sonuçlar aynı sırayla birleşip kesilir.
+     */
+    public List<TeamRow> deletedTeams(Collection<Long> teamIds, int limit) {
+        if (teamIds == null) return deletedTeams(limit);
+        if (teamIds.isEmpty() || limit <= 0) return List.of();
+        List<Long> ids = new ArrayList<>(new java.util.LinkedHashSet<>(teamIds));
+        ids.remove(null);
+        List<TeamRow> out = new ArrayList<>();
+        for (int i = 0; i < ids.size(); i += 1000) {
+            List<Long> part = ids.subList(i, Math.min(ids.size(), i + 1000));
+            List<Object> args = new ArrayList<>(part);
+            args.add(limit);
+            out.addAll(jdbc.query("SELECT " + TEAM_COLS + " FROM oncall_routine_teams WHERE deleted_at IS NOT NULL AND team_id IN ("
+                    + marks(part.size()) + ") ORDER BY deleted_at DESC, team_id LIMIT ?", TEAM, args.toArray()));
+        }
+        if (ids.size() > 1000) {
+            out.sort(java.util.Comparator.comparing(TeamRow::deletedAt, java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
+                    .thenComparing(TeamRow::teamId));
+        }
+        return out.size() > limit ? new ArrayList<>(out.subList(0, limit)) : out;
+    }
+
+    // ── Yumuşak silme (2026-12-02) — çağıran takım satırını kilitler, değerleri o satırdan hesaplar ──────────────
+
+    /** Siler: yalnız silinmemiş satır (iki pod → tek değişiklik). 1 = silindi. {@code enabled = FALSE} da yazılır. */
+    public int markDeleted(Long teamId, String at, Long byId, String byName) {
+        return jdbc.update("UPDATE oncall_routine_teams SET deleted_at = ?, deleted_by_id = ?, deleted_by_name = ?, "
+                + "enabled = FALSE WHERE team_id = ? AND deleted_at IS NULL", at, byId, fit(byName, 200), teamId);
+    }
+
+    /** Geri getirir: yalnız okunan silinme anı hâlâ yerindeyse. 1 = geri getirildi. */
+    public int markRestored(Long teamId, String seenDeletedAt, String rangesJson, String at, String byName, boolean enabled,
+                            String enabledSince) {
+        return jdbc.update("UPDATE oncall_routine_teams SET deleted_at = NULL, deleted_by_id = NULL, deleted_by_name = NULL, "
+                + "deleted_ranges = ?, restored_at = ?, restored_by_name = ?, enabled = ?, enabled_since = ? "
+                + "WHERE team_id = ? AND deleted_at = ?", rangesJson, at, fit(byName, 200), enabled, enabledSince, teamId,
+                seenDeletedAt);
+    }
+
+    /**
+     * Sıfırdan başlar: silinme kalkar, şablon BOŞ yeni sürüm olur (sürüm geçmişi korunur), rutin etkin değil. Okunan silinme
+     * anı ve şablon sürümü hâlâ yerindeyse. 1 = yazıldı.
+     */
+    public int startFresh(Long teamId, String seenDeletedAt, int expectedVersion, String emptyTemplateJson, String rangesJson,
+                          String at, Long byId, String byName) {
+        return jdbc.update("UPDATE oncall_routine_teams SET template_json = ?, template_version = template_version + 1, "
+                + "tasks_active = 0, template_updated_at = ?, template_updated_by_id = ?, template_updated_by_name = ?, "
+                + "enabled = FALSE, deleted_at = NULL, deleted_by_id = NULL, deleted_by_name = NULL, deleted_ranges = ?, "
+                + "restored_at = ?, restored_by_name = ? WHERE team_id = ? AND deleted_at = ? AND template_version = ?",
+                emptyTemplateJson, at, byId, fit(byName, 200), rangesJson, at, fit(byName, 200), teamId, seenDeletedAt,
+                expectedVersion);
     }
 
     public void ensureTeamRow(Long teamId, Instant now) {
@@ -419,8 +513,23 @@ public class OnCallRoutineStore {
 
     /** Dönemin hâlâ PENDING satırlarını MISSED yapar (kapanış). */
     public int missPending(Long teamId, String kind, String key, String at) {
+        return missPending(teamId, kind, key, at, List.of());
+    }
+
+    /**
+     * Dönemin hâlâ PENDING satırlarını MISSED yapar; hedef günü {@code exceptDueDays} içinde olanlar (rutinin silinmiş
+     * olduğu günler, 2026-12-02) PENDING kalır. Liste dönem günleriyle sınırlı (≤ 31).
+     */
+    public int missPending(Long teamId, String kind, String key, String at, Collection<String> exceptDueDays) {
+        if (exceptDueDays == null || exceptDueDays.isEmpty()) {
+            return jdbc.update("UPDATE oncall_routine_items SET state = 'MISSED', version = version + 1, updated_at = ? "
+                    + "WHERE team_id = ? AND period_kind = ? AND period_key = ? AND state = 'PENDING'", at, teamId, kind, key);
+        }
+        List<Object> args = new ArrayList<>(List.of(at, teamId, kind, key));
+        args.addAll(exceptDueDays);
         return jdbc.update("UPDATE oncall_routine_items SET state = 'MISSED', version = version + 1, updated_at = ? "
-                + "WHERE team_id = ? AND period_kind = ? AND period_key = ? AND state = 'PENDING'", at, teamId, kind, key);
+                + "WHERE team_id = ? AND period_kind = ? AND period_key = ? AND state = 'PENDING' AND due_day NOT IN ("
+                + marks(exceptDueDays.size()) + ")", args.toArray());
     }
 
     // ═══════════════════════════════════════════════════════════════════════════════════════════
@@ -430,11 +539,22 @@ public class OnCallRoutineStore {
     public record ProblemRow(Long id, Long teamId, String day, Long itemId, String taskId, String taskTitle, String sectionTitle,
                              String severity, String status, String note, String resolutionNote, Long incidentRecordId,
                              Long createdById, String createdByName, String createdAt, String updatedByName, String updatedAt,
-                             Long resolvedById, String resolvedByName, String resolvedAt, String resolvedDay, int version) { }
+                             Long resolvedById, String resolvedByName, String resolvedAt, String resolvedDay, int version,
+                             Long assigneeId, String assigneeName) {
+        /** Sorumlu sütunları olmadan (eski çağıranlar / testler). */
+        public ProblemRow(Long id, Long teamId, String day, Long itemId, String taskId, String taskTitle, String sectionTitle,
+                          String severity, String status, String note, String resolutionNote, Long incidentRecordId,
+                          Long createdById, String createdByName, String createdAt, String updatedByName, String updatedAt,
+                          Long resolvedById, String resolvedByName, String resolvedAt, String resolvedDay, int version) {
+            this(id, teamId, day, itemId, taskId, taskTitle, sectionTitle, severity, status, note, resolutionNote,
+                    incidentRecordId, createdById, createdByName, createdAt, updatedByName, updatedAt, resolvedById,
+                    resolvedByName, resolvedAt, resolvedDay, version, null, null);
+        }
+    }
 
     private static final String PROBLEM_COLS = "id, team_id, routine_day, item_id, task_id, task_title, section_title, severity, "
             + "status, note, resolution_note, incident_record_id, created_by_id, created_by_name, created_at, updated_by_name, "
-            + "updated_at, resolved_by_id, resolved_by_name, resolved_at, resolved_day, version";
+            + "updated_at, resolved_by_id, resolved_by_name, resolved_at, resolved_day, version, assignee_id, assignee_name";
 
     private static final RowMapper<ProblemRow> PROBLEM = (rs, n) -> new ProblemRow(lng(rs, "id"), lng(rs, "team_id"),
             rs.getString("routine_day"), lng(rs, "item_id"), rs.getString("task_id"), rs.getString("task_title"),
@@ -442,7 +562,7 @@ public class OnCallRoutineStore {
             rs.getString("resolution_note"), lng(rs, "incident_record_id"), lng(rs, "created_by_id"),
             rs.getString("created_by_name"), rs.getString("created_at"), rs.getString("updated_by_name"),
             rs.getString("updated_at"), lng(rs, "resolved_by_id"), rs.getString("resolved_by_name"), rs.getString("resolved_at"),
-            rs.getString("resolved_day"), num(rs, "version"));
+            rs.getString("resolved_day"), num(rs, "version"), lng(rs, "assignee_id"), rs.getString("assignee_name"));
 
     public Long insertProblem(Long teamId, String day, Long itemId, String taskId, String taskTitle, String sectionTitle,
                               String severity, String note, Long byId, String byName, String at) {
@@ -548,8 +668,24 @@ public class OnCallRoutineStore {
                 + "version = version + 1 WHERE id = ? AND version = ?", incidentId, fit(byName, 200), at, id, expectedVersion);
     }
 
+    /** Sorumlu ataması (2026-12-02, Z4): sürüm CAS'ı; {@code assigneeId} null = atamayı kaldır. */
+    public int assignProblem(Long id, int expectedVersion, Long assigneeId, String assigneeName, String byName, String at) {
+        return jdbc.update("UPDATE oncall_routine_problems SET assignee_id = ?, assignee_name = ?, updated_by_name = ?, "
+                + "updated_at = ?, version = version + 1 WHERE id = ? AND version = ?", assigneeId, fit(assigneeName, 200),
+                fit(byName, 200), at, id, expectedVersion);
+    }
+
+    /** Kullanıcı silinince sorumluluk kimliği düşer (ad anlık görüntüsü kalır — "silinmiş hesap"). */
+    public int clearAssigneeOfUser(Long userId) {
+        return jdbc.update("UPDATE oncall_routine_problems SET assignee_id = NULL WHERE assignee_id = ?", userId);
+    }
+
     public int deleteProblem(Long id) {
         jdbc.update("DELETE FROM oncall_routine_problem_images WHERE problem_id = ?", id);
+        // "Kişiye bildir" (2026-12-02): sorunun yanıtları ve bildirimleri onunla gider (bağlantısı kopar)
+        jdbc.update("DELETE FROM oncall_routine_problem_comments WHERE problem_id = ?", id);
+        jdbc.update("DELETE FROM oncall_routine_share_recipients WHERE problem_id = ?", id);
+        jdbc.update("DELETE FROM oncall_routine_shares WHERE problem_id = ?", id);
         return jdbc.update("DELETE FROM oncall_routine_problems WHERE id = ?", id);
     }
 
@@ -945,6 +1081,9 @@ public class OnCallRoutineStore {
 
     /** Takım silinince tüm rutin satırları (sıra: görseller → sorunlar → … → takım satırı). */
     public void deleteForTeam(Long teamId) {
+        jdbc.update("DELETE FROM oncall_routine_share_recipients WHERE team_id = ?", teamId);
+        jdbc.update("DELETE FROM oncall_routine_shares WHERE team_id = ?", teamId);
+        jdbc.update("DELETE FROM oncall_routine_problem_comments WHERE team_id = ?", teamId);
         jdbc.update("DELETE FROM oncall_routine_problem_images WHERE team_id = ?", teamId);
         jdbc.update("DELETE FROM oncall_routine_problems WHERE team_id = ?", teamId);
         jdbc.update("DELETE FROM oncall_routine_items WHERE team_id = ?", teamId);

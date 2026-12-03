@@ -56,6 +56,9 @@ public class MonitoringGroupBackfill {
     /** Veritabanı sorgu izlemesi (11. tür, 2026-10-31) — alan enjeksiyonu: elle kurulan testler değişmesin; yokken tür atlanır. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.repository.DbQueryMonitorRepository dbQueryRepo;
+    /** Nabız izlemesi (12. tür, 2026-11-26) — alan enjeksiyonu (dbquery emsali); yokken tür atlanır. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.HeartbeatMonitorRepository heartbeatRepo;
 
     /** Kilit ve nişan adları — KALICI (değişirse tek seferlik doldurma yeniden koşar). */
     static final String LOCK_NAME = "monitoring-group-team-backfill";
@@ -100,6 +103,7 @@ public class MonitoringGroupBackfill {
             seeded += seed("scripted", scriptedRepo.groupCountsByTeam());
             seeded += seed("pagespeed", pageSpeedRepo.groupCountsByTeam());
             if (dbQueryRepo != null) seeded += seed("dbquery", dbQueryRepo.groupCountsByTeam());
+            if (heartbeatRepo != null) seeded += seed("heartbeat", heartbeatRepo.groupCountsByTeam());
             if (seeded > 0) log.info("Monitoring group registry seed: {} (team,type,name) grubu tarandı", seeded);
         } catch (Exception e) {
             log.warn("Monitoring group backfill failed: {}", e.getMessage());
@@ -215,6 +219,7 @@ public class MonitoringGroupBackfill {
             case "scripted"-> scriptedRepo.renameGroupForTeam(teamId, oldName, newName);
             case "pagespeed"-> pageSpeedRepo.renameGroupForTeam(teamId, oldName, newName);
             case "dbquery"  -> dbQueryRepo == null ? 0 : dbQueryRepo.renameGroupForTeam(teamId, oldName, newName);
+            case "heartbeat" -> heartbeatRepo == null ? 0 : heartbeatRepo.renameGroupForTeam(teamId, oldName, newName);
             default        -> 0;
         };
     }

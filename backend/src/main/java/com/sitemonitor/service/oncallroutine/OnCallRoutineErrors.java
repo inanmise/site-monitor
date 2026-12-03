@@ -41,6 +41,26 @@ public final class OnCallRoutineErrors {
                 "The team's on-call routine is paused; this day can't be ticked. Turn the routine back on from the Settings view."));
     }
 
+    /** Rutin silinmiş (2026-12-02): şablon, ayar ve gün yazmaları kapalı; takım yöneticisi geri getirebilir. */
+    public static CodedConflictException routineDeleted() {
+        return new CodedConflictException("ROUTINE_DELETED", Msg.t(
+                "Takımın nöbet rutini silindi; değişiklik yapılamaz. Geçmiş kayıtlar görünür. Takım yöneticisi rutini geri getirebilir.",
+                "The team's on-call routine was deleted; nothing can be changed. Past records stay visible. A team manager can restore it."));
+    }
+
+    /** Gün rutinin silinmiş olduğu döneme düşüyor (geri getirildikten sonra da kapalı kalır). */
+    public static CodedConflictException deletedDay() {
+        return new CodedConflictException("ROUTINE_DELETED", Msg.t(
+                "Rutin bu gün silinmiş durumdaydı; bu güne işaretleme yapılamaz. Bugünü ya da rutinin etkin olduğu bir günü açın.",
+                "The routine was deleted on this day, so this day can't be ticked. Open today or a day when the routine was active."));
+    }
+
+    public static CodedConflictException notDeleted() {
+        return new CodedConflictException("ROUTINE_NOT_DELETED", Msg.t(
+                "Takımın nöbet rutini silinmiş değil; sıfırdan başlamak için önce rutini silin ya da şablonu düzenleyin.",
+                "The team's on-call routine isn't deleted. To start fresh, delete the routine first or edit the template."));
+    }
+
     public static CodedNotFoundException taskNotFound() {
         return new CodedNotFoundException("TASK_NOT_FOUND", Msg.t(
                 "Görev şablonda yok ya da etkin değil. Sayfayı yenileyip güncel listeden işaretleyin.",
@@ -161,6 +181,37 @@ public final class OnCallRoutineErrors {
         return new FieldValidationException("EXPORT_TOO_LARGE", "from", Msg.t(
                 "Seçilen aralık en çok " + OnCallRoutineCodes.EXPORT_MAX_ROWS + " görev satırı dışa aktarılabilir; daha kısa bir aralık seçin.",
                 "The chosen range can export at most " + OnCallRoutineCodes.EXPORT_MAX_ROWS + " task rows; pick a shorter range."));
+    }
+
+    /** "Kişiye bildir" (2026-12-02): bildirilecek sorun / not bulunamadı ya da artık yok. */
+    public static CodedNotFoundException shareSourceNotFound() {
+        return new CodedNotFoundException("SHARE_SOURCE_NOT_FOUND", Msg.t(
+                "Bildirilecek kayıt bulunamadı: sorun silinmiş ya da not boşaltılmış olabilir. Sayfayı yenileyip yeniden deneyin.",
+                "The record to share wasn't found: the problem may have been deleted or the note cleared. Reload the page and try again."));
+    }
+
+    public static FieldValidationException shareNoRecipient() {
+        return new FieldValidationException("SHARE_NO_RECIPIENT", "user_ids", Msg.t(
+                "En az bir kişi seçin (en çok " + OnCallRoutineCodes.MAX_SHARE_RECIPIENTS + " kişi).",
+                "Choose at least one person (at most " + OnCallRoutineCodes.MAX_SHARE_RECIPIENTS + " people)."));
+    }
+
+    public static FieldValidationException shareTooMany() {
+        return new FieldValidationException("user_ids", Msg.t(
+                "Tek seferde en çok " + OnCallRoutineCodes.MAX_SHARE_RECIPIENTS + " kişiye bildirilebilir. Seçimi azaltın.",
+                "You can notify at most " + OnCallRoutineCodes.MAX_SHARE_RECIPIENTS + " people at a time. Choose fewer people."));
+    }
+
+    public static CodedNotFoundException commentNotFound() {
+        return new CodedNotFoundException("COMMENT_NOT_FOUND", Msg.t(
+                "Yanıt bulunamadı; silinmiş olabilir. Sayfayı yenileyin.",
+                "The reply wasn't found; it may have been deleted. Reload the page."));
+    }
+
+    public static CodedForbiddenException messageTemplatesManagerOnly() {
+        return new CodedForbiddenException("MESSAGE_TEMPLATES_MANAGER_ONLY", Msg.t(
+                "Hazır mesaj kalıplarını yalnız takım yöneticisi ya da genel yönetici değiştirebilir. Diğer ayarlar kaydedilebilir.",
+                "Only a team manager or a global administrator can change the message templates. Other settings can be saved."));
     }
 
     public static FieldValidationException field(String field, String tr, String en) {

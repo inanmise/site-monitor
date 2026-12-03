@@ -67,6 +67,7 @@ async function mock(page, calls, opts = {}) {
   let listReads = 0
   await page.addInitScript(() => {
     try { localStorage.setItem('sm.tour', JSON.stringify({ status: 'dismissed', version: 99 })) } catch { /* yoksay */ }
+    try { sessionStorage.setItem('sm.gaps.prompted', 'demo') } catch { /* yoksay */ }   // giriş eksikleri penceresi tıklamayı örtmesin
   })
   await page.route((u) => new URL(u).pathname.startsWith('/api/'), async (route) => {
     const req = route.request()
@@ -250,10 +251,10 @@ for (const vp of VIEWPORTS) {
       const dialog = page.getByRole('dialog')
       await inViewport(dialog, vp.width)
 
-      // Türler: 11 tür çipi, iki seç
+      // Türler: 12 tür çipi, iki seç
       await form.getByRole('radio', { name: /Seçilen türler|Selected types/ }).click()
       const chips = form.locator('[data-slot="fwd-type-chips"]')
-      await expect(chips.locator('[data-type]')).toHaveCount(11)
+      await expect(chips.locator('[data-type]')).toHaveCount(12)   // 11 izleme türü + sertifika (nabız 2026-12-02)
       await chips.locator('[data-type="http"]').click()
       await chips.locator('[data-type="dbquery"]').click()
       await settle(page)

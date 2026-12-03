@@ -48,6 +48,9 @@ public class NotificationGroupUsageService {
     /** Veritabanı sorgu izlemesi (11. tür, 2026-10-31) — alan enjeksiyonu: elle kurulan testler değişmesin; yokken tür atlanır. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private DbQueryMonitorRepository dbQueryRepo;
+    /** Nabız izlemesi (12. tür, 2026-11-26) — alan enjeksiyonu (dbquery emsali); yokken tür atlanır. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private HeartbeatMonitorRepository heartbeatRepo;
 
     /** Arayüzde gösterilecek tek referans. {@code type} makine anahtarıdır; etiketi frontend çevirir. */
     public record Ref(String type, Long id, String name) { }
@@ -80,6 +83,8 @@ public class NotificationGroupUsageService {
         m.put("scripted",  id -> refs("scripted",  scriptedRepo.findByNotificationGroupId(id),  x -> x.getId(), x -> x.getName()));
         if (dbQueryRepo != null)
             m.put("dbquery", id -> refs("dbquery", dbQueryRepo.findByNotificationGroupId(id), x -> x.getId(), x -> x.getName()));
+        if (heartbeatRepo != null)
+            m.put("heartbeat", id -> refs("heartbeat", heartbeatRepo.findByNotificationGroupId(id), x -> x.getId(), x -> x.getName()));
         m.put("inventory", id -> refs("inventory", inventoryRepo.findByNotificationGroupId(id),
                 CertificateInventory::getId, CertificateInventory::getDomain));
         return m;
@@ -127,6 +132,7 @@ public class NotificationGroupUsageService {
         accumulate(out, pageSpeedRepo.countByNotificationGroup());
         accumulate(out, scriptedRepo.countByNotificationGroup());
         if (dbQueryRepo != null) accumulate(out, dbQueryRepo.countByNotificationGroup());
+        if (heartbeatRepo != null) accumulate(out, heartbeatRepo.countByNotificationGroup());
         accumulate(out, inventoryRepo.countByNotificationGroup());
         return out;
     }
@@ -165,6 +171,9 @@ public class NotificationGroupUsageService {
         moved.put("scripted",  move(scriptedRepo.findByNotificationGroupId(fromGroupId),  toGroupId, scriptedRepo::saveAll,  (x, v) -> x.setNotificationGroupId(v)));
         if (dbQueryRepo != null)
             moved.put("dbquery", move(dbQueryRepo.findByNotificationGroupId(fromGroupId), toGroupId, dbQueryRepo::saveAll, (x, v) -> x.setNotificationGroupId(v)));
+        // Nabız: canlı durum / anahtar kolonları varlıkta updatable = false — kayıt yalnız yapılandırma kolonlarını yazar
+        if (heartbeatRepo != null)
+            moved.put("heartbeat", move(heartbeatRepo.findByNotificationGroupId(fromGroupId), toGroupId, heartbeatRepo::saveAll, (x, v) -> x.setNotificationGroupId(v)));
         moved.put("inventory", move(inventoryRepo.findByNotificationGroupId(fromGroupId), toGroupId, inventoryRepo::saveAll, (x, v) -> x.setNotificationGroupId(v)));
         moved.values().removeIf(v -> v == 0);
         log.info("Bildirim grubu {} referansları {} grubuna taşındı: {}", fromGroupId, toGroupId, moved);

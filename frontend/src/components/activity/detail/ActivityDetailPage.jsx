@@ -20,7 +20,7 @@ import { SectionCard } from './detailParts.jsx'
 import { loadActivityDetail } from './loadActivityDetail.js'
 import { STATUS_META } from '../ActivityParts.jsx'
 import {
-  CHECK_ACTIONS, activityDetailHref, checkFailed, checkTypeOf, localizeSummary, pseudoMonitor,
+  CHECK_ACTIONS, activityDetailHref, checkFailed, checkTypeOf, localizeSummary, pseudoMonitor, relatedApplies,
 } from './activityDetailModel.js'
 
 /** İlk yükleme iskeleti — başlık kartı + iki bölüm (sayfa veri gelince zıplamasın). */
@@ -233,7 +233,7 @@ export default function ActivityDetailPage({ id, onBack, onOpenActivity, onOpenT
                 <UnreadableSection slot="act-dt-change" icon={FileDiff} title={t('act.dt.chg.title')} message={t('act.dt.chg.loadError')} onRetry={refreshAll} />
               ) : detail.change && <ChangeSection change={detail.change} changesLink={detail.links?.changes} locale={locale}
                 refreshNonce={refreshNonce} hidden={detail.changeHidden === true} />}
-              {isCheck && failed && <RelatedActivityPanel activityId={a.id} onOpenActivity={onOpenActivity} refreshNonce={refreshNonce} />}
+              {isCheck && failed && relatedApplies(a.monitor_type) && <RelatedActivityPanel activityId={a.id} onOpenActivity={onOpenActivity} refreshNonce={refreshNonce} />}
             </>
           )}
         </>

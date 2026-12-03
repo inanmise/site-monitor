@@ -33,12 +33,16 @@ public final class IdentityMask {
     /**
      * Kimlik izi taşıyan alan adları — TEK liste. {@code last_login_ip / prev_login_ip / last_failed_ip} giriş damgası
      * alanlarıdır (UserActivityService.putLoginStamp); {@code ip_address / ua_raw / ua_summary} kardeş yüzeylerin
-     * (denetim / cihaz geçmişi) adlarıdır — bu yüke taşınırsa da yakalansın diye listede.
+     * (denetim / cihaz geçmişi) adlarıdır — bu yüke taşınırsa da yakalansın diye listede. {@code source_ip /
+     * last_source_ip} nabız izlemesinin sinyal kaynağıdır (2026-12-03 kararı): nabzı gönderen sunucunun IP'si sinyal
+     * satırında ({@code /heartbeat/{id}/history}, etkinlik ayrıntısı) ve izleme satırında ({@code /heartbeat} listesi,
+     * oluştur / güncelle / anahtar yanıtları) aynı kuralla düşer; {@code user_agent} sinyal satırında zaten listede.
      */
     public static final Set<String> FIELDS = Set.of(
             "ip", "ip_address", "country", "city", "org", "reverse_dns",
             "user_agent", "ua_raw", "ua_summary",
             "last_login_ip", "prev_login_ip", "last_failed_ip",
+            "source_ip", "last_source_ip",
             // Giriş sorunu bildirimleri camelCase Map anahtarlarıyla döner (LoginIssueController) — aynı iz.
             "ipAddress", "userAgent");
 

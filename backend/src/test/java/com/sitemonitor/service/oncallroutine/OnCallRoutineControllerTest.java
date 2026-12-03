@@ -447,4 +447,163 @@ class OnCallRoutineControllerTest {
         assertThatThrownBy(() -> ctrl.completeDay(TEAM, "2026-11-26", body, global("AUDIT"), new MockHttpServletRequest()))
                 .isInstanceOf(SecurityException.class);
     }
+
+    // ── Yumuşak silme / geri getirme (2026-12-02) ────────────────────────────────────────────
+
+    static String anyCode(Throwable e) {
+        if (e instanceof com.sitemonitor.config.GlobalExceptionHandler.CodedConflictException c) return c.getCode();
+        return codeOf(e);
+    }
+
+    @Test
+    @DisplayName("silme yetki matrisi: takım yöneticisi (TEAM_ADMIN, kapsamlı müdür) + global admin siler; üye (USER), AUDIT, "
+            + "paylaşım ve 7/24 silemez")
+    void deleteRoutineMatrix() {
+        configure();
+        // Üye — şablonu düzenleyebilse bile (izin yok) — 403
+        assertThatThrownBy(() -> ctrl.deleteRoutine(TEAM, member(10, TEAM, "USER"), new MockHttpServletRequest()))
+                .isInstanceOf(SecurityException.class);
+        // AUDIT okur, silemez
+        assertThatThrownBy(() -> ctrl.deleteRoutine(TEAM, global("AUDIT"), new MockHttpServletRequest()))
+                .isInstanceOf(SecurityException.class);
+        // Paylaşım (EDIT) ve 7/24 operatörü takımı hiç görmez — 404
+        MockHttpSession grant = member(41, 8L, "TEAM_ADMIN");
+        grant.setAttribute("grantViewTeamIds", List.of(TEAM));
+        grant.setAttribute("grantEditTeamIds", List.of(TEAM));
+        grant.setAttribute("grantDeleteTeamIds", List.of(TEAM));
+        assertThatThrownBy(() -> ctrl.deleteRoutine(TEAM, grant, new MockHttpServletRequest()))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("TEAM_NOT_FOUND"));
+        MockHttpSession noc = member(42, 8L, "TEAM_ADMIN");
+        noc.setAttribute("nocOperator", true);
+        assertThatThrownBy(() -> ctrl.deleteRoutine(TEAM, noc, new MockHttpServletRequest()))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("TEAM_NOT_FOUND"));
+        assertThat(rig.store.team(TEAM).deleted()).isFalse();
+        assertThat(auditCount(OnCallRoutineCodes.AUDIT_DELETE)).isZero();
+
+        // Kapsamlı müdür siler — tek denetim; ikinci silme değişiklik yok, denetim yok
+        Map<String, Object> d = data(ctrl.deleteRoutine(TEAM, scopedManager(), new MockHttpServletRequest()));
+        assertThat(d).containsEntry("changed", true).containsEntry("deleted", true);
+        assertThat(auditCount(OnCallRoutineCodes.AUDIT_DELETE)).isEqualTo(1);
+        assertThat(data(ctrl.deleteRoutine(TEAM, global("ADMIN"), new MockHttpServletRequest()))).containsEntry("changed", false);
+        assertThat(auditCount(OnCallRoutineCodes.AUDIT_DELETE)).isEqualTo(1);
+
+        // Geri getirme aynı kapı: üye 403, TEAM_ADMIN (takımın yöneticisi) getirir
+        assertThatThrownBy(() -> ctrl.restoreRoutine(TEAM, member(10, TEAM, "USER"), new MockHttpServletRequest()))
+                .isInstanceOf(SecurityException.class);
+        assertThat(data(ctrl.restoreRoutine(TEAM, member(12, TEAM, "TEAM_ADMIN"), new MockHttpServletRequest())))
+                .containsEntry("changed", true).containsEntry("deleted", false);
+        assertThat(auditCount(OnCallRoutineCodes.AUDIT_RESTORE)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("silinmişken: GET'ler 200 + deleted (can_restore yalnız yöneticide), yazma uçları 409 ROUTINE_DELETED, "
+            + "can_work / can_edit_template false")
+    void deletedRoutineIsReadOnly() {
+        configure();
+        ctrl.deleteRoutine(TEAM, global("ADMIN"), new MockHttpServletRequest());
+        Map<String, Object> memberDay = data(ctrl.day(TEAM, "2026-11-26", member(10, TEAM, "USER")));
+        assertThat(memberDay).containsEntry("can_work", false).containsEntry("can_edit_template", false)
+                .containsEntry("locked_reason", "DELETED");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> del = (Map<String, Object>) memberDay.get("deleted");
+        assertThat(del).containsEntry("can_restore", false).containsEntry("by_name", "Yönetici");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> mgr = (Map<String, Object>) data(ctrl.day(TEAM, "2026-11-26", scopedManager())).get("deleted");
+        assertThat(mgr).containsEntry("can_restore", true);
+        Map<String, Object> tpl = data(ctrl.template(TEAM, scopedManager()));
+        assertThat(tpl).containsEntry("can_delete", true).containsEntry("can_edit_template", false);
+        assertThat(tpl.get("deleted")).isNotNull();
+        assertThat(data(ctrl.template(TEAM, member(10, TEAM, "USER")))).containsEntry("can_delete", false);
+
+        assertThatThrownBy(() -> ctrl.setItemState(TEAM, tick("d1", "DONE"), member(10, TEAM, "USER")))
+                .satisfies(e -> assertThat(anyCode(e)).isEqualTo("ROUTINE_DELETED"));
+        assertThatThrownBy(() -> ctrl.saveTemplate(TEAM, templateBody(1), scopedManager(), new MockHttpServletRequest()))
+                .satisfies(e -> assertThat(anyCode(e)).isEqualTo("ROUTINE_DELETED"));
+        Map<String, Object> settings = new HashMap<>();
+        settings.put("version", 0);
+        settings.put("settings", Map.of("enabled", false));
+        assertThatThrownBy(() -> ctrl.saveSettings(TEAM, settings, scopedManager(), new MockHttpServletRequest()))
+                .satisfies(e -> assertThat(anyCode(e)).isEqualTo("ROUTINE_DELETED"));
+        assertThat(rig.store.item(TEAM, "DAY", "2026-11-26", "d1")).isNull();
+
+        // Genel bakış satırı silinmiş durumu taşır; rozet (/me) silinmiş takımı saymaz
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> teams = (List<Map<String, Object>>) data(ctrl.overview(member(10, TEAM, "USER"))).get("teams");
+        assertThat(teams).singleElement().satisfies(t -> {
+            assertThat(t.get("deleted")).isNotNull();
+            assertThat(t).containsEntry("enabled", false);
+        });
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> me = (List<Map<String, Object>>) data(ctrl.me(member(10, TEAM, "USER"))).get("teams");
+        assertThat(me).isEmpty();
+    }
+
+    @Test
+    @DisplayName("sıfırdan başla: yalnız yönetici ve yalnız silinmiş rutinde (yoksa 409 ROUTINE_NOT_DELETED); denetim bir kez")
+    void startFreshGate() {
+        configure();
+        assertThatThrownBy(() -> ctrl.startFresh(TEAM, global("ADMIN"), new MockHttpServletRequest()))
+                .satisfies(e -> assertThat(anyCode(e)).isEqualTo("ROUTINE_NOT_DELETED"));
+        ctrl.deleteRoutine(TEAM, global("ADMIN"), new MockHttpServletRequest());
+        assertThatThrownBy(() -> ctrl.startFresh(TEAM, member(10, TEAM, "USER"), new MockHttpServletRequest()))
+                .isInstanceOf(SecurityException.class);
+        Map<String, Object> d = data(ctrl.startFresh(TEAM, scopedManager(), new MockHttpServletRequest()));
+        assertThat(d).containsEntry("deleted", false).containsEntry("template_version", 2).containsEntry("tasks_active", 0);
+        assertThat(auditCount(OnCallRoutineCodes.AUDIT_START_FRESH)).isEqualTo(1);
+        // Boş şablon: rutin yapılandırılmamış — üye şablonu yeniden doldurabilir (silinmiş değil)
+        assertThat(data(ctrl.template(TEAM, scopedManager()))).containsEntry("configured", false).containsEntry("deleted", null);
+    }
+
+    @Test
+    @DisplayName("modül kapalı takımda global admin bile silemez (403 ROUTINE_MODULE_HIDDEN)")
+    void deleteNeedsVisibleModule() {
+        configure();
+        AppSettingsService settings = mock(AppSettingsService.class);
+        when(settings.getString(eq(OnCallRoutineVisibility.KEY_TEAM_IDS), anyString())).thenReturn("8");
+        OnCallRoutineVisibility.setCurrent(new OnCallRoutineVisibility(settings));
+        assertThatThrownBy(() -> ctrl.deleteRoutine(TEAM, global("ADMIN"), new MockHttpServletRequest()))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("ROUTINE_MODULE_HIDDEN"));
+        assertThat(rig.store.team(TEAM).deleted()).isFalse();
+    }
+
+    @Test
+    @DisplayName("hazır mesaj kalıplarını yalnız takım yöneticisi / genel yönetici değiştirir; üye aynı listeyle diğer ayarları kaydeder")
+    void messageTemplatesManagerOnly() {
+        configure();
+        // Şablon ve ayar düzenleme yetkisi olan ama takımı YÖNETMEYEN üye
+        MockHttpSession editor = member(12, TEAM, "TEAM_ADMIN");
+        editor.setAttribute("manageTeamIds", List.of());
+        Map<String, Object> change = new HashMap<>();
+        change.put("version", settingsVersion());
+        change.put("settings", Map.of("message_templates", List.of("Sabah ilk iş bakabilir misin?")));
+        assertThatThrownBy(() -> ctrl.saveSettings(TEAM, change, editor, new MockHttpServletRequest()))
+                .isInstanceOf(CodedForbiddenException.class)
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("MESSAGE_TEMPLATES_MANAGER_ONLY"));
+        assertThat(auditCount(OnCallRoutineCodes.AUDIT_SETTINGS_SAVE)).isZero();
+
+        // Aynı (boş) listeyi gönderen üye diğer ayarları kaydedebilir
+        Map<String, Object> same = new HashMap<>();
+        same.put("version", settingsVersion());
+        same.put("settings", Map.of("message_templates", List.of(), "enabled", true));
+        data(ctrl.saveSettings(TEAM, same, editor, new MockHttpServletRequest()));
+
+        // Takımın yöneticisi değiştirir; denetim yazılır
+        Map<String, Object> byManager = new HashMap<>();
+        byManager.put("version", settingsVersion());
+        byManager.put("settings", Map.of("message_templates", List.of("Sabah ilk iş bakabilir misin?")));
+        data(ctrl.saveSettings(TEAM, byManager, member(13, TEAM, "TEAM_ADMIN"), new MockHttpServletRequest()));
+        assertThat(auditCount(OnCallRoutineCodes.AUDIT_SETTINGS_SAVE)).isPositive();
+        assertThat(rig.store.team(TEAM).settingsJson()).contains("Sabah ilk iş bakabilir misin?");
+
+        // Kayıtlı listeyle aynısını gönderen yönetici olmayan üye de engellenmez
+        Map<String, Object> keep = new HashMap<>();
+        keep.put("version", settingsVersion());
+        keep.put("settings", Map.of("message_templates", List.of("Sabah ilk iş bakabilir misin?"), "enabled", true));
+        data(ctrl.saveSettings(TEAM, keep, editor, new MockHttpServletRequest()));
+    }
+
+    int settingsVersion() {
+        Integer v = jdbc.queryForObject("SELECT settings_version FROM oncall_routine_teams WHERE team_id = ?", Integer.class, TEAM);
+        return v == null ? 0 : v;
+    }
 }

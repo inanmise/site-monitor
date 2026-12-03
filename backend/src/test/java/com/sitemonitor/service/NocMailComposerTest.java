@@ -192,6 +192,20 @@ class NocMailComposerTest {
     }
 
     @Test
+    @DisplayName("Nabız (12. tür): üç türün 7/24 etiketi tekil, 'Zamanlanmış iş …' — kesinti / sertifika sözcüğü yok")
+    void heartbeatProblemLabels() {
+        String late = NocMailComposer.problemLabel("HEARTBEAT_LATE", null);
+        String fail = NocMailComposer.problemLabel("HEARTBEAT_FAIL", null);
+        String over = NocMailComposer.problemLabel("HEARTBEAT_OVERRUN", null);
+        assertThat(late).isEqualTo("Zamanlanmış iş sinyali gecikti");
+        assertThat(fail).isEqualTo("Zamanlanmış iş başarısız bildirdi");
+        assertThat(over).isEqualTo("Zamanlanmış iş süresini aştı");
+        assertThat(List.of(late, fail, over)).doesNotHaveDuplicates()
+                .allSatisfy(l -> assertThat(l).doesNotContain("Sertifika").doesNotContain("kesinti")
+                        .isNotEqualTo(NocMailComposer.problemLabel("UNKNOWN_TYPE_X", null)));
+    }
+
+    @Test
     @DisplayName("saat İstanbul'a çevrilir (UTC 21:05 → 00:05 ertesi gün)")
     void timesAreIstanbul() {
         String html = open(team(true), null).html();

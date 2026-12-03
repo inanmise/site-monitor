@@ -33,6 +33,12 @@ export const STATUS_TIER = {
   // UYARI eşiği ve yavaş sorgu → sarı. UNKNOWN (kural değerlendirilemedi, 2.A) kartta NÖTR rozet → sorunlu katmanı değil.
   dbquery: (m) => (m.status === 'FAIL' || (m.status === 'BREACH' && m.breach_level === 'CRITICAL') ? TIER_DOWN
     : m.status === 'BREACH' || (m.status === 'OK' && m.slow) ? TIER_WARN : TIER_REST),
+  // Nabız izleme (heartbeat/heartbeatModel.statusKey): KRİTİK seviyeli açık alarm → kırmızı; başarısız / süre aşımı /
+  // gecikmiş / anahtarsız → sarı. İlk sinyal bekleyen (WAITING) ve bilinmeyen durum NÖTR — sorunlu katmanı değil.
+  heartbeat: (m) => ((Number(m.open_alerts) > 0 || m.active_alarm) && (m.open_alert_level || m.alarm_level) === 'CRITICAL'
+    ? TIER_DOWN
+    : ['FAILED', 'LATE', 'OVERRUN', 'NO_KEY'].includes(m.state) || Number(m.open_alerts) > 0 || m.active_alarm
+      ? TIER_WARN : TIER_REST),
 }
 
 /** Sıralama katmanı — duraklatılmış izleme (active === false) her türde sorunlu sayılmaz. */

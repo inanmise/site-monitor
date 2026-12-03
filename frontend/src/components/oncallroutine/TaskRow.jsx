@@ -87,7 +87,7 @@ export function openAllLinks(links, win = globalThis.window) {
 }
 
 function TaskRowImpl({
-  item, today, nowMs, contextDate, teamId, editable, canEditTemplate = false, signals = null, signalsLoading = false, showSignals = true,
+  item, today, nowMs, contextDate, teamId, editable, canShare = false, canEditTemplate = false, signals = null, signalsLoading = false, showSignals = true,
   panel = null, onToggle, onSkip, onPanel, onNoteSaved, onClearNote, onProblemCreated, onImagesDone, onHistory,
   onEditTemplate,
 }) {
@@ -327,7 +327,7 @@ function TaskRowImpl({
 
       {panel === 'note' && (
         <div className="mt-2 @md:ml-8" data-slot="or-task-panel">
-          <TaskNote teamId={teamId} contextDate={contextDate} item={item} readOnly={!canTouch}
+          <TaskNote teamId={teamId} contextDate={contextDate} item={item} readOnly={!canTouch} canShare={canShare}
             onSaved={(data) => onNoteSaved(key, data)} onClose={() => onPanel(key, null)} />
         </div>
       )}

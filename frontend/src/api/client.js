@@ -1951,6 +1951,10 @@ export const api = {
       templateVersion: (teamId, v, opts) => read(`${team(teamId)}/template/versions/${encodeURIComponent(v)}`, opts),
       sampleTemplate: (lang, opts) => read(`${base}/sample-template${qs({ lang })}`, opts),
       saveSettings: (teamId, body) => write(`${team(teamId)}/settings`, 'PUT', body),
+      // Yumuşak silme (2026-12-02): takım yöneticisi / global admin. Silinmiş ise `changed: false`. Eski sunucu → 404 / 405.
+      deleteRoutine: (teamId) => write(`${team(teamId)}/delete`, 'POST'),
+      restoreRoutine: (teamId) => write(`${team(teamId)}/restore`, 'POST'),
+      startFresh: (teamId) => write(`${team(teamId)}/start-fresh`, 'POST'),
       people: (teamId, opts) => read(`${team(teamId)}/people`, opts),
       signals: (teamId, { fresh = false, signal } = {}) => read(`${team(teamId)}/signals${fresh ? '?fresh=1' : ''}`, { signal }),
       setItemState: (teamId, body) => write(`${team(teamId)}/items/state`, 'POST', body),
@@ -1989,6 +1993,17 @@ export const api = {
         write(`${team(teamId)}/assignments/${encodeURIComponent(scope)}/${encodeURIComponent(key)}`, 'DELETE'),
       calendar: (teamId, { from, to, signal } = {}) => read(`${team(teamId)}/calendar${qs({ from, to })}`, { signal }),
       stats: (teamId, { from, to, signal } = {}) => read(`${team(teamId)}/stats${qs({ from, to })}`, { signal }),
+      // "Kişiye bildir" (2026-12-02): kaynak PROBLEM | ITEM_NOTE | DAY_NOTE, user_ids opak kimlik, ≤ 20. Eski sunucu → 404 / 405.
+      share: (teamId, body) => write(`${team(teamId)}/shares`, 'POST', body),
+      shareOptions: (teamId, { taskId, signal } = {}) => read(`${team(teamId)}/share-options${qs({ task_id: taskId })}`, { signal }),
+      shareSearch: (teamId, q, { signal } = {}) => read(`${team(teamId)}/share-search${qs({ q })}`, { signal }),
+      inbox: ({ status, signal } = {}) => read(`${base}/inbox${qs({ status })}`, { signal }),
+      markSeen: (body) => write(`${base}/shares/seen`, 'POST', body),
+      comments: (problemId, { signal } = {}) => read(`${base}/problems/${encodeURIComponent(problemId)}/comments`, { signal }),
+      addComment: (problemId, body) => write(`${base}/problems/${encodeURIComponent(problemId)}/comments`, 'POST', body),
+      deleteComment: (problemId, commentId) =>
+        write(`${base}/problems/${encodeURIComponent(problemId)}/comments/${encodeURIComponent(commentId)}`, 'DELETE'),
+      setProblemAssignee: (problemId, body) => write(`${base}/problems/${encodeURIComponent(problemId)}/assignee`, 'PUT', body),
       // Excel dışa aktarımının verisi (≤ 20 000 satır) — dışa aktarım uçlarının ortak süresi (EXPORT_FETCH_TIMEOUT_MS)
       exportRows: (teamId, { from, to, signal } = {}) => request(`${team(teamId)}/export${qs({ from, to })}`, {
         withStatus: true, timeoutMs: EXPORT_FETCH_TIMEOUT_MS, ...(signal ? { signal } : {}),
@@ -2258,6 +2273,8 @@ export const api = {
       settings: () => request('/admin/oncall-routines/settings', { withStatus: true }),
       saveSettings: (body) => request('/admin/oncall-routines/settings', { method: 'PUT', body: JSON.stringify(body), withStatus: true }),
       overview: () => request('/admin/oncall-routines/overview', { withStatus: true }),
+      /** Silinen rutinler (2026-12-02): satırda `can_restore`. Eski sunucu → 404 / 405 ("bu sürümde yok"). */
+      deleted: () => request('/admin/oncall-routines/deleted', { withStatus: true }),
     },
     // 7/24 İzleme Ekibi (NOC) yönetimi — YALNIZ global yönetici yazar; kapsamlı müdür okur (e-postalar 403/maskeli).
     noc: {
@@ -3378,6 +3395,40 @@ export const api = {
     deleteDbQueryTemplate: (id) => request(`/monitoring/dbquery/templates/${id}`, { method: 'DELETE', withStatus: true }),
     // Alarm anındaki sorgu sonucu (paylaşımla okuyana satır yok: hidden)
     dbQueryAlertRows:      (alertId) => request(`/monitoring/dbquery/alerts/${encodeURIComponent(alertId)}/rows`, { withStatus: true }),
+
+    // Nabız İzleme (12. tür, 2026-11-26) — pasif tür: işler SiteMonitor'e sinyal gönderir, "Şimdi kontrol et" yok.
+    // withStatus: alan hataları (400 VALIDATION_FAILED), 403 HEARTBEAT_KEY_OWN_TEAM, 409 HEARTBEAT_KEY_CHANGED / DUPLICATE_RECORD
+    // ve sunucu iletisi çağırana gövdeyle döner. Anahtar (`key`) YALNIZ oluşturma / yenileme yanıtında bir kez gelir —
+    // çağıran onu yalnız açılış penceresinin ref'inde tutar (hiçbir depoya, tosta, URL'ye yazılmaz).
+    getHeartbeatMonitors:    () => request('/monitoring/heartbeat', { withStatus: true }),
+    createHeartbeatMonitor:  (data) => request('/monitoring/heartbeat', { method: 'POST', body: JSON.stringify(data), withStatus: true }),
+    updateHeartbeatMonitor:  (id, data) => request(`/monitoring/heartbeat/${id}`, { method: 'PUT', body: JSON.stringify(data), withStatus: true }),
+    deleteHeartbeatMonitor:  (id) => request(`/monitoring/heartbeat/${id}`, { method: 'DELETE', withStatus: true }),
+    // Anahtar yenileme: { overlap_minutes: 0 | 60 | 1440, expected_hint? } → { key, key_hint, key_created_at, prev_key_expires_at, data }
+    rotateHeartbeatKey:      (id, { overlap_minutes = 0, expected_hint } = {}) => request(`/monitoring/heartbeat/${id}/key`, {
+      method: 'POST', withStatus: true,
+      body: JSON.stringify(expected_hint !== undefined ? { overlap_minutes, expected_hint } : { overlap_minutes }),
+    }),
+    // Yenileme sonrası örtüşmeyi (eski anahtarın geçerlilik süresini) hemen bitirir
+    revokePreviousHeartbeatKey: (id) => request(`/monitoring/heartbeat/${id}/key/previous`, { method: 'DELETE', withStatus: true }),
+    // Zamanlama önizlemesi (dbquery gövdesi + grace_seconds) → next[] + deadlines[]; 20 sn'de yanıt yoksa "bilinmiyor"
+    heartbeatSchedulePreview: (schedule, { signal } = {}) => request('/monitoring/heartbeat/schedule-preview', {
+      method: 'POST', body: JSON.stringify(schedule), withStatus: true, timeoutMs: 20_000, ...(signal ? { signal } : {}),
+    }),
+    getHeartbeatHistory: (id, q = {}) => {
+      const qs = new URLSearchParams(
+        Object.fromEntries(Object.entries(q || {}).filter(([, v]) => v != null && v !== '')),
+      ).toString()
+      return request(`/monitoring/heartbeat/${id}/history${qs ? `?${qs}` : ''}`, { withStatus: true })
+    },
+    getHeartbeatSeries: (id, { from, to, days, metric } = {}) => {
+      const qs = new URLSearchParams(
+        Object.fromEntries(Object.entries({ from, to, days, metric }).filter(([, v]) => v != null && v !== '')),
+      ).toString()
+      return request(`/monitoring/heartbeat/${id}/response-series${qs ? `?${qs}` : ''}`)
+    },
+    // Beklenen anlar ve sonuçları (zamanında / geç / kaçırıldı / başarısız / sürüyor / bekleniyor) — 1 / 7 / 30 gün
+    getHeartbeatTimeline: (id, days = 7) => request(`/monitoring/heartbeat/${id}/timeline?days=${encodeURIComponent(days)}`, { withStatus: true }),
 
     // Senaryo İzleme (Scripted Check / k6) — 10. tür
     getScriptedMonitors:   () => request('/monitoring/scripted'),

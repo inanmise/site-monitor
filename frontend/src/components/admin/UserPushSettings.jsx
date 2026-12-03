@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useRef, useId } from 'react'
 import {
   Save, Send, BellRing, Plus, Trash2, Copy, RefreshCw, Search as SearchIcon,
   Crown, UserCog, Briefcase, Globe, Network, Target, Radio, CalendarDays,
-  ScanSearch, FlaskConical, Gauge, ShieldCheck, WifiOff, Timer, CalendarClock, DatabaseSearch,
+  ScanSearch, FlaskConical, Gauge, ShieldCheck, WifiOff, Timer, CalendarClock, DatabaseSearch, HeartPulse,
   ArrowLeftRight, CheckCircle2, OctagonPause, Check, Landmark, Building2, ChevronDown, TriangleAlert,
 } from 'lucide-react'
 import { api } from '../../api/client'
@@ -83,7 +83,9 @@ const TRIGGERS = ['OPEN', 'ESCALATION', 'RE_ALERT', 'RESOLVE', 'RESEND', 'WEAK_A
   'STORM', 'STORM_RESOLVED', 'SCRIPTED_DISABLED', 'DOMAIN_EXPIRY_REMINDER', 'OVERFLOW_SUMMARY', 'ESCALATION_STEP',
   'TECH_ERROR_REMINDER', 'TECH_ERROR_APPROVAL', 'TECH_ERROR_APPROVAL_REMINDER', 'TECH_ERROR_DECISION', 'TECH_ERROR_SENT',
   'TECH_ERROR_SEND_FAILED', 'TLS_GRADE_DROP', 'ONCALL_WEEKLY', 'ACK_EXPIRED',
-  'ONCALL_ROUTINE_DONE', 'ONCALL_ROUTINE_REMINDER', 'ONCALL_ROUTINE_HANDOVER']   // 2026-11-26: Nöbet Rutinleri · 20.165.1: TLS notu düşüş bildirimi (UIA-C4); 2026-10-04; 2026-10-17: teknik hata raporu hatırlatması; 2026-10-18: onay / karar / gönderim push'ları   // WEAK_ALGO: rapor 'takıma bildir' (2026-09-12); WEEKLY_REPORT: onay → takıma (2026-09-13)
+  'ONCALL_ROUTINE_DONE', 'ONCALL_ROUTINE_REMINDER', 'ONCALL_ROUTINE_HANDOVER', 'ONCALL_ROUTINE_SHARE',
+  'ONCALL_ROUTINE_SHARE_REMINDER', 'ONCALL_ROUTINE_PROBLEM_RESOLVED', 'ONCALL_ROUTINE_PROBLEM_REPLY',
+  'ONCALL_ROUTINE_PROBLEM_ASSIGNED']   // 2026-12-02: Kişiye bildir · 2026-11-26: Nöbet Rutinleri · 20.165.1: TLS notu düşüş bildirimi (UIA-C4); 2026-10-04; 2026-10-17: teknik hata raporu hatırlatması; 2026-10-18: onay / karar / gönderim push'ları   // WEAK_ALGO: rapor 'takıma bildir' (2026-09-12); WEEKLY_REPORT: onay → takıma (2026-09-13)
 
 /** İzleme tipleri — ikonlar Nav/ChangeKindCards ile AYNI: kullanıcı yeni görsel dil öğrenmez. */
 const TYPES = [
@@ -91,6 +93,7 @@ const TYPES = [
   { key: 'dns', Icon: SearchIcon }, { key: 'keyword', Icon: Target }, { key: 'ping', Icon: Radio },
   { key: 'domain', Icon: CalendarDays }, { key: 'page', Icon: ScanSearch },
   { key: 'scripted', Icon: FlaskConical }, { key: 'pagespeed', Icon: Gauge }, { key: 'dbquery', Icon: DatabaseSearch },
+  { key: 'heartbeat', Icon: HeartPulse },
 ]
 
 /** KPI pencereleri (2026-09-12): anahtar = backend STAT_WINDOWS ile aynı; ms + etiket anahtarı. */

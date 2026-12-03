@@ -188,7 +188,7 @@ export function summarizeDays(days, { today } = {}) {
     if (!d || !isIsoDate(d.date)) continue
     if (isIsoDate(today) && d.date > today) continue
     const st = normalizeStatus(d.status)
-    if (d.workday && st !== 'FUTURE' && st !== 'PAUSED') out.workdays += 1
+    if (d.workday && st !== 'FUTURE' && st !== 'PAUSED' && st !== 'DELETED') out.workdays += 1
     if (COUNTED_STATUSES.includes(st)) {
       out[st] += 1
       out.recorded += 1

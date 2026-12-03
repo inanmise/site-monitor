@@ -89,6 +89,7 @@ const KINDS = {
   page:      { titleKey: 'rtc.title.page', unit: '' },
   pagespeed: { titleKey: 'pspd.metricLoad' },
   dbquery:   { titleKey: 'dbq.detail.metricDuration' },
+  heartbeat: { titleKey: 'hbm.detail.metricDuration' },
 }
 const PAGESPEED_TITLES = { load: 'pspd.metricLoad', ttfb: 'pspd.metricTtfb', size: 'pspd.metricSize', requests: 'pspd.metricRequests' }
 /** Veritabanı sorgusu (11. tür): süre (varsayılan) · ölçülen değer · dönen satır — sunucu `?metric=` ile projekte eder. */

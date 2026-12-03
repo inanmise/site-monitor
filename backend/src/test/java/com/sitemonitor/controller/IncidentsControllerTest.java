@@ -262,6 +262,22 @@ class IncidentsControllerTest {
                 .isEmpty();
     }
 
+    @Test
+    @DisplayName("Nabız (12. tür): kök neden İŞ kategorisi (content) — kesinti (down) ya da yavaşlık (slow) DEĞİL; aile/sekme heartbeat")
+    void heartbeat_rootCauseIsBusiness_familyAndTab() {
+        java.util.Map<String, String> late = controller.rootCause("HEARTBEAT_LATE", java.util.Map.of());
+        java.util.Map<String, String> fail = controller.rootCause("HEARTBEAT_FAIL",
+                java.util.Map.of("last_error", "[HB_FAIL] İş başarısız bildirdi (çıkış kodu 2)"));
+        java.util.Map<String, String> over = controller.rootCause("HEARTBEAT_OVERRUN", java.util.Map.of());
+        org.assertj.core.api.Assertions.assertThat(late).containsEntry("code", "LATE").containsEntry("category", "content");
+        org.assertj.core.api.Assertions.assertThat(fail).containsEntry("code", "JOB_FAIL").containsEntry("category", "content");
+        org.assertj.core.api.Assertions.assertThat(over).containsEntry("code", "OVERRUN").containsEntry("category", "content");
+        for (String t : java.util.List.of("HEARTBEAT_LATE", "HEARTBEAT_FAIL", "HEARTBEAT_OVERRUN")) {
+            org.assertj.core.api.Assertions.assertThat(IncidentsController.family(t)).as(t).isEqualTo("heartbeat");
+        }
+        org.assertj.core.api.Assertions.assertThat(IncidentsController.tabFor("heartbeat")).isEqualTo("heartbeat");
+    }
+
     // ── Yorum silme: OKUMA kapsamı YAZMA yetkisi vermez ─────────────────────
     //
     // requireIncidentScope viewTeamIds ile sorar; silme kapısı ise yalnız ROL DİZESİNE bakıyordu

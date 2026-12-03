@@ -1,0 +1,139 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent, waitFor } from './test-utils.jsx'
+import { TR } from '../i18n/tr.js'
+import { EN } from '../i18n/en.js'
+import { LANG_STORAGE_KEY } from '../i18n/dateLocale.js'
+import { claimPersonalStorage, clearPersonalStorage, personalKey } from '../utils/personalStorage.js'
+import { SHORTCUTS_EVENT } from '../utils/keyboardShortcuts.js'
+import RoutineGuide, { GUIDE_KEY, GUIDE_SECTIONS, readGuideOpen } from '../components/oncallroutine/RoutineGuide.jsx'
+import { EDIT_WINDOW_DAYS, SKIP_REASON_MAX, SKIP_REASON_MIN } from '../components/oncallroutine/routineModel.js'
+import { FREQUENCIES } from '../components/oncallroutine/templateEditorModel.js'
+import { readJavaMain } from './helpers/javaTable.js'
+
+/**
+ * "Nöbet rutini nasıl yapılır?" rehberi (2026-12-02).
+ *  - İlk ziyarette açık; "Rehberi gizle" kişisel depoya `closed` yazar (`sm.or.guide`, kişisel önek → çıkışta silinir),
+ *    yeniden açılışta kapalı kalır; tek satırlık düğme yeniden açar.
+ *  - 9 bölüm (2026-12-02: "Kişiye bildir" eklendi); her maddenin TR + EN metni var, sözlükte artık madde yok.
+ *  - Metindeki sayılar KODDAN: düzenleme penceresi, atlama nedeni sınırları (sunucuya bağlı ön yüz sabitleri), varsayılan
+ *    hatırlatma saatleri ve gün kapanış saati (Java kaynağından), haftalık / aylık kapanış kuralı.
+ */
+const $ = (slot, root = document) => root.querySelector(`[data-slot="${slot}"]`)
+const $$ = (slot, root = document) => [...root.querySelectorAll(`[data-slot="${slot}"]`)]
+const SETTINGS_SRC = readJavaMain('service/oncallroutine/OnCallRoutineSettings.java')
+const JOB_SRC = readJavaMain('service/oncallroutine/OnCallRoutineJob.java')
+
+beforeEach(() => {
+  localStorage.clear()
+  localStorage.setItem(LANG_STORAGE_KEY, 'tr')
+})
+
+describe('açık / kapalı', () => {
+  it('ilk ziyarette açık; 9 bölüm; ilk bölüm açık, diğerleri kapalı', () => {
+    render(<RoutineGuide />)
+    expect($('or-guide').dataset.open).toBe('true')
+    expect($$('or-guide-section').map((s) => s.dataset.section)).toEqual(GUIDE_SECTIONS.map((s) => s.id))
+    expect(GUIDE_SECTIONS).toHaveLength(9)
+    expect($$('or-guide-trigger').map((b) => b.getAttribute('aria-expanded'))).toEqual(
+      GUIDE_SECTIONS.map((_, i) => (i === 0 ? 'true' : 'false')))
+    expect(screen.getByText(TR['or.guide.s.who.1'])).toBeInTheDocument()
+  })
+
+  it('gizle → kişisel depoya yazılır, tek satır kalır; yeniden bağlanınca da kapalı; göster → açılır ve kayıt silinir', () => {
+    claimPersonalStorage('zeynep.kaya')
+    const { unmount } = render(<RoutineGuide />)
+    fireEvent.click($('or-guide-hide'))
+    expect($('or-guide').dataset.open).toBe('false')
+    expect(localStorage.getItem(personalKey(GUIDE_KEY))).toBe('closed')
+    unmount()
+    render(<RoutineGuide />)
+    expect($('or-guide').dataset.open).toBe('false')
+    fireEvent.click($('or-guide-show'))
+    expect($('or-guide').dataset.open).toBe('true')
+    expect(localStorage.getItem(personalKey(GUIDE_KEY))).toBeNull()
+  })
+
+  it('kayıt kişiseldir: çıkışta silinir (sonraki kişi rehberi açık görür)', () => {
+    claimPersonalStorage('zeynep.kaya')
+    render(<RoutineGuide />)
+    fireEvent.click($('or-guide-hide'))
+    expect(readGuideOpen()).toBe(false)
+    clearPersonalStorage()
+    expect(readGuideOpen()).toBe(true)
+  })
+
+  it('bölüm başlığı tıklanınca açılır (haftalık görev örneği görünür)', async () => {
+    render(<RoutineGuide />)
+    const weekly = $$('or-guide-trigger')[2]
+    fireEvent.click(weekly)
+    await waitFor(() => expect(weekly.getAttribute('aria-expanded')).toBe('true'))
+    expect($('or-guide-example').textContent).toContain(TR['or.guide.s.weekly.exampleTitle'])
+  })
+
+  it('"Klavye kısayolları" düğmesi kısayol listesini açar (sm:shortcuts)', () => {
+    const seen = vi.fn()
+    window.addEventListener(SHORTCUTS_EVENT, seen)
+    render(<RoutineGuide />)
+    fireEvent.click($('or-guide-shortcuts'))
+    window.removeEventListener(SHORTCUTS_EVENT, seen)
+    expect(seen).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('metin', () => {
+  it('her madde TR + EN sözlükte; sözlükte fazladan madde yok', () => {
+    const wanted = new Set(['or.guide.title', 'or.guide.intro', 'or.guide.hide', 'or.guide.show', 'or.guide.shortcuts'])
+    for (const s of GUIDE_SECTIONS) {
+      wanted.add(`or.guide.s.${s.id}.title`)
+      for (let i = 1; i <= s.items; i++) wanted.add(`or.guide.s.${s.id}.${i}`)
+      if (s.example) { wanted.add(`or.guide.s.${s.id}.exampleTitle`); wanted.add(`or.guide.s.${s.id}.example`) }
+    }
+    for (const dict of [TR, EN]) {
+      const have = Object.keys(dict).filter((k) => k.startsWith('or.guide.'))
+      expect(new Set(have)).toEqual(wanted)
+      for (const k of have) expect(dict[k].trim().length).toBeGreaterThan(3)
+    }
+  })
+
+  it('düzenleme penceresi ve atlama nedeni sınırları koddaki değerler', () => {
+    expect(TR['or.guide.s.daily.5']).toContain(`Son ${EDIT_WINDOW_DAYS} gün`)
+    expect(EN['or.guide.s.daily.5']).toContain(`last ${EDIT_WINDOW_DAYS} days`)
+    expect(TR['or.guide.s.daily.1']).toContain(`${SKIP_REASON_MIN}–${SKIP_REASON_MAX}`)
+    expect(EN['or.guide.s.daily.1']).toContain(`${SKIP_REASON_MIN}–${SKIP_REASON_MAX}`)
+  })
+
+  it('varsayılan hatırlatma saatleri ve gün kapanış saati Java kaynağıyla aynı', () => {
+    const times = SETTINGS_SRC.match(/new Reminders\(true, List\.of\("(\d\d:\d\d)", "(\d\d:\d\d)"\)/)
+    expect(times).not.toBeNull()
+    for (const dict of [TR, EN]) {
+      expect(dict['or.guide.s.notify.1']).toContain(times[1])
+      expect(dict['or.guide.s.notify.1']).toContain(times[2])
+    }
+    const close = JOB_SRC.match(/CLOSE_AFTER = LocalTime\.of\((\d+), (\d+)\)/)
+    expect(close).not.toBeNull()
+    const hm = `${close[1].padStart(2, '0')}:${close[2].padStart(2, '0')}`
+    for (const dict of [TR, EN]) {
+      expect(dict['or.guide.s.daily.6']).toContain(hm)
+      expect(dict['or.tpl.freqHint.DAILY']).toContain(hm)
+    }
+  })
+
+  it('hafta / ay kapanışı: iş "bittikten ≥ 1 gün sonra" kapatır → sonraki haftanın Salı’sı, sonraki ayın 2’si', () => {
+    // Kural değişirse metin de değişmeli (OnCallRoutineJob.closePeriods)
+    expect(JOB_SRC).toContain('if (!today.isAfter(sun.plusDays(1))) continue;')
+    expect(JOB_SRC).toContain('if (!today.isAfter(last.plusDays(1))) continue;')
+    expect(TR['or.guide.s.weekly.4']).toContain('Salı')
+    expect(EN['or.guide.s.weekly.4']).toContain('Tuesday')
+    expect(TR['or.guide.s.monthly.4']).toContain('2’sinden')
+    expect(EN['or.guide.s.monthly.4']).toContain('2nd')
+    expect(TR['or.tpl.freqHint.WEEKLY']).toContain('Salı')
+    expect(TR['or.tpl.freqHint.MONTHLY']).toContain('2’sinden')
+  })
+
+  it('her sıklığın şablon ipucu var', () => {
+    for (const f of FREQUENCIES) {
+      expect(TR[`or.tpl.freqHint.${f}`]).toBeTruthy()
+      expect(EN[`or.tpl.freqHint.${f}`]).toBeTruthy()
+    }
+  })
+})

@@ -53,6 +53,7 @@ public class GlobalSearchService {
         MONITOR_KINDS.put("pagespeed", new Kind("pagespeed_monitors", "url",    "pagespeed"));
         MONITOR_KINDS.put("scripted",  new Kind("scripted_monitors",  "name",   "scripted"));
         MONITOR_KINDS.put("dbquery",   new Kind("dbquery_monitors",   "name",   "dbquery"));   // veritabanı sorgu izlemesi (2026-10-31)
+        MONITOR_KINDS.put("heartbeat", new Kind("heartbeat_monitors", "name",   "heartbeat")); // nabız izlemesi (2026-11-26)
         MONITOR_KINDS.put("domain",    new Kind("domain_monitors",    "domain", "domain"));
     }
     static final int MAX_CERTS = 20, MAX_PER_MONITOR = 6, MAX_TEAMS = 5, MIN_QUERY = 2;
@@ -197,7 +198,7 @@ public class GlobalSearchService {
             }, args.toArray());
         } catch (Exception e) { log.debug("palet: envanter araması düştü: {}", e.toString()); }
 
-        // İzlemeler (9 tür)
+        // İzlemeler (MONITOR_KINDS türleri; sertifika / erişilebilirlik envanter aramasında)
         for (Map.Entry<String, Kind> e : MONITOR_KINDS.entrySet()) {
             Kind k = e.getValue();
             String kind = e.getKey();

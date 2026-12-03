@@ -37,7 +37,7 @@ import java.util.stream.Stream;
  * ({@link SessionScope#canOperateTeam}, izleme güncelleme kapısıyla aynı), okuma = birini GÖREBİLMEK.
  *
  * <p>Hedef anahtarı ekranın gönderdiğiyle birebir: HTTP/KEYWORD/PAGE/PAGESPEED = url, PING = host, PORT = host:port,
- * DNS/DOMAIN = alan adı, SCRIPTED / DBQUERY = izleme adı.
+ * DNS/DOMAIN = alan adı, SCRIPTED / DBQUERY / HEARTBEAT = izleme adı.
  *
  * <p><b>DNS/Port ÇİFT KAYNAKLI:</b> envanter-türevi satırın ({@code standalone != true}) takımı ENVANTERİN takımıdır —
  * satırdaki {@code team_id} null ya da bayat olabilir ({@code MonitoringController.effectiveTeam} ile aynı kural);
@@ -64,6 +64,9 @@ public class MonitorTargetTeams {
     /** Veritabanı sorgu izlemesi (11. tür, 2026-10-31) — alan enjeksiyonu: elle kurulan testler değişmesin. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.repository.DbQueryMonitorRepository dbQueryRepo;
+    /** Nabız izlemesi (12. tür, 2026-11-26) — alan enjeksiyonu: elle kurulan testler değişmesin. Hedef = izleme adı. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.HeartbeatMonitorRepository heartbeatRepo;
 
     /** Hedefi izleyen izlemelerin sahipleri; eşleşme yoksa (ya da bilinmeyen tip) boş liste. */
     public List<Owner> owners(String type, String target) {
@@ -78,6 +81,8 @@ public class MonitorTargetTeams {
             case "SCRIPTED"  -> plain(scriptedRepo.findByName(target), ScriptedMonitor::getTeamId);
             case "DBQUERY"   -> dbQueryRepo == null ? List.of()
                     : plain(dbQueryRepo.findByName(target), com.sitemonitor.model.DbQueryMonitor::getTeamId);
+            case "HEARTBEAT" -> heartbeatRepo == null ? List.of()
+                    : plain(heartbeatRepo.findByName(target), com.sitemonitor.model.HeartbeatMonitor::getTeamId);
             case "DNS"       -> dnsOwners(target);
             case "PORT"      -> portOwners(target);
             default          -> List.of();

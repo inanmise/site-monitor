@@ -22,6 +22,7 @@ import com.sitemonitor.service.oncallroutine.OnCallRoutineService.Responsible;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineService.TeamCtx;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineService.TodaySummary;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineSettings;
+import com.sitemonitor.service.oncallroutine.OnCallRoutineShareService;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineSignals;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStatsService;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.DayRow;
@@ -92,7 +93,7 @@ import java.util.function.LongSupplier;
 @RequestMapping("/api/oncall-routines")
 public class OnCallRoutineController {
 
-    static final String R_READ = "oncall_routines.read";
+    static final String R_READ = OnCallRoutineCodes.PERM_READ;
     static final String R_WORK = "oncall_routines.work";
     static final String R_MANAGE = "oncall_routines.manage";
 
@@ -127,6 +128,9 @@ public class OnCallRoutineController {
     private AppSettingsService appSettings;
     @Autowired(required = false)
     private SystemMaintenanceService maintenance;
+    /** "Kişiye bildir" (2026-12-02): gelen kutusu sayısı, çözüldü bildirimi — yoksa (dilim testleri) atlanır. */
+    @Autowired(required = false)
+    private OnCallRoutineShareService shares;
 
     /** Kişi başı yük sınırlarının saati (testlerde sabitlenir). */
     LongSupplier clock = System::currentTimeMillis;
@@ -179,6 +183,16 @@ public class OnCallRoutineController {
                 && ps.allows(session, R_MANAGE, "edit") && ownTeam(session, teamId);
     }
 
+    /**
+     * Rutini silmek / geri getirmek / sıfırdan başlamak (2026-12-02): takım yöneticisi ya da global admin + matris izni
+     * {@code oncall_routines.manage/edit} + modül açık. Takım üyeleri (şablonu düzenleyebilenler dahil) SİLEMEZ; paylaşım ve
+     * 7/24 operatörlüğü hiçbir şey açmaz ({@link SessionScope#canManage} bunları saymaz).
+     */
+    public static boolean canDeleteRoutine(HttpSession session, PermissionService ps, Long teamId) {
+        return canRead(session, ps, teamId) && OnCallRoutineVisibility.visible(teamId)
+                && ps.allows(session, R_MANAGE, "edit") && SessionScope.canManage(session, teamId);
+    }
+
     /** Başkasını sorumlu yapmak: yönetici ya da takımın ETKİN nöbet çizelgesi yok. */
     public static boolean canAssignOther(HttpSession session, Perms p, TeamCtx c) {
         return p.canWork() && (SessionScope.canManage(session, c.teamId()) || !c.scheduleEnabled());
@@ -198,6 +212,11 @@ public class OnCallRoutineController {
                 && permissionService.allows(session, R_WORK, "edit");
         boolean edit = visible && own && permissionService.allows(session, R_READ, "view")
                 && permissionService.allows(session, R_MANAGE, "edit");
+        // Silinmiş rutin (2026-12-02): okunur, kimse işaretleyemez / şablonu değiştiremez (geri getirme ayrı kapı)
+        if (c.deleted()) {
+            work = false;
+            edit = false;
+        }
         boolean incidentView = permissionService.allows(session, "incidents.view", "view");
         BiPredicate<Long, Long> incidentReadable = (team, by) -> incidentView
                 && IncidentController.canReadIncident(session, team, by);
@@ -217,6 +236,7 @@ public class OnCallRoutineController {
 
     static void requireWork(TeamCtx c, Perms p) {
         if (!OnCallRoutineVisibility.visible(c.teamId())) throw OnCallRoutineErrors.moduleHidden();
+        if (c.deleted()) throw OnCallRoutineErrors.routineDeleted();
         if (!p.canWork()) {
             throw OnCallRoutineErrors.forbidden(
                     "Bu takımın nöbet rutininde işlem yapma yetkiniz yok (yalnız görüntüleme). Takımın üyesi ya da yöneticisi olmanız gerekir.",
@@ -226,6 +246,7 @@ public class OnCallRoutineController {
 
     static void requireEdit(TeamCtx c, Perms p) {
         if (!OnCallRoutineVisibility.visible(c.teamId())) throw OnCallRoutineErrors.moduleHidden();
+        if (c.deleted()) throw OnCallRoutineErrors.routineDeleted();
         if (!p.canEditTemplate()) {
             throw OnCallRoutineErrors.forbidden(
                     "Bu takımın rutin şablonunu ve ayarlarını değiştirme yetkiniz yok. Takımın üyesi ya da yöneticisi olmanız gerekir.",
@@ -237,7 +258,22 @@ public class OnCallRoutineController {
         if (!c.configured()) throw OnCallRoutineErrors.notConfigured();
     }
 
-    private record ProblemCtx(ProblemRow pr, TeamCtx c, Perms p) { }
+    /** Silme / geri getirme kapısı: modül açık, sonra yetki (403). */
+    static void requireDelete(HttpSession session, PermissionService ps, TeamCtx c) {
+        if (!OnCallRoutineVisibility.visible(c.teamId())) throw OnCallRoutineErrors.moduleHidden();
+        if (!canDeleteRoutine(session, ps, c.teamId())) {
+            throw OnCallRoutineErrors.forbidden(
+                    "Bu takımın nöbet rutinini silme ya da geri getirme yetkiniz yok. Yalnız takım yöneticisi ya da genel yönetici yapabilir.",
+                    "You can't delete or restore this team's on-call routine. Only a team manager or a global administrator can.");
+        }
+    }
+
+    /** Silinme durumunun tel biçimi (silinmemiş → null) — {@code can_restore} silme kapısıdır. */
+    Map<String, Object> deletedWire(HttpSession session, TeamCtx c) {
+        return OnCallRoutineService.deletedWire(c.row(), c.deleted() && canDeleteRoutine(session, permissionService, c.teamId()));
+    }
+
+    record ProblemCtx(ProblemRow pr, TeamCtx c, Perms p) { }
 
     /** Sorun kapısı: görülemeyen takımın sorunu da {@code PROBLEM_NOT_FOUND} (varlık sızmaz). */
     ProblemCtx problemCtx(Long id, HttpSession session, boolean write) {
@@ -294,6 +330,7 @@ public class OnCallRoutineController {
             m.put("enabled", c.enabled());
             m.put("tasks_active", c.row() == null ? 0 : c.row().tasksActive());
             m.put("module_visible", OnCallRoutineVisibility.visible(c.teamId()));
+            m.put("deleted", deletedWire(session, c));
             TodaySummary s = today.get(c.teamId());
             if (s == null) {
                 m.put("today", null);
@@ -399,6 +436,18 @@ public class OnCallRoutineController {
         data.put("generated_at", svc.now().toString());
         data.put("badge", badge);
         data.put("teams", rows);
+        // "Kişiye bildir" (2026-12-02): bana iletilen, görülmemiş bildirimler (okunamazsa null — bilinmiyor, 0 değil)
+        Map<String, Object> inbox = new LinkedHashMap<>();
+        Integer unseen = null;
+        if (shares != null && me != null) {
+            try {
+                unseen = shares.countUnseen(me);
+            } catch (RuntimeException e) {
+                log.debug("Gelen kutusu sayısı okunamadı: {}", e.toString());
+            }
+        }
+        inbox.put("unseen", unseen);
+        data.put("inbox", inbox);
         return ok(data);
     }
 
@@ -408,7 +457,9 @@ public class OnCallRoutineController {
                                                    HttpSession session) {
         TeamCtx c = readable(teamId, session);
         LocalDate d = viewDate(date, "date");
-        return ok(svc.day(c, perms(session, c), d));
+        Map<String, Object> data = svc.day(c, perms(session, c), d);
+        data.put("deleted", deletedWire(session, c));
+        return ok(data);
     }
 
     @GetMapping("/teams/{teamId}/week")
@@ -418,14 +469,20 @@ public class OnCallRoutineController {
         TeamCtx c = readable(teamId, session);
         LocalDate d = viewDate(week, "week");
         LocalDate monday = d.with(DayOfWeek.MONDAY);
-        return ok(svc.week(c, perms(session, c), monday));
+        Map<String, Object> data = svc.week(c, perms(session, c), monday);
+        data.put("deleted", deletedWire(session, c));
+        return ok(data);
     }
 
     @GetMapping("/teams/{teamId}/template")
     public ResponseEntity<Map<String, Object>> template(@PathVariable Long teamId, HttpSession session) {
         TeamCtx c = readable(teamId, session);
         Perms p = perms(session, c);
-        return ok(svc.templateView(c, p.canEditTemplate(), (r, a) -> permissionService.allows(session, r, a)));
+        Map<String, Object> data = svc.templateView(c, p.canEditTemplate(), (r, a) -> permissionService.allows(session, r, a));
+        data.put("contact_people", svc.contactPeople(c.template()));
+        data.put("deleted", deletedWire(session, c));
+        data.put("can_delete", canDeleteRoutine(session, permissionService, c.teamId()));
+        return ok(data);
     }
 
     @GetMapping("/teams/{teamId}/template/versions")
@@ -642,12 +699,64 @@ public class OnCallRoutineController {
             throw OnCallRoutineErrors.field("template", "Şablon gönderilmedi.", "The template is missing.");
         }
         String source = body.get("source") instanceof String s ? s : null;
-        OnCallRoutineService.SaveResult res = svc.saveTemplate(c.teamId(), version, body.get("template"), source,
+        // Z2 (2026-12-02): görevlerin "ilgili kişiler"i telde opak kimlik — iç kimliğe çevrilir; çözülemeyen sessizce düşer
+        Object template = resolveTemplateContacts(body.get("template"),
+                raw -> UserPublicIds.resolve(userPublicIds, raw, session));
+        OnCallRoutineService.SaveResult res = svc.saveTemplate(c.teamId(), version, template, source,
                 actor(session));
         if (res.changed() && res.audit() != null) {
             auditService.recordAction(OnCallRoutineCodes.AUDIT_TEMPLATE_SAVE, session, request, "TEAM",
                     String.valueOf(c.teamId()), AuditDetail.ofMap(res.audit()));
         }
+        return ok(res.data());
+    }
+
+    /** Rutini yumuşak siler (2026-12-02). Zaten silinmiş → {@code changed: false}, denetim yok. */
+    @PostMapping("/teams/{teamId}/delete")
+    public ResponseEntity<Map<String, Object>> deleteRoutine(@PathVariable Long teamId, HttpSession session,
+                                                             HttpServletRequest request) {
+        TeamCtx c = readable(teamId, session);
+        requireDelete(session, permissionService, c);
+        OnCallRoutineService.DeleteResult res = svc.deleteRoutine(c.teamId(), actor(session));
+        if (res.changed()) {
+            Map<String, Object> det = new LinkedHashMap<>(res.audit());
+            det.put("team_id", c.teamId());
+            det.put("team_name", c.teamName());
+            auditService.recordAction(OnCallRoutineCodes.AUDIT_DELETE, session, request, "TEAM", String.valueOf(c.teamId()),
+                    AuditDetail.ofMap(det));
+        }
+        return ok(res.data());
+    }
+
+    /** Silinmiş rutini geri getirir. Silinmemiş → {@code changed: false}, denetim yok. */
+    @PostMapping("/teams/{teamId}/restore")
+    public ResponseEntity<Map<String, Object>> restoreRoutine(@PathVariable Long teamId, HttpSession session,
+                                                              HttpServletRequest request) {
+        TeamCtx c = readable(teamId, session);
+        requireDelete(session, permissionService, c);
+        OnCallRoutineService.DeleteResult res = svc.restoreRoutine(c.teamId(), actor(session));
+        if (res.changed()) {
+            Map<String, Object> det = new LinkedHashMap<>(res.audit());
+            det.put("team_id", c.teamId());
+            det.put("team_name", c.teamName());
+            auditService.recordAction(OnCallRoutineCodes.AUDIT_RESTORE, session, request, "TEAM", String.valueOf(c.teamId()),
+                    AuditDetail.ofMap(det));
+        }
+        return ok(res.data());
+    }
+
+    /** Silinmiş rutinde sıfırdan başlar: boş şablon yeni sürüm olur. Silinmemiş → 409 ROUTINE_NOT_DELETED. */
+    @PostMapping("/teams/{teamId}/start-fresh")
+    public ResponseEntity<Map<String, Object>> startFresh(@PathVariable Long teamId, HttpSession session,
+                                                          HttpServletRequest request) {
+        TeamCtx c = readable(teamId, session);
+        requireDelete(session, permissionService, c);
+        OnCallRoutineService.DeleteResult res = svc.startFresh(c.teamId(), actor(session));
+        Map<String, Object> det = new LinkedHashMap<>(res.audit());
+        det.put("team_id", c.teamId());
+        det.put("team_name", c.teamName());
+        auditService.recordAction(OnCallRoutineCodes.AUDIT_START_FRESH, session, request, "TEAM", String.valueOf(c.teamId()),
+                AuditDetail.ofMap(det));
         return ok(res.data());
     }
 
@@ -661,6 +770,14 @@ public class OnCallRoutineController {
         if (!(body.get("settings") instanceof Map<?, ?> patch)) {
             throw OnCallRoutineErrors.field("settings", "Ayarlar bir nesne olarak gönderilmeli.",
                     "The settings must be sent as an object.");
+        }
+        // Z7 (2026-12-02): hazır mesaj kalıplarını DEĞİŞTİRMEK yalnız takım yöneticisi / genel yönetici (aynı liste serbest)
+        if (patch.containsKey("message_templates") && !SessionScope.isGlobalAdmin(session)
+                && !SessionScope.canManage(session, c.teamId())) {
+            List<String> next = OnCallRoutineSettings.templatesOrNull(patch.get("message_templates"), false);
+            if (next != null && !next.equals(c.settings().messageTemplates())) {
+                throw OnCallRoutineErrors.messageTemplatesManagerOnly();
+            }
         }
         OnCallRoutineService.SaveResult res = svc.saveSettings(c.teamId(), version, patch, actor(session));
         if (res.changed() && res.audit() != null) {
@@ -819,7 +936,13 @@ public class OnCallRoutineController {
                                                              HttpSession session) {
         ProblemCtx pc = problemCtx(id, session, true);
         int version = intField(body.get("version"), "version", true);
-        ProblemRow updated = svc.updateProblem(pc.pr(), version, body, actor(session), pc.c(), pc.p());
+        Actor a = actor(session);
+        ProblemRow updated = svc.updateProblem(pc.pr(), version, body, a, pc.c(), pc.p());
+        // Z6: çözüldü bildirimi — kaydedilmiş güncellemeden SONRA, kendi işleminde (asla fırlatmaz; çözüm başına bir kez)
+        if (shares != null && OnCallRoutineCodes.PROBLEM_RESOLVED.equals(updated.status())
+                && !OnCallRoutineCodes.PROBLEM_RESOLVED.equals(pc.pr().status())) {
+            shares.onResolved(updated, a);
+        }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("problem", svc.problemWire(pc.c(), pc.p(), updated));
         return ok(data);
@@ -1164,6 +1287,51 @@ public class OnCallRoutineController {
             if (v > 0) return v;
         }
         throw OnCallRoutineErrors.field(field, "Kimlik geçersiz.", "The id is invalid.");
+    }
+
+    /** Görev başına çözülecek en çok "ilgili kişi" kimliği (fazlası şablon ayrıştırmasında alan hatası verir). */
+    static final int MAX_CONTACT_RESOLVE = 2 * OnCallRoutineCodes.MAX_TASK_CONTACTS;
+
+    /**
+     * Şablon gövdesindeki görev {@code contact_user_ids} listelerini iç kimliğe çevirir (Z2): çözülemeyen / silinmiş kişi
+     * SESSİZCE düşer (nöbet çizelgesi kuralı). Gövde kopyalanır (gelen harita değişmez); biçimi bozuk gövde olduğu gibi
+     * döner — şablon ayrıştırması alan hatasını verir. Sınırlı: görev başına en çok {@link #MAX_CONTACT_RESOLVE} kimlik.
+     */
+    static Object resolveTemplateContacts(Object template, java.util.function.Function<Object, Long> resolver) {
+        if (!(template instanceof Map<?, ?> tm) || !(tm.get("sections") instanceof List<?> sections)) return template;
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> e : tm.entrySet()) out.put(String.valueOf(e.getKey()), e.getValue());
+        List<Object> secs = new ArrayList<>(sections.size());
+        for (Object s : sections) {
+            if (!(s instanceof Map<?, ?> sm) || !(sm.get("tasks") instanceof List<?> tasks)) {
+                secs.add(s);
+                continue;
+            }
+            Map<String, Object> sec = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> e : sm.entrySet()) sec.put(String.valueOf(e.getKey()), e.getValue());
+            List<Object> ts = new ArrayList<>(tasks.size());
+            for (Object t : tasks) {
+                if (!(t instanceof Map<?, ?> task) || !(task.get("contact_user_ids") instanceof List<?> raw)) {
+                    ts.add(t);
+                    continue;
+                }
+                Map<String, Object> copy = new LinkedHashMap<>();
+                for (Map.Entry<?, ?> e : task.entrySet()) copy.put(String.valueOf(e.getKey()), e.getValue());
+                List<Long> ids = new ArrayList<>();
+                int n = 0;
+                for (Object r : raw) {
+                    if (n++ >= MAX_CONTACT_RESOLVE) break;
+                    Long id = r == null ? null : resolver.apply(r);
+                    if (id != null && id > 0 && !ids.contains(id)) ids.add(id);
+                }
+                copy.put("contact_user_ids", ids);
+                ts.add(copy);
+            }
+            sec.put("tasks", ts);
+            secs.add(sec);
+        }
+        out.put("sections", secs);
+        return out;
     }
 
     /** Görüntülenecek gün: boş = bugün; [bugün − 3 yıl, bugün + 1 yıl] dışı alan hatası. */

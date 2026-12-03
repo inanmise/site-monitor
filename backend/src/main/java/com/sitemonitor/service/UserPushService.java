@@ -3241,6 +3241,10 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
     static String templateKeyFor(String alertType, String trigger) {
         if ("RESOLVE".equals(trigger)) return "resolved";
         String t = alertType == null ? "" : alertType;
+        // Nabız (12. tür, 2026-11-26) İLK tür dalı: zamanlanmış iş gecikti / başarısız bildirdi / süresini aştı — hedef
+        // "yanıt vermiyor" DEĞİL ve bir kesinti değil (R7, İŞ alarmı) → "degraded" ("sorun var (erişim değil)" + neden =
+        // taramanın sistem cümlesi; işin kendi iletisi push'a girmez). HEARTBEAT_FAIL "_FAIL ile biten → down" refleksine düşmez.
+        if (t.startsWith("HEARTBEAT_")) return "degraded";
         if (t.contains("EXPIRY")) return "expiry";
         if (t.contains("CHANGED") || t.contains("TRANSFER_LOCK") || t.contains("BLACKLIST")) return "changed";
         // Veritabanı sorgu eşiği (2026-10-31) BİLİNÇLİ ayrı dal: ihlal bir yavaşlık DEĞİL ("eşik" sözcüğü aşağıdaki "slow"

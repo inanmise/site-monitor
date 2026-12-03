@@ -581,4 +581,58 @@ class GrafanaDashboardGeneratorTest {
         assertThat(descOf(en, "Certificate sweep duration (kind, mode)")).doesNotContain("Compare chunked and classic").contains("scan_runs");
         assertThat(GrafanaDashboardGenerator.DASHBOARD_REVISION).isGreaterThanOrEqualTo(9);
     }
+
+    @Test
+    @DisplayName("nabız izleme (revizyon 19): izleme durumu bölümünde sayfa hızından SONRA, sertifikalardan önce; toplamlar takım "
+            + "süzgeçli ve kaynak korumalı (heartbeat / heartbeat_signals); reddedilen sinyaller POD sayacının oranı (accepted hariç); "
+            + "sessizlik pod seçicisiyle max; izleme başına paneller yalnız izleme başına açıkken; altı ölçümün hepsi panoda")
+    void heartbeatPanels() {
+        JsonNode d = tree(defaults());
+        assertThat(exprOf(d, "Nabız — geç kalan")).startsWith("(sum(max by (team, team_id, state) (sitemonitor_heartbeat_monitors{")
+                .contains("team=~\"$team\"").contains("state=\"late\"").contains("source=\"heartbeat\"")
+                .doesNotContain("type=~");
+        assertThat(exprOf(d, "Nabız — başarısız / süre aşımı")).contains("state=~\"failed|overrun\"");
+        assertThat(exprOf(d, "Nabız — anahtarsız")).contains("state=\"no_key\"");
+        assertThat(exprOf(d, "Nabız sinyalleri (24 sa)")).contains("sitemonitor_heartbeat_signals_24h{")
+                .contains("signal=\"SUCCESS\"").contains("source=\"heartbeat_signals\"");
+        assertThat(exprOf(d, "Reddedilen nabız sinyalleri (oran)"))
+                .startsWith("sum by (outcome) (rate(sitemonitor_heartbeat_ingest_outcomes{")
+                .contains("outcome!=\"accepted\"").contains("instance=~\"$instance\"").contains("[5m]");
+        assertThat(exprOf(d, "Nabız alım sessizliği")).startsWith("max(sitemonitor_heartbeat_ingest_silent{")
+                .contains("instance=~\"$instance\"");
+        JsonNode silent = contentPanels(d).stream().filter(p -> "Nabız alım sessizliği".equals(p.get("title").asString()))
+                .findFirst().orElseThrow();
+        assertThat(silent.toString()).contains("Sessiz — geç alarmları tutuluyor").contains("Sinyal geliyor");
+        assertThat(exprOf(d, "Son başarılı sinyal yaşı (en eski 10)"))
+                .startsWith("topk(10, max by (type, team, team_id, group, monitor, monitor_id, target) (sitemonitor_heartbeat_last_success_age_seconds{");
+        assertThat(exprOf(d, "Son çalışma süresi (en uzun 10)")).contains("sitemonitor_heartbeat_run_duration_ms{");
+
+        List<String> titles = contentPanels(d).stream().map(p -> p.get("title").asString()).toList();
+        assertThat(titles.indexOf("Nabız — geç kalan")).isGreaterThan(titles.indexOf("Sayfa hızı — son ölçümler"));
+        assertThat(titles.indexOf("Son çalışma süresi (en uzun 10)")).isLessThan(titles.indexOf("İzlenen sertifika"));
+
+        Set<String> used = new HashSet<>();
+        for (JsonNode p : contentPanels(d)) {
+            if (p.get("targets") == null) continue;
+            for (JsonNode t : p.get("targets")) if (t.get("expr") != null) used.addAll(GrafanaDashboardGenerator.metricsIn(t.get("expr").asString()));
+        }
+        for (String m : List.of(MonitoringMetricNames.HEARTBEAT_MONITORS, MonitoringMetricNames.HEARTBEAT_LAST_SUCCESS_AGE,
+                MonitoringMetricNames.HEARTBEAT_RUN_DURATION, MonitoringMetricNames.HEARTBEAT_SIGNALS,
+                MonitoringMetricNames.HEARTBEAT_INGEST_SILENT, MonitoringMetricNames.HEARTBEAT_INGEST)) {
+            assertThat(used).as("panoda yok: " + m).contains(MonitoringMetricNames.prom(m));
+        }
+
+        // İzleme başına kapalı: toplam paneller kalır, izleme başına iki panel yok
+        List<String> off = contentPanels(tree(opts("tr", GrafanaDashboardGenerator.SECTIONS, false, "", "")))
+                .stream().map(p -> p.get("title").asString()).toList();
+        assertThat(off).contains("Nabız — geç kalan", "Nabız alım sessizliği")
+                .doesNotContain("Son başarılı sinyal yaşı (en eski 10)", "Son çalışma süresi (en uzun 10)");
+
+        JsonNode en = tree(opts("en", GrafanaDashboardGenerator.SECTIONS, true, "", ""));
+        assertThat(exprOf(en, "Heartbeat — late")).contains("sitemonitor_heartbeat_monitors");
+        assertThat(exprOf(en, "Rejected heartbeat signals (rate)")).contains("sitemonitor_heartbeat_ingest_outcomes");
+        assertThat(GrafanaDashboardGenerator.TYPE_LABELS.get("heartbeat")).containsExactly("Nabız (zamanlanmış iş)", "Heartbeat (scheduled job)");
+        assertThat(GrafanaDashboardGenerator.TYPE_TABS.get("heartbeat")).isEqualTo("heartbeat");
+        assertThat(GrafanaDashboardGenerator.DASHBOARD_REVISION).isGreaterThanOrEqualTo(19);
+    }
 }

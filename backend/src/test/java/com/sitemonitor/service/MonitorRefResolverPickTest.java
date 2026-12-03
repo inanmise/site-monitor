@@ -42,4 +42,18 @@ class MonitorRefResolverPickTest {
         assertThat(new MonitorRefResolver.Pick("a", "http", "http", 1L, 2L).certain()).isTrue();
         assertThat(new MonitorRefResolver.Pick("a", "http", "http", 1L, 2L, false).certain()).isFalse();
     }
+
+    @Test
+    @DisplayName("Nabız (12. tür): HEARTBEAT_* ailesi heartbeat, sekme heartbeat; ad anahtarlı aile — derin bağlantıda monitor parametresi yok")
+    void heartbeatFamily() {
+        for (String t : List.of("HEARTBEAT_LATE", "HEARTBEAT_FAIL", "HEARTBEAT_OVERRUN")) {
+            assertThat(MonitorRefResolver.family(t)).as(t).isEqualTo("heartbeat");
+        }
+        assertThat(MonitorRefResolver.tabFor("heartbeat")).isEqualTo("heartbeat");
+        assertThat(MonitorRefResolver.paramsFor(new MonitorRefResolver.Ref("Gece yedeği", "heartbeat", "heartbeat", 7L), "Gece yedeği"))
+                .doesNotContainKey("monitor").isEmpty();
+        // kıyas: URL anahtarlı ailede kimlik verilir
+        assertThat(MonitorRefResolver.paramsFor(new MonitorRefResolver.Ref("x", "http", "http", 7L), "https://x"))
+                .containsEntry("monitor", 7L);
+    }
 }

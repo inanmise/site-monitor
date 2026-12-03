@@ -210,6 +210,50 @@ final class EmailSamples {
         var hoTr = com.sitemonitor.service.mail.OnCallRoutineMail.handover(ho, false);
         add("oncall-routine-handover-tr", "reminder", com.sitemonitor.service.mail.OnCallRoutineMail.handoverSubject(team, from, to, false),
                 hoTr.html(), hoTr.text(), "ok");
+        oncallRoutineShare(team, person);
+    }
+
+    /**
+     * "Kişiye bildir" (2026-12-02): elle bildirim (TR, takım içi — düğmeli), takım dışı kişiye görev notu (EN — düğmesiz),
+     * atama, çözüldü ve birleşik yanıt özeti (12 yanıt, son 10 listelenir).
+     */
+    private void oncallRoutineShare(String team, String person) {
+        var share = new com.sitemonitor.service.mail.OnCallRoutineShareMail.Share("SHARE", "PROBLEM", team, 7L, "2026-11-26",
+                "Ödeme ağ geçidi sağlık ekranı ve kart işlemleri zaman aşımı oranı kontrolü (gün içinde iki kez)", "HIGH",
+                "Kart işlemlerinde zaman aşımı oranı %3 — ilgili ekip arandı, 14:00'te tekrar bakılacak. " + TR,
+                "Bu konuya bugün bakabilir misin? Uygulama ekibiyle konuştum, log'lar ekte. " + TR, person, false, 41L, 901L,
+                List.of(), 0, BASE);
+        var tr = com.sitemonitor.service.mail.OnCallRoutineShareMail.mail(share, false);
+        add("oncall-routine-share-tr", "reminder", com.sitemonitor.service.mail.OnCallRoutineShareMail.subject(share, false),
+                tr.html(), tr.text(), "ok");
+        var ext = new com.sitemonitor.service.mail.OnCallRoutineShareMail.Share("SHARE", "ITEM_NOTE", team, 7L, "2026-11-26",
+                "Toplu işlem kuyruklarının ve gece sonu raporlarının kontrolü", null,
+                "Gece sonu raporu 06:10'da tamamlandı; kuyrukta 3 iş bekliyor.", null, person, true, null, 902L, List.of(), 0, BASE);
+        var en = com.sitemonitor.service.mail.OnCallRoutineShareMail.mail(ext, true);
+        add("oncall-routine-share-external-en", "reminder", com.sitemonitor.service.mail.OnCallRoutineShareMail.subject(ext, true),
+                en.html(), en.text(), "ok");
+        var assign = new com.sitemonitor.service.mail.OnCallRoutineShareMail.Share("ASSIGN", "PROBLEM", team, 7L, "2026-11-26",
+                "Disk doluluk kontrolü", "MEDIUM", "Log diski %81 — temizlik talebi açıldı.", null, person, false, 42L, 903L,
+                List.of(), 0, BASE);
+        var as = com.sitemonitor.service.mail.OnCallRoutineShareMail.mail(assign, false);
+        add("oncall-routine-assigned-tr", "reminder", com.sitemonitor.service.mail.OnCallRoutineShareMail.subject(assign, false),
+                as.html(), as.text(), "ok");
+        var resolved = new com.sitemonitor.service.mail.OnCallRoutineShareMail.Share("RESOLVED", "PROBLEM", team, 7L, "2026-11-26",
+                "Disk doluluk kontrolü", "MEDIUM", "Log diski %81 — temizlik talebi açıldı.",
+                "Eski log'lar arşivlendi, disk %42'ye indi.", "Mehmet Demir", false, 42L, 904L, List.of(), 0, BASE);
+        var rs = com.sitemonitor.service.mail.OnCallRoutineShareMail.mail(resolved, false);
+        add("oncall-routine-resolved-tr", "reminder", com.sitemonitor.service.mail.OnCallRoutineShareMail.subject(resolved, false),
+                rs.html(), rs.text(), "ok");
+        List<com.sitemonitor.service.mail.OnCallRoutineShareMail.Reply> replies = new ArrayList<>();
+        for (int i = 1; i <= 12; i++) {
+            replies.add(new com.sitemonitor.service.mail.OnCallRoutineShareMail.Reply(i % 2 == 0 ? person : "Mehmet Demir",
+                    "2026-11-26T0" + (i % 10) + ":1" + (i % 6) + ":00", "Yanıt " + i + ": kontrol edildi, durum aynı. " + TR));
+        }
+        var reply = new com.sitemonitor.service.mail.OnCallRoutineShareMail.Share("REPLY", "PROBLEM", team, 7L, "2026-11-26",
+                "Ödeme ağ geçidi sağlık ekranı", "HIGH", null, null, null, false, 41L, 905L, replies, replies.size(), BASE);
+        var rp = com.sitemonitor.service.mail.OnCallRoutineShareMail.mail(reply, false);
+        add("oncall-routine-replies-tr", "reminder", com.sitemonitor.service.mail.OnCallRoutineShareMail.subject(reply, false),
+                rp.html(), rp.text(), "ok");
     }
 
     // ── Alarm iletimi bilgi postası (2026-11-05) ────────────────────────────
@@ -469,6 +513,36 @@ final class EmailSamples {
         alert("alert-dbquery-fail", "[Site Monitor] YÜKSEK · Bekleyen Siparişler · Veritabanı Sorgu Hatası",
                 "YÜKSEK: Bekleyen Siparişler sorgusu çalıştırılamadı — Zaman aşımı.", "Bekleyen Siparişler", "HIGH",
                 "DBQUERY_FAIL", null, dbFail);
+        // 2026-11-26: nabız izlemesi (12. tür) — zamanlanmış işin sinyali gecikti; amaç, zamanlama, beklenen / en geç an,
+        // gecikme, son başarı, son kaynak IP. Anahtar / anahtar ipucu ASLA (bağlamda da yok).
+        Map<String, Object> hbLate = heartbeatLateCtx();
+        alert("alert-heartbeat-late", "[Site Monitor] YÜKSEK · " + HB_NAME + " · Zamanlanmış İş Gecikti",
+                com.sitemonitor.service.EscalationService.heartbeatMessage(HB_NAME,
+                        com.sitemonitor.service.EscalationService.TYPE_HEARTBEAT_LATE, hbLate),
+                HB_NAME, "HIGH", com.sitemonitor.service.EscalationService.TYPE_HEARTBEAT_LATE, null, hbLate);
+    }
+
+    /** Nabız örneği: gerçek uzunlukta izleme adı (alarm anahtarı = ad). */
+    private static final String HB_NAME = "Muhasebe ERP gece yedeği ve mutabakat aktarımı (Kurumsal Finans Operasyon)";
+
+    private static Map<String, Object> heartbeatLateCtx() {
+        return map("monitor_id", 61L, "monitor_name", HB_NAME, "team_id", 14L,
+                com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CTX_PURPOSE,
+                "Muhasebe veritabanının gece yedeği alınıp mutabakat dosyası finans paylaşımına aktarılıyor mu",
+                com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CTX_SCHEDULE_TEXT,
+                "Cron 0 2 * * 1-5 · tatillerde beklenmez (İstanbul saati)",
+                "detail", com.sitemonitor.service.heartbeat.HeartbeatAlarmText.DETAIL,
+                "last_error", com.sitemonitor.service.heartbeat.HeartbeatAlarmText.itemError(
+                        com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CODE_LATE,
+                        "Beklenen sinyal gelmedi (beklenen 05:00, en geç 05:15) · 2 dönem kaçırıldı"),
+                com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CTX_STATE, "LATE",
+                com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CTX_EXPECTED_AT, "2026-09-26T02:00:00",
+                com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CTX_DEADLINE_AT, "2026-09-26T02:15:00",
+                com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CTX_LATE_BY, 2700L,
+                com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CTX_MISSED, 2,
+                com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CTX_LAST_SUCCESS_AT, "2026-09-24T23:06:40",
+                com.sitemonitor.service.heartbeat.HeartbeatAlarmText.CTX_LAST_SIGNAL, "SUCCESS",
+                "monitor_confirm_attempts", 1, "team_name", "Takım A", "alert_event_id", 97L);
     }
 
     private static Map<String, Object> dbQueryCtx() {
@@ -551,6 +625,14 @@ final class EmailSamples {
         dbRes.put("resolved_checked_at", "2026-09-26T08:30:00");
         resolved("resolved-dbquery", "[Site Monitor ✅ ÇÖZÜLDÜ] Bekleyen Siparişler", "Bekleyen Siparişler", "DBQUERY_THRESHOLD",
                 "CRITICAL", "Sistem (otomatik)", "2026-09-26T08:30:00", "2026-09-26T07:00:00", dbRes, "Takım A", null);
+        // 2026-11-26: nabız çözümü — alarm anındaki sorun + kapanışı getiren sinyal, varış anı ve gecikme (çözüm anı)
+        Map<String, Object> hbRes = heartbeatLateCtx();
+        hbRes.put("resolved_hb_signal", "SUCCESS");
+        hbRes.put("resolved_hb_arrival_at", "2026-09-26T02:47:00");
+        hbRes.put("resolved_hb_late_by_seconds", 2820L);
+        resolved("resolved-heartbeat", "[Site Monitor ✅ ÇÖZÜLDÜ] " + HB_NAME, HB_NAME,
+                com.sitemonitor.service.EscalationService.TYPE_HEARTBEAT_LATE, "HIGH", "Sistem (otomatik)",
+                "2026-09-26T02:47:30", "2026-09-26T02:15:20", hbRes, "Takım A", null);
         resolved("resolved-accessibility", "[Site Monitor ✅ ÇÖZÜLDÜ] " + LONG_HOST, LONG_HOST, "ACCESSIBILITY", "CRITICAL",
                 "Sistem (otomatik)", "2026-09-26T09:14:25", "2026-09-26T07:00:00", map("alert_event_id", 4242L), "Takım A",
                 new EmailNotificationService.UptimeSummary(99.95, 1, 99.80, 3));

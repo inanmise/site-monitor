@@ -1239,6 +1239,10 @@ public class MonitoringOutageService implements EvalStateSource {
         String dbClass = com.sitemonitor.service.dbquery.DbQueryAlarmText.outageClassOf(
                 com.sitemonitor.service.dbquery.DbQueryAlarmText.codeOf(error));
         if (dbClass != null) return dbClass;
+        // Nabız izlemesi (2026-11-26, R7): öğe hatası "[HB_KOD] cümle" — nabız alarmı İŞ alarmıdır, ASLA ağ / kesinti sınıfı
+        // değildir (iş sinyal göndermedi / başarısız bildirdi / süresini aştı). Metin işaretlerinden ÖNCE: cümle ileride bir
+        // ağ sözcüğü içerse bile filo kesinti bastırmasına girmesin.
+        if (com.sitemonitor.service.heartbeat.HeartbeatAlarmText.isHeartbeatError(error)) return ERROR_CONFIG;
         String e = error.toLowerCase(Locale.ROOT);
         for (String m : CONFIG_ERROR_MARKS) if (e.contains(m)) return ERROR_CONFIG;   // yapılandırma EZER
         if (domain != null && !domain.isBlank() && e.trim().equals(domain.trim().toLowerCase(Locale.ROOT))) {
@@ -2409,9 +2413,11 @@ public class MonitoringOutageService implements EvalStateSource {
         // ayni si; burada maliyeti daha agir cunku re-check tum alt kaynaklari yeniden cekiyor.
         // DBQUERY_* (2026-10-31) da aynı sınıfta: eşik öğesinin detayı kural özeti (ÖLÇÜLEN değeri taşır — "gelen 1.250"),
         // yavaş sorgunun detayı süre. Ad takımda tekildir; detail anahtara girmez, gösterimde korunur.
+        // HEARTBEAT_* (2026-11-26): ad küresel tekil (alarm anahtarı); detail sabit ("nabız") ama anahtar dbquery ile aynı biçim.
         if (EscalationService.isScripted(item.alertType())
                 || EscalationService.TYPE_PAGESPEED_SLOW.equals(item.alertType())
-                || EscalationService.isDbQuery(item.alertType()))
+                || EscalationService.isDbQuery(item.alertType())
+                || EscalationService.isHeartbeat(item.alertType()))
             return item.alertType() + ":" + item.domain();
         // O-A3-4 (2026-09-29): DNS_CHANGED anahtarına İZLEME KİMLİĞİ girer — çift kaynaklı alan adında (envanter türevi +
         // bağımsız, ya da iki takımın izlemesi) aynı tur içinde görülen aynı değişiklik iki AYRI teyit zinciri açar; eskiden
@@ -3018,6 +3024,12 @@ public class MonitoringOutageService implements EvalStateSource {
                  EscalationService.TYPE_DBQUERY_THRESHOLD,
                  EscalationService.TYPE_DBQUERY_SLOW ->
                     appSettings.getBoolean("site.monitor.dbquery.alert-enabled", true);
+            // Nabız izlemesi (2026-11-26): kendi anahtarı. Bu dal olmasaydı `default` uptime anahtarına bağlanırdı (uptime'ı
+            // susturmak nabız alarmlarını da sustururdu). Kapalıyken tarama YİNE koşar — kapalı tür sessiz uzlaştırmaya döner.
+            case EscalationService.TYPE_HEARTBEAT_LATE,
+                 EscalationService.TYPE_HEARTBEAT_FAIL,
+                 EscalationService.TYPE_HEARTBEAT_OVERRUN ->
+                    appSettings.getBoolean(com.sitemonitor.service.heartbeat.HeartbeatSettings.KEY_ALERT_ENABLED, true);
             default                                 ->
                     appSettings.getBoolean("site.monitor.uptime.alert-enabled", uptimeAlertEnabled);
         };

@@ -15,7 +15,7 @@ import java.util.List;
  * {@code ACCESSIBILITY → uptime} (envanter kaynaklı erişilebilirlik), {@code PORT_* → port}, {@code DNS_* → dns},
  * {@code KEYWORD* → keyword}, {@code PING_* → ping}, {@code HTTP_* | DOMAIN_EXPIRY → http},
  * {@code PAGESPEED_* → pagespeed} ({@code PAGE_}'den ÖNCE), {@code PAGE_* → page}, {@code SCRIPTED_* → scripted}, {@code DBQUERY_* → dbquery},
- * {@code DOMAINMON_* → domain}. Adlar {@code ManualEvalInbox.TYPE_*} ile aynı (+ {@link #UPTIME}) — KALICI (satırlarda
+ * {@code DOMAINMON_* → domain}, {@code HEARTBEAT_* → heartbeat} (2026-11-26; teyit yeniden kontrolü yalnız satırı yeniden okur). Adlar {@code ManualEvalInbox.TYPE_*} ile aynı (+ {@link #UPTIME}) — KALICI (satırlarda
  * saklanır). Bilinmeyen tür → {@code null} (zincir 3-2'de sürdürülemez, doğrulama {@code descriptor} olarak sayar).
  *
  * <p>Kapı: {@code RecheckRefsCoverageTest} — {@code EscalationService.MONITORING_ALERT_TYPES}'ın her üyesi eşlenir; yeni
@@ -32,7 +32,7 @@ public final class RecheckRefs {
     public static final List<String> MONITOR_TYPES = List.of(UPTIME, ManualEvalInbox.TYPE_PORT, ManualEvalInbox.TYPE_DNS,
             ManualEvalInbox.TYPE_KEYWORD, ManualEvalInbox.TYPE_PING, ManualEvalInbox.TYPE_HTTP, ManualEvalInbox.TYPE_PAGE,
             ManualEvalInbox.TYPE_PAGESPEED, ManualEvalInbox.TYPE_SCRIPTED, ManualEvalInbox.TYPE_DOMAIN,
-            ManualEvalInbox.TYPE_DBQUERY);
+            ManualEvalInbox.TYPE_DBQUERY, ManualEvalInbox.TYPE_HEARTBEAT);
 
     /**
      * Alarm türünün izleme türü ({@link #MONITOR_TYPES}'tan biri) ya da tanınmıyorsa {@code null}.
@@ -53,6 +53,7 @@ public final class RecheckRefs {
         if (t.startsWith("SCRIPTED_")) return ManualEvalInbox.TYPE_SCRIPTED;
         if (t.startsWith("DOMAINMON_")) return ManualEvalInbox.TYPE_DOMAIN;
         if (t.startsWith("DBQUERY_")) return ManualEvalInbox.TYPE_DBQUERY;
+        if (t.startsWith("HEARTBEAT_")) return ManualEvalInbox.TYPE_HEARTBEAT;
         return null;
     }
 }

@@ -185,6 +185,10 @@ class UserPreferencesServiceTest {
 
         assertThatThrownBy(() -> service.merge(1L, map("favorites", List.of(fav("ssl", 1, null)))))
                 .isInstanceOf(IllegalArgumentException.class);
+        // Nabız izlemesi (12. tür, 2026-11-26) favori olabilir; tür listesi ön yüzle aynı on bir tür
+        assertThat((List<?>) service.merge(1L, map("favorites", List.of(fav("heartbeat", 7, "Gece yedeği")))).prefs().get("favorites"))
+                .hasSize(1);
+        assertThat(UserPreferencesService.MONITOR_TYPES).hasSize(11).contains("heartbeat", "dbquery");
         assertThatThrownBy(() -> service.merge(1L, map("favorites", List.of(fav("http", "abc", null)))))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> service.merge(1L, map("favorites", List.of(fav("http", 0, null)))))

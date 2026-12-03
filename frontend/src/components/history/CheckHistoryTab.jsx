@@ -262,7 +262,8 @@ export default function CheckHistoryTab({
     const out = []
     let ei = 0
     let lastDay = null
-    const itemTs = (c) => c.checked_at || c.checkedAt || ''
+    // Nabız izlemesi (2026-11-26) olayları `received_at` taşır (sinyalin geldiği an) — günler / alarm olayları ona göre dizilir
+    const itemTs = (c) => c.checked_at || c.checkedAt || c.received_at || ''
     // Sayfa penceresi dışındaki işaretler atlanır (başka sayfaya aittir); 1. sayfada en-üst pencere açık.
     if (items.length > 0 && h.page > 1) {
       while (ei < events.length && String(events[ei].ts).localeCompare(itemTs(items[0])) > 0) ei++

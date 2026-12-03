@@ -39,7 +39,12 @@ public final class ScriptedSchedule {
         /** Sentetik izleme (k6): en kısa 60 sn, varsayılan 300 sn. */
         SCRIPTED(DbQuerySchedule.MIN_INTERVAL_SECONDS, 300),
         /** Sayfa Hızı: en kısa 5 dk ({@link PageSpeedMonitor#MIN_INTERVAL_SECONDS}), varsayılan 30 dk. */
-        PAGESPEED(PageSpeedMonitor.MIN_INTERVAL_SECONDS, 1800);
+        PAGESPEED(PageSpeedMonitor.MIN_INTERVAL_SECONDS, 1800),
+        /**
+         * Nabız izleme (2026-11-26): beklenen sinyal aralığı en kısa 60 sn, varsayılan 1 sa. Tanım bir ÇALIŞMA değil, işin
+         * sinyal göndermesi BEKLENEN anlardır — metinler "beklenen sinyal" der.
+         */
+        HEARTBEAT(DbQuerySchedule.MIN_INTERVAL_SECONDS, 3600);
 
         public final int minIntervalSeconds;
         public final int defaultIntervalSeconds;
@@ -242,6 +247,7 @@ public final class ScriptedSchedule {
     static String message(DbQuerySchedule.FieldError fe, Kind kind) {
         String code = fe.code() == null ? "" : fe.code();
         if (kind == Kind.PAGESPEED) return pageSpeedMessage(fe, code);
+        if (kind == Kind.HEARTBEAT) return heartbeatMessage(fe, code);
         return switch (code) {
             case DbQuerySchedule.CODE_INTERVAL -> Msg.t(
                     "Zamanlamalı senaryonun çalışma aralığı " + MIN_INTERVAL_SECONDS + " saniye ile 7 gün arasında olmalı · Daha sık "
@@ -285,6 +291,32 @@ public final class ScriptedSchedule {
                     "With this schedule the page is never measured in the next " + DbQuerySchedule.HORIZON_DAYS + " days · The "
                             + "allowed windows, blackouts, holidays and extra dates together cover every time · Review the windows or the "
                             + "cron expression.");
+            default -> fe.message();   // cron sözdizimi, pencere, ek tarih, kip: metin türden bağımsız
+        };
+    }
+
+    /** Nabız izleme metinleri (ne · neden · ne yapmalı): tanım işin sinyal göndermesinin BEKLENDİĞİ anlardır. */
+    private static String heartbeatMessage(DbQuerySchedule.FieldError fe, String code) {
+        int min = Kind.HEARTBEAT.minIntervalSeconds;
+        return switch (code) {
+            case DbQuerySchedule.CODE_INTERVAL -> Msg.t(
+                    "Beklenen sinyal aralığı " + min + " saniye ile 7 gün arasında olmalı · Daha kısa aralık her dakikadan sık "
+                            + "çalışan işler içindir; bunlar için nabız uygun değildir · Aralığı bu sınırlar içinde seçin.",
+                    "The expected signal interval must be between " + min + " seconds and 7 days · A shorter interval is for jobs "
+                            + "that run more often than every minute; heartbeat monitoring does not suit them · Choose an interval "
+                            + "within these limits.");
+            case DbQuerySchedule.CODE_CRON_TOO_FREQUENT -> Msg.t(
+                    "Cron ifadesi çok sık sinyal bekliyor (iki beklenen sinyal arası en az " + min + " saniye olmalı) · Nabız "
+                            + "izleme dakikadan sık çalışan işler için değildir · Daha seyrek bir zamanlama yazın.",
+                    "The cron expression expects signals too often (at least " + min + " seconds between expected signals) · "
+                            + "Heartbeat monitoring is not for jobs that run more often than every minute · Write a less frequent schedule.");
+            case DbQuerySchedule.CODE_NEVER_RUNS -> Msg.t(
+                    "Bu zamanlamayla önümüzdeki " + DbQuerySchedule.HORIZON_DAYS + " gün içinde hiç sinyal beklenmez · İzinli "
+                            + "pencereler, yasak pencereler, tatiller ve ek tarihler birlikte tüm zamanları kapatıyor · Pencereleri ya "
+                            + "da cron ifadesini gözden geçirin.",
+                    "With this schedule no signal is expected in the next " + DbQuerySchedule.HORIZON_DAYS + " days · The allowed "
+                            + "windows, blackouts, holidays and extra dates together cover every time · Review the windows or the cron "
+                            + "expression.");
             default -> fe.message();   // cron sözdizimi, pencere, ek tarih, kip: metin türden bağımsız
         };
     }

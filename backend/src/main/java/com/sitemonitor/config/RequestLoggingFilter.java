@@ -51,7 +51,9 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
             "authorization", "cookie", "set-cookie",
             "x-csrf-token", "x-auth-token", "x-api-key",
             "x-access-token", "x-refresh-token",
-            "proxy-authorization"
+            "proxy-authorization",
+            // Nabız izleme (2026-11-26): işin anahtarı — asla günlüğe yazılmaz
+            "x-heartbeat-key"
     );
 
     /**
@@ -143,6 +145,9 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
             // Veritabanı sorgu izlemesi (2026-10-31): bağlantı gövdesi PAROLA, izleme gövdesi sorgu metni taşır (bağlantılar /
             // şablonlar / deneme uçları aynı önekin altında)
             "/api/monitoring/dbquery",
+            // Nabız izleme (2026-11-26): oluşturma / anahtar yenileme yanıtı anahtarı BİR KEZ taşır; genel sinyal ucunun
+            // gövdesi işin serbest iletisidir (maskeli saklanır, ham hâli günlüğe yazılmaz)
+            "/api/monitoring/heartbeat", "/api/public/heartbeat",
             // İzleme CSV dışa / içe aktarımı (2026-11-19): k6 betikleri, SQL ve dosyanın tamamı gövdede gider
             "/api/monitoring/csv",
             // Kanal notları (2026-11-20): istek / yanıt gövdesi takımın serbest metnidir ("veriyi nereden / nasıl alıyorum" —

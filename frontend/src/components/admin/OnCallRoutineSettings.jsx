@@ -9,6 +9,7 @@ import Field from '../ui/Field.jsx'
 import MultiTeamSelect from '../ui/MultiTeamSelect.jsx'
 import StatusBlock from '../ui/StatusBlock.jsx'
 import ToneBadge from './ToneBadge.jsx'
+import OnCallRoutineDeletedList from './OnCallRoutineDeletedList.jsx'
 import { useElementWidth } from '../../hooks/useElementWidth.js'
 import { applyTabView } from '../../utils/navigate.js'
 import { SettingsSaveBar, SettingsSection, ToggleRow } from './SettingsControls.jsx'
@@ -41,9 +42,9 @@ function Loading({ t }) {
   )
 }
 
-/** Rutin durumu rozeti (kurulmamış / duraklatıldı / açık / bilinmiyor). */
+/** Rutin durumu rozeti (kurulmamış / silindi / duraklatıldı / açık / bilinmiyor). */
 function StateBadge({ state, t }) {
-  const tone = state === 'active' ? 'info' : 'muted'
+  const tone = state === 'active' ? 'info' : state === 'deleted' ? 'warning' : 'muted'
   return <ToneBadge tone={tone} data-slot="ors-state" data-state={state} className={WRAP_BADGE}>{t(`or.adm.state.${state}`)}</ToneBadge>
 }
 
@@ -401,6 +402,8 @@ export default function OnCallRoutineSettings({ readOnly = false }) {
           )}
         </div>
       </SettingsSection>
+
+      <OnCallRoutineDeletedList onRestored={loadOverview} />
     </div>
   )
 }

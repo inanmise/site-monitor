@@ -16,6 +16,7 @@ import { personalKey } from '../../utils/personalStorage.js'
 import { isUnsureResult } from '../../utils/unsureResult.js'
 import { codeOf, hmOf, thrownResult } from './routineModel.js'
 import { serverText } from './routineUi.jsx'
+import NotifyButton from './share/NotifyButton.jsx'
 
 /** Kayıt gecikmesi (ms). */
 export const NOTE_DEBOUNCE_MS = 800
@@ -328,19 +329,37 @@ function NoteEditorImpl({
 
 export const NoteEditor = memo(NoteEditorImpl)
 
-/** Görev notu: çipler "Sorun yok", "Takip ediliyor", "Bilgi verildi"; en fazla 1000 karakter. */
-export default function TaskNote({ teamId, contextDate, item, onSaved, onClose, readOnly }) {
+/**
+ * Görev notu: çipler "Sorun yok", "Takip ediliyor", "Bilgi verildi"; en fazla 1000 karakter. KAYITLI, boş olmayan not
+ * "Kişiye bildir" ile seçilen kişilere iletilebilir (2026-12-02). Düğme notun düzenlenebilir olmasına DEĞİL, kişinin takımda
+ * çalışma yetkisine (`canShare` = günün / haftanın `can_work` — paylaşım ucunun sunucu kapısı `requireWork` ile aynı kural)
+ * bağlıdır: düzenleme penceresi geçmiş günün notu da bildirilebilir; salt okunur izleyici (AUDIT, yalnız okuma) bildiremez.
+ */
+export default function TaskNote({ teamId, contextDate, item, onSaved, onClose, readOnly, canShare = false }) {
   const t = useT()
   const chips = useMemo(() => [t('or.note.chip.ok'), t('or.note.chip.tracking'), t('or.note.chip.informed')], [t])
   const save = useCallback((note, version) => api.oncallRoutines.saveItemNote(teamId, {
     date: contextDate, task_id: item.task_id, period_kind: item.period_kind, period_key: item.period_key,
     note, note_version: version,
   }), [teamId, contextDate, item.task_id, item.period_kind, item.period_key])
-  return (
+  const editor = (
     <NoteEditor slot="or-task-note" label={t('or.note.taskLabel')} value={item.note || ''} version={item.note_version || 0}
       save={save} onSaved={onSaved} onClose={onClose} readOnly={readOnly} autoFocus maxLength={1000} rows={2}
       draftKey={`sm.or.note.${teamId}.${item.key || `${item.period_kind}:${item.period_key}:${item.task_id}`}`}
       chips={chips}
       placeholder={t('or.note.taskPlaceholder')} />
+  )
+  const shareable = !!canShare && item.item_id != null && String(item.note || '').trim() !== ''
+  // Sarmalayıcı HER ZAMAN aynı: ilk not kaydedilince düğme eklenir ama düzenleyici yeniden kurulmaz (yoksa "Kaydedildi"
+  // durumu, odak ve taslak kaybolurdu).
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      {editor}
+      {shareable && (
+        <NotifyButton teamId={teamId} slot="or-task-note-notify" taskId={item.task_id}
+          source={{ kind: 'ITEM_NOTE', itemId: item.item_id }}
+          sourceLabel={[item.title, String(item.note).trim().slice(0, 160)].filter(Boolean).join(' — ')} />
+      )}
+    </div>
   )
 }

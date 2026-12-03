@@ -21,7 +21,7 @@ export const ORS_RETENTION_POLICY = 'oncall-routine-days'
 
 /** Bugünkü gün durumunun kodları (sunucu §1.6). Bilinmeyen kod `UNKNOWN`. */
 export const ORS_TODAY_CODES = Object.freeze([
-  'OPEN', 'COMPLETED', 'COMPLETED_PARTIAL', 'INCOMPLETE', 'MISSED', 'NONE', 'NOT_WORKDAY', 'FUTURE', 'PAUSED',
+  'OPEN', 'COMPLETED', 'COMPLETED_PARTIAL', 'INCOMPLETE', 'MISSED', 'NONE', 'NOT_WORKDAY', 'FUTURE', 'PAUSED', 'DELETED',
 ])
 
 const bool = (v) => (v === true ? true : v === false ? false : null)
@@ -118,8 +118,12 @@ export function todayTone(code) {
   }
 }
 
-/** Takımın rutin durumu: `none` (kurulmamış) | `paused` | `active` | `unknown`. */
+/**
+ * Takımın rutin durumu: `none` (kurulmamış) | `deleted` (silindi — 2026-12-02) | `paused` | `active` | `unknown`. Silinme
+ * alanı gelmediyse (eski sunucu) eski kural.
+ */
 export function routineState(row) {
+  if (row?.deleted && typeof row.deleted === 'object') return 'deleted'
   if (row?.configured === false) return 'none'
   if (row?.configured !== true) return 'unknown'
   if (row?.enabled === false) return 'paused'
@@ -155,4 +159,22 @@ export function overviewRows(data) {
       missed: num(r.last30?.missed),
     }
   })
+}
+
+/**
+ * Silinen rutinler listesinin satırları (2026-12-02, `GET /api/admin/oncall-routines/deleted`). Geçersiz satır düşer; veri
+ * dizi değilse `null` (okunamadı — asla "silinen yok" sayılmaz). `canRestore` yalnız sunucu açıkça true derse.
+ */
+export function deletedRows(data) {
+  if (!Array.isArray(data)) return null
+  return data.filter((r) => r && typeof r === 'object' && r.team_id != null).map((r) => ({
+    id: r.team_id,
+    name: typeof r.team_name === 'string' && r.team_name.trim() ? r.team_name : null,
+    at: typeof r.deleted_at === 'string' ? r.deleted_at : null,
+    by: typeof r.deleted_by_name === 'string' && r.deleted_by_name.trim() ? r.deleted_by_name : null,
+    tasks: num(r.tasks_active),
+    version: num(r.template_version),
+    moduleVisible: r.module_visible === true ? true : r.module_visible === false ? false : null,
+    canRestore: r.can_restore === true,
+  }))
 }

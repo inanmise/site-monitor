@@ -189,7 +189,8 @@ public interface ActivityLogRepository extends JpaRepository<ActivityLog, Long> 
                   UNION ALL SELECT 'PAGESPEED', id FROM pagespeed_monitors
                   UNION ALL SELECT 'SCRIPTED', id FROM scripted_monitors
                   UNION ALL SELECT 'DOMAIN', id FROM domain_monitors
-                  UNION ALL SELECT 'DBQUERY', id FROM dbquery_monitors) k
+                  UNION ALL SELECT 'DBQUERY', id FROM dbquery_monitors
+                  UNION ALL SELECT 'HEARTBEAT', id FROM heartbeat_monitors) k
             """, nativeQuery = true)
     List<Object[]> lastCheckPerMonitor(@Param("since") String since);
 

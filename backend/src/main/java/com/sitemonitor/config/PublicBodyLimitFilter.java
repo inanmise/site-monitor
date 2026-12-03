@@ -69,6 +69,13 @@ public class PublicBodyLimitFilter extends OncePerRequestFilter {
             Map.entry("/api/login-help", LOGIN_HELP_BYTES),
             Map.entry("/api/client-error-report", CLIENT_ERROR_BYTES));
 
+    /**
+     * Nabız sinyali (2026-11-26): {@code POST /api/public/heartbeat/<kimlik>[/start|/fail|/success]} — gövde isteğe bağlı
+     * kısa ileti (≤ 500 karakter saklanır); 8 KiB tavan. Denetleyici gövdeyi ham akıştan okur ({@code getParameter} asla).
+     */
+    static final long HEARTBEAT_BYTES = 8L * 1024;
+    static final String HEARTBEAT_PREFIX = "/api/public/heartbeat/";
+
     /** Nöbet rutini şablonu (oturumlu) — kanonik şablonun saklama sınırıyla aynı. */
     static final long ONCALL_TEMPLATE_BYTES = com.sitemonitor.service.oncallroutine.OnCallRoutineTemplate.MAX_JSON_BYTES;
     private static final String ONCALL_TEMPLATE_PREFIX = "/api/oncall-routines/teams/";
@@ -117,6 +124,7 @@ public class PublicBodyLimitFilter extends OncePerRequestFilter {
         if (path == null) return -1;
         Long c = CAPS.get(path);
         if (c != null) return c;
+        if (path.startsWith(HEARTBEAT_PREFIX)) return HEARTBEAT_BYTES;
         return oncallTemplatePath(path) ? ONCALL_TEMPLATE_BYTES : -1;
     }
 

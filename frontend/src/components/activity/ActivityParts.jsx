@@ -1,5 +1,5 @@
 import {
-  Shield, Activity, Globe, Server, Radio, Share2, Search, CalendarClock, ScanSearch, FlaskConical, Gauge, DatabaseSearch,
+  Shield, Activity, Globe, Server, Radio, Share2, Search, CalendarClock, ScanSearch, FlaskConical, Gauge, DatabaseSearch, HeartPulse,
   CheckCircle, AlertTriangle, XCircle, HelpCircle,
 } from 'lucide-react'
 import { Badge } from '@/components/shadcn/badge'
@@ -27,6 +27,7 @@ export const TYPES = [
   // satirlar gri "?" rozetiyle cikiyor ve tur filtresi cipi hic uretilmiyordu.
   { key: 'SCRIPTED',Icon: FlaskConical,  color: '#7e22ce' },
   { key: 'DBQUERY', Icon: DatabaseSearch, color: '#0369a1' },
+  { key: 'HEARTBEAT', Icon: HeartPulse, color: '#be185d' },
 ]
 export const TYPE_MAP = Object.fromEntries(TYPES.map((x) => [x.key, x]))
 const UNKNOWN_TYPE = { Icon: HelpCircle, color: '#71717a' }

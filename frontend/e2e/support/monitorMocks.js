@@ -132,6 +132,57 @@ export const MONITORS = {
     windows: i === 4 ? [{ days: [1, 2, 3, 4, 5], from: '08:00', to: '20:00' }] : [], blackouts: [], skip_holidays: i === 2, skip_dates: [],
     mail_include_rows: true, mail_columns: [], masked_columns: i === 1 ? ['kart_no'] : [], mail_subject_template: null,
   })),
+  // Nabız izleme (12. tür, 2026-11-26): pasif — kart durumu sunucunun `state` alanından. Sıra: zamanında · gecikti +
+  // kritik alarm · duraklatılmış · ilk sinyal bekleniyor · çalışıyor · başarısız (çıkış kodu + ileti) · anahtar yok.
+  // Gerçek uzunlukta ad / amaç (AD tarzı birim adı) — ad ve amaç kesilmez. Anahtar HİÇBİR satırda yok (yalnız ipucu).
+  heartbeat: [...HOSTS, 'batch.example.com'].map((h, i) => base(i, {
+    name: [
+      'Gece ERP yedeği',
+      'Ödeme mutabakat toplu işi — gün sonu dosyası (Kurumsal ve Bireysel Bankacılık Ödeme Altyapısı / Takım A)',
+      'Haftalık arşiv temizliği',
+      'Yeni kurulan kart başvuru aktarımı',
+      'Saatlik müşteri verisi eşitleme',
+      'Raporlama veri ambarı yükleme işi',
+      'Fatura PDF üretimi',
+    ][i],
+    purpose: i === 1
+      ? 'Gün sonu mutabakat dosyası her gece 02:00\'de üretilir; dosya 02:30\'a kadar gelmezse ödeme ekibi ve 7/24 ekibi uyarılır.'
+      : 'Zamanlanmış işin her çalışmasında sinyal gönderir.',
+    status: undefined,
+    state: ['UP', 'LATE', 'PAUSED', 'WAITING', 'RUNNING', 'FAILED', 'NO_KEY'][i],
+    problems: [[], ['LATE'], [], [], [], ['FAIL'], []][i],
+    expectation: i !== 2,
+    has_key: i !== 6,
+    key_hint: i === 6 ? null : ['k3Qa', 'Zx81', 'p0Lm', 'aB7c', 'Q2we', 'r9Ty', null][i],
+    key_created_at: i === 6 ? null : iso(30 * 24 * HOUR),
+    key_created_by_name: i === 6 ? null : 'Ayşe Örnek (Kurumsal Uygulamalar / Ödeme Sistemleri Takımı)',
+    prev_key_expires_at: i === 4 ? iso(-45 * 60_000) : null,
+    public_id: `hb${String(i).padStart(2, '0')}x7Kp2mQ9vT4rW8yZ`,
+    ping_url: `/api/public/heartbeat/hb${String(i).padStart(2, '0')}x7Kp2mQ9vT4rW8yZ`,
+    allowed_sources: i === 1 ? ['10.20.30.0/24', '192.0.2.15'] : [],
+    last_signal: ['SUCCESS', 'MISSED', 'SUCCESS', null, 'START', 'FAIL', null][i],
+    last_ping_at: [iso(40 * 60_000), iso(26 * HOUR), iso(3 * 24 * HOUR), null, iso(12 * 60_000), iso(2 * HOUR), null][i],
+    last_success_at: [iso(40 * 60_000), iso(26 * HOUR), iso(3 * 24 * HOUR), null, iso(HOUR), iso(26 * HOUR), null][i],
+    last_success_late: i === 1,
+    last_fail_at: i === 5 ? iso(2 * HOUR) : null,
+    last_start_at: i === 4 ? iso(12 * 60_000) : (i === 5 ? iso(2.5 * HOUR) : null),
+    run_open: i === 4,
+    last_run_ms: [184_000, null, 92_000, null, 3_600_000, 1_740_000, null][i],
+    last_exit_code: i === 5 ? 3 : null,
+    last_message: i === 5 ? 'ORA-01555: snapshot too old: rollback segment number 12 with name "_SYSSMU12$" too small — yük tablosu yarıda kaldı' : null,
+    next_expected_at: i === 2 ? null : iso(-(i + 1) * 20 * 60_000),
+    deadline_at: i === 2 ? null : iso(-(i + 1) * 20 * 60_000 - 5 * 60_000),
+    late_since: i === 1 ? iso(95 * 60_000) : null,
+    missed_periods: i === 1 ? 2 : 0,
+    grace_seconds: [300, 1800, 300, 900, 300, 600, 300][i],
+    max_runtime_seconds: [null, 10_800, null, null, 7200, 3600, null][i],
+    schedule_mode: i === 1 ? 'CRON' : 'INTERVAL', cron_expression: i === 1 ? '0 2 * * *' : null,
+    interval_seconds: i === 1 ? 86_400 : 3600,
+    windows: [], blackouts: [], skip_holidays: i === 1, skip_dates: [],
+    open_alerts: i === 1 ? 1 : 0, open_alert_level: i === 1 ? 'CRITICAL' : null,
+    alert_level: 'HIGH', notify_email: true, notify_webhook: true, notification_group_id: null, noc_notify: i === 1, noc_group_ids: [],
+    can_check: false, can_edit: true, can_delete: true, can_rotate_key: true,
+  })),
   scripted: HOSTS.map((h, i) => base(i, {
     name: i === 2 ? 'Ödeme akışı — sepete ekle, adres, kart doğrulama ve onay adımları' : `Giriş akışı ${h}`,
     duration_ms: [2400, 18_000, 3100, null, 900, null][i],
@@ -1024,4 +1075,4 @@ export async function mockApi(page, opts = {}) {
 }
 
 /** Kart ızgarası olan sekmeler (Uptime dâhil) — kart tasarım taraması bunları gezer. */
-export const CARD_TABS = ['http', 'keyword', 'page', 'pagespeed', 'domain', 'ping', 'port', 'dns', 'scripted', 'dbquery', 'uptime']
+export const CARD_TABS = ['http', 'keyword', 'page', 'pagespeed', 'domain', 'ping', 'port', 'dns', 'scripted', 'dbquery', 'heartbeat', 'uptime']

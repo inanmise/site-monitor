@@ -32,10 +32,22 @@ public final class OnCallRoutineSettings {
 
     public record Notice(boolean enabled, boolean mail, boolean push) { }
 
+    /**
+     * Takım ayarları. {@code messageTemplates} (2026-12-02, "Kişiye bildir" Z7): bildirim penceresinde tek tıkla eklenen
+     * hazır mesajlar (≤ {@link OnCallRoutineCodes#MAX_MESSAGE_TEMPLATES}, her biri ≤ {@link OnCallRoutineCodes#MESSAGE_TEMPLATE_MAX}
+     * karakter, tek satır, tekrarsız). Boş liste JSON'a YAZILMAZ (eski ayar belgeleri aynı kalır).
+     */
     public record Settings(boolean enabled, List<Integer> workdays, boolean skipHolidays, String dayStart,
-                           Reminders reminders, Notice completionNotice, Notice handoverNotice) {
+                           Reminders reminders, Notice completionNotice, Notice handoverNotice, List<String> messageTemplates) {
         public Settings {
             workdays = workdays == null ? List.of() : List.copyOf(workdays);
+            messageTemplates = messageTemplates == null ? List.of() : List.copyOf(messageTemplates);
+        }
+
+        /** Mesaj kalıpsız (eski biçim). */
+        public Settings(boolean enabled, List<Integer> workdays, boolean skipHolidays, String dayStart,
+                        Reminders reminders, Notice completionNotice, Notice handoverNotice) {
+            this(enabled, workdays, skipHolidays, dayStart, reminders, completionNotice, handoverNotice, List.of());
         }
 
         public LocalTime dayStartTime() {
@@ -84,7 +96,8 @@ public final class OnCallRoutineSettings {
         }
         Notice c = notice(m.get("completion_notice"), d.completionNotice());
         Notice h = notice(m.get("handover_notice"), d.handoverNotice());
-        return new Settings(enabled, workdays, skip, dayStart, r, c, h);
+        List<String> templates = templatesOrNull(m.get("message_templates"), false);
+        return new Settings(enabled, workdays, skip, dayStart, r, c, h, templates == null ? List.of() : templates);
     }
 
     private static Notice notice(Object raw, Notice def) {
@@ -157,7 +170,57 @@ public final class OnCallRoutineSettings {
         }
         Notice c = applyNotice(s.completionNotice(), patch, "completion_notice");
         Notice h = applyNotice(s.handoverNotice(), patch, "handover_notice");
-        return new Settings(enabled, workdays, skip, dayStart, r, c, h);
+        List<String> templates = s.messageTemplates();
+        if (patch.containsKey("message_templates")) {
+            List<String> parsed = templatesOrNull(patch.get("message_templates"), true);
+            if (parsed == null) {
+                throw field("settings.message_templates", "Mesaj kalıpları bozuk gönderildi. Sayfayı yenileyip yeniden deneyin.",
+                        "The message templates were sent broken. Reload the page and try again.");
+            }
+            templates = parsed;
+        }
+        return new Settings(enabled, workdays, skip, dayStart, r, c, h, templates);
+    }
+
+    /**
+     * Mesaj kalıpları: dize listesi, boşlukları kırpılır, boş öğe düşer, büyük / küçük harfe duyarsız tekrar düşer. Katı okumada
+     * çok uzun öğe, satır sonu ya da sınır aşımı alan hatasıdır ({@code settings.message_templates}); esnek okumada kırpılır.
+     * Liste değil → null.
+     */
+    public static List<String> templatesOrNull(Object raw, boolean strict) {
+        if (raw == null) return List.of();
+        if (!(raw instanceof List<?> list)) return null;
+        if (strict && list.size() > OnCallRoutineCodes.MAX_MESSAGE_TEMPLATES * 3) {
+            throw field("settings.message_templates", "En çok " + OnCallRoutineCodes.MAX_MESSAGE_TEMPLATES + " mesaj kalıbı eklenebilir.",
+                    "You can add at most " + OnCallRoutineCodes.MAX_MESSAGE_TEMPLATES + " message templates.");
+        }
+        List<String> out = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (Object o : list) {
+            if (!(o instanceof String str)) {
+                if (strict) throw field("settings.message_templates", "Mesaj kalıbı metin olmalı.", "A message template must be text.");
+                continue;
+            }
+            String t = str.trim();
+            if (t.isEmpty()) continue;
+            if (t.indexOf('\n') >= 0 || t.indexOf('\r') >= 0) {
+                if (strict) throw field("settings.message_templates", "Mesaj kalıbı tek satır olmalı.", "A message template must be a single line.");
+                t = t.replace('\r', ' ').replace('\n', ' ');
+            }
+            if (t.length() > OnCallRoutineCodes.MESSAGE_TEMPLATE_MAX) {
+                if (strict) throw field("settings.message_templates", "Bir mesaj kalıbı en çok " + OnCallRoutineCodes.MESSAGE_TEMPLATE_MAX
+                        + " karakter olabilir.", "A message template can be at most " + OnCallRoutineCodes.MESSAGE_TEMPLATE_MAX + " characters.");
+                t = t.substring(0, OnCallRoutineCodes.MESSAGE_TEMPLATE_MAX);
+            }
+            if (!seen.add(t.toLowerCase(java.util.Locale.ROOT))) continue;
+            out.add(t);
+        }
+        if (out.size() > OnCallRoutineCodes.MAX_MESSAGE_TEMPLATES) {
+            if (strict) throw field("settings.message_templates", "En çok " + OnCallRoutineCodes.MAX_MESSAGE_TEMPLATES + " mesaj kalıbı eklenebilir.",
+                    "You can add at most " + OnCallRoutineCodes.MAX_MESSAGE_TEMPLATES + " message templates.");
+            return new ArrayList<>(out.subList(0, OnCallRoutineCodes.MAX_MESSAGE_TEMPLATES));
+        }
+        return out;
     }
 
     private static Notice applyNotice(Notice stored, Map<?, ?> patch, String key) {
@@ -247,6 +310,7 @@ public final class OnCallRoutineSettings {
         m.put("reminders", r);
         m.put("completion_notice", noticeWire(s.completionNotice()));
         m.put("handover_notice", noticeWire(s.handoverNotice()));
+        if (!s.messageTemplates().isEmpty()) m.put("message_templates", new ArrayList<>(s.messageTemplates()));
         return m;
     }
 

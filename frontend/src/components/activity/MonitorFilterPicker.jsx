@@ -13,7 +13,7 @@ import { formatMonitorRef } from './activityModel.js'
 /** Genel arama (komut paleti ucu) türü → aktivite izleme türü. Sertifika vuruşu envanter kimliği taşımadığından yok. */
 const KIND_TO_TYPE = {
   http: 'HTTP', ping: 'PING', port: 'PORT', dns: 'DNS', keyword: 'KEYWORD', page: 'PAGE', pagespeed: 'PAGESPEED',
-  scripted: 'SCRIPTED', dbquery: 'DBQUERY', domain: 'DOMAIN',
+  scripted: 'SCRIPTED', dbquery: 'DBQUERY', heartbeat: 'HEARTBEAT', domain: 'DOMAIN',
 }
 export const MIN_QUERY = 2
 const DEBOUNCE_MS = 300

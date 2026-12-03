@@ -37,7 +37,7 @@ export const ANALYSIS_SECTIONS = ['policies', 'vacuum', 'hot_monitors', 'index_b
 /** Sıcak izleme türü → sekme kimliği (`?tab=<tür>&monitor=<id>`). */
 export const MONITOR_TABS = {
   port: 'port', ping: 'ping', http: 'http', keyword: 'keyword', page: 'page', pagespeed: 'pagespeed',
-  scripted: 'scripted', dns: 'dns', domain: 'domain', dbquery: 'dbquery',
+  scripted: 'scripted', dns: 'dns', domain: 'domain', dbquery: 'dbquery', heartbeat: 'heartbeat',
 }
 
 /**

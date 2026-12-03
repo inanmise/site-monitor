@@ -18,8 +18,13 @@ const COMPONENTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 const MONITOR_PAGES = [
   'PingMonitorPage', 'DnsMonitorPage', 'DomainMonitorPage', 'HttpMonitorPage',
   'KeywordMonitorPage', 'PageMonitorPage', 'PageSpeedMonitorPage', 'PortMonitorPage',
-  'ScriptedMonitorPage', 'DbQueryMonitorPage',
+  'ScriptedMonitorPage', 'DbQueryMonitorPage', 'HeartbeatMonitorPage',
 ]
+/**
+ * PASİF türlerin sayfaları (2026-11-26, Nabız İzleme): SiteMonitor bağlanmaz, iş sinyal gönderir — "Şimdi kontrol et" ve
+ * kayıt sonrası ilk kontrol YOKTUR. Yalnız o kural muaf; kart / toplu işlem / değişiklik / 7/24 kuralları aynen geçerli.
+ */
+const PASSIVE_PAGES = ['HeartbeatMonitorPage']
 
 const read = (p) => fs.readFileSync(path.join(COMPONENTS, `${p}.jsx`), 'utf8')
 
@@ -39,6 +44,7 @@ const CARD_MODULES = {
   PortMonitorPage: ['port/PortMonitorCard'],
   DomainMonitorPage: ['domain/DomainMonitorCard'],
   DbQueryMonitorPage: ['dbquery/DbQueryMonitorCard'],
+  HeartbeatMonitorPage: ['heartbeat/HeartbeatMonitorCard'],
 }
 const readCard = (p) => [read(p), ...(CARD_MODULES[p] || []).map(read)].join('\n')
 
@@ -104,7 +110,7 @@ describe('izleme listesi kart standardı', () => {
       scanned.push(p)
       for (const [label, rx] of REQUIRED) if (!rx.test(src)) missing.push(`${p} → ${label}`)
     }
-    expect(scanned, 'tarama vakum değil: on izleme sayfasının hepsi okundu').toHaveLength(10)
+    expect(scanned, 'tarama vakum değil: on bir izleme sayfasının hepsi okundu').toHaveLength(11)
     expect(missing).toEqual([])
   })
 
@@ -151,7 +157,7 @@ describe('izleme listesi kart standardı', () => {
       if (!/<MonitorPageHeader\b[^>]*\btype="[a-z]+"/.test(src)) missing.push(`${p} → <MonitorPageHeader type="…">`)
       if (/className="(upt-header|upt-header-right|upt-title|upt-subtitle|upt-last-check|dns-header|dns-title)"/.test(src)) missing.push(`${p} → el yapımı başlık sınıfı`)
     }
-    expect(PAGES, 'tarama vakum değil: on bir sayfa okundu').toHaveLength(11)
+    expect(PAGES, 'tarama vakum değil: on iki sayfa okundu').toHaveLength(12)
     expect(missing).toEqual([])
   })
 
@@ -168,7 +174,7 @@ describe('izleme listesi kart standardı', () => {
       PageMonitorPage: 'page', PageSpeedMonitorPage: 'pagespeed', PortMonitorPage: 'port', ScriptedMonitorPage: 'scripted', DbQueryMonitorPage: 'dbquery',
     }
     const missing = []
-    for (const p of MONITOR_PAGES) {
+    for (const p of MONITOR_PAGES.filter((x) => !PASSIVE_PAGES.includes(x))) {
       const src = read(p)
       const kind = KIND[p]
       if (!/import \{[^}]*\bshouldCheckAfterSave\b[^}]*\} from '\.\.\/utils\/checkAfterSave\.js'/.test(src)) missing.push(`${p} → import checkAfterSave`)
@@ -179,7 +185,13 @@ describe('izleme listesi kart standardı', () => {
       if (!new RegExp(`<${card}\\b[^>]*?\\brunning=\\{isRunning\\(m\\.id\\)\\}`).test(src)) missing.push(`${p} → <${card} running={isRunning(m.id)}>`)
       if (!/<MonitorCard\b[^>]*\brunning=\{running\}/.test(read(CARD_MODULES[p][0]))) missing.push(`${CARD_MODULES[p][0]} → <MonitorCard running={running}>`)
     }
-    expect(Object.keys(KIND).sort(), 'tür eşlemesi dokuz sayfanın tamamı').toEqual([...MONITOR_PAGES].sort())
+    expect(Object.keys(KIND).sort(), 'tür eşlemesi pasif olmayan sayfaların tamamı')
+      .toEqual(MONITOR_PAGES.filter((x) => !PASSIVE_PAGES.includes(x)).sort())
+    // Pasif tür GERÇEKTEN kontrol başlatmaz (muafiyet bayatlamasın): kayıt sonrası kontrol kararı ve "Şimdi kontrol et" yok
+    for (const p of PASSIVE_PAGES) {
+      const src = read(p)
+      if (/shouldCheckAfterSave|startCheckAfterSave|useCheckRun/.test(src)) missing.push(`${p} → pasif sayfa kontrol başlatıyor`)
+    }
     expect(missing).toEqual([])
   })
 
@@ -198,6 +210,7 @@ describe('izleme listesi kart standardı', () => {
     const TYPE = {
       PingMonitorPage: 'PING', DnsMonitorPage: 'DNS', DomainMonitorPage: 'DOMAIN', HttpMonitorPage: 'HTTP', KeywordMonitorPage: 'KEYWORD',
       PageMonitorPage: 'PAGE', PageSpeedMonitorPage: 'PAGESPEED', PortMonitorPage: 'PORT', ScriptedMonitorPage: 'SCRIPTED', DbQueryMonitorPage: 'DBQUERY',
+      HeartbeatMonitorPage: 'HEARTBEAT',
     }
     const missing = []
     const shared = read('monitoring/MonitorCard')

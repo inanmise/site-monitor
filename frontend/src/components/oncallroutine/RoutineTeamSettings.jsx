@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { BellRing, CalendarDays, Clock, Mail, PauseCircle, Plus, RotateCcw, Smartphone, X } from 'lucide-react'
+import { BellRing, CalendarDays, Clock, Mail, MessageSquareText, PauseCircle, Plus, RotateCcw, Smartphone, Trash2, X } from 'lucide-react'
 import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
 import { useToast } from '../ui/Toast.jsx'
@@ -23,6 +23,7 @@ import { isUnsureResult } from '../../utils/unsureResult.js'
 import { codeOf, errorKey, thrownResult } from './routineModel.js'
 import {
   SETTINGS_MAX_TIMES, WEEKDAYS, istanbulStamp, normalizeSettings, settingsPatch, validateSettings,
+  MESSAGE_TEMPLATES_MAX, MESSAGE_TEMPLATE_MAX_CHARS,
 } from './templateEditorModel.js'
 
 /**
@@ -31,7 +32,11 @@ import {
  * bildirimleri (e-posta / push), rutini duraklatma. Kayıt YALNIZ değişen alanları + `version` gönderir (eşzamanlı kayıt
  * 409 alır — kimin ne zaman kaydettiği söylenir, son hâl yüklenebilir). Yetkisi olmayan aynı ekranı salt okunur görür.
  *
- * @param {{teamId: number|string, canEdit: boolean, onSaved?: () => void}} props
+ * "Rutini sil" (2026-12-02): yalnız sunucunun `can_delete`'i (takım yöneticisi / genel yönetici + izin) ve kaydedilmiş bir
+ * şablon varken; kaydedilmemiş değişiklik varken kapalı (önce kaydet / vazgeç). Silinmiş rutinin geri getirilmesi sayfanın
+ * üstündeki banttadır.
+ *
+ * @param {{teamId: number|string, teamName?: string, canEdit: boolean, onSaved?: () => void, onDeleted?: () => void}} props
  */
 function SwitchRow({ id, slot, label, hint, checked, disabled, onChange, field, error }) {
   return (
@@ -66,7 +71,9 @@ function SectionCard({ icon: Icon, title, description, children, slot }) {
   )
 }
 
-export default function RoutineTeamSettings({ teamId, canEdit, onSaved = () => {}, meName = null }) {
+export default function RoutineTeamSettings({
+  teamId, teamName = '', canEdit, canManage = false, onSaved = () => {}, onDeleted = () => {}, meName = null,
+}) {
   const t = useT()
   const toast = useToast()
   const { showConfirm } = useDialog()
@@ -74,8 +81,11 @@ export default function RoutineTeamSettings({ teamId, canEdit, onSaved = () => {
   const [load, setLoad] = useState({ loading: true, error: null, info: null })
   const [base, setBase] = useState(null)
   const [form, setForm] = useState(null)
-  const [meta, setMeta] = useState({ version: 0, by: null, at: null, canEditTemplate: true })
+  const [meta, setMeta] = useState({
+    version: 0, by: null, at: null, canEditTemplate: true, canDelete: false, deleted: null, templateVersion: 0,
+  })
   const [saving, setSaving] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [errors, setErrors] = useState({})
   const [conflict, setConflict] = useState(null)
   const seq = useRef(0)
@@ -112,6 +122,10 @@ export default function RoutineTeamSettings({ teamId, canEdit, onSaved = () => {
       by: d.settings_updated_by_name || null,
       at: d.settings_updated_at || null,
       canEditTemplate: d.can_edit_template !== false,
+      // Silme kapısı: yalnız sunucu açıkça true derse (eski sunucu / alan yok → düğme yok)
+      canDelete: d.can_delete === true,
+      deleted: d.deleted && typeof d.deleted === 'object' ? d.deleted : null,
+      templateVersion: Number.isInteger(d.template_version) ? d.template_version : 0,
     })
     setErrors({})
     setConflict(null)
@@ -165,6 +179,23 @@ export default function RoutineTeamSettings({ teamId, canEdit, onSaved = () => {
     if (i == null) return
     focusTime.current = null
     rootRef.current?.querySelector(`[data-slot="or-set-reminder-time"][data-index="${i}"]`)?.focus?.()
+  })
+
+  // Hazır mesaj kalıpları (Kişiye bildir Z7) — yalnız takım yöneticisi / genel yönetici değiştirir (sunucu da denetler)
+  const tplRows = Array.isArray(form?.message_templates) ? form.message_templates : []
+  const tplLocked = locked || !canManage
+  const setTplRows = (rows) => set((f) => ({ ...f, message_templates: rows }), 'settings.message_templates')
+  const focusTpl = useRef(null)
+  const addTplRow = () => {
+    if (tplRows.length >= MESSAGE_TEMPLATES_MAX) return
+    focusTpl.current = tplRows.length
+    setTplRows([...tplRows, ''])
+  }
+  useEffect(() => {
+    const i = focusTpl.current
+    if (i == null) return
+    focusTpl.current = null
+    rootRef.current?.querySelector(`[data-slot="or-set-msg-template"][data-index="${i}"]`)?.focus?.()
   })
 
   const togglePause = async (enabledNext) => {
@@ -249,6 +280,46 @@ export default function RoutineTeamSettings({ teamId, canEdit, onSaved = () => {
   const discard = () => {
     setForm(base)
     setErrors({})
+  }
+
+  const deleteRoutine = async () => {
+    if (deleting || dirty) return
+    const ok = await showConfirm({
+      title: t('or.del.confirmTitle'),
+      message: t('or.del.confirmBody', teamName || ''),
+      body: (
+        <ul className="m-0 flex list-disc flex-col gap-1 ps-5 text-sm text-muted-foreground" data-slot="or-del-confirm-list">
+          <li>{t('or.del.confirmStops')}</li>
+          <li>{t('or.del.confirmKeeps')}</li>
+          <li>{t('or.del.confirmRestore')}</li>
+        </ul>
+      ),
+      confirmText: t('or.del.confirmButton'),
+      variant: 'danger',
+    })
+    if (!ok) return
+    setDeleting(true)
+    let res
+    try {
+      res = await api.oncallRoutines.deleteRoutine(teamId)
+    } catch (e) {
+      res = thrownResult(e)
+    } finally {
+      setDeleting(false)
+    }
+    if (res === null) return
+    if (res?.success) {
+      toast.success(res.data?.changed === false ? t('or.del.alreadyDeleted') : t('or.del.deleted'))
+      onDeleted()
+      return
+    }
+    if (isUnsureResult(res)) {
+      toast.info(t('or.del.unsure'), 8000)
+      onDeleted()
+      return
+    }
+    const code = codeOf(res) || errorInfoOf(res)?.code
+    toast.error(res?.error || (errorKey(code) ? t(errorKey(code)) : t('or.del.deleteFailed')), { details: res })
   }
 
   if (load.loading && !form) {
@@ -409,12 +480,68 @@ export default function RoutineTeamSettings({ teamId, canEdit, onSaved = () => {
           {notice('handover_notice', t('or.set.handoverNotice'), t('or.set.handoverNoticeHint'))}
         </SectionCard>
 
+        <SectionCard slot="or-set-templates" icon={MessageSquareText} title={t('or.set.templatesTitle')} description={t('or.set.templatesDesc')}>
+          <div data-field="settings.message_templates" className="flex flex-col gap-2">
+            {!canManage && editable && (
+              <p data-slot="or-set-templates-manager-only" className="m-0 text-xs text-muted-foreground">{t('or.set.templatesManagerOnly')}</p>
+            )}
+            {tplRows.length === 0 && (
+              <p data-slot="or-set-templates-none" className="m-0 text-xs text-muted-foreground">{t('or.set.templatesNone')}</p>
+            )}
+            {tplRows.map((row, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <Input value={row} maxLength={MESSAGE_TEMPLATE_MAX_CHARS} disabled={tplLocked} data-slot="or-set-msg-template" data-index={i}
+                  aria-label={t('or.set.templateN', i + 1)} aria-invalid={errors['settings.message_templates'] ? true : undefined}
+                  placeholder={t('or.set.templatePlaceholder')} className="min-w-0 flex-1 pointer-coarse:h-10"
+                  onChange={(e) => setTplRows(tplRows.map((x, j) => (j === i ? e.target.value : x)))} />
+                <span className="w-14 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{String(row).length}/{MESSAGE_TEMPLATE_MAX_CHARS}</span>
+                {!tplLocked && (
+                  <Button type="button" variant="ghost" size="icon-sm" className="pointer-coarse:size-10" aria-label={t('or.set.templateRemove', i + 1)}
+                    onClick={() => setTplRows(tplRows.filter((_, j) => j !== i))}>
+                    <X aria-hidden="true" />
+                  </Button>
+                )}
+              </div>
+            ))}
+            {!tplLocked && (
+              <Button type="button" variant="outline" size="sm" className="self-start pointer-coarse:h-10" data-slot="or-set-templates-add"
+                disabled={tplRows.length >= MESSAGE_TEMPLATES_MAX} onClick={addTplRow}>
+                <Plus aria-hidden="true" /> {t('or.set.templateAdd')}
+              </Button>
+            )}
+            {errors['settings.message_templates'] && <p data-slot="or-set-error" className="text-xs text-destructive">{errors['settings.message_templates']}</p>}
+          </div>
+        </SectionCard>
+
         <SectionCard slot="or-set-pause" icon={PauseCircle} title={t('or.set.pauseSection')} description={t('or.set.pauseDesc')}>
           <SwitchRow id={`${uid}-en`} slot="or-set-enabled" field="settings.enabled" label={t('or.set.enabled')}
             hint={form.enabled ? t('or.set.enabledHintOn') : t('or.set.enabledHintOff')} checked={form.enabled} disabled={locked}
             error={errors['settings.enabled']} onChange={togglePause} />
         </SectionCard>
       </div>
+
+      {meta.canDelete && !meta.deleted && meta.templateVersion > 0 && (
+        <Card data-slot="or-set-danger" className="gap-0 border-destructive/40 py-0 shadow-none">
+          <div className="flex items-start gap-3 border-b border-destructive/30 px-4 py-3">
+            <span aria-hidden="true" className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-destructive/10 text-destructive">
+              <Trash2 className="size-4" />
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold">{t('or.del.dangerTitle')}</h3>
+              <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{t('or.del.dangerDesc')}</p>
+            </div>
+          </div>
+          <div className="flex flex-col gap-2 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="or-set-danger-hint">
+              {dirty ? t('or.del.saveFirst') : t('or.del.dangerHint')}
+            </p>
+            <Button type="button" variant="destructive" className="w-full shrink-0 pointer-coarse:h-10 sm:w-auto" data-slot="or-set-delete"
+              disabled={deleting || dirty || saving} onClick={deleteRoutine}>
+              <Trash2 aria-hidden="true" />{deleting ? t('or.del.deleting') : t('or.del.deleteButton')}
+            </Button>
+          </div>
+        </Card>
+      )}
 
       {editable && (
         <SettingsSaveBar dirty={dirty} saving={saving} onSave={save} onDiscard={discard} disabled={!!conflict} />
