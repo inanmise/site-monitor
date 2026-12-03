@@ -60,6 +60,15 @@ public final class PushI18n {
         return isEn(lang) ? "Acknowledgement expired: " : "Onay süresi doldu: ";
     }
 
+    /**
+     * Sahiplenme bildirimi (İ1 madde 4, 2026-12-03): "{seviye} alarm sahiplenildi: {ad} — {kişi}". Bağlantı ve serbest metin
+     * (sahiplenme notu) YOK — push uygulaması şirket ağı dışında.
+     */
+    public static String ackNotice(String levelWord, String name, String by, String lang) {
+        return isEn(lang) ? levelWord + " alert acknowledged: " + name + " — by " + by
+                : levelWord + " alarm sahiplenildi: " + name + " — " + by;
+    }
+
     /** Seviye sözcüğü — tr: e-posta/NOC ile tek sözlük ({@link EscalationService#levelWordTr}). */
     public static String levelWord(String level, String lang) {
         if (!isEn(lang)) return EscalationService.levelWordTr(level);

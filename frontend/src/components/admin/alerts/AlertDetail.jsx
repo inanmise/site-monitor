@@ -36,6 +36,11 @@ import { normalizeStormPush, showStormPushSection } from './stormPushModel.js'
 // Veritabanı sorgu alarmı (2026-10-31): alarm anındaki sorgu sonucu — satır verisinin göründüğü TEK yer; diğer türlerde boş
 import DbQueryAlertRows from '../../dbquery/DbQueryAlertRows.jsx'
 import HeartbeatAlertEvents from '../../heartbeat/HeartbeatAlertEvents.jsx'   // nabız alarmı: işin son sinyalleri (2026-11-26)
+// İ1 (2026-12-03): canlı bağlam ("Şu an", aynı hedefte açık, arıza sınıfı) + tek tıkla bakım
+import { AlertFailureClass, AlertLiveCard, AlertRelatedOpen, useAlertExtra } from './AlertLiveContext.jsx'
+import QuickMaintenanceAction from '../../maintenance/QuickMaintenanceAction.jsx'
+import { alertMaintenanceTarget } from '../../maintenance/maintenanceTargets.js'
+import { monitorTypeOfAlert } from '../../../utils/monitorAlertTypes.js'
 
 /** Tier rozeti tonları (sertifika kademesi). */
 const TIER_BG = { 1: 'bg-indigo-600', 2: 'bg-sky-600', 3: 'bg-cyan-600', 4: 'bg-zinc-500' }
@@ -134,6 +139,7 @@ export function AlertDetailBody({
   const locale = useDateLocale()
   const deliveries = useAlertDeliveries(a?.id)
   const pageExtra = usePageAlertDetail(a)   // E2/E3: liste-satırı / gömülü açılışta page_issues+confirm_info getAlert'ten gelir
+  const live = useAlertExtra(a?.id)           // İ1 madde 2: canlı bağlam (ayrı hafif uç; eski sunucuda çizilmez)
   const [localNocFocus, setLocalNocFocus] = useState(0)   // eylem satırındaki "Arama kaydet" → forma kaydır + odakla
   const pushGroups = useMemo(() => groupPushRows(deliveries.push), [deliveries.push])
   const timeline = useMemo(
@@ -153,7 +159,11 @@ export function AlertDetailBody({
   const pageIssues = a.page_issues ?? pageExtra?.page_issues ?? null
   // Bulgu 6 (2026-11-13): bağlam en çok 10 kaynak tutar — toplam ayrıca gelir, liste "+N kaynak daha" der
   const pageIssuesTotal = a.page_issues_total ?? pageExtra?.page_issues_total ?? null
-  const confirmInfo = a.confirm_info ?? pageExtra?.confirm_info ?? null
+  const confirmInfo = a.confirm_info ?? pageExtra?.confirm_info ?? live.extra?.confirmInfo ?? null
+  // Sayfa dışı türlerde teyit cümlesi yalnız kurtarma aralığı bilinirken (0 sn "arayla" demesin)
+  const showConfirmInfo = confirmInfo && confirmInfo.confirm_attempts != null
+    && (a.alert_type === 'PAGE_INTEGRITY' || Number(confirmInfo.recovery_interval_ms) > 0)
+  const mwTarget = open ? alertMaintenanceTarget(a, monitorTypeOfAlert(a.alert_type), live.extra?.monitorRef?.name ?? monitorRefOf(a)?.name) : null
 
   return (
     <div data-slot="alert-detail-body" className="min-w-0">
@@ -190,6 +200,7 @@ export function AlertDetailBody({
             <BellPlus aria-hidden="true" />{notifying ? t('alh.sending') : t('alh.renotify')}
           </Button>
         )}
+        {mwTarget && <QuickMaintenanceAction target={mwTarget} teamId={a.team_id ?? a.sy_team_id ?? null} variant="button" />}
         {nocCanWrite && (
           <Button type="button" variant="outline" size="sm" className="h-9 pointer-coarse:h-10" onClick={() => setLocalNocFocus((n) => n + 1)}>
             <PhoneCall aria-hidden="true" />{t('nocCall.logCall')}
@@ -204,6 +215,9 @@ export function AlertDetailBody({
       </div>
 
       {open && <WhyOpenChips alert={a} push={push} className="mt-3" />}
+
+      {/* İ1 madde 2: "Şu an" — izlemenin son kontrolü + "Şimdi kontrol et" (manuel kural: alarm açmaz, sağlıklıysa kapatabilir) */}
+      <AlertLiveCard alert={a} extra={live.extra} onChecked={live.reload} />
 
       {/* Temel bilgiler */}
       <Card data-slot="alert-facts" className="mt-4 gap-0 py-0 shadow-none">
@@ -297,8 +311,10 @@ export function AlertDetailBody({
             <PageIssueList issues={pageIssues} max={20} total={pageIssuesTotal} />
           </div>
         )}
+        {/* İ1 madde 6: alarm anındaki arıza sınıfı ("Hata türü · İlk adım") — bildirimlerle aynı etiket */}
+        <AlertFailureClass extra={live.extra} />
         {/* E3 (2026-11-12): teyit & kurtarma görünürlüğü — "açılmadan önce N kez doğrulandı; giderilince otomatik kapanır". */}
-        {confirmInfo && confirmInfo.confirm_attempts != null && (
+        {showConfirmInfo && (
           <div className="flex items-start gap-1.5 border-t px-4 py-2 text-xs text-muted-foreground" data-slot="alert-confirm-info">
             <ShieldCheck aria-hidden="true" className="mt-px size-3.5 shrink-0" />
             <span>{Number(confirmInfo.confirm_attempts) <= 0
@@ -315,6 +331,9 @@ export function AlertDetailBody({
           <AlertSignatureStrip alert={a} teamName={teamName} onShowHistory={onShowHistory} />
         </div>
       </Card>
+
+      {/* İ1 madde 2: aynı alarm anahtarındaki görünür açık alarmlar (yalnız bilgi) */}
+      {open && <AlertRelatedOpen extra={live.extra} domain={a.domain} />}
 
       {/* Veritabanı sorgu alarmı (2026-10-31): alarm anındaki satırlar (paylaşımla okuyana yalnız sayı); DBQUERY dışı türde hiçbir şey */}
       <DbQueryAlertRows alertId={a.id} alertType={a.alert_type} />

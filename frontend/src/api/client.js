@@ -2758,6 +2758,9 @@ export const api = {
     getAlertStormPush: (id) => request(`/admin/alerts/${encodeURIComponent(id)}/storm-push`),
     /** Tekil uyarı (listeyle aynı zenginleştirme + 7/24 arama özeti + noc_can_write) — derin bağlantı yedeği (2026-09-27). */
     getAlert: (id) => request(`/admin/alerts/${encodeURIComponent(id)}`),
+    // İ1 madde 2 (2026-12-03): alarm penceresinin canlı bağlamı — son kontrol, "Şimdi kontrol et" kapısı, aynı anahtardaki
+    // açık alarmlar, teyit bilgisi, arıza sınıfı. Eski sunucuda 404 → kartlar çizilmez.
+    getAlertLiveContext: (id) => request(`/admin/alerts/${encodeURIComponent(id)}/live-context`, { timeoutMs: 20_000 }),
 
     // Teams
     getTeams: () => request('/admin/teams'),
@@ -3087,6 +3090,10 @@ export const api = {
       pause:  (id) => request(`/monitoring/maintenance/${id}/pause`, { method: 'POST' }),
       resume: (id) => request(`/monitoring/maintenance/${id}/resume`, { method: 'POST' }),
       quick:  (data) => request('/monitoring/maintenance/quick', { method: 'POST', body: JSON.stringify(data) }),
+      // İ1 madde 1 (2026-12-03): tek tıkla bakımın salt okunur önizlemesi — başlatılabilir mi, etkilenen izlemeler, hedefi
+      // şu an susturan pencereler. Eski sunucu 404 / 405 → withStatus ile ayırt edilir ("bu sürümde yok").
+      quickPreview: (data, { signal } = {}) => request('/monitoring/maintenance/quick/preview',
+        { method: 'POST', body: JSON.stringify(data), withStatus: true, timeoutMs: 20_000, signal }),
     },
 
     // Alarm fırtınası (alert storm) ayarları — "Alert Settings" bölümü

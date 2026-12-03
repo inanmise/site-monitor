@@ -1036,7 +1036,49 @@ public class EscalationService {
         if (trimmed != null) out.setAcknowledgedNote(trimmed);
         // Aktivite (2026-11-05): onay YAZILDI (0 satırda yukarıda fırlatıldı — kapanmış alarmın onayı satır üretmez)
         noteAlert(out, ActivityLogService.ACTION_ALERT_ACKNOWLEDGED, null, null, actorOr(by), null);
+        // Sahiplenme bildirimi (İ1 madde 4): aynı kişinin YENİDEN onayı (not düzeltme, süre değiştirme) yeni bildirim değildir
+        boolean sameOwner = Boolean.TRUE.equals(event.getAcknowledged()) && Objects.equals(event.getAcknowledgedBy(), by);
+        if (!sameOwner) ackNotice(out);
         return out;
+    }
+
+    /** Sahiplenme bildiriminin {@code notification_logs} tetikleyicisi (kalıcı; arayüz etiketi {@code logtrig.ACK_NOTICE}). */
+    public static final String TRIGGER_ACK_NOTICE = "ACK_NOTICE";
+
+    /**
+     * İ1 madde 4 (2026-12-03): sahiplenme push'u + TEK karar satırı. Ayar kapalıyken ({@code OFF}) hiçbir şey yazılmaz — bugünkü
+     * davranış bayt bayt aynı. Satırın e-posta durumu her zaman {@code SKIPPED:} önekli (e-posta denenmez; bekçinin teslim
+     * oranına sayılmaz) ve kararı söyler. Hiçbir istisna sahiplenmeyi etkilemez.
+     */
+    private void ackNotice(AlertEvent acked) {
+        if (userPushService == null) return;
+        try {
+            UserPushService.AckNoticeOutcome o = userPushService.enqueueAck(acked, ActivityLogService.currentUser());
+            if (o == null || "OFF".equals(o.decision())) return;
+            String status = switch (o.decision()) {
+                case "QUEUED" -> "SKIPPED: e-posta gönderilmez — sahiplenme bildirimi push ile " + o.queued() + " kişiye kuyruğa alındı"
+                        + (o.skipped() > 0 ? " (" + o.skipped() + " kişi kişisel kural / tavan nedeniyle atlandı)" : "");
+                case "NO_PRIOR" -> "SKIPPED: sahiplenme bildirimi — bu alarmın push'unu daha önce alan başka kişi yok";
+                case "NO_RECIPIENTS" -> "SKIPPED: sahiplenme bildirimi — gönderilecek alıcı kalmadı";
+                case "CHANNEL_OFF" -> "SKIPPED: sahiplenme bildirimi — push kanalı kapalı";
+                case "MAINTENANCE" -> SystemMaintenanceService.STATUS_SKIPPED;
+                case "BLOCKED" -> "SKIPPED: sahiplenme bildirimi — push kanal kararı (" + o.reason() + ")";
+                default -> "SKIPPED: sahiplenme bildirimi hazırlanamadı (iç hata)";
+            };
+            NotificationLog entry = new NotificationLog();
+            entry.setAlertEventId(acked.getId());
+            entry.setSentAt(now());
+            entry.setRecipientName("-");
+            entry.setRecipientEmail("-");
+            entry.setRecipientRole("PUSH");
+            entry.setSubject("Sahiplenme bildirimi: " + (acked.getDomain() == null ? "-" : acked.getDomain()));
+            entry.setEmailStatus(status);
+            entry.setWebhookStatus("SKIPPED");
+            entry.setTrigger(TRIGGER_ACK_NOTICE);
+            notificationLogRepo.save(entry);
+        } catch (Exception e) {
+            log.warn("Sahiplenme bildirimi karar satırı yazılamadı (olay #{}): {}", acked.getId(), e.getClass().getSimpleName());
+        }
     }
 
     /** Aktivite satırının aktörü: oturumdaki kullanıcı adı (istek iş parçacığı), yoksa verilen ad. */
@@ -3869,7 +3911,7 @@ public class EscalationService {
         // Runbook notu (2026-10-01) — anlık yolla (sendCombinedAlert) aynı kural: rehber varsa e-posta ve webhook
         // sonuna "Ne yapılmalı"; yoksa ikisi de bugünküyle aynı. Adım başına tek sorgu.
         String runbook = runbookNotes != null ? runbookNotes.plainGuide(type, domain, mailCtx) : null;
-        mailCtx = withRunbook(mailCtx, runbook);
+        mailCtx = withFailureClass(withRunbook(mailCtx, runbook), type);
         String webhookMessage = com.sitemonitor.service.mail.RunbookNote.webhookMessage(message, runbook);
 
         String email = contact.getEmail() != null ? contact.getEmail().trim() : "";
@@ -3944,6 +3986,40 @@ public class EscalationService {
         out.put(com.sitemonitor.service.mail.RunbookNote.CTX_KEY,
                 com.sitemonitor.service.mail.RunbookNote.truncate(plainGuide, com.sitemonitor.service.mail.RunbookNote.EMAIL_MAX));
         return out;
+    }
+
+    /**
+     * Arıza sınıfı (İ1 madde 6, 2026-12-03): ayar ({@link com.sitemonitor.service.failure.FailureClassText#KEY}) açıkken ve
+     * bağlamda bilinen bir {@code failure_reason} varken gönderim KOPYASINA "Hata türü" etiketi + ilk adım eklenir
+     * ({@link com.sitemonitor.service.mail.FailureClassNote}); aksi halde {@code ctx}'in KENDİSİ döner (posta bayt bayt aynı).
+     * Anahtar kelime ve veritabanı sorgu alarmlarında posta zaten kendi neden satırını taşır — onlara eklenmez.
+     */
+    Map<String, Object> withFailureClass(Map<String, Object> ctx, String alertType) {
+        if (ctx == null || !failureClassOn() || !failureClassType(alertType)) return ctx;
+        com.sitemonitor.service.failure.FailureClassText.Text t =
+                com.sitemonitor.service.failure.FailureClassText.fromContext(ctx, "tr");
+        if (t == null) return ctx;
+        Map<String, Object> out = new LinkedHashMap<>(ctx);
+        out.put(com.sitemonitor.service.mail.FailureClassNote.CTX_LABEL, t.labelWithPhase());
+        if (t.firstStep() != null && !t.firstStep().isBlank())
+            out.put(com.sitemonitor.service.mail.FailureClassNote.CTX_STEP, t.firstStep());
+        return out;
+    }
+
+    /** Ayar okunamazsa kapalı (bugünkü davranış). */
+    boolean failureClassOn() {
+        try {
+            return appSettings != null && appSettings.getBoolean(com.sitemonitor.service.failure.FailureClassText.KEY, false);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Arıza sınıfı satırının eklendiği alarm türleri — kendi neden satırı olan anahtar kelime / sorgu ailesi hariç. */
+    public static boolean failureClassType(String alertType) {
+        if (alertType == null) return false;
+        if (alertType.startsWith("KEYWORD") || isDbQuery(alertType)) return false;
+        return true;
     }
 
     /** E-posta bağlamı anahtarı: manuel sertifikanın kaynak satırı ({@code EmailTemplateBuilder} "Sertifika Kaynağı" kartı). */
@@ -4783,7 +4859,7 @@ public class EscalationService {
         // yeniden kullanılır. Rehber yoksa (yaygın durum) mailCtx == certContext ve webhookMessage == message: çıktı
         // bayt bayt bugünküyle aynı. Kişi push'u ve 7/24 (NOC) bu notu ALMAZ (kendi uzunluk sözleşmeleri var).
         String runbook = runbookNotes != null ? runbookNotes.plainGuide(alertType, domain, certContext) : null;
-        Map<String, Object> mailCtx = withRunbook(certContext, runbook);
+        Map<String, Object> mailCtx = withFailureClass(withRunbook(certContext, runbook), alertType);
         Map<String, Object> sendCtx = mailCtx;
         if (dbqMail != null) {
             sendCtx = dbqMail.apply(mailCtx, true);

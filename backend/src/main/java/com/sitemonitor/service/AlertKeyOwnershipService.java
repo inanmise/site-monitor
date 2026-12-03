@@ -90,6 +90,49 @@ public class AlertKeyOwnershipService {
         return out;
     }
 
+    /** Bir anahtarı taşıyan izleme / envanter satırı (İ1 madde 1 — "bu hedefteki şu izlemeler de susacak" listesi). */
+    public record KeyMonitor(String key, String type, Long id, String name, Long teamId) {}
+
+    /**
+     * Anahtarları taşıyan izleme satırları + sertifika envanteri ({@code type = "cert"}) — {@link #ownerTeams} ile AYNI tablolar ve
+     * çift kaynak kuralı (envanter-türevi Port / DNS'in takımı envanterin SY takımı). Tür sırası {@code MONITOR_KINDS}; en çok
+     * {@code max} satır (aşan okunmaz; çağıran tavana ulaşıldığını "en az" diye söyler). Hata = istisna.
+     */
+    public List<KeyMonitor> monitorsOn(Collection<String> keys, int max) {
+        List<KeyMonitor> out = new ArrayList<>();
+        if (keys == null || keys.isEmpty() || max <= 0) return out;
+        List<String> distinct = keys.stream().filter(Objects::nonNull).distinct().limit(CHUNK).toList();
+        if (distinct.isEmpty()) return out;
+        String in = String.join(",", Collections.nCopies(distinct.size(), "?"));
+        Object[] args = distinct.toArray();
+        Map<String, Long> invSy = new HashMap<>();
+        jdbc.query("SELECT id, domain, team_id, ug_team_id FROM certificate_inventory"
+                + " WHERE deleted_at IS NULL AND domain IN (" + in + ") ORDER BY id", rs -> {
+            String key = rs.getString("domain");
+            Long sy = longOrNull(rs, "team_id"), ug = longOrNull(rs, "ug_team_id");
+            Long owner = sy != null ? sy : ug;
+            invSy.putIfAbsent(key, owner);
+            if (out.size() < max) out.add(new KeyMonitor(key, "cert", longOrNull(rs, "id"), key, owner));
+        }, args);
+        for (Map.Entry<String, GlobalSearchService.Kind> e : GlobalSearchService.MONITOR_KINDS.entrySet()) {
+            if (out.size() >= max) break;
+            GlobalSearchService.Kind k = e.getValue();
+            boolean dual = "port".equals(e.getKey()) || "dns".equals(e.getKey());
+            String sql = "SELECT id, name, " + k.targetCol() + " AS target, team_id" + (dual ? ", standalone" : "")
+                    + " FROM " + k.table() + " WHERE " + k.targetCol() + " IN (" + in + ")"
+                    + (k.liveFilter() != null ? " AND " + k.liveFilter() : "") + " ORDER BY id";
+            String type = e.getKey();
+            jdbc.query(sql, rs -> {
+                if (out.size() >= max) return;
+                String key = rs.getString("target");
+                Long team = longOrNull(rs, "team_id");
+                if (dual && !rs.getBoolean("standalone") && invSy.containsKey(key)) team = invSy.get(key);
+                out.add(new KeyMonitor(key, type, longOrNull(rs, "id"), rs.getString("name"), team));
+            }, args);
+        }
+        return out;
+    }
+
     private static Long longOrNull(ResultSet rs, String col) throws SQLException {
         long v = rs.getLong(col);
         return rs.wasNull() ? null : v;

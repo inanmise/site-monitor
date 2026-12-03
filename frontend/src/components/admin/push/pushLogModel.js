@@ -21,6 +21,8 @@ export const TRIGGERS = ['OPEN', 'ESCALATION', 'RE_ALERT', 'RESOLVE', 'RESEND', 
   'ONCALL_WEEKLY',
   // 2026-11-19: süreli onayın süresi doldu — alarm hâlâ açık, hatırlatma
   'ACK_EXPIRED',
+  // 2026-12-03 (İ1 madde 4): sahiplenme bildirimi — alarmın push'unu almış kişilere "X sahiplendi"
+  'ACK',
   // 2026-11-26: Nöbet Rutinleri — tamamlandı, hatırlatma (nöbetçiye), nöbet devri
   'ONCALL_ROUTINE_DONE', 'ONCALL_ROUTINE_REMINDER', 'ONCALL_ROUTINE_HANDOVER',
   // 2026-12-02: Nöbet Rutinleri — Kişiye bildir (elle bildirim, gördüm hatırlatması, çözüldü, yanıt, sorumlu atama)

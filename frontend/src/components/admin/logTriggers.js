@@ -50,6 +50,7 @@ const PUSH_KEYS = {
   OVERFLOW_SUMMARY: 'userpush.trigger.OVERFLOW_SUMMARY',
   ESCALATION_STEP: 'userpush.trigger.ESCALATION_STEP',
   ACK_EXPIRED: 'userpush.trigger.ACK_EXPIRED',
+  ACK: 'userpush.trigger.ACK',   // İ1 madde 4 (2026-12-03): sahiplenme bildirimi push'u
   // Nöbet Rutinleri (2026-11-26): tamamlandı (takım üyelerine), hatırlatma (YALNIZ nöbetçiye), nöbet devri (takım üyelerine)
   ONCALL_ROUTINE_DONE: 'userpush.trigger.ONCALL_ROUTINE_DONE',
   ONCALL_ROUTINE_REMINDER: 'userpush.trigger.ONCALL_ROUTINE_REMINDER',
@@ -84,6 +85,7 @@ const COMMON_KEYS = {
   NEW_DEVICE: 'logtrig.NEW_DEVICE',
   NETWORK_OUTAGE: 'logtrig.NETWORK_OUTAGE',
   ACK_EXPIRED: 'logtrig.ACK_EXPIRED',   // süreli onayın süresi doldu — hatırlatma (2026-11-19): e-posta + push
+  ACK_NOTICE: 'logtrig.ACK_NOTICE',     // İ1 madde 4: sahiplenme bildirimi KARAR satırı (e-posta yok — push sayısı / atlama nedeni)
   TLS_GRADE_DROP: 'userpush.trigger.TLS_GRADE_DROP',
   ONCALL_WEEKLY: 'userpush.trigger.ONCALL_WEEKLY',   // haftalık nöbet bildirimi (2026-11-15): e-posta + push
   DOMAIN_EXPIRY_REMINDER: 'userpush.trigger.DOMAIN_EXPIRY_REMINDER',

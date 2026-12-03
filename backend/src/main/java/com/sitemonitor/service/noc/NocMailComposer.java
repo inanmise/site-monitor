@@ -51,7 +51,16 @@ public final class NocMailComposer {
     /** Tekil alarm açılışı. {@code since}/{@code resolvedAt} UTC ISO ({@code yyyy-MM-dd'T'HH:mm:ss}). */
     public record AlarmInfo(String level, String typeLabel, String problem, String target, String monitorName,
                             String since, String error, TeamBlock team, String callInstructions,
-                            String monitorUrl, String alertUrl, String callLogUrl, List<String> groupNames) {}
+                            String monitorUrl, String alertUrl, String callLogUrl, List<String> groupNames,
+                            String failureClass) {
+        /** Arıza sınıfı olmadan (İ1 öncesi imza — çıktı bayt bayt aynı). */
+        public AlarmInfo(String level, String typeLabel, String problem, String target, String monitorName,
+                         String since, String error, TeamBlock team, String callInstructions,
+                         String monitorUrl, String alertUrl, String callLogUrl, List<String> groupNames) {
+            this(level, typeLabel, problem, target, monitorName, since, error, team, callInstructions,
+                    monitorUrl, alertUrl, callLogUrl, groupNames, null);
+        }
+    }
 
     public record ResolvedInfo(String typeLabel, String problem, String target, String monitorName, String since,
                                String resolvedAt, String resolvedBy, TeamBlock team,
@@ -176,6 +185,8 @@ public final class NocMailComposer {
                 Row.of("Durum", nz(a.problem(), "—")),
                 Row.of("Ne zamandan beri", fmt(a.since())),
                 blank(a.error()) ? null : Row.of("Hata", clip(a.error(), 500)),
+                // Arıza sınıfı (İ1 madde 6): ayar açık + bilinen kod → "Hata türü"; yoksa satır yok (posta aynı).
+                blank(a.failureClass()) ? null : Row.of("Hata türü", clip(a.failureClass(), 300)),
                 Row.of("Sahibi takım", a.team() == null ? "—" : nz(a.team().teamName(), "—"))));
         appendTeam(d, a.team());
         appendInstructions(d, a.callInstructions());
@@ -424,7 +435,8 @@ public final class NocMailComposer {
 
     public static AlarmInfo redactForLog(AlarmInfo a) {
         return new AlarmInfo(a.level(), a.typeLabel(), a.problem(), a.target(), a.monitorName(), a.since(), a.error(),
-                redactForLog(a.team()), a.callInstructions(), a.monitorUrl(), a.alertUrl(), a.callLogUrl(), a.groupNames());
+                redactForLog(a.team()), a.callInstructions(), a.monitorUrl(), a.alertUrl(), a.callLogUrl(), a.groupNames(),
+                a.failureClass());
     }
 
     private static Person redact(Person p) {
