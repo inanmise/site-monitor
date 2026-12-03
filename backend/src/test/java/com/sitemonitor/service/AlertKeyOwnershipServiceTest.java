@@ -28,7 +28,8 @@ class AlertKeyOwnershipServiceTest {
         DriverManagerDataSource ds = new DriverManagerDataSource("jdbc:h2:mem:ownershiptest;DB_CLOSE_DELAY=-1;MODE=PostgreSQL", "sa", "");
         jdbc = new JdbcTemplate(ds);
         for (String t : List.of("certificate_inventory", "http_monitors", "ping_monitors", "port_monitors", "dns_monitors",
-                "keyword_monitors", "page_monitors", "pagespeed_monitors", "scripted_monitors", "domain_monitors", "dbquery_monitors"))
+                "keyword_monitors", "page_monitors", "pagespeed_monitors", "scripted_monitors", "domain_monitors", "dbquery_monitors",
+                "heartbeat_monitors"))
             jdbc.update("DROP TABLE IF EXISTS " + t);
         jdbc.update("CREATE TABLE certificate_inventory(domain VARCHAR(253), team_id BIGINT, ug_team_id BIGINT, deleted_at VARCHAR(30))");
         jdbc.update("CREATE TABLE http_monitors(id BIGINT, name VARCHAR(100), url VARCHAR(300), team_id BIGINT)");
@@ -41,6 +42,7 @@ class AlertKeyOwnershipServiceTest {
         jdbc.update("CREATE TABLE scripted_monitors(id BIGINT, name VARCHAR(100), team_id BIGINT)");
         jdbc.update("CREATE TABLE domain_monitors(id BIGINT, name VARCHAR(100), domain VARCHAR(300), team_id BIGINT)");
         jdbc.update("CREATE TABLE dbquery_monitors(id BIGINT, name VARCHAR(255), team_id BIGINT)");
+        jdbc.update("CREATE TABLE heartbeat_monitors(id BIGINT, name VARCHAR(255), team_id BIGINT)");
 
         // Envanter: d.example.com SY=3 UG=4; ug-only.example.com SY yok UG=4; silinmiş kayıt sayılmaz
         jdbc.update("INSERT INTO certificate_inventory VALUES ('d.example.com', 3, 4, NULL), ('ug-only.example.com', NULL, 4, NULL),"
@@ -57,6 +59,8 @@ class AlertKeyOwnershipServiceTest {
         jdbc.update("INSERT INTO ping_monitors VALUES (30, 'legacy', 'legacy.example.com', NULL)");
         // Sentetik: alarm anahtarı ADDIR
         jdbc.update("INSERT INTO scripted_monitors VALUES (40, 'Giriş akışı', 5)");
+        // Nabız: alarm anahtarı ADDIR (12. tür)
+        jdbc.update("INSERT INTO heartbeat_monitors VALUES (50, 'Gece yedeği', 11)");
         // Ping de d'yi izliyor (takım 1) — anahtar türden bağımsız
         jdbc.update("INSERT INTO ping_monitors VALUES (31, 'd ping', 'd.example.com', 1)");
         svc = new AlertKeyOwnershipService(jdbc);
@@ -66,8 +70,8 @@ class AlertKeyOwnershipServiceTest {
     @DisplayName("sahipler: iki takımın aynı URL'si ikisi; çift kaynaklı port envantere; silinmiş/yok sayılmaz; takımsız null")
     void ownerTeams() {
         Map<String, Set<Long>> o = svc.ownerTeams(List.of("https://shared.example.com/", "d.example.com",
-                "orphan.example.com", "legacy.example.com", "Giriş akışı", "ug-only.example.com", "gone.example.com",
-                "yok.example.com"));
+                "orphan.example.com", "legacy.example.com", "Giriş akışı", "Gece yedeği", "ug-only.example.com",
+                "gone.example.com", "yok.example.com"));
 
         assertThat(o.get("https://shared.example.com/")).containsExactlyInAnyOrder(1L, 2L);
         // envanter SY 3 + standalone port 8 + ping 1; bayat türev team_id 7 ve silinmiş DNS 9 YOK; UG 4 sahip DEĞİL
@@ -77,6 +81,7 @@ class AlertKeyOwnershipServiceTest {
         nullOnly.add(null);
         assertThat(o.get("legacy.example.com")).isEqualTo(nullOnly);
         assertThat(o.get("Giriş akışı")).containsExactly(5L);
+        assertThat(o.get("Gece yedeği")).containsExactly(11L);
         assertThat(o.get("ug-only.example.com")).containsExactly(4L);      // SY yoksa UG sahip
         assertThat(o).doesNotContainKeys("gone.example.com", "yok.example.com");
     }

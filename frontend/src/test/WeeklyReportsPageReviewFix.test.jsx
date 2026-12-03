@@ -400,6 +400,28 @@ describe('L11 — iade sonrası düzeltme süresi sayfa açıkken doluyor', () =
     expect(localStorage.getItem('wr.draft.10')).toContain('"urgent\\":6')
   })
 
+  it('zamanlayıcı bitiş milisaniyesinde uyansa da (Linux) editör salt okunur çizilir — kural bitiş anını açık sayar', async () => {
+    // Saat bitişten sonraki 300 ms boyunca TAM bitiş anını gösterir: zamanlayıcı tam vaktinde uyanan bir sistemi taklit eder.
+    // Eski kod o an ateşleyip editörü (now <= until → düzenlenebilir) açık bırakıyordu; düzeltme bitişten SONRAKİ ilk ms'yi bekler.
+    const realNow = Date.now.bind(Date)
+    const untilMs = realNow() + 3000   // değişiklikten sonraki 1,5 sn yerel yedek bitişten ÖNCE yazılsın (sonradan çizim olmasın)
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => {
+      const r = realNow()
+      return r >= untilMs && r < untilMs + 300 ? untilMs : r
+    })
+    try {
+      arrange({ ...BASE, status: 'REJECTED' }, { rejected_edit_days: 7, edit_until: new Date(untilMs).toISOString() })
+      api.weeklyReports.save.mockImplementation(() => new Promise(() => {}))
+      await openReport({ role: 'USER', global: false })
+      const inp = await editableUrgent()
+      fireEvent.change(inp, { target: { value: '7' } })
+      await waitFor(() => expect(api.weeklyReports.save).toHaveBeenCalledTimes(1), { timeout: 4000 })
+      await waitFor(() => expect(screen.getAllByLabelText(L('wr.urgent'))[0]).toBeDisabled(), { timeout: 4000 })
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('süre ZATEN dolmuşken sunucu "düzenlenebilir" dediyse (saat farkı) zamanlayıcı hemen ateşlemez — sunucu karar verir', async () => {
     arrange({ ...BASE, status: 'REJECTED' }, { can_edit: true, rejected_edit_days: 7, edit_until: pastIso(5000) })
     await openReport({ role: 'USER', global: false })

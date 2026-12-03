@@ -762,7 +762,7 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
   useEffect(() => {
     const rid = report?.id
     if (rid == null || graceUntil == null || !lockHeld) return undefined
-    if (graceHandledRef.current === rid || Date.now() >= graceUntil) return undefined
+    if (graceHandledRef.current === rid || Date.now() > graceUntil) return undefined
     let timer = null
     let stopped = false
     const fire = async () => {
@@ -779,10 +779,12 @@ export default function WeeklyReportsPage({ systemRole, teamId, teamName, resetN
         toast.error(t('wr.graceEndedUnsaved'), 12000)
       }
     }
+    // Düzenleme kuralı bitiş anının KENDİSİNİ hâlâ açık sayar (`now <= until`): zamanlayıcı bitişten SONRAKİ ilk
+    // milisaniyeyi bekler, yoksa tam vaktinde uyanan bir saatte (Linux) ateşleme anında editör düzenlenebilir çizilirdi.
     const arm = () => {
       if (stopped) return
       const left = graceUntil - Date.now()
-      if (left > 0) timer = setTimeout(arm, Math.min(left, GRACE_CHUNK_MS))
+      if (left >= 0) timer = setTimeout(arm, Math.min(left + 1, GRACE_CHUNK_MS))
       else fire()
     }
     arm()
