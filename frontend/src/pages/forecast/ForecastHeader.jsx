@@ -19,7 +19,8 @@ export default function ForecastHeader({ environment, dataAsOf, refreshing, onRe
     // düğmeler tek tek alt alta dizilmez
     <div data-slot="fc-header" className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-3">
       <div className="min-w-0 flex-[1_1_24rem]">
-        <h1 className="m-0 flex flex-wrap items-center gap-2 text-xl leading-tight font-semibold tracking-tight">
+        {/* Sayfanın tek h1'i (D3 2026-12-03): PageHeader'la aynı `page-title` kancası — klavyeyle sekme değişince odak buraya */}
+        <h1 data-slot="page-title" className="m-0 flex flex-wrap items-center gap-2 rounded-sm text-xl leading-tight font-semibold tracking-tight outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
           <CalendarDays aria-hidden="true" className="size-5 shrink-0 text-primary" />
           <span>{t('forecast.brand')}</span>
           {environment && <Badge variant="outline" data-slot="fc-env" className="tracking-wide uppercase">{String(environment).toUpperCase()}</Badge>}

@@ -5,7 +5,7 @@ import { api } from '../api/client'
 import { useT } from '../i18n/index.jsx'
 import { useRunningChecks } from '../hooks/useRunningChecks.js'
 import AlertBanner from './ui/AlertBanner.jsx'
-import StatusBlock from './ui/StatusBlock.jsx'
+import MonitorEmptyState from './monitoring/MonitorEmptyState.jsx'
 import SimpleTooltip from './ui/SimpleTooltip.jsx'
 import { useVisibleInterval } from '../hooks/useVisibleInterval'
 import { usePagination } from '../hooks/usePagination.js'
@@ -31,7 +31,7 @@ import { useSparklines, useSla } from '../hooks/useSparklines.js'
 import MonitorCardActions from './MonitorCardActions.jsx'
 import MonitorPageHeader from './monitoring/MonitorPageHeader.jsx'
 import { MonitorPageBody, MonitorViewSwitch, useMonitorAlarmsView } from './monitoring/alarms/MonitorAlarms.jsx'
-import { ChevronDown, Info, Network, AlertTriangle, FlaskConical, Check, Pause, BellDot, ArrowLeftRight, Copy, Inbox, X } from 'lucide-react'
+import { ChevronDown, Info, Network, AlertTriangle, FlaskConical, Check, Pause, BellDot, ArrowLeftRight, Copy, X } from 'lucide-react'
 import { duplicateName } from '../utils/duplicateName.js'
 import DnsDetailModal from './DnsDetailModal.jsx'
 import DnsMonitorCard from './dns/DnsMonitorCard.jsx'
@@ -930,7 +930,7 @@ export default function DnsMonitorPage({ systemRole, teamId, teamName, myTeams =
           {String(loadError)}
         </AlertBanner>
       ) : monitors.length === 0 ? (
-        <StatusBlock tone="neutral" icon={Inbox} title={t('dns.noMonitors')} />
+        <MonitorEmptyState type="dns" canWrite={canWrite} onNew={openNew} onImported={load} title={t('dns.noMonitors')} />
       ) : (
         <>
         <BulkActionBar selected={bulkSel} items={pager.pageItems.filter(canManageRow)} teams={teams} canDelete={canDeleteRow} nocType="DNS"

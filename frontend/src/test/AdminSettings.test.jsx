@@ -206,7 +206,7 @@ describe('AdminSettings — tam sayfa kabuk: başlık, gruplu gezinti, arama, du
     render(<AdminSettings />)
     const header = document.querySelector('[data-slot="page-header"]')
     expect(header).not.toBeNull()
-    expect(within(header).getByRole('heading', { level: 2, name: /^(Settings|Ayarlar)$/ })).toBeInTheDocument()
+    expect(within(header).getByRole('heading', { level: 1, name: /^(Settings|Ayarlar)$/ })).toBeInTheDocument()
     expect(header.querySelector('[data-slot="page-description"]')).not.toBeNull()
     expect(within(header).getByText(/26 (sections|bölüm)/)).toBeInTheDocument()
     const panel = screen.getByRole('tabpanel')

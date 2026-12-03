@@ -29,6 +29,9 @@ export const TAB_HELP_SECTION = {
   channelreports: '14.32',
   // Nöbet Rutinleri (2026-11-26): kılavuzda §14.33 yoksa çekmece "ayrı bölüm yok" der ve Tam kılavuz bağlantısını gösterir
   oncallroutines: '14.33',
+  // D3 paketi (2026-12-03, öneri 15): kılavuzda bölümü olmayan sayfalar
+  mydash: '14.34', monitoring: '14.35', status: '14.36', storms: '14.37', dataquality: '14.38', executive: '14.39',
+  manualcerts: '14.40',
 }
 
 /** "### 14.N …" başlığından bir sonraki başlığa kadar olan parça — tembel gövdeyle ortak (help/helpSection.js). */
