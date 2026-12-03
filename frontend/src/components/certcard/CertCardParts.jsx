@@ -1,5 +1,5 @@
 import {
-  BellOff, Building2, CalendarCheck, CalendarClock, CalendarPlus, Copy, FileUp, Globe, Info, KeyRound, Layers, Link2, Link2Off,
+  BellOff, Building2, CalendarCheck, CalendarClock, CalendarPlus, Clock, Copy, FileUp, Globe, History, Info, KeyRound, Layers, Link2, Link2Off,
   CirclePause, MailWarning, Network, Pencil, RefreshCw, Server, ShieldAlert, ShieldCheck, ShieldX, Trash2, WifiOff,
 } from 'lucide-react'
 import { formatDateSec } from '../../api/client'
@@ -338,6 +338,53 @@ export function CertErrorNote({ error }) {
       className="mb-3 flex min-w-0 items-start gap-1.5 rounded-md bg-destructive/10 px-2 py-1.5 text-xs leading-snug font-medium text-destructive dark:bg-destructive/15">
       <WifiOff aria-hidden="true" className="mt-px size-3.5 shrink-0" />
       <span className="line-clamp-2 min-w-0 break-words">{error}</span>
+    </p>
+  )
+}
+
+/**
+ * Ulaşılamayan uçta SON GÖRÜLEN sertifika (2026-12-03, S1 madde 1): yalnız son kontrol hatalı ve sunucu
+ * `last_known_days` gönderdiyse. Metin her zaman "son görülen" der ve görüldüğü günü yazar — bayat bilgi taze gibi
+ * okunmaz; ton nötr/uyarı (asla yeşil değil). Test kancası `cert-last-known` + `data-days`.
+ */
+export function CertLastKnownNote({ cert }) {
+  const t = useT()
+  if (cert?.status !== 'error' || !Number.isFinite(cert?.last_known_days)) return null
+  const d = cert.last_known_days
+  const head = d < 0 ? (d === -1 ? t('certcard.lastKnown.expired1') : t('certcard.lastKnown.expired', -d))
+    : d === 0 ? t('certcard.lastKnown.today') : d === 1 ? t('certcard.lastKnown.left1') : t('certcard.lastKnown.left', d)
+  const tone = d <= 7 ? 'border-destructive/30 bg-destructive/5 text-destructive dark:bg-destructive/10'
+    : d <= 30 ? 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
+      : 'border-border bg-muted/60 text-muted-foreground'
+  return (
+    <p data-slot="cert-last-known" data-days={d} role="note"
+      className={cn('mb-3 flex min-w-0 items-start gap-1.5 rounded-md border px-2 py-1.5 text-xs leading-snug', tone)}>
+      <History aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        <span className="font-semibold">{head}</span>
+        {cert.last_known_not_after && <> · {t('certcard.lastKnown.ends', dateOnly(cert.last_known_not_after))}</>}
+        {cert.last_known_seen_at && <> · {t('certcard.lastKnown.seen', dateOnly(cert.last_known_seen_at))}</>}
+      </span>
+    </p>
+  )
+}
+
+/**
+ * Kontrol sıklığı geçici olarak saatliğe indirildi (2026-12-03, S1 madde 2): satır `interval_tightened` (error | alert |
+ * expiry | plan) taşıyorsa nedenini söyler. Test kancası `cert-interval-tightened` + `data-reason`.
+ */
+export function CertIntervalNote({ cert }) {
+  const t = useT()
+  const reason = cert?.interval_tightened
+  if (!['error', 'alert', 'expiry', 'plan'].includes(reason)) return null
+  return (
+    <p data-slot="cert-interval-tightened" data-reason={reason} role="note"
+      className="mb-3 flex min-w-0 items-start gap-1.5 text-[11.5px] leading-snug text-muted-foreground">
+      <Clock aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        {t(`certcard.tightened.${reason}`)}
+        {cert.check_interval_hours ? ` ${t('certcard.tightened.was', t(`inv.interval${cert.check_interval_hours}h`))}` : ''}
+      </span>
     </p>
   )
 }

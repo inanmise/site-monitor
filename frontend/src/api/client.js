@@ -2312,6 +2312,10 @@ export const api = {
       request(`/admin/inventory${scope === 'all' ? '?scope=all' : ''}`),
     // Envanter zenginleştirme (2026-09-12): hijyen bandı + CSV içe aktarma (dry_run varsayılan true)
     getInventoryHygiene: () => request('/admin/inventory/hygiene'),
+    // Kayıt alanı (registrar) kapsaması (2026-12-03, S1 madde 3): envanterin kayıtlı alanları + alan adı izlemesi var mı.
+    // withStatus: eski sürüm (404/405) ile yetkisizliği (403) ayırmak için.
+    getRegistrableCoverage: (fresh = false) =>
+      request(`/inventory/registrable-coverage${fresh ? '?fresh=true' : ''}`, { withStatus: true }),
     importInventory: (rows, dryRun = true) =>
       request('/admin/inventory/import', { method: 'POST', body: JSON.stringify({ rows, dry_run: dryRun }), timeoutMs: LONG_JOB_TIMEOUT_MS }),
     getInventoryByDomain: (domain) => request(`/admin/inventory/by-domain?domain=${encodeURIComponent(domain)}`),

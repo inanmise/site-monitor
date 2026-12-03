@@ -20,6 +20,10 @@ public interface DomainMonitorRepository extends JpaRepository<DomainMonitor, Lo
 
     List<DomainMonitor> findByActiveTrue();
 
+    /** Kayıt alanı kapsaması (2026-12-03, S1 madde 3): her alan adı izlemesinin [id, name, domain, active, teamId] — dar izdüşüm. */
+    @Query("SELECT m.id, m.name, m.domain, m.active, m.teamId FROM DomainMonitor m")
+    List<Object[]> findCoverageRows();
+
     /** Öksüz alarm temizliğinin kimlik kümesi (2026-11-06, performans PF3 #3): TÜM izlemelerin alan adları (aktif + pasif) — tam varlık
      *  ({@code findAll}) yerine tek kolon; temizlik 5 dk'da bir koşar. */
     @Query("SELECT DISTINCT m.domain FROM DomainMonitor m WHERE m.domain IS NOT NULL")

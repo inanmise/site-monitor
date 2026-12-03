@@ -211,6 +211,12 @@ export default function CertHealthPanel({ domain, canRefresh = true, canConfirm 
             {data.next_check_at ? formatDateSec(data.next_check_at) : '—'}
             {/* Alan başına kontrol sıklığı (2026-09-12): genel saatlik zamanlamadan sapıyorsa yanında yazar. */}
             {data.check_interval_hours ? ` · ${t(`inv.interval${data.check_interval_hours}h`)}` : ''}
+            {/* Sıklaştırma (2026-12-03, S1 madde 2): aralık geçici olarak saatliğe indiyse nedeni */}
+            {['error', 'alert', 'expiry', 'plan'].includes(data.interval_tightened) && (
+              <span data-slot="hlth-interval-tightened" data-reason={data.interval_tightened}>
+                {` · ${t(`hlth.tightened.${data.interval_tightened}`)}`}
+              </span>
+            )}
           </span>
         </span>
 

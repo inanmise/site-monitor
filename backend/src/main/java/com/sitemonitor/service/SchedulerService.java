@@ -1555,6 +1555,10 @@ public class SchedulerService {
         patch("ALTER TABLE latest_checks ADD COLUMN revocation_detail TEXT");
         // HSTS politikasının ayrıntısı (2026-10-08): ham başlık + max-age / includeSubDomains / preload / HTTP→HTTPS (JSON).
         patch("ALTER TABLE latest_checks ADD COLUMN hsts_policy TEXT");
+        // Son bilinen bitiş (2026-12-03, S1 madde 1): son BAŞARILI okumanın bitişi / parmak izi / anı — hata kontrolü dokunmaz.
+        patch("ALTER TABLE latest_checks ADD COLUMN last_ok_not_after VARCHAR(255)");
+        patch("ALTER TABLE latest_checks ADD COLUMN last_ok_fingerprint VARCHAR(200)");
+        patch("ALTER TABLE latest_checks ADD COLUMN last_ok_checked_at VARCHAR(255)");
         // İstek Gezgini durum kodu dağılımı (2026-09-28): dolu tabloya SONRADAN eklenen NULL'lanabilir kolon. ddl-auto
         // normalde ekler ama ona güvenilmez — ALTER düşerse her dakikanın saveAll'u kolonsuz tabloya yazmaya çalışır,
         // flushPending istisnayı yutar ve İstek Gezgini / top_endpoints KALICI boş kalırdı (2026-09-28c, B3).
@@ -3490,7 +3494,7 @@ public class SchedulerService {
                     asMaps.add(m);
                     byDomain.put(r.getDomain(), r);
                 }
-                rows = dueForScheduledSweep(asMaps).stream().map(m -> byDomain.get((String) m.get("domain")))
+                rows = dueForScheduledSweep(asMaps, false).stream().map(m -> byDomain.get((String) m.get("domain")))
                         .filter(java.util.Objects::nonNull).toList();
             }
             if (rows.isEmpty()) return;
@@ -4038,7 +4042,15 @@ public class SchedulerService {
      * Hiç kontrol edilmemişse/tarih bozuksa bir sonraki süpürme.
      */
     public String nextCertificateSweepAt(String domain, Integer checkIntervalHours) {
-        if (checkIntervalHours == null || checkIntervalHours <= 1 || domain == null) return nextCertificateSweepAt();
+        return nextCertificateSweepAt(domain, checkIntervalHours, false);
+    }
+
+    /**
+     * @param tightened kayıt sıklaştırılmış mı (S1 madde 2, {@link #certTighteningReason}) — evetse bir sonraki saatlik tur
+     *                  (kendi aralığı değil).
+     */
+    public String nextCertificateSweepAt(String domain, Integer checkIntervalHours, boolean tightened) {
+        if (tightened || checkIntervalHours == null || checkIntervalHours <= 1 || domain == null) return nextCertificateSweepAt();
         try {
             String checkedAt = latestCheckRepo.findById(domain).map(lc -> lc.getCheckedAt()).orElse(null);
             Instant last = parseIsoInstant(checkedAt);
@@ -4446,9 +4458,18 @@ public class SchedulerService {
      * elle tetik ({@code runCheck()} / "Şimdi kontrol et") KULLANMAZ.
      */
     List<Map<String, Object>> dueForScheduledSweep(List<Map<String, Object>> domains) {
+        return dueForScheduledSweep(domains, true);
+    }
+
+    /**
+     * @param allowTighten sıklaştırma (S1 madde 2) uygulanabilir mi — elle yüklenen sertifika adımı (çevrim-dışı; sertifika
+     *                     yalnız yüklemeyle değişir) {@code false} verir.
+     */
+    List<Map<String, Object>> dueForScheduledSweep(List<Map<String, Object>> domains, boolean allowTighten) {
         Instant now = Instant.now();
         List<Map<String, Object>> due = new ArrayList<>(domains.size());
         int skipped = 0;
+        int tightened = 0;
         // TOPLU okuma: eskiden alan başına ayrı findById atılıyordu. Metot saatlik sweep'ten VE
         // 5 DAKİKADA BİR koşan stale sweep'inden çağrılıyor; 1000 domain'in çoğuna alan-başına
         // sıklık verildiğinde bu, 5 dakikada bir ~1000 tekil SELECT demekti. Tek pod / 100
@@ -4458,21 +4479,91 @@ public class SchedulerService {
             Integer hours = (Integer) d.get("check_interval_hours");
             if (hours != null && hours > 1 && d.get("domain") != null) needLookup.add((String) d.get("domain"));
         }
-        Map<String, String> checkedAtByDomain = new HashMap<>();
+        Map<String, com.sitemonitor.model.LatestCheck> latestByDomain = new HashMap<>();
         if (!needLookup.isEmpty()) {
             for (var lc : latestCheckRepo.findAllById(needLookup))
-                if (lc.getDomain() != null) checkedAtByDomain.put(lc.getDomain(), lc.getCheckedAt());
+                if (lc.getDomain() != null) latestByDomain.put(lc.getDomain(), lc);
         }
+        List<Map<String, Object>> notDue = new ArrayList<>();
         for (Map<String, Object> d : domains) {
             Integer hours = (Integer) d.get("check_interval_hours");
             if (hours == null || hours <= 1) { due.add(d); continue; }
-            Instant last = parseIsoInstant(checkedAtByDomain.get((String) d.get("domain")));
+            var lc = latestByDomain.get((String) d.get("domain"));
+            Instant last = parseIsoInstant(lc == null ? null : lc.getCheckedAt());
             // 5 dk tolerans: cron tam saatte, kontrol birkaç sn sürer — "23 sa 59 dk" yüzünden bir tur kaçmasın.
             if (last == null || !last.plus(hours, ChronoUnit.HOURS).minus(5, ChronoUnit.MINUTES).isAfter(now)) due.add(d);
-            else skipped++;
+            else notDue.add(d);
+        }
+        // Sıklaştırma (2026-12-03, S1 madde 2; ayar varsayılan KAPALI): aralığı dolmamış kayıt hata / açık alarm / süre /
+        // plan nedeniyle her saatlik turda alınır. Ayar kapalıyken ya da aralığı dolmamış kayıt yokken HİÇ sorgu atılmaz.
+        java.util.function.Function<String, String> tighten = notDue.isEmpty() || !allowTighten ? null
+                : certTighteningRule(notDue.stream().map(m -> (String) m.get("domain")).toList(), latestByDomain);
+        for (Map<String, Object> d : notDue) {
+            String domain = (String) d.get("domain");
+            var lc = latestByDomain.get(domain);
+            if (tighten != null && com.sitemonitor.service.certexpiry.CertIntervalTightening.pastFloor(
+                    parseIsoInstant(lc == null ? null : lc.getCheckedAt()), now) && tighten.apply(domain) != null) {
+                due.add(d);
+                tightened++;
+            } else {
+                skipped++;
+            }
         }
         if (skipped > 0) log.info("Scheduled sweep: {} domain(s) skipped — own interval not due yet", skipped);
+        if (tightened > 0) log.info("Scheduled sweep: {} domain(s) checked before their own interval — tightened (error / alert / expiry / plan)", tightened);
         return due;
+    }
+
+    /** Sıklaştırmanın açık sertifika alarmı okuması — isteğe bağlı (elle kurulan testlerde yok → "alarm yok" sayılır). */
+    @Autowired(required = false)
+    private com.sitemonitor.repository.AlertEventRepository certTightenAlertRepo;
+
+    /**
+     * Sıklaştırma kuralı (S1 madde 2): ayar kapalıyken {@code null} (sorgu YOK). Açıkken verilen alan adları için envanter
+     * (tier + plan günü), açık sertifika alarmı olan alan adları ve eşikler TEKER toplu okumayla; dönen işlev alan adı →
+     * neden ya da null. Okuma hatası {@code null} (sıklaştırma yok — yalnız ek kontrol eksik kalır, hiçbir kontrol atlanmaz).
+     */
+    java.util.function.Function<String, String> certTighteningRule(List<String> domains,
+                                                                   Map<String, com.sitemonitor.model.LatestCheck> latestByDomain) {
+        if (domains == null || domains.isEmpty()) return null;
+        if (!appSettings.getBoolean(com.sitemonitor.service.certexpiry.CertIntervalTightening.KEY, false)) return null;
+        try {
+            Map<String, CertificateInventory> inv = new HashMap<>();
+            for (CertificateInventory i : inventoryRepo.findByDomainIn(domains)) {
+                if (i.getDomain() != null) inv.putIfAbsent(i.getDomain(), i);
+            }
+            Set<String> openAlarm = new HashSet<>();
+            if (certTightenAlertRepo != null) {
+                openAlarm.addAll(certTightenAlertRepo.findOpenDomainsByAlertTypes(EscalationService.CERT_ALERT_TYPES));
+            }
+            ThresholdResolution th = ThresholdResolution.load(thresholdRepo, null);
+            java.time.LocalDate today = com.sitemonitor.service.certexpiry.CertIntervalTightening.today(Instant.now());
+            return domain -> {
+                var lc = latestByDomain.get(domain);
+                CertificateInventory i = inv.get(domain);
+                return com.sitemonitor.service.certexpiry.CertIntervalTightening.reason(
+                        lc == null ? null : lc.getStatus(), lc == null ? null : lc.getDaysRemaining(),
+                        th.warningDays(i == null ? null : i.getTier()), openAlarm.contains(domain),
+                        i == null ? null : i.getRenewalPlannedAt(), today);
+            };
+        } catch (RuntimeException e) {
+            log.warn("Sertifika kontrol sıklaştırması okunamadı — bu tur yalnız kendi aralığı: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Tek kaydın sıklaştırma nedeni (sağlık paneli: "sıradaki kontrol" ve açıklama) — aynı kural; ayar kapalıyken / aralık
+     * saatlikken null. Kaydın son kontrolü verilmezse okunur.
+     */
+    public String certTighteningReason(CertificateInventory inv, com.sitemonitor.model.LatestCheck lc) {
+        if (inv == null || inv.getDomain() == null) return null;
+        Integer hours = inv.getCheckIntervalHours();
+        if (hours == null || hours <= 1) return null;
+        Map<String, com.sitemonitor.model.LatestCheck> m = new HashMap<>();
+        if (lc != null) m.put(inv.getDomain(), lc);
+        var rule = certTighteningRule(List.of(inv.getDomain()), m);
+        return rule == null ? null : rule.apply(inv.getDomain());
     }
 
     private static Instant parseIsoInstant(String iso) {

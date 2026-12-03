@@ -1,6 +1,6 @@
 import {
   AlertOctagon, BellOff, CalendarCheck, CalendarPlus, ExternalLink, Flame, Hourglass, KeyRound, Link2, Link2Off, MailWarning,
-  Play, Server, ShieldAlert, ShieldX, Stethoscope, TextSearch, Wifi, WifiOff, Wrench, CalendarClock, Boxes,
+  Play, Server, ShieldAlert, ShieldX, Stethoscope, TextSearch, Wifi, WifiOff, Wrench, CalendarClock, Boxes, History,
 } from 'lucide-react'
 import { formatDate, formatDateOnly } from '../../api/client'
 import { csvRows } from '../../utils/csv.js'
@@ -33,6 +33,7 @@ const REASON_ICON = {
   error: WifiOff, expired: AlertOctagon, expired1: AlertOctagon, today: Flame, days1: Flame, days: Hourglass,
   revoked: ShieldX, untrusted: ShieldAlert, hostname: ShieldAlert, deployment: Server, chainBroken: Link2Off,
   chainIncomplete: Link2Off, intermediate: Link2, weak: KeyRound, mail: MailWarning, silent: BellOff,
+  lastKnown: History, lastKnown1: History, lastKnownToday: History, lastKnownExpired: History, lastKnownExpired1: History,
 }
 
 /** Grup sözlüğü: ikon + başlık ikon rengi. */
@@ -47,6 +48,8 @@ const CHIP = 'h-auto min-w-0 max-w-full gap-1 rounded-md border-0 px-1.5 py-0.5 
 /** Tek gerekçe çipinin metni (CSV de kullanır). */
 export function reasonLabel(reason, row, t) {
   const base = t(`attn.r.${reason.key}`, reason.n)
+  // Son görülen sertifika (S1 madde 1): ne zaman görüldüğü her zaman yazılır — bayat bilgi taze gibi okunmasın
+  if (reason.key.startsWith('lastKnown') && reason.seen) return `${base} · ${t('attn.r.lastKnownSeen', formatDateOnly(reason.seen))}`
   if (reason.key === 'weak' && row?.public_key_algorithm) {
     return `${base} · ${row.public_key_algorithm}${row.public_key_size ? ` ${row.public_key_size}` : ''}`
   }

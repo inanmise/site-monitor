@@ -660,6 +660,10 @@ public class EscalationService {
                             (a, b) -> a.getCreatedAt() != null && b.getCreatedAt() != null
                                     && a.getCreatedAt().compareTo(b.getCreatedAt()) >= 0 ? a : b));
 
+        // Son bilinen bitiş (2026-12-03, S1 madde 1): ayar AÇIKKEN ağ / DNS hatalı sonuçların son başarılı okuması TEK toplu
+        // okumayla; kapalıyken sorgu YOK, harita boş (alarm seviyesi ve iletisi birebir aynı).
+        Map<String, LastKnown> lastKnownByDomain = lastKnownForUnreachable(results);
+
         for (Map<String, Object> result : results) {
             String domain = (String) result.get("domain");
             // EXPIRY eşiği tier'ı da sayar (H paketi 2026-11-26, sertifika B1) — envanter satırı tur başında toplu okundu.
@@ -697,6 +701,8 @@ public class EscalationService {
                         && inventoryOpt.map(com.sitemonitor.model.CertificateInventory::isManual).orElse(false)) continue;
                 Integer domainTier = inventoryOpt.map(com.sitemonitor.model.CertificateInventory::getTier).orElse(null);
                 String alertLevel = determineAlertLevel(result, alertType, thresholds.forTier(domainTier));
+                LastKnown lastKnown = domain == null ? null : lastKnownByDomain.get(domain);
+                alertLevel = raiseByLastKnown(alertLevel, alertType, result, lastKnown, thresholds.forTier(domainTier));
                 if (alertLevel == null) continue;
 
                 Long domainTeamId = inventoryOpt.map(com.sitemonitor.model.CertificateInventory::getTeamId).orElse(null);
@@ -724,7 +730,8 @@ public class EscalationService {
 
                 Integer daysRemaining = toInt(result.get("days_remaining"));
                 String message = buildMessage(domain, alertType, alertLevel, daysRemaining)
-                        + securityEvidence(alertType, result);
+                        + securityEvidence(alertType, result)
+                        + lastKnownEvidence(alertType, lastKnown);
 
                 Optional<AlertEvent> existing = Optional.ofNullable(openAlertByKey.get(domain + "|" + alertType));
 
@@ -880,7 +887,8 @@ public class EscalationService {
                         String sendLevel = levelValue(alertLevel) < levelValue(event.getAlertLevel())
                                 ? event.getAlertLevel() : alertLevel;
                         String sendMessage = sendLevel.equals(alertLevel) ? message
-                                : buildMessage(domain, alertType, sendLevel, daysRemaining) + securityEvidence(alertType, result);
+                                : buildMessage(domain, alertType, sendLevel, daysRemaining) + securityEvidence(alertType, result)
+                                        + lastKnownEvidence(alertType, lastKnown);
                         // E9: İLK bildirim hiç tamamlanmadıysa onu ŞİMDİ gönder (izleme yolunun 2026-08-24
                         // aynası). INITIAL dalı olayı kaydedip gönderir, lastReAlertAt'i gönderimden SONRA
                         // damgalar; arada süreç ölürse (deploy/restart/OOM) alarm açık görünür ama hiçbir kanal
@@ -3794,6 +3802,88 @@ public class EscalationService {
      *  sertifika kusuru değildir; gerçek kusurlar REVOKED/MISMATCH/CHAIN_BROKEN ve
      *  eşik tabanlı (gün) son kullanma alarmlarıdır. */
     private static final Set<String> REACHABILITY_ERROR_CLASSES = Set.of("NETWORK", "DNS");
+
+    // ── Son bilinen bitiş ile seviye (2026-12-03, S1 madde 1; ayar varsayılan KAPALI) ─────────────────────────────────
+
+    /** Ağ / DNS hatalı sonucun son BAŞARILI okuması: bitişe kalan gün + görüldüğü an. */
+    record LastKnown(int days, String seenAt) {}
+
+    /**
+     * Ayar {@link com.sitemonitor.service.certexpiry.CertLastKnown#KEY_UNREACHABLE_LEVEL} AÇIKKEN: ağ / DNS sınıfı hatalı
+     * sonuçların alan adları için {@code latest_checks}'in son başarılı okuması TEK toplu sorguyla. Kapalıyken / aday yokken
+     * sorgu YOK. Okuma hatası boş harita (seviye bugünkü gibi WARNING — bilinmeyen yükseltmez). Elle yüklenen sertifika
+     * sonucu ağ hatası taşımaz — aday olmaz.
+     */
+    Map<String, LastKnown> lastKnownForUnreachable(List<Map<String, Object>> results) {
+        if (results == null || results.isEmpty()) return Map.of();
+        if (!appSettings.getBoolean(com.sitemonitor.service.certexpiry.CertLastKnown.KEY_UNREACHABLE_LEVEL, false)) return Map.of();
+        List<String> domains = new ArrayList<>();
+        for (Map<String, Object> r : results) {
+            if (!"error".equals(r.get("status")) || isManualResult(r)) continue;
+            Object ec = r.get("error_class");
+            if (ec instanceof String s && REACHABILITY_ERROR_CLASSES.contains(s) && r.get("domain") instanceof String d) domains.add(d);
+        }
+        if (domains.isEmpty()) return Map.of();
+        Map<String, LastKnown> out = new HashMap<>();
+        try {
+            java.time.Instant now = java.time.Instant.now();
+            for (com.sitemonitor.model.LatestCheck lc : latestCheckRepo.findByDomainIn(domains.stream().distinct().toList())) {
+                if (lc.getDomain() == null) continue;
+                Integer days = com.sitemonitor.service.certexpiry.CertLastKnown.daysUntil(lc.getLastOkNotAfter(), now);
+                if (days != null) out.put(lc.getDomain(), new LastKnown(days, lc.getLastOkCheckedAt()));
+            }
+        } catch (RuntimeException e) {
+            log.warn("Son bilinen bitiş okunamadı — ulaşılamayan uçların seviyesi bugünkü gibi (WARNING): {}", e.getMessage());
+            return Map.of();
+        }
+        return out;
+    }
+
+    /**
+     * EXPIRY + ağ / DNS hatası + son bilinen gün varsa seviye = max(bugünkü, tier'ın o güne verdiği seviye); başka her durumda
+     * girilen seviye AYNEN. Ayar kapalıyken {@code lastKnown} hep null (harita boş) — davranış birebir aynı.
+     */
+    static String raiseByLastKnown(String level, String alertType, Map<String, Object> result, LastKnown lastKnown,
+                                   AlertThreshold threshold) {
+        if (level == null || lastKnown == null || !"EXPIRY".equals(alertType) || !"error".equals(result.get("status"))) return level;
+        Object ec = result.get("error_class");
+        if (!(ec instanceof String s) || !REACHABILITY_ERROR_CLASSES.contains(s)) return level;
+        int crit = threshold != null && threshold.getCriticalDays() != null ? threshold.getCriticalDays() : 7;
+        int high = threshold != null && threshold.getHighDays()     != null ? threshold.getHighDays()     : 15;
+        int warn = threshold != null && threshold.getWarningDays()  != null ? threshold.getWarningDays()  : 30;
+        int d = lastKnown.days();
+        String byDays = d <= crit ? "CRITICAL" : d <= high ? "HIGH" : d <= warn ? "WARNING" : null;
+        return severityRank(byDays) > severityRank(level) ? byDays : level;
+    }
+
+    /** Önem sırası (yüksek = daha ağır); bilinmeyen 0, null -1. */
+    private static int severityRank(String level) {
+        if (level == null) return -1;
+        return switch (level) {
+            case "CRITICAL" -> 3;
+            case "HIGH" -> 2;
+            case "WARNING" -> 1;
+            default -> 0;
+        };
+    }
+
+    /** Ayar açıkken iletiye eklenen kanıt cümlesi (Türkçe — alarm iletileri gibi); yoksa boş dize (ileti birebir aynı). */
+    static String lastKnownEvidence(String alertType, LastKnown lastKnown) {
+        if (lastKnown == null || !"EXPIRY".equals(alertType)) return "";
+        String seen = seenDay(lastKnown.seenAt());
+        String when = seen == null ? "" : " (" + seen + " tarihinde görüldü)";
+        int d = lastKnown.days();
+        if (d < 0) return " Son görülen sertifikanın süresi " + (-d) + " gün önce dolmuş" + when + ".";
+        if (d == 0) return " Son görülen sertifikanın süresi bugün doluyor" + when + ".";
+        return " Son görülen sertifika " + d + " gün sonra bitiyor" + when + ".";
+    }
+
+    /** UTC zaman damgası → İstanbul günü 'gg.aa.yyyy'; çözülemezse null. */
+    private static String seenDay(String utcTs) {
+        java.time.Instant t = com.sitemonitor.service.certexpiry.CertLastKnown.parse(utcTs);
+        if (t == null) return null;
+        return java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy").format(t.atZone(java.time.ZoneId.of("Europe/Istanbul")));
+    }
 
     private String determineAlertLevel(Map<String, Object> result, String alertType,
                                         AlertThreshold threshold) {

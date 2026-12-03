@@ -7,8 +7,10 @@ import TeamBadge from '../ui/TeamBadge.jsx'
 import KebabMenu from '../ui/KebabMenu.jsx'
 import { ProgressBar } from '../ui/Progress.jsx'
 import { tagsOf } from '../../utils/monitorFilters.js'
-import { daysMeter } from './renewalModel.js'
-import { PriorityBadge, ReasonBadge, SharedBadge, TierBadge, PRIORITY_TEXT } from './AdviceParts.jsx'
+import { daysMeter, startByOf } from './renewalModel.js'
+import { formatDay } from '../renewalPlanModel.js'
+import { dateLocale } from '../../i18n/dateLocale.js'
+import { PriorityBadge, ReasonBadge, SharedBadge, StartByLine, TierBadge, PRIORITY_TEXT } from './AdviceParts.jsx'
 import { cn } from '@/lib/utils'
 
 /**
@@ -109,6 +111,7 @@ export default function AdviceCard({ item, t, text, codeLabel, shared, plan, onO
             </span>
           </div>
           {meter && <ProgressBar value={meter.value} max={meter.max} tone={meter.tone} size="sm" decorative />}
+          <StartByLine start={startByOf(item)} t={t} formatDay={(k) => formatDay(k, dateLocale(), { weekday: null })} />
           <span className="text-xs text-muted-foreground">
             {item.not_after
               ? (d != null && d < 0 ? t('renewal.expiredOn', formatDateOnly(item.not_after)) : t('renewal.expiresOn', formatDateOnly(item.not_after)))

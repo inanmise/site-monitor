@@ -22,6 +22,13 @@ public interface CertificateInventoryRepository extends JpaRepository<Certificat
             + " AND c.deletedAt IS NULL AND (c.certSource IS NULL OR c.certSource <> 'MANUAL') ORDER BY c.domain ASC")
     List<Object[]> findDomainExpiryRows();
 
+    /** Kayıt alanı kapsaması (2026-12-03, S1 madde 3): aktif, silinmemiş AĞ kayıtlarının [id, domain, teamId, ugTeamId,
+     *  domainExpiry, domainExpiryCheckedAt, domainRegistrar, groupName] — dar izdüşüm, tek sorgu (org geneli, 60 sn bellek). */
+    @Query("SELECT c.id, c.domain, c.teamId, c.ugTeamId, c.domainExpiry, c.domainExpiryCheckedAt, c.domainRegistrar, c.groupName"
+            + " FROM CertificateInventory c WHERE c.active = true AND c.deletedAt IS NULL"
+            + " AND (c.certSource IS NULL OR c.certSource <> 'MANUAL') ORDER BY c.domain ASC")
+    List<Object[]> findRegistrableCoverageRows();
+
     /** Süre bitişini YALNIZ kendi üç kolonuna yazar (PF3 #4) — tam varlık kaydı (merge) aradaki eşzamanlı envanter düzenlemesini
      *  bayat değerle geri yazıyordu. Satırın O ANKİ durumu yeniden denetlenir (son inceleme 2026-11-06): uzun bir RDAP turunda
      *  duraklatılan satıra yazılmaz (eskiden her yazımdan önce etkin envanter yeniden okunuyordu). Dönüş: güncellenen satır sayısı. */

@@ -469,6 +469,12 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.oncall-routine.push-reminders",    "oncall-routine", Type.BOOL),
         new Setting("site.monitor.oncall-routine.completion-notice", "oncall-routine", Type.BOOL),
         new Setting("site.monitor.oncall-routine.handover-notice",   "oncall-routine", Type.BOOL),
+        // Sertifika izleme (2026-12-03, S1 "bitişi kaçırmama") — Ayarlar → Genel → Sertifika izleme. Hepsi varsayılan KAPALI
+        // (kapalıyken çıktı birebir aynı); kurum geneli karar → GLOBAL_ONLY (aşağıda).
+        new Setting("site.monitor.cert.unreachable-level-from-last-known", "cert-monitoring", Type.BOOL),
+        new Setting("site.monitor.cert.interval-tighten",                 "cert-monitoring", Type.BOOL),
+        new Setting("site.monitor.cert.intermediate-notice",              "cert-monitoring", Type.BOOL),
+        new Setting("site.monitor.cert.intermediate-notice-days",         "cert-monitoring", Type.INT),
         new Setting("site.monitor.tls-grade.drop-notify",           "tls-grade", Type.BOOL),
         new Setting("site.monitor.tls-grade.drop-notify-min-grade", "tls-grade", Type.ENUM, java.util.List.of("A", "B", "C", "D", "F")),
         // Kendi kendini izleme (2026-10-11) — Ayarlar → Genel → Kendi kendini izleme. Aralıklar WatchdogSettings.validate;
@@ -751,6 +757,11 @@ public final class AppSettingsCatalog {
      * Kapı: {@code SettingsScopedAdminGateTest}.
      */
     public static final java.util.Set<String> GLOBAL_ONLY = withRetentionKeys(java.util.Set.of(
+        // Sertifika izleme (2026-12-03, S1): bütün takımların alarm düzeyini, kontrol sıklığını ve bildirimlerini etkiler
+        "site.monitor.cert.unreachable-level-from-last-known",
+        "site.monitor.cert.interval-tighten",
+        "site.monitor.cert.intermediate-notice",
+        "site.monitor.cert.intermediate-notice-days",
         // Haftalık rapor iade süresi (2026-11-26, P4): bütün takımların düzenleme penceresini genişletir — kurum geneli karar
         "site.monitor.weekly-report.rejected-edit-days",
         // Kendi kendini izleme alıcıları / kanalları (2026-10-11): sistem sağlığı bildirimini kime gideceği global karar

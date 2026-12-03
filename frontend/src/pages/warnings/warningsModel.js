@@ -69,6 +69,11 @@ export const intermediateDays = (r) => (!isError(r) && Number.isFinite(r?.interm
   ? r.intermediate_days_remaining : null)
 
 /** Zincir/güven kutucuğu: tarayıcı reddi (iptal, güvenilmeyen CA, ad uyuşmazlığı) + zincir + dağıtım + ara sertifika. */
+/**
+ * Ulaşılamayan uçta SON GÖRÜLEN sertifikanın kalan günü (2026-12-03, S1 madde 1) — yalnız hatalı satırda ve sunucu
+ * `last_known_days` gönderdiyse; yoksa null (bilinmiyor). Okuma anında hesaplanır, "son görülen" der.
+ */
+export const lastKnownDays = (r) => (isError(r) && Number.isFinite(r?.last_known_days) ? r.last_known_days : null)
 export const isChainOrTrust = (r) => isRevoked(r) || isUntrusted(r) || isNameMismatch(r) || chainState(r) != null
   || isDeploymentGap(r) || intermediateDays(r) != null
 
@@ -90,6 +95,13 @@ export function reasonsOf(r, ctx) {
   const out = []
   const d = daysOf(r)
   if (isError(r)) out.push({ key: 'error', tone: 'bad' })
+  const lk = lastKnownDays(r)
+  if (lk != null) {
+    out.push({
+      key: lk < 0 ? (lk === -1 ? 'lastKnownExpired1' : 'lastKnownExpired') : lk === 0 ? 'lastKnownToday' : lk === 1 ? 'lastKnown1' : 'lastKnown',
+      tone: lk <= 7 ? 'bad' : lk <= 30 ? 'warn' : 'info', n: Math.abs(lk), seen: r.last_known_seen_at || null,
+    })
+  }
   if (isExpired(r)) out.push({ key: -d === 1 ? 'expired1' : 'expired', tone: 'bad', n: -d })
   if (isWeek(r)) out.push({ key: d === 0 ? 'today' : d === 1 ? 'days1' : 'days', tone: 'bad', n: d })
   if (isRevoked(r)) out.push({ key: 'revoked', tone: 'bad' })
@@ -186,7 +198,11 @@ export function urgencyRank(r, ctx) {
   if (isExpired(r)) return 0
   if (isWeek(r)) return 1
   if (isRevoked(r) || isUntrusted(r) || isNameMismatch(r)) return 2
-  if (isError(r)) return 3
+  // Ulaşılamayan uç: son görülen sertifika dolmuş / 7 gün içinde doluyorsa en acil kümeyle (S1 madde 1)
+  if (isError(r)) {
+    const lk = lastKnownDays(r)
+    return lk != null && lk <= 7 ? (lk < 0 ? 0 : 1) : 3
+  }
   if (isDeploymentGap(r)) return 4
   if (chainState(r)) return 5
   if (intermediateDays(r) != null) return 6
@@ -194,7 +210,9 @@ export function urgencyRank(r, ctx) {
   return 8
 }
 
-const byDays = (a, b) => (daysOf(a) ?? 1e9) - (daysOf(b) ?? 1e9)
+/** Gün sırası: hatalı satır son görülen sertifikanın gününe göre konumlanır (yoksa sonda). */
+const sortDays = (r) => daysOf(r) ?? lastKnownDays(r) ?? 1e9
+const byDays = (a, b) => sortDays(a) - sortDays(b)
 const byDomain = (a, b) => String(a.domain).localeCompare(String(b.domain))
 /** Takım adına göre; takımsız satırlar sona. */
 const byTeam = (a, b) => {

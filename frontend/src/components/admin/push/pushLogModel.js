@@ -15,6 +15,8 @@ export const TRIGGERS = ['OPEN', 'ESCALATION', 'RE_ALERT', 'RESOLVE', 'RESEND', 
   'TECH_ERROR_APPROVAL', 'TECH_ERROR_APPROVAL_REMINDER', 'TECH_ERROR_DECISION', 'TECH_ERROR_SENT', 'TECH_ERROR_SEND_FAILED',
   // 20.165.1 (UIA-C4): TLS notu düşüş bildirimi (TlsGradeDropNotifier takım push'u) süzülebilir
   'TLS_GRADE_DROP',
+  // 2026-12-03: ara sertifika bitiş bildirimi (IntermediateExpiryNotifier takım push'u)
+  'CERT_INTERMEDIATE_EXPIRY',
   // 2026-11-05: alarm iletimi bilgi bildirimi (iletime eklenen alıcı takıma / üyelere tek seferlik push)
   'ALERT_FORWARD_ADDED',
   // 2026-11-15: haftalık nöbet bildirimi (takım üyelerine push)
