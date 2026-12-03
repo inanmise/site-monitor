@@ -459,6 +459,132 @@ public class LdapDirectoryService {
         }
     }
 
+    /** Gece AD hesap eşitlemesi (Y2, 2026-12-03) için okunan nitelikler: durum + son kullanma + fark raporu alanları. */
+    static final String[] SYNC_ATTRS = {"userAccountControl", "accountExpires", "displayName", "mail", "mobile", "title",
+            "department"};
+
+    /**
+     * Bir kişinin AD kaydı (Y2): varlık, ham {@code userAccountControl}, ham {@code accountExpires} (AD Integer8) ve fark
+     * raporu alanları ({@code displayName}, {@code mail}, {@code mobile}, {@code title}, {@code department} — ilk değer, metin).
+     */
+    public record SyncEntry(AccountPresence presence, String userAccountControl, String accountExpires, Map<String, String> fields) {
+        public boolean disabled() {
+            return accountDisabled(userAccountControl);
+        }
+    }
+
+    /**
+     * Bir tur boyunca açık TEK dizin bağlantısı (Y2 gece eşitlemesi). Her {@link #lookup} parola girişinin AYNI aramasıdır
+     * ({@link #loginEntry}: giriş filtresi, alt ağaç, İLK kayıt) — eşitleme, kişinin parolayla gireceği kaydın durumunu okur.
+     * Okuma hatası {@link DirectoryUnavailableException} fırlatır ("bilinmiyor" — "yok" değil); hiçbir şey yazmaz.
+     */
+    public interface AccountSession extends AutoCloseable {
+        SyncEntry lookup(String username);
+
+        /** Bağlama (bind) hesabının parola son kullanma anı (AD {@code msDS-UserPasswordExpiryTimeComputed}); okunamaz / süresiz → null. */
+        java.time.Instant bindPasswordExpiresAt();
+
+        @Override
+        void close();
+    }
+
+    /** Eşitleme oturumu açar; yapılandırma eksik / bağlantı kurulamadı → {@link DirectoryUnavailableException}. */
+    public AccountSession openAccountSession() {
+        LdapSettings s = settingsService.getOrDefaults();
+        if (s.getHost() == null || s.getHost().isBlank()
+                || s.getBaseDn() == null || s.getBaseDn().isBlank()) {
+            throw new DirectoryUnavailableException("LDAP host / base DN yapılandırılmamış", null);
+        }
+        final LdapConn conn;
+        try {
+            conn = open(s);
+        } catch (Exception e) {
+            throw new DirectoryUnavailableException(rootMessage(e), e);
+        }
+        return new AccountSession() {
+            @Override
+            public SyncEntry lookup(String username) {
+                if (username == null || username.isBlank()) return new SyncEntry(AccountPresence.NOT_FOUND, null, null, Map.of());
+                try {
+                    return syncEntryOf(loginEntry(conn, s, buildUserFilter(s, username.trim(), null),
+                            ACCOUNT_STATE_TIME_LIMIT_MS, SYNC_ATTRS));
+                } catch (Exception e) {
+                    throw new DirectoryUnavailableException(rootMessage(e), e);
+                }
+            }
+
+            @Override
+            public java.time.Instant bindPasswordExpiresAt() {
+                String dn = s.getBindDn();
+                if (dn == null || dn.isBlank() || dn.indexOf('=') < 0) return null;   // UPN / anonim bağlama: DN değil
+                try {
+                    Attributes a = conn.ctx.getAttributes(dn, new String[] {"msDS-UserPasswordExpiryTimeComputed"});
+                    Attribute at = a == null ? null : a.get("msDS-UserPasswordExpiryTimeComputed");
+                    Object v = at == null ? null : at.get();
+                    return v == null ? null : adFileTime(String.valueOf(v));
+                } catch (Exception e) {
+                    return null;
+                }
+            }
+
+            @Override
+            public void close() {
+                try {
+                    conn.close();
+                } catch (Exception ignored) {
+                    // kapanış hatası eşitleme sonucunu değiştirmez
+                }
+            }
+        };
+    }
+
+    /** Arama kaydından eşitleme kaydı (saf; birim testi için ayrı): kayıt yok → {@code NOT_FOUND}. */
+    static SyncEntry syncEntryOf(SearchResult entry) throws NamingException {
+        if (entry == null) return new SyncEntry(AccountPresence.NOT_FOUND, null, null, Map.of());
+        Attributes attrs = entry.getAttributes();
+        Map<String, String> fields = new LinkedHashMap<>();
+        String uac = null;
+        String exp = null;
+        if (attrs != null) {
+            for (String id : SYNC_ATTRS) {
+                Attribute a = attrs.get(id);
+                Object v = a == null || a.size() == 0 ? null : a.get();
+                if (v == null || v instanceof byte[]) continue;
+                String txt = String.valueOf(v);
+                if (txt.length() > 512) txt = txt.substring(0, 512);
+                switch (id) {
+                    case "userAccountControl" -> uac = txt;
+                    case "accountExpires" -> exp = txt;
+                    default -> fields.put(id, txt);
+                }
+            }
+        }
+        return new SyncEntry(AccountPresence.FOUND, uac, exp, fields);
+    }
+
+    /**
+     * AD Integer8 zaman değeri (1601-01-01'den bu yana 100 ns) → an; 0, {@code Long.MAX_VALUE} (süresiz), sayı değil, sınır
+     * dışı → {@code null}.
+     */
+    public static java.time.Instant adFileTime(String raw) {
+        if (raw == null) return null;
+        String t = raw.strip();
+        if (t.isEmpty() || t.length() > 20) return null;
+        long v;
+        try {
+            v = Long.parseLong(t);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        if (v <= 0 || v == Long.MAX_VALUE) return null;
+        long epochOffset100ns = 116_444_736_000_000_000L;   // 1601 → 1970
+        long since1970 = v - epochOffset100ns;
+        long seconds = Math.floorDiv(since1970, 10_000_000L);
+        long nanos = Math.floorMod(since1970, 10_000_000L) * 100L;
+        if (seconds > 253_402_300_799L) return null;        // 9999-12-31 sonrası: pratikte süresiz
+        return java.time.Instant.ofEpochSecond(seconds, nanos);
+    }
+
     /**
      * Giriş kaydı araması — parola girişi ve hesap durumu için TEK kural: giriş filtresi, alt ağaç, en çok 2 kayıt istenir,
      * İLK kayıt kullanılır ({@link #firstResult}). {@code attrs} = döndürülecek öznitelikler ({@code null} = hepsi).

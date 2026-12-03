@@ -22,7 +22,7 @@ import TeamDeleteImpactModal from './TeamDeleteImpactModal.jsx'
 import TeamLdapAuditModal from './TeamLdapAuditModal.jsx'
 import OnCallScheduleModal from './oncall/OnCallScheduleModal.jsx'   // nöbet çizelgesi (2026-10-11)
 import { navigateTo, applyTabView } from '../../utils/navigate.js'
-import { Download, SlidersHorizontal } from 'lucide-react'
+import { Download, Send, SlidersHorizontal } from 'lucide-react'
 import MonitorStatsBar from '../MonitorStatsBar.jsx'
 import { useElementWidthState } from '../../hooks/useElementWidth.js'
 import { useIsMobile } from '../../hooks/use-mobile.js'
@@ -41,6 +41,7 @@ import {
 import PaginationBar from '../ui/PaginationBar.jsx'
 import { usePagination } from '../../hooks/usePagination.js'
 import { useDialog } from '../ui/Dialog.jsx'
+import { useRecipientTestMail } from './userlife/RecipientTestMail.jsx'
 import { toCsv, downloadCsv, stampedName } from '../../utils/csvExport.js'
 import { resolveTeamManagerEntry, isTeamMember } from '../../utils/teamManager.js'
 import { useUrlQuerySync, readUrlParam } from '../../hooks/useUrlQuerySync.js'
@@ -595,6 +596,7 @@ export default function TeamManager({ systemRole, ownTeamId, myTeamIds, onTeamsC
   // ── Toplu düzeltme + kapsam panosu (2026-11-13, yönetim zenginleştirmesi (h)) ──────────────────────────────────────
   // Yönetim kapsamı (K2 `/me.manage_team_ids`): null = bilinmiyor → önizleme "sunucu denetleyecek" der, satırı reddetmez.
   const canManageTeam = useMemo(() => manageScope({ globalAdmin: isGlobal, manageIds: manageTeamIds }), [isGlobal, manageTeamIds])
+  const runRecipientTest = useRecipientTestMail()
   const [fixDialog, setFixDialog] = useState(null)   // { kind: 'group' | 'contact', teams: [team] }
   const openFix = (kind, list) => { if (list.length > 0) setFixDialog({ kind, teams: list }) }
   const selectedTeams = teams.filter((tm) => selected.has(tm.id))
@@ -697,6 +699,9 @@ export default function TeamManager({ systemRole, ownTeamId, myTeamIds, onTeamsC
       { label: t('tcb.fixDefaultGroup'), icon: <Star />, onClick: () => openFix('group', [team]), hidden: !canManage },
       { label: t('tcb.fixAddContact'), icon: <UserPlus />, onClick: () => openFix('contact', [team]), hidden: !canManage },
       { label: t('team.menuGroups'), icon: <BellRing />, onClick: () => jumpAdmin('notifyGroups', { g_team: String(team.id) }) },
+      // Takım adresine test postası (Y2 §10): yalnız takımı yöneten (global yönetici / yönetim kapsamı; bilinmiyorsa sunucu karar verir)
+      { label: t('rtest.teamMenu'), icon: <Send />, onClick: () => runRecipientTest({ kind: 'team', id: team.id, name: team.name, count: String(team.email || '').split(/[,;\s]+/).filter(Boolean).length }),
+        hidden: !team.email || !canEditRow(team.id) || canManageTeam(team.id) === false },
       { label: t('team.menuContacts'), icon: <Siren />, onClick: () => jumpAdmin('contacts', { g_team: String(team.id) }) },
       { label: t('oncall.menu'), icon: <CalendarClock />, onClick: () => setOncallTeam(team) },
       { label: t('tcb.fixNoc'), icon: <Headset />, onClick: () => navigateTo('noc', { n_view: 'coverage', n_team: String(team.id) }) },
@@ -836,6 +841,9 @@ export default function TeamManager({ systemRole, ownTeamId, myTeamIds, onTeamsC
       { label: t('team.menuShare'), icon: <Share2 />, onClick: () => jumpAdmin('sharing', { g_team: team.id }), hidden: !canEditRow(team.id) },
       { label: t('team.menuContacts'), icon: <Siren />, onClick: () => jumpAdmin('contacts', { g_team: String(team.id) }) },
       { label: t('team.menuGroups'), icon: <BellRing />, onClick: () => jumpAdmin('notifyGroups', { g_team: String(team.id) }) },
+      // Takım adresine test postası (Y2 §10): yalnız takımı yöneten (global yönetici / yönetim kapsamı; bilinmiyorsa sunucu karar verir)
+      { label: t('rtest.teamMenu'), icon: <Send />, onClick: () => runRecipientTest({ kind: 'team', id: team.id, name: team.name, count: String(team.email || '').split(/[,;\s]+/).filter(Boolean).length }),
+        hidden: !team.email || !canEditRow(team.id) || canManageTeam(team.id) === false },
       // Alarm iletimi (2026-11-05): sekmeye bu takımla süzülü geçer (sahip takım süzgeci g_fteam); ekleme sunucuda takımı yönetmeyi ister
       { label: t('fwd.teamMenu'), icon: <Forward />, onClick: () => jumpAdmin('forwards', { g_fteam: String(team.id) }), hidden: !canSeeForwards },
       // Nöbet çizelgesi (2026-10-11): herkes görür; yönetemeyen salt okunur görür (uç kapsamı uygular)

@@ -84,34 +84,48 @@ export function grantState(grant, now = Date.now()) {
   return 'active'
 }
 
-/** KPI özeti: toplam, takımlara, kişilere, yakında bitecek, geçersiz (süresi dolmuş + pasif kişi). */
+/**
+ * Süresiz yazma yetkisi (Y2, 2026-12-03): Düzenleme ya da Silme düzeyinde, bitiş tarihi OLMAYAN ve süresi dolmamış paylaşım —
+ * "kalıcı" ayrıcalık; gözden geçirilmesi gereken satırlar. Pasif alıcılı satır da sayılır (alıcı yeniden etkinleşince uygulanır).
+ */
+export function isPermanentWrite(grant, now = Date.now()) {
+  if (!grant || grant.expiresAt) return false
+  if (grant.level !== 'EDIT' && grant.level !== 'DELETE') return false
+  return grantState(grant, now) !== 'expired'
+}
+
+/** KPI özeti: toplam, takımlara, kişilere, yakında bitecek, geçersiz (süresi dolmuş + pasif kişi), süresiz yazma yetkisi. */
 export function summarize(grants, now = Date.now()) {
   const list = Array.isArray(grants) ? grants : []
   let teams = 0
   let people = 0
   let expiring = 0
   let inactive = 0
+  let permanentWrite = 0
   for (const g of list) {
     if (g.granteeType === 'USER') people++
     else teams++
     const s = grantState(g, now)
     if (s === 'expiring') expiring++
     if (s === 'expired' || s === 'inactive') inactive++
+    if (isPermanentWrite(g, now)) permanentWrite++
   }
-  return { total: list.length, teams, people, expiring, inactive }
+  return { total: list.length, teams, people, expiring, inactive, permanentWrite }
 }
 
 /** Türkçe duyarlı, büyük/küçük harf duyarsız arama. */
 const fold = (s) => String(s ?? '').toLocaleLowerCase('tr')
 
-/** Süzgeç: `q` (takım / alıcı / not), `team` (paylaşan), `type` (TEAM|USER), `level`, `state` (active|expiring|inactive). */
+/** Süzgeç: `q` (takım / alıcı / not), `team` (paylaşan), `type` (TEAM|USER), `level`, `state` (active|expiring|inactive|permanent_write). */
 export function filterGrants(grants, { q = '', team = '', type = '', level = '', state = '' } = {}, now = Date.now()) {
   const needle = fold(q).trim()
   return (Array.isArray(grants) ? grants : []).filter((g) => {
     if (team && String(g.ownerTeamId) !== String(team)) return false
     if (type && g.granteeType !== type) return false
     if (level && g.level !== level) return false
-    if (state) {
+    if (state === 'permanent_write') {
+      if (!isPermanentWrite(g, now)) return false
+    } else if (state) {
       const s = grantState(g, now)
       if (state === 'inactive' ? !(s === 'expired' || s === 'inactive') : s !== state) return false
     }

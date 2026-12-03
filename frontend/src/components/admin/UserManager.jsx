@@ -27,6 +27,8 @@ import AdUserSearch from './aduser/AdUserSearch.jsx'
 import { loadExistingUserRow } from './aduser/adUserModel.js'
 import AdminAutoResetModal from './AdminAutoResetModal.jsx'
 import UserEditor from './user-editor/UserEditor.jsx'
+import UserImpactPanel from './userlife/UserImpactPanel.jsx'
+import AdSyncCard from './userlife/AdSyncCard.jsx'
 import BulkDeactivateWizard from './BulkDeactivateWizard.jsx'
 import { PREFILL_PARAMS, formFromParams } from './bulkDeactivateModel.js'
 import AlertBanner from '../ui/AlertBanner.jsx'
@@ -402,6 +404,7 @@ export default function UserManager({ systemRole, ownTeamId, currentUsername, te
     const ok = await showConfirm({
       title: t('usr.deleteTitle'),
       message: t('usr.deleteMsg', user?.username ?? id),
+      body: <UserImpactPanel userId={id} context="delete" />,
       variant: 'danger',
       confirmText: t('usr.deleteConfirm'),
       cancelText: t('usr.deleteCancel'),
@@ -591,6 +594,7 @@ export default function UserManager({ systemRole, ownTeamId, currentUsername, te
 
   return (
     <section data-testid="users-tab" className="flex min-w-0 flex-col gap-4">
+      <AdSyncCard globalViewer={!!globalAdmin || systemRole === 'AUDIT'} />
       {/* Başlık + eylemler — telefonda alt alta */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
