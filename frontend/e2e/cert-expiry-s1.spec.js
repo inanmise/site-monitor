@@ -132,7 +132,8 @@ for (const vp of GATE_VIEWPORTS) {
               create_team_ids: [1, 2], can_create: true, default_group: 'Kurumsal Web' },
             { registrable: 'example.net', state: 'paused', expiry: null, days: null, registrar: null, expiry_checked_at: null, host_count: 1,
               hosts: [{ id: 4, domain: 'cdn.example.net', team_id: 1 }], teams: [{ id: 1, name: LONG_TEAM, role: 'SY' }],
-              create_team_ids: [1], can_create: true, default_group: null },
+              // Eski sunucu duraklatılmış satırda da can_create gönderebilir — istemci yine "oluştur" önermez (S1 inceleme L8)
+              create_team_ids: [1], can_create: true, default_group: null, monitor: { id: 8, name: 'example.net', active: false } },
             { registrable: 'example.com', state: 'monitored', expiry: inDays(300), days: 300, registrar: 'Registrar B', host_count: 2,
               hosts: [{ id: 5, domain: 'www.example.com', team_id: 1 }], teams: [{ id: 1, name: 'Takım A', role: 'SY' }],
               create_team_ids: [1], can_create: false, default_group: null, monitor: { id: 9, name: 'example.com', active: true } },
@@ -158,7 +159,13 @@ for (const vp of GATE_VIEWPORTS) {
       await expect(cov.locator('[data-slot="reg-coverage-row"]')).toHaveCount(2)
       await expect(row).toContainText(LONG_TEAM)
       // Tek uç: tekil metin ("1 endpoints" değil)
-      await expect(cov.locator('[data-slot="reg-coverage-row"][data-registrable="example.net"]')).toContainText('1 endpoint: cdn.example.net')
+      const paused = cov.locator('[data-slot="reg-coverage-row"][data-registrable="example.net"]')
+      await expect(paused).toContainText('1 endpoint: cdn.example.net')
+      // Duraklatılmış izleme: oluşturma / seçim yok, "duraklatılmış izleme var" + izlemeyi aç (S1 inceleme L8)
+      await expect(paused.locator('[data-slot="reg-coverage-create"]')).toHaveCount(0)
+      await expect(paused.locator('[data-slot="reg-coverage-select"]')).toHaveCount(0)
+      await expect(paused.locator('[data-slot="reg-coverage-paused-exists"]')).toBeVisible()
+      await expect(paused.locator('[data-slot="reg-coverage-open"]')).toBeVisible()
       await expectLayout(page, '[data-slot="reg-coverage"]', { touch: vp.touch, label: 'kapsama kartı' })
       await expectInViewport(cov, vp.width, 'kapsama kartı')
       await cov.screenshot({ path: `${SHOTS}/s1-coverage-${vp.name}.png` })

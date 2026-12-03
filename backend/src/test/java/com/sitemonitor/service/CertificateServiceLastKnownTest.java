@@ -46,6 +46,7 @@ class CertificateServiceLastKnownTest {
     private LatestCheckRepository latestRepo;
     private CertificateInventoryRepository inventoryRepo;
     private AlertThresholdRepository thresholds;
+    private CertificateCheckRepository checkRepo;
     private CertificateService service;
 
     @BeforeEach
@@ -56,7 +57,8 @@ class CertificateServiceLastKnownTest {
         when(thresholds.findFirstByActiveTrue()).thenReturn(Optional.empty());
         CertificateCheckerService checker = mock(CertificateCheckerService.class);
         when(checker.serializeSan(any())).thenReturn("[]");
-        service = new CertificateService(mock(CertificateCheckRepository.class), latestRepo, checker, mock(MaintenanceService.class),
+        checkRepo = mock(CertificateCheckRepository.class);
+        service = new CertificateService(checkRepo, latestRepo, checker, mock(MaintenanceService.class),
                 inventoryRepo, new ObjectMapper(), mock(TeamRepository.class), thresholds, mock(ActivityLogService.class));
         ReflectionTestUtils.setField(service, "self", service);
     }
@@ -148,6 +150,88 @@ class CertificateServiceLastKnownTest {
         neverSeen.setDomain("never.example.com");
         neverSeen.setStatus("error");
         assertThat(CertificateDto.from(neverSeen, List.of(), List.of(), List.of()).getLastKnownDays()).isNull();
+    }
+
+    private static com.sitemonitor.model.CertificateCheck check(String domain, String status, String checkedAt) {
+        com.sitemonitor.model.CertificateCheck c = new com.sitemonitor.model.CertificateCheck();
+        c.setDomain(domain);
+        c.setStatus(status);
+        c.setCheckedAt(checkedAt);
+        return c;
+    }
+
+    @Test
+    @DisplayName("M1: /history yanıtı (sertifika penceresinin SSL sekmesi) en yeni hatalı satırda last_known_* taşır — gerçek JSON biçimi")
+    void history_errorRowCarriesLastKnown() throws Exception {
+        String in10 = ISO.format(Instant.now().plus(Duration.ofDays(10)).plusSeconds(3600));
+        when(checkRepo.findTopByDomainOrderByCheckedAtDesc("down.example.com", 30)).thenReturn(List.of(
+                check("down.example.com", "error", "2026-12-03T08:00:00"),
+                check("down.example.com", "valid", "2026-12-02T08:00:00")));
+        LatestCheck lc = new LatestCheck();
+        lc.setDomain("down.example.com");
+        lc.setStatus("error");
+        lc.setLastOkNotAfter(in10);
+        lc.setLastOkCheckedAt("2026-12-02T08:00:00");
+        when(latestRepo.findById("down.example.com")).thenReturn(Optional.of(lc));
+
+        List<CertificateDto> rows = service.getHistory("down.example.com", 30);
+        String json = new ObjectMapper().writeValueAsString(rows);
+        var tree = new ObjectMapper().readTree(json);
+        assertThat(tree.get(0).get("last_known_not_after").asText()).isEqualTo(in10);
+        assertThat(tree.get(0).get("last_known_days").asInt()).isEqualTo(10);
+        assertThat(tree.get(0).get("last_known_seen_at").asText()).isEqualTo("2026-12-02T08:00:00");
+        assertThat(tree.get(1).has("last_known_not_after")).isFalse();
+        verify(latestRepo, org.mockito.Mockito.times(1)).findById("down.example.com");
+    }
+
+    @Test
+    @DisplayName("M1: en yeni satır başarılı ya da elle yüklenen (via=upload) ise last_known yok; başarılıda latest_checks okunmaz")
+    void history_okOrUploadNoLastKnown() {
+        when(checkRepo.findTopByDomainOrderByCheckedAtDesc("fine.example.com", 30)).thenReturn(List.of(
+                check("fine.example.com", "valid", "2026-12-03T08:00:00")));
+        assertThat(service.getHistory("fine.example.com", 30).get(0).getLastKnownNotAfter()).isNull();
+        verify(latestRepo, org.mockito.Mockito.never()).findById("fine.example.com");
+
+        when(checkRepo.findTopByDomainOrderByCheckedAtDesc("up", 30)).thenReturn(List.of(check("up", "error", "2026-12-03T08:00:00")));
+        LatestCheck lc = new LatestCheck();
+        lc.setDomain("up");
+        lc.setStatus("error");
+        lc.setVia("upload");
+        lc.setLastOkNotAfter(ISO.format(Instant.now().plus(Duration.ofDays(10))));
+        when(latestRepo.findById("up")).thenReturn(Optional.of(lc));
+        assertThat(service.getHistory("up", 30).get(0).getLastKnownNotAfter()).isNull();
+
+        when(latestRepo.findById("boom")).thenThrow(new IllegalStateException("db"));
+        when(checkRepo.findTopByDomainOrderByCheckedAtDesc("boom", 30)).thenReturn(List.of(check("boom", "error", "2026-12-03T08:00:00")));
+        assertThat(service.getHistory("boom", 30)).hasSize(1);   // okuma hatası yanıtı bozmaz
+    }
+
+    @Test
+    @DisplayName("L10: Uyarılar listesi elle yüklenen sertifikanın hatalı satırında son bilinen bitiş göstermez (ağ satırı gösterir)")
+    void warnings_manualRowNoLastKnown() {
+        com.sitemonitor.model.CertificateInventory net = new com.sitemonitor.model.CertificateInventory();
+        net.setDomain("net.example.com");
+        net.setActive(true);
+        com.sitemonitor.model.CertificateInventory up = new com.sitemonitor.model.CertificateInventory();
+        up.setDomain("upload-key");
+        up.setActive(true);
+        up.setCertSource(com.sitemonitor.model.CertificateInventory.SOURCE_MANUAL);
+        when(inventoryRepo.findByActiveTrueOrderByDomainAsc()).thenReturn(List.of(net, up));
+        String in10 = ISO.format(Instant.now().plus(Duration.ofDays(10)));
+        List<LatestCheck> rows = new ArrayList<>();
+        for (String d : List.of("net.example.com", "upload-key")) {
+            LatestCheck lc = new LatestCheck();
+            lc.setDomain(d);
+            lc.setStatus("error");
+            lc.setLastOkNotAfter(in10);
+            rows.add(lc);
+        }
+        when(latestRepo.findByWarningTrueOrStatus("error")).thenReturn(rows);
+        List<CertificateDto> out = service.getWarnings();
+        assertThat(out).filteredOn(d -> "net.example.com".equals(d.getDomain())).singleElement()
+                .satisfies(d -> assertThat(d.getLastKnownNotAfter()).isEqualTo(in10));
+        assertThat(out).filteredOn(d -> "upload-key".equals(d.getDomain())).singleElement()
+                .satisfies(d -> assertThat(d.getLastKnownNotAfter()).isNull());
     }
 
     // ── Madde 10: öneri kovaları ──────────────────────────────────────────────────────────────────────────────────

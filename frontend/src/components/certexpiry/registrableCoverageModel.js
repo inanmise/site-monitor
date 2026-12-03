@@ -4,8 +4,8 @@ import { errorInfoOf } from '../../utils/errorMessages.js'
  * Kayıt alanı (registrar) kapsaması — saf model (2026-12-03, S1 madde 3). Kaynak `GET /api/inventory/registrable-coverage`:
  * `{ summary: { total, monitored, monitored_other, paused, unmonitored, nearest_unmonitored_days, nearest_unmonitored,
  * unknown_expiry, unresolvable_hosts }, items: [{ registrable, state, expiry, days, registrar, expiry_checked_at,
- * host_count, hosts[{id, domain, team_id}], teams[{id, name, role}], create_team_ids, can_create, default_group,
- * monitor? }], truncated }`.
+ * host_count, hosts[{id, domain, team_id}], teams[{id, name, role}], create_team_ids, create_team_locked_ids, can_create,
+ * default_group, monitor? }], truncated }`.
  *
  * <p>Durumlar: `none` (hiç izleme yok), `paused` (yalnız duraklatılmış), `monitored_other` (başka takımın izlemesi — ad
  * verilmez), `monitored`. Bilinmeyen (okunamayan, eski sunucu) asla "her şey izleniyor" sayılmaz.
@@ -49,6 +49,31 @@ export function summaryTone(summary) {
 export function visibleItems(items, showAll) {
   const list = Array.isArray(items) ? items : []
   return showAll ? list : list.filter(isUncovered)
+}
+
+/**
+ * Satırda "İzleme oluştur" önerilir mi: yalnız HİÇ izlemesi olmayan (`none`) ve sunucunun oluşturma takımı verdiği satır.
+ * Duraklatılmış izlemesi olan satır oluşturulmaz (aynı takımda "zaten izleniyor" 400 ile düşerdi) — izleme açtırılır;
+ * eski sunucu `paused` satırda da `can_create` gönderebilir, istemci yine önermez (S1 inceleme L8).
+ */
+export const canCreateItem = (item) => item?.state === 'none' && item?.can_create === true
+
+/**
+ * Takım bu satırda YALNIZ erişim paylaşımıyla mı yazılıyor (`create_team_locked_ids`): 7/24 ve bildirim yönlendirmesi
+ * paylaşılmaz — oluşturma penceresi 7/24 sorusunu sormaz, gövde 7/24 açmaz. Alan yoksa (eski sunucu) false.
+ */
+export const lockedTeam = (item, teamId) =>
+  teamId != null && Array.isArray(item?.create_team_locked_ids) && item.create_team_locked_ids.includes(teamId)
+
+/**
+ * `inventory.list` görüntüleme izni KESİN olarak yok mu (S1 inceleme L7): snapshot yüklü VE kaynağı taşıyor VE `view`
+ * kapalı. Yüklenmemiş / kaynaksız snapshot (sağlayıcısız çizim, eski sunucu) → false — kart bugünkü gibi sorar.
+ */
+export function inventoryListDenied(perm) {
+  if (!perm?.loaded) return false
+  const p = perm.perms
+  if (!p || typeof p !== 'object' || !Object.prototype.hasOwnProperty.call(p, 'inventory.list')) return false
+  return !perm.canView('inventory.list')
 }
 
 /** Satırın önerilen oluşturma takımı (sunucu SY sıklık sırasında verir). */

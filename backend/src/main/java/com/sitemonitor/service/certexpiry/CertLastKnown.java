@@ -23,7 +23,20 @@ public final class CertLastKnown {
     /** Ağ / DNS hatasında EXPIRY seviyesi son bilinen güne göre yükselsin mi (GLOBAL_ONLY, varsayılan false). */
     public static final String KEY_UNREACHABLE_LEVEL = "site.monitor.cert.unreachable-level-from-last-known";
 
+    /**
+     * Seviye yükseltmede kullanılan son başarılı okumanın en büyük yaşı (gün, S1 inceleme L5): daha eski okuma (uç aylardır
+     * ulaşılamıyor) alarmı yükseltmez — eski gün sayısı müdür kişilerine yanlış bir aciliyet taşırdı. Gösterim (kart, pencere,
+     * Uyarılar) sınırsızdır ve her zaman görüldüğü anı söyler.
+     */
+    public static final int MAX_RAISE_AGE_DAYS = 30;
+
     private CertLastKnown() {}
+
+    /** Son başarılı okuma seviye yükseltmede kullanılabilecek kadar yeni mi (görüldüğü an okunamazsa hayır). */
+    public static boolean recentEnoughToRaise(String seenAt, Instant now) {
+        Instant t = parse(seenAt);
+        return t != null && now != null && !t.isBefore(now.minus(java.time.Duration.ofDays(MAX_RAISE_AGE_DAYS)));
+    }
 
     /** Başarılı okuma mı: hata değil ve bitiş tarihi var. */
     public static boolean isOkRead(Map<String, Object> result) {

@@ -50,6 +50,17 @@ public class RegistrableCoverageService {
     /** {@code fresh} isteğinin en kısa aralığı. */
     static final long FRESH_MIN_MS = 5_000L;
 
+    /**
+     * Kurum içi / özel kullanım kökleri (RFC 6761 / 6762 / 2606 / 8375 / 9476 ve yaygın iç ağ adları) — bunların altındaki
+     * adlar KAYIT EDİLEBİLİR alan değildir: RDAP / WHOIS kaydı yoktur, "izleme oluştur" kalıcı UNKNOWN alarmı üretirdi
+     * (S1 inceleme M5). Paketteki kamu son ek listesi seçilmiş bir alt kümedir; listede olmayan kök varsayılan {@code *}
+     * kuralıyla tek etiketli son ek sayılır, bu yüzden {@code app.bank.local} → {@code bank.local} "kayıtlı alan" olurdu.
+     * Yalnız bu kapsama servisi için; {@link PublicSuffixService}'in diğer kullanıcıları değişmez.
+     */
+    static final Set<String> PRIVATE_TLDS = Set.of(
+            "local", "localhost", "localdomain", "internal", "intranet", "corp", "lan", "home", "private",
+            "test", "invalid", "example", "arpa", "onion", "alt");
+
     public static final String STATE_MONITORED = "monitored";
     public static final String STATE_MONITORED_OTHER = "monitored_other";
     public static final String STATE_PAUSED = "paused";
@@ -61,6 +72,11 @@ public class RegistrableCoverageService {
     private final PublicSuffixService publicSuffixService;
     private final TtlMemo<Snapshot> memo = new TtlMemo<>(2);
     private final AtomicLong lastFresh = new AtomicLong();
+    /**
+     * Önbellek kuşağı: {@link #invalidate()} artırır; anahtar kuşağı taşır, bu yüzden geçersizleştirmeden ÖNCE başlamış bir
+     * hesap sonucunu eski anahtara yazar ve okunmaz (S1 inceleme L11).
+     */
+    private final AtomicLong generation = new AtomicLong();
 
     @Value("${site.monitor.inventory.registrable-coverage.cache-ms:60000}")
     long cacheMs = 60_000L;
@@ -88,6 +104,16 @@ public class RegistrableCoverageService {
      * @param canCreateInTeam  bu takımda alan adı izlemesi oluşturabilir mi (izin + takım yazma kapsamı)
      */
     public Map<String, Object> view(Predicate<Long> canSeeTeam, Predicate<Long> canCreateInTeam, boolean fresh, Instant now) {
+        return view(canSeeTeam, canCreateInTeam, null, fresh, now);
+    }
+
+    /**
+     * @param ownWriteTeam bu takıma KENDİ kapsamıyla mı yazar ({@code null} = bilinmiyor, hepsi kendi); hayırsa takım
+     *                     {@code create_team_locked_ids} listesine girer — yalnız erişim paylaşımıyla yazılan takımda 7/24
+     *                     ve bildirim yönlendirmesi paylaşılmaz, oluşturma penceresi 7/24 sorusunu SORMAZ (S1 inceleme L8)
+     */
+    public Map<String, Object> view(Predicate<Long> canSeeTeam, Predicate<Long> canCreateInTeam, Predicate<Long> ownWriteTeam,
+                                    boolean fresh, Instant now) {
         Snapshot snap = snapshot(fresh);
         boolean all = canSeeTeam == null;
         Predicate<Long> seeTeam = t -> t == null ? all : (all || canSeeTeam.test(t));
@@ -127,7 +153,7 @@ public class RegistrableCoverageService {
                 else if (nearestDays == null || days < nearestDays) { nearestDays = days; nearestRegistrable = g.registrable(); }
             }
             items.add(item(g, hosts, state, visibleActive != null ? visibleActive : visiblePaused, days, uncovered,
-                    canCreateInTeam, snap.teamNames()));
+                    canCreateInTeam, ownWriteTeam, snap.teamNames()));
         }
         items.sort(ITEM_ORDER);
         boolean truncated = items.size() > MAX_ITEMS;
@@ -173,7 +199,8 @@ public class RegistrableCoverageService {
     }
 
     private static Map<String, Object> item(Group g, List<Host> hosts, String state, Mon mon, Integer days, boolean uncovered,
-                                            Predicate<Long> canCreateInTeam, Map<Long, String> teamNames) {
+                                            Predicate<Long> canCreateInTeam, Predicate<Long> ownWriteTeam,
+                                            Map<Long, String> teamNames) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("registrable", g.registrable());
         m.put("state", state);
@@ -208,11 +235,19 @@ public class RegistrableCoverageService {
         for (Long t : sy) if (seen.add(t)) teams.add(team(t, "sy", teamNames));
         for (Long t : ug) if (seen.add(t)) teams.add(team(t, "ug", teamNames));
         m.put("teams", teams);
+        // Oluşturma yalnız HİÇ izlemesi olmayan kayıt alanında önerilir: görülen duraklatılmış izleme varken yeni oluşturma aynı
+        // takımda "zaten izleniyor" (400) ile düşerdi — satır "duraklatılmış izleme var" der ve izlemeyi açtırır (S1 inceleme L8).
         List<Long> createTeams = new ArrayList<>();
-        if (uncovered && canCreateInTeam != null) {
-            for (Long t : seen) if (canCreateInTeam.test(t)) createTeams.add(t);
+        List<Long> lockedTeams = new ArrayList<>();
+        if (STATE_NONE.equals(state) && canCreateInTeam != null) {
+            for (Long t : seen) {
+                if (!canCreateInTeam.test(t)) continue;
+                createTeams.add(t);
+                if (ownWriteTeam != null && !ownWriteTeam.test(t)) lockedTeams.add(t);
+            }
         }
         m.put("create_team_ids", createTeams);
+        m.put("create_team_locked_ids", lockedTeams);
         m.put("can_create", !createTeams.isEmpty());
         m.put("default_group", groupCount.entrySet().stream()
                 .sorted(Map.Entry.<String, Integer>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
@@ -243,7 +278,17 @@ public class RegistrableCoverageService {
             long last = lastFresh.get();
             if (n - last >= FRESH_MIN_MS && lastFresh.compareAndSet(last, n)) doFresh = true;
         }
-        return memo.get("org", cacheMs, doFresh, this::compute);
+        return memo.get("org:" + generation.get(), cacheMs, doFresh, this::compute);
+    }
+
+    /**
+     * Bu pod'un önbelleğini düşürür (alan adı izlemesi oluşturuldu / değişti / silindi): sonraki okuma yeniden hesaplar —
+     * az önce oluşturulan izleme "izlenmiyor" görünmez (S1 inceleme L11). Diğer pod'lar en çok {@code cache-ms} (60 sn)
+     * eski kalabilir; istemci oluşturmadan sonra {@code fresh} ile okur.
+     */
+    public void invalidate() {
+        generation.incrementAndGet();
+        memo.clear();
     }
 
     Snapshot compute() {
@@ -286,12 +331,22 @@ public class RegistrableCoverageService {
         String h = host.trim();
         // IP adresi kayıtlı alan değildir (PSL "*" kuralı 10.0.0.1'i "0.1" sanırdı)
         if (h.indexOf(':') >= 0 || h.chars().allMatch(c -> (c >= '0' && c <= '9') || c == '.')) return null;
+        if (privateTld(h)) return null;
         try {
             String reg = publicSuffixService.registrableDomain(h);
             return reg == null || reg.isBlank() ? null : reg.toLowerCase(Locale.ROOT);
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    /** Son etiket (sondaki nokta yok sayılır) {@link #PRIVATE_TLDS} içinde mi. */
+    static boolean privateTld(String host) {
+        String h = host.trim().toLowerCase(Locale.ROOT);
+        while (h.endsWith(".")) h = h.substring(0, h.length() - 1);
+        int dot = h.lastIndexOf('.');
+        String tld = dot < 0 ? h : h.substring(dot + 1);
+        return PRIVATE_TLDS.contains(tld);
     }
 
     private static int compareNullable(String a, String b) {

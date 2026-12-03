@@ -38,7 +38,7 @@ class RegistrableCoverageControllerTest {
         service = mock(RegistrableCoverageService.class);
         permissions = mock(PermissionService.class);
         controller = new RegistrableCoverageController(service, permissions);
-        when(service.view(any(), any(), anyBoolean(), any(Instant.class))).thenReturn(Map.of("items", List.of()));
+        when(service.view(any(), any(), any(), anyBoolean(), any(Instant.class))).thenReturn(Map.of("items", List.of()));
     }
 
     private static MockHttpSession globalAdmin() {
@@ -59,8 +59,9 @@ class RegistrableCoverageControllerTest {
     private ArgumentCaptor<Predicate<Long>>[] captureView(boolean fresh) {
         ArgumentCaptor<Predicate<Long>> see = ArgumentCaptor.forClass(Predicate.class);
         ArgumentCaptor<Predicate<Long>> create = ArgumentCaptor.forClass(Predicate.class);
-        verify(service).view(see.capture(), create.capture(), eq(fresh), any(Instant.class));
-        return new ArgumentCaptor[] {see, create};
+        ArgumentCaptor<Predicate<Long>> own = ArgumentCaptor.forClass(Predicate.class);
+        verify(service).view(see.capture(), create.capture(), own.capture(), eq(fresh), any(Instant.class));
+        return new ArgumentCaptor[] {see, create, own};
     }
 
     @Test
@@ -110,9 +111,28 @@ class RegistrableCoverageControllerTest {
     }
 
     @Test
+    @DisplayName("S1 inceleme L8: yalnız erişim paylaşımıyla (EDIT) yazılan takım oluşturulabilir ama 'kendi' değil — 7/24 sorusu sorulmasın")
+    void grantOnlyTeamIsNotOwn() {
+        MockHttpSession s = scopedUser();
+        s.setAttribute("memberTeamIds", List.of(3L));
+        s.setAttribute("manageTeamIds", List.of());
+        for (String a : List.of(com.sitemonitor.controller.SessionScope.ATTR_GRANT_VIEW, com.sitemonitor.controller.SessionScope.ATTR_GRANT_EXECUTE,
+                com.sitemonitor.controller.SessionScope.ATTR_GRANT_EDIT)) {
+            s.setAttribute(a, new java.util.ArrayList<>(List.of(5L)));
+        }
+        when(permissions.allows(s, "monitoring.crud", "edit")).thenReturn(true);
+        controller.coverage(false, s);
+        var caps = captureView(false);
+        assertThat(caps[1].getValue().test(5L)).isTrue();    // paylaşımla oluşturabilir
+        assertThat(caps[2].getValue().test(5L)).isFalse();   // ama kendi takımı değil
+        assertThat(caps[2].getValue().test(3L)).isTrue();
+        assertThat(caps[2].getValue().test(null)).isFalse();
+    }
+
+    @Test
     @DisplayName("okuma hatası 503 DB_UNAVAILABLE — asla boş başarı (\"her şey izleniyor\") değil")
     void readFailureIs503() {
-        when(service.view(any(), any(), anyBoolean(), any(Instant.class))).thenThrow(new IllegalStateException("db down"));
+        when(service.view(any(), any(), any(), anyBoolean(), any(Instant.class))).thenThrow(new IllegalStateException("db down"));
         ResponseEntity<Map<String, Object>> res = controller.coverage(false, globalAdmin());
         assertThat(res.getStatusCode().value()).isEqualTo(503);
         assertThat(res.getBody()).containsEntry("success", false).containsEntry("code", "DB_UNAVAILABLE");

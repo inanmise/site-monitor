@@ -40,9 +40,11 @@ public class RegistrableCoverageController {
         Predicate<Long> canSee = SessionScope.seesAllMonitoring(session) ? null : t -> SessionScope.canViewMonitoring(session, t);
         boolean canCreate = permissionService.allows(session, "monitoring.crud", "edit");
         Predicate<Long> canCreateIn = canCreate ? t -> t != null && SessionScope.canOperateTeam(session, t) : null;
+        // Yalnız erişim paylaşımıyla yazılan takım (S1 inceleme L8): 7/24 / bildirim yönlendirmesi paylaşılmaz
+        Predicate<Long> ownWrite = t -> t != null && SessionScope.canOperateTeamOwn(session, t);
         try {
             return ResponseEntity.ok(Map.of("success", true,
-                    "data", coverageService.view(canSee, canCreateIn, fresh, Instant.now())));
+                    "data", coverageService.view(canSee, canCreateIn, ownWrite, fresh, Instant.now())));
         } catch (RuntimeException e) {
             log.warn("Kayıt alanı kapsaması okunamadı: {}", e.toString());
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of("success", false, "code", "DB_UNAVAILABLE",

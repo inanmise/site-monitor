@@ -695,6 +695,7 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.weekly-report.mail-retention-days", "retention", Type.INT),
         new Setting("site.monitor.weekly-availability.retention-days", "retention", Type.INT),
         new Setting("site.monitor.oncall.weekly-notice.retention-days", "retention", Type.INT),   // haftalık nöbet bildirimi kaydı (2026-11-15)
+        new Setting("site.monitor.cert.intermediate-notice.retention-days", "retention", Type.INT),   // ara sertifika bildirim kaydı, bitişten sonra (2026-12-03, S1 M4)
         new Setting("site.monitor.oncall-routine.retention-days", "retention", Type.INT),   // nöbet rutini günleri / görevleri / sorunları / geçmişi (2026-11-26)
         new Setting("site.monitor.tech-error-report.note-image-unlinked-retention-days", "retention", Type.INT),   // kanal notunda kullanılmayan görseller (2026-11-20)
         new Setting("site.monitor.cert-note-revision.retention-days", "retention", Type.INT),

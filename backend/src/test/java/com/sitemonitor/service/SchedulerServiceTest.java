@@ -2632,4 +2632,50 @@ class SchedulerServiceTest {
         assertThat(scheduler.certTighteningReason(hourly, lcOf("hourly.example.com", "error", null, java.time.Duration.ofHours(1)))).isNull();
         assertThat(scheduler.nextCertificateSweepAt("down.example.com", 24, true)).isEqualTo(scheduler.nextCertificateSweepAt());
     }
+
+    @Test
+    @DisplayName("S1 inceleme L1: süre nedeni SAKLANAN gün değil not_after'dan — haftalık kayıt pencereye zamanında girer; yenilenmiş sertifika girmez")
+    void certTightening_expiryFromNotAfter() {
+        when(appSettings.getBoolean(eq(com.sitemonitor.service.certexpiry.CertIntervalTightening.KEY), anyBoolean())).thenReturn(true);
+        java.time.format.DateTimeFormatter iso = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
+                .withZone(java.time.ZoneOffset.UTC);
+        var entering = lcOf("enter.example.com", "valid", 200, java.time.Duration.ofHours(3));
+        entering.setNotAfter(iso.format(java.time.Instant.now().plus(java.time.Duration.ofDays(10))));
+        var renewed = lcOf("renewed.example.com", "warning", 5, java.time.Duration.ofHours(3));
+        renewed.setNotAfter(iso.format(java.time.Instant.now().plus(java.time.Duration.ofDays(300))));
+        stubLatest(entering, renewed);
+        List<Map<String, Object>> due = scheduler.dueForScheduledSweep(List.of(
+                invRow("enter.example.com", 168), invRow("renewed.example.com", 168)));
+        assertThat(due).extracting(m -> m.get("domain")).containsExactly("enter.example.com");
+        assertThat(com.sitemonitor.service.certexpiry.CertIntervalTightening.daysLeft(null, 7, java.time.Instant.now())).isEqualTo(7);
+        assertThat(com.sitemonitor.service.certexpiry.CertIntervalTightening.daysLeft("bozuk", 7, java.time.Instant.now())).isEqualTo(7);
+    }
+
+    @Test
+    @DisplayName("S1 inceleme L2: elle yüklenen kayıtta sıklaştırma nedeni YOK; sıklaştırılmış kaydın sıradaki kontrolü 55 dk tabanından sonraki tur")
+    void certTightening_manualNoReason_nextCheckRespectsFloor() {
+        // Yüklenen kayıt ayarı OKUMADAN düşer (ayar açık olsa da sıklaştırılmaz) — saplama bu yüzden lenient
+        lenient().when(appSettings.getBoolean(eq(com.sitemonitor.service.certexpiry.CertIntervalTightening.KEY), anyBoolean())).thenReturn(true);
+        CertificateInventory manual = new CertificateInventory();
+        manual.setDomain("upload-key");
+        manual.setCheckIntervalHours(24);
+        manual.setCertSource(CertificateInventory.SOURCE_MANUAL);
+        assertThat(scheduler.certTighteningReason(manual, lcOf("upload-key", "error", null, java.time.Duration.ofHours(2)))).isNull();
+
+        // Son kontrol 10 dk önce: taban 45 dk sonra doluyor → sıradaki tur tabandan SONRAKİ ilk saat başı
+        var recent = latestCheckOf2("down.example.com", java.time.Duration.ofMinutes(10));
+        when(latestCheckRepo.findById("down.example.com")).thenReturn(java.util.Optional.of(recent));
+        java.time.Instant last = java.time.Instant.parse(recent.getCheckedAt() + "Z");
+        java.time.ZonedDateTime from = last.plus(com.sitemonitor.service.certexpiry.CertIntervalTightening.FLOOR).minusSeconds(1)
+                .atZone(java.time.ZoneOffset.UTC);
+        String expected = org.springframework.scheduling.support.CronExpression.parse("0 0 * * * *").next(from)
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"));
+        assertThat(scheduler.nextCertificateSweepAt("down.example.com", 24, true)).isEqualTo(expected);
+        assertThat(java.time.Instant.parse(expected + "Z")).isAfterOrEqualTo(last.plus(com.sitemonitor.service.certexpiry.CertIntervalTightening.FLOOR)
+                .minusSeconds(1));
+
+        // Son kontrol 70 dk önce: taban geçmiş → bir sonraki genel tur
+        when(latestCheckRepo.findById("old.example.com")).thenReturn(java.util.Optional.of(latestCheckOf2("old.example.com", java.time.Duration.ofMinutes(70))));
+        assertThat(scheduler.nextCertificateSweepAt("old.example.com", 24, true)).isEqualTo(scheduler.nextCertificateSweepAt());
+    }
 }

@@ -3840,7 +3840,10 @@ public class EscalationService {
             for (com.sitemonitor.model.LatestCheck lc : latestCheckRepo.findByDomainIn(domains.stream().distinct().toList())) {
                 if (lc.getDomain() == null) continue;
                 Integer days = com.sitemonitor.service.certexpiry.CertLastKnown.daysUntil(lc.getLastOkNotAfter(), now);
-                if (days != null) out.put(lc.getDomain(), new LastKnown(days, lc.getLastOkCheckedAt()));
+                // Çok eski son okuma (> MAX_RAISE_AGE_DAYS gün, ya da anı okunamıyor) seviyeyi yükseltmez (S1 inceleme L5)
+                if (days != null && com.sitemonitor.service.certexpiry.CertLastKnown.recentEnoughToRaise(lc.getLastOkCheckedAt(), now)) {
+                    out.put(lc.getDomain(), new LastKnown(days, lc.getLastOkCheckedAt()));
+                }
             }
         } catch (RuntimeException e) {
             log.warn("Son bilinen bitiş okunamadı — ulaşılamayan uçların seviyesi bugünkü gibi (WARNING): {}", e.getMessage());

@@ -292,7 +292,8 @@ public final class CertInventoryMail {
             d.heading("Önümüzdeki 30 gün");
             Cert next = r.later().isEmpty() ? null : r.later().get(0);
             d.alert(Tone.SUCCESS, "Önümüzdeki 30 gün içinde süresi dolacak sertifika yok.",
-                    next == null ? null : "En yakın bitiş: " + next.domain() + " — " + daysText(next.daysLeft())
+                    next == null ? null : (isLastKnown(next) ? "En yakın bitiş (uç ulaşılamıyor — son görülen sertifika): "
+                            : "En yakın bitiş: ") + next.domain() + " — " + daysText(next.daysLeft())
                             + (blank(next.expiry()) ? "" : " (" + next.expiry() + ")") + ".");
             return;
         }
@@ -331,8 +332,8 @@ public final class CertInventoryMail {
             String main = url == null ? esc(nz(c.domain(), "—")) : MailKit.quietLink(url, c.domain());
             String sub = subline(c);
             String team = nz(c.team(), "Takım atanmamış");
-            items.add(new Item(main, sub == null ? null : esc(sub), esc(team), esc(nz(c.expiry(), "—")), urgencyPill(c.daysLeft())));
-            t.append("- ").append(nz(c.domain(), "—")).append(" — ").append(daysText(c.daysLeft()));
+            items.add(new Item(main, sub == null ? null : esc(sub), esc(team), esc(nz(c.expiry(), "—")), urgencyPill(c)));
+            t.append("- ").append(nz(c.domain(), "—")).append(" — ").append(daysText(c));
             if (!blank(c.expiry())) t.append(" · Bitiş: ").append(c.expiry());
             t.append(" · Takım: ").append(team);
             if (sub != null) t.append(" · ").append(sub);
@@ -355,6 +356,43 @@ public final class CertInventoryMail {
         String s = c.status();
         if (!blank(s) && !"geçerli".equalsIgnoreCase(s) && !"süresi dolmuş".equalsIgnoreCase(s)) p.add(s);
         return p.isEmpty() ? null : String.join(" · ", p);
+    }
+
+    /**
+     * Ulaşılamayan uçta son görülen sertifika satırının durum metni (S1 madde 1) — satırı bu önekle tanırız. Bu satırın günü
+     * son BAŞARILI okumadandır: hap asla yeşil / mavi olmaz ve metin hep "son görülen" der (S1 inceleme L4).
+     */
+    public static final String LAST_KNOWN_STATUS = "ulaşılamıyor — son görülen sertifika";
+
+    /** Satır, ulaşılamayan uçta son görülen sertifika mı. */
+    public static boolean isLastKnown(Cert c) {
+        return c != null && c.status() != null && c.status().startsWith(LAST_KNOWN_STATUS);
+    }
+
+    /** Satırın kalan süre hapı — son görülen satırda {@link #lastKnownPill}, aksi {@link #urgencyPill(Integer)}. */
+    public static String urgencyPill(Cert c) {
+        return isLastKnown(c) ? lastKnownPill(c.daysLeft()) : urgencyPill(c == null ? null : c.daysLeft());
+    }
+
+    /** Son görülen sertifika hapı: dolmuş / 0–7 kırmızı, 8–30 amber, üstü NÖTR (asla yeşil — uç ulaşılamıyor). */
+    public static String lastKnownPill(Integer days) {
+        String label = "son görülen: " + (days == null ? "veri yok" : days < 0 ? Math.abs(days) + " gün önce doldu"
+                : days == 0 ? "bugün bitiyor" : days + " gün");
+        return MailKit.pill(label, lastKnownTone(days), days != null && days <= 0);
+    }
+
+    /** Son görülen sertifikanın tonu — kırmızı / amber / nötr; asla başarı ya da bilgi tonu değil. */
+    public static Tone lastKnownTone(Integer days) {
+        if (days == null) return Tone.NEUTRAL;
+        if (days <= 7) return Tone.DESTRUCTIVE;
+        if (days <= 30) return Tone.WARNING;
+        return Tone.NEUTRAL;
+    }
+
+    /** Satırın kalan süre metni (düz metin) — son görülen satırda "son görülen sertifika: …" der. */
+    public static String daysText(Cert c) {
+        String t = daysText(c == null ? null : c.daysLeft());
+        return isLastKnown(c) ? "son görülen sertifika: " + t : t;
     }
 
     /** Kalan süre hapı: dolmuş = dolu kırmızı, 0–7 kırmızı, 8–30 amber, 31–90 mavi, üstü yeşil, bilinmiyor = nötr. */

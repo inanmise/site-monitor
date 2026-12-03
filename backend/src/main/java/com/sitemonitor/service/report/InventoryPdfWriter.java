@@ -339,9 +339,13 @@ class InventoryPdfWriter implements AutoCloseable {
             text(regular, 7.5f, x, base, clip(c.issuer() == null ? "—" : c.issuer(), w[2] - 10, regular, 7.5f), SOFT);
             x += w[2];
             text(regular, 7.5f, x, base, c.expiry() == null ? "—" : c.expiry(), FG);
-            String label = pillLabel(c.daysLeft());
+            // Ulaşılamayan uçta son görülen sertifika (S1 inceleme L4): hap "son görülen" der, asla yeşil / mavi değildir
+            boolean lastKnown = CertInventoryMail.isLastKnown(c);
+            String label = lastKnown ? "son görülen: " + pillLabel(c.daysLeft()) : pillLabel(c.daysLeft());
             float pw = pillWidth(label);
-            pill(MARGIN + CONTENT_W - pw - 5, base, label, pillTone(c.daysLeft()), c.daysLeft() != null && c.daysLeft() <= 0);
+            pill(MARGIN + CONTENT_W - pw - 5, base, label,
+                    lastKnown ? CertInventoryMail.lastKnownTone(c.daysLeft()) : pillTone(c.daysLeft()),
+                    c.daysLeft() != null && c.daysLeft() <= 0);
             y -= ROW_H;
         }
         tableHeader = null;

@@ -63,6 +63,15 @@ public final class CertIntervalTightening {
         return null;
     }
 
+    /**
+     * Kalan gün OKUMA anında bitişten (S1 inceleme L1): saklı {@code days_remaining} son kontrol anındadır ve haftalık
+     * kayıtta 7 güne kadar eski olabilir — kayıt süre penceresine geç girerdi. Bitiş çözülemezse saklı değer.
+     */
+    public static Integer daysLeft(String notAfter, Integer storedDays, Instant now) {
+        Integer d = now == null ? null : CertLastKnown.daysUntil(notAfter, now);
+        return d != null ? d : storedDays;
+    }
+
     /** Plan günü bugünden en çok {@link #PLAN_WINDOW_DAYS} gün uzakta mı; günü çözülemezse hayır. */
     static boolean nearPlan(String plannedDay, LocalDate today) {
         if (plannedDay == null || plannedDay.length() < 10 || today == null) return false;

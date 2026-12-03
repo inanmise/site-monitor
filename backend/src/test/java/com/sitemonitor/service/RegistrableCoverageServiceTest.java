@@ -106,10 +106,26 @@ class RegistrableCoverageServiceTest {
         assertThat(((Map<String, Object>) item(v, "covered.com").get("monitor"))).containsEntry("name", "Kapsayan");
         Map<String, Object> other = item(v, "other.com");
         assertThat(other).containsEntry("state", "monitored_other").doesNotContainKey("monitor").containsEntry("can_create", false);
-        assertThat(item(v, "paused.com")).containsEntry("state", "paused").containsEntry("can_create", true);
+        // S1 inceleme L8: duraklatılmış izleme varken "oluştur" önerilmez (aynı takımda 400 "zaten izleniyor" ile düşerdi);
+        // satır izlemeyi açtırır (monitor kimliği)
+        assertThat(item(v, "paused.com")).containsEntry("state", "paused").containsEntry("can_create", false)
+                .containsEntry("create_team_ids", List.of());
+        assertThat((Map<String, Object>) item(v, "paused.com").get("monitor")).containsEntry("id", 12L).containsEntry("active", false);
         assertThat(item(v, "none.com")).containsEntry("state", "none").containsEntry("create_team_ids", List.of(1L));
         assertThat(items(v)).extracting(i -> i.get("state")).containsExactly("none", "paused", "monitored_other", "monitored");
         assertThat(summary(v)).containsEntry("unmonitored", 2).containsEntry("monitored_other", 1).containsEntry("monitored", 1);
+    }
+
+    @Test
+    @DisplayName("S1 inceleme L8: yalnız paylaşımla yazılan takım create_team_locked_ids'de (7/24 sorusu sorulmaz); kendi takımı orada değil; "
+            + "bilinmiyorsa (eski 4 değişkenli çağrı) liste boş")
+    void grantOnlyCreateTeamsAreLocked() {
+        inv(1, "a.shared.com", 5L, 1L, null, null, null, null);
+        Map<String, Object> v = service.view(null, t -> t == 1L || t == 5L, t -> t == 1L, false, NOW);
+        assertThat(item(v, "shared.com").get("create_team_ids")).isEqualTo(List.of(5L, 1L));
+        assertThat(item(v, "shared.com").get("create_team_locked_ids")).isEqualTo(List.of(5L));
+        Map<String, Object> legacy = service.view(null, t -> true, false, NOW);
+        assertThat(item(legacy, "shared.com").get("create_team_locked_ids")).isEqualTo(List.of());
     }
 
     @Test
@@ -153,6 +169,45 @@ class RegistrableCoverageServiceTest {
         service.view(null, t -> true, true, NOW);
         service.view(null, t -> true, true, NOW);
         verify(inventoryRepo, times(2)).findRegistrableCoverageRows();
+    }
+
+    @Test
+    @DisplayName("M5: kurum içi kökler (.local, .internal, .corp, .lan …) kayıt edilebilir alan sayılmaz — çözülemeyen listesine düşer")
+    void privateTldsAreNotRegistrable() {
+        inv(1, "app.bank.local", 1L, null, null, null, null, null);
+        inv(2, "portal.internal", 1L, null, null, null, null, null);
+        inv(3, "srv.corp", 1L, null, null, null, null, null);
+        inv(4, "nas.home.lan", 1L, null, null, null, null, null);
+        inv(5, "web.intranet.", 1L, null, null, null, null, null);
+        inv(6, "x.TEST", 1L, null, null, null, null, null);
+        inv(7, "router.home.arpa", 1L, null, null, null, null, null);
+        inv(8, "api.ornek.com.tr", 1L, null, null, null, null, null);
+        Map<String, Object> v = service.view(null, t -> true, false, NOW);
+        assertThat(items(v)).extracting(i -> i.get("registrable")).containsExactly("ornek.com.tr");
+        assertThat(summary(v)).containsEntry("unresolvable_hosts", 7).containsEntry("total", 1);
+        assertThat(service.registrable("app.bank.local")).isNull();
+        assertThat(service.registrable("portal.internal")).isNull();
+        // Gerçek kökler etkilenmez (bankacılık .bank, kısa ülke kökleri)
+        assertThat(service.registrable("www.example.com")).isEqualTo("example.com");
+        assertThat(service.registrable("a.b.ornek.az")).isEqualTo("ornek.az");
+        assertThat(RegistrableCoverageService.privateTld("foo.localhost")).isTrue();
+        assertThat(RegistrableCoverageService.privateTld("foo.localization.com")).isFalse();
+    }
+
+    @Test
+    @DisplayName("L11: invalidate() sonraki okumayı yeniden hesaplatır (fresh kısıtına takılmadan); öncesinde başlamış hesap eski anahtara yazar")
+    void invalidateForcesRecompute() {
+        inv(1, "a.ex.com", 1L, null, null, null, null, null);
+        service.view(null, t -> true, false, NOW);
+        service.view(null, t -> true, true, NOW);   // fresh: ilk fresh, yeniden hesap
+        verify(inventoryRepo, times(2)).findRegistrableCoverageRows();
+        mon(9, "ex", "ex.com", true, 1L);
+        service.invalidate();
+        Map<String, Object> v = service.view(null, t -> true, true, NOW);   // fresh 5 sn kısıtında, ama kuşak değişti
+        verify(inventoryRepo, times(3)).findRegistrableCoverageRows();
+        assertThat(item(v, "ex.com")).containsEntry("state", RegistrableCoverageService.STATE_MONITORED);
+        service.view(null, t -> true, false, NOW);
+        verify(inventoryRepo, times(3)).findRegistrableCoverageRows();
     }
 
     @Test

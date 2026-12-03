@@ -109,6 +109,9 @@ public class MonitoringController {
     private DomainExpiryReminderService domainReminders;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.service.DomainRenewalPlanService domainRenewalPlans;   // yenileme planı (2026-09-22, H)
+    /** Kayıt alanı kapsama önbelleği (2026-12-03, S1 inceleme L11): alan adı izlemesi yazımından sonra düşürülür. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.RegistrableCoverageService registrableCoverage;
     /**
      * Açık alarmın anahtar taşıması HEDEFLİ (2026-10-23, çok pod R2b · F) — isteğe bağlı: @WebMvcTest diliminde yoktur ve
      * yol bugünküyle aynıdır ({@link #rekeyOpenAlarm}).
@@ -10921,6 +10924,7 @@ public class MonitoringController {
         m.setCreatedAt(now);
         m.setUpdatedAt(now);
         DomainMonitor saved = domainMonitorRepo.save(m);
+        invalidateRegistrableCoverage();
         auditService.recordAction("MONITOR_CREATE", session, "DOMAIN_MONITOR", String.valueOf(saved.getId()), saved.getName(), null);
         // İLK DEĞERLER: denetim create'te changes=null geçiyor (güvenlik kaydı "ne oldu"yu yazar);
         // ürün geçmişi "hangi değerlerle doğdu" sorusunu cevaplamak zorunda.
@@ -10978,6 +10982,7 @@ public class MonitoringController {
             m.setUpdatedAt(ISO.format(Instant.now()));
             monitorHistory.stampUpdated(m, session);
             DomainMonitor saved = domainMonitorRepo.save(m);
+            invalidateRegistrableCoverage();
             auditService.recordAction("MONITOR_UPDATE", session, "DOMAIN_MONITOR", String.valueOf(saved.getId()), saved.getName(),
                     AuditDiff.diff(_before, AuditDiff.snapshot(saved, MON_FIELDS)));
             // Aynı before/after çifti geçmişe de gider — audit çağrısına DOKUNULMAZ.
@@ -11024,6 +11029,7 @@ public class MonitoringController {
                     "Sistem (izleme silindi)", ownerCtx(m.getId(), m.getTeamId(), null));   // D-b1
             if (domainReminderRepo != null) domainReminderRepo.deleteByMonitorId(m.getId());   // hatırlatma izleri de gider (2026-09-22)
             domainMonitorRepo.delete(m);
+            invalidateRegistrableCoverage();
             auditService.recordAction("MONITOR_DELETE", session, "DOMAIN_MONITOR", String.valueOf(m.getId()), m.getName(), null);
             var lifecycleRow = monitorHistory.record(MonitorHistoryService.DOMAIN, m.getId(), m.getName(), m.getTeamId(),
                     MonitorHistoryService.DELETE, _before, AuditDiff.snapshot(m, MON_FIELDS), null, session);
@@ -11031,6 +11037,16 @@ public class MonitoringController {
                     m.getDomain(), m.getTeamId(), "DELETED", actor(session), null, changeRefs(lifecycleRow));
             return ok(Map.of("deleted", true));
         }).orElse(notFound("Domain monitor not found"));
+    }
+
+    /** Kapsama önbelleğini düşür — hata yazımı bozmaz (yalnız eski görüntü en çok önbellek süresi kalır). */
+    private void invalidateRegistrableCoverage() {
+        if (registrableCoverage == null) return;
+        try {
+            registrableCoverage.invalidate();
+        } catch (RuntimeException e) {
+            log.debug("Kayıt alanı kapsama önbelleği düşürülemedi: {}", e.toString());
+        }
     }
 
     @GetMapping("/domain/{id}/history")

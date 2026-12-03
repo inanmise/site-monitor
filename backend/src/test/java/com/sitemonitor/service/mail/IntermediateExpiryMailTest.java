@@ -48,6 +48,22 @@ class IntermediateExpiryMailTest {
     }
 
     @Test
+    @DisplayName("L12: yalnız yüklenen sertifika → 'yenilenmiş zinciri yükleyin', sunucu kur cümlesi yok; karışık özette ikisi; L9 notu")
+    void uploadedRows() {
+        IntermediateExpiryMail.Row up = new IntermediateExpiryMail.Row("up.example.com", "CN=Ara", "2026-12-15T09:00:00", 12, true);
+        MailDoc.Mail only = IntermediateExpiryMail.build("Takım A", List.of(up), "https://sm.example.com");
+        assertThat(only.text()).contains("up.example.com (yüklenen)").contains("yenilenmiş zinciri Site Monitor'e yükleyin")
+                .contains("sertifikaların zincirindeki ara sertifika")
+                .doesNotContain("sunucuya (yük dengeleyici").doesNotContain("uçların sunduğu");
+        assertThat(only.html()).contains("(yüklenen)");
+        MailDoc.Mail mixed = IntermediateExpiryMail.build("Takım A", List.of(A, up), "https://sm.example.com");
+        assertThat(mixed.text()).contains("sunucuya (yük dengeleyici").contains("yenilenmiş zinciri Site Monitor'e yükleyin");
+        MailDoc.Mail server = IntermediateExpiryMail.build("Takım A", List.of(A), "https://sm.example.com");
+        assertThat(server.text()).doesNotContain("(yüklenen)").doesNotContain("yenilenmiş zinciri")
+                .contains("her ara sertifika için bir kez gider (eşik değiştirilse de yeniden gönderilmez)");
+    }
+
+    @Test
     @DisplayName("yardımcılar: CN yoksa konu aynen; bozuk tarih ham; gün metni")
     void helpers() {
         assertThat(IntermediateExpiryMail.shortSubject("O=Ornek,C=TR")).isEqualTo("O=Ornek,C=TR");

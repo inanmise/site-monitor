@@ -87,7 +87,7 @@ final class CertInventorySummary {
                 int lk = d.getLastKnownDays();
                 String seen = istDate(d.getLastKnownSeenAt());
                 Cert c = new Cert(r.getDomain(), team, r.getTier(), lk, istDate(d.getLastKnownNotAfter()), issuer,
-                        "ulaşılamıyor — son görülen sertifika" + (seen == null ? "" : " (" + seen + " tarihinde görüldü)"));
+                        CertInventoryMail.LAST_KNOWN_STATUS + (seen == null ? "" : " (" + seen + " tarihinde görüldü)"));
                 (lk <= 30 ? upcoming : later).add(c);
             }
         }
