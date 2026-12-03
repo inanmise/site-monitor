@@ -88,7 +88,7 @@ describe('Issue Reports — yönetici görünümü', () => {
   it('yönetici izni yoksa: kullanıcı görünümü (mine ucu), yönetici listesi çağrılmaz, görünüm anahtarı yok', async () => {
     perm.allow = false
     render(<LoginIssueReports />)
-    expect(await screen.findByRole('heading', { name: 'Issue Reports', level: 2 })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Issue Reports', level: 1 })).toBeInTheDocument()
     await waitFor(() => expect(api.issueReports.mine).toHaveBeenCalled())
     expect(api.admin.getLoginIssues).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: 'All reports' })).toBeNull()

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { AlertTriangle, BookOpen, ChevronDown, CircleHelp, FileCode2, FlaskConical, Globe, Info, KeyRound, LockKeyhole, Plus } from 'lucide-react'
+import { AlertTriangle, BookOpen, ChevronDown, CircleHelp, FileCode2, FileSpreadsheet, FlaskConical, Globe, Info, KeyRound, LockKeyhole, Plus } from 'lucide-react'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/shadcn/collapsible'
@@ -8,6 +8,7 @@ import StatusBlock from '../ui/StatusBlock.jsx'
 import AlertBanner from '../ui/AlertBanner.jsx'
 import HintPopover from '../ui/HintPopover.jsx'
 import { MonitorGuideDialog } from '../ui/MonitorGuideButton.jsx'
+import { useMonitorCsvImport } from '../monitoring/csv/MonitorCsvMenu.jsx'
 import { parseK6Markers } from '../../utils/k6Errors.js'
 import { envLint } from './scriptedFormModel.js'
 
@@ -188,8 +189,10 @@ export function GotoLineButton({ t, text, onGoto }) {
  * Boş durum: hiç izleme yokken "Şablondan başla" (yazma izni + k6 varsa) ve "Kılavuz" (herkes). Eskiden yalnız
  * "Yeni Monitör ile ekleyin" yazıyordu — şablonlara ve kılavuza giden yol yoktu.
  */
-export function ScriptedEmptyState({ t, canWrite, onStartFromTemplate }) {
+export function ScriptedEmptyState({ t, canWrite, onStartFromTemplate, onImported }) {
   const [guideOpen, setGuideOpen] = useState(false)
+  // CSV'den aktar (D3 2026-12-03): izleme sayfalarının eylemli boş durumuyla aynı pencere (yalnız yazma yetkisiyle)
+  const csv = useMonitorCsvImport('scripted', onImported)
   return (
     <div data-slot="sc-empty">
       <StatusBlock icon={FlaskConical}
@@ -201,11 +204,17 @@ export function ScriptedEmptyState({ t, canWrite, onStartFromTemplate }) {
               <FileCode2 aria-hidden="true" />{t('scripted.f.startFromTemplate')}
             </Button>
           )}
+          {canWrite && (
+            <Button type="button" variant="outline" className="pointer-coarse:h-10" onClick={() => { csv.openImport() }} data-slot="mon-empty-csv">
+              <FileSpreadsheet aria-hidden="true" />{t('mon.empty.importCsv')}
+            </Button>
+          )}
           <Button type="button" variant="outline" className="pointer-coarse:h-10" onClick={() => setGuideOpen(true)} data-slot="sc-empty-guide">
             <BookOpen aria-hidden="true" />{t('scripted.f.openGuide')}
           </Button>
         </>} />
       <MonitorGuideDialog type="scripted" open={guideOpen} onClose={() => setGuideOpen(false)} />
+      {csv.dialog}
     </div>
   )
 }

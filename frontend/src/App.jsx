@@ -174,7 +174,11 @@ import RecentChangesLine from './components/RecentChangesLine.jsx'
 import HelpDrawer from './components/HelpDrawer.jsx'
 import { TourProvider } from './components/tour/TourProvider.jsx'
 import OnboardingChecklist from './components/tour/OnboardingChecklist.jsx'
+import LandingSuggestCard from './components/dashboard/LandingSuggestCard.jsx'
+import CertDashboardEmpty from './components/dashboard/CertDashboardEmpty.jsx'
 import { scrollPageTopForTab } from './utils/tabScroll.js'
+import SkipToContent from './components/SkipToContent.jsx'
+import { MAIN_CONTENT_ID, focusPageHeadingAfterTabChange, installInputModality } from './utils/pageFocus.js'
 import TourPageChip from './components/tour/TourPageChip.jsx'
 import { readMirror, writeMirror, mergeState } from './components/tour/tourEngine.js'
 import { Button } from '@/components/shadcn/button'
@@ -489,6 +493,8 @@ export default function App() {
   }, [tab, closeDashAlarms, syncDashAlarms])
   const tabRef = useRef(tab)
   tabRef.current = tab
+  // Giriş türü izleyicisi (D3, öneri 14): sekme değişiminde odağın başlığa taşınması yalnız klavyeyle gelinince
+  useEffect(() => installInputModality(), [])
   // Açılış sekmesi kararı oturum (giriş) başına bir kez: uygun mu (adreste derin bağlantı yok) + uygulandı mı.
   const landingRef = useRef({ eligible: false, done: true })
   // Kayıtlı görünüm uygulandığında sayfanın yeniden bağlanması için (ErrorBoundary anahtarı) — bkz. APPLY_VIEW_EVENT.
@@ -556,6 +562,8 @@ export default function App() {
       } catch { /* history yoksay */ }
       // Gerçek sekme değişimi → sayfa başa (H paketi 2026-11-26); hedefin mount odağı / kaydırması sonra koşar ve kazanır
       scrollPageTopForTab()
+      // Klavyeyle gelindiyse odak yeni sayfanın başlığına (D3, öneri 14); fare / dokunmada odak oynatılmaz
+      focusPageHeadingAfterTabChange(id, { isCurrent: (t) => tabRef.current === t })
     }
     setTab(id)
   }
@@ -1981,6 +1989,9 @@ export default function App() {
     return pausedCerts.filter((p) => p?.domain && !act.has(p.domain))
   }, [certs, pausedCerts])
   const dashAll = useMemo(() => (pausedOnly.length ? [...certs, ...pausedOnly] : certs), [certs, pausedOnly])
+  // Takımın sertifikası var mı — üçlü değer (true / false / null = bilinmiyor): false YALNIZ aktif ve pasif liste okundu ve
+  // ikisi de boşsa. Başlangıç listesinin "card" maddesi ve açılış sayfası önerisi (D3) aynı değeri okur.
+  const dashHasCerts = dashAll.length > 0 ? true : (lastUpdate != null && !certsFailed && pausedState === 'ok' ? false : null)
   const dashSource = activityFilter === 'active' ? certs : activityFilter === 'paused' ? pausedOnly : dashAll
   const statusFn = STATUS_FILTER_FN[statusFilter] ?? (() => true)
   const expiryFn = EXPIRY_FILTER_FN[expiryFilter] ?? (() => true)
@@ -2229,6 +2240,8 @@ export default function App() {
     <TourProvider ctx={tourCtx} tourState={tourState} onPersist={persistTour}>
     <UserPrefsContext.Provider value={prefsCtl}>
     <SidebarProvider open={sidebarOpen} onOpenChange={onSidebarOpenChange} className="app-layout">
+      {/* "İçeriğe geç" (D3, öneri 14): kabuğun ilk odaklanabilir öğesi — Tab ile görünür, <main>'e odak */}
+      <SkipToContent />
 
       {/* Pasif hesap (2026-10-02): bloklayan, kapatılamaz pencere — geri sayım bitince giriş sayfasına */}
       <AccountInactiveDialog open={inactiveDialogOpen} onExpire={finishInactiveLogout} />
@@ -2250,7 +2263,7 @@ export default function App() {
       )}
 
       {/* bg-transparent: sayfa zemini .app-layout'tan (--bg); kartlar beyaz kalsın */}
-      <SidebarInset className="app-main bg-transparent">
+      <SidebarInset id={MAIN_CONTENT_ID} className="app-main bg-transparent focus:outline-none">
         {/* Mobil (<768px): kenar çubuğu çekmece (Sheet) olur — menü düğmesi + marka + bildirimler burada */}
         <MobileTopBar onTabChange={handleTabChange} username={user} />
         {/* Bağlama duyarlı yardım (2026-09-12, #24): sağ altta "?", o sayfanın kılavuz bölümü yan panelde */}
@@ -2370,8 +2383,10 @@ export default function App() {
                     H paketi (2026-11-26): yapamayacağı madde gösterilmez — rapor modülü kapalıysa "report", sertifikası
                     olmadığı KESİNSE "card" — aktif VE pasif liste okunduktan sonra (biri yüklenmeden / okunamadıysa
                     bilinmiyor → gösterilir; yalnız pasif kartı olan takımda da gösterilir — inceleme bulgusu 8). */}
-                <OnboardingChecklist weeklyReportsVisible={weeklyReportsVisible}
-                  hasCertificates={dashAll.length > 0 ? true : (lastUpdate != null && !certsFailed && pausedState === 'ok' ? false : null)} />
+                {/* Tek seferlik açılış sayfası önerisi (D3 2026-12-03, öneri 9): sertifika KESİN 0 ve izleme > 0 iken
+                    "İzleme Panosu'nu / Kişisel Panom'u açılış sayfası yap" — onaysız açılış değişmez, yanıt kalıcı */}
+                <LandingSuggestCard hasCertificates={dashHasCerts} prefs={prefsCtl} options={landingIds} />
+                <OnboardingChecklist weeklyReportsVisible={weeklyReportsVisible} hasCertificates={dashHasCerts} />
                 {/* Kart listesinin araç çubuğu (2026-09-28 yeniden tasarım): başlık + sonuç sayısı + SSL Checker, kart görünümü
                     (ortak ui/CardDensityToggle — kapı cardDensityStandard App.jsx'i okur), arama, süzgeç hapları (telefonda
                     "Süzgeçler (N)" alt Sheet'i), etkin süzgeç çipleri. Durum ve anlam BURADA kalır (boru hattı, URL q/platform,
@@ -2424,6 +2439,12 @@ export default function App() {
                      certs [] ile başlar, getCertificates yanıtı gecikince boş durum sahte "sertifika yok" algısı veriyordu.
                      lastUpdate yalnız ilk başarılı yanıtta dolar — tur kapısındaki "veri geldi" sinyaliyle aynı. */
                   <StatusBlock tone="neutral" icon={Loader2} loading title={t('app.loadingCerts')} role="status" />
+                ) : sorted.length === 0 && dashAll.length === 0 && !statsFilter ? (
+                  /* Hiç sertifika yok (D3, öneri 9): eylemli boş durum — ekle / dosyadan ekle (yazabilene), İzleme Panosu, kılavuz */
+                  <CertDashboardEmpty canAdd={canAddInventory}
+                    onAddDomain={() => { setPendingAddDomain(true); handleTabChange('domains') }}
+                    onAddFromFile={() => handleTabChange('manualcerts', { mc_upload: '1' })}
+                    canOpenMonitoring={landingIds.includes('monitoring')} />
                 ) : sorted.length === 0 ? (
                   <StatusBlock tone="neutral" icon={Inbox} title={statsFilter ? t('app.noFilterCerts', STAT_FILTER_LABEL[statsFilter]) : t('app.noCerts')} description={dashAll.length > 0 ? t('empty.hintFilter') : t('empty.hintCerts')} />
                 ) : (

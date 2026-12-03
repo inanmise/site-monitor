@@ -17,6 +17,43 @@ import { isCsvType } from './monitorCsvModel.js'
 const loadImportDialog = () => importWithDeadline(() => import('./MonitorCsvImportDialog.jsx'))
 
 /**
+ * CSV içe aktarım penceresi kancası (D3 2026-12-03): başlık menüsü ve izleme sayfasının BOŞ DURUMU ("CSV'den aktar")
+ * aynı pencereyi açar. Dönen `openImport()` tembel parçayı yükleyip pencereyi açar (yükleme başarısızsa tost — ham
+ * tarayıcı metni değil); `dialog` sayfaya çizilecek öğedir (yüklenmeden null). Pencere kapanınca yalnız gerçek koşum
+ * yapıldıysa `onImported` çağrılır.
+ */
+export function useMonitorCsvImport(type, onImported) {
+  const t = useT()
+  const toast = useToast()
+  const [Dialog, setDialog] = useState(null)
+  const [open, setOpen] = useState(false)
+  const loading = useRef(false)
+  const typeLabel = MONITOR_LABEL_KEY[type] ? t(MONITOR_LABEL_KEY[type]) : type
+
+  async function openImport() {
+    if (loading.current) return
+    if (Dialog) { setOpen(true); return }
+    loading.current = true
+    try {
+      const mod = await loadImportDialog()
+      setDialog(() => mod.default)
+      setOpen(true)
+    } catch (e) {
+      const f = clientFailure(e, { fallback: t('mcsv.err.dialogLoad'), chunk: t('mcsv.err.dialogLoad') })
+      toast.error(f.message || t('mcsv.err.dialogLoad'), f.details ? { details: f.details } : undefined)
+    } finally {
+      loading.current = false
+    }
+  }
+
+  const dialog = Dialog ? (
+    <Dialog open={open} type={type} typeLabel={typeLabel}
+      onClose={(applied) => { setOpen(false); if (applied) onImported?.() }} />
+  ) : null
+  return { openImport, dialog }
+}
+
+/**
  * İzleme sayfası başlığındaki "İçe / dışa aktar" menüsü (2026-11-19, kullanıcı isteği: "UAT'tan prod'a izleme taşıma, toplu
  * kurulum"). On izleme türünde (`MONITOR_CSV_TYPES`) çizilir:
  *  - "CSV olarak dışa aktar": türün GÖRDÜĞÜNÜZ izlemeleri sabit sütunlu CSV olarak iner (sırlar yazılmaz).
@@ -29,11 +66,8 @@ export default function MonitorCsvMenu({ type, canImport = false, onImported, cl
   const t = useT()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
-  const [Dialog, setDialog] = useState(null)
-  const [open, setOpen] = useState(false)
-  const loading = useRef(false)
+  const csvImport = useMonitorCsvImport(type, onImported)
   if (!isCsvType(type)) return null
-  const typeLabel = MONITOR_LABEL_KEY[type] ? t(MONITOR_LABEL_KEY[type]) : type
 
   async function exportCsv() {
     if (busy) return
@@ -61,22 +95,6 @@ export default function MonitorCsvMenu({ type, canImport = false, onImported, cl
     }
   }
 
-  async function openImport() {
-    if (loading.current) return
-    if (Dialog) { setOpen(true); return }
-    loading.current = true
-    try {
-      const mod = await loadImportDialog()
-      setDialog(() => mod.default)
-      setOpen(true)
-    } catch (e) {
-      const f = clientFailure(e, { fallback: t('mcsv.err.dialogLoad'), chunk: t('mcsv.err.dialogLoad') })
-      toast.error(f.message || t('mcsv.err.dialogLoad'), f.details ? { details: f.details } : undefined)
-    } finally {
-      loading.current = false
-    }
-  }
-
   return (
     <>
       <DropdownMenu modal={false}>
@@ -97,7 +115,7 @@ export default function MonitorCsvMenu({ type, canImport = false, onImported, cl
             </span>
           </DropdownMenuItem>
           {canImport && (
-            <DropdownMenuItem className="min-h-10 items-start" data-slot="monitor-csv-import" onSelect={() => { openImport() }}>
+            <DropdownMenuItem className="min-h-10 items-start" data-slot="monitor-csv-import" onSelect={() => { csvImport.openImport() }}>
               <Upload aria-hidden="true" className="mt-0.5" />
               <span className="flex min-w-0 flex-col">
                 <span className="font-medium">{t('mcsv.import')}</span>
@@ -107,10 +125,7 @@ export default function MonitorCsvMenu({ type, canImport = false, onImported, cl
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      {Dialog && (
-        <Dialog open={open} type={type} typeLabel={typeLabel}
-          onClose={(applied) => { setOpen(false); if (applied) onImported?.() }} />
-      )}
+      {csvImport.dialog}
     </>
   )
 }
