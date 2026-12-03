@@ -67,6 +67,16 @@ describe('tembel parça kapısı — açılış paketi ve ekran ön-yükleme gra
       .toEqual(['../../assets/whitepaper.en.md?raw', '../../assets/whitepaper.md?raw'])
   })
 
+  it('komut paleti kılavuz başlıklarını (2026-12-03, D1) yalnız import() ile okur; palet kılavuzu ve çekmece gövdesini statik çekmez', () => {
+    const headings = 'components/help/guideHeadings.js'
+    expect(hasStatic(headings, /\?raw$/)).toBe(false)
+    expect(dynamicImports(read(headings)).filter((s) => s.endsWith('?raw')).sort())
+      .toEqual(['../../assets/whitepaper.en.md?raw', '../../assets/whitepaper.md?raw'])
+    const palette = 'components/CommandPalette.jsx'
+    expect(hasStatic(palette, /\?raw$|HelpDrawerBody(\.jsx)?$|^react-markdown$/)).toBe(false)
+    expect(hasStatic('components/palette/paletteLocal.js', /\?raw$|admin\/AdminSettings|admin\/AdminPanel/)).toBe(false)
+  })
+
   it('Alarm Geçmişi gürültü panelini (grafik kitaplığı) tembel yükler', () => {
     expect(hasStatic('components/admin/AlertHistory.jsx', /AlertNoisePanel(\.jsx)?$/)).toBe(false)
     expect(hasDynamic('components/admin/AlertHistory.jsx', /AlertNoisePanel\.jsx$/)).toBe(true)
