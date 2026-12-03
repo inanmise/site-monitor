@@ -369,3 +369,42 @@ describe('MaintenanceWindowsPage — telefon (useIsMobile)', () => {
     expect(within(menu2).getAllByRole('menuitem')[0]).toHaveTextContent(/End now/)
   })
 })
+
+describe('MaintenanceWindowsPage — tek pencere odağı (?window=, 2026-12-03 D1)', () => {
+  it('?window=2 → liste yalnız o pencere + şerit; "Tüm pencereleri göster" odağı kaldırır ve URL\'den siler', async () => {
+    window.history.replaceState(null, '', '/?tab=maintenance&window=2')
+    setup()
+    await screen.findByText('Ödeme gece bakımı')
+    await waitFor(() => expect(listNames()).toEqual(['2']))
+    const strip = document.querySelector('[data-slot="mw-focus"]')
+    expect(strip).toHaveAttribute('data-found', 'true')
+    expect(strip).toHaveTextContent(/Ödeme gece bakımı/)
+    fireEvent.click(within(strip).getByRole('button', { name: /Show all windows|Tüm pencereleri göster/ }))
+    await waitFor(() => expect(listNames()).toHaveLength(6))
+    await waitFor(() => expect(window.location.search).not.toMatch(/window=/))
+  })
+
+  it('bulunamayan / görülemeyen pencere: "bulunamadı" şeridi; "süzgece uyan yok" ya da boş liste DENMEZ', async () => {
+    window.history.replaceState(null, '', '/?tab=maintenance&window=999')
+    setup()
+    const strip = await waitFor(() => {
+      const el = document.querySelector('[data-slot="mw-focus"]')
+      expect(el).not.toBeNull()
+      return el
+    })
+    await waitFor(() => expect(strip).toHaveAttribute('data-found', 'false'))
+    expect(strip).toHaveTextContent(/not found|bulunamadı/)
+    expect(screen.queryByText(/No windows match this filter|Bu süzgece uyan pencere yok/)).toBeNull()
+  })
+
+  it('geçersiz değer (window=abc, window=0) yok sayılır; aynı sekmede gelen sm:tab-params odağı kurar', async () => {
+    window.history.replaceState(null, '', '/?tab=maintenance&window=abc')
+    setup()
+    await screen.findByText('Ödeme gece bakımı')
+    expect(document.querySelector('[data-slot="mw-focus"]')).toBeNull()
+    await act(async () => { window.dispatchEvent(new CustomEvent('sm:tab-params', { detail: { window: '0' } })) })
+    expect(document.querySelector('[data-slot="mw-focus"]')).toBeNull()
+    await act(async () => { window.dispatchEvent(new CustomEvent('sm:tab-params', { detail: { window: 3 } })) })
+    await waitFor(() => expect(listNames()).toEqual(['3']))
+  })
+})
