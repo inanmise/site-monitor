@@ -5,7 +5,6 @@ import com.sitemonitor.model.RecipientTestStamp;
 import com.sitemonitor.repository.NotificationLogRepository;
 import com.sitemonitor.service.EmailNotificationService;
 import com.sitemonitor.service.InactiveRecipientGuard;
-import com.sitemonitor.service.NotificationGroupService;
 import com.sitemonitor.service.lockout.RateLimitCounterService;
 import com.sitemonitor.service.mail.MailDoc;
 import com.sitemonitor.service.mail.MailKit.Badge;
@@ -205,14 +204,18 @@ public class RecipientTestMailService {
         return sb.toString();
     }
 
+    /** Virgül, noktalı virgül ya da boşlukla ayrılmış adresler (takım adresi ve grup listesi biçimi); büyük-küçük harf duyarsız tekil. */
     static List<String> parse(String raw) {
-        LinkedHashSet<String> out = new LinkedHashSet<>();
-        for (String e : NotificationGroupService.parseEmails(raw)) {
-            String t = e == null ? "" : e.strip();
-            if (!t.isEmpty()) out.add(t);
+        List<String> out = new ArrayList<>();
+        if (raw == null || raw.isBlank()) return out;
+        String text = raw.length() > 200_000 ? raw.substring(0, 200_000) : raw;
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (String e : text.split("[,;\\s]+")) {
+            String t = e.strip();
+            if (!t.isEmpty() && seen.add(t.toLowerCase(Locale.ROOT))) out.add(t);
             if (out.size() >= 1000) break;
         }
-        return new ArrayList<>(out);
+        return out;
     }
 
     private boolean inactiveOnly(String addr) {

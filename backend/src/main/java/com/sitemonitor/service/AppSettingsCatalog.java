@@ -471,7 +471,7 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.oncall-routine.handover-notice",   "oncall-routine", Type.BOOL),
         // ── Kişi yaşam döngüsü (Y2, 2026-12-03): gece AD hesap eşitlemesi (AD'de kapalı / bulunamayan / süresi dolmuş LDAP
         //    hesaplarını otomatik pasife alır; AD okunamazsa hiçbir şey yapmaz; eşik aşılırsa durur) + süresi yaklaşan erişim
-        //    paylaşımı hatırlatması (varsayılan KAPALI). Ayarlar → Genel → "Kullanıcı yaşam döngüsü"; hepsi GLOBAL_ONLY (aşağıda).
+        //    paylaşımı hatırlatması (varsayılan KAPALI). Ayarlar → Genel → "Kişi yaşam döngüsü"; hepsi GLOBAL_ONLY (aşağıda).
         //    Kurallar UserLifecycleSettings.validate (cron biçimi, aralıklar) — AppSettingsService uygular.
         new Setting("site.monitor.ad-sync.enabled",                  "user-lifecycle", Type.BOOL),
         new Setting("site.monitor.ad-sync.cron",                     "user-lifecycle", Type.STRING),

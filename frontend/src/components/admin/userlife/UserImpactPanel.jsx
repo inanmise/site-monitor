@@ -84,7 +84,7 @@ export default function UserImpactPanel({ userId, context = 'deactivate' }) {
         tone === 'danger' ? 'text-destructive' : tone === 'warning' ? 'text-amber-700 dark:text-amber-300' : 'text-foreground')}>
         {(tone === 'danger' || tone === 'warning') && <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />}
         <span className="min-w-0 [overflow-wrap:anywhere]">
-          {t(headKey, counts.critical ?? 0, counts.warning ?? 0)}
+          {tone === 'warning' ? t(headKey, counts.warning ?? 0) : t(headKey, counts.critical ?? 0, counts.warning ?? 0)}
         </span>
       </p>
       {shown.length > 0 && (

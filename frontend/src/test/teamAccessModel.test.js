@@ -56,7 +56,7 @@ describe('teamAccessModel', () => {
         expires_at: '2026-10-14T21:00:00' }),
       g({ id: 3, owner_team_name: 'Ödeme', grantee_type: 'USER', grantee_name: 'Ali', grantee_active: false, level: 'EDIT' }),
     ]
-    expect(summarize(list, NOW)).toEqual({ total: 3, teams: 1, people: 2, expiring: 1, inactive: 1 })
+    expect(summarize(list, NOW)).toEqual({ total: 3, teams: 1, people: 2, expiring: 1, inactive: 1, permanentWrite: 1 })
     expect(filterGrants(list, { q: 'ipek' }, NOW).map((x) => x.id)).toEqual([2])
     expect(filterGrants(list, { team: '5' }, NOW).map((x) => x.id)).toEqual([2])
     expect(filterGrants(list, { type: 'USER', level: 'EDIT' }, NOW).map((x) => x.id)).toEqual([3])
