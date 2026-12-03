@@ -63,3 +63,18 @@ export function SharedBadge({ count, label, hint }) {
     </HintPopover>
   )
 }
+
+/**
+ * En geç başlama günü satırı (2026-12-03, S1 madde 10): sunucu `renew_by` (bitiş − tier hazırlık süresi) gönderirse
+ * "En geç 12.12.2026'da başlayın" / "Bugün başlayın" / "Başlama günü geçti (…)". Gün yoksa hiçbir şey çizilmez.
+ * Test kancası `rn-start-by` + `data-state` (by | today | late).
+ */
+export function StartByLine({ start, t, formatDay, className }) {
+  if (!start) return null
+  const tone = start.key === 'late' ? 'text-destructive' : start.key === 'today' ? 'text-orange-700 dark:text-orange-300' : 'text-muted-foreground'
+  return (
+    <span data-slot="rn-start-by" data-state={start.key} className={cn('text-xs font-medium [overflow-wrap:anywhere]', tone, className)}>
+      {t(`renewal.startBy.${start.key}`, formatDay(start.date))}
+    </span>
+  )
+}

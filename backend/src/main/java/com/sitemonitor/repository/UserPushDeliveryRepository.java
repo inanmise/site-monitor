@@ -151,9 +151,22 @@ public interface UserPushDeliveryRepository extends JpaRepository<UserPushDelive
     List<UserPushDelivery> findByDedupeKeyStartingWithAndTeamIdAndStatusOrderByIdAsc(String dedupeKeyPrefix, Long teamId,
                                                                                        String status);
 
-    /** Alarm listesi "kanal durumu" çipi (2026-09-12, #16): sayfadaki alarmlar için durum × adet, tek sorgu. */
-    @Query("SELECT d.alertEventId, d.status, COUNT(d) FROM UserPushDelivery d WHERE d.alertEventId IN :ids GROUP BY d.alertEventId, d.status")
+    /**
+     * Alarm listesi "kanal durumu" çipi (2026-09-12, #16): sayfadaki alarmlar için durum × adet, tek sorgu. Sahiplenme bildirimi
+     * satırları ({@code push_trigger = 'ACK'}, İ1 inceleme L7) SAYILMAZ — onlar alarmın teslimi değil; "kaç kişiye push gitti"
+     * sorusunun cevabı yalnız alarm teslimlerini içerir (Alarm Geçmişi, Olaylar, 7/24 konsolu).
+     */
+    @Query("SELECT d.alertEventId, d.status, COUNT(d) FROM UserPushDelivery d WHERE d.alertEventId IN :ids "
+            + "AND d.trigger <> 'ACK' GROUP BY d.alertEventId, d.status")
     List<Object[]> countByAlertEventIdInGroupByStatus(@Param("ids") java.util.Collection<Long> ids);
+
+    /**
+     * Sahiplenme bildiriminin ÖNCEKİ alıcıları (İ1 inceleme M2) — dar okuma: bu alarmın SENT kişi satırlarının yalnız kullanıcı
+     * adları, kimlik sıralı (çözüm / sahiplenme satırları ve sistem sicili hariç). Tam teslimat varlıkları okunmaz.
+     */
+    @Query("SELECT d.username FROM UserPushDelivery d WHERE d.alertEventId = :id AND d.status = 'SENT' "
+            + "AND d.username <> :system AND d.trigger NOT IN ('ACK', 'RESOLVE') ORDER BY d.id ASC")
+    List<String> findAckPriorUsernames(@Param("id") Long alertEventId, @Param("system") String systemUser);
 
     /** Saat tavanı: kullanıcı başına son bir saatte yazılmış GÖNDERİLEBİLİR satır sayısı — YALNIZ gerçekten
      *  gönderilmek üzere kuyruğa giren/gönderilen satırlar (PENDING / SENT / FAILED). Eskiden RATE_LIMITED ve

@@ -90,6 +90,8 @@ public interface NotificationLogRepository extends JpaRepository<NotificationLog
      * {@code email_sent_count}'u ve haftalık raporun bildirim sayısını şişirmesin (2026-09-27).
      * <p>O-A3-6 (2026-09-29): dördüncü kolon KONTAK WEBHOOK'u (Teams/Slack) ile teslim edilen satır sayısı — webhook-tek
      * kurulumda satırın {@code emailStatus}'u "SKIPPED: alıcı yok" olduğundan alarm ekranda "kimseye ulaşmadı" görünüyordu.
+     * <p>İ1 inceleme L7 (2026-12-03): sahiplenme bildiriminin karar satırları ({@code trigger = 'ACK_NOTICE'}) alarmın teslimi
+     * değildir — sayılmaz (havuz görevi almadığında yazılan {@code FAILED:} satırı alarmı "e-posta başarısız" göstermesin).
      */
     @Query("""
        SELECT n.alertEventId,
@@ -98,6 +100,7 @@ public interface NotificationLogRepository extends JpaRepository<NotificationLog
               SUM(CASE WHEN n.webhookStatus = 'SENT' THEN 1 ELSE 0 END)
        FROM NotificationLog n
        WHERE n.alertEventId IN :ids AND (n.recipientRole IS NULL OR n.recipientRole <> 'NOC')
+         AND (n.trigger IS NULL OR n.trigger <> 'ACK_NOTICE')
        GROUP BY n.alertEventId
     """)
     List<Object[]> countByAlertIds(@Param("ids") Collection<Long> ids);

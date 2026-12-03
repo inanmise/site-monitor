@@ -1786,6 +1786,8 @@ public class EmailNotificationService {
 
     /** Alarm belgesinin sonuna runbook notu ("Ne yapılmalı") — bağlamda rehber yoksa belge DEĞİŞMEZ. */
     private static MailDoc withRunbook(MailDoc d, Map<String, Object> ctx) {
+        // Arıza sınıfı (İ1 madde 6): anahtar yoksa no-op — tür-özel belgeler de bayt bayt aynı kalır.
+        com.sitemonitor.service.mail.FailureClassNote.appendTo(d, ctx);
         com.sitemonitor.service.mail.RunbookNote.appendTo(d, ctx);
         return d;
     }

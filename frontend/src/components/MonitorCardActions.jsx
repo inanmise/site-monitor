@@ -5,6 +5,8 @@ import { useT } from '../i18n/index.jsx'
 import { CheckNowButton, CheckRunningStrip, MON_ACT, MON_ACT_TONE } from './ui/CheckRunning.jsx'
 import SimpleTooltip from './ui/SimpleTooltip.jsx'
 import KebabMenu from './ui/KebabMenu.jsx'
+import QuickMaintenanceAction from './maintenance/QuickMaintenanceAction.jsx'
+import { maintenanceTargetOf } from './maintenance/maintenanceTargets.js'
 import { Button } from '@/components/shadcn/button'
 import { cn } from '@/lib/utils'
 
@@ -71,7 +73,9 @@ export default function MonitorCardActions({
   phoneMenu = false, menuItems = [],
 }) {
   const t = useT()
-  const { inactive } = useMonitorCard()
+  const { inactive, noc } = useMonitorCard()
+  // Tek tıkla bakım (İ1 madde 1, 2026-12-03): kartın 7/24 bağlamı (tür + izleme) hedefi verir; izin / kapsam yoksa çizilmez
+  const mwTarget = noc?.monitor ? maintenanceTargetOf(noc.type, noc.monitor) : null
   const named = (label) => (rowLabel ? t('a11y.rowAction', rowLabel, label) : label)
   const phoneHidden = phoneMenu ? 'max-sm:hidden' : null
   return (
@@ -87,6 +91,7 @@ export default function MonitorCardActions({
       <CheckRunningStrip running={running} />
       {/* onCheck yoksa (satır çalıştırılamaz — sunucu `can_check`, 2026-09-29) düğme HİÇ çizilmez: basılıp 403 yiyen düğme yok */}
       {onCheck && <CheckNowButton running={running} disabled={checkDisabled} onClick={onCheck} title={checkTitle} rowLabel={rowLabel} className={TOUCH} />}
+      {mwTarget && !inactive && <QuickMaintenanceAction target={mwTarget} teamId={noc.monitor.team_id} variant="icon" />}
       {/* onEdit / onDuplicate yoksa (yalnız çalıştırma yetkisi — takım erişim paylaşımı EXECUTE, 2026-10-12) çizilmez */}
       {onEdit && (
         <SimpleTooltip content={editTitle}>

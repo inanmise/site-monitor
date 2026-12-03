@@ -7,7 +7,8 @@ import CopyButton from './ui/CopyButton.jsx'
 import NocStatus from './noc/NocStatus.jsx'
 import { CARD_COPY, CARD_LAYER, MonitorCardContent, MonitorCardFooter, MonitorCardHeader } from './monitoring/MonitorCard.jsx'
 import {
-  CertActions, CertCheckedAt, CertErrorNote, CertExtrasPending, CertHero, CertIssuerLine, CertMeta, CertNotices, CertPlanChip, CertReasons,
+  CertActions, CertCheckedAt, CertErrorNote, CertExtrasPending, CertHero, CertIntervalNote, CertIssuerLine, CertLastKnownNote, CertMeta,
+  CertNotices, CertPlanChip, CertReasons,
   CertStatusBadge, CertTierBadge,
 } from './certcard/CertCardParts.jsx'
 import {
@@ -178,6 +179,8 @@ function CertificateCard({ cert, onClick, hasSilentAlert = false, hasMailFailure
         <CertHero cert={cert} tone={tone} validity={validity} renewedDays={renewedDays}
           end={<CertPlanChip chip={planChip} cert={cert} onPlanRenewal={onPlanRenewal} />} />
         {!paused && <CertErrorNote error={cert.error} />}
+        {!paused && <CertLastKnownNote cert={cert} />}
+        {!paused && <CertIntervalNote cert={cert} />}
         <CertReasons reasons={reasons} cert={cert} />
         {!paused && (
           <CertNotices cert={cert} live={richUptime ? null : live} hasSilentAlert={hasSilentAlert} hasMailFailure={hasMailFailure}

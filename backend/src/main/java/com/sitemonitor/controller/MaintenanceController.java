@@ -17,6 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -287,6 +288,15 @@ public class MaintenanceController {
         int minutes = body.get("minutes") instanceof Number n ? Math.max(1, n.intValue()) : 60;
         MaintenanceWindow w = new MaintenanceWindow();
         w.setName(blank(body.get("name")) ? "Ad-hoc bakım" : body.get("name").toString().trim());
+        // İ1 madde 1 (2026-12-03): tek tıkla bakımın isteğe bağlı notu — eski istemci göndermez (null kalır, bugünkü gibi)
+        if (!blank(body.get("description"))) {
+            String d = body.get("description").toString().strip();
+            if (d.length() > QUICK_DESCRIPTION_MAX)
+                throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("description",
+                        com.sitemonitor.util.Msg.t("Not en fazla " + QUICK_DESCRIPTION_MAX + " karakter olabilir",
+                                "The note can be at most " + QUICK_DESCRIPTION_MAX + " characters"));
+            w.setDescription(d);
+        }
         boolean all = body.get("allMonitors") instanceof Boolean b && b;
         w.setAllMonitors(all);
         if (!all) w.setTargetsJson(serializeTargets(body.get("targets")));
@@ -308,6 +318,134 @@ public class MaintenanceController {
         monitorHistory.record(MonitorHistoryService.MAINTENANCE, saved.getId(), saved.getName(), saved.getTeamId(),
                 MonitorHistoryService.CREATE, null, AuditDiff.snapshot(saved, MAINTENANCE_FIELDS), "Hemen başlatıldı", session);
         return ok(Map.of("data", dto(saved, Instant.now()), "message", "Maintenance started"));
+    }
+
+    /** Tek tıkla bakım notunun üst sınırı. */
+    static final int QUICK_DESCRIPTION_MAX = 500;
+    /** Önizleme: bir istekteki en çok hedef anahtarı ve listelenen etkilenen izleme sayısı. */
+    static final int PREVIEW_MAX_KEYS = 20, PREVIEW_MAX_AFFECTED = 50, PREVIEW_SCAN_MAX = 500;
+
+    /**
+     * Tek tıkla bakım ÖNİZLEMESİ (İ1 madde 1, 2026-12-03) — salt okunur, hiçbir şey yazmaz (denetlenmez). İzleme kartı / ayrıntı
+     * penceresi / alarm penceresinin "Bakıma al" düğmesi bunu sorar:
+     * <ul>
+     *   <li>{@code can_start}: {@code POST /quick} bu hedefleri KABUL EDER mi — aynı kapı ({@code maintenance.manage/edit} +
+     *       {@link #requireWindowScope}, süre kontrolü dışında); değilse {@code reason} = {@code permission} | {@code scope}
+     *       ve sunucunun metni. Yeni bir ayrıcalıklı yol yoktur: başlatma yine {@code /quick}'ten geçer.</li>
+     *   <li>{@code max_minutes}: rol tavanı (kapsamlı 7 gün, global 30 gün).</li>
+     *   <li>{@code affected}: bakım ANAHTAR bazlı olduğundan bu hedefteki HER izleme de susar — okuyucunun görebildikleri
+     *       ({@link SessionScope#canViewMonitoring}), en çok {@value #PREVIEW_MAX_AFFECTED}; görülemeyenler yalnız
+     *       {@code hidden_count} olarak (adı sızmaz). Okunamazsa {@code affected: null} + {@code affected_error}.</li>
+     *   <li>{@code active}: bu anahtarları şu an susturan görünür pencereler ({@code can_end}: "bitir"in göndereceği istek
+     *       gerçekten geçer mi — {@link #canEndNow}).</li>
+     * </ul>
+     * Kapı: {@code maintenance.view/view}. Hedef yok → 400 {@code targets}.
+     */
+    @PostMapping("/quick/preview")
+    public ResponseEntity<Map<String, Object>> quickPreview(@RequestBody Map<String, Object> body, HttpSession session) {
+        permissionService.require(session, "maintenance.view", "view");
+        String targetsJson = serializeTargets(body == null ? null : body.get("targets"));
+        List<String> keys = MaintenanceService.targetKeys(targetsJson).stream()
+                .filter(k -> k != null && !k.isBlank()).distinct().toList();
+        if (keys.isEmpty() || keys.size() > PREVIEW_MAX_KEYS)
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("targets",
+                    com.sitemonitor.util.Msg.t("En az bir, en çok " + PREVIEW_MAX_KEYS + " hedef seçin",
+                            "Choose at least one and at most " + PREVIEW_MAX_KEYS + " targets"));
+        boolean global = SessionScope.isGlobalAdmin(session);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("keys", keys);
+        out.put("max_minutes", global ? MAX_MINUTES_GLOBAL : MAX_MINUTES_SCOPED);
+        boolean canManagePerm = permissionService.allows(session, "maintenance.manage", "edit");
+        if (!canManagePerm) {
+            out.put("can_start", false);
+            out.put("reason", "permission");
+        } else {
+            MaintenanceWindow probe = new MaintenanceWindow();
+            probe.setAllMonitors(false);
+            probe.setTargetsJson(targetsJson);
+            probe.setDurationMinutes(1);
+            try {
+                requireWindowScope(probe, session);
+                out.put("can_start", true);
+            } catch (SecurityException e) {
+                out.put("can_start", false);
+                out.put("reason", "scope");
+                out.put("message", e.getMessage());
+            }
+        }
+        try {
+            List<com.sitemonitor.service.AlertKeyOwnershipService.KeyMonitor> rows = targetOwnership.monitorsOn(keys, PREVIEW_SCAN_MAX);
+            List<Map<String, Object>> affected = new ArrayList<>();
+            int hidden = 0;
+            for (var m : rows) {
+                if (!SessionScope.canViewMonitoring(session, m.teamId())) { hidden++; continue; }
+                if (affected.size() >= PREVIEW_MAX_AFFECTED) continue;
+                Map<String, Object> a = new LinkedHashMap<>();
+                a.put("type", m.type());
+                a.put("id", m.id());
+                a.put("name", m.name());
+                a.put("target", m.key());
+                affected.add(a);
+            }
+            out.put("affected", affected);
+            out.put("affected_total", rows.size() - hidden);
+            out.put("hidden_count", hidden);
+            out.put("affected_capped", rows.size() >= PREVIEW_SCAN_MAX);
+        } catch (RuntimeException e) {
+            log.warn("Bakım önizlemesi etkilenen izlemeleri okuyamadı: {}", e.getClass().getSimpleName());
+            out.put("affected", null);
+            out.put("affected_error", true);
+        }
+        Instant nowI = Instant.now();
+        Set<String> keySet = new HashSet<>(keys);
+        List<Map<String, Object>> active = new ArrayList<>();
+        for (MaintenanceWindow w : repo.findByActiveTrue()) {
+            if (!canSeeWindow(session, w.getTeamId(), w.getAllMonitors())) continue;
+            Instant end = maintenanceService.activeEndAt(w, nowI);
+            if (end == null) continue;
+            boolean covers = Boolean.TRUE.equals(w.getAllMonitors())
+                    || MaintenanceService.targetKeys(w.getTargetsJson()).stream().anyMatch(keySet::contains);
+            if (!covers) continue;
+            Map<String, Object> a = new LinkedHashMap<>();
+            a.put("id", w.getId());
+            a.put("name", w.getName());
+            a.put("start_at", w.getStartAt());
+            a.put("end_at", ISO.format(end));
+            a.put("recurrence", w.getRecurrence() == null ? "NONE" : w.getRecurrence());
+            a.put("all_monitors", Boolean.TRUE.equals(w.getAllMonitors()));
+            a.put("can_end", canEndNow(w, session, canManagePerm, nowI));
+            active.add(a);
+            if (active.size() >= 20) break;
+        }
+        out.put("active", active);
+        return ok(Map.of("data", out));
+    }
+
+    /**
+     * "Bakımı şimdi bitir" bu okuyucu için GERÇEKTEN geçer mi (İ1 inceleme L2, 2026-12-03) — istemcinin göndereceği isteğin
+     * kapısının aynısı ({@code quickMaintenanceModel.endNowPlan}): tekrarlayan pencere DURAKLATILIR ({@code PUT /{id}/toggle}
+     * → {@link #requireManageable} yeter); tek seferlik pencere KISALTILIR ({@code PUT /{id}} ile süre = geçen dakika, en az 1)
+     * → {@link #requireManageable} + sonucun {@link #requireWindowScope}'u (tüm izlemeler, başka takımın da sahip olduğu hedef,
+     * kapsamlı süre tavanı). Hiçbir şey yazılmaz; okuma hatası "bitiremez" sayılır (düğme 403 alacak bir isteği önermez).
+     */
+    private boolean canEndNow(MaintenanceWindow w, HttpSession session, boolean canManagePerm, Instant now) {
+        if (!canManagePerm || !SessionScope.canManage(session, w.getTeamId())) return false;
+        String rec = w.getRecurrence();
+        if (rec != null && !rec.isBlank() && !"NONE".equalsIgnoreCase(rec.trim())) return true;
+        Instant start = MaintenanceService.startInstant(w.getStartAt());
+        long elapsed = start == null ? 1 : Math.max(1, Duration.between(start, now).toMinutes());
+        MaintenanceWindow probe = new MaintenanceWindow();
+        probe.setAllMonitors(w.getAllMonitors());
+        probe.setTargetsJson(w.getTargetsJson());
+        probe.setDurationMinutes((int) Math.min(Integer.MAX_VALUE, elapsed));
+        try {
+            requireWindowScope(probe, session);
+            return true;
+        } catch (SecurityException | IllegalArgumentException e) {
+            return false;
+        } catch (RuntimeException e) {
+            return false;   // kapsam okunamadı (ör. sahip sorgusu düştü) → istek 403/503 alabilir, önerme
+        }
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────────

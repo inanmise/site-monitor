@@ -123,6 +123,9 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.userpush.critical-bypass-cap", "userpush",   Type.BOOL),
         // Zamana bağlı eskalasyon adımı kişiye push da gönderir (2026-10-04, onaylı öneri 6; vars. AÇIK, adım yoksa etkisiz).
         new Setting("site.monitor.escalation.step-push-enabled", "userpush",   Type.BOOL),
+        // Sahiplenme bildirimi (İ1 madde 4, 2026-12-03): biri alarmı sahiplenince o alarmın push'unu almış diğer kişilere kısa
+        // push. VARSAYILAN KAPALI; kurum geneli → GLOBAL_ONLY (aşağıda). Anahtar: UserPushService.ACK_NOTICE_KEY.
+        new Setting("site.monitor.userpush.ack-notice",          "userpush",   Type.BOOL),
         // İngilizce push şablonları + başlık (2026-10-04, onaylı öneri 5): push dili İngilizce olan kişiye bunlar gider;
         // boşsa gömülü İngilizce varsayılan (PushI18n.DEFAULT_TEMPLATES_EN) / Türkçe başlık. Yer tutucular Türkçeyle aynı.
         new Setting("site.monitor.userpush.title.en",            "userpush",   Type.STRING),
@@ -186,6 +189,9 @@ public final class AppSettingsCatalog {
         // izlemenin detayından açılır). Kapalı = öğrenen bant hiç çalışmaz, SLOW hattı sabit eşikle birebir eskisi gibi.
         // CANLI (BaselineService, 30 sn yapılandırma yenilemesi); kurum geneli → GLOBAL_ONLY (aşağıda). Anahtar: BaselineService.KEY_ENABLED.
         new Setting("site.monitor.baseline.enabled",             "monitoring", Type.BOOL),
+        // İ1 madde 6 (2026-12-03): alarm e-postası / push / 7/24 postası / merkezi akışta arıza sınıfı + ilk adım. VARSAYILAN
+        // KAPALI (kapalı = bildirimler bayt bayt bugünkü); kurum geneli → GLOBAL_ONLY (aşağıda). Anahtar: FailureClassText.KEY.
+        new Setting("site.monitor.notify.failure-class",         "monitoring", Type.BOOL),
         new Setting("site.monitor.http.rdap-base-url",           "monitoring", Type.STRING),
         // Sayfa Bütünlüğü (9. tür) — alarm aç/kapa + kaynak-doğrulama eşzamanlılığı (nezaket + tek-pod yük).
         new Setting("site.monitor.page.alert-enabled",           "monitoring", Type.BOOL),
@@ -463,6 +469,12 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.oncall-routine.push-reminders",    "oncall-routine", Type.BOOL),
         new Setting("site.monitor.oncall-routine.completion-notice", "oncall-routine", Type.BOOL),
         new Setting("site.monitor.oncall-routine.handover-notice",   "oncall-routine", Type.BOOL),
+        // Sertifika izleme (2026-12-03, S1 "bitişi kaçırmama") — Ayarlar → Genel → Sertifika izleme. Hepsi varsayılan KAPALI
+        // (kapalıyken çıktı birebir aynı); kurum geneli karar → GLOBAL_ONLY (aşağıda).
+        new Setting("site.monitor.cert.unreachable-level-from-last-known", "cert-expiry", Type.BOOL),
+        new Setting("site.monitor.cert.interval-tighten",                 "cert-expiry", Type.BOOL),
+        new Setting("site.monitor.cert.intermediate-notice",              "cert-expiry", Type.BOOL),
+        new Setting("site.monitor.cert.intermediate-notice-days",         "cert-expiry", Type.INT),
         new Setting("site.monitor.tls-grade.drop-notify",           "tls-grade", Type.BOOL),
         new Setting("site.monitor.tls-grade.drop-notify-min-grade", "tls-grade", Type.ENUM, java.util.List.of("A", "B", "C", "D", "F")),
         // Kendi kendini izleme (2026-10-11) — Ayarlar → Genel → Kendi kendini izleme. Aralıklar WatchdogSettings.validate;
@@ -683,6 +695,7 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.weekly-report.mail-retention-days", "retention", Type.INT),
         new Setting("site.monitor.weekly-availability.retention-days", "retention", Type.INT),
         new Setting("site.monitor.oncall.weekly-notice.retention-days", "retention", Type.INT),   // haftalık nöbet bildirimi kaydı (2026-11-15)
+        new Setting("site.monitor.cert.intermediate-notice.retention-days", "retention", Type.INT),   // ara sertifika bildirim kaydı, bitişten sonra (2026-12-03, S1 M4)
         new Setting("site.monitor.oncall-routine.retention-days", "retention", Type.INT),   // nöbet rutini günleri / görevleri / sorunları / geçmişi (2026-11-26)
         new Setting("site.monitor.tech-error-report.note-image-unlinked-retention-days", "retention", Type.INT),   // kanal notunda kullanılmayan görseller (2026-11-20)
         new Setting("site.monitor.cert-note-revision.retention-days", "retention", Type.INT),
@@ -745,6 +758,11 @@ public final class AppSettingsCatalog {
      * Kapı: {@code SettingsScopedAdminGateTest}.
      */
     public static final java.util.Set<String> GLOBAL_ONLY = withRetentionKeys(java.util.Set.of(
+        // Sertifika izleme (2026-12-03, S1): bütün takımların alarm düzeyini, kontrol sıklığını ve bildirimlerini etkiler
+        "site.monitor.cert.unreachable-level-from-last-known",
+        "site.monitor.cert.interval-tighten",
+        "site.monitor.cert.intermediate-notice",
+        "site.monitor.cert.intermediate-notice-days",
         // Haftalık rapor iade süresi (2026-11-26, P4): bütün takımların düzenleme penceresini genişletir — kurum geneli karar
         "site.monitor.weekly-report.rejected-edit-days",
         // Kendi kendini izleme alıcıları / kanalları (2026-10-11): sistem sağlığı bildirimini kime gideceği global karar
@@ -881,6 +899,9 @@ public final class AppSettingsCatalog {
         "site.monitor.eval-state.read-enabled",
         // 2026-11-12: dinamik taban çizgisi ana anahtarı — tüm izlemelerin öğrenen-bant değerlendirmesini açar/kapar; kurum geneli.
         "site.monitor.baseline.enabled",
+        // 2026-12-03 (İ1): arıza sınıfı bildirimde ve sahiplenme bildirimi — kurum geneli bildirim içeriği / alıcı kararı.
+        "site.monitor.notify.failure-class",
+        "site.monitor.userpush.ack-notice",
         // 2026-10-29 (çok pod Sürüm 3-3): dağıtık kontroller — TÜM pod'ların kontrol yükünü ve iş yerleşimini belirler.
         "site.monitor.checks.distributed.enabled",
         "site.monitor.checks.distributed.types",

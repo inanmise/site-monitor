@@ -82,7 +82,7 @@ const STATUS_OPTIONS = ['SENT', 'FAILED', 'PENDING', 'RATE_LIMITED', 'CIRCUIT_OP
 const TRIGGERS = ['OPEN', 'ESCALATION', 'RE_ALERT', 'RESOLVE', 'RESEND', 'WEAK_ALGO', 'WEEKLY_REPORT', 'TEST',
   'STORM', 'STORM_RESOLVED', 'SCRIPTED_DISABLED', 'DOMAIN_EXPIRY_REMINDER', 'OVERFLOW_SUMMARY', 'ESCALATION_STEP',
   'TECH_ERROR_REMINDER', 'TECH_ERROR_APPROVAL', 'TECH_ERROR_APPROVAL_REMINDER', 'TECH_ERROR_DECISION', 'TECH_ERROR_SENT',
-  'TECH_ERROR_SEND_FAILED', 'TLS_GRADE_DROP', 'ONCALL_WEEKLY', 'ACK_EXPIRED',
+  'TECH_ERROR_SEND_FAILED', 'TLS_GRADE_DROP', 'CERT_INTERMEDIATE_EXPIRY', 'ONCALL_WEEKLY', 'ACK_EXPIRED', 'ACK',
   'ONCALL_ROUTINE_DONE', 'ONCALL_ROUTINE_REMINDER', 'ONCALL_ROUTINE_HANDOVER', 'ONCALL_ROUTINE_SHARE',
   'ONCALL_ROUTINE_SHARE_REMINDER', 'ONCALL_ROUTINE_PROBLEM_RESOLVED', 'ONCALL_ROUTINE_PROBLEM_REPLY',
   'ONCALL_ROUTINE_PROBLEM_ASSIGNED']   // 2026-12-02: Kişiye bildir · 2026-11-26: Nöbet Rutinleri · 20.165.1: TLS notu düşüş bildirimi (UIA-C4); 2026-10-04; 2026-10-17: teknik hata raporu hatırlatması; 2026-10-18: onay / karar / gönderim push'ları   // WEAK_ALGO: rapor 'takıma bildir' (2026-09-12); WEEKLY_REPORT: onay → takıma (2026-09-13)
@@ -1087,6 +1087,11 @@ export default function UserPushSettings() {
             onChange={(v) => setSettings((s) => ({ ...s, [STEP_PUSH_KEY]: v ? 'true' : 'false' }))}
             label={t('userpush.stepPush')} helpKey="help.set.site.monitor.escalation.step-push-enabled" />
           <p className="m-0 text-xs text-muted-foreground">{t('userpush.stepPushHint')}</p>
+          {/* Sahiplenme bildirimi (İ1 madde 4, 2026-12-03) — VARSAYILAN KAPALI, GLOBAL_ONLY (kapsamlı yöneticiye salt okunur) */}
+          <ToggleRow className="mt-2" touch checked={val('ack-notice', 'false') === 'true'} disabled={roKey('ack-notice')}
+            onChange={(v) => setVal('ack-notice', v ? 'true' : 'false')}
+            label={t('userpush.ackNotice')} helpKey="help.set.site.monitor.userpush.ack-notice" />
+          <p className="m-0 text-xs text-muted-foreground" data-slot="userpush-ack-notice-hint">{t('userpush.ackNoticeHint')}</p>
         </Section>
 
         {/* ── Haftalık rapor onayı (2026-09-13): takıma + müdüre push; e-posta ile aynı anda ── */}

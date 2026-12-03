@@ -124,6 +124,23 @@ class UserPushSettingsScopeTest {
     }
 
     @Test
+    @DisplayName("İ1 madde 4: sahiplenme bildirimi anahtarı sayfaya gelir, global yöneticide kaydedilir; müdürde salt okunur, değişmemişi düşer")
+    @SuppressWarnings("unchecked")
+    void ackNoticeKeyReadAndSaved() {
+        String ack = "site.monitor.userpush.ack-notice";
+        stored.put(ack, "false");
+        assertThat((Map<String, Object>) data(session(false)).get("settings")).containsEntry(ack, "false");
+        assertThat((List<String>) data(session(true)).get("read_only_keys")).contains(ack);
+
+        controller.saveSettings(new LinkedHashMap<>(Map.of(ack, "true")), session(false));
+        assertThat(savedMap()).containsEntry(ack, "true");
+
+        org.mockito.Mockito.clearInvocations(settings);
+        controller.saveSettings(new LinkedHashMap<>(Map.of(ack, "false", "site.monitor.userpush.title", "SM")), session(true));
+        assertThat(savedMap()).doesNotContainKey(ack).containsKey("site.monitor.userpush.title");
+    }
+
+    @Test
     @DisplayName("global yönetici: başlık listesi her kayıtta eskisi gibi yazılır (davranış aynı)")
     void globalSaveUnchanged() {
         controller.saveSettings(new LinkedHashMap<>(Map.of(HEADERS, List.of())), session(false));

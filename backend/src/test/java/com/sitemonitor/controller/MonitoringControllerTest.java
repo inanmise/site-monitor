@@ -2240,6 +2240,98 @@ class MonitoringControllerTest {
         }
     }
 
+    @Test
+    @DisplayName("İ1 madde 5: TÜM türlerin grafiğinde alarm dönemleri (yalnız alerts.read ile — yoksa anahtar yok) + değişiklik işaretleri; sertifika serisi değişmez")
+    void responseSeries_alarmPeriodsAndChanges_allTypes() throws Exception {
+        List<Object[]> raw = List.<Object[]>of(new Object[]{ "2026-08-06T10:05:00", 100L, true });
+        record T(String key, Long team, Runnable setup, String url, String kind) {}
+        var kw = new com.sitemonitor.model.KeywordMonitor();  kw.setId(1L); kw.setUrl("https://k.example.com"); kw.setTeamId(1L);
+        var pg = new com.sitemonitor.model.PingMonitor();     pg.setId(1L); pg.setHost("p.example.com"); pg.setTeamId(1L);
+        var hm = new com.sitemonitor.model.HttpMonitor();     hm.setId(1L); hm.setUrl("https://h.example.com"); hm.setTeamId(1L);
+        var pm = new com.sitemonitor.model.PageMonitor();     pm.setId(1L); pm.setUrl("https://pg.example.com"); pm.setTeamId(1L);
+        var sm = new com.sitemonitor.model.ScriptedMonitor(); sm.setId(1L); sm.setName("Giriş akışı"); sm.setTeamId(1L);
+        var psm = new com.sitemonitor.model.PageSpeedMonitor(); psm.setId(1L); psm.setUrl("https://ps.example.com"); psm.setTeamId(1L);
+        com.sitemonitor.model.PortMonitor pom = new com.sitemonitor.model.PortMonitor();
+        pom.setId(1L); pom.setHost("po.example.com"); pom.setPort(443); pom.setTeamId(1L); pom.setActive(true); pom.setStandalone(true);
+        com.sitemonitor.model.DnsMonitor dmo = new com.sitemonitor.model.DnsMonitor();
+        dmo.setId(1L); dmo.setDomain("d.example.com"); dmo.setRecordType("A"); dmo.setTeamId(1L); dmo.setActive(true); dmo.setStandalone(true);
+        var dqm = new com.sitemonitor.model.DbQueryMonitor(); dqm.setId(1L); dqm.setTeamId(1L); dqm.setName("Sipariş kuyruğu");
+        var hbm = new com.sitemonitor.model.HeartbeatMonitor(); hbm.setId(1L); hbm.setTeamId(1L); hbm.setName("Gece yedeği");
+        List<T> types = List.of(
+                new T("https://k.example.com", 1L, () -> { when(keywordMonitorRepo.findById(1L)).thenReturn(Optional.of(kw));
+                    when(keywordResultRepo.responseSeriesRaw(eq(1L), anyString(), anyString(), anyInt())).thenReturn(raw); },
+                        "/api/monitoring/keyword/1/response-series", "KEYWORD"),
+                new T("p.example.com", 1L, () -> { when(pingMonitorRepo.findById(1L)).thenReturn(Optional.of(pg));
+                    when(pingCheckRepo.responseSeriesRaw(eq(1L), anyString(), anyString(), anyInt())).thenReturn(raw); },
+                        "/api/monitoring/ping/1/response-series", "PING"),
+                new T("po.example.com", 1L, () -> { when(portMonitorRepo.findById(1L)).thenReturn(Optional.of(pom));
+                    when(portCheckRepo.responseSeriesRaw(eq(1L), anyString(), anyString(), anyInt())).thenReturn(raw); },
+                        "/api/monitoring/port/1/response-series", "PORT"),
+                new T("d.example.com", 1L, () -> { when(dnsMonitorRepo.findById(1L)).thenReturn(Optional.of(dmo));
+                    when(dnsRecordRepo.responseSeriesRaw(eq(1L), anyString(), anyString(), anyInt())).thenReturn(raw); },
+                        "/api/monitoring/dns/1/response-series", "DNS"),
+                new T("https://h.example.com", 1L, () -> { when(httpMonitorRepo.findById(1L)).thenReturn(Optional.of(hm));
+                    when(httpCheckRepo.responseSeriesRaw(eq(1L), anyString(), anyString(), anyInt())).thenReturn(raw); },
+                        "/api/monitoring/http/1/response-series", "HTTP"),
+                new T("https://pg.example.com", 1L, () -> { when(pageMonitorRepo.findById(1L)).thenReturn(Optional.of(pm));
+                    when(pageCheckRepo.responseSeriesRaw(eq(1L), anyString(), anyString(), anyInt())).thenReturn(raw); },
+                        "/api/monitoring/page/1/response-series", "PAGE"),
+                new T("Giriş akışı", 1L, () -> { when(scriptedMonitorRepo.findById(1L)).thenReturn(Optional.of(sm));
+                    when(scriptedCheckRepo.responseSeriesRaw(eq(1L), anyString(), anyString(), anyInt())).thenReturn(raw); },
+                        "/api/monitoring/scripted/1/response-series", "SCRIPTED"),
+                new T("https://ps.example.com", 1L, () -> { when(pageSpeedMonitorRepo.findById(1L)).thenReturn(Optional.of(psm));
+                    when(pageSpeedCheckRepo.seriesRaw(eq(1L), anyString(), anyString(), anyInt())).thenReturn(List.<Object[]>of(
+                            new Object[]{ "2026-08-06T10:05:00", 100, 30, 2048L, 12, true })); },
+                        "/api/monitoring/pagespeed/1/response-series", "PAGESPEED"),
+                new T("Sipariş kuyruğu", 1L, () -> { when(dbQueryMonitorRepo.findById(1L)).thenReturn(Optional.of(dqm));
+                    when(dbQueryCheckRepo.seriesRaw(eq(1L), anyString(), anyString(), anyInt())).thenReturn(List.<Object[]>of(
+                            new Object[]{ "2026-08-06T10:05:00", 100, 3, 1.5, true, "OK" })); },
+                        "/api/monitoring/dbquery/1/response-series", "DBQUERY"),
+                new T("Gece yedeği", 1L, () -> { when(heartbeatMonitorRepo.findById(1L)).thenReturn(Optional.of(hbm));
+                    when(heartbeatEventRepo.seriesRaw(eq(1L), anyString(), anyString(), anyInt())).thenReturn(List.<Object[]>of(
+                            new Object[]{ "2026-08-06T10:05:00", 100L, true, "SUCCESS" })); },
+                        "/api/monitoring/heartbeat/1/response-series", "HEARTBEAT"));
+        // Tür sayısı = sertifika dışındaki response-series uçları (yeni tür eklenince buraya da girmeli)
+        long idKeyed = java.util.Arrays.stream(MonitoringController.class.getDeclaredMethods())
+                .map(m -> m.getAnnotation(org.springframework.web.bind.annotation.GetMapping.class))
+                .filter(java.util.Objects::nonNull).flatMap(a -> java.util.Arrays.stream(a.value()))
+                .filter(p -> p.endsWith("/response-series") && !p.startsWith("/uptime")).count();
+        assertThat(types).hasSize((int) idKeyed);
+
+        for (T t : types) {
+            t.setup().run();
+            com.sitemonitor.model.AlertEvent ev = new com.sitemonitor.model.AlertEvent();
+            ev.setDomain(t.key()); ev.setAlertType("X_DOWN"); ev.setAlertLevel("CRITICAL"); ev.setTeamId(t.team());
+            ev.setCreatedAt("2026-08-06T09:00:00"); ev.setResolved(true); ev.setResolvedAt("2026-08-06T09:30:00");
+            ev.setContextJson("{\"monitor_id\":1,\"team_id\":1,\"standalone\":true}");
+            when(alertEventRepo.findOverlappingNewest(eq(t.key()), any(), anyString(), anyString(), any())).thenReturn(List.of(ev));
+            when(changeLogRepo.changeMarks(eq(t.kind()), eq(1L), anyString(), anyString(), anyInt()))
+                    .thenReturn(List.<Object[]>of(new Object[]{ "2026-08-06T08:00:00", "UPDATE", "{\"name\":{\"from\":\"a\",\"to\":\"b\"}}" }));
+            when(permissionService.allows(any(jakarta.servlet.http.HttpSession.class), eq("alerts.read"), eq("view"))).thenReturn(true);
+            mvc.perform(get(t.url() + "?days=7").session(session("ADMIN")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.series[0].ts").isString())
+                    .andExpect(jsonPath("$.data.alarms.length()").value(1))
+                    .andExpect(jsonPath("$.data.alarms[0].from").value("2026-08-06T09:00:00"))
+                    .andExpect(jsonPath("$.data.alarms[0].to").value("2026-08-06T09:30:00"))
+                    .andExpect(jsonPath("$.data.changes[0].event").value("UPDATE"))
+                    .andExpect(jsonPath("$.data.changes[0].fields[0]").value("name"));
+            when(permissionService.allows(any(jakarta.servlet.http.HttpSession.class), eq("alerts.read"), eq("view"))).thenReturn(false);
+            mvc.perform(get(t.url() + "?days=7").session(session("ADMIN")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.alarms").doesNotExist())
+                    .andExpect(jsonPath("$.data.changes[0].event").value("UPDATE"));
+        }
+        // Sertifika serisi: olay katmanı eklenmez (Erişilebilirlik / sertifika bu pakette yok)
+        when(inventoryRepo.findByDomain("a.com")).thenReturn(Optional.of(inv("a.com")));
+        when(certCheckRepo.responseSeriesRaw(eq("a.com"), anyString(), anyString(), anyInt())).thenReturn(raw);
+        when(permissionService.allows(any(jakarta.servlet.http.HttpSession.class), eq("alerts.read"), eq("view"))).thenReturn(true);
+        mvc.perform(get("/api/monitoring/uptime/a.com/ssl/response-series?days=7").session(session("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.alarms").doesNotExist())
+                .andExpect(jsonPath("$.data.changes").doesNotExist());
+    }
+
     // ── Sertifika yanıt süresi serisi (dashboard kartı → Grafik sekmesi) ──────────
 
     @Test
@@ -6234,6 +6326,37 @@ class MonitoringControllerTest {
     }
 
     @Test
+    @DisplayName("S1 inceleme L11: alan adı izlemesi oluşturulunca / silinince kayıt alanı kapsamı önbelleği bu pod'da düşer "
+            + "(az önce oluşturulan izleme 'izlenmiyor' görünmez); kapsam servisi atarsa kayıt yine başarılı")
+    void createDeleteDomain_invalidatesRegistrableCoverage() throws Exception {
+        MonitoringController controller = org.springframework.test.util.AopTestUtils.getTargetObject(
+                applicationContext.getBean(MonitoringController.class));
+        com.sitemonitor.service.RegistrableCoverageService cov =
+                org.mockito.Mockito.mock(com.sitemonitor.service.RegistrableCoverageService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "registrableCoverage", cov);
+        try {
+            when(domainMonitorRepo.existsDuplicate(anyString(), any(), any())).thenReturn(false);
+            when(publicSuffixService.registrableDomain(anyString())).thenReturn("x.example.com");
+            when(domainMonitorRepo.save(any(com.sitemonitor.model.DomainMonitor.class)))
+                    .thenAnswer(a -> { com.sitemonitor.model.DomainMonitor d = a.getArgument(0); d.setId(91L); return d; });
+            mvc.perform(post("/api/monitoring/domain").session(session("ADMIN"))
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content("{\"groupName\":\"Grup A\",\"tags\":\"t\",\"domain\":\"x.example.com\",\"teamId\":1}"))
+                    .andExpect(status().isOk());
+            verify(cov, org.mockito.Mockito.times(1)).invalidate();
+
+            var m = new com.sitemonitor.model.DomainMonitor();
+            m.setId(5L); m.setDomain("ornek.com.tr"); m.setTeamId(3L);
+            when(domainMonitorRepo.findById(5L)).thenReturn(Optional.of(m));
+            org.mockito.Mockito.doThrow(new IllegalStateException("boom")).when(cov).invalidate();
+            mvc.perform(delete("/api/monitoring/domain/5").session(session("ADMIN"))).andExpect(status().isOk());
+            verify(cov, org.mockito.Mockito.times(2)).invalidate();
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(controller, "registrableCoverage", null);
+        }
+    }
+
+    @Test
     @DisplayName("inceleme 7: paylaşımla oluşturulan alan adı izlemesi kritik gün eşiğini AYAR varsayılanıyla kaydeder (sınıf varsayılanı 7 değil); "
             + "farklı değer 403; kendi takımında serbest")
     void createDomain_inGrantTeam_criticalDaysUsesSettingDefault() throws Exception {
@@ -8498,6 +8621,8 @@ class MonitoringControllerTest {
         @DisplayName("grafik: aralıktaki alarm dönemleri (yalnız bu izlemenin — sahiplik) eskiden yeniye + değişiklik işaretleri (yalnız alan ADLARI, değer yok)")
         void seriesAlarmsAndChanges() throws Exception {
             var mon = dbqMonitor(95L, 1L, 5L);
+            // İ1 madde 5 (2026-12-03): alarm dönemleri yalnız alarm okuma izniyle
+            when(permissionService.allows(any(jakarta.servlet.http.HttpSession.class), eq("alerts.read"), eq("view"))).thenReturn(true);
             when(dbQueryMonitorRepo.findById(95L)).thenReturn(Optional.of(mon));
             when(dbQueryCheckRepo.seriesRaw(eq(95L), anyString(), anyString(), anyInt())).thenReturn(List.of());
             com.sitemonitor.model.AlertEvent open = new com.sitemonitor.model.AlertEvent();
@@ -8543,6 +8668,7 @@ class MonitoringControllerTest {
         @DisplayName("grafik: alarm / değişiklik okunamazsa alan null (uydurma boş liste değil), seri yine döner")
         void seriesMarksUnreadable() throws Exception {
             var mon = dbqMonitor(96L, 1L, 5L);
+            when(permissionService.allows(any(jakarta.servlet.http.HttpSession.class), eq("alerts.read"), eq("view"))).thenReturn(true);
             when(dbQueryMonitorRepo.findById(96L)).thenReturn(Optional.of(mon));
             when(dbQueryCheckRepo.seriesRaw(eq(96L), anyString(), anyString(), anyInt())).thenReturn(List.of());
             when(alertEventRepo.findOverlappingNewest(anyString(), any(), anyString(), anyString(), any())).thenThrow(new IllegalStateException("db"));

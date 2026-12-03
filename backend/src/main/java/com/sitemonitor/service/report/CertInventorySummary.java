@@ -81,6 +81,14 @@ final class CertInventorySummary {
             if (days != null && r.getDomain() != null) {
                 Cert c = new Cert(r.getDomain(), team, r.getTier(), days, istDate(d.getNotAfter()), issuer, statusText(d));
                 (days <= 30 ? upcoming : later).add(c);
+            } else if (err && r.getDomain() != null && d.getLastKnownDays() != null) {
+                // Ulaşılamayan uç (2026-12-03, S1 madde 1): son başarılı kontrolde görülen sertifikanın bitişi — kova sayıları
+                // değişmez (bilinmeyen), satır "son görülen" der ve görüldüğü günü yazar (bayat bilgi taze gibi gösterilmez).
+                int lk = d.getLastKnownDays();
+                String seen = istDate(d.getLastKnownSeenAt());
+                Cert c = new Cert(r.getDomain(), team, r.getTier(), lk, istDate(d.getLastKnownNotAfter()), issuer,
+                        CertInventoryMail.LAST_KNOWN_STATUS + (seen == null ? "" : " (" + seen + " tarihinde görüldü)"));
+                (lk <= 30 ? upcoming : later).add(c);
             }
         }
 

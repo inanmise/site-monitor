@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertOctagon, AlertTriangle, BookOpenText, CalendarClock, Clock, Download, FileDown, FolderOpen, Hourglass, Layers,
-  Link2Off, ListFilter, RefreshCw, ShieldCheck, Tag, Users,
+  Link2Off, ListFilter, PlayCircle, RefreshCw, ShieldCheck, Tag, Users,
 } from 'lucide-react'
 import { api, formatDate, formatDateOnly, localDayKey } from '../api/client'
 import { useT } from '../i18n/index.jsx'
@@ -27,8 +27,8 @@ import AdviceCard from './renewal/AdviceCard.jsx'
 import AdviceTable from './renewal/AdviceTable.jsx'
 import AdviceToolbar from './renewal/AdviceToolbar.jsx'
 import {
-  CODES, NONE, SORT_KEYS, STAT_KEYS, facetOptions, filterAdvice, fingerprintCounts, isShared, joinList, parseList,
-  sortAdvice, summarise, tagFacetOptions,
+  CODES, NONE, SORT_KEYS, STAT_KEYS, facetOptions, filterAdvice, fingerprintCounts, hasRenewBy, isShared, joinList, parseList,
+  renewByOf, sortAdvice, summarise, tagFacetOptions,
   reconcilePlanOverrides,
 } from './renewal/renewalModel.js'
 import { Badge } from '@/components/shadcn/badge'
@@ -92,7 +92,15 @@ export default function RenewalAdvice({ onSelectDomain, canPlanRow }) {
   // bilinmeyen kodda sunucu metni kalır.
   const adviceText = useCallback((a) => {
     const n = a.days_remaining == null ? '' : Math.abs(a.days_remaining)
-    const msg = t(`renewal.msg.${a.code}`, n), act = t(`renewal.act.${a.code}`, n)
+    let msg = t(`renewal.msg.${a.code}`, n)
+    const act = t(`renewal.act.${a.code}`, n)
+    // Ulaşılamayan uç + son görülen sertifika (2026-12-03, S1 madde 1): gün ve görüldüğü gün metne girer
+    if (a.code === 'UNREACHABLE' && Number.isFinite(a.last_known_days)) {
+      const lk = a.last_known_days
+      const key = lk < 0 ? 'renewal.msg.UNREACHABLE_LK_EXPIRED' : lk === 0 ? 'renewal.msg.UNREACHABLE_LK_TODAY' : 'renewal.msg.UNREACHABLE_LK'
+      const seen = a.last_known_seen_at ? formatDateOnly(a.last_known_seen_at) : '—'
+      msg = lk === 0 ? t(key, seen) : t(key, Math.abs(lk), seen)
+    }
     return { message: msg.startsWith('renewal.msg.') ? a.message : msg, action: act.startsWith('renewal.act.') ? a.action : act }
   }, [t])
   const codeLabel = useCallback((c) => { const k = `renewal.code.${c}`; const v = t(k); return v === k ? c : v }, [t])
@@ -171,6 +179,8 @@ export default function RenewalAdvice({ onSelectDomain, canPlanRow }) {
   const statItems = [
     { key: 'critical', Icon: AlertOctagon, cls: 'critical', value: summary.critical },
     { key: 'week', Icon: Hourglass, cls: 'high', value: summary.week },
+    // En geç başlama günü gelen (S1 madde 10) — sunucu `renew_by` göndermiyorsa (eski sürüm) kart çizilmez
+    ...(hasRenewBy(advice) ? [{ key: 'startToday', Icon: PlayCircle, cls: 'high', value: summary.startToday }] : []),
     { key: 'warning', Icon: AlertTriangle, cls: 'warning', value: summary.warning },
     { key: 'info', Icon: CalendarClock, cls: 'total', value: summary.info },
     { key: 'problems', Icon: Link2Off, cls: 'certissue', value: summary.problems },
@@ -195,6 +205,8 @@ export default function RenewalAdvice({ onSelectDomain, canPlanRow }) {
     renewal_planned_note: planOf(a)?.renewal_planned_note || '',
     // Yerel gün (2026-09-27): `not_after.slice(0,10)` UTC günüydü → İstanbul'da gece bitenler bir gün erken görünürdü.
     expiry_key: expiryKey(a),
+    // En geç başlama günü (S1 madde 10): pencere "hazırlık süresinden sonra" uyarısını gösterir
+    renew_by_key: renewByOf(a),
   }) : null
   const diagnose = (a) => setDiag({ domain: a.domain, port: a.port || 443 })
   async function copyDomain(d) {

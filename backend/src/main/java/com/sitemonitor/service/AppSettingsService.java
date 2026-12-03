@@ -457,6 +457,16 @@ public class AppSettingsService {
                         "The correction period for a returned report must be 0–60 days (0 = only the current and the previous week)."));
             }
         }
+        // Ara sertifika bitiş bildirimi eşiği (2026-12-03, S1 madde 12): 1–365 gün.
+        if (com.sitemonitor.service.certexpiry.IntermediateExpiryNotifier.KEY_DAYS.equals(s.key())) {
+            Integer v = null;
+            try { v = Integer.parseInt(val.trim()); } catch (NumberFormatException ignore) { /* aşağıdaki INT kuralı söyler */ }
+            if (v != null && (v < 1 || v > 365)) {
+                throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("cert_intermediate_notice_days", Msg.t(
+                        "Ara sertifika bildirim eşiği 1–365 gün olmalı.",
+                        "The intermediate certificate notice threshold must be 1–365 days."));
+            }
+        }
         // Alan adı aktif kurtarma aralığı (2026-11-15): 0 (pasif) ya da 10 sn – 1 sa.
         if (MonitoringOutageService.DOMAIN_RECOVERY_INTERVAL_KEY.equals(s.key())) {
             Integer v = null;

@@ -467,6 +467,32 @@ describe('UserPushSettings', () => {
     }
   })
 
+  it('İ1 madde 4: "sahiplenme bildirimi" varsayılan KAPALI; açıp Kaydet → ack-notice=true gider; salt okunur anahtarda kilitli', async () => {
+    api.admin.userPush.saveSettings.mockResolvedValue({ success: true, data: { settings: { ...SETTINGS, 'site.monitor.userpush.ack-notice': 'true' } } })
+    const { unmount } = render(<UserPushSettings />)
+    await screen.findByDisplayValue('Site Monitor')
+    const sw = screen.getByRole('switch', { name: /sahiplenilince|acknowledged/i })
+    expect(sw.getAttribute('aria-checked')).toBe('false')
+    expect(document.querySelector('[data-slot="userpush-ack-notice-hint"]')).not.toBeNull()
+    fireEvent.click(sw)
+    fireEvent.click(within(saveBar()).getByRole('button', { name: /^(Save|Kaydet)$/ }))
+    await waitFor(() => expect(api.admin.userPush.saveSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ 'site.monitor.userpush.ack-notice': 'true' })))
+    unmount()
+
+    api.admin.userPush.getSettings.mockResolvedValue({
+      success: true,
+      data: {
+        settings: { ...SETTINGS, 'site.monitor.userpush.ack-notice': 'false' }, scopes: [],
+        defaults: { templates: { down: 'x' }, placeholders: ['seviye'] }, health: { enabled: true },
+        read_only_keys: ['site.monitor.userpush.ack-notice'],
+      },
+    })
+    render(<UserPushSettings />)
+    await screen.findByDisplayValue('Site Monitor')
+    expect(screen.getByRole('switch', { name: /sahiplenilince|acknowledged/i })).toBeDisabled()
+  })
+
   it('2026-09-27 (B2): pencere modalı yeniden çizimde istek DÖNGÜSÜNE girmez — pencere başlangıcı açılışta bir kez hesaplanır', async () => {
     render(<UserPushSettings />)
     await screen.findByDisplayValue('Authorization')

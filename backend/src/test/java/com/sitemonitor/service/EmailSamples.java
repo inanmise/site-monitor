@@ -121,6 +121,7 @@ final class EmailSamples {
         alertForward();
         oncallWeekly();
         oncallRoutine();
+        intermediateExpiry();
         addHtml("smtp-test", "smtp", "[Site Monitor] SMTP test e-postası", smtp.buildTestHtml(smtpSettings), "ok");
         return List.copyOf(out);
     }
@@ -136,6 +137,21 @@ final class EmailSamples {
                 UserAgentSummary.labelOf(LONG_UA));
         var m = com.sitemonitor.service.mail.LoginCodeMail.build(info);
         add("login-code", "admin", com.sitemonitor.service.mail.LoginCodeMail.subject(), m.html(), m.text(), "ok");
+    }
+
+    // ── Ara sertifika bitiş bildirimi (2026-12-03, S1 madde 12) ─────────────
+
+    /** Bugün dolan + 12 gün sonra dolan iki ara sertifika; uzun host, uzun X.500 konusu, uzun takım adı. */
+    private void intermediateExpiry() {
+        var rows = List.of(
+                new com.sitemonitor.service.mail.IntermediateExpiryMail.Row(LONG_HOST,
+                        "CN=Kurumsal Ara Sertifika Otoritesi G3 (Uzun Bölüm Adı / Birim),O=Örnek Banka A.Ş.,C=TR",
+                        "2026-12-03T20:00:00", 0),
+                new com.sitemonitor.service.mail.IntermediateExpiryMail.Row("odeme.example.com.tr",
+                        "CN=Örnek Ara CA,O=Örnek", "2026-12-15T09:00:00", 12));
+        var m = com.sitemonitor.service.mail.IntermediateExpiryMail.build(TR, rows, "https://sitemonitor.example.com");
+        add("cert-intermediate-expiry", "reminder", com.sitemonitor.service.mail.IntermediateExpiryMail.subject(TR, rows),
+                m.html(), m.text(), "warn");
     }
 
     // ── Haftalık nöbet bildirimi (2026-11-15) ───────────────────────────────

@@ -4,7 +4,10 @@ import { Button } from '@/components/shadcn/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/shadcn/table'
 import TeamBadge from '../ui/TeamBadge.jsx'
 import KebabMenu from '../ui/KebabMenu.jsx'
-import { PriorityBadge, ReasonBadge, SharedBadge, PRIORITY_TEXT } from './AdviceParts.jsx'
+import { PriorityBadge, ReasonBadge, SharedBadge, StartByLine, PRIORITY_TEXT } from './AdviceParts.jsx'
+import { startByOf } from './renewalModel.js'
+import { formatDay } from '../renewalPlanModel.js'
+import { dateLocale } from '../../i18n/dateLocale.js'
 import { cn } from '@/lib/utils'
 
 const TH = 'bg-muted/60 font-medium text-muted-foreground'
@@ -51,6 +54,7 @@ export default function AdviceTable({ rows, t, codeLabel, fpCount, onOpen, onPla
                   {d == null
                     ? <span className="text-muted-foreground">{t('renewal.unknown')}</span>
                     : <span className={cn('whitespace-nowrap', PRIORITY_TEXT[a.priority])}><b className="tabular-nums">{Math.abs(d)}</b> {d < 0 ? t('renewal.daysAgo') : t('renewal.daysLeft')}</span>}
+                  <StartByLine start={startByOf(a)} t={t} formatDay={(k) => formatDay(k, dateLocale(), { weekday: null })} className="block whitespace-normal" />
                 </TableCell>
                 <TableCell className="hidden text-muted-foreground tabular-nums md:table-cell">{a.not_after ? formatDateOnly(a.not_after) : '—'}</TableCell>
                 <TableCell className="hidden lg:table-cell">{a.team_name ? <TeamBadge teamId={a.team_id} teamName={a.team_name} /> : <span className="text-muted-foreground">—</span>}</TableCell>

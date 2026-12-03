@@ -2544,4 +2544,138 @@ class SchedulerServiceTest {
         verify(escalationService, never()).catchUpMissedDailyAlerts();
         verify(inventoryRepo, never()).findByActiveTrueOrderByDomainAsc();
     }
+
+    // ── S1 madde 2 (2026-12-03): seyrek kontrol edilen sertifikada sıklaştırma ─────────────────────────────
+
+    private static com.sitemonitor.model.LatestCheck lcOf(String domain, String status, Integer days, java.time.Duration ago) {
+        com.sitemonitor.model.LatestCheck lc = new com.sitemonitor.model.LatestCheck();
+        lc.setDomain(domain);
+        lc.setStatus(status);
+        lc.setDaysRemaining(days);
+        lc.setCheckedAt(isoAgo(ago));
+        return lc;
+    }
+
+    private void stubLatest(com.sitemonitor.model.LatestCheck... rows) {
+        Map<String, com.sitemonitor.model.LatestCheck> byDomain = new java.util.HashMap<>();
+        for (var r : rows) byDomain.put(r.getDomain(), r);
+        lenient().doAnswer(inv -> {
+            List<com.sitemonitor.model.LatestCheck> out = new java.util.ArrayList<>();
+            for (Object id : (Iterable<?>) inv.getArgument(0)) if (byDomain.containsKey(String.valueOf(id))) out.add(byDomain.get(String.valueOf(id)));
+            return out;
+        }).when(latestCheckRepo).findAllById(any());
+    }
+
+    @Test
+    @DisplayName("S1 madde 2: ayar KAPALI (varsayılan) — aralığı dolmamış hatalı / dolmak üzere kayıt bugünkü gibi atlanır, ek sorgu YOK")
+    void certTightening_offByDefault_noExtraQuery() {
+        stubLatest(lcOf("down.example.com", "error", null, java.time.Duration.ofHours(3)),
+                lcOf("soon.example.com", "warning", 3, java.time.Duration.ofHours(3)));
+        List<Map<String, Object>> due = scheduler.dueForScheduledSweep(List.of(
+                invRow("down.example.com", 24), invRow("soon.example.com", 24), invRow("hourly.example.com", null)));
+        assertThat(due).extracting(m -> m.get("domain")).containsExactly("hourly.example.com");
+        verify(inventoryRepo, never()).findByDomainIn(any());
+        verify(thresholdRepo, never()).findFirstByActiveTrue();
+    }
+
+    @Test
+    @DisplayName("S1 madde 2: ayar AÇIK — hata / açık alarm / uyarı eşiği / plan yakın kayıt saatlik alınır; temiz kayıt ve 55 dk tabanı içindeki atlanır")
+    void certTightening_on_reasonsDueOthersSkipped() {
+        when(appSettings.getBoolean(eq(com.sitemonitor.service.certexpiry.CertIntervalTightening.KEY), anyBoolean())).thenReturn(true);
+        com.sitemonitor.repository.AlertEventRepository alerts = mock(com.sitemonitor.repository.AlertEventRepository.class);
+        when(alerts.findOpenDomainsByAlertTypes(any())).thenReturn(List.of("alarm.example.com"));
+        ReflectionTestUtils.setField(scheduler, "certTightenAlertRepo", alerts);
+        String tomorrow = java.time.LocalDate.now(java.time.ZoneId.of("Europe/Istanbul")).plusDays(1).toString();
+        CertificateInventory planned = new CertificateInventory();
+        planned.setDomain("plan.example.com");
+        planned.setRenewalPlannedAt(tomorrow);
+        when(inventoryRepo.findByDomainIn(any())).thenReturn(List.of(planned));
+        stubLatest(lcOf("down.example.com", "error", null, java.time.Duration.ofHours(3)),
+                lcOf("alarm.example.com", "valid", 200, java.time.Duration.ofHours(3)),
+                lcOf("soon.example.com", "warning", 20, java.time.Duration.ofHours(3)),
+                lcOf("plan.example.com", "valid", 200, java.time.Duration.ofHours(3)),
+                lcOf("clean.example.com", "valid", 200, java.time.Duration.ofHours(3)),
+                lcOf("fresh.example.com", "error", null, java.time.Duration.ofMinutes(10)));
+        List<Map<String, Object>> due = scheduler.dueForScheduledSweep(List.of(
+                invRow("down.example.com", 24), invRow("alarm.example.com", 168), invRow("soon.example.com", 24),
+                invRow("plan.example.com", 24), invRow("clean.example.com", 24), invRow("fresh.example.com", 6)));
+        assertThat(due).extracting(m -> m.get("domain"))
+                .containsExactlyInAnyOrder("down.example.com", "alarm.example.com", "soon.example.com", "plan.example.com");
+        // Elle yüklenen sertifika adımı (allowTighten=false) sıklaştırmaz
+        List<Map<String, Object>> manualStep = scheduler.dueForScheduledSweep(List.of(invRow("down.example.com", 24)), false);
+        assertThat(manualStep).isEmpty();
+    }
+
+    @Test
+    @DisplayName("S1 madde 2: okuma hatası sıklaştırmayı kapatır — hiçbir kontrol atlanmaz, yalnız ek kontrol eksik kalır")
+    void certTightening_readFailure_fallsBackToOwnInterval() {
+        when(appSettings.getBoolean(eq(com.sitemonitor.service.certexpiry.CertIntervalTightening.KEY), anyBoolean())).thenReturn(true);
+        when(inventoryRepo.findByDomainIn(any())).thenThrow(new IllegalStateException("db"));
+        stubLatest(lcOf("down.example.com", "error", null, java.time.Duration.ofHours(3)),
+                lcOf("old.example.com", "valid", 200, java.time.Duration.ofHours(30)));
+        List<Map<String, Object>> due = scheduler.dueForScheduledSweep(List.of(
+                invRow("down.example.com", 24), invRow("old.example.com", 24)));
+        assertThat(due).extracting(m -> m.get("domain")).containsExactly("old.example.com");
+    }
+
+    @Test
+    @DisplayName("S1 madde 2: sağlık paneli nedeni aynı kuraldan; saatlik ya da aralıksız kayıtta neden yok, sıradaki kontrol bir sonraki tur")
+    void certTightening_healthReasonAndNextCheck() {
+        when(appSettings.getBoolean(eq(com.sitemonitor.service.certexpiry.CertIntervalTightening.KEY), anyBoolean())).thenReturn(true);
+        CertificateInventory inv = new CertificateInventory();
+        inv.setDomain("down.example.com");
+        inv.setCheckIntervalHours(24);
+        when(inventoryRepo.findByDomainIn(any())).thenReturn(List.of(inv));
+        assertThat(scheduler.certTighteningReason(inv, lcOf("down.example.com", "error", null, java.time.Duration.ofHours(1)))).isEqualTo("error");
+        CertificateInventory hourly = new CertificateInventory();
+        hourly.setDomain("hourly.example.com");
+        assertThat(scheduler.certTighteningReason(hourly, lcOf("hourly.example.com", "error", null, java.time.Duration.ofHours(1)))).isNull();
+        assertThat(scheduler.nextCertificateSweepAt("down.example.com", 24, true)).isEqualTo(scheduler.nextCertificateSweepAt());
+    }
+
+    @Test
+    @DisplayName("S1 inceleme L1: süre nedeni SAKLANAN gün değil not_after'dan — haftalık kayıt pencereye zamanında girer; yenilenmiş sertifika girmez")
+    void certTightening_expiryFromNotAfter() {
+        when(appSettings.getBoolean(eq(com.sitemonitor.service.certexpiry.CertIntervalTightening.KEY), anyBoolean())).thenReturn(true);
+        java.time.format.DateTimeFormatter iso = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
+                .withZone(java.time.ZoneOffset.UTC);
+        var entering = lcOf("enter.example.com", "valid", 200, java.time.Duration.ofHours(3));
+        entering.setNotAfter(iso.format(java.time.Instant.now().plus(java.time.Duration.ofDays(10))));
+        var renewed = lcOf("renewed.example.com", "warning", 5, java.time.Duration.ofHours(3));
+        renewed.setNotAfter(iso.format(java.time.Instant.now().plus(java.time.Duration.ofDays(300))));
+        stubLatest(entering, renewed);
+        List<Map<String, Object>> due = scheduler.dueForScheduledSweep(List.of(
+                invRow("enter.example.com", 168), invRow("renewed.example.com", 168)));
+        assertThat(due).extracting(m -> m.get("domain")).containsExactly("enter.example.com");
+        assertThat(com.sitemonitor.service.certexpiry.CertIntervalTightening.daysLeft(null, 7, java.time.Instant.now())).isEqualTo(7);
+        assertThat(com.sitemonitor.service.certexpiry.CertIntervalTightening.daysLeft("bozuk", 7, java.time.Instant.now())).isEqualTo(7);
+    }
+
+    @Test
+    @DisplayName("S1 inceleme L2: elle yüklenen kayıtta sıklaştırma nedeni YOK; sıklaştırılmış kaydın sıradaki kontrolü 55 dk tabanından sonraki tur")
+    void certTightening_manualNoReason_nextCheckRespectsFloor() {
+        // Yüklenen kayıt ayarı OKUMADAN düşer (ayar açık olsa da sıklaştırılmaz) — saplama bu yüzden lenient
+        lenient().when(appSettings.getBoolean(eq(com.sitemonitor.service.certexpiry.CertIntervalTightening.KEY), anyBoolean())).thenReturn(true);
+        CertificateInventory manual = new CertificateInventory();
+        manual.setDomain("upload-key");
+        manual.setCheckIntervalHours(24);
+        manual.setCertSource(CertificateInventory.SOURCE_MANUAL);
+        assertThat(scheduler.certTighteningReason(manual, lcOf("upload-key", "error", null, java.time.Duration.ofHours(2)))).isNull();
+
+        // Son kontrol 10 dk önce: taban 45 dk sonra doluyor → sıradaki tur tabandan SONRAKİ ilk saat başı
+        var recent = latestCheckOf2("down.example.com", java.time.Duration.ofMinutes(10));
+        when(latestCheckRepo.findById("down.example.com")).thenReturn(java.util.Optional.of(recent));
+        java.time.Instant last = java.time.Instant.parse(recent.getCheckedAt() + "Z");
+        java.time.ZonedDateTime from = last.plus(com.sitemonitor.service.certexpiry.CertIntervalTightening.FLOOR).minusSeconds(1)
+                .atZone(java.time.ZoneOffset.UTC);
+        String expected = org.springframework.scheduling.support.CronExpression.parse("0 0 * * * *").next(from)
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"));
+        assertThat(scheduler.nextCertificateSweepAt("down.example.com", 24, true)).isEqualTo(expected);
+        assertThat(java.time.Instant.parse(expected + "Z")).isAfterOrEqualTo(last.plus(com.sitemonitor.service.certexpiry.CertIntervalTightening.FLOOR)
+                .minusSeconds(1));
+
+        // Son kontrol 70 dk önce: taban geçmiş → bir sonraki genel tur
+        when(latestCheckRepo.findById("old.example.com")).thenReturn(java.util.Optional.of(latestCheckOf2("old.example.com", java.time.Duration.ofMinutes(70))));
+        assertThat(scheduler.nextCertificateSweepAt("old.example.com", 24, true)).isEqualTo(scheduler.nextCertificateSweepAt());
+    }
 }

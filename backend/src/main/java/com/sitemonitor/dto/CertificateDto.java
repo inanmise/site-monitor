@@ -312,6 +312,33 @@ public class CertificateDto {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private java.util.Map<String, Object> tlsGradeDrop;
 
+    /**
+     * Son bilinen bitiş (2026-12-03, S1 madde 1): son kontrol HATALIYSA ({@code status=error} — sertifika okunamadı) son
+     * BAŞARILI okumanın bitişi, ona kalan gün (okuma anında hesaplanır) ve görüldüğü an. Hatasız satırda / hiç başarılı
+     * okuması olmayan satırda / elle yüklenen sertifikada null → YAZILMAZ (yanıtlar bugünküyle bayt bayt aynı). Son
+     * görülenden sonra sertifika yenilenmiş olabilir — arayüz hep "son görülen" der ve anı gösterir.
+     */
+    @JsonProperty("last_known_not_after")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String lastKnownNotAfter;
+
+    @JsonProperty("last_known_days")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Integer lastKnownDays;
+
+    @JsonProperty("last_known_seen_at")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String lastKnownSeenAt;
+
+    /**
+     * Seyrek kontrol edilen kaydın sıklaştırılma nedeni (2026-12-03, S1 madde 2): {@code error} | {@code expiry} |
+     * {@code alert} | {@code plan} — kayıt kendi aralığı ({@code check_interval_hours} &gt; 1) yerine her saatlik turda
+     * kontrol ediliyor. Ayar kapalıyken / aralık saatlikken / neden yokken null → YAZILMAZ.
+     */
+    @JsonProperty("interval_tightened")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String intervalTightened;
+
     /** Sığ kopya + {@code can_manage}; önbellekteki paylaşılan nesneye DOKUNMAZ. */
     public CertificateDto withCanManage(boolean value) {
         return withAccess(value, null, null);
@@ -368,6 +395,26 @@ public class CertificateDto {
                 c.getDomain(), sanList, c.getTrustStatus(),
                 com.sitemonitor.service.CertificateHealthRules.VIA_UPLOAD.equals(c.getVia()));
         dto.secure = dto.securityFlags.isEmpty();
+        // Son bilinen bitiş (S1 madde 1) — yalnız hatalı satırda; kalan gün OKUMA anında hesaplanır.
+        dto.applyLastKnown(c);
         return dto;
+    }
+
+    /**
+     * Son bilinen bitişi verilen {@code latest_checks} satırından yazar — yalnız o satır HATALIYSA ve son başarılı okuması
+     * varsa (S1 madde 1). Sertifika penceresinin {@code /history} yanıtı geçmiş satırından kurulur ({@code last_ok_*} taşımaz);
+     * en yeni satır hatalıysa servis bu yöntemi {@code latest_checks}'in kendisiyle çağırır (S1 inceleme M1). Bu nesneyi döner.
+     */
+    public CertificateDto applyLastKnown(LatestCheck c) {
+        if (c == null || !"error".equals(c.getStatus()) || c.getLastOkNotAfter() == null || c.getLastOkNotAfter().isBlank()) {
+            return this;
+        }
+        Integer days = com.sitemonitor.service.certexpiry.CertLastKnown.daysUntil(c.getLastOkNotAfter(), java.time.Instant.now());
+        if (days != null) {
+            this.lastKnownNotAfter = c.getLastOkNotAfter();
+            this.lastKnownDays = days;
+            this.lastKnownSeenAt = c.getLastOkCheckedAt();
+        }
+        return this;
     }
 }

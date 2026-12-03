@@ -1365,6 +1365,132 @@ class EscalationServiceTest {
         assertThat(captor.getAllValues().get(0).getAlertLevel()).isEqualTo("CRITICAL");
     }
 
+    // ── S1 madde 1 (2026-12-03): ulaşılamayan uçta son bilinen bitişe göre seviye (ayar varsayılan KAPALI) ────
+
+    private static com.sitemonitor.model.LatestCheck lastOk(String domain, int daysFromNow) {
+        com.sitemonitor.model.LatestCheck lc = new com.sitemonitor.model.LatestCheck();
+        lc.setDomain(domain);
+        lc.setStatus("error");
+        lc.setLastOkNotAfter(ISO.format(java.time.Instant.now().plus(java.time.Duration.ofDays(daysFromNow)).plusSeconds(3600)));
+        lc.setLastOkCheckedAt(ISO.format(java.time.Instant.now().minus(java.time.Duration.ofDays(5))));
+        return lc;
+    }
+
+    /** Son başarılı okumanın görüldüğü İstanbul günü (gg.aa.yyyy) — ileti kanıtında yazılan. */
+    private static String seenDayOf(com.sitemonitor.model.LatestCheck lc) {
+        return java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy").format(
+                java.time.LocalDateTime.parse(lc.getLastOkCheckedAt()).toInstant(java.time.ZoneOffset.UTC)
+                        .atZone(java.time.ZoneId.of("Europe/Istanbul")));
+    }
+
+    @Test
+    @DisplayName("S1 madde 1: ayar KAPALI — ağ hatası UYARI kalır, son bilinen bitiş OKUNMAZ, ileti birebir aynı")
+    void lastKnown_off_levelAndMessageUnchanged_noRead() {
+        String domain = "lk-off.example.com";
+        when(contactRepo.findByTeamIdAndMinAlertLevelAndActiveTrue(OWNER, "WARNING"))
+                .thenReturn(List.of(contact("takim@test.com", "TECH", "WARNING")));
+        when(alertEventRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.processResults(List.of(errorResult(domain, "NETWORK")));
+
+        ArgumentCaptor<AlertEvent> captor = ArgumentCaptor.forClass(AlertEvent.class);
+        verify(alertEventRepo, atLeast(1)).save(captor.capture());
+        assertThat(captor.getAllValues().get(0).getAlertLevel()).isEqualTo("WARNING");
+        assertThat(captor.getAllValues().get(0).getMessage()).doesNotContain("Son görülen");
+        verify(latestCheckRepo, never()).findByDomainIn(anyCollection());
+    }
+
+    @Test
+    @DisplayName("S1 madde 1: ayar AÇIK — son görülen sertifika 3 gün sonra bitiyorsa ağ hatası KRİTİK, ileti kanıtı ve görüldüğü günü taşır")
+    void lastKnown_on_raisesLevelWithEvidence() {
+        String domain = "lk-on.example.com";
+        when(appSettings.getBoolean(eq(com.sitemonitor.service.certexpiry.CertLastKnown.KEY_UNREACHABLE_LEVEL), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenReturn(true);
+        com.sitemonitor.model.LatestCheck lc = lastOk(domain, 3);
+        when(latestCheckRepo.findByDomainIn(anyCollection())).thenReturn(List.of(lc));
+        when(contactRepo.findByTeamIdAndActiveTrueOrderByRoleAsc(OWNER)).thenReturn(List.of());
+        when(alertEventRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.processResults(List.of(errorResult(domain, "NETWORK")));
+
+        ArgumentCaptor<AlertEvent> captor = ArgumentCaptor.forClass(AlertEvent.class);
+        verify(alertEventRepo, atLeast(1)).save(captor.capture());
+        AlertEvent saved = captor.getAllValues().get(0);
+        assertThat(saved.getAlertLevel()).isEqualTo("CRITICAL");
+        assertThat(saved.getMessage()).contains("Son görülen sertifika 3 gün sonra bitiyor")
+                .contains(seenDayOf(lc) + " tarihinde görüldü");
+    }
+
+    @Test
+    @DisplayName("S1 inceleme L5: son başarılı okuma 30 günden eski (ya da anı okunamıyor) → seviye YÜKSELMEZ, UYARI aynen")
+    void lastKnown_on_tooOldReading_staysWarning() {
+        String domain = "lk-old.example.com";
+        when(appSettings.getBoolean(eq(com.sitemonitor.service.certexpiry.CertLastKnown.KEY_UNREACHABLE_LEVEL), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenReturn(true);
+        com.sitemonitor.model.LatestCheck old = lastOk(domain, 3);
+        old.setLastOkCheckedAt(ISO.format(java.time.Instant.now().minus(java.time.Duration.ofDays(
+                com.sitemonitor.service.certexpiry.CertLastKnown.MAX_RAISE_AGE_DAYS + 1))));
+        com.sitemonitor.model.LatestCheck unknownAge = lastOk("lk-noage.example.com", 3);
+        unknownAge.setLastOkCheckedAt(null);
+        when(latestCheckRepo.findByDomainIn(anyCollection())).thenReturn(List.of(old, unknownAge));
+        when(contactRepo.findByTeamIdAndMinAlertLevelAndActiveTrue(OWNER, "WARNING")).thenReturn(List.of());
+        when(alertEventRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.processResults(List.of(errorResult(domain, "NETWORK"), errorResult("lk-noage.example.com", "NETWORK")));
+
+        ArgumentCaptor<AlertEvent> captor = ArgumentCaptor.forClass(AlertEvent.class);
+        verify(alertEventRepo, atLeast(2)).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(AlertEvent::getAlertLevel).containsOnly("WARNING");
+        assertThat(captor.getAllValues()).extracting(AlertEvent::getMessage).noneMatch(m -> m != null && m.contains("Son görülen"));
+    }
+
+    @Test
+    @DisplayName("S1 madde 1: ayar AÇIK ama son bilinen bitiş uzak (200 gün) ya da okunamıyor → UYARI aynen")
+    void lastKnown_on_farOrUnreadable_staysWarning() {
+        String domain = "lk-far.example.com";
+        when(appSettings.getBoolean(eq(com.sitemonitor.service.certexpiry.CertLastKnown.KEY_UNREACHABLE_LEVEL), org.mockito.ArgumentMatchers.anyBoolean()))
+                .thenReturn(true);
+        when(latestCheckRepo.findByDomainIn(anyCollection())).thenReturn(List.of(lastOk(domain, 200)))
+                .thenThrow(new IllegalStateException("db"));
+        when(contactRepo.findByTeamIdAndMinAlertLevelAndActiveTrue(OWNER, "WARNING")).thenReturn(List.of());
+        when(alertEventRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.processResults(List.of(errorResult(domain, "NETWORK")));
+        service.processResults(List.of(errorResult("lk-unreadable.example.com", "DNS")));
+
+        ArgumentCaptor<AlertEvent> captor = ArgumentCaptor.forClass(AlertEvent.class);
+        verify(alertEventRepo, atLeast(2)).save(captor.capture());
+        assertThat(captor.getAllValues()).extracting(AlertEvent::getAlertLevel).containsOnly("WARNING");
+    }
+
+    @Test
+    @DisplayName("S1 madde 1: seviye yükseltme kuralı — yalnız EXPIRY + ağ / DNS hatası; asla düşürmez; tier eşikleri")
+    void raiseByLastKnown_rules() {
+        AlertThreshold tier = new AlertThreshold();
+        tier.setCriticalDays(14);
+        tier.setHighDays(21);
+        tier.setWarningDays(45);
+        Map<String, Object> net = errorResult("x.example.com", "NETWORK");
+        Map<String, Object> ssl = errorResult("x.example.com", "SSL");
+        assertThat(EscalationService.raiseByLastKnown("WARNING", "EXPIRY", net, new EscalationService.LastKnown(10, null), tier)).isEqualTo("CRITICAL");
+        assertThat(EscalationService.raiseByLastKnown("WARNING", "EXPIRY", net, new EscalationService.LastKnown(20, null), tier)).isEqualTo("HIGH");
+        assertThat(EscalationService.raiseByLastKnown("WARNING", "EXPIRY", net, new EscalationService.LastKnown(40, null), tier)).isEqualTo("WARNING");
+        assertThat(EscalationService.raiseByLastKnown("WARNING", "EXPIRY", net, new EscalationService.LastKnown(-2, null), tier)).isEqualTo("CRITICAL");
+        // Asla düşürmez; SSL sınıfı ve başka tür dokunulmaz; bilinmeyen son görülen dokunulmaz
+        assertThat(EscalationService.raiseByLastKnown("CRITICAL", "EXPIRY", net, new EscalationService.LastKnown(400, null), tier)).isEqualTo("CRITICAL");
+        assertThat(EscalationService.raiseByLastKnown("CRITICAL", "EXPIRY", ssl, new EscalationService.LastKnown(3, null), tier)).isEqualTo("CRITICAL");
+        assertThat(EscalationService.raiseByLastKnown("WARNING", "REVOKED", net, new EscalationService.LastKnown(3, null), tier)).isEqualTo("WARNING");
+        assertThat(EscalationService.raiseByLastKnown("WARNING", "EXPIRY", net, null, tier)).isEqualTo("WARNING");
+        // Eşik satırı yoksa 7 / 15 / 30
+        assertThat(EscalationService.raiseByLastKnown("WARNING", "EXPIRY", net, new EscalationService.LastKnown(10, null), null)).isEqualTo("HIGH");
+        // Kanıt cümlesi: dolmuş / bugün / ileride; başka türde boş
+        assertThat(EscalationService.lastKnownEvidence("EXPIRY", new EscalationService.LastKnown(-4, "2026-11-28T10:00:00")))
+                .contains("4 gün önce dolmuş").contains("28.11.2026");
+        assertThat(EscalationService.lastKnownEvidence("EXPIRY", new EscalationService.LastKnown(0, null))).contains("bugün doluyor");
+        assertThat(EscalationService.lastKnownEvidence("REVOKED", new EscalationService.LastKnown(3, null))).isEmpty();
+        assertThat(EscalationService.lastKnownEvidence("EXPIRY", null)).isEmpty();
+    }
+
     // ── determineAlertType önceliği (REVOKED > MISMATCH > CHAIN_BROKEN > EXPIRY) ────
 
     @Test

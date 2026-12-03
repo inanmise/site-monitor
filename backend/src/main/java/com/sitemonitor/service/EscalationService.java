@@ -660,6 +660,10 @@ public class EscalationService {
                             (a, b) -> a.getCreatedAt() != null && b.getCreatedAt() != null
                                     && a.getCreatedAt().compareTo(b.getCreatedAt()) >= 0 ? a : b));
 
+        // Son bilinen bitiş (2026-12-03, S1 madde 1): ayar AÇIKKEN ağ / DNS hatalı sonuçların son başarılı okuması TEK toplu
+        // okumayla; kapalıyken sorgu YOK, harita boş (alarm seviyesi ve iletisi birebir aynı).
+        Map<String, LastKnown> lastKnownByDomain = lastKnownForUnreachable(results);
+
         for (Map<String, Object> result : results) {
             String domain = (String) result.get("domain");
             // EXPIRY eşiği tier'ı da sayar (H paketi 2026-11-26, sertifika B1) — envanter satırı tur başında toplu okundu.
@@ -697,6 +701,8 @@ public class EscalationService {
                         && inventoryOpt.map(com.sitemonitor.model.CertificateInventory::isManual).orElse(false)) continue;
                 Integer domainTier = inventoryOpt.map(com.sitemonitor.model.CertificateInventory::getTier).orElse(null);
                 String alertLevel = determineAlertLevel(result, alertType, thresholds.forTier(domainTier));
+                LastKnown lastKnown = domain == null ? null : lastKnownByDomain.get(domain);
+                alertLevel = raiseByLastKnown(alertLevel, alertType, result, lastKnown, thresholds.forTier(domainTier));
                 if (alertLevel == null) continue;
 
                 Long domainTeamId = inventoryOpt.map(com.sitemonitor.model.CertificateInventory::getTeamId).orElse(null);
@@ -724,7 +730,8 @@ public class EscalationService {
 
                 Integer daysRemaining = toInt(result.get("days_remaining"));
                 String message = buildMessage(domain, alertType, alertLevel, daysRemaining)
-                        + securityEvidence(alertType, result);
+                        + securityEvidence(alertType, result)
+                        + lastKnownEvidence(alertType, lastKnown);
 
                 Optional<AlertEvent> existing = Optional.ofNullable(openAlertByKey.get(domain + "|" + alertType));
 
@@ -880,7 +887,8 @@ public class EscalationService {
                         String sendLevel = levelValue(alertLevel) < levelValue(event.getAlertLevel())
                                 ? event.getAlertLevel() : alertLevel;
                         String sendMessage = sendLevel.equals(alertLevel) ? message
-                                : buildMessage(domain, alertType, sendLevel, daysRemaining) + securityEvidence(alertType, result);
+                                : buildMessage(domain, alertType, sendLevel, daysRemaining) + securityEvidence(alertType, result)
+                                        + lastKnownEvidence(alertType, lastKnown);
                         // E9: İLK bildirim hiç tamamlanmadıysa onu ŞİMDİ gönder (izleme yolunun 2026-08-24
                         // aynası). INITIAL dalı olayı kaydedip gönderir, lastReAlertAt'i gönderimden SONRA
                         // damgalar; arada süreç ölürse (deploy/restart/OOM) alarm açık görünür ama hiçbir kanal
@@ -1019,7 +1027,9 @@ public class EscalationService {
         values.put("acknowledgedAt", at);
         values.put("ackExpiresAt", expiresAt);   // süresiz onay eski süreyi siler (null yazılır)
         if (trimmed != null) values.put("acknowledgedNote", trimmed);
-        if (writer.writeValues(event.getId(), values, true) == 0) {
+        // İ1 inceleme L3: onaysızdan onaylıya geçişi YALNIZ bir çağrı yapar (koşullu yazım) — bildirim yalnız o çağrıda gider
+        int written = writer.writeAck(event.getId(), values);
+        if (written == 0) {
             // İnceleme AL-1: onay YAZILMADI — çağıran "onaylandı" demesin, denetim kaydı yazmasın, toplu işlem atlandı saysın.
             if (alertEventRepo.findById(event.getId()).isEmpty())
                 throw new NoSuchElementException("Alert not found: " + event.getId());
@@ -1036,7 +1046,117 @@ public class EscalationService {
         if (trimmed != null) out.setAcknowledgedNote(trimmed);
         // Aktivite (2026-11-05): onay YAZILDI (0 satırda yukarıda fırlatıldı — kapanmış alarmın onayı satır üretmez)
         noteAlert(out, ActivityLogService.ACTION_ALERT_ACKNOWLEDGED, null, null, actorOr(by), null);
+        // Sahiplenme bildirimi (İ1 madde 4): YALNIZ bu çağrı alarmı onaysızdan onaylıya taşıdıysa (İ1 inceleme L3). Yeniden
+        // onay — aynı kişinin not / süre değişikliği ya da BAŞKA kişinin aynı alarmı onaylaması — yeni bildirim değildir.
+        if (written == AlertEventFieldWriter.ACK_TRANSITION) dispatchAckNotice(out);
         return out;
+    }
+
+    /**
+     * Sahiplenme bildiriminin yürütücüsü (İ1 inceleme M2): {@code notifyExecutor} — bildirim işi İSTEK iş parçacığında, toplu
+     * onayın döngüsünde ya da çağıranın işleminde KOŞMAZ. Alan enjeksiyonu isteğe bağlı: elle kurulan testte yoksa iş çağıranda
+     * koşar (eski davranış).
+     */
+    @Autowired(required = false) @org.springframework.beans.factory.annotation.Qualifier("notifyExecutor")
+    private java.util.concurrent.Executor ackNoticeExecutor;
+
+    void setAckNoticeExecutor(java.util.concurrent.Executor executor) { this.ackNoticeExecutor = executor; }
+
+    /**
+     * İ1 inceleme M2: sahiplenme bildirimini onay KALICILAŞTIKTAN sonra arka plana verir. Ayar kapalıyken hiçbir şey yapılmaz
+     * (bellek okuması — bugünkü davranış). Sahiplenen kişi istek iş parçacığında okunur (arka planda oturum yoktur). Çağıran bir
+     * işlemin içindeyse iş, işlem İŞLENDİKTEN sonra verilir (geri alınırsa hiç verilmez). Havuz görevi alamazsa (pod kapanıyor,
+     * kuyruk dolu, ret) bildirim gitmez ama karar satırı yazılır ({@code FAILED:} — sessiz kayıp yok).
+     */
+    private void dispatchAckNotice(AlertEvent acked) {
+        if (userPushService == null || !userPushService.ackNoticeEnabled()) return;
+        String actor = ActivityLogService.currentUser();
+        Runnable submit = () -> submitAckNotice(acked, actor);
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()
+                && org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override public void afterCommit() { submit.run(); }
+                    });
+        } else {
+            submit.run();
+        }
+    }
+
+    private void submitAckNotice(AlertEvent acked, String actor) {
+        java.util.concurrent.Executor ex = ackNoticeExecutor;
+        Runnable task = () -> ackNotice(acked, actor);
+        if (ex == null) { task.run(); return; }
+        try {
+            if (ex instanceof org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor tpe) {
+                java.util.concurrent.ThreadPoolExecutor pool = tpe.getThreadPoolExecutor();
+                // Üretim havuzunun ret işleyicisi kapanışta yalnız uyarır, kuyruk doluysa ÇAĞIRANDA koşturur — ikisi de burada
+                // önceden yakalanır: iş istek iş parçacığında koşmaz, kaybolursa karar satırı yazılır.
+                if (pool.isShutdown()) { writeAckDecision(acked, STATUS_ACK_NOTICE_REJECTED_SHUTDOWN); return; }
+                if (pool.getQueue().remainingCapacity() == 0) { writeAckDecision(acked, STATUS_ACK_NOTICE_REJECTED_FULL); return; }
+            }
+            ex.execute(task);
+        } catch (RuntimeException e) {
+            log.warn("Sahiplenme bildirimi kuyruğa alınamadı (olay #{}): {}", acked.getId(), e.getClass().getSimpleName());
+            writeAckDecision(acked, STATUS_ACK_NOTICE_REJECTED + " (" + e.getClass().getSimpleName() + ")");
+        }
+    }
+
+    /** Havuz görevi almadı — karar satırı ({@code FAILED:}; e-posta denenmedi, push gönderilmedi). */
+    static final String STATUS_ACK_NOTICE_REJECTED =
+            "FAILED: sahiplenme bildirimi gönderilemedi — bildirim havuzu görevi almadı; push gönderilmedi, e-posta denenmedi";
+    static final String STATUS_ACK_NOTICE_REJECTED_SHUTDOWN =
+            "FAILED: sahiplenme bildirimi gönderilemedi — pod kapanıyordu (bildirim havuzu kapalı); push gönderilmedi, e-posta denenmedi";
+    static final String STATUS_ACK_NOTICE_REJECTED_FULL =
+            "FAILED: sahiplenme bildirimi gönderilemedi — bildirim kuyruğu dolu; push gönderilmedi, e-posta denenmedi";
+
+    /** Sahiplenme bildiriminin {@code notification_logs} tetikleyicisi (kalıcı; arayüz etiketi {@code logtrig.ACK_NOTICE}). */
+    public static final String TRIGGER_ACK_NOTICE = "ACK_NOTICE";
+
+    /**
+     * İ1 madde 4 (2026-12-03): sahiplenme push'u + TEK karar satırı — {@code notifyExecutor}'da, onay kalıcılaştıktan sonra
+     * koşar ({@link #dispatchAckNotice}; İ1 inceleme M2). Ayar kapalıyken ({@code OFF}) hiçbir şey yazılmaz — bugünkü davranış
+     * bayt bayt aynı. Satırın e-posta durumu {@code SKIPPED:} önekli (e-posta denenmez) ve kararı söyler; yalnız havuz görevi
+     * almadığında {@code FAILED:} ({@link #STATUS_ACK_NOTICE_REJECTED}). Hiçbir istisna sahiplenmeyi etkilemez.
+     */
+    private void ackNotice(AlertEvent acked, String actor) {
+        if (userPushService == null) return;
+        try {
+            UserPushService.AckNoticeOutcome o = userPushService.enqueueAck(acked, actor);
+            if (o == null || "OFF".equals(o.decision())) return;
+            String status = switch (o.decision()) {
+                case "QUEUED" -> "SKIPPED: e-posta gönderilmez — sahiplenme bildirimi push ile " + o.queued() + " kişiye kuyruğa alındı"
+                        + (o.skipped() > 0 ? " (" + o.skipped() + " kişi kişisel kural / tavan nedeniyle atlandı)" : "");
+                case "NO_PRIOR" -> "SKIPPED: sahiplenme bildirimi — bu alarmın push'unu daha önce alan başka kişi yok";
+                case "NO_RECIPIENTS" -> "SKIPPED: sahiplenme bildirimi — gönderilecek alıcı kalmadı";
+                case "CHANNEL_OFF" -> "SKIPPED: sahiplenme bildirimi — push kanalı kapalı";
+                case "MAINTENANCE" -> SystemMaintenanceService.STATUS_SKIPPED;
+                case "BLOCKED" -> "SKIPPED: sahiplenme bildirimi — push kanal kararı (" + o.reason() + ")";
+                default -> "SKIPPED: sahiplenme bildirimi hazırlanamadı (iç hata)";
+            };
+            writeAckDecision(acked, status);
+        } catch (Exception e) {
+            log.warn("Sahiplenme bildirimi karar satırı yazılamadı (olay #{}): {}", acked.getId(), e.getClass().getSimpleName());
+        }
+    }
+
+    /** Sahiplenme bildiriminin TEK karar satırı ({@code notification_logs}, trigger {@value #TRIGGER_ACK_NOTICE}, rol PUSH). */
+    private void writeAckDecision(AlertEvent acked, String status) {
+        try {
+            NotificationLog entry = new NotificationLog();
+            entry.setAlertEventId(acked.getId());
+            entry.setSentAt(now());
+            entry.setRecipientName("-");
+            entry.setRecipientEmail("-");
+            entry.setRecipientRole("PUSH");
+            entry.setSubject("Sahiplenme bildirimi: " + (acked.getDomain() == null ? "-" : acked.getDomain()));
+            entry.setEmailStatus(status);
+            entry.setWebhookStatus("SKIPPED");
+            entry.setTrigger(TRIGGER_ACK_NOTICE);
+            notificationLogRepo.save(entry);
+        } catch (Exception e) {
+            log.warn("Sahiplenme bildirimi karar satırı yazılamadı (olay #{}): {}", acked.getId(), e.getClass().getSimpleName());
+        }
     }
 
     /** Aktivite satırının aktörü: oturumdaki kullanıcı adı (istek iş parçacığı), yoksa verilen ad. */
@@ -3683,6 +3803,101 @@ public class EscalationService {
      *  eşik tabanlı (gün) son kullanma alarmlarıdır. */
     private static final Set<String> REACHABILITY_ERROR_CLASSES = Set.of("NETWORK", "DNS");
 
+    // ── Son bilinen bitiş ile seviye (2026-12-03, S1 madde 1; ayar varsayılan KAPALI) ─────────────────────────────────
+
+    /** Ağ / DNS hatalı sonucun son BAŞARILI okuması: bitişe kalan gün + görüldüğü an. */
+    record LastKnown(int days, String seenAt) {}
+
+    /**
+     * Ayar {@link com.sitemonitor.service.certexpiry.CertLastKnown#KEY_UNREACHABLE_LEVEL} AÇIKKEN: ağ / DNS sınıfı hatalı
+     * sonuçların alan adları için {@code latest_checks}'in son başarılı okuması TEK toplu sorguyla. Kapalıyken / aday yokken
+     * sorgu YOK. Okuma hatası boş harita (seviye bugünkü gibi WARNING — bilinmeyen yükseltmez). Elle yüklenen sertifika
+     * sonucu ağ hatası taşımaz — aday olmaz.
+     */
+    /** Ayar okuması — okunamazsa / ayar servisi yoksa KAPALI (bugünkü davranış). */
+    private boolean lastKnownLevelEnabled() {
+        if (appSettings == null) return false;
+        try {
+            return appSettings.getBoolean(com.sitemonitor.service.certexpiry.CertLastKnown.KEY_UNREACHABLE_LEVEL, false);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    Map<String, LastKnown> lastKnownForUnreachable(List<Map<String, Object>> results) {
+        if (results == null || results.isEmpty()) return Map.of();
+        if (!lastKnownLevelEnabled()) return Map.of();
+        List<String> domains = new ArrayList<>();
+        for (Map<String, Object> r : results) {
+            if (!"error".equals(r.get("status")) || isManualResult(r)) continue;
+            Object ec = r.get("error_class");
+            if (ec instanceof String s && REACHABILITY_ERROR_CLASSES.contains(s) && r.get("domain") instanceof String d) domains.add(d);
+        }
+        if (domains.isEmpty()) return Map.of();
+        Map<String, LastKnown> out = new HashMap<>();
+        try {
+            java.time.Instant now = java.time.Instant.now();
+            for (com.sitemonitor.model.LatestCheck lc : latestCheckRepo.findByDomainIn(domains.stream().distinct().toList())) {
+                if (lc.getDomain() == null) continue;
+                Integer days = com.sitemonitor.service.certexpiry.CertLastKnown.daysUntil(lc.getLastOkNotAfter(), now);
+                // Çok eski son okuma (> MAX_RAISE_AGE_DAYS gün, ya da anı okunamıyor) seviyeyi yükseltmez (S1 inceleme L5)
+                if (days != null && com.sitemonitor.service.certexpiry.CertLastKnown.recentEnoughToRaise(lc.getLastOkCheckedAt(), now)) {
+                    out.put(lc.getDomain(), new LastKnown(days, lc.getLastOkCheckedAt()));
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("Son bilinen bitiş okunamadı — ulaşılamayan uçların seviyesi bugünkü gibi (WARNING): {}", e.getMessage());
+            return Map.of();
+        }
+        return out;
+    }
+
+    /**
+     * EXPIRY + ağ / DNS hatası + son bilinen gün varsa seviye = max(bugünkü, tier'ın o güne verdiği seviye); başka her durumda
+     * girilen seviye AYNEN. Ayar kapalıyken {@code lastKnown} hep null (harita boş) — davranış birebir aynı.
+     */
+    static String raiseByLastKnown(String level, String alertType, Map<String, Object> result, LastKnown lastKnown,
+                                   AlertThreshold threshold) {
+        if (level == null || lastKnown == null || !"EXPIRY".equals(alertType) || !"error".equals(result.get("status"))) return level;
+        Object ec = result.get("error_class");
+        if (!(ec instanceof String s) || !REACHABILITY_ERROR_CLASSES.contains(s)) return level;
+        int crit = threshold != null && threshold.getCriticalDays() != null ? threshold.getCriticalDays() : 7;
+        int high = threshold != null && threshold.getHighDays()     != null ? threshold.getHighDays()     : 15;
+        int warn = threshold != null && threshold.getWarningDays()  != null ? threshold.getWarningDays()  : 30;
+        int d = lastKnown.days();
+        String byDays = d <= crit ? "CRITICAL" : d <= high ? "HIGH" : d <= warn ? "WARNING" : null;
+        return severityRank(byDays) > severityRank(level) ? byDays : level;
+    }
+
+    /** Önem sırası (yüksek = daha ağır); bilinmeyen 0, null -1. */
+    private static int severityRank(String level) {
+        if (level == null) return -1;
+        return switch (level) {
+            case "CRITICAL" -> 3;
+            case "HIGH" -> 2;
+            case "WARNING" -> 1;
+            default -> 0;
+        };
+    }
+
+    /** Ayar açıkken iletiye eklenen kanıt cümlesi (Türkçe — alarm iletileri gibi); yoksa boş dize (ileti birebir aynı). */
+    static String lastKnownEvidence(String alertType, LastKnown lastKnown) {
+        if (lastKnown == null || !"EXPIRY".equals(alertType)) return "";
+        String seen = seenDay(lastKnown.seenAt());
+        String when = seen == null ? "" : " (" + seen + " tarihinde görüldü)";
+        int d = lastKnown.days();
+        if (d < 0) return " Son görülen sertifikanın süresi " + (-d) + " gün önce dolmuş" + when + ".";
+        if (d == 0) return " Son görülen sertifikanın süresi bugün doluyor" + when + ".";
+        return " Son görülen sertifika " + d + " gün sonra bitiyor" + when + ".";
+    }
+
+    /** UTC zaman damgası → İstanbul günü 'gg.aa.yyyy'; çözülemezse null. */
+    private static String seenDay(String utcTs) {
+        java.time.Instant t = com.sitemonitor.service.certexpiry.CertLastKnown.parse(utcTs);
+        if (t == null) return null;
+        return java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy").format(t.atZone(java.time.ZoneId.of("Europe/Istanbul")));
+    }
+
     private String determineAlertLevel(Map<String, Object> result, String alertType,
                                         AlertThreshold threshold) {
         // Doğrulanmış sertifika kusurları → her zaman KRİTİK (müdüre eskalasyon haklı).
@@ -3869,7 +4084,7 @@ public class EscalationService {
         // Runbook notu (2026-10-01) — anlık yolla (sendCombinedAlert) aynı kural: rehber varsa e-posta ve webhook
         // sonuna "Ne yapılmalı"; yoksa ikisi de bugünküyle aynı. Adım başına tek sorgu.
         String runbook = runbookNotes != null ? runbookNotes.plainGuide(type, domain, mailCtx) : null;
-        mailCtx = withRunbook(mailCtx, runbook);
+        mailCtx = withFailureClass(withRunbook(mailCtx, runbook), type);
         String webhookMessage = com.sitemonitor.service.mail.RunbookNote.webhookMessage(message, runbook);
 
         String email = contact.getEmail() != null ? contact.getEmail().trim() : "";
@@ -3944,6 +4159,40 @@ public class EscalationService {
         out.put(com.sitemonitor.service.mail.RunbookNote.CTX_KEY,
                 com.sitemonitor.service.mail.RunbookNote.truncate(plainGuide, com.sitemonitor.service.mail.RunbookNote.EMAIL_MAX));
         return out;
+    }
+
+    /**
+     * Arıza sınıfı (İ1 madde 6, 2026-12-03): ayar ({@link com.sitemonitor.service.failure.FailureClassText#KEY}) açıkken ve
+     * bağlamda bilinen bir {@code failure_reason} varken gönderim KOPYASINA "Hata türü" etiketi + ilk adım eklenir
+     * ({@link com.sitemonitor.service.mail.FailureClassNote}); aksi halde {@code ctx}'in KENDİSİ döner (posta bayt bayt aynı).
+     * Anahtar kelime ve veritabanı sorgu alarmlarında posta zaten kendi neden satırını taşır — onlara eklenmez.
+     */
+    Map<String, Object> withFailureClass(Map<String, Object> ctx, String alertType) {
+        if (ctx == null || !failureClassOn() || !failureClassType(alertType)) return ctx;
+        com.sitemonitor.service.failure.FailureClassText.Text t =
+                com.sitemonitor.service.failure.FailureClassText.fromContext(ctx, "tr");
+        if (t == null) return ctx;
+        Map<String, Object> out = new LinkedHashMap<>(ctx);
+        out.put(com.sitemonitor.service.mail.FailureClassNote.CTX_LABEL, t.labelWithPhase());
+        if (t.firstStep() != null && !t.firstStep().isBlank())
+            out.put(com.sitemonitor.service.mail.FailureClassNote.CTX_STEP, t.firstStep());
+        return out;
+    }
+
+    /** Ayar okunamazsa kapalı (bugünkü davranış). */
+    boolean failureClassOn() {
+        try {
+            return appSettings != null && appSettings.getBoolean(com.sitemonitor.service.failure.FailureClassText.KEY, false);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Arıza sınıfı satırının eklendiği alarm türleri — kendi neden satırı olan anahtar kelime / sorgu ailesi hariç. */
+    public static boolean failureClassType(String alertType) {
+        if (alertType == null) return false;
+        if (alertType.startsWith("KEYWORD") || isDbQuery(alertType)) return false;
+        return true;
     }
 
     /** E-posta bağlamı anahtarı: manuel sertifikanın kaynak satırı ({@code EmailTemplateBuilder} "Sertifika Kaynağı" kartı). */
@@ -4783,7 +5032,7 @@ public class EscalationService {
         // yeniden kullanılır. Rehber yoksa (yaygın durum) mailCtx == certContext ve webhookMessage == message: çıktı
         // bayt bayt bugünküyle aynı. Kişi push'u ve 7/24 (NOC) bu notu ALMAZ (kendi uzunluk sözleşmeleri var).
         String runbook = runbookNotes != null ? runbookNotes.plainGuide(alertType, domain, certContext) : null;
-        Map<String, Object> mailCtx = withRunbook(certContext, runbook);
+        Map<String, Object> mailCtx = withFailureClass(withRunbook(certContext, runbook), alertType);
         Map<String, Object> sendCtx = mailCtx;
         if (dbqMail != null) {
             sendCtx = dbqMail.apply(mailCtx, true);

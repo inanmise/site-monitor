@@ -337,6 +337,122 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
         }
     }
 
+    // ── Sahiplenme bildirimi (İ1 madde 4, 2026-12-03) ─────────────────────────────────────────────────────────────────────
+
+    /** Ayar anahtarı — {@code site.monitor.userpush.ack-notice}, GLOBAL_ONLY, VARSAYILAN KAPALI (kapalı = bugünkü davranış). */
+    public static final String ACK_NOTICE_KEY = "site.monitor.userpush.ack-notice";
+    /** Push faz adı (user_push_deliveries.push_trigger, kalıcı). */
+    public static final String TRIGGER_ACK = "ACK";
+
+    public boolean ackNoticeEnabled() {
+        try {
+            return appSettings.getBoolean(ACK_NOTICE_KEY, false);
+        } catch (RuntimeException e) {
+            return false;   // okunamayan ayar = kapalı (bugünkü davranış)
+        }
+    }
+
+    /**
+     * Sahiplenme bildiriminin kararı — çağıran ({@code EscalationService}) her karar için TEK {@code notification_logs} satırı
+     * yazar ({@code OFF} hariç: ayar kapalıyken hiçbir satır yoktur). {@code decision}: OFF | CHANNEL_OFF | MAINTENANCE |
+     * NO_PRIOR | BLOCKED | NO_RECIPIENTS | QUEUED | ERROR; {@code reason} BLOCKED'ta kanal kararı ({@code SKIPPED_*}).
+     */
+    public record AckNoticeOutcome(String decision, int queued, int skipped, String reason) {
+        public static AckNoticeOutcome of(String decision) { return new AckNoticeOutcome(decision, 0, 0, null); }
+    }
+
+    /**
+     * Biri alarmı sahiplenince, bu alarmın push'unu daha önce ALMIŞ (SENT; açılış / eskalasyon / tekrar / elle gönderim /
+     * nöbetçi / iletim — çözüm ve önceki sahiplenme bildirimleri hariç) diğer kişilere kısa push: "<izleme> — <ad> sahiplendi".
+     * Sahiplenen ve aynı kişinin diğer hesapları ({@link PushSamePersonGuard#siblingsOf}) alıcı değildir. Kanal kapıları
+     * ({@link #channelBlockReason}: tür / takım katmanı, izleme push'u kapalı kararı, genel sessiz saat) ve kişisel kurallar
+     * (opt-out, seviye, aile, erteleme, kişisel sessiz saat — {@link UserPushRecipientResolver#resolveAckNotice}) aynen; aynı kişi
+     * kuralı ve saat tavanı uygulanır. "Bir kez" kararı onay yazımının kendisidir: onaysızdan onaylıya geçişi YALNIZ bir çağrı
+     * yapar ({@link AlertEventFieldWriter#writeAck}) ve bu yöntem yalnız o çağrıdan sonra, {@code notifyExecutor}'da koşar (İ1
+     * inceleme L3 / M2). Tekilleştirme anahtarı {@code ACK:<acknowledged_at>} yalnız aynı saniyede aynı kişiye ikinci satırı
+     * durdurur. Okumalar dardır (önceki alıcıların yalnız adları, alıcıların yalnız push tercihleri). Sahiplenmenin SERBEST METİN notu push'a GİRMEZ (push uygulaması şirket ağı dışında). E-posta yok. Hiçbir istisna
+     * yayılmaz — sahiplenme yanıtı asla etkilenmez.
+     */
+    public AckNoticeOutcome enqueueAck(AlertEvent acked, String ackerUsername) {
+        if (!ackNoticeEnabled() || acked == null || acked.getId() == null) return AckNoticeOutcome.of("OFF");
+        try {
+            if (!enabled()) return AckNoticeOutcome.of("CHANNEL_OFF");
+            if (systemMaintenanceMuted()) {
+                skipRow(acked, TRIGGER_ACK, SystemMaintenanceService.PUSH_SKIPPED);
+                return AckNoticeOutcome.of("MAINTENANCE");
+            }
+            String dedupeKey = dedupeKeyFor(TRIGGER_ACK, acked);
+            Set<String> excludedKeys = new HashSet<>();
+            if (ackerUsername != null && !ackerUsername.isBlank()) {
+                excludedKeys.add(PushSamePersonGuard.key(ackerUsername));
+                PushSamePersonGuard g = samePerson;
+                if (g != null) {
+                    try { excludedKeys.addAll(g.siblingsOf(List.of(ackerUsername)).keySet()); }
+                    catch (RuntimeException e) { log.debug("sahiplenen kişinin kardeş hesapları okunamadı: {}", e.toString()); }
+                }
+            }
+            // Dar okuma (İ1 inceleme M2): yalnız SENT kişi satırlarının kullanıcı adları — tam teslimat varlıkları değil
+            LinkedHashMap<String, Boolean> prior = new LinkedHashMap<>();
+            for (String u : deliveryRepo.findAckPriorUsernames(acked.getId(), SYSTEM_USER)) {
+                if (u == null || SYSTEM_USER.equals(u)) continue;
+                if (excludedKeys.contains(PushSamePersonGuard.key(u))) continue;
+                prior.putIfAbsent(u, Boolean.TRUE);
+            }
+            if (prior.isEmpty()) return AckNoticeOutcome.of("NO_PRIOR");
+            Long teamId = acked.getTeamId();
+            String family = MonitorTypeCatalog.typeOfAlert(acked.getAlertType());
+            String block = channelBlockReason(acked, TRIGGER_ACK, teamId, family, null);
+            if (block != null) {
+                skipRow(acked, TRIGGER_ACK, block);
+                return new AckNoticeOutcome("BLOCKED", 0, 0, block);
+            }
+            List<UserPushRecipientResolver.Recipient> recipients =
+                    resolver.resolveAckNotice(new ArrayList<>(prior.keySet()), acked.getAlertLevel(), familyList(family));
+            if (recipients.isEmpty()) return AckNoticeOutcome.of("NO_RECIPIENTS");
+            String since = ISO.format(Instant.now().minus(Duration.ofHours(1)));
+            BaseStatus base = new BaseStatus(overCap(capBypass(acked.getAlertLevel()), since));
+            for (var r : recipients) base.skip(r.username(), r.skipReason());
+            PushSamePersonGuard.Plan same = samePlan(recipients.stream().map(UserPushRecipientResolver.Recipient::username).toList(),
+                    base, alarmPrior(acked.getId(), d -> dedupeKey.equals(d.dedupeKey())));
+            Map<String, String> messages = new java.util.HashMap<>();
+            String batchId = UUID.randomUUID().toString().substring(0, 8);
+            String now = ISO.format(Instant.now());
+            int queued = 0, skipped = 0;
+            for (var r : recipients) {
+                String chosen = same.chosenFor(r.username());
+                String status = chosen != null ? STATUS_SKIPPED_SAME_PERSON : base.of(r.username());
+                if (deliveryRepo.existsByAlertEventIdAndDedupeKeyAndUsername(acked.getId(), dedupeKey, r.username())) continue;
+                String lang = r.lang();
+                String message = messages.computeIfAbsent(lang, l -> ackNoticeMessage(acked, l));
+                UserPushDelivery d = row(acked, TRIGGER_ACK, dedupeKey, teamId, family, r.username(), r.displayName(),
+                        message, status, now, lang);
+                d.setSamePersonUsername(chosen);
+                d.setBatchId(batchIdFor(batchId + "-ack", lang));
+                try {
+                    deliveryRepo.save(d);
+                    if ("PENDING".equals(status)) queued++; else skipped++;
+                } catch (Exception dup) {
+                    logRowWriteFailure("olay #" + acked.getId(), d, dup);
+                }
+            }
+            if (queued > 0) {
+                log.info("user-push sahiplenme bildirimi kuyruğa alındı: {} alıcı (olay #{})", queued, acked.getId());
+                worker.execute(this::drainOutbox);
+            }
+            return new AckNoticeOutcome(queued == 0 && skipped == 0 ? "NO_RECIPIENTS" : "QUEUED", queued, skipped, null);
+        } catch (Exception e) {
+            log.warn("user-push sahiplenme bildirimi atlandı (sahiplenme etkilenmedi): {}", e.toString());
+            return AckNoticeOutcome.of("ERROR");
+        }
+    }
+
+    /** Sahiplenme push metni — kişinin dilinde, kanal güvenli ve kırpılmış. Not (serbest metin) GİRMEZ. */
+    String ackNoticeMessage(AlertEvent acked, String lang) {
+        String body = PushI18n.ackNotice(PushI18n.levelWord(acked.getAlertLevel(), lang), nz(acked.getDomain(), "-"),
+                nz(acked.getAcknowledgedBy(), "-"), lang);
+        return PushText.truncate(PushText.pushSafe(body), maxMessageChars());
+    }
+
     /** Çözüm bildirimi tetiği (takım yedeği yok — eski çağıranlar). */
     public void enqueueResolve(AlertEvent event, Map<String, Object> ctx) {
         enqueueResolve(event, ctx, null);
@@ -3051,6 +3167,8 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
             // Süre bitimi başına bir kez: sahiplenme yeniden uyarı damgasını o ana çeker (AlertEventRepository.expireAck)
             case "ACK_EXPIRED" -> "ACK_EXP:" + (event.getLastReAlertAt() != null ? event.getLastReAlertAt()
                     : Instant.now().atZone(ZONE).toLocalDate().toString());
+            // Sahiplenme bildirimi (İ1 madde 4): sahiplenme ANI başına bir kez (aynı anın ikinci çağrısı UNIQUE'e takılır)
+            case "ACK" -> "ACK:" + (event.getAcknowledgedAt() != null ? event.getAcknowledgedAt() : "?");
             default -> trigger;   // OPEN / RESOLVE: olay başına 1x (DB garantisi)
         };
     }
@@ -3290,7 +3408,37 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
      */
     String phaseMessage(AlertEvent event, String trigger, Map<String, Object> ctx, String lang) {
         String raw = rawMessage(event, trigger, ctx, lang);
-        return "ACK_EXPIRED".equals(trigger) ? PushI18n.ackExpiredPrefix(lang) + raw : raw;
+        String msg = "ACK_EXPIRED".equals(trigger) ? PushI18n.ackExpiredPrefix(lang) + raw : raw;
+        return withFailureClassSuffix(msg, event, trigger, ctx, lang);
+    }
+
+    /**
+     * Arıza sınıfı (İ1 madde 6, 2026-12-03): ayar açık + açılış / tırmanma / yeniden uyarı / elle gönderim + bilinen
+     * {@code failure_reason} → metnin SONUNA kısa etiket (" · TLS — güven zinciri"). Etiketin sığması için gövde önce
+     * tavana göre kısaltılır (önekli yollar — eskalasyon, iletim — kendi kırpmalarında sonu yine kesebilir). Bağlantı yok,
+     * serbest metin yok (katalog etiketi + doldurulmuş sayı). Ayar kapalı / kod yok → {@code msg} AYNEN döner.
+     */
+    String withFailureClassSuffix(String msg, AlertEvent event, String trigger, Map<String, Object> ctx, String lang) {
+        if (msg == null || event == null || ctx == null || "RESOLVE".equals(trigger) || TRIGGER_ACK.equals(trigger)) return msg;
+        if (!EscalationService.failureClassType(event.getAlertType()) || !failureClassOn()) return msg;
+        com.sitemonitor.service.failure.FailureClassText.Text t =
+                com.sitemonitor.service.failure.FailureClassText.fromContext(ctx, lang);
+        if (t == null || t.label() == null || t.label().isBlank()) return msg;
+        String suffix = PushText.pushSafe(" · " + t.label());
+        int max = maxMessageChars();
+        String body = PushText.pushSafe(msg);
+        if (body == null) return msg;
+        if (suffix.length() + 20 > max) return msg;   // etiket gövdeye yer bırakmıyor — eklenmez
+        if (body.length() + 1 + suffix.length() > max) body = PushText.truncate(body, max - suffix.length() - 1);
+        return body + " " + suffix;
+    }
+
+    private boolean failureClassOn() {
+        try {
+            return appSettings.getBoolean(com.sitemonitor.service.failure.FailureClassText.KEY, false);
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /** Doldurulmuş şablon — süzme/kırpma ÖNCESİ (eskalasyon adımı önek ekleyip kendisi kırpar). */

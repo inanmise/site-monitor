@@ -84,17 +84,32 @@ public class RenewalForecastService {
 
     /** Tier → lead gün. Ayar boş/0 ise genel varsayılana (o da boşsa 14) düşer. */
     public Map<String, Integer> leadDays() {
-        int def = Math.max(0, appSettings.getInt(KEY_LEAD_DEFAULT, 14));
+        return leadDaysFrom(appSettings);
+    }
+
+    /**
+     * Tier → lead gün, verilen ayar okuyucusundan (2026-12-03, S1 madde 10: Yenileme Önerileri aynı hazırlık süresini okur).
+     * Okuyucu yoksa (elle kurulan testler) varsayılan 14, tier'lar genel varsayılan.
+     */
+    public static Map<String, Integer> leadDaysFrom(AppSettingsService settings) {
+        int def = settings == null ? 14 : Math.max(0, settings.getInt(KEY_LEAD_DEFAULT, 14));
         Map<String, Integer> m = new LinkedHashMap<>();
         m.put("default", def);
-        m.put("t1", tierLead(KEY_LEAD_T1, def));
-        m.put("t2", tierLead(KEY_LEAD_T2, def));
-        m.put("t3", tierLead(KEY_LEAD_T3, def));
-        m.put("t4", tierLead(KEY_LEAD_T4, def));
+        m.put("t1", tierLead(settings, KEY_LEAD_T1, def));
+        m.put("t2", tierLead(settings, KEY_LEAD_T2, def));
+        m.put("t3", tierLead(settings, KEY_LEAD_T3, def));
+        m.put("t4", tierLead(settings, KEY_LEAD_T4, def));
         return m;
     }
-    private int tierLead(String key, int def) { int v = appSettings.getInt(key, 0); return v > 0 ? v : def; }
+    private static int tierLead(AppSettingsService settings, String key, int def) {
+        if (settings == null) return def;
+        int v = settings.getInt(key, 0);
+        return v > 0 ? v : def;
+    }
     public int leadFor(Integer tier, Map<String, Integer> lead) {
+        return leadForTier(tier, lead);
+    }
+    public static int leadForTier(Integer tier, Map<String, Integer> lead) {
         if (tier == null) return lead.get("default");
         return lead.getOrDefault("t" + tier, lead.get("default"));
     }
@@ -199,7 +214,7 @@ public class RenewalForecastService {
     static final ZoneId ZONE = ZoneId.of("Europe/Istanbul");
 
     /** Bitiş − lead gün ('YYYY-MM-DD', {@link #ZONE} günü). */
-    static String renewBy(String notAfter, int leadDays) { return renewBy(notAfter, leadDays, ZONE); }
+    public static String renewBy(String notAfter, int leadDays) { return renewBy(notAfter, leadDays, ZONE); }
 
     static String renewBy(String notAfter, int leadDays, ZoneId zone) {
         Instant t = parseUtc(notAfter);

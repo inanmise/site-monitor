@@ -237,6 +237,23 @@ public class NocNotificationService {
         }
     }
 
+    /**
+     * Arıza sınıfı satırı (İ1 madde 6, 2026-12-03): ayar açık + bilinen {@code failure_reason} → "Etiket (aşama)";
+     * aksi halde {@code null} (posta bugünküyle aynı). Ayar okunamazsa kapalı.
+     */
+    String failureClassOf(String alertType, Map<String, Object> ctx) {
+        try {
+            if (ctx == null || !com.sitemonitor.service.EscalationService.failureClassType(alertType)
+                    || appSettings == null || !appSettings.getBoolean(com.sitemonitor.service.failure.FailureClassText.KEY, false))
+                return null;
+            com.sitemonitor.service.failure.FailureClassText.Text t =
+                    com.sitemonitor.service.failure.FailureClassText.fromContext(ctx, "tr");
+            return t == null ? null : t.labelWithPhase();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
     // ── 1) Bireysel alarm açılışı ────────────────────────────────────────────
 
     /**
@@ -279,7 +296,7 @@ public class NocNotificationService {
                     NocMailComposer.problemLabel(alertType, event.getDaysRemaining()),
                     row.target(), row.name(), event.getCreatedAt(), errorOf(ctx, event),
                     team, cfg.callInstructions(), monitorUrl(base, type, row, alertType), alertUrl(base, event.getId()),
-                    callLogUrl(base, event.getId()), targets.groupNames());
+                    callLogUrl(base, event.getId()), targets.groupNames(), failureClassOf(alertType, ctx));
             MailDoc.Mail mail = NocMailComposer.open(info);
             String subject = NocMailComposer.openSubject(nocLevel(alertType, level), row.target(), team.teamName());
             String status = send(targets.emails(), subject, mail,

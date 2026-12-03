@@ -13,6 +13,8 @@ import NocStatus from '../noc/NocStatus.jsx'
 import MonitorForwardsPill from '../forwards/MonitorForwardsPill.jsx'
 import { forwardTypeKey } from '../forwards/forwardModel.js'
 import FavoriteToggle from './FavoriteToggle.jsx'
+import QuickMaintenanceAction from '../maintenance/QuickMaintenanceAction.jsx'
+import { maintenanceTargetOf } from '../maintenance/maintenanceTargets.js'
 import { Badge } from '@/components/shadcn/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/shadcn/card'
 import { Separator } from '@/components/shadcn/separator'
@@ -83,6 +85,10 @@ export function MonitorDetailModal({ open = true, onClose, status = 'unknown', b
         {noc?.monitor?.id != null && (
           <FavoriteToggle type={String(noc.type || '').toLowerCase()} id={noc.monitor.id} size="header" monitor={noc.monitor}
             name={typeof title === 'string' ? title : (noc.monitor.url || noc.monitor.host || noc.monitor.domain)} />
+        )}
+        {/* Tek tıkla bakım (İ1 madde 1, 2026-12-03) — kartla aynı hedef kuralı; izin / kapsam yoksa çizilmez */}
+        {noc?.monitor && noc.monitor.active !== false && (
+          <QuickMaintenanceAction target={maintenanceTargetOf(noc.type, noc.monitor)} teamId={noc.monitor.team_id} variant="icon" />
         )}
         {/* Telefonda daralabilir (içteki MonitorModalActions flex-wrap ile satır atlar — çok düğmeli başlık 390 px'i taşmasın);
             masaüstünde eski davranış (tek satır, shrink-0). */}

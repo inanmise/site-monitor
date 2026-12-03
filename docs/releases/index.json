@@ -1,9 +1,121 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-03T08:39:33Z",
+  "generatedAt": "2026-12-03T09:28:09Z",
   "repo": "inanmise/site-monitor",
-  "count": 885,
+  "count": 886,
   "releases": [
+    {
+      "version": "20.233.0",
+      "tag": "v20.233.0",
+      "releasedAt": "2026-12-03T09:27:59Z",
+      "commit": "c90573a54fa3175cb252586c3ef204c4b0c657d5",
+      "prevVersion": "20.232.2",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 2,
+        "fix": 4,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 2,
+        "other": 5
+      },
+      "changes": [
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "c90573a5",
+          "subject": "S1 son görülen bitiş notu testi saat diliminden bağımsız (kart tarihleri tarayıcı diliminde)"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "b1cc72b8",
+          "subject": "PolledQueriesPostgresTest pencere toplamı en az 2 — uygulamanın kendi taraması satır ekleyebilir; kılavuz PDF'leri yeniden üretildi"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "ff0c4a24",
+          "subject": "S1 bitişi kaçırmama — bağımsız inceleme düzeltmeleri"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "053aef47",
+          "subject": "S1 bitişi kaçırmama — testler, e2e ve inceleme düzeltmeleri"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "a667aa93",
+          "subject": "S1 bitişi kaçırmama — son görülen sertifika, sıklaştırma, kayıt alanı kapsaması, tier'a göre öneri, ara sertifika bildirimi"
+        },
+        {
+          "type": "docs",
+          "scope": null,
+          "breaking": false,
+          "sha": "d1350b8a",
+          "subject": "kılavuz PDF'leri İ1 + rehber birleşimi için yeniden üretildi"
+        },
+        {
+          "type": "docs",
+          "scope": null,
+          "breaking": false,
+          "sha": "ede079e9",
+          "subject": "İ1 inceleme — CLAUDE.md, kılavuz (Kontrol çalıştı, sıraya alındı, tek sahiplenme bildirimi) ve PDF'ler"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "31d4de80",
+          "subject": "İ1 bağımsız inceleme düzeltmeleri — Şu an kartı, tetik kuralı, bitir kapısı, sahiplenme bildirimi"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "7070428f",
+          "subject": "İ1 — StrictMode regresyon testleri, uçtan uca testte dil ve grafik yolu düzeltmesi"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "293a8f66",
+          "subject": "alarm \"Şu an\" kartı ve hızlı bakım penceresi StrictMode'da yanıtı uygular"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "e9207828",
+          "subject": "hızlı müdahale paketi İ1 — birim, H2, kaynak kapısı ve uçtan uca testler"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "0152c1ee",
+          "subject": "hızlı müdahale incelemesi — ack ayarı push sayfasında kaydedilir, çift başlatma kilidi, bant kancaları"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "fb1035b3",
+          "subject": "hızlı müdahale paketi İ1 — tek tıkla bakım, alarmda canlı bağlam, sahiplenme bildirimi, grafikte alarm dönemleri, bildirimde arıza sınıfı"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.232.2",
       "tag": "v20.232.2",

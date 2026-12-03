@@ -391,7 +391,8 @@ public class AlarmFeedService {
         for (AlertEvent e : byId.values()) if (e.getNotificationGroupId() != null) stampedGroups.add(e.getNotificationGroupId());
         RecipientMemo recipientMemo = new RecipientMemo(stampedGroups);
         Map<Long, Item> items = new LinkedHashMap<>();
-        for (AlertEvent e : byId.values()) items.put(e.getId(), item(e, inv, teams, snap, noc, recipientMemo));
+        boolean failureClass = failureClassOn();
+        for (AlertEvent e : byId.values()) items.put(e.getId(), item(e, inv, teams, snap, noc, recipientMemo, failureClass));
 
         // 5) Kapsam. Tarama tavanı dışında kalmış AÇIK alarm da (durumda bildirilmişse) kapsamda sayılır.
         List<Item> open = new ArrayList<>();
@@ -652,7 +653,8 @@ public class AlarmFeedService {
      *            yükselir (karar "7/24 dışı" sayılmaz). Kapalıyken çözülemeyen izleme yalnız ad / takım kaybıdır (debug).
      */
     private Item item(AlertEvent e, Map<String, CertificateInventory> inv, Map<Long, Team> teams,
-                      NocMonitorDirectory.Snapshot snap, NocConfigService.Config noc, RecipientMemo recipientMemo) {
+                      NocMonitorDirectory.Snapshot snap, NocConfigService.Config noc, RecipientMemo recipientMemo,
+                      boolean failureClass) {
         boolean inventoryRouted = AlertOwnership.routesLikeInventory(e);
         CertificateInventory row = inventoryRouted ? inv.get(lower(e.getDomain())) : null;
         String monitorName = null;
@@ -688,7 +690,8 @@ public class AlarmFeedService {
                 e.getResolvedBy(), Boolean.TRUE.equals(e.getAcknowledged()), e.getAcknowledgedAt(), e.getStormId(),
                 monitorName, teamInfo(shownTeam, teams, shownTeam != null && shownTeam.equals(e.getTeamId())
                         ? e.getNotificationGroupId() : null, recipientMemo),
-                teamInfo(ug, teams, null, recipientMemo), forwardEmails(e, owners));
+                teamInfo(ug, teams, null, recipientMemo), forwardEmails(e, owners),
+                failureClass ? failureClassOf(e.getAlertType(), e.getContextJson()) : null);
         return new Item(e, a, level, MonitorTypeCatalog.typeOfAlert(e.getAlertType()), owners,
                 noc == null ? null : nocEligible(e.getAlertType(), e.getAlertLevel(), nt, r, noc));
     }
@@ -922,6 +925,33 @@ public class AlarmFeedService {
     }
 
     // ── küçük yardımcılar ─────────────────────────────────────────────────────────────────────
+
+    /** Arıza sınıfı ayarı (İ1 madde 6) — okunamazsa kapalı. */
+    boolean failureClassOn() {
+        try {
+            return settings != null && settings.getBoolean(com.sitemonitor.service.failure.FailureClassText.KEY, false);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Alarm bağlamındaki {@code failure_reason} → "Etiket (aşama)" (Türkçe — akış gövdesi Türkçe); kod yok / bilinmiyor /
+     * okunamıyor → {@code null}. Ucuz ön süzgeç: bağlam metninde anahtar geçmiyorsa JSON hiç ayrıştırılmaz.
+     */
+    @SuppressWarnings("unchecked")
+    String failureClassOf(String alertType, String contextJson) {
+        if (!com.sitemonitor.service.EscalationService.failureClassType(alertType) || contextJson == null
+                || contextJson.length() > 200_000 || !contextJson.contains("\"failure_reason\"")) return null;
+        try {
+            Map<String, Object> m = mapper.readValue(contextJson, Map.class);
+            com.sitemonitor.service.failure.FailureClassText.Text t =
+                    com.sitemonitor.service.failure.FailureClassText.fromContext(m, "tr");
+            return t == null ? null : t.labelWithPhase();
+        } catch (Exception e) {
+            return null;
+        }
+    }
 
     /** Bağlam JSON'undan {@code monitor_id} (yoksa / bozuksa null). */
     @SuppressWarnings("unchecked")

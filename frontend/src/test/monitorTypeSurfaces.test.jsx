@@ -141,8 +141,9 @@ describe('İzleme türü yüzeyleri — yeni tür eklenince hepsi güncellenmeli
   it('Bakım penceresi hedef seçici her türü listeler (sertifika dahil)', () => {
     // Eksik tür: o türün monitörleri planlı bakımda SUSTURULAMAZ. `scripted` burada
     // eksikti ve tek çare "tüm monitörler" bayrağıyla her şeyi birden susturmaktı.
-    const types = valuesIn(read('components/MaintenanceWindowsPage.jsx'),
-      'const MON_TYPES = [', '\n]', /\['(\w+)'/g, 'MON_TYPES')
+    // 2026-12-03 (İ1): tablo tek kaynağa taşındı — sayfa, izleme kartı ve alarm penceresi aynı listeyi okur.
+    const types = valuesIn(read('components/maintenance/maintenanceTargets.js'),
+      'export const MON_TYPES = [', '\n]', /\['(\w+)'/g, 'MON_TYPES')
     expect(types).toEqual(expect.arrayContaining(ALL_TYPES))
   })
 

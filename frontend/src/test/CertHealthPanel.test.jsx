@@ -248,6 +248,24 @@ describe('CertHealthPanel', () => {
   // önceki kaydın satırları ekranda kalıyor, kullanıcı A kartını açıp B'nin parmak izlerini
   // A'ya ait sanabiliyordu. Sertifika sağlığında bu, yanlış domain hakkında hüküm kurdurur.
 
+  it('S1 madde 2: sıklaştırılmış kayıtta sonraki kontrolün yanında NEDEN yazar; alan yoksa ya da bilinmiyorsa hiçbir şey', async () => {
+    api.getCertificateHealth.mockResolvedValueOnce({ success: true, data: { ...DATA, interval_tightened: 'expiry' } })
+    const { container, unmount } = draw()
+    const span = await waitFor(() => {
+      const el = container.querySelector('[data-slot="hlth-interval-tightened"]')
+      expect(el).not.toBeNull()
+      return el
+    })
+    expect(span).toHaveAttribute('data-reason', 'expiry')
+    expect(span.textContent.trim().length).toBeGreaterThan(3)
+    expect(span.textContent).not.toContain('hlth.tightened')
+    unmount()
+    api.getCertificateHealth.mockResolvedValueOnce({ success: true, data: { ...DATA, interval_tightened: 'bogus' } })
+    const r2 = draw()
+    await screen.findByText('Next check')
+    expect(r2.container.querySelector('[data-slot="hlth-interval-tightened"]')).toBeNull()
+  })
+
   it('künyede HANGİ host olduğunu yazar (443 dışı port dahil)', async () => {
     api.getCertificateHealth.mockResolvedValue({ success: true, data: { ...DATA, port: 8443 } })
     draw()

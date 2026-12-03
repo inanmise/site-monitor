@@ -629,4 +629,54 @@ class CertChunkSecondOpinionTest {
         assertThat(store.run("run-l5").secondOpinionFailed).isZero();
         for (int i = 0; i < 40; i++) assertThat(g.results().get(i).get("domain")).isEqualTo(String.format("l%03d.example.com", i));
     }
+
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+    // S1 inceleme H1 (2026-12-03): yalnız sıklaştırmayla tura gelen satırlar aykırı pod sayımına girmez
+    // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+    @Test
+    @DisplayName("S1 H1: sıklaştırılmış kalıcı hatalı uçlar tek pod'da toplansa da o pod aykırı sayılmaz — dışlama yoksa ikinci görüş başlar")
+    void tightenedFailuresDoNotMakeAnOutlier() {
+        Set<String> down = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        Runner rb = new Runner(B, d -> down.contains(d) ? CertSweepFakes.netErr(d) : CertSweepFakes.ok(d));
+        Runner rc = new Runner(C, d -> down.contains(d) ? CertSweepFakes.netErr(d) : CertSweepFakes.ok(d));
+        Worker wb = new Worker(store, rb, B);
+        Worker wc = new Worker(store, rc, C);
+        tickBoth(wb, wc);
+        CertRunCoordinator c = coordinator(ME, healthy(ME, Set.of()));
+
+        // Ayar turu (hepsi sağlıklı): B'nin ilk görüşte ölçtüğü alan adları — her yerden düşen "sıklaştırılmış" uçlar bunlar.
+        assertThat(c.gather(rows(40, "t"), req("run-cal")).aborted()).isFalse();
+        Set<String> bDomains = new HashSet<>(rb.checked);
+        assertThat(bDomains).isNotEmpty().hasSizeLessThan(40);
+        down.addAll(bDomains);
+
+        // Kontrol: dışlama yok → B'nin oranı %100, C'ninki %0 → B aykırı, hataları C'den yeniden ölçülür (yine düşer).
+        CertRunCoordinator.Gathered ctl = c.gather(rows(40, "t"), req("run-ctl"));
+        assertThat(ctl.aborted()).isFalse();
+        assertThat(store.chunksOf("run-ctl")).anyMatch(k -> k.avoid != null);
+
+        // Düzeltme: aynı uçlar sıklaştırma dışlamasıyla → sayımda yoklar, aykırı pod yok, ikinci görüş parçası yazılmaz.
+        CertRunCoordinator.Gathered exc = c.gather(rows(40, "t"), new CertRunCoordinator.Request("run-exc", "hourly", true,
+                () -> true, () -> false, 900_000L, () -> 3, () -> 0.5, Set.copyOf(down)));
+        assertThat(exc.aborted()).isFalse();
+        assertThat(store.chunksOf("run-exc")).noneMatch(k -> k.avoid != null);
+        // sonuçlar dokunulmadan kalır (kaydetme / alarm işleme aynı satırları görür)
+        assertThat(networkErrors(exc.results())).isEqualTo(down.size());
+        for (int i = 0; i < 40; i++) assertThat(exc.results().get(i).get("domain")).isEqualTo(String.format("t%03d.example.com", i));
+    }
+
+    @Test
+    @DisplayName("S1 H1: dışlama kuralı SchedulerService.outageBaseOf ile aynı (boş sonuç sayılır, boş küme = bugünkü davranış)")
+    void outageExcludedRule() {
+        Map<String, Object> r = CertSweepFakes.netErr("x.example.com");
+        assertThat(CertRunCoordinator.outageExcluded(r, Set.of("x.example.com"))).isTrue();
+        assertThat(CertRunCoordinator.outageExcluded(r, Set.of("y.example.com"))).isFalse();
+        assertThat(CertRunCoordinator.outageExcluded(r, Set.of())).isFalse();
+        assertThat(CertRunCoordinator.outageExcluded(r, null)).isFalse();
+        assertThat(CertRunCoordinator.outageExcluded(null, Set.of("x.example.com"))).isFalse();
+        assertThat(req("run-x").outageExcluded()).isEmpty();
+        assertThat(new CertRunCoordinator.Request("r", "hourly", true, () -> true, () -> false, 1L, () -> 3, () -> 0.5, null)
+                .outageExcluded()).isEmpty();
+    }
 }

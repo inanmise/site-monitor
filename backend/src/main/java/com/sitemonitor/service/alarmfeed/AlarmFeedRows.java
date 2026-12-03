@@ -79,9 +79,18 @@ public final class AlarmFeedRows {
     public record Alarm(long id, String alertType, String level, String target, String message, Integer daysRemaining,
                         String createdAt, boolean resolved, String resolvedAt, String resolvedBy, boolean acknowledged,
                         String acknowledgedAt, Long stormId, String monitorName, TeamInfo team, TeamInfo ugTeam,
-                        List<String> forwardEmails) {
+                        List<String> forwardEmails, String failureClass) {
         public Alarm {
             forwardEmails = forwardEmails == null ? List.of() : List.copyOf(forwardEmails);
+        }
+
+        /** Arıza sınıfı olmadan (İ1 öncesi imza — gövde bayt bayt aynı). */
+        public Alarm(long id, String alertType, String level, String target, String message, Integer daysRemaining,
+                     String createdAt, boolean resolved, String resolvedAt, String resolvedBy, boolean acknowledged,
+                     String acknowledgedAt, Long stormId, String monitorName, TeamInfo team, TeamInfo ugTeam,
+                     List<String> forwardEmails) {
+            this(id, alertType, level, target, message, daysRemaining, createdAt, resolved, resolvedAt, resolvedBy, acknowledged,
+                    acknowledgedAt, stormId, monitorName, team, ugTeam, forwardEmails, null);
         }
 
         public Alarm(long id, String alertType, String level, String target, String message, Integer daysRemaining,
@@ -276,6 +285,9 @@ public final class AlarmFeedRows {
         String what = "Ne oldu: " + problemNow;
         if (msg != null && !msg.isBlank() && !msg.equalsIgnoreCase(problemNow)) what += " — " + clip(msg, MESSAGE_MAX);
         lines.add(what);
+        // Arıza sınıfı (İ1 madde 6): ayar açık + bilinen kod → "Hata türü: …"; yoksa satır yok (gövde bugünküyle aynı).
+        if (a.failureClass() != null && !a.failureClass().isBlank())
+            lines.add("Hata türü: " + clip(oneLine(a.failureClass()), MESSAGE_MAX));
         lines.add("Başlangıç: " + nz(istanbul(a.createdAt())) + " (TSİ)");
         lines.add("Takım: " + teamLine(a.team()) + (a.ugTeam() == null ? "" : " · UG: " + teamLine(a.ugTeam())));
         List<String> notes = new ArrayList<>();

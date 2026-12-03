@@ -318,7 +318,9 @@ class PolledQueriesPostgresTest {
             List<Object[]> stats = p.stats().run(List.of(p.monitorId()), windowFrom(), windowTo());
             assertThat(stats).as("%s pencere sayımı", p.type()).hasSize(1);
             assertThat(((Number) stats.get(0)[0]).longValue()).isEqualTo(p.monitorId());
-            assertThat(((Number) stats.get(0)[1]).longValue()).as("%s pencere toplamı", p.type()).isEqualTo(2);
+            // En az 2: tohum izlemeleri ETKİN, testin koştuğu uygulamanın kendi taraması (30 sn tik) pencereye satır ekleyebilir
+            // (CI titrekliği 2026-12-03 — port penceresi 3 geldi). Sorgunun tohum satırlarını sayması yeter.
+            assertThat(((Number) stats.get(0)[1]).longValue()).as("%s pencere toplamı", p.type()).isGreaterThanOrEqualTo(2);
         }
         // Envanter türevi uptime en-son (LATERAL certificate_inventory) — boş envanterde de sözdizimi/plan koşar.
         assertThat(bean(UptimeCheckRepository.class).findLatestPerDomainPort()).isNotNull();
