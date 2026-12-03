@@ -132,7 +132,8 @@ public class MonitorPausePlanController {
             try {
                 plan = plans.upsert(type, id, resumeAt, reason, displayName(session), strAttr(session, "username"));
             } catch (MonitorPausePlanService.PlanBusyException busy) {
-                return busy();
+                // izleme bu istekte duraklatıldıysa plan kurulamadığını AÇIKÇA söyle (izleme duraklatılmış kalır)
+                return paused ? pausedWithoutPlan() : busy();
             }
         }
         auditService.recordAction("MONITOR_PAUSE_SCHEDULE", session, request, "MONITOR", type + ":" + id,
@@ -245,7 +246,9 @@ public class MonitorPausePlanController {
         m.put("created_at", zoned(p.getCreatedAt()));
         m.put("state", p.getState());
         m.put("attempts", p.getAttempts() == null ? 0 : p.getAttempts());
-        if (MonitorPausePlanService.STATE_FAILED.equals(p.getState())) m.put("last_error", p.getLastError());
+        // yalnız neden KODU (MonitorPausePlanService.ERROR_CODES) — kart çevirir; ham teknik metin istemciye gitmez
+        if (MonitorPausePlanService.STATE_FAILED.equals(p.getState()))
+            m.put("last_error", MonitorPausePlanService.errorCodeForClient(p.getLastError()));
         m.put("can_cancel", t != null && SessionScope.canOperateTeam(session, t.teamId()));
         return m;
     }
@@ -285,6 +288,22 @@ public class MonitorPausePlanController {
         return error(409, "PAUSE_PLAN_BUSY", Msg.t(
                 "Bu izlemenin süreli duraklatması şu an otomatik olarak sona eriyor — birkaç saniye sonra sayfayı yenileyip yeniden deneyin.",
                 "This monitor's timed pause is ending automatically right now — refresh the page in a few seconds and try again."));
+    }
+
+    /**
+     * Duraklatma başarılı oldu ama otomatik devam planı yazılamadı (devam işi aynı anda eski planı işliyordu). 409 +
+     * {@code PAUSE_PLAN_NOT_SET}; gövde {@code paused_now: true}, {@code active: false} taşır — arayüz kartı duraklatılmış
+     * gösterir ve kullanıcı planı yeniden kurabilir.
+     */
+    private static ResponseEntity<Map<String, Object>> pausedWithoutPlan() {
+        ResponseEntity<Map<String, Object>> r = error(409, "PAUSE_PLAN_NOT_SET", Msg.t(
+                "İzleme duraklatıldı ama otomatik devam planı kurulamadı (önceki planın devamı o an işleniyordu). İzlemeyi elle "
+                        + "devam ettirin ya da birkaç saniye sonra planı yeniden kurun.",
+                "The monitor was paused, but the automatic resume plan could not be set (the previous plan's resume was running "
+                        + "at that moment). Resume the monitor by hand, or set the plan again in a few seconds."));
+        r.getBody().put("paused_now", true);
+        r.getBody().put("active", false);
+        return r;
     }
 
     private static ResponseEntity<Map<String, Object>> unavailable() {

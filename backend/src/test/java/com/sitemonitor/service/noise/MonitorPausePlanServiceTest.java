@@ -217,12 +217,48 @@ class MonitorPausePlanServiceTest {
         MonitorPausePlan p = plans.findByMonitorTypeAndMonitorId("http", m.getId()).orElseThrow();
         assertThat(p.getState()).isEqualTo(MonitorPausePlanService.STATE_PLANNED);
         assertThat(p.getAttempts()).isEqualTo(1);
-        assertThat(p.getLastError()).contains("HTTP 500");
+        assertThat(p.getLastError()).isEqualTo(MonitorPausePlanService.ERR_INTERNAL);   // yalnız neden kodu, ham metin yok
         for (int i = 2; i <= MonitorPausePlanService.MAX_ATTEMPTS; i++) s.runOnce(T0.plusSeconds(120L + i));
         p = plans.findByMonitorTypeAndMonitorId("http", m.getId()).orElseThrow();
         assertThat(p.getState()).isEqualTo(MonitorPausePlanService.STATE_FAILED);
         s.runOnce(T0.plusSeconds(10_000));
         verify(mc, times(MonitorPausePlanService.MAX_ATTEMPTS)).updateHttp(anyLong(), any(), any());
+    }
+
+    @Test
+    @DisplayName("başarısız devam yalnız neden KODU saklar: 403 → PERMISSION, istisna → INTERNAL; sınıf adı / uç metni sütunda yok")
+    void failureStoresReasonCodeOnly() {
+        HttpMonitor m = monitor(false);
+        status = 403;
+        MonitorPausePlanService s = service();
+        s.upsert("http", m.getId(), T0.plusSeconds(60), null, "Ayşe", "ayse");
+        s.runOnce(T0.plusSeconds(120));
+        MonitorPausePlan p = plans.findByMonitorTypeAndMonitorId("http", m.getId()).orElseThrow();
+        assertThat(p.getLastError()).isEqualTo(MonitorPausePlanService.ERR_PERMISSION);
+
+        org.mockito.Mockito.doThrow(new IllegalStateException("iç ayrıntı: jdbc:postgresql://db"))
+                .when(mc).updateHttp(anyLong(), any(), any());
+        s.runOnce(T0.plusSeconds(240));
+        p = plans.findByMonitorTypeAndMonitorId("http", m.getId()).orElseThrow();
+        assertThat(p.getLastError()).isEqualTo(MonitorPausePlanService.ERR_INTERNAL)
+                .doesNotContain("IllegalStateException").doesNotContain("jdbc");
+    }
+
+    @Test
+    @DisplayName("neden kodu kuralı: durum → kod; istemciye yalnız tanınan kod gider (eski serbest metin INTERNAL)")
+    void errorCodeRules() {
+        assertThat(MonitorPausePlanService.errorCodeOf(401)).isEqualTo("PERMISSION");
+        assertThat(MonitorPausePlanService.errorCodeOf(403)).isEqualTo("PERMISSION");
+        assertThat(MonitorPausePlanService.errorCodeOf(400)).isEqualTo("VALIDATION");
+        assertThat(MonitorPausePlanService.errorCodeOf(422)).isEqualTo("VALIDATION");
+        assertThat(MonitorPausePlanService.errorCodeOf(409)).isEqualTo("CONFLICT");
+        assertThat(MonitorPausePlanService.errorCodeOf(503)).isEqualTo("UNAVAILABLE");
+        assertThat(MonitorPausePlanService.errorCodeOf(429)).isEqualTo("UNAVAILABLE");
+        assertThat(MonitorPausePlanService.errorCodeOf(500)).isEqualTo("INTERNAL");
+        assertThat(MonitorPausePlanService.errorCodeForClient("CONFLICT")).isEqualTo("CONFLICT");
+        assertThat(MonitorPausePlanService.errorCodeForClient("HTTP 500 — NullPointerException")).isEqualTo("INTERNAL");
+        assertThat(MonitorPausePlanService.errorCodeForClient(null)).isNull();
+        assertThat(MonitorPausePlanService.errorCodeForClient(" ")).isNull();
     }
 
     @Test

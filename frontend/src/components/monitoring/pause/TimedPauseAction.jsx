@@ -14,7 +14,7 @@ import { MON_ACT } from '../../ui/CheckRunning.jsx'
 import { useScheduleText } from '../../maintenance/maintenanceUi.jsx'
 import {
   MAX_AHEAD_DAYS, PAUSE_MODES, REASON_MAX, canOfferPause, choiceProblem, parseInstant, pausePlanTypeOf, resumeAtOf,
-  scheduleBody, scheduleOutcome,
+  scheduleBody, scheduleOutcome, failReasonKey,
 } from './pausePlanModel.js'
 import { notifyPauseChanged } from './pausePlanStore.js'
 import { usePausePlan } from './usePausePlan.js'
@@ -214,6 +214,12 @@ function TimedPauseDialog({ type, monitor, name, paused, initialMode, existing, 
     const o = scheduleOutcome(res)
     if (o.kind === 'ok') { onDone(choice, res); return }
     if (o.kind === 'unsupported') { setUnsupported(true); return }
+    if (o.kind === 'pausedNoPlan') {
+      // izleme ŞİMDİ duraklatılmış: kart güncellenir; pencere açık kalır, kullanıcı planı yeniden kurabilir
+      notifyPauseChanged(type, monitor.id, false)
+      setServerError(o.message || t('pause.pausedNoPlan'))
+      return
+    }
     if (o.kind === 'field' && (o.field === 'minutes' || o.field === 'resume_at')) { setErrors({ date: o.message || t('pause.err.datePast') }); return }
     if (o.kind === 'field' && o.field === 'reason') { setErrors({ reason: o.message || t('pause.err.reasonLong', REASON_MAX) }); return }
     setServerError(o.message || (res ? t('pause.failed') : t('pause.unsure')))
@@ -293,7 +299,9 @@ export function PausePlanNote({ type, id, className }) {
   const at = parseInstant(plan.resume_at)
   const failed = plan.state === 'FAILED'
   // Başarısız planın nedeni kartta GÖRÜNÜR (inceleme 2026-12-03, ŞÜPHELİ-4) — yalnız ipucunda kalırsa dokunmatikte okunmaz.
-  const failReason = failed && plan.last_error ? String(plan.last_error) : null
+  // sunucu yalnız neden KODU gönderir (ör. PERMISSION) — burada TR / EN cümleye çevrilir, ham metin basılmaz
+  const reasonKey = failed ? failReasonKey(plan.last_error) : null
+  const failReason = reasonKey ? t(reasonKey) : null
   const text = failed
     ? (failReason ? t('pause.noteFailedReason', failReason) : t('pause.noteFailed'))
     : at ? t('pause.note', dateTimeOf(at.getTime())) : t('pause.currentPlanUnknown')

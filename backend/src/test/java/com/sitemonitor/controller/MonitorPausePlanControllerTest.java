@@ -256,13 +256,35 @@ class MonitorPausePlanControllerTest {
     void failedPlanCarriesReason() {
         MonitorPausePlan f = plan(1L);
         f.setState(MonitorPausePlanService.STATE_FAILED);
-        f.setLastError("HTTP 403");
+        f.setLastError("PERMISSION");
         when(svc.forType("ping")).thenReturn(List.of(f));
         when(svc.readAll(eq("ping"), any())).thenReturn(Map.of(1L, new Target("ping", 1L, "a", 9L, false)));
         ResponseEntity<Map<String, Object>> r = ctl.list("ping", member(9L));
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> items = (List<Map<String, Object>>) ((Map<String, Object>) r.getBody().get("data")).get("items");
-        assertThat(items.get(0).get("last_error")).isEqualTo("HTTP 403");
+        assertThat(items.get(0).get("last_error")).isEqualTo("PERMISSION");
+        // eski / tanınmayan serbest metin istemciye gitmez — INTERNAL
+        f.setLastError("HTTP 500 — NullPointerException");
+        ResponseEntity<Map<String, Object>> r2 = ctl.list("ping", member(9L));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> items2 = (List<Map<String, Object>>) ((Map<String, Object>) r2.getBody().get("data")).get("items");
+        assertThat(items2.get(0).get("last_error")).isEqualTo("INTERNAL");
+    }
+
+    @Test
+    @DisplayName("duraklatma başarılı ama plan yarışı kaybedildi → 409 PAUSE_PLAN_NOT_SET: izleme duraklatıldı, plan kurulamadı")
+    void pausedButPlanLost() {
+        when(svc.read("ping", 5L)).thenReturn(Optional.of(new Target("ping", 5L, "x", 3L, true)));
+        doThrow(new MonitorPausePlanService.PlanBusyException())
+                .when(svc).upsert(anyString(), anyLong(), any(), any(), any(), any());
+        ResponseEntity<Map<String, Object>> r = ctl.schedule("ping", 5L, Map.of("minutes", 60), admin(),
+                new MockHttpServletRequest());
+        verify(mc).updatePing(eq(5L), eq(Map.of("active", Boolean.FALSE)), any());
+        assertThat(r.getStatusCode().value()).isEqualTo(409);
+        assertThat(r.getBody().get("code")).isEqualTo("PAUSE_PLAN_NOT_SET");
+        assertThat(r.getBody().get("paused_now")).isEqualTo(true);
+        assertThat(r.getBody().get("active")).isEqualTo(false);
+        assertThat((String) r.getBody().get("error")).contains("duraklatıldı").contains("plan");
     }
 
     private static MonitorPausePlan plan(long id) {

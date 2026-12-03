@@ -10,7 +10,7 @@ vi.mock('../api/client', () => ({ api: apiMock }))
 
 import {
   MAX_AHEAD_DAYS, MIN_AHEAD_SECONDS, PAUSE_MODES, PAUSE_PLAN_TYPES, REASON_MAX, canOfferPause, choiceProblem, parseInstant,
-  pausePlanTypeOf, resumeAtOf, scheduleBody, scheduleOutcome,
+  pausePlanTypeOf, resumeAtOf, scheduleBody, scheduleOutcome, PAUSE_FAIL_CODES, failReasonKey,
 } from '../components/monitoring/pause/pausePlanModel.js'
 import {
   PAUSE_CHANGED_EVENT, ensurePausePlans, notifyPauseChanged, pausePlansOf, resetPausePlans,
@@ -105,6 +105,25 @@ describe('pausePlanModel — kurallar', () => {
     expect(scheduleOutcome({ success: false, status: 400, field: 'reason', error: 'uzun' }))
       .toEqual({ kind: 'field', field: 'reason', message: 'uzun' })
     expect(scheduleOutcome(null)).toEqual({ kind: 'error', message: '' })
+    // duraklatıldı ama plan kurulamadı: ayrı sınıf (kart duraklatılmış gösterilir), sunucunun cümlesi taşınır
+    expect(scheduleOutcome({ success: false, status: 409, code: 'PAUSE_PLAN_NOT_SET', error: 'plan kurulamadı' }))
+      .toEqual({ kind: 'pausedNoPlan', message: 'plan kurulamadı' })
+    expect(scheduleOutcome({ success: false, status: 409, code: 'PAUSE_PLAN_BUSY', error: 'meşgul' }))
+      .toEqual({ kind: 'error', message: 'meşgul' })
+  })
+
+  it('başarısız devam neden kodları Java ERROR_CODES ile aynı; anahtar kuralı (tanınmayan → other, boş → null)', () => {
+    const m = /List<String> ERROR_CODES = List\.of\(([\s\S]*?)\);/.exec(JAVA)
+    expect(m, 'MonitorPausePlanService.ERROR_CODES okunamadı').not.toBeNull()
+    const javaCodes = m[1].split(',').map((x) => x.trim()).map((name) => {
+      const c = new RegExp(`static final String ${name} = "([A-Z_]+)"`).exec(JAVA)
+      return c ? c[1] : name
+    })
+    expect([...PAUSE_FAIL_CODES]).toEqual(javaCodes)
+    expect(failReasonKey('PERMISSION')).toBe('pause.reasonCode.PERMISSION')
+    expect(failReasonKey('HTTP 500 — NullPointerException')).toBe('pause.reasonCode.other')
+    expect(failReasonKey(null)).toBeNull()
+    expect(failReasonKey('')).toBeNull()
   })
 
   it('seçenekler: 1 saat, 1 gün, 1 hafta, tarih, süresiz (sıra ekrandaki sıra)', () => {

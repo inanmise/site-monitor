@@ -84,8 +84,23 @@ export function canOfferPause({ type, monitor, canEdit }) {
 }
 
 /** Sunucu yanıtı → { kind: 'ok' | 'unsupported' | 'field' | 'error', field?, message? }. */
+/**
+ * Başarısız otomatik devamın neden kodları (sunucu `MonitorPausePlanService.ERROR_CODES`, kalıcı). Kart her kodu kendi
+ * cümlesine çevirir (`pause.reasonCode.<KOD>`); tanınmayan kod genel cümleyi alır — ham teknik metin hiç gösterilmez.
+ */
+export const PAUSE_FAIL_CODES = Object.freeze(['PERMISSION', 'VALIDATION', 'CONFLICT', 'UNAVAILABLE', 'INTERNAL'])
+
+/** Kayıtlı neden kodu → sözlük anahtarı (`pause.reasonCode.*`); boş → null; tanınmayan → `other`. */
+export function failReasonKey(code) {
+  if (code == null || String(code).trim() === '') return null
+  return 'pause.reasonCode.' + (PAUSE_FAIL_CODES.includes(code) ? code : 'other')
+}
+
 export function scheduleOutcome(res) {
   if (res?.success) return { kind: 'ok' }
+  // İzleme duraklatıldı ama otomatik devam planı kurulamadı (devam işi aynı anda eski planı işliyordu): kart duraklatılmış
+  // gösterilmeli, kullanıcıya sunucunun açık cümlesi söylenir (planı yeniden kurabilir).
+  if (res?.code === 'PAUSE_PLAN_NOT_SET') return { kind: 'pausedNoPlan', message: res?.error || '' }
   const status = res?.status
   // Eski sunucuda uç yok: genel 404 (`NOT_FOUND` ya da kodsuz) ve 405. İzleme yoksa sunucu `MONITOR_NOT_FOUND` der.
   if (status === 405 || (status === 404 && (!res?.code || res.code === 'NOT_FOUND'))) return { kind: 'unsupported' }

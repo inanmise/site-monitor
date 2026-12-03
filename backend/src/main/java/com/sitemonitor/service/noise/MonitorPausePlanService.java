@@ -84,6 +84,17 @@ public class MonitorPausePlanService {
     public static final String STATE_PLANNED = "PLANNED";
     public static final String STATE_RESUMING = "RESUMING";
     public static final String STATE_FAILED = "FAILED";
+    /**
+     * Başarısız devamın neden KODLARI (kalıcı; {@code last_error} sütununa yalnız bunlardan biri yazılır, kart TR / EN cümleye
+     * çevirir — hata sözleşmesi: ham teknik metin istemciye gitmez). İstisna sınıfı / HTTP ayrıntısı yalnız günlüğe yazılır.
+     */
+    public static final String ERR_PERMISSION = "PERMISSION";
+    public static final String ERR_VALIDATION = "VALIDATION";
+    public static final String ERR_CONFLICT = "CONFLICT";
+    public static final String ERR_UNAVAILABLE = "UNAVAILABLE";
+    public static final String ERR_INTERNAL = "INTERNAL";
+    public static final List<String> ERROR_CODES = List.of(ERR_PERMISSION, ERR_VALIDATION, ERR_CONFLICT, ERR_UNAVAILABLE,
+            ERR_INTERNAL);
     static final int STALE_MINUTES = 10;
     static final int MAX_ATTEMPTS = 10;
     static final int BATCH = 100;
@@ -512,7 +523,8 @@ public class MonitorPausePlanService {
     enum Outcome { RESUMED, VOIDED, FAILED, RETRY }
 
     Outcome resumeOne(Long planId, String type, Long monitorId, String createdAt, String claimAt) {
-        String error;
+        String code;     // sütuna yazılan neden kodu (ERROR_CODES)
+        String detail;   // yalnız günlük: HTTP durumu + ucun metni ya da istisna sınıfı
         try {
             Optional<Target> target = read(type, monitorId);
             if (target.isEmpty()) return voidPlan(planId, claimAt, type, monitorId, "izleme silinmiş");
@@ -524,7 +536,8 @@ public class MonitorPausePlanService {
             }
             MonitoringController mc = monitoring.getIfAvailable();
             if (mc == null) {
-                error = "güncelleme ucu kullanılamıyor";
+                code = ERR_UNAVAILABLE;
+                detail = "güncelleme ucu kullanılamıyor";
             } else {
                 ResponseEntity<Map<String, Object>> res = update(mc, type, monitorId, Map.of("active", Boolean.TRUE),
                         new SystemHttpSession(RESUME_ACTOR));
@@ -535,23 +548,25 @@ public class MonitorPausePlanService {
                     return Outcome.RESUMED;
                 }
                 if (st == 404) return voidPlan(planId, claimAt, type, monitorId, "izleme silinmiş");
-                error = "HTTP " + st + errorText(res);
+                code = errorCodeOf(st);
+                detail = "HTTP " + st + errorText(res);
             }
         } catch (RuntimeException e) {
-            error = e.getClass().getSimpleName();
+            code = ERR_INTERNAL;
+            detail = e.getClass().getSimpleName();
         }
-        String fitted = error.length() > 255 ? error.substring(0, 254) + "…" : error;
-        int n = jdbc.update(SQL_RELEASE, MAX_ATTEMPTS, fitted, planId, claimAt);
+        String logged = code + " — " + (detail.length() > 300 ? detail.substring(0, 299) + "…" : detail);
+        int n = jdbc.update(SQL_RELEASE, MAX_ATTEMPTS, code, planId, claimAt);
         if (n == 1) {
             Integer attempts = jdbc.query("SELECT attempts FROM monitor_pause_plans WHERE id = ?",
                     rs -> rs.next() ? rs.getInt(1) : null, planId);
             if (attempts != null && attempts >= MAX_ATTEMPTS) {
                 log.warn("Süreli duraklatma: {} #{} {} denemede otomatik devam ettirilemedi — plan BAŞARISIZ, elle açılmalı: {}",
-                        type, monitorId, attempts, fitted);
+                        type, monitorId, attempts, logged);
                 return Outcome.FAILED;
             }
         }
-        log.warn("Süreli duraklatma: {} #{} otomatik devam ettirilemedi (sonraki turda yeniden): {}", type, monitorId, fitted);
+        log.warn("Süreli duraklatma: {} #{} otomatik devam ettirilemedi (sonraki turda yeniden): {}", type, monitorId, logged);
         return Outcome.RETRY;
     }
 
@@ -603,6 +618,21 @@ public class MonitorPausePlanService {
             case "heartbeat" -> mc.updateHeartbeat(id, body, session);
             default -> throw new IllegalArgumentException(type);
         };
+    }
+
+    /** Tekil güncelleme ucunun HTTP durumu → neden kodu (404 buraya gelmez: plan geçersiz sayılır). */
+    static String errorCodeOf(int status) {
+        if (status == 401 || status == 403) return ERR_PERMISSION;
+        if (status == 400 || status == 422) return ERR_VALIDATION;
+        if (status == 409) return ERR_CONFLICT;
+        if (status == 429 || status == 502 || status == 503 || status == 504) return ERR_UNAVAILABLE;
+        return ERR_INTERNAL;
+    }
+
+    /** Kayıtlı {@code last_error} → istemciye giden kod; tanınmayan / eski serbest metin {@link #ERR_INTERNAL} (ham metin gitmez). */
+    public static String errorCodeForClient(String stored) {
+        if (stored == null || stored.isBlank()) return null;
+        return ERROR_CODES.contains(stored) ? stored : ERR_INTERNAL;
     }
 
     private static String errorText(ResponseEntity<Map<String, Object>> res) {
