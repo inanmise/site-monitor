@@ -20,6 +20,9 @@ import ActivityFilters from './myactivity/ActivityFilters.jsx'
 import { SignInSummary, SecurityCallout, DevicesCard, TypeBreakdownCard, NotificationCard, PushQuietHoursCard } from './myactivity/ActivityOverview.jsx'
 import { useActivitySummary } from './myactivity/useActivitySummary.js'
 import LandingTabCard from './myactivity/LandingTabCard.jsx'
+import AppearanceCard from './myactivity/AppearanceCard.jsx'
+import NotifyDisplayCard from './myactivity/NotifyDisplayCard.jsx'
+import MyPreferencesSection from './myactivity/MyPreferencesSection.jsx'
 import PushPreferencesCard from './myactivity/PushPreferencesCard.jsx'
 import PushHistorySection from './myactivity/PushHistorySection.jsx'
 import {
@@ -290,15 +293,26 @@ export default function MyAuditLog({ loginInfo = null, onChangePassword = null, 
           <DevicesCard summary={s} loading={summary.loading} onOpenDevices={() => setDevicesOpen(true)} />
           <TypeBreakdownCard summary={s} loading={summary.loading} activeType={outcome ? null : eventType}
             onPick={(type) => { setEventType(type); setOutcome('') }} />
-          {onPushOptOutChange && <NotificationCard pushOptOut={pushOptOut} onChange={onPushOptOutChange} />}
-          {/* Bildirim tercihlerim (2026-10-04): susturma, seviye, türler, push dili, kendine test — opt-out'un hemen altında */}
-          {onPushOptOutChange && <PushPreferencesCard optOut={pushOptOut} />}
-          {/* Kişisel push sessiz saati (2026-10-01) — yalnız kayıt işlevi verildiyse (App) */}
-          {onPushQuietSave && <PushQuietHoursCard value={pushQuiet} onSave={onPushQuietSave} />}
-          {/* Açılış sekmesi (2026-10-02, öneri 23) — seçenekler App'ten (görünürlük kuralları); kişisel tercih belgesine yazılır */}
-          {landingOptions && <LandingTabCard options={landingOptions} />}
         </aside>
       </div>
+
+      {/* ── Tercihlerim (D2, 2026-12-03 — öneri 4): kişisel tercihler tek bölümde; kullanıcı menüsü / komut paleti
+          `ma_sec=prefs` ile buraya getirir. Kartlar önceki yan sütun kartlarıdır (aynı bileşenler). ── */}
+      <MyPreferencesSection
+        left={[
+          <AppearanceCard key="appearance" />,
+          // Açılış sekmesi (2026-10-02, öneri 23) — seçenekler App'ten (görünürlük kuralları); kişisel tercih belgesine yazılır
+          landingOptions && <LandingTabCard key="landing" options={landingOptions} />,
+          <NotifyDisplayCard key="notify" />,
+        ]}
+        right={[
+          onPushOptOutChange && <NotificationCard key="optout" pushOptOut={pushOptOut} onChange={onPushOptOutChange} />,
+          // Bildirim tercihlerim (2026-10-04): susturma, seviye, türler, push dili, kendine test — opt-out'un hemen altında
+          onPushOptOutChange && <PushPreferencesCard key="push" optOut={pushOptOut} />,
+          // Kişisel push sessiz saati (2026-10-01) — yalnız kayıt işlevi verildiyse (App)
+          onPushQuietSave && <PushQuietHoursCard key="quiet" value={pushQuiet} onSave={onPushQuietSave} />,
+        ]}
+      />
 
       {/* ── Push bildirimlerim (2026-10-04): kişinin kendi push geçmişi — tam genişlik (tablo ↔ kart kaba göre) ── */}
       {onPushOptOutChange && <PushHistorySection />}

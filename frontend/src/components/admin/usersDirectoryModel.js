@@ -88,6 +88,31 @@ export function viewFromFilters(f = {}) {
   return out
 }
 
+/**
+ * Kullanıcılar dizini süzgeçlerinin ADRES anahtarları — UserManager'ın `useUrlQuerySync` eşlemesiyle aynı (D2 2026-12-03:
+ * kayıtlı görünümün bağlantısı ve "adres temiz mi" kararı bunları okur).
+ */
+export const DIRECTORY_URL_KEYS = Object.freeze({
+  q: 'g_q', field: 'g_field', role: 'g_role', orgRole: 'g_org', team: 'g_team', dormant: 'g_dormant', status: 'g_status',
+  source: 'g_src', phone: 'g_phone', email: 'g_email', otp: 'g_otp', noc: 'g_noc', online: 'g_online', loginFrom: 'g_lf',
+  loginTo: 'g_lt', createdFrom: 'g_cf', createdTo: 'g_ct', sort: 'g_sort', dir: 'g_dir',
+})
+
+/** Saklı görünüm → paylaşılabilir adres parametreleri (UserManager'ın adres yazımıyla aynı dönüşüm; varsayılanlar yazılmaz). */
+export function urlParamsFromView(view) {
+  const f = filtersFromView(view)
+  const out = {}
+  for (const [k, urlKey] of Object.entries(DIRECTORY_URL_KEYS)) {
+    let v = f[k]
+    if (k === 'field' && v === 'all') v = ''
+    if (k === 'otp') v = v ? '1' : ''
+    if (k === 'sort' && v === 'username') v = ''
+    if (k === 'dir' && v === 'asc') v = ''
+    if (v != null && v !== '') out[urlKey] = String(v)
+  }
+  return out
+}
+
 /** Saklanmış `otp` değeri: yeni biçim '1', eski kayıtlar boolean ya da sunucunun yazdığı "true"/"false" metni. */
 function otpOn(x) {
   return x === true || x === 1 || x === '1' || x === 'true'

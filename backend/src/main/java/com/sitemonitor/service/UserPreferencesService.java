@@ -31,8 +31,11 @@ import java.util.regex.Pattern;
  *       Tür + kimlik tekilleşir; {@code name} yalnız komut paletindeki etiket içindir (bayatlayabilir).</li>
  *   <li>{@code landingTab}: girişte açılacak sekme kimliği (biçim denetlenir; görünürlüğü istemci App.jsx'in
  *       VALID_TABS + görünürlük kurallarıyla denetler — bilinmeyen/yasak değer yok sayılır, Pano açılır).</li>
- *   <li>{@code savedViews}: {@code {listeAnahtarı: [{name, params}]}} — liste başına en çok {@value #MAX_VIEWS_PER_LIST}
- *       görünüm; {@code params} o sekmenin sayfa-durumu URL parametreleri (metin değerler).</li>
+ *   <li>{@code landingTabPhone}: telefonda (ekran &lt; 768 px) açılacak sekme (D2 2026-12-03; biçim landingTab ile aynı,
+ *       boş = telefonda da {@code landingTab}).</li>
+ *   <li>{@code savedViews}: {@code {listeAnahtarı: [{name, params, default?}]}} — liste başına en çok {@value #MAX_VIEWS_PER_LIST}
+ *       görünüm; {@code params} o sekmenin sayfa-durumu URL parametreleri (metin değerler). {@code default: true} (D2
+ *       2026-12-03) = sayfa adresinde durum paramı yokken uygulanan varsayılan görünüm — liste başına EN ÇOK BİR (ilki kalır).</li>
  *   <li>{@code local}: tarayıcıdaki beyaz listeli localStorage tercihlerinin aynası ({@link #LOCAL_KEYS} +
  *       {@link #LOCAL_PREFIXES} — ön yüz {@code hooks/userPrefsModel.js} ile AYNI liste; sapmayı
  *       {@code userPrefsWhitelistSync.test.js} yakalar).</li>
@@ -62,6 +65,8 @@ public class UserPreferencesService {
 
     public static final String FAVORITES = "favorites";
     public static final String LANDING_TAB = "landingTab";
+    /** Telefonda (&lt; 768 px) açılış sekmesi (D2 2026-12-03) — boşsa {@link #LANDING_TAB} geçerlidir. */
+    public static final String LANDING_TAB_PHONE = "landingTabPhone";
     public static final String SAVED_VIEWS = "savedViews";
     public static final String LOCAL = "local";
     /** "Panom" kişisel pano yerleşimi (2026-10-11): {@code {v:1, widgets:[{id, type, size}]}}. */
@@ -78,7 +83,7 @@ public class UserPreferencesService {
     private static final java.util.regex.Pattern WIDGET_TYPE = java.util.regex.Pattern.compile("[a-z_]{1,40}");
 
     /** Üst düzey anahtar beyaz listesi. */
-    public static final Set<String> TOP_KEYS = Set.of(FAVORITES, LANDING_TAB, SAVED_VIEWS, LOCAL, DASHBOARD);
+    public static final Set<String> TOP_KEYS = Set.of(FAVORITES, LANDING_TAB, LANDING_TAB_PHONE, SAVED_VIEWS, LOCAL, DASHBOARD);
 
     /** Favori olabilen izleme türleri — sekme kimlikleriyle aynı (GlobalSearchService.MONITOR_KINDS). */
     public static final Set<String> MONITOR_TYPES =
@@ -115,7 +120,11 @@ public class UserPreferencesService {
             // Kayıtta 7/24 onayı (2026-11-15): bu izleme için bir daha sorma listesi
             "sm.noc.noAsk",
             // Giriş sonrası eksikler penceresi (2026-11-15): daha sonra hatırlat / bir daha gösterme kararı — başka cihazda da
-            "sm.gaps.state");
+            "sm.gaps.state",
+            // D2 (2026-12-03): sekme başlığında okunmamış sayı, masaüstü bildirimi ayarı ve eski görünüm kayıtlarının
+            // (certtable-presets, inventory-saved-views, sm.audit.savedViews — üçü de aynalı) yeni yapıya taşındığı
+            // listeler; işaret de aynalanır ki başka cihaz silinmiş eski görünümü geri getirmesin
+            "sm.notify.title", "sm.notify.desktop", "sm.views.migrated");
 
     /** Önekli aileler (liste başına sayfa boyutu, izleme türü başına "Şimdi Kontrol Et" takım seçimi). */
     public static final List<String> LOCAL_PREFIXES = List.of("sm.pageSize.", "sm.checkRun.teams.");
@@ -173,6 +182,7 @@ public class UserPreferencesService {
 
         if (patch.containsKey(FAVORITES)) putOrRemove(next, FAVORITES, normalizeFavorites(patch.get(FAVORITES)));
         if (patch.containsKey(LANDING_TAB)) putOrRemove(next, LANDING_TAB, normalizeLandingTab(patch.get(LANDING_TAB)));
+        if (patch.containsKey(LANDING_TAB_PHONE)) putOrRemove(next, LANDING_TAB_PHONE, normalizeLandingTab(patch.get(LANDING_TAB_PHONE)));
         if (patch.containsKey(SAVED_VIEWS)) putOrRemove(next, SAVED_VIEWS, normalizeSavedViews(patch.get(SAVED_VIEWS)));
         if (patch.containsKey(LOCAL)) putOrRemove(next, LOCAL, mergeLocal(before.get(LOCAL), patch.get(LOCAL)));
         if (patch.containsKey(DASHBOARD)) putOrRemove(next, DASHBOARD, normalizeDashboard(patch.get(DASHBOARD)));
@@ -302,6 +312,7 @@ public class UserPreferencesService {
             }
             List<Map<String, Object>> norm = new ArrayList<>();
             Set<String> names = new LinkedHashSet<>();
+            boolean hasDefault = false;
             for (Object v : views) {
                 if (!(v instanceof Map<?, ?> view)) throw bad("Geçersiz görünüm kaydı.", "Invalid view entry.");
                 String name = view.get("name") == null ? "" : String.valueOf(view.get("name")).trim();
@@ -313,6 +324,11 @@ public class UserPreferencesService {
                 Map<String, Object> view2 = new LinkedHashMap<>();
                 view2.put("name", name);
                 view2.put("params", normalizeParams(view.get("params")));
+                // Varsayılan görünüm (D2): yalnız boolean true; listede birden çok işaretliyse İLKİ kalır.
+                if (Boolean.TRUE.equals(view.get("default")) && !hasDefault) {
+                    view2.put("default", true);
+                    hasDefault = true;
+                }
                 norm.add(view2);
             }
             if (!norm.isEmpty()) out.put(listKey, norm);

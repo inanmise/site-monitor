@@ -370,6 +370,47 @@ export function restoreCols(cols, known) {
 export function readCols() { const v = readView(); return restoreCols(v.cols, v.colsKnown) }
 /** Sütun seçimini yazarken o anki katalog da saklanır ki sonraki yeni sütun "yeni" sayılsın. */
 export function writeCols(cols) { writeView({ cols, colsKnown: colKeys() }) }
+// ── Kayıtlı görünüm (D2 2026-12-03 — ortak "Görünümler" menüsü; eski Envanter görünümleri taşındı) ───────────────
+/** Görünümün ADRES anahtarları (paylaşılan bağlantıya girer). Sütun / yoğunluk (`i_cols`, `i_known`, `i_density`) kişisel. */
+export const VIEW_LINK_KEYS = Object.freeze([...Object.keys(filtersToParams({})), 'stat', 'i_sort', 'i_view', 'i_scope'])
+/** Envanter durumu → görünüm parametreleri (varsayılan değerler yazılmaz). */
+export function inventoryViewParams({ filters, statusFilter, sort, view, scope, cols, colsKnown, density } = {}) {
+  const out = {}
+  for (const [k, v] of Object.entries(filtersToParams({ ...EMPTY_FILTERS, ...(filters || {}) }))) if (v != null && v !== '') out[k] = String(v)
+  if (statusFilter && statusFilter !== 'default') out.stat = String(statusFilter)
+  if (sort && sort !== 'domain|asc') out.i_sort = String(sort)
+  if (view && view !== 'table') out.i_view = String(view)
+  if (scope === 'all') out.i_scope = 'all'
+  if (Array.isArray(cols) && cols.length) out.i_cols = cols.join(',')
+  if (Array.isArray(colsKnown) && colsKnown.length) out.i_known = colsKnown.join(',')
+  if (density && density !== 'comfortable') out.i_density = String(density)
+  return out
+}
+/** Görünüm parametreleri → envanter durumu. */
+export function inventoryStateFromParams(params) {
+  const p = params || {}
+  const read = (k, d) => (p[k] != null && p[k] !== '' ? String(p[k]) : d)
+  const list = (k) => (read(k, '') || '').split(',').map((x) => x.trim()).filter(Boolean)
+  const cols = list('i_cols')
+  return {
+    filters: { ...EMPTY_FILTERS, ...paramsToFilters(read) },
+    statusFilter: read('stat', 'default'),
+    sort: read('i_sort', 'domain|asc'),
+    view: read('i_view', 'table'),
+    scope: read('i_scope', 'mine') === 'all' ? 'all' : 'mine',
+    cols: cols.length ? restoreCols(cols, list('i_known').length ? list('i_known') : null) : null,
+    density: read('i_density', 'comfortable') === 'compact' ? 'compact' : 'comfortable',
+  }
+}
+/** Eski `inventory-saved-views` kayıtları → ortak görünüm biçimi (silinmez; ilk yazımda yeni yapıya kopyalanır). */
+export function legacyInventoryViews() {
+  return readSavedViews().filter((v) => v && v.name).map((v) => ({
+    name: v.name,
+    params: inventoryViewParams({ filters: v.filters, statusFilter: v.statusFilter, sort: v.sort, view: v.view,
+      cols: v.cols, colsKnown: v.colsKnown, density: v.density }),
+  }))
+}
+
 export function readSavedViews() {
   try { const v = JSON.parse(localStorage.getItem(SAVED_VIEWS_KEY) || '[]'); return Array.isArray(v) ? v : [] } catch { return [] }
 }

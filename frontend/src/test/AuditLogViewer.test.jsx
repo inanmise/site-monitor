@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, within, act } from './test-utils.jsx'
 import { pressMenuTrigger } from './helpers/dropdownMenu.js'
 import AuditLogViewer from '../components/admin/AuditLogViewer.jsx'
+import { useUserPrefsController, UserPrefsContext } from '../hooks/useUserPrefs.js'
 
 // Denetim Logu (2026-09-26 yeniden tasarım) — api mock'lu. Metinler dilden bağımsız (regex TR|EN) doğrulanır;
 // sorgular rol/ad ve data-slot ile (legacy sınıf YOK).
@@ -27,6 +28,11 @@ vi.mock('../api/client', () => ({
   }),
 }))
 import { api } from '../api/client'
+
+function PrefsShell({ children }) {
+  const ctl = useUserPrefsController('ali', { debounceMs: 20 })
+  return <UserPrefsContext.Provider value={ctl}>{children}</UserPrefsContext.Provider>
+}
 
 const row = (over) => ({
   id: 1, event_time: '2026-07-28T10:00:00', event_type: 'USER_UPDATE', actor: 'alice', actor_id: 11,
@@ -220,44 +226,51 @@ describe('AuditLogViewer', () => {
   })
 
   // ── Görünümler ──────────────────────────────────────────────────────────────────────────
+  // D2 (2026-12-03): Denetim görünümleri ortak "Görünümler" menüsünde (SavedViewsMenu) — hazır senaryolar ayrı grup,
+  // kayıtlar kişisel tercih belgesinde (`savedViews.system`); eski localStorage kayıtları okunur, silinmez.
   it('hazır görünüm (Güvenlik olayları) → outcome=BLOCKED; adrese yansır; yeniden basınca temizlenir', async () => {
     render(<AuditLogViewer />)
     await waitFor(() => expect(api.admin.getAuditLogs).toHaveBeenCalled())
-    fireEvent.click(screen.getByRole('button', { name: /^(Görünümler|Views)$/ }))
-    fireEvent.click(await screen.findByRole('button', { name: /Güvenlik olaylar|Security events/ }))
+    pressMenuTrigger(screen.getByRole('button', { name: /^(Görünümler|Views)/ }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Güvenlik olaylar|Security events/ }))
     await waitFor(() => expect(lastListCall().outcome).toBe('BLOCKED'))
     await waitFor(() => expect(window.location.search).toContain('a_outcome=BLOCKED'))
-    fireEvent.click(screen.getByRole('button', { name: /^(Görünümler|Views)$/ }))
-    const active = await screen.findByRole('button', { name: /Güvenlik olaylar|Security events/ })
-    expect(active).toHaveAttribute('aria-pressed', 'true')
+    pressMenuTrigger(screen.getByRole('button', { name: /^(Görünümler|Views)/ }))
+    const active = await screen.findByRole('menuitem', { name: /Güvenlik olaylar|Security events/ })
+    expect(active).toHaveAttribute('data-active', 'true')
     fireEvent.click(active)
     await waitFor(() => expect(lastListCall().outcome).toBe(''))
   })
 
-  it('görünüm kaydet → listede belirir + tıklayınca uygulanır (localStorage, sm. önekli)', async () => {
-    render(<AuditLogViewer />)
-    await waitFor(() => expect(api.admin.getAuditLogs).toHaveBeenCalled())
-    fireEvent.click(screen.getByRole('button', { name: /^(Görünümler|Views)$/ }))
-    fireEvent.change(await screen.findByPlaceholderText(/Görünüm adı|View name/), { target: { value: 'Benim görünümüm' } })
-    fireEvent.click(screen.getByRole('button', { name: /^(Görünümü kaydet|Save view)$/ }))
-    expect(await screen.findByRole('button', { name: 'Benim görünümüm' })).toBeInTheDocument()
-    expect(JSON.parse(localStorage.getItem('sm.audit.savedViews'))[0].name).toBe('Benim görünümüm')
-    const before = listCalls().length
-    fireEvent.click(screen.getByRole('button', { name: 'Benim görünümüm' }))
-    await waitFor(() => expect(listCalls().length).toBeGreaterThan(before))
-    fireEvent.click(screen.getByRole('button', { name: /^(Görünümler|Views)$/ }))
-    fireEvent.click(await screen.findByRole('button', { name: /Benim görünümüm — (Görünümü sil|Delete view)/ }))
-    await waitFor(() => expect(JSON.parse(localStorage.getItem('sm.audit.savedViews'))).toEqual([]))
+  it('görünüm kaydet → kişisel tercih belgesine (savedViews.system) adres parametreleriyle gider; uygulanınca süzer', async () => {
+    api.me.getPreferences.mockResolvedValue({ success: true, prefs: {} })
+    api.me.savePreferences.mockImplementation((patch) => Promise.resolve({ success: true, prefs: patch }))
+    window.history.replaceState({}, '', '/?tab=system&a_outcome=FAILURE')
+    render(<PrefsShell><AuditLogViewer /></PrefsShell>)
+    await waitFor(() => expect(lastListCall().outcome).toBe('FAILURE'))
+    pressMenuTrigger(await screen.findByRole('button', { name: /^(Görünümler|Views)/ }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Save this view|Bu görünümü kaydet/ }))
+    const dlg = await screen.findByRole('dialog')
+    fireEvent.change(dlg.querySelector('input'), { target: { value: 'Benim görünümüm' } })
+    fireEvent.click(within(dlg).getByRole('button', { name: /^(Save|Kaydet)$/ }))
+    await waitFor(() => expect(api.me.savePreferences).toHaveBeenCalled())
+    const saved = api.me.savePreferences.mock.calls.at(-1)[0].savedViews.system
+    expect(saved).toEqual([{ name: 'Benim görünümüm', params: { a_outcome: 'FAILURE' } }])
+    // eski anahtar hiç yazılmaz / silinmez
+    expect(localStorage.getItem('sm.audit.savedViews')).toBeNull()
   })
 
-  it('ESKİ anahtardaki kayıtlı görünümler GÖÇ eder (kullanıcı görünümlerini kaybetmez)', async () => {
+  it('ESKİ kayıtlar (sm.audit.savedViews + auditSavedViews) menüde görünür ve uygulanır; anahtarlar SİLİNMEZ', async () => {
     localStorage.setItem('auditSavedViews', JSON.stringify([{ name: 'Eski görünüm', filters: { outcome: 'BLOCKED' } }]))
+    localStorage.setItem('sm.audit.savedViews', JSON.stringify([{ name: 'Yeni-eski', filters: { eventType: 'LOGIN' } }]))
     render(<AuditLogViewer />)
     await waitFor(() => expect(api.admin.getAuditLogs).toHaveBeenCalled())
-    fireEvent.click(screen.getByRole('button', { name: /^(Görünümler|Views)$/ }))
-    expect(await screen.findByRole('button', { name: 'Eski görünüm' })).toBeInTheDocument()
-    expect(JSON.parse(localStorage.getItem('sm.audit.savedViews'))[0].name).toBe('Eski görünüm')
-    expect(localStorage.getItem('auditSavedViews'), 'eski anahtar temizlenmeli').toBeNull()
+    pressMenuTrigger(screen.getByRole('button', { name: /^(Görünümler|Views)/ }))
+    expect(await screen.findByRole('menuitem', { name: /Yeni-eski/ })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('menuitem', { name: /Eski görünüm/ }))
+    await waitFor(() => expect(lastListCall().outcome).toBe('BLOCKED'))
+    expect(JSON.parse(localStorage.getItem('auditSavedViews'))[0].name).toBe('Eski görünüm')
+    expect(JSON.parse(localStorage.getItem('sm.audit.savedViews'))[0].name).toBe('Yeni-eski')
   })
 
   // ── Liste ────────────────────────────────────────────────────────────────────────────────

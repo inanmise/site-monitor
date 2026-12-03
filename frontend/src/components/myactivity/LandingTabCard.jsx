@@ -16,14 +16,21 @@ import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-sel
  * bağlantı paramı) YOKKEN ve tercihler yüklendikten sonra uygular — bağlantıyla gelen sayfa her zaman kazanır. Tercihler
  * yüklenemediyse seçici kapalıdır (yazmak sunucudaki değeri bilmeden ezerdi).
  *
- * Test kancası: `data-slot="landing-tab"`.
+ * <p>Telefonda farklı açılış (D2 2026-12-03): ikinci seçici `landingTabPhone` — ekran 768 px'ten darken (telefon) önce o
+ * uygulanır; "Yukarıdakiyle aynı" = saklanan değer yok. Aynı görünürlük ve "derin bağlantı kazanır" kuralı.
+ *
+ * Test kancaları: `data-slot="landing-tab"`, telefon seçicisi `data-slot="landing-tab-phone"`.
  */
 export default function LandingTabCard({ options = [] }) {
   const t = useT()
   const prefs = useUserPrefs()
   const selectId = useId()
   const hintId = useId()
-  const value = resolveLandingTab(prefs.landingTab, options.map((o) => o.id)) ?? ''
+  const phoneId = useId()
+  const phoneHintId = useId()
+  const ids = options.map((o) => o.id)
+  const value = resolveLandingTab(prefs.landingTab, ids) ?? ''
+  const phoneValue = resolveLandingTab(prefs.landingTabPhone, ids) ?? ''
   return (
     <Card data-slot="landing-tab" className="min-w-0 gap-3 py-4 shadow-none">
       <CardHeader className="px-4">
@@ -43,6 +50,15 @@ export default function LandingTabCard({ options = [] }) {
         <span id={hintId} className="text-xs leading-snug text-muted-foreground">
           {prefs.status === 'failed' ? t('landing.unavailable') : t('landing.hint')}
         </span>
+        <Label htmlFor={phoneId} className="mt-2 leading-snug">{t('landing.phoneLabel')}</Label>
+        <div className="min-w-0 [&>*]:w-full" data-slot="landing-tab-phone">
+          <NativeSelect id={phoneId} value={phoneValue} disabled={!prefs.ready} aria-describedby={phoneHintId}
+            onChange={(e) => prefs.setLandingTabPhone(e.target.value || null)} className="w-full pointer-coarse:h-10">
+            <NativeSelectOption value="">{t('landing.phoneSame')}</NativeSelectOption>
+            {options.map((o) => <NativeSelectOption key={o.id} value={o.id}>{t(o.labelKey)}</NativeSelectOption>)}
+          </NativeSelect>
+        </div>
+        <span id={phoneHintId} className="text-xs leading-snug text-muted-foreground">{t('landing.phoneHint')}</span>
       </CardContent>
     </Card>
   )

@@ -4,6 +4,7 @@ import { useVisibleInterval } from '../../hooks/useVisibleInterval.js'
 import { useServerPagination } from '../../hooks/useServerPagination.js'
 import { STORE, STORE_DISMISSED, isTaskItem, readSet, writeSet } from './inboxModel.js'
 import { replaceEqualDeep } from '../../utils/replaceEqualDeep.js'
+import { useInboxSignals } from './useInboxSignals.js'
 
 /**
  * Bildirim kutusu durumu (v3, 2026-09-26): güncel liste (60 sn'de bir, sekme görünürken), okundu / temizlendi
@@ -78,6 +79,8 @@ export function useInbox(username, { open, view }) {
     markRead(keys)
   }
   const clearAll = () => dismiss(active.map((i) => i.key))
+  // Sekme başlığında okunmamış sayı + masaüstü bildirimi (D2 2026-12-03; tercihler kapalıyken davranış aynı)
+  useInboxSignals({ username, items, seen, dismissed, unreadCount: unreadItems.length, load, markRead })
 
   return {
     items, loading: items === null && !error, error, retry: load,
