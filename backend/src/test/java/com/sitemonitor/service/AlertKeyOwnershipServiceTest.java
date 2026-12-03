@@ -102,4 +102,44 @@ class AlertKeyOwnershipServiceTest {
         assertThat(svc.ownerTeams(List.of())).isEmpty();
         assertThat(svc.ownerTeams(null)).isEmpty();
     }
+
+    @Test
+    @DisplayName("İ1 madde 1: monitorsOn — anahtardaki HER izleme + envanter satırı, türev Port / DNS envanter SY takımında, silinmiş yok, tavan")
+    void monitorsOn_listsEveryMonitorOnKey() {
+        DriverManagerDataSource ds = new DriverManagerDataSource("jdbc:h2:mem:monitorsontest;DB_CLOSE_DELAY=-1;MODE=PostgreSQL", "sa", "");
+        JdbcTemplate j = new JdbcTemplate(ds);
+        for (String t : List.of("certificate_inventory", "http_monitors", "ping_monitors", "port_monitors", "dns_monitors",
+                "keyword_monitors", "page_monitors", "pagespeed_monitors", "scripted_monitors", "domain_monitors", "dbquery_monitors",
+                "heartbeat_monitors"))
+            j.update("DROP TABLE IF EXISTS " + t);
+        j.update("CREATE TABLE certificate_inventory(id BIGINT, domain VARCHAR(253), team_id BIGINT, ug_team_id BIGINT, deleted_at VARCHAR(30))");
+        for (String t : List.of("http_monitors:url", "ping_monitors:host", "keyword_monitors:url", "page_monitors:url",
+                "pagespeed_monitors:url", "domain_monitors:domain"))
+            j.update("CREATE TABLE " + t.split(":")[0] + "(id BIGINT, name VARCHAR(100), " + t.split(":")[1] + " VARCHAR(300), team_id BIGINT)");
+        j.update("CREATE TABLE port_monitors(id BIGINT, name VARCHAR(100), host VARCHAR(300), team_id BIGINT, standalone BOOLEAN, deleted_at VARCHAR(30))");
+        j.update("CREATE TABLE dns_monitors(id BIGINT, name VARCHAR(100), domain VARCHAR(300), team_id BIGINT, standalone BOOLEAN, deleted_at VARCHAR(30))");
+        for (String t : List.of("scripted_monitors", "dbquery_monitors", "heartbeat_monitors"))
+            j.update("CREATE TABLE " + t + "(id BIGINT, name VARCHAR(255), team_id BIGINT)");
+        j.update("INSERT INTO certificate_inventory VALUES (1, 'd.example.com', 3, 4, NULL), (2, 'gone.example.com', 7, NULL, '2026-09-01T00:00:00')");
+        j.update("INSERT INTO port_monitors VALUES (10, 'd port', 'd.example.com', 7, FALSE, NULL), (11, 'd port 2', 'd.example.com', 8, TRUE, NULL),"
+                + " (12, 'silinmiş', 'd.example.com', 8, TRUE, '2026-09-27T10:00:00')");
+        j.update("INSERT INTO ping_monitors VALUES (31, 'd ping', 'd.example.com', 1)");
+        j.update("INSERT INTO scripted_monitors VALUES (40, 'Giriş akışı', 5)");
+        AlertKeyOwnershipService s2 = new AlertKeyOwnershipService(j);
+
+        List<AlertKeyOwnershipService.KeyMonitor> rows = s2.monitorsOn(List.of("d.example.com", "Giriş akışı", "gone.example.com"), 50);
+        assertThat(rows).extracting(AlertKeyOwnershipService.KeyMonitor::type, AlertKeyOwnershipService.KeyMonitor::id,
+                        AlertKeyOwnershipService.KeyMonitor::teamId)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("cert", 1L, 3L),
+                        org.assertj.core.groups.Tuple.tuple("ping", 31L, 1L),
+                        org.assertj.core.groups.Tuple.tuple("port", 10L, 3L),       // türev satır envanterin SY takımında (bayat 7 değil)
+                        org.assertj.core.groups.Tuple.tuple("port", 11L, 8L),
+                        org.assertj.core.groups.Tuple.tuple("scripted", 40L, 5L));
+        assertThat(rows.get(1).name()).isEqualTo("d ping");
+        // Tavan: en çok max satır
+        assertThat(s2.monitorsOn(List.of("d.example.com"), 2)).hasSize(2);
+        assertThat(s2.monitorsOn(List.of(), 5)).isEmpty();
+        assertThat(s2.monitorsOn(null, 5)).isEmpty();
+    }
 }

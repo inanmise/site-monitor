@@ -116,6 +116,10 @@ class AuditCoverageTest {
               + "kopyası üzerinde notu bellekte yeniden hesaplar — veritabanına yazmaz, dış istek atmaz. POST yalnız görsel "
               + "boyutları gövdesi taşıdığı için; sunucunun siteyi çağırdığı görsel indirme (PAGE_RESOURCE_IMAGE_DOWNLOAD) "
               + "denetlenir. Kullanıcı başına dakikada 30.");
+        EXEMPT.put("MaintenanceController#quickPreview",
+                "Hızlı bakım ÖNİZLEMESİ (2026-12-03, İ1 madde 1): yalnız okur — başlatılabilir mi, etkilenecek izlemeler, "
+              + "anahtarı şu an susturan pencereler; hiçbir kayıt değiştirmez. POST yalnız hedef listesi gövdesi taşıdığı için; "
+              + "başlatma (/quick → MAINTENANCE_QUICK) denetlenir.");
         EXEMPT.put("UserBulkDeactivationController#preview",
                 "Toplu pasife alma ÖNİZLEMESİ (2026-10-02): yalnız hedef listesini hesaplar, hiçbir kaydı değiştirmez. "
               + "POST yalnız ölçüt gövdesi taşıdığı için; uygulama (USER_BULK_DEACTIVATE) ve geri alma denetlenir.");
