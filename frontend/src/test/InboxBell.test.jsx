@@ -81,7 +81,8 @@ describe('InboxBell v3', () => {
     const dlg = await openBox()
     const tabs = within(dlg).getAllByRole('tab')
     expect(tabs.map((x) => x.textContent.trim())).toEqual([
-      expect.stringMatching(/^(Okunmamış|Unread)\s*3$/), expect.stringMatching(/^(Tümü|All)\s*4$/), expect.stringMatching(/Geçmiş|History/)])
+      expect.stringMatching(/^(Okunmamış|Unread)\s*3$/), expect.stringMatching(/^(Tümü|All)\s*4$/),
+      expect.stringMatching(/^(Görevlerim|My tasks)$/), expect.stringMatching(/Geçmiş|History/)])
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true')
     expect(within(dlg).queryByText('Gece bakımı')).toBeNull()                 // okunmuş → Okunmamış'ta yok
     expect(dlg.querySelectorAll('[data-inbox-row]')).toHaveLength(3)

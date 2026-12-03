@@ -7,7 +7,23 @@ import TeamBadge from '../ui/TeamBadge.jsx'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { cn } from '@/lib/utils'
-import { LEVEL_TONE, fmtDuration, itemTime, kindMeta, relativeTime, toMs } from './inboxModel.js'
+import { LEVEL_TONE, fmtDuration, isInfoOnly, itemTime, kindMeta, relativeTime, toMs } from './inboxModel.js'
+import { alertTypeLabel } from '../../utils/alertTypeMeta.js'
+
+/** Görev satırının alt türü okunur metne (2026-12-03, D1): iletilen alarm türü etiketi, nöbet yer değişimi, rapor dönemi. */
+function taskSub(it, t) {
+  if (it.kind === 'forward_received') return it.sub ? alertTypeLabel(t, it.sub) : null
+  if (it.kind === 'oncall_upcoming') return it.sub === 'override' ? t('inbox.oncallOverride') : null
+  if (it.kind === 'approval_pending') return it.sub ? t('inbox.reportPeriod', it.sub) : null
+  return it.sub
+}
+
+/** Saf gün (`yyyy-MM-dd…`, saat yok) — UTC'de biçimlenir; yerel saat dilimi günü kaydırmaz. */
+function dayText(iso, locale) {
+  const d = String(iso || '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null
+  try { return new Date(`${d}T00:00:00Z`).toLocaleDateString(locale, { timeZone: 'UTC', day: '2-digit', month: 'short', year: 'numeric' }) } catch { return d }
+}
 
 /**
  * Tek bildirim satırı (v3, 2026-09-26): tonlu tür kutucuğu · başlık (+ seviye rozeti) · göreli zaman (tam zaman
@@ -28,11 +44,11 @@ export default function InboxRow({ it, unread, dismissed = false, history = fals
   const Icon = meta.icon
   const at = itemTime(it)
   const lvl = String(it.level || '').toLowerCase()
-  const showLevel = it.kind === 'alert_open' && it.level
+  const showLevel = (it.kind === 'alert_open' || it.kind === 'forward_received') && it.level
   const monitorName = it.monitor_name || it.title || ''
   const rel = relativeTime(at, t, locale)
 
-  const summary = [t(`inbox.kind.${it.kind}`), it.sub, it.monitor_name && it.monitor_name !== it.title ? it.monitor_name : null]
+  const summary = [t(`inbox.kind.${it.kind}`), taskSub(it, t), it.monitor_name && it.monitor_name !== it.title ? it.monitor_name : null]
     .filter(Boolean).join(' · ')
   // Seviye rozeti: masaüstünde başlık satırında; telefonda (dar satır, başlık kırpılmasın) özet satırının başında.
   const levelBadge = showLevel && (
@@ -52,9 +68,17 @@ export default function InboxRow({ it, unread, dismissed = false, history = fals
     const d = fmtDuration(toMs(end) - toMs(start), t)
     if (d) parts.push(t('inbox.lasted', d))
     if (end) parts.push(t('inbox.resolvedAt', formatDateSec(end)))
+  } else if (it.kind === 'oncall_upcoming' && start) {
+    parts.push(t('inbox.oncallStarts', formatDateSec(start)))
+    if (it.ended_at) parts.push(t('inbox.oncallEnds', formatDateSec(it.ended_at)))
+  } else if (it.kind === 'action_overdue' && dayText(at, locale)) {
+    parts.push(t('inbox.dueOn', dayText(at, locale)))
   } else if (at) {
     parts.push(formatDateSec(at))
   }
+  // Bağlantısız görev satırı (2026-12-03, D1): neden açılmadığı GÖRÜNÜR yazılır (dokunmatikte ipucu açılmaz)
+  const infoNote = isInfoOnly(it) && it.kind === 'forward_received' ? t('inbox.forwardNoAccess')
+    : isInfoOnly(it) && it.kind === 'oncall_upcoming' ? t('inbox.oncallInfo') : null
   const timeline = parts.join(' · ')
 
   const actions = [
@@ -86,6 +110,7 @@ export default function InboxRow({ it, unread, dismissed = false, history = fals
             {mobile && levelBadge}
             <span data-slot="inbox-row-summary" className="min-w-0 flex-1 [overflow-wrap:anywhere]">{summary}</span>
           </span>
+          {infoNote && <span data-slot="inbox-row-info" className="text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{infoNote}</span>}
           {(it.team_name || timeline) && (
             <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
               {/* Takım adı KESİLMEZ (H paketi 2026-11-26): uzun AD takım adı sarar — `wrap` yoksa rozet içi ad truncate'ti */}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../../api/client'
 import { useVisibleInterval } from '../../hooks/useVisibleInterval.js'
 import { useServerPagination } from '../../hooks/useServerPagination.js'
-import { STORE, STORE_DISMISSED, readSet, writeSet } from './inboxModel.js'
+import { STORE, STORE_DISMISSED, isTaskItem, readSet, writeSet } from './inboxModel.js'
 import { replaceEqualDeep } from '../../utils/replaceEqualDeep.js'
 
 /**
@@ -58,6 +58,8 @@ export function useInbox(username, { open, view }) {
   const active = useMemo(() => current.filter((i) => !dismissed.has(i.key)), [current, dismissed])
   const unreadItems = useMemo(() => active.filter((i) => !seen.has(i.key)), [active, seen])
   const allItems = showDismissed ? current : active
+  // Görevlerim (2026-12-03, D1): kişiye düşen bekleyen işler — temizlenenler dışarıda (Tümü sekmesinin kuralı)
+  const taskItems = useMemo(() => active.filter(isTaskItem), [active])
   const dismissedCount = current.length - active.length
 
   const persistSeen = (next) => { setSeen(next); writeSet(STORE(username), next) }
@@ -74,7 +76,7 @@ export function useInbox(username, { open, view }) {
   return {
     items, loading: items === null && !error, error, retry: load,
     seen, dismissed, showDismissed, setShowDismissed,
-    active, unreadItems, allItems, unreadCount: unreadItems.length, dismissedCount,
+    active, unreadItems, allItems, taskItems, unreadCount: unreadItems.length, dismissedCount,
     markRead, markAll, dismiss, clearAll,
     hist, histItems: hist?.data || [], histLoading, histError, histPager, retryHistory: () => setHistNonce((n) => n + 1),
     tick,
