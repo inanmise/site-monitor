@@ -500,7 +500,7 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.watchdog.recipients",          "watchdog", Type.CSV),
         new Setting("site.monitor.watchdog.push-users",          "watchdog", Type.CSV),
         new Setting("site.monitor.watchdog.webhook-url",         "watchdog", Type.STRING),
-        new Setting("site.monitor.watchdog.webhook-type",        "watchdog", Type.ENUM, java.util.List.of("TEAMS", "SLACK")),
+        new Setting("site.monitor.watchdog.webhook-type",        "watchdog", Type.ENUM, java.util.List.of("TEAMS", "TEAMS_WORKFLOW", "SLACK")),
         new Setting("site.monitor.watchdog.reminder-hours",      "watchdog", Type.INT),
         new Setting("site.monitor.watchdog.confirm-checks",      "watchdog", Type.INT),
         new Setting("site.monitor.watchdog.stale-ratio-percent", "watchdog", Type.INT),

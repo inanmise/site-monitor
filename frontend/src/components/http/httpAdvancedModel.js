@@ -7,7 +7,11 @@
  * dokunulmamış bir izlemenin oluşturma/düzenleme/kopyalama yükü 2026-10-01 öncesiyle BİREBİR aynıdır (sayfa testi
  * `HttpMonitorPage.test.jsx` "Kopyala" tam-yük karşılaştırması bunu kilitler). Sırlar (parola, başlıklar) write-only:
  * formda boş başlar, yalnız YAZILIRSA gönderilir — boş bırakmak "kayıtlıyı koru" demektir.
+ *
+ * <p>API doğrulama kuralları (İ3 §15, 2026-12-03): {@link import('./httpRulesModel.js')}. Kural kipi açılmadıkça yük
+ * değişmez.
  */
+import { rulesFormFrom, rulesPayload, rulesTestPayload, validateRules } from './httpRulesModel.js'
 
 /** Sunucu tavanları (HttpRequestRules ile aynı). */
 export const ADV_LIMITS = Object.freeze({
@@ -29,6 +33,7 @@ export const ADV_EMPTY = Object.freeze({
   requestBody: '', requestContentType: '',
   slowResponseEnabled: false, slowThresholdMs: ADV_LIMITS.defaultSlowMs,
   jsonPath: '', jsonExpected: '',
+  rulesMode: false, rules: [], ruleLogic: 'AND',
 })
 
 /** Liste satırı (snake_case) → gelişmiş form alanları. Sırlar ASLA gelmez → boş başlar. */
@@ -40,6 +45,7 @@ export function advFormFrom(m) {
     slowResponseEnabled: !!m?.slow_response_enabled,
     slowThresholdMs: m?.slow_threshold_ms ?? ADV_LIMITS.defaultSlowMs,
     jsonPath: m?.json_path || '', jsonExpected: m?.json_expected || '',
+    ...rulesFormFrom(m),
   }
 }
 
@@ -72,6 +78,10 @@ export function httpAdvancedPayload(form, base = ADV_EMPTY, { canEditHeaders = f
   if (form.slowResponseEnabled && Number(form.slowThresholdMs) !== Number(b.slowThresholdMs)) out.slowThresholdMs = Number(form.slowThresholdMs)
   if (trimOrNull(form.jsonPath) !== trimOrNull(b.jsonPath)) out.jsonPath = trimOrNull(form.jsonPath)
   if (trimOrNull(form.jsonExpected) !== trimOrNull(b.jsonExpected)) out.jsonExpected = trimOrNull(form.jsonExpected)
+  // API doğrulama kuralları (İ3 §15): kural kipinde eski iki alan gönderilmez (liste onların yerini alır)
+  const rp = rulesPayload(form, b)
+  if (rp.dropLegacy) { delete out.jsonPath; delete out.jsonExpected }
+  if (rp.rules) { out.rules = rp.rules; out.ruleLogic = rp.ruleLogic }
   return out
 }
 
@@ -83,6 +93,8 @@ export function httpAdvancedTestPayload(form, { canEditHeaders = false, method =
   if (form.basicAuthPass) out.basicAuthPass = form.basicAuthPass
   if (method === 'POST' && rawOrNull(form.requestBody)) out.requestBody = String(form.requestBody)
   if (method === 'POST' && trimOrNull(form.requestContentType)) out.requestContentType = trimOrNull(form.requestContentType)
+  const rt = rulesTestPayload(form)
+  if (rt) return { ...out, ...rt }
   if (trimOrNull(form.jsonPath)) out.jsonPath = trimOrNull(form.jsonPath)
   if (trimOrNull(form.jsonExpected)) out.jsonExpected = trimOrNull(form.jsonExpected)
   return out
@@ -94,7 +106,7 @@ export function advancedActiveCount(form, stored = {}) {
   if (String(form.customHeaders || '').trim() || (stored.hasHeaders && !form.clearHeaders)) n++
   if (trimOrNull(form.basicAuthUser)) n++
   if (rawOrNull(form.requestBody)) n++
-  if (trimOrNull(form.jsonPath)) n++
+  if (form.rulesMode ? (form.rules || []).length > 0 : trimOrNull(form.jsonPath)) n++
   if (form.slowResponseEnabled) n++
   return n
 }
@@ -215,7 +227,9 @@ export function validateHttpAdvanced(form, { method = 'GET', canEditHeaders = fa
     errs[k.contentType] = tr('http.adv.errContentType')
   }
   const jp = String(form.jsonPath ?? '').trim()
-  if (p.json && jp) {
+  if (p.json && form.rulesMode) {
+    Object.assign(errs, validateRules(form.rules, { method, t }))
+  } else if (p.json && jp) {
     if (!isValidJsonPath(jp)) errs[k.jsonPath] = tr('http.adv.errJsonPath')
     else if (method === 'HEAD') errs[k.jsonPath] = tr('http.adv.errJsonHead')
   }

@@ -1069,6 +1069,9 @@ public class SchedulerService {
         patch("ALTER TABLE http_monitors ADD COLUMN slow_threshold_ms INTEGER DEFAULT 3000");
         patch("ALTER TABLE http_monitors ADD COLUMN json_path VARCHAR(300)");
         patch("ALTER TABLE http_monitors ADD COLUMN json_expected VARCHAR(500)");
+        // İ3 §15 (2026-12-03): API doğrulama kuralları (boş = eski tek JSON alanı; eski pod sütunları yok sayar)
+        patch("ALTER TABLE http_monitors ADD COLUMN rules_json TEXT");
+        patch("ALTER TABLE http_monitors ADD COLUMN rule_logic VARCHAR(3)");
         patch("ALTER TABLE keyword_monitors ADD COLUMN use_proxy VARCHAR(10)");
         // Keyword özel başlıkları ŞİFRELİ kolona taşınıyor (kardeşi pagespeed_monitors ile
         // aynı desen). Düz kolon göç kaynağı olarak DURUYOR; KeywordHeaderSecrets açılışta
@@ -7393,6 +7396,13 @@ public class SchedulerService {
         if (r.get("response_ms") != null) ctx.put("response_ms", r.get("response_ms"));
         if (Boolean.TRUE.equals(r.get(MonitoringOutageService.CTX_CONFIG_ERROR))) ctx.put(MonitoringOutageService.CTX_CONFIG_ERROR, true);   // D-A3-6
         if (Boolean.TRUE.equals(r.get("json_assertion_failed"))) ctx.put("json_assertion_failed", true);   // 2026-10-01: ileti nedeni söylesin
+        // İ3 §15: kural listesi tanımlıysa postada "API Kuralları" satırı (yoksa ctx birebir aynı)
+        if (m.getRulesJson() != null && !m.getRulesJson().isBlank()) {
+            var apiRules = com.sitemonitor.service.http.HttpApiRules.readStored(m.getRulesJson());
+            String sum = com.sitemonitor.service.http.HttpApiRules.summary(apiRules,
+                    com.sitemonitor.service.http.HttpApiRules.effectiveLogic(m.getRuleLogic()));
+            if (sum != null) ctx.put("api_rules", sum);
+        }
         putFailureClass(ctx, r);   // İ1 madde 6
         return new MonitoringOutageService.SweepItem(
                 EscalationService.TYPE_HTTP_DOWN, m.getUrl(),

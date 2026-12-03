@@ -172,6 +172,17 @@ public class HttpMonitor implements MonitorAlertPrefs, MonitorSchedule, NocTarge
     @Column(name = "json_expected", length = 500)
     private String jsonExpected;
 
+    /**
+     * API doğrulama kuralları (İ3 §15, 2026-12-03) — {@code HttpApiRules} JSON'u; {@code null} = kural listesi yok (eski tek JSON
+     * alanı geçerli). Tek JSON EQ / EXISTS kuralı buraya YAZILMAZ, eski iki alana normalleşir (eski pod da aynı kararı verir).
+     */
+    @Column(name = "rules_json", columnDefinition = "TEXT")
+    private String rulesJson;
+
+    /** Kural birleşimi AND | OR; {@code null} = AND. */
+    @Column(name = "rule_logic", length = 3)
+    private String ruleLogic;
+
     @Column(name = "created_at")
     private String createdAt;
 

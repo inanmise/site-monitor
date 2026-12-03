@@ -225,4 +225,36 @@ describe('EscalationContacts', () => {
     await waitFor(() => expect(api.admin.getContacts).toHaveBeenCalled())
     expect(screen.queryByText('Ali V')).toBeNull()
   })
+
+  it('İ3 §3: Workflows (Power Automate) adresi yazılınca Adaptive Card önerisi çıkar; "Workflows biçimini seç" türü değiştirir ve kayda gider', async () => {
+    renderEc()
+    await screen.findByText('Ali V')
+    pressMenuTrigger(screen.getAllByRole('button', { name: /actions|işlem/i })[0])
+    fireEvent.click(await screen.findByText(/^Edit$|^Düzenle$/i))
+    const url = await screen.findByLabelText(/Webhook URL/i)
+    expect(document.querySelector('[data-slot="ec-workflow-hint"]')).toBeNull()
+    fireEvent.change(url, { target: { value: 'https://prod-12.westeurope.logic.azure.com:443/workflows/abc/triggers/manual/paths/invoke' } })
+    const hint = await waitFor(() => {
+      const h = document.querySelector('[data-slot="ec-workflow-hint"]')
+      expect(h).not.toBeNull()
+      return h
+    })
+    fireEvent.click(within(hint).getByRole('button', { name: /Workflows/ }))
+    expect(document.querySelector('[data-slot="ec-workflow-hint"]')).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: /^Save$|^Kaydet$/i }))
+    await waitFor(() => expect(api.admin.updateContact).toHaveBeenCalled())
+    expect(api.admin.updateContact.mock.calls[0][1]).toMatchObject({ webhook_type: 'TEAMS_WORKFLOW' })
+  })
+
+  it('İ3 §3: webhook testi 202 → bilgi bildirimi (başarı DEĞİL)', async () => {
+    api.admin.getContacts.mockResolvedValue({ success: true, data: [{ ...CONTACTS[0], webhook_url: 'https://prod-1.westeurope.logic.azure.com/w', webhook_type: 'TEAMS_WORKFLOW' }] })
+    api.admin.testContactWebhook = vi.fn().mockResolvedValue({ success: true, data: { status: 'ACCEPTED', accepted: true, target: 'prod-1…' } })
+    renderEc()
+    await screen.findByText('Ali V')
+    pressMenuTrigger(screen.getAllByRole('button', { name: /actions|işlem/i })[0])
+    fireEvent.click(await screen.findByText(/webhook/i, { selector: '[role="menuitem"], [role="menuitem"] *' }))
+    await waitFor(() => expect(toastMock.info).toHaveBeenCalled())
+    expect(toastMock.success).not.toHaveBeenCalled()
+    expect(toastMock.info.mock.calls[0][0]).toMatch(/202/)
+  })
 })

@@ -392,6 +392,12 @@ export default function HttpMonitorPage({ systemRole, teamId, teamName, myTeams 
         ? await api.monitoring.createHttpMonitor(payload)
         : await api.monitoring.updateHttpMonitor(modal.id, payload)
       await load(); setSaving(false)
+      // API doğrulama kuralı alan hatası (İ3 §15): sunucunun `rules[N].<alan>` hatası kuralın altına düşer, bölüm açılır
+      if (!res?.success && typeof res?.field === 'string' && /^rules(\[|$)/.test(res.field)) {
+        setAdvOpen(true)
+        fe.check({ [res.field]: res.error || t('http.rules.errServer') })
+        return
+      }
       if (!res?.success) { toast.error(res?.error || 'Error'); return }
       noc.done(res.data?.id)
       // Açık detayın kopyası da sunucu satırıyla tazelenir (2026-10-09): aynı pencereden ikinci "Düzenle" bayat kopyadan
