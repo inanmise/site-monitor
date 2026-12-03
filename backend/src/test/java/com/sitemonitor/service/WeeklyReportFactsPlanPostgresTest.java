@@ -327,8 +327,11 @@ class WeeklyReportFactsPlanPostgresTest {
 
     /** Üç parçanın Hibernate SQL'i (tavan dolmasın diye canlı şemada boş takım — üç sorgu da koşar). */
     private static List<String> outageParts(AlertEventRepository repo) {
+        // Yalnız alert_events sorguları: aynı iş parçacığında araya giren başka bir okuma (ör. LDAP ayar önbelleği
+        // yenilemesi) parça sayısını bozmasın (CI 2026-12-03: 4. sorgu ldap_settings'ti).
         List<String> sqls = sqlOf(() -> repo.findWeeklyOutageRows(TYPES, CTX, TEAM, FROM, TO, PageRequest.of(0, 201)))
-                .stream().filter(s -> s.toLowerCase(Locale.ROOT).trim().startsWith("select")).toList();
+                .stream().filter(s -> s.toLowerCase(Locale.ROOT).trim().startsWith("select"))
+                .filter(s -> s.toLowerCase(Locale.ROOT).contains(" from alert_events ")).toList();
         assertThat(sqls).as("üç parça, sırayla (hafta içi, hâlâ açık, hafta başından sonra çözülen)").hasSize(3);
         return sqls;
     }
