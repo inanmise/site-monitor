@@ -21,6 +21,12 @@ import { buildMonthlyCron, changedFields, fmtDateTime, invalidEmails, monthLabel
 
 const DAYS = Array.from({ length: 28 }, (_, i) => i + 1)
 
+/** Kurum SLA hedefini ekranda göster (99.9 → "99.9"; bilinmiyorsa "—"). */
+function fmtTarget(v) {
+  const n = Number(v)
+  return v == null || !Number.isFinite(n) ? '—' : String(n)
+}
+
 function toForm(d) {
   const cron = parseMonthlyCron(d?.cron)
   return {
@@ -31,7 +37,8 @@ function toForm(d) {
     time: cron.time,
     recipients: d?.recipients || '',
     includeAdmins: d?.include_global_admins !== false,
-    target: d?.availability_target != null ? String(d.availability_target) : '99.9',
+    // R1 (B3): açık bir hedef yazılmamışsa (inherited) alan BOŞ — kurum SLA hedefi kullanılır; eski sunucu alanı göndermez.
+    target: d?.availability_target_inherited === true ? '' : (d?.availability_target != null ? String(d.availability_target) : '99.9'),
     renewalDays: d?.renewal_target_days != null ? String(d.renewal_target_days) : '30',
   }
 }
@@ -42,7 +49,7 @@ function toBody(f) {
     cron: f.custom ? f.cron.trim() : buildMonthlyCron(f.day, f.time),
     recipients: f.recipients,
     include_global_admins: f.includeAdmins,
-    availability_target: String(f.target).replace(',', '.'),
+    availability_target: String(f.target).trim().replace(',', '.'),
     renewal_target_days: String(f.renewalDays).trim(),
   }
 }
@@ -90,11 +97,14 @@ export default function ExecOrgSettings({ month, onDirtyChange }) {
 
   function validate() {
     const bad = invalidEmails(form.recipients)
-    const target = Number(String(form.target).replace(',', '.'))
+    const rawTarget = String(form.target).trim()
+    const target = Number(rawTarget.replace(',', '.'))
     const days = Number(String(form.renewalDays).trim())
     return fe.check({
       recipients: bad.length > 0 && t('exec.cfg.badEmails', bad.slice(0, 3).join(', ')),
-      target: (!Number.isFinite(target) || target < 90 || target > 100) && t('exec.cfg.badTarget'),
+      // Boş = kurum SLA hedefini devral (R1, B3) — yalnız eski sunucu (alanı bilmeyen) boşu kabul etmez.
+      target: (rawTarget === '' ? data?.availability_target_inherited == null
+        : (!Number.isFinite(target) || target < 90 || target > 100)) && t('exec.cfg.badTarget'),
       renewalDays: (!Number.isInteger(days) || days < 0 || days > 365) && t('exec.cfg.badDays'),
       cron: form.custom && !form.cron.trim() && t('exec.cfg.badCron'),
     })
@@ -249,9 +259,13 @@ export default function ExecOrgSettings({ month, onDirtyChange }) {
       <PanelSection icon={Target} title={t('exec.cfg.targets')} description={t('exec.org.targetsNote')}>
         <div className="grid grid-cols-1 gap-x-3 sm:grid-cols-2">
           <Field label={helpLabel(t('exec.cfg.target'), 'help.set.site.monitor.executive-summary.availability-target')}
-            hint={t('exec.cfg.targetHint')} {...fe.fieldProps('target')}>
+            hint={data?.availability_target_inherited == null ? t('exec.cfg.targetHint')
+              : String(form.target).trim() === '' ? t('exec.cfg.targetInheritHint', fmtTarget(data.sla_target))
+                : t('exec.cfg.targetExplicitHint', fmtTarget(data.sla_target))} {...fe.fieldProps('target')}>
             {({ id, describedBy, invalid }) => (
               <Input id={id} inputMode="decimal" aria-describedby={describedBy} aria-invalid={invalid} value={form.target}
+                data-slot="ex-cfg-target" data-inherited={String(form.target).trim() === '' ? 'true' : 'false'}
+                placeholder={data?.availability_target_inherited == null ? undefined : fmtTarget(data.sla_target)}
                 onChange={(e) => set('target')(e.target.value)} />
             )}
           </Field>

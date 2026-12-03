@@ -88,7 +88,7 @@ export default function ScriptedMonitorCard({
         <MonitorCardRich>
           <ScriptedRunResult monitor={m} status={status} />
           <ScriptedMetricTiles monitor={m} />
-          <div className={CARD_LAYER}><MonitorSpark rowLabel={m.name} spark={spark} sla={sla} slaTarget={slaTarget} slaDays={slaDays} /></div>
+          <div className={CARD_LAYER}><MonitorSpark monitorType="scripted" rowLabel={m.name} spark={spark} sla={sla} slaTarget={slaTarget} slaDays={slaDays} /></div>
           {hasMeta && (
             <div className={cn(CARD_LAYER, 'mt-2 mb-2.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5')}>
               <MonitorCardMeta monitor={m} />

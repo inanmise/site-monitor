@@ -655,7 +655,7 @@ export default function DnsMonitorPage({ systemRole, teamId, teamName, myTeams =
             <Checkbox className={CARD_CHECK} checked={bulkSel.has(m.id)} onCheckedChange={() => cardEv.current.toggleBulk(m.id)} aria-label={t('bulk.selectOneFor', m.domain)} />
           )}
           meta={<MonitorCardMeta monitor={m} />}
-          spark={<MonitorSpark rowLabel={m.domain} spark={sparks[String(m.id)]} sla={sla.data[String(m.id)]} slaTarget={sla.target} slaDays={sla.days} />}
+          spark={<MonitorSpark monitorType="dns" rowLabel={m.domain} spark={sparks[String(m.id)]} sla={sla.data[String(m.id)]} slaTarget={sla.target} slaDays={sla.days} />}
           actions={(canManageRow(m) || canCheckRow(m) || canDeleteRow(m)) && (   // yalnız çalıştırma / silme yetkisi de (paylaşım, 2026-10-12)
             <MonitorCardActions onResume={canManageRow(m) ? () => cardEv.current.resume(m) : undefined} resuming={isResuming(m.id)} rowLabel={m.domain}
               running={isRunning(m.id)}

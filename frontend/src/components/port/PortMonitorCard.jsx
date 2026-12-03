@@ -94,7 +94,7 @@ export default function PortMonitorCard({
         <MonitorCardRich>
           <PortResultPanel monitor={m} result={result} />
           <PortMetricTiles monitor={m} result={result} baseline={baseline} />
-          <div className={CARD_LAYER}><MonitorSpark rowLabel={rowLabel} spark={spark} sla={sla} slaTarget={slaTarget} slaDays={slaDays} /></div>
+          <div className={CARD_LAYER}><MonitorSpark monitorType="port" rowLabel={rowLabel} spark={spark} sla={sla} slaTarget={slaTarget} slaDays={slaDays} /></div>
         </MonitorCardRich>
         {/* Kaynak rozeti İKİ görünümde de (Port iki kaynaklı: envanter türevi / bağımsız). Kompakt'ta yanında YALNIZ takım
             rozeti — grup/vekil ve etiketler Zengin'e kalır. */}

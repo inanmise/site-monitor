@@ -854,6 +854,18 @@ The quick actions on the Maintenance tab — a window opened with **Start mainte
 
 When should you use one? If you have a database maintenance slot every Sunday between 02:00 and 04:00, define a weekly window: the relevant monitors stay quiet for that period, and at 04:01 normal alerting resumes exactly where it left off.
 
+### 11.1 How availability is calculated
+
+The availability percentage follows one rule everywhere: **successful scheduled checks ÷ counted scheduled checks**. What is not counted is the same on every screen too: manual "Check now" runs, alarm confirmation and recovery rechecks, ping checks ICMP could not measure and — while the setting is on — checks made inside a planned maintenance window. The **(i)** button next to a percentage ("How is this percentage calculated?") states that screen's period, source, the type's failure rule, whether maintenance is left out and the target; on a phone it opens on a tap. Deliberate differences between screens are stated there as well: the 7-day figure on the Status page uses completed days, while the figure on monitor cards covers the last 30 days.
+
+**Planned maintenance is left out.** While "Leave planned maintenance out of availability" (Settings → General → Monitoring Alerts, on by default) is on, checks made inside a maintenance window are marked and not counted; those hours show as "N hours of planned maintenance left out". Turn the setting off and checks during maintenance count again. Monthly executive summaries that were already sent do not change; the new rule applies to new periods only.
+
+**One target.** The organisation availability target (`SLA target`) is the target of the monitor cards, Statistics, the threshold lines of the Grafana dashboard and the Status page strip. When the executive summary's target field is left empty it uses this organisation target; fill the field only when the summary needs a target of its own.
+
+**A 90-day strip on the Status page.** Under every service the daily availability of the last 90 days is shown as small tiles: on target (green), up to 1 point below target (amber), lower (red), no data (grey — never green); days with planned maintenance carry a blue mark on top. Tap a day or move with the arrow keys: the line below gives that day's percentage, maintenance hours and number of outage alarms. **Details** shows the 7 / 30 / 90-day figures, the planned maintenance in 90 days, the team's open and recently resolved incidents and (only for the service's team) the monitor list.
+
+**Inventory availability everywhere.** Inventory availability (the **Status** tab) appears in the Monitoring overview as a type of its own: type card, counts and rows; a row opens that record's card on the **Status** tab. To add it to the **Status page** service list too, turn on "Status (inventory availability) records on the status page" in Settings → General → Monitoring Alerts (off by default).
+
 ---
 
 ## 12. Security Model

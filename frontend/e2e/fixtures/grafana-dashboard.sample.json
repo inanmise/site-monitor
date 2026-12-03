@@ -111,7 +111,7 @@
       }
     } ]
   },
-  "description" : "SiteMonitor izleme durumu, alarmlar, sertifikalar ve sistemin kendi sağlığı — takım ve tür süzgeçli. Pano revizyonu 19 · SiteMonitor 0.0.0-gate.",
+  "description" : "SiteMonitor izleme durumu, alarmlar, sertifikalar ve sistemin kendi sağlığı — takım ve tür süzgeçli. Pano revizyonu 20 · SiteMonitor 0.0.0-gate.",
   "editable" : true,
   "fiscalYearStartMonth" : 0,
   "graphTooltip" : 1,
@@ -690,10 +690,10 @@
             "value" : null
           }, {
             "color" : "orange",
-            "value" : 0.95
+            "value" : 0.989
           }, {
             "color" : "green",
-            "value" : 0.99
+            "value" : 0.999
           } ]
         },
         "color" : {
@@ -4099,10 +4099,10 @@
               "value" : null
             }, {
               "color" : "orange",
-              "value" : 0.95
+              "value" : 0.989
             }, {
               "color" : "green",
-              "value" : 0.99
+              "value" : 0.999
             } ]
           }
         }, {
@@ -4132,10 +4132,10 @@
               "value" : null
             }, {
               "color" : "orange",
-              "value" : 0.95
+              "value" : 0.989
             }, {
               "color" : "green",
-              "value" : 0.99
+              "value" : 0.999
             } ]
           }
         }, {
@@ -4594,7 +4594,7 @@
   }, {
     "type" : "bargauge",
     "title" : "En düşük erişilebilirlik (seçili aralık)",
-    "description" : "Seçili zaman aralığında en düşük erişilebilirliğe sahip izlemeler (sağlıklı örneklerin payı).",
+    "description" : "Seçili zaman aralığında en düşük erişilebilirliğe sahip izlemeler (sağlıklı örneklerin payı). Renk eşiği kurum SLA hedefidir. Değer Prometheus örneklerinin ortalamasıdır: SiteMonitor ekranlarındaki erişilebilirlikten (kontrol ağırlıklı, planlı bakım hariç) biraz farklı olabilir.",
     "datasource" : {
       "type" : "prometheus",
       "uid" : "${datasource}"
@@ -4609,10 +4609,10 @@
             "value" : null
           }, {
             "color" : "orange",
-            "value" : 0.95
+            "value" : 0.989
           }, {
             "color" : "green",
-            "value" : 0.99
+            "value" : 0.999
           } ]
         },
         "color" : {
@@ -5100,10 +5100,10 @@
             "value" : null
           }, {
             "color" : "orange",
-            "value" : 0.95
+            "value" : 0.989
           }, {
             "color" : "green",
-            "value" : 0.99
+            "value" : 0.999
           } ]
         },
         "color" : {
@@ -15694,6 +15694,6 @@
   "timezone" : "browser",
   "title" : "SiteMonitor — Uçtan uca izleme",
   "uid" : "sitemonitor-overview",
-  "version" : 19,
+  "version" : 20,
   "weekStart" : "monday"
 }

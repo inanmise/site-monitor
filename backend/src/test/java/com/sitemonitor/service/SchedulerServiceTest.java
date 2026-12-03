@@ -2678,4 +2678,17 @@ class SchedulerServiceTest {
         when(latestCheckRepo.findById("old.example.com")).thenReturn(java.util.Optional.of(latestCheckOf2("old.example.com", java.time.Duration.ofMinutes(70))));
         assertThat(scheduler.nextCertificateSweepAt("old.example.com", 24, true)).isEqualTo(scheduler.nextCertificateSweepAt());
     }
+
+    @Test
+    @DisplayName("R1: bakım işareti — hedef penceredeyse TRUE; değilse / boş / okunamadı → null (satır yine yazılır)")
+    void maintenanceMark_rule() {
+        when(maintenanceService.isUnderMaintenance("https://a.example")).thenReturn(true);
+        when(maintenanceService.isUnderMaintenance("b.example")).thenReturn(false);
+        when(maintenanceService.isUnderMaintenance("boom")).thenThrow(new IllegalStateException("x"));
+        assertThat(scheduler.maintenanceMark("https://a.example")).isTrue();
+        assertThat(scheduler.maintenanceMark("b.example")).isNull();
+        assertThat(scheduler.maintenanceMark("boom")).isNull();
+        assertThat(scheduler.maintenanceMark(" ")).isNull();
+        assertThat(scheduler.maintenanceMark(null)).isNull();
+    }
 }

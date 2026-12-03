@@ -131,6 +131,14 @@ public class MonitorSparklineService {
     }
 
     private final JdbcTemplate jdbc;
+    /** R1 (2026-12-03): erişilebilirlik kuralı — yoksa (elle kurulan test) bakım düşülmez = bugünkü sayım. */
+    private AvailabilityPolicy availabilityPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAvailabilityPolicy(AvailabilityPolicy availabilityPolicy) { this.availabilityPolicy = availabilityPolicy; }
+
+    /** Önbellek anahtarı parçası (SpEL {@code #root.target}): ayar çevrilince eski sonuç okunmaz. */
+    public boolean excludeMaintenanceNow() { return AvailabilityPolicy.excludes(availabilityPolicy); }
 
     public static boolean supports(String type) { return type != null && KINDS.containsKey(type); }
 
@@ -245,7 +253,8 @@ public class MonitorSparklineService {
     }
 
     /** Global görücü SLA sonucu — ortak önbellek (CacheConfig "monitor-sla", 300 sn; arayüz 5 dk'da bir tazeler). */
-    @org.springframework.cache.annotation.Cacheable(value = "monitor-sla", key = "#type + ':' + #days", sync = true)
+    @org.springframework.cache.annotation.Cacheable(value = "monitor-sla",
+            key = "#type + ':' + #days + ':' + #root.target.excludeMaintenanceNow()", sync = true)
     public Map<Long, Map<String, Object>> availabilityAll(String type, int days) {
         return availability(type, days, monitorTeams(type).keySet(), Instant.now(), false);
     }
@@ -451,7 +460,9 @@ public class MonitorSparklineService {
         }
         IdFilter f = IdFilter.of(ids, restrict);   // O-7: görünür kümeyle daralt
         // H paketi (2026-11-26, rapor B1 / B2): elle tetik, teyit / kurtarma ve ICMP'nin ölçemediği ping satırı sayılmaz.
-        String counted = AvailabilityRows.andCounted(k.table());
+        // R1 (2026-12-03): ayar açıkken planlı bakımdaki satır da sayılmaz (AvailabilityRows.MAINT_COL); kapalıyken bayt bayt aynı.
+        boolean excludeMaint = excludeMaintenanceNow() && AvailabilityRows.inMaintenance(k.table()) != null;
+        String counted = AvailabilityRows.andCounted(k.table(), excludeMaint);
         String tc = k.timeCol();
         sql.append(" FROM (SELECT monitor_id, ").append(k.timeSelect()).append(", ").append(k.failExpr()).append(" AS fail");
         if (budget) sql.append(", ").append(k.breachExpr()).append(" AS breach, ").append(k.undecidedExpr()).append(" AS undecided");
@@ -509,6 +520,8 @@ public class MonitorSparklineService {
             }
         }, badArgs.toArray());
 
+        if (excludeMaint) maintenanceHours(k, out, from, winFrom, f);
+
         // Bütçe tanımlı izlemeler (inceleme F7) — tek sorgu; okunamazsa bilinmiyor (bütçe uyumu yine hesaplanır, bayrak yazılmaz).
         java.util.Set<Long> withBudget = null;
         if (budget && k.budgetDefinedExpr() != null) {
@@ -533,6 +546,46 @@ public class MonitorSparklineService {
             }
         }
         return out;
+    }
+
+    /**
+     * R1 (2026-12-03): hariç tutulan planlı bakım — dönem başına bakımda geçen SAAT DİLİMİ sayısı ({@code maint_hours}: bakım
+     * işaretli sayılan satırı olan UTC saat kovası) ve izleme haritasında {@code maintenance_excluded: true}. Yalnız ayar açıkken
+     * çağrılır (kapalıyken alanlar hiç yazılmaz). Okunamazsa {@code maint_hours} null = bilinmiyor (0 değil).
+     */
+    private void maintenanceHours(Kind k, Map<Long, Map<String, Object>> out, String from, String[] winFrom, IdFilter f) {
+        String tc = k.timeCol();
+        for (Map<String, Object> m : out.values()) {
+            m.put("maintenance_excluded", true);
+            m.put("maint_hours", 0);
+            for (Map<String, Object> wm : windowsOf(m)) wm.put("maint_hours", 0);
+        }
+        StringBuilder sql = new StringBuilder("SELECT monitor_id, COUNT(DISTINCT substr(").append(tc).append(",1,13))");
+        List<Object> args = new ArrayList<>();
+        for (String wf : winFrom) {
+            sql.append(", COUNT(DISTINCT CASE WHEN ").append(tc).append(" >= ? THEN substr(").append(tc).append(",1,13) END)");
+            args.add(wf);
+        }
+        sql.append(" FROM ").append(k.table()).append(" WHERE ").append(tc).append(" >= ?")
+           .append(AvailabilityRows.andCounted(k.table())).append(" AND ").append(AvailabilityRows.inMaintenance(k.table()))
+           .append(f.sql()).append(" GROUP BY monitor_id");
+        args.add(from);
+        args.addAll(f.args());
+        try {
+            jdbc.query(sql.toString(), rs -> {
+                Map<String, Object> m = out.get(rs.getLong(1));
+                if (m == null) return;
+                m.put("maint_hours", rs.getInt(2));
+                List<Map<String, Object>> wl = windowsOf(m);
+                for (int i = 0; i < wl.size(); i++) wl.get(i).put("maint_hours", rs.getInt(3 + i));
+            }, args.toArray());
+        } catch (RuntimeException e) {
+            log.debug("Bakım saatleri okunamadı ({}): {}", k.table(), e.getClass().getSimpleName());
+            for (Map<String, Object> m : out.values()) {
+                m.put("maint_hours", null);
+                for (Map<String, Object> wm : windowsOf(m)) wm.put("maint_hours", null);
+            }
+        }
     }
 
     /**

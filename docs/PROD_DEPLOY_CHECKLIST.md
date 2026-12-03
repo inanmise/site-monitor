@@ -699,6 +699,30 @@ Nabız izlemeyi getiren sürümden eskiyse geçerlidir. Ayrıntı: [`RUNBOOK.md`
 **Geri alma:** tablolar (`heartbeat_monitors`, `heartbeat_events`) ve `heartbeat` ayar grubu kalır, eski sürüm okumaz. Eski
 sürümde işlerin sinyalleri 401 alır ve nabız alarmı açılmaz — geri almadan önce işi bağlı takımlara haber verin.
 
+### Güvenilir erişilebilirlik (R1) — bir kerelik
+Planlı bakımın erişilebilirlikten düşülmesini, Durum Sayfası 90 günlük şeridini ve Durum İzleme türünü getiren sürümden
+eskiyse geçerlidir. Ayrıntı: [`RUNBOOK.md` → Erişilebilirlik nasıl hesaplanır](RUNBOOK.md#erişilebilirlik-nasıl-hesaplanır).
+
+**Öncesi**
+- [ ] **Kullanıcı duyurusu (⚠ Davranış):** planlı bakım pencerelerindeki kontroller artık erişilebilirliğe sayılmaz
+      (Ayarlar → Genel → İzleme Alarmları "Planlı bakımı erişilebilirlikten düş", varsayılan AÇIK). Bakımda kesinti yaşamış
+      izlemelerin yüzdesi yükselir; KAPALI = önceki sayım, bayt bayt aynı. Yönetici özetinin hedefi açıkça yazılmamışsa
+      kurum SLA hedefini (`site.monitor.sla.target-pct`) kullanır.
+- [ ] Bir kerelik geçmiş işaretleme işi (`2026-12-03-availability-maintenance-backfill`) dağıtımdan ~20 dk sonra, başka
+      sürüm koşan pod kalmayınca başlar; hâlâ ETKİN olan bakım pencerelerinin tanımından geçmiş kontrol satırlarını işaretler
+      ve yalnız o dilimlerin saatlik / günlük özetini yeniden yazar (duraklatılmış / silinmiş pencerenin geçmişi kurulamaz).
+
+**Sonrası**
+- [ ] Bir kerelik işler sorgusunda `2026-12-03-availability-maintenance-backfill` görünür (birkaç saat sürebilir).
+- [ ] Durum Sayfası'nda hizmet satırlarının altında 90 günlük şerit var; bir güne dokununca gün yüzdesi ve kesinti alarmı
+      adedi yazılır. İzleme Panosu tür listesinde "Durum İzleme" var. Durum İzleme'nin Durum Sayfası'na katılımı ayarla
+      (varsayılan KAPALI).
+- [ ] **Grafana panosu revizyon 20** (`GrafanaDashboardGenerator.DASHBOARD_REVISION`; erişilebilirlik / başarı eşikleri kurum
+      SLA hedefinden) — Ayarlar → Grafana panosu → JSON indir ve aynı UID ile içe aktarın.
+
+**Geri alma:** yeni kolonlar (`in_maintenance`, `maint_checks`, `maint_up`) ve iki ayar kalır, eski sürüm okumaz; eski sürüm
+bakımı yeniden sayar (yüzdeler önceki gibi). Nişan satırı kalır — yeniden yükseltmede iş tekrar koşmaz.
+
 ### Kapsam ve sürüm
 - [ ] Dağıtılan şey **tag'lenmiş sürüm** (`git checkout v$VERSION`); çalışma ağacındaki commit'lenmemiş iş
       bu dağıtıma dahil değildir.

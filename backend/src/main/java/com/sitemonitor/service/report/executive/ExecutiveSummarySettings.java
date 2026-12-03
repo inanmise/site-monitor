@@ -66,9 +66,25 @@ public class ExecutiveSummarySettings {
 
     public boolean includeGlobalAdmins() { return appSettings.getBoolean(INCLUDE_ADMINS_KEY, DEFAULT_INCLUDE_ADMINS); }
 
+    /**
+     * Yönetici özetinin hedefi. R1 (2026-12-03, rapor B3): açıkça yazılmamışsa kurum SLA hedefini ({@code
+     * site.monitor.sla.target-pct} — kart, İstatistikler, Panom, Grafana) DEVRALIR; böylece aynı ay iki ekranda iki ayrı
+     * hedefe göre "hedefte / hedef altı" görünmez. Açıkça yazılmış değer (90–100) olduğu gibi kalır.
+     */
     public double availabilityTarget() {
+        if (targetInherited()) return com.sitemonitor.service.AvailabilityPolicy.slaTargetOf(appSettings);
         double v = appSettings.getDouble(TARGET_KEY, DEFAULT_TARGET);
         return v < 90 || v > 100 || Double.isNaN(v) ? DEFAULT_TARGET : v;
+    }
+
+    /** Hedef açıkça yazılmamış (boş) → kurum SLA hedefi devralınır. Okunamazsa devralınmış sayılır. */
+    public boolean targetInherited() {
+        try {
+            String v = appSettings.getString(TARGET_KEY, null);
+            return v == null || v.isBlank();
+        } catch (RuntimeException e) {
+            return true;
+        }
     }
 
     public int renewalTargetDays() {
@@ -101,6 +117,9 @@ public class ExecutiveSummarySettings {
         m.put("recipients", String.join(", ", explicitRecipients()));
         m.put("include_global_admins", includeGlobalAdmins());
         m.put("availability_target", availabilityTarget());
+        // R1 (B3): ekran "kurum SLA hedefini kullanıyor" der; açık değer yoksa alan boş gösterilir.
+        m.put("availability_target_inherited", targetInherited());
+        m.put("sla_target", com.sitemonitor.service.AvailabilityPolicy.slaTargetOf(appSettings));
         m.put("renewal_target_days", renewalTargetDays());
         return m;
     }

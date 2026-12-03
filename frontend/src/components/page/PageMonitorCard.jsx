@@ -88,7 +88,7 @@ export default function PageMonitorCard({
         <MonitorCardRich>
           <PageIntegrityResult monitor={m} />
           <PageMetricTiles monitor={m} />
-          <div className={CARD_LAYER}><MonitorSpark rowLabel={m.url} spark={spark} sla={sla} slaTarget={slaTarget} slaDays={slaDays} /></div>
+          <div className={CARD_LAYER}><MonitorSpark monitorType="page" rowLabel={m.url} spark={spark} sla={sla} slaTarget={slaTarget} slaDays={slaDays} /></div>
         </MonitorCardRich>
         {hasMeta && (
           <div className={cn(CARD_LAYER, 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5', compact ? 'mb-2' : 'mt-2 mb-2.5')}>

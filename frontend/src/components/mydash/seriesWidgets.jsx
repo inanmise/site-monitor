@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import AvailabilityHint from '../ui/AvailabilityHint.jsx'
 import { ChartColumn, CircleGauge, CircleHelp, Star, Timer } from 'lucide-react'
 import { api } from '../../api/client'
 import { useDateLocale, useLanguage, useT } from '../../i18n/index.jsx'
@@ -415,6 +416,9 @@ export function AvailabilityWeekWidget({ frame, refreshKey }) {
             <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="mydash-avail-measured">
               {t('mydash.avail.measured', s.monitors, s.checks.toLocaleString(numLocale(lang)), s.failed.toLocaleString(numLocale(lang)))}
               {' · '}{t('mydash.avail.belowCount', s.belowTarget)}
+              {/* "Bu oran nasıl hesaplandı?" (R1) — kart / İstatistikler ile aynı katalog */}
+              {' '}<AvailabilityHint surface="panom" days={Number(data?.days) || 7} target={s.target}
+                maintenanceExcluded={data?.maintenance_excluded} />
             </p>
           )}
           {s.unmeasured > 0 && !frame.tv && (

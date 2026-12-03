@@ -157,6 +157,44 @@ public class StatusPageService {
           + "WHERE day >= ? AND day < ? AND monitor_type IN ('HTTP','PING','PORT','KEYWORD','PAGE','PAGESPEED','SCRIPTED','DBQUERY') "
           + "GROUP BY monitor_type, monitor_key";
 
+    /**
+     * R1 (2026-12-03): 7 günlük cümlenin bakım / Durum İzleme varyantı. {@code ex=false, withUptime=false} →
+     * {@link #UPTIME_SQL} BAYT BAYT aynı (ayar kapalı = bugünkü sayım).
+     */
+    static String uptimeSql(boolean ex, boolean withUptime) {
+        if (!ex && !withUptime) return UPTIME_SQL;
+        String t = ex ? "(total_checks - COALESCE(maint_checks, 0))" : "total_checks";
+        String u = ex ? "(up_checks - COALESCE(maint_up, 0))" : "up_checks";
+        return "SELECT monitor_type, monitor_key, SUM(" + t + ") AS total, SUM(" + u + ") AS up FROM monitor_check_daily "
+                + "WHERE day >= ? AND day < ? AND monitor_type IN ('HTTP','PING','PORT','KEYWORD','PAGE','PAGESPEED','SCRIPTED','DBQUERY'"
+                + (withUptime ? ",'UPTIME'" : "") + ") GROUP BY monitor_type, monitor_key";
+    }
+
+    /** R1 (§2): 90 günlük şerit — Türkiye günleri (sabit UTC+3), saatlik özetten. */
+    static final int HISTORY_DAYS = 90;
+    static final java.time.ZoneId IST = java.time.ZoneId.of("Europe/Istanbul");
+    /** Kesinti alarmı satırı tavanı (90 gün) — aşılırsa {@code alarms_truncated}. */
+    static final int HISTORY_ALARM_LIMIT = 20_000;
+
+    /**
+     * İzleme × İstanbul günü (saatlik özet): UTC günü + ertesi güne düşen saat bayrağı ({@code boundary} = 21 → 21:00Z ve
+     * sonrası ertesi gün). {@code maintAware} → bakım saati sütunu ({@code maint_checks > 0} olan saat kovası); {@code ex} →
+     * sayılardan bakım düşülür. Params: from, to (saat kovası).
+     */
+    static String historySql(int boundary, boolean ex, boolean maintAware, boolean withUptime) {
+        String t = ex ? "(total_checks - COALESCE(maint_checks, 0))" : "total_checks";
+        String u = ex ? "(up_checks - COALESCE(maint_up, 0))" : "up_checks";
+        String late = "CASE WHEN substr(hour_bucket, 12, 2) >= '" + String.format(Locale.ROOT, "%02d", boundary) + "' THEN 1 ELSE 0 END";
+        return "SELECT monitor_type, monitor_key, substr(hour_bucket, 1, 10) AS d, " + late + " AS nd, SUM(" + t + ") AS total, SUM("
+                + u + ") AS up, " + (maintAware ? "SUM(CASE WHEN maint_checks > 0 THEN 1 ELSE 0 END)" : "0") + " AS mh "
+                + "FROM monitor_check_hourly WHERE hour_bucket >= ? AND hour_bucket < ? AND monitor_type IN "
+                + "('HTTP','PING','PORT','KEYWORD','PAGE','PAGESPEED','SCRIPTED','DBQUERY'" + (withUptime ? ",'UPTIME'" : "") + ") "
+                + "GROUP BY monitor_type, monitor_key, substr(hour_bucket, 1, 10), " + late;
+    }
+
+    static final String HISTORY_ALARM_SQL = "SELECT alert_type, domain, created_at FROM alert_events WHERE created_at >= ? "
+            + "AND alert_type IN (%s) ORDER BY created_at DESC";
+
     private static final DateTimeFormatter ISO =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
     private static final String BASE_KEY = "ORG";
@@ -186,6 +224,30 @@ public class StatusPageService {
     private TtlMemo<Map<String, Object>> baseMemo = new TtlMemo<>(4);
     private TtlMemo<Map<String, Object>> viewMemo = new TtlMemo<>(MEMO_MAX_KEYS);
     private TtlMemo<UptimeData> uptimeMemo = new TtlMemo<>(4);
+    private TtlMemo<HistoryData> historyMemo = new TtlMemo<>(4);
+
+    /** R1: erişilebilirlik kuralı (bakım düşülür mü, Durum İzleme satırları) — yoksa (elle kurulan test) bugünkü davranış. */
+    private AvailabilityPolicy availabilityPolicy;
+    private UptimeOverviewService uptimeOverview;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAvailabilityPolicy(AvailabilityPolicy p) { this.availabilityPolicy = p; }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUptimeOverview(UptimeOverviewService u) { this.uptimeOverview = u; }
+
+    private boolean excludeMaint() { return AvailabilityPolicy.excludes(availabilityPolicy); }
+
+    private boolean includeUptime() {
+        return uptimeOverview != null && availabilityPolicy != null && availabilityPolicy.statusPageIncludesUptime();
+    }
+
+    /**
+     * 90 günlük şerit verisi: {@code byMonitor} anahtar {@code tür|kimlik} (Durum İzleme: {@code uptime|alanadı}) → gün → {toplam,
+     * başarılı, bakım saati}; {@code alarms} hedef anahtarı ({@code sayfa|hedef}) → gün → kesinti alarmı adedi.
+     */
+    record HistoryData(boolean available, LocalDate from, LocalDate to, Map<String, Map<LocalDate, long[]>> byMonitor,
+                       Map<String, Map<LocalDate, Integer>> alarms, boolean alarmsAvailable, boolean alarmsTruncated) {}
 
     /** Rollup okuması: {@code available=false} → tablo okunamadı (ör. H2 / henüz rollup yok), sayfa "veri yok" der. */
     record UptimeData(boolean available, Map<String, long[]> byMonitor) {}
@@ -242,7 +304,9 @@ public class StatusPageService {
 
     /** Kurum geneli taban (kapsamsız) — tek bellek kaydı. İç alanlar taşır; doğrudan yanıt OLARAK DÖNÜLMEZ. */
     Map<String, Object> base(boolean fresh) {
-        return baseMemo.get(BASE_KEY, ttl(fresh), false, () -> computeBase(fresh, Instant.now()));
+        // R1: ayar çevrilince eski taban okunmasın — bakım kuralı ve Durum İzleme katılımı anahtarda.
+        String key = BASE_KEY + (excludeMaint() ? "|m" : "") + (includeUptime() ? "|u" : "");
+        return baseMemo.get(key, ttl(fresh), false, () -> computeBase(fresh, Instant.now()));
     }
 
     // ════════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -370,10 +434,25 @@ public class StatusPageService {
         try { for (Team t : teamRepo.findAll()) if (t.getId() != null) teamNames.put(t.getId(), t.getName()); }
         catch (Exception e) { log.debug("durum sayfası: takım adları okunamadı: {}", e.toString()); }
 
+        // R1 (§6): Durum İzleme satırları ayarla (varsayılan KAPALI) — kurum geneli, izdüşüm kapsam süzgecini uygular.
+        boolean withUptime = includeUptime();
+        if (withUptime) {
+            try {
+                List<Map<String, Object>> merged = new ArrayList<>(rows);
+                merged.addAll(uptimeOverview.orgRows(teamNames, OVERVIEW_WINDOW_HOURS, fresh));
+                rows = merged;
+            } catch (RuntimeException e) {
+                log.warn("durum sayfası: Durum İzleme satırları okunamadı: {}", e.getClass().getSimpleName());
+            }
+        }
+
         MaintenanceIndex maint = maintenanceIndex(now);
-        UptimeData uptime = uptime(now);
+        boolean ex = excludeMaint();
+        UptimeData uptime = uptime(now, ex, withUptime);
+        HistoryData history = history(now, ex, withUptime);
 
         // ── Hizmetler ──
+        double slaTarget = availabilityPolicy != null ? availabilityPolicy.slaTarget() : AvailabilityPolicy.DEFAULT_SLA_TARGET;
         Map<String, ServiceAcc> byKey = new LinkedHashMap<>();
         Map<String, Set<String>> serviceKeysByTarget = new HashMap<>();
         for (Map<String, Object> r : rows) {
@@ -387,7 +466,7 @@ public class StatusPageService {
             String key = serviceKey(teamId, group);
             ServiceAcc acc = byKey.computeIfAbsent(key, k -> new ServiceAcc(k, teamId, group));
             if (acc.teamName == null) acc.teamName = r.get("team_name") instanceof String tn ? tn : teamNames.get(teamId);
-            acc.add(r, health, inMaint ? maint.endsFor(target) : Map.of(), uptime);
+            acc.add(r, health, inMaint ? maint.endsFor(target) : Map.of(), uptime, history);
             if (target != null) serviceKeysByTarget.computeIfAbsent(target, x -> new LinkedHashSet<>()).add(key);
         }
 
@@ -405,7 +484,7 @@ public class StatusPageService {
         for (String s : STATE_ORDER) byState.put(s, 0L);
         long mActive = 0, mDown = 0, mDegraded = 0, mMaint = 0;
         for (ServiceAcc a : accs) {
-            Map<String, Object> s = a.toMap();
+            Map<String, Object> s = a.toMap(slaTarget);
             if (s == null) continue;   // aktif izlemesi yok → listelenmez
             services.add(s);
             serviceByKey.put(a.key, s);
@@ -453,6 +532,20 @@ public class StatusPageService {
         up.put("from", today.minusDays(DAYS).toString());
         up.put("to", today.minusDays(1).toString());
         up.put("source", "daily_rollup");
+        // R1: sayım kuralı (eski sunucuda alan yok = bugünkü kural) + 90 günlük şeridin dönemi
+        if (ex) up.put("maintenance_excluded", true);   // ayar kapalıyken alan yazılmaz (bugünkü yanıt)
+        if (history.available()) {
+            up.put("history_days", HISTORY_DAYS);
+            up.put("history_from", history.from().toString());
+            up.put("history_to", history.to().toString());
+            up.put("history_source", "hourly_rollup");
+            // Şeridin renk eşiği: kurum SLA hedefi (kart, İstatistikler, Panom, Grafana ile aynı kaynak)
+            up.put("sla_target", slaTarget);
+        } else {
+            up.put("history_unavailable", true);
+        }
+        if (history.available() && !history.alarmsAvailable()) up.put("history_alarms_unavailable", true);
+        if (history.alarmsTruncated()) up.put("history_alarms_truncated", true);
 
         Map<String, Object> out = new LinkedHashMap<>();
         Object gen = overview != null ? overview.get("generated_at") : null;
@@ -545,6 +638,10 @@ public class StatusPageService {
         final Map<Long, String> maintenanceEnds = new LinkedHashMap<>();   // bakımdaki izlemeleri kapsayan pencere → bitiş
         long upTotal, upOk;      // 7 günlük rollup toplamı
         boolean uptimeSeen;
+        HistoryData history;     // R1: 90 günlük şerit (izleme toplamları gün gün birikir)
+        long[] hTotal, hUp, hMaint;
+        int[] hAlarms;
+        final Set<String> alarmKeys = new LinkedHashSet<>();
         final Set<String> types = new LinkedHashSet<>();
         final List<Map<String, Object>> monitors = new ArrayList<>();
 
@@ -552,9 +649,10 @@ public class StatusPageService {
 
         boolean ungrouped() { return name == null; }
 
-        void add(Map<String, Object> r, String health, Map<Long, Instant> windowEnds, UptimeData uptime) {
+        void add(Map<String, Object> r, String health, Map<Long, Instant> windowEnds, UptimeData uptime, HistoryData hist) {
             total++;
             String type = r.get("type") instanceof String t ? t : null;
+            if (hist != null && hist.available() && !M_PAUSED.equals(health)) addHistory(r, type, hist);
             if (type != null) types.add(type);
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("name", r.get("name"));
@@ -579,12 +677,75 @@ public class StatusPageService {
                 }
             }
             if (uptime != null && uptime.available() && type != null && r.get("id") != null) {
-                long[] v = uptime.byMonitor().get(type + "|" + r.get("id"));
+                long[] v = uptime.byMonitor().get(rollupKey(type, r));
                 if (v != null && v[0] > 0) { upTotal += v[0]; upOk += Math.min(v[1], v[0]); uptimeSeen = true; }
             }
         }
 
-        Map<String, Object> toMap() {
+        /** İzlemenin 90 günlük toplamlarını hizmete ekler (bakım saati: hizmette en uzun bakım — saatler izleme başına). */
+        void addHistory(Map<String, Object> r, String type, HistoryData hist) {
+            if (type == null) return;
+            this.history = hist;
+            int n = (int) ChronoUnit.DAYS.between(hist.from(), hist.to()) + 1;
+            if (hTotal == null) { hTotal = new long[n]; hUp = new long[n]; hMaint = new long[n]; hAlarms = new int[n]; }
+            Map<LocalDate, long[]> days = hist.byMonitor().get(rollupKey(type, r));
+            if (days != null) {
+                for (Map.Entry<LocalDate, long[]> e : days.entrySet()) {
+                    int i = (int) ChronoUnit.DAYS.between(hist.from(), e.getKey());
+                    if (i < 0 || i >= n) continue;
+                    long[] v = e.getValue();
+                    hTotal[i] += Math.max(0, v[0]);
+                    hUp[i] += Math.max(0, Math.min(v[1], v[0]));
+                    hMaint[i] = Math.max(hMaint[i], v[2]);
+                }
+            }
+            String target = r.get("target") instanceof String tg ? tg : null;
+            if (target != null) alarmKeys.add(pageOf(type) + "|" + target.trim().toLowerCase(Locale.ROOT));
+        }
+
+        /** Şerit haritası (diziler {@code from}'dan başlar). Gün değeri yüzde (2 hane, hata varken 100 değil) ya da null. */
+        Map<String, Object> historyMap(double target) {
+            if (history == null || hTotal == null) return null;
+            Map<String, Integer> seen = new HashMap<>();
+            for (String k : alarmKeys) {
+                Map<LocalDate, Integer> a = history.alarms().get(k);
+                if (a == null) continue;
+                for (Map.Entry<LocalDate, Integer> e : a.entrySet()) {
+                    int i = (int) ChronoUnit.DAYS.between(history.from(), e.getKey());
+                    if (i >= 0 && i < hAlarms.length) seen.merge(String.valueOf(i), e.getValue(), Integer::sum);
+                }
+            }
+            // Yük küçük kalsın: yüzde dizisi yoğun (gün başına bir değer), bakım saati ve alarm adedi SEYREK (yalnız > 0 günler,
+            // anahtar = dizin). Alarmlar okunamadıysa {@code alarms} null = bilinmiyor (0 DEĞİL).
+            List<Double> pcts = new ArrayList<>(hTotal.length);
+            StringBuilder tones = new StringBuilder(hTotal.length);
+            Map<String, Long> maint = new LinkedHashMap<>();
+            long t30 = 0, u30 = 0, t90 = 0, u90 = 0, m90 = 0;
+            for (int i = 0; i < hTotal.length; i++) {
+                char tone = dayTone(hTotal[i], hUp[i], target);
+                tones.append(tone);
+                pcts.add(hTotal[i] <= 0 ? null : tone == 'o' ? com.sitemonitor.util.AvailabilityMath.pct(hTotal[i], hUp[i], 2)
+                        : ExecutiveStatsService.belowTargetPct(hTotal[i], hTotal[i] - hUp[i], target));
+                if (hMaint[i] > 0) maint.put(String.valueOf(i), hMaint[i]);
+                t90 += hTotal[i]; u90 += hUp[i]; m90 += hMaint[i];
+                if (i >= hTotal.length - 30) { t30 += hTotal[i]; u30 += hUp[i]; }
+            }
+            Map<String, Object> h = new LinkedHashMap<>();
+            h.put("from", history.from().toString());
+            h.put("to", history.to().toString());
+            h.put("days", pcts);
+            // Gün tonu KESİN orandan (yuvarlanmış yüzde hedefi karşılıyor görünse de): o = hedefte, w = hedefin 1 puan altına
+            // kadar, b = daha altı, n = veri yok. Hedef altı gün yüzdesi aşağı kesilir (hedefte ya da üstünde yazılmaz).
+            h.put("tones", tones.toString());
+            h.put("maint_hours", maint);
+            h.put("alarms", history.alarmsAvailable() ? new java.util.TreeMap<>(seen) : null);
+            h.put("uptime_30d", t30 > 0 ? com.sitemonitor.util.AvailabilityMath.pct(t30, u30, 2) : null);
+            h.put("uptime_90d", t90 > 0 ? com.sitemonitor.util.AvailabilityMath.pct(t90, u90, 2) : null);
+            h.put("maint_hours_90d", m90);
+            return h;
+        }
+
+        Map<String, Object> toMap(double target) {
             String state = serviceState(active, maintenance, unknown, down, degraded);
             if (state == null) return null;
             Map<String, Object> s = new LinkedHashMap<>();
@@ -610,6 +771,8 @@ public class StatusPageService {
             s.put("since", problem ? since : null);
             // Hata varken ASLA 100 (AvailabilityMath; kapı incelemesi 2026-11-15)
             s.put("uptime_7d", uptimeSeen ? com.sitemonitor.util.AvailabilityMath.pct(upTotal, upOk, 2) : null);
+            Map<String, Object> hm = historyMap(target);
+            if (hm != null) s.put("history", hm);   // R1 (§2): 90 günlük şerit — ek alan (eski istemci okumaz)
             s.put(K_SVC_WINDOWS, maintenanceEnds);   // izdüşümde görülebilen pencerelerden maintenance_until'e dönüşür
             s.put(K_MONITORS, monitors);             // izdüşümde kapsam dışı kullanıcıdan çıkarılır
             return s;
@@ -803,18 +966,130 @@ public class StatusPageService {
 
     /** Son {@value #DAYS} TAMAMLANMIŞ UTC günü (bugün hariç — rollup gece yazılır). Gün başına bir kez okunur. */
     UptimeData uptime(Instant now) {
+        return uptime(now, false, false);
+    }
+
+    UptimeData uptime(Instant now, boolean ex, boolean withUptime) {
         LocalDate today = LocalDate.ofInstant(now, ZoneOffset.UTC);
         String from = today.minusDays(DAYS).toString(), to = today.toString();
         long ttl = cacheMs > 0 ? UPTIME_CACHE_MS : 0;
-        return uptimeMemo.get(from, ttl, false, () -> loadUptime(from, to));
+        String key = from + (ex ? "|m" : "") + (withUptime ? "|u" : "");
+        return uptimeMemo.get(key, ttl, false, () -> loadUptime(from, to, uptimeSql(ex, withUptime)));
     }
 
-    private UptimeData loadUptime(String from, String to) {
+    /** Gün tonu (saf kural): n veri yok, o hedefte, w hedefin 1 puan altına kadar, b daha altı — kesin oranla. */
+    static char dayTone(long total, long up, double target) {
+        if (total <= 0) return 'n';
+        long fail = total - Math.min(Math.max(0, up), total);
+        if (Boolean.TRUE.equals(AvailabilityWeekService.meetsTarget(total, fail, target))) return 'o';
+        if (Boolean.TRUE.equals(AvailabilityWeekService.meetsTarget(total, fail, Math.max(0d, target - 1d)))) return 'w';
+        return 'b';
+    }
+
+    /** Durum İzleme satırının özet anahtarı alan adıdır; öteki türler izleme kimliği. */
+    static String rollupKey(String type, Map<String, Object> r) {
+        if (UptimeOverviewService.TYPE.equals(type)) {
+            Object t = r.get("target");
+            return t == null ? null : type + "|" + String.valueOf(t).trim();
+        }
+        return type + "|" + r.get("id");
+    }
+
+    /** Alarm → sayfa kategorisi eşlemesiyle aynı tür adı (Durum İzleme = {@code uptime}). */
+    static String pageOf(String type) {
+        return type;
+    }
+
+    /**
+     * 90 günlük şerit (bugün DAHİL, Türkiye günleri). 15 dk bellek. Saatlik özet okunamazsa {@code available=false} (ekran
+     * "okunamadı" der, boş gün göstermez); alarmlar okunamazsa gün başına alarm adedi null.
+     */
+    HistoryData history(Instant now, boolean ex, boolean withUptime) {
+        LocalDate today = now.atZone(IST).toLocalDate();
+        LocalDate from = today.minusDays(HISTORY_DAYS - 1L);
+        long ttl = cacheMs > 0 ? UPTIME_CACHE_MS : 0;
+        String key = from + "|" + today + (ex ? "|m" : "") + (withUptime ? "|u" : "");
+        return historyMemo.get(key, ttl, false, () -> loadHistory(from, today, now, ex, withUptime));
+    }
+
+    HistoryData loadHistory(LocalDate from, LocalDate to, Instant now, boolean ex, boolean withUptime) {
+        if (jdbc == null) return new HistoryData(false, from, to, Map.of(), Map.of(), false, false);
+        Instant start = from.atStartOfDay(IST).toInstant();
+        Instant end = now.truncatedTo(ChronoUnit.HOURS).plus(1, ChronoUnit.HOURS);
+        DateTimeFormatter hb = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH").withZone(ZoneOffset.UTC);
+        int offsetSecs = IST.getRules().getOffset(now).getTotalSeconds();
+        int boundary = offsetSecs > 0 && offsetSecs % 3600 == 0 ? 24 - offsetSecs / 3600 : 24;
+        Map<String, Map<LocalDate, long[]>> byMonitor = new HashMap<>();
+        try {
+            jdbc.query(historySql(boundary, ex, availabilityPolicy != null, withUptime), rs -> {
+                String type = rs.getString("monitor_type");
+                String key = rs.getString("monitor_key");
+                String d = rs.getString("d");
+                if (type == null || key == null || d == null) return;
+                String t = "UPTIME".equals(type) ? UptimeOverviewService.TYPE : ROLLUP_TYPES.get(type);
+                if (t == null) return;
+                LocalDate day;
+                try { day = LocalDate.parse(d); } catch (Exception e) { return; }
+                if (rs.getInt("nd") == 1) day = day.plusDays(1);
+                if (day.isBefore(from) || day.isAfter(to)) return;
+                long[] acc = byMonitor.computeIfAbsent(t + "|" + key.trim(), k -> new HashMap<>())
+                        .computeIfAbsent(day, x -> new long[3]);
+                acc[0] += rs.getLong("total");
+                acc[1] += rs.getLong("up");
+                acc[2] += rs.getLong("mh");
+            }, hb.format(start), hb.format(end));
+        } catch (Exception e) {
+            log.debug("durum sayfası: 90 günlük özet okunamadı: {}", e.getClass().getSimpleName());
+            return new HistoryData(false, from, to, Map.of(), Map.of(), false, false);
+        }
+        Map<String, Map<LocalDate, Integer>> alarms = new HashMap<>();
+        boolean alarmsOk = true, truncated = false;
+        try {
+            List<String> types = new ArrayList<>();
+            for (String a : EscalationService.DOWN_ALERT_TYPES) {
+                if (!withUptime && EscalationService.TYPE_ACCESSIBILITY.equals(a)) continue;
+                types.add(a);
+            }
+            if (!types.isEmpty()) {
+                String in = String.join(",", java.util.Collections.nCopies(types.size(), "?"));
+                List<Object> args = new ArrayList<>();
+                args.add(ISO.format(start));
+                args.addAll(types);
+                int[] n = {0};
+                jdbc.query(con -> {
+                    java.sql.PreparedStatement ps = con.prepareStatement(String.format(HISTORY_ALARM_SQL, in));
+                    ps.setMaxRows(HISTORY_ALARM_LIMIT + 1);
+                    ps.setQueryTimeout(15);
+                    for (int i = 0; i < args.size(); i++) ps.setObject(i + 1, args.get(i));
+                    return ps;
+                }, rs -> {
+                    if (++n[0] > HISTORY_ALARM_LIMIT) return;
+                    String page = MonitorTypeCatalog.pageOfAlert(rs.getString(1));
+                    String domain = rs.getString(2);
+                    Instant at = parseUtc(rs.getString(3));
+                    if (page == null || domain == null || at == null) return;
+                    LocalDate day = at.atZone(IST).toLocalDate();
+                    if (day.isBefore(from) || day.isAfter(to)) return;
+                    alarms.computeIfAbsent(page + "|" + domain.trim().toLowerCase(Locale.ROOT), k -> new HashMap<>())
+                            .merge(day, 1, Integer::sum);
+                });
+                truncated = n[0] > HISTORY_ALARM_LIMIT;
+            }
+        } catch (Exception e) {
+            log.debug("durum sayfası: 90 günlük kesinti alarmları okunamadı: {}", e.getClass().getSimpleName());
+            alarmsOk = false;
+            alarms.clear();
+        }
+        return new HistoryData(true, from, to, byMonitor, alarms, alarmsOk, truncated);
+    }
+
+    private UptimeData loadUptime(String from, String to, String sql) {
         if (jdbc == null) return new UptimeData(false, Map.of());
         try {
             Map<String, long[]> out = new HashMap<>();
-            for (Map<String, Object> r : jdbc.queryForList(UPTIME_SQL, from, to)) {
-                String type = ROLLUP_TYPES.get(String.valueOf(r.get("monitor_type")));
+            for (Map<String, Object> r : jdbc.queryForList(sql, from, to)) {
+                String mt = String.valueOf(r.get("monitor_type"));
+                String type = "UPTIME".equals(mt) ? UptimeOverviewService.TYPE : ROLLUP_TYPES.get(mt);
                 Object key = r.get("monitor_key");
                 if (type == null || key == null) continue;
                 long total = r.get("total") instanceof Number n ? n.longValue() : 0L;

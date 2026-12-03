@@ -50,7 +50,7 @@ public final class GrafanaDashboardGenerator {
      * Pano içerik revizyonu — içerik (panel, sorgu, değişken) değişen HER sürümde artır ve
      * {@code src/test/resources/grafana/dashboard-content.sha256} dosyasını güncelle (kapı mesajı yeni satırı yazar).
      */
-    public static final int DASHBOARD_REVISION = 19;
+    public static final int DASHBOARD_REVISION = 20;
     /** "Kritik / yüksek alarm açıldı" anotasyonunun penceresi (sn) — açılış zamanı bu kadar yeni olan alarmlar. */
     static final int ALERT_OPENED_WINDOW_S = 900;
     /** Aktarıcı tazelik eşiği (sn) — sunucunun {@code max(180, 3 × refresh-seconds)} kuralının varsayılan değeri. */
@@ -129,6 +129,12 @@ public final class GrafanaDashboardGenerator {
     }
 
     /** İndirilen dosyanın adı: {@code sitemonitor-grafana-dashboard-<sürüm>.json}. */
+    /** Yüzde → 0–1 oranı, 6 haneye yuvarlanmış (JSON içeriği kararlı kalsın: 99,9 → 0.999, 0.9990000000000001 değil). */
+    static double slaRatio(double pct) {
+        return java.math.BigDecimal.valueOf(pct).movePointLeft(2).setScale(6, java.math.RoundingMode.HALF_UP)
+                .stripTrailingZeros().doubleValue();
+    }
+
     public static String fileName(String appVersion) {
         String v = appVersion == null || appVersion.isBlank() ? "local" : appVersion.trim();
         StringBuilder b = new StringBuilder();
@@ -884,6 +890,17 @@ public final class GrafanaDashboardGenerator {
             return List.of(valueMap(e));
         }
 
+        /**
+         * R1 (2026-12-03, rapor B4): erişilebilirlik / başarı oranı eşikleri kurum SLA hedefinden — yeşil = hedef ve üstü,
+         * amber = hedefin 1 puan altına dek, altı kırmızı (Panom {@code AVAIL_DANGER_GAP} ile aynı). Oran birimi 0–1.
+         */
+        Map<String, Object> availThresholds() {
+            double green = slaRatio(o.slaTarget());
+            double amber = slaRatio(Math.max(0d, o.slaTarget() - 1d));
+            return thresholds(RED, null, AMBER, amber, GREEN, green);
+        }
+
+
         static Map<String, Object> thresholds(Object... colorValue) {
             List<Map<String, Object>> steps = new ArrayList<>();
             for (int i = 0; i < colorValue.length; i += 2) {
@@ -979,7 +996,7 @@ public final class GrafanaDashboardGenerator {
             Panel sr = stat(t("24 sa başarı oranı", "24 h success rate"), t("Son 24 saatteki kontrollerin başarılı olan payı (koşum yoksa veri yok).",
                     "Share of checks that passed in the last 24 hours (no checks = no data)."),
                     "(1 - (" + failed + " / (" + checks + " > 0)))" + unlessTypeUnreadable(), "percentunit",
-                    thresholds(RED, null, AMBER, 0.95, GREEN, 0.99), "value", null);
+                    availThresholds(), "value", null);
             sr.decimals(2);
             add(sr);
             add(stat(t("24 sa kontrol", "Checks (24 h)"), t("Son 24 saatte koşan izleme kontrolleri (sertifika taraması hariç).",
@@ -1298,9 +1315,9 @@ public final class GrafanaDashboardGenerator {
                 table.valueColumn("C", t("Son yanıt", "Last response"), "ms", thresholds("text", null), "auto", null);
                 table.valueColumn("D", t("24 sa ort.", "24 h avg"), "ms", thresholds("text", null), "auto", null);
                 Panel e = table;
-                e.valueColumn("E", t("24 sa başarı", "24 h success"), "percentunit", thresholds(RED, null, AMBER, 0.95, GREEN, 0.99), "color-text", null);
+                e.valueColumn("E", t("24 sa başarı", "24 h success"), "percentunit", availThresholds(), "color-text", null);
                 e.valueColumn("F", t("Erişilebilirlik (aralık)", "Availability (range)"), "percentunit",
-                        thresholds(RED, null, AMBER, 0.95, GREEN, 0.99), "color-text", null);
+                        availThresholds(), "color-text", null);
                 e.valueColumn("G", t("Son kontrolden beri", "Since last check"), "dtdurations", thresholds("text", null), "auto", null);
                 e.valueColumn("H", t("Alarm sayısı", "Alerts"), "short", thresholds("text", null, RED, 1), "color-text", null);
                 e.valueColumn("I", t("Alarm süresi", "Alert age"), "dtdurations", thresholds(AMBER, null, RED, 3600), "color-text", null);
@@ -1343,12 +1360,16 @@ public final class GrafanaDashboardGenerator {
                 add(resp);
 
                 Panel avail = new Panel("bargauge", t("En düşük erişilebilirlik (seçili aralık)", "Lowest availability (selected range)"),
-                        t("Seçili zaman aralığında en düşük erişilebilirliğe sahip izlemeler (sağlıklı örneklerin payı).",
-                                "Monitors with the lowest availability in the selected range (share of up samples)."));
+                        t("Seçili zaman aralığında en düşük erişilebilirliğe sahip izlemeler (sağlıklı örneklerin payı). Renk eşiği kurum SLA "
+                                + "hedefidir. Değer Prometheus örneklerinin ortalamasıdır: SiteMonitor ekranlarındaki erişilebilirlikten "
+                                + "(kontrol ağırlıklı, planlı bakım hariç) biraz farklı olabilir.",
+                                "Monitors with the lowest availability in the selected range (share of up samples). The colour threshold is "
+                                + "the organisation's SLA target. The value is the average of Prometheus samples, so it can differ slightly "
+                                + "from SiteMonitor's own availability (check-weighted, planned maintenance excluded)."));
                 avail.w = 12; avail.h = 9;
                 avail.targetInstant("bottomk($topn, avg by (type, monitor, monitor_id) (avg_over_time(" + metric(MonitoringMetricNames.MONITOR_UP, TEAM, TYPE, MON)
                         + "[$__range])))", "{{monitor}} ({{type}})");
-                avail.bargauge("percentunit", thresholds(RED, null, AMBER, 0.95, GREEN, 0.99));
+                avail.bargauge("percentunit", availThresholds());
                 avail.minMax(0, 1);
                 if (links()) avail.fieldLinks(List.of(link(t("İzlemeyi SiteMonitor'da aç", "Open the monitor in SiteMonitor"),
                         url("tab=${__field.labels.type}&monitor=${__field.labels.monitor_id}"))));
@@ -1388,7 +1409,7 @@ public final class GrafanaDashboardGenerator {
             success.w = o.perMonitor() ? 12 : 12; success.h = 8;
             success.targetInstant("1 - (sum by (type) (" + agg(MonitoringMetricNames.MONITORS_FAILED, MC) + ") / (sum by (type) ("
                     + agg(MonitoringMetricNames.MONITORS_CHECKS, MC) + ") > 0))", "{{type}}");
-            success.bargauge("percentunit", thresholds(RED, null, AMBER, 0.95, GREEN, 0.99));
+            success.bargauge("percentunit", availThresholds());
             success.minMax(0, 1);
             typeNames(success);
             add(success);
