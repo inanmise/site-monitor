@@ -373,6 +373,9 @@ export function CertLastKnownNote({ cert }) {
  * Kontrol sıklığı geçici olarak saatliğe indirildi (2026-12-03, S1 madde 2): satır `interval_tightened` (error | alert |
  * expiry | plan) taşıyorsa nedenini söyler. Test kancası `cert-interval-tightened` + `data-reason`.
  */
+/** Kendi aralığı metni yalnız bilinen aralıklar için (sunucu 1 / 6 / 12 / 24 / 168 saat kabul eder) — ham anahtar asla. */
+const KNOWN_INTERVALS = [6, 12, 24, 168]
+
 export function CertIntervalNote({ cert }) {
   const t = useT()
   const reason = cert?.interval_tightened
@@ -383,7 +386,7 @@ export function CertIntervalNote({ cert }) {
       <Clock aria-hidden="true" className="mt-px size-3.5 shrink-0" />
       <span className="min-w-0 [overflow-wrap:anywhere]">
         {t(`certcard.tightened.${reason}`)}
-        {cert.check_interval_hours ? ` ${t('certcard.tightened.was', t(`inv.interval${cert.check_interval_hours}h`))}` : ''}
+        {KNOWN_INTERVALS.includes(cert.check_interval_hours) ? ` ${t('certcard.tightened.was', t(`inv.interval${cert.check_interval_hours}h`))}` : ''}
       </span>
     </p>
   )

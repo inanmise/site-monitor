@@ -471,10 +471,10 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.oncall-routine.handover-notice",   "oncall-routine", Type.BOOL),
         // Sertifika izleme (2026-12-03, S1 "bitişi kaçırmama") — Ayarlar → Genel → Sertifika izleme. Hepsi varsayılan KAPALI
         // (kapalıyken çıktı birebir aynı); kurum geneli karar → GLOBAL_ONLY (aşağıda).
-        new Setting("site.monitor.cert.unreachable-level-from-last-known", "cert-monitoring", Type.BOOL),
-        new Setting("site.monitor.cert.interval-tighten",                 "cert-monitoring", Type.BOOL),
-        new Setting("site.monitor.cert.intermediate-notice",              "cert-monitoring", Type.BOOL),
-        new Setting("site.monitor.cert.intermediate-notice-days",         "cert-monitoring", Type.INT),
+        new Setting("site.monitor.cert.unreachable-level-from-last-known", "cert-expiry", Type.BOOL),
+        new Setting("site.monitor.cert.interval-tighten",                 "cert-expiry", Type.BOOL),
+        new Setting("site.monitor.cert.intermediate-notice",              "cert-expiry", Type.BOOL),
+        new Setting("site.monitor.cert.intermediate-notice-days",         "cert-expiry", Type.INT),
         new Setting("site.monitor.tls-grade.drop-notify",           "tls-grade", Type.BOOL),
         new Setting("site.monitor.tls-grade.drop-notify-min-grade", "tls-grade", Type.ENUM, java.util.List.of("A", "B", "C", "D", "F")),
         // Kendi kendini izleme (2026-10-11) — Ayarlar → Genel → Kendi kendini izleme. Aralıklar WatchdogSettings.validate;

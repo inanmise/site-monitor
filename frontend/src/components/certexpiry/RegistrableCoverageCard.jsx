@@ -29,6 +29,9 @@ const STATE_TONE = {
 }
 const HOSTS_SHOWN = 3
 
+/** Sayılı metin: 1 için `<anahtar>.one` ("1 endpoints" yazılmasın), aksi çoğul anahtar. */
+const tn = (t, key, n, ...rest) => (n === 1 ? t(`${key}.one`, n, ...rest) : t(key, n, ...rest))
+
 /**
  * Kayıt alanı (registrar) kapsaması kartı (2026-12-03, S1 madde 3) — Alan Adı sayfası ve Envanter hijyen bandı.
  * Sertifikası izlenen `app.ornek.com.tr`'nin bağlı olduğu `ornek.com.tr` kaydının bitişi için Alan Adı izlemesi yoksa
@@ -80,12 +83,12 @@ export default function RegistrableCoverageCard({ className, onCreated, defaultO
   if (state.status === 'loading') headline = t('regcov.loading')
   else if (state.status === 'failed') headline = t('regcov.failed')
   else if (tone === 'empty') headline = t('regcov.empty')
-  else if (tone === 'ok') headline = t('regcov.allCovered', summary.total)
+  else if (tone === 'ok') headline = tn(t, 'regcov.allCovered', summary.total)
   else {
     const d = summary.nearest_unmonitored_days
     headline = Number.isFinite(d)
-      ? t(d < 0 ? 'regcov.uncoveredExpired' : 'regcov.uncovered', summary.unmonitored, Math.abs(d))
-      : t('regcov.uncoveredUnknown', summary.unmonitored)
+      ? tn(t, d < 0 ? 'regcov.uncoveredExpired' : 'regcov.uncovered', summary.unmonitored, Math.abs(d))
+      : tn(t, 'regcov.uncoveredUnknown', summary.unmonitored)
   }
 
   const toggleSel = (reg) => setSelected((prev) => {
@@ -115,9 +118,9 @@ export default function RegistrableCoverageCard({ className, onCreated, defaultO
             {state.status === 'ok' && summary && (summary.unknown_expiry > 0 || summary.monitored_other > 0 || summary.unresolvable_hosts > 0) && (
               <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
                 {[
-                  summary.unknown_expiry > 0 && t('regcov.unknownExpiry', summary.unknown_expiry),
-                  summary.monitored_other > 0 && t('regcov.otherTeam', summary.monitored_other),
-                  summary.unresolvable_hosts > 0 && t('regcov.unresolvable', summary.unresolvable_hosts),
+                  summary.unknown_expiry > 0 && tn(t, 'regcov.unknownExpiry', summary.unknown_expiry),
+                  summary.monitored_other > 0 && tn(t, 'regcov.otherTeam', summary.monitored_other),
+                  summary.unresolvable_hosts > 0 && tn(t, 'regcov.unresolvable', summary.unresolvable_hosts),
                 ].filter(Boolean).join(' · ')}
               </p>
             )}
@@ -142,7 +145,7 @@ export default function RegistrableCoverageCard({ className, onCreated, defaultO
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <Button type="button" variant="outline" size="sm" data-slot="reg-coverage-show-all" aria-pressed={showAll}
                 className="pointer-coarse:h-10" onClick={() => setShowAll((v) => !v)}>
-                {showAll ? t('regcov.onlyUncovered') : t('regcov.showAll', items?.length ?? 0)}
+                {showAll ? t('regcov.onlyUncovered') : t('regcov.includeCovered', items?.length ?? 0)}
               </Button>
               <Button type="button" variant="ghost" size="sm" className="pointer-coarse:h-10" disabled={state.refreshing} onClick={() => load(true)}>
                 <RefreshCw aria-hidden="true" className={cn(state.refreshing && 'animate-spin motion-reduce:animate-none')} />{t('regcov.refresh')}
@@ -181,7 +184,7 @@ function CoverageRow({ item, t, selected, onToggle, selectDisabled, onCreate }) 
   const uncovered = isUncovered(item)
   const d = item.days
   const daysText = Number.isFinite(d)
-    ? (d < 0 ? t('regcov.daysExpired', -d) : d === 0 ? t('regcov.daysToday') : t('regcov.daysLeft', d))
+    ? (d < 0 ? tn(t, 'regcov.daysExpired', -d) : d === 0 ? t('regcov.daysToday') : tn(t, 'regcov.daysLeft', d))
     : t('regcov.daysUnknown')
   const hosts = item.hosts || []
   const more = Math.max(0, (item.host_count ?? hosts.length) - HOSTS_SHOWN)
@@ -208,8 +211,8 @@ function CoverageRow({ item, t, selected, onToggle, selectDisabled, onCreate }) 
           </span>
         </div>
         <p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-          {t('regcov.hosts', item.host_count ?? hosts.length)}: {hosts.slice(0, HOSTS_SHOWN).map((h) => h.domain).join(', ')}
-          {more > 0 ? ` ${t('regcov.moreHosts', more)}` : ''}
+          {tn(t, 'regcov.hosts', item.host_count ?? hosts.length)}: {hosts.slice(0, HOSTS_SHOWN).map((h) => h.domain).join(', ')}
+          {more > 0 ? ` ${tn(t, 'regcov.moreHosts', more)}` : ''}
         </p>
         {(item.registrar || teams.length > 0) && (
           <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">

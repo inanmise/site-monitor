@@ -15,7 +15,7 @@ import java.util.List;
 
 /**
  * Ara sertifika bitiş bildirimi — takım özeti (2026-12-03, S1 madde 12). Yaprak sertifika uzun süre geçerliyken sunucuya
- * kurulu ara (ya da sunucunun gönderdiği kök) sertifika eşik gün içinde dolacaksa takım bunu tek e-postada duyar: alan adı,
+ * kurulu ara sertifika (kendinden imzalı kök hariç) eşik gün içinde dolacaksa takım bunu tek e-postada duyar: alan adı,
  * ara sertifikanın konusu, bitiş tarihi (İstanbul günü), kalan gün; sertifika penceresine derin bağlantı. Bağlantısız düz
  * metin eşi MailDoc ile üretilir. Yeni alarm türü değildir — bilgilendirmedir.
  */

@@ -84,6 +84,7 @@ public class IntermediateExpiryNotifier {
 
     static final String SKIP_NO_TEAM = "SKIPPED: takım yok";
     static final String SKIP_NO_RECIPIENT = "SKIPPED: alıcı yok";
+    static final String SKIP_TEAM_INACTIVE = "SKIPPED: takım pasif";
     static final String RECIPIENTS_UNREADABLE = "FAILED: alıcılar okunamadı";
     static final String STATUS_RESULT_UNKNOWN =
             "FAILED: sonuç bilinmiyor — gönderen pod yarıda durdu; yeniden gönderilmedi";
@@ -91,7 +92,7 @@ public class IntermediateExpiryNotifier {
     static final String SQL_CANDIDATES =
             "SELECT domain, chain_details FROM latest_checks WHERE intermediate_days_remaining IS NOT NULL "
             + "AND intermediate_days_remaining <= ? AND (status IS NULL OR status <> 'error') AND chain_details IS NOT NULL "
-            + "ORDER BY domain FETCH FIRST " + (MAX_CANDIDATES + 1) + " ROWS ONLY";
+            + "AND domain > ? ORDER BY domain LIMIT ?";
     static final String SQL_CLAIM =
             "INSERT INTO cert_intermediate_notices (domain, serial_key, threshold_days, intermediate_subject, not_after, "
             + "days_remaining, team_id, ug_team_id, state, claimed_at, claimed_by, created_at) "
@@ -116,6 +117,15 @@ public class IntermediateExpiryNotifier {
     private final TeamRepository teamRepo;
     private final CertificateInventoryRepository inventoryRepo;
     private final ObjectProvider<SchedulerService> scheduler;
+
+    /**
+     * Aday taramasının imleci (pod belleği, alan adı): bir tur en çok {@link #MAX_CANDIDATES} satır okur; sonraki tur
+     * kaldığı yerden devam eder, liste bitince başa döner. İmleç olmadan zaten sahiplenilmiş ilk 500 satır her turu
+     * doldurur ve sıralamada sonra gelen alan adları HİÇ bildirilmezdi (2026-12-03 inceleme).
+     */
+    private volatile String cursor = "";
+    /** Tur başına aday tavanı (test kancası; üretimde {@link #MAX_CANDIDATES}). */
+    int maxCandidates = MAX_CANDIDATES;
 
     @Autowired(required = false) private UserPushService push;
     @Autowired(required = false) private SystemMaintenanceService systemMaintenance;
@@ -244,10 +254,15 @@ public class IntermediateExpiryNotifier {
 
     /** Eşik içindeki, henüz dolmamış ara sertifikalar — etkin envanter satırlarına bağlı. */
     List<Candidate> candidates(int threshold, Instant now) {
-        List<Map<String, Object>> rows = jdbc.queryForList(SQL_CANDIDATES, threshold);
-        if (rows.size() > MAX_CANDIDATES) {
-            log.warn("Ara sertifika bitiş bildirimi: aday sayısı {} üstünde — kalanlar sonraki turda", MAX_CANDIDATES);
-            rows = rows.subList(0, MAX_CANDIDATES);
+        String from = cursor == null ? "" : cursor;
+        int max = Math.max(1, maxCandidates);
+        List<Map<String, Object>> rows = jdbc.queryForList(SQL_CANDIDATES, threshold, from, max + 1);
+        if (rows.size() > max) {
+            rows = rows.subList(0, max);
+            cursor = String.valueOf(rows.get(rows.size() - 1).get("domain"));
+            log.info("Ara sertifika bitiş bildirimi: aday sayısı {} üstünde — sonraki tur {} sonrasından devam eder", max, cursor);
+        } else {
+            cursor = "";   // sona gelindi: sonraki tur baştan
         }
         if (rows.isEmpty()) return List.of();
         Map<String, String> chainByDomain = new LinkedHashMap<>();
@@ -280,7 +295,10 @@ public class IntermediateExpiryNotifier {
         for (JsonNode e : arr) {
             if (++n > 10) break;
             if (e == null || !e.isObject()) continue;
-            if (e.path("is_leaf").asBoolean(false) || e.path("expired").asBoolean(false)) continue;
+            // Yaprak, dolmuş (CHAIN_BROKEN alarmı işler) ve sunucunun gönderdiği kendinden imzalı kök atlanır: istemci kökü
+            // kendi güven deposundan alır; "ara sertifika" bildirimi kök için yanıltıcı olurdu.
+            if (e.path("is_leaf").asBoolean(false) || e.path("expired").asBoolean(false)
+                    || e.path("is_root").asBoolean(false)) continue;
             String notAfter = textOrNull(e.get("not_after"));
             Integer days = CertLastKnown.daysUntil(notAfter, now);   // okuma anında — kontrol eski olabilir
             if (days == null || days < 0 || days > threshold) continue;
@@ -346,14 +364,21 @@ public class IntermediateExpiryNotifier {
     /** Takıma tek özet: e-posta (alıcı varsa) + üyelere push. */
     private Delivery sendToTeam(Long teamId, List<Candidate> rows, String appUrl) {
         String teamName;
+        Team team;
         try {
-            teamName = teamRepo.findById(teamId).map(Team::getName).orElse("Takım #" + teamId);
+            team = teamRepo.findById(teamId).orElse(null);
+            teamName = team != null && team.getName() != null ? team.getName() : "Takım #" + teamId;
         } catch (RuntimeException ex) {
             saveLog("Takım #" + teamId, List.of(), "Ara sertifika bitişi", RECIPIENTS_UNREADABLE);
             return Delivery.FAILED;
         }
         List<IntermediateExpiryMail.Row> mailRows = rows.stream().map(IntermediateExpiryNotifier::row).toList();
         String subject = IntermediateExpiryMail.subject(teamName, mailRows);
+        // Pasif takım bildirilmez (diğer takım bildirimleri gibi) — karar iz bırakır
+        if (team != null && Boolean.FALSE.equals(team.getActive())) {
+            saveLog(teamName, List.of(), subject, SKIP_TEAM_INACTIVE);
+            return Delivery.NONE;
+        }
         List<String> recipients;
         boolean unreadable = false;
         try {
