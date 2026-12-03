@@ -191,6 +191,24 @@ describe('Sıralı doldur', () => {
     await waitFor(() => expect(msg()).toBe(tx('or.seq.queued', tx('or.cap.newProblem', TR['or.prob.generalLabel']), 3)))
   })
 
+  it('anahtar açıkken yazma kutusunun görsel alanına / yazı alanına yapıştırma TEK kopya ekler (pencere dinleyicisi ikinci kez almaz)', async () => {
+    renderDay({ problems: [{ id: 1, note: 'Bir', images: [] }], composer: true })
+    turnOn()
+    const queued = () => document.querySelectorAll('[data-slot="or-problem-queued-image"]')
+    windowPaste(slot('or-problem-composer-images'), png('alan.png'))
+    await waitFor(() => expect(queued()).toHaveLength(1))
+    await new Promise((r) => setTimeout(r, 30))
+    expect(queued()).toHaveLength(1)
+    expect(prepareImage).toHaveBeenCalledTimes(1)
+    // Yazı alanı: kutunun kendi yapıştırması alır, pencere dinleyicisi almaz
+    windowPaste(slot('or-problem-note'), png('not.png'))
+    await waitFor(() => expect(queued()).toHaveLength(2))
+    await new Promise((r) => setTimeout(r, 30))
+    expect(queued()).toHaveLength(2)
+    expect(prepareImage).toHaveBeenCalledTimes(2)
+    expect(or().uploadProblemImage).not.toHaveBeenCalled()
+  })
+
   it('salt okunur günde (rutin silindi / yetki yok) anahtar çizilmez ve yapıştırma dinlenmez', async () => {
     localStorage.setItem(ROUTINE_SEQFILL_KEY, '1')
     renderDay({ problems: [{ id: 1, note: 'Bir', images: [] }], readOnly: true })
