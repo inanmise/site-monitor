@@ -38,6 +38,7 @@ import { api } from '../api/client'
 import CertificateModal from '../components/CertificateModal.jsx'
 import RegistrableCoverageCard from '../components/certexpiry/RegistrableCoverageCard.jsx'
 import { canCreateItem, inventoryListDenied, lockedTeam } from '../components/certexpiry/registrableCoverageModel.js'
+import { dateOnly } from '../components/certcard/certCardModel.js'
 
 const snapshot = ({ loaded = true, perms = {} } = {}) => ({
   loaded, failed: false, scope: null, perms, refresh: () => {},
@@ -84,7 +85,9 @@ describe('M1 — SSL sekmesi son görülen sertifika notu gerçek /history biçi
       return n
     })
     expect(note).toHaveAttribute('data-days', '40')
-    expect(note.textContent).toContain('13.01.2027')   // UTC 23:59:59 → İstanbul günü
+    // Kartın öbür tarihleri gibi tarayıcının saat diliminde (dateOnly): İstanbul'da 13.01.2027, CI'nın UTC'sinde 12.01.2027
+    expect(note.textContent).toContain(dateOnly('2027-01-12T23:59:59'))
+    expect(note.textContent).toMatch(/1[23]\.01\.2027/)
     expect(note.textContent).toContain('28.11.2026')
     expect(api.getHistory).toHaveBeenCalledWith('down.example.com', { limit: 1 })
   })
