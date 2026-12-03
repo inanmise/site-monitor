@@ -1455,6 +1455,9 @@ public interface AlertEventRepository extends JpaRepository<AlertEvent, Long> {
     /** Bakım sonu doğrulaması (§10): bu hedeflerde AÇIK alarm sayısı. */
     long countByResolvedFalseAndDomainIn(Collection<String> domains);
 
+    /** Bakım sonu özeti (İ2 §10): hedef anahtarlardaki açık alarmlar — sahip takım süzgeci çağıranda (en çok 500). */
+    List<AlertEvent> findTop500ByResolvedFalseAndDomainIn(Collection<String> domains);
+
     /**
      * Saatlik titreşim özeti (§14): {@code [from, to)} aralığında açılan ve tek tek bildirilmeyen alarmlar —
      * [id, domain, alert_type, alert_level, created_at, team_id, resolved, resolved_at]. Satır tavanı çağırandan.
@@ -1465,12 +1468,24 @@ public interface AlertEventRepository extends JpaRepository<AlertEvent, Long> {
     List<Object[]> findFlapSuppressedBetween(@Param("from") String from, @Param("to") String to, @Param("limit") int limit);
 
     /**
-     * Otomatik seviye yükseltme adayları (§8): açık, onaysız, verilen türlerden, seviyesi hedefin altında ve {@code before}
-     * anından önce açılmış alarmlar — en eskisi önce; {@code (afterTs, afterId)} imleci (pod belleği) kalıcı olarak atlanan
+     * Özetlenmesi gereken titreşim saatleri (§14, inceleme 2026-12-03 ORTA-6): {@code [from, to)} aralığında frenlenmiş
+     * açılışı olan UTC saatleri ({@code yyyy-MM-ddTHH}), en eskisi önce. İstanbul saati tam saat farkıyla UTC'ye bağlı olduğundan
+     * UTC saat başı = İstanbul saat başı.
+     */
+    @Query(value = "SELECT DISTINCT SUBSTRING(created_at, 1, 13) AS h FROM alert_events "
+         + "WHERE flap_brake = 'SUPPRESSED' AND created_at >= :from AND created_at < :to ORDER BY h LIMIT :limit",
+            nativeQuery = true)
+    List<String> findFlapSuppressedHourBuckets(@Param("from") String from, @Param("to") String to, @Param("limit") int limit);
+
+    /**
+     * Otomatik seviye yükseltme adayları (§8): açık, onaysız, verilen türlerden, seviyesi hedefin altında, {@code before}
+     * anından önce açılmış VE son bildirimi (yeniden uyarı / terfi / onay süresi dolumu damgası) {@code before} anından eski
+     * alarmlar (inceleme 2026-12-03 ORTA-2) — en eskisi önce; {@code (afterTs, afterId)} imleci (pod belleği) kalıcı olarak atlanan
      * alarmların (fırtına üyesi, sahipsiz, bakım) sonraki adayları aç bırakmasını önler.
      */
     @Query("SELECT e FROM AlertEvent e WHERE e.resolved = false AND (e.acknowledged IS NULL OR e.acknowledged = false) "
          + "AND e.alertType IN :types AND e.alertLevel IN :levels AND e.createdAt <= :before "
+         + "AND e.lastReAlertAt IS NOT NULL AND e.lastReAlertAt <= :before "
          + "AND (e.createdAt > :afterTs OR (e.createdAt = :afterTs AND e.id > :afterId)) "
          + "ORDER BY e.createdAt ASC, e.id ASC")
     List<AlertEvent> findAutoRaiseCandidates(@Param("types") Collection<String> types,
@@ -1480,13 +1495,17 @@ public interface AlertEventRepository extends JpaRepository<AlertEvent, Long> {
 
     /**
      * Kimseye ulaşmayan alarm ağı adayları (§11): açık, onaysız, seviyesi eşik ve üstü, {@code [from, graceCut]} arasında
-     * açılmış, titreşim freninin bilerek susturmadığı ve henüz ağa girmemiş alarmlar — en eskisi önce.
+     * açılmış, titreşim freninin bilerek susturmadığı ve henüz ağa girmemiş alarmlar — en eskisi önce; {@code (afterTs,
+     * afterId)} imleci (pod belleği) uzun süre bekleyen adayların (fırtına, bakım, kuyruk) sonrakileri aç bırakmasını önler
+     * (inceleme 2026-12-03 ORTA-4).
      */
     @Query("SELECT e FROM AlertEvent e WHERE e.resolved = false AND (e.acknowledged IS NULL OR e.acknowledged = false) "
          + "AND e.alertLevel IN :levels AND e.createdAt >= :from AND e.createdAt <= :graceCut "
          + "AND (e.flapBrake IS NULL OR e.flapBrake <> 'SUPPRESSED') "
          + "AND NOT EXISTS (SELECT 1 FROM AlertUnreachedNotice n WHERE n.alertEventId = e.id) "
+         + "AND (e.createdAt > :afterTs OR (e.createdAt = :afterTs AND e.id > :afterId)) "
          + "ORDER BY e.createdAt ASC, e.id ASC")
     List<AlertEvent> findUnreachedNetCandidates(@Param("levels") Collection<String> levels, @Param("from") String from,
-                                                @Param("graceCut") String graceCut, Pageable page);
+                                                @Param("graceCut") String graceCut, @Param("afterTs") String afterTs,
+                                                @Param("afterId") Long afterId, Pageable page);
 }

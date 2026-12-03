@@ -114,6 +114,13 @@ export default function GeneralSettings({ focusKey = null }) {
     }
   }
 
+  // Seçenek etiketi: sözlükte general.optv.<anahtar>.<değer> varsa çevrilmiş ad, yoksa ham değer (eski davranış).
+  function optionLabel(key, value) {
+    const k = 'general.optv.' + key + '.' + value
+    const label = t(k)
+    return label && label !== k ? label : value
+  }
+
   function renderInput(it, { id, describedBy, invalid }) {
     const v = valueOf(it)
     // read_only: sunucu, kapsamlı müdür (AD ADMIN) için GLOBAL_ONLY kalemleri işaretler — kilit
@@ -138,7 +145,7 @@ export default function GeneralSettings({ focusKey = null }) {
     if (it.type === 'ENUM') {
       return (
         <NativeSelect id={id} aria-describedby={describedBy} aria-invalid={invalid} value={v} disabled={ro} onChange={(e) => set(it.key, e.target.value)}>
-          {(it.options || []).map((o) => <NativeSelectOption key={o} value={o}>{o}</NativeSelectOption>)}
+          {(it.options || []).map((o) => <NativeSelectOption key={o} value={o}>{optionLabel(it.key, o)}</NativeSelectOption>)}
         </NativeSelect>
       )
     }

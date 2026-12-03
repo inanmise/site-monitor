@@ -353,4 +353,155 @@ class EscalationNoiseTest {
         assertThat(message.getValue()).contains(FlapBrake.noticeSentence(v).trim());
         verify(brake).record(any(), eq(FlapBrake.Decision.NOTICE));
     }
+
+
+    // ── inceleme 2026-12-03 düzeltmeleri ─────────────────────────────────────────────────────────────────
+
+    private TeamQuietHoursService quiet(TeamQuietHoursService.Hold hold) {
+        TeamQuietHoursService q = mock(TeamQuietHoursService.class);
+        when(q.isConfigured(14L)).thenReturn(true);
+        when(q.raiseHold(eq(14L), anyString(), any(), any())).thenReturn(hold);
+        ReflectionTestUtils.setField(service, "quietHours", q);
+        return q;
+    }
+
+    @Test
+    @DisplayName("YÜKSEK-1: takımın sessiz saati alarmın özgün seviyesini erteliyorken yükseltme YOK, bir kez SKIPPED izi")
+    void autoRaiseSkipsDuringQuietWindow() {
+        raiseMinutes = 60;
+        quiet(new TeamQuietHoursService.Hold(true, NOW.plusSeconds(3600)));
+        AlertEvent e = openAlarm(520L, "WARNING", 14L);
+        when(alertEventRepo.findAutoRaiseCandidates(any(), any(), any(), any(), any(), any())).thenReturn(List.of(e));
+        EscalationService.AutoRaiseResult r = service.autoRaiseDue(NOW);
+        assertThat(r.raised()).isZero();
+        assertThat(r.skipped()).isEqualTo(1);
+        assertThat(e.getAlertLevel()).isEqualTo("WARNING");
+        verify(emailService, never()).sendAlert(any(String[].class), anyString(), any(), any(), any(), any(), any(), any());
+        ArgumentCaptor<NotificationLog> logs = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(notificationLogRepo).save(logs.capture());
+        assertThat(logs.getValue().getEmailStatus()).isEqualTo(EscalationService.STATUS_AUTO_RAISE_QUIET);
+        assertThat(logs.getValue().getTrigger()).isEqualTo(EscalationService.TRIGGER_AUTO_RAISE);
+    }
+
+    @Test
+    @DisplayName("YÜKSEK-1: pencere N dakikadan yakın zamanda bittiyse bekler (iz yok), sessiz saat yoksa yükseltir")
+    void autoRaiseWaitsAfterQuietWindowEnd() {
+        raiseMinutes = 60;
+        TeamQuietHoursService q = quiet(new TeamQuietHoursService.Hold(false, NOW.minusSeconds(600)));
+        AlertEvent e = openAlarm(521L, "WARNING", 14L);
+        when(alertEventRepo.findAutoRaiseCandidates(any(), any(), any(), any(), any(), any())).thenReturn(List.of(e));
+        EscalationService.AutoRaiseResult r = service.autoRaiseDue(NOW);
+        assertThat(r.raised()).isZero();
+        assertThat(r.skipped()).isZero();
+        verify(notificationLogRepo, never()).save(any());
+        verify(emailService, never()).sendAlert(any(String[].class), anyString(), any(), any(), any(), any(), any(), any());
+        // onaysız süre pencere bitişinden sayılır: "since" = N dk önce
+        verify(q).raiseHold(eq(14L), eq("WARNING"), eq(NOW), eq(NOW.minusSeconds(3600)));
+        // sessiz saat bu seviyeyi ertelemiyorsa (raiseHold null) bugünkü gibi yükselir
+        when(q.raiseHold(eq(14L), anyString(), any(), any())).thenReturn(null);
+        assertThat(service.autoRaiseDue(NOW.plusSeconds(60)).raised()).isEqualTo(1);
+        assertThat(e.getAlertLevel()).isEqualTo("HIGH");
+    }
+
+    @Test
+    @DisplayName("ORTA-2: onay süresi N dakika içinde dolduysa (karar satırı var) yükseltme bekler")
+    void autoRaiseWaitsAfterAckExpiry() {
+        raiseMinutes = 60;
+        AlertEvent e = openAlarm(522L, "WARNING", 14L);
+        when(alertEventRepo.findAutoRaiseCandidates(any(), any(), any(), any(), any(), any())).thenReturn(List.of(e));
+        when(notificationLogRepo.existsByAlertEventIdAndTriggerAndSentAtGreaterThanEqual(eq(522L),
+                eq(EscalationService.TRIGGER_ACK_EXPIRED), eq(ISO.format(NOW.minusSeconds(3600))))).thenReturn(true);
+        assertThat(service.autoRaiseDue(NOW).raised()).isZero();
+        assertThat(e.getAlertLevel()).isEqualTo("WARNING");
+        verify(emailService, never()).sendAlert(any(String[].class), anyString(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("ORTA-2: son bildirim damgası N dakikadan yeni (sorgu sonrası yarış) → yükseltme yok; aday sorgusu damgayı süzer")
+    void autoRaiseSkipsRecentStamp() {
+        raiseMinutes = 60;
+        AlertEvent e = openAlarm(523L, "WARNING", 14L);
+        e.setLastReAlertAt(ISO.format(NOW.minusSeconds(120)));   // onay süresi iki dakika önce doldu, hatırlatma gitti
+        when(alertEventRepo.findAutoRaiseCandidates(any(), any(), any(), any(), any(), any())).thenReturn(List.of(e));
+        assertThat(service.autoRaiseDue(NOW).raised()).isZero();
+        verify(emailService, never()).sendAlert(any(String[].class), anyString(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("ORTA-3: sistem bakımı susturması bitti ama telafisi sürüyor (held) → yükseltme yok, SKIPPED izi")
+    void autoRaiseWaitsForCatchUp() {
+        raiseMinutes = 60;
+        SystemMaintenanceService sm = mock(SystemMaintenanceService.class);
+        when(sm.notificationsMuted()).thenReturn(false);
+        when(sm.notificationsHeld()).thenReturn(true);
+        service.setSystemMaintenance(sm);
+        AlertEvent e = openAlarm(524L, "WARNING", 14L);
+        when(alertEventRepo.findAutoRaiseCandidates(any(), any(), any(), any(), any(), any())).thenReturn(List.of(e));
+        assertThat(service.autoRaiseDue(NOW).skipped()).isEqualTo(1);
+        assertThat(e.getAlertLevel()).isEqualTo("WARNING");
+        ArgumentCaptor<NotificationLog> logs = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(notificationLogRepo).save(logs.capture());
+        assertThat(logs.getValue().getEmailStatus()).isEqualTo(EscalationService.STATUS_AUTO_RAISE_MUTED);
+    }
+
+    private NotificationLog digestRow(String status, String sentAt) {
+        NotificationLog n = new NotificationLog();
+        n.setTrigger("FLAP_DIGEST");
+        n.setEmailStatus(status);
+        n.setSentAt(sentAt);
+        return n;
+    }
+
+    @Test
+    @DisplayName("ORTA-5: frenli alarm saatlik özette AÇIK listelenip teslim edildiyse çözüm GİDER")
+    void flapSuppressedButShownOpenInDigestResolves() {
+        AlertEvent e = openAlarm(610L, "HIGH", 14L);
+        e.setFlapBrake(FlapBrake.SUPPRESSED);
+        e.setResolved(true);
+        e.setResolvedBy("Sistem (otomatik)");
+        e.setResolvedAt(ISO.format(NOW));
+        when(notificationLogRepo.findByAlertEventIdOrderBySentAtDesc(610L))
+                .thenReturn(List.of(digestRow("SENT", ISO.format(NOW.minusSeconds(900)))));
+        assertThat(service.flapDigestShowedOpen(e)).isTrue();
+        service.sendResolutionNotificationAsync(e, "Sistem (otomatik)", "RESOLUTION");
+        ArgumentCaptor<NotificationLog> logs = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(notificationLogRepo, atLeastOnce()).save(logs.capture());
+        assertThat(logs.getAllValues()).noneMatch(l -> EscalationService.STATUS_FLAP_RESOLUTION_SKIPPED.equals(l.getEmailStatus()));
+    }
+
+    @Test
+    @DisplayName("ORTA-5: özette yer almayan (işaretli), gitmeyen ya da kapanıştan SONRA giden özet sayılmaz")
+    void flapDigestRowRules() {
+        AlertEvent e = openAlarm(611L, "HIGH", 14L);
+        e.setResolvedAt(ISO.format(NOW));
+        when(notificationLogRepo.findByAlertEventIdOrderBySentAtDesc(611L)).thenReturn(List.of(
+                digestRow("SENT" + com.sitemonitor.service.noise.FlapDigestJob.UNLISTED_MARK, ISO.format(NOW.minusSeconds(60))),
+                digestRow("FAILED: smtp", ISO.format(NOW.minusSeconds(60))),
+                digestRow("SKIPPED: alıcı yok", ISO.format(NOW.minusSeconds(60))),
+                digestRow("SENT", ISO.format(NOW.plusSeconds(60)))));
+        assertThat(service.flapDigestShowedOpen(e)).isFalse();
+    }
+
+    private static NotificationLog row(String trigger, String role, String status) {
+        NotificationLog n = new NotificationLog();
+        n.setTrigger(trigger);
+        n.setRecipientRole(role);
+        n.setEmailStatus(status);
+        return n;
+    }
+
+    @Test
+    @DisplayName("ŞÜPHELİ-5: bakımdaki çözüm kararında 7/24, otomatik yükseltme kararı, güvenlik ağı ve listelenmemiş özet sayılmaz")
+    void teamOpeningNoticeRule() {
+        assertThat(EscalationService.countsAsTeamOpeningNotice(row("INITIAL", "TEAM", "SENT"))).isTrue();
+        assertThat(EscalationService.countsAsTeamOpeningNotice(row("INITIAL", "NOC", "SENT"))).isFalse();
+        assertThat(EscalationService.countsAsTeamOpeningNotice(
+                row(EscalationService.TRIGGER_AUTO_RAISE, "-", EscalationService.STATUS_AUTO_RAISE_QUIET))).isFalse();
+        assertThat(EscalationService.countsAsTeamOpeningNotice(row("UNREACHED_NET", "LEADER", "SENT"))).isFalse();
+        assertThat(EscalationService.countsAsTeamOpeningNotice(row("FLAP_DIGEST", "TEAM", "SENT"))).isTrue();
+        assertThat(EscalationService.countsAsTeamOpeningNotice(
+                row("FLAP_DIGEST", "TEAM", "SENT" + com.sitemonitor.service.noise.FlapDigestJob.UNLISTED_MARK))).isFalse();
+        assertThat(EscalationService.countsAsTeamOpeningNotice(row("FLAP_DIGEST", "TEAM", "SKIPPED: alıcı yok"))).isFalse();
+        assertThat(EscalationService.countsAsTeamOpeningNotice(null)).isFalse();
+    }
 }

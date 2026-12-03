@@ -358,6 +358,19 @@ public class EscalationService {
         }
     }
 
+    /**
+     * Susturma sürüyor YA DA bitip telafisi bekleniyor mu (İ2 inceleme 2026-12-03 ORTA-3) — {@link SystemMaintenanceService#notificationsHeld}.
+     * Otomatik yükseltme ve İ2 işleri bunu bekler; okunamazsa false (bugünkü gibi gider).
+     */
+    private boolean systemMaintenanceHeld(String trigger) {
+        if (systemMaintenance == null || TRIGGER_MANUAL.equals(trigger)) return false;
+        try {
+            return systemMaintenance.notificationsHeld();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     static final String TRIGGER_MANUAL = "MANUAL";
     /** Elle gönderimde e-posta alıcılarının hepsi onay penceresinde çıkarıldı (yalnız push / webhook gitti). */
     static final String STATUS_SKIPPED_EMAIL_DESELECTED = "SKIPPED: e-posta alıcısı seçilmedi (elle gönderim — yalnız push / webhook)";
@@ -1848,7 +1861,9 @@ public class EscalationService {
     static final String STATUS_AUTO_RAISE_OWNERLESS =
             "SKIPPED: otomatik yükseltme — sahipsiz alarm (takım yok), seviye yükseltilmedi";
     static final String STATUS_AUTO_RAISE_MUTED =
-            "SKIPPED: otomatik yükseltme — sistem bakımı susturması açık, susturma bitince yükseltilir";
+            "SKIPPED: otomatik yükseltme — sistem bakımı susturması (ya da telafisi) sürüyor, bitince yükseltilir";
+    static final String STATUS_AUTO_RAISE_QUIET =
+            "SKIPPED: otomatik yükseltme — takımın sessiz saati, alarmın seviyesi pencerede erteleniyor; onaysız süre pencere bitişinden sayılır";
     /**
      * Yükseltme sahiplenmesi: damga + seviye tek koşullu yazımda ({@link #SQL_ESCALATION_CLAIM} gibi) ve alarm hâlâ ONAYSIZ —
      * arada onaylanan alarm yükseltilmez. Görülen damga koşula girer: iki pod / sweep terfisi / günlük yeniden uyarı aynı anda
@@ -1901,10 +1916,12 @@ public class EscalationService {
             autoRaiseCursorId = last.getId() == null ? 0L : last.getId();
         }
         int raised = 0, skipped = 0;
-        boolean muted = systemMaintenanceMuted(TRIGGER_AUTO_RAISE);
+        // Susturma sürerken DE telafisi beklenirken yükseltme yok (inceleme 2026-12-03 ORTA-3): telafi bakımda ertelenen
+        // ilk bildirimleri gönderecek — yükseltme ondan önce giderse takım ilk duyduğunu "otomatik yükseltme" diye duyardı.
+        boolean muted = systemMaintenanceHeld(TRIGGER_AUTO_RAISE);
         for (AlertEvent ev : page) {
             try {
-                switch (autoRaiseOne(ev, targetLevel, cfg.raiseMinutes(), muted)) {
+                switch (autoRaiseOne(ev, targetLevel, cfg.raiseMinutes(), muted, now, before)) {
                     case RAISED -> raised++;
                     case SKIPPED -> skipped++;
                     default -> { }
@@ -1919,11 +1936,17 @@ public class EscalationService {
 
     enum RaiseOutcome { RAISED, SKIPPED, NONE }
 
-    RaiseOutcome autoRaiseOne(AlertEvent ev, String targetLevel, int minutes, boolean muted) {
+    RaiseOutcome autoRaiseOne(AlertEvent ev, String targetLevel, int minutes, boolean muted, Instant now, String before) {
         if (ev == null || ev.getId() == null || ev.getLastReAlertAt() == null) return RaiseOutcome.NONE;
         if (ev.getFlapHealthySince() != null) return RaiseOutcome.NONE;   // titreşim freni: sağlıklı, kararlılık bekliyor
         if (levelValue(targetLevel) <= levelValue(ev.getAlertLevel())) return RaiseOutcome.NONE;
+        // Son bildirim (yeniden uyarı / terfi / onay süresi dolumu damgası) N dakikadan eski olmalı (inceleme 2026-12-03 ORTA-2):
+        // süresi dolan onayın hatırlatmasından bir dakika sonra ESCALATION gitmesin. Sorgu da süzer; bu satır yarış payıdır.
+        if (before != null && ev.getLastReAlertAt().compareTo(before) > 0) return RaiseOutcome.NONE;
         Long id = ev.getId();
+        // Onayın düştüğü an da N dakikadan eski olmalı: hatırlatma gitmediyse (fırtına / bakım / susturma) damga eskisine
+        // döner ama karar satırı onay süresinin dolduğu anı taşır.
+        if (before != null && ackExpiredSince(id, before)) return RaiseOutcome.NONE;
         String domain = ev.getDomain();
         String subject = AUTO_RAISE_SUBJECT_PREFIX + (domain == null ? "#" + id : domain);
         boolean standalone = isStandaloneMon(ev.getAlertType()) || isStandaloneEvent(ev);
@@ -1944,6 +1967,11 @@ public class EscalationService {
             return autoRaiseSkip(ev, subject, STATUS_AUTO_RAISE_MAINTENANCE);
         }
         if (muted) return autoRaiseSkip(ev, subject, STATUS_AUTO_RAISE_MUTED);
+        // Takım sessiz saati (inceleme 2026-12-03 YÜKSEK-1): alarmın ÖZGÜN seviyesi bir sahip takımın penceresinde
+        // erteleniyorsa yükseltme yok — yükseltilmiş (KRİTİK) bildirim sessiz saati delerdi. Pencere bittiyse onaysız süre
+        // pencere bitişinden sayılır (N dakika dolmadan yükseltilmez).
+        RaiseOutcome quiet = autoRaiseQuietHold(ev, subject, sy, ug, now, before);
+        if (quiet != null) return quiet;
 
         String fromLevel = ev.getAlertLevel();
         String seenStamp = ev.getLastReAlertAt();
@@ -1981,6 +2009,42 @@ public class EscalationService {
     static String autoRaiseSentence(int minutes, String targetLevel) {
         String word = "CRITICAL".equals(targetLevel) ? "KRİTİK" : "YÜKSEK";
         return " — " + minutes + " dakikadır onaylanmadığı için seviye otomatik olarak " + word + " seviyesine yükseltildi.";
+    }
+
+    /**
+     * Sessiz saat kapısı: SY ya da UG takımının penceresi alarmın özgün seviyesini ŞU AN erteliyorsa {@code SKIPPED} (iz bir
+     * kez), pencere {@code before} anından sonra bittiyse {@code NONE} (henüz zamanı gelmedi), aksi hâlde {@code null}.
+     */
+    private RaiseOutcome autoRaiseQuietHold(AlertEvent ev, String subject, Long sy, Long ug, Instant now, String before) {
+        if (quietHours == null || now == null) return null;
+        Instant since = parseIsoOrNull(before);
+        boolean waiting = false;
+        for (Long team : new LinkedHashSet<>(Arrays.asList(sy, ug))) {
+            if (team == null || !quietHours.isConfigured(team)) continue;
+            TeamQuietHoursService.Hold h = quietHours.raiseHold(team, ev.getAlertLevel(), now, since);
+            if (h == null) continue;
+            if (h.inWindow()) return autoRaiseSkip(ev, subject, STATUS_AUTO_RAISE_QUIET);
+            waiting = true;
+        }
+        return waiting ? RaiseOutcome.NONE : null;
+    }
+
+    /** Bu alarmın onay süresi {@code since} anından sonra mı doldu (onay süresi dolumunun her kararı bir günlük satırı bırakır)? */
+    private boolean ackExpiredSince(Long id, String since) {
+        try {
+            return notificationLogRepo.existsByAlertEventIdAndTriggerAndSentAtGreaterThanEqual(id, TRIGGER_ACK_EXPIRED, since);
+        } catch (RuntimeException e) {
+            return true;   // okunamadı: bu tur yükseltme yok (yanlış uyandırma, gecikmeden kötüdür)
+        }
+    }
+
+    private static Instant parseIsoOrNull(String iso) {
+        if (iso == null || iso.isBlank()) return null;
+        try {
+            return java.time.LocalDateTime.parse(iso.length() > 19 ? iso.substring(0, 19) : iso).toInstant(ZoneOffset.UTC);
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /** Atlanan yükseltmenin izi — alarm × durum başına BİR KEZ (koşul sürdükçe her tur yeni satır yazılmaz). */
@@ -2241,6 +2305,24 @@ public class EscalationService {
         return saved;
     }
 
+    /**
+     * Bakımdaki çözüm kararı için "takıma açılış bildirimi gitti mi" satır kuralı: 7/24 (NOC) satırı takımın bildirimi değildir;
+     * İ2 karar satırları da sayılmaz (inceleme 2026-12-03 ŞÜPHELİ-5): otomatik yükseltmenin SKIPPED izi ({@code AUTO_RAISE})
+     * ve kimseye ulaşmayan alarm ağı (lider / nöbetçi — takım değil). Titreşim özeti yalnız alarmı listeleyip teslim
+     * edildiyse sayılır.
+     */
+    static boolean countsAsTeamOpeningNotice(NotificationLog n) {
+        if (n == null || "NOC".equals(n.getRecipientRole())) return false;
+        String trigger = n.getTrigger();
+        if (TRIGGER_AUTO_RAISE.equals(trigger) || com.sitemonitor.service.noise.UnreachedAlertNet.TRIGGER.equals(trigger)) return false;
+        if (com.sitemonitor.service.noise.FlapDigestJob.TRIGGER.equals(trigger)) {
+            String es = n.getEmailStatus();
+            return es != null && (es.startsWith("SENT") || es.startsWith("QUEUED"))
+                    && !es.contains(com.sitemonitor.service.noise.FlapDigestJob.UNLISTED_MARK);
+        }
+        return true;
+    }
+
     private void resolveOpenAlertsForDomain(String domain, Collection<String> types) {
         // Bakım penceresinde recovery: alarm kapanır ama çözüm e-postası GÖNDERİLMEZ (tam sessizlik).
         //
@@ -2257,7 +2339,7 @@ public class EscalationService {
                 // 7/24 (NOC) satırı TAKIMIN bildirimi değildir: yalnız NOC'a gitmiş bir açılış için takıma "ÇÖZÜLDÜ"
                 // gönderilirse takım, hiç almadığı bir alarmın kapanışını alırdı (NOC çözümü kendi yolundan gider).
                 if (e.getId() != null && notificationLogRepo.findByAlertEventIdOrderBySentAtDesc(e.getId()).stream()
-                        .anyMatch(n -> !"NOC".equals(n.getRecipientRole())))
+                        .anyMatch(EscalationService::countsAsTeamOpeningNotice))
                     notified.add(e.getAlertType());
             }
             if (!notified.isEmpty()) {
@@ -3611,8 +3693,10 @@ public class EscalationService {
         // TİTREŞİM FRENİ (İ2 §14): açılışı tek tek bildirilmemiş (SUPPRESSED) ve sonra da hiçbir bildirimi teslim edilmemiş
         // alarmın çözümü gönderilmez — takım hiç duymadığı alarmın "çözüldü"sünü almaz (sessiz saat kuralının eşi). Karar
         // satırı yazılır; push simetrisi enqueueResolve'da (açılış push'u yoksa SKIPPED_NO_PRIOR).
+        // Saatlik özette AÇIK olarak listelenip takıma teslim edildiyse (inceleme 2026-12-03 ORTA-5) takım alarmı görmüştür:
+        // çözüm gider.
         if (event != null && com.sitemonitor.service.noise.FlapBrake.SUPPRESSED.equals(event.getFlapBrake())
-                && !anyDeliveredNotification(event.getId())) {
+                && !anyDeliveredNotification(event.getId()) && !flapDigestShowedOpen(event)) {
             saveLog(event.getId(), "-", "", resolutionSubject(event), "", STATUS_FLAP_RESOLUTION_SKIPPED, "SKIPPED", trigger);
             try {
                 userPushService.enqueueResolve(event, deserializeContext(event.getContextJson()), event.getTeamId());
@@ -6286,6 +6370,29 @@ public class EscalationService {
      * durumu zaten gösterir; tek tek çözüm postası freni boşa çıkarırdı).
      */
     static final Set<String> NOT_TEAM_DELIVERY_TRIGGERS = Set.of(TRIGGER_ACK_NOTICE, "UNREACHED_NET", "FLAP_DIGEST");
+
+    /**
+     * Frenli alarm saatlik titreşim özetinde AÇIK olarak listelenip takıma e-postayla teslim edildi mi (inceleme 2026-12-03
+     * ORTA-5): özet satırı SENT / kuyrukta, alarm e-posta tablosunda yer aldı ({@code FlapDigestJob#UNLISTED_MARK} yok) ve
+     * özet alarm kapanmadan önce gitti. Takım alarmı açık gördüyse "çözüldü"sünü de almalı. Okunamazsa true (çözüm gider —
+     * kayıp değil, en kötü tekrar).
+     */
+    boolean flapDigestShowedOpen(AlertEvent event) {
+        if (event == null || event.getId() == null) return false;
+        try {
+            String resolvedAt = event.getResolvedAt();
+            for (NotificationLog n : notificationLogRepo.findByAlertEventIdOrderBySentAtDesc(event.getId())) {
+                if (!com.sitemonitor.service.noise.FlapDigestJob.TRIGGER.equals(n.getTrigger())) continue;
+                String es = n.getEmailStatus();
+                if (es == null || !(es.startsWith("SENT") || es.startsWith("QUEUED"))) continue;
+                if (es.contains(com.sitemonitor.service.noise.FlapDigestJob.UNLISTED_MARK)) continue;
+                if (resolvedAt == null || n.getSentAt() == null || n.getSentAt().compareTo(resolvedAt) <= 0) return true;
+            }
+            return false;
+        } catch (Exception e) {
+            return true;
+        }
+    }
 
     boolean anyDeliveredNotification(Long alertEventId) {
         if (alertEventId == null) return true;

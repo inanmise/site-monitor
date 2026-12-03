@@ -292,7 +292,11 @@ export function PausePlanNote({ type, id, className }) {
   if (!plan) return null
   const at = parseInstant(plan.resume_at)
   const failed = plan.state === 'FAILED'
-  const text = failed ? t('pause.noteFailed') : at ? t('pause.note', dateTimeOf(at.getTime())) : t('pause.currentPlanUnknown')
+  // Başarısız planın nedeni kartta GÖRÜNÜR (inceleme 2026-12-03, ŞÜPHELİ-4) — yalnız ipucunda kalırsa dokunmatikte okunmaz.
+  const failReason = failed && plan.last_error ? String(plan.last_error) : null
+  const text = failed
+    ? (failReason ? t('pause.noteFailedReason', failReason) : t('pause.noteFailed'))
+    : at ? t('pause.note', dateTimeOf(at.getTime())) : t('pause.currentPlanUnknown')
   const tip = [plan.reason && t('pause.noteReason', plan.reason), plan.paused_by && t('pause.noteBy', plan.paused_by)]
     .filter(Boolean).join(' · ')
   const body = (

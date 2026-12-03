@@ -2,10 +2,13 @@ package com.sitemonitor.service;
 
 import com.sitemonitor.model.MonitorChangeLog;
 import com.sitemonitor.repository.MonitorChangeLogRepository;
+import com.sitemonitor.repository.MonitorPausePlanRepository;
+import com.sitemonitor.service.noise.MonitorPausePlanService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -84,6 +87,17 @@ public class MonitorHistoryService {
     private final ClientIpResolver clientIpResolver;
 
     /**
+     * Süreli duraklatma planları (İ2 §7; inceleme 2026-12-03, ORTA-7): izleme herhangi bir yoldan yeniden açılınca
+     * ({@code active} kapalı → açık değişikliği) planı HEMEN silinir — elle sürdürülen ve sonra süresiz duraklatılan izleme plan
+     * saatinde kendiliğinden açılmaz, kart rozeti eski planı göstermez. Yoksa (dilim testleri) kanca çalışmaz.
+     */
+    @Autowired(required = false)
+    MonitorPausePlanRepository pausePlans;
+
+    /** {@code active} kapalı → açık değişikliğinin diff içindeki biçimi. */
+    static final String ACTIVE_RESUMED_NEEDLE = MonitorChangeLogRepository.ACTIVE_RESUMED.replace("%", "");
+
+    /**
      * Bir yapılandırma olayını kaydeder.
      *
      * @param before olay ÖNCESİ snapshot ({@link AuditDiff#snapshot}); CREATE'te null
@@ -120,10 +134,26 @@ public class MonitorHistoryService {
             row.setIpAddress(request == null ? null : clientIpResolver.resolve(request));
             row.setUserAgent(request == null ? null : request.getHeader("User-Agent"));
 
-            return repo.save(row);
+            MonitorChangeLog saved = repo.save(row);
+            dropPausePlanOnResume(kind, id, changes);
+            return saved;
         } catch (Exception e) {
             log.warn("İzleme geçmişi yazılamadı ({} {} / {}): {}", kind, id, eventType, e.toString());
             return null;
+        }
+    }
+
+    /** İzleme yeniden açıldıysa süreli duraklatma planını siler; hata yutulur (geçmiş satırı yine döner). */
+    void dropPausePlanOnResume(String kind, Long id, String changes) {
+        if (pausePlans == null || changes == null || !changes.contains(ACTIVE_RESUMED_NEEDLE)) return;
+        String type = MonitorPausePlanService.typeOfHistoryKind(kind);
+        if (type == null) return;
+        try {
+            if (pausePlans.deletePlan(type, id) > 0) {
+                log.info("Süreli duraklatma planı silindi: {} #{} yeniden izlemeye alındı", type, id);
+            }
+        } catch (RuntimeException e) {
+            log.warn("Süreli duraklatma planı silinemedi ({} #{}; saatlik temizlik siler): {}", type, id, e.toString());
         }
     }
 

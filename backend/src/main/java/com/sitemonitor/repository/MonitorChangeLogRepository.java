@@ -372,6 +372,15 @@ public interface MonitorChangeLogRepository extends JpaRepository<MonitorChangeL
                                     @Param("pattern") String pattern);
 
     /**
+     * {@link #existsActiveChangeSince} toplu biçimi (süreli duraklatma listesi; inceleme 2026-12-03, ORTA-7): her izlemenin
+     * {@code since} sonrasındaki en son eşleşen değişikliğinin zamanı — {@code [resourceId, MAX(createdAt)]}. Satır başına sorgu yok.
+     */
+    @Query("SELECT c.resourceId, MAX(c.createdAt) FROM MonitorChangeLog c WHERE c.resourceKind = :kind "
+         + "AND c.resourceId IN :ids AND c.createdAt >= :since AND c.changes LIKE :pattern GROUP BY c.resourceId")
+    List<Object[]> lastActiveChangeByIds(@Param("kind") String kind, @Param("ids") java.util.Collection<Long> ids,
+                                         @Param("since") String since, @Param("pattern") String pattern);
+
+    /**
      * Nişanın SÜRÜMÜ ({@code seq} kolonunda). Geri doldurma kapsamı sonradan genişleyebilir:
      * yeni bir izleme türü eklendiğinde o türün eski denetim satırları hâlâ taşınmamıştır ve
      * "koştu" nişanı ikinci koşuyu sonsuza dek engellerdi — tür sessizce geçmişsiz kalırdı.

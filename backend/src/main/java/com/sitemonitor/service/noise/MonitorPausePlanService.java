@@ -60,7 +60,16 @@ import java.util.function.Supplier;
  *   <li><b>Yarıda kalan:</b> {@value #STALE_MINUTES} dakikadan eski RESUMING yeniden sahiplenilir; işlem idempotent (izleme
  *       zaten açıksa satır silinir).</li>
  *   <li><b>Hata:</b> devam ucu reddederse plan PLANNED'a döner ({@code last_error}); {@value #MAX_ATTEMPTS} denemeden sonra
- *       FAILED — kartta "otomatik devam başarısız" görünür, kullanıcı elle açar ya da planı kaldırır.</li>
+ *       FAILED — kartta "otomatik devam başarısız" ve nedeni görünür, günlüğe WARN düşer; kullanıcı elle açar ya da planı
+ *       kaldırır.</li>
+ *   <li><b>Elle sürdürme (inceleme 2026-12-03, ORTA-7):</b> izleme herhangi bir yoldan açılınca (tekil düzenleme, toplu
+ *       düzenleme, geçmişten geri alma) {@link MonitorHistoryService} planı HEMEN siler; liste kart rozetini plan kurulduktan
+ *       sonra elle sürdürülen izleme için göstermez. Saatlik temizlik silinmiş / açık izlemenin PLANNED ya da FAILED planını
+ *       siler (RESUMING'e dokunmaz).</li>
+ *   <li><b>Plan yenileme:</b> var olan satır koşullu UPDATE ile yenilenir; o an işlenen (taze RESUMING) satırın üzerine
+ *       yazılmaz ({@link PlanBusyException} → 409).</li>
+ *   <li><b>Yetki:</b> devam iç sistem yoludur ({@link SystemHttpSession#GRANTS}) — yetki matrisindeki ADMIN satırına bağlı
+ *       değildir; değişiklik geçmişi ve {@code MONITOR_UPDATE} denetimi yine yazılır.</li>
  * </ul>
  */
 @Slf4j
@@ -91,6 +100,18 @@ public class MonitorPausePlanService {
     static final String SQL_CLAIM = "UPDATE monitor_pause_plans SET state = 'RESUMING', claimed_at = ?, claimed_by = ?, "
             + "attempts = COALESCE(attempts, 0) + 1 WHERE id = ? AND state = ? AND COALESCE(claimed_at, '') = ?";
     static final String SQL_DELETE_OWN = "DELETE FROM monitor_pause_plans WHERE id = ? AND state = 'RESUMING' AND claimed_at = ?";
+    static final String SQL_HAS_DUE = "SELECT id FROM monitor_pause_plans WHERE (state = 'PLANNED' AND resume_at <= ?) "
+            + "OR (state = 'RESUMING' AND claimed_at < ?) LIMIT 1";
+    static final String SQL_HAS_PRUNABLE = "SELECT id FROM monitor_pause_plans WHERE state <> 'RESUMING' LIMIT 1";
+    static final String SQL_PRUNE_ROWS = "SELECT id, monitor_type, monitor_id, state FROM monitor_pause_plans "
+            + "WHERE state <> 'RESUMING' ORDER BY id LIMIT " + 2000;
+    static final String SQL_PRUNE_DELETE = "DELETE FROM monitor_pause_plans WHERE id = ? AND state = ?";
+    /** Var olan planı yeniler — o an işlenen (taze RESUMING) satırın üzerine YAZMAZ (inceleme 2026-12-03, DÜŞÜK-1). */
+    static final String SQL_REPLACE = "UPDATE monitor_pause_plans SET resume_at = ?, reason = ?, paused_by = ?, "
+            + "paused_by_username = ?, created_at = ?, state = 'PLANNED', claimed_at = NULL, claimed_by = NULL, attempts = 0, "
+            + "last_error = NULL WHERE id = ? AND (state <> 'RESUMING' OR claimed_at < ?)";
+    /** Saatlik temizlik aralığı (silinmiş / açık izlemenin planı). */
+    static final long PRUNE_EVERY_MS = 3_600_000L;
     static final String SQL_RELEASE = "UPDATE monitor_pause_plans SET state = CASE WHEN COALESCE(attempts, 0) >= ? "
             + "THEN 'FAILED' ELSE 'PLANNED' END, claimed_at = NULL, claimed_by = NULL, last_error = ? "
             + "WHERE id = ? AND state = 'RESUMING' AND claimed_at = ?";
@@ -121,6 +142,8 @@ public class MonitorPausePlanService {
 
     /** Saat (testlerde ilerletilir). */
     Supplier<Instant> clock = Instant::now;
+    /** Son saatlik temizlik (pod belleği; kaçırılırsa bir sonraki turda yapılır). */
+    private volatile long lastPruneMs = Long.MIN_VALUE;
 
     public MonitorPausePlanService(MonitorPausePlanRepository plans, MonitorChangeLogRepository changeLog,
                                    ObjectProvider<SchedulerService> scheduler, ObjectProvider<MonitoringController> monitoring,
@@ -194,12 +217,21 @@ public class MonitorPausePlanService {
                     new Target(type, m.getId(), nameOr(m.getName(), m.getUrl()), m.getTeamId(), on(m.getActive())))); }
             case "ping" -> { if (pingRepo != null) pingRepo.findAllById(list).forEach(m -> out.put(m.getId(),
                     new Target(type, m.getId(), nameOr(m.getName(), m.getHost()), m.getTeamId(), on(m.getActive())))); }
-            case "port" -> { if (portRepo != null) portRepo.findAllById(list).forEach(m -> out.put(m.getId(),
-                    new Target(type, m.getId(), nameOr(m.getName(), m.getHost() + (m.getPort() == null ? "" : ":" + m.getPort())),
-                            effectiveTeam(m.getHost(), m.getStandalone(), m.getTeamId()), on(m.getActive())))); }
-            case "dns" -> { if (dnsRepo != null) dnsRepo.findAllById(list).forEach(m -> out.put(m.getId(),
-                    new Target(type, m.getId(), nameOr(m.getName(), m.getDomain()),
-                            effectiveTeam(m.getDomain(), m.getStandalone(), m.getTeamId()), on(m.getActive())))); }
+            case "port" -> { if (portRepo != null) {
+                    var rows = portRepo.findAllById(list);
+                    Map<String, Long> inv = inventoryTeams(rows.stream().filter(m -> !Boolean.TRUE.equals(m.getStandalone()))
+                            .map(m -> m.getHost()).toList());
+                    rows.forEach(m -> out.put(m.getId(), new Target(type, m.getId(),
+                            nameOr(m.getName(), m.getHost() + (m.getPort() == null ? "" : ":" + m.getPort())),
+                            effectiveTeam(m.getHost(), m.getStandalone(), m.getTeamId(), inv), on(m.getActive()))));
+                } }
+            case "dns" -> { if (dnsRepo != null) {
+                    var rows = dnsRepo.findAllById(list);
+                    Map<String, Long> inv = inventoryTeams(rows.stream().filter(m -> !Boolean.TRUE.equals(m.getStandalone()))
+                            .map(m -> m.getDomain()).toList());
+                    rows.forEach(m -> out.put(m.getId(), new Target(type, m.getId(), nameOr(m.getName(), m.getDomain()),
+                            effectiveTeam(m.getDomain(), m.getStandalone(), m.getTeamId(), inv), on(m.getActive()))));
+                } }
             case "domain" -> { if (domainRepo != null) domainRepo.findAllById(list).forEach(m -> out.put(m.getId(),
                     new Target(type, m.getId(), nameOr(m.getName(), m.getDomain()), m.getTeamId(), on(m.getActive())))); }
             case "scripted" -> { if (scriptedRepo != null) scriptedRepo.findAllById(list).forEach(m -> out.put(m.getId(),
@@ -221,6 +253,26 @@ public class MonitorPausePlanService {
         return invTeam != null ? invTeam : stored;
     }
 
+    /** Toplu okuma için aynı kural: envanter takımları tek {@code findByDomainIn} ile önceden okunur (satır başına sorgu yok). */
+    private static Long effectiveTeam(String domain, Boolean standalone, Long stored, Map<String, Long> inventoryTeams) {
+        if (Boolean.TRUE.equals(standalone) || domain == null) return stored;
+        Long invTeam = inventoryTeams.get(domain);
+        return invTeam != null ? invTeam : stored;
+    }
+
+    /** Alan adı → envanter takımı (inceleme 2026-12-03, DÜŞÜK-3: Port / DNS listesinde N+1 yerine tek sorgu). */
+    private Map<String, Long> inventoryTeams(java.util.Collection<String> domains) {
+        Map<String, Long> out = new java.util.HashMap<>();
+        if (inventoryRepo == null || domains == null) return out;
+        java.util.Set<String> keys = new java.util.LinkedHashSet<>();
+        for (String d : domains) if (d != null) keys.add(d);
+        if (keys.isEmpty()) return out;
+        for (CertificateInventory inv : inventoryRepo.findByDomainIn(keys)) {
+            if (inv.getDomain() != null && inv.getTeamId() != null) out.putIfAbsent(inv.getDomain(), inv.getTeamId());
+        }
+        return out;
+    }
+
     private static boolean on(Boolean active) {
         return !Boolean.FALSE.equals(active);
     }
@@ -234,11 +286,36 @@ public class MonitorPausePlanService {
     /**
      * Planı yazar (varsa ESKİSİNİN YERİNE: yeni vade, deneme 0, durum PLANNED). İzlemeyi duraklatmak çağıranın işidir (önce
      * duraklat, sonra plan) — plan kurulma anı {@code created_at}, "sonradan elle sürdürüldü mü" sorusunun başlangıcıdır.
+     *
+     * <p>Var olan satır KOŞULLU güncellenir ({@link #SQL_REPLACE}): otomatik devam işinin o an işlediği (taze RESUMING) satırın
+     * üzerine yazılmaz — {@link PlanBusyException}. Satır arada silinmişse yeni satır eklenir; eşzamanlı iki ekleme benzersiz
+     * dizinde çakışırsa kazananın satırı yeniden okunur (en çok 3 deneme).
      */
     public MonitorPausePlan upsert(String type, Long id, Instant resumeAt, String reason, String pausedBy, String pausedByUsername) {
-        String nowIso = ISO.format(clock.get());
-        for (int attempt = 0; attempt < 2; attempt++) {
-            MonitorPausePlan p = plans.findByMonitorTypeAndMonitorId(type, id).orElseGet(MonitorPausePlan::new);
+        Instant now = clock.get();
+        String nowIso = ISO.format(now);
+        String staleCut = ISO.format(now.minus(Duration.ofMinutes(STALE_MINUTES)));
+        for (int attempt = 0; attempt < 3; attempt++) {
+            Optional<MonitorPausePlan> existing = plans.findByMonitorTypeAndMonitorId(type, id);
+            if (existing.isPresent()) {
+                MonitorPausePlan p = existing.get();
+                if (resumingNow(p, now)) throw new PlanBusyException();
+                int n = jdbc.update(SQL_REPLACE, ISO.format(resumeAt), reason, pausedBy, pausedByUsername, nowIso,
+                        p.getId(), staleCut);
+                if (n != 1) continue;   // arada silindi ya da işlenmeye başladı: yeniden oku
+                p.setResumeAt(ISO.format(resumeAt));
+                p.setReason(reason);
+                p.setPausedBy(pausedBy);
+                p.setPausedByUsername(pausedByUsername);
+                p.setCreatedAt(nowIso);
+                p.setState(STATE_PLANNED);
+                p.setClaimedAt(null);
+                p.setClaimedBy(null);
+                p.setAttempts(0);
+                p.setLastError(null);
+                return p;
+            }
+            MonitorPausePlan p = new MonitorPausePlan();
             p.setMonitorType(type);
             p.setMonitorId(id);
             p.setResumeAt(ISO.format(resumeAt));
@@ -247,18 +324,32 @@ public class MonitorPausePlanService {
             p.setPausedByUsername(pausedByUsername);
             p.setCreatedAt(nowIso);
             p.setState(STATE_PLANNED);
-            p.setClaimedAt(null);
-            p.setClaimedBy(null);
             p.setAttempts(0);
-            p.setLastError(null);
             try {
                 return plans.saveAndFlush(p);
             } catch (DataIntegrityViolationException race) {
-                // aynı izlemeye eşzamanlı ikinci plan: kazananın satırını okuyup üzerine yaz (son yazan kazanır)
-                if (attempt == 1) throw race;
+                // aynı izlemeye eşzamanlı ikinci plan: kazananın satırını okuyup koşullu olarak yenile
             }
         }
-        throw new IllegalStateException("unreachable");
+        throw new PlanBusyException();
+    }
+
+    /** İzlemenin planı şu an otomatik devam işince işleniyor mu (taze RESUMING)? Denetleyici duraklatmadan önce sorar. */
+    public boolean resumingNow(String type, Long id) {
+        return plans.findByMonitorTypeAndMonitorId(type, id).map(p -> resumingNow(p, clock.get())).orElse(false);
+    }
+
+    private static boolean resumingNow(MonitorPausePlan p, Instant now) {
+        if (!STATE_RESUMING.equals(p.getState())) return false;
+        String claimed = p.getClaimedAt();
+        return claimed == null || claimed.compareTo(ISO.format(now.minus(Duration.ofMinutes(STALE_MINUTES)))) >= 0;
+    }
+
+    /** Plan o an otomatik devam işince işleniyor — üzerine yazılmadı (denetleyici 409 döner). */
+    public static class PlanBusyException extends RuntimeException {
+        public PlanBusyException() {
+            super("pause plan is being resumed");
+        }
     }
 
     /** Planı kaldırır (izleme duraklatılmış kalır). Silinen satır varsa {@code true}. */
@@ -274,16 +365,58 @@ public class MonitorPausePlanService {
         return plans.findForType(type);
     }
 
+    /**
+     * Plan kurulduktan SONRA elle sürdürülmüş izlemeler (liste rozeti; inceleme 2026-12-03, ORTA-7) — kart, geçersiz planı
+     * "… devam edecek" diye göstermez. Tür başına tek toplu sorgu (1000'lik dilimler); okunamazsa boş küme (plan gösterilir,
+     * iş vadesinde yine geçersiz sayar).
+     */
+    public java.util.Set<Long> resumedSincePlan(String type, List<MonitorPausePlan> rows) {
+        java.util.Set<Long> out = new java.util.HashSet<>();
+        String kind = historyKind(type);
+        if (kind == null || rows == null || rows.isEmpty()) return out;
+        Map<Long, String> createdById = new java.util.HashMap<>();
+        String since = null;
+        for (MonitorPausePlan p : rows) {
+            if (p.getMonitorId() == null || p.getCreatedAt() == null) continue;
+            createdById.merge(p.getMonitorId(), p.getCreatedAt(), (a, b) -> a.compareTo(b) <= 0 ? a : b);
+            if (since == null || p.getCreatedAt().compareTo(since) < 0) since = p.getCreatedAt();
+        }
+        if (since == null) return out;
+        List<Long> ids = List.copyOf(createdById.keySet());
+        try {
+            for (int i = 0; i < ids.size(); i += 1000) {
+                List<Long> chunk = ids.subList(i, Math.min(ids.size(), i + 1000));
+                for (Object[] r : changeLog.lastActiveChangeByIds(kind, chunk, since, MonitorChangeLogRepository.ACTIVE_RESUMED)) {
+                    Long id = ((Number) r[0]).longValue();
+                    String last = r[1] == null ? null : r[1].toString();
+                    String created = createdById.get(id);
+                    if (last != null && created != null && last.compareTo(created) >= 0) out.add(id);
+                }
+            }
+        } catch (RuntimeException e) {
+            log.debug("Süreli duraklatma listesi: elle sürdürme okunamadı ({}): {}", type, e.toString());
+            return java.util.Set.of();
+        }
+        return out;
+    }
+
     // ── Otomatik devam ────────────────────────────────────────────────────────────────────────────────────────────
 
-    /** Tur sonucu (testler + günlük). */
-    public record Result(int resumed, int voided, int failed, int retried) {}
+    /** Tur sonucu (testler + günlük). {@code pruned} = saatlik temizlikte silinen planlar. */
+    public record Result(int resumed, int voided, int failed, int retried, int pruned) {
+        public Result(int resumed, int voided, int failed, int retried) {
+            this(resumed, voided, failed, retried, 0);
+        }
+    }
 
     @Scheduled(initialDelayString = "${site.monitor.monitor-pause.resume-initial-delay-ms:120000}",
             fixedDelayString = "${site.monitor.monitor-pause.resume-tick-ms:60000}")
     public void scheduledRun() {
         SchedulerService s = scheduler.getIfAvailable();
         if (s == null || s.sideJobsStopping()) return;
+        // Ucuz ön kapı (inceleme 2026-12-03, DÜŞÜK-4): vadesi gelmiş plan yoksa ve saatlik temizlik zamanı değilse kilit
+        // alınmaz, yan iş kurulmaz — boş kümede dakikada tek indeksli okuma.
+        if (!hasWork(clock.get())) return;
         Runnable body = () -> {
             try {
                 s.callWithSchedulerLock(LOCK, () -> runOnce(clock.get()));
@@ -294,7 +427,50 @@ public class MonitorPausePlanService {
         if (!s.offloadSideJob(SideJob.fixedDelay(LOCK, Math.max(30_000L, tickMs), body))) body.run();
     }
 
-    /** Bir tur: vadesi geçmiş (ya da yarıda kalmış) planları sahiplenip işler. */
+    /** Tur gerekiyor mu? Okuma hatası = gerekiyor (kilitli tur kendi hatasını günlüğe yazar). */
+    boolean hasWork(Instant now) {
+        try {
+            String nowIso = ISO.format(now);
+            String staleCut = ISO.format(now.minus(Duration.ofMinutes(STALE_MINUTES)));
+            if (!jdbc.queryForList(SQL_HAS_DUE, nowIso, staleCut).isEmpty()) return true;
+            return pruneDue(now) && !jdbc.queryForList(SQL_HAS_PRUNABLE).isEmpty();
+        } catch (RuntimeException e) {
+            return true;
+        }
+    }
+
+    private boolean pruneDue(Instant now) {
+        return lastPruneMs == Long.MIN_VALUE || now.toEpochMilli() - lastPruneMs >= PRUNE_EVERY_MS;
+    }
+
+    /**
+     * Saatlik temizlik (inceleme 2026-12-03, ORTA-7): izlemesi silinmiş ya da yeniden açılmış PLANNED / FAILED planlar silinir
+     * (koşullu: okunan durum hâlâ aynıysa). RESUMING'e dokunulmaz. Tür başına tek toplu okuma; en çok 2000 satır.
+     */
+    int prune(Instant now) {
+        lastPruneMs = now.toEpochMilli();
+        List<Map<String, Object>> rows = jdbc.queryForList(SQL_PRUNE_ROWS);
+        if (rows.isEmpty()) return 0;
+        Map<String, List<Map<String, Object>>> byType = new java.util.LinkedHashMap<>();
+        for (Map<String, Object> r : rows) byType.computeIfAbsent(str(r.get("monitor_type")), k -> new java.util.ArrayList<>()).add(r);
+        int deleted = 0;
+        for (var e : byType.entrySet()) {
+            String type = e.getKey();
+            if (!supported(type)) continue;
+            java.util.Set<Long> ids = new java.util.LinkedHashSet<>();
+            for (Map<String, Object> r : e.getValue()) ids.add(((Number) r.get("monitor_id")).longValue());
+            Map<Long, Target> targets = readAll(type, ids);
+            for (Map<String, Object> r : e.getValue()) {
+                Target t = targets.get(((Number) r.get("monitor_id")).longValue());
+                if (t != null && !t.active()) continue;
+                deleted += jdbc.update(SQL_PRUNE_DELETE, ((Number) r.get("id")).longValue(), str(r.get("state")));
+            }
+        }
+        if (deleted > 0) log.info("Süreli duraklatma: silinmiş ya da yeniden açılmış izlemelerin {} planı temizlendi", deleted);
+        return deleted;
+    }
+
+    /** Bir tur: vadesi geçmiş (ya da yarıda kalmış) planları sahiplenip işler; saatte bir eski planları temizler. */
     public Result runOnce(Instant now) {
         String nowIso = ISO.format(now);
         String staleCut = ISO.format(now.minus(Duration.ofMinutes(STALE_MINUTES)));
@@ -322,7 +498,15 @@ public class MonitorPausePlanService {
             log.info("Süreli duraklatma: {} izleme otomatik devam etti, {} plan geçersiz sayıldı, {} plan başarısız",
                     resumed, voided, failed);
         }
-        return new Result(resumed, voided, failed, retried);
+        int pruned = 0;
+        if (pruneDue(now) && (s == null || !s.sideJobsStopping())) {
+            try {
+                pruned = prune(now);
+            } catch (RuntimeException e) {
+                log.warn("Süreli duraklatma planları temizlenemedi (bir saat sonra yeniden): {}", e.toString());
+            }
+        }
+        return new Result(resumed, voided, failed, retried, pruned);
     }
 
     enum Outcome { RESUMED, VOIDED, FAILED, RETRY }
@@ -393,6 +577,13 @@ public class MonitorPausePlanService {
             case "heartbeat" -> MonitorHistoryService.HEARTBEAT;
             default -> null;
         };
+    }
+
+    /** {@link #historyKind} tersi — değişiklik geçmişi anahtarından plan türü; desteklenmeyen anahtar {@code null}. */
+    public static String typeOfHistoryKind(String kind) {
+        if (kind == null) return null;
+        for (String t : TYPES) if (kind.equals(historyKind(t))) return t;
+        return null;
     }
 
     /** Türün TEKİL güncelleme ucu. Duraklatma (denetleyici) ve devam (iş) aynı yolu kullanır. */

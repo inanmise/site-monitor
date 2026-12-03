@@ -123,26 +123,38 @@ public final class AlertNoiseMails {
 
     // ── §10 Bakım sonu doğrulaması ────────────────────────────────────────────────────────────────
 
-    /** Doğrulama satırı: {@code state} = healthy | failing | unchecked. */
+    /** Doğrulama satırı: {@code state} = healthy | failing | unchecked | unreadable (son kontrol okunamadı). */
     public record VerifyRow(String name, String typeLabel, String state, String lastCheckedAt) {}
 
     public static String verifySubject(String windowName, int failing, int unchecked) {
-        String tail = failing > 0 ? failing + " hedef hâlâ sorunlu" : unchecked > 0 ? "kontrol bekleyen hedef var" : "tümü sağlıklı";
+        return verifySubject(windowName, failing, unchecked, 0);
+    }
+
+    public static String verifySubject(String windowName, int failing, int unchecked, int unreadable) {
+        String tail = failing > 0 ? failing + " hedef hâlâ sorunlu" : unchecked > 0 ? "kontrol bekleyen hedef var"
+                : unreadable > 0 ? "bazı hedeflerin durumu okunamadı" : "tümü sağlıklı";
         return "[Site Monitor] Bakım sonu doğrulaması: " + (blank(windowName) ? "bakım penceresi" : windowName) + " · " + tail;
     }
 
     public static MailDoc.Mail verifySummary(String windowName, String endedAt, List<VerifyRow> rows, int openAlarms,
                                              int omitted, String appUrl) {
+        return verifySummary(windowName, endedAt, rows, openAlarms, omitted, 0, appUrl);
+    }
+
+    public static MailDoc.Mail verifySummary(String windowName, String endedAt, List<VerifyRow> rows, int openAlarms,
+                                             int omitted, int paused, String appUrl) {
         List<VerifyRow> all = rows == null ? List.of() : rows;
         long healthy = all.stream().filter(r -> "healthy".equals(r.state())).count();
         long failing = all.stream().filter(r -> "failing".equals(r.state())).count();
         long unchecked = all.stream().filter(r -> "unchecked".equals(r.state())).count();
+        long unreadable = all.stream().filter(r -> "unreadable".equals(r.state())).count();
         int total = all.size() + Math.max(0, omitted);
-        Tone tone = failing > 0 ? Tone.DESTRUCTIVE : unchecked > 0 ? Tone.WARNING : Tone.SUCCESS;
-        MailDoc d = MailDoc.create(verifySubject(windowName, (int) failing, (int) unchecked))
-                .preheader(total + " hedef: " + healthy + " sağlıklı, " + failing + " sorunlu, " + unchecked + " kontrol bekliyor")
+        Tone tone = failing > 0 ? Tone.DESTRUCTIVE : unchecked > 0 || unreadable > 0 ? Tone.WARNING : Tone.SUCCESS;
+        MailDoc d = MailDoc.create(verifySubject(windowName, (int) failing, (int) unchecked, (int) unreadable))
+                .preheader(total + " hedef: " + healthy + " sağlıklı, " + failing + " sorunlu, " + unchecked + " kontrol bekliyor"
+                        + (unreadable > 0 ? ", " + unreadable + " okunamadı" : ""))
                 .kicker("Bakım sonu doğrulaması");
-        d.badges(Badge.tint(failing > 0 ? "SORUN VAR" : unchecked > 0 ? "BEKLİYOR" : "SAĞLIKLI", tone),
+        d.badges(Badge.tint(failing > 0 ? "SORUN VAR" : unchecked > 0 ? "BEKLİYOR" : unreadable > 0 ? "DURUM BİLİNMİYOR" : "SAĞLIKLI", tone),
                 Badge.outline(blank(windowName) ? "Bakım penceresi" : windowName));
         d.title("Bakım bitti — hedefler geri geldi mi?",
                 "Bakım penceresi " + when(endedAt) + " itibarıyla bitti. Hedef izlemeler bitişten hemen sonra yeniden kontrol "
@@ -153,13 +165,16 @@ public final class AlertNoiseMails {
                 new Stat("Bekliyor", String.valueOf(unchecked), unchecked > 0 ? Tone.WARNING.strong : Tone.NEUTRAL.strong, null)));
         List<List<Cell>> cells = new ArrayList<>();
         for (VerifyRow r : all) {
-            Tone t = "failing".equals(r.state()) ? Tone.DESTRUCTIVE : "healthy".equals(r.state()) ? Tone.SUCCESS : Tone.WARNING;
-            String label = "failing".equals(r.state()) ? "Sorunlu" : "healthy".equals(r.state()) ? "Sağlıklı" : "Henüz kontrol edilmedi";
+            Tone t = "failing".equals(r.state()) ? Tone.DESTRUCTIVE : "healthy".equals(r.state()) ? Tone.SUCCESS
+                    : "unreadable".equals(r.state()) ? Tone.NEUTRAL : Tone.WARNING;
+            String label = "failing".equals(r.state()) ? "Sorunlu" : "healthy".equals(r.state()) ? "Sağlıklı"
+                    : "unreadable".equals(r.state()) ? "Son kontrol okunamadı" : "Henüz kontrol edilmedi";
             cells.add(List.of(Cell.of(r.name()), Cell.of(r.typeLabel()),
                     Cell.of(blank(r.lastCheckedAt()) ? "—" : when(r.lastCheckedAt())), Cell.of(label, t.strong, true)));
         }
         d.table(List.of(Col.of("İzleme"), Col.opt("Tür"), Col.nw("Son kontrol"), Col.nw("Durum")), cells);
         if (omitted > 0) d.note("Listede gösterilmeyen " + omitted + " hedef daha var.");
+        if (paused > 0) d.note(paused + " duraklatılmış izleme listelenmedi — duraklatılmış izleme kontrol edilmez.");
         if (openAlarms > 0) {
             d.note(openAlarms + " hedefte açık alarm var; alarm kuralları (teyit, kurtarma) her zamanki gibi işliyor.");
         }

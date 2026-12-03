@@ -83,6 +83,8 @@ export const PUSH_TYPE_ALIASES = {
   oncall_routine: 'oncall_routine',
   // Bakım sonu doğrulaması (İ2 §10, 2026-12-03): bakım bitince takıma giden özet push'u (tür MAINTENANCE)
   maintenance: 'maintenance',
+  // Titreşim freninin saatlik özeti (İ2 §14, 2026-12-03 inceleme): takıma giden özet push'u (tür FLAP_DIGEST — fırtına değil)
+  flap_digest: 'flap_digest',
 }
 
 /**

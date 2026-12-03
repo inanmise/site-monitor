@@ -50,6 +50,7 @@ class MonitorPausePlanServiceTest {
     @Autowired MonitorPausePlanRepository plans;
     @Autowired MonitorChangeLogRepository changeLog;
     @Autowired HttpMonitorRepository httpRepo;
+    @Autowired com.sitemonitor.repository.PortMonitorRepository portRepo;
     @Autowired DataSource dataSource;
     @Autowired JdbcTemplate jdbc;
 
@@ -63,6 +64,7 @@ class MonitorPausePlanServiceTest {
         plans.deleteAll();
         changeLog.deleteAll();
         httpRepo.deleteAll();
+        portRepo.deleteAll();
         resumes.set(0);
         status = 200;
         when(mc.updateHttp(anyLong(), any(), any())).thenAnswer(i -> {
@@ -251,5 +253,136 @@ class MonitorPausePlanServiceTest {
         assertThat(service().readAll("cert", java.util.List.of(1L))).isEmpty();
         assertThat(MonitorPausePlanService.supported("heartbeat")).isTrue();
         assertThat(MonitorPausePlanService.supported("uptime")).isFalse();
+    }
+
+
+    // ── inceleme 2026-12-03 düzeltmeleri ─────────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("DÜŞÜK-1: o an işlenen (taze RESUMING) planın üzerine yazılmaz; ölü (10 dk) RESUMING yenilenebilir")
+    void upsertNeverOverwritesFreshResuming() {
+        HttpMonitor m = monitor(false);
+        MonitorPausePlanService s = service();
+        s.upsert("http", m.getId(), T0.plusSeconds(600), "a", "Ayşe", "ayse");
+        MonitorPausePlan p = plans.findByMonitorTypeAndMonitorId("http", m.getId()).orElseThrow();
+        jdbc.update(MonitorPausePlanService.SQL_CLAIM, MonitorPausePlanService.iso(T0.minusSeconds(60)), "pod-a",
+                p.getId(), "PLANNED", "");
+        assertThat(s.resumingNow("http", m.getId())).isTrue();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> s.upsert("http", m.getId(), T0.plusSeconds(7200), "b", "M", "m"))
+                .isInstanceOf(MonitorPausePlanService.PlanBusyException.class);
+        MonitorPausePlan still = plans.findByMonitorTypeAndMonitorId("http", m.getId()).orElseThrow();
+        assertThat(still.getState()).isEqualTo(MonitorPausePlanService.STATE_RESUMING);
+        assertThat(still.getReason()).isEqualTo("a");
+        // aynı satır 11 dk sonra: sahibi ölmüş sayılır, yenileme kazanır
+        MonitorPausePlanService late = service();
+        late.clock = () -> T0.plusSeconds(11 * 60);
+        assertThat(late.resumingNow("http", m.getId())).isFalse();
+        MonitorPausePlan renewed = late.upsert("http", m.getId(), T0.plusSeconds(7200), "b", "M", "m");
+        assertThat(renewed.getState()).isEqualTo(MonitorPausePlanService.STATE_PLANNED);
+        MonitorPausePlan stored = plans.findByMonitorTypeAndMonitorId("http", m.getId()).orElseThrow();
+        assertThat(stored.getState()).isEqualTo(MonitorPausePlanService.STATE_PLANNED);
+        assertThat(stored.getReason()).isEqualTo("b");
+        assertThat(stored.getClaimedAt()).isNull();
+        assertThat(stored.getAttempts()).isZero();
+    }
+
+    @Test
+    @DisplayName("ORTA-7: saatlik temizlik silinmiş ve yeniden açılmış izlemenin PLANNED / FAILED planını siler; duraklatılmışa dokunmaz")
+    void prunesOrphanAndReopenedPlans() {
+        HttpMonitor gone = monitor(false);
+        HttpMonitor reopened = monitor(false);
+        HttpMonitor paused = monitor(false);
+        MonitorPausePlanService s = service();
+        s.upsert("http", gone.getId(), T0.plusSeconds(86_400), null, "A", "a");
+        s.upsert("http", reopened.getId(), T0.plusSeconds(86_400), null, "A", "a");
+        s.upsert("http", paused.getId(), T0.plusSeconds(86_400), null, "A", "a");
+        jdbc.update("UPDATE monitor_pause_plans SET state = 'FAILED' WHERE monitor_id = ?", gone.getId());
+        httpRepo.deleteById(gone.getId());
+        reopened.setActive(true);
+        httpRepo.save(reopened);
+        MonitorPausePlanService.Result r = s.runOnce(T0);
+        assertThat(r.pruned()).isEqualTo(2);
+        assertThat(plans.findAll()).extracting(MonitorPausePlan::getMonitorId).containsExactly(paused.getId());
+        // bir saat dolmadan yeniden temizlik yok
+        assertThat(s.runOnce(T0.plusSeconds(60)).pruned()).isZero();
+    }
+
+    @Test
+    @DisplayName("ORTA-7: liste kuralı — plan kurulduktan sonra elle sürdürülmüş izleme geçersiz planlı sayılır (toplu tek sorgu)")
+    void resumedSincePlan() {
+        HttpMonitor a = monitor(false);
+        HttpMonitor b = monitor(false);
+        MonitorPausePlanService s = service();
+        s.upsert("http", a.getId(), T0.plusSeconds(3600), null, "A", "a");
+        s.upsert("http", b.getId(), T0.plusSeconds(3600), null, "A", "a");
+        manualResume(a.getId(), T0.plusSeconds(60));       // plandan SONRA
+        manualResume(b.getId(), T0.minusSeconds(60));      // plandan ÖNCE
+        assertThat(s.resumedSincePlan("http", plans.findAll())).containsExactly(a.getId());
+        assertThat(s.resumedSincePlan("http", java.util.List.of())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("ORTA-7: izleme herhangi bir yoldan açılınca değişiklik geçmişi kancası planı HEMEN siler")
+    void historyHookDropsPlanOnResume() {
+        HttpMonitor m = monitor(false);
+        service().upsert("http", m.getId(), T0.plusSeconds(3600), null, "A", "a");
+        MonitorHistoryService history = new MonitorHistoryService(changeLog, mock(com.sitemonitor.service.ClientIpResolver.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(history, "pausePlans", plans);
+        // başka bir alan değişikliği planı silmez
+        history.record(MonitorHistoryService.HTTP, m.getId(), "x", 7L, MonitorHistoryService.UPDATE,
+                Map.of("name", "a"), Map.of("name", "b"), null, null);
+        assertThat(plans.findByMonitorTypeAndMonitorId("http", m.getId())).isPresent();
+        history.record(MonitorHistoryService.HTTP, m.getId(), "x", 7L, MonitorHistoryService.UPDATE,
+                Map.of("active", false), Map.of("active", true), null, null);
+        assertThat(plans.findByMonitorTypeAndMonitorId("http", m.getId())).isEmpty();
+        assertThat(MonitorPausePlanService.typeOfHistoryKind(MonitorHistoryService.PAGESPEED)).isEqualTo("pagespeed");
+        assertThat(MonitorPausePlanService.typeOfHistoryKind(MonitorHistoryService.INVENTORY)).isNull();
+    }
+
+    @Test
+    @DisplayName("DÜŞÜK-4: ucuz ön kapı — plan yoksa tur yok; vadesi gelen plan ya da saatlik temizlik zamanı varsa tur")
+    void cheapGate() {
+        MonitorPausePlanService s = service();
+        assertThat(s.hasWork(T0)).isFalse();
+        HttpMonitor m = monitor(false);
+        s.upsert("http", m.getId(), T0.plusSeconds(3600), null, "A", "a");
+        assertThat(s.hasWork(T0)).isTrue();                  // ilk temizlik henüz yapılmadı
+        s.runOnce(T0);
+        assertThat(s.hasWork(T0.plusSeconds(60))).isFalse(); // vade gelmedi, temizlik bir saat sonra
+        assertThat(s.hasWork(T0.plusSeconds(3601))).isTrue();
+    }
+
+    @Test
+    @DisplayName("DÜŞÜK-3: Port / DNS toplu okuma envanter takımlarını TEK sorguyla okur (satır başına sorgu yok)")
+    void readAllBatchesInventory() {
+        com.sitemonitor.repository.CertificateInventoryRepository inv = mock(com.sitemonitor.repository.CertificateInventoryRepository.class);
+        com.sitemonitor.model.CertificateInventory row = new com.sitemonitor.model.CertificateInventory();
+        row.setDomain("db.example.com");
+        row.setTeamId(42L);
+        when(inv.findByDomainIn(any())).thenReturn(java.util.List.of(row));
+        MonitorPausePlanService s = service();
+        s.portRepo = portRepo;
+        s.inventoryRepo = inv;
+        com.sitemonitor.model.PortMonitor derived = port("db.example.com", false, 7L);
+        com.sitemonitor.model.PortMonitor derived2 = port("db.example.com", false, 7L);
+        com.sitemonitor.model.PortMonitor standalone = port("db.example.com", true, 9L);
+        Map<Long, MonitorPausePlanService.Target> t = s.readAll("port",
+                java.util.List.of(derived.getId(), derived2.getId(), standalone.getId()));
+        assertThat(t.get(derived.getId()).teamId()).isEqualTo(42L);
+        assertThat(t.get(derived2.getId()).teamId()).isEqualTo(42L);
+        assertThat(t.get(standalone.getId()).teamId()).isEqualTo(9L);
+        verify(inv, times(1)).findByDomainIn(any());
+        verify(inv, never()).findByDomain(any());
+    }
+
+    private com.sitemonitor.model.PortMonitor port(String host, boolean standalone, Long team) {
+        com.sitemonitor.model.PortMonitor p = new com.sitemonitor.model.PortMonitor();
+        p.setName("DB " + host + " " + System.nanoTime());
+        p.setHost(host);
+        p.setPort(5432);
+        p.setActive(false);
+        p.setStandalone(standalone);
+        p.setTeamId(team);
+        return portRepo.save(p);
     }
 }

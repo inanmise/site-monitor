@@ -147,4 +147,27 @@ class QuietHoursTest {
                     .isInstanceOf(IllegalArgumentException.class);
         }
     }
+
+
+    @Nested
+    @DisplayName("son pencere bitişi (İ2 §8 otomatik yükseltme; inceleme 2026-12-03)")
+    class LastEnd {
+        @Test
+        @DisplayName("gece yarısını geçen pencere: bitmiş en son oluşumun bitişi; pencere içindeyken bir önceki")
+        void crossesMidnight() {
+            QuietHours q = QuietHours.parse("22:00", "07:00", null, null);
+            assertThat(q.lastEndBefore(ist("2026-10-02T09:00:00"))).isEqualTo(ist("2026-10-02T07:00:00"));
+            assertThat(q.lastEndBefore(ist("2026-10-02T07:00:00"))).isEqualTo(ist("2026-10-02T07:00:00"));
+            assertThat(q.lastEndBefore(ist("2026-10-02T03:00:00"))).isEqualTo(ist("2026-10-01T07:00:00"));
+        }
+
+        @Test
+        @DisplayName("gün süzgeci: Pzt–Cum penceresinde Pazar öğlen en son bitiş Cumartesi 07:00 (Cuma'nın penceresi)")
+        void daysFilter() {
+            QuietHours q = QuietHours.parse("22:00", "07:00", "MON,TUE,WED,THU,FRI", null);
+            // 2026-10-04 Pazar
+            assertThat(q.lastEndBefore(ist("2026-10-04T12:00:00"))).isEqualTo(ist("2026-10-03T07:00:00"));
+            assertThat(q.lastEndBefore(null)).isNull();
+        }
+    }
 }

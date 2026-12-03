@@ -125,8 +125,19 @@ class MaintenanceEndVerifierTest {
         when(escalation.teamEmailsForMonitor(eq(14L), any())).thenReturn(List.of("odeme@example.com", "AYSE@example.com"));
         when(push.enqueueTeamNoticeLocalized(anyLong(), anyString(), anyString(), anyString(), anyString(), any(), anyString(), any()))
                 .thenReturn(Map.of("queued", 3));
-        when(alertRepo.countByResolvedFalseAndDomainIn(any())).thenReturn(1L);
+        // açık alarmlar: biri pencerenin takımının (sayılır), biri başka takımın (sayılmaz — ORTA-8)
+        when(alertRepo.findTop500ByResolvedFalseAndDomainIn(any())).thenReturn(List.of(
+                openAlert("odeme.example.com", 14L), openAlert("db.example.com:5432", 99L)));
         when(sysMaint.notificationsMuted()).thenReturn(false);
+    }
+
+    private static com.sitemonitor.model.AlertEvent openAlert(String domain, Long team) {
+        com.sitemonitor.model.AlertEvent e = new com.sitemonitor.model.AlertEvent();
+        e.setDomain(domain);
+        e.setAlertType("HTTP_DOWN");
+        e.setTeamId(team);
+        e.setResolved(false);
+        return e;
     }
 
     private MaintenanceEndVerifier verifier() {
@@ -181,7 +192,7 @@ class MaintenanceEndVerifierTest {
         assertThat(mailTo.get(0)).containsExactly("ayse@example.com", "odeme@example.com");
         assertThat(mailSubjects.get(0)).contains("Ödeme altyapısı yaması");
         String counts = jdbc.queryForObject("SELECT counts FROM maintenance_end_checks WHERE window_id = 31", String.class);
-        assertThat(counts).isEqualTo("t=3;h=1;f=1;u=1;a=1");
+        assertThat(counts).isEqualTo("t=3;h=1;f=1;u=1;a=1;x=0;p=0");
         assertThat(MaintenanceEndVerifier.parseCounts(counts))
                 .containsEntry("total", 3L).containsEntry("healthy", 1L).containsEntry("failing", 1L)
                 .containsEntry("unchecked", 1L).containsEntry("open_alarms", 1L);
@@ -273,7 +284,9 @@ class MaintenanceEndVerifierTest {
     @org.junit.jupiter.api.Test
     @org.junit.jupiter.api.DisplayName("sayılar dil bağımsız saklanır; eski / bozuk biçim null, okunamayan açık alarm yok sayılır")
     void countsFormatAndParse() {
-        assertThat(MaintenanceEndVerifier.formatCounts(4, 2, 1, 1, -1)).isEqualTo("t=4;h=2;f=1;u=1;a=-1");
+        assertThat(MaintenanceEndVerifier.formatCounts(4, 2, 1, 1, -1)).isEqualTo("t=4;h=2;f=1;u=1;a=-1;x=0;p=0");
+        assertThat(MaintenanceEndVerifier.parseCounts("t=4;h=1;f=0;u=1;a=0;x=2;p=3"))
+                .containsEntry("unreadable", 2L).containsEntry("paused", 3L);
         assertThat(MaintenanceEndVerifier.parseCounts("t=4;h=2;f=1;u=1;a=-1"))
                 .containsEntry("total", 4L).containsEntry("open_alarms", null);
         assertThat(MaintenanceEndVerifier.parseCounts("toplam 3 · sağlıklı 3")).isNull();
@@ -281,5 +294,77 @@ class MaintenanceEndVerifierTest {
         assertThat(MaintenanceEndVerifier.parseCounts("h=1")).isNull();
         assertThat(MaintenanceEndVerifier.parseCounts(null)).isNull();
         assertThat(MaintenanceEndVerifier.parseCounts("t=2;zz=9")).containsOnlyKeys("total");
+    }
+
+
+    // ── inceleme 2026-12-03 düzeltmeleri ─────────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("ORTA-8: kapsam = pencerenin sahip takımı + ETKİN izlemeler; başka takımınki zorlanmaz / listelenmez, "
+            + "duraklatılmış izleme 'bekliyor' sayılmaz, ayrı sayılır")
+    void scopeAndActiveOnly() {
+        when(keyOwnership.monitorsOn(any(), anyInt())).thenReturn(List.of(
+                new AlertKeyOwnershipService.KeyMonitor("odeme.example.com", "http", 1L, "Ödeme sağlık", 14L, true),
+                new AlertKeyOwnershipService.KeyMonitor("db.example.com:5432", "port", 2L, "Başka takımın DB'si", 99L, true),
+                new AlertKeyOwnershipService.KeyMonitor("db.example.com:5432", "dns", 3L, "Duraklatılmış DNS", 14L, false)));
+        MaintenanceEndVerifier.Result r = verifier().runOnce(END.plusSeconds(30), scheduler);
+        assertThat(r.forced()).isEqualTo(1);
+        verify(scheduler).forceMonitorDue("http", 1L);
+        verify(scheduler, never()).forceMonitorDue("port", 2L);
+        verify(scheduler, never()).forceMonitorDue("dns", 3L);
+        lastCheck("http", 1L, END.plusSeconds(90), "up");
+        verifier().runOnce(END.plusSeconds(6 * 60), scheduler);
+        String counts = jdbc.queryForObject("SELECT counts FROM maintenance_end_checks WHERE window_id = 31", String.class);
+        assertThat(counts).isEqualTo("t=1;h=1;f=0;u=0;a=1;x=0;p=1");
+        verify(liveContext, never()).lastCheck("port", 2L);
+    }
+
+    @Test
+    @DisplayName("ORTA-8: sahipsiz pencerede yalnız takımsız izlemeler kapsamdadır")
+    void ownerlessWindowScope() {
+        assertThat(MaintenanceEndVerifier.inScope(null, null)).isTrue();
+        assertThat(MaintenanceEndVerifier.inScope(null, 14L)).isFalse();
+        assertThat(MaintenanceEndVerifier.inScope(14L, 14L)).isTrue();
+        assertThat(MaintenanceEndVerifier.inScope(14L, null)).isFalse();
+        assertThat(MaintenanceEndVerifier.inScope(14L, 99L)).isFalse();
+    }
+
+    @Test
+    @DisplayName("ORTA-8: son kontrolü okunamayan izleme 'henüz kontrol edilmedi' değil, ayrı 'okunamadı' sayılır")
+    void unreadableIsSeparate() {
+        verifier().runOnce(END.plusSeconds(30), scheduler);
+        lastCheck("http", 1L, END.plusSeconds(90), "up");
+        when(liveContext.lastCheck("port", 2L)).thenThrow(new IllegalStateException("db"));
+        lastCheck("dns", 3L, END.plusSeconds(95), "up");
+        verifier().runOnce(END.plusSeconds(6 * 60), scheduler);
+        String counts = jdbc.queryForObject("SELECT counts FROM maintenance_end_checks WHERE window_id = 31", String.class);
+        assertThat(counts).isEqualTo("t=3;h=2;f=0;u=0;a=1;x=1;p=0");
+        assertThat(mailSubjects.get(0)).contains("okunamadı");
+    }
+
+    @Test
+    @DisplayName("ORTA-3: susturma bitti, telafi sürüyor (held) → özet bekler (WAITING kalır); telafi bitince gider")
+    void heldWaitsForCatchUp() {
+        verifier().runOnce(END.plusSeconds(30), scheduler);
+        when(sysMaint.notificationsHeld()).thenReturn(true);
+        verifier().runOnce(END.plusSeconds(6 * 60), scheduler);
+        assertThat(state()).isEqualTo(MaintenanceEndVerifier.ST_WAITING);
+        assertThat(mailTo).isEmpty();
+        when(sysMaint.notificationsHeld()).thenReturn(false);
+        verifier().runOnce(END.plusSeconds(7 * 60), scheduler);
+        assertThat(state()).isEqualTo(MaintenanceEndVerifier.ST_SENT);
+    }
+
+    @Test
+    @DisplayName("DÜŞÜK-4: doğrulamalı pencere ve bekleyen satır yoksa tur gerekmiyor (kilit alınmaz)")
+    void cheapGate() {
+        when(windows.existsByVerifyAtEndTrueAndActiveTrue()).thenReturn(false);
+        assertThat(verifier().hasWork()).isFalse();
+        jdbc.update("INSERT INTO maintenance_end_checks (window_id, occurrence_end, state, summary_due_at, claimed_at, claimed_by) "
+                + "VALUES (31, ?, 'WAITING', ?, ?, 'pod-x')", ISO.format(END), ISO.format(END.plusSeconds(300)), ISO.format(END));
+        assertThat(verifier().hasWork()).isTrue();
+        jdbc.update("DELETE FROM maintenance_end_checks");
+        when(windows.existsByVerifyAtEndTrueAndActiveTrue()).thenReturn(true);
+        assertThat(verifier().hasWork()).isTrue();
     }
 }

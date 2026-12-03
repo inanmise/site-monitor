@@ -52,9 +52,14 @@ import java.util.Set;
  *   <li><b>Tek sefer:</b> (takım, İstanbul saati) başına {@code alert_flap_digests} satırı gönderimden ÖNCE INSERT ile
  *       sahiplenilir (benzersiz kısıt {@code uk_afd_team_hour}); iş {@code scheduler_lock} {@value #LOCK} altında koşar.</li>
  *   <li><b>Gecikme:</b> bir saat, bitişinden {@link #SETTLE_MS} sonra özetlenir (saat sonundaki açılışın fren kaydı yazılmış
- *       olsun); en çok {@link #LOOKBACK_HOURS} saat geriye bakılır.</li>
+ *       olsun). Bekleyen saat, frenlenmiş açılışı olup henüz işlenmemiş (takım 0 "işlendi" satırı yok) saattir — en çok
+ *       {@link #BACKLOG_DAYS} gün geriye, en eskisi önce, turda en çok {@link #MAX_HOURS_PER_TICK} saat (inceleme 2026-12-03
+ *       ORTA-6: iş uzun süre koşmasa da bekleyen özet kaybolmaz).</li>
+ *   <li><b>Fren kapatılınca:</b> önceden frenlenmiş açılışların özeti yine BİR KEZ gönderilir; kapalıyken pod başına saatte en
+ *       çok bir sorgu (bekleyen saat var mı).</li>
  *   <li><b>Sistem bakımı susturması:</b> özet gönderilmez; satır SKIPPED olur ve iz bırakır (bakım boyunca titreyen alarmların
- *       özeti bakım bitince gönderilmez — susturma bilinçli sessizliktir).</li>
+ *       özeti bakım bitince gönderilmez — susturma bilinçli sessizliktir). Bakım bitti ama telafisi bekleniyorsa özet BEKLER
+ *       (telafi ilk bildirimleri gönderir; özet ondan sonra).</li>
  *   <li><b>İz:</b> özete giren her alarm için bir {@code notification_logs} satırı (tetik {@value #TRIGGER}, alarm kimliği);
  *       tavan üstü kalanlar için tek özet satırı (alarm kimliği 0).</li>
  *   <li><b>Yarıda kalma:</b> bir saatten eski SENDING satırı UNKNOWN olur ve iz bırakır — YENİDEN GÖNDERİLMEZ.</li>
@@ -65,10 +70,22 @@ import java.util.Set;
 public class FlapDigestJob {
 
     public static final String TRIGGER = "FLAP_DIGEST";
+    /** Takım push'unun türü ("Push bildirimlerim" / push günlüğü etiketi) — KALICI. */
+    public static final String PUSH_TYPE = "FLAP_DIGEST";
     /** Kilit ve yan iş adı — yayından sonra DEĞİŞTİRİLMEZ. */
     static final String LOCK = "alert-flap-digest";
     static final long SETTLE_MS = 2L * 60 * 1000;
-    static final int LOOKBACK_HOURS = 3;
+    /** Bekleyen saatlerin en çok geriye bakışı. */
+    static final int BACKLOG_DAYS = 7;
+    /** Bir turda işlenen en çok saat (kalan sonraki turda). */
+    static final int MAX_HOURS_PER_TICK = 24;
+    /** Saatin işlendiğini (bütün sahip takımlar sahiplenildi) kaydeden satırın takım kimliği. */
+    static final long HOUR_DONE_TEAM = 0L;
+    static final String ST_HOUR_DONE = "DONE";
+    /** Fren kapalıyken bekleyen özet denetiminin pod başına aralığı. */
+    static final long OFF_CHECK_MS = 60L * 60 * 1000;
+    /** Özete giren ama e-posta tablosuna sığmayan ({@link #MAIL_ROWS} üstü) alarmın iz satırı eki — çözüm kararı okur. */
+    public static final String UNLISTED_MARK = " · e-posta tablosunda yer almadı";
     static final long STALE_MS = 60L * 60 * 1000;
     /** Bir saatte okunan en çok alarm (bütün takımlar). */
     static final int MAX_ALERTS_PER_HOUR = 2000;
@@ -105,6 +122,8 @@ public class FlapDigestJob {
             "UPDATE alert_flap_digests SET state = 'UNKNOWN', detail = ?, finished_at = ? "
             + "WHERE team_id = ? AND hour_key = ? AND state = 'SENDING' AND claimed_at = ?";
     static final String SQL_PRUNE = "DELETE FROM alert_flap_digests WHERE claimed_at < ?";
+    static final String SQL_HOURS_DONE =
+            "SELECT hour_key FROM alert_flap_digests WHERE team_id = 0 AND claimed_at >= ?";
 
     private static final DateTimeFormatter ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
     private static final DateTimeFormatter HOUR_KEY = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH");
@@ -152,10 +171,18 @@ public class FlapDigestJob {
         static Result off() { return new Result(0, 0, 0, 0, true); }
     }
 
+    /** Fren kapalıyken bekleyen özet denetiminin son anı (pod belleği). */
+    private volatile long lastOffCheckMs = Long.MIN_VALUE / 2;
+
     @Scheduled(initialDelayString = "${site.monitor.alerts.flap.digest-initial-delay-ms:240000}",
             fixedDelayString = "${site.monitor.alerts.flap.digest-tick-ms:300000}")
     public void scheduledRun() {
-        if (!enabled()) return;   // kapalı: tek bellek okuması
+        if (!enabled()) {
+            // kapalı: saatte en çok bir kez bekleyen (önceden frenlenmiş) özet var mı diye bakılır; arada tek bellek okuması
+            long nowMs = System.currentTimeMillis();
+            if (nowMs - lastOffCheckMs < OFF_CHECK_MS) return;
+            lastOffCheckMs = nowMs;
+        }
         SchedulerService s = scheduler.getIfAvailable();
         if (s == null || s.sideJobsStopping()) return;
         Runnable body = () -> runLocked(s);
@@ -174,21 +201,30 @@ public class FlapDigestJob {
         return AlertNoiseSettings.read(appSettings).flapEnabled();
     }
 
-    /** Kilit altında bir tur. Fren kapalıyken sorgu yapmadan döner. */
+    /**
+     * Kilit altında bir tur. Fren kapalıyken yalnız bekleyen (önceden frenlenmiş) saatler işlenir; yoksa hiçbir şey yazılmaz.
+     * Bakım bitip telafisi beklenirken tur bekler (sahiplenme yok, sonraki turda).
+     */
     public Result runOnce(Instant now) {
-        if (!enabled()) return Result.off();
+        boolean on = enabled();
+        List<ZonedDateTime> hours = pendingHours(now);
+        if (!on && hours.isEmpty()) return Result.off();
         int stale = expireStale(now);
         prune(now);
         boolean muted = muted();
+        if (!muted && held()) return new Result(0, 0, 0, stale, false);   // telafi bekleniyor: özet sonra
         String appUrl = safeAppUrl();
         Map<Long, String> teamNames = new HashMap<>();
         int digests = 0, notified = 0, alerts = 0;
-        for (ZonedDateTime hour : dueHours(now)) {
+        for (ZonedDateTime hour : hours) {
             String hourKey = hour.format(HOUR_KEY);
             String from = ISO.format(hour.toInstant());
             String to = ISO.format(hour.plusHours(1).toInstant());
             List<AlertEvent> events = suppressedIn(from, to);
-            if (events.isEmpty()) continue;
+            if (events.isEmpty()) {
+                markHourDone(hourKey, 0, ISO.format(now));
+                continue;
+            }
             Map<Long, List<AlertEvent>> byTeam = new LinkedHashMap<>();
             for (AlertEvent e : events) {
                 Set<Long> owners;
@@ -231,6 +267,9 @@ public class FlapDigestJob {
                 alerts += Math.min(rows.size(), MAX_PER_TEAM);
                 finish(teamId, hourKey, claimedAt, state, detail, ISO.format(now));
             }
+            // Saatin bütün sahip takımları sahiplenildi (bu turda ya da önce): saat işlendi — bir daha okunmaz (sahipsiz
+            // açılışların saati de böylece kapanır).
+            markHourDone(hourKey, events.size(), ISO.format(now));
         }
         if (digests > 0) {
             log.info("Titreşim özeti: {} özet, {} takım bildirildi, {} alarm", digests, notified, alerts);
@@ -238,12 +277,66 @@ public class FlapDigestJob {
         return new Result(digests, notified, alerts, stale, false);
     }
 
-    /** Özetlenmesi gereken (bitmiş + oturmuş) İstanbul saatleri — en eskisi önce. */
-    static List<ZonedDateTime> dueHours(Instant now) {
-        ZonedDateTime current = now.minusMillis(SETTLE_MS).atZone(ORG_ZONE).truncatedTo(ChronoUnit.HOURS);
+    /** Henüz oturmamış (özetlenemez) ilk İstanbul saatinin başı: bundan önceki saatler bitmiş + oturmuştur. */
+    static ZonedDateTime settledLimit(Instant now) {
+        return now.minusMillis(SETTLE_MS).atZone(ORG_ZONE).truncatedTo(ChronoUnit.HOURS);
+    }
+
+    /**
+     * Bekleyen saatler: son {@link #BACKLOG_DAYS} günde frenlenmiş açılışı olan, bitmiş + oturmuş ve henüz işlenmemiş
+     * ({@link #HOUR_DONE_TEAM} satırı yok) İstanbul saatleri — en eskisi önce, en çok {@link #MAX_HOURS_PER_TICK}. Okunamazsa
+     * boş (sonraki tur yeniden dener).
+     */
+    List<ZonedDateTime> pendingHours(Instant now) {
+        ZonedDateTime limit = settledLimit(now);
+        Instant to = limit.toInstant();
+        Instant from = to.minus(BACKLOG_DAYS, ChronoUnit.DAYS);
+        List<String> buckets;
+        try {
+            buckets = alertRepo.findFlapSuppressedHourBuckets(ISO.format(from), ISO.format(to), BACKLOG_DAYS * 24 + 1);
+        } catch (RuntimeException e) {
+            log.debug("Titreşim özeti bekleyen saatleri okunamadı: {}", e.toString());
+            return List.of();
+        }
+        if (buckets == null || buckets.isEmpty()) return List.of();
+        java.util.Set<String> done;
+        try {
+            done = new java.util.HashSet<>(jdbc.queryForList(SQL_HOURS_DONE, String.class,
+                    ISO.format(from.minus(1, ChronoUnit.DAYS))));
+        } catch (RuntimeException e) {
+            log.debug("Titreşim özeti işlenmiş saatleri okunamadı: {}", e.toString());
+            return List.of();
+        }
         List<ZonedDateTime> out = new ArrayList<>();
-        for (int i = LOOKBACK_HOURS; i >= 1; i--) out.add(current.minusHours(i));
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (String b : buckets) {
+            if (b == null || b.length() < 13) continue;
+            ZonedDateTime hour;
+            try {
+                hour = java.time.LocalDateTime.parse(b.substring(0, 13) + ":00:00").toInstant(ZoneOffset.UTC)
+                        .atZone(ORG_ZONE).truncatedTo(ChronoUnit.HOURS);
+            } catch (RuntimeException e) {
+                continue;
+            }
+            if (!hour.isBefore(limit)) continue;
+            String key = hour.format(HOUR_KEY);
+            if (done.contains(key) || !seen.add(key)) continue;
+            out.add(hour);
+            if (out.size() >= MAX_HOURS_PER_TICK) break;
+        }
         return out;
+    }
+
+    /** Saatin işlendiğini kaydeder (takım 0 satırı; benzersiz kısıt — ikinci yazım sessizce düşer). */
+    void markHourDone(String hourKey, int count, String at) {
+        try {
+            jdbc.update("INSERT INTO alert_flap_digests (team_id, hour_key, state, alert_count, claimed_at, finished_at) "
+                    + "VALUES (?, ?, '" + ST_HOUR_DONE + "', ?, ?, ?)", HOUR_DONE_TEAM, hourKey, count, at, at);
+        } catch (DataIntegrityViolationException e) {
+            // başka pod / önceki tur işaretledi
+        } catch (RuntimeException e) {
+            log.debug("Titreşim özeti saat işareti yazılamadı ({}): {}", hourKey, e.toString());
+        }
     }
 
     private List<AlertEvent> suppressedIn(String from, String to) {
@@ -332,8 +425,10 @@ public class FlapDigestJob {
             try {
                 String msg = all.size() + " titreşen alarm açılışı tek tek bildirilmedi (" + hourLabel + ")";
                 String msgEn = all.size() + " flapping alert openings were not notified one by one (" + hourLabel + ")";
-                Map<String, Object> pr = push.enqueueTeamNoticeLocalized(teamId, TRIGGER, "WARNING", "STORM", teamName,
-                        new UserPushService.LocalizedText(msg, msgEn), "flap:" + teamId + ":" + hourKey, Set.of());
+                // Kendi push türü (fırtına değil) ve kişisel aile süzgeci özetteki alarmların aileleri (inceleme ŞÜPHELİ-3)
+                Map<String, Object> pr = push.enqueueTeamNoticeLocalized(teamId, TRIGGER, "WARNING", PUSH_TYPE, teamName,
+                        new UserPushService.LocalizedText(msg, msgEn), "flap:" + teamId + ":" + hourKey, Set.of(),
+                        UserPushService.memberFamilies(all));
                 queued = pr != null && pr.get("queued") instanceof Number num ? num.intValue() : 0;
                 if (queued > 0) delivered = true;
             } catch (RuntimeException ex) {
@@ -352,8 +447,11 @@ public class FlapDigestJob {
         List<NotificationLog> logs = new ArrayList<>();
         String sentAt = ISO.format(Instant.now());
         String to = clip(String.join(", ", recipients), LOG_FIELD_MAX);
+        int i = 0;
         for (AlertEvent e : rows) {
-            NotificationLog n = base(sentAt, recipientName, to, subject, status);
+            // e-posta tablosu ilk MAIL_ROWS alarmı listeler; kalanlar "+N" — takım onları tek tek görmedi
+            String st = i++ < MAIL_ROWS ? status : clip(status, LOG_FIELD_MAX - UNLISTED_MARK.length()) + UNLISTED_MARK;
+            NotificationLog n = base(sentAt, recipientName, to, subject, st);
             n.setAlertEventId(e.getId());
             logs.add(n);
         }
@@ -444,6 +542,12 @@ public class FlapDigestJob {
     private boolean muted() {
         if (systemMaintenance == null) return false;
         try { return systemMaintenance.notificationsMuted(); } catch (RuntimeException e) { return false; }
+    }
+
+    /** Susturma bitti ama telafisi bekleniyor mu (inceleme 2026-12-03 ORTA-3). */
+    private boolean held() {
+        if (systemMaintenance == null) return false;
+        try { return systemMaintenance.notificationsHeld(); } catch (RuntimeException e) { return false; }
     }
 
     private String safeAppUrl() {

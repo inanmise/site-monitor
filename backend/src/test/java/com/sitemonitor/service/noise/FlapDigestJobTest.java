@@ -37,8 +37,13 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -84,7 +89,7 @@ class FlapDigestJobTest {
         when(email.sendHtml(any(String[].class), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), any()))
                 .thenAnswer(i -> { mails.incrementAndGet(); return "SENT"; });
         when(escalation.teamEmailsForMonitor(anyLong(), any())).thenReturn(List.of("odeme@example.com"));
-        when(push.enqueueTeamNoticeLocalized(anyLong(), anyString(), anyString(), anyString(), anyString(), any(), anyString(), any()))
+        when(push.enqueueTeamNoticeLocalized(anyLong(), anyString(), anyString(), anyString(), anyString(), any(), anyString(), any(), any()))
                 .thenReturn(Map.of("queued", 2));
         when(sysMaint.notificationsMuted()).thenReturn(false);
         Team t = new Team();
@@ -103,12 +108,16 @@ class FlapDigestJobTest {
     }
 
     private AlertEvent suppressed(String createdAtUtc) {
+        return suppressedFor(teamId, createdAtUtc);
+    }
+
+    private AlertEvent suppressedFor(Long team, String createdAtUtc) {
         AlertEvent e = new AlertEvent();
         e.setDomain("https://odeme.example.com/saglik");
         e.setAlertType("HTTP_DOWN");
         e.setAlertLevel("HIGH");
         e.setMessage("HTTP 503");
-        e.setTeamId(teamId);
+        e.setTeamId(team);
         e.setCreatedAt(createdAtUtc);
         e.setResolved(false);
         e = alerts.save(e);
@@ -127,16 +136,75 @@ class FlapDigestJobTest {
     }
 
     @Test
-    @DisplayName("özetlenen saatler: bitmiş + 2 dk oturmuş son 3 İstanbul saati, en eskisi önce")
-    void dueHours() {
-        assertThat(FlapDigestJob.dueHours(NOW)).extracting(h -> h.getHour()).containsExactly(10, 11, 12);
+    @DisplayName("oturma sınırı: bitmiş + 2 dk oturmuş İstanbul saatleri özetlenir")
+    void settledLimit() {
+        assertThat(FlapDigestJob.settledLimit(NOW).getHour()).isEqualTo(13);
         // saat sonundan 1 dk sonra 12:00–13:00 henüz oturmadı
-        assertThat(FlapDigestJob.dueHours(Instant.parse("2026-12-03T10:01:00Z"))).extracting(h -> h.getHour())
-                .containsExactly(9, 10, 11);
+        assertThat(FlapDigestJob.settledLimit(Instant.parse("2026-12-03T10:01:00Z")).getHour()).isEqualTo(12);
     }
 
     @Test
-    @DisplayName("kapalı: tek bellek okuması — sorgu, satır, posta yok")
+    @DisplayName("ORTA-6: bekleyen saatler son 7 günden okunur, en eskisi önce; işlenen saat bir daha okunmaz")
+    void pendingHoursBacklog() {
+        suppressed("2026-11-30T05:10:00");   // üç gün önce, İstanbul 08:10 — eski 3 saatlik pencerenin çok dışında
+        suppressed("2026-12-03T09:20:00");   // İstanbul 12:20
+        suppressed("2026-12-03T10:01:00");   // İstanbul 13:01 — henüz oturmadı
+        suppressed("2026-11-20T05:10:00");   // 7 günden eski — kapsam dışı
+        assertThat(job().pendingHours(NOW)).extracting(h -> h.toLocalDateTime().toString())
+                .containsExactly("2026-11-30T08:00", "2026-12-03T12:00");
+        job().runOnce(NOW);
+        assertThat(mails.get()).isEqualTo(2);
+        assertThat(job().pendingHours(NOW)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("ORTA-6: fren sonradan kapatıldı — önceden frenlenmiş açılışların özeti yine BİR KEZ gider")
+    void pendingSummarizedWhenSwitchedOff() {
+        suppressed("2026-12-03T09:20:00");
+        on = false;
+        FlapDigestJob.Result r = job().runOnce(NOW);
+        assertThat(r.skipped()).isFalse();
+        assertThat(r.digests()).isEqualTo(1);
+        assertThat(mails.get()).isEqualTo(1);
+        assertThat(job().runOnce(NOW).skipped()).isTrue();
+        assertThat(mails.get()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("ORTA-6: sahipsiz açılışların saati de işlenmiş sayılır (her tur yeniden okunmaz)")
+    void ownerlessHourMarkedDone() {
+        suppressedFor(null, "2026-12-03T09:20:00");
+        assertThat(job().pendingHours(NOW)).hasSize(1);
+        job().runOnce(NOW);
+        assertThat(mails.get()).isZero();
+        assertThat(job().pendingHours(NOW)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("ORTA-3: susturma bitti, telafi sürüyor (held) — tur bekler, sahiplenme yok; telafi bitince gider")
+    void heldWaitsForCatchUp() {
+        suppressed("2026-12-03T09:20:00");
+        when(sysMaint.notificationsHeld()).thenReturn(true);
+        job().runOnce(NOW);
+        assertThat(state("2026-12-03T12")).isNull();
+        assertThat(mails.get()).isZero();
+        when(sysMaint.notificationsHeld()).thenReturn(false);
+        job().runOnce(NOW);
+        assertThat(mails.get()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("ŞÜPHELİ-3: özet push'u kendi türüyle (FLAP_DIGEST) ve özetteki alarmların aileleriyle kuyruğa girer")
+    void pushTypeAndFamilies() {
+        suppressed("2026-12-03T09:20:00");
+        job().runOnce(NOW);
+        verify(push).enqueueTeamNoticeLocalized(eq(teamId), eq(FlapDigestJob.TRIGGER), eq("WARNING"), eq(FlapDigestJob.PUSH_TYPE),
+                anyString(), any(), eq("flap:" + teamId + ":2026-12-03T12"), any(),
+                argThat(f -> f != null && f.contains("http") && f.size() == 1));
+    }
+
+    @Test
+    @DisplayName("kapalı ve bekleyen özet yok: tek ucuz saat okuması, satır / posta yok; zamanlanmış tur saatte bir bakar")
     void offDoesNothing() {
         on = false;
         AlertEventRepository repo = mock(AlertEventRepository.class);
@@ -144,8 +212,12 @@ class FlapDigestJobTest {
         ObjectProvider<SchedulerService> sp = mock(ObjectProvider.class);
         FlapDigestJob j = new FlapDigestJob(jdbc, settings, repo, inventory, teams, escalation, email, logs, sp);
         assertThat(j.runOnce(NOW).skipped()).isTrue();
+        verify(repo).findFlapSuppressedHourBuckets(anyString(), anyString(), anyInt());
+        verifyNoMoreInteractions(repo);
+        verifyNoInteractions(email);
         j.scheduledRun();
-        verifyNoInteractions(repo, email, sp);
+        j.scheduledRun();
+        verify(sp, times(1)).getIfAvailable();
     }
 
     @Test
@@ -184,7 +256,7 @@ class FlapDigestJobTest {
     void noRecipientAndUnreadable() {
         suppressed("2026-12-03T08:20:00");   // İstanbul 11:20
         when(escalation.teamEmailsForMonitor(anyLong(), any())).thenReturn(List.of());
-        when(push.enqueueTeamNoticeLocalized(anyLong(), anyString(), anyString(), anyString(), anyString(), any(), anyString(), any()))
+        when(push.enqueueTeamNoticeLocalized(anyLong(), anyString(), anyString(), anyString(), anyString(), any(), anyString(), any(), any()))
                 .thenReturn(Map.of("queued", 0));
         job().runOnce(NOW);
         assertThat(state("2026-12-03T11")).isEqualTo(FlapDigestJob.ST_SKIPPED);

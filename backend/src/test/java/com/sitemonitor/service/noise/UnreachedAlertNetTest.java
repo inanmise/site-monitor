@@ -266,11 +266,14 @@ class UnreachedAlertNetTest {
     @DisplayName("sistem bakımı susturması: sahiplenme yok, susturma bitince gönderilir")
     void mutedThenSent() {
         AlertEvent e = alarm("CRITICAL", teamId, NOW.minusSeconds(3600));
+        // gerçek hizmette susturma "telafi bekleniyor"u da kapsar (notificationsHeld = muted ∨ telafi) — sahte ikisini birlikte söyler
         when(sysMaint.notificationsMuted()).thenReturn(true);
+        when(sysMaint.notificationsHeld()).thenReturn(true);
         net().runOnce(NOW);
         assertThat(state(e.getId())).isNull();
         assertThat(mails.get()).isZero();
         when(sysMaint.notificationsMuted()).thenReturn(false);
+        when(sysMaint.notificationsHeld()).thenReturn(false);
         net().runOnce(NOW.plusSeconds(60));
         assertThat(mails.get()).isEqualTo(1);
     }
@@ -326,5 +329,70 @@ class UnreachedAlertNetTest {
         assertThat(none.verdict()).isEqualTo(UnreachedAlertNet.Verdict.UNREACHED);
         assertThat(none.reasons()).containsExactly("Bildirim kaydı yok");
         verify(email, never()).sendHtml(any(String[].class), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), any());
+    }
+
+
+    // ── inceleme 2026-12-03 düzeltmeleri ─────────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("ORTA-3: susturma bitti, telafi sürüyor (held) → sahiplenme yok; telafi bitince bildirilir")
+    void heldWaitsForCatchUp() {
+        AlertEvent e = alarm("CRITICAL", teamId, NOW.minusSeconds(3600));
+        when(sysMaint.notificationsMuted()).thenReturn(false);
+        when(sysMaint.notificationsHeld()).thenReturn(true);
+        net().runOnce(NOW);
+        assertThat(state(e.getId())).isNull();
+        assertThat(mails.get()).isZero();
+        when(sysMaint.notificationsHeld()).thenReturn(false);
+        net().runOnce(NOW.plusSeconds(60));
+        assertThat(mails.get()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("ORTA-4: önde bekleyen (kuyruktaki) alarmlar sonrakileri aç bırakmaz — imleç sayfa sayfa ilerler")
+    void cursorPreventsStarvation() {
+        for (int i = 0; i < 3; i++) {
+            AlertEvent q = alarm("CRITICAL", teamId, NOW.minusSeconds(4000 - i));
+            logRow(q.getId(), "QUEUED_RETRY: 421", "INITIAL");   // bekler — DELIVERED da sayılmaz, listede kalır
+        }
+        AlertEvent unreached = alarm("CRITICAL", teamId, NOW.minusSeconds(3600));
+        UnreachedAlertNet n = net();
+        n.batch = 2;
+        n.runOnce(NOW);                       // 1. sayfa: iki kuyruktaki alarm
+        assertThat(mails.get()).isZero();
+        n.runOnce(NOW.plusSeconds(60));       // 2. sayfa: üçüncü kuyruktaki + ulaşmayan
+        assertThat(mails.get()).isEqualTo(1);
+        assertThat(state(unreached.getId())).isEqualTo(UnreachedAlertNet.ST_SENT);
+    }
+
+    @Test
+    @DisplayName("ŞÜPHELİ-2: izlemenin e-postası VE push'u bilerek kapalı → ağ tetiklenmez; karar bir kez yazılır")
+    void channelsDeliberatelyOffNotNotified() {
+        AlertEvent off = alarm("CRITICAL", teamId, NOW.minusSeconds(3600));
+        off.setContextJson("{\"team_id\":" + teamId + ",\"mail_disabled\":true,\"push_disabled\":true}");
+        alerts.save(off);
+        net().runOnce(NOW);
+        net().runOnce(NOW.plusSeconds(60));
+        assertThat(mails.get()).isZero();
+        verifyNoInteractions(push);
+        assertThat(state(off.getId())).isEqualTo(UnreachedAlertNet.ST_SKIPPED);
+        assertThat(logs.findAll().stream().filter(l -> UnreachedAlertNet.SKIP_CHANNELS_OFF.equals(l.getEmailStatus())).count())
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("ŞÜPHELİ-2: yalnız biri kapalıysa (e-posta kapalı, push açık) ağ bugünkü gibi çalışır")
+    void oneChannelOffStillNotifies() {
+        assertThat(UnreachedAlertNet.channelsDeliberatelyOff(withCtx("{\"mail_disabled\":true}"))).isFalse();
+        assertThat(UnreachedAlertNet.channelsDeliberatelyOff(withCtx("{\"push_disabled\":true}"))).isFalse();
+        assertThat(UnreachedAlertNet.channelsDeliberatelyOff(withCtx("{\"mail_disabled\":true,\"push_disabled\":true}"))).isTrue();
+        assertThat(UnreachedAlertNet.channelsDeliberatelyOff(withCtx("bozuk{"))).isFalse();
+        assertThat(UnreachedAlertNet.channelsDeliberatelyOff(withCtx(null))).isFalse();
+    }
+
+    private static AlertEvent withCtx(String json) {
+        AlertEvent e = new AlertEvent();
+        e.setContextJson(json);
+        return e;
     }
 }
