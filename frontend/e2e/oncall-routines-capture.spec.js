@@ -397,24 +397,53 @@ for (const vp of VIEWPORTS) {
       await expect.poll(() => uploads.length, { timeout: 15_000 }).toBe(2)
       await expect(imagesOf(pp)).toHaveAttribute('data-count', '3', { timeout: 15_000 })
 
-      // Ana pencerede kaydedilmemiş iş varken "Ana pencerede aç" açmaz: iki pencerede de söylenir
+      // Panelin "Ana pencerede aç" yanıtları (açan pencerenin kararı): kararı beklemek için, süre geçirmeden
+      await panel.evaluate(() => {
+        window.__orAcks = []
+        window.addEventListener('message', (e) => { if (e.data?.type === 'sm-or-open-day-ack') window.__orAcks.push(e.data.result) })
+      })
+      const acks = () => panel.evaluate(() => window.__orAcks)
+
+      // Ana pencere ZATEN bu takımın bugününde (adres varsayılan takımı ve bugünü yazmaz — inceleme 2026-12-03): kaydedilmemiş
+      // not dursa da "Ana pencerede aç" yalnız öne getirir — "meşgul" denmez, sayfa yeniden bağlanmaz, not kaybolmaz
       await page.locator('[data-slot="or-problem-add-general"]').click()
       const note = page.locator('[data-slot="or-problem-composer"] [data-slot="or-problem-note"]')
       await note.fill('Henüz kaydedilmemiş not')
+      await page.evaluate(() => { window.__orPageEl = document.querySelector('[data-slot="or-page"]') })
       await panel.locator('[data-slot="or-panel-main"]').click()
-      await expect(panel.getByText(tx('or.cap.panelMainBusy'))).toBeVisible({ timeout: 10_000 })
-      await expect(page.getByText(tx('or.cap.mainBusyHere'))).toBeVisible({ timeout: 10_000 })
+      await expect.poll(acks, { timeout: 10_000 }).toEqual(['opened'])
+      await expect(note).toHaveValue('Henüz kaydedilmemiş not')
+      expect(await page.evaluate(() => window.__orPageEl === document.querySelector('[data-slot="or-page"]'))).toBe(true)
+      await expect(panel.getByText(tx('or.cap.panelMainBusy'))).toHaveCount(0)
+      await expect(page.getByText(tx('or.cap.mainBusyHere'))).toHaveCount(0)
+      expect(new URL(page.url()).searchParams.get('or_day')).toBeNull()
       expect(await page.evaluate(() => window.__noReload)).toBe('nobet-rutini')
-
-      // Not silinince (kaydedilmemiş iş yok) başka görünümdeyken gün uygulama İÇİNDE açılır — sayfa yeniden yüklenmez
       await note.fill('')
       await page.locator('[data-slot="or-problem-cancel"]').click()
       await expect(page.locator('[data-slot="or-problem-composer"]')).toHaveCount(0)
+
+      // Başka görünümde (hafta) kaydedilmemiş iş varken "Ana pencerede aç" açmaz: iki pencerede de söylenir
       await page.locator('[data-slot="or-view-switch-wrap"]').getByRole('button', { name: tx('or.view.week'), exact: true }).click()
       await expect(page.locator(PAGE)).toHaveAttribute('data-view', 'week')
+      await page.locator('[data-slot="or-week"] [data-slot="or-task-problem"]').first().click()
+      const weekNote = page.locator('[data-slot="or-week"] [data-slot="or-problem-composer"] [data-slot="or-problem-note"]')
+      await weekNote.fill('Haftalık maddede kaydedilmemiş not')
       await panel.locator('[data-slot="or-panel-main"]').click()
+      await expect.poll(acks, { timeout: 10_000 }).toEqual(['opened', 'blocked'])
+      await expect(panel.getByText(tx('or.cap.panelMainBusy'))).toBeVisible({ timeout: 10_000 })
+      await expect(page.getByText(tx('or.cap.mainBusyHere'))).toBeVisible({ timeout: 10_000 })
+      await expect(page.locator(PAGE)).toHaveAttribute('data-view', 'week')
+      await expect(weekNote).toHaveValue('Haftalık maddede kaydedilmemiş not')
+      expect(await page.evaluate(() => window.__noReload)).toBe('nobet-rutini')
+
+      // Not silinince (kaydedilmemiş iş yok) gün uygulama İÇİNDE açılır — sayfa yeniden yüklenmez, bugün adrese çakılmaz
+      await weekNote.fill('')
+      await page.locator('[data-slot="or-week"] [data-slot="or-problem-cancel"]').click()
+      await expect(page.locator('[data-slot="or-week"] [data-slot="or-problem-composer"]')).toHaveCount(0)
+      await panel.locator('[data-slot="or-panel-main"]').click()
+      await expect.poll(acks, { timeout: 10_000 }).toEqual(['opened', 'blocked', 'opened'])
       await expect(page.locator(PAGE)).toHaveAttribute('data-view', 'today', { timeout: 10_000 })
-      await expect.poll(() => new URL(page.url()).searchParams.get('or_day')).toBe(OR_TODAY)
+      expect(new URL(page.url()).searchParams.get('or_day')).toBeNull()
       expect(await page.evaluate(() => window.__noReload)).toBe('nobet-rutini')
 
       await checkLayout(page, `main after panel ${vp.name}`, PROBLEMS)

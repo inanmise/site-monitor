@@ -145,7 +145,7 @@ import {
   OPEN_RESULT_BLOCKED, OPEN_RESULT_OPENED, hasOpenDialog, imagesPanelReportFromSearch, isReportEditorSearch, onOpenReportRequest,
 } from './components/techerror/capture/panelWindow.js'   // bağımlılıksız, küçük
 // Nöbet rutini Görsel panelinin açılış / "Ana pencerede aç" yardımcıları — yalnız panelWindow.js'i içe alır (küçük)
-import { isRoutineDaySearch, onOpenRoutineRequest, routinePanelFromSearch } from './components/oncallroutine/routinePanelWindow.js'
+import { onOpenRoutineRequest, routineOpenDecision, routinePanelFromSearch } from './components/oncallroutine/routinePanelWindow.js'
 import { hasUnsavedWork } from './utils/unsavedWork.js'
 // Sekmeler arası etkinlik (2026-10-18): öteki SiteMonitor sekmesi etkinken bu sekme hareketsizlik çıkışı yapmaz
 import {
@@ -1221,15 +1221,17 @@ export default function App() {
 
   // NÖBET RUTİNİ GÖRSEL PANELİNİN "Ana pencerede aç"ı (2026-12-03): kanal raporu panelinin kuralının aynısı — gün UYGULAMA
   // İÇİNDE açılır; bu pencerede açık pencere ya da kaydedilmemiş iş varsa açılmaz (panel ve bu pencere "önce kapatın / kaydedin"
-  // der). Zaten o takımın o günündeysek yalnız öne gelinir.
+  // der). Zaten o takımın o günündeysek (sayfanın yayımladığı konum; adres varsayılan takımı ve bugünü yazmaz) yalnız öne
+  // gelinir — sayfa yeniden bağlanmaz, "meşgul" denmez.
   useEffect(() => onOpenRoutineRequest(({ teamId, day }) => {
     if (!userRef.current || panelMode) return null
     const front = () => { try { window.focus() } catch { /* yok */ } }
-    if (isRoutineDaySearch(window.location.search, teamId, day)) return { result: OPEN_RESULT_OPENED, run: front }
-    if (appModalOpenRef.current || hasOpenDialog() || hasUnsavedWork()) {
+    const decision = routineOpenDecision(window, teamId, day, () => appModalOpenRef.current || hasOpenDialog() || hasUnsavedWork())
+    if (decision.kind === 'front') return { result: OPEN_RESULT_OPENED, run: front }
+    if (decision.kind === 'blocked') {
       return { result: OPEN_RESULT_BLOCKED, run: () => { front(); openReqUi.current.toast.info(openReqUi.current.t('or.cap.mainBusyHere'), 10000) } }
     }
-    const params = { or_team: teamId, or_view: 'today', ...(day ? { or_day: day } : {}) }
+    const params = decision.params
     return {
       result: OPEN_RESULT_OPENED,
       run: () => {

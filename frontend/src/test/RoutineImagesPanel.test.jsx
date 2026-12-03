@@ -41,7 +41,7 @@ vi.mock('../api/client', () => ({
   api: withApiFallback({
     oncallRoutines: {
       day: vi.fn(), signals: vi.fn(), events: vi.fn(), template: vi.fn(), problems: vi.fn(), calendar: vi.fn(),
-      uploadProblemImage: vi.fn(), deleteProblemImage: vi.fn(),
+      uploadProblemImage: vi.fn(), deleteProblemImage: vi.fn(), comments: vi.fn(),
       problemImageUrl: (id, imageId) => `/api/oncall-routines/problems/${id}/images/${imageId}`,
     },
   }),
@@ -58,6 +58,8 @@ import { KIND_PROBLEMS, ROUTINE_IMAGES_CHANNEL } from '../components/oncallrouti
 import { openRoutineInMainWindow } from '../components/oncallroutine/routinePanelWindow.js'
 import RoutineImagesPanelPage, { ROUTINE_PANEL_FOCUS_RELOAD_MS } from '../components/oncallroutine/RoutineImagesPanelPage.jsx'
 import DayView from '../components/oncallroutine/DayView.jsx'
+import ProblemComments from '../components/oncallroutine/share/ProblemComments.jsx'
+import { hasUnsavedWork, resetUnsavedWorkForTests } from '../utils/unsavedWork.js'
 import { ME, TEAM_ID, TEAM_NAME, buildDaySheet, buildProblem, buildSignals, buildTemplateResponse, ok } from './helpers/oncallRoutineFixtures.js'
 
 const or = () => api.oncallRoutines
@@ -212,12 +214,27 @@ describe('Görsel paneli', () => {
     await ready()
     openRoutineInMainWindow.mockResolvedValueOnce('blocked')
     await act(async () => { fireEvent.click(slot('or-panel-main')) })
-    expect(openRoutineInMainWindow).toHaveBeenCalledWith('12', '2026-11-26')
+    expect(openRoutineInMainWindow).toHaveBeenCalledWith('12', null)
     expect(toastMock.info).toHaveBeenCalledWith(TR['or.cap.panelMainBusy'], 10000)
     openRoutineInMainWindow.mockResolvedValueOnce('opener')
     toastMock.info.mockClear()
     await act(async () => { fireEvent.click(slot('or-panel-main')) })
     expect(toastMock.info).not.toHaveBeenCalled()
+  })
+
+  it('"Ana pencerede aç": panelin günü BUGÜNSE gün gönderilmez (ana pencere bugünü adrese yazmaz); geçmiş gün gönderilir', async () => {
+    // inceleme 2026-12-03: bugünün tarihi gönderilseydi ana pencere kendi bugün sayfasında "zaten orada" diyemez, sayfayı
+    // yeniden bağlar ve gece yarısından sonra eski güne çakılı kalırdı
+    const v = render(<RoutineImagesPanelPage teamId="12" day="2026-11-26" />)
+    await ready()
+    await act(async () => { fireEvent.click(slot('or-panel-main')) })
+    expect(openRoutineInMainWindow).toHaveBeenLastCalledWith('12', null)
+    v.unmount()
+    or().day.mockImplementation(async () => ok(sheet({ date: '2026-11-25' })))
+    render(<RoutineImagesPanelPage teamId="12" day="2026-11-25" />)
+    await ready()
+    await act(async () => { fireEvent.click(slot('or-panel-main')) })
+    expect(openRoutineInMainWindow).toHaveBeenLastCalledWith('12', '2026-11-25')
   })
 })
 
@@ -255,5 +272,28 @@ describe('gün sayfası tarafı (DayView)', () => {
     heard.length = 0
     act(() => { panelProps.current.onProblemDelete(P2.id) })
     await waitFor(() => expect(heard).toHaveLength(1))
+  })
+})
+
+describe('"Ana pencerede aç" — kaydedilmemiş yanıt (inceleme 2026-12-03)', () => {
+  it('sorun kartında yazılmış ama gönderilmemiş yanıt kaydedilmemiş iş sayılır (sayfa yeniden bağlanıp metin kaybolmaz)', async () => {
+    resetUnsavedWorkForTests()
+    or().comments.mockResolvedValue(ok({ items: [], total: 0, max: 200, body_max: 2000, can_write: true }))
+    const { unmount } = render(<ProblemComments problemId={55} count={0} />)
+    fireEvent.click(slot('or-problem-comments-toggle'))
+    const input = await waitFor(() => {
+      const el = slot('or-problem-comment-input')
+      expect(el).not.toBeNull()
+      return el
+    })
+    expect(hasUnsavedWork()).toBe(false)
+    fireEvent.change(input, { target: { value: 'Bakıyorum' } })
+    expect(hasUnsavedWork()).toBe(true)
+    fireEvent.change(input, { target: { value: '   ' } })
+    expect(hasUnsavedWork()).toBe(false)
+    fireEvent.change(input, { target: { value: 'Yine' } })
+    expect(hasUnsavedWork()).toBe(true)
+    unmount()
+    expect(hasUnsavedWork()).toBe(false)
   })
 })

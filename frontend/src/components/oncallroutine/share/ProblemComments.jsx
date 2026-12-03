@@ -17,6 +17,7 @@ import { api } from '../../../api/client'
 import { useT } from '../../../i18n/index.jsx'
 import { serverFieldErrors } from '../../../utils/formErrors.js'
 import { isUnsureResult } from '../../../utils/unsureResult.js'
+import { useUnsavedWork } from '../../../utils/unsavedWork.js'
 import AlertBanner from '../../ui/AlertBanner.jsx'
 import { useDialog } from '../../ui/Dialog.jsx'
 import { useToast } from '../../ui/Toast.jsx'
@@ -34,6 +35,8 @@ export default function ProblemComments({ problemId, count = null, onCountChange
   const [open, setOpen] = useState(false)
   const [state, setState] = useState({ status: 'idle', items: [], canWrite: false, res: null })
   const [draft, setDraft] = useState('')
+  // Yazılmış ama gönderilmemiş yanıt: Görsel panelinin "Ana pencerede aç"ı sayfayı yeniden bağlayıp metni kaybetmesin
+  useUnsavedWork(draft.trim() !== '')
   const [draftErr, setDraftErr] = useState(null)
   const [busy, setBusy] = useState(null)   // 'add' | <silinen yanıt kimliği>
   const seq = useRef(0)

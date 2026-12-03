@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
-  OPEN_ROUTINE_ACK, OPEN_ROUTINE_REQUEST, ROUTINE_VIEW_IMAGES, isRoutineDay, isRoutineDaySearch, onOpenRoutineRequest,
-  openRoutineInMainWindow, openRoutinePanel, routineDayUrl, routinePanelFromSearch, routinePanelOpenedFor, routinePanelUrl,
-  routinePanelWindowName,
+  OPEN_ROUTINE_ACK, OPEN_ROUTINE_REQUEST, ROUTINE_VIEW_IMAGES, isRoutineDay, isRoutineDayOpen, isRoutineDaySearch,
+  onOpenRoutineRequest, openRoutineInMainWindow, openRoutinePanel, publishRoutinePage, routineDayUrl, routineOpenDecision,
+  routinePageOf, routinePanelFromSearch, routinePanelOpenedFor, routinePanelUrl, routinePanelWindowName,
 } from '../components/oncallroutine/routinePanelWindow.js'
 import {
   OPEN_REPORT_ANSWER_WINDOW_MS, OPEN_RESULT_BLOCKED, OPEN_RESULT_OPENED, PANEL_FEATURES,
@@ -45,13 +45,70 @@ describe('adresler', () => {
     expect(routinePanelWindowName(12)).toBe('sm-or-images-12')
   })
 
-  it('isRoutineDaySearch: yalnız bu takımın gün sayfası (gün verildiyse o gün)', () => {
+  it('isRoutineDaySearch (yalnız adres): gün null = bugün = adreste or_day YOK; varsayılan takım adreste yoksa bilinmez', () => {
+    // Sayfanın GERÇEK adres biçimleri: bugün or_day yazılmaz, varsayılan takım or_team yazılmaz, bugün görünümü or_view yazmaz
     expect(isRoutineDaySearch('?tab=oncallroutines&or_team=12', '12')).toBe(true)
+    expect(isRoutineDaySearch('?tab=oncallroutines&or_team=12', '12', null)).toBe(true)
+    expect(isRoutineDaySearch('?tab=oncallroutines&or_team=12&or_day=2026-12-02', '12', null)).toBe(false)   // geçmiş gündeyken "bugün" istendi
+    expect(isRoutineDaySearch('?tab=oncallroutines&or_team=12&or_day=2026-12-03', '12', '2026-12-03')).toBe(true)
     expect(isRoutineDaySearch('?tab=oncallroutines&or_team=12&or_view=today&or_day=2026-12-03', '12', '2026-12-03')).toBe(true)
     expect(isRoutineDaySearch('?tab=oncallroutines&or_team=12&or_day=2026-12-02', '12', '2026-12-03')).toBe(false)
     expect(isRoutineDaySearch('?tab=oncallroutines&or_team=12&or_view=template', '12')).toBe(false)
+    expect(isRoutineDaySearch('?tab=oncallroutines&or_team=12&or_view=week', '12')).toBe(false)
     expect(isRoutineDaySearch('?tab=oncallroutines&or_team=13', '12')).toBe(false)
+    expect(isRoutineDaySearch('?tab=oncallroutines', '12')).toBe(false)                    // varsayılan takım: adresten bilinmez
     expect(isRoutineDaySearch('?tab=dashboard', '12')).toBe(false)
+  })
+
+  it('sayfanın yayımladığı konum adresten önce gelir: varsayılan takımın bugünü (or_team / or_day YOK) "zaten orada"', () => {
+    const win = { location: { search: '?tab=oncallroutines' } }
+    expect(routinePageOf(win)).toBeNull()
+    expect(isRoutineDayOpen(win, '12', null)).toBe(false)                     // yayın yokken adres karar verir
+    const stop = publishRoutinePage({ teamId: 12, view: 'today', day: null, today: '2026-12-03' }, win)
+    expect(routinePageOf(win)).toEqual({ teamId: '12', view: 'today', day: null, today: '2026-12-03' })
+    expect(isRoutineDayOpen(win, '12', null)).toBe(true)
+    expect(isRoutineDayOpen(win, '12', '2026-12-03')).toBe(true)              // bugünün tarihi = bugün
+    expect(isRoutineDayOpen(win, '12', '2026-12-02')).toBe(false)
+    expect(isRoutineDayOpen(win, '13', null)).toBe(false)
+    // Geçmiş gün seçili
+    publishRoutinePage({ teamId: '12', view: 'today', day: '2026-12-02', today: '2026-12-03' }, win)
+    expect(isRoutineDayOpen(win, '12', '2026-12-02')).toBe(true)
+    expect(isRoutineDayOpen(win, '12', null)).toBe(false)
+    // Bugünün tarihi adreste çakılıysa da bugündür
+    publishRoutinePage({ teamId: '12', view: 'today', day: '2026-12-03', today: '2026-12-03' }, win)
+    expect(isRoutineDayOpen(win, '12', null)).toBe(true)
+    // Hafta görünümü bir gün değildir; sekme başka sayfadaysa yayın sayılmaz
+    publishRoutinePage({ teamId: '12', view: 'week', day: null, today: '2026-12-03' }, win)
+    expect(isRoutineDayOpen(win, '12', null)).toBe(false)
+    const stop2 = publishRoutinePage({ teamId: '12', view: 'today', day: null, today: '2026-12-03' }, win)
+    expect(isRoutineDayOpen({ ...win, location: { search: '?tab=dashboard' } }, '12', null)).toBe(false)
+    // Temizleme yalnız KENDİ değerini siler
+    stop()
+    expect(routinePageOf(win)).not.toBeNull()
+    stop2()
+    expect(routinePageOf(win)).toBeNull()
+    publishRoutinePage({ teamId: null, view: 'today' }, win)
+    expect(routinePageOf(win)).toBeNull()
+  })
+
+  it('routineOpenDecision: zaten oradaysa "front" (meşgulken bile, meşgul sorulmaz); değilse meşgul → blocked; yoksa aç (bugün çakılmaz)', () => {
+    const win = { location: { search: '?tab=oncallroutines' } }
+    publishRoutinePage({ teamId: '12', view: 'today', day: null, today: '2026-12-03' }, win)
+    const busy = vi.fn(() => true)
+    expect(routineOpenDecision(win, '12', null, busy)).toEqual({ kind: 'front' })
+    expect(busy).not.toHaveBeenCalled()
+    expect(routineOpenDecision(win, '12', '2026-12-02', busy)).toEqual({ kind: 'blocked' })
+    expect(routineOpenDecision(win, '12', '2026-12-02', () => false))
+      .toEqual({ kind: 'open', params: { or_team: '12', or_view: 'today', or_day: '2026-12-02' } })
+    // Hafta görünümündeyken bugün istendi: bugünün tarihi verilse de adrese yazılmaz
+    publishRoutinePage({ teamId: '12', view: 'week', day: null, today: '2026-12-03' }, win)
+    expect(routineOpenDecision(win, '12', '2026-12-03', () => false))
+      .toEqual({ kind: 'open', params: { or_team: '12', or_view: 'today' } })
+    expect(routineOpenDecision(win, '12', null, () => false))
+      .toEqual({ kind: 'open', params: { or_team: '12', or_view: 'today' } })
+    // Sayfa açık değil (yayın yok, başka sekme)
+    expect(routineOpenDecision({ location: { search: '?tab=dashboard' } }, 12, null, () => false))
+      .toEqual({ kind: 'open', params: { or_team: '12', or_view: 'today' } })
   })
 })
 
@@ -120,6 +177,14 @@ describe('"Ana pencerede aç"', () => {
     await expect(openRoutineInMainWindow(12, '2026-12-03', fakeWin(there), { timeoutMs: 10 })).resolves.toBe('assign')
     expect(there.location.assign).not.toHaveBeenCalled()
     expect(there.focus).toHaveBeenCalled()
+    // Varsayılan takımın bugünü: adreste or_team / or_day yok — açan pencerenin yayımladığı konum "zaten orada" der, sayfa
+    // yeniden yüklenmez (yazma kutusundaki kaydedilmemiş metin kaybolmaz)
+    const home = { closed: false, focus: vi.fn(), postMessage: vi.fn(),
+      location: { origin: loc.origin, search: '?tab=oncallroutines', assign: vi.fn() } }
+    publishRoutinePage({ teamId: '12', view: 'today', day: null, today: '2026-12-03' }, home)
+    await expect(openRoutineInMainWindow(12, null, fakeWin(home), { timeoutMs: 10 })).resolves.toBe('assign')
+    expect(home.location.assign).not.toHaveBeenCalled()
+    expect(home.focus).toHaveBeenCalled()
     const closed = fakeWin({ closed: true })
     await expect(openRoutineInMainWindow(12, null, closed)).resolves.toBe('tab')
     expect(closed.open).toHaveBeenCalledWith('/?tab=oncallroutines&or_view=today&or_team=12', '_blank', 'noopener')

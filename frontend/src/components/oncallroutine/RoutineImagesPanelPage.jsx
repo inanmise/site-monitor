@@ -136,6 +136,9 @@ export default function RoutineImagesPanelPage({ teamId, day = null }) {
   const deleted = !!data.deleted
   const readOnly = !data.can_work || deleted
   const date = data.date || day
+  // Ana pencere bugünü adrese yazmaz: bugünse gün GÖNDERİLMEZ (ana pencere bugündeyse yalnız öne gelir; gece yarısından sonra
+  // eski güne çakılı kalmaz)
+  const mainDay = data.today && date === data.today ? null : date
   const total = Math.max(Number(data.open_problems_total) || 0, problems.length)
   const canClose = (() => { try { return !!window.opener } catch { return false } })()
   const teamName = data.team_name || ''
@@ -159,7 +162,7 @@ export default function RoutineImagesPanelPage({ teamId, day = null }) {
             <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" data-slot="or-panel-main"
               onClick={async () => {
                 // Ana pencerede açık pencere / kaydedilmemiş iş varsa gün açılmaz: ne yapılacağı söylenir
-                const how = await openRoutineInMainWindow(teamId, date)
+                const how = await openRoutineInMainWindow(teamId, mainDay)
                 if (how === 'blocked') toast.info(t('or.cap.panelMainBusy'), 10000)
               }}>
               <ExternalLink aria-hidden="true" /> {t('te.cap.panelOpenMain')}

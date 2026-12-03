@@ -93,17 +93,87 @@ export function openRoutinePanel(teamId, day, win = globalThis.window) {
 export const OPEN_ROUTINE_REQUEST = 'sm-or-open-day'
 export const OPEN_ROUTINE_ACK = 'sm-or-open-day-ack'
 
-/** Adres bu takımın gün sayfası mı (zaten oradaysa ana pencere yalnız öne gelir)? */
+/**
+ * Adres bu takımın istenen gün sayfası mı (yalnız ADRES; sayfanın yayımladığı konum yoksa yedek)? `day` null = bugün: sayfa
+ * bugünü adreste `or_day` YAZMADAN gösterir, yani `or_day` olmayan adres bugündür. Varsayılan takım da adrese yazılmaz:
+ * `or_team` yoksa takım bilinmez → false (gezinme yapılır, yanlış "zaten orada" denmez).
+ */
 export function isRoutineDaySearch(search, teamId, day = null) {
   try {
     const p = new URLSearchParams(search || '')
     if (p.get('tab') !== 'oncallroutines' || p.get('or_team') !== String(teamId)) return false
     const view = p.get('or_view')
     if (view && view !== 'today') return false
-    return !day || p.get('or_day') === day
+    const at = p.get('or_day')
+    return (isRoutineDay(at) ? at : null) === (isRoutineDay(day) ? day : null)
   } catch {
     return false
   }
+}
+
+/**
+ * NÖBET RUTİNLERİ SAYFASININ KONUMU (inceleme 2026-12-03): sayfa açıkken seçili takımı, görünümü ve günü buraya yayımlar.
+ * Adres bunu söyleyemez (varsayılan takım ve bugün adrese yazılmaz). Değer PENCERE nesnesinde tutulur: App'in "günü aç"
+ * kararı ve panelin süre-sonu yedeği (aynı kökenden açan pencereyi okur) AYNI değeri görür. Sayfa kapanınca silinir.
+ */
+const PAGE_KEY = '__smOnCallRoutinePage'
+
+/** Sayfanın konumunu yayımlar (`teamId` yoksa siler); dönen işlev yalnız KENDİ yayımladığı değeri siler. */
+export function publishRoutinePage(state, win = globalThis) {
+  const value = state && state.teamId != null && String(state.teamId) !== ''
+    ? Object.freeze({
+      teamId: String(state.teamId),
+      view: String(state.view || ''),
+      day: isRoutineDay(state.day) ? String(state.day) : null,
+      today: isRoutineDay(state.today) ? String(state.today) : null,
+    })
+    : null
+  try { win[PAGE_KEY] = value } catch { /* yok */ }
+  return () => {
+    try { if (win[PAGE_KEY] === value) win[PAGE_KEY] = null } catch { /* yok */ }
+  }
+}
+
+/** Pencerenin yayımlanmış sayfa konumu (yoksa null). */
+export function routinePageOf(win = globalThis) {
+  try {
+    const v = win?.[PAGE_KEY]
+    return v && typeof v === 'object' && typeof v.teamId === 'string' ? v : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Pencere bu takımın istenen gününde mi (`day` null = bugün)? Sayfanın yayımladığı konum varsa O karar verir (adres
+ * sekmesi de Nöbet rutinleri olmalı); yoksa adres (`isRoutineDaySearch`).
+ */
+export function isRoutineDayOpen(win, teamId, day = null) {
+  let search = ''
+  try { search = String(win?.location?.search || '') } catch { return false }
+  const want = isRoutineDay(day) ? day : null
+  const page = routinePageOf(win)
+  if (page) {
+    try { if (new URLSearchParams(search).get('tab') !== 'oncallroutines') return false } catch { return false }
+    if (page.teamId !== String(teamId) || page.view !== 'today') return false
+    if (want == null) return page.day == null || page.day === page.today
+    return page.day === want || (page.day == null && page.today === want)
+  }
+  return isRoutineDaySearch(search, teamId, want)
+}
+
+/**
+ * App'in "günü aç" kararı (saf): zaten o takımın o günündeyse yalnız öne gelinir (sayfa yeniden bağlanmaz, "meşgul"
+ * denmez); değilse `busy()` (açık pencere / kaydedilmemiş iş) reddeder; yoksa gün açılır. Bugün adrese yazılmaz (gece
+ * yarısından sonra eski güne çakılı kalmasın).
+ */
+export function routineOpenDecision(win, teamId, day, busy = () => false) {
+  if (isRoutineDayOpen(win, teamId, day)) return { kind: 'front' }
+  if (busy()) return { kind: 'blocked' }
+  const want = isRoutineDay(day) ? day : null
+  const page = routinePageOf(win)
+  const pin = want && !(page && page.today === want) ? want : null
+  return { kind: 'open', params: { or_team: String(teamId), or_view: 'today', ...(pin ? { or_day: pin } : {}) } }
 }
 
 /**
@@ -114,7 +184,7 @@ export function openRoutineInMainWindow(teamId, day, win = globalThis.window, { 
   const url = routineDayUrl(teamId, day, win?.location)
   return requestOpenInOpener({
     url, win, timeoutMs, ackType: OPEN_ROUTINE_ACK,
-    alreadyThere: (opener) => isRoutineDaySearch(opener.location.search, teamId, isRoutineDay(day) ? day : null),
+    alreadyThere: (opener) => isRoutineDayOpen(opener, teamId, isRoutineDay(day) ? day : null),
     message: { type: OPEN_ROUTINE_REQUEST, teamId: String(teamId), day: isRoutineDay(day) ? day : null },
   })
 }
