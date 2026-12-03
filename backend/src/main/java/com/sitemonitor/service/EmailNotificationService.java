@@ -1956,7 +1956,7 @@ public class EmailNotificationService {
         // accessibility (uptime) monitör-id taşımaz → CTA basılmaz, olay aksiyonları yine görünür.
         String outageTab = "PORT_DOWN".equals(alertType) ? "port" : "DNS_FAILURE".equals(alertType) ? "dns" : null;
         if (outageTab != null) d.button(monitorCtaUrl(outageTab, ctx), "Monitörü Aç →");
-        MailCta.appendIncidentActions(d, liveBaseUrl(), ctx == null ? null : ctx.get("alert_event_id"));
+        MailCta.appendOpenAlarmActions(d, liveBaseUrl(), ctx == null ? null : ctx.get("alert_event_id"));
         d.footerWhy(teamNameOf(ctx)).footerMeta("Site Monitor", "Bildirim: " + nowStamp());
         return d;
     }
@@ -2321,7 +2321,7 @@ public class EmailNotificationService {
         if (excerpt != null) d.pre("Sayfadan Alıntı", excerpt);   // E1 — kayıtta zaten maskeli
         d.note("Koşul yeniden sağlandığında bu alarm otomatik kapatılır ve çözüm e-postası gönderilir.");
         d.button(monitorCtaUrl("keyword", ctx), "Monitörü Aç →");
-        MailCta.appendIncidentActions(d, liveBaseUrl(), ctx == null ? null : ctx.get("alert_event_id"));
+        MailCta.appendOpenAlarmActions(d, liveBaseUrl(), ctx == null ? null : ctx.get("alert_event_id"));
         d.footerWhy(teamNameOf(ctx)).footerMeta("Site Monitor", "Bildirim: " + nowStamp());
         return d;
     }
@@ -2372,7 +2372,7 @@ public class EmailNotificationService {
         attemptTable(d, attempts, "doğrulanamadı");
         d.note("Host yeniden yanıt verdiğinde bu alarm otomatik kapatılır ve çözüm e-postası gönderilir.");
         d.button(monitorCtaUrl("ping", ctx), "Monitörü Aç →");
-        MailCta.appendIncidentActions(d, liveBaseUrl(), ctx == null ? null : ctx.get("alert_event_id"));
+        MailCta.appendOpenAlarmActions(d, liveBaseUrl(), ctx == null ? null : ctx.get("alert_event_id"));
         d.footerWhy(teamNameOf(ctx)).footerMeta("Site Monitor", "Bildirim: " + nowStamp());
         return d;
     }
@@ -2498,7 +2498,7 @@ public class EmailNotificationService {
                 + "İçerik temele dönerse alarm kendiliğinden kapanır ve çözüm e-postası gönderilir.");
         String cta = monitorCtaUrl("keyword", ctx);
         d.button(cta.isEmpty() ? cta : cta + "&mtab=content", "İzlemeyi Aç — Yeni Temel Al →");
-        MailCta.appendIncidentActions(d, liveBaseUrl(), ctx == null ? null : ctx.get("alert_event_id"));
+        MailCta.appendOpenAlarmActions(d, liveBaseUrl(), ctx == null ? null : ctx.get("alert_event_id"));
         d.footerWhy(teamNameOf(ctx)).footerMeta("Site Monitor", "Bildirim: " + nowStamp());
         return d;
     }
@@ -2609,7 +2609,7 @@ public class EmailNotificationService {
                 + "\nYeni değerler: " + (newValues.isEmpty() ? "kayıt kalmadı" : String.join(", ", newValues)));
         d.note("Bu alarm otomatik kapanmaz. Değişiklik planlı ise Site Monitor → Uyarılar → Alarm Geçmişi ekranından alarmı "
                 + "onaylayın ve kapatın. Beklenmedik bir değişiklikse (olası domain hijack / hatalı migrasyon) derhal ağ ekibiyle iletişime geçin.");
-        MailCta.appendIncidentActions(d, liveBaseUrl(), ctx == null ? null : ctx.get("alert_event_id"));
+        MailCta.appendOpenAlarmActions(d, liveBaseUrl(), ctx == null ? null : ctx.get("alert_event_id"));
         d.footerWhy(teamNameOf(ctx)).footerMeta("Site Monitor", "Bildirim: " + nowStamp());
         return d;
     }
