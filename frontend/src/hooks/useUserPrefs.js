@@ -3,7 +3,7 @@ import { api } from '../api/client'
 import {
   isSyncedLocalKey, isSyncableValue, readLocalSnapshot, planHydration, cleanServerLocal, MAX_LOCAL_VALUE,
   normalizeFavorites, favKey, toggleFavorite as toggleFav, renameFavorite as renameFav, viewsFor as viewsOf, upsertView, renameView as renameV,
-  deleteView as deleteV,
+  deleteView as deleteV, defaultViewOf, setDefaultView as setDefaultV, isViewsMigrated, markViewsMigrated, mergeLegacyViews,
 } from './userPrefsModel.js'
 
 /**
@@ -393,6 +393,9 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
     },
     landingTab: typeof state.prefs.landingTab === 'string' ? state.prefs.landingTab : null,
     setLandingTab: (v) => setTop('landingTab', v || null),
+    /** Telefonda (< 768 px) açılış sekmesi (D2 2026-12-03); null = telefonda da `landingTab`. */
+    landingTabPhone: typeof state.prefs.landingTabPhone === 'string' ? state.prefs.landingTabPhone : null,
+    setLandingTabPhone: (v) => setTop('landingTabPhone', v || null),
     /** "Panom" yerleşimi (2026-10-11): {v:1, widgets:[{id,type,size}]} ya da null (varsayılan). */
     dashboard: state.prefs.dashboard && typeof state.prefs.dashboard === 'object' ? state.prefs.dashboard : null,
     setDashboard: (v) => setTop('dashboard', v || null),
@@ -417,6 +420,27 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
       setTop('savedViews', Object.keys(next).length ? next : null)
       return true
     },
+    /** Listenin varsayılan görünümü (`{name, params, default: true}`) ya da null (D2). */
+    defaultViewFor: (listKey) => defaultViewOf(state.prefs.savedViews, listKey),
+    /** Varsayılan görünümü seçer; `name` null = kaldır. Hazır değilse null. */
+    setDefaultView: (listKey, name) => {
+      if (!ready) return null
+      const next = setDefaultV(prefsRef.current.savedViews, listKey, name ?? null)
+      if (next === prefsRef.current.savedViews) return false
+      setTop('savedViews', next && Object.keys(next).length ? next : null)
+      return true
+    },
+    /**
+     * Eski görünüm kayıtlarını (certtable-presets / inventory-saved-views / sm.audit.savedViews) İLK yazımdan önce yeni
+     * yapıya kopyalar ve listeyi taşındı olarak işaretler (eski anahtar silinmez). Taşınacak bir şey yoksa false.
+     */
+    adoptLegacyViews: (listKey, legacy) => {
+      if (!ready || !Array.isArray(legacy) || !legacy.length || isViewsMigrated(listKey)) return false
+      const merged = mergeLegacyViews(viewsOf(prefsRef.current.savedViews, listKey), legacy)
+      markViewsMigrated(listKey)
+      setTop('savedViews', { ...(prefsRef.current.savedViews || {}), [listKey]: merged })
+      return true
+    },
     /** Bekleyen değişiklikleri gönderir (çıkıştan önce) — en çok ~2 sn bekler. */
     /** Bekleyen yazım yoksa null (çağıran beklemez); varsa bitişi ya da ~2 sn zaman aşımı. */
     flush: () => {
@@ -432,6 +456,8 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
 const NOOP = Object.freeze({
   ready: false, status: 'idle', prefs: {}, hydratedKeys: [], favorites: [],
   isFavorite: () => false, toggleFavorite: () => null, renameFavorite: () => false, landingTab: null, setLandingTab: () => false,
+  landingTabPhone: null, setLandingTabPhone: () => false,
+  defaultViewFor: () => null, setDefaultView: () => null, adoptLegacyViews: () => false,
   dashboard: null, setDashboard: () => false,
   viewsFor: () => [], saveView: () => null, renameView: () => null, deleteView: () => null, flush: () => null,
 })

@@ -28,6 +28,7 @@ import { loadNocGroupNames } from '../noc/forms/useNocFormOptions.js'
 import { Spinner } from '../ui/Progress.jsx'
 import StatusBlock from '../ui/StatusBlock.jsx'
 import InventoryToolbar from '../inventory/InventoryToolbar.jsx'
+import SavedViewsMenu from '../ui/SavedViewsMenu.jsx'
 import InventoryStats from '../inventory/InventoryStats.jsx'
 import InventoryHygieneBand, { hygieneIndex } from '../inventory/InventoryHygieneBand.jsx'
 import RegistrableCoverageCard from '../certexpiry/RegistrableCoverageCard.jsx'
@@ -38,8 +39,9 @@ import InventoryImportModal from '../inventory/InventoryImportModal.jsx'
 import InventoryDrawer from '../inventory/InventoryDrawer.jsx'
 import { useVisibleInterval } from '../../hooks/useVisibleInterval.js'
 import {
-  applyFilters, sortItems, detectOverlaps, filtersToParams, paramsToFilters, readView, writeView, readCols, writeCols, restoreCols, colKeys,
-  readSavedViews, writeSavedViews, EMPTY_FILTERS, hasActiveFilter, applyTile, facetCounts,
+  applyFilters, sortItems, detectOverlaps, filtersToParams, paramsToFilters, readView, writeView, readCols, writeCols, colKeys,
+  EMPTY_FILTERS, hasActiveFilter, applyTile, facetCounts, VIEW_LINK_KEYS, inventoryViewParams, inventoryStateFromParams,
+  legacyInventoryViews,
 } from '../inventory/inventoryModel.js'
 import { SCOPE_ALL, normalizeScope } from '../ui/TeamScopeSwitch.jsx'
 import { Button } from '@/components/shadcn/button'
@@ -125,6 +127,9 @@ function useNarrowContainer(px) {
 // Varsayılan boş liste SABİT: `= []` her render'da yeni kimlik üretir ve aşağıdaki prop-senkron efekti sonsuz döngüye girer (USER + teams verilmeden).
 const NO_TEAMS = []
 
+// Varsayılan görünüm yalnız adres bu listenin durumundan temizken (`i_*`, durum kutucuğu, sayfa, açık kayıt bağlantısı yok)
+const INV_CLEAN_KEYS = Object.freeze(['stat', 'domain', 'page', 'ps'])
+
 /**
  * Domain Envanteri sayfası (2026-09-27 yeniden tasarım — shadcn, mobil web). Yerleşim yukarıdan aşağıya:
  * PageHeader (ikon, başlık, açıklama, meta çipleri: alan sayısı · takım sayısı · son yenileme; eylemler: Yenile ·
@@ -209,7 +214,6 @@ export default function InventoryManager({ onInventoryChange, systemRole, teams:
     return () => { alive = false }
   }, [])
   const setColFilters = (v) => { setColFiltersRaw(v); writeView({ colFilters: v }) }
-  const [savedViews, setSavedViews] = useState(readSavedViews)
   const setCols = (c) => { setColsRaw(c); writeCols(c) }
   const setDensity = (d) => { setDensityRaw(d); writeView({ density: d }) }
   const setView = (v) => { setViewRaw(v); writeView({ view: v }) }
@@ -429,22 +433,16 @@ export default function InventoryManager({ onInventoryChange, systemRole, teams:
   // Filtre değişince seçimi temizle (görünmeyen satırlar seçili kalmasın)
   useEffect(() => { setSelected(new Set()) }, [statusFilter, filterKey])
 
-  // ── Kayıtlı görünümler (#13) + paylaşım bağlantısı ──
-  function saveView(name) {
-    const v = { name, filters, sort, cols, colsKnown: colKeys(), density, statusFilter, view }
-    const next = [...savedViews.filter(x => x.name !== name), v]
-    setSavedViews(next); writeSavedViews(next); toast.success(t('inv.viewSaved', name))
-  }
-  function applyView(v) {
-    setFilters({ ...EMPTY_FILTERS, ...(v.filters || {}) }); setSortPersist(v.sort || 'domain|asc'); setCols(restoreCols(v.cols, v.colsKnown))
-    setDensity(v.density || 'comfortable'); setStatusFilter(v.statusFilter || 'default'); setView(v.view || 'table')
+  // ── Kayıtlı görünümler (#13 → D2 2026-12-03: ortak "Görünümler" menüsü; eski kayıtlar okunur, ilk yazımda taşınır) ──
+  const viewSnapshot = () => inventoryViewParams({ filters, statusFilter, sort, view, scope, cols, colsKnown: colKeys(), density })
+  function applyViewParams(params) {
+    const v = inventoryStateFromParams(params)
+    setFilters(v.filters); setSortPersist(v.sort); if (v.cols) setCols(v.cols)
+    setDensity(v.density); setStatusFilter(v.statusFilter); setView(v.view)
+    if (v.scope !== scope) setScope(v.scope)
   }
   /** Tüm süzgeçleri sıfırla — boş durumdan ve tablo içi "eşleşme yok" satırından çağrılır (2026-09-22). */
   function clearFilters() { setFilters({ ...EMPTY_FILTERS }) }
-  function deleteView(name) { const next = savedViews.filter(x => x.name !== name); setSavedViews(next); writeSavedViews(next) }
-  async function copyLink() {
-    try { await navigator.clipboard.writeText(window.location.href); toast.success(t('inv.copied')) } catch { toast.error(t('inv.copyFailed')) }
-  }
 
   // ── Satır-içi düzenleme (#8): tier / aktif — tam kayıt + yama (snake_case; uç tam gövde bekler) ──
   // ADMIN-7 (2026-10-22): uç tüm alanları yazar — listedeki (BAYAT olabilir) satır gönderilirse başka birinin bu arada
@@ -741,7 +739,10 @@ export default function InventoryManager({ onInventoryChange, systemRole, teams:
         tagNames={tagNames} platformCodes={platformCodes} platformNames={platformNames} facets={facets}
         shown={visibleItems.length} total={statusItems.length}
         cols={cols} onCols={setCols} sort={sort} onSort={setSortPersist} density={density} onDensity={setDensity}
-        view={view} onView={setView} savedViews={savedViews} onSaveView={saveView} onApplyView={applyView} onDeleteView={deleteView} onCopyLink={copyLink}
+        view={view} onView={setView}
+        viewsMenu={<SavedViewsMenu listKey="domains" tab="domains" keys={INV_CLEAN_KEYS} prefix="i_" linkKeys={VIEW_LINK_KEYS}
+          snapshot={viewSnapshot} onApply={applyViewParams} applyDefault legacy={legacyInventoryViews}
+          size="sm" className="h-8 pointer-coarse:h-10 max-md:h-10" />}
         colFilters={colFilters} onColFilters={setColFilters} tableMode={!cardMode}
         scope={scope} onScope={setScope} visibleToAll={visibleToAll} />
 

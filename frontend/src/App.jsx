@@ -21,7 +21,8 @@ import PaginationBar from './components/ui/PaginationBar.jsx'
 import InactivityCountdownText from './components/ui/InactivityCountdownText.jsx'
 import { useUrlQuerySync, readUrlParam, PAGE_STATE_PARAMS, PAGE_STATE_PREFIXES } from './hooks/useUrlQuerySync.js'
 import { useUserPrefsController, UserPrefsContext } from './hooks/useUserPrefs.js'   // kişisel tercihler (2026-10-02, öneri 23)
-import { resolveLandingTab } from './hooks/userPrefsModel.js'
+import { resolveDeviceLanding, searchHasOnlyTab, urlDefaultViewParams, PHONE_LANDING_MAX_WIDTH } from './hooks/userPrefsModel.js'
+import { notifyPrefsChanged, setQuietWindow } from './utils/notifyPrefs.js'
 import { useThemePrefSync } from './hooks/useThemePrefSync.js'   // tema seçimi sunucudan (2026-10-05)
 import { LANDING_SCOPE_WAIT_MS, landingTabOptions } from './utils/landingTabs.js'
 import { installLeaveBeacon } from './utils/tabPresence.js'
@@ -487,6 +488,10 @@ export default function App() {
   tabRef.current = tab
   // Açılış sekmesi kararı oturum (giriş) başına bir kez: uygun mu (adreste derin bağlantı yok) + uygulandı mı.
   const landingRef = useRef({ eligible: false, done: true })
+  // Varsayılan görünüm, soğuk açılış (D2 2026-12-03): adres YALNIZ `?tab=<liste>` taşıyorsa tercihler yüklenince bir kez.
+  const coldViewRef = useRef({ eligible: false, done: true, tab: null })
+  // handleTabChange tercihlere erişsin (tanım sırası: tercih denetleyicisi aşağıda kurulur)
+  const prefsCtlRef = useRef(null)
   // Kayıtlı görünüm uygulandığında sayfanın yeniden bağlanması için (ErrorBoundary anahtarı) — bkz. APPLY_VIEW_EVENT.
   const [viewNonce, setViewNonce] = useState(0)
   const [pendingAddDomain, setPendingAddDomain] = useState(false)  // dashboard "domain ekle" → envantere geç + add modal
@@ -541,8 +546,14 @@ export default function App() {
         for (const k of [...url.searchParams.keys()]) {
           if (PAGE_STATE_PREFIXES.some(pre => k.startsWith(pre))) url.searchParams.delete(k)
         }
-        if (extraParams) {
+        const deepLink = !!extraParams && Object.values(extraParams).some((v) => v != null && v !== '')
+        if (deepLink) {
           for (const [k, v] of Object.entries(extraParams)) if (v != null && v !== '') url.searchParams.set(k, String(v))
+        } else {
+          // Varsayılan görünüm (D2): hedef adres-tabanlı bir listeyse ve bağlantı derin değilse sayfa bağlanmadan ÖNCE
+          // adrese yazılır — sayfa onu kendi durum paramı gibi okur (ek istek yok). Derin bağlantı HER ZAMAN kazanır.
+          const dv = urlDefaultViewParams(prefsCtlRef.current?.prefs?.savedViews, id)
+          if (dv) for (const [k, v] of Object.entries(dv)) url.searchParams.set(k, String(v))
         }
         // Eski sekmenin `#çapa`sı (ör. Yönetici özeti içindekiler `#ex-sec-…`) yeni sekmeye TAŞINMAZ (H paketi inceleme
         // bulgusu 2): taşınınca sonraki her sekme değişiminde "çapa var" sanılıp başa dönülmüyordu.
@@ -593,6 +604,7 @@ export default function App() {
   const prefsCtl = useUserPrefsController(mustChangePwd ? null : user, { canMigrate: () => prefsMigrateRef.current })
   const prefsFlushRef = useRef(null)
   prefsFlushRef.current = prefsCtl.flush
+  prefsCtlRef.current = prefsCtl
   // `q` 12 izleme sayfası, Yenileme ve Alarm Geçmişi'nde de kullanılıyor: başka sekmede açılan adresin araması Pano
   // kartlarını süzmesin (2026-10-09) — yalnız Pano adresinden okunur.
   const [search, setSearch] = useState(() => ((initialTabFromUrl() ?? 'dashboard') === 'dashboard' ? readUrlParam('q', '') : ''))
@@ -744,6 +756,7 @@ export default function App() {
         // client.js 401'i yakalayıp temiz /?session=expired'a yönlendirsin ("Yüklenemedi" yerine).
         try { sessionStorage.setItem('sm.session.active', '1') } catch { /* sessionStorage yok */ }
         landingRef.current = { eligible: landingEligibleFromUrl(), done: false }
+        coldViewRef.current = { eligible: searchHasOnlyTab(window.location.search), done: false, tab: initialTabFromUrl() }
         // Mail "tıklayınız" linki: ?tab=weeklyreports → doğrudan ilgili sekme
         const dl = initialTabOrNotFound()   // tanınmayan ?tab= → "Sayfa bulunamadı" paneli (2026-10-08)
         if (dl) setTab(dl)
@@ -866,6 +879,12 @@ export default function App() {
   // ThemeProvider onu HEMEN uygular (yeniden yükleme yok; yalnız okur → PUT döngüsü yok). Kapalı/bilinmeyen tema →
   // yönetici varsayılanı; saklı seçim silinmez.
   useThemePrefSync(prefsCtl.hydratedKeys)
+  // Bildirim gösterim tercihleri (D2): sunucudan gelen seçim (başka cihaz) sekme başlığına / masaüstü bildirimine hemen yansır
+  useEffect(() => {
+    if (prefsCtl.hydratedKeys.some((k) => k.startsWith('sm.notify.'))) notifyPrefsChanged()
+  }, [prefsCtl.hydratedKeys])
+  // Masaüstü bildirimi kişisel push sessiz saatine uyar (D2) — /me `push_quiet` (Etkinliklerim'de kaydedilince güncellenir)
+  useEffect(() => { setQuietWindow(pushQuiet) }, [pushQuiet])
 
   // Açılış sekmesi (öneri 23): YALNIZ adreste derin bağlantı yokken, tercihler yüklendikten sonra, girişte bir kez ve
   // kullanıcı bu arada başka sekmeye geçmediyse. Değer görünür sekmeler listesine karşı doğrulanır (bilinmeyen/yasak →
@@ -883,38 +902,57 @@ export default function App() {
   // kullanıcıyı geç taşıyordu. En çok LANDING_SCOPE_WAIT_MS (5 sn) beklenir; sonra görünürlük BİLİNMİYORSA açılış sekmesi
   // uygulanmaz, Pano'da kalınır. Zamanlayıcı aynı oturumun (landingRef nesnesi) kaydına yazar — yeni giriş yeni nesne açar.
   const [landingWaitTick, setLandingWaitTick] = useState(0)
+  // Telefonda ayrı açılış (D2 2026-12-03): < 768 px'te önce `landingTabPhone`, yoksa / izinsizse `landingTab`.
+  const landingWantsChReports = () => prefsCtl.landingTab === 'channelreports'
+    || (window.innerWidth < PHONE_LANDING_MAX_WIDTH && prefsCtl.landingTabPhone === 'channelreports')
   useEffect(() => {
     const L = landingRef.current
     if (!user || !prefsCtl.ready || L.done || L.waitOver) return
-    if (prefsCtl.landingTab !== 'channelreports' || chReportsVisible != null) return
+    if (!landingWantsChReports() || chReportsVisible != null) return
     const id = setTimeout(() => {
       if (landingRef.current !== L) return
       L.waitOver = true
       setLandingWaitTick((n) => n + 1)
     }, LANDING_SCOPE_WAIT_MS)
     return () => clearTimeout(id)
-  }, [user, prefsCtl.ready, prefsCtl.landingTab, chReportsVisible])
+  }, [user, prefsCtl.ready, prefsCtl.landingTab, prefsCtl.landingTabPhone, chReportsVisible])   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const L = landingRef.current
     if (!user || !prefsCtl.ready || L.done) return
-    if (prefsCtl.landingTab === 'channelreports' && chReportsVisible == null) {
+    if (landingWantsChReports() && chReportsVisible == null) {
       if (!L.waitOver) return   // izin kapsamı okunana dek bekle (≤ 5 sn)
       L.done = true             // okunamadı: bilinmiyor → açılış sekmesi uygulanmaz, Pano'da kalınır
       return
     }
     L.done = true
     if (!L.eligible || tabRef.current !== 'dashboard' || !landingEligibleFromUrl()) return
-    const target = resolveLandingTab(prefsCtl.landingTab, landingIds)
+    const target = resolveDeviceLanding(prefsCtl, landingIds, window.innerWidth < PHONE_LANDING_MAX_WIDTH)
     if (!target) return
+    coldViewRef.current.done = true
     try {
       const url = new URL(window.location.href)
       url.searchParams.delete('session')
       url.searchParams.set('tab', target)
+      // Açılış sekmesinin varsayılan görünümü de bağlanmadan önce yazılır (D2)
+      const dv = urlDefaultViewParams(prefsCtl.prefs?.savedViews, target)
+      if (dv) for (const [k, v] of Object.entries(dv)) url.searchParams.set(k, String(v))
       const qs = url.searchParams.toString()
       window.history.replaceState({ tab: target }, '', url.pathname + (qs ? `?${qs}` : '') + url.hash)
     } catch { /* history yoksay */ }
     setTab(target)
-  }, [user, prefsCtl.ready, prefsCtl.landingTab, landingIds, chReportsVisible, landingWaitTick])
+  }, [user, prefsCtl.ready, prefsCtl.landingTab, prefsCtl.landingTabPhone, landingIds, chReportsVisible, landingWaitTick])   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Varsayılan görünüm, soğuk açılış (D2): adres yalnız `?tab=<adres-tabanlı liste>` taşıyorsa (paylaşılan / derin bağlantı
+  // değil), tercihler yüklenince BİR KEZ uygulanır — kullanıcı bu arada sekme değiştirdiyse ya da adrese durum yazıldıysa
+  // uygulanmaz. Sayfa zaten bağlandığı için yeniden bağlanır (applyTabView, geçmişe kayıt eklemez).
+  useEffect(() => {
+    const C = coldViewRef.current
+    if (!user || !prefsCtl.ready || C.done) return
+    C.done = true
+    if (!C.eligible || !C.tab || tabRef.current !== C.tab || !searchHasOnlyTab(window.location.search)) return
+    const dv = urlDefaultViewParams(prefsCtl.prefs?.savedViews, C.tab)
+    if (dv) applyTabView(C.tab, dv)
+  }, [user, prefsCtl.ready, prefsCtl.prefs])
 
   useEffect(() => {
     if (!user) return
@@ -1807,6 +1845,7 @@ export default function App() {
     landingRef.current = { eligible: landingEligibleFromUrl(), done: false }
     setTab(initialTabOrNotFound() || 'dashboard')
     setUser(userData.username)
+    coldViewRef.current = { eligible: searchHasOnlyTab(window.location.search), done: false, tab: initialTabFromUrl() }
     setSystemRole(userData.system_role || 'USER')
     setGlobalAdmin(!!userData.global_admin)
     setManageTeamIds(manageIdsFrom(userData))

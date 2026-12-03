@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   FolderOpen, Tag, History, Trash2, Plus, Globe, RefreshCw, Bug, Sun, Moon, Languages, LifeBuoy, Compass,
-  SearchX, ChevronDown, Star, Keyboard,
+  SearchX, ChevronDown, Star, Keyboard, SlidersHorizontal,
 } from 'lucide-react'
 import { api } from '../api/client'
 import { useUserPrefs } from '../hooks/useUserPrefs.js'
@@ -221,6 +221,8 @@ export default function CommandPalette({ tabs = [], onTabChange, globalAdmin, sy
       { id: 'report', Icon: Bug, label: t('nav.reportIssue'), run: () => setIssueOpen(true) },
       { id: 'theme', Icon: isDark ? Sun : Moon, label: isDark ? t('nav.lightMode') : t('nav.darkMode'), run: toggleTheme },
       { id: 'lang', Icon: Languages, label: t('nav.langSwitch'), run: toggleLang },
+      // Tercihlerim (D2, 2026-12-03): Etkinliklerim'deki tercih bölümü (tema, dil, açılış, bildirim) — `ma_sec=prefs` ile odaklanır
+      { id: 'my-prefs', Icon: SlidersHorizontal, label: t('palette.act.myPrefs'), run: () => navigateTo('myactivity', { ma_sec: 'prefs' }) },
       { id: 'help', Icon: LifeBuoy, label: t('nav.help'), run: () => dispatch('sm:help', {}) },
       { id: 'tour', Icon: Compass, label: t('tour.paletteCmd'), run: () => dispatch('sm:tour-start', { kind: 'main' }) },
       // Klavye kısayolları listesi (öneri 24; `?` ile de açılır). Açılıştaki öğeye odak iadesi yapılmaz — yoksa kapanış

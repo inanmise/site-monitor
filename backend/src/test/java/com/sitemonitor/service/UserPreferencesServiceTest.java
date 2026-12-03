@@ -213,6 +213,50 @@ class UserPreferencesServiceTest {
     }
 
     @Test
+    @DisplayName("D2: telefonda açılış sekmesi ayrı anahtar — landingTab ile aynı biçim kuralı, boş = sil, landingTab'a dokunmaz")
+    void landingTabPhoneValidation() {
+        service.merge(1L, map("landingTab", "monitoring"));
+        var r = service.merge(1L, map("landingTabPhone", "alerthistory"));
+        assertThat(r.prefs()).containsEntry("landingTabPhone", "alerthistory").containsEntry("landingTab", "monitoring");
+        assertThat(r.changed()).containsExactly("landingTabPhone");
+        assertThatThrownBy(() -> service.merge(1L, map("landingTabPhone", "Bad Tab"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.merge(1L, map("landingTabPhone", 3))).isInstanceOf(IllegalArgumentException.class);
+        assertThat(service.merge(1L, map("landingTabPhone", "  ")).prefs()).doesNotContainKey("landingTabPhone").containsEntry("landingTab", "monitoring");
+        assertThat(UserPreferencesService.parse("{\"landingTabPhone\":\"stats\"}")).containsEntry("landingTabPhone", "stats");
+    }
+
+    @Test
+    @DisplayName("D2: varsayılan görünüm — yalnız boolean true, liste başına EN ÇOK BİR (ilki), başka değerler düşer")
+    void savedViewDefaultFlag() {
+        var a = map("name", "A", "params", map("q", "a"), "default", true);
+        var b = map("name", "B", "params", map("q", "b"), "default", true);
+        var c = map("name", "C", "params", map("q", "c"), "default", "true");
+        var r = service.merge(1L, map("savedViews", map("http", List.of(a, b, c), "stats", List.of(map("name", "S", "params", map())))));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> sv = (Map<String, Object>) r.prefs().get("savedViews");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> http = (List<Map<String, Object>>) sv.get("http");
+        assertThat(http.get(0)).containsEntry("default", true);
+        assertThat(http.get(1)).doesNotContainKey("default");
+        assertThat(http.get(2)).doesNotContainKey("default");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> stats = (List<Map<String, Object>>) sv.get("stats");
+        assertThat(stats.get(0)).doesNotContainKey("default");
+    }
+
+    @Test
+    @DisplayName("D2: bildirim ve görünüm taşıma anahtarları aynalanır; gösterilen bildirim kümesi aynalanmaz")
+    void d2LocalKeysMirrored() {
+        var r = service.merge(1L, map("local", map("sm.notify.title", "1", "sm.notify.desktop", "{\"on\":true,\"minLevel\":\"CRITICAL\"}",
+                "sm.views.migrated", "[\"all\"]")));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> local = (Map<String, Object>) r.prefs().get("local");
+        assertThat(local).containsKeys("sm.notify.title", "sm.notify.desktop", "sm.views.migrated");
+        // Masaüstü bildirim tekilleştirme kümesi kişisel ve YALNIZ bu tarayıcıda — aynalanmaz
+        assertThat(UserPreferencesService.isLocalKey("sm.notify.shown")).isFalse();
+    }
+
+    @Test
     @DisplayName("kayıtlı görünümler: liste başına en çok 50, ad zorunlu/≤60, parametre adı/değeri denetlenir; boş liste düşer")
     void savedViewsValidation() {
         var view = map("name", "Kritikler", "params", map("mo_status", "down", "mo_team", "3"));

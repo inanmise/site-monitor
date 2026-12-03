@@ -32,7 +32,14 @@ import { PREFILL_PARAMS, formFromParams } from './bulkDeactivateModel.js'
 import AlertBanner from '../ui/AlertBanner.jsx'
 import ToneBadge, { OrgRoleBadge, SystemRoleBadge } from './ToneBadge.jsx'
 import { ToolbarSearch, FilterPanel, FilterField } from './ListToolbar.jsx'
-import { buildSearchParams, hasActiveDirectoryFilter, nextSort, safeSort, SEARCH_FIELDS, viewFromFilters, filtersFromView } from './usersDirectoryModel.js'
+import {
+  buildSearchParams, hasActiveDirectoryFilter, nextSort, safeSort, SEARCH_FIELDS, viewFromFilters, filtersFromView,
+  DIRECTORY_URL_KEYS, urlParamsFromView,
+} from './usersDirectoryModel.js'
+
+// Kayıtlı görünüm (D2): adres temiz mi kararı ve paylaşılan bağlantı (Yönetim → Kullanıcılar sekmesi)
+const USER_DIRECTORY_URL_KEYS = Object.values(DIRECTORY_URL_KEYS)
+const USER_LINK_EXTRA = Object.freeze({ g_tab: 'users' })
 import SavedViewsMenu from '../ui/SavedViewsMenu.jsx'
 import { Button } from '@/components/shadcn/button'
 import { Badge } from '@/components/shadcn/badge'
@@ -632,7 +639,8 @@ export default function UserManager({ systemRole, ownTeamId, currentUsername, te
             <SlidersHorizontal size={13} aria-hidden="true" /> {t('inv.filters')}{filterActive ? ` · ${t('inv.filterActive')}` : ''}
           </Button>
           {/* Kayıtlı görünümler (B7, 2026-11-12): geçerli süzgeç+sıralama anlık görüntüsünü kişisel tercihlere kaydet / uygula */}
-          <SavedViewsMenu listKey="admin-users" snapshot={() => viewFromFilters(filters)} onApply={applyView}
+          <SavedViewsMenu listKey="admin-users" tab="admin" snapshot={() => viewFromFilters(filters)} onApply={applyView}
+            applyDefault keys={USER_DIRECTORY_URL_KEYS} toLinkParams={urlParamsFromView} linkExtra={USER_LINK_EXTRA}
             size="sm" className="h-8 pointer-coarse:h-10" labelClassName="hidden sm:inline" />
           <span className="text-[0.84em] whitespace-nowrap text-muted-foreground" aria-live="polite">{loading ? '…' : t('inv.shownOf', users.length, total)}</span>
         </div>

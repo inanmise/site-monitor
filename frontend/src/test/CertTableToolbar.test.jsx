@@ -16,8 +16,8 @@ const FACETS = {
 function renderBar(over = {}) {
   const props = {
     filters: { ...EMPTY_FILTERS }, onFilter: vi.fn(), onReset: vi.fn(), facets: FACETS, cols: defaultCols(), onCols: vi.fn(),
-    density: 'comfortable', onDensity: vi.fn(), sortBy: 'priority|asc', onSort: vi.fn(), presets: [], onSavePreset: vi.fn(),
-    onApplyPreset: vi.fn(), onDeletePreset: vi.fn(), exportUrl: '/api/certificates/export.csv', total: 8, onColFilters: vi.fn(),
+    density: 'comfortable', onDensity: vi.fn(), sortBy: 'priority|asc', onSort: vi.fn(),
+    viewsMenu: <button type="button" data-slot="views-menu-stub">Views</button>, exportUrl: '/api/certificates/export.csv', total: 8, onColFilters: vi.fn(),
     ...over,
   }
   render(<CertTableToolbar {...props} />)
@@ -78,7 +78,9 @@ describe('CertTableToolbar — masaüstü', () => {
     expect(within(view).getByRole('button', { name: /sütunlar|columns/i })).toBeInTheDocument()
     expect(within(view).getByRole('button', { name: /rahat|comfortable/i })).toHaveAttribute('aria-pressed', 'true')
     const actions = screen.getByRole('group', { name: /^(eylemler|actions)$/i })
-    expect(within(actions).getByRole('button', { name: /ön ayarlar|presets/i })).toBeInTheDocument()
+    // D2: ön ayarlar ortak Görünümler menüsü — araç çubuğu verilen menüyü eylem grubunda (tur hedefi ct-presets) çizer
+    expect(within(actions).getByRole('button', { name: 'Views' })).toBeInTheDocument()
+    expect(actions.querySelector('[data-tour="ct-presets"] [data-slot="views-menu-stub"]')).not.toBeNull()
     expect(within(actions).getByRole('link', { name: /csv/i })).toHaveAttribute('href', '/api/certificates/export.csv')
   })
 })
