@@ -119,6 +119,16 @@ describe('QuickMaintenanceAction — akış', () => {
     expect(api.monitoring.maintenance.quick).toHaveBeenCalledTimes(1)
   })
 
+  it('StrictMode (geliştirme sunucusu): başlatma yanıtı uygulanır — pencere kapanır, onChanged çağrılır', async () => {
+    const onChanged = vi.fn()
+    render(<QuickMaintenanceAction target={TARGET} teamId={5} onChanged={onChanged} />, { reactStrictMode: true })
+    const dlg = await pickPreset(60)
+    fireEvent.click(dlg.querySelector('[data-slot="quick-maintenance-start"]'))
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(api.monitoring.maintenance.quick).toHaveBeenCalledTimes(1)
+  })
+
   it('önizleme can_start false → başlat kilitli + sunucu metni; izin nedeni kendi metni', async () => {
     api.monitoring.maintenance.quickPreview.mockResolvedValue(okPreview({ can_start: false, reason: 'scope', message: 'Bu hedef başka takımın: https://a.example.com' }))
     render(<QuickMaintenanceAction target={TARGET} teamId={5} />)
