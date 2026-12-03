@@ -114,6 +114,22 @@ describe('TimedPauseAction — etkin izleme', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
+  it('duraklatıldı ama plan kurulamadı (409 PAUSE_PLAN_NOT_SET) → sunucunun cümlesi pencerede, kart duraklatılmış olayını alır', async () => {
+    const seen = []
+    const h = (e) => seen.push(e.detail)
+    window.addEventListener(PAUSE_CHANGED_EVENT, h)
+    api.monitoring.pausePlans.schedule.mockResolvedValue({ success: false, status: 409, code: 'PAUSE_PLAN_NOT_SET',
+      error: 'İzleme duraklatıldı ama otomatik devam planı kurulamadı — elle devam ettirin ya da planı yeniden kurun.',
+      paused_now: true, active: false })
+    render(<TimedPauseAction type="HTTP" monitor={active} />)
+    const dlg = await pick('1h')
+    submit(dlg)
+    expect(await within(dlg).findByText(/duraklatıldı ama otomatik devam planı kurulamadı/)).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(seen).toEqual([{ type: 'http', id: 11, active: false }])
+    window.removeEventListener(PAUSE_CHANGED_EVENT, h)
+  })
+
   it('eski sunucu (405) → "bu sürümde yok" bandı ve gönder kilitli', async () => {
     api.monitoring.pausePlans.schedule.mockResolvedValue({ success: false, status: 405 })
     render(<TimedPauseAction type="HTTP" monitor={active} />)
@@ -190,9 +206,10 @@ describe('PausePlanNote', () => {
 })
 
 describe('PausePlanNote — başarısız devamın nedeni (inceleme 2026-12-03, ŞÜPHELİ-4)', () => {
-  it('FAILED planın sunucu nedeni kartta yazılır; nedensiz FAILED eski metni yazar; PLANNED neden göstermez', async () => {
+  it('FAILED planın neden KODU kartta kendi dilinde yazılır (ham kod / sınıf adı yok); nedensiz FAILED eski metni yazar; PLANNED neden göstermez', async () => {
     api.monitoring.pausePlans.list.mockResolvedValueOnce({ success: true, data: { items: [
-      { monitor_id: 21, resume_at: '2026-12-04T10:00:00', state: 'FAILED', last_error: 'HTTP 403' },
+      { monitor_id: 21, resume_at: '2026-12-04T10:00:00', state: 'FAILED', last_error: 'PERMISSION' },
+      { monitor_id: 24, resume_at: '2026-12-04T10:00:00', state: 'FAILED', last_error: 'NullPointerException' },
       { monitor_id: 22, resume_at: '2026-12-04T10:00:00', state: 'FAILED' },
       { monitor_id: 23, resume_at: '2026-12-04T10:00:00', state: 'PLANNED', last_error: 'eski' },
     ] } })
@@ -200,7 +217,11 @@ describe('PausePlanNote — başarısız devamın nedeni (inceleme 2026-12-03, �
     await waitFor(() => expect(container.querySelector('[data-slot="monitor-pause-plan"]')).not.toBeNull())
     const note = () => container.querySelector('[data-slot="monitor-pause-plan"]')
     expect(note().dataset.state).toBe('failed')
-    expect(note().textContent).toContain('HTTP 403')
+    expect(note().textContent).toMatch(/yetki reddedildi|permission refused/)
+    expect(note().textContent).not.toContain('PERMISSION')
+    rerender(<PausePlanNote type="HTTP" id={24} />)
+    expect(note().textContent).toMatch(/neden bilinmiyor|reason unknown/)
+    expect(note().textContent).not.toContain('NullPointerException')
     rerender(<PausePlanNote type="HTTP" id={22} />)
     expect(note().dataset.state).toBe('failed')
     expect(note().textContent).not.toMatch(/\(\)|undefined|null/)
