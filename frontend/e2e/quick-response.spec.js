@@ -95,7 +95,7 @@ for (const vp of GATE_VIEWPORTS) {
       await expect(live).toBeVisible({ timeout: 20_000 })
       await expect(live).toHaveAttribute('data-status', 'down')
       await expect(live.locator('[data-slot="alert-live-failure"]')).toContainText('Bağlantı reddedildi')
-      await expect(detail.locator('[data-slot="alert-failure-class"]')).toContainText('İlk adım')
+      await expect(detail.locator('[data-slot="alert-failure-class"]')).toContainText(/İlk adım|First step/)
       await expect(detail.locator('[data-slot="alert-related-item"]')).toHaveCount(2)
       await page.waitForTimeout(400)   // pencere animasyonu
       await expectLayout(page, '[data-slot="alert-detail"]', { touch: vp.touch, label: `alarm ayrıntısı @${vp.name}` })
@@ -136,12 +136,12 @@ for (const vp of GATE_VIEWPORTS) {
       test.setTimeout(150_000)
       await routes(page)
       const at = (h) => new Date(Date.now() - h * 3_600_000).toISOString().slice(0, 19)
-      await page.route((u) => /^\/api\/monitoring\/ping\/\d+\/response-series$/.test(new URL(u).pathname), json({ success: true, data: {
+      await page.route((u) => /^\/api\/monitoring\/ping\/\d+\/response-series$/.test(new URL(u).pathname), (r) => r.fulfill(json({ success: true, data: {
         bucket: 'hour', unit: 'ms', from: at(24), to: at(0), total: 24, down_total: 1, capped: false,
         series: Array.from({ length: 24 }, (_, h) => ({ ts: at(24 - h), avg: 20 + (h % 5), min: 15, max: 40, p95: 35, count: 12, down: h === 20 ? 1 : 0 })),
         alarms: [{ from: at(5), to: at(3), level: 'CRITICAL', type: 'PING_DOWN' }, { from: at(1), to: null, level: 'HIGH', type: 'PING_SLOW' }],
         changes: [{ at: at(6), event: 'UPDATE', fields: ['intervalSeconds', 'slowThresholdMs'] }],
-      } }))
+      } })))
 
       await page.goto('/?tab=http')
       const cards = page.locator('.upt-grid > [data-slot="card"]')

@@ -116,6 +116,17 @@ describe('AlertLiveCard', () => {
     expect(onChecked).toHaveBeenCalledTimes(1)
   })
 
+  it('StrictMode (geliştirme sunucusu): bağla-çöz-bağla sonrası yanıt uygulanır, düğme "kontrol ediliyor"da kalmaz', async () => {
+    const onChecked = vi.fn()
+    api.monitoring.triggerHttpCheck.mockResolvedValueOnce({ success: true })
+    render(<AlertLiveCard alert={ALERT} extra={extra()} onChecked={onChecked} />, { reactStrictMode: true })
+    const btn = document.querySelector('[data-slot="alert-live-check"]')
+    fireEvent.click(btn)
+    await waitFor(() => expect(onChecked).toHaveBeenCalledTimes(1))
+    expect(document.querySelector('[data-slot="alert-live-result"]').getAttribute('data-ok')).toBe('true')
+    expect(document.querySelector('[data-slot="alert-live-check"]').disabled).toBe(false)
+  })
+
   it('çift tıklama tek istek', async () => {
     let done
     api.monitoring.triggerHttpCheck.mockReturnValueOnce(new Promise((r) => { done = r }))
