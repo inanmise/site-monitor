@@ -2196,6 +2196,21 @@ public class AdminController {
     }
 
     /**
+     * Webhook türü (İ3 §3, 2026-12-03): {@code TEAMS | TEAMS_WORKFLOW | SLACK} (büyük/küçük harf serbest) ya da boş. Saklı değer
+     * aynen geri gelirse (eski / el yazısı tür) dokunulmaz — değişmeyen alan yeniden doğrulanmaz; başka değer 400.
+     */
+    static String normalizeWebhookType(Object raw, String stored) {
+        if (raw == null) return null;
+        String v = String.valueOf(raw).trim();
+        if (v.isEmpty()) return null;
+        if (stored != null && v.equals(stored)) return stored;
+        for (String t : com.sitemonitor.service.WebhookService.TYPES) if (t.equalsIgnoreCase(v)) return t;
+        throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("webhook_type", com.sitemonitor.util.Msg.t(
+                "Webhook türü geçersiz. Teams, Teams Workflows ya da Slack seçin.",
+                "The webhook type is invalid. Choose Teams, Teams Workflows or Slack."));
+    }
+
+    /**
      * Eskalasyon kişisinin webhook'una TEST mesajı (2026-09-20): yanlış URL ilk kritik alarmda değil kurulumda
      * yakalansın. Sonuç notification_log'a yazılır (trigger WEBHOOK_TEST) → "son teslimat" sütunu güncellenir.
      */
@@ -2217,8 +2232,8 @@ public class AdminController {
         String status;
         String error = null;
         try {
-            webhookService.send(c.getWebhookType(), c.getWebhookUrl(), title, message, "INFO");
-            status = "SENT";
+            status = com.sitemonitor.service.WebhookService.statusOf(
+                    webhookService.send(c.getWebhookType(), c.getWebhookUrl(), title, message, "INFO"));
         } catch (Exception e) {
             error = e.getMessage();
             status = "FAILED: " + error;
@@ -2242,7 +2257,10 @@ public class AdminController {
         auditService.recordAction("CONTACT_WEBHOOK_TEST", session, "ESCALATION_CONTACT", String.valueOf(id), c.getName(),
                 AuditDetail.of("webhook_type", c.getWebhookType(), "status", status));
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put("status", "SENT".equals(status) ? "SENT" : "FAILED");
+        // İ3 §3 (2026-12-03): 202 = uç isteği kuyruğa aldı ama kanala teslim doğrulanamadı (Teams Workflows) — "ACCEPTED".
+        boolean accepted = status != null && status.startsWith(com.sitemonitor.service.WebhookService.STATUS_ACCEPTED_PREFIX);
+        data.put("status", "SENT".equals(status) ? "SENT" : accepted ? "ACCEPTED" : "FAILED");
+        data.put("accepted", accepted);
         data.put("error", error);
         data.put("target", com.sitemonitor.service.WebhookService.maskUrl(c.getWebhookUrl()));
         return ok(Map.of("data", data));
@@ -2272,7 +2290,9 @@ public class AdminController {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("at", n.getSentAt());
             String ws = n.getWebhookStatus() == null ? "" : n.getWebhookStatus();
-            m.put("status", ws.startsWith("FAILED") ? "FAILED" : ws);
+            // İ3 §3: 202 kabulü ham metinle değil "ACCEPTED" sınıfıyla (ekran "teslim doğrulanamadı" der)
+            m.put("status", ws.startsWith("FAILED") ? "FAILED"
+                    : ws.startsWith(com.sitemonitor.service.WebhookService.STATUS_ACCEPTED_PREFIX) ? "ACCEPTED" : ws);
             m.put("detail", ws.startsWith("FAILED: ") ? ws.substring(8) : null);
             m.put("trigger", n.getTrigger());
             out.put(n.getRecipientEmail().trim().toLowerCase(java.util.Locale.ROOT), m);
@@ -2399,7 +2419,7 @@ public class AdminController {
         // Webhook yalnız gövdede varsa yazılır (2026-11-13 hata taraması: değişen-alan gövdesi açık formun gönderilmeyen
         // alanını null'a çevirmesin). Silmek için açıkça null gönderilir.
         if (body.containsKey("webhook_url")) c.setWebhookUrl((String) body.get("webhook_url"));
-        if (body.containsKey("webhook_type")) c.setWebhookType((String) body.get("webhook_type"));
+        if (body.containsKey("webhook_type")) c.setWebhookType(normalizeWebhookType(body.get("webhook_type"), c.getWebhookType()));
         Object active = body.get("active");
         c.setActive(active instanceof Boolean ? (Boolean) active : (c.getActive() != null ? c.getActive() : true));
         // Zamana bağlı eskalasyon adımı (2026-10-01, opt-in): anahtar GÖNDERİLMEZSE dokunulmaz (eski istemci / form gecikmesiz

@@ -747,6 +747,31 @@ class EscalationServiceTest {
                 .allSatisfy(st -> assertThat(st).startsWith("FAILED"));
     }
 
+    @Test
+    @DisplayName("İ3 §3: Workflows 202 kabulü günlüğe 'ACCEPTED: 202 …' olarak yazılır — yeşil 'SENT' DEĞİL")
+    void processResults_webhookAccepted202_recordsAcceptedNotSent() {
+        String domain = "webhook-202.example.com";
+        EscalationContact c = contact("dev@test.com", "TECH", "WARNING");
+        c.setWebhookUrl("https://prod-1.westeurope.logic.azure.com/workflows/x");
+        c.setWebhookType("TEAMS_WORKFLOW");
+        when(contactRepo.findByTeamIdAndMinAlertLevelAndActiveTrue(OWNER, "WARNING")).thenReturn(List.of(c));
+        when(alertEventRepo.findOpenAlert(domain, "EXPIRY")).thenReturn(Optional.empty());
+        when(alertEventRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(webhookService.send(any(), any(), any(), any(), any())).thenReturn(WebhookService.STATUS_ACCEPTED);
+
+        service.processResults(List.of(expiryResult(domain, 25, true)));
+
+        verify(webhookService).send(eq("TEAMS_WORKFLOW"), eq("https://prod-1.westeurope.logic.azure.com/workflows/x"),
+                anyString(), anyString(), eq("WARNING"));
+        ArgumentCaptor<NotificationLog> captor = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(notificationLogRepo, atLeastOnce()).save(captor.capture());
+        List<String> webhookStatuses = captor.getAllValues().stream()
+                .map(NotificationLog::getWebhookStatus)
+                .filter(st -> st != null && !"SKIPPED".equals(st))
+                .toList();
+        assertThat(webhookStatuses).containsExactly(WebhookService.STATUS_ACCEPTED);
+    }
+
     // ── Alıcı politikası (prod kapısı 2026-09-25, O-1) ─────────────────────────────────────────
     // "WARNING yalnız takım" kuralı yalnız tip listesine bakıyordu: PING_SLOW ve bağımsız Port/DNS
     // izlemelerinin WARNING alarmı, takımda kontak yoksa GLOBAL eskalasyon kontaklarına gidiyordu.

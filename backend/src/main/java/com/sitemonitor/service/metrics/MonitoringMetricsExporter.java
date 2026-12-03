@@ -121,10 +121,11 @@ public class MonitoringMetricsExporter {
             + "WHEN email_status LIKE 'FAILED%' THEN 'FAILED' WHEN email_status LIKE 'SKIPPED%' THEN 'SKIPPED' "
             + "WHEN email_status LIKE 'QUEUED%' THEN 'QUEUED' ELSE 'OTHER' END AS st "
             + "FROM notification_logs WHERE sent_at >= ?) x GROUP BY trg, st";
+    /** Webhook: 202 ile kabul edilen ({@code ACCEPTED…}, Teams Workflows — İ3 §3) "kuyrukta" sınıfına girer (teslime verildi, sonuç bilinmiyor). */
     static final String SQL_NOTIFY_WEBHOOK = "SELECT 'webhook', trg, st, COUNT(*) FROM (SELECT trigger AS trg, "
             + "CASE WHEN webhook_status IS NULL OR webhook_status = '' THEN 'NONE' WHEN webhook_status LIKE 'SENT%' THEN 'SENT' "
             + "WHEN webhook_status LIKE 'FAILED%' THEN 'FAILED' WHEN webhook_status LIKE 'SKIPPED%' THEN 'SKIPPED' "
-            + "WHEN webhook_status LIKE 'QUEUED%' THEN 'QUEUED' ELSE 'OTHER' END AS st "
+            + "WHEN webhook_status LIKE 'QUEUED%' OR webhook_status LIKE 'ACCEPTED%' THEN 'QUEUED' ELSE 'OTHER' END AS st "
             + "FROM notification_logs WHERE sent_at >= ?) x GROUP BY trg, st";
     static final String SQL_PUSH_24H = "SELECT status, COUNT(*) FROM user_push_deliveries WHERE created_at >= ? GROUP BY status";
     static final String SQL_PUSH_PENDING = "SELECT COUNT(*) FROM user_push_deliveries WHERE status = 'PENDING'";

@@ -5045,7 +5045,7 @@ public class MonitoringController {
      */
     private static final String[] HTTP_EXTRA_FIELDS = {
             "requestBody", "requestContentType", "basicAuthUser", "basicAuthPassEnc", "customHeadersEnc",
-            "slowResponseEnabled", "slowThresholdMs", "jsonPath", "jsonExpected" };
+            "slowResponseEnabled", "slowThresholdMs", "jsonPath", "jsonExpected", "rulesJson", "ruleLogic" };
     private static final String[] HTTP_FIELDS = java.util.stream.Stream.concat(
             java.util.Arrays.stream(MON_FIELDS), java.util.Arrays.stream(HTTP_EXTRA_FIELDS)).toArray(String[]::new);
 
@@ -5111,6 +5111,58 @@ public class MonitoringController {
         if (err == null && body.get("slowThresholdMs") instanceof Number n) err = HttpRequestRules.validateSlowThreshold(n.intValue());
         if (err == null) err = HttpRequestRules.validateJsonWithMethod(method, jsonPath);
         return err;
+    }
+
+    /**
+     * API doğrulama kuralları (İ3 §15) — gövdede {@code rules} VARSA sıkı ayrıştırılır (400 {@code rules[N].<alan>}),
+     * yoksa {@code null} (eski istemci: kurallara dokunulmaz). {@code ruleLogic} aynı kurala uyar.
+     */
+    private static List<com.sitemonitor.service.http.HttpApiRules.Rule> requestApiRules(Map<String, Object> body) {
+        if (!body.containsKey("rules")) return null;
+        Object raw = body.get("rules");
+        return raw == null ? List.of() : com.sitemonitor.service.http.HttpApiRules.parseRequest(raw);
+    }
+
+    /**
+     * Kaydedilecek ETKİN JSON yolu — gövdede kural listesi varsa onun eski alanlara aynası (tek JSON EQ / EXISTS kuralı),
+     * yoksa {@link #effectiveJsonPath}.
+     */
+    private static String effectiveHttpJsonPath(Map<String, Object> body, List<com.sitemonitor.service.http.HttpApiRules.Rule> rules,
+                                                String logic, String current) {
+        if (rules == null) return effectiveJsonPath(body, current);
+        var mirror = com.sitemonitor.service.http.HttpApiRules.legacyMirror(rules, logic);
+        return mirror == null ? null : mirror.path();
+    }
+
+    /** Kural listesinin yöntemle uyumu (HEAD'de gövde isteyen kural yok) — uyumsuzsa 400 alan {@code rules}. */
+    private static void requireRulesFitMethod(String method, List<com.sitemonitor.service.http.HttpApiRules.Rule> rules) {
+        String err = com.sitemonitor.service.http.HttpApiRules.validateWithMethod(method, rules);
+        if (err != null) throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("rules", err);
+    }
+
+    /**
+     * Kuralları uygular: tek JSON EQ / EXISTS kuralı ESKİ iki alana normalleşir ({@code rules_json} boş — eski pod da aynı
+     * kararı verir); gerçek liste {@code rules_json}'a yazılır ve eski iki alan boşalır; boş liste ikisini de temizler.
+     * {@code rules} anahtarı yoksa yalnız {@code ruleLogic} (gelmişse) güncellenir.
+     */
+    private static void applyHttpApiRules(HttpMonitor m, List<com.sitemonitor.service.http.HttpApiRules.Rule> rules, String logic) {
+        if (rules == null) {
+            if (logic != null && m.getRulesJson() != null) m.setRuleLogic(com.sitemonitor.service.http.HttpApiRules.LOGIC_OR.equals(logic) ? logic : null);
+            return;
+        }
+        String eff = logic != null ? logic : com.sitemonitor.service.http.HttpApiRules.effectiveLogic(m.getRuleLogic());
+        var mirror = com.sitemonitor.service.http.HttpApiRules.legacyMirror(rules, eff);
+        if (rules.isEmpty() || mirror != null) {
+            m.setRulesJson(null);
+            m.setRuleLogic(null);
+            m.setJsonPath(mirror == null ? null : mirror.path());
+            m.setJsonExpected(mirror == null ? null : mirror.expected());
+            return;
+        }
+        m.setRulesJson(com.sitemonitor.service.http.HttpApiRules.toJson(rules));
+        m.setRuleLogic(com.sitemonitor.service.http.HttpApiRules.LOGIC_OR.equals(eff) ? eff : null);
+        m.setJsonPath(null);
+        m.setJsonExpected(null);
     }
 
     private static String strOrNull(Object v) { return v == null ? null : v.toString(); }
@@ -5182,10 +5234,14 @@ public class MonitoringController {
         guardSharedNotificationFields(session, teamId, body, new com.sitemonitor.model.HttpMonitor());
         String url = MonitorUrls.normalize(body.get("url").toString());   // şemasız girdiye https:// eklenir
         if (!MonitorUrls.isCheckable(url)) return badRequest(INVALID_URL_MSG);
+        // API doğrulama kuralları (İ3 §15) — gövdede yoksa null (eski istemci; davranış birebir)
+        List<com.sitemonitor.service.http.HttpApiRules.Rule> apiRules = requestApiRules(body);
+        String apiLogic = com.sitemonitor.service.http.HttpApiRules.parseLogic(body.get("ruleLogic"));
         {   // gelişmiş istek alanları (2026-10-01) — yalnız gövdede gelenler sınanır; eklentisiz gövdede hiçbir şey değişmez
             String advErr = validateHttpAdvanced(body, SessionScope.isGlobalAdmin(session),
-                    normalizeHttpMethod(body.get("method")), effectiveJsonPath(body, null));
+                    normalizeHttpMethod(body.get("method")), effectiveHttpJsonPath(body, apiRules, apiLogic, null));
             if (advErr != null) return badRequest(advErr);
+            requireRulesFitMethod(normalizeHttpMethod(body.get("method")), apiRules);
         }
         if (httpMonitorRepo.existsDuplicate(url, teamId, null))           // mükerrer kontrolü normalize edilmiş değerle
             return badRequest("Bu URL bu takımda zaten izleniyor; mükerrer HTTP monitörü oluşturulamaz.");
@@ -5212,6 +5268,7 @@ public class MonitoringController {
         if (body.get("recoveryIntervalSeconds") != null) m.setRecoveryIntervalSeconds(clampInterval(((Number) body.get("recoveryIntervalSeconds")).intValue()));
         applyHttpFeatureFields(m, body);
         applyHttpAdvancedFields(m, body, session);
+        applyHttpApiRules(m, apiRules, apiLogic);
         m.setCreatedAt(now);
         m.setUpdatedAt(now);
         HttpMonitor saved = httpMonitorRepo.save(m);
@@ -5233,11 +5290,17 @@ public class MonitoringController {
         return httpMonitorRepo.findById(id).map(m -> {
             if (!canOperateTeam(session, m.getTeamId())) throw new SecurityException("Bu takımın izlemesini düzenleyemezsiniz");
             guardSharedNotificationFields(session, m.getTeamId(), body, m);   // paylaşım bildirim yönlendirmesini değiştirmez
+            // API doğrulama kuralları (İ3 §15) — gövdede yoksa null (kayıtlı kurallar korunur)
+            List<com.sitemonitor.service.http.HttpApiRules.Rule> apiRules = requestApiRules(body);
+            String apiLogic = com.sitemonitor.service.http.HttpApiRules.parseLogic(body.get("ruleLogic"));
             {   // gelişmiş istek alanları (2026-10-01) — hiçbir şeye dokunmadan ÖNCE; eklentisiz gövdede no-op
                 String effMethod = body.get("method") != null ? normalizeHttpMethod(body.get("method")) : m.getMethod();
                 String advErr = validateHttpAdvanced(body, SessionScope.isGlobalAdmin(session), effMethod,
-                        effectiveJsonPath(body, m.getJsonPath()));
+                        effectiveHttpJsonPath(body, apiRules, apiLogic, m.getJsonPath()));
                 if (advErr != null) return badRequest(advErr);
+                // yöntem değişip kayıtlı gövde-kuralı HEAD'e düşmesin: etkin liste = gövdedeki ya da kayıtlı
+                requireRulesFitMethod(effMethod, apiRules != null ? apiRules
+                        : com.sitemonitor.service.http.HttpApiRules.readStored(m.getRulesJson()));
             }
             boolean slowWasOn = Boolean.TRUE.equals(m.getSlowResponseEnabled());
             if (body.get("name")            != null) m.setName((String) body.get("name"));
@@ -5265,6 +5328,7 @@ public class MonitoringController {
             if (body.get("recoveryIntervalSeconds") != null) m.setRecoveryIntervalSeconds(clampInterval(((Number) body.get("recoveryIntervalSeconds")).intValue()));
             applyHttpFeatureFields(m, body);
             applyHttpAdvancedFields(m, body, session);
+            applyHttpApiRules(m, apiRules, apiLogic);
             // Yavaş yanıt alarmı KAPATILDIYSA (açık→kapalı) bu izlemenin açık HTTP_SLOW olayı sessizce kapanır: kapalı izleme
             // sweep'te yavaşlık kalemi üretmez (bugünkü davranış korunsun diye), yani kurtarma yolu onu kapatamazdı.
             if (slowWasOn && !Boolean.TRUE.equals(m.getSlowResponseEnabled())) {
@@ -5402,9 +5466,12 @@ public class MonitoringController {
         // Gelişmiş istek alanları (2026-10-01): kayıtla AYNI doğrulama; deneme YALNIZ formda yazılı değerleri kullanır
         // (kayıtlı parola/başlık okunmaz — Sayfa Hızı denemesiyle aynı). Alan yoksa istek eskisinin birebir aynısı.
         boolean admin = SessionScope.isGlobalAdmin(session);
-        String advErr = validateHttpAdvanced(body, admin, method, effectiveJsonPath(body, null));
+        List<com.sitemonitor.service.http.HttpApiRules.Rule> apiRules = requestApiRules(body);
+        String apiLogic = com.sitemonitor.service.http.HttpApiRules.parseLogic(body.get("ruleLogic"));
+        String advErr = validateHttpAdvanced(body, admin, method, effectiveHttpJsonPath(body, apiRules, apiLogic, null));
         if (advErr != null) return badRequest(advErr);
-        HttpRequestOptions opts = testHttpOptions(body, admin);
+        requireRulesFitMethod(method, apiRules);
+        HttpRequestOptions opts = testHttpOptions(body, admin, apiRules, apiLogic);
         com.sitemonitor.service.ProxyPolicyService.Decision pd = proxyDecision(url, body.get("useProxy"));
         // N1: oturum başına tek eşzamanlı test — istek iş parçacığı havuzu tek oturumca tüketilemesin.
         String slot = testSlot(session, "http");
@@ -5436,14 +5503,29 @@ public class MonitoringController {
 
     /** Form denemesi için seçenekler — yalnız gövdede yazılı değerler (sırlar düz gelir, hiçbir yere yazılmaz). */
     private static HttpRequestOptions testHttpOptions(Map<String, Object> body, boolean admin) {
+        return testHttpOptions(body, admin, null, null);
+    }
+
+    /** Form denemesi — kural listesi (İ3 §15) gövdede varsa o değerlendirilir: tek JSON kuralı eski iki alana aynalanır. */
+    private static HttpRequestOptions testHttpOptions(Map<String, Object> body, boolean admin,
+                                                      List<com.sitemonitor.service.http.HttpApiRules.Rule> rules, String logic) {
+        String jsonPath = effectiveJsonPath(body, null);
+        String jsonExpected = blank(body.get("jsonExpected")) ? null : body.get("jsonExpected").toString().trim();
+        com.sitemonitor.service.http.HttpApiRules.RuleSet set = null;
+        if (rules != null) {
+            String eff = logic != null ? logic : com.sitemonitor.service.http.HttpApiRules.LOGIC_AND;
+            var mirror = com.sitemonitor.service.http.HttpApiRules.legacyMirror(rules, eff);
+            jsonPath = mirror == null ? null : mirror.path();
+            jsonExpected = mirror == null ? null : mirror.expected();
+            if (mirror == null && !rules.isEmpty()) set = new com.sitemonitor.service.http.HttpApiRules.RuleSet(rules, eff);
+        }
         HttpRequestOptions o = new HttpRequestOptions(
                 admin ? strOrNull(body.get("customHeaders")) : null,
                 blank(body.get("basicAuthUser")) ? null : body.get("basicAuthUser").toString().trim(),
                 strOrNull(body.get("basicAuthPass")),
                 strOrNull(body.get("requestBody")),
                 blank(body.get("requestContentType")) ? null : body.get("requestContentType").toString().trim(),
-                effectiveJsonPath(body, null),
-                blank(body.get("jsonExpected")) ? null : body.get("jsonExpected").toString().trim());
+                jsonPath, jsonExpected, set);
         return o.isEmpty() ? HttpRequestOptions.NONE : o;
     }
 
@@ -5554,6 +5636,10 @@ public class MonitoringController {
         item.put("slow_threshold_ms",     m.getSlowThresholdMs());
         item.put("json_path",             m.getJsonPath());
         item.put("json_expected",         m.getJsonExpected());
+        // API doğrulama kuralları (İ3 §15): ETKİN liste — kayıtlı kurallar, yoksa eski tek JSON alanından türetilen kural
+        item.put("rules", com.sitemonitor.service.http.HttpApiRules.toApi(
+                com.sitemonitor.service.http.HttpApiRules.effective(m.getRulesJson(), m.getJsonPath(), m.getJsonExpected())));
+        item.put("rule_logic", com.sitemonitor.service.http.HttpApiRules.effectiveLogic(m.getRuleLogic()));
         item.put("slow_alarm",            slowAlarm != null);
         item.put("active_alarm",       openAlarm != null);
         item.put("alarm_level",        openAlarm != null ? openAlarm.getAlertLevel() : null);
@@ -5562,7 +5648,8 @@ public class MonitoringController {
             // JSON doğrulaması (2026-10-01): yanıt GELDİ (durum kodu var) ama gövde doğrulanamadı → "down" + neden; "error"
             // yalnız yanıt hiç gelmediğinde (bugüne dek her hata satırında durum kodu boştu — eski satırlar aynı okunur).
             boolean jsonFail = latest.getError() != null
-                    && latest.getError().startsWith(com.sitemonitor.service.http.JsonAssertion.FAIL_PREFIX);
+                    && (latest.getError().startsWith(com.sitemonitor.service.http.JsonAssertion.FAIL_PREFIX)
+                        || latest.getError().startsWith(com.sitemonitor.service.http.HttpApiRules.FAIL_PREFIX));
             item.put("status",      latest.getError() != null && !(jsonFail && latest.getHttpStatus() != null) ? "error"
                                     : (Boolean.TRUE.equals(latest.getOk()) ? "up" : "down"));
             item.put("ok",          latest.getOk());

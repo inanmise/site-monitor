@@ -11320,4 +11320,93 @@ class MonitoringControllerTest {
                     .andExpect(jsonPath("$.data[0].change_baseline.source").value("AUTO"));
         }
     }
+
+    // ── İ3 §15 (2026-12-03): HTTP API doğrulama kuralları ─────────────────────────────────────────────
+    @org.junit.jupiter.api.Nested
+    class HttpApiRulesI3 {
+        private org.mockito.ArgumentCaptor<com.sitemonitor.model.HttpMonitor> saveCaptor() {
+            when(httpMonitorRepo.existsDuplicate(anyString(), any(), any())).thenReturn(false);
+            when(httpMonitorRepo.save(any(com.sitemonitor.model.HttpMonitor.class)))
+                    .thenAnswer(a -> { com.sitemonitor.model.HttpMonitor h = a.getArgument(0); if (h.getId() == null) h.setId(77L); return h; });
+            return org.mockito.ArgumentCaptor.forClass(com.sitemonitor.model.HttpMonitor.class);
+        }
+
+        @Test
+        @DisplayName("POST /http: kural listesi rules_json'a yazılır, eski iki alan boş; yanıt etkin listeyi döner")
+        void create_rulesList_persisted() throws Exception {
+            var cap = saveCaptor();
+            mvc.perform(post("/api/monitoring/http").session(session("ADMIN"))
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content("{\"groupName\":\"G\",\"tags\":\"t\",\"url\":\"https://api.example.com/h\",\"teamId\":3,"
+                            + "\"ruleLogic\":\"OR\",\"rules\":[{\"kind\":\"JSON\",\"path\":\"$.status\",\"op\":\"EQ\",\"value\":\"UP\"},"
+                            + "{\"kind\":\"HEADER\",\"name\":\"X-Cache\"}]}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.rules.length()").value(2))
+                    .andExpect(jsonPath("$.data.rules[1].kind").value("HEADER"))
+                    .andExpect(jsonPath("$.data.rule_logic").value("OR"));
+            verify(httpMonitorRepo).save(cap.capture());
+            assertThat(cap.getValue().getRulesJson()).contains("X-Cache");
+            assertThat(cap.getValue().getRuleLogic()).isEqualTo("OR");
+            assertThat(cap.getValue().getJsonPath()).isNull();
+        }
+
+        @Test
+        @DisplayName("POST /http: tek JSON = kuralı eski iki alana normalleşir (rules_json boş — eski pod aynı kararı verir)")
+        void create_singleJsonRule_mirroredToLegacy() throws Exception {
+            var cap = saveCaptor();
+            mvc.perform(post("/api/monitoring/http").session(session("ADMIN"))
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content("{\"groupName\":\"G\",\"tags\":\"t\",\"url\":\"https://api.example.com/h\",\"teamId\":3,"
+                            + "\"rules\":[{\"kind\":\"JSON\",\"path\":\"$.status\",\"op\":\"EQ\",\"value\":\"UP\"}]}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.rules[0].op").value("EQ"));
+            verify(httpMonitorRepo).save(cap.capture());
+            assertThat(cap.getValue().getRulesJson()).isNull();
+            assertThat(cap.getValue().getJsonPath()).isEqualTo("$.status");
+            assertThat(cap.getValue().getJsonExpected()).isEqualTo("UP");
+        }
+
+        @Test
+        @DisplayName("POST /http: geçersiz kural 400 alan rules[N].value; HEAD + JSON kuralı 400 alan rules; kayıt yok")
+        void create_invalid_400_withField() throws Exception {
+            saveCaptor();
+            mvc.perform(post("/api/monitoring/http").session(session("ADMIN"))
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content("{\"groupName\":\"G\",\"tags\":\"t\",\"url\":\"https://api.example.com/h\",\"teamId\":3,"
+                            + "\"rules\":[{\"kind\":\"HEADER\",\"name\":\"X\"},{\"kind\":\"JSON\",\"path\":\"$.a\",\"op\":\"LT\",\"value\":\"hızlı\"}]}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.field").value("rules[1].value"));
+            mvc.perform(post("/api/monitoring/http").session(session("ADMIN"))
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content("{\"groupName\":\"G\",\"tags\":\"t\",\"url\":\"https://api.example.com/h\",\"teamId\":3,\"method\":\"HEAD\","
+                            + "\"rules\":[{\"kind\":\"SIZE\",\"max\":100},{\"kind\":\"HEADER\",\"name\":\"X\"}]}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.field").value("rules"));
+            verify(httpMonitorRepo, never()).save(any(com.sitemonitor.model.HttpMonitor.class));
+        }
+
+        @Test
+        @DisplayName("PUT /http: rules anahtarı yoksa kayıtlı kurallar korunur; yöntem HEAD'e dönerken gövde kuralı 400; boş liste temizler")
+        void update_rulesKeptRejectedCleared() throws Exception {
+            com.sitemonitor.model.HttpMonitor m = new com.sitemonitor.model.HttpMonitor();
+            m.setId(8L); m.setUrl("https://api.example.com/h"); m.setTeamId(1L); m.setGroupName("G"); m.setTags("t"); m.setActive(true);
+            m.setRulesJson("[{\"kind\":\"SIZE\",\"op\":\"RANGE\",\"max\":100},{\"kind\":\"HEADER\",\"name\":\"X\",\"op\":\"EXISTS\"}]");
+            when(httpMonitorRepo.findById(8L)).thenReturn(Optional.of(m));
+            when(httpMonitorRepo.save(any(com.sitemonitor.model.HttpMonitor.class))).thenAnswer(a -> a.getArgument(0));
+            mvc.perform(put("/api/monitoring/http/8").session(session("ADMIN"))
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"name\":\"yeni\"}"))
+                    .andExpect(status().isOk());
+            assertThat(m.getRulesJson()).contains("SIZE");
+            mvc.perform(put("/api/monitoring/http/8").session(session("ADMIN"))
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"method\":\"HEAD\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.field").value("rules"));
+            mvc.perform(put("/api/monitoring/http/8").session(session("ADMIN"))
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{\"rules\":[]}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.rules.length()").value(0));
+            assertThat(m.getRulesJson()).isNull();
+            assertThat(m.getJsonPath()).isNull();
+        }
+    }
 }

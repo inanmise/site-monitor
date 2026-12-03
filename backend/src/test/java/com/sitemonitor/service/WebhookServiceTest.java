@@ -312,4 +312,105 @@ class WebhookServiceTest {
         service.sendTeams("http://localhost/hook", "T", "M", "FF0000");
         verify(httpClient, atLeastOnce()).send(any(), any());
     }
+
+    // ── İ3 §3 (2026-12-03): Teams Workflows (Adaptive Card) + 202 dürüstlüğü ─────────────────────────────
+
+    @Test
+    @DisplayName("İ3: TEAMS_WORKFLOW → message zarfında Adaptive Card 1.4 (başlık kabı seviye renginde, FactSet, paragraflar, rehber vurgulu)")
+    void workflowPayload_adaptiveCardShape() throws Exception {
+        String msg = "İlk paragraf.\n\nİkinci paragraf.\n\n" + com.sitemonitor.service.mail.RunbookNote.TITLE + ": sunucuyu yeniden başlat";
+        String status = service.send("TEAMS_WORKFLOW", "http://localhost/workflows/x", "Başlık", msg, "CRITICAL");
+        assertThat(status).isEqualTo(WebhookService.STATUS_SENT);
+        tools.jackson.databind.JsonNode root = new ObjectMapper().readTree(sentBody());
+        assertThat(root.path("type").asString()).isEqualTo("message");
+        tools.jackson.databind.JsonNode att = root.path("attachments").get(0);
+        assertThat(att.path("contentType").asString()).isEqualTo("application/vnd.microsoft.card.adaptive");
+        assertThat(att.has("contentUrl")).isTrue();
+        tools.jackson.databind.JsonNode card = att.path("content");
+        assertThat(card.path("type").asString()).isEqualTo("AdaptiveCard");
+        assertThat(card.path("version").asString()).isEqualTo("1.4");
+        tools.jackson.databind.JsonNode body = card.path("body");
+        assertThat(body.get(0).path("type").asString()).isEqualTo("Container");
+        assertThat(body.get(0).path("style").asString()).isEqualTo("attention");
+        assertThat(body.get(0).path("items").get(0).path("text").asString()).isEqualTo("Başlık");
+        assertThat(body.get(1).path("type").asString()).isEqualTo("FactSet");
+        assertThat(body.get(1).path("facts").get(0).path("value").asString()).isEqualTo("KRİTİK");
+        assertThat(body.get(2).path("text").asString()).isEqualTo("İlk paragraf.");
+        assertThat(body.get(3).path("text").asString()).isEqualTo("İkinci paragraf.");
+        assertThat(body.get(4).path("style").asString()).isEqualTo("emphasis");
+        assertThat(body.get(4).path("items").get(0).path("text").asString()).startsWith(com.sitemonitor.service.mail.RunbookNote.TITLE);
+        assertThat(sentBody()).doesNotContain("MessageCard").doesNotContain("themeColor");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "CRITICAL, attention, KRİTİK",
+        "HIGH,     warning,   YÜKSEK",
+        "WARNING,  warning,   UYARI",
+        "INFO,     good,      BİLGİ",
+        "RESOLVED, accent,    RESOLVED",
+    })
+    @DisplayName("İ3: Adaptive Card seviye → kap stili + FactSet sözcüğü")
+    void workflowPayload_levelStyle(String level, String style, String word) {
+        var p = WebhookService.buildWorkflowPayload("T", "M", level);
+        @SuppressWarnings("unchecked")
+        var card = (java.util.Map<String, Object>) ((java.util.Map<String, Object>) ((java.util.List<Object>) p.get("attachments")).get(0)).get("content");
+        @SuppressWarnings("unchecked")
+        var body = (java.util.List<java.util.Map<String, Object>>) card.get("body");
+        assertThat(body.get(0).get("style")).isEqualTo(style);
+        assertThat(body.get(1).toString()).contains(word);
+    }
+
+    @Test
+    @DisplayName("İ3: Adaptive Card metin ve paragraf tavanı (Teams ileti sınırı)")
+    void workflowPayload_capped() {
+        String huge = ("x".repeat(50) + "\n\n").repeat(200);
+        var p = WebhookService.buildWorkflowPayload("T", huge, "HIGH");
+        @SuppressWarnings("unchecked")
+        var card = (java.util.Map<String, Object>) ((java.util.Map<String, Object>) ((java.util.List<Object>) p.get("attachments")).get(0)).get("content");
+        @SuppressWarnings("unchecked")
+        var body = (java.util.List<Object>) card.get("body");
+        assertThat(body.size()).isLessThanOrEqualTo(2 + WebhookService.CARD_BLOCKS_MAX);
+        assertThat(p.toString().length()).isLessThan(WebhookService.CARD_TEXT_MAX + 6000);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"TEAMS", "TEAMS_WORKFLOW", "SLACK"})
+    @DisplayName("İ3: 202 Accepted her türde 'ACCEPTED: 202 …' döner (yeşil 'SENT' değil); 200 → SENT")
+    void accepted202_isNotSent(String type) throws Exception {
+        when(httpResponse.statusCode()).thenReturn(202);
+        assertThat(service.send(type, "http://localhost/hook", "T", "M", "HIGH")).isEqualTo(WebhookService.STATUS_ACCEPTED);
+        assertThat(WebhookService.handedOver(WebhookService.STATUS_ACCEPTED)).isTrue();
+        when(httpResponse.statusCode()).thenReturn(200);
+        assertThat(service.send(type, "http://localhost/hook", "T", "M", "HIGH")).isEqualTo(WebhookService.STATUS_SENT);
+        when(httpResponse.statusCode()).thenReturn(204);
+        assertThat(service.send(type, "http://localhost/hook", "T", "M", "HIGH")).isEqualTo(WebhookService.STATUS_SENT);
+    }
+
+    @Test
+    @DisplayName("İ3: eski TEAMS / bilinmeyen tür hâlâ MessageCard (geriye uyum); statusOf(null) = SENT (mock)")
+    void legacyTypesUnchanged() throws Exception {
+        service.send("TEAMS", "http://localhost/hook", "T", "M", "HIGH");
+        assertThat(sentBody()).contains("MessageCard");
+        assertThat(WebhookService.statusOf(null)).isEqualTo("SENT");
+        assertThat(WebhookService.statusOf("ACCEPTED: x")).isEqualTo("ACCEPTED: x");
+        assertThat(WebhookService.handedOver("FAILED: x")).isFalse();
+        assertThat(WebhookService.handedOver(null)).isFalse();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({
+        "https://prod-12.westeurope.logic.azure.com:443/workflows/abc/triggers/manual/paths/invoke, true",
+        "https://default123.environment.api.powerplatform.com/powerautomate/automations/direct/x, true",
+        "https://x.powerautomate.com/flows/1, true",
+        "https://PROD-1.WESTEUROPE.LOGIC.AZURE.COM/w, true",
+        "https://outlook.office.com/webhook/abc, false",
+        "https://hooks.slack.com/services/T/B/x, false",
+        "https://logic.azure.com.evil.example/w, false",
+        "not a url, false",
+    })
+    @DisplayName("İ3: Workflows adresi tanıma (ön yüz ikizi webhookTypes.jsx ile aynı tablo)")
+    void looksLikeWorkflowsUrl_table(String url, boolean expected) {
+        assertThat(WebhookService.looksLikeWorkflowsUrl(url)).isEqualTo(expected);
+    }
 }

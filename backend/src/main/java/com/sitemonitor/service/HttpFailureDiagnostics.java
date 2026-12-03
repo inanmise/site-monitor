@@ -87,6 +87,8 @@ public final class HttpFailureDiagnostics {
         public String expectedStatus;
         public Integer httpStatus;
         public long elapsedMs;
+        /** Gerçekten yanıt alınan son istek adresi (yönlendirmelerden sonra; pinli çok-A yolunda da host adlı) — API kuralı. */
+        public URI finalUri;
 
         public Trace start(String url, String method, int timeoutMs, boolean verifySsl, boolean followRedirects, String via, String proxyTarget) {
             this.url = url; this.method = method; this.timeoutMs = timeoutMs; this.verifySsl = verifySsl;

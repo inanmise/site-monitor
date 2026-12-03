@@ -76,7 +76,7 @@ export function httpFailureReason(m) {
   // içerse bile (yol adı "$.timeout" olabilir) sınıflandırmaya sokulmaz; neden önekten arındırılıp gösterilir.
   if (m?.json_assertion_failed) {
     const err = String(m?.error || '')
-    return { kind: 'json', detail: err.replace(/^JSON doğrulaması başarısız:\s*/, '').split(/\r?\n/)[0] || err }
+    return { kind: 'json', detail: err.replace(/^(JSON|API) doğrulaması başarısız:\s*/, '').split(/\r?\n/)[0] || err }
   }
   const expected = expectedOf(m)
   const r = failureReason(m)
