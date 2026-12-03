@@ -134,7 +134,8 @@ export default function StatusPage() {
                   </div>
                 ) : (
                   <>
-                    <TeamGroups groups={pager.pageItems} open={open} onOpenChange={setOpenGroups} nowMs={nowMs} />
+                    <TeamGroups groups={pager.pageItems} open={open} onOpenChange={setOpenGroups} nowMs={nowMs}
+                      uptime={data.uptime} incidents={data.incidents} />
                     <PaginationBar {...pager} />
                   </>
                 )}
@@ -143,7 +144,7 @@ export default function StatusPage() {
             <aside className="flex min-w-0 flex-col gap-4" aria-label={t('sp.aside')}>
               <MaintenanceCard maintenance={data.maintenance} />
               <ResolvedIncidents incidents={data.incidents} />
-              <Legend />
+              <Legend uptime={data.uptime} />
             </aside>
           </div>
         </div>

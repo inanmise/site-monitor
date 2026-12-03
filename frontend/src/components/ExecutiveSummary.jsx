@@ -4,6 +4,7 @@ import { navigateTo } from '../utils/navigate.js'
 import { ProgressBar } from './ui/Progress.jsx'
 import SourceGate from './stats/SourceGate.jsx'
 import { slaPct, statsNum, statsPct } from './stats/statsInsights.js'
+import AvailabilityHint from './ui/AvailabilityHint.jsx'
 import { TYPE_META } from './monitoring/overviewMeta.js'
 import { Button } from '@/components/shadcn/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/shadcn/card'
@@ -122,18 +123,20 @@ function ExecutiveBody({ data, onRetry, canMonitoring }) {
           sub={slaFailed ? t('stx.unreadable') : t('exs.slaSub', statsNum(s.monitors ?? 0), data.window_days ?? 30)}
           onClick={() => navigateTo('monitoring', { mo_ck: 'failed', mo_win: '168' })} />
       </div>
-      {!slaFailed && worst.length > 0 && <SlaWorst rows={worst} target={s.target_pct} monitorsVisible={s.monitors_visible !== false && canMonitoring !== false} />}
+      {!slaFailed && worst.length > 0 && <SlaWorst rows={worst} target={s.target_pct} days={data.window_days ?? 30} maintenanceExcluded={s.maintenance_excluded}
+        monitorsVisible={s.monitors_visible !== false && canMonitoring !== false} />}
     </div>
   )
 }
 
 /** SLA'sı en kötü izlemeler (en çok 5) — ad + tür + oran; satır izlemeyi açar. */
-function SlaWorst({ rows, target, monitorsVisible = true }) {
+function SlaWorst({ rows, target, days = 30, maintenanceExcluded, monitorsVisible = true }) {
   const t = useT()
   return (
     <Card data-slot="exs-sla-worst" className="min-w-0 gap-2 py-3.5 shadow-xs">
       <CardHeader className="gap-1 px-4">
-        <CardTitle role="heading" aria-level={3} className="flex items-center gap-2 text-sm"><Gauge aria-hidden="true" className="size-4 text-primary" />{t('stx.slaWorstTitle')}</CardTitle>
+        <CardTitle role="heading" aria-level={3} className="flex items-center gap-2 text-sm"><Gauge aria-hidden="true" className="size-4 text-primary" />{t('stx.slaWorstTitle')}
+          <AvailabilityHint surface="stats" days={days} target={target ?? 99.9} maintenanceExcluded={maintenanceExcluded} /></CardTitle>
         <CardDescription className="text-xs">{t('stx.slaWorstDesc', slaPct(target ?? 99.9))}</CardDescription>
         {!monitorsVisible && <p data-slot="exs-sla-noperm" className="m-0 text-xs text-muted-foreground">{t('stx.slaNoMonitorPerm')}</p>}
       </CardHeader>

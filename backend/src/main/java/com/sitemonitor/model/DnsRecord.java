@@ -73,6 +73,11 @@ public class DnsRecord {
     @Column(name = "manual")
     private Boolean manual;
 
+    /** R1 (2026-12-03): kontrol anında hedef planlı bakımdaydı — yalnız TRUE yazılır (null = bakımda değil / eski satır).
+     *  Ayar {@code site.monitor.availability.exclude-maintenance} açıkken erişilebilirliğe sayılmaz ({@code AvailabilityRows}). */
+    @Column(name = "in_maintenance")
+    private Boolean inMaintenance;
+
     // ── Hata teşhisi (2026-10-05): başarısız sorgu eskiden yalnız {@code value=''} olarak yazılıyor, çözümleyicinin
     // NXDOMAIN / SERVFAIL / yanıt yok / zaman aşımı bilgisi ATILIYORDU. Üçü de NULL'lanabilir ve YALNIZ başarısız
     // sorguda dolu; başarı ölçütü ({@code value <> ''}), değişiklik tespiti tabanı

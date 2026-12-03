@@ -109,7 +109,7 @@ export default function HttpMonitorCard({
           <HttpRequestRow monitor={m} rowLabel={m.url} />
           <HttpMetricTiles monitor={m} verdict={verdict} reason={reason} spark={spark} />
           <HttpReason reason={reason} />
-          <div className={CARD_LAYER}><MonitorSpark rowLabel={m.url} spark={spark} sla={sla} slaTarget={slaTarget} slaDays={slaDays} /></div>
+          <div className={CARD_LAYER}><MonitorSpark monitorType="http" rowLabel={m.url} spark={spark} sla={sla} slaTarget={slaTarget} slaDays={slaDays} /></div>
           {hasMeta && (
             // Dokunmatikte satır arası 10 px: sarınca alt satırdaki vekil çipinin 40 px'lik tetiği üstteki takım rozetinin
             // dokunma alanını kesiyordu (Playwright 390 isabet testi).

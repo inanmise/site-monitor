@@ -100,7 +100,7 @@ export default function DbQueryMonitorCard({
                 <span className="min-w-0 [overflow-wrap:anywhere]">{scheduleSummary(m, t)}</span>
               </p>
               <div className={CARD_LAYER}>
-                <MonitorSpark rowLabel={m.name} spark={spark} sla={sla} slaTarget={slaTarget} slaDays={slaDays} />
+                <MonitorSpark monitorType="dbquery" rowLabel={m.name} spark={spark} sla={sla} slaTarget={slaTarget} slaDays={slaDays} />
               </div>
             </MonitorCardRich>
           )}

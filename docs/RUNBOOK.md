@@ -863,6 +863,37 @@ SELECT MAX(received_at) FROM heartbeat_events;
 SELECT LOWER(name), COUNT(*) FROM heartbeat_monitors GROUP BY 1 HAVING COUNT(*) > 1;
 ```
 
+## Erişilebilirlik nasıl hesaplanır
+
+Tek tanım (R1, 2026-12-03): **erişilebilirlik = sayılan başarılı kontrol ÷ sayılan kontrol**. Sayılmayanlar her yüzeyde
+aynıdır (`AvailabilityRows`): elle "Şimdi kontrol et", teyit / kurtarma yeniden kontrolleri, ICMP'nin ölçemediği ping
+satırları ve — ayar açıkken (varsayılan) — **planlı bakım** pencerelerindeki kontroller. Her erişilebilirlik sayısının yanında
+"Bu oran nasıl hesaplandı?" açıklaması vardır; yüzeyler arasındaki kasıtlı farkları (dönem uzunluğu, gün sınırı, kaynak)
+orada söyler.
+
+| Yüzey | Dönem | Kaynak |
+|---|---|---|
+| İzleme kartı SLA'sı, İstatistikler, Kişisel Panom | son 7 / 30 gün, şu ana kadar | ham kontrol satırları |
+| Durum Sayfası 7 gün | son 7 tamamlanmış UTC günü | günlük özet |
+| Durum Sayfası 90 günlük şerit | son 90 Türkiye günü, bugün dahil | saatlik özet |
+| Yönetici özeti | takvim ayı (Türkiye) | saatlik özet |
+| Durum İzleme sayfası | 7 / 30 gün | sertifika taraması (bakımı ayırmaz) |
+
+- **Ayarlar** (Ayarlar → Genel → İzleme Alarmları, yalnız global yönetici):
+  `site.monitor.availability.exclude-maintenance` (env `AVAILABILITY_EXCLUDE_MAINTENANCE`, varsayılan `true`; `false` =
+  önceki sayım, bayt bayt aynı) ve `site.monitor.status-page.include-uptime` (env `STATUS_PAGE_INCLUDE_UPTIME`, varsayılan
+  `false`: Durum İzleme satırları Durum Sayfası hizmetlerine katılmaz).
+- **Hedef:** kart, İstatistikler, Panom, Durum Sayfası şeridi, Grafana eşikleri ve (açık bir değer yazılmamışsa) yönetici özeti
+  aynı hedefi kullanır: `site.monitor.sla.target-pct` (varsayılan 99,9). Gün / satır hedefin altındaysa yüzde AŞAĞI kesilir —
+  hedefte görünüp hedef altı olan değer yazılmaz.
+- **Bakım işareti:** yeni kontrol satırı, hedefi o an bir bakım penceresindeyse `in_maintenance = TRUE` yazar (alarm
+  bastırmasıyla aynı kural); saatlik / günlük özet `maint_checks` / `maint_up` sayaçlarını tutar. Geçmiş satırlar bir kerelik
+  işle (`2026-12-03-availability-maintenance-backfill`, kilit `availability-maintenance-backfill`) ETKİN pencerelerin
+  tanımından işaretlenir; duraklatılmış / silinmiş pencerenin geçmişi kurulamaz.
+- **Gönderilmiş yönetici özeti** (`summary_json`) değişmez; "Canlı hesapla" yeni kuralı kullanır.
+- **Sorun:** bir izlemenin yüzdesi bakımdan sonra beklenenden düşükse önce bakım penceresinin hedefini (izleme URL / host / ad)
+  kontrol edin — işaret alarm anahtarıyla eşleşir.
+
 ## Alarm iletimi
 
 Bir takım (izlemenin sahibi) alarmlarını başka bir takıma ya da o takımın seçilen üyelerine ek alıcı olarak iletebilir

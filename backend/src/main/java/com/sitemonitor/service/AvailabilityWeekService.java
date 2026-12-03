@@ -206,6 +206,12 @@ public class AvailabilityWeekService {
                 .compareTo(BigDecimal.valueOf(target).multiply(BigDecimal.valueOf(checks))) >= 0;
     }
 
+    /** R1: erişilebilirlik kuralı (bakım düşülür mü) — yoksa (elle kurulan test) alan yazılmaz. */
+    private AvailabilityPolicy availabilityPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAvailabilityPolicy(AvailabilityPolicy p) { this.availabilityPolicy = p; }
+
     /**
      * @param canViewTeam izleme OKUMA kapsamı ({@code SessionScope.canViewMonitoring}); takımsız satır için {@code null} sorulur
      */
@@ -242,6 +248,8 @@ public class AvailabilityWeekService {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("days", DAYS);
         out.put("target_pct", target);
+        // R1 (2026-12-03): sayım kuralı — planlı bakım düşüldüyse (alan yoksa: düşülmedi / eski sunucu)
+        if (AvailabilityPolicy.excludes(availabilityPolicy)) out.put("maintenance_excluded", true);
         out.put("monitors", all.monitors);
         // null = envanter okunamadı ya da bir tür okunamadı (kısmi): sayı bilinmiyor
         out.put("unmeasured", unmeasuredUnknown || partial ? null : unmeasured);

@@ -60,4 +60,9 @@ public class PingCheck {
     /** Teyit / kurtarma zincirinin yeniden kontrolü. */
     @Column(name = "recheck")
     private Boolean recheck;
+
+    /** R1 (2026-12-03): kontrol anında hedef planlı bakımdaydı — yalnız TRUE yazılır (null = bakımda değil / eski satır).
+     *  Ayar {@code site.monitor.availability.exclude-maintenance} açıkken erişilebilirliğe sayılmaz ({@code AvailabilityRows}). */
+    @Column(name = "in_maintenance")
+    private Boolean inMaintenance;
 }

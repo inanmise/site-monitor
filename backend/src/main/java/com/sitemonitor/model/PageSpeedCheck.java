@@ -136,6 +136,11 @@ public class PageSpeedCheck {
     @Column(name = "recheck")
     private Boolean recheck;
 
+    /** R1 (2026-12-03): kontrol anında hedef planlı bakımdaydı — yalnız TRUE yazılır (null = bakımda değil / eski satır).
+     *  Ayar {@code site.monitor.availability.exclude-maintenance} açıkken erişilebilirliğe sayılmaz ({@code AvailabilityRows}). */
+    @Column(name = "in_maintenance")
+    private Boolean inMaintenance;
+
     /**
      * HTML gövdesinin GERÇEK istekte inme süresi (ms; başlıklar → gövde sonu — SSRF kapısı / DNS dahil değil, inceleme B6d).
      * Faz kırılımının "indirme" fazı bunu okur. Null = bilinmiyor (eski satır ya da sayfa alınamadı).
