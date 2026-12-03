@@ -1777,7 +1777,7 @@ body[data-sticky-bar] .app-body { padding-bottom: 12px; }
 
 /* ── Help Page ───────────────────────────────────── */
 .help-page { display: flex; flex-direction: column; height: calc(100vh - 60px); overflow: hidden; }
-.help-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 24px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.help-header { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; padding: 14px 24px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
 .help-header-title { margin: 0; font-size: 17px; font-weight: 600; color: var(--text); }
 .help-layout { display: flex; flex: 1; overflow: hidden; }
 
@@ -1796,6 +1796,15 @@ body[data-sticky-bar] .app-body { padding-bottom: 12px; }
 .help-content h2 { font-size: 17px; color: var(--text); border-bottom: 1px solid var(--border); padding-bottom: 4px; margin-top: 32px; margin-bottom: 10px; }
 .help-content h3 { font-size: 14px; font-weight: 600; color: var(--text); margin-top: 20px; margin-bottom: 8px; }
 .help-content h4 { font-size: 13px; font-weight: 600; color: var(--text-muted); margin-top: 14px; margin-bottom: 6px; }
+/* Yardım sayfası kılavuz başlıkları bir seviye AŞAĞI çizilir (D3 2026-12-03: sayfanın tek h1'i sayfa başlığı) — biçim
+   öğe türünden değil sınıftan gelir, görünüm aynı kalır. Çekmece (HelpDrawer) yukarıdaki öğe kurallarını kullanır. */
+.help-content .help-md-h1 { font-size: 22px; font-weight: inherit; color: var(--primary); border-bottom: 2px solid var(--border); padding-bottom: 8px; margin-top: 8px; margin-bottom: 12px; }
+.help-content .help-md-h2 { font-size: 17px; font-weight: inherit; color: var(--text); border-bottom: 1px solid var(--border); padding-bottom: 4px; margin-top: 32px; margin-bottom: 10px; }
+.help-content .help-md-h3 { font-size: 14px; font-weight: 600; color: var(--text); margin-top: 20px; margin-bottom: 8px; }
+.help-content .help-md-h4 { font-size: 13px; font-weight: 600; color: var(--text-muted); margin-top: 14px; margin-bottom: 6px; }
+/* Çekmecedeki SSS akordiyonu (D3): Radix başlığı h3 — kılavuz h3 kuralı (kenar boşluğu, boyut) ona uygulanmasın */
+.help-content [data-slot="help-faq"] h3 { margin: 0; font-size: inherit; font-weight: inherit; color: inherit; }
+.help-content [data-slot="help-faq"] p { margin: 0; }
 .help-content p { font-size: 14px; line-height: 1.75; margin: 8px 0; color: var(--text); }
 .help-content table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 13px; }
 .help-content th { background: color-mix(in srgb, var(--muted) 55%, var(--bg-card)); color: var(--text-muted); padding: 7px 12px; text-align: left; font-weight: 500; border-bottom: 1px solid var(--border); }

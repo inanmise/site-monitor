@@ -9,6 +9,7 @@ import { isAccountInactivePayload, resetAccountInactiveSignal } from '../utils/a
 import { isUsernamePrefixPayload, prefixesOf } from '../utils/usernamePrefix.js'
 import { isMaintenancePayload, lastWindow, resetMaintenanceSignal } from '../utils/systemMaintenance.js'
 import MaintenanceLoginCard from '../components/maintenance/MaintenanceLoginCard.jsx'
+import CapsLockHint, { useCapsLock } from '../components/ui/CapsLockHint.jsx'
 // shadcn/ui (feature/shadcn-ui): giriş formu ve sorun bildirimi penceresi gerçek shadcn bileşenleri
 import { Button } from '@/components/shadcn/button'
 import { Input } from '@/components/shadcn/input'
@@ -64,6 +65,8 @@ export default function Login({ onLogin, sessionExpired = false, accountInactive
   const [errorCode, setErrorCode] = useState(null)
   const [loading, setLoading] = useState(false)
   const [showPass, setShowPass] = useState(false)
+  // Caps Lock uyarısı (D3 2026-12-03, öneri 13): yalnız istemci ipucu — giriş isteği / kilitleme değişmez
+  const caps = useCapsLock()
   const [lockout, setLockout]           = useState(0)    // seconds remaining
   const [permanentLock, setPermanentLock] = useState(false) // admin must unlock
   const [confirmActiveSession, setConfirmActiveSession] = useState(false) // başka yerde aktif oturum onayı
@@ -530,6 +533,8 @@ export default function Login({ onLogin, sessionExpired = false, accountInactive
                     placeholder={t('login.passPlaceholder')}
                     required
                     autoComplete="current-password"
+                    aria-describedby={caps.hintId}
+                    {...caps.inputProps}
                   />
                   <Button
                     type="button"
@@ -547,6 +552,7 @@ export default function Login({ onLogin, sessionExpired = false, accountInactive
                     {showPass ? <EyeOff /> : <Eye />}
                   </Button>
                 </div>
+                <CapsLockHint state={caps} />
               </div>
 
               {/* Beni hatırla — shadcn Checkbox + Label (giriş sayfasında TooltipProvider yok; ipucu gerekmiyor) */}

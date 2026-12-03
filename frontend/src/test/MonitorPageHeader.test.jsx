@@ -25,7 +25,7 @@ describe('MonitorPageHeader — başlık ve meta çipleri', () => {
       count={12} down={3} refreshIn={42} onRefresh={() => {}} />)
     const header = document.querySelector('[data-slot="page-header"]')
     expect(header).toHaveAttribute('data-monitor-type', 'http')
-    expect(screen.getByRole('heading', { level: 2, name: 'HTTP / Website Monitoring' })).toHaveAttribute('data-slot', 'page-title')
+    expect(screen.getByRole('heading', { level: 1, name: 'HTTP / Website Monitoring' })).toHaveAttribute('data-slot', 'page-title')
     expect(screen.getByText('Monitor websites')).toHaveAttribute('data-slot', 'page-description')
     // Sekme ikonu (kenar çubuğundaki) — süs, erişilebilirlik ağacında yok
     expect(header.querySelector('svg')?.closest('[aria-hidden="true"]')).not.toBeNull()

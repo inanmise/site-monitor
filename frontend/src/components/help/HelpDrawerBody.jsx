@@ -5,6 +5,8 @@ import remarkGfm from 'remark-gfm'
 import { useT } from '../../i18n/index.jsx'
 import { LoadingBlock } from '../ui/Progress.jsx'
 import { extractSection } from './helpSection.js'
+import { faqKeys } from './helpFaq.js'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/shadcn/accordion'
 
 /**
  * Yardım çekmecesinin GÖVDESİ — tembel parça (2026-10-09, açılış paketi küçültme).
@@ -38,12 +40,43 @@ function useWhitepaper(lang) {
   return loaded.key === key ? loaded.text : null
 }
 
+/**
+ * Sık sorulan sorular (D3 paketi, 2026-12-03, öneri 15): bölümün altında 3–5 soru, shadcn Accordion (tek açık, kapatılabilir).
+ * Metinler sözlükten (helpFaq.js); sorusu olmayan bölümde hiçbir şey çizilmez. Test kancaları: data-slot="help-faq",
+ * "help-faq-item".
+ */
+function HelpFaq({ number }) {
+  const t = useT()
+  const items = faqKeys(number)
+  if (!items.length) return null
+  return (
+    <section data-slot="help-faq" aria-labelledby="help-faq-title" className="mt-6 border-t pt-3">
+      <h3 id="help-faq-title" className="text-sm font-semibold">{t('helpd.faq')}</h3>
+      <Accordion type="single" collapsible className="mt-1">
+        {items.map((it) => (
+          <AccordionItem key={it.id} value={it.id} data-slot="help-faq-item">
+            <AccordionTrigger className="py-3 text-left [overflow-wrap:anywhere] pointer-coarse:min-h-10">{t(it.q)}</AccordionTrigger>
+            <AccordionContent className="pb-3 text-muted-foreground">
+              <p className="[overflow-wrap:anywhere]">{t(it.a)}</p>
+            </AccordionContent>
+          </AccordionItem>
+        ))}
+      </Accordion>
+    </section>
+  )
+}
+
 export default function HelpDrawerBody({ lang, number }) {
   const t = useT()
   const text = useWhitepaper(lang)
   const md = useMemo(() => (text == null ? null : extractSection(text, number)), [text, number])
   if (text == null) return <LoadingBlock label={t('app.loading')} />
-  return md
-    ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{md}</ReactMarkdown>
-    : <p className="text-muted-foreground">{t('helpd.none')}</p>
+  return (
+    <>
+      {md
+        ? <ReactMarkdown remarkPlugins={[remarkGfm]}>{md}</ReactMarkdown>
+        : <p className="text-muted-foreground">{t('helpd.none')}</p>}
+      <HelpFaq number={number} />
+    </>
+  )
 }

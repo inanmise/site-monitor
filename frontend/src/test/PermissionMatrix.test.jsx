@@ -89,7 +89,7 @@ describe('PermissionMatrix', () => {
   it('başlık: sayfa adı, açıklama, sayaç çipleri ve son değişiklik (kim · ne zaman)', async () => {
     renderMatrix()
     await ready()
-    expect(screen.getByRole('heading', { level: 2, name: 'Permission Management' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Permission Management' })).toBeInTheDocument()
     expect(screen.getByText('Which role can see, edit or act on each resource.')).toBeInTheDocument()
     const meta = within(document.querySelector('[data-slot="page-meta"]'))
     expect(meta.getByText('2 resources')).toBeInTheDocument()   // notification.groups iki satır → TEK kaynak

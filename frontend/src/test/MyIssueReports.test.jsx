@@ -72,7 +72,7 @@ describe('Issue Reports — kullanıcı görünümü', () => {
   it('PageHeader (başlık, amaç, meta çipleri, Yenile + birincil "Report a problem") ve liste; okunmamış satır işaretli', async () => {
     render(<MyIssueReports />)
     expect(await screen.findByText('LIR-2026-000005')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Issue Reports', level: 2 })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Issue Reports', level: 1 })).toBeInTheDocument()
     const header = document.querySelector('[data-slot="page-header"]')
     expect(within(header).getByText('New replies: 1')).toBeInTheDocument()
     expect(within(header).getByText('1 unresolved')).toBeInTheDocument()

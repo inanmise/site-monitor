@@ -306,7 +306,7 @@ describe('AlertHistory — üst istatistikler, süzgeçler ve paylaşılabilir b
     expect(header.compareDocumentPosition(stats) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(stats.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(container.querySelector('[data-slot="stats-toggle"]')).toBeNull()   // katlanır şerit değil
-    expect(screen.getByRole('heading', { level: 2, name: 'Alert History' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Alert History' })).toBeInTheDocument()
   })
 
   it('sayılar SUNUCUDAN: açık · kritik · yüksek · uyarı · sahiplenilmemiş · sahiplenilmiş · 24 sa+ · son 24 sa çözülen', async () => {

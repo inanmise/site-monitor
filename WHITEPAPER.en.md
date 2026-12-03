@@ -1096,6 +1096,8 @@ The interface is a single-page application, so switching tabs never reloads the 
 
 **Navigation.** When you switch to another tab, the page opens at its top; changing a filter on the same tab and the browser's back / forward buttons keep your position. In the command palette (Ctrl K, ⌘K on a Mac — the search hint in the sidebar says which) the monitors you starred open the right monitor even after they were renamed and show their current name; a starred monitor that has been deleted says "not found". In the notifications box (the bell), row actions are always visible on touch screens, and long titles and team names wrap onto the next line. The **Start page** choice in My Activity lists only the pages you can see in the menu; if the saved start page is one you can no longer see, the app opens on the Certificate dashboard.
 
+**Keyboard and screen readers.** The first time you press Tab on a page, a **Skip to content** link appears at the top left; Enter skips the menu and moves focus into the page content. When you open a page from the menu with the keyboard, focus moves to the new page's heading (opening it with the mouse leaves focus where it was); every page has a single main heading. In password fields a "Caps Lock is on" warning appears under the field when Caps Lock is on, and screen readers announce it.
+
 Each monitoring page carries two built-in help surfaces: a box at the top of the page explaining what that monitor type does and where its data comes from, and a guide button beside the form showing how to fill the fields in, with examples.
 
 ### 14.2 Tab Index and Who Sees What
@@ -1110,6 +1112,9 @@ The table below gives each screen's address-bar key and its visibility rule. Kno
 | Certificates | Domain Inventory | `?tab=domains` | Everyone; editing depends on permission |
 | Certificates | Status | `?tab=uptime` | Everyone |
 | Certificates | Expiry Forecast | `?tab=forecast` | Everyone |
+| Certificates | Uploaded certificates | `?tab=manualcerts` | Everyone; uploading depends on permission |
+| Monitoring | Monitoring Overview | `?tab=monitoring` | Everyone |
+| Monitoring | Status page | `?tab=status` | Everyone (signed-in users only) |
 | Certificates | Renewal Advice | `?tab=renewal` | Everyone |
 | Certificates | Renewal Guide | `?tab=renewal-guide` | Everyone |
 | Monitoring | HTTP / Website | `?tab=http` | Everyone |
@@ -1124,8 +1129,11 @@ The table below gives each screen's address-bar key and its visibility rule. Kno
 | Alerts | Incidents | `?tab=incidents` | Everyone — other teams' incidents read only |
 | Alerts | Maintenance | `?tab=maintenance` | Everyone; managing depends on permission |
 | Alerts | Alert History | `?tab=alerthistory` | Everyone |
+| Alerts | Alert storms | `?tab=storms` | Everyone |
 | Alerts | 24/7 Coverage | `?tab=noc` | Everyone — monitors within your scope; switching on needs permission to edit the monitor |
 | Reports | Statistics | `?tab=stats` | Everyone |
+| Reports | Data Quality | `?tab=dataquality` | Permission-based (teams whose monitors you can read) |
+| Reports | Executive Summary | `?tab=executive` | Global administrators, auditors and scoped administrators |
 | Reports | Weak Algorithm Report | `?tab=weakalgo` | Permission-based |
 | Reports | Weekly Reports | `?tab=weeklyreports` | Permission-based |
 | Reports | Incident and Error History | `?tab=incident-history` | Permission-based |
@@ -1158,6 +1166,7 @@ The table below gives each screen's address-bar key and its visibility rule. Kno
 | Report a Problem | A locked-out user can leave a report with a screenshot (see §14.23) |
 | Signing in with a session elsewhere | A conflict and a confirmation dialogue; accept and the older session is dropped |
 | Show password | The eye button beside the password field works with the mouse and with the keyboard (Tab, then Enter / Space) |
+| Caps Lock on | A "Caps Lock is on" warning appears under the password field (screen readers announce it); it is only a hint, the sign-in and lockout rules do not change. The change-password window does the same |
 | Code sign-in refused by AD | If, after the correct code, the account is disabled in AD or AD could not confirm it, the form says why; the code is not resent and you go back to the password sign-in (see §12.1) |
 
 ### 14.4 Certificate dashboard
@@ -1175,6 +1184,8 @@ The screen you land on after signing in. An expandable statistics panel — tota
 | Click a card | Opens the certificate detail window |
 | "Check Now" (if permitted) | Starts an immediate background scan |
 | Language and theme | From the user menu, switches between English and Turkish, light and dark |
+
+**When there are no certificates yet.** If your team has no monitored certificates, the card list is replaced by buttons that do something: **Add Domain** and **Add certificate from file** (when you can write), **Open Monitoring Overview** and **Read the guide**. A user whose team has no certificates but does have monitors gets a one-time suggestion at the top of the page to "make Monitoring Overview or Personal dashboard my start page": if you accept, the chosen page opens the next time you sign in (the page does not change in this session; **Open now** in the notice takes you there at once); closing it with **No, thanks** or ✕ means it is not shown again. Your choice is saved to your account; you can change the start page any time under My Activity → Start page. If the certificate or monitor count cannot be read, no suggestion is shown.
 
 The **Personal dashboard** (`?tab=mydash`) is a second dashboard built from the widgets you choose; the layout is saved to your account and opens the same on every device. **Edit** lets you add, remove, resize and reorder widgets. Clicking a number, tile or row in a widget opens the related screen already filtered to that number (for example the "Critical" tile shows only critical open alarms, an alarm row opens that alarm). The **24/7 widgets** are for the on-duty team: the **Status light** turns red (critical or high alarms open), amber (only warnings) or green (no open alarms) based on the alarms you can see and says how long the oldest one has been open; **Awaiting a call** lists alarms sent to the 24/7 team that nobody has called about yet and turns red after 15 minutes; **Maintenance windows** and **Open incidents** follow the same colour rule. The **24/7 command layout** in the add-widget dialog places these widgets in one click. In edit mode a widget's **Colour panel** button paints the whole tile in the status colour with a big number in the middle; **TV mode** uses this by default (switch it off with **Colour panels** in the top bar). In TV mode, **Widget density** in the top bar sets how many widgets fit on one screen: **Comfortable** (fewer, bigger widgets that read from a distance), **Compact** (the default; up to 15 colour panels on a 1920 × 1080 screen) and **Dense** (the most widgets). Widgets fill the screen without gaps: on a page with few widgets the cells grow, and a widget stretches into empty cells at the end of its row. A colour panel takes one cell and its text grows and shrinks with the cell. List and grid widgets get the width and height they need to stay readable. The choice is remembered in this browser. Three Grafana-style grids are available too: the **Service status grid** (each service as a tile in its status colour), the **Monitor type heat map** and the **Team × monitor type** matrix (which team has problems in which type, by cell colour); clicking a cell opens the Monitoring Overview filtered to that team and type. The **Colour panels** group in the add-widget dialog holds single-figure widgets (channels missing the period report — amber is a task, not an outage, and a click opens the channel list filtered to "Not started" —, critical alarms, overdue 24/7 calls, oldest critical alarm, unacknowledged alarms, failing monitors, overdue checks, 24-hour success rate, teams with failures, services in outage, critical incidents and certificate expiries); they are always drawn as colour panels, green at zero and amber or red when there is a problem. The **Colour panel wall** layout places them all at small size in one click. Three **time-series widgets** can be added too (they are not in the default layout; take them from the add-widget dialog): **Alarm trend** shows, as a bar chart, how many of the alarms you can see were opened and closed over time — switch between **24 hours** (hourly) and **7 days** (daily, Istanbul days); the choice is remembered in this browser, and clicking a number opens Alarm History for the same period. **Favourites: response time** lists the monitors you starred with a mini chart of their response time over the last 24 hours and the latest value (failing ones first; a row opens the monitor); an hour without a measurement is a gap in the chart, not a zero. Domain registration monitors measure no response time and are not listed. **7-day availability** is a gauge comparing the measured availability of the monitors you can see over the last 7 days with the SLA target: green on target, amber up to 1 point below it, red when lower and grey without measurements; at medium and wide size it also lists the monitors furthest below the target, and it can be drawn as a colour panel. Members of the 24/7 monitoring team see the whole organisation on their Personal dashboard; the chip under the page title states the scope (**Whole organisation (24/7 team)** or **Your teams**). Data that could not be read, or is out of date, is never shown green.
 
@@ -1249,7 +1260,7 @@ Lists certificates using insecure algorithms such as SHA-1 signatures or 1024-bi
 
 **Status**, **HTTP / Website**, **Port**, **DNS**, **Keyword**, **Ping**, **Page Integrity**, **Synthetic Monitoring** and **Domain** all follow the same layout, so learning one teaches you all of them.
 
-The top of the page carries an explanation box for that monitor type and a statistics strip — total, healthy, failing, paused — where clicking a card filters the list to that state. Below it sits a paginated monitor list you can narrow by status, group, team and free text. Top right you will find **+ New Monitor** and a **Guide** button for that type.
+The top of the page carries an explanation box for that monitor type and a statistics strip — total, healthy, failing, paused — where clicking a card filters the list to that state. Below it sits a paginated monitor list you can narrow by status, group, team and free text. Top right you will find **+ New Monitor** and a **Guide** button for that type. While there are no monitors yet, the list is replaced by **Add your first monitor** and **Import from CSV** (when you can write) and **Read the guide**.
 
 In HTTP / Website, Port, Ping, DNS, Keyword, Page Integrity, Page Speed and Synthetic monitoring, each monitor card shows the last 24 hours' response-time trend and the last five checks, with a 30-day availability line at the bottom (for example `30 d: 99.95% · target 99.9% ✓`). The **1 day · 7 days · 15 days · 30 days** labels on the right of that line tell you whether anything failed in each period: a clean period is green, a period with failures carries a ⚠ icon in amber, and one whose availability fell below the target carries a ⚠ icon in red; a period with no checks at all is greyed out. Hover over a label to see that period's number of checks, failures and availability, followed by every hourly slot in which something failed and how many failures it saw (for example `23/09 17:00–18:00 — 5 failures`); the six most recent slots are listed and any others are counted underneath. On a Port card the monitored endpoint sits just under the host name: the `:port` in large type, a protocol badge coloured by check type (TCP, TLS, HTTP, Banner, UDP), the path being checked for the HTTP type and, for well-known ports, the service name (for example 5432 → PostgreSQL). A Ping card shows, in the same place, a coloured **ICMP** badge (**ICMPv6** for IPv6), the IP version if one was chosen (IPv4 or IPv6) and the number of packets sent per check.
 
@@ -1411,6 +1422,10 @@ A read-mostly SQL console for global administrators: the table list, columns and
 
 The screen you are reading. It renders this guide with a table of contents, scroll tracking and a **Download PDF** button. Its language follows the application language, and the PDF you download matches it.
 
+- **Search the guide:** the search box at the top (`/` on the page focuses it too) lists the sections in whose title or text every word you type appears, highlighting the match; Turkish letter differences (İ / ı, ş / s …) and upper or lower case do not matter. Clicking a result goes to that section; Esc or ✕ clears the search.
+- **View:** switches between **All** (the default), **User** (the product, alerts, notifications, monitor types, roles, screens, glossary) and **Administration and operations** (architecture, schema, security, procedures, deployment, configuration, release); search works within the chosen view.
+- **Page help:** the **?** button at the bottom right of every screen opens that screen's guide section in a side panel; under the section are **Frequently asked questions** for that screen.
+
 ---
 
 ### 14.30 Product Tour
@@ -1519,6 +1534,95 @@ The checks a team's on-call person does every workday — dashboards, error incr
 | Keyboard | On the page (outside a text field): `j` / `k` next / previous task, `x` done ↔ pending, `n` note, `p` problem, `s` skip with a reason, `o` open links, `Shift+D` complete the section, `c` complete the day, `[` / `]` previous / next day, `t` today, `m` month calendar. `?` lists every shortcut |
 | Settings (administrator) | Settings → Platform → On-call routines: the teams that see the module, organisation-wide notification switches (reminder push to the on-call person, completion notice, handover summary) and the teams' routine summary (set up or not, deleted or not, active tasks, today, completion over the last 30 days). Only a global administrator changes them; a scoped manager sees them read-only. The "Deleted routines" list shows deleted routines (who, when); a team manager or a global administrator can restore them from there too |
 | Retention | Day records, notes, problems and history are kept for the period set in **Settings → Retention** (730 days by default; see §15.8) |
+
+### 14.34 Personal dashboard
+
+Everyone's own dashboard (`?tab=mydash`): you choose what you want to see at a glance. The layout is saved to your account, so the same dashboard opens from another browser too.
+
+| Item | Content |
+|---|---|
+| Widgets | Picked from the catalogue with **Add widget**: open alerts, monitor health, upcoming certificate expiries, status page services, alert storms, on call, recent activity, maintenance windows, open incidents, data quality, the 24/7 light and alerts waiting for a call, colour panels, time series (alert trend, favourites' response time, weekly availability) and more. Each widget shows only data you are allowed to see; a widget you have no permission for is not offered |
+| Editing | **Edit**: order widgets by drag and drop or with the arrow buttons, pick the size with S / M / L, remove what you don't want; every change is saved at once. **Reset to default** asks first and brings back the default layout |
+| Ready layouts | "24/7 command layout" (the light, alerts waiting for a call, maintenance, open incidents) and "Colour panel wall" apply with one click from the add-widget window; widgets you cannot see are skipped |
+| Colour panels | A widget can also show one large number in colour: a problem in red, a warning in amber, clean in green. A value that cannot be read or is unknown is never painted green; it stays grey |
+| Click to go | Numbers, rows and tiles open the matching screen with a filter (e.g. the critical alert count opens Alert History filtered to critical). In edit mode and TV mode a click does not navigate |
+| TV mode | A full-screen view for a wall display: a clock, widgets rotating page by page (15 / 30 / 60 / 120 s or paused), ← → and Space to move, Esc to leave, density (comfortable / compact / dense) and a "Colour panels" switch. While TV mode is open you are not signed out for inactivity; in a browser that supports it the screen does not go to sleep |
+| Refresh | Widgets refresh themselves once a minute; when a read fails the last data stays with a "could not refresh" note |
+
+### 14.35 Monitoring Overview
+
+One screen summarising every monitor type you can see (HTTP, Ping, Port, DNS, Keyword, Page integrity, Page speed, Domain, Synthetic, database query, Heartbeat) (`?tab=monitoring`). Each monitor's state comes from its last check and its open alert.
+
+| Item | Content |
+|---|---|
+| States | Healthy, failing (an open alert or a failed last check), late (not checked for three times its interval, at least 10 minutes), paused. A derived Port / DNS monitor of a host that is inactive in the inventory counts as paused, not late |
+| Sections | Key figures, fleet health, team health and monitor types are collapsible sections; only the key figures are open at first, "Expand / collapse all" handles them together, and a closed header shows summary chips |
+| Tiles | A number tile opens a summary window; its "Filter the list" filters the monitor list below to that state |
+| List | Search, team, type and state filters; a row opens the monitor on its own page. The **Favourites** view shows only the monitors you starred (the star sits in the header of every monitor card and detail window) |
+| Data that cannot be read | When a type's list, its checks or the alerts cannot be read, a warning strip with "Try again" appears at the top; those values show "—" and the page never says "all monitors are healthy" |
+| Refresh | The data comes from a 30-second summary; **Refresh** recalculates it at once (at most every 5 seconds) |
+
+### 14.36 Status page
+
+An internal status page summarising the services at a glance (`?tab=status`). It is open only to signed-in users and is not published outside.
+
+| Item | Content |
+|---|---|
+| Services | Services grouped by team × group name and their state: operational, degraded, partial outage, major outage, under maintenance, no data. A business alert (database query threshold, heartbeat, content change) makes a service at most "degraded"; it is not counted as an outage |
+| Incidents | Ongoing and recently resolved incidents, shown with the reading rule of incident records |
+| Maintenance | Ongoing and upcoming maintenance windows |
+| Availability | Each service's availability over the last 7 days |
+| Other teams | Incidents and maintenance you are not allowed to see appear only as a count ("N records of other teams"), without names or details |
+| Section that cannot be read | When the incident or maintenance section cannot be read it says "could not be read"; it never says "none" |
+
+### 14.37 Alert storms
+
+When many monitors of a team go down within a short time (e.g. a network or data centre problem), no flood of separate e-mails is sent: a **storm** opens for the team and one combined notification goes out. This screen (`?tab=storms`) shows ongoing and past storms.
+
+| Item | Content |
+|---|---|
+| When a storm opens | When the team's number of distinct targets in the window passes the threshold: a fixed number or a percentage of the team's active monitors (at least 3 targets in percentage mode). The threshold and the window are under Settings → Alert storms. Storms are team-scoped: another team's alert never joins your storm |
+| Notifications | A storm's opening, daily reminder and end are notified together; each member keeps a "notification handed over to the storm" trace in the alert's notification history — no notification is silent. Push is handed over to the storm by default; an administrator can switch on "send push one by one" |
+| Sealing and end | When no new member arrives for the quiet window (5 minutes by default), the storm is sealed: new alerts are notified separately. The storm closes when the number of targets still down falls below the threshold or a sealed storm stays quiet; members announced in the storm mail count as notified, the others get their own notification |
+| Screen | Ongoing storms (team, threshold, member count, root cause), history and analysis; filters are shared in the address bar with the `sf_` prefix. The "Storm settings" link shows for administrators only |
+
+### 14.38 Data Quality
+
+Shows how complete each team's records are, as a score from 0 to 100 with a fix list (`?tab=dataquality`). Gaps such as an unknown alert recipient, a missing contact or a wrong tier are closed beforehand instead of being found during an outage.
+
+| Item | Content |
+|---|---|
+| Rules | Ownerless records (inventory and monitors with no team, a deleted team or a passive team), a missing team e-mail or escalation contact, a tier contradiction (e.g. a record named like a test system in tier 1–2), critical inventory not reported to the 24/7 team, records never checked, stale or failing all the time. Each rule's importance (high / medium / low) sets its weight in the score |
+| Score | The weighted average of each rule's "share of sound records"; it does not depend on the team's size. Bands: 90 and above, 75–89, 50–74, below 50. When no rule applies the score is "no data", not zero |
+| Screen | The organisation card (score, 7-day change, the last 30 days' trend, band distribution), the rules that cost the most points, the team ranking (search, sorting, band tiles) |
+| Fix list | Clicking a team opens its gaps grouped by rule (the ones costing the most points first); "Fix" on each row opens the record or the screen — "View" when you cannot edit it |
+| Who sees it | The teams whose monitors you can read; the "Ownerless" group shows only to people who see the whole organisation |
+| Freshness | Scores come from a summary at most one minute old; the daily trend reflects the end of the previous day |
+
+### 14.39 Executive Summary
+
+Summarises last month of the organisation or a team on one page (`?tab=executive`): availability, alert noise, upcoming expiries, renewals, TLS grade, cryptographic readiness and data quality.
+
+| Item | Content |
+|---|---|
+| Who sees it | The organisation summary is for global administrators and auditors (AUDIT); a scoped administrator (manager) sees the summary of the teams they manage. The scope picker switches between the organisation and the teams |
+| Month | The last 24 months can be chosen. A month becomes final after 06:00 on the 1st of the next month (when the nightly roll-up has finished). A month that was sent is shown as it was at sending time; "Recalculate live" recalculates it with current data |
+| Sections | Each section gives a verdict (good / attention / critical), short figures and tables. A section that cannot be read says "could not be calculated" and never looks clean. "Measured availability" is weighted by the number of checks; it is not a contractual service level |
+| PDF | The summary downloads as a PDF in one click |
+| Recipients and delivery | A second tab for administrators: separate recipient settings for the organisation summary and for each team summary (team manager, team administrators, selected members, extra addresses). Delivery is optional and off by default; when on, the summary is sent on the morning of the 1st of every month, and an hourly catch-up job completes a missed delivery. The test e-mail goes only to the address on your own account and does not count as the monthly send |
+
+### 14.40 Uploaded certificates
+
+Certificates that cannot be read over the network — a JKS keystore on an application server, a PEM file sent by a vendor — are tracked on this screen (`?tab=manualcerts`) from an uploaded file. As the expiry approaches you are warned with the same thresholds and alert rules as certificates read over the network.
+
+| Item | Content |
+|---|---|
+| Privacy | Private keys and keystore passwords **never leave the browser**: the file is opened in the browser and only the public certificates are sent to the server. The key of a file that contains a private key stays local and you are told so |
+| Formats | PEM, DER, PKCS#7, certificates inside a ZIP, PKCS#12 (.p12 / .pfx), JKS and JCEKS. BKS is not supported; the screen gives the keytool command to convert it |
+| Wizard | File → review → track or renew → result. A chain (certificate + intermediate + root) is tracked as one record; renewing an existing record with the same subject is suggested. Upload progress is shown step by step and can be cancelled |
+| Versions | Renewing adds a new version; older versions are listed, can be viewed and deleted (the current version cannot be deleted). The hierarchy view shows root → intermediate → certificate the way a browser does |
+| Evaluation | Evaluated offline after the hourly sweep; "Re-evaluate" does it at once (it opens no new alert, it can only close a recovered one). Since nothing connects over the network there is no hostname mismatch alert and no diagnosis |
+| Deleting | Permanent; the confirmation names the record and its versions |
 
 ---
 

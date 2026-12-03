@@ -1568,7 +1568,7 @@ export default function ScriptedMonitorPage({ systemRole, teamId, teamName, myTe
       ) : monitors.length === 0 ? (
         /* Boş durum: eskiden LoadingBlock ile (dönen spinner) gösteriliyordu — "yükleniyor" ile
            "hiç kayıt yok" görsel olarak ayrışmıyordu. 2026-10-31: "Şablondan başla" + "Kılavuz" düğmeleri. */
-        <ScriptedEmptyState t={t} canWrite={k6.canManage && k6.available} onStartFromTemplate={startFromTemplateEmpty} />
+        <ScriptedEmptyState t={t} canWrite={k6.canManage && k6.available} onStartFromTemplate={startFromTemplateEmpty} onImported={load} />
       ) : (
         <>
         <BulkActionBar selected={bulkSel} items={pager.pageItems.filter(canManageRow)} teams={teams} canDelete={canDeleteRow} nocType="SCRIPTED"
