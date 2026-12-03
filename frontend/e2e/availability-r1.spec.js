@@ -119,13 +119,15 @@ for (const vp of GATE_VIEWPORTS) {
       expect(noneBg).not.toBe(okBg)
 
       // Bir güne dokun: o günün metni (bakım + alarm)
+      // Öğeye göre konum: Playwright şeridi görünür alana kaydırır (telefonda şerit ilk ekranın altında)
+      await first.scrollIntoViewIfNeeded()
       const box = await first.boundingBox()
-      const at = (i) => box.x + (i + 0.5) * (box.width / 90)
-      await page.mouse.click(at(40), box.y + box.height / 2)
+      const pos = (i) => ({ x: (i + 0.5) * (box.width / 90), y: box.height / 2 })
+      await first.click({ position: pos(40) })
       const readout = page.locator('[data-slot="sp-hist-readout"]').first()
       await expect(readout).toContainText('3 h planned maintenance')
       await expect(tiles.nth(40)).toHaveAttribute('data-selected', 'true')
-      await page.mouse.click(at(26), box.y + box.height / 2)
+      await first.click({ position: pos(26) })
       await expect(readout).toContainText('2 outage alarms')
       // Klavye: End = bugün
       await first.focus()

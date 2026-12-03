@@ -152,7 +152,14 @@ function smallTargets(sel) {
   for (const b of root.querySelectorAll('button, select')) {
     const r = b.getBoundingClientRect()
     if (r.width === 0 || r.height === 0 || b.disabled) continue
-    if (r.height < 39.5) out.push(`"${(b.getAttribute('aria-label') || b.textContent || '').trim().slice(0, 30)}" ${Math.round(r.height)}`)
+    // Görünmez ::after vuruş alanı (HintPopover, shadcn Checkbox deseni) da hedefe sayılır — gateChecks.js ile aynı kural
+    const after = getComputedStyle(b, '::after')
+    let h = r.height
+    if (after.position === 'absolute' && after.content !== 'none') {
+      const ah = parseFloat(after.height)
+      h = Math.max(h, ah || (r.height - (parseFloat(after.top) || 0) - (parseFloat(after.bottom) || 0)))
+    }
+    if (h < 39.5) out.push(`"${(b.getAttribute('aria-label') || b.textContent || '').trim().slice(0, 30)}" ${Math.round(h)}`)
   }
   return out
 }

@@ -19,7 +19,7 @@ function Stat({ label, value, tone }) {
     <div className="flex min-w-0 flex-col items-center rounded-md bg-muted/40 px-1 py-1.5">
       <span className={cn('text-lg leading-none font-bold tabular-nums',
         tone === 'bad' ? 'text-destructive' : tone === 'warn' ? 'text-amber-700 dark:text-amber-300' : 'text-foreground')}>{value}</span>
-      <span className="mt-1 max-w-full truncate text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">{label}</span>
+      <span className="mt-1 max-w-full text-[10px] leading-tight font-semibold tracking-wide break-words text-muted-foreground uppercase">{label}</span>
     </div>
   )
 }
