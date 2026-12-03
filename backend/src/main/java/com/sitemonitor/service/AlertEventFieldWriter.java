@@ -94,6 +94,27 @@ public class AlertEventFieldWriter {
         return doWrite(id, values, onlyOpen);
     }
 
+    /** {@link #writeAck} sonucu: bu çağrı alarmı ONAYSIZDAN onaylıya taşıdı (sahiplenme bildiriminin tek kapısı). */
+    public static final int ACK_TRANSITION = 2;
+    /** {@link #writeAck} sonucu: alarm zaten onaylıydı — yeniden onay (not / süre değişikliği ya da başka kişinin onayı). */
+    public static final int ACK_REWRITE = 1;
+
+    /**
+     * Onayın KOŞULLU yazımı (İ1 inceleme L3, 2026-12-03): önce yalnız hâlâ açık VE onaysız satıra yazılır — bunu yalnız BİR
+     * çağrı başarır (iki pod / iki sekme / çift tık aynı anda onaylasa da: ikincinin {@code UPDATE}'i ilkin kilidini bekler,
+     * işlenince satır artık onaylı olduğundan 0 satır döner). Tutmazsa (zaten onaylı) aynı değerler yalnız açık satıra yazılır
+     * (yeniden onay — bugünkü "son onay kazanır" davranışı). Sahiplenme bildirimi YALNIZ {@link #ACK_TRANSITION}'da gider.
+     *
+     * @return {@link #ACK_TRANSITION}, {@link #ACK_REWRITE} ya da 0 (satır yok / kapanmış)
+     */
+    @Transactional
+    public int writeAck(Long id, Map<String, Object> values) {
+        if (id == null || values == null || values.isEmpty()) return 0;
+        for (String p : values.keySet()) getter(p);   // doğrulama
+        if (doWrite(id, values, true, true) > 0) return ACK_TRANSITION;
+        return doWrite(id, values, true, false) > 0 ? ACK_REWRITE : 0;
+    }
+
     /**
      * Takım taşıma: {@code from} takımının AÇIK alarmlarının damgası {@code to}'ya — tek ifade; kapanmış olayın damgası tarih
      * kaydıdır, dokunulmaz ({@code TeamAdminService.moveAll}). Varlık okunmaz, yönetilen kopya kirlenmez.
@@ -106,6 +127,10 @@ public class AlertEventFieldWriter {
     }
 
     private int doWrite(Long id, Map<String, Object> values, boolean onlyOpen) {
+        return doWrite(id, values, onlyOpen, false);
+    }
+
+    private int doWrite(Long id, Map<String, Object> values, boolean onlyOpen, boolean onlyUnacked) {
         StringBuilder jpql = new StringBuilder("UPDATE AlertEvent e SET ");
         int i = 0;
         for (String p : values.keySet()) {
@@ -114,6 +139,7 @@ public class AlertEventFieldWriter {
         }
         jpql.append(" WHERE e.id = :id");
         if (onlyOpen) jpql.append(" AND e.resolved = false");
+        if (onlyUnacked) jpql.append(" AND (e.acknowledged IS NULL OR e.acknowledged = false)");
         Query q = em.createQuery(jpql.toString());
         i = 0;
         for (Object v : values.values()) q.setParameter("p" + i++, v);

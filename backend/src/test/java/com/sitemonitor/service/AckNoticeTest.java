@@ -28,8 +28,8 @@ import static org.mockito.Mockito.*;
 /**
  * Sahiplenme bildirimi (İ1 madde 4, 2026-12-03): ayar VARSAYILAN KAPALI (kapalı = hiçbir sorgu, satır, push); açıkken
  * yalnız bu alarmın push'unu daha önce ALMIŞ diğer kişilere kısa push, sahiplenen hariç; not push'a girmez; tekilleştirme
- * {@code ACK:<onay anı>}; her karar (OFF hariç) TEK {@code notification_logs} satırı; aynı kişinin yeniden onayı yeni bildirim
- * üretmez.
+ * {@code ACK:<onay anı>}; her karar (OFF hariç) TEK {@code notification_logs} satırı; yalnız onaysızdan onaylıya GEÇİŞ bildirim
+ * üretir (İ1 inceleme L3); bildirim işi istek iş parçacığında değil {@code notifyExecutor}'da, işlemden sonra koşar (M2).
  */
 class AckNoticeTest {
 
@@ -47,15 +47,6 @@ class AckNoticeTest {
         e.setAcknowledgedAt(ACK_AT);
         e.setAcknowledgedNote("gizli not: veritabanı parolası değişti");
         return e;
-    }
-
-    static UserPushDelivery sent(String user, String trigger, String status) {
-        UserPushDelivery d = new UserPushDelivery();
-        d.setUsername(user);
-        d.setTrigger(trigger);
-        d.setStatus(status);
-        d.setAlertEventId(77L);
-        return d;
     }
 
     // ── UserPushService.enqueueAck ─────────────────────────────────────────────────────────────────────────────────────
@@ -115,10 +106,10 @@ class AckNoticeTest {
         @Test
         @DisplayName("yalnız alarmın push'unu ALMIŞ diğer kişiler; sahiplenen, başarısız / çözüm satırları ve sistem satırı hariç; not girmez")
         void onlyPriorRecipientsExceptAcker() {
-            when(deliveryRepo.findByAlertEventIdOrderByIdAsc(77L)).thenReturn(List.of(
-                    sent("ayse", "OPEN", "SENT"), sent("ali", "OPEN", "SENT"), sent("mehmet", "ESCALATION", "SENT"),
-                    sent("zeynep", "OPEN", "FAILED"), sent("can", "RESOLVE", "SENT"), sent("-", "OPEN", "SENT"),
-                    sent("ayse", "RE_ALERT", "SENT"), sent("eski", "ACK", "SENT")));
+            // Dar okuma: depo yalnız SENT, çözüm / sahiplenme dışı, sistem sicili dışı satırların ADLARINI verir (SQL süzgeci
+            // AckNoticeQueriesTest'te H2 üstünde); hizmet sahipleneni ve tekrarları ayıklar
+            when(deliveryRepo.findAckPriorUsernames(77L, UserPushService.SYSTEM_USER))
+                    .thenReturn(List.of("ayse", "ali", "mehmet", "-", "ayse"));
             when(resolver.resolveAckNotice(anyList(), anyString(), any())).thenAnswer(i -> {
                 List<String> names = i.getArgument(0);
                 return names.stream().map(n -> "mehmet".equals(n)
@@ -148,7 +139,7 @@ class AckNoticeTest {
         @Test
         @DisplayName("push'u yalnız sahiplenen almışsa NO_PRIOR; kanal kapalıysa CHANNEL_OFF (satır yazılmaz)")
         void noPriorAndChannelOff() {
-            when(deliveryRepo.findByAlertEventIdOrderByIdAsc(77L)).thenReturn(List.of(sent("ali", "OPEN", "SENT")));
+            when(deliveryRepo.findAckPriorUsernames(77L, UserPushService.SYSTEM_USER)).thenReturn(List.of("ali"));
             assertThat(service.enqueueAck(acked("Ali Veli"), "ali").decision()).isEqualTo("NO_PRIOR");
             verifyNoInteractions(resolver);
             channelOn = false;
@@ -159,7 +150,7 @@ class AckNoticeTest {
         @Test
         @DisplayName("tekilleştirme: aynı onay anının satırı zaten varsa yeniden yazılmaz (iki pod / çift çağrı)")
         void dedupeSameAckMoment() {
-            when(deliveryRepo.findByAlertEventIdOrderByIdAsc(77L)).thenReturn(List.of(sent("ayse", "OPEN", "SENT")));
+            when(deliveryRepo.findAckPriorUsernames(77L, UserPushService.SYSTEM_USER)).thenReturn(List.of("ayse"));
             when(resolver.resolveAckNotice(anyList(), anyString(), any()))
                     .thenReturn(List.of(new UserPushRecipientResolver.Recipient("ayse", "Ayşe", null)));
             when(deliveryRepo.existsByAlertEventIdAndDedupeKeyAndUsername(77L, "ACK:" + ACK_AT, "ayse")).thenReturn(true);
@@ -173,7 +164,7 @@ class AckNoticeTest {
         void textSafeAndFitted() {
             AlertEvent e = acked("Ali Veli — Ağ Ekibi");
             e.setDomain("https://" + "uzun-alt-alan-adi.".repeat(20) + "example.com/yol");
-            when(deliveryRepo.findByAlertEventIdOrderByIdAsc(77L)).thenReturn(List.of(sent("ayse", "OPEN", "SENT"), sent("john", "OPEN", "SENT")));
+            when(deliveryRepo.findAckPriorUsernames(77L, UserPushService.SYSTEM_USER)).thenReturn(List.of("ayse", "john"));
             when(resolver.resolveAckNotice(anyList(), anyString(), any())).thenReturn(List.of(
                     new UserPushRecipientResolver.Recipient("ayse", "Ayşe", null, "tr"),
                     new UserPushRecipientResolver.Recipient("john", "John", null, "en")));
@@ -227,10 +218,14 @@ class AckNoticeTest {
                     maintenanceService, stormService, userPushService, domainMonitorRepo, domainCheckRepo, dnsRecordRepo,
                     pageCheckRepo, notificationGroups, appSettings);
             service.setFieldWriter(writer);
-            when(writer.writeValues(anyLong(), anyMap(), eq(true))).thenReturn(1);
+            when(writer.writeAck(anyLong(), anyMap())).thenReturn(AlertEventFieldWriter.ACK_TRANSITION);
+            when(userPushService.ackNoticeEnabled()).thenReturn(true);
         }
 
         private AlertEvent open(Boolean ackd, String by) {
+            // Yazıcının cevabı satırın GERÇEK durumundan: onaysız → geçiş (2), onaylı → yeniden onay (1)
+            when(writer.writeAck(anyLong(), anyMap())).thenReturn(Boolean.TRUE.equals(ackd)
+                    ? AlertEventFieldWriter.ACK_REWRITE : AlertEventFieldWriter.ACK_TRANSITION);
             AlertEvent e = acked(by);
             e.setAcknowledged(ackd);
             e.setAcknowledgedBy(ackd ? by : null);
@@ -247,12 +242,22 @@ class AckNoticeTest {
         }
 
         @Test
-        @DisplayName("ayar kapalı (OFF): karar satırı YAZILMAZ — günlük bugünkü gibi")
+        @DisplayName("ayar kapalı (OFF): bildirim işi hiç VERİLMEZ, karar satırı YAZILMAZ — günlük bugünkü gibi")
         void offWritesNoRow() {
             open(false, null);
-            when(userPushService.enqueueAck(any(), any())).thenReturn(UserPushService.AckNoticeOutcome.of("OFF"));
+            when(userPushService.ackNoticeEnabled()).thenReturn(false);
+            java.util.List<Runnable> tasks = new java.util.ArrayList<>();
+            service.setAckNoticeExecutor(tasks::add);
             service.acknowledge(77L, "Ali Veli", "baktım");
-            verify(userPushService).enqueueAck(any(), any());
+            assertThat(tasks).isEmpty();
+            verify(userPushService, never()).enqueueAck(any(), any());
+            assertThat(rows()).isEmpty();
+            // Sunucu ayarı yarışta kapandıysa (OFF kararı) yine satır yok
+            when(userPushService.ackNoticeEnabled()).thenReturn(true);
+            when(userPushService.enqueueAck(any(), any())).thenReturn(UserPushService.AckNoticeOutcome.of("OFF"));
+            service.setAckNoticeExecutor(null);
+            open(false, null);
+            service.acknowledge(77L, "Ali Veli", "baktım");
             assertThat(rows()).isEmpty();
         }
 
@@ -281,18 +286,141 @@ class AckNoticeTest {
         }
 
         @Test
-        @DisplayName("aynı kişinin yeniden onayı (not / süre değişikliği) yeni bildirim üretmez; başka kişinin onayı üretir")
-        void sameOwnerReAckIsSilent() {
+        @DisplayName("İ1 inceleme L3: bildirim YALNIZ onaysızdan onaylıya geçişte — aynı kişinin ya da BAŞKA kişinin yeniden onayı sessiz")
+        void onlyTransitionNotifies() {
             open(true, "Ali Veli");
             service.acknowledge(77L, "Ali Veli", "notu düzelttim");
             verify(userPushService, never()).enqueueAck(any(), any());
 
             open(true, "Ali Veli");
+            service.acknowledge(77L, "Ayşe Yılmaz", "devraldım");     // başkasının yeniden onayı: koşullu geçiş tutmadı
+            verify(userPushService, never()).enqueueAck(any(), any());
+            assertThat(rows()).isEmpty();
+
+            open(false, null);
             when(userPushService.enqueueAck(any(), any())).thenReturn(UserPushService.AckNoticeOutcome.of("NO_PRIOR"));
             service.acknowledge(77L, "Ayşe Yılmaz", "devraldım");
             ArgumentCaptor<AlertEvent> ev = ArgumentCaptor.forClass(AlertEvent.class);
             verify(userPushService).enqueueAck(ev.capture(), any());
             assertThat(ev.getValue().getAcknowledgedBy()).isEqualTo("Ayşe Yılmaz");
+        }
+
+        @Test
+        @DisplayName("İ1 inceleme M2: N alarmın toplu onayında bildirim işi istek iş parçacığında koşmaz — havuza verilir, sahiplenen istekte okunur")
+        void bulkAckRunsNoticeOffRequestThread() throws Exception {
+            java.util.List<Runnable> tasks = new java.util.ArrayList<>();
+            service.setAckNoticeExecutor(tasks::add);
+            java.util.Set<String> noticeThreads = java.util.concurrent.ConcurrentHashMap.newKeySet();
+            when(userPushService.enqueueAck(any(), any())).thenAnswer(i -> {
+                noticeThreads.add(Thread.currentThread().getName());
+                return new UserPushService.AckNoticeOutcome("QUEUED", 1, 0, null);
+            });
+            org.springframework.mock.web.MockHttpServletRequest req = new org.springframework.mock.web.MockHttpServletRequest();
+            req.getSession(true).setAttribute("username", "ali.veli");
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                    new org.springframework.web.context.request.ServletRequestAttributes(req));
+            int n = 5;
+            try {
+                for (long id = 1; id <= n; id++) {
+                    AlertEvent e = acked(null);
+                    e.setId(id);
+                    e.setAcknowledged(false);
+                    e.setAcknowledgedBy(null);
+                    when(alertEventRepo.findById(id)).thenReturn(Optional.of(e));
+                    service.acknowledge(id, "Ali Veli", "toplu");        // AdminController toplu onay döngüsüyle aynı çağrı
+                }
+            } finally {
+                org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+            }
+            verify(userPushService, never()).enqueueAck(any(), any());   // döngü bitti, bildirim işi HENÜZ koşmadı
+            assertThat(rows()).isEmpty();
+            assertThat(tasks).hasSize(n);
+
+            Thread worker = new Thread(() -> tasks.forEach(Runnable::run), "notify-test-1");
+            worker.start();
+            worker.join(10_000);
+            ArgumentCaptor<String> actor = ArgumentCaptor.forClass(String.class);
+            verify(userPushService, times(n)).enqueueAck(any(), actor.capture());
+            assertThat(actor.getAllValues()).containsOnly("ali.veli");   // sahiplenen İSTEKTE okundu (arka planda oturum yok)
+            assertThat(noticeThreads).containsExactly("notify-test-1");
+            assertThat(rows()).hasSize(n);
+        }
+
+        @Test
+        @DisplayName("İ1 inceleme M2: havuz görevi almazsa (ret / pod kapanıyor / kuyruk dolu) bildirim gitmez ama FAILED karar satırı yazılır")
+        void rejectedExecutorWritesFailedRow() {
+            open(false, null);
+            service.setAckNoticeExecutor(r -> { throw new org.springframework.core.task.TaskRejectedException("dolu"); });
+            AlertEvent out = service.acknowledge(77L, "Ali Veli", "baktım");
+            assertThat(out.getAcknowledged()).isTrue();
+            verify(userPushService, never()).enqueueAck(any(), any());
+            List<NotificationLog> r = rows();
+            assertThat(r).hasSize(1);
+            assertThat(r.get(0).getEmailStatus()).startsWith("FAILED:").contains("TaskRejectedException");
+            assertThat(r.get(0).getTrigger()).isEqualTo(EscalationService.TRIGGER_ACK_NOTICE);
+
+            // Üretim havuzu biçimi: kapanışta ret işleyicisi yalnız uyarır (istisna yok) — önceden yakalanıp FAILED yazılır
+            org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor pool = new org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor();
+            pool.setCorePoolSize(1);
+            pool.setRejectedExecutionHandler((task, ex) -> { /* sessiz — üretimdeki gibi */ });
+            pool.initialize();
+            pool.shutdown();
+            service.setAckNoticeExecutor(pool);
+            clearInvocations(notificationLogRepo);
+            open(false, null);
+            service.acknowledge(77L, "Ali Veli", "baktım");
+            verify(userPushService, never()).enqueueAck(any(), any());
+            assertThat(rows()).singleElement().satisfies(l ->
+                    assertThat(l.getEmailStatus()).isEqualTo(EscalationService.STATUS_ACK_NOTICE_REJECTED_SHUTDOWN));
+
+            // Kuyruk dolu: üretim işleyicisi ÇAĞIRANDA koştururdu — önceden yakalanır, istek iş parçacığında koşmaz
+            org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor full = new org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor();
+            full.setCorePoolSize(1);
+            full.setMaxPoolSize(1);
+            full.setQueueCapacity(1);
+            full.setRejectedExecutionHandler((task, ex) -> task.run());
+            full.initialize();
+            java.util.concurrent.CountDownLatch hold = new java.util.concurrent.CountDownLatch(1);
+            try {
+                full.execute(() -> { try { hold.await(5, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException ignored) { } });
+                full.execute(() -> { });
+                service.setAckNoticeExecutor(full);
+                clearInvocations(notificationLogRepo);
+                open(false, null);
+                service.acknowledge(77L, "Ali Veli", "baktım");
+                verify(userPushService, never()).enqueueAck(any(), any());
+                assertThat(rows()).singleElement().satisfies(l ->
+                        assertThat(l.getEmailStatus()).isEqualTo(EscalationService.STATUS_ACK_NOTICE_REJECTED_FULL));
+            } finally {
+                hold.countDown();
+                full.shutdown();
+            }
+        }
+
+        @Test
+        @DisplayName("İ1 inceleme M2: çağıran işlem içindeyse bildirim işi İŞLENDİKTEN sonra verilir; geri alınırsa hiç verilmez")
+        void insideTransactionWaitsForCommit() {
+            java.util.List<Runnable> tasks = new java.util.ArrayList<>();
+            service.setAckNoticeExecutor(tasks::add);
+            for (boolean commit : new boolean[]{true, false}) {
+                tasks.clear();
+                org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+                org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
+                try {
+                    open(false, null);
+                    service.acknowledge(77L, "Ali Veli", "baktım");
+                    assertThat(tasks).as("işlem sürerken").isEmpty();
+                    for (var sync : org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()) {
+                        if (commit) sync.afterCommit();
+                        sync.afterCompletion(commit ? org.springframework.transaction.support.TransactionSynchronization.STATUS_COMMITTED
+                                : org.springframework.transaction.support.TransactionSynchronization.STATUS_ROLLED_BACK);
+                    }
+                } finally {
+                    org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(false);
+                    org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+                }
+                assertThat(tasks).as(commit ? "işlendi" : "geri alındı").hasSize(commit ? 1 : 0);
+            }
         }
 
         @Test

@@ -3158,7 +3158,7 @@ public class AdminController {
             Map<String, Object> ci = confirmInfoFromContext(alarmCtx);
             if (!ci.isEmpty()) body.put("confirm_info", ci);
         }
-        putFailureClass(body, alarmCtx);
+        putFailureClass(body, ev.getAlertType(), alarmCtx);
         return ok(body);
     }
 
@@ -3181,7 +3181,7 @@ public class AdminController {
         Map<Long, com.sitemonitor.service.MonitorRefResolver.Pick> picks =
                 decorateMonitorRefs(new ArrayList<>(List.of(ev)), session);
         if (ev.getMonitorRef() != null) body.put("monitor_ref", ev.getMonitorRef());
-        putLiveContext(body, picks == null ? null : picks.get(ev.getId()), session);
+        putLiveContext(body, picks == null ? null : picks.get(ev.getId()), ev.getAlertType(), session);
         if (!Boolean.TRUE.equals(ev.getResolved())) {
             List<Map<String, Object>> related = relatedOpenAlerts(ev, session);
             if (related != null) body.put("related_open", related);
@@ -3189,7 +3189,7 @@ public class AdminController {
         Map<String, Object> alarmCtx = parsePageAlertContext(ev.getContextJson());
         Map<String, Object> ci = confirmInfoFromContext(alarmCtx);
         if (!ci.isEmpty()) body.put("confirm_info", ci);
-        putFailureClass(body, alarmCtx);
+        putFailureClass(body, ev.getAlertType(), alarmCtx);
         return ok(body);
     }
 
@@ -3197,7 +3197,11 @@ public class AdminController {
      * İ1 madde 6: alarm anındaki arıza sınıfı (bağlamda {@code failure_reason} varsa — ayar açıkken yazılır) okuyucunun
      * dilinde; bildirimlerle AYNI katalog ({@code FailureClassText}). Yoksa alan yazılmaz.
      */
-    private static void putFailureClass(Map<String, Object> body, Map<String, Object> alarmCtx) {
+    private static void putFailureClass(Map<String, Object> body, String alertType, Map<String, Object> alarmCtx) {
+        // İ1 inceleme L5: bildirimlerle AYNI tür kuralı — anahtar kelime ve veritabanı sorgusu alarmlarının kendi tanısı var
+        // (kwfail.* / dbq.*); genel arıza sınıfı onların yerine geçmesin. Ayar kapısı UYGULANMAZ: bu uygulama içi etikettir,
+        // bildirim değil (ayar kapalıyken bağlamda zaten failure_reason yazılmaz — eski alarmların kodu okunur).
+        if (!EscalationService.failureClassType(alertType)) return;
         com.sitemonitor.service.failure.FailureClassText.Text fc =
                 com.sitemonitor.service.failure.FailureClassText.fromContext(alarmCtx, com.sitemonitor.util.Msg.lang());
         if (fc == null) return;
@@ -3215,18 +3219,26 @@ public class AdminController {
     static final int RELATED_OPEN_SCAN_MAX = 50;
 
     /**
-     * İ1 madde 2 — "Şu an" kartı: {@code live} = izlemenin son kontrolü (yalnız {@code monitoring.read/view} + izlemenin takımı
-     * okunabiliyorsa ve seçim KESİNSE — {@link #monitorRefMap} kapısı), {@code can_check} = tetik ucunun kapısı
-     * ({@code monitoring.trigger/execute} + {@link SessionScope#canExecuteTeam}); son kontrol okunamazsa {@code live_error: true}
-     * (asla "kontrol yok" denmez). Sertifika / Erişilebilirlik ve nabız (tetik ucu yok) için alan yazılmaz.
+     * İ1 madde 2 — "Şu an" kartı: {@code live} = izlemenin son kontrolü (yalnız {@code monitoring.read/view} + izlemenin ETKİN
+     * takımı okunabiliyorsa ve seçim KESİNSE), alarm türüne göre okunur ({@link com.sitemonitor.service.AlertLiveContextService#forAlarm}:
+     * kesinti dışı türde sağlıklı kontrol nötr {@code ran}); {@code can_check} = o ailenin tetik ucunun kapısı (sentetik
+     * {@code monitoring.scripted/execute}, diğerleri {@code monitoring.trigger/execute} + {@link SessionScope#canExecuteTeam} etkin
+     * takımda — türev Port / DNS'te envanter takımı); son kontrol okunamazsa {@code live_error: true} (asla "kontrol yok"
+     * denmez). Sertifika / Erişilebilirlik ve nabız (tetik ucu yok) için alan yazılmaz.
      */
-    private void putLiveContext(Map<String, Object> body, com.sitemonitor.service.MonitorRefResolver.Pick p, HttpSession session) {
+    private void putLiveContext(Map<String, Object> body, com.sitemonitor.service.MonitorRefResolver.Pick p, String alertType,
+                                HttpSession session) {
         if (alertLiveContext == null || p == null || p.monitorId() == null || !p.certain()) return;
         if (!com.sitemonitor.service.AlertLiveContextService.checkable(p.family())) return;
         if (!permissionService.allows(session, "monitoring.read", "view")) return;
-        if (!SessionScope.canViewMonitoring(session, p.teamId())) return;
+        // İ1 inceleme L1: tetik ucunun takım kuralı — türev Port / DNS satırının ETKİN (envanter) takımı; null = satır takımı
+        Long team = alertLiveContext.effectiveTeam(p.family(), p.monitorId(), p.teamId());
+        if (team == null) team = p.teamId();
+        if (!SessionScope.canViewMonitoring(session, team)) return;
         try {
-            Map<String, Object> live = alertLiveContext.lastCheck(p.family(), p.monitorId());
+            // İ1 inceleme M1: kesinti dışı alarmda sağlıklı son kontrol NÖTR "kontrol çalıştı" (asla yeşil "sağlıklı" değil)
+            Map<String, Object> live = com.sitemonitor.service.AlertLiveContextService.forAlarm(
+                    alertLiveContext.lastCheck(p.family(), p.monitorId()), alertType);
             Map<String, Object> out = live == null ? new LinkedHashMap<>(Map.of("status", "none")) : new LinkedHashMap<>(live);
             // Arıza sınıfının okunur etiketi (bildirimlerle aynı katalog, okuyucunun dili); {status} kısa hatadan doldurulur
             if (out.get("failure_reason") instanceof String code) {
@@ -3240,8 +3252,10 @@ public class AdminController {
         } catch (com.sitemonitor.service.AlertLiveContextService.Unreadable e) {
             body.put("live_error", true);
         }
-        body.put("can_check", permissionService.allows(session, "monitoring.trigger", "execute")
-                && SessionScope.canExecuteTeam(session, p.teamId()));
+        // İ1 inceleme L1: ailenin KENDİ tetik izni (sentetik monitoring.scripted) + etkin takım — tetik ucunun kuralıyla birebir
+        body.put("can_check", permissionService.allows(session,
+                com.sitemonitor.service.AlertLiveContextService.triggerPermission(p.family()), "execute")
+                && SessionScope.canExecuteTeam(session, team));
     }
 
     /**
@@ -3268,10 +3282,11 @@ public class AdminController {
             for (AlertEvent a : open) {
                 if (a == null || Objects.equals(a.getId(), ev.getId())) continue;
                 sorted.add(a);
-                if (sorted.size() >= RELATED_OPEN_SCAN_MAX) break;
             }
+            // İ1 inceleme L6: önce en yeniden eskiye SIRALA, sonra tavanla — tavan önce gelirse > 50 açık alarmda rastgele 50 kalıyordu
             sorted.sort(java.util.Comparator.comparing((AlertEvent a) -> a.getCreatedAt() == null ? "" : a.getCreatedAt()).reversed()
                     .thenComparing(a -> a.getId() == null ? 0L : a.getId(), java.util.Comparator.reverseOrder()));
+            if (sorted.size() > RELATED_OPEN_SCAN_MAX) sorted = new ArrayList<>(sorted.subList(0, RELATED_OPEN_SCAN_MAX));
             List<Map<String, Object>> out = new ArrayList<>();
             for (AlertEvent a : sorted) {
                 if (!all) {

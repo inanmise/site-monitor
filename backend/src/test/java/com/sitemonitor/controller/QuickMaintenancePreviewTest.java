@@ -151,6 +151,48 @@ class QuickMaintenancePreviewTest {
     }
 
     @Test
+    @DisplayName("L2: can_end = \"bitir\" isteğinin kapısı — tek seferlik pencerenin hedefi başka takıma da aitse PUT kapsamdan "
+            + "403 alır → false; tekrarlayan pencere duraklatılır (yalnız sahiplik) → true; global yönetici → true")
+    void canEndFollowsTheEndRequestGate() throws Exception {
+        String shared = "https://a.example.com";
+        MaintenanceWindow oneOff = new MaintenanceWindow();
+        oneOff.setId(4L); oneOff.setName("Tek seferlik"); oneOff.setActive(true); oneOff.setTeamId(5L); oneOff.setAllMonitors(false);
+        oneOff.setStartAt("2026-12-03T08:00:00"); oneOff.setRecurrence("NONE"); oneOff.setDurationMinutes(120);
+        oneOff.setTargetsJson("[{\"type\":\"http\",\"target\":\"" + shared + "\",\"name\":\"Ana site\"}]");
+        MaintenanceWindow weekly = new MaintenanceWindow();
+        weekly.setId(6L); weekly.setName("Haftalık"); weekly.setActive(true); weekly.setTeamId(5L); weekly.setAllMonitors(false);
+        weekly.setStartAt("2026-11-26T08:00:00"); weekly.setRecurrence("WEEKLY"); weekly.setDurationMinutes(120);
+        weekly.setTargetsJson(oneOff.getTargetsJson());
+        when(repo.findByActiveTrue()).thenReturn(List.of(oneOff, weekly));
+        when(maintenanceService.activeEndAt(any(), any())).thenReturn(Instant.now().plusSeconds(600));
+
+        // Anahtar 5 ile birlikte 9. takıma da ait: 5'i yöneten pencereyi görür ama kısaltma PUT'u requireWindowScope'tan döner
+        when(targetOwnership.ownerTeams(any())).thenReturn(Map.of(shared, Set.of(5L, 9L)));
+        mvc.perform(post("/api/monitoring/maintenance/quick/preview").session(teamAdmin(5)).contentType("application/json").content(BODY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.active.length()").value(2))
+                .andExpect(jsonPath("$.data.active[0].id").value(4))
+                .andExpect(jsonPath("$.data.active[0].can_end").value(false))
+                .andExpect(jsonPath("$.data.active[1].id").value(6))
+                .andExpect(jsonPath("$.data.active[1].can_end").value(true));
+        mvc.perform(post("/api/monitoring/maintenance/quick/preview").session(global()).contentType("application/json").content(BODY))
+                .andExpect(jsonPath("$.data.active[0].can_end").value(true))
+                .andExpect(jsonPath("$.data.active[1].can_end").value(true));
+
+        // Yalnız 5'e ait → kısaltma da geçer
+        when(targetOwnership.ownerTeams(any())).thenReturn(Map.of(shared, Set.of(5L)));
+        mvc.perform(post("/api/monitoring/maintenance/quick/preview").session(teamAdmin(5)).contentType("application/json").content(BODY))
+                .andExpect(jsonPath("$.data.active[0].can_end").value(true));
+
+        // "Tüm izlemeler" tek seferlik pencere: global olmayan yazar kısaltamaz (requireWindowScope 403)
+        oneOff.setAllMonitors(true);
+        mvc.perform(post("/api/monitoring/maintenance/quick/preview").session(teamAdmin(5)).contentType("application/json").content(BODY))
+                .andExpect(jsonPath("$.data.active[0].can_end").value(false));
+        verify(repo, never()).save(any());
+        verifyNoInteractions(auditService);
+    }
+
+    @Test
     @DisplayName("hedef yok ya da 20'den fazla → 400 targets")
     void targetBounds() throws Exception {
         mvc.perform(post("/api/monitoring/maintenance/quick/preview").session(global()).contentType("application/json").content("{}"))

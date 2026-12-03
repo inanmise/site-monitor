@@ -926,8 +926,6 @@ public class AlarmFeedService {
 
     // ── küçük yardımcılar ─────────────────────────────────────────────────────────────────────
 
-    /** Bağlam JSON'undan {@code monitor_id} (yoksa / bozuksa null). */
-    @SuppressWarnings("unchecked")
     /** Arıza sınıfı ayarı (İ1 madde 6) — okunamazsa kapalı. */
     boolean failureClassOn() {
         try {
@@ -955,6 +953,8 @@ public class AlarmFeedService {
         }
     }
 
+    /** Bağlam JSON'undan {@code monitor_id} (yoksa / bozuksa null). */
+    @SuppressWarnings("unchecked")
     Object monitorIdOf(String contextJson) {
         if (contextJson == null || contextJson.isBlank() || contextJson.length() > 200_000) return null;
         try {

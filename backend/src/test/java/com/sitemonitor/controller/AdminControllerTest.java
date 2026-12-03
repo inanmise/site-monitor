@@ -189,6 +189,8 @@ class AdminControllerTest {
     @BeforeEach
     void setup() {
         when(permanentDeletion.deleteInventory(any())).thenAnswer(i -> deletionOf(i.getArgument(0), 0));
+        // İ1 inceleme L1: etkin takım varsayılanı satır takımı (türev Port / DNS testleri kendi değerini verir)
+        when(alertLiveContext.effectiveTeam(any(), any(), any())).thenAnswer(i -> i.getArgument(2));
         when(userService.listTeams()).thenReturn(java.util.Collections.emptyList());
         // Takım varlık denetimi (2026-09-28, O3): varsayılan 'takım var'; olmayan takım testleri kendi stub'ını verir.
         when(teamRepo.existsById(anyLong())).thenReturn(true);
@@ -6178,6 +6180,120 @@ class AdminControllerTest {
         mvc.perform(get("/api/admin/alerts/7/live-context").session(authSession()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.live").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("İ1 inceleme M1: kesinti dışı alarmda (HTTP_SLOW) sağlıklı son kontrol nötr 'ran' + yanıt süresi; kesinti alarmında yeşil 'up'")
+    void alertLiveContext_nonOutageNeutral() throws Exception {
+        liveContextFixture(2L, true);
+        allowMonitoring(true, true);
+        Map<String, Object> up = new java.util.LinkedHashMap<>();
+        up.put("last_check_at", "2026-12-03T08:00:00");
+        up.put("status", "up");
+        up.put(com.sitemonitor.service.AlertLiveContextService.KEY_RESPONSE_MS, 2400L);
+        when(alertLiveContext.lastCheck("http", 11L)).thenReturn(up);
+        AlertEvent slow = alarmRow(7L, "https://a.example.com", "HTTP_SLOW", 2L);
+        when(alertEventRepo.findById(7L)).thenReturn(Optional.of(slow));
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(authSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.live.status").value("ran"))
+                .andExpect(jsonPath("$.live.response_ms").value(2400));
+        AlertEvent down = alarmRow(7L, "https://a.example.com", "HTTP_DOWN", 2L);
+        when(alertEventRepo.findById(7L)).thenReturn(Optional.of(down));
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(authSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.live.status").value("up"))
+                .andExpect(jsonPath("$.live.response_ms").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("İ1 inceleme L1: sentetik alarmda can_check sentetiğin KENDİ izniyle (monitoring.scripted/execute) — genel tetik izni yetmez")
+    void alertLiveContext_scriptedUsesOwnPermission() throws Exception {
+        AlertEvent ev = alarmRow(7L, "Ödeme senaryosu", "SCRIPTED_FAIL", 2L);
+        when(alertEventRepo.findById(7L)).thenReturn(Optional.of(ev));
+        when(alertEventRepo.findByDomainAndResolvedFalse(any())).thenReturn(List.of(ev));
+        when(monitorRefs.pick(any(), any())).thenReturn(Map.of(7L,
+                new com.sitemonitor.service.MonitorRefResolver.Pick("Ödeme senaryosu", "scripted", "scripted", 31L, 2L, true)));
+        when(alertLiveContext.lastCheck("scripted", 31L)).thenReturn(new java.util.LinkedHashMap<>(Map.of("status", "down")));
+        when(permissionService.allows(any(jakarta.servlet.http.HttpSession.class), eq("monitoring.read"), eq("view"))).thenReturn(true);
+        when(permissionService.allows(any(jakarta.servlet.http.HttpSession.class), eq("monitoring.trigger"), eq("execute"))).thenReturn(true);
+        when(permissionService.allows(any(jakarta.servlet.http.HttpSession.class), eq("monitoring.scripted"), eq("execute"))).thenReturn(false);
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(userSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.live.status").value("down"))
+                .andExpect(jsonPath("$.can_check").value(false));
+        when(permissionService.allows(any(jakarta.servlet.http.HttpSession.class), eq("monitoring.trigger"), eq("execute"))).thenReturn(false);
+        when(permissionService.allows(any(jakarta.servlet.http.HttpSession.class), eq("monitoring.scripted"), eq("execute"))).thenReturn(true);
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(userSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.can_check").value(true));
+    }
+
+    @Test
+    @DisplayName("İ1 inceleme L1: türev Port satırında takım = envanterin (etkin) takımı — satır takımı görünmese de canlı bağlam ve can_check etkin takımdan")
+    void alertLiveContext_derivedPortUsesEffectiveTeam() throws Exception {
+        AlertEvent ev = alarmRow(7L, "app.example.com", "PORT_DOWN", null);
+        when(alertEventRepo.findById(7L)).thenReturn(Optional.of(ev));
+        when(alertEventRepo.findByDomainAndResolvedFalse(any())).thenReturn(List.of(ev));
+        CertificateInventory inv = new CertificateInventory();
+        inv.setDomain("app.example.com");
+        inv.setTeamId(2L);
+        when(inventoryRepo.findByDomain("app.example.com")).thenReturn(Optional.of(inv));
+        when(monitorRefs.pick(any(), any())).thenReturn(Map.of(7L,
+                new com.sitemonitor.service.MonitorRefResolver.Pick("app.example.com", "port", "port", 41L, 5L, true)));
+        when(alertLiveContext.lastCheck("port", 41L)).thenReturn(new java.util.LinkedHashMap<>(Map.of("status", "down")));
+        allowMonitoring(true, true);
+        when(alertLiveContext.effectiveTeam("port", 41L, 5L)).thenReturn(5L);    // bağımsız / envanter takımı yok → satır takımı
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(userSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.live").doesNotExist())
+                .andExpect(jsonPath("$.can_check").doesNotExist());
+        when(alertLiveContext.effectiveTeam("port", 41L, 5L)).thenReturn(2L);    // türev: envanterin takımı (kullanıcının takımı)
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(userSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.live.status").value("down"))
+                .andExpect(jsonPath("$.can_check").value(true));
+    }
+
+    @Test
+    @DisplayName("İ1 inceleme L5: anahtar kelime / sorgu alarmında arıza sınıfı yazılmaz (bildirimlerle aynı tür kuralı)")
+    void failureClass_skippedForKeywordAndDbQuery() throws Exception {
+        allowMonitoring(true, true);
+        for (String type : List.of("KEYWORD", "KEYWORD_SLOW", "DBQUERY_FAIL")) {
+            AlertEvent ev = alarmRow(7L, "https://a.example.com", type, 2L);
+            ev.setContextJson("{\"failure_reason\":\"TLS_TRUST\"}");
+            when(alertEventRepo.findById(7L)).thenReturn(Optional.of(ev));
+            when(alertEventRepo.findByDomainAndResolvedFalse(any())).thenReturn(List.of(ev));
+            when(monitorRefs.pick(any(), any())).thenReturn(Map.of());
+            mvc.perform(get("/api/admin/alerts/7/live-context").session(authSession()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.failure_class").doesNotExist());
+            mvc.perform(get("/api/admin/alerts/7").session(authSession()))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.failure_class").doesNotExist());
+        }
+    }
+
+    @Test
+    @DisplayName("İ1 inceleme L6: aynı anahtarda > 50 açık alarm — liste en YENİ alarmlardan, tavan sıralamadan SONRA")
+    void relatedOpen_newestFirstBeforeCap() throws Exception {
+        allowMonitoring(true, true);
+        AlertEvent ev = alarmRow(7L, "https://a.example.com", "HTTP_DOWN", 2L);
+        List<AlertEvent> open = new java.util.ArrayList<>();
+        open.add(ev);
+        for (int i = 0; i < 120; i++) {   // depo sırası: ESKİDEN yeniye — en yeniler listenin sonunda
+            AlertEvent a = alarmRow(1000L + i, "https://a.example.com", "HTTP_SLOW", 2L);
+            a.setCreatedAt(String.format("2026-11-%02dT10:%02d:00", 1 + i / 60, i % 60));
+            open.add(a);
+        }
+        when(alertEventRepo.findById(7L)).thenReturn(Optional.of(ev));
+        when(alertEventRepo.findByDomainAndResolvedFalse("https://a.example.com")).thenReturn(open);
+        when(monitorRefs.pick(any(), any())).thenReturn(Map.of());
+        mvc.perform(get("/api/admin/alerts/7/live-context").session(authSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.related_open.length()").value(AdminController.RELATED_OPEN_MAX))
+                .andExpect(jsonPath("$.related_open[0].id").value(1119))
+                .andExpect(jsonPath("$.related_open[9].id").value(1110));
     }
 
     @Test

@@ -12,6 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -129,5 +130,97 @@ class AlertLiveContextServiceTest {
         long t0 = System.nanoTime();
         assertThat(AlertLiveContextService.shortError("?a=".repeat(2_000_000)).length()).isLessThanOrEqualTo(AlertLiveContextService.ERROR_MAX);
         assertThat(System.nanoTime() - t0).isLessThan(2_000_000_000L);
+    }
+
+    // ── İ1 inceleme M1: kart yalnız kesinti alarmında yeşil ───────────────────────────────────────────────────────
+
+    private static Map<String, Object> raw(String status, Long ms, Integer days) {
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("last_check_at", "2026-12-03T08:00:00");
+        m.put("status", status);
+        if (ms != null) m.put(AlertLiveContextService.KEY_RESPONSE_MS, ms);
+        if (days != null) m.put(AlertLiveContextService.KEY_DAYS_LEFT, days);
+        return m;
+    }
+
+    @Test
+    @DisplayName("M1: kesinti ailesinde (DOWN türleri) sağlıklı son kontrol yeşil kalır; aile değeri yazılmaz")
+    void outageTypeStaysGreen() {
+        for (String type : List.of("HTTP_DOWN", "PING_DOWN", "PORT_DOWN", "DNS_FAILURE", "KEYWORD", "PAGE_DOWN", "SCRIPTED_FAIL",
+                "PAGESPEED_DOWN", "DBQUERY_FAIL")) {
+            assertThat(EscalationService.DOWN_ALERT_TYPES).as(type).contains(type);
+            Map<String, Object> m = AlertLiveContextService.forAlarm(raw("up", 1234L, 40), type);
+            assertThat(m).as(type).containsEntry("status", "up")
+                    .doesNotContainKeys(AlertLiveContextService.KEY_RESPONSE_MS, AlertLiveContextService.KEY_DAYS_LEFT);
+            assertThat(AlertLiveContextService.forAlarm(raw("down", null, null), type)).as(type).containsEntry("status", "down");
+        }
+    }
+
+    @Test
+    @DisplayName("M1: yavaşlık alarmında sağlıklı kontrol NÖTR 'kontrol çalıştı' + yanıt süresi — asla yeşil değil")
+    void slowIsNeutralWithResponseTime() {
+        for (String type : List.of("HTTP_SLOW", "PING_SLOW", "PORT_SLOW", "KEYWORD_SLOW", "DNS_SLOW", "PAGESPEED_SLOW", "SCRIPTED_SLOW",
+                "DBQUERY_SLOW")) {
+            Map<String, Object> m = AlertLiveContextService.forAlarm(raw("up", 1234L, null), type);
+            assertThat(m).as(type).containsEntry("status", AlertLiveContextService.STATUS_RAN)
+                    .containsEntry(AlertLiveContextService.KEY_RESPONSE_MS, 1234L)
+                    .doesNotContainKey(AlertLiveContextService.KEY_DAYS_LEFT);
+            // başarısız kontrol başarısız kalır (yeşil değil, gerçek bilgi)
+            assertThat(AlertLiveContextService.forAlarm(raw("down", 900L, null), type)).as(type).containsEntry("status", "down");
+        }
+    }
+
+    @Test
+    @DisplayName("M1: sertifika / süre dolumu alarmında nötr; alan adı kaydında kalan gün, HTTP satırında gün yok")
+    void sslAndExpiryNeutral() {
+        assertThat(AlertLiveContextService.forAlarm(raw("up", 300L, null), "HTTP_SSL"))
+                .containsEntry("status", AlertLiveContextService.STATUS_RAN)
+                .doesNotContainKeys(AlertLiveContextService.KEY_RESPONSE_MS, AlertLiveContextService.KEY_DAYS_LEFT);
+        assertThat(AlertLiveContextService.forAlarm(raw("up", 300L, null), "DOMAIN_EXPIRY"))
+                .containsEntry("status", AlertLiveContextService.STATUS_RAN).doesNotContainKey(AlertLiveContextService.KEY_DAYS_LEFT);
+        assertThat(AlertLiveContextService.forAlarm(raw("up", null, 12), "DOMAINMON_EXPIRY"))
+                .containsEntry("status", AlertLiveContextService.STATUS_RAN).containsEntry(AlertLiveContextService.KEY_DAYS_LEFT, 12);
+        assertThat(AlertLiveContextService.forAlarm(raw("warn", null, 12), "DOMAINMON_EXPIRY")).containsEntry("status", "warn");
+        for (String type : List.of("DOMAINMON_BLACKLIST", "DOMAINMON_TRANSFER_LOCK", "DOMAINMON_STATUS", "DOMAINMON_CHANGED")) {
+            assertThat(AlertLiveContextService.forAlarm(raw("up", null, 200), type)).as(type)
+                    .containsEntry("status", AlertLiveContextService.STATUS_RAN).doesNotContainKey(AlertLiveContextService.KEY_DAYS_LEFT);
+        }
+    }
+
+    @Test
+    @DisplayName("M1: DNS değişikliği / beklenmeyen / tutarsız ve içerik değişikliği alarmında başarılı kontrol nötr")
+    void changeTypesNeutral() {
+        for (String type : List.of("DNS_CHANGED", "DNS_UNEXPECTED", "DNS_INCONSISTENT", "KEYWORD_CHANGED", "KEYWORD_DOMAIN_EXPIRY",
+                "DBQUERY_THRESHOLD", "PAGE_INTEGRITY", "PAGESPEED_SLOW")) {
+            Map<String, Object> m = AlertLiveContextService.forAlarm(raw("up", 50L, null), type);
+            assertThat(m.get("status")).as(type).isEqualTo(AlertLiveContextService.STATUS_RAN);
+        }
+    }
+
+    @Test
+    @DisplayName("M1: bilinmeyen / boş alarm türü nötr; kontrol yok (null) null kalır")
+    void unknownTypeNeutral() {
+        assertThat(AlertLiveContextService.forAlarm(raw("up", 10L, 3), null))
+                .containsEntry("status", AlertLiveContextService.STATUS_RAN)
+                .doesNotContainKeys(AlertLiveContextService.KEY_RESPONSE_MS, AlertLiveContextService.KEY_DAYS_LEFT);
+        assertThat(AlertLiveContextService.forAlarm(raw("up", null, null), "BILINMEYEN_TUR")).containsEntry("status", "ran");
+        assertThat(AlertLiveContextService.forAlarm(raw("unknown", null, null), "HTTP_SLOW")).containsEntry("status", "unknown");
+        assertThat(AlertLiveContextService.forAlarm(null, "HTTP_DOWN")).isNull();
+    }
+
+    @Test
+    @DisplayName("M1: ham satır yanıt süresini / kalan günü taşır (HTTP yanıt süresi, alan adı kalan gün)")
+    void rawRowCarriesFamilyValues() {
+        HttpCheck c = new HttpCheck();
+        c.setCheckedAt("t"); c.setOk(true); c.setResponseMs(842L);
+        when(http.findTopByMonitorIdOrderByCheckedAtDesc(7L)).thenReturn(Optional.of(c));
+        assertThat(svc.lastCheck("http", 7L)).containsEntry(AlertLiveContextService.KEY_RESPONSE_MS, 842L);
+        assertThat(AlertLiveContextService.forAlarm(svc.lastCheck("http", 7L), "HTTP_SLOW"))
+                .containsEntry("status", "ran").containsEntry(AlertLiveContextService.KEY_RESPONSE_MS, 842L);
+        DomainCheck dc = new DomainCheck();
+        dc.setCheckedAt("t"); dc.setStatus("VALID"); dc.setDaysRemaining(45);
+        when(domain.findTopByMonitorIdOrderByCheckedAtDesc(3L)).thenReturn(Optional.of(dc));
+        assertThat(AlertLiveContextService.forAlarm(svc.lastCheck("domain", 3L), "DOMAINMON_EXPIRY"))
+                .containsEntry("status", "ran").containsEntry(AlertLiveContextService.KEY_DAYS_LEFT, 45);
     }
 }

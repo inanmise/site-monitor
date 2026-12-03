@@ -236,14 +236,50 @@ public class UserPushRecipientResolver {
     public List<Recipient> resolveAckNotice(List<String> usernames, String alertLevel, java.util.Collection<String> families) {
         Map<String, Recipient> out = new LinkedHashMap<>();
         java.time.Instant now = java.time.Instant.now(clock);
+        List<String> names = new ArrayList<>();
+        java.util.Set<String> upper = new java.util.LinkedHashSet<>();
         for (String raw : usernames == null ? List.<String>of() : usernames) {
             String username = raw == null ? "" : raw.trim();
-            if (username.isEmpty() || "-".equals(username) || out.containsKey(username)) continue;
-            AppUser u = userRepo.findByUsername(username).orElse(null);
+            if (username.isEmpty() || "-".equals(username) || names.contains(username)) continue;
+            names.add(username);
+            upper.add(username.toUpperCase(Locale.ROOT));
+        }
+        if (names.isEmpty()) return List.of();
+        // Dar okuma (İ1 inceleme M2): kişi başına tam AppUser (foto + takım birleşimi) yerine yalnız push tercihleri, 500'lük
+        // parçalarla tek sorgu
+        Map<String, AppUser> byUpper = new java.util.HashMap<>();
+        List<String> all = new ArrayList<>(upper);
+        for (int i = 0; i < all.size(); i += 500) {
+            for (Object[] r : userRepo.findPushPrefRowsByUpperUsernames(all.subList(i, Math.min(all.size(), i + 500)))) {
+                AppUser u = pushPrefUser(r);
+                if (u.getUsername() != null) byUpper.putIfAbsent(u.getUsername().trim().toUpperCase(Locale.ROOT), u);
+            }
+        }
+        for (String username : names) {
+            AppUser u = byUpper.get(username.toUpperCase(Locale.ROOT));
             if (u == null || !Boolean.TRUE.equals(u.getActive()) || u.getUsername() == null) continue;
             out.put(username, contactRecipient(u, alertLevel, families, now));
         }
         return new ArrayList<>(out.values());
+    }
+
+    /** {@code AppUserRepository.findPushPrefRowsByUpperUsernames} satırı → yalnız bu alanları taşıyan geçici kullanıcı. */
+    static AppUser pushPrefUser(Object[] r) {
+        AppUser u = new AppUser();
+        u.setUsername((String) r[0]);
+        u.setDisplayName((String) r[1]);
+        u.setActive((Boolean) r[2]);
+        u.setPushOptOut((Boolean) r[3]);
+        u.setPushLang((String) r[4]);
+        u.setPushMinLevel((String) r[5]);
+        u.setPushFamilies((String) r[6]);
+        u.setPushSnoozeUntil((String) r[7]);
+        u.setPushSnoozeCritical((Boolean) r[8]);
+        u.setPushQuietStart((String) r[9]);
+        u.setPushQuietEnd((String) r[10]);
+        u.setPushQuietDays((String) r[11]);
+        u.setPushQuietMinLevel((String) r[12]);
+        return u;
     }
 
     /** Takım + seviye + olayın izleme aileleri → alıcılar ({@link #resolve(Long, String)} + {@link #withFamilies}). */

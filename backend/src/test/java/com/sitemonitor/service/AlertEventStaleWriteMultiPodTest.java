@@ -302,6 +302,48 @@ class AlertEventStaleWriteMultiPodTest {
         assertThat(out.getAcknowledgedAt()).isEqualTo(r.getAcknowledgedAt());
     }
 
+    // ── İ1 inceleme L3 (2026-12-03): onay geçişi tek çağrının — sahiplenme bildirimi bir kez ─────────────────────
+
+    @Test
+    @DisplayName("writeAck: onaysızdan onaylıya geçiş 2, zaten onaylıysa yeniden yazım 1, kapalıysa 0 (yeniden açılmaz)")
+    void writeAck_transitionOnlyOnce() {
+        AlertEvent a = open("ack-l3.example.com", PORT, "HIGH", CTX, ago(1, ChronoUnit.HOURS), null);
+        AlertEvent closed = open("ack-l3-closed.example.com", PORT, "HIGH", CTX, ago(1, ChronoUnit.HOURS), null);
+        closeElsewhere(closed.getId());
+        Map<String, Object> v1 = new LinkedHashMap<>();
+        v1.put("acknowledged", Boolean.TRUE);
+        v1.put("acknowledgedBy", "Ali Veli");
+        v1.put("acknowledgedAt", ISO.format(Instant.now()));
+        Map<String, Object> v2 = new LinkedHashMap<>(v1);
+        v2.put("acknowledgedBy", "Ayşe Yılmaz");
+
+        assertThat(writer.writeAck(a.getId(), v1)).isEqualTo(AlertEventFieldWriter.ACK_TRANSITION);
+        assertThat(writer.writeAck(a.getId(), v2)).isEqualTo(AlertEventFieldWriter.ACK_REWRITE);
+        assertThat(row(a.getId()).getAcknowledgedBy()).isEqualTo("Ayşe Yılmaz");   // son onay kazanır (bugünkü davranış)
+        assertThat(writer.writeAck(closed.getId(), v1)).isZero();
+        assertThat(row(closed.getId()).getResolved()).isTrue();
+        // Süresi dolan onayın kaldırılması (acknowledged = FALSE) sonrası yeniden onay yine bir GEÇİŞTİR
+        jdbc.update("UPDATE alert_events SET acknowledged = FALSE WHERE id = ?", a.getId());
+        assertThat(writer.writeAck(a.getId(), v1)).isEqualTo(AlertEventFieldWriter.ACK_TRANSITION);
+    }
+
+    @Test
+    @DisplayName("L3: iki farklı kişi (iki pod / iki sekme) aynı açık alarmı onaylar → sahiplenme bildirimi YALNIZ bir kez")
+    void twoAckers_oneNotice() {
+        AlertEvent a = open("ack-l3-two.example.com", PORT, "HIGH", CTX, ago(1, ChronoUnit.HOURS), null);
+        when(push.ackNoticeEnabled()).thenReturn(true);
+        when(push.enqueueAck(any(), any())).thenReturn(UserPushService.AckNoticeOutcome.of("NO_PRIOR"));
+        EscalationService podA = pod(realRepo);
+        EscalationService podB = pod(realRepo);
+
+        podA.acknowledge(a.getId(), "Ali Veli", "bakıyorum");
+        podB.acknowledge(a.getId(), "Ayşe Yılmaz", "ben de");      // geçiş tutmadı: yeniden onay
+        podA.acknowledge(a.getId(), "Ali Veli", "notu düzelttim");  // aynı kişi: yeniden onay
+
+        verify(push, org.mockito.Mockito.times(1)).enqueueAck(any(), any());
+        assertThat(row(a.getId()).getAcknowledged()).isTrue();
+    }
+
     // ── sertifika yolu ───────────────────────────────────────────────────────────────────────────────────────
 
     @Test
