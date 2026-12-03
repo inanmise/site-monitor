@@ -592,7 +592,7 @@ export default function EscalationContacts({ teams = [], systemRole, isAdmin: is
               <SearchableSelect id={id}
                 value={form.webhook_type}
                 onChange={v => setForm({ ...form, webhook_type: v })}
-                options={webhookTypeOptions(t)}
+                options={webhookTypeOptions(t)} wrapLabels
               />
             )}
           </Field>

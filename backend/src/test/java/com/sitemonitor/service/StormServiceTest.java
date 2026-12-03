@@ -827,6 +827,39 @@ class StormServiceTest {
     }
 
     @Test
+    @DisplayName("İ3 §9: fırtına postası grubun adresine gidiyorsa grubun kanalı da takımın webhook listesine girer; kapalı postada girmez")
+    @SuppressWarnings("unchecked")
+    void storm_groupChannelJoinsDispatchWebhooks() {
+        wireObjectMapper();
+        teamWithEmail(1L);
+        when(inventoryRepo.findByDomain(anyString())).thenReturn(java.util.Optional.empty());
+        String url = "https://prod-1.westeurope.logic.azure.com/workflows/abc?sig=GIZLI";
+        when(notificationGroups.webhookFor(1L, null)).thenReturn(
+                new NotificationGroupService.GroupWebhook(20L, "Takım Nöbet", 1L, url, "TEAMS_WORKFLOW", java.util.List.of("takim@example.com")));
+
+        java.util.List<?> dispatches = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                storm, "resolveDispatches", java.util.List.of(down(1, EscalationService.TYPE_ACCESSIBILITY, 1L)));
+        assertThat((java.util.Map<String, String>) org.springframework.test.util.ReflectionTestUtils.invokeMethod(dispatches.get(0), "webhooks"))
+                .containsEntry(url, "TEAMS_WORKFLOW");
+
+        // izlemede e-posta kapalı → fırtına postası bu takıma gitmez → grubun kanalı da girmez
+        AlertEvent off = down(2, EscalationService.TYPE_ACCESSIBILITY, 1L);
+        off.setContextJson("{\"mail_disabled\":true}");
+        java.util.List<?> d2 = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                storm, "resolveDispatches", java.util.List.of(off));
+        assertThat((java.util.Map<String, String>) org.springframework.test.util.ReflectionTestUtils.invokeMethod(d2.get(0), "webhooks"))
+                .doesNotContainKey(url);
+
+        // okunamayan adres (url null) listeye girmez
+        when(notificationGroups.webhookFor(1L, null)).thenReturn(
+                new NotificationGroupService.GroupWebhook(20L, "Takım Nöbet", 1L, null, "TEAMS_WORKFLOW", java.util.List.of()));
+        java.util.List<?> d3 = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                storm, "resolveDispatches", java.util.List.of(down(3, EscalationService.TYPE_ACCESSIBILITY, 1L)));
+        assertThat((java.util.Map<String, String>) org.springframework.test.util.ReflectionTestUtils.invokeMethod(d3.get(0), "webhooks"))
+                .isEmpty();
+    }
+
+    @Test
     @DisplayName("STORM: grup yoksa davranış BUGÜNKÜNÜN AYNISI — takım maili")
     void storm_noGroup_keepsTeamEmail() {
         com.sitemonitor.model.Team t = new com.sitemonitor.model.Team();

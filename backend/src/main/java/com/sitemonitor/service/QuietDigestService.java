@@ -117,6 +117,21 @@ public class QuietDigestService {
     /** Test kancası. */
     void setInventoryRepo(com.sitemonitor.repository.CertificateInventoryRepository r) { this.inventoryRepo = r; }
 
+    /**
+     * İ3 §9 (2026-12-03): özet postası takımın bildirim grubuna gidiyorsa grubun Teams / Slack kanalına da kısa bir özet satırı
+     * gider (kanal yoksa hiçbir şey — kapı kapalıyken sorgu da yok). İsteğe bağlı; yokken özet bayt bayt bugünkü.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private NotificationGroupService notificationGroups;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private WebhookService webhookService;
+
+    /** Test kancası. */
+    void setGroupWebhook(NotificationGroupService groups, WebhookService webhooks) {
+        this.notificationGroups = groups;
+        this.webhookService = webhooks;
+    }
+
     private com.sitemonitor.service.forward.AlertForwardRouting forwardRouting() {
         var r = forwardRouting;
         if (r != null) return r;
@@ -306,6 +321,8 @@ public class QuietDigestService {
                     AlertEvent e = events.get(eventId);
                     if ("SENT".equals(status) && e != null && !Boolean.TRUE.equals(e.getResolved())) notifiedOpen.add(eventId);
                 }
+                // İ3 §9: postanın gittiği grubun kanalına kısa özet (yalnız posta gönderildiyse; kanal yoksa satır da yok).
+                if (!to.isEmpty()) digestGroupWebhook(first.getTeamId(), stamp, name, rows, subject, seenEvents, logs);
                 try {
                     notificationLogRepo.saveAll(logs);
                 } catch (Exception ex) {
@@ -333,6 +350,49 @@ public class QuietDigestService {
             }
         }
         return new RunResult(owned.size(), mails, sentMails);
+    }
+
+    /**
+     * Özetin grup kanalı (İ3 §9). Metin kişi verisi taşımaz: takım, alarm sayısı, açık kalan sayısı ve en çok 5 hedef. Karar
+     * özetin her alarmına bir satır olarak günlüğe eklenir (posta satırlarıyla aynı düzen); adres hiçbir satıra yazılmaz.
+     */
+    private void digestGroupWebhook(Long teamId, Long stamp, String teamName, List<EmailNotificationService.QuietDigestRow> rows,
+                                    String subject, Set<Long> eventIds, List<NotificationLog> logs) {
+        if (notificationGroups == null || webhookService == null || teamId == null) return;
+        NotificationGroupService.GroupWebhook gw;
+        try {
+            if (!notificationGroups.anyWebhookConfigured()) return;
+            gw = notificationGroups.webhookFor(teamId, stamp);
+        } catch (RuntimeException e) {
+            log.warn("Sessiz saat özeti — takım {} bildirim grubu kanalı okunamadı: {}", teamId, e.toString());
+            return;
+        }
+        if (gw == null) return;
+        long open = rows.stream().filter(r -> !r.resolved()).count();
+        StringBuilder text = new StringBuilder("Sessiz saat özeti — ").append(teamName).append(": ")
+                .append(rows.size()).append(" alarm, ").append(open).append(" açık.");
+        int n = 0;
+        for (EmailNotificationService.QuietDigestRow r : rows) {
+            if (n++ >= 5) { text.append("\n… +").append(rows.size() - 5); break; }
+            text.append("\n• ").append(r.target()).append(" — ").append(r.typeLabel());
+        }
+        String status;
+        if (gw.url() == null) {
+            status = EscalationService.STATUS_GROUP_WEBHOOK_UNREADABLE;
+        } else {
+            try {
+                status = WebhookService.statusOf(webhookService.send(gw.type(), gw.url(), subject, text.toString(),
+                        open > 0 ? "WARNING" : "INFO"));
+            } catch (Exception e) {
+                status = "FAILED: " + EscalationService.groupWebhookError(e, gw.url());
+            }
+        }
+        String name = EscalationService.GROUP_WEBHOOK_NAME_PREFIX + (gw.groupName() == null ? "#" + gw.groupId() : gw.groupName());
+        for (Long eventId : eventIds) {
+            NotificationLog l = logRow(eventId, name, "", subject, text.toString(), "SKIPPED");
+            l.setWebhookStatus(status);
+            logs.add(l);
+        }
     }
 
     /** Turun bir sahip özeti (takım, adı, kayıtları) — iletim kopyalarının girdisi. */

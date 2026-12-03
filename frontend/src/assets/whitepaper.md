@@ -733,9 +733,20 @@ E-posta tek kanal değildir. Her eskalasyon kişisine e-posta adresinin yanında
 | Platform | Format | Not |
 |---|---|---|
 | Microsoft Teams | MessageCard | Kart rengi alarm seviyesini izler |
+| Microsoft Teams Workflows (Power Automate) | Adaptive Card | Kişi kaydında tip olarak "Microsoft Teams Workflows" seçilir; adres bir Power Automate adresiyse (ör. `….logic.azure.com`) form bu türü önerir |
 | Slack | Slack mesaj yükü | Kişi kaydında tip olarak `SLACK` seçilir |
 
 Webhook gönderimleri e-postayla aynı denetim izine yazılır: `notification_logs` tablosunda her deneme alıcı, konu ve sonuç durumuyla görünür. Zaman aşımı 10 saniyedir; webhook'un başarısız olması e-posta gönderimini engellemez, iki kanal birbirinden bağımsızdır.
+
+**Teams Workflows ve "kabul edildi" durumu (2026-12-03).** Microsoft, Teams'teki eski "Incoming Webhook" bağlayıcılarının yerine Workflows (Power Automate) akışlarını getiriyor. Teams Workflows türü bildirimi bir Adaptive Card olarak gönderir: seviye renginde başlık, seviye satırı ve paragraf paragraf ileti; "Ne yapılmalı" notu vurgulu bir kutuda durur. Workflows adresi isteği hemen `202 Accepted` ile yanıtlar ve akışı sonra çalıştırır. Bu yüzden Site Monitor bu yanıtı "gönderildi" saymaz: teslimat kaydında **Kabul edildi — kanala teslim doğrulanamadı** (bilgi tonu, yeşil değil) yazar. İletinin kanala ulaşıp ulaşmadığını Teams tarafında akışın çalışma geçmişinden görürsünüz. Eski Teams (MessageCard) ve Slack gönderimleri değişmedi.
+
+**Bildirim grubunun Teams / Slack kanalı.** Bir bildirim grubuna (Admin → Bildirim Grupları → Düzenle) isteğe bağlı bir Teams / Slack kanal adresi eklenebilir; boş bırakılırsa hiçbir şey değişmez. Kanal, grubun e-postasıyla aynı yolu izler: grup takımın alarm postasını hangi durumda alıyorsa (açılış, seviye yükselmesi, günlük hatırlatma, elle yeniden gönderim, zamanlı eskalasyon adımı, çözülme, sessiz saat özeti, fırtına) aynı bildirim kanala da gider.
+
+- Adres şifreli saklanır ve hiçbir ekranda bir daha gösterilmez. Kayıtlı kanal yalnız türü ve sunucu adıyla görünür; değiştirmek için yeni adresi yazarsınız, **Kanalı kaldır** ile silersiniz.
+- Tür boş bırakılırsa adresten belirlenir (Power Automate → Teams Workflows, Slack → Slack, diğerleri → Teams). Kayıtlı kanalın türü adres yeniden yazılmadan değiştirilebilir.
+- Bir eskalasyon kişisinin webhook'u aynı adresi gösteriyorsa kanala tek ileti gider.
+- İzlemenin e-posta kanalı kapalıysa ya da elle yeniden gönderimde grubun bütün adresleri çıkarıldıysa kanala da gönderilmez.
+- Her karar alarmın bildirim geçmişinde **Takım kanalı: <grup adı>** satırıyla görünür (fırtına iletileri ayrı satır yazmaz). Şifreleme anahtarı değiştiği için adres okunamazsa satır "kanal adresi okunamadı" der; adresi grupta yeniden girin.
 
 ### 9.3 Haftalık Erişilebilirlik Maili
 
@@ -850,6 +861,15 @@ Tür bazında alarm üretimini tamamen kapatmak isterseniz **Ayarlar → Genel**
 Bir URL'nin ayakta olup olmadığını ve beklediğiniz durum kodunu dönüp dönmediğini izler. Metod (GET/HEAD/POST), beklenen durum kodu (`200`, `2xx`, `200-399` gibi kalıplar; boşsa 200–399), yönlendirme takibi ve istek zaman aşımı (varsayılan `10000` ms) ayarlanır. TLS doğrulaması varsayılan kapalıdır — yalnız erişilebilirlik ölçülür, iç-CA/self-signed sunucular sorun çıkarmaz; açarsanız geçersiz sertifika alarma dönüşür. İsteğe bağlı SSL/domain bitiş hatırlatmaları da (ör. `30,14,7` gün) tanımlanabilir.
 
 Ne zaman kullanmalı? Servisin dışarıdan ulaşılabilirliğini ve doğru cevap verdiğini garanti etmek istediğinizde. Örneğin ödeme API'nizin sağlık ucunu 1 dakikada bir `GET /health` ile izler, `200` dışına düşen üç ardışık kontrolde takımınıza alarm gönderirsiniz — müşteri fark etmeden önce siz fark edersiniz.
+
+**API doğrulama kuralları (2026-12-03).** Gelişmiş istek bölümündeki **Kural listesine geç** ile tek JSON yolu yerine en çok 10 kural tanımlanır; "hepsi sağlanmalı" (VE) ya da "biri yeter" (VEYA) seçilir. Kural türleri:
+
+- **JSON alanı** — yol ile birlikte eşittir, eşit değil, küçüktür, büyüktür, içerir, var ya da düzenli ifade (güvenli RE2 motoru).
+- **Yanıt başlığı** — başlık var, eşittir ya da içerir (başlık adında büyük / küçük harf fark etmez).
+- **Son adres** — yönlendirmelerden sonraki adres verilen önekle başlamalı.
+- **Yanıt boyutu** — yanıt gövdesi verilen bayt aralığında olmalı.
+
+Kural sağlanmazsa izleme "API doğrulaması başarısız" nedeniyle düşer. Kart, kontrol geçmişi ve alarm postası hangi kuralın neden sağlanmadığını söyler. Tek bir JSON "eşittir" ya da "var" kuralı eski biçimde saklanır, yani eski sürümle aynı karar verilir. HEAD yönteminde gövde isteyen kurallar (JSON, boyut) kullanılamaz. Uçtan uca tanılama şimdilik yalnız tek JSON doğrulamasını değerlendirir.
 
 ### 10.3 Port İzleme
 
@@ -1528,6 +1548,13 @@ Kendi hesabınızın denetim izi: giriş/çıkışlarınız, başarısız giriş
 
 **Kayıtlı görünümler.** Listelerin araç çubuğundaki **Görünümler** menüsü süzgeç ve sıralama durumunu adıyla kaydeder. **Varsayılan yap** ile bir görünümü listenin varsayılanı yaparsınız: listeye süzgeçsiz bir adresle geldiğinizde (menüden, açılış sekmesi olarak) o görünüm açılır; bağlantıyla (paylaşılan adres, e-posta, bildirim) gelinen görünüm her zaman önce gelir. **Bağlantıyı kopyala** o anki görünümün ya da kayıtlı bir görünümün adresini panoya alır; açan kişi aynı süzgeçleri görür (yetkisi gördüğü kayıtları belirler; sütun ve yoğunluk gibi kişisel seçimler bağlantıya girmez). Tüm Sertifikalar'ın hazır süzgeçleri, Envanter'in ve Denetim Logu'nun eski kayıtlı görünümleri artık aynı menüdedir: eski kayıtlarınız menüde görünür ve ilk yeni kaydınızda yeni yapıya kopyalanır (eski kayıt silinmez). Tercihleriniz henüz yüklenmediyse menü eski görünümleri yalnız uygulamak için gösterir.
 
+**Nöbetlerim (2026-12-03).** Nöbet çizelgesi olan bir takımda nöbet tutuyorsanız bu sayfadaki **Nöbetlerim** kartı önümüzdeki 60 gündeki kendi nöbet dilimlerinizi listeler: takım, başlangıç ve bitiş (İstanbul saatiyle); süren ve yer değiştirmeyle gelen dilimler işaretlidir. Yalnız sizin dilimleriniz görünür; başka kişinin nöbeti ya da iletişim bilgisi yer almaz.
+
+- **Takvime ekle (.ics)** dilimlerinizi Outlook ya da Google Takvim'e aktarılacak bir dosya olarak indirir.
+- **Nöbetim başlamadan haber ver** (varsayılan kapalı) açılırsa her diliminiz başlamadan seçtiğiniz süre önce (15 dakika – 8 saat) push ve / veya e-posta alırsınız. İleti nöbete ne kadar kaldığını ve takımın açık alarm sayısını söyler.
+- Hatırlatma birden çok pod çalışırken de bir kez gider; sistem bakımında gönderilmez.
+- Takımın haftalık nöbet bildirimi ve alarm yönlendirmesi bundan etkilenmez.
+
 ### 14.22 Denetim Logu
 
 Global admin ve AUDIT rolüne açık, sistem genelindeki denetim kayıtları ekranı. Özet panel (24 saat / 7 gün olay ve başarısız giriş sayıları, anomali sayısı), kullanıcı / olay tipi / sonuç / yalnız-anomaliler filtreleri ve tarih, olay tipi, kullanıcı, IP, coğrafi konum, kaynak, sonuç, tarayıcı kolonlu tablo. Satırı genişlettiğinizde alan bazında eski → yeni değer farkları görünür.
@@ -1549,6 +1576,8 @@ Eskalasyon Kişileri: kullanıcı, takım, org rolü, minimum alarm seviyesi (WA
 Alarm Eşikleri: Uyarı Günü (varsayılan 30), Yüksek Gün (15), Kritik Gün (7) ve Tekrar Bildirim Aralığı (24 saat) kartlarını satır içi düzenlersiniz.
 
 Takım Yönetimi: takımlar kart görünümünde listelenir — ad, e-posta, lider (PO), müdür ve org rol rozetli üyeler. Yeni takım eklerken ad, e-posta, isteğe bağlı lider ve açıklama girersiniz. PO atanınca lidersiz takımda otomatik lider olur (mevcut lider ezilmez); müdür ilişkisi kurulunca takıma otomatik MANAGER eskalasyon kontağı eklenir. Bağlı kaydı olan takım silinemez: alan adı, izleme, kişi, bildirim grubu, teknik hata raporu kanalı / şablonu ya da süren / yaklaşan bakım penceresi varsa silme penceresi bunları listeler; **Taşı** hepsini (kanalların raporları ve geçmişiyle birlikte) başka bir takıma taşır, ardından takım silinir. Takımın yönetici özeti ayarı ve gönderim geçmişi takımla birlikte silinir (2026-10-22). Lideri kaldırmak için düzenleme formunda "— Lider Seçin —" seçip kaydetmek yeter.
+
+**Takım çalışma kılavuzları (2026-12-03).** Takım menüsündeki **Çalışma kılavuzları** her izleme türü için (HTTP, Anahtar Kelime, Ping, … ve Sertifika) takımın varsayılan "alarm gelince ne yapılır" metnini tutar. Bir izlemenin kendi rehberi ("Rehber & Notlar") yoksa, takımın o türdeki alarm bildirimlerinin sonuna bu kılavuz eklenir. Önce izlemenin kendi rehberi, sonra sahip takımın (önce SY, sonra UG) kılavuzu kullanılır. Sertifika ve erişilebilirlik alarmları kılavuzu yalnız buradan alır. Kılavuzu takımın üyeleri ve yöneticisi yazar; erişim paylaşımı ve 7/24 ekibi yalnız okur. Metni boşaltıp kaydetmek kılavuzu siler. İki kişi aynı anda kaydederse ikincisine kimin, ne zaman kaydettiği gösterilir ve güncel metni yükleyebilir. İzlemenin "Rehber & Notlar" sekmesi devralınan kılavuzu **Takım kılavuzundan devralındı** etiketiyle salt okunur gösterir.
 
 Kullanıcı Yönetimi: kullanıcı adı, sicil, ad soyad, e-posta, kaynak (Yerel/LDAP), sistem ve org rolü, takım, müdür, aktiflik ve kilit durumu kolonlu tablo. Aksiyonlar: yeni kullanıcı ekleme, düzenleme (kullanıcı adı hariç; AD kullanıcılarının org rol/takım/müdür alanları da düzenlenebilir), parola değiştirme (yerel hesaplar), kalıcı kilidi açma, silme. LDAP kullanıcıları ilk girişte otomatik oluşur; elle atanmış ADMIN/AUDIT sistem rolünü provizyon düşürmez.
 

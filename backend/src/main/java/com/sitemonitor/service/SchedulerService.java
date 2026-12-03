@@ -1339,6 +1339,10 @@ public class SchedulerService {
         }
         patch("CREATE INDEX IF NOT EXISTS idx_ng_team ON notification_groups(team_id)");
         patch("CREATE INDEX IF NOT EXISTS idx_ng_team_default ON notification_groups(team_id, is_default)");
+        // İ3 §9 (2026-12-03): bildirim grubunun Teams / Slack kanalı — şifreli adres, tür, yalnız ana makine adı (ekran)
+        patch("ALTER TABLE notification_groups ADD COLUMN webhook_url_enc TEXT");
+        patch("ALTER TABLE notification_groups ADD COLUMN webhook_type VARCHAR(30)");
+        patch("ALTER TABLE notification_groups ADD COLUMN webhook_host VARCHAR(255)");
         // ── 7/24 İzleme Ekibi (NOC, 2026-09-27) ──────────────────────────────────
         // On izleme tablosuna NULLABLE noc_notify / noc_group_ids (null = kapalı / varsayılan gruplar) + teslim izi
         // ve arama listesinin TEKİL indeksleri. Her ifade idempotent ve kendi try/catch'inde — bkz. NocSchemaPatches.

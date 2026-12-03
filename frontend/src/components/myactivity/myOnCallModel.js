@@ -120,7 +120,8 @@ export function buildOnCallIcs(slots, t, now = new Date()) {
 export function exportOnCallIcs(slots, t) {
   const { ics, count } = buildOnCallIcs(slots, t)
   if (count === 0) return { ok: false, count }
-  const day = new Date().toISOString().slice(0, 10).replace(/-/g, '')
+  // Dosya adındaki gün İstanbul günü (sabit UTC+3) — UTC günü 21:00–24:00 arasında bir gün geride kalırdı
+  const day = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10).replace(/-/g, '')
   const ok = downloadBlob(`site-monitor-nobetlerim-${day}.ics`, new Blob([ics], { type: 'text/calendar;charset=utf-8' }))
   return { ok, count }
 }

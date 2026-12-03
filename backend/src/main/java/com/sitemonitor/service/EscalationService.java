@@ -3831,7 +3831,7 @@ public class EscalationService {
                 sendForwardResolutions(event, resolvedBy, trigger, mailDisabled, List.of(), mailSy, mailUg,
                         () -> resolutionContext(event, standalone), null);
                 // Kontak webhook'u da mailden BAĞIMSIZ (O-2): açılış yolu mail atlansa da webhook'u gönderiyor.
-                sendResolutionWebhooks(event, contacts, subject, trigger);
+                sendResolutionWebhooks(event, contacts, subject, trigger, mailSy, mailUg, mailDisabled);
                 // Kanal BAĞIMSIZLIĞI: e-posta alıcısı yoksa push da düşmemeli. Açılış yolunda bu
                 // düzeltilmişti (N10), çözüm yolunda erken dönüş enqueueResolve'dan ÖNCE olduğu için
                 // duruyordu: e-postasız takım açılış push'unu alıp "DÜZELDİ" push'unu ASLA almıyor,
@@ -3873,7 +3873,7 @@ public class EscalationService {
             // zaten alan adres tekrar almaz. Damga yoksa hiçbir şey.
             final Map<String, Object> resolvedCtx = certContext;
             sendForwardResolutions(event, resolvedBy, trigger, false, allEmails, mailSy, mailUg, () -> resolvedCtx, uptime);
-            sendResolutionWebhooks(event, contacts, subject, trigger);
+            sendResolutionWebhooks(event, contacts, subject, trigger, mailSy, mailUg, false);
             // Kişi-webhook çözüm push'u — mail sonucundan bağımsız (kanal bağımsızlığı sözleşmesi).
             try {
                 userPushService.enqueueResolve(event, certContext, domainTeamId);
@@ -3949,12 +3949,12 @@ public class EscalationService {
      * ({@code StormService} toplu recovery webhook'u); bireysel yol çok daha sık çalışıyor. Kontak listesi
      * açılışla AYNI karardan gelir ({@link #contactsFor}); aynı adrese tek mesaj gider.
      */
-    private void sendResolutionWebhooks(AlertEvent event, List<EscalationContact> contacts, String subject, String trigger) {
-        if (contacts == null || contacts.isEmpty()) return;
+    private void sendResolutionWebhooks(AlertEvent event, List<EscalationContact> contacts, String subject, String trigger,
+                                        Long mailSy, Long mailUg, boolean mailDisabled) {
         String text = "✅ " + event.getDomain() + " — " + resolvedTypeLabel(event.getAlertType()) + " sorunu giderildi"
                 + (event.getResolvedAt() != null ? " (" + event.getResolvedAt() + " UTC)" : "") + ".";
         Set<String> sent = new HashSet<>();
-        for (EscalationContact c : contacts) {
+        for (EscalationContact c : contacts == null ? List.<EscalationContact>of() : contacts) {
             if (c.getWebhookUrl() == null || c.getWebhookUrl().isBlank()) continue;
             if (!sent.add(c.getWebhookUrl().trim())) continue;
             String webhookStatus;
@@ -3966,6 +3966,85 @@ public class EscalationService {
             }
             saveLog(event.getId(), c, subject, text, "SKIPPED", webhookStatus, trigger);
         }
+        // İ3 §9: çözüm de grubun kanalına (açılışla aynı grup = alarmın DAMGASI), kişi webhook'larıyla aynı adreste tek mesaj.
+        sendGroupWebhooks(event.getId(), mailSy, mailUg, event.getNotificationGroupId(),
+                mailDisabled, null, sent, subject, text, "INFO", trigger);
+    }
+
+    // ── İ3 §9 bildirim grubu kanalı (2026-12-03) ─────────────────────────────────────────────────────────────
+    /** Bildirim günlüğü alıcı adı ön eki: satır bir takım kanalıdır (Teams / Slack), kişi değil. */
+    public static final String GROUP_WEBHOOK_NAME_PREFIX = "Takım kanalı: ";
+    public static final String STATUS_GROUP_WEBHOOK_UNREADABLE = "FAILED: kanal adresi okunamadı (anahtar değişmiş olabilir; grubu açıp adresi yeniden girin)";
+    public static final String STATUS_GROUP_WEBHOOK_MAIL_OFF = "SKIPPED: e-posta kanalı kapalı";
+    public static final String STATUS_GROUP_WEBHOOK_DESELECTED = "SKIPPED: grubun e-posta adresleri seçilmedi (elle gönderim)";
+    public static final String STATUS_GROUP_WEBHOOK_DUPLICATE = "SKIPPED: aynı webhook";
+
+    /**
+     * Takım e-postasının gittiği bildirim grubunun Teams / Slack kanalına da gönderir (İ3 §9). Grup, takım postasıyla AYNI
+     * zincirden gelir ({@link NotificationGroupService#webhookFor} → {@code overrideFor}: SY damgalı grup, UG kendi
+     * varsayılanı); grubun kanalı yoksa (yaygın durum) hiçbir şey yapılmaz ve hiçbir satır yazılmaz — kapı kapalıyken
+     * ({@link NotificationGroupService#anyWebhookConfigured}) sorgu bile yoktur (bayt bayt bugünkü akış).
+     *
+     * <p>Karar sırası (her karar tek {@code notification_logs} satırı): izlemenin e-postası kapalı → {@code SKIPPED};
+     * elle gönderimde grubun TÜM adresleri çıkarılmışsa → {@code SKIPPED}; adres çözülemedi → {@code FAILED}; aynı adres bu
+     * bildirimde (kişi webhook'u ya da öteki takımın grubu) zaten gönderildi → {@code SKIPPED: aynı webhook}; değilse
+     * gönderim ({@code SENT} / Workflows 202 {@code ACCEPTED} / {@code FAILED: …}). Adres hiçbir satıra / günlüğe yazılmaz.
+     *
+     * @param excludeEmails elle gönderimde çıkarılan adresler (küçük harf); null = otomatik bildirim
+     * @param sentUrls      bu bildirimde gönderilmiş webhook adresleri (kişi webhook'larıyla ortak küme; eklenir)
+     */
+    private void sendGroupWebhooks(Long alertEventId, Long syTeamId, Long ugTeamId, Long stampedGroupId, boolean mailDisabled,
+                                   Set<String> excludeEmails, Set<String> sentUrls,
+                                   String subject, String text, String level, String trigger) {
+        if (notificationGroups == null || (syTeamId == null && ugTeamId == null)) return;
+        try {
+            if (!notificationGroups.anyWebhookConfigured()) return;
+        } catch (RuntimeException e) {
+            return;
+        }
+        Set<Long> done = new HashSet<>();
+        for (Long teamId : java.util.Arrays.asList(syTeamId, ugTeamId)) {
+            if (teamId == null || !done.add(teamId)) continue;
+            NotificationGroupService.GroupWebhook gw;
+            try {
+                gw = notificationGroups.webhookFor(teamId, teamId.equals(syTeamId) ? stampedGroupId : null);
+            } catch (RuntimeException e) {
+                log.warn("Bildirim grubu kanalı okunamadı (takım {}, olay {}): {}", teamId, alertEventId, e.toString());
+                saveLog(alertEventId, GROUP_WEBHOOK_NAME_PREFIX + teamId, "", subject, text, "SKIPPED",
+                        "FAILED: bildirim grubu okunamadı", trigger);
+                continue;
+            }
+            if (gw == null) continue;
+            String status;
+            if (mailDisabled) {
+                status = STATUS_GROUP_WEBHOOK_MAIL_OFF;
+            } else if (excludeEmails != null && !gw.emails().isEmpty() && gw.emails().stream()
+                    .allMatch(e -> e != null && excludeEmails.contains(e.trim().toLowerCase(java.util.Locale.ROOT)))) {
+                status = STATUS_GROUP_WEBHOOK_DESELECTED;
+            } else if (gw.url() == null) {
+                status = STATUS_GROUP_WEBHOOK_UNREADABLE;
+            } else if (sentUrls != null && !sentUrls.add(gw.url().trim())) {
+                status = STATUS_GROUP_WEBHOOK_DUPLICATE;
+            } else {
+                try {
+                    status = WebhookService.statusOf(webhookService.send(gw.type(), gw.url(), subject, text, level));
+                } catch (Exception e) {
+                    status = "FAILED: " + groupWebhookError(e, gw.url());
+                    log.warn("Bildirim grubu kanalı başarısız (grup {}, olay {}): {}", gw.groupId(), alertEventId,
+                            groupWebhookError(e, gw.url()));
+                }
+            }
+            saveLog(alertEventId, GROUP_WEBHOOK_NAME_PREFIX + (gw.groupName() == null ? "#" + gw.groupId() : gw.groupName()),
+                    "", subject, text, "SKIPPED", status, trigger);
+        }
+    }
+
+    /** Hata metni — adres (gizli) ASLA geçmez: tam adres maskelenir, metin kısaltılır. */
+    static String groupWebhookError(Throwable e, String url) {
+        String m = e == null ? null : e.getMessage();
+        if (m == null || m.isBlank()) m = e == null ? "?" : e.getClass().getSimpleName();
+        if (url != null && !url.isBlank()) m = m.replace(url.trim(), WebhookService.maskUrl(url));
+        return m.length() > 200 ? m.substring(0, 200) + "…" : m;
     }
 
     /**
@@ -5419,6 +5498,10 @@ public class EscalationService {
             d.put("webhook_status", webhookStatus);
             details.add(d);
         }
+        // 5.1 İ3 §9: takım postasının gittiği bildirim grubunun Teams / Slack kanalı (sessiz saatte ertelenen takım hariç —
+        // mailSy / mailUg); kişi webhook'larıyla aynı adreste tek mesaj. Grubun kanalı yoksa hiçbir şey (satır da yok).
+        sendGroupWebhooks(alertEventId, mailSy, mailUg, stampedGroupId, mailDisabled, excludeEmails, sentWebhookUrls,
+                subject, webhookMessage, level, trigger);
 
         // Alıcı ADRESLERİ günlüğe yazılmaz — tam liste INFO seviyesinde 30 gün saklanıyordu ve
         // kubectl logs ile okunabiliyordu. Adresler zaten notification_log'da; burada sayı yeter.

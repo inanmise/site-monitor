@@ -2807,11 +2807,27 @@ public class StormService {
             if (d.anyMailEligible) {
                 for (String e : d.info.emails()) if (seenEmail.add(e.toLowerCase())) emails.add(e);
                 for (String e : d.contactEmails) if (seenEmail.add(e.toLowerCase())) emails.add(e);
+                addGroupWebhook(d);
             }
             String name = d.info.name() != null && !d.info.name().isBlank() ? d.info.name().trim() : null;
             out.add(new TeamDispatch(d.teamId, name, emails, d.webhooks, d.members, d.pushMembers));
         }
         return out;
+    }
+
+    /**
+     * İ3 §9 (2026-12-03): fırtına postası takımın grubuna gidiyorsa ({@code resolveTeamEmails} → {@code overrideFor}, damgasız)
+     * grubun Teams / Slack kanalı da takımın webhook listesine girer — açılış ve kurtarma döngüsü adrese göre tekilleştirir.
+     * Kapı kapalıyken / grubun kanalı yokken hiçbir şey (sorgu yok); okunamayan adres atlanır (WARN servis tarafında).
+     */
+    private void addGroupWebhook(Dispatch d) {
+        if (notificationGroups == null || d.teamId == null) return;
+        try {
+            NotificationGroupService.GroupWebhook gw = notificationGroups.webhookFor(d.teamId, null);
+            if (gw != null && gw.url() != null && !gw.url().isBlank()) d.webhooks.putIfAbsent(gw.url().trim(), gw.type());
+        } catch (RuntimeException e) {
+            log.warn("Fırtına — takım {} bildirim grubu kanalı okunamadı: {}", d.teamId, e.toString());
+        }
     }
 
     /** İzlemenin "E-posta" kanalı kapalı mı — olayın alarm-anı ctx damgasından. */
