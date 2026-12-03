@@ -321,6 +321,32 @@ describe('olay formu — yerel taslak', () => {
   })
 })
 
+describe('olay formu — bildirim türü satırı sunucu kararıyla aynı (2026-12-03)', () => {
+  it('Çözüldü\'ye GEÇİŞ "çözüldü" bildirimi; zaten çözülmüş kaydın düzenlemesi "güncellendi"', async () => {
+    const f = open()
+    await waitFor(() => expect(apiMock.incidents.get).toHaveBeenCalled())
+    expect(f.dlg.textContent).toContain(TR['inc.mailKind.UPDATED'])
+    fireEvent.change(within(f.dlg).getByRole('combobox', { name: /^Durum/ }), { target: { value: 'RESOLVED' } })
+    expect(f.dlg.textContent).toContain(TR['inc.mailKind.RESOLVED'])
+    expect(f.dlg.textContent).not.toContain(TR['inc.mailKind.UPDATED'])
+  })
+
+  it('kayıt zaten Çözüldü → başlık düzeltmesi "güncellendi" önizler (önceden "çözüldü" diyordu); önizleme isteği de UPDATED', async () => {
+    const resolved = { ...ROW, status: 'RESOLVED', resolved_at: '2026-11-16T11:00:00' }
+    apiMock.incidents.get = vi.fn(() => Promise.resolve({ success: true, data: resolved }))
+    apiMock.incidents.previewNotification = vi.fn(() => Promise.resolve({ success: true, html: '<p>x</p>' }))
+    const f = open({ initial: resolved })
+    await waitFor(() => expect(apiMock.incidents.get).toHaveBeenCalled())
+    expect(f.dlg.textContent).toContain(TR['inc.mailKind.UPDATED'])
+    expect(f.dlg.textContent).not.toContain(TR['inc.mailKind.RESOLVED'])
+    fireEvent.mouseDown(f.tab('notify'))
+    await waitFor(() => expect(f.tab('notify')).toHaveAttribute('aria-selected', 'true'))
+    fireEvent.click(f.dlg.querySelector('[data-action="preview-toggle"]'))
+    await waitFor(() => expect(apiMock.incidents.previewNotification).toHaveBeenCalledTimes(1))
+    expect(apiMock.incidents.previewNotification.mock.calls[0][0]).toMatchObject({ kind: 'UPDATED', status: 'RESOLVED' })
+  })
+})
+
 describe('olay formu — durum ↔ zaman önerileri', () => {
   it('Çözüldü seçildi ama çözülme zamanı yok → öneri; uygulanınca zaman yazılır, kayıt engellenmez', async () => {
     const f = open()

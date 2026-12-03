@@ -78,10 +78,11 @@ import OnCallRoutinesPage, { pickTeam } from '../components/oncallroutine/OnCall
 import { flushUrlQuerySync } from '../hooks/useUrlQuerySync.js'
 import { activeShortcutContexts, OR_PAGE_CONTEXT } from '../utils/shortcutContexts.js'
 import { resetUnsavedWorkForTests } from '../utils/unsavedWork.js'
+import { isRoutineDayOpen, routinePageOf } from '../components/oncallroutine/routinePanelWindow.js'
 import { TR } from '../i18n/tr.js'
 import { LANG_STORAGE_KEY } from '../i18n/dateLocale.js'
 import {
-  OTHER_TEAM_ID, OTHER_TEAM_NAME, TEAM_ID, buildOverview, buildOverviewTeam, fail, ok,
+  OTHER_TEAM_ID, OTHER_TEAM_NAME, TEAM_ID, TODAY, buildOverview, buildOverviewTeam, fail, ok,
 } from './helpers/oncallRoutineFixtures.js'
 
 const overview = () => api.oncallRoutines.overview
@@ -347,6 +348,23 @@ describe('OnCallRoutinesPage — görünüm ve takım', () => {
     await waitFor(() => expect(slot('stub-day')).not.toBeNull())
     flush()
     expect(params().get('or_view')).toBeNull()
+  })
+
+  it('sayfa gerçek konumunu yayımlar (adres varsayılan takımı ve bugünü yazmaz): Görsel panelinin "Ana pencerede aç"ı için', async () => {
+    // inceleme 2026-12-03: panel "zaten bu takımın bu günündeyiz" kararını adresten veremez — sayfa takımı / görünümü / günü yayımlar
+    const { unmount } = await renderPage()
+    await waitFor(() => expect(routinePageOf(window)).toEqual({ teamId: String(TEAM_ID), view: 'today', day: null, today: TODAY }))
+    expect(isRoutineDayOpen(window, String(TEAM_ID), null)).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'stub-pick-day' }))
+    await waitFor(() => expect(routinePageOf(window)?.day).toBe('2026-11-24'))
+    expect(isRoutineDayOpen(window, String(TEAM_ID), null)).toBe(false)
+    expect(isRoutineDayOpen(window, String(TEAM_ID), '2026-11-24')).toBe(true)
+    fireEvent.click(viewButton('week'))
+    await waitFor(() => expect(routinePageOf(window)?.view).toBe('week'))
+    await chooseTeam(OTHER_TEAM_NAME)
+    await waitFor(() => expect(routinePageOf(window)?.teamId).toBe(String(OTHER_TEAM_ID)))
+    unmount()
+    expect(routinePageOf(window)).toBeNull()
   })
 
   it('açılış durumu adresten okunur', async () => {

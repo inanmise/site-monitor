@@ -1,9 +1,93 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-03T03:18:23Z",
+  "generatedAt": "2026-12-03T04:05:48Z",
   "repo": "inanmise/site-monitor",
-  "count": 882,
+  "count": 883,
   "releases": [
+    {
+      "version": "20.232.0",
+      "tag": "v20.232.0",
+      "releasedAt": "2026-12-03T04:05:42Z",
+      "commit": "a1827102a42606442c6bb18d261349467227c530",
+      "prevVersion": "20.231.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 2,
+        "fix": 3,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 2,
+        "other": 2
+      },
+      "changes": [
+        {
+          "type": "docs",
+          "scope": null,
+          "breaking": false,
+          "sha": "a1827102",
+          "subject": "kullanım kılavuzu PDF'leri birleşik dal için yeniden üretildi"
+        },
+        {
+          "type": "docs",
+          "scope": null,
+          "breaking": false,
+          "sha": "4acdd1af",
+          "subject": "CLAUDE.md — nöbet rutini Görsel paneli inceleme kuralları"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "b930aa45",
+          "subject": "nöbet rutini Görsel paneli — ana pencere zaten o günündeyse yalnız öne gelir"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "0f82bf61",
+          "subject": "sıralı doldur açıkken yazma kutusuna yapıştırma tek kopya ekler"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "a13f8c01",
+          "subject": "nöbet rutini hafta görünümünde başlayan ekran paylaşımı görünümden çıkınca durur"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "844375d8",
+          "subject": "nöbet rutini yazma kutusu — kırpma penceresindeki tuş ve yapıştırma kutuya ulaşmaz"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "0b81fd7a",
+          "subject": "nöbet rutini sorun görselleri — ekrandan al, geri al, sıralı doldur ve Görsel paneli testleri"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "c5200fd5",
+          "subject": "nöbet rutini sorun görsellerinde ekrandan al, panodan yapıştır, geri al, görsel paneli ve sıralı doldur"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "772b04a2",
+          "subject": "olay kaydı e-postası yönetici özeti tasarımıyla yeniden düzenlendi"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.231.0",
       "tag": "v20.231.0",

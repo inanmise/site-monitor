@@ -927,10 +927,14 @@ export function applyNudge(f, kind, nowIso) {
   return f
 }
 
-/** Önizlenecek bildirim türü — sunucunun kayıtta göndereceğiyle aynı karar (yeni / çözüldü / güncellendi). */
-export function previewKind(mode, status) {
+/**
+ * Önizlenecek bildirim türü — sunucunun kayıtta göndereceğiyle aynı karar (`IncidentController.update`): yeni kayıt "NEW";
+ * düzenlemede "RESOLVED" YALNIZ Çözüldü'ye GEÇİŞTE (kaydın okunan durumu `baselineStatus` henüz Çözüldü değilken), zaten
+ * çözülmüş kaydın düzenlemesi "UPDATED" (2026-12-03 — önceden her Çözüldü durumlu düzenleme "çözüldü" önizliyordu).
+ */
+export function previewKind(mode, status, baselineStatus) {
   if (mode === 'create') return 'NEW'
-  return status === 'RESOLVED' ? 'RESOLVED' : 'UPDATED'
+  return status === 'RESOLVED' && baselineStatus !== 'RESOLVED' ? 'RESOLVED' : 'UPDATED'
 }
 
 /**

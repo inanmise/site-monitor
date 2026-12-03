@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ArrowDownCircle, CircleAlert, ClipboardPaste, ImageIcon, ImagePlus, RefreshCw, Save, TriangleAlert, X } from 'lucide-react'
+import { ArrowDownCircle, CircleAlert, ImageIcon, RefreshCw, Save, TriangleAlert, Upload, X } from 'lucide-react'
 import { api } from '../../api/client'
 import { useLanguage, useT } from '../../i18n/index.jsx'
 import { serverFieldErrors } from '../../utils/formErrors.js'
 import { isUnsureResult } from '../../utils/unsureResult.js'
 import { isMacPlatform } from '../../utils/keyboardShortcuts.js'
 import { useLatestCallback } from '../../hooks/useLatestCallback.js'
+import { useUnsavedWork } from '../../utils/unsavedWork.js'
 import { Button } from '@/components/shadcn/button'
 import { Input } from '@/components/shadcn/input'
 import { Label } from '@/components/shadcn/label'
@@ -17,12 +18,14 @@ import { cn } from '@/lib/utils'
 import AlertBanner from '../ui/AlertBanner.jsx'
 import { useDialog } from '../ui/Dialog.jsx'
 import { useToast } from '../ui/Toast.jsx'
-import { canReadClipboard, readClipboardImage } from '../techerror/capture/clipboardImage.js'
 import { isFileDrag } from '../techerror/capture/useFileDropGuard.js'
+import { MAIN_ACTION_GRID, SLOT_ACTION_CLASS, SLOT_ACTIONS_WRAP, useSlotCapture } from '../techerror/capture/SlotCapture.jsx'
 import {
-  IMAGE_ACCEPT, PROBLEM_CAPTURE_ID, clipboardProblemText, fileFromPaste, formatBytes, imageMetaOf, pasteKey,
-  prepareForUpload, serverText, uploadFailureText, uploadRetryable,
+  IMAGE_ACCEPT, PROBLEM_CAPTURE_ID, PROBLEM_CAPTURE_SLOTS, fileFromPaste, formatBytes, imageMetaOf, pasteKey,
+  prepareForUpload, problemCaptureTexts, serverText, uploadFailureText, uploadRetryable,
 } from './ProblemImages.jsx'
+import { useRoutineFillZone } from './RoutineImageFill.jsx'
+import { CaptureSessionChip } from '../techerror/capture/CaptureParts.jsx'
 import { MAX_IMAGES_PER_PROBLEM, PROBLEM_NOTE_MAX, PROBLEM_NOTE_MIN, SEVERITIES } from './routineModel.js'
 
 /** Önem simgeleri (rozet ve seçici aynı simgeyi kullanır). */
@@ -131,9 +134,34 @@ export function ProblemComposer({
   const uploadingRef = useRef(false)
   const finishedRef = useRef(false)
   const seq = useRef(0)
+  const fullRef = useRef(false)
+  const capRef = useRef(null)
+  const rootRef = useRef(null)
+  const [captureTexts] = useState(() => problemCaptureTexts(() => fullRef.current))
+  // "Sıralı doldur" (2026-12-03): açık yazma kutusu pencere düzeyindeki yapıştırmanın ilk hedefidir (sağlayıcı yoksa etkisiz)
+  const fillKey = `composer:${baseId}`
+  const fillZone = useRoutineFillZone(fillKey, {
+    kind: 'composer',
+    label: () => t('or.cap.newProblem', item?.title || t('or.prob.generalLabel')),
+    room: () => MAX_IMAGES_PER_PROBLEM - imagesRef.current.length - preparingRef.current,
+    isBusy: () => false,
+    isReadOnly: () => phaseRef.current !== 'form',
+    hasKept: () => false,
+    upload: (file) => addFiles([file]),
+    focus: () => {
+      const z = capRef.current?.zoneRef?.current
+      if (!z) return false
+      try { z.focus() } catch { return false }
+      return document.activeElement === z
+    },
+    ownsFocus: (el) => !!rootRef.current?.contains?.(el),
+  }, `${images.length}:${preparing}:${phase}`)
   // Son geri çağrılar (yükleme kutu kaldırıldıktan sonra da sürer; o an üst bileşenin güncel işleyicisi çağrılır)
   const cb = useRef({ onCreated, onImagesDone, onClose })
   cb.current = { onCreated, onImagesDone, onClose }
+  // Yazılmış not / sıradaki görsel / süren yükleme: Görsel panelinin "Ana pencerede aç"ı sayfayı değiştirip kutuyu sessizce
+  // kapatmasın (2026-12-03)
+  useUnsavedWork(phase !== 'form' || note.trim() !== '' || images.length > 0 || preparing > 0)
 
   const setPhase = (p) => {
     phaseRef.current = p
@@ -216,12 +244,16 @@ export function ProblemComposer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  /** Görselleri hazırlayıp sıraya alır: `{ status: 'done' | 'failed' | 'skipped', reason? }` (en az biri sıraya girdiyse done). */
   async function addFiles(files) {
-    if (phaseRef.current !== 'form') return
+    if (phaseRef.current !== 'form') return { status: 'skipped', reason: 'readOnly' }
     setImgNote(null)
+    let added = 0
+    let result = null
     for (const file of files) {
       if (imagesRef.current.length + preparingRef.current >= MAX_IMAGES_PER_PROBLEM) {
         setImgNote(t('or.prob.imgLimit', MAX_IMAGES_PER_PROBLEM))
+        result = result || { status: 'skipped', reason: 'full' }
         break
       }
       preparingRef.current += 1
@@ -233,14 +265,17 @@ export function ProblemComposer({
         preparingRef.current -= 1
         if (alive.current) setPreparing((n) => Math.max(0, n - 1))
       }
-      if (!alive.current) return
-      if (!r.ok) { setImgNote(r.message); continue }
+      if (!alive.current) return { status: 'failed' }
+      if (!r.ok) { setImgNote(r.message); result = { status: 'failed' }; continue }
       const key = `q${++seq.current}`
       writeImages((list) => [...list, {
         key, file: r.file, name: r.file?.name || '', size: r.file?.size ?? null, url: previewUrl(r.file), status: 'queued', pct: 0,
       }])
+      added += 1
     }
     if (inputRef.current) inputRef.current.value = ''
+    if (added > 0) { fillZone.uploaded(); return { status: 'done' } }
+    return result || { status: 'skipped', reason: 'notUploaded' }
   }
 
   function removeQueued(key) {
@@ -248,15 +283,6 @@ export function ProblemComposer({
     revoke(hit?.url)
     writeImages((list) => list.filter((i) => i.key !== key))
     setImgNote(null)
-  }
-
-  async function pasteFromClipboard() {
-    try {
-      const file = await readClipboardImage(PROBLEM_CAPTURE_ID)
-      await addFiles([file])
-    } catch (e) {
-      if (alive.current) setImgNote(clipboardProblemText(e, t))
-    }
   }
 
   async function save() {
@@ -346,7 +372,15 @@ export function ProblemComposer({
     cb.current.onClose()
   }
 
+  /**
+   * Olay gerçekten bu kutunun DOM'unda mı? React olayları portaldan (kırpma penceresi, onay penceresi) React ağacı boyunca
+   * kabarır: kırpma penceresindeki Escape kutuyu kapatmasın, Ctrl/⌘+Enter (kırpmayı onaylar) kaydı başlatmasın, oradaki
+   * yapıştırma kutuya görsel eklemesin.
+   */
+  const inRoot = (e) => !!rootRef.current?.contains?.(e.target)
+
   function onKeyDown(e) {
+    if (!inRoot(e)) return
     if (e.isComposing || e.keyCode === 229) return
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault()
@@ -367,6 +401,17 @@ export function ProblemComposer({
   const markDone = !!item && (item.state === 'PENDING' || item.state === 'MISSED')
   const room = MAX_IMAGES_PER_PROBLEM - images.length - preparing
   const mod = isMacPlatform() ? '⌘' : 'Ctrl'
+  const zoneLabel = t('or.cap.newProblem', item?.title || t('or.prob.generalLabel'))
+
+  // Yapıştırma (bu alandayken Ctrl/⌘+V, "Panodan yapıştır") ve "Ekrandan al" kanal raporu yuvasının AYNI kodu — dosya
+  // hazırlanıp sıraya girer (kayıttan sonra yüklenir). Dolu kutuda düğmeler kapalı, yapıştırma sınırı söyler.
+  fullRef.current = room <= 0
+  const cap = useSlotCapture({
+    slotId: PROBLEM_CAPTURE_ID, label: zoneLabel, busy: room <= 0, readOnly: locked,
+    onFile: (file) => { addFiles([file]) }, slotNames: PROBLEM_CAPTURE_SLOTS, texts: captureTexts,
+  })
+  capRef.current = cap
+  const mainCount = 1 + (cap.snipButton ? 1 : 0) + (cap.pasteButton ? 1 : 0)
 
   // ── Görsel aşaması: sorun kaydedildi, görseller sırayla yükleniyor ───────────────────────────────────────────────
   if (phase === 'images') {
@@ -424,21 +469,26 @@ export function ProblemComposer({
   }
 
   // ── Yazma aşaması ────────────────────────────────────────────────────────────────────────────────────────────────
+  // Kırpma penceresi (`cap.dialog`) kutunun KARDEŞİ: portal olayları kutunun klavye / yapıştırma / bırakma işleyicilerinden
+  // React ağacı boyunca geçmesin (ayrıca `inRoot` denetimi)
   return (
+    <>
     <div data-slot="or-problem-composer" data-phase={phase} data-drag={drag ? 'true' : undefined}
       role="group" aria-label={t('or.prob.composerLabel')} aria-busy={saving ? 'true' : undefined}
+      ref={rootRef} onFocusCapture={fillZone.activate} onPointerDownCapture={fillZone.activate}
       onKeyDown={onKeyDown}
       onPaste={(e) => {
-        if (locked) return
+        // Görsel alanının kendi yapıştırması (odak alandayken) dosyayı zaten aldı; portaldaki (açık pencere) yapıştırma değil
+        if (locked || e.defaultPrevented || !inRoot(e)) return
         const f = fileFromPaste(e.clipboardData)
         if (!f) return
         e.preventDefault()
         addFiles([f])
       }}
-      onDragOver={(e) => { if (!locked && isFileDrag(e)) { e.preventDefault(); setDrag(true) } }}
+      onDragOver={(e) => { if (!locked && inRoot(e) && isFileDrag(e)) { e.preventDefault(); setDrag(true) } }}
       onDragLeave={() => setDrag(false)}
       onDrop={(e) => {
-        if (!isFileDrag(e)) return
+        if (!isFileDrag(e) || !inRoot(e)) return
         e.preventDefault()
         setDrag(false)
         if (!locked) addFiles(Array.from(e.dataTransfer?.files || []))
@@ -491,8 +541,11 @@ export function ProblemComposer({
         )}
       </div>
 
+      {/* Görev satırındaki kutu: ekran paylaşımı açıkken hangi yüzeyin paylaşıldığı ve Durdur burada da görünür (sorun panelindeki
+          genel kutuda panelin kendi çipi yeter) */}
+      {compact && <CaptureSessionChip />}
       {/* Görseller: kayıttan SONRA tek tek yüklenir; burada yalnız hazırlanıp sıraya girer */}
-      <div className="flex min-w-0 flex-col gap-2" data-slot="or-problem-composer-images">
+      <div {...cap.zoneProps} className={cn('flex min-w-0 flex-col gap-2 rounded-md', cap.zoneClassName)} data-slot="or-problem-composer-images">
         {images.length > 0 && (
           <ul className="flex flex-wrap gap-2">
             {images.map((img, i) => (
@@ -512,24 +565,25 @@ export function ProblemComposer({
             ))}
           </ul>
         )}
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {/* Kanal raporu yuvasının AYNI üç eşit düğmesi, aynı sırada: Görsel yükle · Ekrandan al · Panodan yapıştır */}
+        <div className={SLOT_ACTIONS_WRAP} data-slot="or-problem-image-actions" data-count={mainCount}>
           <Input ref={inputRef} type="file" accept={IMAGE_ACCEPT} multiple hidden tabIndex={-1} aria-hidden="true"
             onChange={(e) => { const list = Array.from(e.target.files || []); if (list.length) addFiles(list) }} />
-          <Button type="button" variant="outline" size="sm" disabled={saving || room <= 0} className="pointer-coarse:min-h-10"
-            data-slot="or-problem-image-add" onClick={() => inputRef.current?.click()}>
-            {preparing > 0 ? <Spinner /> : <ImagePlus aria-hidden="true" />}
-            {preparing > 0 ? t('or.prob.imgPreparing') : t('or.prob.imgAdd')}
-          </Button>
-          {canReadClipboard() && (
-            <Button type="button" variant="ghost" size="sm" disabled={saving || room <= 0} className="pointer-coarse:min-h-10"
-              data-slot="or-problem-image-paste" onClick={pasteFromClipboard}>
-              <ClipboardPaste aria-hidden="true" />{t('or.prob.imgPaste')}
+          <div className={cn('grid gap-2', MAIN_ACTION_GRID[mainCount])} data-slot="or-problem-image-main-actions">
+            <Button type="button" size="sm" variant={images.length ? 'outline' : 'default'} disabled={saving || room <= 0}
+              className={SLOT_ACTION_CLASS} data-slot="or-problem-image-add" onClick={() => inputRef.current?.click()}>
+              {preparing > 0 ? <RefreshCw aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <Upload aria-hidden="true" />}
+              {preparing > 0 ? t('or.prob.imgPreparing') : t('or.prob.imgAdd')}
+              <span className="sr-only">{`: ${zoneLabel}`}</span>
             </Button>
-          )}
-          <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-            {room > 0 ? t('or.prob.imgHint', pasteKey(), room) : t('or.prob.imgLimit', MAX_IMAGES_PER_PROBLEM)}
-          </span>
+            {cap.snipButton}
+            {cap.pasteButton}
+          </div>
         </div>
+        <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="or-problem-image-hint">
+          {room > 0 ? t('or.prob.imgHint', pasteKey(), room) : t('or.prob.imgLimit', MAX_IMAGES_PER_PROBLEM)}
+        </span>
+        {cap.notes}
         {imgNote && <p className="text-sm text-destructive [overflow-wrap:anywhere]" role="alert" data-slot="or-problem-image-note">{imgNote}</p>}
       </div>
 
@@ -553,6 +607,8 @@ export function ProblemComposer({
         </Button>
       </div>
     </div>
+    {cap.dialog}
+    </>
   )
 }
 

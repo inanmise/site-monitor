@@ -13,6 +13,8 @@ import { cn } from '@/lib/utils'
 import { useDialog } from '../ui/Dialog.jsx'
 import { useToast } from '../ui/Toast.jsx'
 import ProblemImages, { serverText } from './ProblemImages.jsx'
+import { useRoutineFillActivate } from './RoutineImageFill.jsx'
+import { useUnsavedWork } from '../../utils/unsavedWork.js'
 import ProblemIncidentButton, { IncidentChip } from './ProblemIncidentButton.jsx'
 import { SEVERITY_ICON, SeverityToggle, problemNoteProblem } from './ProblemComposer.jsx'
 import { codeOf, istanbulParts, shortDate, thrownResult } from './routineModel.js'
@@ -113,6 +115,10 @@ export default function ProblemCard({ teamId, teamName, problem, canWork = false
     alive.current = true
     return () => { alive.current = false }
   }, [])
+  // Sıralı doldur (2026-12-03): kartın herhangi bir yerine tıklamak / odaklanmak onu pencere düzeyindeki yapıştırmanın hedefi yapar
+  // Açık düzenleme / çözüm kutusu: Görsel panelinin "Ana pencerede aç"ı sayfayı değiştirip yazılanı sessizce bırakmasın
+  useUnsavedWork(mode != null)
+  const activateFill = useRoutineFillActivate(problem?.id != null ? `problem:${problem.id}` : null)
   useEffect(() => {
     if (mode === 'resolve') resolveRef.current?.focus()
     if (mode === 'edit') editRef.current?.focus()
@@ -293,6 +299,7 @@ export default function ProblemCard({ teamId, teamName, problem, canWork = false
   return (
     <article data-slot="or-problem" data-id={problem.id} data-severity={problem.severity} data-status={problem.status}
       data-highlighted={highlighted ? 'true' : undefined} aria-busy={anyBusy ? 'true' : undefined}
+      onFocusCapture={activateFill} onPointerDownCapture={activateFill}
       className={cn('flex min-w-0 scroll-mt-24 flex-col gap-2.5 rounded-lg border bg-card p-3 transition-shadow',
         resolved && 'bg-muted/30', highlighted && 'ring-2 ring-primary/50')}>
       <header className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">

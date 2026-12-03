@@ -67,8 +67,8 @@ export function CaptureStopNotice() {
   return null
 }
 
-/** Açılır pencere engellenince bildirimdeki "yeni sekmede aç" bağlantısı. */
-function PanelBlocked({ url }) {
+/** Açılır pencere engellenince bildirimdeki "yeni sekmede aç" bağlantısı (Nöbet rutini Görsel paneli de kullanır). */
+export function PanelBlocked({ url }) {
   const t = useT()
   return (
     <span className="flex flex-col gap-1" data-slot="te-panel-blocked">

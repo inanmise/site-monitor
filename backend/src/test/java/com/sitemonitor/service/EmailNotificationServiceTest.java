@@ -1282,10 +1282,13 @@ class EmailNotificationServiceTest {
         String html = service.buildIncidentNotificationHtml(inc, "Müdür Bey", "RESOLVED",
                 "https://cm.example.com/?tab=incident-history");
 
-        assertThat(html).contains("18.06.2026 13:00");          // occurred_at IST
-        assertThat(html).contains("18.06.2026 15:30");          // resolved_at IST
+        assertThat(html).contains("18.06.2026 13:00");          // occurred_at IST (başlık bandının alt satırı)
+        assertThat(html).contains(">15:30</p>");                // resolved_at IST (zaman çizelgesi: gün ve saat ayrı satır)
         assertThat(html).doesNotContain("18.06.2026 10:00");    // ham UTC sızmamalı
-        assertThat(html).doesNotContain("18.06.2026 12:30");
+        assertThat(html).doesNotContain(">10:00</p>").doesNotContain(">12:30</p>");
+        String text = com.sitemonitor.service.mail.MailKit.plainTextFor(html);
+        assertThat(text).contains("Oluş: 18.06.2026 13:00\n").contains("Çözülme: 18.06.2026 15:30\n")
+                .contains("Çözüm: oluştan 2 sa 30 dk sonra");
         assertThat(html).contains("Olay Çözüldü");              // RESOLVED eyebrow
         assertThat(html).contains("Müdür Bey");
     }

@@ -6,6 +6,9 @@
  *
  * <p>Kanal `BroadcastChannel('sm-te-images')`; yoksa localStorage damgası + `storage` olayı. Kendi iletisi yok sayılır
  * (pencere kimliği). İleti yalnız rapor kimliği ve türü taşır — görsel / kişi verisi yok.
+ *
+ * <p>2026-12-03: kanal kurulumu {@link createSyncChannel} fabrikasına alındı — Nöbet rutini sorun görselleri kendi kanalını
+ * (`sm-or-images`, takım kimliğiyle) aynı kodla kurar. Kanal raporunun iletisi ve davranışı birebir aynıdır.
  */
 
 export const IMAGES_CHANNEL = 'sm-te-images'
@@ -14,64 +17,84 @@ export const KIND_IMAGES = 'images-changed'
 export const KIND_REPORT = 'report-changed'
 
 const SELF = `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-const listeners = new Set()
-let channel
-let storageBound = false
 
-function deliver(msg) {
-  if (!msg || typeof msg !== 'object' || msg.from === SELF || msg.reportId == null) return
-  for (const fn of [...listeners]) {
-    try { fn(msg) } catch { /* dinleyici hatası diğerlerini durdurmaz */ }
-  }
-}
+/**
+ * Pencereler arası bir eşitleme kanalı. `channelName` = BroadcastChannel adı, `storageKey` = yedek localStorage damgası,
+ * `idField` = iletideki kimlik alanının adı (kanal raporu: `reportId`). Dönüş `{ post(id, kind), on(id, cb, kinds) }`:
+ * `post` öteki pencerelere duyurur (kendi pencereye değil), `on` abone olur ve aboneliği kaldıran işlevi döner.
+ */
+export function createSyncChannel({ channelName, storageKey, idField = 'reportId' }) {
+  const listeners = new Set()
+  let channel
+  let storageBound = false
 
-function ensureChannel() {
-  if (channel !== undefined) return channel
-  channel = null
-  try {
-    if (typeof globalThis.BroadcastChannel === 'function') {
-      channel = new globalThis.BroadcastChannel(IMAGES_CHANNEL)
-      channel.onmessage = (e) => deliver(e?.data)
-      // Node (testler): açık kanal süreci ayakta tutmasın
-      channel.unref?.()
+  function deliver(msg) {
+    if (!msg || typeof msg !== 'object' || msg.from === SELF || msg[idField] == null) return
+    for (const fn of [...listeners]) {
+      try { fn(msg) } catch { /* dinleyici hatası diğerlerini durdurmaz */ }
     }
-  } catch {
+  }
+
+  function ensureChannel() {
+    if (channel !== undefined) return channel
     channel = null
-  }
-  if (!channel && !storageBound) {
-    storageBound = true
     try {
-      globalThis.addEventListener?.('storage', (e) => {
-        if (e?.key !== IMAGES_SYNC_KEY || !e.newValue) return
-        try { deliver(JSON.parse(e.newValue)) } catch { /* bozuk damga */ }
-      })
-    } catch { /* yok */ }
+      if (typeof globalThis.BroadcastChannel === 'function') {
+        channel = new globalThis.BroadcastChannel(channelName)
+        channel.onmessage = (e) => deliver(e?.data)
+        // Node (testler): açık kanal süreci ayakta tutmasın
+        channel.unref?.()
+      }
+    } catch {
+      channel = null
+    }
+    if (!channel && !storageBound) {
+      storageBound = true
+      try {
+        globalThis.addEventListener?.('storage', (e) => {
+          if (e?.key !== storageKey || !e.newValue) return
+          try { deliver(JSON.parse(e.newValue)) } catch { /* bozuk damga */ }
+        })
+      } catch { /* yok */ }
+    }
+    return channel
   }
-  return channel
+
+  function post(id, kind) {
+    if (id == null) return
+    const msg = { [idField]: String(id), kind, from: SELF, at: Date.now() }
+    const ch = ensureChannel()
+    if (ch) {
+      try { ch.postMessage(msg); return } catch { /* depolamaya düş */ }
+    }
+    try { globalThis.localStorage?.setItem(storageKey, JSON.stringify(msg)) } catch { /* depolama yok */ }
+  }
+
+  function on(id, cb, kinds = null) {
+    ensureChannel()
+    const want = String(id)
+    const fn = (msg) => {
+      if (String(msg[idField]) !== want) return
+      if (kinds && !kinds.includes(msg.kind)) return
+      cb(msg)
+    }
+    listeners.add(fn)
+    return () => { listeners.delete(fn) }
+  }
+
+  return { post, on }
 }
+
+const reportImages = createSyncChannel({ channelName: IMAGES_CHANNEL, storageKey: IMAGES_SYNC_KEY, idField: 'reportId' })
 
 /** Bu pencerede raporun görselleri (ya da raporun kendisi) değişti — öteki pencerelere duyurulur. */
 export function postImagesChanged(reportId, kind = KIND_IMAGES) {
-  if (reportId == null) return
-  const msg = { reportId: String(reportId), kind, from: SELF, at: Date.now() }
-  const ch = ensureChannel()
-  if (ch) {
-    try { ch.postMessage(msg); return } catch { /* depolamaya düş */ }
-  }
-  try { globalThis.localStorage?.setItem(IMAGES_SYNC_KEY, JSON.stringify(msg)) } catch { /* depolama yok */ }
+  reportImages.post(reportId, kind)
 }
 
 /** Raporun eşitleme iletilerine abone olur (`kinds` boşsa hepsi); dönen işlev aboneliği kaldırır. */
 export function onImagesChanged(reportId, cb, kinds = null) {
-  ensureChannel()
-  const id = String(reportId)
-  const fn = (msg) => {
-    if (String(msg.reportId) !== id) return
-    if (kinds && !kinds.includes(msg.kind)) return
-    cb(msg)
-  }
-  listeners.add(fn)
-  return () => { listeners.delete(fn) }
+  return reportImages.on(reportId, cb, kinds)
 }
 
 /**

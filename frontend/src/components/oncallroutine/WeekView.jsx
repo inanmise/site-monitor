@@ -32,6 +32,7 @@ import SectionCard from './SectionCard.jsx'
 import RoutineBand from './RoutineBand.jsx'
 import HandoverPanel from './HandoverPanel.jsx'
 import HandoverNote from './HandoverNote.jsx'
+import { CaptureStopNotice, useCaptureScope } from '../techerror/capture/CaptureParts.jsx'
 
 const NOOP = () => {}
 
@@ -69,6 +70,9 @@ export default function WeekView({ teamId, week = null, onWeekChange, onOpenDay,
   const seq = useRef(0)
   const abort = useRef(null)
   const [wrapRef, width] = useElementWidth()
+  // Ekran paylaşımı oturumu (sorun yazma kutusunun "Ekrandan al"ı, 2026-12-03): hafta görünümü bağlıyken tutulur;
+  // görünümden çıkınca durur (gün görünümünün kuralı)
+  useCaptureScope()
 
   const setData = useCallback((fn) => {
     setDataState((prev) => {
@@ -196,6 +200,7 @@ export default function WeekView({ teamId, week = null, onWeekChange, onOpenDay,
 
   return (
     <div data-slot="or-week" data-week={wk?.key || ''} className="@container/page flex flex-col gap-4">
+      <CaptureStopNotice />
       <Card className="flex-row flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <span aria-hidden="true" className="inline-flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">

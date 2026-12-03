@@ -42,6 +42,7 @@ import RoutineDeletedBanner from './RoutineDeletedBanner.jsx'
 import RoutineGuide from './RoutineGuide.jsx'
 import ShareInbox from './share/ShareInbox.jsx'
 import { shareFromUrl } from './share/shareModel.js'
+import { publishRoutinePage } from './routinePanelWindow.js'
 import { refreshRoutineBadge, useRoutineInboxUnseen } from './useRoutineBadge.js'
 
 const RoutineTemplateEditor = lazy(() => import('./RoutineTemplateEditor.jsx'))
@@ -139,6 +140,11 @@ export default function OnCallRoutinesPage({ meName = null }) {
     or_problem: view === 'today' ? problem : null,
     or_share: shareRid,
   })
+
+  // Görsel panelinin "Ana pencerede aç"ı (inceleme 2026-12-03): sayfanın GERÇEK konumu (adres varsayılan takımı ve bugünü
+  // yazmaz) — App zaten bu takımın bu günündeyse sayfayı yeniden bağlamadan yalnız öne gelir
+  const todayDate = team?.today?.date ?? null
+  useEffect(() => publishRoutinePage(tid != null ? { teamId: tid, view, day, today: todayDate } : null), [tid, view, day, todayDate])
 
   /** Kaydedilmemiş şablon / ayar varken önce sorar; true = devam. */
   const confirmLeave = useCallback(async () => {

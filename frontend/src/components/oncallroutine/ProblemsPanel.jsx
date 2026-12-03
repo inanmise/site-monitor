@@ -12,6 +12,9 @@ import ProblemCard from './ProblemCard.jsx'
 import ProblemComposer from './ProblemComposer.jsx'
 import { serverText } from './ProblemImages.jsx'
 import { assignedToMe } from './share/shareModel.js'
+import { CaptureSessionChip } from '../techerror/capture/CaptureParts.jsx'
+import { RoutineSeqFillBar } from './RoutineImageFill.jsx'
+import RoutineImagesPanelButton from './RoutineImagesPanelButton.jsx'
 
 /** Çözülen sorunlar sayfa boyu ("Daha fazla" ile sonraki sayfa). */
 export const RESOLVED_PAGE_SIZE = 10
@@ -44,12 +47,14 @@ function prefersReducedMotion() {
  * `focusProblemId` verilirse o kart bir kez görünür alana kaydırılır ve kısa süre vurgulanır (`or_problem` adres anahtarı).
  *
  * Props: `{ teamId, teamName, date, problems, total, canWork, canCreate, focusProblemId, onProblemCreated, onProblemChange,
- * onProblemDelete }`. `canWork` = çöz / yeniden aç / düzenle (güne bağlı değil); `canCreate` = bu güne sorun yazmak (sunucu
- * gelecek, 7 günden eski ve duraklatılmış günde reddeder — verilmezse `canWork`).
+ * onProblemDelete, imagesPanel }`. `canWork` = çöz / yeniden aç / düzenle (güne bağlı değil); `canCreate` = bu güne sorun
+ * yazmak (sunucu gelecek, 7 günden eski ve duraklatılmış günde reddeder — verilmezse `canWork`). `imagesPanel` (2026-12-03):
+ * başlıkta "Görsel paneli" düğmesi (sorun yazabilen, rutini silinmemiş; telefonda yok); "Sıralı doldur" anahtarı ve ekran
+ * paylaşımı çipi panelin başında (sağlayıcı DayView'de).
  */
 export default function ProblemsPanel({
   teamId, teamName, date, problems = [], total = 0, canWork = false, canCreate = null, focusProblemId = null,
-  onProblemCreated = () => {}, onProblemChange = () => {}, onProblemDelete = () => {},
+  onProblemCreated = () => {}, onProblemChange = () => {}, onProblemDelete = () => {}, imagesPanel = false,
 }) {
   const t = useT()
   const mayCreate = canCreate == null ? canWork : canCreate
@@ -195,6 +200,7 @@ export default function ProblemsPanel({
               <Badge variant="outline" className="rounded-md tabular-nums">{mine.length}</Badge>
             </Button>
           )}
+          <RoutineImagesPanelButton teamId={teamId} day={date} show={imagesPanel} />
           {mayCreate && !composerOpen && (
             <Button ref={addBtnRef} type="button" size="sm" variant="outline" className="pointer-coarse:min-h-10"
               data-slot="or-problem-add-general" onClick={() => setComposerOpen(true)}>
@@ -205,6 +211,8 @@ export default function ProblemsPanel({
       </div>
 
       <div className="flex min-w-0 flex-col gap-3 px-4">
+        {canWork && <RoutineSeqFillBar />}
+        <CaptureSessionChip />
         {composerOpen && mayCreate && (
           <ProblemComposer teamId={teamId} date={date} onCreated={onProblemCreated} onImagesDone={onProblemChange}
             onClose={closeComposer} />

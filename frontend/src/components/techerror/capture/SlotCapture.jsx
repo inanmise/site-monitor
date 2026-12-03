@@ -74,6 +74,22 @@ export const SLOT_ACTIONS_PAIRED = 'md:max-w-[min(28rem,calc(50%-19px))]'
 
 const isEditable = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || ''))
 
+/**
+ * Eylem düğmelerinin ve notların `data-slot` adları (varsayılan = kanal raporu yuvası). Başka bir modül (Nöbet rutini sorun
+ * görselleri) `slotNames` ile kendi adlarını verir — test / e2e kancaları o modülün adlarıyla kalır.
+ */
+export const DEFAULT_SLOT_NAMES = Object.freeze({
+  paste: 'te-image-paste', snip: 'te-image-snip', note: 'te-capture-note', hint: 'te-image-paste-hint',
+})
+
+/**
+ * `texts` ile değiştirilebilen metinler (yalnız "yuva" diyen ya da yuvaya özgü olanlar): her biri `(t, kısayollar, etiket)`
+ * alan bir işlev. Verilmeyen ad kanal raporunun metnini kullanır.
+ */
+export const OVERRIDABLE_TEXTS = Object.freeze([
+  'zoneLabel', 'pasteNoImage', 'pasteBusy', 'clipEmpty', 'clipDenied', 'clipFailed', 'snipUnsupported', 'snipFailed', 'pasteInline',
+])
+
 /** Canlı önizlemede kullanıcı hareketi boşta sayacını en çok bu aralıkla yeniler. */
 const LIVE_KEEPALIVE_MS = 5000
 
@@ -129,10 +145,24 @@ export async function scrollStateAfter(e, byGesture, permission) {
  */
 export function useSlotCapture({
   slotId, label, busy = false, readOnly = false, inPanel = false, hasImage = false, confirmReplace = null, onFile,
+  slotNames = null, texts = null,
 }) {
   const t = useT()
   const isMobile = useIsMobile()
   const keys = shortcutKeys()
+  // Başka bir modülün görsel alanı (Nöbet rutini sorun görselleri, 2026-12-03) kendi `data-slot` adlarını ve "yuva" demeyen
+  // metinlerini verir; verilmezse kanal raporunun adları / metinleri (bugünkü çıktı birebir)
+  const names = slotNames ? { ...DEFAULT_SLOT_NAMES, ...slotNames } : DEFAULT_SLOT_NAMES
+  const textsRef = useRef(texts)
+  textsRef.current = texts
+  // Etiket de güncel okunur: belleklenmiş işleyiciler (yapıştırma, kırpma) eski çizimin etiketini söylemesin
+  const labelRef = useRef(label)
+  labelRef.current = label
+  /** Metin: çağıranın verdiği (`texts[ad](t, kısayollar, etiket)`) ya da kanal raporunun varsayılanı. */
+  const say = (name, fallback) => {
+    const fn = textsRef.current?.[name]
+    return typeof fn === 'function' ? fn(t, keys, labelRef.current) : fallback()
+  }
   const [note, setNote] = useState(null)            // { tone: 'muted' | 'error', text }
   const [frame, setFrame] = useState(null)
   const [cropBusy, setCropBusy] = useState(false)
@@ -282,10 +312,10 @@ export function useSlotCapture({
     if (kind === 'denied') return { tone: 'muted', text: t('te.cap.snipDenied') }
     if (kind === 'busy') return { tone: 'muted', text: t('te.cap.snipBusy') }
     if (kind === 'ended') return { tone: 'muted', text: t('te.cap.snipEnded') }
-    if (kind === 'unsupported') return { tone: 'error', text: t('te.cap.snipUnsupported', keys.snip, keys.paste) }
+    if (kind === 'unsupported') return { tone: 'error', text: say('snipUnsupported', () => t('te.cap.snipUnsupported', keys.snip, keys.paste)) }
     if (e?.cause?.kind === 'noFrame') return { tone: 'error', text: t('te.cap.snipNoFrame') }
-    return { tone: 'error', text: t('te.cap.snipFailed', keys.snip, keys.paste) }
-  }, [t, keys.snip, keys.paste])
+    return { tone: 'error', text: say('snipFailed', () => t('te.cap.snipFailed', keys.snip, keys.paste)) }
+  }, [t, keys.snip, keys.paste]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Dolu yuvada önce sorar (geri alma yok); onaylanınca yükleme hâlâ boşsa verir. */
   const giveAfterConfirm = useCallback(async (file) => {
@@ -300,26 +330,26 @@ export function useSlotCapture({
       asking.current = false
     }
     if (!ok || !alive.current) return
-    if (busyRef.current) { setNote({ tone: 'muted', text: t('te.cap.pasteBusy') }); return }
+    if (busyRef.current) { setNote({ tone: 'muted', text: say('pasteBusy', () => t('te.cap.pasteBusy')) }); return }
     give(file)
-  }, [give, t])
+  }, [give, t]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const onPaste = useCallback((e) => {
     if (readOnly || isEditable(e.target)) return
     const { file, hasText, image } = imageFromDataTransfer(e.clipboardData)
     if (!file) {
-      if (hasText) setNote({ tone: 'muted', text: t('te.cap.pasteNoImage', keys.snip) })
+      if (hasText) setNote({ tone: 'muted', text: say('pasteNoImage', () => t('te.cap.pasteNoImage', keys.snip)) })
       return
     }
     e.preventDefault()
-    if (busyRef.current) { setNote({ tone: 'muted', text: t('te.cap.pasteBusy') }); return }
+    if (busyRef.current) { setNote({ tone: 'muted', text: say('pasteBusy', () => t('te.cap.pasteBusy')) }); return }
     // Görsel türü taşımayan dosya kendi adıyla gider: imagePrep türünü baytlardan okur — görselse yüklenir, değilse
     // türünü söyleyen hatayı yazar. Dolu yuvada TÜRÜNE BAKILMADAN önce sorulur (türsüz bir PNG de görseli değiştirir —
     // 2. inceleme turu 2026-10-18)
     const next = image ? renameClipboardFile(file, slotId) : file
     if (hasImageRef.current && typeof confirmRef.current === 'function') { giveAfterConfirm(next); return }
     give(next)
-  }, [readOnly, give, giveAfterConfirm, slotId, t, keys.snip])
+  }, [readOnly, give, giveAfterConfirm, slotId, t, keys.snip]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function pasteFromClipboard() {
     if (busyRef.current || clipBusy) return
@@ -333,8 +363,9 @@ export function useSlotCapture({
     } catch (e) {
       if (!alive.current) return
       const kind = e instanceof ClipboardImageError ? e.kind : 'failed'
-      setNote({ tone: 'muted', text: kind === 'empty' ? t('te.cap.clipEmpty', keys.snip) : kind === 'denied' ? t('te.cap.clipDenied', keys.paste)
-        : t('te.cap.clipFailed', keys.paste) })
+      setNote({ tone: 'muted', text: kind === 'empty' ? say('clipEmpty', () => t('te.cap.clipEmpty', keys.snip))
+        : kind === 'denied' ? say('clipDenied', () => t('te.cap.clipDenied', keys.paste))
+          : say('clipFailed', () => t('te.cap.clipFailed', keys.paste)) })
     } finally {
       if (alive.current) setClipBusy(false)
     }
@@ -462,19 +493,19 @@ export function useSlotCapture({
     }
     if (!alive.current) return
     closeCrop()
-    if (busyRef.current) { setNote({ tone: 'muted', text: t('te.cap.pasteBusy') }); return }
+    if (busyRef.current) { setNote({ tone: 'muted', text: say('pasteBusy', () => t('te.cap.pasteBusy')) }); return }
     give(file)
   }
 
   // Odaklanabilir bırakma alanı: ekran okuyucu yuvanın adını ve yapıştırma kısayolunu duyar
   const zoneProps = editable
-    ? { ref: zoneRef, tabIndex: 0, onPaste, role: 'group', 'aria-label': t('te.cap.zoneLabel', label, keys.paste), 'data-paste': 'true' }
+    ? { ref: zoneRef, tabIndex: 0, onPaste, role: 'group', 'aria-label': say('zoneLabel', () => t('te.cap.zoneLabel', label, keys.paste)), 'data-paste': 'true' }
     : {}
   const zoneClassName = editable ? 'outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50' : ''
 
   const pasteButton = showClip ? (
     <Button type="button" size="sm" variant="outline" disabled={busy || clipBusy} onClick={pasteFromClipboard}
-      className={SLOT_ACTION_CLASS} data-slot="te-image-paste">
+      className={SLOT_ACTION_CLASS} data-slot={names.paste}>
       {clipBusy ? <RefreshCw aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <ClipboardPaste aria-hidden="true" />}
       {t('te.cap.pasteButton')}
       <span className="sr-only">{`: ${label}`}</span>
@@ -482,7 +513,7 @@ export function useSlotCapture({
   ) : null
   const snipButton = showSnip ? (
     <Button ref={snipRef} type="button" size="sm" variant="outline" disabled={busy || snipping} onClick={snip}
-      className={SLOT_ACTION_CLASS} data-slot="te-image-snip">
+      className={SLOT_ACTION_CLASS} data-slot={names.snip}>
       {snipping ? <RefreshCw aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <ScreenShare aria-hidden="true" />}
       {t('te.cap.snipButton')}
       <span className="sr-only">{`: ${label}`}</span>
@@ -491,13 +522,13 @@ export function useSlotCapture({
 
   const notes = note ? (
     <p className={cn('text-sm [overflow-wrap:anywhere]', note.tone === 'error' ? 'text-destructive' : 'text-muted-foreground')}
-      role={note.tone === 'error' ? 'alert' : 'status'} data-slot="te-capture-note" data-tone={note.tone}>
+      role={note.tone === 'error' ? 'alert' : 'status'} data-slot={names.note} data-tone={note.tone}>
       {note.text}
     </p>
   ) : null
 
   const emptyHint = editable && desktop ? (
-    <span className="text-xs" data-slot="te-image-paste-hint">{t('te.cap.pasteInline', keys.paste)}</span>
+    <span className="text-xs" data-slot={names.hint}>{say('pasteInline', () => t('te.cap.pasteInline', keys.paste))}</span>
   ) : null
 
   const dialog = frame ? (

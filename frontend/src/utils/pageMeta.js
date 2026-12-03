@@ -19,6 +19,8 @@ export const META_PAGES = Object.freeze([
   'loading', 'login', 'sessionExpired', 'accountInactive', 'maintenance', 'changePassword', 'notFound', 'restricted',
   // Kanal raporlarının Görsel paneli penceresi (2026-10-18, ?tab=channelreports&te_view=images)
   'imagesPanel',
+  // Nöbet rutini Görsel paneli penceresi (2026-12-03, ?tab=oncallroutines&or_view=images)
+  'routineImagesPanel',
   // Aktivite ayrıntı sayfası (?tab=activity&act=<id>) ve izleme zaman çizelgesi (?tab=activity&amon=<TYPE>:<id>) — 2026-11-05
   'activityDetail', 'activityTimeline',
 ])
@@ -40,6 +42,7 @@ export function formatTitle(pageTitle, brand) {
 export function appMetaKey({
   authChecked, user, mustChangePwd, tab, validTabs, restricted = false,
   accountInactive = false, maintenance = false, sessionExpired = false, imagesPanel = false,
+  routineImagesPanel = false,
 }) {
   if (!authChecked) return pageMetaKey('loading')
   if (!user) {
@@ -50,6 +53,7 @@ export function appMetaKey({
   }
   if (mustChangePwd) return pageMetaKey('changePassword')
   if (imagesPanel) return pageMetaKey('imagesPanel')
+  if (routineImagesPanel) return pageMetaKey('routineImagesPanel')
   if (!validTabs?.has?.(tab)) return pageMetaKey('notFound')
   if (restricted) return pageMetaKey('restricted')
   return tabMetaKey(tab)

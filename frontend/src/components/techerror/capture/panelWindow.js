@@ -126,19 +126,16 @@ export function hasOpenPopup(doc = globalThis.document) {
 }
 
 /**
- * Panelden "Ana pencerede aç" (inceleme 2026-10-18): açan pencere hâlâ SiteMonitor'deyse ona İLETİ gönderilir
- * (`postMessage`, hedef köken = bu köken) — açan pencere raporu UYGULAMA İÇİNDE açar (`App`, `onOpenReportRequest`):
- * sayfa yeniden yüklenmez, uygulamanın geçiş kuralları geçerlidir. Açan pencere isteği alınca HEMEN yanıt verir (gezinmeden
- * önce); orada açık bir pencere ya da kaydedilmemiş iş varsa rapor açılmaz ve sonuç `blocked` döner (panel ve ana pencere
- * "önce kapatın / kaydedin" der — eski yola DÜŞÜLMEZ, tam yükleme taslağı kaybettirirdi). Yalnız açan pencere
- * {@link OPEN_REPORT_TIMEOUT_MS} içinde hiç yanıt vermezse (eski sürüm, oturum kapalı, meşgul) adres değiştirilir
- * (`location.assign`, zaten o rapordaysa yalnız öne getirilir). Açan pencere başka siteye geçtiyse ya da kapandıysa rapor
- * yeni sekmede açılır — hemen, tıklama anında (açılır pencere engellenmesin; kullanıcının Qlik sekmesi ezilmez).
+ * GENEL "AÇAN PENCEREDE AÇ" İSTEĞİ (2026-12-03 — kanal raporu Görsel panelinin yolu fabrikaya alındı; Nöbet rutini sorun
+ * görselleri paneli aynı yolu kullanır). Açan pencere hâlâ SiteMonitor'deyse (aynı köken) ona `message` İLETİLİR
+ * (`postMessage`, hedef köken = bu köken; ileti yalnız kimlik taşır) ve yanıtı ({@link OPEN_RESULT_OPENED} /
+ * {@link OPEN_RESULT_BLOCKED}) beklenir. Açan pencere `timeoutMs` içinde hiç yanıt vermezse adres değiştirilir
+ * (`location.assign(url)`; `alreadyThere(opener)` doğruysa yalnız öne getirilir). Açan pencere başka siteye geçtiyse ya da
+ * kapandıysa adres yeni sekmede açılır — hemen, tıklama anında (açılır pencere engellenmesin).
  *
  * @returns {Promise<'opener'|'blocked'|'assign'|'tab'>}
  */
-export function openInMainWindow(reportId, channelId, win = globalThis.window, { timeoutMs = OPEN_REPORT_TIMEOUT_MS } = {}) {
-  const url = reportEditorUrl(reportId, channelId, win?.location)
+export function requestOpenInOpener({ url, message, ackType, alreadyThere = () => false, win = globalThis.window, timeoutMs = OPEN_REPORT_TIMEOUT_MS }) {
   const opener = (() => { try { return win.opener && !win.opener.closed ? win.opener : null } catch { return null } })()
   let same = false
   if (opener) {
@@ -165,7 +162,7 @@ export function openInMainWindow(reportId, channelId, win = globalThis.window, {
     const fallback = () => {
       if (done) return
       try {
-        if (!isReportEditorSearch(opener.location.search, reportId)) opener.location.assign(url)
+        if (!alreadyThere(opener)) opener.location.assign(url)
         opener.focus()
         finish('assign')
       } catch {
@@ -174,19 +171,70 @@ export function openInMainWindow(reportId, channelId, win = globalThis.window, {
       }
     }
     function onMsg(e) {
-      if (e?.origin !== origin || e.data?.type !== OPEN_REPORT_ACK || e.data.rid !== rid) return
+      if (e?.origin !== origin || e.data?.type !== ackType || e.data.rid !== rid) return
       finish(e.data.result === OPEN_RESULT_BLOCKED ? 'blocked' : 'opener')
     }
     try { win.addEventListener?.('message', onMsg) } catch { /* yok */ }
     timer = setTimeout(fallback, Math.max(0, timeoutMs))
     try {
-      opener.postMessage({
-        type: OPEN_REPORT_REQUEST, rid, reportId: String(reportId), channelId: channelId != null ? String(channelId) : null,
-        sentAt: Date.now(),
-      }, origin)
+      opener.postMessage({ ...message, rid, sentAt: Date.now() }, origin)
     } catch {
       fallback()
     }
+  })
+}
+
+/**
+ * Açan pencere tarafı, genel (2026-12-03): `type` türündeki isteğe abone olur. `parse(veri)` isteğin kimliklerini doğrular
+ * ve yükü döner (geçersizse null — yanıt yok). `handler(yük)` → `null` (oturum yok, pencere kendisi panel: yanıt YOK, panel
+ * eski yola düşer) ya da `{ result: 'opened' | 'blocked', run }`. Yanıt (`ackType`) HEMEN, `run` (gezinme / bildirim)
+ * ÇALIŞMADAN önce gönderilir. Yanıt süresi geçmiş istek yok sayılır (iki gezinme olmaz). Yalnız AYNI kökenden gelen istek.
+ */
+export function listenOpenRequests({ type, ackType, parse, handler, win = globalThis.window, now = () => Date.now() }) {
+  const h = (e) => {
+    let decision = null
+    try {
+      if (e?.origin !== win.location.origin) return
+      const d = e.data
+      if (!d || d.type !== type || typeof d.rid !== 'string' || d.rid.length > 40) return
+      const payload = parse(d)
+      if (!payload) return
+      // Eski panel sürümü `sentAt` göndermez: süre denetimi yapılmaz
+      if (d.sentAt != null) {
+        const age = now() - Number(d.sentAt)
+        if (!Number.isFinite(age) || age > OPEN_REPORT_ANSWER_WINDOW_MS) return
+      }
+      decision = handler(payload)
+      if (!decision) return
+      const result = decision.result === OPEN_RESULT_BLOCKED ? OPEN_RESULT_BLOCKED : OPEN_RESULT_OPENED
+      e.source?.postMessage?.({ type: ackType, rid: d.rid, result }, e.origin)
+    } catch {
+      return   // yanıt verilemedi: panel eski yola düşer — burada gezinilmez (iki gezinme olmasın)
+    }
+    try { decision?.run?.() } catch { /* gezinme / bildirim hatası yanıtı geri almaz */ }
+  }
+  try { win.addEventListener?.('message', h) } catch { /* yok */ }
+  return () => { try { win.removeEventListener?.('message', h) } catch { /* yok */ } }
+}
+
+/**
+ * Panelden "Ana pencerede aç" (inceleme 2026-10-18): açan pencere hâlâ SiteMonitor'deyse ona İLETİ gönderilir
+ * (`postMessage`, hedef köken = bu köken) — açan pencere raporu UYGULAMA İÇİNDE açar (`App`, `onOpenReportRequest`):
+ * sayfa yeniden yüklenmez, uygulamanın geçiş kuralları geçerlidir. Açan pencere isteği alınca HEMEN yanıt verir (gezinmeden
+ * önce); orada açık bir pencere ya da kaydedilmemiş iş varsa rapor açılmaz ve sonuç `blocked` döner (panel ve ana pencere
+ * "önce kapatın / kaydedin" der — eski yola DÜŞÜLMEZ, tam yükleme taslağı kaybettirirdi). Yalnız açan pencere
+ * {@link OPEN_REPORT_TIMEOUT_MS} içinde hiç yanıt vermezse (eski sürüm, oturum kapalı, meşgul) adres değiştirilir
+ * (`location.assign`, zaten o rapordaysa yalnız öne getirilir). Açan pencere başka siteye geçtiyse ya da kapandıysa rapor
+ * yeni sekmede açılır — hemen, tıklama anında (açılır pencere engellenmesin; kullanıcının Qlik sekmesi ezilmez).
+ *
+ * @returns {Promise<'opener'|'blocked'|'assign'|'tab'>}
+ */
+export function openInMainWindow(reportId, channelId, win = globalThis.window, { timeoutMs = OPEN_REPORT_TIMEOUT_MS } = {}) {
+  const url = reportEditorUrl(reportId, channelId, win?.location)
+  return requestOpenInOpener({
+    url, win, timeoutMs, ackType: OPEN_REPORT_ACK,
+    alreadyThere: (opener) => isReportEditorSearch(opener.location.search, reportId),
+    message: { type: OPEN_REPORT_REQUEST, reportId: String(reportId), channelId: channelId != null ? String(channelId) : null },
   })
 }
 
@@ -198,29 +246,13 @@ export function openInMainWindow(reportId, channelId, win = globalThis.window, {
  * değiştireceği) istek yok sayılır: iki gezinme olmaz. Yalnız AYNI kökenden ve geçerli kimlikle gelen istek.
  */
 export function onOpenReportRequest(handler, win = globalThis.window, { now = () => Date.now() } = {}) {
-  const h = (e) => {
-    let decision = null
-    try {
-      if (e?.origin !== win.location.origin) return
-      const d = e.data
-      if (!d || d.type !== OPEN_REPORT_REQUEST || typeof d.rid !== 'string' || d.rid.length > 40) return
+  return listenOpenRequests({
+    type: OPEN_REPORT_REQUEST, ackType: OPEN_REPORT_ACK, win, now, handler,
+    parse: (d) => {
       const reportId = String(d.reportId ?? '')
-      if (!ID_RE.test(reportId)) return
+      if (!ID_RE.test(reportId)) return null
       const channelId = d.channelId != null && ID_RE.test(String(d.channelId)) ? String(d.channelId) : null
-      // Eski panel sürümü `sentAt` göndermez: süre denetimi yapılmaz
-      if (d.sentAt != null) {
-        const age = now() - Number(d.sentAt)
-        if (!Number.isFinite(age) || age > OPEN_REPORT_ANSWER_WINDOW_MS) return
-      }
-      decision = handler({ reportId, channelId })
-      if (!decision) return
-      const result = decision.result === OPEN_RESULT_BLOCKED ? OPEN_RESULT_BLOCKED : OPEN_RESULT_OPENED
-      e.source?.postMessage?.({ type: OPEN_REPORT_ACK, rid: d.rid, result }, e.origin)
-    } catch {
-      return   // yanıt verilemedi: panel eski yola düşer — burada gezinilmez (iki gezinme olmasın)
-    }
-    try { decision?.run?.() } catch { /* gezinme / bildirim hatası yanıtı geri almaz */ }
-  }
-  try { win.addEventListener?.('message', h) } catch { /* yok */ }
-  return () => { try { win.removeEventListener?.('message', h) } catch { /* yok */ } }
+      return { reportId, channelId }
+    },
+  })
 }

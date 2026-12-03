@@ -694,7 +694,7 @@ export default function IncidentFormModal({
   async function loadPreview() {
     if (mdStateRef.current !== 'ready') return          // metinleri bilinmeyen önizleme gönderilecek postayı göstermez
     const my = ++previewSeq.current
-    const payload = { ...payloadFromForm(form), kind: previewKind(mode, form.status) }
+    const payload = { ...payloadFromForm(form), kind: previewKind(mode, form.status, creating ? undefined : baseline?.status) }
     const at = snap
     setPreviewing(true)
     try {
@@ -887,7 +887,7 @@ export default function IncidentFormModal({
         onChange={(v) => set('send_notification', v)} />
       <p className="m-0 flex items-start gap-2 text-xs text-muted-foreground">
         <Info aria-hidden="true" className="mt-px size-3.5 shrink-0" />
-        {t('inc.mailKind.' + previewKind(mode, form.status))}
+        {t('inc.mailKind.' + previewKind(mode, form.status, creating ? undefined : baseline?.status))}
       </p>
     </div>
   )

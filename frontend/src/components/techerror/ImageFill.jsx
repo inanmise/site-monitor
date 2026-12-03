@@ -42,9 +42,9 @@ export function seqOutcomeKey(r) {
 }
 
 /** Yazı alanı mı (yapıştırma o alana aittir)? */
-const isEditableTarget = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || ''))
+export const isEditableTarget = (el) => !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName || ''))
 /** Açık pencere / menü / liste içinde mi (yapıştırma oraya aittir)? */
-const insideOverlay = (el) => {
+export const insideOverlay = (el) => {
   try {
     return !!el?.closest?.('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper]')
   } catch { return false }

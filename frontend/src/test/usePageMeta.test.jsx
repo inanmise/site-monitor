@@ -106,6 +106,10 @@ describe('pageMeta yardımcıları', () => {
     expect(appMetaKey({ ...base, tab: 'channelreports', imagesPanel: true })).toBe('meta.page.imagesPanel')
     expect(appMetaKey({ ...base, user: null, imagesPanel: true })).toBe('meta.page.login')
     expect(appMetaKey({ ...base, mustChangePwd: true, imagesPanel: true })).toBe('meta.page.changePassword')
+    // Nöbet rutini Görsel paneli (2026-12-03): kendi başlığı, aynı öncelik
+    expect(appMetaKey({ ...base, tab: 'oncallroutines', routineImagesPanel: true })).toBe('meta.page.routineImagesPanel')
+    expect(appMetaKey({ ...base, user: null, routineImagesPanel: true })).toBe('meta.page.login')
+    expect(appMetaKey({ ...base, mustChangePwd: true, routineImagesPanel: true })).toBe('meta.page.changePassword')
   })
 
   it('formatTitle: boş marka → SiteMonitor; boş sayfa → yalnız marka', () => {

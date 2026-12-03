@@ -50,8 +50,8 @@ class IncidentNotificationServiceTest {
         ReflectionTestUtils.setField(service, "appBaseUrl", "https://cm.example.com/");
         // Canlı DB değeri yok → getString fallback (@Value = reflection ile set edilen appBaseUrl) döner.
         when(appSettings.getString(eq("site.monitor.app.base-url"), any())).thenAnswer(inv -> inv.getArgument(1));
-        // 2026-11-20 ("Hızlı Giriş"): gönderim görsel planıyla 6 argümanlı kurucuyu çağırır
-        when(emailService.buildIncidentNotificationHtml(anyMap(), any(), anyString(), anyString(), anyBoolean(), any()))
+        // 2026-11-20 ("Hızlı Giriş") görsel planı + 2026-12-03 alıcı kaynakları: gönderim ve önizleme 7 argümanlı kurucuyu çağırır
+        when(emailService.buildIncidentNotificationHtml(anyMap(), any(), anyString(), anyString(), anyBoolean(), any(), any()))
                 .thenReturn("<html/>");
         when(emailService.sendHtml(any(), any(), anyString(), anyString(), any())).thenReturn("SENT");
     }
@@ -93,7 +93,7 @@ class IncidentNotificationServiceTest {
 
         ArgumentCaptor<String> mgrName = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<String> cta = ArgumentCaptor.forClass(String.class);
-        verify(emailService).buildIncidentNotificationHtml(anyMap(), mgrName.capture(), eq("NEW"), cta.capture(), eq(true), any());
+        verify(emailService).buildIncidentNotificationHtml(anyMap(), mgrName.capture(), eq("NEW"), cta.capture(), eq(true), any(), any());
         assertThat(mgrName.getValue()).isEqualTo("Müdür Bey");
         assertThat(cta.getValue()).isEqualTo("https://cm.example.com/?tab=incident-history"); // trailing / kırpıldı
     }
@@ -234,7 +234,7 @@ class IncidentNotificationServiceTest {
         ArgumentCaptor<String[]> to = ArgumentCaptor.forClass(String[].class);
         verify(emailService).sendHtml(to.capture(), isNull(), anyString(), anyString(), isNull());
         assertThat(to.getValue()).containsExactly("takim@bank.com");
-        verify(emailService).buildIncidentNotificationHtml(anyMap(), isNull(), eq("NEW"), anyString(), eq(true), any());
+        verify(emailService).buildIncidentNotificationHtml(anyMap(), isNull(), eq("NEW"), anyString(), eq(true), any(), any());
     }
 
     @Test
@@ -250,5 +250,119 @@ class IncidentNotificationServiceTest {
         service.doNotify(dto(), "NEW");
 
         verify(emailService, never()).sendHtml(any(), any(), anyString(), anyString(), any());
+    }
+
+    // ── Alıcı kaynakları (2026-12-03): alt bilginin "neden aldınız" cümlesi GERÇEKTEN kullanılan kaynaklardan ──────────
+
+    private AppUser leader(boolean active, String email) {
+        AppUser mgr = new AppUser();
+        mgr.setId(42L);
+        mgr.setUsername("MUDUR");
+        mgr.setDisplayName("Müdür Bey");
+        mgr.setEmail(email);
+        mgr.setActive(active);
+        return mgr;
+    }
+
+    /** Gönderimde e-posta kurucusuna geçen alıcı kaynakları. */
+    private com.sitemonitor.service.mail.IncidentRecordMail.Recipients sentSources() {
+        ArgumentCaptor<com.sitemonitor.service.mail.IncidentRecordMail.Recipients> src =
+                ArgumentCaptor.forClass(com.sitemonitor.service.mail.IncidentRecordMail.Recipients.class);
+        verify(emailService).buildIncidentNotificationHtml(anyMap(), any(), anyString(), anyString(), eq(true), any(), src.capture());
+        return src.getValue();
+    }
+
+    @Test
+    @DisplayName("Alıcı kaynakları: takım adresi + etkin lider → (adres, lider)")
+    void sources_teamAddressAndLeader() {
+        when(teamRepo.findById(7L)).thenReturn(Optional.of(team("takim@bank.com", 42L)));
+        when(userRepo.findById(42L)).thenReturn(Optional.of(leader(true, "mudur@bank.com")));
+        service.doNotify(dto(), "NEW");
+        assertThat(sentSources()).isEqualTo(new com.sitemonitor.service.mail.IncidentRecordMail.Recipients(false, true, true));
+    }
+
+    @Test
+    @DisplayName("Alıcı kaynakları: varsayılan bildirim grubu takım adresinin YERİNE + lider → (grup, lider)")
+    void sources_groupAndLeader() {
+        when(teamRepo.findById(7L)).thenReturn(Optional.of(team("takim@bank.com", 42L)));
+        when(userRepo.findById(42L)).thenReturn(Optional.of(leader(true, "mudur@bank.com")));
+        when(notificationGroups.overrideFor(7L)).thenReturn(new NotificationGroupService.Override(
+                java.util.List.of("nobet@bank.com"), NotificationGroupService.Source.TEAM_DEFAULT_GROUP, 20L, "Nöbet"));
+        service.doNotify(dto(), "NEW");
+        assertThat(sentSources()).isEqualTo(new com.sitemonitor.service.mail.IncidentRecordMail.Recipients(true, false, true));
+    }
+
+    @Test
+    @DisplayName("Alıcı kaynakları: yalnız takım adresi (lider yok / e-postasız / pasif) → (adres)")
+    void sources_teamAddressOnly() {
+        // lider yok
+        when(teamRepo.findById(7L)).thenReturn(Optional.of(team("takim@bank.com", null)));
+        service.doNotify(dto(), "NEW");
+        assertThat(sentSources()).isEqualTo(new com.sitemonitor.service.mail.IncidentRecordMail.Recipients(false, true, false));
+
+        // lider var ama e-postası yok → alıcı değil, adı postada geçer (selamlama), kaynak sayılmaz
+        reset(emailService);
+        when(emailService.buildIncidentNotificationHtml(anyMap(), any(), anyString(), anyString(), anyBoolean(), any(), any()))
+                .thenReturn("<html/>");
+        when(emailService.sendHtml(any(), any(), anyString(), anyString(), any())).thenReturn("SENT");
+        when(teamRepo.findById(7L)).thenReturn(Optional.of(team("takim@bank.com", 42L)));
+        when(userRepo.findById(42L)).thenReturn(Optional.of(leader(true, "  ")));
+        service.doNotify(dto(), "NEW");
+        assertThat(sentSources()).isEqualTo(new com.sitemonitor.service.mail.IncidentRecordMail.Recipients(false, true, false));
+
+        // pasif lider → ne alıcı ne kaynak
+        reset(emailService);
+        when(emailService.buildIncidentNotificationHtml(anyMap(), any(), anyString(), anyString(), anyBoolean(), any(), any()))
+                .thenReturn("<html/>");
+        when(emailService.sendHtml(any(), any(), anyString(), anyString(), any())).thenReturn("SENT");
+        when(userRepo.findById(42L)).thenReturn(Optional.of(leader(false, "mudur@bank.com")));
+        service.doNotify(dto(), "NEW");
+        assertThat(sentSources()).isEqualTo(new com.sitemonitor.service.mail.IncidentRecordMail.Recipients(false, true, false));
+    }
+
+    @Test
+    @DisplayName("Alıcı kaynakları: takım adresi ve grup yok, yalnız lider → (lider)")
+    void sources_leaderOnly() {
+        when(teamRepo.findById(7L)).thenReturn(Optional.of(team(null, 42L)));
+        when(userRepo.findById(42L)).thenReturn(Optional.of(leader(true, "mudur@bank.com")));
+        service.doNotify(dto(), "NEW");
+        ArgumentCaptor<String[]> to = ArgumentCaptor.forClass(String[].class);
+        verify(emailService).sendHtml(to.capture(), isNull(), anyString(), anyString(), isNull());
+        assertThat(to.getValue()).containsExactly("mudur@bank.com");
+        assertThat(sentSources()).isEqualTo(new com.sitemonitor.service.mail.IncidentRecordMail.Recipients(false, false, true));
+    }
+
+    @Test
+    @DisplayName("Önizleme gönderimle AYNI çözümü kullanır: kaynaklar ve pasif liderin adı geçmez; takımsız önizleme → kaynak bilinmiyor (null)")
+    void preview_usesSameResolution() {
+        when(teamRepo.findById(7L)).thenReturn(Optional.of(team("takim@bank.com", 42L)));
+        when(userRepo.findById(42L)).thenReturn(Optional.of(leader(true, "mudur@bank.com")));
+        service.previewHtml(dto(), "NEW", null);
+        ArgumentCaptor<String> name = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> cta = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<com.sitemonitor.service.mail.IncidentRecordMail.Recipients> src =
+                ArgumentCaptor.forClass(com.sitemonitor.service.mail.IncidentRecordMail.Recipients.class);
+        verify(emailService).buildIncidentNotificationHtml(anyMap(), name.capture(), eq("NEW"), cta.capture(), eq(false), any(), src.capture());
+        assertThat(name.getValue()).isEqualTo("Müdür Bey");
+        assertThat(cta.getValue()).isEqualTo("https://cm.example.com/?tab=incident-history");   // önizleme de gerçek bağlantı
+        assertThat(src.getValue()).isEqualTo(new com.sitemonitor.service.mail.IncidentRecordMail.Recipients(false, true, true));
+
+        // pasif lider: gönderimdeki gibi adı geçmez, kaynak sayılmaz
+        reset(emailService);
+        when(emailService.buildIncidentNotificationHtml(anyMap(), any(), anyString(), anyString(), anyBoolean(), any(), any()))
+                .thenReturn("<html/>");
+        when(userRepo.findById(42L)).thenReturn(Optional.of(leader(false, "mudur@bank.com")));
+        service.previewHtml(dto(), "NEW", null);
+        verify(emailService).buildIncidentNotificationHtml(anyMap(), isNull(), eq("NEW"), anyString(), eq(false), any(),
+                eq(new com.sitemonitor.service.mail.IncidentRecordMail.Recipients(false, true, false)));
+
+        // takım seçilmemiş form → kaynak bilinmiyor (null) → nötr cümle
+        reset(emailService);
+        when(emailService.buildIncidentNotificationHtml(anyMap(), any(), anyString(), anyString(), anyBoolean(), any(), any()))
+                .thenReturn("<html/>");
+        Map<String, Object> noTeam = dto();
+        noTeam.remove("team_id");
+        service.previewHtml(noTeam, "NEW", null);
+        verify(emailService).buildIncidentNotificationHtml(anyMap(), isNull(), eq("NEW"), anyString(), eq(false), any(), isNull());
     }
 }

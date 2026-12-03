@@ -1566,8 +1566,11 @@ public class IncidentService {
         }
     }
 
-    /** Runbook adresi kurala UYMUYOR mu: http(s) + sunucu adı + boşluk / denetim karakteri yok. Saf, test için açık. */
-    static boolean runbookUrlProblem(String v) {
+    /**
+     * Runbook adresi kurala UYMUYOR mu: http(s) + sunucu adı + boşluk / denetim karakteri yok. Saf; olay bildirim postası
+     * ({@code IncidentRecordMail}) aynı kuralla karar verir — uyan adres bağlantı, uymayan düz metin.
+     */
+    public static boolean runbookUrlProblem(String v) {
         if (v == null || v.isEmpty()) return false;
         for (int i = 0; i < v.length(); i++) {
             char c = v.charAt(i);

@@ -144,6 +144,25 @@ describe('tembel parça kapısı — açılış paketi ve ekran ön-yükleme gra
     expect(staticImports(read('components/techerror/capture/panelWindow.js'))).toEqual([])
   })
 
+  it('Nöbet rutini Görsel paneli (2026-12-03): sayfa yalnız panel adresinde tembel; App yalnız küçük pencere yardımcısını alır', () => {
+    const page = /oncallroutine\/RoutineImagesPanelPage(\.jsx)?$/
+    expect(hasStatic('App.jsx', page)).toBe(false)
+    expect(hasDynamic('App.jsx', page)).toBe(true)
+    expect(FILES.filter(({ src }) => staticImports(src).some((s) => /RoutineImagesPanelPage(\.jsx)?$/.test(s))).map((x) => x.rel)).toEqual([])
+    // App'in nöbet rutini statik içe aktarımları: yalnız bağımlılıksız küçük yardımcılar (rutin sayfası tembel kalır)
+    const appRoutine = staticImports(read('App.jsx')).filter((s) => s.includes('/oncallroutine/')).sort()
+    expect(appRoutine).toEqual(['./components/oncallroutine/displayName.js', './components/oncallroutine/routinePanelWindow.js'])
+    expect(staticImports(read('components/oncallroutine/displayName.js'))).toEqual([])
+    // Yardımcının kendisi yalnız bağımlılıksız panelWindow.js'i alır (paylaşım oturumu / kare okuyucu açılış paketine girmez)
+    expect(staticImports(read('components/oncallroutine/routinePanelWindow.js'))).toEqual(['../techerror/capture/panelWindow.js'])
+    // Kırpma penceresi nöbet rutininde de yalnız "Ekrandan al" ile (SlotCapture'ın tembel yükleyicisi)
+    for (const f of ['components/oncallroutine/ProblemImages.jsx', 'components/oncallroutine/ProblemComposer.jsx',
+      'components/oncallroutine/RoutineImagesPanelPage.jsx', 'components/oncallroutine/RoutineImageFill.jsx']) {
+      expect(read(f), f).not.toBe('')
+      expect(hasStatic(f, /CaptureCropDialog(\.jsx)?$|captureSession(\.js)?$|frameReader(\.js)?$/), f).toBe(false)
+    }
+  })
+
   it('Sistem Sağlığı → Metrikler görünümü (grafikler) yalnız açılınca yüklenir (2026-10-13)', () => {
     const page = 'components/admin/SystemHealth.jsx'
     expect(hasStatic(page, /metrics\/MetricsView(\.jsx)?$/)).toBe(false)
