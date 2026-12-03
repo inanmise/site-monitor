@@ -11,7 +11,7 @@ import { Button } from '@/components/shadcn/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/shadcn/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/shadcn/collapsible'
 import { cn } from '@/lib/utils'
-import { adSyncRunTone, driftFieldLabel, formatRunTime, runSummaryKey } from './adSyncModel.js'
+import { adSyncRunTone, driftFieldLabel, formatRunTime, runSummaryCount, runSummaryKey } from './adSyncModel.js'
 
 /** Uç yoksa (eski istemci / test sahtesi) "atla"; istek fırlarsa null (= okunamadı). */
 const SKIP = Object.freeze({ success: false, status: 403 })
@@ -169,7 +169,7 @@ function AdSyncHeadline({ status, last, drift, driftRows, t }) {
     return (
       <Badge variant={tone === 'danger' ? 'destructive' : 'outline'} data-slot="adsync-headline" data-tone={tone}
         className={cn(WRAP_BADGE, tone === 'warning' && 'border-amber-500/50 text-amber-800 dark:text-amber-200')}>
-        {t(runSummaryKey(last), last.deactivated ?? 0, last.people_total ?? 0)}
+        {t(runSummaryKey(last), runSummaryCount(last))}
       </Badge>
     )
   }
@@ -191,7 +191,7 @@ function AdSyncStatus({ s, last, t }) {
       {last && (
         <div className="flex min-w-0 flex-col gap-1" data-slot="adsync-last" data-status={last.status}>
           <p className="m-0 [overflow-wrap:anywhere]">
-            {t('adsync.lastRun', formatRunTime(last.finished_at || last.started_at))} · {t(runSummaryKey(last), last.deactivated ?? 0, last.people_total ?? 0)}
+            {t('adsync.lastRun', formatRunTime(last.finished_at || last.started_at))} · {t(runSummaryKey(last), runSummaryCount(last))}
           </p>
           {Array.isArray(last.people) && last.people.length > 0 && (
             <ul className="m-0 flex min-w-0 list-none flex-col gap-1 p-0">

@@ -64,7 +64,7 @@ public final class AdAccountSyncMail {
         String base = appUrl == null ? "" : appUrl.replaceAll("/+$", "");
         if (!base.isBlank()) d.button(base + "/?tab=admin&g_tab=users&g_status=passive", "Pasif kullanıcıları aç →");
         String why = "Bu e-posta, gece AD hesap eşitlemesi " + (globalView ? "hesapları pasife aldığı ve siz global yönetici olduğunuz"
-                : "yönettiğiniz takımlardan hesapları pasife aldığı") + " için gönderildi. Eşitleme Ayarlar → Genel → Kullanıcı yaşam "
+                : "yönettiğiniz takımlardan hesapları pasife aldığı") + " için gönderildi. Eşitleme Ayarlar → Genel → Kişi yaşam "
                 + "döngüsü bölümünden kapatılabilir.";
         d.footerWhyCustom(why, why);
         d.footerMeta("Site Monitor — AD hesap eşitlemesi", "Site Monitor");

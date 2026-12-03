@@ -342,6 +342,19 @@ class SettingsScopedAdminGateTest {
     }
 
     @Test
+    @DisplayName("2026-12-03 (Y2): kişi yaşam döngüsü anahtarları (AD eşitlemesi, paylaşım süresi hatırlatması) katalogda, grup user-lifecycle ve GLOBAL_ONLY")
+    void userLifecycleKeys_globalOnly() {
+        for (String key : com.sitemonitor.service.adsync.UserLifecycleSettings.KEYS) {
+            AppSettingsCatalog.Setting s = AppSettingsCatalog.byKey(key);
+            assertThat(s).as("katalogda: " + key).isNotNull();
+            assertThat(s.group()).as(key).isEqualTo("user-lifecycle");
+            assertThat(AppSettingsCatalog.isGlobalOnly(key)).as("GLOBAL_ONLY: " + key).isTrue();
+        }
+        assertThat(AppSettingsCatalog.byKey(com.sitemonitor.service.adsync.UserLifecycleSettings.KEY_GRANT_NOTICE).type())
+                .isEqualTo(AppSettingsCatalog.Type.BOOL);
+    }
+
+    @Test
     @DisplayName("2026-10-31: veritabanı sorgu izlemesi kapasite / güvenlik sınırları, alarm aç/kapa, elle bekleme ve saatlik deneme sınırı GLOBAL_ONLY")
     void dbQueryLimits_globalOnly() {
         assertThat(AppSettingsCatalog.GLOBAL_ONLY).contains(

@@ -7,7 +7,7 @@ import org.springframework.scheduling.support.CronExpression;
 import java.util.List;
 
 /**
- * Kişi yaşam döngüsü ayarları (Y2, 2026-12-03) — grup {@code user-lifecycle} (Ayarlar → Genel → "Kullanıcı yaşam döngüsü"),
+ * Kişi yaşam döngüsü ayarları (Y2, 2026-12-03) — grup {@code user-lifecycle} (Ayarlar → Genel → "Kişi yaşam döngüsü"),
  * HEPSİ GLOBAL_ONLY, CANLI okunur. Anahtar adları KALICIDIR.
  *
  * <ul>

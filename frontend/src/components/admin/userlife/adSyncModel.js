@@ -17,7 +17,14 @@ export function adSyncRunTone(run) {
   return 'neutral'
 }
 
-/** Özet cümlesinin anahtarı (argümanlar: pasife alınan, aday sayısı). */
+/** Özet cümlesinin sayısı ({0}): deneme turu / eşik → aday sayısı, gerçek tur → pasife alınan. */
+export function runSummaryCount(run) {
+  if (!run) return 0
+  if (run.status === 'DRY_RUN' || (run.status === 'ABORTED' && run.outcome === 'THRESHOLD')) return run.people_total ?? 0
+  return run.deactivated ?? 0
+}
+
+/** Özet cümlesinin anahtarı (tek argüman: {@link runSummaryCount}). */
 export function runSummaryKey(run) {
   if (!run) return 'adsync.sum.none'
   if (run.status === 'DRY_RUN') return 'adsync.sum.dry'
