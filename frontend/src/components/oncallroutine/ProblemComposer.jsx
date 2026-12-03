@@ -372,7 +372,15 @@ export function ProblemComposer({
     cb.current.onClose()
   }
 
+  /**
+   * Olay gerçekten bu kutunun DOM'unda mı? React olayları portaldan (kırpma penceresi, onay penceresi) React ağacı boyunca
+   * kabarır: kırpma penceresindeki Escape kutuyu kapatmasın, Ctrl/⌘+Enter (kırpmayı onaylar) kaydı başlatmasın, oradaki
+   * yapıştırma kutuya görsel eklemesin.
+   */
+  const inRoot = (e) => !!rootRef.current?.contains?.(e.target)
+
   function onKeyDown(e) {
+    if (!inRoot(e)) return
     if (e.isComposing || e.keyCode === 229) return
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault()
@@ -461,23 +469,26 @@ export function ProblemComposer({
   }
 
   // ── Yazma aşaması ────────────────────────────────────────────────────────────────────────────────────────────────
+  // Kırpma penceresi (`cap.dialog`) kutunun KARDEŞİ: portal olayları kutunun klavye / yapıştırma / bırakma işleyicilerinden
+  // React ağacı boyunca geçmesin (ayrıca `inRoot` denetimi)
   return (
+    <>
     <div data-slot="or-problem-composer" data-phase={phase} data-drag={drag ? 'true' : undefined}
       role="group" aria-label={t('or.prob.composerLabel')} aria-busy={saving ? 'true' : undefined}
       ref={rootRef} onFocusCapture={fillZone.activate} onPointerDownCapture={fillZone.activate}
       onKeyDown={onKeyDown}
       onPaste={(e) => {
-        // Görsel alanının kendi yapıştırması (odak alandayken) dosyayı zaten aldı
-        if (locked || e.defaultPrevented) return
+        // Görsel alanının kendi yapıştırması (odak alandayken) dosyayı zaten aldı; portaldaki (açık pencere) yapıştırma değil
+        if (locked || e.defaultPrevented || !inRoot(e)) return
         const f = fileFromPaste(e.clipboardData)
         if (!f) return
         e.preventDefault()
         addFiles([f])
       }}
-      onDragOver={(e) => { if (!locked && isFileDrag(e)) { e.preventDefault(); setDrag(true) } }}
+      onDragOver={(e) => { if (!locked && inRoot(e) && isFileDrag(e)) { e.preventDefault(); setDrag(true) } }}
       onDragLeave={() => setDrag(false)}
       onDrop={(e) => {
-        if (!isFileDrag(e)) return
+        if (!isFileDrag(e) || !inRoot(e)) return
         e.preventDefault()
         setDrag(false)
         if (!locked) addFiles(Array.from(e.dataTransfer?.files || []))
@@ -575,7 +586,6 @@ export function ProblemComposer({
         {cap.notes}
         {imgNote && <p className="text-sm text-destructive [overflow-wrap:anywhere]" role="alert" data-slot="or-problem-image-note">{imgNote}</p>}
       </div>
-      {cap.dialog}
 
       {unsure && (
         <AlertBanner tone="warning" title={t('or.prob.unsureTitle')}>{t('or.prob.unsureBody')}</AlertBanner>
@@ -597,6 +607,8 @@ export function ProblemComposer({
         </Button>
       </div>
     </div>
+    {cap.dialog}
+    </>
   )
 }
 

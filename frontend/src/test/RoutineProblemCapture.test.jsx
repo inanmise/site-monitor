@@ -338,6 +338,46 @@ describe('yeni sorun kutusu', () => {
     expect(slots('or-problem-queued-image')).toHaveLength(4)
   })
 
+  // İnceleme 2026-12-03: React olayları portaldan React ağacı boyunca kabarır — kırpma penceresindeki tuş / yapıştırma
+  // yazma kutusunun işleyicilerine ulaşmamalı (pencere kutunun kardeşi + `inRoot` denetimi)
+  it('kırpma penceresindeki Escape yalnız pencereyi kapatır; yazma kutusu açık kalır (kapatma istenmez)', async () => {
+    const onClose = vi.fn()
+    renderComposer({ onClose })
+    fireEvent.click(screen.getByRole('button', { name: /^Ekrandan al/ }))
+    const dlg = await screen.findByRole('dialog')
+    fireEvent.keyDown(slot('te-cap-stage', dlg), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await new Promise((r) => setTimeout(r, 20))
+    expect(onClose).not.toHaveBeenCalled()
+    expect(slot('or-problem-composer')).not.toBeNull()
+    expect(screen.queryByText(TR['or.prob.discardTitle'])).toBeNull()
+  })
+
+  it('kırpma alanında Ctrl+Enter kırpmayı onaylar ama sorunu KAYDETMEZ (kırpılan görsel sıraya girer)', async () => {
+    or().createProblem.mockResolvedValue({ success: true, data: { problem: { id: 77, images: [] } } })
+    renderComposer()
+    fireEvent.change(slot('or-problem-note'), { target: { value: 'Kart limit hatası arttı' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Ekrandan al/ }))
+    const dlg = await screen.findByRole('dialog')
+    fireEvent.keyDown(slot('te-cap-stage', dlg), { key: 'Enter', ctrlKey: true })
+    await waitFor(() => expect(slots('or-problem-queued-image')).toHaveLength(1))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(or().createProblem).not.toHaveBeenCalled()
+    expect(slot('or-problem-composer')).toHaveAttribute('data-phase', 'form')
+  })
+
+  it('kırpma penceresinde yapılan yapıştırma yazma kutusunun sırasına görsel eklemez', async () => {
+    renderComposer()
+    fireEvent.click(screen.getByRole('button', { name: /^Ekrandan al/ }))
+    const dlg = await screen.findByRole('dialog')
+    await act(async () => {
+      fireEvent.paste(slot('te-cap-stage', dlg), { clipboardData: { items: [imageItem(png())], types: ['Files'] } })
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(slots('or-problem-queued-image')).toHaveLength(0)
+    expect(prepareImage).not.toHaveBeenCalled()
+  })
+
   it('yazı alanına yapıştırılan görsel de sıraya girer (alanın dışından), metin yapıştırması tarayıcıya bırakılır', async () => {
     renderComposer()
     const ta = slot('or-problem-note')
