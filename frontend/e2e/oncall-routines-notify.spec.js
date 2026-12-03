@@ -134,8 +134,6 @@ async function boot(page, search = '') {
   await page.addInitScript(() => {
     try {
       localStorage.setItem('site-monitor-lang', 'en')
-      localStorage.setItem('sm.or.guide', 'closed')
-      localStorage.setItem('sm.or.guide:demo', 'closed')
     } catch { /* depolama yok */ }
   })
   await mockApi(page)

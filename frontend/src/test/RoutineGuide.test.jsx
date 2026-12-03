@@ -3,17 +3,17 @@ import { render, screen, fireEvent, waitFor } from './test-utils.jsx'
 import { TR } from '../i18n/tr.js'
 import { EN } from '../i18n/en.js'
 import { LANG_STORAGE_KEY } from '../i18n/dateLocale.js'
-import { claimPersonalStorage, clearPersonalStorage, personalKey } from '../utils/personalStorage.js'
+import { claimPersonalStorage, personalKey } from '../utils/personalStorage.js'
 import { SHORTCUTS_EVENT } from '../utils/keyboardShortcuts.js'
-import RoutineGuide, { GUIDE_KEY, GUIDE_SECTIONS, readGuideOpen } from '../components/oncallroutine/RoutineGuide.jsx'
+import RoutineGuide, { GUIDE_SECTIONS } from '../components/oncallroutine/RoutineGuide.jsx'
 import { EDIT_WINDOW_DAYS, SKIP_REASON_MAX, SKIP_REASON_MIN } from '../components/oncallroutine/routineModel.js'
 import { FREQUENCIES } from '../components/oncallroutine/templateEditorModel.js'
 import { readJavaMain } from './helpers/javaTable.js'
 
 /**
  * "Nöbet rutini nasıl yapılır?" rehberi (2026-12-02).
- *  - İlk ziyarette açık; "Rehberi gizle" kişisel depoya `closed` yazar (`sm.or.guide`, kişisel önek → çıkışta silinir),
- *    yeniden açılışta kapalı kalır; tek satırlık düğme yeniden açar.
+ *  - Sayfa her açıldığında KAPALI (kullanıcı kararı 2026-12-03): tek satırlık "Rehberi göster" açar, × kapatır; durum
+ *    saklanmaz (açıp sayfadan çıkan kişi bir sonraki açılışta yine kapalı görür).
  *  - 9 bölüm (2026-12-02: "Kişiye bildir" eklendi); her maddenin TR + EN metni var, sözlükte artık madde yok.
  *  - Metindeki sayılar KODDAN: düzenleme penceresi, atlama nedeni sınırları (sunucuya bağlı ön yüz sabitleri), varsayılan
  *    hatırlatma saatleri ve gün kapanış saati (Java kaynağından), haftalık / aylık kapanış kuralı.
@@ -28,9 +28,24 @@ beforeEach(() => {
   localStorage.setItem(LANG_STORAGE_KEY, 'tr')
 })
 
+/** Rehberi çizip açar (her açılışta kapalı gelir). */
+function renderOpen() {
+  const r = render(<RoutineGuide />)
+  fireEvent.click($('or-guide-show'))
+  return r
+}
+
 describe('açık / kapalı', () => {
-  it('ilk ziyarette açık; 9 bölüm; ilk bölüm açık, diğerleri kapalı', () => {
+  it('her açılışta kapalı: yalnız tek satırlık "Rehberi göster" çizilir, bölüm yok', () => {
     render(<RoutineGuide />)
+    expect($('or-guide').dataset.open).toBe('false')
+    expect($('or-guide-show').getAttribute('aria-expanded')).toBe('false')
+    expect($('or-guide-show').textContent).toContain(TR['or.guide.show'])
+    expect($$('or-guide-section')).toHaveLength(0)
+  })
+
+  it('göster → açılır; 9 bölüm; ilk bölüm açık, diğerleri kapalı', () => {
+    renderOpen()
     expect($('or-guide').dataset.open).toBe('true')
     expect($$('or-guide-section').map((s) => s.dataset.section)).toEqual(GUIDE_SECTIONS.map((s) => s.id))
     expect(GUIDE_SECTIONS).toHaveLength(9)
@@ -39,31 +54,34 @@ describe('açık / kapalı', () => {
     expect(screen.getByText(TR['or.guide.s.who.1'])).toBeInTheDocument()
   })
 
-  it('gizle → kişisel depoya yazılır, tek satır kalır; yeniden bağlanınca da kapalı; göster → açılır ve kayıt silinir', () => {
+  it('açıp kapatmak hiçbir şey saklamaz; açık bırakılıp yeniden çizilince yine kapalı gelir', () => {
     claimPersonalStorage('zeynep.kaya')
-    const { unmount } = render(<RoutineGuide />)
+    const before = { ...localStorage }
+    const { unmount } = renderOpen()
+    expect($('or-guide').dataset.open).toBe('true')
     fireEvent.click($('or-guide-hide'))
-    expect($('or-guide').dataset.open).toBe('false')
-    expect(localStorage.getItem(personalKey(GUIDE_KEY))).toBe('closed')
-    unmount()
-    render(<RoutineGuide />)
     expect($('or-guide').dataset.open).toBe('false')
     fireEvent.click($('or-guide-show'))
     expect($('or-guide').dataset.open).toBe('true')
-    expect(localStorage.getItem(personalKey(GUIDE_KEY))).toBeNull()
+    expect({ ...localStorage }).toEqual(before)
+    unmount()
+    render(<RoutineGuide />)
+    expect($('or-guide').dataset.open).toBe('false')
   })
 
-  it('kayıt kişiseldir: çıkışta silinir (sonraki kişi rehberi açık görür)', () => {
+  it('eski sürümün "açık" kaydı (sm.or.guide yok) ya da "kapalı" kaydı fark etmez: her zaman kapalı gelir', () => {
     claimPersonalStorage('zeynep.kaya')
+    localStorage.setItem(personalKey('sm.or.guide'), 'closed')
+    const { unmount } = render(<RoutineGuide />)
+    expect($('or-guide').dataset.open).toBe('false')
+    unmount()
+    localStorage.removeItem(personalKey('sm.or.guide'))
     render(<RoutineGuide />)
-    fireEvent.click($('or-guide-hide'))
-    expect(readGuideOpen()).toBe(false)
-    clearPersonalStorage()
-    expect(readGuideOpen()).toBe(true)
+    expect($('or-guide').dataset.open).toBe('false')
   })
 
   it('bölüm başlığı tıklanınca açılır (haftalık görev örneği görünür)', async () => {
-    render(<RoutineGuide />)
+    renderOpen()
     const weekly = $$('or-guide-trigger')[2]
     fireEvent.click(weekly)
     await waitFor(() => expect(weekly.getAttribute('aria-expanded')).toBe('true'))
@@ -73,7 +91,7 @@ describe('açık / kapalı', () => {
   it('"Klavye kısayolları" düğmesi kısayol listesini açar (sm:shortcuts)', () => {
     const seen = vi.fn()
     window.addEventListener(SHORTCUTS_EVENT, seen)
-    render(<RoutineGuide />)
+    renderOpen()
     fireEvent.click($('or-guide-shortcuts'))
     window.removeEventListener(SHORTCUTS_EVENT, seen)
     expect(seen).toHaveBeenCalledTimes(1)

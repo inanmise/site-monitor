@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-03T07:05:24Z",
+  "generatedAt": "2026-12-03T08:39:33Z",
   "repo": "inanmise/site-monitor",
-  "count": 884,
+  "count": 885,
   "releases": [
+    {
+      "version": "20.232.2",
+      "tag": "v20.232.2",
+      "releasedAt": "2026-12-03T08:39:27Z",
+      "commit": "20985f3cb7ecee3c0e4af1c396a4a27d5c38af7c",
+      "prevVersion": "20.232.1",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "20985f3c",
+          "subject": "nöbet rutini rehberi her açılışta kapalı gelir"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.232.1",
       "tag": "v20.232.1",
