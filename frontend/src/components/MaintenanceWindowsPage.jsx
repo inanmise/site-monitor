@@ -30,6 +30,12 @@ import { endNowPlan } from './maintenance/quickMaintenanceModel.js'
 
 const ChangeHistoryTab = lazy(() => import('./history/ChangeHistoryTab.jsx'))
 
+/** `window` bağlantı değeri: yalnız pozitif tam sayı kimliği (≤ 18 hane); başka her şey yok sayılır. */
+function readWindowParam(v) {
+  const s = v == null ? '' : String(v).trim()
+  return /^[1-9][0-9]{0,17}$/.test(s) ? s : null
+}
+
 // Tür → alarm anahtarı eşlemesi ortak modülde (İ1 madde 1: kart / pencere / alarm "Bakıma al" düğmesi de okur).
 
 const VIEWS = ['list', 'agenda', 'calendar']
@@ -63,8 +69,15 @@ export default function MaintenanceWindowsPage({ systemRole, teamId, teamName, g
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)          // string (sunucu metni) | true (genel)
   const [now, setNow] = useState(() => Date.now())
-  const [view, setView] = useState(() => { const v = readUrlParam('view'); return VIEWS.includes(v) ? v : 'list' })
+  const [view, setView] = useState(() => {
+    if (readWindowParam(readUrlParam('window')) != null) return 'list'   // tek pencere odağı yalnız listede gösterilir
+    const v = readUrlParam('view'); return VIEWS.includes(v) ? v : 'list'
+  })
   const [filter, setFilter] = useState(null)
+  // Tek pencereye odak (2026-12-03, D1): komut paleti / gelen kutusu / bildirim `?tab=maintenance&window=<id>` ile gelir —
+  // liste o pencereye daralır, şerit "tüm pencereleri göster" der. Görünmeyen / silinmiş kimlik "bulunamadı" olarak
+  // söylenir (asla boş liste "pencere yok" sanılmaz). Aynı sekmedeyken gelen bağlantı `sm:tab-params` ile okunur.
+  const [focusId, setFocusId] = useState(() => readWindowParam(readUrlParam('window')))
   const [modal, setModal] = useState(null)          // { kind: 'new' } | { kind: 'edit', w } | { kind: 'quick' }
   const [editorInitial, setEditorInitial] = useState(EMPTY_FORM)
   const [historyItem, setHistoryItem] = useState(null)   // değişiklik geçmişi penceresi
@@ -72,7 +85,16 @@ export default function MaintenanceWindowsPage({ systemRole, teamId, teamName, g
   const [monitorOptions, setMonitorOptions] = useState([])
   const optsLoaded = useRef(false)
 
-  useUrlQuerySync({ view: view === 'list' ? null : view })
+  useUrlQuerySync({ view: view === 'list' ? null : view, window: focusId })
+  useEffect(() => {
+    const onParams = (e) => {
+      const id = readWindowParam(e?.detail?.window)
+      if (id == null) return
+      setFocusId(id); setFilter(null); setView('list')
+    }
+    window.addEventListener('sm:tab-params', onParams)
+    return () => window.removeEventListener('sm:tab-params', onParams)
+  }, [])
   // Kalan süre / "sıradaki" metinleri sekme görünürken 30 sn'de bir tazelenir (yeni istek yok).
   useVisibleInterval(() => setNow(Date.now()), 30_000, false)
 
@@ -118,8 +140,12 @@ export default function MaintenanceWindowsPage({ systemRole, teamId, teamName, g
   const enriched = useMemo(() => rows.map((w) => ({ w, next: nextOccurrence(w, now) })), [rows, now])
   const counts = useMemo(() => Object.fromEntries(Object.entries(TILE_PRED).map(([k, p]) => [k, enriched.filter((x) => p(x, now)).length])), [enriched, now])
   const activeWindows = useMemo(() => enriched.filter(TILE_PRED.active).map((x) => x.w), [enriched])
-  const filtered = useMemo(() => sortWindows(filter ? enriched.filter((x) => TILE_PRED[filter](x, now)) : enriched).map((x) => x.w), [enriched, filter, now])
-  const pager = usePagination(filtered, { listKey: 'maintenance-windows', preset: 'page', resetDeps: [filter] })
+  const focused = useMemo(() => (focusId == null ? null : rows.find((w) => String(w?.id) === focusId) ?? null), [rows, focusId])
+  const filtered = useMemo(() => {
+    if (focusId != null) return focused ? [focused] : []
+    return sortWindows(filter ? enriched.filter((x) => TILE_PRED[filter](x, now)) : enriched).map((x) => x.w)
+  }, [enriched, filter, now, focusId, focused])
+  const pager = usePagination(filtered, { listKey: 'maintenance-windows', preset: 'page', resetDeps: [filter, focusId] })
   // Takvim olayları: −30…+60 günlük oluşumlar (tekrarlayanlar açılır); süren oluşum amber, diğerleri mavi. Sınır 92 =
   // 91 günlük aralığın tamamı (2026-10-09: 40'ta kesiliyordu → GÜNLÜK pencere takvimde ~10 gün sonra kayboluyordu).
   const calEvents = useMemo(() => (view !== 'calendar' ? [] : rows.flatMap((w) => occurrences(w, now - 30 * DAY_MS, now + 60 * DAY_MS, { limit: 92 }).map((o) => ({
@@ -188,6 +214,7 @@ export default function MaintenanceWindowsPage({ systemRole, teamId, teamName, g
   const rowActions = { onEdit: openEdit, onTogglePause: togglePause, onEndNow: endNow, onHistory: setHistoryItem, onDelete: del }
 
   function onTile(key) {
+    setFocusId(null)
     setFilter((f) => (f === key ? null : key))
     if (view !== 'list') setView('list')
   }
@@ -236,13 +263,21 @@ export default function MaintenanceWindowsPage({ systemRole, teamId, teamName, g
             <TabsTrigger value="calendar" className="flex-none px-3 pointer-coarse:h-10"><CalendarRange aria-hidden="true" />{t('mw.calendar')}</TabsTrigger>
           </TabsList>
           <TabsContent value="list" className="flex min-w-0 flex-col gap-3">
-            {filter && (
+            {focusId != null && (
+              <div data-slot="mw-focus" data-found={focused ? 'true' : 'false'} role="status"
+                className="flex flex-wrap items-center gap-2 text-[0.86em] text-muted-foreground">
+                <span className="min-w-0 [overflow-wrap:anywhere]">{focused ? t('mw.focusShown', focused.name || ('#' + focusId)) : t('mw.focusMissing')}</span>
+                <Button type="button" variant="link" size="xs" data-slot="mw-focus-clear" className="h-auto px-1 pointer-coarse:min-h-10"
+                  onClick={() => setFocusId(null)}>{t('mw.focusClear')}</Button>
+              </div>
+            )}
+            {filter && focusId == null && (
               <div className="flex flex-wrap items-center gap-2 text-[0.86em] text-muted-foreground">
                 <span>{t('mondash.filterTip', t('mw.tile.' + filter))} · {countText(t, filtered.length, 'mw.matchOne', 'mw.matchCount')}</span>
                 <Button type="button" variant="link" size="xs" className="h-auto px-1" onClick={() => setFilter(null)}>{t('app.clearFilter')}</Button>
               </div>
             )}
-            {filtered.length === 0 ? (
+            {filtered.length === 0 && focusId != null ? null : filtered.length === 0 ? (
               <StatusBlock tone="neutral" icon={Wrench} description={t('mw.noMatch')} className="py-8"
                 actions={<Button type="button" variant="outline" size="sm" onClick={() => setFilter(null)}>{t('app.clearFilter')}</Button>} />
             ) : (<>
