@@ -84,7 +84,8 @@ public final class GrafanaDashboardSettings {
         if (team == null || team.length() > TEAM_MAX) team = "";
         int topN = Math.max(TOP_N_MIN, Math.min(TOP_N_MAX, s.getInt(KEY_TOP_N, DEFAULT_TOP_N)));
         return new GrafanaDashboardOptions(title.trim(), uid.trim(), trimUrl(link), selector.trim(), timeFrom, refresh, language,
-                sections, perMonitor, team.trim(), topN, appVersion);
+                sections, perMonitor, team.trim(), topN, appVersion,
+                com.sitemonitor.service.AvailabilityPolicy.slaTargetOf(s));   // R1 (B4): eşikler uygulamanın hedefiyle aynı
     }
 
     private static String pick(String v, List<String> allowed, String fallback) {

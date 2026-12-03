@@ -27,6 +27,11 @@ public class MonitoringOverviewController {
 
     private final MonitoringOverviewService overviewService;
     private final PermissionService permissionService;
+    /** R1 (2026-12-03, §6): Durum İzleme türü — yalnız EKRAN yanıtına eklenir (kurum geneli okuyucular değişmez). */
+    private com.sitemonitor.service.UptimeOverviewService uptimeOverview;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setUptimeOverview(com.sitemonitor.service.UptimeOverviewService uptimeOverview) { this.uptimeOverview = uptimeOverview; }
 
     @GetMapping("/overview")
     public ResponseEntity<Map<String, Object>> overview(@RequestParam(defaultValue = "24") int hours,
@@ -42,6 +47,7 @@ public class MonitoringOverviewController {
         Map<String, Object> data = isFresh(fresh)
                 ? overviewService.build(scopeKey, canView, global, hours, true)
                 : overviewService.build(scopeKey, canView, global, hours);
+        if (uptimeOverview != null && data != null) data = uptimeOverview.merge(data, canView, global, hours, isFresh(fresh));
         return ResponseEntity.ok(Map.of("success", true, "data", data));
     }
 

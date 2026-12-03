@@ -993,6 +993,18 @@ Bakım sekmesindeki hızlı işlemler — **Şimdi bakım başlat** ile açılan
 
 Ne zaman kullanmalı? Örneğin her Pazar 02:00–04:00 arası veritabanı bakımınız varsa haftalık bir pencere tanımlarsınız: ilgili monitörler o aralıkta susar, 04:01'de sorun devam ediyorsa normal alarm düzeni kaldığı yerden çalışır.
 
+### 11.1 Erişilebilirlik nasıl hesaplanır?
+
+Erişilebilirlik yüzdesi her yerde aynı kuralla hesaplanır: **başarılı zamanlanmış kontroller ÷ sayılan zamanlanmış kontroller**. Sayılmayanlar da her ekranda aynıdır: elle "Şimdi kontrol et", alarm teyit ve kapanış yeniden denemeleri, ICMP'nin ölçemediği ping kontrolleri ve — ayar açıkken — planlı bakım penceresinde yapılan kontroller. Bir yüzdenin yanındaki **(i)** düğmesi ("Bu oran nasıl hesaplandı?") o ekranın dönemini, kaynağını, türün hata tanımını, bakımın düşülüp düşülmediğini ve hedefi yazar; telefonda dokununca açılır. Ekranlar arasındaki bilinçli farklar da orada söylenir: Durum Sayfası'ndaki 7 günlük oran tamamlanmış günlerden, kartlardaki oran son 30 günden hesaplanır.
+
+**Planlı bakım düşülür.** Ayarlar → Genel → İzleme Alarmları'ndaki "Planlı bakımı erişilebilirlikten düş" anahtarı (varsayılan açık) açıkken bakım penceresi içinde yapılan kontroller işaretlenir ve erişilebilirliğe sayılmaz; o saatler ekranda "N saat planlı bakım düşüldü" olarak görünür. Anahtar kapatılırsa bakımdaki kontroller de sayılır. Zaten gönderilmiş aylık yönetici özetleri değişmez; yeni hesap yalnız yeni dönemlere uygulanır.
+
+**Hedef tek yerden gelir.** Kurum erişilebilirlik hedefi (`SLA hedefi`) kartların, İstatistikler'in, Grafana panosunun eşik çizgilerinin ve Durum Sayfası şeridinin hedefidir. Yönetici özetinin hedef alanı boş bırakılırsa bu kurum hedefi kullanılır; yalnız özete özel bir hedef isterseniz alanı doldurursunuz.
+
+**Durum Sayfası'nda 90 günlük şerit.** Her hizmetin altında son 90 günün günlük erişilebilirliği küçük kutucuklarla görünür: hedefte (yeşil), hedefin en çok 1 puan altında (sarı), daha aşağıda (kırmızı), veri yok (gri — asla yeşil değil); planlı bakım olan günlerin üstünde mavi bir işaret vardır. Bir güne dokunun ya da ok tuşlarıyla gezinin: altındaki satır o günün yüzdesini, bakım saatini ve kesinti alarmı sayısını yazar. **Ayrıntı** düğmesi 7 / 30 / 90 günlük oranı, 90 gündeki planlı bakım süresini, takımın açık ve yakında çözülen olaylarını ve (yalnız hizmetin takımına) izleme listesini gösterir.
+
+**Durum İzleme her yerde.** Envanter erişilebilirliği (Durum İzleme) İzleme Panosu'nda ayrı bir tür olarak görünür: tür kartı, sayılar ve satırlar; satıra tıklayınca Durum İzleme sayfasında o kaydın kartı açılır. Durum Sayfası'na da eklenmesini isterseniz Ayarlar → Genel → İzleme Alarmları'ndaki "Durum sayfasında Durum İzleme kayıtları" anahtarını açın (varsayılan kapalı).
+
 ---
 
 ## 12. Güvenlik Modeli

@@ -171,3 +171,76 @@ export function shortTime(iso, locale) {
 export function isStatusPayload(d) {
   return !!d && typeof d === 'object' && !Array.isArray(d) && !!d.overall
 }
+
+// ── 90 günlük şerit (R1, 2026-12-03) ──────────────────────────────────────────────────────────────────────────────
+
+/** Sunucu gün tonu harfi → ad. Ton KESİN orandan sunucuda hesaplanır; bilinmeyen harf "none" (asla yeşil değil). */
+const TONE_BY_CHAR = Object.freeze({ o: 'ok', w: 'warn', b: 'bad', n: 'none' })
+export const HISTORY_TONES = Object.freeze(['ok', 'warn', 'bad', 'none'])
+
+/** Kutucuk rengi (durum renkleri yalnız tonla; "veri yok" gri, asla yeşil). */
+export const HISTORY_TONE_CLASS = Object.freeze({
+  ok: 'bg-success',
+  warn: 'bg-amber-500',
+  bad: 'bg-destructive',
+  none: 'bg-muted-foreground/25',
+})
+
+/** 'YYYY-MM-DD' + n gün → 'YYYY-MM-DD' (UTC tarih aritmetiği; saat dilimi kayması yok). Bozuk girdi null. */
+export function addDays(ymd, n) {
+  if (typeof ymd !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null
+  const [y, m, d] = ymd.split('-').map(Number)
+  const t = Date.UTC(y, m - 1, d + n)
+  return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : null
+}
+
+/**
+ * Hizmetin `history` alanı → gün listesi [{i, date, pct, tone, maintHours, alarms}] (eskiden yeniye). Alan yoksa / bozuksa
+ * boş dizi. `alarms` sunucu okuyamadıysa null (bilinmiyor — 0 DEĞİL); bakım saati yoksa 0.
+ */
+export function historyDays(history) {
+  if (!history || !Array.isArray(history.days) || typeof history.from !== 'string') return []
+  const tones = typeof history.tones === 'string' ? history.tones : ''
+  const maint = history.maint_hours && typeof history.maint_hours === 'object' ? history.maint_hours : {}
+  const alarms = history.alarms && typeof history.alarms === 'object' ? history.alarms : null
+  return history.days.slice(0, 400).map((p, i) => {
+    const pct = p == null || !Number.isFinite(Number(p)) ? null : Number(p)
+    return {
+      i,
+      date: addDays(history.from, i),
+      pct,
+      // Eski / eksik ton → yüzde yoksa "none", varsa "none" da (yeşil iddiası yalnız sunucunun kesin tonuyla)
+      tone: pct == null ? 'none' : (TONE_BY_CHAR[tones[i]] ?? 'none'),
+      maintHours: Math.max(0, Number(maint[String(i)] ?? 0) || 0),
+      alarms: alarms == null ? null : Math.max(0, Number(alarms[String(i)] ?? 0) || 0),
+    }
+  })
+}
+
+/** Gün etiketi (yerel biçim, gün + kısa ay; yıl dönümünde yıl da) — UTC tarih, saat yok. */
+export function dayLabel(ymd, locale) {
+  if (typeof ymd !== 'string') return '—'
+  const [y, m, d] = ymd.split('-').map(Number)
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  if (!Number.isFinite(dt.getTime())) return ymd
+  try {
+    return dt.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+  } catch {
+    return ymd
+  }
+}
+
+/** Ok tuşu / Home / End → yeni gün dizini (sınırlı); bilinmeyen tuş null. */
+export function historyKeyStep(key, index, count) {
+  if (!(count > 0)) return null
+  const cur = Number.isInteger(index) ? index : count - 1
+  switch (key) {
+    case 'ArrowLeft': case 'ArrowDown': return Math.max(0, cur - 1)
+    case 'ArrowRight': case 'ArrowUp': return Math.min(count - 1, cur + 1)
+    case 'PageDown': return Math.max(0, cur - 7)
+    case 'PageUp': return Math.min(count - 1, cur + 7)
+    case 'Home': return 0
+    case 'End': return count - 1
+    default: return null
+  }
+}

@@ -2,7 +2,7 @@
 // Sayfa (`MonitoringOverviewPage.jsx`) bunları aynı adlarla yeniden dışa aktarır — testler ve diğer dosyalar oradan alır.
 import {
   Globe, Radio, EthernetPort, Waypoints, CalendarClock, TextSearch, FileCheck, Gauge, Workflow, DatabaseSearch, HeartPulse,
-  PauseCircle, CircleAlert, Clock, HelpCircle, CheckCircle2, Trash2,
+  PauseCircle, CircleAlert, Clock, HelpCircle, CheckCircle2, Trash2, MonitorCheck,
 } from 'lucide-react'
 
 /**
@@ -15,6 +15,8 @@ export function overviewRowTarget(row) {
   if (row?.inventory_inactive && row?.target) {
     return { tab: 'domains', params: { domain: row.target, i_scope: 'all' }, inventory: true }
   }
+  // Durum İzleme satırı (R1, 2026-12-03): satır kimliği envanter kaydıdır — sayfa `monitor=<envanter id>` ile kartı açar.
+  if (row?.type === 'uptime' && row?.id != null) return { tab: 'uptime', params: { monitor: row.id }, inventory: false }
   return { tab: TYPE_META[row?.type]?.tab || 'http', params: { q: row?.target }, inventory: false }
 }
 
@@ -31,6 +33,8 @@ export const TYPE_META = {
   scripted:  { Icon: Workflow,      labelKey: 'nav.scripted',  tab: 'scripted' },
   dbquery:   { Icon: DatabaseSearch, labelKey: 'nav.dbquery',  tab: 'dbquery' },
   heartbeat: { Icon: HeartPulse,     labelKey: 'nav.heartbeat', tab: 'heartbeat' },
+  // R1 (2026-12-03, §6): Durum İzleme (envanter erişilebilirliği) — sunucu `types[]` içinde son tür olarak gönderir.
+  uptime:    { Icon: MonitorCheck,   labelKey: 'nav.uptime',    tab: 'uptime' },
 }
 export const TYPE_ORDER = Object.keys(TYPE_META)
 

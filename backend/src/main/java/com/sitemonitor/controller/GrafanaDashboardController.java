@@ -396,7 +396,7 @@ public class GrafanaDashboardController {
         if (changes.containsKey("top_n") && !changes.get("top_n").isEmpty()) topN = Integer.parseInt(changes.get("top_n"));
         else if (changes.containsKey("top_n")) topN = GrafanaDashboardSettings.DEFAULT_TOP_N;
         return new GrafanaDashboardOptions(title, uid, GrafanaDashboardSettings.trimUrl(link), selector, timeFrom, refresh, language,
-                sections, perMonitor, team, topN, appVersion());
+                sections, perMonitor, team, topN, appVersion(), saved.slaTarget());
     }
 
     private static String blankOr(String v, String saved, String def, boolean present) {

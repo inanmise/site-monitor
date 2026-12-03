@@ -107,7 +107,7 @@ export default function PageSpeedMonitorCard({
             <ExtraBreaches monitor={m} />
           </div>
           <div className={CARD_LAYER}>
-            <MonitorSpark rowLabel={m.url} spark={spark} sla={sla} slaTarget={slaTarget} slaDays={slaDays} />
+            <MonitorSpark monitorType="pagespeed" rowLabel={m.url} spark={spark} sla={sla} slaTarget={slaTarget} slaDays={slaDays} />
           </div>
           {/* Çipler TEK sarmalayıcıda (inceleme F10): satırlar arası 20 px — dokunmatikteki ±10 px alanlar ne birbirine ne alt
               çubuğa taşar (mb-2, eski BreachWeekChip ölçümü). */}

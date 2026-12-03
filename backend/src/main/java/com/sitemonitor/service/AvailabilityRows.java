@@ -77,4 +77,52 @@ public final class AvailabilityRows {
     public static String counted(String table) {
         return COUNTED.get(table);
     }
+
+    // ── R1 (2026-12-03): planlı bakım erişilebilirlikten düşülür (ayar site.monitor.availability.exclude-maintenance) ──
+
+    /**
+     * Bakım işareti kolonu — tablo → kolon. Sekiz izleme-kimlikli tür + DNS kontrol anında {@code in_maintenance} yazar
+     * (yalnız TRUE; {@code SchedulerService.maintenanceMark}). Durum İzleme ({@code uptime_checks.maintenance}) bakımı
+     * AYARDAN BAĞIMSIZ her zaman dışlar (önceden beri böyle; özet SQL'i satırı hiç saymaz) — burada yalnız kart / rapor
+     * okuyucularının ortak kuralı için listelenir. Listede olmayan tablonun bakım işareti yoktur.
+     */
+    static final Map<String, String> MAINT_COL = Map.ofEntries(
+            Map.entry("http_checks", "in_maintenance"),
+            Map.entry("keyword_results", "in_maintenance"),
+            Map.entry("port_checks", "in_maintenance"),
+            Map.entry("ping_checks", "in_maintenance"),
+            Map.entry("page_checks", "in_maintenance"),
+            Map.entry("scripted_checks", "in_maintenance"),
+            Map.entry("pagespeed_checks", "in_maintenance"),
+            Map.entry("dbquery_checks", "in_maintenance"),
+            Map.entry("dns_records", "in_maintenance"),
+            Map.entry("uptime_checks", "maintenance"));
+
+    /** Tablonun bakım işareti kolonu ya da null. */
+    public static String maintenanceColumn(String table) {
+        return MAINT_COL.get(table);
+    }
+
+    /** "Bu satır bakımda değil" ifadesi (öncü AND yok) ya da işaretsiz tabloda null. */
+    public static String notInMaintenance(String table) {
+        String c = MAINT_COL.get(table);
+        return c == null ? null : "(" + c + " IS NULL OR " + c + " = FALSE)";
+    }
+
+    /** "Bu satır bakımdaydı" ifadesi ya da işaretsiz tabloda null (CASE içinde kullanılır). */
+    public static String inMaintenance(String table) {
+        String c = MAINT_COL.get(table);
+        return c == null ? null : c + " = TRUE";
+    }
+
+    /**
+     * Sayılan satır süzgeci + (ayar açıkken) bakım dışı süzgeci, öncü {@code " AND "} ile. {@code excludeMaintenance=false}
+     * → {@link #andCounted(String)} ile BİREBİR aynı dizi (ayar kapalı = bugünkü sorgu).
+     */
+    public static String andCounted(String table, boolean excludeMaintenance) {
+        String base = andCounted(table);
+        if (!excludeMaintenance) return base;
+        String nm = notInMaintenance(table);
+        return nm == null ? base : base + " AND " + nm;
+    }
 }

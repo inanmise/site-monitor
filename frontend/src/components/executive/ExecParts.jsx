@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import AvailabilityHint from '../ui/AvailabilityHint.jsx'
 import {
   Target, BellRing, CalendarClock, RefreshCw, FileChartColumn, CircleCheck, TriangleAlert, OctagonAlert, Info, Clock,
   ShieldCheck, KeyRound, ClipboardCheck, CircleDashed,
@@ -235,7 +236,14 @@ export function SectionCard({ section, index = null }) {
             {index != null && (
               <span className="text-[11px] font-medium text-muted-foreground tabular-nums">{t('exec.sectionNo', index)}</span>
             )}
-            <CardTitle id={titleId} className="m-0 min-w-0 text-base leading-snug">{title}</CardTitle>
+            <CardTitle id={titleId} className="m-0 min-w-0 text-base leading-snug">
+              {title}
+              {/* "Bu oran nasıl hesaplandı?" (R1) — erişilebilirlik bölümünde; anlık görüntüde alan yoksa bakım "düşülmedi" der */}
+              {section.key === 'availability' && (
+                <>{' '}<AvailabilityHint surface="executive" target={section.data?.target}
+                  maintenanceExcluded={section.data?.maintenance_excluded} maintHours={section.data?.maint_hours} /></>
+              )}
+            </CardTitle>
           </div>
           <StatusBadge status={section.status} />
         </div>

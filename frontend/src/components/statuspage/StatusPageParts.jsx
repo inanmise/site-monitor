@@ -11,9 +11,11 @@ import { TYPE_META } from '../monitoring/overviewMeta.js'
 import { formatAge, fullTime } from '../monitoring/overviewModel.js'
 import { formatDuration } from '../../utils/incidentMeta.js'
 import StatusBlock from '../ui/StatusBlock.jsx'
+import AvailabilityHint from '../ui/AvailabilityHint.jsx'
+import { ServiceHistoryStrip, ServiceDetailDialog } from './ServiceHistory.jsx'
 import {
   STATE_META, STATE_ORDER, MONITOR_STATE, MONITOR_LABEL_KEY, stateMeta, serviceLabel, sortMonitors, pctText,
-  severityMeta, shortTime, BANNER_KEY, LEGEND_KEY, INCIDENT_STATUS_KEY, RECURRENCE_KEY,
+  severityMeta, shortTime, BANNER_KEY, LEGEND_KEY, INCIDENT_STATUS_KEY, RECURRENCE_KEY, HISTORY_TONE_CLASS,
 } from './statusPageModel.js'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
@@ -113,10 +115,11 @@ function MonitorList({ monitors }) {
   )
 }
 
-function ServiceRow({ s, nowMs }) {
+function ServiceRow({ s, nowMs, uptime: up, incidents }) {
   const t = useT()
   const locale = useDateLocale()
   const [open, setOpen] = useState(false)
+  const [detail, setDetail] = useState(false)
   const label = serviceLabel(s, t)
   const monitors = s.monitors_visible && Array.isArray(s.monitors) ? sortMonitors(s.monitors) : null
   const since = s.since ? formatAge(s.since, nowMs, t) : null
@@ -134,7 +137,13 @@ function ServiceRow({ s, nowMs }) {
               {s.maintenance > 0 && <span>{t('sp.svc.maintenance', s.maintenance)}</span>}
               {since && <span title={fullTime(s.since, locale) || undefined}>{t('sp.svc.since', since)}</span>}
               {s.maintenance_until && <span>{t('sp.svc.until', shortTime(s.maintenance_until, locale))}</span>}
-              {uptime && <span data-slot="sp-uptime" title={t('sp.svc.uptimeTip')}>{t('sp.svc.uptime', uptime)}</span>}
+              {uptime && (
+                <span className="inline-flex items-center gap-0.5">
+                  <span data-slot="sp-uptime" title={t('sp.svc.uptimeTip')}>{t('sp.svc.uptime', uptime)}</span>
+                  <AvailabilityHint surface="status7" days={Number(up?.days) || 7} target={up?.sla_target}
+                    maintenanceExcluded={up?.maintenance_excluded} />
+                </span>
+              )}
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -150,18 +159,23 @@ function ServiceRow({ s, nowMs }) {
             <StateBadge state={s.state} />
           </div>
         </div>
+        {/* 90 günlük şerit (R1) — eski sunucuda `history` yoksa çizilmez */}
+        <ServiceHistoryStrip s={s} label={label} uptime={up} nowMs={nowMs} onDetails={() => setDetail(true)} />
         {monitors && monitors.length > 0 && (
           <CollapsibleContent>
             <MonitorList monitors={monitors} />
           </CollapsibleContent>
         )}
       </Collapsible>
+      {s.history && (
+        <ServiceDetailDialog open={detail} onOpenChange={setDetail} s={s} label={label} uptime={up} incidents={incidents} />
+      )}
     </li>
   )
 }
 
 /** Takım grupları — shadcn Accordion (çoklu); kapalı grup da en kötü durumunu ve sorun sayısını gösterir. */
-export function TeamGroups({ groups, open, onOpenChange, nowMs }) {
+export function TeamGroups({ groups, open, onOpenChange, nowMs, uptime, incidents }) {
   const t = useT()
   return (
     <Accordion type="multiple" value={open} onValueChange={onOpenChange} data-slot="sp-teams"
@@ -191,7 +205,7 @@ export function TeamGroups({ groups, open, onOpenChange, nowMs }) {
             </AccordionTrigger>
             <AccordionContent className="min-w-0 px-3 pb-2 sm:px-4">
               <ul className="m-0 flex list-none flex-col divide-y p-0">
-                {g.services.map((s) => <ServiceRow key={s.key} s={s} nowMs={nowMs} />)}
+                {g.services.map((s) => <ServiceRow key={s.key} s={s} nowMs={nowMs} uptime={uptime} incidents={incidents} />)}
               </ul>
             </AccordionContent>
           </AccordionItem>
@@ -398,7 +412,36 @@ export function MaintenanceCard({ maintenance }) {
 
 // ── Lejant ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function Legend() {
+/** Günlük şerit lejantı (R1) — renk + metin; hedef sunucudan (`uptime.sla_target`). Eski sunucuda (şerit yok) çizilmez. */
+function HistoryLegend({ uptime }) {
+  const t = useT()
+  if (!uptime || (uptime.history_days == null && !uptime.history_unavailable)) return null
+  const target = pctText(uptime.sla_target ?? 99.9)
+  const items = [
+    ['ok', t('sp.hist.legend.ok', target)], ['warn', t('sp.hist.legend.warn')], ['bad', t('sp.hist.legend.bad')],
+    ['none', t('sp.hist.legend.none')], ['maint', t('sp.hist.legend.maint')],
+  ]
+  return (
+    <div data-slot="sp-hist-legend" className="flex min-w-0 flex-col gap-2">
+      <p className="m-0 text-xs font-semibold">{t('sp.hist.legend.title')}</p>
+      {uptime.history_unavailable && <p data-slot="sp-hist-unavailable" className="m-0 text-xs text-muted-foreground">{t('sp.hist.unavailable')}</p>}
+      {uptime.history_alarms_truncated && <p data-slot="sp-hist-truncated" className="m-0 text-xs text-muted-foreground">{t('sp.hist.truncated')}</p>}
+      <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+        {items.map(([k, txt]) => (
+          <li key={k} data-slot="sp-hist-legend-item" data-tone={k} className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+            <span aria-hidden="true" className={cn('relative size-3.5 shrink-0 overflow-hidden rounded-[2px]',
+              k === 'maint' ? 'bg-muted-foreground/25' : HISTORY_TONE_CLASS[k])}>
+              {k === 'maint' && <span className="absolute inset-x-0 top-0 h-1.5 bg-sky-600 dark:bg-sky-400" />}
+            </span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{txt}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+export function Legend({ uptime }) {
   const t = useT()
   return (
     <Card data-slot="sp-legend" className="gap-3 py-4">
@@ -414,6 +457,7 @@ export function Legend() {
           ))}
         </ul>
         <Separator />
+        <HistoryLegend uptime={uptime} />
         <p className="m-0 text-xs text-muted-foreground">{t('sp.legend.note')}</p>
       </CardContent>
     </Card>

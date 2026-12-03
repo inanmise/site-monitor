@@ -152,6 +152,11 @@ public class KeywordResult {
     @Column(name = "recheck")
     private Boolean recheck;
 
+    /** R1 (2026-12-03): kontrol anında hedef planlı bakımdaydı — yalnız TRUE yazılır (null = bakımda değil / eski satır).
+     *  Ayar {@code site.monitor.availability.exclude-maintenance} açıkken erişilebilirliğe sayılmaz ({@code AvailabilityRows}). */
+    @Column(name = "in_maintenance")
+    private Boolean inMaintenance;
+
     /** Kural sonuçları (API) — bozuk / boş JSON → boş liste. Kalıcılığa girmez (varlık alan erişimli). */
     @com.fasterxml.jackson.annotation.JsonProperty("rule_results")
     public java.util.List<java.util.Map<String, Object>> getRuleResults() {

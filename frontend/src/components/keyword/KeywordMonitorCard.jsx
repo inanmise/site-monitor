@@ -94,7 +94,7 @@ export default function KeywordMonitorCard({
         <MonitorCardRich>
           <KeywordRulePanel monitor={m} verdict={verdict} reason={reason} rowLabel={m.url} />
           <KeywordMetricTiles monitor={m} verdict={verdict} reason={reason} />
-          <div className={CARD_LAYER}><MonitorSpark rowLabel={m.url} spark={spark} sla={sla} slaTarget={slaTarget} slaDays={slaDays} /></div>
+          <div className={CARD_LAYER}><MonitorSpark monitorType="keyword" rowLabel={m.url} spark={spark} sla={sla} slaTarget={slaTarget} slaDays={slaDays} /></div>
           {hasMeta && (
             // Dokunmatikte satır arası 10 px: sarınca alt satırdaki vekil çipinin 40 px'lik tetiği üstteki takım rozetinin
             // dokunma alanını kesiyordu (Playwright 390 isabet testi).

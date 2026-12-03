@@ -134,6 +134,11 @@ public class ScriptedCheck {
     @Column(name = "recheck")
     private Boolean recheck;
 
+    /** R1 (2026-12-03): kontrol anında hedef planlı bakımdaydı — yalnız TRUE yazılır (null = bakımda değil / eski satır).
+     *  Ayar {@code site.monitor.availability.exclude-maintenance} açıkken erişilebilirliğe sayılmaz ({@code AvailabilityRows}). */
+    @Column(name = "in_maintenance")
+    private Boolean inMaintenance;
+
     // ── Koşum verisi (2026-10-31, k6 inceleme D1) — hepsi null olabilir: bu sürümden önceki satırlar ve k6'nın hiç
     // koşamadığı koşumlar taşımaz (okuyan taraf uydurmaz). Kaynak: k6 --out json + --summary-export; MASKELİ yazılır.
 

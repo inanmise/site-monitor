@@ -19,13 +19,27 @@ import java.util.List;
  * @param defaultTeam  takım süzgecinin varsayılan değeri (takım adı; boş = Tümü)
  * @param topN         "en yavaş / en az kalan" panellerinin varsayılan satır sayısı
  * @param appVersion   SiteMonitor sürümü (açıklamaya yazılır; içerik özetine girmez)
+ * @param slaTarget    kurum SLA hedefi (%) — erişilebilirlik / başarı panellerinin eşikleri (R1, rapor B4)
  */
 public record GrafanaDashboardOptions(String title, String uid, String linkBaseUrl, String selector, String timeFrom,
                                       String refresh, String language, List<String> sections, boolean perMonitor,
-                                      String defaultTeam, int topN, String appVersion) {
+                                      String defaultTeam, int topN, String appVersion, double slaTarget) {
+
+    /** Varsayılan kurum SLA hedefi (%) — {@code site.monitor.sla.target-pct} ile aynı. */
+    public static final double DEFAULT_SLA_TARGET = 99.9;
 
     public GrafanaDashboardOptions {
         sections = sections == null ? List.of() : List.copyOf(sections);
+        if (Double.isNaN(slaTarget) || Double.isInfinite(slaTarget)) slaTarget = DEFAULT_SLA_TARGET;
+        slaTarget = Math.max(0d, Math.min(100d, slaTarget));
+    }
+
+    /** R1 (2026-12-03): SLA hedefi verilmeyen eski çağıranlar — varsayılan hedef ({@value #DEFAULT_SLA_TARGET}). */
+    public GrafanaDashboardOptions(String title, String uid, String linkBaseUrl, String selector, String timeFrom,
+                                   String refresh, String language, List<String> sections, boolean perMonitor,
+                                   String defaultTeam, int topN, String appVersion) {
+        this(title, uid, linkBaseUrl, selector, timeFrom, refresh, language, sections, perMonitor, defaultTeam, topN,
+                appVersion, DEFAULT_SLA_TARGET);
     }
 
     public boolean english() {
