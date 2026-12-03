@@ -87,6 +87,7 @@ const COMMON_KEYS = {
   ACK_EXPIRED: 'logtrig.ACK_EXPIRED',   // süreli onayın süresi doldu — hatırlatma (2026-11-19): e-posta + push
   ACK_NOTICE: 'logtrig.ACK_NOTICE',     // İ1 madde 4: sahiplenme bildirimi KARAR satırı (e-posta yok — push sayısı / atlama nedeni)
   TLS_GRADE_DROP: 'userpush.trigger.TLS_GRADE_DROP',
+  CERT_INTERMEDIATE_EXPIRY: 'userpush.trigger.CERT_INTERMEDIATE_EXPIRY',   // ara sertifika bitiş bildirimi (2026-12-03): e-posta + push
   ONCALL_WEEKLY: 'userpush.trigger.ONCALL_WEEKLY',   // haftalık nöbet bildirimi (2026-11-15): e-posta + push
   DOMAIN_EXPIRY_REMINDER: 'userpush.trigger.DOMAIN_EXPIRY_REMINDER',
   TECH_ERROR_REPORT: 'logtrig.TECH_ERROR_REPORT',

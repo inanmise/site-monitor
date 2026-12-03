@@ -30,6 +30,7 @@ import StatusBlock from '../ui/StatusBlock.jsx'
 import InventoryToolbar from '../inventory/InventoryToolbar.jsx'
 import InventoryStats from '../inventory/InventoryStats.jsx'
 import InventoryHygieneBand, { hygieneIndex } from '../inventory/InventoryHygieneBand.jsx'
+import RegistrableCoverageCard from '../certexpiry/RegistrableCoverageCard.jsx'
 import InventoryTable from '../inventory/InventoryTable.jsx'
 import InventoryCardList from '../inventory/InventoryCardList.jsx'
 import InventoryTeamView from '../inventory/InventoryTeamView.jsx'
@@ -731,6 +732,10 @@ export default function InventoryManager({ onInventoryChange, systemRole, teams:
           onSelect={(code) => { setFilters(f => ({ ...f, hygiene: code })); setStatusFilter('default'); setView('table') }}
           onOpenDomain={(d) => { const r = items.find(i => i.domain === d); if (r) setShowItem(r) }} />
       )}
+
+      {/* Kayıt alanı kapsaması (2026-12-03, S1 madde 3): envanterin kayıtlı alanlarından alan adı izlemesi olmayanlar —
+          sunucu görüş kapsamını uygular, "İzleme oluştur" yalnız yazma kapsamı olan takımlarda. */}
+      {loadState === 'ready' && <RegistrableCoverageCard className="mb-3" />}
 
       <InventoryToolbar filters={filters} onFilters={setFilters} teams={teams} groupNames={groupNames} notifGroups={notifGroups}
         tagNames={tagNames} platformCodes={platformCodes} platformNames={platformNames} facets={facets}

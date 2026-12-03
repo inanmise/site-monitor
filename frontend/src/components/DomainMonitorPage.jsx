@@ -28,6 +28,7 @@ import IntervalSlider from './ui/IntervalSlider.jsx'
 import MonitorHowBox from './ui/MonitorHowBox.jsx'
 import MonitorPageHeader from './monitoring/MonitorPageHeader.jsx'
 import { MonitorPageBody, MonitorViewSwitch, useMonitorAlarmsView } from './monitoring/alarms/MonitorAlarms.jsx'
+import RegistrableCoverageCard from './certexpiry/RegistrableCoverageCard.jsx'
 import { Trash2, CalendarClock, FlaskConical, AlertTriangle, LayoutDashboard, CheckCircle2, TriangleAlert, HelpCircle, ShieldAlert, Activity, Inbox, LockOpen, ShieldOff, ServerCrash, Ban, CalendarX, Download, ChevronDown, CalendarPlus, Copy, CalendarRange, FilterX, Building2, Database } from 'lucide-react'
 import { duplicateName } from '../utils/duplicateName.js'
 import AlertHistory from './admin/AlertHistory.jsx'
@@ -1051,6 +1052,9 @@ export default function DomainMonitorPage({ systemRole, teamId, teamName, myTeam
       <MonitorPageBody view={alarmsView}>
 
       <MonitorHowBox bullets={[t('dom.how1'), t('dom.how2'), t('dom.how3'), t('dom.how4'), t('dom.how5'), t('dom.how6'), t('dom.how7'), t('dom.how8')]} />
+
+      {/* Kayıt alanı kapsaması (2026-12-03, S1 madde 3): envanterde sertifikası izlenen ama kayıt bitişi izlenmeyen alanlar */}
+      <RegistrableCoverageCard className="mb-4" onCreated={load} />
 
       <MonitorStatsSection
         loading={loading} total={monitors.length}

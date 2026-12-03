@@ -200,6 +200,15 @@ public class CertificateService {
             // SAN listesi ayrıca geçilir: pin, sunulan sertifikanın bu host için KABUL EDİLEBİLİR
             // olmasına bağlı (aşağıya bakın) ve hüküm SAN + trust_status'tan çıkıyor.
             applyAutoPin(latest, servedFingerprint, now, sanList, manualSource);
+            // Son bilinen bitiş (2026-12-03, S1 madde 1): YALNIZ başarılı okumada yazılır; hatalı kontrol bu üç kolona
+            // DOKUNMAZ (yukarıda not_after null yazılsa da son görülen sertifikanın bitişi kaybolmaz). Elle yüklenen sertifika
+            // ağ ucu değildir — yazmaz.
+            if (!manualSource && com.sitemonitor.service.certexpiry.CertLastKnown.isOkRead(result)) {
+                latest.setLastOkNotAfter((String) result.get("not_after"));
+                latest.setLastOkFingerprint(servedFingerprint);
+                Object okAt = result.get("checked_at");
+                latest.setLastOkCheckedAt(okAt instanceof String s && !s.isBlank() ? s : now);
+            }
             latest.setCheckedAt((String) result.get("checked_at"));
             latest.setUpdatedAt(now);
             latestRepo.save(latest);
@@ -579,6 +588,8 @@ public class CertificateService {
         Map<String, com.sitemonitor.model.ManualCertificateVersion> manualByDomain = manualCurrentVersions(activeInventory);
         // Tier bazlı eşik (2026-09-20): tek okuma, alan başına tier'ıyla çözülür.
         ThresholdResolution thresholds = ThresholdResolution.load(alertThresholdRepo, null);
+        // Sıklaştırma nedeni (2026-12-03, S1 madde 2): ayar kapalıyken / aralığı saatlikten uzun kayıt yokken sorgu YOK.
+        java.util.function.BiFunction<LatestCheck, CertificateInventory, String> tighten = tighteningRule(activeInventory, thresholds);
         // TLS notu (2026-10-10): profil + son bilinen not İKİ toplu okumayla (satır başına sorgu yok); servis yoksa atlanır.
         com.sitemonitor.service.tlsgrade.TlsGradeService.Snapshot tlsSnap = tlsGradeService == null ? null
                 : tlsGradeService.snapshot(activeDomains, activeInventory.stream().map(CertificateInventory::getId)
@@ -604,10 +615,49 @@ public class CertificateService {
                     applyManual(dto, nocSource.get(c.getDomain()), manualByDomain.get(c.getDomain()));
                     int[] td = thresholds.days(tierMap.get(c.getDomain()));
                     dto.setAlertLevel(computeAlertLevel(dto, td[0], td[1], td[2]));
+                    if (tighten != null) dto.setIntervalTightened(tighten.apply(c, nocSource.get(c.getDomain())));
                     if (tlsSnap != null) tlsGradeService.apply(dto, c, nocSource.get(c.getDomain()), tlsSnap);
                     return dto;
                 })
                 .collect(Collectors.toList());
+    }
+
+    /** Ayar okuyucu — isteğe bağlı (elle kurulan birim testlerinde yok → sıklaştırma ayarı kapalı sayılır). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AppSettingsService appSettings;
+
+    /** Açık sertifika alarmı olan alan adları (sıklaştırma nedeni) — isteğe bağlı. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.AlertEventRepository alertEventRepo;
+
+    /**
+     * Pano satırının sıklaştırma nedeni kuralı (S1 madde 2) — süpürme süzgeciyle AYNI karar
+     * ({@link com.sitemonitor.service.certexpiry.CertIntervalTightening#reason}). Ayar kapalıyken / aralığı saatlikten uzun
+     * kayıt yokken {@code null} ve sorgu yok; açıkken açık sertifika alarmı olan alan adları TEK sorguyla. Okuma hatası
+     * {@code null} (neden gösterilmez — süpürme kararı kendi okumasını yapar).
+     */
+    java.util.function.BiFunction<LatestCheck, CertificateInventory, String> tighteningRule(
+            List<CertificateInventory> activeInventory, ThresholdResolution thresholds) {
+        if (appSettings == null
+                || !appSettings.getBoolean(com.sitemonitor.service.certexpiry.CertIntervalTightening.KEY, false)) return null;
+        boolean any = false;
+        for (CertificateInventory i : activeInventory) {
+            if (i.getCheckIntervalHours() != null && i.getCheckIntervalHours() > 1 && !i.isManual()) { any = true; break; }
+        }
+        if (!any) return null;
+        Set<String> openAlarm = new HashSet<>();
+        try {
+            if (alertEventRepo != null) openAlarm.addAll(alertEventRepo.findOpenDomainsByAlertTypes(EscalationService.CERT_ALERT_TYPES));
+        } catch (RuntimeException e) {
+            log.debug("Sıklaştırma için açık sertifika alarmları okunamadı: {}", e.toString());
+            return null;
+        }
+        java.time.LocalDate today = com.sitemonitor.service.certexpiry.CertIntervalTightening.today(Instant.now());
+        return (c, inv) -> {
+            if (inv == null || inv.isManual() || inv.getCheckIntervalHours() == null || inv.getCheckIntervalHours() <= 1) return null;
+            return com.sitemonitor.service.certexpiry.CertIntervalTightening.reason(c.getStatus(), c.getDaysRemaining(),
+                    thresholds.warningDays(inv.getTier()), openAlarm.contains(c.getDomain()), inv.getRenewalPlannedAt(), today);
+        };
     }
 
     /** TLS yapılandırma notu (2026-10-10) — isteğe bağlı: birim testi bağlamında yok → liste satırları notsuz. */
@@ -646,6 +696,10 @@ public class CertificateService {
                             com.sitemonitor.model.ManualCertificateVersion current) {
         if (inv == null || !inv.isManual()) return;
         dto.setCertSource(CertificateInventory.SOURCE_MANUAL);
+        // Elle yüklenen sertifika ağ ucu değildir — "son bilinen bitiş" (S1 madde 1) gösterilmez.
+        dto.setLastKnownNotAfter(null);
+        dto.setLastKnownDays(null);
+        dto.setLastKnownSeenAt(null);
         if (current != null) {
             dto.setManualVersion(current.getVersion());
             dto.setManualUploadedAt(current.getUploadedAt());
@@ -1495,55 +1549,100 @@ public class CertificateService {
         return computeRenewalAdvice(self.getAllLatest());
     }
 
+    /**
+     * Yenileme önerileri. Süre kovaları (2026-12-03, S1 madde 10): kaydın tier'ının KENDİ eşik satırı varsa alarmla AYNI
+     * kaynaktan — kritik = kalan gün ≤ tier KRİTİK eşiği, uyarı = ≤ tier UYARI eşiği, bilgi = ≤ max(60, uyarı eşiği + tier
+     * hazırlık süresi); tier satırı yoksa eski sabit 7 / 30 / 60 (bugünkü davranış, varsayılan eşik satırı değişmiş olsa da).
+     * Eskiden her kayıt sabitti: tier-1 eşiği 14 gün kritik olan sertifika alarmda KRİTİK, öneride "uyarı" olabiliyordu.
+     * Satıra eklenen alanlar:
+     * {@code alert_level} (tier seviyesi), {@code lead_days}, {@code renew_by} (bitiş − hazırlık, İstanbul günü — Vade
+     * Takviminin "en geç" günüyle aynı kural) ve {@code window_days} (bilgi kovasının genişliği). Ulaşılamayan uçta son
+     * bilinen bitiş (S1 madde 1) satıra ve iletiye eklenir.
+     */
+    /** Tier eşiği tanımlı olmayan kayıtta öneri kovalarının eski sabitleri (kritik / uyarı / bilgi penceresi, gün). */
+    static final int LEGACY_ADVICE_CRITICAL = 7, LEGACY_ADVICE_WARNING = 30, LEGACY_ADVICE_WINDOW = 60;
+
     private List<Map<String, Object>> computeRenewalAdvice(List<CertificateDto> all) {
         List<Map<String, Object>> advice = new ArrayList<>();
         Map<String, String[]> plans = renewalPlans();
+        ThresholdResolution th = thresholdResolution();
+        Map<String, Integer> lead = RenewalForecastService.leadDaysFrom(appSettings);
 
         for (CertificateDto cert : all) {
             Integer days = cert.getDaysRemaining();
             String domain = cert.getDomain();
+            // Kovalar yalnız kaydın tier'ının KENDİ eşik satırı varsa ona göre; yoksa eski sabit 7 / 30 / 60 (bugünkü davranış).
+            boolean tierRule = th.hasOverride(cert.getTier());
+            int[] td = tierRule ? th.days(cert.getTier()) : null;
+            int crit = tierRule ? td[0] : LEGACY_ADVICE_CRITICAL;
+            int warn = tierRule ? td[2] : LEGACY_ADVICE_WARNING;
+            int leadDays = RenewalForecastService.leadForTier(cert.getTier(), lead);
+            int window = tierRule ? Math.max(LEGACY_ADVICE_WINDOW, warn + leadDays) : LEGACY_ADVICE_WINDOW;
+            Map<String, Object> row = null;
 
             if ("REVOKED".equals(cert.getRevocationStatus())) {
-                advice.add(buildAdvice(domain, "REVOKED", "critical",
+                row = buildAdvice(domain, "REVOKED", "critical",
                         "Sertifika İPTAL EDİLDİ! Trafiği derhal kesin.",
                         "Sertifikayı yenileyin ve CDN/load-balancer yapılandırmasını güncelleyin.",
-                        days, cert));
+                        days, cert);
             } else if ("INCOMPLETE".equals(cert.getDeploymentStatus())) {
-                advice.add(buildAdvice(domain, "DEPLOYMENT_INCOMPLETE", "critical",
+                row = buildAdvice(domain, "DEPLOYMENT_INCOMPLETE", "critical",
                         "DEPLOYMENT EKSİK: Yenileme yapıldı ancak uç nokta eski sertifikayı sunuyor.",
                         "Yeni sertifikayı uç noktalara deploy edin ve konfigürasyonu yeniden yükleyin.",
-                        days, cert));
+                        days, cert);
             } else if ("BROKEN".equals(cert.getChainStatus())) {
-                advice.add(buildAdvice(domain, "CHAIN_BROKEN", "critical",
+                row = buildAdvice(domain, "CHAIN_BROKEN", "critical",
                         "ZİNCİR SORUNLU: Ara/kök CA sertifikası süresi dolmuş veya geçersiz.",
                         "Ara sertifika zincirini güncelleyin. Sunucu yapılandırmasını kontrol edin.",
-                        days, cert));
+                        days, cert);
             } else if ("error".equals(cert.getStatus())) {
-                advice.add(buildAdvice(domain, "UNREACHABLE", "critical",
-                        "Sertifikaya ulaşılamıyor.",
+                String msg = "Sertifikaya ulaşılamıyor.";
+                if (cert.getLastKnownDays() != null) {
+                    int lk = cert.getLastKnownDays();
+                    msg += lk < 0 ? " Son görülen sertifikanın süresi " + (-lk) + " gün önce dolmuştu."
+                            : lk == 0 ? " Son görülen sertifika bugün bitiyor."
+                            : " Son görülen sertifika " + lk + " gün sonra bitiyor.";
+                }
+                row = buildAdvice(domain, "UNREACHABLE", "critical", msg,
                         "Bağlantıyı ve domain yapılandırmasını kontrol edin.",
-                        null, cert));
+                        null, cert);
+                if (cert.getLastKnownDays() != null) {
+                    row.put("last_known_days", cert.getLastKnownDays());
+                    row.put("last_known_not_after", cert.getLastKnownNotAfter());
+                    row.put("last_known_seen_at", cert.getLastKnownSeenAt());
+                }
             } else if (days != null && days < 0) {
-                advice.add(buildAdvice(domain, "EXPIRED", "critical",
+                row = buildAdvice(domain, "EXPIRED", "critical",
                         "Sertifika süresi dolmuş! " + Math.abs(days) + " gün önce bitti.",
                         "Sertifikayı derhal yenileyin.",
-                        days, cert));
-            } else if (days != null && days <= 7) {
-                advice.add(buildAdvice(domain, "EXPIRING_CRITICAL", "critical",
+                        days, cert);
+            } else if (days != null && days <= crit) {
+                row = buildAdvice(domain, "EXPIRING_CRITICAL", "critical",
                         "Sertifika " + days + " gün içinde bitiyor! Acil yenileme gerekli.",
                         "Sertifikayı bugün yenileyin.",
-                        days, cert));
-            } else if (days != null && days <= 30) {
-                advice.add(buildAdvice(domain, "EXPIRING_WARNING", "warning",
+                        days, cert);
+            } else if (days != null && days <= warn) {
+                row = buildAdvice(domain, "EXPIRING_WARNING", "warning",
                         "Sertifika " + days + " gün içinde bitiyor.",
                         "Sertifika yenileme sürecini başlatın.",
-                        days, cert));
-            } else if (days != null && days <= 60) {
-                advice.add(buildAdvice(domain, "EXPIRING_INFO", "info",
+                        days, cert);
+            } else if (days != null && days <= window) {
+                row = buildAdvice(domain, "EXPIRING_INFO", "info",
                         "Sertifika " + days + " gün içinde bitiyor.",
                         "Sertifika yenileme takviminizi güncelleyin.",
-                        days, cert));
+                        days, cert);
             }
+            if (row == null) continue;
+            // Zamanlama alanları (S1 madde 10) — yalnız bitişi bilinen satırda; ulaşılamayan uçta yazılmaz.
+            if (days != null) {
+                String level = th.levelFor(cert.getTier(), days);
+                if (level != null) row.put("alert_level", level);
+                row.put("lead_days", leadDays);
+                String renewBy = RenewalForecastService.renewBy(cert.getNotAfter(), leadDays);
+                if (renewBy != null) row.put("renew_by", renewBy);
+            }
+            row.put("window_days", window);
+            advice.add(row);
         }
 
         // Kayıtlı plan (2026-10-09, hata düzeltmesi): satırlar planı taşımıyordu → başka oturumda / sayfa yenilenince

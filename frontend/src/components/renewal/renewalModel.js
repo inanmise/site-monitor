@@ -18,11 +18,49 @@ export const EXPIRY_CODES = new Set(['EXPIRED', 'EXPIRING_CRITICAL', 'EXPIRING_W
 /** Süreden bağımsız sorunlar: iptal, zincir, eksik dağıtım, ulaşılamayan uç. */
 export const PROBLEM_CODES = new Set(['REVOKED', 'DEPLOYMENT_INCOMPLETE', 'CHAIN_BROKEN', 'UNREACHABLE'])
 
-/** Sunucu en geç 60 gün kala öneri üretir (EXPIRING_INFO ≤ 60) — gün çubuğunun ölçeği. */
+/**
+ * Sunucu varsayılan olarak en geç 60 gün kala öneri üretir (EXPIRING_INFO ≤ 60) — gün çubuğunun ölçeği. 2026-12-03 (S1
+ * madde 10): bilgi kovası max(60, tier uyarı eşiği + hazırlık süresi); satır `window_days` taşırsa çubuk onu kullanır.
+ */
 export const ADVICE_WINDOW_DAYS = 60
 
-/** Özet kartlarının anahtarları (tek etkin süzgeç, URL `r_stat`). */
-export const STAT_KEYS = ['critical', 'week', 'warning', 'info', 'problems', 'shared']
+/** Özet kartlarının anahtarları (tek etkin süzgeç, URL `r_stat`). `startToday` = en geç başlama günü geldi / geçti. */
+export const STAT_KEYS = ['critical', 'week', 'startToday', 'warning', 'info', 'problems', 'shared']
+
+const ORG_ZONE = 'Europe/Istanbul'
+
+/** Bugünün İstanbul takvim günü ('yyyy-MM-dd') — tarayıcının saat diliminden bağımsız. */
+export function istanbulToday(now = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: ORG_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now)
+    const get = (type) => parts.find((p) => p.type === type)?.value
+    return `${get('year')}-${get('month')}-${get('day')}`
+  } catch {
+    return new Date(now.getTime() + 3 * 3600_000).toISOString().slice(0, 10)
+  }
+}
+
+/** Satırın en geç başlama günü ('yyyy-MM-dd') — sunucu `renew_by` (bitiş − tier hazırlık, Vade Takvimi ile aynı kural). */
+export const renewByOf = (a) => (typeof a?.renew_by === 'string' && /^\d{4}-\d{2}-\d{2}/.test(a.renew_by) ? a.renew_by.slice(0, 10) : null)
+
+/** En geç başlama günü bugün ya da geçmiş mi (gün bilinmiyorsa hayır). */
+export function startsToday(a, today = istanbulToday()) {
+  const by = renewByOf(a)
+  return !!by && by <= today
+}
+
+/**
+ * Satırın "başlama" ipucu: `{ key, date }` — key ∈ late (gün geçti) | today | by (ileride) — ya da null (gün yok; eski sunucu
+ * ya da ulaşılamayan uç). Metin `renewal.startBy.<key>`.
+ */
+export function startByOf(a, today = istanbulToday()) {
+  const by = renewByOf(a)
+  if (!by) return null
+  return { key: by < today ? 'late' : by === today ? 'today' : 'by', date: by }
+}
+
+/** Sunucu en az bir satırda `renew_by` gönderdi mi — "Bugün başlaması gereken" kartı yalnız o zaman çizilir. */
+export const hasRenewBy = (advice) => (advice || []).some((a) => renewByOf(a) != null)
 
 /** "Atanmamış" seçeneği (takımsız / grupsuz / etiketsiz) — monitorFilters ile aynı sözleşme. */
 export const NONE = '__none__'
@@ -42,10 +80,11 @@ export function fingerprintCounts(advice) {
 
 export const isShared = (a, fpCount) => !!a.fingerprint && (fpCount.get(a.fingerprint) || 0) > 1
 
-export function matchesStat(a, stat, fpCount) {
+export function matchesStat(a, stat, fpCount, today = istanbulToday()) {
   switch (stat) {
     case 'critical': case 'warning': case 'info': return a.priority === stat
     case 'week': return a.days_remaining != null && a.days_remaining >= 0 && a.days_remaining <= 7
+    case 'startToday': return startsToday(a, today)
     case 'problems': return PROBLEM_CODES.has(a.code)
     case 'shared': return isShared(a, fpCount)
     default: return true
@@ -53,11 +92,11 @@ export function matchesStat(a, stat, fpCount) {
 }
 
 /** Özet şeridi sayıları; `batches` = birden çok alanı kapsayan sertifika sayısı, `sharedDomains` = o alanlar. */
-export function summarise(advice, fpCount) {
-  const s = { total: 0, critical: 0, week: 0, warning: 0, info: 0, problems: 0, shared: 0, batches: 0 }
+export function summarise(advice, fpCount, today = istanbulToday()) {
+  const s = { total: 0, critical: 0, week: 0, startToday: 0, warning: 0, info: 0, problems: 0, shared: 0, batches: 0 }
   for (const a of advice || []) {
     s.total++
-    for (const k of STAT_KEYS) if (matchesStat(a, k, fpCount)) s[k]++
+    for (const k of STAT_KEYS) if (matchesStat(a, k, fpCount, today)) s[k]++
   }
   for (const n of fpCount.values()) if (n > 1) s.batches++
   return s
@@ -86,10 +125,10 @@ export function matchesQuery(a, q) {
  * @param {object[]} advice
  * @param {{ q?: string, stat?: string|null, codes?: string[], teams?: string[], groups?: string[], tags?: string[] }} f
  */
-export function filterAdvice(advice, f, fpCount) {
+export function filterAdvice(advice, f, fpCount, today = istanbulToday()) {
   const codes = f.codes || [], teams = f.teams || [], groups = f.groups || [], tags = f.tags || []
   return (advice || []).filter((a) =>
-    (!f.stat || matchesStat(a, f.stat, fpCount))
+    (!f.stat || matchesStat(a, f.stat, fpCount, today))
     && (!codes.length || codes.includes(a.code))
     && matchesAssigned(a.team_name, teams)
     && matchesAssigned(a.group_name, groups)
@@ -119,9 +158,10 @@ export const SORT_KEYS = ['priority', 'days', 'domain', 'team']
  */
 export function daysMeter(a) {
   if (!EXPIRY_CODES.has(a.code) || a.days_remaining == null) return null
-  const value = Math.max(0, Math.min(a.days_remaining, ADVICE_WINDOW_DAYS))
+  const max = Number.isFinite(a.window_days) && a.window_days >= ADVICE_WINDOW_DAYS ? a.window_days : ADVICE_WINDOW_DAYS
+  const value = Math.max(0, Math.min(a.days_remaining, max))
   const tone = a.priority === 'critical' ? 'crit' : a.priority === 'warning' ? 'warn' : 'ok'
-  return { value, max: ADVICE_WINDOW_DAYS, tone }
+  return { value, max, tone }
 }
 
 /** Seçenek listesi: sayılı, alfabetik; atanmamış varsa sonda NONE. */

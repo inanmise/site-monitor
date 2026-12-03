@@ -29,6 +29,7 @@ import { Separator } from '@/components/shadcn/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/shadcn/tabs'
 import { cn } from '@/lib/utils'
 import ManualCertBadge from './manualcert/ManualCertBadge.jsx'
+import { CertLastKnownNote } from './certcard/CertCardParts.jsx'
 import { isManualCert } from './manualcert/manualCertModel.js'
 import { isUploadResult } from './certmodal/sslModel.js'
 
@@ -551,6 +552,9 @@ export default function CertificateModal({ domain, alertLevel, onClose, initialD
             "Yeniden kontrol et" eski sonucu ekranda tutar; ilk kontrol başarısızsa "Yeniden dene"li hata bloğu.
             Manuel kayıt (2026-10-07): aynı panel, çevrim-dışı sonuçla ("Yeniden değerlendir"; bağlantı grubu yok). */}
         <TabsContent value="ssl">
+          {/* Ulaşılamayan uç (2026-12-03, S1 madde 1): kayıtlı son kontrol hatalıysa son görülen sertifikanın bitişi —
+              canlı kontrolün de ulaşamadığı durumda kullanıcı aciliyeti buradan görür ("son görülen" + görüldüğü gün). */}
+          {!previewMode && <CertLastKnownNote cert={d} />}
           {sslData ? (
             <SslCheckerPanel data={sslData} onRecheck={() => probeSsl(domain)} rechecking={sslLoading} recheckError={sslError}
               chainView={sslChainView} onChainViewChange={setSslChainView}

@@ -145,6 +145,18 @@ public class LatestCheck {
     @Column(length = 200)
     private String fingerprintAckFingerprint;
 
+    /**
+     * SON BAŞARILI okumanın bitişi, parmak izi ve anı (2026-12-03, S1 madde 1 "son bilinen bitiş"). Hatalı kontrol
+     * ({@code status=error}) {@code not_after}'ı null yazar — uç günlerce ulaşılamıyorken sertifikanın ne zaman bittiği
+     * kayboluyordu. Bu üç kolon YALNIZ başarılı okumada yazılır; hatada dokunulmaz ({@code CertificateService.saveResult}).
+     * Elle yüklenen sertifika yazmaz. Nullable: eski satırlar bir kerelik arka plan işiyle ({@code CertLastKnownBackfill})
+     * ya da ilk başarılı kontrolle dolar. Yalnız gösterim (ve isteğe bağlı ayarla alarm seviyesi) — karar vermez.
+     */
+    private String lastOkNotAfter;
+    @Column(length = 200)
+    private String lastOkFingerprint;
+    private String lastOkCheckedAt;
+
     private String checkedAt;
     private String updatedAt;
 }
