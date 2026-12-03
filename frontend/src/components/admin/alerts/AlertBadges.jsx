@@ -1,4 +1,4 @@
-import { OctagonAlert, TriangleAlert, CircleAlert, CheckCircle2, Clock, RefreshCcw, MailX, ExternalLink, Bot, Siren, CloudLightning, Headset, FileUp, Radar } from 'lucide-react'
+import { OctagonAlert, TriangleAlert, CircleAlert, CheckCircle2, Clock, RefreshCcw, MailX, ExternalLink, Bot, Siren, CloudLightning, Headset, FileUp, Radar, Activity } from 'lucide-react'
 import { createContext, useContext } from 'react'
 import { useT, useDateLocale } from '../../../i18n/index.jsx'
 import { alertTypeMeta, alertTypeLabel } from '../../../utils/alertTypeMeta.js'
@@ -170,6 +170,28 @@ export function StormBadge({ stormId, className }) {
       className={cn('gap-1 rounded-full border-violet-500/40 bg-violet-500/10 font-semibold whitespace-nowrap text-violet-700 dark:text-violet-300', className)}
       title={t('alh.storm.tip')}>
       <CloudLightning aria-hidden="true" className="size-3" />{t('alh.storm.badge', stormId)}
+    </Badge>
+  )
+}
+
+/** Titreşim freninin kararları (sunucu `FlapBrake.Decision`; alarm satırı `flap_brake`). */
+export const FLAP_BRAKE_KINDS = ['NOTICE', 'SUPPRESSED']
+
+/**
+ * "Titreşiyor" rozeti (İ2 §14, 2026-12-03): aynı alarm kısa sürede tekrar tekrar açılıp kapandığı için titreşim freni bu
+ * açılışa dokundu — `NOTICE` = ekibe "titreşiyor" notuyla bir kez bildirildi, `SUPPRESSED` = tek tek bildirilmedi, saatlik
+ * titreşim özetine girdi. Bilinmeyen / boş değer çizilmez (eski sunucu alanı göndermez). Kısa metin + açıklayıcı `title`.
+ * Test kancası: `data-slot="alert-flap"` + `data-flap`.
+ */
+export function FlapBadge({ brake, className }) {
+  const t = useT()
+  if (!FLAP_BRAKE_KINDS.includes(brake)) return null
+  const suppressed = brake === 'SUPPRESSED'
+  return (
+    <Badge variant="outline" data-slot="alert-flap" data-flap={brake}
+      className={cn('gap-1 rounded-full border-amber-500/40 bg-amber-500/10 font-semibold whitespace-nowrap text-amber-800 dark:text-amber-300', className)}
+      title={t(suppressed ? 'alh.flap.tipSuppressed' : 'alh.flap.tipNotice')}>
+      <Activity aria-hidden="true" className="size-3" />{t(suppressed ? 'alh.flap.badgeSuppressed' : 'alh.flap.badge')}
     </Badge>
   )
 }

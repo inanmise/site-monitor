@@ -209,6 +209,7 @@ const SPECIAL = {
   MONITOR_CSV_IMPORT: 'audit.ev.MONITOR_CSV_IMPORT',
   MONITOR_DIAGNOSE: 'audit.ev.MONITOR_DIAGNOSE',
   MONITOR_BULK_EDIT: 'audit.ev.MONITOR_BULK_EDIT',
+  MONITOR_PAUSE_SCHEDULE: 'audit.ev.MONITOR_PAUSE_SCHEDULE',   // İ2 §7: süreli duraklatma planı kuruldu / kaldırıldı
   MAINTENANCE_QUICK: 'audit.ev.MAINTENANCE_QUICK',
   LDAP_QUERY_USER: 'audit.ev.LDAP_QUERY_USER',
   DOMAIN_SOFT_DELETE: 'audit.ev.DOMAIN_SOFT_DELETE',   // eski (çöp kutusu) — 2026-10-07'den beri yazılmaz

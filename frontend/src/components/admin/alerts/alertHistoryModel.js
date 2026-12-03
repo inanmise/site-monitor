@@ -381,6 +381,8 @@ export const PUSH_STATUS_KEYS = new Set([
   'SKIPPED_NO_USER_MATCH', 'SKIPPED_AMBIGUOUS_USER',
   // 2026-10-21: aynı kişi (aynı e-posta + ad) — kararın verildiği başka hesap / kişinin başka hesabı bildirimden çıkarıldı
   'SKIPPED_SAME_PERSON', 'SKIPPED_SAME_PERSON_EXCLUDED',
+  // 2026-12-03 (İ2 §14): titreşim freni — açılış tek tek bildirilmedi, saatlik özete girdi
+  'SKIPPED_FLAP',
 ])
 
 /** Bildirim günlüğü tetiği "bildirim fırtınaya devredildi" kararı mı (e-posta değil, karar satırı — backend STORM). */

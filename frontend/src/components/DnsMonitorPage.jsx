@@ -40,6 +40,7 @@ import SearchableSelect from './ui/SearchableSelect.jsx'
 import TagInput from './ui/TagInput.jsx'
 import { formTeamSelect, routingLockOf, useMonitorTeamPick, withRoutingDefaults } from '../hooks/useMonitorTeamPick.js'
 import { useMonitorResume } from '../hooks/useMonitorResume.js'
+import { usePauseChanged } from './monitoring/pause/usePausePlan.js'
 import NotifyChannels from './ui/NotifyChannels.jsx'
 import IntervalSlider from './ui/IntervalSlider.jsx'
 import { LoadingBlock } from './ui/Progress.jsx'
@@ -226,6 +227,11 @@ export default function DnsMonitorPage({ systemRole, teamId, teamName, myTeams =
   const { resume, isResuming } = useMonitorResume(api.monitoring.updateDnsMonitor, (r) => {
     load(); setMonitors((prev) => prev.map((x) => (x.id === r.id ? { ...x, active: true } : x)))
     setDetailMonitor((cur) => (cur && cur.id === r.id ? { ...cur, active: true } : cur))
+  })
+  // Süreli duraklatma (İ2 §7): karttan / pencereden duraklatılınca ya da planı değişince liste ve açık pencerenin kopyası
+  usePauseChanged('dns', (id, active) => {
+    load(); setMonitors((prev) => prev.map((x) => (x.id === id ? { ...x, active } : x)))
+    setDetailMonitor((cur) => (cur && cur.id === id ? { ...cur, active } : cur))
   })
 
   const checkable = monitors.filter(canCheckRow)

@@ -6,6 +6,7 @@ import { CheckNowButton, CheckRunningStrip, MON_ACT, MON_ACT_TONE } from './ui/C
 import SimpleTooltip from './ui/SimpleTooltip.jsx'
 import KebabMenu from './ui/KebabMenu.jsx'
 import QuickMaintenanceAction from './maintenance/QuickMaintenanceAction.jsx'
+import TimedPauseAction from './monitoring/pause/TimedPauseAction.jsx'
 import { maintenanceTargetOf } from './maintenance/maintenanceTargets.js'
 import { Button } from '@/components/shadcn/button'
 import { cn } from '@/lib/utils'
@@ -92,6 +93,9 @@ export default function MonitorCardActions({
       {/* onCheck yoksa (satır çalıştırılamaz — sunucu `can_check`, 2026-09-29) düğme HİÇ çizilmez: basılıp 403 yiyen düğme yok */}
       {onCheck && <CheckNowButton running={running} disabled={checkDisabled} onClick={onCheck} title={checkTitle} rowLabel={rowLabel} className={TOUCH} />}
       {mwTarget && !inactive && <QuickMaintenanceAction target={mwTarget} teamId={noc.monitor.team_id} variant="icon" />}
+      {/* Süreli duraklatma (İ2 §7, 2026-12-03): etkin kartta "N süre duraklat", duraklatılmışta "otomatik devam planla / kaldır";
+          tür desteklemiyor ya da yazma yetkisi yoksa çizilmez */}
+      {noc?.monitor && <TimedPauseAction type={noc.type} monitor={{ ...noc.monitor, active: !inactive }} rowLabel={rowLabel} canEditRow={noc.canEdit} />}
       {/* onEdit / onDuplicate yoksa (yalnız çalıştırma yetkisi — takım erişim paylaşımı EXECUTE, 2026-10-12) çizilmez */}
       {onEdit && (
         <SimpleTooltip content={editTitle}>

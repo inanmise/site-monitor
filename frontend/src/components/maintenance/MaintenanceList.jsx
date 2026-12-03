@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils'
 import { nextOccurrence, parseIso } from './maintenanceSchedule.js'
 import { activeInterval } from './MaintenanceActiveStrip.jsx'
 import { RecurringMark, StatusBadge, TargetsSummary, useScheduleText } from './maintenanceUi.jsx'
+import MaintenanceVerifyNote from './MaintenanceVerifyNote.jsx'
 
 const TH = 'h-9 px-3 text-[0.78em] font-semibold tracking-wide text-muted-foreground uppercase'
 
@@ -104,6 +105,7 @@ export default function MaintenanceList({ items, phone, canManage, now, actions,
               <span aria-hidden="true" className="text-muted-foreground">·</span>
               <span className="text-muted-foreground">{t('mw.colNext')}: {nextText(w)}</span>
             </div>
+            <MaintenanceVerifyNote w={w} />
             <div className="flex items-center justify-between gap-2 border-t pt-1.5">
               {creator(w) || <span />}
               {canManage && <MenuActions w={w} t={t} actions={actions} />}
@@ -134,6 +136,7 @@ export default function MaintenanceList({ items, phone, canManage, now, actions,
                 <div className="flex items-center gap-1.5 font-semibold [overflow-wrap:anywhere]">{w.name}<RecurringMark w={w} /></div>
                 {w.description && <div className="mt-0.5 text-[0.85em] text-muted-foreground [overflow-wrap:anywhere]">{w.description}</div>}
                 {creator(w) && <div className="mt-0.5">{creator(w)}</div>}
+                {w.verify_at_end === true && <div className="mt-0.5"><MaintenanceVerifyNote w={w} /></div>}
               </TableCell>
               <TableCell><StatusBadge status={w.status} /></TableCell>
               <TableCell className="max-w-[18rem] whitespace-normal">
