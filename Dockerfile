@@ -112,7 +112,7 @@ COPY --from=asset-carry /carry/out/ /out/
 COPY --from=asset-carry /carry/check-previous/ /previous/
 
 # ── Stage 2: Spring Boot build ───────────────────────
-FROM maven:3.9.16-eclipse-temurin-25-noble@sha256:dd8e01b3be719853578c07b57ff8d9bbbbfe746f802226f05b19689420815221 AS backend-build
+FROM maven:3.10.0-eclipse-temurin-26-noble@sha256:69a6c37f0a91fca2c9d0cdd684c9c0ea7b1bc00d4196749c24440b2e02ad163d AS backend-build
 WORKDIR /app
 COPY backend/pom.xml .
 RUN mvn dependency:go-offline -q
