@@ -37,7 +37,7 @@ import { cn } from '@/lib/utils'
 
 const RULE_ORDER = ['sig.md5', 'sig.sha1', 'key.rsa1024', 'key.rsa2048', 'key.ec192', 'key.ec256',
   'tls.legacy', 'cipher.weak', 'cipher.cbc', 'pfs.none', 'chain.broken', 'trust.untrusted',
-  'revocation.revoked', 'revocation.nourl', 'intermediate.expiring']
+  'revocation.revoked', 'revocation.nourl', 'intermediate.expiring', 'chain.p256ca']
 
 /** Önem rozeti dolguları — AlertHistory / AlertThresholds ile aynı önem jetonları. */
 const SEV_BG = {

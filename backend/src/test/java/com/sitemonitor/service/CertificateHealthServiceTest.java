@@ -64,6 +64,7 @@ class CertificateHealthServiceTest {
         lc.setCipherSuite("TLS_AES_256_GCM_SHA384");
         lc.setHstsStatus("ENABLED");
         lc.setMixedContentStatus("CLEAN");
+        lc.setChromeP256Ca("OK");
         lc.setCheckedAt("2026-08-23T10:00:00");
         return lc;
     }
@@ -193,9 +194,10 @@ class CertificateHealthServiceTest {
         assertThat(row(lc, "protocol").status()).isEqualTo(Status.UNKNOWN);
         assertThat(row(lc, "cipher").status()).isEqualTo(Status.UNKNOWN);
         assertThat(row(lc, "pfs").status()).isEqualTo(Status.UNKNOWN);
-        // 14 satırın 3'ü doğrulanamadı → payda 11, hepsi temiz.
-        assertThat(result.evaluatedCount()).isEqualTo(11);
-        assertThat(result.okCount()).isEqualTo(11);
+        // Tüm satırların 3'ü doğrulanamadı → payda (satır sayısı − 3), hepsi temiz.
+        int expected = CertificateHealthService.ROW_KEYS.size() - 3;
+        assertThat(result.evaluatedCount()).isEqualTo(expected);
+        assertThat(result.okCount()).isEqualTo(expected);
         assertThat(result.allClear()).isTrue();
     }
 
@@ -756,4 +758,31 @@ class CertificateHealthServiceTest {
         var sanRow = service.evaluate(lc, network, false).rows().stream().filter(x -> x.key().equals("sanMatch")).findFirst().orElseThrow();
         assertThat(sanRow.status()).isEqualTo(CertificateHealthRules.Status.FAIL);
     }
+
+    @org.junit.jupiter.api.Test
+    @org.junit.jupiter.api.DisplayName("Chrome 2027 P-256 satırı: etkilenen zincir tarihten önce WARN, sonra FAIL; OK; ölçülmemiş UNKNOWN")
+    void chromeP256Row() {
+        java.time.Instant before = java.time.Instant.parse("2027-01-01T00:00:00Z");
+        java.time.Instant after = java.time.Instant.parse("2027-03-15T00:00:01Z");
+        var w = CertificateHealthService.chromeP256Row("AFFECTED", "CN=Issuing P256\nCN=Root P256", before);
+        org.assertj.core.api.Assertions.assertThat(w.status()).isEqualTo(CertificateHealthRules.Status.WARN);
+        org.assertj.core.api.Assertions.assertThat(w.valueKey()).isEqualTo("p256Affected");
+        org.assertj.core.api.Assertions.assertThat(w.valueArgs()).containsExactly("CN=Issuing P256, CN=Root P256", "2027-03-15");
+        org.assertj.core.api.Assertions.assertThat(w.actionKey()).isEqualTo("replaceP256Ca");
+        org.assertj.core.api.Assertions.assertThat(CertificateHealthService.chromeP256Row("AFFECTED", null, after).status())
+                .isEqualTo(CertificateHealthRules.Status.FAIL);
+        org.assertj.core.api.Assertions.assertThat(CertificateHealthService.chromeP256Row("OK", null, before).status())
+                .isEqualTo(CertificateHealthRules.Status.OK);
+        org.assertj.core.api.Assertions.assertThat(CertificateHealthService.chromeP256Row(null, null, before).status())
+                .isEqualTo(CertificateHealthRules.Status.UNKNOWN);
+    }
+
+    @org.junit.jupiter.api.Test
+    @org.junit.jupiter.api.DisplayName("joinLines: liste → satır başına bir öğe; boş / liste değil → null")
+    void joinLines() {
+        org.assertj.core.api.Assertions.assertThat(CertificateService.joinLines(java.util.List.of("CN=A", " ", "CN=B"))).isEqualTo("CN=A\nCN=B");
+        org.assertj.core.api.Assertions.assertThat(CertificateService.joinLines(java.util.List.of())).isNull();
+        org.assertj.core.api.Assertions.assertThat(CertificateService.joinLines("x")).isNull();
+    }
+
 }

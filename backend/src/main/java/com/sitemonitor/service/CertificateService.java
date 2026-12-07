@@ -129,6 +129,8 @@ public class CertificateService {
             check.setTlsVersion((String) result.get("tls_version"));
             check.setCipherSuite((String) result.get("cipher_suite"));
             check.setPqKeyExchange(textOrNull(result.get("pq_key_exchange")));
+            check.setChromeP256Ca(textOrNull(result.get("chrome_p256_ca")));
+            check.setChromeP256CaSubjects(joinLines(result.get("chrome_p256_ca_subjects")));
             check.setSignatureAlgorithm((String) result.get("signature_algorithm"));
             check.setPublicKeyAlgorithm((String) result.get("public_key_algorithm"));
             check.setPublicKeySize(toInt(result.get("public_key_size")));
@@ -198,6 +200,8 @@ public class CertificateService {
             latest.setTlsVersion((String) result.get("tls_version"));
             latest.setCipherSuite((String) result.get("cipher_suite"));
             latest.setPqKeyExchange(textOrNull(result.get("pq_key_exchange")));
+            latest.setChromeP256Ca(textOrNull(result.get("chrome_p256_ca")));
+            latest.setChromeP256CaSubjects(joinLines(result.get("chrome_p256_ca_subjects")));
             // TOFU pin: ilk görüşte sabitle, değiştiği anda yenisini sabitle ve değişimi kaydet.
             // SAN listesi ayrıca geçilir: pin, sunulan sertifikanın bu host için KABUL EDİLEBİLİR
             // olmasına bağlı (aşağıya bakın) ve hüküm SAN + trust_status'tan çıkıyor.
@@ -1775,6 +1779,7 @@ public class CertificateService {
                 checkerService.deserializeSan(c.getExtKeyUsage()))
                 .applyTls(c.getTlsVersion(), c.getCipherSuite())
                 .applyPqKeyExchange(c.getPqKeyExchange())
+                .applyChromeP256(c.getChromeP256Ca(), c.getChromeP256CaSubjects())
                 .applyRevocation(c.getRevocationReason(), c.getRevocationDetail());
     }
 
@@ -1832,4 +1837,13 @@ public class CertificateService {
         }
         return out.isEmpty() ? null : String.join(",", out);
     }
+
+    /** Liste değeri → satır başına bir öğe (boş / liste değil → null). Chrome P-256 CA adları için. */
+    static String joinLines(Object v) {
+        if (!(v instanceof java.util.Collection<?> c) || c.isEmpty()) return null;
+        java.util.StringJoiner j = new java.util.StringJoiner("\n");
+        for (Object o : c) if (o != null && !String.valueOf(o).isBlank()) j.add(String.valueOf(o).trim());
+        return j.length() == 0 ? null : j.toString();
+    }
+
 }
