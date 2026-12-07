@@ -102,6 +102,10 @@ class IdentityLeakGuardTest {
             Map.entry("backend/src/test/java/com/sitemonitor/service/ScriptedTemplateCatalogTest.java",
                     "yukarıdaki şablonun bekçisi — JSON ile AYNI değeri beklemek zorunda"),
 
+            // ── Kuruma özgü sabit adres (kullanıcı kararı 2026-12-07: ortam değişkeni değil, statik) ──
+            Map.entry("backend/src/main/java/com/sitemonitor/controller/PublicCheckDefaults.java",
+                    "/check sayfasının DMZ proxy'si ve iç APM (Coremetry) bağlantıları — kullanıcı statik istedi; adresler YALNIZ bu dosyada"),
+
             // ── Ürün içeriği / marka ──
             Map.entry("backend/src/test/java/com/sitemonitor/service/WeeklyReportServiceTest.java",
                     "yukarıdaki tohum verinin bekçisi — kaynakla AYNI değeri beklemek zorunda"),
