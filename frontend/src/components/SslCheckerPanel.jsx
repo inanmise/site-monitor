@@ -12,7 +12,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { cn } from '@/lib/utils'
 import SslCheckGroups, { SslStatusIcon } from './certmodal/SslCheckGroups.jsx'
 import SslChainView from './certmodal/SslChainView.jsx'
-import { ST, buildChain, buildConnectionError, buildSslGroups, buildVerdict, isUploadResult, prettyTls } from './certmodal/sslModel.js'
+import { ST, buildChain, buildConnectionError, buildSslGroups, buildVerdict, isUploadResult, prettyTls, pqKexStatus } from './certmodal/sslModel.js'
 import { previewTarget } from './certmodal/certHierarchyModel.js'
 
 // Tarayıcı gibi hiyerarşi (2026-10-07) yalnız manuel kayıtta ve istenince yüklenir — ağ satırının paketine girmez.
@@ -106,6 +106,10 @@ function Verdict({ data, verdict, onRecheck, rechecking, t }) {
   const tls = prettyTls(data.tls_version)
   const issuer = data.issuer_cn || data.issuer
   const ip = data.peer_ip && data.via !== 'proxy' ? data.peer_ip : data.resolved_ip
+  // Kuantum sonrası anahtar değişimi + Chrome 2027 P-256 CA — sayfanın başlıca sorusu; ayrıntı satırı "Bağlantı" /
+  // "Güven" grubunda, kafada da tek bakışta görünür. Alan yoksa (eski kayıt, proxy, hafif kontrol) çip yok.
+  const pq = data.pq_key_exchange ? pqKexStatus(data.pq_key_exchange) : null
+  const p256 = String(data.chrome_p256_ca || '').toUpperCase() === 'AFFECTED'
   return (
     <Card data-slot="ssl-verdict" data-tone={verdict.tone}
       className={cn('min-w-0 gap-3 px-4 py-4 shadow-none sm:px-5', v.box)}>
@@ -148,6 +152,17 @@ function Verdict({ data, verdict, onRecheck, rechecking, t }) {
           </Fact>
         )}
         {tls && <Fact>{tls}</Fact>}
+        {pq && (
+          <Fact className={cn(pq === ST.OK ? 'border-emerald-500/40 text-emerald-700 dark:text-emerald-400'
+            : pq === ST.WARN ? 'border-amber-500/50 text-amber-700 dark:text-amber-400' : '')}>
+            <span data-slot="ssl-fact-pq" data-status={pq}>{t(`sslv.fact.pq.${pq}`)}</span>
+          </Fact>
+        )}
+        {p256 && (
+          <Fact className="border-amber-500/50 text-amber-700 dark:text-amber-400">
+            <span data-slot="ssl-fact-p256">{t('sslv.fact.chromeP256')}</span>
+          </Fact>
+        )}
         {issuer && <Fact>{t('sslv.fact.issuer', issuer)}</Fact>}
         {ip && <Fact className="font-mono">{ip}{data.port && data.port !== 443 ? `:${data.port}` : ''}</Fact>}
       </div>
