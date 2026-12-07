@@ -143,6 +143,24 @@ public class CertificateDto {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private String pqKeyExchange;
 
+    /** Chrome 15 Mart 2027 P-256 CA hükmü (AFFECTED / OK / UNKNOWN) ve etkilenen CA adları — yalnız /history yolu. */
+    @JsonProperty("chrome_p256_ca")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String chromeP256Ca;
+
+    @JsonProperty("chrome_p256_ca_subjects")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private java.util.List<String> chromeP256CaSubjects;
+
+    /** Chrome P-256 hükmünü ve CA adlarını (satır başına bir ad) yazar. Boş değer null kalır. */
+    public CertificateDto applyChromeP256(String status, String subjectLines) {
+        this.chromeP256Ca = status == null || status.isBlank() ? null : status.trim();
+        java.util.List<String> subs = subjectLines == null ? java.util.List.of()
+                : java.util.Arrays.stream(subjectLines.split("\n")).map(String::trim).filter(x -> !x.isEmpty()).toList();
+        this.chromeP256CaSubjects = subs.isEmpty() ? null : subs;
+        return this;
+    }
+
     /** PQ anahtar değişimi hükmünü yazar (yalnız /history yolu). Boş değer null kalır. */
     public CertificateDto applyPqKeyExchange(String value) {
         this.pqKeyExchange = value == null || value.isBlank() ? null : value.trim();

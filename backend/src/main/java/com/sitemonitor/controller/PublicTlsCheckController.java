@@ -1,5 +1,6 @@
 package com.sitemonitor.controller;
 
+import com.sitemonitor.service.AppSettingsService;
 import com.sitemonitor.service.CertificateCheckerService;
 import com.sitemonitor.service.ClientIpResolver;
 import com.sitemonitor.service.lockout.RateLimitCounterService;
@@ -121,15 +122,40 @@ public class PublicTlsCheckController {
         this.limiter = limiter;
     }
 
+    /** Yönetici ayarları (şerit / proxy seçeneği görünürlüğü); yoksa ikisi de açık sayılır. */
+    private AppSettingsService appSettings;
+
+    static final String KEY_APM_BANNER = "site.monitor.public-check.apm-banner.enabled";
+    static final String KEY_PROXY_OPTION = "site.monitor.public-check.proxy-option.enabled";
+
+    @Autowired(required = false)
+    void setAppSettings(AppSettingsService appSettings) {
+        this.appSettings = appSettings;
+    }
+
+    /** Yönetici ayarı (canlı, Ayarlar → Genel); okunamazsa varsayılan açık. */
+    private boolean setting(String key) {
+        try {
+            return appSettings == null || appSettings.getBoolean(key, true);
+        } catch (RuntimeException e) {
+            return true;
+        }
+    }
+
+    /** Proxy seçeneği bu an kullanılabilir mi: statik adres geçerli VE yönetici kapatmamış. */
+    private CertificateCheckerService.ProxyEndpoint activeProxy() {
+        return setting(KEY_PROXY_OPTION) ? proxyEndpoint(proxyUrl) : null;
+    }
+
     /** Sayfanın açılış ayarı: proxy seçeneği var mı (adresiyle) ve bilgi şeridi bağlantıları. Ağ çağrısı yapmaz. */
     @GetMapping(CONFIG_PATH)
     public ResponseEntity<Map<String, Object>> config() {
         if (!enabled) return ResponseEntity.notFound().build();
         Map<String, Object> data = new LinkedHashMap<>();
-        CertificateCheckerService.ProxyEndpoint p = proxyEndpoint(proxyUrl);
+        CertificateCheckerService.ProxyEndpoint p = activeProxy();
         data.put("proxy_available", p != null);
         data.put("proxy_address", p == null ? null : "http://" + p.host() + ":" + p.port());
-        data.put("apm_links", parseLinks(apmLinks));
+        data.put("apm_links", setting(KEY_APM_BANNER) ? parseLinks(apmLinks) : List.of());
         data.put("apm_name", apmName == null || apmName.isBlank() ? null : apmName.trim());
         data.put("port", PORT);
         Map<String, Object> body = new LinkedHashMap<>();
@@ -181,7 +207,7 @@ public class PublicTlsCheckController {
                                                      HttpServletRequest request) {
         if (!enabled) return ResponseEntity.notFound().build();
         boolean viaProxy = "1".equals(proxyParam) || "true".equalsIgnoreCase(proxyParam);
-        CertificateCheckerService.ProxyEndpoint proxy = viaProxy ? proxyEndpoint(proxyUrl) : null;
+        CertificateCheckerService.ProxyEndpoint proxy = viaProxy ? activeProxy() : null;
         if (viaProxy && proxy == null) {
             return fail(HttpStatus.BAD_REQUEST, "PROXY_UNAVAILABLE", Msg.t(
                     "Proxy seçeneği bu kurulumda kapalı.", "The proxy option is not available on this installation."));

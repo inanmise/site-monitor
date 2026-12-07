@@ -206,6 +206,28 @@ class WeakAlgorithmReportServiceTest {
     }
 
     @Test
+    @DisplayName("Chrome 2027: zinciri P-256 CA'ya dayanan sertifika zincir bulgusu chain.p256ca (YÜKSEK); OK / ölçülmemiş bulgu değil")
+    @SuppressWarnings("unchecked")
+    void build_chromeP256Finding() {
+        LatestCheck affected = lc("p256.example.com", "SHA256withECDSA", "EC", 256, "TLSv1.3", "TLS_AES_256_GCM_SHA384");
+        affected.setChromeP256Ca("AFFECTED");
+        affected.setChromeP256CaSubjects("CN=Issuing P256,O=Example CA");
+        LatestCheck ok = lc("rsa.example.com", "SHA256withRSA", "RSA", 2048, "TLSv1.3", "TLS_AES_256_GCM_SHA384");
+        ok.setChromeP256Ca("OK");
+        LatestCheck old = lc("old.example.com", "SHA256withRSA", "RSA", 2048, "TLSv1.3", "TLS_AES_256_GCM_SHA384");
+        for (LatestCheck x : List.of(affected, ok, old)) { x.setChainStatus("VALID"); x.setOcspUrl("http://ocsp.example.com"); }
+        when(inventoryRepo.findByActiveTrueOrderByDomainAsc()).thenReturn(List.of(
+                inv("p256.example.com", 1L), inv("rsa.example.com", 1L), inv("old.example.com", 1L)));
+        when(latestCheckRepo.findAll()).thenReturn(List.of(affected, ok, old));
+        when(teamRepo.findAll()).thenReturn(List.of());
+
+        List<Map<String, Object>> chain = rows(((Map<?, ?>) svc.build().get("chain")).get("rows"));
+        assertThat(chain).hasSize(1);
+        assertThat(chain.get(0)).containsEntry("domain", "p256.example.com").containsEntry("severity", "HIGH");
+        assertThat((List<String>) chain.get(0).get("findings")).containsExactly("chain.p256ca");
+    }
+
+    @Test
     @DisplayName("tarama özeti: hiç kontrol edilmemiş, 24 saatte kontrol edilen ve hatalı alanlar ayrı sayılır")
     void build_scanSummary() {
         LatestCheck fresh = lc("fresh.example.com", "SHA256withRSA", "RSA", 2048, "TLSv1.3", "TLS_AES_256_GCM_SHA384");

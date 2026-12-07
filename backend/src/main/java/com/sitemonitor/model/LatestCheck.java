@@ -94,6 +94,17 @@ public class LatestCheck {
     @Column(length = 16)
     private String pqKeyExchange;
 
+    /**
+     * Chrome 15 Mart 2027 kuralı ({@code service.crypto.ChromeP256CaRule}): zincirde ECDSA P-256 anahtarlı CA var mı —
+     * AFFECTED / OK / UNKNOWN; null = ölçülmedi (eski kayıt). Etkilenen CA adları {@link #chromeP256CaSubjects}'te
+     * (satır başına bir RFC 2253 adı).
+     */
+    @Column(length = 16)
+    private String chromeP256Ca;
+
+    @Column(columnDefinition = "TEXT")
+    private String chromeP256CaSubjects;
+
     /** Uygulama katmanı sağlık kontrolleri — modal açılışında DEĞİL, kullanıcı isteğiyle koşar
      *  (K3/K4). Durum kısa bir etiket ("CLEAN"/"MIXED"/"ENABLED"/"MISSING"/"UNKNOWN"), yanında
      *  ne zaman bakıldığı; kanıt detayı gerekmiyor — satır tıklanınca canlı bakılabilir. */

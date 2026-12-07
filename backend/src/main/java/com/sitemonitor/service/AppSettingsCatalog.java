@@ -48,6 +48,10 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.environment",                  "general",    Type.STRING),
         // ErrorBoundary otomatik çökme bildirimi (kayıt + admin maili) — varsayılan AÇIK.
         new Setting("site.monitor.client-errors.enabled",        "general",    Type.BOOL),
+        // Herkese açık /check sayfası (2026-12-07, kullanıcı isteği): bilgi şeridi ve "Proxy üzerinden dene" seçeneği
+        // yöneticiden kapatılabilir — varsayılan AÇIK. Adresler statik (PublicCheckDefaults); burada yalnız görünürlük.
+        new Setting("site.monitor.public-check.apm-banner.enabled",   "general", Type.BOOL),
+        new Setting("site.monitor.public-check.proxy-option.enabled", "general", Type.BOOL),
         // Sorun bildirimlerinde tekil admin maili yerine günlük özet — varsayılan KAPALI.
         new Setting("site.monitor.issue-reports.daily-digest",   "general",    Type.BOOL),
         // Login provizyonunda müdürü otomatik MANAGER eskalasyon kontağı yapma — varsayılan KAPALI
@@ -758,6 +762,9 @@ public final class AppSettingsCatalog {
      * Kapı: {@code SettingsScopedAdminGateTest}.
      */
     public static final java.util.Set<String> GLOBAL_ONLY = withRetentionKeys(java.util.Set.of(
+        // 2026-12-07: herkese açık /check sayfasının şerit / proxy seçeneği — kurum geneli, oturumsuz yüzey.
+        "site.monitor.public-check.apm-banner.enabled",
+        "site.monitor.public-check.proxy-option.enabled",
         // Sertifika izleme (2026-12-03, S1): bütün takımların alarm düzeyini, kontrol sıklığını ve bildirimlerini etkiler
         "site.monitor.cert.unreachable-level-from-last-known",
         "site.monitor.cert.interval-tighten",

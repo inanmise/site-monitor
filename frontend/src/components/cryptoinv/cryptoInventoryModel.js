@@ -216,7 +216,8 @@ export function exportColumns(t) {
     t('cinv.col.ugTeam'), t('cinv.col.owner'), t('cinv.col.tier'), t('cinv.col.keyAlg'), t('cinv.col.keySize'),
     t('cinv.col.keyClass'), t('cinv.col.sigAlg'), t('cinv.col.hash'), t('cinv.col.remnants'), t('cinv.col.pqc'),
     t('cinv.col.category'), t('cinv.col.target'), t('cinv.col.migrateBy'), t('cinv.col.notAfter'), t('cinv.col.days'),
-    t('cinv.col.tls'), t('cinv.col.pfs'), t('cinv.col.checkedAt'), t('cinv.col.factors'),
+    t('cinv.col.tls'), t('cinv.col.pfs'), t('cinv.col.pqKex'), t('cinv.col.chromeP256'), t('cinv.col.checkedAt'),
+    t('cinv.col.factors'),
   ]
 }
 
@@ -232,7 +233,10 @@ export function exportRow(r, t, fmt = {}) {
     r.key_algorithm || '', r.key_size ?? '', bucketLabel(r.key_bucket, t), r.signature_algorithm || '', hashLabel(r.sig_hash, t),
     (r.remnants || []).map((x) => t(`cinv.rem.${x}`)).join(', '), t(`cinv.pqc.${r.pqc}`), t(`cinv.cat.${r.category}`),
     t(`cinv.target.${r.category}`), r.migrate_by ? fmtDate(r.migrate_by) : '', r.not_after ? fmtDate(r.not_after) : '',
-    r.days_remaining ?? '', r.tls_version || '', yesNo(r.pfs), r.checked_at ? fmtDate(r.checked_at) : '',
+    r.days_remaining ?? '', r.tls_version || '', yesNo(r.pfs),
+    r.pq_key_exchange ? t(`cinv.pqKex.${r.pq_key_exchange}`) : '',
+    r.chrome_p256_ca ? t(`cinv.chromeP256.${r.chrome_p256_ca}`) : '',
+    r.checked_at ? fmtDate(r.checked_at) : '',
     t('cinv.factorsText', p.exposure ?? 0, p.strength ?? 0, p.renewal ?? 0, p.hndl ?? 0),
   ]
 }
