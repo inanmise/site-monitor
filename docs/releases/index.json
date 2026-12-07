@@ -1,9 +1,51 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-07T17:36:02Z",
+  "generatedAt": "2026-12-07T20:18:46Z",
   "repo": "inanmise/site-monitor",
-  "count": 888,
+  "count": 889,
   "releases": [
+    {
+      "version": "20.235.0",
+      "tag": "v20.235.0",
+      "releasedAt": "2026-12-07T20:18:25Z",
+      "commit": "0e35b17e238be6c23543f807c27a32209d0d4b6e",
+      "prevVersion": "20.234.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 1,
+        "docs": 0,
+        "other": 1
+      },
+      "changes": [
+        {
+          "type": "ci",
+          "scope": null,
+          "breaking": false,
+          "sha": "4c71a16d",
+          "subject": "E2E (1/4) zaman aşımı sonrası CI'ı yeniden tetikle"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "d7229a57",
+          "subject": "SSL karar kartında kuantum sonrası ve Chrome 2027 çipleri"
+        },
+        {
+          "type": "refactor",
+          "scope": null,
+          "breaking": false,
+          "sha": "11b70dad",
+          "subject": "/check proxy ve Coremetry bağlantıları statik (PublicCheckDefaults)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.234.0",
       "tag": "v20.234.0",
