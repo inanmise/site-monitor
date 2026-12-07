@@ -172,6 +172,7 @@ export function CertCheckDetail({ id, item, cmp, t, onDiagnose }) {
     [t('modal.serialNumber'), item.serial_number, true],
     [t('modal.fingerprint'), item.fingerprint, true],
     [t('certh.dTls'), [item.tls_version, item.cipher_suite].filter(Boolean).join(' · ')],
+    [t('certh.dPqKex'), item.pq_key_exchange ? t(`certh.pqKex.${item.pq_key_exchange}`) : null],
     [t('modal.chainStatus'), item.chain_status],
     [t('modal.revocationStatus'), item.revocation_status],
     [t('modal.trustStatus'), item.trust_status],

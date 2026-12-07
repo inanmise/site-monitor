@@ -61,7 +61,12 @@ public class AuthInterceptor implements HandlerInterceptor {
             // Merkezi izleme alarm akışı (2026-10-30, kullanıcı kararı: belirteç YOK): kurum içi izleme ekibi her dakika
             // oturumsuz çeker. Kapalıyken 404; IP izin listesi, kümede ortak oran sınırı ve her çağrının günlüğü
             // AlarmFeedController'da (çağrı günlüğü + denetim).
-            "/api/public/alarm-feed");
+            "/api/public/alarm-feed",
+            // Herkese açık SSL / TLS / PQC denetleyicisi (/check sayfası): yalnız public adlar, port 443, doğrulanan IP'ye
+            // sabit bağlantı, IP başına oran sınırı ve pod başına eşzamanlılık tavanı PublicTlsCheckController'da;
+            // hiçbir şey yazılmaz. Kapalıyken 404.
+            "/api/public/tls-check",
+            "/api/public/tls-check/config");
 
     /**
      * Nabız sinyali (2026-11-26): zamanlanmış işler oturumsuz {@code POST /api/public/heartbeat/<genel kimlik>[/start|/fail|/success]}

@@ -125,7 +125,38 @@ function leafOnly(data) {
  * <p>Dosyadan yüklenen sertifikada (`isUploadResult`) "Bağlantı" grubu ve alan adı eşleşmesi satırı YOKTUR (takip adı
  * bir host adı değil, el sıkışma yok); zincir / iptal metinleri dosyaya göre yazılır. Ağ sonucu birebir aynı.
  */
-export function buildSslGroups(data) {
+/** Sunucunun PQ anahtar değişimi hükmü → satır durumu (SUPPORTED → OK, NOT_SUPPORTED → WARN, diğer → UNKNOWN). */
+export function pqKexStatus(v) {
+  const s = String(v ?? '').trim().toUpperCase()
+  if (s === 'SUPPORTED') return ST.OK
+  if (s === 'NOT_SUPPORTED') return ST.WARN
+  return ST.UNKNOWN
+}
+
+/** Chrome'un P-256 CA kuralının yürürlük anı (sunucu da `chrome_p256_enforcement` ile gönderir). */
+export const CHROME_P256_ENFORCEMENT = '2027-03-15T00:00:00Z'
+
+/**
+ * Chrome 15 Mart 2027 satırı (sunucu: ChromeP256CaRule). Zincirde ECDSA P-256 anahtarlı CA varsa tarihten önce DİKKAT,
+ * sonra SORUN (Chrome tam sayfa uyarı gösterir); alan yoksa satır yok.
+ */
+export function chromeP256Row(d, now = Date.now()) {
+  const s = String(d?.chrome_p256_ca ?? '').trim().toUpperCase()
+  if (!s) return null
+  const when = Date.parse(d?.chrome_p256_enforcement || CHROME_P256_ENFORCEMENT)
+  const day = (d?.chrome_p256_enforcement || CHROME_P256_ENFORCEMENT).slice(0, 10)
+  if (s === 'AFFECTED') {
+    const cas = Array.isArray(d.chrome_p256_ca_subjects)
+      ? d.chrome_p256_ca_subjects.map((x) => parseDn(x).CN || x).join(', ') : ''
+    const after = Number.isFinite(when) && now >= when
+    return row('chromeP256', after ? ST.FAIL : ST.WARN, after ? 'sslv.chromeP256.fail' : 'sslv.chromeP256.warn',
+      [cas, day], { value: cas || null })
+  }
+  if (s === 'OK') return row('chromeP256', ST.OK, 'sslv.chromeP256.ok', [day])
+  return row('chromeP256', ST.UNKNOWN, 'sslv.chromeP256.unknown')
+}
+
+export function buildSslGroups(data, now = Date.now()) {
   const d = data || {}
   const a = d.assessment || {}
   const domain = d.domain || ''
@@ -151,6 +182,16 @@ export function buildSslGroups(data) {
 
   const pfs = a.pfs != null ? ruleStatus(a.pfs) : ST.UNKNOWN
   conn.push(row('pfs', pfs === ST.WARN ? ST.WARN : pfs, `sslv.pfs.${pfs === ST.WARN ? ST.UNKNOWN : pfs}`, [], { advice: true }))
+
+  // Kuantum sonrası hibrit anahtar değişimi (X25519MLKEM768) — sunucunun ayrı TLS 1.3 sondası (PqKeyExchangeProbe).
+  // Hüküm sunucudan; alan yoksa (eski sürüm, hafif kontrol, proxy yolu, sonda kapalı) satır HİÇ yok — karar sayıları
+  // bugünküyle aynı kalır. UNKNOWN yalnız sonda koşup hüküm veremediğinde görünür.
+  if (d.pq_key_exchange != null && d.pq_key_exchange !== '') {
+    const pq = pqKexStatus(d.pq_key_exchange)
+    conn.push(row('pqkex', pq, `sslv.pqkex.${pq}`, [], {
+      value: pq === ST.OK ? 'X25519MLKEM768' : null, mono: true, advice: pq === ST.WARN,
+    }))
+  }
 
   if (d.hsts === true) conn.push(row('hsts', ST.OK, 'sslv.hsts.ok', [], { advice: true }))
   else if (d.hsts === false) conn.push(row('hsts', ST.WARN, 'sslv.hsts.missing', [], { advice: true }))
@@ -193,6 +234,9 @@ export function buildSslGroups(data) {
   else if (cs === 'VALID' || cs === 'REVOKED') trust.push(row('chain', ST.OK, upload ? 'sslv.m.chain.ok' : 'sslv.chain.ok', [chainLen], { value: chainLen || null }))
   else trust.push(row('chain', ST.UNKNOWN, upload ? 'sslv.m.chain.unknown' : 'sslv.chain.unknown'))
 
+  const p256 = upload ? null : chromeP256Row(d, now)
+  if (p256) trust.push(p256)
+
   // İptal (2026-10-08): "bilinmiyor" NEDENİNE göre ayrılır. Sertifikada OCSP/CRL adresi yoksa denetlenecek bir şey
   // yoktur → bilgi satırı (INFO: sorun sayılmaz, "denetlenemedi" sayacına ve paydaya girmez); "OCSP/CRL hizmetine
   // ulaşılamadı" yalnız adres var ama yanıt alınamadıysa söylenir.
@@ -215,7 +259,7 @@ export function buildSslGroups(data) {
 }
 
 /** Hükmü sorun sırasına dizer: süre, hostname, güven, iptal, zincir, protokol, şifre, imza, anahtar. */
-const SEVERITY_ORDER = ['expiry', 'hostname', 'trust', 'revocation', 'chain', 'protocol', 'cipher', 'signature', 'key']
+const SEVERITY_ORDER = ['expiry', 'hostname', 'trust', 'revocation', 'chain', 'chromeP256', 'protocol', 'cipher', 'signature', 'key']
 const bySeverity = (a, b) => SEVERITY_ORDER.indexOf(a.key) - SEVERITY_ORDER.indexOf(b.key)
 
 /**

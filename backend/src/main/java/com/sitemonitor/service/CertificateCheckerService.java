@@ -73,6 +73,14 @@ public class CertificateCheckerService {
     @Value("${site.monitor.check.tls-mode:browser}")
     private String tlsMode;
 
+    /** Kuantum sonrası hibrit anahtar değişimi sondası ({@link com.sitemonitor.service.crypto.PqKeyExchangeProbe}).
+     *  Tam (hafif olmayan) ve doğrudan (proxy'siz) kontrolde koşar; false = hiç koşmaz, alan boş kalır. */
+    @Value("${site.monitor.check.pq-probe.enabled:true}")
+    private boolean pqProbeEnabled = true;
+
+    /** Sondanın bağlantı + okuma tavanı (ms); kontrol zaman aşımından uzun olmaz. */
+    private static final int PQ_PROBE_MAX_TIMEOUT_MS = 5_000;
+
     private static final String[] BROWSER_TLS_PROTOCOLS = { "TLSv1.2" };
     private static final String[] BROWSER_ALPN          = { "h2", "http/1.1" };
 
@@ -307,10 +315,22 @@ public class CertificateCheckerService {
      *  applied). {@code lightweight} skips chain/revocation/HSTS/DNS
      *  enrichment — used by connection diagnostics so probe combos don't pay
      *  OCSP/CRL/HEAD round-trips. */
-    record CheckOptions(boolean viaProxy, String tlsMode, int timeoutSeconds, boolean lightweight) {
+    /** Proxy ucu; {@code user} boşsa kimlik doğrulaması yok. */
+    public record ProxyEndpoint(String host, int port, String user, String pass) {
+        public ProxyEndpoint {
+            if (host == null || host.isBlank() || port <= 0 || port > 65535) throw new IllegalArgumentException("proxy");
+        }
+        @Override public String toString() { return "ProxyEndpoint[" + host + ":" + port + "]"; }   // parola log'a düşmez
+    }
 
-        CheckOptions withViaProxy(boolean v) { return new CheckOptions(v, tlsMode, timeoutSeconds, lightweight); }
-        CheckOptions withTlsMode(String m)   { return new CheckOptions(viaProxy, m, timeoutSeconds, lightweight); }
+    /** {@code proxy} null = sunucunun kendi proxy ayarı ({@code site.monitor.proxy.*}). */
+    record CheckOptions(boolean viaProxy, String tlsMode, int timeoutSeconds, boolean lightweight, ProxyEndpoint proxy) {
+        CheckOptions(boolean viaProxy, String tlsMode, int timeoutSeconds, boolean lightweight) {
+            this(viaProxy, tlsMode, timeoutSeconds, lightweight, null);
+        }
+
+        CheckOptions withViaProxy(boolean v) { return new CheckOptions(v, tlsMode, timeoutSeconds, lightweight, proxy); }
+        CheckOptions withTlsMode(String m)   { return new CheckOptions(viaProxy, m, timeoutSeconds, lightweight, proxy); }
 
         String describe() { return (viaProxy ? "proxy" : "direct") + "/" + tlsMode; }
     }
@@ -346,10 +366,50 @@ public class CertificateCheckerService {
         return result;
     }
 
+    /**
+     * Herkese açık TLS denetleyicisi ({@code PublicTlsCheckController}): ÖNCEDEN DOĞRULANMIŞ IP'lere sabitlenmiş, doğrudan
+     * (proxy'siz), tek denemeli tam kontrol. Ad burada YENİDEN çözülmez — doğrulama ile bağlantı arasında DNS yeniden
+     * bağlama (rebinding) ile iç adrese yönlendirme yapılamaz. SNI = {@code domain}. Hiçbir şey yazılmaz.
+     */
+    public Map<String, Object> checkPinned(String domain, int port, List<String> pinnedIps, String tlsModeOverride,
+                                           int timeoutSec) {
+        if (pinnedIps == null || pinnedIps.isEmpty()) throw new IllegalArgumentException("pinnedIps");
+        String mode = tlsModeOverride == null || tlsModeOverride.isBlank() ? tlsMode : tlsModeOverride;
+        CheckOptions opts = new CheckOptions(false, mode, Math.max(1, Math.min(timeoutSec, MAX_TIMEOUT_SECONDS)), false);
+        long startMs = System.currentTimeMillis();
+        Map<String, Object> result = doTryCheckOnce(domain, port, opts, startMs, List.copyOf(pinnedIps));
+        result.put("via", "direct");
+        result.put("tls_mode_used", opts.tlsMode());
+        result.put("elapsed_ms", System.currentTimeMillis() - startMs);
+        return result;
+    }
+
+    /**
+     * Herkese açık denetleyicinin PROXY yolu: verilen proxy ucu üzerinden ({@code CONNECT domain:port}, kimlik bilgisi
+     * YOK), tek deneme. Ad doğrulaması çağıranda yapılır; proxy kendi çözer ve kendi politikasını uygular.
+     */
+    public Map<String, Object> checkViaProxy(String domain, int port, ProxyEndpoint proxy, String tlsModeOverride,
+                                             int timeoutSec) {
+        if (proxy == null) throw new IllegalArgumentException("proxy");
+        String mode = tlsModeOverride == null || tlsModeOverride.isBlank() ? tlsMode : tlsModeOverride;
+        CheckOptions opts = new CheckOptions(true, mode, Math.max(1, Math.min(timeoutSec, MAX_TIMEOUT_SECONDS)), false, proxy);
+        long startMs = System.currentTimeMillis();
+        Map<String, Object> result = doTryCheckOnce(domain, port, opts, startMs, List.of());
+        result.put("via", "proxy");
+        result.put("tls_mode_used", opts.tlsMode());
+        result.put("elapsed_ms", System.currentTimeMillis() - startMs);
+        return result;
+    }
+
     private Map<String, Object> doTryCheckOnce(String domain, int port, CheckOptions opts, long startMs) {
+        return doTryCheckOnce(domain, port, opts, startMs, null);
+    }
+
+    private Map<String, Object> doTryCheckOnce(String domain, int port, CheckOptions opts, long startMs,
+                                               List<String> pinnedIps) {
         final boolean useProxy = opts.viaProxy();
         final int timeoutSec = opts.timeoutSeconds();
-        List<String> resolvedIps = resolveAllIps(domain);
+        List<String> resolvedIps = pinnedIps != null ? pinnedIps : resolveAllIps(domain);
         String stage = "tcp-connect";
         // Actual network route of this attempt (filled once TCP is established,
         // so handshake-stage failures still carry source/peer endpoints).
@@ -370,7 +430,8 @@ public class CertificateCheckerService {
             // Çok-A: hostname yerine çözümlenen IP'leri sırayla dene (split-VIP host'larda
             // yarısı yanlış IP'ye düşüp Connection refused almasın). SNI aşağıda domain'e set edilir.
             SSLSocket socket = useProxy
-                    ? openViaProxy(factory, domain, port, timeoutSec)
+                    ? (opts.proxy() != null ? openViaProxy(factory, domain, port, timeoutSec, opts.proxy())
+                                            : openViaProxy(factory, domain, port, timeoutSec))
                     : connectFirstReachable(factory, domain, port, timeoutSec, resolvedIps);
             try (socket) {
                 captureRoute(route, socket);
@@ -418,6 +479,15 @@ public class CertificateCheckerService {
                 // Tanılama/kök-neden için: anlaşılan cipher + ALPN (JDK TLS yığını farkı görünür olsun)
                 result.put("cipher_suite", socket.getSession().getCipherSuite());
                 result.put("alpn", socket.getApplicationProtocol());
+                // Kuantum sonrası hibrit anahtar değişimi: ana el sıkışması "browser" kipinde TLS 1.2'ye zorlandığı ve
+                // JSSE X25519MLKEM768 sunamadığı için AYRI ham bir TLS 1.3 sondası. Ana kontrolün ulaştığı IP'ye gider.
+                // Chrome 15 Mart 2027: zinciri ECDSA P-256 anahtarlı bir CA'ya çıkan sertifikaya güvenilmeyecek
+                // (tam sayfa uyarı). Sunulan CA sertifikaları + JDK güven deposundan bulunan kök değerlendirilir.
+                com.sitemonitor.service.crypto.ChromeP256CaRule.Result p256 =
+                        com.sitemonitor.service.crypto.ChromeP256CaRule.evaluate(peerCerts);
+                result.put("chrome_p256_ca", p256.status());
+                if (!p256.subjects().isEmpty()) result.put("chrome_p256_ca_subjects", p256.subjects());
+                result.put("pq_key_exchange", pqKeyExchange(opts.lightweight() || useProxy, route.get("peer_ip"), domain, port, timeoutSec));
 
                 String revocation = "UNKNOWN";
                 if (opts.lightweight()) {
@@ -590,6 +660,14 @@ public class CertificateCheckerService {
      *  Direct: peer = chosen target IP; proxy: peer = proxy IP (layered
      *  SSLSocket delegates to the underlying raw socket). Network admins use
      *  this to trace "from source_ip:port to peer_ip:port" through firewalls. */
+    /** PQ sondasının hükmü; koşmuyorsa (kapalı, hafif kontrol, proxy yolu) null. Hata fırlatmaz. */
+    String pqKeyExchange(boolean skip, Object peerIp, String domain, int port, int timeoutSec) {
+        if (!pqProbeEnabled || skip) return null;
+        int timeoutMs = Math.max(1_000, Math.min(PQ_PROBE_MAX_TIMEOUT_MS, timeoutSec * 1000));
+        String host = peerIp instanceof String s && !s.isBlank() ? s : domain;
+        return com.sitemonitor.service.crypto.PqKeyExchangeProbe.probe(host, domain, port, timeoutMs).name();
+    }
+
     private void captureRoute(Map<String, Object> route, Socket socket) {
         try {
             if (socket.getLocalAddress() != null && !socket.getLocalAddress().isAnyLocalAddress()) {
@@ -844,6 +922,15 @@ public class CertificateCheckerService {
      *  response (status line + headers) so the caller's WARN/error log
      *  carries enough context. */
     private SSLSocket openViaProxy(SSLSocketFactory factory, String domain, int port, int timeoutSec) throws IOException {
+        return openViaProxy(factory, domain, port, timeoutSec, new ProxyEndpoint(proxyHost, proxyPort, proxyUser, proxyPass));
+    }
+
+    /** Proxy tüneli belirli bir uca: sunucunun kendi proxy ayarı ya da public denetleyicinin ayrı proxy'si (kimlik bilgisi YOK). */
+    private SSLSocket openViaProxy(SSLSocketFactory factory, String domain, int port, int timeoutSec, ProxyEndpoint p) throws IOException {
+        final String proxyHost = p.host();
+        final int proxyPort = p.port();
+        final String proxyUser = p.user();
+        final String proxyPass = p.pass();
         boolean authOn = proxyUser != null && !proxyUser.isBlank();
         log.info("[cert-proxy] step=open-tunnel domain={} port={} proxy={}:{} auth={} noProxy='{}' timeoutSec={}",
                 domain, port, proxyHost, proxyPort,

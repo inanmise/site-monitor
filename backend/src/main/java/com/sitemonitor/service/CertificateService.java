@@ -128,6 +128,7 @@ public class CertificateService {
             check.setSerialNumber((String) result.get("serial_number"));
             check.setTlsVersion((String) result.get("tls_version"));
             check.setCipherSuite((String) result.get("cipher_suite"));
+            check.setPqKeyExchange(textOrNull(result.get("pq_key_exchange")));
             check.setSignatureAlgorithm((String) result.get("signature_algorithm"));
             check.setPublicKeyAlgorithm((String) result.get("public_key_algorithm"));
             check.setPublicKeySize(toInt(result.get("public_key_size")));
@@ -196,6 +197,7 @@ public class CertificateService {
             // kontrol listesi bunlar olmadan protokol/PFS satırı üretemiyordu.
             latest.setTlsVersion((String) result.get("tls_version"));
             latest.setCipherSuite((String) result.get("cipher_suite"));
+            latest.setPqKeyExchange(textOrNull(result.get("pq_key_exchange")));
             // TOFU pin: ilk görüşte sabitle, değiştiği anda yenisini sabitle ve değişimi kaydet.
             // SAN listesi ayrıca geçilir: pin, sunulan sertifikanın bu host için KABUL EDİLEBİLİR
             // olmasına bağlı (aşağıya bakın) ve hüküm SAN + trust_status'tan çıkıyor.
@@ -1772,6 +1774,7 @@ public class CertificateService {
                 checkerService.deserializeSan(c.getKeyUsage()),
                 checkerService.deserializeSan(c.getExtKeyUsage()))
                 .applyTls(c.getTlsVersion(), c.getCipherSuite())
+                .applyPqKeyExchange(c.getPqKeyExchange())
                 .applyRevocation(c.getRevocationReason(), c.getRevocationDetail());
     }
 
