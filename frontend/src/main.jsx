@@ -2,6 +2,7 @@ import React, { lazy, Suspense } from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App.jsx'
 import { isKnownAppPath } from './utils/appRoutes.js'
+import { isPublicCheckPath } from './pages/publicTlsCheckModel.js'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
 import { DialogProvider } from './components/ui/Dialog.jsx'
 import { ToastProvider } from './components/ui/Toast.jsx'
@@ -29,11 +30,14 @@ preloadStoredLanguage()
 // kabuğu HTTP 404 ile döndürür. O durumda App (ve oturum açılışı /api/me) HİÇ başlamaz — herkese açık 404 sayfası çizilir.
 // Sayfa tembel parça: normal açılışta indirilmez.
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage.jsx'))
-const unknownPath = !isKnownAppPath(window.location.pathname)
+// Herkese açık SSL / TLS / PQC denetleyicisi (/check): oturum İSTEMEZ, uygulama kabuğu (App) ve /me hiç yüklenmez.
+const PublicTlsCheckPage = lazy(() => import('./pages/PublicTlsCheckPage.jsx'))
+const publicCheck = isPublicCheckPath(window.location.pathname)
+const unknownPath = !publicCheck && !isKnownAppPath(window.location.pathname)
 
 // Açılış ön isteği (2026-11-06, performans — PF4 Y3a): `/api/branding` ve (bilinen yolda, bekleyen çıkış yoksa) `/api/me` ilk
 // çizimden ÖNCE başlar — sözlük parçası inerken bekleme yapmasınlar. BrandingProvider ve App aynı sözü alır (tek istek).
-startBootPrefetch({ me: !unknownPath && !isLogoutPending() })
+startBootPrefetch({ me: !publicCheck && !unknownPath && !isLogoutPending() })
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
@@ -50,9 +54,11 @@ ReactDOM.createRoot(document.getElementById('root')).render(
               {/* Duyuru şeridi App'in İÇİNDE (içerik kolonunda) render edilir — burada olduğunda
                   tüm viewport'u kaplayıp sol menüdeki logonun üstüne çıkıyordu. */}
               <ErrorBoundary>
-                {unknownPath
-                  ? <Suspense fallback={null}><NotFoundPage /></Suspense>
-                  : <App />}
+                {publicCheck
+                  ? <Suspense fallback={null}><PublicTlsCheckPage /></Suspense>
+                  : unknownPath
+                    ? <Suspense fallback={null}><NotFoundPage /></Suspense>
+                    : <App />}
               </ErrorBoundary>
             </DialogProvider>
           </ToastProvider>

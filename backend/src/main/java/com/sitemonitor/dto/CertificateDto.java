@@ -135,6 +135,20 @@ public class CertificateDto {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private java.util.Map<String, Object> tlsAssessment;
 
+    /**
+     * Kuantum sonrası hibrit anahtar değişimi (X25519MLKEM768) sondasının hükmü: SUPPORTED / NOT_SUPPORTED / UNKNOWN.
+     * Yalnız /history yolu ({@link #applyPqKeyExchange}); ölçülmediyse null → yazılmaz.
+     */
+    @JsonProperty("pq_key_exchange")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String pqKeyExchange;
+
+    /** PQ anahtar değişimi hükmünü yazar (yalnız /history yolu). Boş değer null kalır. */
+    public CertificateDto applyPqKeyExchange(String value) {
+        this.pqKeyExchange = value == null || value.isBlank() ? null : value.trim();
+        return this;
+    }
+
     /** TLS sürümü + şifre takımı + hükmü yazar (yalnız /history yolu). Boş değer null kalır. */
     public CertificateDto applyTls(String version, String cipher) {
         this.tlsVersion = version == null || version.isBlank() ? null : version.trim();

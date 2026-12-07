@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   ST, parseDn, colonHex, prettyTls, hostnameStatus, buildSslGroups, buildVerdict, buildChain, buildConnectionError,
-  entryChainData, isUploadResult,
+  entryChainData, isUploadResult, pqKexStatus,
 } from '../components/certmodal/sslModel.js'
 import { healthyPreview, uploadPreview } from './helpers/sslPreviewFixture.js'
 
@@ -216,5 +216,45 @@ describe('buildConnectionError', () => {
     expect(e).toMatchObject({ classKey: 'sslv.err.class.NETWORK', stage: 'tcp-connect', attempts: 2 })
     expect(e.ips).toEqual(['203.0.113.7', '203.0.113.8'])
     expect(buildConnectionError({ error_class: 'WEIRD' }).classKey).toBe('sslv.err.class.UNKNOWN')
+  })
+})
+
+describe('kuantum sonrası anahtar değişimi satırı (pq_key_exchange)', () => {
+  it('sunucu hükmünü satır durumuna çevirir', () => {
+    expect(pqKexStatus('SUPPORTED')).toBe(ST.OK)
+    expect(pqKexStatus('not_supported')).toBe(ST.WARN)
+    expect(pqKexStatus('UNKNOWN')).toBe(ST.UNKNOWN)
+    expect(pqKexStatus(undefined)).toBe(ST.UNKNOWN)
+  })
+
+  it('destek → OK satırı grup adıyla; yok → öneri; UNKNOWN → değerlendirilemedi; alan yoksa satır yok', () => {
+    const ok = rowOf(buildSslGroups({ ...healthyPreview, pq_key_exchange: 'SUPPORTED' }), 'pqkex')
+    expect(ok.status).toBe(ST.OK)
+    expect(ok.value).toBe('X25519MLKEM768')
+    const no = buildSslGroups({ ...healthyPreview, pq_key_exchange: 'NOT_SUPPORTED' })
+    expect(rowOf(no, 'pqkex').status).toBe(ST.WARN)
+    expect(buildVerdict(no).advice.map((r) => r.key)).toContain('pqkex')
+    expect(rowOf(buildSslGroups({ ...healthyPreview, pq_key_exchange: 'UNKNOWN' }), 'pqkex').status).toBe(ST.UNKNOWN)
+    expect(rowOf(buildSslGroups(healthyPreview), 'pqkex')).toBeUndefined()
+  })
+})
+
+describe('Chrome 15 Mart 2027 P-256 CA satırı (chrome_p256_ca)', () => {
+  const before = Date.parse('2027-01-01T00:00:00Z')
+  const after = Date.parse('2027-03-15T00:00:01Z')
+  const affected = { ...healthyPreview, chrome_p256_ca: 'AFFECTED', chrome_p256_ca_subjects: ['CN=WE2,O=Example Trust,C=US'] }
+
+  it('tarihten önce DİKKAT (öneri değil, hükmü etkiler), sonra SORUN; CA adı CN ile', () => {
+    const w = rowOf(buildSslGroups(affected, before), 'chromeP256')
+    expect(w).toMatchObject({ status: ST.WARN, textKey: 'sslv.chromeP256.warn', value: 'WE2' })
+    expect(w.args).toEqual(['WE2', '2027-03-15'])
+    expect(buildVerdict(buildSslGroups(affected, before)).tone).toBe(ST.WARN)
+    expect(rowOf(buildSslGroups(affected, after), 'chromeP256').status).toBe(ST.FAIL)
+  })
+
+  it('OK / UNKNOWN; alan yoksa satır yok', () => {
+    expect(rowOf(buildSslGroups({ ...healthyPreview, chrome_p256_ca: 'OK' }, before), 'chromeP256').status).toBe(ST.OK)
+    expect(rowOf(buildSslGroups({ ...healthyPreview, chrome_p256_ca: 'UNKNOWN' }, before), 'chromeP256').status).toBe(ST.UNKNOWN)
+    expect(rowOf(buildSslGroups(healthyPreview, before), 'chromeP256')).toBeUndefined()
   })
 })
