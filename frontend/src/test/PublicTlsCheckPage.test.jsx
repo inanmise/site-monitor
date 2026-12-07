@@ -93,6 +93,8 @@ describe('PublicTlsCheckPage', () => {
     fireEvent.click(container.querySelector('[data-slot="pcheck-submit"]'))
     await waitFor(() => expect(container.querySelector('[data-slot="ssl-panel"]')).not.toBeNull())
     expect(window.location.search).toBe('?host=example.com')
+    // PQ sonucu kafada çip olarak (ayrıntı satırına inmeden görünür)
+    expect(container.querySelector('[data-slot="ssl-fact-pq"]').dataset.status).toBe('ok')
     expect(fetchSpy.mock.calls.some(([u]) => String(u).startsWith(`${PUBLIC_CHECK_API}?host=example.com`))).toBe(true)
   })
 
