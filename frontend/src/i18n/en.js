@@ -4277,7 +4277,7 @@ export const EN = {
   'pcheck.submit': 'Check',
   'pcheck.checking': 'Checking…',
   'pcheck.note': 'Domain names are checked on port 443 — internal addresses too. Nothing is stored.',
-  'pcheck.errorTitle': "Couldn't check",
+  'pcheck.errorTitle': "This address couldn't be checked — see the reason below",
   'pcheck.login': 'Sign in to {0}',
   'pcheck.proxy': 'Try through the proxy',
   'pcheck.apm.title': '{0} — our in-house APM built on OpenTelemetry',

@@ -4281,7 +4281,7 @@ export const TR = {
   'pcheck.submit': 'Denetle',
   'pcheck.checking': 'Denetleniyor…',
   'pcheck.note': 'Alan adları 443 portunda denetlenir — iç adresler de. Hiçbir şey kaydedilmez.',
-  'pcheck.errorTitle': 'Denetlenemedi',
+  'pcheck.errorTitle': 'Bu adres denetlenemedi — nedeni aşağıda',
   'pcheck.login': '{0} girişi',
   'pcheck.proxy': 'Proxy üzerinden dene',
   'pcheck.apm.title': '{0} — OpenTelemetry tabanlı kurum içi APM çözümümüz',
