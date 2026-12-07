@@ -176,6 +176,17 @@ class PublicTlsCheckControllerTest {
         assertThat(c.config().getStatusCode().value()).isEqualTo(404);
     }
 
+    @Test
+    @DisplayName("Statik varsayılanlar (PublicCheckDefaults) geçerli: proxy ucu çözülür, iki şerit bağlantısı, ürün adı")
+    void staticDefaultsAreWired() {
+        PublicTlsCheckController c = controller(mock(CertificateCheckerService.class), "93.184.215.14");
+        assertThat(c.proxyUrl).isEqualTo(PublicCheckDefaults.PROXY_URL);
+        assertThat(PublicTlsCheckController.proxyEndpoint(PublicCheckDefaults.PROXY_URL)).isNotNull();
+        assertThat(PublicTlsCheckController.parseLinks(PublicCheckDefaults.APM_LINKS)).hasSize(2);
+        @SuppressWarnings("unchecked") Map<String, Object> data = (Map<String, Object>) c.config().getBody().get("data");
+        assertThat(data).containsEntry("proxy_available", true).containsEntry("apm_name", PublicCheckDefaults.APM_NAME);
+    }
+
     private static PublicTlsCheckController controller(CertificateCheckerService checker, String... ips) {
         return new PublicTlsCheckController(checker, null, 8) {
             @Override

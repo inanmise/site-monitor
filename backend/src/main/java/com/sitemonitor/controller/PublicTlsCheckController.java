@@ -95,20 +95,17 @@ public class PublicTlsCheckController {
     boolean allowInternal = true;
 
     /**
-     * "Proxy üzerinden dene" seçeneğinin proxy'si ({@code http://host:port}); boş = seçenek yok. Adres ZİYARETÇİDEN
+     * "Proxy üzerinden dene" seçeneğinin proxy'si ({@code http://host:port}; statik, {@link PublicCheckDefaults}). Adres ZİYARETÇİDEN
      * ALINMAZ (oturumsuz sayfada serbest proxy adresi sunucuya rastgele iç adrese bağlantı açtırırdı) — yalnız bu ayar.
      * Kimlik bilgisi gönderilmez (sunucunun kendi {@code site.monitor.proxy.*} ayarından bağımsız).
      */
-    @Value("${site.monitor.public-check.proxy:}")
-    String proxyUrl = "";
+    String proxyUrl = PublicCheckDefaults.PROXY_URL;
 
     /** Bilgi şeridindeki bağlantılar: {@code Etiket|https://adres} virgülle; ilki öne çıkan (varsayılan) adres. */
-    @Value("${site.monitor.public-check.apm-links:}")
-    String apmLinks = "";
+    String apmLinks = PublicCheckDefaults.APM_LINKS;
 
     /** Bilgi şeridi başlığındaki ürün adı (ortamsız; ör. "Coremetry"). */
-    @Value("${site.monitor.public-check.apm-name:Coremetry}")
-    String apmName = "Coremetry";
+    String apmName = PublicCheckDefaults.APM_NAME;
 
     private final Semaphore concurrency;
 
