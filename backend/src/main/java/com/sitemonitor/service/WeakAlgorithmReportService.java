@@ -82,7 +82,10 @@ public class WeakAlgorithmReportService {
             new String[] {"trust.untrusted", "HIGH"},
             new String[] {"revocation.revoked", "CRITICAL"},
             new String[] {"revocation.nourl", "MEDIUM"},
-            new String[] {"intermediate.expiring", "MEDIUM"});
+            new String[] {"intermediate.expiring", "MEDIUM"},
+            // 2026-12-07: Chrome 15 Mart 2027'den itibaren zinciri ECDSA P-256 anahtarlı CA'ya dayanan sertifikaya güvenmez
+            // (tam sayfa uyarı) — ChromeP256CaRule; sertifika o tarihten önce P-256 olmayan bir CA'dan yenilenmeli.
+            new String[] {"chain.p256ca", "HIGH"});
 
     private final LatestCheckRepository latestCheckRepo;
     private final CertificateInventoryRepository inventoryRepo;
@@ -279,6 +282,9 @@ public class WeakAlgorithmReportService {
                     && !isBlank(lc.getSignatureAlgorithm())) chainFindings.add("revocation.nourl");
             Integer idays = lc.getIntermediateDaysRemaining();
             if (idays != null && idays <= INTERMEDIATE_WARN_DAYS) chainFindings.add("intermediate.expiring");
+            if (com.sitemonitor.service.crypto.ChromeP256CaRule.AFFECTED.equalsIgnoreCase(trimOrEmpty(lc.getChromeP256Ca()))) {
+                chainFindings.add("chain.p256ca");
+            }
             if (!chainFindings.isEmpty()) {
                 Map<String, Object> row = baseRow(lc, inv, teams);
                 row.put("findings", chainFindings);
@@ -655,4 +661,9 @@ public class WeakAlgorithmReportService {
         try { return Instant.parse(iso.endsWith("Z") ? iso : iso + "Z"); }
         catch (Exception e) { return null; }
     }
+
+    private static String trimOrEmpty(String s) {
+        return s == null ? "" : s.trim();
+    }
+
 }

@@ -28,7 +28,7 @@ import { cn } from '@/lib/utils'
  * Test kancaları: kök `data-slot="cert-extras"`, kutular `cert-extras-health` / `cert-extras-alerts` (`data-tone`,
  * `data-acked`), bulgular `cert-extras-findings`, erişilebilirlik `cert-extras-uptime`, mini grafik `cert-extras-spark`.
  */
-const HF_KEYS = ['revocation', 'trust', 'sanMatch', 'chain', 'signature', 'keySize', 'intermediate', 'pinnedFingerprint', 'protocol', 'cipher', 'pfs', 'hsts', 'mixedContent']
+const HF_KEYS = ['revocation', 'trust', 'sanMatch', 'chain', 'signature', 'keySize', 'intermediate', 'pinnedFingerprint', 'protocol', 'cipher', 'pfs', 'hsts', 'mixedContent', 'chromeP256']
 const CRITICAL_HF = new Set(['revocation', 'trust', 'sanMatch', 'chain'])
 /** Alarm seviyesi → ton. */
 const LEVEL_TONE = { critical: 'bad', high: 'high', warning: 'warn', medium: 'warn', low: 'info', info: 'info' }

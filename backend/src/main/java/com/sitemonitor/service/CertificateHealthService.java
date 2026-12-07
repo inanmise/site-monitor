@@ -45,7 +45,7 @@ public class CertificateHealthService {
      * <p>Her anahtar HER değerlendirmede üretilir — satırın "uygulanamaz" hâli yoktur.
      */
     public static final List<String> ROW_KEYS = List.of(
-            "expiry", "revocation", "chain", "trust", "signature", "keySize", "intermediate",
+            "expiry", "revocation", "chain", "chromeP256", "trust", "signature", "keySize", "intermediate",
             "sanMatch", "pinnedFingerprint", "protocol", "cipher", "pfs", "hsts", "mixedContent");
 
 
@@ -119,6 +119,7 @@ public class CertificateHealthService {
         rows.add(expiryRow(lc, warn, crit));
         rows.add(revocationRow(lc));
         rows.add(chainRow(lc));
+        rows.add(manual ? manualNa("chromeP256", GROUP_CERTIFICATE) : chromeP256Row(lc));
         rows.add(trustRow(lc));
         rows.add(signatureRow(lc));
         rows.add(keySizeRow(lc));
@@ -462,6 +463,30 @@ public class CertificateHealthService {
         return new HealthRow("cipher", GROUP_TRANSPORT, st, valueKey,
                 tier == CertificateHealthRules.CipherTier.UNKNOWN ? List.of() : List.of(str(suite)),
                 action, List.of(), ev);
+    }
+
+    /**
+     * Chrome 15 Mart 2027 P-256 CA kuralı ({@code ChromeP256CaRule}). Etkilenen zincir tarihten önce WARN, sonra FAIL
+     * (Chrome tam sayfa uyarı gösterir); ölçülmemiş (eski kayıt) UNKNOWN — sayıma girmez.
+     */
+    private HealthRow chromeP256Row(LatestCheck lc) {
+        return chromeP256Row(lc.getChromeP256Ca(), lc.getChromeP256CaSubjects(), java.time.Instant.now());
+    }
+
+    static HealthRow chromeP256Row(String status, String subjectLines, java.time.Instant now) {
+        String s = status == null ? "" : status.trim().toUpperCase(java.util.Locale.ROOT);
+        String day = com.sitemonitor.service.crypto.ChromeP256CaRule.ENFORCEMENT.toString().substring(0, 10);
+        Map<String, Object> ev = ev("chrome_p256_ca", status, "subjects", subjectLines);
+        if (com.sitemonitor.service.crypto.ChromeP256CaRule.AFFECTED.equals(s)) {
+            boolean after = !now.isBefore(com.sitemonitor.service.crypto.ChromeP256CaRule.ENFORCEMENT);
+            String cas = subjectLines == null ? "" : String.join(", ", subjectLines.split("\n"));
+            return new HealthRow("chromeP256", GROUP_CERTIFICATE, after ? Status.FAIL : Status.WARN,
+                    after ? "p256Distrusted" : "p256Affected", List.of(cas, day), "replaceP256Ca", List.of(day), ev);
+        }
+        if (com.sitemonitor.service.crypto.ChromeP256CaRule.OK.equals(s)) {
+            return new HealthRow("chromeP256", GROUP_CERTIFICATE, Status.OK, "p256NotAffected", List.of(day), "none", List.of(), ev);
+        }
+        return new HealthRow("chromeP256", GROUP_CERTIFICATE, Status.UNKNOWN, "unverified", List.of(), "runCheck", List.of(), ev);
     }
 
     private HealthRow pfsRow(LatestCheck lc) {

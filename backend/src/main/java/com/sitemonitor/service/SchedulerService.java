@@ -998,6 +998,11 @@ public class SchedulerService {
         // Kuantum sonrası hibrit anahtar değişimi sondası (X25519MLKEM768): SUPPORTED / NOT_SUPPORTED / UNKNOWN.
         patch("ALTER TABLE latest_checks ADD COLUMN pq_key_exchange VARCHAR(16)");
         patch("ALTER TABLE certificate_checks ADD COLUMN pq_key_exchange VARCHAR(16)");
+        // Chrome 15 Mart 2027 P-256 CA kuralı (AFFECTED / OK / UNKNOWN) + etkilenen CA adları.
+        patch("ALTER TABLE latest_checks ADD COLUMN chrome_p256_ca VARCHAR(16)");
+        patch("ALTER TABLE latest_checks ADD COLUMN chrome_p256_ca_subjects TEXT");
+        patch("ALTER TABLE certificate_checks ADD COLUMN chrome_p256_ca VARCHAR(16)");
+        patch("ALTER TABLE certificate_checks ADD COLUMN chrome_p256_ca_subjects TEXT");
         // Uygulama katmanı satırları (istemli koşar, sonucu tarihiyle saklanır).
         patch("ALTER TABLE latest_checks ADD COLUMN mixed_content_status TEXT");
         patch("ALTER TABLE latest_checks ADD COLUMN mixed_content_at TEXT");

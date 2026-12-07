@@ -41,7 +41,8 @@ import { api } from '../api/client'
 import WeakAlgorithmReport from '../components/admin/WeakAlgorithmReport.jsx'
 
 const RULES = ['sig.md5', 'sig.sha1', 'key.rsa1024', 'key.rsa2048', 'key.ec192', 'key.ec256', 'tls.legacy', 'cipher.weak',
-  'cipher.cbc', 'pfs.none', 'chain.broken', 'trust.untrusted', 'revocation.revoked', 'revocation.nourl', 'intermediate.expiring']
+  'cipher.cbc', 'pfs.none', 'chain.broken', 'trust.untrusted', 'revocation.revoked', 'revocation.nourl', 'intermediate.expiring',
+  'chain.p256ca']
   .map(key => ({ key, severity: 'HIGH', matched: 0 }))
 
 function series(n = 30) { return Array.from({ length: n }, (_, i) => ({ day: `2026-08-${String(i + 1).padStart(2, '0')}`, weak: i === 5 ? 1 : 0 })) }
