@@ -280,6 +280,9 @@ public class CryptoInventoryService {
         row.put("tls_version", blankToNull(tlsVersion));
         row.put("cipher_suite", blankToNull(cipher));
         row.put("pfs", pfs);
+        // Kuantum sonrası hibrit anahtar değişimi (X25519MLKEM768) — "bugün kaydet, yarın çöz" riskine karşı oturum
+        // anahtarı korumalı mı? Sertifika PQC hükmünden (pqc) bağımsız; ölçülmediyse null.
+        row.put("pq_key_exchange", manual || lc == null ? null : blankToNull(lc.getPqKeyExchange()));
         row.put("not_after", blankToNull(notAfter));
         row.put("days_remaining", days);
         row.put("checked_at", lc != null ? lc.getCheckedAt() : (v != null ? v.getUploadedAt() : null));

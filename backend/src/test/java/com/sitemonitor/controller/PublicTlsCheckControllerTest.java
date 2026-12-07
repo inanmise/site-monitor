@@ -1,0 +1,189 @@
+package com.sitemonitor.controller;
+
+import com.sitemonitor.service.CertificateCheckerService;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
+
+import java.net.InetAddress;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@DisplayName("PublicTlsCheckController — oturumsuz SSL / TLS / PQC denetleyicisi")
+class PublicTlsCheckControllerTest {
+
+    @Test
+    @DisplayName("normalizeHost: URL / büyük harf / sondaki nokta / IDN kabul; IP, port, çöp red")
+    void normalizeHost() {
+        assertThat(PublicTlsCheckController.normalizeHost(" Example.COM. ")).isEqualTo("example.com");
+        assertThat(PublicTlsCheckController.normalizeHost("https://www.example.com/a?b=1")).isEqualTo("www.example.com");
+        assertThat(PublicTlsCheckController.normalizeHost("example.com/path")).isEqualTo("example.com");
+        assertThat(PublicTlsCheckController.normalizeHost("bücher.example")).isEqualTo("xn--bcher-kva.example");
+        assertThat(PublicTlsCheckController.normalizeHost("10.0.0.1")).isNull();
+        assertThat(PublicTlsCheckController.normalizeHost("example.com:8443")).isNull();
+        assertThat(PublicTlsCheckController.normalizeHost("[::1]")).isNull();
+        assertThat(PublicTlsCheckController.normalizeHost("localhost")).isNull();
+        assertThat(PublicTlsCheckController.normalizeHost("bad_host.example")).isNull();
+        assertThat(PublicTlsCheckController.normalizeHost("")).isNull();
+        assertThat(PublicTlsCheckController.normalizeHost(null)).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",
+            "0.0.0.0", "192.0.2.1", "198.18.0.1", "240.0.0.1", "224.0.0.1", "::1", "fe80::1", "fd00::1",
+            "::ffff:10.0.0.1", "64:ff9b::a00:1", "2002:a00:1::1", "2001:db8::1"})
+    @DisplayName("public olmayan adresler reddedilir")
+    void nonPublic(String ip) throws Exception {
+        assertThat(PublicTlsCheckController.nonPublicReason(InetAddress.getByName(ip))).isNotNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1.1.1.1", "142.250.0.1", "2606:4700::1111"})
+    @DisplayName("public adresler geçer")
+    void isPublic(String ip) throws Exception {
+        assertThat(PublicTlsCheckController.nonPublicReason(InetAddress.getByName(ip))).isNull();
+    }
+
+    @Test
+    @DisplayName("Public ad → doğrulanan IP'ye sabit, port 443, 'default' TLS; yanıt yalnız izinli alanlar + değerlendirme")
+    void happyPath() {
+        CertificateCheckerService checker = mock(CertificateCheckerService.class);
+        Map<String, Object> raw = new LinkedHashMap<>();
+        raw.put("status", "ok");
+        raw.put("tls_version", "TLSv1.3");
+        raw.put("cipher_suite", "TLS_AES_128_GCM_SHA256");
+        raw.put("san", List.of("example.com"));
+        raw.put("pq_key_exchange", "SUPPORTED");
+        raw.put("chrome_p256_ca", "OK");
+        raw.put("source_ip", "10.9.9.9");          // iç ayrıntı — dışarı çıkmamalı
+        raw.put("source_port", 51234);
+        when(checker.checkPinned(eq("example.com"), eq(443), any(), eq("default"), anyInt())).thenReturn(raw);
+        PublicTlsCheckController c = controller(checker, "93.184.215.14");
+
+        ResponseEntity<Map<String, Object>> r = c.check("https://example.com/", null, new MockHttpServletRequest());
+
+        assertThat(r.getStatusCode().value()).isEqualTo(200);
+        @SuppressWarnings("unchecked") Map<String, Object> data = (Map<String, Object>) r.getBody().get("data");
+        assertThat(data).containsEntry("domain", "example.com").containsEntry("port", 443)
+                .containsEntry("pq_key_exchange", "SUPPORTED").containsKey("assessment")
+                .doesNotContainKeys("source_ip", "source_port");
+        verify(checker).checkPinned(eq("example.com"), eq(443), eq(List.of("93.184.215.14")), eq("default"), anyInt());
+    }
+
+    @Test
+    @DisplayName("allow-internal açık (varsayılan): iç adres denetlenir; loopback / metadata yine 403")
+    void internalAllowedByDefault() {
+        CertificateCheckerService checker = mock(CertificateCheckerService.class);
+        when(checker.checkPinned(anyString(), anyInt(), any(), any(), anyInt())).thenReturn(new LinkedHashMap<>(Map.of("status", "ok")));
+        assertThat(controller(checker, "10.0.0.5").check("app.example.test", null, new MockHttpServletRequest())
+                .getStatusCode().value()).isEqualTo(200);
+        verify(checker).checkPinned(eq("app.example.test"), eq(443), eq(List.of("10.0.0.5")), eq("default"), anyInt());
+        assertThat(controller(checker, "127.0.0.1").check("app.example.test", null, new MockHttpServletRequest())
+                .getStatusCode().value()).isEqualTo(403);
+        assertThat(controller(checker, "10.0.0.5", "169.254.169.254").check("app.example.test", null, new MockHttpServletRequest())
+                .getStatusCode().value()).isEqualTo(403);
+    }
+
+    @Test
+    @DisplayName("allow-internal kapalı: ad iç adrese çözülüyorsa 403, bağlantı AÇILMAZ (tek bir iç adres yeter)")
+    void internalResolutionRejected() {
+        CertificateCheckerService checker = mock(CertificateCheckerService.class);
+        PublicTlsCheckController c = controller(checker, "93.184.215.14", "10.0.0.5");
+        c.allowInternal = false;
+        ResponseEntity<Map<String, Object>> r = c.check("example.com", null, new MockHttpServletRequest());
+        assertThat(r.getStatusCode().value()).isEqualTo(403);
+        assertThat(r.getBody()).containsEntry("code", "NOT_PUBLIC");
+        verify(checker, never()).checkPinned(anyString(), anyInt(), any(), any(), anyInt());
+    }
+
+    @Test
+    @DisplayName("Geçersiz girdi 400; kapalıyken 404")
+    void invalidAndDisabled() {
+        CertificateCheckerService checker = mock(CertificateCheckerService.class);
+        PublicTlsCheckController c = controller(checker, "93.184.215.14");
+        assertThat(c.check("10.0.0.1", null, new MockHttpServletRequest()).getStatusCode().value()).isEqualTo(400);
+        c.enabled = false;
+        assertThat(c.check("example.com", null, new MockHttpServletRequest()).getStatusCode().value()).isEqualTo(404);
+        verify(checker, never()).checkPinned(anyString(), anyInt(), any(), any(), anyInt());
+    }
+
+    @Test
+    @DisplayName("Proxy: yalnız ayarlı proxy (ziyaretçi adres veremez), kimliksiz; ad yerelde çözülemezse proxy'ye adla gider")
+    void proxyPath() {
+        CertificateCheckerService checker = mock(CertificateCheckerService.class);
+        Map<String, Object> raw = new LinkedHashMap<>(Map.of("status", "ok", "tls_version", "TLSv1.3"));
+        when(checker.checkViaProxy(eq("example.com"), eq(443), any(), eq("default"), anyInt())).thenReturn(raw);
+        PublicTlsCheckController c = new PublicTlsCheckController(checker, null, 8) {
+            @Override
+            InetAddress[] resolve(String host) throws java.net.UnknownHostException {
+                throw new java.net.UnknownHostException(host);
+            }
+        };
+        c.proxyUrl = "http://proxy.example.test:8080";
+        ResponseEntity<Map<String, Object>> r = c.check("example.com", "1", new MockHttpServletRequest());
+        assertThat(r.getStatusCode().value()).isEqualTo(200);
+        @SuppressWarnings("unchecked") Map<String, Object> data = (Map<String, Object>) r.getBody().get("data");
+        assertThat(data).containsEntry("via", "proxy").doesNotContainKey("resolved_ip");
+        verify(checker).checkViaProxy(eq("example.com"), eq(443),
+                eq(new CertificateCheckerService.ProxyEndpoint("proxy.example.test", 8080, null, null)), eq("default"), anyInt());
+        verify(checker, never()).checkPinned(anyString(), anyInt(), any(), any(), anyInt());
+        // doğrudan yolda çözülemeyen ad denetlenmez
+        assertThat(c.check("example.com", null, new MockHttpServletRequest()).getStatusCode().value()).isEqualTo(422);
+    }
+
+    @Test
+    @DisplayName("allow-internal kapalıyken proxy kipinde de iç adres 403; proxy ayarı yoksa seçenek reddedilir")
+    void proxyStillRejectsInternalAndNeedsConfig() {
+        CertificateCheckerService checker = mock(CertificateCheckerService.class);
+        PublicTlsCheckController c = controller(checker, "10.0.0.5");
+        c.allowInternal = false;
+        c.proxyUrl = "http://proxy.example.test:8080";
+        assertThat(c.check("example.com", "1", new MockHttpServletRequest()).getStatusCode().value()).isEqualTo(403);
+        c.proxyUrl = "";
+        assertThat(c.check("example.com", "1", new MockHttpServletRequest()).getBody()).containsEntry("code", "PROXY_UNAVAILABLE");
+        verify(checker, never()).checkViaProxy(anyString(), anyInt(), any(), any(), anyInt());
+    }
+
+    @Test
+    @DisplayName("config: proxy adresi ve bilgi şeridi bağlantıları; bozuk girdiler atlanır")
+    void config() {
+        PublicTlsCheckController c = controller(mock(CertificateCheckerService.class), "93.184.215.14");
+        c.proxyUrl = "http://proxy.example.test:3128";
+        c.apmLinks = "APM prod|https://apm-prod.example.test, bozuk, APM test|https://apm-test.example.test,js|javascript:alert(1)";
+        @SuppressWarnings("unchecked") Map<String, Object> data = (Map<String, Object>) c.config().getBody().get("data");
+        assertThat(data).containsEntry("proxy_available", true).containsEntry("proxy_address", "http://proxy.example.test:3128")
+                .containsEntry("apm_name", "Coremetry");
+        assertThat(data.get("apm_links")).isEqualTo(List.of(
+                Map.of("label", "APM prod", "url", "https://apm-prod.example.test"),
+                Map.of("label", "APM test", "url", "https://apm-test.example.test")));
+        assertThat(PublicTlsCheckController.proxyEndpoint("socks://x:1")).isNull();
+        assertThat(PublicTlsCheckController.proxyEndpoint("")).isNull();
+        c.enabled = false;
+        assertThat(c.config().getStatusCode().value()).isEqualTo(404);
+    }
+
+    private static PublicTlsCheckController controller(CertificateCheckerService checker, String... ips) {
+        return new PublicTlsCheckController(checker, null, 8) {
+            @Override
+            InetAddress[] resolve(String host) throws java.net.UnknownHostException {
+                InetAddress[] out = new InetAddress[ips.length];
+                for (int i = 0; i < ips.length; i++) out[i] = InetAddress.getByName(ips[i]);
+                return out;
+            }
+        };
+    }
+}

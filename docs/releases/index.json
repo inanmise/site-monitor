@@ -1,9 +1,51 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-03T09:56:10Z",
+  "generatedAt": "2026-12-07T17:36:02Z",
   "repo": "inanmise/site-monitor",
-  "count": 887,
+  "count": 888,
   "releases": [
+    {
+      "version": "20.234.0",
+      "tag": "v20.234.0",
+      "releasedAt": "2026-12-07T17:35:52Z",
+      "commit": "a74ec958a40ab14ca263ef2c8fb9d5e1cb084a0f",
+      "prevVersion": "20.233.1",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "170b19a7",
+          "subject": "/check hata başlığı hata iletisi kalite kapısına uyduruldu"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "c2825edd",
+          "subject": "/check proxy ve bilgi şeridi varsayılanlarından kurum adresleri çıkarıldı"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "2fa18fd9",
+          "subject": "kuantum sonrası anahtar değişimi, Chrome 2027 P-256 CA kuralı ve oturumsuz /check denetleyicisi"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.233.1",
       "tag": "v20.233.1",

@@ -89,6 +89,13 @@ public class CertificateCheck {
     @Column(length = 100)
     private String cipherSuite;
 
+    /**
+     * Kuantum sonrası hibrit anahtar değişimi (X25519MLKEM768) sondasının hükmü: SUPPORTED / NOT_SUPPORTED / UNKNOWN
+     * ({@code service.crypto.PqKeyExchangeProbe}). Null = ölçülmedi (eski kayıt, hafif kontrol ya da proxy yolu).
+     */
+    @Column(length = 16)
+    private String pqKeyExchange;
+
     private String runId;
     private String checkedAt;
     private String createdAt;
