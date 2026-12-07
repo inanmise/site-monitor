@@ -187,6 +187,26 @@ class PublicTlsCheckControllerTest {
         assertThat(data).containsEntry("proxy_available", true).containsEntry("apm_name", PublicCheckDefaults.APM_NAME);
     }
 
+    @Test
+    @DisplayName("Yönetici ayarı: şerit ve proxy seçeneği kapatılabilir; kapalı proxy ile istek reddedilir")
+    void adminTogglesHideBannerAndProxy() {
+        CertificateCheckerService checker = mock(CertificateCheckerService.class);
+        PublicTlsCheckController c = controller(checker, "93.184.215.14");
+        com.sitemonitor.service.AppSettingsService settings = mock(com.sitemonitor.service.AppSettingsService.class);
+        when(settings.getBoolean(PublicTlsCheckController.KEY_APM_BANNER, true)).thenReturn(false);
+        when(settings.getBoolean(PublicTlsCheckController.KEY_PROXY_OPTION, true)).thenReturn(false);
+        c.setAppSettings(settings);
+        @SuppressWarnings("unchecked") Map<String, Object> data = (Map<String, Object>) c.config().getBody().get("data");
+        assertThat(data).containsEntry("proxy_available", false).containsEntry("proxy_address", null);
+        assertThat((List<?>) data.get("apm_links")).isEmpty();
+        assertThat(c.check("example.com", "1", new MockHttpServletRequest()).getBody()).containsEntry("code", "PROXY_UNAVAILABLE");
+        verify(checker, never()).checkViaProxy(anyString(), anyInt(), any(), any(), anyInt());
+        // ayar okunamazsa varsayılan açık
+        when(settings.getBoolean(PublicTlsCheckController.KEY_APM_BANNER, true)).thenThrow(new IllegalStateException("db"));
+        @SuppressWarnings("unchecked") Map<String, Object> d2 = (Map<String, Object>) c.config().getBody().get("data");
+        assertThat((List<?>) d2.get("apm_links")).isNotEmpty();
+    }
+
     private static PublicTlsCheckController controller(CertificateCheckerService checker, String... ips) {
         return new PublicTlsCheckController(checker, null, 8) {
             @Override

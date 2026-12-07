@@ -2878,6 +2878,8 @@ export const TR = {
   'general.lbl.site.monitor.app.base-url':                 'Uygulama Temel URL’i (e-posta linkleri)',
   'general.lbl.site.monitor.system-admin.email':           'Sistem Yöneticisi E-postası',
   'general.lbl.site.monitor.login-issues.enabled':         'Login "Sorun Bildir" özelliği',
+  'general.lbl.site.monitor.public-check.apm-banner.enabled':   'Herkese açık /check sayfası: bilgi şeridini göster',
+  'general.lbl.site.monitor.public-check.proxy-option.enabled': 'Herkese açık /check sayfası: "Proxy üzerinden dene" seçeneğini sun',
   'general.lbl.site.monitor.client-errors.enabled':        'Otomatik çökme bildirimi (ErrorBoundary → kayıt + admin maili)',
   'general.lbl.site.monitor.deploy.notify.enabled':        'Dağıtım bildirimi (yeni sürüm devreye alınınca sistem yöneticisine e-posta + push)',
   'general.lbl.site.monitor.environment':                  'Ortam adı (sürüm penceresi, dağıtım geçmişi ve Grafana etiketi)',
@@ -20222,6 +20224,10 @@ export const TR = {
     'Ne işe yarar: Üretilmiş aylık sertifika envanteri raporlarının saklama süresi.\nFaydası: Envanterin geçmiş fotoğrafları uyum denetimlerinde kanıt olarak kullanılır.\nÖnerilen değer: 730 gün (varsayılan). Denetim döngünüz daha uzunsa onunla hizalayın.',
   'help.set.site.monitor.cert-note-revision.retention-days':
     'Ne işe yarar: Sertifika notlarının sürüm geçmişinin saklama süresi.\nFaydası: Bir notun ne zaman, kim tarafından değiştirildiği geriye dönük görülebilir.\nÖnerilen değer: 730 gün (varsayılan). Hacmi düşük bir tablodur, kısaltmanın kazancı azdır.',
+  'help.set.site.monitor.public-check.apm-banner.enabled':
+    'Ne işe yarar: Herkese açık /check sayfasının üstündeki bilgi şeridini (kurum içi APM bağlantıları) gösterir ya da gizler.\nFaydası: Şerit, yeni sürüm çıkmadan kaldırılabilir; örneğin bir adres değişirken.\nÖnerilen değer: true (varsayılan). Denetimin kendisi etkilenmez.',
+  'help.set.site.monitor.public-check.proxy-option.enabled':
+    'Ne işe yarar: Herkese açık /check sayfasında "Proxy üzerinden dene" seçeneğini sunar; proxy adresi kodda sabittir, ziyaretçi değiştiremez.\nFaydası: Yalnız proxy üzerinden erişilen adresler de denetlenebilir; kapatınca bu yol hemen kapanır.\nÖnerilen değer: true (varsayılan). Proxy erişilemiyorsa ya da bu sayfadan kullanılmaması gerekiyorsa kapatın.',
   'help.set.site.monitor.client-errors.enabled':
     'Ne işe yarar: Arayüzde bir ekran çökerse (ErrorBoundary) hatayı kaydeder ve yöneticiye e-posta atar.\nFaydası: Kullanıcının bildirmediği beyaz ekranlar görünür olur; yığın izi kaybolmaz.\nÖnerilen değer: true (varsayılan). Kapatmak hataları yok etmez, yalnız görünmez kılar.',
   'help.set.site.monitor.cors.allowed-origins':
