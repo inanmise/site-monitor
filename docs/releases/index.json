@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-07T20:18:46Z",
+  "generatedAt": "2026-12-07T21:06:04Z",
   "repo": "inanmise/site-monitor",
-  "count": 889,
+  "count": 890,
   "releases": [
+    {
+      "version": "20.236.0",
+      "tag": "v20.236.0",
+      "releasedAt": "2026-12-07T21:05:53Z",
+      "commit": "29f31c099a2fa7a2affcb5d09d161741cb83b567",
+      "prevVersion": "20.235.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 2,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "fdf9a758",
+          "subject": "Chrome 2027 P-256 CA sonucu kalıcı; sağlık, zayıf algoritma ve kripto envanterinde"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "edb0496c",
+          "subject": "/check bilgi şeridi ve proxy seçeneği yönetici ayarından kapatılabilir"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.235.0",
       "tag": "v20.235.0",
