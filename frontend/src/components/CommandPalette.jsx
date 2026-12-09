@@ -286,8 +286,9 @@ export default function CommandPalette({ tabs = [], onTabChange, globalAdmin, sy
   const settingsVisible = tabIds.has('settings') || systemRole === 'ADMIN'
   const settingRows = useMemo(() => settingsItems({ t, needle, settingsVisible, globalAdmin: isAdmin === true }),
     [t, needle, settingsVisible, isAdmin])
-  const adminRows = useMemo(() => adminItems({ t, needle, adminVisible: tabIds.has('admin'), systemRole, canView, permsLoaded }),
-    [t, needle, tabIds, systemRole, canView, permsLoaded])
+  const adminRows = useMemo(() => adminItems({ t, needle, adminVisible: tabIds.has('admin'), systemRole, canView, permsLoaded,
+    globalAdmin: isAdmin === true }),
+  [t, needle, tabIds, systemRole, canView, permsLoaded, isAdmin])
   const viewRows = useMemo(() => (prefs.ready ? viewItems({ needle, tabs, viewsFor: prefs.viewsFor }) : []),
     [prefs.ready, prefs.viewsFor, needle, tabs])
   const [guide, setGuide] = useState(() => cachedGuideHeadings(lang))   // dizi | null (yüklenmedi) | 'failed'
