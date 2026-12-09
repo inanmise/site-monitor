@@ -274,7 +274,7 @@ for (const vp of GATE_VIEWPORTS) {
       await page.goto('/?tab=myactivity')
       const card = page.locator('[data-slot="landing-tab"]')
       await expect(card).toBeVisible({ timeout: 30_000 })
-      await expect(card.locator('option[value="executive"]')).toHaveCount(1)
+      await expect(card.locator('select').first().locator('option[value="executive"]')).toHaveCount(1)
       await expectLayout(page, '[data-slot="landing-tab"]', { touch: vp.touch, label: `açılış sekmesi kartı @${vp.name}` })
     })
 
@@ -288,7 +288,7 @@ for (const vp of GATE_VIEWPORTS) {
       await page.goto('/?tab=myactivity')
       const card = page.locator('[data-slot="landing-tab"]')
       await expect(card).toBeVisible({ timeout: 30_000 })
-      await expect(card.locator('option[value="executive"]')).toHaveCount(0)
+      await expect(card.locator('select').first().locator('option[value="executive"]')).toHaveCount(0)
     })
 
     for (const visible of [false, true]) {
@@ -306,7 +306,7 @@ for (const vp of GATE_VIEWPORTS) {
         await page.goto('/?tab=myactivity')
         const card = page.locator('[data-slot="landing-tab"]')
         await expect(card).toBeVisible({ timeout: 30_000 })
-        await expect(card.locator('option[value="channelreports"]')).toHaveCount(visible ? 1 : 0)
+        await expect(card.locator('select').first().locator('option[value="channelreports"]')).toHaveCount(visible ? 1 : 0)
       })
     }
 
