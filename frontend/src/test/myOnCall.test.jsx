@@ -113,7 +113,7 @@ describe('MyOnCallCard', () => {
     const bar = document.querySelector('[data-slot="pagination-bar"]')
     expect(bar).not.toBeNull()
     expect(screen.queryByRole('button', { name: /tümünü göster|show all/i })).toBeNull()
-    fireEvent.click(within(bar).getByRole('button', { name: /^(Sayfa|Page) 2$/ }))
+    fireEvent.click(within(bar).getByRole('button', { name: /^(Sonraki|Next)/i }))
     await waitFor(() => expect(document.querySelectorAll('[data-slot="my-oncall-slot"]').length).toBe(2))
     expect(screen.getByText('Takım 12')).toBeInTheDocument()
   })
