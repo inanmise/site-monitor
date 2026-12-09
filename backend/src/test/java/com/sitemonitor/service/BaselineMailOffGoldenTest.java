@@ -36,15 +36,19 @@ class BaselineMailOffGoldenTest {
      * {@code ?tab=<tür>&domain=<hedef>} yerine {@code ?tab=<tür>&monitor=<monitor_id>} oldu (bağlam {@code monitor_id} 44
      * taşır). Yeni çıktıda bu bağlantı eskisine geri çevrildiğinde ESKİ özetlerin birebir çıktığı doğrulandı (KEYWORD 26b252…,
      * PORT 858d7f…, PING 991879…, PAGESPEED a19be6…, SCRIPTED ce107d…, DNS 968720…); başka hiçbir bayt değişmedi.
+     * Bilinçli değişiklik (D1 2026-12-03): açık alarm postalarının aksiyon grubuna "Alarmı aç ve üstlen" düğmesi
+     * ({@code ?tab=alerthistory&alert=<id>&act=ack}) ve metin sürümüne aynı satır eklendi. Yeni çıktıda yalnız
+     * {@code MailCta.appendOpenAlarmActions} / {@code openAlarmActionText} çağrıları eski {@code appendIncidentActions} /
+     * {@code incidentActionText}'e geri çevrildiğinde bir önceki özetlerin birebir çıktığı doğrulandı; başka bayt değişmedi.
      */
     private static final Map<String, String> GOLDEN = Map.of(
-            "HTTP_SLOW", "ac351e800d175f11ded0cb5b45f78de0b0aadb31f847f3dc5b0d00bd7116e0db",
-            "KEYWORD_SLOW", "ef23f045b75b30811b388cbedbd0cf5ef39f8e550ab4b11a6e0775cb9b5f4545",
-            "PORT_SLOW", "a6a04e024b37b7742986542796538bc0b02a2a78e59ad566663f1f838f4834fe",
-            "PING_SLOW", "951e8eef9f953f878893d1950242063e69f2fde8fbd11e55ba8c4efaa2e2d4bd",
-            "PAGESPEED_SLOW", "4eccf9c3e04b01c5672aa55191724ce89f69700e556355574062b12096d34334",
-            "SCRIPTED_SLOW", "ae173135a46102a8ecf77b672dadc03b256cc1c2920356697d488f9bd4104d21",
-            "DNS_SLOW", "23391e0350d9044b7bb6c54bb9c96c46ba0ca7f1f4d93bf4ff0be99ddcca87a1");
+            "HTTP_SLOW", "fcc8504ae98509f42fbe453d61e47d03f15abe46a146dade3e291589b7a6a5b9",
+            "KEYWORD_SLOW", "404738fc5a71b915e4084cce11e5df2d19f01cc22e4be387d28db91e01060e79",
+            "PORT_SLOW", "2283081104fda4c12a5fffeb865b7c0730dcdce02c4e48ca93e0279a2bdec945",
+            "PING_SLOW", "f42c767076b57d9035f1bd7d1f268272ffd3cad87191362ad561dc54766badd7",
+            "PAGESPEED_SLOW", "92790af77b612715cbe08a6a7690b571118cb0b9c742e595f6831e2532948f64",
+            "SCRIPTED_SLOW", "019df56622a8007f7ddc5479d27b5f1265ca1fe358e56d7c38ee7a1951044074",
+            "DNS_SLOW", "b7f757d75b6859356050aafdd4ad6f0f04f8864b821ed87c6f0f68c845fc7d75");
 
     private EscalationService escalation;
     private EmailNotificationService email;
