@@ -24,6 +24,7 @@ export function useInbox(username, { open, view }) {
   const [histError, setHistError] = useState(false)
   const [histNonce, setHistNonce] = useState(0)        // "Yeniden dene" tetiği
   const [tick, setTick] = useState(0)
+  const [tasksUnreadable, setTasksUnreadable] = useState([])
   const histPager = useServerPagination({ listKey: 'inbox-history', preset: 'modal', apiBase: 0 })
   const { apiPage: histApiPage, pageSize: histSize } = histPager
 
@@ -31,7 +32,12 @@ export function useInbox(username, { open, view }) {
     try {
       const r = await api.me.inbox()
       // Aynı içerik → aynı dizi (2026-11-06, performans): dakikalık yoklama değişmeyen listede zili / menüyü yeniden çizdirmesin
-      if (r?.success && Array.isArray(r.data)) { setItems((prev) => replaceEqualDeep(prev, r.data)); setError(false) }
+      if (r?.success && Array.isArray(r.data)) {
+        setItems((prev) => replaceEqualDeep(prev, r.data)); setError(false)
+        // Okunamayan görev türleri (2026-12-10, D1): alan yoksa (eski sunucu / her şey okundu) boş — "iş yok" ancak o zaman
+        const unread = r.tasks_partial === true && Array.isArray(r.tasks_unreadable) ? r.tasks_unreadable.filter((k) => typeof k === 'string') : []
+        setTasksUnreadable((prev) => (prev.length === unread.length && prev.every((k, i) => k === unread[i]) ? prev : unread))
+      }
       else setError(true)
     } catch { setError(true) }
   }, [])
@@ -76,7 +82,7 @@ export function useInbox(username, { open, view }) {
   return {
     items, loading: items === null && !error, error, retry: load,
     seen, dismissed, showDismissed, setShowDismissed,
-    active, unreadItems, allItems, taskItems, unreadCount: unreadItems.length, dismissedCount,
+    active, unreadItems, allItems, taskItems, tasksUnreadable, unreadCount: unreadItems.length, dismissedCount,
     markRead, markAll, dismiss, clearAll,
     hist, histItems: hist?.data || [], histLoading, histError, histPager, retryHistory: () => setHistNonce((n) => n + 1),
     tick,

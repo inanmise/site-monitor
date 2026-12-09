@@ -37,6 +37,19 @@ export const TASK_VIEW_KINDS = Object.freeze(new Set([...TASK_KINDS, 'weekly_due
 export const isTaskItem = (it) => Boolean(it && TASK_VIEW_KINDS.has(it.kind))
 /** Bağlantısız (bilgi) satır mı — gidecek sekme yok (yaklaşan nöbet, okuma kapsamı dışında iletilen alarm). */
 export const isInfoOnly = (it) => !it?.tab
+
+/** Okunamayan görev türünün kısa adı (2026-12-10, D1 "bilinmeyen ≠ yok") — literal anahtarlar (sözlük kapısı görsün). */
+export function taskKindName(t, kind) {
+  switch (kind) {
+    case 'approval_pending': return t('inbox.taskKind.approval_pending')
+    case 'action_overdue': return t('inbox.taskKind.action_overdue')
+    case 'oncall_upcoming': return t('inbox.taskKind.oncall_upcoming')
+    case 'forward_received': return t('inbox.taskKind.forward_received')
+    default: return t('inbox.taskKind.other')
+  }
+}
+/** Okunamayan türlerin tekilleştirilmiş, okunur listesi. */
+export const unreadableTaskNames = (t, kinds) => [...new Set((kinds || []).map((k) => taskKindName(t, k)))].join(', ')
 const DEFAULT_META = { icon: Bell, tile: 'bg-muted text-muted-foreground' }
 export const kindMeta = (kind) => KIND_META[kind] || DEFAULT_META
 

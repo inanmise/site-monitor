@@ -84,18 +84,37 @@ public class InboxTaskService {
 
     /** Kişinin görev satırları (iletim hariç) — sıra yok (kutu sıralar). */
     public List<InboxService.Item> items(Context ctx) {
-        if (ctx == null || ctx.userId() == null) return List.of();
+        return read(ctx).items();
+    }
+
+    /**
+     * Görev satırları + OKUNAMAYAN görev türleri (2026-12-10, D1 "bilinmeyen ≠ yok"): bir tür okunamazsa satırları boş
+     * kalır AMA türün kodu {@code unreadable} listesine girer — istemci "iş yok" demez, "bazı görevler okunamadı" der.
+     * İzni olmayan tür hiç sorgulanmaz ve listeye de girmez.
+     */
+    public record Outcome(List<InboxService.Item> items, List<String> unreadable) {
+        public Outcome {
+            items = items == null ? List.of() : List.copyOf(items);
+            unreadable = unreadable == null ? List.of() : List.copyOf(new LinkedHashSet<>(unreadable));
+        }
+    }
+
+    public Outcome read(Context ctx) {
+        if (ctx == null || ctx.userId() == null) return new Outcome(List.of(), List.of());
         Instant now = Instant.now();
         List<InboxService.Item> out = new ArrayList<>();
-        if (ctx.approvals()) out.addAll(approvalItems(ctx));
-        if (ctx.actions()) out.addAll(actionItems(ctx));
-        if (ctx.oncall()) out.addAll(oncallItems(ctx, now));
-        return out;
+        List<String> failed = new ArrayList<>();
+        if (ctx.approvals()) out.addAll(approvalItems(ctx, failed));
+        if (ctx.actions()) out.addAll(actionItems(ctx, failed));
+        if (ctx.oncall()) out.addAll(oncallItems(ctx, now, failed));
+        return new Outcome(out, failed);
     }
 
     // ── Onayımı bekleyen raporlar ─────────────────────────────────────────────────────────────────────
 
-    List<InboxService.Item> approvalItems(Context ctx) {
+    List<InboxService.Item> approvalItems(Context ctx) { return approvalItems(ctx, new ArrayList<>()); }
+
+    List<InboxService.Item> approvalItems(Context ctx, List<String> failed) {
         if (approvals == null || ctx.memberTeamIds().isEmpty()) return List.of();
         try {
             Map<Long, Set<Long>> byTeam = approvals.approverIdsByTeam(ctx.memberTeamIds());
@@ -132,6 +151,7 @@ public class InboxTaskService {
             return out;
         } catch (Exception e) {
             log.debug("inbox görevleri: onay bekleyen raporlar düştü: {}", e.toString());
+            failed.add("approval_pending");
             return List.of();
         }
     }
@@ -146,7 +166,9 @@ public class InboxTaskService {
 
     // ── Gecikmiş aksiyonlarım ─────────────────────────────────────────────────────────────────────────
 
-    List<InboxService.Item> actionItems(Context ctx) {
+    List<InboxService.Item> actionItems(Context ctx) { return actionItems(ctx, new ArrayList<>()); }
+
+    List<InboxService.Item> actionItems(Context ctx, List<String> failed) {
         try {
             List<InboxService.Item> out = new ArrayList<>();
             String today = IncidentPostmortemService.today();
@@ -170,16 +192,20 @@ public class InboxTaskService {
             return out;
         } catch (Exception e) {
             log.debug("inbox görevleri: gecikmiş aksiyonlar düştü: {}", e.toString());
+            failed.add("action_overdue");
             return List.of();
         }
     }
 
     // ── Yaklaşan nöbetim ──────────────────────────────────────────────────────────────────────────────
 
-    List<InboxService.Item> oncallItems(Context ctx, Instant now) {
+    List<InboxService.Item> oncallItems(Context ctx, Instant now) { return oncallItems(ctx, now, new ArrayList<>()); }
+
+    List<InboxService.Item> oncallItems(Context ctx, Instant now, List<String> failed) {
         if (oncall == null || ctx.memberTeamIds().isEmpty()) return List.of();
         try {
-            Map<Long, List<OnCallRotation.Slot>> byTeam = oncall.upcomingSlots(ctx.memberTeamIds(), ONCALL_WINDOW);
+            // Okunamazsa ATAR (sessiz boş harita değil) — tür "okunamadı" olarak bildirilir
+            Map<Long, List<OnCallRotation.Slot>> byTeam = oncall.upcomingSlotsChecked(ctx.memberTeamIds(), ONCALL_WINDOW);
             Instant horizon = now.plus(ONCALL_WINDOW);
             List<long[]> hits = new ArrayList<>();
             List<OnCallRotation.Slot> slots = new ArrayList<>();
@@ -212,6 +238,7 @@ public class InboxTaskService {
             return out;
         } catch (Exception e) {
             log.debug("inbox görevleri: yaklaşan nöbet düştü: {}", e.toString());
+            failed.add("oncall_upcoming");
             return List.of();
         }
     }
