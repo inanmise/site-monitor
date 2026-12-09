@@ -124,6 +124,8 @@ public final class SqlSensitiveColumns {
         pair(p, "http_monitors", "custom_headers_enc", "basic_auth_pass_enc");
         pair(p, "keyword_monitors", "custom_headers_enc", "basic_auth_pass_enc");
         pair(p, "pagespeed_monitors", "custom_headers_enc", "basic_auth_pass_enc");
+        // bildirim grubunun Teams / Slack webhook adresi (adres kendisi kanala yazma yetkisi taşır)
+        pair(p, "notification_groups", "webhook_url_enc");
         Map<String, Set<String>> frozen = new LinkedHashMap<>();
         p.forEach((k, v) -> frozen.put(k, Collections.unmodifiableSet(v)));
         PAIRS = Collections.unmodifiableMap(frozen);

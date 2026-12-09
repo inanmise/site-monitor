@@ -102,6 +102,28 @@ describe('MyOnCallCard', () => {
     expect(await downloads[0].blob.text()).toContain('DTSTART:20261207T060000Z')
   })
 
+  it('uzun liste standart sayfalamayla: 12 dilim → ilk sayfa 10, ikinci sayfa 2; "tümünü göster" açılımı yok', async () => {
+    const slots = Array.from({ length: 12 }, (_, i) => ({
+      team_id: 100 + i, team_name: `Takım ${i + 1}`, starts_at: `2026-12-${String(10 + i).padStart(2, '0')}T06:00:00Z`,
+      ends_at: `2026-12-${String(11 + i).padStart(2, '0')}T06:00:00Z`, override: false, in_progress: false,
+    }))
+    api.me.myOnCall.mockResolvedValue({ success: true, data: { ...DATA, slots } })
+    render(<MyOnCallCard />)
+    await waitFor(() => expect(document.querySelectorAll('[data-slot="my-oncall-slot"]').length).toBe(10))
+    const bar = document.querySelector('[data-slot="pagination-bar"]')
+    expect(bar).not.toBeNull()
+    expect(screen.queryByRole('button', { name: /tümünü göster|show all/i })).toBeNull()
+    fireEvent.click(within(bar).getByRole('button', { name: /^(Sayfa|Page) 2$/ }))
+    await waitFor(() => expect(document.querySelectorAll('[data-slot="my-oncall-slot"]').length).toBe(2))
+    expect(screen.getByText('Takım 12')).toBeInTheDocument()
+  })
+
+  it('kısa listede sayfalama çubuğu yok', async () => {
+    render(<MyOnCallCard />)
+    await waitFor(() => expect(document.querySelectorAll('[data-slot="my-oncall-slot"]').length).toBe(2))
+    expect(document.querySelector('[data-slot="pagination-bar"]')).toBeNull()
+  })
+
   it('boş liste: "nöbetiniz görünmüyor"; .ics düğmesi yok', async () => {
     api.me.myOnCall.mockResolvedValue({ success: true, data: { ...DATA, slots: [] } })
     render(<MyOnCallCard />)

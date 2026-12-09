@@ -34730,8 +34730,6 @@ export const TR = {
   "myoncall.range": "{0} – {1}",
   "myoncall.inProgress": "Sürüyor",
   "myoncall.override": "Yer değiştirme",
-  "myoncall.showAll": "Tümünü göster ({0})",
-  "myoncall.showLess": "Daha az göster",
   "myoncall.truncated": "Listede yer almayan dilimler var: çok sayıda devir ya da takım nedeniyle yalnız ilk dilimler gösteriliyor.",
   "myoncall.unsupported": "Sunucunun bu sürümü \"Nöbetlerim\" bilgisini henüz vermiyor; yayın tamamlanınca burada görünecek.",
   "myoncall.loadError": "Nöbetleriniz okunamadı. Bağlantınızı kontrol edip yeniden deneyin.",
