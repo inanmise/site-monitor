@@ -261,12 +261,29 @@ public class OnCallService {
         for (Long t : teamIds) if (t != null) ids.add(t);
         if (ids.isEmpty()) return Map.of();
         try {
-            return upcomingMemo.get(memoGeneration.get() + "|upcoming:" + w.toMinutes() + ":" + ids, CACHE_MS, false,
-                    () -> computeUpcoming(ids, Instant.now(), w));
+            return upcomingChecked(ids, w);
         } catch (Exception e) {
             log.debug("Yaklaşan nöbet dilimleri okunamadı: {}", e.toString());
             return Map.of();
         }
+    }
+
+    /**
+     * {@link #upcomingSlots} ile aynı, ancak okuma hatasını YUTMAZ (2026-12-10, D1): "Görevlerim" okunamayan türü
+     * "iş yok" diye göstermesin. Hata belleğe yazılmaz (TtlMemo yalnız başarıyı saklar).
+     */
+    public Map<Long, List<OnCallRotation.Slot>> upcomingSlotsChecked(Collection<Long> teamIds, Duration window) {
+        if (teamIds == null || teamIds.isEmpty() || window == null || window.isNegative() || window.isZero()) return Map.of();
+        Duration w = window.compareTo(Duration.ofDays(7)) > 0 ? Duration.ofDays(7) : window;
+        Set<Long> ids = new java.util.TreeSet<>();
+        for (Long t : teamIds) if (t != null) ids.add(t);
+        if (ids.isEmpty()) return Map.of();
+        return upcomingChecked(ids, w);
+    }
+
+    private Map<Long, List<OnCallRotation.Slot>> upcomingChecked(Set<Long> ids, Duration w) {
+        return upcomingMemo.get(memoGeneration.get() + "|upcoming:" + w.toMinutes() + ":" + ids, CACHE_MS, false,
+                () -> computeUpcoming(ids, Instant.now(), w));
     }
 
     Map<Long, List<OnCallRotation.Slot>> computeUpcoming(Set<Long> teamIds, Instant now, Duration window) {

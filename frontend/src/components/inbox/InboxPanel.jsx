@@ -12,7 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/shadcn/ta
 import { cn } from '@/lib/utils'
 import InboxRow from './InboxRow.jsx'
 import { useCoarsePointer } from '../../hooks/useCoarsePointer.js'
-import { groupByDay } from './inboxModel.js'
+import { groupByDay, unreadableTaskNames } from './inboxModel.js'
 
 const GROUP_KEY = { upcoming: 'inbox.groupUpcoming', today: 'inbox.groupToday', yesterday: 'inbox.groupYesterday', earlier: 'inbox.groupEarlier' }
 
@@ -175,7 +175,21 @@ export default function InboxPanel({ inbox, view, onViewChange, mobile = false, 
             inbox.dismissedCount > 0 ? t('inbox.emptyCleared', inbox.dismissedCount) : t('inbox.emptyHint')))}
         </TabsContent>
         <TabsContent value="tasks" className={listCls} onKeyDown={rowKeyNav}>
-          {listBody(inbox.taskItems || [], empty(ListTodo, t('inbox.tasksEmpty'), t('inbox.tasksEmptyHint')))}
+          {/* Okunamayan görev türü (2026-12-10, D1): liste boşsa "iş yok" DENMEZ; bant hangi türlerin okunamadığını söyler */}
+          {inbox.tasksUnreadable?.length > 0 && (
+            <div data-slot="inbox-tasks-partial" className="p-2">
+              <AlertBanner tone="warning" title={t('inbox.tasksPartialTitle')}
+                actions={<Button type="button" size="sm" variant="outline" className="pointer-coarse:h-10"
+                  onClick={() => inbox.retry?.()}>{t('inbox.retry')}</Button>}>
+                <span className="[overflow-wrap:anywhere]">
+                  {t('inbox.tasksPartialBody', unreadableTaskNames(t, inbox.tasksUnreadable))}
+                </span>
+              </AlertBanner>
+            </div>
+          )}
+          {inbox.tasksUnreadable?.length > 0 && !(inbox.taskItems?.length > 0)
+            ? null
+            : listBody(inbox.taskItems || [], empty(ListTodo, t('inbox.tasksEmpty'), t('inbox.tasksEmptyHint')))}
         </TabsContent>
         <TabsContent value="history" className="flex min-h-0 flex-1 flex-col">
           <div className={listCls} onKeyDown={rowKeyNav}>

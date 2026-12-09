@@ -274,16 +274,44 @@ public class InboxService {
      */
     public List<Item> build(Predicate<Long> canViewTeam, List<Long> ownTeamIds, String username, boolean globalAdmin,
                             WeeklyContext weekly, InboxTaskService.Context tasks) {
-        List<Item> base = build(canViewTeam, ownTeamIds, username, globalAdmin, weekly);
-        if (tasks == null || tasks.userId() == null) return base;
-        List<Item> extra = new ArrayList<>();
-        try { extra.addAll(forwardItems(canViewTeam, tasks)); }
-        catch (Exception ex) { log.debug("inbox: iletilen alarmlar düştü: {}", ex.toString()); }
-        if (taskService != null) {
-            try { extra.addAll(taskService.items(tasks)); }
-            catch (Exception ex) { log.debug("inbox: görevler düştü: {}", ex.toString()); }
+        return buildWithStatus(canViewTeam, ownTeamIds, username, globalAdmin, weekly, tasks).items();
+    }
+
+    /**
+     * Kutu satırları + OKUNAMAYAN görev türleri (2026-12-10, D1 "bilinmeyen ≠ yok"). {@code unreadableTasks} boşsa yanıt
+     * bugünküyle birebir; doluysa istemci "iş yok" demez ("bazı görevler okunamadı" + yeniden dene).
+     */
+    public record Built(List<Item> items, List<String> unreadableTasks) {
+        public Built {
+            items = items == null ? List.of() : items;
+            unreadableTasks = unreadableTasks == null ? List.of() : List.copyOf(new java.util.LinkedHashSet<>(unreadableTasks));
         }
-        if (extra.isEmpty()) return base;
+    }
+
+    public Built buildWithStatus(Predicate<Long> canViewTeam, List<Long> ownTeamIds, String username, boolean globalAdmin,
+                                 WeeklyContext weekly, InboxTaskService.Context tasks) {
+        List<Item> base = build(canViewTeam, ownTeamIds, username, globalAdmin, weekly);
+        if (tasks == null || tasks.userId() == null) return new Built(base, List.of());
+        List<Item> extra = new ArrayList<>();
+        List<String> unreadable = new ArrayList<>();
+        try { extra.addAll(forwardItems(canViewTeam, tasks)); }
+        catch (Exception ex) {
+            log.debug("inbox: iletilen alarmlar düştü: {}", ex.toString());
+            unreadable.add("forward_received");
+        }
+        if (taskService != null) {
+            try {
+                InboxTaskService.Outcome o = taskService.read(tasks);
+                extra.addAll(o.items());
+                unreadable.addAll(o.unreadable());
+            } catch (Exception ex) {
+                log.debug("inbox: görevler düştü: {}", ex.toString());
+                if (tasks.approvals()) unreadable.add("approval_pending");
+                if (tasks.actions()) unreadable.add("action_overdue");
+                if (tasks.oncall()) unreadable.add("oncall_upcoming");
+            }
+        }
+        if (extra.isEmpty()) return new Built(base, unreadable);
         List<Item> all = new ArrayList<>(base);
         all.addAll(extra);
         sortItems(all);
@@ -294,7 +322,7 @@ public class InboxService {
             if (isTask(i)) { out.add(i); continue; }
             if (others++ < MAX_ITEMS) out.add(i);
         }
-        return out;
+        return new Built(out, unreadable);
     }
 
     static boolean isTask(Item i) {
@@ -312,7 +340,8 @@ public class InboxService {
         var routing = forwardRouting();
         if (routing == null || !safeAnyLive(routing)) return List.of();
         OrgInbox org = orgInbox(Instant.now());
-        if (org.open() == null) return List.of();
+        // Açık alarm bloğu okunamadı: iletilen alarm var mı BİLİNMİYOR — "yok" değil (çağıran türü okunamadı sayar)
+        if (org.open() == null) throw new IllegalStateException("açık alarmlar okunamadı");
         Set<String> domains = visibleDomains(canViewTeam, org.inventory());
         Set<Long> mine = new HashSet<>(ctx.memberTeamIds());
         Map<Long, String> teamNames = org.teamNames();
