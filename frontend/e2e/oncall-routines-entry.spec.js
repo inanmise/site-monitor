@@ -285,9 +285,12 @@ for (const vp of VIEWPORTS) {
       await expect(palette).toHaveAttribute('data-layout', vp.width < 768 ? 'phone' : 'desktop')
 
       await palette.locator('input').first().fill('routines')
-      const option = palette.getByRole('option', { name: new RegExp(`^${escapeRe(tx('nav.oncallRoutines'))}`) })
+      // D1 (2026-12-03): paletin "Ayarlar" grubu da aynı adlı satırı (Ayarlar → Platform → Nöbet rutinleri) listeler;
+      // sayfa satırı kendi değeriyle (tab:oncallroutines) seçilir, ayar satırı ayrı ve ayar sayfasına gider.
+      const option = palette.locator('[cmdk-item][data-value="tab:oncallroutines"]')
       await expect(option).toBeVisible({ timeout: 15_000 })
       await expect(option).toHaveCount(1)
+      await expect(option).toHaveAccessibleName(new RegExp(`^${escapeRe(tx('nav.oncallRoutines'))}`))
       await expectInViewport(palette, vp, `palette ${vp.name}`)
       await checkLayout(page, `palette ${vp.name}`, PALETTE)
 

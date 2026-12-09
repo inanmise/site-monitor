@@ -76,7 +76,8 @@ describe('personalStorage — kullanıcıya göre ayrım + çıkışta temizlik'
     expect(body(/function endSessionLocally\(\)/)).toMatch(/clearPersonalStorage\(\)[\s\S]*setUser\(null\)/)
     expect(body(/async function logoutEverywhere\(\)/)).toMatch(/endSessionLocally\(\)/)
     expect(body(/async function handleLogout\(\)/)).toMatch(/await logoutEverywhere\(\)/)
-    expect(src).toMatch(/const doAutoLogout = \(\) => logoutRef\.current\?\.\(\)/)
+    // D1 (2026-12-03): hareketsizlik çıkışı önce "kaldığınız yer" kaydını yazar (rememberResume), sonra aynı yoldan çıkar
+    expect(src).toMatch(/const doAutoLogout = \(\) => (?:\{ rememberResume\(\); return )?logoutRef\.current\?\.\(\)/)
     expect(src).toMatch(/logoutRef\.current = logoutEverywhere/)
     expect(body(/function handleLogin\(userData\)/)).toMatch(/claimPersonalStorage\(userData\.username\)[\s\S]*setUser\(userData\.username\)/)
     // Açılış ön isteği (2026-11-06, performans): `(takeBootMe() ?? api.getMe()).then(` — aynı oturum geri yükleme yolu
