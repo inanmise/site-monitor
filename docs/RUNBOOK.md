@@ -351,6 +351,32 @@ beri bu IP sayacı veritabanındadır (`rate_limit_counters`, bütün pod'larda 
   ```
   Değer pod belleğinde ≤ 10 sn'de tazelenir; yeniden başlatma gerekmez.
 
+
+## Gece AD hesap eşitlemesi (kişi yaşam döngüsü)
+
+AD'de devre dışı bırakılmış (`userAccountControl` bit 2), artık bulunamayan ya da süresi dolmuş (`accountExpires`) LDAP
+hesapları her gece (varsayılan 02:30 İstanbul) Site Monitor'de OTOMATİK pasife alınır (2026-12-03, Y2). Yerel hesaplar ve
+kurulum yöneticisi asla değiştirilmez. Ayarlar → Genel → Kişi yaşam döngüsü (yalnız global yönetici):
+`site.monitor.ad-sync.enabled` (açık; yalnız LDAP etkin + sunucu + arama tabanı doluyken koşar), `…ad-sync.cron`,
+`…max-deactivate-pct` (10) ve `…max-deactivate-min` (5).
+
+- **AD okunamazsa hiçbir şey yapılmaz.** Okuma aşamasında tek bir hata, 30 dk bütçe ya da pod kapanışı turu durdurur; tur
+  satırı `DIRECTORY_UNREADABLE` / `TIME_BUDGET` / `STOPPING` der, kimse pasife alınmaz. Kalıcıysa LDAP ayarını ve bağlama
+  hesabını denetleyin (Kullanıcılar sekmesindeki "AD eşitlemesi" kartı son turları gösterir). En az 2 hesabın HEPSİ
+  AD'de bulunamazsa da tur okunamamış sayılır (`DIRECTORY_UNREADABLE`): arama tabanı / filtre değişmiş ya da bağlama hesabı
+  okuma yetkisini yitirmiş olabilir — küçük kurumlarda eşik bunu yakalamadığı için ayrı koruma.
+- **Eşik.** Etkilenecek hesap sayısı en az 5 VE etkin AD hesaplarının %10'undan fazlaysa tur durur (`ABORTED / THRESHOLD`),
+  global yöneticilere "AD eşitlemesi durduruldu" postası gider, hiçbir hesap değişmez. Böyle bir sayı çoğunlukla yanlış
+  arama tabanı / filtre ya da yetkisini yitirmiş bağlama hesabından gelir. Kayıtlar gerçekten kapandıysa eşiği geçici olarak
+  yükseltip kartta "Şimdi çalıştır" deyin (önce "Deneme turu": kimseyi değiştirmeden listeyi gösterir); sonra eşiği geri alın.
+- **Yanlışlıkla pasife alınan kişi.** Kullanıcı düzenleyicisinde etkinleştirin; AD'de hesap hâlâ kapalıysa sonraki gece yine
+  pasife alınır — önce AD'yi düzeltin. Denetim kaydı: `USER_AD_SYNC_DEACTIVATE` (sistem), bildirimler `notification_logs`
+  tetik `AD_ACCOUNT_SYNC`.
+- **Kapatmak.** `site.monitor.ad-sync.enabled=false` (ayar sayfası ya da `AD_SYNC_ENABLED=false`); sonraki tık geçerli.
+- **Çok pod.** Tur `scheduler_lock` `ad-account-sync` + küme cron turu altında tek pod'da koşar; koşan pod ölürse sonraki
+  tur 1 saatten eski RUNNING satırını INTERRUPTED yapar. Günlükleri tüm pod'lardan okuyun:
+  `kubectl logs -n "$NS" -l app.kubernetes.io/instance="$REL" --prefix --tail=-1 | grep -i "eşitleme"`.
+
 ## Secret key
 
 `SITE_MONITOR_SECRET_KEY` (eski adı `CERT_MONITOR_SECRET_KEY`) UI'dan kaydedilen sırları AES-GCM ile şifreler:

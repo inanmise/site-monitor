@@ -84,6 +84,19 @@ public class TeamAccessGrant {
     @Column(name = "updated_by", length = 100)
     private String updatedBy;
 
+    /**
+     * Süre hatırlatması sahiplenmesi (Y2, 2026-12-03): 7 / 1 gün kala bildirimi hangi {@code expires_at} değeri için
+     * gönderildi. Yalnız hatırlatma işinin koşullu UPDATE'i yazar (varlık kaydı DOKUNMAZ); süre uzatılırsa değer artık eşleşmez
+     * ve yeni tarih için yeniden hatırlatılır.
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "expiry_notice_7_for", length = 19, insertable = false, updatable = false)
+    private String expiryNotice7For;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "expiry_notice_1_for", length = 19, insertable = false, updatable = false)
+    private String expiryNotice1For;
+
     public static String keyOf(String type, Long teamId, Long userId) {
         return TYPE_TEAM.equals(type) ? "T:" + teamId : "U:" + userId;
     }

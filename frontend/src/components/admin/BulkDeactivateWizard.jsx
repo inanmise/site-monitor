@@ -18,6 +18,7 @@ import MultiTeamSelect from '../ui/MultiTeamSelect.jsx'
 import PaginationBar from '../ui/PaginationBar.jsx'
 import { SystemRoleBadge } from './ToneBadge.jsx'
 import { relTime } from './useractivity/uactModel.js'
+import { summaryCodeLabels } from './userlife/impactModel.js'
 import {
   EMPTY_FORM, MAX_NOTE, ROLES, SOURCES, STEPS, buildCriteria, canProceed, confirmMatches, filterTargets, isListChanged,
   validateForm,
@@ -369,6 +370,46 @@ function lastLoginText(u, t, now) {
   return r ? t(`uact.rel.${r.unit}`, r.n) : formatDateSec(u.last_login_at)
 }
 
+/**
+ * Ayrılma etkisi özeti (Y2 §5): küme BİRLİKTE analiz edilir ("tek kişi" = kümenin tamamı çıkınca kimse kalmıyor). Uyarır,
+ * engellemez. Analiz düşerse ya da bölüm okunamazsa "etki yok" denmez.
+ */
+function BulkImpactSummary({ preview, t }) {
+  if (preview.impact_error) {
+    return <div data-slot="ubd-impact" data-state="failed"><AlertBanner tone="warning" className="mb-0">{t('uimp.bulkFailed')}</AlertBanner></div>
+  }
+  const s = preview.impact_summary
+  if (!s) return null
+  const unreadable = Array.isArray(s.unreadable) ? s.unreadable : []
+  const tone = (s.users_with_critical ?? 0) > 0 ? 'danger' : (s.warning ?? 0) > 0 ? 'warning' : unreadable.length > 0 ? 'warning' : 'info'
+  return (
+    <div data-slot="ubd-impact" data-state="ok" data-tone={tone}>
+      <AlertBanner tone={tone} className="mb-0">
+        <span className="[overflow-wrap:anywhere]">
+          {(s.users_with_critical ?? 0) > 0 ? t('uimp.bulkCritical', s.users_with_critical, s.critical ?? 0)
+            : (s.warning ?? 0) > 0 ? t('uimp.bulkWarning', s.warning) : t('uimp.bulkNone')}
+          {unreadable.length > 0 && ` ${t('uimp.unreadable', unreadable.map((x) => t(`uimp.section.${x}`)).join(', '))}`}
+        </span>
+      </AlertBanner>
+    </div>
+  )
+}
+
+function RowImpact({ impact, t }) {
+  const labels = summaryCodeLabels(impact.codes, t)
+  if (labels.length === 0) return null
+  return (
+    <div data-slot="ubd-row-impact" className="flex min-w-0 basis-full flex-wrap items-center gap-1">
+      {labels.map((l) => (
+        <Badge key={l.code} variant={l.critical ? 'destructive' : 'outline'} data-critical={l.critical || undefined}
+          className="h-auto max-w-full justify-start rounded-md text-left font-normal whitespace-normal [overflow-wrap:anywhere] overflow-visible">
+          {l.critical ? t('uimp.soleChip', l.label) : l.label}
+        </Badge>
+      ))}
+    </div>
+  )
+}
+
 function PreviewStep({ preview, q, setQ, teamMap, t }) {
   const searchId = useId()
   const targets = preview.targets || NO_TARGETS
@@ -396,6 +437,7 @@ function PreviewStep({ preview, q, setQ, teamMap, t }) {
         <AlertBanner tone="danger" className="mb-0">{t('ubd.overLimit', total, preview.max ?? 5000)}</AlertBanner>
       )}
       {total > 0 && <Effects t={t} />}
+      {total > 0 && <BulkImpactSummary preview={preview} t={t} />}
 
       {total === 0 ? (
         <StatusBlock tone="neutral" icon={Users} title={t('ubd.noTargets')} description={t('ubd.noTargetsHint')}
@@ -419,7 +461,7 @@ function PreviewStep({ preview, q, setQ, teamMap, t }) {
                 const tids = (u.team_ids || []).filter((id) => teamMap[id])
                 return (
                   <li key={u.id} data-slot="ubd-row" data-user={u.id}
-                    className="flex min-w-0 flex-col gap-1.5 px-3 py-2.5 md:flex-row md:items-center md:gap-3">
+                    className="flex min-w-0 flex-col gap-1.5 px-3 py-2.5 md:flex-row md:flex-wrap md:items-center md:gap-3">
                     <div className="min-w-0 flex-1">
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                         <span className="min-w-0 font-medium break-words">{name}</span>
@@ -438,6 +480,7 @@ function PreviewStep({ preview, q, setQ, teamMap, t }) {
                         {lastLoginText(u, t, now)}
                       </span>
                     </div>
+                    {u.impact && <RowImpact impact={u.impact} t={t} />}
                   </li>
                 )
               })}

@@ -86,7 +86,9 @@ describe('manuel sertifika ayıklayıcısı — tembel parça kapısı', () => {
     const INCIDENT_HISTORY_EXPORT = 'components/incidenthistory/IncidentHistoryPage.jsx'
     // 2026-11-26: Nöbet Rutinleri istatistik dışa aktarımı (Excel / CSV) — RoutineStats onu YALNIZ tıklamada import() ile alır (aşağıda)
     const ROUTINE_EXPORT = 'components/oncallroutine/routineExport.js'
-    expect(writerUsers).toEqual(['components/cryptoinv/cryptoInventoryExport.js', 'components/sharedcert/sharedCertExport.js', SETTINGS_EXPORT, CHANNEL_EXPORT, RESOURCE_SCAN_EXPORT, ACTIVITY_EXPORT, STATS_EXPORT, INCIDENTS_EXPORT, SQL_EXPORT, PAGESPEED_REPORT, GAPS_EXPORT, INCIDENT_HISTORY_EXPORT, ROUTINE_EXPORT].sort())
+    // 2026-12-03 (Y2): ayrıcalıklı erişim panosu Excel'i yazıcıyı YALNIZ tıklamada import() ile alır (aşağıda)
+    const PRIVILEGED_EXPORT = 'components/admin/userlife/PrivilegedAccessPanel.jsx'
+    expect(writerUsers).toEqual(['components/cryptoinv/cryptoInventoryExport.js', 'components/sharedcert/sharedCertExport.js', SETTINGS_EXPORT, CHANNEL_EXPORT, RESOURCE_SCAN_EXPORT, ACTIVITY_EXPORT, STATS_EXPORT, INCIDENTS_EXPORT, SQL_EXPORT, PAGESPEED_REPORT, GAPS_EXPORT, INCIDENT_HISTORY_EXPORT, ROUTINE_EXPORT, PRIVILEGED_EXPORT].sort())
     expect(FILES.filter(({ src }) => staticImports(src).some((s) => /routineExport(\.js)?$/.test(s))).map((x) => x.rel),
       'nöbet rutini dışa aktarımı statik içe aktarılmaz').toEqual([])
     expect(FILES.filter(({ src }) => /import\(\s*'\.\/routineExport\.js'\s*\)/.test(src)).map((x) => x.rel))
@@ -103,6 +105,9 @@ describe('manuel sertifika ayıklayıcısı — tembel parça kapısı', () => {
       'SQL dışa aktarım modülü statik içe aktarılmaz').toEqual([])
     expect(FILES.filter(({ src }) => /import\(\s*'\.\/(sql\/)?sqlExcelExport\.js'\s*\)/.test(src)).map((x) => x.rel).sort())
       .toEqual(['components/admin/SqlPlayground.jsx', 'components/admin/sql/ResultsPanel.jsx'])
+    const privileged = FILES.find((x) => x.rel === PRIVILEGED_EXPORT)
+    expect(staticImports(privileged.src).filter((s) => /(^|\/)xlsxWriter(\.js)?$/.test(s)), 'ayrıcalıklı erişim panosu Excel yazıcısını statik içe aktarmaz').toEqual([])
+    expect(privileged.src).toMatch(/importWithDeadline\(\(\) => import\('\.\.\/\.\.\/\.\.\/utils\/xlsxWriter\.js'\)\)/)
     const incidents = FILES.find((x) => x.rel === INCIDENTS_EXPORT)
     expect(staticImports(incidents.src).filter((s) => /(^|\/)xlsxWriter(\.js)?$/.test(s)), 'Olaylar Excel yazıcısını statik içe aktarmaz').toEqual([])
     const incidentHistory = FILES.find((x) => x.rel === INCIDENT_HISTORY_EXPORT)

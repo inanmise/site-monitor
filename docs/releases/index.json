@@ -1,9 +1,65 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-09T21:48:58Z",
+  "generatedAt": "2026-12-09T22:47:13Z",
   "repo": "inanmise/site-monitor",
-  "count": 891,
+  "count": 892,
   "releases": [
+    {
+      "version": "20.238.0",
+      "tag": "v20.238.0",
+      "releasedAt": "2026-12-09T22:47:03Z",
+      "commit": "c2bc192dba042c71ad4c0a47917200f789e6b6a6",
+      "prevVersion": "20.237.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 2,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 1
+      },
+      "changes": [
+        {
+          "type": "chore",
+          "scope": null,
+          "breaking": false,
+          "sha": "c2bc192d",
+          "subject": "kılavuz PDF'leri ve manifest yeniden üretildi (main ile birleştirme)"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "35ba388b",
+          "subject": "AD eşitlemesi — hesapların HEPSİ AD'de bulunamazsa tur okunamamış sayılır, kimse pasife alınmaz"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "ac8df080",
+          "subject": "Y2 CI kapıları — hassas kolon muafiyeti, ayar yardımı üç satır, Excel tembel kapısı, takım menüsü e2e sayısı"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "e2e78da6",
+          "subject": "kişi yaşam döngüsü — testler, e-posta örnekleri, kılavuz ve belgeler"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "dd6b851a",
+          "subject": "kişi yaşam döngüsü — ayrılma etkisi, gecelik AD eşitlemesi, ayrıcalıklı erişim, test postası (ara kayıt)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.237.0",
       "tag": "v20.237.0",

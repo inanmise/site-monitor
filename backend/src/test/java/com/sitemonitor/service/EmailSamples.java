@@ -122,6 +122,7 @@ final class EmailSamples {
         oncallWeekly();
         oncallRoutine();
         intermediateExpiry();
+        userLifecycle();
         addHtml("smtp-test", "smtp", "[Site Monitor] SMTP test e-postası", smtp.buildTestHtml(smtpSettings), "ok");
         return List.copyOf(out);
     }
@@ -142,6 +143,48 @@ final class EmailSamples {
     // ── Ara sertifika bitiş bildirimi (2026-12-03, S1 madde 12) ─────────────
 
     /** Bugün dolan + 12 gün sonra dolan iki ara sertifika; uzun host, uzun X.500 konusu, uzun takım adı. */
+    // ── Kişi yaşam döngüsü (Y2, 2026-12-03) ────────────────────────────────
+
+    /**
+     * AD eşitlemesi: pasife alınan hesaplar (global görünüm + takım yöneticisi görünümü, gerçek uzunlukta AD adları,
+     * kritik etki, bağlama hesabı uyarısı) ve eşikte durdurulan tur. Erişim paylaşımı süresi: sahip takım yöneticisi
+     * ve paylaşım alan kişi görünümü.
+     */
+    private void userLifecycle() {
+        String longName = "Ayşegül Nur Karaosmanoğlu-Yıldırımtekin (Teknoloji Servis Yönetimi Bölüm Başkanı)";
+        var people = List.of(
+                new com.sitemonitor.service.mail.AdAccountSyncMail.Person("N60146", longName, "DISABLED",
+                        "Dijital Kanallar Mobil Bankacılık Uygulama Geliştirme (" + TR + ")",
+                        List.of("7/24 arama listesinde tek kişi (Ödeme Sistemleri)", "Eskalasyon kişisi · KRİTİK (Kart)",
+                                "Nöbet çizelgesinde (Ödeme Sistemleri)"), 1),
+                new com.sitemonitor.service.mail.AdAccountSyncMail.Person("N70211", "Mehmet Demir", "NOT_FOUND", "Kart",
+                        List.of(), 0),
+                new com.sitemonitor.service.mail.AdAccountSyncMail.Person("N80999", "Zeynep Kaya", "EXPIRED", null,
+                        List.of("Bildirim grubunun tek etkin adresi (Ödeme Duyuruları)"), 0));
+        var global = com.sitemonitor.service.mail.AdAccountSyncMail.deactivated("Sistem Yöneticisi", people, true,
+                "Bağlama hesabının parolası 5 gün içinde doluyor — süresi dolarsa AD girişleri ve eşitleme durur.", BASE);
+        add("admin-ad-sync-deactivated", "admin", com.sitemonitor.service.mail.AdAccountSyncMail.subjectDeactivated(people.size()),
+                global.html(), global.text(), "warn");
+        var manager = com.sitemonitor.service.mail.AdAccountSyncMail.deactivated(longName, people.subList(0, 1), false, null, BASE);
+        add("admin-ad-sync-deactivated-manager", "admin", com.sitemonitor.service.mail.AdAccountSyncMail.subjectDeactivated(1),
+                manager.html(), manager.text(), "warn");
+        var aborted = com.sitemonitor.service.mail.AdAccountSyncMail.aborted("Sistem Yöneticisi", 42, 180, 10, 5, people, BASE);
+        add("admin-ad-sync-aborted", "admin", com.sitemonitor.service.mail.AdAccountSyncMail.subjectAborted(),
+                aborted.html(), aborted.text(), "warn");
+
+        var rows = List.of(
+                new com.sitemonitor.service.mail.TeamAccessExpiryMail.Row("Dijital Kanallar Mobil Bankacılık (" + TR + ")",
+                        "Takım: Kart Operasyonları ve Müşteri Deneyimi Uygulama Destek", "EDIT", "2026-12-04", 1),
+                new com.sitemonitor.service.mail.TeamAccessExpiryMail.Row("Ödeme Sistemleri", "Kişi: " + longName, "VIEW",
+                        "2026-12-09", 6));
+        var owner = com.sitemonitor.service.mail.TeamAccessExpiryMail.build("Takım Lideri", rows, false, BASE);
+        add("reminder-team-access-expiry", "reminder", com.sitemonitor.service.mail.TeamAccessExpiryMail.subject(rows),
+                owner.html(), owner.text(), "ok");
+        var grantee = com.sitemonitor.service.mail.TeamAccessExpiryMail.build(longName, rows.subList(1, 2), true, BASE);
+        add("reminder-team-access-expiry-grantee", "reminder", com.sitemonitor.service.mail.TeamAccessExpiryMail.subject(rows.subList(1, 2)),
+                grantee.html(), grantee.text(), "ok");
+    }
+
     private void intermediateExpiry() {
         var rows = List.of(
                 new com.sitemonitor.service.mail.IntermediateExpiryMail.Row(LONG_HOST,
