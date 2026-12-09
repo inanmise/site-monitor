@@ -169,6 +169,47 @@ for (const vp of VIEWPORTS) {
       expect(puts[0][1]).toMatchObject({ guide: 'Önce yük dengeleyiciyi kontrol edin', version: 0 })
     })
 
+    test('elle yeniden gönderim: grup kanalı satırı (adres yok) çıkarılınca gövdede excludeChannels', async ({ page }) => {
+      test.setTimeout(90_000)
+      await base(page)
+      const alert = { id: 501, domain: 'odeme-servisleri-yedek-bolge-2.cok-uzun-bir-alt-alan-adi.example.com', alert_type: 'HTTP_DOWN',
+        alert_level: 'CRITICAL', resolved: false, acknowledged: false, created_at: new Date(Date.now() - 600_000).toISOString().slice(0, 19),
+        team_id: 1, team_name: LONG_TEAM, message: 'HTTP 503' }
+      const posts = []
+      await page.route(pathIs('/api/admin/alerts/501'), json({ success: true, data: alert }))
+      await page.route(pathIs('/api/admin/alerts/501/notifications'), json({ success: true, data: [] }))
+      await page.route(pathIs('/api/admin/alerts/501/re-notify/preview'), json({ success: true, data: {
+        alert_id: 501,
+        recipients: [{ email: 'takim-a@example.com', name: LONG_TEAM, role: 'Takım maili', kind: 'TEAM' }],
+        channels: [{ group_id: 22, group_name: LONG_GROUP, type: 'TEAMS_WORKFLOW', host: 'prod-12.westeurope.logic.azure.com' }],
+        webhook: { channel_enabled: true, block_reason: null, recipients: [] },
+      } }))
+      await page.route(pathIs('/api/admin/alerts/501/re-notify'), (route) => {
+        if (route.request().method() !== 'POST') return route.fallback()
+        posts.push(JSON.parse(route.request().postData() || '{}'))
+        return json({ success: true, data: { status: 'queued', recipients_queued: 1 } })(route)
+      })
+      await page.goto('/?tab=alerthistory&alert=501')
+      const body = page.locator('[data-slot="alert-detail-body"]')
+      await expect(body).toBeVisible({ timeout: 20_000 })
+      await body.getByRole('button', { name: /^Re-Notify$/ }).click()
+      const modal = page.getByRole('dialog', { name: 'Re-notify — confirm recipients' })
+      await expect(modal).toBeVisible()
+      const ch = modal.locator('[data-slot="renotify-channels"]')
+      await expect(ch).toContainText(LONG_GROUP)
+      await expect(ch.locator('[data-slot="renotify-channel-host"]')).toHaveText('prod-12.westeurope.logic.azure.com')
+      // Kanal adresi hiçbir yerde yok — yalnız grup, tür, ana makine
+      expect(await modal.textContent()).not.toContain('/workflows/')
+      await expect(modal).toContainText('2 recipients selected (1 e-mail, 0 webhook, 1 channel)')
+      await settle(page)
+      await checkLayout(page, `yeniden gönderim kanal satırı @${vp.name}`, '[role="dialog"]')
+      await ch.getByRole('checkbox').click()
+      await expect(modal).toContainText('1 recipients selected (1 e-mail, 0 webhook, 0 channel)')
+      await modal.getByRole('button', { name: /^Send$/ }).click()
+      await expect.poll(() => posts.length).toBe(1)
+      expect(posts[0].excludeChannels).toEqual([22])
+    })
+
     test('HTTP API doğrulama kuralları: kural kipine geçiş, kural ekleme, pencere sığar', async ({ page }) => {
       test.setTimeout(90_000)
       await base(page)
