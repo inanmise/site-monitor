@@ -4,6 +4,7 @@ import com.sitemonitor.model.AlertEvent;
 import com.sitemonitor.repository.AlertEventRepository;
 import com.sitemonitor.service.AppSettingsService;
 import com.sitemonitor.service.EscalationService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -41,6 +42,12 @@ class FlapBrakeTest {
     private final AtomicReference<Instant> now = new AtomicReference<>(Instant.parse("2026-12-03T10:00:00Z"));
     private boolean on = true;
     private int stable = 15;
+
+    /** Paylaşılan test bağlamı (aynı @DataJpaTest yapılandırması): sonraki sınıflara satır bırakılmaz. */
+    @AfterEach
+    void cleanUp() {
+        alerts.deleteAll();
+    }
 
     @BeforeEach
     void setUp() {

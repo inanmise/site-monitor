@@ -10,6 +10,7 @@ import com.sitemonitor.repository.MonitorPausePlanRepository;
 import com.sitemonitor.service.MonitorHistoryService;
 import com.sitemonitor.service.SchedulerService;
 import jakarta.servlet.http.HttpSession;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -58,6 +59,15 @@ class MonitorPausePlanServiceTest {
     private final MonitoringController mc = mock(MonitoringController.class);
     private final AtomicInteger resumes = new AtomicInteger();
     private int status = 200;
+
+    /** Paylaşılan test bağlamı (aynı @DataJpaTest yapılandırması): sonraki sınıflara satır bırakılmaz. */
+    @AfterEach
+    void cleanUp() {
+        plans.deleteAll();
+        changeLog.deleteAll();
+        httpRepo.deleteAll();
+        portRepo.deleteAll();
+    }
 
     @BeforeEach
     void setUp() {

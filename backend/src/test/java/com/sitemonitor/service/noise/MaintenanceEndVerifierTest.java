@@ -18,6 +18,7 @@ import com.sitemonitor.service.MaintenanceService;
 import com.sitemonitor.service.SchedulerService;
 import com.sitemonitor.service.SystemMaintenanceService;
 import com.sitemonitor.service.UserPushService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -81,6 +82,13 @@ class MaintenanceEndVerifierTest {
     private final List<String[]> mailTo = new ArrayList<>();
     private final List<String> mailSubjects = new ArrayList<>();
     private MaintenanceWindow window;
+
+    /** Paylaşılan test bağlamı (aynı @DataJpaTest yapılandırması): sonraki sınıflara satır bırakılmaz. */
+    @AfterEach
+    void cleanUp() {
+        jdbc.update("DELETE FROM maintenance_end_checks");
+        logs.deleteAll();
+    }
 
     @BeforeEach
     void setUp() {
