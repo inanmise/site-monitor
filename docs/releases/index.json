@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-07T21:06:04Z",
+  "generatedAt": "2026-12-09T21:48:58Z",
   "repo": "inanmise/site-monitor",
-  "count": 890,
+  "count": 891,
   "releases": [
+    {
+      "version": "20.237.0",
+      "tag": "v20.237.0",
+      "releasedAt": "2026-12-09T21:48:48Z",
+      "commit": "2f9b22a69b4e90e9893861b99f4b0af09ddb5725",
+      "prevVersion": "20.236.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "2f9b22a6",
+          "subject": "R1 e2e — Durum Sayfası şeridine öğeye göre tıklama; izleme türü kartı sütunları kap genişliğinden, sayaç etiketi kesilmez; dokunma ölçümü ::after vuruş alanını sayar"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "4e63201c",
+          "subject": "güvenilir erişilebilirlik — tek tanım + açıklama, planlı bakım düşülür, 90 günlük durum şeridi, Durum İzleme panoda (R1)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.236.0",
       "tag": "v20.236.0",
