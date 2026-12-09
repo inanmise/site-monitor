@@ -8,7 +8,7 @@ import StatusBlock from '../ui/StatusBlock.jsx'
 import AlertBanner from '../ui/AlertBanner.jsx'
 import HintPopover from '../ui/HintPopover.jsx'
 import { MonitorGuideDialog } from '../ui/MonitorGuideButton.jsx'
-import { useMonitorCsvImport } from '../monitoring/csv/MonitorCsvMenu.jsx'
+import { requestCsvImport, useMonitorCsvImport } from '../monitoring/csv/MonitorCsvMenu.jsx'
 import { parseK6Markers } from '../../utils/k6Errors.js'
 import { envLint } from './scriptedFormModel.js'
 
@@ -205,7 +205,7 @@ export function ScriptedEmptyState({ t, canWrite, onStartFromTemplate, onImporte
             </Button>
           )}
           {canWrite && (
-            <Button type="button" variant="outline" className="pointer-coarse:h-10" onClick={() => { csv.openImport() }} data-slot="mon-empty-csv">
+            <Button type="button" variant="outline" className="pointer-coarse:h-10" onClick={() => { if (!requestCsvImport('scripted')) csv.openImport() }} data-slot="mon-empty-csv">
               <FileSpreadsheet aria-hidden="true" />{t('mon.empty.importCsv')}
             </Button>
           )}

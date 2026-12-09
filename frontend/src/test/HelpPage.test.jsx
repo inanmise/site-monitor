@@ -174,6 +174,15 @@ describe('HelpPage — kılavuzda arama ve görünüm (D3, 2026-12-03)', () => {
     expect(document.querySelector('[data-slot="help-search-results"]')).toBeNull()
   })
 
+  it('"Aramayı temizle" düğmesi kendini kaldırınca odak arama alanına döner (gövdeye düşmez)', async () => {
+    const user = userEvent.setup()
+    render(<HelpPage />)
+    await user.type(search(), 'bakim')
+    await user.click(screen.getByRole('button', { name: /Aramayı temizle|Clear search/ }))
+    expect(search()).toHaveValue('')
+    expect(document.activeElement).toBe(search())
+  })
+
   it('görünüm Kullanıcı: numarasız bölüm düşer, arama "bu görünümde yok" der; Tümü geri getirir', async () => {
     const user = userEvent.setup()
     render(<HelpPage />)
