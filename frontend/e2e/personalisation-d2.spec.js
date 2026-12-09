@@ -58,6 +58,14 @@ for (const vp of VIEWPORTS) {
     test('Tercihlerim: menüden açılır, odaklanır; başlık sayısı ve masaüstü bildirimi kartı', async ({ page, context }) => {
       test.setTimeout(120_000)
       await context.grantPermissions(['notifications'])
+      // Başsız Chromium izin verilse de Notification.permission'ı 'denied' okur (yerelde ölçüldü) — izin verilmiş
+      // tarayıcıyı sahte Notification ile kur (kartın akışı sınanır; gerçek bildirim gösterilmez).
+      await page.addInitScript(() => {
+        class FakeNotification { constructor(title, opts) { this.title = title; this.opts = opts } close() {} }
+        FakeNotification.permission = 'granted'
+        FakeNotification.requestPermission = () => Promise.resolve('granted')
+        Object.defineProperty(window, 'Notification', { configurable: true, writable: true, value: FakeNotification })
+      })
       const { puts } = await setup(page)
       await page.goto('/?tab=dashboard')
       await openUserMenu(page, vp)
