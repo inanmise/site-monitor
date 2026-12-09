@@ -649,6 +649,17 @@ describe('SystemHealth — bekçi test bildirimi başarısız (UIA-D9)', () => {
     expect(msg.textContent).not.toContain('alıcı yok')
     expect(msg.textContent).not.toContain('yanıt yok')
   })
+
+  it('İ3 inceleme #10: webhook 202 ACCEPTED "gönderildi" ya da "Gönderilemedi" değil — teslim doğrulanamadı, çevrilmiş', async () => {
+    api.admin.testWatchdog.mockResolvedValue({ success: true, data: { outcome: 'DELIVERED', email: 'SKIPPED', webhook: 'ACCEPTED: 202 — kanal teslimi doğrulanamadı', push: 'SKIPPED' } })
+    const user = userEvent.setup()
+    await renderLoaded()
+    await user.click(toggleOf('watchdog'))
+    await user.click(await screen.findByRole('button', { name: /Send test notification|Test bildirimi gönder/ }))
+    const msg = await screen.findByText(/webhook: (Accepted — delivery to the channel not confirmed|Kabul edildi — kanala teslim doğrulanamadı)/)
+    expect(msg.textContent).not.toContain('kanal teslimi')
+    expect(msg.textContent).not.toMatch(/Not delivered|Gönderilemedi/)
+  })
 })
 
 

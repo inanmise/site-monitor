@@ -5,28 +5,32 @@
  * kapalıyken (SKIPPED_DISABLED) "test gönderildi". Kural CLAUDE.md checklist #8: SKIPPED ≠ FAILED ≠ SENT; kuyruk
  * (QUEUED) teslim değildir.
  *
- * Sunucu durum biçimleri: `SENT`, `QUEUED_RETRY…`, `SKIPPED_DISABLED` / `SKIPPED: …`, `NO_RECIPIENT`, `FAILED: …`.
+ * Sunucu durum biçimleri: `SENT`, `QUEUED_RETRY…`, `SKIPPED_DISABLED` / `SKIPPED: …`, `NO_RECIPIENT`, `FAILED: …`, webhook
+ * için `ACCEPTED: 202 — …` (İ3 inceleme #10: Teams Workflows isteği kuyruğa aldı, kanala teslim DOĞRULANAMADI — ne
+ * "gönderildi" ne "gönderilemedi"; kendi sınıfı `accepted`, bilgi tonu).
  */
-export const SEND_CLASSES = ['sent', 'queued', 'skipped', 'noRecipient', 'failed', 'unknown']
+export const SEND_CLASSES = ['sent', 'queued', 'accepted', 'skipped', 'noRecipient', 'failed', 'unknown']
 
 export function sendStatusClass(status) {
   const s = String(status ?? '').trim().toUpperCase()
   if (!s) return 'unknown'
   if (s === 'SENT' || s.startsWith('SENT ') || s.startsWith('SENT:')) return 'sent'
   if (s.startsWith('QUEUED')) return 'queued'
+  if (s === 'ACCEPTED' || s.startsWith('ACCEPTED:') || s.startsWith('ACCEPTED ')) return 'accepted'
   if (s.startsWith('NO_RECIPIENT')) return 'noRecipient'
   if (s.startsWith('SKIPPED') || s === 'DISABLED' || s === 'ALREADY_SENT') return 'skipped'
   return 'failed'
 }
 
 /** Sınıf → bant / bildirim tonu. */
-export const SEND_TONE = { sent: 'success', queued: 'info', skipped: 'warning', noRecipient: 'warning', failed: 'danger', unknown: 'warning' }
+export const SEND_TONE = { sent: 'success', queued: 'info', accepted: 'info', skipped: 'warning', noRecipient: 'warning', failed: 'danger', unknown: 'warning' }
 
 /** Sınıf → açıklayıcı cümle (anahtarlar AÇIKÇA yazılı — kullanılmayan anahtar kapısı dinamik anahtarı görmez). */
 export function sendStatusText(cls, t) {
   switch (cls) {
     case 'sent': return t('rsend.status.sent')
     case 'queued': return t('rsend.status.queued')
+    case 'accepted': return t('webhook.status.accepted')
     case 'skipped': return t('rsend.status.skipped')
     case 'noRecipient': return t('rsend.status.noRecipient')
     case 'failed': return t('rsend.status.failed')
@@ -38,10 +42,10 @@ export function sendStatusText(cls, t) {
 export function historyBadge(status, t) {
   const cls = sendStatusClass(status)
   const label = {
-    sent: t('rsend.badge.sent'), queued: t('rsend.badge.queued'), skipped: t('rsend.badge.skipped'),
+    sent: t('rsend.badge.sent'), queued: t('rsend.badge.queued'), accepted: t('webhook.status.accepted'), skipped: t('rsend.badge.skipped'),
     noRecipient: t('rsend.badge.noRecipient'), failed: t('rsend.badge.undelivered'),
   }[cls] ?? (status || '—')
-  const tone = { sent: 'success', queued: 'info', skipped: 'muted', noRecipient: 'warning', failed: 'danger' }[cls] ?? 'muted'
+  const tone = { sent: 'success', queued: 'info', accepted: 'info', skipped: 'muted', noRecipient: 'warning', failed: 'danger' }[cls] ?? 'muted'
   return { cls, label, tone }
 }
 

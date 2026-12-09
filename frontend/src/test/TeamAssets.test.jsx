@@ -155,3 +155,35 @@ describe('TeamDeleteImpactModal — takım belgeleri (ADMIN-1)', () => {
   })
 })
 
+
+// İ3 inceleme #11 (2026-12-03): takım × aile çalışma kılavuzları — BİLGİ satırı (engel değil), aileler çevrilmiş adlarla.
+describe('TeamDeleteImpactModal — takım çalışma kılavuzları (İ3 #11)', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+  const base = { open_alerts: 0, domains: { count: 0, items: [] }, monitors: { count: 0, items: [] },
+    users: { count: 0, items: [] }, contacts: { count: 0, items: [] }, groups: { count: 0, items: [] } }
+
+  it('dolu takım: kılavuz satırı "taşıma hedefe geçirir, hedefinki kalır" der; aile kodu ham basılmaz', async () => {
+    api.admin.teamImpact.mockResolvedValue({ success: true, data: { ...base, empty: false,
+      team_guides: { count: 2, items: ['cert', 'http'] } } })
+    render(<TeamDeleteImpactModal team={TEAM} teams={TEAMS} onClose={() => {}} onDeleted={() => {}} />)
+    await screen.findByTestId('team-impact')
+    const line = document.querySelector('[data-slot="team-impact-guides"]')
+    expect(line).not.toBeNull()
+    expect(line.textContent).toMatch(/Sertifika ve erişilebilirlik|Certificate and accessibility/)
+    expect(line.textContent).toMatch(/HTTP \/ Web sitesi|HTTP \/ website/)
+    expect(line.textContent).toMatch(/hedefinki kalır|target's guide stays/)
+    expect(line.textContent).not.toMatch(/\bcert\b/)
+  })
+
+  it('yalnız kılavuzu olan (boş) takım: "takımla silinir" bilgisi; eski sunucu (alan yok) → satır yok', async () => {
+    api.admin.teamImpact.mockResolvedValue({ success: true, data: { ...base, empty: true, team_guides: { count: 1, items: ['ping'] } } })
+    const { unmount } = render(<TeamDeleteImpactModal team={TEAM} teams={TEAMS} onClose={() => {}} onDeleted={() => {}} />)
+    await screen.findByTestId('team-impact')
+    expect(document.querySelector('[data-slot="team-impact-guides"]').textContent).toMatch(/takımla birlikte silinir|deleted with the team/)
+    unmount()
+    api.admin.teamImpact.mockResolvedValue({ success: true, data: { ...base, empty: true } })
+    render(<TeamDeleteImpactModal team={TEAM} teams={TEAMS} onClose={() => {}} onDeleted={() => {}} />)
+    await screen.findByTestId('team-impact')
+    expect(document.querySelector('[data-slot="team-impact-guides"]')).toBeNull()
+  })
+})

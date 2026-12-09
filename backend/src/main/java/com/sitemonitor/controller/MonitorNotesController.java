@@ -76,7 +76,8 @@ public class MonitorNotesController {
     /** Rehber + notlar (hedefe göre). */
     @GetMapping
     public ResponseEntity<Map<String, Object>> get(
-            @RequestParam String type, @RequestParam String target, HttpSession session) {
+            @RequestParam String type, @RequestParam String target,
+            @RequestParam(name = "team_id", required = false) Long teamId, HttpSession session) {
         requireAuth(session);
         permissionService.require(session, "monitoring.read", "view");
         String t = normType(type);
@@ -100,7 +101,7 @@ public class MonitorNotesController {
         // İ3 §13 (2026-12-03): izlemenin kendi rehberi yoksa bildirime sahip takımın aile kılavuzu eklenir — pencere bunu
         // "takım kılavuzundan devralındı" diye gösterir (yalnız okunur; düzenleme Takımlar sayfasında).
         if (guide == null || guide.getGuide() == null || guide.getGuide().isBlank()) {
-            Map<String, Object> inherited = inheritedTeamGuide(t, tg);
+            Map<String, Object> inherited = inheritedTeamGuide(session, t, tg, teamId);
             if (inherited != null) data.put("team_guide", inherited);
         }
         data.put("notes", withModifyFlags(session, notes));
@@ -110,19 +111,33 @@ public class MonitorNotesController {
     }
 
     /**
-     * Hedefin sahip takımlarından (sıra: izleme takımı, envanter SY, UG) bu ailede kılavuzu olan İLKİ — bildirim yolunun
-     * ({@code RunbookNoteService.plainGuide} 5 argümanlı) okuduğu metinle aynı kaynak. Okunamazsa null (etiket çıkmaz).
+     * Açılan izlemenin KENDİ etkin takımının (envanter-türevi DNS / Port'ta envanterin SY'si, sonra UG'si) bu ailedeki
+     * kılavuzu — alarm postasının ({@code RunbookNoteService.teamGuide}: SY önce, sonra UG) okuduğu metinle aynı kural.
+     *
+     * <p>Takım izolasyonu (İ3 bağımsız inceleme, 2026-12-03): hedef (aynı URL / host) birden çok takımın izlemesi olabilir;
+     * eskiden hepsi dolaşılıyor, oturumun GÖREMEDİĞİ takımın kılavuz metni, adı ve son düzenleyeni dönüyordu. Artık
+     * {@code teamId} (pencerenin izlemesinin takımı) verildiyse yalnız o takımın sahip kaydı kullanılır (hedefi izlemiyorsa
+     * hiçbir şey — istemciye güvenilmez); verilmediyse (eski istemci) hedefin sahiplerinden yalnız TEK bir sahip kaydı varsa
+     * o. Her durumda oturumun izleme okuma kapsamında OLMAYAN takım listeden çıkarılır. Okunamazsa null (etiket çıkmaz).
      */
-    private Map<String, Object> inheritedTeamGuide(String type, String target) {
+    private Map<String, Object> inheritedTeamGuide(HttpSession session, String type, String target, Long teamId) {
         if (teamGuideRepo == null) return null;
         String family = type.toLowerCase(java.util.Locale.ROOT);
         if (!com.sitemonitor.service.TeamGuides.known(family)) return null;
         try {
-            java.util.LinkedHashSet<Long> teams = new java.util.LinkedHashSet<>();
-            for (com.sitemonitor.service.MonitorTargetTeams.Owner o : targetTeams.owners(type, target)) {
-                if (o.teamId() != null) teams.add(o.teamId());
-                if (o.ugTeamId() != null) teams.add(o.ugTeamId());
+            List<com.sitemonitor.service.MonitorTargetTeams.Owner> owners = targetTeams.owners(type, target);
+            com.sitemonitor.service.MonitorTargetTeams.Owner owner = null;
+            if (teamId != null) {
+                for (com.sitemonitor.service.MonitorTargetTeams.Owner o : owners) {
+                    if (teamId.equals(o.teamId())) { owner = o; break; }
+                }
+            } else if (owners.stream().distinct().count() == 1) {
+                owner = owners.get(0);
             }
+            if (owner == null) return null;
+            java.util.LinkedHashSet<Long> teams = new java.util.LinkedHashSet<>();
+            if (owner.teamId() != null && SessionScope.canViewMonitoring(session, owner.teamId())) teams.add(owner.teamId());
+            if (owner.ugTeamId() != null && SessionScope.canViewMonitoring(session, owner.ugTeamId())) teams.add(owner.ugTeamId());
             if (teams.isEmpty()) return null;
             List<com.sitemonitor.model.TeamGuide> rows = teamGuideRepo.findByTeamIdInAndFamily(teams, family);
             for (Long team : teams) {

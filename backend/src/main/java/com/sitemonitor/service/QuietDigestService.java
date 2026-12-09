@@ -321,8 +321,12 @@ public class QuietDigestService {
                     AlertEvent e = events.get(eventId);
                     if ("SENT".equals(status) && e != null && !Boolean.TRUE.equals(e.getResolved())) notifiedOpen.add(eventId);
                 }
-                // İ3 §9: postanın gittiği grubun kanalına kısa özet (yalnız posta gönderildiyse; kanal yoksa satır da yok).
-                if (!to.isEmpty()) digestGroupWebhook(first.getTeamId(), stamp, name, rows, subject, seenEvents, logs);
+                // İ3 §9: postanın gittiği grubun kanalına kısa özet — YALNIZ posta gerçekten gittiyse (SENT ya da 421 kuyruğu,
+                // QUEUED_RETRY…); başarısız / atlanan postada kanal da gitmez (İ3 bağımsız inceleme #13; kanal takım postasının
+                // parçası). Kanal yoksa satır da yok.
+                if (!to.isEmpty() && EscalationService.mailDelivered(status)) {
+                    digestGroupWebhook(first.getTeamId(), stamp, name, rows, subject, seenEvents, logs);
+                }
                 try {
                     notificationLogRepo.saveAll(logs);
                 } catch (Exception ex) {

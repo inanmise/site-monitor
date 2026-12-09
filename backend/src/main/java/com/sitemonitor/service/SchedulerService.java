@@ -7405,7 +7405,7 @@ public class SchedulerService {
         if (Boolean.TRUE.equals(r.get("json_assertion_failed"))) ctx.put("json_assertion_failed", true);   // 2026-10-01: ileti nedeni söylesin
         // İ3 §15: kural listesi tanımlıysa postada "API Kuralları" satırı (yoksa ctx birebir aynı)
         if (m.getRulesJson() != null && !m.getRulesJson().isBlank()) {
-            var apiRules = com.sitemonitor.service.http.HttpApiRules.readStored(m.getRulesJson());
+            var apiRules = com.sitemonitor.service.http.HttpApiRules.readStoredForEvaluation(m.getRulesJson());
             String sum = com.sitemonitor.service.http.HttpApiRules.summary(apiRules,
                     com.sitemonitor.service.http.HttpApiRules.effectiveLogic(m.getRuleLogic()));
             if (sum != null) ctx.put("api_rules", sum);
@@ -14179,7 +14179,31 @@ public class SchedulerService {
 
     // Hedef parmak izleri (tasarım §3.5) — değerlendirici güncel varlığınkiyle karşılaştırır; uyuşmazsa sonuç düşer.
     static String portCheckTarget(PortMonitor m) { return m.getHost() + "|" + m.getPort() + "|" + m.getProtocol(); }
-    static String httpCheckTarget(HttpMonitor m) { return m.getUrl() + "|" + m.getMethod(); }
+    /**
+     * HTTP işinin hedef parmak izi: adres + yöntem (+ API kuralları tanımlıysa {@code |r:<16 onaltılı>}, İ3 bağımsız inceleme
+     * #12 — keyword H4#7 deseni): eski kurallarla ölçülmüş bir işin sonucu yeni tanıma uygulanmaz ({@code dropped_target}).
+     * Kuralsız izlemenin parmak izi DEĞİŞMEZ (eski sürümlerle aynı).
+     */
+    static String httpCheckTarget(HttpMonitor m) {
+        String base = m.getUrl() + "|" + m.getMethod();
+        String rules = httpRulesFingerprint(m);
+        return rules == null ? base : base + "|r:" + rules;
+    }
+
+    /** API doğrulama tanımının (kural listesi + birleşim + eski tek JSON alanı) özeti; hiçbiri yoksa {@code null}. */
+    static String httpRulesFingerprint(HttpMonitor m) {
+        boolean hasRules = m.getRulesJson() != null && !m.getRulesJson().isBlank();
+        boolean hasJson = m.getJsonPath() != null && !m.getJsonPath().isBlank();
+        if (!hasRules && !hasJson) return null;
+        String spec = (hasRules ? "R:" + m.getRulesJson() + "|" + com.sitemonitor.service.http.HttpApiRules.effectiveLogic(m.getRuleLogic()) : "")
+                + (hasJson ? "|J:" + m.getJsonPath() + "|" + m.getJsonExpected() : "");
+        try {
+            byte[] h = java.security.MessageDigest.getInstance("SHA-256").digest(spec.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(h, 0, 8);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            return Integer.toHexString(spec.hashCode());
+        }
+    }
     static String keywordCheckTarget(KeywordMonitor m) { return m.getUrl() + "|" + m.getKeyword(); }
     static String pingCheckTarget(PingMonitor m) { return m.getHost() + "|" + m.getIpVersion(); }
     static String dnsCheckTarget(DnsMonitor m) { return m.getDomain() + "|" + m.getRecordType(); }

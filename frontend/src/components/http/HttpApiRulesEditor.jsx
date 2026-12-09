@@ -190,7 +190,7 @@ function RuleFields({ r, i, update, fe, t }) {
           )}
         </FormField>
       ) : (
-        <FormField label={t('http.rules.headerName')} {...fe.fieldProps(`${f}.name`)}>
+        <FormField label={t('http.rules.headerName')} hint={t('http.rules.headerNameHint')} {...fe.fieldProps(`${f}.name`)}>
           {({ id, describedBy, invalid }) => (
             <Input id={id} aria-describedby={describedBy} aria-invalid={invalid} autoComplete="off" spellCheck={false}
               maxLength={RULE_LIMITS.maxHeaderName} value={r.name} placeholder="X-Cache" className="font-mono"
@@ -199,7 +199,8 @@ function RuleFields({ r, i, update, fe, t }) {
         </FormField>
       )}
       {r.op !== 'EXISTS' && (
-        <FormField label={t('http.rules.value')} hint={isJson && r.op === 'REGEX' ? t('http.rules.regexHint') : undefined}
+        <FormField label={t('http.rules.value')}
+          hint={isJson && r.op === 'REGEX' ? t('http.rules.regexHint') : !isJson ? t('http.rules.headerValueHint') : undefined}
           {...fe.fieldProps(`${f}.value`)}>
           {({ id, describedBy, invalid }) => (
             <Input id={id} aria-describedby={describedBy} aria-invalid={invalid} autoComplete="off" spellCheck={false}

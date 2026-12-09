@@ -401,22 +401,26 @@ export default function IncidentsPage({ systemRole, teamId }) {
     try { res = await api.admin.previewReNotify(inc.id) } catch { res = null } finally { setNotifyingId(null) }
     if (res?.success) {
       setRenotify({ alertId: inc.id, domain: inc.domain || '', recipients: res.data?.recipients || [], webhook: res.data?.webhook || null,
+        channels: Array.isArray(res.data?.channels) ? res.data.channels : [],
         emailBlockReason: res.data?.email_block_reason || null })
     } else {
       toast.error(res?.error || t('alh.renotifyModal.previewError'))
     }
   }
-  async function sendReNotify(excludeEmails, excludeUsernames = [], { pushCount = 0 } = {}) {
+  async function sendReNotify(excludeEmails, excludeUsernames = [], { pushCount = 0, channelCount = 0, excludeChannels = [] } = {}) {
     if (!renotify) return
     setRenotifySending(true)
     try {
       const body = {}
       if (excludeEmails.length) body.excludeEmails = excludeEmails
       if (excludeUsernames.length) body.excludeUsernames = excludeUsernames
+      if (excludeChannels.length) body.excludeChannels = excludeChannels
       const res = await api.admin.reNotifyAlert(renotify.alertId, Object.keys(body).length ? body : undefined)
       if (res?.success) {
         const mails = res.data?.recipients_queued ?? res.data?.contacts_queued ?? 0
-        toast.success(Number(mails) === 0 && pushCount > 0 ? t('alh.notifyQueuedPush', pushCount) : t('alh.notifyQueued', mails))
+        toast.success(Number(mails) === 0 && pushCount > 0 ? t('alh.notifyQueuedPush', pushCount)
+          : Number(mails) === 0 && channelCount > 0 ? t('alh.notifyQueuedChannel', channelCount)
+          : t('alh.notifyQueued', mails))
         setRenotify(null)
       } else {
         toast.error(res?.error || t('alh.renotifyFailed'))
@@ -749,7 +753,7 @@ export default function IncidentsPage({ systemRole, teamId }) {
 
       {renotify && (
         <ReNotifyConfirmModal domain={renotify.domain} recipients={renotify.recipients} webhook={renotify.webhook}
-          emailBlockReason={renotify.emailBlockReason}
+          channels={renotify.channels} emailBlockReason={renotify.emailBlockReason}
           sending={renotifySending} onSend={sendReNotify} onClose={() => { if (!renotifySending) setRenotify(null) }} />
       )}
     </div>

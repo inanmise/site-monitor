@@ -104,6 +104,9 @@ export function EmailStatusBadge({ status }) {
   // "QUEUED_RETRY: <SMTP 421 metni>" (2026-10-22, L-E6): sunucu geçici olarak reddetti, posta yeniden denenecek — ham
   // sunucu metni rozete basılmaz (ayrıntısı title'da)
   if (status.startsWith('QUEUED_RETRY')) return <ToneBadge tone="info" title={status}>{t('alh.mail.queuedRetry')}</ToneBadge>
+  // "ACCEPTED: 202 — …" (İ3 inceleme #10): Teams Workflows isteği kuyruğa aldı, kanala teslim doğrulanamadı — bilgi tonu,
+  // çevrilmiş metin (ham Türkçe durum rozete basılmaz, title'da)
+  if (status.startsWith('ACCEPTED')) return <ToneBadge tone="info" title={status} data-slot="notif-accepted">{t('webhook.status.accepted')}</ToneBadge>
   // "SKIPPED: <neden>" — atlanan e-posta, nedeniyle (alıcı yok / kanal kapalı / fırtına #N / takım yok). 2026-09-30.
   if (status.startsWith('SKIPPED:')) {
     const reason = status.slice('SKIPPED:'.length).trim()

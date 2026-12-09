@@ -406,6 +406,36 @@ class CheckDispatchTest {
     }
 
     @Test
+    @DisplayName("İ3 inceleme #12: eski API kurallarıyla ölçülmüş HTTP işinin sonucu düşer (dropped_target); kuralsız parmak izi değişmez")
+    void httpResultOfStaleRulesIsDropped() {
+        List<HttpMonitor> mons = h.httpFixture();
+        HttpMonitor a = mons.get(0);
+        assertThat(SchedulerService.httpCheckTarget(a)).as("kuralsız izleme: eski parmak izi")
+                .isEqualTo("https://a.example.com/health|" + a.getMethod());
+        a.setRulesJson("[{\"kind\":\"HEADER\",\"name\":\"X-Cache\",\"op\":\"EXISTS\"}]");
+        CheckResultRow measuredWithOldRules = h.workerRow(CheckJobTypes.HTTP, a.getId());
+        a.setRulesJson("[{\"kind\":\"HEADER\",\"name\":\"X-Cache\",\"op\":\"EQ\",\"value\":\"HIT\"}]");   // kural değişti
+        h.clearMos();
+        h.scheduler.applyCheckResults(List.of(measuredWithOldRules));
+        assertThat(h.mosCalls()).as("MOS'a kalem gitmez").allMatch(c -> c.endsWith("[]"));
+        assertThat(h.scheduler.distributedCheckStatus().get("dropped_target")).isEqualTo(1L);
+        // birleşim (VE → VEYA) ve eski tek JSON alanı da tanımın parçası
+        String withAnd = SchedulerService.httpCheckTarget(a);
+        a.setRuleLogic("OR");
+        assertThat(SchedulerService.httpCheckTarget(a)).isNotEqualTo(withAnd);
+        HttpMonitor b = mons.get(1);
+        String noJson = SchedulerService.httpCheckTarget(b);
+        b.setJsonPath("$.status");
+        assertThat(SchedulerService.httpCheckTarget(b)).isNotEqualTo(noJson).startsWith(noJson + "|r:");
+
+        CheckResultRow current = h.workerRow(CheckJobTypes.HTTP, a.getId());
+        h.clearMos();
+        h.scheduler.applyCheckResults(List.of(current));
+        assertThat(h.mosCalls()).anyMatch(c -> c.startsWith("HTTP_") && !c.endsWith("[]"));
+        assertThat(h.scheduler.distributedCheckStatus().get("dropped_target")).isEqualTo(1L);
+    }
+
+    @Test
     @DisplayName("değerlendirici bir türde düşerse diğer türler yine değerlendirilir, istisna dışarı sızmaz")
     void applierIsolatesTypes() {
         h.httpFixture();

@@ -95,7 +95,9 @@ export default function WatchdogSection({ t, data, error, canAct, globalAdmin, o
       const res = await api.admin.testWatchdog()
       if (res?.success) {
         const o = res.data?.outcome
-        if (o === 'DELIVERED') toast.success(t('wd.testDelivered'))
+        // İ3 inceleme #10: webhook 202 (Teams Workflows kuyruğa aldı) "gönderildi" değildir — teslim doğrulanamadığını söyler
+        if (o === 'DELIVERED' && /^ACCEPTED/i.test(String(res.data?.webhook ?? ''))) toast.info(t('wd.testDeliveredAccepted', channelSummary(res.data, t)), 10000)
+        else if (o === 'DELIVERED') toast.success(t('wd.testDelivered'))
         else if (o === 'NO_CHANNEL') toast.error(t('wd.testNoChannel'))
         // UIA-D9 (20.165.1): hangi kanalın ne olduğunu söyler (eskiden yalnız e-postanın HAM Türkçe durumu basılıyordu — ör.
         // "SKIPPED: alıcı yok" — başarısız olan webhook / push adı geçmiyordu)

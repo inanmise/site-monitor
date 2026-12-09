@@ -250,6 +250,43 @@ class MonitorNotesControllerTest {
     }
 
     @Test
+    @DisplayName("İ3 inceleme #1: A ve B aynı hedefi izler, kılavuz yalnız B'de → A'nın üyesi B'nin kılavuzunu GÖRMEZ "
+            + "(team_id ile de, team_id'siz de); B'nin üyesi kendi izlemesinde görür; iki sahipli hedefte team_id yoksa hiçbiri")
+    void inheritedTeamGuide_neverLeaksOtherTeam() throws Exception {
+        pingOwnedBy(1L, 2L);
+        when(noteRepo.findByMonitorTypeAndTargetAndDeletedAtIsNullOrderByCreatedAtDesc("PING", "1.2.3.4")).thenReturn(List.of());
+        when(guideRepo.findByMonitorTypeAndTarget("PING", "1.2.3.4")).thenReturn(Optional.empty());
+        com.sitemonitor.model.TeamGuide b = new com.sitemonitor.model.TeamGuide();
+        b.setTeamId(2L); b.setFamily("ping"); b.setGuide("B takımının iç adımı"); b.setUpdatedBy("B Kişisi");
+        when(teamGuideRepo.findByTeamIdInAndFamily(any(), org.mockito.ArgumentMatchers.eq("ping"))).thenAnswer(i -> {
+            java.util.Collection<?> asked = i.getArgument(0);
+            return asked.contains(2L) ? List.of(b) : List.of();
+        });
+
+        // A'nın üyesi kendi izlemesini açtı (team_id=1)
+        mvc.perform(get("/api/monitoring/notes?type=PING&target=1.2.3.4&team_id=1").session(teamSession("USER", 1L)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.team_guide").doesNotExist());
+        // A'nın üyesi B'nin takım kimliğini uydurdu: B'yi göremez → yine yok
+        mvc.perform(get("/api/monitoring/notes?type=PING&target=1.2.3.4&team_id=2").session(teamSession("USER", 1L)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.team_guide").doesNotExist());
+        // eski istemci (team_id yok), iki sahip → hangisi olduğu belirsiz: kılavuz yok
+        mvc.perform(get("/api/monitoring/notes?type=PING&target=1.2.3.4").session(teamSession("USER", 1L)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.team_guide").doesNotExist());
+        // B'nin üyesi kendi izlemesinde görür
+        mvc.perform(get("/api/monitoring/notes?type=PING&target=1.2.3.4&team_id=2").session(teamSession("USER", 2L)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.team_guide.guide").value("B takımının iç adımı"))
+                .andExpect(jsonPath("$.data.team_guide.team_id").value(2));
+        // hedefi izlemeyen takım kimliği → hiçbir şey (istemciye güvenilmez)
+        mvc.perform(get("/api/monitoring/notes?type=PING&target=1.2.3.4&team_id=9").session(session("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.team_guide").doesNotExist());
+    }
+
+    @Test
     @DisplayName("GET /notes: başka takımın notu listeden elenir, kendi takımınınki kalır")
     void get_otherTeamNote_filteredOut() throws Exception {
         pingOwnedBy(1L);

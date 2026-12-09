@@ -23,6 +23,7 @@ const { api } = await import('../api/client')
 const NotificationGroups = (await import('../components/admin/NotificationGroups.jsx')).default
 const {
   MAX_WEBHOOK_URL, inferWebhookType, webhookFormOf, webhookPayload, webhookUrlProblem, workflowTypeMismatch,
+  isSlackHost, knownHostType, urlChangePatch, webhookTypeConflict, webhookFormProblem,
 } = await import('../components/admin/groupWebhookModel.js')
 
 /**
@@ -84,6 +85,52 @@ describe('groupWebhookModel', () => {
   })
 })
 
+describe('groupWebhookModel — tür / ana makine (İ3 bağımsız inceleme #3)', () => {
+  const SLACK = 'https://hooks.slack.com/services/T/B/c'
+  const saved = (type, host) => group({ has_webhook: true, webhook_type: type, webhook_host: host })
+
+  it('Slack ana makinesi = slack.com ya da alt alanı (sunucu isSlackHost ikizi)', () => {
+    expect(isSlackHost('hooks.slack.com')).toBe(true)
+    expect(isSlackHost('slack.com')).toBe(true)
+    expect(isSlackHost('notslack.com')).toBe(false)
+    expect(inferWebhookType('https://notslack.com/x')).toBe('TEAMS')
+    expect(JAVA).toMatch(/h\.equals\("slack\.com"\) \|\| h\.endsWith\("\.slack\.com"\)/)
+  })
+
+  it('bilinmeyen ana makinede tür önerilmez (Slack uyumlu Mattermost türü korunur)', () => {
+    expect(knownHostType('https://chat.example.com/hooks/abc')).toBe('')
+    expect(knownHostType(SLACK)).toBe('SLACK')
+    expect(knownHostType('https://contoso.webhook.office.com/x')).toBe('TEAMS')
+    expect(knownHostType(WF)).toBe('TEAMS_WORKFLOW')
+  })
+
+  it('kayıtlı kanala yeni adres yazılınca tür adrese çekilir; elle seçilen tür korunur', () => {
+    const f = webhookFormOf(saved('TEAMS', 'contoso.webhook.office.com'))
+    expect(urlChangePatch(f, SLACK)).toEqual({ webhook_url: SLACK, webhook_type: 'SLACK' })
+    expect(urlChangePatch({ ...f, webhook_type_touched: true }, SLACK)).toEqual({ webhook_url: SLACK })
+    expect(urlChangePatch(f, 'https://chat.example.com/hooks/x')).toEqual({ webhook_url: 'https://chat.example.com/hooks/x' })
+    // yeni grupta '' (adresten çıkar) değişmez — sunucu da çıkarır
+    expect(urlChangePatch(webhookFormOf(null), SLACK)).toEqual({ webhook_url: SLACK })
+  })
+
+  it('çelişki = sunucunun 400 kuralı; değişmeyen eski kayıt denetlenmez', () => {
+    const none = group()
+    expect(webhookTypeConflict({ ...webhookFormOf(none), webhook_url: SLACK, webhook_type: 'TEAMS' }, none)).toBe('ng.webhook.errTypeSlack')
+    expect(webhookTypeConflict({ ...webhookFormOf(none), webhook_url: WF, webhook_type: 'SLACK' }, none)).toBe('ng.webhook.errTypeTeams')
+    expect(webhookTypeConflict({ ...webhookFormOf(none), webhook_url: SLACK, webhook_type: '' }, none)).toBeNull()
+    expect(webhookTypeConflict({ ...webhookFormOf(none), webhook_url: 'https://chat.example.com/h', webhook_type: 'SLACK' }, none)).toBeNull()
+    // kayıtlı Slack kanalında yalnız tür Teams'e çevrilirse çelişki
+    const s = saved('SLACK', 'hooks.slack.com')
+    expect(webhookTypeConflict({ ...webhookFormOf(s), webhook_type: 'TEAMS' }, s)).toBe('ng.webhook.errTypeSlack')
+    // eski (yanlış) kayıt dokunulmadıkça ilgisiz düzenlemeyi kilitlemez
+    const legacy = saved('TEAMS', 'hooks.slack.com')
+    expect(webhookFormProblem(webhookFormOf(legacy), legacy)).toBeNull()
+    expect(webhookFormProblem({ ...webhookFormOf(legacy), webhook_clear: true }, legacy)).toBeNull()
+    expect(JAVA).toMatch(/isSlackHost\(host\) && !"SLACK"\.equals\(type\)/)
+    expect(JAVA).toMatch(/isTeamsHost\(host\) && "SLACK"\.equals\(type\)/)
+  })
+})
+
 describe('NotificationGroups — kanal alanı', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -139,6 +186,29 @@ describe('NotificationGroups — kanal alanı', () => {
     fireEvent.click(sec.querySelector('[data-slot="ng-webhook-clear"]'))
     fireEvent.click(screen.getByRole('button', { name: /^Save$/ }))
     await waitFor(() => expect(api.notificationGroups.update).toHaveBeenCalledWith(10, { webhook_url: '' }))
+  })
+
+  it('kayıtlı Teams kanalına Slack adresi: tür Slack olur ve gövdede tür Slack gider (Adaptive Card gitmez)', async () => {
+    state.groups = [group({ has_webhook: true, webhook_type: 'TEAMS', webhook_host: 'contoso.webhook.office.com' })]
+    render(<NotificationGroups teams={TEAMS} systemRole="USER" />)
+    const sec = await openEdit()
+    fireEvent.change(sec.querySelector('[data-slot="ng-webhook-url"]'), { target: { value: 'https://hooks.slack.com/services/T/B/c' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/ }))
+    await waitFor(() => expect(api.notificationGroups.update).toHaveBeenCalledWith(10,
+      { webhook_url: 'https://hooks.slack.com/services/T/B/c', webhook_type: 'SLACK' }))
+  })
+
+  it('tür / ana makine çelişkisi: hata tür alanının altında, Kaydet kapalı, istek gitmez', async () => {
+    state.groups = [group({ has_webhook: true, webhook_type: 'SLACK', webhook_host: 'hooks.slack.com' })]
+    render(<NotificationGroups teams={TEAMS} systemRole="USER" />)
+    const sec = await openEdit()
+    // elle Teams seçilir (yeni adres yok) → kayıtlı Slack ana makinesiyle çelişir
+    const combo = screen.getByRole('combobox', { name: /^Channel type/ })
+    fireEvent.mouseDown(combo)
+    fireEvent.mouseDown(await screen.findByRole('option', { name: /legacy connector/ }))
+    await waitFor(() => expect(sec.textContent).toContain('This is a Slack address'))
+    expect(screen.getByRole('button', { name: /^Save$/ })).toBeDisabled()
+    expect(api.notificationGroups.update).not.toHaveBeenCalled()
   })
 
   it('sunucu alan hatası (webhook_url) alanın altında, genel bant değil', async () => {

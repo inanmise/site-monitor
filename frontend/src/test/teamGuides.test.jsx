@@ -155,4 +155,10 @@ describe('MonitorNotes — takım kılavuzundan devralındı', () => {
     await waitFor(() => expect(document.querySelector('[data-slot="note-team-guide"]')).not.toBeNull())
     expect(document.querySelector('[data-slot="note-inherited-guide"]')).toBeNull()
   })
+
+  it('İ3 inceleme #1: pencerenin izlemesinin takımı sunucuya gider (kılavuz yalnız o takımdan)', async () => {
+    api.monitoring.getMonitorNotes.mockResolvedValueOnce({ success: true, data: { guide: null, notes: [] } })
+    render(<MonitorNotes type="PING" target="1.2.3.4" teamId={7} />)
+    await waitFor(() => expect(api.monitoring.getMonitorNotes).toHaveBeenCalledWith('PING', '1.2.3.4', 7))
+  })
 })

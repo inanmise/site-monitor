@@ -230,6 +230,14 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
     List<Object[]> findOnCallPersonRows(@Param("ids") Collection<Long> ids);
 
     /**
+     * Nöbet başlangıç hatırlatması alıcıları (İ3 bağımsız inceleme #4, 2026-12-03) — kişi başına {@code findById} (fotoğraf
+     * dahil tam satır) yerine tek dar okuma. Satır: {@code [Long id, String username, String displayName, String email,
+     * Boolean active, Boolean pushOptOut, String pushLang]}. Çağıran boş koleksiyonla çağırmaz.
+     */
+    @Query("SELECT u.id, u.username, u.displayName, u.email, u.active, u.pushOptOut, u.pushLang FROM AppUser u WHERE u.id IN :ids")
+    List<Object[]> findOnCallReminderRows(@Param("ids") Collection<Long> ids);
+
+    /**
      * Kullanıcı etkinliği ({@code /api/admin/system/user-activity}, Sistem Sağlığı 30 sn'de bir okur) — 2026-11-17 perf:
      * {@code findAll()} her kullanıcının fotoğrafını yüklüyordu; yalnız VAR MI bayrağı gerekir ({@code has_photo},
      * {@link #findTeamMemberDirectoryRows} ile aynı kural). Ek takımlar {@link #findAllTeamMembershipPairs()} ile.

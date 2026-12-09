@@ -76,6 +76,15 @@ describe('L-E6 / L-H2 — e-posta durum ve tetik etiketleri', () => {
     expect(container.textContent).toMatch(/kuyruk|queued/i)
   })
 
+  it('İ3 inceleme #10: webhook ACCEPTED (202) bilgi tonunda çevrilmiş metin — ham Türkçe durum basılmaz', () => {
+    const { container } = render(<EmailStatusBadge status="ACCEPTED: 202 — kanal teslimi doğrulanamadı" />)
+    const badge = container.querySelector('[data-slot="notif-accepted"]')
+    expect(badge).not.toBeNull()
+    expect(badge.textContent).not.toContain('kanal teslimi')
+    expect(badge.textContent).toMatch(/Accepted — delivery to the channel not confirmed|Kabul edildi — kanala teslim doğrulanamadı/)
+    expect(badge).toHaveAttribute('title', 'ACCEPTED: 202 — kanal teslimi doğrulanamadı')
+  })
+
   it('MANUAL_RESOLVE okunur etiketle gösterilir', () => {
     const t = (k) => k
     expect(mailTriggerText(t, 'MANUAL_RESOLVE')).toBe('alh.trigger.manualResolve')
