@@ -259,6 +259,9 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
   const prefsRef = useRef({})
   const engineRef = useRef(null)
   const canMigrateRef = useRef(canMigrate)
+  // Bu tarayıcının eski (taşınmamış) görünüm kayıtları bu kullanıcının mı? Kişisel kayıt sahibi BAŞKA biriyse (girişteki
+  // `canMigrate` false) önceki kullanıcının eski görünümleri okunmaz ve hesaba taşınmaz (D2 inceleme 2026-12-10).
+  const legacyOkRef = useRef(true)
   canMigrateRef.current = canMigrate
 
   useEffect(() => {
@@ -290,6 +293,7 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
       const doc = res.prefs && typeof res.prefs === 'object' && !Array.isArray(res.prefs) ? res.prefs : {}
       const migrate = typeof canMigrateRef.current === 'function' ? canMigrateRef.current() !== false : true
       const hydratedKeys = engine.hydrate(doc, { migrate })
+      legacyOkRef.current = migrate
       prefsRef.current = doc
       setState({ status: 'ready', prefs: doc, hydratedKeys })
     }
@@ -421,6 +425,8 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
       return true
     },
     /** Listenin varsayılan görünümü (`{name, params, default: true}`) ya da null (D2). */
+    /** Eski görünüm kayıtları bu kullanıcıya ait sayılabilir mi (false = önceki kullanıcının — okunmaz, taşınmaz). */
+    legacyViewsAllowed: legacyOkRef.current,
     defaultViewFor: (listKey) => defaultViewOf(state.prefs.savedViews, listKey),
     /** Varsayılan görünümü seçer; `name` null = kaldır. Hazır değilse null. */
     setDefaultView: (listKey, name) => {
@@ -435,7 +441,7 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
      * yapıya kopyalar ve listeyi taşındı olarak işaretler (eski anahtar silinmez). Taşınacak bir şey yoksa false.
      */
     adoptLegacyViews: (listKey, legacy) => {
-      if (!ready || !Array.isArray(legacy) || !legacy.length || isViewsMigrated(listKey)) return false
+      if (!ready || !legacyOkRef.current || !Array.isArray(legacy) || !legacy.length || isViewsMigrated(listKey)) return false
       const merged = mergeLegacyViews(viewsOf(prefsRef.current.savedViews, listKey), legacy)
       markViewsMigrated(listKey)
       setTop('savedViews', { ...(prefsRef.current.savedViews || {}), [listKey]: merged })
@@ -457,7 +463,7 @@ const NOOP = Object.freeze({
   ready: false, status: 'idle', prefs: {}, hydratedKeys: [], favorites: [],
   isFavorite: () => false, toggleFavorite: () => null, renameFavorite: () => false, landingTab: null, setLandingTab: () => false,
   landingTabPhone: null, setLandingTabPhone: () => false,
-  defaultViewFor: () => null, setDefaultView: () => null, adoptLegacyViews: () => false,
+  defaultViewFor: () => null, setDefaultView: () => null, adoptLegacyViews: () => false, legacyViewsAllowed: true,
   dashboard: null, setDashboard: () => false,
   viewsFor: () => [], saveView: () => null, renameView: () => null, deleteView: () => null, flush: () => null,
 })

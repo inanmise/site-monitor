@@ -19,8 +19,8 @@ import { useUserPrefsController, UserPrefsContext } from '../hooks/useUserPrefs.
 import SavedViewsMenu from '../components/ui/SavedViewsMenu.jsx'
 import { VIEW_SPECS, isViewsMigrated, markViewsMigrated, VIEWS_MIGRATED_KEY } from '../hooks/userPrefsModel.js'
 
-function PrefsShell({ children }) {
-  const ctl = useUserPrefsController('ali', { debounceMs: 20 })
+function PrefsShell({ children, canMigrate = null }) {
+  const ctl = useUserPrefsController('ali', { debounceMs: 20, canMigrate })
   return <UserPrefsContext.Provider value={ctl}>{children}</UserPrefsContext.Provider>
 }
 const trigger = () => screen.findByRole('button', { name: /^(Views|Görünümler)/ })
@@ -125,6 +125,22 @@ describe('SavedViewsMenu — D2 durum-tabanlı varsayılan', () => {
     expect(onApply).not.toHaveBeenCalled()
   })
 
+  it('tercihler gelmeden kullanıcı sayfada işlem yaptıysa (süzgeç kurmuş olabilir) varsayılan uygulanmaz', async () => {
+    server.doc = DEF
+    window.history.replaceState({}, '', '/?tab=admin&g_tab=users')
+    let release
+    api.me.getPreferences.mockImplementation(() => new Promise((r) => { release = () => r({ success: true, prefs: server.doc }) }))
+    const onApply = vi.fn()
+    render(<PrefsShell><SavedViewsMenu listKey="admin-users" tab="admin" keys={['g_q', 'g_status']} snapshot={() => ({})}
+      onApply={onApply} applyDefault /></PrefsShell>)
+    await waitFor(() => expect(release).toBeTypeOf('function'))
+    fireEvent.keyDown(document.body, { key: 'a' })
+    release()
+    await trigger()
+    await new Promise((r) => setTimeout(r, 30))
+    expect(onApply).not.toHaveBeenCalled()
+  })
+
   it('applyDefault verilmezse (adres-tabanlı listeler App\'te uygulanır) bileşen hiçbir şey uygulamaz', async () => {
     server.doc = DEF
     window.history.replaceState({}, '', '/?tab=admin')
@@ -168,6 +184,22 @@ describe('SavedViewsMenu — D2 eski kayıtlar', () => {
     expect(isViewsMigrated('all')).toBe(true)
     // İşaret tercih aynasıyla sunucuya da gider (başka cihazda eski görünüm geri gelmez)
     await waitFor(() => expect(api.me.savePreferences.mock.calls.some(([p]) => p?.local?.[VIEWS_MIGRATED_KEY]?.includes('all'))).toBe(true))
+  })
+
+  it('eski kayıtlar ÖNCEKİ kullanıcınınsa (kişisel kayıt sahibi başka biri) okunmaz ve hesaba taşınmaz', async () => {
+    render(<PrefsShell canMigrate={() => false}>
+      <SavedViewsMenu listKey="all" tab="all" prefix="c_" snapshot={() => ({ c_st: 'error' })} onApply={() => {}} legacy={legacy} />
+    </PrefsShell>)
+    pressMenuTrigger(await trigger())
+    expect(screen.queryByRole('menuitem', { name: /Eski 90 gün/ })).toBeNull()
+    fireEvent.click(menuItem(/Save this view|Bu görünümü kaydet/))
+    const dlg = await screen.findByRole('dialog')
+    fireEvent.change(dlg.querySelector('input'), { target: { value: 'Hatalılar' } })
+    fireEvent.click(screen.getByRole('button', { name: /^(Save|Kaydet)$/ }))
+    await waitFor(() => expect(api.me.savePreferences.mock.calls.some(([p]) => p?.savedViews)).toBe(true))
+    const put = api.me.savePreferences.mock.calls.map(([p]) => p).filter((p) => p?.savedViews).at(-1)
+    expect(put.savedViews.all).toEqual([{ name: 'Hatalılar', params: { c_st: 'error' } }])
+    expect(isViewsMigrated('all')).toBe(false)
   })
 
   it('taşındıktan sonra eski kayıt menüde tekrar görünmez (silinen eski görünüm geri gelmez)', async () => {

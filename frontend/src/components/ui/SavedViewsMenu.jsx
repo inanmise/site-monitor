@@ -61,8 +61,24 @@ export default function SavedViewsMenu(props) {
   // Envanter, Denetim Kaydı) menüyü SALT OKUNUR çizer — taşınmadan önce de var olan ön ayarlar kesintide kaybolmasın;
   // kaydet / varsayılan / yeniden adlandır / sil tercihler gelince açılır.
   const readOnly = !prefs.ready
+  // Tercihler geç gelirse (yavaş ağ) kullanıcı bu arada süzgeç kurmuş olabilir: ilk çizimden sonra sayfada bir klavye /
+  // fare / dokunma girişi olduysa durum-tabanlı varsayılan UYGULANMAZ (kurulan süzgeç ezilmez). Dinleyiciler yalnız
+  // varsayılan bekleyen durum-tabanlı listede ve varsayılan kararı verilene dek takılı kalır.
+  const interactedRef = useRef(false)
+  const wantsDefault = !!(props.applyDefault && props.onApply && cleanAtMount.current)
+  useEffect(() => {
+    if (!wantsDefault || typeof document === 'undefined') return undefined
+    const mark = () => { interactedRef.current = true }
+    const opts = { capture: true, passive: true }
+    document.addEventListener('pointerdown', mark, opts)
+    document.addEventListener('keydown', mark, opts)
+    return () => {
+      document.removeEventListener('pointerdown', mark, opts)
+      document.removeEventListener('keydown', mark, opts)
+    }
+  }, [wantsDefault])
   if (!props.listKey || (readOnly && !props.legacy && !props.quickViews)) return null
-  return <SavedViewsMenuInner prefs={prefs} cleanAtMount={cleanAtMount.current} readOnly={readOnly} {...props} />
+  return <SavedViewsMenuInner prefs={prefs} cleanAtMount={cleanAtMount.current} interactedRef={interactedRef} readOnly={readOnly} {...props} />
 }
 
 function SavedViewsMenuInner({
@@ -74,7 +90,7 @@ function SavedViewsMenuInner({
   snapshot = null, onApply = null,
   // D2: eski kayıtlar (taşınana dek okunur), hazır görünümler, bağlantı ayarları, durum-tabanlı varsayılanı bağlanırken uygula
   legacy = null, quickViews = null, linkExtra = null, linkKeys = null, linkPrefix = null, toLinkParams = null, applyDefault = false,
-  cleanAtMount = false, readOnly = false,
+  cleanAtMount = false, readOnly = false, interactedRef = null,
 }) {
   const t = useT()
   const toast = useToast()
@@ -82,10 +98,12 @@ function SavedViewsMenuInner({
   const [open, setOpen] = useState(false)
   const [current, setCurrent] = useState(null)
   const actedRef = useRef(false)
-  const migrated = !legacy || isViewsMigrated(listKey)
+  // Eski kayıtlar önceki kullanıcınınsa (kişisel kayıt sahibi başka biri) hiç okunmaz — hesaba da taşınmaz
+  const ownLegacy = prefs.legacyViewsAllowed !== false
+  const migrated = !legacy || !ownLegacy || isViewsMigrated(listKey)
   let legacyViews = []
   // Salt okunurken (tercihler yok) eski kayıt taşınmış olsa da okunur — eski anahtar hiç silinmez
-  if (legacy && (!migrated || readOnly)) { try { legacyViews = legacy() || [] } catch { legacyViews = [] } }
+  if (legacy && ownLegacy && (!migrated || readOnly)) { try { legacyViews = legacy() || [] } catch { legacyViews = [] } }
   const views = readOnly ? legacyViews : migrated ? prefs.viewsFor(listKey) : mergeLegacyViews(prefs.viewsFor(listKey), legacyViews)
   const defaultName = views.find((v) => v.default === true)?.name ?? null
 
@@ -94,6 +112,8 @@ function SavedViewsMenuInner({
   useEffect(() => {
     if (defaultAppliedRef.current || readOnly || !applyDefault || !onApply || !cleanAtMount) return
     defaultAppliedRef.current = true
+    // Kullanıcı tercihler gelmeden sayfada işlem yaptıysa (süzgeç kurmuş olabilir) varsayılan uygulanmaz
+    if (interactedRef?.current) return
     const dv = prefs.defaultViewFor(listKey)
     // Karar İLK çizimdeki adrese göre: sayfalar geri yüklenen yerel durumu (son sıralama vb.) adrese yazar — "şimdi de
     // temiz mi" sorusu bu yüzden güvenilmez; derin / paylaşılan bağlantı ilk anda zaten temiz değildir.

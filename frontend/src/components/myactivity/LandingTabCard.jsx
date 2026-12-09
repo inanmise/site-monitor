@@ -58,7 +58,7 @@ export default function LandingTabCard({ options = [] }) {
             {options.map((o) => <NativeSelectOption key={o.id} value={o.id}>{t(o.labelKey)}</NativeSelectOption>)}
           </NativeSelect>
         </div>
-        <span id={phoneHintId} className="text-xs leading-snug text-muted-foreground">{t('landing.phoneHint')}</span>
+        <span id={phoneHintId} className="text-xs leading-snug text-muted-foreground">{prefs.status === 'failed' ? t('landing.unavailable') : t('landing.phoneHint')}</span>
       </CardContent>
     </Card>
   )
