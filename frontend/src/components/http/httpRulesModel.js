@@ -85,7 +85,9 @@ export function rulesFormFrom(m) {
   const rules = Array.isArray(m?.rules)
     ? m.rules.map(ruleFromApi)
     : simpleRules({ jsonPath: m?.json_path, jsonExpected: m?.json_expected })
-  return { rulesMode: !isMirrorable(rules, logic), rules, ruleLogic: logic }
+  // Okunamayan saklı kural sayısı (İ3 inceleme M1): listede görünmez ama denetim ihlal sayar — ilk kayıt listeyi yeniden yazar
+  const rulesInvalid = Number(m?.rules_invalid) > 0 ? Number(m.rules_invalid) : 0
+  return { rulesMode: !isMirrorable(rules, logic), rules, ruleLogic: logic, rulesInvalid }
 }
 
 /** Karşılaştırma anahtarı — iki liste aynı kayıt yükünü mü üretir. */
@@ -102,11 +104,12 @@ export function rulesKey(rules, logic) {
 export function rulesPayload(form, base) {
   const b = base || {}
   if (form?.rulesMode) {
-    const changed = rulesKey(form.rules, form.ruleLogic) !== rulesKey(b.rules, b.ruleLogic) || !b.rulesMode
+    const changed = rulesKey(form.rules, form.ruleLogic) !== rulesKey(b.rules, b.ruleLogic) || !b.rulesMode || b.rulesInvalid > 0
     if (!changed) return { dropLegacy: true }
     return { rules: (form.rules || []).map(ruleToApi), ruleLogic: form.ruleLogic === 'OR' ? 'OR' : 'AND', dropLegacy: true }
   }
-  if (b.rulesMode) return { rules: simpleRules(form).map(ruleToApi), ruleLogic: 'AND', dropLegacy: true }
+  // Saklı listede okunamayan kural varsa basit kipte de liste yeniden yazılır (sunucu tek kuralı eski alana yansıtır)
+  if (b.rulesMode || b.rulesInvalid > 0) return { rules: simpleRules(form).map(ruleToApi), ruleLogic: 'AND', dropLegacy: true }
   return { dropLegacy: false }
 }
 

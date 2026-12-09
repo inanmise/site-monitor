@@ -779,6 +779,21 @@ class NotificationGroupControllerTest {
     }
 
     @Test
+    @DisplayName("İ3 inceleme L3: tür değişimi adres bu arada değiştiği için reddedilirse ad / adresler de KAYDEDİLMEZ (yarım kayıt yok)")
+    void webhook_typeChangeRaceLost_nothingSaved() throws Exception {
+        NotificationGroup withChannel = group(GROUP_A, TEAM_A);
+        withChannel.setWebhookUrlEnc("enc:v1:xyz"); withChannel.setWebhookType("TEAMS"); withChannel.setWebhookHost("a.example.com");
+        when(groupRepo.findById(GROUP_A)).thenReturn(Optional.of(withChannel));
+        when(groupService.changeWebhookType(any(), any())).thenThrow(
+                new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("webhook_url", "Kanal adresi bu arada değişti"));
+        mvc.perform(put("/api/notification-groups/{id}", GROUP_A).session(userOfA).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Yeni ad\",\"webhook_type\":\"TEAMS_WORKFLOW\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.field").value("webhook_url"));
+        verify(groupService, never()).update(any(), any(), any(), any());
+    }
+
+    @Test
     @DisplayName("İ3 §9: oluşturmada kanal da kaydedilir; geçersizse grup OLUŞMAZ")
     void webhook_onCreate() throws Exception {
         mvc.perform(post("/api/notification-groups").session(userOfA).contentType(MediaType.APPLICATION_JSON)

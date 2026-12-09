@@ -5640,6 +5640,9 @@ public class MonitoringController {
         item.put("rules", com.sitemonitor.service.http.HttpApiRules.toApi(
                 com.sitemonitor.service.http.HttpApiRules.effective(m.getRulesJson(), m.getJsonPath(), m.getJsonExpected())));
         item.put("rule_logic", com.sitemonitor.service.http.HttpApiRules.effectiveLogic(m.getRuleLogic()));
+        // Okunamayan saklı kural (İ3 inceleme M1): ekranda görünmez ama denetim ihlal sayar — form uyarır ve listeyi yeniden yazar
+        int rulesInvalid = com.sitemonitor.service.http.HttpApiRules.invalidCount(m.getRulesJson());
+        if (rulesInvalid > 0) item.put("rules_invalid", rulesInvalid);
         item.put("slow_alarm",            slowAlarm != null);
         item.put("active_alarm",       openAlarm != null);
         item.put("alarm_level",        openAlarm != null ? openAlarm.getAlertLevel() : null);

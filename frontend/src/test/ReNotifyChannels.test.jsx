@@ -61,6 +61,17 @@ describe('ReNotifyConfirmModal — grup kanalı', () => {
     expect(document.querySelector('[data-slot="renotify-channels"]')).toBeNull()
   })
 
+  it('adresi okunamayan kanal (readable: false): seçilemez, sayılmaz, nedeni söylenir; tek kalan oysa Gönder kapalı', () => {
+    draw({ recipients: [], channels: [{ group_id: 41, group_name: LONG_GROUP, type: 'TEAMS', host: 'x.webhook.office.com', readable: false }] })
+    const box = screen.getByRole('checkbox', { name: new RegExp(LONG_GROUP.slice(0, 20)) })
+    expect(box).toBeDisabled()
+    expect(box).not.toBeChecked()
+    expect(document.querySelector('[data-slot="renotify-channel-unreadable"]'))
+      .toHaveTextContent(EN['alh.renotifyModal.channelUnreadable'])
+    expect(screen.getByText(totalCh(0, 0, 0, 0))).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: EN['alh.renotifyModal.send'] })).toBeDisabled()
+  })
+
   it('alan yoksa (eski sunucu) bölüm yok, sayım eski metin', () => {
     draw({ channels: undefined })
     expect(document.querySelector('[data-slot="renotify-channels"]')).toBeNull()

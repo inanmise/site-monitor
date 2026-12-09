@@ -224,6 +224,11 @@ class HttpApiRulesTest {
         assertThat(HttpApiRules.readStoredForEvaluation(HttpApiRules.toJson(orig))).isEqualTo(orig);
         // Posta özeti okunamayanı söyler
         assertThat(HttpApiRules.summary(rules, "AND")).contains("okunamayan kural");
+        // inceleme M1: satır okunamayan sayıyı taşır (form listeyi yeniden yazsın)
+        assertThat(HttpApiRules.invalidCount(json)).isEqualTo(1);
+        assertThat(HttpApiRules.invalidCount("{bozuk")).isEqualTo(1);
+        assertThat(HttpApiRules.invalidCount(HttpApiRules.toJson(orig))).isZero();
+        assertThat(HttpApiRules.invalidCount(null)).isZero();
     }
 
     @Test

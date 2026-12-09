@@ -1487,7 +1487,12 @@ public class EscalationService {
      * ({@code sendCombinedAlert} MANUAL → {@link #sendGroupWebhooks}) bu kanallara da yazar — önizleme = gönderim. ADRES YOK:
      * yalnız grup, tür ve ana makine. Satır {@link #channelToken} ile çıkarılabilir.
      */
-    public record ReNotifyChannel(Long groupId, String groupName, Long teamId, String type, String host) { }
+    public record ReNotifyChannel(Long groupId, String groupName, Long teamId, String type, String host, boolean readable) {
+        /** Adresi bilinmeyen satır (eski çağıranlar / testler) — okunabilir sayılır. */
+        public ReNotifyChannel(Long groupId, String groupName, Long teamId, String type, String host) {
+            this(groupId, groupName, teamId, type, host, true);
+        }
+    }
 
     /** Hariç tutma anahtarı (e-posta hariç tutma kümesinde e-posta olamayacak biçim): {@code channel:<grup kimliği>}. */
     public static String channelToken(Long groupId) {
@@ -1522,7 +1527,7 @@ public class EscalationService {
                 NotificationGroupService.GroupWebhook gw =
                         notificationGroups.webhookFor(teamId, teamId.equals(sy) ? targets.stampedGroupId() : null);
                 if (gw != null && gw.groupId() != null && groups.add(gw.groupId())) {
-                    out.add(new ReNotifyChannel(gw.groupId(), gw.groupName(), teamId, gw.type(), gw.host()));
+                    out.add(new ReNotifyChannel(gw.groupId(), gw.groupName(), teamId, gw.type(), gw.host(), gw.url() != null));
                 }
             } catch (RuntimeException e) {
                 log.debug("Yeniden gönderim önizlemesi — takım {} grup kanalı okunamadı: {}", teamId, e.toString());
@@ -1912,7 +1917,8 @@ public class EscalationService {
     /** Hariç tutulmamış bir grup Teams / Slack kanalı kaldı mı (İ3 bağımsız inceleme #2 — önizlemenin gösterdiği satırlar). */
     private boolean groupChannelLeft(ReNotifyTargets targets, Set<String> excluded) {
         for (ReNotifyChannel c : reNotifyGroupChannels(targets)) {
-            if (!excluded.contains(channelToken(c.groupId()))) return true;
+            // Adresi okunamayan kanal (anahtar değişmiş) gönderimde yalnız FAILED satırı yazar — "kalan alıcı" sayılmaz (inceleme L5)
+            if (c.readable() && !excluded.contains(channelToken(c.groupId()))) return true;
         }
         return false;
     }
@@ -5212,7 +5218,8 @@ public class EscalationService {
             // Elle gönderimde kullanıcı onay penceresinde TÜM e-posta alıcılarını çıkardıysa (yalnız push / webhook — K13) neden
             // "alıcı yok" değil, bilinçli seçimdir (son inceleme 2026-10-22).
             emailStatus = mailDisabled ? "SKIPPED: e-posta kanalı kapalı"
-                    : TRIGGER_MANUAL.equals(trigger) && !excludeEmails.isEmpty() && allEmails.isEmpty()
+                    : TRIGGER_MANUAL.equals(trigger) && allEmails.isEmpty()
+                            && excludeEmails.stream().anyMatch(e -> e != null && !e.startsWith("channel:"))
                         ? STATUS_SKIPPED_EMAIL_DESELECTED
                     : InactiveRecipientGuard.droppedCount(contacts) > 0 ? InactiveRecipientGuard.STATUS_SKIPPED
                     : "SKIPPED: alıcı yok";

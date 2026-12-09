@@ -33,7 +33,7 @@ export const ADV_EMPTY = Object.freeze({
   requestBody: '', requestContentType: '',
   slowResponseEnabled: false, slowThresholdMs: ADV_LIMITS.defaultSlowMs,
   jsonPath: '', jsonExpected: '',
-  rulesMode: false, rules: [], ruleLogic: 'AND',
+  rulesMode: false, rules: [], ruleLogic: 'AND', rulesInvalid: 0,
 })
 
 /** Liste satırı (snake_case) → gelişmiş form alanları. Sırlar ASLA gelmez → boş başlar. */

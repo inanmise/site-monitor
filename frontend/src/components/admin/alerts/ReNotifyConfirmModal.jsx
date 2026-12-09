@@ -62,7 +62,8 @@ export default function ReNotifyConfirmModal({ domain, recipients, webhook, chan
 
   const selectedEmails = emailRows.length - uncheckedEmails.size
   const selectedUsers = sendableUsers.length - uncheckedUsers.size
-  const selectedChannels = channelRows.length - uncheckedChannels.size
+  // Adresi okunamayan kanal (sunucu `readable: false`) gönderimde yalnız hata satırı yazar — seçilemez, sayılmaz
+  const selectedChannels = channelRows.filter((c) => c.readable !== false && !uncheckedChannels.has(c.group_id)).length
   const selectedCount = selectedEmails + selectedUsers + selectedChannels
 
   return (
@@ -109,10 +110,16 @@ export default function ReNotifyConfirmModal({ domain, recipients, webhook, chan
         <div className="mb-3" data-slot="renotify-channels">
           <strong>{t('alh.renotifyModal.channelSection')}</strong>
           {channelRows.map((c) => (
-            <RecipientRow key={`ch:${c.group_id}`} checked={!uncheckedChannels.has(c.group_id)} onToggle={() => toggleChannel(c.group_id)}>
+            <RecipientRow key={`ch:${c.group_id}`} checked={c.readable !== false && !uncheckedChannels.has(c.group_id)}
+              disabled={c.readable === false} onToggle={() => toggleChannel(c.group_id)}>
               <strong className="min-w-0 [overflow-wrap:anywhere]">{c.group_name || t('alh.renotifyModal.channelUnnamed')}</strong>
               <ToneBadge tone="info">{webhookTypeLabel(t, c.type)}</ToneBadge>
               {c.host && <span className="min-w-0 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="renotify-channel-host">{c.host}</span>}
+              {c.readable === false && (
+                <span className="min-w-0 text-xs text-destructive [overflow-wrap:anywhere]" data-slot="renotify-channel-unreadable">
+                  {t('alh.renotifyModal.channelUnreadable')}
+                </span>
+              )}
             </RecipientRow>
           ))}
         </div>

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within, fillGroupAndTags } from './test-utils.jsx'
 import { readJavaMain } from './helpers/javaTable.js'
 import HttpMonitorPage from '../components/HttpMonitorPage.jsx'
+import HttpApiRulesEditor from '../components/http/HttpApiRulesEditor.jsx'
 import {
   HEADER_OPS, JSON_OPS, MAX_RULES, RULE_KINDS, RULE_LIMITS, emptyRule, isMirrorable, rulesFormFrom, rulesPayload,
   validateRules, finalUrlOk,
@@ -87,6 +88,34 @@ describe('httpRulesModel — sunucuyla aynı sözlük', () => {
     // test yükü kural kipinde listeyi taşır, eski JSON alanını taşımaz
     expect(httpAdvancedTestPayload(form, { method: 'GET' })).toMatchObject({ ruleLogic: 'OR' })
     expect(httpAdvancedTestPayload(form, { method: 'GET' })).not.toHaveProperty('jsonPath')
+  })
+
+  it('inceleme M1: satırda okunamayan saklı kural varsa değişmeyen form da listeyi yeniden yazar (kural ve basit kip)', () => {
+    // kural kipi: görünen liste değişmedi ama saklı listede okunamayan kural var → rules gönderilir
+    const row = { rules: [{ kind: 'HEADER', name: 'X-Cache', op: 'EQ', value: 'HIT' }, { kind: 'SIZE', max: 50 }], rule_logic: 'AND', rules_invalid: 1 }
+    const base = advFormFrom(row)
+    expect(base.rulesInvalid).toBe(1)
+    expect(httpAdvancedPayload(base, base)).toEqual({ ruleLogic: 'AND',
+      rules: [{ kind: 'HEADER', name: 'X-Cache', op: 'EQ', value: 'HIT' }, { kind: 'SIZE', max: 50 }] })
+    // tüm metin bozuk → ekran eski JSON alanına / boşa düşer (basit kip) — yine liste yeniden yazılır
+    const broken = advFormFrom({ rules: [], json_path: null, rule_logic: 'AND', rules_invalid: 1 })
+    expect(broken.rulesMode).toBe(false)
+    expect(rulesPayload(broken, broken)).toEqual({ rules: [], ruleLogic: 'AND', dropLegacy: true })
+    // alan yoksa (eski sunucu) bugünkü davranış
+    const legacy = advFormFrom({ rules: [{ kind: 'HEADER', name: 'X-Cache', op: 'EQ', value: 'HIT' }], rule_logic: 'AND' })
+    expect(legacy.rulesInvalid).toBe(0)
+    expect(httpAdvancedPayload(legacy, legacy)).toEqual({})
+  })
+
+  it('inceleme M1: okunamayan saklı kural bandı her iki kipte görünür', () => {
+    const set = vi.fn()
+    const fe = { fieldProps: () => ({}), clear: () => {} }
+    const { rerender } = render(<HttpApiRulesEditor form={{ ...ADV_EMPTY, rulesInvalid: 2 }} set={set} fe={fe} />)
+    expect(document.querySelector('[data-slot="http-rules-invalid"]')).toHaveAttribute('data-count', '2')
+    rerender(<HttpApiRulesEditor form={{ ...ADV_EMPTY, rulesMode: true, rules: [emptyRule('SIZE')], rulesInvalid: 1 }} set={set} fe={fe} />)
+    expect(document.querySelector('[data-slot="http-rules-invalid"]')).not.toBeNull()
+    rerender(<HttpApiRulesEditor form={{ ...ADV_EMPTY }} set={set} fe={fe} />)
+    expect(document.querySelector('[data-slot="http-rules-invalid"]')).toBeNull()
   })
 
   it('doğrulama anahtarları sunucununkiyle aynı (rules[N].alan); HEAD + gövde kuralı → rules', () => {

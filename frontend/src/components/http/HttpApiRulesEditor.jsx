@@ -4,6 +4,7 @@ import { Button } from '@/components/shadcn/button'
 import { Input } from '@/components/shadcn/input'
 import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-select'
 import SegmentedControl from '../ui/SegmentedControl.jsx'
+import AlertBanner from '../ui/AlertBanner.jsx'
 import { FormField, FormGrid, FormHint } from '../monitoring/MonitorForm.jsx'
 import { ADV_LIMITS } from './httpAdvancedModel.js'
 import {
@@ -33,9 +34,17 @@ export default function HttpApiRulesEditor({ form, set, fe }) {
     fe.clear('rules')
   }
 
+  // Saklı listede okunamayan kural (İ3 inceleme M1): denetim onu ihlal sayar; burada görünmez — kayıt listeyi yeniden yazar
+  const invalidBand = form.rulesInvalid > 0 ? (
+    <AlertBanner tone="warning" className="mb-0" title={t('http.rules.invalidStoredTitle', form.rulesInvalid)}>
+      <span data-slot="http-rules-invalid" data-count={form.rulesInvalid}>{t('http.rules.invalidStoredBody')}</span>
+    </AlertBanner>
+  ) : null
+
   if (!form.rulesMode) {
     return (
       <div data-slot="http-rules" data-mode="simple" className="flex min-w-0 flex-col gap-3">
+        {invalidBand}
         <FormGrid>
           <FormField label={t('http.adv.jsonPath')} hint={t('http.adv.jsonPathHint')} {...fe.fieldProps('advJsonPath')}>
             {({ id, describedBy, invalid }) => (
@@ -69,6 +78,7 @@ export default function HttpApiRulesEditor({ form, set, fe }) {
   const mirrorable = isMirrorable(rules, form.ruleLogic)
   return (
     <div data-slot="http-rules" data-mode="rules" className="flex min-w-0 flex-col gap-3">
+      {invalidBand}
       <FormHint full={false}>{t('http.rules.intro')}</FormHint>
       {rules.length >= 2 && (
         <div className="flex min-w-0 flex-wrap items-center gap-2">

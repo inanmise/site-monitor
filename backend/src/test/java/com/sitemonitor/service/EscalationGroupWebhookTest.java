@@ -295,6 +295,36 @@ class EscalationGroupWebhookTest {
     }
 
     @Test
+    @DisplayName("İ3 inceleme L5: adresi okunamayan kanal önizlemede readable=false ve 'kalan alıcı' SAYILMAZ — tek kalan oysa 400")
+    void manual_unreadableChannelIsNotALeftRecipient() {
+        openAlarm501();
+        when(userPushService.preview(anyLong(), any(), anyList())).thenReturn(new UserPushService.PushPreview(true, null, List.of()));
+        when(notificationGroups.webhookFor(eq(TEAM), any())).thenReturn(channel(null));
+
+        assertThat(service.previewReNotifyChannels(501L)).singleElement()
+                .satisfies(c -> assertThat(c.readable()).isFalse());
+        assertThatThrownBy(() -> service.reNotify(501L, Set.of(GROUP_MAIL, "odeme@example.com"), Set.of()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("İ3 inceleme L2: yalnız kanal satırı çıkarıldıysa e-posta satırı 'alıcı seçilmedi' DEMEZ (kanal belirteci e-posta değil)")
+    void manual_onlyChannelRemoved_mailRowNotDeselected() {
+        openAlarm501();
+        // takımın e-posta adresi yok, grup yok → posta gerçekten "alıcı yok"; push alıcısı kalır (red yok)
+        when(notificationGroups.overrideFor(eq(TEAM), any())).thenReturn(null);
+        Team noMail = new Team();
+        noMail.setId(TEAM); noMail.setName("Ödeme");
+        when(teamRepo.findById(TEAM)).thenReturn(Optional.of(noMail));
+        when(userPushService.preview(anyLong(), any(), anyList())).thenReturn(new UserPushService.PushPreview(true, null,
+                List.of(new UserPushService.PushPreviewRow("N1", "Kişi", "PENDING"))));
+
+        service.reNotify(501L, Set.of(), Set.of(), Set.of(31L));
+
+        assertThat(logs()).noneMatch(l -> EscalationService.STATUS_SKIPPED_EMAIL_DESELECTED.equals(l.getEmailStatus()));
+    }
+
+    @Test
     @DisplayName("İ3 inceleme #2: izlemede e-posta kapalı → önizlemede kanal satırı YOK (gönderimde de SKIPPED)")
     void manual_mailOff_noChannelRow() {
         AlertEvent e = openAlarm501();

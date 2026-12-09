@@ -3011,6 +3011,7 @@ public class AdminController {
             m.put("group_name", c.groupName());
             m.put("type", c.type());
             m.put("host", c.host());
+            if (!c.readable()) m.put("readable", false);   // adres okunamıyor (anahtar değişmiş) — gönderimde yalnız FAILED satırı
             return m;
         }).toList();
         if (!channels.isEmpty()) data.put("channels", channels);

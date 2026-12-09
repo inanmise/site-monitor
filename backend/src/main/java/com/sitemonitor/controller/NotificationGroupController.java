@@ -306,9 +306,11 @@ public class NotificationGroupController {
         // Adres yazılmadan yalnız tür: kanal kayıtlıysa tür değişir (adres ekrana dönmediği için yeniden yazılması gerekmez).
         boolean typeOnly = wh == null && body.containsKey("webhook_type") && body.get("webhook_type") != null;
         if (typeOnly) NotificationGroupService.checkWebhookType(g, body.get("webhook_type"));   // geçersiz → 400 (kayıttan ÖNCE)
+        // Yalnız tür değişimi (koşullu tek sütun) ad / adreslerden ÖNCE: adres bu arada değiştiyse 400 döner ve hiçbir şey
+        // yazılmamış olur (inceleme L3 — eskiden ad / adresler kaydedilip ardından 400 dönüyordu, form "kaydedilmedi" sanıyordu).
+        boolean typeChanged = typeOnly && groupService.changeWebhookType(g, body.get("webhook_type"));
         NotificationGroup saved = groupService.update(g, in, actor(session), actorName(session));
-        boolean whChanged = wh != null ? groupService.applyWebhook(saved, wh)
-                : typeOnly && groupService.changeWebhookType(saved, body.get("webhook_type"));
+        boolean whChanged = wh != null ? groupService.applyWebhook(saved, wh) : typeChanged;
 
         auditService.recordAction("NOTIFICATION_GROUP_UPDATE", session, "NOTIFICATION_GROUP",
                 String.valueOf(id), saved.getName(),

@@ -339,6 +339,17 @@ public final class HttpApiRules {
         return List.copyOf(out);
     }
 
+    /**
+     * Saklı listede okunamayan kural sayısı (İ3 inceleme M1): ekran {@link #readStored} ile okur ve bozuk kuralı GÖSTERMEZ,
+     * değerlendirme ise ihlal sayar — satır bunu söyler ki form ilk kayıtta listeyi yeniden yazsın. Boş / yok → 0.
+     */
+    public static int invalidCount(String json) {
+        if (json == null || json.isBlank()) return 0;
+        int n = 0;
+        for (Rule r : readStoredForEvaluation(json)) if (KIND_INVALID.equals(r.kind())) n++;
+        return n;
+    }
+
     private static Rule rawRegexRule(Map<String, Object> m) {
         if (!"JSON".equals(upper(m.get("kind"))) || !"REGEX".equals(upper(m.get("op")))) return null;
         String path = str(m.get("path"));
