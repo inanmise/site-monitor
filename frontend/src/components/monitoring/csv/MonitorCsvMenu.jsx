@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Download, FileSpreadsheet, Upload } from 'lucide-react'
 import { useT } from '../../../i18n/index.jsx'
 import { api } from '../../../api/client.js'
@@ -22,7 +22,23 @@ const loadImportDialog = () => importWithDeadline(() => import('./MonitorCsvImpo
  * tarayıcı metni değil); `dialog` sayfaya çizilecek öğedir (yüklenmeden null). Pencere kapanınca yalnız gerçek koşum
  * yapıldıysa `onImported` çağrılır.
  */
-export function useMonitorCsvImport(type, onImported) {
+const IMPORT_REQUEST_EVENT = 'sm:monitor-csv-import'
+
+/**
+ * Boş durumdan gelen içe aktarım isteğini sayfa başlığındaki menüye iletir (eşzamanlı olay). Başlık menüsü SAYFAYLA
+ * birlikte bağlı kalır; boş durum ise ilk izleme yazılınca (sayfanın yoklaması listeyi yeniler) DOM'dan kalkar — pencere
+ * boş durumun içinde çizilseydi kullanıcı satır satır sonucu okuyamadan kapanırdı. Dinleyen menü yoksa (başlıkta CSV
+ * menüsü yok / yazma izni yok) false döner ve çağıran pencereyi kendisi açar.
+ */
+export function requestCsvImport(type) {
+  try {
+    const ev = new CustomEvent(IMPORT_REQUEST_EVENT, { detail: { type, handled: false } })
+    window.dispatchEvent(ev)
+    return ev.detail.handled === true
+  } catch { return false }
+}
+
+export function useMonitorCsvImport(type, onImported, { listen = false } = {}) {
   const t = useT()
   const toast = useToast()
   const [Dialog, setDialog] = useState(null)
@@ -46,6 +62,20 @@ export function useMonitorCsvImport(type, onImported) {
     }
   }
 
+  // Başlık menüsü (listen) boş durumun isteğini üstlenir — pencere sayfa ömrü boyunca bağlı kalır
+  const openRef = useRef(null)
+  openRef.current = openImport
+  useEffect(() => {
+    if (!listen) return undefined
+    const onRequest = (e) => {
+      if (e?.detail?.type !== type || e.detail.handled) return
+      e.detail.handled = true
+      openRef.current?.()
+    }
+    window.addEventListener(IMPORT_REQUEST_EVENT, onRequest)
+    return () => window.removeEventListener(IMPORT_REQUEST_EVENT, onRequest)
+  }, [listen, type])
+
   const dialog = Dialog ? (
     <Dialog open={open} type={type} typeLabel={typeLabel}
       onClose={(applied) => { setOpen(false); if (applied) onImported?.() }} />
@@ -66,7 +96,7 @@ export default function MonitorCsvMenu({ type, canImport = false, onImported, cl
   const t = useT()
   const toast = useToast()
   const [busy, setBusy] = useState(false)
-  const csvImport = useMonitorCsvImport(type, onImported)
+  const csvImport = useMonitorCsvImport(type, onImported, { listen: canImport && isCsvType(type) })
   if (!isCsvType(type)) return null
 
   async function exportCsv() {

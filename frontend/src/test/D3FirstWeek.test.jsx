@@ -5,6 +5,7 @@ import LandingSuggestCard from '../components/dashboard/LandingSuggestCard.jsx'
 import CertDashboardEmpty from '../components/dashboard/CertDashboardEmpty.jsx'
 import SkipToContent from '../components/SkipToContent.jsx'
 import MonitorEmptyState, { openHelpDrawer } from '../components/monitoring/MonitorEmptyState.jsx'
+import MonitorCsvMenu, { requestCsvImport } from '../components/monitoring/csv/MonitorCsvMenu.jsx'
 import {
   LANDING_SUGGEST_KEY, LANDING_SUGGEST_TABS, availableChoices, monitorTotalOf, shouldCheckMonitors, shouldShowSuggestion,
   suggestionAnswered,
@@ -15,6 +16,10 @@ import { MAIN_CONTENT_ID } from '../utils/pageFocus.js'
  * İlk hafta (D3 paketi, 2026-12-03, öneri 9): tek seferlik açılış sayfası önerisi (yalnız İKİ gerçek de BİLİNİYORSA —
  * sertifika kesin 0, izleme okunmuş ve > 0), eylemli boş durumlar (izleme sayfaları + Sertifika Panosu) ve "İçeriğe geç".
  */
+// İçe aktarım penceresinin yerine hafif taslak: hangi bileşenin (başlık menüsü / boş durum) çizdiğini gösterir
+vi.mock('../components/monitoring/csv/MonitorCsvImportDialog.jsx', () => ({
+  default: ({ open, type }) => (open ? <div data-slot="csv-dialog-stub" data-type={type}>dlg</div> : null),
+}))
 vi.mock('../api/client', () => ({
   api: { monitoring: { getOverview: vi.fn() } },
   formatDate: (s) => s ?? '',
@@ -165,6 +170,25 @@ describe('LandingSuggestCard', () => {
     expect(card()).toBeNull()
   })
 
+  it('yanıt düğmesi kartla kalkınca odak sayfa başlığına taşınır (gövdeye düşmez)', async () => {
+    api.monitoring.getOverview.mockResolvedValue(overview(2))
+    render(
+      <main id={MAIN_CONTENT_ID}>
+        <div className="app-body">
+          <h1 data-slot="page-title">Sertifika Panosu</h1>
+          <TourProvider ctx={tourCtx} tourState={done()} onPersist={vi.fn()}>
+            <LandingSuggestCard hasCertificates={false} prefs={{ ready: true, landingTab: null, setLandingTab: vi.fn(() => true) }} options={OPTIONS} />
+          </TourProvider>
+        </div>
+      </main>,
+    )
+    await waitFor(() => expect(card()).toBeInTheDocument())
+    const dismiss = document.querySelector('[data-slot="landing-suggest-dismiss"]')
+    dismiss.focus()
+    fireEvent.click(dismiss)
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-slot')).toBe('page-title'))
+  })
+
   it('tercih yazılamazsa (setLandingTab false): hata bildirimi, kart kalır, işaret YAZILMAZ', async () => {
     api.monitoring.getOverview.mockResolvedValue(overview(2))
     const { onPersist } = renderCard({ prefs: { ready: true, landingTab: null, setLandingTab: vi.fn(() => false) } })
@@ -244,6 +268,46 @@ describe('MonitorEmptyState', () => {
     window.removeEventListener('sm:help', help)
   })
 
+  it('"CSV ile aktar" — başlık menüsü dinliyorsa pencere BAŞLIKTA açılır — boş durum kalkınca da kapanmaz', async () => {
+    const view = (withEmpty) => (
+      <div>
+        <div data-slot="hdr"><MonitorCsvMenu type="http" canImport onImported={() => {}} /></div>
+        {withEmpty && <MonitorEmptyState type="http" canWrite onNew={() => {}} title="Başlık" />}
+      </div>
+    )
+    const { rerender } = render(view(true))
+    fireEvent.click(document.querySelector('[data-slot="mon-empty-csv"]'))
+    const stub = await waitFor(() => {
+      const el = document.querySelector('[data-slot="csv-dialog-stub"]')
+      expect(el).not.toBeNull()
+      return el
+    })
+    expect(stub.closest('[data-slot="hdr"]')).not.toBeNull()
+    expect(document.querySelectorAll('[data-slot="csv-dialog-stub"]')).toHaveLength(1)
+    // İlk izleme yazıldı → sayfa boş durumu kaldırır; pencere (sonuç ekranı) açık kalır
+    rerender(view(false))
+    expect(document.querySelector('[data-slot="mon-empty"]')).toBeNull()
+    expect(document.querySelector('[data-slot="csv-dialog-stub"]')).not.toBeNull()
+  })
+
+  it('"CSV ile aktar" — dinleyen başlık yoksa (ya da yazma izni / tür uymuyorsa) boş durum pencereyi kendisi açar', async () => {
+    expect(requestCsvImport('http')).toBe(false)
+    const { unmount } = render(<MonitorCsvMenu type="ping" canImport onImported={() => {}} />)
+    expect(requestCsvImport('http')).toBe(false)
+    unmount()
+    const r2 = render(<MonitorCsvMenu type="http" canImport={false} onImported={() => {}} />)
+    expect(requestCsvImport('http')).toBe(false)
+    r2.unmount()
+    render(<MonitorEmptyState type="http" canWrite onNew={() => {}} title="Başlık" />)
+    fireEvent.click(document.querySelector('[data-slot="mon-empty-csv"]'))
+    const stub = await waitFor(() => {
+      const el = document.querySelector('[data-slot="csv-dialog-stub"]')
+      expect(el).not.toBeNull()
+      return el
+    })
+    expect(stub.closest('[data-slot="mon-empty"]')).not.toBeNull()
+  })
+
   it('CSV desteği olmayan türde (uptime) içe aktarma düğmesi yok', () => {
     render(<MonitorEmptyState type="uptime" canWrite onNew={() => {}} title="Başlık" />)
     expect(document.querySelector('[data-slot="mon-empty-csv"]')).toBeNull()
@@ -269,6 +333,16 @@ describe('SkipToContent', () => {
     document.body.appendChild(main)
   })
   afterEach(() => { main.remove() })
+
+  it('sayfa gövdesi (.app-body) varsa odak ona gelir — üst çubuk atlanır', () => {
+    const bodyEl = document.createElement('div')
+    bodyEl.className = 'app-body'
+    main.appendChild(bodyEl)
+    render(<SkipToContent />)
+    fireEvent.click(document.querySelector('[data-slot="skip-to-content"]'))
+    expect(document.activeElement).toBe(bodyEl)
+  })
+
 
   it('ilk odaklanabilir bağlantı; tıklayınca odak <main>e, adres değişmez', () => {
     render(<SkipToContent />)

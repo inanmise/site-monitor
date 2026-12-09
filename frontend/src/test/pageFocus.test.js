@@ -166,14 +166,21 @@ describe('findPageHeading / focusMainContent / focusProgrammatically', () => {
     expect(findPageHeading(page).id).toBe('b')
   })
 
-  it('İçeriğe geç: odak <main>e gelir, adres değişmez, geçici tabindex kalıcı olmaz', () => {
+  it('İçeriğe geç: odak <main> içindeki sayfa gövdesine gelir (üst çubuk atlanır), adres değişmez, geçici tabindex kalıcı olmaz', () => {
     const { main, menu } = shell()
+    const body = main.querySelector('.app-body')
     const before = window.location.href
     expect(focusMainContent()).toBe(true)
-    expect(document.activeElement).toBe(main)
+    expect(document.activeElement).toBe(body)
     expect(window.location.href).toBe(before)
     menu.focus()
-    expect(main.hasAttribute('tabindex')).toBe(false)
+    expect(body.hasAttribute('tabindex')).toBe(false)
+  })
+
+  it('İçeriğe geç: sayfa gövdesi yoksa <main>e odaklanır', () => {
+    document.body.innerHTML = `<main id="${MAIN_CONTENT_ID}"><p>x</p></main>`
+    expect(focusMainContent()).toBe(true)
+    expect(document.activeElement.id).toBe(MAIN_CONTENT_ID)
   })
 
   it('kendi tabindex\'i olan öğeye dokunulmaz', () => {

@@ -1,7 +1,7 @@
 import { BookOpen, FileSpreadsheet, Inbox, Plus } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import StatusBlock from '../ui/StatusBlock.jsx'
-import { useMonitorCsvImport } from './csv/MonitorCsvMenu.jsx'
+import { requestCsvImport, useMonitorCsvImport } from './csv/MonitorCsvMenu.jsx'
 import { isCsvType } from './csv/monitorCsvModel.js'
 import { Button } from '@/components/shadcn/button'
 
@@ -39,7 +39,7 @@ export default function MonitorEmptyState({
             </Button>
           )}
           {canImport && (
-            <Button type="button" variant="outline" onClick={() => { csv.openImport() }} data-slot="mon-empty-csv"
+            <Button type="button" variant="outline" onClick={() => { if (!requestCsvImport(type)) csv.openImport() }} data-slot="mon-empty-csv"
               className="pointer-coarse:h-10">
               <FileSpreadsheet aria-hidden="true" />{t('mon.empty.importCsv')}
             </Button>

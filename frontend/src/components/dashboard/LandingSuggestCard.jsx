@@ -5,6 +5,7 @@ import { useT } from '../../i18n/index.jsx'
 import { useTour } from '../tour/TourProvider.jsx'
 import { useToast } from '../ui/Toast.jsx'
 import { navigateTo } from '../../utils/navigate.js'
+import { MAIN_CONTENT_ID, findPageHeading, focusProgrammatically } from '../../utils/pageFocus.js'
 import {
   LANDING_SUGGEST_KEY, availableChoices, monitorTotalOf, shouldCheckMonitors, shouldShowSuggestion,
 } from './landingSuggestModel.js'
@@ -34,6 +35,7 @@ export default function LandingSuggestCard({ hasCertificates, prefs, options }) 
   const [monitorCount, setMonitorCount] = useState(null)
   const [hidden, setHidden] = useState(false)
   const asked = useRef(null)
+  const cardRef = useRef(null)
   const prefsReady = !!prefs?.ready
   const landingTab = prefs?.landingTab ?? null
   const gate = { hasCertificates, prefsReady, landingTab, tourState, options }
@@ -58,7 +60,19 @@ export default function LandingSuggestCard({ hasCertificates, prefs, options }) 
   if (hidden || active || !shouldShowSuggestion({ ...gate, monitorCount })) return null
   const choices = availableChoices(options)
 
-  const answer = () => { setHidden(true); persist?.({ checklist: { [LANDING_SUGGEST_KEY]: true } }) }
+  const answer = () => {
+    // Yanıt düğmesi kartla birlikte kalkar: odak gövdeye düşmesin, sayfa başlığına (yoksa <main>'e) taşınır
+    const hadFocus = !!cardRef.current?.contains(document.activeElement)
+    setHidden(true)
+    persist?.({ checklist: { [LANDING_SUGGEST_KEY]: true } })
+    if (hadFocus) {
+      setTimeout(() => {
+        const main = document.getElementById(MAIN_CONTENT_ID)
+        const target = findPageHeading(main?.querySelector('.app-body') || main) || main
+        if (target) focusProgrammatically(target)
+      }, 0)
+    }
+  }
   const accept = (id) => {
     const ok = prefs.setLandingTab?.(id)
     if (ok === false) { toast.error(t('landing.suggest.saveFailed')); return }
@@ -68,7 +82,7 @@ export default function LandingSuggestCard({ hasCertificates, prefs, options }) 
   }
 
   return (
-    <Card role="region" aria-labelledby="landing-suggest-title" data-slot="landing-suggest"
+    <Card ref={cardRef} role="region" aria-labelledby="landing-suggest-title" data-slot="landing-suggest"
       className="mb-3.5 gap-2 border-primary/35 bg-primary/5 px-3.5 py-3 shadow-none">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
