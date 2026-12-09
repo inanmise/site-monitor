@@ -52,8 +52,9 @@ function adminTabsFromSource() {
     if (line.trim().startsWith('//')) continue
     const g = /groupKey:\s*'([^']+)'/.exec(line)
     if (g) { group = g[1]; continue }
-    const tb = /\{\s*id:\s*'([^']+)',\s*labelKey:\s*'([^']+)',\s*adminOnly:\s*(true|false)(?:,\s*perm:\s*'([^']+)')?/.exec(line)
-    if (tb) out.push({ id: tb[1], labelKey: tb[2], groupKey: group, adminOnly: tb[3] === 'true', ...(tb[4] ? { perm: tb[4] } : {}) })
+    const tb = /\{\s*id:\s*'([^']+)',\s*labelKey:\s*'([^']+)',\s*adminOnly:\s*(true|false)(?:,\s*perm:\s*'([^']+)')?(?:,\s*globalViewer:\s*(true))?/.exec(line)
+    if (tb) out.push({ id: tb[1], labelKey: tb[2], groupKey: group, adminOnly: tb[3] === 'true', ...(tb[4] ? { perm: tb[4] } : {}),
+      ...(tb[5] ? { globalViewer: true } : {}) })
   }
   return out
 }
@@ -96,6 +97,12 @@ describe('settingsItems / adminItems', () => {
     const ids = (o) => adminItems({ t, needle: 'tab', adminVisible: true, ...o }).map((x) => x.id)
     expect(ids({ systemRole: 'ADMIN', canView: () => true, permsLoaded: true })).toContain('thresholds')
     expect(ids({ systemRole: 'TEAM_ADMIN', canView: () => true, permsLoaded: true })).not.toContain('thresholds')
+    // Ayrıcalıklı erişim (Y2) yalnız global görüntüleyiciye: global yönetici ya da AUDIT; kapsamlı müdür görmez
+    const priv = (o) => adminItems({ t, needle: 'privileged', adminVisible: true, canView: () => true, permsLoaded: true, ...o }).map((r) => r.id)
+    expect(priv({ systemRole: 'ADMIN', globalAdmin: true })).toContain('privileged')
+    expect(priv({ systemRole: 'AUDIT' })).toContain('privileged')
+    expect(priv({ systemRole: 'ADMIN', globalAdmin: false })).not.toContain('privileged')
+    expect(priv({ systemRole: 'ADMIN' })).not.toContain('privileged')
     const fwd = (o) => adminItems({ t, needle: 'fwd', adminVisible: true, systemRole: 'USER', ...o }).map((x) => x.id)
     expect(fwd({ canView: (r) => r === 'alerts.forwards', permsLoaded: true })).toEqual(['forwards'])
     expect(fwd({ canView: () => false, permsLoaded: true })).toEqual([])

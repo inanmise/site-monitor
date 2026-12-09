@@ -54,6 +54,8 @@ export const ADMIN_TABS = Object.freeze([
   { id: 'teams', labelKey: 'admin.tabTeams', groupKey: 'admin.groupOrg', adminOnly: false },
   { id: 'users', labelKey: 'admin.tabUsers', groupKey: 'admin.groupOrg', adminOnly: false },
   { id: 'sharing', labelKey: 'admin.tabSharing', groupKey: 'admin.groupOrg', adminOnly: false },
+  // Ayrıcalıklı erişim (Y2): yalnız global görüntüleyici (global yönetici / AUDIT) — AdminPanel `globalViewer` kuralı
+  { id: 'privileged', labelKey: 'admin.tabPrivileged', groupKey: 'admin.groupOrg', adminOnly: false, globalViewer: true },
   { id: 'changes', labelKey: 'admin.tabChanges', groupKey: 'admin.groupAudit', adminOnly: false },
 ])
 
@@ -70,10 +72,13 @@ export function settingsItems({ t, needle, settingsVisible, globalAdmin }) {
 }
 
 /** Yönetim alt sekmeleri — yalnız sorgu varken; `perm` izni anlık görüntü gelmeden gösterilmez. */
-export function adminItems({ t, needle, adminVisible, systemRole, canView, permsLoaded }) {
+export function adminItems({ t, needle, adminVisible, systemRole, canView, permsLoaded, globalAdmin }) {
   if (!needle || !adminVisible) return []
+  // AdminPanel ile aynı: global görüntüleyici = global yönetici ya da AUDIT (bilinmiyorsa gösterilmez)
+  const globalViewer = globalAdmin === true || systemRole === 'AUDIT'
   return ADMIN_TABS
     .filter((a) => !a.adminOnly || systemRole === 'ADMIN')
+    .filter((a) => !a.globalViewer || globalViewer)
     .filter((a) => !a.perm || (permsLoaded === true && typeof canView === 'function' && canView(a.perm)))
     .filter((a) => matches(needle, t(a.labelKey), t(a.groupKey), a.id))
     .map((a) => ({ kind: 'admintab', id: a.id, label: t(a.labelKey), sub: `${t('nav.admin')} · ${t(a.groupKey)}`, tab: 'admin', params: { g_tab: a.id } }))
