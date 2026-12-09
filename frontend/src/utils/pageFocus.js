@@ -155,10 +155,14 @@ export function focusPageHeadingAfterTabChange(tab, { doc = globalThis.document,
   return true
 }
 
-/** "İçeriğe geç" bağlantısının işi: `<main>`'e odak (adres çubuğuna `#` yazılmaz). */
+/**
+ * "İçeriğe geç" bağlantısının işi: odak `<main>` içindeki SAYFA GÖVDESİNE (`.app-body`; yoksa `<main>`) taşınır — adres
+ * çubuğuna `#` yazılmaz. `<main>`'in kendisi değil: telefon üst çubuğu (menü düğmesi) ve yardım düğmesi `<main>` içinde
+ * gövdeden önce gelir; odak `<main>`'de kalsaydı bir sonraki Tab yine menü düğmesine giderdi.
+ */
 export function focusMainContent(doc = globalThis.document) {
   cancelPendingPageFocus()
-  const { main } = regions(doc)
-  if (!main) return false
-  return focusProgrammatically(main)
+  const { body } = regions(doc)
+  if (!body) return false
+  return focusProgrammatically(body)
 }

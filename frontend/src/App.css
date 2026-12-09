@@ -1802,8 +1802,9 @@ body[data-sticky-bar] .app-body { padding-bottom: 12px; }
 .help-content .help-md-h2 { font-size: 17px; font-weight: inherit; color: var(--text); border-bottom: 1px solid var(--border); padding-bottom: 4px; margin-top: 32px; margin-bottom: 10px; }
 .help-content .help-md-h3 { font-size: 14px; font-weight: 600; color: var(--text); margin-top: 20px; margin-bottom: 8px; }
 .help-content .help-md-h4 { font-size: 13px; font-weight: 600; color: var(--text-muted); margin-top: 14px; margin-bottom: 6px; }
-/* Çekmecedeki SSS akordiyonu (D3): Radix başlığı h3 — kılavuz h3 kuralı (kenar boşluğu, boyut) ona uygulanmasın */
-.help-content [data-slot="help-faq"] h3 { margin: 0; font-size: inherit; font-weight: inherit; color: inherit; }
+/* Çekmecedeki SSS akordiyonu (D3): Radix başlığı h3 — kılavuz h3 kuralı (kenar boşluğu, boyut) ona uygulanmasın.
+   Bölümün kendi başlığı (#help-faq-title) kılavuz h3 görünümünü korur. */
+.help-content [data-slot="help-faq"] h3:not(#help-faq-title) { margin: 0; font-size: inherit; font-weight: inherit; color: inherit; }
 .help-content [data-slot="help-faq"] p { margin: 0; }
 .help-content p { font-size: 14px; line-height: 1.75; margin: 8px 0; color: var(--text); }
 .help-content table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 13px; }

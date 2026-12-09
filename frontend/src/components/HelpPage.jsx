@@ -64,6 +64,8 @@ export default function HelpPage() {
   // Okur görünümü (D3, öneri 15): Tümü (varsayılan — hiçbir şey gizlenmez) | Kullanıcı | Yönetim ve operasyon
   const [audience, setAudience] = useState('all')
   const [query, setQuery] = useState('')
+  // "Aramayı temizle" kendini DOM'dan kaldırır — odak gövdeye düşmesin, arama alanına döner
+  const searchRef = useRef(null)
   const deferredQuery = useDeferredValue(query)
   // Aynı sekmedeyken (Yardım açıkken çipten "Yenilikler") App param'ı olayla iletir — mount tekrar olmaz.
   useEffect(() => {
@@ -163,14 +165,14 @@ export default function HelpPage() {
             <InputGroupAddon>
               <Search aria-hidden="true" />
             </InputGroupAddon>
-            <InputGroupInput type="search" data-slot="help-search" data-page-search="" value={query} maxLength={MAX_QUERY_CHARS}
+            <InputGroupInput ref={searchRef} type="search" data-slot="help-search" data-page-search="" value={query} maxLength={MAX_QUERY_CHARS}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.preventDefault(); setQuery('') } }}
               aria-label={t('help.search.label')} placeholder={t('help.search.placeholder')} autoComplete="off" />
             {query && (
               <InputGroupAddon align="inline-end">
                 <InputGroupButton size="icon-xs" aria-label={t('help.search.clear')} title={t('help.search.clear')}
-                  className="pointer-coarse:size-10" onClick={() => setQuery('')}>
+                  className="pointer-coarse:size-10" onClick={() => { setQuery(''); searchRef.current?.focus() }}>
                   <X aria-hidden="true" />
                 </InputGroupButton>
               </InputGroupAddon>

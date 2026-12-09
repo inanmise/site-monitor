@@ -2273,7 +2273,7 @@ export default function App() {
         {/* Giriş sonrası eksikler penceresi (2026-11-15): profil + kendi takımlarının veri kalitesi; menüden de açılır */}
         <GapsPrompt username={user} myTeamIds={myTeamIds} manageTeamIds={manageTeamIds} globalAdmin={globalAdmin}
           prefsSettled={prefsCtl.status === 'ready' || prefsCtl.status === 'failed'} />
-        <div className="app-body">
+        <div className="app-body focus:outline-none">
 
           {/* Genel Bakış: sayfa başlığı + eylem çubuğu (ui/PageHeader, 2026-09-27 kullanıcı isteği). "Şimdi Kontrol Et"
               ve "Domain Ekle" başlıksız bir kontrol satırında yüzüyordu; artık başlığın sağında, her sayfadaki
@@ -2426,8 +2426,9 @@ export default function App() {
                      certs [] ile başlar, getCertificates yanıtı gecikince boş durum sahte "sertifika yok" algısı veriyordu.
                      lastUpdate yalnız ilk başarılı yanıtta dolar — tur kapısındaki "veri geldi" sinyaliyle aynı. */
                   <StatusBlock tone="neutral" icon={Loader2} loading title={t('app.loadingCerts')} role="status" />
-                ) : sorted.length === 0 && dashAll.length === 0 && !statsFilter ? (
-                  /* Hiç sertifika yok (D3, öneri 9): eylemli boş durum — ekle / dosyadan ekle (yazabilene), İzleme Panosu, kılavuz */
+                ) : sorted.length === 0 && dashHasCerts === false && !statsFilter ? (
+                  /* Hiç sertifika yok (D3, öneri 9): eylemli boş durum — ekle / dosyadan ekle (yazabilene), İzleme Panosu, kılavuz.
+                     Yalnız aktif VE pasif liste okunup ikisi de boşsa (dashHasCerts === false); pasif liste okunamadıysa düz blok. */
                   <CertDashboardEmpty canAdd={canAddInventory}
                     onAddDomain={() => { setPendingAddDomain(true); handleTabChange('domains') }}
                     onAddFromFile={() => handleTabChange('manualcerts', { mc_upload: '1' })}

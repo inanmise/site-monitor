@@ -16,7 +16,7 @@ for (const vp of GATE_VIEWPORTS) {
   test.describe(`D3 ilk hafta + erişilebilirlik — ${vp.name} ${vp.width}`, () => {
     test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch })
 
-    test('İçeriğe geç: ilk Tab ile görünür, Enter odağı <main>e taşır, adres değişmez', async ({ page }) => {
+    test('İçeriğe geç: ilk Tab ile görünür, Enter odağı sayfa gövdesine taşır, adres değişmez', async ({ page }) => {
       test.setTimeout(90_000)
       await mockApi(page)
       await page.goto('/?tab=dashboard')
@@ -31,11 +31,20 @@ for (const vp of GATE_VIEWPORTS) {
       expect(box.height, 'içeriğe geç yüksekliği').toBeGreaterThanOrEqual(40)
       const before = page.url()
       await page.keyboard.press('Enter')
-      await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe('main-content')
+      // Odak <main> içindeki sayfa gövdesine (.app-body) gelir — telefon üst çubuğu atlanır
+      await expect.poll(() => page.evaluate(() => {
+        const a = document.activeElement
+        return !!a && a.classList.contains('app-body') && a.closest('#main-content') != null
+      })).toBe(true)
       expect(page.url()).toBe(before)
-      // Geçici tabindex odak çıkınca silinir
+      // Bir sonraki Tab menü düğmesine / üst çubuğa değil, sayfa içeriğine gider
       await page.keyboard.press('Tab')
-      await expect.poll(() => page.evaluate(() => document.getElementById('main-content').hasAttribute('tabindex'))).toBe(false)
+      await expect.poll(() => page.evaluate(() => {
+        const a = document.activeElement
+        return !!a && a.closest('.app-body') != null
+      })).toBe(true)
+      // Geçici tabindex odak çıkınca silinir
+      await expect.poll(() => page.evaluate(() => document.querySelector('#main-content .app-body').hasAttribute('tabindex'))).toBe(false)
     })
 
     test('her sayfada tek h1 (sayfa başlığı)', async ({ page }) => {
