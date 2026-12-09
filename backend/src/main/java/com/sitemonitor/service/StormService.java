@@ -523,7 +523,7 @@ public class StormService {
 
     // ── Yaşam döngüsü sweep'i (çözülme / günlük re-alert / toggle-off) ────────────
 
-    @Scheduled(fixedDelayString = "${site.monitor.storm.sweep-ms:30000}", initialDelay = 45000)
+    @Scheduled(fixedDelayString = "${site.monitor.storm.sweep-ms:30000}", initialDelayString = "${site.monitor.storm.sweep-initial-delay-ms:45000}")
     public void lifecycleSweep() {
         if (shuttingDown()) return;   // kapanış (inceleme R-2): yeni fırtına işi yok — yarıda kalan kapanışı başka pod bitirir
         // Ucuz ön bakış: aktif fırtına da yarıda kalmış kapanış da yoksa kilit tablosuna hiç yazılmaz (her pod 30 sn'de bir).
