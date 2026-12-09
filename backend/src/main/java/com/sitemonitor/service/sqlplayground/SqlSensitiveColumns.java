@@ -142,6 +142,8 @@ public final class SqlSensitiveColumns {
                 "Dağıtık kontrol işinin sahiplenme kimliği (32 onaltılık, iş başına) — kimlik doğrulama verisi değil.");
         e.put("cert_sweep_chunks.claim_token",
                 "Parçalı sertifika taraması parçasının sahiplenme kimliği — kimlik doğrulama verisi değil.");
+        e.put("ad_account_sync_runs.bind_password_expires_at",
+                "AD eşitleme hizmet hesabı parolasının bitiş zamanı (dizinden okunan tarih) — parolanın kendisi değil.");
         EXEMPT = Collections.unmodifiableMap(e);
     }
 
