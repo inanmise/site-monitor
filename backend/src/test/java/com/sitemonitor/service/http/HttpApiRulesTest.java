@@ -201,6 +201,41 @@ class HttpApiRulesTest {
     }
 
     @Test
+    @DisplayName("inceleme #15: değerlendirmede okunamayan saklı kural DÜŞMEZ — ihlal + not; VE'de geçen kurallar onu örtmez")
+    void readStoredForEvaluation_invalidIsBreach() {
+        String json = "[{\"kind\":\"HEADER\",\"name\":\"X Bad\"},{\"kind\":\"SIZE\",\"max\":50}]";
+        List<HttpApiRules.Rule> rules = HttpApiRules.readStoredForEvaluation(json);
+        assertThat(rules).extracting(HttpApiRules.Rule::kind).containsExactly(HttpApiRules.KIND_INVALID, "SIZE");
+        // Ekran listesi bozuk kuralı yine göstermez (eski davranış)
+        assertThat(HttpApiRules.readStored(json)).extracting(HttpApiRules.Rule::kind).containsExactly("SIZE");
+        // VE: boyut geçer ama okunamayan kural ihlal → başarısız, neden notu
+        assertThat(eval(rules, "AND", "x".repeat(20), Map.of(), "https://x"))
+                .startsWith(HttpApiRules.FAIL_PREFIX).contains(HttpApiRules.INVALID_NOTE);
+        // VEYA: başka bir kural tutarsa başarılı (okunamayan kural tek başına "geçti" sayılmaz)
+        assertThat(eval(rules, "OR", "x".repeat(20), Map.of(), "https://x")).isNull();
+        // Bozuk metin / dizi olmayan değer: tek okunamayan kural; boş → kural yok
+        assertThat(HttpApiRules.readStoredForEvaluation("{bozuk")).extracting(HttpApiRules.Rule::kind)
+                .containsExactly(HttpApiRules.KIND_INVALID);
+        assertThat(HttpApiRules.readStoredForEvaluation("{\"kind\":\"JSON\"}")).hasSize(1);
+        assertThat(HttpApiRules.readStoredForEvaluation(null)).isEmpty();
+        assertThat(HttpApiRules.readStoredForEvaluation(" ")).isEmpty();
+        // Geçerli liste: ekran okumasıyla aynı
+        var orig = HttpApiRules.parseRequest(List.of(rule("kind", "JSON", "path", "$.a", "op", "LT", "value", "5")));
+        assertThat(HttpApiRules.readStoredForEvaluation(HttpApiRules.toJson(orig))).isEqualTo(orig);
+        // Posta özeti okunamayanı söyler
+        assertThat(HttpApiRules.summary(rules, "AND")).contains("okunamayan kural");
+    }
+
+    @Test
+    @DisplayName("inceleme #15: başlık ADI büyük/küçük harfe duyarsız, DEĞER duyarlı (EQ ve İÇERİR)")
+    void headerValueIsCaseSensitive() {
+        Map<String, List<String>> h = Map.of("X-Cache", List.of("HIT"));
+        assertThat(eval(List.of(new HttpApiRules.Rule("HEADER", null, "x-cache", "EQ", "HIT", null, null)), "AND", BODY, h, "https://x")).isNull();
+        assertThat(eval(List.of(new HttpApiRules.Rule("HEADER", null, "x-cache", "EQ", "hit", null, null)), "AND", BODY, h, "https://x")).isNotNull();
+        assertThat(eval(List.of(new HttpApiRules.Rule("HEADER", null, "X-CACHE", "CONTAINS", "hi", null, null)), "AND", BODY, h, "https://x")).isNotNull();
+    }
+
+    @Test
     @DisplayName("düzenli ifade zaman bütçeli ve 512 K ile sınırlı — büyük değer testi takılmaz")
     void evaluate_regexBounded() {
         String big = "{\"v\":\"" + "a".repeat(1_500_000) + "\"}";

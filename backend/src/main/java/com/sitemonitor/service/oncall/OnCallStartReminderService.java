@@ -1,6 +1,5 @@
 package com.sitemonitor.service.oncall;
 
-import com.sitemonitor.model.AppUser;
 import com.sitemonitor.model.NotificationLog;
 import com.sitemonitor.model.OnCallReminderPref;
 import com.sitemonitor.model.OnCallStartReminder;
@@ -112,9 +111,14 @@ public class OnCallStartReminderService {
     /** Tur sonucu (log + test). */
     public record TickResult(int sent, int skipped, int failed, int unknown) { }
 
+    /** Tur aralığı = yan iş koşucusundaki sabit gecikme (bu pod'daki son turun bitişi + aralık). */
+    @Value("${site.monitor.oncall.start-reminder.tick-ms:60000}")
+    long tickMs = 60_000L;
+
     /**
-     * Zamanlanmış tık — ucuz kapı: hiç açık tercih yoksa tek {@code exists} sorgusu, kilit yok. Gövde kilit altında, hafif
-     * (kişi başına bir zaman çizelgesi hesabı + seyrek gönderim) olduğu için paylaşılan havuzda koşar.
+     * Zamanlanmış tık — ucuz kapı: hiç açık tercih yoksa tek {@code exists} sorgusu, kilit yok. Gövde (kilit + tur) pod'un
+     * YAN İŞ koşucusunda koşar ({@code SideJob.fixedDelay}; İ3 bağımsız inceleme #4) — e-posta gönderimi paylaşılan 8 iş
+     * parçacıklı {@code @Scheduled} havuzunu tutmaz. Koşucu yoksa / üstlenmezse (sahte zamanlayıcı) satır içi.
      */
     @Scheduled(fixedDelayString = "${site.monitor.oncall.start-reminder.tick-ms:60000}",
                initialDelayString = "${site.monitor.oncall.start-reminder.initial-delay-ms:100000}")
@@ -128,8 +132,36 @@ public class OnCallStartReminderService {
         }
         SchedulerService s = scheduler;
         if (s == null) { tickAndLog(); return; }
-        s.runWithSchedulerLock(LOCK_NAME, this::tickAndLog);
+        Runnable body = () -> {
+            if (!closing) s.runWithSchedulerLock(LOCK_NAME, this::tickAndLog);
+        };
+        if (!s.offloadSideJob(com.sitemonitor.service.schedule.SideJob.fixedDelay(LOCK_NAME, tickMs, body))) body.run();
     }
+
+    /** Hatırlatma alıcısı — dar satır (fotoğraf okunmaz). */
+    record Recipient(Long id, String username, String displayName, String email, Boolean active, Boolean pushOptOut,
+                     String pushLang) {
+        String name() {
+            return displayName != null && !displayName.isBlank() ? displayName : username;
+        }
+    }
+
+    /** Kimlik → alıcı, 500'lük parçalarla tek dar okuma (kişi başına {@code findById} yok). Okunamazsa boş. */
+    private Map<Long, Recipient> recipients(java.util.Collection<Long> ids) {
+        Map<Long, Recipient> out = new HashMap<>();
+        List<Long> all = new java.util.ArrayList<>(new java.util.LinkedHashSet<>(ids));
+        for (int i = 0; i < all.size(); i += 500) {
+            for (Object[] r : users.findOnCallReminderRows(all.subList(i, Math.min(all.size(), i + 500)))) {
+                if (r == null || r.length < 7 || !(r[0] instanceof Number id)) continue;
+                out.put(id.longValue(), new Recipient(id.longValue(), (String) r[1], (String) r[2], (String) r[3],
+                        (Boolean) r[4], (Boolean) r[5], (String) r[6]));
+            }
+        }
+        return out;
+    }
+
+    /** Bu turda gönderilecek bir hatırlatma adayı. */
+    private record Candidate(Recipient user, OnCallReminderPref pref, OnCallService.PersonalSlot slot) { }
 
     private void tickAndLog() {
         TickResult r = tick(Instant.now(clock));
@@ -139,7 +171,11 @@ public class OnCallStartReminderService {
         }
     }
 
-    /** Bir tur (kilit çağıranda). */
+    /**
+     * Bir tur (kilit çağıranda). Sorgu sayısı SABİT (İ3 bağımsız inceleme #4): tercihler + alıcılar (dar, 500'lük parça) +
+     * çizelge bağlamı (etkin çizelgeler + yer değiştirmeler, BİR kez) + aday takımlar; açık alarm sayısı yalnız gönderilecek
+     * hatırlatmanın takımı için.
+     */
     public TickResult tick(Instant now) {
         int sent = 0, skipped = 0, failed = 0, unknown = sweepStale(now);
         prune(now);
@@ -150,68 +186,95 @@ public class OnCallStartReminderService {
             log.warn("Nöbet hatırlatma tercihleri okunamadı — tur atlandı: {}", e.toString());
             return new TickResult(0, 0, 0, unknown);
         }
-        Map<Long, Long> openByTeam = null;
+        List<OnCallReminderPref> wanted = new java.util.ArrayList<>();
         for (OnCallReminderPref p : list) {
+            if (p == null || p.getUserId() == null || !MINUTES.contains(p.getMinutesBefore())) continue;
+            if (Boolean.TRUE.equals(p.getPush()) || Boolean.TRUE.equals(p.getMail())) wanted.add(p);
+        }
+        if (wanted.isEmpty()) return new TickResult(0, 0, 0, unknown);
+        Map<Long, Recipient> people;
+        OnCallService.PersonalContext ctx;
+        try {
+            people = recipients(wanted.stream().map(OnCallReminderPref::getUserId).toList());
+            ctx = onCall.personalContext(now.minusSeconds(1));
+        } catch (RuntimeException e) {
+            log.warn("Nöbet hatırlatması için kişiler / çizelgeler okunamadı — tur atlandı: {}", e.toString());
+            return new TickResult(0, 0, 0, unknown);
+        }
+        List<Candidate> candidates = new java.util.ArrayList<>();
+        for (OnCallReminderPref p : wanted) {
             if (closing || (scheduler != null && scheduler.sideJobsStopping())) break;
-            if (!MINUTES.contains(p.getMinutesBefore())) continue;
-            boolean wantPush = Boolean.TRUE.equals(p.getPush()), wantMail = Boolean.TRUE.equals(p.getMail());
-            if (!wantPush && !wantMail) continue;
-            AppUser u;
-            try {
-                u = users.findById(p.getUserId()).orElse(null);
-            } catch (RuntimeException e) {
-                continue;
-            }
-            if (u == null || Boolean.FALSE.equals(u.getActive())) continue;   // pasif / silinmiş: hatırlatma yok
+            Recipient u = people.get(p.getUserId());
+            if (u == null || Boolean.FALSE.equals(u.active())) continue;   // pasif / silinmiş: hatırlatma yok
             Instant windowEnd = now.plus(Duration.ofMinutes(p.getMinutesBefore()));
             OnCallService.PersonalTimeline tl;
             try {
-                tl = onCall.personalSlots(u.getId(), now.minusSeconds(1), windowEnd.plusSeconds(1));
+                tl = onCall.personalSlots(ctx, u.id(), now.minusSeconds(1), windowEnd.plusSeconds(1));
             } catch (RuntimeException e) {
-                log.debug("Nöbet dilimleri hesaplanamadı (kişi {}): {}", u.getId(), e.toString());
+                log.debug("Nöbet dilimleri hesaplanamadı (kişi {}): {}", u.id(), e.toString());
                 continue;
             }
             for (OnCallService.PersonalSlot slot : tl.slots()) {
                 if (slot.inProgress() || slot.start().isBefore(now) || slot.start().isAfter(windowEnd)) continue;
-                if (openByTeam == null) openByTeam = openAlertsByTeam();
-                String outcome = remind(u, p, slot, now, openByTeam);
-                switch (outcome) {
-                    case "SENT", "PARTIAL" -> sent++;
-                    case "SKIPPED" -> skipped++;
-                    case "FAILED" -> failed++;
-                    default -> { /* zaten talep edilmiş */ }
-                }
+                // Kişi bu andan hemen önce de AYNI takımda nöbetçiyse (kendi rotasyon diliminin ardından gelen kendi yer
+                // değiştirmesi ya da tersi) nöbeti BAŞLAMIYOR, sürüyor — "nöbetiniz başlıyor" yanlış olur (inceleme #6)
+                if (u.id().equals(ctx.userAt(slot.teamId(), slot.start().minusMillis(1)))) continue;
+                candidates.add(new Candidate(u, p, slot));
+            }
+        }
+        if (candidates.isEmpty()) return new TickResult(0, 0, 0, unknown);
+        // Pasif ya da silinmiş takımın dilimine hatırlatma yok (inceleme #7) — aday takımlar tek okumayla
+        Map<Long, Team> teamById = new HashMap<>();
+        try {
+            for (Team t : teams.findAllById(candidates.stream().map(c -> c.slot().teamId()).distinct().toList())) {
+                if (t != null && t.getId() != null) teamById.put(t.getId(), t);
+            }
+        } catch (RuntimeException e) {
+            log.warn("Nöbet hatırlatması için takımlar okunamadı — tur atlandı: {}", e.toString());
+            return new TickResult(0, 0, 0, unknown);
+        }
+        Map<Long, java.util.Optional<Long>> openByTeam = new HashMap<>();
+        for (Candidate c : candidates) {
+            if (closing || (scheduler != null && scheduler.sideJobsStopping())) break;
+            Team team = teamById.get(c.slot().teamId());
+            if (team == null || Boolean.FALSE.equals(team.getActive())) continue;
+            Long open = openByTeam.computeIfAbsent(team.getId(), k -> java.util.Optional.ofNullable(openAlertsOf(k))).orElse(null);
+            String name = team.getName() == null || team.getName().isBlank() ? "Takım #" + team.getId() : team.getName();
+            String outcome = remind(c.user(), c.pref(), c.slot(), now, open, name);
+            switch (outcome) {
+                case "SENT", "PARTIAL" -> sent++;
+                case "SKIPPED" -> skipped++;
+                case "FAILED" -> failed++;
+                default -> { /* zaten talep edilmiş */ }
             }
         }
         return new TickResult(sent, skipped, failed, unknown);
     }
 
     /** Talep → gönder → son durum. Dönüş: SENT | PARTIAL | SKIPPED | FAILED | CLAIMED_ELSEWHERE. */
-    String remind(AppUser u, OnCallReminderPref p, OnCallService.PersonalSlot slot, Instant now, Map<Long, Long> openByTeam) {
+    String remind(Recipient u, OnCallReminderPref p, OnCallService.PersonalSlot slot, Instant now, Long open, String teamName) {
         String slotKey = ISO.format(slot.start());
         String claimedAt = ISO.format(now);
         OnCallStartReminder row = new OnCallStartReminder();
-        row.setUserId(u.getId());
+        row.setUserId(u.id());
         row.setTeamId(slot.teamId());
         row.setSlotStart(slotKey);
         row.setStatus("SENDING");
         row.setClaimedAt(claimedAt);
         row.setCreatedAt(claimedAt);
         try {
-            if (reminders.existsByUserIdAndTeamIdAndSlotStart(u.getId(), slot.teamId(), slotKey)) return "CLAIMED_ELSEWHERE";
+            if (reminders.existsByUserIdAndTeamIdAndSlotStart(u.id(), slot.teamId(), slotKey)) return "CLAIMED_ELSEWHERE";
             row = reminders.saveAndFlush(row);
         } catch (DataIntegrityViolationException e) {
             return "CLAIMED_ELSEWHERE";   // başka pod / tur talep etti
         } catch (RuntimeException e) {
-            log.warn("Nöbet hatırlatması talep edilemedi (kişi {}, takım {}): {}", u.getId(), slot.teamId(), e.toString());
+            log.warn("Nöbet hatırlatması talep edilemedi (kişi {}, takım {}): {}", u.id(), slot.teamId(), e.toString());
             return "CLAIMED_ELSEWHERE";
         }
-        String teamName = teamName(slot.teamId());
-        boolean en = PushI18n.isEn(u.getPushLang());
-        Long open = openByTeam == null ? null : openByTeam.getOrDefault(slot.teamId(), openByTeam.isEmpty() ? null : 0L);
+        boolean en = PushI18n.isEn(u.pushLang());
         // Metin GERÇEK kalan süreyi söyler: tercih yeni açıldıysa ya da pod bir süre durduysa dilim seçilen süreden daha yakın
         // olabilir ("60 dk sonra" demek yanlış olurdu).
-        OnCallStartReminderMail.Info info = new OnCallStartReminderMail.Info(displayName(u), teamName, slot.start(), slot.end(),
+        OnCallStartReminderMail.Info info = new OnCallStartReminderMail.Info(u.name(), teamName, slot.start(), slot.end(),
                 leadMinutes(now, slot.start()), open, appUrl);
         String subject = OnCallStartReminderMail.subject(info, false);
         String status, mailStatus = null, pushStatus = null;
@@ -224,7 +287,7 @@ public class OnCallStartReminderService {
             boolean pushOk = false, mailOk = false, anyFail = false;
             String html = null;
             if (Boolean.TRUE.equals(p.getMail())) {
-                String addr = u.getEmail() == null ? "" : u.getEmail().trim();
+                String addr = u.email() == null ? "" : u.email().trim();
                 if (addr.isEmpty() || !addr.contains("@")) {
                     mailStatus = SKIPPED_NO_EMAIL;
                 } else if (email == null) {
@@ -246,10 +309,10 @@ public class OnCallStartReminderService {
                     UserPushService.LocalizedText text = new UserPushService.LocalizedText(
                             OnCallStartReminderMail.pushText(info, false), OnCallStartReminderMail.pushText(info, true));
                     Map<String, Object> pr = push.enqueueDirectLocalized(
-                            List.of(new UserPushService.DirectRecipient(u.getUsername(), displayName(u),
-                                    Boolean.TRUE.equals(u.getPushOptOut()), u.getPushLang(), null)),
+                            List.of(new UserPushService.DirectRecipient(u.username(), u.name(),
+                                    Boolean.TRUE.equals(u.pushOptOut()), u.pushLang(), null)),
                             slot.teamId(), TRIGGER, "WARNING", PUSH_TYPE, teamName, text,
-                            "oncall-start:" + slot.teamId() + ":" + u.getId() + ":" + slotKey);
+                            "oncall-start:" + slot.teamId() + ":" + u.id() + ":" + slotKey);
                     int queued = pr.get("queued") instanceof Number n ? n.intValue() : 0;
                     pushOk = queued > 0;
                     pushStatus = pushOk ? "queued" : "skipped";
@@ -262,7 +325,7 @@ public class OnCallStartReminderService {
             finish(row, claimedAt, status, mailStatus, pushStatus);
             return status;
         } catch (RuntimeException e) {
-            log.warn("Nöbet hatırlatması gönderilemedi (kişi {}, takım {}): {}", u.getId(), slot.teamId(), e.toString());
+            log.warn("Nöbet hatırlatması gönderilemedi (kişi {}, takım {}): {}", u.id(), slot.teamId(), e.toString());
             saveLog(u, subject, "FAILED: nöbet hatırlatması hazırlanamadı (" + e.getClass().getSimpleName() + ")", null);
             finish(row, claimedAt, "FAILED", mailStatus, pushStatus);
             return "FAILED";
@@ -278,7 +341,7 @@ public class OnCallStartReminderService {
             for (OnCallStartReminder r : stale) {
                 if (reminders.markUnknown(r.getId(), ISO.format(now)) == 1) {
                     n++;
-                    AppUser u = users.findById(r.getUserId()).orElse(null);
+                    Recipient u = recipients(List.of(r.getUserId())).get(r.getUserId());
                     if (u != null) saveLog(u, "[Site Monitor] Nöbet hatırlatması", FAILED_UNKNOWN, null);
                 }
             }
@@ -307,17 +370,32 @@ public class OnCallStartReminderService {
         }
     }
 
-    /** Takım → açık (damgalı) alarm sayısı; okunamazsa null (postada "okunamadı" yazılır, 0 denmez). */
-    private Map<Long, Long> openAlertsByTeam() {
-        if (alertEvents == null) return null;
+    /**
+     * Takımın SAHİBİ olduğu açık alarm sayısı — {@code AlertOwnership} kuralı (İ3 bağımsız inceleme #8): damga + envanter
+     * gibi yönlenen alarmlarda alan adının envanter SY / UG takımı (damgasız sertifika / erişilebilirlik / envanter türevi
+     * Port-DNS alarmları da sayılır; başka takımın bağımsız izlemesi envanterden sahip almaz). Okunamazsa null (postada sayı
+     * yazılmaz, 0 denmez).
+     */
+    Long openAlertsOf(Long teamId) {
+        if (alertEvents == null || teamId == null) return null;
         try {
-            Map<Long, Long> m = new HashMap<>();
-            for (Object[] r : alertEvents.countOpenByTeam()) {
-                if (r[0] instanceof Number t && r[1] instanceof Number c) m.put(t.longValue(), c.longValue());
+            java.util.Set<Long> ids = new java.util.HashSet<>();
+            for (Object[] r : alertEvents.findOpenOwnershipRowsForTeam(teamId)) {
+                if (r == null || r.length < 4 || !(r[0] instanceof Number id)) continue;
+                Long stamp = r[1] instanceof Number t ? t.longValue() : null;
+                boolean owned = teamId.equals(stamp);
+                if (!owned) {
+                    com.sitemonitor.model.AlertEvent ev = new com.sitemonitor.model.AlertEvent();
+                    ev.setTeamId(stamp);
+                    ev.setAlertType(r[2] == null ? null : String.valueOf(r[2]));
+                    ev.setContextJson(r[3] == null ? null : String.valueOf(r[3]));
+                    owned = com.sitemonitor.service.AlertOwnership.routesLikeInventory(ev);   // alan adı sorguda takımın envanterinde
+                }
+                if (owned) ids.add(id.longValue());
             }
-            m.putIfAbsent(-1L, 0L);   // okundu işareti: boş harita "okunamadı" ile karışmasın
-            return m;
+            return (long) ids.size();
         } catch (RuntimeException e) {
+            log.debug("Nöbet hatırlatması: açık alarm sayısı okunamadı (takım {}): {}", teamId, e.toString());
             return null;
         }
     }
@@ -330,25 +408,13 @@ public class OnCallStartReminderService {
         }
     }
 
-    private String teamName(Long teamId) {
-        try {
-            return teams.findById(teamId).map(Team::getName).filter(n -> !n.isBlank()).orElse("Takım #" + teamId);
-        } catch (RuntimeException e) {
-            return "Takım #" + teamId;
-        }
-    }
-
-    private static String displayName(AppUser u) {
-        return u.getDisplayName() != null && !u.getDisplayName().isBlank() ? u.getDisplayName() : u.getUsername();
-    }
-
-    private void saveLog(AppUser u, String subject, String status, String html) {
+    private void saveLog(Recipient u, String subject, String status, String html) {
         try {
             NotificationLog n = new NotificationLog();
             n.setAlertEventId(0L);
             n.setSentAt(ISO.format(Instant.now(clock)));
-            n.setRecipientName(displayName(u));
-            n.setRecipientEmail(u.getEmail() == null ? "" : u.getEmail());
+            n.setRecipientName(u.name());
+            n.setRecipientEmail(u.email() == null ? "" : u.email());
             n.setRecipientRole("ONCALL");
             n.setSubject(subject);
             n.setMessage(html);

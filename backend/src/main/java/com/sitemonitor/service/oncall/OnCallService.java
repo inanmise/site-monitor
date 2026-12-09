@@ -331,15 +331,63 @@ public class OnCallService {
      */
     public PersonalTimeline personalSlots(Long userId, Instant from, Instant to) {
         if (userId == null || from == null || to == null || !to.isAfter(from)) return new PersonalTimeline(List.of(), false);
-        Set<Long> teamIds = new LinkedHashSet<>();
-        Map<Long, OnCallSchedule> byTeam = new HashMap<>();
+        return personalSlots(personalContext(from), userId, from, to);
+    }
+
+    /**
+     * Bir tur için ETKİN çizelgeler + yer değiştirmeler, TEK okumayla (İ3 bağımsız inceleme #4, 2026-12-03): nöbet başlangıç
+     * hatırlatması kişi başına {@link #personalSlots} çağırıp her kişide aynı iki tabloyu yeniden okuyordu (N+1). Yer
+     * değiştirmeler {@code from − } {@link #EDGE_WALK_CHUNKS} × 7 günden sonra bitenler — gerçek başlangıç yürüyüşü
+     * (aşağıda) pencereden önce biten bir yer değiştirmeyi de görmeli. İki sorgu; bellek tutulmaz.
+     */
+    public record PersonalContext(Map<Long, OnCallSchedule> byTeam, Map<Long, List<OnCallOverride>> overridesByTeam) {
+        /** {@code at} anında takımdaki nöbetçi (yer değiştirme önce) — çizelge etkin değilse / yoksa null. */
+        public Long userAt(Long teamId, Instant at) {
+            OnCallSchedule s = teamId == null || at == null ? null : byTeam.get(teamId);
+            if (s == null) return null;
+            List<OnCallRotation.Override> ovs = new ArrayList<>();
+            for (OnCallOverride o : overridesByTeam.getOrDefault(teamId, List.of())) ovs.add(toOverride(o));
+            return OnCallRotation.current(config(s), ovs, at).userId();
+        }
+    }
+
+    /** {@link PersonalContext} — etkin çizelgeler ve onların yer değiştirmeleri (iki sorgu). */
+    public PersonalContext personalContext(Instant from) {
+        Map<Long, OnCallSchedule> byTeam = new LinkedHashMap<>();
         for (OnCallSchedule s : schedules.findByEnabledTrue()) {
-            if (s.getTeamId() == null) continue;
-            byTeam.put(s.getTeamId(), s);
+            if (s.getTeamId() != null) byTeam.put(s.getTeamId(), s);
+        }
+        Map<Long, List<OnCallOverride>> ovr = new HashMap<>();
+        if (!byTeam.isEmpty() && from != null) {
+            Instant since = from.minus(PERSONAL_CHUNK.multipliedBy(EDGE_WALK_CHUNKS));
+            for (OnCallOverride o : overrides.findByTeamIdInAndEndsAtGreaterThan(byTeam.keySet(), ISO.format(since))) {
+                if (o.getTeamId() != null) ovr.computeIfAbsent(o.getTeamId(), k -> new ArrayList<>()).add(o);
+            }
+        }
+        return new PersonalContext(byTeam, ovr);
+    }
+
+    /**
+     * Pencere ucunda kesilen parçanın gerçek başlangıcını / bitişini aramak için en çok bu kadar 7 günlük dilim geri / ileri
+     * bakılır (İ3 bağımsız inceleme #9). Daha uzun süren tek parça (tek kişilik rotasyon) bu sınırda kesilir.
+     */
+    static final int EDGE_WALK_CHUNKS = 4;
+
+    /** {@link #personalSlots(Long, Instant, Instant)} — hazır bağlamla (sorgu yok). */
+    public PersonalTimeline personalSlots(PersonalContext ctx, Long userId, Instant from, Instant to) {
+        if (ctx == null || userId == null || from == null || to == null || !to.isAfter(from)) {
+            return new PersonalTimeline(List.of(), false);
+        }
+        Set<Long> teamIds = new LinkedHashSet<>();
+        for (OnCallSchedule s : ctx.byTeam().values()) {
             if (config(s).members().contains(userId)) teamIds.add(s.getTeamId());
         }
-        for (OnCallOverride o : overrides.findByUserIdAndEndsAtGreaterThan(userId, ISO.format(from))) {
-            if (o.getTeamId() != null && byTeam.containsKey(o.getTeamId())) teamIds.add(o.getTeamId());
+        for (Map.Entry<Long, List<OnCallOverride>> e : ctx.overridesByTeam().entrySet()) {
+            for (OnCallOverride o : e.getValue()) {
+                if (userId.equals(o.getUserId()) && o.getEndsAt() != null && o.getEndsAt().compareTo(ISO.format(from)) > 0) {
+                    teamIds.add(e.getKey());
+                }
+            }
         }
         if (teamIds.isEmpty()) return new PersonalTimeline(List.of(), false);
         boolean truncated = false;
@@ -349,14 +397,11 @@ public class OnCallService {
             for (Long t : teamIds) { if (cut.size() >= PERSONAL_MAX_TEAMS) break; cut.add(t); }
             teamIds = cut;
         }
-        Map<Long, List<OnCallRotation.Override>> ovr = new HashMap<>();
-        for (OnCallOverride o : overrides.findByTeamIdInAndEndsAtGreaterThan(teamIds, ISO.format(from))) {
-            ovr.computeIfAbsent(o.getTeamId(), k -> new ArrayList<>()).add(toOverride(o));
-        }
         List<PersonalSlot> out = new ArrayList<>();
         for (Long teamId : teamIds) {
-            OnCallRotation.Config cfg = config(byTeam.get(teamId));
-            List<OnCallRotation.Override> ovs = ovr.getOrDefault(teamId, List.of());
+            OnCallRotation.Config cfg = config(ctx.byTeam().get(teamId));
+            List<OnCallRotation.Override> ovs = new ArrayList<>();
+            for (OnCallOverride o : ctx.overridesByTeam().getOrDefault(teamId, List.of())) ovs.add(toOverride(o));
             List<OnCallRotation.Slot> mine = new ArrayList<>();
             int chunks = 0;
             for (Instant a = from; a.isBefore(to) && chunks < 20; a = a.plus(PERSONAL_CHUNK), chunks++) {
@@ -375,16 +420,48 @@ public class OnCallService {
             }
             for (OnCallRotation.Slot s : mine) {
                 boolean running = !s.start().isAfter(from);
-                Instant start = s.start();
-                if (running) {
-                    OnCallRotation.Slot cur = OnCallRotation.current(cfg, ovs, from);
-                    if (userId.equals(cur.userId()) && cur.start() != null && cur.start().isBefore(from)) start = cur.start();
-                }
-                out.add(new PersonalSlot(teamId, start, s.end(), s.override(), running));
+                // Pencere uçlarında kesilen parçanın GERÇEK sınırları (İ3 bağımsız inceleme #9): takvim dosyasının UID'si
+                // gerçek başlangıçtan kurulur (pencere kayınca değişmez → yeniden içe aktarma çoğaltmaz), DTEND gerçek bitiş
+                // olur. Kural zaman çizelgesinin birleştirme kuralı: aynı kişi + aynı yer değiştirme bayrağı.
+                Instant start = running ? realStart(cfg, ovs, userId, s.override(), s.start()) : s.start();
+                Instant end = s.end().equals(to) ? realEnd(cfg, ovs, userId, s.override(), s.end()) : s.end();
+                out.add(new PersonalSlot(teamId, start, end, s.override(), running));
             }
         }
         out.sort(java.util.Comparator.comparing(PersonalSlot::start).thenComparing(PersonalSlot::teamId));
         return new PersonalTimeline(out, truncated);
+    }
+
+    /** Parçanın gerçek başlangıcı: aynı kişi + aynı bayrak sürdükçe 7 günlük dilimlerle geriye (en çok {@link #EDGE_WALK_CHUNKS}). */
+    static Instant realStart(OnCallRotation.Config cfg, List<OnCallRotation.Override> ovs, Long userId, boolean override,
+                             Instant clipped) {
+        Instant start = clipped;
+        for (int i = 0; i < EDGE_WALK_CHUNKS; i++) {
+            Instant a = start.minus(PERSONAL_CHUNK);
+            OnCallRotation.Timeline tl = OnCallRotation.timelineCounted(cfg, ovs, a, start, OnCallRotation.MAX_TIMELINE);
+            if (tl.omitted() > 0 || tl.slots().isEmpty()) return start;   // son parça tavanda düştüyse bilinmez → kesik kalır
+            OnCallRotation.Slot last = tl.slots().get(tl.slots().size() - 1);
+            if (!userId.equals(last.userId()) || last.override() != override || !start.equals(last.end())) return start;
+            start = last.start();
+            if (start.isAfter(a)) return start;   // parça bu dilimin içinde başladı
+        }
+        return start;
+    }
+
+    /** Parçanın gerçek bitişi: aynı kişi + aynı bayrak sürdükçe 7 günlük dilimlerle ileriye (en çok {@link #EDGE_WALK_CHUNKS}). */
+    static Instant realEnd(OnCallRotation.Config cfg, List<OnCallRotation.Override> ovs, Long userId, boolean override,
+                           Instant clipped) {
+        Instant end = clipped;
+        for (int i = 0; i < EDGE_WALK_CHUNKS; i++) {
+            Instant b = end.plus(PERSONAL_CHUNK);
+            OnCallRotation.Timeline tl = OnCallRotation.timelineCounted(cfg, ovs, end, b, OnCallRotation.MAX_TIMELINE);
+            if (tl.slots().isEmpty()) return end;
+            OnCallRotation.Slot first = tl.slots().get(0);
+            if (!userId.equals(first.userId()) || first.override() != override || !end.equals(first.start())) return end;
+            end = first.end();
+            if (end.isBefore(b)) return end;   // parça bu dilimin içinde bitti
+        }
+        return end;
     }
 
     // ── Ekran / yönetim ──────────────────────────────────────────────────────────────────────

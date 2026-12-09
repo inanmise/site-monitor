@@ -17,7 +17,7 @@ import UserBadge from '../ui/UserBadge.jsx'
 import NotificationGroupHistory from './NotificationGroupHistory.jsx'
 import GroupBulkActions from './bulk/GroupBulkActions.jsx'
 import GroupWebhookField, { GroupWebhookBadge } from './GroupWebhookField.jsx'
-import { webhookFormOf, webhookPayload, webhookUrlProblem } from './groupWebhookModel.js'
+import { webhookFormOf, webhookFormProblem, webhookPayload } from './groupWebhookModel.js'
 import { addCapped } from './bulk/bulkModel.js'
 import ToneBadge from './ToneBadge.jsx'
 import { useRecipientTestMail, stampTime } from './userlife/RecipientTestMail.jsx'
@@ -251,7 +251,7 @@ export default function NotificationGroups({ teams = [], systemRole }) {
     if (!form.name.trim()) { setError(t('ng.errNameRequired')); return }
     if (emailList.length === 0) { setError(t('ng.errEmailsRequired')); return }
     if (overLimit) { setError(t('ng.errTooMany').replace('{max}', MAX_EMAILS)); return }
-    if (webhookUrlProblem(form.webhook_url)) return   // hata alanın altında; istek yok
+    if (webhookFormProblem(form, editing)) return   // hata alanın altında (adres ya da tür / ana makine çelişkisi); istek yok
 
     const full = {
       team_id: form.team_id ? Number(form.team_id) : null,
@@ -651,7 +651,7 @@ export default function NotificationGroups({ teams = [], systemRole }) {
             <Button variant="secondary" onClick={() => setModal(null)} disabled={saving}>
               {t('ng.cancel')}
             </Button>
-            <Button onClick={save} disabled={saving || overLimit || !!webhookUrlProblem(form.webhook_url)}>
+            <Button onClick={save} disabled={saving || overLimit || !!webhookFormProblem(form, editing)}>
               {saving ? t('ng.saving') : t('ng.save')}
             </Button>
           </>

@@ -1506,6 +1506,55 @@ public class EscalationService {
     }
 
     /**
+     * Elle yeniden gönderim önizlemesinde bildirim grubunun Teams / Slack kanalı satırı (İ3 bağımsız inceleme #2): gönderim
+     * ({@code sendCombinedAlert} MANUAL → {@link #sendGroupWebhooks}) bu kanallara da yazar — önizleme = gönderim. ADRES YOK:
+     * yalnız grup, tür ve ana makine. Satır {@link #channelToken} ile çıkarılabilir.
+     */
+    public record ReNotifyChannel(Long groupId, String groupName, Long teamId, String type, String host) { }
+
+    /** Hariç tutma anahtarı (e-posta hariç tutma kümesinde e-posta olamayacak biçim): {@code channel:<grup kimliği>}. */
+    public static String channelToken(Long groupId) {
+        return "channel:" + groupId;
+    }
+
+    public List<ReNotifyChannel> previewReNotifyChannels(Long alertId) {
+        AlertEvent event = alertEventRepo.findById(alertId)
+                .orElseThrow(() -> new NoSuchElementException("Alert not found: " + alertId));
+        if (Boolean.TRUE.equals(event.getResolved())) throw new IllegalStateException("Alert is already resolved");
+        ReNotifyTargets targets = resolveReNotifyTargets(event);
+        requireOwned(event, targets);
+        // E-posta kanalı kapalıysa grup kanalı da gitmez (takım postasının parçası) — önizleme de göstermez.
+        if (reNotifyMailDisabled(event)) return List.of();
+        return reNotifyGroupChannels(targets);
+    }
+
+    /** Gönderimle AYNI grup çözümü (SY damgalı, UG damgasız); kapı kapalıyken sorgu yok. Okunamayan takım atlanır. */
+    private List<ReNotifyChannel> reNotifyGroupChannels(ReNotifyTargets targets) {
+        if (notificationGroups == null) return List.of();
+        try {
+            if (!notificationGroups.anyWebhookConfigured()) return List.of();
+        } catch (RuntimeException e) {
+            return List.of();
+        }
+        List<ReNotifyChannel> out = new ArrayList<>();
+        Set<Long> groups = new HashSet<>();
+        Long sy = targets.domainTeamId(), ug = targets.ugTeamId();
+        for (Long teamId : java.util.Arrays.asList(sy, ug)) {
+            if (teamId == null) continue;
+            try {
+                NotificationGroupService.GroupWebhook gw =
+                        notificationGroups.webhookFor(teamId, teamId.equals(sy) ? targets.stampedGroupId() : null);
+                if (gw != null && gw.groupId() != null && groups.add(gw.groupId())) {
+                    out.add(new ReNotifyChannel(gw.groupId(), gw.groupName(), teamId, gw.type(), gw.host()));
+                }
+            } catch (RuntimeException e) {
+                log.debug("Yeniden gönderim önizlemesi — takım {} grup kanalı okunamadı: {}", teamId, e.toString());
+            }
+        }
+        return out;
+    }
+
+    /**
      * Elle yeniden gönderimde eklenecek nöbetçiler (2026-10-12) — push önizlemesi için; gönderimle AYNI hedef çözümü
      * ({@link #resolveReNotifyTargets}). Alarm yoksa / çözülmüşse boş.
      */
@@ -1559,14 +1608,26 @@ public class EscalationService {
      * gitmesin ama push gitsin" diyebilmeli — iki kanal ayri kararlar.
      */
     public Map<String, Object> reNotify(Long alertId, Set<String> excludeEmails, Set<String> excludeUsernames) {
+        return reNotify(alertId, excludeEmails, excludeUsernames, Set.of());
+    }
+
+    /**
+     * {@code excludeChannels}: önizlemenin grup kanalı satırlarından kullanıcının çıkardıkları (grup kimlikleri) — İ3
+     * bağımsız inceleme #2. E-posta hariç tutma kümesine {@link #channelToken} olarak girer; gönderim o kanalı atlar.
+     */
+    public Map<String, Object> reNotify(Long alertId, Set<String> excludeEmails, Set<String> excludeUsernames,
+                                        Set<Long> excludeChannels) {
         AlertEvent event = alertEventRepo.findById(alertId)
                 .orElseThrow(() -> new NoSuchElementException("Alert not found: " + alertId));
         if (Boolean.TRUE.equals(event.getResolved())) {
             throw new IllegalStateException("Alert is already resolved");
         }
-        Set<String> excluded = excludeEmails == null ? Set.of()
+        Set<String> excluded = new HashSet<>(excludeEmails == null ? Set.of()
                 : excludeEmails.stream().filter(Objects::nonNull)
-                    .map(e -> e.trim().toLowerCase()).collect(java.util.stream.Collectors.toSet());
+                    .map(e -> e.trim().toLowerCase()).collect(java.util.stream.Collectors.toSet()));
+        if (excludeChannels != null) {
+            for (Long g : excludeChannels) if (g != null) excluded.add(channelToken(g));
+        }
 
         ReNotifyTargets targets = resolveReNotifyTargets(event);
         requireOwned(event, targets);
@@ -1608,7 +1669,8 @@ public class EscalationService {
         // (UserPushService.previewForwards) ve elle çıkarılan kişileri tanır. Eski ayrı "iletim push'u kaldı" kontrolü, tüm
         // e-postalar + tüm push alıcıları (iletim dahil) çıkarılmış isteği yine kabul edip boş bir gönderim kaydı yazıyordu.
         if (recipientCount == 0 && !excluded.isEmpty()
-                && !otherChannelLeft(event, targets, contacts, excludeUsernames)) {
+                && !otherChannelLeft(event, targets, contacts, excludeUsernames)
+                && !(!mailOff && groupChannelLeft(targets, excluded))) {
             // Kullanıcı pop-up'ta TÜM alıcıları çıkardıysa DB'ye yazmadan reddet (→ 400).
             // Doğal sıfır-alıcı durumu (kontak/takım maili hiç yok) ESKİ davranışında kalır:
             // queued döner, sendCombinedAlert boş listeyle gönderimi zaten atlar.
@@ -2092,6 +2154,14 @@ public class EscalationService {
             log.debug("Elle gönderim push önizlemesi okunamadı (olay {}): {}", event.getId(), e.toString());
             return false;
         }
+    }
+
+    /** Hariç tutulmamış bir grup Teams / Slack kanalı kaldı mı (İ3 bağımsız inceleme #2 — önizlemenin gösterdiği satırlar). */
+    private boolean groupChannelLeft(ReNotifyTargets targets, Set<String> excluded) {
+        for (ReNotifyChannel c : reNotifyGroupChannels(targets)) {
+            if (!excluded.contains(channelToken(c.groupId()))) return true;
+        }
+        return false;
     }
 
     /** Taze bağlam + alarm anı damgaları ({@code mail_disabled}, {@code team_id}, {@code monitor_id} …) — taze anahtar ezilmez. */
@@ -3976,7 +4046,7 @@ public class EscalationService {
     public static final String GROUP_WEBHOOK_NAME_PREFIX = "Takım kanalı: ";
     public static final String STATUS_GROUP_WEBHOOK_UNREADABLE = "FAILED: kanal adresi okunamadı (anahtar değişmiş olabilir; grubu açıp adresi yeniden girin)";
     public static final String STATUS_GROUP_WEBHOOK_MAIL_OFF = "SKIPPED: e-posta kanalı kapalı";
-    public static final String STATUS_GROUP_WEBHOOK_DESELECTED = "SKIPPED: grubun e-posta adresleri seçilmedi (elle gönderim)";
+    public static final String STATUS_GROUP_WEBHOOK_DESELECTED = "SKIPPED: kanal seçilmedi (elle gönderim)";
     public static final String STATUS_GROUP_WEBHOOK_DUPLICATE = "SKIPPED: aynı webhook";
 
     /**
@@ -3986,11 +4056,11 @@ public class EscalationService {
      * ({@link NotificationGroupService#anyWebhookConfigured}) sorgu bile yoktur (bayt bayt bugünkü akış).
      *
      * <p>Karar sırası (her karar tek {@code notification_logs} satırı): izlemenin e-postası kapalı → {@code SKIPPED};
-     * elle gönderimde grubun TÜM adresleri çıkarılmışsa → {@code SKIPPED}; adres çözülemedi → {@code FAILED}; aynı adres bu
+     * elle gönderimde önizlemenin kanal satırı çıkarıldıysa ({@link #channelToken}) → {@code SKIPPED}; adres çözülemedi → {@code FAILED}; aynı adres bu
      * bildirimde (kişi webhook'u ya da öteki takımın grubu) zaten gönderildi → {@code SKIPPED: aynı webhook}; değilse
      * gönderim ({@code SENT} / Workflows 202 {@code ACCEPTED} / {@code FAILED: …}). Adres hiçbir satıra / günlüğe yazılmaz.
      *
-     * @param excludeEmails elle gönderimde çıkarılan adresler (küçük harf); null = otomatik bildirim
+     * @param excludeEmails elle gönderimde çıkarılan adresler (küçük harf) + çıkarılan kanal anahtarları; null = otomatik bildirim
      * @param sentUrls      bu bildirimde gönderilmiş webhook adresleri (kişi webhook'larıyla ortak küme; eklenir)
      */
     private void sendGroupWebhooks(Long alertEventId, Long syTeamId, Long ugTeamId, Long stampedGroupId, boolean mailDisabled,
@@ -4018,8 +4088,8 @@ public class EscalationService {
             String status;
             if (mailDisabled) {
                 status = STATUS_GROUP_WEBHOOK_MAIL_OFF;
-            } else if (excludeEmails != null && !gw.emails().isEmpty() && gw.emails().stream()
-                    .allMatch(e -> e != null && excludeEmails.contains(e.trim().toLowerCase(java.util.Locale.ROOT)))) {
+            } else if (excludeEmails != null && gw.groupId() != null && excludeEmails.contains(channelToken(gw.groupId()))) {
+                // Elle gönderim önizlemesinde kanal satırı çıkarıldı (İ3 bağımsız inceleme #2: önizleme = gönderim)
                 status = STATUS_GROUP_WEBHOOK_DESELECTED;
             } else if (gw.url() == null) {
                 status = STATUS_GROUP_WEBHOOK_UNREADABLE;

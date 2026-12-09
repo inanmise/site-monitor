@@ -138,6 +138,56 @@ class NotificationGroupWebhookTest {
         assertThat(service.applyWebhook(g, NotificationGroupService.validateWebhook(null, null))).isFalse();
     }
 
+    @ParameterizedTest(name = "{0} + {1} → {2}")
+    @DisplayName("İ3 inceleme #3: tür adresle KESİN çelişirse alan adlı 400 webhook_type; bilinmeyen ana makinede her tür serbest")
+    @CsvSource(delimiter = '|', value = {
+            "https://hooks.slack.com/services/T/B/c                                 | TEAMS          | webhook_type",
+            "https://hooks.slack.com/services/T/B/c                                 | TEAMS_WORKFLOW | webhook_type",
+            "https://hooks.slack.com/services/T/B/c                                 | SLACK          | ok",
+            "https://prod-1.westeurope.logic.azure.com/workflows/a/triggers/x       | SLACK          | webhook_type",
+            "https://contoso.webhook.office.com/webhookb2/x                         | SLACK          | webhook_type",
+            "https://contoso.webhook.office.com/webhookb2/x                         | TEAMS_WORKFLOW | ok",
+            "https://prod-1.westeurope.logic.azure.com/workflows/a/triggers/x       | TEAMS          | ok",
+            "https://chat.example.com/hooks/abc                                     | SLACK          | ok",
+            "https://notslack.com/hooks/abc                                         | TEAMS          | ok",
+    })
+    void typeMustFitKnownHost(String url, String type, String expected) {
+        if ("ok".equals(expected)) {
+            assertThat(NotificationGroupService.validateWebhook(url.trim(), type.trim()).type()).isEqualTo(type.trim());
+        } else {
+            assertThatThrownBy(() -> NotificationGroupService.validateWebhook(url.trim(), type.trim()))
+                    .satisfies(e -> assertThat(fieldsOf(e)).containsKey(expected));
+        }
+        // çıkarım "notslack.com"u Slack saymaz
+        assertThat(NotificationGroupService.validateWebhook("https://notslack.com/x", null).type()).isEqualTo("TEAMS");
+    }
+
+    @Test
+    @DisplayName("İ3 inceleme #5: yalnız tür değişikliği YALNIZ tür sütununu, okunan adres yerindeyse yazar; adres değiştiyse alan adlı hata")
+    void typeOnlyChangeIsTargetedAndConditional() {
+        NotificationGroup g = group(31L, 7L, "a@example.com");
+        service.applyWebhook(g, NotificationGroupService.validateWebhook(WF, "TEAMS"));
+        clearInvocations(groupRepo);
+        String enc = g.getWebhookUrlEnc();
+        when(groupRepo.updateWebhookTypeIfUnchanged(31L, "TEAMS_WORKFLOW", enc)).thenReturn(1);
+
+        assertThat(service.changeWebhookType(g, "teams_workflow")).isTrue();
+        verify(groupRepo).updateWebhookTypeIfUnchanged(31L, "TEAMS_WORKFLOW", enc);
+        verify(groupRepo, never()).updateWebhook(any(), any(), any(), any());
+        assertThat(g.getWebhookType()).isEqualTo("TEAMS_WORKFLOW");
+
+        // bu arada adres değişti (0 satır) → kaydedilmedi, alan adlı hata
+        g.setWebhookType("TEAMS");
+        when(groupRepo.updateWebhookTypeIfUnchanged(31L, "TEAMS_WORKFLOW", enc)).thenReturn(0);
+        assertThatThrownBy(() -> service.changeWebhookType(g, "TEAMS_WORKFLOW"))
+                .satisfies(e -> assertThat(fieldsOf(e)).containsKey("webhook_url"));
+        assertThat(g.getWebhookType()).isEqualTo("TEAMS");
+
+        // Workflows adresine Slack türü: kayıttan ÖNCE alan adlı 400
+        assertThatThrownBy(() -> service.changeWebhookType(g, "SLACK"))
+                .satisfies(e -> assertThat(fieldsOf(e)).containsKey("webhook_type"));
+    }
+
     @Test
     @DisplayName("şifreleyici yoksa düz metin ASLA yazılmaz (istisna)")
     void noCipher_neverPlaintext() {

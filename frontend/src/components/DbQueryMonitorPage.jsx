@@ -1318,7 +1318,7 @@ export default function DbQueryMonitorPage({ systemRole, teamId, teamName, myTea
 
             <TabsContent value="notes">
               <Suspense fallback={<LoadingBlock label={t('modal.loading')} className="upt-modal-loading" />}>
-                <MonitorNotes type="DBQUERY" target={selected.name} canManage={canManageRow(selected)} />
+                <MonitorNotes type="DBQUERY" target={selected.name} teamId={selected.team_id} canManage={canManageRow(selected)} />
               </Suspense>
             </TabsContent>
 

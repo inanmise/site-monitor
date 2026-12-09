@@ -9,6 +9,7 @@ import { Button } from '@/components/shadcn/button'
 import { Checkbox } from '@/components/shadcn/checkbox'
 import { Label } from '@/components/shadcn/label'
 import { cn } from '@/lib/utils'
+import { webhookTypeLabel } from '../webhookTypes.jsx'
 
 const EMPTY = 'py-2.5 text-sm text-muted-foreground'
 
@@ -33,8 +34,12 @@ function RecipientRow({ checked, disabled, onToggle, title, children }) {
  * <p>Alarm iletimi (2026-11-05): sunucunun `kind: "FORWARD"` satırları (sahip takımın alarmını alan başka takım / kişiler —
  * e-postada adres başına, push'ta kişi başına) "İletim · <alıcı takım>" rozetiyle çizilir (ham rol metni yerine); onlar da
  * tek tek çıkarılabilir ve seçim sayısına girer. Alan yoksa (eski sunucu) bugünkü ekran.
+ *
+ * <p>Grup Teams / Slack kanalı (İ3 bağımsız inceleme #2, 2026-12-03): sunucunun `channels` satırları (grup, tür, ana
+ * makine — adres YOK) ayrı bölümde; gönderim bu kanallara da yazar, çıkarılan satır (`excludeChannels`) gitmez ve seçim
+ * sayısına girmez. Alan yoksa (eski sunucu) bölüm yok.
  */
-export default function ReNotifyConfirmModal({ domain, recipients, webhook, emailBlockReason = null, sending, onSend, onClose }) {
+export default function ReNotifyConfirmModal({ domain, recipients, webhook, channels = [], emailBlockReason = null, sending, onSend, onClose }) {
   const t = useT()
   // İzlemenin e-posta kanalı alarm anında kapalıysa (2026-10-22, sunucu `email_block_reason: SKIPPED_MONITOR_OFF`) gönderim
   // e-postayı atlar — genel "alıcı yok" yerine nedeni söylenir, e-posta satırı sayılmaz. Alan yoksa bugünkü ekran.
@@ -42,6 +47,9 @@ export default function ReNotifyConfirmModal({ domain, recipients, webhook, emai
   const emailRows = emailMonitorOff ? [] : (recipients || [])
   const [uncheckedEmails, setUncheckedEmails] = useState(() => new Set())
   const [uncheckedUsers, setUncheckedUsers] = useState(() => new Set())
+  const [uncheckedChannels, setUncheckedChannels] = useState(() => new Set())
+  // Kanal takım postasının parçası: e-posta kapalıysa sunucu da satır göndermez, burada da çizilmez
+  const channelRows = emailMonitorOff ? [] : (Array.isArray(channels) ? channels : []).filter((c) => c && c.group_id != null)
 
   const pushRows = webhook?.recipients || []
   const sendableUsers = pushRows.filter((r) => r.status === 'PENDING')
@@ -50,10 +58,12 @@ export default function ReNotifyConfirmModal({ domain, recipients, webhook, emai
   const toggleIn = (setter) => (key) => setter((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n })
   const toggleEmail = toggleIn(setUncheckedEmails)
   const toggleUser = toggleIn(setUncheckedUsers)
+  const toggleChannel = toggleIn(setUncheckedChannels)
 
   const selectedEmails = emailRows.length - uncheckedEmails.size
   const selectedUsers = sendableUsers.length - uncheckedUsers.size
-  const selectedCount = selectedEmails + selectedUsers
+  const selectedChannels = channelRows.length - uncheckedChannels.size
+  const selectedCount = selectedEmails + selectedUsers + selectedChannels
 
   return (
     <ModalShell open onClose={onClose} busy={sending} size="md" title={t('alh.renotifyModal.title')}
@@ -61,7 +71,11 @@ export default function ReNotifyConfirmModal({ domain, recipients, webhook, emai
         <>
           <Button variant="secondary" onClick={onClose} disabled={sending}>{t('alh.renotifyModal.cancel')}</Button>
           <Button variant="warning" disabled={sending || selectedCount === 0} aria-busy={sending || undefined}
-            onClick={() => onSend([...uncheckedEmails], [...uncheckedUsers], { pushCount: Math.max(0, selectedUsers) })}>
+            onClick={() => onSend([...uncheckedEmails], [...uncheckedUsers], {
+              pushCount: Math.max(0, selectedUsers),
+              channelCount: Math.max(0, selectedChannels),
+              excludeChannels: [...uncheckedChannels],
+            })}>
             {t('alh.renotifyModal.send')}
           </Button>
         </>
@@ -91,6 +105,19 @@ export default function ReNotifyConfirmModal({ domain, recipients, webhook, emai
         ))}
       </div>
 
+      {channelRows.length > 0 && (
+        <div className="mb-3" data-slot="renotify-channels">
+          <strong>{t('alh.renotifyModal.channelSection')}</strong>
+          {channelRows.map((c) => (
+            <RecipientRow key={`ch:${c.group_id}`} checked={!uncheckedChannels.has(c.group_id)} onToggle={() => toggleChannel(c.group_id)}>
+              <strong className="min-w-0 [overflow-wrap:anywhere]">{c.group_name || t('alh.renotifyModal.channelUnnamed')}</strong>
+              <ToneBadge tone="info">{webhookTypeLabel(t, c.type)}</ToneBadge>
+              {c.host && <span className="min-w-0 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="renotify-channel-host">{c.host}</span>}
+            </RecipientRow>
+          ))}
+        </div>
+      )}
+
       <div className="mb-1">
         <strong>{t('alh.renotifyModal.webhookSection')}</strong>
         {blockReason ? (
@@ -115,7 +142,9 @@ export default function ReNotifyConfirmModal({ domain, recipients, webhook, emai
         })}
       </div>
 
-      <div className="mt-2.5 text-[0.82em] text-muted-foreground">{t('alh.renotifyModal.selectedTotal', selectedCount, selectedEmails, selectedUsers)}</div>
+      <div className="mt-2.5 text-[0.82em] text-muted-foreground">{channelRows.length > 0
+        ? t('alh.renotifyModal.selectedTotalCh', selectedCount, selectedEmails, selectedUsers, selectedChannels)
+        : t('alh.renotifyModal.selectedTotal', selectedCount, selectedEmails, selectedUsers)}</div>
     </ModalShell>
   )
 }

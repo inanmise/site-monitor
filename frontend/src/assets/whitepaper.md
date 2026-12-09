@@ -865,11 +865,11 @@ Ne zaman kullanmalı? Servisin dışarıdan ulaşılabilirliğini ve doğru ceva
 **API doğrulama kuralları (2026-12-03).** Gelişmiş istek bölümündeki **Kural listesine geç** ile tek JSON yolu yerine en çok 10 kural tanımlanır; "hepsi sağlanmalı" (VE) ya da "biri yeter" (VEYA) seçilir. Kural türleri:
 
 - **JSON alanı** — yol ile birlikte eşittir, eşit değil, küçüktür, büyüktür, içerir, var ya da düzenli ifade (güvenli RE2 motoru).
-- **Yanıt başlığı** — başlık var, eşittir ya da içerir (başlık adında büyük / küçük harf fark etmez).
+- **Yanıt başlığı** — başlık var, eşittir ya da içerir. Başlık ADINDA büyük / küçük harf fark etmez; DEĞER büyük / küçük harfe duyarlıdır (`HIT` ile `hit` farklıdır).
 - **Son adres** — yönlendirmelerden sonraki adres verilen önekle başlamalı.
 - **Yanıt boyutu** — yanıt gövdesi verilen bayt aralığında olmalı.
 
-Kural sağlanmazsa izleme "API doğrulaması başarısız" nedeniyle düşer. Kart, kontrol geçmişi ve alarm postası hangi kuralın neden sağlanmadığını söyler. Tek bir JSON "eşittir" ya da "var" kuralı eski biçimde saklanır, yani eski sürümle aynı karar verilir. HEAD yönteminde gövde isteyen kurallar (JSON, boyut) kullanılamaz. Uçtan uca tanılama şimdilik yalnız tek JSON doğrulamasını değerlendirir.
+Kural sağlanmazsa izleme "API doğrulaması başarısız" nedeniyle düşer. Kart, kontrol geçmişi ve alarm postası hangi kuralın neden sağlanmadığını söyler. Tek bir JSON "eşittir" ya da "var" kuralı eski biçimde saklanır, yani eski sürümle aynı karar verilir. HEAD yönteminde gövde isteyen kurallar (JSON, boyut) kullanılamaz. Saklı bir kural okunamıyorsa (elle düzenlenmiş satır, sonradan sıkılaşan bir sınır) düşürülmez: o kural sağlanmamış sayılır ve neden "kural okunamadı — kuralı yeniden kaydedin" olur. Uçtan uca tanılama şimdilik yalnız tek JSON doğrulamasını değerlendirir.
 
 ### 10.3 Port İzleme
 

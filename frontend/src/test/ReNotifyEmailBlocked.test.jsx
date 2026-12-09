@@ -21,7 +21,7 @@ describe('ReNotifyConfirmModal — e-posta kanalı izlemede kapalı', () => {
     const send = screen.getByRole('button', { name: EN['alh.renotifyModal.send'] })
     expect(send).not.toBeDisabled()
     fireEvent.click(send)
-    expect(onSend).toHaveBeenCalledWith([], [], { pushCount: 1 })
+    expect(onSend).toHaveBeenCalledWith([], [], { pushCount: 1, channelCount: 0, excludeChannels: [] })
   })
 
   it('alan yoksa bugünkü genel "alıcı yok" metni', () => {

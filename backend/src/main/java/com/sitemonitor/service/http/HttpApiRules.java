@@ -297,6 +297,48 @@ public final class HttpApiRules {
         return List.copyOf(out);
     }
 
+    /** Okunamayan saklı kural yer tutucusu (İ3 bağımsız inceleme #15): değerlendirmede İHLAL, açıklamada not. */
+    public static final String KIND_INVALID = "INVALID";
+    /** Değerlendirme notu — kullanıcıya ve postaya giden metin. */
+    public static final String INVALID_NOTE = "kural okunamadı — kuralı yeniden kaydedin";
+
+    private static Rule invalidRule() {
+        return new Rule(KIND_INVALID, null, null, KIND_INVALID, null, null, null);
+    }
+
+    /**
+     * Değerlendirme için saklı kurallar (İ3 bağımsız inceleme #15, 2026-12-03): {@link #readStored} bozuk kuralı DÜŞÜRÜR (ekran
+     * için doğru), ama denetimde düşmesi kontrolü sessizce gevşetir — VE birleşiminde kalan kurallar geçince izleme yeşil olurdu.
+     * Burada okunamayan her kural (ve okunamayan liste metni) bir {@link #KIND_INVALID} yer tutucusudur: değerlendirmede
+     * İHLAL ("kural okunamadı"), keyword {@code PATTERN_INVALID} kuralıyla aynı. Boş / yok → boş liste. Asla fırlatmaz.
+     */
+    public static List<Rule> readStoredForEvaluation(String json) {
+        if (json == null || json.isBlank()) return List.of();
+        if (json.length() > MAX_JSON_CHARS * 2) return List.of(invalidRule());
+        JsonNode root;
+        try {
+            root = JSON.readTree(json);
+        } catch (Exception e) {
+            return List.of(invalidRule());
+        }
+        if (root == null || !root.isArray()) return List.of(invalidRule());
+        List<Rule> out = new ArrayList<>();
+        for (JsonNode n : root) {
+            if (out.size() >= MAX_RULES) break;
+            if (n == null || !n.isObject()) { out.add(invalidRule()); continue; }
+            Map<String, Object> m = new LinkedHashMap<>();
+            n.fields().forEachRemaining(e -> m.put(e.getKey(), e.getValue().isNull() ? null
+                    : e.getValue().isNumber() ? (Object) e.getValue().asLong() : e.getValue().asText()));
+            try {
+                out.add(parseOne(m, out.size()));
+            } catch (RuntimeException e) {
+                Rule raw = rawRegexRule(m);
+                out.add(raw != null ? raw : invalidRule());
+            }
+        }
+        return List.copyOf(out);
+    }
+
     private static Rule rawRegexRule(Map<String, Object> m) {
         if (!"JSON".equals(upper(m.get("kind"))) || !"REGEX".equals(upper(m.get("op")))) return null;
         String path = str(m.get("path"));
@@ -411,6 +453,8 @@ public final class HttpApiRules {
 
     private static String evaluateOne(Rule r, Response resp, JsonNode[] root, String[] jsonError, boolean[] parsed) {
         switch (r.kind()) {
+            case KIND_INVALID:
+                return INVALID_NOTE;
             case "HEADER": {
                 List<String> values = resp.headers() == null ? List.of() : resp.headers().allValues(r.name());
                 if (values.isEmpty()) return r.name() + " başlığı yok";
@@ -501,6 +545,7 @@ public final class HttpApiRules {
             case "HEADER" -> r.name() + " başlığı";
             case "FINAL_URL" -> "son adres";
             case "SIZE" -> "yanıt boyutu";
+            case KIND_INVALID -> "okunamayan kural";
             default -> r.path();
         };
     }
@@ -520,6 +565,7 @@ public final class HttpApiRules {
                 });
                 case "FINAL_URL" -> b.append("son adres ").append(clip(SecretMask.maskUrlQuery(r.value()))).append(" ile başlar");
                 case "SIZE" -> b.append("yanıt boyutu ").append(rangeText(r.min(), r.max()));
+                case KIND_INVALID -> b.append("okunamayan kural (yeniden kaydedin)");
                 default -> b.append(r.path()).append(' ').append(switch (r.op()) {
                     case "EXISTS" -> "var";
                     case "NE" -> "≠ \"" + clip(r.value()) + "\"";

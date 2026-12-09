@@ -22,6 +22,15 @@ public interface NotificationGroupRepository extends JpaRepository<NotificationG
            nativeQuery = true)
     int updateWebhook(@Param("id") Long id, @Param("enc") String enc, @Param("type") String type, @Param("host") String host);
 
+    /**
+     * Yalnız kanal TÜRÜ (İ3 bağımsız inceleme #5): okunan şifreli adres hâlâ yerindeyse yazılır (adres / ana makine sütunlarına
+     * dokunulmaz). 0 = adres bu arada değişti ya da kaldırıldı.
+     */
+    @Transactional
+    @Modifying
+    @Query(value = "UPDATE notification_groups SET webhook_type = :type WHERE id = :id AND webhook_url_enc = :enc", nativeQuery = true)
+    int updateWebhookTypeIfUnchanged(@Param("id") Long id, @Param("type") String type, @Param("enc") String enc);
+
     /** Gönderim yolunun ucuz kapısı: hiçbir etkin grupta kanal yoksa alarm yolunda kanal sorgusu yapılmaz. */
     @Query(value = "SELECT CASE WHEN EXISTS (SELECT 1 FROM notification_groups WHERE webhook_url_enc IS NOT NULL "
             + "AND (active IS NULL OR active = TRUE)) THEN 1 ELSE 0 END", nativeQuery = true)

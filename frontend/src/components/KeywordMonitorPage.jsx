@@ -1310,7 +1310,7 @@ export default function KeywordMonitorPage({ systemRole, teamId, teamName, myTea
 
             <TabsContent value="notes">
               <Suspense fallback={<LoadingBlock label={t('modal.loading')} className="upt-modal-loading" />}>
-                <MonitorNotes type="KEYWORD" target={selected.url}
+                <MonitorNotes type="KEYWORD" target={selected.url} teamId={selected.team_id}
                   // Yalnız paylaşımla görülen izlemede not / rehber yazmak DÜZENLEME ister (2026-10-12); diğerinde varsayılan
                   canManage={canManageRow(selected)} />
               </Suspense>

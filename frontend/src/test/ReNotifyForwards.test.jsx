@@ -49,7 +49,7 @@ describe('ReNotifyConfirmModal — iletim alıcıları', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /ops@example\.com/ }))
     fireEvent.click(screen.getByRole('checkbox', { name: /Ayşe Yılmaz \(Ağ \/ Uzman\)/ }))
     fireEvent.click(screen.getByRole('button', { name: EN['alh.renotifyModal.send'] }))
-    expect(onSend).toHaveBeenCalledWith(['ops@example.com'], ['N00002'], { pushCount: 1 })
+    expect(onSend).toHaveBeenCalledWith(['ops@example.com'], ['N00002'], { pushCount: 1, channelCount: 0, excludeChannels: [] })
   })
 
   it('gönderilemeyecek iletim push satırı pasif kalır, rozetini taşır', () => {
