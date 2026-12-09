@@ -15,8 +15,6 @@ import { downloadBlob } from '../../utils/csvExport.js'
 
 /** = sunucu `OnCallStartReminderService.MINUTES` (test Java kaynağını okur). Sunucu listesi gelirse o kullanılır. */
 export const REMINDER_MINUTES = [15, 30, 60, 120, 240, 480]
-/** Kart ilk bakışta en çok bu kadar dilim gösterir; fazlası "tümünü göster". */
-export const SLOT_PREVIEW = 5
 export const TZ = 'Europe/Istanbul'
 
 const fmtCache = new Map()

@@ -34697,8 +34697,6 @@ export const EN = {
   "myoncall.range": "{0} – {1}",
   "myoncall.inProgress": "In progress",
   "myoncall.override": "Override",
-  "myoncall.showAll": "Show all ({0})",
-  "myoncall.showLess": "Show less",
   "myoncall.truncated": "Some shifts are not listed: only the first shifts are shown because of many handovers or teams.",
   "myoncall.unsupported": "This server version does not provide \"My on-call\" yet; it will appear here once the rollout is complete.",
   "myoncall.loadError": "Your on-call shifts could not be read. Check your connection and try again.",

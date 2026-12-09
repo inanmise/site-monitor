@@ -5,9 +5,12 @@ import { useT, useDateLocale } from '../../i18n/index.jsx'
 import { useToast } from '../ui/Toast.jsx'
 import AlertBanner from '../ui/AlertBanner.jsx'
 import { readUrlParam } from '../../hooks/useUrlQuerySync.js'
+import { usePagination } from '../../hooks/usePagination.js'
+import { PAGINATION_PRESETS } from '../../hooks/paginationPresets.js'
+import PaginationBar from '../ui/PaginationBar.jsx'
 import { followLayout } from './PushPreferencesCard.jsx'
 import {
-  SLOT_PREVIEW, changedReminder, exportOnCallIcs, formatSlotTime, isUnsupported, readMine, reminderProblem,
+  changedReminder, exportOnCallIcs, formatSlotTime, isUnsupported, readMine, reminderProblem,
 } from './myOnCallModel.js'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
@@ -22,6 +25,9 @@ import { cn } from '@/lib/utils'
 
 const CARD = 'min-w-0 gap-3 py-4 shadow-none'
 const TOUCH = 'pointer-coarse:h-10 max-sm:h-10'
+/** Sayfalama çubuğu yalnız en küçük sayfa boyutundan uzun listede çizilir. */
+const SLOT_PAGE_MIN = PAGINATION_PRESETS.modal.sizeOptions[0]
+const NO_SLOTS = []
 
 function minutesLabel(m, t) {
   if (m % 60 === 0) return t('myoncall.rem.hours', m / 60)
@@ -62,10 +68,10 @@ export default function MyOnCallCard() {
   const [state, setState] = useState('loading')   // loading | ready | failed | unsupported
   const [mine, setMine] = useState(null)
   const [reload, setReload] = useState(0)
-  const [showAll, setShowAll] = useState(false)
   const [form, setForm] = useState(null)
   const [saving, setSaving] = useState(false)
   const [fieldError, setFieldError] = useState(null)
+  const pager = usePagination(mine?.slots ?? NO_SLOTS, { listKey: 'my-oncall-slots', preset: 'modal' })
 
   useEffect(() => {
     let alive = true
@@ -164,7 +170,7 @@ export default function MyOnCallCard() {
   }
 
   const slots = mine.slots
-  const shown = showAll ? slots : slots.slice(0, SLOT_PREVIEW)
+  const shown = pager.pageItems
   const channelErr = fieldError?.field === 'channels' || fieldError?.field === 'push' || fieldError?.field === 'mail'
 
   return (
@@ -198,12 +204,7 @@ export default function MyOnCallCard() {
               ))}
             </ul>
           )}
-          {slots.length > SLOT_PREVIEW && (
-            <Button type="button" variant="link" size="sm" className="h-auto self-start p-0 text-xs pointer-coarse:min-h-10 max-sm:min-h-10"
-              aria-expanded={showAll} onClick={() => setShowAll((v) => !v)}>
-              {showAll ? t('myoncall.showLess') : t('myoncall.showAll', slots.length)}
-            </Button>
-          )}
+          {slots.length > SLOT_PAGE_MIN && <PaginationBar {...pager} />}
           {mine.truncated && <p className="m-0 text-xs text-muted-foreground" data-slot="my-oncall-truncated">{t('myoncall.truncated')}</p>}
           {slots.length > 0 && (
             <Button type="button" variant="outline" size="sm" className={cn('self-start', TOUCH)} data-slot="my-oncall-ics" onClick={downloadIcs}>
