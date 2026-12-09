@@ -13,6 +13,7 @@ import com.sitemonitor.service.EscalationService;
 import com.sitemonitor.service.SchedulerService;
 import com.sitemonitor.service.SystemMaintenanceService;
 import com.sitemonitor.service.UserPushService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -73,6 +74,15 @@ class FlapDigestJobTest {
     private final AtomicInteger mails = new AtomicInteger();
     private boolean on = true;
     private Long teamId;
+
+    /** Paylaşılan test bağlamı (aynı @DataJpaTest yapılandırması): sonraki sınıflara satır bırakılmaz. */
+    @AfterEach
+    void cleanUp() {
+        jdbc.update("DELETE FROM alert_flap_digests");
+        logs.deleteAll();
+        alerts.deleteAll();
+        teams.deleteAll();
+    }
 
     @BeforeEach
     void setUp() {
