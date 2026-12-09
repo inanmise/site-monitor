@@ -191,7 +191,7 @@ export default function NocConsoleList({ items, narrow, nowMs, onCall }) {
           <TableHead className="w-[10rem]">{t('noc.con.col.team')}</TableHead>
           <TableHead className="w-[13rem]">{t('noc.con.col.channels')}</TableHead>
           <TableHead className="w-[12rem]">{t('noc.con.col.call')}</TableHead>
-          <TableHead className="w-[9rem] text-right"><span className="sr-only">{t('noc.con.col.action')}</span></TableHead>
+          <TableHead className="w-[6.5rem] text-right"><span className="sr-only">{t('noc.con.col.action')}</span></TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -209,7 +209,7 @@ export default function NocConsoleList({ items, narrow, nowMs, onCall }) {
             <TableCell className="align-top whitespace-normal"><Channels row={row} t={t} /></TableCell>
             <TableCell className="align-top whitespace-normal"><LastCall row={row} nowMs={nowMs} t={t} locale={locale} /></TableCell>
             <TableCell className="text-right align-top">
-              <div className="flex flex-wrap items-start justify-end gap-1">
+              <div className="flex flex-col items-end gap-1">
                 <CallButton row={row} onCall={onCall} t={t} />
                 <SummaryMenu row={row} nowMs={nowMs} t={t} locale={locale} />
               </div>
