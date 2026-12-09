@@ -40,6 +40,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -217,7 +218,9 @@ class FlapDigestJobTest {
         verifyNoInteractions(email);
         j.scheduledRun();
         j.scheduledRun();
-        verify(sp, times(1)).getIfAvailable();
+        // bekleyen saat yok: ön kapı kilit / yan işe gitmez; saatte bir tek ucuz okuma (runOnce'unki + ilk zamanlanmış tur)
+        verify(sp, never()).getIfAvailable();
+        verify(repo, times(2)).findFlapSuppressedHourBuckets(anyString(), anyString(), anyInt());
     }
 
     @Test

@@ -182,6 +182,8 @@ public class FlapDigestJob {
             long nowMs = System.currentTimeMillis();
             if (nowMs - lastOffCheckMs < OFF_CHECK_MS) return;
             lastOffCheckMs = nowMs;
+            // Ucuz ön kapı (kilitsiz, yan iş açmadan): bekleyen saat yoksa kilit / yan iş / ikinci sorgu yok.
+            if (pendingHours(Instant.ofEpochMilli(nowMs)).isEmpty()) return;
         }
         SchedulerService s = scheduler.getIfAvailable();
         if (s == null || s.sideJobsStopping()) return;
