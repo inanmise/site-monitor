@@ -51,9 +51,9 @@ export default function NocConsole({ canWrite: canWriteProp = false }) {
   const t = useT()
   const isMobile = useIsMobile()
   const [listWidth, listRef] = useElementWidthState()
-  // Tablo ~950 px ister (sabit sütunlar 808 px — D1 2026-12-03: eylem sütununda "Özeti kopyala" da var — + alarm sütunu
-  // en az ~140 px); daha dar kapta (telefon, kenar çubuklu tablet) kartlar
-  const narrow = isMobile || (listWidth > 0 && listWidth < 950)
+  // Tablo ~900 px ister (sabit sütunlar 768 px + alarm sütunu); daha dar kapta (telefon, kenar çubuklu tablet) kartlar.
+  // D1 (2026-12-03): "Özeti kopyala" eylem sütununda "Ara"nın ALTINDA durur — sütun genişliği ve eşik değişmez.
+  const narrow = isMobile || (listWidth > 0 && listWidth < 900)
 
   const [filters, setFilters] = useState(() => filtersFromUrl(readUrlParam))
   // Sayfalama standardı (useServerPagination): süzgeç değişince sayfa 1 (mount'ta değil — derin bağlantının `n_cpage`'i
