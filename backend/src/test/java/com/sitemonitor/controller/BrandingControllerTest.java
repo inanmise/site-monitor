@@ -128,6 +128,29 @@ class BrandingControllerTest {
     }
 
     @Test
+    @DisplayName("/check bağlantısı (2026-12-10): public_check varsayılan true; anahtar false iken false")
+    void publicBranding_publicCheckFlag() throws Exception {
+        mvc.perform(get("/api/branding"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.public_check").value(true));
+
+        var on = new org.springframework.mock.env.MockEnvironment()
+                .withProperty("site.monitor.public-check.enabled", "true");
+        var off = new org.springframework.mock.env.MockEnvironment()
+                .withProperty("site.monitor.public-check.enabled", "false");
+        var unset = new org.springframework.mock.env.MockEnvironment();
+        org.assertj.core.api.Assertions.assertThat(
+                new BrandingController(settingsService, auditService, permissionService, on).publicCheckEnabled()).isTrue();
+        org.assertj.core.api.Assertions.assertThat(
+                new BrandingController(settingsService, auditService, permissionService, unset).publicCheckEnabled()).isTrue();
+        BrandingController offCtl = new BrandingController(settingsService, auditService, permissionService, off);
+        org.assertj.core.api.Assertions.assertThat(offCtl.publicCheckEnabled()).isFalse();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> data = (Map<String, Object>) offCtl.publicBranding().getBody().get("data");
+        org.assertj.core.api.Assertions.assertThat(data.get("public_check")).isEqualTo(false);
+    }
+
+    @Test
     @DisplayName("Surum public ucta DONER ve AppVersion ile AYNI degerdir (tek dogruluk kaynagi)")
     void publicBranding_exposesAppVersion() throws Exception {
         String expected = com.sitemonitor.service.AppVersion.resolve(environment);
