@@ -74,7 +74,7 @@ describe('WeeklyReportsPage — yeniden tasarım (2026-09-27)', () => {
 
   it('başlık: PageHeader + bu haftanın çipleri (gönderilen, geciken, onayımı bekleyen) + Dışa aktar + birincil "Yeni Hafta Raporu"; AUDIT yeni rapor açamaz', async () => {
     const { unmount } = renderPage()
-    const header = await screen.findByRole('heading', { level: 2, name: /Haftalık Raporlar|Weekly Reports/ })
+    const header = await screen.findByRole('heading', { level: 1, name: /Haftalık Raporlar|Weekly Reports/ })
     const hdr = header.closest('[data-slot="page-header"]')
     await waitFor(() => expect(hdr.querySelector('[data-slot="wr-meta-submitted"]')).not.toBeNull())
     expect(hdr.querySelector('[data-slot="wr-meta-submitted"]').textContent).toMatch(/1 \/ 3/)
@@ -87,7 +87,7 @@ describe('WeeklyReportsPage — yeniden tasarım (2026-09-27)', () => {
     expect(names.some((n) => /Dışa aktar|Export/.test(n))).toBe(true)
     unmount()
     renderPage('AUDIT')
-    await screen.findByRole('heading', { level: 2, name: /Haftalık Raporlar|Weekly Reports/ })
+    await screen.findByRole('heading', { level: 1, name: /Haftalık Raporlar|Weekly Reports/ })
     expect(screen.queryByRole('button', { name: /Yeni Hafta Raporu|New Weekly Report/ })).toBeNull()
   })
 
@@ -128,7 +128,7 @@ describe('WeeklyReportsPage — yeniden tasarım (2026-09-27)', () => {
     const prev = isoWeekInfo(new Date(Date.now() - 7 * 86400000))
     renderPage('USER')
     fireEvent.click(await screen.findByRole('button', { name: /Yeni Hafta Raporu|New Weekly Report/ }))
-    await screen.findByRole('heading', { level: 2, name: /Yeni Hafta Raporu|New Weekly Report/ })
+    await screen.findByRole('heading', { level: 1, name: /Yeni Hafta Raporu|New Weekly Report/ })
     const thisWeekBtn = screen.getByRole('button', { name: /^(Bu hafta|This week)/ })
     expect(thisWeekBtn).toHaveAttribute('aria-pressed', 'true')
     const lastWeekBtn = screen.getByRole('button', { name: /^(Geçen hafta|Last week)/ })
@@ -153,7 +153,7 @@ describe('WeeklyReportsPage — yeniden tasarım (2026-09-27)', () => {
       base({ id: 77, status: 'DRAFT', report_year: now.year, week_no: now.week })] })
     renderPage('USER')
     fireEvent.click(await screen.findByRole('button', { name: /Yeni Hafta Raporu|New Weekly Report/ }))
-    await screen.findByRole('heading', { level: 2, name: /Yeni Hafta Raporu|New Weekly Report/ })
+    await screen.findByRole('heading', { level: 1, name: /Yeni Hafta Raporu|New Weekly Report/ })
     const summary = document.querySelector('[data-slot="wr-new-week"]')
     await waitFor(() => expect(summary.textContent).toMatch(/zaten var|already has a report/))
     expect(screen.getByRole('button', { name: /^(Raporu oluştur|Create report)$/ })).toBeDisabled()

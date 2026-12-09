@@ -80,7 +80,7 @@ describe('Envanter yeniden tasarımı — başlık ve özet kartları', () => {
   it('PageHeader: başlık + açıklama + meta çipleri (canlı alan sayısı, takım sayısı, son yenileme) + eylemler; Yenile listeyi yeniden çeker', async () => {
     renderIm()
     await screen.findByText('a.example.com')
-    expect(screen.getByRole('heading', { level: 2, name: /Domain Envanteri|Domain Inventory/ })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: /Domain Envanteri|Domain Inventory/ })).toBeInTheDocument()
     expect(document.querySelector('[data-slot="page-description"]').textContent.length).toBeGreaterThan(20)
     expect(document.querySelector('[data-slot="inv-meta-domains"]')).toHaveTextContent(/^4 /)   // silinmiş sayılmaz
     expect(document.querySelector('[data-slot="inv-meta-teams"]')).toHaveTextContent(/^2 /)
