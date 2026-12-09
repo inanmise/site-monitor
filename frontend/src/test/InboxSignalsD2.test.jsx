@@ -12,7 +12,7 @@ const nav = vi.hoisted(() => ({ calls: [] }))
 vi.mock('../utils/navigate.js', () => ({ navigateTo: (...a) => nav.calls.push(a) }))
 
 import { useInboxSignals } from '../components/inbox/useInboxSignals.js'
-import { setDesktopPref, setQuietWindow, readShown, markTabVisible, VISIBLE_STAMP_KEY } from '../utils/notifyPrefs.js'
+import { setDesktopPref, setTitlePref, setQuietWindow, readShown, markTabVisible, VISIBLE_STAMP_KEY } from '../utils/notifyPrefs.js'
 
 const shown = []
 function installNotification(permission = 'granted') {
@@ -179,6 +179,41 @@ describe('useInboxSignals — masaüstü bildirimi', () => {
       act(() => { vi.advanceTimersByTime(61_000) })
       expect(h.load).toHaveBeenCalledTimes(1)
       h.unmount()
+    } finally { vi.useRealTimers() }
+  })
+  it('aynı turda beşten fazla yeni alarm: 4 tek tek + kalanı TEK özet bildirim (hiçbiri sessizce kaybolmaz); özet açık alarmları açar', () => {
+    installNotification('granted')
+    setDesktopPref({ on: true, minLevel: 'CRITICAL' })
+    const h = mount([])
+    setVisibility('hidden')
+    const items = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((k) => alertItem(k))
+    h.update(items)
+    expect(shown).toHaveLength(5)
+    const summary = shown.find((n) => n.opts.tag === 'sm-notify-more')
+    expect(summary.title).toMatch(/3/)
+    expect(shown.filter((n) => n.opts.tag !== 'sm-notify-more').map((n) => n.title)).toEqual(['Alarm a', 'Alarm b', 'Alarm c', 'Alarm d'])
+    act(() => { summary.onclick() })
+    expect(nav.calls).toEqual([['alerthistory', { view: 'open' }]])
+    // tam 5 alarmda özet yok, hepsi tek tek
+    shown.length = 0
+    h.update([...items, ...['p', 'q', 'r', 's', 't'].map((k) => alertItem(k))])
+    expect(shown).toHaveLength(5)
+    expect(shown.some((n) => n.opts.tag === 'sm-notify-more')).toBe(false)
+  })
+
+  it('yalnız sekme başlığı sayısı açıkken de gizli sekmede liste yoklanır (sayı donmaz); ikisi de kapalıysa yoklanmaz', () => {
+    vi.useFakeTimers()
+    try {
+      const off = mount([])
+      setVisibility('hidden')
+      act(() => { vi.advanceTimersByTime(61_000) })
+      expect(off.load).not.toHaveBeenCalled()
+      off.unmount()
+      setTitlePref(true)
+      const on = mount([])
+      act(() => { vi.advanceTimersByTime(61_000) })
+      expect(on.load).toHaveBeenCalledTimes(1)
+      on.unmount()
     } finally { vi.useRealTimers() }
   })
 })
