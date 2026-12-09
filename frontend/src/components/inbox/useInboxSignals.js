@@ -7,6 +7,8 @@ import {
 } from '../../utils/notifyPrefs.js'
 
 const HIDDEN_POLL_MS = 60_000
+/** Bir turda tek tek gösterilen en çok bildirim — fazlası tek özet bildirime toplanır. */
+const MAX_INDIVIDUAL = 5
 const VISIBLE_STAMP_MS = 30_000
 // Bir sekmede birden çok bildirim kutusu kancası olabilir (yan menü + telefon üst çubuğu): gizli sekme yoklamasını ve
 // masaüstü bildirimini YALNIZ ilk kayıtlı örnek yapar (çift istek / çift bildirim olmasın).
@@ -45,10 +47,9 @@ export function useInboxSignals({ username, items, seen, dismissed, unreadCount,
   }, [id, items, unreadCount])
   useEffect(() => () => publishInboxUnread(id, null), [id])
 
-  // Görünür sekme damgası + gizli sekmede yoklama (yalnız masaüstü bildirimi etkinken)
+  // Görünür sekme damgası (yalnız masaüstü bildirimi etkinken)
   useEffect(() => {
     if (!desktopActive) return undefined
-    let busy = false
     let own = null
     const stamp = () => {
       if (document.visibilityState === 'visible') own = markTabVisible()
@@ -56,17 +57,26 @@ export function useInboxSignals({ username, items, seen, dismissed, unreadCount,
     }
     stamp()
     const stampTimer = setInterval(stamp, VISIBLE_STAMP_MS)
+    document.addEventListener('visibilitychange', stamp)
+    return () => {
+      clearInterval(stampTimer); document.removeEventListener('visibilitychange', stamp)
+      clearTabVisible(own)
+    }
+  }, [desktopActive])   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Gizli sekmede yoklama: masaüstü bildirimi ya da sekme başlığı sayısı açıkken — başlık sayısı en çok kullanıcı başka
+  // sekmedeyken işe yarar, gizli sekmede donmasın. Tek istek bir anda (busy), yalnız sekmenin ilk kancası (isOwner).
+  const pollHidden = desktopActive || (prefs.title && !!username)
+  useEffect(() => {
+    if (!pollHidden) return undefined
+    let busy = false
     const pollTimer = setInterval(async () => {
       if (document.visibilityState !== 'hidden' || busy || !isOwner()) return
       busy = true
       try { await loadRef.current?.() } catch { /* sonraki tur */ } finally { busy = false }
     }, HIDDEN_POLL_MS)
-    document.addEventListener('visibilitychange', stamp)
-    return () => {
-      clearInterval(stampTimer); clearInterval(pollTimer); document.removeEventListener('visibilitychange', stamp)
-      clearTabVisible(own)
-    }
-  }, [desktopActive])   // eslint-disable-line react-hooks/exhaustive-deps
+    return () => clearInterval(pollTimer)
+  }, [pollHidden])   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Taban: kapalıyken / ilk listede var olan öğeler bildirilmez — tercih açıldığı andan sonraki YENİ açılışlar bildirilir.
   useEffect(() => {
@@ -85,7 +95,22 @@ export function useInboxSignals({ username, items, seen, dismissed, unreadCount,
     for (const it of [...show, ...skipped]) baselineRef.current.add(it.key)
     if (!show.length && !skipped.length) return
     addShown(username, [...show, ...skipped].map((it) => it.key))
-    for (const it of show.slice(0, 5)) {
+    // Aynı turda çok sayıda yeni alarm: ilk MAX_INDIVIDUAL tek tek, kalanı TEK özet bildirimde (hiçbiri sessizce kaybolmaz)
+    const individual = show.length > MAX_INDIVIDUAL ? show.slice(0, MAX_INDIVIDUAL - 1) : show
+    const rest = show.length - individual.length
+    if (rest > 0) {
+      try {
+        const n = new window.Notification(t('dnotify.desktopMoreTitle', rest), {
+          body: t('dnotify.desktopMoreBody'), tag: 'sm-notify-more',
+        })
+        n.onclick = () => {
+          try { window.focus() } catch { /* yoksay */ }
+          navigateTo('alerthistory', { view: 'open' })
+          try { n.close() } catch { /* yoksay */ }
+        }
+      } catch { /* tarayıcı reddetti */ }
+    }
+    for (const it of individual) {
       try {
         const n = new window.Notification(it.title || t('dnotify.desktopFallbackTitle'), {
           body: [LEVEL_KEYS[String(it.level || '').toUpperCase()] ? t(LEVEL_KEYS[String(it.level || '').toUpperCase()]) : null,
