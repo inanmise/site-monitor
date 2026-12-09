@@ -537,7 +537,7 @@ describe('Nav — kullanıcı menüsü (2026-09-27 yeniden tasarım)', () => {
   })
 
   // D2 (2026-12-03, öneri 4): tüm kişisel tercihler tek bölümde — Tercihler grubunun ilk öğesi
-  it('"Tercihlerim" Tercihler grubunda; Etkinliklerim'in tercih bölümüne gider (ma_sec=prefs)', () => {
+  it('"Tercihlerim" Tercihler grubunda; Etkinliklerim tercih bölümüne gider (ma_sec=prefs)', () => {
     const onTabChange = vi.fn()
     const { container } = render(withSidebar(<Nav {...DEFAULT_PROPS} onTabChange={onTabChange} />))
     openUserMenu(container)
