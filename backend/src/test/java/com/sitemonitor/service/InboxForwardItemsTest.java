@@ -145,4 +145,17 @@ class InboxForwardItemsTest {
         assertThat(withTasks).hasSize(InboxService.MAX_ITEMS + 1);
         assertThat(forwards(withTasks)).extracting(InboxService.Item::key).containsExactly("fwd:1:5");
     }
+
+    @Test
+    @DisplayName("bilinmeyen ≠ yok (2026-12-10): açık alarmlar okunamazsa iletilen alarm türü unreadable; okunursa liste boş")
+    void openAlarmsUnreadableMarksForwardsUnreadable() {
+        when(alertEventRepo.findAllOpenOrderBySeverity()).thenThrow(new RuntimeException("db down"));
+        InboxService.Built b = svc.buildWithStatus(t -> t != null && t == 5L, List.of(5L), "u42", false, null,
+                ctx(42L, List.of(5L), t -> false, false));
+        assertThat(forwards(b.items())).isEmpty();
+        assertThat(b.unreadableTasks()).containsExactly("forward_received");
+        // İzin yok → türe hiç bakılmaz, okunamadı sayılmaz
+        InboxTaskService.Context noPerm = new InboxTaskService.Context(42L, List.of(5L), false, false, false, false, t -> false, false);
+        assertThat(svc.buildWithStatus(t -> true, List.of(5L), "u42", false, null, noPerm).unreadableTasks()).isEmpty();
+    }
 }

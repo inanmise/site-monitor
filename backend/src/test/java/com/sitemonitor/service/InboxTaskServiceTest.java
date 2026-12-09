@@ -145,7 +145,7 @@ class InboxTaskServiceTest {
         Instant now = Instant.now();
         Instant in3h = now.plus(3, ChronoUnit.HOURS).truncatedTo(ChronoUnit.SECONDS);
         Instant in27h = now.plus(27, ChronoUnit.HOURS);
-        when(oncall.upcomingSlots(any(), any(Duration.class))).thenReturn(Map.of(
+        when(oncall.upcomingSlotsChecked(any(), any(Duration.class))).thenReturn(Map.of(
                 1L, List.of(
                         new OnCallRotation.Slot(7L, now.minus(1, ChronoUnit.HOURS), in3h, false, null),   // başkası, şu an
                         new OnCallRotation.Slot(42L, in3h, in27h, true, 5L)),                            // benim, 3 sa sonra
@@ -164,7 +164,7 @@ class InboxTaskServiceTest {
         assertThat(it.startedAt()).isNotNull();
         assertThat(it.endedAt()).isNotNull();
         assertThat(it.sub()).isEqualTo("override");
-        verify(oncall).upcomingSlots(any(), any(Duration.class));
+        verify(oncall).upcomingSlotsChecked(any(), any(Duration.class));
         verify(approvals, never()).approverIdsByTeam(any());
     }
 
@@ -175,5 +175,24 @@ class InboxTaskServiceTest {
         for (int i = 0; i < 30; i++)
             jdbc.update("INSERT INTO incident_action_items VALUES (?, 500, ?, 'OPEN', 'LOW', 42, ?)", 1000 + i, "a" + i, yesterday);
         assertThat(svc.items(ctx(false, true, false))).hasSize(InboxTaskService.MAX_PER_KIND);
+    }
+
+    @Test
+    @DisplayName("bilinmeyen ≠ yok (2026-12-10): okunamayan tür satırsız ama kodu unreadable'da; izinsiz tür sorgulanmaz ve listede yok")
+    void unreadableKindsAreReported() {
+        when(approvals.approverIdsByTeam(any())).thenThrow(new RuntimeException("db down"));
+        when(oncall.upcomingSlotsChecked(any(), any(Duration.class))).thenThrow(new RuntimeException("db down"));
+        jdbc.update("DROP TABLE incident_action_items");
+        InboxTaskService.Outcome all = svc.read(ctx(true, true, true));
+        assertThat(all.items()).isEmpty();
+        assertThat(all.unreadable()).containsExactly("approval_pending", "action_overdue", "oncall_upcoming");
+        // İzni olmayan tür hiç sorgulanmaz ve "okunamadı" sayılmaz
+        InboxTaskService.Outcome none = svc.read(ctx(false, false, false));
+        assertThat(none.unreadable()).isEmpty();
+        // Başarılı okuma: liste boş da olsa unreadable boş
+        InboxTaskService fresh = new InboxTaskService(jdbc);
+        assertThat(fresh.read(ctx(true, false, true)).unreadable()).isEmpty();   // servisler yok = tür yok, hata değil
+        // items() eski sözleşme: satırlar (atmaz)
+        assertThat(svc.items(ctx(true, true, true))).isEmpty();
     }
 }

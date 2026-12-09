@@ -27,7 +27,7 @@ import { UserPrefsContext } from '../hooks/useUserPrefs.js'
 import MyDashPage from '../components/mydash/MyDashPage.jsx'
 import { DEFAULT_TYPES, NOC_PRESET, STAT_PRESET, WIDGET_CATALOG, addableTypes } from '../components/mydash/myDashModel.js'
 import { WIDGETS } from '../components/mydash/widgets.jsx'
-import { myTasks } from '../components/mydash/myTasksWidget.jsx'
+import { myTasks, inboxForTasks } from '../components/mydash/myTasksWidget.jsx'
 import { clearSharedFetches } from '../utils/sharedFetch.js'
 
 /**
@@ -124,6 +124,18 @@ describe('bildirim kutusu — Görevlerim', () => {
     window.removeEventListener('sm:navigate', nav)
   })
 
+  it('bilinmeyen ≠ yok (2026-12-10): okunamayan tür varken "iş yok" denmez; bant türleri adlandırır + yeniden dene', async () => {
+    api.me.inbox.mockResolvedValue({ success: true, data: [tasks()[0]], tasks_partial: true, tasks_unreadable: ['approval_pending', 'oncall_upcoming'] })
+    const dlg = await openTasks()
+    const band = dlg.querySelector('[data-slot="inbox-tasks-partial"]')
+    expect(band).not.toBeNull()
+    expect(band.textContent).toMatch(/reports awaiting approval, upcoming on-call/)
+    expect(within(dlg).queryByText('No pending tasks for you')).toBeNull()
+    const before = api.me.inbox.mock.calls.length
+    fireEvent.click(within(band).getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(api.me.inbox.mock.calls.length).toBeGreaterThan(before))
+  })
+
   it('görev yoksa açıklayıcı boş durum', async () => {
     api.me.inbox.mockResolvedValue({ success: true, data: [tasks()[0]] })
     const dlg = await openTasks()
@@ -175,6 +187,27 @@ describe('Panom — Bana düşenler', () => {
     fireEvent.click(rows.find((r) => r.textContent.includes('Mobil Şube')).querySelector('button'))
     expect(nav.mock.calls.at(-1)[0].detail).toMatchObject({ tab: 'channelreports' })
     window.removeEventListener('sm:navigate', nav)
+  })
+
+  it('inboxForTasks / myTasks: alan yoksa bugünkü davranış; tasks_partial varsa partial + türler', () => {
+    expect(inboxForTasks({ success: true, data: [] })).toMatchObject({ data: { items: [], unreadable: [] } })
+    expect(inboxForTasks({ success: false, error: 'x' })).toEqual({ success: false, error: 'x' })
+    expect(inboxForTasks({ success: true, data: [], tasks_unreadable: ['x'] }).data.unreadable).toEqual([])   // bayraksız yok sayılır
+    const d = inboxForTasks({ success: true, data: tasks(), tasks_partial: true, tasks_unreadable: ['action_overdue', 7] }).data
+    expect(myTasks(d, 3)).toMatchObject({ known: true, partial: true, unreadable: ['action_overdue'], total: 5 })
+    expect(myTasks([], 3)).toMatchObject({ known: true, partial: false, total: 0 })
+  })
+
+  it('okunamayan tür varken kutu "iş yok" DEMEZ: nötr, "bazı görevler okunamadı" + yeniden dene', async () => {
+    api.me.inbox.mockResolvedValue({ success: true, data: [], tasks_partial: true, tasks_unreadable: ['action_overdue'] })
+    render(<Shell><MyDashPage /></Shell>)
+    await waitFor(() => expect(widget()?.querySelector('[data-slot="mydash-tasks-partial"]')).not.toBeNull())
+    expect(widget().textContent).toMatch(/overdue actions/)
+    expect(widget().textContent).not.toMatch(/No report awaiting approval/)
+    expect(widget().getAttribute('data-tone')).not.toBe('success')
+    const before = api.me.inbox.mock.calls.length
+    fireEvent.click(widget().querySelector('[data-action="tasks-retry"]'))
+    await waitFor(() => expect(api.me.inbox.mock.calls.length).toBeGreaterThan(before))
   })
 
   it('hiç görev yoksa NÖTR (yeşil değil); okuma hatası yeşil göstermez', async () => {
