@@ -135,10 +135,25 @@ public class BrandingController {
         // açık/koyu). Giriş sayfası ve ilk boyama hangi temaların serbest olduğunu buradan bilir; seçilen tema kapatılmışsa
         // istemci varsayılana düşer. Hoşgörülü görünüm (ThemeCatalog.effective): uç hiçbir değerde hata vermez.
         b.put("themes",            ThemeCatalog.publicView(settingsService));
+        // Oturumsuz /check denetleyicisi açık mı (2026-12-10): giriş sayfası ve kenar menü bağlantıyı
+        // yalnız bu true iken çizer. PublicCheckPageController / PublicTlsCheckController ile AYNI
+        // açılış anahtarı (boot-time, ortam değişkeni PUBLIC_CHECK_ENABLED); ek uç ya da sorgu yok.
+        b.put("public_check",      publicCheckEnabled());
         return ok(Map.of("data", b));
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────
+
+    /** {@code site.monitor.public-check.enabled} (varsayılan true) — okunamayan değer = true, @Value ile aynı. */
+    boolean publicCheckEnabled() {
+        if (environment == null) return true;
+        try {
+            Boolean v = environment.getProperty("site.monitor.public-check.enabled", Boolean.class, Boolean.TRUE);
+            return v == null || v;
+        } catch (RuntimeException e) {
+            return true;
+        }
+    }
 
     /** Katalogtan yalnız branding grubunu döner (Genel Ayarlar tüm grupları döner; burada gerek yok). */
     private List<Map<String, Object>> brandingCatalog() {

@@ -24,6 +24,7 @@ import OtpMethodButtons from '../components/login/OtpMethodButtons.jsx'
 // Kullanım istatistikleri (2026-10-04): sağlıklı izleme (İzleme Panosu ile aynı sayı), 24 sa koşum/alarm, 7 gün
 // erişilebilirlik, takım, aktif kullanıcı, şu an çevrimiçi — shadcn Card kutucukları, dokun-gör açıklamalı.
 import UsageStats from '../components/login/UsageStats.jsx'
+import PublicCheckLink from '../components/login/PublicCheckLink.jsx'
 import { useVisibleInterval } from '../hooks/useVisibleInterval.js'
 
 // App.jsx logout temizliği de bu anahtarı kullanır — tek kaynak buradan export edilir.
@@ -590,6 +591,10 @@ export default function Login({ onLogin, sessionExpired = false, accountInactive
               {t('login.helpLink')}
             </Button>
           </p>
+
+          {/* Oturumsuz SSL / TLS denetleyicisine (/check) hızlı geçiş (2026-12-10): formun ve yardım satırının ALTINDA, sade kart —
+              formu bastırmaz; yalnız sunucu `public_check === true` derse çizilir (bileşen kendi karar verir). */}
+          <PublicCheckLink />
 
           {/* Sorun bildir penceresi — rehberli form, telefonda tam ekran (components/issues/report/LoginHelpDialog). */}
           <LoginHelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} initialUsername={helpUser} />
