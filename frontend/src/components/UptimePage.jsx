@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useMemo, useEffect } from 'react'
+import { AvailabilityExplain } from './ui/AvailabilityHint.jsx'
 import { api, formatDate } from '../api/client'
 import { useT } from '../i18n/index.jsx'
 import { useVisibleInterval } from '../hooks/useVisibleInterval'
@@ -412,8 +413,8 @@ export default function UptimePage() {
                   <MonitorCardMetrics>
                     <MonitorMetric value={sslValueNode(item)} label="SSL" valueClassName={sslTone(item)} />
                     {item.http_ok != null && <MonitorMetric value={httpOkNode(item.http_ok)} label="HTTP" />}
-                    {item.uptime_7d != null && <MonitorMetric value={`${item.uptime_7d}%`} label={t('uptime.uptime7d')} />}
-                    {item.uptime_30d != null && <MonitorMetric value={`${item.uptime_30d}%`} label={t('uptime.uptime30d')} />}
+                    {item.uptime_7d != null && <MonitorMetric value={`${item.uptime_7d}%`} label={t('uptime.uptime7d')} hint={<AvailabilityExplain surface="uptime" days={7} />} />}
+                    {item.uptime_30d != null && <MonitorMetric value={`${item.uptime_30d}%`} label={t('uptime.uptime30d')} hint={<AvailabilityExplain surface="uptime" days={30} />} />}
                     {hasIncidents && (
                       <MonitorMetric value={incidentCounts.map(v => v ?? 0).join(' · ')} label={t('uptime.incidentsWindows')}
                         hint={t('uptime.incidentsWindowsHint')} valueClassName="text-amber-600 dark:text-amber-400" />
@@ -467,8 +468,8 @@ export default function UptimePage() {
           <DetailSummary items={[
             { key: 'ssl', value: sslValueNode(selected), label: 'SSL', valueClassName: sslTone(selected) },
             selected.http_ok != null && { key: 'http', value: httpOkNode(selected.http_ok), label: 'HTTP' },
-            selected.uptime_7d != null && { key: 'u7', value: `${selected.uptime_7d}%`, label: t('uptime.uptime7d') },
-            selected.uptime_30d != null && { key: 'u30', value: `${selected.uptime_30d}%`, label: t('uptime.uptime30d') },
+            selected.uptime_7d != null && { key: 'u7', value: `${selected.uptime_7d}%`, label: t('uptime.uptime7d'), hint: <AvailabilityExplain surface="uptime" days={7} /> },
+            selected.uptime_30d != null && { key: 'u30', value: `${selected.uptime_30d}%`, label: t('uptime.uptime30d'), hint: <AvailabilityExplain surface="uptime" days={30} /> },
             ...[
               { v: selected.incidents_1d,  lbl: t('uptime.incidents1d')  },
               { v: selected.incidents_7d,  lbl: t('uptime.incidents7d')  },

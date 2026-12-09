@@ -1772,6 +1772,12 @@ public class SchedulerService {
         patch("ALTER TABLE page_checks ADD COLUMN recheck BOOLEAN");
         patch("ALTER TABLE uptime_checks ADD COLUMN manual BOOLEAN");
         patch("ALTER TABLE uptime_checks ADD COLUMN recheck BOOLEAN");
+        // R1 (2026-12-03): planlı bakım işareti (yalnız TRUE yazılır, eski satır NULL). Katalog-yalnız ADD COLUMN
+        // (varsayılansız). Özet tablolarının bakım sayaçları tabloları oluşturan satırlardan SONRA eklenir (aşağıda).
+        for (String t : new String[]{"http_checks", "keyword_results", "port_checks", "ping_checks", "page_checks",
+                "scripted_checks", "pagespeed_checks", "dbquery_checks", "dns_records"}) {
+            patch("ALTER TABLE " + t + " ADD COLUMN in_maintenance BOOLEAN");
+        }
         patch("ALTER TABLE pagespeed_checks ALTER COLUMN breached_metrics TYPE VARCHAR(120)");
         patch("ALTER TABLE pagespeed_checks ALTER COLUMN undecided_metrics TYPE VARCHAR(120)");
         patch("ALTER TABLE pagespeed_resources ADD COLUMN found_in TEXT");
@@ -1947,6 +1953,12 @@ public class SchedulerService {
                 PRIMARY KEY (monitor_type, monitor_key, hour_bucket)
             )
             """);
+        // R1 (2026-12-03): özet tablolarında planlı bakım sayaçları — tablolar YUKARIDA oluştuktan SONRA (taze kurulumda
+        // önce ALTER koşarsa tablo yok olur ve kolon hiç eklenmezdi). NULL = bu kova bakım için değerlendirilmedi.
+        for (String t : new String[]{"monitor_check_daily", "monitor_check_hourly"}) {
+            patch("ALTER TABLE " + t + " ADD COLUMN maint_checks BIGINT");
+            patch("ALTER TABLE " + t + " ADD COLUMN maint_up BIGINT");
+        }
         // idx_mch_type_key_hour KALDIRILDI (2026-11-06): birincil anahtarın (monitor_type, monitor_key, hour_bucket) birebir
         // kopyasıydı — eski kurulumlarda RedundantIndexCleanup düşürür.
 
@@ -3171,15 +3183,38 @@ public class SchedulerService {
      *  kurtarma yeniden kontrolü ve ICMP'nin ölçemediği ping satırı çıkar ({@link AvailabilityRows}, kart SLA ile aynı). */
     static String upsertSql(String target, String bucketCol, int len, String type, String table,
                             String upCol, String respCol) {
-        return "INSERT INTO " + target + " (monitor_type, monitor_key, " + bucketCol + ", total_checks, up_checks, avg_response_ms, max_response_ms) "
+        // R1 (2026-12-03): bakım sayaçları (maint_checks / maint_up) her zaman yazılır — ayar OKUYUCUDA karar verir
+        // (açıkken toplamdan düşülür, kapalıyken okunmaz). Sayılan süzgecin içindeki bakım satırlarını sayar.
+        String maint = AvailabilityRows.inMaintenance(table);
+        String maintCols = maint == null ? "" : ", maint_checks, maint_up";
+        String maintSel = maint == null ? "" : ", sum(CASE WHEN " + maint + " THEN 1 ELSE 0 END), "
+            + "sum(CASE WHEN " + maint + " AND " + upCol + " THEN 1 ELSE 0 END)";
+        String maintSet = maint == null ? "" : ", maint_checks = EXCLUDED.maint_checks, maint_up = EXCLUDED.maint_up";
+        return "INSERT INTO " + target + " (monitor_type, monitor_key, " + bucketCol + ", total_checks, up_checks, avg_response_ms, max_response_ms" + maintCols + ") "
             + "SELECT '" + type + "', CAST(monitor_id AS varchar), substr(checked_at,1," + len + "), "
             + "count(*), sum(CASE WHEN " + upCol + " THEN 1 ELSE 0 END), "
-            + "CAST(round(avg(" + respCol + ")) AS int), max(" + respCol + ") "
+            + "CAST(round(avg(" + respCol + ")) AS int), max(" + respCol + ")" + maintSel + " "
             + "FROM " + table + " WHERE checked_at >= ? AND checked_at < ?" + AvailabilityRows.andCounted(table) + " "
             + "GROUP BY monitor_id, substr(checked_at,1," + len + ") "
             + "ON CONFLICT (monitor_type, monitor_key, " + bucketCol + ") DO UPDATE SET "
             + "total_checks = EXCLUDED.total_checks, up_checks = EXCLUDED.up_checks, "
-            + "avg_response_ms = EXCLUDED.avg_response_ms, max_response_ms = EXCLUDED.max_response_ms";
+            + "avg_response_ms = EXCLUDED.avg_response_ms, max_response_ms = EXCLUDED.max_response_ms" + maintSet;
+    }
+
+    /**
+     * R1 (2026-12-03): kontrol satırının planlı bakım işareti — hedef (alarm anahtarı: url / host / alan adı / ad) şu an bir
+     * bakım penceresindeyse TRUE, değilse null (yalnız TRUE yazılır; eski satır ve bakım dışı satır NULL). Kural alarm
+     * bastırmasıyla AYNI ({@link MaintenanceService#isUnderMaintenance}: "tüm izlemeler" penceresi dahil). Bellek-içi O(1);
+     * hata işareti yazmaz (satır yine yazılır) — bakım hesabı ayar açıkken {@link AvailabilityRows} ile okunur.
+     */
+    Boolean maintenanceMark(String key) {
+        try {
+            return maintenanceService != null && key != null && !key.isBlank() && maintenanceService.isUnderMaintenance(key)
+                    ? Boolean.TRUE : null;
+        } catch (RuntimeException e) {
+            log.debug("Bakım işareti okunamadı ({}): {}", SecretMask.logUrl(key), e.getClass().getSimpleName());
+            return null;
+        }
     }
 
     // Uptime: domain-anahtarlı, up = status='up', maintenance hariç.
@@ -6423,6 +6458,7 @@ public class SchedulerService {
             check.setFailureReason(CheckFailure.reasonOf(r));   // hata teşhisi (2026-10-05) — yalnız kapalıda dolu
             check.setFailureDetail(CheckFailure.detailOf(r));
             check.setRecheck(CheckRunContext.recheckFlag());   // H paketi: teyit / kurtarma satırı erişilebilirliğe girmez
+            check.setInMaintenance(maintenanceMark(m.getHost()));   // R1: planlı bakım işareti
             PortCheck saved = portCheckRepo.save(check);
             written = saved != null ? saved : check;
         } catch (Exception e) {
@@ -6664,6 +6700,7 @@ public class SchedulerService {
             // Satır eşlemesi elle "Şimdi kontrol et" ile ORTAK (teşhis alanları iki yolda da aynı yazılsın).
             KeywordResult res = com.sitemonitor.service.keyword.KeywordResultMapper.build(m, r, ok, ISO.format(Instant.now()));
             res.setRecheck(CheckRunContext.recheckFlag());   // H paketi: teyit / kurtarma satırı erişilebilirliğe girmez
+            res.setInMaintenance(maintenanceMark(m.getUrl()));   // R1: planlı bakım işareti
             KeywordResult saved = keywordResultRepo.save(res);
             written = saved != null ? saved : res;
         } catch (Exception e) {
@@ -8269,6 +8306,7 @@ public class SchedulerService {
             res.setErrorDetail(r.get("error_detail") instanceof String d ? d : null);
             res.setCheckedAt(ISO.format(Instant.now()));
             res.setRecheck(CheckRunContext.recheckFlag());   // H paketi: teyit / kurtarma satırı erişilebilirliğe girmez
+            res.setInMaintenance(maintenanceMark(m.getUrl()));   // R1: planlı bakım işareti
             HttpCheck saved = httpCheckRepo.save(res);
             written = saved != null ? saved : res;
         } catch (Exception e) {
@@ -8919,6 +8957,7 @@ public class SchedulerService {
             // H paketi (2026-11-26, rapor B2): elle tetik ve teyit / kurtarma satırı erişilebilirliğe girmez — yalnız TRUE yazılır
             if (manual) pc.setManual(Boolean.TRUE);
             pc.setRecheck(CheckRunContext.recheckFlag());
+            pc.setInMaintenance(maintenanceMark(m.getUrl()));   // R1: planlı bakım işareti
             PageCheck savedPc = pageCheckRepo.save(pc);
             pageWritten = savedPc != null ? savedPc : pc;
             if (!res.issues().isEmpty()) {
@@ -9583,6 +9622,7 @@ public class SchedulerService {
             if (res.extended()) pc.setExtended(true);
             if (manual) pc.setManual(true);
             if (recheck) pc.setRecheck(true);
+            pc.setInMaintenance(maintenanceMark(m.getUrl()));   // R1: planlı bakım işareti
             // İhlal delili ÖLÇÜM ANINDAKİ eşikle donar; izleme sonradan düzenlenirse geçmiş
             // satır yine doğru sayıyı gösterir.
             // TTFB delili GERÇEK isteğin ilk baytıdır (madde 2) — eşiğin değerlendirdiği sayının aynısı.
@@ -10620,6 +10660,7 @@ public class SchedulerService {
             c.setSlow(res.slow());
             c.setManual(manual);
             c.setRecheck(recheck);
+            c.setInMaintenance(maintenanceMark(m.getName()));   // R1: planlı bakım işareti
             c.setSqlHash(res.sqlHash() != null ? res.sqlHash() : m.getSqlHash());
             c.setErrorMessage(res.error());
             c.setFailureReason(res.failureReason());
@@ -11378,6 +11419,7 @@ public class SchedulerService {
             c.setError(res.error());
             c.setManual(manual);   // 2026-09-29: anomali serisi yalnız zamanlanmış koşumları sayar
             if (recheck) c.setRecheck(Boolean.TRUE);   // k6r inceleme #1: zincir adımı (zamanlanmış koşum NULL kalır)
+            c.setInMaintenance(maintenanceMark(m.getName()));   // R1: planlı bakım işareti
             c.setViaProxy(res.viaProxy());
             c.setScriptVersion(m.getScriptVersion());
             c.setK6Version(fitK6Version(res.k6Version()));
@@ -12437,6 +12479,7 @@ public class SchedulerService {
             check.setFailureReason(CheckFailure.reasonOf(r));
             check.setFailureDetail(CheckFailure.detailOf(r));
             check.setRecheck(CheckRunContext.recheckFlag());   // H paketi: teyit / kurtarma satırı erişilebilirliğe girmez
+            check.setInMaintenance(maintenanceMark(m.getHost()));   // R1: planlı bakım işareti
             PingCheck savedPing = pingCheckRepo.save(check);
             pingWritten = savedPing != null ? savedPing : check;
             persistedAt = check.getCheckedAt();
@@ -12636,6 +12679,7 @@ public class SchedulerService {
         record.setCheckedAt(now);
         record.setTtl(r.get("ttl") instanceof Number tn ? tn.longValue() : null);
         record.setResponseMs(r.get("response_ms") instanceof Number rn ? rn.longValue() : null);
+        record.setInMaintenance(maintenanceMark(m.getDomain()));   // R1: planlı bakım işareti
         // Hata teşhisi (2026-10-05): başarısız sorgunun hata metni + nedeni ilk kez saklanır. YALNIZ !success'te
         // yazılır; value ('' = başarısız), changed/rotated ve değişiklik tabanı yukarıdaki gibi DEĞİŞMEDİ.
         if (!success) DnsCheckerService.applyFailure(record, r);

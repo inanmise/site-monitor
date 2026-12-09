@@ -103,7 +103,8 @@ describe('MonitorSpark — erişilebilirlik satırı (tek düğme + Popover)', (
     expect(within(dlg).getAllByRole('progressbar', { hidden: true })).toHaveLength(4)
     // Varsayılan seçim: en düşük yüzdeli HATALI dönem (30 gün, %99.77)
     expect(periods[3]).toHaveAttribute('aria-pressed', 'true')
-    const slots = within(dlg).getByRole('list')
+    // R1: açıklama bloğu (AvailabilityExplain) da bir liste — dilim listesi kendi bölümünden okunur
+    const slots = within(dlg.querySelector('[data-slot="availability-slots"]')).getByRole('list')
     const items = within(slots).getAllByRole('listitem')
     expect(items).toHaveLength(6)                                                         // en yeni 6
     expect(items[0].textContent).toMatch(new RegExp(`^${SLOT}(5 hata alındı|5 failures)$`))   // 21.09 01:00 en yeni
@@ -118,11 +119,11 @@ describe('MonitorSpark — erişilebilirlik satırı (tek düğme + Popover)', (
     const [, d7, d15] = [...dlg.querySelectorAll('[data-slot="availability-period"]')]
     fireEvent.click(d15)
     expect(d15).toHaveAttribute('aria-pressed', 'true')
-    const items = within(within(dlg).getByRole('list')).getAllByRole('listitem')
+    const items = within(within(dlg.querySelector('[data-slot="availability-slots"]')).getByRole('list')).getAllByRole('listitem')
     expect(items).toHaveLength(1)
     expect(items[0].textContent).toMatch(new RegExp(`^${SLOT}(2 hata alındı|2 failures)$`))
     fireEvent.click(d7)
-    expect(within(dlg).queryByRole('list')).toBeNull()
+    expect(within(dlg.querySelector('[data-slot="availability-slots"]')).queryByRole('list')).toBeNull()
     expect(dlg.textContent).toMatch(/Bu dönemde hata görülmedi|No failures in this period/)
   })
 

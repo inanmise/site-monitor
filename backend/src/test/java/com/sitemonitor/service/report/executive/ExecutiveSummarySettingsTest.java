@@ -99,4 +99,27 @@ class ExecutiveSummarySettingsTest {
                 .satisfies(e -> assertThat(((FieldValidationException) e).getFields()).containsKey("renewal_target_days"));
         verify(app, times(1)).save(any(), anyString());
     }
+
+    @Test
+    @DisplayName("R1 (B3): hedef açıkça yazılmamışsa kurum SLA hedefini DEVRALIR; açık değer olduğu gibi kalır; ekran ikisini de bilir")
+    void targetInheritsSlaTarget() {
+        AppSettingsService app = mock(AppSettingsService.class);
+        ExecutiveSummarySettings s = defaults(app);
+        when(app.getDouble(eq(com.sitemonitor.service.AvailabilityPolicy.SLA_TARGET_KEY), anyDouble())).thenReturn(99.5);
+        // açık değer yok (null) → devralınır
+        assertThat(s.targetInherited()).isTrue();
+        assertThat(s.availabilityTarget()).isEqualTo(99.5);
+        assertThat(s.toMap()).containsEntry("availability_target", 99.5).containsEntry("availability_target_inherited", true)
+                .containsEntry("sla_target", 99.5);
+        // açık değer → olduğu gibi
+        when(app.getString(eq(ExecutiveSummarySettings.TARGET_KEY), any())).thenReturn("99.95");
+        when(app.getDouble(eq(ExecutiveSummarySettings.TARGET_KEY), anyDouble())).thenReturn(99.95);
+        assertThat(s.targetInherited()).isFalse();
+        assertThat(s.availabilityTarget()).isEqualTo(99.95);
+        assertThat(s.toMap()).containsEntry("availability_target_inherited", false);
+        // boş yazılmış → yine devralınır (kayıt boşu "varsayılana dön" sayar)
+        when(app.getString(eq(ExecutiveSummarySettings.TARGET_KEY), any())).thenReturn("  ");
+        assertThat(s.availabilityTarget()).isEqualTo(99.5);
+        assertThatCode(() -> ExecutiveSummarySettings.validate(ExecutiveSummarySettings.TARGET_KEY, "")).doesNotThrowAnyException();
+    }
 }

@@ -75,6 +75,12 @@ public class ExecutiveStatsService {
     private CertificateService certService;
 
     /** Eski imza — bellek yok, alarm bloğu dahil (testler ve iç çağıranlar). */
+    /** R1: erişilebilirlik kuralı (bakım düşülür mü) — yoksa alan yazılmaz. */
+    private AvailabilityPolicy availabilityPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAvailabilityPolicy(AvailabilityPolicy p) { this.availabilityPolicy = p; }
+
     public Map<String, Object> build(Predicate<Long> canViewTeam) {
         return compute(canViewTeam, true, true);
     }
@@ -263,6 +269,7 @@ public class ExecutiveStatsService {
             else for (Map<String, Object> w : top) { w.remove("id"); w.remove("team_id"); }   // izinsiz: ad / kimlik yok
             sla.put("target_pct", target); sla.put("monitors", monitors); sla.put("breaches", breaches);
             sla.put("monitors_visible", monitorsVisible);
+            if (AvailabilityPolicy.excludes(availabilityPolicy)) sla.put("maintenance_excluded", true);   // R1 (bakım düşüldü)
             sla.put("worst", top);
             List<Map<String, Object>> byTeam = new ArrayList<>();
             slaByTeam.forEach((tid, c) -> {

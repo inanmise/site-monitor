@@ -1,5 +1,6 @@
 package com.sitemonitor.service.report.executive;
 
+import com.sitemonitor.service.AvailabilityPolicy;
 import com.sitemonitor.service.MonitoringOverviewService;
 import com.sitemonitor.util.TtlMemo;
 import lombok.RequiredArgsConstructor;
@@ -83,18 +84,48 @@ public class AvailabilitySection implements ExecutiveSummarySection {
 
     /** İzleme başına cari + önceki ay toplamları — params: cur, cur, cur, cur, prevFrom, curTo. */
     static String perMonitorSql(String table, String col) {
+        return perMonitorSql(table, col, false);
+    }
+
+    /**
+     * R1 (2026-12-03): {@code excludeMaint} → toplam ve başarılı sayılardan özetin bakım sayaçları ({@code maint_checks},
+     * {@code maint_up}; NULL = değerlendirilmemiş eski kova → 0) düşülür. {@code false} → bugünkü cümle BAYT BAYT aynı.
+     */
+    static String perMonitorSql(String table, String col, boolean excludeMaint) {
+        String t = totalExpr(excludeMaint), u = upExpr(excludeMaint);
         return "SELECT monitor_type, monitor_key, "
-                + "SUM(CASE WHEN " + col + " >= ? THEN total_checks ELSE 0 END) AS cur_total, "
-                + "SUM(CASE WHEN " + col + " >= ? THEN up_checks ELSE 0 END) AS cur_up, "
-                + "SUM(CASE WHEN " + col + " < ? THEN total_checks ELSE 0 END) AS prev_total, "
-                + "SUM(CASE WHEN " + col + " < ? THEN up_checks ELSE 0 END) AS prev_up "
+                + "SUM(CASE WHEN " + col + " >= ? THEN " + t + " ELSE 0 END) AS cur_total, "
+                + "SUM(CASE WHEN " + col + " >= ? THEN " + u + " ELSE 0 END) AS cur_up, "
+                + "SUM(CASE WHEN " + col + " < ? THEN " + t + " ELSE 0 END) AS prev_total, "
+                + "SUM(CASE WHEN " + col + " < ? THEN " + u + " ELSE 0 END) AS prev_up "
                 + "FROM " + table + " WHERE " + col + " >= ? AND " + col + " < ? AND monitor_type IN " + IN_TYPES
                 + " GROUP BY monitor_type, monitor_key";
     }
 
+    /** Özet satırının sayılan toplamı: bakım düşülürse {@code total_checks − bakım}, değilse {@code total_checks}. */
+    static String totalExpr(boolean excludeMaint) {
+        return excludeMaint ? "(total_checks - COALESCE(maint_checks, 0))" : "total_checks";
+    }
+
+    /** Özet satırının sayılan başarılısı: bakım düşülürse {@code up_checks − bakımdaki başarılı}, değilse {@code up_checks}. */
+    static String upExpr(boolean excludeMaint) {
+        return excludeMaint ? "(up_checks - COALESCE(maint_up, 0))" : "up_checks";
+    }
+
+    /** Dönemde bakım işaretli SAAT kovası sayısı (saatlik özet) — params: from, to. Yalnız ayar açıkken okunur. */
+    static String maintHoursSql() {
+        return "SELECT COUNT(*) FROM monitor_check_hourly WHERE hour_bucket >= ? AND hour_bucket < ? AND monitor_type IN "
+                + IN_TYPES + " AND maint_checks > 0";
+    }
+
     /** Kurum geneli kova toplamları (günlük seri) — params: from, to. */
     static String perBucketSql(String table, String col) {
-        return "SELECT " + col + " AS bucket, SUM(total_checks) AS total, SUM(up_checks) AS up FROM " + table
+        return perBucketSql(table, col, false);
+    }
+
+    static String perBucketSql(String table, String col, boolean excludeMaint) {
+        return "SELECT " + col + " AS bucket, SUM(" + totalExpr(excludeMaint) + ") AS total, SUM(" + upExpr(excludeMaint)
+                + ") AS up FROM " + table
                 + " WHERE " + col + " >= ? AND " + col + " < ? AND monitor_type IN " + IN_TYPES + " GROUP BY " + col;
     }
 
@@ -103,9 +134,14 @@ public class AvailabilitySection implements ExecutiveSummarySection {
      * {@code nextDayExpr} kovanın İstanbul'da ertesi güne düşüp düşmediği (1/0; sabit {@code 0} ise gruplamaya girmez).
      */
     static String perMonitorBucketSql(String table, String col, String bucketExpr, String nextDayExpr) {
+        return perMonitorBucketSql(table, col, bucketExpr, nextDayExpr, false);
+    }
+
+    static String perMonitorBucketSql(String table, String col, String bucketExpr, String nextDayExpr, boolean excludeMaint) {
         boolean constant = "0".equals(nextDayExpr);
         return "SELECT monitor_type, monitor_key, " + bucketExpr + " AS bucket, " + nextDayExpr + " AS next_day, "
-                + "SUM(total_checks) AS total, SUM(up_checks) AS up FROM " + table + " WHERE " + col + " >= ? AND " + col
+                + "SUM(" + totalExpr(excludeMaint) + ") AS total, SUM(" + upExpr(excludeMaint) + ") AS up FROM " + table
+                + " WHERE " + col + " >= ? AND " + col
                 + " < ? AND monitor_type IN " + IN_TYPES + " GROUP BY monitor_type, monitor_key, " + bucketExpr
                 + (constant ? "" : ", " + nextDayExpr);
     }
@@ -116,10 +152,15 @@ public class AvailabilitySection implements ExecutiveSummarySection {
      * değilse {@code boundaryHour < 0} → saat kovası olduğu gibi döner (satır çok, sonuç aynı).
      */
     static String perMonitorDaySqlHourly(int boundaryHour) {
-        if (boundaryHour < 0) return perMonitorBucketSql("monitor_check_hourly", "hour_bucket", "hour_bucket", "0");
+        return perMonitorDaySqlHourly(boundaryHour, false);
+    }
+
+    static String perMonitorDaySqlHourly(int boundaryHour, boolean excludeMaint) {
+        if (boundaryHour < 0)
+            return perMonitorBucketSql("monitor_check_hourly", "hour_bucket", "hour_bucket", "0", excludeMaint);
         String late = "CASE WHEN substr(hour_bucket, 12, 2) >= '" + String.format(Locale.ROOT, "%02d", boundaryHour)
                 + "' THEN 1 ELSE 0 END";
-        return perMonitorBucketSql("monitor_check_hourly", "hour_bucket", "substr(hour_bucket, 1, 10)", late);
+        return perMonitorBucketSql("monitor_check_hourly", "hour_bucket", "substr(hour_bucket, 1, 10)", late, excludeMaint);
     }
 
     /**
@@ -158,9 +199,17 @@ public class AvailabilitySection implements ExecutiveSummarySection {
      * serisi bundan, kapsamdaki izlemelerle bellekte kurulur).
      */
     record Rollup(Map<String, long[]> byKey, Map<LocalDate, long[]> daily, String source, boolean approximate,
-                  Map<String, Map<LocalDate, long[]>> monitorDays) {
+                  Map<String, Map<LocalDate, long[]>> monitorDays, Map<String, Long> maintHours) {
         Rollup(Map<String, long[]> byKey, Map<LocalDate, long[]> daily, String source, boolean approximate) {
-            this(byKey, daily, source, approximate, null);
+            this(byKey, daily, source, approximate, null, null);
+        }
+        Rollup(Map<String, long[]> byKey, Map<LocalDate, long[]> daily, String source, boolean approximate,
+               Map<String, Map<LocalDate, long[]>> monitorDays) {
+            this(byKey, daily, source, approximate, monitorDays, null);
+        }
+        /** R1: bakım düşülerek okunmuş özet — izleme → cari ayda bakım işaretli saat kovası sayısı. */
+        Rollup withMaintHours(Map<String, Long> hours) {
+            return new Rollup(byKey, daily, source, approximate, monitorDays, hours);
         }
         static Rollup empty() { return new Rollup(Map.of(), Map.of(), "none", false); }
     }
@@ -183,25 +232,56 @@ public class AvailabilitySection implements ExecutiveSummarySection {
      * kurar; takım süzmesi {@link #evaluate}'te bellekte.
      */
     Rollup loadRollup(ExecutiveSummaryContext ctx) {
+        boolean ex = AvailabilityPolicy.excludes(availabilityPolicy);
+        Rollup r = loadRollup(ctx, ex);
+        if (!ex) return r;
+        String cur = ExecutiveSummaryContext.HOUR_BUCKET.format(ctx.from());
+        String end = ExecutiveSummaryContext.HOUR_BUCKET.format(ctx.to());
+        // Bakım saatleri yalnız SAATLİK özetten (günlük yaklaşımda saat bilinmez → boş harita = "sayı yok").
+        Map<String, Long> hours = "hourly_rollup".equals(r.source())
+                ? ctx.shared(SHARED + "hourly.maint_hours|" + cur, () -> maintHoursByMonitor(cur, end)) : Map.of();
+        return r.withMaintHours(hours);
+    }
+
+    /** İzleme → bakım işaretli saat kovası sayısı (yalnız ayar açıkken; okuma hatası bölümü ERROR yapar). */
+    Map<String, Long> maintHoursByMonitor(String from, String to) {
+        Map<String, Long> out = new HashMap<>();
+        jdbc.query("SELECT monitor_type, monitor_key, COUNT(*) AS h FROM monitor_check_hourly WHERE hour_bucket >= ? AND "
+                + "hour_bucket < ? AND monitor_type IN " + IN_TYPES + " AND maint_checks > 0 GROUP BY monitor_type, monitor_key",
+                rs -> {
+                    String type = rs.getString("monitor_type"), key = rs.getString("monitor_key");
+                    if (type != null && key != null) out.merge(type + "|" + key.trim(), rs.getLong("h"), Long::sum);
+                }, from, to);
+        return out;
+    }
+
+    /** R1: planlı bakım kuralı — bean yoksa (elle kurulan test) düşülmez. */
+    private AvailabilityPolicy availabilityPolicy;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setAvailabilityPolicy(AvailabilityPolicy availabilityPolicy) { this.availabilityPolicy = availabilityPolicy; }
+
+    Rollup loadRollup(ExecutiveSummaryContext ctx, boolean ex) {
+        String mk = ex ? "|m" : "";   // bakım düşülmüş okuma ayrı paylaşılır (aynı koşuda ayar çevrilse karışmasın)
         String cur = ExecutiveSummaryContext.HOUR_BUCKET.format(ctx.from());
         String prev = ExecutiveSummaryContext.HOUR_BUCKET.format(ctx.prevFrom());
         String end = ExecutiveSummaryContext.HOUR_BUCKET.format(ctx.to());
         boolean team = ctx.teamScoped();
         try {
-            Map<String, long[]> byKey = ctx.shared(SHARED + "hourly.per_monitor|" + cur,
-                    () -> perMonitor("monitor_check_hourly", "hour_bucket", cur, prev, end));
+            Map<String, long[]> byKey = ctx.shared(SHARED + "hourly.per_monitor|" + cur + mk,
+                    () -> perMonitor("monitor_check_hourly", "hour_bucket", cur, prev, end, ex));
             boolean hasCur = byKey.values().stream().anyMatch(v -> v[0] > 0);
             if (hasCur) {
                 if (team) {
                     int boundary = dayBoundaryHour(ExecutiveSummaryContext.IST, ctx.from(), ctx.to());
-                    Map<String, Map<LocalDate, long[]>> days = ctx.shared(SHARED + "hourly.monitor_days|" + cur,
-                            () -> monitorDays(perMonitorDaySqlHourly(boundary), boundary < 0 ? DayMode.HOUR : DayMode.SPLIT,
+                    Map<String, Map<LocalDate, long[]>> days = ctx.shared(SHARED + "hourly.monitor_days|" + cur + mk,
+                            () -> monitorDays(perMonitorDaySqlHourly(boundary, ex), boundary < 0 ? DayMode.HOUR : DayMode.SPLIT,
                                     cur, end));
                     return new Rollup(byKey, Map.of(), "hourly_rollup", false, days);
                 }
-                Map<LocalDate, long[]> daily = ctx.shared(SHARED + "hourly.org_days|" + cur, () -> {
+                Map<LocalDate, long[]> daily = ctx.shared(SHARED + "hourly.org_days|" + cur + mk, () -> {
                     Map<LocalDate, long[]> out = new TreeMap<>();
-                    for (Map<String, Object> r : jdbc.queryForList(perBucketSql("monitor_check_hourly", "hour_bucket"), cur, end)) {
+                    for (Map<String, Object> r : jdbc.queryForList(perBucketSql("monitor_check_hourly", "hour_bucket", ex), cur, end)) {
                         LocalDate day = istDayOfHour(String.valueOf(r.get("bucket")));
                         if (day == null) continue;
                         long[] acc = out.computeIfAbsent(day, d -> new long[2]);
@@ -216,21 +296,21 @@ public class AvailabilitySection implements ExecutiveSummarySection {
             String dCur = ctx.month().atDay(1).toString();
             String dPrev = ctx.month().minusMonths(1).atDay(1).toString();
             String dEnd = ctx.month().plusMonths(1).atDay(1).toString();
-            Map<String, long[]> dByKey = ctx.shared(SHARED + "daily.per_monitor|" + dCur,
-                    () -> perMonitor("monitor_check_daily", "day", dCur, dPrev, dEnd));
+            Map<String, long[]> dByKey = ctx.shared(SHARED + "daily.per_monitor|" + dCur + mk,
+                    () -> perMonitor("monitor_check_daily", "day", dCur, dPrev, dEnd, ex));
             if (dByKey.values().stream().noneMatch(v -> v[0] > 0)) {
                 // Günlükte de cari ay yok → veri yok (önceki ay saatlikte olabilir; sonuç yine "veri yok" der).
                 return new Rollup(byKey, Map.of(), byKey.isEmpty() ? "none" : "hourly_rollup", false);
             }
             if (team) {
-                Map<String, Map<LocalDate, long[]>> days = ctx.shared(SHARED + "daily.monitor_days|" + dCur,
-                        () -> monitorDays(perMonitorBucketSql("monitor_check_daily", "day", "day", "0"), DayMode.DAY,
+                Map<String, Map<LocalDate, long[]>> days = ctx.shared(SHARED + "daily.monitor_days|" + dCur + mk,
+                        () -> monitorDays(perMonitorBucketSql("monitor_check_daily", "day", "day", "0", ex), DayMode.DAY,
                                 dCur, dEnd));
                 return new Rollup(dByKey, Map.of(), "daily_rollup", true, days);
             }
-            Map<LocalDate, long[]> daily = ctx.shared(SHARED + "daily.org_days|" + dCur, () -> {
+            Map<LocalDate, long[]> daily = ctx.shared(SHARED + "daily.org_days|" + dCur + mk, () -> {
                 Map<LocalDate, long[]> out = new TreeMap<>();
-                for (Map<String, Object> r : jdbc.queryForList(perBucketSql("monitor_check_daily", "day"), dCur, dEnd)) {
+                for (Map<String, Object> r : jdbc.queryForList(perBucketSql("monitor_check_daily", "day", ex), dCur, dEnd)) {
                     try {
                         LocalDate day = LocalDate.parse(String.valueOf(r.get("bucket")).substring(0, 10));
                         long[] acc = out.computeIfAbsent(day, d -> new long[2]);
@@ -284,9 +364,9 @@ public class AvailabilitySection implements ExecutiveSummarySection {
         return out;
     }
 
-    private Map<String, long[]> perMonitor(String table, String col, String cur, String prev, String end) {
+    private Map<String, long[]> perMonitor(String table, String col, String cur, String prev, String end, boolean ex) {
         Map<String, long[]> out = new HashMap<>();
-        for (Map<String, Object> r : jdbc.queryForList(perMonitorSql(table, col), cur, cur, cur, cur, prev, end)) {
+        for (Map<String, Object> r : jdbc.queryForList(perMonitorSql(table, col, ex), cur, cur, cur, cur, prev, end)) {
             Object type = r.get("monitor_type"), key = r.get("monitor_key");
             if (type == null || key == null) continue;
             out.put(String.valueOf(type) + "|" + String.valueOf(key).trim(), new long[]{
@@ -461,12 +541,14 @@ public class AvailabilitySection implements ExecutiveSummarySection {
         Map<String, Acc> teams = new LinkedHashMap<>();
         Map<String, Acc> services = new LinkedHashMap<>();
         int unmapped = 0;
+        long maintH = 0;
         for (Map.Entry<String, long[]> e : rollup.byKey().entrySet()) {
             long[] v = e.getValue();
             if (v[0] <= 0 && v[2] <= 0) continue;
             MonitorRef ref = monitors.get(e.getKey());
             if (ref == null) { unmapped++; continue; }      // silinmiş izleme → dahil değil
             org.add(v);
+            maintH += maintHoursOf(rollup, e.getKey());
             String tk = ref.teamId() == null ? "-" : String.valueOf(ref.teamId());
             Acc t = teams.computeIfAbsent(tk, k -> new Acc(k));
             t.teamId = ref.teamId();
@@ -491,7 +573,8 @@ public class AvailabilitySection implements ExecutiveSummarySection {
                 .data("org_availability", orgCur).data("prev_availability", orgPrev)
                 .data("daily", dailySeries(rollup.daily()));
 
-        notes(b, ctx, rollup, unmapped);
+        maintData(b, rollup, maintH);
+        notes(b, ctx, rollup, unmapped, maintH);
         if (orgCur == null) {
             b.status(NO_DATA).verdict("NO_DATA", T_NEUTRAL,
                     "Bu ay için erişilebilirlik verisi yok (gece özeti henüz yazılmamış olabilir).");
@@ -625,12 +708,14 @@ public class AvailabilitySection implements ExecutiveSummarySection {
         Acc team = new Acc("team");
         Map<String, Acc> services = new LinkedHashMap<>();
         List<Acc> monitorAccs = new ArrayList<>();
+        long teamMaintH = 0;
         for (Map.Entry<String, long[]> e : rollup.byKey().entrySet()) {
             long[] v = e.getValue();
             if (v[0] <= 0 && v[2] <= 0) continue;
             MonitorRef ref = monitors.get(e.getKey());
             if (!inScope(ctx, ref)) continue;                // silinmiş (ref yok) ya da başka takımın izlemesi
             team.add(v);
+            teamMaintH += maintHoursOf(rollup, e.getKey());
             String tk = ref.teamId() == null ? "-" : String.valueOf(ref.teamId());
             String sk = tk + "|" + (ref.group() == null ? "" : ref.group().toLowerCase(Locale.ROOT));
             Acc s = services.computeIfAbsent(sk, k -> new Acc(k));
@@ -670,7 +755,8 @@ public class AvailabilitySection implements ExecutiveSummarySection {
         b.data("target", target).data("source", rollup.source()).data("approximate", rollup.approximate())
                 .data("team_availability", cur).data("prev_availability", prev)
                 .data("daily", dailySeries(daily));
-        teamNotes(b, ctx, rollup);
+        maintData(b, rollup, teamMaintH);
+        teamNotes(b, ctx, rollup, teamMaintH);
         if (cur == null) {
             b.status(NO_DATA).verdict("TEAM_NO_DATA", T_NEUTRAL, "Bu ay takımın erişilebilirlik verisi yok: ölçülen "
                     + "izlemesi yok ya da gece özeti henüz yazılmamış.");
@@ -755,7 +841,40 @@ public class AvailabilitySection implements ExecutiveSummarySection {
     }
 
     /** Takım notları: yöntem (kapsam tanımıyla), yaklaşıklık, ölçü kapsamı, devam eden ay. */
-    private static void teamNotes(SectionResult.Builder b, ExecutiveSummaryContext ctx, Rollup rollup) {
+    /** R1: izlemenin cari ayda bakım işaretli saat kovası sayısı (bakım düşülmüyorsa 0). */
+    static long maintHoursOf(Rollup rollup, String key) {
+        Map<String, Long> h = rollup.maintHours();
+        if (h == null) return 0;
+        Long v = h.get(key);
+        return v == null ? 0 : v;
+    }
+
+    /** R1: bakım düşüldüyse bölüm verisine işaret + saat (eski anlık görüntülerde alan yok = bugünkü kural). */
+    private static void maintData(SectionResult.Builder b, Rollup rollup, long hours) {
+        if (rollup.maintHours() == null) return;
+        b.data("maintenance_excluded", true);
+        b.data("maint_hours", "hourly_rollup".equals(rollup.source()) ? hours : null);
+    }
+
+    /**
+     * Kapsam notu: bakım düşülmüyorsa bugünkü {@code SCOPE}; düşülüyorsa {@code SCOPE_MAINT} (saatlik özetle saat sayısı,
+     * günlük yaklaşımda {@code SCOPE_MAINT_NOHOURS}).
+     */
+    private static void scopeNote(SectionResult.Builder b, Rollup rollup, long maintHours) {
+        if (rollup.maintHours() == null) {
+            b.note("SCOPE", "DNS ve alan adı kaydı izlemelerinin erişilebilirlik ölçüsü yoktur. Bakım pencereleri yalnız "
+                    + "Durum İzleme kontrollerinde sayım dışıdır.");
+        } else if ("hourly_rollup".equals(rollup.source())) {
+            b.note("SCOPE_MAINT", "DNS ve alan adı kaydı izlemelerinin erişilebilirlik ölçüsü yoktur. Planlı bakım "
+                    + "pencerelerindeki kontroller sayım dışıdır (bu ay " + maintHours + " saatlik izleme bakımı hariç tutuldu).",
+                    maintHours);
+        } else {
+            b.note("SCOPE_MAINT_NOHOURS", "DNS ve alan adı kaydı izlemelerinin erişilebilirlik ölçüsü yoktur. Planlı bakım "
+                    + "pencerelerindeki kontroller sayım dışıdır.");
+        }
+    }
+
+    private static void teamNotes(SectionResult.Builder b, ExecutiveSummaryContext ctx, Rollup rollup, long maintHours) {
         b.note("TEAM_METHOD", "Erişilebilirlik = başarılı kontrol / toplam kontrol (kontrol ağırlıklı), gece yazılan saatlik "
                 + "özetten; ay sınırları Türkiye saatine göre. Takımın kendi izlemeleri ile sorumlu (SY) ya da uygulama "
                 + "geliştirici (UG) olduğu envanter kayıtlarının Durum İzleme ve türev Port kontrolleri sayılır. Resmî bir SLO "
@@ -764,22 +883,21 @@ public class AvailabilitySection implements ExecutiveSummarySection {
             b.note("APPROX", "Bu ay için saatlik özet bulunamadı; günlük özet (UTC gün sınırları) kullanıldı — ay "
                     + "sınırında birkaç saatlik kayma olabilir.");
         }
-        b.note("SCOPE", "DNS ve alan adı kaydı izlemelerinin erişilebilirlik ölçüsü yoktur. Bakım pencereleri yalnız "
-                + "Durum İzleme kontrollerinde sayım dışıdır.");
+        scopeNote(b, rollup, maintHours);
         if (!ctx.complete()) {
             b.note("PARTIAL", "Ay devam ediyor; özet gece işlendiği için son ~24 saat dahil olmayabilir.");
         }
     }
 
-    private static void notes(SectionResult.Builder b, ExecutiveSummaryContext ctx, Rollup rollup, int unmapped) {
+    private static void notes(SectionResult.Builder b, ExecutiveSummaryContext ctx, Rollup rollup, int unmapped,
+                              long maintHours) {
         b.note("METHOD", "Erişilebilirlik = başarılı kontrol / toplam kontrol (kontrol ağırlıklı), gece yazılan saatlik "
                 + "özetten; ay sınırları Türkiye saatine göre. Resmî bir SLO değil, kurum hedefine göre ölçülen değerdir.");
         if (rollup.approximate()) {
             b.note("APPROX", "Bu ay için saatlik özet bulunamadı; günlük özet (UTC gün sınırları) kullanıldı — ay "
                     + "sınırında birkaç saatlik kayma olabilir.");
         }
-        b.note("SCOPE", "DNS ve alan adı kaydı izlemelerinin erişilebilirlik ölçüsü yoktur. Bakım pencereleri yalnız "
-                + "Durum İzleme kontrollerinde sayım dışıdır.");
+        scopeNote(b, rollup, maintHours);
         if (!ctx.complete()) {
             b.note("PARTIAL", "Ay devam ediyor; özet gece işlendiği için son ~24 saat dahil olmayabilir.");
         }

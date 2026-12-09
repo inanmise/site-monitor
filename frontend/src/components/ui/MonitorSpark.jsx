@@ -11,6 +11,7 @@ import {
   Popover, PopoverContent, PopoverDescription, PopoverHeader, PopoverTitle, PopoverTrigger,
 } from '@/components/shadcn/popover'
 import { cn } from '@/lib/utils'
+import { AvailabilityExplain } from './AvailabilityHint.jsx'
 
 /**
  * Kart içi mini trend + erişilebilirlik satırı (2026-09-12 #4/#11/#14; yeniden tasarım 2026-09-26).
@@ -29,7 +30,7 @@ import { cn } from '@/lib/utils'
  * Sunucu `windows` göndermiyorsa (eski sunucu) düğme noktasız çizilir; pencerede 30 günlük özet + "x hatalı saat".
  * Kart "stretched button" deseninde: çağıran bu bloğu örtünün ÜSTÜNE (CARD_LAYER) koyar.
  */
-export default function MonitorSpark({ spark, unit = 'ms', sla = null, slaTarget = null, slaDays = 30, rowLabel, slaUnknown = null }) {
+export default function MonitorSpark({ spark, unit = 'ms', sla = null, slaTarget = null, slaDays = 30, rowLabel, slaUnknown = null, monitorType = null }) {
   const hasSpark = !!(spark && spark.n)
   const hasSla = !!(sla && sla.n && sla.up_pct != null)
   // H paketi (2026-11-26): erişilebilirlik ÖLÇÜLEMEDİ (ör. ICMP'nin ölçemediği ping satırları sayılmaz → sunucu n = 0,
@@ -41,7 +42,7 @@ export default function MonitorSpark({ spark, unit = 'ms', sla = null, slaTarget
     // Olay yayılımı durur: tıklanabilir bir kabın (kart/satır) içinde kullanılırsa Popover'a basmak detayı açmasın.
     <div data-slot="monitor-spark" className="mt-1.5 mb-1 flex min-w-0 flex-col gap-1" onClick={(e) => e.stopPropagation()}>
       {hasSpark && <TrendRow spark={spark} unit={unit} />}
-      {hasSla && <AvailabilityLine sla={sla} target={slaTarget} days={slaDays} rowLabel={rowLabel} />}
+      {hasSla && <AvailabilityLine sla={sla} target={slaTarget} days={slaDays} rowLabel={rowLabel} type={monitorType} />}
       {unknownSla && <AvailabilityUnknown days={slaDays} reason={slaUnknown} />}
     </div>
   )
@@ -188,7 +189,7 @@ function worstWindow(wins) {
   return (best ?? wins[wins.length - 1])?.days
 }
 
-function AvailabilityLine({ sla, target, days, rowLabel }) {
+function AvailabilityLine({ sla, target, days, rowLabel, type }) {
   const t = useT()
   const titleId = useId()
   const [open, setOpen] = useState(false)
@@ -251,6 +252,9 @@ function AvailabilityLine({ sla, target, days, rowLabel }) {
             {(sla.bad_hours ?? 0) > 0 && <span className="text-amber-700 dark:text-amber-400">{t('spark.slaBadHours', sla.bad_hours)}</span>}
           </div>
         )}
+        {/* "Bu oran nasıl hesaplandı?" (R1) — tek katalog; bakım satırı sunucunun maintenance_excluded / maint_hours alanından */}
+        <AvailabilityExplain surface="card" type={type} days={days} target={target}
+          maintenanceExcluded={sla.maintenance_excluded} maintHours={sla.maint_hours} className="border-t px-3 py-2.5" />
       </PopoverContent>
     </Popover>
   )

@@ -385,6 +385,10 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.weekly-report.rejected-edit-days", "monitoring", Type.INT),
         // Kullanılabilirlik hedefi (%) — izleme kartlarındaki 30 günlük SLA satırı bununla karşılaştırılır (2026-09-12, #11).
         new Setting("site.monitor.sla.target-pct",             "monitoring", Type.DOUBLE),
+        // R1 (2026-12-03): planlı bakım erişilebilirlik hesabından düşülür (kart SLA, İstatistikler, Panom, durum sayfası, yönetici
+        // özeti) — varsayılan AÇIK; kapalı = bugünkü sayım. Durum sayfasının "Durum İzleme" (erişilebilirlik) satırları — varsayılan KAPALI.
+        new Setting("site.monitor.availability.exclude-maintenance", "monitoring", Type.BOOL),
+        new Setting("site.monitor.status-page.include-uptime",       "monitoring", Type.BOOL),
         // Kurumsal vekilin CONNECT tüneline izin verdiği portlar (2026-09-24) — Port İzleme formunda kullanıcıya gösterilir,
         // vekil reddinde hata mesajına eklenir. Vekil yöneticisinin politikasını yansıtır; kontrolü ENGELLEMEZ.
         new Setting("site.monitor.proxy.connect-ports",        "monitoring", Type.CSV),
@@ -861,6 +865,9 @@ public final class AppSettingsCatalog {
         "site.monitor.executive-summary.include-global-admins",
         "site.monitor.executive-summary.availability-target",
         "site.monitor.executive-summary.renewal-target-days",
+        // R1 (2026-12-03): erişilebilirlik sayım kuralı ve durum sayfası kapsamı — kurum geneli karar (her ekranın sayısını değiştirir).
+        "site.monitor.availability.exclude-maintenance",
+        "site.monitor.status-page.include-uptime",
         // 2026-10-17: kanal teknik hata raporu modülünün takım bazlı görünürlüğü — kurum geneli karar.
         "site.monitor.tech-error-report.team-ids",
         // 2026-10-17 (12. surum): hatirlatma takimlari / takvimi ve posta boyut sinirlari — kurum geneli karar.
