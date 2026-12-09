@@ -98,6 +98,8 @@ public class AdAccountSyncService {
     public static final long STALE_MS = 60 * 60_000L;
     /** Bağlama hesabı parolası bu kadar gün içinde dolacaksa uyar. */
     public static final int BIND_WARN_DAYS = 14;
+    /** Bu kadar ya da daha çok hesabın HEPSİ AD'de bulunamazsa tur okunamamış sayılır (hiçbir hesap değişmez). */
+    public static final int ALL_MISSING_MIN = 2;
 
     public static final String OUT_OK = "OK";
     public static final String OUT_THRESHOLD = "THRESHOLD";
@@ -333,6 +335,14 @@ public class AdAccountSyncService {
             return finish(run, AdAccountSyncRun.ABORTED, OUT_UNREADABLE, e.getClass().getSimpleName());
         }
         run.setChecked(checked);
+        // Hiçbir hesap AD'de bulunamadıysa (≥ 2 hesap) bu bir "okuma" sonucu değildir: arama tabanı / filtre değişmiş ya da
+        // bağlama hesabının okuma yetkisi kalkmış olabilir — kullanıcı kararı "AD okunamazsa hiçbir şey yapılmaz". Küçük
+        // kurumlarda (aday < en az eşiği) oran eşiği bunu yakalamaz; bu ayrı koruma hesapların toplu pasife alınmasını önler.
+        if (checked >= ALL_MISSING_MIN && notFound == checked) {
+            run.setNotFoundCount(notFound);
+            return finish(run, AdAccountSyncRun.ABORTED, OUT_UNREADABLE,
+                    "AD'de hiçbir hesap bulunamadı — arama tabanı / filtre ya da bağlama hesabının okuma yetkisi denetlenmeli");
+        }
         run.setDisabledCount(disabled);
         run.setNotFoundCount(notFound);
         run.setExpiredCount(expired);

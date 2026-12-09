@@ -362,7 +362,9 @@ kurulum yöneticisi asla değiştirilmez. Ayarlar → Genel → Kişi yaşam dö
 
 - **AD okunamazsa hiçbir şey yapılmaz.** Okuma aşamasında tek bir hata, 30 dk bütçe ya da pod kapanışı turu durdurur; tur
   satırı `DIRECTORY_UNREADABLE` / `TIME_BUDGET` / `STOPPING` der, kimse pasife alınmaz. Kalıcıysa LDAP ayarını ve bağlama
-  hesabını denetleyin (Kullanıcılar sekmesindeki "AD eşitlemesi" kartı son turları gösterir).
+  hesabını denetleyin (Kullanıcılar sekmesindeki "AD eşitlemesi" kartı son turları gösterir). En az 2 hesabın HEPSİ
+  AD'de bulunamazsa da tur okunamamış sayılır (`DIRECTORY_UNREADABLE`): arama tabanı / filtre değişmiş ya da bağlama hesabı
+  okuma yetkisini yitirmiş olabilir — küçük kurumlarda eşik bunu yakalamadığı için ayrı koruma.
 - **Eşik.** Etkilenecek hesap sayısı en az 5 VE etkin AD hesaplarının %10'undan fazlaysa tur durur (`ABORTED / THRESHOLD`),
   global yöneticilere "AD eşitlemesi durduruldu" postası gider, hiçbir hesap değişmez. Böyle bir sayı çoğunlukla yanlış
   arama tabanı / filtre ya da yetkisini yitirmiş bağlama hesabından gelir. Kayıtlar gerçekten kapandıysa eşiği geçici olarak

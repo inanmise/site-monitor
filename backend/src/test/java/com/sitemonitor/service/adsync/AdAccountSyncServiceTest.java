@@ -209,6 +209,33 @@ class AdAccountSyncServiceTest {
     }
 
     @Test
+    void everyAccountMissingInAd_treatedAsUnreadable_nobodyDeactivated() {
+        // 3 hesaplık küçük kurum (oran eşiğinin en az 5 kişisinin altında): arama tabanı yanlış / okuma yetkisi yok →
+        // hepsi "bulunamadı" döner. Bu bir okuma sonucu değildir; hiç kimse pasife alınmaz.
+        population(3);
+        for (int i = 1; i <= 3; i++) session.entries.put("N" + i, notFound());
+
+        AdAccountSyncService.RunResult r = svc.run("SCHEDULED", "system", false);
+
+        assertThat(r.status()).isEqualTo(AdAccountSyncRun.ABORTED);
+        assertThat(r.outcome()).isEqualTo(AdAccountSyncService.OUT_UNREADABLE);
+        verifyNobodyDeactivated();
+        verify(email, never()).sendHtml(any(), any(), any(), any(), any(), any(), anyBoolean(), any());
+    }
+
+    @Test
+    void someAccountsMissing_othersFound_missingOnesAreDeactivated() {
+        population(3);
+        session.entries.put("N1", notFound());
+
+        AdAccountSyncService.RunResult r = svc.run("SCHEDULED", "system", false);
+
+        assertThat(r.status()).isEqualTo(AdAccountSyncRun.DONE);
+        verifyDeactivated(1);
+        verify(users, times(1)).updateUser(anyLong(), any(), any(), any(), any(), any(), eq(false), any());
+    }
+
+    @Test
     void sessionCannotBeOpened_nobodyDeactivated() {
         population(10);
         svc.setSessionOpener(() -> { throw new DirectoryUnavailableException("bind başarısız", null); });
