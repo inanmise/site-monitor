@@ -714,11 +714,11 @@ When should you use it? Whenever you need to know that a service is reachable fr
 **API validation rules (3 December 2026).** **Switch to a rule list** in the advanced request section replaces the single JSON path with up to 10 rules; you choose "all must pass" (AND) or "one is enough" (OR). Rule kinds:
 
 - **JSON field** — a path with equals, not equal, less than, greater than, contains, exists or a regular expression (the safe RE2 engine).
-- **Response header** — the header exists, equals or contains (the header name is case-insensitive).
+- **Response header** — the header exists, equals or contains. The header NAME is case-insensitive; the VALUE is case-sensitive (`HIT` and `hit` are different).
 - **Final address** — the address after redirects must start with the given prefix.
 - **Response size** — the response body must be within the given byte range.
 
-When a rule fails, the monitor goes down with the reason "API doğrulaması başarısız" (API validation failed). The card, the check history and the alert mail say which rule failed and why. A single JSON "equals" or "exists" rule is stored in the old form, so an older version decides the same. Rules that need the body (JSON, size) can't be used with the HEAD method. End-to-end diagnosis evaluates only the single JSON assertion for now.
+When a rule fails, the monitor goes down with the reason "API doğrulaması başarısız" (API validation failed). The card, the check history and the alert mail say which rule failed and why. A single JSON "equals" or "exists" rule is stored in the old form, so an older version decides the same. Rules that need the body (JSON, size) can't be used with the HEAD method. A stored rule that can't be read (a hand-edited row, a limit tightened later) isn't dropped: that rule counts as failed and the reason is "kural okunamadı — kuralı yeniden kaydedin" (rule unreadable — save the rule again). End-to-end diagnosis evaluates only the single JSON assertion for now.
 
 ### 10.3 Port Monitoring
 

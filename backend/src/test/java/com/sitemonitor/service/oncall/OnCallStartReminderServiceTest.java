@@ -46,6 +46,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -87,6 +88,7 @@ class OnCallStartReminderServiceTest {
     private volatile String mailResult = "SENT";
     private ExecutorService pool;
     private AppUser person;
+    private Team team;
 
     @BeforeEach
     void setUp() {
@@ -104,9 +106,11 @@ class OnCallStartReminderServiceTest {
         t.setId(5L);
         t.setName("Ödeme Sistemleri ve Kart Operasyonları Takımı (Genel Müdürlük / İstanbul)");
         t.setActive(true);
-        when(teams.findById(5L)).thenReturn(Optional.of(t));
+        team = t;
+        when(teams.findAllById(any())).thenAnswer(i -> team == null ? List.of() : List.of(team));
         person = user(10L, true, "ayse@example.com");
-        when(users.findById(anyLong())).thenAnswer(i -> i.getArgument(0).equals(10L) ? Optional.of(person) : Optional.empty());
+        when(users.findOnCallReminderRows(anyCollection())).thenAnswer(i -> ((java.util.Collection<?>) i.getArgument(0)).contains(10L)
+                ? List.<Object[]>of(row(person)) : List.<Object[]>of());
         when(email.getEmailFrom()).thenReturn("noreply@example.com");
         when(email.sendHtml(any(String[].class), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), any()))
                 .thenAnswer(i -> { mails.incrementAndGet(); return mailResult; });
@@ -117,7 +121,8 @@ class OnCallStartReminderServiceTest {
                     pushKeys.add(i.getArgument(7));
                     return Map.of("queued", 1);
                 });
-        when(alerts.countOpenByTeam()).thenReturn(List.<Object[]>of(new Object[]{5L, 3L}));
+        when(alerts.findOpenOwnershipRowsForTeam(5L)).thenReturn(List.<Object[]>of(
+                new Object[]{1L, 5L, "PING_DOWN", null}, new Object[]{2L, 5L, "HTTP_DOWN", null}, new Object[]{3L, 5L, "PORT_DOWN", null}));
         OnCallSchedule s = new OnCallSchedule();
         s.setTeamId(5L);
         s.setEnabled(true);
@@ -130,6 +135,10 @@ class OnCallStartReminderServiceTest {
     @AfterEach
     void tearDown() {
         pool.shutdownNow();
+    }
+
+    private static Object[] row(AppUser u) {
+        return new Object[]{u.getId(), u.getUsername(), u.getDisplayName(), u.getEmail(), u.getActive(), u.getPushOptOut(), u.getPushLang()};
     }
 
     private static AppUser user(long id, boolean active, String mail) {
@@ -217,7 +226,7 @@ class OnCallStartReminderServiceTest {
     @Test
     @DisplayName("açık alarm sayısı okunamazsa '0' denmez — push metninde sayı hiç yazılmaz")
     void unreadableOpenAlertsNotZero() {
-        when(alerts.countOpenByTeam()).thenThrow(new RuntimeException("db"));
+        when(alerts.findOpenOwnershipRowsForTeam(anyLong())).thenThrow(new RuntimeException("db"));
         pref(true, 30, true, false);
         Instant now = START.minusSeconds(30 * 60);
         assertThat(pod(now).tick(now).sent()).isEqualTo(1);
@@ -310,6 +319,98 @@ class OnCallStartReminderServiceTest {
         verify(p).existsByEnabledTrue();
         verify(p, never()).findByEnabledTrueOrderByUserIdAsc(any());
         verifyNoInteractions(r, oc, sch);
+    }
+
+    @Test
+    @DisplayName("inceleme #4: sabit sorgu — 30 tercih için TEK dar kişi okuması, çizelge bağlamı turda BİR kez, findById yok")
+    void constantQueriesPerTick() {
+        for (long id = 10; id < 40; id++) {
+            OnCallReminderPref p = new OnCallReminderPref();
+            p.setUserId(id);
+            p.setEnabled(true);
+            p.setMinutesBefore(60);
+            p.setPush(true);
+            p.setMail(false);
+            prefs.save(p);
+        }
+        OnCallService oc = org.mockito.Mockito.spy(new OnCallService(schedules, overrides, users));
+        OnCallStartReminderService s = new OnCallStartReminderService(prefs, reminders, oc, users, teams, logs);
+        s.setPush(push);
+        s.setAlertEvents(alerts);
+        s.clock = Clock.fixed(START, ZoneOffset.UTC);
+        Instant now = START.minusSeconds(60 * 60);
+        assertThat(s.tick(now).sent()).isEqualTo(1);   // yalnız 10'un dilimi başlıyor
+        verify(users, org.mockito.Mockito.times(1)).findOnCallReminderRows(anyCollection());
+        verify(users, never()).findById(anyLong());
+        verify(oc, org.mockito.Mockito.times(1)).personalContext(any());
+        verify(oc, never()).personalSlots(anyLong(), any(), any());
+        verify(teams, org.mockito.Mockito.times(1)).findAllById(any());
+    }
+
+    @Test
+    @DisplayName("inceleme #4: zamanlanmış tık gövdeyi yan iş koşucusuna verir (paylaşılan havuzu tutmaz)")
+    void scheduledTickOffloadsSideJob() {
+        pref(true, 60, true, false);
+        SchedulerService sch = mock(SchedulerService.class);
+        when(sch.offloadSideJob(any())).thenReturn(true);
+        OnCallStartReminderService s = pod(START.minusSeconds(3600));
+        s.setScheduler(sch);
+        s.scheduledTick();
+        org.mockito.ArgumentCaptor<com.sitemonitor.service.schedule.SideJob> job =
+                org.mockito.ArgumentCaptor.forClass(com.sitemonitor.service.schedule.SideJob.class);
+        verify(sch).offloadSideJob(job.capture());
+        assertThat(job.getValue().name()).isEqualTo(OnCallStartReminderService.LOCK_NAME);
+        assertThat(job.getValue().fixedDelayMs()).isEqualTo(60_000L);
+        verify(sch, never()).runWithSchedulerLock(anyString(), any(Runnable.class));
+    }
+
+    @Test
+    @DisplayName("inceleme #6: kişinin kendi rotasyonunun ARDINDAN gelen kendi yer değiştirmesi 'nöbet başlıyor' sayılmaz")
+    void ownOverrideAfterOwnRotationIsNotAStart() {
+        pref(true, 60, true, false);
+        com.sitemonitor.model.OnCallOverride o = new com.sitemonitor.model.OnCallOverride();
+        o.setTeamId(5L);
+        o.setUserId(10L);
+        o.setStartsAt("2026-12-14T06:00:00");   // 10'un haftası tam bu anda bitiyor (11 başlayacaktı)
+        o.setEndsAt("2026-12-15T06:00:00");
+        o.setCreatedAt("2026-12-01T00:00:00");
+        overrides.save(o);
+        Instant overrideStart = Instant.parse("2026-12-14T06:00:00Z");
+        Instant now = overrideStart.minusSeconds(60 * 60);
+        assertThat(pod(now).tick(now).sent()).isZero();
+        assertThat(reminders.count()).isZero();
+        assertThat(pushTexts).isEmpty();
+        // Kontrol: aynı yer değiştirme BAŞKA kişinin haftasının ardından gelseydi (11) başlangıç olurdu
+        assertThat(pod(START.minusSeconds(3600)).tick(START.minusSeconds(3600)).sent()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("inceleme #7: pasif ya da silinmiş takımın dilimine hatırlatma yok")
+    void passiveOrDeletedTeamNoReminder() {
+        pref(true, 60, true, true);
+        Instant now = START.minusSeconds(60 * 60);
+        team.setActive(false);
+        assertThat(pod(now).tick(now).sent()).isZero();
+        team = null;   // takım silinmiş (findAllById boş)
+        assertThat(pod(now).tick(now).sent()).isZero();
+        assertThat(reminders.count()).isZero();
+        assertThat(mails.get()).isZero();
+        assertThat(pushTexts).isEmpty();
+    }
+
+    @Test
+    @DisplayName("inceleme #8: açık alarm sayısı sahiplik kuralıyla — damgasız envanter alarmı sayılır, başka takımın bağımsız izlemesi sayılmaz")
+    void openAlertsFollowOwnership() {
+        when(alerts.findOpenOwnershipRowsForTeam(5L)).thenReturn(List.<Object[]>of(
+                new Object[]{1L, 5L, "PING_DOWN", null},                                   // damga bu takım
+                new Object[]{2L, null, "ACCESSIBILITY", null},                             // damgasız, envanter gibi yönlenir
+                new Object[]{4L, null, "EXPIRY", null},                                    // damgasız sertifika alarmı
+                new Object[]{3L, 8L, "PING_DOWN", "{\"team_id\":8,\"standalone\":true}"},  // başka takımın Ping'i — sayılmaz
+                new Object[]{1L, 5L, "PING_DOWN", null}));                                 // tekrar satır bir kez
+        pref(true, 30, true, false);
+        Instant now = START.minusSeconds(30 * 60);
+        assertThat(pod(now).tick(now).sent()).isEqualTo(1);
+        assertThat(pushTexts.get(0)).contains("Açık alarm: 3.");
     }
 
     @Test

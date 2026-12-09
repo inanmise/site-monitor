@@ -469,7 +469,7 @@ export default function DnsDetailModal({ monitor, onClose, teamNames = {}, canMa
           </Suspense>
         </TabsContent>
 
-        <TabsContent value="notes"><MonitorNotes type="DNS" target={monitor.domain}
+        <TabsContent value="notes"><MonitorNotes type="DNS" target={monitor.domain} teamId={monitor.team_id}
           canManage={!!canManage} /></TabsContent>
 
         <TabsContent value="changes">

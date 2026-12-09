@@ -449,25 +449,29 @@ export default function AlertHistory({ domain = null, urlSync = false, types = n
     try { res = await api.admin.previewReNotify(a.id) } catch { res = null } finally { setNotifying(null) }
     if (res?.success) {
       setRenotifyModal({ alertId: a.id, domain: a.domain || '', recipients: res.data?.recipients || [], webhook: res.data?.webhook || null,
+        channels: Array.isArray(res.data?.channels) ? res.data.channels : [],
         emailBlockReason: res.data?.email_block_reason || null })
     } else {
       toast.error(res?.error || t('alh.renotifyModal.previewError'))
     }
   }
 
-  async function sendReNotify(excludeEmails, excludeUsernames = [], { pushCount = 0 } = {}) {
+  async function sendReNotify(excludeEmails, excludeUsernames = [], { pushCount = 0, channelCount = 0, excludeChannels = [] } = {}) {
     if (!renotifyModal) return
     setRenotifySending(true)
     try {
       const body = {}
       if (excludeEmails.length) body.excludeEmails = excludeEmails
       if (excludeUsernames.length) body.excludeUsernames = excludeUsernames
+      if (excludeChannels.length) body.excludeChannels = excludeChannels
       const res = await api.admin.reNotifyAlert(renotifyModal.alertId, Object.keys(body).length ? body : undefined)
       if (res?.success) {
         // Yalnız push (2026-10-22, UIM-8 / K13): tüm e-postalar hariç, push alıcısı kaldı → sunucu kabul eder ama e-posta
         // sayısı 0'dır; "0 alıcıya gönderiliyor" demek yerine push kişi sayısı söylenir
         const mails = res.data?.recipients_queued ?? res.data?.contacts_queued ?? 0
-        toast.success(Number(mails) === 0 && pushCount > 0 ? t('alh.notifyQueuedPush', pushCount) : t('alh.notifyQueued', mails))
+        toast.success(Number(mails) === 0 && pushCount > 0 ? t('alh.notifyQueuedPush', pushCount)
+          : Number(mails) === 0 && channelCount > 0 ? t('alh.notifyQueuedChannel', channelCount)
+          : t('alh.notifyQueued', mails))
         setRenotifyModal(null)
         load()
       } else {
@@ -846,7 +850,7 @@ export default function AlertHistory({ domain = null, urlSync = false, types = n
 
       {renotifyModal && (
         <ReNotifyConfirmModal domain={renotifyModal.domain} recipients={renotifyModal.recipients} webhook={renotifyModal.webhook}
-          emailBlockReason={renotifyModal.emailBlockReason}
+          channels={renotifyModal.channels} emailBlockReason={renotifyModal.emailBlockReason}
           sending={renotifySending} onSend={sendReNotify} onClose={() => { if (!renotifySending) setRenotifyModal(null) }} />
       )}
 

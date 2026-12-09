@@ -191,6 +191,31 @@ class QuietDigestServiceTest {
     }
 
     @Test
+    @DisplayName("İ3 inceleme #13: posta GİTMEDİYSE (FAILED / SKIPPED) kanal da gitmez; 421 kuyruğu (QUEUED_RETRY) gitmiş sayılır")
+    void digest_groupChannel_onlyWhenMailDelivered() {
+        NotificationGroupService groups = mock(NotificationGroupService.class);
+        WebhookService webhooks = mock(WebhookService.class);
+        service.setGroupWebhook(groups, webhooks);
+        when(groups.anyWebhookConfigured()).thenReturn(true);
+        when(groups.webhookFor(TEAM, null)).thenReturn(new NotificationGroupService.GroupWebhook(5L, "Ödeme-Nöbet", TEAM,
+                "https://hooks.slack.com/services/T/B/GIZLI", "SLACK", List.of("team@x.com")));
+        when(webhooks.send(any(), any(), any(), any(), any())).thenReturn("SENT");
+        when(emailService.sendHtml(any(String[].class), any(), anyString(), anyString(), any())).thenReturn("FAILED: 550 mailbox");
+        event(1, "WARNING", false);
+        item(10, 1);
+
+        service.run(AFTER);
+
+        verifyNoInteractions(webhooks);
+        assertThat(logs).noneMatch(l -> l.getRecipientName().startsWith(EscalationService.GROUP_WEBHOOK_NAME_PREFIX));
+
+        // 421 kuyruğu: posta teslim sürecinde → kanal gider
+        assertThat(EscalationService.mailDelivered("QUEUED_RETRY: 421")).isTrue();
+        assertThat(EscalationService.mailDelivered("SKIPPED: alıcı yok")).isFalse();
+        assertThat(EscalationService.mailDelivered("FAILED: x")).isFalse();
+    }
+
+    @Test
     @DisplayName("İ3 §9: kapı kapalı → kanal sorulmaz, özet bugünkü gibi (kanal satırı yok)")
     void digest_groupChannel_gateOff() {
         NotificationGroupService groups = mock(NotificationGroupService.class);

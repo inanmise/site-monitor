@@ -7,7 +7,7 @@ import ToneBadge from './ToneBadge.jsx'
 import { Input } from '@/components/shadcn/input'
 import { Button } from '@/components/shadcn/button'
 import { webhookTypeLabel, webhookTypeOptions } from './webhookTypes.jsx'
-import { inferWebhookType, webhookUrlProblem, workflowTypeMismatch } from './groupWebhookModel.js'
+import { inferWebhookType, urlChangePatch, webhookTypeConflict, webhookUrlProblem, workflowTypeMismatch } from './groupWebhookModel.js'
 
 /**
  * Bildirim grubu formunun "Teams / Slack kanalı" bölümü (İ3 §9). Adres yalnız YAZILIR (sunucu geri döndürmez); kayıtlı kanal
@@ -19,7 +19,9 @@ export default function GroupWebhookField({ form, setForm, group, error, onClear
   const had = !!group?.has_webhook
   const clientProblem = webhookUrlProblem(form.webhook_url)
   const urlError = clientProblem ? t(clientProblem) : error?.field === 'webhook_url' ? error.message : undefined
-  const typeError = error?.field === 'webhook_type' ? error.message : undefined
+  // İstemci çelişki kuralı = sunucunun (`requireTypeFitsHost`): Slack adresine Teams, Teams adresine Slack türü kaydedilmez
+  const conflict = webhookTypeConflict(form, group)
+  const typeError = conflict ? t(conflict) : error?.field === 'webhook_type' ? error.message : undefined
   const inferred = inferWebhookType(form.webhook_url)
   const typeOptions = [
     { value: '', label: inferred ? t('ng.webhook.typeAutoIs', webhookTypeLabel(t, inferred)) : t('ng.webhook.typeAuto') },
@@ -69,13 +71,13 @@ export default function GroupWebhookField({ form, setForm, group, error, onClear
             {({ id, describedBy, invalid }) => (
               <Input id={id} type="url" inputMode="url" autoComplete="off" spellCheck={false} data-slot="ng-webhook-url"
                 aria-describedby={describedBy} aria-invalid={invalid} value={form.webhook_url}
-                placeholder="https://…" onChange={(e) => set({ webhook_url: e.target.value })} />
+                placeholder="https://…" onChange={(e) => { const v = e.target.value; setForm((f) => ({ ...f, ...urlChangePatch(f, v) })); onClearError?.() }} />
             )}
           </Field>
           <Field label={t('ng.webhook.type')} name="webhook_type" error={typeError}>
             {({ id }) => (
               <SearchableSelect id={id} ariaLabel={t('ng.webhook.type')} value={form.webhook_type} wrapLabels
-                onChange={(v) => set({ webhook_type: v })} options={had ? webhookTypeOptions(t) : typeOptions} />
+                onChange={(v) => set({ webhook_type: v, webhook_type_touched: true })} options={had ? webhookTypeOptions(t) : typeOptions} />
             )}
           </Field>
           {workflowTypeMismatch(form, group) && (

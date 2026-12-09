@@ -444,8 +444,13 @@ public class NotificationGroupService {
     void setCipher(SecretCipher cipher) { this.cipher = cipher; }
 
     /** Gönderilecek kanal: grubun kimliği / adı / takımı, ÇÖZÜLMÜŞ adres ve tür. {@code toString} adresi YAZMAZ. */
-    public record GroupWebhook(Long groupId, String groupName, Long teamId, String url, String type, List<String> emails) {
+    public record GroupWebhook(Long groupId, String groupName, Long teamId, String url, String type, List<String> emails,
+                               String host) {
         public GroupWebhook { emails = emails == null ? List.of() : List.copyOf(emails); }
+        /** Ana makine adı bilinmeyen kayıt (eski çağıranlar / testler). */
+        public GroupWebhook(Long groupId, String groupName, Long teamId, String url, String type, List<String> emails) {
+            this(groupId, groupName, teamId, url, type, emails, null);
+        }
         @java.lang.Override public String toString() { return "GroupWebhook[" + groupId + ", " + type + "]"; }
     }
 
@@ -484,14 +489,45 @@ public class NotificationGroupService {
         String type;
         if (rawType == null || (rawType instanceof String t0 && t0.isBlank())) {
             type = WebhookService.looksLikeWorkflowsUrl(url) ? WebhookService.TYPE_TEAMS_WORKFLOW
-                    : uri.getHost().toLowerCase(java.util.Locale.ROOT).endsWith("slack.com") ? "SLACK" : "TEAMS";
+                    : isSlackHost(uri.getHost()) ? "SLACK" : "TEAMS";
         } else {
             String t = rawType instanceof String t1 ? t1.trim().toUpperCase(java.util.Locale.ROOT) : "";
             if (!WebhookService.TYPES.contains(t)) throw fieldError("webhook_type",
                     "Kanal türü TEAMS, TEAMS_WORKFLOW ya da SLACK olmalı", "The channel type must be TEAMS, TEAMS_WORKFLOW or SLACK");
             type = t;
         }
-        return new WebhookInput(false, url, type, uri.getHost().toLowerCase(java.util.Locale.ROOT));
+        String host = uri.getHost().toLowerCase(java.util.Locale.ROOT);
+        requireTypeFitsHost(host, type);
+        return new WebhookInput(false, url, type, host);
+    }
+
+    /** {@code slack.com} ya da alt alanı (eski kural {@code endsWith("slack.com")} "notslack.com"u da Slack sayıyordu). */
+    static boolean isSlackHost(String host) {
+        if (host == null) return false;
+        String h = host.toLowerCase(java.util.Locale.ROOT);
+        return h.equals("slack.com") || h.endsWith(".slack.com");
+    }
+
+    /** Bilinen Microsoft Teams / Workflows ana makinesi (eski bağlayıcı {@code *.webhook.office.com} ya da Power Automate). */
+    static boolean isTeamsHost(String host) {
+        if (host == null) return false;
+        String h = host.toLowerCase(java.util.Locale.ROOT);
+        return h.endsWith(".webhook.office.com") || h.equals("outlook.office.com") || h.endsWith(".outlook.office.com")
+                || WebhookService.looksLikeWorkflowsUrl("https://" + h + "/");
+    }
+
+    /**
+     * Tür ile adresin ana makinesi KESİN çelişiyorsa (İ3 bağımsız inceleme #3): Slack adresine Teams biçimi ya da Teams /
+     * Workflows adresine Slack biçimi — karşı taraf iletiyi reddeder, kanal sessizce çalışmaz. Bilinmeyen ana makinede her tür
+     * serbest (Slack uyumlu Mattermost / Rocket.Chat adresleri SLACK türüyle kullanılır). Alan adlı 400 {@code webhook_type}.
+     */
+    static void requireTypeFitsHost(String host, String type) {
+        if (host == null || type == null) return;
+        if (isSlackHost(host) && !"SLACK".equals(type)) throw fieldError("webhook_type",
+                "Bu bir Slack adresi; kanal türü Slack olmalı", "This is a Slack address; the channel type must be Slack");
+        if (isTeamsHost(host) && "SLACK".equals(type)) throw fieldError("webhook_type",
+                "Bu bir Microsoft Teams adresi; kanal türü Teams ya da Teams Workflows olmalı",
+                "This is a Microsoft Teams address; the channel type must be Teams or Teams Workflows");
     }
 
     private static RuntimeException fieldError(String field, String tr, String en) {
@@ -531,7 +567,12 @@ public class NotificationGroupService {
         if (g == null || g.getId() == null) return false;
         String t = checkWebhookType(g, rawType);
         if (t.equals(g.getWebhookType())) return false;
-        groupRepo.updateWebhook(g.getId(), g.getWebhookUrlEnc(), t, g.getWebhookHost());
+        // YALNIZ tür sütunu, okunan adres hâlâ yerindeyse (İ3 bağımsız inceleme #5): eskiden okunan adres + ana makine geri
+        // yazılıyordu — bu arada başka biri adresi değiştirdiyse ya da kaldırdıysa eski adres geri gelirdi.
+        if (groupRepo.updateWebhookTypeIfUnchanged(g.getId(), t, g.getWebhookUrlEnc()) == 0) {
+            throw fieldError("webhook_url", "Kanal adresi bu arada değişti ya da kaldırıldı; pencereyi kapatıp yeniden açın",
+                    "The channel address changed or was removed in the meantime; close the window and open it again");
+        }
         g.setWebhookType(t);
         return true;
     }
@@ -543,6 +584,7 @@ public class NotificationGroupService {
                 "Kanal türü TEAMS, TEAMS_WORKFLOW ya da SLACK olmalı", "The channel type must be TEAMS, TEAMS_WORKFLOW or SLACK");
         if (g == null || g.getWebhookUrlEnc() == null) throw fieldError("webhook_url",
                 "Önce kanal adresini girin", "Enter the channel address first");
+        requireTypeFitsHost(g.getWebhookHost(), t);
         return t;
     }
 
@@ -577,7 +619,8 @@ public class NotificationGroupService {
             log.warn("Bildirim grubu {} kanal adresi çözülemedi (anahtar değişmiş olabilir) — kanala gönderilmedi", ov.groupId());
             url = null;
         }
-        return new GroupWebhook(g.get().getId(), g.get().getName(), teamId, url, g.get().getWebhookType(), ov.emails());
+        return new GroupWebhook(g.get().getId(), g.get().getName(), teamId, url, g.get().getWebhookType(), ov.emails(),
+                g.get().getWebhookHost());
     }
 
     private static String nowIso() {

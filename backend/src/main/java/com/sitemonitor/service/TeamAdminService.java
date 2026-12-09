@@ -28,11 +28,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.BiConsumer;
 
 /**
@@ -126,6 +128,17 @@ public class TeamAdminService {
     private com.sitemonitor.repository.HeartbeatMonitorRepository heartbeatRepo;
 
     void setHeartbeatRepo(com.sitemonitor.repository.HeartbeatMonitorRepository r) { this.heartbeatRepo = r; }
+
+    /**
+     * Takım × izleme ailesi çalışma kılavuzları (İ3 §13, inceleme #11): etki önizlemesi BİLGİ olarak listeler (silmeyi
+     * ENGELLEMEZ — takım silinirse kılavuzları da silinir, {@code AdminController.deleteTeam}); {@link #moveAll} hedefe
+     * taşır. Hedefte aynı ailenin kılavuzu varsa HEDEFİNKİ KALIR (yazılmış metin ezilmez, iki metin birleştirilmez); kaynağın
+     * o ailedeki kılavuzu taşınmaz ve {@code team_guides_kept} olarak sayılır. Alan enjeksiyonu; yokken bölüm atlanır.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.TeamGuideRepository teamGuideRepo;
+
+    void setTeamGuideRepo(com.sitemonitor.repository.TeamGuideRepository r) { this.teamGuideRepo = r; }
 
     /**
      * Alarm iletimi (2026-11-05): etki önizlemesi takımın sahibi olduğu ve ona gelen iletimleri BİLGİ olarak sayar (silmeyi
@@ -335,6 +348,16 @@ public class TeamAdminService {
                 org.slf4j.LoggerFactory.getLogger(TeamAdminService.class).warn("Takımın nöbet rutini sayılamadı: {}", e.toString());
             }
         }
+        // Takım kılavuzları (İ3 inceleme #11): BİLGİ (engel değil) — "Taşı" hedefe taşır, takım silinirse silinir. Aile
+        // anahtarları gider (ön yüz çevirir); okunamazsa anahtar yok = bilinmiyor (sessiz "kılavuz yok" değil, WARN).
+        if (teamGuideRepo != null) {
+            try {
+                out.put("team_guides", sample(teamGuideRepo.findByTeamIdOrderByFamilyAsc(teamId).stream()
+                        .map(com.sitemonitor.model.TeamGuide::getFamily).toList()));
+            } catch (RuntimeException e) {
+                org.slf4j.LoggerFactory.getLogger(TeamAdminService.class).warn("Takımın kılavuzları sayılamadı: {}", e.toString());
+            }
+        }
         // Alarm iletimi (2026-11-05): BİLGİ (engel değil) — takımla birlikte silinir (sahibi olduğu + ona gelen).
         if (alertForwards != null) {
             try {
@@ -535,6 +558,21 @@ public class TeamAdminService {
             }
         }
         moved.put("maintenance_windows", n);
+        // Takım kılavuzları (İ3 inceleme #11): hedefte aynı ailenin kılavuzu yoksa taşınır; varsa hedefinki kalır, kaynağınki
+        // taşınmaz (sayılır — takım sonra silinirse onunla silinir; ekran bunu söyler).
+        if (teamGuideRepo != null) {
+            Set<String> targetFamilies = new HashSet<>();
+            for (com.sitemonitor.model.TeamGuide g : teamGuideRepo.findByTeamIdOrderByFamilyAsc(to)) targetFamilies.add(g.getFamily());
+            int guides = 0, kept = 0;
+            for (com.sitemonitor.model.TeamGuide g : teamGuideRepo.findByTeamIdOrderByFamilyAsc(from)) {
+                if (targetFamilies.contains(g.getFamily())) { kept++; continue; }
+                g.setTeamId(to);
+                teamGuideRepo.save(g);
+                guides++;
+            }
+            moved.put("team_guides", guides);
+            moved.put("team_guides_kept", kept);
+        }
         // Alarm iletimi (2026-11-05): sahibi olduğu iletimler hedefe geçer; GELEN iletimler, hedefe giden (taşınınca kendi
         // kendine iletim olurdu) ve hedefte zaten olan iletimler silinir — aynı işlemde. 2026-11-06: kapsamı tüm izlemeler /
         // seçilen türler olan etkin iletimler duraklatılarak taşınır (kapsam hedef takımın izlemelerine genişlerdi).

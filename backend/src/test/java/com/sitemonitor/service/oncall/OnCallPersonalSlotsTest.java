@@ -20,6 +20,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -135,8 +136,51 @@ class OnCallPersonalSlotsTest {
         schedule(1L, OnCallSchedule.WEEKLY, "2026-12-07T09:00", "10,11");
         Instant from = Instant.parse("2026-12-05T00:00:00Z");
         assertThat(svc.personalSlots(77L, from, from.plusSeconds(86400)).slots()).isEmpty();
-        verify(overrides, never()).findByTeamIdInAndEndsAtGreaterThan(anyCollection(), anyString());
+        // Sabit sorgu sayısı (İ3 bağımsız inceleme #4): etkin çizelgeler + o takımların yer değiştirmeleri, kişi sorgusu yok
+        verify(schedules, times(1)).findByEnabledTrue();
+        verify(overrides, times(1)).findByTeamIdInAndEndsAtGreaterThan(anyCollection(), anyString());
+        verify(overrides, never()).findByUserIdAndEndsAtGreaterThan(anyLong(), anyString());
         assertThat(svc.personalSlots(10L, from, from).slots()).isEmpty();
         assertThat(svc.personalSlots(null, from, from.plusSeconds(10)).slots()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("pencere sonunda kesilen dilim: bitiş GERÇEK bitiş (pencere sonu değil) — takvim dosyasının DTEND'i doğru")
+    void clippedEndIsRealEnd() {
+        schedule(1L, OnCallSchedule.WEEKLY, "2026-12-07T09:00", "10,11");
+        Instant from = MON.minusSeconds(86400);
+        List<OnCallService.PersonalSlot> slots = svc.personalSlots(10L, from, MON.plusSeconds(3L * 86400)).slots();
+        assertThat(slots).extracting(OnCallService.PersonalSlot::start, OnCallService.PersonalSlot::end)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple(MON, MON.plusSeconds(7L * 86400)));
+    }
+
+    @Test
+    @DisplayName("başına BAŞKASININ yer değiştirmesi gelmiş dilim sürerken: gerçek başlangıç yer değiştirmenin bitişi; pencere kayınca DEĞİŞMEZ (UID kararlı)")
+    void runningStartAfterOtherOverrideIsStable() {
+        schedule(1L, OnCallSchedule.WEEKLY, "2026-12-07T09:00", "10,11");
+        override(9L, 1L, 11L, "2026-12-07T06:00:00", "2026-12-09T06:00:00");   // pencereden ÖNCE bitti
+        Instant realStart = Instant.parse("2026-12-09T06:00:00Z");
+        for (Instant from : List.of(Instant.parse("2026-12-09T12:00:00Z"), Instant.parse("2026-12-11T00:00:00Z"))) {
+            List<OnCallService.PersonalSlot> slots = svc.personalSlots(10L, from, from.plusSeconds(86400)).slots();
+            assertThat(slots).hasSize(1);
+            assertThat(slots.get(0).start()).as("pencere %s", from).isEqualTo(realStart);
+            assertThat(slots.get(0).end()).isEqualTo(MON.plusSeconds(7L * 86400));
+            assertThat(slots.get(0).inProgress()).isTrue();
+        }
+    }
+
+    @Test
+    @DisplayName("bağlam: bir kez okunur, çok kişi için sorgusuz; userAt yer değiştirmeyi önce sayar")
+    void contextIsReadOnce() {
+        schedule(1L, OnCallSchedule.WEEKLY, "2026-12-07T09:00", "10,11");
+        override(5L, 1L, 11L, "2026-12-08T06:00:00", "2026-12-09T06:00:00");
+        Instant from = Instant.parse("2026-12-05T00:00:00Z");
+        OnCallService.PersonalContext ctx = svc.personalContext(from);
+        for (long u = 10; u < 40; u++) svc.personalSlots(ctx, u, from, from.plusSeconds(10L * 86400));
+        verify(schedules, times(1)).findByEnabledTrue();
+        verify(overrides, times(1)).findByTeamIdInAndEndsAtGreaterThan(anyCollection(), anyString());
+        assertThat(ctx.userAt(1L, Instant.parse("2026-12-08T12:00:00Z"))).isEqualTo(11L);
+        assertThat(ctx.userAt(1L, Instant.parse("2026-12-10T12:00:00Z"))).isEqualTo(10L);
+        assertThat(ctx.userAt(99L, Instant.parse("2026-12-10T12:00:00Z"))).isNull();
     }
 }

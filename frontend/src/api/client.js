@@ -3085,8 +3085,10 @@ export const api = {
     // Takımın kullanımdaki etiketleri (tüm türler + envanter) → form autocomplete (2026-09-22)
     listTags: (teamId) => request('/monitoring/tags?teamId=' + encodeURIComponent(teamId)),
     // Monitor guide + notes (hedef-bazlı: type = KEYWORD|PING, target = url/host)
-    getMonitorNotes: (type, target) =>
-      request(`/monitoring/notes?type=${encodeURIComponent(type)}&target=${encodeURIComponent(target)}`),
+    // teamId: pencerenin izlemesinin takımı — devralınan takım kılavuzu YALNIZ o takımdan (İ3 inceleme #1)
+    getMonitorNotes: (type, target, teamId) =>
+      request(`/monitoring/notes?type=${encodeURIComponent(type)}&target=${encodeURIComponent(target)}`
+        + (teamId != null && teamId !== '' ? `&team_id=${encodeURIComponent(teamId)}` : '')),
     saveMonitorGuide: (type, target, guide) =>
       request('/monitoring/notes/guide', { method: 'PUT', body: JSON.stringify({ type, target, guide }) }),
     addMonitorNote: (data) => request('/monitoring/notes', { method: 'POST', body: JSON.stringify(data) }),

@@ -78,7 +78,8 @@ public record HttpRequestOptions(String headers, String basicAuthUser, String ba
         if (m == null) return NONE;
         String headers = has(m.getCustomHeadersEnc()) ? safeDecrypt(decrypt, m.getCustomHeadersEnc()) : null;
         String pass = has(m.getBasicAuthPassEnc()) ? safeDecrypt(decrypt, m.getBasicAuthPassEnc()) : null;
-        java.util.List<HttpApiRules.Rule> rules = HttpApiRules.readStored(m.getRulesJson());
+        // Okunamayan saklı kural İHLAL sayılır (İ3 bağımsız inceleme #15) — düşüp kontrolü sessizce gevşetmez
+        java.util.List<HttpApiRules.Rule> rules = HttpApiRules.readStoredForEvaluation(m.getRulesJson());
         HttpRequestOptions o = new HttpRequestOptions(headers, m.getBasicAuthUser(), pass,
                 m.getRequestBody(), m.getRequestContentType(), m.getJsonPath(), m.getJsonExpected(),
                 rules.isEmpty() ? null : new HttpApiRules.RuleSet(rules, HttpApiRules.effectiveLogic(m.getRuleLogic())));

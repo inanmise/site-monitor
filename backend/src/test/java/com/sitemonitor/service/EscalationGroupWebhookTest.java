@@ -180,6 +180,26 @@ class EscalationGroupWebhookTest {
     }
 
     @Test
+    @DisplayName("İ3 inceleme #14: izlemenin e-postası kapalı → grup kanalı (takım postasının parçası) GİTMEZ, kişi webhook'u GİDER")
+    void mailDisabled_groupChannelSkipped_contactWebhookStillSent() {
+        String contactUrl = "https://contoso.webhook.office.com/webhookb2/kisi";
+        EscalationContact c = new EscalationContact();
+        c.setId(6L); c.setName("Müdür Kanalı"); c.setEmail("mudur@example.com"); c.setRole("MANAGER");
+        c.setMinAlertLevel("WARNING"); c.setActive(true); c.setTeamId(TEAM);
+        c.setWebhookUrl(contactUrl); c.setWebhookType("TEAMS");
+        when(contactRepo.findByTeamIdAndActiveTrueOrderByRoleAsc(TEAM)).thenReturn(List.of(c));
+        Map<String, Object> ctx = ctx();
+        ctx.put("mail_disabled", true);
+
+        service.processConfirmedOutage("https://a.example.com/", EscalationService.TYPE_HTTP_DOWN, "CRITICAL", ctx);
+
+        verify(webhookService, never()).send(any(), eq(CHANNEL), any(), any(), any());
+        verify(webhookService, times(1)).send(any(), eq(contactUrl), any(), any(), any());
+        assertThat(channelRows()).singleElement()
+                .satisfies(l -> assertThat(l.getWebhookStatus()).isEqualTo(EscalationService.STATUS_GROUP_WEBHOOK_MAIL_OFF));
+    }
+
+    @Test
     @DisplayName("kişi webhook'u AYNI adres: tek mesaj; grubun satırı 'SKIPPED: aynı webhook'")
     void sameUrlAsContact_sentOnce() {
         EscalationContact c = new EscalationContact();
@@ -223,27 +243,63 @@ class EscalationGroupWebhookTest {
         assertThat(EscalationService.groupWebhookError(new IllegalStateException(), CHANNEL)).isEqualTo("IllegalStateException");
     }
 
-    @Test
-    @DisplayName("elle gönderim: grubun TÜM adresleri çıkarıldıysa kanal da gitmez ('SKIPPED: … seçilmedi'); biri kaldıysa gider")
-    void manual_deselectedGroupEmails() {
+    private AlertEvent openAlarm501() {
         AlertEvent e = new AlertEvent();
         e.setId(501L); e.setDomain("https://a.example.com/"); e.setAlertType(EscalationService.TYPE_HTTP_DOWN);
         e.setAlertLevel("CRITICAL"); e.setTeamId(TEAM); e.setResolved(false); e.setAcknowledged(false);
         e.setCreatedAt(ago(60 * 24)); e.setLastReAlertAt(ago(60));
         e.setContextJson("{\"team_id\":7}"); e.setMessage("KRİTİK: düştü.");
         when(alertEventRepo.findById(501L)).thenReturn(Optional.of(e));
-        List<UserPushService.PushPreviewRow> rows = List.of(new UserPushService.PushPreviewRow("ali", "ali", "PENDING"));
-        when(userPushService.preview(anyLong(), any(), anyList())).thenReturn(new UserPushService.PushPreview(true, null, rows));
+        return e;
+    }
 
-        service.reNotify(501L, Set.of(GROUP_MAIL), Set.of());
+    @Test
+    @DisplayName("İ3 inceleme #2: önizleme = gönderim — kanal satırı (tür + ana makine, ADRES YOK) önizlemede; çıkarılırsa gitmez, "
+            + "çıkarılmazsa e-postalar çıkarılsa da gider")
+    void manual_previewEqualsSend_channelRow() {
+        openAlarm501();
+        when(notificationGroups.webhookFor(eq(TEAM), any())).thenReturn(new NotificationGroupService.GroupWebhook(
+                31L, "Ödeme-Nöbet", TEAM, CHANNEL, "TEAMS_WORKFLOW", List.of(GROUP_MAIL), "prod-1.westeurope.logic.azure.com"));
 
+        List<EscalationService.ReNotifyChannel> preview = service.previewReNotifyChannels(501L);
+        assertThat(preview).singleElement().satisfies(c -> {
+            assertThat(c.groupId()).isEqualTo(31L);
+            assertThat(c.type()).isEqualTo("TEAMS_WORKFLOW");
+            assertThat(c.host()).isEqualTo("prod-1.westeurope.logic.azure.com");
+            assertThat(c.toString()).doesNotContain("GIZLI").doesNotContain("/workflows/");
+        });
+
+        // kanal satırı çıkarıldı → gitmez ("SKIPPED: kanal seçilmedi")
+        service.reNotify(501L, Set.of(), Set.of(), Set.of(31L));
         verify(webhookService, never()).send(any(), eq(CHANNEL), any(), any(), any());
         assertThat(channelRows()).singleElement()
                 .satisfies(l -> assertThat(l.getWebhookStatus()).isEqualTo(EscalationService.STATUS_GROUP_WEBHOOK_DESELECTED));
 
+        // grubun e-postaları çıkarıldı ama kanal satırı seçili → kanal GİDER (satır neyi gösteriyorsa o)
         clearInvocations(notificationLogRepo, webhookService);
-        service.reNotify(501L, Set.of(), Set.of());
+        service.reNotify(501L, Set.of(GROUP_MAIL), Set.of());
         verify(webhookService).send(any(), eq(CHANNEL), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("İ3 inceleme #2: 'her şey çıkarıldı' reddi kanalı sayar — e-posta + push yok ama kanal seçili → kabul; kanal da çıkarıldı → 400")
+    void manual_refusalCountsChannel() {
+        openAlarm501();
+        when(userPushService.preview(anyLong(), any(), anyList())).thenReturn(new UserPushService.PushPreview(true, null, List.of()));
+
+        Map<String, Object> ok = service.reNotify(501L, Set.of(GROUP_MAIL, "odeme@example.com"), Set.of());
+        assertThat(ok).containsEntry("status", "queued");
+
+        assertThatThrownBy(() -> service.reNotify(501L, Set.of(GROUP_MAIL, "odeme@example.com"), Set.of(), Set.of(31L)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("İ3 inceleme #2: izlemede e-posta kapalı → önizlemede kanal satırı YOK (gönderimde de SKIPPED)")
+    void manual_mailOff_noChannelRow() {
+        AlertEvent e = openAlarm501();
+        e.setContextJson("{\"team_id\":7,\"mail_disabled\":true}");
+        assertThat(service.previewReNotifyChannels(501L)).isEmpty();
     }
 
     @Test

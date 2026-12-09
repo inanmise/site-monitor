@@ -66,3 +66,21 @@ describe('reportSendStatus — arşiv rozeti ve metinler', () => {
     }
   })
 })
+
+describe('reportSendStatus — İ3 inceleme #10: webhook 202 ACCEPTED kendi sınıfıdır', () => {
+  it.each([
+    ['ACCEPTED: 202 — kanal teslimi doğrulanamadı'], ['ACCEPTED'], ['accepted: 202'],
+  ])('%s → accepted (ne gönderildi ne gönderilemedi)', (raw) => {
+    expect(sendStatusClass(raw)).toBe('accepted')
+  })
+  it('rozet: bilgi tonu, çevrilmiş etiket — ham Türkçe metin ya da "Gönderilemedi" değil', () => {
+    const en = historyBadge('ACCEPTED: 202 — kanal teslimi doğrulanamadı', (k) => EN[k] ?? k)
+    expect(en).toMatchObject({ cls: 'accepted', tone: 'info', label: EN['webhook.status.accepted'] })
+    expect(en.label).not.toMatch(/kanal teslimi/)
+    expect(en.label).not.toBe(EN['rsend.badge.undelivered'])
+    const tr = historyBadge('ACCEPTED: 202 — kanal teslimi doğrulanamadı', (k) => TR[k] ?? k)
+    expect(tr.label).toBe(TR['webhook.status.accepted'])
+    expect(sendStatusText('accepted', (k) => TR[k] ?? k)).toBe(TR['webhook.status.accepted'])
+    expect(sendOutcome({ success: true, data: { status: 'ACCEPTED: 202' } }, t)).toMatchObject({ cls: 'accepted', tone: 'info' })
+  })
+})

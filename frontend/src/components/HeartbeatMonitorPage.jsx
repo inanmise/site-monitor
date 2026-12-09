@@ -803,7 +803,7 @@ export default function HeartbeatMonitorPage({ systemRole, teamId, teamName, myT
             </TabsContent>
             <TabsContent value="notes">
               <Suspense fallback={<LoadingBlock label={t('modal.loading')} className="upt-modal-loading" />}>
-                <MonitorNotes type="HEARTBEAT" target={selected.name} canManage={canManageRow(selected)} />
+                <MonitorNotes type="HEARTBEAT" target={selected.name} teamId={selected.team_id} canManage={canManageRow(selected)} />
               </Suspense>
             </TabsContent>
             <TabsContent value="changes">

@@ -3003,6 +3003,17 @@ public class AdminController {
         // C2 (2026-10-22): izlemenin e-posta kanali alarm aninda kapaliysa gonderim e-postayi atlar; liste bos doner ve
         // nedeni push'taki block_reason gibi soylenir (eklenen alan — yoksa bugunku davranis).
         if (escalationService.reNotifyMailDisabled(id)) data.put("email_block_reason", "SKIPPED_MONITOR_OFF");
+        // Grup Teams / Slack kanalı (İ3 bağımsız inceleme #2): gönderim bu kanallara da yazar — ADRES YOK, yalnız grup / tür /
+        // ana makine; satır kaldırılabilir (gövde excludeChannels). Kanal yoksa anahtar yok (bugünkü yanıt).
+        List<Map<String, Object>> channels = escalationService.previewReNotifyChannels(id).stream().map(c -> {
+            Map<String, Object> m = new LinkedHashMap<String, Object>();
+            m.put("group_id", c.groupId());
+            m.put("group_name", c.groupName());
+            m.put("type", c.type());
+            m.put("host", c.host());
+            return m;
+        }).toList();
+        if (!channels.isEmpty()) data.put("channels", channels);
         Map<String, Object> webhook = new LinkedHashMap<>();
         webhook.put("channel_enabled", push.channelEnabled());
         webhook.put("block_reason",    push.blockReason());
@@ -3027,7 +3038,18 @@ public class AdminController {
         if (body != null && body.get("excludeUsernames") instanceof List<?> raw) {
             for (Object o : raw) if (o != null && !o.toString().isBlank()) excludeUsers.add(o.toString());
         }
-        Object result = escalationService.reNotify(id, excludes, excludeUsers);
+        // Grup Teams / Slack kanalı satırları (İ3 bağımsız inceleme #2): önizlemede çıkarılan kanallar (grup kimlikleri).
+        Set<Long> excludeChannels = new LinkedHashSet<>();
+        if (body != null && body.get("excludeChannels") instanceof List<?> raw) {
+            for (Object o : raw) {
+                Long g = o instanceof Number n ? Long.valueOf(n.longValue()) : null;
+                if (g == null && o != null && o.toString().matches("[0-9]{1,18}")) g = Long.valueOf(o.toString());
+                if (g != null) excludeChannels.add(g);
+            }
+        }
+        Object result = excludeChannels.isEmpty()
+                ? escalationService.reNotify(id, excludes, excludeUsers)
+                : escalationService.reNotify(id, excludes, excludeUsers, excludeChannels);
 
         // Toplu hâli (ALERT_BULK_RENOTIFY) yıllardır denetleniyordu, tekil hâli hiç: aynı yıkıcı
         // olmayan ama DIŞARIYA e-posta/webhook gönderen işlem, tek tıkla iz bırakmadan yapılabiliyordu.
@@ -3035,9 +3057,14 @@ public class AdminController {
         // tek cevabı, bir insanın onay kutusunda onu listeden çıkarmış olmasıdır — denetlenmesi
         // gereken karar tam olarak budur.
         auditService.recordAction("ALERT_RENOTIFY", session, "ALERT_EVENT", String.valueOf(id),
-                AuditDetail.of("excluded_emails", excludes,
-                        "excluded_usernames", excludeUsers,
-                        "excluded_count", excludes.size() + excludeUsers.size()), null);
+                excludeChannels.isEmpty()
+                        ? AuditDetail.of("excluded_emails", excludes,
+                                "excluded_usernames", excludeUsers,
+                                "excluded_count", excludes.size() + excludeUsers.size())
+                        : AuditDetail.of("excluded_emails", excludes,
+                                "excluded_usernames", excludeUsers,
+                                "excluded_channel_groups", excludeChannels,
+                                "excluded_count", excludes.size() + excludeUsers.size() + excludeChannels.size()), null);
 
         return ok(Map.of("data", result, "message", "Notification triggered"));
     }

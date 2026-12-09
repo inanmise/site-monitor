@@ -21,6 +21,8 @@ export function webhookFormOf(group) {
     // '' = adresten çıkar (sunucu da aynı kuralı uygular); kayıtlı kanalın türü seçili gelir
     webhook_type: group?.has_webhook ? String(group.webhook_type || 'TEAMS') : '',
     webhook_clear: false,
+    // Tür bu formda elle seçildi mi (seçildiyse yeni adres türü değiştirmez); gövdeye girmez
+    webhook_type_touched: false,
   }
 }
 
@@ -40,15 +42,83 @@ export function webhookUrlProblem(url) {
   return null
 }
 
+function hostOf(url) {
+  try { return new URL(String(url ?? '').trim()).hostname.toLowerCase() } catch { return '' }
+}
+
+/** `slack.com` ya da alt alanı — sunucu `NotificationGroupService.isSlackHost` ikizi ("notslack.com" Slack değildir). */
+export function isSlackHost(host) {
+  const h = String(host || '').toLowerCase()
+  return h === 'slack.com' || h.endsWith('.slack.com')
+}
+
+/** Bilinen Microsoft Teams / Workflows ana makinesi — sunucu `isTeamsHost` ikizi. */
+export function isTeamsHost(host) {
+  const h = String(host || '').toLowerCase()
+  if (!h) return false
+  return h.endsWith('.webhook.office.com') || h === 'outlook.office.com' || h.endsWith('.outlook.office.com')
+    || looksLikeWorkflowsUrl(`https://${h}/`)
+}
+
 /** Adresten çıkarılacak tür (sunucu `validateWebhook` ikizi). */
 export function inferWebhookType(url) {
   const s = String(url ?? '').trim()
   if (!s) return ''
   if (looksLikeWorkflowsUrl(s)) return 'TEAMS_WORKFLOW'
-  try {
-    if (new URL(s).hostname.toLowerCase().endsWith('slack.com')) return 'SLACK'
-  } catch { /* geçersiz adres — tür yok */ }
+  if (isSlackHost(hostOf(s))) return 'SLACK'
   return 'TEAMS'
+}
+
+/**
+ * Yalnız BİLİNEN bir ana makineden çıkan tür (Slack / Teams / Workflows); bilinmeyen ana makinede '' — Slack uyumlu
+ * Mattermost / Rocket.Chat adresinde kayıtlı SLACK türü Teams'e çevrilmesin (İ3 bağımsız inceleme #3, temkinli varsayılan).
+ */
+export function knownHostType(url) {
+  const s = String(url ?? '').trim()
+  if (!s) return ''
+  if (looksLikeWorkflowsUrl(s)) return 'TEAMS_WORKFLOW'
+  const h = hostOf(s)
+  if (isSlackHost(h)) return 'SLACK'
+  if (isTeamsHost(h)) return 'TEAMS'
+  return ''
+}
+
+/**
+ * Adres yazılırken tür önerisi (İ3 bağımsız inceleme #3): kullanıcı türü bu formda elle seçmediyse ve yeni adres bilinen bir
+ * ana makineye gidiyorsa tür ona çekilir — kayıtlı Teams kanalına Slack adresi yazılınca Adaptive Card gitmesin. Döner: forma
+ * uygulanacak yama.
+ */
+export function urlChangePatch(form, url) {
+  const patch = { webhook_url: url }
+  // Elle seçilmiş tür korunur; '' (adresten çıkar) zaten adresi izler — sunucu da aynı kuralla çıkarır
+  if (form?.webhook_type_touched || !form?.webhook_type) return patch
+  const known = knownHostType(url)
+  if (known && known !== form.webhook_type) patch.webhook_type = known
+  return patch
+}
+
+/**
+ * Tür ile ana makine KESİN çelişiyor mu — sunucu `requireTypeFitsHost` ikizi (aynı 400 alanı `webhook_type`). Döner: i18n
+ * anahtarı ya da null. Tür seçilmemişse ('' = adresten çıkar) çelişki yok; kaldırılan kanalda yok.
+ */
+export function webhookTypeConflict(form, group) {
+  if (form?.webhook_clear) return null
+  const type = String(form?.webhook_type || '')
+  if (!type) return null
+  const url = String(form?.webhook_url ?? '').trim()
+  // Kayıtlı kanalın değişmeyen türü yeniden denetlenmez (eski bir kayıt ilgisiz bir düzenlemeyi kilitlemesin; sunucu da
+  // türü yalnız gönderildiğinde denetler)
+  if (!url && type === String(group?.webhook_type || 'TEAMS')) return null
+  const host = url ? hostOf(url) : (group?.has_webhook ? String(group.webhook_host || '').toLowerCase() : '')
+  if (!host) return null
+  if (isSlackHost(host) && type !== 'SLACK') return 'ng.webhook.errTypeSlack'
+  if (isTeamsHost(host) && type === 'SLACK') return 'ng.webhook.errTypeTeams'
+  return null
+}
+
+/** Kaydı durduran istemci sorunu (adres ya da tür / ana makine çelişkisi); yoksa null. */
+export function webhookFormProblem(form, group) {
+  return webhookUrlProblem(form?.webhook_url) || webhookTypeConflict(form, group)
 }
 
 /**

@@ -31,7 +31,7 @@ import { cn } from '@/lib/utils'
  */
 const EMPTY = { problem: '', action_taken: '', root_cause: '', refs: '' }
 
-export default function MonitorNotes({ type, target, canManage = true }) {
+export default function MonitorNotes({ type, target, teamId, canManage = true }) {
   const t = useT()
   const { showConfirm } = useDialog()
   const toast = useToast()
@@ -50,7 +50,7 @@ export default function MonitorNotes({ type, target, canManage = true }) {
   const [editId, setEditId] = useState(null)
   const [saving, setSaving] = useState(false)
 
-  useEffect(() => { load()   }, [type, target])
+  useEffect(() => { load()   }, [type, target, teamId])
 
   // D12: type/target hızla değişirse eskinin geç yanıtı yeni hedefin notlarını ezmesin.
   const loadSeq = useRef(0)
@@ -59,7 +59,7 @@ export default function MonitorNotes({ type, target, canManage = true }) {
     const seq = ++loadSeq.current
     setLoading(true)
     try {
-      const res = await api.monitoring.getMonitorNotes(type, target)
+      const res = await api.monitoring.getMonitorNotes(type, target, teamId)
       if (seq !== loadSeq.current) return
       if (res?.success) { setGuide(res.data.guide || null); setTeamGuide(res.data.team_guide || null); setNotes(res.data.notes || []) }
       else toast.error(res?.error || t('mnote.notesLoadFailed'))

@@ -85,6 +85,16 @@ public interface AlertEventRepository extends JpaRepository<AlertEvent, Long> {
     List<Object[]> countOpenByTeam();
 
     /**
+     * Bir takımın SAHİP olabileceği açık alarmlar (İ3 bağımsız inceleme #8, 2026-12-03): damgası bu takım olanlar + alan adı
+     * takımın envanterinde (SY ya da UG) olanlar. Sahiplik çağıranda {@code AlertOwnership} kuralıyla süzülür (bağımsız izleme
+     * alarmı envanterden sahip almaz) — bağlam JSON bunun için okunur. Satır: {@code [Long id, Long teamId, String alertType,
+     * String contextJson]}.
+     */
+    @Query("SELECT e.id, e.teamId, e.alertType, e.contextJson FROM AlertEvent e WHERE e.resolved = false AND (e.teamId = :team"
+            + " OR e.domain IN (SELECT i.domain FROM CertificateInventory i WHERE i.teamId = :team OR i.ugTeamId = :team))")
+    List<Object[]> findOpenOwnershipRowsForTeam(@Param("team") Long team);
+
+    /**
      * Alan adı listesi rozeti (2026-11-17 perf): yalnız VERİLEN alan adlarının verilen türlerdeki AÇIK alarmları, dar satır
      * {@code [String domain, String alertLevel, Boolean acknowledged]} — sıra {@link #findAllOpenOrderBySeverity()} ile AYNI
      * (alan adı başına ilk satır = en şiddetli, aynı seviyede en yeni). Liste ucu her yoklamada BÜTÜN açık alarm varlıklarını
