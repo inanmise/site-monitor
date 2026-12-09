@@ -9,6 +9,16 @@ import { test, expect } from '@playwright/test'
 import { mockApi, MONITORS } from './support/monitorMocks.js'
 import { GATE_VIEWPORTS, expectLayout, expectInViewport, json } from './support/gateChecks.js'
 
+/**
+ * Sertifika listesi OKUNDU ve boş (yanıtta `timestamp` var — App ilk yüklemeyi ancak onunla bitmiş sayar; ortak sahte
+ * gövdede yok, liste "yükleniyor"da kalırdı). Pasif liste ortak sahtede `[]` (okundu) — eylemli boş durum yalnız ikisi de
+ * okunup boşsa çıkar.
+ */
+async function mockEmptyCerts(page) {
+  await page.route((u) => new URL(u).pathname === '/api/certificates', (route) =>
+    route.fulfill(json({ success: true, data: [], timestamp: new Date().toISOString() })))
+}
+
 /** Sertifika Panosu açık (sertifika yok): eylemli boş durum ya da başlıktaki sayı. */
 const DASH_READY = '[data-slot="dash-empty"], [data-slot="dash-cert-count"]'
 
@@ -141,6 +151,7 @@ for (const vp of GATE_VIEWPORTS) {
     test('boş Sertifika Panosu + tek seferlik açılış önerisi: kabul tercihi yazar, Şimdi aç götürür', async ({ page }) => {
       test.setTimeout(120_000)
       await mockApi(page)
+      await mockEmptyCerts(page)
       const tourPosts = []
       const prefPuts = []
       await page.route((u) => new URL(u).pathname.startsWith('/api/'), async (route) => {
@@ -175,6 +186,7 @@ for (const vp of GATE_VIEWPORTS) {
     test('açılış önerisi reddedilince bir daha gösterilmez; izleme sayısı okunamadıysa hiç çıkmaz', async ({ page }) => {
       test.setTimeout(120_000)
       await mockApi(page)
+      await mockEmptyCerts(page)
       let tour = { status: 'dismissed', version: 99 }
       let overviewFails = false
       await page.route((u) => new URL(u).pathname.startsWith('/api/'), async (route) => {
@@ -223,7 +235,7 @@ for (const vp of GATE_VIEWPORTS) {
       await helpItem.focus()
       await page.keyboard.press('Enter')
       const title = page.locator('h1[data-slot="page-title"]')
-      await expect(title).toHaveText(/Yardım|Help/, { timeout: 30_000 })
+      await expect(title).toHaveText(/Kılavuz|Guide|Yardım|Help/, { timeout: 30_000 })
       await expect(title).toBeFocused()
       // Fare: odak oynamaz
       const dashItem = page.locator('[data-tour="nav-tab-dashboard"]')
