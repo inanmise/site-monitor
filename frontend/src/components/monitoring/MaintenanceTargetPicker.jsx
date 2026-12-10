@@ -151,15 +151,15 @@ export default function MaintenanceTargetPicker({ options = [], value = [], onCh
         ) : (
           <>
             {chips.map((o) => (
-              <Badge key={o.value} variant="outline" data-slot="mtp-chip" className="gap-1 py-0.5 pr-1 pl-2 font-normal">
+              <Badge key={o.value} variant="outline" data-slot="mtp-chip" className="gap-1 py-0.5 pr-1 pl-2 font-normal pointer-coarse:overflow-visible">
                 <b className="font-semibold text-muted-foreground">{label(o.type)}</b> {o.name || o.target || o.value}
                 <Button type="button" variant="ghost" size="icon-xs"
-                  className="size-4 rounded-full text-muted-foreground hover:text-destructive"
+                  className="relative size-4 rounded-full text-muted-foreground hover:text-destructive pointer-coarse:after:absolute pointer-coarse:after:-inset-3"
                   aria-label={t('mtp.remove', o.name || o.target || o.value)}
                   onClick={() => toggle(o.value)}><X size={11} aria-hidden="true" /></Button>
               </Badge>
             ))}
-            <Button type="button" variant="link" size="xs" className="h-auto px-1 text-xs" onClick={() => emit(new Set())}>{t('mtp.clearAll')}</Button>
+            <Button type="button" variant="link" size="xs" className="h-auto px-1 text-xs pointer-coarse:h-10" onClick={() => emit(new Set())}>{t('mtp.clearAll')}</Button>
           </>
         )}
       </div>

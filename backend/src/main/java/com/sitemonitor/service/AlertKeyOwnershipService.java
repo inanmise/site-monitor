@@ -91,7 +91,12 @@ public class AlertKeyOwnershipService {
     }
 
     /** Bir anahtarı taşıyan izleme / envanter satırı (İ1 madde 1 — "bu hedefteki şu izlemeler de susacak" listesi). */
-    public record KeyMonitor(String key, String type, Long id, String name, Long teamId) {}
+    public record KeyMonitor(String key, String type, Long id, String name, Long teamId, Boolean active) {
+        /** Etkinlik bilgisi olmadan (eski çağıranlar / testler) — {@code active} bilinmiyor. */
+        public KeyMonitor(String key, String type, Long id, String name, Long teamId) {
+            this(key, type, id, name, teamId, null);
+        }
+    }
 
     /**
      * Anahtarları taşıyan izleme satırları + sertifika envanteri ({@code type = "cert"}) — {@link #ownerTeams} ile AYNI tablolar ve
@@ -106,19 +111,19 @@ public class AlertKeyOwnershipService {
         String in = String.join(",", Collections.nCopies(distinct.size(), "?"));
         Object[] args = distinct.toArray();
         Map<String, Long> invSy = new HashMap<>();
-        jdbc.query("SELECT id, domain, team_id, ug_team_id FROM certificate_inventory"
+        jdbc.query("SELECT id, domain, team_id, ug_team_id, active FROM certificate_inventory"
                 + " WHERE deleted_at IS NULL AND domain IN (" + in + ") ORDER BY id", rs -> {
             String key = rs.getString("domain");
             Long sy = longOrNull(rs, "team_id"), ug = longOrNull(rs, "ug_team_id");
             Long owner = sy != null ? sy : ug;
             invSy.putIfAbsent(key, owner);
-            if (out.size() < max) out.add(new KeyMonitor(key, "cert", longOrNull(rs, "id"), key, owner));
+            if (out.size() < max) out.add(new KeyMonitor(key, "cert", longOrNull(rs, "id"), key, owner, boolOrNull(rs, "active")));
         }, args);
         for (Map.Entry<String, GlobalSearchService.Kind> e : GlobalSearchService.MONITOR_KINDS.entrySet()) {
             if (out.size() >= max) break;
             GlobalSearchService.Kind k = e.getValue();
             boolean dual = "port".equals(e.getKey()) || "dns".equals(e.getKey());
-            String sql = "SELECT id, name, " + k.targetCol() + " AS target, team_id" + (dual ? ", standalone" : "")
+            String sql = "SELECT id, name, " + k.targetCol() + " AS target, team_id, active" + (dual ? ", standalone" : "")
                     + " FROM " + k.table() + " WHERE " + k.targetCol() + " IN (" + in + ")"
                     + (k.liveFilter() != null ? " AND " + k.liveFilter() : "") + " ORDER BY id";
             String type = e.getKey();
@@ -127,10 +132,15 @@ public class AlertKeyOwnershipService {
                 String key = rs.getString("target");
                 Long team = longOrNull(rs, "team_id");
                 if (dual && !rs.getBoolean("standalone") && invSy.containsKey(key)) team = invSy.get(key);
-                out.add(new KeyMonitor(key, type, longOrNull(rs, "id"), rs.getString("name"), team));
+                out.add(new KeyMonitor(key, type, longOrNull(rs, "id"), rs.getString("name"), team, boolOrNull(rs, "active")));
             }, args);
         }
         return out;
+    }
+
+    private static Boolean boolOrNull(ResultSet rs, String col) throws SQLException {
+        boolean v = rs.getBoolean(col);
+        return rs.wasNull() ? null : v;
     }
 
     private static Long longOrNull(ResultSet rs, String col) throws SQLException {

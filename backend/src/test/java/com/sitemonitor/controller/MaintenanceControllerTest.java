@@ -38,6 +38,7 @@ class MaintenanceControllerTest {
     @MockitoBean UserService userService;
     @MockitoBean AuthController authController;
     @MockitoBean com.sitemonitor.service.HttpMetricsService httpMetricsService;
+    @MockitoBean com.sitemonitor.repository.MaintenanceEndCheckRepository endChecks;
 
     private MockHttpSession session() {
         MockHttpSession s = new MockHttpSession();
@@ -645,5 +646,75 @@ class MaintenanceControllerTest {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static org.mockito.ArgumentCaptor<java.util.Map<String, Object>> mapCaptor() {
         return (org.mockito.ArgumentCaptor) org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+    }
+
+    // ── İ2 §10: bitişte doğrulama + özet ────────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("İ2 §10: 'tüm izlemeler' penceresinde bitişte doğrulama → 400 alan hatası verifyAtEnd, kayıt yok")
+    void verifyAtEnd_allMonitors_400() throws Exception {
+        mvc.perform(post("/api/monitoring/maintenance").session(session()).contentType("application/json")
+                        .content("{\"name\":\"Bakım\",\"startAt\":\"2026-05-01T02:00:00\",\"durationMinutes\":60,"
+                                + "\"recurrence\":\"NONE\",\"allMonitors\":true,\"verifyAtEnd\":true}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                .andExpect(jsonPath("$.field").value("verifyAtEnd"));
+        verify(repo, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("İ2 §10: hedefli pencerede açılır, DTO verify_at_end taşır; kapalı seçilirse NULL yazılır (bugünkü kayıt)")
+    void verifyAtEnd_storedAndOffIsNull() throws Exception {
+        saveEchoes();
+        owners(java.util.Map.of("a.example.com", java.util.Set.of(5L)));
+        mvc.perform(post("/api/monitoring/maintenance").session(session()).contentType("application/json")
+                        .content("{\"name\":\"A\",\"startAt\":\"2026-05-01T02:00:00\",\"durationMinutes\":60,\"verifyAtEnd\":true,"
+                                + "\"targets\":" + targetsBody("a.example.com") + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.verify_at_end").value(true));
+        org.assertj.core.api.Assertions.assertThat(captureSaved().getVerifyAtEnd()).isTrue();
+        clearInvocations(repo);
+        saveEchoes();
+        mvc.perform(post("/api/monitoring/maintenance").session(session()).contentType("application/json")
+                        .content("{\"name\":\"B\",\"startAt\":\"2026-05-01T02:00:00\",\"durationMinutes\":60,\"verifyAtEnd\":false,"
+                                + "\"targets\":" + targetsBody("a.example.com") + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.verify_at_end").value(false));
+        org.assertj.core.api.Assertions.assertThat(captureSaved().getVerifyAtEnd()).isNull();
+    }
+
+    @Test
+    @DisplayName("İ2 §10: liste son doğrulamayı taşır; okunamazsa last_verify_error (\"doğrulama yok\" denmez); kapalı pencerede sorgu yok")
+    void list_lastVerify() throws Exception {
+        MaintenanceWindow w = win();
+        w.setVerifyAtEnd(true);
+        MaintenanceWindow plain = win();
+        plain.setId(2L);
+        when(repo.findAllByOrderByStartAtDesc()).thenReturn(List.of(w, plain));
+        when(maintenanceService.computeStatus(any(), any())).thenReturn("ended");
+        com.sitemonitor.model.MaintenanceEndCheck c = new com.sitemonitor.model.MaintenanceEndCheck();
+        c.setWindowId(1L);
+        c.setState("SENT");
+        c.setOccurrenceEnd("2026-01-01T11:00:00");
+        c.setCounts("t=3;h=3;f=0;u=0;a=-1");
+        when(endChecks.findForWindows(List.of(1L))).thenReturn(List.of(c));
+        mvc.perform(get("/api/monitoring/maintenance").session(session()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].verify_at_end").value(true))
+                .andExpect(jsonPath("$.data[0].last_verify.state").value("SENT"))
+                .andExpect(jsonPath("$.data[0].last_verify.counts.total").value(3))
+                .andExpect(jsonPath("$.data[0].last_verify.counts.healthy").value(3))
+                .andExpect(jsonPath("$.data[0].last_verify.counts.failing").value(0))
+                .andExpect(jsonPath("$.data[0].last_verify.counts.open_alarms").doesNotExist())
+                .andExpect(jsonPath("$.data[1].verify_at_end").value(false))
+                .andExpect(jsonPath("$.data[1].last_verify").doesNotExist());
+        when(endChecks.findForWindows(any())).thenThrow(new IllegalStateException("db"));
+        mvc.perform(get("/api/monitoring/maintenance").session(session()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].last_verify_error").value(true));
+        when(repo.findAllByOrderByStartAtDesc()).thenReturn(List.of(plain));
+        clearInvocations(endChecks);
+        mvc.perform(get("/api/monitoring/maintenance").session(session())).andExpect(status().isOk());
+        verify(endChecks, never()).findForWindows(any());
     }
 }

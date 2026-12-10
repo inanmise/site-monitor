@@ -10,6 +10,7 @@ import { useCoarsePointer } from '../../hooks/useCoarsePointer.js'
 import { Spinner } from '../ui/Progress.jsx'
 import NocStatus from '../noc/NocStatus.jsx'
 import FavoriteToggle from './FavoriteToggle.jsx'
+import { PausePlanNote } from './pause/TimedPauseAction.jsx'
 import { cn } from '@/lib/utils'
 
 /**
@@ -278,12 +279,14 @@ export function MonitorMetric({ value, label, hint, valueClassName, className })
  */
 export function MonitorCardFooter({ actions, className, children }) {
   const t = useT()
-  const { inactive } = useMonitorCard()
+  const { inactive, noc } = useMonitorCard()
   const hasTime = children != null && children !== '' && children !== false
   return (
     <CardFooter className={cn('min-w-0 flex-wrap justify-between gap-x-2 gap-y-2 border-t px-0 pt-2 text-[11px] text-muted-foreground max-sm:text-xs [.border-t]:pt-2', className)}>
       <span className="flex min-w-0 items-center gap-2">
         {inactive && <MonitorPausedBadge />}
+        {/* Süreli duraklatma (İ2 §7): otomatik devam anı — plan yoksa / okunamazsa hiçbir şey çizilmez */}
+        {inactive && noc?.monitor?.id != null && <PausePlanNote type={noc.type} id={noc.monitor.id} />}
         {hasTime && (
           <span data-slot="monitor-card-time" className="flex min-w-0 items-center gap-1">
             <Clock aria-hidden="true" className="size-3 shrink-0" />

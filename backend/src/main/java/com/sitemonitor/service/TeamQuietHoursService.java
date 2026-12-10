@@ -145,6 +145,31 @@ public class TeamQuietHoursService {
     }
 
     /**
+     * Otomatik seviye yükseltme kapısı (İ2 §8, 2026-12-03 inceleme): bu seviyedeki alarm bu takım için ŞU AN pencerede
+     * erteleniyor mu ({@link Hold#inWindow}) ya da en son ertelenen pencere {@code since} anından SONRA mı bitti
+     * ({@link Hold#endedAt}) — yükseltme sessiz saati delmesin, onaysız süre pencere bitişinden sayılsın. Takımda pencere
+     * yok / seviye ertelenmiyor / okunamadı → {@code null} (bugünkü davranış).
+     */
+    public Hold raiseHold(Long teamId, String level, Instant now, Instant since) {
+        if (teamId == null || now == null) return null;
+        try {
+            QuietHours q = configured().get(teamId);
+            if (q == null || !q.defers(level)) return null;
+            QuietHours.Occurrence occ = q.occurrenceAt(now);
+            if (occ != null) return new Hold(true, occ.endInstant());
+            Instant last = q.lastEndBefore(now);
+            if (last != null && since != null && last.isAfter(since)) return new Hold(false, last);
+            return null;
+        } catch (Exception e) {
+            log.debug("Sessiz saat yükseltme kararı verilemedi (takım {}): {}", teamId, e.getMessage());
+            return null;
+        }
+    }
+
+    /** {@link #raiseHold} sonucu: pencere içinde mi, ve ilgili pencerenin bitişi. */
+    public record Hold(boolean inWindow, Instant endedAt) {}
+
+    /**
      * Fırtına üyesinin BİREYSEL push'u (2026-10-03) ŞİMDİ takımın sessiz saatine mi düşüyor? {@code EscalationService}
      * e-posta hunisinin push kuralının tek takımlık eşi: ertelenebilir tetik ({@link #DEFERRABLE_TRIGGERS}) + takımda
      * pencere tanımlı + seviye ertelenir + şu an pencerede. Özet kaydı YAZMAZ — fırtınada e-postayı fırtına postası taşır;

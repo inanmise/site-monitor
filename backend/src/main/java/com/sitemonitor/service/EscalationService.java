@@ -269,6 +269,16 @@ public class EscalationService {
         this.forwardRepo = repo;
     }
 
+    /**
+     * Titreşim freni (İ2 §14) — isteğe bağlı; yokken (elle kurulan testler) ya da ayar kapalıyken açılış ve kapanış
+     * bugünkü gibi (karar sorgusu yapılmaz).
+     */
+    @Autowired(required = false)
+    private com.sitemonitor.service.noise.FlapBrake flapBrake;
+
+    /** Test dikişi. */
+    void setFlapBrake(com.sitemonitor.service.noise.FlapBrake flapBrake) { this.flapBrake = flapBrake; }
+
     /** Bildirim günlüğü alıcı rolü — iletimle giden (ayrı) posta satırı. */
     public static final String ROLE_FORWARD = "FORWARD";
     /** İletim postasının adresleri sahip / önceki iletim postasında zaten vardı — ikinci posta gönderilmedi (karar satırı). */
@@ -345,6 +355,19 @@ public class EscalationService {
             return systemMaintenance.notificationsMuted();
         } catch (Exception e) {
             return false;   // durum okunamazsa bildirim bugünkü gibi gider (sessiz kayıp yok)
+        }
+    }
+
+    /**
+     * Susturma sürüyor YA DA bitip telafisi bekleniyor mu (İ2 inceleme 2026-12-03 ORTA-3) — {@link SystemMaintenanceService#notificationsHeld}.
+     * Otomatik yükseltme ve İ2 işleri bunu bekler; okunamazsa false (bugünkü gibi gider).
+     */
+    private boolean systemMaintenanceHeld(String trigger) {
+        if (systemMaintenance == null || TRIGGER_MANUAL.equals(trigger)) return false;
+        try {
+            return systemMaintenance.notificationsHeld();
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -1823,6 +1846,230 @@ public class EscalationService {
         releaseReAlert(id, claimedAt, previousReAlertAt);
     }
 
+    // ── Otomatik seviye yükseltme (İ2 §8, 2026-12-03; VARSAYILAN KAPALI) ────────────────────────────────────────
+
+    /** Bildirim günlüğü tetiği (karar satırları) — KALICI. Yükseltme bildiriminin kendisi {@code ESCALATION} tetiğiyle gider. */
+    public static final String TRIGGER_AUTO_RAISE = "AUTO_RAISE";
+    /** Yükseltme e-postasının konu öneki. */
+    static final String AUTO_RAISE_SUBJECT_PREFIX = "[OTOMATİK YÜKSELTME] ";
+    /** Bir turda bakılan en çok aday (dakikada bir; kalan sonraki turda, imleçle). */
+    static final int AUTO_RAISE_BATCH = 100;
+    static final String STATUS_AUTO_RAISE_STORM =
+            "SKIPPED: otomatik yükseltme — alarm aktif fırtına üyesi, bildirimi fırtına yönetiyor";
+    static final String STATUS_AUTO_RAISE_MAINTENANCE =
+            "SKIPPED: otomatik yükseltme — bakım penceresi, seviye yükseltilmedi";
+    static final String STATUS_AUTO_RAISE_OWNERLESS =
+            "SKIPPED: otomatik yükseltme — sahipsiz alarm (takım yok), seviye yükseltilmedi";
+    static final String STATUS_AUTO_RAISE_MUTED =
+            "SKIPPED: otomatik yükseltme — sistem bakımı susturması (ya da telafisi) sürüyor, bitince yükseltilir";
+    static final String STATUS_AUTO_RAISE_QUIET =
+            "SKIPPED: otomatik yükseltme — takımın sessiz saati, alarmın seviyesi pencerede erteleniyor; onaysız süre pencere bitişinden sayılır";
+    /**
+     * Yükseltme sahiplenmesi: damga + seviye tek koşullu yazımda ({@link #SQL_ESCALATION_CLAIM} gibi) ve alarm hâlâ ONAYSIZ —
+     * arada onaylanan alarm yükseltilmez. Görülen damga koşula girer: iki pod / sweep terfisi / günlük yeniden uyarı aynı anda
+     * sahiplenemez.
+     */
+    static final String SQL_AUTO_RAISE_CLAIM = "UPDATE alert_events SET last_re_alert_at = ?, alert_level = ? "
+            + "WHERE id = ? AND resolved = FALSE AND (acknowledged IS NULL OR acknowledged = FALSE) "
+            + "AND last_re_alert_at = ? AND alert_level = ?";
+
+    /** Aday imleci (pod belleği; createdAt + id). Liste sonunda başa döner. */
+    private volatile String autoRaiseCursorTs = "";
+    private volatile long autoRaiseCursorId = 0L;
+
+    /** Tur sonucu (testler ve günlük için). */
+    public record AutoRaiseResult(int raised, int skipped, int candidates) {
+        static final AutoRaiseResult OFF = new AutoRaiseResult(0, 0, 0);
+    }
+
+    /**
+     * Uzayan kesinti alarmının seviyesini yükseltir (İ2 §8): ayarlı dakika ({@code site.monitor.alerts.auto-raise.minutes})
+     * boyunca ONAYSIZ açık kalan kesinti alarmı ({@link #DOWN_ALERT_TYPES}) ayarlı seviyeye ({@code …auto-raise.level}, HIGH /
+     * KRİTİK) yükselir ve yeni seviyenin alıcılarına ({@code ESCALATION} tetiği, konu öneki {@link #AUTO_RAISE_SUBJECT_PREFIX})
+     * bildirilir — sweep terfisiyle aynı kurallar: sahiplenme önce, gönderim düşerse terfi geri alınır.
+     *
+     * <ul>
+     *   <li>Ayar kapalı (0) → sorgu yok, hiçbir şey yazılmaz.</li>
+     *   <li>İlk bildirimi henüz tamamlanmamış (damga NULL) ya da titreşim freninin kararlılık beklemesindeki alarm adaya
+     *       alınmaz.</li>
+     *   <li>Aktif fırtına üyesi, bakım penceresindeki, sahipsiz alarm ve sistem bakımı susturması: yükseltme yok; her biri
+     *       alarm başına BİR KEZ {@code AUTO_RAISE} karar satırı bırakır (koşul sürerse tekrar yazılmaz).</li>
+     *   <li>Kümede tek pod ({@code AutoRaiseJob}, {@code scheduler_lock}); sahiplenme veritabanında — sweep terfisi ya da
+     *       günlük yeniden uyarıyla yarışta tek kazanan.</li>
+     * </ul>
+     */
+    public AutoRaiseResult autoRaiseDue(Instant now) {
+        com.sitemonitor.service.noise.AlertNoiseSettings.Config cfg =
+                com.sitemonitor.service.noise.AlertNoiseSettings.read(appSettings);
+        if (!cfg.raiseEnabled()) return AutoRaiseResult.OFF;
+        String targetLevel = cfg.raiseLevel();
+        List<String> lower = "CRITICAL".equals(targetLevel) ? List.of("WARNING", "HIGH") : List.of("WARNING");
+        String before = ISO.format(now.minus(cfg.raiseMinutes(), ChronoUnit.MINUTES));
+        List<AlertEvent> page = alertEventRepo.findAutoRaiseCandidates(DOWN_ALERT_TYPES, lower, before,
+                autoRaiseCursorTs, autoRaiseCursorId, org.springframework.data.domain.PageRequest.of(0, AUTO_RAISE_BATCH));
+        if (page.size() < AUTO_RAISE_BATCH) {
+            autoRaiseCursorTs = "";
+            autoRaiseCursorId = 0L;
+        } else {
+            AlertEvent last = page.get(page.size() - 1);
+            autoRaiseCursorTs = last.getCreatedAt() == null ? "" : last.getCreatedAt();
+            autoRaiseCursorId = last.getId() == null ? 0L : last.getId();
+        }
+        int raised = 0, skipped = 0;
+        // Susturma sürerken DE telafisi beklenirken yükseltme yok (inceleme 2026-12-03 ORTA-3): telafi bakımda ertelenen
+        // ilk bildirimleri gönderecek — yükseltme ondan önce giderse takım ilk duyduğunu "otomatik yükseltme" diye duyardı.
+        boolean muted = systemMaintenanceHeld(TRIGGER_AUTO_RAISE);
+        for (AlertEvent ev : page) {
+            try {
+                switch (autoRaiseOne(ev, targetLevel, cfg.raiseMinutes(), muted, now, before)) {
+                    case RAISED -> raised++;
+                    case SKIPPED -> skipped++;
+                    default -> { }
+                }
+            } catch (RuntimeException e) {
+                log.warn("Otomatik seviye yükseltme alarm #{} için yapılamadı (sonraki turda yeniden): {}", ev.getId(), e.toString());
+            }
+        }
+        if (raised > 0) log.info("Otomatik seviye yükseltme: {} alarm {} seviyesine yükseltildi", raised, targetLevel);
+        return new AutoRaiseResult(raised, skipped, page.size());
+    }
+
+    enum RaiseOutcome { RAISED, SKIPPED, NONE }
+
+    RaiseOutcome autoRaiseOne(AlertEvent ev, String targetLevel, int minutes, boolean muted, Instant now, String before) {
+        if (ev == null || ev.getId() == null || ev.getLastReAlertAt() == null) return RaiseOutcome.NONE;
+        if (ev.getFlapHealthySince() != null) return RaiseOutcome.NONE;   // titreşim freni: sağlıklı, kararlılık bekliyor
+        if (levelValue(targetLevel) <= levelValue(ev.getAlertLevel())) return RaiseOutcome.NONE;
+        // Son bildirim (yeniden uyarı / terfi / onay süresi dolumu damgası) N dakikadan eski olmalı (inceleme 2026-12-03 ORTA-2):
+        // süresi dolan onayın hatırlatmasından bir dakika sonra ESCALATION gitmesin. Sorgu da süzer; bu satır yarış payıdır.
+        if (before != null && ev.getLastReAlertAt().compareTo(before) > 0) return RaiseOutcome.NONE;
+        Long id = ev.getId();
+        // Onayın düştüğü an da N dakikadan eski olmalı: hatırlatma gitmediyse (fırtına / bakım / susturma) damga eskisine
+        // döner ama karar satırı onay süresinin dolduğu anı taşır.
+        if (before != null && ackExpiredSince(id, before)) return RaiseOutcome.NONE;
+        String domain = ev.getDomain();
+        String subject = AUTO_RAISE_SUBJECT_PREFIX + (domain == null ? "#" + id : domain);
+        boolean standalone = isStandaloneMon(ev.getAlertType()) || isStandaloneEvent(ev);
+        Long sy, ug;
+        if (standalone) {
+            sy = ev.getTeamId();
+            ug = null;
+        } else {
+            ReNotifyTargets t = resolveReNotifyTargets(ev);
+            sy = t.domainTeamId();
+            ug = t.ugTeamId();
+        }
+        if (sy == null && ug == null) return autoRaiseSkip(ev, subject, STATUS_AUTO_RAISE_OWNERLESS);
+        if (ev.getStormId() != null && stormService != null && stormService.isActive(ev.getStormId())) {
+            return autoRaiseSkip(ev, subject, STATUS_AUTO_RAISE_STORM);
+        }
+        if (domain != null && maintenanceService != null && maintenanceService.isUnderMaintenance(domain)) {
+            return autoRaiseSkip(ev, subject, STATUS_AUTO_RAISE_MAINTENANCE);
+        }
+        if (muted) return autoRaiseSkip(ev, subject, STATUS_AUTO_RAISE_MUTED);
+        // Takım sessiz saati (inceleme 2026-12-03 YÜKSEK-1): alarmın ÖZGÜN seviyesi bir sahip takımın penceresinde
+        // erteleniyorsa yükseltme yok — yükseltilmiş (KRİTİK) bildirim sessiz saati delerdi. Pencere bittiyse onaysız süre
+        // pencere bitişinden sayılır (N dakika dolmadan yükseltilmez).
+        RaiseOutcome quiet = autoRaiseQuietHold(ev, subject, sy, ug, now, before);
+        if (quiet != null) return quiet;
+
+        String fromLevel = ev.getAlertLevel();
+        String seenStamp = ev.getLastReAlertAt();
+        String claimAt = now();
+        EscalationUndo undo = EscalationUndo.of(ev);
+        if (!claimAutoRaise(id, seenStamp, fromLevel, targetLevel, claimAt)) return RaiseOutcome.NONE;
+        List<EscalationContact> contacts = List.of();
+        String message;
+        try {
+            ReNotifyContent c = reNotifyContent(ev, domain, targetLevel, ev.getAlertType(), ev.getDaysRemaining());
+            message = (c.message() == null ? "" : c.message()) + autoRaiseSentence(minutes, targetLevel);
+            ev.setAlertLevel(targetLevel);
+            ev.setMessage(message);
+            ev.setLastReAlertAt(claimAt);
+            persist(ev, "alertLevel", "message", "lastReAlertAt");
+            contacts = teamOnly(standalone, targetLevel) ? List.of() : recipientsNow(targetLevel, sy, ug, id);
+            sendCombinedAlert(sy, ug, contacts, domain, targetLevel, ev.getAlertType(), message, AUTO_RAISE_SUBJECT_PREFIX, id,
+                    "ESCALATION", c.days(), c.context());
+        } catch (RuntimeException ex) {
+            revertEscalation(ev, undo, claimAt, ex);   // sonraki tur yeniden dener
+            throw ex;
+        }
+        noteAlert(ev, ActivityLogService.ACTION_ALERT_ESCALATED, targetLevel, contextMonitorId(ev), ActivityLogService.SYSTEM_ACTOR,
+                fromLevel + " → " + targetLevel + " (otomatik: " + minutes + " dk onaysız)",
+                ActivityLogService.AlertInfo.escalated(fromLevel));
+        ev.setNotifiedContacts(serializeContacts(contacts));
+        ev.setLastReAlertAt(claimAt);
+        persist(ev, AlertEventFieldWriter.NOTIFIED);
+        log.warn("⬆ Otomatik yükseltme: {} [{}] {} → {} ({} dk onaysız) — bildirim gönderildi", SecretMask.logUrl(domain), ev.getAlertType(),
+                fromLevel, targetLevel, minutes);
+        return RaiseOutcome.RAISED;
+    }
+
+    /** Yükseltme iletisinin eki (e-posta + Alarm Geçmişi). */
+    static String autoRaiseSentence(int minutes, String targetLevel) {
+        String word = "CRITICAL".equals(targetLevel) ? "KRİTİK" : "YÜKSEK";
+        return " — " + minutes + " dakikadır onaylanmadığı için seviye otomatik olarak " + word + " seviyesine yükseltildi.";
+    }
+
+    /**
+     * Sessiz saat kapısı: SY ya da UG takımının penceresi alarmın özgün seviyesini ŞU AN erteliyorsa {@code SKIPPED} (iz bir
+     * kez), pencere {@code before} anından sonra bittiyse {@code NONE} (henüz zamanı gelmedi), aksi hâlde {@code null}.
+     */
+    private RaiseOutcome autoRaiseQuietHold(AlertEvent ev, String subject, Long sy, Long ug, Instant now, String before) {
+        if (quietHours == null || now == null) return null;
+        Instant since = parseIsoOrNull(before);
+        boolean waiting = false;
+        for (Long team : new LinkedHashSet<>(Arrays.asList(sy, ug))) {
+            if (team == null || !quietHours.isConfigured(team)) continue;
+            TeamQuietHoursService.Hold h = quietHours.raiseHold(team, ev.getAlertLevel(), now, since);
+            if (h == null) continue;
+            if (h.inWindow()) return autoRaiseSkip(ev, subject, STATUS_AUTO_RAISE_QUIET);
+            waiting = true;
+        }
+        return waiting ? RaiseOutcome.NONE : null;
+    }
+
+    /** Bu alarmın onay süresi {@code since} anından sonra mı doldu (onay süresi dolumunun her kararı bir günlük satırı bırakır)? */
+    private boolean ackExpiredSince(Long id, String since) {
+        try {
+            return notificationLogRepo.existsByAlertEventIdAndTriggerAndSentAtGreaterThanEqual(id, TRIGGER_ACK_EXPIRED, since);
+        } catch (RuntimeException e) {
+            return true;   // okunamadı: bu tur yükseltme yok (yanlış uyandırma, gecikmeden kötüdür)
+        }
+    }
+
+    private static Instant parseIsoOrNull(String iso) {
+        if (iso == null || iso.isBlank()) return null;
+        try {
+            return java.time.LocalDateTime.parse(iso.length() > 19 ? iso.substring(0, 19) : iso).toInstant(ZoneOffset.UTC);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Atlanan yükseltmenin izi — alarm × durum başına BİR KEZ (koşul sürdükçe her tur yeni satır yazılmaz). */
+    private RaiseOutcome autoRaiseSkip(AlertEvent ev, String subject, String status) {
+        try {
+            if (!notificationLogRepo.existsByAlertEventIdAndTriggerAndEmailStatus(ev.getId(), TRIGGER_AUTO_RAISE, status)) {
+                saveLog(ev.getId(), "-", "", subject, "", status, "SKIPPED", TRIGGER_AUTO_RAISE);
+            }
+        } catch (RuntimeException e) {
+            log.debug("Otomatik yükseltme karar satırı yazılamadı (olay {}): {}", ev.getId(), e.toString());
+        }
+        return RaiseOutcome.SKIPPED;
+    }
+
+    boolean claimAutoRaise(Long id, String seenStamp, String seenLevel, String newLevel, String at) {
+        if (jdbcTemplate == null || id == null) return true;
+        if (seenStamp == null || seenLevel == null) return false;
+        try {
+            return jdbcTemplate.update(SQL_AUTO_RAISE_CLAIM, at, newLevel, id, seenStamp, seenLevel) == 1;
+        } catch (Exception e) {
+            log.warn("Alarm #{} otomatik yükseltmesi sahiplenilemedi — sonraki tur yeniden dener: {}", id, e.getMessage());
+            return false;
+        }
+    }
+
     /**
      * E-posta alıcısı kalmayan elle gönderimde başka kanal kaldı mı (UIM-8 / K13): hariç tutulmamış bir kontak webhook'u ya da
      * onay penceresinin gösterdiği push önizlemesinde ({@link UserPushService#preview}) gidecek (PENDING) ve hariç tutulmamış
@@ -2058,6 +2305,24 @@ public class EscalationService {
         return saved;
     }
 
+    /**
+     * Bakımdaki çözüm kararı için "takıma açılış bildirimi gitti mi" satır kuralı: 7/24 (NOC) satırı takımın bildirimi değildir;
+     * İ2 karar satırları da sayılmaz (inceleme 2026-12-03 ŞÜPHELİ-5): otomatik yükseltmenin SKIPPED izi ({@code AUTO_RAISE})
+     * ve kimseye ulaşmayan alarm ağı (lider / nöbetçi — takım değil). Titreşim özeti yalnız alarmı listeleyip teslim
+     * edildiyse sayılır.
+     */
+    static boolean countsAsTeamOpeningNotice(NotificationLog n) {
+        if (n == null || "NOC".equals(n.getRecipientRole())) return false;
+        String trigger = n.getTrigger();
+        if (TRIGGER_AUTO_RAISE.equals(trigger) || com.sitemonitor.service.noise.UnreachedAlertNet.TRIGGER.equals(trigger)) return false;
+        if (com.sitemonitor.service.noise.FlapDigestJob.TRIGGER.equals(trigger)) {
+            String es = n.getEmailStatus();
+            return es != null && (es.startsWith("SENT") || es.startsWith("QUEUED"))
+                    && !es.contains(com.sitemonitor.service.noise.FlapDigestJob.UNLISTED_MARK);
+        }
+        return true;
+    }
+
     private void resolveOpenAlertsForDomain(String domain, Collection<String> types) {
         // Bakım penceresinde recovery: alarm kapanır ama çözüm e-postası GÖNDERİLMEZ (tam sessizlik).
         //
@@ -2074,7 +2339,7 @@ public class EscalationService {
                 // 7/24 (NOC) satırı TAKIMIN bildirimi değildir: yalnız NOC'a gitmiş bir açılış için takıma "ÇÖZÜLDÜ"
                 // gönderilirse takım, hiç almadığı bir alarmın kapanışını alırdı (NOC çözümü kendi yolundan gider).
                 if (e.getId() != null && notificationLogRepo.findByAlertEventIdOrderBySentAtDesc(e.getId()).stream()
-                        .anyMatch(n -> !"NOC".equals(n.getRecipientRole())))
+                        .anyMatch(EscalationService::countsAsTeamOpeningNotice))
                     notified.add(e.getAlertType());
             }
             if (!notified.isEmpty()) {
@@ -2100,6 +2365,9 @@ public class EscalationService {
             // Fırtına üyesi kararı KAPANIŞTAN ÖNCE ve TEK sefer (2026-10-21, MP-07): kalıcı çözüm işareti yalnız bireysel çözüm
             // postası gidecekse yazılır; karar kapanıştan sonra yeniden verilseydi arada kapanan fırtına işaretli ama
             // gönderilmeyen satır bırakır, süpürücü üyeye bireysel posta atardı.
+            // TİTREŞİM FRENİ kapanış bekletmesi (İ2 §14): frenlenen alarm "kararlılık" süresi boyunca kesintisiz sağlıklı
+            // kalmadan kapanmaz (frenlenmemiş alarm ve kapalı ayar → bugünkü gibi, sorgu yok).
+            if (flapBrake != null && flapBrake.holdClose(event)) continue;
             boolean stormMember = event.getStormId() != null && stormService.isActive(event.getStormId());
             // Kapanış anı TEK: koşullu kapanışın yazdığı değer bellekteki kopyayla aynı (R2b · F — sonradan bütün varlık
             // kaydedilmediği için ikinci bir now() satıra hiç yazılmaz).
@@ -2557,17 +2825,42 @@ public class EscalationService {
                                 joinedStorm, domain, alertType);
                     }
                 } else {
+                    // TİTREŞİM FRENİ (İ2 §14, varsayılan KAPALI): karar veritabanındaki açılış sayımından. Kapalıyken / eşik
+                    // altında NONE → aşağıdaki gönderim bayt bayt bugünkü gibi. SUPPRESSED: tek tek bildirim yok, karar satırı
+                    // + damga (sonraki tur "ilk bildirim yarım kaldı" sanmasın); saatlik özet FlapDigestJob'dan.
+                    com.sitemonitor.service.noise.FlapBrake.Verdict flap = flapBrake != null ? flapBrake.decide(event) : null;
+                    boolean flapNotice = flap != null && flap.decision() == com.sitemonitor.service.noise.FlapBrake.Decision.NOTICE;
+                    if (flap != null && flap.decision() == com.sitemonitor.service.noise.FlapBrake.Decision.SUPPRESSED) {
+                        flapBrake.record(event, flap.decision());
+                        recordFlapSuppression(event, domainTeamId, ugTeamId, flap);
+                        event.setLastReAlertAt(now());
+                        persist(event, "lastReAlertAt", "groupName");
+                        log.info("〰 Titreşim freni: {} [{}] — son {} saatte {}. açılış, tek tek bildirilmedi (saatlik özete girer)",
+                                SecretMask.logUrl(domain), alertType, flap.windowHours(), flap.openings());
+                        return;
+                    }
+                    String sendMessage = message;
+                    if (flapNotice) {
+                        flapBrake.record(event, flap.decision());
+                        sendMessage = message + com.sitemonitor.service.noise.FlapBrake.noticeSentence(flap);
+                    }
                     // Gecikmeli eskalasyon kişisi ilk bildirime girmez (yeni olay → sorgu yok; adım EscalationStepService'ten).
                     List<EscalationContact> contacts = teamOnly ? List.of()
                             : EscalationDelay.immediateOnly(getContactsForLevel(alertLevel, domainTeamId, ugTeamId));
                     sendCombinedAlert(domainTeamId, ugTeamId, contacts, domain, alertLevel, alertType,
-                            message, "", event.getId(), "INITIAL", null, outageContext);
+                            sendMessage, flapNotice ? com.sitemonitor.service.noise.FlapBrake.SUBJECT_PREFIX : "",
+                            event.getId(), "INITIAL", null, outageContext);
 
                     event.setNotifiedContacts(serializeContacts(contacts));
                     event.setLastReAlertAt(now());
                     // R2b · F: grup adı fırtına değerlendirmesinden (grup kipi); fırtına bağına DOKUNULMAZ (bu yol bağlamadı — eşzamanlı
                     // terfi bu olayı eş olarak bağlamış olabilir).
-                    persist(event, "notifiedContacts", "lastReAlertAt", "groupName");
+                    if (flapNotice) {
+                        event.setMessage(sendMessage);
+                        persist(event, "notifiedContacts", "lastReAlertAt", "groupName", "message");
+                    } else {
+                        persist(event, "notifiedContacts", "lastReAlertAt", "groupName");
+                    }
                     log.warn("🔴 İzleme alarmı oluşturuldu: {} [{}] {} — takım bilgilendirildi",
                             domain, alertType,
                             outageContext != null ? outageContext.getOrDefault("detail", "") : "");
@@ -3395,6 +3688,21 @@ public class EscalationService {
         if (event != null && systemMaintenanceMuted(trigger)) {
             recordSystemMaintenanceSuppression(event.getId(), event.getTeamId(), null, event.getDomain(),
                     event.getAlertLevel(), event.getAlertType(), trigger, "✅ " + event.getDomain() + " — sorun giderildi");
+            return;
+        }
+        // TİTREŞİM FRENİ (İ2 §14): açılışı tek tek bildirilmemiş (SUPPRESSED) ve sonra da hiçbir bildirimi teslim edilmemiş
+        // alarmın çözümü gönderilmez — takım hiç duymadığı alarmın "çözüldü"sünü almaz (sessiz saat kuralının eşi). Karar
+        // satırı yazılır; push simetrisi enqueueResolve'da (açılış push'u yoksa SKIPPED_NO_PRIOR).
+        // Saatlik özette AÇIK olarak listelenip takıma teslim edildiyse (inceleme 2026-12-03 ORTA-5) takım alarmı görmüştür:
+        // çözüm gider.
+        if (event != null && com.sitemonitor.service.noise.FlapBrake.SUPPRESSED.equals(event.getFlapBrake())
+                && !anyDeliveredNotification(event.getId()) && !flapDigestShowedOpen(event)) {
+            saveLog(event.getId(), "-", "", resolutionSubject(event), "", STATUS_FLAP_RESOLUTION_SKIPPED, "SKIPPED", trigger);
+            try {
+                userPushService.enqueueResolve(event, deserializeContext(event.getContextJson()), event.getTeamId());
+            } catch (Exception ex) {
+                log.warn("user-push çözüm tetiği atlandı (titreşim freni dalı): {}", ex.toString());
+            }
             return;
         }
         // 7/24 İzleme Ekibi: takımın çözüm e-postasından BAĞIMSIZ (aşağıdaki "alıcı yok / e-posta kapalı" erken
@@ -6020,6 +6328,85 @@ public class EscalationService {
             userPushService.recordSuppressed(event, PUSH_SKIPPED_STORM);
         } catch (Exception e) {
             log.warn("Fırtına devri push kararı yazılamadı (olay {}): {}", event.getId(), e.getMessage());
+        }
+    }
+
+    /** Titreşim freni karar satırının push karşılığı (alarm geçmişi push durumu {@code alh.push.status.SKIPPED_FLAP}). */
+    public static final String PUSH_SKIPPED_FLAP = "SKIPPED_FLAP";
+    /** Açılışı bildirilmemiş, sonra da hiçbir bildirimi teslim edilmemiş frenli alarmın çözüm karar satırı. */
+    static final String STATUS_FLAP_RESOLUTION_SKIPPED =
+            "SKIPPED: titreşim freni — açılışı tek tek bildirilmemişti, çözüm postası gönderilmedi (saatlik özette görünür)";
+
+    /**
+     * Titreşim freninin izi (İ2 §14): açılış tek tek bildirilmedi — bildirim günlüğüne {@code INITIAL} tetikli SKIPPED satırı
+     * ("never silent") ve push karar satırı {@link #PUSH_SKIPPED_FLAP}. Hata bildirim hattını etkilemez.
+     */
+    void recordFlapSuppression(AlertEvent event, Long syTeamId, Long ugTeamId,
+                               com.sitemonitor.service.noise.FlapBrake.Verdict flap) {
+        if (event == null || event.getId() == null) return;
+        try {
+            List<String> emails = collectTeamEmails(syTeamId, ugTeamId, event.getNotificationGroupId());
+            saveLog(event.getId(), ownerTeamNames(syTeamId, ugTeamId), String.join(", ", emails), "",
+                    event.getMessage() != null ? event.getMessage() : "",
+                    com.sitemonitor.service.noise.FlapBrake.suppressedStatus(flap), "SKIPPED", "INITIAL");
+        } catch (Exception e) {
+            log.warn("Titreşim freni izi günlüğe yazılamadı (olay {}): {}", event.getId(), e.getMessage());
+        }
+        try {
+            userPushService.recordSuppressed(event, PUSH_SKIPPED_FLAP);
+        } catch (Exception e) {
+            log.warn("Titreşim freni push kararı yazılamadı (olay {}): {}", event.getId(), e.getMessage());
+        }
+    }
+
+    /**
+     * Alarmın herhangi bir bildirimi TESLİM edildi mi (posta SENT / kuyrukta, webhook SENT; 7/24 dahil). Sahiplenme
+     * bildirimi ve ağ bildirimi takımın teslimi değildir. Okunamazsa "teslim edildi" sayılır (çözüm postası bugünkü gibi
+     * gider — kayıp değil, en kötü tekrar).
+     */
+    /**
+     * Takımın alarm teslimi SAYILMAYAN tetikler (çözüm kararı {@link #anyDeliveredNotification} için): sahiplenme bildirimi,
+     * kimseye ulaşmayan alarm ağı (lider / nöbetçi / yönetici — takım değil) ve saatlik titreşim özeti (özet, açılıştaki
+     * durumu zaten gösterir; tek tek çözüm postası freni boşa çıkarırdı).
+     */
+    static final Set<String> NOT_TEAM_DELIVERY_TRIGGERS = Set.of(TRIGGER_ACK_NOTICE, "UNREACHED_NET", "FLAP_DIGEST");
+
+    /**
+     * Frenli alarm saatlik titreşim özetinde AÇIK olarak listelenip takıma e-postayla teslim edildi mi (inceleme 2026-12-03
+     * ORTA-5): özet satırı SENT / kuyrukta, alarm e-posta tablosunda yer aldı ({@code FlapDigestJob#UNLISTED_MARK} yok) ve
+     * özet alarm kapanmadan önce gitti. Takım alarmı açık gördüyse "çözüldü"sünü de almalı. Okunamazsa true (çözüm gider —
+     * kayıp değil, en kötü tekrar).
+     */
+    boolean flapDigestShowedOpen(AlertEvent event) {
+        if (event == null || event.getId() == null) return false;
+        try {
+            String resolvedAt = event.getResolvedAt();
+            for (NotificationLog n : notificationLogRepo.findByAlertEventIdOrderBySentAtDesc(event.getId())) {
+                if (!com.sitemonitor.service.noise.FlapDigestJob.TRIGGER.equals(n.getTrigger())) continue;
+                String es = n.getEmailStatus();
+                if (es == null || !(es.startsWith("SENT") || es.startsWith("QUEUED"))) continue;
+                if (es.contains(com.sitemonitor.service.noise.FlapDigestJob.UNLISTED_MARK)) continue;
+                if (resolvedAt == null || n.getSentAt() == null || n.getSentAt().compareTo(resolvedAt) <= 0) return true;
+            }
+            return false;
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    boolean anyDeliveredNotification(Long alertEventId) {
+        if (alertEventId == null) return true;
+        try {
+            for (NotificationLog n : notificationLogRepo.findByAlertEventIdOrderBySentAtDesc(alertEventId)) {
+                if (NOT_TEAM_DELIVERY_TRIGGERS.contains(n.getTrigger())) continue;
+                String es = n.getEmailStatus();
+                String ws = n.getWebhookStatus();
+                if (es != null && (es.startsWith("SENT") || es.startsWith("QUEUED"))) return true;
+                if (ws != null && ws.startsWith("SENT")) return true;
+            }
+            return false;
+        } catch (Exception e) {
+            return true;
         }
     }
 

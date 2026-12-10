@@ -125,6 +125,12 @@ class AlertKeyOwnershipServiceTest {
                 + " (12, 'silinmiş', 'd.example.com', 8, TRUE, '2026-09-27T10:00:00')");
         j.update("INSERT INTO ping_monitors VALUES (31, 'd ping', 'd.example.com', 1)");
         j.update("INSERT INTO scripted_monitors VALUES (40, 'Giriş akışı', 5)");
+        // İ2 inceleme 2026-12-03 (ORTA-8): satırlar etkinlik bilgisini taşır (duraklatılmış izleme özette ayrı sayılır)
+        for (String t : List.of("certificate_inventory", "http_monitors", "ping_monitors", "port_monitors", "dns_monitors",
+                "keyword_monitors", "page_monitors", "pagespeed_monitors", "scripted_monitors", "domain_monitors", "dbquery_monitors",
+                "heartbeat_monitors"))
+            j.update("ALTER TABLE " + t + " ADD COLUMN active BOOLEAN DEFAULT TRUE");
+        j.update("UPDATE port_monitors SET active = FALSE WHERE id = 11");
         AlertKeyOwnershipService s2 = new AlertKeyOwnershipService(j);
 
         List<AlertKeyOwnershipService.KeyMonitor> rows = s2.monitorsOn(List.of("d.example.com", "Giriş akışı", "gone.example.com"), 50);
@@ -137,6 +143,8 @@ class AlertKeyOwnershipServiceTest {
                         org.assertj.core.groups.Tuple.tuple("port", 11L, 8L),
                         org.assertj.core.groups.Tuple.tuple("scripted", 40L, 5L));
         assertThat(rows.get(1).name()).isEqualTo("d ping");
+        assertThat(rows).extracting(AlertKeyOwnershipService.KeyMonitor::active)
+                .containsExactly(true, true, true, false, true);
         // Tavan: en çok max satır
         assertThat(s2.monitorsOn(List.of("d.example.com"), 2)).hasSize(2);
         assertThat(s2.monitorsOn(List.of(), 5)).isEmpty();

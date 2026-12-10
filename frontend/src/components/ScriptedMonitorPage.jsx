@@ -75,6 +75,7 @@ import { useRunningChecks } from '../hooks/useRunningChecks.js'
 import { shouldCheckAfterSave, startCheckAfterSave } from '../utils/checkAfterSave.js'
 import { ROUTING_DEFAULTS, formTeamSelect, routingLockOf, useMonitorTeamPick, withRoutingDefaults } from '../hooks/useMonitorTeamPick.js'
 import { useMonitorResume } from '../hooks/useMonitorResume.js'
+import { usePauseChanged } from './monitoring/pause/usePausePlan.js'
 import { VersionChip } from './scripted/VersionTimeline.jsx'
 import { useSecretReveal, SecretRevealButton, SecretRevealPanel } from './scripted/ScriptedSecretReveal.jsx'
 import { Badge } from '@/components/shadcn/badge'
@@ -476,6 +477,8 @@ export default function ScriptedMonitorPage({ systemRole, teamId, teamName, myTe
   // işlem çubuğuyla aynı (`{ active: true }`); sunucu yalnız gelen anahtarları uygular ve anomali kapatmasının
   // sebebini (`disabled_reason`) yeniden açılışta temizler.
   const { resume, isResuming } = useMonitorResume(api.monitoring.updateScriptedMonitor, load)
+  // Süreli duraklatma (İ2 §7): karttan / pencereden duraklatılınca ya da planı değişince liste tazelenir
+  usePauseChanged('scripted', () => load())
 
   const checkable = monitors.filter(canCheckRow)
   const checkRun = useCheckRun({

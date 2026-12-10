@@ -118,4 +118,27 @@ class TeamQuietHoursServiceTest {
         assertThat(svc.recordDeferral(7L, 1L, occ, "WARNING", "DAILY_REALERT", NIGHT)).isFalse();
         verify(itemRepo, times(2)).saveAndFlush(any(QuietDigestItem.class));
     }
+
+
+    @Test
+    @DisplayName("İ2 §8 raiseHold: pencerede ertelenen seviye → içeride; pencere 'since' sonrası bittiyse bekle; ertelenmeyen seviye / ayar yok → null")
+    void raiseHold() {
+        when(teamRepo.findQuietConfigured()).thenReturn(List.of(team(1, "22:00", "07:00")));
+        java.time.Instant inWindow = QuietHoursTest.ist("2026-10-02T03:00:00");
+        TeamQuietHoursService.Hold h = svc.raiseHold(1L, "WARNING", inWindow, inWindow.minusSeconds(3600));
+        assertThat(h).isNotNull();
+        assertThat(h.inWindow()).isTrue();
+        assertThat(h.endedAt()).isEqualTo(QuietHoursTest.ist("2026-10-02T07:00:00"));
+        // KRİTİK hiç ertelenmez; varsayılan ayarda YÜKSEK de ertelenmez
+        assertThat(svc.raiseHold(1L, "CRITICAL", inWindow, null)).isNull();
+        assertThat(svc.raiseHold(1L, "HIGH", inWindow, null)).isNull();
+        java.time.Instant after = QuietHoursTest.ist("2026-10-02T07:30:00");
+        TeamQuietHoursService.Hold waiting = svc.raiseHold(1L, "WARNING", after, after.minusSeconds(3600));
+        assertThat(waiting.inWindow()).isFalse();
+        assertThat(waiting.endedAt()).isEqualTo(QuietHoursTest.ist("2026-10-02T07:00:00"));
+        // pencere N dakikadan önce bittiyse kapı yok
+        assertThat(svc.raiseHold(1L, "WARNING", QuietHoursTest.ist("2026-10-02T09:00:00"),
+                QuietHoursTest.ist("2026-10-02T08:00:00"))).isNull();
+        assertThat(svc.raiseHold(2L, "WARNING", inWindow, null)).isNull();
+    }
 }

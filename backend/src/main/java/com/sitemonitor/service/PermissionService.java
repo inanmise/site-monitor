@@ -85,6 +85,8 @@ public class PermissionService {
     public boolean allows(HttpSession session, String resourceKey, String action) {
         if (session == null) return false;
         if (allows((String) session.getAttribute("systemRole"), resourceKey, action)) return true;
+        // İç sistem yolu (İ2 §7 otomatik devam): yalnız sınırlı izinler, matristen bağımsız; kullanıcı isteği bu türü kuramaz.
+        if (session instanceof com.sitemonitor.service.noise.SystemHttpSession sys && sys.grants(resourceKey, action)) return true;
         return nocOperatorGrant(session, resourceKey, action);
     }
 

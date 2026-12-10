@@ -3121,6 +3121,17 @@ export const api = {
         { method: 'POST', body: JSON.stringify(data), withStatus: true, timeoutMs: 20_000, signal }),
     },
 
+    // Süreli duraklatma (İ2 §7, 2026-12-03): izlemeyi duraklatır ve kendiliğinden devam edeceği anı planlar. Eski sunucu
+    // 404 / 405 → withStatus ile ayırt edilir ("bu sürümde yok").
+    pausePlans: {
+      list:     (type, { signal } = {}) => request(`/monitoring/pause-plans?type=${encodeURIComponent(type)}`,
+        { withStatus: true, timeoutMs: 20_000, signal }),
+      schedule: (type, id, data) => request(`/monitoring/pause-plans/${encodeURIComponent(type)}/${encodeURIComponent(id)}`,
+        { method: 'POST', body: JSON.stringify(data), withStatus: true }),
+      cancel:   (type, id) => request(`/monitoring/pause-plans/${encodeURIComponent(type)}/${encodeURIComponent(id)}`,
+        { method: 'DELETE', withStatus: true }),
+    },
+
     // Alarm fırtınası (alert storm) ayarları — "Alert Settings" bölümü
     storm: {
       // Takım bazlı fırtına gözlemi (2026-09-30): alerts.read kapısı, görüş kapsamı sunucuda

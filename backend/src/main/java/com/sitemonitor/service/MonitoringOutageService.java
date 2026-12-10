@@ -99,6 +99,20 @@ public class MonitoringOutageService implements EvalStateSource {
     private com.sitemonitor.repository.NotificationLogRepository notificationLogRepo;
 
     /**
+     * Titreşim freni (İ2 §14): sahibin DOWN kalemi frenli alarmın kapanış bekletmesini sıfırlar (veritabanı damgası — pod
+     * belleği DEĞİL; yalnız damga doluysa yazar). Yokken (elle kurulan testler) hiçbir şey.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.noise.FlapBrake flapBrake;
+
+    /** Test dikişi. */
+    void setFlapBrake(com.sitemonitor.service.noise.FlapBrake flapBrake) { this.flapBrake = flapBrake; }
+
+    private void noteFlapDown(AlertEvent openEvent) {
+        if (flapBrake != null) flapBrake.noteDown(openEvent);
+    }
+
+    /**
      * Teyit zinciri her denemeden ÖNCE hedefin hâlâ izlendiğini sorar (SchedulerService kaydeder).
      * {@code null} = her zaman izleniyor sayılır (eski davranış; birim testleri).
      *
@@ -1600,6 +1614,7 @@ public class MonitoringOutageService implements EvalStateSource {
             // zaten teyitli ve alarmlı; sonraki sweep'ler re-alert kadansını işletir. 30sn'lik teyit
             // re-check'leri yalnız İLK tespit → alarm açılana kadarki pencerede koşar.
             resetRecoveryCount(rkey);
+            noteFlapDown(openEvent);   // İ2 §14: kesinti sürüyor — frenli alarmın kapanış bekletmesi baştan
             // İptal: çalışan zincirin kaydını SİL. Kuyrukta bekleyen eski görev artık kendi kuşağını
             // doğrulayamaz; kuşak numaraları global ve tekrarsız olduğundan sonraki UP turunun açacağı
             // yeni zincir de onu canlandıramaz. Anahtarı haritada bırakmak (eski merge) kurtarmayı
@@ -1722,6 +1737,7 @@ public class MonitoringOutageService implements EvalStateSource {
                 if (ownerDown) {
                     resetRecoveryCount(rkey);
                     endRecovery(rkey);
+                    noteFlapDown(ev);   // İ2 §14
                 } else if (!up.isEmpty()) {
                     log.info("Kurtarma değerlendiriliyor ({}): {} [{}] — hedef sağlıklı, açık alarm var", reason, domain, alertType);
                     recoverDomain(alertType, domain, up, ev, manual);
