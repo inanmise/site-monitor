@@ -1,9 +1,212 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-10T00:22:29Z",
+  "generatedAt": "2026-12-10T01:01:14Z",
   "repo": "inanmise/site-monitor",
-  "count": 894,
+  "count": 895,
   "releases": [
+    {
+      "version": "20.241.0",
+      "tag": "v20.241.0",
+      "releasedAt": "2026-12-10T01:01:07Z",
+      "commit": "32102e075300d321cd99df160ca3d7ce61d9762d",
+      "prevVersion": "20.240.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 8,
+        "fix": 9,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 1,
+        "other": 8
+      },
+      "changes": [
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "32102e07",
+          "subject": "PostgreSQL IT bağlamında fırtına süpürmesi kapalı — stormStatus_onPostgres tohum fırtınası arka plan işiyle kapanmaz"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "15a3e6e8",
+          "subject": "birleşik sürüm — arıza sınıfı kataloğu İ3 API kuralı metniyle eşit; kılavuz PDF'leri yeniden üretildi"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "4b9cafcc",
+          "subject": "Nöbetlerim sayfalama testi sonraki sayfa düğmesiyle; kılavuz PDF'leri main üzerine yeniden üretildi"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "540e4724",
+          "subject": "İ3 CI kapıları — bildirim grubu webhook adresi SQL Playground'da hassas kolon; Nöbetlerim listesi standart sayfalamada"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "a18e56b7",
+          "subject": "İ3 elle yeniden gönderimde grup kanalı satırı uçtan uca testi; kılavuz kopyaları ve PDF'leri yeniden üretildi"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "cbbf33ee",
+          "subject": "İ3 bağımsız inceleme düzeltmeleri — takım kılavuzu yalıtımı, elle gönderimde kanal satırları, kanal türü / ana makine, nöbet hatırlatması sabit sorgu"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "a63d8a4a",
+          "subject": "İ3 bildirim grubu Teams / Slack kanalı + kılavuz ve e2e"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "af949359",
+          "subject": "İ3 takım çalışma kılavuzları + Nöbetlerim (takvim, kişisel başlangıç hatırlatması)"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "4058055d",
+          "subject": "İ3 Teams Workflows uyarlanabilir kart + HTTP izlemesinde API doğrulama kuralları"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "50646d91",
+          "subject": "D2 CI — kılavuzda marka \"Site Monitor\" yazımı; açılış sekmesi e2e'si yalnız ana seçiciyi sayar (telefon seçicisi ayrı)"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "80a6ec7a",
+          "subject": "D2 e2e — izin verilmiş tarayıcı sahte Notification ile; kılavuz PDF'i yeniden üretildi"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "ef9b5dc1",
+          "subject": "D2 inceleme düzeltmeleri — önceki kullanıcının eski görünümleri taşınmaz, başlık sayısı gizli sekmede güncellenir, toplu alarmda özet bildirim"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "c6962269",
+          "subject": "Nav testi başlığındaki kesme işareti düzeltildi"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "85f37b49",
+          "subject": "D2 kişiselleştirme — Tercihlerim, sekme başlığı ve masaüstü bildirimi, varsayılan görünüm (ara kayıt)"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "5b2c9c45",
+          "subject": "sayfa başlığı artık h1 — envanter ve haftalık rapor testleri düzey 1 arar (D3)"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "015a6336",
+          "subject": "D3 e2e — boş sertifika listesi okundu sahtesi (timestamp), Yardım başlığı kalıbı"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "2e6d46c2",
+          "subject": "D3 inceleme düzeltmeleri — boş durumdan CSV penceresi başlıkta açılır, İçeriğe geç sayfa gövdesine, yanıt sonrası odak, SSS başlık biçimi"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "179aaf17",
+          "subject": "D3 ilk hafta ve erişilebilirlik — açılış önerisi, boş durumlar, Caps Lock, içeriğe geç, yardım araması"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "156e1f54",
+          "subject": "komut paleti Yönetim sekmelerine Y2 \"Ayrıcalıklı erişim\" eklendi (yalnız global görüntüleyici)"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "1b6dc3e3",
+          "subject": "Görevlerim — okunamayan görev türü \"iş yok\" sayılmaz (tasks_partial)"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "e80c3f0a",
+          "subject": "yavaşlık postası özet kapısı — \"Alarmı aç ve üstlen\" düğmesiyle yeni özetler"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "7129825a",
+          "subject": "D1 CI düzeltmeleri — 7/24 konsolu tablo eşiği, palet e2e satırı, çıkış kapısı"
+        },
+        {
+          "type": "docs",
+          "scope": null,
+          "breaking": false,
+          "sha": "8d525cb6",
+          "subject": "kılavuz ve CLAUDE.md — günlük akış (D1)"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "ab02522e",
+          "subject": "dönüş şeridi, palet grupları, \"Özeti kopyala\" ve Görevlerim"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "5ac10d46",
+          "subject": "komut paletinde alarm no / bakım / kanal araması ve Görevlerim satırları"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "e9562433",
+          "subject": "alarm e-postasında \"Alarmı aç ve üstlen\" düğmesi (act=ack)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.240.0",
       "tag": "v20.240.0",
