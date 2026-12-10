@@ -134,7 +134,7 @@ class QuickMaintenancePreviewTest {
     void activeWindows() throws Exception {
         MaintenanceWindow w = new MaintenanceWindow();
         w.setId(4L); w.setName("Gece çalışması"); w.setActive(true); w.setTeamId(5L); w.setAllMonitors(false);
-        w.setStartAt("2026-12-03T08:00:00"); w.setRecurrence("NONE"); w.setDurationMinutes(120);
+        w.setStartAt(startedAnHourAgo()); w.setRecurrence("NONE"); w.setDurationMinutes(120);
         w.setTargetsJson("[{\"type\":\"http\",\"target\":\"https://a.example.com\",\"name\":\"Ana site\"}]");
         MaintenanceWindow unrelated = new MaintenanceWindow();
         unrelated.setId(5L); unrelated.setName("Başka"); unrelated.setActive(true); unrelated.setTeamId(5L); unrelated.setAllMonitors(false);
@@ -157,7 +157,7 @@ class QuickMaintenancePreviewTest {
         String shared = "https://a.example.com";
         MaintenanceWindow oneOff = new MaintenanceWindow();
         oneOff.setId(4L); oneOff.setName("Tek seferlik"); oneOff.setActive(true); oneOff.setTeamId(5L); oneOff.setAllMonitors(false);
-        oneOff.setStartAt("2026-12-03T08:00:00"); oneOff.setRecurrence("NONE"); oneOff.setDurationMinutes(120);
+        oneOff.setStartAt(startedAnHourAgo()); oneOff.setRecurrence("NONE"); oneOff.setDurationMinutes(120);
         oneOff.setTargetsJson("[{\"type\":\"http\",\"target\":\"" + shared + "\",\"name\":\"Ana site\"}]");
         MaintenanceWindow weekly = new MaintenanceWindow();
         weekly.setId(6L); weekly.setName("Haftalık"); weekly.setActive(true); weekly.setTeamId(5L); weekly.setAllMonitors(false);
@@ -228,5 +228,13 @@ class QuickMaintenancePreviewTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.field").value("description"));
         verify(repo, never()).save(any());
+    }
+
+    /** Tek seferlik pencere 1 saat önce başladı (UTC, bölgesiz, saniye hassasiyeti — startAt biçimi). Sabit bir tarih yazmayın: "bitir"
+     *  kapısı geçen süreyi ŞİMDİYE göre hesaplar ve kapsamlı yöneticinin 7 günlük tavanını geçince can_end false olur
+     *  (2026-12-10: sabit 2026-12-03 başlangıcı testi o tarihten 7 gün sonra kırdı). */
+    private static String startedAnHourAgo() {
+        return java.time.LocalDateTime.now(java.time.ZoneOffset.UTC).minusHours(1)
+                .truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString();
     }
 }
