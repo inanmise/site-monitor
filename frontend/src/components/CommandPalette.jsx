@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   FolderOpen, Tag, History, Trash2, Plus, Globe, RefreshCw, Bug, Sun, Moon, Languages, LifeBuoy, Compass,
-  SearchX, ChevronDown, Star, Keyboard, SlidersHorizontal,
+  SearchX, ChevronDown, Star, Keyboard, SlidersHorizontal, ShieldCheck, ExternalLink,
 } from 'lucide-react'
 import { useUserPrefs } from '../hooks/useUserPrefs.js'
 import { useT, useLanguage } from '../i18n/index.jsx'
 import { useTheme } from '../i18n/theme.jsx'
 import { navigateTo, applyTabView } from '../utils/navigate.js'
 import { usePermissions } from '../contexts/PermissionsProvider.jsx'
+import { useBranding } from '../contexts/BrandingProvider.jsx'
+import { publicCheckEnabled } from './login/PublicCheckLink.jsx'
+import { PUBLIC_CHECK_PATH } from '../pages/publicTlsCheckModel.js'
 import { dateLocale } from '../i18n/dateLocale.js'
 import { alertTypeLabel } from '../utils/alertTypeMeta.js'
 import { settingsItems, adminItems, viewItems, guideItems } from './palette/paletteLocal.js'
@@ -229,6 +232,11 @@ export default function CommandPalette({ tabs = [], onTabChange, globalAdmin, sy
     .slice(0, needle ? 8 : tabs.length)
     .map((tb) => ({ kind: 'tab', id: tb.id, label: tb.label, sub: sectionLabel(tb.id), tab: tb.id })), [tabs, needle, sectionLabel])
 
+  // Oturumsuz SSL / TLS denetleyicisi (/check, 2026-12-10): yalnız sunucu `public_check === true` derse palette görünür
+  // (kenar menüsündeki NavPublicCheckItem ile aynı kural); App'siz ayrı sayfa olduğu için YENİ SEKMEDE açılır.
+  const { branding } = useBranding()
+  const publicCheck = publicCheckEnabled(branding)
+
   // Hızlı eylemler — yalnız bugün var olan ve kullanıcının yapabildiği işler.
   const actions = useMemo(() => {
     const goTab = (id) => { if (onTabChange) onTabChange(id); else navigateTo(id) }
@@ -242,14 +250,19 @@ export default function CommandPalette({ tabs = [], onTabChange, globalAdmin, sy
       // Tercihlerim (D2, 2026-12-03): Etkinliklerim'deki tercih bölümü (tema, dil, açılış, bildirim) — `ma_sec=prefs` ile odaklanır
       { id: 'my-prefs', Icon: SlidersHorizontal, label: t('palette.act.myPrefs'), run: () => navigateTo('myactivity', { ma_sec: 'prefs' }) },
       { id: 'help', Icon: LifeBuoy, label: t('nav.help'), run: () => dispatch('sm:help', {}) },
+      publicCheck && {
+        id: 'public-check', Icon: ShieldCheck, label: t('nav.publicCheck'), keywords: ['check', 'ssl', 'tls', 'pqc', t('palette.act.publicCheckKw')],
+        trailing: <><ExternalLink aria-hidden="true" className="size-3.5" /><span className="sr-only">{t('nav.publicCheckNewTab')}</span></>,
+        run: () => { try { window.open(PUBLIC_CHECK_PATH, '_blank', 'noopener,noreferrer') } catch { /* açılamadı: yoksay */ } },
+      },
       { id: 'tour', Icon: Compass, label: t('tour.paletteCmd'), run: () => dispatch('sm:tour-start', { kind: 'main' }) },
       // Klavye kısayolları listesi (öneri 24; `?` ile de açılır). Açılıştaki öğeye odak iadesi yapılmaz — yoksa kapanış
       // animasyonu bitince odak, yeni açılan pencereden açan öğeye geri çekilirdi.
       { id: 'shortcuts', Icon: Keyboard, label: t('shortcuts.title'), trailing: <Kbd className="hidden md:inline-flex">?</Kbd>,
         run: () => { openerRef.current = null; dispatch(SHORTCUTS_EVENT) } },
     ].filter(Boolean)
-    return list.filter((a) => matches(needle, a.label))
-  }, [t, needle, isDark, toggleTheme, toggleLang, onTabChange, canCreateMonitor])
+    return list.filter((a) => matches(needle, a.label, ...(a.keywords || [])))
+  }, [t, needle, isDark, toggleTheme, toggleLang, onTabChange, canCreateMonitor, publicCheck])
 
   // Canlı gruplar: sunucu vuruşları (sertifika / izleme / takım) + kullanıcılar (dizin, istemcide süzülür).
   const liveGroups = useMemo(() => {
