@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-10T09:24:31Z",
+  "generatedAt": "2026-12-10T19:17:11Z",
   "repo": "inanmise/site-monitor",
-  "count": 899,
+  "count": 900,
   "releases": [
+    {
+      "version": "20.243.2",
+      "tag": "v20.243.2",
+      "releasedAt": "2026-12-10T19:17:02Z",
+      "commit": "375e61543a155839d5a0889b91604bb53d1d38f5",
+      "prevVersion": "20.243.1",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "375e6154",
+          "subject": "SSL / TLS denetleyicisi kenar menüden kaldırıldı, yalnız giriş sayfasından erişilir"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.243.1",
       "tag": "v20.243.1",
