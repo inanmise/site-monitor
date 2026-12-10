@@ -25,7 +25,6 @@ import { useTour } from './tour/TourProvider.jsx'
 import NavBrand from './nav/NavBrand.jsx'
 import NavMain, { NavLeafItem } from './nav/NavMain.jsx'
 import NavUser from './nav/NavUser.jsx'
-import NavPublicCheckItem from './nav/NavPublicCheckItem.jsx'
 import { useOpenAlerts } from '../hooks/useOpenAlerts.js'
 import { useRoutineBadge } from './oncallroutine/useRoutineBadge.js'
 import { NAV_ITEM } from './nav/navStyles.js'
@@ -357,8 +356,6 @@ function Nav({ activeTab, onTabChange, username, teamName, myTeams = [], systemR
             <SidebarSeparator className="mx-0 mb-2" />
             <SidebarGroupContent>
               <SidebarMenu>
-                {/* Oturumsuz SSL / TLS denetleyicisi (/check) — sekme değil, yeni sekmede açılan dış bağlantı (2026-12-10) */}
-                <NavPublicCheckItem onNavigate={closeMobile} />
                 <NavLeafItem item={HELP} active={activeTab === HELP.id} onSelect={go} />
               </SidebarMenu>
             </SidebarGroupContent>
