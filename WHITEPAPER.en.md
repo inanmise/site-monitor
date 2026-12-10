@@ -1703,10 +1703,10 @@ The page at `/check` checks a domain's certificate and TLS setup on the spot. **
 |---|---|
 | What it checks | The certificate (expiry, name match, chain, trust, signature and key), the negotiated TLS version and cipher suite, the post-quantum hybrid key exchange (X25519MLKEM768) and Chrome's March 2027 P-256 CA change. The verdicts come from the same rules as the SSL checker inside the app |
 | How to use it | Type the domain and press "Check". The domain is checked on port 443; IP addresses are not accepted. The address bar carries `?host=`, so a shared link checks the same name when it opens |
-| Where to open it | The SSL / TLS checker card on the sign-in page, the "SSL / TLS checker" item at the bottom of the side menu inside the app, and the command palette (Ctrl+K → "SSL / TLS checker"). Opened from the app it opens in a new tab, so your session and open windows stay as they are |
+| Where to open it | The SSL / TLS checker card on the sign-in page (under the headline). The side menu inside the app has no item for it; while signed in, the command palette (Ctrl+K → "SSL / TLS checker") opens it in a new tab, so your session and open windows stay as they are |
 | Proxy option | When an administrator turned it on, a "Try through the proxy" box appears; the organisation's configured proxy is used, a visitor cannot type an address |
 | Limits | 10 checks per minute per IP (one counter for the cluster), 8 checks at once per pod, 8 seconds per check. Loopback, link-local and reserved addresses are always refused |
-| When it is off | When the feature is turned off (`PUBLIC_CHECK_ENABLED=false`) the `/check` page does not open, and the sign-in card, the side-menu item and the command palette entry are not shown |
+| When it is off | When the feature is turned off (`PUBLIC_CHECK_ENABLED=false`) the `/check` page does not open, and the sign-in card and the command palette entry are not shown |
 | Admin settings | Settings → General: whether the info banner and the "Try through the proxy" option are shown. Whether internal addresses (RFC 1918 / ULA / CGNAT) can be checked is set with `PUBLIC_CHECK_ALLOW_INTERNAL` (on by default); turn it off if the page is reachable from the internet |
 
 ---

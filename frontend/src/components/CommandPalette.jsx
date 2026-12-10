@@ -233,7 +233,7 @@ export default function CommandPalette({ tabs = [], onTabChange, globalAdmin, sy
     .map((tb) => ({ kind: 'tab', id: tb.id, label: tb.label, sub: sectionLabel(tb.id), tab: tb.id })), [tabs, needle, sectionLabel])
 
   // Oturumsuz SSL / TLS denetleyicisi (/check, 2026-12-10): yalnız sunucu `public_check === true` derse palette görünür
-  // (kenar menüsündeki NavPublicCheckItem ile aynı kural); App'siz ayrı sayfa olduğu için YENİ SEKMEDE açılır.
+  // (giriş sayfası kartıyla aynı kural; kenar menüde öğe yok — 2026-12-10 kullanıcı kararı); App'siz ayrı sayfa olduğu için YENİ SEKMEDE açılır.
   const { branding } = useBranding()
   const publicCheck = publicCheckEnabled(branding)
 

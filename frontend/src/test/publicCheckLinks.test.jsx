@@ -3,9 +3,9 @@ import { render, waitFor } from './test-utils.jsx'
 import { withSidebar } from './helpers/sidebar.jsx'
 
 /**
- * Oturumsuz SSL / TLS denetleyicisine (/check) hızlı geçiş (2026-12-10): giriş sayfası (aynı sekme) ve kenar menü
- * (yeni sekme). İkisi de yalnız `/api/branding` `public_check === true` iken çizilir; alan yoksa (eski sunucu) ya da
- * false ise çizilmez.
+ * Oturumsuz SSL / TLS denetleyicisine (/check) hızlı geçiş (2026-12-10): giriş sayfası (aynı sekme), yalnız
+ * `/api/branding` `public_check === true` iken; alan yoksa (eski sunucu) ya da false ise çizilmez. Kenar menüde öğe YOK
+ * (kullanıcı kararı: yalnız giriş sayfasından erişilsin).
  */
 const { withApiFallback } = await vi.hoisted(() => import('./apiMock.js'))
 vi.mock('../api/client', () => ({
@@ -71,45 +71,21 @@ describe('Giriş sayfası — /check bağlantısı', () => {
   })
 })
 
-describe('Kenar menü — /check dış bağlantısı', () => {
+describe('Kenar menü — /check öğesi yok (2026-12-10 kullanıcı kararı: yalnız giriş sayfasından)', () => {
   beforeEach(() => { vi.clearAllMocks(); localStorage.clear() })
 
-  it('public_check true → yeni sekmede açılan bağlantı (rel noopener noreferrer, sr-only uyarı)', async () => {
+  it('public_check true iken bile kenar menüde (geniş ve ikon kipinde) /check bağlantısı yok', async () => {
     brandingWith({ public_check: true })
-    const { container } = render(<BrandingProvider>{withSidebar(<Nav {...NAV_PROPS} />)}</BrandingProvider>)
-    await waitFor(() => expect(navLink(container)).not.toBeNull())
-    const a = navLink(container)
-    expect(a.tagName).toBe('A')
-    expect(a).toHaveAttribute('href', '/check')
-    expect(a).toHaveAttribute('target', '_blank')
-    expect(a).toHaveAttribute('rel', 'noopener noreferrer')
-    expect(a).toHaveAccessibleName(/SSL \/ TLS (checker|denetleyicisi).*(new tab|yeni sekmede)/)
-    expect(a.querySelector('.lucide-external-link')).not.toBeNull()
-    // Sahte sekme değil: tur / sekme kancası taşımaz
-    expect(a.getAttribute('data-tour')).toBeNull()
-  })
-
-  it('ikon (daraltılmış) kipte de çizilir', async () => {
-    brandingWith({ public_check: true })
-    const { container } = render(<BrandingProvider>{withSidebar(<Nav {...NAV_PROPS} />, { open: false })}</BrandingProvider>)
-    await waitFor(() => expect(navLink(container)).not.toBeNull())
-    expect(navLink(container)).toHaveAttribute('href', '/check')
-  })
-
-  it('public_check false ya da alan yok → öğe yok; sağlayıcı yoksa da yok', async () => {
-    brandingWith({ public_check: false })
     const r1 = render(<BrandingProvider>{withSidebar(<Nav {...NAV_PROPS} />)}</BrandingProvider>)
     await waitFor(() => expect(api.getBranding).toHaveBeenCalled())
+    await new Promise((r) => setTimeout(r, 30))   // branding yanıtı uygulansın
     expect(navLink(r1.container)).toBeNull()
+    expect(r1.container.querySelector('a[href="/check"]')).toBeNull()
     r1.unmount()
 
-    brandingWith({})
-    const r2 = render(<BrandingProvider>{withSidebar(<Nav {...NAV_PROPS} />)}</BrandingProvider>)
+    const r2 = render(<BrandingProvider>{withSidebar(<Nav {...NAV_PROPS} />, { open: false })}</BrandingProvider>)
     await waitFor(() => expect(api.getBranding).toHaveBeenCalledTimes(2))
-    expect(navLink(r2.container)).toBeNull()
-    r2.unmount()
-
-    const r3 = render(withSidebar(<Nav {...NAV_PROPS} />))
-    expect(navLink(r3.container)).toBeNull()
+    await new Promise((r) => setTimeout(r, 30))
+    expect(r2.container.querySelector('a[href="/check"]')).toBeNull()
   })
 })

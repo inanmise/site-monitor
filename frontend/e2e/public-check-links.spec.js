@@ -4,8 +4,8 @@
 // Gerçek tarayıcıda, API mock'lu; dokunmatik telefon (390), dokunmatik tablet (768) ve masaüstü (1280):
 //   - giriş sayfası: `public_check: true` iken tanıtım alanında başlığın altında "Giriş yapmadan SSL / TLS denetimi yap" kartı ilk ekranda görünür, aynı
 //     sekmede /check'e götürür; kart ekrana sığar, metni kesilmez, dokunma hedefi ≥ 40 px; `public_check` yoksa çizilmez;
-//   - uygulama içi: kenar menünün alt bölümünde (telefonda çekmecede) "SSL / TLS denetleyicisi" öğesi /check'i yeni sekmede
-//     açar (target=_blank, rel=noopener noreferrer); daraltılmış (ikon) menüde de var; taşma / kırpma yok.
+//   - uygulama içi: kenar menüde (telefonda çekmecede, masaüstünde geniş ve ikon kipinde) /check öğesi YOK
+//     (2026-12-10 kullanıcı kararı: yalnız giriş sayfasından erişilsin).
 import { test, expect } from '@playwright/test'
 import { mockApi } from './support/monitorMocks.js'
 
@@ -94,7 +94,7 @@ for (const vp of VIEWPORTS) {
       await expect(page.locator(LOGIN_LINK)).toHaveCount(0)
     })
 
-    test('uygulama içi: kenar menüde yeni sekmede açılan /check öğesi; taşma / kırpma yok', async ({ page }) => {
+    test('uygulama içi: kenar menüde /check öğesi yok', async ({ page }) => {
       await page.addInitScript(() => localStorage.setItem('site-monitor-lang', 'tr'))
       await mockApi(page)
       // mockApi'den SONRA kaydedilen yol önce eşleşir
@@ -108,57 +108,15 @@ for (const vp of VIEWPORTS) {
         await page.locator('[data-sidebar="trigger"]').first().click()
         await expect(page.locator('[data-mobile="true"][data-slot="sidebar"]')).toBeVisible()
       }
-      const link = page.locator(NAV_LINK).last()
-      await expect(link).toBeVisible()
-      await expect(link).toHaveAttribute('href', '/check')
-      await expect(link).toHaveAttribute('target', '_blank')
-      await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
-      await expect(link).toHaveAccessibleName(/SSL \/ TLS denetleyicisi.*yeni sekmede/)
-
-      const m = await page.evaluate((sel) => {
-        const all = [...document.querySelectorAll(sel)].filter((e) => e.getBoundingClientRect().width > 1)
-        const el = all[all.length - 1]
-        const bar = el.closest('[data-slot="sidebar"]')?.querySelector('[data-sidebar="sidebar"]') || el.closest('[data-slot="sidebar"]')
-        const r = el.getBoundingClientRect()
-        const b = bar.getBoundingClientRect()
-        const clipped = []
-        for (const n of el.querySelectorAll('span')) {
-          if (n.closest('.sr-only') || n.classList.contains('sr-only')) continue
-          if (n.textContent.trim() && n.scrollWidth > n.clientWidth + 1) clipped.push(n.textContent.trim())
-        }
-        return { left: r.left, right: r.right, height: r.height, barLeft: b.left, barRight: b.right, clipped,
-          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }
-      }, NAV_LINK)
-      expect(m.pageOverflow).toBeLessThanOrEqual(1)
-      expect(m.left).toBeGreaterThanOrEqual(m.barLeft - 1)
-      expect(m.right).toBeLessThanOrEqual(m.barRight + 1)
-      expect(m.clipped, `kesilen metin: ${m.clipped.join(' | ')}`).toEqual([])
-      expect(m.height).toBeGreaterThanOrEqual(40)
-
-      // Yeni sekmede açılır; mevcut sayfa yerinde kalır
-      const [popup] = await Promise.all([page.context().waitForEvent('page'), link.click()])
-      await popup.waitForLoadState('domcontentloaded')
-      expect(new URL(popup.url()).pathname).toBe('/check')
-      await expect(page).toHaveURL(/tab=dashboard/)
-      await popup.close()
-    })
-
-    if (vp.width >= 1024) {
-      test('uygulama içi: daraltılmış (ikon) menüde de öğe var', async ({ page }) => {
-        await mockApi(page)
-        await page.route((u) => new URL(u).pathname === '/api/branding', (route) => route.fulfill({
-          status: 200, contentType: 'application/json',
-          body: JSON.stringify({ success: true, data: { public_check: true } }),
-        }))
-        await page.goto('/?tab=dashboard')
-        await page.locator('.app-main').waitFor({ timeout: 20_000 })
+      // Yardım öğesi çizildiyse menünün alt bölümü hazır demektir
+      await expect(page.locator('[data-slot="sidebar"] [data-tour="nav-tab-help"]').last()).toBeVisible()
+      await expect(page.locator(NAV_LINK)).toHaveCount(0)
+      await expect(page.locator('[data-slot="sidebar"] a[href="/check"]')).toHaveCount(0)
+      if (vp.width >= 1024) {
         await page.keyboard.press('Control+b')
         await expect(page.locator('[data-slot="sidebar"][data-state="collapsed"]')).toHaveCount(1)
-        const link = page.locator(NAV_LINK)
-        await expect(link).toBeVisible()
-        // Daraltma 200 ms'lik genişlik geçişiyle biter — ölçüm geçiş bitene dek beklenir (anlık ölçüm titrekti)
-        await expect.poll(() => link.evaluate((a) => a.getBoundingClientRect().width), { timeout: 5_000 }).toBeLessThanOrEqual(40)
-      })
-    }
+        await expect(page.locator('[data-slot="sidebar"] a[href="/check"]')).toHaveCount(0)
+      }
+    })
   })
 }
