@@ -605,6 +605,7 @@ public class OnCallRoutineShareService {
                 : channels(assignee, assigneeName, false, now, pushAvailable(), false);
         boolean[] notify = {false};
         ProblemRow out = tx.execute(st -> {
+            svc.lockLiveTeam(current.teamId());
             ProblemRow pr = store.lockProblem(current.id());
             if (pr == null) throw OnCallRoutineErrors.problemNotFound();
             if (pr.version() != version) {
@@ -691,6 +692,7 @@ public class OnCallRoutineShareService {
         }
         Long[] cid = {null};
         tx.executeWithoutResult(st -> {
+            svc.lockLiveTeam(pr.teamId());
             ProblemRow locked = store.lockProblem(pr.id());
             if (locked == null) throw OnCallRoutineErrors.problemNotFound();
             if (shares.countComments(pr.id()) >= OnCallRoutineCodes.MAX_COMMENTS) {
@@ -778,6 +780,7 @@ public class OnCallRoutineShareService {
         }
         String at = stamp();
         tx.executeWithoutResult(st -> {
+            svc.lockLiveTeam(pr.teamId());
             ProblemRow locked = store.lockProblem(pr.id());
             if (locked == null) throw OnCallRoutineErrors.problemNotFound();
             if (shares.deleteComment(commentId, a.id()) != 1) throw OnCallRoutineErrors.commentNotFound();
@@ -805,7 +808,8 @@ public class OnCallRoutineShareService {
             } catch (RuntimeException e) {
                 log.debug("Çözülen sorunun hatırlatmaları kapatılamadı (gönderimde yeniden denetlenir): {}", e.toString());
             }
-            String ref = "res:" + pr.resolvedAt();
+            // Ref çözülme anı + sürüm (hata avı 2026-12-10): aynı saniyede çöz → yeniden aç → çöz ikinci bildirimi yutmasın
+            String ref = "res:" + pr.resolvedAt() + "#" + pr.version();
             if (shares.existsShare(pr.id(), OnCallRoutineCodes.SHARE_RESOLVED, ref)) return 0;
             TeamRowView tv = teamView(pr.teamId());
             if (tv.deleted()) return 0;
@@ -838,6 +842,8 @@ public class OnCallRoutineShareService {
             String message = pr.resolutionNote() == null ? null
                     : OnCallRoutineStore.fit(pr.resolutionNote().strip(), OnCallRoutineCodes.SHARE_MESSAGE_MAX);
             Integer n = tx.execute(st -> {
+                // Sorun satırı kilidi: aynı çözülmeyi iki iş parçacığı birlikte kurmaz (varlık denetimi + ekleme tek sırada)
+                if (store.lockProblem(pr.id()) == null) return 0;
                 if (shares.existsShare(pr.id(), OnCallRoutineCodes.SHARE_RESOLVED, ref)) return 0;
                 Long sid = shares.insertShare(pr.teamId(), OnCallRoutineCodes.SHARE_RESOLVED, OnCallRoutineCodes.SRC_PROBLEM,
                         pr.id(), pr.itemId(), pr.taskId(), pr.day(), pr.taskTitle(), pr.severity(), pr.note(), message, null, ref,

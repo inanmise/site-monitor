@@ -156,6 +156,18 @@ describe('bana iletilenler', () => {
     await waitFor(() => expect($$('or-inbox-item').every((el) => el.getAttribute('data-seen') === 'true')).toBe(true))
   })
 
+  it('süzgeç değişince önceki süzgecin satırları kalmaz; okuma başarısızsa eski liste yeni süzgecin altında görünmez (2026-12-10)', async () => {
+    or().inbox
+      .mockResolvedValueOnce(ok({ items: [item(), item({ id: 103, seen_at: '2026-11-26T08:00:00Z' })], truncated: false, window_days: 30 }))
+    render(<ShareInbox open onClose={() => {}} />)
+    await waitFor(() => expect($$('or-inbox-item')).toHaveLength(2))
+    fireEvent.click(screen.getByRole('button', { name: TR['or.inbox.all'] }))
+    or().inbox.mockResolvedValueOnce(fail(500, 'INTERNAL'))
+    fireEvent.click(screen.getByRole('button', { name: TR['or.inbox.unseen'] }))
+    await waitFor(() => expect($('or-inbox-failed')).not.toBeNull())
+    expect($$('or-inbox-item')).toHaveLength(0)
+  })
+
   it('okunamazsa hata (asla "iletilen yok"); eski sunucu "bu sürümde yok"; Aç yalnız can_open ile', async () => {
     or().inbox.mockResolvedValueOnce(fail(500, 'INTERNAL'))
     const { unmount } = render(<ShareInbox open onClose={() => {}} />)

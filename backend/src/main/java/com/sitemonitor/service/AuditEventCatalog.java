@@ -150,6 +150,9 @@ public final class AuditEventCatalog {
             "DOMAIN_TRANSFER_SY",
             "DOMAIN_TRANSFER_UG",
             "EXECUTIVE_SUMMARY_EXPORT",     // aylık yönetici özeti PDF indirildi (2026-10-10)
+            "EXECUTIVE_SUMMARY_NOTE_SAVE",  // ayın yönetici notu yazıldı / değiştirildi / silindi (R2, 2026-12-10)
+            "EXECUTIVE_SUMMARY_REVIEW_APPROVE", // gözden geçirme bekleyen özet "Onayla ve gönder" ile gönderildi
+            "EXECUTIVE_SUMMARY_REVIEW_AUTO",    // gözden geçirme 3 gün içinde onaylanmadı, özet kendiliğinden gönderildi
             "EXECUTIVE_SUMMARY_RUN",        // aylık yönetici özeti ELLE gönderildi
             "EXECUTIVE_SUMMARY_SETTINGS",   // aylık yönetici özeti ayarları kaydedildi
             "EXECUTIVE_SUMMARY_TEAM_SETTINGS", // takım yönetici özeti ayarları (alıcılar / açık-kapalı) kaydedildi

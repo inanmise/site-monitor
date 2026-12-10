@@ -253,6 +253,17 @@ describe('CompleteDayDialog — sunucu yanıtları', () => {
     expect(toastMock.success).not.toHaveBeenCalled()
   })
 
+  it('sonucu belirsiz yanıt + yeniden okuma da başarısız → "denetlenemedi" (asla "tamamlanmadı" değil) (2026-12-10)', async () => {
+    const onReload = vi.fn(async () => null)
+    const { onClose } = renderDialog({ sheet: sheetAllResolved(), onReload })
+    await waitFor(() => expect(slot('or-complete-dialog')).not.toBeNull())
+    or().completeDay.mockRejectedValueOnce(new Error('Failed to fetch'))
+    fireEvent.click(confirmBtn())
+    await screen.findByText(TR['or.complete.unsureUnknown'])
+    expect(screen.queryByText(TR['or.complete.unsureNotDone'])).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
   it('başka bir hata: sunucunun metni pencerede', async () => {
     renderDialog({ sheet: sheetAllResolved() })
     await waitFor(() => expect(slot('or-complete-dialog')).not.toBeNull())

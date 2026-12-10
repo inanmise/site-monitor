@@ -1602,6 +1602,8 @@ The checks a team's on-call person does every workday — dashboards, error incr
 | Settings (administrator) | Settings → Platform → On-call routines: the teams that see the module, organisation-wide notification switches (reminder push to the on-call person, completion notice, handover summary) and the teams' routine summary (set up or not, deleted or not, active tasks, today, completion over the last 30 days). Only a global administrator changes them; a scoped manager sees them read-only. The "Deleted routines" list shows deleted routines (who, when); a team manager or a global administrator can restore them from there too |
 | Retention | Day records, notes, problems and history are kept for the period set in **Settings → Retention** (730 days by default; see §15.8) |
 
+**Day progress, problems and notes.** Above the date card a thin bar shows how many of the day's required tasks are done ("N / M done" and a percentage); the number equals the progress card on the right and rises as soon as you tick (not shown on a non-working day). The **Problems and notes** button next to it (badge: the day's notes and open problems) opens a panel from the right: problems opened and resolved on the selected day or in the "Last 7 days", older problems still open, the day note, task notes and skip reasons and the handover notes, day by day; the search box filters all of them, a thumbnail opens large, and "Go to the problem card" closes the panel and takes you to the card. The panel only reads; when something cannot be read it says so and offers a retry.
+
 ### 14.34 Personal dashboard
 
 Everyone's own dashboard (`?tab=mydash`): you choose what you want to see at a glance. The layout is saved to your account, so the same dashboard opens from another browser too.
@@ -1668,7 +1670,7 @@ Shows how complete each team's records are, as a score from 0 to 100 with a fix 
 
 ### 14.39 Executive Summary
 
-Summarises last month of the organisation or a team on one page (`?tab=executive`): availability, alert noise, upcoming expiries, renewals, TLS grade, cryptographic readiness and data quality.
+Summarises last month of the organisation or a team on one page (`?tab=executive`): availability, the month's outages, alert noise, upcoming certificate and domain registration expiries, renewals, TLS grade, cryptographic readiness, data quality and a 12-month trend.
 
 | Item | Content |
 |---|---|
@@ -1676,6 +1678,9 @@ Summarises last month of the organisation or a team on one page (`?tab=executive
 | Month | The last 24 months can be chosen. A month becomes final after 06:00 on the 1st of the next month (when the nightly roll-up has finished). A month that was sent is shown as it was at sending time; "Recalculate live" recalculates it with current data |
 | Sections | Each section gives a verdict (good / attention / critical), short figures and tables. A section that cannot be read says "could not be calculated" and never looks clean. "Measured availability" is weighted by the number of checks; it is not a contractual service level |
 | PDF | The summary downloads as a PDF in one click |
+| Outages and trend | "Outages this month" counts overlapping outage alerts of the same target as one outage; the 10 longest are listed with their linked incident record and postmortem state. "Trend (12 months)" shows the last 12 completed months: a sent month comes from its sent record, the others from a live calculation; a month without data stays empty as "no data" (never counted as zero). The chart switches between availability, alert count and MTTR. If these three sections cannot be read they say "could not be calculated", but they never stop the monthly delivery |
+| Manager's note | Whoever configures the scope (organisation: global administrator, team: anyone who can configure the team) can write a note of up to 2,000 characters for the month (bold and bullets are supported). The note is shown at the top of the e-mail, the PDF and the screen as "Manager's note"; it can't be changed once the month has been sent |
+| Pre-send review | Optional and off by default (a separate switch in the organisation settings and in each team's settings). When on, the scheduled delivery doesn't send the e-mail; the month becomes "awaiting review" and the scope's configurers get a "ready, please review" e-mail. "Approve and send" sends it at once; if nobody approves within 3 days it is sent automatically. "Send now" skips the review |
 | Recipients and delivery | A second tab for administrators: separate recipient settings for the organisation summary and for each team summary (team manager, team administrators, selected members, extra addresses). Delivery is optional and off by default; when on, the summary is sent on the morning of the 1st of every month, and an hourly catch-up job completes a missed delivery. The test e-mail goes only to the address on your own account and does not count as the monthly send |
 
 ### 14.40 Uploaded certificates

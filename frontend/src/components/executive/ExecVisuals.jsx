@@ -9,7 +9,8 @@ import {
 import SegmentedControl from '../ui/SegmentedControl.jsx'
 import { cn } from '@/lib/utils'
 import {
-  CRYPTO_CATEGORY_SEGMENTS, TLS_GRADE_SEGMENTS, dailyPoints, distributionSegments, fmtNumber, fmtPct, renewalSegments, yFloor,
+  CRYPTO_CATEGORY_SEGMENTS, TLS_GRADE_SEGMENTS, TREND_METRICS, dailyPoints, distributionSegments, fmtMinutes, fmtNumber, fmtPct,
+  monthlyTrendPoints, renewalSegments, yFloor,
 } from './executiveModel.js'
 
 /** Grafik ipucu: gün, erişilebilirlik, kontrol sayısı, hedefe göre durum (metinle). */
@@ -215,5 +216,63 @@ export function CryptoCategoryDistribution({ section }) {
   return (
     <DistributionBar slot="ex-crypto-dist" segments={segs} labelOf={(k) => t(`cinv.cat.${k}`)}
       cols="grid-cols-1 sm:grid-cols-2 xl:grid-cols-3" title={t('exec.crypto-readiness.dist', segs[0]?.total || 0)} />
+  )
+}
+
+/**
+ * 12 aylık eğilim (R2, 2026-12-10) — "months" tablosundan tek seri çizgi; ölçü seçici (erişilebilirlik / alarm / MTTR).
+ * Verisi olmayan ay boşluk olarak kalır (connectNulls kapalı — 0 gibi çizilmez); tablo görünümü bölüm kartındaki tablodur.
+ */
+export function MonthlyTrend({ section }) {
+  const t = useT()
+  const { lang } = useLanguage()
+  const titleId = useId()
+  const sumId = useId()
+  const [metric, setMetric] = useState('availability')
+  const points = useMemo(() => monthlyTrendPoints(section, metric, lang), [section, metric, lang])
+  const withData = points.filter((p) => p.value != null)
+  if (points.length === 0) return null
+  const fmt = (v) => (metric === 'availability' ? fmtPct(v, lang, 2) : metric === 'mttr' ? fmtMinutes(v, t) : fmtNumber(v, lang, 0))
+  const config = { value: { label: t(`exec.trendChart.metric.${metric}`), color: 'var(--chart-1)' } }
+  const domain = metric === 'availability' ? [yFloor(withData.map((p) => ({ availability: p.value })), null), 100] : [0, 'auto']
+  return (
+    <figure aria-labelledby={titleId} aria-describedby={sumId} data-slot="ex-monthly-trend" data-metric={metric}
+      className="m-0 flex min-w-0 flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 id={titleId} className="m-0 text-sm font-semibold">{t('exec.trendChart.title')}</h4>
+        <SegmentedControl value={metric} onChange={setMetric} ariaLabel={t('exec.trendChart.metricLabel')}
+          className="[&_[data-slot=toggle-group-item]]:h-10 lg:[&_[data-slot=toggle-group-item]]:h-8 pointer-coarse:[&_[data-slot=toggle-group-item]]:h-10"
+          options={TREND_METRICS.map((m) => ({ value: m, label: t(`exec.trendChart.metric.${m}`) }))} />
+      </div>
+      <p id={sumId} data-slot="ex-monthly-trend-summary" className="m-0 text-xs text-muted-foreground">
+        {withData.length === 0 ? t('exec.trendChart.empty') : t('exec.trendChart.summary', withData.length, points.length)}
+      </p>
+      {withData.length > 0 && (
+        <ChartContainer config={config} data-testid="ex-monthly-trend-chart" className="aspect-auto h-[180px] w-full sm:h-[220px]">
+          <LineChart data={points} margin={{ top: 8, right: 12, left: 0, bottom: 0 }} accessibilityLayer>
+            <CartesianGrid vertical={false} strokeDasharray="3 3" />
+            <XAxis dataKey="label" tickLine={false} axisLine={false} minTickGap={6} tickMargin={6} tick={{ fontSize: 11 }} />
+            <YAxis domain={domain} tickCount={4} tickLine={false} axisLine={false} width={56} tick={{ fontSize: 11 }}
+              tickFormatter={fmt} allowDataOverflow />
+            <ChartTooltip isAnimationActive={false} cursor={{ stroke: 'var(--muted-foreground)', strokeOpacity: 0.35 }}
+              content={({ active, payload }) => {
+                const p = active && Array.isArray(payload) ? payload.find((x) => x?.payload)?.payload : null
+                if (!p) return null
+                return (
+                  <div data-slot="chart-tooltip" className="grid w-max max-w-[16rem] min-w-[9rem] gap-1 rounded-lg border border-border/60 bg-background px-3 py-2 text-xs shadow-xl">
+                    <div className="font-semibold text-foreground">{p.full}</div>
+                    <div className="flex justify-between gap-3"><span className="text-muted-foreground">{config.value.label}</span>
+                      <span className="font-semibold tabular-nums">{p.value == null ? t('exec.trendChart.noData') : fmt(p.value)}</span></div>
+                    <div className="text-muted-foreground">{t(`exec.enum.trend_source.${p.source}`)}</div>
+                  </div>
+                )
+              }} />
+            <Line dataKey="value" type="monotone" stroke="var(--color-value)" strokeWidth={2} connectNulls={false}
+              dot={{ r: 3, fill: 'var(--color-value)', stroke: 'var(--card)', strokeWidth: 1.5 }}
+              activeDot={{ r: 5, fill: 'var(--color-value)', stroke: 'var(--card)', strokeWidth: 2 }} isAnimationActive={false} />
+          </LineChart>
+        </ChartContainer>
+      )}
+    </figure>
   )
 }

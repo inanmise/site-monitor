@@ -51,8 +51,9 @@ vi.mock('../api/client', () => ({
 
 import { api } from '../api/client'
 import { refreshRoutineBadge } from '../components/oncallroutine/useRoutineBadge.js'
-import DayView, { UNDO_MS } from '../components/oncallroutine/DayView.jsx'
+import DayView, { DayEventsSheet, UNDO_MS } from '../components/oncallroutine/DayView.jsx'
 import { TR } from '../i18n/tr.js'
+import { notesBadgeCount } from '../components/oncallroutine/routineNotesModel.js'
 import { LANG_STORAGE_KEY } from '../i18n/dateLocale.js'
 import { expectWraps } from './helpers/cardWrap.js'
 import {
@@ -799,5 +800,103 @@ describe('DayView — tarih başlığı, tatil açıklaması, aylık takvim (202
     fireEvent.click(document.querySelector('[data-slot="or-cal-day"][data-date="2026-11-18"]'))
     expect(onDateChange).toHaveBeenCalledWith('2026-11-18')
     await waitFor(() => expect(slot('or-cal')).toBeNull())
+  })
+})
+
+describe('DayView — tarih kartındaki ilerleme özeti (2026-12-10)', () => {
+  it('tarih kartının üstünde sağ raydaki kartla AYNI sayı ve metin; tik anında güncellenir', async () => {
+    renderDay()
+    await loaded()
+    const card = slot('or-date-card')
+    const top = slot('or-date-progress', card)
+    expect(top).not.toBeNull()
+    // Başlık ile hafta şeridi arasında: tarih kartının üst kısmı
+    expect(slot('or-date-header', card).compareDocumentPosition(top) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(slot('or-date-progress-text').textContent).toBe(slot('or-progress-text').textContent)
+    expect(slot('or-date-progress-text').textContent).toBe(tr('or.prog.text', 3, 5))
+    expect(slot('or-date-progress-pct').textContent).toBe(tr('or.prog.pct', 60))
+    expect(top.dataset.state).toBe('open')
+    expect(top.querySelector('[data-slot="progress"]').getAttribute('aria-valuenow')).toBe('60')
+    or().setItemState.mockReturnValueOnce(deferred().promise)
+    fireEvent.click(check(KEY.errors))
+    expect(slot('or-date-progress-text').textContent).toBe(tr('or.prog.text', 4, 5))
+    expect(slot('or-date-progress-pct').textContent).toBe(tr('or.prog.pct', 80))
+    expect(slot('or-date-progress-text').textContent).toBe(slot('or-progress-text').textContent)
+  })
+
+  it('iş günü olmayan gün: özet çizilmez (başlık nedeni söyler)', async () => {
+    or().day.mockImplementation(() => Promise.resolve(ok(buildDaySheet({
+      date: '2026-10-29', workday: false, holiday_name: 'Cumhuriyet Bayramı', non_workday_reason: 'HOLIDAY',
+      locked_reason: 'NOT_WORKDAY', groups: [], day: { status: 'NOT_WORKDAY' }, previous_workday: null,
+    }))))
+    renderDay({ date: '2026-10-29' })
+    await loaded()
+    expect(slot('or-date-header')).not.toBeNull()
+    expect(slot('or-date-progress')).toBeNull()
+  })
+
+  it('zorunlu görevi olmayan gün: "zorunlu görev yok", çubuk ve yüzde yok, yeşil değil', async () => {
+    const sheet = buildDaySheet()
+    for (const g of sheet.groups || []) for (const sec of g.sections || []) for (const it of sec.items || []) it.required = false
+    or().day.mockImplementation(() => Promise.resolve(ok(sheet)))
+    renderDay()
+    await loaded()
+    const top = slot('or-date-progress')
+    expect(top).not.toBeNull()
+    expect(slot('or-date-progress-text').textContent).toBe(TR['or.prog.noRequired'])
+    expect(slot('or-date-progress-pct')).toBeNull()
+    expect(top.querySelector('[data-slot="progress"]')).toBeNull()
+    expect(top.dataset.state).not.toBe('done')
+  })
+})
+
+describe('DayView — görev geçmişi süzgeci (2026-12-10)', () => {
+  it('süzülen görevin kaydı ilk sayfada yoksa "kayıt yok" denmez, daha eskileri yüklemesi söylenir; sonraki sayfa hatası görünür', async () => {
+    or().events.mockResolvedValueOnce(ok({
+      items: [{ id: 90, kind: 'ITEM_DONE', at: '2026-11-26T07:00:00Z', actor_name: OTHER.name, task_id: 't-other', task_title: 'Başka' }],
+      has_more: true,
+    }))
+    render(<DayEventsSheet teamId={TEAM_ID} date={TODAY} filter={{ taskId: 't-dash', title: 'Alarm panosu' }} onClose={() => {}} />)
+    await waitFor(() => expect(slot('or-events-empty')).not.toBeNull())
+    expect(slot('or-events-empty').dataset.more).toBe('true')
+    expect(slot('or-events-empty').textContent).toBe(TR['or.ev.notInLoaded'])
+    expect(slot('or-events-empty').textContent).not.toBe(TR['or.ev.empty'])
+    or().events.mockResolvedValueOnce(fail(500, 'INTERNAL_ERROR'))
+    await act(async () => { fireEvent.click(slot('or-events-more')) })
+    await waitFor(() => expect(slot('or-events-more-failed')).not.toBeNull())
+    expect(or().events).toHaveBeenLastCalledWith(TEAM_ID, { date: TODAY, before: 90, limit: 100 })
+  })
+
+  it('son sayfada da yoksa "kayıt yok"', async () => {
+    or().events.mockResolvedValueOnce(ok({ items: [], has_more: false }))
+    render(<DayEventsSheet teamId={TEAM_ID} date={TODAY} filter={{ taskId: 't-dash', title: 'Alarm panosu' }} onClose={() => {}} />)
+    await waitFor(() => expect(slot('or-events-empty')).not.toBeNull())
+    expect(slot('or-events-empty').textContent).toBe(TR['or.ev.empty'])
+  })
+})
+
+describe('DayView — "Sorunlar ve notlar" düğmesi (2026-12-10)', () => {
+  it('tarih kartında sayılı düğme; tıklayınca panel seçili günle açılır', async () => {
+    renderDay()
+    await loaded()
+    const btn = slot('or-notes-open', slot('or-date-card'))
+    expect(btn).not.toBeNull()
+    const n = notesBadgeCount(buildDaySheet())
+    expect(n).toBeGreaterThan(0)
+    expect(slot('or-notes-count', btn).textContent).toBe(String(n))
+    fireEvent.click(btn)
+    await waitFor(() => expect(slot('or-notes-sheet')).not.toBeNull())
+    await waitFor(() => expect(api.oncallRoutines.notes).toHaveBeenCalledWith(TEAM_ID, expect.objectContaining({ from: TODAY, to: TODAY })))
+  })
+
+  it('iş günü olmayan günde de düğme var (ilerleme özeti yok)', async () => {
+    or().day.mockImplementation(() => Promise.resolve(ok(buildDaySheet({
+      date: '2026-11-22', workday: false, non_workday_reason: 'WEEKEND', locked_reason: 'NOT_WORKDAY', groups: [],
+      day: { status: 'NOT_WORKDAY' }, previous_workday: null,
+    }))))
+    renderDay({ date: '2026-11-22' })
+    await loaded()
+    expect(slot('or-notes-open')).not.toBeNull()
+    expect(slot('or-date-progress')).toBeNull()
   })
 })

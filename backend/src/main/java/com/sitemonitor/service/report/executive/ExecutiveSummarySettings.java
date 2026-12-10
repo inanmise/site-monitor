@@ -40,16 +40,24 @@ public class ExecutiveSummarySettings {
     public static final String INCLUDE_ADMINS_KEY = PREFIX + "include-global-admins";
     public static final String TARGET_KEY = PREFIX + "availability-target";
     public static final String RENEWAL_TARGET_KEY = PREFIX + "renewal-target-days";
+    /**
+     * Gönderim öncesi gözden geçirme (2026-12-10, R2 — öneri 10, kullanıcı kararı): açıkken zamanlanmış koşu kurum
+     * postasını GÖNDERMEZ, "gözden geçirme bekliyor"a alır ve global yöneticilere "hazır" bildirimi gider; "Onayla ve
+     * gönder" ya da {@code ExecutiveSummaryDeliveryService#REVIEW_AUTO_SEND_DAYS} gün sonra kendiliğinden gönderilir.
+     * VARSAYILAN KAPALI (kapalı = bugünkü davranış birebir).
+     */
+    public static final String REVIEW_KEY = PREFIX + "review-enabled";
 
     /** Katalog + GLOBAL_ONLY kapısının denetlediği anahtar kümesi (sıra = ayar ekranı sırası). */
     public static final List<String> KEYS = List.of(ENABLED_KEY, CRON_KEY, RECIPIENTS_KEY, INCLUDE_ADMINS_KEY,
-            TARGET_KEY, RENEWAL_TARGET_KEY);
+            TARGET_KEY, RENEWAL_TARGET_KEY, REVIEW_KEY);
 
     public static final boolean DEFAULT_ENABLED = false;
     public static final String DEFAULT_CRON = "0 0 9 1 * *";
     public static final boolean DEFAULT_INCLUDE_ADMINS = true;
     public static final double DEFAULT_TARGET = 99.9;
     public static final int DEFAULT_RENEWAL_DAYS = 30;
+    public static final boolean DEFAULT_REVIEW = false;
     /** Açık adres listesi tavanı (BCC dilimlenir ama liste sınırsız büyümesin). */
     public static final int MAX_RECIPIENTS = 500;
 
@@ -63,6 +71,9 @@ public class ExecutiveSummarySettings {
         String v = appSettings.getString(CRON_KEY, DEFAULT_CRON);
         return v == null || v.isBlank() ? DEFAULT_CRON : v.trim();
     }
+
+    /** Gönderim öncesi gözden geçirme açık mı (okunamazsa kapalı — bugünkü davranış). */
+    public boolean reviewEnabled() { return appSettings.getBoolean(REVIEW_KEY, DEFAULT_REVIEW); }
 
     public boolean includeGlobalAdmins() { return appSettings.getBoolean(INCLUDE_ADMINS_KEY, DEFAULT_INCLUDE_ADMINS); }
 
@@ -121,6 +132,7 @@ public class ExecutiveSummarySettings {
         m.put("availability_target_inherited", targetInherited());
         m.put("sla_target", com.sitemonitor.service.AvailabilityPolicy.slaTargetOf(appSettings));
         m.put("renewal_target_days", renewalTargetDays());
+        m.put("review_enabled", reviewEnabled());
         return m;
     }
 
@@ -133,6 +145,7 @@ public class ExecutiveSummarySettings {
         Map<String, Object> in = body == null ? Map.of() : body;
         Map<String, String> values = new LinkedHashMap<>();
         if (in.containsKey("enabled")) values.put(ENABLED_KEY, String.valueOf(bool(in.get("enabled"))));
+        if (in.containsKey("review_enabled")) values.put(REVIEW_KEY, String.valueOf(bool(in.get("review_enabled"))));
         if (in.containsKey("include_global_admins")) {
             values.put(INCLUDE_ADMINS_KEY, String.valueOf(bool(in.get("include_global_admins"))));
         }

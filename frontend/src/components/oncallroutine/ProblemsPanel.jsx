@@ -21,7 +21,9 @@ export const RESOLVED_PAGE_SIZE = 10
 /** Odaklanan kartın vurgusu bu kadar sürer. */
 const HIGHLIGHT_MS = 4000
 
-const EMPTY_RESOLVED = Object.freeze({ items: [], total: 0, page: -1, loading: false, failed: null })
+const EMPTY_RESOLVED = Object.freeze({ items: [], total: 0, page: -1, loading: false, failed: null, dirty: false })
+/** Sunucunun bir sayfada verdiği en çok satır (`OnCallRoutineController.MAX_PROBLEM_PAGE`). */
+export const RESOLVED_RELOAD_MAX = 100
 
 function prefersReducedMotion() {
   try {
@@ -86,7 +88,13 @@ export default function ProblemsPanel({
   }, [teamId])
   useEffect(() => () => { seq.current += 1; abortRef.current?.abort() }, [])
 
-  const loadResolved = useCallback(async (page) => {
+  /**
+   * Çözülenler sayfası. `opts.size` verilirse baştan o kadar satır okunur ve liste yerine konur (yerelde sorun çözülüp /
+   * yeniden açılıp / silindikten sonra sayfa sınırı kaydı: düz "sonraki sayfa" bir satırı atlardı — 2026-12-10).
+   */
+  const loadResolved = useCallback(async (page, opts = {}) => {
+    const size = opts.size || RESOLVED_PAGE_SIZE
+    const replace = page === 0 || !!opts.size
     const my = ++seq.current
     abortRef.current?.abort()
     const ctrl = typeof AbortController === 'function' ? new AbortController() : null
@@ -94,7 +102,7 @@ export default function ProblemsPanel({
     setResolved((r) => ({ ...(page === 0 ? EMPTY_RESOLVED : r), loading: true, failed: null }))
     let res
     try {
-      res = await api.oncallRoutines.problems(teamId, { status: 'resolved', page, size: RESOLVED_PAGE_SIZE, signal: ctrl?.signal })
+      res = await api.oncallRoutines.problems(teamId, { status: 'resolved', page: opts.size ? 0 : page, size, signal: ctrl?.signal })
     } catch {
       res = { success: false, status: 0, code: 'NETWORK_ERROR' }
     }
@@ -106,7 +114,7 @@ export default function ProblemsPanel({
     }
     const items = res.data.items
     setResolved((r) => {
-      const base = page === 0 ? [] : r.items
+      const base = replace ? [] : r.items
       const seen = new Set(base.map((x) => x.id))
       return {
         items: [...base, ...items.filter((x) => !seen.has(x.id))],
@@ -114,6 +122,7 @@ export default function ProblemsPanel({
         page,
         loading: false,
         failed: null,
+        dirty: false,
       }
     })
   }, [teamId, t])
@@ -149,8 +158,8 @@ export default function ProblemsPanel({
     setResolved((r) => {
       if (r.page < 0 || !p) return r
       const has = r.items.some((x) => x.id === p.id)
-      if (p.status === 'RESOLVED') return { ...r, items: [p, ...r.items.filter((x) => x.id !== p.id)], total: r.total + (has ? 0 : 1) }
-      if (has) return { ...r, items: r.items.filter((x) => x.id !== p.id), total: Math.max(0, r.total - 1) }
+      if (p.status === 'RESOLVED') return { ...r, items: [p, ...r.items.filter((x) => x.id !== p.id)], total: r.total + (has ? 0 : 1), dirty: r.dirty || !has }
+      if (has) return { ...r, items: r.items.filter((x) => x.id !== p.id), total: Math.max(0, r.total - 1), dirty: true }
       return r
     })
   }, [onProblemChange])
@@ -158,7 +167,7 @@ export default function ProblemsPanel({
   /** Çözülenler listesindeki kart değişti: yeniden açıldıysa oradan düşer ve üst bileşene gider; yoksa yerinde güncellenir. */
   const onResolvedChange = useCallback((p) => {
     if (p?.status === 'OPEN') {
-      setResolved((r) => ({ ...r, items: r.items.filter((x) => x.id !== p.id), total: Math.max(0, r.total - 1) }))
+      setResolved((r) => ({ ...r, items: r.items.filter((x) => x.id !== p.id), total: Math.max(0, r.total - 1), dirty: true }))
       onProblemChange(p)
       return
     }
@@ -166,7 +175,7 @@ export default function ProblemsPanel({
   }, [onProblemChange])
 
   const onResolvedDelete = useCallback((id) => {
-    setResolved((r) => ({ ...r, items: r.items.filter((x) => x.id !== id), total: Math.max(0, r.total - 1) }))
+    setResolved((r) => ({ ...r, items: r.items.filter((x) => x.id !== id), total: Math.max(0, r.total - 1), dirty: true }))
   }, [])
 
   // Yazma kutusu kapanınca odak "Genel sorun ekle"ye döner (düğme kutu açıkken çizilmez — odak kapandıktan SONRA)
@@ -182,6 +191,13 @@ export default function ProblemsPanel({
   }, [composerOpen])
 
   const moreResolved = resolved.page >= 0 && resolved.items.length < resolved.total
+  /** "Daha fazla": yerel değişiklik sayfa sınırını kaydırdıysa baştan okunur (satır atlanmaz); sınır aşılırsa düz sonraki sayfa. */
+  const loadMoreResolved = () => {
+    const next = resolved.page + 1
+    const span = (next + 1) * RESOLVED_PAGE_SIZE
+    if (resolved.dirty && span <= RESOLVED_RELOAD_MAX) loadResolved(next, { size: span })
+    else loadResolved(next)
+  }
 
   return (
     <Card ref={rootRef} data-slot="or-problems" className="@container min-w-0 gap-3 rounded-xl py-4">
@@ -281,7 +297,7 @@ export default function ProblemsPanel({
               )}
               {moreResolved && !resolved.failed && (
                 <Button type="button" size="sm" variant="outline" className="self-start pointer-coarse:min-h-10"
-                  disabled={resolved.loading} data-slot="or-problems-resolved-more" onClick={() => loadResolved(resolved.page + 1)}>
+                  disabled={resolved.loading} data-slot="or-problems-resolved-more" onClick={loadMoreResolved}>
                   {resolved.loading && <Spinner />}
                   {t('or.prob.moreResolved', resolved.total - resolved.items.length)}
                 </Button>

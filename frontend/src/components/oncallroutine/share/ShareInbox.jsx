@@ -36,6 +36,7 @@ export default function ShareInbox({ open, onClose, onOpenItem = () => {} }) {
   const [busy, setBusy] = useState(null)   // satır kimliği | 'all'
   const seq = useRef(0)
   const alive = useRef(true)
+  const listStatus = useRef(null)   // ekrandaki satırların ait olduğu süzgeç
 
   useEffect(() => {
     alive.current = true
@@ -44,7 +45,10 @@ export default function ShareInbox({ open, onClose, onOpenItem = () => {} }) {
 
   const load = useCallback(async (st) => {
     const my = ++seq.current
-    setState((s) => ({ ...s, phase: 'loading', res: null }))
+    // Süzgeç değişti: önceki süzgecin satırları yenisinin altında görünmez (okuma başarısız olursa da) — 2026-12-10
+    const other = listStatus.current !== st
+    listStatus.current = st
+    setState((s) => ({ ...s, phase: 'loading', res: null, ...(other ? { items: [], truncated: false } : {}) }))
     let res
     try { res = await api.oncallRoutines.inbox({ status: st === 'unseen' ? 'unseen' : undefined }) } catch (e) { res = thrownResult(e) }
     if (my !== seq.current || !alive.current || res === null) return

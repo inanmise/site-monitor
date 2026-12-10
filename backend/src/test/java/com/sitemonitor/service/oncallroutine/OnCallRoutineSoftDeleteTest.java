@@ -215,6 +215,37 @@ class OnCallRoutineSoftDeleteTest {
         assertThat(rig.store.team(TEAM).templateVersion()).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("hata avı 2026-12-10: bağlam silmeden ÖNCE okunduysa da yazım 409 ROUTINE_DELETED (işlem takım satırını kilitleyip "
+            + "yeniden denetler) ve satır yazılmaz")
+    void staleContextWritesRefusedAfterDeletion() {
+        configureMonday();
+        rig.at(THU_0930);
+        TeamCtx live = rig.ctx();
+        OnCallRoutineStore.ProblemRow pr = rig.svc.createProblem(live, THU, null, null, null, "HIGH", "Kuyruk", false, A).problem();
+        TeamCtx stale = rig.ctx();                     // silmeden önceki bağlam (istek işlenirken silme geldi)
+        assertThat(stale.deleted()).isFalse();
+        rig.svc.deleteRoutine(TEAM, B);
+        assertThatThrownBy(() -> rig.svc.applyState(stale, THU, "d1", "DAY", "2026-11-26", "DONE", null, null, A, true))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("ROUTINE_DELETED"));
+        assertThat(rig.store.item(TEAM, "DAY", "2026-11-26", "d1")).isNull();
+        assertThatThrownBy(() -> rig.svc.completeDay(stale, THU, 0, null, null, A))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("ROUTINE_DELETED"));
+        assertThatThrownBy(() -> rig.svc.saveDayNote(stale, THU, "not", 0, A))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("ROUTINE_DELETED"));
+        assertThatThrownBy(() -> rig.svc.createProblem(stale, THU, null, null, null, "LOW", "yeni", false, A))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("ROUTINE_DELETED"));
+        assertThatThrownBy(() -> rig.svc.updateProblem(pr, pr.version(), Map.of("severity", "LOW"), A, stale,
+                new OnCallRoutineService.Perms(true, true, true, true, A.id(), (x, y) -> false)))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("ROUTINE_DELETED"));
+        assertThatThrownBy(() -> rig.svc.assign(stale, "DAY", "2026-11-26", THU, B.id(), B.name(), null, A))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("ROUTINE_DELETED"));
+        assertThat(rig.store.assignment(TEAM, "DAY", "2026-11-26")).isNull();
+        assertThat(rig.store.problem(pr.id()).severity()).isEqualTo("HIGH");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM oncall_routine_problems WHERE team_id = ?", Integer.class, TEAM))
+                .isEqualTo(1);
+    }
+
     // ── KRİTİK: geri getirmeden sonra silinen günler ────────────────────────────────────────
 
     @Test

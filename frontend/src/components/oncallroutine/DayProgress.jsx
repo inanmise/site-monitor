@@ -10,9 +10,9 @@ import { Button } from '@/components/shadcn/button'
 import { cn } from '@/lib/utils'
 import { useT } from '../../i18n/index.jsx'
 import CircularGauge from '../ui/CircularGauge.jsx'
-import { hmOf, progressPct, progressState } from './routineModel.js'
+import { hmOf } from './routineModel.js'
 import { DayStatusBadge } from './routineUi.jsx'
-import { nonWorkdayKind } from './routineDates.js'
+import { dayProgressSummary, offText as offTextOf, progressFraction, progressText } from './dayProgressModel.js'
 
 /** Halka kutusunun kenarı (px) — `CircularGauge size` ile aynı olmalı. */
 const GAUGE_SIZE = 76
@@ -26,16 +26,13 @@ const GAUGE_COLOR = {
 
 function DayProgressImpl({ sheet, progress, onComplete, onReopen, canComplete, canReopen, completeSlot = 'or-complete-rail' }) {
   const t = useT()
-  const state = progressState(sheet, progress)
-  const pct = progressPct(progress)
-  const resolved = Number(progress?.done || 0) + Number(progress?.skipped || 0)
-  // Bilinmeyen zorunlu sayısı "0/0" değildir (Number(null) = 0 tuzağı)
-  const required = progress?.required == null ? NaN : Number(progress.required)
+  // Hesap TEK kaynakta (`dayProgressModel`): tarih kartının üstündeki kısa özet de aynı sayıları gösterir
+  const sum = dayProgressSummary(sheet, progress)
+  const { state, pct, resolved, required, completed } = sum
   const day = sheet?.day || {}
-  const completed = state === 'done' || state === 'partial'
   // İş günü olmayan gün: halka "—" der (0/0 değil), metin nedeni söyler
-  const offKind = sheet?.workday === false ? nonWorkdayKind(sheet) : null
-  const offText = offKind === 'HOLIDAY' ? t('or.prog.holiday') : offKind === 'WEEKEND' ? t('or.prog.weekend') : t('or.prog.notWorkday')
+  const offKind = sum.off
+  const offText = offKind ? offTextOf(offKind, t) : null
   return (
     <Card data-slot="or-progress" data-state={state} className="gap-3 rounded-xl px-4 py-4">
       <div className="flex flex-wrap items-center gap-4">
@@ -46,17 +43,14 @@ function DayProgressImpl({ sheet, progress, onComplete, onReopen, canComplete, c
             color={state === 'open' && pct === 100 ? GAUGE_COLOR.open : GAUGE_COLOR[state]}
             label={offKind ? offText : Number.isFinite(required) ? t('or.prog.gaugeAria', resolved, required) : t('or.prog.unknown')} />
           <span className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center" aria-hidden="true">
-            <span className="text-base leading-none font-semibold tabular-nums">{!offKind && Number.isFinite(required) ? `${resolved}/${required}` : '—'}</span>
+            <span className="text-base leading-none font-semibold tabular-nums">{progressFraction(sum)}</span>
             {pct != null && !offKind && <span className="mt-0.5 text-[10px] leading-none text-muted-foreground tabular-nums">{t('or.prog.pct', pct)}</span>}
           </span>
         </div>
         <div className="flex min-w-[9rem] flex-1 basis-0 flex-col gap-1.5">
           <DayStatusBadge status={sheet?.workday ? (day.status || 'NONE') : 'NOT_WORKDAY'} />
           <p className="m-0 text-sm font-medium" data-slot="or-progress-text">
-            {Number.isFinite(required) && required > 0
-              ? t('or.prog.text', resolved, required)
-              : sheet?.workday === false ? offText
-                : Number.isFinite(required) ? t('or.prog.noRequired') : t('or.prog.unknown')}
+            {progressText(sum, t)}
           </p>
           {completed && (
             <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="or-progress-completed">

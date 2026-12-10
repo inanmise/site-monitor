@@ -97,6 +97,7 @@ public final class ExecutiveSummaryPdfWriter implements AutoCloseable {
     byte[] write(ExecutiveSummary s) throws IOException {
         c.newPage();
         cover(s);
+        managerNote(s);
         headline(s);
         for (SectionResult sec : s.sections()) section(sec);
         closing(s);
@@ -126,6 +127,26 @@ public final class ExecutiveSummaryPdfWriter implements AutoCloseable {
                 + "Erişilebilirlik hedefi " + ExecFormat.pct(target instanceof Number n ? n.doubleValue() : null, 3)
                 + ". Bu belge uygulamanın kendi kayıtlarından üretilir; erişilebilirlik resmî bir SLO değil, kurum hedefine "
                 + "göre ölçülen değerdir.");
+    }
+
+    /** Yöneticinin ay notu (R2, 2026-12-10): yalnız dolu notta; en çok 60 satır. */
+    private void managerNote(ExecutiveSummary s) throws IOException {
+        if (s.note() == null || s.note().blank()) return;
+        sectionTitle("Yöneticinin notu", null);
+        String plain = com.sitemonitor.service.techerror.TechErrorRichText.plain(s.note().text());
+        int budget = 60;
+        for (String para : plain.split("\n", -1)) {
+            if (budget <= 0) break;
+            if (para.isBlank()) { c.y -= 4; continue; }
+            for (String line : c.wrap(para, CONTENT_W, c.regular, 9f, Math.min(budget, 20))) {
+                c.ensureSpace(12);
+                c.text(c.regular, 9f, MARGIN, c.y, line, INK);
+                c.y -= 12;
+                budget--;
+            }
+        }
+        if (s.note().updatedBy() != null && !s.note().updatedBy().isBlank()) note("Notu yazan: " + s.note().updatedBy());
+        c.y -= 6;
     }
 
     private void headline(ExecutiveSummary s) throws IOException {

@@ -76,11 +76,25 @@ public class OutageCalendarService {
         this.inventoryRepo = inventoryRepo;
     }
 
-    /** Sahip takımlarıyla bir kesinti aralığı. */
-    public record OwnedInterval(OutageCalendar.Interval interval, Set<Long> owners) {}
+    /**
+     * Sahip takımlarıyla bir kesinti aralığı. {@code alertId}, {@code domain}, {@code alertType}: yönetici özetinin "Ayın
+     * kesintileri" bölümü için (2026-12-10, R2 — hedef başına birleştirme ve olay kaydı bağlantısı). Sahipsiz alarm
+     * {@code owners} boş olarak listede kalır; takım süzgeci ({@link #forTeam}) onu hiçbir takıma vermez.
+     */
+    public record OwnedInterval(OutageCalendar.Interval interval, Set<Long> owners, Long alertId, String domain,
+                                String alertType, Long stampTeamId) {
+        public OwnedInterval(OutageCalendar.Interval interval, Set<Long> owners) {
+            this(interval, owners, null, null, null, null);
+        }
+    }
 
-    /** Kurum geneli ay verisi — çağıranlar arasında paylaşılır, DEĞİŞTİRİLMEZ. */
-    public record MonthData(List<OwnedInterval> intervals, boolean truncated) {}
+    /**
+     * Kurum geneli ay verisi — çağıranlar arasında paylaşılır, DEĞİŞTİRİLMEZ. {@code unowned}: sahipsiz kesinti aralıkları
+     * (hiçbir takımın değil; yalnız yönetici özetinin KURUM kapsamı sayar — 2026-12-10, R2).
+     */
+    public record MonthData(List<OwnedInterval> intervals, boolean truncated, List<OwnedInterval> unowned) {
+        public MonthData(List<OwnedInterval> intervals, boolean truncated) { this(intervals, truncated, List.of()); }
+    }
 
     /** Takımın ay sonucu + kesilme bilgisi. */
     public record TeamMonth(OutageCalendar.Result result, boolean truncated) {}
@@ -138,6 +152,7 @@ public class OutageCalendarService {
         Map<String, Long[]> inv = inventoryOwners(invDomains);
 
         List<OwnedInterval> out = new ArrayList<>(events.size());
+        List<OwnedInterval> unowned = new ArrayList<>();
         for (AlertEvent ev : events) {
             Long startMs = parseMs(ev.getCreatedAt());
             if (startMs == null) continue;   // bozuk damga: hesaba katılamaz
@@ -150,10 +165,12 @@ public class OutageCalendarService {
             }
             Long[] o = ev.getDomain() == null ? null : inv.get(ev.getDomain());
             Set<Long> owners = AlertOwnership.ownerTeamIds(ev, o == null ? null : o[0], o == null ? null : o[1]);
-            if (owners.isEmpty()) continue;        // sahipsiz alarm hiçbir takımın değildir
-            out.add(new OwnedInterval(new OutageCalendar.Interval(startMs, endMs, ev.getAlertLevel()), Set.copyOf(owners)));
+            OwnedInterval oi = new OwnedInterval(new OutageCalendar.Interval(startMs, endMs, ev.getAlertLevel()),
+                    Set.copyOf(owners), ev.getId(), ev.getDomain(), ev.getAlertType(), ev.getTeamId());
+            if (owners.isEmpty()) unowned.add(oi);   // sahipsiz alarm hiçbir takımın değildir
+            else out.add(oi);
         }
-        return new MonthData(Collections.unmodifiableList(out), truncated);
+        return new MonthData(Collections.unmodifiableList(out), truncated, Collections.unmodifiableList(unowned));
     }
 
     /** Alan adı → [SY, UG] — yalnız istenen alan adları, ≤ 500'lük parçalarla (ilk satır kazanır). */

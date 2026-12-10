@@ -1008,6 +1008,31 @@ final class EmailSamples {
                     e.getValue(), BASE, "10.10.2026 12:00", "site-monitor-yonetici-ozeti-2026-09.pdf");
             add(e.getKey(), "report", com.sitemonitor.service.mail.ExecutiveSummaryMail.subject(e.getValue()), m.html(), m.text(), "ok");
         }
+        // R2 (2026-12-10): yöneticinin notu postanın en üstünde; gönderim öncesi "hazır, gözden geçir" postası.
+        {
+            var noted = com.sitemonitor.service.report.executive.ExecutiveSummarySamples.full().withNote(
+                    new com.sitemonitor.service.report.executive.ExecutiveSummary.Note(
+                            "Eylülde **iki** planlı bakım dışı kesinti yaşandı.\n- Ödeme API: 3 saatlik DNS sorunu\n- Kampanya sayfası: sertifika yenileme gecikmesi",
+                            "Ayşe Yılmaz (Dijital Kanallar / Uygulama Yöneticisi)", "2026-10-01T07:00:00"));
+            com.sitemonitor.service.mail.MailDoc.Mail m = com.sitemonitor.service.mail.ExecutiveSummaryMail.build(
+                    noted, BASE, "10.10.2026 12:00", "site-monitor-yonetici-ozeti-2026-09.pdf");
+            add("report-executive-note", "report", com.sitemonitor.service.mail.ExecutiveSummaryMail.subject(noted), m.html(), m.text(), "ok");
+            var full = com.sitemonitor.service.report.executive.ExecutiveSummarySamples.full();
+            com.sitemonitor.service.mail.MailDoc.Mail r = com.sitemonitor.service.mail.ExecutiveSummaryReviewMail.build(
+                    full, BASE, "04.10.2026 09:00", 3);
+            add("report-executive-review", "report", com.sitemonitor.service.mail.ExecutiveSummaryReviewMail.subject(full),
+                    r.html(), r.text(), "ok");
+        }
+        // R2 (2026-12-10): haftalık erişilebilirlik postasının "İzlemeler" bölümü (ayar açıkken) ve envanteri olmayan takım.
+        {
+            var c = WeeklyAvailabilitySamples.typical();
+            addHtml("weekly-availability-monitors", "report", "[Site Monitor] Takım A — Haftalık erişilebilirlik özeti",
+                    svc.buildWeeklyAvailabilityHtml("Takım A", WeeklyAvailabilitySamples.WEEK, c.rows(), c.summary(), c.att(), c.ps(),
+                            c.dep(), c.weak(), c.dom(), c.insights(), WeeklyMonitorsMailTest.sample()), "ok");
+            addHtml("weekly-availability-monitors-only", "report", "[Site Monitor] Takım B — Haftalık erişilebilirlik özeti",
+                    svc.buildWeeklyAvailabilityHtml("Takım B", WeeklyAvailabilitySamples.WEEK, java.util.List.of(), WeeklyAvailabilitySamples.summary(java.util.List.of()), null,
+                            null, null, null, null, null, WeeklyMonitorsMailTest.sample()), "ok");
+        }
         // Kanal teknik hata raporu (2026-10-13): TR (dolu) ve EN (boş değerler) — gövde kısa, asıl içerik PDF ekinde.
         for (String lang : java.util.List.of("tr", "en")) {
             var t = com.sitemonitor.service.techerror.TechErrorTemplate.defaults(lang);

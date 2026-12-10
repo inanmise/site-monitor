@@ -176,6 +176,20 @@ public interface IncidentRecordRepository extends JpaRepository<IncidentRecord, 
     List<IncidentRecord> findLinkedToAlert(@Param("alertEventId") Long alertEventId,
                                            @Param("scoped") boolean scoped, @Param("scope") List<Long> scope);
 
+    /**
+     * Yönetici özetinin "Ayın kesintileri" bölümü (2026-12-10, R2): verilen alarmlardan açılmış olay kayıtları —
+     * [alert_event_id, incident_id] (yalnız iki sütun; metin alanı okunmaz). TEK sorgu ({@code idx_inc_alert_event}),
+     * çağıran ≤ 50 kimlik verir; 5 sn sorgu sınırı.
+     */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("""
+            SELECT i.alertEventId, i.id FROM IncidentRecord i
+             WHERE i.alertEventId IN :alertIds
+             ORDER BY i.id ASC
+            """)
+    List<Object[]> findIdsLinkedToAlerts(@Param("alertIds") Collection<Long> alertIds);
+
     // ── Kurum içi Durum Sayfası (2026-10-01) ─────────────────────────────────────────────────────────────────────
     // YALNIZ özet sütunlar (projeksiyon): açıklama / kök neden / çözüm / iş etkisi / kod alanları YÜKLENMEZ — sayfa
     // kurumdaki herkese açık olduğu için bu metinler yanıta sızamaz. Kapsamsız (kurum geneli) ve sayfalı (tavanlı).

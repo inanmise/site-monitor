@@ -40,6 +40,8 @@ function toForm(d) {
     // R1 (B3): açık bir hedef yazılmamışsa (inherited) alan BOŞ — kurum SLA hedefi kullanılır; eski sunucu alanı göndermez.
     target: d?.availability_target_inherited === true ? '' : (d?.availability_target != null ? String(d.availability_target) : '99.9'),
     renewalDays: d?.renewal_target_days != null ? String(d.renewal_target_days) : '30',
+    reviewSupported: typeof d?.review_enabled === 'boolean',
+    reviewEnabled: d?.review_enabled === true,
   }
 }
 
@@ -51,6 +53,7 @@ function toBody(f) {
     include_global_admins: f.includeAdmins,
     availability_target: String(f.target).trim().replace(',', '.'),
     renewal_target_days: String(f.renewalDays).trim(),
+    ...(f.reviewSupported ? { review_enabled: !!f.reviewEnabled } : {}),
   }
 }
 
@@ -233,6 +236,13 @@ export default function ExecOrgSettings({ month, onDirtyChange }) {
         </Field>
         <ToggleRow checked={form.includeAdmins} onChange={set('includeAdmins')} touch
           label={t('exec.cfg.includeAdmins')} helpKey="help.set.site.monitor.executive-summary.include-global-admins" />
+        {form.reviewSupported && (
+          <div data-slot="ex-cfg-review" className="flex min-w-0 flex-col gap-1">
+            <ToggleRow checked={form.reviewEnabled} onChange={set('reviewEnabled')} touch
+              label={t('exec.cfg.review')} helpKey="help.set.site.monitor.executive-summary.review-enabled" />
+            <p className="m-0 text-xs text-muted-foreground">{t('exec.cfg.reviewHint')}</p>
+          </div>
+        )}
         <div data-slot="ex-cfg-preview" className="mt-1 flex min-w-0 flex-col gap-1.5 rounded-lg border bg-muted/30 px-3 py-2.5">
           <p className="m-0 text-xs text-muted-foreground">
             {t('exec.cfg.preview', data.recipient_count ?? 0, data.recipient_explicit ?? 0, data.recipient_admins ?? 0, data.bcc_chunk ?? 100)}

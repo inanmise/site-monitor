@@ -60,6 +60,29 @@ public class WeeklyAvailabilityReportService {
     private InactiveRecipientGuard inactiveGuard;
 
     void setInactiveGuard(InactiveRecipientGuard guard) { this.inactiveGuard = guard; }
+
+    /** İzlemeler bölümü (2026-12-10, R2 öneri 4): ayar ({@link WeeklyMonitorsCollector#KEY}) kapalıysa ya da bean
+     *  yoksa posta ve kitle bugünküyle birebir aynı. Alan enjeksiyonu, isteğe bağlı. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private WeeklyMonitorsCollector monitorsCollector;
+
+    void setMonitorsCollector(WeeklyMonitorsCollector c) { this.monitorsCollector = c; }
+
+    /** Ayar açık mı (bean yok / okunamaz → kapalı). */
+    private boolean monitorsOn() {
+        return monitorsCollector != null && monitorsCollector.enabled();
+    }
+
+    /** Envanteri olmayan takımın da postası gider mi: ayar açık ve takımın bağımsız izlemesi var. */
+    private boolean mailsForMonitors(Long teamId) {
+        return monitorsOn() && monitorsCollector.hasMonitors(teamId);
+    }
+
+    /** Haftanın izleme özeti (ayar kapalı / okunamaz → null = bölüm çizilmez). */
+    private WeeklyMonitorsCollector.Weekly collectMonitors(Team team, Window w) {
+        if (!monitorsOn()) return null;
+        return monitorsCollector.collect(team.getId(), w.fromUtc(), w.toUtc());
+    }
     /** "Sürüm & Dağıtım" satırı (E2). @Lazy — aşağıdaki yapıcı notuna bak. */
     private final DeploymentHistoryService deploymentHistory;
 
@@ -288,7 +311,8 @@ public class WeeklyAvailabilityReportService {
                     "FAILED: envanter okunamadı (" + e.getClass().getSimpleName() + ")", "WEEKLY_AVAILABILITY");
             return Outcome.FAILED;
         }
-        if (domains == null || domains.isEmpty()) return Outcome.NO_DOMAINS;
+        if ((domains == null || domains.isEmpty()) && !mailsForMonitors(team.getId())) return Outcome.NO_DOMAINS;
+        if (domains == null) domains = List.of();
 
         Claim claim = claim(team, w, manual);
         if (claim.outcome() != null) return claim.outcome();
@@ -669,8 +693,13 @@ public class WeeklyAvailabilityReportService {
                     team.getName(), w.weekLabel(), e.toString());
             insights = null;
         }
-        String html = emailService.buildWeeklyAvailabilityHtml(
-                team.getName(), w.weekLabel(), rows, summary, att, pageSpeed, deployments, weak, domExp, insights);
+        WeeklyMonitorsCollector.Weekly monitors = collectMonitors(team, w);
+        String html = monitors == null
+                ? emailService.buildWeeklyAvailabilityHtml(
+                        team.getName(), w.weekLabel(), rows, summary, att, pageSpeed, deployments, weak, domExp, insights)
+                : emailService.buildWeeklyAvailabilityHtml(
+                        team.getName(), w.weekLabel(), rows, summary, att, pageSpeed, deployments, weak, domExp, insights,
+                        monitors);
         return new TeamReport(rows, summary, subject, html, to, cc, outage);
     }
 
@@ -1033,7 +1062,7 @@ public class WeeklyAvailabilityReportService {
             if (!Boolean.TRUE.equals(team.getWeeklyAvailabilityEnabled())) continue;
             List<CertificateInventory> domains =
                     uptimeInventory(team.getId());
-            if (domains.isEmpty()) continue; // gerçek mail kitlesi
+            if (domains.isEmpty() && !mailsForMonitors(team.getId())) continue; // gerçek mail kitlesi
             String[] to = resolveTo(team);
             String[] cc = resolveCc(team.getId(), to);
             Optional<WeeklyAvailabilityLog> prev =

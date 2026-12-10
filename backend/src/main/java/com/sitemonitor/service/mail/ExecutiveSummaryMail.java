@@ -67,6 +67,15 @@ public final class ExecutiveSummaryMail {
         d.note("Dönem: " + month + " (Türkiye saati)" + (s.complete() ? "" : " · ay devam ediyor, şimdiye kadarki veri")
                 + " · Erişilebilirlik hedefi " + ExecFormat.pct(asDouble(s.settings().get("availability_target")), 3) + ".");
 
+        // ── Yöneticinin notu (R2, 2026-12-10): yalnız dolu notta — notsuz özetin postası birebir aynı ──
+        if (s.note() != null && !s.note().blank()) {
+            String by = s.note().updatedBy() == null || s.note().updatedBy().isBlank() ? null : s.note().updatedBy();
+            d.raw(MailKit.listCard("Yöneticinin notu", Badge.outline("Not"),
+                            TechErrorReportMail.richHtml(s.note().text()), null, List.of(), null),
+                    "Yöneticinin notu" + (by == null ? "" : " (" + by + ")") + ":\n"
+                            + com.sitemonitor.service.techerror.TechErrorRichText.plain(s.note().text()));
+        }
+
         // ── Üst şerit: bölüm başına bir gösterge ──
         List<Kpi> tiles = new ArrayList<>();
         for (ExecutiveSummary.HeadlineKpi h : s.headlineKpis()) {

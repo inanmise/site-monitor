@@ -134,12 +134,12 @@ public final class OutageCalendar {
     }
 
     /** ms → dakika, yukarı yuvarlanır (sıfırdan büyük her süre ≥ 1 dk). */
-    static long ceilMinutes(long ms) {
+    public static long ceilMinutes(long ms) {
         return ms <= 0 ? 0 : (ms + MINUTE_MS - 1) / MINUTE_MS;
     }
 
     /** Seviye sırası: CRITICAL 3 &gt; HIGH 2 &gt; WARNING 1; bilinmeyen 0 (en kötü seçimine girmez). */
-    static int levelRank(String level) {
+    public static int levelRank(String level) {
         if (level == null) return 0;
         return switch (level.trim().toUpperCase(Locale.ROOT)) {
             case "CRITICAL" -> 3;

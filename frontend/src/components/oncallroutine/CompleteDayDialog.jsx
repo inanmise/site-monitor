@@ -147,6 +147,9 @@ export default function CompleteDayDialog({ open, onClose, teamId, sheet, progre
       if (fresh && isCompletedStatus(fresh?.day?.status)) {
         toast.success(t('or.complete.done'))
         onClose()
+      } else if (!fresh) {
+        // Yeniden okuma da başarısız / bilinmiyor: "tamamlanmadı" denmez (gün tamamlanmış olabilir)
+        setError(t('or.complete.unsureUnknown'))
       } else {
         setError(t('or.complete.unsureNotDone'))
       }

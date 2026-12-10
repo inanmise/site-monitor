@@ -98,4 +98,20 @@ public class ExecutiveSummaryReport implements ExecutiveReportRow {
     /** Gönderimin iz adı ({@link ExecutiveReportRow#getSendTraceName()}; R2a inceleme REP-1) — yalnız koşullu UPDATE yazar. */
     @Column(name = "send_trace_name", length = 200, insertable = false, updatable = false)
     private String sendTraceName;
+
+    /**
+     * Gönderim öncesi gözden geçirme durumu (2026-12-10, R2): {@code PENDING} (ay AWAITING_REVIEW'da bekliyor),
+     * {@code APPROVED} (sorumlu onayladı), {@code AUTO} (süre dolunca kendiliğinden gönderildi); NULL = gözden geçirme yok.
+     * Yalnız hedefli koşullu sorgular yazar.
+     */
+    @Column(name = "review_state", length = 16, insertable = false, updatable = false)
+    private String reviewState;
+
+    /** Onaylayan kullanıcı (görünen ad) ya da {@code system}. */
+    @Column(name = "reviewed_by", length = 100, insertable = false, updatable = false)
+    private String reviewedBy;
+
+    /** Onay / kendiliğinden gönderim anı (UTC ISO). */
+    @Column(name = "reviewed_at", length = 40, insertable = false, updatable = false)
+    private String reviewedAt;
 }

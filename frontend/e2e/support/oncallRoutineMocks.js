@@ -1006,6 +1006,40 @@ export async function mockOncallRoutines(page, {
         const deleted = st.assignments.delete(`${mm[1]}:${key}`)
         return ok(route, { deleted, responsible: responsibleFor(st, key) })
       }
+      // "Sorunlar ve notlar" paneli (2026-12-10): seçili gün ya da ≤ 7 gün
+      if (sub === '/notes' && method === 'GET') {
+        const to = isDate(query.to) ? query.to : OR_TODAY
+        const from = isDate(query.from) ? query.from : to
+        const days = []
+        for (let d = to; d >= from; d = orAddDays(d, -1)) {
+          const note = publicDay(st, d)
+          const items = (isWorkday(d) && d <= OR_TODAY ? itemsOf(groupsFor(st, d)) : [])
+            .filter((it) => (it.note && it.note.trim()) || (it.state === 'SKIPPED' && it.skip_reason))
+            .map((it) => ({
+              task_id: it.task_id, title: it.title, section_title: it.section_title, period_kind: it.period_kind, state: it.state,
+              note: it.note || null, note_by_name: it.note_by_name || null, note_at: it.note_at || null,
+              skip_reason: it.state === 'SKIPPED' ? it.skip_reason : null,
+              state_by_name: it.state === 'SKIPPED' ? it.state_by_name : null, state_at: it.state === 'SKIPPED' ? it.state_at : null,
+            }))
+          days.push({
+            date: d, workday: isWorkday(d), non_workday_reason: nonWorkdayReason(d), holiday_name: HOLIDAYS[d] || null,
+            deleted_span: false, status: wireStatus(st, d), items,
+            day_note: note.note ? { text: note.note, by_name: note.note_by_name, at: note.note_at } : null,
+          })
+        }
+        const problems = st.problems.filter((pr) => (pr.day >= from && pr.day <= to) || pr.status === 'OPEN').map((pr) => ({
+          id: pr.id, day: pr.day, task_title: pr.task_title, section_title: pr.section_title, severity: pr.severity, status: pr.status,
+          note: pr.note, resolution_note: pr.resolution_note, created_by_name: pr.created_by_name, created_at: pr.created_at,
+          assignee_name: pr.assignee?.name || null, resolved_by_name: pr.resolved_by_name, resolved_at: pr.resolved_at,
+          resolved_day: pr.resolved_at ? OR_TODAY : null, image_count: (pr.images || []).length, image_ids: (pr.images || []).slice(0, 4).map((x) => x.id),
+        }))
+        const handovers = [...st.handoverNotes.entries()].filter(([, n]) => n.note && n.note.trim()).map(([wk, n]) => ({
+          period_key: wk, period_start: `${wk}T06:00:00Z`, period_end: `${orAddDays(wk, 7)}T06:00:00Z`,
+          note: n.note, note_by_name: n.note_by_name, note_at: n.note_at,
+        }))
+        return ok(route, tf('notes', { team_id: OR_TEAM_ID, from, to, today: OR_TODAY, days, problems, handovers,
+          items_truncated: false, problems_truncated: false }))
+      }
       if (sub === '/calendar' && method === 'GET') {
         const { from, to } = defaultRange(query, 365)
         return ok(route, { from, to, today: OR_TODAY, routine_since: OR_ROUTINE_SINCE, days: calendarDays(st, from, to) })

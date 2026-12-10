@@ -1268,6 +1268,25 @@ export const api = {
     runTeamNow: (teamId, month) => request(`/executive-summary/teams/${encodeURIComponent(teamId)}/run`,
       { method: 'POST', body: JSON.stringify({ month }), withStatus: true, timeoutMs: LONG_JOB_TIMEOUT_MS }),
     getSettings: () => request('/executive-summary/settings', { withStatus: true }),
+    /** Ayın notu (R2, 2026-12-10) — yalnız kapsamın yapılandırıcısı; {@code team} boş = kurum. */
+    note: ({ month, team = null } = {}) => {
+      const qs = new URLSearchParams()
+      if (month) qs.set('month', month)
+      if (team != null && team !== '') qs.set('team', String(team))
+      return request(`/executive-summary/note?${qs.toString()}`, { withStatus: true })
+    },
+    /** Notu yazar: {@code {month, team, text, version}} — boş metin siler; eski sürüm 409. */
+    saveNote: (body) => request('/executive-summary/note', { method: 'PUT', body: JSON.stringify(body), withStatus: true }),
+    /** "Onayla ve gönder": gözden geçirme bekleyen ayı gönderir (posta + PDF üretimi uzun sürebilir). */
+    approveReview: (body) => request('/executive-summary/review/approve', { method: 'POST', body: JSON.stringify(body),
+      withStatus: true, timeoutMs: LONG_JOB_TIMEOUT_MS }),
+    /** 12 aylık eğilim + çeyrekler (özetle aynı erişim). */
+    trend: ({ month, team = null } = {}) => {
+      const qs = new URLSearchParams()
+      if (month) qs.set('month', month)
+      if (team != null && team !== '') qs.set('team', String(team))
+      return request(`/executive-summary/trend?${qs.toString()}`, { withStatus: true, timeoutMs: REPORT_TIMEOUT_MS })
+    },
     saveSettings: (body) => request('/executive-summary/settings', { method: 'PUT', body: JSON.stringify(body), withStatus: true }),
     sendTest: (month) => request('/executive-summary/send-test', { method: 'POST', body: JSON.stringify({ month }), withStatus: true, timeoutMs: LONG_JOB_TIMEOUT_MS }),
     runNow: (month) => request('/executive-summary/run', { method: 'POST', body: JSON.stringify({ month }), withStatus: true, timeoutMs: LONG_JOB_TIMEOUT_MS }),
@@ -2015,6 +2034,8 @@ export const api = {
       clearAssignment: (teamId, scope, key) =>
         write(`${team(teamId)}/assignments/${encodeURIComponent(scope)}/${encodeURIComponent(key)}`, 'DELETE'),
       calendar: (teamId, { from, to, signal } = {}) => read(`${team(teamId)}/calendar${qs({ from, to })}`, { signal }),
+      // "Sorunlar ve notlar" paneli (2026-12-10): seçili gün ya da en çok 7 günlük aralığın notları ve sorunları (salt okunur)
+      notes: (teamId, { from, to, signal } = {}) => read(`${team(teamId)}/notes${qs({ from, to })}`, { signal }),
       stats: (teamId, { from, to, signal } = {}) => read(`${team(teamId)}/stats${qs({ from, to })}`, { signal }),
       // "Kişiye bildir" (2026-12-02): kaynak PROBLEM | ITEM_NOTE | DAY_NOTE, user_ids opak kimlik, ≤ 20. Eski sunucu → 404 / 405.
       share: (teamId, body) => write(`${team(teamId)}/shares`, 'POST', body),

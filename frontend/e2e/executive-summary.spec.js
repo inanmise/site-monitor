@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test'
 import { mockApi } from './support/monitorMocks.js'
-import { response, SETTINGS, TEAMS, TEAM_DETAIL } from '../src/test/helpers/executiveFixtures.js'
+import { response, SETTINGS, TEAMS, TEAM_DETAIL, r2Response, NOTE_VIEW } from '../src/test/helpers/executiveFixtures.js'
 
 // Aylık Yönetici Özeti (2026-10-10, kullanıcı: "mweb responsive yapıda olsun", "tasarımlar shadcn ile", "en üst düzey ui",
 // "takım bazlı yönetici ayarlaması"): sayfa telefon (390), tablet (768) ve dizüstünde (1280) API mock'lu açılır.
@@ -165,6 +165,63 @@ for (const vp of VIEWPORTS) {
       await expect(list).toBeVisible()
       await expect(detail).toBeHidden()
     }
+    await context.close()
+  })
+}
+
+// R2 (2026-12-10): yöneticinin notu (uzun ad sarar), gözden geçirme şeridi + "Onayla ve gönder", not düzenleyici, yeni
+// bölümler (kesintiler, alan adı kayıt bitişleri, 12 aylık eğilim grafiği) — taşma yok, dokunma hedefleri ≥ 40 px.
+for (const vp of VIEWPORTS) {
+  test(`yönetici özeti R2 (${vp.name} ${vp.width}): not, gözden geçirme, kesintiler, eğilim`, async ({ browser }) => {
+    test.setTimeout(150_000)
+    const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch })
+    const page = await context.newPage()
+    await mockApi(page)
+    let approved = 0
+    await page.route((u) => new URL(u).pathname === '/api/executive-summary', (route) => route.fulfill(json(r2Response())))
+    await page.route((u) => new URL(u).pathname === '/api/executive-summary/note',
+      (route) => route.fulfill(json({ success: true, data: NOTE_VIEW })))
+    await page.route((u) => new URL(u).pathname === '/api/executive-summary/review/approve', (route) => {
+      approved += 1
+      return route.fulfill(json({ success: true, data: { status: 'SENT', month: '2026-09', recipients: 3, chunks: 1 } }))
+    })
+    await page.route((u) => new URL(u).pathname === '/api/executive-summary/settings',
+      (route) => route.fulfill(json({ success: true, data: SETTINGS })))
+    await page.route((u) => new URL(u).pathname === '/api/executive-summary/teams',
+      (route) => route.fulfill(json({ success: true, data: TEAMS })))
+    await page.goto('/?tab=executive')
+
+    await expect(page.locator('[data-slot="ex-section"]')).toHaveCount(10, { timeout: 30_000 })
+    for (const key of ['outages', 'domain-expirations', 'trend']) {
+      await expect(page.locator(`[data-slot="ex-section"][data-key="${key}"]`)).toBeVisible()
+    }
+    const note = page.locator('[data-slot="ex-note"]')
+    await expect(note).toBeVisible()
+    await expect(note.locator('[data-slot="ex-note-text"] strong')).toHaveText('iki')
+    await expect(page.locator('[data-slot="ex-review"]')).toBeVisible()
+    await expect(page.locator('[data-slot="ex-note-editor"] textarea')).toBeVisible({ timeout: 15_000 })
+    const trend = page.locator('[data-slot="ex-monthly-trend"]')
+    await trend.scrollIntoViewIfNeeded()
+    await expect(trend.locator('[data-testid="ex-monthly-trend-chart"]')).toBeVisible()
+
+    // Uzun ad ve hedef kesilmez
+    const clipped = await page.evaluate(() => [...document.querySelectorAll('[data-slot="ex-note-by"], [data-slot="ex-section"][data-key="outages"] td, [data-slot="ex-section"][data-key="outages"] [data-slot="ex-table-cards"] li')]
+      .filter((el) => el.getBoundingClientRect().width > 1 && el.scrollWidth > el.clientWidth + 1)
+      .map((el) => `${el.tagName} ${el.scrollWidth}>${el.clientWidth}`))
+    expect(clipped, 'kesilen ad / hedef').toEqual([])
+    expect(await pageOverflow(page), 'yatay taşma (R2)').toBeLessThanOrEqual(1)
+    expect(await page.evaluate(offenders, '[data-slot="ex-page"]'), 'görünüm alanı dışına taşan öğeler (R2)').toEqual([])
+    if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="ex-page"]'), 'küçük dokunma hedefleri (R2)').toEqual([])
+    await page.locator('[data-slot="ex-note"]').screenshot({ path: `test-results/executive-r2-note-${vp.name}.png` })
+    await page.locator('[data-slot="ex-section"][data-key="outages"]').screenshot({ path: `test-results/executive-r2-outages-${vp.name}.png` })
+    await page.locator('[data-slot="ex-section"][data-key="trend"]').screenshot({ path: `test-results/executive-r2-trend-${vp.name}.png` })
+
+    // Onayla ve gönder: onay penceresi, tek istek
+    await page.locator('[data-slot="ex-review-approve"]').click()
+    const dlg = page.getByRole('dialog')
+    await expect(dlg).toBeVisible()
+    await dlg.getByRole('button', { name: /^(Onayla ve gönder|Approve and send)$/ }).click()
+    await expect.poll(() => approved).toBe(1)
     await context.close()
   })
 }
