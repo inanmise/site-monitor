@@ -302,6 +302,14 @@ export const CHANGE_SNAPSHOT = JSON.stringify({
   name: 'www.example.com', url: 'https://www.example.com/', method: 'GET', expectedStatus: '200-399',
   intervalSeconds: 300, timeoutMs: 10000, verifySsl: false, followRedirects: true, teamId: 1, tags: 'prod', active: true,
 })
+/** Değişiklik etkisi (R3 öneri 8): 7 günlük önce / sonra — alarm azaldı, erişilebilirlik arttı, yanıt hızlandı. */
+export const CHANGE_IMPACT = {
+  state: 'measured', window_hours: 168, min_hours: 24, change_hour: '2026-12-01T10',
+  before: { from: '2026-11-24T10:00:00Z', to: '2026-12-01T10:00:00Z' }, after: { from: '2026-12-01T11:00:00Z', to: '2026-12-08T11:00:00Z' },
+  alarms: { before: 14, after: 3, change_pct: -79 },
+  availability: { before_pct: 99.12, after_pct: 99.97, delta_points: 0.85, checks_before: 10080, checks_after: 10080, maintenance_excluded: true },
+  response: { before_ms: 1840, after_ms: 410, change_pct: -78 },
+}
 /** İzleme Değişiklikleri konsolu (2026-09-28): `/changes/summary` zarfı — kartlar DOLU ölçülsün (boş kart taşmayı kanıtlamaz). */
 export const CHANGE_SUMMARY = {
   total: 42,
@@ -1025,6 +1033,9 @@ export async function mockApi(page, opts = {}) {
       body = { success: true, data: { changes: [...MONITOR_CHANGES].reverse(), total: MONITOR_CHANGES.length, page: 0, size: 25 } }
     } else if (p === '/api/monitoring/changes/summary') {
       body = { success: true, data: CHANGE_SUMMARY }
+    } else if (/^\/api\/monitoring\/changes\/[a-z]+\/\d+\/\d+\/impact$/.test(p)) {
+      // Değişiklik etkisi (R3 öneri 8) — varsayılan: ölçülmüş, üç kutucuk dolu
+      body = { success: true, data: opts.changeImpact ?? CHANGE_IMPACT }
     } else if (/^\/api\/monitoring\/changes\/[a-z]+\/\d+\/\d+$/.test(p)) {
       // Tek değişikliğin ayrıntısı (snapshot dâhil) — detay penceresi Değişiklikler sekmesi
       const seq = Number(p.split('/').pop())

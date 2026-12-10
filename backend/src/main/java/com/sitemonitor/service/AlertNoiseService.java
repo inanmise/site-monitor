@@ -78,6 +78,36 @@ public class AlertNoiseService {
     private final CertificateInventoryRepository inventoryRepo;
     private final AlertStormRepository stormRepo;
     private final TeamRepository teamRepo;
+    /**
+     * Önerinin "uygulandı mı?" bilgisi (R3 Öneri 8, 2026-12-10) — isteğe bağlı: elle kurulan testlerde yok (bilgi eklenmez,
+     * çıktı bugünküyle aynı).
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AlertNoiseAppliedService appliedService;
+
+    void setAppliedService(AlertNoiseAppliedService appliedService) { this.appliedService = appliedService; }
+
+    /** Hedefe bağlı önerilere {@code applied} ekler (yalnız öneri hedeflerinin açılış anları toplanır — ek sorgu yok). */
+    private void annotateApplied(List<Map<String, Object>> sugs, List<Ev> events, String since, Predicate<Long> canViewTeam) {
+        if (appliedService == null || sugs.isEmpty()) return;
+        Set<String> keys = new HashSet<>();
+        for (Map<String, Object> s : sugs) {
+            if (s.get("target") instanceof String t && s.get("type") != null) keys.add(t + "|" + s.get("type"));
+        }
+        if (keys.isEmpty()) return;
+        Map<String, List<Instant>> opened = new HashMap<>();
+        for (Ev e : events) {
+            String k = e.domain() + "|" + e.alertType();
+            if (!keys.contains(k)) continue;
+            Instant c = parse(e.createdAt());
+            if (c != null) opened.computeIfAbsent(k, x -> new ArrayList<>()).add(c);
+        }
+        try {
+            appliedService.annotate(sugs, opened, parse(since), Instant.now(), canViewTeam);
+        } catch (Exception ex) {
+            log.debug("noise: uygulanma bilgisi eklenemedi: {}", ex.toString());
+        }
+    }
 
     /** Eski imza — takım süzgeci yok. */
     public Map<String, Object> build(int days, Predicate<Long> canViewTeam) {
@@ -370,7 +400,9 @@ public class AlertNoiseService {
         } catch (Exception e) { log.debug("noise: takım listesi okunamadı: {}", e.toString()); }
         out.put("team_options", teamOptions);
 
-        out.put("suggestions", suggestions(d, total, top, teamNames, domainSources, domainTeams, silenced, night, nightUnacked, teamRows));
+        List<Map<String, Object>> sugs = suggestions(d, total, top, teamNames, domainSources, domainTeams, silenced, night, nightUnacked, teamRows);
+        annotateApplied(sugs, events, since, canViewTeam);
+        out.put("suggestions", sugs);
         return out;
     }
 

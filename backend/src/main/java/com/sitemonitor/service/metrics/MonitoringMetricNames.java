@@ -175,6 +175,20 @@ public final class MonitoringMetricNames {
     /** Dinamik taban çizgisi (yanıt-süresi anomalisi) AÇIK izleme sayısı, türe göre (kurum geneli; 7 tür, sıfır dahil). */
     public static final String BASELINE_ENABLED = "sitemonitor.baseline.enabled.monitors";
 
+    // ── Takım karnesi (2026-12-10, R3 öneri 7) — erişilebilirlik, MTTA / MTTR, veri kalitesi ─────────────────────────
+    /**
+     * Takımın izleme türü başına ÖLÇÜLEN erişilebilirliği (0–1), {@code window} 7d / 30d. Kaynak paylaşılan
+     * {@code MonitorSparklineService.availabilityAll(type, 30)} (kart SLA / İstatistikler / Panom ile aynı geçiş, aynı bakım
+     * kuralı); takımın o türde dönemde ölçümü olan izlemelerinin kontrol ağırlıklı oranı. Ölçüm yoksa seri yok.
+     */
+    public static final String TEAM_AVAILABILITY = "sitemonitor.team.availability.ratio";
+    /** Son 7 günde AÇILIP sahiplenilen alarmlarda ortalama sahiplenme süresi (saniye; yönetici özeti tanımı). */
+    public static final String ALERTS_MTTA = "sitemonitor.alerts.mtta.seconds";
+    /** Son 7 günde AÇILIP gerçekten kurtarılarak kapanan alarmlarda ortalama çözülme süresi (saniye; sessiz kapanış hariç). */
+    public static final String ALERTS_MTTR = "sitemonitor.alerts.mttr.seconds";
+    /** Takımın veri kalitesi puanı (0–100, {@code DataQualityService.digest()}); puanlanamayan takımın serisi yok. */
+    public static final String DATA_QUALITY_SCORE = "sitemonitor.data.quality.score";
+
     // ── Kalıcı değerlendirme durumu (2026-10-23, çok pod R3-1, plan 3a — hepsi bu pod'un kaydedicisinden) ───────────
     /** Kayıt kipi: 0 kapalı ({@code off}), 1 yalnız yazma ({@code write}), 2 yazma + doğrulama ({@code verify}). */
     public static final String EVAL_STATE_MODE = "sitemonitor.eval.state.mode";
@@ -270,6 +284,15 @@ public final class MonitoringMetricNames {
         // Dinamik taban çizgisi benimseme (2026-11-12) — kaç izleme öğrenen-bant kullanıyor (türe göre, sıfır dahil)
         l.add(new Def(BASELINE_ENABLED, Scope.AGGREGATE, List.of("type"),
                 "Monitors with the dynamic response-time baseline enabled, by type"));
+        // Takım karnesi (2026-12-10, R3 öneri 7)
+        l.add(new Def(TEAM_AVAILABILITY, Scope.AGGREGATE, List.of("team", "team_id", "type", "window"),
+                "Measured availability (0-1) of the team's monitors of a type over the window (7d / 30d), check-weighted; planned maintenance excluded while the setting is on; absent without measurements"));
+        l.add(new Def(ALERTS_MTTA, Scope.AGGREGATE, List.of("team", "team_id", "window"),
+                "Mean time to acknowledge (seconds) of alerts opened in the window and acknowledged; absent without a sample"));
+        l.add(new Def(ALERTS_MTTR, Scope.AGGREGATE, List.of("team", "team_id", "window"),
+                "Mean time to recover (seconds) of alerts opened in the window and really recovered (silent closes excluded); absent without a sample"));
+        l.add(new Def(DATA_QUALITY_SCORE, Scope.AGGREGATE, List.of("team", "team_id"),
+                "Team data quality score (0-100); absent when the team has no applicable rule"));
         // Sayfa Hızı (2026-11-14)
         l.add(new Def(PAGESPEED_LOAD_MS, Scope.ENTITY, MONITOR_LABELS,
                 "Load time of the last page speed measurement in milliseconds (a lower bound when the time limit cut it); absent when the page could not be measured"));

@@ -98,7 +98,9 @@ async function mock(page, { dashboard = null, noc = false, favorites = null } = 
         : type === 'ping' ? { 12: sparkOf(0, { failing: true }) } : {}       // dns:13 yanıtta yok → "bulunamadı"
       body = { success: true, type, hours: 24, data }
     } else if (p === '/api/me/open-alerts') {
-      body = { success: true, data: { total: 3, oldest_open_at: '2026-10-11T05:00:00', oldest_severe_at: '2026-10-11T07:00:00', tabs: { http: { count: 3, unacked: 2, levels: { critical: 1, high: 1, warning: 1, other: 0 }, items: [
+      const team = new URL(req.url()).searchParams.get('team')
+      if (team) seriesCalls.push(`alerts:${team}`)
+      body = { success: true, data: { ...(team ? { scope_teams: team.split(',').map(Number), scope_dropped: 0 } : {}), total: 3, oldest_open_at: '2026-10-11T05:00:00', oldest_severe_at: '2026-10-11T07:00:00', tabs: { http: { count: 3, unacked: 2, levels: { critical: 1, high: 1, warning: 1, other: 0 }, items: [
         { id: 7, domain: 'odeme-servisleri-uzun-alan-adi.kurumsal.example.com', alert_type: 'HTTP_DOWN', alert_level: 'CRITICAL', created_at: '2026-10-11T08:00:00', team_name: LONG_TEAM },
         { id: 8, domain: 'kart.example.com', alert_type: 'PING_DOWN', alert_level: 'HIGH', created_at: '2026-10-11T07:00:00', team_name: 'Kartlar' }] } } } }
     } else if (p === '/api/monitoring/overview') {
@@ -723,3 +725,75 @@ for (const vp of [{ width: 1366, height: 768 }, { width: 1280, height: 720 }]) {
     })
   })
 }
+
+// R3 öneri 9 (2026-12-10): kutu başına kapsam — başlıkta takım / tür çipleri sarılır, sayfa taşmaz, kapsam penceresi
+// sığar; sunucu daraltmalı kutu `team` parametresiyle sorar; TV'de çipler hücreye sığar.
+const SCOPED_DASHBOARD = { v: 1, widgets: [
+  { id: 'w-heat', type: 'type_heatmap', size: 'md', scope: { team_ids: [5, 6], types: ['http', 'ping'] } },
+  { id: 'w-alerts', type: 'alerts_open', size: 'md', scope: { team_ids: [5] } },
+  { id: 'w-health', type: 'monitor_health', size: 'sm' },
+] }
+
+for (const vp of VIEWPORTS) {
+  test.describe(`Panom kutu kapsamı — ${vp.name} ${vp.width}`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch })
+
+    test('çipler sarılır, sunucu daraltması team ile, kapsam penceresi sığar ve kayıt kapsamı taşır', async ({ page }) => {
+      test.setTimeout(120_000)
+      await mock(page, { dashboard: SCOPED_DASHBOARD })
+      await page.goto('/?tab=mydash')
+      const root = page.locator('[data-slot="mydash-page"]')
+      await expect(root.locator('[data-slot="mydash-widget"]')).toHaveCount(3, { timeout: 20_000 })
+      const heat = root.locator('[data-slot="mydash-widget"][data-type="type_heatmap"]')
+      await expect(heat.locator('[data-slot="mydash-scope-chip"]').first()).toBeVisible()
+      await expect(heat.locator('[data-slot="mydash-scope-chips"]')).toContainText(LONG_TEAM)
+      await expect.poll(() => seriesCalls.includes('alerts:5')).toBe(true)
+      await page.waitForTimeout(300)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'yatay taşma').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="mydash-page"]'), 'kırpılan metin').toEqual([])
+      const chipOverflow = await page.evaluate(() => [...document.querySelectorAll('[data-slot="mydash-scope-chip"]')]
+        .filter((c) => c.scrollWidth > c.clientWidth + 1).map((c) => c.textContent.slice(0, 30)))
+      expect(chipOverflow, 'çip kırpılması').toEqual([])
+
+      // Düzenleme → Kapsam penceresi
+      await root.locator('[data-slot="mydash-edit"]').click()
+      await heat.locator('[data-slot="mydash-scope-edit"]').click()
+      const dlg = page.locator('[data-slot="mydash-scope-dialog"]')
+      await expect(dlg).toBeVisible()
+      const box = await dlg.boundingBox()
+      expect(box.x).toBeGreaterThanOrEqual(-1)
+      expect(box.x + box.width).toBeLessThanOrEqual(vp.width + 1)
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[role="dialog"]'), 'küçük dokunma hedefi').toEqual([])
+      const shell = await page.getByRole('dialog').boundingBox()
+      expect(shell.x + shell.width).toBeLessThanOrEqual(vp.width + 1)
+      await page.locator('[data-slot="mydash-scope-save"]').click()
+      await expect(dlg).toBeHidden()
+      await expect.poll(() => saved.length).toBeGreaterThan(0)
+      const last = saved[saved.length - 1]
+      const w = last.dashboard.widgets.find((x) => x.id === 'w-heat')
+      expect(w.scope.team_ids).toEqual([5, 6])
+    })
+  })
+}
+
+test.describe('Panom kutu kapsamı — TV 1920×1080', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } })
+  test('TV kutusunda kapsam çipleri hücreye sığar', async ({ page }) => {
+    test.setTimeout(120_000)
+    await mock(page, { dashboard: SCOPED_DASHBOARD })
+    await page.goto('/?tab=mydash')
+    await expect(page.locator('[data-slot="mydash-widget"]')).toHaveCount(3, { timeout: 20_000 })
+    await page.locator('[data-slot="mydash-tv-open"]').click()
+    const tv = page.locator('[data-slot="mydash-tv"]')
+    await expect(tv).toBeVisible({ timeout: 20_000 })
+    await expect(tv.locator('[data-slot="mydash-tv-page"]:visible [data-slot="mydash-scope-chip"]').first()).toBeVisible()
+    const out = await page.evaluate(() => [...document.querySelectorAll('[data-slot="mydash-tv"] [data-slot="mydash-scope-chip"]')]
+      .filter((c) => {
+        const r = c.getBoundingClientRect()
+        const card = c.closest('[data-slot="mydash-widget"]')
+        const cr = card ? card.getBoundingClientRect() : null
+        return c.scrollWidth > c.clientWidth + 1 || (cr && (r.right > cr.right + 1 || r.left < cr.left - 1))
+      }).map((c) => c.textContent.slice(0, 30)))
+    expect(out, 'TV çip taşması').toEqual([])
+  })
+})

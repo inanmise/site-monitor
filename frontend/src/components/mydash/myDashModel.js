@@ -139,22 +139,106 @@ const TYPE_RE = /^[a-z_]{1,40}$/
 /** Kutu görünümleri (sunucu UserPreferencesService.WIDGET_STYLES ile aynı). Alan yok = ayrıntılı (klasik) görünüm. */
 export const STYLES = Object.freeze(['stat'])
 
+// ── Kutu kapsamı (R3 öneri 9, 2026-12-10) ─────────────────────────────────────────────────────────────────────────
+
+/** Kutu başına en çok takım / tür (sunucu UserPreferencesService.MAX_SCOPE_TEAMS / MAX_SCOPE_TYPES ile aynı). */
+export const SCOPE_MAX_TEAMS = 10
+export const SCOPE_MAX_TYPES = 16
+const SCOPE_TYPE_RE = /^[a-z_]{1,20}$/
+
 /**
- * Sunucudan gelen belge → temiz liste (biçimi bozuk satır, yinelenen kimlik ya da tür, tavan aşımı düşer). Belge yoksa
- * ya da `widgets` dizi değilse null — çağıran varsayılana düşer. Boş dizi GEÇERLİDİR (kullanıcı hepsini kaldırdı).
+ * Kapsam destekleyen kutular: `teams` takım süzgeci, `types` izleme türü süzgeci, `server` takımları sunucuya `?team=` ile
+ * gönderir (yalnız DARALTIR — görülmeyen takım sunucuda düşer). Diğerleri (sunucu: false) aynı paylaşılan yanıtı istemcide
+ * süzer. Listede olmayan kutu kapsam almaz.
+ */
+export const SCOPE_CAPS = Object.freeze({
+  alerts_open:       Object.freeze({ teams: true, types: true, server: true }),
+  monitor_health:    Object.freeze({ teams: true, types: true, server: false }),
+  status_services:   Object.freeze({ teams: true, types: true, server: false }),
+  service_grid:      Object.freeze({ teams: true, types: true, server: false }),
+  type_heatmap:      Object.freeze({ teams: true, types: true, server: false }),
+  team_matrix:       Object.freeze({ teams: true, types: true, server: false }),
+  alert_trend:       Object.freeze({ teams: true, types: false, server: true }),
+  availability_week: Object.freeze({ teams: true, types: false, server: true }),
+})
+
+/** Kapsam yetenekleri; kapsam almayan tür → null. */
+export function scopeCaps(type) { return SCOPE_CAPS[type] || null }
+
+/**
+ * Kapsam alanı → temiz `{team_ids?, types?}` ya da null (kapsam yok). Biçimi bozuk değer null olur (sunucu reddederdi —
+ * istemci hiç göndermez). Takım: pozitif tam sayı, tekil, en çok {@link SCOPE_MAX_TEAMS}; tür: `[a-z_]`, tekil, en çok
+ * {@link SCOPE_MAX_TYPES}. Fazlası kırpılır.
+ */
+export function normalizeScope(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const teams = []
+  for (const v of Array.isArray(raw.team_ids) ? raw.team_ids : []) {
+    const id = typeof v === 'number' ? v : (typeof v === 'string' && /^\d{1,15}$/.test(v) ? Number(v) : NaN)
+    if (!Number.isSafeInteger(id) || id < 1 || teams.includes(id)) continue
+    teams.push(id)
+    if (teams.length >= SCOPE_MAX_TEAMS) break
+  }
+  const types = []
+  for (const v of Array.isArray(raw.types) ? raw.types : []) {
+    if (typeof v !== 'string' || !SCOPE_TYPE_RE.test(v) || types.includes(v)) continue
+    types.push(v)
+    if (types.length >= SCOPE_MAX_TYPES) break
+  }
+  if (!teams.length && !types.length) return null
+  const out = {}
+  if (teams.length) out.team_ids = teams
+  if (types.length) out.types = types
+  return out
+}
+
+/** Kapsamın karşılaştırma anahtarı (sıra önemsiz); kapsam yok → boş metin. */
+export function scopeKey(scope) {
+  if (!scope) return ''
+  const tm = [...(scope.team_ids || [])].sort((a, b) => a - b).join(',')
+  const ty = [...(scope.types || [])].sort().join(',')
+  return tm || ty ? `t:${tm}|y:${ty}` : ''
+}
+
+/** Kutunun etkin kapsamı (yalnız türün desteklediği parçalar); kapsam yok → null. */
+export function widgetScope(w) {
+  const caps = scopeCaps(w?.type)
+  const sc = caps ? normalizeScope(w?.scope) : null
+  if (!sc) return null
+  const out = {}
+  if (caps.teams && sc.team_ids) out.team_ids = sc.team_ids
+  if (caps.types && sc.types) out.types = sc.types
+  return out.team_ids || out.types ? out : null
+}
+
+/** Takım kimlikleri → `?team=` değeri (sıralı, virgüllü); yoksa null. */
+export function teamCsv(teamIds) {
+  const ids = (teamIds || []).filter((v) => Number.isSafeInteger(v) && v > 0)
+  return ids.length ? [...new Set(ids)].sort((a, b) => a - b).join(',') : null
+}
+
+/**
+ * Sunucudan gelen belge → temiz liste (biçimi bozuk satır, yinelenen kimlik ya da AYNI tür + AYNI kapsam, tavan aşımı düşer).
+ * Belge yoksa ya da `widgets` dizi değilse null — çağıran varsayılana düşer. Boş dizi GEÇERLİDİR (kullanıcı hepsini kaldırdı).
+ * Kapsam (R3, 2026-12-10): aynı tür farklı kapsamla birden çok kez bulunabilir; kapsam alanı (`scope`) korunur.
  */
 export function normalizeLayout(doc) {
   if (!doc || typeof doc !== 'object' || !Array.isArray(doc.widgets)) return null
   const out = []
   const ids = new Set()
-  const types = new Set()
+  const sigs = new Set()
   for (const w of doc.widgets) {
     if (!w || typeof w !== 'object') continue
     const id = String(w.id ?? ''), type = String(w.type ?? ''), size = String(w.size ?? '')
     if (!ID_RE.test(id) || !TYPE_RE.test(type) || !SIZES.includes(size)) continue
-    if (ids.has(id) || types.has(type)) continue
-    ids.add(id); types.add(type)
-    out.push(STYLES.includes(w.style) ? { id, type, size, style: w.style } : { id, type, size })
+    const scope = normalizeScope(w.scope)
+    const sig = type + '#' + scopeKey(scope)
+    if (ids.has(id) || sigs.has(sig)) continue
+    ids.add(id); sigs.add(sig)
+    const item = { id, type, size }
+    if (STYLES.includes(w.style)) item.style = w.style
+    if (scope) item.scope = scope
+    out.push(item)
     if (out.length >= MAX_WIDGETS) break
   }
   return out
@@ -173,24 +257,58 @@ export function visibleWidgets(list, canView) {
 export function toDoc(list) {
   return {
     v: 1,
-    widgets: (list || []).slice(0, MAX_WIDGETS)
-      .map(({ id, type, size, style }) => (STYLES.includes(style) ? { id, type, size, style } : { id, type, size })),
+    widgets: (list || []).slice(0, MAX_WIDGETS).map(({ id, type, size, style, scope }) => {
+      const out = { id, type, size }
+      if (STYLES.includes(style)) out.style = style
+      const sc = normalizeScope(scope)
+      if (sc) out.scope = sc
+      return out
+    }),
   }
 }
 
-/** Eklenebilecek türler: görünür ve henüz panoda olmayanlar (her tür bir kez — her kutu kendi verisini çeker). */
+/**
+ * Eklenebilecek türler: görünür ve henüz panoda olmayanlar. Kapsam destekleyen tür panodaysa da sunulur — aynı tür FARKLI
+ * kapsamla yeniden eklenir (R3, 2026-12-10; ekleme kapsam penceresiyle olur). Diğer türler bir kez.
+ */
 export function addableTypes(list, canView) {
   const have = new Set((list || []).map((w) => w.type))
-  return WIDGET_CATALOG.filter((e) => typeVisible(e.type, canView) && !have.has(e.type)).map((e) => e.type)
+  return WIDGET_CATALOG.filter((e) => typeVisible(e.type, canView) && (!have.has(e.type) || scopeCaps(e.type) != null)).map((e) => e.type)
 }
 
-export function addWidget(list, type) {
+/** Aynı tür + aynı kapsamla kutu zaten var mı (`exceptId` hariç). */
+export function hasSameScope(list, type, scope, exceptId = null) {
+  const key = scopeKey(normalizeScope(scope))
+  return (list || []).some((w) => w.id !== exceptId && w.type === type && scopeKey(normalizeScope(w.scope)) === key)
+}
+
+/** Kutu ekle; aynı tür + aynı kapsam varsa ya da tavan doluysa liste aynen döner. */
+export function addWidget(list, type, scope = null) {
   const e = BY_TYPE.get(type)
   const cur = list || []
-  if (!e || cur.some((w) => w.type === type) || cur.length >= MAX_WIDGETS) return cur
+  const sc = scopeCaps(type) ? normalizeScope(scope) : null
+  if (!e || hasSameScope(cur, type, sc) || cur.length >= MAX_WIDGETS) return cur
   let id = widgetId(type)
   for (let i = 2; cur.some((w) => w.id === id); i++) id = `${widgetId(type)}-${i}`
-  return [...cur, { id, type, size: e.size }]
+  return [...cur, sc ? { id, type, size: e.size, scope: sc } : { id, type, size: e.size }]
+}
+
+/**
+ * Kutunun kapsamını değiştir (`null` = kapsam yok, tüm görüş). Başka bir kutu aynı tür + aynı kapsamla varsa liste AYNEN
+ * döner (çağıran uyarır).
+ */
+export function setWidgetScope(list, id, scope) {
+  const cur = list || []
+  const w = cur.find((x) => x.id === id)
+  if (!w) return cur
+  const sc = normalizeScope(scope)
+  if (hasSameScope(cur, w.type, sc, id)) return cur
+  return cur.map((x) => {
+    if (x.id !== id) return x
+    const rest = { ...x }
+    delete rest.scope
+    return sc ? { ...rest, scope: sc } : rest
+  })
 }
 
 export function removeWidget(list, id) { return (list || []).filter((w) => w.id !== id) }
@@ -260,7 +378,8 @@ export function moveWidgetTo(list, id, targetId) {
 export function sameLayout(a, b) {
   const x = a || [], y = b || []
   if (x.length !== y.length) return false
-  return x.every((w, i) => w.id === y[i].id && w.type === y[i].type && w.size === y[i].size && (w.style || null) === (y[i].style || null))
+  return x.every((w, i) => w.id === y[i].id && w.type === y[i].type && w.size === y[i].size && (w.style || null) === (y[i].style || null)
+    && scopeKey(normalizeScope(w.scope)) === scopeKey(normalizeScope(y[i].scope)))
 }
 
 // ── Izgara + TV sayfalaması ─────────────────────────────────────────────────────────────────────────────────
@@ -705,4 +824,127 @@ export function teamTypeMatrix(ov, limit = 10) {
   const tone = live.length === 0 ? 'muted' : live.some((r) => r.worst === 'danger') ? 'danger'
     : live.some((r) => r.worst === 'warning') ? 'warning' : live.every((r) => r.worst === 'success') ? 'success' : 'muted'
   return { types, rows: rows.slice(0, cap), more: Math.max(0, rows.length - cap), totalTeams: rows.length, problemTeams, tone }
+}
+
+// ── Kapsamlı kutu verisi (R3 öneri 9) ───────────────────────────────────────────────────────────────────────────
+
+const TYPE_COUNT_KEYS = ['total', 'active', 'paused', 'inventory_inactive', 'deleted', 'down', 'stale', 'unknown',
+  'checks_window', 'failed_window', 'open_alerts']
+const TYPE_FLAGS = ['unavailable', 'checks_unavailable', 'stats_unavailable']
+
+/** Sunucunun `successRate` kuralı (AvailabilityMath.pct, 1 hane): hata varken asla 100. */
+export function successRateOf(checks, failed) {
+  if (!(checks > 0)) return null
+  const ok = Math.max(0, checks - failed)
+  let p = Math.round((1000 * ok) / checks) / 10
+  if (ok < checks && p >= 100) p = 99.9
+  return p
+}
+
+/**
+ * İzleme Panosu özetini kutunun kapsamına süzer (istemcide — kurum geneli paylaşılan yanıttan): izleme satırları takım ve
+ * türe göre seçilir, tür ve toplam sayaçları seçilen satırlardan YENİDEN hesaplanır (sunucunun kuralıyla). Kapsam yoksa
+ * yanıt AYNEN döner. Takım süzgecinde takımsız izleme yer almaz. `scopeEmpty`: kapsamda tek satır yok (görünmeyen ya da
+ * izlemesiz takım) — kutu "bu kapsamda izleme yok" der, asla yeşil değil.
+ */
+export function scopeOverview(ov, scope) {
+  if (!scope || !ov || typeof ov !== 'object') return ov
+  const teams = scope.team_ids ? new Set(scope.team_ids.map(String)) : null
+  const types = scope.types ? new Set(scope.types) : null
+  const rows = (Array.isArray(ov.monitors) ? ov.monitors : []).filter((r) => r
+    && (!teams || (r.team_id != null && teams.has(String(r.team_id))))
+    && (!types || types.has(String(r.type))))
+  const byType = new Map()
+  for (const r of rows) {
+    const k = String(r.type)
+    let c = byType.get(k)
+    if (!c) { c = Object.fromEntries(TYPE_COUNT_KEYS.map((x) => [x, 0])); byType.set(k, c) }
+    c.total += 1
+    if (r.deleted === true) c.deleted += 1
+    else if (r.active !== true) { c.paused += 1; if (r.inventory_inactive === true) c.inventory_inactive += 1 }
+    else c.active += 1
+    if (r.status === 'down') c.down += 1
+    else if (r.status === 'stale') c.stale += 1
+    else if (r.status === 'unknown') c.unknown += 1
+    if (r.deleted !== true) c.open_alerts += n(r.open_alerts)
+    c.checks_window += n(r.checks_window)
+    c.failed_window += n(r.failed_window)
+  }
+  const srcTypes = Array.isArray(ov.types) ? ov.types : []
+  const outTypes = []
+  for (const st of srcTypes) {
+    const k = String(st?.type)
+    if (types && !types.has(k)) continue
+    const c = byType.get(k)
+    const flags = Object.fromEntries(TYPE_FLAGS.filter((f) => st?.[f] === true).map((f) => [f, true]))
+    if (!c && !(types && Object.keys(flags).length)) continue
+    const counts = c || Object.fromEntries(TYPE_COUNT_KEYS.map((x) => [x, 0]))
+    outTypes.push({ type: k, ...counts, success_rate_window: successRateOf(counts.checks_window, counts.failed_window), ...flags })
+  }
+  const totals = Object.fromEntries(TYPE_COUNT_KEYS.map((x) => [x, outTypes.reduce((a, c) => a + n(c[x]), 0)]))
+  totals.success_rate_window = successRateOf(totals.checks_window, totals.failed_window)
+  for (const f of TYPE_FLAGS) {
+    // Tür süzgeci yoksa sunucunun genel işaretleri geçerli; varsa yalnız seçilen türlerinki
+    if (types ? outTypes.some((x) => x[f] === true) : ov.totals?.[f] === true) totals[f] = true
+  }
+  return { ...ov, totals, types: outTypes, monitors: rows, scoped: true, scopeEmpty: rows.length === 0 }
+}
+
+/**
+ * Durum sayfası yanıtını kapsamına süzer: hizmetler (takım + grup) takım ve türe göre (hizmetin izleme türlerinden biri
+ * seçiliyse). Bakım / olay blokları değişmez (bu kutular onları okumaz). Kapsam yoksa yanıt aynen.
+ */
+export function scopeStatus(sp, scope) {
+  if (!scope || !sp || typeof sp !== 'object') return sp
+  const teams = scope.team_ids ? new Set(scope.team_ids.map(String)) : null
+  const types = scope.types ? new Set(scope.types) : null
+  const services = (Array.isArray(sp.services) ? sp.services : []).filter((s) => s
+    && (!teams || (s.team_id != null && teams.has(String(s.team_id))))
+    && (!types || (Array.isArray(s.types) && s.types.some((x) => types.has(String(x))))))
+  return { ...sp, services, scoped: true, scopeEmpty: services.length === 0 }
+}
+
+/**
+ * Açık alarm özetini kutunun TÜR kapsamına süzer (takım süzgeci sunucuda `?team=` ile): yalnız seçilen sayfaların sekmeleri
+ * kalır, toplam sekmelerden yeniden sayılır, en eski açılış sekmelerden. `oldest_severe_at` sekme başına bilinmediğinden
+ * tür süzgecinde düşer. Kapsam yoksa yanıt aynen.
+ */
+export function scopeAlerts(data, scope) {
+  if (!scope?.types || !data || typeof data !== 'object' || !data.tabs || typeof data.tabs !== 'object') return data
+  const types = new Set(scope.types)
+  const tabs = Object.fromEntries(Object.entries(data.tabs).filter(([k]) => types.has(k)))
+  const total = Object.values(tabs).reduce((a, tb) => a + n(tb?.count), 0)
+  const oldest = Object.values(tabs).map((tb) => tb?.oldest_open_at).filter(Boolean).sort()[0]
+  const out = { ...data, tabs, total }
+  delete out.oldest_severe_at
+  if (oldest) out.oldest_open_at = oldest; else delete out.oldest_open_at
+  return out
+}
+
+/**
+ * Sunucu tarafı kapsamın durumu (`?team=` gönderen kutular): `none` kapsam yok; `ok` sunucu uyguladı; `noAccess` istenen
+ * takımların hiçbiri görülmüyor (`scope_teams` boş — veri boş, "erişiminiz yok"); `ignored` yanıtta `scope_teams` yok (eski
+ * sürüm parametreyi tanımıyor — sayılar KAPSAMSIZ, kutu uyarır ve yeşil göstermez). `dropped` = sessizce düşen takım sayısı.
+ */
+export function serverScopeState(scope, data) {
+  if (!scope?.team_ids?.length) return { state: 'none', dropped: 0 }
+  if (!data || typeof data !== 'object' || data.visible === false || data.unsupported) return { state: 'none', dropped: 0 }
+  if (!Array.isArray(data.scope_teams)) return { state: 'ignored', dropped: 0 }
+  const dropped = n(data.scope_dropped)
+  return { state: data.scope_teams.length === 0 ? 'noAccess' : 'ok', dropped }
+}
+
+/**
+ * Kayıttan sonra sunucunun döndürdüğü belgede, gönderdiğimiz kapsamlı kutu KAPSAMSIZ mı geldi (eski sürüm alanı düşürdü)?
+ * `sent` = gönderilen liste, `saved` = sunucunun belgesi.
+ */
+export function scopeLost(sent, saved) {
+  const savedList = normalizeLayout(saved)
+  if (!savedList) return false
+  const byId = new Map(savedList.map((w) => [w.id, w]))
+  return (sent || []).some((w) => {
+    if (!normalizeScope(w.scope)) return false
+    const s = byId.get(w.id)
+    return !!s && !normalizeScope(s.scope)
+  })
 }

@@ -278,12 +278,63 @@ public class UserPreferencesService {
             out.put("type", type);
             out.put("size", size);
             if (w.get("style") instanceof String style && WIDGET_STYLES.contains(style)) out.put("style", style);
+            Map<String, Object> scope = normalizeWidgetScope(w.get("scope"));
+            if (scope != null) out.put("scope", scope);
             widgets.add(out);
         }
         Map<String, Object> doc = new LinkedHashMap<>();
         doc.put("v", 1);
         doc.put("widgets", widgets);
         return doc;
+    }
+
+    /** Kutu kapsamında en çok takım (R3, 2026-12-10). */
+    public static final int MAX_SCOPE_TEAMS = 10;
+    /** Kutu kapsamında en çok izleme türü. */
+    public static final int MAX_SCOPE_TYPES = 16;
+    private static final java.util.regex.Pattern SCOPE_TYPE = java.util.regex.Pattern.compile("[a-z_]{1,20}");
+
+    /**
+     * Kutu başına kapsam (R3 öneri 9, 2026-12-10): {@code {team_ids: [≤ 10 pozitif tamsayı], types: [≤ 16 tür]}} — kutu
+     * verisini bu takımlara / türlere DARALTIR (asla genişletmez; görünmeyen takım sunucu uçlarında düşer). Biçim bozuksa
+     * 400; tür adı katalogda denetlenmez (yeni sürümün türü eski istemcide düşmesin — kutu türüyle aynı kural). İkisi de
+     * boşsa kapsam yok (null). Sıra korunur, yinelenen değer bir kez.
+     */
+    static Map<String, Object> normalizeWidgetScope(Object raw) {
+        if (raw == null) return null;
+        if (!(raw instanceof Map<?, ?> m)) throw bad("Kutu kapsamı bir nesne olmalı.", "A widget scope must be an object.");
+        List<Long> teams = new ArrayList<>();
+        Object rt = m.get("team_ids");
+        if (rt != null) {
+            if (!(rt instanceof List<?> l)) throw bad("Kapsam takımları bir dizi olmalı.", "Scope teams must be an array.");
+            for (Object o : l) {
+                long id;
+                if (o instanceof Number n && !(o instanceof Double) && !(o instanceof Float)) id = n.longValue();
+                else if (o instanceof String str && str.matches("\\d{1,18}")) id = Long.parseLong(str);
+                else throw bad("Geçersiz kapsam takımı.", "Invalid scope team.");
+                if (id < 1) throw bad("Geçersiz kapsam takımı.", "Invalid scope team.");
+                if (!teams.contains(id)) teams.add(id);
+            }
+            if (teams.size() > MAX_SCOPE_TEAMS) {
+                throw bad("Bir kutunun kapsamında en çok " + MAX_SCOPE_TEAMS + " takım olabilir.",
+                        "A widget scope can hold at most " + MAX_SCOPE_TEAMS + " teams.");
+            }
+        }
+        List<String> types = new ArrayList<>();
+        Object ry = m.get("types");
+        if (ry != null) {
+            if (!(ry instanceof List<?> l)) throw bad("Kapsam türleri bir dizi olmalı.", "Scope types must be an array.");
+            for (Object o : l) {
+                if (!(o instanceof String str) || !SCOPE_TYPE.matcher(str).matches()) throw bad("Geçersiz kapsam türü.", "Invalid scope type.");
+                if (!types.contains(str)) types.add(str);
+            }
+            if (types.size() > MAX_SCOPE_TYPES) throw bad("Kapsamda çok fazla tür var.", "Too many types in the scope.");
+        }
+        if (teams.isEmpty() && types.isEmpty()) return null;
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (!teams.isEmpty()) out.put("team_ids", teams);
+        if (!types.isEmpty()) out.put("types", types);
+        return out;
     }
 
     /** Sekme kimliği biçimi; boş/null = anahtarı sil. */

@@ -318,6 +318,132 @@ class DataQualityQueriesTest {
         assertThat(m.dupKey()).isNull();
     }
 
+    @Test
+    @DisplayName("Öneri 13: sessiz izleme = e-posta VE push açıkça kapalı, 7/24 açık değil (NULL e-posta / push = açık, NULL 7/24 = kapalı)")
+    void silentMonitorFlags() {
+        Team a = team("A", null, null, null, true);
+        httpRepo.save(http("sessiz", a.getId(), false, false, null));
+        httpRepo.save(http("noc", a.getId(), false, false, true));
+        httpRepo.save(http("eposta", a.getId(), true, false, false));
+        httpRepo.save(http("push", a.getId(), false, true, false));
+        HttpMonitor nul = http("varsayilan", a.getId(), null, null, null);
+        httpRepo.save(nul);
+        List<MonitorFact> out = new java.util.ArrayList<>();
+        source().load(NocType.HTTP, Map.of(), out);
+        Map<String, Boolean> silent = new java.util.HashMap<>();
+        for (MonitorFact m : out) silent.put(m.name(), m.silent());
+        assertThat(silent).containsEntry("sessiz", true).containsEntry("noc", false).containsEntry("eposta", false)
+                .containsEntry("push", false).containsEntry("varsayilan", false);
+    }
+
+    @Test
+    @DisplayName("Öneri 13: her izleme türünün bildirim kolonları gerçek şemada okunur; türev Port / DNS de taşır")
+    void silentFlagsOnDerivedRows() {
+        Team b = team("B", null, null, null, true);
+        inv("svc.example.com", b.getId(), true, 8443);
+        PortMonitor pm = new PortMonitor();
+        pm.setName("svc");
+        pm.setHost("svc.example.com");
+        pm.setPort(8443);
+        pm.setStandalone(false);
+        pm.setNotifyEmail(false);
+        pm.setNotifyWebhook(false);
+        portRepo.save(pm);
+        List<MonitorFact> list = source().monitors(inventoryRepo.findByDeletedAtIsNullOrderByDomainAsc());
+        assertThat(list).hasSize(1);
+        assertThat(list.get(0).silent()).isTrue();
+    }
+
+    @Test
+    @DisplayName("Öneri 13: cert takım kılavuzu yalnız dolu metinle sayılır; başka aile / boşluk sayılmaz")
+    void certGuideTeams() {
+        Team a = team("A", null, null, null, true);
+        Team b = team("B", null, null, null, true);
+        Team c = team("C", null, null, null, true);
+        guide(a.getId(), "cert", "Sertifikayı yenile");
+        guide(b.getId(), "cert", "   ");
+        guide(c.getId(), "http", "HTTP rehberi");
+        assertThat(source().certGuideTeams()).containsExactly(a.getId());
+    }
+
+    @Test
+    @DisplayName("Öneri 13: nöbet çizelgesi yalnız etkin VE üyeli ise sayılır")
+    void oncallTeams() {
+        Team a = team("A", null, null, null, true);
+        Team b = team("B", null, null, null, true);
+        Team c = team("C", null, null, null, true);
+        oncall(a.getId(), true, "[3,4]");
+        oncall(b.getId(), false, "[5]");
+        oncall(c.getId(), true, "[]");
+        assertThat(source().oncallTeams()).containsExactly(a.getId());
+    }
+
+    @Test
+    @DisplayName("Öneri 13: hesaba bağlı aktif eskalasyon kişileri — pasif / silinmiş hesap ayrılır; bağsız ve pasif kişi listelenmez")
+    void contactLinks() {
+        Team a = team("A", null, null, null, true);
+        AppUser on = user("on", true, null);
+        AppUser off = user("off", false, null);
+        EscalationContact c1 = contact(a.getId(), "HIGH", "a@example.com", true);
+        c1.setUserId(on.getId());
+        EscalationContact c2 = contact(a.getId(), "HIGH", "b@example.com", true);
+        c2.setUserId(off.getId());
+        EscalationContact c3 = contact(a.getId(), "HIGH", "c@example.com", true);
+        c3.setUserId(987_654L);   // silinmiş hesap
+        EscalationContact c4 = contact(a.getId(), "HIGH", "d@example.com", true);   // bağsız
+        EscalationContact c5 = contact(a.getId(), "HIGH", "e@example.com", false);
+        c5.setUserId(off.getId());   // pasif kişi
+        contactRepo.saveAll(List.of(c1, c2, c3, c4, c5));
+        Map<Long, DataQualitySource.ContactLink> byId = new java.util.HashMap<>();
+        for (DataQualitySource.ContactLink l : source().contactLinks()) byId.put(l.contactId(), l);
+        assertThat(byId).containsOnlyKeys(c1.getId(), c2.getId(), c3.getId());
+        assertThat(byId.get(c1.getId())).isEqualTo(new DataQualitySource.ContactLink(c1.getId(), a.getId(), true, true));
+        assertThat(byId.get(c2.getId())).isEqualTo(new DataQualitySource.ContactLink(c2.getId(), a.getId(), true, false));
+        assertThat(byId.get(c3.getId())).isEqualTo(new DataQualitySource.ContactLink(c3.getId(), a.getId(), false, false));
+    }
+
+    @Test
+    @DisplayName("Öneri 13: danışma girdisi okunamazsa hesap DURMAZ — o öneri bilinmiyor (null)")
+    void adviceReadFailureIsUnknown() {
+        Team a = team("A", null, null, null, true);
+        inv("x.example.com", a.getId(), true, 443);
+        DataQualitySource src = source();
+        Mockito.doThrow(new org.springframework.dao.DataAccessResourceFailureException("yok"))
+                .when(jdbc).query(Mockito.eq(DataQualitySource.SQL_ONCALL), Mockito.any(org.springframework.jdbc.core.RowCallbackHandler.class));
+        Facts f = src.load(NOW);
+        assertThat(f.advice().oncallTeams()).isNull();
+        assertThat(f.advice().certGuideTeams()).isNotNull();
+        assertThat(f.advice().contactLinks()).isNotNull();
+    }
+
+    private HttpMonitor http(String name, Long team, Boolean email, Boolean push, Boolean noc) {
+        HttpMonitor h = new HttpMonitor();
+        h.setName(name);
+        h.setUrl("https://" + name + ".example.com/");
+        h.setTeamId(team);
+        h.setNotifyEmail(email);
+        h.setNotifyWebhook(push);
+        h.setNocNotify(noc);
+        return h;
+    }
+
+    private void guide(Long team, String family, String text) {
+        com.sitemonitor.model.TeamGuide g = new com.sitemonitor.model.TeamGuide();
+        g.setTeamId(team);
+        g.setFamily(family);
+        g.setGuide(text);
+        em.persist(g);
+    }
+
+    private void oncall(Long team, boolean enabled, String members) {
+        com.sitemonitor.model.OnCallSchedule o = new com.sitemonitor.model.OnCallSchedule();
+        o.setTeamId(team);
+        o.setEnabled(enabled);
+        o.setAnchor("2026-10-05T09:00");
+        o.setMemberIds(members);
+        em.persist(o);
+    }
+
     private void port(String host, int port, Long team, boolean standalone) {
         PortMonitor m = new PortMonitor();
         m.setName(host + ":" + port);
@@ -427,9 +553,12 @@ class DataQualityQueriesTest {
         long[] large = measure(stats);
         assertThat(large[0]).as("JdbcTemplate sorgu sayısı").isEqualTo(small[0]);
         assertThat(large[1]).as("JPA hazırlanan cümle sayısı").isEqualTo(small[1]);
-        // takımlar + üyeler + hata sayısı + 11 izleme türü (JDBC; 2026-10-31 veritabanı sorgusu, 2026-11-26 nabız izlemesi) ·
-        // envanter + kişiler + gruplar + duraklatma geçmişi (JPA)
-        assertThat(large[0]).as("JdbcTemplate sorguları").isEqualTo(14);
+        // takımlar + üyeler + hata sayısı + 11 izleme türü (JDBC; 2026-10-31 veritabanı sorgusu, 2026-11-26 nabız izlemesi)
+        // + 3 danışma girdisi (Öneri 13, 2026-12-10 — bilinçli artış: cert takım kılavuzları, etkin nöbet çizelgeleri,
+        // hesaba bağlı eskalasyon kişileri; her biri kurum geneli TEK sorgu, takım / satır sayısından bağımsız; bildirim
+        // anahtarları izleme sorgularına kolon olarak eklendi — ek sorgu yok) · envanter + kişiler + gruplar +
+        // duraklatma geçmişi (JPA)
+        assertThat(large[0]).as("JdbcTemplate sorguları").isEqualTo(17);
         assertThat(large[1]).as("JPA cümleleri").isEqualTo(4);
     }
 

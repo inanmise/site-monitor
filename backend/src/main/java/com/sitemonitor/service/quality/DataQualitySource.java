@@ -48,6 +48,10 @@ import java.util.Set;
  *   <li>duraklatılanların "ne zamandır" bilgisi (değişiklik geçmişi) — en çok {@value #MAX_PAUSED_LOOKUP_CHUNKS}
  *       parça × {@value #PAUSED_CHUNK} kimlik</li>
  *   <li>7/24 yapılandırması + grupları — 2</li>
+ *   <li>DANIŞMA denetimleri (Öneri 13, 2026-12-10 — puana girmez): {@code cert} ailesi takım kılavuzu olan takımlar,
+ *       etkin nöbet çizelgesi olan takımlar, hesaba bağlı etkin eskalasyon kişileri + hesabın durumu — 3 (kurum
+ *       geneli; okunamayan girdi o öneriyi "bilinmiyor" yapar, hesabı durdurmaz). Bildirim anahtarları
+ *       ({@code notify_email}, {@code notify_webhook}, {@code noc_notify}) izleme türü sorgularına eklenir — ek sorgu YOK.</li>
  * </ol>
  * Her adım kendi try/catch'inde: bir tablonun okunamaması (yükseltme sırasında eksik kolon) bütün ekranı düşürmez —
  * o adımın kuralı "bilinmiyor" sayılır ve günlüğe yazılır.
@@ -101,7 +105,28 @@ public class DataQualitySource {
      * izleme anahtarı (tür içinde normalize hedef) — anlamlı olmayan türde {@code null}.
      */
     public record MonitorFact(NocType type, long id, String name, String target, Long teamId, boolean active,
-                              boolean standalone, String groupName, String dupKey, String updatedAt) {}
+                              boolean standalone, String groupName, String dupKey, String updatedAt, boolean silent) {
+        /** Bildirim bilgisi olmadan (eski kurucu) — sessiz sayılmaz. */
+        public MonitorFact(NocType type, long id, String name, String target, Long teamId, boolean active,
+                           boolean standalone, String groupName, String dupKey, String updatedAt) {
+            this(type, id, name, target, teamId, active, standalone, groupName, dupKey, updatedAt, false);
+        }
+    }
+
+    /**
+     * DANIŞMA denetimlerinin girdileri (Öneri 13) — PUANA GİRMEZ. Okunamayan girdi {@code null}: o öneri "bilinmiyor"
+     * gösterilir (asla "öneri yok").
+     *
+     * @param certGuideTeams cert ailesi takım kılavuzu (dolu metin) olan takımlar
+     * @param oncallTeams    etkin ({@code enabled}) ve üye listesi dolu nöbet çizelgesi olan takımlar
+     * @param contactLinks   hesaba bağlı ({@code user_id} dolu) aktif eskalasyon kişileri + hesabın durumu
+     */
+    public record Advice(Set<Long> certGuideTeams, Set<Long> oncallTeams, List<ContactLink> contactLinks) {
+        public static Advice unknown() { return new Advice(null, null, null); }
+    }
+
+    /** Hesaba bağlı aktif eskalasyon kişisi: hesap var mı, aktif mi. */
+    public record ContactLink(long contactId, long teamId, boolean userExists, boolean userActive) {}
 
     /** 7/24 durumu: kural uygulanabilir mi ({@code usable}); değilse neden. */
     public record NocState(boolean usable, String reason, NocConfigService.Config config, boolean anyGroup) {
@@ -113,7 +138,17 @@ public class DataQualitySource {
                         Set<Long> teamsWithGroupAddress, List<CertificateInventory> inventory,
                         Map<String, Set<String>> hygieneCodes, Map<String, String> hygieneErrors,
                         Map<String, Integer> errorCounts, List<MonitorFact> monitors,
-                        Map<String, String> pausedSince, NocState noc) {}
+                        Map<String, String> pausedSince, NocState noc, Advice advice) {
+        /** Danışma girdisi olmadan (eski kurucu) — öneriler "bilinmiyor". */
+        public Facts(List<TeamFact> teams, Map<Long, Integer> activeMembers, Map<Long, Escalation> escalation,
+                     Set<Long> teamsWithGroupAddress, List<CertificateInventory> inventory,
+                     Map<String, Set<String>> hygieneCodes, Map<String, String> hygieneErrors,
+                     Map<String, Integer> errorCounts, List<MonitorFact> monitors,
+                     Map<String, String> pausedSince, NocState noc) {
+            this(teams, activeMembers, escalation, teamsWithGroupAddress, inventory, hygieneCodes, hygieneErrors,
+                    errorCounts, monitors, pausedSince, noc, Advice.unknown());
+        }
+    }
 
     // ── Yükleme ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -142,8 +177,59 @@ public class DataQualitySource {
         List<MonitorFact> monitors = required("izlemeler", () -> monitors(inventory));
         Map<String, String> paused = required("duraklatma geçmişi", () -> pausedSince(inventory, monitors));
         NocState noc = safe("7/24 yapılandırması", this::noc, NocState.unknown());
+        Advice advice = new Advice(
+                safe("takım kılavuzları", this::certGuideTeams, null),
+                safe("nöbet çizelgeleri", this::oncallTeams, null),
+                safe("eskalasyon kişisi hesapları", this::contactLinks, null));
         return new Facts(teams, members, escalation, groupAddress, inventory, hygieneCodes, hygieneErrors,
-                errorCounts, monitors, paused, noc);
+                errorCounts, monitors, paused, noc, advice);
+    }
+
+    // ── Danışma girdileri (Öneri 13) ─────────────────────────────────────────────────────────────────
+
+    /** {@code cert} ailesi takım kılavuzu (boş olmayan) — sertifika / erişilebilirlik alarmının "Ne yapılmalı" notu. */
+    static final String SQL_CERT_GUIDES = "SELECT team_id, guide FROM team_guides WHERE family = 'cert' AND guide IS NOT NULL";
+    /** Etkin nöbet çizelgeleri (üye listesi Java'da denetlenir). */
+    static final String SQL_ONCALL = "SELECT team_id, member_ids FROM oncall_schedules WHERE enabled = TRUE";
+    /** Hesaba bağlı aktif eskalasyon kişileri + hesabın varlığı / aktifliği (LEFT JOIN — silinmiş hesap NULL döner). */
+    static final String SQL_CONTACT_LINKS = "SELECT c.id, c.team_id, u.id, u.active FROM escalation_contacts c "
+            + "LEFT JOIN app_users u ON u.id = c.user_id "
+            + "WHERE c.active = TRUE AND c.user_id IS NOT NULL AND c.team_id IS NOT NULL";
+
+    Set<Long> certGuideTeams() {
+        Set<Long> out = new HashSet<>();
+        jdbc.query(SQL_CERT_GUIDES, rs -> {
+            Long team = longOrNull(rs, 1);
+            String g = rs.getString(2);
+            if (team != null && g != null && !g.isBlank()) out.add(team);
+        });
+        return out;
+    }
+
+    Set<Long> oncallTeams() {
+        Set<Long> out = new HashSet<>();
+        jdbc.query(SQL_ONCALL, rs -> {
+            Long team = longOrNull(rs, 1);
+            if (team != null && hasDigit(rs.getString(2))) out.add(team);
+        });
+        return out;
+    }
+
+    List<ContactLink> contactLinks() {
+        List<ContactLink> out = new ArrayList<>();
+        jdbc.query(SQL_CONTACT_LINKS, rs -> {
+            Long uid = longOrNull(rs, 3);
+            out.add(new ContactLink(rs.getLong(1), rs.getLong(2), uid != null, uid != null && bool(rs, 4)));
+        });
+        return out;
+    }
+
+    /** Üye listesi (JSON / CSV kimlik dizisi) en az bir kimlik içeriyor mu — doğrusal, sınırlı (ilk 4096 karakter). */
+    static boolean hasDigit(String s) {
+        if (s == null) return false;
+        int n = Math.min(s.length(), 4096);
+        for (int i = 0; i < n; i++) if (Character.isDigit(s.charAt(i))) return true;
+        return false;
     }
 
     static final String SQL_TEAMS = "SELECT t.id, t.name, t.active, t.email, t.leader_id, lu.active, t.manager_id, mu.active "
@@ -253,42 +339,42 @@ public class DataQualitySource {
     /** Tek türün satırları — SQL hatası FIRLATIR (çağıran yakalar; test her türün sorgusunu doğrudan koşar). */
     void load(NocType t, Map<String, Inv> live, List<MonitorFact> out) {
         switch (t) {
-            case HTTP -> jdbc.query("SELECT id, name, url, team_id, active, group_name, updated_at, method FROM http_monitors", rs -> {
+            case HTTP -> jdbc.query("SELECT id, name, url, team_id, active, group_name, updated_at, method, notify_email, notify_webhook, noc_notify FROM http_monitors", rs -> {
                 String url = rs.getString(3);
                 String method = rs.getString(8);
-                out.add(simple(t, rs, url, url == null ? null
+                out.add(simple(t, rs, 9, url, url == null ? null
                         : (method == null || method.isBlank() ? "GET" : method.trim().toUpperCase(Locale.ROOT)) + " " + normUrl(url)));
             });
-            case KEYWORD -> jdbc.query("SELECT id, name, url, team_id, active, group_name, updated_at, keyword FROM keyword_monitors", rs -> {
+            case KEYWORD -> jdbc.query("SELECT id, name, url, team_id, active, group_name, updated_at, keyword, notify_email, notify_webhook, noc_notify FROM keyword_monitors", rs -> {
                 String url = rs.getString(3);
                 String kw = rs.getString(8);
-                out.add(simple(t, rs, url, url == null ? null
+                out.add(simple(t, rs, 9, url, url == null ? null
                         : normUrl(url) + "|" + (kw == null ? "" : kw.trim().toLowerCase(Locale.ROOT))));
             });
-            case PAGESPEED -> jdbc.query("SELECT id, name, url, team_id, active, group_name, updated_at FROM pagespeed_monitors", rs -> {
+            case PAGESPEED -> jdbc.query("SELECT id, name, url, team_id, active, group_name, updated_at, notify_email, notify_webhook, noc_notify FROM pagespeed_monitors", rs -> {
                 String url = rs.getString(3);
-                out.add(simple(t, rs, url, url == null ? null : normUrl(url)));
+                out.add(simple(t, rs, 8, url, url == null ? null : normUrl(url)));
             });
             // Sayfa bütünlüğü ve sentetik: aynı hedefte farklı kurallar meşrudur → yinelenen sayılmaz (dupKey null)
-            case PAGE -> jdbc.query("SELECT id, name, url, team_id, active, group_name, updated_at FROM page_monitors",
-                    rs -> { out.add(simple(t, rs, rs.getString(3), null)); });
-            case SCRIPTED -> jdbc.query("SELECT id, name, name, team_id, active, group_name, updated_at FROM scripted_monitors",
-                    rs -> { out.add(simple(t, rs, null, null)); });
+            case PAGE -> jdbc.query("SELECT id, name, url, team_id, active, group_name, updated_at, notify_email, notify_webhook, noc_notify FROM page_monitors",
+                    rs -> { out.add(simple(t, rs, 8, rs.getString(3), null)); });
+            case SCRIPTED -> jdbc.query("SELECT id, name, name, team_id, active, group_name, updated_at, notify_email, notify_webhook, noc_notify FROM scripted_monitors",
+                    rs -> { out.add(simple(t, rs, 8, null, null)); });
             // Veritabanı sorgusu (2026-10-31): aynı bağlantıda farklı sorgular meşrudur → yinelenen sayılmaz (dupKey null).
-            case DBQUERY -> jdbc.query("SELECT id, name, name, team_id, active, group_name, updated_at FROM dbquery_monitors",
-                    rs -> { out.add(simple(t, rs, null, null)); });
+            case DBQUERY -> jdbc.query("SELECT id, name, name, team_id, active, group_name, updated_at, notify_email, notify_webhook, noc_notify FROM dbquery_monitors",
+                    rs -> { out.add(simple(t, rs, 8, null, null)); });
             // Nabız izlemesi (2026-11-26): pasif tür, hedef adresi yok; ad TÜM takımlarda tekil → yinelenen sayılmaz (dupKey null).
-            case HEARTBEAT -> jdbc.query("SELECT id, name, name, team_id, active, group_name, updated_at FROM heartbeat_monitors",
-                    rs -> { out.add(simple(t, rs, null, null)); });
-            case PING -> jdbc.query("SELECT id, name, host, team_id, active, group_name, updated_at FROM ping_monitors", rs -> {
+            case HEARTBEAT -> jdbc.query("SELECT id, name, name, team_id, active, group_name, updated_at, notify_email, notify_webhook, noc_notify FROM heartbeat_monitors",
+                    rs -> { out.add(simple(t, rs, 8, null, null)); });
+            case PING -> jdbc.query("SELECT id, name, host, team_id, active, group_name, updated_at, notify_email, notify_webhook, noc_notify FROM ping_monitors", rs -> {
                 String host = rs.getString(3);
-                out.add(simple(t, rs, host, lower(host)));
+                out.add(simple(t, rs, 8, host, lower(host)));
             });
-            case DOMAIN -> jdbc.query("SELECT id, name, domain, team_id, active, group_name, updated_at FROM domain_monitors", rs -> {
+            case DOMAIN -> jdbc.query("SELECT id, name, domain, team_id, active, group_name, updated_at, notify_email, notify_webhook, noc_notify FROM domain_monitors", rs -> {
                 String d = rs.getString(3);
-                out.add(simple(t, rs, d, lower(d)));
+                out.add(simple(t, rs, 8, d, lower(d)));
             });
-            case DNS -> jdbc.query("SELECT id, name, domain, record_type, team_id, active, group_name, updated_at, standalone "
+            case DNS -> jdbc.query("SELECT id, name, domain, record_type, team_id, active, group_name, updated_at, standalone, notify_email, notify_webhook, noc_notify "
                     + "FROM dns_monitors WHERE deleted_at IS NULL", rs -> {
                 String domain = rs.getString(3);
                 String rt = rs.getString(4);
@@ -302,9 +388,9 @@ public class DataQualitySource {
                 out.add(new MonitorFact(t, rs.getLong(1), name == null || name.isBlank() ? target : name, target, team,
                         bool(rs, 6), standalone, rs.getString(7),
                         domain == null ? null : lower(domain) + "|" + (rt == null ? "" : rt.trim().toUpperCase(Locale.ROOT)),
-                        rs.getString(8)));
+                        rs.getString(8), silent(rs, 10)));
             });
-            case PORT -> jdbc.query("SELECT id, name, host, port, team_id, active, group_name, updated_at, standalone "
+            case PORT -> jdbc.query("SELECT id, name, host, port, team_id, active, group_name, updated_at, standalone, notify_email, notify_webhook, noc_notify "
                     + "FROM port_monitors WHERE deleted_at IS NULL", rs -> {
                 String host = rs.getString(3);
                 int port = rs.getInt(4);
@@ -317,16 +403,38 @@ public class DataQualitySource {
                 String name = rs.getString(2);
                 out.add(new MonitorFact(t, rs.getLong(1), name == null || name.isBlank() ? target : name, target, team,
                         bool(rs, 6), standalone, rs.getString(7), host == null ? null : lower(host) + ":" + port,
-                        rs.getString(8)));
+                        rs.getString(8), silent(rs, 10)));
             });
             default -> { /* SSL ayrı */ }
         }
     }
 
-    private static MonitorFact simple(NocType t, ResultSet rs, String target, String dupKey) throws SQLException {
+    private static MonitorFact simple(NocType t, ResultSet rs, int notifyCol, String target, String dupKey)
+            throws SQLException {
         String name = rs.getString(2);
         return new MonitorFact(t, rs.getLong(1), name == null || name.isBlank() ? target : name, target,
-                longOrNull(rs, 4), bool(rs, 5), true, rs.getString(6), dupKey, rs.getString(7));
+                longOrNull(rs, 4), bool(rs, 5), true, rs.getString(6), dupKey, rs.getString(7), silent(rs, notifyCol));
+    }
+
+    /**
+     * Sessiz izleme (Öneri 13 {@code MON_SILENT}): takım e-postası ({@code notify_email}) VE kişisel push
+     * ({@code notify_webhook}) AÇIKÇA kapalı, 7/24 ({@code noc_notify}) açık değil. NULL e-posta / push = açık
+     * (varsayılan), NULL 7/24 = kapalı — kayıt kurallarıyla aynı.
+     */
+    static boolean silent(ResultSet rs, int firstCol) throws SQLException {
+        return isFalse(rs.getObject(firstCol)) && isFalse(rs.getObject(firstCol + 1)) && !isTrue(rs.getObject(firstCol + 2));
+    }
+
+    private static boolean isFalse(Object v) {
+        if (v instanceof Boolean b) return !b;
+        if (v instanceof Number n) return n.intValue() == 0;
+        return false;
+    }
+
+    private static boolean isTrue(Object v) {
+        if (v instanceof Boolean b) return b;
+        if (v instanceof Number n) return n.intValue() != 0;
+        return false;
     }
 
     /**

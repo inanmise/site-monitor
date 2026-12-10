@@ -135,4 +135,29 @@ class AlertTrendControllerTest {
                 .andExpect(jsonPath("$.error").isNotEmpty())
                 .andExpect(jsonPath("$.data").doesNotExist());
     }
+
+    @Test
+    @DisplayName("R3 kutu kapsamı: ?team= yalnız DARALTIR — görünmeyen takım düşer, hiçbiri kalmazsa boş kapsam; bozuk / 11 takım 400")
+    void teamScopeNarrowsOnly() throws Exception {
+        allow();
+        when(alertTrendService.build(anyString(), anyBoolean(), any())).thenReturn(trend("24h"));
+        // Kapsamlı kullanıcı: 5 görünür, 99 görünmez → yalnız 5 (seesAll=false)
+        mvc.perform(get("/api/me/alert-trend").param("team", "5,99").session(session("ADMIN", List.of(5L, 6L))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.scope_teams[0]").value(5))
+                .andExpect(jsonPath("$.data.scope_dropped").value(1));
+        verify(alertTrendService).build("24h", false, List.of(5L));
+        // Global görüntüleyici: istenen takımlar aynen, ama kapsam süzgeci AÇIK (seesAll=false)
+        mvc.perform(get("/api/me/alert-trend").param("team", "77").session(session("ADMIN", null)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.scope_dropped").value(0));
+        verify(alertTrendService).build("24h", false, List.of(77L));
+        // Hiçbiri görünmüyor → boş kapsam (asla genişlemez)
+        mvc.perform(get("/api/me/alert-trend").param("team", "99").session(session("USER", List.of(5L))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.scope_teams").isEmpty());
+        verify(alertTrendService).build("24h", false, List.of());
+        mvc.perform(get("/api/me/alert-trend").param("team", "x").session(session("ADMIN", null)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.field").value("team"));
+        mvc.perform(get("/api/me/alert-trend").param("team", "1,2,3,4,5,6,7,8,9,10,11").session(session("ADMIN", null)))
+                .andExpect(status().isBadRequest());
+    }
 }

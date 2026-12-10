@@ -11409,4 +11409,85 @@ class MonitoringControllerTest {
             assertThat(m.getJsonPath()).isNull();
         }
     }
+
+    @org.junit.jupiter.api.Nested
+    @DisplayName("Değişiklik etkisi (R3 öneri 8): kapsam 404, yalnız UPDATE/RESTORE, alarm izni, eski / yeni anahtar")
+    class ChangeImpactEndpoint {
+
+        private com.sitemonitor.service.ChangeImpactService svc;
+        private MonitoringController controller;
+
+        @org.junit.jupiter.api.BeforeEach
+        void wire() {
+            controller = org.springframework.test.util.AopTestUtils.getTargetObject(applicationContext.getBean(MonitoringController.class));
+            svc = org.mockito.Mockito.mock(com.sitemonitor.service.ChangeImpactService.class);
+            org.springframework.test.util.ReflectionTestUtils.setField(controller, "changeImpactService", svc);
+            when(svc.impact(anyString(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean()))
+                    .thenReturn(java.util.Map.of("state", "measured"));
+        }
+
+        @org.junit.jupiter.api.AfterEach
+        void unwire() {
+            org.springframework.test.util.ReflectionTestUtils.setField(controller, "changeImpactService", null);
+        }
+
+        private void row(String event, Long team, String changes) {
+            com.sitemonitor.model.MonitorChangeLog r = new com.sitemonitor.model.MonitorChangeLog();
+            r.setId(1L); r.setResourceKind("HTTP"); r.setResourceId(11L); r.setSeq(2); r.setEventType(event);
+            r.setTeamId(team); r.setChanges(changes); r.setCreatedAt("2026-12-01T10:25:00");
+            when(changeLogRepo.findByResourceKindAndResourceIdAndSeq("HTTP", 11L, 2)).thenReturn(Optional.of(r));
+        }
+
+        private void http() {
+            com.sitemonitor.model.HttpMonitor m = new com.sitemonitor.model.HttpMonitor();
+            m.setId(11L); m.setName("Ödeme"); m.setUrl("https://yeni.example.com/"); m.setTeamId(5L); m.setActive(true);
+            when(httpMonitorRepo.findById(11L)).thenReturn(Optional.of(m));
+        }
+
+        @Test
+        @DisplayName("görülemeyen takımın satırı 404; ölçülen UPDATE eski + yeni anahtarla sorulur; alarm izni yoksa alarms_hidden")
+        void scopeAndKeys() throws Exception {
+            row("UPDATE", 5L, "{\"url\":{\"from\":\"https://eski.example.com/\",\"to\":\"https://yeni.example.com/\"}}");
+            http();
+            MockHttpSession other = sessionWithTeam("USER", 9L);
+            other.setAttribute("viewTeamIds", List.of(9L));
+            mvc.perform(get("/api/monitoring/changes/http/11/2/impact").session(other)).andExpect(status().isNotFound());
+
+            mvc.perform(get("/api/monitoring/changes/http/11/2/impact").session(session("ADMIN")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.state").value("measured"))
+                    .andExpect(jsonPath("$.data.alarms_hidden").value(true));
+            var tc = org.mockito.ArgumentCaptor.forClass(com.sitemonitor.service.ChangeImpactService.Target.class);
+            verify(svc).impact(eq("HTTP:11:2"), eq(java.time.Instant.parse("2026-12-01T10:25:00Z")), any(), tc.capture(), eq(false));
+            assertThat(tc.getValue().rollupType()).isEqualTo("HTTP");
+            assertThat(tc.getValue().rollupKey()).isEqualTo("11");
+            assertThat(tc.getValue().alarmKeys()).containsExactly("https://yeni.example.com/", "https://eski.example.com/");
+            assertThat(tc.getValue().owner()).containsEntry("monitor_id", 11L);
+        }
+
+        @Test
+        @DisplayName("CREATE satırı ve silinmiş izleme ölçülmez (unsupported); servis yoksa 404")
+        void unsupported() throws Exception {
+            row("CREATE", 5L, null);
+            mvc.perform(get("/api/monitoring/changes/http/11/2/impact").session(session("ADMIN")))
+                    .andExpect(jsonPath("$.data.state").value("unsupported"))
+                    .andExpect(jsonPath("$.data.reason").value("event"));
+            row("UPDATE", 5L, null);
+            when(httpMonitorRepo.findById(11L)).thenReturn(Optional.empty());
+            mvc.perform(get("/api/monitoring/changes/http/11/2/impact").session(session("ADMIN")))
+                    .andExpect(jsonPath("$.data.state").value("unsupported"))
+                    .andExpect(jsonPath("$.data.reason").value("monitor_gone"));
+            org.springframework.test.util.ReflectionTestUtils.setField(controller, "changeImpactService", null);
+            mvc.perform(get("/api/monitoring/changes/http/11/2/impact").session(session("ADMIN"))).andExpect(status().isNotFound());
+        }
+    }
+
+    @Test
+    @DisplayName("changedKeyValues: from / to metinleri, bozuk JSON boş")
+    void changedKeyValues_rule() {
+        assertThat(MonitoringController.changedKeyValues("{\"host\":{\"from\":\"a\",\"to\":\"b\"}}", "host")).containsExactly("a", "b");
+        assertThat(MonitoringController.changedKeyValues("{\"name\":{\"from\":\"a\"}}", "host")).isEmpty();
+        assertThat(MonitoringController.changedKeyValues("{bozuk", "host")).isEmpty();
+        assertThat(MonitoringController.changedKeyValues(null, "host")).isEmpty();
+    }
 }

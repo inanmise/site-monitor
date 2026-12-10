@@ -21,6 +21,7 @@ import { Skeleton } from '@/components/shadcn/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/shadcn/table'
 import { cn } from '@/lib/utils'
 import MaskedValue from '../ui/MaskedValue.jsx'
+import ChangeImpact from './ChangeImpact.jsx'
 
 /**
  * Bir izlemenin YAPILANDIRMA geçmişi — "kim, ne zaman, hangi IP'den, neyi değiştirdi".
@@ -142,7 +143,7 @@ export default function ChangeHistoryTab({ t, kind, monitorId, teamNames = {}, c
 
   const panel = (r) => (
     <ChangePanel t={t} row={r} detail={detail.seq === r.seq ? detail : null} teamNames={teamNames}
-      canManage={canManage} restoring={restoring} onRestore={restore} />
+      canManage={canManage} restoring={restoring} onRestore={restore} kind={kind} monitorId={monitorId} />
   )
 
   let body
@@ -317,7 +318,7 @@ function SnapshotList({ t, items, teamNames }) {
  * sol renk şeridi YOK), alan farkı (DiffTable) ve o anki tam ayarlar. Oluşturma/geri alma gibi farksız olaylarda
  * snapshot doğrudan açık ("ilk değerler"); düzenlemede fark önce, tam ayarlar katlanır bölümde.
  */
-function ChangePanel({ t, row: r, detail, teamNames, canManage, restoring, onRestore }) {
+function ChangePanel({ t, row: r, detail, teamNames, canManage, restoring, onRestore, kind, monitorId }) {
   const [stateOpen, setStateOpen] = useState(false)
   const diff = parseChanges(r.changes)
   const ctx = { t, teamNames }
@@ -369,6 +370,10 @@ function ChangePanel({ t, row: r, detail, teamNames, canManage, restoring, onRes
         r.event_type !== 'CREATE' && r.event_type !== 'DELETE' && (
           <p className="m-0 text-xs text-muted-foreground">{t('chg.noDiff')}</p>
         )
+      )}
+
+      {(r.event_type === 'UPDATE' || r.event_type === 'RESTORE') && kind && monitorId != null && (
+        <ChangeImpact t={t} kind={kind} monitorId={monitorId} seq={r.seq} />
       )}
 
       {/* Tam ayarlar: fark yoksa (oluşturma/silme) doğrudan açık; düzenlemede katlanır — fark asıl bilgi. */}

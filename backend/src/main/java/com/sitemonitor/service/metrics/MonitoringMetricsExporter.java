@@ -166,6 +166,8 @@ public class MonitoringMetricsExporter {
     private DomainCheckRepository domainCheckRepo;
     private AlertStormRepository stormRepo;
     private TeamRepository teamRepo;
+    private com.sitemonitor.service.MonitorSparklineService sparklines;         // takım erişilebilirliği (R3 öneri 7)
+    private com.sitemonitor.service.quality.DataQualityService dataQuality;      // takım veri kalitesi puanı (R3 öneri 7)
     private com.sitemonitor.repository.MonitorBaselineConfigRepository baselineConfigRepo;   // dinamik taban çizgisi benimseme
     /** Sayfa Hızı (2026-11-14, madde 20): izlemeler + izleme başına son ölçüm (iki indeksli sorgu, kurum aileleri turunda). */
     private com.sitemonitor.repository.PageSpeedMonitorRepository pageSpeedMonitorRepo;
@@ -270,6 +272,8 @@ public class MonitoringMetricsExporter {
     @Autowired(required = false) public void setDomainCheckRepo(DomainCheckRepository v) { this.domainCheckRepo = v; }
     @Autowired(required = false) public void setStormRepo(AlertStormRepository v) { this.stormRepo = v; }
     @Autowired(required = false) public void setTeamRepo(TeamRepository v) { this.teamRepo = v; }
+    @Autowired(required = false) @Lazy public void setSparklines(com.sitemonitor.service.MonitorSparklineService v) { this.sparklines = v; }
+    @Autowired(required = false) @Lazy public void setDataQuality(com.sitemonitor.service.quality.DataQualityService v) { this.dataQuality = v; }
     @Autowired(required = false) public void setBaselineConfigRepo(com.sitemonitor.repository.MonitorBaselineConfigRepository v) { this.baselineConfigRepo = v; }
     @Autowired(required = false) public void setPageSpeedMonitorRepo(com.sitemonitor.repository.PageSpeedMonitorRepository v) { this.pageSpeedMonitorRepo = v; }
     @Autowired(required = false) public void setPageSpeedCheckRepo(com.sitemonitor.repository.PageSpeedCheckRepository v) { this.pageSpeedCheckRepo = v; }
@@ -736,6 +740,35 @@ public class MonitoringMetricsExporter {
                 return l;
             });
             if (open != null) MonitoringMetricsModel.alerts(f, open, owners, teams, perEntity, maxEntities, now);
+        }
+
+        // Takım karnesi (2026-12-10, R3 öneri 7): erişilebilirlik (tür başına ayrı kaynak — biri düşerse yalnız o türün satırları
+        // düşer, source_up{source="team_availability:<tür>"} = 0), son 7 günün MTTA / MTTR'ı ve veri kalitesi puanı.
+        // Hepsi KURUM aileleri: POD-only lider bu blokları hiç okumaz (collectPodOnly).
+        if (teams != null && sparklines != null) {
+            for (String type : com.sitemonitor.service.MonitorSparklineService.AVAILABILITY_TYPES) {
+                List<MonitoringMetricsModel.AvailabilitySample> samples =
+                        read(sources, "team_availability:" + type, () -> readAvailabilitySamples(type));
+                if (samples != null) MonitoringMetricsModel.teamAvailability(f, type, samples, teams);
+            }
+        }
+        if (teams != null && owners != null && alertRepo != null) {
+            String from7 = ISO.format(now.minus(Duration.ofDays(7)));
+            String to = ISO.format(now.plus(Duration.ofMinutes(1)));
+            List<Object[]> timingRows = read(sources, "alert_timings", () -> alertRepo.findExecutiveRows(from7, to));
+            if (timingRows != null) MonitoringMetricsModel.alertTimings(f, timingRows, owners, teams, "7d");
+        }
+        if (dataQuality != null) {
+            List<MonitoringMetricsModel.QualityScore> scores = read(sources, "data_quality", () -> {
+                com.sitemonitor.service.quality.DataQualityService.Digest d = dataQuality.digest();
+                if (d == null) return null;
+                List<MonitoringMetricsModel.QualityScore> l = new ArrayList<>();
+                for (com.sitemonitor.service.quality.DataQualityService.TeamScore t : d.teams()) {
+                    l.add(new MonitoringMetricsModel.QualityScore(t.teamId(), t.teamName(), t.score()));
+                }
+                return l;
+            });
+            if (scores != null) MonitoringMetricsModel.dataQuality(f, scores, teams);
         }
 
         // Sertifikalar (aktif envanter, cert-latest önbelleği)
@@ -1233,6 +1266,39 @@ public class MonitoringMetricsExporter {
                     com.sitemonitor.service.page.PageSpeedRules.budgetDefined(m)));
         }
         return l;
+    }
+
+    /**
+     * Bir türün takım erişilebilirliği girdisi: paylaşılan 30 günlük SLA sonucu (kart SLA'sı, İstatistikler, Panom ile ORTAK
+     * önbellek anahtarı — ayrı tarama yok) + izlemenin şu anki takımı ({@code monitorRefs}, tek dar sorgu). Silinmiş izleme
+     * (ref yok) sayılmaz; dönemde ölçümü olmayan izleme oranı etkilemez (sayaçları 0).
+     */
+    @SuppressWarnings("unchecked")
+    private List<MonitoringMetricsModel.AvailabilitySample> readAvailabilitySamples(String type) {
+        Map<Long, com.sitemonitor.service.MonitorSparklineService.MonitorRef> refs = sparklines.monitorRefs(type);
+        Map<Long, Map<String, Object>> avail = sparklines.availabilityAll(type, 30);
+        List<MonitoringMetricsModel.AvailabilitySample> out = new ArrayList<>();
+        if (refs == null || avail == null) return out;
+        for (Map.Entry<Long, com.sitemonitor.service.MonitorSparklineService.MonitorRef> e : refs.entrySet()) {
+            Map<String, Object> m = avail.get(e.getKey());
+            if (m == null) continue;
+            Map<String, Object> week = null;
+            if (m.get("windows") instanceof List<?> wl) {
+                for (Object o : wl) {
+                    if (o instanceof Map<?, ?> w && w.get("days") instanceof Number d && d.intValue() == 7) {
+                        week = (Map<String, Object>) w;
+                        break;
+                    }
+                }
+            }
+            out.add(new MonitoringMetricsModel.AvailabilitySample(e.getValue() == null ? null : e.getValue().teamId(),
+                    countOf(week, "n"), countOf(week, "fail"), countOf(m, "n"), countOf(m, "fail")));
+        }
+        return out;
+    }
+
+    private static long countOf(Map<String, Object> m, String key) {
+        return m != null && m.get(key) instanceof Number n ? Math.max(0L, n.longValue()) : 0L;
     }
 
     private <T> T read(Map<String, Boolean> sources, String name, Supplier<T> supplier) {

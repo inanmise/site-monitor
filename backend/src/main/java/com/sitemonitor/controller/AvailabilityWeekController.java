@@ -29,11 +29,21 @@ public class AvailabilityWeekController {
     private final PermissionService permissionService;
 
     @GetMapping("/availability-week")
-    public ResponseEntity<Map<String, Object>> availabilityWeek(HttpSession session) {
+    public ResponseEntity<Map<String, Object>> availabilityWeek(
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String team, HttpSession session) {
         permissionService.require(session, "monitoring.read", "view");
+        // Panom kutu kapsamı (R3, 2026-12-10): yalnız DARALTIR — takımsız satır ve görünmeyen takım düşer
+        java.util.List<Long> scopeTeams = WidgetTeamScope.parse(team);
         try {
-            return ResponseEntity.ok(Map.of("success", true, "data",
-                    availabilityWeekService.build(teamId -> SessionScope.canViewMonitoring(session, teamId))));
+            if (scopeTeams == null) {
+                return ResponseEntity.ok(Map.of("success", true, "data",
+                        availabilityWeekService.build(teamId -> SessionScope.canViewMonitoring(session, teamId))));
+            }
+            java.util.List<Long> effective = WidgetTeamScope.visible(scopeTeams, id -> SessionScope.canViewMonitoring(session, id));
+            Map<String, Object> data = new java.util.LinkedHashMap<>(availabilityWeekService.build(
+                    teamId -> teamId != null && effective.contains(teamId)));
+            WidgetTeamScope.annotate(data, scopeTeams, effective);
+            return ResponseEntity.ok(Map.of("success", true, "data", data));
         } catch (AvailabilityWeekService.UnavailableException e) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of("success", false, "code", "DB_UNAVAILABLE",
                     "error", Msg.t("7 günlük erişilebilirlik şu an okunamıyor; veritabanına geçici olarak ulaşılamıyor olabilir. Birkaç saniye sonra yeniden deneyin.",

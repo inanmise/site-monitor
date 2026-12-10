@@ -41,15 +41,22 @@ public class TodayPanelController {
      */
     @GetMapping("/open-alerts")
     public ResponseEntity<Map<String, Object>> openAlerts(HttpSession session,
-                                                          @RequestParam(required = false) String fresh) {
+                                                          @RequestParam(required = false) String fresh,
+                                                          @RequestParam(required = false) String team) {
+        // Panom kutu kapsamı (R3, 2026-12-10): yalnız DARALTIR — görünmeyen takım düşer, parametre yoksa bugünkü yanıt
+        List<Long> scopeTeams = WidgetTeamScope.parse(team);
         boolean visible = permissionService.allows(session, "alerts.read", "view");
         boolean seesAll = SessionScope.isGlobalViewer(session) || (nocCallLog != null && nocCallLog.seesAllAlerts(session));
         boolean bypass = fresh != null && ("1".equals(fresh.trim()) || "true".equalsIgnoreCase(fresh.trim()));
-        Map<String, Object> data = visible
-                ? openAlertsSummary.cached(seesAll, SessionScope.viewTeamIdsWithGrants(session), bypass)   // + paylaşım (2026-10-12)
-                : openAlertsSummary.build(false, List.of());
+        List<Long> viewTeams = SessionScope.viewTeamIdsWithGrants(session);
+        List<Long> effective = scopeTeams == null ? null
+                : WidgetTeamScope.visible(scopeTeams, WidgetTeamScope.byList(seesAll, viewTeams));
+        Map<String, Object> data = !visible ? openAlertsSummary.build(false, List.of())
+                : effective == null ? openAlertsSummary.cached(seesAll, viewTeams, bypass)   // + paylaşım (2026-10-12)
+                : openAlertsSummary.cached(false, effective, bypass);
         Map<String, Object> out = new java.util.LinkedHashMap<>(data);
         out.put("visible", visible);
+        if (visible && effective != null) WidgetTeamScope.annotate(out, scopeTeams, effective);
         return ResponseEntity.ok(Map.of("success", true, "data", out));
     }
 

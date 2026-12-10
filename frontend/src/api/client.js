@@ -1534,10 +1534,17 @@ export const api = {
     inbox: () => request('/me/inbox'),
     /** İzleme menüsü rozetleri (2026-09-30): görüş kapsamındaki açık alarmların izleme türü başına özeti.
      *  Sunucu sonucu kapsam başına ~15 sn paylaşır (2026-10-01); `fresh=true` (alarm eylemi sonrası) belleği atlar. */
-    openAlerts: (fresh = false) => request(fresh === true ? '/me/open-alerts?fresh=1' : '/me/open-alerts'),
+    openAlerts: (fresh = false, opts = {}) => {
+      // `team` (R3, 2026-12-10): Panom kutusunun takım kapsamı (virgüllü kimlikler) — sunucu yalnız DARALTIR
+      const q = new URLSearchParams()
+      if (fresh === true) q.set('fresh', '1')
+      if (opts.team) q.set('team', String(opts.team))
+      const qs = q.toString()
+      return request(qs ? `/me/open-alerts?${qs}` : '/me/open-alerts')
+    },
     /** Kişisel Panom "Alarm eğilimi" (2026-11-14): görüş kapsamındaki alarmların açılan / kapanan sayısı — `24h` (saatlik
      *  kovalar) ya da `7d` (İstanbul günleri). Yetki yoksa `{visible:false}`; sunucuda kurum geneli 30 sn bellek. */
-    alertTrend: (range = '24h') => request(`/me/alert-trend?range=${encodeURIComponent(range)}`),
+    alertTrend: (range = '24h', opts = {}) => request(`/me/alert-trend?range=${encodeURIComponent(range)}${opts.team ? `&team=${encodeURIComponent(opts.team)}` : ''}`),
     /** Geçmiş (2026-09-20): çözülmüş alarmlar 30 gün, sayfalı. */
     inboxHistory: (page = 0, size = 25) => request(`/me/inbox?view=history&page=${page}&size=${size}`),
     // 2026-09-10: yol '/auth/me/push-opt-out' idi — AuthController '/api' tabanlı, uç '/api/me/push-opt-out'
@@ -2778,6 +2785,11 @@ export const api = {
     }),
     getAlertNotifications: (id) => request(`/admin/alerts/${id}/notifications`),
     getAlertNoise: (days = 7, teamId) => request(`/admin/alerts/noise?days=${days}${teamId ? `&team=${encodeURIComponent(teamId)}` : ''}`),
+    // Gürültü önerisi geri-testi (R3 Öneri 12, 2026-12-10): salt okunur, POST yalnız aday değerleri taşır. withStatus: eski pod
+    // (404 / 405) ile "izleme bulunamadı" (404 NOISE_BACKTEST_MONITOR_NOT_FOUND) ayrılsın; sunucu sorgusu ≤ 10 sn.
+    noiseBacktest: (body, { signal } = {}) => request('/monitoring/noise-backtest', {
+      method: 'POST', body: JSON.stringify(body), withStatus: true, timeoutMs: 60_000, ...(signal ? { signal } : {}),
+    }),
     // Isı haritası hücresi (gün × saat, İstanbul) ayrıntısı — 2026-10-01
     getAlertNoiseSlot: (days, dow, hour, teamId) => request(`/admin/alerts/noise/slot?days=${encodeURIComponent(days)}&dow=${encodeURIComponent(dow)}&hour=${encodeURIComponent(hour)}${teamId ? `&team=${encodeURIComponent(teamId)}` : ''}`),   // gürültü analizi (2026-09-12, #18); takım süzgeci (2026-10-01)
     // takım kırılımı (2026-09-16); fresh (2026-11-17): Yenile / panel açılışı sunucu belleğini atlar (en çok 5 sn'de bir okur)
@@ -3531,6 +3543,9 @@ export const api = {
       return request(`/monitoring/changes/${kind}/${id}${qs ? '?' + qs : ''}`)
     },
     getChangeDetail: (kind, id, seq) => request(`/monitoring/changes/${kind}/${id}/${seq}`),
+    // R3 öneri 8 (2026-12-10): bir güncellemenin etkisi (önce / sonra alarm, erişilebilirlik, yanıt). withStatus: eski pod 404 / 405.
+    getChangeImpact: (kind, id, seq, opts = {}) => request(`/monitoring/changes/${kind}/${id}/${seq}/impact`,
+      { withStatus: true, timeoutMs: 20000, signal: opts.signal }),
     getRecentChanges: (params = {}) => {
       const q = new URLSearchParams()
       Object.keys(params).forEach(k => { if (params[k] != null && params[k] !== '') q.set(k, params[k]) })
@@ -3588,7 +3603,7 @@ export const api = {
       + (Array.isArray(ids) && ids.length ? `&ids=${encodeURIComponent(ids.join(','))}` : '')),
     /** Kişisel Panom "7 günlük erişilebilirlik" (2026-11-14): görüş kapsamındaki izlemelerin son 7 günde ölçülen
      *  erişilebilirliği, SLA hedefi ve hedefin altındaki izlemeler. Sunucuda kurum geneli 60 sn bellek. */
-    getAvailabilityWeek: () => request('/monitoring/availability-week'),
+    getAvailabilityWeek: (opts = {}) => request(opts.team ? `/monitoring/availability-week?team=${encodeURIComponent(opts.team)}` : '/monitoring/availability-week'),
     // Kullanılabilirlik / SLA (2026-09-12, #11): 30 günlük oran + hedef
     getSla: (type, days = 30) => request(`/monitoring/sla?type=${encodeURIComponent(type)}&days=${days}`),
     createHttpMonitor: (data) => request('/monitoring/http', { method: 'POST', body: JSON.stringify(data) }),

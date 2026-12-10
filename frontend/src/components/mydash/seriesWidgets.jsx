@@ -12,8 +12,8 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/shadcn/toggle-group'
 import { cn } from '@/lib/utils'
 import WidgetCard from './WidgetCard.jsx'
 import { useWidgetData } from './useWidgetData.js'
-import { Empty, LINK_RESET, List, More, Row, Tile, linkTo, listLimit } from './widgetParts.jsx'
-import { formatPct } from './myDashModel.js'
+import { Empty, LINK_RESET, List, More, Row, ScopeGate, Tile, linkTo, listLimit, scopeLinkParams, scopedFetcher } from './widgetParts.jsx'
+import { formatPct, serverScopeState, teamCsv } from './myDashModel.js'
 import { Gauge, GapSpark, SERIES_CLASS, TrendBars } from './seriesCharts.jsx'
 import {
   AVAIL_DANGER_GAP, FAV_HOURS, FAV_ROWS, FAV_ROWS_TV, TREND_RANGES, alertTrendSummary, availabilitySummary, favPlan, favRows,
@@ -35,13 +35,16 @@ function Unsupported({ t, tv }) {
 
 // ── Alarm eğilimi ────────────────────────────────────────────────────────────────────────────────────────────────
 
-const trendFetcher = (range) => async () => {
-  const res = await api.me.alertTrend(range)
+const trendFetcher = (range, team = null) => async () => {
+  const res = await (team ? api.me.alertTrend(range, { team }) : api.me.alertTrend(range))
   if (isUnsupported(res)) return { success: true, data: { unsupported: true } }
   return res
 }
 /** Aralık başına KARARLI getirici (useWidgetData getirici kimliği değişince hemen yükler; her render'da yeni fonksiyon olmaz). */
 const FETCH_TREND = Object.freeze({ '24h': trendFetcher('24h'), '7d': trendFetcher('7d') })
+/** Kapsamlı (R3) getirici: aralık + takım kapsamı başına KARARLI fonksiyon. */
+const trendFetcherFor = (range, csv) => (csv ? scopedFetcher('alert-trend-' + range, csv, (c) => trendFetcher(range, c)) : null)
+  || FETCH_TREND[range] || FETCH_TREND['24h']
 
 const RANGE_LABEL = { '24h': 'mydash.trend.range.24h', '7d': 'mydash.trend.range.7d' }
 const PERIOD_LABEL = { '24h': 'mydash.trend.period.24h', '7d': 'mydash.trend.period.7d' }
@@ -56,8 +59,12 @@ export function AlertTrendWidget({ frame, refreshKey }) {
   const t = useT()
   const locale = useDateLocale()
   const [range, setRange] = useState(readTrendRange)
-  const { data, loading, error, at } = useWidgetData(FETCH_TREND[range] || FETCH_TREND['24h'], { refreshKey })
-  const s = alertTrendSummary(data)
+  const scope = frame.scope || null
+  const { data, loading, error, at } = useWidgetData(trendFetcherFor(range, teamCsv(scope?.team_ids)), { refreshKey })
+  // Kapsam (R3): takım süzgeci sunucuda; eski sürüm uygulamadıysa ya da takımların hiçbiri görülmüyorsa sayı gösterilmez
+  const ss = serverScopeState(scope, data)
+  const gated = ss.state === 'noAccess' || ss.state === 'ignored'
+  const s = alertTrendSummary(gated ? null : data)
   // Aralık değişti, yeni veri yolda: eski aralığın sayıları SOLUK ve tıklanmaz gösterilir; başlık GÖSTERİLEN verinin dönemini
   // söyler. Yeni aralık okunamadıysa (hata) soluk kalmaz — eldeki veri kendi dönem adıyla geçerlidir, alt not hatayı söyler.
   const shown = s.range || range
@@ -80,7 +87,7 @@ export function AlertTrendWidget({ frame, refreshKey }) {
     : s.net < 0 ? t('mydash.trend.tone.less', -s.net)
     : t('mydash.trend.tone.even')
   // Alarm Geçmişi tam damgayı olduğu gibi sunucuya geçirir → listedeki kayıtlar kutudaki dönemle AYNI başlar
-  const since = s.from ? { from: s.from } : {}
+  const since = { ...scopeLinkParams(scope, 'alerthistory'), ...(s.from ? { from: s.from } : {}) }
   const openedParams = { view: 'all', ...since }
   const closedParams = { view: 'closed', ...since }
   // Başlıktaki "sayfayı aç" da sayılar gibi davranır (inceleme 2026-11-14): dönem değişirken yeni dönemin başlangıcı henüz
@@ -88,8 +95,10 @@ export function AlertTrendWidget({ frame, refreshKey }) {
   const headerParams = !s.valid ? undefined : pending ? { view: 'all' } : openedParams
   return (
     <WidgetCard frame={frame} Icon={ChartColumn} title={t('mydash.w.alert_trend')} tab="alerthistory"
-      tabParams={headerParams} loading={loading} error={error} at={at} tone={s.tone} toneLabel={toneLabel}>
-      {s.hidden ? <Empty tone="muted" text={t('mydash.noAccessBody')} tv={frame.tv} />
+      tabParams={headerParams} loading={loading} error={error} at={at} tone={gated ? 'muted' : s.tone}
+      toneLabel={gated ? t('mydash.wscope.state.' + ss.state) : toneLabel}>
+      {gated ? <ScopeGate state={ss.state} t={t} tv={frame.tv} />
+        : s.hidden ? <Empty tone="muted" text={t('mydash.noAccessBody')} tv={frame.tv} />
         : s.unsupported ? <Unsupported t={t} tv={frame.tv} />
         : !s.valid ? <Empty tone="muted" icon={CircleHelp} text={t('mydash.noData')} tv={frame.tv} />
         : (<>
@@ -328,8 +337,9 @@ export function FavResponseWidget({ frame, refreshKey }) {
 // ── 7 günlük erişilebilirlik göstergesi ──────────────────────────────────────────────────────────────────────────
 
 /** 403 = izleme okuma yetkisi yok → `visible:false`; 404 / 405 = eski pod → `unsupported`; başka hata olduğu gibi (kutu hata durumunda). */
-export const fetchAvailabilityWeek = async () => {
-  const res = await api.monitoring.getAvailabilityWeek()
+export const fetchAvailabilityWeek = async () => fetchAvailabilityWeekTeam(null)
+async function fetchAvailabilityWeekTeam(team) {
+  const res = await (team ? api.monitoring.getAvailabilityWeek({ team }) : api.monitoring.getAvailabilityWeek())
   if (isForbidden(res)) return { success: true, data: { visible: false } }
   if (isUnsupported(res)) return { success: true, data: { unsupported: true } }
   return res
@@ -346,12 +356,18 @@ const AVAIL_PARAMS = { mo_ck: 'failed', mo_win: '168' }
 export function AvailabilityWeekWidget({ frame, refreshKey }) {
   const t = useT()
   const { lang } = useLanguage()
-  const { data, loading, error, at } = useWidgetData(fetchAvailabilityWeek, { refreshKey })
-  const s = availabilitySummary(data)
+  const scope = frame.scope || null
+  const csv = teamCsv(scope?.team_ids)
+  const { data, loading, error, at } = useWidgetData(
+    (csv && scopedFetcher('availability-week', csv, (c) => () => fetchAvailabilityWeekTeam(c))) || fetchAvailabilityWeek, { refreshKey })
+  const ss = serverScopeState(scope, data)
+  const gated = ss.state === 'noAccess' || ss.state === 'ignored'
+  const s = availabilitySummary(gated ? null : data)
   const known = s.valid && s.pct != null && s.target != null
   const pctText = formatPct(s.pct, lang, 2)
   const targetText = formatPct(s.target, lang, 2)
-  const open = linkTo(frame, 'monitoring', AVAIL_PARAMS)
+  const availParams = { ...AVAIL_PARAMS, ...scopeLinkParams(scope, 'monitoring') }
+  const open = linkTo(frame, 'monitoring', availParams)
   // TV (ayrıntılı görünüm): gösterge + hüküm — liste ve ölçüm satırları yok (kutu ~300 px'lik hücreye sığmalı)
   const limit = frame.tv ? 0 : Math.min(listLimit(frame.widget.size, false, 3), s.worst.length)
   const worst = s.worst.slice(0, limit)
@@ -375,13 +391,14 @@ export function AvailabilityWeekWidget({ frame, refreshKey }) {
     </span>
   </>)
   return (
-    <WidgetCard frame={frame} Icon={CircleGauge} title={t('mydash.w.availability_week')} tab="monitoring" tabParams={AVAIL_PARAMS}
-      loading={loading} error={error} at={at} tone={s.tone} toneLabel={toneLabel}
+    <WidgetCard frame={frame} Icon={CircleGauge} title={t('mydash.w.availability_week')} tab="monitoring" tabParams={availParams}
+      loading={loading} error={error} at={at} tone={gated ? 'muted' : s.tone} toneLabel={gated ? t('mydash.wscope.state.' + ss.state) : toneLabel}
       stat={known ? {
         value: pctText, label: t('mydash.avail.target', targetText), sub: t('mydash.avail.belowCount', s.belowTarget),
         onClick: open, hint: t('mydash.linkHint'),
       } : null}>
-      {s.hidden ? <Empty tone="muted" text={t('mydash.noAccessBody')} tv={frame.tv} />
+      {gated ? <ScopeGate state={ss.state} t={t} tv={frame.tv} />
+        : s.hidden ? <Empty tone="muted" text={t('mydash.noAccessBody')} tv={frame.tv} />
         : s.unsupported ? <Unsupported t={t} tv={frame.tv} />
         : !s.valid ? <Empty tone="muted" icon={CircleHelp} text={t('mydash.noData')} tv={frame.tv} />
         : (<>

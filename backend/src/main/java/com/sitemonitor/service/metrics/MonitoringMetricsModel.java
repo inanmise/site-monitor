@@ -154,6 +154,122 @@ public final class MonitoringMetricsModel {
         }
     }
 
+    // ── Takım karnesi (2026-12-10, R3 öneri 7) ───────────────────────────────────────────────────────────────
+
+    /** Takım erişilebilirliğinin dönem etiketleri (sırayla). */
+    public static final List<String> AVAILABILITY_WINDOWS = List.of("7d", "30d");
+
+    /**
+     * Bir izlemenin dönem sayaçları: paylaşılan {@code availabilityAll(type, 30)} sonucundan 7 gün ({@code windows[days=7]}) ve
+     * 30 gün (üst düzey) kontrol / başarısız sayıları + izlemenin ŞU ANKİ takımı ({@code monitorRefs}). Bakım hariç ayarı
+     * açıkken sayaçlar bakım satırlarını zaten içermez (aynı önbellek anahtarı).
+     */
+    public record AvailabilitySample(Long teamId, long checks7d, long failed7d, long checks30d, long failed30d) {}
+
+    /**
+     * Takım × tür × dönem ölçülen erişilebilirlik (0–1) = Σ(kontrol − başarısız) / Σ kontrol — kontrol ağırlıklı, kesin oran
+     * (yuvarlama yok; kart SLA'sı ve 7 günlük erişilebilirlik kutusu ile aynı sayaçlar). Dönemde ölçümü olmayan takımın o
+     * dönem serisi YOK (yok ≠ %0, yok ≠ %100). Başarısız sayı kontrol sayısını aşamaz (savunma).
+     */
+    public static void teamAvailability(Families f, String type, List<AvailabilitySample> samples, TeamDirectory teams) {
+        if (type == null || samples == null || teams == null) return;
+        Map<Long, long[]> byTeam = new TreeMap<>();
+        for (AvailabilitySample s : samples) {
+            if (s == null) continue;
+            long key = s.teamId() == null || s.teamId() <= 0 ? 0L : s.teamId();
+            long[] acc = byTeam.computeIfAbsent(key, k -> new long[4]);
+            long n7 = Math.max(0L, s.checks7d()), n30 = Math.max(0L, s.checks30d());
+            acc[0] += n7;
+            acc[1] += Math.min(Math.max(0L, s.failed7d()), n7);
+            acc[2] += n30;
+            acc[3] += Math.min(Math.max(0L, s.failed30d()), n30);
+        }
+        for (Map.Entry<Long, long[]> e : byTeam.entrySet()) {
+            Long id = e.getKey() == 0L ? null : e.getKey();
+            long[] a = e.getValue();
+            String team = teams.name(id), teamId = TeamDirectory.id(id);
+            if (a[0] > 0) {
+                f.add(MonitoringMetricNames.TEAM_AVAILABILITY, (double) (a[0] - a[1]) / a[0],
+                        "team", team, "team_id", teamId, "type", type, "window", AVAILABILITY_WINDOWS.get(0));
+            }
+            if (a[2] > 0) {
+                f.add(MonitoringMetricNames.TEAM_AVAILABILITY, (double) (a[2] - a[3]) / a[2],
+                        "team", team, "team_id", teamId, "type", type, "window", AVAILABILITY_WINDOWS.get(1));
+            }
+        }
+    }
+
+    /**
+     * Pencerede AÇILAN alarmlar ({@code AlertEventRepository.findExecutiveRows}: {@code [domain, alertType, alertLevel,
+     * createdAt, resolvedAt, resolved, resolvedSilently, acknowledged, acknowledgedAt, teamId, contextJson]}) → takım başına
+     * ortalama sahiplenme (MTTA) ve çözülme (MTTR) süresi, saniye. Tanımlar aylık yönetici özetinin ({@code AlarmNoiseSection}):
+     * MTTA = sahiplenilen alarmlarda (sahiplenme − açılış, açılıştan önce değilse); MTTR = gerçekten kurtarılarak kapanan
+     * alarmlarda (kapanış − açılış, açılıştan sonraysa) — SESSİZ kapanış (silme / duraklatma) hariç. Sahiplik eylem kuralıyla
+     * AYNI ({@link AlertOwnership#ownerTeamIds}: bağımsız izleme alarmı yalnız damgalı takımın; envanter gibi yönlenen alarm damga +
+     * envanterin SY / UG'si) — alarm her sahip takımında BİR kez sayılır; sahipsiz alarm {@link #NO_TEAM}. Örneği olmayan
+     * takımın serisi YOK (yok ≠ 0 sn).
+     */
+    public static void alertTimings(Families f, List<Object[]> rows, Map<String, Owners> inventory, TeamDirectory teams,
+                                    String window) {
+        if (rows == null || teams == null) return;
+        Map<Long, double[]> byTeam = new TreeMap<>();   // [ackSum, ackCount, resolveSum, resolveCount]
+        for (Object[] r : rows) {
+            if (r == null || r.length < 11) continue;
+            Long created = epochMillis(str(r[3]));
+            if (created == null) continue;
+            Double ack = null, res = null;
+            if (Boolean.TRUE.equals(r[7])) {
+                Long at = epochMillis(str(r[8]));
+                if (at != null && at >= created) ack = (at - created) / 1000.0;
+            }
+            if (Boolean.TRUE.equals(r[5]) && !Boolean.TRUE.equals(r[6])) {
+                Long at = epochMillis(str(r[4]));
+                if (at != null && at > created) res = (at - created) / 1000.0;
+            }
+            if (ack == null && res == null) continue;
+            AlertEvent ev = new AlertEvent();
+            ev.setDomain(r[0] == null ? null : str(r[0]));
+            ev.setAlertType(r[1] == null ? null : str(r[1]));
+            ev.setTeamId(asLong(r[9]));
+            ev.setContextJson(r[10] == null ? null : str(r[10]));
+            Owners inv = ev.getDomain() == null || inventory == null ? null : inventory.get(ev.getDomain());
+            Set<Long> owners = AlertOwnership.ownerTeamIds(ev, inv == null ? null : inv.teamId(), inv == null ? null : inv.ugTeamId());
+            Set<Long> keys = new LinkedHashSet<>();
+            if (owners == null || owners.isEmpty()) keys.add(0L);
+            else for (Long o : owners) keys.add(o == null || o <= 0 ? 0L : o);
+            for (Long k : keys) {
+                double[] acc = byTeam.computeIfAbsent(k, x -> new double[4]);
+                if (ack != null) { acc[0] += ack; acc[1]++; }
+                if (res != null) { acc[2] += res; acc[3]++; }
+            }
+        }
+        for (Map.Entry<Long, double[]> e : byTeam.entrySet()) {
+            Long id = e.getKey() == 0L ? null : e.getKey();
+            double[] a = e.getValue();
+            String team = teams.name(id), teamId = TeamDirectory.id(id);
+            if (a[1] > 0) f.add(MonitoringMetricNames.ALERTS_MTTA, a[0] / a[1], "team", team, "team_id", teamId, "window", window);
+            if (a[3] > 0) f.add(MonitoringMetricNames.ALERTS_MTTR, a[2] / a[3], "team", team, "team_id", teamId, "window", window);
+        }
+    }
+
+    /** Veri kalitesi takım puanı girdisi ({@code DataQualityService.digest().teams()}); {@code score} null = puanlanamadı. */
+    public record QualityScore(long teamId, String teamName, Integer score) {}
+
+    /**
+     * Takım veri kalitesi puanı (0–100). Puanlanamayan takımın (uygulanan kural yok) serisi YOK — yok ≠ 0, yok ≠ 100.
+     * Ad takım dizininden (seriler diğer ailelerle aynı adı taşısın); dizinde yoksa özetin adı.
+     */
+    public static void dataQuality(Families f, List<QualityScore> scores, TeamDirectory teams) {
+        if (scores == null) return;
+        Set<Long> seen = new LinkedHashSet<>();
+        for (QualityScore q : scores) {
+            if (q == null || q.score() == null || q.teamId() <= 0 || !seen.add(q.teamId())) continue;
+            String name = teams != null && teams.all().containsKey(q.teamId()) ? teams.name(q.teamId())
+                    : (q.teamName() == null || q.teamName().isBlank() ? "Takım #" + q.teamId() : q.teamName());
+            f.add(MonitoringMetricNames.DATA_QUALITY_SCORE, q.score(), "team", name, "team_id", String.valueOf(q.teamId()));
+        }
+    }
+
     // ── İzlemeler (Genel Bakış haritasından) ─────────────────────────────────────────────────────────────
 
     /**
@@ -1013,6 +1129,17 @@ public final class MonitoringMetricsModel {
         } catch (Exception ignored) {
             return null;
         }
+    }
+
+    /** ISO zaman → epoch milisaniye ({@link #epochSeconds} biçimleri, kesir korunur); okunamazsa null. */
+    static Long epochMillis(String iso) {
+        if (iso == null || iso.isBlank()) return null;
+        String s = iso.trim();
+        try { return Instant.parse(s).toEpochMilli(); } catch (Exception ignored) { /* sonraki biçim */ }
+        try { return OffsetDateTime.parse(s).toInstant().toEpochMilli(); } catch (Exception ignored) { /* sonraki biçim */ }
+        try { return LocalDateTime.parse(s.replace(' ', 'T')).toInstant(ZoneOffset.UTC).toEpochMilli(); } catch (Exception ignored) { /* sonraki */ }
+        Long sec = epochSeconds(s);
+        return sec == null ? null : sec * 1000L;
     }
 
     static String str(Object v) {

@@ -154,13 +154,14 @@ public class DataQualityService {
         String today = LocalDate.ofInstant(e.at(), IST).toString();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("generated_at", ISO.format(e.at()));
-        out.put("org", orgView(e.org(), m.trend().get(ORG_KEY), today));
+        out.put("org", orgView(e, m.trend().get(ORG_KEY), today));
 
         List<Map<String, Object>> teams = new ArrayList<>();
         for (Bucket b : e.teams()) {
             if (!v.canSeeTeam().test(b.teamId())) continue;
             Map<String, Object> t = bucketHead(b, m.trend().get(b.teamId()), today);
             t.put("top_issues", topIssues(b));
+            t.put("advisory_count", advisoryCount(b));
             teams.add(t);
         }
         out.put("teams", teams);
@@ -170,10 +171,12 @@ public class DataQualityService {
             um.put("findings", u.findingCount());
             um.put("items", u.items());
             um.put("rules", ruleRows(u, false, null));
+            um.put("advisories", advisoryRows(u, e, false, null));
             out.put("unassigned", um);
         }
         out.put("notes", notes(e));
         out.put("catalog", catalog());
+        out.put("advisory_catalog", advisoryCatalog());
         out.put("config", config());
         return out;
     }
@@ -207,6 +210,7 @@ public class DataQualityService {
         }
         out.put("team", head);
         out.put("rules", ruleRows(b, true, v));
+        out.put("advisories", advisoryRows(b, e, true, v));
         out.put("notes", notes(e));
         out.put("org_score", e.org().score());
         return out;
@@ -389,7 +393,8 @@ public class DataQualityService {
 
     // ── Görünüm parçaları ────────────────────────────────────────────────────────────────────────────
 
-    private Map<String, Object> orgView(Bucket org, List<TrendPoint> trend, String today) {
+    private Map<String, Object> orgView(Evaluation e, List<TrendPoint> trend, String today) {
+        Bucket org = e.org();
         Map<String, Object> o = new LinkedHashMap<>();
         Integer s = org.score();
         o.put("score", s);
@@ -399,6 +404,8 @@ public class DataQualityService {
         o.put("delta_7d", delta(s, trend, today));
         o.put("trend", trendView(trend));
         o.put("rules", ruleRows(org, false, null));
+        // Danışma denetimleri (Öneri 13) — puan alanlarından AYRI; eski istemci okumaz, puanı etkilemez
+        o.put("advisories", advisoryRows(org, e, false, null));
         return o;
     }
 
@@ -493,29 +500,99 @@ public class DataQualityService {
         return out;
     }
 
+    /**
+     * Danışma denetimleri (Öneri 13) katalog sırasıyla — PUANA GİRMEZ ({@code advisory: true}; puan / ağırlık /
+     * önem alanı yok). Girdisi okunamayan denetim {@code unknown: true} (sayısız; arayüz "denetlenemedi" der, asla
+     * "öneri yok"). Uygun öğesi olmayan denetim listelenmez. {@code e} null ise bilinmeyenler işaretlenmez (kurum
+     * görünümü — kurum kovası aynı değerlendirmeden).
+     */
+    private static List<Map<String, Object>> advisoryRows(Bucket b, Evaluation e, boolean withItems, Viewer v) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        java.util.Set<DataQualityAdvisory> unknown = e == null ? java.util.Set.of() : e.unknownAdvisories();
+        for (DataQualityAdvisory a : DataQualityAdvisory.values()) {
+            if (unknown.contains(a)) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("code", a.name());
+                m.put("scope", a.scope.name());
+                m.put("advisory", true);
+                m.put("unknown", true);
+                out.add(m);
+                continue;
+            }
+            DataQualityEvaluator.Advice c = b.advisories() == null ? null : b.advisories().get(a);
+            if (c == null || c.eligible() <= 0) continue;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("code", a.name());
+            m.put("scope", a.scope.name());
+            m.put("advisory", true);
+            m.put("eligible", c.eligible());
+            m.put("failing", c.failing());
+            if (withItems) {
+                int cap = DataQualityEvaluator.MAX_ITEMS_PER_RULE;
+                List<Map<String, Object>> items = new ArrayList<>();
+                List<DataQualityEvaluator.AdvisoryFinding> all = c.findings();
+                for (int i = 0; i < all.size() && i < cap; i++) {
+                    DataQualityEvaluator.AdvisoryFinding f = all.get(i);
+                    items.add(itemMap(f.kind(), f.type(), f.id(), f.name(), f.target(), f.teamId(), f.manual(), f.detail(), v));
+                }
+                m.put("items", items);
+                m.put("truncated", Math.max(0, all.size() - cap));
+            }
+            out.add(m);
+        }
+        return out;
+    }
+
+    /** Takımın açık danışma bulgusu sayısı (bilinen denetimler) — sıralama tablosunda "öneri" rozeti. */
+    private static int advisoryCount(Bucket b) {
+        int n = 0;
+        if (b.advisories() == null) return 0;
+        for (DataQualityEvaluator.Advice a : b.advisories().values()) n += a.failing();
+        return n;
+    }
+
+    private static List<Map<String, Object>> advisoryCatalog() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (DataQualityAdvisory a : DataQualityAdvisory.values()) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("code", a.name());
+            m.put("scope", a.scope.name());
+            out.add(m);
+        }
+        return out;
+    }
+
     private static Map<String, Object> item(Finding f, Viewer v) {
+        return itemMap(f.kind(), f.type(), f.id(), f.name(), f.target(), f.teamId(), f.manual(), f.detail(), v);
+    }
+
+    private static Map<String, Object> itemMap(String kind, String type, long id, String name, String target,
+                                               Long teamId, boolean manual, Map<String, Object> facts, Viewer v) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("kind", f.kind());
-        m.put("type", f.type());
-        m.put("id", f.id());
-        m.put("name", f.name());
-        m.put("target", f.target());
-        m.put("team_id", f.teamId());
-        if (f.manual()) m.put("manual", true);
+        m.put("kind", kind);
+        m.put("type", type);
+        m.put("id", id);
+        m.put("name", name);
+        m.put("target", target);
+        m.put("team_id", teamId);
+        if (manual) m.put("manual", true);
         // "facts" (detail DEĞİL): "detail" UserRefWire'ın JSON-metni alanıdır — burada kullanıcı kimliği yok,
         // kapsamlı görüntüleyicinin yanıtı boşuna ağaç dönüşümüne girmesin.
-        m.put("facts", f.detail());
-        m.put("can_edit", canEdit(f, v));
+        m.put("facts", facts);
+        m.put("can_edit", canEdit(kind, teamId, v));
         return m;
     }
 
     /** Kalemi düzeltme ekranı açılabilir mi — kaydın KENDİ yazma kapısı (sunucu yine kendi ucunda uygular). */
     static boolean canEdit(Finding f, Viewer v) {
+        return canEdit(f.kind(), f.teamId(), v);
+    }
+
+    static boolean canEdit(String kind, Long team, Viewer v) {
         if (v == null) return false;
         if (v.globalAdmin()) return true;
-        Long team = f.teamId();
         if (team == null) return false;
-        return switch (f.kind()) {
+        return switch (kind) {
             case "inventory" -> v.canEditInventory().test(team);
             case "monitor" -> v.canOperateMonitor().test(team);
             case "team" -> v.canManageTeam().test(team);
