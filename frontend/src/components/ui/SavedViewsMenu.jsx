@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Bookmark, BookmarkPlus, Check, Link2, Loader2, Pencil, Star, Trash2 } from 'lucide-react'
+import { Bookmark, BookmarkPlus, Check, Link2, Pencil, Star, Trash2 } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import { useUserPrefs } from '../../hooks/useUserPrefs.js'
 import {
@@ -12,6 +12,7 @@ import { useDialog } from './Dialog.jsx'
 import { useToast } from './Toast.jsx'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
+import { Spinner } from '@/components/shadcn/spinner'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
@@ -244,7 +245,7 @@ function SavedViewsMenuInner({
         <DropdownMenuLabel className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t('views.menuTitle')}</DropdownMenuLabel>
         {loading ? (
           <DropdownMenuItem disabled data-slot="saved-views-loading" className={cn(ITEM, 'text-muted-foreground')}>
-            <Loader2 aria-hidden="true" className="animate-spin" />{t('views.loading')}
+            <Spinner aria-hidden="true" />{t('views.loading')}
           </DropdownMenuItem>
         ) : views.length === 0 ? (
           // Okunamayan tercihlerde "görünüm yok" denmez (bilinmeyen ≠ yok)

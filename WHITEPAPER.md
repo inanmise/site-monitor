@@ -1847,7 +1847,7 @@ Ağ üzerinden okunamayan sertifikalar — uygulama sunucusundaki bir JKS deposu
 
 ### 14.41 SSL / TLS Denetleyicisi
 
-`/check` adresindeki sayfa bir alan adının sertifikasını ve TLS kurulumunu anında denetler. **Oturum gerekmez**: SiteMonitor hesabı olmayan biri de kullanabilir; sonuç hiçbir yere kaydedilmez, alarm ya da bildirim üretmez.
+`/check` adresindeki sayfa bir alan adının sertifikasını ve TLS kurulumunu anında denetler. **Oturum gerekmez**: Site Monitor hesabı olmayan biri de kullanabilir; sonuç hiçbir yere kaydedilmez, alarm ya da bildirim üretmez.
 
 | Öğe | İçerik |
 |---|---|
