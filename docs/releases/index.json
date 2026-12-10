@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-10T01:55:40Z",
+  "generatedAt": "2026-12-10T06:15:41Z",
   "repo": "inanmise/site-monitor",
-  "count": 896,
+  "count": 897,
   "releases": [
+    {
+      "version": "20.242.0",
+      "tag": "v20.242.0",
+      "releasedAt": "2026-12-10T06:15:31Z",
+      "commit": "284db56058da73765061024c7f3e6d9f87849037",
+      "prevVersion": "20.241.1",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "284db560",
+          "subject": "e2e test sunucusu V8 fast API çağrıları kapalı başlar (Node 26 çökmesi)"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "0f60bb8d",
+          "subject": "giriş sayfasında SSL / TLS denetleyicisi bağlantısı tanıtım alanında, başlığın altında"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.241.1",
       "tag": "v20.241.1",
