@@ -1,9 +1,51 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-10T19:50:02Z",
+  "generatedAt": "2026-12-10T20:56:20Z",
   "repo": "inanmise/site-monitor",
-  "count": 901,
+  "count": 902,
   "releases": [
+    {
+      "version": "20.245.0",
+      "tag": "v20.245.0",
+      "releasedAt": "2026-12-10T20:56:14Z",
+      "commit": "b01b6908c24cd3b04e7a4cdab61f7f447a1b0203",
+      "prevVersion": "20.244.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 1
+      },
+      "changes": [
+        {
+          "type": "ci",
+          "scope": null,
+          "breaking": false,
+          "sha": "b01b6908",
+          "subject": "Frontend E2E işi ubuntu-24.04'e sabitlendi (26.04'te Playwright yazı tipi paketleri yok)"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "0ea13660",
+          "subject": "nöbet rutinleri — gün ilerleme özeti, \"Sorunlar ve notlar\" paneli ve hata avı düzeltmeleri"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "8b863a4b",
+          "subject": "yönetici özetine kesintiler, eğilim, yöneticinin notu ve gözden geçirme; haftalık postaya izlemeler (R2)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.244.0",
       "tag": "v20.244.0",
