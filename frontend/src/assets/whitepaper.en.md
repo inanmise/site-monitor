@@ -1693,7 +1693,7 @@ Certificates that cannot be read over the network — a JKS keystore on an appli
 
 ### 14.41 SSL / TLS checker
 
-The page at `/check` checks a domain's certificate and TLS setup on the spot. **No sign-in is needed**: someone without a SiteMonitor account can use it too; the result is not stored anywhere and creates no alert or notification.
+The page at `/check` checks a domain's certificate and TLS setup on the spot. **No sign-in is needed**: someone without a Site Monitor account can use it too; the result is not stored anywhere and creates no alert or notification.
 
 | Item | Content |
 |---|---|
