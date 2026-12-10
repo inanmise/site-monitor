@@ -738,4 +738,43 @@ class OnCallRoutineShareH2Test {
         assertThat(inbox).containsExactly(2, 2);
         assertThat(comments).containsExactly(1, 1);
     }
+
+    // ── Hata avı 2026-12-10 ─────────────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("hata avı: alıcının adresi paylaşımdan sonra silinirse e-posta SKIPPED NO_EMAIL (FAILED: NullPointerException değil)")
+    void emailRemovedBeforeSend_skippedNoEmail() {
+        TeamCtx c = configured();
+        ProblemRow pr = problem(c);
+        shares.share(c, toPeople(pr, B.id()), A);
+        // AD eşitleme / yönetici adresi gönderimden önce sildi
+        rig.people.put(B.id(), new Object[] {B.id(), "N11", "Kişi B", null, true});
+        sender(THU_0930.plusSeconds(5)).process(THU_0930.plusSeconds(5), () -> false);
+        assertThat(mails.get()).isZero();
+        RecipientRow r = rows().get(0);
+        assertThat(r.mailState()).isEqualTo(OnCallRoutineShareStore.C_SKIPPED);
+        assertThat(r.mailReason()).isEqualTo("NO_EMAIL");
+        assertThat(r.pushState()).isEqualTo(OnCallRoutineShareStore.C_SENT);
+        List<NotificationLog> l = ourLogs(OnCallRoutineCodes.TRIGGER_SHARE);
+        assertThat(l).hasSize(1);
+        assertThat(l.get(0).getEmailStatus()).startsWith("SKIPPED: kişinin e-posta adresi yok").doesNotContain("NullPointer");
+    }
+
+    @Test
+    @DisplayName("hata avı: aynı saniyede çöz → yeniden aç → çöz ikinci 'çözüldü' bildirimini de kurar (ref sürüm taşır)")
+    void resolveReopenResolveSameSecond_twoNotices() {
+        TeamCtx c = configured();
+        ProblemRow pr = problem(c);
+        shares.share(c, toPeople(pr, B.id()), A);
+        Perms p = new Perms(true, true, true, true, A.id(), (x, y) -> false);
+        ProblemRow r1 = rig.svc.updateProblem(rig.store.problem(pr.id()), rig.store.problem(pr.id()).version(),
+                Map.of("status", "RESOLVED"), A, c, p);
+        assertThat(shares.onResolved(r1, A)).isEqualTo(1);
+        ProblemRow open = rig.svc.updateProblem(r1, r1.version(), Map.of("status", "OPEN"), A, c, p);
+        ProblemRow r2 = rig.svc.updateProblem(open, open.version(), Map.of("status", "RESOLVED"), A, c, p);
+        assertThat(r2.resolvedAt()).isEqualTo(r1.resolvedAt());   // sabit saat: aynı saniye
+        assertThat(shares.onResolved(r2, A)).isEqualTo(1);
+        assertThat(shares.onResolved(r2, A)).isZero();             // aynı çözülme ikinci kez kurulmaz
+        assertThat(rows().stream().filter(r -> OnCallRoutineCodes.SHARE_RESOLVED.equals(r.kind())).count()).isEqualTo(2);
+    }
 }

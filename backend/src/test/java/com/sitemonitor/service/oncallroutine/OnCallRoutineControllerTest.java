@@ -606,4 +606,56 @@ class OnCallRoutineControllerTest {
         Integer v = jdbc.queryForObject("SELECT settings_version FROM oncall_routine_teams WHERE team_id = ?", Integer.class, TEAM);
         return v == null ? 0 : v;
     }
+
+    // ── "Sorunlar ve notlar" paneli (2026-12-10) ──────────────────────────────────────────────
+
+    @Test
+    @DisplayName("notlar paneli: gün notu, görev notu + atlama gerekçesi, sorun (görsel kimliğiyle) ve gün gün sıra; aralık ≤ 7 gün, "
+            + "bitiş bugünden sonra olamaz; paylaşım 404, AUDIT okur")
+    @SuppressWarnings("unchecked")
+    void notesPanel() {
+        configure();
+        rig.at(java.time.Instant.parse("2026-11-26T07:00:00Z"));   // Perşembe 10:00
+        OnCallRoutineService.TeamCtx c = rig.ctx();
+        java.time.LocalDate thu = java.time.LocalDate.parse("2026-11-26");
+        rig.svc.applyState(c, thu, "d2", "DAY", "2026-11-26", "SKIPPED", null, "Bakım penceresi", OnCallRoutineTestRig.A, true);
+        rig.svc.saveItemNote(c, thu, "d1", "DAY", "2026-11-26", "Kuyrukta 3 iş bekliyordu", 0, OnCallRoutineTestRig.A);
+        rig.svc.saveDayNote(c, thu, "Sakin bir gün", 0, OnCallRoutineTestRig.A);
+        OnCallRoutineStore.ProblemRow pr = rig.svc.createProblem(c, thu, null, null, null, "HIGH", "Disk doluyor", false,
+                OnCallRoutineTestRig.A).problem();
+        rig.svc.uploadImage(pr, OnCallRoutineTestRig.png(20), "ekran.png", OnCallRoutineTestRig.A);
+
+        Map<String, Object> d = data(ctrl.notes(TEAM, "2026-11-20", "2026-11-26", member(10, TEAM, "USER")));
+        List<Map<String, Object>> days = (List<Map<String, Object>>) d.get("days");
+        assertThat(days).hasSize(7);
+        assertThat(days.get(0)).containsEntry("date", "2026-11-26").containsEntry("workday", true);
+        assertThat((Map<String, Object>) days.get(0).get("day_note")).containsEntry("text", "Sakin bir gün")
+                .containsEntry("by_name", "Kişi A");
+        List<Map<String, Object>> items = (List<Map<String, Object>>) days.get(0).get("items");
+        assertThat(items).extracting(m -> m.get("task_id")).containsExactlyInAnyOrder("d1", "d2");
+        assertThat(items.stream().filter(m -> "d2".equals(m.get("task_id"))).findFirst().orElseThrow())
+                .containsEntry("skip_reason", "Bakım penceresi").containsEntry("section_title", "Sabah kontrolleri");
+        assertThat(days.get(1)).containsEntry("date", "2026-11-25").containsEntry("day_note", null);
+        assertThat(days.stream().filter(x -> "2026-11-22".equals(x.get("date"))).findFirst().orElseThrow())
+                .containsEntry("workday", false).containsEntry("non_workday_reason", "WEEKEND");
+        List<Map<String, Object>> probs = (List<Map<String, Object>>) d.get("problems");
+        assertThat(probs).singleElement().satisfies(m -> {
+            assertThat(m).containsEntry("day", "2026-11-26").containsEntry("status", "OPEN").containsEntry("image_count", 1)
+                    .containsEntry("created_by_name", "Kişi A").doesNotContainKey("created_by_id");
+            assertThat((List<?>) m.get("image_ids")).hasSize(1);
+        });
+        // Tek gün (varsayılan: bitiş = bugün, başlangıç = bitiş)
+        assertThat((List<?>) data(ctrl.notes(TEAM, null, null, global("AUDIT"))).get("days")).hasSize(1);
+
+        assertThatThrownBy(() -> ctrl.notes(TEAM, "2026-11-19", "2026-11-26", member(10, TEAM, "USER")))
+                .satisfies(e -> assertThat(((FieldValidationException) e).getFields()).containsKey("from"));
+        assertThatThrownBy(() -> ctrl.notes(TEAM, null, "2026-11-27", member(10, TEAM, "USER")))
+                .satisfies(e -> assertThat(((FieldValidationException) e).getFields()).containsKey("to"));
+        assertThatThrownBy(() -> ctrl.notes(TEAM, "2026-11-26", "2026-11-25", member(10, TEAM, "USER")))
+                .satisfies(e -> assertThat(((FieldValidationException) e).getFields()).containsKey("from"));
+        MockHttpSession grant = member(41, 8L, "USER");
+        grant.setAttribute("grantViewTeamIds", List.of(TEAM));
+        assertThatThrownBy(() -> ctrl.notes(TEAM, null, null, grant))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("TEAM_NOT_FOUND"));
+    }
 }

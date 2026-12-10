@@ -1571,6 +1571,16 @@ public class OnCallRoutineService {
     }
 
     /**
+     * Yazma işleminin İLK adımı (hata avı 2026-12-10): takım satırını kilitler ve rutinin bu arada silinmediğini yeniden
+     * denetler. Bağlam ({@link TeamCtx}) işlemden önce okunur; silme aynı anda gelirse yazım silinmiş rutine düşerdi. Kilit
+     * sırası her yerde takım → gün → görev / sorun (silme / geri getirme de takım satırını kilitler).
+     */
+    void lockLiveTeam(Long teamId) {
+        TeamRow row = store.lockTeam(teamId);
+        if (row != null && row.deleted()) throw OnCallRoutineErrors.routineDeleted();
+    }
+
+    /**
      * Görevin bu günde planlanan örneği (sanal; eklenecek) — maddeleşmiş satır varsa null (satır kullanılır). Kapanmış /
      * tamamlanmış günün sayfası donmuştur: o güne ait olmayan yeni günlük görev eklenmez. Kural dışıysa kodlu hata.
      */
@@ -1642,6 +1652,7 @@ public class OnCallRoutineService {
         Item planned = plannedItem(c, d, taskId, kind, periodKey, existing);
         ensureDayRow(c, d, now);
         return tx.execute(st -> {
+            lockLiveTeam(c.teamId());
             DayRow day = store.lockDay(c.teamId(), d.toString());
             if (OnCallRoutineCodes.KIND_DAY.equals(kind) && day != null && OnCallRoutineCodes.completed(day.status())) {
                 throw OnCallRoutineErrors.dayCompleted(dayBrief(day));
@@ -1742,6 +1753,7 @@ public class OnCallRoutineService {
         ensureDayRow(c, d, now);
         String value = note == null || note.isEmpty() ? null : note;
         return tx.execute(st -> {
+            lockLiveTeam(c.teamId());
             DayRow day = store.lockDay(c.teamId(), d.toString());
             if (OnCallRoutineCodes.KIND_DAY.equals(kind) && day != null && OnCallRoutineCodes.completed(day.status())) {
                 throw OnCallRoutineErrors.dayCompleted(dayBrief(day));
@@ -1788,6 +1800,7 @@ public class OnCallRoutineService {
         Item planned = taskId == null ? null : plannedItem(c, d, taskId, kind, periodKey, existing);
         ensureDayRow(c, d, now);
         return tx.execute(st -> {
+            lockLiveTeam(c.teamId());
             DayRow day = store.lockDay(c.teamId(), d.toString());
             Long itemId = null;
             String taskTitle = null, sectionTitle = null;
@@ -1835,6 +1848,7 @@ public class OnCallRoutineService {
         String at = stamp();
         String today = today().toString();
         return tx.execute(st -> {
+            lockLiveTeam(current.teamId());
             ProblemRow pr = store.lockProblem(current.id());
             if (pr == null) throw OnCallRoutineErrors.problemNotFound();
             if (pr.version() != version) {
@@ -1891,6 +1905,7 @@ public class OnCallRoutineService {
     public void deleteProblem(ProblemRow pr, Actor a) {
         String at = stamp();
         tx.executeWithoutResult(st -> {
+            lockLiveTeam(pr.teamId());
             ProblemRow locked = store.lockProblem(pr.id());
             if (locked == null) throw OnCallRoutineErrors.problemNotFound();
             store.deleteProblem(pr.id());
@@ -1907,7 +1922,7 @@ public class OnCallRoutineService {
         return tx.execute(st -> {
             // Takımın toplam görsel sınırı takım satırı kilidiyle (aynı takımın iki sorununa eşzamanlı yükleme sınırı aşamaz);
             // sıra takım → sorun — sorun kilidini tutup takımı kilitleyen yol yok
-            store.lockTeam(pr.teamId());
+            lockLiveTeam(pr.teamId());
             ProblemRow locked = store.lockProblem(pr.id());
             if (locked == null) throw OnCallRoutineErrors.problemNotFound();
             if (store.countImages(pr.id()) >= OnCallRoutineCodes.MAX_IMAGES_PER_PROBLEM
@@ -1927,6 +1942,7 @@ public class OnCallRoutineService {
     public void deleteImage(ProblemRow pr, Long imageId, Actor a) {
         String at = stamp();
         tx.executeWithoutResult(st -> {
+            lockLiveTeam(pr.teamId());
             ProblemRow locked = store.lockProblem(pr.id());
             if (locked == null) throw OnCallRoutineErrors.problemNotFound();
             int n = store.deleteImage(imageId, pr.id());
@@ -1948,6 +1964,7 @@ public class OnCallRoutineService {
     public ProblemRow linkIncident(ProblemRow current, int version, Long incidentId, Actor a, TeamCtx c, Perms p) {
         String at = stamp();
         return tx.execute(st -> {
+            lockLiveTeam(current.teamId());
             ProblemRow pr = store.lockProblem(current.id());
             if (pr == null) throw OnCallRoutineErrors.problemNotFound();
             if (pr.version() != version) {
@@ -2049,6 +2066,7 @@ public class OnCallRoutineService {
         Responsible resp = responsible(c, d);
         ensureDayRow(c, d, now);
         return tx.execute(st -> {
+            lockLiveTeam(c.teamId());
             DayRow day = store.lockDay(c.teamId(), d.toString());
             if (OnCallRoutineCodes.completed(day.status())) throw OnCallRoutineErrors.dayCompleted(dayBrief(day));
             if (version == null || day.version() != version) {
@@ -2162,6 +2180,7 @@ public class OnCallRoutineService {
         if (c.inDeletedSpan(d)) throw OnCallRoutineErrors.deletedDay();
         String at = stamp();
         return tx.execute(st -> {
+            lockLiveTeam(c.teamId());
             DayRow day = store.lockDay(c.teamId(), d.toString());
             if (day == null || !OnCallRoutineCodes.completed(day.status())) {
                 Map<String, Object> extra = new LinkedHashMap<>();
@@ -2199,6 +2218,7 @@ public class OnCallRoutineService {
         ensureDayRow(c, d, now);
         String value = note == null || note.isEmpty() ? null : note;
         return tx.execute(st -> {
+            lockLiveTeam(c.teamId());
             DayRow day = store.lockDay(c.teamId(), d.toString());
             if (Objects.equals(day.note(), value)) return new NoteResult(false, dayNoteWire(day));
             if (day.noteVersion() != noteVersion) throw OnCallRoutineErrors.noteChanged(dayNoteWire(day));
@@ -2261,6 +2281,7 @@ public class OnCallRoutineService {
         String key = period.key().toString();
         String value = note == null || note.isEmpty() ? null : note;
         return tx.execute(st -> {
+            lockLiveTeam(c.teamId());
             store.ensureHandover(c.teamId(), key, OnCallRoutineStore.ts(period.start()), OnCallRoutineStore.ts(period.end()), now);
             HandoverRow h = store.handover(c.teamId(), key);
             if (Objects.equals(h.note(), value)) return new NoteResult(false, handoverNoteWire(h));
@@ -2294,6 +2315,7 @@ public class OnCallRoutineService {
         String at = OnCallRoutineStore.ts(now);
         String key = period.key().toString();
         return tx.execute(st -> {
+            lockLiveTeam(c.teamId());
             store.ensureHandover(c.teamId(), key, OnCallRoutineStore.ts(period.start()), OnCallRoutineStore.ts(period.end()), now);
             int n = store.ackHandover(c.teamId(), key, a.id(), a.name(), at);
             HandoverRow h = store.handover(c.teamId(), key);
@@ -2345,6 +2367,7 @@ public class OnCallRoutineService {
                               String note, Actor a) {
         String at = stamp();
         tx.executeWithoutResult(st -> {
+            lockLiveTeam(c.teamId());
             store.upsertAssignment(c.teamId(), scope, key, userId, userName, note, a.id(), a.name(), at);
             Map<String, Object> det = new LinkedHashMap<>();
             det.put("scope", scope);
@@ -2358,6 +2381,7 @@ public class OnCallRoutineService {
     public boolean clearAssignment(TeamCtx c, String scope, String key, Actor a) {
         String at = stamp();
         Boolean done = tx.execute(st -> {
+            lockLiveTeam(c.teamId());
             int n = store.deleteAssignment(c.teamId(), scope, key);
             if (n > 0) {
                 Map<String, Object> det = new LinkedHashMap<>();
@@ -2400,6 +2424,119 @@ public class OnCallRoutineService {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("items", items);
         out.put("has_more", more);
+        return out;
+    }
+
+    /** "Sorunlar ve notlar" paneli: en çok kaç gün (seçili gün ya da son 7 gün). */
+    public static final int NOTES_MAX_DAYS = 7;
+    static final int NOTES_MAX_ITEMS = 500;
+    static final int NOTES_MAX_PROBLEMS = 300;
+    static final int NOTES_MAX_HANDOVERS = 20;
+
+    /**
+     * "Sorunlar ve notlar" paneli (2026-12-10, kullanıcı isteği: o güne ait sorunları ve notları çok hızlı görmek): aralıktaki
+     * (≤ 7 gün) gün notları, görev notları + atlama gerekçeleri, aralıkta açılan / çözülen / hâlâ açık sorunlar ve aralığa
+     * değen devir notları. Sabit 5 sorgu (gün, görev, sorun, görsel, devir), hepsi takım önekli dizinlerle ve satır sınırlı;
+     * kişi verisi yalnız ad. Salt okunur (silinmiş rutinde de okunur).
+     */
+    public Map<String, Object> notes(TeamCtx c, LocalDate from, LocalDate to) {
+        String f = from.toString();
+        String t = to.toString();
+        Map<String, DayRow> dayRows = new HashMap<>();
+        for (DayRow r : store.days(c.teamId(), f, t)) dayRows.put(r.day(), r);
+        List<Row> items = store.notedItems(c.teamId(), f, t, NOTES_MAX_ITEMS + 1);
+        boolean itemsCut = items.size() > NOTES_MAX_ITEMS;
+        if (itemsCut) items = items.subList(0, NOTES_MAX_ITEMS);
+        Map<String, List<Map<String, Object>>> byDay = new HashMap<>();
+        for (Row r : items) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("task_id", r.taskId());
+            m.put("title", r.title());
+            m.put("section_title", r.sectionTitle());
+            m.put("period_kind", r.periodKind());
+            m.put("state", r.state());
+            m.put("note", r.note());
+            m.put("note_by_name", r.noteByName());
+            m.put("note_at", OnCallRoutineWire.z(r.noteAt()));
+            boolean skipped = OnCallRoutineCodes.SKIPPED.equals(r.state());
+            m.put("skip_reason", skipped ? r.skipReason() : null);
+            m.put("state_by_name", skipped ? r.stateByName() : null);
+            m.put("state_at", skipped ? OnCallRoutineWire.z(r.stateAt()) : null);
+            if (r.note() == null && !(skipped && r.skipReason() != null)) continue;
+            byDay.computeIfAbsent(r.dueDay(), k -> new ArrayList<>()).add(m);
+        }
+        List<Map<String, Object>> days = new ArrayList<>();
+        for (LocalDate d = to; !d.isBefore(from); d = d.minusDays(1)) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("date", d.toString());
+            m.put("workday", c.workday(d));
+            m.put("non_workday_reason", c.nonWorkdayReason(d));
+            m.put("holiday_name", c.holidayName(d));
+            m.put("deleted_span", c.inDeletedSpan(d));
+            DayRow dr = dayRows.get(d.toString());
+            if (dr != null && dr.note() != null && !dr.note().isBlank()) {
+                Map<String, Object> n = new LinkedHashMap<>();
+                n.put("text", dr.note());
+                n.put("by_name", dr.noteByName());
+                n.put("at", OnCallRoutineWire.z(dr.noteAt()));
+                m.put("day_note", n);
+            } else {
+                m.put("day_note", null);
+            }
+            m.put("status", dr == null ? OnCallRoutineCodes.DAY_NONE : dr.status());
+            m.put("items", byDay.getOrDefault(d.toString(), List.of()));
+            days.add(m);
+        }
+        List<ProblemRow> probs = store.problemsAround(c.teamId(), f, t, NOTES_MAX_PROBLEMS + 1);
+        boolean probsCut = probs.size() > NOTES_MAX_PROBLEMS;
+        if (probsCut) probs = probs.subList(0, NOTES_MAX_PROBLEMS);
+        Map<Long, List<ImageMeta>> images = store.imagesOf(probs.stream().map(ProblemRow::id).toList());
+        List<Map<String, Object>> problems = new ArrayList<>();
+        for (ProblemRow pr : probs) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", pr.id());
+            m.put("day", pr.day());
+            m.put("task_title", pr.taskTitle());
+            m.put("section_title", pr.sectionTitle());
+            m.put("severity", pr.severity());
+            m.put("status", pr.status());
+            m.put("note", pr.note());
+            m.put("resolution_note", pr.resolutionNote());
+            m.put("created_by_name", pr.createdByName());
+            m.put("created_at", OnCallRoutineWire.z(pr.createdAt()));
+            m.put("assignee_name", pr.assigneeName());
+            m.put("resolved_by_name", pr.resolvedByName());
+            m.put("resolved_at", OnCallRoutineWire.z(pr.resolvedAt()));
+            m.put("resolved_day", pr.resolvedDay());
+            List<ImageMeta> imgs = images.getOrDefault(pr.id(), List.of());
+            m.put("image_count", imgs.size());
+            m.put("image_ids", imgs.stream().limit(OnCallRoutineCodes.MAX_IMAGES_PER_PROBLEM).map(ImageMeta::id).toList());
+            problems.add(m);
+        }
+        String fromStamp = OnCallRoutineStore.ts(from.atStartOfDay(OnCallRoutineCodes.TZ).toInstant());
+        String toStamp = OnCallRoutineStore.ts(to.plusDays(1).atStartOfDay(OnCallRoutineCodes.TZ).toInstant());
+        List<Map<String, Object>> handovers = new ArrayList<>();
+        for (HandoverRow h : store.handoversOverlapping(c.teamId(), fromStamp, toStamp, NOTES_MAX_HANDOVERS)) {
+            if (h.note() == null || h.note().isBlank()) continue;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("period_key", h.periodKey());
+            m.put("period_start", OnCallRoutineWire.z(h.periodStart()));
+            m.put("period_end", OnCallRoutineWire.z(h.periodEnd()));
+            m.put("note", h.note());
+            m.put("note_by_name", h.noteByName());
+            m.put("note_at", OnCallRoutineWire.z(h.noteAt()));
+            handovers.add(m);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("team_id", c.teamId());
+        out.put("from", f);
+        out.put("to", t);
+        out.put("today", today().toString());
+        out.put("days", days);
+        out.put("problems", problems);
+        out.put("handovers", handovers);
+        out.put("items_truncated", itemsCut);
+        out.put("problems_truncated", probsCut);
         return out;
     }
 

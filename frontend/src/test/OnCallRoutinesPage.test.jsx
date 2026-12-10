@@ -66,6 +66,18 @@ vi.mock('../components/oncallroutine/RoutineTemplateEditor.jsx', () => ({
     )
   },
 }))
+// "Bana iletilenler" penceresi kendi testinde (RoutineShareParts); burada yalnız satır açma geri çağrısı sürülür
+vi.mock('../components/oncallroutine/share/ShareInbox.jsx', () => ({
+  default: function StubInbox(p) {
+    if (!p.open) return null
+    return (
+      <div data-slot="stub-inbox">
+        <button type="button" onClick={() => p.onOpenItem({ team_id: 34, day: '2026-11-24', problem_id: 5 })}>stub-open-listed</button>
+        <button type="button" onClick={() => p.onOpenItem({ team_id: 999, day: '2026-11-24', problem_id: 6 })}>stub-open-unlisted</button>
+      </div>
+    )
+  },
+}))
 const { withApiFallback } = await vi.hoisted(() => import('./apiMock.js'))
 vi.mock('../api/client', () => ({
   formatDate: (s) => s ?? '',
@@ -508,5 +520,30 @@ describe('OnCallRoutinesPage — silinmiş rutin (2026-12-02)', () => {
     fireEvent.click(within(box).getAllByRole('button').at(-1))
     await waitFor(() => expect(slot('or-page').dataset.view).toBe('template'))
     expect(api.oncallRoutines.startFresh).toHaveBeenCalledWith(TEAM_ID)
+  })
+})
+
+describe('OnCallRoutinesPage — hata avı (2026-12-10)', () => {
+  it('"Bana iletilenler"den listede OLMAYAN takımın satırı açılırsa takım / gün / sorun değişmez, neden söylenir', async () => {
+    await renderPage()
+    fireEvent.click(slot('or-inbox-open-btn'))
+    fireEvent.click(await screen.findByRole('button', { name: 'stub-open-unlisted' }))
+    expect(await screen.findByText(TR['or.inbox.teamUnavailable'])).toBeTruthy()
+    expect(slot('or-page').dataset.team).toBe(String(TEAM_ID))
+    expect(slot('stub-day').dataset.problem).toBe('')
+    expect(slot('stub-day').dataset.date).toBe('')
+    // Listede olan takım açılır
+    fireEvent.click(screen.getByRole('button', { name: 'stub-open-listed' }))
+    await waitFor(() => expect(slot('or-page').dataset.team).toBe(String(OTHER_TEAM_ID)))
+    expect(slot('stub-day').dataset.problem).toBe('5')
+  })
+
+  it('başlıktaki bugün özeti: çözülen sayısı bilinmiyorsa "—" (0 değil)', async () => {
+    overview().mockImplementation(() => Promise.resolve(ok(buildOverview({ teams: [buildOverviewTeam({
+      today: { date: TODAY, workday: true, status: 'OPEN', required: 5, resolved: null, overdue: 0, problems_open: 0 },
+    })] }))))
+    await renderPage()
+    expect(slot('or-header-today').textContent).toContain(tr('or.page.todayCount', '—', 5))
+    expect(slot('or-header-today').textContent).not.toContain(tr('or.page.todayCount', 0, 5))
   })
 })

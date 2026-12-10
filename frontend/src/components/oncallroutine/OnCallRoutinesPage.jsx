@@ -22,6 +22,7 @@ import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-sel
 import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
 import { useDialog } from '../ui/Dialog.jsx'
+import { useToast } from '../ui/Toast.jsx'
 import PageHeader from '../ui/PageHeader.jsx'
 import SegmentedControl from '../ui/SegmentedControl.jsx'
 import SearchableSelect from '../ui/SearchableSelect.jsx'
@@ -62,6 +63,7 @@ export function pickTeam(overview, wanted) {
 export default function OnCallRoutinesPage({ meName = null }) {
   const t = useT()
   const { showConfirm } = useDialog()
+  const toast = useToast()
   const initial = useMemo(() => parseUrlState(typeof window !== 'undefined' ? window.location.search : ''), [])
   const [overview, setOverview] = useState(null)
   const [ovState, setOvState] = useState('loading')
@@ -190,6 +192,12 @@ export default function OnCallRoutinesPage({ meName = null }) {
   /** "Bana iletilenler"den bir satır açıldı: takımı / günü / sorunu göster (kaydedilmemiş şablon varsa önce sorar). */
   const openShared = useCallback(async (item) => {
     if (!item || item.team_id == null) return
+    // Takım genel bakışta yoksa (erişim kalktı / liste sınırı) geçilmez: yoksa varsayılan takımın günü başka takımın sorunuyla açılırdı
+    const listed = Array.isArray(overview?.teams) ? overview.teams.some((x) => String(x.team_id) === String(item.team_id)) : true
+    if (!listed) {
+      toast.info(t('or.inbox.teamUnavailable'), 6000)
+      return
+    }
     setInboxOpen(false)
     if ((view === 'template' || view === 'settings') && !(await confirmLeave())) return
     setTplDirty(false)
@@ -200,7 +208,7 @@ export default function OnCallRoutinesPage({ meName = null }) {
     const today = overview?.teams?.find((x) => String(x.team_id) === String(item.team_id))?.today?.date
     setDay(item.day && item.day !== today ? item.day : null)
     setProblem(item.problem_id != null ? String(item.problem_id) : null)
-  }, [confirmLeave, overview, tid, view])
+  }, [confirmLeave, overview, tid, view, toast, t])
 
   const editTemplate = useCallback((taskId) => {
     setTplFocus(taskId || null)
@@ -214,7 +222,7 @@ export default function OnCallRoutinesPage({ meName = null }) {
       meta={team?.today?.workday && team?.configured ? (
         <span className="inline-flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-slot="or-header-today">
           <DayStatusBadge status={team.today.status || 'NONE'} />
-          {team.today.required != null && <span className="tabular-nums">{t('or.page.todayCount', team.today.resolved ?? 0, team.today.required)}</span>}
+          {team.today.required != null && <span className="tabular-nums">{t('or.page.todayCount', team.today.resolved ?? '—', team.today.required)}</span>}
           {Number(team.today.overdue) > 0 && <span className="font-medium text-destructive">{t('or.bar.overdue', team.today.overdue)}</span>}
         </span>
       ) : team?.today?.workday === false && team?.configured ? (

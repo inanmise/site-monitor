@@ -1756,6 +1756,8 @@ Takımın nöbetçisinin her iş günü yaptığı kontroller — panolar, hata 
 | Ayarlar (yönetici) | Ayarlar → Platform → Nöbet rutinleri: modülü gören takımlar, kurum geneli bildirim anahtarları (nöbetçiye hatırlatma push'u, tamamlama bildirimi, devir özeti) ve takımların rutin özeti (kurulu mu, silindi mi, etkin görev, bugün, son 30 gün tamamlanma). Yalnız global yönetici değiştirir; kapsamlı müdür salt okunur görür. "Silinen rutinler" listesi silinen rutinleri (kim, ne zaman) gösterir; takım yöneticisi ya da global yönetici buradan da geri getirebilir |
 | Saklama | Gün kayıtları, notlar, sorunlar ve geçmiş **Ayarlar → Saklama**'daki süre kadar tutulur (varsayılan 730 gün; bkz. §15.8) |
 
+**Günün ilerlemesi, sorunlar ve notlar.** Tarih kartının üstünde günün zorunlu görevlerinden kaçının bittiği "N / M tamamlandı" ve yüzde olarak ince bir çubukla görünür; sayı sağdaki ilerleme kartıyla aynıdır ve tik atınca hemen artar (iş günü olmayan günde gösterilmez). Yanındaki **Sorunlar ve notlar** düğmesi (rozet: günün notları ve açık sorunlar) sağdan bir panel açar: seçili günün ya da "Son 7 gün"ün açılan ve çözülen sorunları, hâlâ açık eski sorunlar, gün notu, görev notları ve atlama gerekçeleri ile devir notları gün gün listelenir; arama kutusu hepsinde süzer, görsele dokununca büyür, "Sorun kartına git" paneli kapatıp ilgili karta götürür. Panel yalnız okur; bir şey okunamazsa "okunamadı" der ve yeniden denemeyi sunar.
+
 ### 14.34 Kişisel Panom
 
 Herkesin kendi panosu (`?tab=mydash`): hangi bilgileri ilk bakışta görmek istediğinizi siz seçersiniz. Yerleşim hesabınıza kaydedilir; başka bir tarayıcıdan girseniz de aynı pano açılır.

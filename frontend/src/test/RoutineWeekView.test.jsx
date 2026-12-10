@@ -221,6 +221,16 @@ describe('WeekView — günler', () => {
     expect(resp(YESTERDAY).textContent).toBe(TR['or.wk.noResponsible'])
   })
 
+  it('bilinmeyen çözülen / sorun sayısı "—" (asla 0/N ya da 0 değil) (2026-12-10)', async () => {
+    or().week.mockImplementation(() => Promise.resolve(ok(weekWithDay(YESTERDAY, { resolved: null, problems_opened: null }))))
+    renderWeek()
+    await loaded()
+    const cells = [...dayRow(YESTERDAY).querySelectorAll('td')].map((c) => c.textContent)
+    expect(cells[2]).toBe('—')
+    expect(cells[3]).toBe('—')
+    expect(within(dayRow(YESTERDAY)).queryByLabelText(tr('or.wk.progressAria', 0, 5))).toBeNull()
+  })
+
   it('tatil günü adı satırda görünür', async () => {
     or().week.mockImplementation(() => Promise.resolve(ok(
       weekWithDay('2026-11-27', { workday: false, status: 'NOT_WORKDAY', holiday_name: 'Kurumsal Bakım Günü' }),

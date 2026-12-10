@@ -1602,6 +1602,8 @@ The checks a team's on-call person does every workday — dashboards, error incr
 | Settings (administrator) | Settings → Platform → On-call routines: the teams that see the module, organisation-wide notification switches (reminder push to the on-call person, completion notice, handover summary) and the teams' routine summary (set up or not, deleted or not, active tasks, today, completion over the last 30 days). Only a global administrator changes them; a scoped manager sees them read-only. The "Deleted routines" list shows deleted routines (who, when); a team manager or a global administrator can restore them from there too |
 | Retention | Day records, notes, problems and history are kept for the period set in **Settings → Retention** (730 days by default; see §15.8) |
 
+**Day progress, problems and notes.** Above the date card a thin bar shows how many of the day's required tasks are done ("N / M done" and a percentage); the number equals the progress card on the right and rises as soon as you tick (not shown on a non-working day). The **Problems and notes** button next to it (badge: the day's notes and open problems) opens a panel from the right: problems opened and resolved on the selected day or in the "Last 7 days", older problems still open, the day note, task notes and skip reasons and the handover notes, day by day; the search box filters all of them, a thumbnail opens large, and "Go to the problem card" closes the panel and takes you to the card. The panel only reads; when something cannot be read it says so and offers a retry.
+
 ### 14.34 Personal dashboard
 
 Everyone's own dashboard (`?tab=mydash`): you choose what you want to see at a glance. The layout is saved to your account, so the same dashboard opens from another browser too.

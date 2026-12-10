@@ -458,6 +458,26 @@ describe('açık sorunlar paneli', () => {
     expect(slot('or-problems-resolved-retry')).toBeNull()
   })
 
+  it('yerelde yeniden açılan sorundan sonra "daha fazla" baştan okur: kayan satır atlanmaz (2026-12-10)', async () => {
+    const rs = (id) => problem({ id, status: 'RESOLVED', version: 5 })
+    const first = Array.from({ length: 10 }, (_, i) => rs(100 + i))
+    or().problems.mockResolvedValueOnce(ok({ items: first, total: 20, page: 0, size: 10 }))
+    or().updateProblem.mockResolvedValueOnce(ok({ problem: problem({ id: 100, status: 'OPEN', version: 6 }) }))
+    renderPanel()
+    fireEvent.click(slot('or-problems-resolved-toggle'))
+    await waitFor(() => expect(slot('or-problems-resolved').querySelector('[data-id="100"]')).not.toBeNull())
+    await act(async () => { fireEvent.click(slot('or-problem-reopen', slot('or-problems-resolved').querySelector('[data-id="100"]'))) })
+    await waitFor(() => expect(slot('or-problems-resolved').querySelector('[data-id="100"]')).toBeNull())
+    // Sunucu sırası artık 101..119: sayfa 1 (10..19) 110'u atlardı — baştan 20 satır okunur
+    const rest = Array.from({ length: 19 }, (_, i) => rs(101 + i))
+    or().problems.mockResolvedValueOnce(ok({ items: rest, total: 19, page: 0, size: 20 }))
+    await act(async () => { fireEvent.click(slot('or-problems-resolved-more')) })
+    expect(or().problems).toHaveBeenLastCalledWith(12, expect.objectContaining({ status: 'resolved', page: 0, size: 20 }))
+    await waitFor(() => expect(slot('or-problems-resolved').querySelector('[data-id="110"]')).not.toBeNull())
+    expect(slots('or-problem', slot('or-problems-resolved'))).toHaveLength(19)
+    expect(slot('or-problems-resolved-more')).toBeNull()
+  })
+
   it('çözülenlerden yeniden açılan sorun oradan düşer ve üst bileşene bildirilir', async () => {
     or().problems.mockResolvedValueOnce(ok({ items: [problem({ id: 60, status: 'RESOLVED', version: 5 })], total: 1, page: 0, size: 10 }))
     or().updateProblem.mockResolvedValueOnce(ok({ problem: problem({ id: 60, status: 'OPEN', version: 6 }) }))

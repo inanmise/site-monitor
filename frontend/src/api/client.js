@@ -2034,6 +2034,8 @@ export const api = {
       clearAssignment: (teamId, scope, key) =>
         write(`${team(teamId)}/assignments/${encodeURIComponent(scope)}/${encodeURIComponent(key)}`, 'DELETE'),
       calendar: (teamId, { from, to, signal } = {}) => read(`${team(teamId)}/calendar${qs({ from, to })}`, { signal }),
+      // "Sorunlar ve notlar" paneli (2026-12-10): seçili gün ya da en çok 7 günlük aralığın notları ve sorunları (salt okunur)
+      notes: (teamId, { from, to, signal } = {}) => read(`${team(teamId)}/notes${qs({ from, to })}`, { signal }),
       stats: (teamId, { from, to, signal } = {}) => read(`${team(teamId)}/stats${qs({ from, to })}`, { signal }),
       // "Kişiye bildir" (2026-12-02): kaynak PROBLEM | ITEM_NOTE | DAY_NOTE, user_ids opak kimlik, ≤ 20. Eski sunucu → 404 / 405.
       share: (teamId, body) => write(`${team(teamId)}/shares`, 'POST', body),

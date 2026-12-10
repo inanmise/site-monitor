@@ -288,8 +288,9 @@ function dayLabel(t, d) {
 function ProgressText({ d }) {
   const t = useT()
   if (!d.workday) return <span className="text-muted-foreground">—</span>
-  if (d.required == null || d.status === 'FUTURE') return <span className="text-muted-foreground">—</span>
-  return <span className="tabular-nums" aria-label={t('or.wk.progressAria', d.resolved ?? 0, d.required)}>{`${d.resolved ?? 0}/${d.required}`}</span>
+  // Bilinmeyen sayı "—" (asla 0/N değil)
+  if (d.required == null || d.resolved == null || d.status === 'FUTURE') return <span className="text-muted-foreground">—</span>
+  return <span className="tabular-nums" aria-label={t('or.wk.progressAria', d.resolved, d.required)}>{`${d.resolved}/${d.required}`}</span>
 }
 
 function CompletedText({ d }) {
@@ -338,7 +339,7 @@ function WeekTable({ days, byDay, onOpenDay }) {
               </TableCell>
               <TableCell className="whitespace-normal"><DayStatusBadge status={d.status} /></TableCell>
               <TableCell><ProgressText d={d} /></TableCell>
-              <TableCell className="tabular-nums">{d.workday ? (d.problems_opened ?? 0) : '—'}</TableCell>
+              <TableCell className="tabular-nums">{d.workday ? (d.problems_opened ?? '—') : '—'}</TableCell>
               <TableCell className="whitespace-normal [overflow-wrap:anywhere]">{d.workday ? <Responsible d={d} byDay={byDay} /> : '—'}</TableCell>
               <TableCell className="whitespace-normal"><CompletedText d={d} /></TableCell>
               <TableCell className="text-right">
@@ -375,7 +376,7 @@ function WeekCards({ days, byDay, onOpenDay }) {
           {d.workday && (
             <dl className="m-0 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
               <dt className="text-muted-foreground">{t('or.wk.colProgress')}</dt><dd className="m-0"><ProgressText d={d} /></dd>
-              <dt className="text-muted-foreground">{t('or.wk.colProblems')}</dt><dd className="m-0 tabular-nums">{d.problems_opened ?? 0}</dd>
+              <dt className="text-muted-foreground">{t('or.wk.colProblems')}</dt><dd className="m-0 tabular-nums">{d.problems_opened ?? '—'}</dd>
               <dt className="text-muted-foreground">{t('or.wk.colResponsible')}</dt><dd className="m-0 [overflow-wrap:anywhere]"><Responsible d={d} byDay={byDay} /></dd>
               <dt className="text-muted-foreground">{t('or.wk.colCompleted')}</dt><dd className="m-0"><CompletedText d={d} /></dd>
             </dl>

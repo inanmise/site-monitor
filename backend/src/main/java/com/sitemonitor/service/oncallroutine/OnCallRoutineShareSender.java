@@ -240,7 +240,12 @@ public class OnCallRoutineShareSender {
                 pushState = pr[0];
                 pushReason = pr[1];
             }
-            // E-posta
+            // E-posta — adres paylaşımdan sonra silinmiş olabilir (AD eşitleme / yönetici): gönderimden hemen önce yeniden
+            // denetlenir; boş adres "FAILED: NullPointerException" değil, adres yok kararıdır (hata avı 2026-12-10)
+            if (pending(mailState) && !OnCallRoutineShareService.emailUsable(u.getEmail())) {
+                mailState = OnCallRoutineShareStore.C_SKIPPED;
+                mailReason = "NO_EMAIL";
+            }
             if (pending(mailState)) {
                 OnCallRoutineShareMail.Share info = info(s, r, teamName, List.of(), 0);
                 MailDoc.Mail m = OnCallRoutineShareMail.mail(info, en);

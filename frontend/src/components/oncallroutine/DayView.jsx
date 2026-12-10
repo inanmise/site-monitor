@@ -49,6 +49,9 @@ import WeekStrip from './WeekStrip.jsx'
 import DayHeader from './DayHeader.jsx'
 import { holidayButWorking, holidayNameOf, isoWeekday, longDate, nonWorkdayKind } from './routineDates.js'
 import DayProgress from './DayProgress.jsx'
+import DateProgress from './DateProgress.jsx'
+import RoutineNotesSheet, { NotesButton } from './RoutineNotesSheet.jsx'
+import { notesBadgeCount } from './routineNotesModel.js'
 import ResponsibleCard from './ResponsibleCard.jsx'
 import HandoverPanel from './HandoverPanel.jsx'
 import HandoverNote, { DayNote } from './HandoverNote.jsx'
@@ -110,6 +113,7 @@ export default function DayView({
   const [completedBanner, setCompletedBanner] = useState(false)
   const [bulkBusy, setBulkBusy] = useState(null)
   const [eventsFor, setEventsFor] = useState(null)
+  const [notesOpen, setNotesOpen] = useState(false)
   const [calOpen, setCalOpen] = useState(false)
   // "Yalnız bekleyenler" açıkken az önce işaretlenen satır kaybolmaz (odak, geri alma ve ritim bozulmasın); süzgeç / gün /
   // takım değişince sıfırlanır — kapsam anahtarıyla, etkisiz (render sırasında) türetilir
@@ -378,6 +382,18 @@ export default function DayView({
 
   // ── Günü tamamla / yeniden aç ─────────────────────────────────────────────────
   const progress = useMemo(() => (sheet ? computeProgress(sheet, { nowMs }) : null), [sheet, nowMs])
+  // "Sorunlar ve notlar" paneli (2026-12-10): düğmedeki sayı gün sayfasından (istek atmadan)
+  const notesCount = useMemo(() => notesBadgeCount(sheet), [sheet])
+  const openNotes = useCallback(() => setNotesOpen(true), [])
+  const notesBtnRef = useRef(null)
+  const goToProblem = useLatestCallback((id) => {
+    const safe = String(id).replace(/[^0-9A-Za-z_-]/g, '')
+    const el = safe ? document.querySelector(`[data-slot="or-problem"][data-id="${safe}"]`) : null
+    if (!el) { toast.info(t('or.notes.goNotHere'), 6000); return }
+    try { el.scrollIntoView?.({ block: 'center' }) } catch { /* eski tarayıcı */ }
+    if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1')
+    el.focus({ preventScroll: true })
+  })
   const cResolved = progress ? Number(progress.done || 0) + Number(progress.skipped || 0) : null
   const cRequired = progress?.required ?? null
   const cOverdue = progress?.overdue ?? null
@@ -511,6 +527,10 @@ export default function DayView({
   const weekStrip = (
     <div data-slot="or-date-card" className="flex flex-col gap-3 rounded-xl border bg-card px-3 py-3 shadow-xs sm:px-4">
       <DayHeader teamId={teamId} sheet={sheet} onDateChange={onHeaderNav} calendarOpen={calOpen} onCalendarOpenChange={setCalOpen} />
+      <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+        <div className="min-w-[12rem] flex-1"><DateProgress sheet={sheet} progress={progress} /></div>
+        <NotesButton count={notesCount} onClick={openNotes} buttonRef={notesBtnRef} />
+      </div>
       <div className="border-t pt-3">
         <WeekStrip week={stripWeek} date={sheet.date} today={sheet.today}
           onSelect={onStripSelect} onShiftWeek={onStripShift} onToday={onStripToday} />
@@ -673,6 +693,8 @@ export default function DayView({
           onCompleted={onCompleted} onReload={() => load({ silent: true })} />
       )}
       <DayEventsSheet teamId={teamId} date={sheet.date} filter={eventsFor} onClose={() => setEventsFor(null)} />
+      <RoutineNotesSheet open={notesOpen} onOpenChange={setNotesOpen} teamId={teamId} date={sheet.date} onGoToProblem={goToProblem}
+        returnFocusRef={notesBtnRef} />
     </div>
     </RoutineImageFillProvider>
   )
@@ -749,7 +771,7 @@ function DaySkeleton() {
 }
 
 /** "Günün geçmişi" / "Görevin geçmişi" — olay listesi (kim ne zaman ne yaptı), daha eskiler için "Daha fazla". */
-function DayEventsSheet({ teamId, date, filter, onClose }) {
+export function DayEventsSheet({ teamId, date, filter, onClose }) {
   const t = useT()
   const open = !!filter
   const [items, setItems] = useState([])
@@ -788,7 +810,10 @@ function DayEventsSheet({ teamId, date, filter, onClose }) {
           ) : state === 'loading' && !items.length ? (
             <div className="flex justify-center py-8"><Spinner /></div>
           ) : shown.length === 0 ? (
-            <p className="m-0 py-6 text-center text-sm text-muted-foreground">{t('or.ev.empty')}</p>
+            // Süzülen görevin kaydı ilk sayfada olmayabilir: daha eski olaylar varken "kayıt yok" denmez
+            <p className="m-0 py-6 text-center text-sm text-muted-foreground" data-slot="or-events-empty" data-more={more ? 'true' : 'false'}>
+              {more ? t('or.ev.notInLoaded') : t('or.ev.empty')}
+            </p>
           ) : (
             <ol className="m-0 flex list-none flex-col gap-0 p-0">
               {shown.map((e) => (
@@ -803,8 +828,12 @@ function DayEventsSheet({ teamId, date, filter, onClose }) {
               ))}
             </ol>
           )}
+          {state === 'error' && items.length > 0 && (
+            <p className="m-0 mt-3 text-sm text-destructive" role="alert" data-slot="or-events-more-failed">{t('or.ev.loadFailed')}</p>
+          )}
           {more && (
             <Button type="button" variant="outline" size="sm" className={cn('mt-3 w-full pointer-coarse:h-10')} disabled={state === 'loading'}
+              data-slot="or-events-more"
               onClick={() => fetchPage(items[items.length - 1]?.id)}>
               {state === 'loading' && <Spinner />}{t('or.ev.more')}
             </Button>

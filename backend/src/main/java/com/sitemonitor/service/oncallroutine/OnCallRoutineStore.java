@@ -1063,6 +1063,28 @@ public class OnCallRoutineStore {
                 rs.getString(10)}, teamId, from, to, limit);
     }
 
+    /**
+     * "Sorunlar ve notlar" paneli (2026-12-10): aralıkta notu ya da atlama gerekçesi olan görev satırları (son gün
+     * {@code idx_ori_due} ile; en çok {@code limit}).
+     */
+    public List<OnCallRoutinePlan.Row> notedItems(Long teamId, String from, String to, int limit) {
+        return jdbc.query("SELECT " + ITEM_COLS + " FROM oncall_routine_items WHERE team_id = ? AND due_day >= ? AND due_day <= ? "
+                + "AND (note IS NOT NULL OR skip_reason IS NOT NULL) ORDER BY due_day DESC, id LIMIT ?", ITEM, teamId, from, to, limit);
+    }
+
+    /** Panel: aralıkta açılan, aralıkta çözülen ya da hâlâ açık sorunlar (takım önekli dizinler; en çok {@code limit}). */
+    public List<ProblemRow> problemsAround(Long teamId, String from, String to, int limit) {
+        return jdbc.query("SELECT " + PROBLEM_COLS + " FROM oncall_routine_problems WHERE team_id = ? AND ("
+                + "(routine_day >= ? AND routine_day <= ?) OR (resolved_day >= ? AND resolved_day <= ?) OR status = 'OPEN') "
+                + "ORDER BY id DESC LIMIT ?", PROBLEM, teamId, from, to, from, to, limit);
+    }
+
+    /** Panel: aralıkla örtüşen devir dönemleri (en yenisi önce; en çok {@code limit}). */
+    public List<HandoverRow> handoversOverlapping(Long teamId, String fromStamp, String toStamp, int limit) {
+        return jdbc.query("SELECT " + HANDOVER_COLS + " FROM oncall_routine_handovers WHERE team_id = ? AND period_start < ? "
+                + "AND period_end > ? ORDER BY period_start DESC LIMIT ?", HANDOVER, teamId, toStamp, fromStamp, limit);
+    }
+
     public int countItems(Long teamId, String from, String to) {
         Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM oncall_routine_items WHERE team_id = ? AND due_day >= ? "
                 + "AND due_day <= ?", Integer.class, teamId, from, to);

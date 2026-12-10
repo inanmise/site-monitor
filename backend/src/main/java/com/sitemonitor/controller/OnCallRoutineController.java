@@ -585,6 +585,36 @@ public class OnCallRoutineController {
         return ok(svc.events(c.teamId(), day, before, lim));
     }
 
+    /**
+     * "Sorunlar ve notlar" paneli (2026-12-10): seçili gün ya da son 7 gün. Okuma kapısı gün sayfasınınki (silinmiş rutinde
+     * de okunur); aralık ≤ {@link OnCallRoutineService#NOTES_MAX_DAYS} gün, bitiş bugünden sonra olamaz → 400 alan hatası.
+     */
+    @GetMapping("/teams/{teamId}/notes")
+    public ResponseEntity<Map<String, Object>> notes(@PathVariable Long teamId,
+                                                     @RequestParam(value = "from", required = false) String from,
+                                                     @RequestParam(value = "to", required = false) String to,
+                                                     HttpSession session) {
+        TeamCtx c = readable(teamId, session);
+        LocalDate today = svc.today();
+        LocalDate t = to == null || to.isBlank() ? today : OnCallRoutineService.parseDate(to, "to");
+        LocalDate f = from == null || from.isBlank() ? t : OnCallRoutineService.parseDate(from, "from");
+        if (t.isAfter(today)) {
+            throw OnCallRoutineErrors.field("to", "Bitiş tarihi bugünden sonra olamaz.", "The end date can't be after today.");
+        }
+        if (f.isAfter(t)) {
+            throw OnCallRoutineErrors.field("from", "Başlangıç tarihi bitişten sonra olamaz.",
+                    "The start date can't be after the end date.");
+        }
+        if (ChronoUnit.DAYS.between(f, t) + 1 > OnCallRoutineService.NOTES_MAX_DAYS) {
+            throw OnCallRoutineErrors.field("from", "Aralık en çok " + OnCallRoutineService.NOTES_MAX_DAYS + " gün olabilir.",
+                    "The range can be at most " + OnCallRoutineService.NOTES_MAX_DAYS + " days.");
+        }
+        if (f.isBefore(today.minusDays(VIEW_BACK_DAYS))) {
+            throw OnCallRoutineErrors.field("from", "Tarih en çok 3 yıl geriye gidebilir.", "The date can go back at most 3 years.");
+        }
+        return ok(svc.notes(c, f, t));
+    }
+
     @GetMapping("/teams/{teamId}/calendar")
     public ResponseEntity<Map<String, Object>> calendar(@PathVariable Long teamId,
                                                         @RequestParam(value = "from", required = false) String from,
