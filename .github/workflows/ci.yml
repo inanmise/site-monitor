@@ -405,7 +405,10 @@ jobs:
   # ──────────────────────────────────────────────
   frontend-e2e:
     name: Frontend E2E (${{ matrix.shard }}/4)
-    runs-on: ubuntu-latest
+    # ubuntu-24.04 SABİT (2026-12-10): ubuntu-latest kısmen Ubuntu 26.04'e geçti; orada Playwright'in
+    # `install --with-deps` listesindeki yazı tipi paketleri (fonts-freefont-ttf, xfonts-*, fonts-ipafont…)
+    # yok → apt exit 100, tarayıcı kurulmadan parça kırmızı. Playwright 26.04'ü destekleyince geri alınabilir.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
