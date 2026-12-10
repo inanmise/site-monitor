@@ -7,6 +7,7 @@ import { announceNocCoverageChange, isNocCoverageWrite } from '../utils/nocCover
 import { announceInventoryAdded, inventoryAddedDomain } from '../utils/inventoryEvent.js'
 import { assignLocation, isAccountInactivePayload, signalAccountInactive } from '../utils/accountInactive.js'
 import { claimExpiredRedirect, signalSessionExpired } from '../utils/sessionExpiry.js'
+import { rememberResume } from '../utils/sessionResume.js'
 import { isMaintenancePayload, signalMaintenance } from '../utils/systemMaintenance.js'
 import { isUsernamePrefixPayload, prefixesOf, signalUsernamePrefix } from '../utils/usernamePrefix.js'
 import { downloadBlob } from '../utils/csvExport.js'
@@ -934,6 +935,8 @@ async function handleResponse(path, res, opts, withStatus) {
     if (typeof window !== 'undefined' &&
         sessionStorage.getItem('sm.session.active') === '1') {
       try { sessionStorage.removeItem('sm.session.active') } catch {}
+      // "Kaldığınız yere dönün" (2026-12-03, D1): bulunulan sayfa (yalnız göreli yol) bu sekmeye, sahibin özetiyle yazılır
+      rememberResume()
       // Döngü sigortası (2026-10-09): 60 sn içinde 2 yönlendirme olduysa sayfa yeniden YÜKLENMEZ; giriş formu yerinde
       // açılır (utils/sessionExpiry.js — çok kopyalı yanlış kurulumda yükle → 401 → yükle döngüsü olmasın)
       if (claimExpiredRedirect()) assignLocation('/?session=expired')
@@ -1143,6 +1146,16 @@ export const api = {
   },
   users: {
     directory: () => request('/users/directory'),
+  },
+  /**
+   * Takım × izleme ailesi çalışma kılavuzu (İ3 §13, 2026-12-03). save: boş metin kaydı siler; `version` okunan sürüm
+   * (0 = kayıt yok) — eskiyse 409 CONCURRENT_MODIFICATION + current_version. Alan hatası (`field`) alanın altına yazılsın
+   * diye withStatus.
+   */
+  teamGuides: {
+    list: (teamId) => request(`/teams/${encodeURIComponent(teamId)}/guides`, { withStatus: true }),
+    save: (teamId, family, guide, version) => request(`/teams/${encodeURIComponent(teamId)}/guides/${encodeURIComponent(family)}`,
+      { method: 'PUT', body: JSON.stringify({ guide, version }), withStatus: true }),
   },
   // Takım erişim paylaşımı (2026-10-12): yönettiği takımların paylaşımları + kendisiyle paylaşılanlar. Hata gövdesi
   // (`field` / `code`) form alanına yazılabilsin diye withStatus.
@@ -1538,6 +1551,9 @@ export const api = {
     savePushPreferences: (body) => request('/me/push-preferences', { method: 'PUT', body: JSON.stringify(body), withStatus: true }),
     pushSnooze: (body) => request('/me/push-snooze', { method: 'POST', body: JSON.stringify(body), withStatus: true }),
     pushSelfTest: () => request('/me/push-test', { method: 'POST', withStatus: true }),
+    // Nöbetlerim (İ3 §12, 2026-12-03): kişinin KENDİ nöbet dilimleri + başlangıç hatırlatması tercihi (varsayılan kapalı)
+    myOnCall: (days) => request(`/me/oncall${days ? `?days=${encodeURIComponent(days)}` : ''}`, { withStatus: true }),
+    saveOnCallReminder: (body) => request('/me/oncall/reminder', { method: 'PUT', body: JSON.stringify(body), withStatus: true }),
     getPushHistory: (params = {}) => {
       const qs = new URLSearchParams()
       Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') qs.append(k, v) })
@@ -3072,8 +3088,10 @@ export const api = {
     // Takımın kullanımdaki etiketleri (tüm türler + envanter) → form autocomplete (2026-09-22)
     listTags: (teamId) => request('/monitoring/tags?teamId=' + encodeURIComponent(teamId)),
     // Monitor guide + notes (hedef-bazlı: type = KEYWORD|PING, target = url/host)
-    getMonitorNotes: (type, target) =>
-      request(`/monitoring/notes?type=${encodeURIComponent(type)}&target=${encodeURIComponent(target)}`),
+    // teamId: pencerenin izlemesinin takımı — devralınan takım kılavuzu YALNIZ o takımdan (İ3 inceleme #1)
+    getMonitorNotes: (type, target, teamId) =>
+      request(`/monitoring/notes?type=${encodeURIComponent(type)}&target=${encodeURIComponent(target)}`
+        + (teamId != null && teamId !== '' ? `&team_id=${encodeURIComponent(teamId)}` : '')),
     saveMonitorGuide: (type, target, guide) =>
       request('/monitoring/notes/guide', { method: 'PUT', body: JSON.stringify({ type, target, guide }) }),
     addMonitorNote: (data) => request('/monitoring/notes', { method: 'POST', body: JSON.stringify(data) }),

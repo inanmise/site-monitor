@@ -307,7 +307,12 @@ public final class PostgresIt implements ExecutionCondition, BeforeAllCallback {
                 "--site.monitor.index-maintenance.leftover-sweep.delay-ms=86400000",
                 // Erişilebilirlik özeti yeniden hesabı (H paketi 2026-11-26): AvailabilityRollupRecomputePostgresTest işi
                 // kendisi koşar — uygulamanın 15 dk sonraki turu paylaşılan özet tablolarını testin ortasında silip yazmasın.
-                "--site.monitor.availability-rollup-recompute.initial-delay-ms=86400000"));
+                "--site.monitor.availability-rollup-recompute.initial-delay-ms=86400000",
+                // Fırtına yaşam döngüsü (2026-12-10): PolledQueriesPostgresTest kendi açık takım fırtınasını tohumlar
+                // (1 üye, eşik 3, sessiz süre geçmiş). Uygulamanın 45 sn sonraki süpürmesi onu taban / mühür kuralıyla
+                // kapatıp üyeyi ayırıyordu — test sırası geç düşünce stormStatus_onPostgres boş liste görüyordu.
+                "--site.monitor.storm.sweep-initial-delay-ms=86400000",
+                "--site.monitor.storm.sweep-ms=86400000"));
         return a.toArray(String[]::new);
     }
 

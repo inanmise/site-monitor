@@ -733,9 +733,20 @@ E-posta tek kanal değildir. Her eskalasyon kişisine e-posta adresinin yanında
 | Platform | Format | Not |
 |---|---|---|
 | Microsoft Teams | MessageCard | Kart rengi alarm seviyesini izler |
+| Microsoft Teams Workflows (Power Automate) | Adaptive Card | Kişi kaydında tip olarak "Microsoft Teams Workflows" seçilir; adres bir Power Automate adresiyse (ör. `….logic.azure.com`) form bu türü önerir |
 | Slack | Slack mesaj yükü | Kişi kaydında tip olarak `SLACK` seçilir |
 
 Webhook gönderimleri e-postayla aynı denetim izine yazılır: `notification_logs` tablosunda her deneme alıcı, konu ve sonuç durumuyla görünür. Zaman aşımı 10 saniyedir; webhook'un başarısız olması e-posta gönderimini engellemez, iki kanal birbirinden bağımsızdır.
+
+**Teams Workflows ve "kabul edildi" durumu (2026-12-03).** Microsoft, Teams'teki eski "Incoming Webhook" bağlayıcılarının yerine Workflows (Power Automate) akışlarını getiriyor. Teams Workflows türü bildirimi bir Adaptive Card olarak gönderir: seviye renginde başlık, seviye satırı ve paragraf paragraf ileti; "Ne yapılmalı" notu vurgulu bir kutuda durur. Workflows adresi isteği hemen `202 Accepted` ile yanıtlar ve akışı sonra çalıştırır. Bu yüzden Site Monitor bu yanıtı "gönderildi" saymaz: teslimat kaydında **Kabul edildi — kanala teslim doğrulanamadı** (bilgi tonu, yeşil değil) yazar. İletinin kanala ulaşıp ulaşmadığını Teams tarafında akışın çalışma geçmişinden görürsünüz. Eski Teams (MessageCard) ve Slack gönderimleri değişmedi.
+
+**Bildirim grubunun Teams / Slack kanalı.** Bir bildirim grubuna (Admin → Bildirim Grupları → Düzenle) isteğe bağlı bir Teams / Slack kanal adresi eklenebilir; boş bırakılırsa hiçbir şey değişmez. Kanal, grubun e-postasıyla aynı yolu izler: grup takımın alarm postasını hangi durumda alıyorsa (açılış, seviye yükselmesi, günlük hatırlatma, elle yeniden gönderim, zamanlı eskalasyon adımı, çözülme, sessiz saat özeti, fırtına) aynı bildirim kanala da gider.
+
+- Adres şifreli saklanır ve hiçbir ekranda bir daha gösterilmez. Kayıtlı kanal yalnız türü ve sunucu adıyla görünür; değiştirmek için yeni adresi yazarsınız, **Kanalı kaldır** ile silersiniz.
+- Tür boş bırakılırsa adresten belirlenir (Power Automate → Teams Workflows, Slack → Slack, diğerleri → Teams). Kayıtlı kanalın türü adres yeniden yazılmadan değiştirilebilir.
+- Bir eskalasyon kişisinin webhook'u aynı adresi gösteriyorsa kanala tek ileti gider.
+- İzlemenin e-posta kanalı kapalıysa ya da elle yeniden gönderimde grubun bütün adresleri çıkarıldıysa kanala da gönderilmez.
+- Her karar alarmın bildirim geçmişinde **Takım kanalı: <grup adı>** satırıyla görünür (fırtına iletileri ayrı satır yazmaz). Şifreleme anahtarı değiştiği için adres okunamazsa satır "kanal adresi okunamadı" der; adresi grupta yeniden girin.
 
 ### 9.3 Haftalık Erişilebilirlik Maili
 
@@ -850,6 +861,15 @@ Tür bazında alarm üretimini tamamen kapatmak isterseniz **Ayarlar → Genel**
 Bir URL'nin ayakta olup olmadığını ve beklediğiniz durum kodunu dönüp dönmediğini izler. Metod (GET/HEAD/POST), beklenen durum kodu (`200`, `2xx`, `200-399` gibi kalıplar; boşsa 200–399), yönlendirme takibi ve istek zaman aşımı (varsayılan `10000` ms) ayarlanır. TLS doğrulaması varsayılan kapalıdır — yalnız erişilebilirlik ölçülür, iç-CA/self-signed sunucular sorun çıkarmaz; açarsanız geçersiz sertifika alarma dönüşür. İsteğe bağlı SSL/domain bitiş hatırlatmaları da (ör. `30,14,7` gün) tanımlanabilir.
 
 Ne zaman kullanmalı? Servisin dışarıdan ulaşılabilirliğini ve doğru cevap verdiğini garanti etmek istediğinizde. Örneğin ödeme API'nizin sağlık ucunu 1 dakikada bir `GET /health` ile izler, `200` dışına düşen üç ardışık kontrolde takımınıza alarm gönderirsiniz — müşteri fark etmeden önce siz fark edersiniz.
+
+**API doğrulama kuralları (2026-12-03).** Gelişmiş istek bölümündeki **Kural listesine geç** ile tek JSON yolu yerine en çok 10 kural tanımlanır; "hepsi sağlanmalı" (VE) ya da "biri yeter" (VEYA) seçilir. Kural türleri:
+
+- **JSON alanı** — yol ile birlikte eşittir, eşit değil, küçüktür, büyüktür, içerir, var ya da düzenli ifade (güvenli RE2 motoru).
+- **Yanıt başlığı** — başlık var, eşittir ya da içerir. Başlık ADINDA büyük / küçük harf fark etmez; DEĞER büyük / küçük harfe duyarlıdır (`HIT` ile `hit` farklıdır).
+- **Son adres** — yönlendirmelerden sonraki adres verilen önekle başlamalı.
+- **Yanıt boyutu** — yanıt gövdesi verilen bayt aralığında olmalı.
+
+Kural sağlanmazsa izleme "API doğrulaması başarısız" nedeniyle düşer. Kart, kontrol geçmişi ve alarm postası hangi kuralın neden sağlanmadığını söyler. Tek bir JSON "eşittir" ya da "var" kuralı eski biçimde saklanır, yani eski sürümle aynı karar verilir. HEAD yönteminde gövde isteyen kurallar (JSON, boyut) kullanılamaz. Saklı bir kural okunamıyorsa (elle düzenlenmiş satır, sonradan sıkılaşan bir sınır) düşürülmez: o kural sağlanmamış sayılır ve neden "kural okunamadı — kuralı yeniden kaydedin" olur. Uçtan uca tanılama şimdilik yalnız tek JSON doğrulamasını değerlendirir.
 
 ### 10.3 Port İzleme
 
@@ -1251,6 +1271,10 @@ Arayüz tek sayfa uygulamasıdır; sekmeler arasında geçiş sayfa yenilemez. B
 
 **Gezinme.** Başka bir sekmeye geçtiğinizde sayfa en başından açılır; aynı sekmede süzgeç değiştirmek ve tarayıcının geri / ileri düğmeleri bulunduğunuz konumu korur. Komut paletinde (Ctrl K, Mac'te ⌘K — kenar çubuğundaki arama ipucu da buna göre yazar) yıldızladığınız izlemeler adı sonradan değişse de doğru izlemeyi açar ve güncel adıyla görünür; silinmiş bir izlemenin favorisi "bulunamadı" der. Bildirim kutusunda (zil) dokunmatik ekranlarda satır eylemleri her zaman görünür; uzun başlıklar ve takım adları satıra sarılır. Etkinliklerim'deki **Açılış sekmesi** seçimi yalnız menüde görebildiğiniz sayfaları listeler; artık göremediğiniz bir sayfa açılış sekmesi olarak kayıtlıysa uygulama Sertifika Panosu ile açılır.
 
+**Günlük akış.** Açık alarm e-postasının hızlı aksiyonlarında **Alarmı aç ve üstlen** düğmesi vardır: Alarm Geçmişi o alarmla açılır ve sahiplenme penceresi hazır gelir — kendiliğinden sahiplenme yapılmaz, siz onaylarsınız; sahiplenme yetkiniz yoksa yalnız ayrıntı açılır ve nedeni yazılır. Oturumunuz başka bir cihazdan girildiği ya da bir dağıtım sırasında düştüğü için yeniden girmeniz gerekirse uygulama, aynı kişi girdiğinde üstte **Kaldığınız yere dönün: <sayfa>** şeridini gösterir; tek tıkla aynı süzülmüş listeye dönersiniz (kendiliğinden yönlendirme yoktur; başka biri girerse ya da adreste başka bir bağlantı varsa şerit çıkmaz). Komut paleti (Ctrl K) artık tek giriş noktasıdır: **Ayarlar** bölümlerini (yalnız global yöneticiye açık bölümler yalnız ona), **Yönetim** alt sekmelerini, kayıtlı **Görünümlerim**'i ve **Kılavuz** başlıklarını (seçince yardım çekmecesi o bölümle açılır) listeler; sunucu araması alarm numarasını (`#4812`), bakım pencerelerini ve kanal teknik hata raporu kanallarını da bulur — herkes yalnız görebildiğini bulur. Alarm ayrıntısında, Olaylar penceresinde ve 7/24 konsolu satırında **Özeti kopyala** alarmın durumunu, önemini, türünü, takımını, zamanlarını ve bağlantısını düz metin ya da Markdown olarak panoya alır; kişi adı, telefon ya da e-posta özete girmez. Bildirim kutusundaki **Görevlerim** sekmesi size düşen bekleyen işleri toplar: onayınızı bekleyen kanal raporu, son tarihi geçmiş postmortem aksiyonunuz, 24 saat içinde başlayan nöbetiniz, size iletilen açık alarm ve haftalık rapor işleri. Aynı liste Kişisel Panom'daki **Bana düşenler** kutusuyla da eklenebilir (Kutu ekle; varsayılan düzende yoktur).
+
+**Klavye ve ekran okuyucu.** Bir sayfada ilk kez Tab'a bastığınızda sol üstte **İçeriğe geç** bağlantısı belirir; Enter menüyü atlayıp odağı sayfanın içeriğine taşır. Menüden bir sayfayı klavyeyle açtığınızda odak yeni sayfanın başlığına gelir (fareyle açınca odak olduğu yerde kalır); her sayfanın tek bir ana başlığı vardır. Parola alanlarında Caps Lock açıksa alanın altında "Caps Lock açık" uyarısı çıkar ve ekran okuyucu bunu duyurur.
+
 Her izleme sayfasında iki yerleşik yardım yüzeyi bulunur: sayfanın başındaki kutu o izleme türünün ne yaptığını ve veriyi nereden aldığını anlatır, form yanındaki rehber butonu ise alanların nasıl doldurulacağını örnekle gösterir.
 
 ### 14.2 Sekme Dizini ve Erişim Koşulları
@@ -1265,6 +1289,9 @@ Aşağıdaki tablo her ekranın adres çubuğundaki anahtarını ve görünürl�
 | Sertifikalar | Sertifika Envanteri | `?tab=domains` | Herkes (yazma yetkiye bağlı) |
 | Sertifikalar | Durum İzleme | `?tab=uptime` | Herkes |
 | Sertifikalar | Vade Takvimi | `?tab=forecast` | Herkes |
+| Sertifikalar | Manuel Sertifikalar | `?tab=manualcerts` | Herkes (yükleme yetkiye bağlı) |
+| İzleme | İzleme Panosu | `?tab=monitoring` | Herkes |
+| İzleme | Durum Sayfası | `?tab=status` | Herkes (yalnız oturum açanlar) |
 | Sertifikalar | Yenileme Önerileri | `?tab=renewal` | Herkes |
 | Sertifikalar | Değişim Rehberi | `?tab=renewal-guide` | Herkes |
 | İzleme | HTTP / Website | `?tab=http` | Herkes |
@@ -1279,8 +1306,11 @@ Aşağıdaki tablo her ekranın adres çubuğundaki anahtarını ve görünürl�
 | Alarmlar | Olaylar | `?tab=incidents` | Herkes — diğer ekiplerin olayları salt okunur |
 | Alarmlar | Bakım | `?tab=maintenance` | Herkes (yönetim yetkiye bağlı) |
 | Alarmlar | Alarm Geçmişi | `?tab=alerthistory` | Herkes |
+| Alarmlar | Alarm Fırtınası | `?tab=storms` | Herkes |
 | Alarmlar | 7/24 Kapsamı | `?tab=noc` | Herkes — görüş kapsamındaki izlemeler; açma, izlemeyi düzenleyebilene |
 | Raporlar | İstatistikler | `?tab=stats` | Herkes |
+| Raporlar | Veri Kalitesi | `?tab=dataquality` | Yetkiye bağlı (izlemelerini okuyabildiğiniz takımlar) |
+| Raporlar | Yönetici Özeti | `?tab=executive` | Global yönetici, denetçi ve kapsamlı yönetici |
 | Raporlar | Zayıf Algoritma Raporu | `?tab=weakalgo` | Yetkiye bağlı |
 | Raporlar | Haftalık Raporlar | `?tab=weeklyreports` | Yetkiye bağlı |
 | Raporlar | Olay ve Hata Geçmişi | `?tab=incident-history` | Yetkiye bağlı |
@@ -1313,6 +1343,7 @@ Aşağıdaki tablo her ekranın adres çubuğundaki anahtarını ve görünürl�
 | Sorun Bildir | Giriş yapamayan kullanıcı ekran görüntülü sorun kaydı bırakır (bkz. §14.23) |
 | Başka cihazda oturum varken giriş | 409 + onay penceresi → onaylarsanız eski oturum düşürülür |
 | Parolayı göster | Parola alanının yanındaki göz düğmesi fareyle de klavyeyle de (Tab, Enter / Boşluk) kullanılır |
+| Caps Lock açıkken | Parola alanının altında "Caps Lock açık" uyarısı çıkar (ekran okuyucu da duyurur); yalnız bir ipucudur, giriş ve kilitleme kuralları değişmez. Parola değiştirme penceresinde de aynıdır |
 | Kodla giriş AD'de reddedilirse | Doğru koddan sonra hesap AD'de devre dışıysa ya da AD doğrulanamadıysa neden formda yazar; kod yeniden gönderilmez, parolayla girişe dönülür (bkz. §12.1) |
 
 ### 14.4 Sertifika Panosu
@@ -1332,6 +1363,8 @@ Giriş sonrası açılan ana ekrandır. En üstte sayfa başlığı ve eylem çu
 | "Domain Ekle" (yetkili) | Başlık çubuğunda; Domain Envanteri'ne geçip ekleme penceresini açar |
 | "Yenile" | Başlık çubuğunda; listeyi ve sayaçları beklemeden tazeler |
 | Dil / tema değiştirme | Kullanıcı menüsünden TR/EN ve Açık/Koyu arasında geçiş |
+
+**Henüz sertifika yoksa.** Takımınızın izlenen sertifikası yoksa kart listesinin yerinde iş yapan düğmeler çıkar: **Domain Ekle** ve **Dosyadan sertifika ekle** (yazma yetkiniz varsa), **İzleme Panosu'nu aç** ve **Kılavuzu oku**. Sertifikası olmayan ama izlemeleri olan bir takımın kullanıcısına, sayfanın üstünde bir kez "İzleme Panosu'nu ya da Kişisel Panom'u açılış sayfası yap" önerisi çıkar: kabul ederseniz seçtiğiniz sayfa bir sonraki girişinizde açılır (bu oturumda sayfa değişmez, bildirimdeki **Şimdi aç** hemen götürür); **Hayır, teşekkürler** ya da ✕ ile kapattığınızda öneri bir daha gösterilmez. Kararınız hesabınızda saklanır; açılış sayfasını Etkinliklerim → Açılış sekmesi'nden her zaman değiştirebilirsiniz. Sertifika ya da izleme sayısı okunamadıysa öneri çıkmaz.
 
 **Kişisel Panom** (`?tab=mydash`) sizin seçtiğiniz kutulardan oluşan ikinci panodur; düzen hesabınıza kaydedilir, her cihazda aynı açılır. **Düzenle** ile kutu ekler, kaldırır, boyutlandırır ve sıralarsınız. Kutudaki sayılara, kutucuklara ve satırlara tıklamak ilgili ekranı o sayının süzgeciyle açar (ör. "Kritik" kutucuğu yalnız kritik açık alarmları, bir alarm satırı o alarmın ayrıntısını). **7/24 kutuları** nöbet ekibi içindir: **Durum lambası** görebildiğiniz açık alarmlara göre kırmızı (kritik/yüksek var), turuncu (yalnız uyarı) ya da yeşil (açık alarm yok) yanar ve en eski alarmın ne zamandır açık olduğunu yazar; **Aranmayı bekleyenler** 7/24'e gidip henüz aranmamış alarmları gösterir, 15 dakikayı aşan kırmızıdır; **Bakım pencereleri** ve **Açık olaylar** da aynı renk kuralıyla çalışır. Kutu ekle penceresindeki **7/24 komuta düzeni** bu kutuları tek tıkla yerleştirir. Düzenleme kipinde bir kutunun **Renkli panel** düğmesi kutunun tüm zeminini durum rengine boyar ve ortada büyük sayıyı gösterir; **TV modu** bunu varsayılan olarak kullanır (üst çubuktaki **Renkli paneller** ile kapatılır). TV modunda üst çubuktaki **Kutu yoğunluğu** bir ekrana kaç kutu sığacağını seçer: **Rahat** (az ve büyük kutu, uzaktan okunur), **Sık** (varsayılan; 1920 × 1080 ekranda 15 renkli panele kadar) ve **Çok sık** (en çok kutu). Kutular ekranı boşluksuz doldurur: az kutulu sayfada hücreler büyür, satır sonundaki boş hücreye yanındaki kutu uzar; renkli panel tek hücre kaplar ve yazıları hücreyle büyüyüp küçülür; liste ve ızgara kutuları okunur genişlik ve yükseklik kadar yer alır. Seçim bu tarayıcıda hatırlanır. Grafana tarzı üç ızgara da eklenebilir: **Hizmet durum ızgarası** (her hizmet durum renginde bir kutucuk), **İzleme türü ısı haritası** ve **Takım × izleme türü** matrisi (hangi takımın hangi türde sorunu olduğu, hücre renkleriyle); hücreye tıklamak İzleme Panosu'nu o takım ve türle süzülmüş açar. Kutu ekle penceresindeki **Renkli paneller** grubunda tek göstergeli kutular vardır (dönem raporu eksik kanal — turuncu bir görevdir, kesinti değil; tıklanınca kanal listesini "Raporu başlanmamış" süzgeciyle açar —, kritik alarm, geciken 7/24 araması, en eski kritik alarm, sahiplenilmemiş alarm, çalışmayan izleme, gecikmiş kontrol, 24 saatlik başarı oranı, sorunlu takım, kesintideki hizmet, kritik olay ve sertifika bitişleri); her zaman renkli panel olarak çizilir, sıfır yeşil, sorun turuncu ya da kırmızıdır. **Renkli panel duvarı** düzeni hepsini tek tıkla küçük boyutta yerleştirir. Üç **zaman serisi kutusu** da eklenebilir (varsayılan düzende yoktur, Kutu ekle penceresinden alınır): **Alarm eğilimi** görebildiğiniz alarmların zaman içinde açılan ve kapanan sayısını çubuk grafikle gösterir — **24 saat** (saatlik) ya da **7 gün** (günlük, İstanbul günü) arasında geçilir, seçim bu tarayıcıda hatırlanır; sayılara tıklamak Alarm Geçmişi'ni aynı dönemle açar. **Favorilerin yanıt süresi** yıldızladığınız izlemelerin son 24 saatlik yanıt süresi mini grafiğini ve son değerini listeler (hata verenler önde; satır izlemenin ayrıntısını açar); ölçüm olmayan saat grafikte boşluktur, sıfır değildir. Alan adı kaydı izlemeleri yanıt süresi ölçmediği için listelenmez. **7 günlük erişilebilirlik** görebildiğiniz izlemelerin son 7 günde ölçülen erişilebilirliğini SLA hedefiyle karşılaştıran bir göstergedir: hedefte yeşil, hedefin en çok 1 puan altında turuncu, daha düşükse kırmızı, ölçüm yoksa gridir; orta ve geniş boyutta hedefin en çok altındaki izlemeleri de listeler ve renkli panel olarak çizilebilir. 7/24 izleme ekibinin üyeleri Kişisel Panom'da tüm kurumun verilerini görür; sayfa başlığının altındaki rozet görüş kapsamını söyler (**Tüm kurum (7/24 ekibi)** ya da **Takımlarınız**). Okunamayan ya da eski veri hiçbir zaman yeşil gösterilmez.
 
@@ -1406,7 +1439,7 @@ SHA-1 imza, RSA-1024 gibi güvensiz algoritma kullanan sertifikaları listeler: 
 
 **Durum İzleme**, **HTTP / Website**, **Port İzleme**, **DNS İzleme**, **Keyword İzleme**, **Ping İzleme**, **Sayfa Bütünlüğü**, **Sentetik İzleme** ve **Alan Adı İzleme** sekmelerinin her biri aynı düzeni izler; birini öğrendiğinizde hepsini bilirsiniz.
 
-Sayfanın üstünde o türe ait açıklama kutusu ve istatistik şeridi (toplam / çalışan / sorunlu / duraklatılmış) bulunur; istatistik kartına tıklamak listeyi o duruma filtreler. Altında durum, grup, takım ve serbest metin filtreleriyle daraltılabilen, sayfalanmış monitör listesi durur. Sağ üstte **+ Yeni Monitör** ve o türe özel **Rehber** butonu vardır.
+Sayfanın üstünde o türe ait açıklama kutusu ve istatistik şeridi (toplam / çalışan / sorunlu / duraklatılmış) bulunur; istatistik kartına tıklamak listeyi o duruma filtreler. Altında durum, grup, takım ve serbest metin filtreleriyle daraltılabilen, sayfalanmış monitör listesi durur. Sağ üstte **+ Yeni Monitör** ve o türe özel **Rehber** butonu vardır. Henüz hiç izleme yoksa liste yerine **İlk izlemeni ekle** ve **CSV'den aktar** (yazma yetkiniz varsa) ile **Kılavuzu oku** düğmeleri çıkar.
 
 HTTP / Website, Port, Ping, DNS, Keyword, Sayfa Bütünlüğü, Sayfa Hızı ve Sentetik izlemede her monitör kartının altında son 24 saatin yanıt süresi trendi ve son beş kontrol noktası, en altta da 30 günlük erişilebilirlik satırı (ör. `30 gün: %99.95 · hedef %99.9 ✓`) bulunur. Satırın sağındaki **1 gün · 7 gün · 15 gün · 30 gün** etiketleri o dönemde hata görülüp görülmediğini gösterir: hatasız dönem yeşil, hata görülen dönem ⚠ ikonuyla turuncu, erişilebilirliği hedefin altına düşen dönem ⚠ ikonuyla kırmızıdır; o dönemde hiç kontrol yoksa etiket soluktur. Etiketin üzerine gelince dönemin kontrol sayısı, hata sayısı ve erişilebilirlik yüzdesi, altında da hata görülen her saat dilimi o dilimde kaç hata alındığıyla listelenir (ör. `23.09 17:00–18:00 — 5 hata alındı`); en yeni altı dilim gösterilir, fazlası "+N saat dilimi daha" diye belirtilir. Port İzleme kartında izlenen uç nokta başlığın hemen altında durur: büyük `:port`, kontrol türüne göre renkli protokol rozeti (TCP, TLS, HTTP, Banner, UDP), HTTP türünde denetlenen yol ve bilinen portlarda hizmet adı (ör. 5432 → PostgreSQL). Ping İzleme kartında aynı yerde renkli **ICMP** rozeti (IPv6'da **ICMPv6**), seçilmişse IP sürümü (IPv4 / IPv6) ve kontrol başına gönderilen paket sayısı görünür.
 
@@ -1509,6 +1542,19 @@ Bütün izleme türlerinin her kontrolünü, elle yapılan "Şimdi kontrol et" �
 
 Kendi hesabınızın denetim izi: giriş/çıkışlarınız, başarısız girişler, parola değişiklikleriniz ve yaptığınız envanter işlemleri; sonuç (SUCCESS / FAILURE / BLOCKED), tarih aralığı ve olay tipi filtreleriyle. Hesabınızda şüpheli hareket olup olmadığını yöneticiye sormadan kendiniz görürsünüz. Aynı sayfada push tercihleriniz (susturma, seviye, izleme türleri, push dili, kendine test) ve **Push bildirimlerim** geçmişi de yer alır — bkz. §9.6.
 
+**Tercihlerim (2026-12-03).** Kullanıcı menüsündeki **Tercihlerim** (telefonda menü sayfasında, ayrıca komut paletinde) bu sayfanın tercih bölümünü açar. Bölümde tek yerde: **Görünüm** (yöneticinin açtığı temalar ve dil — dil bu tarayıcıda kalır), **Açılış sekmesi** ve **Telefonda açılacak sekme** (ekran 768 pikselden darken bu sekme açılır; boş bırakırsanız telefonda da genel açılış sekmesi kullanılır), **Sekme başlığı ve masaüstü bildirimi**, push tercihleri, kişisel sessiz saat ve susturma. Tema, açılış ve bildirim seçimleri hesabınıza kaydedilir, her cihazda aynı açılır. Bağlantıyla gelinen sayfa her zaman açılış sekmesinden önce gelir.
+
+**Sekme başlığı ve masaüstü bildirimi.** İkisi de varsayılan olarak KAPALIDIR. **Okunmamış bildirim sayısını sekme başlığında göster** açıkken tarayıcı sekmesinin başlığı bildirim kutunuzdaki okunmamış öğe sayısıyla başlar, ör. "(3) Sertifika Panosu · Site Monitor"; kapalıyken başlık değişmez. **Masaüstü bildirimi** açıkken, Site Monitor sekmesi arka plandayken (başka bir sekmeye ya da uygulamaya geçtiğinizde) seçtiğiniz seviyede (varsayılan: yalnız kritik) **yeni** bir alarm açılırsa işletim sisteminin bildirimi görünür. Anahtarı açtığınızda tarayıcı bir kez izin ister; izni reddederseniz bildirim açılmaz ve kart bunu söyler (izni tarayıcının site ayarlarından sonradan verebilirsiniz). Tarayıcı desteklemiyorsa ya da sayfa güvenli bağlantıyla açılmadıysa anahtar kapalı kalır ve kart nedenini yazar. Her alarm bir kez bildirilir (açık birden çok Site Monitor sekmesi aynı alarmı tekrarlamaz); sayfayı açtığınızda zaten açık olan alarmlar bildirilmez; bir Site Monitor sekmesi görünürken bildirim gösterilmez; kişisel push sessiz saatiniz masaüstü bildirimine de uygulanır (kritik alarmlar her zaman bildirilir). Aynı anda beşten fazla yeni alarm açıldıysa ilk dördü ayrı ayrı, kalanı tek bir özet bildirimde ("N yeni alarm daha") görünür; özete tıklamak açık alarmları açar. Bildirime tıklamak alarmı açar ve bildirim kutusunda okundu sayar. Tercih başka bir cihazda açıldıysa ama bu tarayıcı henüz izin vermediyse kart "izin ver" düğmesiyle bunu söyler. İşletim sisteminin "rahatsız etme" kipi bildirimleri yine gizleyebilir. Bu özellik push bildiriminin yerini almaz: sekme kapalıyken çalışmaz.
+
+**Kayıtlı görünümler.** Listelerin araç çubuğundaki **Görünümler** menüsü süzgeç ve sıralama durumunu adıyla kaydeder. **Varsayılan yap** ile bir görünümü listenin varsayılanı yaparsınız: listeye süzgeçsiz bir adresle geldiğinizde (menüden, açılış sekmesi olarak) o görünüm açılır; bağlantıyla (paylaşılan adres, e-posta, bildirim) gelinen görünüm her zaman önce gelir. **Bağlantıyı kopyala** o anki görünümün ya da kayıtlı bir görünümün adresini panoya alır; açan kişi aynı süzgeçleri görür (yetkisi gördüğü kayıtları belirler; sütun ve yoğunluk gibi kişisel seçimler bağlantıya girmez). Tüm Sertifikalar'ın hazır süzgeçleri, Envanter'in ve Denetim Logu'nun eski kayıtlı görünümleri artık aynı menüdedir: eski kayıtlarınız menüde görünür ve ilk yeni kaydınızda yeni yapıya kopyalanır (eski kayıt silinmez). Tercihleriniz henüz yüklenmediyse menü eski görünümleri yalnız uygulamak için gösterir.
+
+**Nöbetlerim (2026-12-03).** Nöbet çizelgesi olan bir takımda nöbet tutuyorsanız bu sayfadaki **Nöbetlerim** kartı önümüzdeki 60 gündeki kendi nöbet dilimlerinizi listeler: takım, başlangıç ve bitiş (İstanbul saatiyle); süren ve yer değiştirmeyle gelen dilimler işaretlidir. Yalnız sizin dilimleriniz görünür; başka kişinin nöbeti ya da iletişim bilgisi yer almaz.
+
+- **Takvime ekle (.ics)** dilimlerinizi Outlook ya da Google Takvim'e aktarılacak bir dosya olarak indirir.
+- **Nöbetim başlamadan haber ver** (varsayılan kapalı) açılırsa her diliminiz başlamadan seçtiğiniz süre önce (15 dakika – 8 saat) push ve / veya e-posta alırsınız. İleti nöbete ne kadar kaldığını ve takımın açık alarm sayısını söyler.
+- Hatırlatma birden çok pod çalışırken de bir kez gider; sistem bakımında gönderilmez.
+- Takımın haftalık nöbet bildirimi ve alarm yönlendirmesi bundan etkilenmez.
+
 ### 14.22 Denetim Logu
 
 Global admin ve AUDIT rolüne açık, sistem genelindeki denetim kayıtları ekranı. Özet panel (24 saat / 7 gün olay ve başarısız giriş sayıları, anomali sayısı), kullanıcı / olay tipi / sonuç / yalnız-anomaliler filtreleri ve tarih, olay tipi, kullanıcı, IP, coğrafi konum, kaynak, sonuç, tarayıcı kolonlu tablo. Satırı genişlettiğinizde alan bazında eski → yeni değer farkları görünür.
@@ -1530,6 +1576,8 @@ Eskalasyon Kişileri: kullanıcı, takım, org rolü, minimum alarm seviyesi (WA
 Alarm Eşikleri: Uyarı Günü (varsayılan 30), Yüksek Gün (15), Kritik Gün (7) ve Tekrar Bildirim Aralığı (24 saat) kartlarını satır içi düzenlersiniz.
 
 Takım Yönetimi: takımlar kart görünümünde listelenir — ad, e-posta, lider (PO), müdür ve org rol rozetli üyeler. Yeni takım eklerken ad, e-posta, isteğe bağlı lider ve açıklama girersiniz. PO atanınca lidersiz takımda otomatik lider olur (mevcut lider ezilmez); müdür ilişkisi kurulunca takıma otomatik MANAGER eskalasyon kontağı eklenir. Bağlı kaydı olan takım silinemez: alan adı, izleme, kişi, bildirim grubu, teknik hata raporu kanalı / şablonu ya da süren / yaklaşan bakım penceresi varsa silme penceresi bunları listeler; **Taşı** hepsini (kanalların raporları ve geçmişiyle birlikte) başka bir takıma taşır, ardından takım silinir. Takımın yönetici özeti ayarı ve gönderim geçmişi takımla birlikte silinir (2026-10-22). Lideri kaldırmak için düzenleme formunda "— Lider Seçin —" seçip kaydetmek yeter.
+
+**Takım çalışma kılavuzları (2026-12-03).** Takım menüsündeki **Çalışma kılavuzları** her izleme türü için (HTTP, Anahtar Kelime, Ping, … ve Sertifika) takımın varsayılan "alarm gelince ne yapılır" metnini tutar. Bir izlemenin kendi rehberi ("Rehber & Notlar") yoksa, takımın o türdeki alarm bildirimlerinin sonuna bu kılavuz eklenir. Önce izlemenin kendi rehberi, sonra sahip takımın (önce SY, sonra UG) kılavuzu kullanılır. Sertifika ve erişilebilirlik alarmları kılavuzu yalnız buradan alır. Kılavuzu takımın üyeleri ve yöneticisi yazar; erişim paylaşımı ve 7/24 ekibi yalnız okur. Metni boşaltıp kaydetmek kılavuzu siler. İki kişi aynı anda kaydederse ikincisine kimin, ne zaman kaydettiği gösterilir ve güncel metni yükleyebilir. İzlemenin "Rehber & Notlar" sekmesi devralınan kılavuzu **Takım kılavuzundan devralındı** etiketiyle salt okunur gösterir.
 
 Kullanıcı Yönetimi: kullanıcı adı, sicil, ad soyad, e-posta, kaynak (Yerel/LDAP), sistem ve org rolü, takım, müdür, aktiflik ve kilit durumu kolonlu tablo. Aksiyonlar: yeni kullanıcı ekleme, düzenleme (kullanıcı adı hariç; AD kullanıcılarının org rol/takım/müdür alanları da düzenlenebilir), parola değiştirme (yerel hesaplar), kalıcı kilidi açma, silme. LDAP kullanıcıları ilk girişte otomatik oluşur; elle atanmış ADMIN/AUDIT sistem rolünü provizyon düşürmez.
 
@@ -1590,6 +1638,10 @@ Global admin'e özel salt-okuma SQL konsolu: yalnız `SELECT` çalışır, yazma
 ### 14.29 Yardım
 
 Bu kılavuzun kendisi: sol tarafta başlıklardan otomatik üretilen içindekiler, sağda içerik. Kılavuz uygulamayla birlikte sürümlenir ve PDF olarak indirilebilir.
+
+- **Kılavuzda ara:** üstteki arama kutusu (sayfada `/` tuşu da odaklar) yazdığınız sözcüklerin hepsinin başlıkta ya da metinde geçtiği bölümleri, eşleşen yeri vurgulayarak listeler; Türkçe harf farkları (İ / ı, ş / s …) ve büyük-küçük harf önemsizdir. Bir sonuca tıklamak o bölüme gider; Esc ya da ✕ aramayı temizler.
+- **Görünüm:** **Tümü** (varsayılan), **Kullanıcı** (ürün, alarmlar, bildirimler, izleme türleri, roller, ekranlar, sözlük) ve **Yönetim ve operasyon** (mimari, şema, güvenlik, prosedürler, dağıtım, yapılandırma, sürüm) arasında geçer; arama seçili görünümde çalışır.
+- **Sayfa yardımı:** her ekranın sağ altındaki **?** düğmesi o ekranın kılavuz bölümünü yan panelde açar; bölümün altında o ekrana özgü **Sık sorulan sorular** yer alır.
 
 ---
 
@@ -1699,6 +1751,95 @@ Takımın nöbetçisinin her iş günü yaptığı kontroller — panolar, hata 
 | Klavye | Sayfada (yazı alanı dışında): `j` / `k` sonraki / önceki görev, `x` yapıldı ↔ bekliyor, `n` not, `p` sorun, `s` gerekçeyle atla, `o` bağlantıları aç, `Shift+D` bölümü tamamla, `c` günü tamamla, `[` / `]` önceki / sonraki gün, `t` bugün, `m` aylık takvim. `?` tüm kısayolları gösterir |
 | Ayarlar (yönetici) | Ayarlar → Platform → Nöbet rutinleri: modülü gören takımlar, kurum geneli bildirim anahtarları (nöbetçiye hatırlatma push'u, tamamlama bildirimi, devir özeti) ve takımların rutin özeti (kurulu mu, silindi mi, etkin görev, bugün, son 30 gün tamamlanma). Yalnız global yönetici değiştirir; kapsamlı müdür salt okunur görür. "Silinen rutinler" listesi silinen rutinleri (kim, ne zaman) gösterir; takım yöneticisi ya da global yönetici buradan da geri getirebilir |
 | Saklama | Gün kayıtları, notlar, sorunlar ve geçmiş **Ayarlar → Saklama**'daki süre kadar tutulur (varsayılan 730 gün; bkz. §15.8) |
+
+### 14.34 Kişisel Panom
+
+Herkesin kendi panosu (`?tab=mydash`): hangi bilgileri ilk bakışta görmek istediğinizi siz seçersiniz. Yerleşim hesabınıza kaydedilir; başka bir tarayıcıdan girseniz de aynı pano açılır.
+
+| Öğe | İçerik |
+|---|---|
+| Kutular | **Kutu ekle** ile katalogdan seçilir: açık alarmlar, izleme sağlığı, yaklaşan sertifika bitişleri, durum sayfası servisleri, alarm fırtınaları, nöbetçi, son etkinlik, bakım pencereleri, açık olaylar, veri kalitesi, 7/24 ışığı ve aranmayı bekleyen alarmlar, renkli paneller, zaman serileri (alarm eğilimi, favorilerin yanıt süresi, haftalık erişilebilirlik) ve daha fazlası. Her kutu yalnız sizin görme yetkiniz olan veriyi gösterir; yetkiniz olmayan kutu katalogda çıkmaz |
+| Düzenleme | **Düzenle**: kutuları sürükleyip bırakarak ya da ok düğmeleriyle sıralayın, boyutu K / O / G ile seçin, istemediğinizi kaldırın; değişiklik hemen kaydedilir. **Varsayılana dön** onay sorup varsayılan yerleşimi geri getirir |
+| Hazır düzenler | "7/24 komuta düzeni" (ışık, aranmayı bekleyenler, bakım, açık olaylar) ve "Renkli panel duvarı" kutu ekleme penceresinden tek tıkla uygulanır; göremediğiniz kutular atlanır |
+| Renkli paneller | Bir kutu tek bir büyük sayı ve renk olarak da gösterilebilir: sorun kırmızı, uyarı turuncu, temiz yeşil. Okunamayan ya da bilinmeyen değer hiçbir zaman yeşil boyanmaz, gri kalır |
+| Tıklayarak gitmek | Sayılar, satırlar ve kutucuklar süzülmüş ilgili ekranı açar (ör. kritik alarm sayısı Alarm Geçmişi'ni kritik süzgeçle). Düzenleme ve TV modunda tıklama gezinmez |
+| TV modu | Duvar ekranı için tam ekran görünüm: saat, sayfa sayfa dönen kutular (15 / 30 / 60 / 120 sn ya da durdurulmuş), ← → ve Boşluk ile gezinme, Esc ile çıkış, yoğunluk (rahat / sıkı / yoğun) ve "Renkli paneller" anahtarı. TV modu açıkken hareketsizlik nedeniyle oturum kapatılmaz; destekleyen tarayıcıda ekran uykuya geçmez |
+| Yenileme | Kutular dakikada bir kendini yeniler; okuma başarısız olursa son veri "güncellenemedi" notuyla kalır |
+
+### 14.35 İzleme Panosu
+
+Yetkinizdeki bütün izleme türlerinin (HTTP, Ping, Port, DNS, Keyword, Sayfa Bütünlüğü, Sayfa Hızı, Alan Adı, Sentetik, DB sorgu, Nabız) tek ekranda özeti (`?tab=monitoring`). Her izlemenin durumu son kontrolünden ve açık alarmından gelir.
+
+| Öğe | İçerik |
+|---|---|
+| Durumlar | Sağlıklı, sorunlu (açık alarm ya da başarısız son kontrol), gecikmiş (aralığının üç katı — en az 10 dakika — süredir kontrol edilmedi), duraklatılmış. Envanterde pasif olan bir sunucunun türetilmiş Port / DNS izlemesi duraklatılmış sayılır, gecikmiş değil |
+| Bölümler | Temel sayılar, filo sağlığı, takım sağlığı ve izleme türleri katlanır bölümlerdir; ilk açılışta yalnız temel sayılar açıktır, "Tümünü aç / kapat" hepsini birden yönetir, kapalı başlık özet çiplerini gösterir |
+| Kutucuklar | Bir sayı kutucuğu özet penceresi açar; penceredeki "Listede süz" aşağıdaki izleme listesini o duruma göre süzer |
+| Liste | Arama, takım, tür ve durum süzgeçleri; satır ilgili izleme sayfasında izlemeyi açar. **Favoriler** görünümü yalnız yıldızladığınız izlemeleri gösterir (yıldız her izleme kartının ve ayrıntı penceresinin başlığında) |
+| Okunamayan veri | Bir türün listesi, kontrolleri ya da alarmlar okunamazsa sayfanın üstünde uyarı şeridi ve "Tekrar dene" çıkar; o değerler "—" gösterilir ve "Tüm izlemeler sağlıklı" denmez |
+| Yenile | Veriler 30 saniyelik özetten gelir; **Yenile** hemen yeniden hesaplatır (en çok 5 saniyede bir) |
+
+### 14.36 Durum Sayfası
+
+Servislerin durumunu tek bakışta özetleyen iç durum sayfası (`?tab=status`). Yalnız oturum açmış kullanıcılara açıktır, dışarıya yayınlanmaz.
+
+| Öğe | İçerik |
+|---|---|
+| Servisler | Takım × grup adına göre birleştirilmiş servisler ve durumları: çalışıyor, düşük performans, kısmi kesinti, büyük kesinti, bakımda, veri yok. Bir iş kuralı alarmı (DB sorgu eşiği, nabız, içerik değişikliği) servisi en çok "düşük performans" yapar, kesinti saymaz |
+| Olaylar | Süren ve son çözülen olaylar; olay kayıtlarının okuma kuralıyla gösterilir |
+| Bakım | Süren ve yaklaşan bakım pencereleri |
+| Erişilebilirlik | Servis başına son 7 günün erişilebilirlik yüzdesi |
+| Başka takımlar | Görme yetkiniz olmayan olay ve bakımlar ad ya da ayrıntı olmadan yalnız sayı olarak ("başka takımlara ait N kayıt") görünür |
+| Okunamayan bölüm | Olay ya da bakım bölümü okunamazsa "okunamadı" yazar; hiçbir zaman "yok" denmez |
+
+### 14.37 Alarm Fırtınası
+
+Bir takımın çok sayıda izlemesi kısa sürede aynı anda düştüğünde (ör. ağ ya da veri merkezi sorunu) her alarm için ayrı e-posta yağmaz: takım için bir **fırtına** açılır ve tek bir toplu bildirim gider. Bu ekran (`?tab=storms`) süren ve geçmiş fırtınaları gösterir.
+
+| Öğe | İçerik |
+|---|---|
+| Ne zaman açılır | Takımın penceredeki farklı hedef sayısı eşiği aştığında: sabit bir sayı ya da takımın etkin izlemelerinin yüzdesi (yüzde kipinde en az 3 hedef). Eşik ve pencere Ayarlar → Alarm Fırtınası'ndadır. Fırtınalar takım kapsamlıdır: başka takımın alarmı sizin fırtınanıza girmez |
+| Bildirimler | Fırtınanın açılışı, günlük hatırlatması ve bitişi toplu bildirilir; her üyenin "bildirim fırtınaya devredildi" izi alarmın bildirim geçmişinde durur — sessiz bildirim yoktur. Push varsayılan olarak fırtınaya devredilir; yönetici "push tek tek gitsin" seçeneğini açabilir |
+| Mühürlenme ve bitiş | Sessiz pencere (varsayılan 5 dakika) boyunca yeni üye gelmezse fırtına mühürlenir: yeni alarmlar ayrı bildirilir. Düşük hedef sayısı eşiğin altına inince ya da mühürlenen fırtına sessiz kaldığında fırtına kapanır; toplu postada duyurulan üyeler bildirilmiş sayılır, duyurulmamışlar ayrı bildirim alır |
+| Ekran | Süren fırtınalar (takım, eşik, üye sayısı, kök neden), geçmiş ve analiz; süzgeçler adres çubuğunda `sf_` önekiyle paylaşılır. "Fırtına ayarları" bağlantısı yalnız yöneticide görünür |
+
+### 14.38 Veri Kalitesi
+
+Takımların kayıtlarının ne kadar eksiksiz olduğunu 0–100 arası bir puanla ve düzeltme listesiyle gösterir (`?tab=dataquality`). Bilinmeyen alarm alıcısı, eksik iletişim ya da yanlış katman gibi açıklar kesinti anında fark edilmesin diye önceden kapatılır.
+
+| Öğe | İçerik |
+|---|---|
+| Kurallar | Sahipsiz kayıt (takımı olmayan, silinmiş ya da pasif takıma bağlı envanter ve izleme), takım e-postası ya da eskalasyon kişisi eksikliği, katman çelişkisi (ör. test adlı bir kayıt Tier 1–2'de), 7/24 ekibine bildirilmeyen kritik envanter, hiç kontrol edilmemiş, bayat ya da sürekli hata veren kayıtlar. Her kuralın önemi (yüksek / orta / düşük) puana ağırlığını belirler |
+| Puan | Kural başına "sağlam kayıt oranı"nın ağırlıklı ortalaması; takım büyüklüğünden bağımsızdır. Bantlar: 90 ve üstü, 75–89, 50–74, 50'nin altı. Uygulanacak kural yoksa puan "veri yok" olur, sıfır değil |
+| Ekran | Kurum kartı (puan, 7 günlük değişim, son 30 günün eğilimi, bant dağılımı), en çok puan kaybettiren kurallar, takım sıralaması (arama, sıralama, bant kutucukları) |
+| Düzeltme listesi | Bir takıma tıklayınca kural kural gruplanmış eksik kayıtlar açılır (en çok puan kaybettirenler önce); her satırdaki "Düzelt" ilgili kaydı ya da ekranı açar — yazma yetkiniz yoksa "Görüntüle" olur |
+| Kim görür | İzlemeleri okuyabildiğiniz takımlar; "Sahipsiz" grubu yalnız kurumun tamamını görenlere çıkar |
+| Güncellik | Puanlar en çok bir dakikalık özetten gelir; günlük eğilim her gün bir önceki günün sonunu yansıtır |
+
+### 14.39 Yönetici Özeti
+
+Kurumun ya da bir takımın geçen ayını tek sayfada özetler (`?tab=executive`): erişilebilirlik, alarm gürültüsü, yaklaşan bitişler, yenilemeler, TLS notu, kriptografik hazırlık ve veri kalitesi.
+
+| Öğe | İçerik |
+|---|---|
+| Kim görür | Kurum özeti global yönetici ve denetçi (AUDIT) içindir; kapsamlı yönetici (müdür) yönettiği takımların özetini görür. Kapsam seçicisi kurum ile takımlar arasında geçiş yapar |
+| Ay | Son 24 ay seçilebilir. Bir ay, bir sonraki ayın 1'i saat 06:00'dan sonra kesinleşir (gece toparlama işi biter). Gönderilmiş bir ay gönderildiği andaki haliyle gösterilir; "Canlı hesapla" güncel verilerle yeniden hesaplar |
+| Bölümler | Her bölüm bir karar (iyi / dikkat / kritik), kısa sayılar ve tablolar verir. Okunamayan bölüm "hesaplanamadı" der, temiz görünmez. "Ölçülen erişilebilirlik" kontrol sayısına göre ağırlıklı ölçümdür, sözleşmeli bir hizmet seviyesi değildir |
+| PDF | Özet tek tıkla PDF olarak indirilir |
+| Alıcılar ve gönderim | Yöneticiler için ikinci sekme: kurum özeti ve her takım özeti için ayrı alıcı ayarı (takım müdürü, takım yöneticileri, seçilen üyeler, ek adresler). Gönderim isteğe bağlıdır ve varsayılan kapalıdır; açıksa özet her ayın ilk günü sabah gönderilir, kaçırılırsa saatlik telafi işi tamamlar. Test postası yalnız hesabınızdaki adrese gider ve aylık gönderim sayılmaz |
+
+### 14.40 Manuel Sertifikalar
+
+Ağ üzerinden okunamayan sertifikalar — uygulama sunucusundaki bir JKS deposu, bir tedarikçinin gönderdiği PEM dosyası — bu ekranda (`?tab=manualcerts`) yüklenen dosyadan izlenir. Bitiş yaklaşınca, ağdan okunan sertifikalarla aynı eşik ve alarm kurallarıyla uyarı gelir.
+
+| Öğe | İçerik |
+|---|---|
+| Gizlilik | Özel anahtarlar ve depo parolaları tarayıcıdan **hiç çıkmaz**: dosya tarayıcıda açılır, yalnız açık sertifikalar sunucuya gönderilir. Özel anahtar içeren bir dosyanın anahtarı yerelde kalır ve size söylenir |
+| Biçimler | PEM, DER, PKCS#7, ZIP içinde sertifikalar, PKCS#12 (.p12 / .pfx), JKS ve JCEKS. BKS desteklenmez; ekran keytool ile dönüştürme komutunu verir |
+| Sihirbaz | Dosya → inceleme → izle ya da yenile → sonuç. Bir zincir (sertifika + ara + kök) tek kayıt olarak izlenir; aynı konuya sahip mevcut bir kaydı yenilemek önerilir. Yükleme ilerlemesi adım adım görünür, istenirse vazgeçilir |
+| Sürümler | Yenileme yeni bir sürüm ekler; eski sürümler listelenir, görüntülenir ve silinebilir (güncel sürüm silinemez). Hiyerarşi görünümü kök → ara → sertifika sırasını tarayıcıdaki gibi gösterir |
+| Değerlendirme | Saatlik taramadan sonra çevrimdışı değerlendirilir; "Yeniden değerlendir" hemen yapar (yeni alarm açmaz, yalnız iyileşeni kapatabilir). Ağa bağlanmadığı için ana bilgisayar adı uyuşmazlığı alarmı ve tanılama yoktur |
+| Silme | Kalıcıdır; onay penceresi silinecek kaydı ve sürümlerini adıyla söyler |
 
 ---
 

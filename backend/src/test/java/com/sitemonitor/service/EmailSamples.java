@@ -120,6 +120,7 @@ final class EmailSamples {
         loginCode();
         alertForward();
         oncallWeekly();
+        oncallStartReminder();
         oncallRoutine();
         intermediateExpiry();
         userLifecycle();
@@ -263,6 +264,20 @@ final class EmailSamples {
                 tr.html(), tr.text(), "ok");
         var en = com.sitemonitor.service.mail.OnCallWeeklyNoticeMail.build(info, true);
         add("reminder-oncall-weekly-en", "reminder", com.sitemonitor.service.mail.OnCallWeeklyNoticeMail.subject(info.teamName(), from, true),
+                en.html(), en.text(), "ok");
+    }
+
+    /** Kişisel nöbet başlangıç hatırlatması (İ3 §12, 2026-12-03): uzun takım adı, açık alarm sayısı; TR + EN. */
+    private void oncallStartReminder() {
+        var info = new com.sitemonitor.service.mail.OnCallStartReminderMail.Info(
+                "Ayşegül Nur Karaosmanoğlu-Yıldırımtekin (Teknoloji Servis Yönetimi Bölüm Başkanı)",
+                "Dijital Kanallar Mobil Bankacılık Uygulama Geliştirme (" + TR + ")",
+                java.time.Instant.parse("2026-12-07T06:00:00Z"), java.time.Instant.parse("2026-12-14T06:00:00Z"), 60, 3L, BASE);
+        var tr = com.sitemonitor.service.mail.OnCallStartReminderMail.build(info, false);
+        add("reminder-oncall-start", "reminder", com.sitemonitor.service.mail.OnCallStartReminderMail.subject(info, false),
+                tr.html(), tr.text(), "ok");
+        var en = com.sitemonitor.service.mail.OnCallStartReminderMail.build(info, true);
+        add("reminder-oncall-start-en", "reminder", com.sitemonitor.service.mail.OnCallStartReminderMail.subject(info, true),
                 en.html(), en.text(), "ok");
     }
 

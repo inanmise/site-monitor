@@ -280,6 +280,7 @@ public final class AuditEventCatalog {
             "NOTIFICATION_GROUP_REASSIGN",
             "NOTIFICATION_GROUP_TEST",    // bildirim grubuna test postası (adres sayıları + sonuç sınıfları; Y2, 2026-12-03)
             "NOTIFICATION_GROUP_UPDATE",
+            "NOTIFICATION_GROUP_WEBHOOK_SAVE",   // grubun Teams / Slack kanalı eklendi / değişti / kaldırıldı (İ3 §9, 2026-12-03)
             "PAGE_DIAGNOSTICS_RUN",       // Sayfa Bütünlüğü izlemesinde uçtan uca tanılama çalıştırıldı (2026-10-05)
             "PAGE_RESOURCE_BUDGET_SAVE",  // Sayfa Bütünlüğü izlemesinin kaynak analizi bütçesi kaydedildi (2026-11, F1)
             "PAGE_RESOURCE_IMAGE_DOWNLOAD", // kaynak analizinin bulduğu bir görsel sunucu üzerinden indirildi (2026-11-14)
@@ -360,6 +361,7 @@ public final class AuditEventCatalog {
             "TEAM_MEMBER_ADD",
             "TEAM_MEMBER_REMOVE",
             "TEAM_DELETE",
+            "TEAM_GUIDE_SAVE",            // takım × izleme ailesi çalışma kılavuzu kaydedildi / silindi (İ3 §13, 2026-12-03) — metin yok
             "TEAM_UPDATE",
             "TEAM_EMAIL_TEST",            // takım e-posta adresine test postası (Y2, 2026-12-03)
             "TEAM_BULK_UPDATE",
@@ -403,6 +405,7 @@ public final class AuditEventCatalog {
             "USER_AD_SYNC_DEACTIVATE",    // gece AD eşitlemesi: AD'de kapalı / bulunamayan / süresi dolmuş hesabı pasife aldı (sistem; Y2)
             "USER_AD_SYNC_ABORT",         // gece AD eşitlemesi eşik aşıldığı için durdu — hiçbir hesap değişmedi (sistem; Y2)
             "USER_AD_SYNC_RUN",           // yönetici gece AD eşitlemesini elle başlattı (Y2)
+            "USER_ONCALL_REMINDER_SAVE",  // kişisel nöbet başlangıç hatırlatması tercihi (İ3 §12, 2026-12-03)
             "USER_FIELD_UNLOCK",          // global yönetici: LDAP alan kilidini kaldır (2026-09-30)
             "USER_LDAP_RESYNC",           // yönetici: kullanıcıyı AD'den yeniden eşitle (2026-09-26)
             "USER_PROVISION_FROM_AD",     // yönetici: AD'den kullanıcı çek (giriş olmadan ekle, 2026-11-11)

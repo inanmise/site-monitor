@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Search, ListFilter, SlidersHorizontal, Columns3, Rows3, Bookmark, Link2, Users, Table2, X, Layers, ShieldCheck, Server, FolderOpen, Tag } from 'lucide-react'
+import { Search, ListFilter, SlidersHorizontal, Columns3, Rows3, Users, Table2, X, Layers, ShieldCheck, Server, FolderOpen, Tag } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import TeamScopeSwitch from '../ui/TeamScopeSwitch.jsx'
 import SegmentedControl from '../ui/SegmentedControl.jsx'
@@ -9,7 +9,6 @@ import { INVENTORY_COLUMNS, EMPTY_FILTERS, hasActiveFilter, defaultCols, activeF
 import InventoryFilterSheet from './InventoryFilterSheet.jsx'
 import { Button } from '@/components/shadcn/button'
 import { Badge } from '@/components/shadcn/badge'
-import { Input } from '@/components/shadcn/input'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '@/components/shadcn/input-group'
 import { Checkbox } from '@/components/shadcn/checkbox'
 import { Label } from '@/components/shadcn/label'
@@ -55,13 +54,11 @@ export default function InventoryToolbar({
   scope = 'mine', onScope = null, visibleToAll = false,   // "Takımlarım | Tüm takımlar" (org geneli görünürlük, 2026-09-26)
   colFilters = false, onColFilters = null,   // kolon süzgeç satırı anahtarı (2026-09-22)
   tableMode = true,   // false → kart listesi (telefon / dar kap): sütun, yoğunluk ve kolon süzgeci düğmeleri çizilmez
-  cols, onCols, sort, onSort, density, onDensity, view, onView, savedViews = [], onSaveView, onApplyView, onDeleteView, onCopyLink,
+  cols, onCols, sort, onSort, density, onDensity, view, onView, viewsMenu = null,
 }) {
   const t = useT()
   const [sheetOpen, setSheetOpen] = useState(false)
   const [colsOpen, setColsOpen] = useState(false)
-  const [viewsOpen, setViewsOpen] = useState(false)
-  const [viewName, setViewName] = useState('')
   const [qDraft, setQDraft] = useState(filters.q || '')
   const idBase = useId()
 
@@ -85,7 +82,6 @@ export default function InventoryToolbar({
   const chips = useMemo(() => activeFilterChips(filters), [filters])
   const teamName = (id) => teams.find((tm) => String(tm.id) === String(id))?.name ?? id
   const count = (kind, key) => facets?.[kind]?.[key]
-  const saveView = () => { onSaveView(viewName.trim()); setViewName('') }
 
   // Faset seçenekleri (sayaçlı) — durum süzgecinden geçmiş satırlardan
   const teamOpts = teams.map((tm) => ({ value: String(tm.id), label: tm.name, count: count('team', String(tm.id)) ?? 0 }))
@@ -172,7 +168,7 @@ export default function InventoryToolbar({
 
         {/* Sütun seçici — shadcn Popover + Checkbox (yalnız tablo görünümü, md+) */}
         {view === 'table' && tableMode && (
-          <Popover open={colsOpen} onOpenChange={(o) => { setColsOpen(o); if (o) setViewsOpen(false) }}>
+          <Popover open={colsOpen} onOpenChange={setColsOpen}>
             <PopoverTrigger asChild>
               <Button type="button" variant="outline" size="sm" className="hidden h-8 md:inline-flex">
                 <Columns3 aria-hidden="true" /> {t('tbl.columns')} ({cols.length}/{INVENTORY_COLUMNS.length})
@@ -196,35 +192,8 @@ export default function InventoryToolbar({
           </Popover>
         )}
 
-        {/* Kayıtlı görünümler + bağlantı — shadcn Popover; kayıttan sonra açık kalır (hemen uygulanabilsin) */}
-        <Popover open={viewsOpen} onOpenChange={(o) => { setViewsOpen(o); if (o) setColsOpen(false) }}>
-          <PopoverTrigger asChild>
-            <Button type="button" variant="outline" size="sm" className="h-8 pointer-coarse:h-10 max-md:h-10">
-              <Bookmark aria-hidden="true" /> {t('inv.views')}{savedViews.length ? ` (${savedViews.length})` : ''}
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="end" collisionPadding={8} aria-label={t('inv.views')}
-            className="z-(--z-menu) flex w-72 max-w-[calc(100vw-2rem)] flex-col gap-1.5 p-2">
-            {savedViews.length === 0 && <span className="px-1 text-xs text-muted-foreground">{t('inv.viewsEmpty')}</span>}
-            {savedViews.map((v) => (
-              <div key={v.name} className="flex items-center gap-1">
-                <Button type="button" variant="ghost" size="sm" className="h-8 min-w-0 flex-1 justify-start truncate px-1.5 font-normal"
-                  onClick={() => { onApplyView(v); setViewsOpen(false) }}>{v.name}</Button>
-                <Button type="button" variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive"
-                  onClick={() => onDeleteView(v.name)} aria-label={t('inv.viewDeleteFor', v.name)}>
-                  <X aria-hidden="true" className="size-3" />
-                </Button>
-              </div>
-            ))}
-            <div className="mt-1 flex gap-1.5">
-              <Input className="h-8 min-w-0 flex-1" value={viewName} onChange={(e) => setViewName(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter' && viewName.trim()) saveView() }}
-                placeholder={t('inv.viewName')} aria-label={t('inv.viewName')} maxLength={40} />
-              <Button type="button" size="sm" disabled={!viewName.trim()} onClick={saveView}>{t('inv.viewSave')}</Button>
-            </div>
-            <Button type="button" variant="secondary" size="sm" onClick={() => { onCopyLink(); setViewsOpen(false) }}><Link2 aria-hidden="true" /> {t('inv.copyLink')}</Button>
-          </PopoverContent>
-        </Popover>
+        {/* Kayıtlı görünümler + bağlantı (D2 2026-12-03): ortak "Görünümler" menüsü (varsayılan görünüm, bağlantıyı kopyala) */}
+        {viewsMenu}
       </div>
 
       {/* Sayaç + etkin süzgeç çipleri */}

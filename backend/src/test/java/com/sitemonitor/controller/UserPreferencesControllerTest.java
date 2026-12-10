@@ -93,6 +93,17 @@ class UserPreferencesControllerTest {
     }
 
     @Test
+    @DisplayName("D2: telefonda açılış sekmesi açık bir seçimdir — denetlenir, değer tırnak içinde")
+    void landingTabPhoneAudited() {
+        Map<String, Object> prefs = new LinkedHashMap<>();
+        prefs.put("landingTabPhone", "alerthistory");
+        when(svc.merge(eq(42L), any())).thenReturn(new UserPreferencesService.Result(prefs, Set.of("landingTabPhone"), "t"));
+        c.put(Map.of("landingTabPhone", "alerthistory"), session(42L, "ayse"));
+        verify(audit).recordAction(eq("USER_PREFERENCES_UPDATE"), any(jakarta.servlet.http.HttpSession.class),
+                eq("USER"), eq("42"), contains("landingTabPhone"), eq("{\"landingTabPhone\":\"alerthistory\"}"));
+    }
+
+    @Test
     @DisplayName("yalnız local aynası değişince denetim YAZILMAZ (gürültü)")
     void localMirrorNotAudited() {
         when(svc.merge(eq(42L), any())).thenReturn(new UserPreferencesService.Result(Map.of("local", Map.of("sidebar-open", "false")), Set.of("local"), "t"));

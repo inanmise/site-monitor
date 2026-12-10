@@ -75,4 +75,23 @@ public class NotificationGroup {
 
     @Column(name = "updated_by_name", length = 200)
     private String updatedByName;
+
+    // ── Takım sohbet kanalı (İ3 §9, 2026-12-03) ────────────────────────────────────────────────────
+    // Grubun e-postası gittiği her yerde aynı gruptaki Teams / Slack kanalına da gönderilir. Adres bir KİMLİK BİLGİSİDİR
+    // (Slack / Workflows URL'si kanala yazma yetkisi taşır): SecretCipher ile şifreli saklanır, hiçbir API döndürmez,
+    // günlüğe yazılmaz. Üç sütun da YALNIZ hedefli UPDATE ile yazılır (insertable / updatable = false) — grubun ad / adres
+    // düzenlemesi kanalı ezmez. Boşsa davranış bayt bayt aynı.
+
+    /** Şifreli webhook adresi ({@code enc:v1:…}); null = kanal yok. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "webhook_url_enc", columnDefinition = "TEXT", insertable = false, updatable = false)
+    private String webhookUrlEnc;
+
+    /** {@code WebhookService.TYPES}: TEAMS | TEAMS_WORKFLOW | SLACK. */
+    @Column(name = "webhook_type", length = 30, insertable = false, updatable = false)
+    private String webhookType;
+
+    /** Ekranda gösterilen YALNIZ ana makine adı (ör. {@code hooks.slack.com}) — yol / gizli kısım asla. */
+    @Column(name = "webhook_host", length = 255, insertable = false, updatable = false)
+    private String webhookHost;
 }

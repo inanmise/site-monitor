@@ -159,6 +159,79 @@ class QuietDigestServiceTest {
     }
 
     @Test
+    @DisplayName("İ3 §9: postanın gittiği grubun kanalına kısa özet (hedef + tür, adres yok) ve alarm başına kanal satırı; kanal yoksa hiçbir şey")
+    void digest_groupChannel() {
+        NotificationGroupService groups = mock(NotificationGroupService.class);
+        WebhookService webhooks = mock(WebhookService.class);
+        service.setGroupWebhook(groups, webhooks);
+        event(1, "WARNING", false);
+        event(2, "WARNING", true);
+        item(10, 1);
+        item(11, 2);
+        String url = "https://hooks.slack.com/services/T/B/GIZLI";
+        when(groups.anyWebhookConfigured()).thenReturn(true);
+        when(groups.webhookFor(TEAM, null)).thenReturn(
+                new NotificationGroupService.GroupWebhook(5L, "Ödeme-Nöbet", TEAM, url, "SLACK", List.of("team@x.com")));
+        when(webhooks.send(any(), any(), any(), any(), any())).thenReturn("SENT");
+
+        service.run(AFTER);
+
+        ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
+        verify(webhooks, times(1)).send(eq("SLACK"), eq(url), anyString(), text.capture(), eq("WARNING"));
+        assertThat(text.getValue()).contains("Sessiz saat özeti — Ödeme: 2 alarm, 1 açık.").contains("svc1.example.com");
+        List<NotificationLog> channel = logs.stream()
+                .filter(l -> l.getRecipientName().startsWith(EscalationService.GROUP_WEBHOOK_NAME_PREFIX)).toList();
+        assertThat(channel).hasSize(2).allSatisfy(l -> {
+            assertThat(l.getWebhookStatus()).isEqualTo("SENT");
+            assertThat(l.getEmailStatus()).isEqualTo("SKIPPED");
+            assertThat(l.getRecipientEmail()).isEmpty();
+            assertThat(l.getTrigger()).isEqualTo(EscalationService.TRIGGER_QUIET_DIGEST);
+        });
+        assertThat(logs).allSatisfy(l -> assertThat(String.valueOf(l.getMessage()) + l.getWebhookStatus()).doesNotContain("GIZLI"));
+    }
+
+    @Test
+    @DisplayName("İ3 inceleme #13: posta GİTMEDİYSE (FAILED / SKIPPED) kanal da gitmez; 421 kuyruğu (QUEUED_RETRY) gitmiş sayılır")
+    void digest_groupChannel_onlyWhenMailDelivered() {
+        NotificationGroupService groups = mock(NotificationGroupService.class);
+        WebhookService webhooks = mock(WebhookService.class);
+        service.setGroupWebhook(groups, webhooks);
+        when(groups.anyWebhookConfigured()).thenReturn(true);
+        when(groups.webhookFor(TEAM, null)).thenReturn(new NotificationGroupService.GroupWebhook(5L, "Ödeme-Nöbet", TEAM,
+                "https://hooks.slack.com/services/T/B/GIZLI", "SLACK", List.of("team@x.com")));
+        when(webhooks.send(any(), any(), any(), any(), any())).thenReturn("SENT");
+        when(emailService.sendHtml(any(String[].class), any(), anyString(), anyString(), any())).thenReturn("FAILED: 550 mailbox");
+        event(1, "WARNING", false);
+        item(10, 1);
+
+        service.run(AFTER);
+
+        verifyNoInteractions(webhooks);
+        assertThat(logs).noneMatch(l -> l.getRecipientName().startsWith(EscalationService.GROUP_WEBHOOK_NAME_PREFIX));
+
+        // 421 kuyruğu: posta teslim sürecinde → kanal gider
+        assertThat(EscalationService.mailDelivered("QUEUED_RETRY: 421")).isTrue();
+        assertThat(EscalationService.mailDelivered("SKIPPED: alıcı yok")).isFalse();
+        assertThat(EscalationService.mailDelivered("FAILED: x")).isFalse();
+    }
+
+    @Test
+    @DisplayName("İ3 §9: kapı kapalı → kanal sorulmaz, özet bugünkü gibi (kanal satırı yok)")
+    void digest_groupChannel_gateOff() {
+        NotificationGroupService groups = mock(NotificationGroupService.class);
+        WebhookService webhooks = mock(WebhookService.class);
+        service.setGroupWebhook(groups, webhooks);
+        event(1, "WARNING", false);
+        item(10, 1);
+
+        service.run(AFTER);
+
+        verify(groups, never()).webhookFor(any(), any());
+        verifyNoInteractions(webhooks);
+        assertThat(logs).hasSize(1);
+    }
+
+    @Test
     @DisplayName("Tam bir kez: ikinci tur (ya da ikinci pod) aynı kayıtları göndermez")
     void secondRun_doesNotResend() {
         event(1, "WARNING", false);

@@ -41,6 +41,7 @@ import useFailureRows, { failurePanelId, failureRowKey } from './checks/useFailu
 import { isHealthy } from './checks/checkFailureModel.js'
 import { LoadingBlock, Spinner } from './ui/Progress.jsx'
 import StatusBlock from './ui/StatusBlock.jsx'
+import MonitorEmptyState from './monitoring/MonitorEmptyState.jsx'
 import SimpleTooltip from './ui/SimpleTooltip.jsx'
 const ResponseTimeChart = lazy(() => import('./ResponseTimeChart.jsx'))
 import MonitorStatsSection from './MonitorStatsSection.jsx'
@@ -1118,7 +1119,7 @@ export default function PageMonitorPage({ systemRole, teamId, teamName, myTeams 
           {String(loadError)}
         </AlertBanner>
       ) : monitors.length === 0 ? (
-        <StatusBlock tone="neutral" icon={Inbox} title={canWrite ? t('page.noMonitorsAdmin') : t('page.noMonitors')} description={canWrite ? t('empty.hintMonitorsAdmin') : t('empty.hintMonitors')} />
+        <MonitorEmptyState type="page" canWrite={canWrite} onNew={openNew} onImported={load} title={canWrite ? t('page.noMonitorsAdmin') : t('page.noMonitors')} description={canWrite ? t('empty.hintMonitorsAdmin') : t('empty.hintMonitors')} />
       ) : (
         <>
         <BulkActionBar selected={bulkSel} items={pager.pageItems.filter(canManageRow)} teams={teams} canDelete={canDeleteRow} nocType="PAGE"
@@ -1385,7 +1386,7 @@ export default function PageMonitorPage({ systemRole, teamId, teamName, myTeams 
 
             <TabsContent value="notes">
               <Suspense fallback={<LoadingBlock label={t('modal.loading')} className="upt-modal-loading" />}>
-                <MonitorNotes type="PAGE" target={selected.url}
+                <MonitorNotes type="PAGE" target={selected.url} teamId={selected.team_id}
                   // Yalnız paylaşımla görülen izlemede not / rehber yazmak DÜZENLEME ister (2026-10-12); diğerinde varsayılan
                   canManage={canManageRow(selected)} />
               </Suspense>

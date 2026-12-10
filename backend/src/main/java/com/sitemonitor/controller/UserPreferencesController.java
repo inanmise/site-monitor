@@ -27,7 +27,8 @@ import java.util.Set;
  *       birleşir (bkz. {@link UserPreferencesService}). Bilinmeyen anahtar / sınır aşımı 400 (mesaj arayüz dilinde).</li>
  * </ul>
  *
- * <p><b>Denetim:</b> yalnız kullanıcının AÇIK seçimleri ({@code favorites}, {@code landingTab}, {@code savedViews})
+ * <p><b>Denetim:</b> yalnız kullanıcının AÇIK seçimleri ({@code favorites}, {@code landingTab}, {@code landingTabPhone},
+ * {@code savedViews})
  * değiştiğinde {@code USER_PREFERENCES_UPDATE} yazılır. {@code local} aynası (kenar çubuğu, sayfa boyutu, katlanan
  * bölümler …) arayüzün 1 sn'lik toplu yansımasıdır — her yansımayı denetlemek defteri gürültüye boğardı
  * (taslak otomatik kaydının gerekçesiyle aynı) ve güvenlik değeri taşımaz.
@@ -39,7 +40,8 @@ public class UserPreferencesController {
 
     /** Denetlenen (kullanıcının bilinçli seçtiği) üst düzey anahtarlar. */
     static final Set<String> AUDITED_KEYS = Set.of(
-            UserPreferencesService.FAVORITES, UserPreferencesService.LANDING_TAB, UserPreferencesService.SAVED_VIEWS);
+            UserPreferencesService.FAVORITES, UserPreferencesService.LANDING_TAB, UserPreferencesService.LANDING_TAB_PHONE,
+            UserPreferencesService.SAVED_VIEWS);
 
     private final UserPreferencesService preferences;
     private final UserService userService;
@@ -79,7 +81,7 @@ public class UserPreferencesController {
         for (String k : keys) {
             Object v = prefs.get(k);
             String val;
-            if (UserPreferencesService.LANDING_TAB.equals(k)) val = v == null ? "null" : "\"" + String.valueOf(v).replace("\"", "") + "\"";
+            if (UserPreferencesService.LANDING_TAB.equals(k) || UserPreferencesService.LANDING_TAB_PHONE.equals(k)) val = v == null ? "null" : "\"" + String.valueOf(v).replace("\"", "") + "\"";
             else if (v instanceof java.util.List<?> l) val = String.valueOf(l.size());
             else if (v instanceof Map<?, ?> m) val = String.valueOf(m.values().stream().mapToInt(x -> x instanceof java.util.List<?> l ? l.size() : 0).sum());
             else val = "0";

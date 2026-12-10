@@ -47,7 +47,7 @@ vi.mock('../api/client', () => {
 
 import App from '../App.jsx'
 import './appLazyWarmup.js'   // App'in lazy CertificateModal'ı — soğuk dönüşüm testin dışında (öneri 22)
-import { applyTabView } from '../utils/navigate.js'
+import { applyTabView, navigateTo } from '../utils/navigate.js'
 
 // Etkinliklerim sekmesi de LAZY (MyAuditLog): soğuk dönüşümü testin 1 sn'lik findBy beklemesinin İÇİNE düşüyor ve
 // yük altında (CI, 2026-10-02) sahte kırmızı veriyordu. appLazyWarmup ile aynı ders — maliyet dosya yüklenirken ödenir.
@@ -167,5 +167,79 @@ describe('App — Etkinliklerim "Açılış sekmesi" seçicisi', () => {
     expect(values).not.toContain('dashboard')
     fireEvent.change(select, { target: { value: 'alerthistory' } })
     await waitFor(() => expect(calls.save.some((p) => p.landingTab === 'alerthistory')).toBe(true), { timeout: 3000 })
+  })
+})
+
+/**
+ * D2 (2026-12-03): telefonda ayrı açılış sekmesi (< 768 px) ve listenin varsayılan görünümü — adres yalnız sekme
+ * taşıyorsa (soğuk açılış ya da derin olmayan geçiş) uygulanır; derin bağlantı HER ZAMAN kazanır.
+ */
+describe('App — D2 telefon açılışı ve varsayılan görünüm', () => {
+  const setWidth = (w) => Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: w })
+  const origWidth = window.innerWidth
+  afterEach(() => setWidth(origWidth))
+  const DEF = (params) => [{ name: 'Benim', params }, { name: 'Varsayılan', params, default: true }]
+  // Telefon genişliğinde sürüm rozeti (masaüstü kenar çubuğu) çizilmez — açılış kararını doğrudan bekle
+  const bootPhone = (url) => { window.history.replaceState({}, '', url); return render(<App />) }
+
+  it('telefonda landingTabPhone açılır; masaüstünde genel açılış sekmesi', async () => {
+    state.prefs = { landingTab: 'monitoring', landingTabPhone: 'stats' }
+    setWidth(390)
+    bootPhone('/')
+    await waitFor(() => expect(tabParam()).toBe('stats'), { timeout: 10_000 })
+  })
+
+  it('masaüstü genişliğinde landingTabPhone yok sayılır', async () => {
+    state.prefs = { landingTab: 'monitoring', landingTabPhone: 'stats' }
+    setWidth(1280)
+    await boot('/')
+    await waitFor(() => expect(tabParam()).toBe('monitoring'))
+  })
+
+  it('telefon seçimi geçersizse genel açılış sekmesine düşülür', async () => {
+    state.prefs = { landingTab: 'monitoring', landingTabPhone: 'sqlplayground' }
+    setWidth(390)
+    bootPhone('/')
+    await waitFor(() => expect(tabParam()).toBe('monitoring'), { timeout: 10_000 })
+  })
+
+  it('açılış sekmesinin varsayılan görünümü de adrese yazılır', async () => {
+    state.prefs = { landingTab: 'monitoring', savedViews: { monitoring: DEF({ mo_status: 'down' }) } }
+    await boot('/')
+    await waitFor(() => expect(window.location.search).toBe('?tab=monitoring&mo_status=down'))
+  })
+
+  it('soğuk açılışta adres yalnız ?tab= ise varsayılan görünüm uygulanır', async () => {
+    state.prefs = { savedViews: { stats: DEF({ st_k: 'down' }) } }
+    await boot('/?tab=stats')
+    await waitFor(() => expect(window.location.search).toBe('?tab=stats&st_k=down'))
+  })
+
+  it('adreste liste durumu varsa (paylaşılan bağlantı) varsayılan görünüm UYGULANMAZ', async () => {
+    state.prefs = { savedViews: { stats: DEF({ st_k: 'down' }) } }
+    await boot('/?tab=stats&st_q=y')
+    await new Promise((r) => setTimeout(r, 200))
+    expect(window.location.search).toBe('?tab=stats&st_q=y')
+  })
+
+  it('derin olmayan sekme geçişinde varsayılan görünüm yazılır; paramlı geçişte yazılmaz', async () => {
+    state.prefs = { savedViews: { monitoring: DEF({ mo_status: 'down' }) } }
+    await boot('/')
+    // tercihler yüklenmeden geçiş varsayılanı göremez — yüklenmesini bekle
+    await new Promise((r) => setTimeout(r, 150))
+    act(() => { navigateTo('monitoring') })
+    await waitFor(() => expect(window.location.search).toBe('?tab=monitoring&mo_status=down'))
+    act(() => { navigateTo('dashboard') })
+    await waitFor(() => expect(tabParam()).toBe('dashboard'))
+    act(() => { navigateTo('monitoring', { mo_type: 'http' }) })
+    await waitFor(() => expect(window.location.search).toBe('?tab=monitoring&mo_type=http'))
+  })
+
+  it('varsayılan görünüm yoksa geçiş bugünküyle aynı', async () => {
+    state.prefs = { savedViews: { monitoring: [{ name: 'Benim', params: { mo_status: 'down' } }] } }
+    await boot('/')
+    await new Promise((r) => setTimeout(r, 100))
+    act(() => { navigateTo('monitoring') })
+    await waitFor(() => expect(window.location.search).toBe('?tab=monitoring'))
   })
 })

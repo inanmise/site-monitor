@@ -42,6 +42,7 @@ import HttpErrorDetail from './http/HttpErrorDetail.jsx'   // hata tanısı pane
 import ModalShell from './ui/ModalShell.jsx'
 import { LoadingBlock } from './ui/Progress.jsx'
 import StatusBlock from './ui/StatusBlock.jsx'
+import MonitorEmptyState from './monitoring/MonitorEmptyState.jsx'
 const ResponseTimeChart = lazy(() => import('./ResponseTimeChart.jsx'))
 import MonitorStatsSection from './MonitorStatsSection.jsx'
 import { matchesTeamAndGroup, monitorUrlState, matchesTag, tagNamesOf, matchesGroupOrTagText, matchesSearchText, matchesProxy } from '../utils/monitorFilters.js'
@@ -398,6 +399,12 @@ export default function HttpMonitorPage({ systemRole, teamId, teamName, myTeams 
         ? await api.monitoring.createHttpMonitor(payload)
         : await api.monitoring.updateHttpMonitor(modal.id, payload)
       await load(); setSaving(false)
+      // API doğrulama kuralı alan hatası (İ3 §15): sunucunun `rules[N].<alan>` hatası kuralın altına düşer, bölüm açılır
+      if (!res?.success && typeof res?.field === 'string' && /^rules(\[|$)/.test(res.field)) {
+        setAdvOpen(true)
+        fe.check({ [res.field]: res.error || t('http.rules.errServer') })
+        return
+      }
       if (!res?.success) { toast.error(res?.error || 'Error'); return }
       noc.done(res.data?.id)
       // Açık detayın kopyası da sunucu satırıyla tazelenir (2026-10-09): aynı pencereden ikinci "Düzenle" bayat kopyadan
@@ -860,7 +867,7 @@ export default function HttpMonitorPage({ systemRole, teamId, teamName, myTeams 
           {String(loadError)}
         </AlertBanner>
       ) : monitors.length === 0 ? (
-        <StatusBlock tone="neutral" icon={Inbox} title={canWrite ? t('http.noMonitorsAdmin') : t('http.noMonitors')} description={canWrite ? t('empty.hintMonitorsAdmin') : t('empty.hintMonitors')} />
+        <MonitorEmptyState type="http" canWrite={canWrite} onNew={openNew} onImported={load} title={canWrite ? t('http.noMonitorsAdmin') : t('http.noMonitors')} description={canWrite ? t('empty.hintMonitorsAdmin') : t('empty.hintMonitors')} />
       ) : (
         <>
         <BulkActionBar selected={bulkSel} items={pager.pageItems.filter(canManageRow)} teams={teams} canDelete={canDeleteRow} nocType="HTTP"
@@ -996,7 +1003,7 @@ export default function HttpMonitorPage({ systemRole, teamId, teamName, myTeams 
 
             <TabsContent value="notes">
               <Suspense fallback={<LoadingBlock label={t('modal.loading')} className="upt-modal-loading" />}>
-                <MonitorNotes type="HTTP" target={selected.url}
+                <MonitorNotes type="HTTP" target={selected.url} teamId={selected.team_id}
                   // Yalnız paylaşımla görülen izlemede not / rehber yazmak DÜZENLEME ister (2026-10-12); diğerinde varsayılan
                   canManage={canManageRow(selected)} />
               </Suspense>

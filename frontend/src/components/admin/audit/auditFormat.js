@@ -177,6 +177,9 @@ const SPECIAL = {
   ONCALL_SCHEDULE_SAVE: 'audit.ev.ONCALL_SCHEDULE_SAVE',   // nöbet çizelgesi (2026-10-11)
   ONCALL_OVERRIDE_ADD: 'audit.ev.ONCALL_OVERRIDE_ADD',
   ONCALL_OVERRIDE_DELETE: 'audit.ev.ONCALL_OVERRIDE_DELETE',
+  USER_ONCALL_REMINDER_SAVE: 'audit.ev.USER_ONCALL_REMINDER_SAVE',   // kişisel nöbet başlangıç hatırlatması (İ3 §12, 2026-12-03)
+  TEAM_GUIDE_SAVE: 'audit.ev.TEAM_GUIDE_SAVE',   // takım × aile çalışma kılavuzu (İ3 §13, 2026-12-03)
+  NOTIFICATION_GROUP_WEBHOOK_SAVE: 'audit.ev.NOTIFICATION_GROUP_WEBHOOK_SAVE',   // bildirim grubu Teams / Slack kanalı (İ3 §9, 2026-12-03)
   // Nöbet Rutinleri (2026-11-26) — "ONCALL_ROUTINE" nesne sözlüğünde yok; görev işaretleri / notlar denetime YAZILMAZ (alanın
   // kendi geçmişi), yalnız şablon, ayarlar, tamamlama / yeniden açma, devralma, devir onayı, sorun silme, olay bağlama, dışa aktarım
   ONCALL_ROUTINE_TEMPLATE_SAVE: 'audit.ev.ONCALL_ROUTINE_TEMPLATE_SAVE',

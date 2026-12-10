@@ -49,6 +49,7 @@ class SecretRotationServiceTest {
         jdbc.execute("CREATE TABLE app_settings (id BIGINT PRIMARY KEY, setting_key VARCHAR(150), setting_value TEXT, updated_at VARCHAR(30))");
         // Veritabanı sorgu izlemesi bağlantı parolası (2026-10-31)
         jdbc.execute("CREATE TABLE db_connection_profiles (id BIGINT PRIMARY KEY, name VARCHAR(120), password_enc TEXT)");
+        jdbc.execute("CREATE TABLE notification_groups (id BIGINT PRIMARY KEY, name VARCHAR(120), webhook_url_enc TEXT)");
         oldCipher = SecretCipherRotationTest.cipher(OLD, null);
         rotating = SecretCipherRotationTest.cipher(NEW, OLD);
         svc = new SecretRotationService(jdbc, rotating);
@@ -315,5 +316,18 @@ class SecretRotationServiceTest {
         assertThat(newOnly.decrypt(jdbc.queryForObject("SELECT password_enc FROM db_connection_profiles WHERE id = 3", String.class)))
                 .isEqualTo("db-pw");
         assertThat(loc(svc.status(), "dbquery_connection_password")).containsEntry("previous", 0).containsEntry("current", 1);
+    }
+
+    @Test
+    @DisplayName("bildirim grubu kanal adresi (İ3 §9): önceki anahtardaki değer yeni anahtarla yeniden yazılır, grup adıyla sayılır")
+    void notificationGroupWebhookIsRotated() {
+        String url = "https://hooks.slack.com/services/T/B/gizli";
+        jdbc.update("INSERT INTO notification_groups VALUES (4, 'Ödeme-Nöbet', ?)", oldCipher.encrypt(url));
+        assertThat(loc(svc.status(), "notification_group_webhook")).containsEntry("previous", 1).containsEntry("rows", 1);
+        svc.reencrypt("admin");
+        SecretCipher newOnly = SecretCipherRotationTest.cipher(NEW, null);
+        assertThat(newOnly.decrypt(jdbc.queryForObject("SELECT webhook_url_enc FROM notification_groups WHERE id = 4", String.class)))
+                .isEqualTo(url);
+        assertThat(loc(svc.status(), "notification_group_webhook")).containsEntry("previous", 0).containsEntry("current", 1);
     }
 }

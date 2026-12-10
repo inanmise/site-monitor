@@ -62,6 +62,13 @@ public class MonitorNotesController {
     /** Rehber hedef yetkisi (2026-09-28): rehber takım kolonu taşımaz → hedefi izleyen izlemelerin takımından türetilir. */
     private final com.sitemonitor.service.MonitorTargetTeams targetTeams;
 
+    /** Takım × aile kılavuzu (İ3 §13) — yoksa (dilim testleri) devralma etiketi çıkmaz. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.TeamGuideRepository teamGuideRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.repository.TeamRepository teamRepo;
+
     /** Not satırını uygulamanın JSON adlandırmasıyla haritaya çevirmek için (yoksa satırlar bayraksız döner — bugünkü hâl). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private tools.jackson.databind.ObjectMapper objectMapper;
@@ -69,7 +76,8 @@ public class MonitorNotesController {
     /** Rehber + notlar (hedefe göre). */
     @GetMapping
     public ResponseEntity<Map<String, Object>> get(
-            @RequestParam String type, @RequestParam String target, HttpSession session) {
+            @RequestParam String type, @RequestParam String target,
+            @RequestParam(name = "team_id", required = false) Long teamId, HttpSession session) {
         requireAuth(session);
         permissionService.require(session, "monitoring.read", "view");
         String t = normType(type);
@@ -90,10 +98,75 @@ public class MonitorNotesController {
                         .stream().filter(n -> noteVisible(session, n)).toList();
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("guide", guide);
+        // İ3 §13 (2026-12-03): izlemenin kendi rehberi yoksa bildirime sahip takımın aile kılavuzu eklenir — pencere bunu
+        // "takım kılavuzundan devralındı" diye gösterir (yalnız okunur; düzenleme Takımlar sayfasında).
+        if (guide == null || guide.getGuide() == null || guide.getGuide().isBlank()) {
+            Map<String, Object> inherited = inheritedTeamGuide(session, t, tg, teamId);
+            if (inherited != null) data.put("team_guide", inherited);
+        }
         data.put("notes", withModifyFlags(session, notes));
         // K5 (2026-10-22): rehberi düzenleme / not ekleme kapısı da yanıtta — arayüz sunucunun reddedeceği düğmeyi göstermesin
         data.put("can_edit_guide", canWrite(session) && targetTeams.canOperate(session, t, tg));
         return ok(Map.of("data", data));
+    }
+
+    /**
+     * Açılan izlemenin KENDİ etkin takımının (envanter-türevi DNS / Port'ta envanterin SY'si, sonra UG'si) bu ailedeki
+     * kılavuzu — alarm postasının ({@code RunbookNoteService.teamGuide}: SY önce, sonra UG) okuduğu metinle aynı kural.
+     *
+     * <p>Takım izolasyonu (İ3 bağımsız inceleme, 2026-12-03): hedef (aynı URL / host) birden çok takımın izlemesi olabilir;
+     * eskiden hepsi dolaşılıyor, oturumun GÖREMEDİĞİ takımın kılavuz metni, adı ve son düzenleyeni dönüyordu. Artık
+     * {@code teamId} (pencerenin izlemesinin takımı) verildiyse yalnız o takımın sahip kaydı kullanılır (hedefi izlemiyorsa
+     * hiçbir şey — istemciye güvenilmez); verilmediyse (eski istemci) hedefin sahiplerinden yalnız TEK bir sahip kaydı varsa
+     * o. Her durumda oturumun izleme okuma kapsamında OLMAYAN takım listeden çıkarılır. Okunamazsa null (etiket çıkmaz).
+     */
+    private Map<String, Object> inheritedTeamGuide(HttpSession session, String type, String target, Long teamId) {
+        if (teamGuideRepo == null) return null;
+        String family = type.toLowerCase(java.util.Locale.ROOT);
+        if (!com.sitemonitor.service.TeamGuides.known(family)) return null;
+        try {
+            List<com.sitemonitor.service.MonitorTargetTeams.Owner> owners = targetTeams.owners(type, target);
+            com.sitemonitor.service.MonitorTargetTeams.Owner owner = null;
+            if (teamId != null) {
+                for (com.sitemonitor.service.MonitorTargetTeams.Owner o : owners) {
+                    if (teamId.equals(o.teamId())) { owner = o; break; }
+                }
+            } else if (owners.stream().distinct().count() == 1) {
+                owner = owners.get(0);
+            }
+            if (owner == null) return null;
+            java.util.LinkedHashSet<Long> teams = new java.util.LinkedHashSet<>();
+            if (owner.teamId() != null && SessionScope.canViewMonitoring(session, owner.teamId())) teams.add(owner.teamId());
+            if (owner.ugTeamId() != null && SessionScope.canViewMonitoring(session, owner.ugTeamId())) teams.add(owner.ugTeamId());
+            if (teams.isEmpty()) return null;
+            List<com.sitemonitor.model.TeamGuide> rows = teamGuideRepo.findByTeamIdInAndFamily(teams, family);
+            for (Long team : teams) {
+                for (com.sitemonitor.model.TeamGuide g : rows) {
+                    if (!team.equals(g.getTeamId()) || g.getGuide() == null || g.getGuide().isBlank()) continue;
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("team_id", team);
+                    m.put("team_name", teamName(team));
+                    m.put("family", family);
+                    m.put("guide", g.getGuide());
+                    m.put("updated_at", g.getUpdatedAt() == null ? null : g.getUpdatedAt() + "Z");
+                    m.put("updated_by", g.getUpdatedBy());
+                    return m;
+                }
+            }
+            return null;
+        } catch (Exception e) {
+            log.warn("Takım kılavuzu okunamadı ({} {}): {}", type, com.sitemonitor.service.SecretMask.logUrl(target), e.toString());
+            return null;
+        }
+    }
+
+    private String teamName(Long teamId) {
+        if (teamRepo == null) return null;
+        try {
+            return teamRepo.findById(teamId).map(com.sitemonitor.model.Team::getName).orElse(null);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** Rehberi kaydet (hedef başına tek satır — upsert). */

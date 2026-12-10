@@ -63,7 +63,7 @@ describe('CertRenewalGuide — yerleşim ve sıra', () => {
     await renderGuide()
     expect(root().className).not.toMatch(/max-w-/)
     const header = root().querySelector('[data-slot="page-header"]')
-    expect(within(header).getByRole('heading', { level: 2 })).toHaveTextContent(/Sertifika Değişim Rehberi|Certificate Renewal Guide/)
+    expect(within(header).getByRole('heading', { level: 1 })).toHaveTextContent(/Sertifika Değişim Rehberi|Certificate Renewal Guide/)
     expect(header.querySelector('[data-slot="page-description"]')).toHaveTextContent(/kurum kaynakları, CA portalları|resources, CA portals and platform notes/)
     expect(header.querySelector('[data-slot="guide-meta-links"]')).toHaveTextContent(/5 (kaynak|resources) · 4 (kategori|categories)/)
     // Kaynaklar sayfanın ANA içeriği: başlıktan sonraki ilk öğe

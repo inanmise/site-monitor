@@ -21,7 +21,8 @@ import PaginationBar from './components/ui/PaginationBar.jsx'
 import InactivityCountdownText from './components/ui/InactivityCountdownText.jsx'
 import { useUrlQuerySync, readUrlParam, PAGE_STATE_PARAMS, PAGE_STATE_PREFIXES } from './hooks/useUrlQuerySync.js'
 import { useUserPrefsController, UserPrefsContext } from './hooks/useUserPrefs.js'   // kişisel tercihler (2026-10-02, öneri 23)
-import { resolveLandingTab } from './hooks/userPrefsModel.js'
+import { resolveDeviceLanding, searchHasOnlyTab, urlDefaultViewParams, PHONE_LANDING_MAX_WIDTH } from './hooks/userPrefsModel.js'
+import { notifyPrefsChanged, setQuietWindow } from './utils/notifyPrefs.js'
 import { useThemePrefSync } from './hooks/useThemePrefSync.js'   // tema seçimi sunucudan (2026-10-05)
 import { LANDING_SCOPE_WAIT_MS, landingTabOptions } from './utils/landingTabs.js'
 import { installLeaveBeacon } from './utils/tabPresence.js'
@@ -90,6 +91,8 @@ import CheckTeamPicker, { NO_TEAM } from './components/check/CheckTeamPicker.jsx
 import AnnouncementBanner from './components/AnnouncementBanner.jsx'
 import { LastLoginNotice } from './components/LastLoginInfo.jsx'
 import GapsPrompt from './components/gaps/GapsPrompt.jsx'
+import ResumeStrip from './components/ResumeStrip.jsx'
+import { clearResume, rememberResume, takeResumeForLogin } from './utils/sessionResume.js'
 import { LoadingBlock, Spinner } from './components/ui/Progress.jsx'
 import StatusBlock from './components/ui/StatusBlock.jsx'
 import CollapsibleSection from './components/ui/CollapsibleSection.jsx'
@@ -172,7 +175,11 @@ import RecentChangesLine from './components/RecentChangesLine.jsx'
 import HelpDrawer from './components/HelpDrawer.jsx'
 import { TourProvider } from './components/tour/TourProvider.jsx'
 import OnboardingChecklist from './components/tour/OnboardingChecklist.jsx'
+import LandingSuggestCard from './components/dashboard/LandingSuggestCard.jsx'
+import CertDashboardEmpty from './components/dashboard/CertDashboardEmpty.jsx'
 import { scrollPageTopForTab } from './utils/tabScroll.js'
+import SkipToContent from './components/SkipToContent.jsx'
+import { MAIN_CONTENT_ID, focusPageHeadingAfterTabChange, installInputModality } from './utils/pageFocus.js'
 import TourPageChip from './components/tour/TourPageChip.jsx'
 import { readMirror, writeMirror, mergeState } from './components/tour/tourEngine.js'
 import { Button } from '@/components/shadcn/button'
@@ -428,6 +435,8 @@ export default function App() {
   // Kullanıcının kendi giriş güvenliği özeti (backend `login_info`): giriş yanıtından VE /me'den
   // gelir. AuthContext yok — üç tüketiciye (uyarı şeridi, Etkinliklerim, kullanıcı menüsü) prop.
   const [loginInfo, setLoginInfo] = useState(null)
+  // "Kaldığınız yere dönün" (2026-12-03, D1): oturum düşmeden önceki sayfa — aynı kişi girince bir kez teklif edilir
+  const [resumeOffer, setResumeOffer] = useState(null)
   // Kullanıcı menüsü başlık kartı (2026-09-27): /me ve giriş yanıtındaki AD profil alanları (ad soyad, e-posta).
   // Ayrı istek YOK — aynı yük. Telefon/sicil taşınmaz.
   const [profile, setProfile] = useState(null)
@@ -485,8 +494,14 @@ export default function App() {
   }, [tab, closeDashAlarms, syncDashAlarms])
   const tabRef = useRef(tab)
   tabRef.current = tab
+  // Giriş türü izleyicisi (D3, öneri 14): sekme değişiminde odağın başlığa taşınması yalnız klavyeyle gelinince
+  useEffect(() => installInputModality(), [])
   // Açılış sekmesi kararı oturum (giriş) başına bir kez: uygun mu (adreste derin bağlantı yok) + uygulandı mı.
   const landingRef = useRef({ eligible: false, done: true })
+  // Varsayılan görünüm, soğuk açılış (D2 2026-12-03): adres YALNIZ `?tab=<liste>` taşıyorsa tercihler yüklenince bir kez.
+  const coldViewRef = useRef({ eligible: false, done: true, tab: null })
+  // handleTabChange tercihlere erişsin (tanım sırası: tercih denetleyicisi aşağıda kurulur)
+  const prefsCtlRef = useRef(null)
   // Kayıtlı görünüm uygulandığında sayfanın yeniden bağlanması için (ErrorBoundary anahtarı) — bkz. APPLY_VIEW_EVENT.
   const [viewNonce, setViewNonce] = useState(0)
   const [pendingAddDomain, setPendingAddDomain] = useState(false)  // dashboard "domain ekle" → envantere geç + add modal
@@ -541,8 +556,14 @@ export default function App() {
         for (const k of [...url.searchParams.keys()]) {
           if (PAGE_STATE_PREFIXES.some(pre => k.startsWith(pre))) url.searchParams.delete(k)
         }
-        if (extraParams) {
+        const deepLink = !!extraParams && Object.values(extraParams).some((v) => v != null && v !== '')
+        if (deepLink) {
           for (const [k, v] of Object.entries(extraParams)) if (v != null && v !== '') url.searchParams.set(k, String(v))
+        } else {
+          // Varsayılan görünüm (D2): hedef adres-tabanlı bir listeyse ve bağlantı derin değilse sayfa bağlanmadan ÖNCE
+          // adrese yazılır — sayfa onu kendi durum paramı gibi okur (ek istek yok). Derin bağlantı HER ZAMAN kazanır.
+          const dv = urlDefaultViewParams(prefsCtlRef.current?.prefs?.savedViews, id)
+          if (dv) for (const [k, v] of Object.entries(dv)) url.searchParams.set(k, String(v))
         }
         // Eski sekmenin `#çapa`sı (ör. Yönetici özeti içindekiler `#ex-sec-…`) yeni sekmeye TAŞINMAZ (H paketi inceleme
         // bulgusu 2): taşınınca sonraki her sekme değişiminde "çapa var" sanılıp başa dönülmüyordu.
@@ -552,6 +573,8 @@ export default function App() {
       } catch { /* history yoksay */ }
       // Gerçek sekme değişimi → sayfa başa (H paketi 2026-11-26); hedefin mount odağı / kaydırması sonra koşar ve kazanır
       scrollPageTopForTab()
+      // Klavyeyle gelindiyse odak yeni sayfanın başlığına (D3, öneri 14); fare / dokunmada odak oynatılmaz
+      focusPageHeadingAfterTabChange(id, { isCurrent: (t) => tabRef.current === t })
     }
     setTab(id)
   }
@@ -593,6 +616,7 @@ export default function App() {
   const prefsCtl = useUserPrefsController(mustChangePwd ? null : user, { canMigrate: () => prefsMigrateRef.current })
   const prefsFlushRef = useRef(null)
   prefsFlushRef.current = prefsCtl.flush
+  prefsCtlRef.current = prefsCtl
   // `q` 12 izleme sayfası, Yenileme ve Alarm Geçmişi'nde de kullanılıyor: başka sekmede açılan adresin araması Pano
   // kartlarını süzmesin (2026-10-09) — yalnız Pano adresinden okunur.
   const [search, setSearch] = useState(() => ((initialTabFromUrl() ?? 'dashboard') === 'dashboard' ? readUrlParam('q', '') : ''))
@@ -735,6 +759,9 @@ export default function App() {
         // Giriş güvenliği özeti — F5 sonrası login yanıtı yoktur, bu yüzden /me de aynı bloğu
         // döndürür; alınmazsa özet ve kullanıcı menüsü sayfa yenilemede boşalır.
         setLoginInfo(res.login_info ?? null)
+        // D1: adreste derin bağlantı yoksa ve aynı kişiyse. Kayıt TÜKETİLİR — ikinci açılış çağrısı (StrictMode'un çift
+        // etkisi, /me yeniden okuması) null döner ve gösterilen şeridi SİLMEMELİ (yalnız teklif varsa yazılır)
+        { const offer = takeResumeForLogin(res.username); if (offer) setResumeOffer(offer) }
         setProfile(profileFrom(res))
         setPushOptOut(!!res.push_opt_out)
         setPushQuiet(res.push_quiet ?? null)
@@ -744,6 +771,7 @@ export default function App() {
         // client.js 401'i yakalayıp temiz /?session=expired'a yönlendirsin ("Yüklenemedi" yerine).
         try { sessionStorage.setItem('sm.session.active', '1') } catch { /* sessionStorage yok */ }
         landingRef.current = { eligible: landingEligibleFromUrl(), done: false }
+        coldViewRef.current = { eligible: searchHasOnlyTab(window.location.search), done: false, tab: initialTabFromUrl() }
         // Mail "tıklayınız" linki: ?tab=weeklyreports → doğrudan ilgili sekme
         const dl = initialTabOrNotFound()   // tanınmayan ?tab= → "Sayfa bulunamadı" paneli (2026-10-08)
         if (dl) setTab(dl)
@@ -866,6 +894,12 @@ export default function App() {
   // ThemeProvider onu HEMEN uygular (yeniden yükleme yok; yalnız okur → PUT döngüsü yok). Kapalı/bilinmeyen tema →
   // yönetici varsayılanı; saklı seçim silinmez.
   useThemePrefSync(prefsCtl.hydratedKeys)
+  // Bildirim gösterim tercihleri (D2): sunucudan gelen seçim (başka cihaz) sekme başlığına / masaüstü bildirimine hemen yansır
+  useEffect(() => {
+    if (prefsCtl.hydratedKeys.some((k) => k.startsWith('sm.notify.'))) notifyPrefsChanged()
+  }, [prefsCtl.hydratedKeys])
+  // Masaüstü bildirimi kişisel push sessiz saatine uyar (D2) — /me `push_quiet` (Etkinliklerim'de kaydedilince güncellenir)
+  useEffect(() => { setQuietWindow(pushQuiet) }, [pushQuiet])
 
   // Açılış sekmesi (öneri 23): YALNIZ adreste derin bağlantı yokken, tercihler yüklendikten sonra, girişte bir kez ve
   // kullanıcı bu arada başka sekmeye geçmediyse. Değer görünür sekmeler listesine karşı doğrulanır (bilinmeyen/yasak →
@@ -883,45 +917,65 @@ export default function App() {
   // kullanıcıyı geç taşıyordu. En çok LANDING_SCOPE_WAIT_MS (5 sn) beklenir; sonra görünürlük BİLİNMİYORSA açılış sekmesi
   // uygulanmaz, Pano'da kalınır. Zamanlayıcı aynı oturumun (landingRef nesnesi) kaydına yazar — yeni giriş yeni nesne açar.
   const [landingWaitTick, setLandingWaitTick] = useState(0)
+  // Telefonda ayrı açılış (D2 2026-12-03): < 768 px'te önce `landingTabPhone`, yoksa / izinsizse `landingTab`.
+  const landingWantsChReports = () => prefsCtl.landingTab === 'channelreports'
+    || (window.innerWidth < PHONE_LANDING_MAX_WIDTH && prefsCtl.landingTabPhone === 'channelreports')
   useEffect(() => {
     const L = landingRef.current
     if (!user || !prefsCtl.ready || L.done || L.waitOver) return
-    if (prefsCtl.landingTab !== 'channelreports' || chReportsVisible != null) return
+    if (!landingWantsChReports() || chReportsVisible != null) return
     const id = setTimeout(() => {
       if (landingRef.current !== L) return
       L.waitOver = true
       setLandingWaitTick((n) => n + 1)
     }, LANDING_SCOPE_WAIT_MS)
     return () => clearTimeout(id)
-  }, [user, prefsCtl.ready, prefsCtl.landingTab, chReportsVisible])
+  }, [user, prefsCtl.ready, prefsCtl.landingTab, prefsCtl.landingTabPhone, chReportsVisible])   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const L = landingRef.current
     if (!user || !prefsCtl.ready || L.done) return
-    if (prefsCtl.landingTab === 'channelreports' && chReportsVisible == null) {
+    if (landingWantsChReports() && chReportsVisible == null) {
       if (!L.waitOver) return   // izin kapsamı okunana dek bekle (≤ 5 sn)
       L.done = true             // okunamadı: bilinmiyor → açılış sekmesi uygulanmaz, Pano'da kalınır
       return
     }
     L.done = true
     if (!L.eligible || tabRef.current !== 'dashboard' || !landingEligibleFromUrl()) return
-    const target = resolveLandingTab(prefsCtl.landingTab, landingIds)
+    const target = resolveDeviceLanding(prefsCtl, landingIds, window.innerWidth < PHONE_LANDING_MAX_WIDTH)
     if (!target) return
+    coldViewRef.current.done = true
     try {
       const url = new URL(window.location.href)
       url.searchParams.delete('session')
       url.searchParams.set('tab', target)
+      // Açılış sekmesinin varsayılan görünümü de bağlanmadan önce yazılır (D2)
+      const dv = urlDefaultViewParams(prefsCtl.prefs?.savedViews, target)
+      if (dv) for (const [k, v] of Object.entries(dv)) url.searchParams.set(k, String(v))
       const qs = url.searchParams.toString()
       window.history.replaceState({ tab: target }, '', url.pathname + (qs ? `?${qs}` : '') + url.hash)
     } catch { /* history yoksay */ }
     setTab(target)
-  }, [user, prefsCtl.ready, prefsCtl.landingTab, landingIds, chReportsVisible, landingWaitTick])
+  }, [user, prefsCtl.ready, prefsCtl.landingTab, prefsCtl.landingTabPhone, landingIds, chReportsVisible, landingWaitTick])   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Varsayılan görünüm, soğuk açılış (D2): adres yalnız `?tab=<adres-tabanlı liste>` taşıyorsa (paylaşılan / derin bağlantı
+  // değil), tercihler yüklenince BİR KEZ uygulanır — kullanıcı bu arada sekme değiştirdiyse ya da adrese durum yazıldıysa
+  // uygulanmaz. Sayfa zaten bağlandığı için yeniden bağlanır (applyTabView, geçmişe kayıt eklemez).
+  useEffect(() => {
+    const C = coldViewRef.current
+    if (!user || !prefsCtl.ready || C.done) return
+    C.done = true
+    if (!C.eligible || !C.tab || tabRef.current !== C.tab || !searchHasOnlyTab(window.location.search)) return
+    const dv = urlDefaultViewParams(prefsCtl.prefs?.savedViews, C.tab)
+    if (dv) applyTabView(C.tab, dv)
+  }, [user, prefsCtl.ready, prefsCtl.prefs])
 
   useEffect(() => {
     if (!user) return
 
     // Hareketsizlik çıkışı (UIM-1, 2026-10-22): /logout düşse de (uykudan uyanış, ağ kopması) istemci oturumu KAPANIR —
     // eskiden `await api.logout()` reddedince temizlik hiç koşmuyor, uygulama verisiyle ekranda kalıyordu.
-    const doAutoLogout = () => logoutRef.current?.()
+    // D1: hareketsizlik çıkışından önce bulunulan sayfa (göreli yol) kaydedilir — aynı kişi girince "Kaldığınız yere dönün"
+    const doAutoLogout = () => { rememberResume(); return logoutRef.current?.() }
 
     // Sayaç `base` anından kurulur (kendi etkinliği: şimdi; öteki sekmenin etkinliği: onun damgası). Uyarı ve çıkıştan
     // ÖNCE öteki SiteMonitor sekmelerinin (ör. Görsel paneli penceresi) damgasına bakılır: daha yeniyse sayaç ondan
@@ -1398,6 +1452,7 @@ export default function App() {
     emitSessionReset()
     // Kişisel Panom: önceki oturumun süren paylaşılan kutu istekleri yeni kullanıcıya geçmesin (2026-10-13)
     clearSharedFetches()
+    setResumeOffer(null)   // D1: dönüş şeridi bu oturumundu
     // Kullanıcı adı ön eki sinyali bu oturuma aitti: sonraki girişte yeni bir kesim yine pencere + yönlendirme açsın
     resetUsernamePrefixSignal()
     // Uçuştaki (bu oturumun) her dalga artık eski: sonraki girişin dalgaları tabanın üstünden başlar
@@ -1471,6 +1526,7 @@ export default function App() {
       cancelText: t('app.cancel'),
     })
     if (!ok) return
+    clearResume()   // D1: elle çıkış — dönülecek yer teklif edilmez (paylaşılan makine)
     clearTimeout(logoutTimer.current)
     clearTimeout(warnTimer.current)
     clearInterval(countdownInterval.current)
@@ -1807,6 +1863,7 @@ export default function App() {
     landingRef.current = { eligible: landingEligibleFromUrl(), done: false }
     setTab(initialTabOrNotFound() || 'dashboard')
     setUser(userData.username)
+    coldViewRef.current = { eligible: searchHasOnlyTab(window.location.search), done: false, tab: initialTabFromUrl() }
     setSystemRole(userData.system_role || 'USER')
     setGlobalAdmin(!!userData.global_admin)
     setManageTeamIds(manageIdsFrom(userData))
@@ -1822,6 +1879,7 @@ export default function App() {
     setIdleCfg(idleConfigFrom(userData))
     setMustChangePwd(!!userData.must_change_password)
     setLoginInfo(userData.login_info ?? null)
+    { const offer = takeResumeForLogin(userData.username); if (offer) setResumeOffer(offer) }   // D1: aynı kişi + başka derin bağlantı yok → tek tık dönüş
     setProfile(profileFrom(userData))
     setPushOptOut(!!userData.push_opt_out)
     setPushQuiet(userData.push_quiet ?? null)
@@ -1970,6 +2028,9 @@ export default function App() {
     return pausedCerts.filter((p) => p?.domain && !act.has(p.domain))
   }, [certs, pausedCerts])
   const dashAll = useMemo(() => (pausedOnly.length ? [...certs, ...pausedOnly] : certs), [certs, pausedOnly])
+  // Takımın sertifikası var mı — üçlü değer (true / false / null = bilinmiyor): false YALNIZ aktif ve pasif liste okundu ve
+  // ikisi de boşsa. Başlangıç listesinin "card" maddesi ve açılış sayfası önerisi (D3) aynı değeri okur.
+  const dashHasCerts = dashAll.length > 0 ? true : (lastUpdate != null && !certsFailed && pausedState === 'ok' ? false : null)
   const dashSource = activityFilter === 'active' ? certs : activityFilter === 'paused' ? pausedOnly : dashAll
   const statusFn = STATUS_FILTER_FN[statusFilter] ?? (() => true)
   const expiryFn = EXPIRY_FILTER_FN[expiryFilter] ?? (() => true)
@@ -2218,6 +2279,8 @@ export default function App() {
     <TourProvider ctx={tourCtx} tourState={tourState} onPersist={persistTour}>
     <UserPrefsContext.Provider value={prefsCtl}>
     <SidebarProvider open={sidebarOpen} onOpenChange={onSidebarOpenChange} className="app-layout">
+      {/* "İçeriğe geç" (D3, öneri 14): kabuğun ilk odaklanabilir öğesi — Tab ile görünür, <main>'e odak */}
+      <SkipToContent />
 
       {/* Pasif hesap (2026-10-02): bloklayan, kapatılamaz pencere — geri sayım bitince giriş sayfasına */}
       <AccountInactiveDialog open={inactiveDialogOpen} onExpire={finishInactiveLogout} />
@@ -2239,7 +2302,7 @@ export default function App() {
       )}
 
       {/* bg-transparent: sayfa zemini .app-layout'tan (--bg); kartlar beyaz kalsın */}
-      <SidebarInset className="app-main bg-transparent">
+      <SidebarInset id={MAIN_CONTENT_ID} className="app-main bg-transparent focus:outline-none">
         {/* Mobil (<768px): kenar çubuğu çekmece (Sheet) olur — menü düğmesi + marka + bildirimler burada */}
         <MobileTopBar onTabChange={handleTabChange} username={user} />
         {/* Bağlama duyarlı yardım (2026-09-12, #24): sağ altta "?", o sayfanın kılavuz bölümü yan panelde */}
@@ -2257,10 +2320,12 @@ export default function App() {
         <ThemePreviewBar />
         {/* Yalnız şüpheli durumda (önceki girişten bu yana başarısız deneme varsa) görünür. */}
         <LastLoginNotice info={loginInfo} />
+        {/* D1: oturum düşmeden önceki sayfaya tek tık dönüş — kendiliğinden yönlendirme yok */}
+        <ResumeStrip target={resumeOffer} onDone={() => setResumeOffer(null)} />
         {/* Giriş sonrası eksikler penceresi (2026-11-15): profil + kendi takımlarının veri kalitesi; menüden de açılır */}
         <GapsPrompt username={user} myTeamIds={myTeamIds} manageTeamIds={manageTeamIds} globalAdmin={globalAdmin}
           prefsSettled={prefsCtl.status === 'ready' || prefsCtl.status === 'failed'} />
-        <div className="app-body">
+        <div className="app-body focus:outline-none">
 
           {/* Genel Bakış: sayfa başlığı + eylem çubuğu (ui/PageHeader, 2026-09-27 kullanıcı isteği). "Şimdi Kontrol Et"
               ve "Domain Ekle" başlıksız bir kontrol satırında yüzüyordu; artık başlığın sağında, her sayfadaki
@@ -2357,8 +2422,10 @@ export default function App() {
                     H paketi (2026-11-26): yapamayacağı madde gösterilmez — rapor modülü kapalıysa "report", sertifikası
                     olmadığı KESİNSE "card" — aktif VE pasif liste okunduktan sonra (biri yüklenmeden / okunamadıysa
                     bilinmiyor → gösterilir; yalnız pasif kartı olan takımda da gösterilir — inceleme bulgusu 8). */}
-                <OnboardingChecklist weeklyReportsVisible={weeklyReportsVisible}
-                  hasCertificates={dashAll.length > 0 ? true : (lastUpdate != null && !certsFailed && pausedState === 'ok' ? false : null)} />
+                {/* Tek seferlik açılış sayfası önerisi (D3 2026-12-03, öneri 9): sertifika KESİN 0 ve izleme > 0 iken
+                    "İzleme Panosu'nu / Kişisel Panom'u açılış sayfası yap" — onaysız açılış değişmez, yanıt kalıcı */}
+                <LandingSuggestCard hasCertificates={dashHasCerts} prefs={prefsCtl} options={landingIds} />
+                <OnboardingChecklist weeklyReportsVisible={weeklyReportsVisible} hasCertificates={dashHasCerts} />
                 {/* Kart listesinin araç çubuğu (2026-09-28 yeniden tasarım): başlık + sonuç sayısı + SSL Checker, kart görünümü
                     (ortak ui/CardDensityToggle — kapı cardDensityStandard App.jsx'i okur), arama, süzgeç hapları (telefonda
                     "Süzgeçler (N)" alt Sheet'i), etkin süzgeç çipleri. Durum ve anlam BURADA kalır (boru hattı, URL q/platform,
@@ -2411,6 +2478,13 @@ export default function App() {
                      certs [] ile başlar, getCertificates yanıtı gecikince boş durum sahte "sertifika yok" algısı veriyordu.
                      lastUpdate yalnız ilk başarılı yanıtta dolar — tur kapısındaki "veri geldi" sinyaliyle aynı. */
                   <StatusBlock tone="neutral" icon={Loader2} loading title={t('app.loadingCerts')} role="status" />
+                ) : sorted.length === 0 && dashHasCerts === false && !statsFilter ? (
+                  /* Hiç sertifika yok (D3, öneri 9): eylemli boş durum — ekle / dosyadan ekle (yazabilene), İzleme Panosu, kılavuz.
+                     Yalnız aktif VE pasif liste okunup ikisi de boşsa (dashHasCerts === false); pasif liste okunamadıysa düz blok. */
+                  <CertDashboardEmpty canAdd={canAddInventory}
+                    onAddDomain={() => { setPendingAddDomain(true); handleTabChange('domains') }}
+                    onAddFromFile={() => handleTabChange('manualcerts', { mc_upload: '1' })}
+                    canOpenMonitoring={landingIds.includes('monitoring')} />
                 ) : sorted.length === 0 ? (
                   <StatusBlock tone="neutral" icon={Inbox} title={statsFilter ? t('app.noFilterCerts', STAT_FILTER_LABEL[statsFilter]) : t('app.noCerts')} description={dashAll.length > 0 ? t('empty.hintFilter') : t('empty.hintCerts')} />
                 ) : (

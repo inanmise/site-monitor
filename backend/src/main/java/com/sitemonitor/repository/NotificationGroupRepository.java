@@ -2,6 +2,8 @@ package com.sitemonitor.repository;
 
 import com.sitemonitor.model.NotificationGroup;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -9,6 +11,30 @@ import java.util.List;
 import java.util.Optional;
 
 public interface NotificationGroupRepository extends JpaRepository<NotificationGroup, Long> {
+
+    /**
+     * Takım sohbet kanalı (İ3 §9, 2026-12-03) — YALNIZ bu üç sütun yazılır (grubun ad / adres / varsayılan alanları ezilmez;
+     * eşzamanlı düzenleme kaybolmaz). {@code enc} null = kanal kaldırıldı.
+     */
+    @Transactional
+    @Modifying
+    @Query(value = "UPDATE notification_groups SET webhook_url_enc = :enc, webhook_type = :type, webhook_host = :host WHERE id = :id",
+           nativeQuery = true)
+    int updateWebhook(@Param("id") Long id, @Param("enc") String enc, @Param("type") String type, @Param("host") String host);
+
+    /**
+     * Yalnız kanal TÜRÜ (İ3 bağımsız inceleme #5): okunan şifreli adres hâlâ yerindeyse yazılır (adres / ana makine sütunlarına
+     * dokunulmaz). 0 = adres bu arada değişti ya da kaldırıldı.
+     */
+    @Transactional
+    @Modifying
+    @Query(value = "UPDATE notification_groups SET webhook_type = :type WHERE id = :id AND webhook_url_enc = :enc", nativeQuery = true)
+    int updateWebhookTypeIfUnchanged(@Param("id") Long id, @Param("type") String type, @Param("enc") String enc);
+
+    /** Gönderim yolunun ucuz kapısı: hiçbir etkin grupta kanal yoksa alarm yolunda kanal sorgusu yapılmaz. */
+    @Query(value = "SELECT CASE WHEN EXISTS (SELECT 1 FROM notification_groups WHERE webhook_url_enc IS NOT NULL "
+            + "AND (active IS NULL OR active = TRUE)) THEN 1 ELSE 0 END", nativeQuery = true)
+    int anyActiveWebhook();
 
     /**
      * Takım başına etkin grup sayısı (takım sayaçları, 2026-11-17 perf): {@code active} NULL da etkin sayılır (eski satır —

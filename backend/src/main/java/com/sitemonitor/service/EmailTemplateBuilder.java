@@ -362,7 +362,7 @@ public class EmailTemplateBuilder {
         contactsSection(d, m);
         changeDescSection(d, m);
         actionSection(d, m, expiryIso, href);
-        MailCta.appendIncidentActions(d, liveBaseUrl(), m.ctx() == null ? null : m.ctx().get("alert_event_id"));
+        MailCta.appendOpenAlarmActions(d, liveBaseUrl(), m.ctx() == null ? null : m.ctx().get("alert_event_id"));
         // Arıza sınıfı (İ1 madde 6, 2026-12-03): ayar açık + bilinen kod → "Hata türü · İlk adım" kartı; yoksa hiçbir şey.
         com.sitemonitor.service.mail.FailureClassNote.appendTo(d, m.ctx());
         // Runbook notu (2026-10-01): izlemenin rehberi varsa gövdenin SONUNA "Ne yapılmalı"; yoksa hiçbir şey eklenmez.
@@ -482,7 +482,7 @@ public class EmailTemplateBuilder {
         // HTML ile aynı taban (sondaki / kırpılır, boşsa ""); eskiden ham ayar "//?tab=" üretebiliyordu.
         sb.append(liveBaseUrl()).append(alertQuery(m.alertType(), m.domain(), m.ctx())).append('\n');
         // HTML/metin paritesi: olay aksiyon linkleri metin sürümde de bulunur (kimlik yoksa "").
-        sb.append(MailCta.incidentActionText(liveBaseUrl(), m.ctx() == null ? null : m.ctx().get("alert_event_id")));
+        sb.append(MailCta.openAlarmActionText(liveBaseUrl(), m.ctx() == null ? null : m.ctx().get("alert_event_id")));
         // HTML paritesi: arıza sınıfı (anahtar yoksa "").
         sb.append(com.sitemonitor.service.mail.FailureClassNote.textBlock(m.ctx()));
         // HTML paritesi: runbook notu (rehber yoksa "" — metin bugünküyle aynı).
@@ -962,6 +962,7 @@ public class EmailTemplateBuilder {
             addIf(out, "Eşik", strCtx(c, "threshold_ms") != null ? strCtx(c, "threshold_ms") + " ms" : null);
             addIf(out, "Sertifika Kalan Gün", strCtx(c, "ssl_days_remaining"));
             addIf(out, "Detay", strCtx(c, "detail"));
+            addIf(out, "API Kuralları", strCtx(c, "api_rules"));   // İ3 §15 — yalnız kural listesi tanımlı izlemede
             addIf(out, "Hata", firstNonNull(strCtx(c, "error"), strCtx(c, "last_error")));
             addIf(out, "Son Kontrol", strCtx(c, "checked_at") != null ? formatHuman(strCtx(c, "checked_at")) : null);
         } else if (isDomain(m.alertType())) {

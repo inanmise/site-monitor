@@ -8,6 +8,7 @@ import { Textarea } from '@/components/shadcn/textarea'
 import { cn } from '@/lib/utils'
 import { CheckField, FormField, FormGrid, FormHint, FormSection } from '../monitoring/MonitorForm.jsx'
 import { ADV_FIELD_KEYS, ADV_LIMITS, advancedActiveCount } from './httpAdvancedModel.js'
+import HttpApiRulesEditor from './HttpApiRulesEditor.jsx'
 
 /**
  * HTTP izleme formunun "Gelişmiş istek" bölümü (2026-10-01, onaylı öneri 9) — VARSAYILAN KAPALI (shadcn Collapsible;
@@ -65,24 +66,9 @@ export default function HttpAdvancedRequestSection({ form, setForm, fe, method, 
           <AdvancedBodyFields form={form} set={set} fe={fe} isPost={isPost} />
         </FormSection>
 
-        {/* JSON doğrulaması */}
+        {/* Yanıt doğrulaması: basit JSON alanı ya da API kuralları listesi (İ3 §15) */}
         <FormSection boxed={false} title={t('http.adv.jsonTitle')} icon={FileJson}>
-          <FormGrid>
-            <FormField label={t('http.adv.jsonPath')} hint={t('http.adv.jsonPathHint')} {...fe.fieldProps('advJsonPath')}>
-              {({ id, describedBy, invalid }) => (
-                <Input id={id} aria-describedby={describedBy} aria-invalid={invalid} autoComplete="off" spellCheck={false}
-                  maxLength={ADV_LIMITS.maxJsonPath} value={form.jsonPath} placeholder="$.status" className="font-mono"
-                  onChange={(e) => set({ jsonPath: e.target.value }, 'advJsonPath')} />
-              )}
-            </FormField>
-            <FormField label={t('http.adv.jsonExpected')} hint={t('http.adv.jsonExpectedHint')}>
-              {({ id, describedBy }) => (
-                <Input id={id} aria-describedby={describedBy} autoComplete="off" spellCheck={false}
-                  maxLength={ADV_LIMITS.maxJsonExpected} value={form.jsonExpected} placeholder="ok"
-                  onChange={(e) => set({ jsonExpected: e.target.value })} />
-              )}
-            </FormField>
-          </FormGrid>
+          <HttpApiRulesEditor form={form} set={set} fe={fe} />
         </FormSection>
 
         {/* Yavaş yanıt alarmı (opt-in; HTTP_SLOW) */}

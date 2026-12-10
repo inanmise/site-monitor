@@ -18,7 +18,7 @@ import NotifyChannels from './ui/NotifyChannels.jsx'
 import ScheduleEditor from './dbquery/ScheduleEditor.jsx'
 import { durationText as schedDurationText, intervalProblem, windowProblems } from './dbquery/scheduleModel.js'
 import { DEFAULT_SCHEDULE, SCHEDULE_KEYS, changedFieldGroups, durationText, scheduleFromRow, serverFieldErrors } from './dbquery/dbqueryPageModel.js'
-import { HeartPulse, Trash2, LayoutDashboard, CheckCircle2, TriangleAlert, Siren, BellDot, PauseCircle, Inbox, Copy, KeyRound, Info } from 'lucide-react'
+import { HeartPulse, Trash2, LayoutDashboard, CheckCircle2, TriangleAlert, Siren, BellDot, PauseCircle, Copy, KeyRound, Info } from 'lucide-react'
 import { duplicateName } from '../utils/duplicateName.js'
 import { usePagination } from '../hooks/usePagination.js'
 import { useUrlQuerySync, readUrlParam, readUrlInt, readSearchParam } from '../hooks/useUrlQuerySync.js'
@@ -30,7 +30,7 @@ import AlertHistory from './admin/AlertHistory.jsx'
 import { alertTypesFor } from '../utils/monitorAlertTypes.js'
 import CheckHistoryTab from './history/CheckHistoryTab.jsx'
 import { LoadingBlock } from './ui/Progress.jsx'
-import StatusBlock from './ui/StatusBlock.jsx'
+import MonitorEmptyState from './monitoring/MonitorEmptyState.jsx'
 import MonitorStatsSection from './MonitorStatsSection.jsx'
 import { matchesTeamAndGroup, monitorUrlState, matchesTag, tagNamesOf, matchesGroupOrTagText, matchesSearchText } from '../utils/monitorFilters.js'
 import { markMonitorDeleted, monitorKind, useWithoutDeleted } from '../utils/recentlyDeleted.js'
@@ -722,7 +722,7 @@ export default function HeartbeatMonitorPage({ systemRole, teamId, teamName, myT
           {String(loadError)}
         </AlertBanner>
       ) : monitors.length === 0 ? (
-        <StatusBlock tone="neutral" icon={Inbox} title={canWrite ? t('hbm.page.emptyAdmin') : t('hbm.page.empty')} description={canWrite ? t('hbm.page.emptyHintAdmin') : t('empty.hintMonitors')} />
+        <MonitorEmptyState type="heartbeat" canWrite={canWrite} onNew={openNew} onImported={loadAndSync} title={canWrite ? t('hbm.page.emptyAdmin') : t('hbm.page.empty')} description={canWrite ? t('hbm.page.emptyHintAdmin') : t('empty.hintMonitors')} />
       ) : (
         <>
         <BulkActionBar selected={bulkSel} items={pager.pageItems.filter(canManageRow)} teams={teams} canDelete={canDeleteRow} nocType="HEARTBEAT"
@@ -809,7 +809,7 @@ export default function HeartbeatMonitorPage({ systemRole, teamId, teamName, myT
             </TabsContent>
             <TabsContent value="notes">
               <Suspense fallback={<LoadingBlock label={t('modal.loading')} className="upt-modal-loading" />}>
-                <MonitorNotes type="HEARTBEAT" target={selected.name} canManage={canManageRow(selected)} />
+                <MonitorNotes type="HEARTBEAT" target={selected.name} teamId={selected.team_id} canManage={canManageRow(selected)} />
               </Suspense>
             </TabsContent>
             <TabsContent value="changes">

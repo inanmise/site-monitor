@@ -15,6 +15,7 @@ import { clockTime } from './nocCallModel.js'
 import { samePersonText } from '../../../utils/pushPrefs.js'
 import ForwardBadge, { FORWARD_TONE } from '../../forwards/ForwardBadge.jsx'
 import { isForwardLog } from '../../forwards/forwardModel.js'
+import { WebhookStatusBadge } from '../webhookTypes.jsx'
 
 /**
  * Bildirim teslimatları — e-posta günlüğü (mail önizlemesi sandbox iframe'de) ve webhook (push) partileri.
@@ -103,6 +104,9 @@ export function EmailStatusBadge({ status }) {
   // "QUEUED_RETRY: <SMTP 421 metni>" (2026-10-22, L-E6): sunucu geçici olarak reddetti, posta yeniden denenecek — ham
   // sunucu metni rozete basılmaz (ayrıntısı title'da)
   if (status.startsWith('QUEUED_RETRY')) return <ToneBadge tone="info" title={status}>{t('alh.mail.queuedRetry')}</ToneBadge>
+  // "ACCEPTED: 202 — …" (İ3 inceleme #10): Teams Workflows isteği kuyruğa aldı, kanala teslim doğrulanamadı — bilgi tonu,
+  // çevrilmiş metin (ham Türkçe durum rozete basılmaz, title'da)
+  if (status.startsWith('ACCEPTED')) return <ToneBadge tone="info" title={status} data-slot="notif-accepted">{t('webhook.status.accepted')}</ToneBadge>
   // "SKIPPED: <neden>" — atlanan e-posta, nedeniyle (alıcı yok / kanal kapalı / fırtına #N / takım yok). 2026-09-30.
   if (status.startsWith('SKIPPED:')) {
     const reason = status.slice('SKIPPED:'.length).trim()
@@ -248,7 +252,13 @@ export function NotifLogCard({ log: l, alertLevel }) {
         <EmailStatusBadge status={l.email_status} />
         {l.email_status?.startsWith('FAILED') && <span className="ml-2 text-xs break-all text-destructive">{l.email_status.replace('FAILED: ', '')}</span>}
       </DetailRow>
-      {l.webhook_status && l.webhook_status !== 'SKIPPED' && <DetailRow label={t('alh.notif.webhook')}>{l.webhook_status}</DetailRow>}
+      {l.webhook_status && l.webhook_status !== 'SKIPPED' && (
+        <DetailRow label={t('alh.notif.webhook')}>
+          {/* İ3 §3: ACCEPTED (202, Teams Workflows) "kabul edildi — teslim doğrulanamadı" — yeşil "gönderildi" değil */}
+          <WebhookStatusBadge t={t} status={l.webhook_status} />
+          {l.webhook_status.startsWith('FAILED') && <span className="ml-2 text-xs break-all text-destructive">{l.webhook_status.replace('FAILED: ', '')}</span>}
+        </DetailRow>
+      )}
       <DetailRow label={t('alh.notif.sentAt')}>{sentDate}</DetailRow>
     </NotifCard>
   )

@@ -90,6 +90,8 @@ public interface NotificationLogRepository extends JpaRepository<NotificationLog
      * {@code email_sent_count}'u ve haftalık raporun bildirim sayısını şişirmesin (2026-09-27).
      * <p>O-A3-6 (2026-09-29): dördüncü kolon KONTAK WEBHOOK'u (Teams/Slack) ile teslim edilen satır sayısı — webhook-tek
      * kurulumda satırın {@code emailStatus}'u "SKIPPED: alıcı yok" olduğundan alarm ekranda "kimseye ulaşmadı" görünüyordu.
+     * <p>İ3 §3 (2026-12-03): 202 ile kabul edilen webhook ({@code ACCEPTED…}, Teams Workflows) teslime verilmiş sayılır —
+     * 421 kuyruğundaki e-posta gibi; "kimseye ulaşmadı" demez, ekran ayrıca "doğrulanamadı" der.
      * <p>İ1 inceleme L7 (2026-12-03): sahiplenme bildiriminin karar satırları ({@code trigger = 'ACK_NOTICE'}) alarmın teslimi
      * değildir — sayılmaz (havuz görevi almadığında yazılan {@code FAILED:} satırı alarmı "e-posta başarısız" göstermesin).
      * <p>İ2 §11 (2026-12-03): kimseye ulaşmayan alarm ağının lidere / nöbetçiye giden güvenlik bildirimi
@@ -99,7 +101,7 @@ public interface NotificationLogRepository extends JpaRepository<NotificationLog
        SELECT n.alertEventId,
               SUM(CASE WHEN n.emailStatus = 'SENT' THEN 1 ELSE 0 END),
               SUM(CASE WHEN n.emailStatus LIKE 'FAILED%' THEN 1 ELSE 0 END),
-              SUM(CASE WHEN n.webhookStatus = 'SENT' THEN 1 ELSE 0 END)
+              SUM(CASE WHEN n.webhookStatus = 'SENT' OR n.webhookStatus LIKE 'ACCEPTED%' THEN 1 ELSE 0 END)
        FROM NotificationLog n
        WHERE n.alertEventId IN :ids AND (n.recipientRole IS NULL OR n.recipientRole <> 'NOC')
          AND (n.trigger IS NULL OR n.trigger NOT IN ('ACK_NOTICE', 'UNREACHED_NET'))

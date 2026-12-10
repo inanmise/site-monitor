@@ -57,6 +57,29 @@ public class InboxService {
     // yöneticiye. Aynı alan-enjeksiyonu deseni (7-arg yapıcı testte olduğu gibi kalır).
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.repository.IssueReportCommentRepository issueCommentRepo;
+    // "Görevlerim" (2026-12-03, D1 günlük akış): kişiye düşen işler + bana / takımıma iletilen açık alarmlar. Alan
+    // enjeksiyonu (7-arg yapıcı testte olduğu gibi kalır); yoksa görev satırı yok.
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private InboxTaskService taskService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.sitemonitor.service.forward.AlertForwardRouting> forwardRoutingProvider;
+    private volatile com.sitemonitor.service.forward.AlertForwardRouting forwardRouting;
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /** Test kancaları. */
+    void setTaskService(InboxTaskService t) { this.taskService = t; }
+    void setForwardRouting(com.sitemonitor.service.forward.AlertForwardRouting r) { this.forwardRouting = r; }
+
+    /** İletim yönlendirmesi — yoksa null (iletim satırı yok). Yalnız bellek okur ({@code anyLive} / {@code targetsFor}). */
+    private com.sitemonitor.service.forward.AlertForwardRouting forwardRouting() {
+        var r = forwardRouting;
+        if (r != null) return r;
+        var p = forwardRoutingProvider;
+        if (p == null) return null;
+        try { r = p.getIfAvailable(); } catch (Exception e) { return null; }
+        if (r != null) forwardRouting = r;
+        return r;
+    }
 
     /**
      * Kurum geneli ham verinin bellek penceresi (ms) — performans 2026-11-06 (PF2 #1). Zil her kullanıcıda dakikada bir
@@ -244,6 +267,109 @@ public class InboxService {
     }
 
     /**
+     * {@link #build(Predicate, List, String, boolean, WeeklyContext)} + "Görevlerim" (2026-12-03, D1): onayımı bekleyen raporlar,
+     * gecikmiş aksiyonlarım, 24 saat içinde başlayacak nöbetim ve bana / takımıma iletilen açık alarmlar ({@code tasks} null =
+     * yok). Görev satırları kutunun alarm tavanına ({@link #MAX_ITEMS}) TAKILMAZ — çok açık alarm görevleri sayfa dışına
+     * itmesin; her görev türü kendi tavanıyla ({@link InboxTaskService#MAX_PER_KIND}) gelir.
+     */
+    public List<Item> build(Predicate<Long> canViewTeam, List<Long> ownTeamIds, String username, boolean globalAdmin,
+                            WeeklyContext weekly, InboxTaskService.Context tasks) {
+        return buildWithStatus(canViewTeam, ownTeamIds, username, globalAdmin, weekly, tasks).items();
+    }
+
+    /**
+     * Kutu satırları + OKUNAMAYAN görev türleri (2026-12-10, D1 "bilinmeyen ≠ yok"). {@code unreadableTasks} boşsa yanıt
+     * bugünküyle birebir; doluysa istemci "iş yok" demez ("bazı görevler okunamadı" + yeniden dene).
+     */
+    public record Built(List<Item> items, List<String> unreadableTasks) {
+        public Built {
+            items = items == null ? List.of() : items;
+            unreadableTasks = unreadableTasks == null ? List.of() : List.copyOf(new java.util.LinkedHashSet<>(unreadableTasks));
+        }
+    }
+
+    public Built buildWithStatus(Predicate<Long> canViewTeam, List<Long> ownTeamIds, String username, boolean globalAdmin,
+                                 WeeklyContext weekly, InboxTaskService.Context tasks) {
+        List<Item> base = build(canViewTeam, ownTeamIds, username, globalAdmin, weekly);
+        if (tasks == null || tasks.userId() == null) return new Built(base, List.of());
+        List<Item> extra = new ArrayList<>();
+        List<String> unreadable = new ArrayList<>();
+        try { extra.addAll(forwardItems(canViewTeam, tasks)); }
+        catch (Exception ex) {
+            log.debug("inbox: iletilen alarmlar düştü: {}", ex.toString());
+            unreadable.add("forward_received");
+        }
+        if (taskService != null) {
+            try {
+                InboxTaskService.Outcome o = taskService.read(tasks);
+                extra.addAll(o.items());
+                unreadable.addAll(o.unreadable());
+            } catch (Exception ex) {
+                log.debug("inbox: görevler düştü: {}", ex.toString());
+                if (tasks.approvals()) unreadable.add("approval_pending");
+                if (tasks.actions()) unreadable.add("action_overdue");
+                if (tasks.oncall()) unreadable.add("oncall_upcoming");
+            }
+        }
+        if (extra.isEmpty()) return new Built(base, unreadable);
+        List<Item> all = new ArrayList<>(base);
+        all.addAll(extra);
+        sortItems(all);
+        // Görev satırları tavana sayılmaz; görev dışı satırlar MAX_ITEMS ile sınırlı kalır (sıra korunur).
+        List<Item> out = new ArrayList<>();
+        int others = 0;
+        for (Item i : all) {
+            if (isTask(i)) { out.add(i); continue; }
+            if (others++ < MAX_ITEMS) out.add(i);
+        }
+        return new Built(out, unreadable);
+    }
+
+    static boolean isTask(Item i) {
+        return i != null && InboxTaskService.KINDS.contains(i.kind());
+    }
+
+    /**
+     * Bana / takımıma iletilen AÇIK alarmlar — kurum belleğindeki iletim alıcılarından, kişiye göre süzülür: alıcı takımın
+     * üyesiyim ve (iletim tüm takıma ya da seçilen üyeler arasındayım). Kutuda zaten "açık alarm" olarak görünen alarm (kişi
+     * onu kendi kapsamından görüyor) tekrar listelenmez. Bağlantı yalnız kişi alarmı okuyabiliyorsa (7/24 konsolu, global
+     * görüntüleyici ya da sahip takımlardan biri okuma + paylaşım kapsamında); değilse bilgi satırı.
+     */
+    List<Item> forwardItems(Predicate<Long> canViewTeam, InboxTaskService.Context ctx) {
+        if (ctx == null || !ctx.forwards() || ctx.userId() == null || ctx.memberTeamIds().isEmpty()) return List.of();
+        var routing = forwardRouting();
+        if (routing == null || !safeAnyLive(routing)) return List.of();
+        OrgInbox org = orgInbox(Instant.now());
+        // Açık alarm bloğu okunamadı: iletilen alarm var mı BİLİNMİYOR — "yok" değil (çağıran türü okunamadı sayar)
+        if (org.open() == null) throw new IllegalStateException("açık alarmlar okunamadı");
+        Set<String> domains = visibleDomains(canViewTeam, org.inventory());
+        Set<Long> mine = new HashSet<>(ctx.memberTeamIds());
+        Map<Long, String> teamNames = org.teamNames();
+        List<Item> out = new ArrayList<>();
+        for (AlertRow r : org.open()) {
+            if (out.size() >= InboxTaskService.MAX_PER_KIND) break;
+            if (r.forwards().isEmpty()) continue;
+            ForwardRecipient hit = null;
+            for (ForwardRecipient f : r.forwards()) {
+                if (!mine.contains(f.teamId())) continue;
+                if (f.wholeTeam() || f.memberUserIds().contains(ctx.userId())) { hit = f; break; }
+            }
+            if (hit == null) continue;
+            if (visible(r.teamId(), r.domain(), canViewTeam, domains)) continue;   // zaten "açık alarm" satırı var
+            Item a = r.item();
+            boolean readable = ctx.seesAllAlerts() || r.owners().stream().anyMatch(ctx.canReadAlertTeam());
+            Object alertId = a.params() == null ? null : a.params().get("alert");
+            Long ownerTeam = r.owners().isEmpty() ? null : r.owners().iterator().next();
+            String ownerName = !hit.ownerTeamNames().isEmpty() ? String.join(", ", hit.ownerTeamNames())
+                    : (ownerTeam == null ? null : teamNames.get(ownerTeam));
+            Map<String, Object> params = readable && alertId != null ? Map.of("alert", alertId) : Map.of();
+            out.add(new Item("fwd:" + alertId + ":" + hit.teamId(), "forward_received", a.level(), a.title(), a.sub(), a.at(),
+                    readable ? "alerthistory" : null, params, ownerTeam, ownerName, a.startedAt(), null, null, null, null));
+        }
+        return out;
+    }
+
+    /**
      * Sorun bildirimi satırları — kalıcı bildirim tablosu YOK: her satır konuşma dizisindeki bir yönetici hareketinden
      * (herkese açık yanıt ya da durum geçişi) türer; anahtar satır kimliğidir ({@code issue:<commentId>}) → her yönetici
      * eylemi tam BİR kez haber olur, bildirenin kendi yorumu ve iç notlar hiç olmaz. Derin bağlantı: raporu doğrudan açar.
@@ -394,7 +520,27 @@ public class InboxService {
     // ── Kurum geneli ham veri (performans 2026-11-06, PF2 #1) ─────────────────────────────────────────────────────────
 
     /** Bir alarmın KULLANICIDAN BAĞIMSIZ satırı (takım adı + izleme bağlantısı dahil) ve görünürlük ipuçları. */
-    record AlertRow(Item item, Long teamId, String domain, String resolvedAt) {}
+    record AlertRow(Item item, Long teamId, String domain, String resolvedAt, List<ForwardRecipient> forwards, Set<Long> owners) {
+        AlertRow(Item item, Long teamId, String domain, String resolvedAt) {
+            this(item, teamId, domain, resolvedAt, List.of(), Set.of());
+        }
+        AlertRow {
+            forwards = forwards == null ? List.of() : List.copyOf(forwards);
+            owners = owners == null ? Set.of() : Set.copyOf(owners);
+        }
+    }
+
+    /**
+     * Açık alarmın İLETİLDİĞİ alıcı takım (2026-12-03, D1 "Görevlerim") — kurum belleğinde, yönlendirmenin şu anki hâlinden
+     * ({@link com.sitemonitor.service.forward.AlertForwardRouting#targetsFor}, yalnız bellek). {@code wholeTeam}: takımın tüm
+     * üyelerine; değilse yalnız {@code memberUserIds}. Sahip takım adları "kimden" bilgisi için.
+     */
+    record ForwardRecipient(long teamId, boolean wholeTeam, List<Long> memberUserIds, List<String> ownerTeamNames) {
+        ForwardRecipient {
+            memberUserIds = memberUserIds == null ? List.of() : List.copyOf(memberUserIds);
+            ownerTeamNames = ownerTeamNames == null ? List.of() : List.copyOf(ownerTeamNames);
+        }
+    }
 
     /**
      * Kurum geneli bildirim kutusu girdileri — hiçbiri kullanıcıya göre süzülmemiş. {@code null} blok = okunamadı (o blok
@@ -511,7 +657,15 @@ public class InboxService {
         List<AlertRow> open = null;
         if (openEvents != null) {
             open = new ArrayList<>(openEvents.size());
-            for (AlertEvent e : openEvents) open.add(new AlertRow(alertItem(e, false, teamNames, refs), e.getTeamId(), e.getDomain(), null));
+            Map<String, Long[]> invTeams = inventoryTeams(inventory);
+            var routing = forwardRouting();
+            boolean forwardsLive = routing != null && safeAnyLive(routing);
+            for (AlertEvent e : openEvents) {
+                Long[] inv = e.getDomain() == null ? null : invTeams.get(e.getDomain());
+                Set<Long> owners = AlertOwnership.ownerTeamIds(e, inv == null ? null : inv[0], inv == null ? null : inv[1]);
+                List<ForwardRecipient> fw = forwardsLive ? forwardsOf(routing, e, owners) : List.of();
+                open.add(new AlertRow(alertItem(e, false, teamNames, refs), e.getTeamId(), e.getDomain(), null, fw, owners));
+            }
         }
         List<AlertRow> resolved = null;
         if (resolvedEvents != null) {
@@ -533,6 +687,51 @@ public class InboxService {
     }
 
     private static Integer asInt(Object o) { return o instanceof Number n ? n.intValue() : null; }
+
+    /** Envanter satırları → alan adı → [SY, UG] (2 ya da 3 sütunlu satır). */
+    private static Map<String, Long[]> inventoryTeams(List<Object[]> inventory) {
+        Map<String, Long[]> m = new HashMap<>();
+        if (inventory == null) return m;
+        for (Object[] r : inventory) {
+            if (r == null || r.length < 2 || r[0] == null) continue;
+            m.put(String.valueOf(r[0]), new Long[]{ asLong(r[1]), r.length > 2 ? asLong(r[2]) : null });
+        }
+        return m;
+    }
+
+    private static boolean safeAnyLive(com.sitemonitor.service.forward.AlertForwardRouting r) {
+        try { return r.anyLive(); } catch (RuntimeException e) { return false; }
+    }
+
+    /** Açık alarmın iletim alıcıları — yönlendirmenin bellek görüntüsünden; sahip takım alıcı değildir. Hata → boş. */
+    private static List<ForwardRecipient> forwardsOf(com.sitemonitor.service.forward.AlertForwardRouting routing, AlertEvent e, Set<Long> owners) {
+        if (owners == null || owners.isEmpty()) return List.of();
+        try {
+            if (!routing.anyFor(owners)) return List.of();
+            var targets = routing.targetsFor(new com.sitemonitor.service.forward.AlertForwardRouting.AlertRef(
+                    List.copyOf(owners), e.getAlertType(), e.getDomain(), monitorIdOf(e.getContextJson())));
+            if (targets == null || targets.isEmpty()) return List.of();
+            List<ForwardRecipient> out = new ArrayList<>();
+            for (var t : com.sitemonitor.service.forward.ForwardTarget.mergeByRecipient(targets)) {
+                if (t == null || owners.contains(t.recipientTeamId())) continue;
+                out.add(new ForwardRecipient(t.recipientTeamId(), t.wholeTeam(), t.memberUserIds(), t.ownerTeamNames()));
+            }
+            return out;
+        } catch (RuntimeException ex) {
+            log.debug("inbox: iletim alıcıları okunamadı ({}): {}", e.getId(), ex.toString());
+            return List.of();
+        }
+    }
+
+    private static Long monitorIdOf(String contextJson) {
+        if (contextJson == null || contextJson.isBlank() || contextJson.length() > 200_000) return null;
+        try {
+            Object v = JSON.readValue(contextJson, Map.class).get("monitor_id");
+            return v instanceof Number n ? Long.valueOf(n.longValue()) : null;
+        } catch (Exception ex) {
+            return null;
+        }
+    }
 
     private static String str(Object o) { return o == null ? null : o.toString(); }
 
@@ -602,6 +801,8 @@ public class InboxService {
     private static int rank(Item i) {
         return switch (i.kind()) { case "alert_open" -> "CRITICAL".equalsIgnoreCase(i.level()) ? 5 : 4;
             case "weekly_due", "weekly_approval", "weekly_rejected" -> 3; case "maintenance_active" -> 2; case "exception_expired" -> 2; case "maintenance_soon" -> 1;
+            // Görevlerim (2026-12-03, D1): kişiye düşen bekleyen işler haftalık rapor seviyesinde; yaklaşan nöbet bilgi
+            case "approval_pending", "action_overdue", "forward_received" -> 3; case "oncall_upcoming" -> 2;
             // sorun bildirimi haberleri (yanıt / durum / yeniden açma): haftalık rapor seviyesi — kişiye yönelik, bekleyen iş
             default -> i.kind().startsWith("issue_") ? 3 : 0; };
     }

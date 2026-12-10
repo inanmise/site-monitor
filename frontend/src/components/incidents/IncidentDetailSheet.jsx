@@ -15,6 +15,8 @@ import ReadOnlyBadge from '../ui/ReadOnlyBadge.jsx'
 import { usePermissions } from '../../contexts/PermissionsProvider.jsx'
 import CopyLinkButton from '../ui/CopyLinkButton.jsx'
 import CopyableRef from '../ui/CopyableRef.jsx'
+import CopySummaryMenu from '../ui/CopySummaryMenu.jsx'   // D1 (2026-12-03): paylaşılabilir özet
+import { incidentSummary } from '../../utils/shareSummary.js'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetClose } from '@/components/shadcn/sheet'
 import { Button } from '@/components/shadcn/button'
 import { Badge } from '@/components/shadcn/badge'
@@ -333,6 +335,7 @@ export default function IncidentDetailSheet({
             {/* Olay kaydı köprüsü (Alarm Geçmişi ile aynı): "Olay kaydı aç" ya da bağlı kaydın bağlantısı */}
             <AlertIncidentLink alert={alertish} teamName={incident.team_name} actBlocked={foreign} />
             <CopyLinkButton variant="outline" className={ACTION} url={incidentLink(incident.id)} />
+            <CopySummaryMenu className={ACTION} build={() => incidentSummary(incident, { t, locale: dateLocale, link: incidentLink(incident.id) })} />
             {canDeleteIncident(incident, isAdmin) && onDelete && (
               <Button type="button" variant="ghost" size="sm" className="ml-auto h-9 text-muted-foreground hover:bg-destructive/10 hover:text-destructive pointer-coarse:h-10"
                 aria-label={t('a11y.rowAction', rowName(incident, dateLocale), t('incov.delete'))} onClick={() => onDelete(incident)}>

@@ -1506,6 +1506,55 @@ public class EscalationService {
     }
 
     /**
+     * Elle yeniden gönderim önizlemesinde bildirim grubunun Teams / Slack kanalı satırı (İ3 bağımsız inceleme #2): gönderim
+     * ({@code sendCombinedAlert} MANUAL → {@link #sendGroupWebhooks}) bu kanallara da yazar — önizleme = gönderim. ADRES YOK:
+     * yalnız grup, tür ve ana makine. Satır {@link #channelToken} ile çıkarılabilir.
+     */
+    public record ReNotifyChannel(Long groupId, String groupName, Long teamId, String type, String host) { }
+
+    /** Hariç tutma anahtarı (e-posta hariç tutma kümesinde e-posta olamayacak biçim): {@code channel:<grup kimliği>}. */
+    public static String channelToken(Long groupId) {
+        return "channel:" + groupId;
+    }
+
+    public List<ReNotifyChannel> previewReNotifyChannels(Long alertId) {
+        AlertEvent event = alertEventRepo.findById(alertId)
+                .orElseThrow(() -> new NoSuchElementException("Alert not found: " + alertId));
+        if (Boolean.TRUE.equals(event.getResolved())) throw new IllegalStateException("Alert is already resolved");
+        ReNotifyTargets targets = resolveReNotifyTargets(event);
+        requireOwned(event, targets);
+        // E-posta kanalı kapalıysa grup kanalı da gitmez (takım postasının parçası) — önizleme de göstermez.
+        if (reNotifyMailDisabled(event)) return List.of();
+        return reNotifyGroupChannels(targets);
+    }
+
+    /** Gönderimle AYNI grup çözümü (SY damgalı, UG damgasız); kapı kapalıyken sorgu yok. Okunamayan takım atlanır. */
+    private List<ReNotifyChannel> reNotifyGroupChannels(ReNotifyTargets targets) {
+        if (notificationGroups == null) return List.of();
+        try {
+            if (!notificationGroups.anyWebhookConfigured()) return List.of();
+        } catch (RuntimeException e) {
+            return List.of();
+        }
+        List<ReNotifyChannel> out = new ArrayList<>();
+        Set<Long> groups = new HashSet<>();
+        Long sy = targets.domainTeamId(), ug = targets.ugTeamId();
+        for (Long teamId : java.util.Arrays.asList(sy, ug)) {
+            if (teamId == null) continue;
+            try {
+                NotificationGroupService.GroupWebhook gw =
+                        notificationGroups.webhookFor(teamId, teamId.equals(sy) ? targets.stampedGroupId() : null);
+                if (gw != null && gw.groupId() != null && groups.add(gw.groupId())) {
+                    out.add(new ReNotifyChannel(gw.groupId(), gw.groupName(), teamId, gw.type(), gw.host()));
+                }
+            } catch (RuntimeException e) {
+                log.debug("Yeniden gönderim önizlemesi — takım {} grup kanalı okunamadı: {}", teamId, e.toString());
+            }
+        }
+        return out;
+    }
+
+    /**
      * Elle yeniden gönderimde eklenecek nöbetçiler (2026-10-12) — push önizlemesi için; gönderimle AYNI hedef çözümü
      * ({@link #resolveReNotifyTargets}). Alarm yoksa / çözülmüşse boş.
      */
@@ -1559,14 +1608,26 @@ public class EscalationService {
      * gitmesin ama push gitsin" diyebilmeli — iki kanal ayri kararlar.
      */
     public Map<String, Object> reNotify(Long alertId, Set<String> excludeEmails, Set<String> excludeUsernames) {
+        return reNotify(alertId, excludeEmails, excludeUsernames, Set.of());
+    }
+
+    /**
+     * {@code excludeChannels}: önizlemenin grup kanalı satırlarından kullanıcının çıkardıkları (grup kimlikleri) — İ3
+     * bağımsız inceleme #2. E-posta hariç tutma kümesine {@link #channelToken} olarak girer; gönderim o kanalı atlar.
+     */
+    public Map<String, Object> reNotify(Long alertId, Set<String> excludeEmails, Set<String> excludeUsernames,
+                                        Set<Long> excludeChannels) {
         AlertEvent event = alertEventRepo.findById(alertId)
                 .orElseThrow(() -> new NoSuchElementException("Alert not found: " + alertId));
         if (Boolean.TRUE.equals(event.getResolved())) {
             throw new IllegalStateException("Alert is already resolved");
         }
-        Set<String> excluded = excludeEmails == null ? Set.of()
+        Set<String> excluded = new HashSet<>(excludeEmails == null ? Set.of()
                 : excludeEmails.stream().filter(Objects::nonNull)
-                    .map(e -> e.trim().toLowerCase()).collect(java.util.stream.Collectors.toSet());
+                    .map(e -> e.trim().toLowerCase()).collect(java.util.stream.Collectors.toSet()));
+        if (excludeChannels != null) {
+            for (Long g : excludeChannels) if (g != null) excluded.add(channelToken(g));
+        }
 
         ReNotifyTargets targets = resolveReNotifyTargets(event);
         requireOwned(event, targets);
@@ -1608,7 +1669,8 @@ public class EscalationService {
         // (UserPushService.previewForwards) ve elle çıkarılan kişileri tanır. Eski ayrı "iletim push'u kaldı" kontrolü, tüm
         // e-postalar + tüm push alıcıları (iletim dahil) çıkarılmış isteği yine kabul edip boş bir gönderim kaydı yazıyordu.
         if (recipientCount == 0 && !excluded.isEmpty()
-                && !otherChannelLeft(event, targets, contacts, excludeUsernames)) {
+                && !otherChannelLeft(event, targets, contacts, excludeUsernames)
+                && !(!mailOff && groupChannelLeft(targets, excluded))) {
             // Kullanıcı pop-up'ta TÜM alıcıları çıkardıysa DB'ye yazmadan reddet (→ 400).
             // Doğal sıfır-alıcı durumu (kontak/takım maili hiç yok) ESKİ davranışında kalır:
             // queued döner, sendCombinedAlert boş listeyle gönderimi zaten atlar.
@@ -2092,6 +2154,14 @@ public class EscalationService {
             log.debug("Elle gönderim push önizlemesi okunamadı (olay {}): {}", event.getId(), e.toString());
             return false;
         }
+    }
+
+    /** Hariç tutulmamış bir grup Teams / Slack kanalı kaldı mı (İ3 bağımsız inceleme #2 — önizlemenin gösterdiği satırlar). */
+    private boolean groupChannelLeft(ReNotifyTargets targets, Set<String> excluded) {
+        for (ReNotifyChannel c : reNotifyGroupChannels(targets)) {
+            if (!excluded.contains(channelToken(c.groupId()))) return true;
+        }
+        return false;
     }
 
     /** Taze bağlam + alarm anı damgaları ({@code mail_disabled}, {@code team_id}, {@code monitor_id} …) — taze anahtar ezilmez. */
@@ -3407,7 +3477,9 @@ public class EscalationService {
                 // JSON doğrulaması (2026-10-01): yanıt GELDİ ama gövde doğrulamadan geçmedi — "istek başarısız" yanıltır.
                 if (Boolean.TRUE.equals(ctx.get("json_assertion_failed"))) {
                     Object why = ctx.get("last_error");
-                    return "KRİTİK: " + url + " yanıtı JSON doğrulamasından geçmedi" +
+                    // İ3 §15: API kuralı (başlık / son adres / boyut / çoklu JSON) düştüyse "API doğrulaması" der
+                    boolean api = why != null && why.toString().startsWith(com.sitemonitor.service.http.HttpApiRules.FAIL_PREFIX);
+                    return "KRİTİK: " + url + (api ? " yanıtı API doğrulamasından geçmedi" : " yanıtı JSON doğrulamasından geçmedi") +
                             (status != null ? " (durum " + status + ")" : "") +
                             (why != null ? " — " + why : "") + ". " +
                             "Ardışık doğrulama denemeleri başarısız oldu. " +
@@ -3829,7 +3901,7 @@ public class EscalationService {
                 sendForwardResolutions(event, resolvedBy, trigger, mailDisabled, List.of(), mailSy, mailUg,
                         () -> resolutionContext(event, standalone), null);
                 // Kontak webhook'u da mailden BAĞIMSIZ (O-2): açılış yolu mail atlansa da webhook'u gönderiyor.
-                sendResolutionWebhooks(event, contacts, subject, trigger);
+                sendResolutionWebhooks(event, contacts, subject, trigger, mailSy, mailUg, mailDisabled);
                 // Kanal BAĞIMSIZLIĞI: e-posta alıcısı yoksa push da düşmemeli. Açılış yolunda bu
                 // düzeltilmişti (N10), çözüm yolunda erken dönüş enqueueResolve'dan ÖNCE olduğu için
                 // duruyordu: e-postasız takım açılış push'unu alıp "DÜZELDİ" push'unu ASLA almıyor,
@@ -3871,7 +3943,7 @@ public class EscalationService {
             // zaten alan adres tekrar almaz. Damga yoksa hiçbir şey.
             final Map<String, Object> resolvedCtx = certContext;
             sendForwardResolutions(event, resolvedBy, trigger, false, allEmails, mailSy, mailUg, () -> resolvedCtx, uptime);
-            sendResolutionWebhooks(event, contacts, subject, trigger);
+            sendResolutionWebhooks(event, contacts, subject, trigger, mailSy, mailUg, false);
             // Kişi-webhook çözüm push'u — mail sonucundan bağımsız (kanal bağımsızlığı sözleşmesi).
             try {
                 userPushService.enqueueResolve(event, certContext, domainTeamId);
@@ -3947,24 +4019,102 @@ public class EscalationService {
      * ({@code StormService} toplu recovery webhook'u); bireysel yol çok daha sık çalışıyor. Kontak listesi
      * açılışla AYNI karardan gelir ({@link #contactsFor}); aynı adrese tek mesaj gider.
      */
-    private void sendResolutionWebhooks(AlertEvent event, List<EscalationContact> contacts, String subject, String trigger) {
-        if (contacts == null || contacts.isEmpty()) return;
+    private void sendResolutionWebhooks(AlertEvent event, List<EscalationContact> contacts, String subject, String trigger,
+                                        Long mailSy, Long mailUg, boolean mailDisabled) {
         String text = "✅ " + event.getDomain() + " — " + resolvedTypeLabel(event.getAlertType()) + " sorunu giderildi"
                 + (event.getResolvedAt() != null ? " (" + event.getResolvedAt() + " UTC)" : "") + ".";
         Set<String> sent = new HashSet<>();
-        for (EscalationContact c : contacts) {
+        for (EscalationContact c : contacts == null ? List.<EscalationContact>of() : contacts) {
             if (c.getWebhookUrl() == null || c.getWebhookUrl().isBlank()) continue;
             if (!sent.add(c.getWebhookUrl().trim())) continue;
             String webhookStatus;
             try {
-                webhookService.send(c.getWebhookType(), c.getWebhookUrl(), subject, text, "INFO");
-                webhookStatus = "SENT";
+                webhookStatus = WebhookService.statusOf(webhookService.send(c.getWebhookType(), c.getWebhookUrl(), subject, text, "INFO"));
             } catch (Exception e) {
                 webhookStatus = "FAILED: " + e.getMessage();
                 log.warn("Çözüm webhook'u başarısız [{}]: {}", WebhookService.maskUrl(c.getWebhookUrl()), e.getMessage());
             }
             saveLog(event.getId(), c, subject, text, "SKIPPED", webhookStatus, trigger);
         }
+        // İ3 §9: çözüm de grubun kanalına (açılışla aynı grup = alarmın DAMGASI), kişi webhook'larıyla aynı adreste tek mesaj.
+        sendGroupWebhooks(event.getId(), mailSy, mailUg, event.getNotificationGroupId(),
+                mailDisabled, null, sent, subject, text, "INFO", trigger);
+    }
+
+    // ── İ3 §9 bildirim grubu kanalı (2026-12-03) ─────────────────────────────────────────────────────────────
+    /** Bildirim günlüğü alıcı adı ön eki: satır bir takım kanalıdır (Teams / Slack), kişi değil. */
+    public static final String GROUP_WEBHOOK_NAME_PREFIX = "Takım kanalı: ";
+    public static final String STATUS_GROUP_WEBHOOK_UNREADABLE = "FAILED: kanal adresi okunamadı (anahtar değişmiş olabilir; grubu açıp adresi yeniden girin)";
+    public static final String STATUS_GROUP_WEBHOOK_MAIL_OFF = "SKIPPED: e-posta kanalı kapalı";
+    public static final String STATUS_GROUP_WEBHOOK_DESELECTED = "SKIPPED: kanal seçilmedi (elle gönderim)";
+    public static final String STATUS_GROUP_WEBHOOK_DUPLICATE = "SKIPPED: aynı webhook";
+
+    /**
+     * Takım e-postasının gittiği bildirim grubunun Teams / Slack kanalına da gönderir (İ3 §9). Grup, takım postasıyla AYNI
+     * zincirden gelir ({@link NotificationGroupService#webhookFor} → {@code overrideFor}: SY damgalı grup, UG kendi
+     * varsayılanı); grubun kanalı yoksa (yaygın durum) hiçbir şey yapılmaz ve hiçbir satır yazılmaz — kapı kapalıyken
+     * ({@link NotificationGroupService#anyWebhookConfigured}) sorgu bile yoktur (bayt bayt bugünkü akış).
+     *
+     * <p>Karar sırası (her karar tek {@code notification_logs} satırı): izlemenin e-postası kapalı → {@code SKIPPED};
+     * elle gönderimde önizlemenin kanal satırı çıkarıldıysa ({@link #channelToken}) → {@code SKIPPED}; adres çözülemedi → {@code FAILED}; aynı adres bu
+     * bildirimde (kişi webhook'u ya da öteki takımın grubu) zaten gönderildi → {@code SKIPPED: aynı webhook}; değilse
+     * gönderim ({@code SENT} / Workflows 202 {@code ACCEPTED} / {@code FAILED: …}). Adres hiçbir satıra / günlüğe yazılmaz.
+     *
+     * @param excludeEmails elle gönderimde çıkarılan adresler (küçük harf) + çıkarılan kanal anahtarları; null = otomatik bildirim
+     * @param sentUrls      bu bildirimde gönderilmiş webhook adresleri (kişi webhook'larıyla ortak küme; eklenir)
+     */
+    private void sendGroupWebhooks(Long alertEventId, Long syTeamId, Long ugTeamId, Long stampedGroupId, boolean mailDisabled,
+                                   Set<String> excludeEmails, Set<String> sentUrls,
+                                   String subject, String text, String level, String trigger) {
+        if (notificationGroups == null || (syTeamId == null && ugTeamId == null)) return;
+        try {
+            if (!notificationGroups.anyWebhookConfigured()) return;
+        } catch (RuntimeException e) {
+            return;
+        }
+        Set<Long> done = new HashSet<>();
+        for (Long teamId : java.util.Arrays.asList(syTeamId, ugTeamId)) {
+            if (teamId == null || !done.add(teamId)) continue;
+            NotificationGroupService.GroupWebhook gw;
+            try {
+                gw = notificationGroups.webhookFor(teamId, teamId.equals(syTeamId) ? stampedGroupId : null);
+            } catch (RuntimeException e) {
+                log.warn("Bildirim grubu kanalı okunamadı (takım {}, olay {}): {}", teamId, alertEventId, e.toString());
+                saveLog(alertEventId, GROUP_WEBHOOK_NAME_PREFIX + teamId, "", subject, text, "SKIPPED",
+                        "FAILED: bildirim grubu okunamadı", trigger);
+                continue;
+            }
+            if (gw == null) continue;
+            String status;
+            if (mailDisabled) {
+                status = STATUS_GROUP_WEBHOOK_MAIL_OFF;
+            } else if (excludeEmails != null && gw.groupId() != null && excludeEmails.contains(channelToken(gw.groupId()))) {
+                // Elle gönderim önizlemesinde kanal satırı çıkarıldı (İ3 bağımsız inceleme #2: önizleme = gönderim)
+                status = STATUS_GROUP_WEBHOOK_DESELECTED;
+            } else if (gw.url() == null) {
+                status = STATUS_GROUP_WEBHOOK_UNREADABLE;
+            } else if (sentUrls != null && !sentUrls.add(gw.url().trim())) {
+                status = STATUS_GROUP_WEBHOOK_DUPLICATE;
+            } else {
+                try {
+                    status = WebhookService.statusOf(webhookService.send(gw.type(), gw.url(), subject, text, level));
+                } catch (Exception e) {
+                    status = "FAILED: " + groupWebhookError(e, gw.url());
+                    log.warn("Bildirim grubu kanalı başarısız (grup {}, olay {}): {}", gw.groupId(), alertEventId,
+                            groupWebhookError(e, gw.url()));
+                }
+            }
+            saveLog(alertEventId, GROUP_WEBHOOK_NAME_PREFIX + (gw.groupName() == null ? "#" + gw.groupId() : gw.groupName()),
+                    "", subject, text, "SKIPPED", status, trigger);
+        }
+    }
+
+    /** Hata metni — adres (gizli) ASLA geçmez: tam adres maskelenir, metin kısaltılır. */
+    static String groupWebhookError(Throwable e, String url) {
+        String m = e == null ? null : e.getMessage();
+        if (m == null || m.isBlank()) m = e == null ? "?" : e.getClass().getSimpleName();
+        if (url != null && !url.isBlank()) m = m.replace(url.trim(), WebhookService.maskUrl(url));
+        return m.length() > 200 ? m.substring(0, 200) + "…" : m;
     }
 
     /**
@@ -4391,9 +4541,11 @@ public class EscalationService {
         String message = escalationStepNote(delayMinutes) + "\n\n" + body;
         // Runbook notu (2026-10-01) — anlık yolla (sendCombinedAlert) aynı kural: rehber varsa e-posta ve webhook
         // sonuna "Ne yapılmalı"; yoksa ikisi de bugünküyle aynı. Adım başına tek sorgu.
-        String runbook = runbookNotes != null ? runbookNotes.plainGuide(type, domain, mailCtx) : null;
-        mailCtx = withFailureClass(withRunbook(mailCtx, runbook), type);
-        String webhookMessage = com.sitemonitor.service.mail.RunbookNote.webhookMessage(message, runbook);
+        RunbookNoteService.Note runbookNote = runbookNotes != null ? runbookNotes.guideNote(type, domain, mailCtx, syTeamId, ugTeamId) : null;   // İ3 §13: izleme > takım × aile
+        String runbook = runbookNote == null ? null : runbookNote.text();
+        boolean runbookFromTeam = runbookNote != null && runbookNote.fromTeam();
+        mailCtx = withFailureClass(withRunbook(mailCtx, runbook, runbookFromTeam), type);
+        String webhookMessage = com.sitemonitor.service.mail.RunbookNote.webhookMessage(message, runbook, runbookFromTeam);
 
         String email = contact.getEmail() != null ? contact.getEmail().trim() : "";
         String emailStatus;
@@ -4417,8 +4569,8 @@ public class EscalationService {
         String webhookStatus = "SKIPPED";
         if (contact.getWebhookUrl() != null && !contact.getWebhookUrl().isBlank()) {
             try {
-                webhookService.send(contact.getWebhookType(), contact.getWebhookUrl(), subject, webhookMessage, level);
-                webhookStatus = "SENT";
+                webhookStatus = WebhookService.statusOf(
+                        webhookService.send(contact.getWebhookType(), contact.getWebhookUrl(), subject, webhookMessage, level));
             } catch (Exception e) {
                 webhookStatus = "FAILED: " + e.getMessage();
             }
@@ -4461,11 +4613,17 @@ public class EscalationService {
      * (e-posta tavanına kırpılmış). Çağıranın haritası değişmez — push/NOC ona bakmaya devam eder.
      */
     static Map<String, Object> withRunbook(Map<String, Object> ctx, String plainGuide) {
+        return withRunbook(ctx, plainGuide, false);
+    }
+
+    /** {@link #withRunbook(Map, String)} — takım × aile kılavuzu (İ3 §13) ise kopyaya kaynak işareti de eklenir. */
+    static Map<String, Object> withRunbook(Map<String, Object> ctx, String plainGuide, boolean fromTeam) {
         if (plainGuide == null || plainGuide.isBlank()) return ctx;
         Map<String, Object> out = new LinkedHashMap<>();
         if (ctx != null) out.putAll(ctx);
         out.put(com.sitemonitor.service.mail.RunbookNote.CTX_KEY,
                 com.sitemonitor.service.mail.RunbookNote.truncate(plainGuide, com.sitemonitor.service.mail.RunbookNote.EMAIL_MAX));
+        if (fromTeam) out.put(com.sitemonitor.service.mail.RunbookNote.SOURCE_KEY, com.sitemonitor.service.mail.RunbookNote.SOURCE_TEAM);
         return out;
     }
 
@@ -5339,14 +5497,16 @@ public class EscalationService {
         // SONUNA "Ne yapılmalı" eklenir. Gönderim başına TEK sorgu — sonuç aşağıdaki tüm e-posta/webhook alıcılarında
         // yeniden kullanılır. Rehber yoksa (yaygın durum) mailCtx == certContext ve webhookMessage == message: çıktı
         // bayt bayt bugünküyle aynı. Kişi push'u ve 7/24 (NOC) bu notu ALMAZ (kendi uzunluk sözleşmeleri var).
-        String runbook = runbookNotes != null ? runbookNotes.plainGuide(alertType, domain, certContext) : null;
-        Map<String, Object> mailCtx = withFailureClass(withRunbook(certContext, runbook), alertType);
+        RunbookNoteService.Note runbookNote = runbookNotes != null ? runbookNotes.guideNote(alertType, domain, certContext, syTeamId, ugTeamId) : null;   // İ3 §13: izleme > takım × aile
+        String runbook = runbookNote == null ? null : runbookNote.text();
+        boolean runbookFromTeam = runbookNote != null && runbookNote.fromTeam();
+        Map<String, Object> mailCtx = withFailureClass(withRunbook(certContext, runbook, runbookFromTeam), alertType);
         Map<String, Object> sendCtx = mailCtx;
         if (dbqMail != null) {
             sendCtx = dbqMail.apply(mailCtx, true);
             mailCtx = dbqMail.apply(mailCtx, false);   // günlük + önizleme gövdesi: satırsız
         }
-        String webhookMessage = com.sitemonitor.service.mail.RunbookNote.webhookMessage(message, runbook);
+        String webhookMessage = com.sitemonitor.service.mail.RunbookNote.webhookMessage(message, runbook, runbookFromTeam);
 
         // 3. Tek email — tüm alıcılara. skipMail ise gövde YİNE kurulur: webhook satırlarının
         // saveLog'u ve Bildirim Geçmişi önizlemesi aynı gövdeyi kullanıyor.
@@ -5392,8 +5552,8 @@ public class EscalationService {
                 saveLog(alertEventId, c, subject, htmlBody, "SKIPPED", webhookStatus, trigger);
             } else if (c.getWebhookUrl() != null && !c.getWebhookUrl().isBlank()) {
                 try {
-                    webhookService.send(c.getWebhookType(), c.getWebhookUrl(), subject, webhookMessage, level);
-                    webhookStatus = "SENT";
+                    webhookStatus = WebhookService.statusOf(
+                            webhookService.send(c.getWebhookType(), c.getWebhookUrl(), subject, webhookMessage, level));
                 } catch (Exception e) {
                     webhookStatus = "FAILED: " + e.getMessage();
                 }
@@ -5408,6 +5568,10 @@ public class EscalationService {
             d.put("webhook_status", webhookStatus);
             details.add(d);
         }
+        // 5.1 İ3 §9: takım postasının gittiği bildirim grubunun Teams / Slack kanalı (sessiz saatte ertelenen takım hariç —
+        // mailSy / mailUg); kişi webhook'larıyla aynı adreste tek mesaj. Grubun kanalı yoksa hiçbir şey (satır da yok).
+        sendGroupWebhooks(alertEventId, mailSy, mailUg, stampedGroupId, mailDisabled, excludeEmails, sentWebhookUrls,
+                subject, webhookMessage, level, trigger);
 
         // Alıcı ADRESLERİ günlüğe yazılmaz — tam liste INFO seviyesinde 30 gün saklanıyordu ve
         // kubectl logs ile okunabiliyordu. Adresler zaten notification_log'da; burada sayı yeter.
@@ -6979,6 +7143,8 @@ public class EscalationService {
                                  // H paketi (2026-11-26, deneyim 1–2): erişilebilirlik alarmının ENVANTER kimliği — çözüm /
                                  // yeniden gönderim postasının "Site Monitor'de Görüntüle" bağlantısı Durum İzleme satırını açar.
                                  "inventory_id",
+                                 // İ3 §15 (2026-12-03): HTTP API doğrulama kurallarının özeti — yeniden gönderim / çözüm postası.
+                                 "api_rules",
                                  // Nabız (12. tür, 2026-11-26): HeartbeatAlarmText.CTX_KEYS — "purpose", "duration_ms" yukarıda zaten
                                  // var. İşin iletisi (hb_message) yalnız FAIL bağlamında, alımda maskelenmiş, ≤ 200; anahtar / ipucu
                                  // HİÇBİR bağlam anahtarında yoktur (kapı: HeartbeatAlertMailTest). Son kaynak IP / tarayıcı

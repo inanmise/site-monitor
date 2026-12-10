@@ -5,6 +5,7 @@ import { useT } from '../../i18n/index.jsx'
 import ModalShell from '../ui/ModalShell.jsx'
 import Field from '../ui/Field.jsx'
 import AlertBanner from '../ui/AlertBanner.jsx'
+import CapsLockHint, { useCapsLock } from '../ui/CapsLockHint.jsx'
 import { Button } from '@/components/shadcn/button'
 import { Input } from '@/components/shadcn/input'
 import { cn } from '@/lib/utils'
@@ -86,6 +87,10 @@ export default function PasswordChangeModal({ mode, targetUser, onClose, onSucce
   // Sunucunun YENİ parola alanı hatası (`field: "password"`, ör. baştaki / sondaki boşluk — AUTH-7) alanın altında gösterilir
   const [newPwdErr, setNewPwdErr]   = useState(null)
   const strengthId = useId()
+  // Caps Lock uyarısı (D3 2026-12-03): her parola alanının kendi durumu — uyarı odaktaki alanın altında
+  const capsVerify = useCapsLock()
+  const capsNew = useCapsLock()
+  const capsConfirm = useCapsLock()
 
   const isForced       = mode === 'forced-change'
   const titleKey       = isForced ? 'usr.forcedPwdTitle'     : 'usr.selfPwdTitle'
@@ -147,9 +152,13 @@ export default function PasswordChangeModal({ mode, targetUser, onClose, onSucce
       </>}>
       <p className="mb-3 text-xs text-muted-foreground">{t(verifyHintKey)}</p>
       <Field label={t(verifyLabelKey)} required>
-        {({ id }) => (
-          <Input id={id} type="password" value={verifyPwd} onChange={(e) => setVerifyPwd(e.target.value)}
-            autoFocus autoComplete="current-password" />
+        {({ id, describedBy }) => (
+          <>
+            <Input id={id} type="password" value={verifyPwd} onChange={(e) => setVerifyPwd(e.target.value)}
+              autoFocus autoComplete="current-password"
+              aria-describedby={[describedBy, capsVerify.hintId].filter(Boolean).join(' ')} {...capsVerify.inputProps} />
+            <CapsLockHint state={capsVerify} />
+          </>
         )}
       </Field>
       {/* maxLength YOK: tarayıcı fazlasını sessizce keserdi (parola değişirdi); fazla uzunluk görünür uyarıyla söylenir */}
@@ -158,8 +167,9 @@ export default function PasswordChangeModal({ mode, targetUser, onClose, onSucce
         {({ id, describedBy }) => (
           <>
             <Input id={id} type="password" value={newPwd} aria-invalid={tooLong || !!newPwdErr || undefined}
-              aria-describedby={[describedBy, newPwd ? strengthId : null].filter(Boolean).join(' ') || undefined}
-              onChange={(e) => { setNewPwd(e.target.value); setNewPwdErr(null) }} autoComplete="new-password" />
+              aria-describedby={[describedBy, newPwd ? strengthId : null, capsNew.hintId].filter(Boolean).join(' ')}
+              onChange={(e) => { setNewPwd(e.target.value); setNewPwdErr(null) }} autoComplete="new-password" {...capsNew.inputProps} />
+            <CapsLockHint state={capsNew} />
             <PwdStrengthMeter pwd={newPwd} t={t} id={strengthId} />
           </>
         )}
@@ -167,8 +177,12 @@ export default function PasswordChangeModal({ mode, targetUser, onClose, onSucce
       <Field label={t('usr.formConfirmPwd')} required hint={mismatch ? t('usr.pwdMismatch') : undefined} hintTone="warn"
         className="mb-0">
         {({ id, describedBy }) => (
-          <Input id={id} type="password" value={confirmPwd} aria-describedby={describedBy} aria-invalid={mismatch || undefined}
-            onChange={(e) => setConfirmPwd(e.target.value)} autoComplete="new-password" />
+          <>
+            <Input id={id} type="password" value={confirmPwd} aria-invalid={mismatch || undefined}
+              aria-describedby={[describedBy, capsConfirm.hintId].filter(Boolean).join(' ')}
+              onChange={(e) => setConfirmPwd(e.target.value)} autoComplete="new-password" {...capsConfirm.inputProps} />
+            <CapsLockHint state={capsConfirm} />
+          </>
         )}
       </Field>
       {msg && <AlertBanner tone="danger" role="alert" className="mt-3 mb-0">{msg}</AlertBanner>}

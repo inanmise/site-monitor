@@ -22,15 +22,26 @@ const SECTIONS = ['domains', 'ug_domains', 'monitors', 'users', 'contacts', 'gro
 
 /** Taşıma özeti (2026-10-22, FE-8): sunucunun saydığı HER taşınan şey, sıfırlar yazılmaz — yalnız kanalı / şablonu / bakım
  *  penceresi olan takımda "0 domain, 0 izleme, 0 kullanıcı" yanlış izlenimi kalkar. Bilinmeyen anahtar yok sayılır. */
+// team_guides / team_guides_kept (İ3 inceleme #11, 2026-12-03): taşınan takım × aile çalışma kılavuzları; hedefte aynı
+// türün kılavuzu olduğu için TAŞINMAYANLAR (hedefinki kalır — yazılmış metin ezilmez).
 // alert_forwards / alert_forwards_removed / alert_forwards_paused (2026-11-05/06): taşınan alarm iletimleri; kaldırılanlar (bu
 // takıma gelen ya da hedef takıma giden — hedefin kendisine iletim olamaz); kapsamı "tüm izlemeler" / "seçilen türler" olduğu
 // için taşınınca DURAKLATILANLAR (hedef takımın bütün izlemelerini kapsardı — gözden geçirilip yeniden etkinleştirilir)
 const MOVED_KEYS = ['domains', 'ug_domains', 'monitors', 'users', 'contacts', 'groups', 'te_channels', 'te_templates', 'maintenance_windows',
-  'dbq_connections', 'dbq_templates', 'alert_forwards', 'alert_forwards_paused', 'alert_forwards_removed', 'open_alerts']
+  'dbq_connections', 'dbq_templates', 'alert_forwards', 'alert_forwards_paused', 'alert_forwards_removed', 'team_guides',
+  'team_guides_kept', 'open_alerts']
 /** Alarm iletimi sayısı (2026-11-05): sunucu sayı ya da `{count}` gönderebilir; okunamayan / eksik → 0 (satır çizilmez). */
 const fwdCount = (v) => {
   const n = Number(v != null && typeof v === 'object' ? v.count : v)
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0
+}
+
+/** Etki önizlemesindeki kılavuz aileleri → çevrilmiş adlar (örnek listeden fazlası "+N"). */
+function guideFamilies(section, t) {
+  const items = Array.isArray(section?.items) ? section.items : []
+  const names = items.map((f) => t(`tguide.family.${f}`))
+  const more = fwdCount(section) - items.length
+  return more > 0 ? `${names.join(', ')} +${more}` : names.join(', ')
 }
 
 export function movedSummary(data, t) {
@@ -118,6 +129,14 @@ export default function TeamDeleteImpactModal({ team, teams = [], onClose, onDel
           {impact.oncall_routine?.configured === true && (
             <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="team-impact-oncall-routine">
               {t('team.impactOncallRoutine')}
+            </p>
+          )}
+          {/* Takım çalışma kılavuzları (İ3 inceleme #11) — silmeyi ENGELLEMEZ, yalnız bilgi: taşıma hedefe geçirir (hedefte aynı
+              türünki varsa hedefinki kalır), takım silinirse silinir. Eski sunucu anahtarı göndermez → satır yok. */}
+          {fwdCount(impact.team_guides) > 0 && (
+            <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="team-impact-guides">
+              {t(empty ? 'team.impactGuidesDeleted' : 'team.impactGuidesMoved', fwdCount(impact.team_guides),
+                guideFamilies(impact.team_guides, t))}
             </p>
           )}
           {/* Alarm iletimi (2026-11-05) — silmeyi ENGELLEMEZ, yalnız bilgi: takımın kendi iletimleri "Taşı" ile hedef takıma

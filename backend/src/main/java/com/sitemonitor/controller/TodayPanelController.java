@@ -116,10 +116,18 @@ public class TodayPanelController {
         // Sorun bildirimi haberleri (2026-09-26): kullanıcı adı OTURUMDAN; yeniden-açma haberi yalnız GLOBAL yöneticiye
         // (kapsamlı müdür "ADMIN" rolüyle gelir ama global değildir — SessionScope.isGlobalAdmin).
         Object u = session.getAttribute("username");
-        List<Map<String, Object>> items = inboxService.build(teamId -> SessionScope.canView(session, teamId), own,
-                        u != null ? u.toString() : null, SessionScope.isGlobalAdmin(session), weeklyContext(session)).stream()
-                .map(TodayPanelController::inboxItem).toList();
-        return ResponseEntity.ok(Map.of("success", true, "data", items));
+        var built = inboxService.buildWithStatus(teamId -> SessionScope.canView(session, teamId), own,
+                        u != null ? u.toString() : null, SessionScope.isGlobalAdmin(session), weeklyContext(session),
+                        taskContext(session));
+        List<Map<String, Object>> items = built.items().stream().map(TodayPanelController::inboxItem).toList();
+        if (built.unreadableTasks().isEmpty()) return ResponseEntity.ok(Map.of("success", true, "data", items));
+        // Eklemeli (2026-12-10, D1): bazı görev türleri okunamadı — istemci "iş yok" demesin. Normal yanıt birebir aynı.
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("success", true);
+        out.put("data", items);
+        out.put("tasks_partial", true);
+        out.put("tasks_unreadable", built.unreadableTasks());
+        return ResponseEntity.ok(out);
     }
 
     /** Haftalık rapor onay / iade haberleri (2026-11-26, P5) — servis yoksa (dilim / elle kurulan testler) bugünkü kutu. */
@@ -143,6 +151,27 @@ public class TodayPanelController {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /**
+     * "Görevlerim" bağlamı (2026-12-03, D1): her görev türü KENDİ okuma izniyle — izin yoksa o türün sorgusu atılmaz.
+     * Onay: {@code tech_error_reports.read/view} + {@code tech_error_reports.approve/execute} (kişinin PO olduğu takım kuralı
+     * serviste); aksiyon: {@code incidents.view/view}; nöbet: {@code oncall.read/view}; iletilen alarm: {@code alerts.read/view}
+     * (bağlantı yalnız alarm okuma kapsamında). Oturumda kullanıcı kimliği yoksa null (görev yok).
+     */
+    private com.sitemonitor.service.InboxTaskService.Context taskContext(HttpSession session) {
+        Long userId = IncidentPostmortemController.sessionUserId(session);
+        if (userId == null) return null;
+        boolean alertsRead = permissionService.allows(session, "alerts.read", "view");
+        boolean seesAll = SessionScope.isGlobalViewer(session) || (nocCallLog != null && nocCallLog.seesAllAlerts(session));
+        List<Long> readTeams = SessionScope.viewTeamIdsWithGrants(session);
+        java.util.Set<Long> readSet = readTeams == null ? java.util.Set.of() : new java.util.HashSet<>(readTeams);
+        return new com.sitemonitor.service.InboxTaskService.Context(userId, SessionScope.memberTeamIds(session),
+                permissionService.allows(session, "tech_error_reports.read", "view")
+                        && permissionService.allows(session, "tech_error_reports.approve", "execute"),
+                permissionService.allows(session, "incidents.view", "view"),
+                permissionService.allows(session, "oncall.read", "view"),
+                alertsRead, t -> t != null && readSet.contains(t), seesAll);
     }
 
     private static Map<String, Object> inboxItem(com.sitemonitor.service.InboxService.Item i) {

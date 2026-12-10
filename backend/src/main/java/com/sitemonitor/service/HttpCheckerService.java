@@ -342,6 +342,14 @@ public class HttpCheckerService {
         return r;
     }
 
+    private static URI safeUri(String url) {
+        try {
+            return url == null ? null : URI.create(url.trim());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** Cause zincirinde PKIX/güven-yolu hatası var mı? (Kanonik sınıflandırma CaAutoPinService'te.) */
     static boolean isTrustFailure(Throwable t) {
         return CaAutoPinService.isTrustFailure(t);
@@ -375,8 +383,9 @@ public class HttpCheckerService {
         HttpFailureDiagnostics.Trace trace = newTrace(url, method, timeoutMs, verifySsl, followRedirects, proxied);
         trace.expectedStatus = expectedStatus;
         Exception failure = null;
-        // Gövde YALNIZ JSON doğrulaması tanımlıysa tamponlanır; aksi hâlde bugünkü gibi süre sınırıyla tüketilir.
-        BodyCapture capture = opts.hasJsonAssertion() ? new BodyCapture() : null;
+        // Gövde YALNIZ JSON doğrulaması ya da gövde isteyen API kuralı (İ3 §15) tanımlıysa tamponlanır; aksi hâlde bugünkü
+        // gibi süre sınırıyla tüketilir.
+        BodyCapture capture = opts.needsBody() ? new BodyCapture() : null;
         try {
             String m = method == null ? "GET" : method.trim().toUpperCase(Locale.ROOT);
             HttpResponse<java.io.InputStream> resp = sendFollowing(
@@ -389,10 +398,19 @@ public class HttpCheckerService {
             boolean ok = matchesStatus(status, expectedStatus);
             // JSON doğrulaması (2026-10-01): durum kodu UYDUYSA gövdeye bakılır. Düşerse aynı HTTP_DOWN yolu — neden
             // `error`'da (kart/geçmiş/e-posta onu gösterir), tanı BODY_ASSERTION.
-            String assertionFailure = ok && capture != null
+            String assertionFailure = ok && capture != null && opts.hasJsonAssertion()
                     ? (capture.failure != null ? capture.failure
                        : JsonAssertion.evaluate(capture.bytes, capture.truncated, opts.jsonPath(), opts.jsonExpected()))
                     : null;
+            // API doğrulama kuralları (İ3 §15): durum kodu ve eski JSON doğrulaması geçtiyse. Aynı HTTP_DOWN yolu, tanı
+            // BODY_ASSERTION; neden HttpApiRules.FAIL_PREFIX ile başlar (kart / geçmiş / e-posta onu tanır).
+            if (ok && assertionFailure == null && opts.hasApiRules()) {
+                URI finalUri = trace.finalUri != null ? trace.finalUri : safeUri(url);
+                assertionFailure = com.sitemonitor.service.http.HttpApiRules.evaluate(opts.apiRules(),
+                        new com.sitemonitor.service.http.HttpApiRules.Response(status, resp.headers(), finalUri, url,
+                                capture == null ? null : capture.bytes, capture != null && capture.truncated,
+                                capture == null ? null : capture.failure));
+            }
             if (assertionFailure != null) ok = false;
             result.put("ok", ok);
             if (assertionFailure != null) {
@@ -441,7 +459,10 @@ public class HttpCheckerService {
                                              HttpFailureDiagnostics.Trace trace, HttpRequestOptions opts,
                                              BodyCapture capture, boolean diag)
             throws java.io.IOException, InterruptedException {
-        if (!followRedirects) return sendMultiAware(baseUri, method, timeoutMs, verifySsl, viaProxy, trace, opts, true, capture, diag);
+        if (!followRedirects) {
+            if (trace != null) trace.finalUri = baseUri;
+            return sendMultiAware(baseUri, method, timeoutMs, verifySsl, viaProxy, trace, opts, true, capture, diag);
+        }
         // Özel başlıklar, Basic auth ve gövde YALNIZ ilk host'a gider (Anahtar Kelime ile aynı kural): yönlendirme başka
         // bir host'a çıkınca onları da göndermek kimliği yabancıya teslim etmek olurdu — tarayıcıların cross-origin
         // yönlendirmede Authorization düşürmesiyle aynı.
@@ -457,6 +478,7 @@ public class HttpCheckerService {
                 ssrfGuard.validate(host);
             }
             boolean origin = originHost != null && originHost.equalsIgnoreCase(current.getHost());
+            if (trace != null) trace.finalUri = current;
             HttpResponse<java.io.InputStream> resp = sendMultiAware(current, m, timeoutMs, verifySsl, viaProxy, trace, opts, origin, capture, diag);
             if (!SafeRedirect.isRedirect(resp.statusCode())) return resp;
             URI next = SafeRedirect.nextHop(current, resp.headers().firstValue("location").orElse(null));

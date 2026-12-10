@@ -40,6 +40,7 @@ import AlertHistory from './admin/AlertHistory.jsx'
 import { alertTypesFor } from '../utils/monitorAlertTypes.js'
 import { LoadingBlock } from './ui/Progress.jsx'
 import StatusBlock from './ui/StatusBlock.jsx'
+import MonitorEmptyState from './monitoring/MonitorEmptyState.jsx'
 const ResponseTimeChart = lazy(() => import('./ResponseTimeChart.jsx'))
 import MonitorStatsSection from './MonitorStatsSection.jsx'
 import { matchesTeamAndGroup, matchesTag, tagNamesOf, matchesGroupOrTagText, matchesSearchText } from '../utils/monitorFilters.js'
@@ -1213,8 +1214,10 @@ export default function DbQueryMonitorPage({ systemRole, teamId, teamName, myTea
           {String(loadError)}
         </AlertBanner>
       ) : monitors.length === 0 ? (
-        <StatusBlock tone="neutral" icon={Inbox} title={canWrite ? t('dbq.page.emptyAdmin') : t('dbq.page.empty')} description={canWrite ? t('dbq.wiz.emptyHint') : t('empty.hintMonitors')}
-          actions={canWrite ? (
+        // Eylemli boş durum (D3 2026-12-03): Hızlı ekle (sihirbaz — birincil yol) + CSV'den aktar + kılavuz
+        <MonitorEmptyState type="dbquery" canWrite={canWrite} onImported={load}
+          title={canWrite ? t('dbq.page.emptyAdmin') : t('dbq.page.empty')} description={canWrite ? t('dbq.wiz.emptyHint') : t('empty.hintMonitors')}
+          extraActions={canWrite ? (
             <Button type="button" onClick={openWizard} data-slot="dbq-quick-add-empty" className="pointer-coarse:h-10">
               <Wand2 aria-hidden="true" />{t('dbq.wiz.open')}
             </Button>
@@ -1315,7 +1318,7 @@ export default function DbQueryMonitorPage({ systemRole, teamId, teamName, myTea
 
             <TabsContent value="notes">
               <Suspense fallback={<LoadingBlock label={t('modal.loading')} className="upt-modal-loading" />}>
-                <MonitorNotes type="DBQUERY" target={selected.name} canManage={canManageRow(selected)} />
+                <MonitorNotes type="DBQUERY" target={selected.name} teamId={selected.team_id} canManage={canManageRow(selected)} />
               </Suspense>
             </TabsContent>
 

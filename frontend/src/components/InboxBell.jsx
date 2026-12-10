@@ -43,6 +43,9 @@ export default function InboxBell({ username, variant = 'sidebar', className, ba
 
   function go(it, target) {
     inbox.markRead([it.key])
+    // Bağlantısız satır (2026-12-03, D1 — yaklaşan nöbet, okuma kapsamı dışında iletilen alarm): yalnız okundu sayılır,
+    // panel açık kalır (gidecek yer yok; satırdaki not nedenini söyler)
+    if (target !== 'monitor' && !it.tab) return
     setOpen(false)
     if (target === 'monitor' && it.monitor_tab) navigateTo(it.monitor_tab, it.monitor_params || undefined)
     else navigateTo(it.tab, it.params)

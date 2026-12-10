@@ -40,7 +40,8 @@ class SecretLocationsGateTest {
             "service/SmtpSettingsService.java",         // smtp_password
             "service/SecretCipher.java",                // tanım
             "service/SecretRotationService.java",       // döndürmenin kendisi
-            "service/dbquery/DbConnectionProfileService.java");   // dbquery_connection_password (2026-10-31)
+            "service/dbquery/DbConnectionProfileService.java",    // dbquery_connection_password (2026-10-31)
+            "service/NotificationGroupService.java");             // notification_group_webhook (İ3 §9, 2026-12-03)
 
     private static final Pattern TABLE = Pattern.compile("@Table\\(\\s*name\\s*=\\s*\"([a-z_]+)\"");
     private static final Pattern ENC_COLUMN = Pattern.compile("@Column\\(\\s*name\\s*=\\s*\"([a-z_]+_enc)\"");

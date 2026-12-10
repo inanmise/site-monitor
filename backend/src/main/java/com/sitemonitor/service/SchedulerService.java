@@ -1072,6 +1072,9 @@ public class SchedulerService {
         patch("ALTER TABLE http_monitors ADD COLUMN slow_threshold_ms INTEGER DEFAULT 3000");
         patch("ALTER TABLE http_monitors ADD COLUMN json_path VARCHAR(300)");
         patch("ALTER TABLE http_monitors ADD COLUMN json_expected VARCHAR(500)");
+        // İ3 §15 (2026-12-03): API doğrulama kuralları (boş = eski tek JSON alanı; eski pod sütunları yok sayar)
+        patch("ALTER TABLE http_monitors ADD COLUMN rules_json TEXT");
+        patch("ALTER TABLE http_monitors ADD COLUMN rule_logic VARCHAR(3)");
         patch("ALTER TABLE keyword_monitors ADD COLUMN use_proxy VARCHAR(10)");
         // Keyword özel başlıkları ŞİFRELİ kolona taşınıyor (kardeşi pagespeed_monitors ile
         // aynı desen). Düz kolon göç kaynağı olarak DURUYOR; KeywordHeaderSecrets açılışta
@@ -1336,6 +1339,10 @@ public class SchedulerService {
         }
         patch("CREATE INDEX IF NOT EXISTS idx_ng_team ON notification_groups(team_id)");
         patch("CREATE INDEX IF NOT EXISTS idx_ng_team_default ON notification_groups(team_id, is_default)");
+        // İ3 §9 (2026-12-03): bildirim grubunun Teams / Slack kanalı — şifreli adres, tür, yalnız ana makine adı (ekran)
+        patch("ALTER TABLE notification_groups ADD COLUMN webhook_url_enc TEXT");
+        patch("ALTER TABLE notification_groups ADD COLUMN webhook_type VARCHAR(30)");
+        patch("ALTER TABLE notification_groups ADD COLUMN webhook_host VARCHAR(255)");
         // ── 7/24 İzleme Ekibi (NOC, 2026-09-27) ──────────────────────────────────
         // On izleme tablosuna NULLABLE noc_notify / noc_group_ids (null = kapalı / varsayılan gruplar) + teslim izi
         // ve arama listesinin TEKİL indeksleri. Her ifade idempotent ve kendi try/catch'inde — bkz. NocSchemaPatches.
@@ -7396,6 +7403,13 @@ public class SchedulerService {
         if (r.get("response_ms") != null) ctx.put("response_ms", r.get("response_ms"));
         if (Boolean.TRUE.equals(r.get(MonitoringOutageService.CTX_CONFIG_ERROR))) ctx.put(MonitoringOutageService.CTX_CONFIG_ERROR, true);   // D-A3-6
         if (Boolean.TRUE.equals(r.get("json_assertion_failed"))) ctx.put("json_assertion_failed", true);   // 2026-10-01: ileti nedeni söylesin
+        // İ3 §15: kural listesi tanımlıysa postada "API Kuralları" satırı (yoksa ctx birebir aynı)
+        if (m.getRulesJson() != null && !m.getRulesJson().isBlank()) {
+            var apiRules = com.sitemonitor.service.http.HttpApiRules.readStoredForEvaluation(m.getRulesJson());
+            String sum = com.sitemonitor.service.http.HttpApiRules.summary(apiRules,
+                    com.sitemonitor.service.http.HttpApiRules.effectiveLogic(m.getRuleLogic()));
+            if (sum != null) ctx.put("api_rules", sum);
+        }
         putFailureClass(ctx, r);   // İ1 madde 6
         return new MonitoringOutageService.SweepItem(
                 EscalationService.TYPE_HTTP_DOWN, m.getUrl(),
@@ -14165,7 +14179,31 @@ public class SchedulerService {
 
     // Hedef parmak izleri (tasarım §3.5) — değerlendirici güncel varlığınkiyle karşılaştırır; uyuşmazsa sonuç düşer.
     static String portCheckTarget(PortMonitor m) { return m.getHost() + "|" + m.getPort() + "|" + m.getProtocol(); }
-    static String httpCheckTarget(HttpMonitor m) { return m.getUrl() + "|" + m.getMethod(); }
+    /**
+     * HTTP işinin hedef parmak izi: adres + yöntem (+ API kuralları tanımlıysa {@code |r:<16 onaltılı>}, İ3 bağımsız inceleme
+     * #12 — keyword H4#7 deseni): eski kurallarla ölçülmüş bir işin sonucu yeni tanıma uygulanmaz ({@code dropped_target}).
+     * Kuralsız izlemenin parmak izi DEĞİŞMEZ (eski sürümlerle aynı).
+     */
+    static String httpCheckTarget(HttpMonitor m) {
+        String base = m.getUrl() + "|" + m.getMethod();
+        String rules = httpRulesFingerprint(m);
+        return rules == null ? base : base + "|r:" + rules;
+    }
+
+    /** API doğrulama tanımının (kural listesi + birleşim + eski tek JSON alanı) özeti; hiçbiri yoksa {@code null}. */
+    static String httpRulesFingerprint(HttpMonitor m) {
+        boolean hasRules = m.getRulesJson() != null && !m.getRulesJson().isBlank();
+        boolean hasJson = m.getJsonPath() != null && !m.getJsonPath().isBlank();
+        if (!hasRules && !hasJson) return null;
+        String spec = (hasRules ? "R:" + m.getRulesJson() + "|" + com.sitemonitor.service.http.HttpApiRules.effectiveLogic(m.getRuleLogic()) : "")
+                + (hasJson ? "|J:" + m.getJsonPath() + "|" + m.getJsonExpected() : "");
+        try {
+            byte[] h = java.security.MessageDigest.getInstance("SHA-256").digest(spec.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(h, 0, 8);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            return Integer.toHexString(spec.hashCode());
+        }
+    }
     static String keywordCheckTarget(KeywordMonitor m) { return m.getUrl() + "|" + m.getKeyword(); }
     static String pingCheckTarget(PingMonitor m) { return m.getHost() + "|" + m.getIpVersion(); }
     static String dnsCheckTarget(DnsMonitor m) { return m.getDomain() + "|" + m.getRecordType(); }

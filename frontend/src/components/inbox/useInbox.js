@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../../api/client'
 import { useVisibleInterval } from '../../hooks/useVisibleInterval.js'
 import { useServerPagination } from '../../hooks/useServerPagination.js'
-import { STORE, STORE_DISMISSED, readSet, writeSet } from './inboxModel.js'
+import { STORE, STORE_DISMISSED, isTaskItem, readSet, writeSet } from './inboxModel.js'
 import { replaceEqualDeep } from '../../utils/replaceEqualDeep.js'
+import { useInboxSignals } from './useInboxSignals.js'
 
 /**
  * Bildirim kutusu durumu (v3, 2026-09-26): güncel liste (60 sn'de bir, sekme görünürken), okundu / temizlendi
@@ -24,6 +25,7 @@ export function useInbox(username, { open, view }) {
   const [histError, setHistError] = useState(false)
   const [histNonce, setHistNonce] = useState(0)        // "Yeniden dene" tetiği
   const [tick, setTick] = useState(0)
+  const [tasksUnreadable, setTasksUnreadable] = useState([])
   const histPager = useServerPagination({ listKey: 'inbox-history', preset: 'modal', apiBase: 0 })
   const { apiPage: histApiPage, pageSize: histSize } = histPager
 
@@ -31,7 +33,12 @@ export function useInbox(username, { open, view }) {
     try {
       const r = await api.me.inbox()
       // Aynı içerik → aynı dizi (2026-11-06, performans): dakikalık yoklama değişmeyen listede zili / menüyü yeniden çizdirmesin
-      if (r?.success && Array.isArray(r.data)) { setItems((prev) => replaceEqualDeep(prev, r.data)); setError(false) }
+      if (r?.success && Array.isArray(r.data)) {
+        setItems((prev) => replaceEqualDeep(prev, r.data)); setError(false)
+        // Okunamayan görev türleri (2026-12-10, D1): alan yoksa (eski sunucu / her şey okundu) boş — "iş yok" ancak o zaman
+        const unread = r.tasks_partial === true && Array.isArray(r.tasks_unreadable) ? r.tasks_unreadable.filter((k) => typeof k === 'string') : []
+        setTasksUnreadable((prev) => (prev.length === unread.length && prev.every((k, i) => k === unread[i]) ? prev : unread))
+      }
       else setError(true)
     } catch { setError(true) }
   }, [])
@@ -58,6 +65,8 @@ export function useInbox(username, { open, view }) {
   const active = useMemo(() => current.filter((i) => !dismissed.has(i.key)), [current, dismissed])
   const unreadItems = useMemo(() => active.filter((i) => !seen.has(i.key)), [active, seen])
   const allItems = showDismissed ? current : active
+  // Görevlerim (2026-12-03, D1): kişiye düşen bekleyen işler — temizlenenler dışarıda (Tümü sekmesinin kuralı)
+  const taskItems = useMemo(() => active.filter(isTaskItem), [active])
   const dismissedCount = current.length - active.length
 
   const persistSeen = (next) => { setSeen(next); writeSet(STORE(username), next) }
@@ -70,11 +79,13 @@ export function useInbox(username, { open, view }) {
     markRead(keys)
   }
   const clearAll = () => dismiss(active.map((i) => i.key))
+  // Sekme başlığında okunmamış sayı + masaüstü bildirimi (D2 2026-12-03; tercihler kapalıyken davranış aynı)
+  useInboxSignals({ username, items, seen, dismissed, unreadCount: unreadItems.length, load, markRead })
 
   return {
     items, loading: items === null && !error, error, retry: load,
     seen, dismissed, showDismissed, setShowDismissed,
-    active, unreadItems, allItems, unreadCount: unreadItems.length, dismissedCount,
+    active, unreadItems, allItems, taskItems, tasksUnreadable, unreadCount: unreadItems.length, dismissedCount,
     markRead, markAll, dismiss, clearAll,
     hist, histItems: hist?.data || [], histLoading, histError, histPager, retryHistory: () => setHistNonce((n) => n + 1),
     tick,

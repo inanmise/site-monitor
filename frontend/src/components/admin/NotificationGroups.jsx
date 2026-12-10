@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useId } from 'react'
 import { Users, Star, Mail, Plus, Trash2, Pencil, History, CircleAlert, BellOff, MailX, UserX, Send } from 'lucide-react'
 import { changedFields } from '../../utils/changedFields.js'
+import { serverFieldErrors } from '../../utils/formErrors.js'
 import { api, formatDateSec } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
 import { useToast } from '../ui/Toast.jsx'
@@ -15,6 +16,8 @@ import KebabMenu from '../ui/KebabMenu.jsx'
 import UserBadge from '../ui/UserBadge.jsx'
 import NotificationGroupHistory from './NotificationGroupHistory.jsx'
 import GroupBulkActions from './bulk/GroupBulkActions.jsx'
+import GroupWebhookField, { GroupWebhookBadge } from './GroupWebhookField.jsx'
+import { webhookFormOf, webhookFormProblem, webhookPayload } from './groupWebhookModel.js'
 import { addCapped } from './bulk/bulkModel.js'
 import ToneBadge from './ToneBadge.jsx'
 import { useRecipientTestMail, stampTime } from './userlife/RecipientTestMail.jsx'
@@ -32,7 +35,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 /** Grup başına adres tavanı — backend {@code NotificationGroupService.MAX_EMAILS_PER_GROUP} ile AYNI. */
 const MAX_EMAILS = 15
 
-const emptyForm = { team_id: '', name: '', emails: '', is_default: false }
+const emptyForm = { team_id: '', name: '', emails: '', is_default: false, ...webhookFormOf(null) }
 
 /**
  * Takım Bildirim Grupları — alarm e-postalarının gideceği adlandırılmış alıcı listeleri.
@@ -69,6 +72,8 @@ export default function NotificationGroups({ teams = [], systemRole }) {
   const [editing, setEditing] = useState(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
+  /** Sunucunun kanal alan hatası ({field, message}) — alanın altında (İ3 §9). */
+  const [webhookError, setWebhookError] = useState(null)
   const [fTeam, setFTeam] = useState(() => readUrlParam('g_team', ''))   // URL'de (g_team)
   // Durum süzgeci (KPI kartından): all | unused | noEmails | inactive (2026-11-12 temizlik)
   const [fStatus, setFStatus] = useState(() => readUrlParam('g_gstatus', 'all'))
@@ -221,6 +226,7 @@ export default function NotificationGroups({ teams = [], systemRole }) {
 
   function openAdd() {
     setError(null)
+    setWebhookError(null)
     setEditing(null)
     setForm({ ...emptyForm, team_id: writableTeamIds[0] ?? '' })
     setModal('add')
@@ -228,12 +234,14 @@ export default function NotificationGroups({ teams = [], systemRole }) {
 
   function openEdit(g) {
     setError(null)
+    setWebhookError(null)
     setEditing(g)
     setForm({
       team_id: String(g.team_id),
       name: g.name ?? '',
       emails: (g.emails ?? []).join(', '),
       is_default: !!g.is_default,
+      ...webhookFormOf(g),
     })
     setModal('edit')
   }
@@ -243,6 +251,7 @@ export default function NotificationGroups({ teams = [], systemRole }) {
     if (!form.name.trim()) { setError(t('ng.errNameRequired')); return }
     if (emailList.length === 0) { setError(t('ng.errEmailsRequired')); return }
     if (overLimit) { setError(t('ng.errTooMany').replace('{max}', MAX_EMAILS)); return }
+    if (webhookFormProblem(form, editing)) return   // hata alanın altında (adres ya da tür / ana makine çelişkisi); istek yok
 
     const full = {
       team_id: form.team_id ? Number(form.team_id) : null,
@@ -252,11 +261,15 @@ export default function NotificationGroups({ teams = [], systemRole }) {
     }
     // Düzenlemede YALNIZ değişen alanlar (2026-11-13 hata taraması): açık formun bayat "varsayılan" kutusu toplu
     // "varsayılan yap"ı geri almasın / eski grubu yeniden varsayılan yapmasın. Takım güncellemede sunucuda değişmez.
-    const payload = editing
-      ? changedFields(full, {
-        name: String(editing.name ?? '').trim(), emails: editing.emails ?? [], is_default: !!editing.is_default,
-      }, ['team_id'])
-      : full
+    const payload = {
+      ...(editing
+        ? changedFields(full, {
+          name: String(editing.name ?? '').trim(), emails: editing.emails ?? [], is_default: !!editing.is_default,
+        }, ['team_id'])
+        : full),
+      // Takım sohbet kanalı (İ3 §9): yalnız değişen kanal alanları; adres hiçbir yerde saklanmaz / gösterilmez
+      ...webhookPayload(form, editing),
+    }
     if (editing && Object.keys(payload).length === 0) { setModal(null); return }   // değişiklik yok → istek yok
     setSaving(true)
     try {
@@ -267,6 +280,10 @@ export default function NotificationGroups({ teams = [], systemRole }) {
         toast.success(editing ? t('ng.updated') : t('ng.created'))
         setModal(null)
         load()
+      } else if (serverFieldErrors(res)?.webhook_url || serverFieldErrors(res)?.webhook_type) {
+        const fe = serverFieldErrors(res)
+        const field = fe.webhook_url ? 'webhook_url' : 'webhook_type'
+        setWebhookError({ field, message: fe[field] })
       } else {
         setError(res?.error || t('ng.errSave'))
       }
@@ -481,6 +498,7 @@ export default function NotificationGroups({ teams = [], systemRole }) {
                         {g.active !== false && <UsageBadge count={usageOf(g, usageCounts)} isDefault={g.is_default === true} t={t} />}
                         {g.active !== false && <RecipientBadge state={recipientState(g)} t={t} />}
                         {g.active !== false && <TestStampBadge stamp={testStamps?.[String(g.id)]} t={t} />}
+                        {g.active !== false && <GroupWebhookBadge group={g} />}
                       </span>
                     </TableCell>
                     <TableCell className="whitespace-nowrap">{teamMap[String(g.team_id)] ?? `#${g.team_id}`}</TableCell>
@@ -633,7 +651,7 @@ export default function NotificationGroups({ teams = [], systemRole }) {
             <Button variant="secondary" onClick={() => setModal(null)} disabled={saving}>
               {t('ng.cancel')}
             </Button>
-            <Button onClick={save} disabled={saving || overLimit}>
+            <Button onClick={save} disabled={saving || overLimit || !!webhookFormProblem(form, editing)}>
               {saving ? t('ng.saving') : t('ng.save')}
             </Button>
           </>
@@ -686,6 +704,9 @@ export default function NotificationGroups({ teams = [], systemRole }) {
         <DefaultCheckbox checked={form.is_default} label={t('ng.makeDefaultField')}
           onChange={v => setForm(f => ({ ...f, is_default: v }))} />
         <p className={`${hint} mt-1`}>{t('ng.makeDefaultHint')}</p>
+
+        <GroupWebhookField form={form} setForm={setForm} group={editing} error={webhookError}
+          onClearError={() => setWebhookError(null)} />
       </ModalShell>
     </section>
   )

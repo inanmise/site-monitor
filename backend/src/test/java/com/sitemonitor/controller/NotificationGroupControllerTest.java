@@ -693,4 +693,103 @@ class NotificationGroupControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.groups[0].inactive_emails").value(org.hamcrest.Matchers.nullValue()));
     }
+
+    // ── İ3 §9 takım sohbet kanalı ────────────────────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("İ3 §9: geçersiz kanal adresi (http) → 400 alan webhook_url, grup KAYDEDİLMEZ")
+    void webhook_invalidUrl_400_beforeSave() throws Exception {
+        mvc.perform(put("/api/notification-groups/{id}", GROUP_A).session(userOfA).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"webhook_url\":\"http://hooks.slack.com/services/x\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.field").value("webhook_url"));
+        verify(groupService, never()).update(any(), any(), any(), any());
+        verify(groupService, never()).applyWebhook(any(), any());
+    }
+
+    @Test
+    @DisplayName("İ3 §9: kanal kaydedilir → ayrı denetim satırı (tür + ana makine), adres denetime / yanıta YAZILMAZ")
+    void webhook_saved_auditWithoutUrl() throws Exception {
+        String url = "https://prod-1.westeurope.logic.azure.com/workflows/abc/triggers/x?sig=GIZLI";
+        NotificationGroup saved = group(GROUP_A, TEAM_A);
+        saved.setWebhookUrlEnc("enc:v1:xyz"); saved.setWebhookType("TEAMS_WORKFLOW"); saved.setWebhookHost("prod-1.westeurope.logic.azure.com");
+        when(groupService.update(any(), any(), any(), any())).thenReturn(saved);
+        when(groupService.applyWebhook(any(), any())).thenReturn(true);
+
+        mvc.perform(put("/api/notification-groups/{id}", GROUP_A).session(userOfA).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"webhook_url\":\"" + url + "\"}"))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<NotificationGroupService.WebhookInput> in = ArgumentCaptor.forClass(NotificationGroupService.WebhookInput.class);
+        verify(groupService).applyWebhook(eq(saved), in.capture());
+        assertThat(in.getValue().url()).isEqualTo(url);
+        assertThat(in.getValue().type()).isEqualTo("TEAMS_WORKFLOW");
+        ArgumentCaptor<String> detail = ArgumentCaptor.forClass(String.class);
+        verify(auditService).recordAction(eq("NOTIFICATION_GROUP_WEBHOOK_SAVE"), any(jakarta.servlet.http.HttpSession.class),
+                eq("NOTIFICATION_GROUP"), eq(String.valueOf(GROUP_A)), any(), detail.capture());
+        assertThat(detail.getValue()).contains("\"action\":\"set\"").contains("TEAMS_WORKFLOW").contains("logic.azure.com")
+                .doesNotContain("GIZLI").doesNotContain("/workflows/");
+        // Şifreli değer de dahil adresin HİÇBİR biçimi denetime girmez: alanlar tam olarak bu üçü
+        assertThat(detail.getValue()).isEqualTo(
+                "{\"action\":\"set\",\"type\":\"TEAMS_WORKFLOW\",\"host\":\"prod-1.westeurope.logic.azure.com\"}");
+    }
+
+    @Test
+    @DisplayName("İ3 §9: gövdede kanal alanı yoksa kanala dokunulmaz; aynı adres (değişmedi) → denetim satırı yok")
+    void webhook_absentOrUnchanged_noWebhookAudit() throws Exception {
+        mvc.perform(put("/api/notification-groups/{id}", GROUP_A).session(userOfA).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Nöbet\"}"))
+                .andExpect(status().isOk());
+        verify(groupService, never()).applyWebhook(any(), any());
+        verify(groupService, never()).changeWebhookType(any(), any());
+
+        when(groupService.applyWebhook(any(), any())).thenReturn(false);
+        mvc.perform(put("/api/notification-groups/{id}", GROUP_A).session(userOfA).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"webhook_url\":\"https://hooks.slack.com/services/T/B/c\"}"))
+                .andExpect(status().isOk());
+        verify(auditService, never()).recordAction(eq("NOTIFICATION_GROUP_WEBHOOK_SAVE"), any(jakarta.servlet.http.HttpSession.class),
+                anyString(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("İ3 §9: yalnız tür, kayıtlı kanal YOK → 400 webhook_url (kayıttan önce); kanal varken tür değişir ve denetlenir")
+    void webhook_typeOnly() throws Exception {
+        mvc.perform(put("/api/notification-groups/{id}", GROUP_A).session(userOfA).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"webhook_type\":\"TEAMS_WORKFLOW\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.field").value("webhook_url"));
+        verify(groupService, never()).update(any(), any(), any(), any());
+
+        NotificationGroup withChannel = group(GROUP_A, TEAM_A);
+        withChannel.setWebhookUrlEnc("enc:v1:xyz"); withChannel.setWebhookType("TEAMS"); withChannel.setWebhookHost("a.example.com");
+        when(groupRepo.findById(GROUP_A)).thenReturn(Optional.of(withChannel));
+        when(groupService.update(any(), any(), any(), any())).thenReturn(withChannel);
+        when(groupService.changeWebhookType(any(), any())).thenReturn(true);
+        mvc.perform(put("/api/notification-groups/{id}", GROUP_A).session(userOfA).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"webhook_type\":\"teams_workflow\"}"))
+                .andExpect(status().isOk());
+        verify(groupService).changeWebhookType(eq(withChannel), eq("teams_workflow"));
+        verify(auditService).recordAction(eq("NOTIFICATION_GROUP_WEBHOOK_SAVE"), any(jakarta.servlet.http.HttpSession.class),
+                eq("NOTIFICATION_GROUP"), eq(String.valueOf(GROUP_A)), any(), anyString());
+
+        mvc.perform(put("/api/notification-groups/{id}", GROUP_A).session(userOfA).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"webhook_type\":\"DISCORD\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.field").value("webhook_type"));
+    }
+
+    @Test
+    @DisplayName("İ3 §9: oluşturmada kanal da kaydedilir; geçersizse grup OLUŞMAZ")
+    void webhook_onCreate() throws Exception {
+        mvc.perform(post("/api/notification-groups").session(userOfA).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"team_id\":1,\"name\":\"Nöbet\",\"emails\":[\"n@x.com\"],\"webhook_url\":\"https://a b\"}"))
+                .andExpect(status().isBadRequest());
+        verify(groupService, never()).create(anyLong(), any(), any(), any());
+
+        when(groupService.applyWebhook(any(), any())).thenReturn(true);
+        mvc.perform(post("/api/notification-groups").session(userOfA).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"team_id\":1,\"name\":\"Nöbet\",\"emails\":[\"n@x.com\"],\"webhook_url\":\"https://hooks.slack.com/services/T/B/c\"}"))
+                .andExpect(status().isOk());
+        verify(groupService).applyWebhook(any(), any());
+    }
 }

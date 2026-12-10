@@ -74,8 +74,12 @@ describe('HelpPage — dil seçimi', () => {
   it('başlıklara paylaşılan slugify ile Türkçe-güvenli id verir', () => {
     render(<HelpPage />)
     // "Bakım Pencereleri" → ı ve harf indirgemesi; PDF çapaları da bu slug'ı kullanır.
-    expect(document.querySelector('h2#bakim-pencereleri')).toBeInTheDocument()
-    expect(document.querySelector('h1#kilavuz-tr')).toBeInTheDocument()
+    // D3 (2026-12-03, öneri 14): markdown başlıkları bir seviye aşağı (sayfanın tek h1'i sayfa başlığı)
+    expect(document.querySelector('h3#bakim-pencereleri')).toBeInTheDocument()
+    expect(document.querySelector('h2#kilavuz-tr')).toBeInTheDocument()
+    const h1s = document.querySelectorAll('h1')
+    expect(h1s.length).toBe(1)
+    expect(h1s[0]).toHaveAttribute('data-slot', 'page-title')
   })
 
   it('İngilizce arayüzde İngilizce kılavuza geçer', () => {
@@ -140,5 +144,61 @@ describe('HelpPage — gezinme', () => {
     render(<HelpPage />)
     expect(screen.getByText(/^v\d+\.\d+\.\d+/)).toBeInTheDocument()
     expect(screen.getByText(/dil seçimini izler/)).toBeInTheDocument()
+  })
+})
+
+describe('HelpPage — kılavuzda arama ve görünüm (D3, 2026-12-03)', () => {
+  const search = () => document.querySelector('[data-slot="help-search"]')
+
+  it('Türkçe katlamayla arar: "bakim" → Bakım Pencereleri; sonuca tıklamak başlığa gider ve odaklar', async () => {
+    const user = userEvent.setup()
+    render(<HelpPage />)
+    expect(search()).toHaveAttribute('data-page-search')
+    await user.type(search(), 'BAKIM')
+    const results = await screen.findAllByRole('button', { name: /Bakım Pencereleri/ })
+    const hit = results.find((b) => b.getAttribute('data-slot') === 'help-search-result')
+    expect(hit).toHaveAttribute('data-id', 'bakim-pencereleri')
+    expect(document.querySelector('[data-slot="help-search-live"]').textContent).toMatch(/1/)
+    await user.click(hit)
+    expect(document.activeElement.id).toBe('bakim-pencereleri')
+  })
+
+  it('eşleşme yoksa "bulunamadı" + ipucu; Esc temizler', async () => {
+    const user = userEvent.setup()
+    render(<HelpPage />)
+    await user.type(search(), 'olmayanbirsey')
+    expect(await screen.findByText(/Eşleşen bölüm yok/, { selector: '[data-slot="help-search-results"] h2' })).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="help-search-empty"]')).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(search()).toHaveValue('')
+    expect(document.querySelector('[data-slot="help-search-results"]')).toBeNull()
+  })
+
+  it('"Aramayı temizle" düğmesi kendini kaldırınca odak arama alanına döner (gövdeye düşmez)', async () => {
+    const user = userEvent.setup()
+    render(<HelpPage />)
+    await user.type(search(), 'bakim')
+    await user.click(screen.getByRole('button', { name: /Aramayı temizle|Clear search/ }))
+    expect(search()).toHaveValue('')
+    expect(document.activeElement).toBe(search())
+  })
+
+  it('görünüm Kullanıcı: numarasız bölüm düşer, arama "bu görünümde yok" der; Tümü geri getirir', async () => {
+    const user = userEvent.setup()
+    render(<HelpPage />)
+    await user.click(screen.getByRole('button', { name: /^Kullanıcı$/ }))
+    expect(within(toc()).queryByText('Bakım Pencereleri')).not.toBeInTheDocument()
+    await user.type(search(), 'bakim')
+    expect(document.querySelector('[data-slot="help-search-empty"]').textContent).toMatch(/görünüm/i)
+    await user.click(screen.getByRole('button', { name: /^Tümü$/ }))
+    expect(within(toc()).getByText('Bakım Pencereleri')).toBeInTheDocument()
+  })
+
+  it('arama ve görünüm araçları yalnız kılavuz görünümünde', async () => {
+    const user = userEvent.setup()
+    render(<HelpPage />)
+    expect(document.querySelector('[data-slot="help-tools"]')).not.toBeNull()
+    await user.click(screen.getByRole('button', { name: /Yenilikler/ }))
+    expect(document.querySelector('[data-slot="help-tools"]')).toBeNull()
   })
 })

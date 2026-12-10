@@ -6,7 +6,7 @@ import {
   Logs, UserCheck, Fingerprint, FilePenLine,
   Building2, HeartPulse, KeyRound, Database, MessageSquareWarning,
   LifeBuoy, Settings, LayoutGrid, ShieldCheck, Users, UserRound, Activity, CloudLightning, SignalHigh, ClipboardCheck, Presentation, FileWarning,
-  Radar, ListTodo
+  Radar, ListTodo, BellRing, Bookmark, BookOpen,
 } from 'lucide-react'
 import { personalKey } from '../../utils/personalStorage.js'
 
@@ -78,7 +78,10 @@ export const MONITOR_LABEL_KEY = {
 }
 
 /** Sonuç türü → ikon (izleme türleri TAB_META'dan). */
-export const KIND_ICON = { tab: LayoutGrid, certificate: ShieldCheck, team: Users, user: UserRound, incident: FileClock }
+export const KIND_ICON = { tab: LayoutGrid, certificate: ShieldCheck, team: Users, user: UserRound, incident: FileClock,
+  // Tek giriş noktası (2026-12-03, D1): alarm numarası, bakım penceresi, kanal (sunucu) + ayar bölümü, yönetim alt sekmesi,
+  // kayıtlı görünüm, kılavuz başlığı (istemci)
+  alarm: BellRing, maintenance: Wrench, channel: FileWarning, setting: Settings, admintab: Building2, view: Bookmark, guide: BookOpen }
 
 export function iconFor(kind) {
   if (KIND_ICON[kind]) return KIND_ICON[kind]
@@ -88,11 +91,12 @@ export function iconFor(kind) {
 /** Sonuç türü → grup anahtarı (dokuz izleme türü tek "İzlemeler" grubunda; olay kaydı kendi grubunda — 2026-11-26). */
 export function groupOf(kind) {
   if (kind === 'tab' || kind === 'certificate' || kind === 'team' || kind === 'user' || kind === 'action' || kind === 'incident') return kind
+  if (kind === 'alarm' || kind === 'maintenance' || kind === 'channel') return kind   // D1 (2026-12-03)
   return MONITOR_KINDS.includes(kind) ? 'monitor' : 'monitor'
 }
 
 /** Canlı sonuç gruplarının sabit sırası. */
-export const LIVE_GROUP_ORDER = ['certificate', 'monitor', 'incident', 'team', 'user']
+export const LIVE_GROUP_ORDER = ['certificate', 'monitor', 'incident', 'alarm', 'maintenance', 'channel', 'team', 'user']   // D1: yeni gruplar araya eklendi, mevcutların sırası aynı
 
 /** Grup başına gösterilen üst sınır; fazlası "+N daha" satırıyla açılır. */
 export const GROUP_CAP = 6
@@ -184,4 +188,22 @@ export function pushRecent(list, item) {
 /** cmdk `value` (tekil olmalı; süzmeyi biz yaptığımız için içerik anlam taşımaz). */
 export function itemValue(kind, id) {
   return `${kind}:${id}`
+}
+
+/**
+ * Seçilince sayfayı YENİDEN BAĞLAYARAK açılan türler (2026-12-03, D1): hedef sayfa param'ını yalnız bağlanırken okur
+ * (Yönetim alt sekmesi, ayar bölümü, kayıtlı görünüm, kanal / bakım / alarm bağlantısı) — aynı sekmedeyken de doğru
+ * yere iner (utils/navigate.applyTabView).
+ */
+export const REMOUNT_KINDS = new Set(['setting', 'admintab', 'view', 'alarm', 'maintenance', 'channel'])
+
+/**
+ * Sunucunun alarm satırı (`kind: 'alarm'`, `meta`) → durum: resolved | acked | open | unknown. `meta` yoksa (eski sunucu)
+ * bilinmiyor — asla "açık" sanılmaz.
+ */
+export function alarmState(meta) {
+  if (!meta || typeof meta !== 'object') return 'unknown'
+  if (meta.resolved === true) return 'resolved'
+  if (meta.resolved === false) return meta.acknowledged === true ? 'acked' : 'open'
+  return 'unknown'
 }
