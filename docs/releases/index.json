@@ -1,9 +1,79 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-09T23:38:09Z",
+  "generatedAt": "2026-12-10T00:22:29Z",
   "repo": "inanmise/site-monitor",
-  "count": 893,
+  "count": 894,
   "releases": [
+    {
+      "version": "20.240.0",
+      "tag": "v20.240.0",
+      "releasedAt": "2026-12-10T00:22:21Z",
+      "commit": "25e6e76f3a7905e0ec790353868ea7761ca758c0",
+      "prevVersion": "20.239.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 2,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 1,
+        "other": 2
+      },
+      "changes": [
+        {
+          "type": "docs",
+          "scope": null,
+          "breaking": false,
+          "sha": "25e6e76f",
+          "subject": "kılavuz PDF'leri ve manifest yeniden üretildi (main ile birleştirme)"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "ecfe146b",
+          "subject": "İ2 H2 testleri paylaşılan bağlama satır bırakmaz (@AfterEach temizlik)"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "06d8c650",
+          "subject": "İ2 PostgreSQL güvenceleri; titreşim özeti kapalıyken kilitsiz ön kapı"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "bdb50f55",
+          "subject": "duraklatma planı — başarısız devam nedeni kod olarak saklanır, plan kurulamazsa açık 409"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "05cc9ac0",
+          "subject": "İ2 bağımsız inceleme düzeltmeleri (sessiz saat, telafi bekleme, ağ imleci, özet kapsamı, plan yaşam döngüsü)"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "dd17c099",
+          "subject": "İ2 gürültü ve ulaşma — arayüz, kılavuz ve e2e"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "c2948aa9",
+          "subject": "İ2 gürültü ve ulaşma — süreli duraklatma, otomatik yükseltme, bakım sonu doğrulaması, ulaşmayan alarm ağı, titreşim freni (sunucu)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.239.0",
       "tag": "v20.239.0",
