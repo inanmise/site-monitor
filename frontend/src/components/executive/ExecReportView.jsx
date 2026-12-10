@@ -5,6 +5,7 @@ import { Card, CardContent } from '@/components/shadcn/card'
 import { Button } from '@/components/shadcn/button'
 import { cn } from '@/lib/utils'
 import { SectionCard, StatusBadge, KpiTile, VerdictItem, sectionIcon, STATUS_DOT, STATUS_LABEL } from './ExecParts.jsx'
+import { ExecNoteCard } from './ExecNoteReview.jsx'
 import {
   STATUS_SEGMENTS, fmtPct, isTeamScope, monthLabel, orderedSections, sectionTitle, statusCounts,
 } from './executiveModel.js'
@@ -116,6 +117,7 @@ export default function ExecReportView({ data, loading = false }) {
   const ScopeIcon = team ? Users : Building2
   return (
     <div className={cn('flex min-w-0 flex-col gap-4 transition-opacity motion-reduce:transition-none', loading && 'opacity-70')}>
+      <ExecNoteCard note={data.note} />
       <Card data-slot="ex-headline" data-status={data.status} data-scope={team ? 'team' : 'org'} role="region"
         aria-labelledby={headId} className="min-w-0 gap-0 overflow-hidden py-0 shadow-xs">
         <CardContent className="flex min-w-0 flex-col gap-5 px-4 py-4 sm:px-6 sm:py-5">

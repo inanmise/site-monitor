@@ -48,6 +48,13 @@ public class ExecutiveSummaryTeamSettings {
     @Column(name = "extra_emails", columnDefinition = "TEXT")
     private String extraEmails;
 
+    /**
+     * Gönderim öncesi gözden geçirme (R2, 2026-12-10): açıkken zamanlanmış gönderim bekler, takımın yapılandırıcısı onaylar
+     * (3 gün içinde onaylanmazsa yine gider). null = kapalı (eski satırlar).
+     */
+    @Column(name = "review_enabled")
+    private Boolean reviewEnabled;
+
     @Column(name = "updated_at", length = 40)
     private String updatedAt;
 

@@ -99,7 +99,17 @@ public final class WeeklyAvailabilityMail {
     public record Input(String teamName, String weekLabel, List<AvailabilityRow> rows, AvailabilitySummary summary,
                         AttachmentInfo attachment, PageSpeedWeekly pageSpeed, DeploymentWeekly deployments,
                         WeakAlgoWeekly weakAlgo, DomainExpiryWeekly domainExpiry, Insights insights,
-                        String baseUrl, String generatedAt) { }
+                        String baseUrl, String generatedAt,
+                        com.sitemonitor.service.WeeklyMonitorsCollector.Weekly monitors) {
+        /** İzleme bölümü olmadan (2026-12-10 öncesi çağıranlar) — posta birebir aynı. */
+        public Input(String teamName, String weekLabel, List<AvailabilityRow> rows, AvailabilitySummary summary,
+                     AttachmentInfo attachment, PageSpeedWeekly pageSpeed, DeploymentWeekly deployments,
+                     WeakAlgoWeekly weakAlgo, DomainExpiryWeekly domainExpiry, Insights insights,
+                     String baseUrl, String generatedAt) {
+            this(teamName, weekLabel, rows, summary, attachment, pageSpeed, deployments, weakAlgo, domainExpiry, insights,
+                    baseUrl, generatedAt, null);
+        }
+    }
 
     // ── Kurulum ─────────────────────────────────────────────────────────────
 
@@ -121,7 +131,9 @@ public final class WeeklyAvailabilityMail {
             outages += r.outageCount();
             if (r.longestOutageMinutes() > 0 && (longest == null || r.longestOutageMinutes() > longest.longestOutageMinutes())) longest = r;
         }
-        Verdict v = verdict(s, outages, downMin, longest);
+        // Envanteri olmayan, yalnız bağımsız izlemesi olan takım (R2, ayar açıkken): hüküm izlemelerden, domain KPI'ları yok.
+        boolean monitorsOnly = rows.isEmpty() && in.monitors() != null;
+        Verdict v = monitorsOnly ? monitorsVerdict(in.monitors()) : verdict(s, outages, downMin, longest);
 
         MailDoc d = MailDoc.create("[Site Monitor] " + team + " — Haftalık Erişilebilirlik (" + week + ")").wide().darkCanvas()
                 .preheader(preheader(s, downMin, alarms))
@@ -131,16 +143,19 @@ public final class WeeklyAvailabilityMail {
         d.badges(v.tone() == Tone.DESTRUCTIVE ? Badge.solid(v.badge(), v.tone()) : Badge.tint(v.badge(), v.tone()),
                 ins == null ? null : Badge.outline(ins.isoYear() + " · " + ins.isoWeek() + ". hafta"));
         d.title("Haftalık erişilebilirlik özeti", team + " · " + week);
-        d.paragraphHtml("<strong>Sayın " + MailKit.esc(team) + " ekibi,</strong> sahip olduğunuz domainlerin <strong>" + MailKit.esc(week)
+        String owned = monitorsOnly ? "izlemelerin" : "domainlerin";
+        d.paragraphHtml("<strong>Sayın " + MailKit.esc(team) + " ekibi,</strong> sahip olduğunuz " + owned + " <strong>" + MailKit.esc(week)
                         + "</strong> haftasına ait erişilebilirlik özeti aşağıdadır. Hafta Pazartesi 00:00 – Pazar 23:59 aralığıdır (Türkiye saati).",
-                "Sayın " + team + " ekibi, sahip olduğunuz domainlerin " + week
+                "Sayın " + team + " ekibi, sahip olduğunuz " + owned + " " + week
                         + " haftasına ait erişilebilirlik özeti aşağıdadır. Hafta Pazartesi 00:00 – Pazar 23:59 aralığıdır (Türkiye saati).");
         d.alert(v.tone(), v.title(), v.body());
 
         // ── Erişilebilirlik KPI'ları (HTTP · envanter domainleri)
-        d.heading("Erişilebilirlik", "HTTP kontrolleri · sertifika envanterindeki " + s.domainCount() + " domain");
-        d.kpis(List.of(avgKpi(s, ins), downtimeKpi(downMin, outages), affectedKpi(s, longest), certKpi(s, rows)));
-        d.note("Renk eşiği: 99.90% ve üzeri yeşil · 99.00–99.89% sarı · altı kırmızı. Bakım penceresindeki kontroller hesaba katılmaz.");
+        if (!monitorsOnly) {
+            d.heading("Erişilebilirlik", "HTTP kontrolleri · sertifika envanterindeki " + s.domainCount() + " domain");
+            d.kpis(List.of(avgKpi(s, ins), downtimeKpi(downMin, outages), affectedKpi(s, longest), certKpi(s, rows)));
+            d.note("Renk eşiği: 99.90% ve üzeri yeşil · 99.00–99.89% sarı · altı kırmızı. Bakım penceresindeki kontroller hesaba katılmaz.");
+        }
 
         // ── Alarm KPI'ları (tüm izleme türleri)
         if (alarms != null) {
@@ -162,6 +177,9 @@ public final class WeeklyAvailabilityMail {
 
         // ── Yaklaşan sertifika bitişleri (≤ 60 gün)
         certExpiries(d, rows, base);
+
+        // ── Bağımsız izlemeler (R2, 2026-12-10; ayar kapalıyken null → bölüm yok, posta birebir aynı)
+        monitors(d, in.monitors(), base, ins);
 
         // ── Mevcut yan bölümler (içerik ve metin değişmedi)
         pageSpeed(d, in.pageSpeed());
@@ -216,6 +234,18 @@ public final class WeeklyAvailabilityMail {
                 + (longest == null ? "" : " En uzun kesinti " + dur(longest.longestOutageMinutes()) + " — " + longest.domain() + ".")
                 + noDataNote;
         return new Verdict(t, badge, pctText(s.avgAvailabilityPct()) + " erişilebilirlik · " + outages + " kesinti, toplam " + dur(downMin), body);
+    }
+
+    /** Yalnız izlemesi olan takımın hükmü (envanter yok): haftanın izleme erişilebilirliğinden. */
+    static Verdict monitorsVerdict(com.sitemonitor.service.WeeklyMonitorsCollector.Weekly m) {
+        if (m.pct() == null) {
+            return new Verdict(Tone.NEUTRAL, "VERİ YOK", "Bu hafta ölçüm verisi yok",
+                    "Takımın " + m.monitorCount() + " izlemesi için bu hafta sayılan kontrol kaydı bulunamadı.");
+        }
+        Tone t = band(m.pct());
+        String badge = t == Tone.SUCCESS ? "SAĞLIKLI" : t == Tone.WARNING ? "DİKKAT" : "KRİTİK";
+        return new Verdict(t, badge, pctText(m.pct()) + " erişilebilirlik · " + m.measuredCount() + " izleme ölçüldü",
+                "Takımın sertifika envanterinde domain yok; özet takımın bağımsız izlemelerinden hesaplandı.");
     }
 
     private static String preheader(AvailabilitySummary s, long downMin, Alarms a) {
@@ -509,6 +539,68 @@ public final class WeeklyAvailabilityMail {
         d.note("Bu bölüm PERFORMANSI anlatır, kesintiyi değil: yavaş bir sayfa yukarıdaki erişilebilirlik yüzdesini düşürmez. "
                 + "Ölçüm sunucudan çekilen HTML ve alt kaynaklarla yapılır; tarayıcı çalıştırılmadığı için JavaScript ile sonradan "
                 + "yüklenen kaynaklar sayıma girmez.");
+    }
+
+    /**
+     * Takımın bağımsız izlemeleri (R2): haftanın erişilebilirliği, geçen haftaya göre değişim, tür kırılımı ve en kötü
+     * {@value com.sitemonitor.service.WeeklyMonitorsCollector#WORST_LIMIT} izleme. Ölçümü olmayan izleme sayılır ama
+     * listelenmez; verisi olmayan değer "—" (asla %0).
+     */
+    static void monitors(MailDoc d, com.sitemonitor.service.WeeklyMonitorsCollector.Weekly m, String base, Insights ins) {
+        if (m == null) return;
+        String avg = m.pct() == null ? "—" : fmtPct(m.pct());
+        String change = m.pct() == null || m.prevPct() == null ? "" : changeText(m.pct() - m.prevPct());
+        d.heading("İzlemeler", m.monitorCount() + " bağımsız izleme · " + m.measuredCount() + " ölçüldü"
+                + (m.maintenanceExcluded() ? " · bakım hariç" : ""));
+        Tone tone = m.pct() == null ? Tone.NEUTRAL : m.pct() >= 99.9 ? Tone.SUCCESS : m.pct() >= 99.0 ? Tone.WARNING : Tone.DESTRUCTIVE;
+        d.alert(tone, "Haftalık erişilebilirlik: " + avg, change.isEmpty()
+                ? "Geçen haftayla karşılaştırma yok (geçen hafta ölçüm yok)."
+                : "Geçen haftaya göre " + change + ".");
+        if (!m.types().isEmpty()) {
+            StringBuilder t = new StringBuilder();
+            List<String> parts = new ArrayList<>();
+            for (com.sitemonitor.service.WeeklyMonitorsCollector.TypeRow r : m.types()) {
+                String line = com.sitemonitor.service.MonitorTypeCatalog.label(r.type()) + " · " + r.monitors() + " izleme · "
+                        + (r.pct() == null ? "ölçüm yok" : fmtPct(r.pct()));
+                parts.add(MailKit.esc(line));
+                t.append("- ").append(line).append('\n');
+            }
+            d.raw(MailKit.listCard("Türlere göre", null, null, null, parts.stream().map(x -> new MailKit.ListItem(x, null)).toList(), null),
+                    "Türlere göre:\n" + t);
+        }
+        if (!m.worst().isEmpty()) {
+            List<RankRow> rr = new ArrayList<>();
+            StringBuilder t = new StringBuilder();
+            for (com.sitemonitor.service.WeeklyMonitorsCollector.Row r : m.worst()) {
+                String pct = r.pct() == null ? "—" : fmtPct(r.pct());
+                String prev = r.pct() != null && r.prevPct() != null ? changeText(r.pct() - r.prevPct()) : "geçen hafta ölçüm yok";
+                String color = r.pct() == null ? MailTokens.MUTED : r.pct() >= 99.9 ? Tone.SUCCESS.strong
+                        : r.pct() >= 99.0 ? Tone.WARNING.strong : Tone.DESTRUCTIVE.strong;
+                rr.add(new RankRow(MailKit.esc(r.name()),
+                        MailDoc.list(MailKit.esc(com.sitemonitor.service.MonitorTypeCatalog.label(r.type())),
+                                MailKit.esc(r.failed() + " başarısız / " + r.checks() + " kontrol · " + prev)),
+                        "<span style=\"color:" + color + "\">" + MailKit.esc(pct) + "</span>", null));
+                t.append("- ").append(r.name()).append(" · ").append(com.sitemonitor.service.MonitorTypeCatalog.label(r.type()))
+                 .append(" · ").append(pct).append(" · ").append(r.failed()).append('/').append(r.checks()).append(" · ")
+                 .append(prev).append('\n');
+            }
+            d.heading("En düşük erişilebilirlikli izlemeler", "en kötü " + m.worst().size() + " · bu hafta");
+            d.rankList(rr, t.toString());
+        }
+        d.note("Bağımsız izlemeler: takımın kendi eklediği HTTP, Keyword, Ping, Port, Sayfa, Sayfa Hızı, Sentetik ve Veritabanı "
+                + "sorgusu izlemeleri. Elle \"Şimdi kontrol et\", teyit / kurtarma denemeleri ve ölçülemeyen ping sayılmaz. "
+                + "DNS ve alan adı izlemeleri bu bölümde yoktur.");
+    }
+
+    private static String fmtPct(double v) {
+        return pctText(v);
+    }
+
+    private static String changeText(double diff) {
+        if (Math.abs(diff) < 0.0005) return "değişmedi";
+        java.math.BigDecimal b = java.math.BigDecimal.valueOf(Math.abs(diff)).setScale(3, java.math.RoundingMode.HALF_UP)
+                .stripTrailingZeros();
+        return (diff > 0 ? "▲ +" : "▼ −") + b.toPlainString() + " puan";
     }
 
     /** Sürüm &amp; Dağıtım (E2) — geri alma varsa ton kırmızı. TR ana satır + EN alt satır. */

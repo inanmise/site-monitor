@@ -355,6 +355,19 @@ class SettingsScopedAdminGateTest {
     }
 
     @Test
+    @DisplayName("2026-12-10 (R2): gönderim öncesi gözden geçirme ve haftalık postanın izlemeler bölümü GLOBAL_ONLY, BOOL")
+    void r2ExecutiveAndWeeklyKeys_globalOnly() {
+        for (String key : java.util.List.of(
+                com.sitemonitor.service.report.executive.ExecutiveSummarySettings.REVIEW_KEY,
+                "site.monitor.weekly-availability.include-monitors")) {
+            AppSettingsCatalog.Setting s = AppSettingsCatalog.byKey(key);
+            assertThat(s).as("katalogda: " + key).isNotNull();
+            assertThat(s.type()).as(key).isEqualTo(AppSettingsCatalog.Type.BOOL);
+            assertThat(AppSettingsCatalog.isGlobalOnly(key)).as("GLOBAL_ONLY: " + key).isTrue();
+        }
+    }
+
+    @Test
     @DisplayName("2026-10-31: veritabanı sorgu izlemesi kapasite / güvenlik sınırları, alarm aç/kapa, elle bekleme ve saatlik deneme sınırı GLOBAL_ONLY")
     void dbQueryLimits_globalOnly() {
         assertThat(AppSettingsCatalog.GLOBAL_ONLY).contains(

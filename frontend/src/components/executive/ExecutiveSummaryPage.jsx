@@ -18,6 +18,7 @@ import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-sel
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/shadcn/tabs'
 import { cn } from '@/lib/utils'
 import ExecReportView from './ExecReportView.jsx'
+import { ExecNoteEditor, ExecReviewBanner } from './ExecNoteReview.jsx'
 import ExecDeliveryView from './ExecDeliveryView.jsx'
 import {
   EX_CFG, EX_LIVE, EX_MONTH, EX_SEL, EX_TEAM, EX_VIEW, MONTH_RE, SEL_ORG, TEAM_ID_RE, VIEW_DELIVERY, VIEW_REPORT,
@@ -75,7 +76,7 @@ export default function ExecutiveSummaryPage({ globalAdmin = false }) {
     return cfgLink && tp && tp !== SEL_ORG ? tp : null
   })
   const [state, setState] = useState({ loading: true, error: null, status: null, data: null, months: [], defaultMonth: null,
-    scopes: null, canConfigure: false, canConfigureAny: false })
+    scopes: null, canConfigure: false, canConfigureAny: false, review: null, canEditNote: false })
   const [pdfBusy, setPdfBusy] = useState(false)
   const seq = useRef(0)
   // Bağlantıdaki kapsam görülemediği için varsayılana dönüldü mü — bildirim ancak varsayılan kapsam YÜKLENİNCE gösterilir
@@ -105,7 +106,7 @@ export default function ExecutiveSummaryPage({ globalAdmin = false }) {
       if (res?.success && isSummaryPayload(res.data)) {
         setState({ loading: false, error: null, status: null, data: res.data, months: res.months || [],
           defaultMonth: res.default_month || null, scopes: res.scopes || null, canConfigure: !!res.can_configure,
-          canConfigureAny: !!res.can_configure_any_team })
+          canConfigureAny: !!res.can_configure_any_team, review: res.review || null, canEditNote: res.can_edit_note === true })
         if (fellBack.current) {
           fellBack.current = false
           toast.info(t('exec.scopeFallback'))
@@ -150,6 +151,8 @@ export default function ExecutiveSummaryPage({ globalAdmin = false }) {
   const selected = month || data?.month || state.defaultMonth || ''
   const sentStatus = options.find((o) => o.value === selected)?.status
   const scopeValue = team || (isTeamScope(data) ? String(data.scope.team_id) : SEL_ORG)
+  // Not / gözden geçirme isteklerinin kapsamı: verinin kapsamı (varsayılan kapsamda URL'de takım yokken de doğru takım)
+  const noteTeam = isTeamScope(data) ? String(data.scope.team_id) : null
   const forbidden = state.status === 403
 
   function changeView(v) {
@@ -253,6 +256,11 @@ export default function ExecutiveSummaryPage({ globalAdmin = false }) {
               actions={<Button type="button" variant="outline" size="sm" onClick={() => setLive(false)} className="h-10 lg:h-8 pointer-coarse:h-10">{t('exec.showSnapshot')}</Button>}>
               {t('exec.liveNote')}
             </AlertBanner>
+          )}
+          <ExecReviewBanner review={state.review} month={data.month} team={noteTeam} onDone={() => load({ fresh: true })} />
+          {state.canEditNote && !live && (
+            <ExecNoteEditor key={`${data.month}|${noteTeam ?? 'org'}`} month={data.month} team={noteTeam}
+              onSaved={() => load({ fresh: true })} />
           )}
           <ExecReportView data={data} loading={state.loading} />
         </div>

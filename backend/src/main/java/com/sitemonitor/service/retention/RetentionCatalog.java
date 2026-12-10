@@ -493,6 +493,12 @@ public final class RetentionCatalog {
                 "Takım yönetici özeti gönderim kaydı (2026-10-10): takım × ay başına TEK satır — durum, alıcı sayısı, dilim "
                 + "sonucu ve gönderilen takım özetinin içeriği (sayılar, takım adı; kişisel veri yok). Zamanlanmış gönderim her "
                 + "koşuda seçilebilir pencereden (24 ay) eski satırları siler; takım silinince yetim satır burada temizlenir."),
+        orphan("executive-summary-notes-orphan", "executive_summary_notes",
+                "team_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = executive_summary_notes.team_id)",
+                DataClass.PERSONAL,
+                "Aylık yönetici özeti ay notu (2026-12-10, R2): kapsam (kurum / takım) × ay başına TEK satır — notun metni ve "
+                + "yazan kişinin adı. Zamanlanmış gönderim her koşuda seçilebilir pencereden (24 ay) eski notları siler; takım "
+                + "silinince yetim takım notu burada temizlenir."),
         orphan("executive-summary-team-settings-orphan", "executive_summary_team_settings",
                 "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = executive_summary_team_settings.team_id)",
                 DataClass.PERSONAL,

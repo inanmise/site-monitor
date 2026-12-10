@@ -20,14 +20,29 @@ public final class ExecFormat {
      * Kodlu sütun değerlerinin Türkçesi ({@code <tür>.<kod>}); arayüz karşılığı {@code exec.enum.<tür>.<kod>}
      * (kapı: {@code ExecutiveSummaryI18nGateTest}).
      */
-    public static final java.util.Map<String, String> ENUM_TR = java.util.Map.of(
-            "renewal_class.ON_TIME", "Zamanında",
-            "renewal_class.LATE", "Geç",
-            "renewal_class.LAST_MINUTE", "Son dakika",
-            "renewal_class.AFTER_EXPIRY", "Süresi dolduktan sonra",
-            "overdue_reason.EXPIRED", "Süresi dolmuş",
-            "overdue_reason.NO_PLAN", "Plan yok",
-            "overdue_reason.PLAN_PASSED", "Plan tarihi geçti");
+    public static final java.util.Map<String, String> ENUM_TR = java.util.Map.ofEntries(
+            java.util.Map.entry("renewal_class.ON_TIME", "Zamanında"),
+            java.util.Map.entry("renewal_class.LATE", "Geç"),
+            java.util.Map.entry("renewal_class.LAST_MINUTE", "Son dakika"),
+            java.util.Map.entry("renewal_class.AFTER_EXPIRY", "Süresi dolduktan sonra"),
+            java.util.Map.entry("overdue_reason.EXPIRED", "Süresi dolmuş"),
+            java.util.Map.entry("overdue_reason.NO_PLAN", "Plan yok"),
+            java.util.Map.entry("overdue_reason.PLAN_PASSED", "Plan tarihi geçti"),
+            // Ayın kesintileri (2026-12-10, R2): alarm seviyesi ve postmortem durumu
+            java.util.Map.entry("alert_level.CRITICAL", "Kritik"),
+            java.util.Map.entry("alert_level.HIGH", "Yüksek"),
+            java.util.Map.entry("alert_level.WARNING", "Uyarı"),
+            java.util.Map.entry("pm_status.NONE", "Yok"),
+            java.util.Map.entry("pm_status.DRAFT", "Taslak"),
+            java.util.Map.entry("pm_status.IN_REVIEW", "İncelemede"),
+            java.util.Map.entry("pm_status.PUBLISHED", "Yayımlandı"),
+            java.util.Map.entry("pm_status.UNKNOWN", "Okunamadı"),
+            // Alan adı kayıt bitişleri (2026-12-10, R2): yenileme planı durumu
+            java.util.Map.entry("renewal_plan.PLANNED", "Planlı"),
+            java.util.Map.entry("renewal_plan.NONE", "Plan yok"),
+            java.util.Map.entry("trend_source.snapshot", "Gönderilen rapor"),
+            java.util.Map.entry("trend_source.live", "Canlı hesap"),
+            java.util.Map.entry("trend_source.none", "Veri yok"));
 
     /**
      * BAŞKA özelliklerin kod sözlükleri (sütun / parametre biçimi → kod) — yönetici özetinin TLS notu, kripto hazırlığı ve
@@ -172,6 +187,26 @@ public final class ExecFormat {
         }
     }
 
+    /** UTC ISO damga ({@code yyyy-MM-ddTHH:mm:ss}) → İstanbul "dd.MM.yyyy HH:mm"; ayrıştırılamazsa olduğu gibi. */
+    /** {@code YYYY-MM} → "Ocak 2026" (okunamazsa olduğu gibi). */
+    public static String monthOf(String ym) {
+        try {
+            return monthLabel(java.time.YearMonth.parse(ym));
+        } catch (Exception e) {
+            return ym;
+        }
+    }
+
+    public static String datetime(String utcIso) {
+        if (utcIso == null || utcIso.isBlank()) return "—";
+        try {
+            String s = utcIso.length() >= 19 ? utcIso.substring(0, 19) : utcIso;
+            return stamp(java.time.LocalDateTime.parse(s).toInstant(java.time.ZoneOffset.UTC));
+        } catch (Exception e) {
+            return utcIso;
+        }
+    }
+
     /** UTC Instant → İstanbul "dd.MM.yyyy HH:mm". */
     public static String stamp(Instant t) {
         return t == null ? "—" : t.atZone(ExecutiveSummaryContext.IST).format(STAMP);
@@ -196,7 +231,7 @@ public final class ExecFormat {
                 // "uptime" (Durum İzleme — envanter erişim kontrolü) katalogda tür değildir; arayüz nav.uptime yazar
                 case "monitor_type" -> "uptime".equals(String.valueOf(v)) ? "Durum İzleme"
                         : com.sitemonitor.service.MonitorTypeCatalog.label(String.valueOf(v));
-                case "renewal_class", "overdue_reason" -> ENUM_TR.getOrDefault(f + "." + v, String.valueOf(v));
+                case "renewal_class", "overdue_reason", "alert_level", "pm_status", "renewal_plan", "trend_source" -> ENUM_TR.getOrDefault(f + "." + v, String.valueOf(v));
                 case "tls_reason", "crypto_category", "pqc_band", "dq_rule", "dq_band" -> codeLabel(f, v);
                 case "pct_change" -> v instanceof Number n ? pctChange(n.doubleValue()) : String.valueOf(v);
                 case "int" -> v instanceof Number n ? String.valueOf(Math.round(n.doubleValue())) : String.valueOf(v);
@@ -206,6 +241,8 @@ public final class ExecFormat {
                 case "minutes" -> v instanceof Number n ? minutes(n.doubleValue()) : String.valueOf(v);
                 case "days" -> v instanceof Number n ? days(n.intValue()) : String.valueOf(v);
                 case "date" -> date(String.valueOf(v));
+                case "month" -> monthOf(String.valueOf(v));
+                case "datetime" -> datetime(String.valueOf(v));
                 case "bool" -> Boolean.TRUE.equals(v) ? "Evet" : "Hayır";
                 case "status" -> statusWord(String.valueOf(v));
                 default -> String.valueOf(v);

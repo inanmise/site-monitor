@@ -60,6 +60,14 @@ public class ExecutiveSummaryService {
     static final long FRESH_MIN_MS = 30_000;
     /** Seçilebilen en eski ay (bugünden geriye). */
     public static final int MAX_MONTHS_BACK = 24;
+
+    /**
+     * İSTEĞE BAĞLI bölümler (2026-12-10, R2): okuma hatası bölümü "hesaplanamadı" yapar ama zamanlanmış gönderimi
+     * DURDURMAZ ({@code ExecutiveSummaryDeliveryService.failedSections} bunları saymaz) — çekirdek göstergeler değil,
+     * ek bağlamdır; ay onlar yüzünden ertelenmez.
+     */
+    public static final java.util.Set<String> OPTIONAL_SECTION_KEYS =
+            java.util.Set.of(OutageSection.KEY, DomainExpirationsSection.KEY, TrendSection.KEY);
     /** Bellek kapasitesi: ay × kapsam (kurum + takımlar). */
     static final int MEMO_CAPACITY = 120;
 
@@ -109,6 +117,9 @@ public class ExecutiveSummaryService {
     public YearMonth currentMonth() { return YearMonth.from(now().atZone(ExecutiveSummaryContext.IST)); }
 
     /** Varsayılan ay: son TAMAMLANMIŞ ay (ayın 1'inde gönderilen raporun kapsadığı ay). */
+    /** Kurum erişilebilirlik hedefi (eğilim, R2). */
+    public double availabilityTarget() { return settings.availabilityTarget(); }
+
     public YearMonth defaultMonth() { return currentMonth().minusMonths(1); }
 
     /**
@@ -255,6 +266,35 @@ public class ExecutiveSummaryService {
         return assemble(ctx, results);
     }
 
+    /**
+     * Yalnız verilen bölümleri hesaplar (eğilim yedeği, R2): kaydı olmayan aylar için erişilebilirlik / alarm sayıları.
+     * Hatalı bölüm {@link SectionResult#failed} olur (eğilim o ayı "veri yok" gösterir). Dönen: anahtar → sonuç.
+     */
+    public Map<String, SectionResult> computeOnly(YearMonth month, Long teamId, java.util.Set<String> keys,
+                                                  Map<String, Object> shared) {
+        Instant now = now();
+        Map<String, Object> sh = shared == null ? newRunShared() : shared;
+        Supplier<List<CertificateDto>> latest = () -> ExecutiveSummaryContext.sharedValue(sh, "base.latest", this::loadLatest);
+        Supplier<Map<String, ExecutiveSummaryContext.InventoryRow>> inv =
+                () -> ExecutiveSummaryContext.sharedValue(sh, "base.inventory", this::loadInventory);
+        Supplier<Map<Long, String>> names = () -> ExecutiveSummaryContext.sharedValue(sh, "base.teamNames", this::loadTeamNames);
+        String teamName = teamId == null ? null : names.get().get(teamId);
+        ExecutiveSummaryContext ctx = new ExecutiveSummaryContext(month, now, settings.availabilityTarget(),
+                settings.renewalTargetDays(), latest, inv, names, teamId, teamName, sh);
+        Map<String, SectionResult> out = new LinkedHashMap<>();
+        for (ExecutiveSummarySection s : sections) {
+            if (!keys.contains(s.key())) continue;
+            try {
+                SectionResult r = s.compute(ctx);
+                out.put(s.key(), r == null ? SectionResult.failed(s.key(), s.order(), s.title()) : r);
+            } catch (Exception e) {
+                log.warn("Yönetici özeti eğilimi: bölüm hesaplanamadı ({} / {}): {}", s.key(), month, e.toString());
+                out.put(s.key(), SectionResult.failed(s.key(), s.order(), s.title()));
+            }
+        }
+        return out;
+    }
+
     /** Bölümlerden özet: üst şerit hükümleri + göstergeleri + genel durum. Saf (birim testleri sınar). */
     static ExecutiveSummary assemble(ExecutiveSummaryContext ctx, List<SectionResult> results) {
         List<SectionResult.Verdict> headline = new ArrayList<>();
@@ -378,6 +418,17 @@ public class ExecutiveSummaryService {
 
     private static Long asLong(Object v) {
         return v instanceof Number n ? Long.valueOf(n.longValue()) : null;
+    }
+
+    /** Kayıttaki JSON → özet (okunamazsa / boşsa null). */
+    public static ExecutiveSummary fromJson(String json) {
+        if (json == null || json.isBlank()) return null;
+        try {
+            return JSON.readValue(json, ExecutiveSummary.class);
+        } catch (Exception e) {
+            log.warn("Yönetici özeti kaydı JSON'dan okunamadı: {}", e.toString());
+            return null;
+        }
     }
 
     /** Özet → JSON (kayıt için). */

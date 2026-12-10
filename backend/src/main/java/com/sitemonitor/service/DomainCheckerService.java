@@ -544,7 +544,7 @@ public class DomainCheckerService {
      * {@link #daysUntil(String)} — "şimdi" verilerek (2026-11-15, inceleme LOW 2). Kart canlı kalan günü bu kuralla hesaplar
      * ({@code domainCardModel.domainDaysUntil}); iki taraf {@code DomainDaysUntilTableTest.DAYS_TABLE}'ı paylaşır.
      */
-    static Integer daysUntil(String iso, Instant now) {
+    public static Integer daysUntil(String iso, Instant now) {
         if (iso == null || iso.isBlank()) return null;
         try {
             Instant when;

@@ -81,6 +81,17 @@ public class ExecutiveSummaryController {
 
     void setTeamService(ExecutiveSummaryTeamService t) { this.teamService = t; }
 
+    /** Ay notu (R2) — bean'siz birim testinde null → not uçları 404, özet notsuz. */
+    @Autowired(required = false)
+    private com.sitemonitor.service.report.executive.ExecutiveSummaryNoteService noteService;
+
+    /** 12 aylık eğilim (R2) — bean'siz birim testinde null → eğilim ucu 404. */
+    @Autowired(required = false)
+    private com.sitemonitor.service.report.executive.ExecutiveTrendService trendService;
+
+    void setNoteService(com.sitemonitor.service.report.executive.ExecutiveSummaryNoteService n) { this.noteService = n; }
+    void setTrendService(com.sitemonitor.service.report.executive.ExecutiveTrendService t) { this.trendService = t; }
+
     /**
      * Özet: {@code ?month=YYYY-MM} (boş = son tamamlanan ay), {@code team=<id>} (boş = varsayılan kapsam), {@code live=1}
      * kaydı değil canlı hesabı, {@code fresh=1} belleği atlar. Yanıt ayrıca seçilebilir kapsamları ({@code scopes}) taşır.
@@ -97,6 +108,7 @@ public class ExecutiveSummaryController {
         // Kurum yolu eski imzayla (davranış birebir aynı); takım yolu kapsamlı imzayla.
         ExecutiveSummary s = teamId == null ? service.get(m, isOn(live), isOn(fresh))
                 : service.get(m, teamId, isOn(live), isOn(fresh));
+        s = withNote(s, teamId, m);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("success", true);
         out.put("data", s);
@@ -106,7 +118,114 @@ public class ExecutiveSummaryController {
         out.put("can_configure_team", teamId != null && canConfigureTeam(session, teamId));
         out.put("can_configure_any_team", SessionScope.isGlobalAdmin(session) || SessionScope.isScopedAdmin(session));
         out.put("scopes", scopes(a, session));
+        boolean configurer = teamId == null ? SessionScope.isGlobalAdmin(session) : canConfigureTeam(session, teamId);
+        if (configurer) {
+            Map<String, Object> review = delivery.reviewInfo(teamId, m);
+            if (review != null) out.put("review", review);
+            out.put("can_edit_note", noteService != null);
+        }
         return ResponseEntity.ok(out);
+    }
+
+    /**
+     * Gönderilmemiş ay için güncel ay notu özete eklenir; gönderilen ayın kaydı notunu kendisi taşır (kayıttaki not
+     * yoksa sonradan yazılan not gösterilmez — gönderilen posta notsuzdu).
+     */
+    private ExecutiveSummary withNote(ExecutiveSummary s, Long teamId, YearMonth m) {
+        if (s == null || noteService == null) return s;
+        if (ExecutiveSummary.SOURCE_SNAPSHOT.equals(s.source())) return s;
+        return s.withNote(noteService.noteFor(teamId, m));
+    }
+
+    // ── Ay notu + gönderim öncesi gözden geçirme (R2, 2026-12-10) ──────────────────────────────────────────────────
+
+    /** Kapsamın yapılandırıcısı mı (kurum: global yönetici; takım: takımı yapılandırabilen). Değilse 403. */
+    private Long requireScopeConfigurer(String team, HttpSession session) {
+        if (team == null || team.isBlank() || "org".equalsIgnoreCase(team.trim())) {
+            requireGlobalAdmin(session);
+            return null;
+        }
+        return requireConfigurableTeam(team, session);
+    }
+
+    /** Ayın notu (yapılandırıcı). */
+    @GetMapping("/note")
+    public ResponseEntity<Map<String, Object>> note(@RequestParam(value = "month", required = false) String month,
+                                                    @RequestParam(value = "team", required = false) String team,
+                                                    HttpSession session) {
+        if (noteService == null) throw new NoSuchElementException("note");
+        Long teamId = requireScopeConfigurer(team, session);
+        YearMonth m = service.parseMonth(month);
+        return ok(noteService.view(teamId, m));
+    }
+
+    /** Ayın notunu yazar ({@code text}, {@code version}); boş metin siler. Denetim {@code EXECUTIVE_SUMMARY_NOTE_SAVE}. */
+    @PutMapping("/note")
+    public ResponseEntity<Map<String, Object>> saveNote(@RequestBody(required = false) Map<String, Object> body,
+                                                        HttpSession session) {
+        if (noteService == null) throw new NoSuchElementException("note");
+        Map<String, Object> in = body == null ? Map.of() : body;
+        Long teamId = requireScopeConfigurer(in.get("team") == null ? null : String.valueOf(in.get("team")), session);
+        YearMonth m = service.parseMonth(monthOf(body));
+        Object raw = in.get("text");
+        if (raw != null && !(raw instanceof String)) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("text", Msg.t(
+                    "Not metin olmalı.", "The note must be text."));
+        }
+        Long version = null;
+        Object v = in.get("version");
+        if (v instanceof Number num) version = num.longValue();
+        else if (v != null) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("version", Msg.t(
+                    "Sürüm bir sayı olmalı. Sayfayı yenileyin.", "The version must be a number. Refresh the page."));
+        }
+        String text = (String) raw;
+        boolean changed = noteService.save(teamId, m, text, version, actor(session));
+        if (changed) {
+            int len = text == null ? 0 : text.strip().length();
+            auditService.recordAction("EXECUTIVE_SUMMARY_NOTE_SAVE", session, "REPORT", "executive-summary",
+                    AuditDetail.of("month", m.toString(), "team", teamId == null ? "org" : teamId, "chars", len), null);
+        }
+        Map<String, Object> d = noteService.view(teamId, m);
+        d.put("changed", changed);
+        return ok(d);
+    }
+
+    /**
+     * "Onayla ve gönder": gözden geçirme bekleyen ayı gönderir. Ay beklemiyorsa 409 {@code EXECUTIVE_REVIEW_NOT_PENDING}.
+     * Denetim {@code EXECUTIVE_SUMMARY_REVIEW_APPROVE}.
+     */
+    @PostMapping("/review/approve")
+    public ResponseEntity<Map<String, Object>> approveReview(@RequestBody(required = false) Map<String, Object> body,
+                                                             HttpSession session) {
+        Map<String, Object> in = body == null ? Map.of() : body;
+        Long teamId = requireScopeConfigurer(in.get("team") == null ? null : String.valueOf(in.get("team")), session);
+        YearMonth m = service.parseMonth(monthOf(body));
+        ExecutiveSummaryDeliveryService.Result r = delivery.approve(teamId, m, actor(session));
+        if (ExecutiveSummaryDeliveryService.NOT_AWAITING.equals(r.status())) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.CodedConflictException("EXECUTIVE_REVIEW_NOT_PENDING", Msg.t(
+                    "Bu ayın özeti gözden geçirme beklemiyor (gönderilmiş ya da başka biri onaylamış olabilir). Sayfayı yenileyin.",
+                    "This month's summary is not awaiting review (it may have been sent or approved by someone else). Refresh the page."));
+        }
+        auditService.recordAction("EXECUTIVE_SUMMARY_REVIEW_APPROVE", session, "REPORT", "executive-summary",
+                AuditDetail.of("month", m.toString(), "team", teamId == null ? "org" : teamId, "status", r.status(),
+                        "recipients", r.recipients()), null);
+        return runResponse(m, r, teamId != null);
+    }
+
+    /**
+     * 12 aylık eğilim (R2): seçilen ayla biten 12 tamamlanmış ay + çeyrek toplamları. Erişim özetle aynı. Gönderilmiş ayın
+     * kaydı önce; yoksa erişilebilirlik ve alarm sayıları canlı; veri yoksa ay "veri yok" (asla 0).
+     */
+    @GetMapping("/trend")
+    public ResponseEntity<Map<String, Object>> trend(@RequestParam(value = "month", required = false) String month,
+                                                     @RequestParam(value = "team", required = false) String team,
+                                                     HttpSession session) {
+        if (trendService == null) throw new NoSuchElementException("trend");
+        Access a = access(session);
+        Long teamId = resolveScope(a, team);
+        YearMonth m = month == null || month.isBlank() ? service.defaultMonth() : service.parseMonth(month);
+        return ok(trendService.trend(teamId, m));
     }
 
     /** Eski imza (kurum kapsamı) — birim testleri. */
@@ -124,6 +243,7 @@ public class ExecutiveSummaryController {
         Long teamId = resolveScope(a, team);
         YearMonth m = service.parseMonth(month);
         ExecutiveSummary s = teamId == null ? service.get(m, isOn(live), false) : service.get(m, teamId, isOn(live), false);
+        s = withNote(s, teamId, m);
         byte[] bytes = ExecutiveSummaryPdfWriter.render(s);
         if (bytes.length == 0) {
             Map<String, Object> err = new LinkedHashMap<>();
@@ -373,6 +493,8 @@ public class ExecutiveSummaryController {
                             "Not sent: there are no recipients. Add a recipient address or include the global administrators.");
             case "IN_PROGRESS" -> Msg.t("Bu ayın özeti şu anda gönderiliyor. Birkaç dakika sonra geçmişi yenileyin.",
                     "This month's summary is being sent right now. Refresh the history in a few minutes.");
+            case "AWAITING_REVIEW" -> Msg.t("Gönderilmedi: bu ayın özeti gözden geçirme bekliyor. Özet sayfasında \"Onayla ve gönder\" ile gönderin.",
+                    "Not sent: this month's summary is waiting for review. Send it with \"Approve and send\" on the summary page.");
             case "SKIPPED_MAIL_OFF" -> Msg.t("Gönderilmedi: e-posta kanalı kapalı (SMTP ayarlarında). Kanalı açıp tekrar deneyin.",
                     "Not sent: the e-mail channel is off (SMTP settings). Turn it on and try again.");
             case ExecutiveSummaryDeliveryService.RECIPIENTS_UNAVAILABLE -> team

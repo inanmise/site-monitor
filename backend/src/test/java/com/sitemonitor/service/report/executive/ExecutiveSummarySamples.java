@@ -3,6 +3,9 @@ package com.sitemonitor.service.report.executive;
 import com.sitemonitor.dto.CertificateDto;
 import com.sitemonitor.model.TlsGradeChange;
 import com.sitemonitor.repository.AlertEventRepository;
+import com.sitemonitor.repository.DomainCheckRepository;
+import com.sitemonitor.repository.DomainMonitorRepository;
+import com.sitemonitor.service.OutageCalendarService;
 import com.sitemonitor.service.MonitoringOverviewService;
 import com.sitemonitor.service.RenewalForecastService;
 import com.sitemonitor.service.crypto.CryptoInventoryService;
@@ -147,7 +150,8 @@ public final class ExecutiveSummarySamples {
                 Map.of(0L, busy ? 78 : 93, 1L, 50), Map.of(0L, busy ? 71 : 94, 1L, 42));
         SectionResult g = dq.evaluate(ctx, digest, ends);
 
-        return ExecutiveSummaryService.assemble(ctx, List.of(a, b, c, d, e, f, g));
+        return ExecutiveSummaryService.assemble(ctx, List.of(a, outages(ctx, busy), b, c, domainExpirations(ctx, busy), d, e, f, g,
+                trend(ctx, busy)));
     }
 
     /**
@@ -265,7 +269,57 @@ public final class ExecutiveSummarySamples {
                 Map.of(0L, 78, 1L, busy ? 50 : 96), Map.of(0L, 71, 1L, busy ? 44 : 96));
         SectionResult g = dq.evaluateTeam(ctx, td, ends);
 
-        return ExecutiveSummaryService.assemble(ctx, List.of(a, b, c, d, e, f, g));
+        return ExecutiveSummaryService.assemble(ctx, List.of(a, outages(ctx, busy), b, c, domainExpirations(ctx, busy), d, e, f, g,
+                trend(ctx, busy)));
+    }
+
+    /** Ayın kesintileri + alan adı kayıt bitişleri (2026-12-10, R2) — gerçek bölüm hesaplarından. */
+    static SectionResult outages(ExecutiveSummaryContext ctx, boolean busy) {
+        OutageSection os = new OutageSection(mock(OutageCalendarService.class));
+        List<OutageSection.Episode> eps = busy ? List.of(
+                new OutageSection.Episode(LONG_HOST, "http", Instant.parse("2026-09-12T08:00:00Z").toEpochMilli(),
+                        Instant.parse("2026-09-12T09:47:00Z").toEpochMilli(), false, "CRITICAL", 1L, List.of(11L)),
+                new OutageSection.Episode("odeme.example.com", "port", Instant.parse("2026-09-20T02:00:00Z").toEpochMilli(),
+                        Instant.parse("2026-09-20T02:12:30Z").toEpochMilli(), false, "HIGH", 2L, List.of(12L)),
+                new OutageSection.Episode("10.20.30.40", "ping", Instant.parse("2026-09-29T21:30:00Z").toEpochMilli(),
+                        Instant.parse("2026-09-30T21:00:00Z").toEpochMilli(), true, "WARNING", null, List.of(13L)))
+                : List.of();
+        return os.evaluate(ctx, eps, busy ? Map.of(11L, new Long[]{ 501L }) : Map.of(), false, false);
+    }
+
+    /** 12 aylık eğilim (2026-12-10, R2) — gerçek bölüm hesabından; bir ay "veri yok". */
+    static SectionResult trend(ExecutiveSummaryContext ctx, boolean busy) {
+        List<ExecutiveTrendService.Row> rows = new java.util.ArrayList<>();
+        java.time.YearMonth m = ctx.month().minusMonths(11);
+        for (int i = 0; i < 12; i++, m = m.plusMonths(1)) {
+            if (i == 4 || (!busy && i < 9)) {
+                rows.add(new ExecutiveTrendService.Row(m.toString(), "none", Map.of()));
+                continue;
+            }
+            Map<String, Number> v = new LinkedHashMap<>();
+            v.put("availability", 99.90 - (busy ? (i % 3) * 0.07 : 0.01 * i));
+            v.put("alarms", busy ? 20 + i * 3 : 4);
+            v.put("mtta", busy ? 12.5 + i : 6.0);
+            v.put("mttr", busy ? 48.0 + i * 2 : 15.0);
+            if (i >= 9) {
+                v.put("on_time_pct", 88.0 + i);
+                v.put("tls_top_share", 72.5);
+                v.put("data_quality", 81);
+            }
+            rows.add(new ExecutiveTrendService.Row(m.toString(), i >= 9 ? "snapshot" : "live", v));
+        }
+        return TrendSection.evaluate(ctx.month(), rows, ctx.teamScoped());
+    }
+
+    static SectionResult domainExpirations(ExecutiveSummaryContext ctx, boolean busy) {
+        DomainExpirationsSection ds = new DomainExpirationsSection(mock(DomainMonitorRepository.class),
+                mock(DomainCheckRepository.class));
+        List<DomainExpirationsSection.Dom> doms = busy ? List.of(
+                new DomainExpirationsSection.Dom("odeme-sirketi.com.tr", "Ödeme alan adı", 1L, 12, "2026-10-22", "2026-10-15"),
+                new DomainExpirationsSection.Dom("eski-kampanya.com", "Kampanya", 2L, -2, "2026-10-08", null),
+                new DomainExpirationsSection.Dom("example-bank.com", "Ana alan adı", 1L, 75, "2026-12-24", null))
+                : List.of(new DomainExpirationsSection.Dom("example-bank.com", "Ana alan adı", 1L, 210, "2027-05-08", null));
+        return ds.evaluate(ctx, doms);
     }
 
     private static TlsGradeChange change(Long inv, String domain, Long team, String from, String to, String at) {

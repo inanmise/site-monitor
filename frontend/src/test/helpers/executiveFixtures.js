@@ -289,3 +289,134 @@ export const SETTINGS = {
     { month: '2026-08', status: 'SKIPPED_DISABLED', recipients: null, sent_at: '2026-09-01T06:00:00', detail: 'kapalı' },
   ],
 }
+
+// ── R2 (2026-12-10): kesintiler, alan adı kayıt bitişleri, 12 aylık eğilim, yöneticinin notu, gözden geçirme ──
+const outages = {
+  key: 'outages', order: 15, title: 'Kesintiler', status: 'attention', snapshot: false, as_of: null, headline_kpi: 'outage_count',
+  verdicts: [
+    { code: 'SUMMARY', tone: 'warn', text: '3 kesinti (2 hedef), toplam 4sa 12dk; ortanca süre 45dk.', params: [3, 2, { value: 252, format: 'minutes' }, { value: 45, format: 'minutes' }] },
+    { code: 'ONGOING', tone: 'bad', text: '1 kesinti hâlâ sürüyor.', params: [1] },
+  ],
+  kpis: [
+    { code: 'outage_count', label: 'Kesinti', value: 3, format: 'int', tone: 'warn', hint: 'hedef başına birleştirilmiş', hint_params: [] },
+    { code: 'total_minutes', label: 'Toplam süre', value: 252, format: 'minutes', tone: 'warn', hint: 'hedeflerin süreleri toplamı', hint_params: [] },
+    { code: 'median_minutes', label: 'Ortanca süre', value: 45, format: 'minutes', tone: 'neutral', hint: 'kesinti başına', hint_params: [] },
+    { code: 'targets', label: 'Etkilenen hedef', value: 2, format: 'int', tone: 'neutral', hint: 'izleme hedefi', hint_params: [] },
+  ],
+  tables: [{
+    code: 'longest', title: 'En uzun kesintiler', total: 3, empty: 'Bu ay kesinti alarmı yok.',
+    columns: [
+      { code: 'start', label: 'Başlangıç', type: 'datetime' }, { code: 'duration', label: 'Süre', type: 'minutes' },
+      { code: 'target', label: 'Hedef', type: 'text' }, { code: 'monitor_type', label: 'İzleme türü', type: 'monitor_type' },
+      { code: 'team', label: 'Takım', type: 'team' }, { code: 'level', label: 'Seviye', type: 'alert_level' },
+      { code: 'incident', label: 'Olay kaydı', type: 'text' }, { code: 'postmortem', label: 'Postmortem', type: 'pm_status' },
+    ],
+    rows: [
+      { start: '2026-09-12T11:00:00', duration: 192, target: `https://${LONG_HOST}/odeme/v2/saglik`, monitor_type: 'http', team: 'Ödeme Ağ Geçidi Takımı', team_id: 5, level: 'CRITICAL', incident: '#41', incident_id: 41, postmortem: 'PUBLISHED', state: 'warn' },
+      { start: '2026-09-29T20:30:00', duration: 45, target: '10.20.30.40:1521', monitor_type: 'port', team: null, team_id: null, level: 'HIGH', incident: null, incident_id: null, postmortem: null, state: 'bad' },
+    ],
+  }],
+  notes: [{ code: 'ONGOING_COUNTED', text: 'Hâlâ süren kesintiler 01.10.2026 09:00 anına kadar sayıldı.', params: [{ value: '2026-10-01T06:00:00', format: 'datetime' }] }],
+  data: { count: 3, total_minutes: 252, median_minutes: 45, targets: 2, ongoing: 1 },
+}
+
+const domainExpirations = {
+  key: 'domain-expirations', order: 35, title: 'Alan adı kayıt bitişleri', status: 'attention', snapshot: true, as_of: '2026-10-01T06:00:00',
+  headline_kpi: 'within30',
+  verdicts: [{ code: 'WITHIN30', tone: 'warn', text: '30 gün içinde 2 alan adının kaydı bitiyor; 1 tanesinin yenileme planı var.', params: [2, 1] }],
+  kpis: [
+    { code: 'expired', label: 'Kaydı dolmuş', value: 0, format: 'int', tone: 'ok', hint: 'hâlâ izlemede', hint_params: [] },
+    { code: 'within30', label: '30 gün içinde', value: 2, format: 'int', tone: 'warn', hint: 'kaydı bitecek alan adı', hint_params: [] },
+    { code: 'within60', label: '60 gün içinde', value: 3, format: 'int', tone: 'neutral', hint: 'kaydı bitecek alan adı (kümülatif)', hint_params: [] },
+    { code: 'within90', label: '90 gün içinde', value: 4, format: 'int', tone: 'neutral', hint: 'kaydı bitecek alan adı (kümülatif)', hint_params: [] },
+    { code: 'unknown', label: 'Tarih yok', value: 1, format: 'int', tone: 'warn', hint: 'kayıt tarihi okunamadı', hint_params: [] },
+  ],
+  tables: [{
+    code: 'soonest', title: 'En yakın kayıt bitişleri', total: 4, empty: 'x',
+    columns: [
+      { code: 'domain', label: 'Alan adı', type: 'text' }, { code: 'team', label: 'Takım', type: 'team' },
+      { code: 'days', label: 'Kalan', type: 'days' }, { code: 'expiry', label: 'Bitiş', type: 'date' },
+      { code: 'renewal_plan', label: 'Yenileme planı', type: 'renewal_plan' }, { code: 'planned_at', label: 'Plan', type: 'date' },
+      { code: 'state', label: 'Durum', type: 'status' },
+    ],
+    rows: [
+      { domain: LONG_HOST, team: 'Ödeme Ağ Geçidi Takımı', team_id: 5, days: 12, expiry: '2026-10-13', renewal_plan: 'PLANNED', planned_at: '2026-10-05', state: 'warn' },
+      { domain: 'kampanya.example.com.tr', team: 'Takım B', team_id: 6, days: 25, expiry: '2026-10-26', renewal_plan: 'NONE', planned_at: null, state: 'warn' },
+    ],
+  }],
+  notes: [{ code: 'ASOF', text: 'Durum 01.10.2026 09:00 itibarıyla.', params: [{ value: '2026-10-01T06:00:00', format: 'datetime' }] }],
+  data: {},
+}
+
+function trendMonths() {
+  const out = []
+  for (let i = 0; i < 12; i++) {
+    const d = new Date(Date.UTC(2025, 9 + i, 1))
+    const month = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
+    const none = i === 3
+    out.push({
+      month, source: none ? 'none' : i >= 9 ? 'snapshot' : 'live',
+      availability: none ? null : 99.8 + (i % 3) * 0.05, alarms: none ? null : 20 + i, mtta: none ? null : 6 + i % 4,
+      mttr: none ? null : 40 + i * 2, on_time_pct: i >= 9 ? 92 : null, tls_top_share: i >= 9 ? 71 : null,
+      data_quality: i >= 9 ? 88 : null, state: none ? 'neutral' : 'info',
+    })
+  }
+  return out
+}
+
+const trendSection = {
+  key: 'trend', order: 80, title: 'Eğilim (12 ay)', status: 'ok', snapshot: false, as_of: null, headline_kpi: null,
+  verdicts: [{ code: 'AVAILABILITY_UP', tone: 'ok', text: 'Erişilebilirlik Ekim 2025 ayında %99,8, bu ay %99,9 — iyileşme.', params: [{ value: '2025-10', format: 'month' }, { value: 99.8, format: 'pct' }, { value: 99.9, format: 'pct' }] }],
+  kpis: [
+    { code: 'months_with_data', label: 'Verisi olan ay', value: 11, format: 'int', tone: 'neutral', hint: 'son 12 ay', hint_params: [] },
+    { code: 'alarms_12m', label: 'Açılan alarm (12 ay)', value: 291, format: 'int', tone: 'neutral', hint: 'verisi olan ayların toplamı', hint_params: [] },
+  ],
+  tables: [
+    {
+      code: 'months', title: 'Aylar', total: 12, empty: 'Veri yok.',
+      columns: [
+        { code: 'month', label: 'Ay', type: 'month' }, { code: 'availability', label: 'Erişilebilirlik', type: 'pct' },
+        { code: 'alarms', label: 'Alarm', type: 'int' }, { code: 'mtta', label: 'MTTA', type: 'minutes' },
+        { code: 'mttr', label: 'MTTR', type: 'minutes' }, { code: 'on_time_pct', label: 'Zamanında yenileme', type: 'pct' },
+        { code: 'tls_top_share', label: 'TLS A / A+', type: 'pct' }, { code: 'data_quality', label: 'Veri kalitesi', type: 'int' },
+        { code: 'source', label: 'Kaynak', type: 'trend_source' },
+      ],
+      rows: trendMonths(),
+    },
+    {
+      code: 'quarters', title: 'Çeyrekler', total: 4, empty: 'Veri yok.',
+      columns: [
+        { code: 'quarter', label: 'Çeyrek', type: 'text' }, { code: 'coverage', label: 'Verili ay', type: 'text' },
+        { code: 'availability', label: 'Erişilebilirlik (ay ort.)', type: 'pct' }, { code: 'alarms', label: 'Alarm (toplam)', type: 'int' },
+        { code: 'mttr', label: 'MTTR (ay ort.)', type: 'minutes' }, { code: 'on_time_pct', label: 'Zamanında yenileme (ay ort.)', type: 'pct' },
+      ],
+      rows: [
+        { quarter: '2025-Q4', coverage: '3 / 3', availability: 99.85, alarms: 63, mttr: 42, on_time_pct: null },
+        { quarter: '2026-Q1', coverage: '2 / 3', availability: 99.85, alarms: null, mttr: 48, on_time_pct: null },
+      ],
+    },
+  ],
+  notes: [{ code: 'SOURCES', text: 'Gönderilen aylar kayıttan; diğerleri canlı hesaptan.', params: [] }],
+  data: {},
+}
+
+/** R2 bölümleri + not + gözden geçirme ile özet yanıtı. */
+export function r2Response(extra = {}) {
+  const base = summary()
+  const sections = [...base.sections.filter((s) => s.key !== 'future-section'), outages, domainExpirations, trendSection]
+    .sort((a, b) => a.order - b.order)
+  return response({
+    sections,
+    headline: sections.map((s) => s.verdicts[0]),
+    headline_kpis: sections.filter((s) => s.headline_kpi).map((s) => ({ section: s.key, kpi: s.kpis.find((k) => k.code === s.headline_kpi) })),
+    note: { text: 'Eylülde **iki** planlı bakım dışı kesinti yaşandı.\n- Ödeme API: 3 saatlik DNS sorunu\n- Kampanya sayfası: sertifika yenileme gecikmesi',
+      updated_by: 'Ayşegül Karaosmanoğlu Çelebioğlu Yılmazer-Büyükkaraağaçlıoğlu', updated_at: '2026-10-01T07:00:00Z' },
+  }, {
+    review: { enabled: true, awaiting: true, status: 'AWAITING_REVIEW', state: 'PENDING', auto_send_at: '2026-10-04T06:00:05Z', auto_send_days: 3 },
+    can_edit_note: true,
+    ...extra,
+  })
+}
+
+export const NOTE_VIEW = { text: 'Eylülde **iki** planlı bakım dışı kesinti yaşandı.', version: 1, max_chars: 2000, locked: false,
+  updated_by: 'Ayşe Yılmaz', updated_at: '2026-10-01T07:00:00Z' }

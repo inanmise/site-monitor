@@ -117,6 +117,39 @@ public class ExecutiveSummaryTeamService {
                 row.getUpdatedAt(), row.getUpdatedBy());
     }
 
+    /**
+     * Gönderim öncesi gözden geçirme açık mı (R2, 2026-12-10). Ayarın kendisi okunamazsa false (WARN) — alıcı listesi aynı
+     * tablodan az önce okunmuştur; okuma hatası gerçekte gönderimi zaten durdurur.
+     */
+    public boolean reviewEnabled(Long teamId) {
+        if (teamId == null) return false;
+        try {
+            ExecutiveSummaryTeamSettings row = settingsRepo.findById(teamId).orElse(null);
+            return row != null && Boolean.TRUE.equals(row.getReviewEnabled());
+        } catch (Exception e) {
+            log.warn("Takım yönetici özeti: gözden geçirme ayarı okunamadı (takım {}): {}", teamId, e.toString());
+            return false;
+        }
+    }
+
+    /**
+     * Gözden geçirmeyi yapabilecek kişilerin adresleri (R2): takımı yöneten kapsamlı müdürler (takım ayarlarını
+     * yapılandırabilenler). Global yöneticiler çağıranın ayrıca ekler. Aktif ve adresli kişiler; okunamazsa boş.
+     */
+    public List<String> teamAdminEmails(Long teamId) {
+        List<String> out = new ArrayList<>();
+        try {
+            for (AppUser a : snapshot(List.of(teamId)).adminsByTeam().getOrDefault(teamId, List.of())) {
+                if (!Boolean.TRUE.equals(a.getActive())) continue;
+                String e = a.getEmail() == null ? null : a.getEmail().trim();
+                if (e != null && !e.isEmpty() && e.contains("@")) out.add(e);
+            }
+        } catch (Exception e) {
+            log.warn("Takım yönetici özeti: takım müdürleri okunamadı (takım {}): {}", teamId, e.toString());
+        }
+        return out;
+    }
+
     /** Gönderimi açık takımlar (zamanlanmış koşu). */
     public List<Long> enabledTeamIds() {
         try {
@@ -385,6 +418,7 @@ public class ExecutiveSummaryTeamService {
         m.put("enabled", s.enabled());
         m.put("include_manager", s.includeManager());
         m.put("include_team_admins", s.includeTeamAdmins());
+        m.put("review_enabled", reviewEnabled(teamId));
         m.put("extra_emails", String.join(", ", s.extraEmails()));
         m.put("updated_at", s.updatedAt());
         m.put("updated_by", s.updatedBy());
@@ -523,6 +557,11 @@ public class ExecutiveSummaryTeamService {
             boolean v = bool(in.get("include_team_admins"));
             if (v != before.includeTeamAdmins()) changed.add("include_team_admins");
             row.setIncludeTeamAdmins(v);
+        }
+        if (in.containsKey("review_enabled")) {
+            boolean v = bool(in.get("review_enabled"));
+            if (v != Boolean.TRUE.equals(row.getReviewEnabled())) changed.add("review_enabled");
+            row.setReviewEnabled(v);
         }
         if (in.containsKey("extra_emails")) {
             String raw = in.get("extra_emails") == null ? "" : String.valueOf(in.get("extra_emails")).trim();

@@ -284,6 +284,12 @@ export default function ExecTeamSettings({ teamId, month, onDirtyChange, onSaved
             </ul>
           ) : <span>{t('exec.team.noAdmins')}</span>}
         </SourceRow>
+        {form.reviewSupported && (
+          <div data-slot="ex-team-review" className="flex min-w-0 flex-col gap-1">
+            <ToggleRow checked={form.reviewEnabled} onChange={set('reviewEnabled')} touch label={t('exec.team.review')} />
+            <p className="m-0 text-xs text-muted-foreground">{t('exec.cfg.reviewHintTeam')}</p>
+          </div>
+        )}
         <MemberPicker members={data.members || []} selected={form.userIds} name="members" error={fe.errors.members}
           onChange={set('userIds', 'members')} />
         <Field label={t('exec.team.extra')} hint={t('exec.team.extraHint')} {...fe.fieldProps('extra')}>

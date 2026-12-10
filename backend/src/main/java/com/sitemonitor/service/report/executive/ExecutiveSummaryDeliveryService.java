@@ -98,6 +98,16 @@ public class ExecutiveSummaryDeliveryService {
     /** Elle takım gönderimi: alıcılar (takım / ayar / üye / müdür) okunamadı — hiçbir şey gönderilmedi. */
     public static final String RECIPIENTS_UNAVAILABLE = "RECIPIENTS_UNAVAILABLE";
     /** Test postası sınırı: yönetici başına {@value #TEST_LIMIT} / {@value #TEST_WINDOW_MS} ms. */
+    /** Gözden geçirme izi ve "hazır, gözden geçir" postasının tetik adı (R2, 2026-12-10; ad kalıcı). */
+    public static final String TRIGGER_REVIEW = "EXECUTIVE_SUMMARY_REVIEW";
+    /** Gözden geçirilmeyen ay bu kadar gün sonra kendiliğinden gönderilir (kullanıcı kararı 2026-12-10). */
+    public static final int REVIEW_AUTO_SEND_DAYS = 3;
+    /** {@code review_state}: bekliyor / yapılandırıcı onayladı / süre dolunca kendiliğinden (adlar kalıcı). */
+    public static final String REVIEW_PENDING = "PENDING";
+    public static final String REVIEW_APPROVED = "APPROVED";
+    public static final String REVIEW_AUTO = "AUTO";
+    /** Onay isteği: ay gözden geçirme beklemiyor (sonuç kodu). */
+    public static final String NOT_AWAITING = "NOT_AWAITING";
     public static final int TEST_LIMIT = 3;
     public static final long TEST_WINDOW_MS = 10 * 60_000L;
 
@@ -132,6 +142,16 @@ public class ExecutiveSummaryDeliveryService {
     private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     void setJdbc(org.springframework.jdbc.core.JdbcTemplate j) { this.jdbc = j; }
+
+    /** Ay notu (R2): yoksa (birim testleri) posta notsuzdur — çıktı 2026-12-10 öncesiyle birebir. */
+    @Autowired(required = false)
+    private ExecutiveSummaryNoteService noteService;
+
+    void setNoteService(ExecutiveSummaryNoteService n) { this.noteService = n; }
+
+    /** Kendiliğinden gönderimin sistem denetim satırı (yoksa yazılmaz). */
+    @Autowired(required = false)
+    private com.sitemonitor.service.AuditService auditService;
 
     private final Map<String, Deque<Long>> testTimes = new ConcurrentHashMap<>();
 
@@ -194,6 +214,19 @@ public class ExecutiveSummaryDeliveryService {
         int finishIfClaimed(ExecutiveReportRow row, String claimedAt);
         /** "Gönderim başladı" işareti (R2a inceleme REP-1): yalnız hâlâ {@code claimedAt} talebinin SENDING satırına. */
         int markSendStarted(ExecutiveReportRow row, String claimedAt, int recipients, int chunks);
+        /** Kapsamın takımı (kurum = null). */
+        default Long teamId() { return null; }
+        /** Gönderim öncesi gözden geçirme açık mı (R2). */
+        default boolean reviewEnabled() { return false; }
+        /** Talep edilmiş SENDING satırını AWAITING_REVIEW'a çeker (R2) — yalnız hâlâ {@code claimedAt} talebiyse. */
+        default int finishAwaitingReview(ExecutiveReportRow r, String claimedAt, String detail, String subject,
+                                         String summaryStatus, String summaryJson, String startedAt) {
+            throw new UnsupportedOperationException();
+        }
+        /** Gözden geçirilen ayın gönderim talebi (R2): yalnız hâlâ {@code startedAt} anlı AWAITING_REVIEW satırı. */
+        default int claimReview(Long id, String startedAt, String claimedAt, String triggerKind, String actor, String state) {
+            throw new UnsupportedOperationException();
+        }
     }
 
     private final Slot orgSlot = new Slot() {
@@ -221,6 +254,14 @@ public class ExecutiveSummaryDeliveryService {
         }
         @Override public int markSendStarted(ExecutiveReportRow r, String claimedAt, int recipients, int chunks) {
             return reportRepo.markSendStarted(r.getId(), claimedAt, traceName(), recipients, chunks);
+        }
+        @Override public boolean reviewEnabled() { return settings.reviewEnabled(); }
+        @Override public int finishAwaitingReview(ExecutiveReportRow r, String claimedAt, String detail, String subject,
+                                                  String summaryStatus, String summaryJson, String startedAt) {
+            return reportRepo.finishAwaitingReview(r.getId(), claimedAt, detail, subject, summaryStatus, summaryJson, startedAt);
+        }
+        @Override public int claimReview(Long id, String startedAt, String claimedAt, String trig, String actor, String state) {
+            return reportRepo.claimReview(id, startedAt, claimedAt, trig, actor, state);
         }
     };
 
@@ -253,6 +294,16 @@ public class ExecutiveSummaryDeliveryService {
             }
             @Override public int markSendStarted(ExecutiveReportRow r, String claimedAt, int recipients, int chunks) {
                 return teamReportRepo.markSendStarted(r.getId(), claimedAt, traceName(), recipients, chunks);
+            }
+            @Override public Long teamId() { return teamId; }
+            @Override public boolean reviewEnabled() { return teamService != null && teamService.reviewEnabled(teamId); }
+            @Override public int finishAwaitingReview(ExecutiveReportRow r, String claimedAt, String detail, String subject,
+                                                      String summaryStatus, String summaryJson, String startedAt) {
+                return teamReportRepo.finishAwaitingReview(r.getId(), claimedAt, detail, subject, summaryStatus, summaryJson,
+                        startedAt);
+            }
+            @Override public int claimReview(Long id, String startedAt, String claimedAt, String trig, String actor, String state) {
+                return teamReportRepo.claimReview(id, startedAt, claimedAt, trig, actor, state);
             }
         };
     }
@@ -343,6 +394,11 @@ public class ExecutiveSummaryDeliveryService {
 
     /** Saatlik telafi (sınıf belgesi). Kurum ve takım yolları birbirinden bağımsızdır. */
     public Result catchUp() {
+        try {
+            releaseDueReviews();   // gözden geçirme süresi dolan aylar (R2) — telafi penceresinden bağımsız
+        } catch (RuntimeException e) {
+            log.warn("Yönetici özeti: gözden geçirme turu yarıda kaldı: {}", e.toString());
+        }
         boolean orgOn = settings.enabled();
         boolean teamsOn = teamsAvailable() && teamService.anyEnabled();
         if (!orgOn && !teamsOn) return new Result("DISABLED", null, 0, 0, null);
@@ -468,6 +524,10 @@ public class ExecutiveSummaryDeliveryService {
 
     /** Seçilebilir pencereden (24 ay) eski takım kayıtlarını siler — tablo takım × 25 aydan fazla büyümez. */
     void pruneTeamReports() {
+        if (noteService != null) {
+            int nn = noteService.pruneOlderThan(summaryService.currentMonth().minusMonths(ExecutiveSummaryService.MAX_MONTHS_BACK));
+            if (nn > 0) log.info("Yönetici özeti: {} eski ay notu silindi", nn);
+        }
         if (teamReportRepo == null) return;
         try {
             YearMonth cutoff = summaryService.currentMonth().minusMonths(ExecutiveSummaryService.MAX_MONTHS_BACK);
@@ -509,7 +569,7 @@ public class ExecutiveSummaryDeliveryService {
         ExecutiveReportRow settledRow = force ? null : orgSlot.find(month);
         if (settled(settledRow)) {
             String cs = settledRow.getStatus();
-            String st = ExecutiveReportRow.SENDING.equals(cs) ? "IN_PROGRESS" : "ALREADY_SENT";
+            String st = unclaimableStatus(cs);
             log.info("Aylık yönetici özeti {} ({}) — {} ({}), gönderim yapılmadı", month, orgSlot.label(), st, cs);
             return new Result(st, month.toString(), 0, 0, cs);
         }
@@ -536,7 +596,16 @@ public class ExecutiveSummaryDeliveryService {
     private static boolean settled(ExecutiveReportRow row) {
         if (row == null) return false;
         String s = row.getStatus();
-        return ExecutiveReportRow.SENT.equals(s) || ExecutiveReportRow.PARTIAL.equals(s) || ExecutiveReportRow.SENDING.equals(s);
+        return ExecutiveReportRow.SENT.equals(s) || ExecutiveReportRow.PARTIAL.equals(s) || ExecutiveReportRow.SENDING.equals(s)
+                || ExecutiveReportRow.AWAITING_REVIEW.equals(s);
+    }
+
+    /** Talep edilemeyen ayın sonuç kodu: gönderiliyor → IN_PROGRESS, gözden geçirme bekliyor → AWAITING_REVIEW. */
+    private static String unclaimableStatus(String cs) {
+        if (cs == null || ExecutiveReportRow.SENDING.equals(cs)) return "IN_PROGRESS";
+        if (ExecutiveReportRow.AWAITING_REVIEW.equals(cs)) return ExecutiveReportRow.AWAITING_REVIEW;
+        if (ExecutiveReportRow.SENT.equals(cs) || ExecutiveReportRow.PARTIAL.equals(cs)) return "ALREADY_SENT";
+        return "NOT_CLAIMED";
     }
 
     /** Takım ayı kaydı TALEP edilir, sonra takım özeti + PDF + BCC dilimleri (takımın alıcılarına). */
@@ -555,9 +624,7 @@ public class ExecutiveSummaryDeliveryService {
             // SENDING / yarış → IN_PROGRESS; gönderilmiş → ALREADY_SENT; deneme tavanı dolmuş ya da başka pod yeniden talep
             // etmiş (koşullu UPDATE 0 satır) → NOT_CLAIMED.
             String cs = cur == null ? null : cur.getStatus();
-            String st = cs == null || ExecutiveReportRow.SENDING.equals(cs) ? "IN_PROGRESS"
-                    : ExecutiveReportRow.SENT.equals(cs) || ExecutiveReportRow.PARTIAL.equals(cs) ? "ALREADY_SENT"
-                    : "NOT_CLAIMED";
+            String st = unclaimableStatus(cs);
             log.info("Aylık yönetici özeti {} ({}) — {} ({}), gönderim yapılmadı", month, slot.label(), st,
                     cur == null ? "-" : cur.getStatus());
             return new Result(st, month.toString(), 0, 0, cur == null ? null : cur.getStatus());
@@ -582,11 +649,16 @@ public class ExecutiveSummaryDeliveryService {
             finish(slot, row, ExecutiveReportRow.FAILED, 0, 0, why, null, null);
             return new Result(ExecutiveReportRow.FAILED, month.toString(), 0, 0, why);
         }
-        Map<String, Integer> statuses = new LinkedHashMap<>();
-        int chunks = 0;
-        int recipientCount = 0;
+        Audience rc;
         try {
-        Audience rc = audience.get();
+            rc = audience.get();
+        } catch (RuntimeException e) {
+            String why = "Alıcılar okunamadı: " + e.getClass().getSimpleName();
+            log.error("Aylık yönetici özeti {} ({}): {}", month, slot.label(), why, e);
+            trace(slot, "—", null, null, clip("FAILED: " + why, 250), TRIGGER);
+            finish(slot, row, ExecutiveReportRow.FAILED, 0, 0, why, null, summary);
+            return new Result(ExecutiveReportRow.FAILED, month.toString(), 0, 0, why);
+        }
         String subject = ExecutiveSummaryMail.subject(summary);
         if (rc.isEmpty()) {
             String why = "SKIPPED: alıcı yok" + (rc.droppedInactive() > 0 ? " (" + rc.droppedInactive() + " pasif kullanıcı adresi düştü)" : "");
@@ -595,6 +667,38 @@ public class ExecutiveSummaryDeliveryService {
             log.warn("Aylık yönetici özeti {} ({}): alıcı yok ({}) — gönderilmedi", month, slot.label(), recipientsHint);
             return new Result(ExecutiveReportRow.NO_RECIPIENT, month.toString(), 0, 0, why);
         }
+        if (!force && row.getReviewState() == null && reviewOn(slot)) {
+            return holdForReview(slot, row, month, summary, subject);
+        }
+        return sendClaimed(slot, row, month, trigger, withCurrentNote(slot, month, summary), rc);
+    }
+
+    /** Gözden geçirme açık mı (okunamazsa kapalı — WARN). */
+    private boolean reviewOn(Slot slot) {
+        try {
+            return slot.reviewEnabled();
+        } catch (RuntimeException e) {
+            log.warn("Aylık yönetici özeti ({}): gözden geçirme ayarı okunamadı — gönderim beklemeden sürüyor: {}", slot.label(),
+                    e.toString());
+            return false;
+        }
+    }
+
+    /** Ayın notu özete eklenir (not servisi yoksa / not boşsa özet değişmez). */
+    ExecutiveSummary withCurrentNote(Slot slot, YearMonth month, ExecutiveSummary summary) {
+        if (noteService == null || summary == null) return summary;
+        ExecutiveSummary.Note n = noteService.noteFor(slot.teamId(), month);
+        return n == null ? summary.withNote(null) : summary.withNote(n);
+    }
+
+    /** Talep edilmiş ayın postası + PDF + BCC dilimleri ve koşullu bitirme (talep / gözden geçirme sonrası ortak yol). */
+    private Result sendClaimed(Slot slot, ExecutiveReportRow row, YearMonth month, String trigger, ExecutiveSummary summary,
+                               Audience rc) {
+        Map<String, Integer> statuses = new LinkedHashMap<>();
+        int chunks = 0;
+        int recipientCount = 0;
+        try {
+        String subject = ExecutiveSummaryMail.subject(summary);
         byte[] pdf = ExecutiveSummaryPdfWriter.render(summary);
         String fileName = ExecutiveSummaryPdfWriter.fileName(summary);
         MailDoc.Mail mail = ExecutiveSummaryMail.build(summary, baseUrl(), ExecFormat.stamp(summaryService.now()),
@@ -645,6 +749,254 @@ public class ExecutiveSummaryDeliveryService {
         }
     }
 
+    // ── Gönderim öncesi gözden geçirme (R2, 2026-12-10) ─────────────────────────────────────────────────────────────
+
+    /**
+     * Talep edilmiş ayı göndermek yerine AWAITING_REVIEW'a çeker (koşullu — yalnız bu talep), hesaplanan özeti saklar ve
+     * kapsamın yapılandırıcılarına "hazır, gözden geçir" postası gönderir. Onay ({@link #approve}) ya da
+     * {@value #REVIEW_AUTO_SEND_DAYS} gün sonra kendiliğinden gönderim ({@link #releaseDueReviews}) aynı talep yolundan gider.
+     */
+    private Result holdForReview(Slot slot, ExecutiveReportRow row, YearMonth month, ExecutiveSummary summary, String subject) {
+        String startedAt = UTC_ISO.format(summaryService.now());
+        String detail = "Gözden geçirme bekliyor — " + REVIEW_AUTO_SEND_DAYS + " gün içinde onaylanmazsa kendiliğinden gönderilir";
+        int n;
+        try {
+            n = slot.finishAwaitingReview(row, row.getClaimedAt(), detail, clip(subject, 300), summary.status(),
+                    ExecutiveSummaryService.toJson(summary), startedAt);
+        } catch (RuntimeException e) {
+            // Bekleme durumu yazılamadı: ay gönderilmeden FAILED olur, telafi yeniden dener (gözden geçirme yine istenir)
+            String why = "Gözden geçirme durumu yazılamadı: " + e.getClass().getSimpleName();
+            log.warn("Aylık yönetici özeti {} ({}): {}", month, slot.label(), why);
+            finish(slot, row, ExecutiveReportRow.FAILED, 0, 0, why, subject, null);
+            return new Result(ExecutiveReportRow.FAILED, month.toString(), 0, 0, why);
+        }
+        if (n != 1) return new Result("NOT_CLAIMED", month.toString(), 0, 0, null);
+        trace(slot, "—", subject, null, clip("SKIPPED: " + detail, 250), TRIGGER);
+        notifyReviewers(slot, month, summary, startedAt);
+        log.info("Aylık yönetici özeti {} ({}): gözden geçirme bekliyor", month, slot.label());
+        return new Result(ExecutiveReportRow.AWAITING_REVIEW, month.toString(), 0, 0, detail);
+    }
+
+    /** Gözden geçirmenin kendiliğinden gönderim anı (bekleme başlangıcı + {@value #REVIEW_AUTO_SEND_DAYS} gün). Okunamazsa null. */
+    public static Instant reviewAutoSendAt(ExecutiveReportRow row) {
+        if (row == null || row.getSentAt() == null || row.getSentAt().isBlank()) return null;
+        try {
+            String at = row.getSentAt();
+            return java.time.LocalDateTime.parse(at.length() > 19 ? at.substring(0, 19) : at).toInstant(java.time.ZoneOffset.UTC)
+                    .plus(Duration.ofDays(REVIEW_AUTO_SEND_DAYS));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** "Hazır, gözden geçir" postası — kapsamın yapılandırıcılarına (BCC). Her karar bir iz satırı bırakır. */
+    private void notifyReviewers(Slot slot, YearMonth month, ExecutiveSummary summary, String startedAt) {
+        try {
+            List<String> to = reviewers(slot);
+            Instant auto = Instant.parse(startedAt.endsWith("Z") ? startedAt : startedAt + "Z").plus(Duration.ofDays(REVIEW_AUTO_SEND_DAYS));
+            MailDoc.Mail mail = com.sitemonitor.service.mail.ExecutiveSummaryReviewMail.build(summary, baseUrl(),
+                    ExecFormat.stamp(auto), REVIEW_AUTO_SEND_DAYS);
+            String subj = com.sitemonitor.service.mail.ExecutiveSummaryReviewMail.subject(summary);
+            if (to.isEmpty()) {
+                trace(slot, "—", subj, null, "SKIPPED: gözden geçirecek kimse yok (adresli yapılandırıcı yok)",
+                        TRIGGER_REVIEW);
+                return;
+            }
+            String st;
+            try {
+                st = emailService.sendHtmlBccWithAttachments(to.toArray(new String[0]), subj, mail.html(), mail.text(),
+                        List.of());
+            } catch (Exception e) {
+                st = "FAILED: " + e.getClass().getSimpleName();
+            }
+            trace(slot, "BCC×" + to.size() + ": " + String.join(", ", to), subj, mail.html(), st, TRIGGER_REVIEW);
+        } catch (RuntimeException e) {
+            log.warn("Aylık yönetici özeti {} ({}): gözden geçirme postası hazırlanamadı: {}", month, slot.label(), e.toString());
+            trace(slot, "—", null, null, clip("FAILED: gözden geçirme postası hazırlanamadı (" + e.getClass().getSimpleName() + ")", 250),
+                    TRIGGER_REVIEW);
+        }
+    }
+
+    /** Gözden geçirebilecekler: aktif global yöneticiler (+ takımda takımı yöneten müdürler); pasif-yalnız adresler düşer. */
+    List<String> reviewers(Slot slot) {
+        Map<String, String> out = new LinkedHashMap<>();
+        try {
+            for (AppUser u : userRepo.findByActiveTrueOrderByUsernameAsc()) {
+                if (!Boolean.TRUE.equals(u.getActive()) || !Boolean.TRUE.equals(globalAdminOrNull(u))) continue;
+                String e = u.getEmail() == null ? null : u.getEmail().trim();
+                if (e != null && !e.isEmpty() && e.contains("@")) out.putIfAbsent(e.toLowerCase(Locale.ROOT), e);
+            }
+        } catch (RuntimeException ex) {
+            // Okunamayan liste "kimse yok" değildir: çağıran "postası hazırlanamadı" izini yazar (3 gün kuralı yine işler)
+            log.warn("Yönetici özeti: gözden geçirecek global yöneticiler okunamadı: {}", ex.toString());
+            throw ex;
+        }
+        if (slot.teamId() != null && teamService != null) {
+            for (String e : teamService.teamAdminEmails(slot.teamId())) out.putIfAbsent(e.toLowerCase(Locale.ROOT), e);
+        }
+        List<String> list = new ArrayList<>();
+        for (String e : out.values()) if (!isInactiveOnly(e)) list.add(e);
+        return list;
+    }
+
+    /**
+     * "Onayla ve gönder" (kapı denetleyicide): ay AWAITING_REVIEW değilse {@value #NOT_AWAITING}. İki onay / onay +
+     * kendiliğinden gönderim yarışında koşullu talebi kazanan gönderir.
+     */
+    public Result approve(Long teamId, YearMonth month, String actor) {
+        Slot slot = teamId == null ? orgSlot : teamsAvailable() ? teamSlot(teamId, teamService.teamName(teamId)) : null;
+        if (slot == null) return new Result("DISABLED", month.toString(), 0, 0, null);
+        ExecutiveReportRow row = slot.find(month);
+        if (row == null || !ExecutiveReportRow.AWAITING_REVIEW.equals(row.getStatus())) {
+            return new Result(NOT_AWAITING, month.toString(), 0, 0, row == null ? null : row.getStatus());
+        }
+        return sendReviewed(slot, row, month, "REVIEW_APPROVED", actor == null ? "admin" : actor, REVIEW_APPROVED);
+    }
+
+    /**
+     * Süresi dolan gözden geçirmeleri gönderir (saatlik telafi turunda, küme başına bir kez). Kapsam arada kapatıldıysa ay
+     * gönderilmeden SKIPPED_DISABLED olur. Dönen: işlenen satır sayısı.
+     */
+    public int releaseDueReviews() {
+        Instant now = summaryService.now();
+        int done = 0;
+        try {
+            for (ExecutiveSummaryReport row : reportRepo.findByStatusIn(List.of(ExecutiveReportRow.AWAITING_REVIEW))) {
+                Instant due = reviewAutoSendAt(row);
+                if (due == null || due.isAfter(now)) continue;
+                YearMonth m = YearMonth.of(row.getReportYear(), row.getReportMonth());
+                if (!settings.enabled()) { closeDisabledReview(orgSlot, row, m); done++; continue; }
+                sendReviewed(orgSlot, row, m, "REVIEW_AUTO", "system", REVIEW_AUTO);
+                done++;
+            }
+        } catch (RuntimeException e) {
+            log.warn("Yönetici özeti: süresi dolan gözden geçirmeler okunamadı (kurum): {}", e.toString());
+        }
+        if (!teamsAvailable()) return done;
+        try {
+            List<ExecutiveSummaryTeamReport> rows = teamReportRepo.findByStatusIn(List.of(ExecutiveReportRow.AWAITING_REVIEW));
+            if (rows.isEmpty()) return done;
+            Map<Long, String> names;
+            try {
+                names = summaryService.teamNames();
+            } catch (RuntimeException e) {
+                names = Map.of();
+            }
+            Set<Long> enabled = new java.util.HashSet<>(teamService.enabledTeamIds());
+            for (ExecutiveSummaryTeamReport row : rows) {
+                Instant due = reviewAutoSendAt(row);
+                if (due == null || due.isAfter(now)) continue;
+                YearMonth m = YearMonth.of(row.getReportYear(), row.getReportMonth());
+                Slot slot = teamSlot(row.getTeamId(), names.get(row.getTeamId()));
+                if (!enabled.contains(row.getTeamId())) { closeDisabledReview(slot, row, m); done++; continue; }
+                sendReviewed(slot, row, m, "REVIEW_AUTO", "system", REVIEW_AUTO);
+                done++;
+            }
+        } catch (RuntimeException e) {
+            log.warn("Yönetici özeti: süresi dolan gözden geçirmeler okunamadı (takımlar): {}", e.toString());
+        }
+        return done;
+    }
+
+    /** Gözden geçirme beklerken kapatılan kapsam: ay gönderilmeden SKIPPED_DISABLED (koşullu talep + iz). */
+    private void closeDisabledReview(Slot slot, ExecutiveReportRow row, YearMonth month) {
+        String claimedAt = UTC_ISO.format(summaryService.now());
+        if (slot.claimReview(row.getId(), row.getSentAt(), claimedAt, "REVIEW_AUTO", "system", REVIEW_AUTO) != 1) return;
+        String why = "Gözden geçirme beklerken özet kapatıldı — gönderilmedi";
+        finishRow(slot, row, claimedAt, ExecutiveReportRow.SKIPPED_DISABLED, 0, 0, why, row.getSubject(), null);
+        trace(slot, "—", row.getSubject(), null, "SKIPPED: " + why, TRIGGER);
+    }
+
+    /** Gözden geçirilen ayı koşullu talep edip saklı özetle (+ güncel not) gönderir. */
+    private Result sendReviewed(Slot slot, ExecutiveReportRow row, YearMonth month, String triggerKind, String actor,
+                                String state) {
+        String claimedAt = UTC_ISO.format(summaryService.now());
+        int n;
+        try {
+            n = slot.claimReview(row.getId(), row.getSentAt(), claimedAt, triggerKind, actor, state);
+        } catch (RuntimeException e) {
+            log.warn("Aylık yönetici özeti {} ({}): gözden geçirme talebi yazılamadı: {}", month, slot.label(), e.toString());
+            return new Result(ExecutiveReportRow.FAILED, month.toString(), 0, 0, "claim");
+        }
+        if (n != 1) return new Result("NOT_CLAIMED", month.toString(), 0, 0, null);
+        row.setStatus(ExecutiveReportRow.SENDING);
+        row.setClaimedAt(claimedAt);
+        row.setTriggerKind(triggerKind);
+        row.setActor(actor);
+        if (REVIEW_AUTO.equals(state) && auditService != null) {
+            try {
+                auditService.recordSystemEvent("EXECUTIVE_SUMMARY_REVIEW_AUTO", "executive-summary", month.toString(),
+                        slot.label());
+            } catch (RuntimeException ignored) { /* denetim gönderimi durdurmaz */ }
+        }
+        ExecutiveSummary summary = ExecutiveSummaryService.fromJson(row.getSummaryJson());
+        if (summary == null) {
+            try {
+                summary = slot.teamId() == null ? summaryService.compute(month) : summaryService.compute(month, slot.teamId(), null);
+            } catch (RuntimeException e) {
+                String why = "Özet hesaplanamadı: " + e.getClass().getSimpleName();
+                trace(slot, "—", null, null, clip("FAILED: " + why, 250), TRIGGER);
+                finish(slot, row, ExecutiveReportRow.FAILED, 0, 0, why, null, null);
+                return new Result(ExecutiveReportRow.FAILED, month.toString(), 0, 0, why);
+            }
+        }
+        Audience rc;
+        try {
+            rc = audienceOf(slot);
+        } catch (RuntimeException e) {
+            rc = null;
+        }
+        if (rc == null) {
+            String why = "Alıcılar okunamadı — gönderilmedi; telafi ya da elle gönderim yeniden dener";
+            trace(slot, "—", null, null, clip("FAILED: " + why, 250), TRIGGER);
+            finish(slot, row, ExecutiveReportRow.FAILED, 0, 0, why, null, summary);
+            return new Result(RECIPIENTS_UNAVAILABLE, month.toString(), 0, 0, why);
+        }
+        String subject = ExecutiveSummaryMail.subject(summary);
+        if (rc.isEmpty()) {
+            String why = "SKIPPED: alıcı yok";
+            trace(slot, "—", subject, null, why, TRIGGER);
+            finish(slot, row, ExecutiveReportRow.NO_RECIPIENT, 0, 0, why, subject, summary);
+            return new Result(ExecutiveReportRow.NO_RECIPIENT, month.toString(), 0, 0, why);
+        }
+        return sendClaimed(slot, row, month, triggerKind, withCurrentNote(slot, month, summary), rc);
+    }
+
+    /** Kapsamın güncel alıcıları (gözden geçirme sonrası gönderim). Okunamazsa / eksikse null. */
+    private Audience audienceOf(Slot slot) {
+        if (slot.teamId() == null) {
+            Recipients r = recipients();
+            return r.complete() ? new Audience(r.emails(), r.droppedInactive()) : null;
+        }
+        if (!teamsAvailable()) return null;
+        ExecutiveSummaryTeamService.Recipients r = teamService.recipientsFor(List.of(slot.teamId())).get(slot.teamId());
+        return r == null ? null : new Audience(r.emails(), r.droppedInactive());
+    }
+
+    /** Ekran için ayın gözden geçirme durumu (kayıt yoksa / okunamazsa null). */
+    public Map<String, Object> reviewInfo(Long teamId, YearMonth month) {
+        try {
+            Slot slot = teamId == null ? orgSlot : teamsAvailable() ? teamSlot(teamId, null) : null;
+            if (slot == null) return null;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("enabled", reviewOn(slot));
+            ExecutiveReportRow row = slot.find(month);
+            m.put("status", row == null ? null : row.getStatus());
+            m.put("state", row == null ? null : row.getReviewState());
+            m.put("reviewed_by", row == null ? null : row.getReviewedBy());
+            m.put("reviewed_at", row == null ? null : row.getReviewedAt());
+            boolean awaiting = row != null && ExecutiveReportRow.AWAITING_REVIEW.equals(row.getStatus());
+            m.put("awaiting", awaiting);
+            Instant due = awaiting ? reviewAutoSendAt(row) : null;
+            m.put("auto_send_at", due == null ? null : UTC_ISO.format(due) + "Z");
+            m.put("auto_send_days", REVIEW_AUTO_SEND_DAYS);
+            return m;
+        } catch (RuntimeException e) {
+            log.warn("Yönetici özeti gözden geçirme durumu okunamadı: {}", e.toString());
+            return null;
+        }
+    }
+
     /**
      * Telafinin SON şansı mı (2026-10-12): bir saat sonraki tur {@link #CATCH_UP_HOURS} penceresinin dışına düşecekse hatalı
      * bölümle de gönderilir — yoksa geç başlayan bir ay (ör. özet pencere içinde geç açıldı) hiç gitmezdi.
@@ -683,7 +1035,8 @@ public class ExecutiveSummaryDeliveryService {
         List<String> out = new ArrayList<>();
         if (summary == null || summary.sections() == null) return out;
         for (SectionResult s : summary.sections()) {
-            if (s != null && SectionResult.ERROR.equals(s.status())) out.add(s.key());
+            if (s != null && SectionResult.ERROR.equals(s.status())
+                    && !ExecutiveSummaryService.OPTIONAL_SECTION_KEYS.contains(s.key())) out.add(s.key());
         }
         return out;
     }

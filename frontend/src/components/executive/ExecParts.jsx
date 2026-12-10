@@ -2,7 +2,7 @@ import { useId } from 'react'
 import AvailabilityHint from '../ui/AvailabilityHint.jsx'
 import {
   Target, BellRing, CalendarClock, RefreshCw, FileChartColumn, CircleCheck, TriangleAlert, OctagonAlert, Info, Clock,
-  ShieldCheck, KeyRound, ClipboardCheck, CircleDashed,
+  ShieldCheck, KeyRound, ClipboardCheck, CircleDashed, ZapOff, Globe, ChartNoAxesCombined,
 } from 'lucide-react'
 import { useT, useLanguage } from '../../i18n/index.jsx'
 import { Badge } from '@/components/shadcn/badge'
@@ -10,12 +10,13 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/shadcn/table'
 import { cn } from '@/lib/utils'
 import { columnLabel, fmtDateTime, formatValue, keys, kpiView, legacyRenewals, localized, noteText, NUMERIC_TYPES, sectionTitle, STATUS_VARIANT, TONE_TEXT, verdictText } from './executiveModel.js'
-import { AvailabilityTrend, CryptoCategoryDistribution, RenewalDistribution, TlsGradeDistribution } from './ExecVisuals.jsx'
+import { AvailabilityTrend, CryptoCategoryDistribution, MonthlyTrend, RenewalDistribution, TlsGradeDistribution } from './ExecVisuals.jsx'
 
 /** Bölüm anahtarı → başlık ikonu (bilinmeyen bölüm genel ikonla çizilir — genişleme noktası). */
 export const SECTION_ICON = {
   availability: Target, noise: BellRing, expirations: CalendarClock, renewals: RefreshCw,
   'tls-grade': ShieldCheck, 'crypto-readiness': KeyRound, 'data-quality': ClipboardCheck,
+  outages: ZapOff, 'domain-expirations': Globe, trend: ChartNoAxesCombined,
 }
 
 export function sectionIcon(key) {
@@ -28,6 +29,7 @@ const SECTION_VISUAL = {
   renewals: (section) => <RenewalDistribution section={section} />,
   'tls-grade': (section) => <TlsGradeDistribution section={section} />,
   'crypto-readiness': (section) => <CryptoCategoryDistribution section={section} />,
+  trend: (section) => <MonthlyTrend section={section} />,
 }
 
 const TONE_ICON = { ok: CircleCheck, warn: TriangleAlert, bad: OctagonAlert, info: Info, neutral: Info }
