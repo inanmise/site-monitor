@@ -333,6 +333,9 @@ export default function Login({ onLogin, sessionExpired = false, accountInactive
           <div className="lp-center">
             <h1 className="lp-headline">{t('login.tagline')}</h1>
             <p className="lp-subline">{t('login.leftHeadline')}</p>
+            {/* Oturumsuz SSL / TLS denetleyicisine (/check) hızlı geçiş: başlığın hemen altında, her ekranda ilk bakışta
+                görünür (geniş ekranda sol sütun, telefon / tablette üst bant); yalnız `public_check === true` iken çizilir. */}
+            <PublicCheckLink className="mt-1" />
             <div className="lp-pillars">
               {PILLARS.map(({ Icon, key, desc, tint, items }, pi) => (
                 <div key={key} className="lp-pillar" style={{ '--pillar-tint': tint, animationDelay: `${pi * 90}ms` }}>
@@ -597,10 +600,6 @@ export default function Login({ onLogin, sessionExpired = false, accountInactive
               {t('login.helpLink')}
             </Button>
           </p>
-
-          {/* Oturumsuz SSL / TLS denetleyicisine (/check) hızlı geçiş (2026-12-10): formun ve yardım satırının ALTINDA, sade kart —
-              formu bastırmaz; yalnız sunucu `public_check === true` derse çizilir (bileşen kendi karar verir). */}
-          <PublicCheckLink />
 
           {/* Sorun bildir penceresi — rehberli form, telefonda tam ekran (components/issues/report/LoginHelpDialog). */}
           <LoginHelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} initialUsername={helpUser} />

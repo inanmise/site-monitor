@@ -2,7 +2,7 @@
 // için ana sayfadan düzgün bir şekilde bağlantı verelim").
 //
 // Gerçek tarayıcıda, API mock'lu; dokunmatik telefon (390), dokunmatik tablet (768) ve masaüstü (1280):
-//   - giriş sayfası: `public_check: true` iken formun altında "Giriş yapmadan SSL / TLS denetimi yap" kartı görünür, aynı
+//   - giriş sayfası: `public_check: true` iken tanıtım alanında başlığın altında "Giriş yapmadan SSL / TLS denetimi yap" kartı ilk ekranda görünür, aynı
 //     sekmede /check'e götürür; kart ekrana sığar, metni kesilmez, dokunma hedefi ≥ 40 px; `public_check` yoksa çizilmez;
 //   - uygulama içi: kenar menünün alt bölümünde (telefonda çekmecede) "SSL / TLS denetleyicisi" öğesi /check'i yeni sekmede
 //     açar (target=_blank, rel=noopener noreferrer); daraltılmış (ikon) menüde de var; taşma / kırpma yok.
@@ -74,10 +74,12 @@ for (const vp of VIEWPORTS) {
       expect(m.right).toBeLessThanOrEqual(vp.width + 1)
       expect(m.clipped, `kesilen metin: ${m.clipped.join(' | ')}`).toEqual([])
       expect(m.height).toBeGreaterThanOrEqual(40)
-      // Formun altında: giriş düğmesinden sonra gelir (formu bastırmaz)
-      const submitBottom = await page.locator('form.lp-form button[type="submit"]').evaluate((b) => b.getBoundingClientRect().bottom)
-      const linkTop = await link.evaluate((a) => a.getBoundingClientRect().top)
-      expect(linkTop).toBeGreaterThan(submitBottom)
+      // İlk bakışta görünür (2026-12-10): tanıtım alanında başlığın altında — sayfa kaydırılmadan ekranın içinde,
+      // telefonda / tablette formdan ÖNCE (üst bant), geniş ekranda sol sütunda
+      await page.evaluate(() => window.scrollTo(0, 0))
+      const linkBox = await link.evaluate((a) => { const r = a.getBoundingClientRect(); return { top: r.top, bottom: r.bottom } })
+      expect(linkBox.bottom, 'bağlantı ilk ekranın dışında').toBeLessThanOrEqual(vp.height)
+      expect(await link.evaluate((a) => !!a.closest('.lp-left'))).toBe(true)
 
       await link.click()
       await expect(page).toHaveURL(/\/check$/)
@@ -154,8 +156,8 @@ for (const vp of VIEWPORTS) {
         await expect(page.locator('[data-slot="sidebar"][data-state="collapsed"]')).toHaveCount(1)
         const link = page.locator(NAV_LINK)
         await expect(link).toBeVisible()
-        const w = await link.evaluate((a) => a.getBoundingClientRect().width)
-        expect(w).toBeLessThanOrEqual(40)
+        // Daraltma 200 ms'lik genişlik geçişiyle biter — ölçüm geçiş bitene dek beklenir (anlık ölçüm titrekti)
+        await expect.poll(() => link.evaluate((a) => a.getBoundingClientRect().width), { timeout: 5_000 }).toBeLessThanOrEqual(40)
       })
     }
   })
