@@ -46,3 +46,18 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    ignore:
+      # Proje Java 25'te KALIR (kullanıcı kararı 2026-12-10): Java ana sürüm atlaması (26, 27 …) gelmez; 25.x
+      # yamaları ve aynı etiketin özet (digest) güncellemeleri gelmeye devam eder. Java yükseltmesi ayrı, bilinçli bir
+      # iştir (Dockerfile'daki üç imaj + ci.yml / dependency-check.yml `java-version` + yerel JDK birlikte değişir).
+      # Kapatılan örnekler: #31, #32, #35, #200 (eclipse-temurin 26 / 27).
+      - dependency-name: "eclipse-temurin"
+        versions: [">=26"]
+      # maven imaj etiketi `3.9.16-eclipse-temurin-25-noble`: Dependabot yalnız baştaki Maven sürümünü (3.9.16) okur,
+      # Java ana sürümü etiket SONEKİNDE durur ve sonek kuralla süzülemez (Dependabot Docker'da etiket soneki için
+      # ignore yok). Java 26'ya geçen PR'lar hep Maven ara / ana sürümüyle geldi (#16, #23, #30, #34, #229 →
+      # 3.10.0-eclipse-temurin-26); en dar kural Maven 3.10 ve sonrasını yok saymak. 3.9.x yamaları ve aynı etiketin
+      # özet güncellemeleri gelmeye devam eder — bir 3.9.x yaması sonekte Java'yı değiştirirse PR elle kapatılır.
+      # Maven 3.10 / 4'e geçiş gerekirse Dockerfile'da elle, `-eclipse-temurin-25-` sonekiyle yapılır.
+      - dependency-name: "maven"
+        versions: [">=3.10"]

@@ -36,6 +36,7 @@ import ScheduleEditor from '../components/dbquery/ScheduleEditor.jsx'
 import HolidayCalendarSettings from '../components/admin/HolidayCalendarSettings.jsx'
 import ResponseTimeChart from '../components/ResponseTimeChart.jsx'
 import { emptyForm } from '../components/dbquery/connectionModel.js'
+import { fakeChartSize } from './helpers/fakeChartSize.js'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -393,14 +394,7 @@ describe('Tatil takvimi kapsamı (2.A)', () => {
 
 describe('Grafik eşik çizgileri (2.D)', () => {
   let restoreRect
-  beforeAll(() => {
-    const orig = HTMLElement.prototype.getBoundingClientRect
-    HTMLElement.prototype.getBoundingClientRect = function () {
-      if (this.classList?.contains('recharts-responsive-container')) return { x: 0, y: 0, top: 0, left: 0, width: 640, height: 300, right: 640, bottom: 300, toJSON() {} }
-      return orig.call(this)
-    }
-    restoreRect = () => { HTMLElement.prototype.getBoundingClientRect = orig }
-  })
+  beforeAll(() => { restoreRect = fakeChartSize(640, 300) })
   afterAll(() => restoreRect?.())
 
   it('seri yanıtındaki thresholds → seviye rozetleri (uyarı / kritik); uzak eşik "grafiğin üstünde"; alan yoksa rozet yok', async () => {

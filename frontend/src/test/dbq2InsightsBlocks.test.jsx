@@ -18,6 +18,7 @@ import RuleResultsList from '../components/dbquery/RuleResultsList.jsx'
 import BacktestPanel from '../components/dbquery/BacktestPanel.jsx'
 import DbQueryMonitorCard from '../components/dbquery/DbQueryMonitorCard.jsx'
 import ResponseTimeChart from '../components/ResponseTimeChart.jsx'
+import { fakeChartSize } from './helpers/fakeChartSize.js'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -330,14 +331,7 @@ describe('Geriye dönük deneme — akıllı kural notu (D)', () => {
 
 describe('Grafik olayları (C2)', () => {
   let restoreRect
-  beforeAll(() => {
-    const orig = HTMLElement.prototype.getBoundingClientRect
-    HTMLElement.prototype.getBoundingClientRect = function () {
-      if (this.classList?.contains('recharts-responsive-container')) return { x: 0, y: 0, top: 0, left: 0, width: 640, height: 300, right: 640, bottom: 300, toJSON() {} }
-      return orig.call(this)
-    }
-    restoreRect = () => { HTMLElement.prototype.getBoundingClientRect = orig }
-  })
+  beforeAll(() => { restoreRect = fakeChartSize(640, 300) })
   afterAll(() => restoreRect?.())
   const at = (h) => new Date(Date.now() - h * 3_600_000).toISOString().slice(0, 19)
   const series = () => [{ ts: at(6), avg: 8, min: 8, max: 8, p95: 8, count: 1, down: 0 }, { ts: at(1), avg: 12, min: 12, max: 12, p95: 12, count: 1, down: 0 }]
