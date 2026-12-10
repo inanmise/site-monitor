@@ -1704,7 +1704,7 @@ The page at `/check` checks a domain's certificate and TLS setup on the spot. **
 |---|---|
 | What it checks | The certificate (expiry, name match, chain, trust, signature and key), the negotiated TLS version and cipher suite, the post-quantum hybrid key exchange (X25519MLKEM768) and Chrome's March 2027 P-256 CA change. The verdicts come from the same rules as the SSL checker inside the app |
 | How to use it | Type the domain and press "Check". The domain is checked on port 443; IP addresses are not accepted. The address bar carries `?host=`, so a shared link checks the same name when it opens |
-| Where to open it | The SSL / TLS checker card on the sign-in page (under the headline). The side menu inside the app has no item for it; while signed in, the command palette (Ctrl+K → "SSL / TLS checker") opens it in a new tab, so your session and open windows stay as they are |
+| Where to open it | The SSL / TLS checker card on the sign-in page (at the top of the sign-in form). The side menu inside the app has no item for it; while signed in, the command palette (Ctrl+K → "SSL / TLS checker") opens it in a new tab, so your session and open windows stay as they are |
 | Proxy option | When an administrator turned it on, a "Try through the proxy" box appears; the organisation's configured proxy is used, a visitor cannot type an address |
 | Limits | 10 checks per minute per IP (one counter for the cluster), 8 checks at once per pod, 8 seconds per check. Loopback, link-local and reserved addresses are always refused |
 | When it is off | When the feature is turned off (`PUBLIC_CHECK_ENABLED=false`) the `/check` page does not open, and the sign-in card and the command palette entry are not shown |
