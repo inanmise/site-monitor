@@ -115,6 +115,11 @@ class RequestPathCacheQueriesTest {
     @Test
     @DisplayName("findStatusRowsSince: findAllSince'in GÖVDESİZ sütunları, aynı satırlar ve sıra; smtpPeriodCounts = dönem başına üç eski sayım")
     void notificationProjectionsEqualTheOldQueries() {
+        // Paylaşılan test bağlamında başka bir sınıfın işlenmiş (commit) satırları kalmış olabilir (CI 2026-12-10:
+        // haftalık nöbet bildiriminin SKIPPED satırı sayımı 5 → 6 yaptı) — bu test yalnız kendi satırlarını görsün;
+        // silme bu testin işleminde, sonunda geri alınır.
+        logRepo.deleteAllInBatch();
+        em.flush();
         log(1, "2026-11-05T10:00:00", "SENT", "SKIPPED", "a@example.com");
         log(2, "2026-11-04T10:00:00", "FAILED: 550", "SENT", "b@example.com");
         log(3, "2026-11-01T10:00:00", "SKIPPED_DISABLED", "FAILED: timeout", "hook");
