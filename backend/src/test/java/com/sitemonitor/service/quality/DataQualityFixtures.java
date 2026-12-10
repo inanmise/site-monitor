@@ -32,6 +32,10 @@ final class DataQualityFixtures {
     final Map<String, String> paused = new HashMap<>();
     NocState noc = new NocState(true, null,
             new NocConfigService.Config(Set.of(), "HIGH", true, null, null, null), true);
+    /** Danışma girdileri (Öneri 13) — varsayılan: okunabildi, hiçbir takımın kılavuzu / nöbeti / bağlı kişisi yok. */
+    Set<Long> certGuideTeams = new HashSet<>();
+    Set<Long> oncallTeams = new HashSet<>();
+    List<DataQualitySource.ContactLink> contactLinks = new ArrayList<>();
 
     /** Kusursuz aktif takım: üyesi, aktif lideri, e-postası, YÜKSEK + KRİTİK eskalasyonu var. */
     DataQualityFixtures team(long id, String name) {
@@ -81,7 +85,7 @@ final class DataQualityFixtures {
 
     Facts facts() {
         return new Facts(teams, members, escalation, groupAddress, inventory, hygiene, hygieneErrors, errorCounts,
-                monitors, paused, noc);
+                monitors, paused, noc, new DataQualitySource.Advice(certGuideTeams, oncallTeams, contactLinks));
     }
 
     static NocType ssl() {

@@ -140,6 +140,31 @@ class UserPreferencesServiceTest {
     }
 
     @Test
+    @DisplayName("R3 2026-12-10: kutu kapsamı `scope` — takım ≤ 10 / tür biçimi doğrulanır, boş kapsam düşer, aynı tür iki kez")
+    void dashboardWidgetScope() {
+        var r = service.merge(3L, map("dashboard", map("widgets", List.of(
+                map("id", "w1", "type", "alerts_open", "size", "md", "scope", map("team_ids", List.of(5, "7", 5), "types", List.of("http", "ping"))),
+                map("id", "w2", "type", "alerts_open", "size", "sm", "scope", map("team_ids", List.of(9))),
+                map("id", "w3", "type", "oncall", "size", "sm", "scope", map("team_ids", List.of(), "types", List.of())),
+                map("id", "w4", "type", "storms", "size", "sm")))));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> widgets = (List<Map<String, Object>>) ((Map<String, Object>) r.prefs().get("dashboard")).get("widgets");
+        assertThat(widgets).hasSize(4);
+        assertThat(widgets.get(0).get("scope")).isEqualTo(Map.of("team_ids", List.of(5L, 7L), "types", List.of("http", "ping")));
+        assertThat(widgets.get(1).get("scope")).isEqualTo(Map.of("team_ids", List.of(9L)));
+        assertThat(widgets.get(2)).doesNotContainKey("scope");
+        assertThat(widgets.get(3)).doesNotContainKey("scope");
+        List<Object> eleven = new java.util.ArrayList<>();
+        for (int i = 1; i <= 11; i++) eleven.add(i);
+        for (Object bad : List.of(map("team_ids", eleven), map("team_ids", List.of(0)), map("team_ids", List.of(1.5)),
+                map("team_ids", "5"), map("types", List.of("HTTP")), map("types", List.of(3)), "x")) {
+            assertThatThrownBy(() -> service.merge(3L, map("dashboard", map("widgets", List.of(
+                    map("id", "w1", "type", "alerts_open", "size", "md", "scope", bad))))))
+                    .as("scope %s", bad).isInstanceOf(IllegalArgumentException.class);
+        }
+    }
+
+    @Test
     @DisplayName("bilinmeyen üst düzey anahtar 400 (IAE) — belge yazılmaz")
     void unknownKeyRejected() {
         assertThatThrownBy(() -> service.merge(1L, map("theme", "dark")))

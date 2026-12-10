@@ -137,4 +137,25 @@ class AvailabilityWeekControllerTest {
                 .andExpect(jsonPath("$.error").isNotEmpty())
                 .andExpect(jsonPath("$.data").doesNotExist());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    @DisplayName("R3 kutu kapsamı: ?team= yalnız DARALTIR — görünmeyen takım ve takımsız satır düşer; kapsam bilgisi yanıtta")
+    void teamScopeNarrowsOnly() throws Exception {
+        when(availabilityWeekService.build(any())).thenReturn(week());
+        mvc.perform(get("/api/monitoring/availability-week").param("team", "5,99").session(session("USER", List.of(5L, 6L))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.scope_teams[0]").value(5))
+                .andExpect(jsonPath("$.data.scope_dropped").value(1))
+                .andExpect(jsonPath("$.data.availability_pct").value(99.95));
+        ArgumentCaptor<Predicate<Long>> cap = ArgumentCaptor.forClass(Predicate.class);
+        verify(availabilityWeekService).build(cap.capture());
+        Predicate<Long> p = cap.getValue();
+        org.assertj.core.api.Assertions.assertThat(p.test(5L)).isTrue();
+        org.assertj.core.api.Assertions.assertThat(p.test(6L)).isFalse();   // görünür ama istenmedi
+        org.assertj.core.api.Assertions.assertThat(p.test(99L)).isFalse();
+        org.assertj.core.api.Assertions.assertThat(p.test(null)).isFalse(); // takımsız satır kapsama girmez
+        mvc.perform(get("/api/monitoring/availability-week").param("team", "-3").session(session("ADMIN", null)))
+                .andExpect(status().isBadRequest());
+    }
 }

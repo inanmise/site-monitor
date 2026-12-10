@@ -6,8 +6,8 @@ import { Button } from '@/components/shadcn/button'
 import { cn } from '@/lib/utils'
 import WidgetCard from './WidgetCard.jsx'
 import { useWidgetData } from './useWidgetData.js'
-import { Empty, LINK_RESET, More, fetchOverview, fetchStatus, linkTo, slotAttr } from './widgetParts.jsx'
-import { MATRIX_NO_TEAM, matrixCellFocus, serviceGrid, teamTypeMatrix, typeHeat } from './myDashModel.js'
+import { Empty, LINK_RESET, More, ScopeGate, fetchOverview, fetchStatus, linkTo, scopeLinkParams, slotAttr } from './widgetParts.jsx'
+import { MATRIX_NO_TEAM, matrixCellFocus, scopeOverview, scopeStatus, serviceGrid, teamTypeMatrix, typeHeat } from './myDashModel.js'
 
 /**
  * Grafana tarzı ızgaralar (2026-10-13, kullanıcı isteği: "sorun varsa kırmızı, uyarı turuncu, yoksa yeşil; Grafana
@@ -53,7 +53,9 @@ const GRID_LIMIT_TV = { sm: 9, md: 18, lg: 36 }
 export function ServiceGridWidget({ frame, refreshKey }) {
   const t = useT()
   const { canView } = usePermissions()
-  const { data, loading, error, at } = useWidgetData(fetchStatus, { refreshKey })
+  const { data: raw, loading, error, at } = useWidgetData(fetchStatus, { refreshKey })
+  const data = scopeStatus(raw, frame.scope || null)
+  const empty = !!data?.scopeEmpty
   const limit = (frame.tv ? GRID_LIMIT_TV : GRID_LIMIT)[frame.widget.size] || 12
   const g = serviceGrid(data, limit)
   const s = g.summary
@@ -68,8 +70,8 @@ export function ServiceGridWidget({ frame, refreshKey }) {
   }
   return (
     <WidgetCard frame={frame} Icon={LayoutGrid} title={t('mydash.w.service_grid')} tab="status" loading={loading} error={error} at={at}
-      tone={s.tone} toneLabel={s.total ? t('sp.state.' + s.shownState) : null}>
-      {g.total === 0 ? <Empty tone="muted" text={t('mydash.status.none')} tv={frame.tv} /> : (
+      tone={s.tone} toneLabel={s.total ? t('sp.state.' + s.shownState) : empty ? t('mydash.wscope.state.empty') : null}>
+      {empty ? <ScopeGate state="empty" t={t} tv={frame.tv} /> : g.total === 0 ? <Empty tone="muted" text={t('mydash.status.none')} tv={frame.tv} /> : (
         <>
           <ul className={cn('m-0 grid list-none gap-1.5 p-0', frame.tv ? 'grid-cols-2 @md:grid-cols-3 @2xl:grid-cols-4' : 'grid-cols-2 @md:grid-cols-3 @2xl:grid-cols-4 @5xl:grid-cols-6')}
             data-slot="mydash-grid-services">
@@ -108,14 +110,19 @@ function healthText(t, c) {
 
 export function TypeHeatmapWidget({ frame, refreshKey }) {
   const t = useT()
-  const { data, loading, error, at } = useWidgetData(fetchOverview, { refreshKey })
+  const { data: raw, loading, error, at } = useWidgetData(fetchOverview, { refreshKey })
+  const scope = frame.scope || null
+  const data = scopeOverview(raw, scope)
+  const empty = !!data?.scopeEmpty
+  const mo = (extra) => ({ ...scopeLinkParams(scope, 'monitoring'), ...(extra || {}) })
   const h = typeHeat(data)
   const toneLabel = h.down ? t('mydash.monitor.downCount', h.down) : h.stale ? t('mydash.monitor.staleCount', h.stale)
     : h.tone === 'success' ? t('mydash.allClear') : null
   return (
-    <WidgetCard frame={frame} Icon={Grid3x3} title={t('mydash.w.type_heatmap')} tab="monitoring" loading={loading} error={error} at={at}
-      tone={h.cells.length ? h.tone : 'muted'} toneLabel={h.cells.length ? toneLabel : null}>
-      {h.cells.length === 0 ? <Empty tone="muted" text={t('mydash.heat.none')} tv={frame.tv} /> : (
+    <WidgetCard frame={frame} Icon={Grid3x3} title={t('mydash.w.type_heatmap')} tab="monitoring" tabParams={scope ? mo() : undefined}
+      loading={loading} error={error} at={at}
+      tone={h.cells.length ? h.tone : 'muted'} toneLabel={h.cells.length ? toneLabel : empty ? t('mydash.wscope.state.empty') : null}>
+      {empty ? <ScopeGate state="empty" t={t} tv={frame.tv} /> : h.cells.length === 0 ? <Empty tone="muted" text={t('mydash.heat.none')} tv={frame.tv} /> : (
         <ul className="m-0 grid list-none grid-cols-2 gap-1.5 p-0 @xs:grid-cols-3 @3xl:grid-cols-5" data-slot="mydash-heat">
           {h.cells.map((c) => {
             const meta = TYPE_META[c.type]
@@ -125,7 +132,7 @@ export function TypeHeatmapWidget({ frame, refreshKey }) {
             return (
               <li key={c.type} className="min-w-0" data-slot="mydash-heat-cell" data-type={c.type}>
                 <Cell tone={c.tone} hint={t('mydash.linkHint')} label={`${label}: ${healthText(t, c)}`}
-                  onClick={linkTo(frame, 'monitoring', status ? { mo_type: c.type, mo_status: status } : { mo_type: c.type })}
+                  onClick={linkTo(frame, 'monitoring', mo(status ? { mo_type: c.type, mo_status: status } : { mo_type: c.type }))}
                   className="flex h-full min-h-16 w-full flex-col items-start justify-start gap-1 px-2.5 py-2 text-left">
                   <span className="flex min-w-0 items-start gap-1.5">
                     {TIcon && <TIcon className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
@@ -166,7 +173,10 @@ function Legend({ t }) {
 
 export function TeamMatrixWidget({ frame, refreshKey }) {
   const t = useT()
-  const { data, loading, error, at } = useWidgetData(fetchOverview, { refreshKey })
+  const { data: raw, loading, error, at } = useWidgetData(fetchOverview, { refreshKey })
+  const scope = frame.scope || null
+  const data = scopeOverview(raw, scope)
+  const empty = !!data?.scopeEmpty
   const limit = (frame.tv ? MATRIX_LIMIT_TV : MATRIX_LIMIT)[frame.widget.size] || 6
   const m = teamTypeMatrix(data, limit)
   const teamName = (r) => (r.key === MATRIX_NO_TEAM ? t('mydash.matrix.noTeam') : r.name || t('mydash.matrix.teamUnnamed', r.key))
@@ -175,9 +185,10 @@ export function TeamMatrixWidget({ frame, refreshKey }) {
   const cellLink = (r, type, c) => linkTo(frame, 'monitoring', { mo_team: r.key, mo_type: type, mo_status: matrixCellFocus(c).status })
   const toneLabel = m.problemTeams ? t('mydash.matrix.problemTeams', m.problemTeams) : m.tone === 'success' ? t('mydash.allClear') : null
   return (
-    <WidgetCard frame={frame} Icon={TableProperties} title={t('mydash.w.team_matrix')} tab="monitoring" loading={loading} error={error} at={at}
-      tone={m.tone} toneLabel={m.rows.length ? toneLabel : null}>
-      {m.rows.length === 0 ? <Empty tone="muted" text={t('mydash.heat.none')} tv={frame.tv} /> : (
+    <WidgetCard frame={frame} Icon={TableProperties} title={t('mydash.w.team_matrix')} tab="monitoring"
+      tabParams={scope ? scopeLinkParams(scope, 'monitoring') : undefined} loading={loading} error={error} at={at}
+      tone={empty ? 'muted' : m.tone} toneLabel={m.rows.length ? toneLabel : empty ? t('mydash.wscope.state.empty') : null}>
+      {empty ? <ScopeGate state="empty" t={t} tv={frame.tv} /> : m.rows.length === 0 ? <Empty tone="muted" text={t('mydash.heat.none')} tv={frame.tv} /> : (
         <>
           {/* Geniş kap: matris (takım satırı × tür sütunu). Dar kap: takım kartı + tür çipleri — yatay kaydırma yok */}
           <div className="hidden min-w-0 @2xl:block" data-slot="mydash-matrix">

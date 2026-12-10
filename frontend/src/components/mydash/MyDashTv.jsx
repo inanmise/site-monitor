@@ -144,7 +144,7 @@ function TvFrame({ rootRef, pokeRef, label, cur, count, header, children }) {
  * @param permsFailed  yetkiler okunamadı (inceleme 4): yetki isteyen kutular listede YOK — duvar ekranı bunu her an görünür
  *                     bir şeritle söyler (denetimlerle birlikte gizlenmez), "sakin" görünmez; `onRetryPerms` yeniden dener.
  */
-export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = false, onRetryPerms }) {
+export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = false, onRetryPerms, scopeOf = () => null }) {
   const t = useT()
   const [vw, vh] = useViewport()
   const [settings, setSettings] = useState(readTvSettings)
@@ -398,7 +398,7 @@ export default function MyDashTv({ widgets, refreshKey, onExit, permsFailed = fa
                 const C = def.Component
                 return <C key={w.id} refreshKey={refreshKey}
                   frame={{ widget: w, tv: true, edit: false, span: c, place: { col, row, c, r }, stat: statStyleOf(w, true, settings.panels),
-                    tvPanel: !item.detail }} />
+                    tvPanel: !item.detail, ...scopeOf(w) }} />
               })}
             </div>
           )

@@ -1,4 +1,4 @@
-import { CircleCheck } from 'lucide-react'
+import { CircleCheck, Filter } from 'lucide-react'
 import { api } from '../../api/client'
 import { navigateTo } from '../../utils/navigate.js'
 import { Button } from '@/components/shadcn/button'
@@ -11,6 +11,36 @@ import { cn } from '@/lib/utils'
 
 /** Açık alarm özeti — "Açık alarmlar" ve "Durum lambası" aynı ucu okur (sunucuda 15 sn bellek). */
 export const fetchOpenAlerts = () => api.me.openAlerts(false)
+
+/**
+ * Kapsamlı kutu getiricileri (R3, 2026-12-10): takım kapsamı sunucuya `?team=` ile gider. Aynı kapsam için AYNI fonksiyon
+ * döner (useWidgetData / sharedFetch getirici kimliğine bakar — aynı kapsamlı iki kutu tek istek paylaşır, kapsam değişince
+ * kutu hemen yükler). Önbellek kapsam metniyle sınırlı (en çok 64 anahtar; dolunca sıfırlanır — yeni fonksiyon yalnız bir
+ * yükleme daha demek).
+ */
+const SCOPED_FETCHERS = new Map()
+export function scopedFetcher(name, csv, make) {
+  if (!csv) return null
+  const key = `${name}|${csv}`
+  let f = SCOPED_FETCHERS.get(key)
+  if (!f) {
+    if (SCOPED_FETCHERS.size >= 64) SCOPED_FETCHERS.clear()
+    f = make(csv)
+    SCOPED_FETCHERS.set(key, f)
+  }
+  return f
+}
+/** Açık alarm özeti — takım kapsamlı (kapsam yoksa paylaşılan getirici). */
+export const fetchOpenAlertsFor = (csv) => scopedFetcher('open-alerts', csv, (c) => () => api.me.openAlerts(false, { team: c })) || fetchOpenAlerts
+
+/** Kapsamlı kutudan açılan ekranın süzgeci: tek takım / tek tür seçiliyse o ekranın parametresi; birden çoksa süzgeçsiz. */
+export function scopeLinkParams(scope, tab) {
+  const team = scope?.team_ids?.length === 1 ? scope.team_ids[0] : null
+  const type = scope?.types?.length === 1 ? scope.types[0] : null
+  if (tab === 'monitoring') return { ...(team != null ? { mo_team: String(team) } : {}), ...(type ? { mo_type: type } : {}) }
+  if (tab === 'alerthistory') return { ...(team != null ? { team: String(team) } : {}), ...(type ? { src: type } : {}) }
+  return {}
+}
 /** Durum sayfası — hizmetler, bakım pencereleri ve açık olaylar kutuları aynı ucu okur (sunucuda 30 sn bellek). */
 export const fetchStatus = () => api.statusPage.get(false)
 /** İzleme Panosu özeti — izleme sağlığı, tür ısı haritası ve takım × tür matrisi aynı ucu okur (sunucuda 30 sn bellek). */
@@ -117,6 +147,19 @@ export function Empty({ icon: Icon = CircleCheck, text, tone = 'success', tv }) 
       <Icon className="size-4 shrink-0" aria-hidden="true" />
       <span className="[overflow-wrap:anywhere]">{text}</span>
     </p>
+  )
+}
+
+/**
+ * Kapsamlı kutunun gövdesi yerine durum (R3, 2026-12-10): `empty` kapsamda kayıt yok, `noAccess` istenen takımların hiçbiri
+ * görülmüyor, `ignored` sunucu kapsamı uygulamadı (eski sürüm — sayılar kapsamsız olurdu, gösterilmez). Her zaman gri —
+ * bilinmeyen / erişilemeyen asla yeşil değil.
+ */
+export function ScopeGate({ state, t, tv }) {
+  return (
+    <div data-slot="mydash-scope-gate" data-state={state}>
+      <Empty tone="muted" icon={Filter} text={t('mydash.wscope.gate.' + state)} tv={tv} />
+    </div>
   )
 }
 

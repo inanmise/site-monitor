@@ -111,7 +111,7 @@
       }
     } ]
   },
-  "description" : "SiteMonitor izleme durumu, alarmlar, sertifikalar ve sistemin kendi sağlığı — takım ve tür süzgeçli. Pano revizyonu 20 · SiteMonitor 0.0.0-gate.",
+  "description" : "SiteMonitor izleme durumu, alarmlar, sertifikalar ve sistemin kendi sağlığı — takım ve tür süzgeçli. Pano revizyonu 21 · SiteMonitor 0.0.0-gate.",
   "editable" : true,
   "fiscalYearStartMonth" : 0,
   "graphTooltip" : 1,
@@ -7526,6 +7526,364 @@
     },
     "id" : 68
   }, {
+    "type" : "bargauge",
+    "title" : "Takım erişilebilirliği — 30 gün (tür)",
+    "description" : "Her takımın izleme türü başına son 30 gündeki ölçülen erişilebilirliği: SiteMonitor'ün kendi kontrol ağırlıklı oranı (kart SLA'sı ve İstatistikler ile aynı sayaçlar; \"Planlı bakımı erişilebilirlikten düş\" ayarı açıkken bakım kontrolleri sayılmaz). Renk eşiği kurum SLA hedefidir (yeşil = hedef ve üstü, turuncu = 1 puan altına dek). Dönemde ölçümü olmayan takım × tür görünmez (0 sayılmaz). Veri yoksa kaynak okunamadı.",
+    "datasource" : {
+      "type" : "prometheus",
+      "uid" : "${datasource}"
+    },
+    "fieldConfig" : {
+      "defaults" : {
+        "unit" : "percentunit",
+        "thresholds" : {
+          "mode" : "absolute",
+          "steps" : [ {
+            "color" : "red",
+            "value" : null
+          }, {
+            "color" : "orange",
+            "value" : 0.989
+          }, {
+            "color" : "green",
+            "value" : 0.999
+          } ]
+        },
+        "color" : {
+          "mode" : "thresholds"
+        },
+        "noValue" : "—",
+        "min" : 0.0,
+        "max" : 1.0,
+        "decimals" : 3
+      },
+      "overrides" : [ ]
+    },
+    "targets" : [ {
+      "datasource" : {
+        "type" : "prometheus",
+        "uid" : "${datasource}"
+      },
+      "editorMode" : "code",
+      "expr" : "max by (team, type) (sitemonitor_team_availability_ratio{namespace=\"site-monitor-prod\", team=~\"$team\", type=~\"$type\", window=\"30d\"})",
+      "instant" : true,
+      "legendFormat" : "{{team}} · {{type}}",
+      "range" : false,
+      "refId" : "A"
+    } ],
+    "transformations" : [ ],
+    "options" : {
+      "displayMode" : "gradient",
+      "maxVizHeight" : 300,
+      "minVizHeight" : 16,
+      "minVizWidth" : 8,
+      "namePlacement" : "left",
+      "orientation" : "horizontal",
+      "reduceOptions" : {
+        "calcs" : [ "lastNotNull" ],
+        "fields" : "",
+        "values" : false
+      },
+      "showUnfilled" : true,
+      "sizing" : "auto",
+      "valueMode" : "color"
+    },
+    "gridPos" : {
+      "h" : 9,
+      "w" : 12,
+      "x" : 0,
+      "y" : 211
+    },
+    "id" : 69
+  }, {
+    "type" : "timeseries",
+    "title" : "Takım erişilebilirliği — 7 gün (zaman içinde)",
+    "description" : "Her takımın izleme türü başına kayan 7 günlük ölçülen erişilebilirliği, zaman içinde. Kesikli çizgiler kurum SLA hedefi (yeşil) ve hedefin 1 puan altıdır (turuncu). Ölçümü olmayan dönem boşluktur (0 değil).",
+    "datasource" : {
+      "type" : "prometheus",
+      "uid" : "${datasource}"
+    },
+    "fieldConfig" : {
+      "defaults" : {
+        "unit" : "percentunit",
+        "color" : {
+          "mode" : "palette-classic"
+        },
+        "custom" : {
+          "axisPlacement" : "auto",
+          "barAlignment" : 0,
+          "drawStyle" : "line",
+          "fillOpacity" : 12,
+          "gradientMode" : "opacity",
+          "lineInterpolation" : "smooth",
+          "lineWidth" : 2,
+          "pointSize" : 4,
+          "showPoints" : "never",
+          "spanNulls" : false,
+          "stacking" : {
+            "group" : "A",
+            "mode" : "none"
+          },
+          "thresholdsStyle" : {
+            "mode" : "dashed"
+          }
+        },
+        "thresholds" : {
+          "mode" : "absolute",
+          "steps" : [ {
+            "color" : "red",
+            "value" : null
+          }, {
+            "color" : "orange",
+            "value" : 0.989
+          }, {
+            "color" : "green",
+            "value" : 0.999
+          } ]
+        }
+      },
+      "overrides" : [ ]
+    },
+    "targets" : [ {
+      "datasource" : {
+        "type" : "prometheus",
+        "uid" : "${datasource}"
+      },
+      "editorMode" : "code",
+      "expr" : "max by (team, type) (sitemonitor_team_availability_ratio{namespace=\"site-monitor-prod\", team=~\"$team\", type=~\"$type\", window=\"7d\"})",
+      "instant" : false,
+      "legendFormat" : "{{team}} · {{type}}",
+      "range" : true,
+      "refId" : "A"
+    } ],
+    "transformations" : [ ],
+    "options" : {
+      "legend" : {
+        "calcs" : [ "lastNotNull", "max" ],
+        "displayMode" : "table",
+        "placement" : "bottom",
+        "showLegend" : true
+      },
+      "tooltip" : {
+        "hideZeros" : false,
+        "mode" : "multi",
+        "sort" : "desc"
+      }
+    },
+    "gridPos" : {
+      "h" : 9,
+      "w" : 12,
+      "x" : 12,
+      "y" : 211
+    },
+    "id" : 70
+  }, {
+    "type" : "bargauge",
+    "title" : "Ortalama sahiplenme süresi (MTTA, 7 gün)",
+    "description" : "Son 7 günde açılıp sahiplenilen alarmlarda açılıştan sahiplenmeye geçen ortalama süre, takıma göre (aylık yönetici özeti tanımı). Alarm her sahip takımında (bağımsız izlemede damgalı takım, envanter alarmında SY ve UG) bir kez sayılır. Tür süzgeci uygulanmaz. Sahiplenilmiş alarmı olmayan takım görünmez.",
+    "datasource" : {
+      "type" : "prometheus",
+      "uid" : "${datasource}"
+    },
+    "fieldConfig" : {
+      "defaults" : {
+        "unit" : "s",
+        "thresholds" : {
+          "mode" : "absolute",
+          "steps" : [ {
+            "color" : "green",
+            "value" : null
+          }, {
+            "color" : "orange",
+            "value" : 900
+          }, {
+            "color" : "red",
+            "value" : 3600
+          } ]
+        },
+        "color" : {
+          "mode" : "thresholds"
+        },
+        "noValue" : "—"
+      },
+      "overrides" : [ ]
+    },
+    "targets" : [ {
+      "datasource" : {
+        "type" : "prometheus",
+        "uid" : "${datasource}"
+      },
+      "editorMode" : "code",
+      "expr" : "max by (team) (sitemonitor_alerts_mtta_seconds{namespace=\"site-monitor-prod\", team=~\"$team\", window=\"7d\"})",
+      "instant" : true,
+      "legendFormat" : "{{team}}",
+      "range" : false,
+      "refId" : "A"
+    } ],
+    "transformations" : [ ],
+    "options" : {
+      "displayMode" : "gradient",
+      "maxVizHeight" : 300,
+      "minVizHeight" : 16,
+      "minVizWidth" : 8,
+      "namePlacement" : "left",
+      "orientation" : "horizontal",
+      "reduceOptions" : {
+        "calcs" : [ "lastNotNull" ],
+        "fields" : "",
+        "values" : false
+      },
+      "showUnfilled" : true,
+      "sizing" : "auto",
+      "valueMode" : "color"
+    },
+    "gridPos" : {
+      "h" : 8,
+      "w" : 12,
+      "x" : 0,
+      "y" : 220
+    },
+    "id" : 71
+  }, {
+    "type" : "bargauge",
+    "title" : "Ortalama çözülme süresi (MTTR, 7 gün)",
+    "description" : "Son 7 günde açılıp gerçekten kurtarılarak kapanan alarmlarda açılıştan kapanışa geçen ortalama süre, takıma göre. Sessiz kapanışlar (silme, duraklatma) sayılmaz (yönetici özeti tanımı). Tür süzgeci uygulanmaz. Kapanmış alarmı olmayan takım görünmez.",
+    "datasource" : {
+      "type" : "prometheus",
+      "uid" : "${datasource}"
+    },
+    "fieldConfig" : {
+      "defaults" : {
+        "unit" : "s",
+        "thresholds" : {
+          "mode" : "absolute",
+          "steps" : [ {
+            "color" : "green",
+            "value" : null
+          }, {
+            "color" : "orange",
+            "value" : 3600
+          }, {
+            "color" : "red",
+            "value" : 14400
+          } ]
+        },
+        "color" : {
+          "mode" : "thresholds"
+        },
+        "noValue" : "—"
+      },
+      "overrides" : [ ]
+    },
+    "targets" : [ {
+      "datasource" : {
+        "type" : "prometheus",
+        "uid" : "${datasource}"
+      },
+      "editorMode" : "code",
+      "expr" : "max by (team) (sitemonitor_alerts_mttr_seconds{namespace=\"site-monitor-prod\", team=~\"$team\", window=\"7d\"})",
+      "instant" : true,
+      "legendFormat" : "{{team}}",
+      "range" : false,
+      "refId" : "A"
+    } ],
+    "transformations" : [ ],
+    "options" : {
+      "displayMode" : "gradient",
+      "maxVizHeight" : 300,
+      "minVizHeight" : 16,
+      "minVizWidth" : 8,
+      "namePlacement" : "left",
+      "orientation" : "horizontal",
+      "reduceOptions" : {
+        "calcs" : [ "lastNotNull" ],
+        "fields" : "",
+        "values" : false
+      },
+      "showUnfilled" : true,
+      "sizing" : "auto",
+      "valueMode" : "color"
+    },
+    "gridPos" : {
+      "h" : 8,
+      "w" : 12,
+      "x" : 12,
+      "y" : 220
+    },
+    "id" : 72
+  }, {
+    "type" : "bargauge",
+    "title" : "Veri kalitesi puanı (takım)",
+    "description" : "Takımın veri kalitesi puanı (0–100; sahip, iletişim, katman ve 7/24 kapsamı kuralları — SiteMonitor \"Veri Kalitesi\" sayfasıyla aynı hesap). 90 ve üstü iyi, 75–89 kabul edilebilir, 50–74 zayıf, altı kritik. Uygulanan kuralı olmayan takım görünmez (0 sayılmaz). Tür süzgeci uygulanmaz.",
+    "datasource" : {
+      "type" : "prometheus",
+      "uid" : "${datasource}"
+    },
+    "fieldConfig" : {
+      "defaults" : {
+        "unit" : "none",
+        "thresholds" : {
+          "mode" : "absolute",
+          "steps" : [ {
+            "color" : "red",
+            "value" : null
+          }, {
+            "color" : "orange",
+            "value" : 50
+          }, {
+            "color" : "yellow",
+            "value" : 75
+          }, {
+            "color" : "green",
+            "value" : 90
+          } ]
+        },
+        "color" : {
+          "mode" : "thresholds"
+        },
+        "noValue" : "—",
+        "min" : 0.0,
+        "max" : 100.0
+      },
+      "overrides" : [ ]
+    },
+    "targets" : [ {
+      "datasource" : {
+        "type" : "prometheus",
+        "uid" : "${datasource}"
+      },
+      "editorMode" : "code",
+      "expr" : "max by (team) (sitemonitor_data_quality_score{namespace=\"site-monitor-prod\", team=~\"$team\"})",
+      "instant" : true,
+      "legendFormat" : "{{team}}",
+      "range" : false,
+      "refId" : "A"
+    } ],
+    "transformations" : [ ],
+    "options" : {
+      "displayMode" : "gradient",
+      "maxVizHeight" : 300,
+      "minVizHeight" : 16,
+      "minVizWidth" : 8,
+      "namePlacement" : "left",
+      "orientation" : "horizontal",
+      "reduceOptions" : {
+        "calcs" : [ "lastNotNull" ],
+        "fields" : "",
+        "values" : false
+      },
+      "showUnfilled" : true,
+      "sizing" : "auto",
+      "valueMode" : "color"
+    },
+    "gridPos" : {
+      "h" : 8,
+      "w" : 24,
+      "x" : 0,
+      "y" : 228
+    },
+    "id" : 73
+  }, {
     "type" : "row",
     "title" : "Sertifikalar ve alan adları",
     "collapsed" : true,
@@ -7533,9 +7891,9 @@
       "h" : 1,
       "w" : 24,
       "x" : 0,
-      "y" : 211
+      "y" : 236
     },
-    "id" : 69,
+    "id" : 74,
     "panels" : [ {
       "type" : "stat",
       "title" : "İzlenen sertifika",
@@ -7598,9 +7956,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 0,
-        "y" : 212
+        "y" : 237
       },
-      "id" : 70
+      "id" : 75
     }, {
       "type" : "stat",
       "title" : "Geçerli",
@@ -7658,9 +8016,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 4,
-        "y" : 212
+        "y" : 237
       },
-      "id" : 71
+      "id" : 76
     }, {
       "type" : "stat",
       "title" : "Uyarı / yüksek / kritik",
@@ -7726,9 +8084,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 8,
-        "y" : 212
+        "y" : 237
       },
-      "id" : 72
+      "id" : 77
     }, {
       "type" : "stat",
       "title" : "Kontrol hatası",
@@ -7789,9 +8147,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 12,
-        "y" : 212
+        "y" : 237
       },
-      "id" : 73
+      "id" : 78
     }, {
       "type" : "stat",
       "title" : "A / A+ notu",
@@ -7855,9 +8213,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 16,
-        "y" : 212
+        "y" : 237
       },
-      "id" : 74
+      "id" : 79
     }, {
       "type" : "stat",
       "title" : "Süresi dolmuş",
@@ -7923,9 +8281,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 20,
-        "y" : 212
+        "y" : 237
       },
-      "id" : 75
+      "id" : 80
     }, {
       "type" : "piechart",
       "title" : "Sertifika durumu",
@@ -8103,9 +8461,9 @@
         "h" : 9,
         "w" : 8,
         "x" : 0,
-        "y" : 216
+        "y" : 241
       },
-      "id" : 76
+      "id" : 81
     }, {
       "type" : "barchart",
       "title" : "TLS yapılandırma notları",
@@ -8198,9 +8556,9 @@
         "h" : 9,
         "w" : 8,
         "x" : 8,
-        "y" : 216
+        "y" : 241
       },
-      "id" : 77
+      "id" : 82
     }, {
       "type" : "timeseries",
       "title" : "Bitişe kalan süre kovaları",
@@ -8371,9 +8729,9 @@
         "h" : 9,
         "w" : 8,
         "x" : 16,
-        "y" : 216
+        "y" : 241
       },
-      "id" : 78
+      "id" : 83
     }, {
       "type" : "bargauge",
       "title" : "En yakında dolacak $topn sertifika",
@@ -8446,9 +8804,9 @@
         "h" : 10,
         "w" : 10,
         "x" : 0,
-        "y" : 225
+        "y" : 250
       },
-      "id" : 79
+      "id" : 84
     }, {
       "type" : "table",
       "title" : "30 gün içinde dolan sertifikalar",
@@ -8833,9 +9191,9 @@
         "h" : 10,
         "w" : 14,
         "x" : 10,
-        "y" : 225
+        "y" : 250
       },
-      "id" : 80
+      "id" : 85
     }, {
       "type" : "bargauge",
       "title" : "Kaydı en yakında bitecek $topn alan adı",
@@ -8908,9 +9266,9 @@
         "h" : 9,
         "w" : 10,
         "x" : 0,
-        "y" : 235
+        "y" : 260
       },
-      "id" : 81
+      "id" : 86
     }, {
       "type" : "table",
       "title" : "60 gün içinde bitecek alan adı kayıtları",
@@ -9082,9 +9440,9 @@
         "h" : 9,
         "w" : 14,
         "x" : 10,
-        "y" : 235
+        "y" : 260
       },
-      "id" : 82
+      "id" : 87
     }, {
       "type" : "timeseries",
       "title" : "Alan adı kaydı kovaları",
@@ -9255,9 +9613,9 @@
         "h" : 8,
         "w" : 24,
         "x" : 0,
-        "y" : 244
+        "y" : 269
       },
-      "id" : 83
+      "id" : 88
     } ]
   }, {
     "type" : "row",
@@ -9267,9 +9625,9 @@
       "h" : 1,
       "w" : 24,
       "x" : 0,
-      "y" : 252
+      "y" : 277
     },
-    "id" : 84,
+    "id" : 89,
     "panels" : [ {
       "type" : "stat",
       "title" : "E-posta gönderildi (24 sa)",
@@ -9327,9 +9685,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 0,
-        "y" : 253
+        "y" : 278
       },
-      "id" : 85
+      "id" : 90
     }, {
       "type" : "stat",
       "title" : "E-posta başarısız (24 sa)",
@@ -9390,9 +9748,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 4,
-        "y" : 253
+        "y" : 278
       },
-      "id" : 86
+      "id" : 91
     }, {
       "type" : "stat",
       "title" : "Webhook başarısız (24 sa)",
@@ -9453,9 +9811,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 8,
-        "y" : 253
+        "y" : 278
       },
-      "id" : 87
+      "id" : 92
     }, {
       "type" : "stat",
       "title" : "Push başarısız (24 sa)",
@@ -9516,9 +9874,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 12,
-        "y" : 253
+        "y" : 278
       },
-      "id" : 88
+      "id" : 93
     }, {
       "type" : "stat",
       "title" : "Push kuyruğu",
@@ -9590,9 +9948,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 16,
-        "y" : 253
+        "y" : 278
       },
-      "id" : 89
+      "id" : 94
     }, {
       "type" : "stat",
       "title" : "Push devre kesici",
@@ -9668,9 +10026,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 20,
-        "y" : 253
+        "y" : 278
       },
-      "id" : 90
+      "id" : 95
     }, {
       "type" : "stat",
       "title" : "Push kanalı",
@@ -9746,9 +10104,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 0,
-        "y" : 257
+        "y" : 282
       },
-      "id" : 91
+      "id" : 96
     }, {
       "type" : "timeseries",
       "title" : "E-posta bildirimleri (son 24 sa, kayan)",
@@ -9896,9 +10254,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 4,
-        "y" : 257
+        "y" : 282
       },
-      "id" : 92
+      "id" : 97
     }, {
       "type" : "bargauge",
       "title" : "Tetiğe göre bildirimler (24 sa)",
@@ -9957,9 +10315,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 0,
-        "y" : 265
+        "y" : 290
       },
-      "id" : 93
+      "id" : 98
     }, {
       "type" : "table",
       "title" : "Başarısız bildirimler — tetik ve kanal",
@@ -10064,9 +10422,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 12,
-        "y" : 265
+        "y" : 290
       },
-      "id" : 94
+      "id" : 99
     }, {
       "type" : "timeseries",
       "title" : "Push teslimleri (son 24 sa, kayan)",
@@ -10237,9 +10595,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 0,
-        "y" : 273
+        "y" : 298
       },
-      "id" : 95
+      "id" : 100
     }, {
       "type" : "timeseries",
       "title" : "Aktif fırtınalar ve üyeleri — takıma göre",
@@ -10322,9 +10680,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 12,
-        "y" : 273
+        "y" : 298
       },
-      "id" : 96
+      "id" : 101
     }, {
       "type" : "stat",
       "title" : "Aktif fırtına (tüm takımlar)",
@@ -10390,9 +10748,9 @@
         "h" : 4,
         "w" : 12,
         "x" : 0,
-        "y" : 281
+        "y" : 306
       },
-      "id" : 97
+      "id" : 102
     } ]
   }, {
     "type" : "row",
@@ -10402,9 +10760,9 @@
       "h" : 1,
       "w" : 24,
       "x" : 0,
-      "y" : 285
+      "y" : 310
     },
-    "id" : 98,
+    "id" : 103,
     "panels" : [ {
       "type" : "stat",
       "title" : "Ayakta pod",
@@ -10481,9 +10839,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 0,
-        "y" : 286
+        "y" : 311
       },
-      "id" : 99
+      "id" : 104
     }, {
       "type" : "stat",
       "title" : "Sürüm",
@@ -10541,9 +10899,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 4,
-        "y" : 286
+        "y" : 311
       },
-      "id" : 100
+      "id" : 105
     }, {
       "type" : "stat",
       "title" : "En yeni başlatma",
@@ -10604,9 +10962,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 8,
-        "y" : 286
+        "y" : 311
       },
-      "id" : 101
+      "id" : 106
     }, {
       "type" : "stat",
       "title" : "Tarama lideri",
@@ -10670,9 +11028,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 12,
-        "y" : 286
+        "y" : 311
       },
-      "id" : 102
+      "id" : 107
     }, {
       "type" : "stat",
       "title" : "Veritabanı",
@@ -10756,9 +11114,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 16,
-        "y" : 286
+        "y" : 311
       },
-      "id" : 103
+      "id" : 108
     }, {
       "type" : "stat",
       "title" : "Sistem bakımı",
@@ -10858,9 +11216,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 20,
-        "y" : 286
+        "y" : 311
       },
-      "id" : 104
+      "id" : 109
     }, {
       "type" : "state-timeline",
       "title" : "Kendi kendini izleme kontrolleri",
@@ -10957,9 +11315,9 @@
         "h" : 8,
         "w" : 16,
         "x" : 0,
-        "y" : 290
+        "y" : 315
       },
-      "id" : 105
+      "id" : 110
     }, {
       "type" : "stat",
       "title" : "Son değerlendirme",
@@ -11023,9 +11381,9 @@
         "h" : 4,
         "w" : 8,
         "x" : 16,
-        "y" : 290
+        "y" : 315
       },
-      "id" : 106
+      "id" : 111
     }, {
       "type" : "stat",
       "title" : "Şema yaması hatası",
@@ -11086,9 +11444,9 @@
         "h" : 4,
         "w" : 8,
         "x" : 0,
-        "y" : 298
+        "y" : 323
       },
-      "id" : 107
+      "id" : 112
     }, {
       "type" : "timeseries",
       "title" : "Tarama liderliği kirası",
@@ -11166,9 +11524,9 @@
         "h" : 7,
         "w" : 12,
         "x" : 8,
-        "y" : 298
+        "y" : 323
       },
-      "id" : 108
+      "id" : 113
     }, {
       "type" : "table",
       "title" : "Tutulan zamanlayıcı kilitleri",
@@ -11249,9 +11607,9 @@
         "h" : 7,
         "w" : 12,
         "x" : 0,
-        "y" : 305
+        "y" : 330
       },
-      "id" : 109
+      "id" : 114
     }, {
       "type" : "stat",
       "title" : "Saklama işi",
@@ -11315,9 +11673,9 @@
         "h" : 4,
         "w" : 6,
         "x" : 12,
-        "y" : 305
+        "y" : 330
       },
-      "id" : 110
+      "id" : 115
     }, {
       "type" : "stat",
       "title" : "Saklama hatası",
@@ -11378,9 +11736,9 @@
         "h" : 4,
         "w" : 6,
         "x" : 18,
-        "y" : 305
+        "y" : 330
       },
-      "id" : 111
+      "id" : 116
     }, {
       "type" : "stat",
       "title" : "Aktarıcı tazeliği",
@@ -11444,9 +11802,9 @@
         "h" : 4,
         "w" : 6,
         "x" : 0,
-        "y" : 312
+        "y" : 337
       },
-      "id" : 112
+      "id" : 117
     }, {
       "type" : "stat",
       "title" : "Okunamayan kaynak",
@@ -11507,9 +11865,9 @@
         "h" : 4,
         "w" : 6,
         "x" : 6,
-        "y" : 312
+        "y" : 337
       },
-      "id" : 113
+      "id" : 118
     }, {
       "type" : "timeseries",
       "title" : "En büyük tablolar",
@@ -11576,9 +11934,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 12,
-        "y" : 312
+        "y" : 337
       },
-      "id" : 114
+      "id" : 119
     }, {
       "type" : "stat",
       "title" : "Veritabanı boyutu",
@@ -11641,9 +11999,9 @@
         "h" : 8,
         "w" : 6,
         "x" : 0,
-        "y" : 320
+        "y" : 345
       },
-      "id" : 115
+      "id" : 120
     }, {
       "type" : "stat",
       "title" : "Dolmaya kalan gün",
@@ -11712,9 +12070,9 @@
         "h" : 8,
         "w" : 6,
         "x" : 6,
-        "y" : 320
+        "y" : 345
       },
-      "id" : 116
+      "id" : 121
     }, {
       "type" : "timeseries",
       "title" : "Ölçüm aktarıcısı",
@@ -11825,9 +12183,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 12,
-        "y" : 320
+        "y" : 345
       },
-      "id" : 117
+      "id" : 122
     }, {
       "type" : "timeseries",
       "title" : "Veritabanı boyutu (eğilim)",
@@ -11894,9 +12252,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 0,
-        "y" : 328
+        "y" : 353
       },
-      "id" : 118
+      "id" : 123
     }, {
       "type" : "stat",
       "title" : "Elle kontrol gelen kutusu",
@@ -11960,9 +12318,9 @@
         "h" : 4,
         "w" : 6,
         "x" : 12,
-        "y" : 328
+        "y" : 353
       },
-      "id" : 119
+      "id" : 124
     }, {
       "type" : "stat",
       "title" : "Pod saatleri arası fark",
@@ -12026,9 +12384,9 @@
         "h" : 4,
         "w" : 6,
         "x" : 18,
-        "y" : 328
+        "y" : 353
       },
-      "id" : 120
+      "id" : 125
     }, {
       "type" : "stat",
       "title" : "Kaybedilen kilit (24 sa)",
@@ -12092,9 +12450,9 @@
         "h" : 4,
         "w" : 6,
         "x" : 0,
-        "y" : 336
+        "y" : 361
       },
-      "id" : 121
+      "id" : 126
     }, {
       "type" : "stat",
       "title" : "Push kira hatası (24 sa)",
@@ -12158,9 +12516,9 @@
         "h" : 4,
         "w" : 6,
         "x" : 6,
-        "y" : 336
+        "y" : 361
       },
-      "id" : 122
+      "id" : 127
     }, {
       "type" : "timeseries",
       "title" : "Saat farkı (pod başına)",
@@ -12227,9 +12585,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 12,
-        "y" : 336
+        "y" : 361
       },
-      "id" : 123
+      "id" : 128
     }, {
       "type" : "timeseries",
       "title" : "Küme olayları (pod başına, saatlik)",
@@ -12318,9 +12676,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 0,
-        "y" : 344
+        "y" : 369
       },
-      "id" : 124
+      "id" : 129
     }, {
       "type" : "stat",
       "title" : "Değerlendirme durumu kipi",
@@ -12404,9 +12762,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 12,
-        "y" : 344
+        "y" : 369
       },
-      "id" : 125
+      "id" : 130
     }, {
       "type" : "stat",
       "title" : "Doğrulama uyuşmazlığı",
@@ -12467,9 +12825,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 16,
-        "y" : 344
+        "y" : 369
       },
-      "id" : 126
+      "id" : 131
     }, {
       "type" : "stat",
       "title" : "Son doğrulama",
@@ -12533,9 +12891,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 20,
-        "y" : 344
+        "y" : 369
       },
-      "id" : 127
+      "id" : 132
     }, {
       "type" : "stat",
       "title" : "Bekleyen durum yazımı",
@@ -12599,9 +12957,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 0,
-        "y" : 352
+        "y" : 377
       },
-      "id" : 128
+      "id" : 133
     }, {
       "type" : "stat",
       "title" : "Durum yazma hatası (24 sa)",
@@ -12665,9 +13023,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 4,
-        "y" : 352
+        "y" : 377
       },
-      "id" : 129
+      "id" : 134
     }, {
       "type" : "stat",
       "title" : "Kurum ölçülerini yayan pod",
@@ -12728,9 +13086,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 8,
-        "y" : 352
+        "y" : 377
       },
-      "id" : 130
+      "id" : 135
     }, {
       "type" : "timeseries",
       "title" : "Doğrulama uyuşmazlığı (tür)",
@@ -12797,9 +13155,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 12,
-        "y" : 352
+        "y" : 377
       },
-      "id" : 131
+      "id" : 136
     }, {
       "type" : "timeseries",
       "title" : "Kurum ölçüleri ve durum kaydı (pod başına)",
@@ -12877,9 +13235,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 0,
-        "y" : 360
+        "y" : 385
       },
-      "id" : 132
+      "id" : 137
     }, {
       "type" : "stat",
       "title" : "Bekleyen kontrol işi",
@@ -12942,9 +13300,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 12,
-        "y" : 360
+        "y" : 385
       },
-      "id" : 133
+      "id" : 138
     }, {
       "type" : "stat",
       "title" : "En eski bekleyen iş",
@@ -13008,9 +13366,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 16,
-        "y" : 360
+        "y" : 385
       },
-      "id" : 134
+      "id" : 139
     }, {
       "type" : "stat",
       "title" : "En eski değerlendirilmeyen sonuç",
@@ -13074,9 +13432,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 20,
-        "y" : 360
+        "y" : 385
       },
-      "id" : 135
+      "id" : 140
     }, {
       "type" : "stat",
       "title" : "Kontrol yuvası doluluğu",
@@ -13140,9 +13498,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 0,
-        "y" : 368
+        "y" : 393
       },
-      "id" : 136
+      "id" : 141
     }, {
       "type" : "stat",
       "title" : "Sahiplenme gecikmesi p95",
@@ -13206,9 +13564,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 4,
-        "y" : 368
+        "y" : 393
       },
-      "id" : 137
+      "id" : 142
     }, {
       "type" : "stat",
       "title" : "Kayıp kontrol işi (24 sa)",
@@ -13272,9 +13630,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 8,
-        "y" : 368
+        "y" : 393
       },
-      "id" : 138
+      "id" : 143
     }, {
       "type" : "timeseries",
       "title" : "Kontrol kuyruğu (tür ve durum)",
@@ -13341,9 +13699,9 @@
         "h" : 8,
         "w" : 8,
         "x" : 12,
-        "y" : 368
+        "y" : 393
       },
-      "id" : 139
+      "id" : 144
     }, {
       "type" : "timeseries",
       "title" : "Kontrol gecikmesi",
@@ -13421,9 +13779,9 @@
         "h" : 8,
         "w" : 8,
         "x" : 0,
-        "y" : 376
+        "y" : 401
       },
-      "id" : 140
+      "id" : 145
     }, {
       "type" : "timeseries",
       "title" : "Kontrol işçileri (pod başına, 5 dk)",
@@ -13501,9 +13859,9 @@
         "h" : 8,
         "w" : 8,
         "x" : 8,
-        "y" : 376
+        "y" : 401
       },
-      "id" : 141
+      "id" : 146
     }, {
       "type" : "stat",
       "title" : "Bekleyen sertifika parçası",
@@ -13566,9 +13924,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 16,
-        "y" : 376
+        "y" : 401
       },
-      "id" : 142
+      "id" : 147
     }, {
       "type" : "stat",
       "title" : "Parçalı tur ilerlemesi",
@@ -13626,9 +13984,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 20,
-        "y" : 376
+        "y" : 401
       },
-      "id" : 143
+      "id" : 148
     }, {
       "type" : "stat",
       "title" : "Son saatlik sertifika taraması",
@@ -13692,9 +14050,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 0,
-        "y" : 384
+        "y" : 409
       },
-      "id" : 144
+      "id" : 149
     }, {
       "type" : "stat",
       "title" : "Devralınan parça (24 sa)",
@@ -13758,9 +14116,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 4,
-        "y" : 384
+        "y" : 409
       },
-      "id" : 145
+      "id" : 150
     }, {
       "type" : "stat",
       "title" : "İkinci görüş (24 sa)",
@@ -13821,9 +14179,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 8,
-        "y" : 384
+        "y" : 409
       },
-      "id" : 146
+      "id" : 151
     }, {
       "type" : "stat",
       "title" : "Geç tamamlanan parça (24 sa)",
@@ -13887,9 +14245,9 @@
         "h" : 4,
         "w" : 4,
         "x" : 12,
-        "y" : 384
+        "y" : 409
       },
-      "id" : 147
+      "id" : 152
     }, {
       "type" : "timeseries",
       "title" : "Parçalı tur parçaları (durum)",
@@ -13956,9 +14314,9 @@
         "h" : 8,
         "w" : 8,
         "x" : 16,
-        "y" : 384
+        "y" : 409
       },
-      "id" : 148
+      "id" : 153
     }, {
       "type" : "timeseries",
       "title" : "Sertifika taraması süresi (tür, kip)",
@@ -14025,9 +14383,9 @@
         "h" : 8,
         "w" : 8,
         "x" : 0,
-        "y" : 392
+        "y" : 417
       },
-      "id" : 149
+      "id" : 154
     }, {
       "type" : "timeseries",
       "title" : "Parça işçileri (pod başına, 1 sa)",
@@ -14094,9 +14452,9 @@
         "h" : 8,
         "w" : 8,
         "x" : 8,
-        "y" : 392
+        "y" : 417
       },
-      "id" : 150
+      "id" : 155
     } ]
   }, {
     "type" : "row",
@@ -14106,9 +14464,9 @@
       "h" : 1,
       "w" : 24,
       "x" : 0,
-      "y" : 400
+      "y" : 425
     },
-    "id" : 151,
+    "id" : 156,
     "panels" : [ {
       "type" : "timeseries",
       "title" : "HTTP istek hızı",
@@ -14175,9 +14533,9 @@
         "h" : 8,
         "w" : 8,
         "x" : 0,
-        "y" : 401
+        "y" : 426
       },
-      "id" : 152
+      "id" : 157
     }, {
       "type" : "timeseries",
       "title" : "API gecikmesi (p50 / p95 / p99)",
@@ -14266,9 +14624,9 @@
         "h" : 8,
         "w" : 8,
         "x" : 8,
-        "y" : 401
+        "y" : 426
       },
-      "id" : 153
+      "id" : 158
     }, {
       "type" : "stat",
       "title" : "5xx oranı (5 dk)",
@@ -14333,9 +14691,9 @@
         "h" : 8,
         "w" : 4,
         "x" : 16,
-        "y" : 401
+        "y" : 426
       },
-      "id" : 154
+      "id" : 159
     }, {
       "type" : "stat",
       "title" : "≤ 500 ms API isteği",
@@ -14400,9 +14758,9 @@
         "h" : 8,
         "w" : 4,
         "x" : 20,
-        "y" : 401
+        "y" : 426
       },
-      "id" : 155
+      "id" : 160
     }, {
       "type" : "timeseries",
       "title" : "En yoğun uçlar",
@@ -14469,9 +14827,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 0,
-        "y" : 409
+        "y" : 434
       },
-      "id" : 156
+      "id" : 161
     }, {
       "type" : "timeseries",
       "title" : "En yavaş uçlar (ortalama)",
@@ -14538,9 +14896,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 12,
-        "y" : 409
+        "y" : 434
       },
-      "id" : 157
+      "id" : 162
     }, {
       "type" : "timeseries",
       "title" : "JVM bellek (heap)",
@@ -14618,9 +14976,9 @@
         "h" : 8,
         "w" : 8,
         "x" : 0,
-        "y" : 417
+        "y" : 442
       },
-      "id" : 158
+      "id" : 163
     }, {
       "type" : "timeseries",
       "title" : "JVM bellek (non-heap)",
@@ -14687,9 +15045,9 @@
         "h" : 8,
         "w" : 8,
         "x" : 8,
-        "y" : 417
+        "y" : 442
       },
-      "id" : 159
+      "id" : 164
     }, {
       "type" : "timeseries",
       "title" : "GC duraklaması",
@@ -14756,9 +15114,9 @@
         "h" : 8,
         "w" : 8,
         "x" : 16,
-        "y" : 417
+        "y" : 442
       },
-      "id" : 160
+      "id" : 165
     }, {
       "type" : "timeseries",
       "title" : "CPU",
@@ -14836,9 +15194,9 @@
         "h" : 8,
         "w" : 8,
         "x" : 0,
-        "y" : 425
+        "y" : 450
       },
-      "id" : 161
+      "id" : 166
     }, {
       "type" : "timeseries",
       "title" : "İş parçacıkları",
@@ -14905,9 +15263,9 @@
         "h" : 8,
         "w" : 8,
         "x" : 8,
-        "y" : 425
+        "y" : 450
       },
-      "id" : 162
+      "id" : 167
     }, {
       "type" : "timeseries",
       "title" : "Günlük uyarı / hata hızı",
@@ -14974,9 +15332,9 @@
         "h" : 8,
         "w" : 8,
         "x" : 16,
-        "y" : 425
+        "y" : 450
       },
-      "id" : 163
+      "id" : 168
     }, {
       "type" : "timeseries",
       "title" : "Veritabanı bağlantı havuzu",
@@ -15076,9 +15434,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 0,
-        "y" : 433
+        "y" : 458
       },
-      "id" : 164
+      "id" : 169
     }, {
       "type" : "timeseries",
       "title" : "Bağlantı alma süresi",
@@ -15156,9 +15514,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 12,
-        "y" : 433
+        "y" : 458
       },
-      "id" : 165
+      "id" : 170
     }, {
       "type" : "timeseries",
       "title" : "Kontrol iş havuzu",
@@ -15247,9 +15605,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 0,
-        "y" : 441
+        "y" : 466
       },
-      "id" : 166
+      "id" : 171
     }, {
       "type" : "timeseries",
       "title" : "Sentetik (k6) koşucu",
@@ -15349,9 +15707,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 12,
-        "y" : 441
+        "y" : 466
       },
-      "id" : 167
+      "id" : 172
     }, {
       "type" : "timeseries",
       "title" : "Önbellek isabet oranı",
@@ -15418,9 +15776,9 @@
         "h" : 8,
         "w" : 12,
         "x" : 0,
-        "y" : 449
+        "y" : 474
       },
-      "id" : 168
+      "id" : 173
     } ]
   } ],
   "refresh" : "1m",
@@ -15694,6 +16052,6 @@
   "timezone" : "browser",
   "title" : "SiteMonitor — Uçtan uca izleme",
   "uid" : "sitemonitor-overview",
-  "version" : 20,
+  "version" : 21,
   "weekStart" : "monday"
 }

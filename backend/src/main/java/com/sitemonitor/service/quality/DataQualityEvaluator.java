@@ -67,9 +67,22 @@ public final class DataQualityEvaluator {
     public record Finding(DataQualityRule rule, String kind, String type, long id, String name, String target,
                           Long teamId, boolean manual, Map<String, Object> detail) {}
 
-    /** Bir kova: takım (ya da Sahipsiz = {@code teamId null}) — kural sayaçları, bulgular, incelenen öğe sayısı. */
+    /**
+     * Danışma bulgusu (Öneri 13) — {@link Finding} ile aynı biçim, ama kuralı {@link DataQualityAdvisory}: puana girmez.
+     */
+    public record AdvisoryFinding(DataQualityAdvisory advisory, String kind, String type, long id, String name,
+                                  String target, Long teamId, boolean manual, Map<String, Object> detail) {}
+
+    /** Kovada bir danışma denetiminin sonucu: uygun / bulgulu öğe sayısı + bulgular (ad sırası). */
+    public record Advice(int eligible, int failing, List<AdvisoryFinding> findings) {}
+
+    /**
+     * Bir kova: takım (ya da Sahipsiz = {@code teamId null}) — kural sayaçları, bulgular, incelenen öğe sayısı.
+     * {@code advisories}: danışma denetimleri (puan / bulgu sayısı / görüntü bunları HİÇ okumaz).
+     */
     public record Bucket(Long teamId, String teamName, Map<DataQualityRule, Count> counts,
-                         Map<DataQualityRule, List<Finding>> findings, int items) {
+                         Map<DataQualityRule, List<Finding>> findings, int items,
+                         Map<DataQualityAdvisory, Advice> advisories) {
         public Integer score() { return DataQualityScore.score(counts); }
 
         public int findingCount() {
@@ -82,8 +95,12 @@ public final class DataQualityEvaluator {
     /** Kurum geneli not (ör. 7/24 yapılandırılmamış). */
     public record Note(String code, Map<String, Object> params) {}
 
-    /** Bütün sonuç. {@code teams}: aktif takımlar (ad sırası); {@code unassigned}: sahipsiz kova. */
-    public record Evaluation(Instant at, Bucket org, List<Bucket> teams, Bucket unassigned, List<Note> notes) {
+    /**
+     * Bütün sonuç. {@code teams}: aktif takımlar (ad sırası); {@code unassigned}: sahipsiz kova.
+     * {@code unknownAdvisories}: girdisi okunamayan danışma denetimleri (hiçbir kovada "öneri yok" sayılmaz).
+     */
+    public record Evaluation(Instant at, Bucket org, List<Bucket> teams, Bucket unassigned, List<Note> notes,
+                             java.util.Set<DataQualityAdvisory> unknownAdvisories) {
         public Bucket team(Long id) {
             for (Bucket b : teams) if (b.teamId() != null && b.teamId().equals(id)) return b;
             return null;
@@ -131,7 +148,10 @@ public final class DataQualityEvaluator {
             Item item = Item.monitor(m);
             bucket.items++;
             org.items++;
-            if (m.active()) bucket.activeItems++;
+            if (m.active()) {
+                bucket.activeItems++;
+                advise(org, bucket, DataQualityAdvisory.MON_SILENT, m.silent(), item, Map.of());
+            }
             if (m.active() && m.standalone()) {
                 ownership(org, unassigned, DataQualityRule.MON_NO_TEAM, item, owner);
                 boolean noGroup = m.groupName() == null || m.groupName().isBlank();
@@ -149,6 +169,36 @@ public final class DataQualityEvaluator {
             }
             pausedRule(org, bucket, item, !m.active(), f.pausedSince().get(m.type().historyKind + ":" + m.id()),
                     m.updatedAt(), now);
+        }
+
+        // ── Danışma girdileri (Öneri 13) ──
+        DataQualitySource.Advice adv = f.advice() == null ? DataQualitySource.Advice.unknown() : f.advice();
+        java.util.Set<DataQualityAdvisory> unknown = java.util.EnumSet.noneOf(DataQualityAdvisory.class);
+        if (adv.certGuideTeams() == null) unknown.add(DataQualityAdvisory.INV_NO_RUNBOOK);
+        if (adv.oncallTeams() == null) unknown.add(DataQualityAdvisory.TEAM_NO_ONCALL);
+        if (adv.contactLinks() == null) unknown.add(DataQualityAdvisory.TEAM_ESCALATION_PASSIVE);
+        Map<Long, Integer> tier1 = new HashMap<>();
+        for (CertificateInventory r : f.inventory()) {
+            if (r.getId() == null || Boolean.FALSE.equals(r.getActive()) || r.getTier() == null) continue;
+            if (r.getTier() == 1) {
+                if (r.getTeamId() != null) tier1.merge(r.getTeamId(), 1, Integer::sum);
+                if (r.getUgTeamId() != null && !r.getUgTeamId().equals(r.getTeamId())) tier1.merge(r.getUgTeamId(), 1, Integer::sum);
+            }
+            if (adv.certGuideTeams() != null && r.getTier() <= 2 && ownerProblem(r.getTeamId(), teamsById) == null) {
+                boolean guide = adv.certGuideTeams().contains(r.getTeamId())
+                        || (r.getUgTeamId() != null && adv.certGuideTeams().contains(r.getUgTeamId()));
+                advise(org, teams.get(r.getTeamId()), DataQualityAdvisory.INV_NO_RUNBOOK, !guide, Item.inventory(r),
+                        guide ? Map.of() : Map.of("tier", r.getTier()));
+            }
+        }
+        Map<Long, int[]> links = new HashMap<>();   // takım → [pasif, silinmiş, bağlı toplam]
+        if (adv.contactLinks() != null) {
+            for (DataQualitySource.ContactLink c : adv.contactLinks()) {
+                int[] a = links.computeIfAbsent(c.teamId(), k -> new int[3]);
+                a[2]++;
+                if (!c.userExists()) a[1]++;
+                else if (!c.userActive()) a[0]++;
+            }
         }
 
         // ── Takımlar ──
@@ -178,6 +228,22 @@ public final class DataQualityEvaluator {
                 count(org, bucket, DataQualityRule.TEAM_NO_ESCALATION, !missing.isEmpty(), item,
                         missing.isEmpty() ? Map.of() : Map.of("missing", List.copyOf(missing)));
             }
+            Integer critical = tier1.get(t.id());
+            if (adv.oncallTeams() != null && critical != null) {
+                boolean on = adv.oncallTeams().contains(t.id());
+                advise(org, bucket, DataQualityAdvisory.TEAM_NO_ONCALL, !on, item,
+                        on ? Map.of() : Map.of("tier1", critical));
+            }
+            int[] l = links.get(t.id());
+            if (adv.contactLinks() != null && l != null) {
+                boolean bad = l[0] + l[1] > 0;
+                Map<String, Object> d = new LinkedHashMap<>();
+                if (bad) {
+                    d.put("passive", l[0]);
+                    d.put("deleted", l[1]);
+                }
+                advise(org, bucket, DataQualityAdvisory.TEAM_ESCALATION_PASSIVE, bad, item, d);
+            }
         }
 
         List<Note> notes = new ArrayList<>();
@@ -193,7 +259,7 @@ public final class DataQualityEvaluator {
         List<Bucket> teamBuckets = new ArrayList<>();
         for (Acc a : teams.values()) teamBuckets.add(a.freeze());
         return new Evaluation(now, org.freeze(), Collections.unmodifiableList(teamBuckets), unassigned.freeze(),
-                List.copyOf(notes));
+                List.copyOf(notes), Collections.unmodifiableSet(unknown));
     }
 
     private static void inventoryRules(Facts f, CertificateInventory r, Item item, Acc org, Acc bucket) {
@@ -257,6 +323,13 @@ public final class DataQualityEvaluator {
         boolean failing = problem != null;
         org.add(rule, failing, item, Map.of("reason", problem == null ? "" : problem));
         if (failing) unassigned.add(rule, true, item, Map.of("reason", problem));
+    }
+
+    /** Danışma denetimi: kurum kovasına her zaman, öğenin kovasına (varsa) — puan sayaçlarına DOKUNMAZ. */
+    private static void advise(Acc org, Acc bucket, DataQualityAdvisory advisory, boolean failing, Item item,
+                               Map<String, Object> detail) {
+        org.advise(advisory, failing, item, detail);
+        if (bucket != null) bucket.advise(advisory, failing, item, detail);
     }
 
     private static void count(Acc org, Acc bucket, DataQualityRule rule, boolean failing, Item item,
@@ -339,6 +412,8 @@ public final class DataQualityEvaluator {
         final String teamName;
         final Map<DataQualityRule, int[]> counts = new EnumMap<>(DataQualityRule.class);
         final Map<DataQualityRule, List<Finding>> findings = new EnumMap<>(DataQualityRule.class);
+        final Map<DataQualityAdvisory, int[]> advCounts = new EnumMap<>(DataQualityAdvisory.class);
+        final Map<DataQualityAdvisory, List<AdvisoryFinding>> advFindings = new EnumMap<>(DataQualityAdvisory.class);
         int items;
         int activeItems;
 
@@ -359,6 +434,17 @@ public final class DataQualityEvaluator {
                     Collections.unmodifiableMap(facts)));
         }
 
+        void advise(DataQualityAdvisory advisory, boolean failing, Item it, Map<String, Object> detail) {
+            int[] c = advCounts.computeIfAbsent(advisory, k -> new int[2]);
+            c[0]++;
+            if (!failing) return;
+            c[1]++;
+            Map<String, Object> facts = new LinkedHashMap<>();
+            if (detail != null) detail.forEach((k, v) -> { if (k != null && v != null) facts.put(k, v); });
+            advFindings.computeIfAbsent(advisory, k -> new ArrayList<>()).add(new AdvisoryFinding(advisory, it.kind(),
+                    it.type(), it.id(), it.name(), it.target(), it.teamId(), it.manual(), Collections.unmodifiableMap(facts)));
+        }
+
         Bucket freeze() {
             Map<DataQualityRule, Count> c = new EnumMap<>(DataQualityRule.class);
             counts.forEach((k, v) -> c.put(k, new Count(v[0], v[1])));
@@ -368,7 +454,15 @@ public final class DataQualityEvaluator {
                         .thenComparingLong(Finding::id));
                 fz.put(k, List.copyOf(v));
             });
-            return new Bucket(teamId, teamName, Collections.unmodifiableMap(c), Collections.unmodifiableMap(fz), items);
+            Map<DataQualityAdvisory, Advice> adv = new EnumMap<>(DataQualityAdvisory.class);
+            advCounts.forEach((k, v) -> {
+                List<AdvisoryFinding> list = new ArrayList<>(advFindings.getOrDefault(k, List.of()));
+                list.sort(Comparator.comparing((AdvisoryFinding x) -> x.name() == null ? "" : x.name().toLowerCase(Locale.ROOT))
+                        .thenComparingLong(AdvisoryFinding::id));
+                adv.put(k, new Advice(v[0], v[1], List.copyOf(list)));
+            });
+            return new Bucket(teamId, teamName, Collections.unmodifiableMap(c), Collections.unmodifiableMap(fz), items,
+                    Collections.unmodifiableMap(adv));
         }
     }
 }

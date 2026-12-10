@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity, AlertOctagon, CheckCircle2, ChevronDown, Clock, CloudLightning, Crosshair, ExternalLink, Flame, Gauge,
-  Lightbulb, ListFilter, MoonStar, RefreshCcw, Timer, Users, VolumeX, Wrench,
+  FlaskConical, History, Lightbulb, ListFilter, MoonStar, RefreshCcw, Timer, Users, VolumeX, Wrench,
 } from 'lucide-react'
 import { api, formatDate } from '../../../api/client'
 import { formatPercent } from '../../../i18n/dateLocale.js'
@@ -14,6 +14,10 @@ import StatusBlock from '../../ui/StatusBlock.jsx'
 import TeamBadge from '../../ui/TeamBadge.jsx'
 import { LoadingBlock } from '../../ui/Progress.jsx'
 import NoiseSlotSheet from './NoiseSlotSheet.jsx'
+import NoiseBacktestDialog from './NoiseBacktestDialog.jsx'
+import { usePermissions } from '../../../contexts/PermissionsProvider.jsx'
+import { useLanguage } from '../../../i18n/index.jsx'
+import { appliedView, canBacktest, monitoringReadDenied, signedPct } from './noiseBacktestModel.js'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/shadcn/card'
@@ -141,6 +145,11 @@ function SourceRow({ r, rank, t, onPickDomain }) {
 function SuggestionCard({ s, t, onPickDomain }) {
   const params = suggestionParams(s)
   const actionKind = s.action?.kind || 'open_alerts'
+  const perm = usePermissions()
+  const { lang } = useLanguage()
+  const [btOpen, setBtOpen] = useState(false)
+  const showBacktest = canBacktest(s) && !monitoringReadDenied(perm)
+  const applied = appliedView(s)
   return (
     <Item variant="outline" size="sm" data-slot="noise-suggestion" data-code={s.code} data-severity={s.severity} className="min-w-0 flex-col flex-nowrap items-stretch gap-2">
       <ItemContent className="min-w-0 gap-1">
@@ -148,22 +157,55 @@ function SuggestionCard({ s, t, onPickDomain }) {
           <Lightbulb size={14} aria-hidden="true" className="shrink-0 text-amber-600 dark:text-amber-400" />
           <span className="min-w-0">{t(s.title_key ? s.title_key + '.title' : 'noise.sug.' + s.code + '.title')}</span>
         </ItemTitle>
-        <ItemDescription className="min-w-0 text-[0.84em] leading-snug text-pretty break-words">{t('noise.sug.' + s.code + '.body', ...params)}</ItemDescription>
+        <ItemDescription className="min-w-0 line-clamp-none text-[0.84em] leading-snug text-pretty break-words">{t('noise.sug.' + s.code + '.body', ...params)}</ItemDescription>
         {(s.target || s.team_id != null || s.type) && (
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.8em] text-muted-foreground">
-            {s.target && <span className="min-w-0 truncate font-semibold text-foreground">{s.target}</span>}
+            {s.target && <span className="min-w-0 font-semibold text-foreground [overflow-wrap:anywhere]" data-slot="noise-suggestion-target">{s.target}</span>}
             {s.type && <span className={MONO}>{s.type}</span>}
-            {s.team_id != null && <TeamBadge teamId={s.team_id} teamName={s.team_name} size={11} />}
+            {s.team_id != null && <TeamBadge teamId={s.team_id} teamName={s.team_name} size={11} wrap />}
           </div>
         )}
+        {applied && <AppliedNote a={applied} t={t} lang={lang} />}
       </ItemContent>
-      <ItemActions className="justify-end">
+      <ItemActions className="flex-wrap justify-end gap-2">
+        {showBacktest && (
+          <Button type="button" variant="outline" size="sm" className={cn(TOUCH_BTN, 'w-full sm:w-auto')} data-slot="noise-suggestion-backtest"
+            onClick={() => setBtOpen(true)}>
+            <FlaskConical aria-hidden="true" />{t('noise.bt.open')}
+          </Button>
+        )}
         <Button type="button" variant="secondary" size="sm" className={cn(TOUCH_BTN, 'w-full sm:w-auto')} data-slot="noise-suggestion-action" data-kind={actionKind}
           onClick={() => runSuggestionAction(s, { onPickDomain })}>
           {actionKind === 'open_settings' ? <Wrench aria-hidden="true" /> : <ExternalLink aria-hidden="true" />}{t('noise.sug.action.' + actionKind)}
         </Button>
       </ItemActions>
+      {showBacktest && btOpen && <NoiseBacktestDialog open={btOpen} onOpenChange={setBtOpen} suggestion={s} />}
     </Item>
+  )
+}
+
+/**
+ * Önerinin "uygulandı" bilgisi (R3 Öneri 8): öneri penceresinde izlemede yapılandırma değişikliği olduysa önce / sonra eşit
+ * sürede alarm sayısı. Yüzde yalnız sunucu verdiyse ("henüz erken" yüzdesiz); okunamaz ayrı söylenir.
+ */
+function AppliedNote({ a, t, lang }) {
+  if (a.state === 'unavailable') {
+    return <p className="text-[0.8em] text-muted-foreground" data-slot="noise-applied" data-state="unavailable">{t('noise.applied.unavailable')}</p>
+  }
+  const when = formatDate(a.at)
+  return (
+    <div className="flex min-w-0 flex-col gap-1" data-slot="noise-applied" data-state={a.state} data-tone={a.tone}>
+      <Badge variant={a.state === 'measured' ? (a.tone === 'better' ? 'secondary' : a.tone === 'worse' ? 'warning' : 'outline') : 'outline'}
+        className="w-fit max-w-full overflow-visible rounded-md whitespace-normal" data-slot="noise-applied-badge">
+        <History aria-hidden="true" />
+        {a.state === 'measured' ? t('noise.applied.measured', signedPct(a.pct, lang)) : t('noise.applied.early')}
+      </Badge>
+      <span className="min-w-0 text-[0.8em] text-muted-foreground [overflow-wrap:anywhere]" data-slot="noise-applied-detail">
+        {a.before != null && a.after != null && a.windowHours != null
+          ? t('noise.applied.detail', when, a.windowHours, a.before, a.after)
+          : t('noise.applied.detailShort', when)}
+      </span>
+    </div>
   )
 }
 

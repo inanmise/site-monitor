@@ -164,6 +164,7 @@ function inventoryLink(item) {
 function teamLink(rule, item) {
   switch (rule) {
     case 'TEAM_NO_ESCALATION':
+    case 'TEAM_ESCALATION_PASSIVE':
       return { tab: 'admin', params: { g_tab: 'contacts', g_team: String(item.id) } }
     default:
       return { tab: 'admin', params: { g_tab: 'teams', g_q: String(item.name || '') } }
@@ -178,10 +179,14 @@ function teamLink(rule, item) {
  *  - izleme: türün sayfasında detay penceresi (`?tab=<tür>&monitor=<id>`, 7/24 Kapsamı'nın `openTargetOf`'u);
  *  - takım: Yönetim → Takımlar (ad süzgeçli) ya da Eskalasyon Kişileri (takım süzgeçli).
  */
-export function linkFor(rule, item) {
+export function linkFor(rule, item, ctx = {}) {
   if (!item) return null
   if (item.kind === 'team') return item.id == null ? null : teamLink(rule, item)
   if (item.kind === 'inventory') {
+    // Öneri 13: kılavuz takımda yazılır — Takımlar ekranı (takım adı süzgeçli); adı bilinmiyorsa bağlantı yok
+    if (rule === 'INV_NO_RUNBOOK') {
+      return ctx.teamName ? { tab: 'admin', params: { g_tab: 'teams', g_q: String(ctx.teamName) } } : null
+    }
     if (!item.name) return null
     if (rule === 'NOC_CRITICAL_UNCOVERED') return openTargetOf({ type: 'SSL', name: item.name }, { action: DEEP_OPEN.NOC })
     if (rule === 'INV_CHECK_FAILING') return openTargetOf({ type: 'SSL', name: item.name })
@@ -220,6 +225,13 @@ export function factText(rule, facts = {}) {
     case 'TEAM_NO_ESCALATION':
       return Array.isArray(f.missing) && f.missing.length
         ? { key: f.missing.length > 1 ? 'dq.fact.escalationBoth' : 'dq.fact.escalationHigh', args: [] } : null
+    case 'INV_NO_RUNBOOK':
+      return f.tier != null ? { key: 'dq.fact.tier', args: [f.tier] } : null
+    case 'TEAM_NO_ONCALL':
+      return hasScore(f.tier1) ? { key: 'dq.fact.tier1', args: [f.tier1] } : null
+    case 'TEAM_ESCALATION_PASSIVE':
+      return hasScore(f.passive) || hasScore(f.deleted)
+        ? { key: 'dq.fact.escPassive', args: [f.passive ?? 0, f.deleted ?? 0] } : null
     default:
       return null
   }
@@ -245,4 +257,23 @@ export function trendRows(trend) {
   return (Array.isArray(trend) ? trend : [])
     .filter((p) => p && typeof p.day === 'string' && hasScore(p.score))
     .map((p) => ({ day: p.day, label: `${p.day.slice(8, 10)}.${p.day.slice(5, 7)}`, score: p.score }))
+}
+
+/**
+ * Öneri 13 — yanıtın `advisories` dizisi → gösterim grupları. Bilinmeyen (`unknown: true`) ayrı tutulur ve ASLA temiz
+ * sayılmaz; temiz (bulgusuz, bilinen) denetimler yalnız sayılır. Eski sunucu (alan yok) → `null` (bölüm çizilmez).
+ * @returns {{ failing: object[], unknown: object[], clean: number } | null}
+ */
+export function advisoryGroups(advisories) {
+  if (!Array.isArray(advisories)) return null
+  const failing = []
+  const unknown = []
+  let clean = 0
+  for (const a of advisories) {
+    if (!a || typeof a.code !== 'string') continue
+    if (a.unknown === true) { unknown.push(a); continue }
+    if (Number(a.failing) > 0) failing.push(a)
+    else if (Number(a.eligible) > 0) clean++
+  }
+  return { failing, unknown, clean }
 }

@@ -22,6 +22,18 @@ export const DATA_QUALITY_RULES = [
   'TEAM_NO_ESCALATION',
 ]
 
+/**
+ * DANIŞMA denetimleri (Öneri 13, 2026-12-10) — backend `service/quality/DataQualityAdvisory` ile SIRA DAHİL aynı (kapı:
+ * `DataQualityRuleI18nGateTest.frontendAdvisoryListMatches`). PUANA GİRMEZ: yanıtta ayrı `advisories` alanında gelir,
+ * düzeltme listesinde ayrı "Öneriler" grubunda gösterilir. Metinler kurallarla aynı ad alanında (`dq.rule.<KOD>.*`).
+ */
+export const DATA_QUALITY_ADVISORIES = [
+  'MON_SILENT',
+  'INV_NO_RUNBOOK',
+  'TEAM_NO_ONCALL',
+  'TEAM_ESCALATION_PASSIVE',
+]
+
 /** Bantlar (backend `DataQualityScore.Band`) — iyiden kötüye; `NO_DATA` puanı olmayan takım. */
 export const DATA_QUALITY_BANDS = ['EXCELLENT', 'GOOD', 'NEEDS_ATTENTION', 'POOR', 'NO_DATA']
 

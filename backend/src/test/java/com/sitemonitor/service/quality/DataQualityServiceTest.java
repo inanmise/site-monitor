@@ -260,4 +260,54 @@ class DataQualityServiceTest {
         verify(source, times(1)).load(any());
         assertThat(new TeamFact(1, "x", true, true, true, true, false, false).name()).isEqualTo("x");
     }
+
+    @Test
+    @DisplayName("Öneri 13: danışma bulguları AYRI alanda (advisories, advisory:true, puan/ağırlık/önem yok); puan alanları değişmez")
+    void advisoriesAreSeparate() {
+        // core.example.com (takım 2, katman 2, kılavuzsuz) → INV_NO_RUNBOOK
+        fx.oncallTeams = null;                // okunamadı → bilinmiyor
+        Viewer v = viewer(false, false, Set.of(2L), Set.of(2L));
+        Map<String, Object> d = service.teamDetail(v, "2", false);
+        List<Map<String, Object>> adv = (List<Map<String, Object>>) d.get("advisories");
+        Map<String, Object> runbook = adv.stream().filter(m -> "INV_NO_RUNBOOK".equals(m.get("code"))).findFirst().orElseThrow();
+        assertThat(runbook).containsEntry("advisory", true).containsEntry("scope", "INVENTORY")
+                .doesNotContainKeys("points", "weight", "severity", "health");
+        assertThat(runbook.get("failing")).isEqualTo(1);
+        List<Map<String, Object>> items = (List<Map<String, Object>>) runbook.get("items");
+        assertThat(items).singleElement().satisfies(it -> {
+            assertThat(it).containsEntry("kind", "inventory").containsEntry("can_edit", true);
+            assertThat((Map<String, Object>) it.get("facts")).containsEntry("tier", 2);
+        });
+        Map<String, Object> oncall = adv.stream().filter(m -> "TEAM_NO_ONCALL".equals(m.get("code"))).findFirst().orElseThrow();
+        assertThat(oncall).containsEntry("unknown", true).doesNotContainKey("failing");
+        // kural satırlarında danışma kodu yok
+        assertThat((List<Map<String, Object>>) d.get("rules")).extracting(m -> m.get("code"))
+                .doesNotContainAnyElementsOf(DataQualityAdvisory.CODES);
+        Map<String, Object> s = service.summary(v, false);
+        assertThat((List<Map<String, Object>>) s.get("advisory_catalog")).extracting(m -> m.get("code"))
+                .containsExactlyElementsOf(DataQualityAdvisory.CODES);
+        Map<String, Object> team = ((List<Map<String, Object>>) s.get("teams")).get(0);
+        assertThat(team.get("advisory_count")).isEqualTo(1);
+        Map<String, Object> org = (Map<String, Object>) s.get("org");
+        assertThat((List<Map<String, Object>>) org.get("advisories")).extracting(m -> m.get("code")).contains("INV_NO_RUNBOOK");
+        assertThat((List<Map<String, Object>>) org.get("advisories")).filteredOn(m -> "TEAM_NO_ONCALL".equals(m.get("code")))
+                .singleElement().satisfies(m -> assertThat(m).containsEntry("unknown", true));
+    }
+
+    @Test
+    @DisplayName("Öneri 13: danışma bulgusu puanı, bulgu sayısını ve özeti değiştirmez")
+    void advisoriesDoNotTouchScoreOrDigest() {
+        Viewer v = viewer(true, true, Set.of(1L, 2L, 3L), Set.of());
+        Map<String, Object> before = service.summary(v, false);
+        DataQualityService.Digest d1 = service.digest();
+        fx.certGuideTeams.addAll(List.of(1L, 2L, 3L));
+        clock.advanceMs(120_000);
+        Map<String, Object> after = service.summary(v, false);
+        DataQualityService.Digest d2 = service.digest();
+        assertThat(((Map<String, Object>) after.get("org")).get("score")).isEqualTo(((Map<String, Object>) before.get("org")).get("score"));
+        assertThat(((Map<String, Object>) after.get("org")).get("findings")).isEqualTo(((Map<String, Object>) before.get("org")).get("findings"));
+        assertThat(d2.orgScore()).isEqualTo(d1.orgScore());
+        assertThat(d2.teams()).isEqualTo(d1.teams());
+        assertThat(d2.costliest()).isEqualTo(d1.costliest());
+    }
 }

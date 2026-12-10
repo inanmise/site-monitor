@@ -1,5 +1,6 @@
-import { useCallback, useMemo, useState } from 'react'
-import { Building2, Check, LayoutGrid, Palette, Pencil, Plus, RadioTower, RefreshCw, RotateCcw, Tv, Users } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Building2, Check, Filter, LayoutGrid, Palette, Pencil, Plus, RadioTower, RefreshCw, RotateCcw, Tv, Users } from 'lucide-react'
+import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
 import { useUserPrefs } from '../../hooks/useUserPrefs.js'
 import { useUrlQuerySync, readUrlParam } from '../../hooks/useUrlQuerySync.js'
@@ -15,8 +16,10 @@ import { Button } from '@/components/shadcn/button'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/shadcn/item'
 import {
   CHANNEL_REPORTS, MAX_WIDGETS, NOC_CONSOLE, NOC_PRESET, ONCALL_ROUTINES, STAT_PRESET, addWidget, addableTypes, catalogEntry, effectiveLayout, moveWidget, moveWidgetTo,
-  presetLayout, removeWidget, resizeWidget, setWidgetStyle, toDoc, typeVisible, visibleWidgets,
+  presetLayout, removeWidget, resizeWidget, scopeCaps, scopeLost, setWidgetScope, setWidgetStyle, toDoc, typeVisible, visibleWidgets, widgetScope,
 } from './myDashModel.js'
+import { scopeChipsOf, scopeTeamOptions } from './scopeLabels.js'
+import ScopeDialog from './ScopeDialog.jsx'
 import { WIDGETS } from './widgets.jsx'
 import MyDashTv from './MyDashTv.jsx'
 
@@ -59,10 +62,20 @@ export default function MyDashPage({ nocConsole = false }) {
   const [overId, setOverId] = useState(null)
   const [announce, setAnnounce] = useState('')
   const [retryingPerms, setRetryingPerms] = useState(false)
+  // Kutu kapsamı (R3, 2026-12-10): düzenlenen / kapsamla eklenecek kutu
+  const [scopeEdit, setScopeEdit] = useState(null)
+  const [scopeLostShown, setScopeLostShown] = useState(false)
+  const sentRef = useRef(null)
 
   useUrlQuerySync({ md_tv: tv ? '1' : null }, { debounceMs: 0 })
 
   const list = useMemo(() => effectiveLayout(prefs.dashboard, canView), [prefs.dashboard, canView])
+  const anyScoped = useMemo(() => list.some((w) => widgetScope(w)), [list])
+  const scopeTeams = useScopeTeams(anyScoped || !!scopeEdit, scope?.monitoring_all)
+  // Eski sürüm sunucu kapsam alanını düşürdüyse (kayıttan dönen belgede kutu kapsamsız) kullanıcıya söylenir
+  useEffect(() => {
+    if (sentRef.current && scopeLost(sentRef.current, prefs.dashboard)) { setScopeLostShown(true); sentRef.current = null }
+  }, [prefs.dashboard])
   const shown = useMemo(() => visibleWidgets(list, canView), [list, canView])
   const addable = useMemo(() => addableTypes(list, canView), [list, canView])
   const isVisible = useCallback((w) => typeVisible(w.type, canView), [canView])
@@ -79,6 +92,8 @@ export default function MyDashPage({ nocConsole = false }) {
 
   const apply = (next, message) => {
     if (!canEdit) return
+    sentRef.current = next.some((w) => w.scope) ? next : null
+    setScopeLostShown(false)
     prefs.setDashboard(toDoc(next))
     if (message) setAnnounce(message)
   }
@@ -98,7 +113,30 @@ export default function MyDashPage({ nocConsole = false }) {
   }
 
   const add = (type) => {
+    // Panoda zaten olan kapsamlı tür: aynı türün kapsamlı bir kopyası — önce kapsam seçilir (R3)
+    if (list.some((w) => w.type === type) && scopeCaps(type)) { setCatalogOpen(false); setScopeEdit({ mode: 'add', type }); return }
     apply(addWidget(list, type), t('mydash.added', titleOf(type)))
+  }
+
+  const submitScope = (sc) => {
+    if (!scopeEdit) return false
+    if (scopeEdit.mode === 'add') {
+      const next = addWidget(list, scopeEdit.type, sc)
+      if (next === list) return false
+      apply(next, t('mydash.added', titleOf(scopeEdit.type)))
+    } else {
+      const w = list.find((x) => x.id === scopeEdit.id)
+      const next = setWidgetScope(list, scopeEdit.id, sc)
+      if (next === list && w) return false
+      if (w) apply(next, t(sc ? 'mydash.wscope.applied' : 'mydash.wscope.cleared', titleOf(w.type)))
+    }
+    setScopeEdit(null)
+    return true
+  }
+
+  const scopeProps = (w) => {
+    const sc = widgetScope(w)
+    return sc ? { scope: sc, scopeChips: scopeChipsOf(sc, { t, teamNames: scopeTeams.names, teamsState: scopeTeams.state }) } : {}
   }
 
   // 7/24 komuta düzeni: tek tıkla hazır yerleşim (onaylı — mevcut düzen değişir; çizilemeyen kutular korunur)
@@ -195,6 +233,12 @@ export default function MyDashPage({ nocConsole = false }) {
 
       <p className="sr-only" aria-live="polite" data-slot="mydash-announce">{announce}</p>
 
+      {scopeLostShown && (
+        <div data-slot="mydash-scope-lost" className="mb-3">
+          <AlertBanner tone="warning" className="mb-0">{t('mydash.wscope.lost')}</AlertBanner>
+        </div>
+      )}
+
       {edit && (
         <p className="mb-3 text-sm text-muted-foreground" data-slot="mydash-edit-hint">
           {coarse ? t('mydash.editHintTouch') : t('mydash.editHint')}
@@ -246,6 +290,8 @@ export default function MyDashPage({ nocConsole = false }) {
                 onStyle: (style) => apply(setWidgetStyle(list, w.id, style), t(style ? 'mydash.styleOn' : 'mydash.styleOff', titleOf(w.type))),
                 stat: w.style === 'stat',
                 dnd: dndFor(w),
+                onScope: scopeCaps(w.type) ? () => setScopeEdit({ mode: 'edit', id: w.id }) : undefined,
+                ...scopeProps(w),
               }
               return <C key={w.id} frame={frame} refreshKey={refreshKey} />
             })}
@@ -298,6 +344,7 @@ export default function MyDashPage({ nocConsole = false }) {
                   <ItemGroup className="gap-2">
                     {types.map((type) => {
                       const Icon = WIDGETS[type]?.Icon
+                      const scopedCopy = !!scopeCaps(type) && list.some((w) => w.type === type)
                       return (
                         <Item key={type} variant="outline" data-slot="mydash-catalog-item" data-type={type} className="flex-wrap">
                           {Icon && <ItemMedia variant="icon"><Icon aria-hidden="true" /></ItemMedia>}
@@ -307,8 +354,9 @@ export default function MyDashPage({ nocConsole = false }) {
                           </ItemContent>
                           <ItemActions>
                             <Button type="button" size="sm" className="pointer-coarse:h-10" onClick={() => add(type)}
-                              disabled={list.length >= MAX_WIDGETS} aria-label={t('mydash.addOne', titleOf(type))}>
-                              <Plus aria-hidden="true" /> {t('mydash.addShort')}
+                              disabled={list.length >= MAX_WIDGETS} data-scoped-copy={scopedCopy || undefined}
+                              aria-label={t(scopedCopy ? 'mydash.wscope.addCopyAria' : 'mydash.addOne', titleOf(type))}>
+                              {scopedCopy ? <Filter aria-hidden="true" /> : <Plus aria-hidden="true" />} {t(scopedCopy ? 'mydash.wscope.addCopy' : 'mydash.addShort')}
                             </Button>
                           </ItemActions>
                         </Item>
@@ -322,9 +370,51 @@ export default function MyDashPage({ nocConsole = false }) {
         </ModalShell>
       )}
 
+      {scopeEdit && (() => {
+        const w = scopeEdit.mode === 'edit' ? list.find((x) => x.id === scopeEdit.id) : null
+        const type = w ? w.type : scopeEdit.type
+        if (!type) return null
+        return (
+          <ScopeDialog type={type} title={titleOf(type)} mode={scopeEdit.mode} initial={w ? widgetScope(w) : null}
+            teamOptions={scopeTeams.options} teamsLoading={scopeTeams.state === 'loading'} teamsFailed={scopeTeams.state === 'failed'}
+            onRetryTeams={scopeTeams.retry} onSubmit={submitScope} onClose={() => setScopeEdit(null)} />
+        )
+      })()}
+
       {tv && <MyDashTv widgets={shown} refreshKey={refreshKey} onExit={() => setTv(false)}
-        permsFailed={permsUnavailable} onRetryPerms={retryPerms} />}
+        permsFailed={permsUnavailable} onRetryPerms={retryPerms} scopeOf={scopeProps} />}
     </div>
   )
 }
 
+
+/**
+ * Kapsam takım adları ve seçici seçenekleri (R3): yalnız gerektiğinde (kapsamlı kutu var ya da kapsam penceresi açık) takım
+ * dizini ve `/me` okunur — bir kez; başarısız olursa "okunamadı" + yeniden dene (çip "adı okunamayan takım" der, çıplak kimlik
+ * asla). `/me` okunamazsa seçenekler kurum geneli dizinden değil, hiç verilmez (kapsamlı kullanıcıya görmediği takım sunulmaz).
+ */
+function useScopeTeams(enabled, monitoringAll) {
+  const [st, setSt] = useState({ state: 'idle', directory: null, me: null })
+  const [nonce, setNonce] = useState(0)
+  useEffect(() => {
+    if (!enabled) return undefined
+    let alive = true
+    setSt((s) => (s.state === 'ok' ? s : { ...s, state: 'loading' }))
+    Promise.all([api.teams.directory(), monitoringAll === true ? Promise.resolve(null) : api.getMe()])
+      .then(([dir, me]) => {
+        if (!alive) return
+        const directory = dir?.success !== false && Array.isArray(dir?.data) ? dir.data : null
+        const meData = me == null ? null : (me?.success === false ? undefined : (me?.data ?? me))
+        if (!directory || meData === undefined) { setSt((s) => ({ ...s, state: 'failed' })); return }
+        setSt({ state: 'ok', directory, me: meData })
+      })
+      .catch(() => { if (alive) setSt((s) => ({ ...s, state: 'failed' })) })
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, nonce, monitoringAll])
+  return useMemo(() => {
+    const names = new Map((st.directory || []).map((x) => [Number(x.id), x.name]))
+    const options = st.state === 'ok' ? scopeTeamOptions(st.directory, st.me, monitoringAll) : []
+    return { state: st.state, names, options, retry: () => setNonce((n) => n + 1) }
+  }, [st, monitoringAll])
+}
