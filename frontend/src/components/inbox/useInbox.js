@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import { useVisibleInterval } from '../../hooks/useVisibleInterval.js'
 import { useServerPagination } from '../../hooks/useServerPagination.js'
@@ -29,9 +29,15 @@ export function useInbox(username, { open, view }) {
   const histPager = useServerPagination({ listKey: 'inbox-history', preset: 'modal', apiBase: 0 })
   const { apiPage: histApiPage, pageSize: histSize } = histPager
 
+  // Söküldükten sonra gelen yanıt durum yazmaz (2026-12-10): test ortamı kapandıktan sonra setState
+  // "window is not defined" ile işlenmemiş ret bırakıyordu; gerçek tarayıcıda da gereksiz uyarıdır.
+  const aliveRef = useRef(true)
+  useEffect(() => { aliveRef.current = true; return () => { aliveRef.current = false } }, [])
+
   const load = useCallback(async () => {
     try {
       const r = await api.me.inbox()
+      if (!aliveRef.current) return
       // Aynı içerik → aynı dizi (2026-11-06, performans): dakikalık yoklama değişmeyen listede zili / menüyü yeniden çizdirmesin
       if (r?.success && Array.isArray(r.data)) {
         setItems((prev) => replaceEqualDeep(prev, r.data)); setError(false)
@@ -40,7 +46,7 @@ export function useInbox(username, { open, view }) {
         setTasksUnreadable((prev) => (prev.length === unread.length && prev.every((k, i) => k === unread[i]) ? prev : unread))
       }
       else setError(true)
-    } catch { setError(true) }
+    } catch { if (aliveRef.current) setError(true) }
   }, [])
   useVisibleInterval(load, 60_000, true)
   useVisibleInterval(() => setTick((x) => x + 1), open ? 60_000 : 0)
