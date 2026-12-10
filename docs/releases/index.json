@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-10T19:17:11Z",
+  "generatedAt": "2026-12-10T19:50:02Z",
   "repo": "inanmise/site-monitor",
-  "count": 900,
+  "count": 901,
   "releases": [
+    {
+      "version": "20.244.0",
+      "tag": "v20.244.0",
+      "releasedAt": "2026-12-10T19:49:54Z",
+      "commit": "21e1ebcedf785a7fea3f2f7e2e4d54567d4eeac7",
+      "prevVersion": "20.243.2",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "21e1ebce",
+          "subject": "R3 pano ve analiz — Panom kutu kapsamı, değişiklik etkisi, gürültü geri-testi, veri kalitesi önerileri, Grafana takım karnesi"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.243.2",
       "tag": "v20.243.2",
