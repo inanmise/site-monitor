@@ -1818,7 +1818,7 @@ Takımların kayıtlarının ne kadar eksiksiz olduğunu 0–100 arası bir puan
 
 ### 14.39 Yönetici Özeti
 
-Kurumun ya da bir takımın geçen ayını tek sayfada özetler (`?tab=executive`): erişilebilirlik, alarm gürültüsü, yaklaşan bitişler, yenilemeler, TLS notu, kriptografik hazırlık ve veri kalitesi.
+Kurumun ya da bir takımın geçen ayını tek sayfada özetler (`?tab=executive`): erişilebilirlik, ayın kesintileri, alarm gürültüsü, yaklaşan sertifika ve alan adı kaydı bitişleri, yenilemeler, TLS notu, kriptografik hazırlık, veri kalitesi ve 12 aylık eğilim.
 
 | Öğe | İçerik |
 |---|---|
@@ -1826,6 +1826,9 @@ Kurumun ya da bir takımın geçen ayını tek sayfada özetler (`?tab=executive
 | Ay | Son 24 ay seçilebilir. Bir ay, bir sonraki ayın 1'i saat 06:00'dan sonra kesinleşir (gece toparlama işi biter). Gönderilmiş bir ay gönderildiği andaki haliyle gösterilir; "Canlı hesapla" güncel verilerle yeniden hesaplar |
 | Bölümler | Her bölüm bir karar (iyi / dikkat / kritik), kısa sayılar ve tablolar verir. Okunamayan bölüm "hesaplanamadı" der, temiz görünmez. "Ölçülen erişilebilirlik" kontrol sayısına göre ağırlıklı ölçümdür, sözleşmeli bir hizmet seviyesi değildir |
 | PDF | Özet tek tıkla PDF olarak indirilir |
+| Kesintiler ve eğilim | "Ayın kesintileri" aynı hedefin üst üste binen kesinti alarmlarını tek kesinti sayar; en uzun 10 kesinti, bağlı olay kaydı ve postmortem durumuyla listelenir. "Eğilim (12 ay)" son 12 tamamlanmış ayı gösterir: gönderilmiş ay gönderildiği kayıttan, diğerleri canlı hesaptan gelir; verisi olmayan ay "veri yok" olarak boş kalır (sıfır sayılmaz). Grafik erişilebilirlik, alarm sayısı ve MTTR arasında geçiş yapar. Bu üç bölüm okunamazsa "hesaplanamadı" der ama aylık gönderimi durdurmaz |
+| Yöneticinin notu | Kapsamı yöneten kişi (kurum: global yönetici, takım: takımı yönetebilen) o ay için en çok 2000 karakterlik bir not yazabilir (kalın ve madde işareti desteklenir). Not e-postanın, PDF'in ve ekranın en üstünde "Yöneticinin notu" başlığıyla çıkar; ay gönderildikten sonra değiştirilemez |
+| Gönderim öncesi gözden geçirme | İsteğe bağlıdır ve varsayılan kapalıdır (kurum ayarında ve her takımın ayarında ayrı anahtar). Açıkken zamanlanmış gönderim postayı göndermez; ay "gözden geçirme bekliyor" olur ve kapsamı yönetenlere "hazır, gözden geçirin" postası gider. "Onayla ve gönder" ile hemen gider; 3 gün içinde onaylanmazsa kendiliğinden gönderilir. "Şimdi gönder" gözden geçirmeyi atlar |
 | Alıcılar ve gönderim | Yöneticiler için ikinci sekme: kurum özeti ve her takım özeti için ayrı alıcı ayarı (takım müdürü, takım yöneticileri, seçilen üyeler, ek adresler). Gönderim isteğe bağlıdır ve varsayılan kapalıdır; açıksa özet her ayın ilk günü sabah gönderilir, kaçırılırsa saatlik telafi işi tamamlar. Test postası yalnız hesabınızdaki adrese gider ve aylık gönderim sayılmaz |
 
 ### 14.40 Manuel Sertifikalar

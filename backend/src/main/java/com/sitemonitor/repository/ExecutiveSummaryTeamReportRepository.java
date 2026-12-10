@@ -82,4 +82,43 @@ public interface ExecutiveSummaryTeamReportRepository extends JpaRepository<Exec
     @Transactional
     @Query("DELETE FROM ExecutiveSummaryTeamReport r WHERE (r.reportYear * 12 + r.reportMonth) < :cutoff")
     int deleteOlderThan(@Param("cutoff") int cutoff);
+
+    /**
+     * Gözden geçirmeye BIRAKMA (2026-12-10, R2): yalnız hâlâ BU talebin ({@code claimedAt}) SENDING satırı
+     * {@code AWAITING_REVIEW} olur ({@code review_state = PENDING}); özet fotoğrafı saklanır, {@code sent_at} = gözden geçirmenin
+     * başladığı an (kendiliğinden gönderim süresi buradan sayılır). Dönen: güncellenen satır (0 = talep başkasında).
+     */
+    @Modifying
+    @Transactional
+    @Query("""
+            UPDATE ExecutiveSummaryTeamReport r
+               SET r.status = 'AWAITING_REVIEW', r.reviewState = 'PENDING', r.reviewedBy = NULL, r.reviewedAt = NULL,
+                   r.recipientCount = 0, r.chunkCount = 0, r.detail = :detail, r.subject = :subject,
+                   r.summaryStatus = :summaryStatus, r.summaryJson = :summaryJson, r.sentAt = :sentAt
+             WHERE r.id = :id AND r.status = 'SENDING' AND r.claimedAt = :claimedAt
+            """)
+    int finishAwaitingReview(@Param("id") Long id, @Param("claimedAt") String claimedAt, @Param("detail") String detail,
+                             @Param("subject") String subject, @Param("summaryStatus") String summaryStatus,
+                             @Param("summaryJson") String summaryJson, @Param("sentAt") String sentAt);
+
+    /**
+     * Gözden geçirilen ayın gönderim TALEBİ (2026-12-10, R2): yalnız hâlâ okunan ({@code reviewStartedAt}) AWAITING_REVIEW
+     * satırı SENDING'e çekilir ve onay damgası yazılır — iki onay / onay + kendiliğinden gönderim yarışında yalnız biri
+     * 1 satır günceller. Deneme sayısı değişmez (gözden geçirme bir deneme değildir).
+     */
+    @Modifying
+    @Transactional
+    @Query("""
+            UPDATE ExecutiveSummaryTeamReport r
+               SET r.status = 'SENDING', r.claimedAt = :claimedAt, r.triggerKind = :triggerKind, r.actor = :actor,
+                   r.reviewState = :reviewState, r.reviewedBy = :actor, r.reviewedAt = :claimedAt,
+                   r.sendStartedClaim = NULL, r.sendTraceName = NULL
+             WHERE r.id = :id AND r.status = 'AWAITING_REVIEW' AND r.sentAt = :reviewStartedAt
+            """)
+    int claimReview(@Param("id") Long id, @Param("reviewStartedAt") String reviewStartedAt,
+                    @Param("claimedAt") String claimedAt, @Param("triggerKind") String triggerKind,
+                    @Param("actor") String actor, @Param("reviewState") String reviewState);
+
+    /** Gözden geçirme bekleyen ya da onaydan sonra gönderiliyor görünen satırlar (kendiliğinden gönderim / kurtarma turu). */
+    List<ExecutiveSummaryTeamReport> findByStatusIn(java.util.Collection<String> statuses);
 }

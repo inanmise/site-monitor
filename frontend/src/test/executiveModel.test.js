@@ -254,7 +254,7 @@ describe('takım kapsamı ve alıcı modeli (2026-10-10)', () => {
 
   it('takım formu ↔ gövde: seçili üyeler liste sırasıyla, opak kimlikler METİN, ek adresler tekil + virgüllü', () => {
     const f = teamToForm(TEAM_DETAIL)
-    expect(f).toEqual({ enabled: true, includeManager: true, includeTeamAdmins: true, userIds: ['u-201'], extra: '' })
+    expect(f).toEqual({ enabled: true, includeManager: true, includeTeamAdmins: true, userIds: ['u-201'], extra: '', reviewSupported: false, reviewEnabled: false })
     const body = teamToBody({ ...f, userIds: ['u-203', 'u-201', 'yabanci'], extra: 'a@x.com; A@X.com b@x.com' }, TEAM_DETAIL.members)
     expect(body).toEqual({ enabled: true, include_manager: true, include_team_admins: true,
       user_ids: ['u-201', 'u-203', 'yabanci'], extra_emails: 'a@x.com, b@x.com' })
@@ -263,7 +263,7 @@ describe('takım kapsamı ve alıcı modeli (2026-10-10)', () => {
     expect(teamDirty({ ...f, extra: ' ' }, TEAM_DETAIL)).toBe(false)          // boşluk değişiklik sayılmaz
     expect(teamDirty(f, null)).toBe(false)
     // varsayılanlar: alanlar yoksa müdür seçenekleri AÇIK, özet KAPALI
-    expect(teamToForm({})).toEqual({ enabled: false, includeManager: true, includeTeamAdmins: true, userIds: [], extra: '' })
+    expect(teamToForm({})).toEqual({ enabled: false, includeManager: true, includeTeamAdmins: true, userIds: [], extra: '', reviewSupported: false, reviewEnabled: false })
   })
 
   it('süzgeçler: üye ad/unvan/adres, takım adı — Türkçe büyük/küçük harf duyarsız', () => {

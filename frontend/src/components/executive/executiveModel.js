@@ -98,6 +98,11 @@ export function fmtMinutes(v, t) {
   return hh === 0 ? t('exec.dur.d', d) : t('exec.dur.dh', d, hh)
 }
 
+/** {@code YYYY-MM} hücre biçimi (eğilim tablosu) — monthLabel ile aynı. */
+export function fmtMonth(v, lang = 'tr') {
+  return monthLabel(String(v), lang)
+}
+
 /** ISO gün ya da UTC damga → gün (Türkiye saati). */
 export function fmtDate(v, lang = 'tr') {
   if (!v) return '—'
@@ -153,6 +158,7 @@ export function formatValue(value, format, { t, lang = 'tr' } = {}) {
       return t('exec.days.left', n)
     }
     case 'date': return fmtDate(value, lang)
+    case 'month': return fmtMonth(value, lang)
     case 'datetime': return fmtDateTime(value, lang)
     case 'bool': return value ? t('exec.bool.yes') : t('exec.bool.no')
     case 'tier': {
@@ -165,7 +171,11 @@ export function formatValue(value, format, { t, lang = 'tr' } = {}) {
     }
     case 'status': return t(`exec.tone.${value}`)
     case 'renewal_class':
-    case 'overdue_reason': {
+    case 'overdue_reason':
+    case 'alert_level':
+    case 'pm_status':
+    case 'renewal_plan':
+    case 'trend_source': {
       const k = `exec.enum.${f}.${value}`
       const s = t(k)
       return s === k ? String(value) : s
@@ -507,6 +517,9 @@ export function teamToForm(d) {
     includeTeamAdmins: d?.include_team_admins !== false,
     userIds: selected,
     extra: d?.extra_emails || '',
+    // Gönderim öncesi gözden geçirme (R2): eski sunucu alanı göndermez → anahtar gövdeye hiç girmez.
+    reviewSupported: typeof d?.review_enabled === 'boolean',
+    reviewEnabled: d?.review_enabled === true,
   }
 }
 
@@ -521,6 +534,7 @@ export function teamToBody(f, members = []) {
     include_team_admins: !!f?.includeTeamAdmins,
     user_ids: ordered,
     extra_emails: parseEmails(f?.extra).join(', '),
+    ...(f?.reviewSupported ? { review_enabled: !!f.reviewEnabled } : {}),
   }
 }
 
@@ -557,3 +571,37 @@ export const TEAM_NOTE_KEY = Object.freeze({
   NO_TEAM_ADMINS: 'exec.team.note.NO_TEAM_ADMINS',
   LEFT_MEMBERS: 'exec.team.note.LEFT_MEMBERS',
 })
+
+/** 12 aylık eğilim grafiğinin ölçüleri (R2, 2026-12-10) — anahtar = "months" tablosunun sütunu. */
+export const TREND_METRICS = Object.freeze(['availability', 'alarms', 'mttr'])
+
+/**
+ * Eğilim bölümünün "months" tablosundan grafik noktaları. Değeri olmayan ay null kalır (grafikte boşluk, ASLA 0).
+ * {@code metric}: TREND_METRICS'ten biri.
+ */
+export function monthlyTrendPoints(section, metric, lang = 'tr') {
+  const table = (section?.tables || []).find((x) => x?.code === 'months')
+  const rows = Array.isArray(table?.rows) ? table.rows : []
+  return rows.filter((r) => r && MONTH_RE.test(String(r.month || ''))).map((r) => {
+    const v = r[metric]
+    return {
+      month: r.month,
+      label: monthShort(r.month, lang),
+      full: monthLabel(r.month, lang),
+      value: typeof v === 'number' && Number.isFinite(v) ? v : null,
+      source: r.source || 'none',
+    }
+  })
+}
+
+/** "2026-09" → kısa eksen etiketi ("Eyl 26" / "Sep 26"). */
+export function monthShort(month, lang = 'tr') {
+  if (!MONTH_RE.test(String(month || ''))) return String(month ?? '')
+  const [y, m] = month.split('-').map(Number)
+  try {
+    return new Intl.DateTimeFormat(locale(lang), { month: 'short', year: '2-digit', timeZone: 'UTC' })
+      .format(new Date(Date.UTC(y, m - 1, 1)))
+  } catch {
+    return month
+  }
+}

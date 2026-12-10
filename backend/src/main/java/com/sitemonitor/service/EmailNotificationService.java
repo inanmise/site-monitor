@@ -3501,6 +3501,17 @@ public class EmailNotificationService {
                 ins, liveBaseUrl(), nowStamp())).html();
     }
 
+    /** {@code monitors} doluysa "İzlemeler" bölümü eklenir (2026-12-10, R2 öneri 4; ayar kapalıyken çağrılmaz). */
+    public String buildWeeklyAvailabilityHtml(String teamName, String weekLabel,
+                                              List<AvailabilityRow> rows, AvailabilitySummary s,
+                                              AttachmentInfo att, PageSpeedWeekly ps, DeploymentWeekly dep,
+                                              WeakAlgoWeekly weak, DomainExpiryWeekly dom,
+                                              WeeklyAvailabilityMail.Insights ins,
+                                              com.sitemonitor.service.WeeklyMonitorsCollector.Weekly monitors) {
+        return WeeklyAvailabilityMail.build(new WeeklyAvailabilityMail.Input(teamName, weekLabel, rows, s, att, ps, dep, weak, dom,
+                ins, liveBaseUrl(), nowStamp(), monitors)).html();
+    }
+
     // ── Aylık sertifika envanteri raporu ─────────────────────────────────────
 
     /**

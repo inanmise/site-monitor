@@ -445,6 +445,8 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.domain.recovery-interval-ms",           "monitoring", Type.INT),
         // Haftalık erişilebilirlik e-postası (Pazartesi 10:00) aç/kapa — canlı.
         new Setting("site.monitor.weekly-availability.enabled",  "monitoring", Type.BOOL),
+        // R2 (2026-12-10): haftalık postaya takımın bağımsız izlemeleri (kapalı = bugünkü posta ve kitle birebir).
+        new Setting("site.monitor.weekly-availability.include-monitors", "monitoring", Type.BOOL),
         // Aylık sertifika envanteri raporu (ayın son cuması 10:00) — aç/kapa + alıcılar, canlı.
         new Setting("site.monitor.cert-inventory-report.enabled",    "monitoring", Type.BOOL),
         new Setting("site.monitor.cert-inventory-report.recipients", "monitoring", Type.STRING),
@@ -544,6 +546,7 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.executive-summary.include-global-admins", "executive-summary", Type.BOOL),
         new Setting("site.monitor.executive-summary.availability-target",   "executive-summary", Type.DOUBLE),
         new Setting("site.monitor.executive-summary.renewal-target-days",   "executive-summary", Type.INT),
+        new Setting("site.monitor.executive-summary.review-enabled",        "executive-summary", Type.BOOL),
         // Haftalık rapor sağlık skoru ağırlıkları (executive özet) — WeeklyScoreCalculator canlı okur.
         new Setting("site.monitor.weekly.score.weight-critical",  "weekly", Type.DOUBLE),
         new Setting("site.monitor.weekly.score.weight-expiring",  "weekly", Type.DOUBLE),
@@ -895,6 +898,10 @@ public final class AppSettingsCatalog {
         "site.monitor.executive-summary.include-global-admins",
         "site.monitor.executive-summary.availability-target",
         "site.monitor.executive-summary.renewal-target-days",
+        "site.monitor.executive-summary.review-enabled",
+        // R2 (2026-12-10): haftalık erişilebilirlik postasının kapsamı ve kitlesi (izlemesi olan envantersiz takımlar da
+        // posta alır) — kurum geneli karar.
+        "site.monitor.weekly-availability.include-monitors",
         // R1 (2026-12-03): erişilebilirlik sayım kuralı ve durum sayfası kapsamı — kurum geneli karar (her ekranın sayısını değiştirir).
         "site.monitor.availability.exclude-maintenance",
         "site.monitor.status-page.include-uptime",

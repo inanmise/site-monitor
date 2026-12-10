@@ -83,4 +83,14 @@ public interface ExecutiveReportRow {
      * adlandırılsa da yarıda kalan gönderimin izleri bulunur (R2a inceleme REP-1).
      */
     String getSendTraceName();
+
+    /** Ay gözden geçirme bekliyor (2026-12-10, R2): özet hesaplandı, posta sorumlunun onayını ya da süre dolmasını bekliyor. */
+    String AWAITING_REVIEW = "AWAITING_REVIEW";
+
+    /** Gözden geçirme durumu ({@code PENDING} / {@code APPROVED} / {@code AUTO}); NULL = yok. */
+    String getReviewState();
+
+    String getReviewedBy();
+
+    String getReviewedAt();
 }

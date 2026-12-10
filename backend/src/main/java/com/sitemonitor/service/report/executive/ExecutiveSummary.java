@@ -1,5 +1,6 @@
 package com.sitemonitor.service.report.executive;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.List;
@@ -35,10 +36,29 @@ public record ExecutiveSummary(
         @JsonProperty("headline_kpis") List<HeadlineKpi> headlineKpis,
         List<SectionResult> sections,
         Map<String, Object> settings,
-        Scope scope) {
+        Scope scope,
+        @JsonInclude(JsonInclude.Include.NON_NULL) Note note) {
 
     public static final String SOURCE_LIVE = "live";
     public static final String SOURCE_SNAPSHOT = "snapshot";
+
+    /** Notsuz kurucu (2026-12-10 öncesi çağıranlar): {@code note} = null. */
+    public ExecutiveSummary(String month, String monthLabel, String from, String to, boolean complete, String generatedAt,
+                            String source, String status, List<SectionResult.Verdict> headline,
+                            List<HeadlineKpi> headlineKpis, List<SectionResult> sections, Map<String, Object> settings,
+                            Scope scope) {
+        this(month, monthLabel, from, to, complete, generatedAt, source, status, headline, headlineKpis, sections, settings,
+                scope, null);
+    }
+
+    /**
+     * Yöneticinin ay notu (R2, 2026-12-10): kapsamı yapılandıran kişinin aya yazdığı açıklama. Yalnız dolu notta vardır;
+     * posta, PDF ve ekran en üstte "Yöneticinin notu" olarak gösterir. Gönderilen ayın kaydı notu da saklar.
+     */
+    public record Note(String text, @JsonProperty("updated_by") String updatedBy,
+                       @JsonProperty("updated_at") String updatedAt) {
+        public boolean blank() { return text == null || text.isBlank(); }
+    }
 
     public ExecutiveSummary {
         headline = headline == null ? List.of() : List.copyOf(headline);
@@ -69,7 +89,14 @@ public record ExecutiveSummary(
 
     public ExecutiveSummary withSource(String s) {
         return new ExecutiveSummary(month, monthLabel, from, to, complete, generatedAt, s, status, headline,
-                headlineKpis, sections, settings, scope);
+                headlineKpis, sections, settings, scope, note);
+    }
+
+    /** Notu verilen not ile değiştirir (boş not = notsuz özet). */
+    public ExecutiveSummary withNote(Note n) {
+        Note v = n == null || n.blank() ? null : n;
+        return new ExecutiveSummary(month, monthLabel, from, to, complete, generatedAt, source, status, headline,
+                headlineKpis, sections, settings, scope, v);
     }
 
     /** Anahtarıyla bölüm (yoksa null). */

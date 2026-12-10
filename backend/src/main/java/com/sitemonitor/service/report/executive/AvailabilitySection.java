@@ -103,12 +103,12 @@ public class AvailabilitySection implements ExecutiveSummarySection {
     }
 
     /** Özet satırının sayılan toplamı: bakım düşülürse {@code total_checks − bakım}, değilse {@code total_checks}. */
-    static String totalExpr(boolean excludeMaint) {
+    public static String totalExpr(boolean excludeMaint) {
         return excludeMaint ? "(total_checks - COALESCE(maint_checks, 0))" : "total_checks";
     }
 
     /** Özet satırının sayılan başarılısı: bakım düşülürse {@code up_checks − bakımdaki başarılı}, değilse {@code up_checks}. */
-    static String upExpr(boolean excludeMaint) {
+    public static String upExpr(boolean excludeMaint) {
         return excludeMaint ? "(up_checks - COALESCE(maint_up, 0))" : "up_checks";
     }
 
