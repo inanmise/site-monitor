@@ -1,9 +1,51 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-10T07:08:26Z",
+  "generatedAt": "2026-12-10T09:24:31Z",
   "repo": "inanmise/site-monitor",
-  "count": 898,
+  "count": 899,
   "releases": [
+    {
+      "version": "20.243.1",
+      "tag": "v20.243.1",
+      "releasedAt": "2026-12-10T09:24:24Z",
+      "commit": "921214b39a71f4dbfb1929ba197c2c80b77cac07",
+      "prevVersion": "20.243.0",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 2
+      },
+      "changes": [
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "921214b3",
+          "subject": "hızlı bakım önizleme testi pencere başlangıcını şimdiye göre kurar (tarih saatli bombası)"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "5290a1e3",
+          "subject": "bildirim günlüğü sorgu testi paylaşılan bağlamdan sızan satırlardan etkilenmez"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "6fb0377f",
+          "subject": "bağımlılık güncellemeleri (Dependabot toplu, 2026-12-10)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.243.0",
       "tag": "v20.243.0",
