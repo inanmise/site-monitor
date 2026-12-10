@@ -1,9 +1,51 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-10T06:15:41Z",
+  "generatedAt": "2026-12-10T07:08:26Z",
   "repo": "inanmise/site-monitor",
-  "count": 897,
+  "count": 898,
   "releases": [
+    {
+      "version": "20.243.0",
+      "tag": "v20.243.0",
+      "releasedAt": "2026-12-10T07:08:17Z",
+      "commit": "b316c83a9085e3cfccbeb4b0f813ae50ffaadfc6",
+      "prevVersion": "20.242.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 1
+      },
+      "changes": [
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "b316c83a",
+          "subject": "haftalık kesinti planı testi yalnız üç sıralı parçayı sayar (CI titrekliği)"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "03baf1d6",
+          "subject": "kılavuz marka yazımı ve Görünümler yükleniyor satırında Spinner"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "42b24a95",
+          "subject": "/check kılavuz bölümü + komut paletinde SSL / TLS denetleyicisi; Görünümler menüsü tercih yüklenirken eski listeyi göstermez"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.242.0",
       "tag": "v20.242.0",
