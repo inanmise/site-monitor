@@ -12,7 +12,8 @@ import { TYPE_META } from '../monitoring/overviewMeta.js'
 import { Button } from '@/components/shadcn/button'
 import WidgetCard from './WidgetCard.jsx'
 import {
-  Empty, LEVEL_TONE, List, Metric, More, Row, Tile, fetchOpenAlerts, fetchOverview, fetchStats, fetchStatus, levelKey, linkTo, listLimit,
+  Empty, LEVEL_TONE, List, Metric, More, Row, ScopeGate, Tile, fetchOpenAlertsFor, fetchOverview, fetchStats, fetchStatus, levelKey, linkTo, listLimit,
+  scopeLinkParams,
 } from './widgetParts.jsx'
 import { NOC_WIDGETS } from './nocWidgets.jsx'
 import { GRID_WIDGETS } from './gridWidgets.jsx'
@@ -26,37 +27,46 @@ import { ONCALL_ROUTINE_WIDGETS } from './oncallRoutineWidget.jsx'
 import { MY_TASKS_WIDGETS } from './myTasksWidget.jsx'   // Bana düşenler (2026-12-03, D1)
 import { useWidgetData } from './useWidgetData.js'
 import {
-  WATCHDOG_TONE, alertsSummary, certSummary, formatPct, monitorSummary, oncallRows, qualityTone, statusSummary, stormSummary,
+  WATCHDOG_TONE, alertsSummary, certSummary, formatPct, monitorSummary, oncallRows, qualityTone, scopeAlerts, scopeOverview, scopeStatus,
+  serverScopeState, statusSummary, stormSummary, teamCsv,
 } from './myDashModel.js'
 
 // ── Kutular ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 function AlertsWidget({ frame, refreshKey }) {
   const t = useT()
-  const { data, loading, error, at } = useWidgetData(fetchOpenAlerts, { refreshKey })
-  const s = alertsSummary(data, listLimit(frame.widget.size, frame.tv, 5))
+  const scope = frame.scope || null
+  const { data, loading, error, at } = useWidgetData(fetchOpenAlertsFor(teamCsv(scope?.team_ids)), { refreshKey })
+  // Kapsam (R3): takım süzgeci sunucuda, tür süzgeci burada. Sunucu kapsamı uygulamadıysa (eski sürüm) ya da istenen takımların
+  // hiçbiri görülmüyorsa sayılar gösterilmez / yeşil çizilmez (ScopeGate)
+  const ss = serverScopeState(scope, data)
+  const s = alertsSummary(scopeAlerts(data, scope), listLimit(frame.widget.size, frame.tv, 5))
+  const gated = ss.state === 'noAccess' || ss.state === 'ignored'
+  const lp = (extra) => ({ ...scopeLinkParams(scope, 'alerthistory'), ...(extra || {}) })
+  const link = (extra) => linkTo(frame, 'alerthistory', Object.keys(lp(extra)).length ? lp(extra) : undefined)
   return (
     <WidgetCard frame={frame} Icon={BellRing} title={t('mydash.w.alerts_open')}
-      stat={s.hidden ? null : { value: s.total, label: t('mydash.alerts.open'), sub: t('mydash.stat.alertsSub', s.critical, s.high),
-        onClick: linkTo(frame, 'alerthistory'), hint: t('mydash.linkHint') }} tab="alerthistory" loading={loading} error={error} at={at}
-      tone={s.tone} toneLabel={s.hidden ? t('mydash.noAccess') : s.total > 0 ? t('mydash.openCount', s.total) : t('mydash.allClear')}>
-      {s.hidden ? <Empty tone="muted" text={t('mydash.noAccessBody')} tv={frame.tv} /> : (<>
+      stat={s.hidden || gated ? null : { value: s.total, label: t('mydash.alerts.open'), sub: t('mydash.stat.alertsSub', s.critical, s.high),
+        onClick: link(), hint: t('mydash.linkHint') }} tab="alerthistory" tabParams={scope ? lp() : undefined} loading={loading} error={error} at={at}
+      tone={gated ? 'muted' : s.tone} toneLabel={s.hidden ? t('mydash.noAccess') : gated ? t('mydash.wscope.state.' + ss.state)
+        : s.total > 0 ? t('mydash.openCount', s.total) : t('mydash.allClear')}>
+      {s.hidden ? <Empty tone="muted" text={t('mydash.noAccessBody')} tv={frame.tv} /> : gated ? <ScopeGate state={ss.state} t={t} tv={frame.tv} /> : (<>
       <div className="flex flex-col gap-3 @md:flex-row @md:items-end @md:gap-x-6">
         <Metric value={s.total} label={t('mydash.alerts.open')} tone={s.critical ? 'danger' : s.total ? 'warning' : 'success'} tv={frame.tv} slot="mydash-alerts-total"
-          onClick={linkTo(frame, 'alerthistory')} hint={t('mydash.linkHint')} />
+          onClick={link()} hint={t('mydash.linkHint')} />
         <div className="grid min-w-0 grid-cols-3 gap-2 @md:flex-1">
           <Tile value={s.critical} label={t('mydash.lvl.critical')} tone={s.critical ? 'danger' : 'muted'} tv={frame.tv} slot="mydash-alerts-critical"
-            onClick={linkTo(frame, 'alerthistory', { level: 'CRITICAL' })} hint={t('mydash.linkHint')} />
+            onClick={link({ level: 'CRITICAL' })} hint={t('mydash.linkHint')} />
           <Tile value={s.high} label={t('mydash.lvl.high')} tone={s.high ? 'danger' : 'muted'} tv={frame.tv}
-            onClick={linkTo(frame, 'alerthistory', { level: 'HIGH' })} hint={t('mydash.linkHint')} />
+            onClick={link({ level: 'HIGH' })} hint={t('mydash.linkHint')} />
           <Tile value={s.warning + s.other} label={t('mydash.lvl.warning')} tone={s.warning + s.other ? 'warning' : 'muted'} tv={frame.tv} slot="mydash-alerts-warning"
-            onClick={linkTo(frame, 'alerthistory', s.other > 0 ? undefined : { level: 'WARNING' })} hint={t('mydash.linkHint')} />
+            onClick={link(s.other > 0 ? undefined : { level: 'WARNING' })} hint={t('mydash.linkHint')} />
         </div>
       </div>
       {s.unacked > 0 && (linkTo(frame, 'alerthistory')
         ? (
           <Button type="button" variant="link" className="h-auto min-h-10 self-start p-0 text-sm font-normal text-muted-foreground whitespace-normal"
-            onClick={linkTo(frame, 'alerthistory', { ack: 'unack' })} data-slot="mydash-alerts-unacked">
+            onClick={link({ ack: 'unack' })} data-slot="mydash-alerts-unacked">
             {t('mydash.alerts.unacked', s.unacked)}
           </Button>
         )
@@ -81,19 +91,26 @@ function AlertsWidget({ frame, refreshKey }) {
 function MonitorHealthWidget({ frame, refreshKey }) {
   const t = useT()
   const { lang } = useLanguage()
-  const { data, loading, error, at } = useWidgetData(fetchOverview, { refreshKey })
+  const { data: raw, loading, error, at } = useWidgetData(fetchOverview, { refreshKey })
+  // Kapsam (R3): kurum geneli paylaşılan yanıt istemcide takım / türe süzülür, sayılar seçilen izlemelerden yeniden hesaplanır
+  const scope = frame.scope || null
+  const data = scopeOverview(raw, scope)
   const s = monitorSummary(data)
+  const empty = !!data?.scopeEmpty
+  const mo = (extra) => ({ ...scopeLinkParams(scope, 'monitoring'), ...(extra || {}) })
   const pct = (v) => (s.active > 0 ? `${(v * 100) / s.active}%` : '0%')
   const limit = frame.tv ? (frame.widget.size === 'lg' ? 4 : 2) : listLimit(frame.widget.size, false, 4)
   return (
     <WidgetCard frame={frame} Icon={Radar} title={t('mydash.w.monitor_health')}
-      stat={{ value: formatPct(s.healthyPct, lang), label: t('mydash.monitor.healthy', s.healthy, s.active),
-        sub: t('mydash.stat.monitorSub', s.down, s.stale), onClick: linkTo(frame, 'monitoring'), hint: t('mydash.linkHint') }} tab="monitoring" loading={loading} error={error} at={at}
-      tone={s.tone} toneLabel={s.down ? t('mydash.monitor.downCount', s.down) : s.stale ? t('mydash.monitor.staleCount', s.stale)
+      stat={empty ? null : { value: formatPct(s.healthyPct, lang), label: t('mydash.monitor.healthy', s.healthy, s.active),
+        sub: t('mydash.stat.monitorSub', s.down, s.stale), onClick: linkTo(frame, 'monitoring', scope ? mo() : undefined), hint: t('mydash.linkHint') }}
+      tab="monitoring" tabParams={scope ? mo() : undefined} loading={loading} error={error} at={at}
+      tone={empty ? 'muted' : s.tone} toneLabel={empty ? t('mydash.wscope.state.empty') : s.down ? t('mydash.monitor.downCount', s.down) : s.stale ? t('mydash.monitor.staleCount', s.stale)
         : s.tone === 'success' ? t('mydash.allClear') : s.active === 0 ? t('mydash.monitor.none') : t('mydash.monitor.unknownCount', s.unknown)}>
+      {empty ? <ScopeGate state="empty" t={t} tv={frame.tv} /> : (<>
       <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
         <Metric value={formatPct(s.healthyPct, lang)} label={t('mydash.monitor.healthy', s.healthy, s.active)}
-          tone={s.tone} tv={frame.tv} slot="mydash-monitor-healthy" onClick={linkTo(frame, 'monitoring')} hint={t('mydash.linkHint')} />
+          tone={s.tone} tv={frame.tv} slot="mydash-monitor-healthy" onClick={linkTo(frame, 'monitoring', scope ? mo() : undefined)} hint={t('mydash.linkHint')} />
         {s.successRate != null && (
           <Metric value={formatPct(s.successRate, lang)} label={t('mydash.monitor.success24')} tv={frame.tv} />
         )}
@@ -109,11 +126,11 @@ function MonitorHealthWidget({ frame, refreshKey }) {
       )}
       <div className="grid grid-cols-2 gap-2 @sm:grid-cols-3">
         <Tile value={s.down} label={t('mo.status.down')} tone={s.down ? 'danger' : 'muted'} tv={frame.tv} slot="mydash-monitor-down"
-          onClick={linkTo(frame, 'monitoring', { mo_status: 'down' })} hint={t('mydash.linkHint')} />
+          onClick={linkTo(frame, 'monitoring', mo({ mo_status: 'down' }))} hint={t('mydash.linkHint')} />
         <Tile value={s.stale} label={t('mo.status.stale')} tone={s.stale ? 'warning' : 'muted'} tv={frame.tv}
-          onClick={linkTo(frame, 'monitoring', { mo_status: 'stale' })} hint={t('mydash.linkHint')} />
+          onClick={linkTo(frame, 'monitoring', mo({ mo_status: 'stale' }))} hint={t('mydash.linkHint')} />
         <Tile value={s.unknown} label={t('mo.status.unknown')} tv={frame.tv}
-          onClick={linkTo(frame, 'monitoring', { mo_status: 'unknown' })} hint={t('mydash.linkHint')} />
+          onClick={linkTo(frame, 'monitoring', mo({ mo_status: 'unknown' }))} hint={t('mydash.linkHint')} />
       </div>
       {limit > 0 && s.types.length > 0 && (
         <List slot="mydash-monitor-types">
@@ -124,8 +141,8 @@ function MonitorHealthWidget({ frame, refreshKey }) {
               <Row key={x.type} lead={TIcon ? <TIcon className="size-4 text-muted-foreground" aria-hidden="true" /> : null}
                 title={meta ? t(meta.labelKey) : x.type} meta={t('mydash.monitor.activeN', x.active)}
                 // Sorunlu tür → yalnız o türün sorunluları; sorunsuz tür → türün tümü
-                onClick={linkTo(frame, 'monitoring', x.down > 0 ? { mo_type: x.type, mo_status: 'down' }
-                  : x.stale > 0 ? { mo_type: x.type, mo_status: 'stale' } : { mo_type: x.type })} hint={t('mydash.linkHint')}
+                onClick={linkTo(frame, 'monitoring', mo(x.down > 0 ? { mo_type: x.type, mo_status: 'down' }
+                  : x.stale > 0 ? { mo_type: x.type, mo_status: 'stale' } : { mo_type: x.type }))} hint={t('mydash.linkHint')}
                 trail={(
                   <>
                     {x.down > 0 && <ToneBadge tone="danger">{t('mydash.monitor.downCount', x.down)}</ToneBadge>}
@@ -137,6 +154,7 @@ function MonitorHealthWidget({ frame, refreshKey }) {
           })}
         </List>
       )}
+      </>)}
     </WidgetCard>
   )
 }
@@ -194,14 +212,16 @@ const SP_TONE = { major_outage: 'danger', partial_outage: 'danger', degraded: 'w
 
 function StatusWidget({ frame, refreshKey }) {
   const t = useT()
-  const { data, loading, error, at } = useWidgetData(fetchStatus, { refreshKey })
+  const { data: raw, loading, error, at } = useWidgetData(fetchStatus, { refreshKey })
+  const data = scopeStatus(raw, frame.scope || null)
   const s = statusSummary(data, listLimit(frame.widget.size, frame.tv, 4))
+  const empty = !!data?.scopeEmpty
   return (
     <WidgetCard frame={frame} Icon={SignalHigh} title={t('mydash.w.status_services')}
       stat={s.total ? { value: s.problemCount, label: t('mydash.stat.statusProblems'), sub: t('mydash.stat.statusSub', s.counts.operational, s.total),
         onClick: linkTo(frame, 'status'), hint: t('mydash.linkHint') } : null} tab="status" loading={loading} error={error} at={at}
-      tone={s.tone} toneLabel={s.total ? t('sp.state.' + s.shownState) : null}>
-      {s.total === 0 ? (
+      tone={s.tone} toneLabel={s.total ? t('sp.state.' + s.shownState) : empty ? t('mydash.wscope.state.empty') : null}>
+      {empty ? <ScopeGate state="empty" t={t} tv={frame.tv} /> : s.total === 0 ? (
         <Empty tone="muted" text={t('mydash.status.none')} tv={frame.tv} />
       ) : (
         <div className="grid grid-cols-2 gap-2 @sm:grid-cols-3">

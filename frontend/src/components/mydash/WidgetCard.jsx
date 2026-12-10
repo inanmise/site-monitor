@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ArrowUpRight, GripVertical, Palette, TriangleAlert, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUpRight, Filter, GripVertical, Palette, TriangleAlert, X } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import { navigateTo } from '../../utils/navigate.js'
 import { agoText } from '../../utils/relativeTime.js'
@@ -101,7 +101,9 @@ export default function WidgetCard({
   frame, Icon, title, description, tone = 'muted', toneLabel, tab, tabParams, loading, error, at, children, className, stat, forceStat = false,
 }) {
   const t = useT()
-  const { widget, edit, tv, canPrev, canNext, onMove, onResize, onRemove, onStyle, dnd } = frame
+  const { widget, edit, tv, canPrev, canNext, onMove, onResize, onRemove, onStyle, onScope, dnd } = frame
+  // Kapsam çipleri (R3, 2026-12-10): kutu yalnız seçili takımları / türleri gösteriyorsa başlığın altında adlarıyla (sarar)
+  const scopeChips = Array.isArray(frame.scopeChips) ? frame.scopeChips : []
   // Hiç veri alınamadıysa (ilk yükleme hatası) gövde ÇİZİLMEZ: özet fonksiyonları boş veride "her şey yolunda" der ve duvar
   // ekranı kesintide yeşil görünürdü (2026-10-12). Durum rozeti de gösterilmez; kutu "veri yok" der.
   const failed = !!error && !at
@@ -147,6 +149,19 @@ export default function WidgetCard({
               ? <span data-slot="mydash-widget-tone" className={cn('rounded-md bg-black/15 px-2 py-0.5 font-semibold', tv ? (tvStat ? TV_STAT_TEXT.chip : 'text-sm') : 'text-xs')}>{toneLabel}</span>
               : <ToneBadge tone={tone} data-slot="mydash-widget-tone" className={tv ? 'text-sm' : null}>{toneLabel}</ToneBadge>)}
           </CardTitle>
+          {scopeChips.length > 0 && (
+            <ul className={cn('m-0 flex list-none flex-wrap items-center gap-1 p-0', tv && tvStat ? TV_STAT_TEXT.chip : tv ? 'text-sm' : 'text-xs')}
+              data-slot="mydash-scope-chips" aria-label={t('mydash.wscope.chipsLabel')}>
+              <li className="flex items-center" aria-hidden="true"><Filter className={cn('size-3.5', statOn ? 'text-current' : 'text-muted-foreground')} /></li>
+              {scopeChips.map((c) => (
+                <li key={c.key} data-slot="mydash-scope-chip" data-kind={c.kind}
+                  className={cn('min-w-0 rounded-md border px-1.5 py-0.5 font-medium leading-tight [overflow-wrap:anywhere]',
+                    statOn ? 'border-transparent bg-black/15 text-current' : 'border-border bg-muted text-foreground')}>
+                  {c.label}
+                </li>
+              ))}
+            </ul>
+          )}
           {description && !tv && !statOn && <CardDescription className="[overflow-wrap:anywhere]">{description}</CardDescription>}
           {tab && !tv && !edit && (
             <CardAction>
@@ -173,6 +188,12 @@ export default function WidgetCard({
               aria-label={t('mydash.moveNext', title)} title={t('mydash.moveNext', title)} onClick={() => onMove(1)}>
               <ArrowRight aria-hidden="true" />
             </Button>
+            {onScope && (
+              <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 px-2 text-xs font-semibold pointer-coarse:h-10"
+                aria-label={t('mydash.wscope.editTitle', title)} title={t('mydash.wscope.editTitle', title)} onClick={onScope} data-slot="mydash-scope-edit">
+                <Filter aria-hidden="true" /><span>{t('mydash.wscope.edit')}</span>
+              </Button>
+            )}
             {stat !== undefined && onStyle && !forceStat && (
               // Renkli panel görünümü (kutu başına, sunucuda saklanır) — yalnız büyük sayısı olan kutularda
               <Toggle variant="outline" size="sm" pressed={widget.style === 'stat'} onPressedChange={(on) => onStyle(on ? 'stat' : null)}

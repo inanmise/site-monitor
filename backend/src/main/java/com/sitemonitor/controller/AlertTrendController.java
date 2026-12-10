@@ -36,11 +36,14 @@ public class AlertTrendController {
 
     @GetMapping("/alert-trend")
     public ResponseEntity<Map<String, Object>> alertTrend(@RequestParam(defaultValue = AlertTrendService.RANGE_DAY) String range,
+                                                          @RequestParam(required = false) String team,
                                                           HttpSession session) {
         if (!AlertTrendService.RANGES.contains(range)) {
             throw new FieldValidationException("range", Msg.t("Geçersiz dönem: yalnız 24h ya da 7d seçilebilir.",
                     "Invalid period: only 24h or 7d can be selected."));
         }
+        // Panom kutu kapsamı (R3, 2026-12-10): yalnız DARALTIR — görünmeyen takım düşer
+        java.util.List<Long> scopeTeams = WidgetTeamScope.parse(team);
         Map<String, Object> out = new LinkedHashMap<>();
         if (!permissionService.allows(session, "alerts.read", "view")) {
             out.put("visible", false);
@@ -48,8 +51,13 @@ public class AlertTrendController {
             return ResponseEntity.ok(Map.of("success", true, "data", out));
         }
         boolean seesAll = SessionScope.isGlobalViewer(session) || (nocCallLog != null && nocCallLog.seesAllAlerts(session));
+        java.util.List<Long> viewTeams = SessionScope.viewTeamIdsWithGrants(session);
+        java.util.List<Long> effective = scopeTeams == null ? null
+                : WidgetTeamScope.visible(scopeTeams, WidgetTeamScope.byList(seesAll, viewTeams));
         try {
-            out.putAll(alertTrendService.build(range, seesAll, SessionScope.viewTeamIdsWithGrants(session)));
+            out.putAll(effective == null ? alertTrendService.build(range, seesAll, viewTeams)
+                    : alertTrendService.build(range, false, effective));
+            if (effective != null) WidgetTeamScope.annotate(out, scopeTeams, effective);
         } catch (AlertTrendService.UnavailableException e) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of("success", false, "code", "DB_UNAVAILABLE",
                     "error", Msg.t("Alarm eğilimi şu an okunamıyor; veritabanına geçici olarak ulaşılamıyor olabilir. Birkaç saniye sonra yeniden deneyin.",

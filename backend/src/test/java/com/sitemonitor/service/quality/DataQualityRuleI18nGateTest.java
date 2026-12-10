@@ -86,4 +86,25 @@ class DataQualityRuleI18nGateTest {
         while (m.find()) front.add(m.group(1));
         assertThat(front).as("arayüz kod listesi").containsExactlyElementsOf(DataQualityRule.CODES);
     }
+
+    @Test
+    @DisplayName("SOZLESME (Öneri 13): her danışma kodunun TR + EN başlık / neden / nasıl metni var; kural koduyla çakışmaz")
+    void everyAdvisoryHasTexts() throws IOException {
+        assertThat(missing("dq.rule.", DataQualityAdvisory.CODES, List.of(".title", ".why", ".fix")))
+                .as("eksik danışma i18n anahtarları").isEmpty();
+        assertThat(DataQualityAdvisory.CODES).doesNotContainAnyElementsOf(DataQualityRule.CODES);
+    }
+
+    @Test
+    @DisplayName("SOZLESME (Öneri 13): arayüz danışma listesi (DATA_QUALITY_ADVISORIES) backend sırasıyla birebir")
+    void frontendAdvisoryListMatches() throws IOException {
+        String js = Files.readString(CODES_JS, StandardCharsets.UTF_8);
+        int start = js.indexOf("export const DATA_QUALITY_ADVISORIES");
+        assertThat(start).as("DATA_QUALITY_ADVISORIES dizisi").isGreaterThanOrEqualTo(0);
+        String body = js.substring(js.indexOf('[', start), js.indexOf(']', start) + 1);
+        Matcher m = Pattern.compile("'([A-Z0-9_]+)'").matcher(body);
+        List<String> front = new ArrayList<>();
+        while (m.find()) front.add(m.group(1));
+        assertThat(front).as("arayüz danışma listesi").containsExactlyElementsOf(DataQualityAdvisory.CODES);
+    }
 }

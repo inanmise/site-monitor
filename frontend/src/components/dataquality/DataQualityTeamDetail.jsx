@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ClipboardCheck, Download, ExternalLink, Search, RefreshCw, Boxes, Activity, Users, PartyPopper,
+  ClipboardCheck, Download, ExternalLink, Search, RefreshCw, Boxes, Activity, Users, PartyPopper, Lightbulb, CircleHelp,
 } from 'lucide-react'
 import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
@@ -15,8 +15,8 @@ import SegmentedControl from '../ui/SegmentedControl.jsx'
 import { LoadingBlock, ProgressBar } from '../ui/Progress.jsx'
 import ScoreRing from './ScoreRing.jsx'
 import {
-  bandBadgeVariant, bandOf, csvRowsOf, deltaTone, factText, filterRules, formatDelta, hasScore, healthPercent, linkFor,
-  TYPE_LABEL_KEY,
+  advisoryGroups, bandBadgeVariant, bandOf, csvRowsOf, deltaTone, factText, filterRules, formatDelta, hasScore,
+  healthPercent, linkFor, TYPE_LABEL_KEY,
 } from './dataQualityModel.js'
 import { DATA_QUALITY_SEVERITIES } from './dataQualityCodes.js'
 import { Badge } from '@/components/shadcn/badge'
@@ -94,9 +94,9 @@ function Benchmark({ team, org }) {
 }
 
 /** Tek düzeltme kalemi — ad + hedef + tür + kısa neden + "Düzelt / Aç" (derin bağlantı). */
-function FixItem({ rule, item, onGo }) {
+function FixItem({ rule, item, onGo, ctx }) {
   const t = useT()
-  const link = linkFor(rule, item)
+  const link = linkFor(rule, item, ctx)
   const ft = factText(rule, item.facts)
   const typeKey = TYPE_LABEL_KEY[item.type]
   const label = item.name || item.target || String(item.id)
@@ -177,6 +177,95 @@ function RuleSection({ rule, onGo }) {
         )}
       </AccordionContent>
     </AccordionItem>
+  )
+}
+
+/**
+ * Öneriler grubu (Öneri 13) — PUANI ETKİLEMEYEN danışma denetimleri. Kurallardan ayrı bir bölüm; başlıkta "puanı
+ * etkilemez" açıkça yazılır. Bilinmeyen denetim "Denetlenemedi" (nötr), asla temiz sayılmaz; bulgusuz bilinen denetimler
+ * yalnız sayılır (yeşil değil, nötr). Eski sunucu (alan yok) → hiçbir şey çizilmez.
+ */
+function AdvisoriesSection({ advisories, onGo, teamName }) {
+  const t = useT()
+  const groups = advisoryGroups(advisories)
+  if (!groups) return null
+  const { failing, unknown, clean } = groups
+  return (
+    <section data-slot="dq-advisories" aria-labelledby="dq-advisories-title" className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-col gap-1">
+        <h3 id="dq-advisories-title" className="m-0 flex items-center gap-2 text-base font-semibold">
+          <Lightbulb aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+          {t('dq.adv.title')}
+        </h3>
+        <p data-slot="dq-advisories-note" className="m-0 text-sm text-muted-foreground">{t('dq.adv.note')}</p>
+      </div>
+      {failing.length > 0 && (
+        <Accordion type="multiple" className="flex flex-col gap-1" data-slot="dq-advisory-list">
+          {failing.map((a) => {
+            const Icon = SCOPE_ICON[a.scope] || Lightbulb
+            return (
+              <div key={a.code} className="rounded-xl border px-2 sm:px-3">
+                <AccordionItem value={a.code} data-slot="dq-advisory" data-code={a.code} className="border-b-0">
+                  <AccordionTrigger className="items-center gap-3 rounded-lg px-1 py-3 hover:no-underline">
+                    <span className="flex min-w-0 flex-1 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                        <span className="min-w-0 font-semibold">{t(`dq.rule.${a.code}.title`)}</span>
+                      </span>
+                      <span className="flex flex-wrap items-center gap-1.5 sm:ml-auto">
+                        <Badge variant="outline" data-slot="dq-advisory-badge">{t('dq.adv.badge')}</Badge>
+                        <Badge variant="secondary" className="tabular-nums">{t('dq.failingOf', a.failing, a.eligible)}</Badge>
+                      </span>
+                    </span>
+                  </AccordionTrigger>
+                  <AccordionContent className="flex flex-col gap-3 px-1">
+                    <div className="grid gap-3 rounded-lg bg-muted/40 p-3 text-sm sm:grid-cols-2">
+                      <div>
+                        <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('dq.why')}</div>
+                        <p className="mt-1">{t(`dq.rule.${a.code}.why`)}</p>
+                      </div>
+                      <div>
+                        <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('dq.howToFix')}</div>
+                        <p className="mt-1">{t(`dq.rule.${a.code}.fix`)}</p>
+                      </div>
+                    </div>
+                    <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label={t(`dq.rule.${a.code}.title`)}>
+                      {(a.items || []).map((it) => (
+                        <FixItem key={`${it.kind}:${it.type}:${it.id}`} rule={a.code} item={it} onGo={onGo} ctx={{ teamName }} />
+                      ))}
+                    </ul>
+                    {a.truncated > 0 && <p className="text-xs text-muted-foreground">{t('dq.truncated', a.truncated)}</p>}
+                  </AccordionContent>
+                </AccordionItem>
+              </div>
+            )
+          })}
+        </Accordion>
+      )}
+      {unknown.length > 0 && (
+        <ul data-slot="dq-advisory-unknown" className="m-0 flex list-none flex-col gap-2 p-0">
+          {unknown.map((a) => (
+            <li key={a.code} data-slot="dq-advisory" data-code={a.code} data-state="unknown"
+              className="flex min-w-0 flex-col gap-1 rounded-xl border border-dashed p-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <CircleHelp aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 font-semibold [overflow-wrap:anywhere]">{t(`dq.rule.${a.code}.title`)}</span>
+                <Badge variant="outline" className="text-muted-foreground">{t('dq.adv.unknown')}</Badge>
+              </div>
+              <p className="m-0 text-xs text-muted-foreground">{t('dq.adv.unknownBody')}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {failing.length === 0 && unknown.length === 0 && (
+        <p data-slot="dq-advisory-clean" className="m-0 text-sm text-muted-foreground">
+          {clean > 0 ? t('dq.adv.cleanCount', clean) : t('dq.adv.none')}
+        </p>
+      )}
+      {failing.length + unknown.length > 0 && clean > 0 && (
+        <p data-slot="dq-advisory-clean" className="m-0 text-xs text-muted-foreground">{t('dq.adv.cleanCount', clean)}</p>
+      )}
+    </section>
   )
 }
 
@@ -307,6 +396,7 @@ export default function DataQualityTeamDetail({ teamKey, teamName, onClose }) {
                 )}
               </>
             )}
+            <AdvisoriesSection advisories={data.advisories} onGo={go} teamName={unassigned ? null : (head.name || teamName)} />
           </>
         )}
       </div>

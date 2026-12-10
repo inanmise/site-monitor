@@ -723,6 +723,17 @@ eskiyse geçerlidir. Ayrıntı: [`RUNBOOK.md` → Erişilebilirlik nasıl hesapl
 **Geri alma:** yeni kolonlar (`in_maintenance`, `maint_checks`, `maint_up`) ve iki ayar kalır, eski sürüm okumaz; eski sürüm
 bakımı yeniden sayar (yüzdeler önceki gibi). Nişan satırı kalır — yeniden yükseltmede iş tekrar koşmaz.
 
+### Takım karnesi panelleri (R3) — bir kerelik
+
+**Sonrası**
+- [ ] **Grafana panosu revizyon 21** (`GrafanaDashboardGenerator.DASHBOARD_REVISION`; izleme bölümünün sonunda takım
+      erişilebilirliği 7 / 30 gün, MTTA / MTTR 7 gün ve veri kalitesi puanı panelleri) — Ayarlar → Grafana panosu → JSON
+      indir ve aynı UID ile içe aktarın. Yeni seriler (`sitemonitor_team_availability_ratio`, `sitemonitor_alerts_mtta_seconds`,
+      `sitemonitor_alerts_mttr_seconds`, `sitemonitor_data_quality_score`) yalnız belirteçli `/metrics/sitemonitor` ucundadır;
+      ölçümü / örneği / puanı olmayan takım panelde görünmez (0 değildir).
+
+**Geri alma:** eski sürüm bu serileri yazmaz; içe aktarılmış revizyon 21 panelleri "veri yok" gösterir.
+
 ### Kapsam ve sürüm
 - [ ] Dağıtılan şey **tag'lenmiş sürüm** (`git checkout v$VERSION`); çalışma ağacındaki commit'lenmemiş iş
       bu dağıtıma dahil değildir.

@@ -50,7 +50,7 @@ public final class GrafanaDashboardGenerator {
      * Pano içerik revizyonu — içerik (panel, sorgu, değişken) değişen HER sürümde artır ve
      * {@code src/test/resources/grafana/dashboard-content.sha256} dosyasını güncelle (kapı mesajı yeni satırı yazar).
      */
-    public static final int DASHBOARD_REVISION = 20;
+    public static final int DASHBOARD_REVISION = 21;
     /** "Kritik / yüksek alarm açıldı" anotasyonunun penceresi (sn) — açılış zamanı bu kadar yeni olan alarmlar. */
     static final int ALERT_OPENED_WINDOW_S = 900;
     /** Aktarıcı tazelik eşiği (sn) — sunucunun {@code max(180, 3 × refresh-seconds)} kuralının varsayılan değeri. */
@@ -1434,6 +1434,7 @@ public final class GrafanaDashboardGenerator {
             scriptedRuns();
             pageSpeed();
             heartbeat();
+            teamScorecard();
         }
 
         /**
@@ -1455,6 +1456,84 @@ public final class GrafanaDashboardGenerator {
                     "{{type}}", false);
             adopt.timeseries("short", false, "line");
             add(adopt);
+        }
+
+        /**
+         * Takım karnesi (revizyon 21, 2026-12-10 — R3 öneri 7): takım × tür ölçülen erişilebilirlik (7 / 30 gün; SiteMonitor'ün
+         * kendi kontrol ağırlıklı oranı, planlı bakım ayar açıkken düşülmüş; eşik kurum SLA hedefi), son 7 günün MTTA / MTTR'ı
+         * (yönetici özeti tanımı, sessiz kapanış hariç) ve veri kalitesi puanı. KURUM aileleri; pod'lar arası {@code max}.
+         * Ölçümü / örneği / puanı olmayan takımın serisi yoktur — panel o takımı göstermez (0 sayılmaz).
+         */
+        void teamScorecard() {
+            String av = MonitoringMetricNames.TEAM_AVAILABILITY;
+            Panel avail30 = new Panel("bargauge", t("Takım erişilebilirliği — 30 gün (tür)", "Team availability — 30 days (type)"),
+                    t("Her takımın izleme türü başına son 30 gündeki ölçülen erişilebilirliği: SiteMonitor'ün kendi kontrol ağırlıklı "
+                            + "oranı (kart SLA'sı ve İstatistikler ile aynı sayaçlar; \"Planlı bakımı erişilebilirlikten düş\" ayarı "
+                            + "açıkken bakım kontrolleri sayılmaz). Renk eşiği kurum SLA hedefidir (yeşil = hedef ve üstü, turuncu = "
+                            + "1 puan altına dek). Dönemde ölçümü olmayan takım × tür görünmez (0 sayılmaz). Veri yoksa kaynak okunamadı.",
+                            "Measured availability of each team per monitor type over the last 30 days: SiteMonitor's own check-weighted "
+                                    + "ratio (the same counters as the card SLA and Statistics; planned maintenance checks are left out while "
+                                    + "\"Leave planned maintenance out of availability\" is on). The colour threshold is the organisation's SLA "
+                                    + "target (green = on target, orange = up to 1 point below). A team × type without measurements in the "
+                                    + "period is not shown (not 0). No data means the source could not be read."));
+            avail30.w = 12; avail30.h = 9;
+            avail30.targetInstant("max by (team, type) (" + metric(av, TEAM, TYPE, "window=\"30d\"") + ")", "{{team}} · {{type}}");
+            avail30.bargauge("percentunit", availThresholds());
+            avail30.minMax(0, 1);
+            avail30.decimals(3);
+            add(avail30);
+
+            Panel avail7 = new Panel("timeseries", t("Takım erişilebilirliği — 7 gün (zaman içinde)", "Team availability — 7 days (over time)"),
+                    t("Her takımın izleme türü başına kayan 7 günlük ölçülen erişilebilirliği, zaman içinde. Kesikli çizgiler kurum SLA "
+                            + "hedefi (yeşil) ve hedefin 1 puan altıdır (turuncu). Ölçümü olmayan dönem boşluktur (0 değil).",
+                            "Rolling 7-day measured availability of each team per monitor type, over time. The dashed lines are the "
+                                    + "organisation's SLA target (green) and 1 point below it (orange). A period without measurements is a "
+                                    + "gap (not 0)."));
+            avail7.w = 12; avail7.h = 9;
+            avail7.target("max by (team, type) (" + metric(av, TEAM, TYPE, "window=\"7d\"") + ")", "{{team}} · {{type}}", false);
+            avail7.timeseries("percentunit", false, "line");
+            avail7.thresholds(availThresholds());
+            avail7.defaultsCustom(om("thresholdsStyle", om("mode", "dashed")));
+            add(avail7);
+
+            Panel mtta = new Panel("bargauge", t("Ortalama sahiplenme süresi (MTTA, 7 gün)", "Mean time to acknowledge (MTTA, 7 days)"),
+                    t("Son 7 günde açılıp sahiplenilen alarmlarda açılıştan sahiplenmeye geçen ortalama süre, takıma göre (aylık "
+                            + "yönetici özeti tanımı). Alarm her sahip takımında (bağımsız izlemede damgalı takım, envanter alarmında SY ve "
+                            + "UG) bir kez sayılır. Tür süzgeci uygulanmaz. Sahiplenilmiş alarmı olmayan takım görünmez.",
+                            "Average time from opening to acknowledgement of alerts opened and acknowledged in the last 7 days, by team "
+                                    + "(the monthly executive summary's definition). An alert counts once for each owner team (the stamped "
+                                    + "team for a standalone monitor, SY and UG for an inventory alert). The type filter does not apply. "
+                                    + "A team without an acknowledged alert is not shown."));
+            mtta.w = 12; mtta.h = 8;
+            mtta.targetInstant("max by (team) (" + metric(MonitoringMetricNames.ALERTS_MTTA, TEAM, "window=\"7d\"") + ")", "{{team}}");
+            mtta.bargauge("s", thresholds(GREEN, null, AMBER, 900, RED, 3600));
+            add(mtta);
+
+            Panel mttr = new Panel("bargauge", t("Ortalama çözülme süresi (MTTR, 7 gün)", "Mean time to recover (MTTR, 7 days)"),
+                    t("Son 7 günde açılıp gerçekten kurtarılarak kapanan alarmlarda açılıştan kapanışa geçen ortalama süre, takıma göre. "
+                            + "Sessiz kapanışlar (silme, duraklatma) sayılmaz (yönetici özeti tanımı). Tür süzgeci uygulanmaz. Kapanmış "
+                            + "alarmı olmayan takım görünmez.",
+                            "Average time from opening to recovery of alerts opened in the last 7 days and really recovered, by team. "
+                                    + "Silent closes (delete, pause) are not counted (the executive summary's definition). The type filter "
+                                    + "does not apply. A team without a recovered alert is not shown."));
+            mttr.w = 12; mttr.h = 8;
+            mttr.targetInstant("max by (team) (" + metric(MonitoringMetricNames.ALERTS_MTTR, TEAM, "window=\"7d\"") + ")", "{{team}}");
+            mttr.bargauge("s", thresholds(GREEN, null, AMBER, 3600, RED, 14400));
+            add(mttr);
+
+            Panel dq = new Panel("bargauge", t("Veri kalitesi puanı (takım)", "Data quality score (team)"),
+                    t("Takımın veri kalitesi puanı (0–100; sahip, iletişim, katman ve 7/24 kapsamı kuralları — SiteMonitor \"Veri "
+                            + "Kalitesi\" sayfasıyla aynı hesap). 90 ve üstü iyi, 75–89 kabul edilebilir, 50–74 zayıf, altı kritik. "
+                            + "Uygulanan kuralı olmayan takım görünmez (0 sayılmaz). Tür süzgeci uygulanmaz.",
+                            "The team's data quality score (0-100; ownership, contact, tier and 24/7 coverage rules — the same "
+                                    + "calculation as SiteMonitor's \"Data Quality\" page). 90 and above is good, 75-89 acceptable, "
+                                    + "50-74 weak, below that critical. A team without an applicable rule is not shown (not 0). The type "
+                                    + "filter does not apply."));
+            dq.w = 24; dq.h = 8;
+            dq.targetInstant("max by (team) (" + metric(MonitoringMetricNames.DATA_QUALITY_SCORE, TEAM) + ")", "{{team}}");
+            dq.bargauge("none", thresholds(RED, null, AMBER, 50, YELLOW, 75, GREEN, 90));
+            dq.minMax(0, 100);
+            add(dq);
         }
 
         /**

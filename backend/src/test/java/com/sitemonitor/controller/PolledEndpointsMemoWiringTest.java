@@ -47,13 +47,13 @@ class PolledEndpointsMemoWiringTest {
         Map<String, Object> shared = new LinkedHashMap<>(Map.of("total", 2L, "sampled", false, "tabs", Map.of()));
         when(summary.cached(anyBoolean(), any(), anyBoolean())).thenReturn(shared);
 
-        ResponseEntity<Map<String, Object>> r1 = c.openAlerts(s, null);
+        ResponseEntity<Map<String, Object>> r1 = c.openAlerts(s, null, null);
         verify(summary).cached(false, List.of(14L, 3L), false);
-        c.openAlerts(s, "1");
+        c.openAlerts(s, "1", null);
         verify(summary).cached(false, List.of(14L, 3L), true);
-        c.openAlerts(s, "true");
+        c.openAlerts(s, "true", null);
         verify(summary, times(2)).cached(false, List.of(14L, 3L), true);
-        c.openAlerts(s, "0");
+        c.openAlerts(s, "0", null);
         verify(summary, times(2)).cached(false, List.of(14L, 3L), false);
 
         @SuppressWarnings("unchecked") Map<String, Object> data = (Map<String, Object>) r1.getBody().get("data");
@@ -70,9 +70,32 @@ class PolledEndpointsMemoWiringTest {
         when(perms.allows(any(jakarta.servlet.http.HttpSession.class), anyString(), anyString())).thenReturn(false);
         when(summary.build(false, List.of())).thenReturn(new LinkedHashMap<>(Map.of("total", 0L)));
         @SuppressWarnings("unchecked") Map<String, Object> data =
-                (Map<String, Object>) c.openAlerts(session("USER", List.of(1L)), "1").getBody().get("data");
+                (Map<String, Object>) c.openAlerts(session("USER", List.of(1L)), "1", null).getBody().get("data");
         assertThat(data).containsEntry("visible", false);
         verify(summary, never()).cached(anyBoolean(), any(), anyBoolean());
+    }
+
+    @Test
+    @DisplayName("open-alerts: team= kapsamı yalnız daraltır — görünmeyen takım düşer, global görüntüleyici istediği takımı alır")
+    void openAlerts_teamScopeNarrows() {
+        PermissionService perms = mock(PermissionService.class);
+        OpenAlertsSummaryService summary = mock(OpenAlertsSummaryService.class);
+        TodayPanelController c = new TodayPanelController(mock(TodayPanelService.class), mock(InboxService.class), perms, summary);
+        when(perms.allows(any(jakarta.servlet.http.HttpSession.class), eq("alerts.read"), eq("view"))).thenReturn(true);
+        when(summary.cached(anyBoolean(), any(), anyBoolean())).thenAnswer(i -> new LinkedHashMap<>(Map.of("total", 1L)));
+
+        @SuppressWarnings("unchecked") Map<String, Object> d1 =
+                (Map<String, Object>) c.openAlerts(session("USER", List.of(14L, 3L)), null, "3,99").getBody().get("data");
+        verify(summary).cached(false, List.of(3L), false);
+        assertThat(d1).containsEntry("scope_teams", List.of(3L)).containsEntry("scope_dropped", 1);
+
+        @SuppressWarnings("unchecked") Map<String, Object> d2 =
+                (Map<String, Object>) c.openAlerts(session("USER", List.of(14L)), null, "99").getBody().get("data");
+        verify(summary).cached(false, List.of(), false);
+        assertThat(d2).containsEntry("scope_teams", List.of()).containsEntry("scope_dropped", 1);
+
+        c.openAlerts(session("ADMIN", null), "1", "77");
+        verify(summary).cached(false, List.of(77L), true);
     }
 
     @Test

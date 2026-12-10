@@ -690,6 +690,119 @@ public class MonitoringController {
                 .orElse(notFound("Kayıt bulunamadı"));
     }
 
+    /** Değişiklik etkisi (R3 öneri 8) — elle kurulan dilim testlerinde yok: uç 404 döner. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.ChangeImpactService changeImpactService;
+
+    /**
+     * Bir güncellemenin etkisi (R3 öneri 8, 2026-12-10): değişiklikten önceki / sonraki eşit pencerede açılan alarm,
+     * erişilebilirlik ve ortalama yanıt ({@link com.sitemonitor.service.ChangeImpactService}). Kapı: {@code monitoring.read}
+     * + satırın takımı görülebilir (yoksa 404, geçmiş listesiyle aynı); alarm bölümü yalnız {@code alerts.read/view}
+     * ile. Yalnız izleme türlerinin UPDATE / RESTORE satırları ölçülür; diğerleri {@code state: unsupported}. Silinmiş
+     * izleme {@code state: unsupported, reason: monitor_gone}. Salt okunur, denetim kaydı yok.
+     */
+    @GetMapping("/changes/{kind}/{id}/{seq}/impact")
+    public ResponseEntity<Map<String, Object>> changeImpact(
+            @PathVariable String kind, @PathVariable Long id, @PathVariable Integer seq, HttpSession session) {
+        permissionService.require(session, "monitoring.read", "view");
+        String resolved = MonitorHistoryService.KIND_BY_PATH.get(kind == null ? "" : kind.toLowerCase(Locale.ROOT));
+        if (resolved == null) return badRequest("Bilinmeyen kaynak türü: " + kind);
+        var rowOpt = changeLogRepo.findByResourceKindAndResourceIdAndSeq(resolved, id, seq)
+                .filter(r -> SessionScope.canViewMonitoring(session, r.getTeamId()));
+        if (rowOpt.isEmpty() || changeImpactService == null) return notFound("Kayıt bulunamadı");
+        var row = rowOpt.get();
+        String ev = row.getEventType();
+        if (!MonitorHistoryService.UPDATE.equals(ev) && !MonitorHistoryService.RESTORE.equals(ev)) {
+            return ok(Map.of("state", com.sitemonitor.service.ChangeImpactService.UNSUPPORTED, "reason", "event"));
+        }
+        Object entity = findRestorable(resolved, id).orElse(null);
+        com.sitemonitor.service.ChangeImpactService.Target target = entity == null ? null : impactTarget(resolved, entity, row.getChanges());
+        if (target == null) {
+            return ok(Map.of("state", com.sitemonitor.service.ChangeImpactService.UNSUPPORTED,
+                    "reason", entity == null ? "monitor_gone" : "kind"));
+        }
+        java.time.Instant at;
+        try {
+            at = java.time.LocalDateTime.parse(row.getCreatedAt()).toInstant(java.time.ZoneOffset.UTC);
+        } catch (RuntimeException e) {
+            return ok(Map.of("state", com.sitemonitor.service.ChangeImpactService.UNSUPPORTED, "reason", "time"));
+        }
+        boolean alarms = permissionService.allows(session, "alerts.read", "view");
+        Map<String, Object> out = new LinkedHashMap<>(changeImpactService.impact(resolved + ":" + id + ":" + seq, at,
+                java.time.Instant.now(), target, alarms));
+        if (!alarms) out.put("alarms_hidden", true);
+        return ok(out);
+    }
+
+    /** Etki hesabının girdisi: özet türü / anahtarı + alarm anahtarları (şimdiki + değişikliğin eski / yeni değeri). */
+    private com.sitemonitor.service.ChangeImpactService.Target impactTarget(String kind, Object entity, String changesJson) {
+        String rollup = switch (kind) {
+            case MonitorHistoryService.PORT, MonitorHistoryService.PING, MonitorHistoryService.KEYWORD,
+                 MonitorHistoryService.HTTP, MonitorHistoryService.PAGE, MonitorHistoryService.SCRIPTED,
+                 MonitorHistoryService.PAGESPEED, MonitorHistoryService.DBQUERY -> kind;
+            default -> null;   // DNS, alan adı, nabız: saatlik özet yok
+        };
+        String keyField;
+        String key;
+        Set<String> types;
+        Map<String, Object> owner;
+        Long monitorId;
+        RestoreAlarmKey rk = restoreAlarmKey(kind, entity);
+        if (rk != null) {
+            keyField = rk.keyField();
+            key = rk.key();
+            types = rk.types();
+            owner = rk.owner();
+            monitorId = idOfMonitor(entity);
+        } else if (entity instanceof com.sitemonitor.model.ScriptedMonitor m) {
+            keyField = "name"; key = m.getName(); monitorId = m.getId();
+            types = Set.of(EscalationService.TYPE_SCRIPTED_FAIL, EscalationService.TYPE_SCRIPTED_SLOW);
+            owner = ownerCtx(m.getId(), m.getTeamId(), null);
+        } else if (entity instanceof DbQueryMonitor m) {
+            keyField = "name"; key = m.getName(); monitorId = m.getId();
+            types = DBQUERY_ALERT_TYPES;
+            owner = ownerCtx(m.getId(), m.getTeamId(), null);
+        } else if (entity instanceof HeartbeatMonitor m) {
+            keyField = "name"; key = m.getName(); monitorId = m.getId();
+            types = HB_ALERT_TYPES;
+            owner = ownerCtx(m.getId(), m.getTeamId(), null);
+        } else {
+            return null;
+        }
+        java.util.LinkedHashSet<String> keys = new java.util.LinkedHashSet<>();
+        if (key != null && !key.isBlank()) keys.add(key);
+        keys.addAll(changedKeyValues(changesJson, keyField));
+        return new com.sitemonitor.service.ChangeImpactService.Target(rollup, monitorId == null ? null : String.valueOf(monitorId),
+                List.copyOf(keys), types, owner);
+    }
+
+    private static Long idOfMonitor(Object entity) {
+        try {
+            Object v = entity.getClass().getMethod("getId").invoke(entity);
+            return v instanceof Long l ? l : null;
+        } catch (ReflectiveOperationException e) {
+            return null;
+        }
+    }
+
+    /** Değişiklik JSON'undaki anahtar alanının {@code from} / {@code to} değerleri (en çok 2; çözülemezse boş). */
+    static List<String> changedKeyValues(String json, String field) {
+        if (json == null || field == null || json.isBlank() || json.length() > 500_000) return List.of();
+        try {
+            com.fasterxml.jackson.databind.JsonNode n = SCRIPTED_MAPPER.readTree(json);
+            com.fasterxml.jackson.databind.JsonNode f = n == null ? null : n.get(field);
+            if (f == null || !f.isObject()) return List.of();
+            List<String> out = new ArrayList<>(2);
+            for (String side : new String[]{"from", "to"}) {
+                com.fasterxml.jackson.databind.JsonNode v = f.get(side);
+                if (v != null && v.isTextual() && !v.asText().isBlank()) out.add(v.asText());
+            }
+            return out;
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
     /** Geri yüklemede HİÇ yazılmayan alanlar (gerekçe restoreChange içinde). */
     private static final Set<String> RESTORE_SKIP = Set.of("teamId", "groupName", "standalone");
     /** Sentetik izlemede ayrıca script/description: snapshot'ta kırpılırlar, betik sürüm geçmişinden döner. */

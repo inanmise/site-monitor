@@ -115,3 +115,64 @@ test('veri kalitesi: kapsamlı kullanıcıda Sahipsiz şeridi yok (yalnız tüm 
   await expect(page.locator('[data-slot="dq-org"]')).toBeVisible({ timeout: 20_000 })
   await expect(page.locator('[data-action="dq-unassigned-open"]')).toHaveCount(0)
 })
+
+// Öneri 13 (2026-12-10): düzeltme listesinde puandan AYRI "Öneriler" grubu — "puanı etkilemez" yazılı, okunamayan öneri
+// "Denetlenemedi" (asla temiz), uzun adlar sararak tam, pencere taşmaz, dokunmatikte hedefler ≥ 40 px, öneri kalemi
+// kaydın ekranını açar. 390 ve 768 gerçek dokunmatik öykünmeyle (pointer: coarse), 1280 fareyle.
+const ADV_VIEWPORTS = [
+  { name: 'phone', width: 390, height: 844, touch: true },
+  { name: 'tablet', width: 768, height: 1024, touch: true },
+  { name: 'laptop', width: 1280, height: 800, touch: false },
+]
+for (const vp of ADV_VIEWPORTS) {
+  test.describe(`veri kalitesi önerileri (${vp.name} ${vp.width}${vp.touch ? ' dokunmatik' : ''})`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch })
+    test('Öneriler grubu ayrı, puanı etkilemez yazılı; bilinmeyen öneri nötr; kalem ekranı açar', async ({ page }) => {
+      test.setTimeout(120_000)
+      await mockApi(page, { role: 'ADMIN', globalAdmin: true })
+      await page.goto('/?tab=dataquality&dq_team=1')
+      const dialog = page.getByRole('dialog')
+      await expect(dialog).toBeVisible({ timeout: 20_000 })
+      const section = dialog.locator('[data-slot="dq-advisories"]')
+      await expect(section).toBeVisible()
+      await expect(section.locator('[data-slot="dq-advisories-note"]')).toBeVisible()
+      await expect(section.locator('[data-slot="dq-advisory"]')).toHaveCount(3)
+      // kural listesinde öneri kodu yok — puan kuralları ayrı
+      await expect(dialog.locator('[data-slot="dq-rule"][data-code="MON_SILENT"]')).toHaveCount(0)
+      const unknown = section.locator('[data-slot="dq-advisory"][data-code="TEAM_NO_ONCALL"]')
+      await expect(unknown).toHaveAttribute('data-state', 'unknown')
+      await expect(section.locator('[data-slot="dq-advisory-clean"]')).toBeVisible()
+
+      const silent = section.locator('[data-slot="dq-advisory"][data-code="MON_SILENT"]')
+      await silent.scrollIntoViewIfNeeded()
+      await silent.locator('[data-slot="accordion-trigger"]').click()
+      const item = silent.locator('[data-slot="dq-item"]')
+      await expect(item).toBeVisible()
+
+      // Taşma yok, ad kesilmez (sarar), dokunmatikte hedefler ≥ 40 px
+      const overflow = await dialog.evaluate((el) => {
+        let worst = 0
+        for (const n of el.querySelectorAll('*')) {
+          const r = n.getBoundingClientRect()
+          if (r.width > 0) worst = Math.max(worst, r.right - window.innerWidth)
+        }
+        return worst
+      })
+      expect(overflow, 'pencere içeriği görünüm alanını aşıyor').toBeLessThanOrEqual(1)
+      const clipped = await section.evaluate((el) => [...el.querySelectorAll('span, p, div')]
+        .filter((n) => n.children.length === 0 && n.textContent.trim() && n.scrollWidth > n.clientWidth + 1
+          && getComputedStyle(n).overflow !== 'visible')
+        .map((n) => n.textContent.trim().slice(0, 40)))
+      expect(clipped, `kırpılan metin: ${clipped.join(' | ')}`).toEqual([])
+      if (vp.touch) {
+        const bad = await smallTargets(section)
+        expect(bad, `40 px altı hedefler: ${bad.join(', ')}`).toEqual([])
+      }
+      await page.screenshot({ path: `test-results/dq-advisories-${vp.name}.png` })
+
+      await item.locator('[data-action="dq-open"]').click()
+      await expect(page).toHaveURL(/tab=http/)
+      await expect(page).toHaveURL(/monitor=41/)
+    })
+  })
+}

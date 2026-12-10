@@ -82,5 +82,14 @@ export function dataQualityTeamMock(key) {
         items: [{ kind: 'monitor', type: 'DNS', id: 31, name: 'odeme.example.com (A)', target: 'odeme.example.com (A)', team_id: 1, facts: { days: 74, exact: true }, can_edit: true }] },
       { code: 'TEAM_NO_MEMBERS', scope: 'TEAM', severity: 'HIGH', weight: 3, eligible: 1, failing: 0, health: 1, points: 0 },
     ],
+    // Öneri 13 (2026-12-10): puana GİRMEYEN danışma denetimleri — ayrı "Öneriler" grubu; biri okunamadı (bilinmiyor)
+    advisories: unassigned ? [] : [
+      { code: 'MON_SILENT', scope: 'MONITOR', advisory: true, eligible: 30, failing: 1, truncated: 0,
+        items: [{ kind: 'monitor', type: 'HTTP', id: 41, name: 'Kanal sessiz izleme — bildirimleri kapatılmış çok uzun izleme adı örneği', target: `https://${LONG}/durum`, team_id: 1, facts: {}, can_edit: true }] },
+      { code: 'INV_NO_RUNBOOK', scope: 'INVENTORY', advisory: true, eligible: 19, failing: 1, truncated: 0,
+        items: [inv(15, LONG, { tier: 1 })] },
+      { code: 'TEAM_NO_ONCALL', scope: 'TEAM', advisory: true, unknown: true },
+      { code: 'TEAM_ESCALATION_PASSIVE', scope: 'TEAM', advisory: true, eligible: 1, failing: 0, truncated: 0, items: [] },
+    ],
   }
 }
