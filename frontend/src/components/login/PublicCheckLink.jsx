@@ -18,21 +18,21 @@ export default function PublicCheckLink({ className = '' }) {
   const t = useT()
   const { branding } = useBranding()
   if (!publicCheckEnabled(branding)) return null
-  // Koyu tanıtım alanında, başlığın hemen altında (2026-12-10, kullanıcı isteği: "login sayfasında uygun bir yere"):
-  // formun en altında dizüstünde ekranın kıyısında, telefonda ekranın altında kalıyordu. Panel her ekranda (geniş ekranda
-  // sol sütun, telefon / tablette üst bant) ilk bakışta görünür. Panel her temada koyu olduğundan renkler sabit beyaz tonlar.
+  // Giriş formunun bulunduğu açık panelin EN ÜSTÜNDE (2026-12-11, kullanıcı isteği: "login yaptığımız beyaz yerin üstüne"):
+  // koyu tanıtım alanında başlığın altında yeterince göze çarpmıyordu. Panel temaya göre açık / koyu olabildiğinden renkler
+  // tema belirteçleriyle (primary vurgusu) — her temada okunur.
   return (
     <Button asChild variant="outline"
-      className={`h-auto min-h-12 w-full max-w-md justify-start gap-3 self-start border-white/20 bg-white/5 px-3 py-2.5 text-left text-white whitespace-normal shadow-none hover:bg-white/10 hover:text-white focus-visible:ring-white/40 dark:border-white/20 dark:bg-white/5 dark:hover:bg-white/10 ${className}`}>
+      className={`h-auto min-h-12 w-full justify-start gap-3 border-primary/40 bg-primary/5 px-3 py-2.5 text-left text-foreground whitespace-normal shadow-none hover:bg-primary/10 hover:text-foreground dark:border-primary/40 dark:bg-primary/10 dark:hover:bg-primary/15 ${className}`}>
       <a href={PUBLIC_CHECK_PATH} data-slot="login-public-check">
-        <ShieldCheck aria-hidden="true" className="size-8 shrink-0 rounded-md bg-white/10 p-1.5 text-emerald-300" />
+        <ShieldCheck aria-hidden="true" className="size-8 shrink-0 rounded-md bg-primary/10 p-1.5 text-primary" />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="font-medium leading-snug [overflow-wrap:anywhere]">{t('login.publicCheckTitle')}</span>
-          <span className="text-xs leading-snug font-normal text-white/70 [overflow-wrap:anywhere]">
+          <span className="text-xs leading-snug font-normal text-muted-foreground [overflow-wrap:anywhere]">
             {t('login.publicCheckDesc')}
           </span>
         </span>
-        <ArrowRight aria-hidden="true" className="shrink-0 text-white/70" />
+        <ArrowRight aria-hidden="true" className="shrink-0 text-muted-foreground" />
       </a>
     </Button>
   )
