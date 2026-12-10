@@ -64,7 +64,7 @@ Kurumunuzdaki SSL/TLS sertifikalarını, TCP/TLS port erişilebilirliğini, HTTP
 
 | Katman | Teknoloji |
 |--------|-----------|
-| Backend | Java 25, Spring Boot 4.1.0, Spring Data JPA |
+| Backend | Java 25, Spring Boot 4.2.0, Spring Data JPA |
 | Veritabanı | PostgreSQL |
 | Sertifika | BouncyCastle (OCSP, CRL, zincir doğrulama) |
 | DNS | dnsjava (çok-resolver sorgu, SOA/NS) |

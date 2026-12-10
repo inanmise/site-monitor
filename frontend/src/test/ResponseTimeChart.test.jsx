@@ -18,6 +18,7 @@ vi.mock('../api/client', () => ({
 
 import { api } from '../api/client'
 import ResponseTimeChart from '../components/ResponseTimeChart.jsx'
+import { fakeChartSize } from './helpers/fakeChartSize.js'
 
 const HOUR = 3_600_000
 // Sunucu biçimi (UTC, Z'siz) — fixture damgaları now'dan türetilir (sabit tarih kayan pencerede zaman bombasıdır).
@@ -38,16 +39,7 @@ beforeEach(() => { vi.clearAllMocks() })
 // eksenler görünmez). YALNIZ o kabın ölçüsü verilir (dar sahte; başka hiçbir öğenin ölçüsü değişmez) — yerleşim
 // iddiası DEĞİL, "şu işaret çizildi mi" iddiası için. Yerleşim Playwright'ta ölçülür.
 let restoreRect
-beforeAll(() => {
-  const orig = HTMLElement.prototype.getBoundingClientRect
-  HTMLElement.prototype.getBoundingClientRect = function () {
-    if (this.classList?.contains('recharts-responsive-container')) {
-      return { x: 0, y: 0, top: 0, left: 0, width: 640, height: 300, right: 640, bottom: 300, toJSON() {} }
-    }
-    return orig.call(this)
-  }
-  restoreRect = () => { HTMLElement.prototype.getBoundingClientRect = orig }
-})
+beforeAll(() => { restoreRect = fakeChartSize(640, 300) })
 afterAll(() => restoreRect?.())
 
 /** 2026-08 scripted regresyonu: endpoint ham Object[] (dizi-içinde-dizi) döndüğünde s.ts

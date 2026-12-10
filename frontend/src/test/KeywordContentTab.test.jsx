@@ -25,22 +25,14 @@ import KeywordContentTab from '../components/keyword/detail/KeywordContentTab.js
 import KeywordContentChart from '../components/keyword/detail/KeywordContentChart.jsx'
 import KeywordChangePanel, { ChangeDiff } from '../components/keyword/detail/KeywordChangePanel.jsx'
 import KeywordMatchesPanel from '../components/keyword/detail/KeywordMatchesPanel.jsx'
+import { fakeChartSize } from './helpers/fakeChartSize.js'
 
 const slot = (s, root = document) => root.querySelector(`[data-slot="${s}"]`)
 const slots = (s, root = document) => [...root.querySelectorAll(`[data-slot="${s}"]`)]
 
 // recharts ResponsiveContainer jsdom'da 0×0 ölçer; yalnız onun kabına ölçü verilir (çizim iddiası için)
 let restoreRect
-beforeAll(() => {
-  const orig = HTMLElement.prototype.getBoundingClientRect
-  HTMLElement.prototype.getBoundingClientRect = function () {
-    if (this.classList?.contains('recharts-responsive-container')) {
-      return { x: 0, y: 0, top: 0, left: 0, width: 640, height: 260, right: 640, bottom: 260, toJSON() {} }
-    }
-    return orig.call(this)
-  }
-  restoreRect = () => { HTMLElement.prototype.getBoundingClientRect = orig }
-})
+beforeAll(() => { restoreRect = fakeChartSize(640, 260) })
 afterAll(() => restoreRect?.())
 
 beforeEach(() => {

@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.2</version>
+        <version>4.2.0</version>
         <relativePath/>
     </parent>
 
@@ -111,17 +111,17 @@
         <dependency>
             <groupId>org.commonmark</groupId>
             <artifactId>commonmark</artifactId>
-            <version>0.32.0</version>
+            <version>0.33.0</version>
         </dependency>
         <dependency>
             <groupId>org.commonmark</groupId>
             <artifactId>commonmark-ext-gfm-tables</artifactId>
-            <version>0.32.0</version>
+            <version>0.33.0</version>
         </dependency>
         <dependency>
             <groupId>org.commonmark</groupId>
             <artifactId>commonmark-ext-task-list-items</artifactId>
-            <version>0.32.0</version>
+            <version>0.33.0</version>
         </dependency>
         <!-- Apache PDFBox — aylık sertifika envanteri raporunun PDF ekini SUNUCUDA üretir.
              Apache-2.0 (kurumsal bağımlılık politikası için en temiz lisans); ekrandaki dışa
@@ -199,7 +199,7 @@
         <dependency>
             <groupId>com.google.re2j</groupId>
             <artifactId>re2j</artifactId>
-            <version>1.8</version>
+            <version>1.9</version>
         </dependency>
         <!-- Test -->
         <dependency>
