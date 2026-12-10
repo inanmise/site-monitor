@@ -285,6 +285,9 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
 
     const load = async () => {
       lastAttempt = Date.now()
+      // Eski görünüm kayıtlarının sahiplik kararı İSTEKTEN ÖNCE de verilir (2026-12-10): tercihler okunamazsa
+      // (failed) kayıtlı görünümler menüsü eski kayıtları gösterir — önceki kullanıcınınkiler o durumda da okunmasın.
+      legacyOkRef.current = typeof canMigrateRef.current === 'function' ? canMigrateRef.current() !== false : true
       setState((s) => (s.status === 'ready' ? s : { ...s, status: 'loading' }))
       let res = null
       try { res = await api.me.getPreferences() } catch { res = null }
@@ -371,7 +374,9 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
 
   return useMemo(() => ({
     ready,
-    status: state.status,
+    // Kullanıcı varken ilk çizimde (yükleme etkisi henüz koşmadan) durum 'idle' değil 'loading' sayılır (2026-12-10):
+    // aksi hâlde tüketiciler (kayıtlı görünümler menüsü) bir an "sağlayıcı yok" davranışına (eski liste) düşüyordu.
+    status: user && state.status === 'idle' ? 'loading' : state.status,
     prefs: state.prefs,
     hydratedKeys: state.hydratedKeys,
     favorites,
@@ -456,7 +461,7 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
       return Promise.race([engine.flushNow({ keepalive: true }), new Promise((r) => { timer = setTimeout(r, FLUSH_TIMEOUT_MS) })])
         .finally(() => clearTimeout(timer))
     },
-  }), [ready, state.status, state.prefs, state.hydratedKeys, favorites, favSet, setTop])
+  }), [ready, user, state.status, state.prefs, state.hydratedKeys, favorites, favSet, setTop])
 }
 
 const NOOP = Object.freeze({

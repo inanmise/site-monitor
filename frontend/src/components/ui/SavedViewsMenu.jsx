@@ -12,6 +12,7 @@ import { useDialog } from './Dialog.jsx'
 import { useToast } from './Toast.jsx'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
+import { Spinner } from '@/components/shadcn/spinner'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
   DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
@@ -101,10 +102,15 @@ function SavedViewsMenuInner({
   // Eski kayıtlar önceki kullanıcınınsa (kişisel kayıt sahibi başka biri) hiç okunmaz — hesaba da taşınmaz
   const ownLegacy = prefs.legacyViewsAllowed !== false
   const migrated = !legacy || !ownLegacy || isViewsMigrated(listKey)
+  // Tercihler sunucudan YÜKLENİYORKEN eski liste gösterilmez (2026-12-10): tercihler gelince liste değişip kullanıcının
+  // kısa süre eski görünümleri görmesine yol açıyordu. Yerine "yükleniyor" satırı çizilir. Tercihler OKUNAMADIYSA (failed)
+  // ya da sağlayıcı yoksa (idle) eski davranış: eski kayıtlar salt okunur görünür — kullanıcı görünümlerine erişebilsin.
+  const loading = prefs.status === 'loading'
+  const unreadable = prefs.status === 'failed'
   let legacyViews = []
   // Salt okunurken (tercihler yok) eski kayıt taşınmış olsa da okunur — eski anahtar hiç silinmez
-  if (legacy && ownLegacy && (!migrated || readOnly)) { try { legacyViews = legacy() || [] } catch { legacyViews = [] } }
-  const views = readOnly ? legacyViews : migrated ? prefs.viewsFor(listKey) : mergeLegacyViews(prefs.viewsFor(listKey), legacyViews)
+  if (legacy && ownLegacy && !loading && (!migrated || readOnly)) { try { legacyViews = legacy() || [] } catch { legacyViews = [] } }
+  const views = loading ? [] : readOnly ? legacyViews : migrated ? prefs.viewsFor(listKey) : mergeLegacyViews(prefs.viewsFor(listKey), legacyViews)
   const defaultName = views.find((v) => v.default === true)?.name ?? null
 
   // Durum-tabanlı varsayılan (D2): adres bileşen ilk çizildiğinde bu listenin durumundan temizse, bir kez uygulanır.
@@ -237,8 +243,14 @@ function SavedViewsMenuInner({
           </>
         )}
         <DropdownMenuLabel className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t('views.menuTitle')}</DropdownMenuLabel>
-        {views.length === 0 ? (
-          <DropdownMenuItem disabled className={cn(ITEM, 'text-muted-foreground')}>{t('views.empty')}</DropdownMenuItem>
+        {loading ? (
+          <DropdownMenuItem disabled data-slot="saved-views-loading" className={cn(ITEM, 'text-muted-foreground')}>
+            <Spinner aria-hidden="true" />{t('views.loading')}
+          </DropdownMenuItem>
+        ) : views.length === 0 ? (
+          // Okunamayan tercihlerde "görünüm yok" denmez (bilinmeyen ≠ yok)
+          <DropdownMenuItem disabled data-slot={unreadable ? 'saved-views-unreadable' : undefined}
+            className={cn(ITEM, 'whitespace-normal text-muted-foreground')}>{t(unreadable ? 'views.unreadable' : 'views.empty')}</DropdownMenuItem>
         ) : (
           <DropdownMenuGroup>
             {views.map((v) => {
@@ -260,8 +272,9 @@ function SavedViewsMenuInner({
           </DropdownMenuGroup>
         )}
         <DropdownMenuSeparator />
-        {readOnly ? (
-          <DropdownMenuLabel data-slot="saved-views-readonly" className="max-w-72 text-xs font-normal whitespace-normal text-muted-foreground">{t('views.readOnly')}</DropdownMenuLabel>
+        {loading ? null : readOnly ? (
+          <DropdownMenuLabel data-slot="saved-views-readonly" data-unreadable={unreadable ? 'true' : undefined}
+            className="max-w-72 text-xs font-normal whitespace-normal text-muted-foreground">{t(unreadable ? 'views.unreadableNote' : 'views.readOnly')}</DropdownMenuLabel>
         ) : (
           <DropdownMenuItem className={ITEM} data-slot="saved-views-save" onSelect={act(save)}>
             <BookmarkPlus aria-hidden="true" />{t('views.save')}

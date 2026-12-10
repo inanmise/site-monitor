@@ -225,3 +225,80 @@ describe('SavedViewsMenu — D2 eski kayıtlar', () => {
     expect(onApply).toHaveBeenCalledWith({})
   })
 })
+
+// 2026-12-10: tercihler sunucudan YÜKLENİRKEN eski liste gösterilmez (tercihler gelince liste değişiyor, kullanıcı kısa
+// süre eski görünümleri görüyordu); "yükleniyor" satırı çizilir. Tercihler OKUNAMAZSA eski kayıtlar "okunamadı" notuyla
+// salt okunur görünür; bilinmeyen durum hiçbir zaman "görünüm yok" demez.
+describe('SavedViewsMenu — tercih yükleme durumu', () => {
+  const legacy = () => [{ name: 'Eski 90 gün', params: { c_win: '90' } }]
+  const pending = () => {
+    let resolve
+    api.me.getPreferences.mockImplementation(() => new Promise((r) => { resolve = r }))
+    return (v) => resolve(v)
+  }
+
+  it('yüklenirken eski liste gösterilmez, "yükleniyor" satırı çizilir; tercihler gelince sunucunun listesi görünür', async () => {
+    markViewsMigrated('all')
+    const done = pending()
+    render(<PrefsShell>
+      <SavedViewsMenu listKey="all" tab="all" prefix="c_" snapshot={() => ({})} onApply={() => {}} legacy={legacy} />
+    </PrefsShell>)
+    const btn = await trigger()
+    // Sayaç rozeti yok (eski kayıt sayılmaz)
+    expect(btn).toHaveAccessibleName(/^(Views|Görünümler)$/)
+    pressMenuTrigger(btn)
+    const row = document.querySelector('[data-slot="saved-views-loading"]')
+    expect(row).not.toBeNull()
+    expect(row).toHaveAttribute('aria-disabled', 'true')
+    expect(row.textContent).toMatch(/Loading views|Görünümler yükleniyor/)
+    expect(screen.queryByRole('menuitem', { name: /Eski 90 gün/ })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: /No saved views yet|Henüz kayıtlı görünüm yok/ })).toBeNull()
+    expect(document.querySelector('[data-slot="saved-views-readonly"]')).toBeNull()
+    expect(document.querySelector('[data-slot="saved-views-save"]')).toBeNull()
+    // Sahte sunucu belgesi de aynı (taşıma işaretinin aynası PUT edilirse yanıt bu belgeyi döndürür)
+    server.doc = { savedViews: { all: [{ name: 'Hatalılar', params: { c_st: 'error' } }] } }
+    done({ success: true, prefs: server.doc })
+    await waitFor(() => expect(document.querySelector('[data-slot="saved-views-loading"]')).toBeNull())
+    expect(menuItem(/Hatalılar/)).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /Eski 90 gün/ })).toBeNull()
+    expect(document.querySelector('[data-slot="saved-views-save"]')).not.toBeNull()
+  })
+
+  it('tercihler okunamazsa eski kayıtlar "okunamadı" notuyla salt okunur görünür ve uygulanır', async () => {
+    api.me.getPreferences.mockResolvedValue({ success: false })
+    const onApply = vi.fn()
+    render(<PrefsShell>
+      <SavedViewsMenu listKey="all" tab="all" prefix="c_" snapshot={() => ({})} onApply={onApply} legacy={legacy} />
+    </PrefsShell>)
+    pressMenuTrigger(await trigger())
+    await waitFor(() => expect(document.querySelector('[data-slot="saved-views-loading"]')).toBeNull())
+    const note = document.querySelector('[data-slot="saved-views-readonly"]')
+    expect(note).toHaveAttribute('data-unreadable', 'true')
+    expect(note.textContent).toMatch(/could not be read|okunamadı/)
+    expect(document.querySelector('[data-slot="saved-views-save"]')).toBeNull()
+    fireEvent.click(menuItem(/Eski 90 gün/))
+    expect(onApply).toHaveBeenCalledWith({ c_win: '90' })
+  })
+
+  it('tercihler okunamaz ve eski kayıt yoksa "görünüm yok" değil "okunamadı" denir', async () => {
+    api.me.getPreferences.mockResolvedValue({ success: false })
+    const quick = [{ key: 'sec', label: 'Güvenlik', params: { a_outcome: 'BLOCKED' } }]
+    render(<PrefsShell>
+      <SavedViewsMenu listKey="system" tab="system" prefix="a_" snapshot={() => ({})} onApply={() => {}} quickViews={quick} />
+    </PrefsShell>)
+    pressMenuTrigger(await trigger())
+    await waitFor(() => expect(document.querySelector('[data-slot="saved-views-unreadable"]')).not.toBeNull())
+    expect(screen.queryByRole('menuitem', { name: /No saved views yet|Henüz kayıtlı görünüm yok/ })).toBeNull()
+    expect(document.querySelector('[data-slot="saved-view-quick"]')).not.toBeNull()
+  })
+
+  it('tercihler okunamazken ÖNCEKİ kullanıcının eski kayıtları gösterilmez', async () => {
+    api.me.getPreferences.mockResolvedValue({ success: false })
+    render(<PrefsShell canMigrate={() => false}>
+      <SavedViewsMenu listKey="all" tab="all" prefix="c_" snapshot={() => ({})} onApply={() => {}} legacy={legacy} />
+    </PrefsShell>)
+    pressMenuTrigger(await trigger())
+    await waitFor(() => expect(document.querySelector('[data-slot="saved-views-unreadable"]')).not.toBeNull())
+    expect(screen.queryByRole('menuitem', { name: /Eski 90 gün/ })).toBeNull()
+  })
+})

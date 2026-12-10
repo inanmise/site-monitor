@@ -1845,6 +1845,20 @@ Ağ üzerinden okunamayan sertifikalar — uygulama sunucusundaki bir JKS deposu
 | Değerlendirme | Saatlik taramadan sonra çevrimdışı değerlendirilir; "Yeniden değerlendir" hemen yapar (yeni alarm açmaz, yalnız iyileşeni kapatabilir). Ağa bağlanmadığı için ana bilgisayar adı uyuşmazlığı alarmı ve tanılama yoktur |
 | Silme | Kalıcıdır; onay penceresi silinecek kaydı ve sürümlerini adıyla söyler |
 
+### 14.41 SSL / TLS Denetleyicisi
+
+`/check` adresindeki sayfa bir alan adının sertifikasını ve TLS kurulumunu anında denetler. **Oturum gerekmez**: Site Monitor hesabı olmayan biri de kullanabilir; sonuç hiçbir yere kaydedilmez, alarm ya da bildirim üretmez.
+
+| Öğe | İçerik |
+|---|---|
+| Ne denetler | Sertifika (bitiş, ad eşleşmesi, zincir, güven, imza ve anahtar), anlaşılan TLS sürümü ve şifre takımı, kuantum sonrası hibrit anahtar değişimi (X25519MLKEM768) ve Chrome'un Mart 2027 P-256 CA değişikliği. Hükümler oturum içindeki SSL denetleyicisiyle aynı kurallardan gelir |
+| Nasıl kullanılır | Alan adını yazıp "Denetle"ye basın. Alan adı 443 portunda denetlenir; IP adresi kabul edilmez. Adres çubuğu `?host=` taşır, bağlantıyı paylaşırsanız sayfa açılırken aynı adı denetler |
+| Nereden açılır | Giriş sayfasındaki SSL / TLS denetleyicisi kartı, uygulama içinde kenar menünün alt bölümündeki "SSL / TLS denetleyicisi" öğesi ve komut paleti (Ctrl+K → "SSL / TLS denetleyicisi"). Uygulama içinden açıldığında yeni sekmede açılır; çalışan oturumunuz ve açık pencereleriniz korunur |
+| Proxy seçeneği | Yönetici açtıysa "Proxy üzerinden dene" kutusu görünür; kurumun tanımlı proxy'si kullanılır, ziyaretçi adres yazamaz |
+| Sınırlar | IP başına dakikada 10 deneme (kümede ortak sayaç), pod başına aynı anda 8 denetim, denetim başına 8 saniye. Loopback, link-local ve ayrılmış adresler her zaman reddedilir |
+| Kapalıysa | Özellik kapatıldığında (`PUBLIC_CHECK_ENABLED=false`) `/check` sayfası açılmaz, giriş sayfasındaki kart, kenar menü öğesi ve komut paleti girdisi görünmez |
+| Yönetici ayarları | Ayarlar → Genel: bilgi şeridinin ve "Proxy üzerinden dene" seçeneğinin gösterilip gösterilmeyeceği. İç adreslerin (RFC 1918 / ULA / CGNAT) denetlenip denetlenemeyeceği `PUBLIC_CHECK_ALLOW_INTERNAL` ile belirlenir (varsayılan açık); sayfa internetten erişilebilir olacaksa kapatılmalıdır |
+
 ---
 
 ## 15. Operasyonel Prosedürler

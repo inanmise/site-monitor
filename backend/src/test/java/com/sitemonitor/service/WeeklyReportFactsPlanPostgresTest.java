@@ -331,7 +331,10 @@ class WeeklyReportFactsPlanPostgresTest {
         // yenilemesi) parça sayısını bozmasın (CI 2026-12-03: 4. sorgu ldap_settings'ti).
         List<String> sqls = sqlOf(() -> repo.findWeeklyOutageRows(TYPES, CTX, TEAM, FROM, TO, PageRequest.of(0, 201)))
                 .stream().filter(s -> s.toLowerCase(Locale.ROOT).trim().startsWith("select"))
-                .filter(s -> s.toLowerCase(Locale.ROOT).contains(" from alert_events ")).toList();
+                .filter(s -> s.toLowerCase(Locale.ROOT).contains(" from alert_events "))
+                // Yalnız üç parça (sıralı, sınırlı): aynı adlı iş parçacığından araya giren başka bir alert_events okuması
+                // (CI 2026-12-10: açık alarm alan adlarının DISTINCT okuması) parça sayısını bozmasın
+                .filter(s -> s.toLowerCase(Locale.ROOT).contains("order by ae1_0.created_at desc")).toList();
         assertThat(sqls).as("üç parça, sırayla (hafta içi, hâlâ açık, hafta başından sonra çözülen)").hasSize(3);
         return sqls;
     }
