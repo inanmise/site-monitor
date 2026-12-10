@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-10T01:01:14Z",
+  "generatedAt": "2026-12-10T01:55:40Z",
   "repo": "inanmise/site-monitor",
-  "count": 895,
+  "count": 896,
   "releases": [
+    {
+      "version": "20.241.1",
+      "tag": "v20.241.1",
+      "releasedAt": "2026-12-10T01:55:29Z",
+      "commit": "80ef3527c6c5b43ad6d2452d4b96c688eaa84e4a",
+      "prevVersion": "20.241.0",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "80ef3527",
+          "subject": "bildirim kutusu söküldükten sonra durum yazmaz (CI'da işlenmemiş ret titrekliği)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.241.0",
       "tag": "v20.241.0",
