@@ -379,7 +379,7 @@ class OnCallRoutineSoftDeleteTest {
     // ── İş + bildirimler ─────────────────────────────────────────────────────────────────────
 
     @Test
-    @DisplayName("iş turu silinmiş takımı işlemez — eski pod enabled = TRUE yazsa bile (deleted_at süzgeci)")
+    @DisplayName("iş turu silinmiş takımı etkin saymaz (eski pod enabled = TRUE yazsa bile); yalnız gün sonu ETKİN bulunmuş gün kapanır")
     void jobSkipsDeletedTeam() {
         configureMonday();
         deleteAt(TUE_1000);
@@ -388,7 +388,10 @@ class OnCallRoutineSoftDeleteTest {
         assertThat(rig.store.anyEnabled()).isFalse();
         rig.at(THU_0930);
         job(THU_0930).tick(THU_0930);
-        assertThat(rig.store.day(TEAM, "2026-11-23")).isNull();   // Pazartesi bile kapanmadı (takım işlenmedi)
+        // Pazartesi gün sonunda rutin etkindi → normal kuralla kapanır (2026-12-11); Salı silinme günü → kapanmaz
+        assertThat(rig.store.day(TEAM, "2026-11-23").status()).isEqualTo("MISSED");
+        assertThat(rig.store.day(TEAM, "2026-11-24")).isNull();
+        assertThat(rig.store.day(TEAM, "2026-11-25")).isNull();
         assertThat(rig.ctx().enabled()).isFalse();
     }
 

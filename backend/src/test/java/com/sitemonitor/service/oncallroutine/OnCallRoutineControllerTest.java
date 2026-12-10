@@ -396,6 +396,49 @@ class OnCallRoutineControllerTest {
     }
 
     @Test
+    @DisplayName("sorun görseli: hiçbir şey kaydedilmeden reddedilen HER yükleme (kilit çakışması, veritabanı hatası, silinmiş "
+            + "rutin, bulunamayan sorun, okuma hatası) dakika hakkını geri verir; yalnız kaydedilen yükleme hak tüketir")
+    void everyRefusedUploadGivesTheQuotaBack() throws Exception {
+        configure();
+        var created = rig.svc.createProblem(rig.ctx(), THU, "d1", "DAY", "2026-11-26", "HIGH", "Kuyruk birikti", false,
+                OnCallRoutineTestRig.A);
+        long pid = created.problem().id();
+        OnCallRoutineService spy = org.mockito.Mockito.spy(rig.svc);
+        java.util.concurrent.atomic.AtomicInteger kind = new java.util.concurrent.atomic.AtomicInteger();
+        doAnswer(i -> {
+            switch (kind.getAndIncrement() % 4) {
+                case 0 -> throw new org.springframework.dao.PessimisticLockingFailureException("kilit çakışması");
+                case 1 -> throw new org.springframework.dao.DataAccessResourceFailureException("veritabanı yok");
+                case 2 -> throw OnCallRoutineErrors.routineDeleted();
+                default -> throw OnCallRoutineErrors.problemNotFound();
+            }
+        }).when(spy).uploadImage(any(), any(), any(), any());
+        OnCallRoutineController c2 = new OnCallRoutineController(spy, mock(OnCallRoutineStatsService.class), ps, audit);
+        org.springframework.mock.web.MockMultipartFile png = new org.springframework.mock.web.MockMultipartFile(
+                "file", "ekran.png", "image/png", OnCallRoutineTestRig.png(20));
+        MockHttpSession s = member(10, TEAM, "USER");
+        for (int i = 0; i < 40; i++) {   // sınır dakikada 30: reddedilenler sayılsaydı 31.'de 429 dönerdi
+            assertThatThrownBy(() -> c2.uploadProblemImage(pid, png, s)).as("ret " + i).isInstanceOf(RuntimeException.class);
+        }
+        // dosya okuma hatası (IOException) da sayılmaz
+        org.springframework.web.multipart.MultipartFile broken = mock(org.springframework.web.multipart.MultipartFile.class);
+        when(broken.isEmpty()).thenReturn(false);
+        when(broken.getSize()).thenReturn(100L);
+        when(broken.getBytes()).thenThrow(new java.io.IOException("akış koptu"));
+        for (int i = 0; i < 5; i++) {
+            assertThatThrownBy(() -> c2.uploadProblemImage(pid, broken, s)).isInstanceOf(java.io.IOException.class);
+        }
+        // Gerçekten kaydedilen yükleme sayılır: 30 kayıttan sonra 31.si 429
+        org.mockito.Mockito.doCallRealMethod().when(spy).uploadImage(any(), any(), any(), any());
+        jdbc.update("DELETE FROM oncall_routine_problem_images");
+        for (int i = 0; i < 30; i++) {
+            var p = rig.svc.createProblem(rig.ctx(), THU, null, null, null, "LOW", "Gözlem " + i, false, OnCallRoutineTestRig.A);
+            assertThat(c2.uploadProblemImage(p.problem().id(), png, s).getStatusCode().value()).as("kayıt " + i).isEqualTo(200);
+        }
+        assertThat(c2.uploadProblemImage(pid, png, s).getStatusCode().value()).isEqualTo(429);
+    }
+
+    @Test
     @DisplayName("sorun görseli: başka takımın görseli IMAGE_NOT_FOUND (varlık sızmaz); ETag + nosniff; If-None-Match → 304")
     void problemImageScope() {
         configure();

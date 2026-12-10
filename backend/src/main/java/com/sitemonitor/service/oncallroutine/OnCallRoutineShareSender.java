@@ -29,6 +29,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -108,7 +109,15 @@ public class OnCallRoutineShareSender {
      * denetimi atlanır; izin okunamazsa açabilir sayılır (bir okuma hatası hatırlatmayı susturmasın).
      */
     boolean canOpen(RecipientRow r, AppUser u) {
-        if (r == null || u == null || r.external()) return false;
+        return canOpen(r, u, r != null && !r.external());
+    }
+
+    /**
+     * {@link #canOpen(RecipientRow, AppUser)} — üyelik çağırandan ({@code member}): hatırlatmada paylaşım anındaki
+     * "takım dışı" işareti değil, O ANKİ üyelik kullanılır (2026-12-11 kullanıcı kararı; {@link #memberNow}).
+     */
+    boolean canOpen(RecipientRow r, AppUser u, boolean member) {
+        if (r == null || u == null || !member) return false;
         if (!visible(r.teamId())) return false;
         if (permissions == null) return true;
         try {
@@ -116,6 +125,28 @@ public class OnCallRoutineShareSender {
         } catch (RuntimeException e) {
             return true;
         }
+    }
+
+    /**
+     * Kişi şu an takımın etkin üyesi mi (birincil + çoklu üyelik) — hatırlatma anında yeniden okunur; {@code cache} tur
+     * içinde takım başına tek okuma tutar (≤ {@link #MAX_REMINDERS} satır, sınırlı). Okunamazsa null (çağıran paylaşım
+     * anındaki işarete döner).
+     */
+    Boolean memberNow(Long teamId, Long userId, Map<Long, Set<Long>> cache) {
+        if (teamId == null || userId == null) return null;
+        Set<Long> ids = cache.computeIfAbsent(teamId, t -> {
+            try {
+                Set<Long> out = new HashSet<>();
+                for (Object[] row : users.findActiveMemberRowsOfTeams(List.of(t))) {
+                    if (row != null && row[0] instanceof Number id) out.add(id.longValue());
+                }
+                return out;
+            } catch (RuntimeException e) {
+                log.debug("Hatırlatma için takım üyeleri okunamadı (paylaşım anındaki işaret kullanılır): {}", e.toString());
+                return null;
+            }
+        });
+        return ids == null ? null : ids.contains(userId);
     }
 
     static boolean remindable(String kind) {
@@ -260,8 +291,10 @@ public class OnCallRoutineShareSender {
                 logId = saveLog(trigger, personName(u, r), u.getEmail(), subject, skipText(mailReason) + pushNote(pushState, pushReason),
                         null);
             }
-            // Hatırlatma kararı gönderimde verilir ve satırda kalır: açamayacağı öğe için kimseye "hâlâ bakmadın" denmez
-            String remindState = remindable(r.kind()) && !canOpen(r, u) ? OnCallRoutineShareStore.REMIND_NO_ACCESS : null;
+            // Hatırlatma kararı gönderimde verilir ve satırda kalır: açamayacağı öğe için kimseye "hâlâ bakmadın" denmez. Takım
+            // DIŞI alıcı için karar burada VERİLMEZ (2026-12-11): üyelik hatırlatma anında yeniden okunur — o arada takıma
+            // giren kişi normal üye gibi hatırlatılır, giremeyen o an NO_ACCESS olur.
+            String remindState = remindable(r.kind()) && !canOpen(r, u, true) ? OnCallRoutineShareStore.REMIND_NO_ACCESS : null;
             shares.finish(r.id(), claimedAt, mailState, mailReason, mailStatus, mailAt, logId, pushState, pushReason, remindState,
                     OnCallRoutineStore.ts(now()));
             return true;
@@ -550,6 +583,7 @@ public class OnCallRoutineShareSender {
         }
         boolean muted = muted();
         int n = 0;
+        Map<Long, Set<Long>> memberCache = new HashMap<>();
         for (RecipientRow r : rows) {
             if (stopped(stop)) break;
             try {
@@ -557,8 +591,11 @@ public class OnCallRoutineShareSender {
                     shares.skipReminder(r.id(), OnCallRoutineShareStore.REMIND_SKIPPED);
                     continue;
                 }
-                if (r.external()) {
-                    // Gönderimde karar verilmemiş eski satır: takım dışı alıcı öğeyi açamaz (postasında bağlantı yok)
+                // Üyelik O AN yeniden okunur (2026-12-11): paylaşımda takım dışı olup sonra takıma giren normal üye gibi
+                // hatırlatılır; takımdan çıkan (ya da hiç girmeyen) rutini açamaz → NO_ACCESS. Okunamazsa paylaşım anındaki işaret.
+                Boolean member = memberNow(r.teamId(), r.userId(), memberCache);
+                boolean isMember = member == null ? !r.external() : member;
+                if (!isMember) {
                     shares.skipReminder(r.id(), OnCallRoutineShareStore.REMIND_NO_ACCESS);
                     continue;
                 }
@@ -582,7 +619,7 @@ public class OnCallRoutineShareSender {
                     AppUser u = OnCallRoutineShareUsers.one(users, r.userId());
                     if (s != null && team != null && u != null && Boolean.TRUE.equals(u.getActive()) && !routineDeleted(r.teamId())) {
                         // Alıcı öğeyi açamıyorsa (modül takıma gizli, rolü rutini okuyamıyor) hatırlatma üretilmez
-                        if (canOpen(r, u)) {
+                        if (canOpen(r, u, true)) {   // üyelik yukarıda o anki hâliyle denetlendi
                             String[] res = sendPush(s, r, u, team.getName(), true);
                             state = res[0];
                         } else {

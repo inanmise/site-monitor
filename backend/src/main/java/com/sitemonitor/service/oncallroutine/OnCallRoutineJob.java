@@ -44,6 +44,11 @@ public class OnCallRoutineJob {
     static final int MONTHS_BACK = 2;
     /** Gün kapanışı ertesi gün bu saatten sonra (İstanbul). */
     static final LocalTime CLOSE_AFTER = LocalTime.of(0, 30);
+    /**
+     * Gün kapanışının en çok ne kadar geriye yetiştiği (2026-12-11): iş bundan uzun durmuşsa daha eski günler kapanmaz
+     * (sınırlı tarama). Kalıcı işaret ({@code day_closed_through}) bu sınır içinde geç kapanışı sağlar.
+     */
+    static final int MAX_CATCHUP_DAYS = 60;
 
     private final OnCallRoutineStore store;
     private final OnCallRoutineService svc;
@@ -102,6 +107,8 @@ public class OnCallRoutineJob {
     boolean anyWork(Instant now) {
         try {
             if (store.anyEnabled()) return true;
+            // Duraklatılmış / silinmiş rutinin gün sonu ETKİN bulduğu günler hâlâ kapanabilir (2026-12-11)
+            if (!store.dayCloseCandidates(1).isEmpty()) return true;
             if (shareSender != null && shareSender.anyWork(now)) return true;
             if (store.existsStaleSending(OnCallRoutineStore.ts(now.minus(OnCallRoutineCodes.STALE_SENDING)))) return true;
             return store.existsPendingNotice(OnCallRoutineStore.ts(now.minus(Duration.ofHours(OnCallRoutineCodes.NOTICE_WINDOW_HOURS))));
@@ -161,8 +168,11 @@ public class OnCallRoutineJob {
                 if (stopping()) return new TickResult(stale, completions, 0, 0, 0, 0);
             }
             List<TeamRow> enabled = store.enabledTeams(MAX_TEAMS);
-            if (enabled.isEmpty()) return new TickResult(stale, completions, 0, 0, 0, 0);
-            List<TeamCtx> ctxs = svc.ctxs(enabled.stream().map(TeamRow::teamId).toList());
+            // Etkin olmayan ama gün kapanışı borcu kalabilecek takımlar (duraklatıldı / silindi): YALNIZ gün kapanışına girer
+            List<TeamRow> owing = dayCloseCandidates();
+            if (enabled.isEmpty() && owing.isEmpty()) return new TickResult(stale, completions, 0, 0, 0, 0);
+            List<TeamCtx> ctxs = enabled.isEmpty() ? List.of() : svc.ctxs(enabled.stream().map(TeamRow::teamId).toList());
+            List<TeamCtx> owingCtxs = owing.isEmpty() ? List.of() : svc.ctxs(owing.stream().map(TeamRow::teamId).toList());
             // 3) Hatırlatmalar
             for (TeamCtx c : ctxs) {
                 if (stopping()) break;
@@ -174,7 +184,9 @@ public class OnCallRoutineJob {
             }
             // 4) Gün kapanışı
             int[] budget = {MAX_DAY_CLOSES};
-            for (TeamCtx c : ctxs) {
+            List<TeamCtx> closeTargets = new ArrayList<>(ctxs);
+            closeTargets.addAll(owingCtxs);
+            for (TeamCtx c : closeTargets) {
                 if (stopping() || budget[0] <= 0) break;
                 try {
                     closedDays += closeDays(c, now, budget);
@@ -207,28 +219,165 @@ public class OnCallRoutineJob {
         return new TickResult(stale, completions, reminders, closedDays, periods, handovers);
     }
 
+    private List<TeamRow> dayCloseCandidates() {
+        try {
+            return store.dayCloseCandidates(MAX_TEAMS);
+        } catch (RuntimeException e) {
+            log.debug("Nöbet rutini kapanış adayları okunamadı (sütun henüz yok?): {}", e.toString());
+            return List.of();
+        }
+    }
+
     /**
-     * Gün kapanışı (§5.4): [bugün − 8, bugün − 1], etkinleşme gününden sonra, iş günü, duraklatılmamış, ertesi gün 00:30
-     * sonrası. Bir gün fazladan geriye bakılır: kullanıcının yeniden açtığı geçmiş gün düzenleme penceresinden ÇIKTIĞI gün
-     * kapanır ({@link #closeDue}).
+     * Gün kapanışı (§5.4): etkinleşme gününden sonra, iş günü, gün sonunda duraklatılmamış / silinmemiş, ertesi gün 00:30
+     * sonrası. Tarama [bugün − 8, bugün − 1] ve — kalıcı işaret ({@code day_closed_through}) daha gerideyse — işaretin
+     * ertesinden başlar (en çok {@link #MAX_CATCHUP_DAYS} gün): iş 8 günden uzun durduysa kaçan günler geç de olsa kapanır.
+     * Bir gün fazladan geriye bakılır: kullanıcının yeniden açtığı geçmiş gün düzenleme penceresinden ÇIKTIĞI gün kapanır
+     * ({@link #closeDue}). Rutin sonradan duraklatılsa ya da silinse de gün sonu onu ETKİN bulmuş gün kapanır (2026-12-11):
+     * duraklatma / silinme yalnız o günden SONRAKİ günleri kapsar; etkin olmayan takımlar da bu kapanışa girer
+     * ({@link OnCallRoutineStore#dayCloseCandidates}). Yeniden etkinleştirmede kapanmadan kalan günler borç aralığıdır.
      */
     int closeDays(TeamCtx c, Instant now, int[] budget) {
-        if (!c.configured()) return 0;
+        if (c.templateVersion() <= 0) return 0;
         LocalDate today = OnCallRoutineCalendar.localDate(now);
         String since = c.row() == null ? null : c.row().enabledSince();
+        OnCallRoutineStore.DayCloseState state = dayCloseState(c.teamId());
+        LocalDate marker = state == null ? null : day(state.closedThrough());
         LocalDate from = today.minusDays(OnCallRoutineCodes.EDIT_WINDOW_DAYS + 1L);
+        if (marker != null && marker.plusDays(1).isBefore(from)) from = marker.plusDays(1);
+        LocalDate floor = today.minusDays(MAX_CATCHUP_DAYS);
+        if (from.isBefore(floor)) from = floor;
         Map<String, DayRow> rows = new HashMap<>();
         for (DayRow r : store.days(c.teamId(), from.toString(), today.minusDays(1).toString())) rows.put(r.day(), r);
         int n = 0;
+        LocalDate decidedThrough = from.minusDays(1);
+        boolean contiguous = true;
         for (LocalDate d = from; d.isBefore(today); d = d.plusDays(1)) {
             if (budget[0] <= 0 || stopping()) break;
             DayRow row = rows.get(d.toString());
-            if (!closeDue(c, d, since, now, row)) continue;
-            if (row == null && nothingDue.contains(c.teamId() + "|" + d)) continue;   // zorunlu günlük görevi yok (bu pod biliyor)
-            budget[0]--;
-            if (closeOne(c, d)) n++;
+            boolean decided;
+            if (closeDue(c, d, since, now, row)) {
+                if (row == null && nothingDue.contains(c.teamId() + "|" + d)) {
+                    decided = true;   // zorunlu günlük görevi yok (bu pod biliyor)
+                } else {
+                    budget[0]--;
+                    OnCallRoutineService.CloseResult r = closeOneResult(c, d);
+                    if (r == null) break;   // hata: bu takımda bu tur durur (işaret buradan ilerlemez)
+                    if (r == OnCallRoutineService.CloseResult.CLOSED) n++;
+                    decided = true;
+                }
+            } else {
+                decided = !stillPending(d, now, row);
+            }
+            if (contiguous && decided) decidedThrough = d;
+            else contiguous = false;
+        }
+        if (decidedThrough.isAfter(from.minusDays(1)) && (marker == null || decidedThrough.isAfter(marker))) {
+            try {
+                store.markDaysClosed(c.teamId(), decidedThrough.toString());
+            } catch (RuntimeException e) {
+                log.debug("Nöbet rutini gün kapanışı işareti yazılamadı (takım {}): {}", c.teamId(), e.toString());
+            }
+        }
+        return n + closeOwed(c, state, now, budget);
+    }
+
+    /** Kapanması henüz gelmemiş ama sonra kapanabilecek gün: ertesi gün 00:30 olmadı ya da yeniden açılmış ve düzenlenebilir. */
+    static boolean stillPending(LocalDate d, Instant now, DayRow row) {
+        if (now.isBefore(OnCallRoutineCalendar.at(d.plusDays(1), CLOSE_AFTER))) return true;
+        return reopenedAndEditable(row, d, OnCallRoutineCalendar.localDate(now));
+    }
+
+    /**
+     * Borç aralıkları (2026-12-11): yeniden etkinleştirmede {@code enabled_since} bugüne geçtiği için normal taramaya girmeyen,
+     * gün sonu rutini ETKİN bulmuş günler. Duraklatma ve etkinleşme kuralı sorulmaz (aralık zaten o günlerdir); iş günü,
+     * silinmiş dönem, açık gün satırı ve yeniden açılmış gün kuralları geçerli. Karar verilen günler aralıktan düşer (koşullu).
+     */
+    int closeOwed(TeamCtx c, OnCallRoutineStore.DayCloseState state, Instant now, int[] budget) {
+        if (state == null || state.owed().isEmpty()) return 0;
+        LocalDate today = OnCallRoutineCalendar.localDate(now);
+        LocalDate floor = today.minusDays(MAX_CATCHUP_DAYS);
+        LocalDate first = null, last = null;
+        for (OnCallRoutineDeletion.Range r : state.owed()) {
+            if (first == null || r.from().isBefore(first)) first = r.from();
+            if (last == null || r.to().isAfter(last)) last = r.to();
+        }
+        if (first.isBefore(floor)) first = floor;
+        if (!last.isBefore(today)) last = today.minusDays(1);
+        Map<String, DayRow> rows = new HashMap<>();
+        if (!last.isBefore(first)) {
+            for (DayRow r : store.days(c.teamId(), first.toString(), last.toString())) rows.put(r.day(), r);
+        }
+        int n = 0;
+        boolean halted = false;
+        List<OnCallRoutineDeletion.Range> remaining = new ArrayList<>();
+        for (OnCallRoutineDeletion.Range r : state.owed()) {
+            LocalDate keepFrom = null;
+            LocalDate start = r.from().isBefore(floor) ? floor : r.from();
+            for (LocalDate d = start; !d.isAfter(r.to()); d = d.plusDays(1)) {
+                if (!d.isBefore(today)) {
+                    keepFrom = d;
+                    break;
+                }
+                if (halted || budget[0] <= 0 || stopping()) {
+                    halted = true;
+                    keepFrom = d;
+                    break;
+                }
+                DayRow row = rows.get(d.toString());
+                if (owedDue(c, d, now, row)) {
+                    if (row == null && nothingDue.contains(c.teamId() + "|" + d)) continue;
+                    budget[0]--;
+                    OnCallRoutineService.CloseResult res = closeOneResult(c, d);
+                    if (res == null) {
+                        halted = true;
+                        keepFrom = d;
+                        break;
+                    }
+                    if (res == OnCallRoutineService.CloseResult.CLOSED) n++;
+                } else if (stillPending(d, now, row) && c.workday(d) && !c.inDeletedSpan(d)) {
+                    keepFrom = d;
+                    break;
+                }
+            }
+            if (keepFrom != null) remaining.add(new OnCallRoutineDeletion.Range(keepFrom, r.to()));
+        }
+        String next = OnCallRoutineStore.owedJson(remaining);
+        String seen = state.owedJson();
+        if (next == null ? seen != null : !next.equals(seen)) {
+            try {
+                store.setDayCloseOwed(c.teamId(), seen, next);
+            } catch (RuntimeException e) {
+                log.debug("Nöbet rutini borç aralığı yazılamadı (takım {}): {}", c.teamId(), e.toString());
+            }
         }
         return n;
+    }
+
+    /** Borç günü kapatılmalı mı: iş günü, silinmiş dönemde değil, ertesi gün 00:30 sonrası, gün açık ve yeniden açılmış değil. */
+    static boolean owedDue(TeamCtx c, LocalDate d, Instant now, DayRow row) {
+        if (!c.workday(d) || c.inDeletedSpan(d)) return false;
+        if (now.isBefore(OnCallRoutineCalendar.at(d.plusDays(1), CLOSE_AFTER))) return false;
+        if (row != null && !OnCallRoutineCodes.DAY_OPEN.equals(row.status())) return false;
+        return !reopenedAndEditable(row, d, OnCallRoutineCalendar.localDate(now));
+    }
+
+    private OnCallRoutineStore.DayCloseState dayCloseState(Long teamId) {
+        try {
+            return store.dayCloseState(teamId);
+        } catch (RuntimeException e) {
+            log.debug("Nöbet rutini gün kapanışı durumu okunamadı (takım {}): {}", teamId, e.toString());
+            return null;
+        }
+    }
+
+    static LocalDate day(String s) {
+        if (s == null || s.isBlank()) return null;
+        try {
+            return LocalDate.parse(s.trim());
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     /**
@@ -245,6 +394,21 @@ public class OnCallRoutineJob {
             nothingDue.add(c.teamId() + "|" + d);
         }
         return r == OnCallRoutineService.CloseResult.CLOSED;
+    }
+
+    /** {@link #closeOne}'ın sonucu; hata → null (WARN; çağıran bu takımda turu bırakır). */
+    private OnCallRoutineService.CloseResult closeOneResult(TeamCtx c, LocalDate d) {
+        try {
+            OnCallRoutineService.CloseResult r = svc.closeDayResult(c, d);
+            if (r == OnCallRoutineService.CloseResult.NOTHING_DUE) {
+                if (nothingDue.size() > 50_000) nothingDue.clear();   // sınırlı bellek
+                nothingDue.add(c.teamId() + "|" + d);
+            }
+            return r;
+        } catch (RuntimeException e) {
+            log.warn("Nöbet rutini günü kapatılamadı (takım {} gün {}): {}", c.teamId(), d, e.toString());
+            return null;
+        }
     }
 
     /**

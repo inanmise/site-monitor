@@ -109,4 +109,20 @@ public class OnCallRoutineTeam {
      */
     @Column(name = "deleted_ranges", columnDefinition = "TEXT")
     private String deletedRanges;
+
+    /**
+     * Gün kapanışının kalıcı işareti (2026-12-11): bu güne kadar (dahil) her gün KARAR verilmiş (kapatıldı, kapatılacak bir
+     * şey yoktu, iş günü değildi, duraklatılmış / silinmiş günü). İş kesintisi 8 günü aşsa da işaretten sonraki günler geç
+     * de olsa kapanır. NULL = eski satır (son 8 gün taranır). Yalnız koşullu, tekdüze (artan) UPDATE yazar.
+     */
+    @Column(name = "day_closed_through", length = 10)
+    private String dayClosedThrough;
+
+    /**
+     * Kapanışı borç kalan günler (2026-12-11; JSON {@code [{"from":"yyyy-MM-dd","to":"yyyy-MM-dd"}]}, İstanbul günü, uçlar
+     * dahil, en çok 40): duraklatılan rutin, iş o günleri kapatmadan yeniden etkinleştirilince {@code enabled_since} bugüne geçer — gün
+     * sonu rutini ETKİN bulmuş bu günler burada kalır ve normal kuralla kapanır. Yalnız hedefli koşullu UPDATE yazar.
+     */
+    @Column(name = "day_close_owed", length = 2000)
+    private String dayCloseOwed;
 }

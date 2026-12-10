@@ -306,22 +306,66 @@ class OnCallRoutineShareReviewFixH2Test {
     // ── 2 — öğeyi açamayan alıcıya hatırlatma yok ─────────────────────────────────────────────
 
     @Test
-    @DisplayName("2: takım dışı alıcı gönderimde NO_ACCESS işaretlenir, hatırlatma almaz; eski (işaretsiz) satır da almaz")
+    @DisplayName("2: takım dışı alıcı (hâlâ takım dışıysa) hatırlatma almaz — karar gönderimde değil, hatırlatma anında NO_ACCESS")
     void externalRecipientGetsNoReminder() {
         TeamCtx c = configured();
         ProblemRow pr = problem(c, "Kuyruk");
         shares.share(c, toPeople(pr, B.id(), D_EXTERNAL), A);
         run(THU_0930);
         RecipientRow ext = row(OnCallRoutineCodes.SHARE, D_EXTERNAL);
-        assertThat(ext.remindState()).isEqualTo(OnCallRoutineShareStore.REMIND_NO_ACCESS);
+        assertThat(ext.external()).isTrue();
+        assertThat(ext.remindState()).isNull();   // 2026-12-11: gönderimde karar verilmez (üyelik hatırlatmada okunur)
         assertThat(ext.pushState()).isEqualTo(OnCallRoutineShareStore.C_SENT);   // ilk bildirim yine gider
         assertThat(row(OnCallRoutineCodes.SHARE, B.id()).remindState()).isNull();
-        // gönderimde karar verilmemiş eski satır (önceki sürüm): hatırlatmada kapatılır
-        jdbc.update("UPDATE oncall_routine_share_recipients SET remind_state = NULL WHERE id = ?", ext.id());
         run(plus(min(31)));
         assertThat(reminderKeys()).containsExactly("or-share-rem:" + row(OnCallRoutineCodes.SHARE, B.id()).id());
         assertThat(rig.shares.recipient(ext.id()).remindState()).isEqualTo(OnCallRoutineShareStore.REMIND_NO_ACCESS);
         assertThat(rig.shares.recipient(ext.id()).remindedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("2 (2026-12-11): paylaşımda takım dışı olan kişi hatırlatmadan önce takıma girdiyse normal üye gibi hatırlatılır")
+    void externalWhoJoinedTheTeamIsReminded() {
+        TeamCtx c = configured();
+        ProblemRow pr = problem(c, "Kuyruk");
+        shares.share(c, toPeople(pr, D_EXTERNAL), A);
+        run(THU_0930);
+        RecipientRow ext = row(OnCallRoutineCodes.SHARE, D_EXTERNAL);
+        assertThat(ext.external()).isTrue();
+        rig.members.put(D_EXTERNAL, true);   // takıma girdi
+        run(plus(min(31)));
+        assertThat(reminderKeys()).containsExactly("or-share-rem:" + ext.id());
+        assertThat(rig.shares.recipient(ext.id()).remindState()).isEqualTo(OnCallRoutineShareStore.C_SENT);
+    }
+
+    @Test
+    @DisplayName("2 (2026-12-11): paylaşımda üye olan kişi hatırlatmadan önce takımdan çıktıysa erişim kuralı: hatırlatma yok, NO_ACCESS")
+    void memberWhoLeftTheTeamGetsNoReminder() {
+        TeamCtx c = configured();
+        ProblemRow pr = problem(c, "Kuyruk");
+        shares.share(c, toPeople(pr, B.id(), C_PERSON), A);
+        run(THU_0930);
+        RecipientRow cRow = row(OnCallRoutineCodes.SHARE, C_PERSON);
+        assertThat(cRow.external()).isFalse();
+        rig.members.put(C_PERSON, false);   // takımdan çıktı
+        run(plus(min(31)));
+        assertThat(reminderKeys()).containsExactly("or-share-rem:" + row(OnCallRoutineCodes.SHARE, B.id()).id());
+        assertThat(rig.shares.recipient(cRow.id()).remindState()).isEqualTo(OnCallRoutineShareStore.REMIND_NO_ACCESS);
+        assertThat(rig.shares.recipient(cRow.id()).remindedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("2 (2026-12-11): üyelik okunamazsa paylaşım anındaki işaret kullanılır (üye hatırlatılır, takım dışı değil)")
+    void membershipUnreadableFallsBackToShareTimeFlag() {
+        TeamCtx c = configured();
+        ProblemRow pr = problem(c, "Kuyruk");
+        shares.share(c, toPeople(pr, B.id(), D_EXTERNAL), A);
+        run(THU_0930);
+        RecipientRow ext = row(OnCallRoutineCodes.SHARE, D_EXTERNAL);
+        when(rig.users.findActiveMemberRowsOfTeams(any())).thenThrow(new RuntimeException("okunamadı"));
+        run(plus(min(31)));
+        assertThat(reminderKeys()).containsExactly("or-share-rem:" + row(OnCallRoutineCodes.SHARE, B.id()).id());
+        assertThat(rig.shares.recipient(ext.id()).remindState()).isEqualTo(OnCallRoutineShareStore.REMIND_NO_ACCESS);
     }
 
     @Test

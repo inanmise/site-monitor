@@ -1022,9 +1022,11 @@ public class OnCallRoutineController {
         ImageMeta meta;
         try {
             meta = svc.uploadImage(pc.pr(), file.getBytes(), file.getOriginalFilename(), actor(session));
-        } catch (IllegalArgumentException | IllegalStateException | java.util.NoSuchElementException e) {
-            // Doğrulamada (tür, boyut, piksel) ya da sınırda (görsel sayısı, takım toplamı) reddedilen ve hiçbir şey yazmayan
-            // deneme dakika hakkını harcamaz (inceleme #8) — kişi düzeltip hemen yeniden deneyebilir.
+        } catch (RuntimeException | IOException e) {
+            // Hiçbir şey kaydedilmeden reddedilen HER deneme dakika hakkını geri verir (2026-12-11 kullanıcı kararı; önce
+            // yalnız doğrulama / sınır retleri, inceleme #8): tür, boyut, piksel, görsel sayısı, takım toplamı, kilit çakışması,
+            // silinmiş rutin, bulunamayan sorun, okuma / veritabanı hatası. Yükleme tek işlemdir (doğrulama işlemden önce,
+            // ekleme + olay işlem içinde) — atılan istisna = geri alındı, yalnız gerçekten kaydedilen yükleme hak tüketir.
             uploads.refund(key, now);
             throw e;
         }
