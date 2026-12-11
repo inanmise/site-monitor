@@ -134,7 +134,12 @@ export default function WeekView({ teamId, week = null, onWeekChange, onOpenDay,
   // Paket A: "yapıldı" (ölçüm / doğrulama ile) tik kuyruğundan, adım / onay / görsel doğrudan
   const onQuality = useLatestCallback((item, op, p = {}) => {
     if (!canWork || !dateOf(item)) return Promise.resolve({ ok: false })
-    if (op === 'done') { actions.setState(item, 'DONE', { measureValue: p.measureValue, verify: p.verify }); return Promise.resolve({ ok: true }) }
+    if (op === 'done') {
+      // Sunucu sonucu beklenir: alan / kalite hatasında panel açık kalır (inceleme 2026-12-11 #8)
+      return new Promise((resolve) => {
+        actions.setState(item, 'DONE', { measureValue: p.measureValue, verify: p.verify, onResult: resolve })
+      })
+    }
     return actions.quality(item, op, p)
   })
   const onPanel = useLatestCallback((key, p) => {

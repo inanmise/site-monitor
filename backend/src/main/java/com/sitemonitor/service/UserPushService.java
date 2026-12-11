@@ -1377,6 +1377,7 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
         java.util.Set<String> seen = new java.util.HashSet<>();
         List<String> usernames = new ArrayList<>();
         List<String> queuedUsernames = new ArrayList<>();
+        List<String> duplicateUsernames = new ArrayList<>();
         // Aynı kişi (2026-10-21): aynı e-posta + aynı ad taşıyan aktif hesaplardan YALNIZ biri — bu bildirimi (anahtar) zaten
         // almış hesap; yoksa gönderilebilir hesaplar (tavan altı, son giriş, kimlik); hiçbiri gönderilebilir değilse birleştirme
         // yok. Diğerleri SKIPPED_SAME_PERSON; çağıran "kime ulaştı" kararını {@code same_person} haritasıyla verir (kişi başına).
@@ -1395,7 +1396,9 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
             if (u.isEmpty() || !seen.add(u)) { skipped++; continue; }
             String chosen = same.chosenFor(u);
             String status = chosen != null ? STATUS_SKIPPED_SAME_PERSON : base.of(u);
-            if (dedupeKey != null && deliveryRepo.existsByDedupeKeyAndUsername(dedupeKey, u)) { skipped++; continue; }
+            if (dedupeKey != null && deliveryRepo.existsByDedupeKeyAndUsername(dedupeKey, u)) {
+                skipped++; duplicateUsernames.add(u); continue;
+            }
             UserPushDelivery d = new UserPushDelivery();
             d.setTrigger(trigger);
             d.setDedupeKey(dedupeKey);
@@ -1413,7 +1416,7 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
             d.setCreatedAt(now);
             d.setBatchId(batchIdFor(batchId, lang));
             d.setPushLang(lang);
-            if (!insertEventless(d)) { skipped++; continue; }
+            if (!insertEventless(d)) { skipped++; duplicateUsernames.add(u); continue; }
             if ("PENDING".equals(status)) { queued++; names.add(d.getDisplayName()); queuedUsernames.add(u); }
             else skipped++;
             if (chosen != null) samePersonOut.put(u, chosen);
@@ -1427,6 +1430,9 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
         // Kuyruğa GİREN kişiler (2026-10-18): çağıran kişi başına "push ulaştı" kararı verir (teknik hata raporu onay
         // hatırlatması — talep PO başına; satırı atlanan / tekrar sayılan kişi ulaşmış sayılmaz)
         out.put("queued_usernames", queuedUsernames);
+        // Bu anahtarla satırı ZATEN olan kişiler (2026-12-11, nöbet rutini inceleme #4): önceki bir deneme satırı yazıp yanıtını
+        // kaybettiyse çağıran bunu "teslim edildi" sayar — geçici hata sayıp başka anahtarla ikinci push göndermez
+        out.put("duplicate_usernames", duplicateUsernames);
         return out;
     }
 

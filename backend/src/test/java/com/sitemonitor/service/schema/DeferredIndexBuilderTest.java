@@ -101,6 +101,9 @@ class DeferredIndexBuilderTest {
         // Nabız izleme olay serisi (2026-11-26, 12. tür): saklama / küme son sinyali / 24 sa sayımı — taşınabilir. İzleme başına
         // (monitor_id, received_at) entity indeksi (ad çakışması kapısı: aynı ad iki yerde olamaz)
         EXPECTED.put("idx_hbe_received_at", "heartbeat_events(received_at)");
+        // Nöbet rutini görsel bayt toplamı takım başına (inceleme 2026-12-11 perf 3): yalnız-dizin SUM, yalnız PostgreSQL
+        EXPECTED.put("idx_orpi_team_size", "oncall_routine_problem_images(team_id, size_bytes)");
+        EXPECTED.put("idx_orii_team_size", "oncall_routine_item_images(team_id, size_bytes)");
     }
     /** TEKİL indeksler — {@code CREATE UNIQUE INDEX …}, {@code ux_} öneki. */
     private static final Set<String> UNIQUE = Set.of("ux_push_eventless_key_user", "ux_der_mon_exp_thr", "ux_audit_seq");
@@ -110,7 +113,7 @@ class DeferredIndexBuilderTest {
                     "idx_app_users_upper_username", "ux_push_eventless_key_user", "idx_dnsr_pending", "ux_der_mon_exp_thr",
                     "ux_audit_seq", "idx_act_reason_time", "idx_kwr_change_checked", "idx_dnsr_changed",
                     "idx_ae_resolution_notify_open", "idx_ae_ack_expires", "idx_portc_fail", "idx_kwr_fail", "idx_pingc_fail", "idx_hc_fail",
-                    "idx_pc_fail", "idx_dnsr_fail");
+                    "idx_pc_fail", "idx_dnsr_fail", "idx_orpi_team_size", "idx_orii_team_size");
 
     private static final Path MAIN = Path.of("src/main/java/com/sitemonitor");
 

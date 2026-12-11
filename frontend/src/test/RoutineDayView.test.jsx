@@ -282,6 +282,43 @@ describe('DayView — iyimser işaret', () => {
     expect(refreshRoutineBadge).not.toHaveBeenCalled()
   })
 
+  it('kalite paneli (inceleme 2026-12-11 #8): sunucu ölçüm alanını reddederse panel AÇIK kalır, hata girdinin altında; başarıda kapanır', async () => {
+    const sheet = withItem(buildDaySheet(), 't-errors', { quality: { measure: { type: 'number', required: true } } })
+    or().day.mockImplementation(() => Promise.resolve(ok(sheet)))
+    renderDay()
+    await loaded()
+    fireEvent.click(check(KEY.errors))
+    const panel = () => row(KEY.errors).querySelector('[data-slot="or-quality-panel"]')
+    expect(panel()).not.toBeNull()
+    const input = () => panel().querySelector('[data-field="measure_value"] input')
+    fireEvent.change(input(), { target: { value: '42' } })
+    const d = deferred()
+    or().setItemState.mockReturnValueOnce(d.promise)
+    fireEvent.click(panel().querySelector('[data-slot="or-q-done"]'))
+    expect(or().setItemState.mock.calls[0][1]).toMatchObject({ task_id: 't-errors', state: 'DONE', measure_value: '42' })
+    expect(panel()).not.toBeNull()   // yanıt gelene kadar açık
+    await act(async () => {
+      d.resolve(fail(400, 'VALIDATION_FAILED', { field: 'measure_value', error: 'Ölçüm değeri çok uzun.' }))
+    })
+    await waitFor(() => expect(panel()?.querySelector('[data-slot="or-q-server-error"]')).not.toBeNull())
+    const err = panel().querySelector('[data-slot="or-q-server-error"]')
+    expect(err.textContent).toBe('Ölçüm değeri çok uzun.')
+    expect(err.dataset.field).toBe('measure_value')
+    expect(input().getAttribute('aria-describedby')).toBe(err.id)
+    expect(input().value).toBe('42')
+    expect(row(KEY.errors).dataset.state).toBe('PENDING')
+
+    // Kural hatası (kanıt / doğrulama) panelin genel hatası; başarı paneli kapatır
+    or().setItemState.mockResolvedValueOnce(fail(409, 'VERIFY_NOT_MET', { error: 'Doğrulama koşulu tutmuyor.' }))
+    fireEvent.click(panel().querySelector('[data-slot="or-q-done"]'))
+    await waitFor(() => expect(panel()?.querySelector('[data-slot="or-q-server-error"]')?.textContent).toBe('Doğrulama koşulu tutmuyor.'))
+    expect(panel().querySelector('[data-slot="or-q-server-error"]').dataset.field).toBeUndefined()
+    or().setItemState.mockResolvedValueOnce(ok({ item: serverItem('t-errors', { state: 'DONE', measure_value: '42', version: 4 }, sheet) }))
+    fireEvent.click(panel().querySelector('[data-slot="or-q-done"]'))
+    await waitFor(() => expect(panel()).toBeNull())
+    expect(row(KEY.errors).dataset.state).toBe('DONE')
+  })
+
   it('409 ITEM_CHANGED: sunucunun güncel maddesi yazılır, kimin ne zaman değiştirdiği söylenir; sonraki tık onu temel alır', async () => {
     renderDay()
     await loaded()

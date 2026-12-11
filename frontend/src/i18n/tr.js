@@ -32454,6 +32454,8 @@ export const TR = {
   "or.pm.searchFailed": "Arama yapılamadı; bağlantıyı denetleyip yeniden yazmayı deneyin.",
   "or.pm.noResult": "Görebildiğin kayıtlar arasında eşleşen yok.",
   "or.pm.resultCount": "{0} sonuç",
+  "or.pm.truncated": "Daha fazla eşleşen kayıt olabilir; aradığınızı görmüyorsanız aramayı daraltın (adın ya da adresin daha uzun bir kısmını yazın).",
+  "or.pm.truncatedEmpty": "Arama çok geniş: ilk adaylar arasında görebildiğiniz bir kayıt çıkmadı. Aramayı daraltın (adın ya da adresin daha uzun bir kısmını yazın).",
   "or.pm.linkClear": "Bağı kaldır",
   "or.pm.linkSaved": "Sorun bağlandı.",
   "or.pm.linkCleared": "Bağ kaldırıldı.",

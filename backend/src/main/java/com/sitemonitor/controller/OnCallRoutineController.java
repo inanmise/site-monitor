@@ -240,15 +240,47 @@ public class OnCallRoutineController {
      */
     com.sitemonitor.service.oncallroutine.OnCallRoutineProblemLinks.Viewer linkViewer(HttpSession session) {
         boolean monRead = permissionService.allows(session, "monitoring.read", "view");
+        // Sertifika (SSL) bağı envanter kaydıdır: envanter listesinin izni (inceleme B8)
+        boolean invRead = permissionService.allows(session, "inventory.list", "view");
         boolean alertRead = permissionService.allows(session, "alerts.read", "view");
         boolean seesAllAlerts = SessionScope.isGlobalViewer(session) || (nocCallLog != null && nocCallLog.seesAllAlerts(session));
         List<Long> alertScope = SessionScope.viewTeamIdsWithGrants(session);
+        List<Long> monScope = SessionScope.seesAllMonitoring(session) ? null : SessionScope.monitoringViewTeamIds(session);
         return new com.sitemonitor.service.oncallroutine.OnCallRoutineProblemLinks.Viewer() {
+            private boolean permitted(com.sitemonitor.service.noc.NocType type) {
+                return type == com.sitemonitor.service.noc.NocType.SSL ? invRead : monRead;
+            }
+
             @Override
             public boolean monitor(Long teamId, Long ugTeamId) {
                 if (!monRead) return false;
+                return scoped(teamId, ugTeamId);
+            }
+
+            @Override
+            public boolean monitor(com.sitemonitor.service.noc.NocType type, Long teamId, Long ugTeamId) {
+                return permitted(type) && scoped(teamId, ugTeamId);
+            }
+
+            private boolean scoped(Long teamId, Long ugTeamId) {
                 return SessionScope.canViewMonitoring(session, teamId)
                         || (ugTeamId != null && SessionScope.canViewMonitoring(session, ugTeamId));
+            }
+
+            @Override
+            public java.util.Collection<Long> monitorScope(com.sitemonitor.service.noc.NocType type) {
+                return permitted(type) ? monScope : List.of();
+            }
+
+            @Override
+            public java.util.Collection<Long> alertScope() {
+                if (!alertRead) return List.of();
+                return seesAllAlerts ? null : alertScope;
+            }
+
+            @Override
+            public boolean canReadKind(String kind, com.sitemonitor.service.noc.NocType type) {
+                return OnCallRoutineCodes.LINK_ALERT.equals(kind) ? alertRead : type != null && permitted(type);
             }
 
             @Override
@@ -727,7 +759,7 @@ public class OnCallRoutineController {
         }
         ImageMeta meta = svc.imageMeta(imageId);
         if (meta == null || !id.equals(meta.problemId())) throw OnCallRoutineErrors.imageNotFound();
-        String etag = "\"or-img-" + meta.id() + "-" + meta.sizeBytes() + "\"";
+        String etag = imageEtag("or-img", meta.id(), meta.sizeBytes(), meta.createdAt());
         if (etagMatches(ifNoneMatch, etag)) {
             return ResponseEntity.status(304)
                     .header(HttpHeaders.ETAG, etag)
@@ -1033,7 +1065,7 @@ public class OnCallRoutineController {
         if (meta == null || !itemId.equals(meta.itemId()) || !teamId.equals(meta.teamId())) {
             throw OnCallRoutineErrors.imageNotFound();
         }
-        String etag = "\"or-iimg-" + meta.id() + "-" + meta.sizeBytes() + "\"";
+        String etag = imageEtag("or-iimg", meta.id(), meta.sizeBytes(), meta.createdAt());
         if (etagMatches(ifNoneMatch, etag)) {
             return ResponseEntity.status(304)
                     .header(HttpHeaders.ETAG, etag)
@@ -1320,12 +1352,16 @@ public class OnCallRoutineController {
                         "This record was not found or you can't see it. Pick a record you can see from the list.");
             }
         }
-        ProblemRow updated = svc.linkTarget(pc.pr(), version, kind, type, refId, actor(session), pc.c(), pc.p());
-        auditService.recordAction(OnCallRoutineCodes.AUDIT_PROBLEM_LINK, session, request, "TEAM",
-                String.valueOf(pc.c().teamId()), AuditDetail.of("team_id", pc.c().teamId(), "problem_id", pc.pr().id(),
-                        "link_kind", kind, "link_type", type, "link_id", refId));
+        com.sitemonitor.service.oncallroutine.OnCallRoutineService.LinkOutcome done =
+                svc.linkTargetOutcome(pc.pr(), version, kind, type, refId, actor(session), pc.c(), pc.p());
+        if (done.changed()) {   // aynı bağ tekrar gönderildiyse yazılmadı → denetim satırı da yok (inceleme B11)
+            auditService.recordAction(OnCallRoutineCodes.AUDIT_PROBLEM_LINK, session, request, "TEAM",
+                    String.valueOf(pc.c().teamId()), AuditDetail.of("team_id", pc.c().teamId(), "problem_id", pc.pr().id(),
+                            "link_kind", kind, "link_type", type, "link_id", refId));
+        }
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put("problem", svc.problemWire(pc.c(), pc.p(), updated));
+        data.put("changed", done.changed());
+        data.put("problem", svc.problemWire(pc.c(), pc.p(), done.problem()));
         return ok(data);
     }
 
@@ -1347,8 +1383,10 @@ public class OnCallRoutineController {
         if (q != null && q.length() > 4 * com.sitemonitor.service.oncallroutine.OnCallRoutineProblemLinks.SEARCH_MAX_CHARS) {
             throw OnCallRoutineErrors.field("q", "Arama metni çok uzun.", "The search text is too long.");
         }
+        com.sitemonitor.service.oncallroutine.OnCallRoutineProblemLinks.SearchResult found = problemLinks.search(k, q, p.links(), svc.now());
         Map<String, Object> data = new LinkedHashMap<>();
-        data.put("items", problemLinks.search(k, q, p.links(), svc.now()));
+        data.put("items", found.items());
+        data.put("truncated", found.truncated());
         data.put("max", OnCallRoutineCodes.LINK_SEARCH_MAX);
         return ok(data);
     }
@@ -1694,6 +1732,24 @@ public class OnCallRoutineController {
 
     static int sizeOf(Object o) {
         return o instanceof List<?> l ? l.size() : 0;
+    }
+
+    /**
+     * Görsel ETag'i: kimlik + boyut + OLUŞTURMA ANI (epoch ms) — inceleme 2026-12-11 #9: kimliği yeniden kullanan geri
+     * yüklenmiş bir veritabanında aynı kimlik + boyuttaki başka içerik 304 ile eski bayt olarak sunulmasın (teknik hata
+     * raporu görsellerinin {@code te-img-<id>-<size>-<uploadedAt>} kuralı). Okunamayan zaman 0 yazılır.
+     */
+    public static String imageEtag(String prefix, Long id, long size, String createdAt) {
+        long at = 0;
+        if (createdAt != null) {
+            try {
+                at = java.time.LocalDateTime.parse(createdAt.endsWith("Z") ? createdAt.substring(0, createdAt.length() - 1)
+                        : createdAt).toInstant(java.time.ZoneOffset.UTC).toEpochMilli();
+            } catch (RuntimeException e) {
+                at = 0;
+            }
+        }
+        return "\"" + prefix + "-" + id + "-" + size + "-" + at + "\"";
     }
 
     /** {@code If-None-Match} eşleşmesi: liste, {@code *}, zayıf önek; sınırlı (≤ 1024 karakter, ≤ 32 parça). */

@@ -109,8 +109,9 @@ public class OnCallRoutineJob {
     boolean anyWork(Instant now) {
         try {
             if (store.anyEnabled()) return true;
-            // Duraklatılmış / silinmiş rutinin gün sonu ETKİN bulduğu günler hâlâ kapanabilir (2026-12-11)
-            if (!store.dayCloseCandidates(1).isEmpty()) return true;
+            // Duraklatılmış / silinmiş rutinin gün sonu ETKİN bulduğu günler ve dönemler hâlâ kapanabilir (2026-12-11);
+            // tek satırlık kimlik sorgusu (perf 2026-12-11). Dönem borcu sütunu henüz yoksa (ilk açılış) yalnız gün borcuna bakılır.
+            if (anyCloseCandidate()) return true;
             if (shareSender != null && shareSender.anyWork(now)) return true;
             if (store.existsStaleSending(OnCallRoutineStore.ts(now.minus(OnCallRoutineCodes.STALE_SENDING)))) return true;
             return store.existsPendingNotice(OnCallRoutineStore.ts(now.minus(Duration.ofHours(OnCallRoutineCodes.NOTICE_WINDOW_HOURS))));
@@ -170,11 +171,13 @@ public class OnCallRoutineJob {
                 if (stopping()) return new TickResult(stale, completions, 0, 0, 0, 0);
             }
             List<TeamRow> enabled = store.enabledTeams(MAX_TEAMS);
-            // Etkin olmayan ama gün kapanışı borcu kalabilecek takımlar (duraklatıldı / silindi): YALNIZ gün kapanışına girer
-            List<TeamRow> owing = dayCloseCandidates();
-            if (enabled.isEmpty() && owing.isEmpty()) return new TickResult(stale, completions, 0, 0, 0, 0);
+            // Etkin olmayan ama gün / dönem kapanışı borcu kalabilecek takımlar (duraklatıldı / silindi): YALNIZ kapanışlara
+            // girer. Yalnız kimlik okunur; bağlamlar tek {@code ctxs} çağrısıyla kurulur (perf 2026-12-11).
+            java.util.LinkedHashSet<Long> owingIds = new java.util.LinkedHashSet<>(dayCloseCandidates());
+            owingIds.addAll(periodCloseCandidates());
+            if (enabled.isEmpty() && owingIds.isEmpty()) return new TickResult(stale, completions, 0, 0, 0, 0);
             List<TeamCtx> ctxs = enabled.isEmpty() ? List.of() : svc.ctxs(enabled.stream().map(TeamRow::teamId).toList());
-            List<TeamCtx> owingCtxs = owing.isEmpty() ? List.of() : svc.ctxs(owing.stream().map(TeamRow::teamId).toList());
+            List<TeamCtx> owingCtxs = owingIds.isEmpty() ? List.of() : svc.ctxs(new ArrayList<>(owingIds));
             // 3) Hatırlatmalar
             for (TeamCtx c : ctxs) {
                 if (stopping()) break;
@@ -207,7 +210,8 @@ public class OnCallRoutineJob {
             }
             // 5) Hafta / ay kapanışı (açılışta 500 takım × 7 dönem birden koşmasın — tur başına sınırlı)
             int[] periodBudget = {MAX_PERIOD_CLOSES};
-            for (TeamCtx c : ctxs) {
+            // Duraklatılmış / silinmiş takımın dönem sonunda ETKİN olduğu dönemler de kapanır (inceleme 2026-12-11 #5)
+            for (TeamCtx c : closeTargets) {
                 if (stopping() || periodBudget[0] <= 0) break;
                 try {
                     periods += closePeriods(c, now, periodBudget);
@@ -230,12 +234,30 @@ public class OnCallRoutineJob {
         return new TickResult(stale, completions, reminders, closedDays, periods, handovers);
     }
 
-    private List<TeamRow> dayCloseCandidates() {
+    private List<Long> dayCloseCandidates() {
         try {
             return store.dayCloseCandidates(MAX_TEAMS);
         } catch (RuntimeException e) {
             log.debug("Nöbet rutini kapanış adayları okunamadı (sütun henüz yok?): {}", e.toString());
             return List.of();
+        }
+    }
+
+    private List<Long> periodCloseCandidates() {
+        try {
+            return store.periodCloseCandidates(MAX_TEAMS);
+        } catch (RuntimeException e) {
+            log.debug("Nöbet rutini dönem kapanışı adayları okunamadı (sütun henüz yok?): {}", e.toString());
+            return List.of();
+        }
+    }
+
+    /** Gün ya da dönem borcu olan etkin olmayan takım var mı; dönem sütunu yoksa yalnız gün borcu. */
+    private boolean anyCloseCandidate() {
+        try {
+            return store.anyCloseCandidate();
+        } catch (RuntimeException e) {
+            return !store.dayCloseCandidates(1).isEmpty();
         }
     }
 
@@ -452,6 +474,7 @@ public class OnCallRoutineJob {
         LocalDate today = OnCallRoutineCalendar.localDate(now);
         String since = c.row() == null ? null : c.row().enabledSince();
         if (since == null) return 0;
+        Owed owed = new Owed(c.teamId());
         int n = 0;
         LocalDate thisMonday = OnCallRoutineCalendar.monday(today);
         // Kalıcı işaret (week_closed_through): başka pod / yeniden başlatma kapanmış dönemi bütçe harcamadan atlar — işaret
@@ -463,7 +486,6 @@ public class OnCallRoutineJob {
             LocalDate mon = thisMonday.minusWeeks(w);
             LocalDate sun = mon.plusDays(6);
             if (!today.isAfter(sun.plusDays(1))) continue;          // bittikten ≥ 1 gün sonra
-            if (sun.toString().compareTo(since) < 0) continue;       // rutin başlamadan biten dönem
             String key = c.teamId() + "|WEEK|" + mon;
             if (closedPeriods.contains(key)) continue;
             if (!weekRead) {
@@ -474,8 +496,10 @@ public class OnCallRoutineJob {
                 closedPeriods.add(key);
                 continue;
             }
+            // Dönemin hiçbir günü sonunda rutin etkin değildi (başlamadan / duraklatılmışken biten dönem): kapatılmaz
+            if (!periodTouched(c, mon, sun, owed)) continue;
             budget[0]--;
-            n += svc.closePeriod(c, OnCallRoutineCodes.KIND_WEEK, mon.toString(), sun);
+            n += svc.closePeriod(c, OnCallRoutineCodes.KIND_WEEK, mon.toString(), sun, owed.ranges());
             closedPeriods.add(key);
         }
         YearMonth cur = YearMonth.from(today);
@@ -486,7 +510,6 @@ public class OnCallRoutineJob {
             YearMonth ym = cur.minusMonths(m);
             LocalDate last = ym.atEndOfMonth();
             if (!today.isAfter(last.plusDays(1))) continue;
-            if (last.toString().compareTo(since) < 0) continue;
             String key = c.teamId() + "|MONTH|" + ym;
             if (closedPeriods.contains(key)) continue;
             if (!monthRead) {
@@ -497,12 +520,71 @@ public class OnCallRoutineJob {
                 closedPeriods.add(key);
                 continue;
             }
+            if (!periodTouched(c, ym.atDay(1), last, owed)) continue;
             budget[0]--;
-            n += svc.closePeriod(c, OnCallRoutineCodes.KIND_MONTH, ym.toString(), last);
+            n += svc.closePeriod(c, OnCallRoutineCodes.KIND_MONTH, ym.toString(), last, owed.ranges());
             closedPeriods.add(key);
         }
         if (closedPeriods.size() > 50_000) closedPeriods.clear();   // sınırlı bellek
+        owed.prune(today);
         return n;
+    }
+
+    /**
+     * Dönemin en az bir günü sonunda rutin etkin miydi ({@link OnCallRoutineService#periodActive}; inceleme 2026-12-11 #5).
+     * Dönem borcu yalnız borçsuz kural yetmediğinde okunur (etkin takımın çoğu dönemi ek sorgu açmaz). En çok 31 gün.
+     */
+    static boolean periodTouched(TeamCtx c, LocalDate first, LocalDate last, Owed owed) {
+        for (LocalDate d = first; !d.isAfter(last); d = d.plusDays(1)) {
+            if (OnCallRoutineService.periodActive(c, d, List.of())) return true;
+        }
+        List<OnCallRoutineDeletion.Range> r = owed == null ? List.of() : owed.ranges();
+        if (r.isEmpty()) return false;
+        for (LocalDate d = first; !d.isAfter(last); d = d.plusDays(1)) {
+            if (OnCallRoutineService.periodActive(c, d, r)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Takımın dönem kapanışı borcu — tembel okunur (tur başına en çok bir kez), okunamazsa boş (kapanış yalnız borçsuz
+     * kuralla karar verir). {@link #prune}: geriye bakış penceresinden ({@link OnCallRoutineService#PERIOD_OWED_LOOKBACK_DAYS})
+     * çıkan aralıklar koşullu yazımla düşer; kalmazsa sütun null olur ve takım aday listesinden çıkar.
+     */
+    final class Owed {
+        private final Long teamId;
+        private OnCallRoutineStore.PeriodCloseOwed read;
+
+        Owed(Long teamId) {
+            this.teamId = teamId;
+        }
+
+        List<OnCallRoutineDeletion.Range> ranges() {
+            if (read == null) {
+                try {
+                    read = store.periodCloseOwed(teamId);
+                } catch (RuntimeException e) {
+                    log.debug("Nöbet rutini dönem borcu okunamadı (takım {}): {}", teamId, e.toString());
+                    read = new OnCallRoutineStore.PeriodCloseOwed(null, List.of());
+                }
+            }
+            return read.ranges();
+        }
+
+        void prune(LocalDate today) {
+            if (read == null || read.json() == null) return;
+            LocalDate floor = today.minusDays(OnCallRoutineService.PERIOD_OWED_LOOKBACK_DAYS);
+            List<OnCallRoutineDeletion.Range> keep = new ArrayList<>();
+            for (OnCallRoutineDeletion.Range r : read.ranges()) {
+                if (!r.to().isBefore(floor)) keep.add(r);
+            }
+            if (keep.size() == read.ranges().size()) return;
+            try {
+                store.setPeriodCloseOwed(teamId, read.json(), OnCallRoutineStore.owedJson(keep));
+            } catch (RuntimeException e) {
+                log.debug("Nöbet rutini dönem borcu budanamadı (takım {}): {}", teamId, e.toString());
+            }
+        }
     }
 
     /** Kalıcı dönem işareti; okunamazsa null (kapanış servisi işaretini işlem içinde yine okur — çift kapanış olmaz). */

@@ -95,17 +95,50 @@ public class NocMonitorDirectory {
      * sırası (NocType), tür içinde parça sırası. Var olmayan / türev-envanteri canlı olmayan kimlik sonuçta yer almaz.
      */
     public List<Row> byIds(Map<NocType, ? extends Collection<Long>> wanted) {
+        return byIds(wanted, null);
+    }
+
+    /**
+     * {@link #byIds(Map)} + okunamayan türler (2026-12-11, nöbet rutini sorun bağı — inceleme B2): bir türün okuması
+     * düşerse o tür {@code failedTypes}'a eklenir (çağıran o türün kayıtlarını "bilinmiyor" sayar, "silinmiş" DEĞİL).
+     * Türev DNS / Port için envanter yalnız İSTENEN satırların alan adlarıyla okunur (inceleme P1 — tüm
+     * {@code certificate_inventory} her istekte okunmuyordu; satır içeriği {@link #all()} ile aynı).
+     */
+    public List<Row> byIds(Map<NocType, ? extends Collection<Long>> wanted, java.util.Set<NocType> failedTypes) {
         List<Row> out = new ArrayList<>();
         if (wanted == null || wanted.isEmpty()) return out;
-        Map<String, Inv> inv = null;
+        Map<NocType, List<Long>> idsByType = new EnumMap<>(NocType.class);
         for (NocType t : NocType.values()) {
             Collection<Long> raw = wanted.get(t);
             if (raw == null || raw.isEmpty()) continue;
             List<Long> ids = new ArrayList<>(new LinkedHashSet<>(raw));
             ids.removeIf(java.util.Objects::isNull);
-            if (ids.isEmpty()) continue;
+            if (!ids.isEmpty()) idsByType.put(t, ids);
+        }
+        // Türev satırların envanteri: önce istenen DNS / Port satırlarının alan adları, sonra TEK envanter okuması
+        Map<String, Inv> inv = null;
+        boolean invFailed = false;
+        if (idsByType.containsKey(NocType.DNS) || idsByType.containsKey(NocType.PORT)) {
             try {
-                if (needsInventory(t) && inv == null) inv = liveInventory();
+                java.util.Set<String> domains = new LinkedHashSet<>();
+                for (NocType t : List.of(NocType.DNS, NocType.PORT)) {
+                    List<Long> ids = idsByType.get(t);
+                    if (ids != null) domains.addAll(derivedDomains(t, ids));
+                }
+                inv = inventoryFor(domains);
+            } catch (Exception e) {
+                invFailed = true;
+                log.warn("7/24 kapsamı: türev izlemelerin envanteri okunamadı: {}", e.getMessage());
+            }
+        }
+        for (Map.Entry<NocType, List<Long>> e : idsByType.entrySet()) {
+            NocType t = e.getKey();
+            List<Long> ids = e.getValue();
+            if (needsInventory(t) && invFailed) {
+                if (failedTypes != null) failedTypes.add(t);
+                continue;
+            }
+            try {
                 Map<String, Inv> invMap = inv;
                 Function<String, Inv> lookup = invMap == null ? d -> null : d -> invMap.get(d);
                 List<Row> typeRows = new ArrayList<>();
@@ -115,11 +148,46 @@ public class NocMonitorDirectory {
                     typeRows.addAll(load(t, lookup, " AND id IN (" + marks + ")", chunk.toArray()));
                 }
                 out.addAll(typeRows);
-            } catch (Exception e) {
-                log.warn("7/24 kapsamı: {} izlemeleri okunamadı: {}", t, e.getMessage());
+            } catch (Exception ex) {
+                if (failedTypes != null) failedTypes.add(t);
+                log.warn("7/24 kapsamı: {} izlemeleri okunamadı: {}", t, ex.getMessage());
             }
         }
         return out;
+    }
+
+    /** Verilen DNS / Port satırlarından TÜREV olanların alan adları (küçük harf). */
+    private List<String> derivedDomains(NocType t, List<Long> ids) {
+        String table = t == NocType.DNS ? "dns_monitors" : "port_monitors";
+        String col = t == NocType.DNS ? "domain" : "host";
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < ids.size(); i += BY_IDS_CHUNK) {
+            List<Long> chunk = ids.subList(i, Math.min(ids.size(), i + BY_IDS_CHUNK));
+            String marks = String.join(",", java.util.Collections.nCopies(chunk.size(), "?"));
+            out.addAll(jdbc.queryForList("SELECT LOWER(" + col + ") FROM " + table + " WHERE deleted_at IS NULL "
+                    + "AND (standalone IS NULL OR standalone = FALSE) AND " + col + " IS NOT NULL AND id IN (" + marks + ")",
+                    String.class, chunk.toArray()));
+        }
+        return out;
+    }
+
+    /** Yalnız verilen alan adlarının (küçük harf) aktif, silinmemiş envanter kaydı — 500'lük parçalar; boş → sorgu yok. */
+    Map<String, Inv> inventoryFor(Collection<String> lowerDomains) {
+        Map<String, Inv> m = new HashMap<>();
+        if (lowerDomains == null || lowerDomains.isEmpty()) return m;
+        List<String> all = new ArrayList<>(new LinkedHashSet<>(lowerDomains));
+        for (int i = 0; i < all.size(); i += BY_IDS_CHUNK) {
+            List<String> chunk = all.subList(i, Math.min(all.size(), i + BY_IDS_CHUNK));
+            String marks = String.join(",", java.util.Collections.nCopies(chunk.size(), "?"));
+            jdbc.query("SELECT domain, team_id, ug_team_id, port FROM certificate_inventory WHERE LOWER(domain) IN (" + marks
+                            + ") AND deleted_at IS NULL AND active = TRUE",
+                    rs -> {
+                        String d = rs.getString(1);
+                        if (d != null) m.put(d.toLowerCase(Locale.ROOT),
+                                new Inv(longOrNull(rs, 2), longOrNull(rs, 3), rs.getObject(4) == null ? 443 : rs.getInt(4)));
+                    }, chunk.toArray());
+        }
+        return m;
     }
 
     /** Tek türün izlemeleri (envanter yalnız DNS/Port için). */
@@ -128,18 +196,63 @@ public class NocMonitorDirectory {
         return load(t, inv::get, "", new Object[0]);
     }
 
+    /** Arama sonucu: satırlar + {@code more} = sınır doldu (daha fazla aday olabilir). */
+    public record SearchResult(List<Row> rows, boolean more) { }
+
     /**
      * Ad ya da hedef içinde geçen izlemeler (2026-12-11, nöbet rutini sorun bağı seçicisi): {@code likeLower} çağıranın
      * hazırladığı küçük harf LIKE kalıbı ({@code !} kaçışlı), en yeni önce, en çok {@code limit}. Satır içeriği {@link #find}
-     * ile aynı; görünürlük süzmesi çağıranın.
+     * ile aynı; görünürlük KARARI çağıranın. {@code teamScope} = okuyanın göreceği takımlar — SQL ÖN süzgeci (üst küme;
+     * inceleme B4: kapsam okumadan SONRA süzülünce başka takımların yeni kayıtları sınırı doldurup okuyanın kaydı hiç
+     * çıkmıyordu): {@code null} = süzme yok, boş = sorgu yok. Türev DNS / Port envanteri yalnız aday satırların alan adlarıyla
+     * okunur (inceleme P2 — tüm envanter her aramada iki kez okunuyordu).
      */
-    public List<Row> search(NocType t, String likeLower, int limit) {
+    public SearchResult search(NocType t, String likeLower, int limit, Collection<Long> teamScope) {
+        if (teamScope != null && teamScope.isEmpty()) return new SearchResult(List.of(), false);
+        int lim = Math.max(1, limit);
         String nameCol = t == NocType.SSL ? "domain" : "name";
         String key = keyColumn(t);
-        String where = " AND (LOWER(" + nameCol + ") LIKE ? ESCAPE '!' OR LOWER(" + key + ") LIKE ? ESCAPE '!') "
-                + "ORDER BY id DESC LIMIT ?";
-        Map<String, Inv> inv = needsInventory(t) ? liveInventory() : Map.of();
-        return load(t, inv::get, where, new Object[]{likeLower, likeLower, Math.max(1, limit)});
+        List<Object> args = new ArrayList<>();
+        args.add(likeLower);
+        args.add(likeLower);
+        StringBuilder where = new StringBuilder(" AND (LOWER(" + nameCol + ") LIKE ? ESCAPE '!' OR LOWER(" + key + ") LIKE ? ESCAPE '!')");
+        if (teamScope != null) where.append(scopeClause(t, teamScope, args));
+        if (!needsInventory(t)) {
+            args.add(lim);
+            List<Row> rows = load(t, d -> null, where + " ORDER BY id DESC LIMIT ?", args.toArray());
+            return new SearchResult(rows, rows.size() >= lim);
+        }
+        String table = t == NocType.DNS ? "dns_monitors" : "port_monitors";
+        args.add(lim);
+        List<Long> ids = jdbc.queryForList("SELECT id FROM " + table + " WHERE deleted_at IS NULL" + where
+                + " ORDER BY id DESC LIMIT ?", Long.class, args.toArray());
+        if (ids.isEmpty()) return new SearchResult(List.of(), false);
+        java.util.Set<NocType> failed = java.util.EnumSet.noneOf(NocType.class);
+        List<Row> rows = new ArrayList<>(byIds(Map.of(t, ids), failed));
+        if (!failed.isEmpty()) throw new IllegalStateException(t + " izlemeleri okunamadı");
+        rows.sort((a, b) -> Long.compare(b.id(), a.id()));
+        return new SearchResult(rows, ids.size() >= lim);
+    }
+
+    /** Arama kapsamı (üst küme): satırın takımı ya da (SSL) UG takımı ya da (türev DNS / Port) envanterin SY / UG takımı. */
+    private static String scopeClause(NocType t, Collection<Long> teams, List<Object> args) {
+        String marks = String.join(",", java.util.Collections.nCopies(teams.size(), "?"));
+        if (t == NocType.SSL) {
+            args.addAll(teams);
+            args.addAll(teams);
+            return " AND (team_id IN (" + marks + ") OR ug_team_id IN (" + marks + "))";
+        }
+        if (needsInventory(t)) {
+            String col = t == NocType.DNS ? "domain" : "host";
+            args.addAll(teams);
+            args.addAll(teams);
+            args.addAll(teams);
+            return " AND (team_id IN (" + marks + ") OR ((standalone IS NULL OR standalone = FALSE) AND LOWER(" + col + ") IN "
+                    + "(SELECT LOWER(ci.domain) FROM certificate_inventory ci WHERE ci.deleted_at IS NULL AND ci.active = TRUE "
+                    + "AND (ci.team_id IN (" + marks + ") OR ci.ug_team_id IN (" + marks + ")))))";
+        }
+        args.addAll(teams);
+        return " AND team_id IN (" + marks + ")";
     }
 
     // ── Tekil okuma ──────────────────────────────────────────────────────────

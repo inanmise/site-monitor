@@ -82,11 +82,15 @@ export function useItemActions({ teamId, contextDate, sheetRef, setSheet, reload
     })
   }, [setSheet])
 
+  /** Gönderilmeden düşen niyetin bekleyen sonucunu kapatır (inceleme 2026-12-11 #8: kalite paneli bekliyor olabilir). */
+  const dropIntent = (intent, why = 'superseded') => { intent?.onResult?.({ ok: false, [why]: true }) }
+
   const fail = useCallback((key, q, res) => {
     const { t: tt, toast: ts, reload: rl, onDayCompleted: dc } = cbs.current
     const code = codeOf(res)
     if (code === 'ITEM_CHANGED' && res?.current) {
       q.confirmed = res.current
+      dropIntent(q.next)
       q.next = null
       setSheet((s) => replaceItem(s, res.current))
       const who = res.current.state_by_name
@@ -95,6 +99,7 @@ export function useItemActions({ teamId, contextDate, sheetRef, setSheet, reload
       return
     }
     if (code === 'DAY_COMPLETED' || code === 'DAY_LOCKED' || code === 'ROUTINE_PAUSED' || code === 'ROUTINE_DELETED') {
+      dropIntent(q.next)
       q.next = null
       setSheet((s) => replaceItem(s, q.confirmed))
       ts.error(serverText(res, tt, 'or.task.saveFailed'), { details: res })
@@ -104,12 +109,14 @@ export function useItemActions({ teamId, contextDate, sheetRef, setSheet, reload
       return
     }
     if (isUnsureResult(res)) {
+      dropIntent(q.next)
       q.next = null
       ts.info(tt('or.task.unsure'), 6000)
       q.reloaded = true
       rl?.()
       return
     }
+    dropIntent(q.next)
     q.next = null
     setSheet((s) => replaceItem(s, q.confirmed))
     ts.error(serverText(res, tt, 'or.task.saveFailed'), { details: res })
@@ -143,8 +150,9 @@ export function useItemActions({ teamId, contextDate, sheetRef, setSheet, reload
         } catch (e) {
           res = thrownResult(e)
         }
-        if (myEpoch !== epoch.current) return
-        if (res === null) return
+        if (myEpoch !== epoch.current) { dropIntent(intent, 'stale'); return }
+        if (res === null) { dropIntent(intent, 'stale'); return }
+        intent.onResult?.({ ok: !!res?.success, res })
         if (res?.success) {
           const data = res.data || {}
           if (data.item) q.confirmed = data.item
@@ -154,6 +162,8 @@ export function useItemActions({ teamId, contextDate, sheetRef, setSheet, reload
         } else {
           fail(key, q, res)
         }
+      } else {
+        intent.onResult?.({ ok: true })
       }
     } finally {
       if (myEpoch === epoch.current) {
@@ -180,16 +190,18 @@ export function useItemActions({ teamId, contextDate, sheetRef, setSheet, reload
    * Bir maddenin durumunu değiştirir (DONE | PENDING | SKIPPED). Paket A: `measureValue` (ölçüm) ve `verify` (sistem
    * doğrulaması) yalnız DONE ile gönderilir.
    */
-  const setState = useCallback((item, state, { skipReason = null, measureValue = null, verify = false } = {}) => {
-    if (!item) return
+  const setState = useCallback((item, state, { skipReason = null, measureValue = null, verify = false, onResult = null } = {}) => {
+    if (!item) { onResult?.({ ok: false }); return }
     const key = keyOf(item)
-    const intent = { state, skipReason, measureValue, verify }
+    // `onResult({ ok, res?, stale?, superseded? })`: bu niyetin sunucu sonucu (kalite paneli yanıtı bekler — 2026-12-11 #8)
+    const intent = { state, skipReason, measureValue, verify, onResult }
     const optimistic = (s) => applyOptimistic(s, key, state, {
       skipReason, me: cbs.current.me, nowIso: new Date().toISOString(),
     })
     // Bölüm tamamlama isteği bu maddeyi taşırken tekli niyet ekrana yazılır ve SIRAYA girer; toplu yanıt gelince sunucunun
     // onayladığı durumla gönderilir (son niyet kazanır)
     if (bulkKeys.current.has(key)) {
+      dropIntent(afterBulk.current.get(key))
       afterBulk.current.set(key, intent)
       setSheet(optimistic)
       return
@@ -201,7 +213,7 @@ export function useItemActions({ teamId, contextDate, sheetRef, setSheet, reload
       queues.current.set(key, q)
     }
     setSheet(optimistic)
-    if (q.running) { q.next = intent; return }
+    if (q.running) { dropIntent(q.next); q.next = intent; return }
     run(key, intent)
   }, [run, setSheet, sheetRef])
 
@@ -240,7 +252,7 @@ export function useItemActions({ teamId, contextDate, sheetRef, setSheet, reload
           if (!intent) continue
           afterBulk.current.delete(k)
           const base = confirmed.get(k)
-          if (!base) continue   // oturum bitti / yanıt düşürüldü: gönderilmez
+          if (!base) { dropIntent(intent); continue }   // oturum bitti / yanıt düşürüldü: gönderilmez
           const q = { running: false, next: null, confirmed: base }
           queues.current.set(k, q)
           setSheet((s) => applyOptimistic(s, k, intent.state, {
@@ -249,7 +261,7 @@ export function useItemActions({ teamId, contextDate, sheetRef, setSheet, reload
           run(k, intent)
         }
       } else {
-        for (const k of before.keys()) afterBulk.current.delete(k)
+        for (const k of before.keys()) { dropIntent(afterBulk.current.get(k), 'stale'); afterBulk.current.delete(k) }
       }
     }
   }, [markSettled, run, setSheet]) // eslint-disable-line react-hooks/exhaustive-deps

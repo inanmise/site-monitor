@@ -125,4 +125,13 @@ public class OnCallRoutineTeam {
      */
     @Column(name = "day_close_owed", length = 2000)
     private String dayCloseOwed;
+
+    /**
+     * Kapanışı borç kalan hafta / ay dönemleri (inceleme 2026-12-11 #5; JSON {@code [{"from","to"}]}, İstanbul günü, uçlar
+     * dahil, en çok 40): rutin duraklatılınca / silinince gün sonu ETKİN bulunmuş son güne kadarki aralık — son günü bu aralığa
+     * düşen dönem rutin sonradan duraklatılsa / silinse / yeniden etkinleştirilse de kapanır. İş, aralıktaki son dönemi
+     * kapatınca aralığı siler. Yalnız hedefli koşullu UPDATE yazar.
+     */
+    @Column(name = "period_close_owed", length = 2000)
+    private String periodCloseOwed;
 }

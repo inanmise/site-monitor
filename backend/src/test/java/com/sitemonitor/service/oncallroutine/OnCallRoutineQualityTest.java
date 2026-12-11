@@ -83,6 +83,19 @@ class OnCallRoutineQualityTest {
     }
 
     @Test
+    @DisplayName("inceleme 2026-12-11 #6: kanonik biçimi 40 karakteri aşan sayı sessizce kesilmez, measure_value alan hatası")
+    void longCanonicalNumberRejected() {
+        var num = new OnCallRoutineQuality.Measure("number", null, null, null, false);
+        assertThatThrownBy(() -> OnCallRoutineQuality.value(num, 1e-300))
+                .isInstanceOfSatisfying(FieldValidationException.class,
+                        e -> assertThat(e.getFields()).containsKey("measure_value"));
+        // "0." + 34 sıfır + "12345" = 41 karakter
+        assertThatThrownBy(() -> OnCallRoutineQuality.value(num, 1.2345e-35)).isInstanceOf(FieldValidationException.class);
+        // sınırda kalan değer olduğu gibi saklanır
+        assertThat(OnCallRoutineQuality.value(num, 1e-30).value()).isEqualTo("0.000000000000000000000000000001");
+    }
+
+    @Test
     @DisplayName("doğrulama koşulu sınaması")
     void verifyTest() {
         assertThat(new OnCallRoutineQuality.Verify("open_alerts", "eq", 0).test(0)).isTrue();

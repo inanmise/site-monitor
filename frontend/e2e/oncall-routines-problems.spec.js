@@ -43,6 +43,16 @@ async function openRoutines(page, { link = null } = {}) {
     let m
     if ((m = /^\/teams\/(\d+)\/link-search$/.exec(path)) && method === 'GET') {
       st.searches.push(query)
+      if (query.q === 'kesik') {
+        // inceleme B4: sunucu sonuçları kesti — boş liste "eşleşen yok" demez
+        await ok({ items: [], truncated: true, max: 20 })
+        return true
+      }
+      if (query.q === 'cok') {
+        await ok({ items: [{ kind: 'MONITOR', type: 'ping', id: 77, name: LONG_MONITOR, target: 'gw.odeme.example.com', active: true }],
+          truncated: true, max: 20 })
+        return true
+      }
       if (query.kind === 'alert') {
         await ok({ items: [{ kind: 'ALERT', type: null, id: 812, name: 'api.odeme.example.com', alert_type: 'HTTP_DOWN', level: 'CRITICAL', resolved: false }] })
         return true
@@ -118,6 +128,28 @@ for (const vp of VIEWPORTS) {
       await expect(page).toHaveURL(/[?&]monitor=77\b/)
 
       await page.screenshot({ path: test.info().outputPath(`or-problems-${vp.name}.png`), fullPage: true })
+    })
+
+    test('kesilen arama "aramayı daraltın" der, "eşleşen yok" demez (inceleme B4)', async ({ page }) => {
+      test.setTimeout(120_000)
+      await openRoutines(page)
+      const card = page.locator(CARD).first()
+      await card.scrollIntoViewIfNeeded()
+      await card.locator('[data-slot="or-problem-link-open"]').click()
+      const dialog = page.locator('[data-slot="or-problem-link-dialog"]')
+      await expect(dialog).toBeVisible()
+      const search = page.locator('[data-slot="or-problem-link-search"]')
+      await search.fill('kesik')
+      const note = page.locator('[data-slot="or-problem-link-truncated"]')
+      await expect(note).toBeVisible()
+      await expect(note).toHaveText(tx('or.pm.truncatedEmpty'))
+      await expect(page.locator('[data-slot="or-problem-link-empty"]')).toHaveCount(0)
+      await search.fill('cok')
+      await expect(page.locator('[data-slot="or-problem-link-option"]')).toHaveCount(1)
+      await expect(note).toHaveText(tx('or.pm.truncated'))
+      await settle(page)
+      await expectInViewport(page.getByRole('dialog'), vp, 'truncated link dialog')
+      await checkLayout(page, `truncated link dialog ${vp.name}`, '[role="dialog"]')
     })
 
     test('gizli bağ adı ve kimliği göstermez, gezinme yok', async ({ page }) => {

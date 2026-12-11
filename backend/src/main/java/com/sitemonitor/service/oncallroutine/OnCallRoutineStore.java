@@ -283,13 +283,60 @@ public class OnCallRoutineStore {
      * ve (borç aralığı var | işaret yok | işaret duraklatma / silinme gününün gerisinde). İşaret o güne ulaşınca takım
      * listeden düşer — uzun süre duraklatılmış takım her tur taranmaz.
      */
-    public List<TeamRow> dayCloseCandidates(int limit) {
-        return jdbc.query("SELECT " + TEAM_COLS + " FROM oncall_routine_teams WHERE template_version > 0 "
-                + "AND enabled_since IS NOT NULL AND NOT (enabled = TRUE AND deleted_at IS NULL) "
-                + "AND (day_close_owed IS NOT NULL OR day_closed_through IS NULL "
-                + "OR (paused_since IS NOT NULL AND day_closed_through < paused_since) "
-                + "OR (deleted_at IS NOT NULL AND day_closed_through < SUBSTRING(deleted_at, 1, 10))) "
-                + "ORDER BY team_id LIMIT ?", TEAM, limit);
+    public List<Long> dayCloseCandidates(int limit) {
+        // Yalnız kimlik (perf 2026-12-11): tam satır (şablon JSON'u 512 KB'a kadar) çağıranın {@code ctxs} okumasıyla zaten
+        // yeniden okunuyordu
+        return jdbc.queryForList("SELECT team_id FROM oncall_routine_teams WHERE " + DAY_CLOSE_DEBT
+                + "ORDER BY team_id LIMIT ?", Long.class, limit);
+    }
+
+    private static final String DAY_CLOSE_DEBT = "template_version > 0 "
+            + "AND enabled_since IS NOT NULL AND NOT (enabled = TRUE AND deleted_at IS NULL) "
+            + "AND (day_close_owed IS NOT NULL OR day_closed_through IS NULL "
+            + "OR (paused_since IS NOT NULL AND day_closed_through < paused_since) "
+            + "OR (deleted_at IS NOT NULL AND day_closed_through < SUBSTRING(deleted_at, 1, 10))) ";
+
+    private static final String PERIOD_CLOSE_DEBT = "template_version > 0 AND period_close_owed IS NOT NULL "
+            + "AND NOT (enabled = TRUE AND deleted_at IS NULL) ";
+
+    /**
+     * Etkin OLMAYAN ama dönem kapanışı borcu olan takımlar (inceleme 2026-12-11 #5; yalnız kimlik). Etkin takımlar zaten her
+     * turda dönem kapanışına girer.
+     */
+    public List<Long> periodCloseCandidates(int limit) {
+        return jdbc.queryForList("SELECT team_id FROM oncall_routine_teams WHERE " + PERIOD_CLOSE_DEBT
+                + "ORDER BY team_id LIMIT ?", Long.class, limit);
+    }
+
+    /** Ucuz kapı (perf 2026-12-11): gün ya da dönem kapanışı borcu olan etkin olmayan takım VAR mı — tek satır, kimlik. */
+    public boolean anyCloseCandidate() {
+        List<Long> l = jdbc.queryForList("SELECT team_id FROM oncall_routine_teams WHERE (" + DAY_CLOSE_DEBT + ") OR ("
+                + PERIOD_CLOSE_DEBT + ") LIMIT 1", Long.class);
+        return !l.isEmpty();
+    }
+
+    // ── Dönem kapanışı borcu (inceleme 2026-12-11 #5) ─────────────────────────────────────────
+
+    /** Dönem kapanışı borcu: saklanan JSON (koşullu yazım için) + aralıklar. */
+    public record PeriodCloseOwed(String json, List<OnCallRoutineDeletion.Range> ranges) { }
+
+    public PeriodCloseOwed periodCloseOwed(Long teamId) {
+        List<PeriodCloseOwed> l = jdbc.query("SELECT period_close_owed FROM oncall_routine_teams WHERE team_id = ?",
+                (rs, n) -> {
+                    String j = rs.getString(1);
+                    return new PeriodCloseOwed(j, OnCallRoutineDeletion.parse(j));
+                }, teamId);
+        return l.isEmpty() ? new PeriodCloseOwed(null, List.of()) : l.get(0);
+    }
+
+    /** Dönem borcunu yazar — okunan değer hâlâ yerindeyse (koşullu). {@code json} null = borç kalmadı. */
+    public int setPeriodCloseOwed(Long teamId, String seenJson, String json) {
+        if (seenJson == null) {
+            return jdbc.update("UPDATE oncall_routine_teams SET period_close_owed = ? WHERE team_id = ? "
+                    + "AND period_close_owed IS NULL", json, teamId);
+        }
+        return jdbc.update("UPDATE oncall_routine_teams SET period_close_owed = ? WHERE team_id = ? AND period_close_owed = ?",
+                json, teamId, seenJson);
     }
 
     // ── Şablon sürümleri ─────────────────────────────────────────────────────────────────────────
@@ -819,14 +866,30 @@ public class OnCallRoutineStore {
 
     /**
      * Çözüm süresi taraması (paket B): verilen takımların açık sorunları, en eski açılış önce, en çok {@code limit} satır
-     * (sınırlı — tur başına tavan).
+     * (sınırlı — tur başına tavan). {@code sinceByTeam} = takım → süre başlangıcının ALT sınırı (zone'suz UTC damga): bildirim
+     * penceresi geçmiş eski açık sorunlar okunmaz (inceleme 2026-12-11 B1 — en eskiden başlayan okuma 1000 eski sorunla dolup
+     * yeni ihlalleri hiç görmüyordu). Aynı sınırlı takımlar tek koşulda toplanır.
      */
-    public List<ProblemRow> openProblemsOfTeams(Collection<Long> teamIds, int limit) {
-        if (teamIds == null || teamIds.isEmpty()) return List.of();
-        List<Object> args = new ArrayList<>(teamIds);
+    public List<ProblemRow> openProblemsOfTeams(Map<Long, String> sinceByTeam, int limit) {
+        if (sinceByTeam == null || sinceByTeam.isEmpty()) return List.of();
+        Map<String, List<Long>> bySince = new java.util.TreeMap<>();
+        for (Map.Entry<Long, String> e : sinceByTeam.entrySet()) {
+            if (e.getKey() == null || e.getValue() == null) continue;
+            bySince.computeIfAbsent(e.getValue(), k -> new ArrayList<>()).add(e.getKey());
+        }
+        if (bySince.isEmpty()) return List.of();
+        StringBuilder where = new StringBuilder();
+        List<Object> args = new ArrayList<>();
+        for (Map.Entry<String, List<Long>> e : bySince.entrySet()) {
+            if (where.length() > 0) where.append(" OR ");
+            where.append("(team_id IN (").append(marks(e.getValue().size()))
+                    .append(") AND COALESCE(reopened_at, created_at) >= ?)");
+            args.addAll(e.getValue());
+            args.add(e.getKey());
+        }
         args.add(limit);
-        return jdbc.query("SELECT " + PROBLEM_COLS + " FROM oncall_routine_problems WHERE status = 'OPEN' AND team_id IN ("
-                + marks(teamIds.size()) + ") ORDER BY COALESCE(reopened_at, created_at), id LIMIT ?", PROBLEM, args.toArray());
+        return jdbc.query("SELECT " + PROBLEM_COLS + " FROM oncall_routine_problems WHERE status = 'OPEN' AND (" + where
+                + ") ORDER BY COALESCE(reopened_at, created_at), id LIMIT ?", PROBLEM, args.toArray());
     }
 
     /**
@@ -1289,8 +1352,9 @@ public class OnCallRoutineStore {
                 + "WHERE id = ? AND status = ? AND mail_status = ?", status, reason, fit(mailStatus, 255), id, seenStatus, seenMail);
     }
 
+    /** Kuyruktaki (421) e-postalı bildirimler — yönetici çözüm süresi e-postası ({@code SLA_MGR}) dahil (inceleme 2026-12-11 B6). */
     public List<NoticeRow> queuedMails(String createdSince, int limit) {
-        return jdbc.query("SELECT " + NOTICE_COLS + " FROM oncall_routine_notices WHERE kind IN ('COMPLETE', 'HANDOVER') "
+        return jdbc.query("SELECT " + NOTICE_COLS + " FROM oncall_routine_notices WHERE kind IN ('COMPLETE', 'HANDOVER', 'SLA_MGR') "
                 + "AND mail_status LIKE 'QUEUED%' AND mail_log_id IS NOT NULL AND created_at >= ? ORDER BY id LIMIT ?",
                 NOTICE, createdSince, limit);
     }

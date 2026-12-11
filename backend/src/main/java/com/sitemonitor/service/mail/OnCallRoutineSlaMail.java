@@ -17,9 +17,42 @@ public final class OnCallRoutineSlaMail {
 
     private OnCallRoutineSlaMail() { }
 
-    /** Bildirim girdisi. {@code responsibleName} null = sorumlu yok / okunamadı ("atanmamış" yazılır). */
+    /** Süre dolduğundaki sorumluya bildirimin durumu (yönetici e-postasındaki cümle bunu söyler; inceleme 2026-12-11 B9). */
+    public enum OverdueNotice {
+        /** Push sorumluya kuyruğa alındı. */
+        NOTIFIED,
+        /** Bildirim gitmedi (sorumlu yok / pasif / kişinin tercihi / kanal kapalı / hata). */
+        NOT_NOTIFIED,
+        /** Karar satırı okunamadı ya da yok (ör. eşik penceresi dışında kaldı) — cümle yazılmaz. */
+        UNKNOWN
+    }
+
+    /**
+     * Bildirim girdisi. {@code responsibleName} null = sorumlu yok / okunamadı ("atanmamış" yazılır). {@code recipientIsLeader}
+     * = alıcı takım LİDERİ (yönetici tanımlı değil ya da pasif); {@code overdue} = süre dolduğundaki sorumlu bildiriminin durumu.
+     */
     public record Info(String teamName, Long teamId, Long problemId, String severity, String taskTitle, String note,
-                       Instant openedAt, int hours, Instant now, String responsibleName, String appUrl) { }
+                       Instant openedAt, int hours, Instant now, String responsibleName, String appUrl, boolean recipientIsLeader,
+                       OverdueNotice overdue) {
+        public Info(String teamName, Long teamId, Long problemId, String severity, String taskTitle, String note,
+                    Instant openedAt, int hours, Instant now, String responsibleName, String appUrl) {
+            this(teamName, teamId, problemId, severity, taskTitle, note, openedAt, hours, now, responsibleName, appUrl, false,
+                    OverdueNotice.NOTIFIED);
+        }
+    }
+
+    /** Yönetici e-postası gövdesindeki "sorumluya bildirildi mi" cümlesi (boş = yazılmaz). */
+    static String overdueSentence(OverdueNotice o, boolean en) {
+        if (o == OverdueNotice.NOTIFIED) {
+            return en ? " the person responsible was notified when the time ran out." : " süre dolduğunda sorumluya bildirildi.";
+        }
+        if (o == OverdueNotice.NOT_NOTIFIED) {
+            return en ? " the person responsible could not be notified when the time ran out (no responsible person, inactive "
+                    + "account or push turned off)."
+                    : " süre dolduğunda sorumluya bildirim gidemedi (sorumlu yok, hesap pasif ya da push kapalı).";
+        }
+        return ".";
+    }
 
     static String severity(String s, boolean en) {
         if ("HIGH".equals(s)) return en ? "High" : "Yüksek";
@@ -70,10 +103,10 @@ public final class OnCallRoutineSlaMail {
         d.title(en ? "A problem is past twice its resolution time" : "Bir sorun çözüm süresinin iki katını aştı",
                 en ? "The team " + team + " set a resolution time of " + hoursText(in.hours(), true) + " for "
                         + severity(in.severity(), true).toLowerCase(java.util.Locale.ROOT) + " severity problems. This problem "
-                        + "is still open; the person responsible was notified when the time ran out."
+                        + "is still open" + (in.overdue() == OverdueNotice.UNKNOWN ? "" : ";") + overdueSentence(in.overdue(), true)
                    : team + " takımı " + severity(in.severity(), false).toLowerCase(java.util.Locale.forLanguageTag("tr"))
-                        + " önemli sorunlar için " + hoursText(in.hours(), false) + " çözüm süresi belirledi. Bu sorun hâlâ açık; "
-                        + "süre dolduğunda sorumluya bildirildi.");
+                        + " önemli sorunlar için " + hoursText(in.hours(), false) + " çözüm süresi belirledi. Bu sorun hâlâ açık"
+                        + (in.overdue() == OverdueNotice.UNKNOWN ? "" : ";") + overdueSentence(in.overdue(), false));
         d.stats(List.of(
                 Stat.of(en ? "Opened" : "Açılış", OnCallWeeklyNoticeMail.dayTime(in.openedAt(), en)),
                 Stat.of(en ? "Open for" : "Açık süre", openHours < 0 ? "—" : hoursText(openHours, en)),
@@ -90,8 +123,13 @@ public final class OnCallRoutineSlaMail {
             d.button(base + "/?tab=oncallroutines&or_team=" + in.teamId() + "&or_problem=" + in.problemId(),
                     en ? "Open the problem →" : "Sorunu aç →");
         }
-        String why = en ? "You received this e-mail because you are the manager of the team " + team + " in Site Monitor."
-                : "Bu e-posta, Site Monitor'de " + team + " takımının yöneticisi olduğunuz için gönderildi.";
+        String why = in.recipientIsLeader()
+                ? (en ? "You received this e-mail because you are the leader of the team " + team
+                        + " in Site Monitor and the team has no active manager."
+                        : "Bu e-posta, Site Monitor'de " + team + " takımının lideri olduğunuz ve takımın etkin bir yöneticisi "
+                        + "olmadığı için gönderildi.")
+                : (en ? "You received this e-mail because you are the manager of the team " + team + " in Site Monitor."
+                        : "Bu e-posta, Site Monitor'de " + team + " takımının yöneticisi olduğunuz için gönderildi.");
         d.footerWhyCustom(MailKit.esc(why), why);
         d.footerMeta(en ? "Site Monitor — on-call routine" : "Site Monitor — nöbet rutini", "Site Monitor");
         return d.build();

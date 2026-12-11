@@ -32421,6 +32421,8 @@ export const EN = {
   "or.pm.searchFailed": "The search couldn't run; check the connection and try typing again.",
   "or.pm.noResult": "Nothing matches among the records you can see.",
   "or.pm.resultCount": "{0} results",
+  "or.pm.truncated": "There may be more matching records; if you do not see the one you want, narrow the search (type a longer part of the name or address).",
+  "or.pm.truncatedEmpty": "The search is too broad: no record you can see was among the first candidates. Narrow the search (type a longer part of the name or address).",
   "or.pm.linkClear": "Remove the link",
   "or.pm.linkSaved": "The problem was linked.",
   "or.pm.linkCleared": "The link was removed.",

@@ -280,8 +280,10 @@ export default function DayView({
     if (!editable) return Promise.resolve({ ok: false })
     if (op === 'done') {
       rememberKeep(item)
-      actions.setState(item, 'DONE', { measureValue: p.measureValue, verify: p.verify })
-      return Promise.resolve({ ok: true })
+      // Sunucu sonucu beklenir: alan / kalite hatasında panel açık kalır, hata alanın altında (inceleme 2026-12-11 #8)
+      return new Promise((resolve) => {
+        actions.setState(item, 'DONE', { measureValue: p.measureValue, verify: p.verify, onResult: resolve })
+      })
     }
     return actions.quality(item, op, p)
   })

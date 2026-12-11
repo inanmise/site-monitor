@@ -229,6 +229,30 @@ describe('bağ seçici', () => {
     await waitFor(() => expect(or().linkProblem).toHaveBeenCalledWith(55, { version: 3, link: null }))
   })
 
+  it('inceleme B4: kesilen arama "eşleşen yok" demez, "aramayı daraltın" der; sonuç varken de not düşer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    or().linkSearch.mockResolvedValueOnce({ success: true, data: { items: [], truncated: true } })
+    renderCard(problem())
+    fireEvent.click(slot('or-problem-link-open'))
+    const input = await waitFor(() => { const i = slot('or-problem-link-search'); expect(i).not.toBeNull(); return i })
+    fireEvent.change(input, { target: { value: 'api' } })
+    await act(async () => { vi.advanceTimersByTime(400) })
+    await waitFor(() => expect(slot('or-problem-link-truncated')?.textContent).toBe(TR['or.pm.truncatedEmpty']))
+    expect(slot('or-problem-link-empty')).toBeNull()
+    or().linkSearch.mockResolvedValueOnce({ success: true, data: { items: [
+      { kind: 'MONITOR', type: 'http', id: 9, name: 'Ödeme API', target: 'https://pay.example.com', active: true },
+    ], truncated: true } })
+    fireEvent.change(input, { target: { value: 'api x' } })
+    await act(async () => { vi.advanceTimersByTime(400) })
+    await waitFor(() => expect(slot('or-problem-link-truncated')?.textContent).toBe(TR['or.pm.truncated']))
+    expect(slots('or-problem-link-option')).toHaveLength(1)
+    or().linkSearch.mockResolvedValueOnce({ success: true, data: { items: [] } })   // eski sunucu: alan yok
+    fireEvent.change(input, { target: { value: 'api xy' } })
+    await act(async () => { vi.advanceTimersByTime(400) })
+    await waitFor(() => expect(slot('or-problem-link-empty')).not.toBeNull())
+    expect(slot('or-problem-link-truncated')).toBeNull()
+  })
+
   it('arama düşerse "aranamadı" der, "eşleşme yok" demez', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     or().linkSearch.mockResolvedValue({ success: false, status: 0, code: 'NETWORK_ERROR' })

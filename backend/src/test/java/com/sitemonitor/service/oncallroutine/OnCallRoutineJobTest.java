@@ -516,6 +516,47 @@ class OnCallRoutineJobTest {
     }
 
     @Test
+    @DisplayName("inceleme 2026-12-11 #3: push kuyruğa girdi ama sonuç yazılamadı → satır FAILED olmaz, ikinci push asla gitmez")
+    void reminderQueuedButFinishFailedNeverResent() {
+        TeamCtx c = withResponsible();
+        OnCallRoutineStore flaky = org.mockito.Mockito.spy(rig.store);
+        org.mockito.Mockito.doThrow(new IllegalStateException("bağlantı koptu")).when(flaky).finishNotice(anyLong(), anyString(),
+                eq(OnCallRoutineCodes.N_SENT), any(), any(), any(), any(), any(), anyString(), any());
+        OnCallRoutineNotifier n = new OnCallRoutineNotifier(flaky, rig.svc, rig.teams, rig.users, logs);
+        n.escalation = escalation;
+        n.email = email;
+        n.push = push;
+        n.systemMaintenance = maintenance;
+        n.clock = Clock.fixed(T1631, ZoneOffset.UTC);
+        assertThat(n.reminders(c, T1631)).isEqualTo(1);
+        assertThat(rem1630().status()).isEqualTo(OnCallRoutineCodes.N_SENDING);
+        // 11 ve 20 dk sonra: FAILED değil → yeniden denenmez; 15 dk bayat kuralı UNKNOWN yapar, yine gönderilmez
+        Instant t1642 = T1631.plus(Duration.ofMinutes(11));
+        assertThat(notifier(t1642).reminders(c, t1642)).isZero();
+        Instant t1652 = T1631.plus(Duration.ofMinutes(21));
+        notifier(t1652).sweepStale(t1652);
+        assertThat(notifier(t1652).reminders(c, t1652)).isZero();
+        verify(push, times(1)).enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(),
+                anyString());
+    }
+
+    @Test
+    @DisplayName("inceleme 2026-12-11 #4: bu anahtarla satır zaten var (tekrar) → teslim edilmiş sayılır, :r2 ile ikinci push yok")
+    void duplicatePushRowCountsAsDelivered() {
+        TeamCtx c = withResponsible();
+        when(push.enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(), anyString()))
+                .thenReturn(Map.of("queued", 0, "skipped", 1, "usernames", List.of(), "duplicate_usernames", List.of("N21")));
+        notifier(T1631).reminders(c, T1631);
+        assertThat(rem1630().status()).isEqualTo(OnCallRoutineCodes.N_SENT);
+        Instant t1642 = T1631.plus(Duration.ofMinutes(11));
+        assertThat(notifier(t1642).reminders(c, t1642)).isZero();
+        verify(push, times(1)).enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(),
+                anyString());
+        assertThat(OnCallRoutineNotifier.transientPushFailure(Map.of("queued", 0, "usernames", List.of(),
+                "duplicate_usernames", List.of("N21")), new UserPushService.DirectRecipient("N21", "Z", false, "tr", null))).isFalse();
+    }
+
+    @Test
     @DisplayName("iki pod aynı anda yeniden denerse yalnız biri gönderir")
     void twoPodsOneReminderRetry() throws Exception {
         TeamCtx c = withResponsible();
@@ -612,6 +653,62 @@ class OnCallRoutineJobTest {
         assertThat(rig.store.dayCloseState(TEAM).closedThrough()).isEqualTo("2026-11-26");
         // işaret duraklatma gününe ulaştı: takım artık aday değil (her tur taranmaz)
         assertThat(rig.store.dayCloseCandidates(10)).isEmpty();
+    }
+
+    // ── Dönem kapanışı duraklatma / yeniden etkinleştirmeden sonra (inceleme 2026-12-11 #5) ─────────
+
+    /** Çarşamba 18 Kasım 09:00 İstanbul — rutin başlar. */
+    static final Instant WED18_0900 = Instant.parse("2026-11-18T06:00:00Z");
+    /** Pazartesi 23 Kasım 09:00 İstanbul — geçen hafta henüz kapanmadan duraklatılır. */
+    static final Instant MON23_0900 = Instant.parse("2026-11-23T06:00:00Z");
+
+    @Test
+    @DisplayName("#5 Pazartesi sabahı duraklatılıp Çarşamba devam ettirilen rutin: geçen haftanın Cuma görevi MISSED olur (dönem borcu)")
+    void pausedThenResumed_previousWeekCloses() {
+        rig.at(WED18_0900);
+        rig.saveTemplate(OnCallRoutineTestRig.template());
+        setEnabled(false, MON23_0900);
+        assertThat(rig.store.periodCloseOwed(TEAM).ranges())
+                .containsExactly(new OnCallRoutineDeletion.Range(LocalDate.parse("2026-11-18"), LocalDate.parse("2026-11-22")));
+        setEnabled(true, Instant.parse("2026-11-25T06:00:00Z"));
+        assertThat(rig.store.team(TEAM).enabledSince()).isEqualTo("2026-11-25");
+
+        Instant wed = Instant.parse("2026-11-25T07:00:00Z");
+        rig.at(wed);
+        assertThat(job(wed).tick(wed).closedPeriods()).isEqualTo(1);
+        assertThat(rig.store.item(TEAM, "WEEK", "2026-11-16", "w1").state()).isEqualTo("MISSED");
+        assertThat(rig.store.periodClosedThrough(TEAM, "WEEK")).isEqualTo("2026-11-16");
+    }
+
+    @Test
+    @DisplayName("#5 duraklatılmış takımın dönem sonunda etkin olduğu hafta kapanır; tümüyle duraklatılmış hafta kapanmaz; borç süresi dolunca takım aday değil")
+    void pausedTeam_periodClosesWhileStillPaused() {
+        rig.at(WED18_0900);
+        rig.saveTemplate(OnCallRoutineTestRig.template());
+        setEnabled(false, MON23_0900);
+        assertThat(rig.store.enabledTeams(10)).isEmpty();
+        assertThat(rig.store.periodCloseCandidates(10)).containsExactly(TEAM);
+
+        Instant tue = Instant.parse("2026-11-24T07:00:00Z");
+        rig.at(tue);
+        OnCallRoutineJob j = job(tue);
+        assertThat(j.anyWork(tue)).isTrue();
+        assertThat(j.tick(tue).closedPeriods()).isEqualTo(1);
+        assertThat(rig.store.item(TEAM, "WEEK", "2026-11-16", "w1").state()).isEqualTo("MISSED");
+
+        // 23–29 Kasım haftasının hiçbir günü sonunda rutin etkin değildi → kapanmaz, görev oluşmaz
+        Instant dec1 = Instant.parse("2026-12-01T07:00:00Z");
+        rig.at(dec1);
+        assertThat(job(dec1).tick(dec1).closedPeriods()).isZero();
+        assertThat(rig.store.item(TEAM, "WEEK", "2026-11-23", "w1")).isNull();
+        assertThat(rig.store.periodClosedThrough(TEAM, "WEEK")).isEqualTo("2026-11-16");
+
+        // geriye bakış penceresinden çıkan borç budanır, takım her tur taranmaz
+        Instant feb = Instant.parse("2027-02-15T07:00:00Z");
+        rig.at(feb);
+        job(feb).tick(feb);
+        assertThat(rig.store.periodCloseOwed(TEAM).json()).isNull();
+        assertThat(rig.store.periodCloseCandidates(10)).isEmpty();
     }
 
     @Test

@@ -172,6 +172,74 @@ class OnCallRoutinePostgresTest {
         }
     }
 
+    @Test
+    @DisplayName("inceleme P3 / P4 (2026-12-11): bağ seçicisinin alarm aramaları tabloyu baştan sona okumaz — kapalılar created_at "
+            + "dizininden 30 günlük pencereyle, açıklar resolved dizininden")
+    void linkSearchAlertQueriesAreBounded() throws Exception {
+        // 2 yıllık 120 000 alarm, %1'i açık; kimlik zamanla artar (gerçekteki gibi). Aranan ad yalnız PENCERE ÖNCESİ
+        // satırlarda geçer ("legacy-"): planlayıcı birçok eşleşme bekler, kimlik sırasıyla geriye tarama pencerenin
+        // satırlarında eşleşme bulamayıp bütün tabloyu okurdu (eski biçim); created_at dizini pencereyle sınırlı kalır.
+        jdbc().update("INSERT INTO alert_events (domain, alert_type, alert_level, resolved, acknowledged, team_id, created_at) "
+                + "SELECT CASE WHEN g < 111150 THEN 'legacy-' ELSE 'fresh-' END || g || '.example.com', 'HTTP_DOWN', 'HIGH', "
+                + "g % 100 <> 0, FALSE, ?, "
+                + "to_char(TIMESTAMP '2025-01-01 00:00:00' + (g * 520 || ' seconds')::interval, 'YYYY-MM-DD\"T\"HH24:MI:SS') "
+                + "FROM generate_series(1, 120000) g", team);
+        jdbc().execute("ANALYZE alert_events");
+        try (Connection c = PostgresIt.app().newSession(); Statement st = c.createStatement()) {
+            String closed = analyze(st, "SELECT id FROM alert_events WHERE resolved = TRUE AND created_at >= '2026-11-01T00:00:00' "
+                    + "AND LOWER(domain) LIKE '%legacy-%' ESCAPE '!' ORDER BY created_at DESC, id DESC LIMIT 200");
+            assertThat(closed).doesNotContain("Seq Scan on alert_events").contains("idx_ae_created_at");
+            assertThat(rowsRead(closed)).as("kapalı arama yalnız 30 günlük pencereyi okur").isLessThan(12_000);
+            String open = analyze(st, "SELECT id FROM alert_events WHERE resolved = FALSE "
+                    + "AND LOWER(domain) LIKE '%nomatch-zz%' ESCAPE '!' ORDER BY id DESC LIMIT 200");
+            assertThat(open).doesNotContain("Seq Scan on alert_events");
+            assertThat(rowsRead(open)).as("açık arama yalnız açık alarmları okur").isLessThan(12_000);
+        }
+        // pgjdbc 5 çalıştırmadan sonra GENEL plana geçer: eski "ORDER BY id DESC" biçimi orada birincil anahtarı geriye
+        // tarayıp created_at'i yalnız süzgeç yapıyordu (az eşleşmede bütün tablo). Yeni biçimde created_at dizin koşulu.
+        try {
+            String generic = genericPlan("SELECT id FROM alert_events WHERE resolved = TRUE AND created_at >= $1 "
+                    + "AND LOWER(domain) LIKE $2 ESCAPE '!' ORDER BY created_at DESC, id DESC LIMIT $3");
+            assertThat(generic).doesNotContain("alert_events_pkey").doesNotContain("Seq Scan on alert_events")
+                    .contains("idx_ae_created_at").containsPattern("Index Cond: \\(\\(created_at\\)");
+            String genericOpen = genericPlan("SELECT id FROM alert_events WHERE resolved = FALSE "
+                    + "AND LOWER(domain) LIKE $1 ESCAPE '!' ORDER BY id DESC LIMIT $2");
+            assertThat(genericOpen).doesNotContain("Seq Scan on alert_events");
+        } finally {
+            jdbc().update("DELETE FROM alert_events WHERE team_id = ?", team);
+        }
+    }
+
+    private static String analyze(Statement st, String sql) throws Exception {
+        StringBuilder b = new StringBuilder();
+        try (ResultSet rs = st.executeQuery("EXPLAIN (ANALYZE, TIMING OFF) " + sql)) {
+            while (rs.next()) b.append(rs.getString(1)).append('\n');
+        }
+        return b.toString();
+    }
+
+    /** Genel plan ({@code $n} yer tutuculu) — basit sorgu kipli ayrı oturumda (genişletilmiş protokol {@code $n}'i reddeder). */
+    private static String genericPlan(String sql) throws Exception {
+        PostgresIt.Config cfg = PostgresIt.config();
+        String url = cfg.url() + (cfg.url().contains("?") ? "&" : "?") + "preferQueryMode=simple";
+        try (Connection c = java.sql.DriverManager.getConnection(url, cfg.user(), cfg.password());
+             Statement st = c.createStatement(); ResultSet rs = st.executeQuery("EXPLAIN (GENERIC_PLAN) " + sql)) {
+            StringBuilder b = new StringBuilder();
+            while (rs.next()) b.append(rs.getString(1)).append('\n');
+            return b.toString();
+        }
+    }
+
+    /** Planın alarm tablosu düğümlerinde okunan (dönen + süzgeçle elenen) satır toplamı. */
+    private static long rowsRead(String plan) {
+        long total = 0;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("actual rows=(\\d+)").matcher(plan);
+        while (m.find()) total += Long.parseLong(m.group(1));
+        java.util.regex.Matcher r = java.util.regex.Pattern.compile("Rows Removed by (?:Filter|Index Recheck): (\\d+)").matcher(plan);
+        while (r.find()) total += Long.parseLong(r.group(1));
+        return total;
+    }
+
     private static String plan(Statement st, String sql) throws Exception {
         StringBuilder b = new StringBuilder();
         try (ResultSet rs = st.executeQuery("EXPLAIN " + sql)) {

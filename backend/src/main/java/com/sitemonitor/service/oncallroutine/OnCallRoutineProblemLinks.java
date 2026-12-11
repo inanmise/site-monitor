@@ -1,5 +1,6 @@
 package com.sitemonitor.service.oncallroutine;
 
+import com.sitemonitor.service.keyword.KeywordFold;
 import com.sitemonitor.service.noc.NocMonitorDirectory;
 import com.sitemonitor.service.noc.NocType;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.ProblemRow;
@@ -59,12 +60,39 @@ public class OnCallRoutineProblemLinks {
         /** Alarm okunabilir mi — sahip takımlar (damga + envanter SY/UG). */
         boolean alert(Set<Long> ownerTeamIds);
 
+        /**
+         * Türe göre izleme okuma (2026-12-11, inceleme B8): SSL bağı sertifika envanteridir — denetleyici bunu
+         * {@code inventory.list/view} ile ezer. Varsayılan = {@link #monitor(Long, Long)}.
+         */
+        default boolean monitor(NocType type, Long teamId, Long ugTeamId) { return monitor(teamId, ugTeamId); }
+
+        /**
+         * Arama SQL ön süzgeci (inceleme B4): bu türün kayıtlarını okuyanın göreceği takımlar — ÜST küme, karar yine
+         * {@link #monitor(NocType, Long, Long)}'da. {@code null} = süzme yok (tümü), boş = izin yok, sorgu gitmez.
+         */
+        default Collection<Long> monitorScope(NocType type) { return null; }
+
+        /** Alarm araması için aynı ön süzgeç (damgalı takım ya da envanter SY / UG). {@code null} = tümü, boş = hiç. */
+        default Collection<Long> alertScope() { return null; }
+
+        /**
+         * Bu tür kayıtları okuma İZNİ var mı (kapsamdan bağımsız) — "kayıt silinmiş" yalnız izni olana söylenir, izni
+         * olmayana bağ yalnız "görme yetkin yok" (tür yok) olarak gider (inceleme B7).
+         */
+        default boolean canReadKind(String kind, NocType type) { return true; }
+
         /** Hiçbir şeyi göremeyen (testler / eski çağıranlar). */
         Viewer NONE = new Viewer() {
             @Override public boolean monitor(Long teamId, Long ugTeamId) { return false; }
             @Override public boolean alert(Set<Long> ownerTeamIds) { return false; }
+            @Override public Collection<Long> monitorScope(NocType type) { return List.of(); }
+            @Override public Collection<Long> alertScope() { return List.of(); }
+            @Override public boolean canReadKind(String kind, NocType type) { return false; }
         };
     }
+
+    /** Arama yanıtı: görünür kayıtlar + {@code truncated} = sınır doldu, eşleşen daha fazla kayıt olabilir. */
+    public record SearchResult(List<Map<String, Object>> items, boolean truncated) { }
 
     private final JdbcTemplate jdbc;
     private final NocMonitorDirectory directory;
@@ -113,10 +141,11 @@ public class OnCallRoutineProblemLinks {
         Map<String, Long[]> inv = null;
         boolean monFail = false;
         boolean alertFail = false;
+        Set<NocType> failedTypes = java.util.EnumSet.noneOf(NocType.class);
         if (!wantMon.isEmpty()) {
             try {
                 mons = new HashMap<>();
-                for (NocMonitorDirectory.Row r : directory.byIds(wantMon)) mons.put(r.key(), r);
+                for (NocMonitorDirectory.Row r : directory.byIds(wantMon, failedTypes)) mons.put(r.key(), r);
             } catch (RuntimeException e) {
                 monFail = true;
                 log.warn("Nöbet rutini sorun bağları: izlemeler okunamadı ({})", e.getClass().getSimpleName());
@@ -137,28 +166,37 @@ public class OnCallRoutineProblemLinks {
             if (pr.linkKind() == null || pr.linkRefId() == null) continue;
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("kind", pr.linkKind());
+            // Tür yalnız kayıt görünürken ya da okuyanın o türü okuma izni varken gider; izni olmayana "silinmiş" de
+            // söylenmez, yalnız "görme yetkin yok" (inceleme B7). Okunamayan tür "bilinmiyor"dur, "silinmiş" değil (B2).
             if (OnCallRoutineCodes.LINK_MONITOR.equals(pr.linkKind())) {
                 NocType t = NocType.parse(pr.linkType());
-                m.put("type", t == null ? null : t.name().toLowerCase(Locale.ROOT));
+                boolean mayRead = t != null && v.canReadKind(OnCallRoutineCodes.LINK_MONITOR, t);
+                m.put("type", mayRead ? t.name().toLowerCase(Locale.ROOT) : null);
                 if (t == null) {
                     m.put("missing", true);
-                } else if (monFail) {
+                } else if (monFail || failedTypes.contains(t)) {
                     m.put("unavailable", true);
                 } else {
                     NocMonitorDirectory.Row r = mons.get(t.name() + ":" + pr.linkRefId());
-                    if (r == null) m.put("missing", true);
-                    else if (!v.monitor(r.teamId(), r.ugTeamId())) m.put("hidden", true);
-                    else monitorFields(m, r);
+                    if (r != null && v.monitor(t, r.teamId(), r.ugTeamId())) {
+                        monitorFields(m, r);
+                    } else if (r == null && mayRead) {
+                        m.put("missing", true);
+                    } else {
+                        m.put("type", null);
+                        m.put("hidden", true);
+                    }
                 }
             } else {
                 m.put("type", null);
+                boolean mayRead = v.canReadKind(OnCallRoutineCodes.LINK_ALERT, null);
                 if (alertFail) {
                     m.put("unavailable", true);
                 } else {
                     AlertRow a = alerts.get(pr.linkRefId());
-                    if (a == null) m.put("missing", true);
-                    else if (!v.alert(owners(a, inv))) m.put("hidden", true);
-                    else alertFields(m, a);
+                    if (a != null && v.alert(owners(a, inv))) alertFields(m, a);
+                    else if (a == null && mayRead) m.put("missing", true);
+                    else m.put("hidden", true);
                 }
             }
             out.put(pr.id(), m);
@@ -174,7 +212,7 @@ public class OnCallRoutineProblemLinks {
         if (OnCallRoutineCodes.LINK_MONITOR.equals(kind)) {
             if (type == null) return null;
             NocMonitorDirectory.Row r = directory.find(type, id);
-            if (r == null || !v.monitor(r.teamId(), r.ugTeamId())) return null;
+            if (r == null || !v.monitor(type, r.teamId(), r.ugTeamId())) return null;
             m.put("type", type.name().toLowerCase(Locale.ROOT));
             monitorFields(m, r);
             return m;
@@ -191,59 +229,155 @@ public class OnCallRoutineProblemLinks {
 
     /**
      * Seçici araması: yalnız okuyanın görebildiği kayıtlar, en çok {@link OnCallRoutineCodes#LINK_SEARCH_MAX}. İzleme: ad ya da
-     * hedef içinde geçen (tür başına en çok {@link #SEARCH_PER_TYPE} aday, en yeni önce). Alarm: {@code #id} / sayı → o alarm;
-     * değilse hedef içinde geçen — açıklar önce, kapalılar son {@link #ALERT_SEARCH_DAYS} gün.
+     * hedef içinde geçen (tür başına en çok {@link #SEARCH_PER_TYPE} aday, en yeni önce), türler sonuç yerlerini SIRAYLA
+     * paylaşır (bir tür 20 yeri tek başına doldurmaz). Alarm: {@code #id} / sayı → o alarm; değilse hedef içinde geçen —
+     * açıklar önce, kapalılar son {@link #ALERT_SEARCH_DAYS} gün. Okuyanın kapsamı SQL'e ön süzgeç olarak iner (inceleme
+     * B4); bir aday sınırı dolduysa ya da görünür kayıt sonuç sınırını aştıysa {@code truncated} — ekran "eşleşen yok"
+     * demez, "aramayı daraltın" der. Türkçe harfler (İ / ı / I / i ve ASCII dışı) SQL'de {@code %} joker olur, kesin
+     * eşleşme Java'da {@link KeywordFold} ile (inceleme B12; PostgreSQL C yerel ayarında {@code LOWER('İ')} değişmez).
      */
-    public List<Map<String, Object>> search(String kind, String rawQuery, Viewer viewer, Instant now) {
+    public SearchResult search(String kind, String rawQuery, Viewer viewer, Instant now) {
         Viewer v = viewer == null ? Viewer.NONE : viewer;
         String q = rawQuery == null ? "" : rawQuery.trim();
         if (q.length() > SEARCH_MAX_CHARS) q = q.substring(0, SEARCH_MAX_CHARS);
-        List<Map<String, Object>> out = new ArrayList<>();
+        int max = OnCallRoutineCodes.LINK_SEARCH_MAX;
         if (OnCallRoutineCodes.LINK_MONITOR.equals(kind)) {
-            if (q.length() < 2) return out;
-            String like = "%" + escapeLike(q.toLowerCase(Locale.ROOT)) + "%";
+            if (q.length() < 2) return new SearchResult(List.of(), false);
+            String like = "%" + likePattern(q) + "%";
+            String folded = KeywordFold.fold(q);
+            boolean truncated = false;
+            List<List<Map<String, Object>>> perType = new ArrayList<>();
             for (NocType t : NocType.values()) {
-                if (out.size() >= OnCallRoutineCodes.LINK_SEARCH_MAX) break;
-                for (NocMonitorDirectory.Row r : directory.search(t, like, SEARCH_PER_TYPE)) {
-                    if (out.size() >= OnCallRoutineCodes.LINK_SEARCH_MAX) break;
-                    if (!v.monitor(r.teamId(), r.ugTeamId())) continue;
+                Collection<Long> scope = v.monitorScope(t);
+                if (scope != null && scope.isEmpty()) continue;
+                NocMonitorDirectory.SearchResult found = directory.search(t, like, SEARCH_PER_TYPE, scope);
+                if (found.more()) truncated = true;
+                List<Map<String, Object>> visible = new ArrayList<>();
+                for (NocMonitorDirectory.Row r : found.rows()) {
+                    if (!matches(folded, r.name()) && !matches(folded, r.target())) continue;
+                    if (!v.monitor(t, r.teamId(), r.ugTeamId())) continue;
+                    if (visible.size() > max) { truncated = true; break; }
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("kind", OnCallRoutineCodes.LINK_MONITOR);
                     m.put("type", t.name().toLowerCase(Locale.ROOT));
                     monitorFields(m, r);
-                    out.add(m);
+                    visible.add(m);
                 }
+                if (!visible.isEmpty()) perType.add(visible);
             }
-            return out;
+            List<Map<String, Object>> out = roundRobin(perType, max);
+            int total = 0;
+            for (List<Map<String, Object>> l : perType) total += l.size();
+            return new SearchResult(out, truncated || total > out.size());
         }
         String digits = q.startsWith("#") ? q.substring(1).trim() : q;
         List<AlertRow> rows = new ArrayList<>();
+        boolean truncated = false;
+        Collection<Long> scope = v.alertScope();
+        if (scope != null && scope.isEmpty()) return new SearchResult(List.of(), false);
+        String folded = null;
         if (!digits.isEmpty() && digits.length() <= 18 && digits.chars().allMatch(Character::isDigit)) {
             rows.addAll(alertsByIds(List.of(Long.parseLong(digits))).values());
         } else {
-            if (q.length() < 2) return out;
-            String like = "%" + escapeLike(q.toLowerCase(Locale.ROOT)) + "%";
-            rows.addAll(jdbc.query("SELECT id, domain, alert_type, alert_level, resolved, team_id, created_at FROM alert_events "
-                    + "WHERE resolved = FALSE AND LOWER(domain) LIKE ? ESCAPE '!' ORDER BY id DESC LIMIT ?", this::alertRow,
-                    like, SEARCH_PER_TYPE));
-            String since = OnCallRoutineStore.ts(now.minus(ALERT_SEARCH_DAYS, ChronoUnit.DAYS));
-            rows.addAll(jdbc.query("SELECT id, domain, alert_type, alert_level, resolved, team_id, created_at FROM alert_events "
-                    + "WHERE resolved = TRUE AND created_at >= ? AND LOWER(domain) LIKE ? ESCAPE '!' ORDER BY id DESC LIMIT ?",
-                    this::alertRow, since, like, SEARCH_PER_TYPE));
+            if (q.length() < 2) return new SearchResult(List.of(), false);
+            folded = KeywordFold.fold(q);
+            String like = "%" + likePattern(q) + "%";
+            List<Object> args = new ArrayList<>();
+            args.add(like);
+            String scopeSql = alertScopeSql(scope, args);
+            args.add(SEARCH_PER_TYPE);
+            List<AlertRow> open = jdbc.query("SELECT id, domain, alert_type, alert_level, resolved, team_id, created_at FROM alert_events "
+                    + "WHERE resolved = FALSE AND LOWER(domain) LIKE ? ESCAPE '!'" + scopeSql + " ORDER BY id DESC LIMIT ?",
+                    this::alertRow, args.toArray());
+            if (open.size() >= SEARCH_PER_TYPE) truncated = true;
+            rows.addAll(open);
+            // Kapalılar: created_at dizinine göre en yeniden geriye (idx_ae_created_at) — kimlik sırasıyla PK'yi geriye
+            // taramak 30 günden eski bütün kapalı alarmları gezebilirdi (inceleme P3).
+            List<Object> cargs = new ArrayList<>();
+            cargs.add(OnCallRoutineStore.ts(now.minus(ALERT_SEARCH_DAYS, ChronoUnit.DAYS)));
+            cargs.add(like);
+            String cScope = alertScopeSql(scope, cargs);
+            cargs.add(SEARCH_PER_TYPE);
+            List<AlertRow> closed = jdbc.query("SELECT id, domain, alert_type, alert_level, resolved, team_id, created_at FROM alert_events "
+                    + "WHERE resolved = TRUE AND created_at >= ? AND LOWER(domain) LIKE ? ESCAPE '!'" + cScope
+                    + " ORDER BY created_at DESC, id DESC LIMIT ?", this::alertRow, cargs.toArray());
+            if (closed.size() >= SEARCH_PER_TYPE) truncated = true;
+            rows.addAll(closed);
         }
         Set<String> domains = new LinkedHashSet<>();
         for (AlertRow a : rows) if (a.domain() != null) domains.add(a.domain());
         Map<String, Long[]> inv = inventoryOwners(domains);
+        List<Map<String, Object>> out = new ArrayList<>();
         for (AlertRow a : rows) {
-            if (out.size() >= OnCallRoutineCodes.LINK_SEARCH_MAX) break;
+            if (folded != null && !matches(folded, a.domain())) continue;
             if (!v.alert(owners(a, inv))) continue;
+            if (out.size() >= max) { truncated = true; break; }
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("kind", OnCallRoutineCodes.LINK_ALERT);
             m.put("type", null);
             alertFields(m, a);
             out.add(m);
         }
+        return new SearchResult(out, truncated);
+    }
+
+    /** Türler sonuç yerlerini sırayla paylaşır: her turda her türden bir kayıt, en çok {@code max}. */
+    static List<Map<String, Object>> roundRobin(List<List<Map<String, Object>>> perType, int max) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        int depth = 0;
+        boolean any = true;
+        while (out.size() < max && any) {
+            any = false;
+            for (List<Map<String, Object>> l : perType) {
+                if (depth < l.size()) {
+                    any = true;
+                    if (out.size() < max) out.add(l.get(depth));
+                }
+            }
+            depth++;
+        }
         return out;
+    }
+
+    /** Alarm kapsamı (üst küme): damgalı takım ya da alan adının envanter SY / UG takımı; {@code null} = süzme yok. */
+    private static String alertScopeSql(Collection<Long> scope, List<Object> args) {
+        if (scope == null) return "";
+        String marks = String.join(",", Collections.nCopies(scope.size(), "?"));
+        args.addAll(scope);
+        args.addAll(scope);
+        args.addAll(scope);
+        return " AND (team_id IN (" + marks + ") OR domain IN (SELECT ci.domain FROM certificate_inventory ci "
+                + "WHERE ci.team_id IN (" + marks + ") OR ci.ug_team_id IN (" + marks + ")))";
+    }
+
+    /**
+     * Aramanın LIKE kalıbı (baştaki / sondaki {@code %} çağıranın): ASCII küçük harf; İ / I / ı / i ve ASCII dışı her karakter
+     * {@code %} olur (art arda olanlar tek {@code %}) — veritabanının {@code LOWER}'ı onları yerel ayara göre hiç katlamayabilir
+     * (PostgreSQL C) ya da iki karaktere açabilir (H2 / Java: {@code İ} → {@code i̇}); kalıp her durumda ÜST kümedir. {@code %} /
+     * {@code _} / {@code !} kaçışlıdır. Kesin eşleşme {@link #matches} ile Java'da.
+     */
+    static String likePattern(String q) {
+        StringBuilder b = new StringBuilder(q.length() + 4);
+        for (int i = 0; i < q.length(); i++) {
+            char c = q.charAt(i);
+            if (c == 'I' || c == 'i' || c == 'İ' || c == 'ı' || c > 127) {
+                if (b.length() == 0 || b.charAt(b.length() - 1) != '%' || endsEscaped(b)) b.append('%');
+            } else {
+                if (c == '!' || c == '%' || c == '_') b.append('!');
+                b.append(Character.toLowerCase(c));
+            }
+        }
+        return b.toString();
+    }
+
+    /** Son karakter kaçışlı bir {@code %} mü (o zaman joker değildir). */
+    private static boolean endsEscaped(StringBuilder b) {
+        return b.length() >= 2 && b.charAt(b.length() - 2) == '!' && b.charAt(b.length() - 1) == '%';
+    }
+
+    /** Katlanmış aramanın metin içinde geçip geçmediği (İ / ı / I / i eşit). */
+    static boolean matches(String foldedQuery, String text) {
+        return text != null && KeywordFold.fold(text).contains(foldedQuery);
     }
 
     // ── Yardımcılar ──────────────────────────────────────────────────────────
