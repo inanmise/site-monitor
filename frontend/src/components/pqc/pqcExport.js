@@ -49,6 +49,8 @@ export async function exportPqcPdf(sheets, t) {
   y = table(sheets.teams, { startY: y })
   y = table(sheets.actions, { startY: y, columnStyles: { 0: { cellWidth: 120 }, 3: { cellWidth: 160 } } })
   if (sheets.actionsTruncated) {
+    // Tablo sayfanın dibine yakın bittiyse not yeni sayfaya geçer (sayfa dışına çizilip kaybolmaz).
+    if (y > doc.internal.pageSize.getHeight() - MARGIN) { doc.addPage(); y = MARGIN + 8 }
     doc.setFontSize(8).setTextColor(110)
     doc.text(t('pqp.x.actionsTruncated'), MARGIN, y)
   }

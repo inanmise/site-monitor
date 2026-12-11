@@ -35551,7 +35551,7 @@ export const TR = {
   "pqp.expiryMonths": "Aylara göre kritik sertifika bitişleri",
   "pqp.expiryExpired": "Bunlardan {0} sertifikanın süresi zaten dolmuş; bu ayın çubuğunda sayılır — hemen yenileyin.",
   "pqp.expiryTruncated": "Yalnız en yakın 36 ay gösteriliyor.",
-  "pqp.expiryHint": "Turuncu çubuk kural tarihinden önceki ay, kırmızı sonraki ay. Ay İstanbul saatine göredir.",
+  "pqp.expiryHint": "Turuncu: kural tarihinden (15 Mart 2027) önce bitenler, kırmızı: o gün ve sonra bitenler; kural ayının çubuğu ikiye bölünür. Ay İstanbul saatine göredir.",
   "pqp.trendTitle": "Günlük eğilim",
   "pqp.trendDesc": "Her gün bir kez kaydedilen seviye sayıları; kritik ve riskli sertifika sayısının düşmesi geçişin ilerlediğini gösterir.",
   "pqp.trendRange": "Eğilim aralığı",

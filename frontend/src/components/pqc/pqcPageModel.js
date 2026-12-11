@@ -106,8 +106,15 @@ export function expiryCalendar(data) {
   const deadlineMonth = typeof data?.deadline === 'string' ? data.deadline.slice(0, 7) : null
   const months = (Array.isArray(e.months) ? e.months : [])
     .filter((m) => m && typeof m.month === 'string' && /^\d{4}-\d{2}$/.test(m.month) && num(m.count) != null)
-    .map((m) => ({ month: m.month, count: m.count, before: deadlineMonth != null && m.month < deadlineMonth,
-      deadlineMonth: m.month === deadlineMonth }))
+    .map((m) => {
+      // Sunucu ay başına kural tarihinden ÖNCE biten sayıyı da gönderir (`before`); kural ayı (Mart 2027) iki renge bölünür.
+      // Alan yoksa (eski sunucu) ay karşılaştırması: kural ayından önceki ay tümüyle "önce".
+      const sent = num(m.before)
+      const beforeCount = sent != null ? Math.max(0, Math.min(m.count, sent))
+        : (deadlineMonth != null && m.month < deadlineMonth ? m.count : 0)
+      return { month: m.month, count: m.count, beforeCount, afterCount: m.count - beforeCount,
+        before: beforeCount === m.count && m.count > 0, deadlineMonth: m.month === deadlineMonth }
+    })
   const max = months.reduce((a, m) => Math.max(a, m.count), 0)
   return { before: num(e.before_deadline), after: num(e.after_deadline), unknown: num(e.unknown), expired: num(e.expired), months, max,
     truncated: e.months_truncated === true }
@@ -129,6 +136,19 @@ export function trendPoints(series) {
 export function trendDelta(points) {
   if (!Array.isArray(points) || points.length < 2) return null
   return points[points.length - 1].ACTION - points[0].ACTION
+}
+
+/**
+ * Bitiş tarihini İstanbul gününe çevirir (sunucunun kural tarihi karşılaştırmasıyla aynı takvim). Saat dilimsiz
+ * zaman damgası UTC sayılır (sunucunun parseInstant kuralı); yalnız tarih olduğu gibi kalır; okunamayan boş.
+ */
+export function istanbulDay(raw) {
+  if (typeof raw !== 'string' || !raw) return ''
+  if (/^d{4}-d{2}-d{2}$/.test(raw)) return raw
+  const iso = /[zZ]|[+-]d{2}:?d{2}$/.test(raw) ? raw : `${raw}Z`
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return raw.slice(0, 10)
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
 }
 
 /** Dışa aktarım sayfaları (ilk satır başlık). Bilinmeyen değer boş hücre, asla 0. */
@@ -155,7 +175,7 @@ export function exportSheets(data, t) {
       .map((c) => t(`pqc.reason.${c}`)).join('; ')
     actions.push([r.domain || '', v(r.port), PQC_LEVELS.includes(r.level) ? t(`pqc.level.${r.level}`) : '', reasons,
       r.team_id == null ? t('pqp.teamNone') : (r.team_name || ''), v(r.tier), r.issuer_cn || '',
-      typeof r.not_after === 'string' ? r.not_after.slice(0, 10) : '', r.pq_kex_group || '',
+      istanbulDay(r.not_after), r.pq_kex_group || '',
       r.tls13_supported === true ? t('pqp.x.yes') : r.tls13_supported === false ? t('pqp.x.no') : ''])
   }
   const cal = expiryCalendar(data)

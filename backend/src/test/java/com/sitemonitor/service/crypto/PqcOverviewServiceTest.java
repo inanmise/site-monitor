@@ -149,6 +149,22 @@ class PqcOverviewServiceTest {
         assertThat(e.get("expired")).isEqualTo(0);
     }
 
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("yenileme takvimi: kural ayı ayın 15'inden önce / sonra bitenlere bölünür (ay başına before)")
+    void criticalExpiryMonthSplit() {
+        CertificateDto a = row("a.com", "CRITICAL", List.of(), 1L, "A", 1, true, null, "AFFECTED", null);
+        a.setNotAfter("2027-03-05T10:00:00Z");         // kural ayı, öncesi
+        CertificateDto b = row("b.com", "CRITICAL", List.of(), 1L, "A", 1, true, null, "AFFECTED", null);
+        b.setNotAfter("2027-03-20T10:00:00Z");         // kural ayı, sonrası
+        CertificateDto c = row("c.com", "CRITICAL", List.of(), 1L, "A", 1, true, null, "AFFECTED", null);
+        c.setNotAfter("2027-02-10T10:00:00Z");
+        Map<String, Object> o = PqcOverviewService.build(List.of(a, b, c), Instant.parse("2026-12-11T10:00:00Z"));
+        List<Map<String, Object>> months = (List<Map<String, Object>>) ((Map<String, Object>) o.get("critical_expiry")).get("months");
+        assertThat(months).extracting(m -> m.get("month"), m -> m.get("count"), m -> m.get("before"))
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("2027-02", 1, 1), org.assertj.core.groups.Tuple.tuple("2027-03", 2, 1));
+    }
+
     @Test
     @DisplayName("takvim: süresi dolmuş kritikler bu aya katılır, ayrıca sayılır; eski aylar yaklaşan ayları dışarı itmez")
     @SuppressWarnings("unchecked")

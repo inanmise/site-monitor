@@ -64,9 +64,14 @@ export function ExpiryCard({ data, lang }) {
                   <li key={m.month} data-slot="pqp-expiry-month" data-month={m.month} data-before={m.before ? 'true' : 'false'}
                     className="grid min-w-0 grid-cols-[6.5rem_minmax(0,1fr)_3rem] items-center gap-2 text-sm">
                     <span className={cn('tabular-nums', m.deadlineMonth && 'font-semibold')}>{monthLabel(m.month, lang)}</span>
-                    <span className="h-2.5 min-w-0 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                      <span className={cn('block h-full rounded-full', m.before ? 'bg-warning' : 'bg-destructive')}
-                        style={{ width: `${cal.max ? Math.max(4, (m.count / cal.max) * 100) : 0}%` }} />
+                    <span className="flex h-2.5 min-w-0 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                      <span className="flex h-full overflow-hidden rounded-full"
+                        style={{ width: `${cal.max ? Math.max(4, (m.count / cal.max) * 100) : 0}%` }}>
+                        {m.beforeCount > 0 && <span data-slot="pqp-expiry-seg-before" className="block h-full bg-warning"
+                          style={{ width: `${(m.beforeCount / m.count) * 100}%` }} />}
+                        {m.afterCount > 0 && <span data-slot="pqp-expiry-seg-after" className="block h-full bg-destructive"
+                          style={{ width: `${(m.afterCount / m.count) * 100}%` }} />}
+                      </span>
                     </span>
                     <span className="text-right tabular-nums">{fmt(m.count, lang)}</span>
                   </li>

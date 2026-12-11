@@ -51,6 +51,8 @@ public class PqcDailyService {
     static final String SQL_PRUNE = "DELETE FROM pqc_daily WHERE snap_day < ?";
     static final String SQL_SERIES_PREFIX = "SELECT snap_day, critical_count, risk_count, partial_count, ready_count, "
             + "unknown_count, na_count FROM pqc_daily WHERE snap_day >= ? AND team_key IN (";
+    /** Görüntü yazılmış günler (kurum kovası her gün yazılır) — kapsamlı seride satırı olmayan gün 0 sayılır, atlanmaz. */
+    static final String SQL_ORG_DAYS = "SELECT snap_day FROM pqc_daily WHERE snap_day >= ? AND team_key = 0";
     static final String SQL_FIRST_ORG = "SELECT MIN(snap_day) FROM pqc_daily WHERE team_key = 0";
 
     private final JdbcTemplate jdbc;
@@ -115,6 +117,13 @@ public class PqcDailyService {
                 int[] acc = perDay.computeIfAbsent(rs.getString(1), k -> new int[PqcReadiness.LEVELS.size()]);
                 for (int i = 0; i < acc.length; i++) acc[i] += rs.getInt(i + 2);
             }, args);
+        }
+        if (teamIds != null && !keys.isEmpty()) {
+            // Takım kovası yalnız o gün takımın sertifikası varsa yazılır: görüntünün yazıldığı (kurum satırı olan) ama
+            // takım satırı olmayan gün o takım için 0'dır — grafikten düşmemeli. Görüntü hiç yazılmamış gün boş kalır.
+            jdbc.query(SQL_ORG_DAYS, rs -> {
+                perDay.computeIfAbsent(rs.getString(1), k -> new int[PqcReadiness.LEVELS.size()]);
+            }, from);
         }
         List<Map<String, Object>> points = new ArrayList<>();
         for (Map.Entry<String, int[]> e : perDay.entrySet()) {

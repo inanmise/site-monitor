@@ -91,6 +91,27 @@ describe('pqcPageModel — D2', async () => {
     expect(cal.truncated).toBe(true)
   })
 
+  it('expiryCalendar: kural ayı sunucunun önce / sonra sayısıyla ikiye bölünür; eski sunucuda ay karşılaştırması', () => {
+    const cal = expiryCalendar({ deadline: '2027-03-15', critical_expiry: { months: [
+      { month: '2027-02', count: 2, before: 2 }, { month: '2027-03', count: 5, before: 3 }, { month: '2027-04', count: 1, before: 0 },
+      { month: '2027-05', count: 2, before: 9 }] } })
+    expect(cal.months.map((m) => [m.beforeCount, m.afterCount])).toEqual([[2, 0], [3, 2], [0, 1], [2, 0]])
+    expect(cal.months.map((m) => m.before)).toEqual([true, false, false, true])
+    const old = expiryCalendar({ deadline: '2027-03-15', critical_expiry: { months: [
+      { month: '2027-02', count: 2 }, { month: '2027-03', count: 4 }] } })
+    expect(old.months.map((m) => [m.beforeCount, m.afterCount])).toEqual([[2, 0], [0, 4]])
+  })
+
+  it('istanbulDay: dilimsiz damga UTC, İstanbul gününe çevrilir; yalnız tarih aynı; boş / bozuk güvenli', async () => {
+    const { istanbulDay } = await import('../components/pqc/pqcPageModel.js')
+    expect(istanbulDay('2027-03-14T21:30:00')).toBe('2027-03-15')
+    expect(istanbulDay('2027-03-14T21:30:00Z')).toBe('2027-03-15')
+    expect(istanbulDay('2027-03-14T20:59:59+00:00')).toBe('2027-03-14')
+    expect(istanbulDay('2027-03-14')).toBe('2027-03-14')
+    expect(istanbulDay(null)).toBe('')
+    expect(istanbulDay('bozuk-deger')).toBe('bozuk-dege')
+  })
+
   it('trendPoints / trendDelta: eksik sayı 0, ACTION = kritik + riskli; < 2 nokta değişim yok', () => {
     expect(trendPoints(null)).toEqual([])
     const pts = trendPoints({ points: [{ day: '2026-12-01', CRITICAL: 5, RISK: 10 }, { day: 7 }, { day: '2026-12-02', CRITICAL: 3, RISK: 8, READY: 'x' }] })

@@ -41,9 +41,9 @@ public class PqcOverviewService {
     public static final int TOP_LIMIT = 50;
     /** CA ve anahtar değişimi grubu listelerinin tavanı. */
     public static final int LIST_LIMIT = 20;
-    /** Chrome kuralının yürürlüğe girdiği gün (İstanbul takvimi). */
     /** Yenileme takviminde en çok kaç ay (ileriye dönük ~3 yıl; fazlası {@code months_truncated}). */
     public static final int MONTHS_LIMIT = 36;
+    /** Chrome kuralının yürürlüğe girdiği gün (İstanbul takvimi). */
     public static final LocalDate DEADLINE = LocalDate.of(2027, 3, 15);
     private static final ZoneId ORG_ZONE = ZoneId.of("Europe/Istanbul");
     private static final DateTimeFormatter ISO =
@@ -88,6 +88,8 @@ public class PqcOverviewService {
         // P-256 olmayan CA'ya geçebilir; sonra bitenler erken yenileme ister. Ay = İstanbul takvim ayı.
         Instant deadlineAt = DEADLINE.atStartOfDay(ORG_ZONE).toInstant();
         Map<String, Integer> critMonths = new java.util.TreeMap<>();
+        // ay başına kural tarihinden ÖNCE bitenler (kural ayının çubuğu ikiye bölünür — ayın 15'inden önce / sonra)
+        Map<String, Integer> critMonthsBefore = new java.util.HashMap<>();
         int critBefore = 0, critAfter = 0, critUnknown = 0, critExpired = 0;
         // Süresi zaten dolmuş kritikler ayrı sayılır ve BU AYIN çubuğuna katılır: eski aylar 36 aylık pencereyi doldurup
         // gerçek yaklaşan ayları dışarı itmesin.
@@ -154,7 +156,9 @@ public class PqcOverviewService {
                     if (na.isBefore(deadlineAt)) critBefore++; else critAfter++;
                     if (na.isBefore(now)) critExpired++;
                     java.time.YearMonth ym = java.time.YearMonth.from(na.atZone(ORG_ZONE));
-                    critMonths.merge((ym.isBefore(thisMonth) ? thisMonth : ym).toString(), 1, Integer::sum);
+                    String monthKey = (ym.isBefore(thisMonth) ? thisMonth : ym).toString();
+                    critMonths.merge(monthKey, 1, Integer::sum);
+                    if (na.isBefore(deadlineAt)) critMonthsBefore.merge(monthKey, 1, Integer::sum);
                 }
             }
         }
@@ -223,6 +227,7 @@ public class PqcOverviewService {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("month", e.getKey());
             m.put("count", e.getValue());
+            m.put("before", critMonthsBefore.getOrDefault(e.getKey(), 0));
             months.add(m);
         }
         expiry.put("months", months);

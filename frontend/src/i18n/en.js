@@ -35518,7 +35518,7 @@ export const EN = {
   "pqp.expiryMonths": "Critical certificate expiries by month",
   "pqp.expiryExpired": "{0} of them have already expired; they are counted in this month's bar — renew them now.",
   "pqp.expiryTruncated": "Only the nearest 36 months are shown.",
-  "pqp.expiryHint": "An orange bar is a month before the rule date, a red bar a month after it. Months follow Istanbul time.",
+  "pqp.expiryHint": "Orange: certificates that expire before the rule date (15 March 2027); red: on that day or later. The bar of the rule month is split in two. Months follow Istanbul time.",
   "pqp.trendTitle": "Daily trend",
   "pqp.trendDesc": "Level counts recorded once a day; a falling number of critical and risky certificates shows the transition moving.",
   "pqp.trendRange": "Trend range",

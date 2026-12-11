@@ -84,6 +84,26 @@ class PqcDailyServiceJpaTest {
         assertThat(svc.series(null, 5000).get("days")).isEqualTo(PqcDailyService.MAX_DAYS);
     }
 
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("kapsamlı seri: görüntü yazılmış ama takım satırı olmayan gün 0, görüntü olmayan gün yok")
+    void scopedSeriesFillsSnapshotDaysWithZero() {
+        LocalDate today = LocalDate.now(ZoneId.of("Europe/Istanbul"));
+        String sql = "INSERT INTO pqc_daily(snap_day, team_key, critical_count, risk_count, partial_count, ready_count, "
+                + "unknown_count, na_count, created_at) VALUES (?, ?, ?, 0, 0, 0, 0, 0, 'x')";
+        jdbc.update(sql, today.minusDays(3).toString(), 0L, 2);   // görüntü + takım 1 satırı
+        jdbc.update(sql, today.minusDays(3).toString(), 1L, 2);
+        jdbc.update(sql, today.minusDays(2).toString(), 0L, 1);   // görüntü var, takım 1'in satırı yok → 0
+        // today-1: görüntü hiç yazılmamış → nokta yok
+        jdbc.update(sql, today.toString(), 0L, 1);
+        jdbc.update(sql, today.toString(), 1L, 1);
+        List<Map<String, Object>> p = (List<Map<String, Object>>) svc.series(List.of(1L), 30).get("points");
+        assertThat(p).extracting(m -> m.get("day")).containsExactly(today.minusDays(3).toString(),
+                today.minusDays(2).toString(), today.toString());
+        assertThat(p.get(1)).containsEntry("CRITICAL", 0);
+        assertThat((List<?>) svc.series(List.of(), 30).get("points")).isEmpty();
+    }
+
     @Test
     @DisplayName("400 günden eski satır her yazımda silinir")
     void prune() {
