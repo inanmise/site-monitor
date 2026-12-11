@@ -112,6 +112,19 @@ describe('/check sayfası — kuantum kartı, bağlantı ve kurum özeti', () =>
     expect(fetchSpy.mock.calls.find(([u]) => String(u) === PUBLIC_PQC_SUMMARY_API)[1].credentials).toBe('omit')
   })
 
+  it('ekran okuyucu: kutucuk metni li aria-label değil sr-only metin (VoiceOver okur); 1 sertifikada tekil EN biçim', async () => {
+    summaryAnswer = async () => resp(200, { success: true, data: { ...SUMMARY, levels: { ...SUMMARY.levels, READY: 1 } } })
+    const { container } = page()
+    await waitFor(() => expect(container.querySelector('[data-slot="pcheck-pqc"]').dataset.state).toBe('ok'))
+    const crit = tile(container, 'CRITICAL')
+    expect(crit.hasAttribute('aria-label')).toBe(false)
+    const sr = (el) => el.querySelector('[data-slot="pcheck-pqc-tile-sr"]')
+    expect(sr(crit).className).toMatch(/sr-only/)
+    expect(sr(crit).hasAttribute('aria-hidden')).toBe(false)
+    expect(sr(crit).textContent).toMatch(/3 certificates$/)
+    expect(sr(tile(container, 'READY')).textContent).toMatch(/1 certificate$/)
+  })
+
   it('Kuantum Geçişi sayfası bağlantısı: /?tab=quantum, aynı sekme; özet gizliyken de görünür', async () => {
     summaryAnswer = async () => resp(404, { success: false, code: 'PQC_SUMMARY_DISABLED' })
     const { container } = page()

@@ -4380,6 +4380,7 @@ export const TR = {
   "pcheck.pqc.bodyLinkOnly": "Kurumda izlenen bütün sertifikaların kuantum geçişi analizi (Chrome P-256 CA kuralı, kuantum sonrası anahtar değişimi, TLS 1.3) Kuantum Geçişi sayfasında.",
   "pcheck.pqc.total": "Toplam {0} ağ sertifikası",
   "pcheck.pqc.tileAria": "{0}: {1} sertifika",
+  "pcheck.pqc.tileAria.one": "{0}: {1} sertifika",
   "pcheck.pqc.loading": "Kurum özeti yükleniyor…",
   "pcheck.pqc.readFailed": "Kurum özeti şu an okunamadı — biraz sonra yeniden deneyin.",
   "pcheck.pqc.retry": "Yeniden dene",

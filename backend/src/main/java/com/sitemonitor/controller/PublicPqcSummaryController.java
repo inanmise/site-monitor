@@ -14,9 +14,13 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
 
@@ -32,9 +36,13 @@ import java.util.function.LongSupplier;
  *
  * <p>Kaynak, oturumlu Kuantum Geçişi sayfasının kurum geneli ({@code scope=all}) hesabıdır
  * ({@link PqcOverviewService#overview}, önbellekli liste — ek sorgu yok); sonuç {@code site.monitor.public-check.pqc-summary-cache-ms}
- * (60 sn) bellekte tutulur, boş bellekte TEK hesap yapılır (eşzamanlı istekler bekler ya da bayat kaydı alır). Okuma
- * hatası 503'tür (asla sıfırlar); hata {@link #FAILURE_BACKOFF_MS} boyunca hatırlanır — veritabanı kesintisinde her
- * oturumsuz istek yeniden hesaplamaya kalkmaz.
+ * (60 sn) bellekte tutulur; aynı anda TEK hesap yapılır. <b>Tek kural:</b> bellekte bir özet VARSA (taze ya da bayat) her
+ * istek onu alır — hesap kilidi meşgulken, hata sonrası geri çekilme süresince ve yenileme başarısız olduğunda da; 503
+ * ({@code PQC_SUMMARY_UNAVAILABLE}, asla sıfırlar) YALNIZ hiç özet yokken döner (ilk hesap başarısız, geri çekilme
+ * sürüyor ya da ilk hesap {@link #LOCK_WAIT_MS} içinde bitmedi). Kilit beklemesi sınırlıdır: oturumsuz istekler
+ * veritabanında takılan bir hesabın ardında süresiz bekleyip Tomcat iş parçacıklarını tutamaz. Hata
+ * {@link #FAILURE_BACKOFF_MS} boyunca hatırlanır — veritabanı kesintisinde her istek yeniden hesaplamaya kalkmaz.
+ * {@code days_left} bellekten değil her istekte İstanbul gününe göre yeniden hesaplanır (gece yarısı bayat kalmaz).
  *
  * <p><b>Kapılar.</b> {@code site.monitor.public-check.enabled=false} → 404 (öteki /check uçları gibi gövdesiz).
  * Yönetici ayarı {@code site.monitor.public-check.pqc-summary} (GLOBAL_ONLY, varsayılan açık) kapalıysa ya da
@@ -52,6 +60,9 @@ public class PublicPqcSummaryController {
             PqcReadiness.READY, PqcReadiness.UNKNOWN);
     /** Okuma hatası bu süre hatırlanır (yeniden hesaplanmaz). */
     static final long FAILURE_BACKOFF_MS = 10_000L;
+    /** Boş bellekte hesap kilidini bekleme sınırı; dolunca 503 (bayat özet varsa o). */
+    static final long LOCK_WAIT_MS = 2_500L;
+    private static final ZoneId ORG_ZONE = ZoneId.of("Europe/Istanbul");
 
     private final PqcOverviewService overviewService;
     private AppSettingsService appSettings;
@@ -63,6 +74,7 @@ public class PublicPqcSummaryController {
     long cacheMs = 60_000L;
 
     LongSupplier clock = System::currentTimeMillis;
+    long lockWaitMs = LOCK_WAIT_MS;
 
     private record Snapshot(Map<String, Object> data, long at) {}
 
@@ -99,9 +111,13 @@ public class PublicPqcSummaryController {
                     "Kurum kuantum geçişi özeti şu an okunamadı — biraz sonra yeniden deneyin.",
                     "The organisation quantum transition summary could not be read right now — try again shortly."));
         }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("deadline", data.get("deadline"));
+        out.put("days_left", daysLeft(clock.getAsLong()));
+        out.putAll(data);
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("success", true);
-        body.put("data", data);
+        body.put("data", out);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
     }
 
@@ -116,32 +132,38 @@ public class PublicPqcSummaryController {
     }
 
     /**
-     * Bellekli özet. Taze kayıt varsa döner; yoksa TEK iş parçacığı hesaplar — kilidi alamayan istek bayat bir kayıt varsa
-     * onu alır, yoksa hesabı bekler. Hesap hatası {@link #FAILURE_BACKOFF_MS} boyunca hatırlanır (null döner).
+     * Bellekli özet. Taze kayıt varsa döner. Yoksa hesap kilidi en çok {@link #lockWaitMs} beklenir; alınamazsa bayat kayıt
+     * (varsa) ya da null. Kilit alındıysa: geri çekilme süresindeyse bayat kayıt / null; değilse hesap — başarısız olursa
+     * hata hatırlanır ve yine bayat kayıt / null döner (çağıran null'da 503 verir). Tek kural: özet varsa o döner.
      */
     Map<String, Object> snapshot() {
         Snapshot s = cached;
         long now = clock.getAsLong();
         if (s != null && fresh(s, now)) return s.data();
-        if (!computeLock.tryLock()) {
-            if (s != null) return s.data();
-            computeLock.lock();
+        boolean locked;
+        try {
+            locked = s != null ? computeLock.tryLock() : computeLock.tryLock(lockWaitMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return s == null ? null : s.data();
         }
+        if (!locked) return s == null ? null : s.data();
         try {
             s = cached;
             now = clock.getAsLong();
             if (s != null && fresh(s, now)) return s.data();
-            if (failedAt != Long.MIN_VALUE && now - failedAt < FAILURE_BACKOFF_MS) return null;
+            Map<String, Object> stale = s == null ? null : s.data();
+            if (failedAt != Long.MIN_VALUE && now - failedAt < FAILURE_BACKOFF_MS) return stale;
             Map<String, Object> data;
             try {
                 data = summarize(overviewService.overview(null, false));
             } catch (RuntimeException e) {
-                failedAt = now;
-                throw e;
+                log.warn("Herkese açık kuantum özeti okunamadı: {}", e.getClass().getSimpleName());
+                data = null;
             }
             if (data == null) {
                 failedAt = now;
-                return null;
+                return stale;
             }
             failedAt = Long.MIN_VALUE;
             cached = new Snapshot(data, now);
@@ -149,6 +171,12 @@ public class PublicPqcSummaryController {
         } finally {
             computeLock.unlock();
         }
+    }
+
+    /** Son tarihe kalan gün — İstanbul takvim günü, her istekte (PqcOverviewService ile aynı kural). */
+    static long daysLeft(long nowMs) {
+        LocalDate today = Instant.ofEpochMilli(nowMs).atZone(ORG_ZONE).toLocalDate();
+        return ChronoUnit.DAYS.between(today, PqcOverviewService.DEADLINE);
     }
 
     private boolean fresh(Snapshot s, long now) {
@@ -171,7 +199,6 @@ public class PublicPqcSummaryController {
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("deadline", PqcOverviewService.DEADLINE.toString());
-        out.put("days_left", overview.get("days_left") instanceof Number d ? d.longValue() : null);
         out.put("total", total);
         out.put("levels", levels);
         Object gen = overview.get("generated_at");

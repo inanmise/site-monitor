@@ -185,6 +185,87 @@ class PublicPqcSummaryControllerTest {
         }
     }
 
+    @Test
+    @DisplayName("boş bellek + ilk hesap takılı: ikinci istek kilidi sınırlı bekler ve 503 döner (Tomcat iş parçacığı tutulmaz)")
+    void boundedLockWait() throws Exception {
+        assertThat(PublicPqcSummaryController.LOCK_WAIT_MS).isBetween(2_000L, 3_000L);
+        CertificateService cs = mock(CertificateService.class);
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        when(cs.getAllLatestForTeams(any())).thenAnswer(inv -> {
+            entered.countDown();
+            assertThat(release.await(20, TimeUnit.SECONDS)).isTrue();
+            return rows();
+        });
+        PublicPqcSummaryController c = controller(cs);
+        c.lockWaitMs = 300L;
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<ResponseEntity<Map<String, Object>>> first = pool.submit(c::summary);
+            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+            long t0 = System.nanoTime();
+            ResponseEntity<Map<String, Object>> second = pool.submit(c::summary).get(5, TimeUnit.SECONDS);
+            long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+            assertThat(second.getStatusCode().value()).isEqualTo(503);
+            assertThat(second.getBody()).containsEntry("code", "PQC_SUMMARY_UNAVAILABLE");
+            assertThat(ms).as("sınırlı bekleme").isGreaterThanOrEqualTo(250L).isLessThan(3_000L);
+            assertThat(first.isDone()).as("ilk hesap hâlâ takılı").isFalse();
+            release.countDown();
+            assertThat(first.get(10, TimeUnit.SECONDS).getStatusCode().value()).isEqualTo(200);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("tek kural: özet varken veritabanı kesintisinde HER istek bayat özeti alır (geri çekilme ve tekrar hatada da) — 503 yok")
+    void staleServedConsistently() {
+        CertificateService cs = mock(CertificateService.class);
+        when(cs.getAllLatestForTeams(any())).thenReturn(rows());
+        PublicPqcSummaryController c = controller(cs);
+        AtomicLong now = new AtomicLong(1_000_000L);
+        c.clock = now::get;
+        c.cacheMs = 60_000L;
+        assertThat(c.summary().getStatusCode().value()).isEqualTo(200);
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataAccessResourceFailureException("down"))
+                .when(cs).getAllLatestForTeams(any());
+        now.addAndGet(60_001L);
+        for (int i = 0; i < 3; i++) {   // yenileme hatası, sonra geri çekilme
+            ResponseEntity<Map<String, Object>> r = c.summary();
+            assertThat(r.getStatusCode().value()).isEqualTo(200);
+            Map<String, Object> levels = (Map<String, Object>) ((Map<String, Object>) r.getBody().get("data")).get("levels");
+            assertThat(levels).containsEntry("CRITICAL", 1L);
+            now.addAndGet(1_000L);
+        }
+        verify(cs, times(2)).getAllLatestForTeams(null);   // 1 başarılı + 1 başarısız; geri çekilmede hesap yok
+        now.addAndGet(PublicPqcSummaryController.FAILURE_BACKOFF_MS);
+        assertThat(c.summary().getStatusCode().value()).isEqualTo(200);   // yeniden denendi, yine hata → bayat
+        verify(cs, times(3)).getAllLatestForTeams(null);
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("days_left bellekten değil istek anında İstanbul gününe göre: gece yarısını geçince bellekli özette de bir gün azalır")
+    void daysLeftAtRequestTime() {
+        CertificateService cs = mock(CertificateService.class);
+        when(cs.getAllLatestForTeams(any())).thenReturn(rows());
+        PublicPqcSummaryController c = controller(cs);
+        long beforeMidnight = java.time.Instant.parse("2027-03-13T20:59:30Z").toEpochMilli();   // İstanbul 13 Mart 23:59:30
+        AtomicLong now = new AtomicLong(beforeMidnight);
+        c.clock = now::get;
+        c.cacheMs = 60_000L;
+        Map<String, Object> d1 = (Map<String, Object>) c.summary().getBody().get("data");
+        assertThat(d1).containsEntry("days_left", 2L);
+        now.addAndGet(45_000L);   // İstanbul 14 Mart 00:00:15 — bellek hâlâ taze
+        Map<String, Object> d2 = (Map<String, Object>) c.summary().getBody().get("data");
+        assertThat(d2).containsEntry("days_left", 1L);
+        verify(cs, times(1)).getAllLatestForTeams(null);
+        assertThat(PublicPqcSummaryController.daysLeft(java.time.Instant.parse("2027-03-14T21:00:00Z").toEpochMilli())).isZero();
+        assertThat(PublicPqcSummaryController.daysLeft(java.time.Instant.parse("2027-03-15T21:00:00Z").toEpochMilli())).isEqualTo(-1L);
+    }
+
     @SuppressWarnings("unchecked")
     @Test
     @DisplayName("yol AuthInterceptor PUBLIC listesinde; 'status' içermez")

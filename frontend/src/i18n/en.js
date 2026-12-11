@@ -4376,6 +4376,7 @@ export const EN = {
   "pcheck.pqc.bodyLinkOnly": "The quantum transition analysis of every certificate the organisation monitors (Chrome P-256 CA rule, post-quantum key exchange, TLS 1.3) is on the Quantum Transition page.",
   "pcheck.pqc.total": "{0} network certificates in total",
   "pcheck.pqc.tileAria": "{0}: {1} certificates",
+  "pcheck.pqc.tileAria.one": "{0}: {1} certificate",
   "pcheck.pqc.loading": "Loading the organisation summary…",
   "pcheck.pqc.readFailed": "The organisation summary could not be read right now — try again shortly.",
   "pcheck.pqc.retry": "Try again",

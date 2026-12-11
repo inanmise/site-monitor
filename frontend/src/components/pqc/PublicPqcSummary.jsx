@@ -71,11 +71,13 @@ export default function PublicPqcSummary({ summary, onRetry, headingId }) {
               const toned = level !== 'UNKNOWN' && typeof count === 'number' && count > 0
               return (
                 <li key={level} data-slot="pcheck-pqc-tile" data-level={level} data-count={count ?? ''}
-                  aria-label={t('pcheck.pqc.tileAria', t(`pqc.short.${level}`), fmtNum(count, lang))}
                   className={cn('flex min-h-16 min-w-0 flex-col justify-center gap-0.5 rounded-xl border p-3',
                     toned ? PQC_TONE[level] : MUTED_TILE)}>
                   <span aria-hidden="true" className="text-2xl font-semibold tabular-nums">{fmtNum(count, lang)}</span>
                   <span aria-hidden="true" className="text-xs font-medium [overflow-wrap:anywhere]">{t(`pqc.short.${level}`)}</span>
+                  <span data-slot="pcheck-pqc-tile-sr" className="sr-only">
+                    {t(count === 1 ? 'pcheck.pqc.tileAria.one' : 'pcheck.pqc.tileAria', t(`pqc.short.${level}`), fmtNum(count, lang))}
+                  </span>
                 </li>
               )
             })}
