@@ -269,6 +269,7 @@ public final class AuditEventCatalog {
             "ONCALL_ROUTINE_HANDOVER_ACK",        // nöbet devri okundu olarak işaretlendi
             "ONCALL_ROUTINE_PROBLEM_DELETE",      // sorun kaydı silindi
             "ONCALL_ROUTINE_INCIDENT_LINK",       // sorun bir olay kaydına bağlandı / bağ kaldırıldı
+            "ONCALL_ROUTINE_PROBLEM_LINK",        // sorun bir izlemeye / alarma bağlandı / bağ kaldırıldı
             "ONCALL_ROUTINE_EXPORT",              // rutin geçmişi dışa aktarıldı (aralık + satır sayıları)
             "ONCALL_ROUTINE_ADMIN_SETTINGS_SAVE", // modül görünürlüğü / yönetici bildirim anahtarları (anahtar adları)
             "ONCALL_ROUTINE_DELETE",              // rutin silindi (yumuşak; şablon sürümü, etkin görev sayısı)

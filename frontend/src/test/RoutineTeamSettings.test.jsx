@@ -310,3 +310,36 @@ describe('sunucu yanıtları', () => {
     expect($('or-set-holidays').getAttribute('aria-checked')).toBe('true')
   })
 })
+
+describe('sorun yönetimi (paket B)', () => {
+  const PROBLEMS = { sla: { enabled: false, high_hours: 4, medium_hours: 24, low_hours: 72 }, recurring: { enabled: false, count: 3, days: 30 } }
+  const withProblems = () => loaded({ settings: { ...JSON.parse(JSON.stringify(SETTINGS)), problems: JSON.parse(JSON.stringify(PROBLEMS)) } })
+
+  it('eski sunucu (problems yok) → bölüm çizilmez, kayıt problems göndermez', async () => {
+    await mount()
+    expect($('or-set-problems')).toBeNull()
+  })
+
+  it('çözüm süresini aç → yalnız problems.sla.enabled gider; saatler kapalıyken kilitli', async () => {
+    r().template.mockResolvedValue(withProblems())
+    await mount()
+    expect($('or-set-problems')).not.toBeNull()
+    expect($('or-set-sla-high_hours')).toBeDisabled()
+    fireEvent.click($('or-set-sla-on'))
+    await waitFor(() => expect($('or-set-sla-high_hours')).not.toBeDisabled())
+    fireEvent.change($('or-set-sla-high_hours'), { target: { value: '2' } })
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(r().saveSettings).toHaveBeenCalled())
+    expect(lastBody()).toEqual({ version: 3, settings: { problems: { sla: { enabled: true, high_hours: 2 } } } })
+  })
+
+  it('sınır dışı değer istemcide durur (sunucu kuralı), alanın altında yazar', async () => {
+    r().template.mockResolvedValue(withProblems())
+    await mount()
+    fireEvent.click($('or-set-recurring-on'))
+    fireEvent.change($('or-set-recurring-days'), { target: { value: '5' } })
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(field('settings.problems.recurring.days').textContent).toContain(tr('or.set.v.recurringDays', 7, 90)))
+    expect(r().saveSettings).not.toHaveBeenCalled()
+  })
+})

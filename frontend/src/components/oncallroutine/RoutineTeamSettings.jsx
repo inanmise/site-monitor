@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { BellRing, CalendarDays, Clock, Mail, MessageSquareText, PauseCircle, Plus, RotateCcw, Smartphone, Trash2, X } from 'lucide-react'
+import { BellRing, CalendarDays, Clock, Mail, MessageSquareText, PauseCircle, Plus, RotateCcw, Smartphone, Timer, Trash2, X } from 'lucide-react'
 import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
 import { useToast } from '../ui/Toast.jsx'
@@ -23,7 +23,8 @@ import { isUnsureResult } from '../../utils/unsureResult.js'
 import { codeOf, errorKey, thrownResult } from './routineModel.js'
 import {
   SETTINGS_MAX_TIMES, WEEKDAYS, istanbulStamp, normalizeSettings, settingsPatch, validateSettings,
-  MESSAGE_TEMPLATES_MAX, MESSAGE_TEMPLATE_MAX_CHARS,
+  MESSAGE_TEMPLATES_MAX, MESSAGE_TEMPLATE_MAX_CHARS, SLA_MIN_HOURS, SLA_MAX_HOURS, RECURRING_MIN_COUNT, RECURRING_MAX_COUNT,
+  RECURRING_MIN_DAYS, RECURRING_MAX_DAYS,
 } from './templateEditorModel.js'
 
 /**
@@ -81,6 +82,8 @@ export default function RoutineTeamSettings({
   const [load, setLoad] = useState({ loading: true, error: null, info: null })
   const [base, setBase] = useState(null)
   const [form, setForm] = useState(null)
+  // Sorun yönetimi bölümü (paket B) yalnız sunucu `problems` gönderiyorsa (eski sürüm göndermez; anahtarı yok sayardı)
+  const [problemsKnown, setProblemsKnown] = useState(false)
   const [meta, setMeta] = useState({
     version: 0, by: null, at: null, canEditTemplate: true, canDelete: false, deleted: null, templateVersion: 0,
   })
@@ -117,6 +120,7 @@ export default function RoutineTeamSettings({
     const s = normalizeSettings(d.settings)
     setBase(s)
     setForm(s)
+    setProblemsKnown(!!d.settings && typeof d.settings.problems === 'object' && d.settings.problems != null)
     setMeta({
       version: Number.isInteger(d.settings_version) ? d.settings_version : 0,
       by: d.settings_updated_by_name || null,
@@ -158,6 +162,11 @@ export default function RoutineTeamSettings({
   })
   const set = (fn, ...keys) => { setForm((f) => (f ? fn(f) : f)); clearErr(...keys) }
   const setSub = (group, key, value, ...keys) => set((f) => ({ ...f, [group]: { ...f[group], [key]: value } }), ...keys)
+
+  // Sorun yönetimi (paket B): grup → alan → değer
+  const setProb = (group, key, value) => set((f) => ({
+    ...f, problems: { ...f.problems, [group]: { ...f.problems[group], [key]: value } },
+  }), `settings.problems.${group}.${key}`)
 
   const toggleWorkday = (d, on) => set((f) => {
     const s = new Set(f.workdays)
@@ -479,6 +488,50 @@ export default function RoutineTeamSettings({
           {notice('completion_notice', t('or.set.completionNotice'), t('or.set.completionNoticeHint'))}
           {notice('handover_notice', t('or.set.handoverNotice'), t('or.set.handoverNoticeHint'))}
         </SectionCard>
+
+        {form.problems && problemsKnown && (
+          <SectionCard slot="or-set-problems" icon={Timer} title={t('or.set.problemsTitle')} description={t('or.set.problemsDesc')}>
+            <SwitchRow id={`${uid}-sla`} slot="or-set-sla-on" field="settings.problems.sla.enabled" label={t('or.set.slaOn')}
+              hint={t('or.set.slaOnHint')} checked={form.problems.sla.enabled} disabled={locked}
+              onChange={(v) => setProb('sla', 'enabled', v)} />
+            <div className={cn('grid grid-cols-1 gap-3 sm:grid-cols-3', !form.problems.sla.enabled && 'opacity-60')}>
+              {[['high_hours', 'or.set.slaHigh'], ['medium_hours', 'or.set.slaMedium'], ['low_hours', 'or.set.slaLow']].map(([k, lk]) => (
+                <Field key={k} label={t(lk)} name={`settings.problems.sla.${k}`} error={errors[`settings.problems.sla.${k}`]}
+                  hint={t('or.set.slaHoursHint', SLA_MIN_HOURS, SLA_MAX_HOURS)} className="mb-0">
+                  {({ id, describedBy, invalid }) => (
+                    <Input id={id} inputMode="numeric" data-slot={`or-set-sla-${k}`} value={String(form.problems.sla[k] ?? '')}
+                      disabled={locked || !form.problems.sla.enabled} aria-describedby={describedBy} aria-invalid={invalid}
+                      className="w-28" onChange={(e) => setProb('sla', k, e.target.value)} />
+                  )}
+                </Field>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground">{t('or.set.slaRule')}</p>
+            <SwitchRow id={`${uid}-rec`} slot="or-set-recurring-on" field="settings.problems.recurring.enabled"
+              label={t('or.set.recurringOn')} hint={t('or.set.recurringOnHint')} checked={form.problems.recurring.enabled}
+              disabled={locked} onChange={(v) => setProb('recurring', 'enabled', v)} />
+            <div className={cn('grid grid-cols-1 gap-3 sm:grid-cols-2', !form.problems.recurring.enabled && 'opacity-60')}>
+              <Field label={t('or.set.recurringCount')} name="settings.problems.recurring.count"
+                error={errors['settings.problems.recurring.count']}
+                hint={t('or.set.recurringCountHint', RECURRING_MIN_COUNT, RECURRING_MAX_COUNT)} className="mb-0">
+                {({ id, describedBy, invalid }) => (
+                  <Input id={id} inputMode="numeric" data-slot="or-set-recurring-count" value={String(form.problems.recurring.count ?? '')}
+                    disabled={locked || !form.problems.recurring.enabled} aria-describedby={describedBy} aria-invalid={invalid}
+                    className="w-28" onChange={(e) => setProb('recurring', 'count', e.target.value)} />
+                )}
+              </Field>
+              <Field label={t('or.set.recurringDays')} name="settings.problems.recurring.days"
+                error={errors['settings.problems.recurring.days']}
+                hint={t('or.set.recurringDaysHint', RECURRING_MIN_DAYS, RECURRING_MAX_DAYS)} className="mb-0">
+                {({ id, describedBy, invalid }) => (
+                  <Input id={id} inputMode="numeric" data-slot="or-set-recurring-days" value={String(form.problems.recurring.days ?? '')}
+                    disabled={locked || !form.problems.recurring.enabled} aria-describedby={describedBy} aria-invalid={invalid}
+                    className="w-28" onChange={(e) => setProb('recurring', 'days', e.target.value)} />
+                )}
+              </Field>
+            </div>
+          </SectionCard>
+        )}
 
         <SectionCard slot="or-set-templates" icon={MessageSquareText} title={t('or.set.templatesTitle')} description={t('or.set.templatesDesc')}>
           <div data-field="settings.message_templates" className="flex flex-col gap-2">

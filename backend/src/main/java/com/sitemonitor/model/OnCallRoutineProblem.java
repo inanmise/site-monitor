@@ -96,6 +96,26 @@ public class OnCallRoutineProblem {
     @Column(name = "assignee_name", length = 200)
     private String assigneeName;
 
+    /**
+     * Son yeniden açılış (2026-12-11, paket B): çözüm süresi bu andan sayılır (NULL = hiç yeniden açılmadı → açılıştan).
+     * Yalnız durum güncellemesi yazar.
+     */
+    @Column(name = "reopened_at", length = 30)
+    private String reopenedAt;
+
+    /** İzleme / alarm bağı (2026-12-11, paket B): MONITOR | ALERT; NULL = bağ yok. Yalnız hedefli UPDATE yazar. */
+    @Column(name = "link_kind", length = 10)
+    private String linkKind;
+
+    /** Bağlı izlemenin türü ({@code NocType} adı); alarm bağında NULL. */
+    @Column(name = "link_type", length = 20)
+    private String linkType;
+
+    /** Bağlı izleme kimliği ya da alarm ({@code alert_events.id}) kimliği. */
+    @JsonIgnore
+    @Column(name = "link_ref_id")
+    private Long linkRefId;
+
     @Column(nullable = false)
     private Integer version = 0;
 }

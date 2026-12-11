@@ -750,7 +750,52 @@ export const DEFAULT_SETTINGS = Object.freeze({
   reminders: { enabled: true, times: ['16:30', '17:30'], section_deadlines: true, due_morning: true },
   completion_notice: { enabled: true, mail: true, push: true },
   handover_notice: { enabled: true, mail: true, push: true },
+  problems: {
+    sla: { enabled: false, high_hours: 4, medium_hours: 24, low_hours: 72 },
+    recurring: { enabled: false, count: 3, days: 30 },
+  },
 })
+
+/**
+ * Sorun yönetimi sınırları (2026-12-11, paket B) — sunucu `OnCallRoutineCodes.SLA_*` / `RECURRING_*` (test Java'dan okur).
+ */
+export const SLA_MIN_HOURS = 1
+export const SLA_MAX_HOURS = 720
+export const RECURRING_MIN_COUNT = 2
+export const RECURRING_MAX_COUNT = 10
+export const RECURRING_MIN_DAYS = 7
+export const RECURRING_MAX_DAYS = 90
+const SLA_HOUR_KEYS = ['high_hours', 'medium_hours', 'low_hours']
+
+const intIn = (v, min, max) => {
+  const n = typeof v === 'number' ? v : (typeof v === 'string' && /^\s*\d+\s*$/.test(v) ? Number(v.trim()) : NaN)
+  return Number.isInteger(n) && n >= min && n <= max ? n : null
+}
+
+/** Sorun ayarlarının gevşek okuması (sunucu `lenientProblems`): aralık dışı → varsayılan. */
+export function normalizeProblems(raw) {
+  const d = DEFAULT_SETTINGS.problems
+  const p = raw && typeof raw === 'object' ? raw : {}
+  const sla = p.sla && typeof p.sla === 'object' ? p.sla : {}
+  const rec = p.recurring && typeof p.recurring === 'object' ? p.recurring : {}
+  const hours = (k) => intIn(sla[k], SLA_MIN_HOURS, SLA_MAX_HOURS) ?? d.sla[k]
+  return {
+    sla: { enabled: boolOr(sla.enabled, d.sla.enabled), high_hours: hours('high_hours'), medium_hours: hours('medium_hours'),
+      low_hours: hours('low_hours') },
+    recurring: {
+      enabled: boolOr(rec.enabled, d.recurring.enabled),
+      count: intIn(rec.count, RECURRING_MIN_COUNT, RECURRING_MAX_COUNT) ?? d.recurring.count,
+      days: intIn(rec.days, RECURRING_MIN_DAYS, RECURRING_MAX_DAYS) ?? d.recurring.days,
+    },
+  }
+}
+
+/** Formdaki sayı alanı: tam sayıya çevrilebiliyorsa sayı, değilse ham metin (doğrulama yakalar). */
+const numOrRaw = (v) => {
+  if (typeof v === 'number') return v
+  const s = String(v ?? '').trim()
+  return /^\d+$/.test(s) ? Number(s) : s
+}
 
 const boolOr = (v, d) => (typeof v === 'boolean' ? v : d)
 export const isHm = (v) => typeof v === 'string' && HM_RE.test(v.trim())
@@ -800,6 +845,7 @@ export function normalizeSettings(raw) {
     },
     completion_notice: notice('completion_notice'),
     handover_notice: notice('handover_notice'),
+    problems: normalizeProblems(r.problems),
     ...(templates.length ? { message_templates: templates } : {}),
   }
 }
@@ -840,6 +886,19 @@ export function settingsPatch(base, form) {
   const bt = messageTemplatesOf(b)
   const ft = (Array.isArray(f.message_templates) ? f.message_templates : []).map((x) => String(x ?? '').trim()).filter(Boolean)
   if (JSON.stringify(bt) !== JSON.stringify(ft)) out.message_templates = ft
+  // Sorun yönetimi (paket B): yalnız değişen alt anahtarlar; sayı alanları sayı olarak
+  const bp = normalizeProblems(b.problems)
+  const fp = f.problems || {}
+  const prob = {}
+  for (const g of ['sla', 'recurring']) {
+    const sub = {}
+    for (const [kk, v] of Object.entries(fp[g] || {})) {
+      const val = kk === 'enabled' ? v : numOrRaw(v)
+      if (JSON.stringify(val) !== JSON.stringify(bp[g]?.[kk])) sub[kk] = val
+    }
+    if (Object.keys(sub).length) prob[g] = sub
+  }
+  if (Object.keys(prob).length) out.problems = prob
   return out
 }
 
@@ -866,6 +925,20 @@ export function validateSettings(form, patch = null) {
     if (rows.length > MESSAGE_TEMPLATES_MAX) out['settings.message_templates'] = err('or.set.v.templatesMax', [MESSAGE_TEMPLATES_MAX])
     else if (rows.some((x) => x.length > MESSAGE_TEMPLATE_MAX_CHARS)) out['settings.message_templates'] = err('or.set.v.templateTooLong', [MESSAGE_TEMPLATE_MAX_CHARS])
     else if (new Set(rows).size !== rows.length) out['settings.message_templates'] = err('or.set.v.templateDuplicate')
+  }
+  const pp = p.problems || {}
+  for (const k of SLA_HOUR_KEYS) {
+    if (pp.sla && k in pp.sla && intIn(f.problems?.sla?.[k], SLA_MIN_HOURS, SLA_MAX_HOURS) == null) {
+      out[`settings.problems.sla.${k}`] = err('or.set.v.slaHours', [SLA_MIN_HOURS, SLA_MAX_HOURS])
+    }
+  }
+  if (pp.recurring && 'count' in pp.recurring
+      && intIn(f.problems?.recurring?.count, RECURRING_MIN_COUNT, RECURRING_MAX_COUNT) == null) {
+    out['settings.problems.recurring.count'] = err('or.set.v.recurringCount', [RECURRING_MIN_COUNT, RECURRING_MAX_COUNT])
+  }
+  if (pp.recurring && 'days' in pp.recurring
+      && intIn(f.problems?.recurring?.days, RECURRING_MIN_DAYS, RECURRING_MAX_DAYS) == null) {
+    out['settings.problems.recurring.days'] = err('or.set.v.recurringDays', [RECURRING_MIN_DAYS, RECURRING_MAX_DAYS])
   }
   return out
 }
