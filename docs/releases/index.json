@@ -1,9 +1,51 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-11T01:28:54Z",
+  "generatedAt": "2026-12-11T02:26:49Z",
   "repo": "inanmise/site-monitor",
-  "count": 904,
+  "count": 905,
   "releases": [
+    {
+      "version": "20.247.0",
+      "tag": "v20.247.0",
+      "releasedAt": "2026-12-11T02:26:40Z",
+      "commit": "2a3a0ee297d1c11a910d81e1ea528f743bacff91",
+      "prevVersion": "20.246.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "2a3a0ee2",
+          "subject": "nöbet rutinleri paket B — main ile birleşme (rehber 11 bölüm, satır sonları, kılavuz PDF'i yeniden üretildi)"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "a9f81a8b",
+          "subject": "nöbet rutinleri paket B — Spring kurucu seçimi, SLA tetikleyici etiketi, bağ kaydı meşgul bayrağı finally"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "71f7235a",
+          "subject": "nöbet rutinleri — sorun yönetimi (çözüm süresi, tekrarlayan sorun, izleme / alarm bağı)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.246.0",
       "tag": "v20.246.0",
