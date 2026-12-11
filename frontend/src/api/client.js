@@ -2009,6 +2009,48 @@ export const api = {
    * Sözleşme: sunucu `/api/oncall-routines`. Hepsi `withStatus` (409 / 404 kodları `errorInfoOf(res)` ile okunur). Okumalar
    * `opts.signal` alır (takım / gün değişince eski istek iptal). Bağlantı adresleri gövdelerde gider; kayıt günlüğüne yazılmaz.
    */
+  /**
+   * Hatırlatmalar (2026-12-11): takım / kişisel hatırlatmalar, listeler, alt görevler, görseller. Sözleşme: sunucu
+   * `/api/reminders`. Hepsi `withStatus` (409 / 404 kodları `errorInfoOf(res)` ile). Okumalar `opts.signal` alır.
+   */
+  reminders: (() => {
+    const base = '/reminders'
+    const one = (id) => `${base}/${encodeURIComponent(id)}`
+    const read = (path, opts = {}) => request(path, { withStatus: true, ...(opts.signal ? { signal: opts.signal } : {}) })
+    const write = (path, method, body) => request(path, {
+      method, withStatus: true, ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    })
+    return {
+      list: (opts) => read(base, opts),
+      get: (id, opts) => read(one(id), opts),
+      create: (body) => write(base, 'POST', body),
+      update: (id, body) => write(one(id), 'PUT', body),
+      remove: (id) => write(one(id), 'DELETE'),
+      complete: (id, body = {}) => write(`${one(id)}/complete`, 'POST', body),
+      reopen: (id, body = {}) => write(`${one(id)}/reopen`, 'POST', body),
+      validity: (id, action) => write(`${one(id)}/validity`, 'POST', { action }),
+      toggleSubtask: (id, sid, done) => write(`${one(id)}/subtasks/${encodeURIComponent(sid)}/toggle`, 'POST', { done: !!done }),
+      teamMembers: (teamId, opts) => read(`${base}/team-members?team=${encodeURIComponent(teamId)}`, opts),
+      createList: (body) => write(`${base}/lists`, 'POST', body),
+      updateList: (id, body) => write(`${base}/lists/${encodeURIComponent(id)}`, 'PUT', body),
+      deleteList: (id) => write(`${base}/lists/${encodeURIComponent(id)}`, 'DELETE'),
+      // Görsel yükleme: `onProgress` verilirse XMLHttpRequest (gerçek yüzde), değilse fetch; `signal` iptal eder.
+      uploadImage: async (id, file, { onProgress, signal } = {}) => {
+        const form = new FormData()
+        form.append('file', file)
+        const useXhr = typeof onProgress === 'function' && typeof XMLHttpRequest !== 'undefined'
+        const res = await request(`${one(id)}/images`, {
+          method: 'POST', body: form, withStatus: true,
+          ...(useXhr ? { transport: xhrTransport({ onProgress, signal }) } : signal ? { signal } : {}),
+        })
+        if (signal?.aborted && res && res.success !== true) return { success: false, status: 0, code: 'CANCELLED', cancelled: true }
+        return res
+      },
+      deleteImage: (id, imageId) => write(`${one(id)}/images/${encodeURIComponent(imageId)}`, 'DELETE'),
+      imageUrl: (imageId) => `${BASE}${base}/images/${encodeURIComponent(imageId)}`,
+    }
+  })(),
+
   oncallRoutines: (() => {
     const base = '/oncall-routines'
     const team = (id) => `${base}/teams/${encodeURIComponent(id)}`

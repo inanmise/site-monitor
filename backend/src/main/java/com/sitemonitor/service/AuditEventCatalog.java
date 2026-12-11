@@ -278,6 +278,17 @@ public final class AuditEventCatalog {
             "ONCALL_ROUTINE_AUDIT_REPORT",        // denetim izi PDF'i üretildi (aralık, rapor no, satır sayıları, dosya özeti)
             "ONCALL_ROUTINE_REPORT_VERIFY",       // denetim izi PDF'i doğrulandı (sonuç, girdi türü)
             "ONCALL_ROUTINE_REPORT_SETTINGS_SAVE", // aylık uyum raporu ayarı (önce → sonra)
+            "REMINDER_CREATE",   // hatırlatmalar (2026-12-11)
+            "REMINDER_UPDATE",   // hatırlatmalar (2026-12-11)
+            "REMINDER_DELETE",   // hatırlatmalar (2026-12-11)
+            "REMINDER_COMPLETE",   // hatırlatmalar (2026-12-11)
+            "REMINDER_REOPEN",   // hatırlatmalar (2026-12-11)
+            "REMINDER_VALIDITY",   // hatırlatmalar (2026-12-11)
+            "REMINDER_LIST_CREATE",   // hatırlatmalar (2026-12-11)
+            "REMINDER_LIST_UPDATE",   // hatırlatmalar (2026-12-11)
+            "REMINDER_LIST_DELETE",   // hatırlatmalar (2026-12-11)
+            "REMINDER_IMAGE_ADD",   // hatırlatmalar (2026-12-11)
+            "REMINDER_IMAGE_DELETE",   // hatırlatmalar (2026-12-11)
             "TEAM_ACCESS_GRANT_CREATE",   // takım erişim paylaşımı eklendi (2026-10-12)
             "TEAM_ACCESS_GRANT_DELETE",   // takım erişim paylaşımı kaldırıldı (2026-10-12)
             "TEAM_ACCESS_GRANT_UPDATE",   // takım erişim paylaşımı değişti (2026-10-12)
@@ -502,6 +513,7 @@ public final class AuditEventCatalog {
         // yönetimidir; gruplar/yapılandırma bildirim ENTEGRASYONUdur (NOTIFICATION_GROUP_* ile aynı yer).
         if (t.startsWith("NOC_MONITOR_")) return MONITOR;
         if (t.startsWith("NOC_CALL_LIST")) return TEAM;
+        if (t.startsWith("REMINDER_")) return REPORT;               // hatırlatmalar (2026-12-11)
         if (t.startsWith("ONCALL_ROUTINE_")) return REPORT;         // nöbet rutinleri (2026-11-26) — ONCALL_'dan ÖNCE
         if (t.startsWith("ONCALL_")) return TEAM;                   // nöbet çizelgesi (2026-10-11) — takım düzeni
         // Alarm iletimi (2026-11-05) — erişim paylaşımı (TEAM_ACCESS_GRANT_*) ile aynı kova; ALERT_ (olay) kuralından ÖNCE

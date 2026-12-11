@@ -43,6 +43,8 @@ export const LANDING_TAB_ORDER = Object.freeze([
   { id: 'channelreports', labelKey: 'nav.channelReports' },
   // Nöbet Rutinleri (2026-11-26): takımın nöbet kontrol listesi — modül kapalıysa sayfa "erişim yok" der
   { id: 'oncallroutines', labelKey: 'nav.oncallRoutines' },
+  // Hatırlatmalar (2026-12-11): takım / kişisel hatırlatmalar — izin yoksa sayfa "erişim yok" der
+  { id: 'reminders', labelKey: 'nav.reminders' },
   { id: 'activity', labelKey: 'nav.activity' },
   { id: 'myactivity', labelKey: 'nav.myActivity' },
   { id: 'system', labelKey: 'nav.system' },

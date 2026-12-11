@@ -178,7 +178,8 @@ public class TodayPanelController {
                         && permissionService.allows(session, "tech_error_reports.approve", "execute"),
                 permissionService.allows(session, "incidents.view", "view"),
                 permissionService.allows(session, "oncall.read", "view"),
-                alertsRead, t -> t != null && readSet.contains(t), seesAll);
+                alertsRead, t -> t != null && readSet.contains(t), seesAll,
+                permissionService.allows(session, "reminders.read", "view"));
     }
 
     private static Map<String, Object> inboxItem(com.sitemonitor.service.InboxService.Item i) {

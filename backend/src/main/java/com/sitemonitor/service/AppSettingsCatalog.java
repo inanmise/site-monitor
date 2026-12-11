@@ -479,6 +479,10 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.oncall-routine.push-reminders",    "oncall-routine", Type.BOOL),
         new Setting("site.monitor.oncall-routine.completion-notice", "oncall-routine", Type.BOOL),
         new Setting("site.monitor.oncall-routine.handover-notice",   "oncall-routine", Type.BOOL),
+        // Hatırlatmalar (2026-12-11) — Ayarlar > Genel > "Hatırlatmalar": bildirimler açık / kapalı (varsayılan AÇIK) ve saati
+        // seçilmemiş (yalnız tarihli) hatırlatmaların gönderim saati (HH:mm, İstanbul). İkisi de GLOBAL_ONLY (aşağıda).
+        new Setting("site.monitor.reminders.enabled",   "reminders", Type.BOOL),
+        new Setting("site.monitor.reminders.send-time", "reminders", Type.STRING),
         // ── Kişi yaşam döngüsü (Y2, 2026-12-03): gece AD hesap eşitlemesi (AD'de kapalı / bulunamayan / süresi dolmuş LDAP
         //    hesaplarını otomatik pasife alır; AD okunamazsa hiçbir şey yapmaz; eşik aşılırsa durur) + süresi yaklaşan erişim
         //    paylaşımı hatırlatması (varsayılan KAPALI). Ayarlar → Genel → "Kişi yaşam döngüsü"; hepsi GLOBAL_ONLY (aşağıda).
@@ -728,6 +732,7 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.oncall.weekly-notice.retention-days", "retention", Type.INT),   // haftalık nöbet bildirimi kaydı (2026-11-15)
         new Setting("site.monitor.cert.intermediate-notice.retention-days", "retention", Type.INT),   // ara sertifika bildirim kaydı, bitişten sonra (2026-12-03, S1 M4)
         new Setting("site.monitor.oncall-routine.retention-days", "retention", Type.INT),   // nöbet rutini günleri / görevleri / sorunları / geçmişi (2026-11-26)
+        new Setting("site.monitor.reminders.notice-retention-days", "retention", Type.INT),   // hatırlatma bildirim kayıtları (2026-12-11)
         new Setting("site.monitor.tech-error-report.note-image-unlinked-retention-days", "retention", Type.INT),   // kanal notunda kullanılmayan görseller (2026-11-20)
         new Setting("site.monitor.cert-note-revision.retention-days", "retention", Type.INT),
         new Setting("site.monitor.scripted.draft-retention-days", "retention", Type.INT),
@@ -926,6 +931,9 @@ public final class AppSettingsCatalog {
         "site.monitor.oncall-routine.push-reminders",
         "site.monitor.oncall-routine.completion-notice",
         "site.monitor.oncall-routine.handover-notice",
+        // 2026-12-11: hatırlatma bildirimleri kurum geneli karar (her takımın ve kişinin bildirimini durdurur)
+        "site.monitor.reminders.enabled",
+        "site.monitor.reminders.send-time",
         // Kişi yaşam döngüsü (Y2): hesapları otomatik pasife alan eşitleme ve paylaşım hatırlatması kurum geneli karar
         "site.monitor.ad-sync.enabled",
         "site.monitor.ad-sync.cron",

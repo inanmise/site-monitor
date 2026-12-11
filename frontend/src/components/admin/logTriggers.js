@@ -40,6 +40,12 @@ const SMTP_KEYS = {
   TEAM_ACCESS_EXPIRY: 'logtrig.TEAM_ACCESS_EXPIRY',
   NOTIFICATION_GROUP_TEST: 'logtrig.NOTIFICATION_GROUP_TEST',
   TEAM_EMAIL_TEST: 'logtrig.TEAM_EMAIL_TEST',
+  // Hatırlatmalar (2026-12-11): ön uyarı, günü geldi, gecikti, yöneticiye bildirim, geçerlilik sorusu
+  REMINDER_PRE: 'logtrig.REMINDER_PRE',
+  REMINDER_DUE: 'logtrig.REMINDER_DUE',
+  REMINDER_OVERDUE: 'logtrig.REMINDER_OVERDUE',
+  REMINDER_ESCALATION: 'logtrig.REMINDER_ESCALATION',
+  REMINDER_VALIDITY: 'logtrig.REMINDER_VALIDITY',
 }
 
 /** Push (user_push_deliveries) tetikleyicileri. */

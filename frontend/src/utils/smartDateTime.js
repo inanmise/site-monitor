@@ -62,6 +62,8 @@ function normalize(text) {
 const NOW_WORDS = new Set(['şimdi', 'simdi', 'now'])
 const TODAY_WORDS = new Set(['bugün', 'bugun', 'today'])
 const YESTERDAY_WORDS = new Set(['dün', 'dun', 'yesterday'])
+/** Yalnız ileri kipte (`future: true` — hatırlatmalar) tanınır; olay kaydı kipinde "yarın" okunamaz kalır (değişmedi). */
+const TOMORROW_WORDS = new Set(['yarın', 'yarin', 'tomorrow'])
 
 /** "14:30" / "14.30" / "1430" / "9:05" / "14" (+ isteğe bağlı ":ss") → [saat, dakika] ya da null. */
 export function parseTime(text) {
@@ -85,7 +87,7 @@ function realDate(y, mo, d, h, mi) {
  *   anında kaydedilebilir; yalnız gün / yalnız saat odak çıkınca kaydedilir); `{ error: true }` — anlaşılamadı.
  * `base` (Date | null): eksik kalan parçanın (saat ya da gün) alınacağı mevcut değer; `now`: bugünün kaynağı (test için).
  */
-export function parseTyped(text, { now = new Date(), base = null } = {}) {
+export function parseTyped(text, { now = new Date(), base = null, future = false } = {}) {
   const raw = String(text ?? '')
   if (raw.length > MAX_TYPED) return { error: true }
   const s = normalize(raw)
@@ -96,9 +98,11 @@ export function parseTyped(text, { now = new Date(), base = null } = {}) {
 
   // "bugün 14:30" / "dün" / "yesterday 9:00"
   const word = /^(\S+)(?: (.+))?$/.exec(s)
-  if (word && (TODAY_WORDS.has(word[1]) || YESTERDAY_WORDS.has(word[1]))) {
+  const isTomorrow = (w) => future && TOMORROW_WORDS.has(w)
+  if (word && (TODAY_WORDS.has(word[1]) || YESTERDAY_WORDS.has(word[1]) || isTomorrow(word[1]))) {
     const day = new Date(now)
     if (YESTERDAY_WORDS.has(word[1])) day.setDate(day.getDate() - 1)
+    if (isTomorrow(word[1])) day.setDate(day.getDate() + 1)
     const hm = word[2] == null ? (baseHm || [0, 0]) : parseTime(word[2])
     if (!hm) return { error: true }
     const d = realDate(day.getFullYear(), day.getMonth() + 1, day.getDate(), hm[0], hm[1])
@@ -120,7 +124,7 @@ export function parseTyped(text, { now = new Date(), base = null } = {}) {
     const hm = dmy[4] == null ? (baseHm || [0, 0]) : parseTime(dmy[4])
     if (!hm) return { error: true }
     const d = dmy[3] == null
-      ? nearestYear(Number(dmy[1]), Number(dmy[2]), hm, now)
+      ? (future ? nextYear(Number(dmy[1]), Number(dmy[2]), hm, now) : nearestYear(Number(dmy[1]), Number(dmy[2]), hm, now))
       : realDate(dmy[3].length === 2 ? 2000 + Number(dmy[3]) : Number(dmy[3]), Number(dmy[2]), Number(dmy[1]), hm[0], hm[1])
     if (d) return { date: d, complete: dmy[4] != null }
     // "14.30" tek başına geçerli bir gün değil (30. ay yok) → saat olarak okunur; "16.11" gibi geçerli gün ise GÜN kalır
@@ -143,20 +147,30 @@ function nearestYear(day, month, hm, now) {
   return Math.abs(cur.getTime() - now.getTime()) <= Math.abs(now.getTime() - prev.getTime()) ? cur : prev
 }
 
+/** İleri kip: yıl yazılmadıysa bu yıl — o gün geçtiyse gelecek yıl (hatırlatma ileriye kurulur). */
+function nextYear(day, month, hm, now) {
+  const y = now.getFullYear()
+  const cur = realDate(y, month, day, hm[0], hm[1])
+  const today = new Date(now)
+  today.setHours(0, 0, 0, 0)
+  if (cur && cur.getTime() >= today.getTime()) return cur
+  return realDate(y + 1, month, day, hm[0], hm[1]) || cur
+}
+
 /**
  * Yazarken ANINDA kaydedilebilir mi: gün (ya da gün sözcüğü) ile birlikte dakikası iki haneyle yazılmış bir saat ("14:30",
  * "9.05", "1430"), yıl yazıldıysa dört hane; ya da "şimdi". Yarım yazılmış saat ("…2026 9", "…2026 143") ve yarım yıl
  * ("16.11.20 14:30" — yıl yeniden yazılırken) anında kaydedilmez; odak çıkınca ya da Enter ile çözülür (gözden kaçan yarım
  * değer kaydedilip kalmasın — 2026-11-17 inceleme).
  */
-export function liveReady(text) {
+export function liveReady(text, { future = false } = {}) {
   const raw = String(text ?? '')
   if (raw.length > MAX_TYPED) return false
   const s = normalize(raw)
   if (NOW_WORDS.has(s)) return true
   if (!/(?:^|[ t])(?:\d{1,2}[:.]\d{2}|\d{4})(?::\d{2})?$/.test(s)) return false
   if (/^\d{1,2}[./-]\d{1,2}[./-]\d{1,3}(?: |$)/.test(s)) return false
-  const r = parseTyped(raw)
+  const r = parseTyped(raw, { future })
   return !!(r.date && r.complete)
 }
 
@@ -188,6 +202,36 @@ export function presetsFor({ anchor = null, min = null, now = new Date() } = {})
     const future = at.getTime() > now.getTime() + FUTURE_SLACK_MS
     const beforeMin = !!(min && at.getTime() < floorMinute(min).getTime())
     return { ...p, at, disabled: future || beforeMin, future }
+  })
+}
+
+/**
+ * İleri kip hızlı seçimleri (hatırlatmalar, 2026-12-11): "Bu akşam 18:00", "Yarın 09:00", "Yarın 18:00", "Gelecek pazartesi
+ * 09:00", "Bir ay sonra 09:00". Geçmişte kalan an (bu akşam saat 18'i geçtiyse) seçilemez. Her öğe `{ key, at, disabled, past }`.
+ */
+export function futurePresetsFor({ now = new Date() } = {}) {
+  const at = (days, h, m = 0) => {
+    const d = new Date(now)
+    d.setDate(d.getDate() + days)
+    d.setHours(h, m, 0, 0)
+    return d
+  }
+  const dow = now.getDay()                       // 0 pazar … 6 cumartesi
+  const toMonday = ((8 - dow) % 7) || 7           // bugün pazartesiyse bir sonraki pazartesi
+  const month = new Date(now)
+  month.setMonth(month.getMonth() + 1)
+  if (month.getDate() !== now.getDate()) month.setDate(0)   // 31 Ocak + 1 ay → 28/29 Şubat
+  month.setHours(9, 0, 0, 0)
+  const items = [
+    { key: 'tonight', at: at(0, 18) },
+    { key: 'tomorrowMorning', at: at(1, 9) },
+    { key: 'tomorrowEvening', at: at(1, 18) },
+    { key: 'nextWeek', at: at(toMonday, 9) },
+    { key: 'nextMonth', at: month },
+  ]
+  return items.map((p) => {
+    const past = p.at.getTime() <= now.getTime()
+    return { ...p, disabled: past, past }
   })
 }
 

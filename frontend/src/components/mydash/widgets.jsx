@@ -24,6 +24,7 @@ import { PAGESPEED_WIDGETS } from './pageSpeedWidgets.jsx'
 import { GAPS_WIDGETS } from './gapsWidget.jsx'
 import { DOMAIN_WIDGETS } from './domainExpiringWidget.jsx'
 import { ONCALL_ROUTINE_WIDGETS } from './oncallRoutineWidget.jsx'
+import { REMINDER_WIDGETS } from './remindersWidget.jsx'
 import { MY_TASKS_WIDGETS } from './myTasksWidget.jsx'   // Bana düşenler (2026-12-03, D1)
 import { useWidgetData } from './useWidgetData.js'
 import {
@@ -457,6 +458,7 @@ export const WIDGETS = {
   ...GAPS_WIDGETS,
   ...DOMAIN_WIDGETS,
   ...ONCALL_ROUTINE_WIDGETS,
+  ...REMINDER_WIDGETS,
   ...MY_TASKS_WIDGETS,
   ...STAT_WIDGETS,
 }

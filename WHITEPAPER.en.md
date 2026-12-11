@@ -1719,6 +1719,23 @@ The page at `/check` checks a domain's certificate and TLS setup on the spot. **
 | When it is off | When the feature is turned off (`PUBLIC_CHECK_ENABLED=false`) the `/check` page does not open, and the sign-in card and the command palette entry are not shown |
 | Admin settings | Settings → General: whether the info banner and the "Try through the proxy" option are shown. Whether internal addresses (RFC 1918 / ULA / CGNAT) can be checked is set with `PUBLIC_CHECK_ALLOW_INTERNAL` (on by default); turn it off if the page is reachable from the internet |
 
+### 14.42 Reminders
+
+The Reminders screen (`?tab=reminders`, under Reports in the menu) is a dated to-do list for the team's or your own work: contract renewals, licence expiry, the yearly audit, payment days — things that have nothing to do with monitoring but must not be missed. On a phone it is a single column, on a wide screen a grid of cards; each card carries its list's colour on its top edge.
+
+| Item | Content |
+|---|---|
+| Ownership | A reminder belongs to a team (team members who may write see and edit it) or is personal (only you see it). A team reminder can name a responsible person; a responsible person who left the team or was deactivated is shown on the card with a warning |
+| Views | The tiles at the top filter: Today (today and overdue), Scheduled (dated), All, Urgent (flagged), Completed. Pressing the active tile again returns to All. Switch between the card and the calendar view; undated reminders are not on the calendar |
+| Lists and tags | Reminders are grouped in coloured lists; a list can be created right from the form with "New list". Deleting a list does not delete its reminders, they become unlisted. Tags (up to 20) and the search box filter |
+| Date and repeat | The date is optional; with a time it falls due at that time, without one at the start of the day. You can type it ("tomorrow 10:00", "15.03.2027"); the quick choices suggest future dates. Repeat: none / every N months / every N years; a repeating reminder moves to its next date when completed |
+| Lead time and channels | Lead days (e.g. 30, 7, 1 days before) and per-reminder e-mail / push switches. Notifications are sent at the send time set in Settings → General → Reminders (default 09:00, Istanbul); due and overdue reminders also appear in the My tasks tab of the notification box |
+| Subtasks, images, note | Up to 50 subtasks can be ticked (the reminder does not complete itself when all are done). Add a note, a link (opens in a new tab) and images — from a file, from the screen or from the clipboard (Ctrl / ⌘+V). Images can be added after the first save |
+| Completing | The round button on the card or the "Done" link in the e-mail opens a confirmation; you can add a note. A one-off reminder completed by mistake can be reopened. Past completions are listed in the edit window |
+| Still valid? | When the system asks whether a reminder is still valid, the question appears on the card and in an e-mail: keep it and it goes on, or remove it and it is deleted (after a confirmation) |
+| Calendar file | A single reminder or the filtered list can be downloaded as an .ics file and added to Outlook / Google Calendar |
+| Concurrent edits | If someone else saved the reminder while you were editing, the window says who and when; load the latest version and edit again — your typing never silently overwrites theirs |
+
 ---
 
 ## 15. Operational Procedures
