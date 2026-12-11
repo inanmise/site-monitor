@@ -37,17 +37,61 @@ public final class OnCallRoutineSettings {
      * hazır mesajlar (≤ {@link OnCallRoutineCodes#MAX_MESSAGE_TEMPLATES}, her biri ≤ {@link OnCallRoutineCodes#MESSAGE_TEMPLATE_MAX}
      * karakter, tek satır, tekrarsız). Boş liste JSON'a YAZILMAZ (eski ayar belgeleri aynı kalır).
      */
+    /**
+     * Sorun çözüm süresi (2026-12-11, paket B): önem başına saat. Kapalıyken hiçbir bildirim gitmez ve sorunlar yalnız nötr
+     * yaş rozetini taşır (bugünkü davranış). Süre açılıştan (yeniden açılmışsa yeniden açılıştan) sayılır.
+     */
+    public record Sla(boolean enabled, int highHours, int mediumHours, int lowHours) {
+        public int hoursFor(String severity) {
+            if ("HIGH".equals(severity)) return highHours;
+            if ("LOW".equals(severity)) return lowHours;
+            return mediumHours;
+        }
+    }
+
+    /** Tekrarlayan sorun (2026-12-11, paket B): aynı görevde {@code days} gün içinde en az {@code count} sorun → işaret. */
+    public record Recurring(boolean enabled, int count, int days) { }
+
+    /** Sorun yönetimi ayarları — ikisi de varsayılan KAPALI. */
+    public record ProblemRules(Sla sla, Recurring recurring) {
+        public ProblemRules {
+            if (sla == null) sla = defaultSla();
+            if (recurring == null) recurring = defaultRecurring();
+        }
+    }
+
+    public static Sla defaultSla() {
+        return new Sla(false, OnCallRoutineCodes.SLA_DEFAULT_HIGH_HOURS, OnCallRoutineCodes.SLA_DEFAULT_MEDIUM_HOURS,
+                OnCallRoutineCodes.SLA_DEFAULT_LOW_HOURS);
+    }
+
+    public static Recurring defaultRecurring() {
+        return new Recurring(false, OnCallRoutineCodes.RECURRING_DEFAULT_COUNT, OnCallRoutineCodes.RECURRING_DEFAULT_DAYS);
+    }
+
+    public static ProblemRules defaultProblems() {
+        return new ProblemRules(defaultSla(), defaultRecurring());
+    }
+
     public record Settings(boolean enabled, List<Integer> workdays, boolean skipHolidays, String dayStart,
-                           Reminders reminders, Notice completionNotice, Notice handoverNotice, List<String> messageTemplates) {
+                           Reminders reminders, Notice completionNotice, Notice handoverNotice, List<String> messageTemplates,
+                           ProblemRules problems) {
         public Settings {
             workdays = workdays == null ? List.of() : List.copyOf(workdays);
             messageTemplates = messageTemplates == null ? List.of() : List.copyOf(messageTemplates);
+            if (problems == null) problems = defaultProblems();
+        }
+
+        /** Sorun ayarları varsayılan (paket B öncesi biçim). */
+        public Settings(boolean enabled, List<Integer> workdays, boolean skipHolidays, String dayStart,
+                        Reminders reminders, Notice completionNotice, Notice handoverNotice, List<String> messageTemplates) {
+            this(enabled, workdays, skipHolidays, dayStart, reminders, completionNotice, handoverNotice, messageTemplates, null);
         }
 
         /** Mesaj kalıpsız (eski biçim). */
         public Settings(boolean enabled, List<Integer> workdays, boolean skipHolidays, String dayStart,
                         Reminders reminders, Notice completionNotice, Notice handoverNotice) {
-            this(enabled, workdays, skipHolidays, dayStart, reminders, completionNotice, handoverNotice, List.of());
+            this(enabled, workdays, skipHolidays, dayStart, reminders, completionNotice, handoverNotice, List.of(), null);
         }
 
         public LocalTime dayStartTime() {
@@ -97,7 +141,45 @@ public final class OnCallRoutineSettings {
         Notice c = notice(m.get("completion_notice"), d.completionNotice());
         Notice h = notice(m.get("handover_notice"), d.handoverNotice());
         List<String> templates = templatesOrNull(m.get("message_templates"), false);
-        return new Settings(enabled, workdays, skip, dayStart, r, c, h, templates == null ? List.of() : templates);
+        return new Settings(enabled, workdays, skip, dayStart, r, c, h, templates == null ? List.of() : templates,
+                lenientProblems(m.get("problems")));
+    }
+
+    /** Sorun ayarları esnek okuma: aralık dışı sayı → varsayılan. */
+    static ProblemRules lenientProblems(Object raw) {
+        if (!(raw instanceof Map<?, ?> pm)) return defaultProblems();
+        Sla ds = defaultSla();
+        Sla sla = ds;
+        if (pm.get("sla") instanceof Map<?, ?> sm) {
+            sla = new Sla(sm.get("enabled") instanceof Boolean b ? b : ds.enabled(),
+                    hoursOr(sm.get("high_hours"), ds.highHours()), hoursOr(sm.get("medium_hours"), ds.mediumHours()),
+                    hoursOr(sm.get("low_hours"), ds.lowHours()));
+        }
+        Recurring dr = defaultRecurring();
+        Recurring rec = dr;
+        if (pm.get("recurring") instanceof Map<?, ?> rm) {
+            rec = new Recurring(rm.get("enabled") instanceof Boolean b ? b : dr.enabled(),
+                    intIn(rm.get("count"), OnCallRoutineCodes.RECURRING_MIN_COUNT, OnCallRoutineCodes.RECURRING_MAX_COUNT, dr.count()),
+                    intIn(rm.get("days"), OnCallRoutineCodes.RECURRING_MIN_DAYS, OnCallRoutineCodes.RECURRING_MAX_DAYS, dr.days()));
+        }
+        return new ProblemRules(sla, rec);
+    }
+
+    private static int hoursOr(Object raw, int def) {
+        return intIn(raw, OnCallRoutineCodes.SLA_MIN_HOURS, OnCallRoutineCodes.SLA_MAX_HOURS, def);
+    }
+
+    /** Tam sayı ve [min, max] içinde → değer; değilse null. */
+    static Integer intOrNull(Object raw, int min, int max) {
+        if (!(raw instanceof Number n) || n.doubleValue() != Math.rint(n.doubleValue())) return null;
+        double d = n.doubleValue();
+        if (d < min || d > max) return null;
+        return (int) d;
+    }
+
+    private static int intIn(Object raw, int min, int max, int def) {
+        Integer v = intOrNull(raw, min, max);
+        return v == null ? def : v;
     }
 
     private static Notice notice(Object raw, Notice def) {
@@ -179,7 +261,82 @@ public final class OnCallRoutineSettings {
             }
             templates = parsed;
         }
-        return new Settings(enabled, workdays, skip, dayStart, r, c, h, templates);
+        ProblemRules problems = applyProblems(s.problems(), patch);
+        return new Settings(enabled, workdays, skip, dayStart, r, c, h, templates, problems);
+    }
+
+    /**
+     * Sorun ayarlarının kısmi uygulaması ({@code problems: {sla: {...}, recurring: {...}}}). Yalnız gönderilen alt anahtarlar
+     * değişir; saklananla aynı değer yeniden doğrulanmaz. Alan hataları {@code settings.problems.<grup>.<alan>}.
+     */
+    static ProblemRules applyProblems(ProblemRules stored, Map<?, ?> patch) {
+        ProblemRules p = stored == null ? defaultProblems() : stored;
+        if (!patch.containsKey("problems")) return p;
+        if (!(patch.get("problems") instanceof Map<?, ?> pm)) {
+            throw field("settings.problems", "Sorun ayarları bozuk gönderildi.", "The problem settings were sent broken.");
+        }
+        Sla sla = p.sla();
+        if (pm.containsKey("sla")) {
+            if (!(pm.get("sla") instanceof Map<?, ?> sm)) {
+                throw field("settings.problems.sla", "Çözüm süresi ayarı bozuk gönderildi.", "The resolution time setting was sent broken.");
+            }
+            boolean en = sm.containsKey("enabled") ? bool(sm.get("enabled"), "settings.problems.sla.enabled") : sla.enabled();
+            int high = hoursField(sm, "high_hours", sla.highHours());
+            int medium = hoursField(sm, "medium_hours", sla.mediumHours());
+            int low = hoursField(sm, "low_hours", sla.lowHours());
+            sla = new Sla(en, high, medium, low);
+        }
+        Recurring rec = p.recurring();
+        if (pm.containsKey("recurring")) {
+            if (!(pm.get("recurring") instanceof Map<?, ?> rm)) {
+                throw field("settings.problems.recurring", "Tekrarlayan sorun ayarı bozuk gönderildi.",
+                        "The recurring problem setting was sent broken.");
+            }
+            boolean en = rm.containsKey("enabled") ? bool(rm.get("enabled"), "settings.problems.recurring.enabled") : rec.enabled();
+            int count = rec.count();
+            if (rm.containsKey("count") && !sameInt(rm.get("count"), rec.count())) {
+                Integer v = intOrNull(rm.get("count"), OnCallRoutineCodes.RECURRING_MIN_COUNT, OnCallRoutineCodes.RECURRING_MAX_COUNT);
+                if (v == null) {
+                    throw field("settings.problems.recurring.count",
+                            "Sorun sayısı " + OnCallRoutineCodes.RECURRING_MIN_COUNT + " ile " + OnCallRoutineCodes.RECURRING_MAX_COUNT
+                                    + " arasında bir tam sayı olmalı.",
+                            "The problem count must be a whole number between " + OnCallRoutineCodes.RECURRING_MIN_COUNT + " and "
+                                    + OnCallRoutineCodes.RECURRING_MAX_COUNT + ".");
+                }
+                count = v;
+            }
+            int days = rec.days();
+            if (rm.containsKey("days") && !sameInt(rm.get("days"), rec.days())) {
+                Integer v = intOrNull(rm.get("days"), OnCallRoutineCodes.RECURRING_MIN_DAYS, OnCallRoutineCodes.RECURRING_MAX_DAYS);
+                if (v == null) {
+                    throw field("settings.problems.recurring.days",
+                            "Gün sayısı " + OnCallRoutineCodes.RECURRING_MIN_DAYS + " ile " + OnCallRoutineCodes.RECURRING_MAX_DAYS
+                                    + " arasında bir tam sayı olmalı.",
+                            "The number of days must be a whole number between " + OnCallRoutineCodes.RECURRING_MIN_DAYS + " and "
+                                    + OnCallRoutineCodes.RECURRING_MAX_DAYS + ".");
+                }
+                days = v;
+            }
+            rec = new Recurring(en, count, days);
+        }
+        return new ProblemRules(sla, rec);
+    }
+
+    private static boolean sameInt(Object raw, int stored) {
+        return raw instanceof Number n && n.doubleValue() == stored;
+    }
+
+    private static int hoursField(Map<?, ?> m, String key, int stored) {
+        if (!m.containsKey(key) || sameInt(m.get(key), stored)) return stored;
+        Integer v = intOrNull(m.get(key), OnCallRoutineCodes.SLA_MIN_HOURS, OnCallRoutineCodes.SLA_MAX_HOURS);
+        if (v == null) {
+            throw field("settings.problems.sla." + key,
+                    "Çözüm süresi " + OnCallRoutineCodes.SLA_MIN_HOURS + " ile " + OnCallRoutineCodes.SLA_MAX_HOURS
+                            + " saat arasında bir tam sayı olmalı.",
+                    "The resolution time must be a whole number of hours between " + OnCallRoutineCodes.SLA_MIN_HOURS + " and "
+                            + OnCallRoutineCodes.SLA_MAX_HOURS + ".");
+        }
+        return v;
     }
 
     /**
@@ -311,6 +468,25 @@ public final class OnCallRoutineSettings {
         m.put("completion_notice", noticeWire(s.completionNotice()));
         m.put("handover_notice", noticeWire(s.handoverNotice()));
         if (!s.messageTemplates().isEmpty()) m.put("message_templates", new ArrayList<>(s.messageTemplates()));
+        m.put("problems", problemsWire(s.problems()));
+        return m;
+    }
+
+    /** Sorun ayarlarının tel biçimi (yanıtta HER ZAMAN — ön yüz varsayılanları buradan okur). */
+    public static Map<String, Object> problemsWire(ProblemRules p) {
+        ProblemRules r = p == null ? defaultProblems() : p;
+        Map<String, Object> sla = new LinkedHashMap<>();
+        sla.put("enabled", r.sla().enabled());
+        sla.put("high_hours", r.sla().highHours());
+        sla.put("medium_hours", r.sla().mediumHours());
+        sla.put("low_hours", r.sla().lowHours());
+        Map<String, Object> rec = new LinkedHashMap<>();
+        rec.put("enabled", r.recurring().enabled());
+        rec.put("count", r.recurring().count());
+        rec.put("days", r.recurring().days());
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("sla", sla);
+        m.put("recurring", rec);
         return m;
     }
 
@@ -323,7 +499,10 @@ public final class OnCallRoutineSettings {
         return m;
     }
 
+    /** Saklanan belge: sorun ayarları varsayılansa YAZILMAZ (paket B öncesi belgeler aynı kalır). */
     public static String toJson(Settings s) {
-        return JSON.writeValueAsString(toWire(s));
+        Map<String, Object> m = toWire(s);
+        if (defaultProblems().equals(s.problems())) m.remove("problems");
+        return JSON.writeValueAsString(m);
     }
 }

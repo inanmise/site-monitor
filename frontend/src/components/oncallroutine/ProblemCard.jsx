@@ -23,6 +23,8 @@ import NotifyDialog, { ExternalBadge } from './share/NotifyDialog.jsx'
 import ProblemAssignee from './share/ProblemAssignee.jsx'
 import ProblemComments from './share/ProblemComments.jsx'
 import { hourText, notifiedRows } from './share/shareModel.js'
+import { LinkChip, ProblemLinkButton, RecurringNote, SlaBadge } from './ProblemManagement.jsx'
+import { recurringText } from './problemMgmtModel.js'
 
 /** Çözüm notu üst sınırı (sunucu: ≤ 2000). */
 export const RESOLUTION_NOTE_MAX = 2000
@@ -294,6 +296,7 @@ export default function ProblemCard({ teamId, teamName, problem, canWork = false
   const sevLabelId = `${baseId}-sev`
   const anyBusy = busy != null
   const notified = notifiedRows(problem)
+  const recurringNote = !!recurringText(t, problem.recurring)
   const shareLabel = [problem.task_title || t('or.prob.generalLabel'), note.trim().slice(0, 160)].filter(Boolean).join(' — ')
 
   return (
@@ -311,6 +314,7 @@ export default function ProblemCard({ teamId, teamName, problem, canWork = false
           </Badge>
         )}
         {age && <span className="text-xs text-muted-foreground tabular-nums" data-slot="or-problem-age">{age}</span>}
+        {!resolved && problem.sla && <SlaBadge sla={problem.sla} />}
         {problem.day && (
           <span className="text-xs text-muted-foreground tabular-nums">{t('or.prob.foundOn', shortDate(problem.day, true))}</span>
         )}
@@ -347,8 +351,19 @@ export default function ProblemCard({ teamId, teamName, problem, canWork = false
 
       <ProblemImages problem={problem} canWork={editable} onChange={(p) => cbRef.current.onChange(p)} />
 
-      {problem.incident && (
-        <div className="flex min-w-0 flex-wrap items-center gap-2"><IncidentChip incident={problem.incident} /></div>
+      {recurringNote && (
+        <RecurringNote recurring={problem.recurring} hasIncident={!!problem.incident}
+          action={editable && mode == null && !problem.incident ? (
+            <ProblemIncidentButton teamId={teamId} teamName={teamName} problem={problem} disabled={anyBusy}
+              onChange={(p) => cbRef.current.onChange(p)} />
+          ) : null} />
+      )}
+
+      {(problem.incident || problem.link) && (
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {problem.incident && <IncidentChip incident={problem.incident} />}
+          {problem.link && <LinkChip link={problem.link} />}
+        </div>
       )}
 
       {Number(problem.my_unseen) > 0 && (
@@ -462,7 +477,8 @@ export default function ProblemCard({ teamId, teamName, problem, canWork = false
                 <BellRing aria-hidden="true" />{t('or.share.notify')}
               </Button>
             )}
-            {!problem.incident && (
+            <ProblemLinkButton teamId={teamId} problem={problem} disabled={anyBusy} onChange={(p) => cbRef.current.onChange(p)} />
+            {!problem.incident && !recurringNote && (
               <ProblemIncidentButton teamId={teamId} teamName={teamName} problem={problem} disabled={anyBusy}
                 onChange={(p) => cbRef.current.onChange(p)} />
             )}

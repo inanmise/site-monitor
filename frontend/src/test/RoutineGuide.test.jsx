@@ -14,7 +14,7 @@ import { readJavaMain } from './helpers/javaTable.js'
  * "Nöbet rutini nasıl yapılır?" rehberi (2026-12-02).
  *  - Sayfa her açıldığında KAPALI (kullanıcı kararı 2026-12-03): tek satırlık "Rehberi göster" açar, × kapatır; durum
  *    saklanmaz (açıp sayfadan çıkan kişi bir sonraki açılışta yine kapalı görür).
- *  - 9 bölüm (2026-12-02: "Kişiye bildir" eklendi); her maddenin TR + EN metni var, sözlükte artık madde yok.
+ *  - 11 bölüm (2026-12-02: "Kişiye bildir"; 2026-12-11: "Görev kalitesi" ve "Sorun yönetimi" eklendi); her maddenin TR + EN metni var, sözlükte artık madde yok.
  *  - Metindeki sayılar KODDAN: düzenleme penceresi, atlama nedeni sınırları (sunucuya bağlı ön yüz sabitleri), varsayılan
  *    hatırlatma saatleri ve gün kapanış saati (Java kaynağından), haftalık / aylık kapanış kuralı.
  */
@@ -44,11 +44,11 @@ describe('açık / kapalı', () => {
     expect($$('or-guide-section')).toHaveLength(0)
   })
 
-  it('göster → açılır; 9 bölüm; ilk bölüm açık, diğerleri kapalı', () => {
+  it('göster → açılır; 11 bölüm; ilk bölüm açık, diğerleri kapalı', () => {
     renderOpen()
     expect($('or-guide').dataset.open).toBe('true')
     expect($$('or-guide-section').map((s) => s.dataset.section)).toEqual(GUIDE_SECTIONS.map((s) => s.id))
-    expect(GUIDE_SECTIONS).toHaveLength(10)
+    expect(GUIDE_SECTIONS).toHaveLength(11)
     expect($$('or-guide-trigger').map((b) => b.getAttribute('aria-expanded'))).toEqual(
       GUIDE_SECTIONS.map((_, i) => (i === 0 ? 'true' : 'false')))
     expect(screen.getByText(TR['or.guide.s.who.1'])).toBeInTheDocument()
@@ -133,6 +133,22 @@ describe('metin', () => {
     for (const dict of [TR, EN]) {
       expect(dict['or.guide.s.daily.6']).toContain(hm)
       expect(dict['or.tpl.freqHint.DAILY']).toContain(hm)
+    }
+  })
+
+  it('sorun yönetimi: varsayılan çözüm süreleri, tekrar eşiği ve bildirim penceresi Java kaynağıyla aynı', () => {
+    const codes = readJavaMain('service/oncallroutine/OnCallRoutineCodes.java')
+    const num = (name) => {
+      const m = codes.match(new RegExp(`\\b${name}\\s*=\\s*(\\d+)`))
+      expect(m, name).not.toBeNull()
+      return m[1]
+    }
+    for (const dict of [TR, EN]) {
+      const s1 = dict['or.guide.s.problems.1']
+      for (const n of [num('SLA_DEFAULT_HIGH_HOURS'), num('SLA_DEFAULT_MEDIUM_HOURS'), num('SLA_DEFAULT_LOW_HOURS')]) expect(s1).toContain(n)
+      expect(dict['or.guide.s.problems.2']).toContain(num('SLA_NOTICE_WINDOW_HOURS'))
+      expect(dict['or.guide.s.problems.3']).toContain(num('RECURRING_DEFAULT_COUNT'))
+      expect(dict['or.guide.s.problems.3']).toContain(num('RECURRING_DEFAULT_DAYS'))
     }
   })
 

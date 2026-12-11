@@ -128,6 +128,20 @@ public class NocMonitorDirectory {
         return load(t, inv::get, "", new Object[0]);
     }
 
+    /**
+     * Ad ya da hedef içinde geçen izlemeler (2026-12-11, nöbet rutini sorun bağı seçicisi): {@code likeLower} çağıranın
+     * hazırladığı küçük harf LIKE kalıbı ({@code !} kaçışlı), en yeni önce, en çok {@code limit}. Satır içeriği {@link #find}
+     * ile aynı; görünürlük süzmesi çağıranın.
+     */
+    public List<Row> search(NocType t, String likeLower, int limit) {
+        String nameCol = t == NocType.SSL ? "domain" : "name";
+        String key = keyColumn(t);
+        String where = " AND (LOWER(" + nameCol + ") LIKE ? ESCAPE '!' OR LOWER(" + key + ") LIKE ? ESCAPE '!') "
+                + "ORDER BY id DESC LIMIT ?";
+        Map<String, Inv> inv = needsInventory(t) ? liveInventory() : Map.of();
+        return load(t, inv::get, where, new Object[]{likeLower, likeLower, Math.max(1, limit)});
+    }
+
     // ── Tekil okuma ──────────────────────────────────────────────────────────
 
     /** Tek izleme (yoksa null) — envanterden yalnız o satırın alan adı okunur. */

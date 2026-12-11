@@ -32,6 +32,7 @@ const SMTP_KEYS = {
   ONCALL_ROUTINE_PROBLEM_RESOLVED: 'logtrig.ONCALL_ROUTINE_PROBLEM_RESOLVED',
   ONCALL_ROUTINE_PROBLEM_REPLY: 'logtrig.ONCALL_ROUTINE_PROBLEM_REPLY',
   ONCALL_ROUTINE_PROBLEM_ASSIGNED: 'logtrig.ONCALL_ROUTINE_PROBLEM_ASSIGNED',
+  ONCALL_ROUTINE_SLA: 'logtrig.ONCALL_ROUTINE_SLA',   // paket B (2026-12-11): sorun çözüm süresi aşıldı
   // Kişi yaşam döngüsü (Y2, 2026-12-03): AD eşitlemesi bildirimi, paylaşım süresi hatırlatması, test postaları
   AD_ACCOUNT_SYNC: 'logtrig.AD_ACCOUNT_SYNC',
   TEAM_ACCESS_EXPIRY: 'logtrig.TEAM_ACCESS_EXPIRY',
@@ -66,6 +67,7 @@ const PUSH_KEYS = {
   ONCALL_ROUTINE_PROBLEM_RESOLVED: 'userpush.trigger.ONCALL_ROUTINE_PROBLEM_RESOLVED',
   ONCALL_ROUTINE_PROBLEM_REPLY: 'userpush.trigger.ONCALL_ROUTINE_PROBLEM_REPLY',
   ONCALL_ROUTINE_PROBLEM_ASSIGNED: 'userpush.trigger.ONCALL_ROUTINE_PROBLEM_ASSIGNED',
+  ONCALL_ROUTINE_SLA: 'userpush.trigger.ONCALL_ROUTINE_SLA',
 }
 
 /** Her iki günlükte de aynı anlamdaki tetikleyiciler. */

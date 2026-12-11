@@ -131,6 +131,12 @@ public class OnCallRoutineController {
     private AppSettingsService appSettings;
     @Autowired(required = false)
     private SystemMaintenanceService maintenance;
+    /** Sorun ↔ izleme / alarm bağı (2026-12-11, paket B) — yoksa bağ uçları 503. */
+    @Autowired(required = false)
+    private com.sitemonitor.service.oncallroutine.OnCallRoutineProblemLinks problemLinks;
+    /** 7/24 operatörü tüm alarmları okur (Alarm Geçmişi kuralı). */
+    @Autowired(required = false)
+    private com.sitemonitor.service.noc.NocCallLogService nocCallLog;
     /** "Kişiye bildir" (2026-12-02): gelen kutusu sayısı, çözüldü bildirimi — yoksa (dilim testleri) atlanır. */
     @Autowired(required = false)
     private OnCallRoutineShareService shares;
@@ -224,7 +230,34 @@ public class OnCallRoutineController {
         BiPredicate<Long, Long> incidentReadable = (team, by) -> incidentView
                 && IncidentController.canReadIncident(session, team, by);
         return new Perms(work, edit, SessionScope.canManage(session, t), SessionScope.isMemberOf(session, t),
-                userId(session), incidentReadable);
+                userId(session), incidentReadable, linkViewer(session));
+    }
+
+    /**
+     * Sorun bağı görünürlüğü (2026-12-11, paket B): izleme = {@code monitoring.read/view} + izlemenin etkin takımı ya da
+     * envanter UG takımı {@code canViewMonitoring}; alarm = {@code alerts.read/view} + (global görüntüleyici / 7/24 operatörü
+     * ya da sahip takımlardan biri görüş + paylaşım kapsamında) — Alarm Geçmişi okuma kuralı.
+     */
+    com.sitemonitor.service.oncallroutine.OnCallRoutineProblemLinks.Viewer linkViewer(HttpSession session) {
+        boolean monRead = permissionService.allows(session, "monitoring.read", "view");
+        boolean alertRead = permissionService.allows(session, "alerts.read", "view");
+        boolean seesAllAlerts = SessionScope.isGlobalViewer(session) || (nocCallLog != null && nocCallLog.seesAllAlerts(session));
+        List<Long> alertScope = SessionScope.viewTeamIdsWithGrants(session);
+        return new com.sitemonitor.service.oncallroutine.OnCallRoutineProblemLinks.Viewer() {
+            @Override
+            public boolean monitor(Long teamId, Long ugTeamId) {
+                if (!monRead) return false;
+                return SessionScope.canViewMonitoring(session, teamId)
+                        || (ugTeamId != null && SessionScope.canViewMonitoring(session, ugTeamId));
+            }
+
+            @Override
+            public boolean alert(Set<Long> owners) {
+                if (!alertRead) return false;
+                if (seesAllAlerts) return true;
+                return com.sitemonitor.service.AlertOwnership.ownedByAny(owners, alertScope);
+            }
+        };
     }
 
     /** Okuma kapısı: izin → kapsam (404) → modül (403) → bağlam. */
@@ -1242,6 +1275,81 @@ public class OnCallRoutineController {
                         "incident_id", incidentId));
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("problem", svc.problemWire(pc.c(), pc.p(), updated));
+        return ok(data);
+    }
+
+    /**
+     * Sorunu bir izlemeye ya da alarma bağla / bağı kaldır (2026-12-11, paket B). Gövde {@code {version, link: {kind:
+     * "MONITOR"|"ALERT", type, id} | null}}. Bağlanacak kayıt okuyanın GÖREBİLDİĞİ bir kayıt olmalı (değilse 400 {@code link};
+     * görünmeyen kaydın varlığı söylenmez).
+     */
+    @PutMapping("/problems/{id}/link")
+    public ResponseEntity<Map<String, Object>> linkProblem(@PathVariable Long id, @RequestBody Map<String, Object> body,
+                                                           HttpSession session, HttpServletRequest request) {
+        ProblemCtx pc = problemCtx(id, session, true);
+        if (problemLinks == null) throw new IllegalStateException("Sorun bağı bileşeni yok");
+        int version = intField(body.get("version"), "version", true);
+        String kind = null;
+        String type = null;
+        Long refId = null;
+        Object raw = body.get("link");
+        if (raw != null) {
+            if (!(raw instanceof Map<?, ?> lm)) {
+                throw OnCallRoutineErrors.field("link", "Bağ bozuk gönderildi.", "The link was sent broken.");
+            }
+            Object k = lm.get("kind");
+            kind = k instanceof String ks ? ks.trim().toUpperCase(Locale.ROOT) : null;
+            if (!OnCallRoutineCodes.LINK_KINDS.contains(kind)) {
+                throw OnCallRoutineErrors.field("link", "Bağ türü MONITOR ya da ALERT olmalı.", "The link kind must be MONITOR or ALERT.");
+            }
+            refId = longField(lm.get("id"), "link");
+            if (refId == null || refId <= 0) {
+                throw OnCallRoutineErrors.field("link", "Bağlanacak kaydın kimliği gönderilmeli.", "The id of the record to link must be sent.");
+            }
+            com.sitemonitor.service.noc.NocType t = null;
+            if (OnCallRoutineCodes.LINK_MONITOR.equals(kind)) {
+                t = com.sitemonitor.service.noc.NocType.parse(lm.get("type") instanceof String ts ? ts : null);
+                if (t == null) {
+                    throw OnCallRoutineErrors.field("link", "İzleme türü tanınmadı.", "The monitor type was not recognised.");
+                }
+                type = t.name();
+            }
+            if (problemLinks.resolveVisible(kind, t, refId, pc.p().links()) == null) {
+                throw OnCallRoutineErrors.field("link",
+                        "Bu kayıt bulunamadı ya da görme yetkiniz yok. Listeden görebildiğiniz bir kaydı seçin.",
+                        "This record was not found or you can't see it. Pick a record you can see from the list.");
+            }
+        }
+        ProblemRow updated = svc.linkTarget(pc.pr(), version, kind, type, refId, actor(session), pc.c(), pc.p());
+        auditService.recordAction(OnCallRoutineCodes.AUDIT_PROBLEM_LINK, session, request, "TEAM",
+                String.valueOf(pc.c().teamId()), AuditDetail.of("team_id", pc.c().teamId(), "problem_id", pc.pr().id(),
+                        "link_kind", kind, "link_type", type, "link_id", refId));
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("problem", svc.problemWire(pc.c(), pc.p(), updated));
+        return ok(data);
+    }
+
+    /**
+     * Bağ seçicisi araması (2026-12-11, paket B): {@code kind=monitor|alert}, {@code q} (izlemede en az 2 karakter; alarmda
+     * {@code #id} de olur). Yalnız okuyanın GÖREBİLDİĞİ kayıtlar, en çok {@link OnCallRoutineCodes#LINK_SEARCH_MAX}.
+     */
+    @GetMapping("/teams/{teamId}/link-search")
+    public ResponseEntity<Map<String, Object>> linkSearch(@PathVariable Long teamId, @RequestParam(required = false) String kind,
+                                                          @RequestParam(required = false) String q, HttpSession session) {
+        TeamCtx c = readable(teamId, session);
+        Perms p = perms(session, c);
+        requireWork(c, p);
+        if (problemLinks == null) throw new IllegalStateException("Sorun bağı bileşeni yok");
+        String k = kind == null ? "" : kind.trim().toUpperCase(Locale.ROOT);
+        if (!OnCallRoutineCodes.LINK_KINDS.contains(k)) {
+            throw OnCallRoutineErrors.field("kind", "Arama türü monitor ya da alert olmalı.", "The search kind must be monitor or alert.");
+        }
+        if (q != null && q.length() > 4 * com.sitemonitor.service.oncallroutine.OnCallRoutineProblemLinks.SEARCH_MAX_CHARS) {
+            throw OnCallRoutineErrors.field("q", "Arama metni çok uzun.", "The search text is too long.");
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("items", problemLinks.search(k, q, p.links(), svc.now()));
+        data.put("max", OnCallRoutineCodes.LINK_SEARCH_MAX);
         return ok(data);
     }
 

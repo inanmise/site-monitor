@@ -650,7 +650,24 @@ public class OnCallRoutineStore {
                              String severity, String status, String note, String resolutionNote, Long incidentRecordId,
                              Long createdById, String createdByName, String createdAt, String updatedByName, String updatedAt,
                              Long resolvedById, String resolvedByName, String resolvedAt, String resolvedDay, int version,
-                             Long assigneeId, String assigneeName) {
+                             Long assigneeId, String assigneeName, String reopenedAt, String linkKind, String linkType,
+                             Long linkRefId) {
+        /** Paket B sütunları olmadan (yeniden açılış + izleme / alarm bağı yok). */
+        public ProblemRow(Long id, Long teamId, String day, Long itemId, String taskId, String taskTitle, String sectionTitle,
+                          String severity, String status, String note, String resolutionNote, Long incidentRecordId,
+                          Long createdById, String createdByName, String createdAt, String updatedByName, String updatedAt,
+                          Long resolvedById, String resolvedByName, String resolvedAt, String resolvedDay, int version,
+                          Long assigneeId, String assigneeName) {
+            this(id, teamId, day, itemId, taskId, taskTitle, sectionTitle, severity, status, note, resolutionNote,
+                    incidentRecordId, createdById, createdByName, createdAt, updatedByName, updatedAt, resolvedById,
+                    resolvedByName, resolvedAt, resolvedDay, version, assigneeId, assigneeName, null, null, null, null);
+        }
+
+        /** Çözüm süresinin başladığı an: son yeniden açılış, yoksa açılış. */
+        public String spellStart() {
+            return reopenedAt != null && !reopenedAt.isBlank() ? reopenedAt : createdAt;
+        }
+
         /** Sorumlu sütunları olmadan (eski çağıranlar / testler). */
         public ProblemRow(Long id, Long teamId, String day, Long itemId, String taskId, String taskTitle, String sectionTitle,
                           String severity, String status, String note, String resolutionNote, Long incidentRecordId,
@@ -658,13 +675,14 @@ public class OnCallRoutineStore {
                           Long resolvedById, String resolvedByName, String resolvedAt, String resolvedDay, int version) {
             this(id, teamId, day, itemId, taskId, taskTitle, sectionTitle, severity, status, note, resolutionNote,
                     incidentRecordId, createdById, createdByName, createdAt, updatedByName, updatedAt, resolvedById,
-                    resolvedByName, resolvedAt, resolvedDay, version, null, null);
+                    resolvedByName, resolvedAt, resolvedDay, version, null, null, null, null, null, null);
         }
     }
 
     private static final String PROBLEM_COLS = "id, team_id, routine_day, item_id, task_id, task_title, section_title, severity, "
             + "status, note, resolution_note, incident_record_id, created_by_id, created_by_name, created_at, updated_by_name, "
-            + "updated_at, resolved_by_id, resolved_by_name, resolved_at, resolved_day, version, assignee_id, assignee_name";
+            + "updated_at, resolved_by_id, resolved_by_name, resolved_at, resolved_day, version, assignee_id, assignee_name, "
+            + "reopened_at, link_kind, link_type, link_ref_id";
 
     private static final RowMapper<ProblemRow> PROBLEM = (rs, n) -> new ProblemRow(lng(rs, "id"), lng(rs, "team_id"),
             rs.getString("routine_day"), lng(rs, "item_id"), rs.getString("task_id"), rs.getString("task_title"),
@@ -672,7 +690,8 @@ public class OnCallRoutineStore {
             rs.getString("resolution_note"), lng(rs, "incident_record_id"), lng(rs, "created_by_id"),
             rs.getString("created_by_name"), rs.getString("created_at"), rs.getString("updated_by_name"),
             rs.getString("updated_at"), lng(rs, "resolved_by_id"), rs.getString("resolved_by_name"), rs.getString("resolved_at"),
-            rs.getString("resolved_day"), num(rs, "version"), lng(rs, "assignee_id"), rs.getString("assignee_name"));
+            rs.getString("resolved_day"), num(rs, "version"), lng(rs, "assignee_id"), rs.getString("assignee_name"),
+            rs.getString("reopened_at"), rs.getString("link_kind"), rs.getString("link_type"), lng(rs, "link_ref_id"));
 
     public Long insertProblem(Long teamId, String day, Long itemId, String taskId, String taskTitle, String sectionTitle,
                               String severity, String note, Long byId, String byName, String at) {
@@ -771,6 +790,61 @@ public class OnCallRoutineStore {
                 + "updated_by_name = ?, updated_at = ?, resolved_by_id = ?, resolved_by_name = ?, resolved_at = ?, resolved_day = ?, "
                 + "version = version + 1 WHERE id = ? AND version = ?", severity, note, status, resolutionNote, fit(byName, 200),
                 at, resolvedById, fit(resolvedByName, 200), resolvedAt, resolvedDay, id, expectedVersion);
+    }
+
+    /**
+     * Durum güncellemesi + yeniden açılış damgası (2026-12-11, paket B): {@code reopenedAt} yalnız RESOLVED → OPEN geçişinde
+     * verilir (null = sütun değişmez). Sürüm CAS'ı.
+     */
+    public int updateProblem(Long id, int expectedVersion, String severity, String note, String status, String resolutionNote,
+                             String byName, String at, Long resolvedById, String resolvedByName, String resolvedAt,
+                             String resolvedDay, String reopenedAt) {
+        if (reopenedAt == null) {
+            return updateProblem(id, expectedVersion, severity, note, status, resolutionNote, byName, at, resolvedById,
+                    resolvedByName, resolvedAt, resolvedDay);
+        }
+        return jdbc.update("UPDATE oncall_routine_problems SET severity = ?, note = ?, status = ?, resolution_note = ?, "
+                + "updated_by_name = ?, updated_at = ?, resolved_by_id = ?, resolved_by_name = ?, resolved_at = ?, resolved_day = ?, "
+                + "reopened_at = ?, version = version + 1 WHERE id = ? AND version = ?", severity, note, status, resolutionNote,
+                fit(byName, 200), at, resolvedById, fit(resolvedByName, 200), resolvedAt, resolvedDay, reopenedAt, id,
+                expectedVersion);
+    }
+
+    /** İzleme / alarm bağı (2026-12-11, paket B): sürüm CAS'ı; {@code kind} null = bağı kaldır. */
+    public int linkTarget(Long id, int expectedVersion, String kind, String type, Long refId, String byName, String at) {
+        return jdbc.update("UPDATE oncall_routine_problems SET link_kind = ?, link_type = ?, link_ref_id = ?, updated_by_name = ?, "
+                + "updated_at = ?, version = version + 1 WHERE id = ? AND version = ?", kind, type, refId, fit(byName, 200), at,
+                id, expectedVersion);
+    }
+
+    /**
+     * Çözüm süresi taraması (paket B): verilen takımların açık sorunları, en eski açılış önce, en çok {@code limit} satır
+     * (sınırlı — tur başına tavan).
+     */
+    public List<ProblemRow> openProblemsOfTeams(Collection<Long> teamIds, int limit) {
+        if (teamIds == null || teamIds.isEmpty()) return List.of();
+        List<Object> args = new ArrayList<>(teamIds);
+        args.add(limit);
+        return jdbc.query("SELECT " + PROBLEM_COLS + " FROM oncall_routine_problems WHERE status = 'OPEN' AND team_id IN ("
+                + marks(teamIds.size()) + ") ORDER BY COALESCE(reopened_at, created_at), id LIMIT ?", PROBLEM, args.toArray());
+    }
+
+    /**
+     * Tekrarlayan sorun (paket B): görev → {@code routine_day >= fromDay} olan sorun sayısı (açık + çözülmüş; tek gruplu
+     * sorgu, kart başına sorgu yok).
+     */
+    public Map<String, Integer> problemCountsByTask(Long teamId, Collection<String> taskIds, String fromDay) {
+        Map<String, Integer> out = new HashMap<>();
+        if (teamId == null || taskIds == null || taskIds.isEmpty()) return out;
+        List<Object> args = new ArrayList<>();
+        args.add(teamId);
+        args.add(fromDay);
+        args.addAll(taskIds);
+        jdbc.query("SELECT task_id, COUNT(*) AS n FROM oncall_routine_problems WHERE team_id = ? AND routine_day >= ? "
+                + "AND task_id IN (" + marks(taskIds.size()) + ") GROUP BY task_id", (ResultSet rs) -> {
+                    out.put(rs.getString("task_id"), rs.getInt("n"));
+                }, args.toArray());
+        return out;
     }
 
     public int linkIncident(Long id, int expectedVersion, Long incidentId, String byName, String at) {
@@ -1112,6 +1186,23 @@ public class OnCallRoutineStore {
 
     private static final String NOTICE_COLS = "id, team_id, kind, ref_key, status, reason, recipient_user_id, mail_status, "
             + "push_status, push_count, attempts, claimed_at, claimed_by, finished_at, mail_log_id, created_at";
+
+    /**
+     * Çözüm süresi taraması (2026-12-11, paket B): verilen anahtarlardan HANGİLERİNE karar verilmiş — {@code kind|ref} kümesi.
+     * Tek sorgu (aday başına sorgu yok).
+     */
+    public java.util.Set<String> decidedNoticeKeys(Collection<Long> teamIds, Collection<String> kinds, Collection<String> refs) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        if (teamIds == null || teamIds.isEmpty() || kinds == null || kinds.isEmpty() || refs == null || refs.isEmpty()) return out;
+        List<Object> args = new ArrayList<>(teamIds);
+        args.addAll(kinds);
+        args.addAll(refs);
+        jdbc.query("SELECT kind, ref_key FROM oncall_routine_notices WHERE team_id IN (" + marks(teamIds.size()) + ") AND kind IN ("
+                + marks(kinds.size()) + ") AND ref_key IN (" + marks(refs.size()) + ")", (ResultSet rs) -> {
+                    out.add(rs.getString(1) + "|" + rs.getString(2));
+                }, args.toArray());
+        return out;
+    }
 
     public NoticeRow notice(Long teamId, String kind, String ref) {
         List<NoticeRow> l = jdbc.query("SELECT " + NOTICE_COLS + " FROM oncall_routine_notices WHERE team_id = ? AND kind = ? "

@@ -96,4 +96,41 @@ class OnCallRoutineSettingsTest {
         assertThat(s.completionNotice().push()).isTrue();
         assertThat(s.dayStartTime().getHour()).isEqualTo(9);
     }
+
+    @Test
+    @DisplayName("sorun ayarları (paket B): varsayılan kapalı + 4/24/72 sa + 3 sorun / 30 gün; kısmi; sınırlar; varsayılan JSON'a yazılmaz")
+    void problemRules() {
+        Settings d = OnCallRoutineSettings.defaults();
+        assertThat(d.problems().sla().enabled()).isFalse();
+        assertThat(d.problems().sla().hoursFor("HIGH")).isEqualTo(4);
+        assertThat(d.problems().sla().hoursFor("MEDIUM")).isEqualTo(24);
+        assertThat(d.problems().sla().hoursFor("LOW")).isEqualTo(72);
+        assertThat(d.problems().recurring().enabled()).isFalse();
+        assertThat(d.problems().recurring().count()).isEqualTo(3);
+        assertThat(d.problems().recurring().days()).isEqualTo(30);
+        assertThat(OnCallRoutineSettings.toJson(d)).doesNotContain("problems");
+
+        Settings s = OnCallRoutineSettings.apply(d, Map.of("problems", Map.of("sla", Map.of("enabled", true, "high_hours", 2))));
+        assertThat(s.problems().sla().enabled()).isTrue();
+        assertThat(s.problems().sla().highHours()).isEqualTo(2);
+        assertThat(s.problems().sla().mediumHours()).isEqualTo(24);
+        assertThat(s.problems().recurring()).isEqualTo(d.problems().recurring());
+        assertThat(OnCallRoutineSettings.read(OnCallRoutineSettings.toJson(s))).isEqualTo(s);
+
+        assertThatThrownBy(() -> OnCallRoutineSettings.apply(d, Map.of("problems", Map.of("sla", Map.of("low_hours", 721)))))
+                .satisfies(e -> assertThat(fieldOf(e)).isEqualTo("settings.problems.sla.low_hours"));
+        assertThatThrownBy(() -> OnCallRoutineSettings.apply(d, Map.of("problems", Map.of("sla", Map.of("high_hours", 0)))))
+                .satisfies(e -> assertThat(fieldOf(e)).isEqualTo("settings.problems.sla.high_hours"));
+        assertThatThrownBy(() -> OnCallRoutineSettings.apply(d, Map.of("problems", Map.of("recurring", Map.of("count", 11)))))
+                .satisfies(e -> assertThat(fieldOf(e)).isEqualTo("settings.problems.recurring.count"));
+        assertThatThrownBy(() -> OnCallRoutineSettings.apply(d, Map.of("problems", Map.of("recurring", Map.of("days", 6)))))
+                .satisfies(e -> assertThat(fieldOf(e)).isEqualTo("settings.problems.recurring.days"));
+
+        // esnek okuma: bozuk değer varsayılana döner, ayar düşmez
+        Settings lenient = OnCallRoutineSettings.read("{\"problems\":{\"sla\":{\"enabled\":true,\"high_hours\":9999},"
+                + "\"recurring\":{\"enabled\":true,\"count\":\"x\"}}}");
+        assertThat(lenient.problems().sla().enabled()).isTrue();
+        assertThat(lenient.problems().sla().highHours()).isEqualTo(4);
+        assertThat(lenient.problems().recurring().count()).isEqualTo(3);
+    }
 }

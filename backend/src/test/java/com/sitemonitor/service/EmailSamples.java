@@ -324,6 +324,21 @@ final class EmailSamples {
         add("oncall-routine-handover-tr", "reminder", com.sitemonitor.service.mail.OnCallRoutineMail.handoverSubject(team, from, to, false),
                 hoTr.html(), hoTr.text(), "ok");
         oncallRoutineShare(team, person);
+        oncallRoutineSla(team, person);
+    }
+
+    /** Sorun çözüm süresinin iki katı aşıldı (2026-12-11, paket B): yöneticiye e-posta (TR + EN), uzun adlar ve not. */
+    private void oncallRoutineSla(String team, String person) {
+        var info = new com.sitemonitor.service.mail.OnCallRoutineSlaMail.Info(team, 7L, 901L, "HIGH",
+                "Ödeme ağ geçidi sağlık ekranı ve kart işlemleri zaman aşımı oranı kontrolü (gün içinde iki kez)",
+                "Kart işlemlerinde zaman aşımı oranı %3 — ilgili ekip arandı, 14:00'te tekrar bakılacak. " + TR,
+                java.time.Instant.parse("2026-11-26T06:30:00Z"), 4, java.time.Instant.parse("2026-11-26T15:10:00Z"), person, BASE);
+        var tr = com.sitemonitor.service.mail.OnCallRoutineSlaMail.managerMail(info, false);
+        add("oncall-routine-sla-tr", "reminder", com.sitemonitor.service.mail.OnCallRoutineSlaMail.managerSubject(info, false),
+                tr.html(), tr.text(), "warn");
+        var en = com.sitemonitor.service.mail.OnCallRoutineSlaMail.managerMail(info, true);
+        add("oncall-routine-sla-en", "reminder", com.sitemonitor.service.mail.OnCallRoutineSlaMail.managerSubject(info, true),
+                en.html(), en.text(), "warn");
     }
 
     /**
