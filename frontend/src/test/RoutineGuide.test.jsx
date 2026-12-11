@@ -48,7 +48,7 @@ describe('açık / kapalı', () => {
     renderOpen()
     expect($('or-guide').dataset.open).toBe('true')
     expect($$('or-guide-section').map((s) => s.dataset.section)).toEqual(GUIDE_SECTIONS.map((s) => s.id))
-    expect(GUIDE_SECTIONS).toHaveLength(9)
+    expect(GUIDE_SECTIONS).toHaveLength(10)
     expect($$('or-guide-trigger').map((b) => b.getAttribute('aria-expanded'))).toEqual(
       GUIDE_SECTIONS.map((_, i) => (i === 0 ? 'true' : 'false')))
     expect(screen.getByText(TR['or.guide.s.who.1'])).toBeInTheDocument()

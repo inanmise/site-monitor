@@ -2001,6 +2001,19 @@ export const api = {
       signals: (teamId, { fresh = false, signal } = {}) => read(`${team(teamId)}/signals${fresh ? '?fresh=1' : ''}`, { signal }),
       setItemState: (teamId, body) => write(`${team(teamId)}/items/state`, 'POST', body),
       bulkItemState: (teamId, body) => write(`${team(teamId)}/items/bulk-state`, 'POST', body),
+      // Paket A (2026-12-11): alt adım, dört göz onayı, kanıt görseli. Eski sunucu → 404 / 405.
+      setItemStep: (teamId, body) => write(`${team(teamId)}/items/step`, 'POST', body),
+      approveItem: (teamId, body) => write(`${team(teamId)}/items/approve`, 'POST', body),
+      uploadItemImage: (teamId, file, ref = {}) => {
+        const form = new FormData()
+        form.append('file', file)
+        for (const k of ['date', 'task_id', 'period_kind', 'period_key']) if (ref[k] != null) form.append(k, String(ref[k]))
+        return request(`${team(teamId)}/items/images`, { method: 'POST', body: form, withStatus: true })
+      },
+      deleteItemImage: (teamId, itemId, imageId, date) =>
+        write(`${team(teamId)}/items/${encodeURIComponent(itemId)}/images/${encodeURIComponent(imageId)}${qs({ date })}`, 'DELETE'),
+      itemImageUrl: (teamId, itemId, imageId) =>
+        `${BASE}${team(teamId)}/items/${encodeURIComponent(itemId)}/images/${encodeURIComponent(imageId)}`,
       saveItemNote: (teamId, body) => write(`${team(teamId)}/items/note`, 'PUT', body),
       createProblem: (teamId, body) => write(`${team(teamId)}/problems`, 'POST', body),
       updateProblem: (id, body) => write(`${base}/problems/${encodeURIComponent(id)}`, 'PATCH', body),

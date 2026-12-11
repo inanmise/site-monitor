@@ -22,6 +22,9 @@ import { isUnsureResult } from '../../utils/unsureResult.js'
 import { applyOptimistic, codeOf, findItem, hmOf, keyOf, replaceItem, thrownResult } from './routineModel.js'
 import { serverText } from './routineUi.jsx'
 
+/** Kalite işlemi yanıtında, tik kuyruğundaki maddeye yazılan alanlar (durum alanları değil). */
+const QUALITY_FIELDS = ['steps_done', 'evidence_images', 'approved_by_name', 'approved_at', 'approved_by_me', 'awaiting_approval', 'version']
+
 /**
  * @param {object} p
  * @param {string|number} p.teamId
@@ -133,6 +136,9 @@ export function useItemActions({ teamId, contextDate, sheetRef, setSheet, reload
             state: intent.state,
             expected_state: base.state === 'MISSED' ? 'MISSED' : base.state,
             skip_reason: intent.state === 'SKIPPED' ? intent.skipReason : null,
+            // Paket A: ölçüm değeri / sistem doğrulaması yalnız "yapıldı" ile ve verildiyse (eski gövde birebir aynı kalır)
+            ...(intent.state === 'DONE' && intent.measureValue != null && intent.measureValue !== '' ? { measure_value: intent.measureValue } : {}),
+            ...(intent.state === 'DONE' && intent.verify ? { verify: true } : {}),
           })
         } catch (e) {
           res = thrownResult(e)
@@ -170,11 +176,14 @@ export function useItemActions({ teamId, contextDate, sheetRef, setSheet, reload
     }
   }, [applyServer, fail, markSettled, setSheet])
 
-  /** Bir maddenin durumunu değiştirir (DONE | PENDING | SKIPPED). */
-  const setState = useCallback((item, state, { skipReason = null } = {}) => {
+  /**
+   * Bir maddenin durumunu değiştirir (DONE | PENDING | SKIPPED). Paket A: `measureValue` (ölçüm) ve `verify` (sistem
+   * doğrulaması) yalnız DONE ile gönderilir.
+   */
+  const setState = useCallback((item, state, { skipReason = null, measureValue = null, verify = false } = {}) => {
     if (!item) return
     const key = keyOf(item)
-    const intent = { state, skipReason }
+    const intent = { state, skipReason, measureValue, verify }
     const optimistic = (s) => applyOptimistic(s, key, state, {
       skipReason, me: cbs.current.me, nowIso: new Date().toISOString(),
     })
@@ -303,5 +312,77 @@ export function useItemActions({ teamId, contextDate, sheetRef, setSheet, reload
     return changed.filter(Boolean)
   }
 
-  return { setState, bulk, inFlightKeys, settleMark, settledSince }
+  /**
+   * Paket A kalite işlemleri (iyimser DEĞİL — sunucu yanıtı yazılır): `step` {stepId, checked}, `approve` {approve},
+   * `upload` {file}, `deleteImage` {imageId}. Dönüş `{ ok, data?, res? }`. Madde o an tik kuyruğundaysa yanıtın yalnız
+   * kalite alanları yazılır (uçuştaki tikin iyimser durumu ezilmez).
+   */
+  const quality = useCallback(async (item, op, p = {}) => {
+    if (!item) return { ok: false }
+    const myEpoch = epoch.current
+    const key = keyOf(item)
+    const teamId0 = ctx.current.teamId
+    const date = cbs.current.dateOf?.(item) || ctx.current.contextDate
+    const ref = { date, task_id: item.task_id, period_kind: item.period_kind, period_key: item.period_key }
+    let res
+    try {
+      if (op === 'step') {
+        res = await api.oncallRoutines.setItemStep(teamId0, { ...ref, step_id: p.stepId, checked: !!p.checked, expected: !p.checked })
+      } else if (op === 'approve') {
+        res = await api.oncallRoutines.approveItem(teamId0, { ...ref, approve: !!p.approve, version: item.version ?? null })
+      } else if (op === 'upload') {
+        res = await api.oncallRoutines.uploadItemImage(teamId0, p.file, ref)
+      } else if (op === 'deleteImage') {
+        res = await api.oncallRoutines.deleteItemImage(teamId0, item.item_id, p.imageId, date)
+      } else {
+        return { ok: false }
+      }
+    } catch (e) {
+      res = thrownResult(e)
+    }
+    if (myEpoch !== epoch.current || res === null) return { ok: false, stale: true }
+    const { t: tt, toast: ts, reload: rl, onDayCompleted: dc } = cbs.current
+    if (res?.success) {
+      const data = res.data || {}
+      if (data.item && (queues.current.has(key) || bulkKeys.current.has(key))) {
+        const q = data.item
+        setSheet((s) => {
+          const cur = findItem(s, key)
+          if (!cur) return s
+          const merged = { ...cur }
+          for (const k of QUALITY_FIELDS) {
+            if (k in q) merged[k] = q[k]
+            else delete merged[k]
+          }
+          return replaceItem(s, merged)
+        })
+      } else {
+        applyServer(data)
+      }
+      markSettled([key])
+      cbs.current.onChanged?.(data)
+      return { ok: true, data }
+    }
+    const code = codeOf(res)
+    if (code === 'ITEM_CHANGED' && res?.current) {
+      if (!queues.current.has(key)) setSheet((s) => replaceItem(s, res.current))
+      ts.info(tt('or.task.changedMeanwhile'), 6000)
+      return { ok: false, res }
+    }
+    if (code === 'DAY_COMPLETED' || code === 'DAY_LOCKED' || code === 'ROUTINE_PAUSED' || code === 'ROUTINE_DELETED') {
+      ts.error(serverText(res, tt, 'or.task.saveFailed'), { details: res })
+      if (code === 'DAY_COMPLETED') dc?.(res?.day || null)
+      rl?.()
+      return { ok: false, res }
+    }
+    if (isUnsureResult(res)) {
+      ts.info(tt('or.task.unsure'), 6000)
+      rl?.()
+      return { ok: false, res, unsure: true }
+    }
+    ts.error(serverText(res, tt, 'or.task.saveFailed'), { details: res })
+    return { ok: false, res }
+  }, [applyServer, markSettled, setSheet])
+
+  return { setState, bulk, inFlightKeys, settleMark, settledSince, quality }
 }

@@ -118,6 +118,11 @@ function DiffView({ diff }) {
     ...(tk.contacts || []).map((x) => (
       <DiffLine key={`tc-${x.id}`} kind="changed">{t('or.tpl.ver.taskContacts', x.title, contactParts(t, x).join(' · '))}</DiffLine>
     )),
+    ...(tk.quality || []).map((x) => (
+      <DiffLine key={`tqa-${x.id}`} kind="changed">
+        {t('or.tpl.ver.taskQuality', x.title, x.parts.map((k) => t(`or.q.part.${k}`)).join(' · '))}
+      </DiffLine>
+    )),
   ]
   if (!sectionRows.length && !taskRows.length) {
     return <p data-slot="or-tpl-ver-nodiff" className="text-sm text-muted-foreground">{t('or.tpl.ver.noDiff')}</p>

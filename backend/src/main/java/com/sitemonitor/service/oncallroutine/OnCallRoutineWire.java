@@ -33,6 +33,16 @@ public final class OnCallRoutineWire {
 
     public static Map<String, Object> item(Item i, LocalDate sheetDay, LocalDate today, LocalTime nowLocal, Long me,
                                            Map<Long, Integer> problemsByItem) {
+        return item(i, sheetDay, today, nowLocal, me, problemsByItem, null);
+    }
+
+    /**
+     * Görev tel biçimi. Paket A (2026-12-11) alanları YALNIZ varsa yazılır ({@code quality}, ölçüm, doğrulama, dört göz,
+     * adımlar, kanıt görselleri) — kalite tanımı olmayan görevin biçimi eskisiyle birebir.
+     */
+    public static Map<String, Object> item(Item i, LocalDate sheetDay, LocalDate today, LocalTime nowLocal, Long me,
+                                           Map<Long, Integer> problemsByItem,
+                                           Map<Long, List<OnCallRoutineStore.ItemImageMeta>> imagesByItem) {
         Map<String, Object> m = new LinkedHashMap<>();
         OnCallRoutinePlan.Row r = i.row();
         m.put("key", i.key());
@@ -70,6 +80,67 @@ public final class OnCallRoutineWire {
         m.put("removed", i.removed());
         m.put("snapshot_differs", i.snapshotDiffers());
         m.put("version", r == null ? 0 : r.version());
+        putQuality(m, i, me, imagesByItem);
+        return m;
+    }
+
+    static void putQuality(Map<String, Object> m, Item i, Long me,
+                           Map<Long, List<OnCallRoutineStore.ItemImageMeta>> imagesByItem) {
+        OnCallRoutineQuality.Quality q = i.quality();
+        OnCallRoutinePlan.Row r = i.row();
+        OnCallRoutinePlan.RowExtra x = r == null ? OnCallRoutinePlan.RowExtra.EMPTY : r.ex();
+        if (q != null) m.put("quality", OnCallRoutineQuality.wire(q));
+        if (x.measureValue() != null) {
+            m.put("measure_value", x.measureValue());
+            m.put("measure_alert", Boolean.TRUE.equals(x.measureAlert()));
+        }
+        if (x.verifiedSignal() != null) {
+            m.put("verified_signal", x.verifiedSignal());
+            m.put("verified_value", x.verifiedValue());
+        }
+        if (x.approvedAt() != null) {
+            m.put("approved_by_name", x.approvedByName());
+            m.put("approved_at", z(x.approvedAt()));
+            m.put("approved_by_me", me != null && me.equals(x.approvedById()));
+        }
+        if (i.awaitingApproval()) m.put("awaiting_approval", true);
+        if (q != null && q.steps() != null && !q.steps().isEmpty()) {
+            m.put("steps_done", stepsDone(x.stepsJson(), q));
+        }
+        if (q != null && q.acceptsImage()) {
+            List<Map<String, Object>> imgs = new ArrayList<>();
+            List<OnCallRoutineStore.ItemImageMeta> l = r == null || imagesByItem == null ? null : imagesByItem.get(r.id());
+            if (l != null) for (OnCallRoutineStore.ItemImageMeta im : l) imgs.add(itemImage(im));
+            m.put("evidence_images", imgs);
+        }
+    }
+
+    /** Tiklenen adımlar: yalnız şablonda hâlâ var olanlar, {@code {step_id: {by_name, at}}}. */
+    static Map<String, Object> stepsDone(String json, OnCallRoutineQuality.Quality q) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        Map<String, Object> stored = readMap(json);
+        if (stored == null) return out;
+        for (OnCallRoutineQuality.Step st : q.steps()) {
+            Object v = stored.get(st.id());
+            if (v instanceof Map<?, ?> mm) {
+                Map<String, Object> e = new LinkedHashMap<>();
+                e.put("by_name", mm.get("by"));
+                e.put("at", mm.get("at") == null ? null : z(String.valueOf(mm.get("at"))));
+                out.put(st.id(), e);
+            }
+        }
+        return out;
+    }
+
+    public static Map<String, Object> itemImage(OnCallRoutineStore.ItemImageMeta im) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", im.id());
+        m.put("width", im.width());
+        m.put("height", im.height());
+        m.put("size_bytes", im.sizeBytes());
+        m.put("content_type", im.contentType());
+        m.put("created_by_name", im.createdByName());
+        m.put("created_at", z(im.createdAt()));
         return m;
     }
 
@@ -97,6 +168,7 @@ public final class OnCallRoutineWire {
         m.put("pending", p.pending());
         m.put("overdue", p.overdue());
         m.put("optional_pending", p.optionalPending());
+        if (p.awaitingApproval() > 0) m.put("awaiting_approval", p.awaitingApproval());
         m.put("problems_open", problemsOpen);
         return m;
     }

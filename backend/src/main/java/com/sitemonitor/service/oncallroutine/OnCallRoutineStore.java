@@ -483,7 +483,9 @@ public class OnCallRoutineStore {
 
     private static final String ITEM_COLS = "id, team_id, task_id, section_id, period_kind, period_key, due_day, title, "
             + "section_title, description, links_json, signals, required, frequency, window_from, window_to, state, state_by_id, "
-            + "state_by_name, state_at, skip_reason, note, note_version, note_by_name, note_at, template_version, version";
+            + "state_by_name, state_at, skip_reason, note, note_version, note_by_name, note_at, template_version, version, "
+            + "quality_json, measure_value, measure_alert, verified_signal, verified_value, approved_by_id, approved_by_name, "
+            + "approved_at, steps_json";
 
     private static final RowMapper<OnCallRoutinePlan.Row> ITEM = (rs, n) -> new OnCallRoutinePlan.Row(lng(rs, "id"),
             rs.getString("task_id"), rs.getString("section_id"), rs.getString("period_kind"), rs.getString("period_key"),
@@ -492,7 +494,26 @@ public class OnCallRoutineStore {
             rs.getString("window_from"), rs.getString("window_to"), rs.getString("state"), lng(rs, "state_by_id"),
             rs.getString("state_by_name"), rs.getString("state_at"), rs.getString("skip_reason"), rs.getString("note"),
             num(rs, "note_version"), rs.getString("note_by_name"), rs.getString("note_at"), intOrNull(rs, "template_version"),
-            num(rs, "version"));
+            num(rs, "version"), extraOf(rs));
+
+    /** Paket A alanları; hepsi boşsa null (eski satır biçimi). */
+    private static OnCallRoutinePlan.RowExtra extraOf(ResultSet rs) throws java.sql.SQLException {
+        String q = rs.getString("quality_json");
+        String mv = rs.getString("measure_value");
+        Object ma = rs.getObject("measure_alert");
+        String vs = rs.getString("verified_signal");
+        Long vv = lng(rs, "verified_value");
+        Long ab = lng(rs, "approved_by_id");
+        String an = rs.getString("approved_by_name");
+        String aa = rs.getString("approved_at");
+        String st = rs.getString("steps_json");
+        if (q == null && mv == null && ma == null && vs == null && vv == null && ab == null && an == null && aa == null
+                && st == null) {
+            return null;
+        }
+        Boolean alert = ma == null ? null : (ma instanceof Boolean b ? b : Boolean.valueOf(String.valueOf(ma)));
+        return new OnCallRoutinePlan.RowExtra(q, mv, alert, vs, vv, ab, an, aa, st);
+    }
 
     /** Takımın verilen dönemlerdeki satırları. */
     public List<OnCallRoutinePlan.Row> items(Long teamId, List<String[]> periods) {
@@ -530,12 +551,12 @@ public class OnCallRoutineStore {
                                   Instant now) {
         return jdbc.update("INSERT INTO oncall_routine_items (team_id, task_id, section_id, period_kind, period_key, due_day, "
                         + "title, section_title, description, links_json, signals, required, frequency, window_from, window_to, "
-                        + "state, note_version, source, template_version, version, created_at, updated_at) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, ?, ?) ON CONFLICT DO NOTHING",
+                        + "state, note_version, source, template_version, version, created_at, updated_at, quality_json) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, ?, ?, ?) ON CONFLICT DO NOTHING",
                 teamId, i.taskId(), i.sectionId(), i.periodKind(), i.periodKey(), i.dueDay().toString(), fit(i.title(), 200),
                 fit(i.sectionTitle(), 200), i.description(), OnCallRoutineTemplate.linksJson(i.links()),
                 OnCallRoutinePlan.csv(i.signals()), i.requiredFlag(), i.frequency(), i.windowFrom(), i.windowTo(), state, source,
-                templateVersion, ts(now), ts(now));
+                templateVersion, ts(now), ts(now), OnCallRoutineQuality.json(i.quality()));
     }
 
     public OnCallRoutinePlan.Row lockItem(Long teamId, String kind, String key, String taskId) {
@@ -558,9 +579,40 @@ public class OnCallRoutineStore {
     }
 
     public int setItemState(Long id, int expectedVersion, String state, Long byId, String byName, String at, String skipReason) {
+        return setItemState(id, expectedVersion, state, byId, byName, at, skipReason, null);
+    }
+
+    /**
+     * Durum değişimi. Paket A (2026-12-11): her durum değişimi tikin kalite alanlarını SIFIRLAR (ölçüm, doğrulama, dört göz
+     * onayı — önceki tike aittir); {@code q} verilirse ("yapıldı" ile gelen ölçüm / doğrulama) onlar yazılır.
+     */
+    public int setItemState(Long id, int expectedVersion, String state, Long byId, String byName, String at, String skipReason,
+                            TickQuality q) {
+        TickQuality t = q == null ? TickQuality.NONE : q;
         return jdbc.update("UPDATE oncall_routine_items SET state = ?, state_by_id = ?, state_by_name = ?, state_at = ?, "
-                + "skip_reason = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ?",
-                state, byId, fit(byName, 200), at, fit(skipReason, 300), at, id, expectedVersion);
+                + "skip_reason = ?, measure_value = ?, measure_alert = ?, verified_signal = ?, verified_value = ?, "
+                + "approved_by_id = NULL, approved_by_name = NULL, approved_at = NULL, version = version + 1, updated_at = ? "
+                + "WHERE id = ? AND version = ?",
+                state, byId, fit(byName, 200), at, fit(skipReason, 300), fit(t.measureValue(), 500), t.measureAlert(),
+                t.verifiedSignal(), t.verifiedValue(), at, id, expectedVersion);
+    }
+
+    /** "Yapıldı" tikinin kalite alanları (yoksa hepsi null). */
+    public record TickQuality(String measureValue, Boolean measureAlert, String verifiedSignal, Long verifiedValue) {
+        public static final TickQuality NONE = new TickQuality(null, null, null, null);
+    }
+
+    /** Dört göz onayı / geri alma — sürüm CAS'ı ile (satır kilitliyken çağrılır). */
+    public int setApproval(Long id, int expectedVersion, Long byId, String byName, String approvedAt, String at) {
+        return jdbc.update("UPDATE oncall_routine_items SET approved_by_id = ?, approved_by_name = ?, approved_at = ?, "
+                + "version = version + 1, updated_at = ? WHERE id = ? AND version = ?",
+                byId, fit(byName, 200), approvedAt, at, id, expectedVersion);
+    }
+
+    /** Tiklenen alt adımlar (JSON) — sürüm CAS'ı ile. */
+    public int setSteps(Long id, int expectedVersion, String stepsJson, String at) {
+        return jdbc.update("UPDATE oncall_routine_items SET steps_json = ?, version = version + 1, updated_at = ? "
+                + "WHERE id = ? AND version = ?", stepsJson, at, id, expectedVersion);
     }
 
     public int setItemNote(Long id, int expectedNoteVersion, String note, String byName, String at) {
@@ -814,6 +866,94 @@ public class OnCallRoutineStore {
 
     public int deleteImage(Long imageId, Long problemId) {
         return jdbc.update("DELETE FROM oncall_routine_problem_images WHERE id = ? AND problem_id = ?", imageId, problemId);
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════════════════════
+    // Görev kanıt görselleri (paket A, 2026-12-11)
+    // ═══════════════════════════════════════════════════════════════════════════════════════════
+
+    public record ItemImageMeta(Long id, Long itemId, Long teamId, String contentType, String fileName, long sizeBytes,
+                                int width, int height, String createdByName, String createdAt) { }
+
+    private static final RowMapper<ItemImageMeta> ITEM_IMAGE = (rs, n) -> new ItemImageMeta(lng(rs, "id"), lng(rs, "item_id"),
+            lng(rs, "team_id"), rs.getString("content_type"), rs.getString("file_name"), rs.getLong("size_bytes"),
+            rs.getInt("width"), rs.getInt("height"), rs.getString("created_by_name"), rs.getString("created_at"));
+
+    private static final String ITEM_IMAGE_COLS = "id, item_id, team_id, content_type, file_name, size_bytes, width, height, "
+            + "created_by_name, created_at";
+
+    /** Görev satırlarının kanıt görselleri (TEK sorgu; satır başına kimlik sırasıyla). */
+    public Map<Long, List<ItemImageMeta>> itemImagesOf(Collection<Long> itemIds) {
+        Map<Long, List<ItemImageMeta>> out = new LinkedHashMap<>();
+        if (itemIds == null || itemIds.isEmpty()) return out;
+        jdbc.query("SELECT " + ITEM_IMAGE_COLS + " FROM oncall_routine_item_images WHERE item_id IN (" + marks(itemIds.size())
+                + ") ORDER BY id", (ResultSet rs) -> {
+                    ItemImageMeta m = ITEM_IMAGE.mapRow(rs, 0);
+                    out.computeIfAbsent(m.itemId(), k -> new ArrayList<>()).add(m);
+                }, itemIds.toArray());
+        return out;
+    }
+
+    public ItemImageMeta itemImageMeta(Long imageId) {
+        List<ItemImageMeta> l = jdbc.query("SELECT " + ITEM_IMAGE_COLS + " FROM oncall_routine_item_images WHERE id = ?",
+                ITEM_IMAGE, imageId);
+        return l.isEmpty() ? null : l.get(0);
+    }
+
+    public byte[] itemImageBytes(Long imageId) {
+        List<byte[]> l = jdbc.query("SELECT data FROM oncall_routine_item_images WHERE id = ?", (rs, n) -> rs.getBytes(1), imageId);
+        return l.isEmpty() ? null : l.get(0);
+    }
+
+    public int countItemImages(Long itemId) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM oncall_routine_item_images WHERE item_id = ?", Integer.class, itemId);
+        return n == null ? 0 : n;
+    }
+
+    /** Takımın kanıt görsellerinin toplam baytı (sorun görselleriyle ORTAK 200 MB sınırı). */
+    public long teamItemImageBytes(Long teamId) {
+        Long n = jdbc.queryForObject("SELECT COALESCE(SUM(size_bytes), 0) FROM oncall_routine_item_images WHERE team_id = ?",
+                Long.class, teamId);
+        return n == null ? 0 : n;
+    }
+
+    public Long insertItemImage(Long teamId, Long itemId, String contentType, String fileName, long size, int width, int height,
+                                byte[] data, String byName, String at) {
+        KeyHolder kh = new GeneratedKeyHolder();
+        jdbc.update(con -> {
+            PreparedStatement ps = con.prepareStatement("INSERT INTO oncall_routine_item_images (team_id, item_id, content_type, "
+                    + "file_name, size_bytes, width, height, data, created_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    new String[] {"id"});
+            ps.setLong(1, teamId);
+            ps.setLong(2, itemId);
+            ps.setString(3, contentType);
+            ps.setString(4, fit(fileName, 200));
+            ps.setLong(5, size);
+            ps.setInt(6, width);
+            ps.setInt(7, height);
+            ps.setBytes(8, data);
+            ps.setString(9, fit(byName, 200));
+            ps.setString(10, at);
+            return ps;
+        }, kh);
+        Number key = kh.getKey();
+        return key == null ? null : key.longValue();
+    }
+
+    public int deleteItemImage(Long imageId, Long itemId) {
+        return jdbc.update("DELETE FROM oncall_routine_item_images WHERE id = ? AND item_id = ?", imageId, itemId);
+    }
+
+    /** Görev satırını kimliğiyle okur (görsel uçları — takım kapsamı satırdan). */
+    public OnCallRoutinePlan.Row itemById(Long id) {
+        List<OnCallRoutinePlan.Row> l = jdbc.query("SELECT " + ITEM_COLS + " FROM oncall_routine_items WHERE id = ?", ITEM, id);
+        return l.isEmpty() ? null : l.get(0);
+    }
+
+    /** Görev satırının takımı (görsel uçları). */
+    public Long itemTeam(Long id) {
+        List<Long> l = jdbc.query("SELECT team_id FROM oncall_routine_items WHERE id = ?", (rs, n) -> lng(rs, "team_id"), id);
+        return l.isEmpty() ? null : l.get(0);
     }
 
     // ═══════════════════════════════════════════════════════════════════════════════════════════
@@ -1115,10 +1255,12 @@ public class OnCallRoutineStore {
     /** Dışa aktarım: aralıktaki görev satırları (en çok {@code limit}). */
     public List<Object[]> exportItems(Long teamId, String from, String to, int limit) {
         return jdbc.query("SELECT due_day, period_kind, period_key, section_title, title, state, state_by_name, state_at, "
-                + "skip_reason, note FROM oncall_routine_items WHERE team_id = ? AND due_day >= ? AND due_day <= ? "
+                + "skip_reason, note, measure_value, measure_alert, verified_signal, verified_value, approved_by_name, "
+                + "approved_at, steps_json FROM oncall_routine_items WHERE team_id = ? AND due_day >= ? AND due_day <= ? "
                 + "ORDER BY due_day, id LIMIT ?", (rs, n) -> new Object[] {rs.getString(1), rs.getString(2), rs.getString(3),
                 rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9),
-                rs.getString(10)}, teamId, from, to, limit);
+                rs.getString(10), rs.getString(11), rs.getObject(12), rs.getString(13), lng(rs, "verified_value"),
+                rs.getString(15), rs.getString(16), rs.getString(17)}, teamId, from, to, limit);
     }
 
     /**
@@ -1166,6 +1308,7 @@ public class OnCallRoutineStore {
         jdbc.update("DELETE FROM oncall_routine_problem_comments WHERE team_id = ?", teamId);
         jdbc.update("DELETE FROM oncall_routine_problem_images WHERE team_id = ?", teamId);
         jdbc.update("DELETE FROM oncall_routine_problems WHERE team_id = ?", teamId);
+        jdbc.update("DELETE FROM oncall_routine_item_images WHERE team_id = ?", teamId);
         jdbc.update("DELETE FROM oncall_routine_items WHERE team_id = ?", teamId);
         jdbc.update("DELETE FROM oncall_routine_events WHERE team_id = ?", teamId);
         jdbc.update("DELETE FROM oncall_routine_notices WHERE team_id = ?", teamId);

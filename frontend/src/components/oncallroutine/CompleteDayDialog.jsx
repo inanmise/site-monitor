@@ -7,6 +7,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { CheckCheck, Mail, BellRing, BellOff, Info } from 'lucide-react'
 import { Button } from '@/components/shadcn/button'
+import { Badge } from '@/components/shadcn/badge'
 import { Checkbox } from '@/components/shadcn/checkbox'
 import { Input } from '@/components/shadcn/input'
 import { Textarea } from '@/components/shadcn/textarea'
@@ -203,9 +204,18 @@ export default function CompleteDayDialog({ open, onClose, teamId, sheet, progre
                 <li key={p.key || `${p.period_kind}:${p.period_key}:${p.task_id}`} className="text-sm [overflow-wrap:anywhere]">
                   <span className="font-medium">{p.title}</span>
                   {p.section_title && <span className="text-xs text-muted-foreground"> · {p.section_title}</span>}
+                  {p.awaiting_approval && (
+                    <Badge variant="warning" data-slot="or-complete-awaiting"
+                      className="ms-1.5 h-auto min-h-5 rounded-md px-1.5 text-[11px] font-normal whitespace-normal overflow-visible">
+                      {t('or.q.awaiting')}
+                    </Badge>
+                  )}
                 </li>
               ))}
             </ul>
+            {pending.some((p) => p.awaiting_approval) && (
+              <p data-slot="or-complete-awaiting-note" className="m-0 text-xs text-muted-foreground">{t('or.q.completeAwaitingNote')}</p>
+            )}
             <div className="flex items-start gap-3">
               <Checkbox id={`${uid}-skip`} checked={skip} onCheckedChange={(v) => { setSkip(v === true); setError(null); if (v === true) setTimeout(() => reasonRef.current?.focus(), 0) }}
                 data-slot="or-complete-skip" className="mt-0.5" />

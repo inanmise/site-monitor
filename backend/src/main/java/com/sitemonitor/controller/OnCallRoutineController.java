@@ -13,6 +13,8 @@ import com.sitemonitor.service.SystemMaintenanceService;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineCalendar.Period;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineCodes;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineErrors;
+import com.sitemonitor.service.oncallroutine.OnCallRoutinePlan.Row;
+import com.sitemonitor.service.oncallroutine.OnCallRoutineQuality;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineSampleTemplate;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineService;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineService.Actor;
@@ -25,6 +27,7 @@ import com.sitemonitor.service.oncallroutine.OnCallRoutineSettings;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineShareService;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineSignals;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStatsService;
+import com.sitemonitor.service.oncallroutine.OnCallRoutineStore;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.DayRow;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.ImageMeta;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.ProblemRow;
@@ -523,7 +526,7 @@ public class OnCallRoutineController {
         TeamCtx c = readable(teamId, session);
         Set<String> wanted = new LinkedHashSet<>();
         for (OnCallRoutineTemplate.Section s : c.template().sections()) {
-            for (OnCallRoutineTemplate.Task t : s.tasks()) if (t.active()) wanted.addAll(t.signals());
+            for (OnCallRoutineTemplate.Task t : s.tasks()) if (t.active()) wanted.addAll(t.allSignalKeys());
         }
         wanted.retainAll(OnCallRoutineSignals.KEYS);
         boolean isFresh = "1".equals(fresh) || "true".equalsIgnoreCase(fresh);
@@ -835,11 +838,186 @@ public class OnCallRoutineController {
         String expected = expectedState(body.get("expected_state"));
         String reason = OnCallRoutineCodes.SKIPPED.equals(state)
                 ? OnCallRoutineService.skipReason(body.get("skip_reason"), "skip_reason") : null;
+        OnCallRoutineService.TickInput in = OnCallRoutineCodes.DONE.equals(state)
+                ? tickInput(c, ref, body, session) : OnCallRoutineService.TickInput.NONE;
         OnCallRoutineService.StateResult res = svc.applyState(c, d, ref.taskId(), ref.kind(), ref.key(), state, expected,
-                reason, actor(session), true);
+                reason, actor(session), true, in);
         Map<String, Object> data = svc.afterWrite(c, p, d, ref.kind(), ref.key(), ref.taskId());
         data.put("changed", !"unchanged".equals(res.status()));
         return ok(data);
+    }
+
+    /**
+     * Paket A: "yapıldı" tikinin ölçüm değeri ve sistem doğrulaması. Doğrulamada sinyal SUNUCUDA, oturumun izinleriyle
+     * okunur (istemcinin gördüğü değere güvenilmez); gizli / okunamayan / kısmi sinyal doğrulanmış sayılmaz.
+     */
+    OnCallRoutineService.TickInput tickInput(TeamCtx c, ItemRef ref, Map<String, Object> body, HttpSession session) {
+        Object measure = body.get("measure_value");
+        if (measure != null && !(measure instanceof String) && !(measure instanceof Number) && !(measure instanceof Boolean)) {
+            throw OnCallRoutineErrors.field("measure_value", "Ölçüm değeri geçersiz.", "The measured value is invalid.");
+        }
+        boolean verify = Boolean.TRUE.equals(body.get("verify"));
+        if (!verify) return new OnCallRoutineService.TickInput(measure, false, null, false);
+        OnCallRoutineTemplate.Located loc = c.template().find(ref.taskId());
+        OnCallRoutineQuality.Verify v = loc == null || loc.task().quality() == null ? null : loc.task().quality().verify();
+        if (v == null || signals == null) return new OnCallRoutineService.TickInput(measure, true, null, false);
+        Long value = null;
+        boolean readable = false;
+        try {
+            Map<String, Object> out = signals.compute(c.teamId(), Set.of(v.signal()),
+                    (r, a) -> permissionService.allows(session, r, a), SessionScope.isGlobalViewer(session), true, svc.today());
+            Object sig = out.get("signals") instanceof Map<?, ?> m ? m.get(v.signal()) : null;
+            if (sig instanceof Map<?, ?> sm && !Boolean.TRUE.equals(sm.get("hidden")) && !Boolean.TRUE.equals(sm.get("partial"))
+                    && sm.get("error") == null && sm.get("value") instanceof Number n) {
+                value = n.longValue();
+                readable = true;
+            }
+        } catch (RuntimeException e) {
+            log.debug("Nöbet rutini doğrulama sinyali okunamadı (takım {}, {}): {}", c.teamId(), v.signal(), e.toString());
+        }
+        return new OnCallRoutineService.TickInput(measure, true, value, readable);
+    }
+
+    /** Alt adım işaretle / kaldır (paket A). Gövde: {@code date, task_id, period_kind, period_key, step_id, checked, expected}. */
+    @PostMapping("/teams/{teamId}/items/step")
+    public ResponseEntity<Map<String, Object>> setItemStep(@PathVariable Long teamId, @RequestBody Map<String, Object> body,
+                                                           HttpSession session) {
+        TeamCtx c = readable(teamId, session);
+        Perms p = perms(session, c);
+        requireWork(c, p);
+        requireConfigured(c);
+        LocalDate d = OnCallRoutineService.parseDate(body.get("date"), "date");
+        ItemRef ref = itemRef(body);
+        Object sid = body.get("step_id");
+        if (!(sid instanceof String stepId) || !OnCallRoutineTemplate.ID.matcher(stepId).matches()) {
+            throw OnCallRoutineErrors.field("step_id", "Adım kimliği geçersiz. Sayfayı yenileyin.",
+                    "The step id is invalid. Reload the page.");
+        }
+        if (!(body.get("checked") instanceof Boolean checked)) {
+            throw OnCallRoutineErrors.field("checked", "İşaret değeri true ya da false olmalı.", "Checked must be true or false.");
+        }
+        Boolean expected = body.get("expected") instanceof Boolean b ? b : null;
+        boolean changed = svc.setStep(c, d, ref.taskId(), ref.kind(), ref.key(), stepId, checked, expected, actor(session));
+        Map<String, Object> data = svc.afterWrite(c, p, d, ref.kind(), ref.key(), ref.taskId());
+        data.put("changed", changed);
+        return ok(data);
+    }
+
+    /** Dört göz onayı / geri alma (paket A). Gövde: {@code date, task_id, period_kind, period_key, approve, version}. */
+    @PostMapping("/teams/{teamId}/items/approve")
+    public ResponseEntity<Map<String, Object>> approveItem(@PathVariable Long teamId, @RequestBody Map<String, Object> body,
+                                                           HttpSession session) {
+        TeamCtx c = readable(teamId, session);
+        Perms p = perms(session, c);
+        requireWork(c, p);
+        requireConfigured(c);
+        LocalDate d = OnCallRoutineService.parseDate(body.get("date"), "date");
+        ItemRef ref = itemRef(body);
+        if (!(body.get("approve") instanceof Boolean approve)) {
+            throw OnCallRoutineErrors.field("approve", "Onay değeri true ya da false olmalı.", "Approve must be true or false.");
+        }
+        Integer version = intField(body.get("version"), "version", false);
+        boolean changed = svc.setApproval(c, p, d, ref.taskId(), ref.kind(), ref.key(), approve, version, actor(session));
+        Map<String, Object> data = svc.afterWrite(c, p, d, ref.kind(), ref.key(), ref.taskId());
+        data.put("changed", changed);
+        return ok(data);
+    }
+
+    /** Göreve kanıt görseli yükler (paket A). Çok parçalı: {@code file, date, task_id, period_kind, period_key}. */
+    @PostMapping("/teams/{teamId}/items/images")
+    public ResponseEntity<Map<String, Object>> uploadItemImage(@PathVariable Long teamId,
+                                                               @RequestParam("file") MultipartFile file,
+                                                               @RequestParam Map<String, String> params,
+                                                               HttpSession session) throws IOException {
+        TeamCtx c = readable(teamId, session);
+        Perms p = perms(session, c);
+        requireWork(c, p);
+        requireConfigured(c);
+        LocalDate d = OnCallRoutineService.parseDate(params.get("date"), "date");
+        ItemRef ref = itemRef(params);
+        if (file == null || file.isEmpty()) {
+            throw OnCallRoutineErrors.field("file", "Dosya seçilmedi ya da boş.", "No file was chosen, or it's empty.");
+        }
+        if (file.getSize() > TechErrorImageValidator.MAX_BYTES) {
+            throw OnCallRoutineErrors.field("file",
+                    "Görsel en çok 5 MB olabilir. Ekran görüntüsünü küçültüp ya da JPEG olarak kaydedip yeniden yükleyin.",
+                    "An image can be at most 5 MB. Make the screenshot smaller or save it as JPEG, then upload it again.");
+        }
+        long now = clock.getAsLong();
+        String key = userKey(session);
+        Long retry = uploads.reserve(key, now);
+        if (retry != null) {
+            return tooMany("RATE_LIMITED", Msg.t(
+                    "Görsel yükleme sınırına ulaşıldı: kişi başına dakikada en çok " + UPLOADS_PER_MINUTE + " görsel. "
+                            + retry + " saniye sonra yeniden deneyin; bu deneme sayılmadı.",
+                    "Image upload limit reached: at most " + UPLOADS_PER_MINUTE + " images per person per minute. Try again in "
+                            + retry + " seconds; this attempt wasn't counted."), retry);
+        }
+        OnCallRoutineStore.ItemImageMeta meta;
+        try {
+            meta = svc.uploadItemImage(c, d, ref.taskId(), ref.kind(), ref.key(), file.getBytes(), file.getOriginalFilename(),
+                    actor(session));
+        } catch (IllegalArgumentException | IllegalStateException | java.util.NoSuchElementException e) {
+            uploads.refund(key, now);
+            throw e;
+        }
+        Map<String, Object> data = svc.afterWrite(c, p, d, ref.kind(), ref.key(), ref.taskId());
+        data.put("image", OnCallRoutineWire.itemImage(meta));
+        return ok(data);
+    }
+
+    /** Kanıt görselini siler (paket A). {@code date}: sayfanın günü (gün yazım kuralları için). */
+    @DeleteMapping("/teams/{teamId}/items/{itemId}/images/{imageId}")
+    public ResponseEntity<Map<String, Object>> deleteItemImage(@PathVariable Long teamId, @PathVariable Long itemId,
+                                                               @PathVariable Long imageId,
+                                                               @RequestParam("date") String date, HttpSession session) {
+        TeamCtx c = readable(teamId, session);
+        Perms p = perms(session, c);
+        requireWork(c, p);
+        requireConfigured(c);
+        LocalDate d = OnCallRoutineService.parseDate(date, "date");
+        Row row = svc.itemById(itemId);
+        if (row == null || !teamId.equals(svc.itemTeamOf(itemId))) throw OnCallRoutineErrors.imageNotFound();
+        OnCallRoutineStore.ItemImageMeta meta = svc.itemImageMeta(imageId);
+        if (meta == null || !itemId.equals(meta.itemId())) throw OnCallRoutineErrors.imageNotFound();
+        svc.deleteItemImage(c, d, row, imageId, actor(session));
+        Map<String, Object> data = svc.afterWrite(c, p, d, row.periodKind(), row.periodKey(), row.taskId());
+        data.put("deleted", true);
+        return ok(data);
+    }
+
+    @GetMapping("/teams/{teamId}/items/{itemId}/images/{imageId}")
+    public ResponseEntity<byte[]> itemImage(@PathVariable Long teamId, @PathVariable Long itemId, @PathVariable Long imageId,
+                                            @RequestHeader(value = HttpHeaders.IF_NONE_MATCH, required = false) String ifNoneMatch,
+                                            HttpSession session) {
+        try {
+            readable(teamId, session);
+        } catch (CodedNotFoundException e) {
+            throw OnCallRoutineErrors.imageNotFound();
+        }
+        OnCallRoutineStore.ItemImageMeta meta = svc.itemImageMeta(imageId);
+        if (meta == null || !itemId.equals(meta.itemId()) || !teamId.equals(meta.teamId())) {
+            throw OnCallRoutineErrors.imageNotFound();
+        }
+        String etag = "\"or-iimg-" + meta.id() + "-" + meta.sizeBytes() + "\"";
+        if (etagMatches(ifNoneMatch, etag)) {
+            return ResponseEntity.status(304)
+                    .header(HttpHeaders.ETAG, etag)
+                    .header(HttpHeaders.CACHE_CONTROL, "private, max-age=3600")
+                    .header("X-Content-Type-Options", "nosniff")
+                    .build();
+        }
+        byte[] bytes = svc.itemImageBytes(imageId);
+        if (bytes == null) throw OnCallRoutineErrors.imageNotFound();
+        String name = meta.fileName() == null || meta.fileName().isBlank() ? "kanit-" + meta.id() : meta.fileName();
+        return ResponseEntity.ok()
+                .contentType(servedType(meta.contentType()))
+                .header(HttpHeaders.ETAG, etag)
+                .header(HttpHeaders.CACHE_CONTROL, "private, max-age=3600")
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline()
+                        .filename(name, StandardCharsets.UTF_8).build().toString())
+                .header("X-Content-Type-Options", "nosniff")
+                .body(bytes);
     }
 
     @PostMapping("/teams/{teamId}/items/bulk-state")

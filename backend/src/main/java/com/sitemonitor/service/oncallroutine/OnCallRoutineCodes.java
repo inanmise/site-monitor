@@ -92,6 +92,8 @@ public final class OnCallRoutineCodes {
     public static final long MAX_TEAM_IMAGE_BYTES = 200L * 1024 * 1024;
     public static final int EXPORT_MAX_ROWS = 20000;
     public static final int MAX_RANGE_DAYS = 366;
+    /** Görev başına en çok kanıt görseli (paket A). */
+    public static final int MAX_ITEM_IMAGES = 4;
     /** Devralma anahtarının ileri sınırı (gün). */
     public static final int ASSIGN_AHEAD_DAYS = 56;
     /** Devir paneli yeni dönemin ilk kaç iş gününde gösterilir (onaylanmadıysa). */
@@ -105,7 +107,9 @@ public final class OnCallRoutineCodes {
             "PROBLEM_IMAGE_LIMIT", "IMAGE_NOT_FOUND", "INCIDENT_NOT_FOUND", "HANDOVER_NOT_DUE", "ASSIGN_NOT_ALLOWED",
             "ASSIGNEE_NOT_MEMBER", "EXPORT_TOO_LARGE", "EXPORT_BUSY", "RATE_LIMITED", "VALIDATION_FAILED", "ROUTINE_DELETED",
             "ROUTINE_NOT_DELETED", "SHARE_SOURCE_NOT_FOUND", "SHARE_NO_RECIPIENT", "COMMENT_NOT_FOUND",
-            "MESSAGE_TEMPLATES_MANAGER_ONLY");
+            "MESSAGE_TEMPLATES_MANAGER_ONLY", "EVIDENCE_REQUIRED", "VERIFY_NOT_MET", "VERIFY_UNAVAILABLE",
+            "APPROVAL_SAME_PERSON", "APPROVAL_NOT_ALLOWED", "APPROVAL_NOT_NEEDED", "STEP_NOT_FOUND",
+            "ITEM_IMAGE_LIMIT");
 
     // ── Olay türleri (§2.9) ──────────────────────────────────────────────────────────────────────
     public static final String EV_ITEM_DONE = "ITEM_DONE";
@@ -137,13 +141,17 @@ public final class OnCallRoutineCodes {
     public static final String EV_PROBLEM_ASSIGN = "PROBLEM_ASSIGN";
     public static final String EV_PROBLEM_COMMENT = "PROBLEM_COMMENT";
     public static final String EV_PROBLEM_COMMENT_DELETE = "PROBLEM_COMMENT_DELETE";
+    /** Paket A (2026-12-11) — dört göz onayı ve kanıt görseli. */
+    public static final String EV_ITEM_APPROVED = "ITEM_APPROVED";
+    public static final String EV_ITEM_UNAPPROVED = "ITEM_UNAPPROVED";
+    public static final String EV_ITEM_IMAGE = "ITEM_IMAGE";
 
     public static final List<String> EVENT_KINDS = List.of(
             "ITEM_DONE", "ITEM_PENDING", "ITEM_SKIPPED", "ITEM_NOTE", "SECTION_DONE", "PROBLEM_OPEN", "PROBLEM_UPDATE",
             "PROBLEM_RESOLVE", "PROBLEM_REOPEN", "PROBLEM_DELETE", "PROBLEM_IMAGE", "INCIDENT_LINK", "DAY_COMPLETE",
             "DAY_REOPEN", "DAY_NOTE", "DAY_CLOSE", "HANDOVER_NOTE", "HANDOVER_ACK", "TAKEOVER", "TAKEOVER_CLEAR",
             "ROUTINE_DELETE", "ROUTINE_RESTORE", "ROUTINE_START_FRESH", "SHARE", "PROBLEM_ASSIGN", "PROBLEM_COMMENT",
-            "PROBLEM_COMMENT_DELETE");
+            "PROBLEM_COMMENT_DELETE", "ITEM_APPROVED", "ITEM_UNAPPROVED", "ITEM_IMAGE");
 
     // ── Gün durumları (§1.6) ─────────────────────────────────────────────────────────────────────
     public static final String DAY_OPEN = "OPEN";

@@ -12,7 +12,11 @@
  * karşılaştırılır — bir görev yer değiştirince yalnız o görev "taşındı" sayılır, kaydırılan komşuları sayılmaz.
  */
 
+import { qualityWire } from './quality/taskQualityModel.js'
+
 const MAX_URL = 2000
+/** Kalite alanlarının (paket A) farkta adı geçen parçaları — sıra sabit. */
+export const QUALITY_PARTS = Object.freeze(['measure', 'evidence', 'instructions', 'steps', 'verify', 'four_eyes'])
 
 /** Bağlantının ana makinesi (gösterim için); okunamazsa boş. Tam adres hiçbir yerde döndürülmez. */
 export function linkHost(url) {
@@ -104,7 +108,7 @@ function emptyDiff() {
     sections: { added: [], removed: [], renamed: [], moved: [], window: [] },
     tasks: {
       added: [], removed: [], renamed: [], moved: [], frequency: [], required: [], active: [], description: [],
-      window: [], links: [], signals: [], contacts: [],
+      window: [], links: [], signals: [], contacts: [], quality: [],
     },
     count: 0,
   }
@@ -194,6 +198,10 @@ export function diffTemplates(prev, next, { names = null } = {}) {
           id: t.id, title, added: cAdd.length, removed: cRem.length, added_names: named(cAdd), removed_names: named(cRem),
         })
       }
+      const pq = qualityWire(p)
+      const nq = qualityWire(t)
+      const parts = QUALITY_PARTS.filter((k) => !sameJson(pq[k] ?? null, nq[k] ?? null))
+      if (parts.length) d.tasks.quality.push({ id: t.id, title, parts })
     }
   }
   for (const [id, { task, sectionId }] of pTasks) {

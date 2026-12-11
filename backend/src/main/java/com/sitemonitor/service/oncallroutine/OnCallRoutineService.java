@@ -1,5 +1,6 @@
 package com.sitemonitor.service.oncallroutine;
 
+import com.sitemonitor.model.AppUser;
 import com.sitemonitor.model.IncidentRecord;
 import com.sitemonitor.model.Team;
 import com.sitemonitor.repository.AppUserRepository;
@@ -575,6 +576,7 @@ public class OnCallRoutineService {
                                      Map<Long, Integer> byItem) {
         Map<String, OnCallRoutineTemplate.Section> tplSections = new HashMap<>();
         for (OnCallRoutineTemplate.Section s : c.template().sections()) tplSections.put(s.id(), s);
+        Map<Long, List<OnCallRoutineStore.ItemImageMeta>> imgs = imagesFor(sheet.items());
         Map<String, Map<String, List<Item>>> byKind = new LinkedHashMap<>();
         for (String k : OnCallRoutineCodes.PERIOD_KINDS) byKind.put(k, new LinkedHashMap<>());
         for (Item i : sheet.items()) {
@@ -609,7 +611,7 @@ public class OnCallRoutineService {
                 for (Item i : items) {
                     if (!i.removed() && !i.resolved()) pending++;
                     if (i.overdue(today, nowLocal)) overdue = true;
-                    iw.add(OnCallRoutineWire.item(i, d, today, nowLocal, me, byItem));
+                    iw.add(OnCallRoutineWire.item(i, d, today, nowLocal, me, byItem, imgs));
                 }
                 sm.put("overdue", overdue);
                 sm.put("pending", pending);
@@ -1672,6 +1674,66 @@ public class OnCallRoutineService {
      */
     public StateResult applyState(TeamCtx c, LocalDate d, String taskId, String kind, String periodKey, String state,
                                   String expected, String skipReason, Actor a, boolean writeEvent) {
+        return applyState(c, d, taskId, kind, periodKey, state, expected, skipReason, a, writeEvent, TickInput.NONE);
+    }
+
+    /**
+     * "Yapıldı" tikiyle gelen paket A girdileri (2026-12-11). {@code measureRaw}: ölçüm değeri (yoksa null). {@code verify}:
+     * kullanıcı "Sistem doğruladı — onayla" ile işaretledi; {@code verifyValue} sinyalin SUNUCUDA okunan değeri,
+     * {@code verifyReadable} false = sinyal gizli / okunamadı / kısmi (doğrulama yapılmaz, öneri hiç yeşil değildir).
+     */
+    public record TickInput(Object measureRaw, boolean verify, Long verifyValue, boolean verifyReadable) {
+        public static final TickInput NONE = new TickInput(null, false, null, false);
+    }
+
+    /** Satırın sayfadaki görünümü (açık gün = güncel şablon, donmuş = satır anlık görüntüsü). */
+    Item sheetItem(TeamCtx c, LocalDate d, Row row) {
+        Sheet s = OnCallRoutinePlan.sheet(c.template(), c.settings(), c.holidays(), d, List.of(row), false);
+        Item i = s.find(row.periodKind(), row.periodKey(), row.taskId());
+        if (i != null) return i;
+        Sheet frozen = OnCallRoutinePlan.sheet(c.template(), c.settings(), c.holidays(), d, List.of(row), true);
+        return frozen.find(row.periodKind(), row.periodKey(), row.taskId());
+    }
+
+    /**
+     * "Yapıldı" tikinin kalite denetimi (satır kilitliyken): ölçüm (zorunluysa boş olamaz; aralık dışı yalnız UYARI), kanıt
+     * (not / görsel; yoksa {@code EVIDENCE_REQUIRED}), sistem doğrulaması (koşul sunucuda yeniden sınanır). Kalite tanımı
+     * olmayan görevde null (eski davranış).
+     */
+    OnCallRoutineStore.TickQuality tickQuality(TeamCtx c, LocalDate d, Row row, TickInput in) {
+        Item cur = sheetItem(c, d, row);
+        OnCallRoutineQuality.Quality q = cur == null ? null : cur.quality();
+        if (q == null) {
+            if (in.verify()) throw OnCallRoutineErrors.verifyUnavailable();
+            return null;
+        }
+        OnCallRoutineQuality.MeasureValue mv = null;
+        if (q.measure() != null) {
+            mv = OnCallRoutineQuality.value(q.measure(), in.measureRaw());
+            if (mv == null && q.measure().required()) throw OnCallRoutineErrors.measureRequired();
+        }
+        if (q.needsEvidence()) {
+            boolean note = q.acceptsNote() && row.note() != null && !row.note().isBlank();
+            boolean img = !note && q.acceptsImage() && store.countItemImages(row.id()) > 0;
+            if (!note && !img) throw OnCallRoutineErrors.evidenceRequired(q.evidence());
+        }
+        String vs = null;
+        Long vv = null;
+        if (in.verify()) {
+            if (q.verify() == null || !in.verifyReadable() || in.verifyValue() == null) {
+                throw OnCallRoutineErrors.verifyUnavailable();
+            }
+            if (!q.verify().test(in.verifyValue())) throw OnCallRoutineErrors.verifyNotMet(in.verifyValue());
+            vs = q.verify().signal();
+            vv = in.verifyValue();
+        }
+        if (mv == null && vs == null) return null;
+        return new OnCallRoutineStore.TickQuality(mv == null ? null : mv.value(), mv == null ? null : mv.alert(), vs, vv);
+    }
+
+    public StateResult applyState(TeamCtx c, LocalDate d, String taskId, String kind, String periodKey, String state,
+                                  String expected, String skipReason, Actor a, boolean writeEvent, TickInput input) {
+        TickInput in = input == null ? TickInput.NONE : input;
         checkDayWrite(c, d, today());
         Instant now = now();
         String at = OnCallRoutineStore.ts(now);
@@ -1695,7 +1757,8 @@ public class OnCallRoutineService {
                 throw OnCallRoutineErrors.itemChanged(itemWireOf(c, d, row));
             }
             String reason = OnCallRoutineCodes.SKIPPED.equals(state) ? skipReason : null;
-            int n = store.setItemState(row.id(), row.version(), state, a.id(), a.name(), at, reason);
+            OnCallRoutineStore.TickQuality tq = OnCallRoutineCodes.DONE.equals(state) ? tickQuality(c, d, row, in) : null;
+            int n = store.setItemState(row.id(), row.version(), state, a.id(), a.name(), at, reason, tq);
             if (n != 1) throw OnCallRoutineErrors.itemChanged(itemWireOf(c, d, row));
             if (writeEvent) {
                 Map<String, Object> det = new LinkedHashMap<>();
@@ -1703,6 +1766,14 @@ public class OnCallRoutineService {
                 det.put("period_kind", kind);
                 det.put("from", row.state());
                 if (reason != null) det.put("reason", reason);
+                if (tq != null && tq.measureValue() != null) {
+                    det.put("measure_value", tq.measureValue());
+                    if (Boolean.TRUE.equals(tq.measureAlert())) det.put("measure_alert", true);
+                }
+                if (tq != null && tq.verifiedSignal() != null) {
+                    det.put("verified_signal", tq.verifiedSignal());
+                    det.put("verified_value", tq.verifiedValue());
+                }
                 event(c.teamId(), d.toString(), switch (state) {
                     case OnCallRoutineCodes.DONE -> OnCallRoutineCodes.EV_ITEM_DONE;
                     case OnCallRoutineCodes.SKIPPED -> OnCallRoutineCodes.EV_ITEM_SKIPPED;
@@ -1717,15 +1788,23 @@ public class OnCallRoutineService {
     Map<String, Object> itemWireOf(TeamCtx c, LocalDate d, Row row) {
         LocalDate today = today();
         LocalTime nowLocal = nowLocal();
-        Sheet s = OnCallRoutinePlan.sheet(c.template(), c.settings(), c.holidays(), d, List.of(row), false);
-        Item i = s.find(row.periodKind(), row.periodKey(), row.taskId());
-        if (i == null) {
-            Sheet frozen = OnCallRoutinePlan.sheet(c.template(), c.settings(), c.holidays(), d, List.of(row), true);
-            i = frozen.find(row.periodKind(), row.periodKey(), row.taskId());
-        }
+        Item i = sheetItem(c, d, row);
         if (i == null) return Map.of("task_id", row.taskId(), "state", row.state(), "version", row.version());
         Map<Long, Integer> byItem = new HashMap<>();
-        return OnCallRoutineWire.item(i, d, today, nowLocal, null, byItem);
+        return OnCallRoutineWire.item(i, d, today, nowLocal, null, byItem, imagesFor(List.of(i)));
+    }
+
+    /**
+     * Kanıt görseli kabul eden maddeleşmiş görevlerin görselleri — TEK sorgu; böyle görev yoksa sorgu da yok (kalite tanımı
+     * olmayan takımın sayfası eski sorgu sayısıyla kalır).
+     */
+    Map<Long, List<OnCallRoutineStore.ItemImageMeta>> imagesFor(List<Item> items) {
+        List<Long> ids = new ArrayList<>();
+        for (Item i : items) {
+            if (i.row() != null && i.quality() != null && i.quality().acceptsImage()) ids.add(i.row().id());
+        }
+        if (ids.isEmpty()) return Map.of();
+        return store.itemImagesOf(ids);
     }
 
     /** İşaret sonrası yanıt parçaları: güncel görev (sayfadan), ilerleme, gün özeti. */
@@ -1739,7 +1818,8 @@ public class OnCallRoutineService {
         Map<String, Object> m = new LinkedHashMap<>();
         if (taskId != null) {
             Item i = s.find(kind, periodKey, taskId);
-            m.put("item", i == null ? null : OnCallRoutineWire.item(i, d, today, nowLocal, p.me(), byItem));
+            m.put("item", i == null ? null : OnCallRoutineWire.item(i, d, today, nowLocal, p.me(), byItem,
+                    imagesFor(List.of(i))));
         }
         m.put("progress", OnCallRoutineWire.progress(OnCallRoutinePlan.progress(s, today, nowLocal),
                 store.countProblems(c.teamId(), OnCallRoutineCodes.PROBLEM_OPEN)));
@@ -1756,7 +1836,211 @@ public class OnCallRoutineService {
         DayRow row = store.day(c.teamId(), d.toString());
         Sheet s = sheet(c, d, row, store.items(c.teamId(), OnCallRoutinePlan.periodsSeenFrom(d)), today);
         Item i = s.find(kind, periodKey, taskId);
-        return i == null ? null : OnCallRoutineWire.item(i, d, today, nowLocal(), p.me(), store.openProblemsByItem(c.teamId()));
+        return i == null ? null : OnCallRoutineWire.item(i, d, today, nowLocal(), p.me(), store.openProblemsByItem(c.teamId()),
+                imagesFor(List.of(i)));
+    }
+
+    // ── Paket A (2026-12-11): adımlar, dört göz onayı, kanıt görselleri ──────────────────────────
+
+    /** Kilitli bir görev satırını getirir (planlanıp maddeleşmemişse ekler); gün yazımı kuralları {@link #applyState} ile aynı. */
+    Row lockedRowForWrite(TeamCtx c, LocalDate d, String taskId, String kind, String periodKey, Instant now) {
+        DayRow day = store.lockDay(c.teamId(), d.toString());
+        if (OnCallRoutineCodes.KIND_DAY.equals(kind) && day != null && OnCallRoutineCodes.completed(day.status())) {
+            throw OnCallRoutineErrors.dayCompleted(dayBrief(day));
+        }
+        Row existing = store.item(c.teamId(), kind, periodKey, taskId);
+        Item planned = plannedItem(c, d, taskId, kind, periodKey, existing);
+        if (planned != null) {
+            store.insertItemIfAbsent(c.teamId(), planned, OnCallRoutineCodes.PENDING, OnCallRoutineCodes.SRC_TOUCH,
+                    c.templateVersion(), now);
+        }
+        Row row = store.lockItem(c.teamId(), kind, periodKey, taskId);
+        if (row == null) throw OnCallRoutineErrors.taskNotFound();
+        return row;
+    }
+
+    /**
+     * Alt adımı işaretler / kaldırır. {@code expected}: istemcinin gördüğü durum (true = işaretli); tutmazsa
+     * {@code ITEM_CHANGED}. Aynı duruma istek değişiklik yazmaz. Adımlar "yapıldı" için ZORUNLU değildir.
+     */
+    public boolean setStep(TeamCtx c, LocalDate d, String taskId, String kind, String periodKey, String stepId, boolean checked,
+                           Boolean expected, Actor a) {
+        checkDayWrite(c, d, today());
+        Instant now = now();
+        String at = OnCallRoutineStore.ts(now);
+        if (store.item(c.teamId(), kind, periodKey, taskId) == null) {
+            plannedItem(c, d, taskId, kind, periodKey, null);
+        }
+        ensureDayRow(c, d, now);
+        Boolean res = tx.execute(st -> {
+            lockLiveTeam(c.teamId());
+            Row row = lockedRowForWrite(c, d, taskId, kind, periodKey, now);
+            Item cur = sheetItem(c, d, row);
+            OnCallRoutineQuality.Quality q = cur == null ? null : cur.quality();
+            if (q == null || q.step(stepId) == null) throw OnCallRoutineErrors.stepNotFound();
+            Map<String, Object> stored = new LinkedHashMap<>();
+            Map<String, Object> old = OnCallRoutineWire.readMap(row.ex().stepsJson());
+            if (old != null) {
+                // Şablonda artık olmayan adımlar atılır (JSON büyümesin)
+                for (OnCallRoutineQuality.Step stp : q.steps()) if (old.containsKey(stp.id())) stored.put(stp.id(), old.get(stp.id()));
+            }
+            boolean now0 = stored.containsKey(stepId);
+            if (expected != null && expected != now0) throw OnCallRoutineErrors.itemChanged(itemWireOf(c, d, row));
+            if (now0 == checked) return false;
+            if (checked) {
+                Map<String, Object> e = new LinkedHashMap<>();
+                e.put("by", a.name());
+                e.put("at", at);
+                stored.put(stepId, e);
+            } else {
+                stored.remove(stepId);
+            }
+            String json = stored.isEmpty() ? null : OnCallRoutineWire.json(stored);
+            if (store.setSteps(row.id(), row.version(), json, at) != 1) {
+                throw OnCallRoutineErrors.itemChanged(itemWireOf(c, d, row));
+            }
+            return true;
+        });
+        return Boolean.TRUE.equals(res);
+    }
+
+    /** İki hesap aynı kişi mi (kimlik eşit; ya da e-posta eşit VE adlar aynı kişi / biri boş) — push aynı kişi kuralı. */
+    boolean samePerson(Long a, Long b) {
+        if (a == null || b == null) return false;
+        if (a.equals(b)) return true;
+        AppUser ua = users.findById(a).orElse(null);
+        AppUser ub = users.findById(b).orElse(null);
+        if (ua == null || ub == null) return false;
+        String ea = com.sitemonitor.service.PushSamePersonGuard.emailKey(ua.getEmail());
+        String eb = com.sitemonitor.service.PushSamePersonGuard.emailKey(ub.getEmail());
+        if (ea == null || !ea.equals(eb)) return false;
+        String na = com.sitemonitor.service.PushSamePersonGuard.personName(ua.getDisplayName());
+        String nb = com.sitemonitor.service.PushSamePersonGuard.personName(ub.getDisplayName());
+        return na == null || nb == null || na.equals(nb);
+    }
+
+    /**
+     * Dört göz onayı (paket A). {@code approve} true: görev DÖRT GÖZ kurallı ve DONE olmalı; onaylayan takım üyesi ya da takım
+     * yöneticisi, işaretleyen değil (aynı kişinin başka hesabı da değil). false: onayı yalnız onaylayan ya da takım yöneticisi
+     * geri alır. {@code expectedVersion} satırın sürüm CAS'ı.
+     */
+    public boolean setApproval(TeamCtx c, Perms p, LocalDate d, String taskId, String kind, String periodKey, boolean approve,
+                               Integer expectedVersion, Actor a) {
+        checkDayWrite(c, d, today());
+        if (!p.isMember() && !p.canManage()) throw OnCallRoutineErrors.approvalNotAllowed();
+        Instant now = now();
+        String at = OnCallRoutineStore.ts(now);
+        Boolean res = tx.execute(st -> {
+            lockLiveTeam(c.teamId());
+            DayRow day = store.lockDay(c.teamId(), d.toString());
+            if (OnCallRoutineCodes.KIND_DAY.equals(kind) && day != null && OnCallRoutineCodes.completed(day.status())) {
+                throw OnCallRoutineErrors.dayCompleted(dayBrief(day));
+            }
+            Row row = store.lockItem(c.teamId(), kind, periodKey, taskId);
+            if (row == null) throw OnCallRoutineErrors.approvalNotNeeded();
+            if (expectedVersion != null && expectedVersion != row.version()) {
+                throw OnCallRoutineErrors.itemChanged(itemWireOf(c, d, row));
+            }
+            Item cur = sheetItem(c, d, row);
+            OnCallRoutineQuality.Quality q = cur == null ? null : cur.quality();
+            boolean approved = row.ex().approvedAt() != null;
+            if (approve) {
+                if (q == null || !q.fourEyes() || !OnCallRoutineCodes.DONE.equals(row.state())) {
+                    throw OnCallRoutineErrors.approvalNotNeeded();
+                }
+                if (approved) return false;
+                if (samePerson(row.stateById(), a.id())) throw OnCallRoutineErrors.approvalSamePerson();
+                if (store.setApproval(row.id(), row.version(), a.id(), a.name(), at, at) != 1) {
+                    throw OnCallRoutineErrors.itemChanged(itemWireOf(c, d, row));
+                }
+            } else {
+                if (!approved) return false;
+                boolean own = a.id() != null && a.id().equals(row.ex().approvedById());
+                if (!own && !p.canManage()) throw OnCallRoutineErrors.approvalNotAllowed();
+                if (store.setApproval(row.id(), row.version(), null, null, null, at) != 1) {
+                    throw OnCallRoutineErrors.itemChanged(itemWireOf(c, d, row));
+                }
+            }
+            Map<String, Object> det = new LinkedHashMap<>();
+            det.put("title", row.title());
+            det.put("period_kind", kind);
+            det.put("ticked_by", row.stateByName());
+            event(c.teamId(), d.toString(), approve ? OnCallRoutineCodes.EV_ITEM_APPROVED : OnCallRoutineCodes.EV_ITEM_UNAPPROVED,
+                    taskId, null, a, at, det);
+            return true;
+        });
+        return Boolean.TRUE.equals(res);
+    }
+
+    /** Göreve kanıt görseli ekler (görev kanıt olarak görsel kabul etmeli). Takımın görsel sınırı sorun görselleriyle ortak. */
+    public OnCallRoutineStore.ItemImageMeta uploadItemImage(TeamCtx c, LocalDate d, String taskId, String kind,
+                                                           String periodKey, byte[] data, String fileName, Actor a) {
+        checkDayWrite(c, d, today());
+        TechErrorImageValidator.Checked chk = TechErrorImageValidator.check(data);
+        Instant now = now();
+        String at = OnCallRoutineStore.ts(now);
+        if (store.item(c.teamId(), kind, periodKey, taskId) == null) {
+            plannedItem(c, d, taskId, kind, periodKey, null);
+        }
+        ensureDayRow(c, d, now);
+        return tx.execute(st -> {
+            lockLiveTeam(c.teamId());
+            Row row = lockedRowForWrite(c, d, taskId, kind, periodKey, now);
+            Item cur = sheetItem(c, d, row);
+            if (cur == null || cur.quality() == null || !cur.quality().acceptsImage()) {
+                throw OnCallRoutineErrors.field("file", "Bu görev kanıt görseli kabul etmiyor.",
+                        "This task doesn't take evidence images.");
+            }
+            if (store.countItemImages(row.id()) >= OnCallRoutineCodes.MAX_ITEM_IMAGES) throw OnCallRoutineErrors.itemImageLimit();
+            if (store.teamImageBytes(c.teamId()) + store.teamItemImageBytes(c.teamId()) + data.length
+                    > OnCallRoutineCodes.MAX_TEAM_IMAGE_BYTES) {
+                throw OnCallRoutineErrors.imageLimit();
+            }
+            Long id = store.insertItemImage(c.teamId(), row.id(), chk.contentType(), safeName(fileName), data.length,
+                    chk.width(), chk.height(), data, a.name(), at);
+            Map<String, Object> det = new LinkedHashMap<>();
+            det.put("title", row.title());
+            det.put("size_bytes", data.length);
+            event(c.teamId(), d.toString(), OnCallRoutineCodes.EV_ITEM_IMAGE, taskId, null, a, at, det);
+            return store.itemImageMeta(id);
+        });
+    }
+
+    /** Kanıt görselini siler. Görev DONE iken ve kanıtın tek dayanağıysa da silinebilir (tik geri alınmaz; geçmiş kalır). */
+    public void deleteItemImage(TeamCtx c, LocalDate d, Row row, Long imageId, Actor a) {
+        checkDayWrite(c, d, today());
+        String at = stamp();
+        tx.executeWithoutResult(st -> {
+            lockLiveTeam(c.teamId());
+            DayRow day = store.lockDay(c.teamId(), d.toString());
+            if (OnCallRoutineCodes.KIND_DAY.equals(row.periodKind()) && day != null
+                    && OnCallRoutineCodes.completed(day.status())) {
+                throw OnCallRoutineErrors.dayCompleted(dayBrief(day));
+            }
+            Row locked = store.lockItem(c.teamId(), row.periodKind(), row.periodKey(), row.taskId());
+            if (locked == null) throw OnCallRoutineErrors.imageNotFound();
+            if (store.deleteItemImage(imageId, locked.id()) != 1) throw OnCallRoutineErrors.imageNotFound();
+            Map<String, Object> det = new LinkedHashMap<>();
+            det.put("title", locked.title());
+            det.put("removed", true);
+            event(c.teamId(), d.toString(), OnCallRoutineCodes.EV_ITEM_IMAGE, locked.taskId(), null, a, at, det);
+        });
+    }
+
+    public OnCallRoutineStore.ItemImageMeta itemImageMeta(Long imageId) {
+        return store.itemImageMeta(imageId);
+    }
+
+    public byte[] itemImageBytes(Long imageId) {
+        return store.itemImageBytes(imageId);
+    }
+
+    public Row itemById(Long id) {
+        return store.itemById(id);
+    }
+
+    public Long itemTeamOf(Long id) {
+        return store.itemTeam(id);
     }
 
     public void sectionEvent(Long teamId, LocalDate d, String state, int count, Actor a) {
@@ -1953,7 +2237,8 @@ public class OnCallRoutineService {
             ProblemRow locked = store.lockProblem(pr.id());
             if (locked == null) throw OnCallRoutineErrors.problemNotFound();
             if (store.countImages(pr.id()) >= OnCallRoutineCodes.MAX_IMAGES_PER_PROBLEM
-                    || store.teamImageBytes(pr.teamId()) + data.length > OnCallRoutineCodes.MAX_TEAM_IMAGE_BYTES) {
+                    || store.teamImageBytes(pr.teamId()) + store.teamItemImageBytes(pr.teamId()) + data.length
+                    > OnCallRoutineCodes.MAX_TEAM_IMAGE_BYTES) {
                 throw OnCallRoutineErrors.imageLimit();
             }
             Long id = store.insertImage(pr.teamId(), pr.id(), chk.contentType(), safeName(fileName), data.length, chk.width(),
@@ -2122,7 +2407,10 @@ public class OnCallRoutineService {
             rows = store.lockItemsById(ids);
             sheet = OnCallRoutinePlan.sheet(c.template(), c.settings(), c.holidays(), d, rows, fz);
             List<Item> pending = sheet.pendingRequired();
-            if (!pending.isEmpty() && skipReason == null) {
+            // Paket A: dört göz onayı bekleyen zorunlu görev de günü bekletir ("onay bekliyor"); "eksiklerle tamamla" nedeni
+            // ile gün tamamlanır ama görev ATLANMAZ (yapıldı kalır), onaysız olarak kaydedilir
+            List<Item> awaiting = sheet.awaitingRequired();
+            if ((!pending.isEmpty() || !awaiting.isEmpty()) && skipReason == null) {
                 List<Map<String, Object>> list = new ArrayList<>();
                 for (Item i : pending) {
                     Map<String, Object> m = new LinkedHashMap<>();
@@ -2131,6 +2419,16 @@ public class OnCallRoutineService {
                     m.put("period_key", i.periodKey());
                     m.put("title", i.title());
                     m.put("section_title", i.sectionTitle());
+                    list.add(m);
+                }
+                for (Item i : awaiting) {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("task_id", i.taskId());
+                    m.put("period_kind", i.periodKind());
+                    m.put("period_key", i.periodKey());
+                    m.put("title", i.title());
+                    m.put("section_title", i.sectionTitle());
+                    m.put("awaiting_approval", true);
                     list.add(m);
                 }
                 throw OnCallRoutineErrors.dayNotReady(list);
@@ -2144,7 +2442,7 @@ public class OnCallRoutineService {
             rows = store.items(c.teamId(), OnCallRoutinePlan.periodsSeenFrom(d));
             sheet = OnCallRoutinePlan.sheet(c.template(), c.settings(), c.holidays(), d, rows, fz);
             Progress pg = OnCallRoutinePlan.progress(sheet, today, nowLocal());
-            boolean partial = pg.skipped() > 0;
+            boolean partial = pg.skipped() > 0 || pg.awaitingApproval() > 0;
             String status = partial ? OnCallRoutineCodes.DAY_COMPLETED_PARTIAL : OnCallRoutineCodes.DAY_COMPLETED;
             int probs = store.countProblemsOnDay(c.teamId(), d.toString());
             boolean late = d.isBefore(today) || OnCallRoutineCodes.DAY_INCOMPLETE.equals(day.status())
@@ -2173,6 +2471,7 @@ public class OnCallRoutineService {
             det.put("late", late);
             det.put("seq", done.completionSeq());
             if (!pending.isEmpty()) det.put("skipped_now", pending.size());
+            if (pg.awaitingApproval() > 0) det.put("unapproved", pg.awaitingApproval());
             event(c.teamId(), d.toString(), OnCallRoutineCodes.EV_DAY_COMPLETE, null, null, a, at, det);
             Map<String, Object> audit = new LinkedHashMap<>();
             audit.put("date", d.toString());
@@ -2183,6 +2482,7 @@ public class OnCallRoutineService {
             audit.put("problems_open", store.countProblems(c.teamId(), OnCallRoutineCodes.PROBLEM_OPEN));
             audit.put("late", late);
             audit.put("seq", done.completionSeq());
+            if (pg.awaitingApproval() > 0) audit.put("unapproved", pg.awaitingApproval());
             return new Completion(done, pg, done.completionSeq(), status, audit);
         });
     }
@@ -2639,7 +2939,7 @@ public class OnCallRoutineService {
             int probs = store.countProblemsOnDay(c.teamId(), d.toString());
             Map<String, Object> det = new LinkedHashMap<>();
             String status;
-            if (open.pending() == 0) {
+            if (open.pending() == 0 && open.awaiting() == 0) {
                 // §1.6'da tanımsız durum: zorunluların hepsi çözülmüş ama "Günü tamamla" basılmamış → kendiliğinden tamamlanır
                 status = open.skipped() > 0 ? OnCallRoutineCodes.DAY_COMPLETED_PARTIAL : OnCallRoutineCodes.DAY_COMPLETED;
                 int n = store.autoCompleteDay(day.id(), day.version(), status,
@@ -2659,13 +2959,16 @@ public class OnCallRoutineService {
                 store.missPending(c.teamId(), OnCallRoutineCodes.KIND_DAY, d.toString(), at);
                 DayCounts after = dayCounts(OnCallRoutinePlan.sheet(tpl, c.settings(), c.holidays(), d,
                         store.itemsOfPeriod(c.teamId(), OnCallRoutineCodes.KIND_DAY, d.toString()), false));
-                // §1.6: hiç zorunlu görev yapılmadıysa MISSED, yoksa INCOMPLETE (≥ 1 yapılmış, ≥ 1 kaçırılmış)
-                status = after.done() == 0 ? OnCallRoutineCodes.DAY_MISSED : OnCallRoutineCodes.DAY_INCOMPLETE;
+                // §1.6: hiç zorunlu görev yapılmadıysa MISSED, yoksa INCOMPLETE (≥ 1 yapılmış, ≥ 1 kaçırılmış). Paket A: dört göz
+                // onayı bekleyen görev MISSED yapılmaz (yapıldı kalır) ama günü de tamamlatmaz → INCOMPLETE, "onaysız" sayılır
+                status = after.done() + after.awaiting() == 0 ? OnCallRoutineCodes.DAY_MISSED : OnCallRoutineCodes.DAY_INCOMPLETE;
                 int n = store.closeDay(day.id(), day.version(), status,
-                        new OnCallRoutineStore.Counts(after.required(), after.done(), after.skipped(), after.pending(), probs),
+                        new OnCallRoutineStore.Counts(after.required(), after.done(), after.skipped(),
+                                after.pending() + after.awaiting(), probs),
                         resp.userId(), resp.name(), resp.source(), v.version(), at);
                 if (n != 1) return false;
                 det.put("missed", after.pending());
+                if (after.awaiting() > 0) det.put("unapproved", after.awaiting());
                 open = after;
             }
             det.put("status", status);
@@ -2689,18 +2992,24 @@ public class OnCallRoutineService {
 
     /** R(D) sayıları: DONE, SKIPPED, kalanı (PENDING / MISSED / satırsız) bekleyen. */
     static DayCounts dayCounts(Sheet sheet) {
-        int req = 0, done = 0, skipped = 0, pending = 0;
+        int req = 0, done = 0, skipped = 0, pending = 0, awaiting = 0;
         for (Item i : requiredDay(sheet)) {
             req++;
             String st = i.state();
-            if (OnCallRoutineCodes.DONE.equals(st)) done++;
+            if (i.awaitingApproval()) awaiting++;
+            else if (OnCallRoutineCodes.DONE.equals(st)) done++;
             else if (OnCallRoutineCodes.SKIPPED.equals(st)) skipped++;
             else pending++;
         }
-        return new DayCounts(req, done, skipped, pending);
+        return new DayCounts(req, done, skipped, pending, awaiting);
     }
 
-    record DayCounts(int required, int done, int skipped, int pending) { }
+    /** {@code done} onaylı (ya da dört göz kuralı olmayan) yapılanlar; {@code awaiting} yapıldı ama onay bekleyen. */
+    record DayCounts(int required, int done, int skipped, int pending, int awaiting) {
+        DayCounts(int required, int done, int skipped, int pending) {
+            this(required, done, skipped, pending, 0);
+        }
+    }
 
     /**
      * Hafta / ay kapanışı: dönem sonundaki şablonla planlı görevleri MISSED maddeleştirir, kalan PENDING'leri MISSED yapar.
