@@ -26,6 +26,8 @@ const SMTP_KEYS = {
   ONCALL_ROUTINE_DONE: 'logtrig.ONCALL_ROUTINE_DONE',
   ONCALL_ROUTINE_REMINDER: 'logtrig.ONCALL_ROUTINE_REMINDER',
   ONCALL_ROUTINE_HANDOVER: 'logtrig.ONCALL_ROUTINE_HANDOVER',
+  // Paket D (2026-12-11): ayın 1'i aylık uyum raporu (takım yöneticisine, PDF ekli)
+  ONCALL_ROUTINE_MONTHLY: 'logtrig.ONCALL_ROUTINE_MONTHLY',
   // Nöbet Rutinleri — Kişiye bildir (2026-12-02): elle bildirim, gördüm hatırlatması, çözüldü, yanıt özeti, sorumlu atama
   ONCALL_ROUTINE_SHARE: 'logtrig.ONCALL_ROUTINE_SHARE',
   ONCALL_ROUTINE_SHARE_REMINDER: 'logtrig.ONCALL_ROUTINE_SHARE_REMINDER',

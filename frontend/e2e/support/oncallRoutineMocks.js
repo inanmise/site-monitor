@@ -1044,6 +1044,14 @@ export async function mockOncallRoutines(page, {
         const { from, to } = defaultRange(query, 365)
         return ok(route, { from, to, today: OR_TODAY, routine_since: OR_ROUTINE_SINCE, days: calendarDays(st, from, to) })
       }
+      // Paket D (2026-12-11) uçlarının varsayılanları — paket D'nin kendi spec'i sonra kaydettiği route'larla ezer
+      if (sub === '/report-settings' && method === 'GET') {
+        return ok(route, { monthly_report: false, can_edit: true, recipient_source: 'MANAGER', recipient_count: 1, last: null })
+      }
+      if (sub === '/audit-reports' && method === 'GET') return ok(route, { items: [] })
+      if (sub === '/task-effectiveness' && method === 'GET') {
+        return ok(route, { days: 90, tasks_seen: 0, review: [], top_catchers: [] })
+      }
       if (sub === '/stats' && method === 'GET') {
         const { from, to } = defaultRange(query, 30)
         return ok(route, tf('stats', statsFor(st, from, to)))

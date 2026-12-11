@@ -672,6 +672,22 @@ public final class RetentionCatalog {
         orphan("oncall-routine-notices-orphan", "oncall_routine_notices",
                 "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = oncall_routine_notices.team_id)", DataClass.OPERATIONAL,
                 "Nöbet rutini bildirim kayıtları: takımı silinmiş satır burada temizlenir."),
+        // ── Nöbet rutini paket D (2026-12-11): aylık uyum raporu, denetim izi kaydı, rapor ayarı ─────────────────
+        age("oncall-routine-monthly-reports", "oncall_routine_monthly_reports", "created_at",
+                "site.monitor.oncall-routine.retention-days", 730, 90, false, DataClass.OPERATIONAL,
+                "Nöbet rutini aylık uyum raporu gönderim kayıtları: takım × ay başına TEK satır — durum, neden kodu, alıcı "
+                + "kaynağı ve adresleri, e-posta sonucu, uyum oranı. 'En çok bir kez' kapısıdır."),
+        orphan("oncall-routine-monthly-reports-orphan", "oncall_routine_monthly_reports",
+                "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = oncall_routine_monthly_reports.team_id)", DataClass.OPERATIONAL,
+                "Nöbet rutini aylık rapor kayıtları: takımı silinmiş satır burada temizlenir."),
+        age("oncall-routine-audit-reports", "oncall_routine_audit_reports", "created_at",
+                "site.monitor.oncall-routine.retention-days", 730, 90, false, DataClass.PERSONAL,
+                "Nöbet rutini denetim izi rapor kaydı: rapor no, takım, aralık, oluşturanın adı, veri ve dosya özeti (SHA-256). "
+                + "PDF'in kendisi saklanmaz; kayıt silinince o rapor artık doğrulanamaz."),
+        orphan("oncall-routine-report-settings-orphan", "oncall_routine_report_settings",
+                "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = oncall_routine_report_settings.team_id)", DataClass.OPERATIONAL,
+                "Nöbet rutini rapor ayarı (takım başına tek satır, aylık rapor açık / kapalı): takımı silinmiş satır burada "
+                + "temizlenir."),
         orphan("oncall-routine-problem-images-orphan", "oncall_routine_problem_images",
                 "problem_id NOT IN (SELECT p.id FROM oncall_routine_problems p)", DataClass.PERSONAL,
                 "Nöbet rutini sorun görselleri (ekran görüntüleri): sorunu silinmiş ya da yaşlanıp silinmiş görsel burada "
