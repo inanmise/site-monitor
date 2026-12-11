@@ -109,7 +109,11 @@ for (const vp of VIEWPORTS) {
       for (const fmt of ['xlsx', 'pdf']) {
         await page.locator('[data-slot="pqp-export"]').click()
         const [dl] = await Promise.all([
-          page.waitForEvent('download', { timeout: 60_000 }),
+          page.waitForEvent('download', { timeout: 60_000 }).catch(async (e) => {
+            // CI teşhisi: indirme başlamadıysa ekrandaki ileti ve adres hataya yazılır
+            const notes = await page.locator('[data-sonner-toast], [role="status"], [role="alert"]').allInnerTexts().catch(() => [])
+            throw new Error(`${fmt} indirmesi başlamadı — url=${page.url()} iletiler=${JSON.stringify(notes)}: ${e.message}`)
+          }),
           page.locator(`[role="menuitem"][data-format="${fmt}"]`).click(),
         ])
         expect(dl.suggestedFilename()).toMatch(new RegExp(`quantum-transition.*\.${fmt}$`))

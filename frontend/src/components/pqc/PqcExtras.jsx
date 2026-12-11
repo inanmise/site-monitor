@@ -197,8 +197,11 @@ export function ExportMenu({ data }) {
       toast.error(f.message, { details: f.details })
     } finally { setBusy(null) }
   }
+  // Menü açılınca modül önceden iner: tıklama ile indirme arasında yavaş bir modül yüklemesi kalmasın (bayat paket / soğuk
+  // sunucu). Hata yutulur — gerçek hata tıklamada `run` içinde söylenir.
+  const prefetch = (open) => { if (open) importWithDeadline(() => import('./pqcExport.js')).catch(() => {}) }
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={prefetch}>
       <DropdownMenuTrigger asChild>
         <Button variant="outline" data-slot="pqp-export" disabled={!data || !!busy} aria-busy={busy ? true : undefined}>
           <Download aria-hidden="true" />{t('pqp.x.menu')}
