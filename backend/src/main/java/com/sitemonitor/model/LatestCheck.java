@@ -89,14 +89,14 @@ public class LatestCheck {
 
     /**
      * Kuantum sonrası hibrit anahtar değişimi (X25519MLKEM768) sondasının hükmü: SUPPORTED / NOT_SUPPORTED / UNKNOWN
-     * ({@code service.crypto.PqKeyExchangeProbe}). Null = ölçülmedi (eski kayıt, hafif kontrol ya da proxy yolu).
+     * ({@code service.crypto.PqKeyExchangeProbe}). Null = ölçülmedi (eski kayıt ya da hafif kontrol).
      */
     @Column(length = 16)
     private String pqKeyExchange;
 
     /**
      * Chrome 15 Mart 2027 kuralı ({@code service.crypto.ChromeP256CaRule}): zincirde ECDSA P-256 anahtarlı CA var mı —
-     * AFFECTED / OK / UNKNOWN; null = ölçülmedi (eski kayıt). Etkilenen CA adları {@link #chromeP256CaSubjects}'te
+     * AFFECTED / OK / PRIVATE (özel PKI, kural uygulanmaz) / UNKNOWN; null = ölçülmedi (eski kayıt). Etkilenen CA adları {@link #chromeP256CaSubjects}'te
      * (satır başına bir RFC 2253 adı).
      */
     @Column(length = 16)
@@ -104,6 +104,18 @@ public class LatestCheck {
 
     @Column(columnDefinition = "TEXT")
     private String chromeP256CaSubjects;
+
+    /** Etkilenen halka (2026-12-11): INTERMEDIATE / ROOT / BOTH; null = P-256 CA yok ya da ölçülmedi. */
+    @Column(length = 16)
+    private String chromeP256CaLink;
+
+    /** PQ sondası: sunucu TLS 1.3 seçti mi (2026-12-11). Null = ölçülmedi / cevap okunamadı. */
+    private Boolean tls13Supported;
+
+    /** PQ sondası: sunucunun seçtiği (ya da HRR'de istediği) anahtar değişimi grubu — "X25519MLKEM768", "X25519",
+     *  "P-256"…; TLS 1.2'de ServerHello grubu söylemez → null. */
+    @Column(length = 32)
+    private String pqKexGroup;
 
     /** Uygulama katmanı sağlık kontrolleri — modal açılışında DEĞİL, kullanıcı isteğiyle koşar
      *  (K3/K4). Durum kısa bir etiket ("CLEAN"/"MIXED"/"ENABLED"/"MISSING"/"UNKNOWN"), yanında

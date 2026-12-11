@@ -24,7 +24,7 @@ import java.util.regex.Pattern;
  * bağlıdır. JDK 25'in JSSE yığını bu grubu henüz sunamadığı için ana el sıkışmasında gözlenemez. Bu sınıf yalnız
  * ClientHello gönderir ve ilk ServerHello'yu okur; el sıkışmasını TAMAMLAMAZ (anahtar türetilmez, sertifika okunmaz).
  *
- * <p><b>Yöntem:</b> ClientHello {@code supported_groups = [X25519MLKEM768, x25519, secp256r1]} ilan eder ama
+ * <p><b>Yöntem:</b> ClientHello {@code supported_groups = [X25519MLKEM768, x25519, secp256r1, secp384r1]} ilan eder ama
  * {@code key_share}'i YALNIZ X25519MLKEM768 için gönderir (ML-KEM-768 kapsülleme anahtarı 1184 B + X25519 32 B).
  * <ul>
  *   <li>ServerHello key_share grubu 0x11EC → {@link Result#SUPPORTED}.</li>
@@ -32,6 +32,10 @@ import java.util.regex.Pattern;
  *   <li>Alert, zaman aşımı, bağlantı/ayrıştırma hatası → {@link Result#UNKNOWN} (hüküm UYDURULMAZ; ör. büyük
  *       ClientHello'yu düşüren bir ara cihaz ile "desteklemiyor" ayırt edilemez).</li>
  * </ul>
+ *
+ * <p>ClientHello TLS 1.2 ECDHE takımlarını da sunar: yalnız TLS 1.2 konuşan sunucu alert yerine ServerHello döner ve
+ * {@link Detail#tls13()} = false kesin bilgi olur. Vekil yolunda sonda aynı ClientHello'yu {@code CONNECT} tünelinden
+ * gönderir ({@link #probeDetailed(Opener, String, int)}); toplam süre {@code 2 × timeoutMs} ile sınırlıdır.
  *
  * <p>ML-KEM ve X25519 anahtarları JDK'nın kendi sağlayıcısından (JEP 496) bir kez üretilip yeniden kullanılır:
  * el sıkışması hiç tamamlanmadığı için paylaşılan sır üretilmez, yeniden kullanım güvenlik riski taşımaz.
@@ -45,6 +49,7 @@ public final class PqKeyExchangeProbe {
     static final int GROUP_X25519MLKEM768 = 0x11EC;
     static final int GROUP_X25519 = 0x001D;
     static final int GROUP_SECP256R1 = 0x0017;
+    static final int GROUP_SECP384R1 = 0x0018;
 
     static final int MLKEM768_EK_LEN = 1184;
     static final int X25519_PUB_LEN = 32;
@@ -61,30 +66,92 @@ public final class PqKeyExchangeProbe {
     private PqKeyExchangeProbe() {}
 
     /**
+     * Sonda ayrıntısı (2026-12-11, kuantum geçişi paket A): {@code tls13} = sunucu TLS 1.3 seçti mi (null = cevap
+     * okunamadı), {@code group} = sunucunun seçtiği / HelloRetryRequest'te istediği anahtar değişimi grubu
+     * ({@link #groupName}; TLS 1.2'de ServerHello grubu söylemez → null).
+     */
+    public record Detail(Result result, Boolean tls13, String group) {
+        static final Detail UNKNOWN_DETAIL = new Detail(Result.UNKNOWN, null, null);
+    }
+
+    /** Ham soketi açan çağıran (doğrudan bağlantı ya da vekil CONNECT tüneli). {@code onSocket}: bekçiye kayıt. */
+    @FunctionalInterface
+    public interface Opener {
+        Socket open(int timeoutMs, java.util.function.Consumer<Socket> onSocket) throws IOException;
+    }
+
+    /** Toplam süre bekçisi: yavaş damlatan bir sunucu / vekil her okumada timeoutMs'i yenileyemesin. */
+    private static final java.util.concurrent.ScheduledExecutorService DEADLINE =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "pq-probe-deadline");
+                t.setDaemon(true);
+                return t;
+            });
+
+    /**
      * Sondayı çalıştırır. Hata fırlatmaz: her başarısızlık {@link Result#UNKNOWN}.
      *
      * @param connectHost bağlanılacak adres (ana kontrolün ulaştığı IP; boşsa {@code sni})
      * @param sni         SNI adı (IP literal ise SNI gönderilmez)
      */
     public static Result probe(String connectHost, String sni, int port, int timeoutMs) {
+        return probeDetailed(connectHost, sni, port, timeoutMs).result();
+    }
+
+    /** Doğrudan bağlantıyla ayrıntılı sonda. */
+    public static Detail probeDetailed(String connectHost, String sni, int port, int timeoutMs) {
         String host = connectHost == null || connectHost.isBlank() ? sni : connectHost;
-        if (host == null || host.isBlank()) return Result.UNKNOWN;
-        try (Socket s = new Socket()) {
-            s.connect(new InetSocketAddress(host, port), timeoutMs);
-            s.setSoTimeout(timeoutMs);
-            return exchange(s.getInputStream(), s.getOutputStream(), sni);
+        if (host == null || host.isBlank()) return Detail.UNKNOWN_DETAIL;
+        return probeDetailed((to, onSocket) -> {
+            Socket s = new Socket();
+            onSocket.accept(s);
+            s.connect(new InetSocketAddress(host, port), to);
+            return s;
+        }, sni, timeoutMs);
+    }
+
+    /**
+     * Verilen açıcıyla ayrıntılı sonda. Toplam süre {@code 2 × timeoutMs} ile sınırlıdır: süre dolunca soket kapatılır
+     * (bağlantı, tünel yanıtı ya da ServerHello okunurken bile) ve sonuç {@link Result#UNKNOWN} olur.
+     */
+    public static Detail probeDetailed(Opener opener, String sni, int timeoutMs) {
+        if (opener == null) return Detail.UNKNOWN_DETAIL;
+        int to = Math.max(250, timeoutMs);
+        java.util.concurrent.atomic.AtomicReference<Socket> held = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.ScheduledFuture<?> guard = DEADLINE.schedule(() -> closeQuietly(held.get()),
+                2L * to, java.util.concurrent.TimeUnit.MILLISECONDS);
+        try (Socket s = opener.open(to, held::set)) {
+            held.set(s);
+            s.setSoTimeout(to);
+            return exchangeDetailed(s.getInputStream(), s.getOutputStream(), sni);
         } catch (Exception e) {
-            return Result.UNKNOWN;
+            return Detail.UNKNOWN_DETAIL;
+        } finally {
+            guard.cancel(false);
+            closeQuietly(held.get());
+        }
+    }
+
+    private static void closeQuietly(Socket s) {
+        if (s == null) return;
+        try {
+            s.close();
+        } catch (IOException ignored) {
+            // kapanırken hata — önemsiz
         }
     }
 
     /** Akış üzerinden ClientHello gönderir, ilk sunucu cevabını sınıflar (test edilebilir çekirdek). */
     static Result exchange(InputStream in, OutputStream out, String sni) throws IOException {
+        return exchangeDetailed(in, out, sni).result();
+    }
+
+    static Detail exchangeDetailed(InputStream in, OutputStream out, String sni) throws IOException {
         byte[] share = keyShare();
-        if (share == null) return Result.UNKNOWN;
+        if (share == null) return Detail.UNKNOWN_DETAIL;
         out.write(clientHello(sni, share));
         out.flush();
-        return classify(readFirstServerMessage(new DataInputStream(in)));
+        return classifyDetailed(readFirstServerMessage(new DataInputStream(in)));
     }
 
     /** İlk el sıkışma mesajı (ServerHello / HRR) gövdesi; alert ya da beklenmeyen kayıt → null. */
@@ -118,7 +185,12 @@ public final class PqKeyExchangeProbe {
 
     /** SAF: ServerHello / HRR gövdesinden hüküm. */
     static Result classify(byte[] sh) {
-        if (sh == null) return Result.UNKNOWN;
+        return classifyDetailed(sh).result();
+    }
+
+    /** SAF: ServerHello / HRR gövdesinden ayrıntılı hüküm. */
+    static Detail classifyDetailed(byte[] sh) {
+        if (sh == null) return Detail.UNKNOWN_DETAIL;
         try {
             int p = 2;                                   // legacy_version
             byte[] random = Arrays.copyOfRange(sh, p, p + 32);
@@ -126,12 +198,14 @@ public final class PqKeyExchangeProbe {
             boolean hrr = Arrays.equals(random, HRR_RANDOM);
             int sidLen = sh[p] & 0xFF;
             p += 1 + sidLen + 2 + 1;                     // session_id, cipher_suite, compression
-            if (p + 2 > sh.length) return Result.NOT_SUPPORTED;   // eklentisiz ServerHello = TLS 1.2
+            if (p > sh.length) return Detail.UNKNOWN_DETAIL;
+            if (p + 2 > sh.length) return new Detail(Result.NOT_SUPPORTED, false, null);   // eklentisiz = TLS 1.2
             int extEnd = p + 2 + u16(sh, p);
             p += 2;
             boolean tls13 = false;
             Integer group = null;
-            while (p + 4 <= extEnd && p + 4 <= sh.length) {
+            int guard = 0;
+            while (p + 4 <= extEnd && p + 4 <= sh.length && guard++ < 128) {
                 int type = u16(sh, p);
                 int len = u16(sh, p + 2);
                 int body = p + 4;
@@ -139,13 +213,32 @@ public final class PqKeyExchangeProbe {
                 if (type == 0x0033 && len >= 2) group = u16(sh, body);
                 p = body + len;
             }
-            if (!tls13) return Result.NOT_SUPPORTED;
-            if (group == null) return Result.UNKNOWN;
-            if (group == GROUP_X25519MLKEM768 && !hrr) return Result.SUPPORTED;
-            return Result.NOT_SUPPORTED;                 // HRR başka grup istedi ya da klasik grup seçildi
+            if (!tls13) return new Detail(Result.NOT_SUPPORTED, false, null);
+            if (group == null) return new Detail(Result.UNKNOWN, true, null);
+            String name = groupName(group);
+            if (group == GROUP_X25519MLKEM768 && !hrr) return new Detail(Result.SUPPORTED, true, name);
+            return new Detail(Result.NOT_SUPPORTED, true, name);   // HRR başka grup istedi ya da klasik grup seçildi
         } catch (RuntimeException e) {
-            return Result.UNKNOWN;
+            return Detail.UNKNOWN_DETAIL;
         }
+    }
+
+    /** IANA grup kodu → okunur ad (bilinmeyen: {@code 0x%04X}). */
+    public static String groupName(int group) {
+        return switch (group) {
+            case GROUP_X25519MLKEM768 -> "X25519MLKEM768";
+            case GROUP_X25519 -> "X25519";
+            case GROUP_SECP256R1 -> "P-256";
+            case GROUP_SECP384R1 -> "P-384";
+            case 0x0019 -> "P-521";
+            case 0x0200 -> "MLKEM512";
+            case 0x0201 -> "MLKEM768";
+            case 0x0202 -> "MLKEM1024";
+            case 0x11EB -> "SecP256r1MLKEM768";
+            case 0x11ED -> "SecP384r1MLKEM1024";
+            case 0x6399 -> "X25519Kyber768Draft00";
+            default -> String.format(Locale.ROOT, "0x%04X", group & 0xFFFF);
+        };
     }
 
     /** TLS 1.3 ClientHello kaydı (yalnız sondaya yeterli eklentiler). */
@@ -160,7 +253,9 @@ public final class PqKeyExchangeProbe {
             e.writeBytes(name);
             extension(ext, 0x0000, e.toByteArray());
         }
-        extension(ext, 0x000A, vec16(u16s(GROUP_X25519MLKEM768, GROUP_X25519, GROUP_SECP256R1)));
+        extension(ext, 0x000A, vec16(u16s(GROUP_X25519MLKEM768, GROUP_X25519, GROUP_SECP256R1, GROUP_SECP384R1)));
+        extension(ext, 0x000B, new byte[] {1, 0});       // ec_point_formats: uncompressed (TLS 1.2 ECDHE)
+        extension(ext, 0xFF01, new byte[] {0});          // renegotiation_info (boş)
         extension(ext, 0x000D, vec16(u16s(0x0403, 0x0503, 0x0603, 0x0804, 0x0805, 0x0806, 0x0807, 0x0401, 0x0501, 0x0601)));
         extension(ext, 0x002B, new byte[] {2, 0x03, 0x04});
         extension(ext, 0x002D, new byte[] {1, 1});       // psk_key_exchange_modes: psk_dhe_ke
@@ -176,7 +271,10 @@ public final class PqKeyExchangeProbe {
         body.writeBytes(randomBytes(32));
         body.write(32);
         body.writeBytes(randomBytes(32));                // middlebox uyumluluğu için legacy_session_id
-        body.writeBytes(vec16(u16s(0x1301, 0x1302, 0x1303)));
+        // TLS 1.3 takımları + TLS 1.2 ECDHE takımları: yalnız TLS 1.2 konuşan sunucu da ServerHello döner
+        // (alert yerine) → "TLS 1.3 yok" kesin hükmü verilebilir.
+        body.writeBytes(vec16(u16s(0x1301, 0x1302, 0x1303,
+                0xC02B, 0xC02F, 0xC02C, 0xC030, 0xCCA9, 0xCCA8)));
         body.write(1);
         body.write(0);
         body.writeBytes(vec16(ext.toByteArray()));
