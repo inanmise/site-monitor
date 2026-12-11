@@ -69,15 +69,36 @@ public final class OnCallRoutineReportPdfWriter {
     // Denetim izi raporu
     // ═══════════════════════════════════════════════════════════════════════════════════════════
 
-    /** Görev işareti satırı (görüntü metinleri hazırdır). */
+    /**
+     * Görev işareti satırı (görüntü metinleri hazırdır). {@code detail} (atlama nedeni, not, ölçüm, onay) dar bir sütuna
+     * SIĞDIRILMAZ: satırın altına TAM GENİŞLİKTE, gerekirse sayfa aşarak eksiksiz basılır (2026-12-11 inceleme #1).
+     */
     public record TrailRow(String day, String period, String task, String state, String by, String at, String detail) { }
 
-    /** Sorun satırı (görüntü metinleri hazırdır). */
+    /** Sorun satırı (görüntü metinleri hazırdır); {@code text} (not + çözüm notu) satırın altına tam genişlikte basılır. */
     public record ProblemLine(String day, String task, String severity, String status, String opened, String resolved,
                               String text) { }
 
+    /**
+     * Gün olayı satırı (2026-12-11 inceleme #6): gün tamamlama / eksiklerle tamamlama, geç tamamlama, yeniden açma, sistem
+     * kapanışı, devralma, devir notu okundu ve gün notu. {@code detail} tam genişlikte basılır.
+     */
+    public record DayLine(String day, String event, String by, String at, String detail) { }
+
     public record AuditData(String uid, String teamName, String rangeLabel, String createdBy, String createdAt,
-                            String dataSha256, List<TrailRow> items, List<ProblemLine> problems) { }
+                            String dataSha256, List<TrailRow> items, List<ProblemLine> problems, List<DayLine> days) {
+        /** Gün olayları olmadan (eski çağıranlar / testler). */
+        public AuditData(String uid, String teamName, String rangeLabel, String createdBy, String createdAt,
+                         String dataSha256, List<TrailRow> items, List<ProblemLine> problems) {
+            this(uid, teamName, rangeLabel, createdBy, createdAt, dataSha256, items, problems, List.of());
+        }
+    }
+
+    /** Ayrıntı metni (not / neden) satırının en çok satırı — ~140 karakter / satır; en uzun ayrıntı (≈ 6 000 karakter) sığar. */
+    static final int DETAIL_MAX_LINES = 120;
+
+    /** Tablo hücresinin en çok satırı (görev adı + bölüm ≈ 400 karakter sığar). */
+    static final int CELL_MAX_LINES = 10;
 
     public static byte[] auditTrail(AuditData d) throws IOException {
         try (PdfCanvas c = new PdfCanvas()) {
@@ -86,11 +107,13 @@ public final class OnCallRoutineReportPdfWriter {
             c.newPage();
             cover(c, "Nöbet Rutini Denetim İzi", d.teamName() + "  ·  " + d.rangeLabel(),
                     "Rapor " + d.uid() + "  ·  " + d.createdBy() + "  ·  " + d.createdAt() + " (Europe/Istanbul)");
+            List<DayLine> days = d.days() == null ? List.of() : d.days();
             section(c, "Belge bilgisi");
             kv(c, "Rapor kimliği", d.uid());
             kv(c, "Oluşturan", d.createdBy());
             kv(c, "Oluşturma anı", d.createdAt() + " (Europe/Istanbul)");
             kv(c, "Görev işareti", String.valueOf(d.items().size()));
+            kv(c, "Gün olayı", String.valueOf(days.size()));
             kv(c, "Sorun", String.valueOf(d.problems().size()));
             c.ensureSpace(30);
             c.text(c.bold, 8.5f, MARGIN, c.y, "Veri özeti (SHA-256)", LABEL);
@@ -98,17 +121,24 @@ public final class OnCallRoutineReportPdfWriter {
             c.text(c.regular, 8f, MARGIN, c.y, d.dataSha256(), INK);
             c.y -= 14;
             para(c, "Bu belge kurumsal e-imza DEĞİLDİR. Site Monitor bu raporu kaydetti; dosyanın değişmediği Nöbet "
-                    + "rutinleri → \"PDF doğrula\" ekranında dosya yüklenerek ya da yukarıdaki özet yapıştırılarak denetlenebilir.");
+                    + "rutinleri → \"PDF doğrula\" ekranında dosya yüklenerek ya da yukarıdaki özet yapıştırılarak denetlenebilir. "
+                    + "Notlar ve nedenler satırın altında tam metin olarak yer alır.");
+            section(c, "Gün olayları");
+            float[] w0 = { 60, 190, 140, CONTENT_W - 60 - 190 - 140 };
+            String[] h0 = { "Gün", "Olay", "Kişi", "Zaman" };
+            table(c, w0, h0, days.stream().map(r -> new String[] { r.day(), r.event(), r.by(), r.at() }).toList(),
+                    days.stream().map(DayLine::detail).toList(), "Aralıkta gün olayı yok.");
             section(c, "Görev işaretleri");
-            float[] w = { 54, 50, 150, 56, 80, 72, CONTENT_W - 54 - 50 - 150 - 56 - 80 - 72 };
-            String[] h = { "Gün", "Dönem", "Görev", "Durum", "İşaretleyen", "Zaman", "Atlama nedeni / not" };
-            table(c, w, h, d.items().stream().map(r -> new String[] { r.day(), r.period(), r.task(), r.state(), r.by(), r.at(),
-                    r.detail() }).toList(), "Aralıkta işaretlenmiş görev yok.");
+            float[] w = { 56, 56, CONTENT_W - 56 - 56 - 64 - 110 - 76, 64, 110, 76 };
+            String[] h = { "Gün", "Dönem", "Görev", "Durum", "İşaretleyen", "Zaman" };
+            table(c, w, h, d.items().stream().map(r -> new String[] { r.day(), r.period(), r.task(), r.state(), r.by(), r.at() })
+                    .toList(), d.items().stream().map(TrailRow::detail).toList(), "Aralıkta işaretlenmiş görev yok.");
             section(c, "Sorunlar");
-            float[] w2 = { 54, 120, 46, 52, 104, 104, CONTENT_W - 54 - 120 - 46 - 52 - 104 - 104 };
-            String[] h2 = { "Gün", "Görev", "Önem", "Durum", "Açan", "Çözen", "Not" };
+            float[] w2 = { 56, CONTENT_W - 56 - 50 - 56 - 120 - 120, 50, 56, 120, 120 };
+            String[] h2 = { "Gün", "Görev", "Önem", "Durum", "Açan", "Çözen" };
             table(c, w2, h2, d.problems().stream().map(r -> new String[] { r.day(), r.task(), r.severity(), r.status(),
-                    r.opened(), r.resolved(), r.text() }).toList(), "Aralıkta sorun yok.");
+                    r.opened(), r.resolved() }).toList(), d.problems().stream().map(ProblemLine::text).toList(),
+                    "Aralıkta sorun yok.");
             return c.finish();
         }
     }
@@ -170,30 +200,56 @@ public final class OnCallRoutineReportPdfWriter {
                 String.valueOf(r.value()), String.valueOf(r.occurrences()) }).toList(), "Kayıt yok.");
     }
 
-    /** Basit tablo: hücreler kelime sınırında sarılır (≤ 6 satır), sayfa taşarsa başlık yeniden çizilir. */
-    static void table(PdfCanvas c, float[] w, String[] header, List<String[]> rows, String empty) throws IOException {
+    /** Ayrıntısız basit tablo (aylık rapor). */
+    static int table(PdfCanvas c, float[] w, String[] header, List<String[]> rows, String empty) throws IOException {
+        return table(c, w, header, rows, null, empty);
+    }
+
+    /**
+     * Tablo: hücreler kelime sınırında sarılır (≤ {@link #CELL_MAX_LINES} satır), sayfa taşarsa başlık yeniden çizilir.
+     * {@code details} verilirse her satırın boş olmayan ayrıntısı satırın ALTINA tam genişlikte, satır satır (sayfa aşarak) basılır — ayrıntı dar sütunda
+     * kesilmez. Sığmayıp "…" ile kesilen hücre sayılır; varsa tablonun altına "N hücre kısaltıldı" notu düşülür
+     * (sessiz kesme yok; 2026-12-11 inceleme #1). Kesilen hücre sayısını döndürür.
+     */
+    static int table(PdfCanvas c, float[] w, String[] header, List<String[]> rows, List<String> details, String empty)
+            throws IOException {
         if (rows.isEmpty()) {
             para(c, empty);
-            return;
+            return 0;
         }
         float size = 7.5f;
         float lh = 9.5f;
+        int truncated = 0;
         header(c, w, header);
         int i = 0;
-        for (String[] r : rows) {
+        for (int ri = 0; ri < rows.size(); ri++) {
+            String[] r = rows.get(ri);
             int lines = 1;
             @SuppressWarnings("unchecked")
             List<String>[] cells = new List[w.length];
             for (int k = 0; k < w.length; k++) {
-                cells[k] = c.wrapCell(k < r.length && r[k] != null ? r[k] : "", w[k] - 6, c.regular, size, 6);
+                PdfCanvas.Wrapped wr = c.wrapCellChecked(k < r.length && r[k] != null ? r[k] : "", w[k] - 6, c.regular, size,
+                        CELL_MAX_LINES);
+                if (wr.truncated()) truncated++;
+                cells[k] = wr.lines();
                 lines = Math.max(lines, cells[k].size());
             }
+            String det = details == null || ri >= details.size() ? null : details.get(ri);
+            List<String> detLines = List.of();
+            if (det != null && !det.isBlank()) {
+                PdfCanvas.Wrapped wd = c.wrapCellChecked(det, CONTENT_W - 18, c.regular, size, DETAIL_MAX_LINES);
+                if (wd.truncated()) truncated++;
+                detLines = wd.lines();
+            }
             float rh = lines * lh + 4;
-            if (c.y - rh < BOTTOM) {
+            // Satır + ayrıntının ilk satırı aynı sayfada başlar (ayrıntı satırdan kopmaz).
+            float first = detLines.isEmpty() ? 0 : lh;
+            if (c.y - rh - first < BOTTOM) {
                 c.newPage();
                 header(c, w, header);
             }
-            if (i++ % 2 == 1) c.rect(MARGIN, c.y - rh + lh - 2, CONTENT_W, rh, ZEBRA);
+            boolean zebra = i++ % 2 == 1;
+            if (zebra) c.rect(MARGIN, c.y - rh + lh - 2, CONTENT_W, rh, ZEBRA);
             float x = MARGIN;
             for (int k = 0; k < w.length; k++) {
                 float yy = c.y;
@@ -204,8 +260,21 @@ public final class OnCallRoutineReportPdfWriter {
                 x += w[k];
             }
             c.y -= rh;
+            for (String l : detLines) {
+                if (c.y - lh < BOTTOM) {
+                    c.newPage();
+                    header(c, w, header);
+                }
+                c.text(c.regular, size, MARGIN + 15, c.y, l, LABEL);
+                c.y -= lh;
+            }
+            if (!detLines.isEmpty()) c.y -= 3;
         }
         c.y -= 6;
+        if (truncated > 0) {
+            para(c, truncated + " hücre sütuna sığmadığı için kısaltıldı (\"…\"); tam metin Site Monitor'deki kayıtta.");
+        }
+        return truncated;
     }
 
     private static void header(PdfCanvas c, float[] w, String[] h) throws IOException {

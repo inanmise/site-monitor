@@ -779,7 +779,10 @@ public class MonitoringMetricsExporter {
             List<MonitoringMetricsModel.RoutineTeam> routines = read(sources, "oncall_routine", () -> {
                 com.sitemonitor.service.oncallroutine.OnCallRoutineManagerService.Snapshot s =
                         oncallRoutineManager.snapshot(com.sitemonitor.service.oncallroutine.OnCallRoutineReportCodes.MANAGER_CACHE_MS);
-                if (s == null || s.complianceFailed()) return null;
+                if (s == null || s.complianceFailed()) {
+                    // source_up=0 olsun (2026-12-11 inceleme #11): null dönmek satırsız kalıp "okunamadı"yı gizliyordu.
+                    throw new IllegalStateException("nöbet rutini uyum verisi okunamadı");
+                }
                 List<MonitoringMetricsModel.RoutineTeam> l = new ArrayList<>();
                 for (com.sitemonitor.service.oncallroutine.OnCallRoutineManagerService.TeamCard c : s.teams()) {
                     l.add(new MonitoringMetricsModel.RoutineTeam(c.teamId(), c.teamName(),

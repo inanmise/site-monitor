@@ -1,6 +1,5 @@
 package com.sitemonitor.service.oncallroutine;
 
-import com.sitemonitor.model.AppUser;
 import com.sitemonitor.model.NotificationLog;
 import com.sitemonitor.model.Team;
 import com.sitemonitor.repository.AppUserRepository;
@@ -51,9 +50,14 @@ import java.util.function.BooleanSupplier;
  *
  * <p>Zamanlama: ana tetik ({@value OnCallRoutineReportCodes#MONTHLY_CRON}) küme turu + kilit + yan iş; saatlik telafi
  * ayın 1–3'ünde (09:20 sonrası) yalnız satırı OLMAYAN takımlar için. Her takım × ay benzersiz satır ile SAHİPLENİR
- * ({@code SENDING}), gönderim sonra, sonuç koşullu yazılır. Ölü pod: 30 dakikadan eski {@code SENDING} → {@code UNKNOWN} +
- * tek iz, yeniden gönderilmez. Sistem bakımı susturması → {@code SKIPPED} + iz (yeniden denenmez). Her karar bir
- * {@code notification_logs} satırı (tetik {@value OnCallRoutineReportCodes#TRIGGER_MONTHLY}).
+ * ({@code SENDING}), gönderim sonra, sonuç koşullu yazılır. Ölü pod: 30 dakikadan eski {@code SENDING} → gönderimin izi
+ * varsa izdeki sonuç, yoksa {@code UNKNOWN} + tek iz; yeniden gönderilmez (telafi penceresi dışında da saatte bir kapatılır).
+ * Geçici hata (posta sunucusu reddi, hazırlama hatası) → {@code FAILED}; telafi penceresinde en çok
+ * {@value OnCallRoutineReportCodes#MONTHLY_MAX_ATTEMPTS} denemeye dek koşullu yeniden sahiplenilir. Sistem bakımı
+ * susturması → satır YAZILMAZ, susturma bitince pencere içinde gönderilir; pencerenin son turunda hâlâ susturulmuşsa
+ * {@code SKIPPED}/{@code MAINTENANCE} + iz. Alıcılar okunamazsa satır yazılmaz, sonraki turda yeniden denenir (son turda
+ * {@code FAILED}/{@code RECIPIENTS_UNREADABLE}). Her karar bir {@code notification_logs} satırı (tetik
+ * {@value OnCallRoutineReportCodes#TRIGGER_MONTHLY}).
  */
 @Slf4j
 @Service
@@ -65,6 +69,7 @@ public class OnCallRoutineMonthlyReportJob {
     static final String MAIL_OFF = "SKIPPED: e-posta kanalı kapalı";
     static final String SKIP_NO_RECIPIENT = "SKIPPED: alıcı yok (takım yöneticisi ya da takımı yöneten müdür bulunamadı)";
     static final String FAILED_UNKNOWN = "FAILED: sonuç bilinmiyor — gönderen pod yarıda durdu; yeniden gönderilmedi";
+    static final String FAILED_UNREADABLE = "FAILED: alıcılar okunamadı — telafi süresince denendi, rapor gönderilmedi";
 
     private final OnCallRoutineService svc;
     private final OnCallRoutineStore store;
@@ -129,7 +134,10 @@ public class OnCallRoutineMonthlyReportJob {
     @Scheduled(cron = "0 25 * * * *", zone = "Europe/Istanbul")
     public void scheduledCatchUp() {
         if (closing) return;
-        if (!inCatchUpWindow(LocalDateTime.ofInstant(clock.instant(), TZ))) return;
+        if (!inCatchUpWindow(LocalDateTime.ofInstant(clock.instant(), TZ))) {
+            settleOutsideWindow();
+            return;
+        }
         if (!anyEnabled()) return;
         SchedulerService s = scheduler;
         if (s == null) {
@@ -145,11 +153,42 @@ public class OnCallRoutineMonthlyReportJob {
         if (!s.offloadSideJob(SideJob.heavy(OnCallRoutineReportCodes.MONTHLY_CATCHUP_ROUND, body))) body.run();
     }
 
+    /**
+     * Pencere dışında yarıda kalan SENDING satırı (ölü pod, ayın 3'ünden sonra) yine kapatılır (2026-12-11 inceleme #13):
+     * ucuz ön okuma (tek satır), varsa kilit altında {@link #settleStale}. Gönderim yapılmaz.
+     */
+    void settleOutsideWindow() {
+        Instant now = clock.instant();
+        try {
+            String before = OnCallRoutineStore.ts(now.minus(OnCallRoutineReportCodes.MONTHLY_STALE_SENDING));
+            if (reports.staleMonthly(before, 1).isEmpty()) return;
+        } catch (RuntimeException e) {
+            log.debug("Nöbet rutini aylık raporu: yarıda kalanlar okunamadı: {}", e.toString());
+            return;
+        }
+        SchedulerService s = scheduler;
+        if (s == null) {
+            settleStale(now);
+            return;
+        }
+        s.runWithSchedulerLock(OnCallRoutineReportCodes.MONTHLY_LOCK, () -> {
+            if (!closing) settleStale(clock.instant());
+        });
+    }
+
     /** Telafi penceresi (saf): ayın 1'i 09:20'den, 3'ünün sonuna dek. */
     static boolean inCatchUpWindow(LocalDateTime local) {
         int d = local.getDayOfMonth();
         if (d > OnCallRoutineReportCodes.MONTHLY_CATCHUP_DAYS) return false;
         return d > 1 || local.toLocalTime().isAfter(java.time.LocalTime.of(9, 19, 59));
+    }
+
+    /**
+     * Bu tur, bu ay için gönderimin SON şansı mı (saf): bir saat sonraki telafi turu pencere dışındaysa evet. Bakım
+     * susturması ya da okunamayan alıcılar yalnız son şansta karar satırına döner; öncesinde beklenir.
+     */
+    static boolean lastChance(LocalDateTime local) {
+        return !inCatchUpWindow(local.plusHours(1));
     }
 
     boolean anyEnabled() {
@@ -195,11 +234,15 @@ public class OnCallRoutineMonthlyReportJob {
         if (enabled.isEmpty()) return new Result(m, 0, 0, 0, unknown);
         Map<Long, MonthlyRow> existing = reports.monthlyRows(enabled, m);
         boolean muted = maintenance != null && maintenance.notificationsMuted();
+        boolean last = lastChance(LocalDateTime.ofInstant(now, TZ));
+        Map<Long, MonthlyRow> retry = retryable(enabled, m, now);
+        RecipientContext rc = new RecipientContext(enabled);
         for (Long teamId : enabled) {
             if (stop.getAsBoolean()) break;
-            if (existing.containsKey(teamId)) continue;
+            MonthlyRow prior = existing.get(teamId);
+            if (prior != null && !retry.containsKey(teamId)) continue;
             try {
-                String st = one(teamId, month, now, muted);
+                String st = one(teamId, month, now, muted, last, rc, prior);
                 switch (st) {
                     case "SENT" -> sent++;
                     case "SKIPPED" -> skipped++;
@@ -214,15 +257,43 @@ public class OnCallRoutineMonthlyReportJob {
         return new Result(m, sent, skipped, failed, unknown);
     }
 
-    /** Yarıda kalan gönderimler (ölü pod) → UNKNOWN + tek iz; yeniden gönderilmez. */
+    /** Bu ayın yeniden denenebilir FAILED satırları (takım → satır); okunamazsa boş (yeniden deneme bu tur yok). */
+    Map<Long, MonthlyRow> retryable(List<Long> enabled, String month, Instant now) {
+        Map<Long, MonthlyRow> out = new HashMap<>();
+        try {
+            String before = OnCallRoutineStore.ts(now.minus(OnCallRoutineReportCodes.MONTHLY_RETRY_SPACING));
+            java.util.Set<Long> scope = new java.util.HashSet<>(enabled);
+            for (MonthlyRow r : reports.retryableMonthly(month, before, OnCallRoutineReportCodes.MONTHLY_MAX_ATTEMPTS,
+                    OnCallRoutineReportCodes.MONTHLY_MAX_TEAMS)) {
+                if (scope.contains(r.teamId())) out.put(r.teamId(), r);
+            }
+        } catch (RuntimeException e) {
+            log.debug("Nöbet rutini aylık raporu: yeniden denenecekler okunamadı: {}", e.toString());
+        }
+        return out;
+    }
+
+    /**
+     * Yarıda kalan gönderimler (ölü pod): gönderimin izi (aynı konu, sahiplenmeden sonra) varsa satır izdeki sonuçla kapanır
+     * ve İKİNCİ iz yazılmaz (2026-12-11 inceleme #10); yoksa UNKNOWN + tek iz. Hiçbiri yeniden gönderilmez.
+     */
     int settleStale(Instant now) {
         int n = 0;
         try {
             String before = OnCallRoutineStore.ts(now.minus(OnCallRoutineReportCodes.MONTHLY_STALE_SENDING));
+            String at = OnCallRoutineStore.ts(now);
             for (MonthlyRow r : reports.staleMonthly(before, 50)) {
-                if (reports.markMonthlyUnknown(r.id(), r.claimedAt(), OnCallRoutineStore.ts(now)) == 1) {
+                String subject = subjectOf(r.teamId(), YearMonth.parse(r.month()));
+                NotificationLog prior = priorTrace(subject, r.claimedAt());
+                if (prior != null && prior.getEmailStatus() != null) {
+                    String ms = prior.getEmailStatus();
+                    String st = statusOf(ms);
+                    if (reports.settleMonthlyFromTrace(r.id(), r.claimedAt(), st, reasonOf(st, ms), ms, at) == 1) n++;
+                    continue;
+                }
+                if (reports.markMonthlyUnknown(r.id(), r.claimedAt(), at) == 1) {
                     n++;
-                    saveLog(teamName(r.teamId()), List.of(), subjectOf(r.teamId(), YearMonth.parse(r.month())), FAILED_UNKNOWN, null);
+                    saveLog(teamName(r.teamId()), List.of(), subject, FAILED_UNKNOWN, null);
                 }
             }
         } catch (RuntimeException e) {
@@ -231,8 +302,44 @@ public class OnCallRoutineMonthlyReportJob {
         return n;
     }
 
-    /** Tek takım. Döner: SENT | SKIPPED | FAILED | LOST (başka pod sahiplendi). */
+    /** Sahiplenmeden sonra bu konuyla yazılmış son aylık rapor izi (okunamazsa null — UNKNOWN yoluna düşer). */
+    NotificationLog priorTrace(String subject, String claimedAt) {
+        if (notificationLogs == null || claimedAt == null) return null;
+        try {
+            return notificationLogs.findTopByTriggerAndSubjectAndSentAtGreaterThanEqualOrderByIdDesc(
+                    OnCallRoutineReportCodes.TRIGGER_MONTHLY, subject, claimedAt).orElse(null);
+        } catch (RuntimeException e) {
+            log.debug("Nöbet rutini aylık raporu: iz okunamadı: {}", e.toString());
+            return null;
+        }
+    }
+
+    /** Posta sonucundan satır durumu (saf). */
+    static String statusOf(String mailStatus) {
+        if (mailStatus == null) return "FAILED";
+        if (mailStatus.startsWith("SENT") || mailStatus.startsWith("QUEUED")) return "SENT";
+        return mailStatus.startsWith("SKIPPED") ? "SKIPPED" : "FAILED";
+    }
+
+    /** Satır nedeni (saf): pasif alıcıların atlaması "posta kapalı" DEĞİLDİR (2026-12-11 inceleme #14). */
+    static String reasonOf(String status, String mailStatus) {
+        if ("SKIPPED".equals(status)) {
+            return mailStatus != null && mailStatus.startsWith(com.sitemonitor.service.InactiveRecipientGuard.STATUS_SKIPPED)
+                    ? "RECIPIENT_INACTIVE" : "MAIL_OFF";
+        }
+        return "FAILED".equals(status) ? "ERROR" : null;
+    }
+
+    /** Tek takım (testler / eski çağıranlar): son şans değil, yeni alıcı bağlamı, önceki satır yok. */
     String one(Long teamId, YearMonth month, Instant now, boolean muted) {
+        return one(teamId, month, now, muted, false, new RecipientContext(List.of(teamId)), null);
+    }
+
+    /**
+     * Tek takım. Döner: SENT | SKIPPED | FAILED | LOST (başka pod sahiplendi) | WAIT (bakım susturması ya da okunamayan
+     * alıcılar — satır yazılmadı, sonraki turda yeniden denenir). {@code prior}: yeniden denenecek FAILED satırı (yoksa null).
+     */
+    String one(Long teamId, YearMonth month, Instant now, boolean muted, boolean last, RecipientContext rc, MonthlyRow prior) {
         String m = month.toString();
         String at = OnCallRoutineStore.ts(now);
         String by = SchedulerService.instanceId();
@@ -240,13 +347,37 @@ public class OnCallRoutineMonthlyReportJob {
         String teamName = c.teamName();
         String subject = OnCallRoutineMonthlyMail.subject(teamName, monthLabel(month));
         String gate = gateReason(c, muted);
-        if (gate != null) return decide(teamId, m, gate, at, by, teamName, subject);
+        if (gate != null) {
+            // Önceki FAILED satırı varsa kapı kapalıyken dokunulmaz (bu tur yeniden deneme yok).
+            if (prior != null) return "WAIT";
+            // Bakım susturması: pencere bitmeden satır yazılmaz — susturma bitince gönderilir (2026-12-11 inceleme #2).
+            if ("MAINTENANCE".equals(gate) && !last) return "WAIT";
+            return decide(teamId, m, gate, at, by, teamName, subject);
+        }
 
-        Recipients rcpt = recipients(teamId);
+        Recipients rcpt = recipients(teamId, rc);
+        if (rcpt.unreadable()) {
+            // Eksik anlık görüntüyle ASLA gönderilmez; "müdür yok" da sayılmaz (2026-12-11 inceleme #4).
+            if (prior != null || !last) {
+                log.warn("Nöbet rutini aylık raporu: takım {} alıcıları okunamadı — sonraki turda yeniden denenecek", teamName);
+                return "WAIT";
+            }
+            Long fid = reports.claimMonthly(teamId, m, "FAILED", "RECIPIENTS_UNREADABLE", at, by);
+            if (fid == null) return "LOST";
+            saveLog(teamName, List.of(), subject, FAILED_UNREADABLE, null);
+            return "FAILED";
+        }
         if (rcpt.emails().isEmpty()) {
+            if (prior != null) return "WAIT";
             return decide(teamId, m, "NO_RECIPIENT", at, by, teamName, subject);
         }
-        Long id = reports.claimMonthly(teamId, m, "SENDING", null, at, by);
+        Long id;
+        if (prior != null) {
+            if (reports.reclaimMonthly(prior.id(), prior.attemptCount(), prior.finishedAt(), at, by) != 1) return "LOST";
+            id = prior.id();
+        } else {
+            id = reports.claimMonthly(teamId, m, "SENDING", null, at, by);
+        }
         if (id == null) return "LOST";
         String mailStatus = null;
         Double onTime = null;
@@ -267,9 +398,8 @@ public class OnCallRoutineMonthlyReportJob {
                 }
             }
             if (mailStatus == null) mailStatus = "FAILED: sonuç yok";
-            String status = mailStatus.startsWith("SENT") || mailStatus.startsWith("QUEUED") ? "SENT"
-                    : mailStatus.startsWith("SKIPPED") ? "SKIPPED" : "FAILED";
-            String reason = "SKIPPED".equals(status) ? "MAIL_OFF" : "FAILED".equals(status) ? "ERROR" : null;
+            String status = statusOf(mailStatus);
+            String reason = reasonOf(status, mailStatus);
             saveLog(teamName, rcpt.emails(), subject, mailStatus, mail.html());
             log.info("Nöbet rutini aylık raporu: takım={} ay={} alıcı={} durum={}", teamName, m,
                     SecretMask.maskEmails(rcpt.emails()), mailStatus);
@@ -322,31 +452,91 @@ public class OnCallRoutineMonthlyReportJob {
     // Alıcılar
     // ═══════════════════════════════════════════════════════════════════════════════════════════
 
-    /** Alıcılar: source = MANAGER | SCOPED_ADMINS | NONE; note = rapora basılan açıklama. */
-    public record Recipients(List<String> emails, String source, String note) { }
-
-    /** Takım yöneticisi (etkin, adresli) — yoksa takımı yöneten kapsamlı müdürler. */
-    public Recipients recipients(Long teamId) {
-        Team team = null;
-        try {
-            team = teams == null ? null : teams.findById(teamId).orElse(null);
-        } catch (RuntimeException e) {
-            log.debug("Nöbet rutini aylık raporu: takım okunamadı: {}", e.toString());
+    /**
+     * Alıcılar: source = MANAGER | SCOPED_ADMINS | NONE; note = rapora basılan açıklama. {@code unreadable}: takım, yönetici
+     * ya da müdür kapsamı okunamadı — "alıcı yok" DEĞİLDİR, gönderim yapılmaz (2026-12-11 inceleme #4).
+     */
+    public record Recipients(List<String> emails, String source, String note, boolean unreadable) {
+        public Recipients(List<String> emails, String source, String note) {
+            this(emails, source, note, false);
         }
-        if (team != null && team.getManagerId() != null && users != null) {
+
+        static Recipients unreadableNow() {
+            return new Recipients(List.of(), null, null, true);
+        }
+    }
+
+    /**
+     * Bir tur için TOPLU okunan alıcı bilgisi (2026-12-11 inceleme #8): takımlar tek sorgu, yöneticiler tek dar sorgu
+     * ({@code findOnCallPersonRows}), müdür kapsamı gerektiğinde bir kez ({@link ExecutiveSummaryTeamService#teamAdminEmailsFor}).
+     * Takım başına sorgu yok. Okuma hatası "okunamadı" olarak saklanır.
+     */
+    final class RecipientContext {
+        private final List<Long> teamIds;
+        private Map<Long, Team> teamsById;
+        private boolean teamsOk = true;
+        private Map<Long, Object[]> managers;
+        private boolean managersOk = true;
+        private ExecutiveSummaryTeamService.AdminEmails admins;
+
+        RecipientContext(java.util.Collection<Long> teamIds) {
+            this.teamIds = List.copyOf(new java.util.LinkedHashSet<>(teamIds));
+        }
+
+        private void loadTeams() {
+            if (teamsById != null) return;
+            teamsById = new HashMap<>();
+            if (teams == null) return;
             try {
-                AppUser u = users.findById(team.getManagerId()).orElse(null);
-                String e = emailOf(u);
-                if (u != null && Boolean.TRUE.equals(u.getActive()) && e != null) {
-                    return new Recipients(List.of(e), "MANAGER", "Alıcı: takım yöneticisi "
-                            + (u.getDisplayName() == null || u.getDisplayName().isBlank() ? u.getUsername() : u.getDisplayName())
-                            + ".");
+                for (Team t : teams.findAllById(teamIds)) if (t != null && t.getId() != null) teamsById.put(t.getId(), t);
+            } catch (RuntimeException e) {
+                teamsOk = false;
+                log.debug("Nöbet rutini aylık raporu: takımlar okunamadı: {}", e.toString());
+            }
+            managers = new HashMap<>();
+            java.util.Set<Long> ids = new java.util.LinkedHashSet<>();
+            for (Team t : teamsById.values()) if (t.getManagerId() != null) ids.add(t.getManagerId());
+            if (ids.isEmpty() || users == null) return;
+            try {
+                for (Object[] r : users.findOnCallPersonRows(ids)) {
+                    if (r != null && r.length >= 5 && r[0] instanceof Number n) managers.put(n.longValue(), r);
                 }
-            } catch (RuntimeException ex) {
-                log.debug("Nöbet rutini aylık raporu: takım yöneticisi okunamadı: {}", ex.toString());
+            } catch (RuntimeException e) {
+                managersOk = false;
+                log.debug("Nöbet rutini aylık raporu: takım yöneticileri okunamadı: {}", e.toString());
             }
         }
-        List<String> admins = execTeams == null ? List.of() : execTeams.teamAdminEmails(teamId);
+
+        private ExecutiveSummaryTeamService.AdminEmails admins() {
+            if (admins == null) {
+                admins = execTeams == null ? new ExecutiveSummaryTeamService.AdminEmails(Map.of(), true)
+                        : execTeams.teamAdminEmailsFor(teamIds);
+            }
+            return admins;
+        }
+    }
+
+    /** Takım yöneticisi (etkin, adresli) — yoksa takımı yöneten kapsamlı müdürler (tek takım; ekran). */
+    public Recipients recipients(Long teamId) {
+        return recipients(teamId, new RecipientContext(List.of(teamId)));
+    }
+
+    Recipients recipients(Long teamId, RecipientContext rc) {
+        rc.loadTeams();
+        if (!rc.teamsOk) return Recipients.unreadableNow();
+        Team team = rc.teamsById.get(teamId);
+        if (team != null && team.getManagerId() != null && users != null) {
+            if (!rc.managersOk) return Recipients.unreadableNow();
+            Object[] u = rc.managers.get(team.getManagerId());
+            String e = u == null ? null : emailOf(u[3] == null ? null : String.valueOf(u[3]));
+            if (u != null && Boolean.TRUE.equals(u[4]) && e != null) {
+                String name = u[2] == null || String.valueOf(u[2]).isBlank() ? String.valueOf(u[1]) : String.valueOf(u[2]);
+                return new Recipients(List.of(e), "MANAGER", "Alıcı: takım yöneticisi " + name + ".");
+            }
+        }
+        ExecutiveSummaryTeamService.AdminEmails a = rc.admins();
+        if (!a.complete()) return Recipients.unreadableNow();
+        List<String> admins = a.byTeam().getOrDefault(teamId, List.of());
         if (!admins.isEmpty()) {
             return new Recipients(List.copyOf(admins), "SCOPED_ADMINS",
                     "Takımın yöneticisi tanımlı değil ya da e-postası yok; rapor takımı yöneten müdürlere gönderildi.");
@@ -354,9 +544,9 @@ public class OnCallRoutineMonthlyReportJob {
         return new Recipients(List.of(), "NONE", null);
     }
 
-    private static String emailOf(AppUser u) {
-        if (u == null || u.getEmail() == null) return null;
-        String e = u.getEmail().trim();
+    private static String emailOf(String raw) {
+        if (raw == null) return null;
+        String e = raw.trim();
         return e.isEmpty() || !e.contains("@") ? null : e;
     }
 
@@ -524,6 +714,16 @@ public class OnCallRoutineMonthlyReportJob {
     // Ekran
     // ═══════════════════════════════════════════════════════════════════════════════════════════
 
+    /** Ayar ekranı alıcı önizlemesi pod belleğinde bu kadar tutulur (her açılışta müdür kapsamı okunmaz; 2026-12-11 #8). */
+    static final long PREVIEW_CACHE_MS = 60_000L;
+    private final com.sitemonitor.util.TtlMemo<Recipients> previewMemo = new com.sitemonitor.util.TtlMemo<>(256);
+
+    /** Önizleme alıcıları (60 sn bellek; okunamayan sonuç saklanmaz). */
+    Recipients previewRecipients(Long teamId) {
+        return previewMemo.get(String.valueOf(teamId), PREVIEW_CACHE_MS, false, () -> recipients(teamId),
+                r -> r.unreadable() ? 0L : PREVIEW_CACHE_MS);
+    }
+
     /** Ayar ekranı: son gönderim satırı ve alıcı önizlemesi. */
     public Map<String, Object> status(Long teamId) {
         Map<String, Object> m = new java.util.LinkedHashMap<>();
@@ -545,9 +745,14 @@ public class OnCallRoutineMonthlyReportJob {
             m.put("last_unavailable", true);
         }
         try {
-            Recipients rc = recipients(teamId);
-            m.put("recipient_source", rc.source());
-            m.put("recipient_count", rc.emails().size());
+            Recipients rc = previewRecipients(teamId);
+            if (rc.unreadable()) {
+                m.put("recipient_source", null);
+                m.put("recipients_unreadable", true);
+            } else {
+                m.put("recipient_source", rc.source());
+                m.put("recipient_count", rc.emails().size());
+            }
         } catch (RuntimeException e) {
             m.put("recipient_source", null);
         }

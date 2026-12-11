@@ -130,6 +130,9 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
     List<AppUser> findAllByOrderByUsernameAsc();
     /** Yalnız AKTİF kullanıcılar — pasifleri hiç kullanmayan çözümleyiciler için (Haftalık Rapor takım bilgisi, 2026-10-01). */
     List<AppUser> findByActiveTrueOrderByUsernameAsc();
+
+    /** Etkin, belirli sistem rolündeki kullanıcılar (ör. takım müdürü adresleri — tüm kullanıcıları okumadan). */
+    List<AppUser> findByActiveTrueAndSystemRole(String systemRole);
     @Query("SELECT COUNT(u) > 0 FROM AppUser u WHERE UPPER(u.username) = UPPER(:username)")
     boolean existsByUsername(@Param("username") String username);
     boolean existsByTeamId(Long teamId);

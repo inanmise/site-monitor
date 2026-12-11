@@ -169,8 +169,7 @@ export default function OnCallRoutinesPage({ meName = null, managerPanel = false
     setView(v)
   }, [confirmLeave, view])
 
-  const openFromManager = useCallback(async (id) => {
-    if (id == null) return
+  const switchToManagerTeam = useCallback(async (id) => {
     if ((view === 'template' || view === 'settings') && !(await confirmLeave())) return
     setTplDirty(false)
     setTplFocus(null)
@@ -180,6 +179,22 @@ export default function OnCallRoutinesPage({ meName = null, managerPanel = false
     setProblem(null)
     setView('today')
   }, [confirmLeave, view])
+
+  /**
+   * Yönetici panosundan bir takım açıldı. Takım bu sayfanın genel bakışında yoksa (pano takımı listeliyor ama bu sayfada
+   * modül gizli / liste sınırı) geçilmez: yoksa `teamId` listede olmayan bir takıma döner ve sayfa sessizce varsayılan
+   * takımı gösterirdi. `false` = geçilmedi (pano açık kalır).
+   */
+  const openFromManager = useCallback((id) => {
+    if (id == null) return false
+    const listed = Array.isArray(overview?.teams) ? overview.teams.some((x) => String(x.team_id) === String(id)) : true
+    if (!listed) {
+      toast.info(t('or.mgr.teamNotHere'), 6000)
+      return false
+    }
+    void switchToManagerTeam(id)
+    return true
+  }, [overview?.teams, switchToManagerTeam, t, toast])
 
   const changeTeam = useCallback(async (id) => {
     if (id == null || String(id) === String(tid)) return

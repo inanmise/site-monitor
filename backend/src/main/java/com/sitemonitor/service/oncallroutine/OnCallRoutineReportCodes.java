@@ -60,15 +60,24 @@ public final class OnCallRoutineReportCodes {
     /** Atlama / hata nedenleri — kalıcı, ön yüz {@code or.rep.monthly.reason.<KOD>}. */
     public static final List<String> MONTHLY_REASONS = List.of(
             "NO_RECIPIENT", "MAIL_OFF", "MAINTENANCE", "TEAM_INACTIVE", "MODULE_HIDDEN", "ROUTINE_DELETED", "NOT_CONFIGURED",
-            "INTERRUPTED", "ERROR");
+            "INTERRUPTED", "ERROR", "RECIPIENT_INACTIVE", "RECIPIENTS_UNREADABLE");
+    /**
+     * Geçici hatayla (posta sunucusu reddi, hazırlama hatası) FAILED kalan ay en çok bu kadar DENEMEYE dek yeniden gönderilir
+     * (telafi penceresi içinde; 2026-12-11 inceleme #3). Yarıda kalan (UNKNOWN) asla yeniden gönderilmez.
+     */
+    public static final int MONTHLY_MAX_ATTEMPTS = 3;
+    /** İki deneme arası en az. */
+    public static final Duration MONTHLY_RETRY_SPACING = Duration.ofMinutes(10);
     /** Alıcı kaynağı — kalıcı. */
     public static final List<String> RECIPIENT_SOURCES = List.of("MANAGER", "SCOPED_ADMINS", "NONE");
 
     // ── Denetim izi raporu ───────────────────────────────────────────────────────────────────────
     public static final int AUDIT_MAX_RANGE_DAYS = 366;
-    /** Rapordaki en çok satır (görev işareti + gün + sorun toplamı). */
+    /** Rapordaki en çok satır: görev işareti + gün olayı (tamamlama, yeniden açma, kapanış, devralma, devir okundu) + gün notu + sorun. */
     public static final int AUDIT_MAX_ROWS = 20_000;
     public static final int AUDIT_PER_MINUTE = 6;
+    /** Pod genelinde aynı anda hazırlanan en çok denetim izi raporu (dolu → 429 {@code AUDIT_REPORT_BUSY}). */
+    public static final int AUDIT_POD_SLOTS = 2;
     /** Doğrulama: yüklenen PDF en çok bu boyutta (= {@code spring.servlet.multipart.max-file-size} varsayılanı). */
     public static final long VERIFY_MAX_BYTES = 10L * 1024 * 1024;
     public static final int VERIFY_PER_MINUTE = 30;

@@ -416,6 +416,14 @@ public class SmtpLogQueryService {
             com.sitemonitor.service.techerror.TechErrorReminderService.TRIGGER,
             com.sitemonitor.service.techerror.TechErrorReminderService.TRIGGER_APPROVAL);
 
+    /**
+     * Postası bir EK (PDF) taşıyan tetikleyiciler — günlükte yalnız gövde saklanır; yeniden gönderim eksiz, "ekteki PDF"
+     * diyen bir posta yollardı ({@code ATTACHMENT_NOT_RESENDABLE}; 2026-12-11 nöbet rutini inceleme #16). Nöbet rutini aylık
+     * raporu: kaçan ay telafi penceresinde (ayın 1–3'ü) kendiliğinden yeniden denenir.
+     */
+    static final Set<String> ATTACHMENT_TRIGGERS = Set.of(
+            com.sitemonitor.service.oncallroutine.OnCallRoutineReportCodes.TRIGGER_MONTHLY);
+
     /** Yeniden gönderim sonucu. */
     public record ResendResult(boolean ok, String status, Long newLogId, String reason) { }
 
@@ -439,6 +447,9 @@ public class SmtpLogQueryService {
         // "sonraki turda kendiliğinden" denemez): kullanıcı raporu gönderir ya da Ayarlar'ı açar.
         if (n.getTrigger() != null && SUMMARY_ONLY_TRIGGERS.contains(n.getTrigger())) {
             return new ResendResult(false, null, null, "SUMMARY_NOT_RESENDABLE");
+        }
+        if (n.getTrigger() != null && ATTACHMENT_TRIGGERS.contains(n.getTrigger())) {
+            return new ResendResult(false, null, null, "ATTACHMENT_NOT_RESENDABLE");
         }
         if (n.getRecipientEmail() == null || n.getRecipientEmail().isBlank()) return new ResendResult(false, null, null, "NO_RECIPIENT");
         // Kolona sığmayan alıcı listesi "… +N" ile kısaltıldı (2026-10-12): yeniden gönderim alıcıların bir KISMINA giderdi.

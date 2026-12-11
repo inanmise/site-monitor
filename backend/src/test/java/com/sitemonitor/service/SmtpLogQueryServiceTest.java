@@ -256,6 +256,19 @@ class SmtpLogQueryServiceTest {
     }
 
     @Test
+    @DisplayName("inceleme 2026-12-11: nöbet rutini aylık raporu PDF ekiyle gider — kayıttaki gövde yeniden gönderilmez (ATTACHMENT_NOT_RESENDABLE)")
+    void monthlyRoutineReportIsNotResendable() {
+        NotificationLog n = new NotificationLog(); n.setId(51L); n.setAlertEventId(0L); n.setSentAt(at(3)); n.setRecipientName("Dijital");
+        n.setRecipientEmail("mudur@example.com"); n.setSubject("[Site Monitor] Nöbet rutini uyum raporu — Kasım 2026 · Dijital");
+        n.setEmailStatus("FAILED: 550 x"); n.setTrigger(com.sitemonitor.service.oncallroutine.OnCallRoutineReportCodes.TRIGGER_MONTHLY);
+        n.setMessage("<html>rapor</html>");
+        when(logRepo.findById(51L)).thenReturn(Optional.of(n));
+        assertThat(svc.resend(51L, SmtpLogQueryService.Scope.all(), "admin").reason()).isEqualTo("ATTACHMENT_NOT_RESENDABLE");
+        verify(emailService, never()).resendStoredHtml(any(), any(), any(), any(), any());
+        verify(logRepo, never()).save(any());
+    }
+
+    @Test
     @DisplayName("Son inceleme 2026-10-22 (e): teknik hata RAPORU / test / onay satırı gövde saklamaz → yeniden gönderilmez (NO_BODY) — "
             + "çok alıcılı (To + CC) yönetici satırı PDF'siz gitmez, rapor durumu değişmeden kalmaz")
     void techErrorReportRowsAreNotResendable() {

@@ -6,7 +6,9 @@ import lombok.NoArgsConstructor;
 
 /**
  * Nöbet rutini AYLIK UYUM RAPORU gönderim kaydı (2026-12-11, paket D). Satır EKLEMEK sahiplenmedir (takım × ay benzersiz) —
- * iki pod aynı ayı yollamaz; sonrası yalnız koşullu UPDATE. Yarıda kalan SENDING satırı UNKNOWN olur, yeniden gönderilmez.
+ * iki pod aynı ayı yollamaz; sonrası yalnız koşullu UPDATE. Yarıda kalan SENDING satırı UNKNOWN olur, yeniden gönderilmez;
+ * geçici hatayla FAILED kalan satır telafi penceresinde en çok {@code MONTHLY_MAX_ATTEMPTS} denemeye dek koşullu olarak
+ * yeniden sahiplenilir ({@code attempts}).
  * Kişisel veri: alıcı adresleri (yalnız gönderim kanıtı).
  */
 @Entity
@@ -59,4 +61,8 @@ public class OnCallRoutineMonthlyReport {
 
     @Column(name = "created_at", length = 19, nullable = false)
     private String createdAt;
+
+    /** Gönderim denemesi (sahiplenme 1; geçici hatadan sonraki her yeniden sahiplenme +1). NULL = eski satır (1 sayılır). */
+    @Column(name = "attempts")
+    private Integer attempts;
 }

@@ -72,6 +72,37 @@ describe('ManagerPanel', () => {
     expect(onOpen).toHaveBeenCalledWith(2)
   })
 
+  it('takım bu sayfada açılamazsa (onOpenTeam false) pano açık kalır; açılırsa kapanır', async () => {
+    api.oncallRoutines.manager.mockResolvedValue({ success: true, data: managerData() })
+    const onClose = vi.fn()
+    const onOpen = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true)
+    render(<ManagerPanel open onClose={onClose} onOpenTeam={onOpen} />)
+    await waitFor(() => expect(document.querySelector('[data-slot="or-mgr"]').dataset.state).toBe('ok'))
+    const link = () => document.querySelector('[data-slot="or-mgr-row"] [data-slot="or-mgr-team"]')
+    fireEvent.click(link())
+    expect(onOpen).toHaveBeenCalledTimes(1)
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.click(link())
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('arama süzer (ertelenmiş değer), eşleşme yoksa boş durum', async () => {
+    api.oncallRoutines.manager.mockResolvedValue({ success: true, data: managerData() })
+    render(<ManagerPanel open onClose={() => {}} />)
+    await waitFor(() => expect(document.querySelector('[data-slot="or-mgr"]').dataset.state).toBe('ok'))
+    fireEvent.change(document.querySelector('[data-slot="or-mgr-search"]'), { target: { value: 'mobil' } })
+    await waitFor(() => expect([...document.querySelectorAll('[data-slot="or-mgr-row"]')].map((r) => r.dataset.team)).toEqual(['1']))
+    fireEvent.change(document.querySelector('[data-slot="or-mgr-search"]'), { target: { value: 'zzzz-yok' } })
+    await waitFor(() => expect(document.querySelectorAll('[data-slot="or-mgr-row"]')).toHaveLength(0))
+  })
+
+  it('kaçırılan gün sayısı gelmezse "—" (NaN çizilmez)', async () => {
+    api.oncallRoutines.manager.mockResolvedValue({ success: true, data: managerData() })
+    render(<ManagerPanel open onClose={() => {}} />)
+    await waitFor(() => expect(document.querySelector('[data-slot="or-mgr"]').dataset.state).toBe('ok'))
+    expect(document.querySelector('[data-slot="or-mgr-list"]').textContent).not.toMatch(/NaN/)
+  })
+
   it('okunamayan parça "—", asla yeşil', async () => {
     api.oncallRoutines.manager.mockResolvedValue({ success: true, data: managerData({ compliance_unavailable: true }) })
     render(<ManagerPanel open onClose={() => {}} />)
@@ -122,7 +153,7 @@ describe('TaskEffectiveness', () => {
 })
 
 describe('VerifyAuditDialog', () => {
-  it('geçersiz özet sunucuya gitmez; geçerli özet DATA_MATCH yeşil', async () => {
+  it('geçersiz özet sunucuya gitmez; geçerli özet DATA_MATCH nötr (dosyayı kanıtlamaz)', async () => {
     api.oncallRoutines.verifyAuditDigest.mockResolvedValue({
       success: true, data: { result: 'DATA_MATCH', report: { uid: 'ORA-20261201-ABCDEF12', from: '2026-11-01', to: '2026-11-30', data_sha256: 'ab'.repeat(32) } },
     })
@@ -137,7 +168,18 @@ describe('VerifyAuditDialog', () => {
     fireEvent.click(document.querySelector('[data-slot="or-verify-run"]'))
     await waitFor(() => expect(document.querySelector('[data-slot="or-verify-result"]')?.dataset.result).toBe('DATA_MATCH'))
     expect(api.oncallRoutines.verifyAuditDigest).toHaveBeenCalledWith('ab'.repeat(32))
-    expect(document.querySelector('[data-slot="or-verify-result"]').dataset.tone).toBe('success')
+    expect(document.querySelector('[data-slot="or-verify-result"]').dataset.tone).toBe('info')
+  })
+
+  it('PDF okunamadıysa ya da sunucu meşgulse bunu söyler (sessiz NOT_FOUND değil)', async () => {
+    api.oncallRoutines.verifyAuditFile.mockResolvedValue({ success: true, data: { result: 'NOT_FOUND', pdf_read: 'unreadable' } })
+    render(<VerifyAuditDialog open onClose={() => {}} />)
+    const input = await waitFor(() => document.querySelector('[data-slot="or-verify-file"]'))
+    fireEvent.change(input, { target: { files: [new File(['%PDF-1.4'], 'r.pdf', { type: 'application/pdf' })] } })
+    fireEvent.click(document.querySelector('[data-slot="or-verify-run"]'))
+    const note = await waitFor(() => { const n = document.querySelector('[data-slot="or-verify-pdf-read"]'); expect(n).not.toBeNull(); return n })
+    expect(note.dataset.read).toBe('unreadable')
+    expect(note.textContent).not.toMatch(/or\.verify/)
   })
 
   it('dosya seçilmeden doğrulanmaz; değişmiş PDF kırmızı', async () => {

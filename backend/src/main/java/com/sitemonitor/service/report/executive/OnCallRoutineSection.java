@@ -6,6 +6,7 @@ import com.sitemonitor.service.oncallroutine.OnCallRoutineReportStore;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineReportStore.StatusCount;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStore;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.TeamRow;
+import com.sitemonitor.service.oncallroutine.OnCallRoutineVisibility;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -50,15 +51,27 @@ public class OnCallRoutineSection implements ExecutiveSummarySection {
     @Override public int order() { return ORDER; }
     @Override public String title() { return TITLE; }
 
-    record Raw(List<Long> teams, Map<Long, Tally> cur, Map<Long, Tally> prev, Map<Long, Integer> openProblems) { }
+    /** En çok okunan rutin takımı; fazlası sessizce düşmez — özet bölümüne not düşer (2026-12-11 inceleme #12). */
+    static final int MAX_TEAMS = 1000;
+
+    record Raw(List<Long> teams, Map<Long, Tally> cur, Map<Long, Tally> prev, Map<Long, Integer> openProblems,
+               boolean truncated) {
+        Raw(List<Long> teams, Map<Long, Tally> cur, Map<Long, Tally> prev, Map<Long, Integer> openProblems) {
+            this(teams, cur, prev, openProblems, false);
+        }
+    }
 
     @Override
     public SectionResult compute(ExecutiveSummaryContext ctx) {
         YearMonth m = ctx.month();
         Raw raw = ctx.shared("oncall-routine:raw:" + m, () -> {
             List<Long> ids = new ArrayList<>();
-            for (TeamRow r : store.configuredTeams(1000)) {
+            List<TeamRow> rows = store.configuredTeams(MAX_TEAMS + 1);
+            boolean truncated = rows.size() > MAX_TEAMS;
+            for (TeamRow r : truncated ? rows.subList(0, MAX_TEAMS) : rows) {
                 if (r == null || r.teamId() == null || r.deleted() || !r.enabled()) continue;
+                // Modülün kapalı olduğu takım (Ayarlar → Nöbet rutinleri görünürlüğü) özete girmez.
+                if (!OnCallRoutineVisibility.visible(r.teamId())) continue;
                 ids.add(r.teamId());
             }
             String from = m.atDay(1).toString();
@@ -72,7 +85,7 @@ public class OnCallRoutineSection implements ExecutiveSummarySection {
                 for (Integer v : e.getValue().values()) sum += v == null ? 0 : v;
                 open.put(e.getKey(), sum);
             }
-            return new Raw(ids, cur, prev, open);
+            return new Raw(ids, cur, prev, open, truncated);
         });
         List<Long> teams = new ArrayList<>();
         for (Long t : raw.teams()) if (!ctx.teamScoped() || ctx.scopeTeamId().equals(t)) teams.add(t);
@@ -151,6 +164,10 @@ public class OnCallRoutineSection implements ExecutiveSummarySection {
         b.note("METHOD", "Zamanında tamamlanma = (tamamlanan + eksiklerle tamamlanan − geç tamamlanan) ÷ sonuçlanan iş günü. "
                 + "Hafta sonu, tatil, duraklatılmış ve silinmiş günler sayılmaz. Açık sorun rapor anındaki değerdir.");
         if (ctx.teamScoped()) b.note("TEAM_SCOPE", "Yalnız takımın kendi nöbet rutini.");
+        if (raw.truncated() && !ctx.teamScoped()) {
+            b.note("TRUNCATED", "Rutin kurulu takım sayısı " + MAX_TEAMS + " sınırını aşıyor; yalnız ilk " + MAX_TEAMS
+                    + " takım hesaba katıldı.", MAX_TEAMS);
+        }
         b.data("on_time_pct", pct).data("prev_on_time_pct", prevPct).data("settled", cur.settled())
                 .data("missed", cur.missed()).data("open_problems", open).data("teams", teams.size());
         return b.build();

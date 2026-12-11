@@ -9,6 +9,7 @@ import com.sitemonitor.service.oncallroutine.OnCallRoutineService.TeamCtx;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.ProblemRow;
 import com.sitemonitor.service.report.OnCallRoutineReportPdfWriter;
 import com.sitemonitor.service.report.OnCallRoutineReportPdfWriter.AuditData;
+import com.sitemonitor.service.report.OnCallRoutineReportPdfWriter.DayLine;
 import com.sitemonitor.service.report.OnCallRoutineReportPdfWriter.ProblemLine;
 import com.sitemonitor.service.report.OnCallRoutineReportPdfWriter.TrailRow;
 import com.sitemonitor.util.Msg;
@@ -48,7 +49,8 @@ import java.util.function.Predicate;
  * Nöbet rutinleri DENETİM İZİ RAPORU ve PDF DOĞRULAMA (2026-12-11, paket D).
  *
  * <p>Rapor: tarih aralığı (≤ {@link OnCallRoutineReportCodes#AUDIT_MAX_RANGE_DAYS} gün) + takım — kim, ne zaman, hangi görevi
- * işaretledi, atlama nedenleri, notlar (adlarla), sorunlar. Veri özeti (SHA-256) satırların kanonik metninden hesaplanır ve
+ * işaretledi, atlama nedenleri, notlar, ölçüm ve onay (adlarla), gün olayları (tamamlama / eksiklerle tamamlama, geç,
+ * yeniden açma, sistem kapanışı, devralma, devir notu okundu, gün notu) ve sorunlar. Veri özeti (SHA-256) satırların kanonik metninden hesaplanır ve
  * PDF'e basılır; üretilen DOSYANIN özeti de kayıt tablosuna yazılır ({@code oncall_routine_audit_reports}).
  *
  * <p>Doğrulama: yüklenen dosyanın özeti kayıtta → {@code MATCH}; değilse belge başlığındaki rapor kimliği kayıtlı →
@@ -107,25 +109,31 @@ public class OnCallRoutineAuditReportService {
         }
     }
 
-    /** Raporu üretir, kaydeder ve döndürür. Satır sayısı sınırın üstündeyse 409 {@code AUDIT_REPORT_TOO_LARGE}. */
+    /** Satır sınırı (testler küçültür); üretimde {@link OnCallRoutineReportCodes#AUDIT_MAX_ROWS}. */
+    int maxRows = OnCallRoutineReportCodes.AUDIT_MAX_ROWS;
+
+    /**
+     * Raporu üretir, kaydeder ve döndürür. Satır sayısı (görev işareti + gün olayı / notu + sorun) sınırın üstündeyse 409
+     * {@code AUDIT_REPORT_TOO_LARGE}. SABİT 4 ifade: her okuma kalan bütçe + 1 ile sınırlıdır ({@code COUNT} yok; sınır
+     * aşıldıysa ayrıca sayım yapılmaz — "en az N kayıt" denir).
+     */
     public Built build(TeamCtx c, LocalDate from, LocalDate to, Actor actor) throws IOException {
         validateRange(from, to, svc.today());
         String f = from.toString();
         String t = to.toString();
-        int itemCount = reports.countTrailItems(c.teamId(), f, t);
-        int problemCount = reports.countTrailProblems(c.teamId(), f, t);
-        int max = OnCallRoutineReportCodes.AUDIT_MAX_ROWS;
-        if (itemCount + problemCount > max) {
-            Map<String, Object> extra = new LinkedHashMap<>();
-            extra.put("rows", itemCount + problemCount);
-            extra.put("max_rows", max);
-            throw new CodedConflictException("AUDIT_REPORT_TOO_LARGE", Msg.t(
-                    "Aralıkta " + (itemCount + problemCount) + " kayıt var; rapor en çok " + max + " kayıt alır. Aralığı daraltın.",
-                    "The range holds " + (itemCount + problemCount) + " records; a report takes at most " + max
-                            + ". Narrow the range."), extra);
-        }
-        List<TrailItem> items = reports.trailItems(c.teamId(), f, t, max);
-        List<ProblemRow> problems = reports.trailProblems(c.teamId(), f, t, max);
+        int max = maxRows;
+        List<TrailItem> items = reports.trailItems(c.teamId(), f, t, max + 1);
+        int used = items.size();
+        if (used > max) throw tooLarge(used, max);
+        List<ProblemRow> problems = reports.trailProblems(c.teamId(), f, t, max - used + 1);
+        used += problems.size();
+        if (used > max) throw tooLarge(used, max);
+        List<OnCallRoutineReportStore.TrailEvent> events = reports.trailEvents(c.teamId(), f, t, max - used + 1);
+        used += events.size();
+        if (used > max) throw tooLarge(used, max);
+        List<OnCallRoutineReportStore.TrailDayNote> notes = reports.trailDayNotes(c.teamId(), f, t, max - used + 1);
+        used += notes.size();
+        if (used > max) throw tooLarge(used, max);
 
         Instant now = svc.now();
         String createdAt = MINUTE.format(now.atZone(TZ));
@@ -137,15 +145,27 @@ public class OnCallRoutineAuditReportService {
         for (TrailItem i : items) rows.add(trailRow(i));
         List<ProblemLine> plines = new ArrayList<>(problems.size());
         for (ProblemRow p : problems) plines.add(problemLine(p));
+        List<DayLine> days = dayLines(events, notes);
 
-        String dataSha = sha256(canonical(uid, c.teamId(), c.teamName(), f, t, createdBy, createdAt, rows, plines)
+        String dataSha = sha256(canonical(uid, c.teamId(), c.teamName(), f, t, createdBy, createdAt, rows, plines, days)
                 .getBytes(StandardCharsets.UTF_8));
         byte[] pdf = OnCallRoutineReportPdfWriter.auditTrail(new AuditData(uid, nz(c.teamName()), rangeLabel, createdBy, createdAt,
-                dataSha, rows, plines));
+                dataSha, rows, plines, days));
         String fileSha = sha256(pdf);
+        int total = rows.size() + plines.size() + days.size();
         reports.insertAudit(new AuditRow(null, uid, c.teamId(), c.teamName(), f, t, actor == null ? null : actor.id(), createdBy,
-                OnCallRoutineStore.ts(now), dataSha, fileSha, (long) pdf.length, rows.size() + plines.size()));
+                OnCallRoutineStore.ts(now), dataSha, fileSha, (long) pdf.length, total));
         return new Built(uid, pdf, "nobet-rutini-denetim-izi-" + uid + ".pdf", dataSha, fileSha, rows.size(), plines.size());
+    }
+
+    private static CodedConflictException tooLarge(int atLeast, int max) {
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("rows", atLeast);
+        extra.put("rows_at_least", true);
+        extra.put("max_rows", max);
+        return new CodedConflictException("AUDIT_REPORT_TOO_LARGE", Msg.t(
+                "Aralıkta en az " + atLeast + " kayıt var; rapor en çok " + max + " kayıt alır. Aralığı daraltın.",
+                "The range holds at least " + atLeast + " records; a report takes at most " + max + ". Narrow the range."), extra);
     }
 
     // ═══════════════════════════════════════════════════════════════════════════════════════════
@@ -165,8 +185,9 @@ public class OnCallRoutineAuditReportService {
             if (row != null) {
                 result = OnCallRoutineReportCodes.VERIFY_MATCH;
             } else {
-                String uid = uidFromPdf(pdf);
-                if (uid == null) readNote = "unreadable";
+                PdfUid read = readUid(pdf);
+                String uid = read.uid();
+                if (uid == null) readNote = read.failure();
                 row = uid == null ? null : reports.auditByUid(uid);
                 result = row != null ? OnCallRoutineReportCodes.VERIFY_CHANGED : OnCallRoutineReportCodes.VERIFY_NOT_FOUND;
             }
@@ -220,8 +241,19 @@ public class OnCallRoutineAuditReportService {
         return out;
     }
 
+    /**
+     * PDF başlığı okuma sonucu: kimlik ya da neden — {@code unreadable} (bozuk / başka PDF, başlıkta kimlik yok) ya da
+     * {@code busy} (okuyucu dolu ya da {@link #PDF_READ_TIMEOUT_MS} içinde bitmedi — dosya değil SUNUCU meşgul; 2026-12-11
+     * inceleme #17).
+     */
+    record PdfUid(String uid, String failure) { }
+
     /** Belge başlığından rapor kimliği (bozuk / başka PDF → null). Sınırlı: tek iş parçacığı, 10 sn. */
     String uidFromPdf(byte[] pdf) {
+        return readUid(pdf).uid();
+    }
+
+    PdfUid readUid(byte[] pdf) {
         Future<String> f;
         try {
             f = pdfReader.submit(() -> {
@@ -231,17 +263,21 @@ public class OnCallRoutineAuditReportService {
                 }
             });
         } catch (RejectedExecutionException e) {
-            return null;
+            return new PdfUid(null, "busy");
         }
         try {
-            return f.get(PDF_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            String uid = f.get(PDF_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            return new PdfUid(uid, uid == null ? "unreadable" : null);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             f.cancel(true);
-            return null;
+            return new PdfUid(null, "busy");
+        } catch (java.util.concurrent.TimeoutException e) {
+            f.cancel(true);
+            return new PdfUid(null, "busy");
         } catch (Exception e) {
             f.cancel(true);
-            return null;
+            return new PdfUid(null, "unreadable");
         }
     }
 
@@ -279,11 +315,17 @@ public class OnCallRoutineAuditReportService {
     // Kanonik metin + görüntü
     // ═══════════════════════════════════════════════════════════════════════════════════════════
 
-    /** Kanonik veri metni (sürümlü; alanlar U+001F, satırlar \n ile ayrılır). Özet bunun SHA-256'sı. */
+    /**
+     * Kanonik veri metni (sürümlü; alanlar U+001F, satırlar \n ile ayrılır). Özet bunun SHA-256'sı. "v2" (2026-12-11
+     * inceleme #6): gün olayı satırları ("D") eklendi; görev satırının ayrıntısı ölçüm ve onayı da taşır.
+     */
     static String canonical(String uid, Long teamId, String teamName, String from, String to, String createdBy,
-                            String createdAt, List<TrailRow> rows, List<ProblemLine> problems) {
+                            String createdAt, List<TrailRow> rows, List<ProblemLine> problems, List<DayLine> days) {
         StringBuilder b = new StringBuilder();
-        b.append(join("v1", uid, String.valueOf(teamId), teamName, from, to, createdBy, createdAt)).append('\n');
+        b.append(join("v2", uid, String.valueOf(teamId), teamName, from, to, createdBy, createdAt)).append('\n');
+        for (DayLine d : days) {
+            b.append(join("D", d.day(), d.event(), d.by(), d.at(), d.detail())).append('\n');
+        }
         for (TrailRow r : rows) {
             b.append(join("I", r.day(), r.period(), r.task(), r.state(), r.by(), r.at(), r.detail())).append('\n');
         }
@@ -316,7 +358,131 @@ public class OnCallRoutineAuditReportService {
             detail.append("Not: ").append(i.note().trim());
             if (i.noteBy() != null) detail.append(" (").append(i.noteBy()).append(", ").append(minute(i.noteAt())).append(')');
         }
+        if (i.measureValue() != null && !i.measureValue().isBlank()) {
+            if (!detail.isEmpty()) detail.append(" · ");
+            detail.append("Ölçüm: ").append(i.measureValue().trim());
+            if (Boolean.TRUE.equals(i.measureAlert())) detail.append(" (eşik dışı)");
+        }
+        if (i.approvedBy() != null && !i.approvedBy().isBlank()) {
+            if (!detail.isEmpty()) detail.append(" · ");
+            detail.append("Onaylayan: ").append(i.approvedBy()).append(", ").append(minute(i.approvedAt()));
+        }
         return new TrailRow(day(i.day()), period, task, stateLabel(i.state()), nz(i.stateBy()), minute(i.stateAt()), detail.toString());
+    }
+
+    /** Gün olayları + gün notları → gün sırasıyla tek liste (aynı gün: olaylar kayıt sırasıyla, not en sonda). */
+    static List<DayLine> dayLines(List<OnCallRoutineReportStore.TrailEvent> events,
+                                  List<OnCallRoutineReportStore.TrailDayNote> notes) {
+        List<String[]> keyed = new ArrayList<>();
+        List<DayLine> lines = new ArrayList<>();
+        int seq = 0;
+        for (OnCallRoutineReportStore.TrailEvent e : events) {
+            lines.add(eventLine(e));
+            keyed.add(new String[] { nz(e.day()), "0", String.format(Locale.ROOT, "%09d", seq++) });
+        }
+        for (OnCallRoutineReportStore.TrailDayNote n : notes) {
+            lines.add(new DayLine(day(n.day()), "Gün notu", nz(n.noteBy()), minute(n.noteAt()),
+                    n.note() == null ? "" : "Not: " + n.note().trim()));
+            keyed.add(new String[] { nz(n.day()), "1", String.format(Locale.ROOT, "%09d", seq++) });
+        }
+        Integer[] idx = new Integer[lines.size()];
+        for (int k = 0; k < idx.length; k++) idx[k] = k;
+        java.util.Arrays.sort(idx, (a, b) -> {
+            int r = keyed.get(a)[0].compareTo(keyed.get(b)[0]);
+            if (r != 0) return r;
+            r = keyed.get(a)[1].compareTo(keyed.get(b)[1]);
+            return r != 0 ? r : keyed.get(a)[2].compareTo(keyed.get(b)[2]);
+        });
+        List<DayLine> out = new ArrayList<>(lines.size());
+        for (Integer k : idx) out.add(lines.get(k));
+        return out;
+    }
+
+    /** Gün olayının görüntü satırı (ayrıntı JSON'u okunamazsa yalnız olay adı). */
+    static DayLine eventLine(OnCallRoutineReportStore.TrailEvent e) {
+        Map<String, Object> det = detail(e.detailJson());
+        String kind = nz(e.kind());
+        String event;
+        StringBuilder more = new StringBuilder();
+        switch (kind) {
+            case OnCallRoutineCodes.EV_DAY_COMPLETE -> {
+                boolean partial = "COMPLETED_PARTIAL".equals(str(det.get("status")));
+                event = partial ? "Gün eksiklerle tamamlandı" : "Gün tamamlandı";
+                if (Boolean.TRUE.equals(det.get("late"))) event += " (geç)";
+                appendCount(more, "Zorunlu", det.get("required"));
+                appendCount(more, "Yapılan", det.get("done"));
+                appendCount(more, "Atlanan", det.get("skipped"));
+                appendCount(more, "Tamamlarken nedenle atlanan", det.get("skipped_now"));
+                appendCount(more, "Onay bekleyen", det.get("unapproved"));
+                if (partial) {
+                    if (!more.isEmpty()) more.append(" · ");
+                    more.append("Eksik kalan görevlerin nedeni görev işaretlerinde \"Atlama nedeni\" olarak yer alır.");
+                }
+            }
+            case OnCallRoutineCodes.EV_DAY_REOPEN -> {
+                event = "Gün yeniden açıldı";
+                String from = str(det.get("from"));
+                if (from != null) more.append("Önceki durum: ").append(dayStatusLabel(from));
+            }
+            case OnCallRoutineCodes.EV_DAY_CLOSE -> {
+                event = "Gün sistemce kapatıldı: " + dayStatusLabel(str(det.get("status")));
+                appendCount(more, "Zorunlu", det.get("required"));
+                appendCount(more, "Yapılan", det.get("done"));
+                appendCount(more, "Kaçırılan", det.get("missed"));
+                appendCount(more, "Onay bekleyen", det.get("unapproved"));
+            }
+            case OnCallRoutineCodes.EV_TAKEOVER -> {
+                String scope = "WEEK".equals(str(det.get("scope"))) ? "Hafta" : "Gün";
+                event = "Nöbet devralındı";
+                more.append("Devralan: ").append(nz(str(det.get("assignee_name"))))
+                        .append(" · ").append(scope).append(" ").append(day(str(det.get("key"))));
+            }
+            case OnCallRoutineCodes.EV_TAKEOVER_CLEAR -> {
+                String scope = "WEEK".equals(str(det.get("scope"))) ? "Hafta" : "Gün";
+                event = "Devralma kaldırıldı";
+                more.append(scope).append(" ").append(day(str(det.get("key"))));
+            }
+            case OnCallRoutineCodes.EV_HANDOVER_ACK -> {
+                event = "Devir notu okundu";
+                String key = str(det.get("period_key"));
+                if (key != null) more.append("Dönem: ").append(day(key));
+            }
+            default -> event = kind;
+        }
+        String by = OnCallRoutineCodes.EV_DAY_CLOSE.equals(kind) ? "Sistem" : nz(e.actorName());
+        return new DayLine(day(e.day()), event, by, minute(e.at()), more.toString());
+    }
+
+    private static void appendCount(StringBuilder b, String label, Object v) {
+        if (!(v instanceof Number n)) return;
+        if (!b.isEmpty()) b.append(" · ");
+        b.append(label).append(": ").append(n.longValue());
+    }
+
+    static String dayStatusLabel(String s) {
+        return switch (nz(s)) {
+            case "COMPLETED" -> "Tamamlandı";
+            case "COMPLETED_PARTIAL" -> "Eksiklerle tamamlandı";
+            case "INCOMPLETE" -> "Eksik kaldı";
+            case "MISSED" -> "Kaçırıldı";
+            case "OPEN" -> "Açık";
+            default -> nz(s);
+        };
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> detail(String json) {
+        if (json == null || json.isBlank() || json.length() > 8000) return Map.of();
+        try {
+            Object o = OnCallRoutineWire.JSON.readValue(json, Map.class);
+            return o instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
+        } catch (RuntimeException ex) {
+            return Map.of();
+        }
+    }
+
+    private static String str(Object o) {
+        return o == null ? null : String.valueOf(o);
     }
 
     static ProblemLine problemLine(ProblemRow p) {

@@ -45,7 +45,7 @@ public class OnCallRoutineManagerService {
     /** Saat (testlerde sabitlenir). */
     LongSupplier clock = System::currentTimeMillis;
 
-    private final Object lock = new Object();
+    final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
     private volatile Snapshot cached;
 
     public OnCallRoutineManagerService(OnCallRoutineService svc, OnCallRoutineStore store, OnCallRoutineReportStore reports) {
@@ -74,20 +74,28 @@ public class OnCallRoutineManagerService {
 
     /**
      * Önbellekli kurum verisi. {@code maxAgeMs} = kabul edilen en eski hesap; eksik parçalı hesap ayrıca
-     * {@link OnCallRoutineReportCodes#MANAGER_FRESH_MIN_MS}'den eski değilse kullanılır. Tek hesap aynı anda (diğerleri bekler —
-     * her ifade 15 sn sınırlı).
+     * {@link OnCallRoutineReportCodes#MANAGER_FRESH_MIN_MS}'den eski değilse kullanılır. Tek hesap aynı anda; başka bir istek
+     * hesaplarken eldeki (eski) anlık görüntü varsa BEKLEMEDEN o döner (2026-12-11 inceleme, başarım — yanıt kendi
+     * {@code as_of}'unu taşır); hiç görüntü yoksa beklenir (her ifade 15 sn sınırlı).
      */
     public Snapshot snapshot(long maxAgeMs) {
         Snapshot c = cached;
         long now = clock.getAsLong();
         if (usable(c, now, maxAgeMs)) return c;
-        synchronized (lock) {
+        if (c != null) {
+            if (!lock.tryLock()) return c;
+        } else {
+            lock.lock();
+        }
+        try {
             c = cached;
             now = clock.getAsLong();
             if (usable(c, now, maxAgeMs)) return c;
             Snapshot s = compute();
             cached = s;
             return s;
+        } finally {
+            lock.unlock();
         }
     }
 

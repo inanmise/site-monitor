@@ -12,9 +12,9 @@ import Field from '../../ui/Field.jsx'
 import SegmentedControl from '../../ui/SegmentedControl.jsx'
 import { serverText } from '../routineUi.jsx'
 import { thrownResult } from '../routineModel.js'
-import { VERIFY_MAX_BYTES, normalizeDigest, verifyTone } from './reportModel.js'
+import { PDF_READ_NOTES, VERIFY_MAX_BYTES, normalizeDigest, verifyTone } from './reportModel.js'
 
-const TONE_TO_BANNER = { success: 'success', danger: 'danger', warning: 'warning' }
+const TONE_TO_BANNER = { success: 'success', danger: 'danger', warning: 'warning', info: 'info' }
 
 /**
  * "PDF DOĞRULA" (Paket D, 2026-12-11): bir denetim izi PDF'inin Site Monitor'ün ürettiği hâliyle aynı olup olmadığını
@@ -130,6 +130,12 @@ export default function VerifyAuditDialog({ open, onClose }) {
             <AlertBanner tone={TONE_TO_BANNER[tone]} role="status" title={t(`or.verify.result.${result.result}`)}>
               <span className="[overflow-wrap:anywhere]">{t(`or.verify.result.${result.result}.body`)}</span>
             </AlertBanner>
+            {PDF_READ_NOTES.includes(result.pdf_read) && (
+              <p className="mt-2 text-sm text-muted-foreground [overflow-wrap:anywhere]" data-slot="or-verify-pdf-read"
+                data-read={result.pdf_read}>
+                {t(`or.verify.pdfRead.${result.pdf_read}`)}
+              </p>
+            )}
             {result.details_hidden && <p className="text-sm text-muted-foreground">{t('or.verify.detailsHidden')}</p>}
             {report && (
               <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm" data-slot="or-verify-report">

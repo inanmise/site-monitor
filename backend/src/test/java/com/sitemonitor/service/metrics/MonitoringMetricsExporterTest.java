@@ -293,6 +293,26 @@ class MonitoringMetricsExporterTest {
     }
 
     @Test
+    @DisplayName("nöbet rutini: uyum verisi okunamazsa kaynak 0 yazılır (satırsız kalıp \"okunamadı\"yı gizlemez — inceleme #11); "
+            + "okununca 1")
+    void oncallRoutineSourceUpOnComplianceFailure() {
+        com.sitemonitor.service.oncallroutine.OnCallRoutineManagerService mgr =
+                mock(com.sitemonitor.service.oncallroutine.OnCallRoutineManagerService.class);
+        exporter.setOncallRoutineManager(mgr);
+        java.time.LocalDate d = java.time.LocalDate.parse("2026-12-10");
+        when(mgr.snapshot(anyLong())).thenReturn(new com.sitemonitor.service.oncallroutine.OnCallRoutineManagerService.Snapshot(
+                0L, java.time.Instant.EPOCH, d, List.of(), false, false, false, true, false, List.of()));
+        exporter.refresh();
+        assertThat(gauge(MonitoringMetricNames.EXPORTER_SOURCE, "source", "oncall_routine")).isEqualTo(0);
+        assertThat(exists(MonitoringMetricNames.ONCALL_ROUTINE_COMPLETION)).isFalse();
+
+        when(mgr.snapshot(anyLong())).thenReturn(new com.sitemonitor.service.oncallroutine.OnCallRoutineManagerService.Snapshot(
+                0L, java.time.Instant.EPOCH, d, List.of(), false, false, false, false, false, List.of()));
+        exporter.refresh();
+        assertThat(gauge(MonitoringMetricNames.EXPORTER_SOURCE, "source", "oncall_routine")).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("nabız pod ölçüleri: alım sonuçları her sonuç sıfırla; sessizlik yalnız kararı TAZE olan pod'da (lider) yazılır, "
             + "taze değilse seri yok; servis yoksa ikisi de yok")
     void heartbeatPodMeters() {

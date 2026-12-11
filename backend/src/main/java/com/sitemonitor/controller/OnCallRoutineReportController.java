@@ -46,6 +46,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
 /**
@@ -81,6 +83,12 @@ public class OnCallRoutineReportController {
     final OnCallRoutineController.SlidingLimiter verifyLimiter =
             new OnCallRoutineController.SlidingLimiter(OnCallRoutineReportCodes.VERIFY_PER_MINUTE, WINDOW_MS);
     final Set<String> auditsRunning = ConcurrentHashMap.newKeySet();
+    /**
+     * Pod genelinde aynı anda hazırlanan denetim izi raporu (2026-12-11 inceleme #7): her rapor ≤ 20 000 satırı ve PDF'i
+     * bellekte tutar — birçok kişi aynı anda istese de pod belleği sınırlı kalır. Dolu → kısa bekleme, sonra 429.
+     */
+    final Semaphore auditSlots = new Semaphore(OnCallRoutineReportCodes.AUDIT_POD_SLOTS);
+    long auditSlotWaitMs = 5_000L;
 
     public OnCallRoutineReportController(OnCallRoutineService svc, OnCallRoutineManagerService manager,
                                          OnCallRoutineAuditReportService audits, OnCallRoutineReportStore reports,
@@ -247,12 +255,27 @@ public class OnCallRoutineReportController {
                         "Report limit reached: at most " + OnCallRoutineReportCodes.AUDIT_PER_MINUTE
                                 + " reports per person per minute. Try again in " + retry + " seconds."), retry);
             }
+            boolean slot;
+            try {
+                slot = auditSlots.tryAcquire(auditSlotWaitMs, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                slot = false;
+            }
+            if (!slot) {
+                auditLimiter.refund(key, now);
+                return OnCallRoutineController.tooMany("AUDIT_REPORT_BUSY", Msg.t(
+                        "Şu an çok sayıda denetim izi raporu hazırlanıyor. Birkaç saniye sonra yeniden deneyin.",
+                        "Many audit trail reports are being prepared right now. Try again in a few seconds."), 10);
+            }
             OnCallRoutineAuditReportService.Built b;
             try {
                 b = audits.build(c, f, t, OnCallRoutineController.actor(session));
             } catch (RuntimeException e) {
                 auditLimiter.refund(key, now);
                 throw e;
+            } finally {
+                auditSlots.release();
             }
             auditService.recordAction(OnCallRoutineReportCodes.AUDIT_AUDIT_REPORT, session, request, "TEAM",
                     String.valueOf(c.teamId()), AuditDetail.of("team_id", c.teamId(), "from", f.toString(), "to", t.toString(),
