@@ -97,11 +97,12 @@ function revoke(url) {
  * Esc vazgeçer (yazılmış bir şey varsa önce sorar). Sunucu alan hatası (`note`) alanın altında; sonucu bilinmeyen kayıt
  * (zaman aşımı / ağ) sarı bantla söylenir — yinelenen kayıt açılmasın diye önce listeye bakılması istenir.
  *
- * Props: `{ teamId, date, item = null, onCreated, onImagesDone, onClose, autoFocus = true, compact = false }`.
+ * Props: `{ teamId, date, item = null, onCreated, onImagesDone, onClose, autoFocus = true, compact = false, initialNote = null }`.
  * `item` = gün sayfasının ITEM'ı (`task_id`, `period_kind`, `period_key`, `title`, `state`); yoksa genel sorun.
  */
 export function ProblemComposer({
   teamId, date, item = null, onCreated = () => {}, onImagesDone = () => {}, onClose = () => {}, autoFocus = true, compact = false,
+  initialNote = null,
 }) {
   const t = useT()
   const { lang } = useLanguage()
@@ -114,7 +115,8 @@ export function ProblemComposer({
   const noteProblemId = `${baseId}-note-problem`
 
   const [severity, setSeverity] = useState(DEFAULT_SEVERITY)
-  const [note, setNote] = useState('')
+  // Paket A: aralık dışı ölçümden açılan sorun önceden doldurulmuş notla başlar (kullanıcı düzenler / gönderir)
+  const [note, setNote] = useState(() => (typeof initialNote === 'string' ? initialNote : ''))
   const [noteProblem, setNoteProblem] = useState(null)
   const [sevProblem, setSevProblem] = useState(null)
   const [images, setImagesState] = useState([])         // { key, file, name, size, url, status, pct, message, retryable, meta }

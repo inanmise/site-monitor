@@ -2,7 +2,7 @@
 // için ana sayfadan düzgün bir şekilde bağlantı verelim").
 //
 // Gerçek tarayıcıda, API mock'lu; dokunmatik telefon (390), dokunmatik tablet (768) ve masaüstü (1280):
-//   - giriş sayfası: `public_check: true` iken tanıtım alanında başlığın altında "Giriş yapmadan SSL / TLS denetimi yap" kartı ilk ekranda görünür, aynı
+//   - giriş sayfası: `public_check: true` iken giriş formunun üstünde (2026-12-11) "Giriş yapmadan SSL / TLS denetimi yap" kartı ilk ekranda görünür, aynı
 //     sekmede /check'e götürür; kart ekrana sığar, metni kesilmez, dokunma hedefi ≥ 40 px; `public_check` yoksa çizilmez;
 //   - uygulama içi: kenar menüde (telefonda çekmecede, masaüstünde geniş ve ikon kipinde) /check öğesi YOK
 //     (2026-12-10 kullanıcı kararı: yalnız giriş sayfasından erişilsin).
@@ -74,12 +74,18 @@ for (const vp of VIEWPORTS) {
       expect(m.right).toBeLessThanOrEqual(vp.width + 1)
       expect(m.clipped, `kesilen metin: ${m.clipped.join(' | ')}`).toEqual([])
       expect(m.height).toBeGreaterThanOrEqual(40)
-      // İlk bakışta görünür (2026-12-10): tanıtım alanında başlığın altında — sayfa kaydırılmadan ekranın içinde,
-      // telefonda / tablette formdan ÖNCE (üst bant), geniş ekranda sol sütunda
+      // Giriş formunun bulunduğu panelin EN ÜSTÜNDE (2026-12-11, kullanıcı isteği): form alanlarından ÖNCE, formla aynı
+      // sütunda (tanıtım alanında değil); geniş ekranda sayfa kaydırılmadan ilk ekranda
       await page.evaluate(() => window.scrollTo(0, 0))
-      const linkBox = await link.evaluate((a) => { const r = a.getBoundingClientRect(); return { top: r.top, bottom: r.bottom } })
-      expect(linkBox.bottom, 'bağlantı ilk ekranın dışında').toBeLessThanOrEqual(vp.height)
-      expect(await link.evaluate((a) => !!a.closest('.lp-left'))).toBe(true)
+      const linkBox = await link.evaluate((a) => { const r = a.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right } })
+      const userBox = await page.locator('#lp-user').evaluate((i) => { const r = i.getBoundingClientRect(); return { top: r.top, left: r.left, right: r.right } })
+      expect(await link.evaluate((a) => !!a.closest('.lp-form-wrap'))).toBe(true)
+      expect(await link.evaluate((a) => !!a.closest('.lp-left'))).toBe(false)
+      expect(linkBox.bottom, 'bağlantı form alanlarının altında').toBeLessThanOrEqual(userBox.top)
+      // Formla aynı genişlikte sütunda: kart, kullanıcı adı alanının sol / sağ kenarını aşmaz
+      expect(linkBox.left).toBeGreaterThanOrEqual(userBox.left - 1)
+      expect(linkBox.right).toBeLessThanOrEqual(userBox.right + 1)
+      if (vp.width >= 1024) expect(linkBox.bottom, 'bağlantı ilk ekranın dışında').toBeLessThanOrEqual(vp.height)
 
       await link.click()
       await expect(page).toHaveURL(/\/check$/)

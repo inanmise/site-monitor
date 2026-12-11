@@ -50,6 +50,11 @@ describe('Giriş sayfası — /check bağlantısı', () => {
     expect(a).toHaveAccessibleName(/SSL \/ TLS/)
     expect(a.textContent).toMatch(/post-quantum|kuantum sonrası/)
     expect(a.querySelector('svg')).not.toBeNull()   // ikon (emoji yok)
+    // Giriş formunun bulunduğu panelin EN ÜSTÜNDE (2026-12-11): tanıtım alanında değil, form alanlarından ÖNCE
+    expect(a.closest('.lp-left')).toBeNull()
+    expect(a.closest('.lp-form-wrap')).not.toBeNull()
+    const user = container.querySelector('#lp-user')
+    expect(a.compareDocumentPosition(user) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('public_check false → bağlantı yok', async () => {

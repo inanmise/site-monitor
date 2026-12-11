@@ -323,6 +323,25 @@ public class OnCallRoutineStatsService {
             m.put("state_at", OnCallRoutineWire.z((String) r[7]));
             m.put("skip_reason", r[8]);
             m.put("note", r[9]);
+            // Paket A (2026-12-11): yalnız varsa — kalite tanımı olmayan görev satırı eskisiyle birebir
+            if (r.length > 10) {
+                if (r[10] != null) {
+                    m.put("measure_value", r[10]);
+                    m.put("measure_alert", r[11] != null && Boolean.parseBoolean(String.valueOf(r[11])));
+                }
+                if (r[12] != null) {
+                    m.put("verified_signal", r[12]);
+                    m.put("verified_value", r[13]);
+                }
+                if (r[15] != null) {
+                    m.put("approved_by_name", r[14]);
+                    m.put("approved_at", OnCallRoutineWire.z((String) r[15]));
+                }
+                if (r[16] != null) {
+                    Map<String, Object> steps = OnCallRoutineWire.readMap((String) r[16]);
+                    if (steps != null && !steps.isEmpty()) m.put("steps_done", steps.size());
+                }
+            }
             items.add(m);
         }
         out.put("items", items);

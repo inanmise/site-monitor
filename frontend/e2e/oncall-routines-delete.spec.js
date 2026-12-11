@@ -188,7 +188,7 @@ for (const vp of VIEWPORTS) {
       await guide.locator('[data-slot="or-guide-show"]').click()
       await expect(guide).toHaveAttribute('data-open', 'true')
       await expect(guide).toContainText(tx('or.guide.title'))
-      await expect(guide.locator('[data-slot="or-guide-section"]')).toHaveCount(9)
+      await expect(guide.locator('[data-slot="or-guide-section"]')).toHaveCount(10)
       await checkLayout(page, `guide open ${vp.name}`, '[data-slot="or-guide"]')
 
       const weekly = guide.locator('[data-slot="or-guide-section"][data-section="weekly"] [data-slot="or-guide-trigger"]')

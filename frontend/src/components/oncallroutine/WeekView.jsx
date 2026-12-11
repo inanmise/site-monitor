@@ -27,6 +27,7 @@ import { DayStatusBadge, PersonName, serverText } from './routineUi.jsx'
 import { useItemActions } from './useItemActions.js'
 import { useRoutineKeys } from './routineKeys.js'
 import { refreshRoutineBadge } from './useRoutineBadge.js'
+import { doneNeedsPanel } from './quality/taskQualityModel.js'
 import TaskRow, { openAllLinks, returnFocusToRow, rowCheckSelector } from './TaskRow.jsx'
 import SectionCard from './SectionCard.jsx'
 import RoutineBand from './RoutineBand.jsx'
@@ -130,6 +131,12 @@ export default function WeekView({ teamId, week = null, onWeekChange, onOpenDay,
 
   const onToggle = useLatestCallback((item, st) => { if (canWork && dateOf(item)) actions.setState(item, st) })
   const onSkip = useLatestCallback((item, reason) => { if (canWork && dateOf(item)) actions.setState(item, 'SKIPPED', { skipReason: reason }) })
+  // Paket A: "yapıldı" (ölçüm / doğrulama ile) tik kuyruğundan, adım / onay / görsel doğrudan
+  const onQuality = useLatestCallback((item, op, p = {}) => {
+    if (!canWork || !dateOf(item)) return Promise.resolve({ ok: false })
+    if (op === 'done') { actions.setState(item, 'DONE', { measureValue: p.measureValue, verify: p.verify }); return Promise.resolve({ ok: true }) }
+    return actions.quality(item, op, p)
+  })
   const onPanel = useLatestCallback((key, p) => {
     setPanel(p ? { key, panel: p } : null)
     if (!p) returnFocusToRow(key)
@@ -167,10 +174,10 @@ export default function WeekView({ teamId, week = null, onWeekChange, onOpenDay,
       <TaskRow key={key} item={item} today={todayRow?.date || null} nowMs={nowMs} contextDate={ctx} teamId={teamId}
         editable={canWork && !!ctx} canShare={!!canWork} canEditTemplate={canEditTemplate} panel={panel?.key === key ? panel.panel : null}
         onToggle={onToggle} onSkip={onSkip} onPanel={onPanel} onNoteSaved={onNoteSaved} onClearNote={onClearNote}
-        onProblemCreated={onProblemCreated} onImagesDone={onImagesDone} onEditTemplate={onEditTemplateRow} />
+        onProblemCreated={onProblemCreated} onImagesDone={onImagesDone} onEditTemplate={onEditTemplateRow} onQuality={onQuality} />
     )
   }, [canEditTemplate, canWork, days, onClearNote, onEditTemplateRow, onImagesDone, onNoteSaved, onPanel, onProblemCreated,
-    onSkip, onToggle, panel, teamId, todayRow?.date, nowMs, minDate])
+    onSkip, onToggle, onQuality, panel, teamId, todayRow?.date, nowMs, minDate])
 
   // Klavye: j / k / x / n / p / s / o (gün kısayolları bu görünümde yok)
   const order = useMemo(() => keyboardOrder(data, { collapsed }), [data, collapsed])
@@ -179,7 +186,12 @@ export default function WeekView({ teamId, week = null, onWeekChange, onOpenDay,
   keyActions.current = {
     next: (k) => focusRow(stepKey(order, k, 1)),
     prev: (k) => focusRow(stepKey(order, k, -1)),
-    toggle: (k) => { const it = k && findItem(dataRef.current, k); if (!it || !canWork || !dateOf(it)) return false; onToggle(it, it.state === 'DONE' ? 'PENDING' : 'DONE') },
+    toggle: (k) => {
+      const it = k && findItem(dataRef.current, k)
+      if (!it || !canWork || !dateOf(it)) return false
+      if (it.state !== 'DONE' && doneNeedsPanel(it)) { setPanel({ key: k, panel: 'quality' }); return undefined }
+      onToggle(it, it.state === 'DONE' ? 'PENDING' : 'DONE')
+    },
     note: (k) => { if (!k) return false; setPanel({ key: k, panel: 'note' }) },
     problem: (k) => { if (!k || !canWork) return false; setPanel({ key: k, panel: 'problem' }) },
     skip: (k) => { if (!k || !canWork) return false; setPanel({ key: k, panel: 'skip' }) },

@@ -14,6 +14,7 @@
 import { fold } from '../../utils/keywordFold.js'
 import { serverFieldErrors } from '../../utils/formErrors.js'
 import { diffTemplates } from './routineTemplateDiff.js'
+import { hasQuality, qualityDraftOf, qualityWire, validateQuality } from './quality/taskQualityModel.js'
 
 /** Sözleşme §2.11 sınırları (sunucu `limits` gelmezse). */
 export const DEFAULT_LIMITS = Object.freeze({
@@ -145,6 +146,8 @@ export function normalizeTask(t) {
     window_from: hmOrNull(t?.window_from),
     window_to: hmOrNull(t?.window_to),
     ...(contacts.length ? { contact_user_ids: contacts } : {}),
+    // Paket A kalite alanları (yalnız tanımlı olanlar — eski görevler birebir aynı kalır)
+    ...qualityDraftOf(t),
   }
 }
 
@@ -210,6 +213,7 @@ export function toWire(tpl) {
         window_from: hmOrNull(t.window_from),
         window_to: hmOrNull(t.window_to),
         ...(contactIdsOf(t).length ? { contact_user_ids: contactIdsOf(t) } : {}),
+        ...qualityWire(t),
       }
     }),
   }))
@@ -547,6 +551,7 @@ export function validateTemplate(tpl, limits = DEFAULT_LIMITS, { signalKeys = nu
         errors[`${tp}.signals`] = err('or.tpl.v.signalUnknown')
       }
       if (contactIdsOf(t).length > TASK_CONTACTS_MAX) errors[`${tp}.contact_user_ids`] = err('or.tpl.v.contactsMax', [TASK_CONTACTS_MAX])
+      validateQuality(errors, tp, t, signalKeys)
     }
   }
   if (badIds && !errors.template) errors.template = err('or.tpl.v.ids')
@@ -700,6 +705,7 @@ export function taskSummary(task) {
     description: !!strOr(task.description).trim(),
     window: !!(hmOrNull(task.window_from) || hmOrNull(task.window_to)),
     ...(contactIdsOf(task).length ? { contacts: contactIdsOf(task).length } : {}),
+    ...(hasQuality(task) ? { quality: true } : {}),
   }
 }
 

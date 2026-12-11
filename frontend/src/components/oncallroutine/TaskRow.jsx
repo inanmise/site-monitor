@@ -9,7 +9,7 @@
 import { memo, useEffect, useId, useRef, useState } from 'react'
 import {
   CircleCheck, ExternalLink, StickyNote, TriangleAlert, History, PencilLine, SkipForward, Eraser, CircleAlert, Clock3,
-  Undo2, Ban,
+  Undo2, Ban, ListChecks,
 } from 'lucide-react'
 import { Checkbox } from '@/components/shadcn/checkbox'
 import { Button } from '@/components/shadcn/button'
@@ -25,6 +25,8 @@ import SignalChips from './SignalChips.jsx'
 import TaskNote from './TaskNote.jsx'
 import { PersonName } from './routineUi.jsx'
 import ProblemComposer from './ProblemComposer.jsx'
+import { QualityMeta, TaskQualityPanel } from './quality/TaskQuality.jsx'
+import { doneNeedsPanel, qualityOfItem, stepsProgress } from './quality/taskQualityModel.js'
 
 /** Bağlantı etiketi boşsa adresin sunucu + yolu (sorgu dizesi gösterilmez). */
 export function linkLabel(link) {
@@ -113,7 +115,7 @@ export function openAllLinks(links, win = globalThis.window, key = null) {
 function TaskRowImpl({
   item, today, nowMs, contextDate, teamId, editable, canShare = false, canEditTemplate = false, signals = null, signalsLoading = false, showSignals = true,
   panel = null, onToggle, onSkip, onPanel, onNoteSaved, onClearNote, onProblemCreated, onImagesDone, onHistory,
-  onEditTemplate,
+  onEditTemplate, onQuality = null,
 }) {
   const t = useT()
   const uid = useId()
@@ -125,6 +127,10 @@ function TaskRowImpl({
   const nextRef = useRef(null)
   const [skipText, setSkipText] = useState('')
   const [skipErr, setSkipErr] = useState(null)
+  // Aralık dışı ölçümden açılan sorunun önceden doldurulmuş notu (paket A); düğmeyle açılan sorunda boş
+  const [problemNote, setProblemNote] = useState(null)
+  // Önerilen sorun notu yalnız o açılış için: sorun paneli kapanınca bırakılır (klavyeyle açılan sonraki sorun boş başlar)
+  useEffect(() => { if (panel !== 'problem') setProblemNote(null) }, [panel])
   const skipRef = useRef(null)
   const { overdue, notBefore } = itemTiming(item, { today, nowMs })
   const done = item.state === 'DONE'
@@ -185,7 +191,13 @@ function TaskRowImpl({
   const checkId = `${uid}-check`
   const metaId = `${uid}-meta`
 
-  const togglePanel = (p) => onPanel(key, panel === p ? null : p)
+  const togglePanel = (p) => {
+    if (p === 'problem') setProblemNote(null)
+    onPanel(key, panel === p ? null : p)
+  }
+  const quality = qualityOfItem(item)
+  const qSteps = stepsProgress(item)
+  const qualityOn = !!quality && !!onQuality
   const submitSkip = () => {
     const r = skipText.trim()
     if (r.length < SKIP_REASON_MIN) { setSkipErr(t('or.task.skipTooShort', SKIP_REASON_MIN)); skipRef.current?.focus(); return }
@@ -224,7 +236,11 @@ function TaskRowImpl({
             disabled={!canTouch}
             aria-labelledby={titleId}
             aria-describedby={metaId}
-            onCheckedChange={() => onToggle(item, done ? 'PENDING' : 'DONE')}
+            onCheckedChange={() => {
+              // Paket A: ölçüm ya da eksik kanıt varsa tik önce kalite panelini açar (değer / kanıt orada verilir)
+              if (!done && qualityOn && doneNeedsPanel(item)) { onPanel(key, 'quality'); return }
+              onToggle(item, done ? 'PENDING' : 'DONE')
+            }}
             className={cn('size-5 rounded-md pointer-coarse:after:-inset-[11px]',
               'data-[state=checked]:border-success data-[state=checked]:bg-success data-[state=checked]:text-white',
               overdue && !done && 'border-destructive/70')}
@@ -349,6 +365,7 @@ function TaskRowImpl({
                 {(item.state_by_name || item.state_by_me) && <span className="[overflow-wrap:anywhere]">· {item.state_by_name || t('or.me')}</span>}
               </span>
             )}
+            {qualityOn && <QualityMeta item={item} editable={canTouch} onQuality={onQuality} />}
             {missed && <Badge variant="outline" className="h-auto min-h-5 rounded-md border-destructive/40 px-1.5 text-[11px] whitespace-normal text-destructive">{t('or.task.missed')}</Badge>}
             {overdue && !done && (
               <Badge variant="destructive" data-slot="or-task-overdue" className="h-auto min-h-5 rounded-md px-1.5 text-[11px] whitespace-normal"
@@ -380,6 +397,16 @@ function TaskRowImpl({
         </div>
 
         <div className="col-start-2 mt-2 flex flex-wrap items-start gap-0.5 @md:col-start-3 @md:row-start-1 @md:mt-0 @md:flex-nowrap">
+          {qualityOn && (
+            <Button type="button" variant="ghost" size="sm" data-slot="or-task-quality-toggle" aria-expanded={panel === 'quality'}
+              aria-label={qSteps.total > 0 ? t('or.q.panelToggleSteps', qSteps.done, qSteps.total) : t('or.q.panelToggle')}
+              onClick={() => togglePanel('quality')}
+              className={cn('h-8 gap-1.5 px-2 text-xs text-muted-foreground pointer-coarse:h-10', panel === 'quality' && 'bg-accent text-foreground')}>
+              <ListChecks aria-hidden="true" />
+              <span className="@md:sr-only @lg:not-sr-only">{t('or.q.panelShort')}</span>
+              {qSteps.total > 0 && <span className="tabular-nums">{qSteps.done}/{qSteps.total}</span>}
+            </Button>
+          )}
           <Button type="button" variant="ghost" size="sm" data-slot="or-task-note-toggle" aria-expanded={panel === 'note'}
             aria-label={hasNote ? t('or.task.noteEdit') : t('or.task.noteAdd')} disabled={!canTouch && !hasNote}
             onClick={() => togglePanel('note')}
@@ -422,6 +449,17 @@ function TaskRowImpl({
         </div>
       )}
 
+      {panel === 'quality' && qualityOn && (
+        <div className="mt-2 @md:ml-8" data-slot="or-task-panel">
+          <TaskQualityPanel item={item} teamId={teamId} editable={canTouch} signals={signals}
+            onDone={({ measureValue, verify }) => { onQuality(item, 'done', { measureValue, verify }); onPanel(key, null) }}
+            onQuality={onQuality}
+            onOpenNote={() => onPanel(key, 'note')}
+            onOpenProblem={(note) => { setProblemNote(note); onPanel(key, 'problem') }}
+            onClose={() => onPanel(key, null)} />
+        </div>
+      )}
+
       {panel === 'note' && (
         <div className="mt-2 @md:ml-8" data-slot="or-task-panel">
           <TaskNote teamId={teamId} contextDate={contextDate} item={item} readOnly={!canTouch} canShare={canShare}
@@ -431,7 +469,7 @@ function TaskRowImpl({
 
       {panel === 'problem' && editable && (
         <div className="mt-2 @md:ml-8" data-slot="or-task-panel">
-          <ProblemComposer teamId={teamId} date={contextDate} item={item} compact
+          <ProblemComposer teamId={teamId} date={contextDate} item={item} compact initialNote={problemNote}
             onCreated={onProblemCreated} onImagesDone={onImagesDone} onClose={() => onPanel(key, null)} />
         </div>
       )}
@@ -459,7 +497,10 @@ export function sameRowProps(a, b) {
     if (k === 'signals' || k === 'nowMs') continue
     if (a[k] !== b[k]) return false
   }
-  const keys = Array.isArray(b.item?.signals) ? b.item.signals : []
+  const keys = Array.isArray(b.item?.signals) ? [...b.item.signals] : []
+  // Paket A: sistem doğrulamasının sayacı da satırı ilgilendirir
+  const vsig = b.item?.quality?.verify?.signal
+  if (vsig && !keys.includes(vsig)) keys.push(vsig)
   if (keys.length && a.showSignals !== false) {
     if ((a.signals == null) !== (b.signals == null)) return false
     for (const k of keys) if (!sameSignal(a.signals?.[k], b.signals?.[k])) return false

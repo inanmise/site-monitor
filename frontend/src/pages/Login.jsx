@@ -333,9 +333,6 @@ export default function Login({ onLogin, sessionExpired = false, accountInactive
           <div className="lp-center">
             <h1 className="lp-headline">{t('login.tagline')}</h1>
             <p className="lp-subline">{t('login.leftHeadline')}</p>
-            {/* Oturumsuz SSL / TLS denetleyicisine (/check) hızlı geçiş: başlığın hemen altında, her ekranda ilk bakışta
-                görünür (geniş ekranda sol sütun, telefon / tablette üst bant); yalnız `public_check === true` iken çizilir. */}
-            <PublicCheckLink className="mt-1" />
             <div className="lp-pillars">
               {PILLARS.map(({ Icon, key, desc, tint, items }, pi) => (
                 <div key={key} className="lp-pillar" style={{ '--pillar-tint': tint, animationDelay: `${pi * 90}ms` }}>
@@ -389,6 +386,10 @@ export default function Login({ onLogin, sessionExpired = false, accountInactive
         {/* Geniş ekranda form görünüm alanında ORTALI ve yapışkan (2026-10-04): sol panel kullanım istatistikleriyle uzadı;
             sütun sayfa boyu olduğundan eski dikey ortalama formu kısa dizüstü ekranlarda aşağı itiyordu. Telefonda akış aynı. */}
         <div className="lp-form-wrap lg:sticky lg:top-10 lg:min-h-[calc(100svh-5rem)] lg:self-start lg:justify-center">
+
+          {/* Oturumsuz SSL / TLS denetleyicisine (/check) hızlı geçiş (2026-12-11, kullanıcı isteği: giriş yapılan panelin
+              üstünde): formun EN ÜSTÜNDE, her ekranda formdan önce görünür; yalnız `public_check === true` iken çizilir. */}
+          <PublicCheckLink />
 
           {/* Oturum düştüğünde (401 → hard reload) gösterilen bilgi bildirimi (AUTH-1) */}
           {sessionExpired && (

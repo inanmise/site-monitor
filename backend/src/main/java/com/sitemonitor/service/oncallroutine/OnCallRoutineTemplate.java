@@ -53,11 +53,29 @@ public final class OnCallRoutineTemplate {
      */
     public record Task(String id, String title, String description, List<Link> links, List<String> signals,
                        boolean required, boolean active, String frequency, Integer weekday, String monthlyRule,
-                       Integer monthDay, Integer nth, String windowFrom, String windowTo, List<Long> contactUserIds) {
+                       Integer monthDay, Integer nth, String windowFrom, String windowTo, List<Long> contactUserIds,
+                       OnCallRoutineQuality.Quality quality) {
         public Task {
             links = links == null ? List.of() : List.copyOf(links);
             signals = signals == null ? List.of() : List.copyOf(signals);
             contactUserIds = contactUserIds == null ? List.of() : List.copyOf(contactUserIds);
+            if (quality != null && quality.isEmpty()) quality = null;
+        }
+
+        /** Kalite alansız görev (paket A öncesi biçim). */
+        public Task(String id, String title, String description, List<Link> links, List<String> signals,
+                    boolean required, boolean active, String frequency, Integer weekday, String monthlyRule,
+                    Integer monthDay, Integer nth, String windowFrom, String windowTo, List<Long> contactUserIds) {
+            this(id, title, description, links, signals, required, active, frequency, weekday, monthlyRule, monthDay, nth,
+                    windowFrom, windowTo, contactUserIds, null);
+        }
+
+        /** Görevin TÜM canlı sayaç anahtarları: gösterilenler + sinyalle doğrulama anahtarı (sayaç okuması bunları ister). */
+        public List<String> allSignalKeys() {
+            if (quality == null || quality.verify() == null || signals.contains(quality.verify().signal())) return signals;
+            List<String> out = new ArrayList<>(signals);
+            out.add(quality.verify().signal());
+            return out;
         }
 
         /** İlgili kişisiz görev (eski biçim). */
@@ -212,7 +230,7 @@ public final class OnCallRoutineTemplate {
                                 "A template can have at most " + MAX_LINKS + " links. Remove some links.");
                         t = new Task(t.id(), t.title(), t.description(), List.of(), t.signals(), t.required(), t.active(),
                                 t.frequency(), t.weekday(), t.monthlyRule(), t.monthDay(), t.nth(), t.windowFrom(), t.windowTo(),
-                                t.contactUserIds());
+                                t.contactUserIds(), t.quality());
                     }
                     ids.add(t.id());
                     tasks.add(t);
@@ -295,8 +313,9 @@ public final class OnCallRoutineTemplate {
         }
         String[] win = window(tm.get("window_from"), tm.get("window_to"), p, strict);
         List<Long> contacts = contacts(tm.get("contact_user_ids"), p, strict);
+        OnCallRoutineQuality.Quality quality = OnCallRoutineQuality.parse(tm, p, strict);
         return new Task(tid, title, desc, links, signals, required, activeFlag, freq, weekday, rule, monthDay, nth, win[0], win[1],
-                contacts);
+                contacts, quality);
     }
 
     /**
@@ -544,6 +563,8 @@ public final class OnCallRoutineTemplate {
         m.put("window_to", k.windowTo());
         // Boşsa yazılmaz (eski şablonların kanonik JSON'u aynı kalır — "değişiklik yok" kararı bozulmaz)
         if (!k.contactUserIds().isEmpty()) m.put("contact_user_ids", new ArrayList<>(k.contactUserIds()));
+        // Paket A (2026-12-11): kalite alanları yalnız tanımlıysa yazılır (eski şablonların JSON'u birebir aynı)
+        OnCallRoutineQuality.putWire(m, k.quality());
         return m;
     }
 
@@ -608,6 +629,11 @@ public final class OnCallRoutineTemplate {
         m.put("title", MAX_TITLE);
         m.put("description", MAX_DESCRIPTION);
         m.put("signals_per_task", MAX_SIGNALS_PER_TASK);
+        m.put("instructions", OnCallRoutineQuality.MAX_INSTRUCTIONS);
+        m.put("steps", OnCallRoutineQuality.MAX_STEPS);
+        m.put("step", OnCallRoutineQuality.MAX_STEP);
+        m.put("unit", OnCallRoutineQuality.MAX_UNIT);
+        m.put("measure_text", OnCallRoutineQuality.MAX_MEASURE_TEXT);
         return m;
     }
 }

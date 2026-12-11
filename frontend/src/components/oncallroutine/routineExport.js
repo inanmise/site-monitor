@@ -102,13 +102,25 @@ function dayRows(data, t) {
   return [head, ...rows]
 }
 
+/** Paket A kalite sütunlarının anahtarları — yalnız en az bir satır taşıyorsa eklenir (eski dışa aktarım birebir aynı). */
+const QUALITY_EXPORT_KEYS = ['measure_value', 'verified_signal', 'approved_at', 'steps_done']
+
 function itemRows(data, t) {
+  const items = (Array.isArray(data?.items) ? data.items : []).filter(Boolean)
+  const withQuality = items.some((it) => QUALITY_EXPORT_KEYS.some((k) => it[k] != null))
   const head = [t('or.xl.col.date'), t('or.xl.col.period'), t('or.xl.col.periodKey'), t('or.xl.col.section'), t('or.xl.col.task'),
-    t('or.xl.col.state'), t('or.xl.col.stateBy'), t('or.xl.col.stateAt'), t('or.xl.col.skipReason'), t('or.xl.col.note')]
-  const rows = (Array.isArray(data?.items) ? data.items : []).filter(Boolean).map((it) => [
+    t('or.xl.col.state'), t('or.xl.col.stateBy'), t('or.xl.col.stateAt'), t('or.xl.col.skipReason'), t('or.xl.col.note'),
+    ...(withQuality ? [t('or.xl.col.measure'), t('or.xl.col.measureAlert'), t('or.xl.col.verified'), t('or.xl.col.approvedBy'),
+      t('or.xl.col.approvedAt'), t('or.xl.col.stepsDone')] : [])]
+  const rows = items.map((it) => [
     text(it.date), coded(t, PERIOD_KINDS, 'or.xl.kind.', it.period_kind), text(it.period_key), text(it.section_title),
     text(it.task_title), coded(t, ITEM_STATES, 'or.xl.state.', it.state), text(it.state_by_name), stamp(it.state_at),
     text(it.skip_reason), text(it.note),
+    ...(withQuality ? [
+      text(it.measure_value), it.measure_value != null ? yesNo(t, it.measure_alert === true) : null,
+      it.verified_signal ? `${t(`or.sig.${it.verified_signal}.label`)} = ${it.verified_value ?? ''}` : null,
+      text(it.approved_by_name), stamp(it.approved_at), num(it.steps_done),
+    ] : []),
   ])
   return [head, ...rows]
 }

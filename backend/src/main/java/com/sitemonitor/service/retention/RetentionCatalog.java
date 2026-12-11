@@ -676,6 +676,10 @@ public final class RetentionCatalog {
                 "problem_id NOT IN (SELECT p.id FROM oncall_routine_problems p)", DataClass.PERSONAL,
                 "Nöbet rutini sorun görselleri (ekran görüntüleri): sorunu silinmiş ya da yaşlanıp silinmiş görsel burada "
                 + "temizlenir."),
+        orphan("oncall-routine-item-images-orphan", "oncall_routine_item_images",
+                "item_id NOT IN (SELECT i.id FROM oncall_routine_items i)", DataClass.PERSONAL,
+                "Nöbet rutini görev kanıt görselleri (2026-12-11): görev satırı silinmiş ya da yaşlanıp silinmiş görsel burada "
+                + "temizlenir."),
         // ── Nöbet rutini "Kişiye bildir" (2026-12-02) ────────────────────────────────────────────────────────────
         age("oncall-routine-shares", "oncall_routine_shares", "created_at", "site.monitor.oncall-routine.retention-days",
                 730, 90, false, DataClass.PERSONAL,

@@ -309,9 +309,15 @@ export function sameItem(a, b) {
   const keys = ['state', 'state_by_name', 'state_at', 'skip_reason', 'note', 'note_version', 'version', 'problems_open',
     'title', 'description', 'removed', 'snapshot_differs', 'item_id', 'window_from', 'window_to', 'due_day', 'required']
   for (const k of keys) if ((a[k] ?? null) !== (b[k] ?? null)) return false
+  // Kalite alanları (paket A): adım / onay / kanıt değişimi sürümü artırmadan gelebilir
+  for (const k of QUALITY_SCALARS) if ((a[k] ?? null) !== (b[k] ?? null)) return false
+  for (const k of QUALITY_OBJECTS) if (JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null)) return false
   return JSON.stringify(a.links || []) === JSON.stringify(b.links || [])
     && JSON.stringify(a.signals || []) === JSON.stringify(b.signals || [])
 }
+const QUALITY_SCALARS = ['measure_value', 'measure_alert', 'verified_signal', 'verified_value', 'approved_by_name',
+  'approved_at', 'approved_by_me', 'awaiting_approval', 'state_by_me']
+const QUALITY_OBJECTS = ['quality', 'steps_done', 'evidence_images']
 
 /** Madde sürümü (sunucunun iyimser kilit sayacı); satırı henüz olmayan madde −1. */
 function itemVersion(it) {
@@ -415,15 +421,22 @@ export function canComplete(sheet) {
   return !isCompletedStatus(sheet?.day?.status)
 }
 
-/** Tamamlama penceresindeki bekleyen zorunlu maddeler (sunucu `pending[]` biçiminde). */
+/**
+ * Tamamlama penceresindeki bekleyen zorunlu maddeler (sunucu `pending[]` biçiminde). Paket A: yapılmış ama dört göz onayı
+ * bekleyen zorunlu madde de listelenir (`awaiting_approval: true`) — sunucu onu da DAY_NOT_READY ile döner.
+ */
 export function pendingRequired(sheet) {
   const out = []
   for (const g of sheet?.groups || []) {
     for (const s of g.sections || []) {
       for (const it of s.items || []) {
-        if (countsForDay(it, sheet?.date) && !isResolved(it.state)) {
+        if (!countsForDay(it, sheet?.date)) continue
+        if (!isResolved(it.state)) {
           out.push({ key: keyOf(it), task_id: it.task_id, period_kind: it.period_kind, period_key: it.period_key,
             title: it.title, section_title: s.title })
+        } else if (it.state === 'DONE' && it.awaiting_approval === true) {
+          out.push({ key: keyOf(it), task_id: it.task_id, period_kind: it.period_kind, period_key: it.period_key,
+            title: it.title, section_title: s.title, awaiting_approval: true })
         }
       }
     }
@@ -521,7 +534,8 @@ export const ERROR_CODES = Object.freeze([
   'CONCURRENT_MODIFICATION', 'VERSION_NOT_FOUND', 'PROBLEM_NOT_FOUND', 'PROBLEM_IMAGE_LIMIT', 'IMAGE_NOT_FOUND',
   'INCIDENT_NOT_FOUND', 'HANDOVER_NOT_DUE', 'ASSIGN_NOT_ALLOWED', 'ASSIGNEE_NOT_MEMBER', 'EXPORT_TOO_LARGE', 'EXPORT_BUSY',
   'RATE_LIMITED', 'VALIDATION_FAILED', 'ROUTINE_DELETED', 'ROUTINE_NOT_DELETED', 'SHARE_SOURCE_NOT_FOUND', 'SHARE_NO_RECIPIENT',
-  'COMMENT_NOT_FOUND', 'MESSAGE_TEMPLATES_MANAGER_ONLY',
+  'COMMENT_NOT_FOUND', 'MESSAGE_TEMPLATES_MANAGER_ONLY', 'EVIDENCE_REQUIRED', 'VERIFY_NOT_MET', 'VERIFY_UNAVAILABLE',
+  'APPROVAL_SAME_PERSON', 'APPROVAL_NOT_ALLOWED', 'APPROVAL_NOT_NEEDED', 'STEP_NOT_FOUND', 'ITEM_IMAGE_LIMIT',
 ])
 
 /** Olay geçmişi türleri (§2.9) — her biri `or.ev.<TÜR>` metnine sahiptir. */
@@ -530,6 +544,7 @@ export const EVENT_KINDS = Object.freeze([
   'PROBLEM_RESOLVE', 'PROBLEM_REOPEN', 'PROBLEM_DELETE', 'PROBLEM_IMAGE', 'INCIDENT_LINK', 'DAY_COMPLETE', 'DAY_REOPEN',
   'DAY_NOTE', 'DAY_CLOSE', 'HANDOVER_NOTE', 'HANDOVER_ACK', 'TAKEOVER', 'TAKEOVER_CLEAR', 'ROUTINE_DELETE',
   'ROUTINE_RESTORE', 'ROUTINE_START_FRESH', 'SHARE', 'PROBLEM_ASSIGN', 'PROBLEM_COMMENT', 'PROBLEM_COMMENT_DELETE',
+  'ITEM_APPROVED', 'ITEM_UNAPPROVED', 'ITEM_IMAGE',
 ])
 
 /** Canlı sayaç anahtarları (§6, sunucu `OnCallRoutineSignals.KEYS` sırası). */

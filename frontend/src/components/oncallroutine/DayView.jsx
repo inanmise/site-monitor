@@ -42,6 +42,7 @@ import { serverText, useServerNow } from './routineUi.jsx'
 import { useItemActions } from './useItemActions.js'
 import { useRoutineKeys } from './routineKeys.js'
 import { refreshRoutineBadge } from './useRoutineBadge.js'
+import { doneNeedsPanel } from './quality/taskQualityModel.js'
 import TaskRow, { openAllLinks, returnFocusToRow, rowCheckSelector } from './TaskRow.jsx'
 import SectionCard from './SectionCard.jsx'
 import RoutineBand from './RoutineBand.jsx'
@@ -91,7 +92,11 @@ function writeCollapsed(teamId, set) {
 /** Sayfanın başvurduğu canlı sayaç anahtarları. */
 function signalKeysOf(sheet) {
   const s = new Set()
-  for (const it of allItems(sheet)) for (const k of it.signals || []) s.add(k)
+  for (const it of allItems(sheet)) {
+    for (const k of it.signals || []) s.add(k)
+    // Paket A: sistem doğrulamasının sayacı da okunur
+    if (it.quality?.verify?.signal) s.add(it.quality.verify.signal)
+  }
   return [...s]
 }
 
@@ -270,6 +275,16 @@ export default function DayView({
     setPanel(p ? { key, panel: p } : null)
     if (!p) returnFocusToRow(key)
   })
+  // Paket A: "yapıldı" (ölçüm / doğrulama ile) tik kuyruğundan, adım / onay / görsel doğrudan
+  const onQuality = useLatestCallback((item, op, p = {}) => {
+    if (!editable) return Promise.resolve({ ok: false })
+    if (op === 'done') {
+      rememberKeep(item)
+      actions.setState(item, 'DONE', { measureValue: p.measureValue, verify: p.verify })
+      return Promise.resolve({ ok: true })
+    }
+    return actions.quality(item, op, p)
+  })
   const onNoteSaved = useLatestCallback((key, data) => {
     const item = data?.item
     if (item) setSheet((s) => replaceItem(s, item))
@@ -338,7 +353,11 @@ export default function DayView({
   // ── Bölümü tamamla + geri al ──────────────────────────────────────────────────
   const onCompleteSection = useLatestCallback(async (kind, section) => {
     if (!editable) return
-    const items = (section.items || []).filter((it) => !it.removed && isPendingVisible(it))
+    const all = (section.items || []).filter((it) => !it.removed && isPendingVisible(it))
+    // Paket A: ölçüm / kanıt isteyen görevler toplu işaretlenmez (değer / kanıt tek tek verilir)
+    const items = all.filter((it) => !doneNeedsPanel(it))
+    const held = all.length - items.length
+    if (held > 0) toast.info(t(held === 1 ? 'or.q.bulkHeld.one' : 'or.q.bulkHeld', held), 6000)
     if (!items.length) return
     const sk = sectionKey(kind, section.id)
     setBulkBusy(sk)
@@ -466,7 +485,13 @@ export default function DayView({
   keyActions.current = {
     next: (k) => focusRow(stepKey(order, k, 1)),
     prev: (k) => focusRow(stepKey(order, k, -1)),
-    toggle: (k) => { const it = k && findItem(sheetRef.current, k); if (!it || !editable) return false; onToggle(it, it.state === 'DONE' ? 'PENDING' : 'DONE') },
+    toggle: (k) => {
+      const it = k && findItem(sheetRef.current, k)
+      if (!it || !editable) return false
+      // Paket A: ölçüm / eksik kanıt isteyen görevde kısayol da önce kalite panelini açar
+      if (it.state !== 'DONE' && doneNeedsPanel(it)) { setPanel({ key: k, panel: 'quality' }); return undefined }
+      onToggle(it, it.state === 'DONE' ? 'PENDING' : 'DONE')
+    },
     note: (k) => { if (!k) return false; setPanel({ key: k, panel: 'note' }) },
     problem: (k) => { if (!k || !editable) return false; setPanel({ key: k, panel: 'problem' }) },
     skip: (k) => { if (!k || !editable) return false; setPanel({ key: k, panel: 'skip' }) },
@@ -497,10 +522,11 @@ export default function DayView({
         signalsLoading={liveSignals && signalsLoading} showSignals={liveSignals}
         panel={panel?.key === key ? panel.panel : null}
         onToggle={onToggle} onSkip={onSkip} onPanel={onPanel} onNoteSaved={onNoteSaved} onClearNote={onClearNote}
-        onProblemCreated={onProblemCreated} onImagesDone={onImagesDone} onHistory={onHistory} onEditTemplate={onEditTemplateRow} />
+        onProblemCreated={onProblemCreated} onImagesDone={onImagesDone} onHistory={onHistory} onEditTemplate={onEditTemplateRow}
+        onQuality={onQuality} />
     )
   }, [sheet?.today, sheet?.can_edit_template, sheet?.can_work, nowMs, contextDate, teamId, editable, signals, signalsLoading, panel, liveSignals,
-    onToggle, onSkip, onPanel, onNoteSaved, onClearNote, onProblemCreated, onImagesDone, onHistory, onEditTemplateRow])
+    onToggle, onSkip, onPanel, onNoteSaved, onClearNote, onProblemCreated, onImagesDone, onHistory, onEditTemplateRow, onQuality])
 
   // ── Durumlar ──────────────────────────────────────────────────────────────────
   if (state === 'loading' && !sheet) return <DaySkeleton />

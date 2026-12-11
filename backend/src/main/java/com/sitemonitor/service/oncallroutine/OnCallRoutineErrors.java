@@ -221,4 +221,82 @@ public final class OnCallRoutineErrors {
     public static SecurityException forbidden(String tr, String en) {
         return new SecurityException(Msg.t(tr, en));
     }
+
+    // ── Paket A (2026-12-11): ölçüm, kanıt, doğrulama, dört göz ─────────────────────────────────
+
+    public static FieldValidationException measureRequired() {
+        return new FieldValidationException("measure_value", Msg.t(
+                "Bu görev için ölçüm değeri zorunlu. Değeri girip yeniden işaretleyin.",
+                "This task needs a measured value. Enter the value and tick it again."));
+    }
+
+    /** "Yapıldı" için kanıt yok. {@code evidence}: note | image | note_or_image. */
+    public static CodedConflictException evidenceRequired(String evidence) {
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("evidence", evidence);
+        String[] t = switch (evidence) {
+            case "note" -> new String[] {
+                    "Bu görev kanıt olarak not istiyor. Görev notunu yazıp kaydedin, sonra yapıldı olarak işaretleyin.",
+                    "This task needs a note as evidence. Write and save the task note, then tick it done."};
+            case "image" -> new String[] {
+                    "Bu görev kanıt olarak görsel istiyor. Görevin altına bir görsel ekleyin, sonra yapıldı olarak işaretleyin.",
+                    "This task needs an image as evidence. Add an image under the task, then tick it done."};
+            default -> new String[] {
+                    "Bu görev kanıt istiyor: bir not ya da görsel ekleyin, sonra yapıldı olarak işaretleyin.",
+                    "This task needs evidence: add a note or an image, then tick it done."};
+        };
+        return new CodedConflictException("EVIDENCE_REQUIRED", Msg.t(t[0], t[1]), extra);
+    }
+
+    public static CodedConflictException verifyNotMet(Long value) {
+        Map<String, Object> extra = new LinkedHashMap<>();
+        extra.put("value", value);
+        return new CodedConflictException("VERIFY_NOT_MET", Msg.t(
+                "Sistem koşulu şu an sağlanmıyor (değer: " + value + "); doğrulanmış olarak işaretlenemez. Durumu kontrol edip "
+                        + "normal yapıldı olarak işaretleyebilir ya da sorun açabilirsiniz.",
+                "The system condition isn't met right now (value: " + value + "), so it can't be ticked as verified. "
+                        + "Check the situation; you can tick it done normally or open a problem."), extra);
+    }
+
+    public static CodedConflictException verifyUnavailable() {
+        return new CodedConflictException("VERIFY_UNAVAILABLE", Msg.t(
+                "Sistem doğrulaması şu an yapılamıyor (sinyal okunamadı ya da göremiyorsunuz). Görevi normal yapıldı olarak "
+                        + "işaretleyin.",
+                "The system check can't be done right now (the signal couldn't be read or you can't see it). Tick the task "
+                        + "done normally."));
+    }
+
+    public static CodedConflictException approvalSamePerson() {
+        return new CodedConflictException("APPROVAL_SAME_PERSON", Msg.t(
+                "Dört göz kuralı: işaretleyen kişi kendi işini onaylayamaz (başka hesabıyla da). Takımdan başka biri onaylamalı.",
+                "Four-eyes rule: the person who ticked the task can't approve it (not with another account either). "
+                        + "Someone else in the team has to approve it."));
+    }
+
+    public static CodedForbiddenException approvalNotAllowed() {
+        return new CodedForbiddenException("APPROVAL_NOT_ALLOWED", Msg.t(
+                "Bu görevi yalnız takım üyeleri ya da takım yöneticisi onaylayabilir; onayı yalnız onaylayan kişi ya da "
+                        + "takım yöneticisi geri alabilir.",
+                "Only team members or a team manager can approve this task; only the approver or a team manager can "
+                        + "withdraw the approval."));
+    }
+
+    public static CodedConflictException approvalNotNeeded() {
+        return new CodedConflictException("APPROVAL_NOT_NEEDED", Msg.t(
+                "Bu görev onay beklemiyor (dört göz kuralı yok ya da görev yapıldı olarak işaretli değil). Sayfayı yenileyin.",
+                "This task isn't waiting for approval (no four-eyes rule, or it isn't ticked done). Reload the page."));
+    }
+
+    public static CodedNotFoundException stepNotFound() {
+        return new CodedNotFoundException("STEP_NOT_FOUND", Msg.t(
+                "Adım şablonda yok (şablon değişmiş olabilir). Sayfayı yenileyin.",
+                "The step isn't in the template (the template may have changed). Reload the page."));
+    }
+
+    public static CodedConflictException itemImageLimit() {
+        return new CodedConflictException("ITEM_IMAGE_LIMIT", Msg.t(
+                "Bir göreve en çok " + OnCallRoutineCodes.MAX_ITEM_IMAGES + " kanıt görseli eklenebilir. Eklemek için önce "
+                        + "birini silin.",
+                "A task can have at most " + OnCallRoutineCodes.MAX_ITEM_IMAGES + " evidence images. Delete one first."));
+    }
 }

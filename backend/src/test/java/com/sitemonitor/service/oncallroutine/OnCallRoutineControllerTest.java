@@ -366,6 +366,20 @@ class OnCallRoutineControllerTest {
     }
 
     @Test
+    @DisplayName("kanıt görseli (paket A): görsel kabul etmeyen göreve reddedilen HER yükleme dakika hakkını geri verir")
+    void itemImageRefusedDoesNotSpendQuota() throws Exception {
+        configure();
+        org.springframework.mock.web.MockMultipartFile png = new org.springframework.mock.web.MockMultipartFile(
+                "file", "ekran.png", "image/png", OnCallRoutineTestRig.png(20));
+        Map<String, String> params = Map.of("date", THU.toString(), "task_id", "d1", "period_kind", "DAY", "period_key", THU.toString());
+        MockHttpSession s = member(10, TEAM, "USER");
+        for (int i = 0; i < 35; i++) {   // dakikada 30: reddedilenler sayılsaydı 31.'de 429 dönerdi (istisna değil)
+            assertThatThrownBy(() -> ctrl.uploadItemImage(TEAM, png, params, s)).as("deneme " + i)
+                    .isInstanceOf(RuntimeException.class);
+        }
+    }
+
+    @Test
     @DisplayName("görsel yükleme: doğrulamada / sınırda reddedilen deneme dakika hakkını harcamaz (inceleme #8); geçerli yükleme yine geçer")
     void uploadRefusedInValidationDoesNotSpendQuota() throws Exception {
         configure();

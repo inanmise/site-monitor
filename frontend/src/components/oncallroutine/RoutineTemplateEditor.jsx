@@ -42,6 +42,7 @@ import {
 import WikiImportDialog from './WikiImportDialog.jsx'
 import TemplateVersionsDialog from './TemplateVersionsDialog.jsx'
 import TaskContactsPicker from './share/TaskContactsPicker.jsx'
+import TaskQualityEditor from './quality/TaskQualityEditor.jsx'
 
 /**
  * NÖBET RUTİNİ ŞABLON DÜZENLEYİCİSİ (2026-11-26, `or_view=template`; sayfa bunu tembel yükler). Takımın kontrol listesi:
@@ -374,6 +375,7 @@ const TaskRow = memo(function TaskRow({
           {summary.signals > 0 && <Badge variant="outline" className={WRAP_BADGE}>{t(summary.signals === 1 ? 'or.tpl.sumSignals.one' : 'or.tpl.sumSignals', summary.signals)}</Badge>}
           {summary.window && <Badge variant="outline" className={WRAP_BADGE}>{windowText(t, task.window_from, task.window_to)}</Badge>}
           {summary.contacts > 0 && <Badge variant="outline" className={WRAP_BADGE} data-slot="or-tpl-contacts-badge">{t(summary.contacts === 1 ? 'or.tpl.sumContacts.one' : 'or.tpl.sumContacts', summary.contacts)}</Badge>}
+          {summary.quality && <Badge variant="outline" className={WRAP_BADGE} data-slot="or-tpl-quality-badge">{t('or.q.tpl.badge')}</Badge>}
         </div>
         <CollapsibleContent forceMount hidden={!detailsOpen} data-slot="or-tpl-task-body"
           className="mt-2 grid grid-cols-1 gap-3 border-t border-border pt-3 @lg:grid-cols-2">
@@ -395,6 +397,7 @@ const TaskRow = memo(function TaskRow({
                 error={errors[`${tp}.contact_user_ids`]} onChange={(ids) => onChange({ contact_user_ids: ids }, ['contact_user_ids'])} />
             </div>
           )}
+          <TaskQualityEditor task={task} tp={tp} errors={errors} locked={locked} signalDefs={signalDefs} onChange={onChange} />
         </CollapsibleContent>
       </Collapsible>
     </li>
@@ -504,7 +507,8 @@ function SectionCard({
 
 // ── Düzenleyici ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const DETAIL_PROPS = ['description', 'window_from', 'window_to', 'links', 'signals']
+const DETAIL_PROPS = ['description', 'window_from', 'window_to', 'links', 'signals', 'contact_user_ids', 'measure', 'evidence',
+  'instructions', 'steps', 'verify', 'four_eyes']
 
 /**
  * @param {{teamId: number|string, teamName?: string, canEdit: boolean, focusTaskId?: string|null,

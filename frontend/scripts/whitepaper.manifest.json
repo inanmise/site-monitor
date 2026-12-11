@@ -1,15 +1,15 @@
 {
   "manifestVersion": 1,
-  "generatedAt": "2026-12-10T20:10:56.485Z",
-  "appVersion": "20.244.0",
+  "generatedAt": "2026-12-11T00:40:23.682Z",
+  "appVersion": "20.245.1",
   "sources": {
     "src/assets/whitepaper.en.md": {
-      "sha256": "b93df565cd6d1a91c310945d13d9b8b9fb04c35472b1241cc32af6fe97db95ac",
-      "bytes": 347566
+      "sha256": "c6ed20aec9187946252607bf43dce53e25975425de52b9887c24488b3a7f254c",
+      "bytes": 349270
     },
     "src/assets/whitepaper.md": {
-      "sha256": "56bdd1c1d4be477fcddb812d84f676c6aded82860afc2cc53767e33918cc45c0",
-      "bytes": 375404
+      "sha256": "1b6630b87f74d3516c613647cf6005b93a9ccb67c02fcf0792d34be49e3c3c05",
+      "bytes": 377139
     }
   },
   "toolchain": {
@@ -20,13 +20,13 @@
   },
   "outputs": {
     "public/whitepaper.en.pdf": {
-      "sha256": "7fb2c7e68113f4337a1c5c467ae0df057137dd47d6297b9e33e4d4997c49fd8d",
-      "bytes": 2503880,
+      "sha256": "36cc7f17fe18d6974c9f45baf6ccd307f33970fff3e562f97fe8b9d1f242b84c",
+      "bytes": 2511123,
       "pages": 98
     },
     "public/whitepaper.tr.pdf": {
-      "sha256": "fcefb092389c880cc14ed7a7ec09d2047820d393342a474170a106d633f6b20e",
-      "bytes": 2837930,
+      "sha256": "a1e2e3148efd16ccab44cf45088e83d64752ab75a23671ac0472894cccd192b4",
+      "bytes": 2842397,
       "pages": 98
     }
   }

@@ -607,7 +607,8 @@ class OnCallRoutineServiceH2Test {
             st.setRollbackOnly();
         });
         for (String t : OnCallRoutineTestRig.TABLES) {
-            if (!t.equals("oncall_routine_problem_images") && !t.equals("oncall_routine_notices")) {
+            if (!t.equals("oncall_routine_problem_images") && !t.equals("oncall_routine_notices")
+                    && !t.equals("oncall_routine_item_images")) {
                 assertThat(rig.count(t)).as(t).isPositive();
             }
         }

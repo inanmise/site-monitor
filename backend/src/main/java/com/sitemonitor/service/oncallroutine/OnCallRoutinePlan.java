@@ -35,11 +35,35 @@ public final class OnCallRoutinePlan {
                       String title, String sectionTitle, String description, String linksJson, String signals,
                       boolean required, String frequency, String windowFrom, String windowTo, String state,
                       Long stateById, String stateByName, String stateAt, String skipReason, String note, int noteVersion,
-                      String noteByName, String noteAt, Integer templateVersion, int version) {
+                      String noteByName, String noteAt, Integer templateVersion, int version, RowExtra extra) {
+
+        /** Paket A öncesi biçim (kalite alanları yok). */
+        public Row(Long id, String taskId, String sectionId, String periodKind, String periodKey, String dueDay,
+                   String title, String sectionTitle, String description, String linksJson, String signals,
+                   boolean required, String frequency, String windowFrom, String windowTo, String state,
+                   Long stateById, String stateByName, String stateAt, String skipReason, String note, int noteVersion,
+                   String noteByName, String noteAt, Integer templateVersion, int version) {
+            this(id, taskId, sectionId, periodKind, periodKey, dueDay, title, sectionTitle, description, linksJson, signals,
+                    required, frequency, windowFrom, windowTo, state, stateById, stateByName, stateAt, skipReason, note,
+                    noteVersion, noteByName, noteAt, templateVersion, version, null);
+        }
+
+        public RowExtra ex() {
+            return extra == null ? RowExtra.EMPTY : extra;
+        }
 
         public String key() {
             return itemKey(periodKind, periodKey, taskId);
         }
+    }
+
+    /**
+     * Satırın paket A alanları (2026-12-11): kalite anlık görüntüsü, ölçüm değeri / uyarısı, sinyal doğrulaması, dört göz
+     * onayı, tiklenen adımlar (JSON). Eski satırlarda hepsi null.
+     */
+    public record RowExtra(String qualityJson, String measureValue, Boolean measureAlert, String verifiedSignal,
+                           Long verifiedValue, Long approvedById, String approvedByName, String approvedAt, String stepsJson) {
+        public static final RowExtra EMPTY = new RowExtra(null, null, null, null, null, null, null, null, null);
     }
 
     /** Sayfadaki bir görev (sanal ya da maddeleşmiş). */
@@ -47,10 +71,16 @@ public final class OnCallRoutinePlan {
                        LocalDate dueDay, String title, String description, List<Link> links, List<String> signals,
                        boolean requiredFlag, boolean required, String frequency, Integer weekday, String monthlyRule,
                        Integer monthDay, Integer nth, String windowFrom, String windowTo, Row row, boolean removed,
-                       boolean snapshotDiffers, int sectionOrder, int taskOrder) {
+                       boolean snapshotDiffers, int sectionOrder, int taskOrder, OnCallRoutineQuality.Quality quality) {
 
         public String key() {
             return itemKey(periodKind, periodKey, taskId);
+        }
+
+        /** Dört göz: "yapıldı" ama tikleyen dışında biri henüz onaylamadı (günü tamamlamaya engel). */
+        public boolean awaitingApproval() {
+            return quality != null && quality.fourEyes() && OnCallRoutineCodes.DONE.equals(state())
+                    && (row == null || row.ex().approvedAt() == null);
         }
 
         public String state() {
@@ -90,6 +120,11 @@ public final class OnCallRoutinePlan {
             return items.stream().filter(i -> i.required() && !i.resolved()).toList();
         }
 
+        /** Zorunlu, "yapıldı" ama dört göz onayı bekleyen görevler. */
+        public List<Item> awaitingRequired() {
+            return items.stream().filter(i -> i.required() && !i.removed() && i.awaitingApproval()).toList();
+        }
+
         public Item find(String kind, String periodKey, String taskId) {
             String k = itemKey(kind, periodKey, taskId);
             for (Item i : items) if (i.key().equals(k)) return i;
@@ -97,7 +132,12 @@ public final class OnCallRoutinePlan {
         }
     }
 
-    public record Progress(int required, int done, int skipped, int pending, int overdue, int optionalPending) {
+    public record Progress(int required, int done, int skipped, int pending, int overdue, int optionalPending,
+                           int awaitingApproval) {
+        public Progress(int required, int done, int skipped, int pending, int overdue, int optionalPending) {
+            this(required, done, skipped, pending, overdue, optionalPending, 0);
+        }
+
         public int resolved() { return done + skipped; }
     }
 
@@ -220,7 +260,8 @@ public final class OnCallRoutinePlan {
             boolean required = k.required() && (OnCallRoutineCodes.KIND_DAY.equals(p.kind()) || !day.isBefore(p.due()));
             return new Item(k.id(), sec.id(), sec.title(), p.kind(), p.periodKey(), p.due(), k.title(), k.description(),
                     k.links(), k.signals(), k.required(), required, k.frequency(), k.weekday(), k.monthlyRule(),
-                    k.monthDay(), k.nth(), wf, wt, null, false, false, so == null ? 999 : so, to == null ? 999 : to);
+                    k.monthDay(), k.nth(), wf, wt, null, false, false, so == null ? 999 : so, to == null ? 999 : to,
+                    k.quality());
         }
         LocalDate due = parseDay(r.dueDay(), p.due());
         // Açık gün (2026-12-03, kullanıcı isteği: "işaretlendikten sonra şablonda değişen görevin SON hâli gösterilmeli"):
@@ -231,7 +272,7 @@ public final class OnCallRoutinePlan {
         boolean required = k.required() && (OnCallRoutineCodes.KIND_DAY.equals(r.periodKind()) || !day.isBefore(due));
         return new Item(r.taskId(), sec.id(), sec.title(), r.periodKind(), r.periodKey(), due, k.title(), k.description(),
                 k.links(), k.signals(), k.required(), required, k.frequency(), k.weekday(), k.monthlyRule(), k.monthDay(),
-                k.nth(), wf, wt, r, false, false, so == null ? 999 : so, to == null ? 999 : to);
+                k.nth(), wf, wt, r, false, false, so == null ? 999 : so, to == null ? 999 : to, k.quality());
     }
 
     private static Item fromRow(Row r, OnCallRoutineTemplate.Located loc, LocalDate day, boolean removed, Integer so, Integer to) {
@@ -243,7 +284,8 @@ public final class OnCallRoutinePlan {
                 r.description(), OnCallRoutineTemplate.readLinks(r.linksJson()), splitCsv(r.signals()), r.required(), required,
                 r.frequency(), k == null ? null : k.weekday(), k == null ? null : k.monthlyRule(),
                 k == null ? null : k.monthDay(), k == null ? null : k.nth(), r.windowFrom(), r.windowTo(), r, removed, false,
-                so == null ? 9_000 : so, to == null ? 9_000 + (int) Math.min(900, r.id() == null ? 0 : r.id() % 900) : to);
+                so == null ? 9_000 : so, to == null ? 9_000 + (int) Math.min(900, r.id() == null ? 0 : r.id() % 900) : to,
+                OnCallRoutineQuality.readJson(r.ex().qualityJson()));
     }
 
     /** Satır bu günden görülür mü (DAY: o gün; WEEK: o hafta; MONTH: son gününün haftasının Pazartesi'sinden ay sonuna). */
@@ -283,12 +325,13 @@ public final class OnCallRoutinePlan {
     }
 
     public static Progress progress(Sheet sheet, LocalDate today, LocalTime nowLocal) {
-        int req = 0, done = 0, skipped = 0, pending = 0, overdue = 0, optional = 0;
+        int req = 0, done = 0, skipped = 0, pending = 0, overdue = 0, optional = 0, awaiting = 0;
         for (Item i : sheet.items()) {
             if (i.removed()) continue;
             if (i.required()) {
                 req++;
                 String st = i.state();
+                if (i.awaitingApproval()) awaiting++;
                 if (OnCallRoutineCodes.DONE.equals(st)) done++;
                 else if (OnCallRoutineCodes.SKIPPED.equals(st)) skipped++;
                 else {
@@ -299,7 +342,7 @@ public final class OnCallRoutinePlan {
                 optional++;
             }
         }
-        return new Progress(req, done, skipped, pending, overdue, optional);
+        return new Progress(req, done, skipped, pending, overdue, optional, awaiting);
     }
 
     // ── Sıralama ─────────────────────────────────────────────────────────────────────────────────

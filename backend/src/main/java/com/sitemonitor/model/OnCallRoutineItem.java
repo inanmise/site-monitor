@@ -110,6 +110,41 @@ public class OnCallRoutineItem {
     @Column(name = "template_version")
     private Integer templateVersion;
 
+    // ── Paket A "görev kalitesi" (2026-12-11) — hepsi boş olabilir; eski satırlar NULL ───────────────────────────
+    /** Görevin kalite tanımının anlık görüntüsü (ölçüm / kanıt / talimat / adımlar / doğrulama / dört göz). */
+    @Column(name = "quality_json", columnDefinition = "TEXT")
+    private String qualityJson;
+
+    /** "Yapıldı" ile girilen ölçüm değeri (kanonik metin). */
+    @Column(name = "measure_value", length = 500)
+    private String measureValue;
+
+    /** Ölçüm eşik dışıydı (yalnız uyarı). */
+    @Column(name = "measure_alert")
+    private Boolean measureAlert;
+
+    /** "Sistem doğruladı — onayla": doğrulayan sayaç anahtarı ve o anki değeri. */
+    @Column(name = "verified_signal", length = 40)
+    private String verifiedSignal;
+
+    @Column(name = "verified_value")
+    private Long verifiedValue;
+
+    /** Dört göz onayı. */
+    @JsonIgnore
+    @Column(name = "approved_by_id")
+    private Long approvedById;
+
+    @Column(name = "approved_by_name", length = 200)
+    private String approvedByName;
+
+    @Column(name = "approved_at", length = 30)
+    private String approvedAt;
+
+    /** Tiklenen alt adımlar {@code {"<adım>": {"by": ad, "at": damga}}}. */
+    @Column(name = "steps_json", columnDefinition = "TEXT")
+    private String stepsJson;
+
     @Column(nullable = false)
     private Integer version = 0;
 
