@@ -1283,30 +1283,23 @@ public class CertificateService {
         List<CertificateDto> out = checkRepo.findTopByDomainOrderByCheckedAtDesc(domain, limit).stream()
                 .map(this::toDtoFromCheck)
                 .collect(Collectors.toList());
-        // Kuantum hazırlığı (2026-12-11): yüklenen (elle) sertifikada anahtar değişimi ölçülemez → seviye yalnız zincirden.
+        // latest_checks EN ÇOK BİR kez okunur (geçmiş yanıtı başına tek PK okuması): elle sertifikanın kuantum seviyesi
+        // (yüklenen sertifikada anahtar değişimi ölçülemez → yalnız zincir) ve son bilinen bitiş (S1 inceleme M1: sertifika
+        // penceresi SSL sekmesini bu yanıtın İLK satırından çizer; en yeni satır hatalıysa — elle yüklenende yok).
         if (!out.isEmpty()) {
+            LatestCheck lc = null;
             try {
-                boolean manual = latestRepo.findById(domain)
-                        .map(lc -> com.sitemonitor.service.CertificateHealthRules.VIA_UPLOAD.equals(lc.getVia()))
-                        .orElse(false);
-                if (manual) {
-                    for (CertificateDto d : out) {
-                        d.applyPqcDetail(d.getChromeP256CaLink(), d.getTls13Supported(), d.getPqKexGroup(), true);
-                    }
-                }
+                lc = latestRepo.findById(domain).orElse(null);
             } catch (RuntimeException e) {
-                log.debug("Kuantum seviyesi elle sertifika için düzeltilemedi ({}): {}", domain, e.getMessage());
+                log.debug("Geçmiş yanıtı için latest_checks okunamadı ({}): {}", domain, e.getMessage());
             }
-        }
-        // Son bilinen bitiş (S1 inceleme M1): sertifika penceresi SSL sekmesini bu yanıtın İLK satırından çizer; geçmiş satırı
-        // last_ok_* taşımaz. En yeni satır hatalıysa latest_checks TEK okumayla — elle yüklenen sertifikada (via=upload) yok.
-        if (!out.isEmpty() && "error".equals(out.get(0).getStatus())) {
-            try {
-                latestRepo.findById(domain)
-                        .filter(lc -> !com.sitemonitor.service.CertificateHealthRules.VIA_UPLOAD.equals(lc.getVia()))
-                        .ifPresent(lc -> out.get(0).applyLastKnown(lc));
-            } catch (RuntimeException e) {
-                log.debug("Son bilinen bitiş geçmiş yanıtına eklenemedi ({}): {}", domain, e.getMessage());
+            boolean manual = lc != null && com.sitemonitor.service.CertificateHealthRules.VIA_UPLOAD.equals(lc.getVia());
+            if (manual) {
+                for (CertificateDto d : out) {
+                    d.applyPqcDetail(d.getChromeP256CaLink(), d.getTls13Supported(), d.getPqKexGroup(), true);
+                }
+            } else if (lc != null && "error".equals(out.get(0).getStatus())) {
+                out.get(0).applyLastKnown(lc);
             }
         }
         return out;

@@ -185,12 +185,12 @@ class CertificateServiceLastKnownTest {
     }
 
     @Test
-    @DisplayName("M1: en yeni satır başarılı ya da elle yüklenen (via=upload) ise last_known yok; başarılıda latest_checks okunmaz")
+    @DisplayName("M1: en yeni satır başarılı ya da elle yüklenen (via=upload) ise last_known yok; latest_checks en çok bir kez okunur")
     void history_okOrUploadNoLastKnown() {
         when(checkRepo.findTopByDomainOrderByCheckedAtDesc("fine.example.com", 30)).thenReturn(List.of(
                 check("fine.example.com", "valid", "2026-12-03T08:00:00")));
         assertThat(service.getHistory("fine.example.com", 30).get(0).getLastKnownNotAfter()).isNull();
-        verify(latestRepo, org.mockito.Mockito.never()).findById("fine.example.com");
+        verify(latestRepo, org.mockito.Mockito.atMostOnce()).findById("fine.example.com");
 
         when(checkRepo.findTopByDomainOrderByCheckedAtDesc("up", 30)).thenReturn(List.of(check("up", "error", "2026-12-03T08:00:00")));
         LatestCheck lc = new LatestCheck();
