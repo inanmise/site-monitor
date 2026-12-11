@@ -14,7 +14,7 @@ import { readJavaMain } from './helpers/javaTable.js'
  * "Nöbet rutini nasıl yapılır?" rehberi (2026-12-02).
  *  - Sayfa her açıldığında KAPALI (kullanıcı kararı 2026-12-03): tek satırlık "Rehberi göster" açar, × kapatır; durum
  *    saklanmaz (açıp sayfadan çıkan kişi bir sonraki açılışta yine kapalı görür).
- *  - 10 bölüm (2026-12-02: "Kişiye bildir"; 2026-12-11: "Sorun yönetimi" eklendi); her maddenin TR + EN metni var, sözlükte artık madde yok.
+ *  - 11 bölüm (2026-12-02: "Kişiye bildir"; 2026-12-11: "Görev kalitesi" ve "Sorun yönetimi" eklendi); her maddenin TR + EN metni var, sözlükte artık madde yok.
  *  - Metindeki sayılar KODDAN: düzenleme penceresi, atlama nedeni sınırları (sunucuya bağlı ön yüz sabitleri), varsayılan
  *    hatırlatma saatleri ve gün kapanış saati (Java kaynağından), haftalık / aylık kapanış kuralı.
  */
@@ -44,11 +44,11 @@ describe('açık / kapalı', () => {
     expect($$('or-guide-section')).toHaveLength(0)
   })
 
-  it('göster → açılır; 10 bölüm; ilk bölüm açık, diğerleri kapalı', () => {
+  it('göster → açılır; 11 bölüm; ilk bölüm açık, diğerleri kapalı', () => {
     renderOpen()
     expect($('or-guide').dataset.open).toBe('true')
     expect($$('or-guide-section').map((s) => s.dataset.section)).toEqual(GUIDE_SECTIONS.map((s) => s.id))
-    expect(GUIDE_SECTIONS).toHaveLength(10)
+    expect(GUIDE_SECTIONS).toHaveLength(11)
     expect($$('or-guide-trigger').map((b) => b.getAttribute('aria-expanded'))).toEqual(
       GUIDE_SECTIONS.map((_, i) => (i === 0 ? 'true' : 'false')))
     expect(screen.getByText(TR['or.guide.s.who.1'])).toBeInTheDocument()
