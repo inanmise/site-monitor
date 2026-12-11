@@ -73,11 +73,11 @@ describe('personalStorage — kullanıcıya göre ayrım + çıkışta temizlik'
     }
     // 2026-10-22 (UIM-1): iki çıkış yolu TEK işlevden geçer — `logoutEverywhere` (sunucu çıkışı ağ hatasında da) →
     // `endSessionLocally` (temizlik). Elle çıkış onu çağırır, hareketsizlik zamanlayıcısı ref üzerinden.
-    expect(body(/function endSessionLocally\(\)/)).toMatch(/clearPersonalStorage\(\)[\s\S]*setUser\(null\)/)
-    expect(body(/async function logoutEverywhere\(\)/)).toMatch(/endSessionLocally\(\)/)
+    expect(body(/function endSessionLocally\(/)).toMatch(/clearPersonalStorage\(\)[\s\S]*setUser\(null\)/)
+    expect(body(/async function logoutEverywhere\(/)).toMatch(/endSessionLocally\(/)
     expect(body(/async function handleLogout\(\)/)).toMatch(/await logoutEverywhere\(\)/)
     // D1 (2026-12-03): hareketsizlik çıkışı önce "kaldığınız yer" kaydını yazar (rememberResume), sonra aynı yoldan çıkar
-    expect(src).toMatch(/const doAutoLogout = \(\) => (?:\{ rememberResume\(\); return )?logoutRef\.current\?\.\(\)/)
+    expect(src).toMatch(/const doAutoLogout = \(\) => (?:\{ rememberResume\(\); return )?logoutRef\.current\?\.\((?:\{ idle: true \})?\)/)
     expect(src).toMatch(/logoutRef\.current = logoutEverywhere/)
     expect(body(/function handleLogin\(userData\)/)).toMatch(/claimPersonalStorage\(userData\.username\)[\s\S]*setUser\(userData\.username\)/)
     // Açılış ön isteği (2026-11-06, performans): `(takeBootMe() ?? api.getMe()).then(` — aynı oturum geri yükleme yolu

@@ -104,7 +104,7 @@ describe('useCardDensity', () => {
     expect(app).not.toMatch(/dash-card-mode/)
     // 2026-10-22 (UIM-1): iki çıkış yolu (elle + hareketsizlik) ortak `endSessionLocally`den geçer — tek çağrı ikisini de kapsar
     expect(app.match(/setCardMode\('rich'\)/g)?.length, "ortak çıkış temizliği Zengin'e döndürmeli").toBe(1)
-    expect(/function endSessionLocally\(\)[\s\S]{0,900}setCardMode\('rich'\)/.test(app)).toBe(true)
+    expect(/function endSessionLocally\([^)]*\)[\s\S]{0,900}setCardMode\('rich'\)/.test(app)).toBe(true)
   })
 })
 
