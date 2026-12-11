@@ -137,8 +137,8 @@ export function pqKexStatus(v) {
 export const CHROME_P256_ENFORCEMENT = '2027-03-15T00:00:00Z'
 
 /**
- * Chrome 15 Mart 2027 satırı (sunucu: ChromeP256CaRule). Zincirde ECDSA P-256 anahtarlı CA varsa tarihten önce DİKKAT,
- * sonra SORUN (Chrome tam sayfa uyarı gösterir); alan yoksa satır yok.
+ * Chrome 15 Mart 2027 satırı (sunucu: ChromeP256CaRule). Zincir Chrome Root Store'a bağlı ve bir CA anahtarı ECDSA
+ * P-256 ise tarihten önce DİKKAT, sonra SORUN (Chrome tam sayfa uyarı gösterir); özel PKI bilgi; alan yoksa satır yok.
  */
 export function chromeP256Row(d, now = Date.now()) {
   const s = String(d?.chrome_p256_ca ?? '').trim().toUpperCase()
@@ -153,6 +153,8 @@ export function chromeP256Row(d, now = Date.now()) {
       [cas, day], { value: cas || null })
   }
   if (s === 'OK') return row('chromeP256', ST.OK, 'sslv.chromeP256.ok', [day])
+  // Özel PKI (2026-12-11): kök Chrome Root Store'da değil — Chrome'un kuralı uygulanmaz; bilgi satırı (sayıma girmez).
+  if (s === 'PRIVATE') return row('chromeP256', ST.INFO, 'sslv.chromeP256.private', [day])
   return row('chromeP256', ST.UNKNOWN, 'sslv.chromeP256.unknown')
 }
 
@@ -188,8 +190,11 @@ export function buildSslGroups(data, now = Date.now()) {
   // bugünküyle aynı kalır. UNKNOWN yalnız sonda koşup hüküm veremediğinde görünür.
   if (d.pq_key_exchange != null && d.pq_key_exchange !== '') {
     const pq = pqKexStatus(d.pq_key_exchange)
-    conn.push(row('pqkex', pq, `sslv.pqkex.${pq}`, [], {
-      value: pq === ST.OK ? 'X25519MLKEM768' : null, mono: true, advice: pq === ST.WARN,
+    // Sonda TLS 1.3'ü hiç görmediyse ayrı metin: önce TLS 1.3 açılmalı. Değer = sunucunun seçtiği grup (varsa).
+    const noTls13 = pq === ST.WARN && d.tls13_supported === false
+    const group = typeof d.pq_kex_group === 'string' && d.pq_kex_group ? d.pq_kex_group : null
+    conn.push(row('pqkex', pq, noTls13 ? 'sslv.pqkex.noTls13' : `sslv.pqkex.${pq}`, [], {
+      value: pq === ST.OK ? (group || 'X25519MLKEM768') : group, mono: true, advice: pq === ST.WARN,
     }))
   }
 
@@ -234,7 +239,8 @@ export function buildSslGroups(data, now = Date.now()) {
   else if (cs === 'VALID' || cs === 'REVOKED') trust.push(row('chain', ST.OK, upload ? 'sslv.m.chain.ok' : 'sslv.chain.ok', [chainLen], { value: chainLen || null }))
   else trust.push(row('chain', ST.UNKNOWN, upload ? 'sslv.m.chain.unknown' : 'sslv.chain.unknown'))
 
-  const p256 = upload ? null : chromeP256Row(d, now)
+  // Yüklenen sertifikada da zincir kuralı uygulanır (2026-12-11); alan yoksa (eski kayıt) satır yok.
+  const p256 = chromeP256Row(d, now)
   if (p256) trust.push(p256)
 
   // İptal (2026-10-08): "bilinmiyor" NEDENİNE göre ayrılır. Sertifikada OCSP/CRL adresi yoksa denetlenecek bir şey

@@ -143,7 +143,7 @@ public class CertificateDto {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private String pqKeyExchange;
 
-    /** Chrome 15 Mart 2027 P-256 CA hükmü (AFFECTED / OK / UNKNOWN) ve etkilenen CA adları — yalnız /history yolu. */
+    /** Chrome 15 Mart 2027 P-256 CA hükmü (AFFECTED / OK / PRIVATE / UNKNOWN) ve etkilenen CA adları — yalnız /history yolu. */
     @JsonProperty("chrome_p256_ca")
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private String chromeP256Ca;
@@ -158,6 +158,41 @@ public class CertificateDto {
         java.util.List<String> subs = subjectLines == null ? java.util.List.of()
                 : java.util.Arrays.stream(subjectLines.split("\n")).map(String::trim).filter(x -> !x.isEmpty()).toList();
         this.chromeP256CaSubjects = subs.isEmpty() ? null : subs;
+        return this;
+    }
+
+    /** Etkilenen halka (INTERMEDIATE / ROOT / BOTH) — yalnız /history yolu. */
+    @JsonProperty("chrome_p256_ca_link")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String chromeP256CaLink;
+
+    /** PQ sondası: TLS 1.3 seçildi mi / seçilen anahtar değişimi grubu — yalnız /history yolu. */
+    @JsonProperty("tls13_supported")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Boolean tls13Supported;
+
+    @JsonProperty("pq_kex_group")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String pqKexGroup;
+
+    /** Kuantum geçişi hazırlık seviyesi + nedenleri ({@code service.crypto.PqcReadiness}, okuma anında hesaplanır). */
+    @JsonProperty("pqc_level")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String pqcLevel;
+
+    @JsonProperty("pqc_reasons")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private java.util.List<String> pqcReasons;
+
+    /** Kuantum ayrıntıları + hazırlık seviyesini yazar (yalnız /history yolu). */
+    public CertificateDto applyPqcDetail(String link, Boolean tls13, String group, boolean manual) {
+        this.chromeP256CaLink = link == null || link.isBlank() ? null : link.trim();
+        this.tls13Supported = tls13;
+        this.pqKexGroup = group == null || group.isBlank() ? null : group.trim();
+        com.sitemonitor.service.crypto.PqcReadiness.Result r = com.sitemonitor.service.crypto.PqcReadiness.evaluate(
+                chromeP256Ca, pqKeyExchange, tls13, getPublicKeyAlgorithm(), getPublicKeySize(), manual);
+        this.pqcLevel = r.level();
+        this.pqcReasons = r.reasons();
         return this;
     }
 
