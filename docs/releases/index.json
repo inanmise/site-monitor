@@ -1,9 +1,51 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-11T19:05:22Z",
+  "generatedAt": "2026-12-11T20:41:56Z",
   "repo": "inanmise/site-monitor",
-  "count": 912,
+  "count": 913,
   "releases": [
+    {
+      "version": "20.252.0",
+      "tag": "v20.252.0",
+      "releasedAt": "2026-12-11T20:41:46Z",
+      "commit": "a4fe2fdedfa9b7d076a4e062a3c95a289010c5fe",
+      "prevVersion": "20.251.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 2,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "a4fe2fde",
+          "subject": "kuantum sayfası kapıları (sekme etiketi, finally, veri grafiği istisnası) + tam site testi yuva bırakmayı bekler"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "1b27405e",
+          "subject": "kuantum geçişi paket D — analiz sayfası (?tab=quantum)"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "177f06d8",
+          "subject": "kuantum geçişi paket C — kart etiketi + süzgeç"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.251.0",
       "tag": "v20.251.0",

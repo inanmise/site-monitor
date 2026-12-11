@@ -141,6 +141,8 @@ const TechErrorReportsPage = lazy(() => import('./components/techerror/TechError
 // Nöbet Rutinleri (2026-11-26): takımın nöbetçi kontrol listesi — tembel parça
 const OnCallRoutinesPage = lazy(() => import('./components/oncallroutine/OnCallRoutinesPage'))
 const RemindersPage = lazy(() => import('./components/reminders/RemindersPage'))
+// Kuantum Geçişi analiz sayfası (paket D, 2026-12-11)
+const PqcPage = lazy(() => import('./components/pqc/PqcPage'))
 // Görsel paneli (2026-10-18): raporun yalnız görsel yuvaları, ayrı pencerede (`te_view=images`) — kenar çubuksuz kabuk
 const ImagesPanelPage = lazy(() => import('./components/techerror/capture/ImagesPanelPage'))
 // Nöbet rutini Görsel paneli (2026-12-03): takımın açık sorunlarının görsel alanları, ayrı pencerede (`or_view=images`)
@@ -2797,6 +2799,7 @@ export default function App() {
             {tab === 'executive' && (systemRole === 'ADMIN' || systemRole === 'AUDIT') && <ExecutiveSummaryPage globalAdmin={globalAdmin} />}
             {tab === 'channelreports' && <TechErrorReportsPage />}
             {tab === 'reminders' && <RemindersPage />}
+            {tab === 'quantum' && <PqcPage />}
             {tab === 'oncallroutines' && <OnCallRoutinesPage meName={displayNameOf(profile, user)} managerPanel={systemRole === 'ADMIN' || systemRole === 'AUDIT'} />}
             {tab === 'http'     && <HttpMonitorPage systemRole={systemRole} teamId={teamId} teamName={teamName} myTeams={writeTeams} globalAdmin={globalAdmin} />}
             {tab === 'domain'   && <DomainMonitorPage systemRole={systemRole} teamId={teamId} teamName={teamName} myTeams={writeTeams} globalAdmin={globalAdmin} />}

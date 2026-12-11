@@ -31,6 +31,8 @@ import TrustBadge from './certtable/TrustBadge.jsx'   // Güven rozeti + neden a
 import TlsGradeBadge from './tlsgrade/TlsGradeBadge.jsx'   // TLS notu rozeti + "Neden B?" (2026-10-10)
 import TlsGradeOverview from './tlsgrade/TlsGradeOverview.jsx'
 import { gradeOfRow } from './tlsgrade/tlsGradeModel.js'
+import PqcBadge from './pqc/PqcBadge.jsx'   // kuantum geçişi hazırlığı rozeti (2026-12-11, paket C)
+import { pqcOfRow } from './pqc/pqcModel.js'
 import { Button } from '@/components/shadcn/button'
 import ManualCertBadge from './manualcert/ManualCertBadge.jsx'
 import { isManualCert } from './manualcert/manualCertModel.js'
@@ -103,7 +105,9 @@ export default function CertificatesTable({ onRowClick, refreshKey, onCheckNow, 
     const f = filtersFromUrl(readUrlParam)
     // ?domain= (e-posta / palet bağlantısı) → alan süzgeci; URL'de durum yoksa kayıtlı görünümün durumu
     if (!f.domain) f.domain = readUrlParam('domain', '') || ''
-    if (!readUrlParam(URL_KEYS.status, null)) { const v = readView()?.filterStatus; if (STATUS_OPTIONS.some((o) => o.value === v)) f.status = v }
+    // kayıtlı durum süzgeci YALNIZ adres hiç liste durumu taşımıyorsa uygulanır: başka sayfadan gelen süzgeçli bağlantı
+    // (ör. Kuantum Geçişi "Kritik 12") sessizce daralmasın — sayı ile tablo aynı kalır
+    if (!VIEW_URL_KEYS.some((k) => readUrlParam(k, null))) { const v = readView()?.filterStatus; if (STATUS_OPTIONS.some((o) => o.value === v)) f.status = v }
     return f
   })
   const [sortBy, setSortBy] = useState(() => readUrlParam('c_sort', null) || readView()?.sortBy || 'priority|asc')
@@ -474,6 +478,10 @@ function CertRow({ cert, cols, shared, selected, onToggle, onOpen, onCheckNow, c
       case 'grade': return td(gradeOfRow(cert)
         ? <TlsGradeBadge cert={cert} compact rowLabel={cert.domain} onOpenDetail={() => open('health')} />
         : <span className="text-muted-foreground" title={t('tlsg.filterNone')}>—</span>)
+      // Kuantum geçişi hazırlığı (2026-12-11): seviye sunucudan; eski sunucu yanıtında seviye yoksa tire
+      case 'pqc': return td(pqcOfRow(cert)
+        ? <PqcBadge cert={cert} rowLabel={cert.domain} onOpenDetail={() => open('ssl')} />
+        : <span className="text-muted-foreground">—</span>)
       case 'san': return td(sanList.length, undefined, { title: sanList.join('\n') })
       case 'shared': return td(shared > 1 ? sharedBtn(false) : '—')
       case 'key': return td(cert.public_key_algorithm ? `${cert.public_key_algorithm}${cert.public_key_size ? ' ' + cert.public_key_size : ''}` : '—', mono)

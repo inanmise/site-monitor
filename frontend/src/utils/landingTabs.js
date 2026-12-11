@@ -9,6 +9,7 @@
 export const LANDING_TAB_ORDER = Object.freeze([
   { id: 'mydash', labelKey: 'nav.myDashboard' },
   { id: 'all', labelKey: 'nav.all' },
+  { id: 'quantum', labelKey: 'nav.quantum' },
   { id: 'domains', labelKey: 'nav.domains' },
   { id: 'manualcerts', labelKey: 'nav.manualCerts' },
   { id: 'uptime', labelKey: 'nav.uptime' },

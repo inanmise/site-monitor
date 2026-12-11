@@ -27,6 +27,10 @@ const EXEMPT = new Set([
   // Görsel aracı (2026-11-14): önce / sonra karşılaştırma kaydırıcısı — genişlik, özgün görselin GÖRÜNEN kısmının kırpma
   // payı (role="slider" ayrı tutamakta); doluluk çubuğu değil, role="progressbar" anlamı yanlış olurdu
   path.join('components', 'page', 'resourcescan', 'imagetool', 'ImageCompareDialog.jsx'),
+  // Kuantum geçişi (2026-12-11): seviye dağılımının yığın çubuğu ve neden / grup / CA payı çubukları —
+  // her bölüt bir seviyenin ya da nedenin PAYI (veri grafiği; tek değerli role="progressbar" anlamı yanlış olurdu)
+  path.join('components', 'pqc', 'PqcPage.jsx'),
+  path.join('components', 'pqc', 'PqcExtras.jsx'),
 ])
 
 function walk(dir, acc = []) {

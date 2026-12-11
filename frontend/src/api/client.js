@@ -1242,6 +1242,16 @@ export const api = {
    * Sunucu 120 sn paylaşır, `fresh=true` (Yenile) belleği en fazla 5 sn'de bir atlar. `auditExport` dışa aktarım
    * sonrası denetim izi (CRYPTO_INVENTORY_EXPORT) — dosya istemcide üretilir.
    */
+  // Kuantum geçişi analiz sayfası (paket D, 2026-12-11): kapsam Tüm Sertifikalar tablosuyla aynı (mine | all).
+  pqc: {
+    overview: ({ scope = 'mine', fresh = false } = {}) => {
+      const q = new URLSearchParams()
+      if (scope === 'all') q.set('scope', 'all')
+      if (fresh) q.set('fresh', '1')
+      const s = q.toString()
+      return request(s ? `/pqc/overview?${s}` : '/pqc/overview')
+    },
+  },
   cryptoInventory: {
     get: (fresh = false) => request(fresh === true ? '/crypto-inventory?fresh=1' : '/crypto-inventory'),
     auditExport: (body) => request('/crypto-inventory/export-audit', { method: 'POST', body: JSON.stringify(body) }),

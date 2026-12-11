@@ -1736,6 +1736,20 @@ The Reminders screen (`?tab=reminders`, under Reports in the menu) is a dated to
 | Calendar file | A single reminder or the filtered list can be downloaded as an .ics file and added to Outlook / Google Calendar |
 | Concurrent edits | If someone else saved the reminder while you were editing, the window says who and when; load the latest version and edit again — your typing never silently overwrites theirs |
 
+### 14.43 Quantum transition
+
+The Quantum transition screen (`?tab=quantum`, under Certificates in the menu) answers two questions on one page: which certificates Chrome's rule taking effect on 15 March 2027 will hit (Chrome stops trusting a certificate whose chain to a root in its store has a CA with an ECDSA P-256 key and shows a full-page warning), and which endpoints are ready for post-quantum key exchange (X25519MLKEM768). The numbers come from the same list and the same scope (My teams / All teams) as All certificates; pressing a number opens that list with the same filter.
+
+| Item | Content |
+|---|---|
+| Countdown | Days left until the rule takes effect (Istanbul calendar) and a one-sentence verdict. When critical certificates exist, the verdict says to renew them |
+| Level tiles | Critical (a Chrome-anchored P-256 CA in the chain), Risk (no TLS 1.3 or no post-quantum key exchange), Partial (only the server key is P-256), Ready, Unknown (measurement missing), Not applicable (uploaded certificate). Only Ready is green; unknown is never counted as ready. Pressing a tile opens All certificates at that level |
+| Reasons | How many certificates show each reason; a certificate can carry several |
+| Key exchange | Endpoints that offer / don't offer TLS 1.3 or aren't measured, and the groups the servers picked (uploaded certificates are not counted) |
+| Chain and CAs | Affected, not affected, private PKI (the rule doesn't apply) and no-verdict counts; the CA names in affected chains and how many certificates each affects |
+| Tier and team | Level spread by tier and by team; the team with the most critical and risky certificates comes first. A team name filters All certificates to that team and its worst level |
+| Start with these | Critical, risky and partly ready endpoints, worst level and most critical tier first (up to 50); pressing a domain opens the certificate window |
+
 ---
 
 ## 15. Operational Procedures
