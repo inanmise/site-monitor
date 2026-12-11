@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { mockApi } from './support/monitorMocks.js'
-import { mockPqc, pqcOverview, PQC_TEAM_LONG, PQC_LONG_DOMAIN } from './support/pqcMocks.js'
+import { mockPqc, pqcOverview, pqcSeries, PQC_TEAM_LONG, PQC_LONG_DOMAIN } from './support/pqcMocks.js'
+import fs from 'node:fs'
 
 // 2026-12-11 (kuantum geçişi paket D — analiz sayfası `?tab=quantum`): geri sayım, seviye kutucukları, nedenler,
 // anahtar değişimi, zincir / CA, katman, takım ve eylem listesi; gerçek uzunlukta takım / CA / alan adı. Telefon 390 ve
@@ -76,6 +77,61 @@ for (const vp of VIEWPORTS) {
       await expect(page.locator('[data-slot="pqp-days"]')).toHaveText('10 days left')
       await expect(page.locator('[data-slot="pqp-hero"]')).toHaveAttribute('data-tone', 'danger')
       await noPageOverflow(page)
+    })
+
+    // Paket D2 (2026-12-11): yenileme takvimi, günlük eğilim, Excel / PDF dışa aktarımı — gerçek indirme açılır
+    test('takvim + eğilim + dışa aktarım sığar; Excel ve PDF gerçekten iner', async ({ page }) => {
+      test.setTimeout(150_000)
+      await mockApi(page)
+      await mockPqc(page)
+      await page.goto('/?tab=quantum')
+      const root = page.locator('[data-slot="pqp-page"][data-state="ok"]')
+      await expect(root).toBeVisible({ timeout: 20_000 })
+      await expect(page.locator('[data-slot="pqp-expiry-month"]')).toHaveCount(3)
+      await expect(page.locator('[data-slot="pqp-expiry-after"]')).toContainText('1')
+      const trend = page.locator('[data-slot="pqp-trend"][data-state="ok"]')
+      await expect(trend).toBeVisible()
+      await expect(page.locator('[data-slot="pqp-trend-delta"]')).toHaveAttribute('data-dir', 'down')
+      await trend.getByRole('button', { name: '30 days' }).click()
+      await expect(page.locator('[data-slot="pqp-trend"][data-state="ok"]')).toBeVisible()
+      await noPageOverflow(page)
+      expect(await clipped(page.locator('[data-slot="pqp-expiry"]')), 'takvim kırpılmaz').toEqual([])
+      expect(await clipped(page.locator('[data-slot="pqp-trend"]')), 'eğilim kırpılmaz').toEqual([])
+      if (vp.touch) {
+        const small = await root.evaluate((r) => [...r.querySelectorAll('button')]
+          .filter((b) => b.offsetParent !== null)
+          .map((b) => ({ t: (b.getAttribute('aria-label') || b.textContent || '').trim().slice(0, 40), h: b.getBoundingClientRect().height }))
+          .filter((x) => x.h < 39))
+        expect(small, 'küçük dokunma hedefleri').toEqual([])
+        const exportH = await page.locator('[data-slot="pqp-export"]').evaluate((b) => b.getBoundingClientRect().height)
+        expect(exportH).toBeGreaterThanOrEqual(39)
+      }
+      for (const fmt of ['xlsx', 'pdf']) {
+        await page.locator('[data-slot="pqp-export"]').click()
+        const [dl] = await Promise.all([
+          page.waitForEvent('download', { timeout: 60_000 }),
+          page.locator(`[role="menuitem"][data-format="${fmt}"]`).click(),
+        ])
+        expect(dl.suggestedFilename()).toMatch(new RegExp(`quantum-transition.*\.${fmt}$`))
+        const buf = fs.readFileSync(await dl.path())
+        expect(buf.subarray(0, fmt === 'xlsx' ? 2 : 4).toString('latin1')).toBe(fmt === 'xlsx' ? 'PK' : '%PDF')
+      }
+      await page.screenshot({ path: `test-results/pqc-page-d2-${vp.name}.png`, fullPage: true })
+    })
+
+    test('eğilim bu sürümde yoksa / okunamazsa durum söylenir, sayfa çalışır', async ({ page }) => {
+      test.setTimeout(90_000)
+      await mockApi(page)
+      await mockPqc(page, { seriesStatus: 404 })
+      await page.goto('/?tab=quantum')
+      await expect(page.locator('[data-slot="pqp-trend-unsupported"]')).toBeVisible({ timeout: 20_000 })
+      await expect(page.locator('[data-slot="pqp-tile"]')).toHaveCount(6)
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+      await mockApi(page)
+      await mockPqc(page, { series: pqcSeries(1) })
+      await page.reload()
+      await expect(page.locator('[data-slot="pqp-trend-collecting"]')).toBeVisible({ timeout: 20_000 })
+      await expect(page.locator('[data-slot="pqp-trend-delta"]')).toHaveCount(0)
     })
   })
 }

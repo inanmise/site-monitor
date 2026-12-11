@@ -95,3 +95,72 @@ export function verdict(data) {
   if ((lv.NOT_APPLICABLE || 0) > 0 && !(lv.UNKNOWN || 0)) return 'uploaded'
   return 'unknown'
 }
+
+/**
+ * Yenileme takvimi (paket D2): kritik sertifikaların bitiş ayları. `months` sunucudan (İstanbul ayı, artan), her ay için
+ * kural tarihinden (`deadline`, YYYY-MM-DD) önce mi. Alan yoksa (eski sunucu) null — kart çizilmez.
+ */
+export function expiryCalendar(data) {
+  const e = data?.critical_expiry
+  if (!e || typeof e !== 'object') return null
+  const deadlineMonth = typeof data?.deadline === 'string' ? data.deadline.slice(0, 7) : null
+  const months = (Array.isArray(e.months) ? e.months : [])
+    .filter((m) => m && typeof m.month === 'string' && /^\d{4}-\d{2}$/.test(m.month) && num(m.count) != null)
+    .map((m) => ({ month: m.month, count: m.count, before: deadlineMonth != null && m.month < deadlineMonth,
+      deadlineMonth: m.month === deadlineMonth }))
+  const max = months.reduce((a, m) => Math.max(a, m.count), 0)
+  return { before: num(e.before_deadline), after: num(e.after_deadline), unknown: num(e.unknown), expired: num(e.expired), months, max,
+    truncated: e.months_truncated === true }
+}
+
+/** Eğilim noktaları: seviye sayıları sayıya çevrilir; bozuk nokta atlanır; "uygulanmaz" grafiğe girmez. */
+export const TREND_LEVELS = ['CRITICAL', 'RISK', 'PARTIAL', 'READY', 'UNKNOWN']
+export function trendPoints(series) {
+  const pts = Array.isArray(series?.points) ? series.points : []
+  return pts.filter((p) => p && typeof p.day === 'string').map((p) => {
+    const o = { day: p.day }
+    for (const l of TREND_LEVELS) o[l] = num(p[l]) ?? 0
+    o.ACTION = o.CRITICAL + o.RISK
+    return o
+  })
+}
+
+/** İki uç arasındaki değişim (kritik + risk); iki noktadan azsa null. */
+export function trendDelta(points) {
+  if (!Array.isArray(points) || points.length < 2) return null
+  return points[points.length - 1].ACTION - points[0].ACTION
+}
+
+/** Dışa aktarım sayfaları (ilk satır başlık). Bilinmeyen değer boş hücre, asla 0. */
+export function exportSheets(data, t) {
+  const v = (x) => (num(x) == null ? '' : x)
+  const summary = [[t('pqp.x.field'), t('pqp.x.value')],
+    [t('pqp.x.deadline'), data?.deadline || ''], [t('pqp.x.daysLeft'), v(data?.days_left)],
+    [t('pqp.x.total'), v(data?.total)], [t('pqp.x.networkTotal'), v(data?.network_total)]]
+  for (const { level, count } of levelCounts(data)) summary.push([t(`pqc.level.${level}`), v(count)])
+  const tls = data?.tls13 || {}
+  summary.push([t('pqp.x.tls13Yes'), v(tls.yes)], [t('pqp.x.tls13No'), v(tls.no)], [t('pqp.x.tls13Unknown'), v(tls.unknown)])
+  const ch = data?.chain || {}
+  summary.push([t('pqp.x.chainAffected'), v(ch.affected)], [t('pqp.x.chainPrivate'), v(ch.private)],
+    [t('pqp.x.chainOk'), v(ch.ok)], [t('pqp.x.chainUnknown'), v(ch.unknown)])
+  const teams = [[t('pqp.colTeam'), ...PQC_LEVELS.map((l) => t(`pqc.short.${l}`)), t('pqp.colTotal')]]
+  for (const r of Array.isArray(data?.by_team) ? data.by_team : []) {
+    teams.push([r.team_id == null ? t('pqp.teamNone') : (r.team_name || t('pqp.teamUnnamed')),
+      ...PQC_LEVELS.map((l) => v(r.levels?.[l])), v(r.total)])
+  }
+  const actions = [[t('pqp.x.domain'), t('pqp.x.port'), t('pqp.x.level'), t('pqp.x.reasons'), t('pqp.colTeam'),
+    t('pqp.x.tier'), t('pqp.x.issuer'), t('pqp.x.notAfter'), t('pqp.x.kexGroup'), t('pqp.x.tls13')]]
+  for (const r of Array.isArray(data?.top) ? data.top : []) {
+    const reasons = (Array.isArray(r.reasons) ? r.reasons : []).filter((c) => PQC_REASONS.includes(c))
+      .map((c) => t(`pqc.reason.${c}`)).join('; ')
+    actions.push([r.domain || '', v(r.port), PQC_LEVELS.includes(r.level) ? t(`pqc.level.${r.level}`) : '', reasons,
+      r.team_id == null ? t('pqp.teamNone') : (r.team_name || ''), v(r.tier), r.issuer_cn || '',
+      typeof r.not_after === 'string' ? r.not_after.slice(0, 10) : '', r.pq_kex_group || '',
+      r.tls13_supported === true ? t('pqp.x.yes') : r.tls13_supported === false ? t('pqp.x.no') : ''])
+  }
+  const cal = expiryCalendar(data)
+  const calendar = [[t('pqp.x.month'), t('pqp.x.criticalCount')]]
+  for (const m of cal?.months || []) calendar.push([m.month, m.count])
+  return { summary, teams, actions, calendar, actionsTruncated: data?.top_truncated === true }
+}
+

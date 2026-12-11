@@ -1,0 +1,135 @@
+package com.sitemonitor.service.crypto;
+
+import com.sitemonitor.dto.CertificateDto;
+import com.sitemonitor.service.CertificateService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * Kuantum geçişi hazırlığının günlük serisi (2026-12-11, paket D2 — eğilim / burn-down): {@code pqc_daily}'yi yazar ve okur.
+ *
+ * <p>Yazım ({@link PqcSnapshotJob}, saatlik tık; günün kurum satırı varsa iş yok): Tüm Sertifikalar'ın önbellekli listesi
+ * ({@code getAllLatestForTeams(null)}, Kuantum Geçişi sayfasıyla aynı satırlar) seviyeye göre sayılır — kurum kovası
+ * ({@code team_key = 0}) her sertifikayı bir kez, takım kovası SY takımında (takımsız {@code -1}). {@value #KEEP_DAYS}
+ * günden eski satır her yazımda silinir.
+ *
+ * <p>Okuma: {@code teamIds == null} (tüm envanteri gören) → kurum kovası; aksi hâlde görünür takım kovalarının TOPLAMI
+ * (SY ataması üst üste binmez — sayfadaki "Takımlarım" sayısıyla aynı küme). Veri dağıtımdan itibaren birikir.
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class PqcDailyService {
+
+    public static final int KEEP_DAYS = 400;
+    public static final int MAX_DAYS = 365;
+    public static final int MIN_DAYS = 7;
+    public static final long ORG_KEY = 0L;
+    public static final long TEAMLESS_KEY = -1L;
+    /** IN listesi parça boyu (kapsamlı kullanıcının takım sayısı küçüktür; yine de sınırlı). */
+    static final int CHUNK = 500;
+    static final ZoneId IST = ZoneId.of("Europe/Istanbul");
+    private static final DateTimeFormatter ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
+
+    static final String SQL_EXISTS = "SELECT COUNT(*) FROM pqc_daily WHERE snap_day = ? AND team_key = 0";
+    static final String SQL_INSERT = "INSERT INTO pqc_daily(snap_day, team_key, critical_count, risk_count, partial_count, "
+            + "ready_count, unknown_count, na_count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING";
+    static final String SQL_PRUNE = "DELETE FROM pqc_daily WHERE snap_day < ?";
+    static final String SQL_SERIES_PREFIX = "SELECT snap_day, critical_count, risk_count, partial_count, ready_count, "
+            + "unknown_count, na_count FROM pqc_daily WHERE snap_day >= ? AND team_key IN (";
+    static final String SQL_FIRST_ORG = "SELECT MIN(snap_day) FROM pqc_daily WHERE team_key = 0";
+
+    private final JdbcTemplate jdbc;
+    private final CertificateService certService;
+
+    /** Bugünün kurum satırı yazılmış mı (tek küçük sorgu). */
+    public boolean snapshotWritten(Instant now) {
+        Integer n = jdbc.queryForObject(SQL_EXISTS, Integer.class, LocalDate.ofInstant(now, IST).toString());
+        return n != null && n > 0;
+    }
+
+    /** Bugünün görüntüsü (gün × kova tek satır; ikinci yazım no-op) + eski satır silme. Dönüş: yazılmaya çalışılan satır. */
+    public int writeDailySnapshot(Instant now) {
+        String day = LocalDate.ofInstant(now, IST).toString();
+        Map<Long, int[]> buckets = counts(certService.getAllLatestForTeams(null));
+        String created = ISO.format(now);
+        List<Object[]> rows = new ArrayList<>();
+        for (Map.Entry<Long, int[]> e : buckets.entrySet()) {
+            int[] c = e.getValue();
+            rows.add(new Object[]{day, e.getKey(), c[0], c[1], c[2], c[3], c[4], c[5], created});
+        }
+        jdbc.batchUpdate(SQL_INSERT, rows);
+        int pruned = jdbc.update(SQL_PRUNE, LocalDate.ofInstant(now, IST).minusDays(KEEP_DAYS).toString());
+        log.info("Kuantum geçişi günlük görüntüsü: {} kova yazıldı ({}), {} eski satır silindi", rows.size(), day, pruned);
+        return rows.size();
+    }
+
+    /** Kova → seviye sayaçları ({@code PqcReadiness.LEVELS} sırası). Seviyesiz satır UNKNOWN sayılır (sayfanın kuralı). */
+    static Map<Long, int[]> counts(Collection<CertificateDto> rows) {
+        Map<Long, int[]> out = new LinkedHashMap<>();
+        int[] org = new int[PqcReadiness.LEVELS.size()];
+        out.put(ORG_KEY, org);
+        if (rows == null) return out;
+        for (CertificateDto c : rows) {
+            if (c == null) continue;
+            String raw = c.getPqcLevel();
+            int i = raw == null ? -1 : PqcReadiness.LEVELS.indexOf(raw);
+            if (i < 0) i = PqcReadiness.LEVELS.indexOf(PqcReadiness.UNKNOWN);
+            org[i]++;
+            long key = c.getTeamId() == null ? TEAMLESS_KEY : c.getTeamId();
+            out.computeIfAbsent(key, k -> new int[PqcReadiness.LEVELS.size()])[i]++;
+        }
+        return out;
+    }
+
+    /**
+     * Seri: {@code teamIds == null} → kurum kovası; boş liste → nokta yok; aksi hâlde kovaların gün başına toplamı.
+     * Okuma hatası fırlar (arayüz "okunamadı" der, asla boş seri).
+     */
+    public Map<String, Object> series(List<Long> teamIds, int days) {
+        int d = Math.max(MIN_DAYS, Math.min(MAX_DAYS, days));
+        String from = LocalDate.now(IST).minusDays(d - 1L).toString();
+        Map<String, int[]> perDay = new TreeMap<>();
+        List<Long> keys = teamIds == null ? List.of(ORG_KEY) : teamIds.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        for (int off = 0; off < keys.size(); off += CHUNK) {
+            List<Long> part = keys.subList(off, Math.min(keys.size(), off + CHUNK));
+            String sql = SQL_SERIES_PREFIX + String.join(", ", java.util.Collections.nCopies(part.size(), "?")) + ")";
+            Object[] args = new Object[part.size() + 1];
+            args[0] = from;
+            for (int i = 0; i < part.size(); i++) args[i + 1] = part.get(i);
+            jdbc.query(sql, rs -> {
+                int[] acc = perDay.computeIfAbsent(rs.getString(1), k -> new int[PqcReadiness.LEVELS.size()]);
+                for (int i = 0; i < acc.length; i++) acc[i] += rs.getInt(i + 2);
+            }, args);
+        }
+        List<Map<String, Object>> points = new ArrayList<>();
+        for (Map.Entry<String, int[]> e : perDay.entrySet()) {
+            Map<String, Object> p = new LinkedHashMap<>();
+            p.put("day", e.getKey());
+            for (int i = 0; i < PqcReadiness.LEVELS.size(); i++) p.put(PqcReadiness.LEVELS.get(i), e.getValue()[i]);
+            points.add(p);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("days", d);
+        out.put("today", LocalDate.now(IST).toString());
+        out.put("deadline", PqcOverviewService.DEADLINE.toString());
+        out.put("points", points);
+        // görüntüler hiç yazılmadıysa (yeni dağıtım) arayüz "toplanıyor" der
+        out.put("collecting_since", jdbc.queryForObject(SQL_FIRST_ORG, String.class));
+        return out;
+    }
+}

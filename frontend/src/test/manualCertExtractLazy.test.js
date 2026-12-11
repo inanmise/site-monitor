@@ -88,7 +88,13 @@ describe('manuel sertifika ayıklayıcısı — tembel parça kapısı', () => {
     const ROUTINE_EXPORT = 'components/oncallroutine/routineExport.js'
     // 2026-12-03 (Y2): ayrıcalıklı erişim panosu Excel'i yazıcıyı YALNIZ tıklamada import() ile alır (aşağıda)
     const PRIVILEGED_EXPORT = 'components/admin/userlife/PrivilegedAccessPanel.jsx'
-    expect(writerUsers).toEqual(['components/cryptoinv/cryptoInventoryExport.js', 'components/sharedcert/sharedCertExport.js', SETTINGS_EXPORT, CHANNEL_EXPORT, RESOURCE_SCAN_EXPORT, ACTIVITY_EXPORT, STATS_EXPORT, INCIDENTS_EXPORT, SQL_EXPORT, PAGESPEED_REPORT, GAPS_EXPORT, INCIDENT_HISTORY_EXPORT, ROUTINE_EXPORT, PRIVILEGED_EXPORT].sort())
+    // 2026-12-11 (D2): Kuantum Geçişi raporu (Excel / PDF) — PqcExtras onu YALNIZ tıklamada import() ile alır (aşağıda)
+    const PQC_EXPORT = 'components/pqc/pqcExport.js'
+    expect(writerUsers).toEqual(['components/cryptoinv/cryptoInventoryExport.js', 'components/sharedcert/sharedCertExport.js', SETTINGS_EXPORT, CHANNEL_EXPORT, RESOURCE_SCAN_EXPORT, ACTIVITY_EXPORT, STATS_EXPORT, INCIDENTS_EXPORT, SQL_EXPORT, PAGESPEED_REPORT, GAPS_EXPORT, INCIDENT_HISTORY_EXPORT, ROUTINE_EXPORT, PRIVILEGED_EXPORT, PQC_EXPORT].sort())
+    expect(FILES.filter(({ src }) => staticImports(src).some((s) => /pqcExport(\.js)?$/.test(s))).map((x) => x.rel),
+      'kuantum geçişi dışa aktarımı statik içe aktarılmaz').toEqual([])
+    expect(FILES.filter(({ src }) => /import\(\s*'\.\/pqcExport\.js'\s*\)/.test(src)).map((x) => x.rel))
+      .toEqual(['components/pqc/PqcExtras.jsx'])
     expect(FILES.filter(({ src }) => staticImports(src).some((s) => /routineExport(\.js)?$/.test(s))).map((x) => x.rel),
       'nöbet rutini dışa aktarımı statik içe aktarılmaz').toEqual([])
     expect(FILES.filter(({ src }) => /import\(\s*'\.\/routineExport\.js'\s*\)/.test(src)).map((x) => x.rel))

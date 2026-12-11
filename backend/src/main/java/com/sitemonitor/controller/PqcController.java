@@ -2,6 +2,7 @@ package com.sitemonitor.controller;
 
 import com.sitemonitor.service.InventoryVisibility;
 import com.sitemonitor.service.PermissionService;
+import com.sitemonitor.service.crypto.PqcDailyService;
 import com.sitemonitor.service.crypto.PqcOverviewService;
 import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +35,10 @@ public class PqcController {
     @Autowired(required = false)
     private InventoryVisibility inventoryVisibility;
 
+    /** Günlük seri (paket D2) — isteğe bağlı: dilim testlerinde yoksa uç 404 benzeri {@code unsupported} döner. */
+    @Autowired(required = false)
+    private PqcDailyService dailyService;
+
     @GetMapping("/overview")
     public ResponseEntity<Map<String, Object>> overview(@RequestParam(defaultValue = "mine") String scope,
                                                         @RequestParam(value = "fresh", required = false) String fresh,
@@ -45,6 +50,26 @@ public class PqcController {
                 overviewService.overview(teams, MonitoringOverviewController.isFresh(fresh)));
         data.put("scope", all ? "all" : "mine");
         data.put("visible_to_all", inventoryVisibility != null && inventoryVisibility.enabledFor(session));
+        return ResponseEntity.ok(Map.of("success", true, "data", data));
+    }
+
+    /**
+     * Günlük eğilim (paket D2): {@code GET /api/pqc/series?scope=mine|all&days=90} (7–365). Kapsam {@link #overview} ile
+     * AYNI: tüm envanteri gören kurum serisini, kapsamlı kullanıcı görebildiği takımların toplamını alır. Okuma hatası
+     * genel hata işleyicisine gider (503) — arayüz asla boş seri çizmez.
+     */
+    @GetMapping("/series")
+    public ResponseEntity<Map<String, Object>> series(@RequestParam(defaultValue = "mine") String scope,
+                                                      @RequestParam(defaultValue = "90") int days,
+                                                      HttpSession session) {
+        permissionService.require(session, "inventory.list", "view");
+        if (dailyService == null) {
+            return ResponseEntity.status(404).body(Map.of("success", false, "code", "NOT_FOUND"));
+        }
+        boolean all = inventoryVisibility != null && inventoryVisibility.wantsAll(session, scope);
+        List<Long> teams = all ? null : SessionScope.monitoringViewTeamIds(session);
+        Map<String, Object> data = new java.util.LinkedHashMap<>(dailyService.series(teams, days));
+        data.put("scope", all ? "all" : "mine");
         return ResponseEntity.ok(Map.of("success", true, "data", data));
     }
 }
