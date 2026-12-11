@@ -363,6 +363,7 @@ public class ReminderService {
         m.put("done_by_name", r.getDoneByName());
         m.put("done_note", r.getDoneNote());
         m.put("validity_due", ReminderRules.STATUS_ACTIVE.equals(r.getStatus())
+                && ReminderRules.validityApplies(r.getRepeatUnit(), due)
                 && ReminderRules.validityDue(validityAnchor(r), ReminderRules.today(now)));
         long[] sc = ctx.subtaskCounts().get(r.getId());
         m.put("subtasks_total", sc == null ? 0 : sc[0]);
@@ -737,10 +738,7 @@ public class ReminderService {
             s.setDone(d);
             s.setDoneAt(d ? ISO.format(now) : null);
             s.setDoneByName(d ? v.name() : null);
-            subtasks.saveAndFlush(s);
-            r.setUpdatedAt(ISO.format(now));
-            r.setUpdatedByName(v.name());
-            reminders.saveAndFlush(r);
+            subtasks.saveAndFlush(s);   // hatırlatma satırına dokunulmaz: sürüm artmaz (açık pencere 409 almaz)
         }
         return detail(v, r);
     }
@@ -1079,6 +1077,13 @@ public class ReminderService {
         List<Long> ids = reminders.idsOfTeam(from);
         int moved = reminders.moveTeam(from, to);
         if (!ids.isEmpty()) for (List<Long> part : chunks(ids)) images.setOwnerKey(part, "T:" + to);
+        // Sorumlu hedef takımın üyesi değilse sorumluluk boşalır (hatırlatma takıma düşer) — üye olmayan kişi sorumlu kalmaz.
+        int responsibleCleared = 0;
+        for (List<Long> part : chunks(ids)) {
+            for (Long uid : reminders.responsiblesOf(part)) {
+                if (!isMember(uid, to)) responsibleCleared += reminders.clearResponsibleIn(part, uid);
+            }
+        }
         Set<String> taken = new HashSet<>();
         for (ReminderList l : lists.listsOfTeam(to)) taken.add(l.getName().toLowerCase(Locale.ROOT));
         for (ReminderList l : lists.listsOfTeam(from)) {
@@ -1092,6 +1097,7 @@ public class ReminderService {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("reminders", moved);
         m.put("lists", listsMoved);
+        m.put("responsible_cleared", responsibleCleared);
         return m;
     }
 

@@ -409,6 +409,16 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
                     onChange={(v) => set({ due_at: v || '' })} />
                 )}
               </Field>
+              {dated && (
+                <label className="flex min-h-10 cursor-pointer items-start gap-3 text-sm" data-slot="rm-f-all-day">
+                  <Checkbox checked={!!form.all_day} className="mt-0.5"
+                    onCheckedChange={(v) => set({ all_day: v === true })} aria-describedby="rm-f-all-day-hint" />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    <span className="font-medium">{t('rm.form.allDay')}</span>
+                    <span id="rm-f-all-day-hint" className="block text-xs text-muted-foreground">{t('rm.form.allDayHint', sendTime)}</span>
+                  </span>
+                </label>
+              )}
 
               <div className="grid min-w-0 gap-x-4 sm:grid-cols-2">
                 <Field label={t('rm.form.repeat')} name="repeat_unit" error={errorText('repeat_unit')}

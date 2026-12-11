@@ -246,7 +246,14 @@ export default function RemindersPage() {
     }
     if (isUnsureResult(res)) { setComplete(null); toast.error(t('rm.err.unsureAction')); load({ silent: true }); return }
     setComplete((c) => ({ ...c, busy: false, error: failText(res, 'rm.err.completeFailed') }))
-    if (codeOf(res) === 'CONCURRENT_MODIFICATION') load({ silent: true })
+    if (codeOf(res) === 'CONCURRENT_MODIFICATION') {
+      load({ silent: true })
+      // Pencere taze sürümle kalır — bir sonraki "Tamamla" yeniden 409 almasın (aynı kayıt açık kaldıysa)
+      let fresh = null
+      try { fresh = await api.reminders.get(item.id) } catch { fresh = null }
+      const row = fresh?.success ? (fresh.data?.reminder || fresh.data) : null
+      if (row && row.id === item.id) setComplete((c) => (c && c.item?.id === item.id ? { ...c, item: row } : c))
+    }
   }
 
   function exportList() {

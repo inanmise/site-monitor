@@ -319,6 +319,8 @@ export function toForm(item, defaults = {}) {
     priority: PRIORITIES.includes(it.priority) ? it.priority : 'NONE',
     tags: tagList(it.tags || []).join(', '),
     due_at: dueAtOf(it, defaults.send_time),
+    // Saatsiz kayıt (yalnız gün): bildirim genel gönderim saatinde gider; tarih düzenlense de saatsiz kalır
+    all_day: !!item && !!it.due_date && !it.due_time,
     repeat_unit: REPEAT_UNITS.includes(it.repeat_unit) ? it.repeat_unit : 'NONE',
     repeat_every: String(it.repeat_every || 1),
     lead_days: (Array.isArray(it.lead_days) ? it.lead_days : (item ? [] : DEFAULT_LEADS)).join(', '),
@@ -344,6 +346,19 @@ const normSubs = (subs) => (Array.isArray(subs) ? subs : [])
   .map((s) => ({ ...(s.id != null ? { id: s.id } : {}), title: String(s.title ?? '').trim(), done: s.done === true }))
   .filter((s) => s.title)
 
+/**
+ * Tarih alanları: saatli → `due_at`; "saat yok" işaretliyse → `due_date` (İstanbul günü) + `due_time: null` (sunucu
+ * bildirimi genel gönderim saatinde yapar); tarihsiz → `due_at: null`.
+ */
+export function dueFields(form) {
+  if (!form.due_at) return { due_at: null }
+  if (form.all_day) {
+    const ms = isoMs(form.due_at)
+    if (Number.isFinite(ms)) return { due_date: istanbulParts(ms).date, due_time: null }
+  }
+  return { due_at: form.due_at }
+}
+
 /** Form → tam gövde (yeni kayıt). */
 export function formToBody(form) {
   const body = {
@@ -354,7 +369,7 @@ export function formToBody(form) {
     flagged: !!form.flagged,
     priority: form.priority,
     tags: tagList(form.tags),
-    due_at: form.due_at || null,
+    ...dueFields(form),
     repeat_unit: form.due_at ? form.repeat_unit : 'NONE',
     repeat_every: form.due_at && form.repeat_unit !== 'NONE' ? Number(form.repeat_every) || 1 : 1,
     lead_days: leadList(form.lead_days) || [],
@@ -377,10 +392,13 @@ export function diffBody(form, baseline) {
   const was = formToBody(baseline)
   const out = {}
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-  for (const k of ['title', 'notes', 'url', 'flagged', 'priority', 'tags', 'due_at', 'repeat_unit', 'repeat_every',
+  for (const k of ['title', 'notes', 'url', 'flagged', 'priority', 'tags', 'repeat_unit', 'repeat_every',
     'lead_days', 'notify_mail', 'notify_push', 'subtasks']) {
     if (!same(now[k], was[k])) out[k] = now[k]
   }
+  // Tarih: değiştiyse yeni biçimin alanlarının hepsi (saatli ↔ saatsiz geçişi dahil)
+  const dueNow = dueFields(form)
+  if (!same(dueNow, dueFields(baseline))) Object.assign(out, dueNow)
   if (form.owner_type === 'TEAM') {
     if (!same(now.team_id, was.team_id)) out.team_id = now.team_id
     if (!same(now.responsible_user_id, was.responsible_user_id)) out.responsible_user_id = now.responsible_user_id

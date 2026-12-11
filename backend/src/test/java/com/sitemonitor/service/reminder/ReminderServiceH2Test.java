@@ -12,6 +12,7 @@ import com.sitemonitor.repository.ReminderNoticeRepository;
 import com.sitemonitor.repository.ReminderRepository;
 import com.sitemonitor.repository.ReminderSubtaskRepository;
 import com.sitemonitor.repository.TeamRepository;
+import com.sitemonitor.service.AppSettingsService;
 import com.sitemonitor.service.EmailNotificationService;
 import com.sitemonitor.service.EscalationService;
 import com.sitemonitor.service.SystemMaintenanceService;
@@ -453,5 +454,65 @@ class ReminderServiceH2Test {
         assertThat(reminders.findById(id).orElseThrow().getVersion()).isEqualTo(before);
         // pencere açılırken alınan sürümle kayıt hâlâ geçer
         svc.update(member(alice), id, body("title", "Görselli 2", "version", before));
+    }
+
+    @Test
+    @DisplayName("geçerlilik sorusu yalnız yıllık / tarihsiz hatırlatmada; aylık hatırlatma sormaz")
+    void validityOnlyForYearlyOrUndated() {
+        create(member(alice), "owner_type", "USER", "title", "Aylık", "due_date", "2028-06-01", "repeat_unit", "MONTH",
+                "repeat_every", 1, "lead_days", List.of());
+        create(member(alice), "owner_type", "USER", "title", "Tarihsiz");
+        setNow(ist("2028-03-05T09:00"));
+        notifier.tick(now);
+        assertThat(notices.findAll()).filteredOn(n -> ReminderRules.KIND_VALIDITY.equals(n.getKind())).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("saatsiz hatırlatma: gönderim saati ayarı değişince aynı gün ikinci bildirim gitmez")
+    void untimedSendTimeChangeNoResend() {
+        AppSettingsService settings = mock(AppSettingsService.class);
+        when(settings.getBoolean(eq(ReminderService.KEY_ENABLED), anyBoolean())).thenReturn(true);
+        when(settings.getString(eq(ReminderService.KEY_SEND_TIME), anyString())).thenReturn("09:00");
+        svc.setSettings(settings);
+        try {
+            create(member(alice), "owner_type", "USER", "title", "Gün", "due_date", "2027-03-01", "lead_days", List.of());
+            setNow(ist("2027-03-01T09:00"));
+            notifier.tick(now);
+            assertThat(mailCount()).isEqualTo(1);
+            when(settings.getString(eq(ReminderService.KEY_SEND_TIME), anyString())).thenReturn("10:00");
+            setNow(ist("2027-03-01T10:00"));
+            notifier.tick(now);
+            assertThat(mailCount()).isEqualTo(1);
+            assertThat(notices.findAll()).extracting(ReminderNotice::getRefKey).containsExactly("due:2027-03-01");
+        } finally {
+            svc.setSettings(null);
+        }
+    }
+
+    @Test
+    @DisplayName("takım taşınınca hedef takımın üyesi olmayan sorumlu boşalır")
+    void moveTeamClearsNonMemberResponsible() {
+        Long id = create(member(alice), "owner_type", "TEAM", "team_id", teamA, "title", "Taşınır", "responsible_user_id", bob);
+        Map<String, Object> r = svc.moveTeam(teamA, teamB);
+        assertThat(((Number) r.get("reminders")).intValue()).isEqualTo(1);
+        assertThat(((Number) r.get("responsible_cleared")).intValue()).isEqualTo(1);
+        Reminder after = reminders.findById(id).orElseThrow();
+        assertThat(after.getTeamId()).isEqualTo(teamB);
+        assertThat(after.getResponsibleUserId()).isNull();
+    }
+
+    @Test
+    @DisplayName("kişisel hatırlatmanın e-posta gövdesi bildirim günlüğüne yazılmaz; takımınki yazılır")
+    void personalMailBodyNotLogged() {
+        create(member(alice), "owner_type", "USER", "title", "Gizli kişisel", "due_at", "2027-03-01T05:00:00",
+                "lead_days", List.of(), "notify_push", false);
+        create(member(alice), "owner_type", "TEAM", "team_id", teamA, "title", "Takım işi", "due_at", "2027-03-01T05:00:00",
+                "lead_days", List.of(), "notify_push", false);
+        notifier.tick(now);
+        List<NotificationLog> all = logs.findAll();
+        assertThat(all).hasSize(2);
+        assertThat(all).filteredOn(l -> l.getMessage() == null).hasSize(1);
+        assertThat(all).filteredOn(l -> l.getMessage() != null && l.getMessage().contains("Takım işi")).hasSize(1);
+        assertThat(all).noneMatch(l -> l.getMessage() != null && l.getMessage().contains("Gizli kişisel"));
     }
 }

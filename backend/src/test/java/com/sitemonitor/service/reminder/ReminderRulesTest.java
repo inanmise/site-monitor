@@ -83,13 +83,13 @@ class ReminderRulesTest {
         LocalDate due = LocalDate.of(2027, 3, 1);
         ReminderRules.Moment m = ReminderRules.mainDue(due, null, NINE, List.of(), null, ist("2027-03-01T09:00"));
         assertThat(m.kind()).isEqualTo("DUE");
-        assertThat(m.ref()).isEqualTo("due:2027-03-01T09:00");
+        assertThat(m.ref()).isEqualTo("due:2027-03-01");   // saatsiz: anahtar yalnız gün
         // geçmişte bir tarihle OLUŞTURULDU (scheduledAt = şimdi) → bugünkü ana kadar hiçbir şey
         Instant created = ist("2027-03-05T10:00");
         assertThat(ReminderRules.mainDue(due, null, NINE, List.of(7), created, created)).isNull();
         // ertesi gün 09:00 → OVERDUE gün 5
         ReminderRules.Moment next = ReminderRules.mainDue(due, null, NINE, List.of(7), created, ist("2027-03-06T09:00"));
-        assertThat(next.ref()).isEqualTo("over:2027-03-01T09:00:5");
+        assertThat(next.ref()).isEqualTo("over:2027-03-01:5");
         // ön uyarı tabanın altında kalırsa gönderilmez
         Instant late = ist("2027-02-25T00:00");
         assertThat(ReminderRules.mainDue(due, null, NINE, List.of(7), late, ist("2027-02-26T00:00"))).isNull();
@@ -104,6 +104,28 @@ class ReminderRulesTest {
         assertThat(e.ref()).isEqualTo("esc:2027-03-01T10:00");
         // tabandan önceki yükseltme hiç gönderilmez
         assertThat(ReminderRules.escalation(due, "10:00", NINE, ist("2027-03-10T00:00"), ist("2027-03-10T00:01"))).isNull();
+    }
+
+    @Test
+    void untimedKeyIgnoresSendTime() {
+        // Saatsiz kayıt: genel gönderim saati 09:00 → 10:00 değişse de aynı an AYNI anahtar (ikinci bildirim yok)
+        LocalDate due = LocalDate.of(2027, 3, 1);
+        ReminderRules.Moment a = ReminderRules.mainDue(due, null, NINE, List.of(), null, ist("2027-03-01T09:30"));
+        ReminderRules.Moment b = ReminderRules.mainDue(due, null, java.time.LocalTime.of(10, 0), List.of(), null, ist("2027-03-01T10:30"));
+        assertThat(a.ref()).isEqualTo(b.ref()).isEqualTo("due:2027-03-01");
+        assertThat(ReminderRules.escalation(due, null, NINE, null, ist("2027-03-04T09:30")).ref())
+                .isEqualTo(ReminderRules.escalation(due, null, java.time.LocalTime.of(10, 0), null, ist("2027-03-04T10:30")).ref());
+        // saatli kayıt anahtarı saati taşır (saat değişince yeni zincir)
+        assertThat(ReminderRules.mainDue(due, "14:30", NINE, List.of(), null, ist("2027-03-01T14:31")).ref())
+                .isEqualTo("due:2027-03-01T14:30");
+    }
+
+    @Test
+    void validityOnlyYearlyOrUndated() {
+        assertThat(ReminderRules.validityApplies("YEAR", LocalDate.of(2027, 3, 1))).isTrue();
+        assertThat(ReminderRules.validityApplies("NONE", null)).isTrue();
+        assertThat(ReminderRules.validityApplies("NONE", LocalDate.of(2027, 3, 1))).isFalse();
+        assertThat(ReminderRules.validityApplies("MONTH", LocalDate.of(2027, 3, 1))).isFalse();
     }
 
     @Test
