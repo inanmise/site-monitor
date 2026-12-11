@@ -13,7 +13,7 @@
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ListTodo, CalendarCheck2, CalendarRange, History, BarChart3, ClipboardList, Settings2, TriangleAlert, RefreshCw, EyeOff, Lock,
-  Users, Inbox,
+  Users, Inbox, LayoutDashboard,
 } from 'lucide-react'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
@@ -45,6 +45,9 @@ import ShareInbox from './share/ShareInbox.jsx'
 import { shareFromUrl } from './share/shareModel.js'
 import { publishRoutinePage } from './routinePanelWindow.js'
 import { refreshRoutineBadge, useRoutineInboxUnseen } from './useRoutineBadge.js'
+import ManagerPanel from './report/ManagerPanel.jsx'
+import RoutineReportCards from './report/RoutineReportCards.jsx'
+import TaskEffectiveness from './report/TaskEffectiveness.jsx'
 
 const RoutineTemplateEditor = lazy(() => import('./RoutineTemplateEditor.jsx'))
 
@@ -60,7 +63,7 @@ export function pickTeam(overview, wanted) {
   return byId(wanted) || byId(overview?.default_team_id) || teams[0]
 }
 
-export default function OnCallRoutinesPage({ meName = null }) {
+export default function OnCallRoutinesPage({ meName = null, managerPanel = false }) {
   const t = useT()
   const { showConfirm } = useDialog()
   const toast = useToast()
@@ -87,6 +90,8 @@ export default function OnCallRoutinesPage({ meName = null }) {
   const seq = useRef(0)
   // Kişiye bildir: "Bana iletilenler" paneli + posta bağlantısının alıcı satırı (açılışta görüldü işaretlenir)
   const [inboxOpen, setInboxOpen] = useState(false)
+  // Paket D: takımlar arası yönetici panosu (global yönetici, AUDIT, kapsamlı yönetici — sunucu kapsamı süzer)
+  const [mgrOpen, setMgrOpen] = useState(false)
   const [shareRid, setShareRid] = useState(() => shareFromUrl(typeof window !== 'undefined' ? window.location.search : ''))
   const inboxUnseen = useRoutineInboxUnseen(!!overview && overview.module_visible !== false)
 
@@ -164,6 +169,18 @@ export default function OnCallRoutinesPage({ meName = null }) {
     setView(v)
   }, [confirmLeave, view])
 
+  const openFromManager = useCallback(async (id) => {
+    if (id == null) return
+    if ((view === 'template' || view === 'settings') && !(await confirmLeave())) return
+    setTplDirty(false)
+    setTplFocus(null)
+    setTeamId(String(id))
+    setDay(null)
+    setWeek(null)
+    setProblem(null)
+    setView('today')
+  }, [confirmLeave, view])
+
   const changeTeam = useCallback(async (id) => {
     if (id == null || String(id) === String(tid)) return
     if ((view === 'template' || view === 'settings') && !(await confirmLeave())) return
@@ -235,6 +252,12 @@ export default function OnCallRoutinesPage({ meName = null }) {
       ) : null}
       actions={overview && overview.module_visible !== false ? (
         <div className="flex w-full min-w-0 flex-wrap items-start gap-2 sm:w-auto sm:justify-end">
+          {managerPanel && (
+            <Button type="button" variant="outline" className="pointer-coarse:min-h-10" data-slot="or-mgr-open"
+              onClick={() => setMgrOpen(true)}>
+              <LayoutDashboard aria-hidden="true" />{t('or.mgr.open')}
+            </Button>
+          )}
           <Button type="button" variant="outline" className="pointer-coarse:min-h-10" data-slot="or-inbox-open-btn"
             onClick={() => setInboxOpen(true)}>
             <Inbox aria-hidden="true" />{t('or.inbox.title')}
@@ -256,6 +279,7 @@ export default function OnCallRoutinesPage({ meName = null }) {
         </div>
       ) : null} />
     <ShareInbox open={inboxOpen} onClose={() => setInboxOpen(false)} onOpenItem={openShared} />
+    {managerPanel && <ManagerPanel open={mgrOpen} onClose={() => setMgrOpen(false)} onOpenTeam={openFromManager} />}
     </div>
   )
 
@@ -353,6 +377,7 @@ export default function OnCallRoutinesPage({ meName = null }) {
         <RoutineStats key={`s-${tid}-${reloadKey}`} teamId={tid} teamName={team.team_name} from={range.from} to={range.to}
           onRangeChange={(r) => setRange({ from: r?.from ?? null, to: r?.to ?? null })} clockOffsetMs={clockOffsetMs} />
       )}
+      {view === 'stats' && <TaskEffectiveness key={`e-${tid}-${reloadKey}`} teamId={tid} />}
       {view === 'template' && (
         <LazySection sectionKey={`tpl-${tid}`} label={t('or.view.template')}>
           <RoutineTemplateEditor key={`t-${tid}-${reloadKey}`} teamId={tid} teamName={team.team_name} canEdit={canEditTemplate}
@@ -363,6 +388,7 @@ export default function OnCallRoutinesPage({ meName = null }) {
         <RoutineTeamSettings key={`c-${tid}-${reloadKey}`} teamId={tid} teamName={team.team_name} canEdit={canEditTemplate} canManage={!!team.can_manage}
           onSaved={() => loadOverview({ silent: true })} onDeleted={onDeletionChanged} meName={meName} />
       )}
+      {view === 'settings' && <RoutineReportCards key={`r-${tid}-${reloadKey}`} teamId={tid} today={todayDate} />}
     </div>
   )
 }

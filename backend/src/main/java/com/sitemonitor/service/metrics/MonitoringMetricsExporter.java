@@ -167,6 +167,7 @@ public class MonitoringMetricsExporter {
     private AlertStormRepository stormRepo;
     private TeamRepository teamRepo;
     private com.sitemonitor.service.MonitorSparklineService sparklines;         // takım erişilebilirliği (R3 öneri 7)
+    private com.sitemonitor.service.oncallroutine.OnCallRoutineManagerService oncallRoutineManager; // nöbet rutinleri (paket D)
     private com.sitemonitor.service.quality.DataQualityService dataQuality;      // takım veri kalitesi puanı (R3 öneri 7)
     private com.sitemonitor.repository.MonitorBaselineConfigRepository baselineConfigRepo;   // dinamik taban çizgisi benimseme
     /** Sayfa Hızı (2026-11-14, madde 20): izlemeler + izleme başına son ölçüm (iki indeksli sorgu, kurum aileleri turunda). */
@@ -273,6 +274,7 @@ public class MonitoringMetricsExporter {
     @Autowired(required = false) public void setStormRepo(AlertStormRepository v) { this.stormRepo = v; }
     @Autowired(required = false) public void setTeamRepo(TeamRepository v) { this.teamRepo = v; }
     @Autowired(required = false) @Lazy public void setSparklines(com.sitemonitor.service.MonitorSparklineService v) { this.sparklines = v; }
+    @Autowired(required = false) @Lazy public void setOncallRoutineManager(com.sitemonitor.service.oncallroutine.OnCallRoutineManagerService v) { this.oncallRoutineManager = v; }
     @Autowired(required = false) @Lazy public void setDataQuality(com.sitemonitor.service.quality.DataQualityService v) { this.dataQuality = v; }
     @Autowired(required = false) public void setBaselineConfigRepo(com.sitemonitor.repository.MonitorBaselineConfigRepository v) { this.baselineConfigRepo = v; }
     @Autowired(required = false) public void setPageSpeedMonitorRepo(com.sitemonitor.repository.PageSpeedMonitorRepository v) { this.pageSpeedMonitorRepo = v; }
@@ -769,6 +771,23 @@ public class MonitoringMetricsExporter {
                 return l;
             });
             if (scores != null) MonitoringMetricsModel.dataQuality(f, scores, teams);
+        }
+
+        // Nöbet rutinleri (2026-12-11, paket D): yönetici panosu anlık görüntüsü (60 sn önbellek, sabit sorgu). Uyum parçası
+        // okunamadıysa kaynak düşer (oran serisi yok); yalnız sorun parçası okunamadıysa sorun serileri yazılmaz.
+        if (oncallRoutineManager != null) {
+            List<MonitoringMetricsModel.RoutineTeam> routines = read(sources, "oncall_routine", () -> {
+                com.sitemonitor.service.oncallroutine.OnCallRoutineManagerService.Snapshot s =
+                        oncallRoutineManager.snapshot(com.sitemonitor.service.oncallroutine.OnCallRoutineReportCodes.MANAGER_CACHE_MS);
+                if (s == null || s.complianceFailed()) return null;
+                List<MonitoringMetricsModel.RoutineTeam> l = new ArrayList<>();
+                for (com.sitemonitor.service.oncallroutine.OnCallRoutineManagerService.TeamCard c : s.teams()) {
+                    l.add(new MonitoringMetricsModel.RoutineTeam(c.teamId(), c.teamName(),
+                            c.cur() == null ? null : c.cur().onTimeRatio(), s.problemsFailed() ? null : c.problemsOpen()));
+                }
+                return l;
+            });
+            if (routines != null) MonitoringMetricsModel.oncallRoutines(f, routines, teams);
         }
 
         // Sertifikalar (aktif envanter, cert-latest önbelleği)

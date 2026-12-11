@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-11T06:35:27Z",
+  "generatedAt": "2026-12-11T07:06:11Z",
   "repo": "inanmise/site-monitor",
-  "count": 906,
+  "count": 907,
   "releases": [
+    {
+      "version": "20.248.0",
+      "tag": "v20.248.0",
+      "releasedAt": "2026-12-11T07:06:05Z",
+      "commit": "9beefd0a616a684b58c28d61b12feb0bd5b171e0",
+      "prevVersion": "20.247.1",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "9beefd0a",
+          "subject": "nöbet rutinleri paket D — yönetici panosu, aylık uyum raporu, denetim izi PDF'i ve görev etkinliği"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.247.1",
       "tag": "v20.247.1",

@@ -275,6 +275,9 @@ public final class AuditEventCatalog {
             "ONCALL_ROUTINE_DELETE",              // rutin silindi (yumuşak; şablon sürümü, etkin görev sayısı)
             "ONCALL_ROUTINE_RESTORE",             // silinmiş rutin geri getirildi
             "ONCALL_ROUTINE_START_FRESH",         // silinmiş rutinde sıfırdan başlandı (boş şablon yeni sürüm)
+            "ONCALL_ROUTINE_AUDIT_REPORT",        // denetim izi PDF'i üretildi (aralık, rapor no, satır sayıları, dosya özeti)
+            "ONCALL_ROUTINE_REPORT_VERIFY",       // denetim izi PDF'i doğrulandı (sonuç, girdi türü)
+            "ONCALL_ROUTINE_REPORT_SETTINGS_SAVE", // aylık uyum raporu ayarı (önce → sonra)
             "TEAM_ACCESS_GRANT_CREATE",   // takım erişim paylaşımı eklendi (2026-10-12)
             "TEAM_ACCESS_GRANT_DELETE",   // takım erişim paylaşımı kaldırıldı (2026-10-12)
             "TEAM_ACCESS_GRANT_UPDATE",   // takım erişim paylaşımı değişti (2026-10-12)

@@ -394,6 +394,46 @@ async function downloadIncidentsCsv(qs, timeoutMs = EXPORT_FETCH_TIMEOUT_MS, pat
 }
 
 /**
+ * Nöbet rutini denetim izi PDF'i (2026-12-11, Paket D): ham `fetch` + Blob + ortak indirme (`downloadBlob`). 401 oturum yolu,
+ * 429 bekleme önerisi, JSON olmayan / ağ hatası çevrilmiş metinle; tarayıcı indirmeyi başlatamadıysa `DOWNLOAD_FAILED`.
+ * Yanıt başlıkları `X-Report-Uid` / `X-Report-Data-Sha256` → `uid` / `dataSha256` (ekranda gösterilir).
+ */
+async function downloadRoutineAuditPdf(path, timeoutMs = REPORT_TIMEOUT_MS) {
+  let res
+  try {
+    res = await timedFetch(`${BASE}${path}`, { credentials: 'include', headers: { 'X-Lang': uiLang() } }, timeoutMs)
+  } catch (e) {
+    return isAbortish(e) ? noResponsePayload('timeout') : networkFailurePayload()
+  }
+  try {
+    if (!res.ok) {
+      recordFailure(path, res.status)
+      if (res.status === 401) pingSessionPath()
+      const body = await errorBodyOf(res)
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return nonJsonErrorPayload(res.status, res)
+      const normalized = normalizeErrorBody(body, {
+        status: res.status, requestId: headerOf(res, 'X-Request-Id'), retryAfter: headerOf(res, 'Retry-After'), lang: uiLang(), exposeStatus: false,
+      })
+      normalized.success = false
+      normalized.status = res.status
+      return normalized
+    }
+    const blob = await res.blob()
+    const disp = headerOf(res, 'Content-Disposition') || ''
+    const plain = /filename="?([^";]+)"?/.exec(disp)
+    const uid = headerOf(res, 'X-Report-Uid') || null
+    const dataSha256 = headerOf(res, 'X-Report-Data-Sha256') || null
+    const name = plain ? plain[1] : `nobet-rutini-denetim-izi${uid ? `-${uid}` : ''}.pdf`
+    if (!downloadBlob(name, blob)) return { success: false, status: 0, code: 'DOWNLOAD_FAILED', error: null, uid, dataSha256 }
+    return { success: true, name, uid, dataSha256 }
+  } catch (e) {
+    return isAbortish(e) ? noResponsePayload('timeout') : networkFailurePayload()
+  } finally {
+    res.done()
+  }
+}
+
+/**
  * Olay ve Hata Geçmişi sorgu dizesi (2026-11-26, "Bul ve Raporla"): liste / dışa aktarım / eğilim aynı süzgeç anahtarlarını
  * paylaşır. Yalnız tanınan, boş olmayan anahtarlar — eklenmeyen süzgeç sunucuda koşul eklemez (bugünkü sonuç).
  */
@@ -2071,6 +2111,22 @@ export const api = {
       exportRows: (teamId, { from, to, signal } = {}) => request(`${team(teamId)}/export${qs({ from, to })}`, {
         withStatus: true, timeoutMs: EXPORT_FETCH_TIMEOUT_MS, ...(signal ? { signal } : {}),
       }),
+      // Paket D (2026-12-11): yönetim, aylık uyum raporu, denetim izi. Eski sunucu → 404 / 405 (UI "bu sürümde yok").
+      manager: ({ fresh = false, signal } = {}) => read(`${base}/manager${fresh ? '?fresh=1' : ''}`, { signal }),
+      taskEffectiveness: (teamId, { days, signal } = {}) => read(`${team(teamId)}/task-effectiveness${qs({ days })}`, { signal }),
+      reportSettings: (teamId, opts) => read(`${team(teamId)}/report-settings`, opts),
+      saveReportSettings: (teamId, body) => write(`${team(teamId)}/report-settings`, 'PUT', body),
+      auditReports: (teamId, opts) => read(`${team(teamId)}/audit-reports`, opts),
+      // Denetim izi PDF'i: ham fetch + Blob + ortak indirme (downloadBlob); istek + gövde tek son tarihle (REPORT_TIMEOUT_MS)
+      downloadAuditTrail: (teamId, { from, to } = {}) =>
+        downloadRoutineAuditPdf(`${team(teamId)}/audit-trail.pdf${qs({ from, to })}`),
+      // "PDF doğrula": dosya (multipart) ya da özet (JSON). Dosya istemcide okunmaz, sunucu karşılaştırır.
+      verifyAuditFile: (file) => {
+        const form = new FormData()
+        form.append('file', file)
+        return request(`${base}/audit-reports/verify`, { method: 'POST', body: form, withStatus: true, timeoutMs: UPLOAD_TIMEOUT_MS })
+      },
+      verifyAuditDigest: (digest) => write(`${base}/audit-reports/verify`, 'POST', { digest }),
     }
   })(),
   incidents: {

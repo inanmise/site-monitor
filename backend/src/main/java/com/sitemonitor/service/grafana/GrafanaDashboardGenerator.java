@@ -50,7 +50,7 @@ public final class GrafanaDashboardGenerator {
      * Pano içerik revizyonu — içerik (panel, sorgu, değişken) değişen HER sürümde artır ve
      * {@code src/test/resources/grafana/dashboard-content.sha256} dosyasını güncelle (kapı mesajı yeni satırı yazar).
      */
-    public static final int DASHBOARD_REVISION = 21;
+    public static final int DASHBOARD_REVISION = 22;
     /** "Kritik / yüksek alarm açıldı" anotasyonunun penceresi (sn) — açılış zamanı bu kadar yeni olan alarmlar. */
     static final int ALERT_OPENED_WINDOW_S = 900;
     /** Aktarıcı tazelik eşiği (sn) — sunucunun {@code max(180, 3 × refresh-seconds)} kuralının varsayılan değeri. */
@@ -1435,6 +1435,7 @@ public final class GrafanaDashboardGenerator {
             pageSpeed();
             heartbeat();
             teamScorecard();
+            oncallRoutines();
         }
 
         /**
@@ -1534,6 +1535,42 @@ public final class GrafanaDashboardGenerator {
             dq.bargauge("none", thresholds(RED, null, AMBER, 50, YELLOW, 75, GREEN, 90));
             dq.minMax(0, 100);
             add(dq);
+        }
+
+        /**
+         * Nöbet rutinleri (revizyon 22, 2026-12-11 — paket D): takımın son 30 günde sonuçlanan iş günlerinde zamanında
+         * tamamlanma oranı (aylık uyum raporuyla aynı kural) ve önem başına açık sorun. KURUM aileleri; pod'lar arası
+         * {@code max}. Sonuçlanan günü olmayan takımın oranı görünmez (0 sayılmaz). Tür süzgeci uygulanmaz.
+         */
+        void oncallRoutines() {
+            Panel done = new Panel("bargauge", t("Nöbet rutini — zamanında tamamlanma (30 gün)", "On-call routine — on-time completion (30 days)"),
+                    t("Takımın nöbet rutininde son 30 günde (bugün hariç) sonuçlanan iş günlerinin zamanında tamamlanma oranı: "
+                            + "(tamamlanan + eksiklerle tamamlanan − geç tamamlanan) ÷ sonuçlanan gün. Hafta sonu, tatil, duraklatılmış "
+                            + "ve silinmiş günler sayılmaz. 90 % ve üstü yeşil, 75–90 % turuncu, altı kırmızı. Sonuçlanan günü olmayan "
+                            + "takım görünmez (0 sayılmaz). Tür süzgeci uygulanmaz. Veri yoksa kaynak okunamadı.",
+                            "On-time completion ratio of the team's on-call routine over its settled workdays in the last 30 days (today "
+                                    + "excluded): (completed + completed with gaps − completed late) ÷ settled days. Weekends, holidays, "
+                                    + "paused and deleted days are not counted. 90 % and above is green, 75-90 % orange, below that red. A "
+                                    + "team without a settled day is not shown (not 0). The type filter does not apply. No data means the "
+                                    + "source could not be read."));
+            done.w = 12; done.h = 9;
+            done.targetInstant("max by (team) (" + metric(MonitoringMetricNames.ONCALL_ROUTINE_COMPLETION, TEAM, "window=\"30d\"") + ")",
+                    "{{team}}");
+            done.bargauge("percentunit", thresholds(RED, null, AMBER, 0.75, GREEN, 0.9));
+            done.minMax(0, 1);
+            done.decimals(1);
+            add(done);
+
+            Panel open = new Panel("bargauge", t("Nöbet rutini — açık sorunlar (önem)", "On-call routine — open problems (severity)"),
+                    t("Takımın nöbet rutininde şu an açık olan sorunlar, önem başına (Yüksek / Orta / Düşük). Tür süzgeci "
+                            + "uygulanmaz. Veri yoksa kaynak okunamadı (0 sayılmaz).",
+                            "Problems currently open in the team's on-call routine, by severity (High / Medium / Low). The type filter "
+                                    + "does not apply. No data means the source could not be read (not 0)."));
+            open.w = 12; open.h = 9;
+            open.targetInstant("max by (team, severity) (" + metric(MonitoringMetricNames.ONCALL_ROUTINE_OPEN_PROBLEMS, TEAM)
+                    + ") > 0", "{{team}} · {{severity}}");
+            open.bargauge("short", thresholds(GREEN, null, AMBER, 1, RED, 5));
+            add(open);
         }
 
         /**

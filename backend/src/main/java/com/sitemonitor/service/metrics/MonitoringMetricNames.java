@@ -188,6 +188,13 @@ public final class MonitoringMetricNames {
     public static final String ALERTS_MTTR = "sitemonitor.alerts.mttr.seconds";
     /** Takımın veri kalitesi puanı (0–100, {@code DataQualityService.digest()}); puanlanamayan takımın serisi yok. */
     public static final String DATA_QUALITY_SCORE = "sitemonitor.data.quality.score";
+    /**
+     * Nöbet rutini zamanında tamamlanma oranı (0–1, 2026-12-11 paket D) — takımın son 30 günde (bugün hariç) sonuçlanan iş
+     * günleri; aylık raporla aynı kural. Sonuçlanan gün yoksa seri yok (yok ≠ 0).
+     */
+    public static final String ONCALL_ROUTINE_COMPLETION = "sitemonitor.oncall.routine.completion.ratio";
+    /** Nöbet rutini açık sorun adedi, önem başına (LOW / MEDIUM / HIGH, sıfırlar dahil). */
+    public static final String ONCALL_ROUTINE_OPEN_PROBLEMS = "sitemonitor.oncall.routine.open.problems";
 
     // ── Kalıcı değerlendirme durumu (2026-10-23, çok pod R3-1, plan 3a — hepsi bu pod'un kaydedicisinden) ───────────
     /** Kayıt kipi: 0 kapalı ({@code off}), 1 yalnız yazma ({@code write}), 2 yazma + doğrulama ({@code verify}). */
@@ -293,6 +300,11 @@ public final class MonitoringMetricNames {
                 "Mean time to recover (seconds) of alerts opened in the window and really recovered (silent closes excluded); absent without a sample"));
         l.add(new Def(DATA_QUALITY_SCORE, Scope.AGGREGATE, List.of("team", "team_id"),
                 "Team data quality score (0-100); absent when the team has no applicable rule"));
+        // Nöbet rutinleri (2026-12-11, paket D)
+        l.add(new Def(ONCALL_ROUTINE_COMPLETION, Scope.AGGREGATE, List.of("team", "team_id", "window"),
+                "On-call routine on-time completion ratio (0-1) of the team's settled workdays in the window (30d, today excluded); absent without a settled day"));
+        l.add(new Def(ONCALL_ROUTINE_OPEN_PROBLEMS, Scope.AGGREGATE, List.of("team", "team_id", "severity"),
+                "Open on-call routine problems of the team by severity (zeros included)"));
         // Sayfa Hızı (2026-11-14)
         l.add(new Def(PAGESPEED_LOAD_MS, Scope.ENTITY, MONITOR_LABELS,
                 "Load time of the last page speed measurement in milliseconds (a lower bound when the time limit cut it); absent when the page could not be measured"));

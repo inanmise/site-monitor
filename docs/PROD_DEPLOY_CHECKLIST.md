@@ -734,6 +734,19 @@ bakımı yeniden sayar (yüzdeler önceki gibi). Nişan satırı kalır — yeni
 
 **Geri alma:** eski sürüm bu serileri yazmaz; içe aktarılmış revizyon 21 panelleri "veri yok" gösterir.
 
+### Nöbet rutinleri paket D (yönetici panosu, aylık uyum raporu, denetim izi) — bir kerelik
+
+**Sonrası**
+- [ ] **Grafana panosu revizyon 22** (`GrafanaDashboardGenerator.DASHBOARD_REVISION`; izleme bölümünün sonunda nöbet rutini
+      zamanında tamamlanma oranı (30 gün) ve önem başına açık sorun panelleri) — Ayarlar → Grafana panosu → JSON indir ve aynı
+      UID ile içe aktarın. Yeni seriler (`sitemonitor_oncall_routine_completion_ratio`,
+      `sitemonitor_oncall_routine_open_problems`) yalnız belirteçli `/metrics/sitemonitor` ucundadır; sonuçlanmış günü olmayan
+      takım panelde görünmez (0 değildir).
+- [ ] **Aylık uyum raporu** takım ayarıdır, varsayılan KAPALI; açan takım bir sonraki ayın 1'i 09:00'da ilk raporu alır.
+
+**Geri alma:** eski sürüm yeni tabloları (`oncall_routine_monthly_reports`, `oncall_routine_audit_reports`,
+`oncall_routine_report_settings`) okumaz, aylık rapor göndermez; içe aktarılmış revizyon 22 panelleri "veri yok" gösterir.
+
 ### Kapsam ve sürüm
 - [ ] Dağıtılan şey **tag'lenmiş sürüm** (`git checkout v$VERSION`); çalışma ağacındaki commit'lenmemiş iş
       bu dağıtıma dahil değildir.

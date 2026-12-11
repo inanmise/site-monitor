@@ -270,6 +270,36 @@ public final class MonitoringMetricsModel {
         }
     }
 
+    /** Nöbet rutini takım satırı (yönetici panosu anlık görüntüsünden): oran null = sonuçlanan gün yok; sorunlar null = okunamadı. */
+    public record RoutineTeam(long teamId, String teamName, Double onTimeRatio, java.util.Map<String, Integer> openProblems) {}
+
+    /** Nöbet rutini önemleri (sıfırlar dahil yazılır). */
+    static final List<String> ROUTINE_SEVERITIES = List.of("LOW", "MEDIUM", "HIGH");
+
+    /**
+     * Nöbet rutini aileleri (2026-12-11, paket D): zamanında tamamlanma oranı (sonuçlanan gün yoksa seri YOK) ve önem başına
+     * açık sorun (okunamadıysa o takımın sorun serisi YOK; okunduysa sıfırlar dahil).
+     */
+    public static void oncallRoutines(Families f, List<RoutineTeam> rows, TeamDirectory teams) {
+        if (rows == null) return;
+        Set<Long> seen = new LinkedHashSet<>();
+        for (RoutineTeam r : rows) {
+            if (r == null || r.teamId() <= 0 || !seen.add(r.teamId())) continue;
+            String name = teams != null && teams.all().containsKey(r.teamId()) ? teams.name(r.teamId())
+                    : (r.teamName() == null || r.teamName().isBlank() ? "Takım #" + r.teamId() : r.teamName());
+            String id = String.valueOf(r.teamId());
+            if (r.onTimeRatio() != null) {
+                f.add(MonitoringMetricNames.ONCALL_ROUTINE_COMPLETION, r.onTimeRatio(), "team", name, "team_id", id, "window", "30d");
+            }
+            if (r.openProblems() != null) {
+                for (String sev : ROUTINE_SEVERITIES) {
+                    f.add(MonitoringMetricNames.ONCALL_ROUTINE_OPEN_PROBLEMS, r.openProblems().getOrDefault(sev, 0),
+                            "team", name, "team_id", id, "severity", sev);
+                }
+            }
+        }
+    }
+
     // ── İzlemeler (Genel Bakış haritasından) ─────────────────────────────────────────────────────────────
 
     /**
