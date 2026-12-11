@@ -37,6 +37,7 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -711,9 +712,19 @@ public class OnCallRoutineNotifier {
             }
         }
         if (due.isEmpty()) return 0;
-        // Daha önce karar verilmiş yuvalar atlanır (ucuz: takım × tür × anahtar benzersiz satırı)
+        // Daha önce karar verilmiş yuvalar atlanır (ucuz: takım × tür × anahtar benzersiz satırı). Geçici bir hatayla
+        // kuyruğa alınamamış (FAILED) yuva, penceresi içinde RETRY_AFTER sonra BİR KEZ yeniden denenir (2026-12-11).
         List<Slot> open = new ArrayList<>();
-        for (Slot s : due) if (store.notice(c.teamId(), s.kind(), s.ref()) == null) open.add(s);
+        Map<String, NoticeRow> retries = new HashMap<>();
+        for (Slot s : due) {
+            NoticeRow prior = store.notice(c.teamId(), s.kind(), s.ref());
+            if (prior == null) {
+                open.add(s);
+            } else if (reminderRetryDue(prior, now)) {
+                open.add(s);
+                retries.put(s.kind() + "|" + s.ref(), prior);
+            }
+        }
         if (open.isEmpty()) return 0;
         // Geri getirmeden ÖNCE gelmiş yuva (rutin o an silinmişti): geriye dönük gönderilmez — karar satırı yazılır
         // (2026-12-02). Hatırlatmalar yalnız push'tur ve notification_logs satırı yazmaz (mevcut tasarım).
@@ -724,6 +735,11 @@ public class OnCallRoutineNotifier {
             for (Slot s : open) {
                 Instant slotAt = slotInstant(c, s, today);
                 if (slotAt != null && slotAt.isBefore(restored)) {
+                    NoticeRow prior = retries.get(s.kind() + "|" + s.ref());
+                    if (prior != null) {
+                        store.giveUpRetry(prior.id(), prior.status(), prior.attempts(), OnCallRoutineCodes.REMINDER_MAX_ATTEMPTS);
+                        continue;
+                    }
                     store.claim(c.teamId(), s.kind(), s.ref(), OnCallRoutineCodes.N_SKIPPED, "ROUTINE_DELETED", null, atSkip,
                             SchedulerService.instanceId());
                 } else {
@@ -752,7 +768,14 @@ public class OnCallRoutineNotifier {
                 resp = svc.responsible(c, today);
                 user = resp.userId() == null ? null : users.findById(resp.userId()).orElse(null);
             }
-            if (resp.userId() == null || user == null) {
+            NoticeRow prior = retries.get(s.kind() + "|" + s.ref());
+            boolean noResponsible = resp.userId() == null || user == null;
+            if (prior != null && (noResponsible || Boolean.FALSE.equals(user.getActive()))) {
+                // Yeniden deneme: kimse kalmadı → vazgeç (ilk denemenin FAILED sonucu aynen kalır)
+                store.giveUpRetry(prior.id(), prior.status(), prior.attempts(), OnCallRoutineCodes.REMINDER_MAX_ATTEMPTS);
+                continue;
+            }
+            if (noResponsible) {
                 store.claim(c.teamId(), s.kind(), s.ref(), OnCallRoutineCodes.N_SKIPPED, "NO_RESPONSIBLE", null, at,
                         SchedulerService.instanceId());
                 continue;
@@ -762,15 +785,37 @@ public class OnCallRoutineNotifier {
                         SchedulerService.instanceId());
                 continue;
             }
-            Long id = store.claim(c.teamId(), s.kind(), s.ref(), OnCallRoutineCodes.N_SENDING, null, user.getId(), at,
-                    SchedulerService.instanceId());
+            Long id;
+            int attempt;
+            if (prior != null) {
+                // Koşullu yeniden sahiplenme: iki pod aynı yuvayı yeniden denerse yalnız biri gönderir
+                if (store.reclaim(prior.id(), prior.status(), prior.attempts(), at, SchedulerService.instanceId()) != 1) continue;
+                id = prior.id();
+                attempt = prior.attempts() + 1;
+            } else {
+                id = store.claim(c.teamId(), s.kind(), s.ref(), OnCallRoutineCodes.N_SENDING, null, user.getId(), at,
+                        SchedulerService.instanceId());
+                attempt = 1;
+            }
             if (id == null) continue;
-            queued += sendReminder(c, s, n, user, id, at, now);
+            queued += sendReminder(c, s, n, user, id, at, now, attempt);
         }
         return queued;
     }
 
     record Slot(String kind, String ref, String hhmm, String sectionId, boolean firstSlot) { }
+
+    /**
+     * Hatırlatma yuvasının ilk denemesi geçici bir hatayla bitti mi (FAILED; kişisel tercih atlamaları SKIPPED yazılır, buraya
+     * girmez), hakkı kaldı mı ({@link OnCallRoutineCodes#REMINDER_MAX_ATTEMPTS}) ve son denemeden {@link
+     * OnCallRoutineCodes#RETRY_AFTER} geçti mi. Pencere sınırı çağıranın (yuva hâlâ penceresinde) kuralıdır.
+     */
+    static boolean reminderRetryDue(NoticeRow r, Instant now) {
+        if (r == null || !OnCallRoutineCodes.N_FAILED.equals(r.status())) return false;
+        if (r.attempts() >= OnCallRoutineCodes.REMINDER_MAX_ATTEMPTS) return false;
+        Instant last = parseStamp(r.finishedAt() != null ? r.finishedAt() : r.claimedAt());
+        return last == null || !now.isBefore(last.plus(OnCallRoutineCodes.RETRY_AFTER));
+    }
 
     /** Yuvanın anı: REMINDER / SECTION saatleri, DUE gün başlangıcı. */
     static Instant slotInstant(TeamCtx c, Slot s, LocalDate today) {
@@ -825,6 +870,16 @@ public class OnCallRoutineNotifier {
     }
 
     int sendReminder(TeamCtx c, Slot s, int n, AppUser u, Long id, String claimedAt, Instant now) {
+        return sendReminder(c, s, n, u, id, claimedAt, now, 1);
+    }
+
+    /**
+     * Sorumluya hatırlatma push'u. {@code attempt} > 1 = yeniden deneme: push teslimat anahtarı {@code :r<n>} ekiyle
+     * ayrılır (aynı anahtar outbox tekrar engeline takılırdı). Kuyruğa alınamayan push: kişisel tercih / kanal kapalı /
+     * alıcı yok → SKIPPED (yeniden denenmez); hiçbir satır yazılamadı (geçici hata) ya da istisna → FAILED (bir kez
+     * daha denenir).
+     */
+    int sendReminder(TeamCtx c, Slot s, int n, AppUser u, Long id, String claimedAt, Instant now, int attempt) {
         String team = c.teamName();
         try {
             if (push == null) {
@@ -852,6 +907,7 @@ public class OnCallRoutineNotifier {
                     key = "or-rem:" + c.teamId() + ":" + s.ref().split("\\|", 2)[0] + ":" + hhmm;
                 }
             }
+            if (attempt > 1) key = key + ":r" + attempt;
             String dn = u.getDisplayName() != null && !u.getDisplayName().isBlank() ? u.getDisplayName() : u.getUsername();
             String skip = UserPushRecipientResolver.preferenceSkip(u, "WARNING", null, now);
             UserPushService.DirectRecipient r = new UserPushService.DirectRecipient(u.getUsername().trim(), dn,
@@ -859,6 +915,12 @@ public class OnCallRoutineNotifier {
             Map<String, Object> res = push.enqueueDirectLocalized(List.of(r), c.teamId(), OnCallRoutineCodes.TRIGGER_REMINDER,
                     "WARNING", OnCallRoutineCodes.PUSH_TYPE, team, new UserPushService.LocalizedText(tr, en), key);
             int q = res != null && res.get("queued") instanceof Number num ? num.intValue() : 0;
+            if (q == 0 && transientPushFailure(res, r)) {
+                log.warn("Nöbet rutini hatırlatma push'u kuyruğa alınamadı (takım {}, deneme {}): satır yazılamadı", team, attempt);
+                store.finishNotice(id, claimedAt, OnCallRoutineCodes.N_FAILED, "ERROR", null, PUSH_FAILED, 0, null,
+                        OnCallRoutineStore.ts(now()), null);
+                return 0;
+            }
             store.finishNotice(id, claimedAt, q > 0 ? OnCallRoutineCodes.N_SENT : OnCallRoutineCodes.N_SKIPPED,
                     q > 0 ? null : "NO_RECIPIENT", null, q > 0 ? PUSH_DELIVERED : PUSH_SKIPPED, q, null,
                     OnCallRoutineStore.ts(now()), null);
@@ -869,6 +931,17 @@ public class OnCallRoutineNotifier {
                     OnCallRoutineStore.ts(now()), null);
             return 0;
         }
+    }
+
+    /**
+     * Push servisi hiçbir teslimat satırı yazamadı ve bir neden söylemedi (kanal kapalı / alıcı yok değil) ve kişinin kendi
+     * tercihi (opt-out, seviye, susturma, sessiz saat) de yok → geçici hata. Kişisel atlamalar SKIPPED_USER_* satırı yazar
+     * ({@code usernames} dolu); {@code usernames} anahtarı hiç yoksa (eski / sahte yanıt) karar verilmez → geçici sayılmaz.
+     */
+    static boolean transientPushFailure(Map<String, Object> res, UserPushService.DirectRecipient r) {
+        if (res == null || res.get("reason") != null) return false;
+        if (r != null && (r.optOut() || r.skipReason() != null)) return false;
+        return res.get("usernames") instanceof List<?> written && written.isEmpty();
     }
 
     // ═══════════════════════════════════════════════════════════════════════════════════════════

@@ -82,6 +82,11 @@ public final class OnCallRoutineCodes {
     public static final Duration STALE_SENDING = Duration.ofMinutes(15);
     public static final int MAX_ATTEMPTS = 3;
     public static final Duration RETRY_AFTER = Duration.ofMinutes(10);
+    /**
+     * Hatırlatma push'u (REMINDER / SECTION / DUE) geçici bir hatayla kuyruğa alınamadıysa yuvanın penceresi içinde
+     * {@link #RETRY_AFTER} sonra BİR KEZ daha denenir (2026-12-11 kullanıcı kararı) — toplam en çok 2 deneme.
+     */
+    public static final int REMINDER_MAX_ATTEMPTS = 2;
     public static final int MAX_TEMPLATE_VERSIONS = 200;
     public static final int MAX_IMAGES_PER_PROBLEM = 4;
     public static final long MAX_TEAM_IMAGE_BYTES = 200L * 1024 * 1024;

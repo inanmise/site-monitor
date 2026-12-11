@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-10T20:56:20Z",
+  "generatedAt": "2026-12-11T00:14:04Z",
   "repo": "inanmise/site-monitor",
-  "count": 902,
+  "count": 903,
   "releases": [
+    {
+      "version": "20.245.1",
+      "tag": "v20.245.1",
+      "releasedAt": "2026-12-11T00:13:59Z",
+      "commit": "b78c979f6ea4a7be7dceb46ee060a36c2e1120f7",
+      "prevVersion": "20.245.0",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "b78c979f",
+          "subject": "nöbet rutinleri — gün kapanışı, kişiye bildir üyelik, hatırlatma yeniden denemesi ve görsel yükleme hakkı"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.245.0",
       "tag": "v20.245.0",

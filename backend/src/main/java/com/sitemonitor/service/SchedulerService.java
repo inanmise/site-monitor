@@ -2221,6 +2221,9 @@ public class SchedulerService {
         patch("ALTER TABLE oncall_routine_teams ADD COLUMN restored_at VARCHAR(30)");
         patch("ALTER TABLE oncall_routine_teams ADD COLUMN restored_by_name VARCHAR(200)");
         patch("ALTER TABLE oncall_routine_teams ADD COLUMN deleted_ranges TEXT");
+        // Nöbet rutini gün kapanışı işareti + borç kalan günler (2026-12-11): NULL = eski satır (son 8 gün taranır).
+        patch("ALTER TABLE oncall_routine_teams ADD COLUMN day_closed_through VARCHAR(10)");
+        patch("ALTER TABLE oncall_routine_teams ADD COLUMN day_close_owed VARCHAR(2000)");
         // Nöbet rutini "Kişiye bildir" (2026-12-02): sorunun sorumlusu. NULL = atanmamış (eski satırlar).
         patch("ALTER TABLE oncall_routine_problems ADD COLUMN assignee_id BIGINT");
         patch("ALTER TABLE oncall_routine_problems ADD COLUMN assignee_name VARCHAR(200)");

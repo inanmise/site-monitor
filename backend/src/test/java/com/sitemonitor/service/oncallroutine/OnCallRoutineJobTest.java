@@ -420,6 +420,132 @@ class OnCallRoutineJobTest {
         assertThat(rig.store.notice(TEAM, OnCallRoutineCodes.NOTICE_REMINDER, "2026-11-26|16:30")).isNull();
     }
 
+    // ── Başarısız hatırlatmanın tek yeniden denemesi (2026-12-11) ────────────────────────────
+
+    static final Instant T1631 = Instant.parse("2026-11-26T13:31:00Z");
+
+    NoticeRow rem1630() {
+        return rig.store.notice(TEAM, OnCallRoutineCodes.NOTICE_REMINDER, "2026-11-26|16:30");
+    }
+
+    @Test
+    @DisplayName("hatırlatma push'u istisnayla düştü: 10 dk dolmadan denenmez, sonra pencere içinde BİR KEZ yeni anahtarla gönderilir")
+    void failedReminderRetriedOnce() {
+        TeamCtx c = withResponsible();
+        when(push.enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(), anyString()))
+                .thenThrow(new IllegalStateException("veritabanı kesintisi"))
+                .thenReturn(Map.of("queued", 1));
+        assertThat(notifier(T1631).reminders(c, T1631)).isZero();
+        assertThat(rem1630().status()).isEqualTo("FAILED");
+        assertThat(rem1630().attempts()).isEqualTo(1);
+
+        Instant t1636 = T1631.plus(Duration.ofMinutes(5));
+        assertThat(notifier(t1636).reminders(c, t1636)).isZero();   // 10 dk dolmadı
+
+        Instant t1642 = T1631.plus(Duration.ofMinutes(11));
+        assertThat(notifier(t1642).reminders(c, t1642)).isEqualTo(1);
+        ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
+        verify(push, times(2)).enqueueDirectLocalized(anyList(), eq(TEAM), anyString(), anyString(), anyString(), anyString(), any(),
+                key.capture());
+        assertThat(key.getAllValues()).containsExactly("or-rem:7:2026-11-26:1630", "or-rem:7:2026-11-26:1630:r2");
+        assertThat(rem1630().status()).isEqualTo("SENT");
+        assertThat(rem1630().attempts()).isEqualTo(2);
+
+        Instant t1655 = T1631.plus(Duration.ofMinutes(24));
+        assertThat(notifier(t1655).reminders(c, t1655)).isZero();
+        verify(push, times(2)).enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(),
+                anyString());
+    }
+
+    @Test
+    @DisplayName("hiçbir teslimat satırı yazılamadı (geçici hata) → FAILED; ikinci deneme de düşerse üçüncü yok")
+    void transientFailureRetriedOnlyOnce() {
+        TeamCtx c = withResponsible();
+        when(push.enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(), anyString()))
+                .thenReturn(Map.of("queued", 0, "skipped", 1, "usernames", List.of()));
+        notifier(T1631).reminders(c, T1631);
+        assertThat(rem1630().status()).isEqualTo("FAILED");
+        assertThat(rem1630().reason()).isEqualTo("ERROR");
+        Instant t1642 = T1631.plus(Duration.ofMinutes(11));
+        notifier(t1642).reminders(c, t1642);
+        assertThat(rem1630().status()).isEqualTo("FAILED");
+        assertThat(rem1630().attempts()).isEqualTo(2);
+        Instant t1654 = T1631.plus(Duration.ofMinutes(23));
+        notifier(t1654).reminders(c, t1654);
+        verify(push, times(2)).enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(),
+                anyString());
+        assertThat(rem1630().attempts()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("kişisel tercih atlaması (satır yazıldı, kuyruğa alınmadı) yeniden denenmez")
+    void preferenceSkipNotRetried() {
+        TeamCtx c = withResponsible();
+        when(push.enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(), anyString()))
+                .thenReturn(Map.of("queued", 0, "skipped", 1, "usernames", List.of("N21")));
+        notifier(T1631).reminders(c, T1631);
+        assertThat(rem1630().status()).isEqualTo("SKIPPED");
+        Instant t1642 = T1631.plus(Duration.ofMinutes(11));
+        assertThat(notifier(t1642).reminders(c, t1642)).isZero();
+        verify(push, times(1)).enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(),
+                anyString());
+        assertThat(OnCallRoutineNotifier.transientPushFailure(Map.of("queued", 0, "reason", "SKIPPED_DISABLED", "usernames", List.of()),
+                new UserPushService.DirectRecipient("N21", "Z", false, "tr", null))).isFalse();
+        assertThat(OnCallRoutineNotifier.transientPushFailure(Map.of("queued", 0, "usernames", List.of()),
+                new UserPushService.DirectRecipient("N21", "Z", true, "tr", null))).isFalse();
+        assertThat(OnCallRoutineNotifier.transientPushFailure(Map.of("queued", 0, "usernames", List.of()),
+                new UserPushService.DirectRecipient("N21", "Z", false, "tr", "SKIPPED_USER_SNOOZE"))).isFalse();
+        assertThat(OnCallRoutineNotifier.transientPushFailure(Map.of("queued", 0),
+                new UserPushService.DirectRecipient("N21", "Z", false, "tr", null))).isFalse();
+    }
+
+    @Test
+    @DisplayName("yuvanın penceresi geçtiyse başarısız hatırlatma yeniden denenmez")
+    void failedReminderOutsideWindowNotRetried() {
+        TeamCtx c = withResponsible();
+        when(push.enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(), anyString()))
+                .thenThrow(new IllegalStateException("kesinti"))
+                .thenReturn(Map.of("queued", 1));
+        notifier(T1631).reminders(c, T1631);
+        Instant t1705 = Instant.parse("2026-11-26T14:05:00Z");   // 16:30 + 30 dk geçti, 17:30 henüz gelmedi
+        assertThat(notifier(t1705).reminders(c, t1705)).isZero();
+        verify(push, times(1)).enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(),
+                anyString());
+        assertThat(rem1630().status()).isEqualTo("FAILED");
+        assertThat(rem1630().attempts()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("iki pod aynı anda yeniden denerse yalnız biri gönderir")
+    void twoPodsOneReminderRetry() throws Exception {
+        TeamCtx c = withResponsible();
+        when(push.enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(), anyString()))
+                .thenThrow(new IllegalStateException("kesinti"))
+                .thenReturn(Map.of("queued", 1));
+        notifier(T1631).reminders(c, T1631);
+        Instant t1642 = T1631.plus(Duration.ofMinutes(11));
+        OnCallRoutineNotifier pod1 = notifier(t1642), pod2 = notifier(t1642);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CyclicBarrier go = new CyclicBarrier(2);
+            List<Future<Integer>> fs = new ArrayList<>();
+            for (OnCallRoutineNotifier n : List.of(pod1, pod2)) {
+                fs.add(pool.submit(() -> {
+                    go.await(10, TimeUnit.SECONDS);
+                    return n.reminders(rig.ctx(), t1642);
+                }));
+            }
+            int total = 0;
+            for (Future<Integer> f : fs) total += f.get(30, TimeUnit.SECONDS);
+            assertThat(total).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
+        verify(push, times(2)).enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(),
+                anyString());
+        assertThat(rem1630().attempts()).isEqualTo(2);
+    }
+
     // ── Kapanış ve devir ─────────────────────────────────────────────────────────────────────
 
     @Test
@@ -440,6 +566,111 @@ class OnCallRoutineJobTest {
         assertThat(rig.store.day(TEAM, "2026-11-25").status()).isEqualTo("MISSED");
         assertThat(rig.store.day(TEAM, "2026-11-20")).isNull();   // rutin 23'ünde başladı
         assertThat(rig.store.day(TEAM, "2026-11-26")).isNull();   // bugün kapanmaz
+    }
+
+    // ── Gün sonu ETKİN bulunmuş gün sonradan duraklatılsa / silinse de kapanır (2026-12-11) ──────────
+
+    /** Perşembe 26 Kasım 00:15 İstanbul. */
+    static final Instant THU_0015 = Instant.parse("2026-11-25T21:15:00Z");
+    /** Perşembe 26 Kasım 00:40 İstanbul (Çarşamba'nın kapanma zamanı geldi). */
+    static final Instant THU_0040 = Instant.parse("2026-11-25T21:40:00Z");
+    /** Cuma 27 Kasım 01:00 İstanbul (Perşembe'nin kapanma zamanı geldi). */
+    static final Instant FRI_0100 = Instant.parse("2026-11-26T22:00:00Z");
+
+    OnCallRoutineJob job(Instant now) {
+        OnCallRoutineJob j = new OnCallRoutineJob(rig.store, rig.svc, notifier(now));
+        j.clock = Clock.fixed(now, ZoneOffset.UTC);
+        return j;
+    }
+
+    void setEnabled(boolean on, Instant at) {
+        rig.at(at);
+        rig.svc.saveSettings(TEAM, rig.store.team(TEAM).settingsVersion(), Map.of("enabled", on), A);
+    }
+
+    @Test
+    @DisplayName("gece 00:15'te duraklatılan rutin: önceki gün normal kuralla kapanır; gün sonu duraklatılmış bulan gün kapanmaz")
+    void pausedAfterMidnightPreviousDayCloses() {
+        rig.at(MON_0900);
+        rig.saveTemplate(OnCallRoutineTestRig.template());
+        setEnabled(false, THU_0015);
+        assertThat(rig.store.enabledTeams(10)).isEmpty();
+
+        rig.at(THU_0040);
+        OnCallRoutineJob j = job(THU_0040);
+        assertThat(j.anyWork(THU_0040)).isTrue();
+        assertThat(j.tick(THU_0040).closedDays()).isEqualTo(3);
+        assertThat(rig.store.day(TEAM, "2026-11-23").status()).isEqualTo("MISSED");
+        assertThat(rig.store.day(TEAM, "2026-11-24").status()).isEqualTo("MISSED");
+        assertThat(rig.store.day(TEAM, "2026-11-25").status()).isEqualTo("MISSED");
+        assertThat(j.tick(THU_0040).closedDays()).isZero();
+
+        // Perşembe gün sonunda rutin duraklatılmıştı → ertesi gece de kapanmaz
+        rig.at(FRI_0100);
+        assertThat(job(FRI_0100).tick(FRI_0100).closedDays()).isZero();
+        assertThat(rig.store.day(TEAM, "2026-11-26")).isNull();
+        assertThat(rig.store.dayCloseState(TEAM).closedThrough()).isEqualTo("2026-11-26");
+        // işaret duraklatma gününe ulaştı: takım artık aday değil (her tur taranmaz)
+        assertThat(rig.store.dayCloseCandidates(10)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("gece 00:15'te silinen rutin: önceki gün kapanır (silinme aralığı onu kapsamaz); silinme günü kapanmaz")
+    void deletedAfterMidnightPreviousDayCloses() {
+        rig.at(MON_0900);
+        rig.saveTemplate(OnCallRoutineTestRig.template());
+        rig.at(THU_0015);
+        rig.svc.deleteRoutine(TEAM, A);
+        assertThat(rig.store.enabledTeams(10)).isEmpty();
+
+        rig.at(THU_0040);
+        OnCallRoutineJob j = job(THU_0040);
+        assertThat(j.anyWork(THU_0040)).isTrue();
+        j.tick(THU_0040);
+        assertThat(rig.store.day(TEAM, "2026-11-25").status()).isEqualTo("MISSED");
+
+        rig.at(FRI_0100);
+        job(FRI_0100).tick(FRI_0100);
+        assertThat(rig.store.day(TEAM, "2026-11-26")).isNull();   // silinmiş gün
+    }
+
+    @Test
+    @DisplayName("iş 9 günden uzun durdu: kapanış işaretinin ertesinden geç de olsa kapanır (8 günlük pencerenin dışı dahil)")
+    void lateCloseAfterLongOutage() {
+        rig.at(MON_0900);
+        rig.saveTemplate(OnCallRoutineTestRig.template());
+        rig.at(THU_0930);
+        job(THU_0930).closeDays(rig.ctx(), THU_0930, new int[] {50});
+        assertThat(rig.store.dayCloseState(TEAM).closedThrough()).isEqualTo("2026-11-25");
+
+        Instant later = Instant.parse("2026-12-07T06:30:00Z");   // Pazartesi 7 Aralık, 11 gün sonra
+        rig.at(later);
+        job(later).closeDays(rig.ctx(), later, new int[] {50});
+        // 26 ve 27 Kasım bugün − 8'den eski: işaret olmasa hiç kapanmazdı
+        assertThat(rig.store.day(TEAM, "2026-11-26").status()).isEqualTo("MISSED");
+        assertThat(rig.store.day(TEAM, "2026-11-27").status()).isEqualTo("MISSED");
+        assertThat(rig.store.day(TEAM, "2026-11-28")).isNull();   // Cumartesi
+        assertThat(rig.store.day(TEAM, "2026-12-04").status()).isEqualTo("MISSED");
+        assertThat(rig.store.dayCloseState(TEAM).closedThrough()).isEqualTo("2026-12-06");
+    }
+
+    @Test
+    @DisplayName("duraklatılıp iş kapatmadan yeniden etkinleştirilen rutin: gün sonu ETKİN bulmuş günler borç aralığıyla kapanır")
+    void pauseAndResumeBeforeCloseOwedDaysClose() {
+        rig.at(MON_0900);
+        rig.saveTemplate(OnCallRoutineTestRig.template());
+        setEnabled(false, THU_0015);
+        setEnabled(true, Instant.parse("2026-11-25T21:20:00Z"));
+        assertThat(rig.store.team(TEAM).enabledSince()).isEqualTo("2026-11-26");
+        assertThat(rig.store.dayCloseState(TEAM).owed()).containsExactly(
+                new OnCallRoutineDeletion.Range(LocalDate.parse("2026-11-23"), LocalDate.parse("2026-11-25")));
+
+        rig.at(THU_0040);
+        job(THU_0040).tick(THU_0040);
+        assertThat(rig.store.day(TEAM, "2026-11-23").status()).isEqualTo("MISSED");
+        assertThat(rig.store.day(TEAM, "2026-11-25").status()).isEqualTo("MISSED");
+        assertThat(rig.store.dayCloseState(TEAM).owedJson()).isNull();
+        assertThat(rig.store.day(TEAM, "2026-11-26")).isNull();   // bugün
     }
 
     @Test

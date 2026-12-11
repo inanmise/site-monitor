@@ -234,6 +234,64 @@ public class OnCallRoutineStore {
                 + col + " < ?)", key, teamId, key);
     }
 
+    // ── Gün kapanışı işareti + borç kalan günler (2026-12-11) ───────────────────────────────────
+
+    /** En çok saklanan borç aralığı (taşan en eski düşer; sütun VARCHAR(2000)). */
+    public static final int MAX_OWED_RANGES = 40;
+
+    /** Gün kapanışının kalıcı durumu: kapatılmış son gün (yoksa null) + borç kalan aralıklar. */
+    public record DayCloseState(String closedThrough, String owedJson, List<OnCallRoutineDeletion.Range> owed) { }
+
+    public DayCloseState dayCloseState(Long teamId) {
+        List<DayCloseState> l = jdbc.query("SELECT day_closed_through, day_close_owed FROM oncall_routine_teams WHERE team_id = ?",
+                (rs, n) -> {
+                    String owed = rs.getString(2);
+                    return new DayCloseState(rs.getString(1), owed, OnCallRoutineDeletion.parse(owed));
+                }, teamId);
+        return l.isEmpty() ? new DayCloseState(null, null, List.of()) : l.get(0);
+    }
+
+    /** Gün kapanışı işaretini ileri alır (tekdüze: yalnız daha büyük gün yazılır). 1 = yazıldı. */
+    public int markDaysClosed(Long teamId, String day) {
+        return jdbc.update("UPDATE oncall_routine_teams SET day_closed_through = ? WHERE team_id = ? AND "
+                + "(day_closed_through IS NULL OR day_closed_through < ?)", day, teamId, day);
+    }
+
+    /**
+     * Borç aralıklarını yazar — okunan değer hâlâ yerindeyse (başka pod / kayıt arada değiştirdiyse 0 satır: sonraki tur
+     * yeniden okur). {@code json} null = borç kalmadı.
+     */
+    public int setDayCloseOwed(Long teamId, String seenJson, String json) {
+        if (seenJson == null) {
+            return jdbc.update("UPDATE oncall_routine_teams SET day_close_owed = ? WHERE team_id = ? AND day_close_owed IS NULL",
+                    json, teamId);
+        }
+        return jdbc.update("UPDATE oncall_routine_teams SET day_close_owed = ? WHERE team_id = ? AND day_close_owed = ?",
+                json, teamId, seenJson);
+    }
+
+    /** Aralık listesini sütuna sığacak biçimde yazar (en çok {@link #MAX_OWED_RANGES}, en eski düşer; boş = null). */
+    public static String owedJson(List<OnCallRoutineDeletion.Range> ranges) {
+        if (ranges == null || ranges.isEmpty()) return null;
+        List<OnCallRoutineDeletion.Range> l = new ArrayList<>(ranges);
+        while (l.size() > MAX_OWED_RANGES) l.remove(0);
+        return OnCallRoutineDeletion.write(l);
+    }
+
+    /**
+     * Etkin OLMAYAN (duraklatılmış / silinmiş) ama gün kapanışı borcu kalabilecek takımlar: şablonu var, bir kez etkinleşmiş
+     * ve (borç aralığı var | işaret yok | işaret duraklatma / silinme gününün gerisinde). İşaret o güne ulaşınca takım
+     * listeden düşer — uzun süre duraklatılmış takım her tur taranmaz.
+     */
+    public List<TeamRow> dayCloseCandidates(int limit) {
+        return jdbc.query("SELECT " + TEAM_COLS + " FROM oncall_routine_teams WHERE template_version > 0 "
+                + "AND enabled_since IS NOT NULL AND NOT (enabled = TRUE AND deleted_at IS NULL) "
+                + "AND (day_close_owed IS NOT NULL OR day_closed_through IS NULL "
+                + "OR (paused_since IS NOT NULL AND day_closed_through < paused_since) "
+                + "OR (deleted_at IS NOT NULL AND day_closed_through < SUBSTRING(deleted_at, 1, 10))) "
+                + "ORDER BY team_id LIMIT ?", TEAM, limit);
+    }
+
     // ── Şablon sürümleri ─────────────────────────────────────────────────────────────────────────
 
     public record VersionRow(int version, String templateJson, String summaryJson, String source, String savedAt,

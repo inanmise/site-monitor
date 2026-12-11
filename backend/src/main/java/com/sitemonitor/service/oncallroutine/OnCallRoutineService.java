@@ -1231,6 +1231,7 @@ public class OnCallRoutineService {
             Settings s = OnCallRoutineSettings.read(row.settingsJson());
             boolean enabled = s.enabled() && active > 0;
             String[] since = transitions(row, enabled, today);
+            recordOwedDays(teamId, row, enabled, today());
             int n = store.saveTemplate(teamId, row.templateVersion(), json, active, at, actor.id(), actor.name(), enabled,
                     since[0], since[1]);
             if (n != 1) throw templateConflict(row.templateVersion(), row.templateUpdatedByName(), row.templateUpdatedAt());
@@ -1258,6 +1259,31 @@ public class OnCallRoutineService {
         extra.put("updated_by_name", by);
         extra.put("updated_at", OnCallRoutineWire.z(at));
         return OnCallRoutineErrors.concurrent(extra);
+    }
+
+    /**
+     * Yeniden etkinleştirmede (false→true, {@code enabled_since} bugüne geçer) gün sonu rutini ETKİN bulmuş ama henüz
+     * kapanmamış günler borç aralığı olarak saklanır (2026-12-11): [eski etkinleşme ya da kapanış işaretinin ertesi,
+     * duraklatma gününden bir önceki gün / dün], en çok {@link OnCallRoutineJob#MAX_CATCHUP_DAYS} gün geriye. İş onları
+     * normal kuralla kapatır. Çağıran takım satırını kilitlemiştir.
+     */
+    void recordOwedDays(Long teamId, TeamRow row, boolean enabled, LocalDate today) {
+        if (row == null || row.enabled() || !enabled) return;
+        LocalDate oldSince = OnCallRoutineJob.day(row.enabledSince());
+        if (oldSince == null) return;
+        LocalDate last = today.minusDays(1);
+        LocalDate paused = OnCallRoutineJob.day(row.pausedSince());
+        if (paused != null && !paused.isBefore(oldSince) && paused.minusDays(1).isBefore(last)) last = paused.minusDays(1);
+        OnCallRoutineStore.DayCloseState st = store.dayCloseState(teamId);
+        LocalDate from = oldSince;
+        LocalDate marker = OnCallRoutineJob.day(st.closedThrough());
+        if (marker != null && !marker.isBefore(from)) from = marker.plusDays(1);
+        LocalDate floor = today.minusDays(OnCallRoutineJob.MAX_CATCHUP_DAYS);
+        if (from.isBefore(floor)) from = floor;
+        if (last.isBefore(from)) return;
+        List<OnCallRoutineDeletion.Range> ranges = new ArrayList<>(st.owed());
+        ranges.add(new OnCallRoutineDeletion.Range(from, last));
+        store.setDayCloseOwed(teamId, st.owedJson(), OnCallRoutineStore.owedJson(ranges));
     }
 
     /** {@code enabled} geçişi: false→true {@code enabled_since} = bugün, true→false {@code paused_since} = bugün. */
@@ -1297,6 +1323,7 @@ public class OnCallRoutineService {
             }
             boolean enabled = next.enabled() && row.tasksActive() > 0;
             String[] since = transitions(row, enabled, today);
+            recordOwedDays(teamId, row, enabled, today());
             int n = store.saveSettings(teamId, row.settingsVersion(), OnCallRoutineSettings.toJson(next), at, actor.name(),
                     enabled, since[0], since[1]);
             if (n != 1) {
