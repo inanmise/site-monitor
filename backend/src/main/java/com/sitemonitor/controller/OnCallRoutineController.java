@@ -957,7 +957,8 @@ public class OnCallRoutineController {
         try {
             meta = svc.uploadItemImage(c, d, ref.taskId(), ref.kind(), ref.key(), file.getBytes(), file.getOriginalFilename(),
                     actor(session));
-        } catch (IllegalArgumentException | IllegalStateException | java.util.NoSuchElementException e) {
+        } catch (RuntimeException | IOException e) {
+            // Sorun görseliyle aynı kural (2026-12-11): kaydedilmeden reddedilen her deneme dakika hakkını geri verir
             uploads.refund(key, now);
             throw e;
         }
