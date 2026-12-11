@@ -136,6 +136,16 @@ for (const vp of [{ name: 'phone', width: 390, height: 844 }, { name: 'tablet', 
     expect(await page.getByRole('menuitem').count()).toBe(3)
     await page.keyboard.press('Escape')
 
+    // takım tablosunda sayıya basmak listeyi o takım + sütuna süzer (2026-12-12)
+    const cell = page.locator('[data-slot="cinv-team-cell"]').first()
+    await cell.click()
+    await expect(cell).toHaveAttribute('aria-pressed', 'true')
+    const teamSel = page.locator('[data-slot="cinv-list"] select#cinv-f-team')
+    await expect(teamSel).not.toHaveValue('')
+    expect(await overflowing(page, vp.width)).toEqual([])
+    await cell.click()
+    await expect(teamSel).toHaveValue('')
+
     // süzgeç sonrası da taşma yok (çip satırı)
     await page.locator('[data-slot="cinv-key-row"][data-key="EC_P256"]').click()
     await page.locator('[data-chip="bucket"]').waitFor()
