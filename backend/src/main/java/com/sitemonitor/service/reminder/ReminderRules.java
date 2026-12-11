@@ -422,7 +422,7 @@ public final class ReminderRules {
                                  Instant now) {
         if (date == null) return null;
         ZonedDateTime m = ZonedDateTime.of(date, parseTime(time, fallback), ZONE);
-        String key = key(m);
+        String key = key(m, time);
         Instant mi = m.toInstant();
         Instant floor = scheduledAt == null ? Instant.EPOCH : scheduledAt;
         if (now.isBefore(mi)) {
@@ -447,7 +447,7 @@ public final class ReminderRules {
         ZonedDateTime m = ZonedDateTime.of(date, parseTime(time, fallback), ZONE);
         Instant at = m.plusDays(ESCALATE_AFTER_DAYS).toInstant();
         if (now.isBefore(at) || (scheduledAt != null && at.isBefore(scheduledAt))) return null;
-        return new Moment(KIND_ESCALATE, "esc:" + key(m), at);
+        return new Moment(KIND_ESCALATE, "esc:" + key(m, time), at);
     }
 
     /** Geçerlilik sorusu: çapadan {@value #VALIDITY_DAYS} gün sonra gönderim saatinde. */
@@ -457,8 +457,18 @@ public final class ReminderRules {
         return now.isBefore(at) ? null : new Moment(KIND_VALIDITY, "val:" + anchor, at);
     }
 
-    private static String key(ZonedDateTime m) {
+    /**
+     * Talep başvurusunun bitiş parçası. Saatli kayıtta tarih + saat; SAATSİZ kayıtta yalnız tarih — genel gönderim saati
+     * ({@code send-time}) değişince aynı an yeni bir anahtarla İKİNCİ kez gönderilmesin (saat yalnız "ne zaman" kararıdır).
+     */
+    private static String key(ZonedDateTime m, String time) {
+        if (!validTime(time)) return m.toLocalDate().toString();
         return m.toLocalDate() + "T" + String.format(Locale.ROOT, "%02d:%02d", m.getHour(), m.getMinute());
+    }
+
+    /** "Hâlâ geçerli mi?" sorusu yalnız yıllık tekrarlı ya da tarihsiz hatırlatmalara sorulur. */
+    public static boolean validityApplies(String repeatUnit, LocalDate due) {
+        return due == null || REPEAT_YEAR.equals(repeatUnit);
     }
 
     /** Liste durumu: undated | upcoming | due_soon (≤ 7 gün) | due_today | overdue | done. */

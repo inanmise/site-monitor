@@ -157,6 +157,9 @@ public class ReminderNotifier {
         return closing || (scheduler != null && scheduler.sideJobsStopping());
     }
 
+    /** Tur imleci (yalnız adalet için, pod belleği): bir önceki tur sınıra takıldıysa kaldığı kimlik; 0 = baştan. */
+    volatile long cursor = 0;
+
     /** Bir tur (kilit çağıranda). Satırlar dar okunur; gönderimler tur başına sınırlı. */
     public TickResult tick(Instant now) {
         int unknown = sweepStale(now);
@@ -164,10 +167,16 @@ public class ReminderNotifier {
         int sent = 0, skipped = 0, failed = 0, muted = 0, sends = 0;
         boolean mute = muted();
         LocalTime st = service.sendTime();
-        long after = 0;
+        // Adil sırayla: tur önceki turun kaldığı kimlikten başlar, sona gelince BİR kez başa sarar — tur sınırı (satır /
+        // gönderim) dolduğunda kalan satırlar bir sonraki turda önce işlenir (20 000'i aşan envanterde açlık yok).
+        final long start = cursor;
+        long after = start;
+        boolean wrapped = start == 0;
+        boolean capped = false;
         int read = 0;
         outer:
-        while (read < MAX_ROWS_PER_TICK) {
+        while (true) {
+            if (read >= MAX_ROWS_PER_TICK) { capped = true; break; }
             if (stopping()) break;
             List<Object[]> rows;
             try {
@@ -176,15 +185,21 @@ public class ReminderNotifier {
                 log.warn("Hatırlatma adayları okunamadı — tur atlandı: {}", e.toString());
                 break;
             }
-            if (rows.isEmpty()) break;
+            if (rows.isEmpty()) {
+                if (wrapped) break;
+                wrapped = true; after = 0; continue;
+            }
             for (Object[] x : rows) {
+                long xid = ((Number) x[0]).longValue();
+                if (wrapped && start > 0 && xid > start) break outer;   // sarıldı, başlangıca varıldı
                 read++;
-                after = ((Number) x[0]).longValue();
+                after = xid;
                 List<Plan> plans = plansFor(x, st, now);
                 if (plans.isEmpty()) continue;
                 if (mute) { muted += plans.size(); continue; }   // bakım: talep YOK, bakım bitince gönderilir
                 for (Plan p : plans) {
-                    if (stopping() || sends >= MAX_SENDS_PER_TICK) break outer;
+                    if (stopping()) break outer;
+                    if (sends >= MAX_SENDS_PER_TICK) { capped = true; after = xid - 1; break outer; }
                     String status = claimAndSend(p, now);
                     if (status == null) continue;
                     sends++;
@@ -195,8 +210,12 @@ public class ReminderNotifier {
                     }
                 }
             }
-            if (rows.size() < PAGE) break;
+            if (rows.size() < PAGE) {
+                if (wrapped) break;
+                wrapped = true; after = 0;
+            }
         }
+        cursor = capped ? Math.max(0, after) : 0;
         if (!mute && !stopping()) failed += retryFailed(now);
         return new TickResult(sent, skipped, failed, unknown, muted);
     }
@@ -219,6 +238,7 @@ public class ReminderNotifier {
             ReminderRules.Moment e = ReminderRules.escalation(due, time, st, scheduled, now);
             if (e != null && !e.ref().equals(x[9])) out.add(new Plan(id, e, "esc"));
         }
+        if (!ReminderRules.validityApplies(x.length > 13 ? (String) x[13] : null, due)) return out;
         LocalDate anchor = ReminderRules.storedDate((String) x[11]);
         if (anchor == null && x[12] instanceof String c) {
             Instant ci = parse(c);
@@ -375,7 +395,9 @@ public class ReminderNotifier {
                     pr = Map.of();
                 }
                 int queued = pr.get("queued") instanceof Number q ? q.intValue() : 0;
-                pushOk = queued > 0;
+                // Aynı anahtarla satırı ZATEN olan kişi (yanıtı kaybolan önceki deneme) teslim sayılır — ikinci push yok.
+                boolean dup = pr.get("duplicate_usernames") instanceof java.util.Collection<?> dc && !dc.isEmpty();
+                pushOk = queued > 0 || dup;
                 pushStatus = pushOk ? "queued" : "skipped";
             } else if (wantPush) {
                 pushStatus = "off";
@@ -383,7 +405,10 @@ public class ReminderNotifier {
 
             String status = (pushOk || mailOk) ? (anyFail ? "PARTIAL" : "SENT") : (anyFail ? "FAILED" : "SKIPPED");
             String logStatus = mailStatus + (pushStatus == null ? "" : " · push: " + pushStatus);
-            saveLog(trigger, subject, recipientLabel(teamNotice, teamName, direct), recipientEmails(direct), logStatus, html, now);
+            // Kişisel hatırlatmanın içeriği (notlar, bağlantı, alt görevler) gönderim günlüğüne YAZILMAZ — yalnız sahibine ait;
+            // gövdesiz satır SMTP günlüğünden yeniden gönderilemez (NO_BODY).
+            saveLog(trigger, subject, recipientLabel(teamNotice, teamName, direct), recipientEmails(direct), logStatus,
+                    personal ? null : html, now);
             finish(row, claimedAt, status, mailStatus, pushStatus, now);
             return status;
         } catch (RuntimeException e) {

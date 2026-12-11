@@ -35,10 +35,10 @@ public interface ReminderRepository extends JpaRepository<Reminder, Long> {
     /**
      * Bildirim turunun adayları — dar satır, kimlik sırasıyla anahtar kümesi sayfası. Satır: {@code [Long id, String ownerType,
      * Long teamId, Long ownerUserId, String dueDate, String dueTime, String leadDays, String scheduledAt, String notifiedMain,
-     * String notifiedEsc, String notifiedVal, String validConfirmedAt, String createdAt]}.
+     * String notifiedEsc, String notifiedVal, String validConfirmedAt, String createdAt, String repeatUnit]}.
      */
     @Query("SELECT r.id, r.ownerType, r.teamId, r.ownerUserId, r.dueDate, r.dueTime, r.leadDays, r.scheduledAt, "
-            + "r.notifiedMain, r.notifiedEsc, r.notifiedVal, r.validConfirmedAt, r.createdAt "
+            + "r.notifiedMain, r.notifiedEsc, r.notifiedVal, r.validConfirmedAt, r.createdAt, r.repeatUnit "
             + "FROM Reminder r WHERE r.status = 'ACTIVE' AND r.id > :after ORDER BY r.id ASC")
     List<Object[]> findActiveRows(@Param("after") long after, Pageable page);
 
@@ -87,6 +87,15 @@ public interface ReminderRepository extends JpaRepository<Reminder, Long> {
     int moveTeam(@Param("from") Long from, @Param("to") Long to);
 
     /** Kullanıcı silinince sorumlu olduğu takım hatırlatmalarında sorumlu boşalır (bildirim takıma gider). */
+    /** Takım taşımada: verilen hatırlatmalardaki sorumlu kişileri (sırasız, sınırlı) — hedef takımda üyelik denetimi için. */
+    @Query("SELECT DISTINCT r.responsibleUserId FROM Reminder r WHERE r.id IN :ids AND r.responsibleUserId IS NOT NULL")
+    List<Long> responsiblesOf(@Param("ids") Collection<Long> ids);
+
+    @Modifying
+    @Transactional
+    @Query("UPDATE Reminder r SET r.responsibleUserId = NULL, r.version = r.version + 1 WHERE r.id IN :ids AND r.responsibleUserId = :userId")
+    int clearResponsibleIn(@Param("ids") Collection<Long> ids, @Param("userId") Long userId);
+
     @Modifying
     @Transactional
     @Query("UPDATE Reminder r SET r.responsibleUserId = NULL, r.version = r.version + 1 WHERE r.responsibleUserId = :userId")

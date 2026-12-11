@@ -5,6 +5,7 @@ import com.sitemonitor.service.AuditDetail;
 import com.sitemonitor.service.AuditService;
 import com.sitemonitor.service.PermissionService;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineVisibility;
+import com.sitemonitor.service.reminder.ReminderRules;
 import com.sitemonitor.service.reminder.ReminderService;
 import com.sitemonitor.service.reminder.ReminderService.Completion;
 import com.sitemonitor.service.reminder.ReminderService.ImageHead;
@@ -129,7 +130,7 @@ public class ReminderController {
     public ResponseEntity<Map<String, Object>> create(@RequestBody Map<String, Object> body, HttpSession session) {
         Map<String, Object> r = svc.create(viewer(session), body == null ? Map.of() : body);
         auditService.recordAction("REMINDER_CREATE", session, RESOURCE, String.valueOf(r.get("id")),
-                AuditDetail.of("title", r.get("title"), "owner_type", r.get("owner_type"), "team_id", r.get("team_id")), null);
+                AuditDetail.of("title", personalSafe(r, "title"), "owner_type", r.get("owner_type"), "team_id", r.get("team_id")), null);
         return OnCallRoutineController.ok(r);
     }
 
@@ -140,7 +141,7 @@ public class ReminderController {
         Map<String, Object> r = svc.update(viewer(session), id, b);
         List<String> keys = b.keySet().stream().filter(k -> !"version".equals(k)).sorted().toList();
         auditService.recordAction("REMINDER_UPDATE", session, RESOURCE, String.valueOf(id),
-                AuditDetail.of("title", r.get("title"), "fields", String.join(",", keys)), null);
+                AuditDetail.of("title", personalSafe(r, "title"), "fields", String.join(",", keys)), null);
         return OnCallRoutineController.ok(r);
     }
 
@@ -157,7 +158,7 @@ public class ReminderController {
                                                         HttpSession session) {
         Completion c = svc.complete(viewer(session), id, body == null ? Map.of() : body);
         auditService.recordAction("REMINDER_COMPLETE", session, RESOURCE, String.valueOf(id),
-                AuditDetail.of("title", c.reminder().get("title"), "target", c.previousDue(), "advanced", c.advanced(),
+                AuditDetail.of("title", personalSafe(c.reminder(), "title"), "target", c.previousDue(), "advanced", c.advanced(),
                         "next_due_date", c.nextDueDate()), null);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("reminder", c.reminder());
@@ -172,7 +173,7 @@ public class ReminderController {
                                                       HttpSession session) {
         Map<String, Object> r = svc.reopen(viewer(session), id, body == null ? Map.of() : body);
         auditService.recordAction("REMINDER_REOPEN", session, RESOURCE, String.valueOf(id),
-                AuditDetail.of("title", r.get("title")), null);
+                AuditDetail.of("title", personalSafe(r, "title")), null);
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("reminder", r);
         return OnCallRoutineController.ok(data);
@@ -285,7 +286,7 @@ public class ReminderController {
     public ResponseEntity<Map<String, Object>> createList(@RequestBody Map<String, Object> body, HttpSession session) {
         Map<String, Object> l = svc.createList(viewer(session), body == null ? Map.of() : body);
         auditService.recordAction("REMINDER_LIST_CREATE", session, RESOURCE_LIST, String.valueOf(l.get("id")),
-                AuditDetail.of("name", l.get("name"), "owner_type", l.get("owner_type"), "team_id", l.get("team_id")), null);
+                AuditDetail.of("name", personalSafe(l, "name"), "owner_type", l.get("owner_type"), "team_id", l.get("team_id")), null);
         return OnCallRoutineController.ok(l);
     }
 
@@ -294,7 +295,7 @@ public class ReminderController {
                                                           HttpSession session) {
         Map<String, Object> l = svc.updateList(viewer(session), id, body == null ? Map.of() : body);
         auditService.recordAction("REMINDER_LIST_UPDATE", session, RESOURCE_LIST, String.valueOf(id),
-                AuditDetail.of("name", l.get("name"), "color", l.get("color")), null);
+                AuditDetail.of("name", personalSafe(l, "name"), "color", l.get("color")), null);
         return OnCallRoutineController.ok(l);
     }
 
@@ -306,5 +307,14 @@ public class ReminderController {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("moved", moved);
         return OnCallRoutineController.ok(data);
+    }
+
+    /**
+     * Kişisel hatırlatma / liste içeriği yalnız sahibine aittir: denetim kaydına başlık ya da ad YAZILMAZ (denetçi ve genel
+     * yönetici denetim kaydını okur) — yalnız kimlik ve "(kişisel)" işareti.
+     */
+    static Object personalSafe(Map<String, Object> m, String key) {
+        if (m == null) return null;
+        return ReminderRules.OWNER_USER.equals(m.get("owner_type")) ? "(kişisel)" : m.get(key);
     }
 }

@@ -120,6 +120,21 @@ describe('form → gövde ve doğrulama', () => {
     expect(diffBody({ ...base, list_id: '9' }, base)).toEqual({ list_id: 9 })
     expect(diffBody({ ...base, lead_days: '30, 7' }, base)).toEqual({ lead_days: [30, 7] })
   })
+  it('saatsiz (yalnız gün) kayıt: due_date + due_time:null gider; saatli ↔ saatsiz geçişi gönderilir', () => {
+    const timeless = toForm(r({ due_date: '2026-12-20', due_time: null, due_at: '2026-12-20T06:00:00' }))
+    expect(timeless.all_day).toBe(true)
+    const b = formToBody({ ...timeless, title: 'Ödeme' })
+    expect(b).toMatchObject({ due_date: '2026-12-20', due_time: null })
+    expect(b).not.toHaveProperty('due_at')
+    // başka bir gün seçilince saatsiz kalır
+    expect(diffBody({ ...timeless, due_at: '2026-12-22T06:00:00' }, timeless)).toEqual({ due_date: '2026-12-22', due_time: null })
+    // saat eklenince saatli gövde
+    expect(diffBody({ ...timeless, all_day: false, due_at: '2026-12-20T11:30:00' }, timeless)).toEqual({ due_at: '2026-12-20T11:30:00' })
+    const timed = toForm(r({ due_date: '2026-12-20', due_time: '14:30', due_at: '2026-12-20T11:30:00' }))
+    expect(timed.all_day).toBe(false)
+    expect(diffBody({ ...timed, all_day: true }, timed)).toEqual({ due_date: '2026-12-20', due_time: null })
+    expect(toForm(null).all_day).toBe(false)
+  })
   it('istemci kuralları sunucunun anahtar adlarıyla döner', () => {
     const f = toForm(null)
     expect(validateForm({ ...f, title: '' }).title.key).toBe('rm.err.titleRequired')

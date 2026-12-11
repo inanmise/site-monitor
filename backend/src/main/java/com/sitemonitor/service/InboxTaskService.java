@@ -188,13 +188,15 @@ public class InboxTaskService {
         try {
             List<InboxService.Item> out = new ArrayList<>();
             java.time.LocalDate today = com.sitemonitor.service.reminder.ReminderRules.today(now);
+            java.time.LocalTime st = reminders.sendTime();
             for (com.sitemonitor.model.Reminder r : reminders.dueForPerson(ctx.userId(), ctx.memberTeamIds(), now, MAX_PER_KIND)) {
                 java.time.LocalDate d = com.sitemonitor.service.reminder.ReminderRules.storedDate(r.getDueDate());
                 if (d == null) continue;
                 boolean overdue = d.isBefore(today);
                 Map<String, Object> params = new LinkedHashMap<>();
                 params.put("rm_id", r.getId());
-                String at = r.getDueDate() + "T" + (r.getDueTime() == null ? "00:00" : r.getDueTime()) + ":00";
+                // Bitiş anı İstanbul saatiyle hesaplanır ve Z'li yazılır (saatsiz kayıtta genel gönderim saati).
+                String at = com.sitemonitor.service.reminder.ReminderRules.dueMoment(d, r.getDueTime(), st).toString();
                 out.add(new InboxService.Item("reminder:" + r.getId() + ":" + r.getDueDate(), "reminder_due",
                         overdue || r.isFlagged() ? "HIGH" : "WARNING", r.getTitle(), r.getDueDate(), at, "reminders", params));
             }
