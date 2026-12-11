@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-11T14:37:15Z",
+  "generatedAt": "2026-12-11T18:19:00Z",
   "repo": "inanmise/site-monitor",
-  "count": 910,
+  "count": 911,
   "releases": [
+    {
+      "version": "20.250.0",
+      "tag": "v20.250.0",
+      "releasedAt": "2026-12-11T18:18:53Z",
+      "commit": "2a5545b841c12167d66a4af3e067d6a8340001f3",
+      "prevVersion": "20.249.1",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "2a5545b8",
+          "subject": "beni hatırla her kullanımda 7 gün uzar (en çok 30 gün)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.249.1",
       "tag": "v20.249.1",
