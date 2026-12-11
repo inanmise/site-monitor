@@ -1,9 +1,58 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-11T10:53:40Z",
+  "generatedAt": "2026-12-11T13:20:06Z",
   "repo": "inanmise/site-monitor",
-  "count": 908,
+  "count": 909,
   "releases": [
+    {
+      "version": "20.249.0",
+      "tag": "v20.249.0",
+      "releasedAt": "2026-12-11T13:19:59Z",
+      "commit": "8e773b3ee5571efdc5e2e3e20044414c70908d7b",
+      "prevVersion": "20.248.1",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 1
+      },
+      "changes": [
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "8e773b3e",
+          "subject": "hatırlatma görselleri bileşen testi (kapsam tabanı)"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "92210b18",
+          "subject": "hatırlatmalar CI kapıları — işlem bayrakları finally içinde, bayat talep planı testi"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "a390b750",
+          "subject": "hatırlatmalar bağımsız hata avı düzeltmeleri"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "f0298e00",
+          "subject": "Hatırlatmalar — takım ve kişisel tarihli hatırlatmalar, ön uyarı + yükseltme bildirimleri"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.248.1",
       "tag": "v20.248.1",
