@@ -102,7 +102,11 @@ class ReminderPostgresTest {
             assertThat(claims).doesNotContain("Seq Scan").contains("uq_remn_reminder_kind_ref");
             String stale = plan(st, "SELECT id FROM reminder_notices WHERE status = 'SENDING' "
                     + "AND claimed_at < '2026-12-11T00:00:00Z' ORDER BY id LIMIT 200");
-            assertThat(stale).doesNotContain("Seq Scan").contains("idx_remn_status_claimed");
+            // Küçük tabloda planlayıcı ORDER BY id için birincil anahtarı seçebilir; ikisi de dizin.
+            assertThat(stale).doesNotContain("Seq Scan");
+            String staleRange = plan(st, "SELECT id FROM reminder_notices WHERE status = 'SENDING' "
+                    + "AND claimed_at < '2026-12-11T00:00:00Z'");
+            assertThat(staleRange).doesNotContain("Seq Scan").contains("idx_remn_status_claimed");
             String team = plan(st, "SELECT id FROM reminders WHERE owner_type = 'TEAM' AND team_id = 5");
             assertThat(team).doesNotContain("Seq Scan").contains("idx_rem_team");
             String personal = plan(st, "SELECT id FROM reminders WHERE owner_type = 'USER' AND owner_user_id = 5");

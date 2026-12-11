@@ -68,15 +68,14 @@ export default function ListDialog({ open, list = null, data, defaults = null, o
         const body = { version: list.version }
         if (name !== list.name) body.name = name
         if (form.color !== list.color) body.color = form.color
-        if (Object.keys(body).length === 1) { setBusy(false); onClose(); return }
+        if (Object.keys(body).length === 1) { onClose(); return }
         res = await api.reminders.updateList(list.id, body)
       } else {
         res = await api.reminders.createList({
           owner_type: form.owner_type, ...(form.owner_type === 'TEAM' ? { team_id: Number(form.team_id) } : {}), name, color: form.color,
         })
       }
-    } catch { res = { success: false, status: 0, code: 'NETWORK_ERROR' } }
-    setBusy(false)
+    } catch { res = { success: false, status: 0, code: 'NETWORK_ERROR' } } finally { setBusy(false) }
     if (res === null) return
     if (res?.success) {
       toast.success(editing ? t('rm.toast.listSaved') : t('rm.toast.listCreated'))
@@ -102,8 +101,7 @@ export default function ListDialog({ open, list = null, data, defaults = null, o
     if (!yes) return
     setBusy(true)
     let res
-    try { res = await api.reminders.deleteList(list.id) } catch { res = { success: false, status: 0 } }
-    setBusy(false)
+    try { res = await api.reminders.deleteList(list.id) } catch { res = { success: false, status: 0 } } finally { setBusy(false) }
     if (res === null) return
     if (res?.success) {
       const moved = Number(res?.data?.moved) || 0
