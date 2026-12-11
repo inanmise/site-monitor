@@ -218,9 +218,19 @@ class PageResourceFullSiteScanTest {
         throw new AssertionError("tarama bitmedi");
     }
 
-    long startFull(long monitorId, int maxPages, Long resumeFrom) {
-        PageResourceScanService.Start st = svc.start(monitor(monitorId), "u:" + userSeq.incrementAndGet(), "Ayşe",
-                new PageResourceScanService.SiteOptions(maxPages, true, resumeFrom));
+    long startFull(long monitorId, int maxPages, Long resumeFrom) throws InterruptedException {
+        // Önceki taramanın satırı DONE olduktan sonra iş parçacığı tam site yuvasını
+        // birkaç milisaniye daha tutabilir (yuva, sonuç yazıldıktan sonra bırakılır);
+        // FULL_BUSY gelirse kısa aralıklarla, en çok 10 sn yeniden dene.
+        long until = System.currentTimeMillis() + 10_000;
+        PageResourceScanService.Start st;
+        while (true) {
+            st = svc.start(monitor(monitorId), "u:" + userSeq.incrementAndGet(), "Ayşe",
+                    new PageResourceScanService.SiteOptions(maxPages, true, resumeFrom));
+            if (st.outcome() != PageResourceScanService.Outcome.FULL_BUSY
+                    || System.currentTimeMillis() >= until) break;
+            Thread.sleep(50);
+        }
         assertThat(st.outcome()).isEqualTo(PageResourceScanService.Outcome.STARTED);
         return ((Number) st.scan().get("id")).longValue();
     }

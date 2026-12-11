@@ -60,9 +60,10 @@ export default function PqcPage() {
     const my = ++seq.current
     setRefreshing(true)
     let res
-    try { res = await api.pqc.overview({ scope: sc, fresh }) } catch { res = { success: false, status: 0 } }
+    try { res = await api.pqc.overview({ scope: sc, fresh }) } catch { res = { success: false, status: 0 } } finally {
+      if (my === seq.current) setRefreshing(false)
+    }
     if (my !== seq.current) return
-    setRefreshing(false)
     if (res === null) return
     if (res?.success && res.data && res.data.levels) {
       setData(res.data)
