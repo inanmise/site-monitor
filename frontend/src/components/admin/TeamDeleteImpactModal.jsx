@@ -29,11 +29,23 @@ const SECTIONS = ['domains', 'ug_domains', 'monitors', 'users', 'contacts', 'gro
 // için taşınınca DURAKLATILANLAR (hedef takımın bütün izlemelerini kapsardı — gözden geçirilip yeniden etkinleştirilir)
 const MOVED_KEYS = ['domains', 'ug_domains', 'monitors', 'users', 'contacts', 'groups', 'te_channels', 'te_templates', 'maintenance_windows',
   'dbq_connections', 'dbq_templates', 'alert_forwards', 'alert_forwards_paused', 'alert_forwards_removed', 'team_guides',
-  'team_guides_kept', 'open_alerts']
+  'team_guides_kept', 'reminders', 'reminder_lists', 'open_alerts']
 /** Alarm iletimi sayısı (2026-11-05): sunucu sayı ya da `{count}` gönderebilir; okunamayan / eksik → 0 (satır çizilmez). */
 const fwdCount = (v) => {
   const n = Number(v != null && typeof v === 'object' ? v.count : v)
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0
+}
+
+/**
+ * Hatırlatma sayıları (2026-12-11): sunucu `{team|reminders|count, lists}` gönderir; sayı olmayan / eksik alan 0. Toplam 0 ise
+ * satır çizilmez.
+ */
+export function reminderCounts(v) {
+  const num = (x) => { const n = Number(x); return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0 }
+  const o = v != null && typeof v === 'object' ? v : {}
+  const items = num(o.reminders ?? o.team ?? o.count ?? o.items)
+  const lists = num(o.lists)
+  return { items, lists, total: items + lists }
 }
 
 /** Etki önizlemesindeki kılavuz aileleri → çevrilmiş adlar (örnek listeden fazlası "+N"). */
@@ -137,6 +149,14 @@ export default function TeamDeleteImpactModal({ team, teams = [], onClose, onDel
             <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="team-impact-guides">
               {t(empty ? 'team.impactGuidesDeleted' : 'team.impactGuidesMoved', fwdCount(impact.team_guides),
                 guideFamilies(impact.team_guides, t))}
+            </p>
+          )}
+          {/* Hatırlatmalar (2026-12-11) — silmeyi ENGELLEMEZ, yalnız bilgi: takımın hatırlatmaları ve listeleri "Taşı" ile hedef
+              takıma geçer, takım silinirse silinir. Sayı alanı eski sunucuda yoktur → satır yok. */}
+          {reminderCounts(impact.reminders).total > 0 && (
+            <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="team-impact-reminders">
+              {t(empty ? 'team.impactRemindersDeleted' : 'team.impactRemindersMoved',
+                reminderCounts(impact.reminders).items, reminderCounts(impact.reminders).lists)}
             </p>
           )}
           {/* Alarm iletimi (2026-11-05) — silmeyi ENGELLEMEZ, yalnız bilgi: takımın kendi iletimleri "Taşı" ile hedef takıma

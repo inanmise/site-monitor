@@ -240,6 +240,14 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
     @Query("SELECT u.id, u.username, u.displayName, u.email, u.active, u.pushOptOut, u.pushLang FROM AppUser u WHERE u.id IN :ids")
     List<Object[]> findOnCallReminderRows(@Param("ids") Collection<Long> ids);
 
+    /** Hatırlatmalar (2026-12-11): verilen kişilerin birincil takımı — {@code [Long id, Long teamId]}. Boş koleksiyonla çağrılmaz. */
+    @Query("SELECT u.id, u.teamId FROM AppUser u WHERE u.id IN :ids")
+    List<Object[]> findPrimaryTeamsOf(@Param("ids") Collection<Long> ids);
+
+    /** Hatırlatmalar: verilen kişilerin ek takım üyelikleri — {@code [Long id, Long teamId]}. Boş koleksiyonla çağrılmaz. */
+    @Query("SELECT u.id, tid FROM AppUser u JOIN u.teamIds tid WHERE u.id IN :ids")
+    List<Object[]> findTeamPairsOf(@Param("ids") Collection<Long> ids);
+
     /**
      * Kullanıcı etkinliği ({@code /api/admin/system/user-activity}, Sistem Sağlığı 30 sn'de bir okur) — 2026-11-17 perf:
      * {@code findAll()} her kullanıcının fotoğrafını yüklüyordu; yalnız VAR MI bayrağı gerekir ({@code has_photo},

@@ -149,6 +149,14 @@ public class UserService {
         this.onCallRoutines = s;
     }
 
+    /** Hatırlatmalar (2026-12-11): kişisel hatırlatmalar silinir, sorumluluklar boşalır — silme onaylandıktan sonra. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.reminder.ReminderService reminderService;
+
+    void setReminderService(com.sitemonitor.service.reminder.ReminderService s) {
+        this.reminderService = s;
+    }
+
     /**
      * Pasifleştirme anında kullanıcının TÜM hatırlanan girişleri silinir (2026-10-02, kullanıcı kararı). Alan enjeksiyonu
      * + isteğe bağlı: yapıcıyla kurulan birim testleri aynen çalışır (yokken yalnız bu silme atlanır — interceptor pasif
@@ -1741,6 +1749,7 @@ public class UserService {
         if (teamSources != null) teamSources.forgetUser(id);   // üyelik kaynak izleri öksüz kalmasın
         if (alertForwards != null) alertForwards.removeUser(id);   // alarm iletimlerinin seçilen üye listelerinden çıkar
         if (onCallRoutines != null) onCallRoutines.deleteUser(id);   // nöbet rutini devralmaları (işlem sonrası, kendi işleminde)
+        if (reminderService != null) reminderService.deleteUser(id);   // kişisel hatırlatmalar + sorumluluk (işlem sonrası)
         // Alıcı süzgeci işlem SONRASI boşaltılır: AdminController.deleteUser → forgetUserCaches (commit'ten sonra; işlem
         // içinde boşaltılsa yarışan bir yükleme commit öncesi durumu saklayabilirdi).
         return new DeleteImpact(leaders, managed, subs, deactivated);

@@ -385,6 +385,13 @@ public class AppSettingsService {
         if (com.sitemonitor.service.adsync.UserLifecycleSettings.isKey(s.key())) {
             com.sitemonitor.service.adsync.UserLifecycleSettings.validate(s.key(), val);
         }
+        // Hatırlatmalar (2026-12-11): gönderim saati HH:mm.
+        if (com.sitemonitor.service.reminder.ReminderService.KEY_SEND_TIME.equals(s.key()) && val != null && !val.isBlank()
+                && !com.sitemonitor.service.reminder.ReminderRules.validTime(val)) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("reminders_send_time",
+                    com.sitemonitor.util.Msg.t("Gönderim saati SS:dd biçiminde olmalı (ör. 09:00).",
+                            "The send time must be HH:mm (e.g. 09:00)."));
+        }
         // Nöbet rutinleri görünürlüğü (2026-11-26): takım kimlikleri CSV.
         if (com.sitemonitor.service.oncallroutine.OnCallRoutineVisibility.isTeamIdsKey(s.key())) {
             com.sitemonitor.service.oncallroutine.OnCallRoutineVisibility.validate(s.key(), val);

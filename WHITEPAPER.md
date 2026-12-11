@@ -1869,6 +1869,23 @@ Ağ üzerinden okunamayan sertifikalar — uygulama sunucusundaki bir JKS deposu
 | Kapalıysa | Özellik kapatıldığında (`PUBLIC_CHECK_ENABLED=false`) `/check` sayfası açılmaz, giriş sayfasındaki kart ve komut paleti girdisi görünmez |
 | Yönetici ayarları | Ayarlar → Genel: bilgi şeridinin ve "Proxy üzerinden dene" seçeneğinin gösterilip gösterilmeyeceği. İç adreslerin (RFC 1918 / ULA / CGNAT) denetlenip denetlenemeyeceği `PUBLIC_CHECK_ALLOW_INTERNAL` ile belirlenir (varsayılan açık); sayfa internetten erişilebilir olacaksa kapatılmalıdır |
 
+### 14.42 Hatırlatmalar
+
+Hatırlatmalar ekranı (`?tab=reminders`, menüde Raporlar altında) takımın ya da kişinin kendi işleri için tarihli yapılacaklar listesidir: sözleşme yenileme, lisans bitişi, yıllık denetim, ödeme günü gibi izleme ile ilgisi olmayan ama kaçmaması gereken işler. Görünüm telefonda tek sütun, geniş ekranda kart ızgarasıdır; her kart listesinin rengini üst kenarında taşır.
+
+| Öğe | İçerik |
+|---|---|
+| Sahiplik | Bir hatırlatma ya takımındır (takımın yazma yetkisi olan üyeleri görür ve düzenler) ya da kişiseldir (yalnız siz görürsünüz). Takım hatırlatmasında bir sorumlu kişi seçilebilir; takımdan ayrılan ya da pasife alınan sorumlu kartta adıyla birlikte uyarı olarak görünür |
+| Görünümler | Üstteki kutucuklar süzer: Bugün (bugün ve geciken), Zamanlanmış (tarihli), Tümü, Acil (bayraklı), Tamamlanmış. Etkin kutucuğa yeniden basmak Tümü'ne döner. Kart ve takvim görünümü arasında geçilir; tarihsiz hatırlatmalar takvimde yer almaz |
+| Listeler ve etiketler | Hatırlatmalar renkli listelere ayrılır; liste formdan "Yeni liste" ile anında açılabilir. Silinen listenin hatırlatmaları silinmez, listesiz kalır. Etiketler (en çok 20) ve arama ile süzülür |
+| Tarih ve yineleme | Tarih isteğe bağlıdır; saat girilirse o saatte, girilmezse günün başında dolar. Yazarak girilebilir ("yarın 10:00", "15.03.2027"), hazır seçenekler ileri tarihleri önerir. Yineleme yok / her N ayda / her N yılda bir; yinelenen bir hatırlatma tamamlanınca bir sonraki tarihe ilerler |
+| Ön uyarı ve kanallar | Ön uyarı günleri (ör. 30, 7, 1 gün önce) ve hatırlatma başına e-posta / push anahtarları vardır. Bildirimler Ayarlar → Genel → Hatırlatmalar'daki gönderim saatinde (varsayılan 09:00, İstanbul) gider; günü gelen ve geciken hatırlatmalar Bildirim kutusunun Görevlerim sekmesinde de görünür |
+| Alt görevler, görseller, not | En çok 50 alt görev işaretlenebilir (hepsi bitse de hatırlatma kendiliğinden tamamlanmaz). Not, bağlantı (yeni sekmede açılır) ve görsel eklenir; görsel dosyadan, ekrandan ya da panodan (Ctrl / ⌘+V) eklenir. Görseller ilk kayıttan sonra eklenebilir |
+| Tamamlama | Karttaki yuvarlak düğme ya da e-postadaki "Tamamlandı" bağlantısı onay penceresini açar; isteğe bağlı bir not yazılır. Yanlışlıkla tamamlanan tek seferlik hatırlatma "Yeniden aç" ile geri alınır. Geçmiş tamamlamalar düzenleme penceresinde listelenir |
+| Geçerlilik sorusu | Sistem bir hatırlatmanın hâlâ geçerli olup olmadığını sorduğunda kartta soru ve e-posta görünür: "Geçerli" derseniz hatırlatma sürer, "Kaldır" derseniz silinir (onay sorulur) |
+| Takvim dosyası | Tek bir hatırlatma ya da süzülmüş liste .ics dosyası olarak indirilir ve Outlook / Google Takvim'e eklenebilir |
+| Eşzamanlı düzenleme | Başka biri hatırlatmayı siz düzenlerken kaydettiyse pencere kimin ne zaman kaydettiğini söyler; son hâli yükleyip yeniden düzenlersiniz, yazdığınız üzerine yazılmaz |
+
 ---
 
 ## 15. Operasyonel Prosedürler

@@ -160,6 +160,15 @@ public class TeamAdminService {
     void setOncallRoutines(com.sitemonitor.service.oncallroutine.OnCallRoutineService s) { this.oncallRoutines = s; }
 
     /**
+     * Hatırlatmalar (2026-12-11): etki önizlemesinde BİLGİ (engel değil); "Taşı" takım hatırlatmalarını + listelerini hedefe
+     * taşır, takım silinirse birlikte silinir. Alan enjeksiyonu: yokken bölüm atlanır.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.reminder.ReminderService reminderService;
+
+    void setReminderService(com.sitemonitor.service.reminder.ReminderService s) { this.reminderService = s; }
+
+    /**
      * Takım adresi yalnız pasif hesaplara mı ait (2026-11-13 hata taraması, kapsam panosu): gönderim süzgeci böyle adresi
      * düşürür — takım adresi "var" diye ulaşım yeşil görünmesin. Alan enjeksiyonu: yokken alan {@code null} (bilinmiyor).
      */
@@ -346,6 +355,14 @@ public class TeamAdminService {
                 out.put("oncall_routine", oncallRoutines.impact(teamId));
             } catch (RuntimeException e) {
                 org.slf4j.LoggerFactory.getLogger(TeamAdminService.class).warn("Takımın nöbet rutini sayılamadı: {}", e.toString());
+            }
+        }
+        // Hatırlatmalar (2026-12-11): BİLGİ (engel değil) — taşınır ya da takımla silinir.
+        if (reminderService != null) {
+            try {
+                out.put("reminders", reminderService.impact(teamId));
+            } catch (RuntimeException e) {
+                org.slf4j.LoggerFactory.getLogger(TeamAdminService.class).warn("Takımın hatırlatmaları sayılamadı: {}", e.toString());
             }
         }
         // Takım kılavuzları (İ3 inceleme #11): BİLGİ (engel değil) — "Taşı" hedefe taşır, takım silinirse silinir. Aile
@@ -576,6 +593,12 @@ public class TeamAdminService {
         // Alarm iletimi (2026-11-05): sahibi olduğu iletimler hedefe geçer; GELEN iletimler, hedefe giden (taşınınca kendi
         // kendine iletim olurdu) ve hedefte zaten olan iletimler silinir — aynı işlemde. 2026-11-06: kapsamı tüm izlemeler /
         // seçilen türler olan etkin iletimler duraklatılarak taşınır (kapsam hedef takımın izlemelerine genişlerdi).
+        // Hatırlatmalar (2026-12-11): takım hatırlatmaları + listeleri aynı işlemde hedefe geçer (aynı adlı liste yeniden adlanır).
+        if (reminderService != null) {
+            Map<String, Object> rm = reminderService.moveTeam(from, to);
+            moved.put("reminders", ((Number) rm.get("reminders")).intValue());
+            moved.put("reminder_lists", ((Number) rm.get("lists")).intValue());
+        }
         if (alertForwards != null) {
             com.sitemonitor.service.forward.AlertForwardService.Moved fw = alertForwards.moveTeam(from, to);
             moved.put("alert_forwards", fw.moved());

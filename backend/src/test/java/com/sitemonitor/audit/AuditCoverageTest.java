@@ -152,6 +152,8 @@ class AuditCoverageTest {
         String routine = "her değişiklik alanın kendi geçmişine (oncall_routine_events) kim / ne zaman ile yazılır ve "
                 + "sayfada gösterilir; denetim kaydına her tik gürültü olur. Günü tamamla / yeniden aç, şablon, ayar, "
                 + "devralma, devir onayı, sorun silme ve olay bağı denetlenir.";
+        EXEMPT.put("ReminderController#toggleSubtask", "Hatırlatma alt görev işareti: sık, düşük önemli tik (nöbet "
+                + "rutini görev işareti gibi) — hatırlatmadaki her değişiklik REMINDER_UPDATE, tamamlama REMINDER_COMPLETE ile denetlenir.");
         EXEMPT.put("OnCallRoutineController#setItemState", "Nöbet rutini görev işareti: " + routine);
         EXEMPT.put("OnCallRoutineController#bulkItemState", "Nöbet rutini toplu işaret (bölümü tamamla / geri al): " + routine);
         EXEMPT.put("OnCallRoutineController#saveItemNote", "Nöbet rutini görev notu: " + routine);

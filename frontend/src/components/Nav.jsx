@@ -15,7 +15,7 @@ import {
   ScrollText, Logs, UserCheck, Fingerprint, FilePenLine,
   Settings2, Building2, HeartPulse, KeyRound, Database, MessageSquareWarning,
   LifeBuoy, Search, Users, Radar, CloudLightning, SignalHigh, ClipboardCheck, Presentation, FileWarning,
-  RadioTower, Earth, AppWindow, DatabaseZap, ListTodo, Timer
+  RadioTower, Earth, AppWindow, DatabaseZap, ListTodo, Timer, AlarmClock
 } from 'lucide-react'
 import IssueReportModal from './IssueReportModal.jsx'
 import ModalShell from './ui/ModalShell.jsx'
@@ -178,6 +178,8 @@ function Nav({ activeTab, onTabChange, username, teamName, myTeams = [], systemR
         { id: 'channelreports',   Icon: FileWarning,     labelKey: 'nav.channelReports',  show: permScope?.channel_reports !== false },
         // Nöbet Rutinleri (2026-11-26): takımın nöbet kontrol listesi; rozet = nöbetçisi olduğum takımlarda bekleyen zorunlu görev
         { id: 'oncallroutines',   Icon: ListTodo,        labelKey: 'nav.oncallRoutines',  show: routinesVisible, badge: routineBadge },
+        // Hatırlatmalar (2026-12-11): takım ve kişisel hatırlatmalar (bitiş tarihi, tekrar, öncü gün) — `reminders.read` izni
+        { id: 'reminders',        Icon: AlarmClock,      labelKey: 'nav.reminders',       show: canView('reminders.read') },
       ],
     },
     {

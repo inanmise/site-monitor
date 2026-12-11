@@ -48,7 +48,8 @@ public class InboxTaskService {
     private static final DateTimeFormatter ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
 
     /** Görev türleri — kalıcı adlar (istemci {@code inboxModel.TASK_KINDS} ile aynı). */
-    public static final List<String> KINDS = List.of("approval_pending", "action_overdue", "oncall_upcoming", "forward_received");
+    public static final List<String> KINDS = List.of("approval_pending", "action_overdue", "oncall_upcoming", "forward_received",
+            "reminder_due");
 
     private final JdbcTemplate jdbc;
 
@@ -58,6 +59,9 @@ public class InboxTaskService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private OnCallService oncall;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.reminder.ReminderService reminders;
+
     public InboxTaskService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
@@ -65,6 +69,7 @@ public class InboxTaskService {
     /** Test kancası. */
     void setApprovals(TechErrorApprovalService a) { this.approvals = a; }
     void setOncall(OnCallService o) { this.oncall = o; }
+    void setReminders(com.sitemonitor.service.reminder.ReminderService r) { this.reminders = r; }
 
     /**
      * Kişi bağlamı. {@code memberTeamIds}: kişinin üye olduğu takımlar (birincil + ek). Bayraklar oturumdaki izinlerdir:
@@ -74,7 +79,14 @@ public class InboxTaskService {
      * (bağlantı ancak o zaman verilir); {@code seesAllAlerts}: 7/24 konsolu / global görüntüleyici.
      */
     public record Context(Long userId, Collection<Long> memberTeamIds, boolean approvals, boolean actions, boolean oncall,
-                          boolean forwards, java.util.function.Predicate<Long> canReadAlertTeam, boolean seesAllAlerts) {
+                          boolean forwards, java.util.function.Predicate<Long> canReadAlertTeam, boolean seesAllAlerts,
+                          boolean reminders) {
+        /** Hatırlatmalar öncesi biçim (2026-12-11) — hatırlatma görevi istenmez. */
+        public Context(Long userId, Collection<Long> memberTeamIds, boolean approvals, boolean actions, boolean oncall,
+                       boolean forwards, java.util.function.Predicate<Long> canReadAlertTeam, boolean seesAllAlerts) {
+            this(userId, memberTeamIds, approvals, actions, oncall, forwards, canReadAlertTeam, seesAllAlerts, false);
+        }
+
         public Context {
             memberTeamIds = memberTeamIds == null ? List.of() : List.copyOf(new LinkedHashSet<>(
                     memberTeamIds.stream().filter(java.util.Objects::nonNull).toList()));
@@ -107,6 +119,7 @@ public class InboxTaskService {
         if (ctx.approvals()) out.addAll(approvalItems(ctx, failed));
         if (ctx.actions()) out.addAll(actionItems(ctx, failed));
         if (ctx.oncall()) out.addAll(oncallItems(ctx, now, failed));
+        if (ctx.reminders()) out.addAll(reminderItems(ctx, now, failed));
         return new Outcome(out, failed);
     }
 
@@ -161,6 +174,35 @@ public class InboxTaskService {
             return TechErrorVisibilityService.visible(teamId);
         } catch (RuntimeException e) {
             return false;
+        }
+    }
+
+    // ── Bana düşen hatırlatmalar (2026-12-11) ───────────────────────────────────────────────────────────
+
+    /**
+     * 7 gün içinde biten ya da geciken etkin hatırlatmalar: kişisel (sahibi) ya da üyesi olduğu takımda sorumlusu kişi /
+     * sorumlusuz. Seviye: geciken HIGH, bugün / yakın WARNING (bayraklı her zaman HIGH). Bağlantı hatırlatmayı açar.
+     */
+    List<InboxService.Item> reminderItems(Context ctx, Instant now, List<String> failed) {
+        if (reminders == null) return List.of();
+        try {
+            List<InboxService.Item> out = new ArrayList<>();
+            java.time.LocalDate today = com.sitemonitor.service.reminder.ReminderRules.today(now);
+            for (com.sitemonitor.model.Reminder r : reminders.dueForPerson(ctx.userId(), ctx.memberTeamIds(), now, MAX_PER_KIND)) {
+                java.time.LocalDate d = com.sitemonitor.service.reminder.ReminderRules.storedDate(r.getDueDate());
+                if (d == null) continue;
+                boolean overdue = d.isBefore(today);
+                Map<String, Object> params = new LinkedHashMap<>();
+                params.put("rm_id", r.getId());
+                String at = r.getDueDate() + "T" + (r.getDueTime() == null ? "00:00" : r.getDueTime()) + ":00";
+                out.add(new InboxService.Item("reminder:" + r.getId() + ":" + r.getDueDate(), "reminder_due",
+                        overdue || r.isFlagged() ? "HIGH" : "WARNING", r.getTitle(), r.getDueDate(), at, "reminders", params));
+            }
+            return out;
+        } catch (Exception e) {
+            log.debug("inbox görevleri: hatırlatmalar düştü: {}", e.toString());
+            failed.add("reminder_due");
+            return List.of();
         }
     }
 

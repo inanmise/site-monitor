@@ -147,6 +147,12 @@ public final class PermissionCatalog {
         r("oncall_routines.read",   "reports", VIEW),
         r("oncall_routines.work",   "reports", EDIT),
         r("oncall_routines.manage", "reports", EDIT),
+        // Hatırlatmalar (2026-12-11): takım + kişisel hatırlatmalar. read = sayfayı görmek; manage = oluştur / düzenle /
+        // tamamla / sil / liste yönetimi. İzin GEREKLİ ama YETMEZ: takım hatırlatması takımın KENDİ kapsamını ister
+        // (üye / yönetici / genel yönetici; paylaşım ve 7/24 açmaz), kişisel hatırlatma yalnız sahibine. Varsayılan
+        // TEAM_ADMIN ve USER ikisi, AUDIT yalnız okur, ADMIN hepsi.
+        r("reminders.read",   "reports", VIEW),
+        r("reminders.manage", "reports", EDIT),
 
         // ── Olay & Hata Geçmişi (SRE incident ledger) — kendi grubu (reports'tan ayrı) ──
         r("incidents.view",   "incidents", VIEW),
@@ -279,6 +285,7 @@ public final class PermissionCatalog {
             "tech_error_reports.read", "tech_error_reports.crud",   // kanal teknik hata raporu (2026-10-13)
             "tech_error_reports.approve",                              // PO onayı (2026-10-17; uç PO rolünü ayrıca doğrular)
             "oncall_routines.read", "oncall_routines.work", "oncall_routines.manage",   // nöbet rutinleri (2026-11-26)
+            "reminders.read", "reminders.manage",                                       // hatırlatmalar (2026-12-11)
             "incidents.view", "incidents.manage", "incidents.delete",
             "maintenance.view", "maintenance.manage", "maintenance.delete",
             "diagnostics.history",
@@ -357,6 +364,8 @@ public final class PermissionCatalog {
             "tech_error_reports.approve",                              // PO onayı (2026-10-17; uç PO rolünü ayrıca doğrular)
             // Nöbet rutinleri (2026-11-26, kullanıcı kararı): üyeler rutini işaretler VE şablonu düzenler (uç ÜYELİK doğrular)
             "oncall_routines.read", "oncall_routines.work", "oncall_routines.manage",
+            // Hatırlatmalar (2026-12-11): üye kendi takımının ve kendi kişisel hatırlatmalarını yönetir
+            "reminders.read", "reminders.manage",
             // Olay geçmişi: USER kendi takımı için olay girer/düzenler (incidents.manage);
             // silme yetkisi (incidents.delete) yalnız TEAM_ADMIN/ADMIN'de
             "incidents.view", "incidents.manage",

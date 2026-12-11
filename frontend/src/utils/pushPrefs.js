@@ -85,6 +85,8 @@ export const PUSH_TYPE_ALIASES = {
   maintenance: 'maintenance',
   // Titreşim freninin saatlik özeti (İ2 §14, 2026-12-03 inceleme): takıma giden özet push'u (tür FLAP_DIGEST — fırtına değil)
   flap_digest: 'flap_digest',
+  // Hatırlatmalar (2026-12-11): hatırlatma push'ları (tür REMINDER)
+  reminder: 'reminder',
 }
 
 /**

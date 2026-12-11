@@ -86,7 +86,8 @@ const TRIGGERS = ['OPEN', 'ESCALATION', 'RE_ALERT', 'RESOLVE', 'RESEND', 'WEAK_A
   'TECH_ERROR_SEND_FAILED', 'TLS_GRADE_DROP', 'CERT_INTERMEDIATE_EXPIRY', 'ONCALL_WEEKLY', 'ONCALL_START', 'ACK_EXPIRED', 'ACK',
   'ONCALL_ROUTINE_DONE', 'ONCALL_ROUTINE_REMINDER', 'ONCALL_ROUTINE_HANDOVER', 'ONCALL_ROUTINE_SHARE',
   'ONCALL_ROUTINE_SHARE_REMINDER', 'ONCALL_ROUTINE_PROBLEM_RESOLVED', 'ONCALL_ROUTINE_PROBLEM_REPLY',
-  'ONCALL_ROUTINE_PROBLEM_ASSIGNED', 'FLAP_DIGEST', 'UNREACHED_NET', 'MAINTENANCE_VERIFY']   // 2026-12-03 (İ2): titreşim özeti, kimseye ulaşmayan alarm ağı, bakım sonu doğrulaması · 2026-12-02: Kişiye bildir · 2026-11-26: Nöbet Rutinleri · 20.165.1: TLS notu düşüş bildirimi (UIA-C4); 2026-10-04; 2026-10-17: teknik hata raporu hatırlatması; 2026-10-18: onay / karar / gönderim push'ları   // WEAK_ALGO: rapor 'takıma bildir' (2026-09-12); WEEKLY_REPORT: onay → takıma (2026-09-13)
+  'ONCALL_ROUTINE_PROBLEM_ASSIGNED', 'FLAP_DIGEST', 'UNREACHED_NET', 'MAINTENANCE_VERIFY',
+  'REMINDER_PRE', 'REMINDER_DUE', 'REMINDER_OVERDUE', 'REMINDER_ESCALATION', 'REMINDER_VALIDITY']   // 2026-12-11: Hatırlatmalar   // 2026-12-03 (İ2): titreşim özeti, kimseye ulaşmayan alarm ağı, bakım sonu doğrulaması · 2026-12-02: Kişiye bildir · 2026-11-26: Nöbet Rutinleri · 20.165.1: TLS notu düşüş bildirimi (UIA-C4); 2026-10-04; 2026-10-17: teknik hata raporu hatırlatması; 2026-10-18: onay / karar / gönderim push'ları   // WEAK_ALGO: rapor 'takıma bildir' (2026-09-12); WEEKLY_REPORT: onay → takıma (2026-09-13)
 
 /** İzleme tipleri — ikonlar Nav/ChangeKindCards ile AYNI: kullanıcı yeni görsel dil öğrenmez. */
 const TYPES = [
