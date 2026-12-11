@@ -185,7 +185,7 @@ class CertificateServiceTlsGradeTest {
     }
 
     @Test
-    @DisplayName("CSV: tls_grade sütunu; varsayılan sütun sırası değişmedi (yeni sütun sonda)")
+    @DisplayName("CSV: tls_grade sütunu; varsayılan sütun sırası değişmedi (yeni sütunlar sonda)")
     void csvColumn() {
         String csv = service.exportCsv(new CertListQuery(1, 50, "domain", "asc", "", "", "", "", "", false, null, "", "", "", "B"),
                 null, List.of("domain", "tls_grade", "tls_grade_reasons"));
@@ -193,6 +193,64 @@ class CertificateServiceTlsGradeTest {
         String all = service.exportCsv(new CertListQuery(1, 50, "domain", "asc", "", "", "", "", "", false, null, "", "", "", ""),
                 null, List.of());
         String header = all.lines().findFirst().orElseThrow();
-        assertThat(header).startsWith("domain,issuer,subject").endsWith("error,tls_grade,tls_grade_reasons");
+        assertThat(header).startsWith("domain,issuer,subject").endsWith("error,tls_grade,tls_grade_reasons,pqc_level,pqc_reasons");
+    }
+    private LatestCheck lc(String domain) {
+        return latest.stream().filter(c -> c.getDomain().equals(domain)).findFirst().orElseThrow();
+    }
+
+    @Test
+    @DisplayName("Kuantum (paket C): satır seviyesi + nedenleri; virgüllü süzgeç, facet (sıfırlar dahil, kendi boyutu hariç), sıralama, CSV")
+    @SuppressWarnings("unchecked")
+    void pqcLevelFilterFacetSortCsv() {
+        // aplus: zincir Chrome'a bağlı P-256 CA → CRITICAL
+        lc("aplus.example.com").setChromeP256Ca("AFFECTED");
+        lc("aplus.example.com").setPqKeyExchange("SUPPORTED");
+        lc("aplus.example.com").setTls13Supported(true);
+        // tls10: TLS 1.3 yok → RISK
+        lc("tls10.example.com").setChromeP256Ca("OK");
+        lc("tls10.example.com").setTls13Supported(false);
+        // expired: hazır, yaprak RSA → READY
+        lc("expired.example.com").setChromeP256Ca("OK");
+        lc("expired.example.com").setPqKeyExchange("SUPPORTED");
+        lc("expired.example.com").setTls13Supported(true);
+        lc("expired.example.com").setPublicKeyAlgorithm("RSA");
+        lc("expired.example.com").setPublicKeySize(2048);
+        // pending: ölçülmedi → UNKNOWN (asla hazır sayılmaz)
+        // upload-key: yüklenen sertifika, özel PKI → NOT_APPLICABLE
+        lc("upload-key").setVia("upload");
+        lc("upload-key").setChromeP256Ca("PRIVATE");
+
+        List<CertificateDto> rows = service.getAllLatest();
+        java.util.function.Function<String, CertificateDto> row = d -> rows.stream().filter(r -> r.getDomain().equals(d)).findFirst().orElseThrow();
+        assertThat(row.apply("aplus.example.com").getPqcLevel()).isEqualTo("CRITICAL");
+        assertThat(row.apply("aplus.example.com").getPqcReasons()).containsExactly("CHROME_P256_CA", "LEAF_P256");
+        assertThat(row.apply("tls10.example.com").getPqcLevel()).isEqualTo("RISK");
+        assertThat(row.apply("expired.example.com").getPqcLevel()).isEqualTo("READY");
+        assertThat(row.apply("expired.example.com").getPqcReasons()).as("nedensiz satırda alan yok").isNull();
+        assertThat(row.apply("pending.example.com").getPqcLevel()).isEqualTo("UNKNOWN");
+        assertThat(row.apply("upload-key").getPqcLevel()).isEqualTo("NOT_APPLICABLE");
+
+        Map<String, Object> res = service.getPaginated(new CertListQuery(1, 50, "domain", "asc", "", "", "", "", "", false,
+                null, "", "", "", "", "critical, risk ,bogus"), null);
+        assertThat((List<CertificateDto>) res.get("data")).extracting(CertificateDto::getDomain)
+                .containsExactly("aplus.example.com", "tls10.example.com");
+        Map<String, Integer> pqc = (Map<String, Integer>) ((Map<String, Object>) res.get("facets")).get("pqc");
+        assertThat(pqc.keySet()).containsExactly("CRITICAL", "RISK", "PARTIAL", "READY", "UNKNOWN", "NOT_APPLICABLE");
+        assertThat(pqc).containsEntry("CRITICAL", 1).containsEntry("RISK", 1).containsEntry("PARTIAL", 0)
+                .containsEntry("READY", 1).containsEntry("UNKNOWN", 1).containsEntry("NOT_APPLICABLE", 1);
+
+        Map<String, Object> bogus = service.getPaginated(new CertListQuery(1, 50, "domain", "asc", "", "", "", "", "", false,
+                null, "", "", "", "", "bogus"), null);
+        assertThat((List<CertificateDto>) bogus.get("data")).as("tanınmayan değer = süzgeç yok").hasSize(5);
+
+        Map<String, Object> sorted = service.getPaginated(new CertListQuery(1, 50, "pqc", "asc", "", "", "", "", "", false,
+                null, "", "", "", "", ""), null);
+        assertThat((List<CertificateDto>) sorted.get("data")).extracting(CertificateDto::getDomain)
+                .containsExactly("aplus.example.com", "tls10.example.com", "expired.example.com", "pending.example.com", "upload-key");
+
+        String csv = service.exportCsv(new CertListQuery(1, 50, "domain", "asc", "", "", "", "", "", false, null, "", "", "", "",
+                "CRITICAL"), null, List.of("domain", "pqc_level", "pqc_reasons"));
+        assertThat(csv).contains("aplus.example.com,CRITICAL,CHROME_P256_CA|LEAF_P256").doesNotContain("tls10.example.com");
     }
 }

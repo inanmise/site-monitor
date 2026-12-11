@@ -464,6 +464,13 @@ public class CertificateDto {
         dto.secure = dto.securityFlags.isEmpty();
         // Son bilinen bitiş (S1 madde 1) — yalnız hatalı satırda; kalan gün OKUMA anında hesaplanır.
         dto.applyLastKnown(c);
+        // Kuantum geçişi hazırlığı (2026-12-11, paket C): kart etiketi ve süzgeç için yalnız seviye + nedenler
+        // (ham PQ alanları listeyi şişirmesin diye yalnız /history yolunda). Yüklenen sertifikada KEX ölçülemez.
+        com.sitemonitor.service.crypto.PqcReadiness.Result pqc = com.sitemonitor.service.crypto.PqcReadiness.evaluate(
+                c.getChromeP256Ca(), c.getPqKeyExchange(), c.getTls13Supported(), c.getPublicKeyAlgorithm(),
+                c.getPublicKeySize(), com.sitemonitor.service.CertificateHealthRules.VIA_UPLOAD.equals(c.getVia()));
+        dto.pqcLevel = pqc.level();
+        dto.pqcReasons = pqc.reasons().isEmpty() ? null : pqc.reasons();
         return dto;
     }
 

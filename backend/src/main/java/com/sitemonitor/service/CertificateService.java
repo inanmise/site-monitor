@@ -952,12 +952,18 @@ public class CertificateService {
         java.util.function.Predicate<CertificateDto> byTrust = c -> CertTrustVerdict.matches(c, q.filterTrust());
         // TLS notu sütunu süzgeci (2026-10-10): satırın gösterdiği not; "none" = notsuz (elle yüklenen / veri yok)
         java.util.function.Predicate<CertificateDto> byGrade = c -> matchesGrade(c, q.filterGrade());
+        // Kuantum geçişi seviyesi süzgeci (2026-12-11): virgüllü seviye listesi; satır seviyesiz (eski DTO) → eşleşmez
+        java.util.Set<String> pqcWanted = java.util.Arrays.stream(q.filterPqc().split(","))
+                .map(x -> x.trim().toUpperCase(java.util.Locale.ROOT))
+                .filter(com.sitemonitor.service.crypto.PqcReadiness.LEVELS::contains)
+                .collect(Collectors.toSet());
+        java.util.function.Predicate<CertificateDto> byPqc = c -> pqcWanted.isEmpty() || pqcWanted.contains(c.getPqcLevel());
 
         // Boyut adı → süzgeç; facet sayımında o boyut dışarıda bırakılır
         Map<String, java.util.function.Predicate<CertificateDto>> dims = new LinkedHashMap<>();
         dims.put("text", byText); dims.put("status", byStatus); dims.put("window", byWindow); dims.put("team", byTeam);
         dims.put("insecure", byInsecure); dims.put("tier", byTier); dims.put("port", byPort); dims.put("fp", byFp);
-        dims.put("trust", byTrust); dims.put("grade", byGrade);
+        dims.put("trust", byTrust); dims.put("grade", byGrade); dims.put("pqc", byPqc);
         java.util.function.Function<String, List<CertificateDto>> allBut = skip -> all.stream()
                 .filter(c -> dims.entrySet().stream().allMatch(e -> e.getKey().equals(skip) || e.getValue().test(c)))
                 .collect(Collectors.toList());
@@ -1014,6 +1020,13 @@ public class CertificateService {
             grades.merge(com.sitemonitor.service.tlsgrade.TlsGradeRules.isGrade(g) ? g : GRADE_NONE, 1, Integer::sum);
         }
 
+        // Kuantum geçişi seviyesi facet'i (2026-12-11): LEVELS sırası, sıfırlar dahil
+        Map<String, Integer> pqc = new LinkedHashMap<>();
+        for (String lv : com.sitemonitor.service.crypto.PqcReadiness.LEVELS) pqc.put(lv, 0);
+        for (CertificateDto c : allBut.apply("pqc")) {
+            if (c.getPqcLevel() != null) pqc.merge(c.getPqcLevel(), 1, Integer::sum);
+        }
+
         Map<String, Object> facets = new LinkedHashMap<>();
         facets.put("levels", levels);
         facets.put("windows", windows);
@@ -1024,6 +1037,7 @@ public class CertificateService {
         facets.put("nonstd_port", nonstd);
         facets.put("trust", trust);
         facets.put("grades", grades);
+        facets.put("pqc", pqc);
         facets.put("all", all.size());
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -1118,8 +1132,16 @@ public class CertificateService {
             case "intermediate" -> Comparator.comparingInt(c -> c.getIntermediateDaysRemaining() == null ? 999999 : c.getIntermediateDaysRemaining());
             case "tls_grade" -> Comparator.comparingInt(CertificateService::gradeOrder)
                     .thenComparing(c -> c.getDomain().toLowerCase());
+            case "pqc" -> Comparator.comparingInt((CertificateDto c) -> pqcOrder(c.getPqcLevel()))
+                    .thenComparing(c -> c.getDomain().toLowerCase());
             default -> Comparator.comparing(c -> c.getDomain().toLowerCase());
         };
+    }
+
+    /** Kuantum seviyesi sıralama anahtarı: kötüden iyiye (LEVELS sırası), seviyesiz en sonda. */
+    static int pqcOrder(String level) {
+        int i = level == null ? -1 : com.sitemonitor.service.crypto.PqcReadiness.LEVELS.indexOf(level);
+        return i < 0 ? 99 : i;
     }
 
     /**
@@ -1131,7 +1153,7 @@ public class CertificateService {
         Map<String, Object> res = getPaginated(
                 new com.sitemonitor.dto.CertListQuery(1, 5000, q.sortBy(), q.sortDir(), q.filterDomain(), q.filterIssuer(),
                         q.filterStatus(), q.filterTeam(), q.filterWindow(), q.filterInsecure(), q.filterTier(), q.filterPort(), q.filterFp(),
-                        q.filterTrust(), q.filterGrade()),
+                        q.filterTrust(), q.filterGrade(), q.filterPqc()),
                 teamIds);
         @SuppressWarnings("unchecked")
         List<CertificateDto> rows = (List<CertificateDto>) res.get("data");
@@ -1182,6 +1204,8 @@ public class CertificateService {
         // TLS notu (2026-10-10) — sona eklendi: varsayılan sütun sırası (cols boş) değişmesin
         m.put("tls_grade", r -> r.c().getTlsGrade() == null ? "" : r.c().getTlsGrade());
         m.put("tls_grade_reasons", r -> r.c().getTlsGradeReasons() == null ? "" : String.join("|", r.c().getTlsGradeReasons()));
+        m.put("pqc_level", r -> r.c().getPqcLevel() == null ? "" : r.c().getPqcLevel());
+        m.put("pqc_reasons", r -> r.c().getPqcReasons() == null ? "" : String.join("|", r.c().getPqcReasons()));
         CSV_COLUMNS = Collections.unmodifiableMap(m);
     }
 
