@@ -78,9 +78,13 @@ describe('HelpTip', () => {
 
     // Metni seçmek için baloncuğa basmak kapatmamalı.
     press(pop)
+    await tick()
     expect(screen.queryByRole('tooltip')).toBeTruthy()
 
+    // Radix DismissableLayer 1.2.3: güvenilmeyen (betikle üretilmiş, isTrusted=false) bir click'te
+    // dış basış kapanışını bir mikro göreve erteler; gerçek tarayıcı tıklamasında kapanış aynı anda olur.
     press(document.body)
+    await tick()
     expect(screen.queryByRole('tooltip')).toBeNull()
     expect(screen.getByRole('button').getAttribute('aria-expanded')).toBe('false')
   })
