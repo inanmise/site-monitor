@@ -467,7 +467,8 @@ public class CertificateHealthService {
 
     /**
      * Chrome 15 Mart 2027 P-256 CA kuralı ({@code ChromeP256CaRule}). Etkilenen zincir tarihten önce WARN, sonra FAIL
-     * (Chrome tam sayfa uyarı gösterir); ölçülmemiş (eski kayıt) UNKNOWN — sayıma girmez.
+     * (Chrome tam sayfa uyarı gösterir); özel PKI (Chrome Root Store'da olmayan kök) NA; ölçülmemiş (eski kayıt) UNKNOWN —
+     * sayıma girmez.
      */
     private HealthRow chromeP256Row(LatestCheck lc) {
         return chromeP256Row(lc.getChromeP256Ca(), lc.getChromeP256CaSubjects(), java.time.Instant.now());
@@ -485,6 +486,10 @@ public class CertificateHealthService {
         }
         if (com.sitemonitor.service.crypto.ChromeP256CaRule.OK.equals(s)) {
             return new HealthRow("chromeP256", GROUP_CERTIFICATE, Status.OK, "p256NotAffected", List.of(day), "none", List.of(), ev);
+        }
+        if (com.sitemonitor.service.crypto.ChromeP256CaRule.PRIVATE.equals(s)) {
+            // Özel PKI (2026-12-11 güncellemesi): kural yalnız Chrome Root Store köklerine uygulanır.
+            return new HealthRow("chromeP256", GROUP_CERTIFICATE, Status.NA, "p256PrivatePki", List.of(day), "none", List.of(), ev);
         }
         return new HealthRow("chromeP256", GROUP_CERTIFICATE, Status.UNKNOWN, "unverified", List.of(), "runCheck", List.of(), ev);
     }

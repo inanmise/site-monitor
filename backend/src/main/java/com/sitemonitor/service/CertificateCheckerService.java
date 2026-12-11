@@ -74,7 +74,7 @@ public class CertificateCheckerService {
     private String tlsMode;
 
     /** Kuantum sonrası hibrit anahtar değişimi sondası ({@link com.sitemonitor.service.crypto.PqKeyExchangeProbe}).
-     *  Tam (hafif olmayan) ve doğrudan (proxy'siz) kontrolde koşar; false = hiç koşmaz, alan boş kalır. */
+     *  Tam (hafif olmayan) kontrolde koşar — vekil yolunda CONNECT tüneliyle; false = hiç koşmaz, alan boş kalır. */
     @Value("${site.monitor.check.pq-probe.enabled:true}")
     private boolean pqProbeEnabled = true;
 
@@ -482,12 +482,19 @@ public class CertificateCheckerService {
                 // Kuantum sonrası hibrit anahtar değişimi: ana el sıkışması "browser" kipinde TLS 1.2'ye zorlandığı ve
                 // JSSE X25519MLKEM768 sunamadığı için AYRI ham bir TLS 1.3 sondası. Ana kontrolün ulaştığı IP'ye gider.
                 // Chrome 15 Mart 2027: zinciri ECDSA P-256 anahtarlı bir CA'ya çıkan sertifikaya güvenilmeyecek
-                // (tam sayfa uyarı). Sunulan CA sertifikaları + JDK güven deposundan bulunan kök değerlendirilir.
+                // (tam sayfa uyarı) — YALNIZ Chrome Root Store köküne zincirlenenler; kurum içi PKI PRIVATE olur.
                 com.sitemonitor.service.crypto.ChromeP256CaRule.Result p256 =
-                        com.sitemonitor.service.crypto.ChromeP256CaRule.evaluate(peerCerts);
+                        com.sitemonitor.service.crypto.ChromeP256CaRule.evaluate(peerCerts, corporateAnchors());
                 result.put("chrome_p256_ca", p256.status());
                 if (!p256.subjects().isEmpty()) result.put("chrome_p256_ca_subjects", p256.subjects());
-                result.put("pq_key_exchange", pqKeyExchange(opts.lightweight() || useProxy, route.get("peer_ip"), domain, port, timeoutSec));
+                if (p256.link() != null) result.put("chrome_p256_ca_link", p256.link());
+                com.sitemonitor.service.crypto.PqKeyExchangeProbe.Detail pq =
+                        pqKeyExchangeDetail(opts.lightweight(), useProxy, route.get("peer_ip"), domain, port, timeoutSec);
+                if (pq != null) {
+                    result.put("pq_key_exchange", pq.result().name());
+                    if (pq.tls13() != null) result.put("tls13_supported", pq.tls13());
+                    if (pq.group() != null) result.put("pq_kex_group", pq.group());
+                }
 
                 String revocation = "UNKNOWN";
                 if (opts.lightweight()) {
@@ -660,12 +667,34 @@ public class CertificateCheckerService {
      *  Direct: peer = chosen target IP; proxy: peer = proxy IP (layered
      *  SSLSocket delegates to the underlying raw socket). Network admins use
      *  this to trace "from source_ip:port to peer_ip:port" through firewalls. */
-    /** PQ sondasının hükmü; koşmuyorsa (kapalı, hafif kontrol, proxy yolu) null. Hata fırlatmaz. */
-    String pqKeyExchange(boolean skip, Object peerIp, String domain, int port, int timeoutSec) {
+    /**
+     * Ayrıntılı PQ sondası (2026-12-11): doğrudan yolda ana kontrolün ulaştığı IP'ye, vekil yolunda aynı vekil
+     * üzerinden {@code CONNECT} tüneliyle (SSL denetimi yapan bir vekil tüneli sonlandırırsa sonuç vekilin el sıkışması
+     * olur — bu durumda da "sunucunun" değil yolun gördüğü yazılır). Koşmuyorsa null. Hata fırlatmaz.
+     */
+    com.sitemonitor.service.crypto.PqKeyExchangeProbe.Detail pqKeyExchangeDetail(boolean skip, boolean viaProxy,
+            Object peerIp, String domain, int port, int timeoutSec) {
         if (!pqProbeEnabled || skip) return null;
         int timeoutMs = Math.max(1_000, Math.min(PQ_PROBE_MAX_TIMEOUT_MS, timeoutSec * 1000));
-        String host = peerIp instanceof String s && !s.isBlank() ? s : domain;
-        return com.sitemonitor.service.crypto.PqKeyExchangeProbe.probe(host, domain, port, timeoutMs).name();
+        try {
+            if (viaProxy) {
+                if (proxySettings == null || !proxySettings.enabled()) return null;
+                return com.sitemonitor.service.crypto.PqKeyExchangeProbe.probeDetailed(
+                        (to, onSocket) -> proxySettings.openConnectTunnel(domain, port, to, onSocket), domain, timeoutMs);
+            }
+            String host = peerIp instanceof String s && !s.isBlank() ? s : domain;
+            return com.sitemonitor.service.crypto.PqKeyExchangeProbe.probeDetailed(host, domain, port, timeoutMs);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private java.util.List<java.security.cert.X509Certificate> corporateAnchors() {
+        try {
+            return trustEvaluator == null ? java.util.List.of() : trustEvaluator.corporateAnchors();
+        } catch (RuntimeException e) {
+            return java.util.List.of();
+        }
     }
 
     private void captureRoute(Map<String, Object> route, Socket socket) {

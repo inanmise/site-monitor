@@ -91,7 +91,7 @@ class PqKeyExchangeProbeTest {
             CompletableFuture<Void> server = CompletableFuture.runAsync(() -> {
                 try (Socket s = ss.accept()) {
                     InputStream in = s.getInputStream();
-                    in.readNBytes(5);                            // ClientHello kaydının başı yeter
+                    drainClientHello(in);                        // okunmamış veriyle kapatmak RST'ye yol açar
                     OutputStream out = s.getOutputStream();
                     out.write(reply);
                     out.flush();
@@ -108,7 +108,99 @@ class PqKeyExchangeProbeTest {
         assertEquals(Result.UNKNOWN, PqKeyExchangeProbe.probe("127.0.0.1", "example.test", closed, 1000));
     }
 
+    @Test
+    @DisplayName("Ayrıntı: SUPPORTED → tls13 + X25519MLKEM768; HRR P-384 → NOT_SUPPORTED + P-384; TLS 1.2 → tls13 false")
+    void detail() {
+        PqKeyExchangeProbe.Detail ok = PqKeyExchangeProbe.classifyDetailed(body(serverHello(false, 0x0304, 0x11EC)));
+        assertEquals(Result.SUPPORTED, ok.result());
+        assertEquals(Boolean.TRUE, ok.tls13());
+        assertEquals("X25519MLKEM768", ok.group());
+        PqKeyExchangeProbe.Detail hrr = PqKeyExchangeProbe.classifyDetailed(body(serverHello(true, 0x0304, 0x0018)));
+        assertEquals(Result.NOT_SUPPORTED, hrr.result());
+        assertEquals("P-384", hrr.group());
+        PqKeyExchangeProbe.Detail t12 = PqKeyExchangeProbe.classifyDetailed(body(serverHello(false, -1, -1)));
+        assertEquals(Boolean.FALSE, t12.tls13());
+        assertEquals(null, t12.group());
+        PqKeyExchangeProbe.Detail none = PqKeyExchangeProbe.classifyDetailed(null);
+        assertEquals(Result.UNKNOWN, none.result());
+        assertEquals(null, none.tls13());
+        assertEquals("0x1234", PqKeyExchangeProbe.groupName(0x1234));
+    }
+
+    @Test
+    @DisplayName("ClientHello TLS 1.2 ECDHE takımları, secp384r1 ve ec_point_formats taşır")
+    void clientHelloOffersTls12() {
+        String hex = hex(PqKeyExchangeProbe.clientHello("example.test", PqKeyExchangeProbe.keyShare()));
+        assertTrue(hex.contains("c02b"), "ECDHE-ECDSA-AES128-GCM");
+        assertTrue(hex.contains("c02f"), "ECDHE-RSA-AES128-GCM");
+        assertTrue(hex.contains("11ec001d00170018"), "supported_groups sırası");
+        assertTrue(hex.contains("000b00020100"), "ec_point_formats");
+    }
+
+    @Test
+    @DisplayName("Açıcı ile (vekil tüneli yerine): sahte sunucu → ayrıntılı SUPPORTED")
+    void viaOpener() throws Exception {
+        byte[] reply = record(0x16, serverHello(false, 0x0304, 0x11EC));
+        try (ServerSocket ss = new ServerSocket(0)) {
+            CompletableFuture<Void> server = CompletableFuture.runAsync(() -> {
+                try (Socket s = ss.accept()) {
+                    drainClientHello(s.getInputStream());
+                    s.getOutputStream().write(reply);
+                    s.getOutputStream().flush();
+                } catch (Exception ignored) {
+                }
+            });
+            int port = ss.getLocalPort();
+            PqKeyExchangeProbe.Detail d = PqKeyExchangeProbe.probeDetailed((to, onSocket) -> {
+                Socket s = new Socket();
+                onSocket.accept(s);
+                s.connect(new java.net.InetSocketAddress("127.0.0.1", port), to);
+                return s;
+            }, "example.test", 3000);
+            assertEquals(Result.SUPPORTED, d.result());
+            assertEquals(Boolean.TRUE, d.tls13());
+            server.get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    @DisplayName("Damlatan sunucu toplam süre bekçisiyle kesilir (≤ 2 × timeout) → UNKNOWN")
+    void dripServerIsCut() throws Exception {
+        try (ServerSocket ss = new ServerSocket(0)) {
+            CompletableFuture<Void> server = CompletableFuture.runAsync(() -> {
+                try (Socket s = ss.accept()) {
+                    s.getInputStream().readNBytes(5);
+                    OutputStream out = s.getOutputStream();
+                    // geçerli kayıt başlığı, sonra her 150 ms'de 1 bayt (her okuma soTimeout'u yeniler)
+                    out.write(new byte[] {0x16, 3, 3, 0x40, 0x00});
+                    out.flush();
+                    for (int i = 0; i < 200; i++) {
+                        Thread.sleep(150);
+                        out.write(0);
+                        out.flush();
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+            long t0 = System.nanoTime();
+            assertEquals(Result.UNKNOWN, PqKeyExchangeProbe.probe("127.0.0.1", "example.test", ss.getLocalPort(), 500));
+            long ms = (System.nanoTime() - t0) / 1_000_000;
+            assertTrue(ms < 3_000, "bekçi keser: " + ms + " ms");
+            server.cancel(true);
+        }
+    }
+
     // ── yardımcılar ──────────────────────────────────────────────────
+
+    /** El sıkışma başlığı (tür + 3 bayt uzunluk) olmadan gövde. */
+    private static byte[] body(byte[] hs) {
+        return java.util.Arrays.copyOfRange(hs, 4, hs.length);
+    }
+
+    private static void drainClientHello(InputStream in) throws java.io.IOException {
+        byte[] h = in.readNBytes(5);
+        if (h.length == 5) in.readNBytes(((h[3] & 0xFF) << 8) | (h[4] & 0xFF));
+    }
 
     private static Result run(byte[] serverBytes) throws Exception {
         return PqKeyExchangeProbe.exchange(new ByteArrayInputStream(serverBytes), new ByteArrayOutputStream(), "example.test");

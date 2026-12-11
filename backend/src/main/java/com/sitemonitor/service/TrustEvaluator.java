@@ -289,6 +289,14 @@ public class TrustEvaluator {
         return new Anchors(system, acceptedIssuers(currentExtraTm()), !system.isEmpty());
     }
 
+    /**
+     * Yalnız kurumsal CA paketi kökleri (2026-12-11, Chrome P-256 kuralı): "bilinen ama Chrome Root Store'da olmayan
+     * kök" = özel PKI kararı için. Sistem deposunu kopyalamaz (her kontrolde ucuz); okunamazsa boş.
+     */
+    public List<X509Certificate> corporateAnchors() {
+        return acceptedIssuers(currentExtraTm());
+    }
+
     private static List<X509Certificate> acceptedIssuers(X509TrustManager tm) {
         if (tm == null) return List.of();
         try {

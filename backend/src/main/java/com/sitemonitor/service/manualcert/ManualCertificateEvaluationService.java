@@ -200,6 +200,18 @@ public class ManualCertificateEvaluationService {
 
         ManualCertificateChains.Trust trust = ManualCertificateChains.trust(trustEvaluator, leaf, new ArrayList<>(issuers));
         r.put("trust_status", trust.status());
+        // Chrome 15 Mart 2027 P-256 CA kuralı (2026-12-11): yüklenen zincirde de aynı hüküm — kök Chrome Root Store'da
+        // değilse PRIVATE (özel PKI), yalnız yaprak yüklendiyse kök adı ve imzasıyla katalogdan / güven deposundan bulunur.
+        try {
+            com.sitemonitor.service.crypto.ChromeP256CaRule.Result p256 =
+                    com.sitemonitor.service.crypto.ChromeP256CaRule.evaluateChain(chain,
+                            trustEvaluator == null ? List.of() : trustEvaluator.corporateAnchors());
+            r.put("chrome_p256_ca", p256.status());
+            if (!p256.subjects().isEmpty()) r.put("chrome_p256_ca_subjects", p256.subjects());
+            if (p256.link() != null) r.put("chrome_p256_ca_link", p256.link());
+        } catch (RuntimeException e) {
+            log.debug("Chrome P-256 kuralı yüklenen zincirde uygulanamadı ({}): {}", domain, e.getMessage());
+        }
 
         r.put("deployment_status", "UNKNOWN");
         r.put("resolved_ip", null);

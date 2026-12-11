@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-11T18:19:00Z",
+  "generatedAt": "2026-12-11T19:05:22Z",
   "repo": "inanmise/site-monitor",
-  "count": 911,
+  "count": 912,
   "releases": [
+    {
+      "version": "20.251.0",
+      "tag": "v20.251.0",
+      "releasedAt": "2026-12-11T19:05:13Z",
+      "commit": "7ed908c7b6cf021bdb66b4a46fd393e94bd79baf",
+      "prevVersion": "20.250.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "7ed908c7",
+          "subject": "geçmiş yanıtı latest_checks'i en çok bir kez okur (kuantum seviyesi + son bilinen bitiş)"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "29860303",
+          "subject": "kuantum geçişi paket A — doğru ölçüm (Chrome Root Store, özel PKI, TLS 1.3 + grup, vekil sondası)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.250.0",
       "tag": "v20.250.0",

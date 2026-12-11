@@ -257,4 +257,27 @@ describe('Chrome 15 Mart 2027 P-256 CA satırı (chrome_p256_ca)', () => {
     expect(rowOf(buildSslGroups({ ...healthyPreview, chrome_p256_ca: 'UNKNOWN' }, before), 'chromeP256').status).toBe(ST.UNKNOWN)
     expect(rowOf(buildSslGroups(healthyPreview, before), 'chromeP256')).toBeUndefined()
   })
+
+  it('PRIVATE (özel PKI) bilgi satırıdır — sayıma ve hükme girmez', () => {
+    const g = buildSslGroups({ ...healthyPreview, chrome_p256_ca: 'PRIVATE' }, before)
+    expect(rowOf(g, 'chromeP256')).toMatchObject({ status: ST.INFO, textKey: 'sslv.chromeP256.private' })
+    const base = buildVerdict(buildSslGroups(healthyPreview, before))
+    expect(buildVerdict(g)).toMatchObject({ tone: base.tone, total: base.total, passed: base.passed })
+  })
+
+  it('yüklenen sertifikada da zincir satırı görünür (alan varsa)', () => {
+    const up = { ...healthyPreview, via: 'upload', chrome_p256_ca: 'AFFECTED', chrome_p256_ca_subjects: ['CN=WE2'] }
+    expect(rowOf(buildSslGroups(up, before), 'chromeP256').status).toBe(ST.WARN)
+  })
+})
+
+describe('PQ satırı — TLS 1.3 ve seçilen grup (2026-12-11)', () => {
+  it('TLS 1.3 yoksa ayrı metin; değer seçilen grup', () => {
+    const r = rowOf(buildSslGroups({ ...healthyPreview, pq_key_exchange: 'NOT_SUPPORTED', tls13_supported: false }), 'pqkex')
+    expect(r).toMatchObject({ status: ST.WARN, textKey: 'sslv.pqkex.noTls13', value: null })
+    const x = rowOf(buildSslGroups({ ...healthyPreview, pq_key_exchange: 'NOT_SUPPORTED', tls13_supported: true, pq_kex_group: 'X25519' }), 'pqkex')
+    expect(x).toMatchObject({ textKey: 'sslv.pqkex.warn', value: 'X25519' })
+    const ok = rowOf(buildSslGroups({ ...healthyPreview, pq_key_exchange: 'SUPPORTED', pq_kex_group: 'X25519MLKEM768' }), 'pqkex')
+    expect(ok.value).toBe('X25519MLKEM768')
+  })
 })

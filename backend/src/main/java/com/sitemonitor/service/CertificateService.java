@@ -131,6 +131,9 @@ public class CertificateService {
             check.setPqKeyExchange(textOrNull(result.get("pq_key_exchange")));
             check.setChromeP256Ca(textOrNull(result.get("chrome_p256_ca")));
             check.setChromeP256CaSubjects(joinLines(result.get("chrome_p256_ca_subjects")));
+            check.setChromeP256CaLink(textOrNull(result.get("chrome_p256_ca_link")));
+            check.setTls13Supported(result.get("tls13_supported") instanceof Boolean b ? b : null);
+            check.setPqKexGroup(textOrNull(result.get("pq_kex_group")));
             check.setSignatureAlgorithm((String) result.get("signature_algorithm"));
             check.setPublicKeyAlgorithm((String) result.get("public_key_algorithm"));
             check.setPublicKeySize(toInt(result.get("public_key_size")));
@@ -202,6 +205,9 @@ public class CertificateService {
             latest.setPqKeyExchange(textOrNull(result.get("pq_key_exchange")));
             latest.setChromeP256Ca(textOrNull(result.get("chrome_p256_ca")));
             latest.setChromeP256CaSubjects(joinLines(result.get("chrome_p256_ca_subjects")));
+            latest.setChromeP256CaLink(textOrNull(result.get("chrome_p256_ca_link")));
+            latest.setTls13Supported(result.get("tls13_supported") instanceof Boolean b ? b : null);
+            latest.setPqKexGroup(textOrNull(result.get("pq_kex_group")));
             // TOFU pin: ilk görüşte sabitle, değiştiği anda yenisini sabitle ve değişimi kaydet.
             // SAN listesi ayrıca geçilir: pin, sunulan sertifikanın bu host için KABUL EDİLEBİLİR
             // olmasına bağlı (aşağıya bakın) ve hüküm SAN + trust_status'tan çıkıyor.
@@ -1277,15 +1283,23 @@ public class CertificateService {
         List<CertificateDto> out = checkRepo.findTopByDomainOrderByCheckedAtDesc(domain, limit).stream()
                 .map(this::toDtoFromCheck)
                 .collect(Collectors.toList());
-        // Son bilinen bitiş (S1 inceleme M1): sertifika penceresi SSL sekmesini bu yanıtın İLK satırından çizer; geçmiş satırı
-        // last_ok_* taşımaz. En yeni satır hatalıysa latest_checks TEK okumayla — elle yüklenen sertifikada (via=upload) yok.
-        if (!out.isEmpty() && "error".equals(out.get(0).getStatus())) {
+        // latest_checks EN ÇOK BİR kez okunur (geçmiş yanıtı başına tek PK okuması): elle sertifikanın kuantum seviyesi
+        // (yüklenen sertifikada anahtar değişimi ölçülemez → yalnız zincir) ve son bilinen bitiş (S1 inceleme M1: sertifika
+        // penceresi SSL sekmesini bu yanıtın İLK satırından çizer; en yeni satır hatalıysa — elle yüklenende yok).
+        if (!out.isEmpty()) {
+            LatestCheck lc = null;
             try {
-                latestRepo.findById(domain)
-                        .filter(lc -> !com.sitemonitor.service.CertificateHealthRules.VIA_UPLOAD.equals(lc.getVia()))
-                        .ifPresent(lc -> out.get(0).applyLastKnown(lc));
+                lc = latestRepo.findById(domain).orElse(null);
             } catch (RuntimeException e) {
-                log.debug("Son bilinen bitiş geçmiş yanıtına eklenemedi ({}): {}", domain, e.getMessage());
+                log.debug("Geçmiş yanıtı için latest_checks okunamadı ({}): {}", domain, e.getMessage());
+            }
+            boolean manual = lc != null && com.sitemonitor.service.CertificateHealthRules.VIA_UPLOAD.equals(lc.getVia());
+            if (manual) {
+                for (CertificateDto d : out) {
+                    d.applyPqcDetail(d.getChromeP256CaLink(), d.getTls13Supported(), d.getPqKexGroup(), true);
+                }
+            } else if (lc != null && "error".equals(out.get(0).getStatus())) {
+                out.get(0).applyLastKnown(lc);
             }
         }
         return out;
@@ -1780,6 +1794,7 @@ public class CertificateService {
                 .applyTls(c.getTlsVersion(), c.getCipherSuite())
                 .applyPqKeyExchange(c.getPqKeyExchange())
                 .applyChromeP256(c.getChromeP256Ca(), c.getChromeP256CaSubjects())
+                .applyPqcDetail(c.getChromeP256CaLink(), c.getTls13Supported(), c.getPqKexGroup(), false)
                 .applyRevocation(c.getRevocationReason(), c.getRevocationDetail());
     }
 
