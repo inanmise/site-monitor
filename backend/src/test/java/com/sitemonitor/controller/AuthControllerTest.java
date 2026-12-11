@@ -484,6 +484,49 @@ class AuthControllerTest {
                 .andExpect(status().isOk());
     }
 
+    @Test
+    @DisplayName("POST /api/logout elle çıkış: hatırlama belirteci geçersizlenir, çerez silinir, remember_kept false")
+    void logout_manual_invalidatesRememberCookie() throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        session.setAttribute("authenticated", Boolean.TRUE);
+        session.setAttribute("username", "testuser");
+        mvc.perform(post("/api/logout").session(session)
+                        .cookie(new jakarta.servlet.http.Cookie(RememberMeService.COOKIE_NAME, "HAM-TOKEN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.remember_kept").value(false))
+                .andExpect(cookie().maxAge(RememberMeService.COOKIE_NAME, 0));
+        verify(rememberMeService).invalidate("HAM-TOKEN");
+    }
+
+    @Test
+    @DisplayName("POST /api/logout?keep_remember=1 (boşta çıkış, 2026-12-12): belirteç ve çerez KALIR, oturum kapanır")
+    void logout_idle_keepsRememberCookie() throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        session.setAttribute("authenticated", Boolean.TRUE);
+        session.setAttribute("username", "testuser");
+        when(rememberMeService.isValidFor("HAM-TOKEN", "testuser")).thenReturn(true);
+        mvc.perform(post("/api/logout").param("keep_remember", "1").session(session)
+                        .cookie(new jakarta.servlet.http.Cookie(RememberMeService.COOKIE_NAME, "HAM-TOKEN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.remember_kept").value(true))
+                .andExpect(cookie().doesNotExist(RememberMeService.COOKIE_NAME));
+        verify(rememberMeService, never()).invalidate(org.mockito.ArgumentMatchers.anyString());
+        org.assertj.core.api.Assertions.assertThat(session.isInvalid()).isTrue();
+    }
+
+    @Test
+    @DisplayName("POST /api/logout?keep_remember=1: başka kullanıcının / geçersiz belirteci remember_kept saymaz")
+    void logout_idle_invalidTokenNotKept() throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        session.setAttribute("authenticated", Boolean.TRUE);
+        session.setAttribute("username", "testuser");
+        when(rememberMeService.isValidFor("HAM-TOKEN", "testuser")).thenReturn(false);
+        mvc.perform(post("/api/logout").param("keep_remember", "1").session(session)
+                        .cookie(new jakarta.servlet.http.Cookie(RememberMeService.COOKIE_NAME, "HAM-TOKEN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.remember_kept").value(false));
+    }
+
     // ── /me ───────────────────────────────────────────────────────────────────
 
     @Test

@@ -52,9 +52,15 @@ export function isLogoutPending() {
   try { return !!store()?.getItem(PENDING_LOGOUT_KEY) } catch { return false }
 }
 
-/** İşareti bırakır; jetonu döner (yalnız aynı jetonla silinir — bkz. {@link clearLogoutPending}). */
-export function markLogoutPending(now = Date.now()) {
-  const token = `${now}-${Math.random().toString(36).slice(2, 10)}`
+/** Boşta çıkışın bekleyen işaretindeki son ek: yeniden deneme de "beni hatırla"yı SİLMEDEN çıkar (2026-12-12). */
+export const KEEP_REMEMBER_SUFFIX = '-k'
+
+/**
+ * İşareti bırakır; jetonu döner (yalnız aynı jetonla silinir — bkz. {@link clearLogoutPending}). `keepRemember`: boşta otomatik
+ * çıkış — sonraki denemeler de hatırlama çerezini korur ({@link pendingLogoutKeepsRemember}).
+ */
+export function markLogoutPending(now = Date.now(), { keepRemember = false } = {}) {
+  const token = `${now}-${Math.random().toString(36).slice(2, 10)}${keepRemember ? KEEP_REMEMBER_SUFFIX : ''}`
   try { store()?.setItem(PENDING_LOGOUT_KEY, token) } catch { /* depolama kapalı: işaret yok, temizlik yine yapıldı */ }
   return token
 }
@@ -66,6 +72,12 @@ export function clearLogoutPending(token = null) {
     if (!s) return
     if (token == null || s.getItem(PENDING_LOGOUT_KEY) === token) s.removeItem(PENDING_LOGOUT_KEY)
   } catch { /* yoksay */ }
+}
+
+/** Bekleyen çıkış boşta otomatik çıkıştan mı (hatırlama çerezi korunur)? İşaret yoksa false. */
+export function pendingLogoutKeepsRemember() {
+  const token = pendingLogoutToken()
+  return !!token && token.endsWith(KEEP_REMEMBER_SUFFIX)
 }
 
 /** Mevcut jeton (yoksa null). */

@@ -13,7 +13,7 @@ import { pressMenuTrigger } from './helpers/dropdownMenu.js'
  *  - Süren "Şimdi Kontrol Et" koşusu çıkışta durur (UIM-26): kalan alan adlarına istek gitmez.
  */
 const fx = vi.hoisted(() => ({
-  order: [], logout: null, me: null, checks: [], holdChecks: false, pendingChecks: [], ping: 0, idle: false,
+  order: [], logout: null, me: null, checks: [], holdChecks: false, pendingChecks: [], ping: 0, idle: false, logoutArgs: [],
 }))
 
 vi.mock('../utils/accountInactive.js', async (importOriginal) => {
@@ -29,7 +29,7 @@ vi.mock('../api/client', () => {
   const overrides = {
     getMe: () => { fx.order.push('me'); return fx.me ? fx.me() : Promise.resolve(ME()) },
     login: () => Promise.resolve(ME()),
-    logout: () => { fx.order.push('logout'); return fx.logout ? fx.logout() : Promise.resolve({ success: true }) },
+    logout: (opts) => { fx.order.push('logout'); fx.logoutArgs.push(opts || {}); return fx.logout ? fx.logout() : Promise.resolve({ success: true }) },
     sessionPing: () => { fx.ping++; return Promise.resolve({ success: true }) },
     // 9 alan adı > eşzamanlılık sınırı (6): çıkış anında kuyrukta bekleyenler kalır
     getCertificates: () => Promise.resolve({ success: true, timestamp: '2026-10-22T08:00:00', data: 'abcdefghi'.split('').map((c) => (
@@ -61,6 +61,7 @@ import './appLazyWarmup.js'
 import { assignLocation } from '../utils/accountInactive.js'
 import { OWNER_KEY } from '../utils/personalStorage.js'
 import { PENDING_LOGOUT_KEY } from '../utils/pendingLogout.js'
+import { REMEMBER_KEY } from '../pages/Login.jsx'
 
 const loginForm = () => document.getElementById('lp-user')
 const shell = () => screen.findByText(/^v\d+\./, {}, { timeout: 8000 })
@@ -76,7 +77,7 @@ describe('App — çıkış ağ hatasında da tamamlanır (UIM-1)', () => {
   beforeEach(() => {
     localStorage.clear()
     try { sessionStorage.clear() } catch { /* jsdom */ }
-    Object.assign(fx, { order: [], logout: null, me: null, checks: [], holdChecks: false, pendingChecks: [], ping: 0, idle: false })
+    Object.assign(fx, { order: [], logout: null, me: null, checks: [], holdChecks: false, pendingChecks: [], ping: 0, idle: false, logoutArgs: [] })
     vi.mocked(assignLocation).mockClear()
     window.history.replaceState({}, '', '/')
   })
@@ -120,6 +121,48 @@ describe('App — çıkış ağ hatasında da tamamlanır (UIM-1)', () => {
     expect(localStorage.getItem(PENDING_LOGOUT_KEY)).toBeTruthy()
   }, 20_000)
 
+  it('hareketsizlik çıkışı "beni hatırla"yı korur (2026-12-12): keepRemember ile çağrılır, kullanıcı adı kalır, "Devam et" görünür', async () => {
+    fx.idle = true
+    localStorage.setItem(REMEMBER_KEY, 'kisi-a')
+    fx.logout = () => Promise.resolve({ success: true, remember_kept: true })
+    render(<App />)
+    await shell()
+    await waitFor(() => expect(loginForm()).not.toBeNull(), { timeout: 8000 })
+    expect(fx.logoutArgs.at(-1).keepRemember).toBe(true)
+    expect(localStorage.getItem(REMEMBER_KEY)).toBe('kisi-a')
+    expect(document.querySelector('[data-slot="login-idle-continue"]')).not.toBeNull()
+  }, 20_000)
+
+  it('hareketsizlik çıkışı, hatırlanmayan tarayıcı (remember_kept false): "Devam et" çizilmez', async () => {
+    fx.idle = true
+    fx.logout = () => Promise.resolve({ success: true, remember_kept: false })
+    render(<App />)
+    await shell()
+    await waitFor(() => expect(loginForm()).not.toBeNull(), { timeout: 8000 })
+    expect(fx.logoutArgs.at(-1).keepRemember).toBe(true)
+    expect(document.querySelector('[data-slot="login-idle-continue"]')).toBeNull()
+  }, 20_000)
+
+  it('hareketsizlik çıkışı reddedilirse bekleyen işaret "beni hatırla"yı koruyan türdendir', async () => {
+    fx.idle = true
+    fx.logout = () => Promise.reject(new TypeError('Failed to fetch'))
+    render(<App />)
+    await shell()
+    await waitFor(() => expect(loginForm()).not.toBeNull(), { timeout: 8000 })
+    expect(localStorage.getItem(PENDING_LOGOUT_KEY)).toMatch(/-k$/)
+  }, 20_000)
+
+  it('elle çıkış "beni hatırla"yı siler: keepRemember yok, hatırlanan kullanıcı adı silinir, "Devam et" yok', async () => {
+    localStorage.setItem(REMEMBER_KEY, 'kisi-a')
+    const { container } = render(<App />)
+    await shell()
+    await manualLogout(container)
+    await waitFor(() => expect(loginForm()).not.toBeNull(), { timeout: 5000 })
+    expect(fx.logoutArgs.at(-1).keepRemember).toBeFalsy()
+    expect(localStorage.getItem(REMEMBER_KEY)).toBeNull()
+    expect(document.querySelector('[data-slot="login-idle-continue"]')).toBeNull()
+  })
+
   it('açılışta bekleyen çıkış: /logout /me\'den ÖNCE çağrılır; başarıda işaret silinir', async () => {
     localStorage.setItem(PENDING_LOGOUT_KEY, 'eski-jeton')
     fx.me = () => Promise.resolve(null)   // sunucu oturumu kapandı → /me 401 (request() null döner)
@@ -161,7 +204,7 @@ describe('App — sekmeler arası kimlik (UIM-2)', () => {
   beforeEach(() => {
     localStorage.clear()
     try { sessionStorage.clear() } catch { /* jsdom */ }
-    Object.assign(fx, { order: [], logout: null, me: null, checks: [], holdChecks: false, pendingChecks: [], ping: 0, idle: false })
+    Object.assign(fx, { order: [], logout: null, me: null, checks: [], holdChecks: false, pendingChecks: [], ping: 0, idle: false, logoutArgs: [] })
     vi.mocked(assignLocation).mockClear()
     window.history.replaceState({}, '', '/')
   })

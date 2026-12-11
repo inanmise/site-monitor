@@ -81,3 +81,18 @@ describe('pendingLogout', () => {
     expect(never).toHaveBeenCalledTimes(2)   // sınırlı — sonsuz döngü yok
   })
 })
+
+describe('boşta çıkış işareti (2026-12-12): "beni hatırla" korunur', () => {
+  it('keepRemember işareti -k ile biter; pendingLogoutKeepsRemember onu tanır, düz işareti tanımaz', async () => {
+    const m = await import('../utils/pendingLogout.js')
+    localStorage.clear()
+    expect(m.pendingLogoutKeepsRemember()).toBe(false)
+    const k = m.markLogoutPending(1000, { keepRemember: true })
+    expect(k.endsWith(m.KEEP_REMEMBER_SUFFIX)).toBe(true)
+    expect(m.pendingLogoutKeepsRemember()).toBe(true)
+    m.clearLogoutPending(k)
+    m.markLogoutPending(2000)
+    expect(m.pendingLogoutKeepsRemember()).toBe(false)
+    localStorage.clear()
+  })
+})

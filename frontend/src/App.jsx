@@ -50,7 +50,8 @@ import {
 import { OWNER_KEY, claimPersonalStorage, clearPersonalStorage, storageOwner } from './utils/personalStorage.js'
 // Bekleyen sunucu çıkışı (2026-10-22, UIM-1): /logout düşse de istemci oturumu kapatır; sunucu çıkışı sonra yeniden denenir
 import {
-  clearLogoutPending, isLogoutPending, markLogoutPending, settlePendingLogout, startPendingLogoutRetry, tryServerLogout,
+  clearLogoutPending, isLogoutPending, markLogoutPending, pendingLogoutKeepsRemember, settlePendingLogout, startPendingLogoutRetry,
+  tryServerLogout,
 } from './utils/pendingLogout.js'
 import Nav from './components/Nav'
 import MobileTopBar from './components/nav/MobileTopBar.jsx'
@@ -697,6 +698,8 @@ export default function App() {
   // Liste bir kez geldiyse sonraki tazeleme hatası eldeki kartları bırakır (bayrak yalnız ilk veriden önce anlamlı).
   const [certsFailed, setCertsFailed] = useState(false)
   const [inactivityWarning, setInactivityWarning] = useState(false)
+  // Boşta otomatik çıkış hatırlanan bir tarayıcıda oldu (2026-12-12): giriş ekranı "devam et" bildirimini gösterir
+  const [idleRemembered, setIdleRemembered] = useState(false)
   const [idleCfg, setIdleCfg] = useState(() => ({ totalMs: INACTIVITY_MS, warnMs: WARN_BEFORE_MS }))
   const [warnDeadline, setWarnDeadline] = useState(0)   // otomatik çıkış anı; saniye sayacı InactivityCountdownText'te
   const [statsFilter, setStatsFilter] = useState(null)
@@ -794,7 +797,8 @@ export default function App() {
     } else {
       discardBootMe()   // çıkıştan ÖNCEKİ oturumun ön yanıtı kullanılmaz — çıkış kapanınca bootMe kendi isteğini atar
       // Süren bir giriş varsa (öteki sekme) açılış çıkışı başlatmaz — yanıtı yeni oturumun çerezini silebilirdi (D1)
-      settlePendingLogout((signal) => api.logout({ signal }), undefined, { respectLoginHold: true }).then((done) => {
+      settlePendingLogout((signal) => api.logout({ signal, keepRemember: pendingLogoutKeepsRemember() }), undefined,
+        { respectLoginHold: true }).then((done) => {
         if (cancelled) return
         if (done) bootMe()
         else setAuthChecked(true)
@@ -979,7 +983,8 @@ export default function App() {
     // Hareketsizlik çıkışı (UIM-1, 2026-10-22): /logout düşse de (uykudan uyanış, ağ kopması) istemci oturumu KAPANIR —
     // eskiden `await api.logout()` reddedince temizlik hiç koşmuyor, uygulama verisiyle ekranda kalıyordu.
     // D1: hareketsizlik çıkışından önce bulunulan sayfa (göreli yol) kaydedilir — aynı kişi girince "Kaldığınız yere dönün"
-    const doAutoLogout = () => { rememberResume(); return logoutRef.current?.() }
+    // Boşta otomatik çıkış (2026-12-12, kullanıcı kararı): "beni hatırla" çerezi ve hatırlanan kullanıcı adı SİLİNMEZ
+    const doAutoLogout = () => { rememberResume(); return logoutRef.current?.({ idle: true }) }
 
     // Sayaç `base` anından kurulur (kendi etkinliği: şimdi; öteki sekmenin etkinliği: onun damgası). Uyarı ve çıkıştan
     // ÖNCE öteki SiteMonitor sekmelerinin (ör. Görsel paneli penceresi) damgasına bakılır: daha yeniyse sayaç ondan
@@ -1480,13 +1485,16 @@ export default function App() {
    * İstemci tarafı oturum sonu (elle / hareketsizlik çıkışı ve öteki sekmenin çevrimdışı çıkışı — UIM-1/2, 2026-10-22):
    * zamanlayıcılar, oturum verisi, "beni hatırla", kişisel kayıtlar, kimlik. Sunucu çağrısı YOK — çağıran yapar.
    */
-  function endSessionLocally() {
+  function endSessionLocally({ keepRememberedUser = false } = {}) {
     clearTimeout(logoutTimer.current)
     clearTimeout(warnTimer.current)
     clearInterval(countdownInterval.current)
     clearInterval(refreshPollRef.current)
     resetSessionData()
-    try { localStorage.removeItem(REMEMBER_KEY) } catch { /* depolama kapalı: çıkış yine tamamlanır */ }
+    // Hatırlanan kullanıcı adı: boşta çıkışta kalır (giriş formu dolu açılır), elle çıkışta silinir
+    if (!keepRememberedUser) {
+      try { localStorage.removeItem(REMEMBER_KEY) } catch { /* depolama kapalı: çıkış yine tamamlanır */ }
+    }
     clearPersonalStorage()   // B9: paylaşılan makinede sonraki kişiye son kullanılanlar / taslak yedeği kalmasın
     setCardMode('rich')      // sonraki giriş Genel Bakış'ı Zengin açar (2026-09-27)
     setUser(null)
@@ -1505,15 +1513,22 @@ export default function App() {
    * HER DURUMDA. Sunucu onaylamadıysa `sm.logout.pending` bırakılır (temizlikten ÖNCE: öteki sekmeler sahip silinince
    * işareti görür) — açılış /me'den önce, giriş ekranı da çevrimiçi olunca yeniden dener; kullanıcıya söylenir.
    */
-  async function logoutEverywhere() {
+  async function logoutEverywhere({ idle = false } = {}) {
     clearInterval(countdownInterval.current)
     await boundedFlush(prefsFlushRef.current?.())   // bekleyen tercih yazımı (öneri 23)
-    const { ok, late } = await tryServerLogout((signal) => api.logout({ signal }))
+    // Boşta çıkış (2026-12-12): sunucu "beni hatırla" belirtecini / çerezini silmez; yanıt bu tarayıcının hatırlandığını söylerse
+    // giriş ekranı tek tıkla devam etmeyi önerir. Elle çıkış eskisi gibi her şeyi siler.
+    let resp = null
+    const { ok, late } = await tryServerLogout(async (signal) => {
+      resp = await api.logout({ signal, keepRemember: idle })
+      return resp
+    })
     if (!ok) {
-      const token = markLogoutPending()
+      const token = markLogoutPending(Date.now(), { keepRemember: idle })
       late.then((v) => { if (v) clearLogoutPending(token) }).catch(() => {})
     }
-    endSessionLocally()
+    endSessionLocally({ keepRememberedUser: idle })
+    setIdleRemembered(idle && ok && resp?.remember_kept === true)
     if (!ok) toast.info(t('app.logoutPendingNotice'), 10000)
   }
 
@@ -1541,7 +1556,7 @@ export default function App() {
   // Giriş formu açıkken bekleyen sunucu çıkışını yeniden dene (UIM-1): çevrimiçi olunca ve aralıkla, sınırlı sayıda.
   useEffect(() => {
     if (!authChecked || user) return undefined
-    return startPendingLogoutRetry((signal) => api.logout({ signal }))
+    return startPendingLogoutRetry((signal) => api.logout({ signal, keepRemember: pendingLogoutKeepsRemember() }))
   }, [authChecked, user])
 
   // Sekmeler arası kimlik (UIM-2, 2026-10-22): öteki sekmede çıkış / başka kullanıcının girişi `sm.storage.owner`'ı
@@ -2221,7 +2236,8 @@ export default function App() {
   // Login ekranında da duyuru görünür (public /api/branding) — orada sol menü yok, tam genişlik doğru.
   if (!user) return (<><AnnouncementBanner /><Login onLogin={handleLogin}
     sessionExpired={sessionExpiredNotice && !accountInactiveNotice && !maintNotice && !prefixNotice} accountInactive={accountInactiveNotice}
-    maintenanceEnded={maintNotice && !accountInactiveNotice} usernamePrefixDenied={prefixNotice && !accountInactiveNotice} /></>)
+    maintenanceEnded={maintNotice && !accountInactiveNotice} usernamePrefixDenied={prefixNotice && !accountInactiveNotice}
+    idleRemembered={idleRemembered && !sessionExpiredNotice && !accountInactiveNotice && !maintNotice && !prefixNotice} /></>)
   if (mustChangePwd) {
     // User was auto-reset by an admin — block all of the app until they
     // pick a new password. PasswordChangeModal in forced-change mode hides

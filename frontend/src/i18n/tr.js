@@ -3345,6 +3345,8 @@ export const TR = {
   'auth.tempPasswordExpired': 'Geçici şifrenizin süresi dolmuş. Lütfen yöneticinizden yeniden sıfırlama isteyin.',
   'login.serverError':  'Sunucuya bağlanılamadı. İnternet ya da VPN bağlantınızı kontrol edip birkaç saniye sonra tekrar deneyin.',
   'login.sessionExpired': 'Oturumunuzun süresi doldu. Lütfen tekrar giriş yapın.',
+  'login.idleRemembered': 'Uzun süre işlem yapılmadığı için oturumunuz kapatıldı. Bu tarayıcı hatırlandığı için parola girmeden devam edebilirsiniz.',
+  'login.idleContinue': 'Devam et',
   // Pasif hesap (2026-10-02, kullanıcı kararı)
   'login.accountInactive': 'Hesabınız pasife alındı. Erişim için yöneticinize başvurun.',
   'login.accountInactiveError': 'Hesabınız pasif durumda; giriş yapılamaz. Erişim için yöneticinize başvurun.',

@@ -50,7 +50,8 @@ const MAINT_POLL_MS = 60_000
 /** Kullanım istatistikleri yoklaması (ms) — sunucu belleğiyle aynı pencere (60 sn); gizli sekmede durur. */
 const STATS_POLL_MS = 60_000
 
-export default function Login({ onLogin, sessionExpired = false, accountInactive = false, maintenanceEnded = false, usernamePrefixDenied = false }) {
+export default function Login({ onLogin, sessionExpired = false, accountInactive = false, maintenanceEnded = false, usernamePrefixDenied = false,
+  idleRemembered = false }) {
   const t = useT()
   // langPending: hedef dilin sözlüğü (ayrı chunk) iniyor — dil düğmesi kısa süre meşgul görünür (2026-10-02, öneri 22)
   const { lang, toggle: toggleLang, pending: langPending } = useLanguage()
@@ -390,6 +391,21 @@ export default function Login({ onLogin, sessionExpired = false, accountInactive
           {/* Oturumsuz SSL / TLS denetleyicisine (/check) hızlı geçiş (2026-12-11, kullanıcı isteği: giriş yapılan panelin
               üstünde): formun EN ÜSTÜNDE, her ekranda formdan önce görünür; yalnız `public_check === true` iken çizilir. */}
           <PublicCheckLink />
+
+          {/* Boşta otomatik çıkış, hatırlanan tarayıcı (2026-12-12): "beni hatırla" çerezi korundu — sayfayı yeniden açmak
+              oturumu çerezle geri kurar; parola gerekmez. */}
+          {idleRemembered && (
+            <Alert role="status" aria-live="polite" data-slot="login-idle-remembered">
+              <Info />
+              <AlertDescription className="flex flex-col gap-2 [overflow-wrap:anywhere]">
+                <span>{t('login.idleRemembered')}</span>
+                <Button type="button" size="sm" className="self-start pointer-coarse:h-10" data-slot="login-idle-continue"
+                  onClick={() => { window.location.assign('/') }}>
+                  {t('login.idleContinue')}
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
 
           {/* Oturum düştüğünde (401 → hard reload) gösterilen bilgi bildirimi (AUTH-1) */}
           {sessionExpired && (

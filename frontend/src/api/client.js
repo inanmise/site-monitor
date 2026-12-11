@@ -12,7 +12,7 @@ import { isMaintenancePayload, signalMaintenance } from '../utils/systemMaintena
 import { isUsernamePrefixPayload, prefixesOf, signalUsernamePrefix } from '../utils/usernamePrefix.js'
 import { downloadBlob } from '../utils/csvExport.js'
 import { isAbortish, raceSignal, timedFetch, deadlineSignal } from '../utils/timedFetch.js'
-import { clearLogoutPending, holdLoginStart, settleLogoutsBeforeLogin } from '../utils/pendingLogout.js'
+import { clearLogoutPending, holdLoginStart, pendingLogoutKeepsRemember, settleLogoutsBeforeLogin } from '../utils/pendingLogout.js'
 import {
   ApiError, attachErrorInfo, errorInfoOf, networkMessage, nonJsonMessage, normalizeErrorBody, parseRetryAfter, rememberErrorInfo,
 } from '../utils/errorMessages.js'
@@ -1117,10 +1117,15 @@ async function manualUpload(path, formData, { onProgress, signal } = {}) {
   return res
 }
 
-/** Sunucu çıkışı (iptal edilebilir) — `api.logout` ve girişten önceki bekleyen çıkış denemesi aynı isteği kullanır. */
-function logoutRequest(signal) {
-  return request('/logout', { method: 'POST', ...(signal ? { signal } : {}) })
+/**
+ * Sunucu çıkışı (iptal edilebilir) — `api.logout` ve girişten önceki bekleyen çıkış denemesi aynı isteği kullanır.
+ * `keepRemember` (2026-12-12, kullanıcı kararı): boşta otomatik çıkış — "beni hatırla" belirteci ve çerezi silinmez.
+ */
+function logoutRequest(signal, keepRemember = false) {
+  return request(keepRemember ? '/logout?keep_remember=1' : '/logout', { method: 'POST', ...(signal ? { signal } : {}) })
 }
+/** Bekleyen çıkışı girişten önce kapatan istek: işaret boşta çıkıştansa hatırlama çerezi korunur. */
+const pendingLogoutRequest = (signal) => logoutRequest(signal, pendingLogoutKeepsRemember())
 
 /** `/login` isteği — `api.login` bekleyen çıkışları kapattıktan SONRA çağırır. */
 async function loginRequest(username, password, rememberMe, forceLogin) {
@@ -1687,18 +1692,18 @@ export const api = {
     // İPTAL edilir, öteki sekmelerinki beklenir (D1) — geç biten bir /logout yanıtı yeni oturumun çerezini silemez.
     const releaseHold = holdLoginStart()
     try {
-      await settleLogoutsBeforeLogin(logoutRequest)
+      await settleLogoutsBeforeLogin(pendingLogoutRequest)
       return await loginRequest(username, password, rememberMe, forceLogin)
     } finally {
       releaseHold()
     }
   },
 
-  logout: async ({ signal } = {}) => {
+  logout: async ({ signal, keepRemember = false } = {}) => {
     if (typeof window !== 'undefined') {
       try { sessionStorage.removeItem('sm.session.active') } catch {}
     }
-    return logoutRequest(signal)
+    return logoutRequest(signal, keepRemember)
   },
 
   getMe: (opts = {}) => request('/me', { timeoutMs: DEFAULT_TIMEOUT_MS, ...opts }),
@@ -1732,7 +1737,7 @@ export const api = {
     verify: async (challengeId, code, rememberMe = false, forceLogin = false) => {
       const releaseHold = holdLoginStart()   // bkz. login (UIM-1, D1)
       try {
-        await settleLogoutsBeforeLogin(logoutRequest)
+        await settleLogoutsBeforeLogin(pendingLogoutRequest)
         const body = await otpPost('/login/otp/verify', {
           challenge_id: challengeId, code, remember_me: !!rememberMe, forceLogin: !!forceLogin,
         })

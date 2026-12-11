@@ -3342,6 +3342,8 @@ export const EN = {
   'auth.tempPasswordExpired': 'Your temporary password has expired. Ask your admin to reset it again.',
   'login.serverError':  'Couldn’t connect to the server. Check your internet or VPN connection and try again in a few seconds.',
   'login.sessionExpired': 'Your session has expired. Please sign in again.',
+  'login.idleRemembered': 'You were signed out after a period of inactivity. This browser is remembered, so you can continue without entering your password.',
+  'login.idleContinue': 'Continue',
   // Inactive account (2026-10-02)
   'login.accountInactive': 'Your account has been deactivated. Contact your administrator for access.',
   'login.accountInactiveError': 'Your account is inactive; sign-in is not allowed. Contact your administrator.',

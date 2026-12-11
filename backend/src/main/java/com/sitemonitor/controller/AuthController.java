@@ -830,13 +830,32 @@ public class AuthController {
         }
     }
 
+    /**
+     * Çıkış. {@code keep_remember=1} (2026-12-12, kullanıcı kararı): boşta OTOMATİK çıkış — oturum kapanır, "beni hatırla"
+     * belirteci ve çerezi SİLİNMEZ (elle çıkış eskisi gibi siler). Yanıttaki {@code remember_kept}: bu tarayıcı, oturumun
+     * kullanıcısına ait geçerli bir hatırlama belirteci taşıyor mu (istemci "devam et" bildirimini yalnız o zaman gösterir).
+     */
     @PostMapping("/logout")
     public ResponseEntity<Map<String, Object>> logout(
             HttpServletRequest request,
-            HttpServletResponse response) {
+            HttpServletResponse response,
+            @RequestParam(name = "keep_remember", required = false) String keepRememberParam) {
 
+        boolean keepRemember = "1".equals(keepRememberParam) || "true".equalsIgnoreCase(keepRememberParam);
         Cookie[] cookies = request.getCookies();
-        if (cookies != null) {
+        HttpSession current = request.getSession(false);
+        String sessionUser = current == null ? null : (String) current.getAttribute("username");
+        boolean rememberKept = false;
+        if (keepRemember && cookies != null && sessionUser != null) {
+            for (Cookie c : cookies) {
+                if ((RememberMeService.COOKIE_NAME.equals(c.getName()) || RememberMeService.LEGACY_COOKIE_NAME.equals(c.getName()))
+                        && rememberMeService.isValidFor(c.getValue(), sessionUser)) {
+                    rememberKept = true;
+                    break;
+                }
+            }
+        }
+        if (cookies != null && !keepRemember) {
             // Yeni VE eski (rename öncesi) cookie adları — ikisi de geçersizlenir/silinir.
             Arrays.stream(cookies)
                     .filter(c -> RememberMeService.COOKIE_NAME.equals(c.getName())
@@ -869,7 +888,7 @@ public class AuthController {
                 auditService.recordLogout(username, uid, resolveClientIp(request), sid);
             }
         }
-        return ResponseEntity.ok(Map.of("success", true, "message", "Logged out"));
+        return ResponseEntity.ok(Map.of("success", true, "message", "Logged out", "remember_kept", rememberKept));
     }
 
     /** Hafif oturum geçerlilik yoklaması — frontend periyodik çağırır. Oturum başka yerden
