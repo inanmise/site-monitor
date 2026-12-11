@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-11T02:26:49Z",
+  "generatedAt": "2026-12-11T06:35:27Z",
   "repo": "inanmise/site-monitor",
-  "count": 905,
+  "count": 906,
   "releases": [
+    {
+      "version": "20.247.1",
+      "tag": "v20.247.1",
+      "releasedAt": "2026-12-11T06:35:20Z",
+      "commit": "f5ea09f92cbd38476308d8d4c16cc05aae3beb44",
+      "prevVersion": "20.247.0",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "f5ea09f9",
+          "subject": "HelpTip testi Radix DismissableLayer 1.2.3'ün ertelenmiş dış basış kapanışını bekler"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "1fe756dc",
+          "subject": "bağımlılık güncellemeleri (npm minor-patch, action-gh-release 3.0.5)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.247.0",
       "tag": "v20.247.0",
