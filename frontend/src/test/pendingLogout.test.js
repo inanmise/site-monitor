@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import * as m from '../utils/pendingLogout.js'
 import {
   LOGOUT_TIMEOUT_MS, PENDING_LOGOUT_KEY, clearLogoutPending, isLogoutPending, logoutConfirmed, markLogoutPending,
   settlePendingLogout, startPendingLogoutRetry, tryServerLogout,
@@ -94,5 +95,21 @@ describe('boşta çıkış işareti (2026-12-12): "beni hatırla" korunur', () =
     m.markLogoutPending(2000)
     expect(m.pendingLogoutKeepsRemember()).toBe(false)
     localStorage.clear()
+  })
+})
+
+describe('boşta çıkışın "beni hatırla korundu" işareti (2026-12-12)', () => {
+  it('yazılır, 60 sn taze sayılır, sonra / gelecekte / bozukken sayılmaz, silinir', () => {
+    localStorage.clear()
+    expect(m.idleRememberedFresh()).toBe(false)
+    m.markIdleRemembered(1_000_000)
+    expect(m.idleRememberedFresh(1_000_000 + m.IDLE_REMEMBER_TTL_MS)).toBe(true)
+    expect(m.idleRememberedFresh(1_000_000 + m.IDLE_REMEMBER_TTL_MS + 1)).toBe(false)
+    expect(m.idleRememberedFresh(999_000)).toBe(false)   // gelecek zamanlı
+    localStorage.setItem(m.IDLE_REMEMBER_KEY, 'bozuk')
+    expect(m.idleRememberedFresh()).toBe(false)
+    m.markIdleRemembered()
+    m.clearIdleRemembered()
+    expect(localStorage.getItem(m.IDLE_REMEMBER_KEY)).toBeNull()
   })
 })

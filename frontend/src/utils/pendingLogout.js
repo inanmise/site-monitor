@@ -80,6 +80,30 @@ export function pendingLogoutKeepsRemember() {
   return !!token && token.endsWith(KEEP_REMEMBER_SUFFIX)
 }
 
+/**
+ * Boşta çıkışın "beni hatırla korundu" işareti (2026-12-12): çıkan sekme, kişisel kayıtları (sahip anahtarı dahil) silmeden
+ * ÖNCE yazar. Öteki sekmeler sahip silinince bunu görür ve yoklama yapmadan yerel çıkış yapar — yoklama hatırlama çerezini
+ * kullanıp oturumu sessizce geri açardı. Değer yalnız zaman damgası; kısa ömürlü.
+ */
+export const IDLE_REMEMBER_KEY = 'sm.logout.idleRemember'
+export const IDLE_REMEMBER_TTL_MS = 60_000
+
+export function markIdleRemembered(now = Date.now()) {
+  try { store()?.setItem(IDLE_REMEMBER_KEY, String(now)) } catch { /* depolama kapalı: öteki sekmeler yoklamaya düşer */ }
+}
+
+/** İşaret son {@link IDLE_REMEMBER_TTL_MS} içinde mi yazıldı? Gelecek zamanlı (saat oynaması) ya da bozuk değer = hayır. */
+export function idleRememberedFresh(now = Date.now()) {
+  try {
+    const t = Number(store()?.getItem(IDLE_REMEMBER_KEY))
+    return Number.isFinite(t) && t > 0 && now - t >= 0 && now - t <= IDLE_REMEMBER_TTL_MS
+  } catch { return false }
+}
+
+export function clearIdleRemembered() {
+  try { store()?.removeItem(IDLE_REMEMBER_KEY) } catch { /* yoksay */ }
+}
+
 /** Mevcut jeton (yoksa null). */
 export function pendingLogoutToken() {
   try { return store()?.getItem(PENDING_LOGOUT_KEY) || null } catch { return null }

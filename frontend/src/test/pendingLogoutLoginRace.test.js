@@ -159,3 +159,32 @@ describe('api.login — bekleyen çıkışla yarış (D1)', () => {
     expect(isLogoutPending()).toBe(true)
   })
 })
+
+describe('bekleyen boşta çıkış (-k) — her yeniden deneme yolu "beni hatırla"yı korur (2026-12-12)', () => {
+  const urls = []
+  beforeEach(() => {
+    urls.length = 0
+    global.fetch = vi.fn((url) => { urls.push(String(url)); return Promise.resolve(okResponse({ success: true, username: 'kisi' })) })
+  })
+  const logoutUrls = () => urls.filter((u) => u.includes('/logout'))
+
+  it('api.login: -k işaretinde /logout?keep_remember=1, düz işarette düz /logout', async () => {
+    markLogoutPending(Date.now(), { keepRemember: true })
+    await api.login('kisi', 'parola')
+    expect(logoutUrls()).toEqual([expect.stringMatching(/\/logout\?keep_remember=1$/)])
+    urls.length = 0
+    markLogoutPending()
+    await api.login('kisi', 'parola')
+    expect(logoutUrls()).toEqual([expect.stringMatching(/\/logout$/)])
+  })
+
+  it('api.loginOtp.verify: -k işaretinde keep_remember=1, düz işarette yok', async () => {
+    markLogoutPending(Date.now(), { keepRemember: true })
+    await api.loginOtp.verify('ch-1', '123456')
+    expect(logoutUrls()).toEqual([expect.stringMatching(/\/logout\?keep_remember=1$/)])
+    urls.length = 0
+    markLogoutPending()
+    await api.loginOtp.verify('ch-1', '123456')
+    expect(logoutUrls()).toEqual([expect.stringMatching(/\/logout$/)])
+  })
+})

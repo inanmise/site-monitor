@@ -60,7 +60,7 @@ import App from '../App.jsx'
 import './appLazyWarmup.js'
 import { assignLocation } from '../utils/accountInactive.js'
 import { OWNER_KEY } from '../utils/personalStorage.js'
-import { PENDING_LOGOUT_KEY } from '../utils/pendingLogout.js'
+import { IDLE_REMEMBER_KEY, PENDING_LOGOUT_KEY } from '../utils/pendingLogout.js'
 import { REMEMBER_KEY } from '../pages/Login.jsx'
 
 const loginForm = () => document.getElementById('lp-user')
@@ -131,6 +131,7 @@ describe('App — çıkış ağ hatasında da tamamlanır (UIM-1)', () => {
     expect(fx.logoutArgs.at(-1).keepRemember).toBe(true)
     expect(localStorage.getItem(REMEMBER_KEY)).toBe('kisi-a')
     expect(document.querySelector('[data-slot="login-idle-continue"]')).not.toBeNull()
+    expect(localStorage.getItem(IDLE_REMEMBER_KEY)).toMatch(/^\d+$/)   // öteki sekmeler sessizce geri girmesin
   }, 20_000)
 
   it('hareketsizlik çıkışı, hatırlanmayan tarayıcı (remember_kept false): "Devam et" çizilmez', async () => {
@@ -141,6 +142,7 @@ describe('App — çıkış ağ hatasında da tamamlanır (UIM-1)', () => {
     await waitFor(() => expect(loginForm()).not.toBeNull(), { timeout: 8000 })
     expect(fx.logoutArgs.at(-1).keepRemember).toBe(true)
     expect(document.querySelector('[data-slot="login-idle-continue"]')).toBeNull()
+    expect(localStorage.getItem(IDLE_REMEMBER_KEY)).toBeNull()
   }, 20_000)
 
   it('hareketsizlik çıkışı reddedilirse bekleyen işaret "beni hatırla"yı koruyan türdendir', async () => {
@@ -170,6 +172,20 @@ describe('App — çıkış ağ hatasında da tamamlanır (UIM-1)', () => {
     await waitFor(() => expect(loginForm()).not.toBeNull(), { timeout: 5000 })
     expect(fx.order.slice(0, 2)).toEqual(['logout', 'me'])
     expect(localStorage.getItem(PENDING_LOGOUT_KEY)).toBeNull()
+  })
+
+  it('açılışta bekleyen BOŞTA çıkış (-k) keepRemember ile, düz bekleyen çıkış onsuz denenir', async () => {
+    localStorage.setItem(PENDING_LOGOUT_KEY, 'eski-jeton-k')
+    fx.me = () => Promise.resolve(null)
+    const { unmount } = render(<App />)
+    await waitFor(() => expect(loginForm()).not.toBeNull(), { timeout: 5000 })
+    expect(fx.logoutArgs[0].keepRemember).toBe(true)
+    unmount()
+    fx.logoutArgs = []
+    localStorage.setItem(PENDING_LOGOUT_KEY, 'eski-jeton')
+    render(<App />)
+    await waitFor(() => expect(loginForm()).not.toBeNull(), { timeout: 5000 })
+    expect(fx.logoutArgs[0].keepRemember).toBe(false)
   })
 
   it('açılışta bekleyen çıkış yine kapanamazsa /me SORULMAZ — eski oturum çerezle geri gelmez', async () => {
@@ -239,11 +255,46 @@ describe('App — sekmeler arası kimlik (UIM-2)', () => {
     expect(loginForm()).toBeNull()
   })
 
-  it('öteki sekmede ÇEVRİMDIŞI çıkış (işaret var) → bu sekmede de yerel çıkış', async () => {
+  it('öteki sekmede ÇEVRİMDIŞI çıkış (işaret var) → bu sekmede de yerel çıkış; elle çıkışsa hatırlanan ad silinir', async () => {
+    localStorage.setItem(REMEMBER_KEY, 'kisi-a')
     render(<App />)
     await shell()
     localStorage.setItem(PENDING_LOGOUT_KEY, 'baska-sekme')
     await ownerEvent(null)
     await waitFor(() => expect(loginForm()).not.toBeNull(), { timeout: 5000 })
+    expect(localStorage.getItem(REMEMBER_KEY)).toBeNull()
+  })
+
+  it('öteki sekmede çevrimdışı BOŞTA çıkış (-k işaret) → yerel çıkış, hatırlanan ad kalır', async () => {
+    localStorage.setItem(REMEMBER_KEY, 'kisi-a')
+    render(<App />)
+    await shell()
+    localStorage.setItem(PENDING_LOGOUT_KEY, 'baska-sekme-k')
+    await ownerEvent(null)
+    await waitFor(() => expect(loginForm()).not.toBeNull(), { timeout: 5000 })
+    expect(localStorage.getItem(REMEMBER_KEY)).toBe('kisi-a')
+  })
+
+  it('öteki sekmede boşta çıkış, hatırlama korundu → YOKLAMA YOK (çerezle sessiz geri giriş olmaz), yerel çıkış + "Devam et"', async () => {
+    localStorage.setItem(REMEMBER_KEY, 'kisi-a')
+    render(<App />)
+    await shell()
+    const before = fx.ping
+    localStorage.setItem(IDLE_REMEMBER_KEY, String(Date.now()))
+    await ownerEvent(null)
+    await waitFor(() => expect(loginForm()).not.toBeNull(), { timeout: 5000 })
+    expect(fx.ping).toBe(before)
+    expect(localStorage.getItem(REMEMBER_KEY)).toBe('kisi-a')
+    expect(document.querySelector('[data-slot="login-idle-continue"]')).not.toBeNull()
+  })
+
+  it('bayat boşta çıkış işareti (> 60 sn) yok sayılır → bugünkü yoklama yolu', async () => {
+    render(<App />)
+    await shell()
+    const before = fx.ping
+    localStorage.setItem(IDLE_REMEMBER_KEY, String(Date.now() - 120_000))
+    await ownerEvent(null)
+    await waitFor(() => expect(fx.ping).toBeGreaterThan(before))
+    expect(loginForm()).toBeNull()
   })
 })

@@ -50,7 +50,7 @@ import {
 import { OWNER_KEY, claimPersonalStorage, clearPersonalStorage, storageOwner } from './utils/personalStorage.js'
 // Bekleyen sunucu çıkışı (2026-10-22, UIM-1): /logout düşse de istemci oturumu kapatır; sunucu çıkışı sonra yeniden denenir
 import {
-  clearLogoutPending, isLogoutPending, markLogoutPending, pendingLogoutKeepsRemember, settlePendingLogout, startPendingLogoutRetry,
+  clearIdleRemembered, clearLogoutPending, idleRememberedFresh, isLogoutPending, markIdleRemembered, markLogoutPending, pendingLogoutKeepsRemember, settlePendingLogout, startPendingLogoutRetry,
   tryServerLogout,
 } from './utils/pendingLogout.js'
 import Nav from './components/Nav'
@@ -1506,6 +1506,7 @@ export default function App() {
     setInactivityWarning(false)
     setRefreshing(false)
     setSessionExpiredNotice(false)   // varsa "oturum süresi doldu" bildirimini temizle
+    setIdleRemembered(false)         // boşta çıkış çağıran tarafından yeniden ayarlanır
   }
 
   /**
@@ -1527,8 +1528,11 @@ export default function App() {
       const token = markLogoutPending(Date.now(), { keepRemember: idle })
       late.then((v) => { if (v) clearLogoutPending(token) }).catch(() => {})
     }
+    const kept = idle && ok && resp?.remember_kept === true
+    // Öteki sekmeler sahip silinince yoklamayla hatırlama çerezinden sessizce geri girmesin (işaret temizlikten ÖNCE)
+    if (kept) markIdleRemembered()
     endSessionLocally({ keepRememberedUser: idle })
-    setIdleRemembered(idle && ok && resp?.remember_kept === true)
+    setIdleRemembered(kept)
     if (!ok) toast.info(t('app.logoutPendingNotice'), 10000)
   }
 
@@ -1573,7 +1577,8 @@ export default function App() {
       const owner = e.key === null ? storageOwner() : (e.newValue || null)
       if (owner && owner === me) return
       if (owner) { assignLocation('/?session=expired'); return }
-      if (isLogoutPending()) { endLocallyRef.current?.(); return }
+      if (idleRememberedFresh()) { endLocallyRef.current?.({ keepRememberedUser: true }); setIdleRemembered(true); return }
+      if (isLogoutPending()) { endLocallyRef.current?.({ keepRememberedUser: pendingLogoutKeepsRemember() }); return }
       Promise.resolve(api.sessionPing()).then(applyMaintenance).catch(() => { /* yoklama hatası: sonraki tur */ })
     }
     window.addEventListener('storage', onStorage)
@@ -1877,6 +1882,8 @@ export default function App() {
     resetMaintenanceSignal()
     // Yeni oturum açıldı: önceki (çevrimdışı) çıkışın bekleyen işareti bu oturumu kapatmasın (UIM-1)
     clearLogoutPending()
+    clearIdleRemembered()
+    setIdleRemembered(false)
     prefsMigrateRef.current = sameStorageOwner(userData.username)   // öneri 23: claim'den ÖNCE okunur
     claimPersonalStorage(userData.username)
     landingRef.current = { eligible: landingEligibleFromUrl(), done: false }
