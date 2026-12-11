@@ -4,6 +4,7 @@ import com.sitemonitor.service.noc.NocMonitorDirectory;
 import com.sitemonitor.service.noc.NocType;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.ProblemRow;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -68,6 +69,7 @@ public class OnCallRoutineProblemLinks {
     private final JdbcTemplate jdbc;
     private final NocMonitorDirectory directory;
 
+    @Autowired
     public OnCallRoutineProblemLinks(DataSource dataSource) {
         this(timed(dataSource));
     }
