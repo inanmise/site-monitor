@@ -82,6 +82,16 @@ public class RememberMeService {
         return row.map(RememberMeToken::getUsername);
     }
 
+    /** Çerez belirteci süresi dolmamış ve verilen kullanıcıya mı ait? Salt okuma — "son kullanım" izine dokunmaz. */
+    public boolean isValidFor(String token, String username) {
+        if (token == null || token.isBlank() || username == null) return false;
+        return repo.findByToken(sha256(token))
+                .filter(t -> Instant.now().getEpochSecond() < t.getExpiresAt())
+                .map(RememberMeToken::getUsername)
+                .filter(username::equalsIgnoreCase)
+                .isPresent();
+    }
+
     public void invalidate(String token) {
         if (token != null && !token.isBlank()) {
             repo.deleteByToken(sha256(token));

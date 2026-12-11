@@ -375,6 +375,14 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
     @Query("UPDATE AppUser u SET u.activeSessionId = :sid, u.lastSeenAt = :ts WHERE UPPER(u.username) = UPPER(:username) AND u.activeSessionId IS NULL")
     int adoptSessionIfNone(@Param("username") String username, @Param("sid") String sid, @Param("ts") String ts);
 
+    /** Hatırlanan giriş yarışı (2026-12-11): aynı geçerli çerezle kurulmuş kardeş oturum tek-oturum kaydını alır. Kesim
+     *  işareti (TERMINATED) varsa DOKUNMAZ — çıkış / yönetici sonlandırması geri alınmaz. */
+    @Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("UPDATE AppUser u SET u.activeSessionId = :sid WHERE UPPER(u.username) = UPPER(:username)"
+            + " AND (u.activeSessionId IS NULL OR u.activeSessionId NOT LIKE 'TERMINATED:%')")
+    int adoptRememberedSession(@Param("username") String username, @Param("sid") String sid);
+
     /**
      * Başarısız giriş damgası — TEK atomik statement (entity yükle-kaydet DEĞİL).
      *

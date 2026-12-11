@@ -685,6 +685,14 @@ public class UserService {
      * Tek kullanıcının süpersede önbelleği — tek-oturum işareti bu servisin DIŞINDA bir varlık kaydıyla değiştiğinde
      * (A2, 2026-10-22: AD'den gelen rol değişikliği {@code LdapProvisioningService}). Hemen ve commit sonrası.
      */
+    public boolean adoptRememberedSession(String username, String sessionId) {
+        if (username == null || sessionId == null) return false;
+        int n = userRepo.adoptRememberedSession(username, sessionId);
+        evictActiveSessionCache(username);
+        if (n > 0) log.debug("Hatırlanan girişin kardeş oturumu sahiplenildi: {}", username);
+        return n > 0;
+    }
+
     public void evictActiveSessionCacheFor(String username) {
         if (username != null) evictActiveSessionCache(username);
     }

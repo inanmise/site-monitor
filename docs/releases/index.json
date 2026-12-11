@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-11T13:20:06Z",
+  "generatedAt": "2026-12-11T14:37:15Z",
   "repo": "inanmise/site-monitor",
-  "count": 909,
+  "count": 910,
   "releases": [
+    {
+      "version": "20.249.1",
+      "tag": "v20.249.1",
+      "releasedAt": "2026-12-11T14:37:07Z",
+      "commit": "360043015b65d4cbad15d0f0432ac9cc289d9e19",
+      "prevVersion": "20.249.0",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "36004301",
+          "subject": "beni hatırla ile geri dönen oturum eşzamanlı isteklerde atılmaz"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.249.0",
       "tag": "v20.249.0",

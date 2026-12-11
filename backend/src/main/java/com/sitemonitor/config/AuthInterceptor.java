@@ -147,6 +147,9 @@ public class AuthInterceptor implements HandlerInterceptor {
      */
     public static final String ATTR_INACTIVE = "accountInactive";
     public static final String ATTR_INACTIVE_USER = "accountInactiveUser";
+    /** Hatırlanan girişle kurulan oturumun, kurulduğu çerez belirtecinin özeti (SHA-256, ham değer değil). Eşzamanlı
+     *  istek yarışında aynı çerezin kurduğu kardeş oturumu tanımak için ({@link #adoptRememberedSession}). */
+    public static final String ATTR_REMEMBER_HASH = "rememberHash";
     static final int INACTIVE_TOMBSTONE_TTL_SECONDS = 15 * 60;
 
     /** Pasif kesim denetim ikizlenme kalkanı (eşzamanlı istekler aynı oturumu birlikte keser): anahtar → son yazma (ms). */
@@ -316,6 +319,15 @@ public class AuthInterceptor implements HandlerInterceptor {
                     // temiz 401 dön → frontend otomatik logout (/?session=expired). remember-me cookie'si
                     // de silinir ki kullanıcı sessizce geri dönmesin.
                     if (userService.isSessionSuperseded(username, session.getId())) {
+                        // HATIRLANAN GİRİŞ YARIŞI (2026-12-11): oturum düşmüşken tarayıcı aynı anda birkaç istek atar; her biri
+                        // aşağıdaki çerez yolundan AYRI bir oturum kurar ve aktif oturum kaydına SON yazanın kimliği kalır.
+                        // Tarayıcıda ise en son gelen yanıtın çerezi kalır — ikisi farklıysa sonraki istek burada "başka yerde
+                        // açıldı" sayılıp atılıyor ve hatırlama çerezi de siliniyordu. Aynı geçerli çerezle kurulmuş oturum
+                        // sahiplenilir: kullanıcının tek geçerli hatırlama belirteci bu çerezdeyse oturum zaten onun.
+                        if (adoptRememberedSession(session, username, req)) {
+                            syncNocOperator(session);
+                            return enforceForcedPasswordChange(session, path, res);
+                        }
                         try { session.invalidate(); } catch (IllegalStateException ignored) { /* zaten kapalı */ }
                         clearRememberMeCookie(res);
                         return writeUnauthorized(res, "Session superseded");
@@ -433,6 +445,8 @@ public class AuthInterceptor implements HandlerInterceptor {
                 }
                 HttpSession newSession = req.getSession(true);
                 authController.populateSession(newSession, user);
+                findRememberMeCookie(req).map(rememberMeService::hashOf)
+                        .ifPresent(h -> newSession.setAttribute(ATTR_REMEMBER_HASH, h));
                 // Tek aktif oturum: remember-me ile kurulan oturum da kullanıcının "aktif" oturumu olsun.
                 // Bu yol bir GİRİŞTİR: damgası basılır ve — bugüne kadar hiç yazılmayan — denetim
                 // kaydı da bırakılır, yoksa çerezle dönen kullanıcı "Etkinliklerim"de kendi girişini
@@ -670,6 +684,29 @@ public class AuthInterceptor implements HandlerInterceptor {
             return false;
         }
         return true;
+    }
+
+    /**
+     * Süpersede edilmiş görünen oturum, isteğin taşıdığı GEÇERLİ hatırlama çereziyle kurulduysa sahiplenilir.
+     * Koşullar: oturum çerez yolundan kuruldu ({@link #ATTR_REMEMBER_HASH}), istek aynı çerezi taşıyor, çerez veritabanında
+     * hâlâ geçerli ve bu kullanıcıya ait, kayıtlı aktif oturum bir kesim işareti (TERMINATED) değil. Her parola / kod girişi
+     * kullanıcının tüm hatırlama belirteçlerini siler; çıkış, yönetici sonlandırması, pasifleştirme de siler — bu yüzden
+     * geçerli belirteç yalnız bu tarayıcıdadır ve başka cihazdaki yeni girişin oturumu asla sahiplenilmez.
+     */
+    private boolean adoptRememberedSession(HttpSession session, String username, HttpServletRequest req) {
+        try {
+            Object stored = session.getAttribute(ATTR_REMEMBER_HASH);
+            if (!(stored instanceof String hash) || hash.isBlank()) return false;
+            Optional<String> token = findRememberMeCookie(req);
+            if (token.isEmpty() || !hash.equals(rememberMeService.hashOf(token.get()))) return false;
+            if (!rememberMeService.isValidFor(token.get(), username)) return false;
+            return userService.adoptRememberedSession(username, session.getId());
+        } catch (IllegalStateException e) {
+            return false;   // oturum eşzamanlı bir istekte kapatıldı
+        } catch (Exception e) {
+            // DEBUG yok: sınıfta günlükçü yok; kuşkuda bugünkü davranış
+            return false;   // kuşkuda bugünkü davranış: süpersede
+        }
     }
 
     private Optional<String> findRememberMeCookie(HttpServletRequest req) {
