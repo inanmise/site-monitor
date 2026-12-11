@@ -1051,7 +1051,7 @@ Oturum tabanlı kimlik doğrulama kullanılır: HTTP oturumları Spring Session 
 
 LDAP/Active Directory doğrulaması açıldığında giriş anında AD'ye bind edilir; ilk başarılı girişte kullanıcı otomatik provizyon edilir (orgRole, müdür ilişkisi, takım). Yerel bootstrap admin hesabı her zaman geçerlidir (acil erişim); LDAP/SMTP ayarları yalnız bu hesaba açıktır. Bind parolası `SITE_MONITOR_SECRET_KEY` ile AES-GCM şifreli saklanır.
 
-"Beni Hatırla" özelliği 7 günlük kalıcı oturum sağlar: HMAC imzalı token veritabanında tutulur ve her oturum açılışında yenilenir.
+"Beni Hatırla" özelliği kalıcı oturum sağlar: belirtecin yalnız özeti veritabanında tutulur ve süre her kullanımda son kullanımdan itibaren 7 gün uzar; belirteç oluşturulduğu andan en çok 30 gün yaşar, sonra parola yeniden sorulur. Çıkış, yönetici sonlandırması, hesabın pasifleştirilmesi ya da başka yerden giriş belirteci hemen iptal eder.
 
 **AD hesabında otomatik giriş ve kodla giriş.** LDAP / AD hesaplarında "Beni Hatırla" ile otomatik girişte ve kodla girişte (doğru koddan sonra) hesabın AD'deki durumu da sorulur. Hesap AD'de devre dışı bırakılmışsa ya da dizinde artık yoksa giriş reddedilir; "Beni Hatırla" kaydı da silinir. AD'ye o an ulaşılamıyorsa: hesap son 24 saat içinde AD'de etkin olarak doğrulanmışsa giriş sürer, daha eskiyse kullanıcıdan kullanıcı adı ve parolasıyla giriş yapması istenir. Böyle reddedilen girişler denetim kaydına ve kişinin Etkinliklerim / cihaz geçmişine kendi nedeniyle ("AD'de devre dışı", "AD'de doğrulanamadı") yazılır ve kilitleme sayacına girmez. Yerel hesaplar bu denetimden etkilenmez.
 
@@ -1340,7 +1340,7 @@ Aşağıdaki tablo her ekranın adres çubuğundaki anahtarını ve görünürl�
 | Aksiyon | Açıklama |
 |---|---|
 | Kullanıcı adı + parola → Giriş | Normal oturum açma (yerel veya LDAP) |
-| "Beni Hatırla" işareti | 7 günlük kalıcı oturum |
+| "Beni Hatırla" işareti | Her kullanımda 7 gün uzayan kalıcı oturum (en çok 30 gün) |
 | Hatalı giriş tekrarı | Sayaç artar → kademeli kilitleme başlar |
 | Kilit süresi dolunca | Yeniden deneyebilirsiniz |
 | Kalıcı kilit | Mesaj gösterilir, admin müdahalesi gerekir |
@@ -2337,7 +2337,8 @@ Güvenlik ve ağ:
 | `site.monitor.lockout.failures-needed` | `5,3,2,1` | Her kademede gerekli hata sayısı |
 | `site.monitor.lockout.durations-seconds` | `30,120,600,1800` | Her kademede bekleme |
 | *(otomatik kalıcı kilit yok)* | — | 2026-09-26'dan beri son kademeden sonra her yeni ihlal 30 dakikalık kilidi tekrarlar; hesap otomatik olarak kalıcı kilitlenmez. Kilitliyken yapılan denemeler sayılmaz. Daha önce kalıcı kilitlenmiş hesapları yönetici açar. |
-| `site.monitor.remember-me.validity-seconds` | 604800 | "Beni Hatırla" süresi (7 gün) |
+| `site.monitor.remember.ttl-seconds` | 604800 | "Beni Hatırla" son kullanımdan sonraki süresi (7 gün) |
+| `site.monitor.remember.max-lifetime-seconds` | 2592000 | "Beni Hatırla" belirtecinin en uzun ömrü (30 gün; 0 = sınırsız) |
 | `site.monitor.inactivity-timeout-minutes` | 5 | Hareketsizlik zaman aşımı |
 | `PASSWORD_MIN_LENGTH` / `MAX_LENGTH` / `HISTORY_COUNT` | 6 / 64 / 5 | Parola politikası |
 

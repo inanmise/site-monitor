@@ -205,9 +205,9 @@ class RememberMeServiceTest {
         var user = service.validate("ham-token", "10.9.9.9");
 
         assertThat(user).contains("N12345");
-        assertThat(t.getLastUsedAt()).isNotBlank();
-        assertThat(t.getIpAddress()).isEqualTo("10.9.9.9");
-        verify(repo).save(t);
+        // Hedefli güncelleme — okunan varlık save EDİLMEZ (silinmiş belirteci diriltmesin)
+        verify(repo).touchUse(eq(t.getId()), argThat(v -> v != null && !v.isBlank()), eq("10.9.9.9"));
+        verify(repo, never()).save(any(RememberMeToken.class));
     }
 
     @Test
@@ -218,7 +218,7 @@ class RememberMeServiceTest {
         t.setUsername("N12345");
         t.setExpiresAt(Instant.now().getEpochSecond() + 3600);
         when(repo.findByToken(anyString())).thenReturn(Optional.of(t));
-        when(repo.save(any(RememberMeToken.class))).thenThrow(new RuntimeException("DB down"));
+        when(repo.touchUse(any(), any(), any())).thenThrow(new RuntimeException("DB down"));
 
         assertThat(service.validate("ham-token", "10.9.9.9")).contains("N12345");
     }
@@ -234,5 +234,101 @@ class RememberMeServiceTest {
         assertThat(service.validate("ham-token", "10.9.9.9")).isEmpty();
         assertThat(t.getLastUsedAt()).isNull();
         verify(repo, never()).save(any(RememberMeToken.class));
+        verify(repo, never()).touchUse(any(), any(), any());
+    }
+
+    // ── Sürgülü süre (2026-12-11) ─────────────────────────────────────────────
+
+    private static String isoAgo(long seconds) {
+        return java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")
+                .withZone(java.time.ZoneOffset.UTC).format(Instant.now().minusSeconds(seconds));
+    }
+
+    private RememberMeToken row(String user, long expiresIn, String createdAt) {
+        RememberMeToken t = new RememberMeToken();
+        t.setId(7L);
+        t.setUsername(user);
+        t.setExpiresAt(Instant.now().getEpochSecond() + expiresIn);
+        t.setCreatedAt(createdAt);
+        return t;
+    }
+
+    @Test
+    @DisplayName("Sürgülü: geçerli belirteç şimdi + 7 güne uzar, yeni Max-Age döner")
+    void slide_extendsToNowPlusTtl() {
+        ReflectionTestUtils.setField(service, "maxLifetimeSeconds", 2592000L);
+        RememberMeToken t = row("N12345", 3600, isoAgo(6 * 86400));
+        when(repo.findByToken(anyString())).thenReturn(Optional.of(t));
+        when(repo.extendIfUnchanged(eq(7L), eq(t.getExpiresAt()), anyLong(), anyLong())).thenReturn(1);
+
+        var maxAge = service.slide("ham", "n12345");   // ad büyük-küçük harf duyarsız
+
+        assertThat(maxAge).isPresent();
+        assertThat(maxAge.getAsLong()).isBetween(604800L - 5, 604800L);
+    }
+
+    @Test
+    @DisplayName("Sürgülü: mutlak tavan (oluşturulma + 30 gün) aşılmaz; tavandaysa yazılmaz")
+    void slide_respectsMaxLifetime() {
+        ReflectionTestUtils.setField(service, "maxLifetimeSeconds", 2592000L);
+        // 28 gün önce oluşturulmuş: tavana 2 gün kaldı → 2 güne uzar, 7 güne değil
+        RememberMeToken t = row("U", 3600, isoAgo(28 * 86400));
+        when(repo.findByToken(anyString())).thenReturn(Optional.of(t));
+        when(repo.extendIfUnchanged(anyLong(), anyLong(), anyLong(), anyLong())).thenReturn(1);
+        assertThat(service.slide("ham", "U").getAsLong()).isBetween(2 * 86400L - 5, 2 * 86400L);
+
+        // 30 günden yaşlı ve bitişi tavanda: uzatma yok, sorgu da yok
+        reset(repo);
+        RememberMeToken old = row("U", 3600, isoAgo(30 * 86400 - 3600));
+        when(repo.findByToken(anyString())).thenReturn(Optional.of(old));
+        assertThat(service.slide("ham", "U")).isEmpty();
+        verify(repo, never()).extendIfUnchanged(anyLong(), anyLong(), anyLong(), anyLong());
+    }
+
+    @Test
+    @DisplayName("Sürgülü: tavan 0 = sınırsız uzar; tarihsiz eski satırda oluşturulma ilk bitişten çıkarılır")
+    void slide_noCapAndLegacyRow() {
+        ReflectionTestUtils.setField(service, "maxLifetimeSeconds", 0L);
+        RememberMeToken t = row("U", 60, isoAgo(400 * 86400));
+        when(repo.findByToken(anyString())).thenReturn(Optional.of(t));
+        when(repo.extendIfUnchanged(anyLong(), anyLong(), anyLong(), anyLong())).thenReturn(1);
+        assertThat(service.slide("ham", "U").getAsLong()).isBetween(604800L - 5, 604800L);
+
+        ReflectionTestUtils.setField(service, "maxLifetimeSeconds", 2592000L);
+        RememberMeToken legacy = row("U", 86400, null);   // ilk bitiş 1 gün sonra → oluşturulma 6 gün önce
+        long now = Instant.now().getEpochSecond();
+        assertThat(service.slideTarget(legacy, now)).isEqualTo(now + 604800L);
+    }
+
+    @Test
+    @DisplayName("Sürgülü: başka kullanıcının, süresi dolmuş, bilinmeyen belirteç ya da kaybedilen CAS → uzatma yok")
+    void slide_refusals() {
+        ReflectionTestUtils.setField(service, "maxLifetimeSeconds", 2592000L);
+        when(repo.findByToken(anyString())).thenReturn(Optional.of(row("BOB", 3600, isoAgo(86400))));
+        assertThat(service.slide("ham", "ALICE")).isEmpty();
+
+        when(repo.findByToken(anyString())).thenReturn(Optional.of(row("ALICE", -1, isoAgo(86400))));
+        assertThat(service.slide("ham", "ALICE")).isEmpty();
+
+        when(repo.findByToken(anyString())).thenReturn(Optional.empty());
+        assertThat(service.slide("ham", "ALICE")).isEmpty();
+
+        when(repo.findByToken(anyString())).thenReturn(Optional.of(row("ALICE", 3600, isoAgo(86400))));
+        when(repo.extendIfUnchanged(anyLong(), anyLong(), anyLong(), anyLong())).thenReturn(0);
+        assertThat(service.slide("ham", "ALICE")).isEmpty();
+
+        assertThat(service.slide(null, "ALICE")).isEmpty();
+        assertThat(service.slide("ham", null)).isEmpty();
+        when(repo.findByToken(anyString())).thenThrow(new RuntimeException("DB down"));
+        assertThat(service.slide("ham", "ALICE")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Çerez tek kuraldan: HttpOnly + SameSite=Strict + path / + verilen Max-Age")
+    void cookieFlags() {
+        String c = RememberMeService.cookie("tok", 1234, true).toString();
+        assertThat(c).startsWith(RememberMeService.COOKIE_NAME + "=tok")
+                .contains("Max-Age=1234").contains("HttpOnly").contains("Secure")
+                .contains("SameSite=Strict").contains("Path=/");
     }
 }

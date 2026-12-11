@@ -3334,7 +3334,7 @@ export const EN = {
   'login.showPass':     'Show password',
   'login.hidePass':     'Hide password',
   'login.rememberMe':   'Remember Me',
-  'login.rememberDesc': '(stay logged in for 7 days)',
+  'login.rememberDesc': '(extends by 7 days on each use, up to 30 days)',
   'login.submit':       'Login',
   'login.loading':      'Logging in...',
   'login.failed':       'Invalid username or password',

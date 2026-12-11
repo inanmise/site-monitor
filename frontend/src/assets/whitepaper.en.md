@@ -908,7 +908,7 @@ Authentication is session-based: HTTP sessions are managed by Spring Session and
 
 With directory authentication enabled, sign-in binds to Active Directory, and on the first successful sign-in the user is provisioned automatically along with their organisational role, manager relationship and team. The local bootstrap administrator account always works, as an emergency route in, and the directory and mail settings are reachable only from that account. The bind password is stored encrypted.
 
-"Remember me" gives a persistent seven-day session: a signed token is held in the database and refreshed on every sign-in.
+"Remember me" gives a persistent session: only a digest of the token is held in the database, and each use extends it to seven days from that use; a token lives at most 30 days from when it was created, after which the password is asked again. Signing out, an administrator ending the session, deactivating the account or signing in elsewhere revokes the token at once.
 
 **Automatic and code sign-in for directory accounts.** For LDAP / AD accounts, an automatic "Remember me" sign-in and a one-time-code sign-in (after the correct code) also ask Active Directory for the account's state. If the account has been disabled in AD or no longer exists in the directory, the sign-in is refused and the "Remember me" record is deleted. If AD cannot be reached at that moment, the sign-in goes ahead when the account was confirmed active in AD within the last 24 hours; otherwise the user is asked to sign in with username and password. Such refusals are written to the audit log and to the person's My Activity / device history with their own reason ("disabled in AD", "could not be verified in AD") and do not count towards the lockout. Local accounts are not affected.
 
@@ -1199,7 +1199,7 @@ The table below gives each screen's address-bar key and its visibility rule. Kno
 | Action | What happens |
 |---|---|
 | Username and password | A normal sign-in, local or via the directory |
-| "Remember me" | A persistent seven-day session |
+| "Remember me" | A persistent session extended by seven days on each use (up to 30 days) |
 | Repeated failures | The counter rises and progressive lockout begins |
 | Lockout expires | You may try again |
 | Permanent lock | A message is shown; an administrator must release it |
@@ -2165,7 +2165,8 @@ Logging:
 | `site.monitor.lockout.failures-needed` | `5,3,2,1` | Failures required at each stage |
 | `site.monitor.lockout.durations-seconds` | `30,120,600,1800` | The wait at each stage |
 | `site.monitor.lockout.permanent-failures` | 5 | When the permanent lock applies |
-| `site.monitor.remember-me.validity-seconds` | 604800 | "Remember me" lifetime, seven days |
+| `site.monitor.remember.ttl-seconds` | 604800 | "Remember me" lifetime after the last use, seven days |
+| `site.monitor.remember.max-lifetime-seconds` | 2592000 | Longest life of a "Remember me" token, 30 days (0 = no limit) |
 | `PASSWORD_MIN_LENGTH` / `MAX_LENGTH` / `HISTORY_COUNT` | 6 / 64 / 5 | Password policy |
 
 ### 18.4 Email

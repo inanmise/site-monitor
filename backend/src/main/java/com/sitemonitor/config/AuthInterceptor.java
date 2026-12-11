@@ -150,6 +150,13 @@ public class AuthInterceptor implements HandlerInterceptor {
     /** Hatırlanan girişle kurulan oturumun, kurulduğu çerez belirtecinin özeti (SHA-256, ham değer değil). Eşzamanlı
      *  istek yarışında aynı çerezin kurduğu kardeş oturumu tanımak için ({@link #adoptRememberedSession}). */
     public static final String ATTR_REMEMBER_HASH = "rememberHash";
+    /** Sürgülü hatırlama (2026-12-11): bu oturumda hatırlama süresinin en son uzatıldığı an (epoch ms, JDK Long). */
+    public static final String ATTR_REMEMBER_SLID_AT = "rememberSlidAt";
+    /** Canlı oturumda hatırlama süresi en çok bu aralıkla uzatılır (istek başına veritabanı yazımı olmasın). */
+    public static final long REMEMBER_SLIDE_INTERVAL_MS = 3_600_000L;
+
+    @org.springframework.beans.factory.annotation.Value("${server.servlet.session.cookie.secure:false}")
+    private boolean rememberCookieSecure;
     static final int INACTIVE_TOMBSTONE_TTL_SECONDS = 15 * 60;
 
     /** Pasif kesim denetim ikizlenme kalkanı (eşzamanlı istekler aynı oturumu birlikte keser): anahtar → son yazma (ms). */
@@ -333,6 +340,7 @@ public class AuthInterceptor implements HandlerInterceptor {
                         return writeUnauthorized(res, "Session superseded");
                     }
                     syncNocOperator(session);   // 7/24 operatörlüğü (2026-10-04) — oturum geçerli sayıldıktan SONRA
+                    maybeSlideRememberMe(session, username, req, res);
                     return enforceForcedPasswordChange(session, path, res);
                 } else if (Boolean.TRUE.equals(session.getAttribute(ATTR_INACTIVE))) {
                     // Pasif hesabın mezar taşı oturumu: hesap hâlâ pasifse aynı sinyal (çok sekme / eşzamanlı istek).
@@ -454,6 +462,7 @@ public class AuthInterceptor implements HandlerInterceptor {
                 String clientIp = rememberIp;   // yukarıda bir kez çözüldü
                 userService.recordSuccessfulLogin(user.getUsername(), newSession.getId(),
                         clientIp, UserService.LoginMethod.REMEMBER_ME);
+                slideRememberMe(newSession, user.getUsername(), req, res);
                 if (shouldAuditReauth(user.getUsername())) {
                     // 2026-10-03: ayrıntıda giriş kanalı REMEMBER_ME (Giriş Yöntemleri → İstatistikler parola girişinden ayırır)
                     auditService.recordLogin(user.getUsername(), user.getId(), user.getTeamId(),
@@ -706,6 +715,42 @@ public class AuthInterceptor implements HandlerInterceptor {
         } catch (Exception e) {
             // DEBUG yok: sınıfta günlükçü yok; kuşkuda bugünkü davranış
             return false;   // kuşkuda bugünkü davranış: süpersede
+        }
+    }
+
+    /**
+     * SÜRGÜLÜ HATIRLAMA (2026-12-11, kullanıcı kararı): canlı oturumla çalışan kullanıcının hatırlama belirteci de uzar —
+     * yoksa her gün kullanan biri, oturumu tarayıcı kapanınca düştüğünde girişten 7 gün sonra yine parola girerdi. Oturum
+     * başına en çok {@link #REMEMBER_SLIDE_INTERVAL_MS} aralıkla, yalnız istek hatırlama çerezi taşıyorsa. Hata yutulur.
+     */
+    private void maybeSlideRememberMe(HttpSession session, String username, HttpServletRequest req, HttpServletResponse res) {
+        try {
+            Object last = session.getAttribute(ATTR_REMEMBER_SLID_AT);
+            if (last instanceof Long at && System.currentTimeMillis() - at < REMEMBER_SLIDE_INTERVAL_MS) return;
+            if (findRememberMeCookie(req).isEmpty()) return;
+            slideRememberMe(session, username, req, res);
+        } catch (IllegalStateException e) {
+            // oturum eşzamanlı bir istekte kapatıldı — uzatma yok
+        } catch (Exception e) {
+            // uzatma isteği asla engellemez
+        }
+    }
+
+    /** Belirtecin bitişini ilerletir; ilerlediyse çerez yeni Max-Age ile yeniden yazılır. Oturuma deneme anı yazılır. */
+    private void slideRememberMe(HttpSession session, String username, HttpServletRequest req, HttpServletResponse res) {
+        try {
+            Optional<String> token = findRememberMeCookie(req);
+            if (token.isEmpty()) return;
+            java.util.OptionalLong maxAge = rememberMeService.slide(token.get(), username);
+            if (maxAge != null && maxAge.isPresent()) {
+                res.addHeader(org.springframework.http.HttpHeaders.SET_COOKIE,
+                        RememberMeService.cookie(token.get(), maxAge.getAsLong(), rememberCookieSecure).toString());
+            }
+            session.setAttribute(ATTR_REMEMBER_SLID_AT, Long.valueOf(System.currentTimeMillis()));
+        } catch (IllegalStateException e) {
+            // oturum kapatıldı
+        } catch (Exception e) {
+            // uzatma girişi asla engellemez
         }
     }
 

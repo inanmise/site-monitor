@@ -4,6 +4,7 @@ import com.sitemonitor.model.RememberMeToken;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
@@ -37,6 +38,27 @@ public interface RememberMeTokenRepository extends JpaRepository<RememberMeToken
      */
     @Transactional
     int deleteByIdAndUsername(Long id, String username);
+
+    /**
+     * Başarılı çerez girişinin "son kullanım" izi — HEDEFLİ güncelleme (2026-12-11). Eskiden okunan varlık bütünüyle
+     * {@code save} ediliyordu: okuma ile yazma arasında belirteç silindiyse (çıkış, yönetici sonlandırması, pasifleştirme)
+     * {@code merge} satırı YENİDEN ekleyip iptal edilmiş çerezi diriltiyordu. Silinmiş satıra koşullu UPDATE 0 satır döner.
+     */
+    @Modifying
+    @Transactional
+    @Query("UPDATE RememberMeToken t SET t.lastUsedAt = :usedAt, t.ipAddress = :ip WHERE t.id = :id")
+    int touchUse(@Param("id") Long id, @Param("usedAt") String usedAt, @Param("ip") String ip);
+
+    /**
+     * Sürgülü süre (2026-12-11): bitişi yalnız okunan değer hâlâ yerindeyse, belirteç süresi dolmamışsa ve yeni değer daha
+     * ileriyse ilerletir. Eşzamanlı iki uzatmadan biri yazar; silinmiş ya da süresi dolmuş belirteç uzatılmaz.
+     */
+    @Modifying
+    @Transactional
+    @Query("UPDATE RememberMeToken t SET t.expiresAt = :newExp WHERE t.id = :id AND t.expiresAt = :seen"
+            + " AND t.expiresAt > :now AND t.expiresAt < :newExp")
+    int extendIfUnchanged(@Param("id") Long id, @Param("seen") long seen, @Param("newExp") long newExp,
+                          @Param("now") long now);
 
     @Modifying
     @Transactional
