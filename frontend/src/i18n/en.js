@@ -2945,6 +2945,7 @@ export const EN = {
   'general.lbl.site.monitor.login-issues.enabled':         'Login "Report a Problem" feature',
   'general.lbl.site.monitor.public-check.apm-banner.enabled':   'Public /check page: show the information banner',
   'general.lbl.site.monitor.public-check.proxy-option.enabled': 'Public /check page: offer "Try through the proxy"',
+  "general.lbl.site.monitor.public-check.pqc-summary": "Public /check page: show the organisation quantum transition summary",
   'general.lbl.site.monitor.client-errors.enabled':        'Automatic crash reporting (ErrorBoundary → record + admin email)',
   'general.lbl.site.monitor.deploy.notify.enabled':        'Deployment notification (email + push to the system administrator when a new version goes live)',
   'general.lbl.site.monitor.environment':                  'Environment name (version panel, deployment history and Grafana label)',
@@ -4370,6 +4371,16 @@ export const EN = {
   'pcheck.apm.open': 'Go to {0}',
   'pcheck.apm.other': 'Test environment:',
   'pcheck.apm.others': 'Other environments:',
+  "pcheck.pqc.title": "Organisation's quantum transition status",
+  "pcheck.pqc.body": "Readiness levels of the network certificates the organisation monitors — counts only. Per-certificate details are on the Quantum Transition page.",
+  "pcheck.pqc.bodyLinkOnly": "The quantum transition analysis of every certificate the organisation monitors (Chrome P-256 CA rule, post-quantum key exchange, TLS 1.3) is on the Quantum Transition page.",
+  "pcheck.pqc.total": "{0} network certificates in total",
+  "pcheck.pqc.tileAria": "{0}: {1} certificates",
+  "pcheck.pqc.loading": "Loading the organisation summary…",
+  "pcheck.pqc.readFailed": "The organisation summary could not be read right now — try again shortly.",
+  "pcheck.pqc.retry": "Try again",
+  "pcheck.pqc.openPage": "Open the Quantum Transition page",
+  "pcheck.pqc.loginNote": "Sign-in required; the page opens after you sign in.",
   'sslv.hsts.ok': 'On — browsers will only connect to this address over HTTPS',
   'sslv.hsts.missing': 'Off — adding a Strict-Transport-Security header is recommended',
   'sslv.hsts.unknown': "Couldn't be checked — the HTTPS request didn't respond",
@@ -20529,6 +20540,7 @@ export const EN = {
     'What it does: Shows or hides the information banner (in-house APM links) at the top of the public /check page.\nBenefit: You can take the banner down without a new release, e.g. while an address changes.\nRecommended: true (the default). The check itself is not affected.',
   'help.set.site.monitor.public-check.proxy-option.enabled':
     'What it does: Offers the "Try through the proxy" option on the public /check page; the proxy address is fixed in the code and visitors cannot change it.\nBenefit: Hosts that are only reachable through the proxy can be checked; turning it off closes that path at once.\nRecommended: true (the default). Turn it off if the proxy is down or should not be used from this page.',
+  "help.set.site.monitor.public-check.pqc-summary": "What it does: Shows, without sign-in, the quantum readiness counts of the network certificates the organisation monitors (critical, risk, partial, ready, unknown) and the days left to the 15 March 2027 deadline on the public /check page. Only counts are published; no domain, team or CA names.\nBenefit: Everyone inside the organisation sees the overall picture without signing in and is pointed to the Quantum Transition page for the details.\nRecommended: true (the default). Turn it off if the page is reachable from the internet or the size of the inventory must not be shown outside.",
   'help.set.site.monitor.client-errors.enabled':
     'What it does: Records a front-end crash caught by the error boundary and emails the administrator about it.\nBenefit: White screens nobody bothers to report become visible, and the stack trace is not lost.\nRecommended: true (the default). Turning it off does not stop the crashes, it only hides them.',
   'help.set.site.monitor.cors.allowed-origins':

@@ -84,6 +84,42 @@ class PublicTlsCheckControllerTest {
         verify(checker).checkPinned(eq("example.com"), eq(443), eq(List.of("93.184.215.14")), eq("default"), anyInt());
     }
 
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("2026-12-12: kuantum hazırlığı (pqc_level / pqc_reasons) oturumlu denetleyiciyle AYNI kuraldan; hata sonucunda seviye yok")
+    void pqcReadinessCarried() {
+        CertificateCheckerService checker = mock(CertificateCheckerService.class);
+        Map<String, Object> ready = new LinkedHashMap<>();
+        ready.put("status", "ok");
+        ready.put("tls_version", "TLSv1.3");
+        ready.put("tls13_supported", true);
+        ready.put("pq_key_exchange", "SUPPORTED");
+        ready.put("pq_kex_group", "X25519MLKEM768");
+        ready.put("chrome_p256_ca", "OK");
+        ready.put("public_key_algorithm", "RSA");
+        ready.put("public_key_size", 2048);
+        when(checker.checkPinned(eq("ready.example"), eq(443), any(), eq("default"), anyInt())).thenReturn(ready);
+        Map<String, Object> data = (Map<String, Object>) controller(checker, "93.184.215.14")
+                .check("ready.example", null, new MockHttpServletRequest()).getBody().get("data");
+        assertThat(data).containsEntry("pqc_level", "READY").doesNotContainKey("pqc_reasons")
+                .containsEntry("tls13_supported", true).containsEntry("pq_kex_group", "X25519MLKEM768");
+
+        Map<String, Object> critical = new LinkedHashMap<>(ready);
+        critical.put("chrome_p256_ca", "AFFECTED");
+        critical.put("tls13_supported", false);
+        when(checker.checkPinned(eq("crit.example"), eq(443), any(), eq("default"), anyInt())).thenReturn(critical);
+        data = (Map<String, Object>) controller(checker, "93.184.215.14")
+                .check("crit.example", null, new MockHttpServletRequest()).getBody().get("data");
+        assertThat(data).containsEntry("pqc_level", "CRITICAL");
+        assertThat((List<String>) data.get("pqc_reasons")).contains("CHROME_P256_CA", "NO_TLS13");
+
+        Map<String, Object> err = new LinkedHashMap<>(Map.of("status", "error", "error", "connect timed out"));
+        when(checker.checkPinned(eq("down.example"), eq(443), any(), eq("default"), anyInt())).thenReturn(err);
+        data = (Map<String, Object>) controller(checker, "93.184.215.14")
+                .check("down.example", null, new MockHttpServletRequest()).getBody().get("data");
+        assertThat(data).doesNotContainKeys("pqc_level", "pqc_reasons");
+    }
+
     @Test
     @DisplayName("allow-internal açık (varsayılan): iç adres denetlenir; loopback / metadata yine 403")
     void internalAllowedByDefault() {

@@ -10,8 +10,9 @@ import BrandLogo from '../components/BrandLogo.jsx'
 import AlertBanner from '../components/ui/AlertBanner.jsx'
 import { LoadingBlock, Spinner } from '../components/ui/Progress.jsx'
 import SslCheckerPanel from '../components/SslCheckerPanel.jsx'
+import PublicPqcSummary from '../components/pqc/PublicPqcSummary.jsx'
 import {
-  publicCheckHostFromSearch, publicCheckProxyFromSearch, fetchPublicTlsCheck, fetchPublicCheckConfig,
+  publicCheckHostFromSearch, publicCheckProxyFromSearch, fetchPublicTlsCheck, fetchPublicCheckConfig, fetchPublicPqcSummary,
 } from './publicTlsCheckModel.js'
 
 /**
@@ -31,13 +32,30 @@ export default function PublicTlsCheckPage() {
   const [config, setConfig] = useState({ proxyAvailable: false, proxyAddress: null, apmLinks: [], apmName: null })
   const [viaProxy, setViaProxy] = useState(() => publicCheckProxyFromSearch(window.location.search))
   const proxyId = useId()
+  const pqcHeadingId = useId()
   const ctrl = useRef(null)
+  // Kurum kuantum geçişi özeti (2026-12-12): yalnız sayılar; okunamazsa "okunamadı" + yeniden dene, kapalı / eski
+  // sunucuda yalnız Kuantum Geçişi sayfası bağlantısı.
+  const [pqcSummary, setPqcSummary] = useState({ state: 'loading' })
+  const pqcCtrl = useRef(null)
+
+  const loadPqcSummary = useCallback(() => {
+    pqcCtrl.current?.abort()
+    const ac = new AbortController()
+    pqcCtrl.current = ac
+    setPqcSummary({ state: 'loading' })
+    fetchPublicPqcSummary(ac.signal).then((r) => {
+      if (ac.signal.aborted || r.state === 'aborted') return
+      setPqcSummary(r)
+    })
+  }, [])
 
   useEffect(() => {
     const ac = new AbortController()
     fetchPublicCheckConfig(ac.signal).then((c) => { if (!ac.signal.aborted) setConfig(c) })
-    return () => ac.abort()
-  }, [])
+    loadPqcSummary()
+    return () => { ac.abort(); pqcCtrl.current?.abort() }
+  }, [loadPqcSummary])
 
   useEffect(() => {
     document.title = `${t('pcheck.title')} · ${appName}`
@@ -156,6 +174,7 @@ export default function PublicTlsCheckPage() {
           <SslCheckerPanel data={state.data} onRecheck={() => run(state.data.domain || host, state.data.via === 'proxy')}
             rechecking={state.loading} />
         )}
+        <PublicPqcSummary summary={pqcSummary} onRetry={loadPqcSummary} headingId={pqcHeadingId} />
       </main>
     </div>
   )

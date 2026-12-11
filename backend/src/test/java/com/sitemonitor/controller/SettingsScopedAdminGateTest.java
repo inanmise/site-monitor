@@ -89,6 +89,19 @@ class SettingsScopedAdminGateTest {
     }
 
     @Test
+    @DisplayName("2026-12-12: /check sayfasının oturumsuz yüzeyi (bilgi şeridi, proxy seçeneği, kurum kuantum özeti) katalogda, BOOL, grup general ve GLOBAL_ONLY")
+    void publicCheckKeys_globalOnly() {
+        for (String key : List.of("site.monitor.public-check.apm-banner.enabled",
+                "site.monitor.public-check.proxy-option.enabled", PublicPqcSummaryController.KEY_ENABLED)) {
+            assertThat(AppSettingsCatalog.isGlobalOnly(key)).as("GLOBAL_ONLY: " + key).isTrue();
+            AppSettingsCatalog.Setting s = AppSettingsCatalog.ALL.stream().filter(x -> x.key().equals(key)).findFirst()
+                    .orElseThrow(() -> new AssertionError("katalogda yok: " + key));
+            assertThat(s.group()).as(key).isEqualTo("general");
+            assertThat(s.type()).as(key).isEqualTo(AppSettingsCatalog.Type.BOOL);
+        }
+    }
+
+    @Test
     @DisplayName("2026-11-19: alan adı süre kaynak adresleri (RDAP bootstrap / yedek, WHOIS sunucuları, .tr web whois) GLOBAL_ONLY — müdür bütün takımların sorgusunu ve kart bağlantısını kendi sunucusuna yönlendiremez")
     void domainSourceUrls_globalOnly() {
         assertThat(AppSettingsCatalog.GLOBAL_ONLY).contains(

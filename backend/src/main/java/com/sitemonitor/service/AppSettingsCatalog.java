@@ -52,6 +52,7 @@ public final class AppSettingsCatalog {
         // yöneticiden kapatılabilir — varsayılan AÇIK. Adresler statik (PublicCheckDefaults); burada yalnız görünürlük.
         new Setting("site.monitor.public-check.apm-banner.enabled",   "general", Type.BOOL),
         new Setting("site.monitor.public-check.proxy-option.enabled", "general", Type.BOOL),
+        new Setting("site.monitor.public-check.pqc-summary",          "general", Type.BOOL),
         // Sorun bildirimlerinde tekil admin maili yerine günlük özet — varsayılan KAPALI.
         new Setting("site.monitor.issue-reports.daily-digest",   "general",    Type.BOOL),
         // Login provizyonunda müdürü otomatik MANAGER eskalasyon kontağı yapma — varsayılan KAPALI
@@ -797,6 +798,8 @@ public final class AppSettingsCatalog {
         // 2026-12-07: herkese açık /check sayfasının şerit / proxy seçeneği — kurum geneli, oturumsuz yüzey.
         "site.monitor.public-check.apm-banner.enabled",
         "site.monitor.public-check.proxy-option.enabled",
+        // 2026-12-12: /check sayfasında kurum geneli kuantum özeti (oturumsuz sayı yayını) — kurum geneli karar.
+        "site.monitor.public-check.pqc-summary",
         // Sertifika izleme (2026-12-03, S1): bütün takımların alarm düzeyini, kontrol sıklığını ve bildirimlerini etkiler
         "site.monitor.cert.unreachable-level-from-last-known",
         "site.monitor.cert.interval-tighten",
