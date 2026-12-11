@@ -21,6 +21,7 @@ import { hmOf, shortDate, thrownResult } from './routineModel.js'
 import { longDate } from './routineDates.js'
 import { serverText } from './routineUi.jsx'
 import { SeverityBadge } from './ProblemCard.jsx'
+import { SlaBadge } from './ProblemManagement.jsx'
 import { problemImageSrc } from './ProblemImages.jsx'
 import { buildNotesView, notesRange, notesUnsupported } from './routineNotesModel.js'
 
@@ -64,6 +65,7 @@ function ProblemEntry({ p, kind, onGo, onZoom }) {
         <Badge variant={p.status === 'OPEN' ? 'outline' : 'secondary'} className="rounded-md" data-slot="or-notes-problem-status">
           {p.status === 'OPEN' ? t('or.notes.statusOpen') : t('or.notes.statusResolved')}
         </Badge>
+        {p.status === 'OPEN' && p.sla && <SlaBadge sla={p.sla} />}
         {kind === 'resolved' && p.day && (
           <span className="text-xs text-muted-foreground">{t('or.notes.openedOn', shortDate(p.day, true))}</span>
         )}

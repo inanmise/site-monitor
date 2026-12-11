@@ -74,6 +74,8 @@ public class OnCallRoutineService {
     @Autowired(required = false) ObjectProvider<OnCallRoutineJob> job;
     /** "Kişiye bildir" kart alanları (2026-12-02) — yoksa kart alanları gönderilmez. */
     @Autowired(required = false) OnCallRoutineShareStore shareStore;
+    /** Sorun ↔ izleme / alarm bağı (2026-12-11, paket B); yoksa bağ alanı yazılmaz. */
+    @Autowired(required = false) OnCallRoutineProblemLinks problemLinks;
 
     /** Saat (testlerde sabitlenir). */
     Clock clock = Clock.systemUTC();
@@ -99,7 +101,17 @@ public class OnCallRoutineService {
 
     /** Oturumun bu takımdaki yetkileri (denetleyici hesaplar). */
     public record Perms(boolean canWork, boolean canEditTemplate, boolean canManage, boolean isMember, Long me,
-                        BiPredicate<Long, Long> incidentReadable) {
+                        BiPredicate<Long, Long> incidentReadable, OnCallRoutineProblemLinks.Viewer links) {
+        public Perms {
+            if (links == null) links = OnCallRoutineProblemLinks.Viewer.NONE;
+        }
+
+        /** İzleme / alarm bağı görünürlüğü olmadan (paket B öncesi çağıranlar; bağlı kayıt "görme yetkin yok"). */
+        public Perms(boolean canWork, boolean canEditTemplate, boolean canManage, boolean isMember, Long me,
+                     BiPredicate<Long, Long> incidentReadable) {
+            this(canWork, canEditTemplate, canManage, isMember, me, incidentReadable, null);
+        }
+
         public static Perms readOnly(Long me) {
             return new Perms(false, false, false, false, me, (a, b) -> false);
         }
@@ -762,7 +774,56 @@ public class OnCallRoutineService {
                     p.canWork(), canDeleteProblem(p, pr)));
         }
         enrichShares(out, list, p);
+        enrichManagement(c, out, list, p, today);
         return out;
+    }
+
+    /**
+     * Sorun yönetimi kart alanları (2026-12-11, paket B) — YALNIZ uygulanınca yazılır (ayarlar kapalı ve bağ yokken tel
+     * bugünküyle aynı): {@code sla} (takım çözüm süresi açık + sorun açık), {@code recurring} (açık + eşik aşıldı; tek gruplu
+     * sorgu), {@code link} (bağlı kayıt; sabit sayıda sorgu). Bir okuma düşerse o alan yazılmaz (bilinmiyor).
+     */
+    private void enrichManagement(TeamCtx c, List<Map<String, Object>> out, List<ProblemRow> list, Perms p, LocalDate today) {
+        Settings st = c == null ? null : c.settings();
+        if (st != null && st.problems().sla().enabled()) {
+            Instant now = now();
+            for (int i = 0; i < list.size(); i++) {
+                Map<String, Object> w = OnCallRoutineProblemRules.slaWire(
+                        OnCallRoutineProblemRules.sla(st.problems().sla(), list.get(i), now));
+                if (w != null) out.get(i).put("sla", w);
+            }
+        }
+        if (st != null && st.problems().recurring().enabled() && c.teamId() != null) {
+            Set<String> tasks = new LinkedHashSet<>();
+            for (ProblemRow pr : list) if (pr.taskId() != null && !pr.taskId().isBlank()) tasks.add(pr.taskId());
+            if (!tasks.isEmpty()) {
+                try {
+                    OnCallRoutineSettings.Recurring r = st.problems().recurring();
+                    Map<String, Integer> counts = store.problemCountsByTask(c.teamId(), tasks,
+                            OnCallRoutineProblemRules.recurringFrom(today, r).toString());
+                    for (int i = 0; i < list.size(); i++) {
+                        ProblemRow pr = list.get(i);
+                        Integer n = counts.get(pr.taskId());
+                        if (OnCallRoutineProblemRules.recurring(r, pr.taskId(), n)) {
+                            out.get(i).put("recurring", OnCallRoutineProblemRules.recurringWire(r, n));
+                        }
+                    }
+                } catch (RuntimeException e) {
+                    log.debug("Tekrarlayan sorun sayıları okunamadı (alan gönderilmez): {}", e.toString());
+                }
+            }
+        }
+        if (problemLinks != null) {
+            try {
+                Map<Long, Map<String, Object>> links = problemLinks.wire(list, p.links());
+                for (int i = 0; i < list.size(); i++) {
+                    Map<String, Object> l = links.get(list.get(i).id());
+                    if (l != null) out.get(i).put("link", l);
+                }
+            } catch (RuntimeException e) {
+                log.debug("Sorun bağları okunamadı (alan gönderilmez): {}", e.toString());
+            }
+        }
     }
 
     /**
@@ -2182,6 +2243,7 @@ public class OnCallRoutineService {
             Long rById = pr.resolvedById();
             String rByName = pr.resolvedByName(), rAt = pr.resolvedAt(), rDay = pr.resolvedDay();
             String kind = OnCallRoutineCodes.EV_PROBLEM_UPDATE;
+            String reopenedAt = null;
             if (!status.equals(pr.status())) {
                 if (OnCallRoutineCodes.PROBLEM_RESOLVED.equals(status)) {
                     rById = a.id();
@@ -2196,6 +2258,8 @@ public class OnCallRoutineService {
                     rDay = null;
                     resolution = body.containsKey("resolution_note") ? resolution : null;
                     kind = OnCallRoutineCodes.EV_PROBLEM_REOPEN;
+                    // Çözüm süresi (paket B) yeniden açılıştan baştan sayılır — eski süre kapanmış sayılır
+                    reopenedAt = at;
                 }
             }
             if (Objects.equals(severity, pr.severity()) && Objects.equals(note, pr.note()) && status.equals(pr.status())
@@ -2203,7 +2267,7 @@ public class OnCallRoutineService {
                 return pr;
             }
             int n = store.updateProblem(pr.id(), pr.version(), severity, note, status, resolution, a.name(), at, rById, rByName,
-                    rAt, rDay);
+                    rAt, rDay, reopenedAt);
             if (n != 1) throw OnCallRoutineErrors.concurrent(new LinkedHashMap<>());
             Map<String, Object> det = new LinkedHashMap<>();
             det.put("severity", severity);
@@ -2289,6 +2353,37 @@ public class OnCallRoutineService {
             Map<String, Object> det = new LinkedHashMap<>();
             det.put("incident_id", incidentId);
             event(pr.teamId(), pr.day(), OnCallRoutineCodes.EV_INCIDENT_LINK, pr.taskId(), pr.id(), a, at, det);
+            return store.problem(pr.id());
+        });
+    }
+
+    /**
+     * Sorunu bir izlemeye / alarma bağla ya da bağı kaldır (2026-12-11, paket B). {@code target} null = kaldır; değilse
+     * {@code [kind, type, id]} (doğrulamayı çağıran yaptı: kayıt var VE okuyan görebiliyor). Sürüm CAS'ı; aynı bağ → yazılmaz.
+     */
+    public ProblemRow linkTarget(ProblemRow current, int version, String kind, String type, Long refId, Actor a, TeamCtx c,
+                                 Perms p) {
+        String at = stamp();
+        return tx.execute(st -> {
+            lockLiveTeam(current.teamId());
+            ProblemRow pr = store.lockProblem(current.id());
+            if (pr == null) throw OnCallRoutineErrors.problemNotFound();
+            if (pr.version() != version) {
+                Map<String, Object> extra = new LinkedHashMap<>();
+                extra.put("current", problemsWire(c, p, List.of(pr), today()).get(0));
+                throw OnCallRoutineErrors.concurrent(extra);
+            }
+            if (Objects.equals(pr.linkKind(), kind) && Objects.equals(pr.linkType(), type)
+                    && Objects.equals(pr.linkRefId(), refId)) {
+                return pr;
+            }
+            store.linkTarget(pr.id(), pr.version(), kind, type, refId, a.name(), at);
+            Map<String, Object> det = new LinkedHashMap<>();
+            det.put("link_kind", kind);
+            if (type != null) det.put("link_type", type.toLowerCase(java.util.Locale.ROOT));
+            // bağlı kaydın kimliği / adı olayda TUTULMAZ — olay geçmişini okuyan herkes kaydı göremeyebilir
+            if (pr.taskTitle() != null) det.put("title", pr.taskTitle());
+            event(pr.teamId(), pr.day(), OnCallRoutineCodes.EV_PROBLEM_LINK, pr.taskId(), pr.id(), a, at, det);
             return store.problem(pr.id());
         });
     }
@@ -2819,6 +2914,9 @@ public class OnCallRoutineService {
         if (probsCut) probs = probs.subList(0, NOTES_MAX_PROBLEMS);
         Map<Long, List<ImageMeta>> images = store.imagesOf(probs.stream().map(ProblemRow::id).toList());
         List<Map<String, Object>> problems = new ArrayList<>();
+        OnCallRoutineSettings.Sla slaRule = c.settings() != null && c.settings().problems().sla().enabled()
+                ? c.settings().problems().sla() : null;
+        Instant slaNow = now();
         for (ProblemRow pr : probs) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", pr.id());
@@ -2838,6 +2936,11 @@ public class OnCallRoutineService {
             List<ImageMeta> imgs = images.getOrDefault(pr.id(), List.of());
             m.put("image_count", imgs.size());
             m.put("image_ids", imgs.stream().limit(OnCallRoutineCodes.MAX_IMAGES_PER_PROBLEM).map(ImageMeta::id).toList());
+            // Çözüm süresi (paket B): yalnız takım ayarı açık ve sorun açıkken (sorgu yok; ayar kapalıyken tel bugünküyle aynı)
+            if (slaRule != null) {
+                Map<String, Object> w = OnCallRoutineProblemRules.slaWire(OnCallRoutineProblemRules.sla(slaRule, pr, slaNow));
+                if (w != null) m.put("sla", w);
+            }
             problems.add(m);
         }
         String fromStamp = OnCallRoutineStore.ts(from.atStartOfDay(OnCallRoutineCodes.TZ).toInstant());

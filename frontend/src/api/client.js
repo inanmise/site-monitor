@@ -2033,6 +2033,12 @@ export const api = {
       deleteProblemImage: (id, imageId) => write(`${base}/problems/${encodeURIComponent(id)}/images/${encodeURIComponent(imageId)}`, 'DELETE'),
       problemImageUrl: (id, imageId) => `${BASE}${base}/problems/${encodeURIComponent(id)}/images/${encodeURIComponent(imageId)}`,
       linkIncident: (id, body) => write(`${base}/problems/${encodeURIComponent(id)}/incident`, 'PUT', body),
+      /** Sorunu bir izlemeye / alarma bağlar (`{version, link: {kind, type, id} | null}`; paket B, 2026-12-11). */
+      linkProblem: (id, body) => write(`${base}/problems/${encodeURIComponent(id)}/link`, 'PUT', body),
+      /** Bağ seçicisi araması (`kind=monitor|alert`, `q`); yalnız okuyanın görebildiği kayıtlar. 20 sn sınırlı. */
+      linkSearch: (teamId, { kind, q } = {}, opts = {}) => request(`${team(teamId)}/link-search${qs({ kind, q })}`, {
+        withStatus: true, timeoutMs: 20_000, ...(opts.signal ? { signal: opts.signal } : {}),
+      }),
       problems: (teamId, { status = 'open', page = 0, size = 25, signal } = {}) =>
         read(`${team(teamId)}/problems${qs({ status, page, size })}`, { signal }),
       events: (teamId, { date, before, limit = 100, signal } = {}) =>

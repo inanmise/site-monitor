@@ -2227,6 +2227,10 @@ public class SchedulerService {
         // Nöbet rutini "Kişiye bildir" (2026-12-02): sorunun sorumlusu. NULL = atanmamış (eski satırlar).
         patch("ALTER TABLE oncall_routine_problems ADD COLUMN assignee_id BIGINT");
         patch("ALTER TABLE oncall_routine_problems ADD COLUMN assignee_name VARCHAR(200)");
+        patch("ALTER TABLE oncall_routine_problems ADD COLUMN reopened_at VARCHAR(30)");
+        patch("ALTER TABLE oncall_routine_problems ADD COLUMN link_kind VARCHAR(10)");
+        patch("ALTER TABLE oncall_routine_problems ADD COLUMN link_type VARCHAR(20)");
+        patch("ALTER TABLE oncall_routine_problems ADD COLUMN link_ref_id BIGINT");
 
         // ── Filtrelenen alanlara eksik indeksler (2026-10-08 denetimi) — ERTELENMİŞ kurulum ──
         // Büyük, sürekli büyüyen tablolarda (uptime_checks, audit_log, activity_log, alert_events, push / bildirim

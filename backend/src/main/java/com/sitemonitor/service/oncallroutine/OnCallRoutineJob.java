@@ -57,6 +57,8 @@ public class OnCallRoutineJob {
     @Autowired(required = false) SchedulerService scheduler;
     /** "Kişiye bildir" gönderici (2026-12-02) — yoksa (dilim testleri) atlanır. */
     @Autowired(required = false) OnCallRoutineShareSender shareSender;
+    /** Sorun çözüm süresi bildirimleri (2026-12-11, paket B) — takım ayarı kapalıyken hiçbir şey okumaz. */
+    @Autowired(required = false) OnCallRoutineProblemSla problemSla;
 
     @Value("${site.monitor.oncall-routine.tick-ms:60000}")
     long tickMs = 60_000;
@@ -180,6 +182,15 @@ public class OnCallRoutineJob {
                     reminders += notifier.reminders(c, now);
                 } catch (RuntimeException e) {
                     log.warn("Nöbet rutini hatırlatması değerlendirilemedi (takım {}): {}", c.teamId(), e.toString());
+                }
+            }
+            // 3b) Sorun çözüm süresi (paket B): yalnız ayarı açık takımlar; tur başına sınırlı
+            if (problemSla != null && !stopping()) {
+                try {
+                    int n = problemSla.run(ctxs, now, this::stopping);
+                    if (n > 0) log.info("Nöbet rutini çözüm süresi: {} bildirim", n);
+                } catch (RuntimeException e) {
+                    log.warn("Nöbet rutini çözüm süresi taraması koşamadı: {}", e.toString());
                 }
             }
             // 4) Gün kapanışı

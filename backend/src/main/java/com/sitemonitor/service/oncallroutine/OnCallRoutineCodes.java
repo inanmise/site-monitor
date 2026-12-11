@@ -34,6 +34,8 @@ public final class OnCallRoutineCodes {
     public static final String TRIGGER_PROBLEM_ASSIGNED = "ONCALL_ROUTINE_PROBLEM_ASSIGNED";
     public static final List<String> SHARE_TRIGGERS = List.of(TRIGGER_SHARE, TRIGGER_SHARE_REMINDER, TRIGGER_PROBLEM_RESOLVED,
             TRIGGER_PROBLEM_REPLY, TRIGGER_PROBLEM_ASSIGNED);
+    /** Sorun çözüm süresi aşımı (2026-12-11, paket B) — sorumluya push, iki katında yöneticiye e-posta + push. */
+    public static final String TRIGGER_SLA = "ONCALL_ROUTINE_SLA";
 
     public static final String SHARE = "SHARE";
     public static final String SHARE_ASSIGN = "ASSIGN";
@@ -145,13 +147,15 @@ public final class OnCallRoutineCodes {
     public static final String EV_ITEM_APPROVED = "ITEM_APPROVED";
     public static final String EV_ITEM_UNAPPROVED = "ITEM_UNAPPROVED";
     public static final String EV_ITEM_IMAGE = "ITEM_IMAGE";
+    /** Sorunu izlemeye / alarma bağlama ya da bağı kaldırma (2026-12-11, paket B). */
+    public static final String EV_PROBLEM_LINK = "PROBLEM_LINK";
 
     public static final List<String> EVENT_KINDS = List.of(
             "ITEM_DONE", "ITEM_PENDING", "ITEM_SKIPPED", "ITEM_NOTE", "SECTION_DONE", "PROBLEM_OPEN", "PROBLEM_UPDATE",
             "PROBLEM_RESOLVE", "PROBLEM_REOPEN", "PROBLEM_DELETE", "PROBLEM_IMAGE", "INCIDENT_LINK", "DAY_COMPLETE",
             "DAY_REOPEN", "DAY_NOTE", "DAY_CLOSE", "HANDOVER_NOTE", "HANDOVER_ACK", "TAKEOVER", "TAKEOVER_CLEAR",
             "ROUTINE_DELETE", "ROUTINE_RESTORE", "ROUTINE_START_FRESH", "SHARE", "PROBLEM_ASSIGN", "PROBLEM_COMMENT",
-            "PROBLEM_COMMENT_DELETE", "ITEM_APPROVED", "ITEM_UNAPPROVED", "ITEM_IMAGE");
+            "PROBLEM_COMMENT_DELETE", "ITEM_APPROVED", "ITEM_UNAPPROVED", "ITEM_IMAGE", "PROBLEM_LINK");
 
     // ── Gün durumları (§1.6) ─────────────────────────────────────────────────────────────────────
     public static final String DAY_OPEN = "OPEN";
@@ -235,7 +239,11 @@ public final class OnCallRoutineCodes {
     public static final String NOTICE_SECTION = "SECTION";
     public static final String NOTICE_DUE = "DUE";
     public static final String NOTICE_HANDOVER = "HANDOVER";
-    public static final List<String> NOTICE_KINDS = List.of("COMPLETE", "REMINDER", "SECTION", "DUE", "HANDOVER");
+    /** Sorun çözüm süresi aşıldı — sorumluya push (2026-12-11, paket B). Anahtar {@code <sorun>@<açılış epoch sn>}. */
+    public static final String NOTICE_SLA = "SLA";
+    /** Sürenin İKİ katı — takım yöneticisine e-posta + push. */
+    public static final String NOTICE_SLA_MANAGER = "SLA_MGR";
+    public static final List<String> NOTICE_KINDS = List.of("COMPLETE", "REMINDER", "SECTION", "DUE", "HANDOVER", "SLA", "SLA_MGR");
 
     public static final String N_SENDING = "SENDING";
     public static final String N_SENT = "SENT";
@@ -248,7 +256,30 @@ public final class OnCallRoutineCodes {
     public static final List<String> NOTICE_REASONS = List.of(
             "DISABLED", "MAINTENANCE", "NO_RESPONSIBLE", "RESPONSIBLE_INACTIVE", "NOTHING_PENDING", "NO_TEAM",
             "TEAM_INACTIVE", "CHANNELS_OFF", "NO_RECIPIENT", "MISSED", "INTERRUPTED", "ERROR", "MODULE_HIDDEN",
-            "ROUTINE_DELETED");
+            "ROUTINE_DELETED", "NO_MANAGER", "RECIPIENT_INACTIVE");
+
+    // ── Sorun yönetimi (2026-12-11, paket B) ─────────────────────────────────────────────────────
+    /** Çözüm süresi (saat) sınırları ve varsayılanları — önem başına. */
+    public static final int SLA_MIN_HOURS = 1;
+    public static final int SLA_MAX_HOURS = 720;
+    public static final int SLA_DEFAULT_HIGH_HOURS = 4;
+    public static final int SLA_DEFAULT_MEDIUM_HOURS = 24;
+    public static final int SLA_DEFAULT_LOW_HOURS = 72;
+    /** Aşım bu süreden eskiyse (iş durmuş, ayar yeni açılmış) bildirim GÖNDERİLMEZ — rozet yine "süre aşıldı" der. */
+    public static final int SLA_NOTICE_WINDOW_HOURS = 24;
+    /** Tekrarlayan sorun eşiği sınırları ve varsayılanları. */
+    public static final int RECURRING_MIN_COUNT = 2;
+    public static final int RECURRING_MAX_COUNT = 10;
+    public static final int RECURRING_DEFAULT_COUNT = 3;
+    public static final int RECURRING_MIN_DAYS = 7;
+    public static final int RECURRING_MAX_DAYS = 90;
+    public static final int RECURRING_DEFAULT_DAYS = 30;
+    /** Sorun bağlantı türleri (kalıcı). */
+    public static final String LINK_MONITOR = "MONITOR";
+    public static final String LINK_ALERT = "ALERT";
+    public static final List<String> LINK_KINDS = List.of("MONITOR", "ALERT");
+    /** Bağlantı aramasında en çok sonuç. */
+    public static final int LINK_SEARCH_MAX = 20;
 
     // ── Denetim türleri (§4.5) ───────────────────────────────────────────────────────────────────
     public static final String AUDIT_TEMPLATE_SAVE = "ONCALL_ROUTINE_TEMPLATE_SAVE";
@@ -260,6 +291,8 @@ public final class OnCallRoutineCodes {
     public static final String AUDIT_HANDOVER_ACK = "ONCALL_ROUTINE_HANDOVER_ACK";
     public static final String AUDIT_PROBLEM_DELETE = "ONCALL_ROUTINE_PROBLEM_DELETE";
     public static final String AUDIT_INCIDENT_LINK = "ONCALL_ROUTINE_INCIDENT_LINK";
+    /** Sorun bir izlemeye / alarma bağlandı ya da bağ kaldırıldı (2026-12-11, paket B). */
+    public static final String AUDIT_PROBLEM_LINK = "ONCALL_ROUTINE_PROBLEM_LINK";
     public static final String AUDIT_EXPORT = "ONCALL_ROUTINE_EXPORT";
     public static final String AUDIT_ADMIN_SETTINGS_SAVE = "ONCALL_ROUTINE_ADMIN_SETTINGS_SAVE";
     public static final String AUDIT_DELETE = "ONCALL_ROUTINE_DELETE";
