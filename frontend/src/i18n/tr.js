@@ -3337,7 +3337,7 @@ export const TR = {
   'login.showPass':     'Şifreyi göster',
   'login.hidePass':     'Şifreyi gizle',
   'login.rememberMe':   'Beni Hatırla',
-  'login.rememberDesc': '(7 gün boyunca tekrar giriş yapma)',
+  'login.rememberDesc': '(her kullanımda 7 gün uzar, en çok 30 gün)',
   'login.submit':       'Giriş Yap',
   'login.loading':      'Giriş yapılıyor...',
   'login.failed':       'Hatalı kullanıcı adı veya şifre',

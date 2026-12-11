@@ -586,13 +586,7 @@ public class AuthController {
             // TAM OTURUMU yeniden kurduğu için, Lax-varsayılanı uygulamayan bir tarayıcıda
             // cross-site POST kimlikli çalışıyor ve oturum çerezindeki Strict etkisiz kalıyordu.
             // (Gövdesiz POST uçları düz HTML formuyla tetiklenebilir.)
-            ResponseCookie cookie = ResponseCookie.from(RememberMeService.COOKIE_NAME, token)
-                    .maxAge(rememberTtlSeconds)
-                    .httpOnly(true)
-                    .secure(cookieSecure)
-                    .path("/")
-                    .sameSite("Strict")
-                    .build();
+            ResponseCookie cookie = RememberMeService.cookie(token, rememberTtlSeconds, cookieSecure);
             response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
         }
         return ResponseEntity.ok(buildMeResponse(user, newSession, loginStamp));

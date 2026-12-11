@@ -25,6 +25,13 @@ public class RememberMeService {
     @Value("${site.monitor.remember.ttl-seconds:604800}")
     private long ttlSeconds;
 
+    /**
+     * Mutlak tavan (2026-12-11): sürgülü süre her kullanımda 7 gün uzar, ama belirteç oluşturulduğu andan en çok bu kadar
+     * yaşar — çalınmış bir çerez düzenli kullanılsa bile sonsuza dek geçerli kalmasın. 0 ya da negatif = tavan yok.
+     */
+    @Value("${site.monitor.remember.max-lifetime-seconds:2592000}")
+    private long maxLifetimeSeconds;
+
     private final RememberMeTokenRepository repo;
 
     /** Meta'sız üretim — geriye uyum (testler ve eski çağıranlar). */
@@ -72,9 +79,7 @@ public class RememberMeService {
                 .filter(t -> Instant.now().getEpochSecond() < t.getExpiresAt());
         row.ifPresent(t -> {
             try {
-                t.setLastUsedAt(nowIso());
-                if (ip != null && !ip.isBlank()) t.setIpAddress(ip);
-                repo.save(t);
+                repo.touchUse(t.getId(), nowIso(), (ip != null && !ip.isBlank()) ? ip : t.getIpAddress());
             } catch (Exception e) {
                 log.debug("Remember-me son-kullanım izi yazılamadı: {}", e.getMessage());
             }
@@ -90,6 +95,67 @@ public class RememberMeService {
                 .map(RememberMeToken::getUsername)
                 .filter(username::equalsIgnoreCase)
                 .isPresent();
+    }
+
+    /**
+     * SÜRGÜLÜ SÜRE (2026-12-11, kullanıcı kararı: "her kullanımda 7 gün uzasın"): geçerli belirtecin bitişini şimdi + TTL'ye,
+     * en çok oluşturulma + {@code max-lifetime-seconds} tavanına ilerletir. Belirteç bu kullanıcıya ait değilse, süresi
+     * dolmuşsa, silinmişse ya da tavana ulaşmışsa hiçbir şey yazılmaz.
+     *
+     * @return uzatıldıysa çerezin yeni Max-Age'i (saniye); aksi hâlde boş — çağıran çerezi yalnız doluysa yeniden yazar.
+     *         Hata yutulur (uzatma girişi asla engellemez).
+     */
+    public java.util.OptionalLong slide(String rawToken, String username) {
+        if (rawToken == null || rawToken.isBlank() || username == null) return java.util.OptionalLong.empty();
+        try {
+            Optional<RememberMeToken> row = repo.findByToken(sha256(rawToken));
+            if (row.isEmpty()) return java.util.OptionalLong.empty();
+            RememberMeToken t = row.get();
+            long now = Instant.now().getEpochSecond();
+            if (t.getExpiresAt() <= now || !username.equalsIgnoreCase(t.getUsername())) return java.util.OptionalLong.empty();
+            long target = slideTarget(t, now);
+            if (target <= t.getExpiresAt()) return java.util.OptionalLong.empty();
+            if (repo.extendIfUnchanged(t.getId(), t.getExpiresAt(), target, now) != 1) return java.util.OptionalLong.empty();
+            return java.util.OptionalLong.of(target - now);
+        } catch (Exception e) {
+            log.debug("Remember-me süresi uzatılamadı: {}", e.getMessage());
+            return java.util.OptionalLong.empty();
+        }
+    }
+
+    /** Yeni bitiş: şimdi + TTL, tavan açıksa oluşturulma + tavanı aşmaz. Oluşturulma okunamazsa ilk bitiş − TTL kullanılır. */
+    long slideTarget(RememberMeToken t, long now) {
+        long target = now + ttlSeconds;
+        if (maxLifetimeSeconds > 0) {
+            long created = createdEpoch(t);
+            target = Math.min(target, created + maxLifetimeSeconds);
+        }
+        return target;
+    }
+
+    private long createdEpoch(RememberMeToken t) {
+        String c = t.getCreatedAt();
+        if (c != null && !c.isBlank()) {
+            try {
+                return java.time.LocalDateTime.parse(c.length() > 19 ? c.substring(0, 19) : c)
+                        .toEpochSecond(java.time.ZoneOffset.UTC);
+            } catch (Exception ignored) { /* aşağıdaki yedek */ }
+        }
+        return t.getExpiresAt() - ttlSeconds;   // tarihsiz eski satır: hiç uzatılmamıştır, ilk bitiş − TTL = oluşturulma
+    }
+
+    /**
+     * Hatırlama çerezinin TEK yazım kuralı — giriş ve sürgülü uzatma aynı bayrakları kullanır. SameSite=Strict ZORUNLU
+     * (bkz. AuthController: bu çerez TAM oturum kurar; uygulamanın tek CSRF savunması Strict'tir).
+     */
+    public static org.springframework.http.ResponseCookie cookie(String rawToken, long maxAgeSeconds, boolean secure) {
+        return org.springframework.http.ResponseCookie.from(COOKIE_NAME, rawToken)
+                .maxAge(maxAgeSeconds)
+                .httpOnly(true)
+                .secure(secure)
+                .path("/")
+                .sameSite("Strict")
+                .build();
     }
 
     public void invalidate(String token) {
