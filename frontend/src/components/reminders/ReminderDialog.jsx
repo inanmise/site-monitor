@@ -261,8 +261,7 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
     if (!yes) return
     setSaving(true)
     let res
-    try { res = await api.reminders.remove(reminderId) } catch { res = { success: false, status: 0 } }
-    setSaving(false)
+    try { res = await api.reminders.remove(reminderId) } catch { res = { success: false, status: 0 } } finally { setSaving(false) }
     if (res === null) return
     if (res?.success || Number(res?.errorInfo?.status ?? res?.status) === 404) {
       toast.success(t('rm.toast.deleted'))

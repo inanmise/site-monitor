@@ -173,8 +173,7 @@ export default function RemindersPage() {
     if (busyId) return
     setBusyId(item.id)
     let res
-    try { res = await api.reminders.reopen(item.id, { version: item.version }) } catch { res = { success: false, status: 0 } }
-    setBusyId(null)
+    try { res = await api.reminders.reopen(item.id, { version: item.version }) } catch { res = { success: false, status: 0 } } finally { setBusyId(null) }
     if (res === null) return
     if (res?.success) {
       upsert(res.data?.reminder || res.data)
@@ -196,8 +195,7 @@ export default function RemindersPage() {
     }
     setBusyId(item.id)
     let res
-    try { res = await api.reminders.validity(item.id, action) } catch { res = { success: false, status: 0 } }
-    setBusyId(null)
+    try { res = await api.reminders.validity(item.id, action) } catch { res = { success: false, status: 0 } } finally { setBusyId(null) }
     if (res === null) return
     if (res?.success) {
       if (action === 'remove') { dropRow(item.id); toast.success(t('rm.toast.deleted')) } else { upsert(res.data?.reminder || res.data); toast.success(t('rm.toast.kept')) }
@@ -215,8 +213,7 @@ export default function RemindersPage() {
     if (!yes) return
     setBusyId(item.id)
     let res
-    try { res = await api.reminders.remove(item.id) } catch { res = { success: false, status: 0 } }
-    setBusyId(null)
+    try { res = await api.reminders.remove(item.id) } catch { res = { success: false, status: 0 } } finally { setBusyId(null) }
     if (res === null) return
     if (res?.success || Number(res?.errorInfo?.status ?? res?.status) === 404) {
       dropRow(item.id)
