@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-11T07:06:11Z",
+  "generatedAt": "2026-12-11T10:53:40Z",
   "repo": "inanmise/site-monitor",
-  "count": 907,
+  "count": 908,
   "releases": [
+    {
+      "version": "20.248.1",
+      "tag": "v20.248.1",
+      "releasedAt": "2026-12-11T10:53:30Z",
+      "commit": "534715603b42a57aaebb697d31b5b50f1f3e92a1",
+      "prevVersion": "20.248.0",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "53471560",
+          "subject": "nöbet rutinleri paket D bağımsız inceleme düzeltmeleri"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "278d035a",
+          "subject": "nöbet rutinleri paket A ve B incelemesinin bulguları ve performans önerileri"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.248.0",
       "tag": "v20.248.0",
