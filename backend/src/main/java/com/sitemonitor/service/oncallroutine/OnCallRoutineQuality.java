@@ -322,6 +322,9 @@ public final class OnCallRoutineQuality {
     /** Doğrulanmış ölçüm değeri: {@code value} kanonik metin, {@code alert} eşik dışı (yalnız uyarı). */
     public record MeasureValue(String value, boolean alert) { }
 
+    /** Kanonik sayı metninin üst sınırı (sütun ve gösterim; aşan değer reddedilir, kesilmez — inceleme 2026-12-11 #6). */
+    public static final int MAX_MEASURE_NUMBER_CHARS = 40;
+
     /**
      * Gönderilen ölçüm değerini türüne göre doğrular. Boş / yok → null (zorunluluğu çağıran denetler). Sayı: JSON sayı ya da
      * nokta / virgül ondalıklı metin; Evet / Hayır: boolean ya da "yes" / "no"; Metin: tek satır, ≤ {@link #MAX_MEASURE_TEXT}.
@@ -355,7 +358,14 @@ public final class OnCallRoutineQuality {
                 double dv = d.doubleValue();
                 boolean alert = (ms.min() != null && dv < ms.min()) || (ms.max() != null && dv > ms.max());
                 String canon = d.stripTrailingZeros().toPlainString();
-                if (canon.length() > 40) canon = canon.substring(0, 40);
+                // Sessiz kesme yok: kanonik biçimi sınırı aşan sayı (1e-300, çok basamaklı ondalık) saklanan değerle
+                // gösterileni ayırırdı — alanın altında reddedilir
+                if (canon.length() > MAX_MEASURE_NUMBER_CHARS) {
+                    throw field("measure_value", "Ölçüm değeri çok uzun: en çok " + MAX_MEASURE_NUMBER_CHARS
+                                    + " karakterlik bir sayı girin (ör. 42 ya da 12,5).",
+                            "The measurement is too long: enter a number of at most " + MAX_MEASURE_NUMBER_CHARS
+                                    + " characters (e.g. 42 or 12.5).");
+                }
                 return new MeasureValue(canon, alert);
             }
         }

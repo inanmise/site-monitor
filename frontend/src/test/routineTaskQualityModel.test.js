@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readJavaMain } from './helpers/javaTable.js'
 import { TR } from '../i18n/tr.js'
 import { EN } from '../i18n/en.js'
+import { DONE_KEEP_OPEN_CODES, doneErrorField, keepQualityPanelOpen } from '../components/oncallroutine/quality/taskQualityModel.js'
 import {
   EVIDENCE, MAX_ABS, MAX_INSTRUCTIONS, MAX_ITEM_IMAGES, MAX_MEASURE_TEXT, MAX_STEP, MAX_STEPS, MAX_UNIT,
   MAX_VERIFY_VALUE, MEASURE_TYPES, VERIFY_OPS, alertProblemNote, approvalView, checkMeasure, doneNeedsPanel,
@@ -207,5 +208,23 @@ describe('sameItem kalite alanlarını görür', () => {
     expect(sameItem(a, { ...a, approved_at: '2026-12-11T07:00:00Z' })).toBe(false)
     expect(sameItem(a, { ...a, measure_value: '5' })).toBe(false)
     expect(sameItem(a, { ...a, evidence_images: [{ id: 1 }] })).toBe(false)
+  })
+})
+
+describe('keepQualityPanelOpen (inceleme 2026-12-11 #8)', () => {
+  it('alan / kalite kuralı reddinde açık; başarı, belirsiz, düşen niyet ve gün hatasında kapanır', () => {
+    for (const code of DONE_KEEP_OPEN_CODES) expect(keepQualityPanelOpen({ ok: false, res: { success: false, code } })).toBe(true)
+    expect(keepQualityPanelOpen({ ok: true })).toBe(false)
+    expect(keepQualityPanelOpen({ ok: false, stale: true })).toBe(false)
+    expect(keepQualityPanelOpen({ ok: false, superseded: true })).toBe(false)
+    expect(keepQualityPanelOpen({ ok: false, res: { success: false, code: 'DAY_COMPLETED' } })).toBe(false)
+    expect(keepQualityPanelOpen({ ok: false, res: { success: false, status: 0, code: 'NETWORK_ERROR' } })).toBe(false)
+    expect(keepQualityPanelOpen(undefined)).toBe(false)
+    expect(doneErrorField({ field: 'measure_value' })).toBe('measure_value')
+    expect(doneErrorField({ code: 'VERIFY_NOT_MET' })).toBeNull()
+  })
+  it('istemci listesi sunucunun kalite kodlarını içerir', () => {
+    const src = readJavaMain('service/oncallroutine/OnCallRoutineCodes.java')
+    for (const code of DONE_KEEP_OPEN_CODES.filter((c) => c !== 'VALIDATION_FAILED')) expect(src).toContain(`"${code}"`)
   })
 })

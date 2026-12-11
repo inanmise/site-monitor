@@ -198,8 +198,7 @@ public class OnCallRoutineNotifier {
                         r.teamId(), r.kind(), r.refKey(), r.claimedAt());
                 String subject = subjectOf(r);
                 if (subject == null) continue;
-                String trigger = OnCallRoutineCodes.NOTICE_HANDOVER.equals(r.kind()) ? OnCallRoutineCodes.TRIGGER_HANDOVER
-                        : OnCallRoutineCodes.TRIGGER_DONE;
+                String trigger = triggerOf(r.kind());
                 boolean traced = false;
                 for (String s : subjectVariants(r, subject)) {
                     if (tracedSince(trigger, s, r.claimedAt())) {
@@ -215,9 +214,24 @@ public class OnCallRoutineNotifier {
         return n;
     }
 
+    /** Bildirim türünün {@code notification_logs} tetiği (iz araması ve yazımı aynı tetikle; inceleme 2026-12-11 B5). */
+    static String triggerOf(String kind) {
+        if (OnCallRoutineCodes.NOTICE_HANDOVER.equals(kind)) return OnCallRoutineCodes.TRIGGER_HANDOVER;
+        if (OnCallRoutineCodes.NOTICE_SLA_MANAGER.equals(kind) || OnCallRoutineCodes.NOTICE_SLA.equals(kind)) {
+            return OnCallRoutineCodes.TRIGGER_SLA;
+        }
+        return OnCallRoutineCodes.TRIGGER_DONE;
+    }
+
     /** E-postalı bildirimin konusu (iz için); e-postasız tür ya da okunamazsa null. */
     String subjectOf(NoticeRow r) {
         try {
+            if (OnCallRoutineCodes.NOTICE_SLA_MANAGER.equals(r.kind())) {
+                // anahtar "<sorun>@<süre başlangıcı>" — konu sorunun görev başlığından üretilir (yönetici e-postasının konusu)
+                ProblemRow pr = store.problem(Long.parseLong(r.refKey().split("@", 2)[0]));
+                if (pr == null) return null;
+                return com.sitemonitor.service.mail.OnCallRoutineSlaMail.managerSubject(slaSubjectInfo(r, pr), false);
+            }
             if (OnCallRoutineCodes.NOTICE_COMPLETE.equals(r.kind())) {
                 String[] p = r.refKey().split("#", 2);
                 DayRow d = store.day(r.teamId(), p[0]);
@@ -240,6 +254,11 @@ public class OnCallRoutineNotifier {
         return null;
     }
 
+    private com.sitemonitor.service.mail.OnCallRoutineSlaMail.Info slaSubjectInfo(NoticeRow r, ProblemRow pr) {
+        return new com.sitemonitor.service.mail.OnCallRoutineSlaMail.Info(teamName(r.teamId()), r.teamId(), pr.id(), pr.severity(),
+                pr.taskTitle(), null, null, 0, null, null, "");
+    }
+
     private OnCallRoutineMail.Completion completionStub(String teamName, LocalDate date, DayRow d, int seq) {
         return completionStub(teamName, date, seq, d != null && d.completedLate(),
                 d != null && OnCallRoutineCodes.DAY_COMPLETED_PARTIAL.equals(d.status()));
@@ -258,6 +277,19 @@ public class OnCallRoutineNotifier {
     List<String> subjectVariants(NoticeRow r, String current) {
         List<String> out = new ArrayList<>();
         out.add(current);
+        if (OnCallRoutineCodes.NOTICE_SLA_MANAGER.equals(r.kind())) {
+            // yöneticiye giden e-posta kişinin push diliyle (EN) de olabilir
+            try {
+                ProblemRow pr = store.problem(Long.parseLong(r.refKey().split("@", 2)[0]));
+                if (pr != null) {
+                    String en = com.sitemonitor.service.mail.OnCallRoutineSlaMail.managerSubject(slaSubjectInfo(r, pr), true);
+                    if (!out.contains(en)) out.add(en);
+                }
+            } catch (RuntimeException e) {
+                log.debug("Nöbet rutini: SLA konu biçimi çözülemedi ({}): {}", r.refKey(), e.toString());
+            }
+            return out;
+        }
         if (!OnCallRoutineCodes.NOTICE_COMPLETE.equals(r.kind())) return out;
         try {
             String[] p = r.refKey().split("#", 2);
@@ -881,6 +913,10 @@ public class OnCallRoutineNotifier {
      */
     int sendReminder(TeamCtx c, Slot s, int n, AppUser u, Long id, String claimedAt, Instant now, int attempt) {
         String team = c.teamName();
+        // Push kuyruğa girdi mi (inceleme 2026-12-11 #3): girdikten sonra sonuç yazımı düşerse satır FAILED yazılmaz — FAILED
+        // yeniden denenir ve başka anahtarla İKİNCİ push giderdi. Satır SENDING kalır; bayat SENDING kuralı UNKNOWN yapar
+        // (yeniden gönderilmez).
+        int handedOver = 0;
         try {
             if (push == null) {
                 store.finishNotice(id, claimedAt, OnCallRoutineCodes.N_SKIPPED, "NO_RECIPIENT", null, PUSH_SKIPPED, 0, null,
@@ -915,6 +951,14 @@ public class OnCallRoutineNotifier {
             Map<String, Object> res = push.enqueueDirectLocalized(List.of(r), c.teamId(), OnCallRoutineCodes.TRIGGER_REMINDER,
                     "WARNING", OnCallRoutineCodes.PUSH_TYPE, team, new UserPushService.LocalizedText(tr, en), key);
             int q = res != null && res.get("queued") instanceof Number num ? num.intValue() : 0;
+            // Bu anahtarla satır zaten var (önceki deneme yazmış, yanıtı kaybolmuş) → teslim edilmiş sayılır (inceleme #4)
+            int dup = duplicates(res);
+            handedOver = q + dup;
+            if (q == 0 && dup > 0) {
+                store.finishNotice(id, claimedAt, OnCallRoutineCodes.N_SENT, null, null, PUSH_DELIVERED, dup, null,
+                        OnCallRoutineStore.ts(now()), null);
+                return 0;
+            }
             if (q == 0 && transientPushFailure(res, r)) {
                 log.warn("Nöbet rutini hatırlatma push'u kuyruğa alınamadı (takım {}, deneme {}): satır yazılamadı", team, attempt);
                 store.finishNotice(id, claimedAt, OnCallRoutineCodes.N_FAILED, "ERROR", null, PUSH_FAILED, 0, null,
@@ -926,11 +970,21 @@ public class OnCallRoutineNotifier {
                     OnCallRoutineStore.ts(now()), null);
             return q;
         } catch (RuntimeException e) {
+            if (handedOver > 0) {
+                log.warn("Nöbet rutini hatırlatma push'u kuyruğa girdi ama sonucu yazılamadı (takım {}): {} — yeniden gönderilmez",
+                        team, e.toString());
+                return handedOver;
+            }
             log.warn("Nöbet rutini hatırlatma push'u kuyruğa alınamadı (takım {}): {}", team, e.toString());
             store.finishNotice(id, claimedAt, OnCallRoutineCodes.N_FAILED, "ERROR", null, PUSH_FAILED, 0, e.getClass().getSimpleName(),
                     OnCallRoutineStore.ts(now()), null);
             return 0;
         }
+    }
+
+    /** Push yanıtında bu anahtarla satırı ZATEN olan kişi sayısı ({@code duplicate_usernames}; yoksa 0). */
+    static int duplicates(Map<String, Object> res) {
+        return res != null && res.get("duplicate_usernames") instanceof List<?> l ? l.size() : 0;
     }
 
     /**
@@ -940,6 +994,7 @@ public class OnCallRoutineNotifier {
      */
     static boolean transientPushFailure(Map<String, Object> res, UserPushService.DirectRecipient r) {
         if (res == null || res.get("reason") != null) return false;
+        if (duplicates(res) > 0) return false;
         if (r != null && (r.optOut() || r.skipReason() != null)) return false;
         return res.get("usernames") instanceof List<?> written && written.isEmpty();
     }

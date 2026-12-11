@@ -69,6 +69,9 @@ public class OnCallRoutineProblemSla {
     static final String SKIP_NO_MANAGER = "SKIPPED: takımın yöneticisi ya da lideri yok";
     static final String SKIP_INACTIVE = "SKIPPED: alıcı pasif ya da silinmiş";
     static final String SKIP_NO_EMAIL = "SKIPPED: yöneticinin e-posta adresi yok";
+    static final String SKIP_ASSIGNEE_GONE = "SKIPPED: atanan kişi pasif ya da takımdan ayrılmış, günün sorumlusu da yok";
+    /** Yalnız push satırlarının e-posta sütunu — SMTP istatistiği bunu başarısız e-posta saymaz (inceleme 2026-12-11 B6). */
+    static final String MAIL_NONE = "SKIPPED: e-posta yok (yalnız push bildirimi)";
 
     private final OnCallRoutineStore store;
     private final OnCallRoutineService svc;
@@ -108,19 +111,60 @@ public class OnCallRoutineProblemSla {
         return out;
     }
 
+    /**
+     * Tarama alt sınırı (inceleme 2026-12-11 B1): bildirim penceresi en geç {@code süre başlangıcı + 2 × en büyük saat + pencere}
+     * anında kapanır — bundan eski açık sorunlar aday üretemez, okunmaz (yoksa en eskiden başlayan 1000'lik okuma onlarla
+     * dolup yeni ihlalleri hiç görmüyordu). Bir saat pay bırakılır.
+     */
+    static Instant scanSince(OnCallRoutineSettings.Sla rule, Instant now) {
+        int max = Math.max(rule.highHours(), Math.max(rule.mediumHours(), rule.lowHours()));
+        return now.minus(Duration.ofHours(2L * max + OnCallRoutineCodes.SLA_NOTICE_WINDOW_HOURS + 1L));
+    }
+
+    /**
+     * Tur başına toplu okumalar (inceleme 2026-12-11 P7 + B3): sorumlular TEK toplu çağrı, takım satırları tek okuma, kişiler
+     * dar satırla tek okuma, atananların üyeliği tek sorgu ({@code null} = okunamadı → atanan korunur).
+     */
+    record Prepared(Map<Long, Responsible> responsibles, Map<Long, Team> teams, Map<Long, AppUser> people,
+                    Map<Long, Set<Long>> memberOf) {
+
+        Responsible responsible(Long teamId) {
+            return responsibles.get(teamId);
+        }
+
+        /** Kişi atanan olarak hâlâ geçerli mi: var, etkin, kullanıcı adı dolu ve (üyelik okunduysa) takımın etkin üyesi. */
+        boolean assigneeValid(Long userId, Long teamId) {
+            AppUser u = people.get(userId);
+            if (!pushable(u)) return false;
+            if (memberOf == null) return true;
+            Set<Long> ts = memberOf.get(userId);
+            return ts != null && ts.contains(teamId);
+        }
+    }
+
+    static boolean pushable(AppUser u) {
+        return u != null && !Boolean.FALSE.equals(u.getActive()) && u.getUsername() != null && !u.getUsername().isBlank();
+    }
+
+    static boolean activeUser(AppUser u) {
+        return u != null && !Boolean.FALSE.equals(u.getActive());
+    }
+
     /** Tur: verilen (etkin rutinli) takımların süre ihlallerini bildirir; gönderilen bildirim sayısını döner. Fırlatmaz. */
     public int run(List<TeamCtx> ctxs, Instant now, BooleanSupplier stop) {
         if (ctxs == null || ctxs.isEmpty()) return 0;
         Map<Long, TeamCtx> byTeam = new HashMap<>();
+        Map<Long, String> since = new HashMap<>();
         for (TeamCtx c : ctxs) {
             if (c == null || c.settings() == null || !c.settings().problems().sla().enabled()) continue;
             if (!c.teamActive() || c.deleted() || !visible(c.teamId())) continue;
             byTeam.put(c.teamId(), c);
+            since.put(c.teamId(), OnCallRoutineStore.ts(scanSince(c.settings().problems().sla(), now)));
         }
         if (byTeam.isEmpty()) return 0;
         try {
             List<Candidate> cands = new ArrayList<>();
-            for (ProblemRow pr : store.openProblemsOfTeams(byTeam.keySet(), SCAN_MAX)) {
+            for (ProblemRow pr : store.openProblemsOfTeams(since, SCAN_MAX)) {
                 TeamCtx c = byTeam.get(pr.teamId());
                 if (c == null) continue;
                 SlaInfo s = OnCallRoutineProblemRules.sla(c.settings().problems().sla(), pr, now);
@@ -140,16 +184,15 @@ public class OnCallRoutineProblemSla {
                 log.info("Nöbet rutini çözüm süresi bildirimi sistem bakımı nedeniyle bekletildi ({} aday)", open.size());
                 return 0;
             }
-            int sent = 0;
-            int budget = SEND_MAX;
+            if (open.size() > SEND_MAX) open = new ArrayList<>(open.subList(0, SEND_MAX));
             LocalDate today = OnCallRoutineCalendar.localDate(now);
-            Map<Long, Responsible> responsibles = new HashMap<>();
+            Prepared prep = prepare(open, today);
+            int sent = 0;
             for (Candidate cd : open) {
-                if (budget <= 0 || (stop != null && stop.getAsBoolean())) break;
-                budget--;
+                if (stop != null && stop.getAsBoolean()) break;
                 try {
                     sent += OnCallRoutineCodes.NOTICE_SLA.equals(cd.kind())
-                            ? overdue(cd, now, today, responsibles) : escalated(cd, now, today, responsibles);
+                            ? overdue(cd, now, prep) : escalated(cd, now, prep);
                 } catch (RuntimeException e) {
                     log.warn("Nöbet rutini çözüm süresi bildirimi değerlendirilemedi (takım {} sorun {}): {}", cd.ctx().teamId(),
                             cd.problem().id(), e.toString());
@@ -162,15 +205,51 @@ public class OnCallRoutineProblemSla {
         }
     }
 
+    /** Toplu okumalar — bir okuma hatası turu düşürür (karar satırı yazılmaz; sonraki tur yeniden dener). */
+    Prepared prepare(List<Candidate> open, LocalDate today) {
+        Map<Long, TeamCtx> teamCtx = new java.util.LinkedHashMap<>();
+        Set<Long> assigneeTeams = new LinkedHashSet<>();
+        Set<Long> escalatedTeams = new LinkedHashSet<>();
+        Set<Long> ids = new LinkedHashSet<>();
+        for (Candidate cd : open) {
+            teamCtx.putIfAbsent(cd.ctx().teamId(), cd.ctx());
+            if (cd.problem().assigneeId() != null) {
+                ids.add(cd.problem().assigneeId());
+                assigneeTeams.add(cd.ctx().teamId());
+            }
+            if (OnCallRoutineCodes.NOTICE_SLA_MANAGER.equals(cd.kind())) escalatedTeams.add(cd.ctx().teamId());
+        }
+        Map<Long, Responsible> resp = svc.responsibles(new ArrayList<>(teamCtx.values()), today);
+        for (Responsible r : resp.values()) if (r != null && r.userId() != null) ids.add(r.userId());
+        Map<Long, Team> teamRows = new HashMap<>();
+        if (!escalatedTeams.isEmpty()) {
+            for (Team t : teams.findAllById(escalatedTeams)) {
+                if (t == null || t.getId() == null) continue;
+                teamRows.put(t.getId(), t);
+                if (t.getManagerId() != null) ids.add(t.getManagerId());
+                if (t.getLeaderId() != null) ids.add(t.getLeaderId());
+            }
+        }
+        Map<Long, AppUser> people = OnCallRoutineShareUsers.load(users, ids);
+        Map<Long, Set<Long>> memberOf = assigneeTeams.isEmpty() ? Map.of() : svc.memberships(assigneeTeams);
+        return new Prepared(resp, teamRows, people, memberOf);
+    }
+
     // ── Süre doldu → sorumluya push ─────────────────────────────────────────────────────────
 
-    int overdue(Candidate cd, Instant now, LocalDate today, Map<Long, Responsible> responsibles) {
+    int overdue(Candidate cd, Instant now, Prepared prep) {
         TeamCtx c = cd.ctx();
         ProblemRow pr = cd.problem();
         String at = OnCallRoutineStore.ts(now);
-        Long userId = pr.assigneeId();
+        Long userId = null;
+        boolean assigneeGone = false;
+        if (pr.assigneeId() != null) {
+            // Atanan kişi pasif / silinmiş / artık takımın etkin üyesi değilse günün sorumlusuna düşülür (inceleme B3)
+            if (prep.assigneeValid(pr.assigneeId(), c.teamId())) userId = pr.assigneeId();
+            else assigneeGone = true;
+        }
         if (userId == null) {
-            Responsible r = responsibles.computeIfAbsent(c.teamId(), k -> svc.responsible(c, today));
+            Responsible r = prep.responsible(c.teamId());
             userId = r == null ? null : r.userId();
         }
         OnCallRoutineSlaMail.Info info = info(c, pr, cd.sla(), now, null);
@@ -178,12 +257,12 @@ public class OnCallRoutineProblemSla {
         if (userId == null) {
             if (store.claim(c.teamId(), cd.kind(), cd.ref(), OnCallRoutineCodes.N_SKIPPED, "NO_RESPONSIBLE", null, at,
                     SchedulerService.instanceId()) != null) {
-                saveLog(c.teamName(), List.of(), subject, SKIP_NO_RESPONSIBLE, null);
+                saveLog(c.teamName(), List.of(), subject, assigneeGone ? SKIP_ASSIGNEE_GONE : SKIP_NO_RESPONSIBLE, null);
             }
             return 0;
         }
-        AppUser u = users.findById(userId).orElse(null);
-        if (u == null || Boolean.FALSE.equals(u.getActive()) || u.getUsername() == null || u.getUsername().isBlank()) {
+        AppUser u = prep.people().get(userId);
+        if (!pushable(u)) {
             if (store.claim(c.teamId(), cd.kind(), cd.ref(), OnCallRoutineCodes.N_SKIPPED, "RECIPIENT_INACTIVE", userId, at,
                     SchedulerService.instanceId()) != null) {
                 saveLog(nameOf(u, c.teamName()), List.of(), subject, SKIP_INACTIVE, null);
@@ -195,57 +274,75 @@ public class OnCallRoutineProblemSla {
         if (id == null) return 0;   // başka pod / tur karar verdi
         int q = 0;
         String pushState = OnCallRoutineNotifier.PUSH_SKIPPED;
-        String logStatus;
+        String pushResult;
         try {
             if (push == null) {
-                logStatus = PUSH_NOT_SENT;
+                pushResult = PUSH_NOT_SENT;
             } else {
                 int limit = push.messageCharLimit();
                 q = pushTo(u, c, pr, OnCallRoutineSlaMail.pushOverdue(info, false, limit),
                         OnCallRoutineSlaMail.pushOverdue(info, true, limit), "or-sla:" + cd.ref() + ":1", now);
                 pushState = q > 0 ? OnCallRoutineNotifier.PUSH_DELIVERED : OnCallRoutineNotifier.PUSH_SKIPPED;
-                logStatus = q > 0 ? PUSH_QUEUED : PUSH_NOT_SENT;
+                pushResult = q > 0 ? PUSH_QUEUED : PUSH_NOT_SENT;
             }
         } catch (RuntimeException e) {
             log.warn("Nöbet rutini çözüm süresi push'u kuyruğa alınamadı (takım {}): {}", c.teamName(), e.toString());
-            saveLog(nameOf(u, c.teamName()), List.of(), subject, PUSH_FAILED + " (" + e.getClass().getSimpleName() + ")", null);
+            saveLog(nameOf(u, c.teamName()), List.of(), subject, MAIL_NONE,
+                    pushNote(PUSH_FAILED + " (" + e.getClass().getSimpleName() + ")"));
             finish(id, at, OnCallRoutineCodes.N_FAILED, "ERROR", null, OnCallRoutineNotifier.PUSH_FAILED, 0,
                     e.getClass().getSimpleName(), null);
             return 0;
         }
-        Long trace = saveLog(nameOf(u, c.teamName()), List.of(), subject, logStatus, null);
+        // Yalnız push: e-posta sütunu SKIPPED (SMTP istatistiği bu satırı e-posta saymaz); push sonucu mesaj alanında (B6)
+        Long trace = saveLog(nameOf(u, c.teamName()), List.of(), subject, MAIL_NONE, pushNote(pushResult));
         finish(id, at, q > 0 ? OnCallRoutineCodes.N_SENT : OnCallRoutineCodes.N_SKIPPED, q > 0 ? null : "NO_RECIPIENT", null,
                 pushState, q, null, trace);
         return q > 0 ? 1 : 0;
     }
 
+    static String pushNote(String result) {
+        return "Push: " + result;
+    }
+
     // ── İki katı doldu → yöneticiye e-posta + push ──────────────────────────────────────────
 
-    int escalated(Candidate cd, Instant now, LocalDate today, Map<Long, Responsible> responsibles) {
+    int escalated(Candidate cd, Instant now, Prepared prep) {
         TeamCtx c = cd.ctx();
         ProblemRow pr = cd.problem();
         String at = OnCallRoutineStore.ts(now);
-        Team team = teams.findById(c.teamId()).orElse(null);
-        Long managerId = team == null ? null : team.getManagerId() != null ? team.getManagerId() : team.getLeaderId();
-        String responsibleName = pr.assigneeName();
+        Team team = prep.teams().get(c.teamId());
+        Long managerId = team == null ? null : team.getManagerId();
+        Long leaderId = team == null ? null : team.getLeaderId();
+        AppUser manager = managerId == null ? null : prep.people().get(managerId);
+        AppUser leader = leaderId == null ? null : prep.people().get(leaderId);
+        // Yönetici pasif / silinmişse lidere düşülür (inceleme B3)
+        AppUser u;
+        boolean toLeader;
+        if (activeUser(manager)) {
+            u = manager;
+            toLeader = false;
+        } else if (activeUser(leader)) {
+            u = leader;
+            toLeader = true;
+        } else {
+            u = null;
+            toLeader = false;
+        }
+        String responsibleName = null;
+        if (pr.assigneeId() != null && prep.assigneeValid(pr.assigneeId(), c.teamId())) responsibleName = pr.assigneeName();
         if (responsibleName == null || responsibleName.isBlank()) {
-            Responsible r = responsibles.computeIfAbsent(c.teamId(), k -> svc.responsible(c, today));
+            Responsible r = prep.responsible(c.teamId());
             responsibleName = r == null ? null : r.name();
         }
-        OnCallRoutineSlaMail.Info info = info(c, pr, cd.sla(), now, responsibleName);
+        OnCallRoutineSlaMail.Info info = info(c, pr, cd.sla(), now, responsibleName, toLeader, overdueNotice(c.teamId(), cd.ref()));
         String subject = OnCallRoutineSlaMail.managerSubject(info, false);
-        if (managerId == null) {
-            if (store.claim(c.teamId(), cd.kind(), cd.ref(), OnCallRoutineCodes.N_SKIPPED, "NO_MANAGER", null, at,
+        if (u == null) {
+            Long target = managerId != null ? managerId : leaderId;
+            String reason = target == null ? "NO_MANAGER" : "RECIPIENT_INACTIVE";
+            if (store.claim(c.teamId(), cd.kind(), cd.ref(), OnCallRoutineCodes.N_SKIPPED, reason, target, at,
                     SchedulerService.instanceId()) != null) {
-                saveLog(c.teamName(), List.of(), subject, SKIP_NO_MANAGER, null);
-            }
-            return 0;
-        }
-        AppUser u = users.findById(managerId).orElse(null);
-        if (u == null || Boolean.FALSE.equals(u.getActive())) {
-            if (store.claim(c.teamId(), cd.kind(), cd.ref(), OnCallRoutineCodes.N_SKIPPED, "RECIPIENT_INACTIVE", managerId, at,
-                    SchedulerService.instanceId()) != null) {
-                saveLog(nameOf(u, c.teamName()), List.of(), subject, SKIP_INACTIVE, null);
+                saveLog(target == null ? c.teamName() : nameOf(manager != null ? manager : leader, c.teamName()), List.of(), subject,
+                        target == null ? SKIP_NO_MANAGER : SKIP_INACTIVE, null);
             }
             return 0;
         }
@@ -253,6 +350,7 @@ public class OnCallRoutineProblemSla {
                 SchedulerService.instanceId());
         if (id == null) return 0;
         boolean en = "en".equalsIgnoreCase(u.getPushLang());
+        subject = OnCallRoutineSlaMail.managerSubject(info, en);   // iz satırı GÖNDERİLEN konuyla (421 sonucu konuyla eşlenir)
         String mailStatus = null;
         List<String> to = List.of();
         String html = null;
@@ -270,8 +368,7 @@ public class OnCallRoutineProblemSla {
                 html = m.html();
                 String st;
                 try {
-                    st = email.sendHtml(new String[] {addr}, null, OnCallRoutineSlaMail.managerSubject(info, en), m.html(), m.text(),
-                            null, false, null);
+                    st = email.sendHtml(new String[] {addr}, null, subject, m.html(), m.text(), null, false, null);
                 } catch (RuntimeException e) {
                     st = "FAILED: " + e.getClass().getSimpleName();
                     log.warn("Nöbet rutini çözüm süresi e-postası gönderilemedi (takım {}): {}", c.teamName(), e.toString());
@@ -309,6 +406,21 @@ public class OnCallRoutineProblemSla {
         return OnCallRoutineCodes.N_SKIPPED.equals(status) || OnCallRoutineCodes.N_FAILED.equals(status) ? 0 : 1;
     }
 
+    /** Süre dolduğundaki sorumlu bildiriminin durumu (yönetici e-postası cümlesi; okunamazsa / yoksa UNKNOWN). */
+    OnCallRoutineSlaMail.OverdueNotice overdueNotice(Long teamId, String ref) {
+        try {
+            OnCallRoutineStore.NoticeRow n = store.notice(teamId, OnCallRoutineCodes.NOTICE_SLA, ref);
+            if (n == null || n.status() == null) return OnCallRoutineSlaMail.OverdueNotice.UNKNOWN;
+            if (OnCallRoutineCodes.N_SENT.equals(n.status())) return OnCallRoutineSlaMail.OverdueNotice.NOTIFIED;
+            if (OnCallRoutineCodes.N_SKIPPED.equals(n.status()) || OnCallRoutineCodes.N_FAILED.equals(n.status())) {
+                return OnCallRoutineSlaMail.OverdueNotice.NOT_NOTIFIED;
+            }
+            return OnCallRoutineSlaMail.OverdueNotice.UNKNOWN;
+        } catch (RuntimeException e) {
+            return OnCallRoutineSlaMail.OverdueNotice.UNKNOWN;
+        }
+    }
+
     // ── Yardımcılar ──────────────────────────────────────────────────────────
 
     int pushTo(AppUser u, TeamCtx c, ProblemRow pr, String tr, String en, String key, Instant now) {
@@ -323,8 +435,13 @@ public class OnCallRoutineProblemSla {
     }
 
     OnCallRoutineSlaMail.Info info(TeamCtx c, ProblemRow pr, SlaInfo s, Instant now, String responsibleName) {
+        return info(c, pr, s, now, responsibleName, false, OnCallRoutineSlaMail.OverdueNotice.NOTIFIED);
+    }
+
+    OnCallRoutineSlaMail.Info info(TeamCtx c, ProblemRow pr, SlaInfo s, Instant now, String responsibleName, boolean toLeader,
+                                   OnCallRoutineSlaMail.OverdueNotice overdue) {
         return new OnCallRoutineSlaMail.Info(c.teamName(), c.teamId(), pr.id(), pr.severity(), pr.taskTitle(), pr.note(),
-                s.openedAt(), s.hours(), now, responsibleName, baseUrl());
+                s.openedAt(), s.hours(), now, responsibleName, baseUrl(), toLeader, overdue);
     }
 
     static String pushSubject(String team) {

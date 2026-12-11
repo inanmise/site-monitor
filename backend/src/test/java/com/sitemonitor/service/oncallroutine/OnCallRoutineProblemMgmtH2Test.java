@@ -77,6 +77,7 @@ class OnCallRoutineProblemMgmtH2Test {
     @Autowired NotificationLogRepository logs;
     @Autowired AlertEventRepository alerts;
     @Autowired PingMonitorRepository pings;
+    @Autowired com.sitemonitor.repository.PortMonitorRepository ports;
 
     OnCallRoutineTestRig rig;
     final EmailNotificationService email = mock(EmailNotificationService.class);
@@ -266,8 +267,10 @@ class OnCallRoutineProblemMgmtH2Test {
         ProblemRow pr2 = problem("d2", "HIGH", "Pasife atanmış");
         assign(pr2, 30L, "Pasif P");
         sla(t).run(List.of(rig.ctx()), t, () -> false);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM oncall_routine_notices WHERE team_id = ? AND reason = 'RECIPIENT_INACTIVE'",
-                Integer.class, TEAM)).isEqualTo(1);
+        // inceleme 2026-12-11 B3: pasif atanan → günün sorumlusuna düşülür; sorumlu da yok → NO_RESPONSIBLE + açıklayıcı iz
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM oncall_routine_notices WHERE team_id = ? AND reason = 'NO_RESPONSIBLE'",
+                Integer.class, TEAM)).isEqualTo(2);
+        assertThat(slaLogs().stream().filter(l -> OnCallRoutineProblemSla.SKIP_ASSIGNEE_GONE.equals(l.getEmailStatus()))).hasSize(1);
         verify(push, never()).enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(),
                 anyString());
     }
@@ -454,6 +457,288 @@ class OnCallRoutineProblemMgmtH2Test {
         rig.svc.linkTarget(p1, p1.version(), OnCallRoutineCodes.LINK_ALERT, null, evId, A, rig.ctx(), writer);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> rig.svc.linkTarget(rig.svc.problemOrThrow(p1.id()), p1.version(),
                 null, null, null, A, rig.ctx(), writer)).isInstanceOf(RuntimeException.class);
+    }
+
+    // ── İnceleme 2026-12-11 (paket B) ─────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("inceleme B1: 1000 eski açık sorun taramayı doldurmaz — yeni YÜKSEK sorunun süre aşımı bildirilir")
+    void oldOpenProblemsDoNotStarveTheScan() {
+        setup(slaOn());
+        String old = OnCallRoutineStore.ts(THU_0930.minus(Duration.ofDays(60)));
+        List<Object[]> rows = new ArrayList<>();
+        for (int i = 0; i < OnCallRoutineProblemSla.SCAN_MAX; i++) {
+            rows.add(new Object[] {TEAM, "2026-09-27", "d1", "LOW", "Eski " + i, old});
+        }
+        jdbc.batchUpdate("INSERT INTO oncall_routine_problems (team_id, routine_day, task_id, severity, status, note, created_at, "
+                + "version) VALUES (?, ?, ?, ?, 'OPEN', ?, ?, 0)", rows);
+        ProblemRow fresh = problem("d1", "HIGH", "Yeni");
+        assign(fresh, 10L, "Kişi A");
+        Instant t = THU_0930.plus(Duration.ofHours(5));
+        assertThat(sla(t).run(List.of(rig.ctx()), t, () -> false)).isEqualTo(1);
+        ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
+        verify(push, times(1)).enqueueDirectLocalized(anyList(), eq(TEAM), anyString(), anyString(), anyString(), anyString(), any(),
+                key.capture());
+        assertThat(key.getValue()).startsWith("or-sla:" + fresh.id() + "@");
+        // tarama alt sınırı = şimdi − (2 × en büyük saat + pencere + 1 sa)
+        OnCallRoutineSettings.Sla rule = rig.ctx().settings().problems().sla();
+        int max = Math.max(rule.highHours(), Math.max(rule.mediumHours(), rule.lowHours()));
+        assertThat(OnCallRoutineProblemSla.scanSince(rule, t)).isEqualTo(t.minus(Duration.ofHours(2L * max
+                + OnCallRoutineCodes.SLA_NOTICE_WINDOW_HOURS + 1)));
+    }
+
+    @Test
+    @DisplayName("inceleme B3: pasif ya da takımdan ayrılmış atanan → push günün sorumlusuna (devralan nöbetçi)")
+    void goneAssigneeFallsBackToResponsible() {
+        setup(slaOn());
+        rig.person(21L, "N21", "Zeynep Kaya", true, true);
+        rig.person(30L, "N30", "Pasif P", false, true);
+        rig.person(31L, "N31", "Ayrılan A", true, false);
+        rig.svc.assign(rig.ctx(), "DAY", "2026-11-26", THU, 21L, "Zeynep Kaya", null, A);
+        ProblemRow p1 = problem("d1", "HIGH", "Pasife atanmış");
+        assign(p1, 30L, "Pasif P");
+        ProblemRow p2 = problem("d2", "HIGH", "Ayrılana atanmış");
+        assign(p2, 31L, "Ayrılan A");
+        Instant t = THU_0930.plus(Duration.ofHours(5));
+        assertThat(sla(t).run(List.of(rig.ctx()), t, () -> false)).isEqualTo(2);
+        ArgumentCaptor<List<UserPushService.DirectRecipient>> who = ArgumentCaptor.captor();
+        verify(push, times(2)).enqueueDirectLocalized(who.capture(), eq(TEAM), anyString(), anyString(), anyString(), anyString(),
+                any(), anyString());
+        assertThat(who.getAllValues()).allSatisfy(l -> assertThat(l.get(0).username()).isEqualTo("N21"));
+    }
+
+    @Test
+    @DisplayName("inceleme B3 + B9: pasif yönetici → lidere e-posta; cümle 'lideri olduğunuz' ve 'sorumluya bildirildi'")
+    void passiveManagerFallsBackToLeader() {
+        setup(slaOn());
+        rig.person(20L, "N20", "Yönetici Y", false, true);
+        Team team = rig.teamRows.get(TEAM);
+        team.setManagerId(20L);
+        team.setLeaderId(11L);
+        ProblemRow pr = problem("d1", "HIGH", "Kuyruk birikti");
+        assign(pr, 10L, "Kişi A");
+        Instant t = THU_0930.plus(Duration.ofHours(9));
+        assertThat(sla(t).run(List.of(rig.ctx()), t, () -> false)).isEqualTo(2);
+        ArgumentCaptor<String[]> to = ArgumentCaptor.forClass(String[].class);
+        ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
+        verify(email, times(1)).sendHtml(to.capture(), any(), anyString(), anyString(), text.capture(), any(), eq(false), any());
+        assertThat(to.getValue()).containsExactly("n11@example.com");
+        assertThat(text.getValue()).contains("lideri olduğunuz").contains("sorumluya bildirildi").doesNotContain("yöneticisi olduğunuz");
+    }
+
+    @Test
+    @DisplayName("inceleme B9: sorumluya bildirim gitmediyse yönetici e-postası 'bildirildi' demez")
+    void managerMailSaysWhenResponsibleWasNotNotified() {
+        setup(slaOn());
+        rig.person(20L, "N20", "Yönetici Y", true, false);
+        rig.teamRows.get(TEAM).setManagerId(20L);
+        problem("d1", "HIGH", "Sahipsiz");   // atanan yok, nöbetçi yok → SLA SKIPPED
+        Instant t = THU_0930.plus(Duration.ofHours(9));
+        sla(t).run(List.of(rig.ctx()), t, () -> false);
+        ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
+        verify(email, times(1)).sendHtml(any(String[].class), any(), anyString(), anyString(), text.capture(), any(), eq(false), any());
+        assertThat(text.getValue()).contains("sorumluya bildirim gidemedi").doesNotContain("sorumluya bildirildi")
+                .contains("yöneticisi olduğunuz");
+    }
+
+    @Test
+    @DisplayName("inceleme B6: push hatası e-posta başarısızlığı sayılmaz (e-posta sütunu SKIPPED, push sonucu mesajda)")
+    void pushFailureIsNotAFailedMail() {
+        setup(slaOn());
+        ProblemRow pr = problem("d1", "HIGH", "Kuyruk");
+        assign(pr, 10L, "Kişi A");
+        when(push.enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(), anyString()))
+                .thenThrow(new IllegalStateException("kuyruk"));
+        Instant t = THU_0930.plus(Duration.ofHours(5));
+        sla(t).run(List.of(rig.ctx()), t, () -> false);
+        assertThat(slaLogs()).hasSize(1);
+        NotificationLog l = slaLogs().get(0);
+        assertThat(l.getEmailStatus()).startsWith("SKIPPED");
+        assertThat(l.getMessage()).startsWith("Push: FAILED");
+        assertThat(logs.findFailedSince("2000-01-01T00:00:00")).noneMatch(x -> OnCallRoutineCodes.TRIGGER_SLA.equals(x.getTrigger()));
+        assertThat(noticeStatus(OnCallRoutineCodes.NOTICE_SLA)).isEqualTo(OnCallRoutineCodes.N_FAILED);
+    }
+
+    @Test
+    @DisplayName("inceleme B5: yarıda kalan SLA_MGR satırı UNKNOWN + ONCALL_ROUTINE_SLA tetikli TEK iz; iz varsa ikincisi yok")
+    void staleManagerNoticeLeavesOneTrace() {
+        setup(slaOn());
+        ProblemRow pr = problem("d1", "HIGH", "Kuyruk");
+        String ref = pr.id() + "@" + OnCallRoutineStore.ts(THU_0930);
+        Instant t = THU_0930.plus(Duration.ofHours(9));
+        rig.store.claim(TEAM, OnCallRoutineCodes.NOTICE_SLA_MANAGER, ref, OnCallRoutineCodes.N_SENDING, null, 11L,
+                OnCallRoutineStore.ts(t), "pod-x");
+        Instant later = t.plus(Duration.ofMinutes(16));
+        OnCallRoutineNotifier n = new OnCallRoutineNotifier(rig.store, rig.svc, rig.teams, rig.users, logs);
+        n.email = email;
+        n.clock = Clock.fixed(later, ZoneOffset.UTC);
+        assertThat(n.sweepStale(later)).isEqualTo(1);
+        assertThat(noticeStatus(OnCallRoutineCodes.NOTICE_SLA_MANAGER)).isEqualTo(OnCallRoutineCodes.N_UNKNOWN);
+        assertThat(slaLogs()).hasSize(1);
+        assertThat(slaLogs().get(0).getEmailStatus()).isEqualTo(OnCallRoutineNotifier.FAILED_UNKNOWN);
+        assertThat(slaLogs().get(0).getSubject()).contains("Kuyruklar");
+
+        // gönderim izi zaten varsa (pod iz yazıp durdu) ikinci "sonuç bilinmiyor" satırı yok
+        clean();
+        setup(slaOn());
+        ProblemRow pr2 = problem("d1", "HIGH", "Kuyruk");
+        String ref2 = pr2.id() + "@" + OnCallRoutineStore.ts(THU_0930);
+        rig.store.claim(TEAM, OnCallRoutineCodes.NOTICE_SLA_MANAGER, ref2, OnCallRoutineCodes.N_SENDING, null, 11L,
+                OnCallRoutineStore.ts(t), "pod-x");
+        OnCallRoutineProblemSla s = sla(t.plusSeconds(10));
+        s.saveLog("Kişi B", List.of("n11@example.com"), com.sitemonitor.service.mail.OnCallRoutineSlaMail.managerSubject(
+                new com.sitemonitor.service.mail.OnCallRoutineSlaMail.Info(rig.ctx().teamName(), TEAM, pr2.id(), "HIGH",
+                        pr2.taskTitle(), null, null, 4, t, null, ""), false), "SENT · push 1", null);
+        assertThat(n.sweepStale(later)).isEqualTo(1);
+        assertThat(slaLogs()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("inceleme B10: tekrarlayan işareti yalnız AÇIK soruna konur — çözülmüş sorunda 'olay kaydı açın' önerisi yok")
+    void recurringOnlyOnOpenProblems() {
+        setup(Map.of("recurring", Map.of("enabled", true, "count", 3, "days", 30)));
+        ProblemRow a = problem("d1", "LOW", "Bir");
+        ProblemRow b = problem("d1", "LOW", "İki");
+        problem("d1", "LOW", "Üç");
+        jdbc.update("UPDATE oncall_routine_problems SET status = 'RESOLVED' WHERE id = ?", a.id());
+        List<Map<String, Object>> w = rig.svc.problemsWire(rig.ctx(), Perms.readOnly(10L),
+                List.of(rig.svc.problemOrThrow(a.id()), rig.svc.problemOrThrow(b.id())), THU);
+        assertThat(w.get(0)).as("çözülmüş").doesNotContainKey("recurring");
+        assertThat(w.get(1)).as("açık").containsKey("recurring");
+    }
+
+    PingMonitor savePing(String name, String host, Long team) {
+        PingMonitor m = new PingMonitor();
+        m.setName(name);
+        m.setHost(host);
+        m.setTeamId(team);
+        return pings.save(m);
+    }
+
+    @Test
+    @DisplayName("inceleme B2: izleme tablosu okunamayınca bağ 'unavailable' — 'missing' (silinmiş) DEĞİL")
+    void linkUnavailableWhenTypeReadFails() {
+        setup(null);
+        rig.svc.problemLinks = new OnCallRoutineProblemLinks(jdbc);
+        PingMonitor m = savePing("Ağ geçidi", "gw.example.com", TEAM);
+        ProblemRow p1 = problem("d1", "HIGH", "Bağ");
+        Perms writer = new Perms(true, false, false, true, 10L, (a, b) -> false, seeing(Set.of(TEAM)));
+        rig.svc.linkTarget(p1, p1.version(), OnCallRoutineCodes.LINK_MONITOR, "PING", m.getId(), A, rig.ctx(), writer);
+        JdbcTemplate failing = new JdbcTemplate(jdbc.getDataSource()) {
+            @Override public void query(String sql, org.springframework.jdbc.core.RowCallbackHandler rch, Object... args) {
+                if (sql.contains("FROM ping_monitors")) throw new org.springframework.dao.QueryTimeoutException("zaman aşımı");
+                super.query(sql, rch, args);
+            }
+        };
+        rig.svc.problemLinks = new OnCallRoutineProblemLinks(failing);
+        @SuppressWarnings("unchecked") Map<String, Object> link = (Map<String, Object>)
+                rig.svc.problemsWire(rig.ctx(), writer, List.of(rig.svc.problemOrThrow(p1.id())), THU).get(0).get("link");
+        assertThat(link).containsEntry("unavailable", true).doesNotContainKeys("missing", "hidden", "name");
+    }
+
+    @Test
+    @DisplayName("inceleme B7: görünmeyen kayıt tür ve silinme bilgisi sızdırmaz; 'silinmiş' yalnız o türü okuma izni olana")
+    void hiddenLinkLeaksNoTypeOrDeletion() {
+        setup(null);
+        rig.svc.problemLinks = new OnCallRoutineProblemLinks(jdbc);
+        PingMonitor m = savePing("Ağ geçidi", "gw.example.com", TEAM);
+        ProblemRow p1 = problem("d1", "HIGH", "Bağ");
+        Perms writer = new Perms(true, false, false, true, 10L, (a, b) -> false, seeing(Set.of(TEAM)));
+        rig.svc.linkTarget(p1, p1.version(), OnCallRoutineCodes.LINK_MONITOR, "PING", m.getId(), A, rig.ctx(), writer);
+        OnCallRoutineProblemLinks.Viewer otherTeam = seeing(Set.of(99L));
+        OnCallRoutineProblemLinks.Viewer noPermission = new OnCallRoutineProblemLinks.Viewer() {
+            @Override public boolean monitor(Long t, Long u) { return false; }
+            @Override public boolean alert(Set<Long> o) { return false; }
+            @Override public boolean canReadKind(String kind, com.sitemonitor.service.noc.NocType type) { return false; }
+        };
+        java.util.function.Function<OnCallRoutineProblemLinks.Viewer, Map<String, Object>> linkFor = v -> {
+            @SuppressWarnings("unchecked") Map<String, Object> l = (Map<String, Object>) rig.svc.problemsWire(rig.ctx(),
+                    new Perms(true, false, false, true, 11L, (a, b) -> false, v), List.of(rig.svc.problemOrThrow(p1.id())), THU)
+                    .get(0).get("link");
+            return l;
+        };
+        assertThat(linkFor.apply(otherTeam)).containsEntry("hidden", true).containsEntry("type", null);
+        assertThat(linkFor.apply(noPermission)).containsEntry("hidden", true).containsEntry("type", null);
+        pings.deleteAll();
+        assertThat(linkFor.apply(noPermission)).as("izinsiz okuyan silinmeyi öğrenmez").containsEntry("hidden", true)
+                .containsEntry("type", null).doesNotContainKey("missing");
+        assertThat(linkFor.apply(seeing(Set.of(TEAM)))).containsEntry("missing", true).containsEntry("type", "ping");
+    }
+
+    @Test
+    @DisplayName("inceleme B4: türler sonuç yerlerini sırayla paylaşır; sınır dolunca truncated (ekran 'eşleşen yok' demez)")
+    void searchSharesSlotsAndSaysTruncated() {
+        setup(null);
+        OnCallRoutineProblemLinks links = new OnCallRoutineProblemLinks(jdbc);
+        for (int i = 0; i < 30; i++) savePing("Alpha ping " + i, "p" + i + ".example.com", TEAM);
+        for (int i = 0; i < 3; i++) {
+            com.sitemonitor.model.PortMonitor pm = new com.sitemonitor.model.PortMonitor();
+            pm.setName("Alpha port " + i);
+            pm.setHost("port" + i + ".example.com");
+            pm.setPort(22);
+            pm.setTeamId(TEAM);
+            pm.setStandalone(true);
+            pm.setActive(true);
+            ports.save(pm);
+        }
+        OnCallRoutineProblemLinks.SearchResult r = links.search(OnCallRoutineCodes.LINK_MONITOR, "alpha", seeing(Set.of(TEAM)),
+                THU_0930);
+        assertThat(r.items()).hasSize(OnCallRoutineCodes.LINK_SEARCH_MAX);
+        assertThat(r.items()).filteredOn(m -> "port".equals(m.get("type"))).hasSize(3);
+        assertThat(r.truncated()).isTrue();
+        OnCallRoutineProblemLinks.SearchResult narrow = links.search(OnCallRoutineCodes.LINK_MONITOR, "alpha port",
+                seeing(Set.of(TEAM)), THU_0930);
+        assertThat(narrow.items()).hasSize(3);
+        assertThat(narrow.truncated()).isFalse();
+    }
+
+    @Test
+    @DisplayName("inceleme B4: alarm araması kapsamı SQL'e indirir — başka takımın 250 yeni alarmı okuyanın alarmını gizlemez")
+    void alertSearchScopeIsPushedIntoSql() {
+        setup(null);
+        OnCallRoutineProblemLinks links = new OnCallRoutineProblemLinks(jdbc);
+        AlertEvent own = new AlertEvent();
+        own.setDomain("api-own.example.com");
+        own.setAlertType("HTTP_DOWN");
+        own.setAlertLevel("HIGH");
+        own.setTeamId(TEAM);
+        own.setResolved(false);
+        own.setCreatedAt("2026-11-26T05:00:00");
+        own = alerts.save(own);
+        List<AlertEvent> others = new ArrayList<>();
+        for (int i = 0; i < 250; i++) {
+            AlertEvent e = new AlertEvent();
+            e.setDomain("api-" + i + ".example.com");
+            e.setAlertType("HTTP_DOWN");
+            e.setAlertLevel("HIGH");
+            e.setTeamId(99L);
+            e.setResolved(false);
+            e.setCreatedAt("2026-11-26T06:00:00");
+            others.add(e);
+        }
+        alerts.saveAll(others);
+        OnCallRoutineProblemLinks.Viewer v = new OnCallRoutineProblemLinks.Viewer() {
+            @Override public boolean monitor(Long t, Long u) { return false; }
+            @Override public boolean alert(Set<Long> o) { return o.contains(TEAM); }
+            @Override public java.util.Collection<Long> alertScope() { return List.of(TEAM); }
+        };
+        OnCallRoutineProblemLinks.SearchResult r = links.search(OnCallRoutineCodes.LINK_ALERT, "api", v, THU_0930);
+        assertThat(r.items()).extracting(m -> m.get("id")).containsExactly(own.getId());
+        assertThat(r.truncated()).isFalse();
+    }
+
+    @Test
+    @DisplayName("inceleme B12: Türkçe büyük harf / noktalı İ ve ı ile arama eşleşir (KeywordFold)")
+    void searchFoldsTurkishLetters() {
+        setup(null);
+        OnCallRoutineProblemLinks links = new OnCallRoutineProblemLinks(jdbc);
+        PingMonitor m = savePing("İnternet Şubesi", "ib.example.com", TEAM);
+        savePing("Başka", "x.example.com", TEAM);
+        for (String q : List.of("internet şubesi", "İNTERNET", "ınternet", "Şube")) {
+            assertThat(links.search(OnCallRoutineCodes.LINK_MONITOR, q, seeing(Set.of(TEAM)), THU_0930).items())
+                    .as(q).extracting(x -> x.get("id")).containsExactly(m.getId());
+        }
+        assertThat(OnCallRoutineProblemLinks.likePattern("İnternet 100%")).isEqualTo("%nternet 100!%");
     }
 
     static OnCallRoutineProblemLinks.Viewer seeing(Set<Long> teams) {

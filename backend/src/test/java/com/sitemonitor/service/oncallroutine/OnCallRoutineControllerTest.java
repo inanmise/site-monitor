@@ -379,6 +379,72 @@ class OnCallRoutineControllerTest {
         }
     }
 
+    @Autowired com.sitemonitor.repository.PingMonitorRepository pingRepo;
+    @Autowired com.sitemonitor.repository.CertificateInventoryRepository invRepo;
+
+    static Map<String, Object> linkBody(int version, String kind, String type, Long id) {
+        Map<String, Object> b = new HashMap<>();
+        b.put("version", version);
+        Map<String, Object> l = new HashMap<>();
+        l.put("kind", kind);
+        if (type != null) l.put("type", type);
+        l.put("id", id);
+        b.put("link", l);
+        return b;
+    }
+
+    @Test
+    @DisplayName("inceleme B11 + B8 (2026-12-11): aynı bağ tekrar gönderilince denetim satırı yazılmaz; SSL bağı envanter izni ister")
+    void linkAuditOnlyOnChangeAndSslNeedsInventoryPermission() {
+        configure();
+        OnCallRoutineProblemLinks links = new OnCallRoutineProblemLinks(jdbc);
+        org.springframework.test.util.ReflectionTestUtils.setField(ctrl, "problemLinks", links);
+        rig.svc.problemLinks = links;
+        com.sitemonitor.model.PingMonitor m = new com.sitemonitor.model.PingMonitor();
+        m.setName("Ağ geçidi");
+        m.setHost("gw.example.com");
+        m.setTeamId(TEAM);
+        m = pingRepo.save(m);
+        com.sitemonitor.model.CertificateInventory ci = new com.sitemonitor.model.CertificateInventory();
+        ci.setDomain("www.example.com");
+        ci.setTeamId(TEAM);
+        ci.setActive(true);
+        ci.setCreatedAt("2026-11-01T00:00:00");
+        ci.setUpdatedAt("2026-11-01T00:00:00");
+        ci = invRepo.save(ci);
+        long pid = rig.svc.createProblem(rig.ctx(), THU, "d1", "DAY", "2026-11-26", "HIGH", "Kuyruk", false,
+                OnCallRoutineTestRig.A).problem().id();
+        MockHttpSession s = member(10, TEAM, "USER");
+        when(ps.allows(any(HttpSession.class), eq("monitoring.read"), eq("view"))).thenReturn(true);
+        try {
+            Map<String, Object> first = data(ctrl.linkProblem(pid, linkBody(rig.svc.problemOrThrow(pid).version(),
+                    "MONITOR", "ping", m.getId()), s, new MockHttpServletRequest()));
+            assertThat(first).containsEntry("changed", true);
+            assertThat(auditCount(OnCallRoutineCodes.AUDIT_PROBLEM_LINK)).isEqualTo(1);
+            Map<String, Object> again = data(ctrl.linkProblem(pid, linkBody(rig.svc.problemOrThrow(pid).version(),
+                    "MONITOR", "ping", m.getId()), s, new MockHttpServletRequest()));
+            assertThat(again).containsEntry("changed", false);
+            assertThat(auditCount(OnCallRoutineCodes.AUDIT_PROBLEM_LINK)).as("değişmeyen bağ denetim yazmaz").isEqualTo(1);
+
+            // monitoring.read var, inventory.list yok → sertifika kaydı görünmez (400 link)
+            Long ciId = ci.getId();
+            assertThatThrownBy(() -> ctrl.linkProblem(pid, linkBody(rig.svc.problemOrThrow(pid).version(), "MONITOR", "ssl", ciId),
+                    s, new MockHttpServletRequest())).isInstanceOf(FieldValidationException.class);
+            when(ps.allows(any(HttpSession.class), eq("inventory.list"), eq("view"))).thenReturn(true);
+            when(ps.allows(any(HttpSession.class), eq("monitoring.read"), eq("view"))).thenReturn(false);
+            Map<String, Object> ssl = data(ctrl.linkProblem(pid, linkBody(rig.svc.problemOrThrow(pid).version(), "MONITOR", "ssl", ciId),
+                    s, new MockHttpServletRequest()));
+            assertThat(ssl).containsEntry("changed", true);
+            @SuppressWarnings("unchecked") Map<String, Object> link = (Map<String, Object>)
+                    ((Map<String, Object>) ssl.get("problem")).get("link");
+            assertThat(link).containsEntry("type", "ssl").containsEntry("name", "www.example.com");
+        } finally {
+            rig.svc.problemLinks = null;
+            jdbc.update("DELETE FROM ping_monitors");
+            jdbc.update("DELETE FROM certificate_inventory");
+        }
+    }
+
     @Test
     @DisplayName("görsel yükleme: doğrulamada / sınırda reddedilen deneme dakika hakkını harcamaz (inceleme #8); geçerli yükleme yine geçer")
     void uploadRefusedInValidationDoesNotSpendQuota() throws Exception {
@@ -471,6 +537,13 @@ class OnCallRoutineControllerTest {
         String etag = ok.getHeaders().getETag();
         assertThat(etag).startsWith("\"or-img-" + imageId + "-");
         assertThat(ctrl.image(pid, imageId, etag, member(10, TEAM, "USER")).getStatusCode().value()).isEqualTo(304);
+        // inceleme 2026-12-11 #9: kimlik + boyut aynı, oluşturma anı farklı (kimliği yeniden kullanan geri yükleme) → 200
+        jdbc.update("UPDATE oncall_routine_problem_images SET created_at = '2027-01-01T00:00:00' WHERE id = ?", imageId);
+        ResponseEntity<byte[]> restored = ctrl.image(pid, imageId, etag, member(10, TEAM, "USER"));
+        assertThat(restored.getStatusCode().value()).isEqualTo(200);
+        assertThat(restored.getHeaders().getETag()).isNotEqualTo(etag)
+                .isEqualTo(OnCallRoutineController.imageEtag("or-img", imageId, restored.getBody().length,
+                        "2027-01-01T00:00:00"));
         // görsel başka sorunun kimliğiyle istenirse yok sayılır
         var other = rig.svc.createProblem(rig.ctx(), THU, null, null, null, "LOW", "Genel", false, OnCallRoutineTestRig.A);
         assertThatThrownBy(() -> ctrl.image(other.problem().id(), imageId, null, member(10, TEAM, "USER")))

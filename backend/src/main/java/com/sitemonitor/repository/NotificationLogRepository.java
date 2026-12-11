@@ -66,6 +66,10 @@ public interface NotificationLogRepository extends JpaRepository<NotificationLog
      */
     boolean existsByTriggerAndSubjectAndSentAtGreaterThanEqual(String trigger, String subject, String sentAt);
 
+    /** Bir tetik + konuyla belirli andan sonra yazılmış son iz (bayat gönderimi izindeki sonuçla kapatmak için). */
+    Optional<NotificationLog> findTopByTriggerAndSubjectAndSentAtGreaterThanEqualOrderByIdDesc(String trigger, String subject,
+                                                                                         String sentAt);
+
     /**
      * Nöbet rutini "Kişiye bildir" (2026-12-03): yarıda kalan alıcı satırının izi bu KİŞİYE (adres) yazıldı mı — aynı konulu
      * başka bir alıcının satırı bu kişiyi izlenmiş saymaz.

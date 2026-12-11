@@ -39,6 +39,12 @@ class DeferredIndexFallbackH2Test {
 
     @Autowired JdbcTemplate jdbc;
 
+    /**
+     * H2'nin PostgreSQL kipinin kuramadığı tablolar (BYTEA kolonu, Hibernate BLOB üretir — H2 reddeder); dizinleri
+     * PostgreSQL'e özgüdür ve kolonları postgres-it {@code OnCallRoutinePostgresTest} gerçek şemada denetler (2026-12-11).
+     */
+    private static final Set<String> H2_UNBUILDABLE_TABLES = Set.of("oncall_routine_problem_images", "oncall_routine_item_images");
+
     /** Rollup tabloları entity'siz, ham DDL ile kurulur — SchedulerService.applySchemaPatches ile aynı tanım. */
     @BeforeEach
     void rollupTables() {
@@ -106,6 +112,11 @@ class DeferredIndexFallbackH2Test {
     @DisplayName("Her indeksin (PG'ye özgüler dâhil) adı geçen kolonları gerçek tabloda var")
     void everyReferencedColumn_existsInRealSchema() {
         for (Spec s : DeferredIndexBuilder.CATALOG) {
+            if (H2_UNBUILDABLE_TABLES.contains(s.table())) {
+                // Muafiyet kendiliğinden düşer: tablo bir gün H2'de kurulursa kolonları da denetlenmeli
+                assertThat(columnExists(s.table(), "id")).as("%s H2'de artık kuruluyor — muafiyeti kaldır", s.table()).isFalse();
+                continue;
+            }
             List<String> cols = referencedColumns(s);
             assertThat(cols).as("%s kolon listesi", s.name()).isNotEmpty();
             for (String c : cols) {

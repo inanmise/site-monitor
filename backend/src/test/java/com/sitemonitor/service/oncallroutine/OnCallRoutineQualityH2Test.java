@@ -296,6 +296,64 @@ class OnCallRoutineQualityH2Test {
         assertThat(det).contains("\"unapproved\":1");
     }
 
+    static final LocalDate WED = LocalDate.parse("2026-11-25");
+    static final String KW = "2026-11-25";
+
+    @Test
+    @DisplayName("inceleme 2026-12-11 #1: başka günün kanıt görseli bugünün tarihiyle silinemez; tamamlanmış günde kendi tarihiyle de")
+    void deleteImageOfAnotherDayRefused() {
+        TeamCtx c = configured();
+        var meta = svc.uploadItemImage(c, WED, "i", "DAY", KW, OnCallRoutineTestRig.png(40), "e.png", A);
+        jdbc.update("UPDATE oncall_routine_days SET status = 'COMPLETED' WHERE team_id = ? AND routine_day = ?", TEAM, KW);
+        var old = svc.itemById(meta.itemId());
+        assertThatThrownBy(() -> svc.deleteItemImage(c, THU, old, meta.id(), A))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("period_key"));
+        assertThatThrownBy(() -> svc.deleteItemImage(c, WED, old, meta.id(), A))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("DAY_COMPLETED"));
+        assertThat(rig.count("oncall_routine_item_images")).isEqualTo(1);
+        assertThat(rig.countEvents("ITEM_IMAGE")).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("inceleme 2026-12-11 #2: başka günün dört göz görevi bugünün tarihiyle onaylanamaz / onayı geri alınamaz")
+    void approvalOfAnotherDayRefused() {
+        TeamCtx c = configured();
+        svc.applyState(c, WED, "f", "DAY", KW, "DONE", null, null, A, true);
+        assertThatThrownBy(() -> svc.setApproval(c, member(B.id()), THU, "f", "DAY", KW, true, null, B))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("period_key"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM oncall_routine_items WHERE task_id = 'f' AND approved_at IS NULL",
+                Integer.class)).isEqualTo(1);
+        assertThat(svc.setApproval(c, member(B.id()), WED, "f", "DAY", KW, true, null, B)).isTrue();
+        jdbc.update("UPDATE oncall_routine_days SET status = 'INCOMPLETE' WHERE team_id = ? AND routine_day = ?", TEAM, KW);
+        Perms boss = new Perms(true, true, true, true, B.id(), (a, b) -> false);
+        assertThatThrownBy(() -> svc.setApproval(c, boss, THU, "f", "DAY", KW, false, null, B))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("period_key"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM oncall_routine_items WHERE task_id = 'f' AND approved_at IS NOT NULL",
+                Integer.class)).isEqualTo(1);
+        assertThat(rig.countEvents("ITEM_UNAPPROVED")).isZero();
+    }
+
+    @Test
+    @DisplayName("inceleme 2026-12-11 #7: reddedilen görsel yüklemesi gün / görev satırı bırakmaz")
+    void rejectedUploadLeavesNoRows() {
+        TeamCtx c = configured();
+        assertThatThrownBy(() -> svc.uploadItemImage(c, THU, "plain", "DAY", K, OnCallRoutineTestRig.png(40), "x.png", A))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("file"));
+        assertThat(rig.count("oncall_routine_days")).isZero();
+        assertThat(rig.count("oncall_routine_items")).isZero();
+    }
+
+    @Test
+    @DisplayName("perf 2026-12-11: aynı kişi denetimi tam AppUser okumaz (dar satır)")
+    void samePersonUsesNarrowRows() {
+        TeamCtx c = configured();
+        svc.applyState(c, THU, "f", "DAY", K, "DONE", null, null, A, true);
+        org.mockito.Mockito.clearInvocations(rig.users);
+        assertThat(svc.setApproval(c, member(B.id()), THU, "f", "DAY", K, true, null, B)).isTrue();
+        org.mockito.Mockito.verify(rig.users, org.mockito.Mockito.never()).findById(org.mockito.ArgumentMatchers.anyLong());
+        org.mockito.Mockito.verify(rig.users).findShareUserRows(org.mockito.ArgumentMatchers.any());
+    }
+
     @Test
     @DisplayName("tel: kalite tanımı olmayan görev eski biçimle birebir (yeni anahtar yok); görsel sorgusu yalnız görsel kabul edende")
     void wireUnchangedForPlainTasks() {

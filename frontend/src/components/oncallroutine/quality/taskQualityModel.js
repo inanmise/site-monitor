@@ -446,3 +446,23 @@ export function inlineParts(text) {
   push()
   return out
 }
+
+/**
+ * "Yapıldı" isteğinin sunucu yanıtı panelde kalmalı mı (inceleme 2026-12-11 #8): alan doğrulaması ve kalite kuralı
+ * reddinde panel açık kalır ve hata ilgili alanın altında / panelde gösterilir; başarı, belirsiz sonuç, kuyrukta düşen
+ * niyet ve gün / dönem durumu hatalarında panel kapanır (satır ya da sayfa zaten durumu söyler).
+ */
+export const DONE_KEEP_OPEN_CODES = Object.freeze(['VALIDATION_FAILED', 'EVIDENCE_REQUIRED', 'VERIFY_NOT_MET', 'VERIFY_UNAVAILABLE'])
+
+export function keepQualityPanelOpen(r) {
+  if (!r || r.ok || r.stale || r.superseded || !r.res) return false
+  const res = r.res
+  const code = res.errorInfo?.code ?? res.code ?? res.error_code
+  return DONE_KEEP_OPEN_CODES.includes(code)
+}
+
+/** Sunucu alan hatasının alanı (`measure_value` ya da null — kalite kuralı hatası panelin genel hatasıdır). */
+export function doneErrorField(res) {
+  const f = res?.field ?? res?.errorInfo?.field
+  return typeof f === 'string' && f ? f : null
+}

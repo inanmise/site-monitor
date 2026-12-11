@@ -5,7 +5,8 @@
 //     bilinmeyen uyum "—" ve gri, hedefler ≥ 40 px; geniş ekranda tablo, dar ekranda kart.
 //  2) İstatistik: görev etkinliği önerileri yalnız bilinen nedenlerle.
 //  3) Ayarlar: aylık rapor anahtarı açılınca istek yalnız değişen alanı taşır; denetim izi PDF'i indirilir (rapor numarası
-//     görünür), "PDF doğrula" veri özetiyle "Veri eşleşti" der; e-imza değildir notu görünür.
+//     görünür), "PDF doğrula" veri özetiyle "Özet kayıtlı" der (nötr — dosyayı kanıtlamaz), okunamayan PDF'in nedenini
+//     söyler; e-imza değildir notu görünür. Panoda olup bu sayfada listelenmeyen takım açılmaz (bildirim, pano açık kalır).
 import { test, expect } from '@playwright/test'
 import { EN } from '../src/i18n/en.js'
 import { mockApi } from './support/monitorMocks.js'
@@ -15,6 +16,7 @@ import { mockOncallRoutines, OR_TEAM_ID, OR_TEAM_NAME, OR_OTHER_TEAM_ID, OR_OTHE
 const PAGE = '[data-slot="or-page"]'
 const UID = 'ORA-20261126-7F3A9C21'
 const DIGEST = 'c'.repeat(64)
+const HIDDEN_TEAM_ID = 9999
 
 function tx(key, ...args) {
   const s = EN[key]
@@ -42,6 +44,13 @@ function managerData() {
         today: { state: 'OVERDUE', required: 6, resolved: 2, overdue: 4 },
         compliance: { on_time_pct: null, settled: 0 },
         problems_open: { total: 3, HIGH: 1 }, trend: [],
+      },
+      {
+        // Panoda var ama bu sayfanın genel bakışında yok (modül kapalı): açılmaz, pano açık kalır (inceleme #9)
+        team_id: HIDDEN_TEAM_ID, team_name: 'Ödeme Sistemleri ve Kart Operasyonları Altyapı Takımı (Gece Nöbeti)', responsible_name: null,
+        today: { state: 'COMPLETED', required: 3, resolved: 3 },
+        compliance: { on_time_pct: 99, settled: 20 }, on_time_pct_prev: 99,
+        problems_open: { total: 0 }, trend: [],
       },
     ],
   }
@@ -77,10 +86,13 @@ async function mockPackageD(page, st) {
     status: 200, contentType: 'application/pdf', body: Buffer.from('%PDF-1.7\n%%EOF\n'),
     headers: { 'Content-Disposition': `attachment; filename="nobet-rutini-denetim-izi-${UID}.pdf"`, 'X-Report-Uid': UID, 'X-Report-Data-Sha256': DIGEST },
   }))
-  await page.route((u) => new URL(u).pathname === '/api/oncall-routines/audit-reports/verify', (route) => ok(route, {
+  await page.route((u) => new URL(u).pathname === '/api/oncall-routines/audit-reports/verify', (route) => (
+    String(route.request().headers()['content-type'] || '').startsWith('multipart/')
+      ? ok(route, { result: 'NOT_FOUND', pdf_read: 'unreadable' })
+      : ok(route, {
     result: 'DATA_MATCH',
     report: { uid: UID, team_name: OR_TEAM_NAME, from: '2026-10-27', to: '2026-11-26', created_by_name: OR_AYSE.name, created_at: '2026-11-26T07:10:00Z', data_sha256: DIGEST },
-  }))
+  })))
 }
 
 async function openRoutines(page, search = '') {
@@ -121,6 +133,11 @@ for (const vp of VIEWPORTS) {
       await expect(panel.getByText(OR_AYSE.name).first()).toBeVisible()
       await expectInViewport(page.locator('[role="dialog"]').first(), vp, 'manager panel')
       await checkLayout(page, `manager panel ${vp.name}`, '[data-slot="or-mgr"]')
+      // Bu sayfada listelenmeyen takım açılmaz: bildirim çıkar, pano açık kalır (inceleme #9)
+      await page.locator(`${rowSel}[data-team="${HIDDEN_TEAM_ID}"] [data-slot="or-mgr-team"]`).click()
+      await expect(page.getByText(tx('or.mgr.teamNotHere'))).toBeVisible()
+      await expect(panel).toBeVisible()
+      await expect(page.locator(`${PAGE}[data-team="${OR_TEAM_ID}"]`)).toHaveCount(1)
       // Takım adı o takımın rutinini açar, pano kapanır
       await page.locator(`${rowSel}[data-team="${OR_TEAM_ID}"] [data-slot="or-mgr-team"]`).click()
       await expect(panel).toHaveCount(0)
@@ -166,7 +183,18 @@ for (const vp of VIEWPORTS) {
       await page.locator('[data-slot="or-verify-run"]').click()
       const result = page.locator('[data-slot="or-verify-result"]')
       await expect(result).toHaveAttribute('data-result', 'DATA_MATCH')
-      await expect(result).toHaveAttribute('data-tone', 'success')
+      // Özet kayıtlı = dosyanın değişmediğini kanıtlamaz → nötr bilgi, yeşil değil (inceleme #5)
+      await expect(result).toHaveAttribute('data-tone', 'info')
+      await expect(result).toContainText(tx('or.verify.result.DATA_MATCH'))
+      await settle(page)
+      await expectInViewport(page.locator('[role="dialog"]').last(), vp, 'verify dialog')
+      await checkLayout(page, `verify dialog ${vp.name}`, '[data-slot="or-verify"]')
+      // Okunamayan PDF sessiz "bulunamadı" değil: nedeni söylenir (inceleme #17)
+      await page.getByRole('button', { name: tx('or.verify.mode.file') }).click()
+      await page.locator('[data-slot="or-verify-file"]').setInputFiles({ name: 'rapor.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7\n%%EOF\n') })
+      await page.locator('[data-slot="or-verify-run"]').click()
+      await expect(page.locator('[data-slot="or-verify-pdf-read"]')).toHaveAttribute('data-read', 'unreadable')
+      await expect(page.locator('[data-slot="or-verify-pdf-read"]')).toHaveText(tx('or.verify.pdfRead.unreadable'))
       await settle(page)
       await expectInViewport(page.locator('[role="dialog"]').last(), vp, 'verify dialog')
       await checkLayout(page, `verify dialog ${vp.name}`, '[data-slot="or-verify"]')

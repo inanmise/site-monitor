@@ -64,6 +64,8 @@ describe('saf kurallar', () => {
     expect(M.verifyTone(undefined)).toBe('warning')
     expect(M.verifyTone('MATCH')).toBe('success')
     expect(M.verifyTone('CHANGED')).toBe('danger')
+    expect(M.verifyTone('DATA_MATCH')).toBe('info')
+    expect(M.PDF_READ_NOTES).toEqual(['unreadable', 'busy'])
   })
 
   it('en kötü sıralama: bugün durumu, sonra uyum (bilinmeyen sona), sonra ad', () => {

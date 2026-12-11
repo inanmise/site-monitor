@@ -674,7 +674,7 @@ public final class RetentionCatalog {
                 "Nöbet rutini bildirim kayıtları: takımı silinmiş satır burada temizlenir."),
         // ── Nöbet rutini paket D (2026-12-11): aylık uyum raporu, denetim izi kaydı, rapor ayarı ─────────────────
         age("oncall-routine-monthly-reports", "oncall_routine_monthly_reports", "created_at",
-                "site.monitor.oncall-routine.retention-days", 730, 90, false, DataClass.OPERATIONAL,
+                "site.monitor.oncall-routine.retention-days", 730, 90, false, DataClass.PERSONAL,
                 "Nöbet rutini aylık uyum raporu gönderim kayıtları: takım × ay başına TEK satır — durum, neden kodu, alıcı "
                 + "kaynağı ve adresleri, e-posta sonucu, uyum oranı. 'En çok bir kez' kapısıdır."),
         orphan("oncall-routine-monthly-reports-orphan", "oncall_routine_monthly_reports",

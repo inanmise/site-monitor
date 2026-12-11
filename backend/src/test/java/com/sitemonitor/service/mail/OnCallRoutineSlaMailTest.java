@@ -42,4 +42,23 @@ class OnCallRoutineSlaMailTest {
         assertThat(OnCallRoutineSlaMail.hoursText(26, false)).isEqualTo("1 gün 2 sa");
         assertThat(OnCallRoutineSlaMail.hoursText(48, true)).isEqualTo("2 d");
     }
+
+    static OnCallRoutineSlaMail.Info info(boolean leader, OnCallRoutineSlaMail.OverdueNotice o) {
+        return new OnCallRoutineSlaMail.Info("Ödeme Sistemleri", 7L, 901L, "HIGH", "Kuyruklar", "Not",
+                Instant.parse("2026-11-26T06:30:00Z"), 4, Instant.parse("2026-11-26T15:10:00Z"), "Kişi A", "", leader, o);
+    }
+
+    @Test
+    @DisplayName("inceleme 2026-12-11 B9: 'sorumluya bildirildi' yalnız gerçekten bildirildiyse; lider alıcıya lider cümlesi")
+    void sentencesFollowNoticeAndRole() {
+        var sent = OnCallRoutineSlaMail.managerMail(info(false, OnCallRoutineSlaMail.OverdueNotice.NOTIFIED), false).text();
+        assertThat(sent).contains("süre dolduğunda sorumluya bildirildi").contains("takımının yöneticisi olduğunuz");
+        var notSent = OnCallRoutineSlaMail.managerMail(info(true, OnCallRoutineSlaMail.OverdueNotice.NOT_NOTIFIED), false).text();
+        assertThat(notSent).contains("sorumluya bildirim gidemedi").doesNotContain("sorumluya bildirildi")
+                .contains("takımının lideri olduğunuz").doesNotContain("yöneticisi olduğunuz");
+        var unknown = OnCallRoutineSlaMail.managerMail(info(false, OnCallRoutineSlaMail.OverdueNotice.UNKNOWN), true).text();
+        assertThat(unknown).contains("This problem is still open.").doesNotContain("was notified").doesNotContain("could not be");
+        var enLeader = OnCallRoutineSlaMail.managerMail(info(true, OnCallRoutineSlaMail.OverdueNotice.NOT_NOTIFIED), true).text();
+        assertThat(enLeader).contains("could not be notified").contains("leader of the team");
+    }
 }

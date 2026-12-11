@@ -13,10 +13,12 @@ export const REVIEW_REASONS = Object.freeze(['NO_PROBLEMS_FOUND', 'MOSTLY_SKIPPE
 export const MONTHLY_STATUSES = Object.freeze(['SENDING', 'SENT', 'SKIPPED', 'FAILED', 'UNKNOWN'])
 export const MONTHLY_REASONS = Object.freeze([
   'NO_RECIPIENT', 'MAIL_OFF', 'MAINTENANCE', 'TEAM_INACTIVE', 'MODULE_HIDDEN', 'ROUTINE_DELETED', 'NOT_CONFIGURED',
-  'INTERRUPTED', 'ERROR',
+  'INTERRUPTED', 'ERROR', 'RECIPIENT_INACTIVE', 'RECIPIENTS_UNREADABLE',
 ])
 export const RECIPIENT_SOURCES = Object.freeze(['MANAGER', 'SCOPED_ADMINS', 'NONE'])
 export const VERIFY_RESULTS = Object.freeze(['MATCH', 'DATA_MATCH', 'CHANGED', 'NOT_FOUND'])
+/** Dosya başlığı okunamadıysa sunucunun nedeni — `unreadable` (bozuk / başka PDF) ya da `busy` (sunucu meşgul). */
+export const PDF_READ_NOTES = Object.freeze(['unreadable', 'busy'])
 export const AUDIT_MAX_RANGE_DAYS = 366
 export const VERIFY_MAX_BYTES = 10 * 1024 * 1024
 /** Uyum eşikleri (yönetici özeti bölümüyle aynı): ≥ 90 iyi, ≥ 75 dikkat, altı kötü. */
@@ -162,7 +164,10 @@ export function normalizeDigest(s) {
 
 /** Doğrulama sonucunun tonu: yalnız MATCH / DATA_MATCH yeşil; CHANGED kırmızı; NOT_FOUND / bilinmeyen uyarı. */
 export function verifyTone(result) {
-  if (result === 'MATCH' || result === 'DATA_MATCH') return 'success'
+  // DATA_MATCH yalnız "bu özetle bir rapor üretildi" der; elinizdeki dosyanın değişmediğini KANITLAMAZ — yeşil değil
+  // (2026-12-11 inceleme #5: sunucu PDF'i saklamaz, özeti yeniden hesaplayamaz).
+  if (result === 'MATCH') return 'success'
+  if (result === 'DATA_MATCH') return 'info'
   if (result === 'CHANGED') return 'danger'
   return 'warning'
 }

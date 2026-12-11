@@ -9,7 +9,7 @@
  * Kurallar: aralık dışı ölçüm YALNIZ uyarıdır (otomatik sorun açılmaz; tek tıkla dolu bir sorun önerilir); bilinmeyen /
  * gizli / okunamayan sayaç hiçbir zaman "doğrulandı" sayılmaz (öneri gösterilmez); ham HTML çizilmez.
  */
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   BadgeCheck, CircleAlert, ClipboardCheck, ImagePlus, Ruler, ShieldCheck, ShieldQuestion, StickyNote, Trash2, TriangleAlert, Undo2,
 } from 'lucide-react'
@@ -26,8 +26,10 @@ import { safeHref } from '../../../utils/safeHref.js'
 import { hmOf } from '../routineModel.js'
 import {
   MAX_ITEM_IMAGES, OP_SYMBOL, acceptsImage, acceptsNote, alertProblemNote, approvalView, checkMeasure, evidenceSatisfied,
-  inlineParts, instructionBlocks, measureDisplay, qualityOfItem, rangeText, stepsProgress, verifyState,
+  doneErrorField, inlineParts, instructionBlocks, keepQualityPanelOpen, measureDisplay, qualityOfItem, rangeText, stepsProgress,
+  verifyState,
 } from './taskQualityModel.js'
+import { serverText } from '../routineUi.jsx'
 
 const BADGE = 'h-auto min-h-5 rounded-md px-1.5 text-[11px] font-normal whitespace-normal overflow-visible'
 const IMAGE_MAX_BYTES = 5 * 1024 * 1024
@@ -227,9 +229,14 @@ function EvidenceImages({ item, teamId, editable, onQuality }) {
 export function TaskQualityPanel({ item, teamId, editable, signals, onDone, onQuality, onOpenNote, onOpenProblem, onClose }) {
   const t = useT()
   const uid = useId()
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   const q = qualityOfItem(item)
   const [value, setValue] = useState(() => (item.measure_value != null ? String(item.measure_value) : ''))
   const [shownError, setShownError] = useState(false)
+  // Sunucunun "yapıldı" reddi (inceleme 2026-12-11 #8): { field, text } — alan hatası girdinin altında, kural hatası panelde
+  const [serverErr, setServerErr] = useState(null)
+  const [doneBusy, setDoneBusy] = useState(false)
   const [stepBusy, setStepBusy] = useState(null)
   const [apBusy, setApBusy] = useState(false)
   const measureText = useMeasureText(item)
@@ -245,11 +252,23 @@ export function TaskQualityPanel({ item, teamId, editable, signals, onDone, onQu
   const vstate = q.verify ? verifyState(q.verify, signals) : null
   const vSignal = q.verify ? signals?.[q.verify.signal] : null
   const measureErrId = `${uid}-merr`
+  const measureServerErr = !!q.measure && serverErr?.field === 'measure_value'
   const range = rangeText(q.measure)
 
-  const submit = (verify = false) => {
+  const submit = async (verify = false) => {
     if (measureBad) { setShownError(true); return }
-    onDone?.({ measureValue: q.measure && check.ok ? check.value : null, verify })
+    if (doneBusy) return
+    setServerErr(null)
+    setDoneBusy(true)
+    let r
+    try {
+      r = await onDone?.({ measureValue: q.measure && check.ok ? check.value : null, verify })
+    } finally {
+      if (alive.current) setDoneBusy(false)
+    }
+    if (alive.current && keepQualityPanelOpen(r)) {
+      setServerErr({ field: doneErrorField(r.res), text: serverText(r.res, t, 'or.task.saveFailed') })
+    }
   }
   const toggleStep = async (s, checked) => {
     setStepBusy(s.id)
@@ -300,8 +319,9 @@ export function TaskQualityPanel({ item, teamId, editable, signals, onDone, onQu
                 {q.measure.required && <span className="req-star" aria-hidden="true">*</span>}
               </Label>
               <MeasureInput measure={q.measure} value={value} id={`${uid}-m`} disabled={!editable}
-                describedBy={shownError && measureBad ? measureErrId : undefined} invalid={shownError && measureBad ? true : undefined}
-                onChange={(v) => { setValue(v); setShownError(false) }} />
+                describedBy={(shownError && measureBad) || measureServerErr ? measureErrId : undefined}
+                invalid={(shownError && measureBad) || measureServerErr ? true : undefined}
+                onChange={(v) => { setValue(v); setShownError(false); if (measureServerErr) setServerErr(null) }} />
               {range && <p className="m-0 text-[11px] text-muted-foreground">{t('or.q.expectedRange', range)}</p>}
               {check.ok && check.alert && (
                 <p data-slot="or-q-alert-preview" className="m-0 flex items-start gap-1 text-xs text-warning">
@@ -312,6 +332,10 @@ export function TaskQualityPanel({ item, teamId, editable, signals, onDone, onQu
                 <p id={measureErrId} role="alert" className="m-0 text-xs text-destructive">
                   {check.problem ? t(`or.q.measureProblem.${check.problem}`) : t('or.q.measureRequired')}
                 </p>
+              )}
+              {!(shownError && measureBad) && measureServerErr && (
+                <p id={measureErrId} role="alert" data-slot="or-q-server-error" data-field="measure_value"
+                  className="m-0 text-xs text-destructive [overflow-wrap:anywhere]">{serverErr.text}</p>
               )}
             </div>
           )}
@@ -348,13 +372,16 @@ export function TaskQualityPanel({ item, teamId, editable, signals, onDone, onQu
           )}
 
           <div className="flex flex-wrap gap-2">
-            <Button type="button" size="sm" data-slot="or-q-done" className="pointer-coarse:h-10" disabled={!evOk}
+            <Button type="button" size="sm" data-slot="or-q-done" className="pointer-coarse:h-10" disabled={!evOk || doneBusy}
               onClick={() => submit(false)}>
               {t('or.q.markDone')}
             </Button>
             <Button type="button" size="sm" variant="ghost" className="pointer-coarse:h-10" onClick={onClose}>{t('or.cancel')}</Button>
           </div>
           {!evOk && <p className="m-0 text-[11px] text-muted-foreground">{t('or.q.evidenceBlocks')}</p>}
+          {serverErr && !measureServerErr && (
+            <p role="alert" data-slot="or-q-server-error" className="m-0 text-xs text-destructive [overflow-wrap:anywhere]">{serverErr.text}</p>
+          )}
         </div>
       )}
 

@@ -2,12 +2,16 @@ package com.sitemonitor.service.oncallroutine;
 
 import com.sitemonitor.model.NotificationLog;
 import com.sitemonitor.repository.NotificationLogRepository;
+import com.sitemonitor.config.GlobalExceptionHandler.CodedConflictException;
 import com.sitemonitor.service.EmailNotificationService;
+import com.sitemonitor.service.InactiveRecipientGuard;
+import com.sitemonitor.service.SystemMaintenanceService;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineReportStore.MonthlyRow;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineService.TeamCtx;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.io.IOUtils;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -29,6 +33,7 @@ import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -45,6 +50,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -284,5 +290,220 @@ class OnCallRoutineReportH2Test {
         assertThat(OnCallRoutineMonthlyReportJob.inCatchUpWindow(java.time.LocalDateTime.parse("2026-12-01T09:10"))).isFalse();
         assertThat(OnCallRoutineMonthlyReportJob.inCatchUpWindow(java.time.LocalDateTime.parse("2026-12-01T10:25"))).isTrue();
         assertThat(OnCallRoutineMonthlyReportJob.inCatchUpWindow(java.time.LocalDateTime.parse("2026-12-04T10:25"))).isFalse();
+    }
+
+    // ── 2026-12-11 bağımsız inceleme düzeltmeleri ──────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("denetim izi: gün tamamlama olayı ve ölçüm/onay alanları rapora girer; sınır aşılınca 'en az N' (sayım yok)")
+    void auditDayEventsAndRowLimit() throws Exception {
+        TeamCtx c = fixture();
+        OnCallRoutineAuditReportService a = new OnCallRoutineAuditReportService(svc, reports);
+        try {
+            OnCallRoutineAuditReportService.Built b = a.build(c, MON, LocalDate.parse("2026-11-26"), A);
+            String s;
+            try (PDDocument d = Loader.loadPDF(b.pdf(), "", null, null, IOUtils.createMemoryOnlyStreamCache())) {
+                s = new PDFTextStripper().getText(d).replaceAll("\\s+", " ");
+            }
+            assertThat(s).contains("Gün olayları").contains("Gün tamamlandı").contains("Yedek sunucusu bakımda");
+            a.maxRows = 2;
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> a.build(c, MON, LocalDate.parse("2026-11-26"), A))
+                    .isInstanceOfSatisfying(CodedConflictException.class, e -> {
+                        assertThat(e.getCode()).isEqualTo("AUDIT_REPORT_TOO_LARGE");
+                        assertThat(e.getExtra()).containsEntry("rows_at_least", true).containsEntry("max_rows", 2);
+                        assertThat((Integer) e.getExtra().get("rows")).isEqualTo(3);
+                        assertThat(e.getMessage()).contains("en az 3");
+                    });
+        } finally {
+            a.stop();
+        }
+    }
+
+    @Test
+    @DisplayName("yönetici panosu: başka istek hesaplarken eski görüntü BEKLEMEDEN döner; görüntü yoksa beklenir")
+    void managerServesStaleWhileComputing() throws Exception {
+        fixture();
+        OnCallRoutineManagerService m = new OnCallRoutineManagerService(svc, rig.store, reports);
+        long[] now = { 1_000_000L };
+        m.clock = () -> now[0];
+        OnCallRoutineManagerService.Snapshot s1 = m.snapshot(60_000);
+        now[0] += 120_000;   // eskidi
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(1);
+        Thread other = new Thread(() -> {
+            m.lock.lock();
+            try {
+                held.countDown();
+                done.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            } finally {
+                m.lock.unlock();
+            }
+        });
+        other.start();
+        try {
+            assertThat(held.await(10, TimeUnit.SECONDS)).isTrue();
+            long t0 = System.nanoTime();
+            assertThat(m.snapshot(60_000)).isSameAs(s1);
+            assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)).isLessThan(2_000);
+        } finally {
+            done.countDown();
+            other.join(10_000);
+        }
+        assertThat(m.snapshot(60_000)).isNotSameAs(s1);
+    }
+
+    EmailNotificationService failingMail(String status) {
+        EmailNotificationService mail = mock(EmailNotificationService.class);
+        when(mail.sendHtml(any(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), anyList())).thenReturn(status);
+        return mail;
+    }
+
+    OnCallRoutineMonthlyReportJob.Result runAt(EmailNotificationService mail, NotificationLogRepository logs,
+                                               SystemMaintenanceService maint, String instant) {
+        Instant at = Instant.parse(instant);
+        rig.at(at);
+        OnCallRoutineMonthlyReportJob j = job(mail, logs, at);
+        j.maintenance = maint;
+        return j.run(at, () -> false);
+    }
+
+    @Test
+    @DisplayName("aylık rapor: bakım susturması satır YAZMAZ, susturma bitince gönderilir; yalnız son şansta karar satırı")
+    void monthlyMaintenanceWaits() {
+        fixture();
+        rig.teamRows.get(TEAM).setManagerId(10L);
+        reports.saveSetting(TEAM, true, "Kişi A", "2026-11-26T06:30:00");
+        EmailNotificationService mail = failingMail("SENT");
+        NotificationLogRepository logs = mock(NotificationLogRepository.class);
+        SystemMaintenanceService muted = mock(SystemMaintenanceService.class);
+        when(muted.notificationsMuted()).thenReturn(true);
+        OnCallRoutineMonthlyReportJob.Result r1 = runAt(mail, logs, muted, "2026-12-01T06:00:00Z");
+        assertThat(r1.sent() + r1.skipped() + r1.failed()).isZero();
+        assertThat(reports.latestMonthly(TEAM)).isNull();
+        verify(logs, never()).save(any());
+        // Susturma bitti (2 Aralık): gönderilir
+        assertThat(runAt(mail, logs, null, "2026-12-02T06:25:00Z").sent()).isEqualTo(1);
+        assertThat(reports.latestMonthly(TEAM).status()).isEqualTo("SENT");
+        // Pencerenin son turunda hâlâ susturma varsa: karar satırı + iz
+        jdbc.update("DELETE FROM oncall_routine_monthly_reports");
+        OnCallRoutineMonthlyReportJob.Result r3 = runAt(mail, logs, muted, "2026-12-03T20:25:00Z");
+        assertThat(r3.skipped()).isEqualTo(1);
+        MonthlyRow r = reports.latestMonthly(TEAM);
+        assertThat(r.status()).isEqualTo("SKIPPED");
+        assertThat(r.reason()).isEqualTo("MAINTENANCE");
+        assertThat(OnCallRoutineMonthlyReportJob.lastChance(java.time.LocalDateTime.parse("2026-12-03T23:25"))).isTrue();
+        assertThat(OnCallRoutineMonthlyReportJob.lastChance(java.time.LocalDateTime.parse("2026-12-03T22:25"))).isFalse();
+    }
+
+    @Test
+    @DisplayName("aylık rapor: geçici hata (FAILED/ERROR) 10 dk arayla en çok 3 kez denenir, sonra bırakılır")
+    void monthlyTransientFailureRetried() {
+        fixture();
+        rig.teamRows.get(TEAM).setManagerId(10L);
+        reports.saveSetting(TEAM, true, "Kişi A", "2026-11-26T06:30:00");
+        EmailNotificationService mail = failingMail("FAILED: bağlantı reddedildi");
+        NotificationLogRepository logs = mock(NotificationLogRepository.class);
+        assertThat(runAt(mail, logs, null, "2026-12-01T06:00:00Z").failed()).isEqualTo(1);
+        MonthlyRow r = reports.latestMonthly(TEAM);
+        assertThat(r.status()).isEqualTo("FAILED");
+        assertThat(r.reason()).isEqualTo("ERROR");
+        assertThat(r.attemptCount()).isEqualTo(1);
+        // 10 dakika dolmadan yeniden denenmez
+        assertThat(runAt(mail, logs, null, "2026-12-01T06:05:00Z").failed()).isZero();
+        assertThat(runAt(mail, logs, null, "2026-12-01T06:11:00Z").failed()).isEqualTo(1);
+        assertThat(reports.latestMonthly(TEAM).attemptCount()).isEqualTo(2);
+        assertThat(runAt(mail, logs, null, "2026-12-01T06:22:00Z").failed()).isEqualTo(1);
+        assertThat(reports.latestMonthly(TEAM).attemptCount()).isEqualTo(3);
+        assertThat(runAt(mail, logs, null, "2026-12-01T06:40:00Z").failed()).isZero();
+        verify(mail, times(3)).sendHtml(any(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), anyList());
+        // tek satır kalır (takım × ay)
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM oncall_routine_monthly_reports", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("aylık rapor: ikinci deneme başarılıysa satır SENT olur")
+    void monthlyRetrySucceeds() {
+        fixture();
+        rig.teamRows.get(TEAM).setManagerId(10L);
+        reports.saveSetting(TEAM, true, "Kişi A", "2026-11-26T06:30:00");
+        NotificationLogRepository logs = mock(NotificationLogRepository.class);
+        runAt(failingMail("FAILED: zaman aşımı"), logs, null, "2026-12-01T06:00:00Z");
+        assertThat(runAt(failingMail("SENT"), logs, null, "2026-12-01T06:15:00Z").sent()).isEqualTo(1);
+        MonthlyRow r = reports.latestMonthly(TEAM);
+        assertThat(r.status()).isEqualTo("SENT");
+        assertThat(r.reason()).isNull();
+        assertThat(r.attemptCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("aylık rapor: yönetici okunamadı → 'müdür yok' DEĞİL; satır yazılmaz, son şansta FAILED/RECIPIENTS_UNREADABLE")
+    void monthlyRecipientsUnreadable() {
+        fixture();
+        rig.teamRows.get(TEAM).setManagerId(10L);
+        reports.saveSetting(TEAM, true, "Kişi A", "2026-11-26T06:30:00");
+        org.mockito.Mockito.doAnswer(i -> {
+            if (((java.util.Collection<?>) i.getArgument(0)).contains(10L)) throw new IllegalStateException("db kapalı");
+            return List.of();
+        }).when(rig.users).findOnCallPersonRows(any());
+        EmailNotificationService mail = failingMail("SENT");
+        NotificationLogRepository logs = mock(NotificationLogRepository.class);
+        OnCallRoutineMonthlyReportJob.Result r1 = runAt(mail, logs, null, "2026-12-01T06:00:00Z");
+        assertThat(r1.sent() + r1.skipped() + r1.failed()).isZero();
+        assertThat(reports.latestMonthly(TEAM)).isNull();
+        assertThat(runAt(mail, logs, null, "2026-12-03T20:25:00Z").failed()).isEqualTo(1);
+        MonthlyRow r = reports.latestMonthly(TEAM);
+        assertThat(r.status()).isEqualTo("FAILED");
+        assertThat(r.reason()).isEqualTo("RECIPIENTS_UNREADABLE");
+        verify(mail, never()).sendHtml(any(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), anyList());
+        verify(logs, times(1)).save(any(NotificationLog.class));
+        // FAILED/RECIPIENTS_UNREADABLE geçici değildir: yeniden denenmez
+        assertThat(reports.retryableMonthly("2026-11", "2026-12-31T00:00:00", 3, 10)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("aylık rapor: yarıda kalan SENDING'in izi varsa izdeki sonuçla kapanır, İKİNCİ iz yazılmaz")
+    void monthlyStaleWithTrace() {
+        fixture();
+        Long id = reports.claimMonthly(TEAM, "2026-11", "SENDING", null, "2026-12-01T06:00:00", "pod-x");
+        assertThat(id).isNotNull();
+        NotificationLogRepository logs = mock(NotificationLogRepository.class);
+        NotificationLog trace = new NotificationLog();
+        trace.setEmailStatus("SENT");
+        when(logs.findTopByTriggerAndSubjectAndSentAtGreaterThanEqualOrderByIdDesc(anyString(), anyString(), anyString()))
+                .thenReturn(Optional.of(trace));
+        Instant later = Instant.parse("2026-12-01T07:00:00Z");
+        assertThat(job(mock(EmailNotificationService.class), logs, later).settleStale(later)).isEqualTo(1);
+        MonthlyRow r = reports.latestMonthly(TEAM);
+        assertThat(r.status()).isEqualTo("SENT");
+        verify(logs, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("aylık rapor: pasif alıcı atlaması 'posta kapalı' sayılmaz (RECIPIENT_INACTIVE)")
+    void monthlyReasonOf() {
+        assertThat(OnCallRoutineMonthlyReportJob.statusOf(InactiveRecipientGuard.STATUS_SKIPPED)).isEqualTo("SKIPPED");
+        assertThat(OnCallRoutineMonthlyReportJob.reasonOf("SKIPPED", InactiveRecipientGuard.STATUS_SKIPPED)).isEqualTo("RECIPIENT_INACTIVE");
+        assertThat(OnCallRoutineMonthlyReportJob.reasonOf("SKIPPED", OnCallRoutineMonthlyReportJob.MAIL_OFF)).isEqualTo("MAIL_OFF");
+        assertThat(OnCallRoutineMonthlyReportJob.reasonOf("FAILED", "FAILED: x")).isEqualTo("ERROR");
+        assertThat(OnCallRoutineMonthlyReportJob.reasonOf("SENT", "SENT")).isNull();
+        assertThat(OnCallRoutineMonthlyReportJob.statusOf("QUEUED_RETRY 421")).isEqualTo("SENT");
+        assertThat(OnCallRoutineMonthlyReportJob.statusOf(null)).isEqualTo("FAILED");
+        assertThat(OnCallRoutineReportCodes.MONTHLY_REASONS).contains("RECIPIENT_INACTIVE", "RECIPIENTS_UNREADABLE");
+    }
+
+    @Test
+    @DisplayName("aylık rapor: pencere dışı turu yarıda kalanı yine kapatır (gönderim yok)")
+    void monthlyStaleSettledOutsideWindow() {
+        fixture();
+        reports.claimMonthly(TEAM, "2026-11", "SENDING", null, "2026-12-03T20:00:00", "pod-x");
+        NotificationLogRepository logs = mock(NotificationLogRepository.class);
+        EmailNotificationService mail = mock(EmailNotificationService.class);
+        OnCallRoutineMonthlyReportJob j = job(mail, logs, Instant.parse("2026-12-05T08:00:00Z"));
+        j.settleOutsideWindow();
+        assertThat(reports.latestMonthly(TEAM).status()).isEqualTo("UNKNOWN");
+        verify(logs, times(1)).save(any(NotificationLog.class));
+        verify(mail, never()).sendHtml(any(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), anyList());
     }
 }

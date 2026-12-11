@@ -358,7 +358,65 @@ class NocPersistenceTest {
         assertThat(cj.count("FROM http_monitors")).as("istenmeyen tür").isZero();
         assertThat(cj.count("FROM scripted_monitors")).isZero();
         assertThat(cj.count("SELECT domain, team_id, ug_team_id, port FROM certificate_inventory")).as("envanter en çok bir kez").isEqualTo(1);
+        // inceleme P1 (2026-12-11): envanter yalnız istenen türev satırların alan adlarıyla okunur — tüm tablo DEĞİL
+        assertThat(cj.count("WHERE LOWER(domain) IN (")).as("dar envanter okuması").isEqualTo(1);
         assertThat(dir.byIds(Map.of())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("inceleme B2 (2026-12-11): okunamayan tür failedTypes'a yazılır (bağ 'silinmiş' değil 'bilinmiyor' olur); diğer türler gelir")
+    void byIdsReportsFailedTypes() {
+        PingMonitor p1 = ping("p1.example.com", A, true, true, null);
+        PortMonitor solo = port("solo.example.com", 22, A, true, null, true, null);
+        JdbcTemplate failing = new JdbcTemplate(jdbc.getDataSource()) {
+            @Override public void query(String sql, org.springframework.jdbc.core.RowCallbackHandler rch, Object... args) {
+                if (sql.contains("FROM ping_monitors")) throw new org.springframework.dao.QueryTimeoutException("zaman aşımı");
+                super.query(sql, rch, args);
+            }
+        };
+        NocMonitorDirectory dir = new NocMonitorDirectory(failing);
+        Map<NocType, List<Long>> wanted = new java.util.EnumMap<>(NocType.class);
+        wanted.put(NocType.PING, List.of(p1.getId()));
+        wanted.put(NocType.PORT, List.of(solo.getId()));
+        java.util.Set<NocType> failed = java.util.EnumSet.noneOf(NocType.class);
+        List<NocMonitorDirectory.Row> rows = dir.byIds(wanted, failed);
+        assertThat(failed).containsExactly(NocType.PING);
+        assertThat(rows).extracting(NocMonitorDirectory.Row::key).containsExactly("PORT:" + solo.getId());
+        // eski imza (failedTypes = null) davranışı korur: okunamayan tür sessizce yok
+        assertThat(dir.byIds(wanted)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("inceleme B4 (2026-12-11): arama kapsamı SQL'e iner — başka takımların 250 yeni kaydı okuyanın kaydını sınırın dışına itmez")
+    void searchScopeIsPushedIntoSql() {
+        PingMonitor own = ping("api-own.example.com", A, true, false, null);
+        for (int i = 0; i < 250; i++) ping("api-" + i + ".example.com", B, true, false, null);
+        String like = "%api%";
+        NocMonitorDirectory.SearchResult all = directory.search(NocType.PING, like, 200, null);
+        assertThat(all.rows()).hasSize(200).noneMatch(r -> r.id() == own.getId());
+        assertThat(all.more()).isTrue();
+        NocMonitorDirectory.SearchResult scoped = directory.search(NocType.PING, like, 200, List.of(A));
+        assertThat(scoped.rows()).extracting(NocMonitorDirectory.Row::id).containsExactly(own.getId());
+        assertThat(scoped.more()).isFalse();
+        assertThat(directory.search(NocType.PING, like, 200, List.of()).rows()).as("boş kapsam = sorgu yok").isEmpty();
+    }
+
+    @Test
+    @DisplayName("inceleme B4 / P2: türev Port araması envanterin SY / UG takımını kapsama sayar; envanter yalnız adayların alan adıyla okunur")
+    void searchDerivedScopeUsesInventoryTeams() {
+        inv("www.b.example.com", B, C, true, null, true);
+        inv("other.example.com", A, null, true, null, true);
+        PortMonitor derived = port("www.b.example.com", 443, A, false, null, true, null);   // saklı takım A (bayat), envanter B / UG C
+        CountingJdbc cj = new CountingJdbc(jdbc.getDataSource());
+        NocMonitorDirectory dir = new NocMonitorDirectory(cj);
+        assertThat(dir.search(NocType.PORT, "%www.b%", 200, List.of(C)).rows())
+                .singleElement().satisfies(r -> {
+                    assertThat(r.id()).isEqualTo(derived.getId());
+                    assertThat(r.teamId()).isEqualTo(B);
+                    assertThat(r.ugTeamId()).isEqualTo(C);
+                });
+        assertThat(cj.count("FROM certificate_inventory WHERE deleted_at IS NULL AND active = TRUE")).as("tüm envanter okunmaz").isZero();
+        assertThat(dir.search(NocType.PORT, "%www.b%", 200, List.of(99L)).rows()).isEmpty();
     }
 
     @Test

@@ -26,7 +26,7 @@ import TaskNote from './TaskNote.jsx'
 import { PersonName } from './routineUi.jsx'
 import ProblemComposer from './ProblemComposer.jsx'
 import { QualityMeta, TaskQualityPanel } from './quality/TaskQuality.jsx'
-import { doneNeedsPanel, qualityOfItem, stepsProgress } from './quality/taskQualityModel.js'
+import { doneNeedsPanel, keepQualityPanelOpen, qualityOfItem, stepsProgress } from './quality/taskQualityModel.js'
 
 /** Bağlantı etiketi boşsa adresin sunucu + yolu (sorgu dizesi gösterilmez). */
 export function linkLabel(link) {
@@ -452,7 +452,12 @@ function TaskRowImpl({
       {panel === 'quality' && qualityOn && (
         <div className="mt-2 @md:ml-8" data-slot="or-task-panel">
           <TaskQualityPanel item={item} teamId={teamId} editable={canTouch} signals={signals}
-            onDone={({ measureValue, verify }) => { onQuality(item, 'done', { measureValue, verify }); onPanel(key, null) }}
+            onDone={async ({ measureValue, verify }) => {
+              // Panel yanıt gelene kadar açık; yalnız kalite / alan hatasında açık kalır (inceleme 2026-12-11 #8)
+              const r = await onQuality(item, 'done', { measureValue, verify })
+              if (!keepQualityPanelOpen(r)) onPanel(key, null)
+              return r
+            }}
             onQuality={onQuality}
             onOpenNote={() => onPanel(key, 'note')}
             onOpenProblem={(note) => { setProblemNote(note); onPanel(key, 'problem') }}

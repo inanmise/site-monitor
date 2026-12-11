@@ -2224,6 +2224,8 @@ public class SchedulerService {
         // Nöbet rutini gün kapanışı işareti + borç kalan günler (2026-12-11): NULL = eski satır (son 8 gün taranır).
         patch("ALTER TABLE oncall_routine_teams ADD COLUMN day_closed_through VARCHAR(10)");
         patch("ALTER TABLE oncall_routine_teams ADD COLUMN day_close_owed VARCHAR(2000)");
+        // Nöbet rutini dönem kapanışı borcu (inceleme 2026-12-11 #5): NULL = borç yok (eski satırlar).
+        patch("ALTER TABLE oncall_routine_teams ADD COLUMN period_close_owed VARCHAR(2000)");
         // Nöbet rutini "Kişiye bildir" (2026-12-02): sorunun sorumlusu. NULL = atanmamış (eski satırlar).
         patch("ALTER TABLE oncall_routine_problems ADD COLUMN assignee_id BIGINT");
         patch("ALTER TABLE oncall_routine_problems ADD COLUMN assignee_name VARCHAR(200)");
@@ -2231,6 +2233,8 @@ public class SchedulerService {
         patch("ALTER TABLE oncall_routine_problems ADD COLUMN link_kind VARCHAR(10)");
         patch("ALTER TABLE oncall_routine_problems ADD COLUMN link_type VARCHAR(20)");
         patch("ALTER TABLE oncall_routine_problems ADD COLUMN link_ref_id BIGINT");
+        // Nöbet rutini aylık raporu: geçici hatada sınırlı yeniden deneme sayacı (2026-12-11 inceleme #3)
+        patch("ALTER TABLE oncall_routine_monthly_reports ADD COLUMN attempts INTEGER");
 
         // ── Filtrelenen alanlara eksik indeksler (2026-10-08 denetimi) — ERTELENMİŞ kurulum ──
         // Büyük, sürekli büyüyen tablolarda (uptime_checks, audit_log, activity_log, alert_events, push / bildirim

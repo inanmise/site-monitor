@@ -150,6 +150,48 @@ public class ExecutiveSummaryTeamService {
         return out;
     }
 
+    /** Takım → takımı yöneten kapsamlı müdürlerin adresleri; {@code complete=false} = bir kısım okunamadı (gönderim yapılmamalı). */
+    public record AdminEmails(Map<Long, List<String>> byTeam, boolean complete) { }
+
+    /**
+     * Birçok takımın müdür adresleri TEK okumayla (2026-12-11 nöbet rutini inceleme #4 / #8): yalnız etkin ADMIN kullanıcılar
+     * okunur (tüm kullanıcılar değil), her LDAP müdürünün yönetim kapsamı bir kez hesaplanır. Okunamayan kapsam ya da
+     * kullanıcı listesi {@code complete=false} döner — çağıran eksik listeyle GÖNDERMEZ ("müdür yok" sanılmaz).
+     */
+    public AdminEmails teamAdminEmailsFor(Collection<Long> teamIds) {
+        Map<Long, List<String>> out = new HashMap<>();
+        Set<Long> scope = new LinkedHashSet<>(teamIds == null ? List.of() : teamIds);
+        if (scope.isEmpty()) return new AdminEmails(out, true);
+        boolean complete = true;
+        try {
+            for (AppUser u : userRepo.findByActiveTrueAndSystemRole("ADMIN")) {
+                if (u == null || u.getId() == null || !"LDAP".equalsIgnoreCase(u.getAuthSource())) continue;
+                if (!Boolean.TRUE.equals(u.getActive())) continue;
+                List<Long> manage;
+                try {
+                    manage = userService.computeManageTeamIds(u);
+                } catch (Exception e) {
+                    complete = false;
+                    log.warn("Takım müdürleri: {} müdürünün yönetim kapsamı okunamadı: {}", u.getUsername(), e.toString());
+                    continue;
+                }
+                if (manage == null) continue;           // global → takım müdürü sayılmaz
+                String e = u.getEmail() == null ? null : u.getEmail().trim();
+                if (e == null || e.isEmpty() || !e.contains("@")) continue;
+                for (Long t : manage) {
+                    if (t != null && scope.contains(t)) {
+                        List<String> l = out.computeIfAbsent(t, k -> new ArrayList<>());
+                        if (!l.contains(e)) l.add(e);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            complete = false;
+            log.warn("Takım müdürleri okunamadı: {}", e.toString());
+        }
+        return new AdminEmails(out, complete);
+    }
+
     /** Gönderimi açık takımlar (zamanlanmış koşu). */
     public List<Long> enabledTeamIds() {
         try {

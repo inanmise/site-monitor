@@ -166,7 +166,8 @@ export function ProblemLinkDialog({ open, onClose, teamId, problem, onChange }) 
       if (!alive.current || my !== seq.current || res === null) return
       if (res?.success) {
         const items = Array.isArray(res.data?.items) ? res.data.items.filter((x) => x && x.id != null) : []
-        setState({ status: 'ok', items })
+        // truncated: sunucu sınırı doldu, eşleşen başka kayıt olabilir — "eşleşen yok" denmez (inceleme B4)
+        setState({ status: 'ok', items, truncated: res.data?.truncated === true })
       } else {
         setState({ status: 'failed', items: [], res })
       }
@@ -246,6 +247,7 @@ export function ProblemLinkDialog({ open, onClose, teamId, problem, onChange }) 
         {error && <p className="m-0 text-sm text-destructive [overflow-wrap:anywhere]" role="alert" data-slot="or-problem-link-error">{error}</p>}
         <div aria-live="polite" className="sr-only">
           {state.status === 'ok' ? t('or.pm.resultCount', state.items.length) : ''}
+          {state.status === 'ok' && state.truncated ? ` ${t('or.pm.truncated')}` : ''}
         </div>
         {state.status === 'idle' && (
           <p className="m-0 text-sm text-muted-foreground" data-slot="or-problem-link-hint">
@@ -260,8 +262,13 @@ export function ProblemLinkDialog({ open, onClose, teamId, problem, onChange }) 
             {isUnsureResult(state.res) ? t('or.pm.searchFailed') : serverText(state.res, t, 'or.pm.searchFailed')}
           </p>
         )}
-        {state.status === 'ok' && state.items.length === 0 && (
+        {state.status === 'ok' && state.items.length === 0 && !state.truncated && (
           <p className="m-0 text-sm text-muted-foreground" data-slot="or-problem-link-empty">{t('or.pm.noResult')}</p>
+        )}
+        {state.status === 'ok' && state.truncated && (
+          <p className="m-0 text-sm text-muted-foreground [overflow-wrap:anywhere]" data-slot="or-problem-link-truncated">
+            {state.items.length === 0 ? t('or.pm.truncatedEmpty') : t('or.pm.truncated')}
+          </p>
         )}
         {state.items.length > 0 && (
           <ul className="m-0 flex list-none flex-col gap-1.5 p-0" data-slot="or-problem-link-results" aria-busy={state.status === 'loading' ? 'true' : undefined}>

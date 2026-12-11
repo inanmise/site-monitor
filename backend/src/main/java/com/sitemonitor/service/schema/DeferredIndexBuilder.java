@@ -301,7 +301,13 @@ public final class DeferredIndexBuilder {
             // (MAX(received_at) — alım sessizliği koruması) ve 24 saatlik sinyal sayımı (Grafana). İzleme başına bileşik indeks
             // (monitor_id, received_at) entity'de (yeni, boş tabloyla birlikte kurulur — dbquery_checks emsali); burada yalnız
             // zaman aralığı. SONA eklendi: katalog sırası testlerde konumla okunur.
-            Spec.portable("CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_hbe_received_at ON heartbeat_events(received_at)"));
+            Spec.portable("CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_hbe_received_at ON heartbeat_events(received_at)"),
+            // Nöbet rutini görsel bayt sınırı (inceleme 2026-12-11 perf 3): takımın 200 MB ortak kotası her yüklemede
+            // SUM(size_bytes) WHERE team_id = ? ile okunur (sorun + kanıt görselleri) — tabloların team_id dizini yoktu, toplam
+            // tüm tabloyu tarıyordu. (team_id, size_bytes): yalnız-dizin toplam. Yalnız PostgreSQL (H2 test şeması BYTEA tablolarını
+            // kuramaz; tablolar PostgreSQL'e özgü); SONA eklendi.
+            Spec.postgresOnly("CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orpi_team_size ON oncall_routine_problem_images(team_id, size_bytes)"),
+            Spec.postgresOnly("CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orii_team_size ON oncall_routine_item_images(team_id, size_bytes)"));
 
     /** Bir koşunun özeti. {@code locked=false} → kilit alınamadı, hiçbir şey denenmedi. */
     public record Result(int built, int rebuilt, int valid, int skipped, int failed, boolean locked, long millis) {}

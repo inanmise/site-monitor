@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { LayoutDashboard, RefreshCw, Search, TriangleAlert, ArrowUpRight, ArrowDownRight, Minus } from 'lucide-react'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { api } from '../../../api/client'
 import { useLanguage, useT } from '../../../i18n/index.jsx'
 import { useElementWidth } from '../../../hooks/useElementWidth.js'
+import { useLatestCallback } from '../../../hooks/useLatestCallback.js'
 import ModalShell from '../../ui/ModalShell.jsx'
 import { PHONE_FULLSCREEN } from '../../ui/modalClasses.js'
 import StatusBlock from '../../ui/StatusBlock.jsx'
@@ -31,7 +32,11 @@ const TONE_TO_BADGE = { ok: 'success', warn: 'warning', bad: 'danger', neutral: 
  * tamamlanma oranı (önceki 30 güne göre fark), açık sorunlar ve 12 haftalık eğilim. Okunamayan parça "—" ve uyarı bandı:
  * bilinmeyen asla yeşil değildir. Satırdaki takım adı o takımın "Bugün" görünümünü açar.
  *
- * @param {{open: boolean, onClose: () => void, onOpenTeam?: (teamId: number) => void}} props
+ * Arama yazılırken liste ertelenmiş değerle süzülür (useDeferredValue) ve satırlar `memo`: uzun takım listesinde her tuş
+ * vuruşu tabloyu yeniden çizmez.
+ *
+ * @param {{open: boolean, onClose: () => void, onOpenTeam?: (teamId: number) => (boolean|void)}} props `onOpenTeam` false
+ *   dönerse (takım bu sayfada açılamadı) pano açık kalır.
  */
 export default function ManagerPanel({ open, onClose, onOpenTeam }) {
   const t = useT()
@@ -74,14 +79,16 @@ export default function ManagerPanel({ open, onClose, onOpenTeam }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- yalnız açılışta
   }, [open])
 
-  const rows = useMemo(() => sortTeams(filterTeams(data?.teams, q), sort), [data, q, sort])
+  const deferredQ = useDeferredValue(q)
+  const rows = useMemo(() => sortTeams(filterTeams(data?.teams, deferredQ), sort), [data, deferredQ, sort])
   const [listRef, width] = useElementWidth()
   const table = width === 0 || width >= MANAGER_TABLE_MIN_PX
 
-  const openTeam = (id) => {
-    onOpenTeam?.(id)
+  /** Kararlı: memo satırlar her çizimde yeniden çizilmesin. */
+  const openTeam = useLatestCallback((id) => {
+    if (onOpenTeam?.(id) === false) return
     onClose?.()
-  }
+  })
 
   const summary = data?.summary || {}
   const todayBad = (summary.today?.OVERDUE ?? 0) + (summary.today?.MISSED ?? 0)
@@ -156,7 +163,7 @@ export default function ManagerPanel({ open, onClose, onOpenTeam }) {
 
             <div ref={listRef} data-slot="or-mgr-list" data-layout={table ? 'table' : 'cards'} className="min-w-0">
               {rows.length === 0 ? (
-                <StatusBlock tone="neutral" title={q ? t('or.mgr.noMatch') : t('or.mgr.empty')} />
+                <StatusBlock tone="neutral" title={deferredQ ? t('or.mgr.noMatch') : t('or.mgr.empty')} />
               ) : table ? (
                 <ManagerTable rows={rows} data={data} lang={lang} t={t} onOpen={openTeam} />
               ) : (
@@ -283,6 +290,15 @@ function Trend({ r, data, t }) {
   )
 }
 
+/** Kaçırılan + eksik gün; sayı gelmezse "—" (NaN asla çizilmez). */
+function missedText(r, data) {
+  if (data.compliance_unavailable || !r.compliance) return '—'
+  const m = r.compliance.missed
+  const i = r.compliance.incomplete
+  if (typeof m !== 'number' && typeof i !== 'number') return '—'
+  return String((typeof m === 'number' ? m : 0) + (typeof i === 'number' ? i : 0))
+}
+
 function TeamLink({ r, onOpen }) {
   return (
     <Button type="button" variant="link" onClick={() => onOpen(r.team_id)} data-slot="or-mgr-team"
@@ -292,7 +308,7 @@ function TeamLink({ r, onOpen }) {
   )
 }
 
-function ManagerTable({ rows, data, lang, t, onOpen }) {
+const ManagerTable = memo(function ManagerTable({ rows, data, lang, t, onOpen }) {
   return (
     <Table className="table-fixed" data-slot="or-mgr-table">
       <TableHeader>
@@ -316,7 +332,7 @@ function ManagerTable({ rows, data, lang, t, onOpen }) {
             </TableCell>
             <TableCell className="whitespace-normal align-top"><OnTimeCell r={r} lang={lang} t={t} unavailable={data.compliance_unavailable} /></TableCell>
             <TableCell className="whitespace-normal align-top tabular-nums">
-              {data.compliance_unavailable || !r.compliance ? '—' : r.compliance.missed + r.compliance.incomplete}
+              {missedText(r, data)}
             </TableCell>
             <TableCell className="whitespace-normal align-top"><ProblemsCell r={r} t={t} unavailable={data.problems_unavailable} /></TableCell>
             <TableCell className="whitespace-normal align-top"><Trend r={r} data={data} t={t} /></TableCell>
@@ -325,9 +341,9 @@ function ManagerTable({ rows, data, lang, t, onOpen }) {
       </TableBody>
     </Table>
   )
-}
+})
 
-function ManagerCard({ r, data, lang, t, onOpen }) {
+const ManagerCard = memo(function ManagerCard({ r, data, lang, t, onOpen }) {
   return (
     <li data-slot="or-mgr-card" data-team={r.team_id} className="flex min-w-0 flex-col gap-3 rounded-lg border bg-card p-3">
       <TeamLink r={r} onOpen={onOpen} />
@@ -338,7 +354,7 @@ function ManagerCard({ r, data, lang, t, onOpen }) {
         <dt className="text-muted-foreground">{t('or.mgr.col.onTime', data.window_days ?? 30)}</dt>
         <dd><OnTimeCell r={r} lang={lang} t={t} unavailable={data.compliance_unavailable} /></dd>
         <dt className="text-muted-foreground">{t('or.mgr.col.missed')}</dt>
-        <dd className="tabular-nums">{data.compliance_unavailable || !r.compliance ? '—' : r.compliance.missed + r.compliance.incomplete}</dd>
+        <dd className="tabular-nums">{missedText(r, data)}</dd>
         <dt className="text-muted-foreground">{t('or.mgr.col.problems')}</dt>
         <dd><ProblemsCell r={r} t={t} unavailable={data.problems_unavailable} /></dd>
         <dt className="text-muted-foreground">{t('or.mgr.col.trend')}</dt>
@@ -346,4 +362,4 @@ function ManagerCard({ r, data, lang, t, onOpen }) {
       </dl>
     </li>
   )
-}
+})
