@@ -36,6 +36,7 @@ public final class UserRefWire {
      * {@code {"from":…,"to":…}} diff nesnesi olabilir — hepsinin yaprakları çevrilir.
      */
     public static final Set<String> KEYS = Set.of(
+            "responsible_user_id", "responsibleUserId",
             "user_id", "user_ids", "manager_id", "leader_id", "actor_id", "author_id", "editing_user_id",
             "contacted_user_id", "manager_user_id", "executed_by_id", "created_by_id", "undone_by_id",
             "manager_id_before", "manager_id_after", "ad_manager_id", "db_manager_id", "owner_user_id",

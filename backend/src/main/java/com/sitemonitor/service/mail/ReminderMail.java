@@ -1,0 +1,153 @@
+package com.sitemonitor.service.mail;
+
+import com.sitemonitor.service.mail.MailKit.Badge;
+import com.sitemonitor.service.mail.MailKit.Row;
+import com.sitemonitor.service.mail.MailTokens.Tone;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Hatırlatma bildirimleri (2026-12-11) — e-posta + push metni TEK kaynak. Kinds: PRE (ön uyarı), DUE (zamanı geldi), OVERDUE
+ * (gecikti, her gün), ESCALATE (takım yöneticisine — 3 gün sonra hâlâ açık), VALIDITY (yıllık "hâlâ geçerli mi"). Acil
+ * işaretli hatırlatma konu / başlık / push metninde öne çıkar. Push metninde bağlantı ve serbest metin (notlar) YOK.
+ */
+public final class ReminderMail {
+
+    private ReminderMail() { }
+
+    /**
+     * Girdi. {@code when} = "dd.MM.yyyy HH:mm" (İstanbul; tarihsizde null); {@code daysLeft} hedefe kalan gün (geçtiyse
+     * negatif); {@code subtasksTotal/Done} alt görev özeti; {@code appUrl} boşsa bağlantı düğmesi çizilmez.
+     */
+    public record Info(String kind, long id, String title, String notes, String url, String listName, String priority,
+                       boolean flagged, String when, long daysLeft, String teamName, boolean personal, int subtasksTotal,
+                       int subtasksDone, String appUrl) { }
+
+    public static String subject(Info in, boolean en) {
+        String urgent = in.flagged() ? (en ? "URGENT · " : "ACİL · ") : "";
+        String head = switch (in.kind()) {
+            case "PRE" -> en ? "Reminder in " + in.daysLeft() + " days" : "Hatırlatma: " + in.daysLeft() + " gün kaldı";
+            case "DUE" -> en ? "Reminder due now" : "Hatırlatma zamanı geldi";
+            case "OVERDUE" -> en ? "Reminder overdue " + (-in.daysLeft()) + " days" : "Hatırlatma " + (-in.daysLeft()) + " gündür gecikiyor";
+            case "ESCALATE" -> en ? "Team reminder still open" : "Takım hatırlatması hâlâ açık";
+            case "VALIDITY" -> en ? "Is this reminder still needed?" : "Bu hatırlatma hâlâ geçerli mi?";
+            default -> en ? "Reminder" : "Hatırlatma";
+        };
+        return "[Site Monitor] " + urgent + head + ": " + oneLine(in.title(), 120);
+    }
+
+    /** Kısa push metni: [ACİL] + başlık + zaman. Bağlantı / not yok. */
+    public static String pushText(Info in, boolean en) {
+        String urgent = in.flagged() ? (en ? "URGENT: " : "ACİL: ") : "";
+        String when = in.when() == null ? "" : " — " + in.when();
+        String state = switch (in.kind()) {
+            case "PRE" -> en ? " (in " + in.daysLeft() + " days)" : " (" + in.daysLeft() + " gün kaldı)";
+            case "DUE" -> en ? " (due now)" : " (zamanı geldi)";
+            case "OVERDUE" -> en ? " (overdue " + (-in.daysLeft()) + " d)" : " (" + (-in.daysLeft()) + " gündür gecikiyor)";
+            default -> "";
+        };
+        return urgent + oneLine(in.title(), 140) + when + state;
+    }
+
+    public static String pushTitle(Info in, boolean en) {
+        return in.flagged() ? (en ? "Urgent reminder" : "Acil hatırlatma") : (en ? "Reminder" : "Hatırlatma");
+    }
+
+    public static MailDoc.Mail build(Info in, boolean en) {
+        MailDoc d = MailDoc.create(subject(in, en)).preheader(pushText(in, en))
+                .kicker(en ? "Reminder" : "Hatırlatma");
+        List<Badge> badges = new ArrayList<>();
+        if (in.flagged()) badges.add(Badge.solid(en ? "Urgent" : "Acil", Tone.DESTRUCTIVE));
+        String pr = priorityText(in.priority(), en);
+        if (pr != null) badges.add(Badge.tint(pr, "HIGH".equals(in.priority()) ? Tone.WARNING : Tone.INFO));
+        if (in.listName() != null && !in.listName().isBlank()) badges.add(Badge.outline(oneLine(in.listName(), 80)));
+        if (!badges.isEmpty()) d.badges(badges.toArray(new Badge[0]));
+        d.title(oneLine(in.title(), 200), lead(in, en));
+        if ("ESCALATE".equals(in.kind())) {
+            d.alert(Tone.WARNING, en ? "Escalated to you" : "Size iletildi",
+                    en ? "This team reminder passed its date 3 or more days ago and is still not marked done. You receive this as the "
+                            + "team's manager / leader."
+                       : "Bu takım hatırlatmasının tarihi 3 gün ya da daha önce geçti ve hâlâ tamamlandı olarak işaretlenmedi. Takımın "
+                            + "yöneticisi / lideri olarak bilginize gönderildi.");
+        } else if ("OVERDUE".equals(in.kind())) {
+            d.alert(in.flagged() ? Tone.DESTRUCTIVE : Tone.WARNING, en ? "Overdue" : "Gecikti",
+                    en ? "This reminder will be repeated every day until it is marked done."
+                       : "Bu hatırlatma tamamlandı olarak işaretlenene dek her gün yinelenir.");
+        } else if ("VALIDITY".equals(in.kind())) {
+            d.alert(Tone.INFO, en ? "Still needed?" : "Hâlâ gerekli mi?",
+                    en ? "This reminder has been open for a year. Open it in Site Monitor and choose \"Still valid\" or \"Remove\"."
+                       : "Bu hatırlatma bir yıldır açık. Site Monitor'de açıp \"Geçerli\" ya da \"Kaldır\" seçin.");
+        }
+        List<Row> rows = new ArrayList<>();
+        if (in.when() != null) rows.add(Row.of(en ? "Time" : "Zaman", in.when()));
+        rows.add(Row.of(en ? "Owner" : "Sahibi", in.personal() ? (en ? "Personal" : "Kişisel")
+                : (in.teamName() == null ? (en ? "Team" : "Takım") : in.teamName())));
+        if (in.subtasksTotal() > 0) {
+            rows.add(Row.of(en ? "Subtasks" : "Alt görevler", in.subtasksDone() + " / " + in.subtasksTotal()
+                    + (en ? " done" : " tamamlandı")));
+        }
+        if (in.url() != null && !in.url().isBlank() && MailKit.safeHref(in.url())) {
+            String u = in.url().trim();
+            rows.add(new Row(en ? "Link" : "Bağlantı", MailKit.link(u, oneLine(u, 300)), u));
+        }
+        d.keyValue(rows);
+        if (in.notes() != null && !in.notes().isBlank()) {
+            d.heading(en ? "Notes" : "Notlar");
+            d.paragraph(in.notes().length() > 2000 ? in.notes().substring(0, 2000) + "…" : in.notes());
+        }
+        String base = in.appUrl() == null ? "" : in.appUrl().replaceAll("/+$", "");
+        if (!base.isBlank()) {
+            if ("VALIDITY".equals(in.kind())) {
+                d.button(base + "/?tab=reminders&rm_id=" + in.id(), en ? "Open the reminder →" : "Hatırlatmayı aç →");
+            } else {
+                d.button(base + "/?tab=reminders&rm_id=" + in.id() + "&rm_act=complete",
+                        en ? "Mark as done →" : "Tamamlandı olarak işaretle →");
+            }
+        }
+        String why = "ESCALATE".equals(in.kind())
+                ? (en ? "You received this e-mail because you are the manager or leader of the team that owns this reminder."
+                      : "Bu e-posta, hatırlatmanın sahibi olan takımın yöneticisi ya da lideri olduğunuz için gönderildi.")
+                : in.personal()
+                ? (en ? "You received this e-mail because you created this personal reminder in Site Monitor."
+                      : "Bu e-posta, Site Monitor'de bu kişisel hatırlatmayı oluşturduğunuz için gönderildi.")
+                : (en ? "You received this e-mail because your team (or you, as the responsible person) owns this reminder."
+                      : "Bu e-posta, hatırlatma takımınıza (ya da sorumlu kişi olarak size) ait olduğu için gönderildi.");
+        d.footerWhyCustom(MailKit.esc(why), why);
+        d.footerMeta(en ? "Site Monitor — reminders" : "Site Monitor — hatırlatmalar", "Site Monitor");
+        return d.build();
+    }
+
+    static String lead(Info in, boolean en) {
+        return switch (in.kind()) {
+            case "PRE" -> en ? "Due in " + in.daysLeft() + " days (" + in.when() + ")." : in.when() + " tarihine " + in.daysLeft() + " gün kaldı.";
+            case "DUE" -> en ? "It is due now (" + in.when() + ")." : "Zamanı geldi (" + in.when() + ").";
+            case "OVERDUE" -> en ? "It was due " + (-in.daysLeft()) + " days ago (" + in.when() + ") and is not done yet."
+                    : in.when() + " tarihinde bitmesi gerekiyordu; " + (-in.daysLeft()) + " gündür tamamlanmadı.";
+            case "ESCALATE" -> en ? "Due " + in.when() + ", still open." : in.when() + " tarihliydi, hâlâ açık.";
+            case "VALIDITY" -> en ? "Please confirm whether this reminder is still needed." : "Bu hatırlatmanın hâlâ gerekli olup olmadığını teyit edin.";
+            default -> "";
+        };
+    }
+
+    static String priorityText(String p, boolean en) {
+        if (p == null) return null;
+        return switch (p) {
+            case "LOW" -> en ? "Low priority" : "Düşük öncelik";
+            case "MEDIUM" -> en ? "Medium priority" : "Orta öncelik";
+            case "HIGH" -> en ? "High priority" : "Yüksek öncelik";
+            default -> null;
+        };
+    }
+
+    static String oneLine(String s, int max) {
+        if (s == null) return "";
+        StringBuilder b = new StringBuilder(Math.min(s.length(), max + 1));
+        for (int i = 0; i < s.length() && b.length() < max; i++) {
+            char c = s.charAt(i);
+            b.append(c < 0x20 || c == 0x7f ? ' ' : c);
+        }
+        String out = b.toString().trim();
+        return s.length() > max ? out + "…" : out;
+    }
+}

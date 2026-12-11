@@ -122,6 +122,7 @@ final class EmailSamples {
         oncallWeekly();
         oncallStartReminder();
         oncallRoutine();
+        reminderModule();
         intermediateExpiry();
         userLifecycle();
         alertNoise();
@@ -279,6 +280,28 @@ final class EmailSamples {
         var en = com.sitemonitor.service.mail.OnCallStartReminderMail.build(info, true);
         add("reminder-oncall-start-en", "reminder", com.sitemonitor.service.mail.OnCallStartReminderMail.subject(info, true),
                 en.html(), en.text(), "ok");
+    }
+
+    // ── Hatırlatmalar (2026-12-11) ──────────────────────────────────────────
+
+    /** Gecikmiş + acil + notlu + bağlantılı takım hatırlatması (TR + EN), yöneticiye yükseltme ve geçerlilik sorusu. */
+    private void reminderModule() {
+        String team = "Dijital Kanallar Mobil Bankacılık Uygulama Geliştirme (" + TR + ")";
+        var over = new com.sitemonitor.service.mail.ReminderMail.Info("OVERDUE", 42L,
+                "Ödeme ağ geçidi SSL sertifikasını ve ara sertifika zincirini yenile", "Satır 1: CSR hazır.\nSatır 2: <b>kaçış</b> denemesi & onay",
+                "https://wiki.example.com/sertifika?adim=2", "Sözleşmeler", "HIGH", true, "02.03.2027 14:30", -3, team, false, 5, 3, BASE);
+        var tr = com.sitemonitor.service.mail.ReminderMail.build(over, false);
+        add("reminder-overdue-tr", "reminder", com.sitemonitor.service.mail.ReminderMail.subject(over, false), tr.html(), tr.text(), "warn");
+        var en = com.sitemonitor.service.mail.ReminderMail.build(over, true);
+        add("reminder-overdue-en", "reminder", com.sitemonitor.service.mail.ReminderMail.subject(over, true), en.html(), en.text(), "warn");
+        var esc = new com.sitemonitor.service.mail.ReminderMail.Info("ESCALATE", 42L, "Lisans yenileme", null, null, null, "NONE",
+                false, "01.03.2027 09:00", -3, team, false, 0, 0, BASE);
+        var e = com.sitemonitor.service.mail.ReminderMail.build(esc, false);
+        add("reminder-escalate-tr", "reminder", com.sitemonitor.service.mail.ReminderMail.subject(esc, false), e.html(), e.text(), "warn");
+        var val = new com.sitemonitor.service.mail.ReminderMail.Info("VALIDITY", 43L, "Yıllık sözleşme gözden geçirme", null, null,
+                null, "LOW", false, null, 0, null, true, 0, 0, BASE);
+        var v = com.sitemonitor.service.mail.ReminderMail.build(val, false);
+        add("reminder-validity-tr", "reminder", com.sitemonitor.service.mail.ReminderMail.subject(val, false), v.html(), v.text(), "ok");
     }
 
     // ── Nöbet rutini (2026-11-26) ───────────────────────────────────────────

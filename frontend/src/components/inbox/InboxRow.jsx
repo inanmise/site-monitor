@@ -71,7 +71,7 @@ export default function InboxRow({ it, unread, dismissed = false, history = fals
   } else if (it.kind === 'oncall_upcoming' && start) {
     parts.push(t('inbox.oncallStarts', formatDateSec(start)))
     if (it.ended_at) parts.push(t('inbox.oncallEnds', formatDateSec(it.ended_at)))
-  } else if (it.kind === 'action_overdue' && dayText(at, locale)) {
+  } else if ((it.kind === 'action_overdue' || it.kind === 'reminder_due') && dayText(at, locale)) {
     parts.push(t('inbox.dueOn', dayText(at, locale)))
   } else if (at) {
     parts.push(formatDateSec(at))

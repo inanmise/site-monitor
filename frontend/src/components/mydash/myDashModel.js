@@ -70,6 +70,9 @@ export const WIDGET_CATALOG = Object.freeze([
   // iletilen alarm / haftalık rapor işleri). Kaynak bildirim kutusu ucu; izinler sunucuda tür başına. Sayfa yok; yalnız
   // "Kutu ekle"den — varsayılan düzende ve hazır düzenlerde YOK
   { type: 'my_tasks',              size: 'md', tab: null,        perm: null },
+  // Hatırlatmalarım (2026-12-11): görünen hatırlatmalarımdan gecikenler, bugün olanlar ve 7 gün içinde olanlar (en yakın önce) —
+  // kaynak sayfayla aynı `/api/reminders`. Yalnız "Kutu ekle"den — varsayılan düzende ve hazır düzenlerde YOK
+  { type: 'my_reminders',          size: 'md', tab: 'reminders', perm: 'reminders.read' },
   // Renkli panel kutuları (2026-10-13): tek gösterge, her zaman renkli panel — "Kutu ekle"de ayrı grup (statDefs.js)
   ...STAT_DEFS.map((d) => ({ type: d.type, size: 'sm', tab: d.tab, perm: d.perm, group: 'stat' })),
 ])
@@ -483,6 +486,8 @@ export const DETAIL_ONLY_TYPES = Object.freeze(new Set([
   'pagespeed_slowest',
   // Nöbet rutinim (2026-11-26): takım satırları (durum + ilerleme) — tek sayıya inmez
   'oncall_routine',
+  // Hatırlatmalarım (2026-12-11): yaklaşan kayıt satırları — tek sayıya inmez
+  'my_reminders',
 ]))
 
 /**

@@ -31,7 +31,9 @@ export const TRIGGERS = ['OPEN', 'ESCALATION', 'RE_ALERT', 'RESOLVE', 'RESEND', 
   'ONCALL_ROUTINE_DONE', 'ONCALL_ROUTINE_REMINDER', 'ONCALL_ROUTINE_HANDOVER',
   // 2026-12-02: Nöbet Rutinleri — Kişiye bildir (elle bildirim, gördüm hatırlatması, çözüldü, yanıt, sorumlu atama)
   'ONCALL_ROUTINE_SHARE', 'ONCALL_ROUTINE_SHARE_REMINDER', 'ONCALL_ROUTINE_PROBLEM_RESOLVED', 'ONCALL_ROUTINE_PROBLEM_REPLY',
-  'ONCALL_ROUTINE_PROBLEM_ASSIGNED']
+  'ONCALL_ROUTINE_PROBLEM_ASSIGNED',
+  // 2026-12-11: Hatırlatmalar — ön uyarı, günü geldi, gecikti, yöneticiye bildirim, geçerlilik sorusu
+  'REMINDER_PRE', 'REMINDER_DUE', 'REMINDER_OVERDUE', 'REMINDER_ESCALATION', 'REMINDER_VALIDITY']
 export const LEVELS = ['CRITICAL', 'HIGH', 'WARNING', 'INFO']
 export const ERROR_CLASSES = ['AUTH', 'NOT_FOUND', 'RATE', 'SERVER', 'CLIENT', 'CONFIG', 'TIMEOUT', 'CONNECT', 'OTHER']
 /** Sunucunun kabul ettiği sıralama alanları (PushLogController). */

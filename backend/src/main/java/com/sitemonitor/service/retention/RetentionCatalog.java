@@ -688,6 +688,40 @@ public final class RetentionCatalog {
                 "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = oncall_routine_report_settings.team_id)", DataClass.OPERATIONAL,
                 "Nöbet rutini rapor ayarı (takım başına tek satır, aylık rapor açık / kapalı): takımı silinmiş satır burada "
                 + "temizlenir."),
+        // ── Hatırlatmalar (2026-12-11): takım + kişisel hatırlatmalar, listeler, alt görevler, görseller, bildirim kayıtları ──
+        info("reminders", "reminders", Mode.BOUNDED, DataClass.PERSONAL,
+                "Hatırlatmalar: takım başına en çok 500, kişi başına en çok 200 kayıt; kullanıcı siler. Başlık, notlar, bağlantı, "
+                + "etiketler, sorumlu ve tamamlayanın adı. Takım silinince takım hatırlatmaları, kullanıcı silinince kişisel "
+                + "hatırlatmaları birlikte silinir."),
+        info("reminder-lists", "reminder_lists", Mode.BOUNDED, DataClass.OPERATIONAL,
+                "Hatırlatma listeleri: takım ya da kişi başına en çok 50 liste (ad + renk). Sahibi silinince birlikte silinir."),
+        info("reminder-completions", "reminder_completions", Mode.BOUNDED, DataClass.PERSONAL,
+                "Hatırlatma tamamlama geçmişi: hatırlatma başına en yeni 50 kayıt (hedef tarih, tamamlayanın adı, not)."),
+        orphan("reminders-orphan", "reminders",
+                "(owner_type = 'TEAM' AND NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = reminders.team_id)) "
+                + "OR (owner_type = 'USER' AND NOT EXISTS (SELECT 1 FROM app_users u WHERE u.id = reminders.owner_user_id))",
+                DataClass.PERSONAL,
+                "Hatırlatmalar: takımı ya da sahibi silinmiş satır (silme hatası yetim bıraktıysa) burada temizlenir."),
+        orphan("reminder-lists-orphan", "reminder_lists",
+                "(owner_type = 'TEAM' AND NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = reminder_lists.team_id)) "
+                + "OR (owner_type = 'USER' AND NOT EXISTS (SELECT 1 FROM app_users u WHERE u.id = reminder_lists.owner_user_id))",
+                DataClass.OPERATIONAL, "Hatırlatma listeleri: sahibi silinmiş satır burada temizlenir."),
+        orphan("reminder-subtasks-orphan", "reminder_subtasks",
+                "NOT EXISTS (SELECT 1 FROM reminders r WHERE r.id = reminder_subtasks.reminder_id)", DataClass.PERSONAL,
+                "Hatırlatma alt görevleri: hatırlatması silinmiş satır burada temizlenir."),
+        orphan("reminder-images-orphan", "reminder_images",
+                "NOT EXISTS (SELECT 1 FROM reminders r WHERE r.id = reminder_images.reminder_id)", DataClass.CONTENT,
+                "Hatırlatma görselleri: hatırlatması silinmiş görsel burada temizlenir."),
+        orphan("reminder-completions-orphan", "reminder_completions",
+                "NOT EXISTS (SELECT 1 FROM reminders r WHERE r.id = reminder_completions.reminder_id)", DataClass.PERSONAL,
+                "Hatırlatma tamamlama geçmişi: hatırlatması silinmiş satır burada temizlenir."),
+        guarded("reminder-notices", "reminder_notices", "created_at",
+                "site.monitor.reminders.notice-retention-days", 180, 30, "{t} AND status <> 'SENDING'", DataClass.OPERATIONAL,
+                "Hatırlatma bildirim kayıtları: hatırlatma × tür × an başına TEK satır — durum, e-posta sonucu, push adedi. "
+                + "'En çok bir kez' kapısıdır; kişisel veri yok. Gönderimdeki satır silinmez."),
+        orphan("reminder-notices-orphan", "reminder_notices",
+                "NOT EXISTS (SELECT 1 FROM reminders r WHERE r.id = reminder_notices.reminder_id)", DataClass.OPERATIONAL,
+                "Hatırlatma bildirim kayıtları: hatırlatması silinmiş satır burada temizlenir."),
         orphan("oncall-routine-problem-images-orphan", "oncall_routine_problem_images",
                 "problem_id NOT IN (SELECT p.id FROM oncall_routine_problems p)", DataClass.PERSONAL,
                 "Nöbet rutini sorun görselleri (ekran görüntüleri): sorunu silinmiş ya da yaşlanıp silinmiş görsel burada "

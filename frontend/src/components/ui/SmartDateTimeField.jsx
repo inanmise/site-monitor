@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils'
 import { useCalendarProps } from './DatePickerParts.jsx'
 import { formatDuration } from '../../utils/incidentMeta.js'
 import {
-  FUTURE_SLACK_MS, MAX_TYPED, floorMinute, formatLocal, hourOptions, liveReady, minuteOptions, parseIso, parseTyped, presetsFor, stepValue,
+  FUTURE_SLACK_MS, MAX_TYPED, floorMinute, formatLocal, futurePresetsFor, hourOptions, liveReady, minuteOptions, parseIso, parseTyped, presetsFor, stepValue,
   toIso,
 } from '../../utils/smartDateTime.js'
 
@@ -34,13 +34,17 @@ const pad = (n) => String(n).padStart(2, '0')
  *     listededir) + "Şimdi" / "Tamam".
  *   • Alanın altında bağlam: "2 sa 15 dk önce · pazartesi" ya da "Oluş Zamanı zamanından 25 dk sonra"; gelecek / sıra hatası
  *     uyarı renginde (kaydı engellemez — sıra kuralını form denetler).
+ * `presetMode="future"` (2026-12-11, hatırlatmalar; isteğe bağlı — varsayılan `past` olay kaydı davranışı DEĞİŞMEZ): çipler ileriye
+ * ("Bu akşam 18:00", "Yarın 09:00", "Gelecek pazartesi 09:00", "Bir ay sonra"), yazımda "yarın 14:30" tanınır, yılsız gün bir
+ * sonraki oluşa gider, bağlam satırı "N sonra" der ve GEÇMİŞTEKİ anı uyarı renginde söyler; takvim 10 yıl ileriye açılır.
  * `id` / `describedBy` / `invalid` `ui/Field`'dan gelir (etiket ↔ yazılabilir alan bağı); `label` (alanın adı) düğmelerin
  * erişilebilir adlarını alana özgü yapar; `minLabel` en erken izin verilen anın adı (sıra uyarısı).
  */
 export default function SmartDateTimeField({
   id, value, onChange, disabled, clearable, min, anchor, anchorLabel, minLabel, label, invalid, describedBy, onProblem,
-  presets = true,
+  presets = true, presetMode = 'past',
 }) {
+  const future = presetMode === 'future'
   const t = useT()
   const cal = useCalendarProps()
   const ownId = useId()
@@ -99,7 +103,7 @@ export default function SmartDateTimeField({
   function settle(raw) {
     const base = parseIso(baselineRef.current)
     if (base && raw === formatLocal(base)) { commit(base); setText(formatLocal(base)); return }
-    const r = parseTyped(raw, { base })
+    const r = parseTyped(raw, { base, future })
     if (r.empty) { commit(null); setText(''); return }
     if (r.date) { commit(r.date); setText(formatLocal(r.date)); return }
     restore(raw)
@@ -109,8 +113,8 @@ export default function SmartDateTimeField({
     const raw = e.target.value
     setText(raw)
     setProblem(null)
-    if (!liveReady(raw)) return
-    const r = parseTyped(raw, { base: parseIso(baselineRef.current) })
+    if (!liveReady(raw, { future })) return
+    const r = parseTyped(raw, { base: parseIso(baselineRef.current), future })
     if (r.date && r.complete) commit(r.date, true)
   }
 
@@ -126,7 +130,7 @@ export default function SmartDateTimeField({
       return
     }
     if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.altKey) {
-      const r = parseTyped(e.currentTarget.value, { base: selected })
+      const r = parseTyped(e.currentTarget.value, { base: selected, future })
       const next = stepValue(r.date || selected, e.key, e.shiftKey)
       if (!next) return
       e.preventDefault()
@@ -162,17 +166,18 @@ export default function SmartDateTimeField({
   }
 
   const now = new Date()
-  const presetItems = useMemo(() => (presets ? presetsFor({ anchor: anchorDate, min: minDate, now }) : []),
+  const presetItems = useMemo(() => (!presets ? [] : future ? futurePresetsFor({ now }) : presetsFor({ anchor: anchorDate, min: minDate, now })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [presets, anchor, min, Math.floor(now.getTime() / 60_000)])
+    [presets, future, anchor, min, Math.floor(now.getTime() / 60_000)])
 
-  const context = contextText(t, selected, anchorDate, anchorLabel, minDate, minLabel, now)
+  const context = future ? futureContextText(t, selected, now) : contextText(t, selected, anchorDate, anchorLabel, minDate, minLabel, now)
   const ids = [describedBy, problem ? problemId : null, context ? contextId : null].filter(Boolean).join(' ') || undefined
   const clearShown = !!(clearable && value && !disabled)
   const named = (key, keyFor) => (label ? t(keyFor, label) : t(key))
-  const anyFuture = presetItems.some((p) => p.disabled && p.future)
-  const anyBeforeMin = presetItems.some((p) => p.disabled && !p.future)
-  const disabledReason = (p) => (p.future ? t('sdt.p.futureTitle') : t('sdt.p.beforeMinTitle'))
+  const anyFuture = !future && presetItems.some((p) => p.disabled && p.future)
+  const anyBeforeMin = !future && presetItems.some((p) => p.disabled && !p.future)
+  const anyPast = future && presetItems.some((p) => p.disabled && p.past)
+  const disabledReason = (p) => (p.past ? t('sdt.p.pastTitle') : p.future ? t('sdt.p.futureTitle') : t('sdt.p.beforeMinTitle'))
 
   return (
     <div data-slot="smart-datetime" className="flex min-w-0 flex-col gap-1.5">
@@ -206,7 +211,7 @@ export default function SmartDateTimeField({
                   defaultMonth={selected || anchorDate || now}
                   /* Yazımın kabul ettiği aralıkla uyumlu: 2000'den (eski olay kayıtları) gelecek yıla ya da seçili yıla */
                   startMonth={new Date(2000, 0)}
-                  endMonth={new Date(Math.max(now.getFullYear() + 1, selected ? selected.getFullYear() : 0), 11)}
+                  endMonth={new Date(Math.max(now.getFullYear() + (future ? 10 : 1), selected ? selected.getFullYear() : 0), 11)}
                   disabled={minDate ? { before: floorDay(minDate) } : undefined}
                   onSelect={(d, triggerDate) => pickDay(d || triggerDate)} autoFocus {...cal}
                   /* Ay listesi uygulama dilinde (shadcn varsayılanı tarayıcı dilini kullanıyordu: Türkçe ekranda "Nov") */
@@ -243,7 +248,7 @@ export default function SmartDateTimeField({
                 className="h-7 rounded-full px-2.5 text-xs font-normal tabular-nums pointer-coarse:h-10 pointer-coarse:px-3"
                 disabled={p.disabled} aria-pressed={active}
                 aria-label={chipAria(t, p, anchorLabel, disabledReason)}
-                title={p.future ? t('sdt.p.futureTitle') : p.disabled ? t('sdt.p.beforeMinTitle') : formatLocal(p.at)}
+                title={p.disabled ? disabledReason(p) : formatLocal(p.at)}
                 data-slot="smart-datetime-preset" data-preset={`${p.key}${p.minutes ? `-${p.minutes}` : ''}`}
                 onClick={() => pickDate(p.at)}>
                 {label}
@@ -253,6 +258,11 @@ export default function SmartDateTimeField({
         </div>
       )}
       {/* Soluk çiplerin nedeni görünür (title dokunmatikte ve ekran okuyucuda yok) */}
+      {!disabled && anyPast && (
+        <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="smart-datetime-presets-note">
+          {t('sdt.p.notePast')}
+        </p>
+      )}
       {!disabled && (anyFuture || anyBeforeMin) && (
         <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="smart-datetime-presets-note">
           {anyFuture && anyBeforeMin ? t('sdt.p.noteBoth', minLabel || anchorLabel || '')
@@ -262,7 +272,7 @@ export default function SmartDateTimeField({
 
       {problem ? (
         <p id={problemId} role="alert" className="text-xs text-destructive [overflow-wrap:anywhere]" data-slot="smart-datetime-problem">
-          {t('sdt.unparsed', problem)}
+          {t(future ? 'sdt.unparsedFuture' : 'sdt.unparsed', problem)}
         </p>
       ) : context ? (
         <p id={contextId} className={cn('text-xs [overflow-wrap:anywhere]', context.warn ? 'text-amber-700 dark:text-amber-300' : 'text-muted-foreground')}
@@ -287,10 +297,25 @@ function chipAria(t, p, anchorLabel, disabledReason) {
 }
 
 function presetLabel(t, p) {
+  if (p.key === 'tonight') return t('sdt.p.tonight')
+  if (p.key === 'tomorrowMorning') return t('sdt.p.tomorrowMorning')
+  if (p.key === 'tomorrowEvening') return t('sdt.p.tomorrowEvening')
+  if (p.key === 'nextWeek') return t('sdt.p.nextWeek')
+  if (p.key === 'nextMonth') return t('sdt.p.nextMonth')
   if (p.key === 'now') return t('sdt.p.now')
   if (p.key === 'yesterday') return t('sdt.p.yesterday')
   const dur = formatDuration(p.minutes * 60_000, t)
   return p.key === 'ago' ? t('sdt.p.ago', dur) : t('sdt.p.after', dur)
+}
+
+/** İleri kip bağlam satırı: "3 gün sonra · cuma"; geçmişteki an uyarı renginde. Değer yoksa null. */
+function futureContextText(t, selected, now) {
+  if (!selected) return null
+  const diff = selected.getTime() - now.getTime()
+  const day = selected.toLocaleDateString(dateLocale(), { weekday: 'long' })
+  if (diff < -FUTURE_SLACK_MS) return { text: t('sdt.inPast', formatDuration(-diff, t)), warn: true }
+  if (Math.abs(diff) < 60_000) return { text: `${t('sdt.justNow')} · ${day}`, warn: false }
+  return { text: `${t('sdt.fromNow', formatDuration(diff, t))} · ${day}`, warn: false }
 }
 
 /**
