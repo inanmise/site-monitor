@@ -1,9 +1,51 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-11T00:14:04Z",
+  "generatedAt": "2026-12-11T01:28:54Z",
   "repo": "inanmise/site-monitor",
-  "count": 903,
+  "count": 904,
   "releases": [
+    {
+      "version": "20.246.0",
+      "tag": "v20.246.0",
+      "releasedAt": "2026-12-11T01:28:47Z",
+      "commit": "887b536a195321b8a6eff8aa0d4ca7adc1ca0d29",
+      "prevVersion": "20.245.1",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "887b536a",
+          "subject": "görev kanıt görseli yüklemesinde reddedilen istek dakikalık hakkı harcamaz; satır sonları main ile hizalandı"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "66d5d64e",
+          "subject": "nöbet rutinlerinde görev kalite kuralları (ölçüm, kanıt, talimat ve alt adım, sistem doğrulaması, dört göz onayı)"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "1dd2465f",
+          "subject": "giriş sayfasında SSL / TLS denetleyicisi kartı formun en üstüne taşındı"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.245.1",
       "tag": "v20.245.1",
