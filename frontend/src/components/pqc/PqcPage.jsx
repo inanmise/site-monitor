@@ -1,0 +1,500 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Atom, RefreshCw, ShieldAlert, CalendarClock, KeyRound, Link2, Layers, ListChecks, ArrowRight } from 'lucide-react'
+import { api } from '../../api/client'
+import { useLanguage, useT } from '../../i18n/index.jsx'
+import { navigateTo } from '../../utils/navigate.js'
+import { useElementWidth } from '../../hooks/useElementWidth.js'
+import { Badge } from '@/components/shadcn/badge'
+import { Button } from '@/components/shadcn/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/shadcn/card'
+import { Skeleton } from '@/components/shadcn/skeleton'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/shadcn/table'
+import { cn } from '@/lib/utils'
+import PageHeader from '../ui/PageHeader.jsx'
+import StatusBlock from '../ui/StatusBlock.jsx'
+import TeamScopeSwitch, { normalizeScope } from '../ui/TeamScopeSwitch.jsx'
+import PqcBadge from './PqcBadge.jsx'
+import { PQC_LEVELS, PQC_TONE } from './pqcModel.js'
+import {
+  PQC_BAR, allLink, barSegments, countdownTone, levelCounts, num, pctOf, reasonCounts, verdict,
+} from './pqcPageModel.js'
+
+/** Takım tablosu ancak kapsayıcı bu genişlikteyse; altında kartlar (jsdom genişliği 0 → tablo). */
+export const PQC_TEAM_TABLE_MIN_PX = 760
+
+const HERO_TONE = {
+  danger: 'border-destructive/40 bg-destructive/5',
+  warning: 'border-warning/40 bg-warning/5',
+  neutral: '',
+}
+
+function fmtNum(v, lang) {
+  const n = num(v)
+  return n == null ? '—' : n.toLocaleString(lang === 'en' ? 'en-GB' : 'tr-TR')
+}
+
+function fmtDate(iso, lang) {
+  if (!iso) return '—'
+  const [y, m, d] = String(iso).split('-').map(Number)
+  if (!y || !m || !d) return '—'
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(lang === 'en' ? 'en-GB' : 'tr-TR',
+    { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+}
+
+/**
+ * Kuantum Geçişi analiz sayfası (paket D, 2026-12-11; `?tab=quantum`). Chrome'un 15 Mart 2027 P-256 CA kuralına
+ * geri sayım, seviye dağılımı, nedenler, anahtar değişimi, zincir / CA, katman ve takım kırılımı ve en kötüden eylem
+ * listesi. Her sayı Tüm Sertifikalar tablosundaki `c_pq` süzgecinin satır sayısına eşittir (aynı liste + kapsam);
+ * kutucuklar ve satırlar oraya götürür. Bilinmeyen hiçbir yerde yeşil değil.
+ */
+export default function PqcPage() {
+  const t = useT()
+  const { lang } = useLanguage()
+  const [scope, setScope] = useState('mine')
+  const [state, setState] = useState('loading')   // loading | ok | failed | forbidden
+  const [data, setData] = useState(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const seq = useRef(0)
+
+  const load = useCallback(async ({ fresh = false, sc = scope } = {}) => {
+    const my = ++seq.current
+    setRefreshing(true)
+    let res
+    try { res = await api.pqc.overview({ scope: sc, fresh }) } catch { res = { success: false, status: 0 } }
+    if (my !== seq.current) return
+    setRefreshing(false)
+    if (res === null) return
+    if (res?.success && res.data && res.data.levels) {
+      setData(res.data)
+      if (res.data.scope && normalizeScope(res.data.scope) !== sc) setScope(normalizeScope(res.data.scope))
+      setState('ok')
+      return
+    }
+    const status = Number(res?.errorInfo?.status ?? res?.status)
+    if (status === 403) setState('forbidden')
+    else setState((s) => (s === 'ok' || s === 'stale' ? 'stale' : 'failed'))   // eski veri varsa korunur
+  }, [scope])
+
+  useEffect(() => { load() // eslint-disable-next-line react-hooks/exhaustive-deps -- yalnız ilk açılış
+  }, [])
+
+  const changeScope = (v) => {
+    const n = normalizeScope(v)
+    setScope(n)
+    setData(null)
+    setState('loading')
+    load({ sc: n })
+  }
+
+  const go = (params) => navigateTo('all', params)
+
+  const header = (
+    <PageHeader icon={Atom} title={t('pqp.title')} description={t('pqp.desc')}
+      actions={<>
+        <TeamScopeSwitch value={scope} onChange={changeScope} visible={!!data?.visible_to_all} />
+        <Button variant="outline" data-slot="pqp-refresh" aria-busy={refreshing || undefined}
+          onClick={() => load({ fresh: true })}>
+          <RefreshCw className={cn(refreshing && 'animate-spin motion-reduce:animate-none')} aria-hidden="true" />
+          {t('pqp.refresh')}
+        </Button>
+      </>} />
+  )
+
+  if (state === 'forbidden') {
+    return <div data-slot="pqp-page">{header}<StatusBlock tone="neutral" icon={ShieldAlert}
+      title={t('pqp.forbiddenTitle')} description={t('pqp.forbiddenBody')} /></div>
+  }
+  if (state === 'failed') {
+    return <div data-slot="pqp-page">{header}<StatusBlock tone="danger" icon={ShieldAlert} role="alert"
+      title={t('pqp.failedTitle')} description={t('pqp.failedBody')}
+      actions={<Button onClick={() => { setState('loading'); load() }} data-slot="pqp-retry">{t('pqp.retry')}</Button>} /></div>
+  }
+  if (state === 'loading' || !data) {
+    return (
+      <div data-slot="pqp-page" data-state="loading">
+        {header}
+        <div className="grid gap-3" aria-busy="true" aria-label={t('pqp.loading')}>
+          <Skeleton className="h-36 w-full" />
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            {PQC_LEVELS.map((l) => <Skeleton key={l} className="h-20" />)}
+          </div>
+          <Skeleton className="h-64 w-full" />
+        </div>
+      </div>
+    )
+  }
+
+  const total = num(data.total)
+  const v = verdict(data)
+
+  return (
+    <div data-slot="pqp-page" data-state="ok" className="@container/pqp flex min-w-0 flex-col gap-4">
+      {header}
+      {state === 'stale' && (
+        <div role="status" data-slot="pqp-stale"
+          className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
+          {t('pqp.staleNote')}
+        </div>
+      )}
+      <Hero data={data} verdict={v} lang={lang} t={t} />
+      <LevelTiles data={data} lang={lang} t={t} onGo={(level) => go(allLink({ level, scope }))} />
+      {total === 0 ? (
+        <StatusBlock tone="neutral" icon={Atom} title={t('pqp.emptyTitle')} description={t('pqp.emptyBody')} />
+      ) : (
+        <>
+          <div className="grid min-w-0 gap-4 @3xl/pqp:grid-cols-2">
+            <ReasonsCard data={data} lang={lang} t={t} />
+            <KexCard data={data} lang={lang} t={t} />
+            <ChainCard data={data} lang={lang} t={t} />
+            <TierCard data={data} lang={lang} t={t} />
+          </div>
+          <TeamsCard data={data} lang={lang} t={t} scope={scope} onGo={go} />
+          <ActionsCard data={data} lang={lang} t={t} scope={scope} onGo={go} />
+        </>
+      )}
+    </div>
+  )
+}
+
+function Hero({ data, verdict: v, lang, t }) {
+  const days = num(data.days_left)
+  const tone = countdownTone(days)
+  const segs = barSegments(data)
+  return (
+    <Card data-slot="pqp-hero" data-tone={tone} data-verdict={v} className={cn('min-w-0', HERO_TONE[tone])}>
+      <CardContent className="flex min-w-0 flex-col gap-4">
+        <div className="flex min-w-0 flex-wrap items-start gap-4">
+          <div className="flex items-center gap-3">
+            <CalendarClock className="size-8 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <div>
+              <div data-slot="pqp-days" className="text-3xl font-semibold tabular-nums">
+                {days == null ? '—' : days > 0 ? t('pqp.daysLeft', fmtNum(days, lang)) : days === 0 ? t('pqp.today') : t('pqp.passed', fmtNum(-days, lang))}
+              </div>
+              <div className="text-sm text-muted-foreground">{t('pqp.deadline', fmtDate(data.deadline, lang))}</div>
+            </div>
+          </div>
+          <p data-slot="pqp-verdict" className="min-w-0 flex-1 basis-64 text-sm [overflow-wrap:anywhere]">
+            {t(`pqp.verdict.${v}`, fmtNum(v === 'risk' ? data.levels?.RISK : data.levels?.CRITICAL, lang))}
+          </p>
+        </div>
+        <div className="flex flex-col gap-2">
+          <div data-slot="pqp-bar" role="img" aria-label={t('pqp.barAria',
+            levelCounts(data).map((r) => `${t(`pqc.short.${r.level}`)} ${fmtNum(r.count, lang)}`).join(', '))}
+            className="flex h-3 w-full overflow-hidden rounded-full bg-muted">
+            {segs.map((s) => (
+              <span key={s.level} data-level={s.level} className={cn('h-full', PQC_BAR[s.level])} style={{ width: `${s.pct}%` }} />
+            ))}
+          </div>
+          <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground" aria-hidden="true">
+            {levelCounts(data).map((r) => (
+              <li key={r.level} className="flex items-center gap-1.5">
+                <span className={cn('inline-block size-2.5 rounded-sm', PQC_BAR[r.level])} />
+                {t(`pqc.short.${r.level}`)} · {fmtNum(r.count, lang)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function LevelTiles({ data, lang, t, onGo }) {
+  const total = num(data.total)
+  return (
+    <ul data-slot="pqp-tiles" className="grid grid-cols-2 gap-3 sm:grid-cols-3 @5xl/pqp:grid-cols-6">
+      {levelCounts(data).map(({ level, count }) => {
+        const active = (count || 0) > 0
+        return (
+          <li key={level} className="min-w-0">
+            <Button type="button" variant="outline" data-slot="pqp-tile" data-level={level} data-count={count ?? ''}
+              onClick={() => onGo(level)}
+              aria-label={t('pqp.tileAria', t(`pqc.level.${level}`), fmtNum(count, lang))}
+              className={cn('flex h-full min-h-20 w-full min-w-0 flex-col items-start justify-start gap-1 whitespace-normal rounded-xl p-3 text-left',
+                active ? PQC_TONE[level] : 'border-border bg-card text-muted-foreground')}>
+              <span className="text-2xl font-semibold tabular-nums">{fmtNum(count, lang)}</span>
+              <span className="text-xs font-medium [overflow-wrap:anywhere]">{t(`pqc.short.${level}`)}</span>
+              <span className="text-[11px] opacity-80">{pctOf(count, total) == null ? '' : `%${pctOf(count, total)}`}</span>
+            </Button>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function CountRow({ label, count, total, lang, slot, code, tone }) {
+  const pct = pctOf(count, total)
+  return (
+    <li data-slot={slot} data-code={code} className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-w-0 items-start justify-between gap-3 text-sm">
+        <span className={cn('min-w-0 [overflow-wrap:anywhere]', !count && 'text-muted-foreground')}>{label}</span>
+        <span className="shrink-0 tabular-nums font-medium">{fmtNum(count, lang)}</span>
+      </div>
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+        {pct != null && pct > 0 && <span className={cn('block h-full', tone || 'bg-primary/70')} style={{ width: `${Math.max(1, pct)}%` }} />}
+      </div>
+    </li>
+  )
+}
+
+function ReasonsCard({ data, lang, t }) {
+  const total = num(data.total)
+  const rows = reasonCounts(data)
+  return (
+    <Card data-slot="pqp-reasons" className="min-w-0">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base"><ListChecks className="size-4" aria-hidden="true" />{t('pqp.reasonsTitle')}</CardTitle>
+        <CardDescription>{t('pqp.reasonsDesc')}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ul className="flex flex-col gap-3">
+          {rows.map((r) => (
+            <CountRow key={r.code} slot="pqp-reason" code={r.code} label={t(`pqc.reason.${r.code}`)} count={r.count}
+              total={total} lang={lang}
+              tone={r.code === 'CHROME_P256_CA' ? 'bg-destructive' : r.code === 'PRIVATE_PKI' ? 'bg-muted-foreground/50' : 'bg-orange-500'} />
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  )
+}
+
+function KexCard({ data, lang, t }) {
+  const net = num(data.network_total)
+  const tls = data.tls13 || {}
+  const groups = Array.isArray(data.kex_groups) ? data.kex_groups : []
+  return (
+    <Card data-slot="pqp-kex" className="min-w-0">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base"><KeyRound className="size-4" aria-hidden="true" />{t('pqp.kexTitle')}</CardTitle>
+        <CardDescription>{t('pqp.kexDesc')}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <ul className="flex flex-col gap-3">
+          <CountRow slot="pqp-tls13" code="yes" label={t('pqp.tls13Yes')} count={num(tls.yes)} total={net} lang={lang} tone="bg-success" />
+          <CountRow slot="pqp-tls13" code="no" label={t('pqp.tls13No')} count={num(tls.no)} total={net} lang={lang} tone="bg-orange-500" />
+          <CountRow slot="pqp-tls13" code="unknown" label={t('pqp.tls13Unknown')} count={num(tls.unknown)} total={net} lang={lang} tone="bg-muted-foreground/45" />
+        </ul>
+        <div>
+          <h3 className="mb-2 text-sm font-medium">{t('pqp.groupsTitle')}</h3>
+          {groups.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{t('pqp.groupsNone')}</p>
+          ) : (
+            <ul className="flex flex-wrap gap-2">
+              {groups.map((g) => (
+                <li key={g.group} data-slot="pqp-group">
+                  <Badge variant="outline" className="h-auto whitespace-normal rounded-md font-mono text-xs [overflow-wrap:anywhere]">
+                    {g.group} · {fmtNum(g.count, lang)}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+          {num(data.kex_unknown) > 0 && (
+            <p data-slot="pqp-kex-unknown" className="mt-2 text-xs text-muted-foreground">{t('pqp.groupsUnknown', fmtNum(data.kex_unknown, lang))}</p>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function ChainCard({ data, lang, t }) {
+  const total = num(data.total)
+  const ch = data.chain || {}
+  const cas = Array.isArray(data.by_ca) ? data.by_ca : []
+  return (
+    <Card data-slot="pqp-chain" className="min-w-0">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base"><Link2 className="size-4" aria-hidden="true" />{t('pqp.chainTitle')}</CardTitle>
+        <CardDescription>{t('pqp.chainDesc')}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <ul className="flex flex-col gap-3">
+          <CountRow slot="pqp-chain-row" code="affected" label={t('pqp.chain.affected')} count={num(ch.affected)} total={total} lang={lang} tone="bg-destructive" />
+          <CountRow slot="pqp-chain-row" code="ok" label={t('pqp.chain.ok')} count={num(ch.ok)} total={total} lang={lang} tone="bg-success" />
+          <CountRow slot="pqp-chain-row" code="private" label={t('pqp.chain.private')} count={num(ch.private)} total={total} lang={lang} tone="bg-muted-foreground/50" />
+          <CountRow slot="pqp-chain-row" code="unknown" label={t('pqp.chain.unknown')} count={num(ch.unknown)} total={total} lang={lang} tone="bg-muted-foreground/45" />
+        </ul>
+        <div>
+          <h3 className="mb-2 text-sm font-medium">{t('pqp.casTitle')}</h3>
+          {cas.length === 0 ? (
+            <p data-slot="pqp-cas-none" className="text-sm text-muted-foreground">{t('pqp.casNone')}</p>
+          ) : (
+            <ul className="flex flex-col gap-1.5">
+              {cas.map((c) => (
+                <li key={c.name} data-slot="pqp-ca" className="flex min-w-0 items-start justify-between gap-3 text-sm">
+                  <span className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">{c.name}</span>
+                  <span className="shrink-0 tabular-nums">{fmtNum(c.count, lang)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {num(data.by_ca_total) > cas.length && (
+            <p className="mt-2 text-xs text-muted-foreground">{t('pqp.casMore', fmtNum(data.by_ca_total - cas.length, lang))}</p>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+/** Takım / katman sütunları: yüklenen sertifikalar (Uygulanmaz) da sütun — Toplam sütunlarının toplamına eşit. */
+const TEAM_LEVELS = ['CRITICAL', 'RISK', 'PARTIAL', 'READY', 'UNKNOWN', 'NOT_APPLICABLE']
+
+function LevelMini({ levels, lang, t }) {
+  return (
+    <span className="flex flex-wrap gap-1">
+      {TEAM_LEVELS.map((l) => {
+        const n = num(levels?.[l]) || 0
+        if (!n) return null
+        return (
+          <Badge key={l} variant="outline" data-level={l}
+            className={cn('h-auto rounded-md whitespace-normal text-[11px]', PQC_TONE[l])}>
+            {t(`pqc.short.${l}`)} {fmtNum(n, lang)}
+          </Badge>
+        )
+      })}
+    </span>
+  )
+}
+
+function TierCard({ data, lang, t }) {
+  const tiers = Array.isArray(data.by_tier) ? data.by_tier : []
+  return (
+    <Card data-slot="pqp-tiers" className="min-w-0">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base"><Layers className="size-4" aria-hidden="true" />{t('pqp.tiersTitle')}</CardTitle>
+        <CardDescription>{t('pqp.tiersDesc')}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ul className="flex flex-col gap-3">
+          {tiers.map((r) => (
+            <li key={r.tier ?? 'none'} data-slot="pqp-tier" data-tier={r.tier ?? ''} className="flex min-w-0 flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <span className="font-medium">{r.tier == null ? t('pqp.tierNone') : t('pqp.tier', r.tier)}</span>
+                <span className="tabular-nums text-muted-foreground">{fmtNum(r.total, lang)}</span>
+              </div>
+              <LevelMini levels={r.levels} lang={lang} t={t} />
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  )
+}
+
+function TeamsCard({ data, lang, t, scope, onGo }) {
+  const [ref, width] = useElementWidth()
+  const rows = Array.isArray(data.by_team) ? data.by_team : []
+  const table = !width || width >= PQC_TEAM_TABLE_MIN_PX
+  const name = (r) => r.team_id == null ? t('pqp.teamNone') : (r.team_name || t('pqp.teamUnnamed'))
+  // takım bağlantısı yalnız takımla süzer: tablodaki satır sayısı bu satırın Toplam'ına eşit (en kötü seviye önce sıralı)
+  const link = (r) => onGo(allLink({ teamId: r.team_id, teamless: r.team_id == null, scope }))
+  return (
+    <Card data-slot="pqp-teams" className="min-w-0">
+      <CardHeader>
+        <CardTitle className="text-base">{t('pqp.teamsTitle')}</CardTitle>
+        <CardDescription>{t('pqp.teamsDesc')}</CardDescription>
+      </CardHeader>
+      <CardContent ref={ref} data-layout={table ? 'table' : 'cards'}>
+        {rows.length === 0 ? <p className="text-sm text-muted-foreground">{t('pqp.teamsNone')}</p> : table ? (
+          <Table className="table-fixed">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[30%] whitespace-normal">{t('pqp.colTeam')}</TableHead>
+                {TEAM_LEVELS.map((l) => (
+                  <TableHead key={l} className="w-[10%] whitespace-normal text-right">{t(`pqc.short.${l}`)}</TableHead>
+                ))}
+                <TableHead className="w-[10%] whitespace-normal text-right">{t('pqp.colTotal')}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((r) => (
+                <TableRow key={r.team_id ?? 'none'} data-slot="pqp-team" data-team={r.team_id ?? ''}>
+                  <TableCell className="whitespace-normal">
+                    <Button variant="link" className="h-auto min-h-9 min-w-0 shrink pointer-coarse:min-h-10 justify-start whitespace-normal p-0 text-left [overflow-wrap:anywhere]"
+                      data-slot="pqp-team-link" onClick={() => link(r)}>{name(r)}</Button>
+                  </TableCell>
+                  {TEAM_LEVELS.map((l) => (
+                    <TableCell key={l} className={cn('text-right tabular-nums', !(r.levels?.[l]) && 'text-muted-foreground')}>
+                      {fmtNum(r.levels?.[l], lang)}
+                    </TableCell>
+                  ))}
+                  <TableCell className="text-right tabular-nums font-medium">{fmtNum(r.total, lang)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        ) : (
+          <ul className="grid gap-2 @xl/pqp:grid-cols-2">
+            {rows.map((r) => (
+              <li key={r.team_id ?? 'none'} data-slot="pqp-team" data-team={r.team_id ?? ''}
+                className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
+                <div className="flex min-w-0 items-start justify-between gap-2">
+                  <Button variant="link" className="h-auto min-h-10 min-w-0 shrink justify-start whitespace-normal p-0 text-left [overflow-wrap:anywhere]"
+                    data-slot="pqp-team-link" onClick={() => link(r)}>{name(r)}</Button>
+                  <span className="shrink-0 pt-2 text-sm tabular-nums text-muted-foreground">{fmtNum(r.total, lang)}</span>
+                </div>
+                <LevelMini levels={r.levels} lang={lang} t={t} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+function ActionsCard({ data, lang, t, scope, onGo }) {
+  const rows = Array.isArray(data.top) ? data.top : []
+  return (
+    <Card data-slot="pqp-actions" className="min-w-0">
+      <CardHeader>
+        <CardTitle className="text-base">{t('pqp.actionsTitle')}</CardTitle>
+        <CardDescription>{t('pqp.actionsDesc')}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {rows.length === 0 ? (
+          <p data-slot="pqp-actions-none" className="text-sm text-muted-foreground">{t('pqp.actionsNone')}</p>
+        ) : (
+          <ul className="flex flex-col divide-y">
+            {rows.map((r) => (
+              <li key={`${r.domain}:${r.port ?? ''}`} data-slot="pqp-action" data-level={r.level}
+                className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1 py-2.5">
+                <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1">
+                  <Button variant="link" data-slot="pqp-action-open"
+                    className="h-auto min-h-9 min-w-0 shrink pointer-coarse:min-h-10 justify-start whitespace-normal p-0 text-left font-mono text-sm [overflow-wrap:anywhere]"
+                    onClick={() => navigateTo('dashboard', { domain: r.domain, open: 'cert' })}>
+                    {r.domain}{r.port && r.port !== 443 ? `:${r.port}` : ''}
+                  </Button>
+                  <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                    {[r.team_name || (r.team_id == null ? t('pqp.teamNone') : null),
+                      r.tier != null ? t('pqp.tier', r.tier) : null,
+                      r.issuer_cn].filter(Boolean).join(' · ')}
+                  </span>
+                  {Array.isArray(r.reasons) && r.reasons.length > 0 && (
+                    <span className="text-xs [overflow-wrap:anywhere]">{r.reasons.map((c) => t(`pqc.reason.${c}`)).join(' ')}</span>
+                  )}
+                </div>
+                <PqcBadge cert={{ pqc_level: r.level, pqc_reasons: r.reasons }} rowLabel={r.domain}
+                  onOpenDetail={() => navigateTo('dashboard', { domain: r.domain, open: 'cert' })} />
+              </li>
+            ))}
+          </ul>
+        )}
+        {data.top_truncated && (
+          <p data-slot="pqp-actions-more" className="text-xs text-muted-foreground">
+            {t('pqp.actionsMore', fmtNum(rows.length, lang), fmtNum(data.top_total, lang))}
+          </p>
+        )}
+        <div>
+          <Button variant="outline" data-slot="pqp-actions-all" onClick={() => onGo(allLink({ scope }))}>
+            {t('pqp.openAll')}<ArrowRight aria-hidden="true" />
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}

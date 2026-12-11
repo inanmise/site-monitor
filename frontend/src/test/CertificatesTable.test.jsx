@@ -234,4 +234,27 @@ describe('CertificatesTable — sütun seçici + kayıtlı görünüm (2026-09-1
     expect(document.body.textContent).toContain('Takım A')
     try { localStorage.removeItem('certtable-view') } catch { /* yok */ }
   })
+
+  // Kuantum Geçişi inceleme düzeltmesi (2026-12-11): başka sayfadan gelen süzgeçli bağlantı kayıtlı durum süzgeciyle daralmaz
+  it('kayıtlı durum süzgeci yalnız adres liste durumu taşımıyorsa uygulanır', async () => {
+    localStorage.setItem('certtable-view', JSON.stringify({ filterStatus: 'critical' }))
+    api.getCertificatesPaginated.mockResolvedValue(paged([cert()]))
+    try {
+      window.history.replaceState(null, '', '/?tab=all&c_pq=CRITICAL&c_scope=mine&c_sort=pqc%7Casc')
+      const first = render(<CertificatesTable onRowClick={() => {}} />)
+      await waitFor(() => expect(api.getCertificatesPaginated).toHaveBeenCalled())
+      const q1 = api.getCertificatesPaginated.mock.calls.at(-1)[0]
+      expect(q1.filter_pqc).toBe('CRITICAL')
+      expect(q1.filter_status).toBeUndefined()
+      first.unmount()
+      api.getCertificatesPaginated.mockClear()
+      window.history.replaceState(null, '', '/?tab=all')
+      render(<CertificatesTable onRowClick={() => {}} />)
+      await waitFor(() => expect(api.getCertificatesPaginated).toHaveBeenCalled())
+      expect(api.getCertificatesPaginated.mock.calls.at(-1)[0].filter_status).toBe('critical')
+    } finally {
+      localStorage.removeItem('certtable-view')
+      window.history.replaceState(null, '', '/')
+    }
+  })
 })

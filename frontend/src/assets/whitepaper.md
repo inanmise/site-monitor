@@ -1882,6 +1882,20 @@ Hatırlatmalar ekranı (`?tab=reminders`, menüde Raporlar altında) takımın y
 | Takvim dosyası | Tek bir hatırlatma ya da süzülmüş liste .ics dosyası olarak indirilir ve Outlook / Google Takvim'e eklenebilir |
 | Eşzamanlı düzenleme | Başka biri hatırlatmayı siz düzenlerken kaydettiyse pencere kimin ne zaman kaydettiğini söyler; son hâli yükleyip yeniden düzenlersiniz, yazdığınız üzerine yazılmaz |
 
+### 14.43 Kuantum Geçişi
+
+Kuantum Geçişi ekranı (`?tab=quantum`, menüde Sertifikalar altında) iki soruyu tek sayfada yanıtlar: Chrome'un 15 Mart 2027'de yürürlüğe giren kuralı (Chrome kök deposuna bağlı bir zincirde ECDSA P-256 anahtarlı CA bulunan sertifikaya güvenmez, tam sayfa uyarı gösterir) hangi sertifikaları vuracak, ve hangi uçlar kuantum sonrası anahtar değişimine (X25519MLKEM768) hazır. Sayılar Tüm Sertifikalar listesiyle aynı listeden ve aynı kapsamdan (Takımlarım / Tüm takımlar) gelir; bir sayıya basınca o liste aynı süzgeçle açılır.
+
+| Öğe | İçerik |
+|---|---|
+| Geri sayım | Kuralın yürürlüğe girmesine kalan gün (İstanbul takvimi) ve sayfanın tek cümlelik hükmü. Kritik sertifika varken hüküm onları yenilemeyi söyler |
+| Seviye kutucukları | Kritik (zincirde Chrome'a bağlı P-256 CA), Risk (TLS 1.3 ya da kuantum sonrası anahtar değişimi yok), Kısmi (yalnız sunucu anahtarı P-256), Hazır, Bilinmiyor (ölçüm eksik), Uygulanmaz (yüklenen sertifika). Yalnız Hazır yeşildir; bilinmeyen hiçbir zaman hazır sayılmaz. Kutucuğa basmak Tüm Sertifikalar'ı o seviye ile açar |
+| Nedenler | Her nedenin kaç sertifikada görüldüğü; bir sertifika birden çok neden taşıyabilir |
+| Anahtar değişimi | TLS 1.3 sunan / sunmayan / ölçülmemiş uç sayısı ve sunucuların seçtiği gruplar (yüklenen sertifikalar sayılmaz) |
+| Zincir ve CA'lar | Etkilenen, etkilenmeyen, özel PKI (kural uygulanmaz) ve hüküm verilemeyen sertifika sayısı; etkilenen zincirlerdeki CA adları ve kaç sertifikayı etkiledikleri |
+| Katman ve takım | Katmana ve takıma göre seviye dağılımı; en çok kritik ve riskli sertifikası olan takım önce. Takım adı Tüm Sertifikalar'ı o takım ve en kötü seviyesi ile süzer |
+| Önce bunlar | Kritik, riskli ve kısmen hazır uçlar, en kötü seviye ve en kritik katman önce (en çok 50); alan adına basınca sertifika penceresi açılır |
+
 ---
 
 ## 15. Operasyonel Prosedürler

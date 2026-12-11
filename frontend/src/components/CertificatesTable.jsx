@@ -105,7 +105,9 @@ export default function CertificatesTable({ onRowClick, refreshKey, onCheckNow, 
     const f = filtersFromUrl(readUrlParam)
     // ?domain= (e-posta / palet bağlantısı) → alan süzgeci; URL'de durum yoksa kayıtlı görünümün durumu
     if (!f.domain) f.domain = readUrlParam('domain', '') || ''
-    if (!readUrlParam(URL_KEYS.status, null)) { const v = readView()?.filterStatus; if (STATUS_OPTIONS.some((o) => o.value === v)) f.status = v }
+    // kayıtlı durum süzgeci YALNIZ adres hiç liste durumu taşımıyorsa uygulanır: başka sayfadan gelen süzgeçli bağlantı
+    // (ör. Kuantum Geçişi "Kritik 12") sessizce daralmasın — sayı ile tablo aynı kalır
+    if (!VIEW_URL_KEYS.some((k) => readUrlParam(k, null))) { const v = readView()?.filterStatus; if (STATUS_OPTIONS.some((o) => o.value === v)) f.status = v }
     return f
   })
   const [sortBy, setSortBy] = useState(() => readUrlParam('c_sort', null) || readView()?.sortBy || 'priority|asc')

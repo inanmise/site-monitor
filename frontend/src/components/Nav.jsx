@@ -8,7 +8,7 @@ import { SHORTCUTS_EVENT, isMacPlatform } from '../utils/keyboardShortcuts.js'
 import { openGapsDialog } from './gaps/gapsBus.js'
 import InboxBell from './InboxBell.jsx'
 import {
-  LayoutDashboard, LayoutGrid, ShieldCheck, FileBadge, Boxes, FileKey2, MonitorCheck, CalendarRange, RefreshCw, BookOpenText,
+  LayoutDashboard, LayoutGrid, ShieldCheck, FileBadge, Atom, Boxes, FileKey2, MonitorCheck, CalendarRange, RefreshCw, BookOpenText,
   Activity, Globe, Radio, EthernetPort, Waypoints, CalendarClock, TextSearch, FileCheck, Gauge, Workflow, DatabaseSearch,
   BellRing, TriangleAlert, Siren, Wrench, History, Headset,
   ChartColumn, ChartPie, ShieldAlert, FileChartColumn, FileClock,
@@ -115,6 +115,8 @@ function Nav({ activeTab, onTabChange, username, teamName, myTeams = [], systemR
       key: 'certificates', Icon: ShieldCheck, labelKey: 'nav.groupCertificates',
       items: [
         { id: 'all',           Icon: FileBadge,     labelKey: 'nav.all',           show: true },
+        // Kuantum Geçişi (paket D, 2026-12-11): Chrome P-256 CA kuralı + PQC hazırlık analizi
+        { id: 'quantum',       Icon: Atom,          labelKey: 'nav.quantum',       show: canView('inventory.list') },
         { id: 'domains',       Icon: Boxes,         labelKey: 'nav.domains',       show: true },
         // Manuel Sertifikalar (2026-10-06): dosyadan yüklenen sertifikalar — Envanter gibi herkese açık (kapsam sunucuda)
         { id: 'manualcerts',   Icon: FileKey2,      labelKey: 'nav.manualCerts',   show: true },

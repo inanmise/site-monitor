@@ -6,7 +6,7 @@ import {
   Logs, UserCheck, Fingerprint, FilePenLine,
   Building2, HeartPulse, KeyRound, Database, MessageSquareWarning,
   LifeBuoy, Settings, LayoutGrid, ShieldCheck, Users, UserRound, Activity, CloudLightning, SignalHigh, ClipboardCheck, Presentation, FileWarning,
-  Radar, ListTodo, BellRing, Bookmark, BookOpen, AlarmClock,
+  Radar, ListTodo, BellRing, Bookmark, BookOpen, AlarmClock, Atom,
 } from 'lucide-react'
 import { personalKey } from '../../utils/personalStorage.js'
 
@@ -22,6 +22,7 @@ export const TAB_META = {
   dashboard:          { Icon: LayoutDashboard, section: null },
   mydash:             { Icon: LayoutGrid,    section: null },   // Panom (2026-10-11)
   all:                { Icon: FileBadge,     section: 'nav.groupCertificates' },
+  quantum:            { Icon: Atom,          section: 'nav.groupCertificates' },   // Kuantum Geçişi (2026-12-11)
   domains:            { Icon: Boxes,         section: 'nav.groupCertificates' },
   manualcerts:        { Icon: FileKey2,      section: 'nav.groupCertificates' },   // Manuel Sertifikalar (2026-10-06)
   uptime:             { Icon: MonitorCheck,  section: 'nav.groupCertificates' },
