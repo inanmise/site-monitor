@@ -168,6 +168,13 @@ public class TeamAdminService {
 
     void setReminderService(com.sitemonitor.service.reminder.ReminderService s) { this.reminderService = s; }
 
+    /** Kuantum tedarikçi takibi (2026-12-12, paket G2): etki önizlemesinde BİLGİ; "Taşı" taleplerin takımını hedefe geçirir. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.sitemonitor.service.crypto.PqcVendorService pqcVendors;
+
+    void setPqcVendors(com.sitemonitor.service.crypto.PqcVendorService s) { this.pqcVendors = s; }
+
     /**
      * Takım adresi yalnız pasif hesaplara mı ait (2026-11-13 hata taraması, kapsam panosu): gönderim süzgeci böyle adresi
      * düşürür — takım adresi "var" diye ulaşım yeşil görünmesin. Alan enjeksiyonu: yokken alan {@code null} (bilinmiyor).
@@ -386,6 +393,14 @@ public class TeamAdminService {
         // Kuantum tedarikçi izleme listesi (2026-12-11, paket B): BİLGİ (engel değil) — "Taşı" hedefe taşır, takım silinirse
         // satırlar yetim saklama kuralıyla silinir. Okunamazsa 0 (bilgi satırı; engel değil).
         out.put("pqc_watch", count("SELECT COUNT(*) FROM pqc_watch_hosts WHERE team_id = ?", teamId));
+        // Kuantum tedarikçi takibi talepleri (2026-12-12, paket G2): BİLGİ — envanter kaydına bağlıdır; "Taşı" taşır, silme siler.
+        if (pqcVendors != null) {
+            try {
+                out.put("pqc_vendor_requests", pqcVendors.countForTeam(teamId));
+            } catch (RuntimeException e) {
+                org.slf4j.LoggerFactory.getLogger(TeamAdminService.class).warn("Takımın tedarikçi talepleri sayılamadı: {}", e.toString());
+            }
+        }
         // AÇIK alarm da bağlı kayıttır (2026-09-28, Y1): damgası bu takımda kalan açık alarmın yeniden uyarısı,
         // eskalasyonu ve çözümü takım silinince hiçbir adrese/kişiye gitmezdi (sessiz susma). "Taşı" açık alarmları da
         // taşır; taşımadan silme 409 alır.
@@ -607,6 +622,7 @@ public class TeamAdminService {
             moved.put("pqc_watch", jdbc.update("UPDATE pqc_watch_hosts SET team_id = ? WHERE team_id = ?", to, from));
             jdbc.update("UPDATE pqc_watch_daily SET team_id = ? WHERE team_id = ?", to, from);
         }
+        if (pqcVendors != null) moved.put("pqc_vendor_requests", pqcVendors.moveTeam(from, to));
         if (alertForwards != null) {
             com.sitemonitor.service.forward.AlertForwardService.Moved fw = alertForwards.moveTeam(from, to);
             moved.put("alert_forwards", fw.moved());

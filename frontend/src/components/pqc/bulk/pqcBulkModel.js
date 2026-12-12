@@ -16,7 +16,7 @@ export const END_REASONS = ['DEADLINE', 'CANCELLED', 'SHUTDOWN', 'STALE', 'ERROR
 export const WATCH_STATUSES = ['SCANNING', 'OK', 'ERROR', 'TIMEOUT', 'INTERRUPTED']
 
 /** Görünüm anahtarı (URL `pqp_view`). */
-export const PQP_VIEWS = ['overview', 'bulk', 'watch']
+export const PQP_VIEWS = ['overview', 'bulk', 'watch', 'vendors', 'compat']
 export function normalizeView(v) {
   return PQP_VIEWS.includes(v) ? v : 'overview'
 }

@@ -383,6 +383,9 @@ public class PermanentDeletionService {
         if (inv.getId() != null) {
             count(rows, "manual_certificate_versions",
                     jdbc.update("DELETE FROM manual_certificate_versions WHERE inventory_id = ?", inv.getId()));
+            // Kuantum tedarikçi takibi (2026-12-12, paket G2): kaydın talep satırı AYNI işlemde (yetim kuralı yalnız yedek)
+            count(rows, "pqc_vendor_requests",
+                    jdbc.update("DELETE FROM pqc_vendor_requests WHERE inventory_id = ?", inv.getId()));
             inventoryRepo.delete(inv);
             // HEMEN yazılır: Hibernate silmeyi işlem sonuna (güncellemelerden SONRA) bırakır — aynı işlemde bu adı alan
             // bir yeniden adlandırma ya da kayıt, DB'deki UNIQUE(domain) kısıtına eski satır hâlâ dururken çarpardı.
