@@ -530,6 +530,10 @@ describe('AlertHistory — gün bölümleri ve klavye', () => {
   beforeEach(() => { vi.clearAllMocks(); window.history.replaceState({}, '', '/') })
 
   it('bugünkü ve eski alarmlar ayrı gün başlıklarında, sayılarıyla', async () => {
+    // Gece yarısı titrekliği: "1 ve 2 dk önce" gün sınırına düşmesin diye YALNIZ Date öğlene sabitlenir
+    const noon = new Date(); noon.setHours(12, 0, 0, 0)
+    vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(noon)
+    try {
     api.admin.getAlerts.mockResolvedValue({ success: true, total: 3, page: 0, size: 20,
       data: [alertAt(1, iso(60_000)), alertAt(2, iso(120_000)), alertAt(3, '2026-01-10T08:00:00')] })
     render(<AlertHistory />)
@@ -540,6 +544,7 @@ describe('AlertHistory — gün bölümleri ve klavye', () => {
     })
     expect(heads[0]).toMatch(/^Today\s*2$/)
     expect(heads[1]).toMatch(/2026/)
+    } finally { vi.useRealTimers() }
   })
 
   it('↓ / ↑ kartlar arasında odağı gezdirir', async () => {
