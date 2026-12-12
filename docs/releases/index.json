@@ -1,9 +1,58 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-12T09:05:19Z",
+  "generatedAt": "2026-12-12T09:55:00Z",
   "repo": "inanmise/site-monitor",
-  "count": 920,
+  "count": 921,
   "releases": [
+    {
+      "version": "20.260.0",
+      "tag": "v20.260.0",
+      "releasedAt": "2026-12-12T09:54:52Z",
+      "commit": "af18f097a9d26a1996679f261078df3061255bf5",
+      "prevVersion": "20.259.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 2,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "af18f097",
+          "subject": "kuantum özeti — özel PKI sayımı liste satırının ham zincir hükmünü de okur"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "52bd197b",
+          "subject": "hatırlatmalar boş durumu — ilk kullanımda tam genişlik ve ortalı, listeler varken liste kutusuyla hizalı; boşken süzgeç çubuğu gizli"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "018dba70",
+          "subject": "kuantum geçişi F2 — yenileme planı bağı, ne olursa simülasyonu, takım hazırlık puanı"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "780ac041",
+          "subject": "kuantum geçişi F4 — STARTTLS/LDAPS uçları, büyük ClientHello sondası, özel PKI envanteri"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.259.0",
       "tag": "v20.259.0",
