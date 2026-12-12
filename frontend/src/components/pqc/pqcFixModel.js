@@ -21,6 +21,7 @@ export const REASON_TARGET = {
   KEX_UNMEASURED: 'config',
   CHAIN_UNKNOWN: 'config',
   PRIVATE_PKI: 'ca',
+  LARGE_HELLO_DROPPED: 'config',
 }
 
 /** P-256 halkası (sunucu `ChromeP256CaRule.LINK_*`). */

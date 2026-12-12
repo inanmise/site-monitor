@@ -250,6 +250,22 @@ class AppSettingsServiceTest {
     }
 
     @Test
+    @DisplayName("Kuantum geçişi (paket F2): takım hedefi 0–100 tam sayı; bozuk değer 400 alan pqc_team_target")
+    void pqcTeamTarget_validated() {
+        String key = com.sitemonitor.service.crypto.PqcTeamScore.KEY_TARGET;
+        for (String bad : new String[]{"-1", "101", "abc", "9.5"}) {
+            assertThatThrownBy(() -> service.save(values(key, bad), "admin"))
+                    .isInstanceOfSatisfying(com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException.class,
+                            e -> assertThat(e.getFields()).containsKey("pqc_team_target"));
+        }
+        assertThat(repo.findBySettingKey(key)).isEmpty();
+        service.save(values(key, "0"), "admin");
+        assertThat(service.getInt(key, -1)).isZero();
+        service.save(values(key, "100"), "admin");
+        assertThat(service.getInt(key, -1)).isEqualTo(100);
+    }
+
+    @Test
     @DisplayName("Nabız izleme (2026-11-26): tam sayı ayarları aralık dışında 400 (alan = tam anahtar), sınır değerler kaydedilir")
     void heartbeatRanges() {
         record R(String key, int min, int max) {}

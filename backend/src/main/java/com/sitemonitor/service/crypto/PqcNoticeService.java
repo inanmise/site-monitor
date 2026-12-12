@@ -331,7 +331,7 @@ public class PqcNoticeService {
 
     /** Zinciri etkileyen ilk CA (varsa) ya da veren CA'nın adı. */
     static String issuerOf(CertificateDto d) {
-        List<String> subs = d.getChromeP256CaSubjects();
+        List<String> subs = d.pqcCaSubjectsValue();
         if (subs != null) {
             for (String s : subs) if (s != null && !s.isBlank()) return s;
         }

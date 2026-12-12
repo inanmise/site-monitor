@@ -12,7 +12,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { cn } from '@/lib/utils'
 import SslCheckGroups, { SslStatusIcon } from './certmodal/SslCheckGroups.jsx'
 import SslChainView from './certmodal/SslChainView.jsx'
-import { ST, buildChain, buildConnectionError, buildSslGroups, buildVerdict, isUploadResult, prettyTls, pqKexStatus } from './certmodal/sslModel.js'
+import { ST, STARTTLS_DIALECTS, buildChain, buildConnectionError, buildSslGroups, buildVerdict, isUploadResult, prettyTls, pqKexStatus, pqRows } from './certmodal/sslModel.js'
 import { previewTarget } from './certmodal/certHierarchyModel.js'
 import PqcSslCard from './pqc/PqcSslCard.jsx'
 import PqcCertSection from './pqc/PqcCertSection.jsx'
@@ -213,6 +213,9 @@ function ConnectionDetails({ data, t }) {
 /** Bağlantı kurulamadı (`status: 'error'`): hata sınıfına göre düz dille neden + ham ileti + IP'ler + deneme sayısı. */
 function ConnectionError({ data, onRecheck, rechecking, t }) {
   const e = buildConnectionError(data)
+  // Paket F4: STARTTLS ucu — sertifika kontrolü STARTTLS konuşmaz (hata kalır); PQ sondası ön konuşmayla ölçtü.
+  const starttls = STARTTLS_DIALECTS.includes(data.pq_starttls) || data.pq_starttls === 'PROXY'
+  const pq = pqRows(data)
   return (
     <Card data-slot="ssl-error" data-tone="fail"
       className="min-w-0 gap-3 border-destructive/50 bg-destructive/5 px-4 py-4 shadow-none sm:px-5 dark:bg-destructive/10">
@@ -241,6 +244,12 @@ function ConnectionError({ data, onRecheck, rechecking, t }) {
         {e.ips.map((ip) => <Fact key={ip} className="font-mono">{ip}</Fact>)}
       </div>
       <CheckedLine data={data} t={t} />
+      {starttls && (
+        <p data-slot="ssl-error-starttls" className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+          {t('sslv.err.starttls')}
+        </p>
+      )}
+      {pq.length > 0 && <SslCheckGroups groups={[{ key: 'pq', rows: pq }]} />}
     </Card>
   )
 }
@@ -303,7 +312,7 @@ function NetworkChainArea({ data, chain, view, onViewChange, domain, cache, t })
 }
 
 export default function SslCheckerPanel({ data, onRecheck, rechecking = false, recheckError = null, chainView, onChainViewChange,
-  networkHierarchyDomain = null, pqcGuide = false }) {
+  networkHierarchyDomain = null, pqcGuide = false, pqcPlan = null }) {
   const t = useT()
   // Manuel kayıtta zincir görünümü: dışarıdan denetlenebilir (pencere oturum boyunca hatırlar), yoksa bileşen içi
   const [ownView, setOwnView] = useState('chain')
@@ -335,7 +344,7 @@ export default function SslCheckerPanel({ data, onRecheck, rechecking = false, r
       <Verdict data={data} verdict={verdict} onRecheck={onRecheck} rechecking={rechecking} t={t} />
       {/* Sertifika penceresi (2026-12-12, paket F1): seviye özeti yerine "Kuantum geçişi" bölümü — nedenler, son tarih,
           P-256 halkası ve "Nasıl düzeltilir" penceresi. Açık TLS denetim sayfası eski özet kartını gösterir. */}
-      {pqcGuide ? <PqcCertSection data={data} /> : <PqcSslCard data={data} />}
+      {pqcGuide ? <PqcCertSection data={data} plan={pqcPlan} /> : <PqcSslCard data={data} />}
       <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <SslCheckGroups groups={groups} />
         {upload

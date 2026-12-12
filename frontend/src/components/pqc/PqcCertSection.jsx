@@ -5,6 +5,8 @@ import { Button } from '@/components/shadcn/button'
 import { Card } from '@/components/shadcn/card'
 import { cn } from '@/lib/utils'
 import PqcFixDialog from './PqcFixDialog.jsx'
+import PqcPlanBlock from './PqcPlanBlock.jsx'
+import { planFromExtra } from './pqcPlanModel.js'
 import { PQC_TONE } from './pqcModel.js'
 import {
   caLabels, daysToDeadline, deadlineTone, fixInputFromPreview, sectionLinks, stepsOf,
@@ -27,10 +29,16 @@ const DEADLINE_TONE = {
  *
  * <p>Test kancaları: `pqc-cert-section` (+ `data-level`), `pqc-cert-deadline` (+ `data-tone`), `pqc-cert-reason`
  * (+ `data-code`), `pqc-cert-ring` (+ `data-ring`), `pqc-cert-upload`, `pqc-cert-open` (+ `data-tab`).
+ *
+ * <p>Yenileme planı (paket F2): `plan` = `{ extra, canPlan, onPlan }` (`extra` = kartın ek verisi; `undefined` →
+ * bilinmiyor, `renewal: null` → plan yok — pqcPlanModel `planFromExtra`) ya da hazır `{ plan, … }` verilirse kaydın
+ * MEVCUT yenileme planı bölümde ve "Nasıl düzeltilir" penceresinde gösterilir; "Planla" pencereyi kapatıp çağıranın plan
+ * penceresini açar. Verilmezse (önizleme, eski çağıran) plan satırı çizilmez.
  */
-export default function PqcCertSection({ data, now }) {
+export default function PqcCertSection({ data, now, plan: planIn = null }) {
   const t = useT()
   const [dlg, setDlg] = useState(null)
+  const plan = planIn ? { ...planIn, plan: planIn.plan || planFromExtra(planIn.extra) } : null
   const input = fixInputFromPreview(data)
   if (!input) return null
   const { level } = input
@@ -66,6 +74,10 @@ export default function PqcCertSection({ data, now }) {
           <CalendarClock aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
           <span className="[overflow-wrap:anywhere]">{deadlineText}</span>
         </p>
+      )}
+
+      {plan?.plan && (
+        <PqcPlanBlock plan={plan.plan} level={level} canPlan={!!plan.canPlan} onPlan={plan.onPlan} domain={input.domain} />
       )}
 
       {affected && (
@@ -119,7 +131,8 @@ export default function PqcCertSection({ data, now }) {
         </div>
       )}
 
-      <PqcFixDialog open={dlg != null} onClose={() => setDlg(null)} input={input} initialTab={dlg || 'steps'} />
+      <PqcFixDialog open={dlg != null} onClose={() => setDlg(null)} input={input} initialTab={dlg || 'steps'}
+        plan={plan?.plan ? { ...plan, onPlan: plan.onPlan ? () => { setDlg(null); plan.onPlan() } : undefined } : null} />
     </Card>
   )
 }

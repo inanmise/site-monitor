@@ -2822,7 +2822,8 @@ export default function App() {
             {tab === 'executive' && (systemRole === 'ADMIN' || systemRole === 'AUDIT') && <ExecutiveSummaryPage globalAdmin={globalAdmin} />}
             {tab === 'channelreports' && <TechErrorReportsPage />}
             {tab === 'reminders' && <RemindersPage />}
-            {tab === 'quantum' && <PqcPage writeTeams={writeTeams} />}
+            {tab === 'quantum' && <PqcPage writeTeams={writeTeams}
+            canPlanRow={(row) => canPlanCert({ team_id: row?.team_id, domain: row?.domain })} />}
             {tab === 'oncallroutines' && <OnCallRoutinesPage meName={displayNameOf(profile, user)} managerPanel={systemRole === 'ADMIN' || systemRole === 'AUDIT'} />}
             {tab === 'http'     && <HttpMonitorPage systemRole={systemRole} teamId={teamId} teamName={teamName} myTeams={writeTeams} globalAdmin={globalAdmin} />}
             {tab === 'domain'   && <DomainMonitorPage systemRole={systemRole} teamId={teamId} teamName={teamName} myTeams={writeTeams} globalAdmin={globalAdmin} />}
@@ -2872,6 +2873,12 @@ export default function App() {
         // Sağlık yenile / tanıla / sil sunucunun kapısıyla (UIM-9/14): kartın Çalıştır ve Sil kuralının AYNISI
         canCheck={modalCert && !modalCert._preview && !modalCert._readOnly ? canCheckCert(modalCert) : undefined}
         canDelete={modalCert && !modalCert._preview && !modalCert._readOnly ? canDeleteCert(modalCert) : undefined}
+        // Kuantum bölümünde yenileme planı (2026-12-12, paket F2): kartın ek verisinden (yoksa "bilinmiyor"); Planla kartın kuralı
+        pqcPlan={modalCert && !modalCert._preview ? {
+          extra: cardExtras[modalCert.domain],
+          canPlan: !modalCert._readOnly && canPlanCert(modalCert),
+          onPlan: modalCert._readOnly ? undefined : () => planCardRenewal(modalCert, cardExtras[modalCert.domain]?.renewal),
+        } : null}
         {...(modalCert && !modalCert._preview && !modalCert._readOnly ? cardActions(modalCert) : {})} />
       </Suspense>
       )}

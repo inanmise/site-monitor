@@ -321,6 +321,23 @@ export default function RemindersPage() {
       <MonitorStatsBar items={statItems} activeFilter={filters.cat}
         onStatClick={(key) => setF({ cat: key === filters.cat ? 'all' : key })} />
 
+      {items.length === 0 && lists.length === 0 ? (
+        // İlk kullanım: ne hatırlatma ne liste var — boş durum sayfa genişliğinde, ortada (sağ sütunda kaymış görünmez);
+        // süzgeç / görünüm araç çubuğu da gösterilmez (süzülecek bir şey yok).
+        <div className="min-w-0 rounded-xl border border-dashed" data-slot="rm-empty-start">
+          <StatusBlock tone="neutral" icon={Bell} title={t('rm.empty')} description={t('rm.emptyBody')}
+            actions={canCreate && (
+              <>
+                <Button type="button" onClick={() => setDialog({ initial: newDefaults() })} data-slot="rm-empty-new">
+                  <Plus aria-hidden="true" />{t('rm.new')}
+                </Button>
+                <Button type="button" variant="outline" onClick={() => setListDlg({ defaults: newDefaults() })} data-slot="rm-empty-list-new">
+                  <ListPlus aria-hidden="true" />{t('rm.lists.new')}
+                </Button>
+              </>
+            )} />
+        </div>
+      ) : (
       <div className="grid min-w-0 gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
         <nav aria-label={t('rm.lists.title')} data-slot="rm-lists"
           className="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-3 lg:self-start">
@@ -356,6 +373,7 @@ export default function RemindersPage() {
         </nav>
 
         <section className="flex min-w-0 flex-col gap-3" aria-label={t(`rm.cat.${filters.cat}`)}>
+          {items.length > 0 && (<>
           <div className="flex min-w-0 flex-wrap items-end gap-2" data-slot="rm-toolbar">
             <div className="relative min-w-0 flex-1 basis-56">
               <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -403,10 +421,14 @@ export default function RemindersPage() {
           <p className="text-xs text-muted-foreground" data-slot="rm-count" aria-live="polite">
             {t('rm.countLine', visible.length)}
           </p>
+          </>)}
 
           {items.length === 0 ? (
-            <StatusBlock tone="neutral" icon={Bell} title={t('rm.empty')} description={t('rm.emptyBody')}
-              actions={canCreate && <Button type="button" onClick={() => setDialog({ initial: newDefaults() })} data-slot="rm-empty-new"><Plus aria-hidden="true" />{t('rm.new')}</Button>} />
+            // Liste var ama hatırlatma yok: boş durum sağ sütunun üstünde, liste kutusuyla aynı hizada başlar
+            <div className="min-w-0 rounded-xl border border-dashed" data-slot="rm-empty-lists">
+              <StatusBlock tone="neutral" icon={Bell} title={t('rm.empty')} description={t('rm.emptyBody')}
+                actions={canCreate && <Button type="button" onClick={() => setDialog({ initial: newDefaults() })} data-slot="rm-empty-new"><Plus aria-hidden="true" />{t('rm.new')}</Button>} />
+            </div>
           ) : filters.view === 'calendar' ? (
             <div data-slot="rm-calendar">
               <MonthCalendar ariaLabel={t('rm.view.calendar')} dense
@@ -439,6 +461,7 @@ export default function RemindersPage() {
           )}
         </section>
       </div>
+      )}
 
       {dialog && (
         <ReminderDialog open reminderId={dialog.id ?? null} initial={dialog.initial || null} data={data}

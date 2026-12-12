@@ -517,6 +517,8 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.pqc.countdown-notice",           "pqc", Type.BOOL),
         new Setting("site.monitor.pqc.countdown-days",             "pqc", Type.CSV),
         new Setting("site.monitor.pqc.regression-notice",          "pqc", Type.BOOL),
+        // Kuantum geçişi paket F2 (2026-12-12): takım hazırlık puanı hedefi (0–100, kayıtta katı; hedef tarih kural günü).
+        new Setting("site.monitor.pqc.team-target",                "pqc", Type.INT),
         // Kendi kendini izleme (2026-10-11) — Ayarlar → Genel → Kendi kendini izleme. Aralıklar WatchdogSettings.validate;
         // alıcı / push / webhook anahtarları GLOBAL_ONLY (aşağıda).
         new Setting("site.monitor.watchdog.enabled",             "watchdog", Type.BOOL),
@@ -814,6 +816,8 @@ public final class AppSettingsCatalog {
         "site.monitor.pqc.countdown-notice",
         "site.monitor.pqc.countdown-days",
         "site.monitor.pqc.regression-notice",
+        // Takım hazırlık puanı hedefi (paket F2): bütün takımların karşılaştırıldığı kurum hedefi
+        "site.monitor.pqc.team-target",
         // Alarm gürültüsü ve ulaşma (İ2): her takımın alarm bildirimini değiştirir — kurum geneli karar
         "site.monitor.alerts.flap.enabled",
         "site.monitor.alerts.flap.min-openings",

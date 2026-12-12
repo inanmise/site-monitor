@@ -76,6 +76,24 @@ public class PqcController {
 
     @Autowired(required = false)
     private Environment environment;
+    /** Takım hazırlık hedefi (paket F2) — isteğe bağlı: yoksa varsayılan hedef. */
+    @Autowired(required = false)
+    private com.sitemonitor.service.AppSettingsService appSettings;
+
+    /** Simülasyonun okuduğu önbellekli liste (paket F2) — isteğe bağlı: dilim testlerinde yoksa uç 404. */
+    @Autowired(required = false)
+    private com.sitemonitor.service.CertificateService certificateService;
+
+    /** Takım hedefi (0–100): ayar okunamazsa / aralık dışıysa varsayılan. */
+    int teamTarget() {
+        if (appSettings == null) return com.sitemonitor.service.crypto.PqcTeamScore.DEFAULT_TARGET;
+        try {
+            return com.sitemonitor.service.crypto.PqcTeamScore.targetOrDefault(appSettings.getInt(
+                    com.sitemonitor.service.crypto.PqcTeamScore.KEY_TARGET, com.sitemonitor.service.crypto.PqcTeamScore.DEFAULT_TARGET));
+        } catch (RuntimeException e) {
+            return com.sitemonitor.service.crypto.PqcTeamScore.DEFAULT_TARGET;
+        }
+    }
 
     @GetMapping("/overview")
     public ResponseEntity<Map<String, Object>> overview(@RequestParam(defaultValue = "mine") String scope,
@@ -90,6 +108,9 @@ public class PqcController {
         data.put("visible_to_all", inventoryVisibility != null && inventoryVisibility.enabledFor(session));
         // Paket F3: gömülü Chrome Root Store kataloğunun künyesi + tazeliği (bellekten; sayfa bilgi satırı çizer)
         data.put("catalog", ChromeRootStore.catalogStatus(LocalDate.now(ORG_ZONE)));
+        // Takım hazırlık hedefi (paket F2): canlı ayar, bellekte saklanmaz; hedef tarih kural günü
+        data.put("team_target", teamTarget());
+        data.put("team_target_date", com.sitemonitor.service.crypto.PqcOverviewService.DEADLINE.toString());
         return ResponseEntity.ok(Map.of("success", true, "data", data));
     }
 
@@ -101,6 +122,7 @@ public class PqcController {
     @GetMapping("/series")
     public ResponseEntity<Map<String, Object>> series(@RequestParam(defaultValue = "mine") String scope,
                                                       @RequestParam(defaultValue = "90") int days,
+                                                      @RequestParam(value = "team", required = false) String team,
                                                       HttpSession session) {
         permissionService.require(session, "inventory.list", "view");
         if (dailyService == null) {
@@ -108,7 +130,114 @@ public class PqcController {
         }
         boolean all = inventoryVisibility != null && inventoryVisibility.wantsAll(session, scope);
         List<Long> teams = all ? null : SessionScope.monitoringViewTeamIds(session);
+        if (team != null && !team.isBlank()) {
+            // Takım eğilimi (paket F2): tek takım kovası (SY takımı; "none" = takımsız). Görünmeyen takım → 403,
+            // takımsız kova yalnız tüm envanteri görene; bozuk kimlik → 400 alan hatası.
+            Long key = teamKey(team);
+            if (key == null) {
+                throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("team",
+                        com.sitemonitor.util.Msg.t("Takım kimliği geçersiz.", "The team id is not valid."));
+            }
+            boolean visible = all || (key > 0 && teams != null && teams.contains(key));
+            if (!visible) {
+                return ResponseEntity.status(403).body(Map.of("success", false, "code", "FORBIDDEN",
+                        "error", com.sitemonitor.util.Msg.t("Bu takımın eğilimini görme yetkiniz yok.",
+                                "You are not allowed to see this team's trend.")));
+            }
+            Map<String, Object> data = new java.util.LinkedHashMap<>(dailyService.series(List.of(key), days));
+            data.put("scope", all ? "all" : "mine");
+            data.put("team", key == com.sitemonitor.service.crypto.PqcDailyService.TEAMLESS_KEY ? "none" : String.valueOf(key));
+            data.put("team_target", teamTarget());
+            return ResponseEntity.ok(Map.of("success", true, "data", data));
+        }
         Map<String, Object> data = new java.util.LinkedHashMap<>(dailyService.series(teams, days));
+        data.put("scope", all ? "all" : "mine");
+        data.put("team_target", teamTarget());
+        return ResponseEntity.ok(Map.of("success", true, "data", data));
+    }
+
+    /** "none" → takımsız kova; pozitif tam sayı → o takım; başka her şey null (geçersiz). */
+    static Long teamKey(String raw) {
+        String t = raw.trim();
+        if (t.equalsIgnoreCase("none")) return com.sitemonitor.service.crypto.PqcDailyService.TEAMLESS_KEY;
+        if (t.length() > 18 || !t.chars().allMatch(c -> c >= '0' && c <= '9')) return null;
+        long v = Long.parseLong(t);
+        return v > 0 ? v : null;
+    }
+
+    /**
+     * "Ne olursa" simülasyonu (paket F2): {@code GET /api/pqc/simulate?scope=mine|all&target=chain|chain_pq} ve TAM BİR
+     * seçici — {@code ca=<CA adı>} | {@code team=<id|none>} | {@code domains=a,b,…} (≤ 50). SALT OKUMA: hiçbir şey
+     * yazmaz, ağ isteği yapmaz, denetim kaydı yok; sayfanın aynı (önbellekli) listesi ve kapsamı. Bozuk girdi → 400 alan
+     * hatası; görünmeyen takım için seçilen kayıt zaten kapsam dışındadır (0 eşleşme).
+     */
+    @GetMapping("/simulate")
+    public ResponseEntity<Map<String, Object>> simulate(@RequestParam(defaultValue = "mine") String scope,
+                                                        @RequestParam(defaultValue = "chain") String target,
+                                                        @RequestParam(value = "ca", required = false) String ca,
+                                                        @RequestParam(value = "team", required = false) String team,
+                                                        @RequestParam(value = "domains", required = false) String domains,
+                                                        HttpSession session) {
+        permissionService.require(session, "inventory.list", "view");
+        if (certificateService == null) {
+            return ResponseEntity.status(404).body(Map.of("success", false, "code", "NOT_FOUND"));
+        }
+        String tgt = target == null ? "" : target.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!com.sitemonitor.service.crypto.PqcSimulation.TARGETS.contains(tgt)) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("target",
+                    com.sitemonitor.util.Msg.t("Hedef chain ya da chain_pq olmalı.", "The target must be chain or chain_pq."));
+        }
+        int given = (ca != null && !ca.isBlank() ? 1 : 0) + (team != null && !team.isBlank() ? 1 : 0)
+                + (domains != null && !domains.isBlank() ? 1 : 0);
+        if (given != 1) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("selector",
+                    com.sitemonitor.util.Msg.t("Bir CA, bir takım ya da alan adı listesi seçin (yalnız biri).",
+                            "Pick a CA, a team or a list of domains (exactly one)."));
+        }
+        com.sitemonitor.service.crypto.PqcSimulation.Selector sel;
+        if (ca != null && !ca.isBlank()) {
+            if (ca.length() > com.sitemonitor.service.crypto.PqcSimulation.MAX_CA_CHARS) {
+                throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("ca",
+                        com.sitemonitor.util.Msg.t("CA adı çok uzun.", "The CA name is too long."));
+            }
+            sel = new com.sitemonitor.service.crypto.PqcSimulation.Selector(
+                    com.sitemonitor.service.crypto.PqcSimulation.SEL_CA, ca.trim(), null, null);
+        } else if (team != null && !team.isBlank()) {
+            Long key = teamKey(team);
+            if (key == null) {
+                throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("team",
+                        com.sitemonitor.util.Msg.t("Takım kimliği geçersiz.", "The team id is not valid."));
+            }
+            sel = new com.sitemonitor.service.crypto.PqcSimulation.Selector(com.sitemonitor.service.crypto.PqcSimulation.SEL_TEAM,
+                    null, key == com.sitemonitor.service.crypto.PqcDailyService.TEAMLESS_KEY ? null : key, null);
+        } else {
+            if (domains.length() > com.sitemonitor.service.crypto.PqcSimulation.MAX_DOMAINS
+                    * (com.sitemonitor.service.crypto.PqcSimulation.MAX_DOMAIN_CHARS + 1)) {
+                throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("domains",
+                        com.sitemonitor.util.Msg.t("Alan adı listesi çok uzun.", "The domain list is too long."));
+            }
+            java.util.Set<String> set = new java.util.LinkedHashSet<>();
+            for (String d : domains.split(",")) {
+                String v = d.trim().toLowerCase(java.util.Locale.ROOT);
+                if (v.isEmpty()) continue;
+                if (v.length() > com.sitemonitor.service.crypto.PqcSimulation.MAX_DOMAIN_CHARS
+                        || set.size() >= com.sitemonitor.service.crypto.PqcSimulation.MAX_DOMAINS) {
+                    throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("domains",
+                            com.sitemonitor.util.Msg.t("En çok 50 alan adı seçilebilir.", "At most 50 domains can be selected."));
+                }
+                set.add(v);
+            }
+            if (set.isEmpty()) {
+                throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("domains",
+                        com.sitemonitor.util.Msg.t("En az bir alan adı seçin.", "Pick at least one domain."));
+            }
+            sel = new com.sitemonitor.service.crypto.PqcSimulation.Selector(
+                    com.sitemonitor.service.crypto.PqcSimulation.SEL_DOMAINS, null, null, set);
+        }
+        boolean all = inventoryVisibility != null && inventoryVisibility.wantsAll(session, scope);
+        List<Long> teams = all ? null : SessionScope.monitoringViewTeamIds(session);
+        Map<String, Object> data = new java.util.LinkedHashMap<>(com.sitemonitor.service.crypto.PqcSimulation.simulate(
+                certificateService.getAllLatestForTeams(teams), sel, tgt, java.time.Instant.now()));
         data.put("scope", all ? "all" : "mine");
         return ResponseEntity.ok(Map.of("success", true, "data", data));
     }

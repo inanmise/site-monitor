@@ -41,6 +41,10 @@ public class PqcOverviewService {
     public static final int TOP_LIMIT = 50;
     /** CA ve anahtar değişimi grubu listelerinin tavanı. */
     public static final int LIST_LIMIT = 20;
+    /** Özel PKI envanterinde en çok kaç CA grubu (paket F4; fazlası {@code truncated}). */
+    public static final int PRIVATE_GROUP_LIMIT = 50;
+    /** Bir özel PKI grubunda gösterilen en çok alan adı / takım adı. */
+    public static final int PRIVATE_SAMPLE_LIMIT = 5;
     /** Yenileme takviminde en çok kaç ay (ileriye dönük ~3 yıl; fazlası {@code months_truncated}). */
     public static final int MONTHS_LIMIT = 36;
     /** Chrome kuralının yürürlüğe girdiği gün (İstanbul takvimi). */
@@ -62,7 +66,7 @@ public class PqcOverviewService {
     public Map<String, Object> overview(List<Long> teamIds, boolean fresh) {
         long ttl = fresh && cacheMs > 0 ? Math.min(cacheMs, FRESH_MIN_MS) : cacheMs;
         Map<String, Object> m = memo.get(TtlMemo.scopeKey(teamIds == null, teamIds), ttl, false,
-                () -> build(certService.getAllLatestForTeams(teamIds), Instant.now()));
+                () -> build(certService.getAllLatestForTeams(teamIds), Instant.now(), certService.renewalPlansOrNull(), true));
         return m == null ? null : new LinkedHashMap<>(m);
     }
 
@@ -73,8 +77,17 @@ public class PqcOverviewService {
         return certService.getAllLatestForTeams(teamIds);
     }
 
-    /** Saf hesap (testler doğrudan çağırır). */
+    /** Saf hesap (testler doğrudan çağırır) — yenileme planı bilgisi olmadan (plan alanları hiç yazılmaz). */
     public static Map<String, Object> build(List<CertificateDto> rows, Instant now) {
+        return build(rows, now, null, false);
+    }
+
+    /**
+     * Saf hesap, yenileme planlarıyla (paket F2): {@code plans} = alan adı → {gün, not} ({@code null} = okunamadı →
+     * {@code renewal_plans: "unavailable"}; eylem listesi "plan bilinmiyor" der, asla "plan yok").
+     */
+    public static Map<String, Object> build(List<CertificateDto> rows, Instant now, Map<String, String[]> plans,
+                                            boolean includePlans) {
         List<CertificateDto> list = rows == null ? List.of() : rows;
         LocalDate today = now.atZone(ORG_ZONE).toLocalDate();
 
@@ -101,6 +114,10 @@ public class PqcOverviewService {
         // Süresi zaten dolmuş kritikler ayrı sayılır ve BU AYIN çubuğuna katılır: eski aylar 36 aylık pencereyi doldurup
         // gerçek yaklaşan ayları dışarı itmesin.
         java.time.YearMonth thisMonth = java.time.YearMonth.from(now.atZone(ORG_ZONE));
+        // Özel PKI envanteri (2026-12-12, paket F4): kökü Chrome Root Store'da olmayan zincirler — Chrome'un kuralı bunlara
+        // UYGULANMAZ; kurum kendi PQC geçişini planlar. Bilgi amaçlı, ağ isteği yok, AYNI geçişte sayılır.
+        Map<String, Map<String, Object>> privGroups = new LinkedHashMap<>();
+        int privTotal = 0;
 
         for (CertificateDto c : list) {
             if (c == null) continue;
@@ -113,24 +130,28 @@ public class PqcOverviewService {
             boolean manual = PqcReadiness.NOT_APPLICABLE.equals(level);
             if (!manual) {
                 network++;
-                Boolean t13 = c.getTls13Supported();
+                Boolean t13 = c.pqcTls13Value();
                 tls13.merge(t13 == null ? "unknown" : (t13 ? "yes" : "no"), 1, Integer::sum);
-                String g = c.getPqKexGroup();
+                String g = c.pqcKexGroupValue();
                 if (g == null || g.isBlank()) kexUnknown++;
                 else kex.merge(g.trim(), 1, Integer::sum);
             }
-            String cp = c.getChromeP256Ca();
+            String cp = c.pqcChainValue();
             String chainKey = ChromeP256CaRule.AFFECTED.equals(cp) ? "affected"
                     : ChromeP256CaRule.PRIVATE.equals(cp) ? "private"
                     : ChromeP256CaRule.OK.equals(cp) ? "ok" : "unknown";
             chain.merge(chainKey, 1, Integer::sum);
-            if ("affected".equals(chainKey) && c.getChromeP256CaSubjects() != null) {
+            if ("affected".equals(chainKey) && c.pqcCaSubjectsValue() != null) {
                 java.util.Set<String> seen = new java.util.HashSet<>();
-                for (String s : c.getChromeP256CaSubjects()) {
+                for (String s : c.pqcCaSubjectsValue()) {
                     if (s == null || s.isBlank()) continue;
                     String name = s.trim();
                     if (seen.add(name)) caCounts.merge(name, 1, Integer::sum);
                 }
+            }
+            if (isPrivatePki(c)) {
+                privTotal++;
+                notePrivate(privGroups, c);
             }
             String teamKey = c.getTeamId() == null ? "-" : String.valueOf(c.getTeamId());
             Map<String, Object> tr = teams.computeIfAbsent(teamKey, k -> {
@@ -186,15 +207,24 @@ public class PqcOverviewService {
             m.put("team_name", c.getTeamName());
             m.put("tier", c.getTier());
             m.put("issuer_cn", c.getIssuerCn());
-            m.put("chrome_p256_ca_link", c.getChromeP256CaLink());
-            m.put("tls13_supported", c.getTls13Supported());
-            m.put("pq_kex_group", c.getPqKexGroup());
+            m.put("chrome_p256_ca_link", c.pqcCaLinkValue());
+            m.put("tls13_supported", c.pqcTls13Value());
+            m.put("pq_kex_group", c.pqcKexGroupValue());
             m.put("days_remaining", c.getDaysRemaining());
             m.put("not_after", c.getNotAfter());
+            if (includePlans && plans != null) {
+                String[] p = c.getDomain() == null ? null : plans.get(c.getDomain());
+                if (p != null && p[0] != null) {
+                    m.put("renewal_planned_at", p[0]);
+                    if (p[1] != null) m.put("renewal_planned_note", p[1]);
+                    m.put("plan_after_deadline", planAfterDeadline(c.getPqcLevel(), p[0]));
+                }
+            }
             top.add(m);
         }
 
         List<Map<String, Object>> byTeam = new ArrayList<>(teams.values());
+        for (Map<String, Object> tr : byTeam) putScore(tr);
         byTeam.sort(Comparator
                 .comparingInt((Map<String, Object> m) -> -lv(m, PqcReadiness.CRITICAL))
                 .thenComparingInt(m -> -lv(m, PqcReadiness.RISK))
@@ -240,7 +270,141 @@ public class PqcOverviewService {
         expiry.put("months", months);
         expiry.put("months_truncated", critMonths.size() > months.size());
         out.put("critical_expiry", expiry);
+        out.put("private_pki", privateSummary(privGroups, privTotal));
+        // Takım hazırlık puanı (paket F2): kurum / kapsam puanı — aynı tanım (PqcTeamScore)
+        PqcTeamScore.Score org = PqcTeamScore.of(levels);
+        Map<String, Object> score = new LinkedHashMap<>();
+        score.put("score", org.score());
+        score.put("decided", org.decided());
+        score.put("unknown", org.unknown());
+        out.put("score", score);
+        if (includePlans) {
+            out.put("renewal_plans", plans == null ? "unavailable" : "ok");
+            if (plans != null) {
+                // Kritik sertifikaların planı: kaç tanesi planlı, kaçı kural tarihinden sonraya, kaçı plansız
+                int planned = 0, late = 0, unplanned = 0;
+                for (CertificateDto c : list) {
+                    if (c == null || !PqcReadiness.CRITICAL.equals(c.getPqcLevel())) continue;
+                    String[] p = c.getDomain() == null ? null : plans.get(c.getDomain());
+                    if (p == null || p[0] == null) { unplanned++; continue; }
+                    planned++;
+                    if (planAfterDeadline(PqcReadiness.CRITICAL, p[0])) late++;
+                }
+                Map<String, Object> cp = new LinkedHashMap<>();
+                cp.put("planned", planned);
+                cp.put("after_deadline", late);
+                cp.put("unplanned", unplanned);
+                out.put("critical_plans", cp);
+            }
+        }
         return out;
+    }
+
+    /**
+     * Kritik sertifikanın yenileme planı kural gününe (15 Mart 2027, İstanbul) YA DA SONRASINA mı düşüyor. Kural o günün
+     * başında (00:00) yürürlüğe girdiği için o güne planlanan yenileme de geç kalır. Yalnız CRITICAL için true olabilir;
+     * okunamayan tarih false (uyarı yalnız kanıtla verilir).
+     */
+    public static boolean planAfterDeadline(String level, String plannedAt) {
+        if (!PqcReadiness.CRITICAL.equals(level) || plannedAt == null || plannedAt.length() < 10) return false;
+        try {
+            return !LocalDate.parse(plannedAt.substring(0, 10)).isBefore(DEADLINE);
+        } catch (java.time.format.DateTimeParseException e) {
+            return false;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void putScore(Map<String, Object> row) {
+        PqcTeamScore.Score s = PqcTeamScore.of((Map<String, Integer>) row.get("levels"));
+        row.put("score", s.score());
+        row.put("score_decided", s.decided());
+        row.put("score_unknown", s.unknown());
+    }
+
+    /** Özel PKI satırı mı: zincir hükmü PRIVATE ya da (liste satırında hüküm yoksa) neden listesinde {@code PRIVATE_PKI}. */
+    static boolean isPrivatePki(CertificateDto c) {
+        if (ChromeP256CaRule.PRIVATE.equals(c.pqcChainValue())) return true;
+        List<String> rs = c.getPqcReasons();
+        return rs != null && rs.contains(PqcReadiness.R_PRIVATE_PKI);
+    }
+
+    /** Veren CA adı: CN, yoksa DN içindeki CN, yoksa ham veren; hiçbiri yoksa null (bilinmeyen CA grubu). */
+    static String issuingCaName(CertificateDto c) {
+        if (c.getIssuerCn() != null && !c.getIssuerCn().isBlank()) return c.getIssuerCn().trim();
+        String dn = c.getIssuerDn();
+        if (dn != null && !dn.isBlank()) {
+            // Doğrusal tarama: "CN=" ile başlayan ilk RDN (RFC 2253 kaçışlı ayırıcı atlanır)
+            int n = Math.min(dn.length(), 2048);
+            int start = 0;
+            boolean esc = false;
+            for (int i = 0; i <= n; i++) {
+                char ch = i < n ? dn.charAt(i) : ',';
+                if (esc) { esc = false; continue; }
+                if (ch == '\\') { esc = true; continue; }
+                if (ch == ',' || ch == '+') {
+                    String rdn = dn.substring(start, i).trim();
+                    if (rdn.regionMatches(true, 0, "CN=", 0, 3) && rdn.length() > 3) return rdn.substring(3).trim();
+                    start = i + 1;
+                }
+            }
+            return dn.trim();
+        }
+        return c.getIssuer() != null && !c.getIssuer().isBlank() ? c.getIssuer().trim() : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void notePrivate(Map<String, Map<String, Object>> groups, CertificateDto c) {
+        String name = issuingCaName(c);
+        String key = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+        Map<String, Object> g = groups.computeIfAbsent(key, k -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("issuer", name);
+            m.put("issuer_dn", c.getIssuerDn() == null || c.getIssuerDn().isBlank() ? null : c.getIssuerDn().trim());
+            m.put("count", 0);
+            m.put("domains", new ArrayList<String>());
+            m.put("teams", new java.util.LinkedHashSet<String>());
+            m.put("teamless", 0);
+            return m;
+        });
+        g.put("count", (Integer) g.get("count") + 1);
+        List<String> ds = (List<String>) g.get("domains");
+        if (ds.size() < PRIVATE_SAMPLE_LIMIT && c.getDomain() != null) ds.add(c.getDomain());
+        java.util.Set<String> ts = (java.util.Set<String>) g.get("teams");
+        if (c.getTeamId() == null) g.put("teamless", (Integer) g.get("teamless") + 1);
+        else ts.add(c.getTeamName() != null && !c.getTeamName().isBlank() ? c.getTeamName() : ("#" + c.getTeamId()));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> privateSummary(Map<String, Map<String, Object>> groups, int total) {
+        List<Map<String, Object>> all = new ArrayList<>(groups.values());
+        all.sort(Comparator.comparingInt((Map<String, Object> m) -> -((Integer) m.get("count")))
+                .thenComparing(m -> m.get("issuer") == null ? 1 : 0)
+                .thenComparing(m -> m.get("issuer") == null ? "" : String.valueOf(m.get("issuer"))));
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> g : all) {
+            if (out.size() >= PRIVATE_GROUP_LIMIT) break;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("issuer", g.get("issuer"));
+            m.put("issuer_dn", g.get("issuer_dn"));
+            int count = (Integer) g.get("count");
+            m.put("count", count);
+            List<String> ds = (List<String>) g.get("domains");
+            m.put("domains", List.copyOf(ds));
+            m.put("domains_more", Math.max(0, count - ds.size()));
+            List<String> teams = new ArrayList<>((java.util.Set<String>) g.get("teams"));
+            teams.sort(String.CASE_INSENSITIVE_ORDER);
+            m.put("teams", teams.size() > PRIVATE_SAMPLE_LIMIT ? List.copyOf(teams.subList(0, PRIVATE_SAMPLE_LIMIT)) : teams);
+            m.put("teams_total", teams.size());
+            m.put("teamless", g.get("teamless"));
+            out.add(m);
+        }
+        Map<String, Object> r = new LinkedHashMap<>();
+        r.put("total", total);
+        r.put("groups", out);
+        r.put("groups_total", all.size());
+        r.put("truncated", all.size() > out.size());
+        return r;
     }
 
     /** Bitiş anı: bölgeli ISO ({@code …Z}) ya da bölgesiz (UTC sayılır); okunamazsa null (bilinmiyor). */

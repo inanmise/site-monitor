@@ -52,4 +52,35 @@ class PqcReadinessTest {
         }
         assertEquals(6, PqcReadiness.LEVELS.size());
     }
+
+    /** paket F4: büyük ClientHello uyumu. chrome | kex | tls13 | manual | compat | seviye | nedenler */
+    @ParameterizedTest(name = "{0} {1} tls13={2} manual={3} compat={4} → {5}")
+    @CsvSource(delimiter = '|', nullValues = "-", value = {
+            "OK|UNKNOWN|true|false|failed|RISK|LARGE_HELLO_DROPPED",
+            "OK|-|-|false|failed|RISK|LARGE_HELLO_DROPPED",
+            "OK|UNKNOWN|false|false|failed|RISK|NO_TLS13;LARGE_HELLO_DROPPED",
+            "AFFECTED|UNKNOWN|true|false|failed|CRITICAL|CHROME_P256_CA;LARGE_HELLO_DROPPED",
+            "-|UNKNOWN|true|false|failed|RISK|CHAIN_UNKNOWN;LARGE_HELLO_DROPPED",
+            "OK|SUPPORTED|true|false|ok|READY|",
+            "OK|UNKNOWN|-|false|unknown|UNKNOWN|KEX_UNMEASURED",
+            "OK|UNKNOWN|-|false|-|UNKNOWN|KEX_UNMEASURED",
+            "OK|NOT_SUPPORTED|true|false|ok|RISK|NO_PQ_KEX",
+            "OK|-|-|true|failed|NOT_APPLICABLE|",
+            "OK|SUPPORTED|true|false|bogus|READY|",
+    })
+    void helloCompat(String chrome, String kex, Boolean tls13, boolean manual, String compat, String level,
+                     String reasons) {
+        PqcReadiness.Result r = PqcReadiness.evaluate(chrome, kex, tls13, "RSA", 2048, manual, compat);
+        assertEquals(level, r.level());
+        List<String> want = reasons == null || reasons.isBlank() ? List.of() : Arrays.asList(reasons.split(";"));
+        assertEquals(want, r.reasons());
+    }
+
+    @Test
+    @DisplayName("Yeni neden listenin SONUNA eklendi (sıra kalıcı)")
+    void largeHelloReasonAppended() {
+        assertEquals("LARGE_HELLO_DROPPED", PqcReadiness.REASONS.get(PqcReadiness.REASONS.size() - 1));
+        assertEquals(PqcReadiness.evaluate("OK", "SUPPORTED", true, "RSA", 2048, false),
+                PqcReadiness.evaluate("OK", "SUPPORTED", true, "RSA", 2048, false, null));
+    }
 }

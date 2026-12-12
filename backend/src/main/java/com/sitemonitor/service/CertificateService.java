@@ -134,6 +134,8 @@ public class CertificateService {
             check.setChromeP256CaLink(textOrNull(result.get("chrome_p256_ca_link")));
             check.setTls13Supported(result.get("tls13_supported") instanceof Boolean b ? b : null);
             check.setPqKexGroup(textOrNull(result.get("pq_kex_group")));
+            check.setPqHelloCompat(textOrNull(result.get("pq_hello_compat")));
+            check.setPqStarttls(textOrNull(result.get("pq_starttls")));
             check.setSignatureAlgorithm((String) result.get("signature_algorithm"));
             check.setPublicKeyAlgorithm((String) result.get("public_key_algorithm"));
             check.setPublicKeySize(toInt(result.get("public_key_size")));
@@ -208,6 +210,8 @@ public class CertificateService {
             latest.setChromeP256CaLink(textOrNull(result.get("chrome_p256_ca_link")));
             latest.setTls13Supported(result.get("tls13_supported") instanceof Boolean b ? b : null);
             latest.setPqKexGroup(textOrNull(result.get("pq_kex_group")));
+            latest.setPqHelloCompat(textOrNull(result.get("pq_hello_compat")));
+            latest.setPqStarttls(textOrNull(result.get("pq_starttls")));
             // TOFU pin: ilk görüşte sabitle, değiştiği anda yenisini sabitle ve değişimi kaydet.
             // SAN listesi ayrıca geçilir: pin, sunulan sertifikanın bu host için KABUL EDİLEBİLİR
             // olmasına bağlı (aşağıya bakın) ve hüküm SAN + trust_status'tan çıkıyor.
@@ -1731,6 +1735,15 @@ public class CertificateService {
 
     /** domain → {planlanan gün, not}; okunamazsa boş (öneriler plansız da doğru). */
     private Map<String, String[]> renewalPlans() {
+        Map<String, String[]> out = renewalPlansOrNull();
+        return out == null ? new HashMap<>() : out;
+    }
+
+    /**
+     * domain → {planlanan gün (yyyy-MM-dd), not}; yalnız planı olan kayıtlar (tek küçük sorgu). Okunamazsa {@code null}
+     * (bilinmiyor — çağıran "plan yok" demez; kuantum geçişi paket F2 eylem listesi bunu ayırır).
+     */
+    public Map<String, String[]> renewalPlansOrNull() {
         Map<String, String[]> out = new HashMap<>();
         try {
             List<Object[]> rows = inventoryRepo.findRenewalPlans();
@@ -1741,6 +1754,7 @@ public class CertificateService {
             }
         } catch (RuntimeException e) {
             log.debug("Yenileme planları okunamadı: {}", e.toString());
+            return null;
         }
         return out;
     }
@@ -1809,6 +1823,9 @@ public class CertificateService {
         l.setOcspUrl(c.getOcspUrl());
         l.setCrlUrl(c.getCrlUrl());
         l.setCheckedAt(c.getCheckedAt());
+        // Kuantum geçişi paket F4: büyük ClientHello uyumu + STARTTLS lehçesi (from() yalnız bilinen değeri yazar)
+        l.setPqHelloCompat(c.getPqHelloCompat());
+        l.setPqStarttls(c.getPqStarttls());
         // TLS sürümü + şifre takımı (2026-09-28): sertifika penceresi Detaylar'ı bu yoldan okur. from() DOLDURMAZ —
         // Pano/Tüm Sertifikalar listeleri şişmesin (alanlar NON_NULL, orada hiç yazılmaz).
         return CertificateDto.from(l,
