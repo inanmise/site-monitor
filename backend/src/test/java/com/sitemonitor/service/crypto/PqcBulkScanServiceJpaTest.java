@@ -139,6 +139,27 @@ class PqcBulkScanServiceJpaTest {
         assertThat(svc.start(7L, "A", "b.example.com", false).outcome()).isEqualTo(PqcBulkScanService.Outcome.STARTED);
     }
 
+    @Test
+    @DisplayName("başkasının iptal isteği taramayı durdurmaz (yerel bayrak yalnız sahibin isteğiyle kurulur)")
+    void otherOwnersCancelDoesNotStopScan() throws Exception {
+        CountDownLatch gate = new CountDownLatch(1);
+        when(probe.probe(anyString(), anyInt(), anyBoolean())).thenAnswer(inv -> {
+            gate.await(5, TimeUnit.SECONDS);
+            return PqcHostProbe.unmeasured(inv.getArgument(0), inv.getArgument(1), "error", "x");
+        });
+        long id = svc.start(7L, "A", "a.example.com\nb.example.com\n", false).runningId();
+        assertThat(svc.cancel(8L, id)).isFalse();
+        Thread.sleep(300);                                   // durdurma bayrağı kurulsaydı koordinatör burada biterdi
+        assertThat(jdbc.queryForObject("SELECT status FROM pqc_bulk_scans WHERE id = ?", String.class, id))
+                .isEqualTo("RUNNING");
+        assertThat(jdbc.queryForObject("SELECT cancel_requested FROM pqc_bulk_scans WHERE id = ?", Boolean.class, id))
+                .isFalse();
+        gate.countDown();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> scan = (Map<String, Object>) awaitDone(7L, id).get("scan");
+        assertThat(scan.get("status")).isEqualTo("DONE");
+    }
+
     @SuppressWarnings("unchecked")
     @Test
     @DisplayName("iptal: koşan ölçüm kesilir, ölçülmeyen hedefler adıyla 'taranmadı' listelenir")
