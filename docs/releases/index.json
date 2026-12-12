@@ -1,9 +1,65 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-11T20:41:56Z",
+  "generatedAt": "2026-12-12T01:37:00Z",
   "repo": "inanmise/site-monitor",
-  "count": 913,
+  "count": 914,
   "releases": [
+    {
+      "version": "20.253.0",
+      "tag": "v20.253.0",
+      "releasedAt": "2026-12-12T01:36:51Z",
+      "commit": "b17edb8a9b58c69352b47d23a35fe78b161dd059",
+      "prevVersion": "20.252.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 3,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 1
+      },
+      "changes": [
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "b17edb8a",
+          "subject": "AlertHistory gün başlığı testi gece yarısında titremesin (Date öğlene sabitlenir)"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "8902cfdf",
+          "subject": "kuantum PDF e2e — jspdf geliştirme sunucusunda baştan paketlenir; her biçim temiz sayfada indirilir"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "36ea783c",
+          "subject": "kuantum dışa aktarım modülü menü açılınca önceden iner; e2e indirme başlamazsa ekran iletisini yazar"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "cd5146cc",
+          "subject": "kuantum D2 inceleme bulguları — kural ayı çubuğu ikiye bölünür, Excel bitişi İstanbul günü, PDF notu sayfa sonu, kapsamlı eğilimde görüntülü gün 0"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "2b7c9c4c",
+          "subject": "kuantum geçişi paket D2 — yenileme takvimi, günlük eğilim, Excel / PDF, SSL denetleyici kartı"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.252.0",
       "tag": "v20.252.0",
