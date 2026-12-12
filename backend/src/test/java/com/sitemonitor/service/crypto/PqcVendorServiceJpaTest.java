@@ -96,6 +96,14 @@ class PqcVendorServiceJpaTest {
     }
 
     @Test
+    @DisplayName("her deyim kendi zaman aşımlı şablonunda (paylaşılan şablon değişmez)")
+    void queryTimeout() {
+        org.assertj.core.api.Assertions.assertThat(svc.jdbc).isNotSameAs(jdbc);
+        org.assertj.core.api.Assertions.assertThat(svc.jdbc.getQueryTimeout()).isEqualTo(PqcVendorService.QUERY_TIMEOUT_SECONDS);
+        org.assertj.core.api.Assertions.assertThat(jdbc.getQueryTimeout()).isNotEqualTo(PqcVendorService.QUERY_TIMEOUT_SECONDS);
+    }
+
+    @Test
     @DisplayName("liste: yalnız dış + CRITICAL / RISK; dış olmayan ya da hazır kayıt yok; talebi olan iyileşmiş kayıt kalır")
     void listRules() {
         long crit = inv("odeme.example.com", 901L, true, "CRITICAL");
