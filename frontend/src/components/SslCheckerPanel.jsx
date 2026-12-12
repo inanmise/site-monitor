@@ -312,7 +312,7 @@ function NetworkChainArea({ data, chain, view, onViewChange, domain, cache, t })
 }
 
 export default function SslCheckerPanel({ data, onRecheck, rechecking = false, recheckError = null, chainView, onChainViewChange,
-  networkHierarchyDomain = null, pqcGuide = false }) {
+  networkHierarchyDomain = null, pqcGuide = false, pqcPlan = null }) {
   const t = useT()
   // Manuel kayıtta zincir görünümü: dışarıdan denetlenebilir (pencere oturum boyunca hatırlar), yoksa bileşen içi
   const [ownView, setOwnView] = useState('chain')
@@ -344,7 +344,7 @@ export default function SslCheckerPanel({ data, onRecheck, rechecking = false, r
       <Verdict data={data} verdict={verdict} onRecheck={onRecheck} rechecking={rechecking} t={t} />
       {/* Sertifika penceresi (2026-12-12, paket F1): seviye özeti yerine "Kuantum geçişi" bölümü — nedenler, son tarih,
           P-256 halkası ve "Nasıl düzeltilir" penceresi. Açık TLS denetim sayfası eski özet kartını gösterir. */}
-      {pqcGuide ? <PqcCertSection data={data} /> : <PqcSslCard data={data} />}
+      {pqcGuide ? <PqcCertSection data={data} plan={pqcPlan} /> : <PqcSslCard data={data} />}
       <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <SslCheckGroups groups={groups} />
         {upload

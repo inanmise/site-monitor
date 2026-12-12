@@ -479,6 +479,17 @@ public class AppSettingsService {
                     "Geri sayım eşikleri virgülle ayrılmış 1–365 arası tam sayılar olmalı (en az bir, en çok 12; ör. 90,60,30,14,7).",
                     "Countdown thresholds must be comma-separated whole numbers between 1 and 365 (at least one, at most 12; e.g. 90,60,30,14,7)."));
         }
+        // Kuantum geçişi takım hazırlık hedefi (2026-12-12, paket F2): 0–100 tam sayı.
+        if (com.sitemonitor.service.crypto.PqcTeamScore.KEY_TARGET.equals(s.key())) {
+            Integer v = null;
+            try { v = Integer.parseInt(val.trim()); } catch (NumberFormatException ignore) { /* aşağıda alan hatası */ }
+            if (v == null || v < com.sitemonitor.service.crypto.PqcTeamScore.MIN_TARGET
+                    || v > com.sitemonitor.service.crypto.PqcTeamScore.MAX_TARGET) {
+                throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("pqc_team_target", Msg.t(
+                        "Takım hazırlık hedefi 0–100 arası bir tam sayı olmalı.",
+                        "The team readiness target must be a whole number between 0 and 100."));
+            }
+        }
         // Ara sertifika bitiş bildirimi eşiği (2026-12-03, S1 madde 12): 1–365 gün.
         if (com.sitemonitor.service.certexpiry.IntermediateExpiryNotifier.KEY_DAYS.equals(s.key())) {
             Integer v = null;

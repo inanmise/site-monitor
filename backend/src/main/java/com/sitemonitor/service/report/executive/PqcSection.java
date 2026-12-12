@@ -103,8 +103,8 @@ public class PqcSection implements ExecutiveSummarySection {
             total++;
             String level = d.getPqcLevel() != null && byLevel.containsKey(d.getPqcLevel()) ? d.getPqcLevel() : PqcReadiness.UNKNOWN;
             byLevel.merge(level, 1, Integer::sum);
-            if (PqcReadiness.CRITICAL.equals(level) && d.getChromeP256CaSubjects() != null) {
-                for (String s : new LinkedHashSet<>(d.getChromeP256CaSubjects())) {
+            if (PqcReadiness.CRITICAL.equals(level) && d.pqcCaSubjectsValue() != null) {
+                for (String s : new LinkedHashSet<>(d.pqcCaSubjectsValue())) {
                     if (s != null && !s.isBlank()) caCounts.merge(s, 1, Integer::sum);
                 }
             }

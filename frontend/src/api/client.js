@@ -1303,10 +1303,21 @@ export const api = {
     // CBOM (paket F3): CycloneDX 1.6 JSON indirme; eski pod 404 / 405
     cbom: ({ scope = 'mine' } = {}) => downloadPqcCbom(scope),
     // Günlük eğilim (paket D2): gün 7–365; eski pod 404 / 405 döner (kart "bu sürümde yok" der)
-    series: ({ scope = 'mine', days = 90 } = {}, opts = {}) => {
+    // Takım eğilimi (paket F2): team = takım kimliği ya da 'none' (takımsız). Görünmeyen takım 403, eski pod team'i yok sayar.
+    series: ({ scope = 'mine', days = 90, team = null } = {}, opts = {}) => {
       const q = new URLSearchParams({ days: String(days) })
       if (scope === 'all') q.set('scope', 'all')
+      if (team != null && team !== '') q.set('team', String(team))
       return request(`/pqc/series?${q.toString()}`, { withStatus: true, ...opts })
+    },
+    // "Ne olursa" simülasyonu (paket F2): SALT OKUMA. Tam bir seçici (ca | team | domains). Eski pod 404 / 405 döner.
+    simulate: ({ scope = 'mine', target = 'chain', ca, team, domains } = {}, opts = {}) => {
+      const q = new URLSearchParams({ target })
+      if (scope === 'all') q.set('scope', 'all')
+      if (ca) q.set('ca', ca)
+      if (team != null && team !== '') q.set('team', String(team))
+      if (domains) q.set('domains', domains)
+      return request(`/pqc/simulate?${q.toString()}`, { withStatus: true, timeoutMs: 30000, ...opts })
     },
     // Paket B (2026-12-11): toplu tarama (kişisel) + tedarikçi izleme listesi (takım). Eski pod 404 / 405 döner.
     bulkList: (opts = {}) => request('/pqc/bulk-scans', { withStatus: true, timeoutMs: 20000, ...opts }),

@@ -205,6 +205,45 @@ public class CertificateDto {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private java.util.List<String> pqcReasons;
 
+    /**
+     * Ham kuantum girdileri (2026-12-12, paket F2) — LİSTE DTO'sunda ({@code from(LatestCheck…)}) da
+     * doldurulur ama JSON'a YAZILMAZ: Pano / Tüm Sertifikalar listesi şişmez, sunucu tarafı özetler (Kuantum Geçişi
+     * sayfası, bildirimler, yönetici özeti, simülasyon) yine zincir / CA / TLS 1.3 / grup bilgisini okur. Paket D'de bu
+     * alanlar yalnız /history yolunda doluydu; liste özetleri bu yüzden zinciri hep "bilinmiyor", CA listesini boş
+     * görüyordu. Okuma için {@link #pqcChainValue()} vb. kullanılır (ayrıntı alanı doluysa o, yoksa bu kayıt).
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private PqcInputs pqcInputs;
+
+    /** Liste satırının ham kuantum girdileri (JSON'a yazılmaz). */
+    public record PqcInputs(String chain, java.util.List<String> caSubjects, String caLink, Boolean tls13, String kexGroup) {}
+
+    /** Chrome P-256 zincir hükmü: ayrıntı alanı, yoksa liste girdisi (null = ölçülmedi). */
+    public String pqcChainValue() {
+        return chromeP256Ca != null ? chromeP256Ca : (pqcInputs == null ? null : pqcInputs.chain());
+    }
+
+    /** Etkilenen CA adları: ayrıntı alanı, yoksa liste girdisi (null = yok / ölçülmedi). */
+    public java.util.List<String> pqcCaSubjectsValue() {
+        return chromeP256CaSubjects != null ? chromeP256CaSubjects : (pqcInputs == null ? null : pqcInputs.caSubjects());
+    }
+
+    public String pqcCaLinkValue() {
+        return chromeP256CaLink != null ? chromeP256CaLink : (pqcInputs == null ? null : pqcInputs.caLink());
+    }
+
+    public Boolean pqcTls13Value() {
+        return tls13Supported != null ? tls13Supported : (pqcInputs == null ? null : pqcInputs.tls13());
+    }
+
+    public String pqcKexGroupValue() {
+        return pqKexGroup != null ? pqKexGroup : (pqcInputs == null ? null : pqcInputs.kexGroup());
+    }
+
+    private static String blankToNullTrim(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+
     /** Kuantum ayrıntıları + hazırlık seviyesini yazar (yalnız /history yolu). */
     public CertificateDto applyPqcDetail(String link, Boolean tls13, String group, boolean manual) {
         this.chromeP256CaLink = link == null || link.isBlank() ? null : link.trim();
@@ -496,6 +535,12 @@ public class CertificateDto {
                 c.getPublicKeySize(), uploaded, dto.pqHelloCompat);
         dto.pqcLevel = pqc.level();
         dto.pqcReasons = pqc.reasons().isEmpty() ? null : pqc.reasons();
+        // Ham girdiler (paket F2): JSON'a yazılmaz, sunucu tarafı kuantum özetleri okur (bkz. pqcInputs).
+        String subjectLines = c.getChromeP256CaSubjects();
+        java.util.List<String> subs = subjectLines == null ? java.util.List.of()
+                : java.util.Arrays.stream(subjectLines.split("\n")).map(String::trim).filter(x -> !x.isEmpty()).toList();
+        dto.pqcInputs = new PqcInputs(blankToNullTrim(c.getChromeP256Ca()), subs.isEmpty() ? null : subs,
+                blankToNullTrim(c.getChromeP256CaLink()), c.getTls13Supported(), blankToNullTrim(c.getPqKexGroup()));
         return dto;
     }
 

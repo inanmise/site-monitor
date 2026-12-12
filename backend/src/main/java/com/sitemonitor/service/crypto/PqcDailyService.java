@@ -130,6 +130,9 @@ public class PqcDailyService {
             Map<String, Object> p = new LinkedHashMap<>();
             p.put("day", e.getKey());
             for (int i = 0; i < PqcReadiness.LEVELS.size(); i++) p.put(PqcReadiness.LEVELS.get(i), e.getValue()[i]);
+            // Hazırlık puanı (paket F2): gün başına aynı tanım (PqcTeamScore); kararlı sertifika yoksa null.
+            int[] v = e.getValue();
+            p.put("score", PqcTeamScore.of(v[0], v[1], v[2], v[3], v[4]).score());
             points.add(p);
         }
         Map<String, Object> out = new LinkedHashMap<>();

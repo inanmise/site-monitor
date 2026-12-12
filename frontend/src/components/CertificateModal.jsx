@@ -89,6 +89,9 @@ export default function CertificateModal({ domain, alertLevel, onClose, initialD
   // kutusu (UIM-14; yönetim kapsamı ya da DELETE paylaşımı, üyelik yetmez), `globalAdmin` — başkasının notunu silme / geri
   // yükleme (UIM-12, K3). Verilmezse (eski çağıran): kapı bugünkü gibi; globalAdmin izin anlık görüntüsünden (K1).
   canCheck, canDelete, globalAdmin,
+  // Kuantum bölümünde yenileme planı (2026-12-12, kuantum geçişi paket F2): `{ plan, canPlan, onPlan }` — App kartın ek
+  // verisinden verir; yoksa plan satırı çizilmez.
+  pqcPlan = null,
                                           onCheckNow, checking = false, onEdit, refreshSignal = 0, initialTab,
   // Pencere içinden veri değişti (manuel sertifika yeni sürümü, 2026-10-09): çağıran (Pano) kart listesini tazeler.
   onDataChanged,
@@ -558,7 +561,8 @@ export default function CertificateModal({ domain, alertLevel, onClose, initialD
           {sslData ? (
             <SslCheckerPanel data={sslData} onRecheck={() => probeSsl(domain)} rechecking={sslLoading} recheckError={sslError}
               chainView={sslChainView} onChainViewChange={setSslChainView}
-              networkHierarchyDomain={!previewMode && !isManual && sslForDomain ? domain : null} pqcGuide />
+              networkHierarchyDomain={!previewMode && !isManual && sslForDomain ? domain : null} pqcGuide
+              pqcPlan={previewMode ? null : pqcPlan} />
           ) : sslError != null ? (
             <StatusBlock tone="danger" icon={ShieldX} title={t(isManual ? 'sslv.m.loadFailed' : 'sslv.loadFailed')} description={sslError || t('sslv.loadFailedHint')}
               actions={(
