@@ -51,7 +51,9 @@ export default defineConfig({
   // yanındaki Emscripten yapıştırıcısını yeniden paketlerdi) ve geliştirme sunucusu onu ilk kullanımda keşfedip sayfayı
   // yenilemez. Üretim paketine etkisi yok.
   optimizeDeps: {
-    include: ['fflate', ...['forge', 'util', 'md', 'sha1', 'sha256', 'sha512', 'hmac', 'pbkdf2', 'cipher', 'cipherModes', 'aes', 'des', 'rc2']
+    // jspdf / jspdf-autotable yalnız dinamik import ile yüklenir; geliştirme sunucusu onları ilk PDF
+    // tıklamasında keşfedip sayfayı yeniden yüklüyordu (CI e2e'de indirme hiç başlamadı) — baştan paketlenir.
+    include: ['fflate', 'jspdf', 'jspdf-autotable', ...['forge', 'util', 'md', 'sha1', 'sha256', 'sha512', 'hmac', 'pbkdf2', 'cipher', 'cipherModes', 'aes', 'des', 'rc2']
       .map((m) => `node-forge/lib/${m}.js`)],
     exclude: ['@jsquash/avif'],
   },

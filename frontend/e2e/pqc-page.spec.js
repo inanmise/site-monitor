@@ -107,7 +107,13 @@ for (const vp of VIEWPORTS) {
         expect(exportH).toBeGreaterThanOrEqual(39)
       }
       for (const fmt of ['xlsx', 'pdf']) {
+        // Aynı açılır menüyü bir sayfada ikinci kez kullanmak Linux CI'da indirmeyi kaçırıyordu: her biçim temiz sayfada
+        if (fmt !== 'xlsx') {
+          await page.reload()
+          await expect(root).toBeVisible({ timeout: 20_000 })
+        }
         await page.locator('[data-slot="pqp-export"]').click()
+        await expect(page.locator(`[role="menuitem"][data-format="${fmt}"]`)).toBeVisible()
         const [dl] = await Promise.all([
           page.waitForEvent('download', { timeout: 60_000 }).catch(async (e) => {
             // CI teşhisi: indirme başlamadıysa ekrandaki ileti ve adres hataya yazılır
