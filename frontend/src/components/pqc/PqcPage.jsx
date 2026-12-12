@@ -23,6 +23,7 @@ import { CatalogNote, ExpiryCard, ExportMenu, TrendCard } from './PqcExtras.jsx'
 import PqcPlanBlock from './PqcPlanBlock.jsx'
 import PqcSimulateCard from './PqcSimulateCard.jsx'
 import { ActionSortSwitch, HndlSummary, PriorityBadges, TeamRanking } from './PqcPriorityParts.jsx'
+import PqcWeeklyButton from './weekly/PqcWeeklyButton.jsx'
 import {
   planOf, plansKnown, reconcilePlanOverrides, scoreTone, teamTargetOf, withPlanOverride,
 } from './pqcPlanModel.js'
@@ -163,6 +164,7 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
       actions={<>
         <TeamScopeSwitch value={scope} onChange={changeScope} visible={!!data?.visible_to_all} />
         <ExportMenu data={state === 'ok' || state === 'stale' ? data : null} scope={scope} />
+        <PqcWeeklyButton />
         <Button variant="outline" data-slot="pqp-refresh" aria-busy={refreshing || undefined}
           onClick={() => load({ fresh: true })}>
           <RefreshCw className={cn(refreshing && 'animate-spin motion-reduce:animate-none')} aria-hidden="true" />

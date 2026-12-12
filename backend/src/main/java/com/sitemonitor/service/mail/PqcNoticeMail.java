@@ -160,6 +160,73 @@ public final class PqcNoticeMail {
         return en ? "Quantum readiness of " + n + " certificates dropped" : n + " sertifikanın kuantum hazırlığı geriledi";
     }
 
+    // ── Düzelme (paket G1, 2026-12-12) ─────────────────────────────────
+
+    public static String recoverySubject(String teamName, List<Row> rows, boolean en) {
+        int n = rows == null ? 0 : rows.size();
+        if (n == 1) {
+            Row r = rows.get(0);
+            return (en ? "[Site Monitor] Quantum readiness fixed: " : "[Site Monitor] Kuantum hazırlığı düzeldi: ")
+                    + r.domain() + " " + levelName(r.fromLevel(), en) + " → " + levelName(r.toLevel(), en);
+        }
+        return (en ? "[Site Monitor] Quantum readiness fixed · " + n + " certificates"
+                   : "[Site Monitor] Kuantum hazırlığı düzeldi · " + n + " sertifika")
+                + (blank(teamName) ? "" : " · " + teamName);
+    }
+
+    /**
+     * Düzelme özeti: Kritik ya da Riskli seviyeden Hazır'a geçen sertifikalar — "yapılan iş doğrulandı" bildirimi
+     * (sertifikanın son kontrolü hazır ölçtü). Tablo ve sınırlar gerilemeyle aynı.
+     */
+    public static MailDoc.Mail recovery(String teamName, List<Row> rows, String appUrl, boolean en) {
+        List<Row> all = rows == null ? List.of() : rows;
+        List<Row> shown = all.subList(0, Math.min(all.size(), MAX_ROWS));
+        long fromCritical = all.stream().filter(r -> PqcReadiness.CRITICAL.equals(r.fromLevel())).count();
+        MailDoc d = MailDoc.create(recoverySubject(teamName, all, en))
+                .preheader(en ? all.size() + " certificates are now quantum-ready"
+                              : all.size() + " sertifika artık kuantum geçişine hazır")
+                .kicker(en ? "Quantum transition" : "Kuantum geçişi");
+        d.badges(Badge.tint(en ? all.size() + " FIXED" : all.size() + " DÜZELDİ", Tone.SUCCESS),
+                Badge.outline(blank(teamName) ? "Site Monitor" : teamName));
+        d.title((blank(teamName) ? "" : teamName + " — ") + (en ? "quantum readiness fixed" : "kuantum hazırlığı düzeldi"),
+                en ? "The last check measured the certificates below as Ready: they were Critical or At risk before. The work "
+                        + "on them (renewal with a CA outside P-256, TLS 1.3 or post-quantum key exchange) is confirmed."
+                   : "Son kontrol aşağıdaki sertifikaları Hazır ölçtü; önceden Kritik ya da Riskli idiler. Üzerlerinde yapılan "
+                        + "iş (P-256 dışı bir CA ile yenileme, TLS 1.3 ya da kuantum sonrası anahtar değişimi) doğrulandı.");
+        d.stats(List.of(new Stat(en ? "Fixed" : "Düzelen", String.valueOf(all.size()), Tone.SUCCESS.strong, null),
+                Stat.of(en ? "Were critical" : "Kritikten", String.valueOf(fromCritical))));
+        d.table(columns(en, true), cells(shown, appUrl, en, true));
+        if (all.size() > shown.size()) {
+            d.note(en ? "And " + (all.size() - shown.size()) + " more — see the Quantum transition page."
+                      : "Ve " + (all.size() - shown.size()) + " sertifika daha — Kuantum Geçişi sayfasında.");
+        }
+        d.note(en ? "Sent once per fix. If a certificate drops again you get a separate regression notice."
+                  : "Her düzelmede bir kez gider. Sertifika yeniden gerilerse ayrıca gerileme bildirimi gelir.");
+        String base = base(appUrl);
+        if (!base.isBlank()) d.button(base + "/?tab=quantum", en ? "Open Quantum transition →" : "Kuantum Geçişi'ni aç →");
+        String why = en
+                ? "You receive this e-mail because certificates your team owns moved from Critical or At risk to Ready. "
+                        + "Administrators can turn it off under Settings → General → Quantum transition."
+                : "Bu e-posta, takımınızın sorumlu olduğu sertifikalar Kritik ya da Riskli seviyeden Hazır'a geçtiği için "
+                        + "gönderildi. Yöneticiler Ayarlar → Genel → Kuantum geçişi bölümünden kapatabilir.";
+        d.footerWhyCustom(MailKit.esc(why), why);
+        d.footerMeta(en ? "Site Monitor — Quantum transition" : "Site Monitor — Kuantum geçişi", "Site Monitor");
+        return d.build();
+    }
+
+    /** Düzelme push metni (bağlantısız). */
+    public static String recoveryPush(List<Row> rows, boolean en) {
+        if (rows != null && rows.size() == 1) {
+            Row r = rows.get(0);
+            return en ? "Quantum readiness of " + r.domain() + " fixed: " + levelName(r.fromLevel(), true) + " → "
+                            + levelName(r.toLevel(), true)
+                      : r.domain() + " kuantum hazırlığı düzeldi: " + levelName(r.fromLevel(), false) + " → "
+                            + levelName(r.toLevel(), false);
+        }
+        int n = rows == null ? 0 : rows.size();
+        return en ? n + " certificates are now quantum-ready" : n + " sertifika artık kuantum geçişine hazır";
+    }
+
     // ── ortak ───────────────────────────────────────────────────────────
 
     public static String levelName(String level, boolean en) {
