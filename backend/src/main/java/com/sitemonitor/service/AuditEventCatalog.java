@@ -278,6 +278,10 @@ public final class AuditEventCatalog {
             "ONCALL_ROUTINE_AUDIT_REPORT",        // denetim izi PDF'i üretildi (aralık, rapor no, satır sayıları, dosya özeti)
             "ONCALL_ROUTINE_REPORT_VERIFY",       // denetim izi PDF'i doğrulandı (sonuç, girdi türü)
             "ONCALL_ROUTINE_REPORT_SETTINGS_SAVE", // aylık uyum raporu ayarı (önce → sonra)
+            "PQC_BULK_SCAN_START", // kuantum geçişi toplu tarama başlatıldı (sayılar; 2026-12-11)
+            "PQC_WATCH_ADD",       // tedarikçi listesine ana bilgisayar eklendi
+            "PQC_WATCH_UPDATE",    // tedarikçi kaydı değişti (vekil / not)
+            "PQC_WATCH_DELETE",    // tedarikçi kaydı silindi
             "REMINDER_CREATE",   // hatırlatmalar (2026-12-11)
             "REMINDER_UPDATE",   // hatırlatmalar (2026-12-11)
             "REMINDER_DELETE",   // hatırlatmalar (2026-12-11)
@@ -513,6 +517,7 @@ public final class AuditEventCatalog {
         // yönetimidir; gruplar/yapılandırma bildirim ENTEGRASYONUdur (NOTIFICATION_GROUP_* ile aynı yer).
         if (t.startsWith("NOC_MONITOR_")) return MONITOR;
         if (t.startsWith("NOC_CALL_LIST")) return TEAM;
+        if (t.startsWith("PQC_")) return CERTIFICATE;               // kuantum geçişi toplu tarama / tedarikçi listesi (2026-12-11)
         if (t.startsWith("REMINDER_")) return REPORT;               // hatırlatmalar (2026-12-11)
         if (t.startsWith("ONCALL_ROUTINE_")) return REPORT;         // nöbet rutinleri (2026-11-26) — ONCALL_'dan ÖNCE
         if (t.startsWith("ONCALL_")) return TEAM;                   // nöbet çizelgesi (2026-10-11) — takım düzeni

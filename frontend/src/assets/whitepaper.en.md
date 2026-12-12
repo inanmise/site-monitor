@@ -1746,6 +1746,12 @@ The Quantum transition screen (`?tab=quantum`, under Certificates in the menu) a
 | Tier and team | Level spread by tier and by team; the team with the most critical and risky certificates comes first. A team name filters All certificates to that team and its worst level |
 | Start with these | Critical, risky and partly ready endpoints, worst level and most critical tier first (up to 50); pressing a domain opens the certificate window |
 
+The view switch at the top of the page offers three views: **Overview** (the analysis above), **Bulk scan** and **Supplier list**.
+
+**Bulk scan.** Measures hosts that are not in the inventory (suppliers, partners, newly built systems) in one go. Paste one name or `name:port` per line into the box or load a `.txt` / `.csv` file (at most 200 hosts; duplicate lines count once, invalid lines are shown with their line number before you start). Each host is measured on the server with the same measurement the Certificate Checker uses: TLS 1.3, post-quantum key exchange, the chain and the Chrome P-256 rule; results appear as they arrive. A scan runs at most 15 minutes and at most 90 seconds per host; when a scan runs out of time or is stopped, the hosts that were not measured are listed as "Not measured" with the reason, and none of them counts as ready. People with the inventory edit permission start scans (at most 10 per hour); a scan is visible only to the person who started it and is deleted after 30 days. Results can be filtered by level and downloaded as CSV or Excel; "Add selected to inventory" adds the chosen rows to a team of your choice as certificate records (the Inventory rules apply, the 24/7 question is asked once, and each row's result is shown).
+
+**Supplier list.** Add the external systems your team depends on (a payment provider, an identity service and so on); the list is measured once a day, and the last 30 days show as a strip next to the latest change ("Got worse: Ready → Critical"). A team can add at most 200 hosts; team members and the managers of the team see the list, and people who can write the team's inventory edit it. The list sends no notifications and opens no alarms; "Measure now in a bulk scan" moves one host (or "Measure all now" the whole list) into the bulk scan box.
+
 ---
 
 ## 15. Operational Procedures

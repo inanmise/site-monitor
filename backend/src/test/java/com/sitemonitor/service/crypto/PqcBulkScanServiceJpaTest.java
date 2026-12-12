@@ -1,0 +1,257 @@
+package com.sitemonitor.service.crypto;
+
+import com.sitemonitor.service.lockout.RateLimitCounterService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import javax.sql.DataSource;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * Kuantum geçişi toplu taraması (paket B, 2026-12-11) — GERÇEK SQL (H2, PostgreSQL kipi): başlatma, kişi başına tek koşan
+ * tarama, sonuçların artımlı okunması, sahip dışına 404, iptal, nabzı ölmüş taramanın kapanması, ölçülmeyen hedeflerin adıyla
+ * listelenmesi, saatlik sınır ve pod yuvası, 30 günlük budama.
+ */
+@DataJpaTest
+@org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase(
+        replace = org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase.Replace.NONE)
+@TestPropertySource(properties = {"spring.jpa.hibernate.ddl-auto=create-drop"})
+@Transactional(propagation = Propagation.NOT_SUPPORTED)
+class PqcBulkScanServiceJpaTest {
+
+    @Autowired DataSource dataSource;
+    JdbcTemplate jdbc;
+    PqcHostProbe probe;
+    PqcBulkScanService svc;
+
+    @BeforeEach
+    void setUp() {
+        jdbc = new JdbcTemplate(dataSource);
+        jdbc.update("DELETE FROM pqc_bulk_results");
+        jdbc.update("DELETE FROM pqc_bulk_scans");
+        probe = mock(PqcHostProbe.class);
+        when(probe.probe(anyString(), anyInt(), anyBoolean())).thenAnswer(inv -> {
+            String host = inv.getArgument(0);
+            Map<String, Object> raw = Map.of("status", "valid", "tls13_supported", true,
+                    "pq_key_exchange", host.startsWith("ready") ? "SUPPORTED" : "NOT_SUPPORTED",
+                    "chrome_p256_ca", "OK", "public_key_algorithm", "RSA", "public_key_size", 2048);
+            return PqcHostProbe.compact(host, inv.getArgument(1), raw);
+        });
+        svc = new PqcBulkScanService(jdbc, probe);
+    }
+
+    @AfterEach
+    void tearDown() {
+        svc.destroy();
+    }
+
+    private Map<String, Object> awaitDone(long owner, long id) throws InterruptedException {
+        for (int i = 0; i < 200; i++) {
+            Map<String, Object> g = svc.get(owner, id, 0);
+            if (Boolean.TRUE.equals(g.get("complete"))) return g;
+            Thread.sleep(50);
+        }
+        throw new AssertionError("tarama 10 sn içinde bitmedi");
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("başlat → ölçülür → artımlı okuma; satır hataları ve yinelenenler sayılır")
+    void startAndRead() throws Exception {
+        PqcBulkScanService.StartResult r = svc.start(7L, "Ayşe Yılmaz", "ready.example.com\nrisk.example.com:8443\n"
+                + "ready.example.com\nbad_host\n", false);
+        assertThat(r.outcome()).isEqualTo(PqcBulkScanService.Outcome.STARTED);
+        assertThat(r.parsed().entries()).hasSize(2);
+        assertThat(r.parsed().duplicates()).isEqualTo(1);
+        assertThat(r.parsed().errors()).hasSize(1);
+        long id = r.runningId();
+        Map<String, Object> g = awaitDone(7L, id);
+        Map<String, Object> scan = (Map<String, Object>) g.get("scan");
+        assertThat(scan.get("status")).isEqualTo("DONE");
+        assertThat(scan.get("total")).isEqualTo(2);
+        assertThat(scan.get("done")).isEqualTo(2);
+        assertThat(scan.get("invalid_count")).isEqualTo(1);
+        List<Map<String, Object>> res = (List<Map<String, Object>>) g.get("results");
+        assertThat(res).extracting(m -> m.get("host")).containsExactlyInAnyOrder("ready.example.com", "risk.example.com");
+        assertThat(res).filteredOn(m -> "ready.example.com".equals(m.get("host")))
+                .singleElement().satisfies(m -> assertThat(m.get("level")).isEqualTo("READY"));
+        assertThat(res).filteredOn(m -> "risk.example.com".equals(m.get("host")))
+                .singleElement().satisfies(m -> {
+                    assertThat(m.get("level")).isEqualTo("RISK");
+                    assertThat(m.get("port")).isEqualTo(8443);
+                });
+        assertThat((List<?>) g.get("not_scanned")).isEmpty();
+
+        long last = ((Number) g.get("last_id")).longValue();
+        Map<String, Object> again = svc.get(7L, id, last);
+        assertThat((List<?>) again.get("results")).isEmpty();
+
+        // başkası görmez
+        assertThat(svc.get(8L, id, 0)).isNull();
+        assertThat(svc.list(8L)).isEmpty();
+        List<Map<String, Object>> mine = svc.list(7L);
+        assertThat(mine).singleElement().satisfies(s -> {
+            Map<String, Integer> levels = (Map<String, Integer>) s.get("levels");
+            assertThat(levels.get("READY")).isEqualTo(1);
+            assertThat(levels.get("RISK")).isEqualTo(1);
+            assertThat(levels.get("CRITICAL")).isZero();
+            assertThat(s).doesNotContainKey("owner_user_id");
+        });
+    }
+
+    @Test
+    @DisplayName("ölçülebilecek ad yoksa başlamaz; kişi başına tek koşan tarama")
+    void noHostsAndOneRunning() throws Exception {
+        assertThat(svc.start(7L, "A", "bad_host\n# yorum", false).outcome()).isEqualTo(PqcBulkScanService.Outcome.NO_HOSTS);
+        CountDownLatch gate = new CountDownLatch(1);
+        when(probe.probe(anyString(), anyInt(), anyBoolean())).thenAnswer(inv -> {
+            gate.await(5, TimeUnit.SECONDS);
+            return PqcHostProbe.unmeasured(inv.getArgument(0), inv.getArgument(1), "error", "x");
+        });
+        PqcBulkScanService.StartResult first = svc.start(7L, "A", "a.example.com", false);
+        assertThat(first.outcome()).isEqualTo(PqcBulkScanService.Outcome.STARTED);
+        PqcBulkScanService.StartResult second = svc.start(7L, "A", "b.example.com", false);
+        assertThat(second.outcome()).isEqualTo(PqcBulkScanService.Outcome.RUNNING_EXISTS);
+        assertThat(second.runningId()).isEqualTo(first.runningId());
+        gate.countDown();
+        awaitDone(7L, first.runningId());
+        assertThat(svc.start(7L, "A", "b.example.com", false).outcome()).isEqualTo(PqcBulkScanService.Outcome.STARTED);
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("iptal: koşan ölçüm kesilir, ölçülmeyen hedefler adıyla 'taranmadı' listelenir")
+    void cancelListsNotScanned() throws Exception {
+        CountDownLatch gate = new CountDownLatch(1);
+        when(probe.probe(anyString(), anyInt(), anyBoolean())).thenAnswer(inv -> {
+            gate.await(5, TimeUnit.SECONDS);
+            return PqcHostProbe.unmeasured(inv.getArgument(0), inv.getArgument(1), "error", "x");
+        });
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 10; i++) sb.append("h").append(i).append(".example.com\n");
+        long id = svc.start(7L, "A", sb.toString(), false).runningId();
+        assertThat(svc.cancel(8L, id)).isFalse();          // başkasının
+        assertThat(svc.cancel(7L, id)).isTrue();
+        Map<String, Object> g = awaitDone(7L, id);
+        gate.countDown();
+        Map<String, Object> scan = (Map<String, Object>) g.get("scan");
+        assertThat(scan.get("status")).isEqualTo("CANCELLED");
+        assertThat(scan.get("end_reason")).isEqualTo("CANCELLED");
+        List<Map<String, Object>> missing = (List<Map<String, Object>>) g.get("not_scanned");
+        assertThat(missing).hasSize(10).allSatisfy(m -> {
+            assertThat(m.get("status")).isEqualTo("not_scanned");
+            assertThat(m.get("level")).isEqualTo("UNKNOWN");
+            assertThat(m.get("reason")).isEqualTo("cancelled");
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("nabzı ölmüş RUNNING satırı okunurken INTERRUPTED / STALE kapanır; yeni tarama başlayabilir")
+    void staleSettles() {
+        AtomicLong now = new AtomicLong(1_000_000_000L);
+        svc.clock = now::get;
+        jdbc.update("INSERT INTO pqc_bulk_scans(owner_user_id, owner_name, active_owner, status, use_proxy, total_count, "
+                + "done_count, invalid_count, targets_json, cancel_requested, pod, created_ms, heartbeat_ms) "
+                + "VALUES (7, 'A', 7, 'RUNNING', FALSE, 2, 1, 0, '[{\"i\":0,\"h\":\"a.example.com\",\"p\":443},"
+                + "{\"i\":1,\"h\":\"b.example.com\",\"p\":443}]', FALSE, 'pod-x', ?, ?)", now.get(), now.get());
+        long id = jdbc.queryForObject("SELECT id FROM pqc_bulk_scans", Long.class);
+        jdbc.update("INSERT INTO pqc_bulk_results(scan_id, idx, host, port, level, status, result_json, created_ms) "
+                + "VALUES (?, 0, 'a.example.com', 443, 'READY', 'ok', '{\"host\":\"a.example.com\",\"level\":\"READY\"}', ?)",
+                id, now.get());
+        Map<String, Object> g = svc.get(7L, id, 0);
+        assertThat(((Map<String, Object>) g.get("scan")).get("status")).isEqualTo("RUNNING");
+        now.addAndGet(PqcBulkScanService.STALE_MS + 1);
+        g = svc.get(7L, id, 0);
+        Map<String, Object> scan = (Map<String, Object>) g.get("scan");
+        assertThat(scan.get("status")).isEqualTo("INTERRUPTED");
+        assertThat(scan.get("end_reason")).isEqualTo("STALE");
+        assertThat((List<Map<String, Object>>) g.get("not_scanned")).singleElement()
+                .satisfies(m -> assertThat(m.get("host")).isEqualTo("b.example.com"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pqc_bulk_scans WHERE active_owner IS NOT NULL", Integer.class)).isZero();
+    }
+
+    @Test
+    @DisplayName("saatlik sınır (sayaç) ve pod yuvası; yuva doluysa sayaç geri verilir")
+    void rateAndBusy() throws Exception {
+        RateLimitCounterService limiter = mock(RateLimitCounterService.class);
+        List<Integer> attempts = new ArrayList<>(List.of(PqcBulkScanService.PER_HOUR + 1));
+        when(limiter.hit(anyString(), any())).thenAnswer(inv ->
+                new RateLimitCounterService.State(attempts.remove(0), 1_000_000_000L + 3_600_000L, false));
+        svc.setLimiter(limiter);
+        svc.clock = () -> 1_000_000_000L;
+        PqcBulkScanService.StartResult r = svc.start(7L, "A", "a.example.com", false);
+        assertThat(r.outcome()).isEqualTo(PqcBulkScanService.Outcome.RATE_LIMITED);
+        assertThat(r.retryAfterSeconds()).isEqualTo(3600L);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pqc_bulk_scans", Integer.class)).isZero();
+        // reddedilen deneme sayılmaz: sayaç geri verilir
+        org.mockito.Mockito.verify(limiter).release(anyString(), any(), any());
+    }
+
+    @Test
+    @DisplayName("blok sürerken deneme sayılmaz (hit çağrılmaz) — reddedilen istek bloğu uzatmaz")
+    void blockedDoesNotCount() {
+        RateLimitCounterService limiter = mock(RateLimitCounterService.class);
+        when(limiter.blockedSeconds(anyString())).thenReturn(1200L);
+        svc.setLimiter(limiter);
+        PqcBulkScanService.StartResult r = svc.start(7L, "A", "a.example.com", false);
+        assertThat(r.outcome()).isEqualTo(PqcBulkScanService.Outcome.RATE_LIMITED);
+        assertThat(r.retryAfterSeconds()).isEqualTo(1200L);
+        org.mockito.Mockito.verify(limiter, org.mockito.Mockito.never()).hit(anyString(), any());
+    }
+
+    @Test
+    @DisplayName("süpürme: sahibi hiç dönmeyen bayat RUNNING satırı da kapanır, kilit kalkar; canlı tarama dokunulmaz")
+    void sweepSettlesStaleOfAnyOwner() {
+        AtomicLong now = new AtomicLong(1_000_000_000L);
+        svc.clock = now::get;
+        String ins = "INSERT INTO pqc_bulk_scans(owner_user_id, owner_name, active_owner, status, use_proxy, total_count, "
+                + "done_count, invalid_count, targets_json, cancel_requested, pod, created_ms, heartbeat_ms) "
+                + "VALUES (?, 'A', ?, 'RUNNING', FALSE, 1, 0, 0, '[]', FALSE, 'pod-x', ?, ?)";
+        jdbc.update(ins, 7L, 7L, now.get(), now.get() - PqcBulkScanService.STALE_MS - 1);
+        jdbc.update(ins, 8L, 8L, now.get(), now.get());
+        svc.sweep();
+        assertThat(jdbc.queryForObject("SELECT status FROM pqc_bulk_scans WHERE owner_user_id = 7", String.class))
+                .isEqualTo("INTERRUPTED");
+        assertThat(jdbc.queryForObject("SELECT active_owner FROM pqc_bulk_scans WHERE owner_user_id = 7", Long.class)).isNull();
+        assertThat(jdbc.queryForObject("SELECT status FROM pqc_bulk_scans WHERE owner_user_id = 8", String.class))
+                .isEqualTo("RUNNING");
+    }
+
+    @Test
+    @DisplayName("kapanışta yeni tarama başlamaz; 30 günden eski bitmiş tarama sonuçlarıyla silinir")
+    void closingAndPrune() {
+        svc.onContextClosed();
+        assertThat(svc.start(7L, "A", "a.example.com", false).outcome()).isEqualTo(PqcBulkScanService.Outcome.CLOSING);
+        long old = 1_000L;
+        jdbc.update("INSERT INTO pqc_bulk_scans(owner_user_id, owner_name, active_owner, status, use_proxy, total_count, "
+                + "done_count, invalid_count, targets_json, cancel_requested, pod, created_ms, heartbeat_ms, finished_ms) "
+                + "VALUES (7, 'A', NULL, 'DONE', FALSE, 1, 1, 0, '[]', FALSE, 'p', ?, ?, ?)", old, old, old);
+        long id = jdbc.queryForObject("SELECT id FROM pqc_bulk_scans", Long.class);
+        jdbc.update("INSERT INTO pqc_bulk_results(scan_id, idx, host, port, level, status, result_json, created_ms) "
+                + "VALUES (?, 0, 'a.example.com', 443, 'READY', 'ok', '{}', ?)", id, old);
+        assertThat(svc.prune(old + PqcBulkScanService.KEEP_MS + 1)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pqc_bulk_results", Integer.class)).isZero();
+    }
+}

@@ -383,6 +383,9 @@ public class TeamAdminService {
                 org.slf4j.LoggerFactory.getLogger(TeamAdminService.class).warn("Takımın alarm iletimleri sayılamadı: {}", e.toString());
             }
         }
+        // Kuantum tedarikçi izleme listesi (2026-12-11, paket B): BİLGİ (engel değil) — "Taşı" hedefe taşır, takım silinirse
+        // satırlar yetim saklama kuralıyla silinir. Okunamazsa 0 (bilgi satırı; engel değil).
+        out.put("pqc_watch", count("SELECT COUNT(*) FROM pqc_watch_hosts WHERE team_id = ?", teamId));
         // AÇIK alarm da bağlı kayıttır (2026-09-28, Y1): damgası bu takımda kalan açık alarmın yeniden uyarısı,
         // eskalasyonu ve çözümü takım silinince hiçbir adrese/kişiye gitmezdi (sessiz susma). "Taşı" açık alarmları da
         // taşır; taşımadan silme 409 alır.
@@ -471,6 +474,7 @@ public class TeamAdminService {
         DocumentMove docs = planDocumentMove(from, to);
         planDbQueryMove(from, to);   // veritabanı sorgu izlemesi: ad çakışması / şablon sınırı → 409, hiçbir şey taşınmaz
         planForwardMove(from, to);   // alarm iletimi: hedefin takım başına iletim sınırı aşılırsa → 409, hiçbir şey taşınmaz
+        planPqcWatchMove(from, to);  // kuantum tedarikçi listesi: aynı ana bilgisayar / takım sınırı → 409, hiçbir şey taşınmaz
         Map<String, Integer> moved = new LinkedHashMap<>();
         int n = 0;
         for (CertificateInventory i : inventoryRepo.findByTeamIdOrderByDomainAsc(from)) {
@@ -598,6 +602,10 @@ public class TeamAdminService {
             Map<String, Object> rm = reminderService.moveTeam(from, to);
             moved.put("reminders", ((Number) rm.get("reminders")).intValue());
             moved.put("reminder_lists", ((Number) rm.get("lists")).intValue());
+        }
+        if (jdbc != null) {
+            moved.put("pqc_watch", jdbc.update("UPDATE pqc_watch_hosts SET team_id = ? WHERE team_id = ?", to, from));
+            jdbc.update("UPDATE pqc_watch_daily SET team_id = ? WHERE team_id = ?", to, from);
         }
         if (alertForwards != null) {
             com.sitemonitor.service.forward.AlertForwardService.Moved fw = alertForwards.moveTeam(from, to);
@@ -790,6 +798,36 @@ public class TeamAdminService {
                             + "); hiçbir şey taşınmadı. Kullanılmayan iletimleri kaldırıp tekrar deneyin.",
                     "Moving would put the target team over its alarm forwarding limit (" + max + "; " + after
                             + " after the move); nothing was moved. Remove forwards you no longer need and try again."));
+        }
+    }
+
+    /**
+     * Kuantum tedarikçi izleme listesi taşımasının ön denetimi (2026-12-11, paket B inceleme): hedefte aynı ana bilgisayar +
+     * port varsa ({@code uq_pqcwh_team_host}) ya da taşıma hedefi takım başına sınırın
+     * ({@link com.sitemonitor.service.crypto.PqcWatchService#MAX_PER_TEAM}) üstüne çıkarırsa 409 — hiçbir şey taşınmaz.
+     * Taşınacak satır yoksa denetim yok. Takım satırları {@code planDocumentMove} tarafından zaten kilitlidir.
+     */
+    private void planPqcWatchMove(Long from, Long to) {
+        if (jdbc == null) return;
+        long src = count("SELECT COUNT(*) FROM pqc_watch_hosts WHERE team_id = ?", from);
+        if (src == 0) return;
+        List<String> clash = jdbc.queryForList("SELECT a.host || ':' || a.port FROM pqc_watch_hosts a "
+                + "JOIN pqc_watch_hosts b ON b.team_id = ? AND b.host = a.host AND b.port = a.port "
+                + "WHERE a.team_id = ? ORDER BY a.host, a.port", String.class, to, from);
+        if (!clash.isEmpty()) {
+            String head = head(clash);
+            throw new MoveConflictException("TEAM_MOVE_PQC_WATCH_CLASH", com.sitemonitor.util.Msg.t(
+                    "Hedef takımın tedarikçi izleme listesinde aynı ana bilgisayar var: " + head + ". Hiçbir şey taşınmadı; listelerden birinden kaldırıp tekrar deneyin.",
+                    "The target team's supplier watch list already has the same host: " + head + ". Nothing was moved; remove it from one of the lists and try again."));
+        }
+        int max = com.sitemonitor.service.crypto.PqcWatchService.MAX_PER_TEAM;
+        long after = src + count("SELECT COUNT(*) FROM pqc_watch_hosts WHERE team_id = ?", to);
+        if (after > max) {
+            throw new MoveConflictException("TEAM_MOVE_PQC_WATCH_LIMIT", com.sitemonitor.util.Msg.t(
+                    "Taşıma hedef takımın tedarikçi izleme listesi sınırını (" + max + ") aşar (taşıma sonrası " + after
+                            + "); hiçbir şey taşınmadı. Gereksiz ana bilgisayarları listeden kaldırıp tekrar deneyin.",
+                    "Moving would put the target team over its supplier watch list limit (" + max + "; " + after
+                            + " after the move); nothing was moved. Remove hosts you no longer need and try again."));
         }
     }
 

@@ -138,6 +138,18 @@ public class UserService {
     }
 
     /**
+     * Kuantum tedarikçi izleme listesi (2026-12-11, paket B inceleme): takım silinince listesi ve günlük kayıtları AYNI işlemde
+     * silinir (yetim saklama kuralı yalnız yedek). Alan enjeksiyonu + null-güvenli.
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.sitemonitor.service.crypto.PqcWatchService pqcWatch;
+
+    void setPqcWatch(com.sitemonitor.service.crypto.PqcWatchService s) {
+        this.pqcWatch = s;
+    }
+
+    /**
      * Nöbet rutinleri (2026-11-26): kullanıcı silinince devralma satırları silinir (ad anlık görüntüleri kalır). Silme bu
      * işlem ONAYLANDIKTAN sonra kendi işleminde koşar — hatası kullanıcı silmesini geri aldırmaz. Alan enjeksiyonu +
      * null-güvenli: yapıcıyla kurulan birim testleri aynen çalışır.
@@ -1085,6 +1097,7 @@ public class UserService {
         if (contactRepo.existsByTeamIdAndActiveTrue(id))
             throw new IllegalStateException("Bu takıma atanmış aktif escalation contact'lar var — önce onları kaldırın veya devre dışı bırakın.");
         if (alertForwards != null) alertForwards.deleteForTeam(id);   // sahibi ya da alıcısı bu takım olan alarm iletimleri
+        if (pqcWatch != null) pqcWatch.deleteForTeam(id);   // takımın tedarikçi izleme listesi
         teamRepo.deleteById(id);
     }
 
