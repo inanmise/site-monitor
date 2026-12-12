@@ -532,6 +532,50 @@ async function finishMonitorCsv(path, type, res) {
 }
 
 /**
+ * Kuantum geçişi CBOM'u (paket F3, 2026-12-12): CycloneDX 1.6 JSON. İzleme CSV'siyle aynı yol (ham `fetch` + Blob + ortak
+ * indirme `downloadBlob`); 401 oturum yolu, 429 bekleme önerisi, eski pod 404 / 405 (`status` ile). Başlıklar:
+ * `X-Export-Truncated`, `X-Cbom-Certificates`.
+ */
+async function downloadPqcCbom(scope = 'mine', timeoutMs = EXPORT_FETCH_TIMEOUT_MS) {
+  const path = '/pqc/cbom'
+  const qs = scope === 'all' ? '?scope=all' : ''
+  let res
+  try {
+    res = await timedFetch(`${BASE}${path}${qs}`, { credentials: 'include', headers: { 'X-Lang': uiLang() } }, timeoutMs)
+  } catch (e) {
+    return isAbortish(e) ? noResponsePayload('timeout') : networkFailurePayload()
+  }
+  try {
+    if (!res.ok) {
+      recordFailure(path, res.status)
+      if (res.status === 401) pingSessionPath()
+      const body = await errorBodyOf(res)
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return nonJsonErrorPayload(res.status, res)
+      const normalized = normalizeErrorBody(body, {
+        status: res.status, requestId: headerOf(res, 'X-Request-Id'), retryAfter: headerOf(res, 'Retry-After'), lang: uiLang(), exposeStatus: false,
+      })
+      normalized.success = false
+      normalized.status = res.status
+      const ra = parseRetryAfter(headerOf(res, 'Retry-After')) ?? parseRetryAfter(body?.retry_after_seconds)
+      if (ra != null) normalized.retryAfter = ra
+      return normalized
+    }
+    const blob = await res.blob()   // ağ hatası / süre → aşağıdaki catch
+    const disp = headerOf(res, 'Content-Disposition') || ''
+    const plain = /filename="?([^";]+)"?/.exec(disp)
+    const name = plain ? plain[1] : 'sitemonitor-cbom.cdx.json'
+    const truncated = String(headerOf(res, 'X-Export-Truncated') || '').toLowerCase() === 'true'
+    const certs = Number(headerOf(res, 'X-Cbom-Certificates'))
+    if (!downloadBlob(name, blob)) return { success: false, status: 0, code: 'DOWNLOAD_FAILED', error: null }
+    return { success: true, name, truncated, certificates: Number.isFinite(certs) && certs >= 0 ? certs : null }
+  } catch (e) {
+    return isAbortish(e) ? noResponsePayload('timeout') : networkFailurePayload()
+  } finally {
+    res.done()
+  }
+}
+
+/**
  * SQL Playground istek gövdesi (2026-11-13): eski çağrı `{ sql }` aynen; çalıştırma kimliği / parametreler / ANALYZE /
  * biçim yalnız verilirse eklenir (eski sunucu tanımadığı alanları yok sayar).
  */
@@ -1256,6 +1300,8 @@ export const api = {
       const s = q.toString()
       return request(s ? `/pqc/overview?${s}` : '/pqc/overview')
     },
+    // CBOM (paket F3): CycloneDX 1.6 JSON indirme; eski pod 404 / 405
+    cbom: ({ scope = 'mine' } = {}) => downloadPqcCbom(scope),
     // Günlük eğilim (paket D2): gün 7–365; eski pod 404 / 405 döner (kart "bu sürümde yok" der)
     series: ({ scope = 'mine', days = 90 } = {}, opts = {}) => {
       const q = new URLSearchParams({ days: String(days) })

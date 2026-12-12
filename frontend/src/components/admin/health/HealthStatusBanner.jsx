@@ -44,6 +44,7 @@ const REASON_TEXT = {
   watchdogStale: (t) => t('wd.reasonStale'),
   auditFallback: (t, [n]) => t('health.reasonAuditFallback', n),
   auditFallbackUnknown: (t) => t('health.reasonAuditFallbackUnknown'),
+  pqcCatalogStale: (t, [days, version]) => t('health.reasonPqcCatalogStale', version ?? '—', days ?? '—'),
 }
 export function reasonText(r, t) {
   const f = REASON_TEXT[r.code]

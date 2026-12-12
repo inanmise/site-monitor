@@ -184,3 +184,78 @@ export function exportSheets(data, t) {
   return { summary, teams, actions, calendar, actionsTruncated: data?.top_truncated === true }
 }
 
+
+// ── Paket F3 (2026-12-12): rapor — CBOM, yönetici sunumu, kök katalog tazeliği ─────────────────────────────────────
+
+/**
+ * Gömülü Chrome Root Store kataloğunun künyesi (`data.catalog` — sayfa; `health.pqc_catalog` — Sistem Sağlığı).
+ * Alan yoksa / bozuksa null (eski sunucu → satır çizilmez). `stale` yalnız sunucu açıkça true / false dediyse; aksi null
+ * (bilinmeyen asla "taze" değil, "bayat" da iddia edilmez).
+ */
+export function catalogInfo(cat) {
+  if (!cat || typeof cat !== 'object') return null
+  const version = num(cat.version)
+  const retrieved = typeof cat.retrieved === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(cat.retrieved) ? cat.retrieved : null
+  if (version == null && !retrieved) return null
+  return {
+    version, retrieved, ageDays: num(cat.age_days), staleAfter: num(cat.stale_after_days),
+    stale: cat.stale === true ? true : cat.stale === false ? false : null,
+  }
+}
+
+/** CBOM indirme sonucunun türü: ok | truncated | unsupported (eski pod 404 / 405) | limited (429) | download | failed. */
+export function cbomOutcome(res) {
+  if (res?.success) return res.truncated ? 'truncated' : 'ok'
+  const status = Number(res?.errorInfo?.status ?? res?.status)
+  if (res?.code === 'DOWNLOAD_FAILED') return 'download'
+  if (status === 404 || status === 405) return 'unsupported'
+  if (status === 429) return 'limited'
+  return 'failed'
+}
+
+/** "CN=Örnek CA, O=…" → "Örnek CA"; CN yoksa ilk 80 karakter (sunumda tek satır kalsın). */
+export function caShortName(dn) {
+  if (typeof dn !== 'string' || !dn.trim()) return ''
+  const s = dn.trim()
+  const i = s.toUpperCase().indexOf('CN=')
+  if (i >= 0) {
+    const rest = s.slice(i + 3)
+    const end = rest.indexOf(',')
+    const cn = (end >= 0 ? rest.slice(0, end) : rest).trim()
+    if (cn) return cn.length > 80 ? `${cn.slice(0, 79)}…` : cn
+  }
+  return s.length > 80 ? `${s.slice(0, 79)}…` : s
+}
+
+/** Önerilen eylem kodları (sırasıyla; uygulanabilir olan ilk üçü sunuma girer). */
+export const PRESENTATION_ACTIONS = ['renewCritical', 'enableKex', 'measureUnknown', 'reviewPartial', 'trackSuppliers', 'keepWatching']
+
+/**
+ * Tek sayfalık yönetici sunumunun saf modeli. Bilinmeyen sayı null ("—" basılır), asla 0 uydurulmaz. En çok 5 CA
+ * (`by_ca`, sunucunun sırasıyla) ve CRITICAL sayısına göre en çok 5 takım (yalnız CRITICAL > 0).
+ */
+export function presentationModel(data) {
+  const lv = data?.levels || {}
+  const days = num(data?.days_left)
+  const cas = (Array.isArray(data?.by_ca) ? data.by_ca : [])
+    .filter((r) => r && typeof r.name === 'string' && num(r.count) != null)
+    .slice(0, 5).map((r) => ({ name: caShortName(r.name), count: r.count }))
+  const teams = (Array.isArray(data?.by_team) ? data.by_team : [])
+    .filter((r) => r && (num(r.levels?.CRITICAL) || 0) > 0)
+    .map((r) => ({ teamId: r.team_id ?? null, name: r.team_name || null, critical: r.levels.CRITICAL, total: num(r.total) }))
+    .sort((a, b) => b.critical - a.critical || String(a.name || '').localeCompare(String(b.name || ''), 'tr'))
+    .slice(0, 5)
+  const has = (l) => (num(lv[l]) || 0) > 0
+  const applicable = {
+    renewCritical: has('CRITICAL'), enableKex: has('RISK'), measureUnknown: has('UNKNOWN'), reviewPartial: has('PARTIAL'),
+    trackSuppliers: true, keepWatching: true,
+  }
+  const actions = PRESENTATION_ACTIONS.filter((a) => applicable[a]).slice(0, 3)
+  return {
+    days, deadline: typeof data?.deadline === 'string' ? data.deadline : null,
+    verdict: verdict(data), levels: levelCounts(data), total: num(data?.total),
+    caTotal: num(data?.by_ca_total), cas, teams, actions,
+    critical: num(lv.CRITICAL), risk: num(lv.RISK), unknown: num(lv.UNKNOWN), partial: num(lv.PARTIAL),
+    catalog: catalogInfo(data?.catalog), scope: data?.scope === 'all' ? 'all' : 'mine',
+  }
+}

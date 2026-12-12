@@ -1,7 +1,7 @@
 import { ChevronRight, Cpu, MemoryStick, Package } from 'lucide-react'
 import { Button } from '@/components/shadcn/button'
 import { formatDate } from '../../../api/client'
-import { formatPercent } from '../../../i18n/dateLocale.js'
+import { dateLocale, formatPercent } from '../../../i18n/dateLocale.js'
 import { ProgressBar } from '../../ui/Progress.jsx'
 import MiniChart from '../MiniChart'
 import ToneBadge from '../ToneBadge.jsx'
@@ -71,6 +71,10 @@ export default function SystemSection({ t, health, metrics, metricsPod, metricsE
             {typeof health?.audit_fallback_pending === 'number' && (
               <AuditFallbackRow t={t} pending={health.audit_fallback_pending} pod={health.audit_fallback_pending_pod || servedPod} />
             )}
+            {/* Kuantum geçişi F3: gömülü Chrome Root Store kataloğu (sürüm + tarih); 90 günden eskiyse uyarı. Eski sunucu → satır yok. */}
+            {health?.pqc_catalog && typeof health.pqc_catalog === 'object' && (
+              <PqcCatalogRow t={t} catalog={health.pqc_catalog} />
+            )}
           </KvList>
         </SysCard>
 
@@ -112,6 +116,37 @@ export default function SystemSection({ t, health, metrics, metricsPod, metricsE
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * Chrome Root Store kataloğu satırı (kuantum geçişi F3): sürüm + alınma tarihi; `stale === true` → uyarı rozeti ve
+ * yenileme betiği adı. Tazelik bilinmiyorsa (alan yok) yalnız künye — asla yeşil "taze" rozeti yok.
+ */
+function catalogDay(iso) {
+  const d = new Date(`${iso}T00:00:00Z`)
+  return Number.isNaN(d.getTime()) ? '—'
+    : d.toLocaleDateString(dateLocale(), { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+}
+
+function PqcCatalogRow({ t, catalog }) {
+  const version = typeof catalog.version === 'number' ? catalog.version : null
+  const retrieved = typeof catalog.retrieved === 'string' ? catalog.retrieved : null
+  const stale = catalog.stale === true
+  return (
+    <>
+      <dt>{t('health.pqcCatalog')}</dt>
+      <dd data-slot="pqc-catalog" data-stale={stale ? 'true' : catalog.stale === false ? 'false' : 'unknown'}
+        className="flex flex-wrap items-center gap-1.5 [overflow-wrap:anywhere]">
+        <span>{t('health.pqcCatalogValue', version ?? '—', retrieved ? catalogDay(retrieved) : '—')}</span>
+        {stale && (
+          <ToneBadge tone="warning" className="h-auto overflow-visible rounded-md font-semibold whitespace-normal">
+            {t('health.pqcCatalogStale', catalog.age_days ?? '—')}
+          </ToneBadge>
+        )}
+        {stale && <code className="font-mono text-xs text-muted-foreground">scripts/refresh-chrome-root-store.sh</code>}
+      </dd>
+    </>
   )
 }
 

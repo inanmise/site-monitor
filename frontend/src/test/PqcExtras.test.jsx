@@ -9,18 +9,20 @@ import { pressMenuTrigger } from './helpers/dropdownMenu.js'
  */
 const { withApiFallback } = await vi.hoisted(() => import('./apiMock.js'))
 vi.mock('../api/client', () => ({
-  api: withApiFallback({ pqc: { series: vi.fn() } }),
+  api: withApiFallback({ pqc: { series: vi.fn(), cbom: vi.fn() } }),
   formatDate: (s) => s || 'N/A',
 }))
-const exportMock = vi.hoisted(() => ({ exportPqcXlsx: vi.fn(() => true), exportPqcPdf: vi.fn(async () => false) }))
+const exportMock = vi.hoisted(() => ({ exportPqcXlsx: vi.fn(() => true), exportPqcPdf: vi.fn(async () => false),
+  exportPqcPresentation: vi.fn(async () => true) }))
 vi.mock('../components/pqc/pqcExport.js', () => exportMock)
 import { api } from '../api/client'
-import { ExpiryCard, ExportMenu, TrendCard } from '../components/pqc/PqcExtras.jsx'
+import { CatalogNote, ExpiryCard, ExportMenu, TrendCard } from '../components/pqc/PqcExtras.jsx'
 
 describe('PqcExtras', () => {
   beforeEach(() => {
     api.pqc.series.mockReset()
-    exportMock.exportPqcXlsx.mockClear(); exportMock.exportPqcPdf.mockClear()
+    exportMock.exportPqcXlsx.mockClear(); exportMock.exportPqcPdf.mockClear(); exportMock.exportPqcPresentation.mockClear()
+    api.pqc.cbom.mockReset()
   })
 
   it('ExpiryCard: kural öncesi / sonrası / bilinmeyen ve ay çubukları; alan yoksa çizilmez; kritik yoksa boş', () => {
@@ -94,5 +96,53 @@ describe('PqcExtras', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'PDF' }))
     await waitFor(() => expect(exportMock.exportPqcPdf).toHaveBeenCalledTimes(1))
     expect(await screen.findByText(/export file couldn't be prepared/)).toBeInTheDocument()
+  })
+
+  it('F3 ExportMenu: yönetici sunumu modelle çağrılır; CBOM kapsamla indirilir; eski sunucu / sınır / kesik ayrı söylenir', async () => {
+    render(<ExportMenu data={pqcOverview()} scope="all" />)
+    const open = () => pressMenuTrigger(document.querySelector('[data-slot="pqp-export"]'))
+    open()
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Executive presentation/ }))
+    await waitFor(() => expect(exportMock.exportPqcPresentation).toHaveBeenCalledTimes(1))
+    const model = exportMock.exportPqcPresentation.mock.calls[0][0]
+    expect(model.critical).toBe(3)
+    expect(model.cas[0].name).toBe('Kurumsal Örnek Güvenli Sunucu Sertifika Otoritesi ECC 2023 – Uzun Ad')
+    expect(model.actions).toEqual(['renewCritical', 'enableKex', 'measureUnknown'])
+
+    api.pqc.cbom.mockResolvedValueOnce({ success: true, truncated: false, certificates: 40 })
+    open()
+    fireEvent.click(await screen.findByRole('menuitem', { name: /CBOM/ }))
+    await waitFor(() => expect(api.pqc.cbom).toHaveBeenCalledWith({ scope: 'all' }))
+    expect(await screen.findByText('CBOM downloaded: 40 certificates.')).toBeInTheDocument()
+
+    api.pqc.cbom.mockResolvedValueOnce({ success: false, status: 404, code: 'NOT_FOUND' })
+    open()
+    fireEvent.click(await screen.findByRole('menuitem', { name: /CBOM/ }))
+    expect(await screen.findByText(/does not support the CBOM export yet/)).toBeInTheDocument()
+
+    api.pqc.cbom.mockResolvedValueOnce({ success: true, truncated: true, certificates: 4998 })
+    open()
+    fireEvent.click(await screen.findByRole('menuitem', { name: /CBOM/ }))
+    expect(await screen.findByText(/component limit \(10,000\) was reached/)).toBeInTheDocument()
+
+    api.pqc.cbom.mockResolvedValueOnce({ success: false, status: 429, code: 'RATE_LIMITED', error: 'CBOM export limit reached: wait.' })
+    open()
+    fireEvent.click(await screen.findByRole('menuitem', { name: /CBOM/ }))
+    expect(await screen.findByText('CBOM export limit reached: wait.')).toBeInTheDocument()
+  })
+
+  it('F3 CatalogNote: taze → sönük künye, bayat → uyarı bandı + betik adı, alan yok → çizilmez, tazelik bilinmiyor → uyarı yok', () => {
+    const { rerender, container } = render(<CatalogNote catalog={{ version: 45, retrieved: '2026-12-11', age_days: 1, stale: false }} lang="en" />)
+    const n = () => container.querySelector('[data-slot="pqp-catalog"]')
+    expect(n()).toHaveAttribute('data-stale', 'false')
+    expect(n()).toHaveTextContent('version 45')
+    rerender(<CatalogNote catalog={{ version: 45, retrieved: '2026-12-11', age_days: 120, stale: true }} lang="en" />)
+    expect(n()).toHaveAttribute('data-stale', 'true')
+    expect(n()).toHaveTextContent('120 days ago')
+    expect(n()).toHaveTextContent('scripts/refresh-chrome-root-store.sh')
+    rerender(<CatalogNote catalog={{ version: 45, retrieved: '2026-12-11' }} lang="en" />)
+    expect(n()).toHaveAttribute('data-stale', 'unknown')
+    rerender(<CatalogNote catalog={undefined} lang="en" />)
+    expect(n()).toBeNull()
   })
 })

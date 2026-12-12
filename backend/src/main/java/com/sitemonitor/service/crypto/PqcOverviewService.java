@@ -66,6 +66,13 @@ public class PqcOverviewService {
         return m == null ? null : new LinkedHashMap<>(m);
     }
 
+    /**
+     * Sayfanın satırları (paket F3, CBOM): {@link #overview} ile AYNI liste ve kapsam (önbellekli DTO'lar, ek sorgu yok).
+     */
+    public List<CertificateDto> rows(List<Long> teamIds) {
+        return certService.getAllLatestForTeams(teamIds);
+    }
+
     /** Saf hesap (testler doğrudan çağırır). */
     public static Map<String, Object> build(List<CertificateDto> rows, Instant now) {
         List<CertificateDto> list = rows == null ? List.of() : rows;

@@ -106,6 +106,9 @@ public class SystemController {
         data.put("domain_expiry", extendedHealthService.getDomainExpirySourceStatus());
         // Gece temizliği kendi kendini izler: "N saattir çalışmadı" / hatalı politika sinyali.
         data.put("cleanup",   extendedHealthService.getCleanupStatus());
+        // Kuantum geçişi F3 (2026-12-12): gömülü Chrome Root Store kataloğunun künyesi ve tazeliği — yalnız sabitler, G/Ç yok
+        data.put("pqc_catalog", com.sitemonitor.service.crypto.ChromeRootStore.catalogStatus(
+                java.time.LocalDate.now(java.time.ZoneId.of("Europe/Istanbul"))));
         if (cacheBus != null) {
             try { data.put("cache_bus", cacheBus.status()); }
             catch (RuntimeException e) { data.put("cache_bus", Map.of("error", e.getClass().getSimpleName())); }
