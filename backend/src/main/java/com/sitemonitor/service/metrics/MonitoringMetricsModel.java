@@ -776,6 +776,7 @@ public final class MonitoringMetricsModel {
         if (teams == null) return;
         List<String> levels = com.sitemonitor.service.crypto.PqcReadiness.LEVELS;
         Map<Long, long[]> byTeam = new TreeMap<>();
+        Map<Long, long[]> hndl = new TreeMap<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (CertificateDto c : certs == null ? List.<CertificateDto>of() : certs) {
             if (c == null || c.getDomain() == null || Boolean.TRUE.equals(c.getPaused()) || !seen.add(c.getDomain())) continue;
@@ -783,13 +784,28 @@ public final class MonitoringMetricsModel {
             int idx = c.getPqcLevel() == null ? -1 : levels.indexOf(c.getPqcLevel());
             if (idx < 0) idx = levels.indexOf(com.sitemonitor.service.crypto.PqcReadiness.UNKNOWN);
             byTeam.computeIfAbsent(key, k -> new long[levels.size()])[idx]++;
+            // Paket G3: yüksek hassasiyet + kuantum dirençli anahtar değişimi yok = "şimdi topla, sonra çöz" riski
+            com.sitemonitor.service.crypto.PqcPriority.Result pr = com.sitemonitor.service.crypto.PqcPriority.of(
+                    levels.get(idx), c.getPqcReasons(), c.getDataSensitivity(), c.getTier());
+            long[] h = hndl.computeIfAbsent(key, k -> new long[1]);
+            if (Boolean.TRUE.equals(pr.hndl())) h[0]++;
         }
         for (Map.Entry<Long, long[]> e : byTeam.entrySet()) {
             Long id = e.getKey() == 0L ? null : e.getKey();
+            Map<String, Long> counts = new LinkedHashMap<>();
             for (int i = 0; i < levels.size(); i++) {
                 f.add(MonitoringMetricNames.PQC_CERTS, e.getValue()[i], "team", teams.name(id), "team_id", TeamDirectory.id(id),
                         "level", levels.get(i));
+                counts.put(levels.get(i), e.getValue()[i]);
             }
+            // Paket G3: takım hazırlık puanı (PqcTeamScore — sayfadakiyle aynı tanım); kararlı sertifika yoksa SERİ YOK
+            Integer score = com.sitemonitor.service.crypto.PqcTeamScore.of(counts).score();
+            if (score != null) {
+                f.add(MonitoringMetricNames.PQC_TEAM_SCORE, score, "team", teams.name(id), "team_id", TeamDirectory.id(id));
+            }
+            long[] h = hndl.get(e.getKey());
+            f.add(MonitoringMetricNames.PQC_HNDL_AT_RISK, h == null ? 0L : h[0], "team", teams.name(id),
+                    "team_id", TeamDirectory.id(id));
         }
         f.add(MonitoringMetricNames.PQC_DAYS_LEFT, Math.max(0L, daysLeft));
     }

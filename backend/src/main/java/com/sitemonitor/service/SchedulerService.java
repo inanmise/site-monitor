@@ -975,6 +975,7 @@ public class SchedulerService {
         // Platform (2026-09-22): IIS/OpenShift/Kubernetes/Linux/… + serbest ayrıntı; ddl-auto da ekler, açık patch proje geleneği
         patch("ALTER TABLE certificate_inventory ADD COLUMN platform VARCHAR(20)");
         patch("ALTER TABLE certificate_inventory ADD COLUMN platform_detail VARCHAR(160)");
+        patch("ALTER TABLE certificate_inventory ADD COLUMN data_sensitivity VARCHAR(16)");   // kuantum paket G3 (2026-12-12)
         // Elle yüklenen sertifika takibi (2026-10-06): kaynak kolonu (NULL = ağ kaydı, bugünkü davranış; 'MANUAL' = dosyadan)
         // + sürüm tablosunun indeksleri. Tablo ddl-auto ile kurulur; indeksler açık ve idempotent. Kayıt başına TEK geçerli
         // sürüm kısmi tekil indeksle korunur (yenileme eski satırı önce düşürür, sonra yenisini ekler).

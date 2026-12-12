@@ -70,6 +70,8 @@ export function exportInventoryCsv(items, teams, t, nocNames = {}) {
     // 7/24 izleme ekibi — içe aktarma bu iki başlığı `noc_notify` / `noc_groups`'a eşler (dışa aktar → düzelt → içe aktar)
     t('nocf.csvNotify'),
     t('nocf.csvGroups'),
+    // Veri hassasiyeti (kuantum paket G3) — içe aktarma etiketi de tanır (Genel / İç / Gizli / Çok gizli)
+    t('inv.formDataSensitivity'),
   ]
   const rows = items.map((it) => [
     it.domain,
@@ -92,6 +94,7 @@ export function exportInventoryCsv(items, teams, t, nocNames = {}) {
     it.updated_at ? formatDate(it.updated_at) : '',
     yn(!!it.noc_notify),
     nocGroupsCell(it.noc_group_ids, nocNames),
+    it.data_sensitivity ? t(`pqc.sens.${it.data_sensitivity}`) : '',
   ])
   const bom = '﻿' // UTF-8 BOM for Excel TR character support
   const csv = bom + [cols, ...rows]

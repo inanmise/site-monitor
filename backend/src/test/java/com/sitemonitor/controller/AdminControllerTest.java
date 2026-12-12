@@ -511,6 +511,39 @@ class AdminControllerTest {
     }
 
     @Test
+    @DisplayName("G3: data_sensitivity — anahtar yoksa saklanan korunur, Türkçe ad normalize, null temizler, tanınmayan 400")
+    void updateInventory_dataSensitivity() throws Exception {
+        when(inventoryRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        String base = "{\"group_name\":\"Grup A\",\"tags\":\"t1\",\"domain\":\"ds.example.com\",\"port\":443,\"active\":true";
+        CertificateInventory existing = inventory("ds.example.com");
+        existing.setId(1L);
+        existing.setTeamId(2L);
+        existing.setDataSensitivity("CONFIDENTIAL");
+        when(inventoryRepo.findById(1L)).thenReturn(Optional.of(existing));
+
+        mvc.perform(put("/api/admin/inventory/1").session(authSession())
+                        .contentType(MediaType.APPLICATION_JSON).content(base + "}"))
+                .andExpect(status().isOk());
+        assertThat(existing.getDataSensitivity()).as("anahtar yok → korunur").isEqualTo("CONFIDENTIAL");
+
+        mvc.perform(put("/api/admin/inventory/1").session(authSession())
+                        .contentType(MediaType.APPLICATION_JSON).content(base + ",\"data_sensitivity\":\"Çok gizli\"}"))
+                .andExpect(status().isOk());
+        assertThat(existing.getDataSensitivity()).isEqualTo("SECRET");
+
+        mvc.perform(put("/api/admin/inventory/1").session(authSession())
+                        .contentType(MediaType.APPLICATION_JSON).content(base + ",\"data_sensitivity\":\"ultra\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.field").value("data_sensitivity"));
+        assertThat(existing.getDataSensitivity()).isEqualTo("SECRET");
+
+        mvc.perform(put("/api/admin/inventory/1").session(authSession())
+                        .contentType(MediaType.APPLICATION_JSON).content(base + ",\"data_sensitivity\":null}"))
+                .andExpect(status().isOk());
+        assertThat(existing.getDataSensitivity()).isNull();
+    }
+
+    @Test
     @DisplayName("H paketi B2: expected_fingerprint ANAHTARI YOKSA saklanan korunur; boş / null temizler; yeni değer normalize")
     void updateInventory_expectedFingerprint_keyAbsentKeeps_nullClears_normalized() throws Exception {
         when(inventoryRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));

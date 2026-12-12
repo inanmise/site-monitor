@@ -111,7 +111,45 @@ public class PqcController {
         // Takım hazırlık hedefi (paket F2): canlı ayar, bellekte saklanmaz; hedef tarih kural günü
         data.put("team_target", teamTarget());
         data.put("team_target_date", com.sitemonitor.service.crypto.PqcOverviewService.DEADLINE.toString());
+        // Paket G3: takım sıralamasında 30 gün önceye göre değişim (yalnız bu yanıtın takım satırları — sızıntı yok)
+        data.put("team_baseline", teamBaseline(data.get("by_team")));
         return ResponseEntity.ok(Map.of("success", true, "data", data));
+    }
+
+    /**
+     * {@code team_baseline}: {@code status} {@code ok} | {@code none} (o tarihte görüntü yok) | {@code unavailable}
+     * (okunamadı — ekran "bilinmiyor" der, asla 0). {@code scores} yalnız {@code by_team} içindeki takımlar.
+     */
+    Map<String, Object> teamBaseline(Object byTeam) {
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        if (dailyService == null) {
+            out.put("status", "unavailable");
+            return out;
+        }
+        Map<String, Object> raw;
+        try {
+            raw = dailyService.teamScoresAgo();
+        } catch (RuntimeException e) {
+            log.warn("Kuantum takım karşılaştırması okunamadı: {}", e.getClass().getSimpleName());
+            out.put("status", "unavailable");
+            return out;
+        }
+        out.put("status", raw.get("status"));
+        out.put("day", raw.get("day"));
+        out.put("days_ago", raw.get("days_ago"));
+        Map<String, Object> scores = new java.util.LinkedHashMap<>();
+        @SuppressWarnings("unchecked") Map<String, Integer> all = raw.get("scores") instanceof Map<?, ?> m
+                ? (Map<String, Integer>) m : Map.of();
+        if (byTeam instanceof List<?> rows) {
+            for (Object o : rows) {
+                if (!(o instanceof Map<?, ?> row)) continue;
+                Object id = row.get("team_id");
+                String key = id == null ? "none" : String.valueOf(id);
+                if (all.containsKey(key)) scores.put(key, all.get(key));
+            }
+        }
+        out.put("scores", scores);
+        return out;
     }
 
     /**

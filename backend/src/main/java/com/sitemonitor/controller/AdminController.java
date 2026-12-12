@@ -194,7 +194,9 @@ public class AdminController {
         // INVENTORY taşımaz) — alan yalnız fark/anlık görüntüye girer, snapshot'tan geri YAZILMAZ (BO9 kapısı korunur).
         "teamId", "ugTeamId", "groupName", "deletedAt", "notificationGroupId", "nocNotify", "nocGroupIds",
         "svcMgmtContact", "appDevContact", "iisAdminContact", "wafAdminContact",
-        "timeoutSeconds", "checkIntervalHours"
+        "timeoutSeconds", "checkIntervalHours",
+        // Veri hassasiyeti (2026-12-12, kuantum paket G3): iş verisi, kuantum önceliğine girer
+        "dataSensitivity"
     };
     private final CertificateInventoryRepository inventoryRepo;
     private final com.sitemonitor.service.DerivedMonitorTeamSync derivedMonitorTeamSync;
@@ -658,6 +660,7 @@ public class AdminController {
         if (item.getActive() == null) item.setActive(true);
         item.setTlsMode(normalizeTlsMode(item.getTlsMode()));
         item.setCheckIntervalHours(normalizeInterval(item.getCheckIntervalHours()));
+        item.setDataSensitivity(normalizeDataSensitivity(item.getDataSensitivity()));
         // Bildirim grubu SAHIPLIK dogrulamasi — updateInventory ile AYNI kural. Olusturma yolunda
         // eksikti: baska takimin grup id'si ile kayit acilabiliyordu. Gonderim aninda ikinci bir
         // kapi daha var (NotificationGroupService yabanci grubu yok sayar) ama gecersiz deger yine
@@ -758,6 +761,10 @@ public class AdminController {
         final Long newUgTeamId = requireUgUnchangedOrCleared(session, existing.getUgTeamId(), item.getUgTeamId(),
                 existing.getDomain());
         item.setTlsMode(normalizeTlsMode(item.getTlsMode()));
+        // Veri hassasiyeti (kuantum paket G3): gövdede yoksa saklı değer korunur (eski form silmesin); geldiyse doğrulanır.
+        // Yönlendirme değil iş verisi — paylaşımla (EDIT) yazan da değiştirebilir.
+        item.setDataSensitivity(item.isDataSensitivitySupplied()
+                ? normalizeDataSensitivity(item.getDataSensitivity()) : existing.getDataSensitivity());
 
         // Build diff BEFORE applying changes
         String diffJson = buildInventoryDiff(existing, item, true);
@@ -865,6 +872,7 @@ public class AdminController {
         existing.setPlatformDetail(blankToNull(item.getPlatformDetail()));
         existing.setChangeDescription(item.getChangeDescription());
         existing.setTier(item.getTier());
+        existing.setDataSensitivity(item.getDataSensitivity());   // yukarıda normalize / korunmuş (setter tuzağı!)
         existing.setGroupName(monitoringGroupService.getOrCreate(existing.getTeamId(), "cert", item.getGroupName(), actor(session)));
         existing.setUpdatedAt(now());
         // "Son güncelleyen" künyesi (2026-10-22, hata avı ADMIN-4): updated_at "şimdi" olurken updated_by boş / eski kalıyordu
@@ -933,6 +941,7 @@ public class AdminController {
         fieldDiff(sb, "port",               o.getPort(),                 n.getPort() != null ? n.getPort() : 443);
         fieldDiff(sb, "active",             o.getActive(),               n.getActive() != null ? n.getActive() : true);
         fieldDiff(sb, "tier",               o.getTier(),                 n.getTier());
+        fieldDiff(sb, "dataSensitivity",    o.getDataSensitivity(),      n.getDataSensitivity());
         fieldDiff(sb, "description",        o.getDescription(),          n.getDescription());
         fieldDiff(sb, "owner",              o.getOwner(),                n.getOwner());
         fieldDiff(sb, "tags",               o.getTags(),                 n.getTags());
@@ -1037,6 +1046,18 @@ public class AdminController {
     static Integer normalizeInterval(Integer h) {
         if (h == null) return null;
         return java.util.Set.of(1, 6, 12, 24, 168).contains(h) ? h : null;
+    }
+
+    /** Veri hassasiyeti (kuantum paket G3): boş → null, kod / TR-EN etiket → kod; tanınmayan değer 400 alan {@code data_sensitivity}. */
+    static String normalizeDataSensitivity(String v) {
+        try {
+            return com.sitemonitor.model.DataSensitivity.normalize(v);
+        } catch (IllegalArgumentException e) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException(
+                    com.sitemonitor.model.DataSensitivity.FIELD,
+                    com.sitemonitor.util.Msg.t("Veri hassasiyeti Genel, İç, Gizli ya da Çok gizli olmalı.",
+                            "Data sensitivity must be Public, Internal, Confidential or Secret."));
+        }
     }
 
     private String normalizeTlsMode(String v) {

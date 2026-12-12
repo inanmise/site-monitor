@@ -118,6 +118,14 @@ public class PqcOverviewService {
         // UYGULANMAZ; kurum kendi PQC geçişini planlar. Bilgi amaçlı, ağ isteği yok, AYNI geçişte sayılır.
         Map<String, Map<String, Object>> privGroups = new LinkedHashMap<>();
         int privTotal = 0;
+        // Veri hassasiyeti ve "şimdi topla, sonra çöz" (paket G3): hassasiyet dağılımı EYLEM LİSTESİNDEKİ (kritik / risk /
+        // kısmi) sertifikalar üzerinden; belirtilmemiş ayrı sayılır (asla "düşük" değil). HNDL: anahtar değişimi / TLS 1.3
+        // nedeni olan ve hassasiyeti yüksek olanlar; nedeni olup hassasiyeti belirtilmemiş olanlar "bilinmiyor".
+        Map<String, Integer> sensCounts = new LinkedHashMap<>();
+        for (String k : com.sitemonitor.model.DataSensitivity.VALUES) sensCounts.put(k, 0);
+        sensCounts.put("UNKNOWN", 0);
+        int hndlAtRisk = 0, hndlUnknown = 0, hndlExposed = 0;
+        Map<CertificateDto, PqcPriority.Result> prio = new java.util.IdentityHashMap<>();
 
         for (CertificateDto c : list) {
             if (c == null) continue;
@@ -164,6 +172,13 @@ public class PqcOverviewService {
             });
             if (tr.get("team_name") == null && c.getTeamName() != null) tr.put("team_name", c.getTeamName());
             bump(tr, level);
+            PqcPriority.Result pr = PqcPriority.of(level, c.getPqcReasons(), c.getDataSensitivity(), c.getTier());
+            tr.putIfAbsent("hndl_at_risk", 0);
+            if (pr.exposed()) hndlExposed++;
+            if (Boolean.TRUE.equals(pr.hndl())) {
+                hndlAtRisk++;
+                tr.put("hndl_at_risk", (Integer) tr.get("hndl_at_risk") + 1);
+            } else if (pr.hndl() == null && pr.exposed()) hndlUnknown++;
             String tierKey = c.getTier() == null ? "-" : String.valueOf(c.getTier());
             Map<String, Object> tierRow = tiers.computeIfAbsent(tierKey, k -> {
                 Map<String, Object> m = new LinkedHashMap<>();
@@ -176,6 +191,10 @@ public class PqcOverviewService {
             if (PqcReadiness.CRITICAL.equals(level) || PqcReadiness.RISK.equals(level)
                     || PqcReadiness.PARTIAL.equals(level)) {
                 actionable.add(c);
+                prio.put(c, pr);
+                String sk = c.getDataSensitivity() != null && sensCounts.containsKey(c.getDataSensitivity())
+                        ? c.getDataSensitivity() : "UNKNOWN";
+                sensCounts.merge(sk, 1, Integer::sum);
             }
             if (PqcReadiness.CRITICAL.equals(level)) {
                 Instant na = parseInstant(c.getNotAfter());
@@ -195,32 +214,26 @@ public class PqcOverviewService {
                 .comparingInt((CertificateDto c) -> PqcReadiness.LEVELS.indexOf(c.getPqcLevel()))
                 .thenComparingInt(c -> c.getTier() == null ? 99 : c.getTier())
                 .thenComparing(c -> c.getDomain() == null ? "" : c.getDomain()));
+        Map<CertificateDto, Map<String, Object>> rowMaps = new java.util.IdentityHashMap<>();
+        java.util.function.Function<CertificateDto, Map<String, Object>> rowOf = c -> rowMaps.computeIfAbsent(c,
+                k -> topRow(k, prio.get(k), includePlans ? plans : null));
         List<Map<String, Object>> top = new ArrayList<>();
         for (CertificateDto c : actionable) {
             if (top.size() >= TOP_LIMIT) break;
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("domain", c.getDomain());
-            m.put("port", c.getPort());
-            m.put("level", c.getPqcLevel());
-            m.put("reasons", c.getPqcReasons() == null ? List.of() : c.getPqcReasons());
-            m.put("team_id", c.getTeamId());
-            m.put("team_name", c.getTeamName());
-            m.put("tier", c.getTier());
-            m.put("issuer_cn", c.getIssuerCn());
-            m.put("chrome_p256_ca_link", c.pqcCaLinkValue());
-            m.put("tls13_supported", c.pqcTls13Value());
-            m.put("pq_kex_group", c.pqcKexGroupValue());
-            m.put("days_remaining", c.getDaysRemaining());
-            m.put("not_after", c.getNotAfter());
-            if (includePlans && plans != null) {
-                String[] p = c.getDomain() == null ? null : plans.get(c.getDomain());
-                if (p != null && p[0] != null) {
-                    m.put("renewal_planned_at", p[0]);
-                    if (p[1] != null) m.put("renewal_planned_note", p[1]);
-                    m.put("plan_after_deadline", planAfterDeadline(c.getPqcLevel(), p[0]));
-                }
-            }
-            top.add(m);
+            top.add(rowOf.apply(c));
+        }
+        // Öncelik sırası (paket G3): puan ↓, seviye (kötüden), katman ↑ (katmansız sonda), alan adı ↑ — AYRI liste; kesim
+        // öncelik üzerinden yapılır (50 kritikten sonra gelen yüksek hassasiyetli bir RİSK satırı da listeye girer).
+        List<CertificateDto> byPriority = new ArrayList<>(actionable);
+        byPriority.sort(Comparator
+                .comparingInt((CertificateDto c) -> -priorityOf(prio.get(c)))
+                .thenComparingInt(c -> PqcReadiness.LEVELS.indexOf(c.getPqcLevel()))
+                .thenComparingInt(c -> c.getTier() == null ? 99 : c.getTier())
+                .thenComparing(c -> c.getDomain() == null ? "" : c.getDomain()));
+        List<Map<String, Object>> topByPriority = new ArrayList<>();
+        for (CertificateDto c : byPriority) {
+            if (topByPriority.size() >= TOP_LIMIT) break;
+            topByPriority.add(rowOf.apply(c));
         }
 
         List<Map<String, Object>> byTeam = new ArrayList<>(teams.values());
@@ -253,6 +266,14 @@ public class PqcOverviewService {
         out.put("top", top);
         out.put("top_total", actionable.size());
         out.put("top_truncated", actionable.size() > top.size());
+        // Öncelik (paket G3): aynı satır biçimi, öncelik sırasıyla; hassasiyet dağılımı ve HNDL sayaçları
+        out.put("top_by_priority", topByPriority);
+        out.put("sensitivity", sensCounts);
+        Map<String, Object> hndl = new LinkedHashMap<>();
+        hndl.put("at_risk", hndlAtRisk);
+        hndl.put("unknown_sensitivity", hndlUnknown);
+        hndl.put("exposed", hndlExposed);
+        out.put("hndl", hndl);
         Map<String, Object> expiry = new LinkedHashMap<>();
         expiry.put("before_deadline", critBefore);
         expiry.put("after_deadline", critAfter);
@@ -298,6 +319,42 @@ public class PqcOverviewService {
             }
         }
         return out;
+    }
+
+    /** Eylem listesi satırı ({@code top} ve {@code top_by_priority} aynı biçim). {@code plans} null = plan alanları yok. */
+    static Map<String, Object> topRow(CertificateDto c, PqcPriority.Result pr, Map<String, String[]> plans) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("domain", c.getDomain());
+        m.put("port", c.getPort());
+        m.put("level", c.getPqcLevel());
+        m.put("reasons", c.getPqcReasons() == null ? List.of() : c.getPqcReasons());
+        m.put("team_id", c.getTeamId());
+        m.put("team_name", c.getTeamName());
+        m.put("tier", c.getTier());
+        m.put("issuer_cn", c.getIssuerCn());
+        m.put("chrome_p256_ca_link", c.pqcCaLinkValue());
+        m.put("tls13_supported", c.pqcTls13Value());
+        m.put("pq_kex_group", c.pqcKexGroupValue());
+        m.put("days_remaining", c.getDaysRemaining());
+        m.put("not_after", c.getNotAfter());
+        // Paket G3: veri hassasiyeti (null = belirtilmemiş), öncelik puanı / bandı ve HNDL durumu (null = bilinmiyor)
+        m.put("data_sensitivity", c.getDataSensitivity());
+        m.put("priority", pr == null ? null : pr.priority());
+        m.put("priority_band", pr == null ? null : pr.band());
+        m.put("hndl", pr == null ? Boolean.FALSE : pr.hndl());
+        if (plans != null) {
+            String[] p = c.getDomain() == null ? null : plans.get(c.getDomain());
+            if (p != null && p[0] != null) {
+                m.put("renewal_planned_at", p[0]);
+                if (p[1] != null) m.put("renewal_planned_note", p[1]);
+                m.put("plan_after_deadline", planAfterDeadline(c.getPqcLevel(), p[0]));
+            }
+        }
+        return m;
+    }
+
+    private static int priorityOf(PqcPriority.Result r) {
+        return r == null || r.priority() == null ? -1 : r.priority();
     }
 
     /**

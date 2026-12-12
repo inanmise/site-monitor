@@ -405,6 +405,24 @@ class GrafanaDashboardGeneratorTest {
         assertThat(dash).containsKey("panels");
     }
 
+    @Test
+    @DisplayName("paket G3: takım kuantum puanı (hedef eşikli) ve HNDL tablosu kuantum panellerinin sonunda; hedef ayardan")
+    void pqcPriorityPanels() {
+        JsonNode d = tree(defaults());
+        assertThat(exprOf(d, "Takım kuantum hazırlık puanı")).startsWith("sort(max by (team) (sitemonitor_pqc_team_score{");
+        assertThat(exprOf(d, "HNDL riski taşıyan sertifikalar (takım)")).contains("sitemonitor_pqc_hndl_at_risk{").endsWith("> 0");
+        List<String> titles = contentPanels(d).stream().map(p -> p.get("title").asString()).toList();
+        assertThat(titles.indexOf("Takım kuantum hazırlık puanı")).isEqualTo(titles.indexOf("Takım başına kritik sertifika (kuantum)") + 1);
+        GrafanaDashboardOptions o = new GrafanaDashboardOptions("", "sitemonitor-overview", "", "", "now-24h", "1m", "tr",
+                GrafanaDashboardGenerator.SECTIONS, true, "", 10, "20.258.0", 99.9, 75);
+        String json = json(o);
+        assertThat(json).contains("hedef (75)");
+        assertThat(defaults().pqcTeamTarget()).isEqualTo(com.sitemonitor.service.crypto.PqcTeamScore.DEFAULT_TARGET);
+        JsonNode en = tree(opts("en", GrafanaDashboardGenerator.SECTIONS, true, "", ""));
+        assertThat(exprOf(en, "Team quantum readiness score")).contains("sitemonitor_pqc_team_score");
+        assertThat(GrafanaDashboardGenerator.DASHBOARD_REVISION).isGreaterThanOrEqualTo(24);
+    }
+
     /** Başlığa göre panelin ilk hedef ifadesi. */
     static String exprOf(JsonNode d, String title) {
         for (JsonNode p : contentPanels(d)) {

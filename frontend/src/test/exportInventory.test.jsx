@@ -113,7 +113,8 @@ describe('exportInventoryCsv', () => {
     expect(splitCsvLine(head)).toHaveLength(splitCsvLine(row).length)
     // Sabit sütunlar + bayraklar: sayı değişirse bu iddia da bilinçli güncellenmeli.
     // 19: +platform, +platform_detail (2026-09-22) · +7/24 bildirimi, +7/24 grupları (2026-09-27)
-    expect(splitCsvLine(head)).toHaveLength(19 + INVENTORY_FLAGS.length)
+    // 20: +veri hassasiyeti (2026-12-12, kuantum geçişi paket G3)
+    expect(splitCsvLine(head)).toHaveLength(20 + INVENTORY_FLAGS.length)
   })
 
   it('7/24 sütunları: bildirim evet/hayır, açık grup seçimi ADLARLA (bilinmeyen kimlik #id), varsayılan gruplar BOŞ', () => {

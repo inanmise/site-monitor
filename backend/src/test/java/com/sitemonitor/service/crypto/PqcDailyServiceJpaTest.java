@@ -115,4 +115,33 @@ class PqcDailyServiceJpaTest {
         svc.writeDailySnapshot(Instant.now());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pqc_daily WHERE snap_day = ?", Integer.class, old)).isZero();
     }
+    private void insert(String day, long key, int crit, int risk, int partial, int ready, int unknown) {
+        jdbc.update(PqcDailyService.SQL_INSERT, day, key, crit, risk, partial, ready, unknown, 0, "2026-01-01T00:00:00Z");
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("G3 takım karşılaştırması: 30 gün önceki en yakın görüntü (≤ 7 gün geride), takım puanları; görüntü yoksa none")
+    void teamScoresAgo() {
+        LocalDate today = LocalDate.now(ZoneId.of("Europe/Istanbul"));
+        assertThat(svc.teamScoresAgo()).containsEntry("status", "none").containsEntry("day", null);
+
+        PqcDailyService fresh = new PqcDailyService(jdbc, certService);   // bellek önbelleği yeni nesnede boş
+        String day = today.minusDays(33).toString();
+        insert(day, 0L, 1, 0, 0, 1, 0);
+        insert(day, 1L, 1, 0, 0, 1, 0);       // 100 × 4 / 8 = 50
+        insert(day, 2L, 0, 0, 0, 3, 2);       // 100
+        insert(day, -1L, 0, 0, 0, 0, 4);      // kararlı yok → null
+        insert(today.minusDays(10).toString(), 0L, 0, 0, 0, 9, 0);   // hedef günden YENİ — sayılmaz
+        insert(today.minusDays(10).toString(), 1L, 0, 0, 0, 9, 0);
+        Map<String, Object> m = fresh.teamScoresAgo();
+        assertThat(m).containsEntry("status", "ok").containsEntry("day", day).containsEntry("days_ago", 33L);
+        Map<String, Integer> scores = (Map<String, Integer>) m.get("scores");
+        assertThat(scores).containsEntry("1", 50).containsEntry("2", 100).containsEntry("none", null).doesNotContainKey("0");
+
+        // 7 günlük pencereden eski görüntü sayılmaz
+        jdbc.update("DELETE FROM pqc_daily");
+        insert(today.minusDays(40).toString(), 0L, 0, 0, 0, 1, 0);
+        assertThat(new PqcDailyService(jdbc, certService).teamScoresAgo()).containsEntry("status", "none");
+    }
 }

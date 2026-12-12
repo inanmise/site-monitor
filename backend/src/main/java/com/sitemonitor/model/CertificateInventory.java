@@ -245,6 +245,30 @@ public class CertificateInventory implements NocTarget {
     @Column(name = "tier")
     private Integer tier;
 
+    /**
+     * Veri hassasiyeti (2026-12-12, kuantum geçişi paket G3): {@link DataSensitivity} kodu ya da null (belirtilmemiş).
+     * Kuantum eylem listesinin önceliğine ve "şimdi topla, sonra çöz" rozetine girer; alarm / yönlendirme DEĞİLDİR.
+     * {@code noc_notify} deseni: gövdede ANAHTAR YOKSA güncelleme saklanan değeri korur (alanı bilmeyen eski form / toplu
+     * yol silmesin); boş / null gelirse temizler.
+     */
+    @Column(name = "data_sensitivity", length = 16)
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String dataSensitivity;
+
+    @Transient @com.fasterxml.jackson.annotation.JsonIgnore
+    private transient boolean dataSensitivitySupplied;
+
+    @com.fasterxml.jackson.annotation.JsonProperty("data_sensitivity")
+    public String dataSensitivityForJson() {
+        return dataSensitivity;
+    }
+
+    @com.fasterxml.jackson.annotation.JsonProperty("data_sensitivity")
+    public void dataSensitivityFromJson(String v) {
+        this.dataSensitivity = v;
+        this.dataSensitivitySupplied = true;
+    }
+
     private String createdAt;
     private String updatedAt;
 
