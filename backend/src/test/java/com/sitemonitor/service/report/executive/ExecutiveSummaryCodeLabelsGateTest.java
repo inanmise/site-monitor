@@ -40,6 +40,7 @@ class ExecutiveSummaryCodeLabelsGateTest {
         m.put("pqc_band", CryptoReadinessSection.BANDS);
         m.put("dq_rule", DataQualityRule.CODES);
         m.put("dq_band", Arrays.stream(DataQualityScore.Band.values()).map(Enum::name).toList());
+        m.put("pqc_level", com.sitemonitor.service.crypto.PqcReadiness.LEVELS);
         return m;
     }
 

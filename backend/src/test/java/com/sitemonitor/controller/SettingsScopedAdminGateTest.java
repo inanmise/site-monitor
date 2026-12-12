@@ -381,6 +381,22 @@ class SettingsScopedAdminGateTest {
     }
 
     @Test
+    @DisplayName("2026-12-12 (kuantum geçişi paket E): geri sayım / gerileme bildirim anahtarları GLOBAL_ONLY")
+    void pqcNoticeKeys_globalOnly() {
+        for (String key : java.util.List.of(
+                com.sitemonitor.service.crypto.PqcNoticeService.KEY_COUNTDOWN,
+                com.sitemonitor.service.crypto.PqcNoticeService.KEY_COUNTDOWN_DAYS,
+                com.sitemonitor.service.crypto.PqcNoticeService.KEY_REGRESSION)) {
+            AppSettingsCatalog.Setting s = AppSettingsCatalog.byKey(key);
+            assertThat(s).as("katalogda: " + key).isNotNull();
+            assertThat(s.group()).as(key).isEqualTo("pqc");
+            assertThat(AppSettingsCatalog.isGlobalOnly(key)).as("GLOBAL_ONLY: " + key).isTrue();
+        }
+        assertThat(AppSettingsCatalog.byKey(com.sitemonitor.service.crypto.PqcNoticeService.KEY_COUNTDOWN_DAYS).type())
+                .isEqualTo(AppSettingsCatalog.Type.CSV);
+    }
+
+    @Test
     @DisplayName("2026-10-31: veritabanı sorgu izlemesi kapasite / güvenlik sınırları, alarm aç/kapa, elle bekleme ve saatlik deneme sınırı GLOBAL_ONLY")
     void dbQueryLimits_globalOnly() {
         assertThat(AppSettingsCatalog.GLOBAL_ONLY).contains(

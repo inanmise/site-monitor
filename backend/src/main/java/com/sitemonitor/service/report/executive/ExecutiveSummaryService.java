@@ -67,7 +67,8 @@ public class ExecutiveSummaryService {
      * ek bağlamdır; ay onlar yüzünden ertelenmez.
      */
     public static final java.util.Set<String> OPTIONAL_SECTION_KEYS =
-            java.util.Set.of(OutageSection.KEY, DomainExpirationsSection.KEY, TrendSection.KEY, OnCallRoutineSection.KEY);
+            java.util.Set.of(OutageSection.KEY, DomainExpirationsSection.KEY, TrendSection.KEY, OnCallRoutineSection.KEY,
+                    PqcSection.KEY);
     /** Bellek kapasitesi: ay × kapsam (kurum + takımlar). */
     static final int MEMO_CAPACITY = 120;
 

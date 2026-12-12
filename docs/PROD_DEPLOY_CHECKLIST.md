@@ -747,6 +747,20 @@ bakımı yeniden sayar (yüzdeler önceki gibi). Nişan satırı kalır — yeni
 **Geri alma:** eski sürüm yeni tabloları (`oncall_routine_monthly_reports`, `oncall_routine_audit_reports`,
 `oncall_routine_report_settings`) okumaz, aylık rapor göndermez; içe aktarılmış revizyon 22 panelleri "veri yok" gösterir.
 
+### Kuantum geçişi paket E (geri sayım / gerileme bildirimleri, yönetici özeti, Grafana) — bir kerelik
+
+**Sonrası**
+- [ ] **Grafana panosu revizyon 23** (`GrafanaDashboardGenerator.DASHBOARD_REVISION`; sertifika bölümünün sonunda Chrome P-256
+      kuralına kalan gün ve takım × kuantum hazırlık seviyesi panelleri) — Ayarlar → Grafana panosu → JSON indir ve aynı UID
+      ile içe aktarın. Yeni seriler (`sitemonitor_pqc_certificates`, `sitemonitor_pqc_days_left`) yalnız belirteçli
+      `/metrics/sitemonitor` ucundadır.
+- [ ] **Bildirimler varsayılan AÇIK:** ilk saatlik turda (açılıştan ~8 dk sonra) kritik sertifikası olan takımlar yalnız EN YAKIN
+      geri sayım eşiğinin özetini alır (kural 15 Mart 2027; 90 / 60 / 30 / 14 / 7 gün). İlk tur seviyeleri yalnız kaydeder —
+      gerileme bildirimi ilk turdan sonraki değişimler içindir. İstenmiyorsa Ayarlar → Genel → Kuantum geçişi'nden kapatın.
+
+**Geri alma:** eski sürüm yeni tabloları (`pqc_countdown_notices`, `pqc_level_status`, `pqc_level_changes`) okumaz, bildirim
+göndermez; içe aktarılmış revizyon 23 kuantum panelleri "veri yok" gösterir.
+
 ### Kapsam ve sürüm
 - [ ] Dağıtılan şey **tag'lenmiş sürüm** (`git checkout v$VERSION`); çalışma ağacındaki commit'lenmemiş iş
       bu dağıtıma dahil değildir.

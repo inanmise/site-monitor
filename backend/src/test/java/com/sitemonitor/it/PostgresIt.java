@@ -312,7 +312,10 @@ public final class PostgresIt implements ExecutionCondition, BeforeAllCallback {
                 // (1 üye, eşik 3, sessiz süre geçmiş). Uygulamanın 45 sn sonraki süpürmesi onu taban / mühür kuralıyla
                 // kapatıp üyeyi ayırıyordu — test sırası geç düşünce stormStatus_onPostgres boş liste görüyordu.
                 "--site.monitor.storm.sweep-initial-delay-ms=86400000",
-                "--site.monitor.storm.sweep-ms=86400000"));
+                "--site.monitor.storm.sweep-ms=86400000",
+                // Kuantum geçişi bildirimleri (2026-12-12, paket E): uygulamanın 8 dk sonraki turu paylaşılan veritabanına
+                // seviye / bildirim satırı yazmasın.
+                "--site.monitor.pqc.notice-initial-delay-ms=86400000"));
         return a.toArray(String[]::new);
     }
 

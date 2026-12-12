@@ -55,7 +55,8 @@ public final class ExecFormat {
             "crypto_category", "cinv.cat.{0}",
             "pqc_band", "cinv.band.{0}",
             "dq_rule", "dq.rule.{0}.title",
-            "dq_band", "dq.band.{0}");
+            "dq_band", "dq.band.{0}",
+            "pqc_level", "pqc.level.{0}");
 
     /** {@link #CODE_LABEL_I18N} biçimlerinin Türkçesi, {@code <biçim>.<kod>} anahtarıyla. */
     public static final java.util.Map<String, String> CODE_LABELS_TR = java.util.Map.ofEntries(
@@ -118,7 +119,14 @@ public final class ExecFormat {
             java.util.Map.entry("dq_band.GOOD", "İyi"),
             java.util.Map.entry("dq_band.NEEDS_ATTENTION", "İyileştirilmeli"),
             java.util.Map.entry("dq_band.POOR", "Zayıf"),
-            java.util.Map.entry("dq_band.NO_DATA", "Puan yok"));
+            java.util.Map.entry("dq_band.NO_DATA", "Puan yok"),
+            // Kuantum geçişi hazırlık seviyesi (PqcReadiness, paket E)
+            java.util.Map.entry("pqc_level.CRITICAL", "Kritik — Chrome uyarısı gelecek"),
+            java.util.Map.entry("pqc_level.RISK", "Risk — kuantum sonrası anahtar değişimi yok"),
+            java.util.Map.entry("pqc_level.PARTIAL", "Kısmen hazır"),
+            java.util.Map.entry("pqc_level.READY", "Hazır"),
+            java.util.Map.entry("pqc_level.UNKNOWN", "Bilinmiyor — ölçüm eksik"),
+            java.util.Map.entry("pqc_level.NOT_APPLICABLE", "Uygulanmaz — yüklenen sertifika"));
 
     /** Kodun Türkçesi ({@link #CODE_LABELS_TR}); bilinmeyen kod olduğu gibi döner. */
     public static String codeLabel(String format, Object code) {
@@ -232,7 +240,7 @@ public final class ExecFormat {
                 case "monitor_type" -> "uptime".equals(String.valueOf(v)) ? "Durum İzleme"
                         : com.sitemonitor.service.MonitorTypeCatalog.label(String.valueOf(v));
                 case "renewal_class", "overdue_reason", "alert_level", "pm_status", "renewal_plan", "trend_source" -> ENUM_TR.getOrDefault(f + "." + v, String.valueOf(v));
-                case "tls_reason", "crypto_category", "pqc_band", "dq_rule", "dq_band" -> codeLabel(f, v);
+                case "tls_reason", "crypto_category", "pqc_band", "dq_rule", "dq_band", "pqc_level" -> codeLabel(f, v);
                 case "pct_change" -> v instanceof Number n ? pctChange(n.doubleValue()) : String.valueOf(v);
                 case "int" -> v instanceof Number n ? String.valueOf(Math.round(n.doubleValue())) : String.valueOf(v);
                 case "num" -> v instanceof Number n ? num(n.doubleValue(), 2) : String.valueOf(v);

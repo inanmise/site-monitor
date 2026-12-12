@@ -236,6 +236,20 @@ class AppSettingsServiceTest {
     }
 
     @Test
+    @DisplayName("Kuantum geçişi (paket E): geri sayım eşikleri virgüllü 1–365; bozuk değer 400 alan pqc_countdown_days")
+    void pqcCountdownDays_validated() {
+        String key = com.sitemonitor.service.crypto.PqcNoticeService.KEY_COUNTDOWN_DAYS;
+        for (String bad : new String[]{"0", "366", "90,abc", ",", "90;60"}) {
+            assertThatThrownBy(() -> service.save(values(key, bad), "admin"))
+                    .isInstanceOfSatisfying(com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException.class,
+                            e -> assertThat(e.getFields()).containsKey("pqc_countdown_days"));
+        }
+        assertThat(repo.findBySettingKey(key)).isEmpty();
+        service.save(values(key, "120, 30,7"), "admin");
+        assertThat(service.getString(key, "")).isEqualTo("120, 30,7");
+    }
+
+    @Test
     @DisplayName("Nabız izleme (2026-11-26): tam sayı ayarları aralık dışında 400 (alan = tam anahtar), sınır değerler kaydedilir")
     void heartbeatRanges() {
         record R(String key, int min, int max) {}

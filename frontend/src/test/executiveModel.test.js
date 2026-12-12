@@ -102,7 +102,7 @@ describe('executiveModel — yeni bölümler (TLS notu, kripto, veri kalitesi)',
     expect(segs[0].total).toBe(4)
     expect(distributionSegments(null, CRYPTO_CATEGORY_SEGMENTS)[0].total).toBe(0)
     expect(CRYPTO_CATEGORY_SEGMENTS.map((x) => x.key)).toEqual(['BROKEN', 'LEGACY', 'MODERN', 'PQC_READY', 'UNKNOWN'])
-    expect(Object.keys(CODE_LABEL_KEY)).toEqual(['tls_reason', 'crypto_category', 'pqc_band', 'dq_rule', 'dq_band'])
+    expect(Object.keys(CODE_LABEL_KEY)).toEqual(['tls_reason', 'crypto_category', 'pqc_band', 'dq_rule', 'dq_band', 'pqc_level'])
   })
 })
 
