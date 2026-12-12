@@ -136,6 +136,45 @@ for (const vp of VIEWPORTS) {
       await expect(page.locator('[data-slot="rm-card"][data-state="overdue"]')).toHaveCount(0)
     })
 
+    test('boş durum: ilk kullanımda tam genişlik ve ortalı; listeler varken liste kutusuyla hizalı, araç çubuğu yok', async ({ page }) => {
+      await page.clock.setFixedTime(new Date(RM_NOW))
+      await page.addInitScript(() => {
+        try { localStorage.setItem('site-monitor-lang', 'en'); sessionStorage.setItem('sm.gaps.prompted', 'admin') } catch { /* yok */ }
+      })
+      await mockApi(page, { prefs: PREFS })
+      const st = reminderState()
+      st.items.length = 0
+      const keptLists = st.lists.splice(0)
+      await mockReminders(page, { state: st })
+      await page.goto('/?tab=reminders')
+      // 1) ne hatırlatma ne liste: boş durum sayfa içeriğinin tam genişliğinde, başlığı ortada; araç çubuğu ve liste kutusu yok
+      const start = page.locator(`${PAGE} [data-slot="rm-empty-start"]`)
+      await expect(start).toBeVisible()
+      await expect(start).toContainText(tx('rm.empty'))
+      await expect(page.locator(`${PAGE} [data-slot="rm-toolbar"]`)).toHaveCount(0)
+      await expect(page.locator(`${PAGE} [data-slot="rm-lists"]`)).toHaveCount(0)
+      await expect(start.locator('[data-slot="rm-empty-list-new"]')).toBeVisible()
+      const box = await start.boundingBox()
+      const stats = await page.locator(`${PAGE} [data-slot="stat-item"]`).first().locator('xpath=ancestor::*[contains(@class,"rounded")][1]').boundingBox()
+      const pageBox = await page.locator(PAGE).boundingBox()
+      expect(Math.abs((box.x - pageBox.x) - ((pageBox.x + pageBox.width) - (box.x + box.width)))).toBeLessThanOrEqual(2)
+      const title = await start.locator('[data-slot="empty-title"]').boundingBox()
+      expect(Math.abs((title.x + title.width / 2) - (box.x + box.width / 2))).toBeLessThanOrEqual(2)
+      expect(stats).not.toBeNull()
+      await checkLayout(page, 'rm-empty-start', PAGE)
+      // 2) liste var, hatırlatma yok: liste kutusu kalır, araç çubuğu yok, boş durum liste kutusuyla aynı satırda başlar (geniş ekran)
+      st.lists.push(...keptLists)
+      await page.locator(`${PAGE} [data-slot="rm-refresh"], ${PAGE} button:has-text("${tx('rm.refresh')}")`).first().click()
+      const inList = page.locator(`${PAGE} [data-slot="rm-empty-lists"]`)
+      await expect(inList).toBeVisible()
+      await expect(page.locator(`${PAGE} [data-slot="rm-toolbar"]`)).toHaveCount(0)
+      const lists = await page.locator(`${PAGE} [data-slot="rm-lists"]`).boundingBox()
+      const emptyBox = await inList.boundingBox()
+      if (vp.width >= 1024) expect(Math.abs(emptyBox.y - lists.y)).toBeLessThanOrEqual(2)
+      await checkLayout(page, 'rm-empty-lists', PAGE)
+      await finish(page, `rm-empty-${vp.name}`)
+    })
+
     test('eski sunucu "bu sürümde yok" der', async ({ page }) => {
       test.setTimeout(90_000)
       await boot(page, { unsupported: true })
