@@ -35,13 +35,17 @@ import {
 
 const PqcBulkView = lazy(() => import('./bulk/PqcBulkView.jsx'))
 const PqcWatchView = lazy(() => import('./bulk/PqcWatchView.jsx'))
+// Paket G2: tedarikçi takibi ve eski istemci uyumluluğu ayrı (tembel) parçalar
+const PqcVendorsView = lazy(() => import('./vendors/PqcVendorsView.jsx'))
+const PqcCompatView = lazy(() => import('./compat/PqcCompatView.jsx'))
 // Yenileme planı penceresi ve takım eğilimi (paket F2) yalnız açılınca iner
 const RenewalPlanModal = lazy(() => import('../RenewalPlanModal.jsx'))
 const PqcTeamTrendDialog = lazy(() => import('./PqcTeamTrendDialog.jsx'))
 
 /**
  * Kuantum Geçişi sekmesi (paket D + B): görünüm anahtarı `pqp_view` = overview (analiz) | bulk (toplu tarama) |
- * watch (tedarikçi listesi). Toplu tarama ve tedarikçi listesi ayrı (tembel) parçalardır.
+ * watch (tedarikçi listesi) | vendors (tedarikçi takibi, paket G2) | compat (eski istemci uyumluluğu, paket G2). Görünümler
+ * ayrı (tembel) parçalardır.
  */
 export default function PqcPage({ writeTeams = null, canPlanRow = null }) {
   const t = useT()
@@ -61,7 +65,9 @@ export default function PqcPage({ writeTeams = null, canPlanRow = null }) {
     <Suspense fallback={<div data-slot="pqp-page">{switcher}{fallback}</div>}>
       {view === 'bulk'
         ? <PqcBulkView switcher={switcher} writeTeams={writeTeams} prefill={prefill} onPrefillUsed={() => setPrefill(null)} />
-        : <PqcWatchView switcher={switcher} writeTeams={writeTeams} onScanNow={(text) => { setPrefill(text); setView('bulk') }} />}
+        : view === 'vendors' ? <PqcVendorsView switcher={switcher} />
+          : view === 'compat' ? <PqcCompatView switcher={switcher} />
+            : <PqcWatchView switcher={switcher} writeTeams={writeTeams} onScanNow={(text) => { setPrefill(text); setView('bulk') }} />}
     </Suspense>
   )
 }

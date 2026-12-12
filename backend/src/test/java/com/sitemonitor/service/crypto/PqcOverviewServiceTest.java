@@ -267,4 +267,32 @@ class PqcOverviewServiceTest {
         c.setIssuerCn(" Named CA ");
         assertThat(PqcOverviewService.issuingCaName(c)).isEqualTo("Named CA");
     }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("büyük ClientHello özeti (G2): ok / failed / not_asked sayımı, yüklenen sertifika yok, düşen yollar alan adı sırasıyla ve tavanlı")
+    void helloCompatSummary() {
+        List<CertificateDto> rows = new ArrayList<>();
+        for (int i = 0; i < PqcOverviewService.HELLO_FAILED_LIMIT + 3; i++) {
+            CertificateDto c = row(String.format("f%02d.example.com", 30 - i), "RISK", List.of(), 1L, "Alfa", 1, true, null, "OK", null);
+            c.setPqHelloCompat("failed");
+            rows.add(c);
+        }
+        CertificateDto ok = row("ok.example.com", "READY", List.of(), 1L, "Alfa", 1, true, "X25519MLKEM768", "OK", null);
+        ok.setPqHelloCompat("ok");
+        rows.add(ok);
+        rows.add(row("eski.example.com", "RISK", List.of(), 1L, "Alfa", 1, true, null, "OK", null));
+        CertificateDto upload = row("yuklenen", "NOT_APPLICABLE", List.of(), 1L, "Alfa", 1, null, null, null, null);
+        upload.setPqHelloCompat("failed");
+        rows.add(upload);
+        Map<String, Object> h = (Map<String, Object>) PqcOverviewService.build(rows, Instant.parse("2026-12-11T10:00:00Z"))
+                .get("hello_compat");
+        assertThat(h).containsEntry("ok", 1).containsEntry("failed", PqcOverviewService.HELLO_FAILED_LIMIT + 3)
+                .containsEntry("unknown", 0).containsEntry("not_asked", 1)
+                .containsEntry("failed_more", 3);
+        List<Map<String, Object>> failed = (List<Map<String, Object>>) h.get("failed_domains");
+        assertThat(failed).hasSize(PqcOverviewService.HELLO_FAILED_LIMIT);
+        assertThat(failed.get(0)).containsEntry("domain", "f08.example.com").containsEntry("team_name", "Alfa");
+        assertThat(failed).extracting(m -> m.get("domain")).doesNotContain("yuklenen");
+    }
 }

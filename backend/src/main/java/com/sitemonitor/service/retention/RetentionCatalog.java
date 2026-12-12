@@ -802,6 +802,11 @@ public final class RetentionCatalog {
                 DataClass.OPERATIONAL,
                 "Tedarikçi günlük ölçümleri: ana bilgisayarı silinmiş satır burada temizlenir. Yaşlı satırları (400 günden eski) "
                 + "PqcWatchScanJob her turda siler (≤ 2000)."),
+        orphan("pqc-vendor-requests-orphan", "pqc_vendor_requests",
+                "NOT EXISTS (SELECT 1 FROM certificate_inventory i WHERE i.id = pqc_vendor_requests.inventory_id)",
+                DataClass.OPERATIONAL,
+                "Kuantum tedarikçi takibi (2026-12-12, paket G2): envanter kaydı silinmiş talep satırı. Kalıcı silme satırı aynı "
+                + "işlemde siler; bu kural yalnız yarıda kalan / eski sürüm silmelerinin yedeği."),
         info("spring-session", "spring_session", Mode.EXTERNAL, DataClass.PERSONAL,
                 "Spring Session JDBC deposu — Spring'in kendi dakikalık cleanup job'ı süresi dolan oturumları siler "
                 + "(spring.session.timeout=24h). Bu uygulama dokunmaz."),

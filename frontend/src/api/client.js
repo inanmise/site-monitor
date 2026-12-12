@@ -1334,6 +1334,11 @@ export const api = {
     weekly: (opts = {}) => request('/pqc/weekly', { withStatus: true, timeoutMs: 20000, ...opts }),
     weeklySave: (teamId, body) =>
       request(`/pqc/weekly/${encodeURIComponent(teamId)}`, { method: 'PUT', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: 20000 }),
+    // Paket G2 (2026-12-12): tedarikçi / dış taraf takibi. Eski pod 404 / 405 döner (görünüm "bu sürümde yok" der).
+    vendorList: ({ scope = 'mine' } = {}, opts = {}) =>
+      request(scope === 'all' ? '/pqc/vendors?scope=all' : '/pqc/vendors', { withStatus: true, timeoutMs: 20000, ...opts }),
+    vendorSave: (inventoryId, body) => request(`/pqc/vendors/${encodeURIComponent(inventoryId)}`,
+      { method: 'PUT', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: 20000 }),
   },
   cryptoInventory: {
     get: (fresh = false) => request(fresh === true ? '/crypto-inventory?fresh=1' : '/crypto-inventory'),
