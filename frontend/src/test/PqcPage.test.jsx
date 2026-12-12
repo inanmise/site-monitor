@@ -119,6 +119,18 @@ describe('PqcPage', () => {
     expect(document.querySelector('[data-slot="team-scope-switch"]')).toBeNull()
   })
 
+  it('pqp_tv=rank adres satırında kalır: takım puanı henüz gelmemiş yanıt anahtarı silmez', async () => {
+    window.history.replaceState(null, '', '/?tab=quantum&pqp_tv=rank')
+    const base = pqcOverview()
+    const unscored = { ...base, by_team: (base.by_team || []).map(({ score, score_decided, score_unknown, ...r }) => r) }
+    api.pqc.overview.mockResolvedValue({ success: true, data: unscored })
+    render(<PqcPage />)
+    await waitFor(() => expect(document.querySelector('[data-slot="pqp-page"]')).toHaveAttribute('data-state', 'ok'))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(new URL(window.location.href).searchParams.get('pqp_tv')).toBe('rank')
+    window.history.replaceState(null, '', '/')
+  })
+
   it('geç gelen eski yanıt yenisini ezmez', async () => {
     let resolveFirst
     api.pqc.overview.mockImplementationOnce(() => new Promise((r) => { resolveFirst = r }))

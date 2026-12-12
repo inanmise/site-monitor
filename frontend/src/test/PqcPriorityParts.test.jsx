@@ -74,6 +74,17 @@ describe('TeamRanking', () => {
     expect(document.querySelector('[data-slot="pqp-rank"]')).toHaveAttribute('data-baseline', 'ok')
   })
 
+  it('karşılaştırma günü okunur tarihle yazılır (TR / EN), ham ISO değil', () => {
+    const { unmount } = render(<TeamRanking t={t} lang="tr" target={90} name={name} renderScore={score}
+      data={data({ status: 'ok', day: '2026-11-12', scores: { 1: 40, 2: 92 } })} />)
+    expect(document.querySelector('[data-slot="pqp-rank-base"]')).toHaveTextContent('pqp.rank.baseDay(12 Kasım 2026)')
+    unmount()
+    render(<TeamRanking t={t} lang="en" target={90} name={name} renderScore={score}
+      data={data({ status: 'ok', day: '2026-11-12', scores: { 1: 40, 2: 92 } })} />)
+    expect(document.querySelector('[data-slot="pqp-rank-base"]')).toHaveTextContent('pqp.rank.baseDay(12 November 2026)')
+    expect(document.querySelector('[data-slot="pqp-rank-base"]').textContent).not.toMatch(/2026-11-12/)
+  })
+
   it('geçmiş okunamadı → "bilinmiyor", asla 0; süzgeçler', () => {
     render(<TeamRanking t={t} lang="tr" target={90} name={name} renderScore={score}
       data={data({ status: 'unavailable' })} />)

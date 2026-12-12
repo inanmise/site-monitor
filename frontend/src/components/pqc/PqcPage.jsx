@@ -582,9 +582,10 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
   const name = (r) => r.team_id == null ? t('pqp.teamNone') : (r.team_name || t('pqp.teamUnnamed'))
   // takım bağlantısı yalnız takımla süzer: tablodaki satır sayısı bu satırın Toplam'ına eşit (en kötü seviye önce sıralı)
   const link = (r) => onGo(allLink({ teamId: r.team_id, teamless: r.team_id == null, scope }))
-  // Takım sıralaması (paket G3): yalnız puan taşıyan sunucuda; görünüm URL'de (pqp_tv=rank)
+  // Takım sıralaması (paket G3): yalnız puan taşıyan sunucuda; görünüm URL'de (pqp_tv=rank). Anahtar kullanıcının SEÇİMİNİ
+  // izler: puanın henüz okunmadığı / gelmediği an (yükleme, puansız yanıt) onu silmez — yalnız "Seviyeler" seçimi siler
   const [tview, setTview] = useState(() => (readUrlParam('pqp_tv') === 'rank' ? 'rank' : 'levels'))
-  useUrlQuerySync({ pqp_tv: tview === 'rank' && scored ? 'rank' : null }, { debounceMs: 0 })
+  useUrlQuerySync({ pqp_tv: tview === 'rank' ? 'rank' : null }, { debounceMs: 0 })
   const ranking = scored && tview === 'rank'
   const scoreCell = (r) => <ScoreButton r={r} name={name(r)} target={target} lang={lang} t={t} onOpen={() => setTrend(r)} />
   return (

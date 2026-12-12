@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-12T13:59:53Z",
+  "generatedAt": "2026-12-12T14:57:27Z",
   "repo": "inanmise/site-monitor",
-  "count": 925,
+  "count": 926,
   "releases": [
+    {
+      "version": "20.263.2",
+      "tag": "v20.263.2",
+      "releasedAt": "2026-12-12T14:57:20Z",
+      "commit": "f6ab5927fdf0510d67fdef47c263cd382a95d1ee",
+      "prevVersion": "20.263.1",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "f6ab5927",
+          "subject": "kuantum takım sıralaması — okunur karşılaştırma tarihi, pqp_tv adres satırında kalır"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.263.1",
       "tag": "v20.263.1",
