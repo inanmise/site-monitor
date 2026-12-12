@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-12T12:03:14Z",
+  "generatedAt": "2026-12-12T13:59:53Z",
   "repo": "inanmise/site-monitor",
-  "count": 924,
+  "count": 925,
   "releases": [
+    {
+      "version": "20.263.1",
+      "tag": "v20.263.1",
+      "releasedAt": "2026-12-12T13:59:45Z",
+      "commit": "a5a5ed23d0232172aa10ee2a4c7943e12f1e76cd",
+      "prevVersion": "20.263.0",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "a5a5ed23",
+          "subject": "kuantum geçişi — Tedarikçi listesi adı Tedarikçi sunucuları oldu"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.263.0",
       "tag": "v20.263.0",
