@@ -56,3 +56,124 @@ export async function exportPqcPdf(sheets, t) {
   }
   return downloadBlob(exportFileName('quantum-transition', 'pdf'), doc.output('blob'))
 }
+
+/** Seviye çubuğu renkleri (PDF; ekrandaki PQC_BAR ile aynı anlam — bilinmeyen gri). */
+const LEVEL_RGB = {
+  CRITICAL: [220, 38, 38], RISK: [249, 115, 22], PARTIAL: [234, 179, 8],
+  READY: [22, 163, 74], UNKNOWN: [156, 163, 175], NOT_APPLICABLE: [209, 213, 219],
+}
+
+function presentationDate(iso, lang) {
+  if (typeof iso !== 'string') return '—'
+  const [y, m, d] = iso.split('-').map(Number)
+  if (!y || !m || !d) return '—'
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(lang === 'en' ? 'en-GB' : 'tr-TR',
+    { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+}
+
+/**
+ * Tek sayfalık yönetici sunumu (paket F3, 2026-12-12): A4 yatay, TEK sayfa — marka başlığı, kalan gün, hüküm, seviye
+ * çubuğu, en çok etkilenen 5 CA, en çok kritik sertifikası olan 5 takım, 3 önerilen eylem, katalog / üretim satırı.
+ * `model` = `pqcPageModel.presentationModel(data)`. Yalnız gömülü Roboto'nun glifleri (ok / ≥ yok). İndirme
+ * `downloadBlob` — başlamazsa `false`.
+ */
+export async function exportPqcPresentation(model, t, lang = 'tr') {
+  const { jsPDF } = await importWithDeadline(() => import('jspdf'))
+  const { default: autoTable } = await importWithDeadline(() => import('jspdf-autotable'))
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' })
+  await registerRobotoFont(doc)
+  const W = doc.internal.pageSize.getWidth()
+  const H = doc.internal.pageSize.getHeight()
+  const M = 36
+  const fmtN = (v) => (typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString(lang === 'en' ? 'en-GB' : 'tr-TR') : '—')
+  let y = M
+  doc.setFont('Roboto', 'bold')
+  y = await drawBrandHeader(doc, t('pqp.pres.title'), M, y, { logoSize: 30, titleSize: 16 })
+  doc.setFont('Roboto', 'normal').setFontSize(9).setTextColor(110)
+  doc.text(t(model.scope === 'all' ? 'pqp.pres.scopeAll' : 'pqp.pres.scopeMine') + ' · '
+    + t('pqp.x.pdfGenerated', formatDate(new Date().toISOString())), M, y)
+  y += 16
+
+  // Geri sayım kutusu (sol) + hüküm (sağ)
+  const boxW = 230
+  const days = model.days
+  doc.setDrawColor(200).setFillColor(248, 250, 252).roundedRect(M, y, boxW, 70, 6, 6, 'FD')
+  const urgent = days != null && days <= 30
+  doc.setFont('Roboto', 'bold').setFontSize(22).setTextColor(...(urgent ? [185, 28, 28] : [30, 30, 30]))
+  const daysText = days == null ? '—' : days > 0 ? t('pqp.daysLeft', fmtN(days)) : days === 0 ? t('pqp.today') : t('pqp.passed', fmtN(-days))
+  doc.text(daysText, M + 12, y + 32)
+  doc.setFont('Roboto', 'normal').setFontSize(9).setTextColor(90)
+  doc.text(doc.splitTextToSize(t('pqp.deadline', presentationDate(model.deadline, lang)), boxW - 24).slice(0, 2), M + 12, y + 50)
+  doc.setFontSize(11).setTextColor(30)
+  const verdictCount = model.verdict === 'risk' ? model.risk : model.critical
+  const vText = t(`pqp.verdict.${model.verdict}`, fmtN(verdictCount))
+  doc.text(doc.splitTextToSize(vText, W - 2 * M - boxW - 20).slice(0, 4), M + boxW + 20, y + 16)
+  y += 86
+
+  // Seviye çubuğu + açıklama
+  const total = model.levels.reduce((s, r) => s + (r.count || 0), 0)
+  const barW = W - 2 * M
+  doc.setFont('Roboto', 'bold').setFontSize(10).setTextColor(30)
+  doc.text(t('pqp.pres.levels', fmtN(model.total)), M, y)
+  y += 8
+  let x = M
+  if (total > 0) {
+    for (const r of model.levels) {
+      if (!r.count) continue
+      const w = Math.max(2, (r.count / total) * barW)
+      doc.setFillColor(...LEVEL_RGB[r.level]).rect(x, y, Math.min(w, M + barW - x), 12, 'F')
+      x += w
+    }
+  } else {
+    doc.setFillColor(229, 231, 235).rect(M, y, barW, 12, 'F')
+  }
+  y += 24
+  doc.setFont('Roboto', 'normal').setFontSize(8.5)
+  x = M
+  for (const r of model.levels) {
+    const label = `${t(`pqc.short.${r.level}`)} · ${fmtN(r.count)}`
+    doc.setFillColor(...LEVEL_RGB[r.level]).rect(x, y - 7, 8, 8, 'F')
+    doc.setTextColor(60).text(label, x + 12, y)
+    x += Math.max(90, doc.getTextWidth ? doc.getTextWidth(label) + 28 : 120)
+  }
+  y += 18
+
+  // İki tablo yan yana: CA'lar ve takımlar
+  const colW = (W - 2 * M - 20) / 2
+  const tableOpts = (left) => ({
+    startY: y, margin: { left, right: M }, tableWidth: colW, pageBreak: 'avoid',
+    styles: { font: 'Roboto', fontSize: 8.5, cellPadding: 3, overflow: 'linebreak' },
+    headStyles: { font: 'Roboto', fontStyle: 'bold', fillColor: [229, 231, 235], textColor: 30 },
+    columnStyles: { 1: { halign: 'right', cellWidth: 70 } },
+  })
+  const caBody = model.cas.length ? model.cas.map((c) => [c.name, fmtN(c.count)]) : [[t('pqp.pres.noCa'), '']]
+  autoTable(doc, { ...tableOpts(M), head: [[t('pqp.pres.caHead'), t('pqp.pres.countHead')]], body: caBody })
+  const caEnd = doc.lastAutoTable?.finalY ?? y
+  const teamBody = model.teams.length
+    ? model.teams.map((r) => [r.teamId == null ? t('pqp.teamNone') : (r.name || t('pqp.teamUnnamed')), fmtN(r.critical)])
+    : [[t('pqp.pres.noTeam'), '']]
+  autoTable(doc, { ...tableOpts(M + colW + 20), head: [[t('pqp.pres.teamHead'), t('pqp.pres.criticalHead')]], body: teamBody })
+  const teamEnd = doc.lastAutoTable?.finalY ?? y
+  y = Math.max(caEnd, teamEnd) + 18
+
+  // Önerilen eylemler (en çok 3)
+  doc.setFont('Roboto', 'bold').setFontSize(10).setTextColor(30)
+  doc.text(t('pqp.pres.actionsHead'), M, y)
+  y += 14
+  doc.setFont('Roboto', 'normal').setFontSize(9.5).setTextColor(40)
+  const counts = { renewCritical: model.critical, enableKex: model.risk, measureUnknown: model.unknown, reviewPartial: model.partial }
+  model.actions.forEach((a, i) => {
+    const lines = doc.splitTextToSize(`${i + 1}. ${t(`pqp.pres.act.${a}`, fmtN(counts[a]))}`, W - 2 * M).slice(0, 2)
+    doc.text(lines, M, y)
+    y += 12 * lines.length + 4
+  })
+
+  // Alt satır: katalog künyesi + yöntem notu (sayfanın dibinde, sayfa taşmaz)
+  const footY = Math.max(y + 8, H - M - 12)
+  doc.setFontSize(8).setTextColor(110)
+  const cat = model.catalog
+  const catText = cat && cat.version != null && cat.retrieved
+    ? t('pqp.pres.catalog', cat.version, presentationDate(cat.retrieved, lang)) : t('pqp.pres.catalogUnknown')
+  doc.text(doc.splitTextToSize(`${catText} ${t('pqp.pres.method')}`, W - 2 * M).slice(0, 2), M, Math.min(footY, H - M))
+  return downloadBlob(exportFileName('quantum-executive', 'pdf'), doc.output('blob'))
+}

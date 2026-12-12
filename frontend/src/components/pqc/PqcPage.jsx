@@ -19,7 +19,7 @@ import TeamScopeSwitch, { normalizeScope } from '../ui/TeamScopeSwitch.jsx'
 import PqcBadge from './PqcBadge.jsx'
 import PqcFixDialog from './PqcFixDialog.jsx'
 import { fixInputFromRow } from './pqcFixModel.js'
-import { ExpiryCard, ExportMenu, TrendCard } from './PqcExtras.jsx'
+import { CatalogNote, ExpiryCard, ExportMenu, TrendCard } from './PqcExtras.jsx'
 import { PQC_LEVELS, PQC_TONE } from './pqcModel.js'
 import {
   PQC_BAR, allLink, barSegments, countdownTone, levelCounts, num, pctOf, reasonCounts, verdict,
@@ -129,7 +129,7 @@ function PqcOverview({ switcher = null }) {
     <PageHeader icon={Atom} title={t('pqp.title')} description={t('pqp.desc')}
       actions={<>
         <TeamScopeSwitch value={scope} onChange={changeScope} visible={!!data?.visible_to_all} />
-        <ExportMenu data={state === 'ok' || state === 'stale' ? data : null} />
+        <ExportMenu data={state === 'ok' || state === 'stale' ? data : null} scope={scope} />
         <Button variant="outline" data-slot="pqp-refresh" aria-busy={refreshing || undefined}
           onClick={() => load({ fresh: true })}>
           <RefreshCw className={cn(refreshing && 'animate-spin motion-reduce:animate-none')} aria-hidden="true" />
@@ -175,6 +175,7 @@ function PqcOverview({ switcher = null }) {
         </div>
       )}
       <Hero data={data} verdict={v} lang={lang} t={t} />
+      <CatalogNote catalog={data.catalog} lang={lang} />
       <LevelTiles data={data} lang={lang} t={t} onGo={(level) => go(allLink({ level, scope }))} />
       {total === 0 ? (
         <StatusBlock tone="neutral" icon={Atom} title={t('pqp.emptyTitle')} description={t('pqp.emptyBody')} />

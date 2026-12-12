@@ -53,3 +53,25 @@ describe('SystemSection — denetim yedek dosyası', () => {
     expect(reasonText({ code: 'auditFallbackUnknown', args: [] }, tOf(EN))).toBe(EN['health.reasonAuditFallbackUnknown'])
   })
 })
+
+/** Kuantum geçişi F3 (2026-12-12): Chrome kök katalog tazeliği satırı — bayatsa uyarı + yenileme betiği, bilinmiyorsa iddia yok. */
+describe('SystemSection — Chrome kök katalog tazeliği', () => {
+  const cat = (c) => c.querySelector('[data-slot="pqc-catalog"]')
+  it('taze katalog: düz satır, rozet yok', () => {
+    const { container } = renderWith({ pqc_catalog: { version: 45, retrieved: '2026-12-11', age_days: 1, stale: false } })
+    expect(cat(container)).toHaveAttribute('data-stale', 'false')
+    expect(cat(container).querySelector('[data-tone]')).toBeNull()
+  })
+  it('bayat katalog: uyarı rozeti + betik adı', () => {
+    const { container } = renderWith({ pqc_catalog: { version: 45, retrieved: '2026-08-01', age_days: 133, stale: true } })
+    expect(cat(container)).toHaveAttribute('data-stale', 'true')
+    expect(cat(container).querySelector('[data-tone="warning"]')).toHaveTextContent('health.pqcCatalogStale:133')
+    expect(cat(container)).toHaveTextContent('scripts/refresh-chrome-root-store.sh')
+  })
+  it('bilinmeyen yaş: iddia yok; alan yoksa satır yok', () => {
+    const { container } = renderWith({ pqc_catalog: { version: 45, retrieved: null, age_days: null, stale: null } })
+    expect(cat(container)).toHaveAttribute('data-stale', 'unknown')
+    expect(cat(container).querySelector('[data-tone]')).toBeNull()
+    expect(cat(renderWith({}).container)).toBeNull()
+  })
+})

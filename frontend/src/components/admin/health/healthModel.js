@@ -194,6 +194,10 @@ export function deriveOverall({ health, httpMetrics, pushKpi, smtpPeriod = '7d',
   const afPod = h.audit_fallback_pending_pod || hp
   if (typeof afp === 'number' && afp > 0) add('warn', 'auditFallback', 'sys', [afp], afPod)
   else if (typeof afp === 'number' && afp < 0) add('warn', 'auditFallbackUnknown', 'sys', [], afPod)
+  // Kuantum geçişi F3 (2026-12-12): gömülü Chrome Root Store kataloğu 90 günden eski — yalnız sunucu açıkça stale=true
+  // dediyse (alan yok / bilinmiyor → sebep yok; bilinmeyen "bayat" iddia edilmez, "taze" de sayılmaz).
+  const cat = h.pqc_catalog
+  if (cat && cat.stale === true) add('warn', 'pqcCatalogStale', 'sys', [cat.age_days ?? null, cat.version ?? null])
   for (const part of ['metrics', 'http', 'users']) if (loadErrors[part]) add('warn', 'loadPart', part === 'metrics' ? 'sys' : part, [part])
   // Sunucunun okuyamadığı alt yükler (2026-10-22, FE-8): kartları UIA-D5'ten beri "bilinmiyor" çiziliyor ama genel bant
   // "Tüm sistemler çalışıyor" diyordu — bilinmeyen asla yeşil değil; aynı "Veri alınamadı" sebebi, ilgili bölüme götürür.

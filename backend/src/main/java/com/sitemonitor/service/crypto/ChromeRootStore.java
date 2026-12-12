@@ -37,6 +37,11 @@ public final class ChromeRootStore {
 
     public static final int VERSION = 45;
     public static final String RETRIEVED = "2026-12-11";
+    /**
+     * Katalog tazeliği (2026-12-12, paket F3): gömülü liste bu kadar günden eskiyse Sistem Sağlığı uyarır — Chrome kök
+     * listesini yılda birkaç kez günceller; yenileme {@code scripts/refresh-chrome-root-store.sh} + yeni sürüm.
+     */
+    public static final int STALE_AFTER_DAYS = 90;
     static final String RESOURCE = "/crypto/chrome-root-store.pem";
     private static final int MAX_CERTS = 1_000;
 
@@ -69,6 +74,27 @@ public final class ChromeRootStore {
             if (instance == null) instance = new ChromeRootStore(load());
             return instance;
         }
+    }
+
+    /**
+     * Gömülü kataloğun künyesi ve tazeliği (paket F3) — yalnız sabitlerden, G/Ç yok (katalog dosyası okunmaz). Yaş
+     * {@code today} ile {@link #RETRIEVED} arasındaki gün; tarih okunamazsa {@code age_days} / {@code stale} null
+     * (bilinmeyen asla "taze" ya da "bayat" iddia edilmez).
+     */
+    public static Map<String, Object> catalogStatus(java.time.LocalDate today) {
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("version", VERSION);
+        m.put("retrieved", RETRIEVED);
+        m.put("stale_after_days", STALE_AFTER_DAYS);
+        Long age = null;
+        try {
+            if (today != null) age = java.time.temporal.ChronoUnit.DAYS.between(java.time.LocalDate.parse(RETRIEVED), today);
+        } catch (java.time.format.DateTimeParseException e) {
+            age = null;
+        }
+        m.put("age_days", age);
+        m.put("stale", age == null ? null : age > STALE_AFTER_DAYS);
+        return m;
     }
 
     /** Katalog okundu mu (en az bir kök)? Okunamadıysa kural "Chrome'a bağlı" kararını veremez. */

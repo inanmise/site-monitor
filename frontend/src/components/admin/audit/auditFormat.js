@@ -205,6 +205,7 @@ const SPECIAL = {
   PQC_WATCH_ADD: 'audit.ev.PQC_WATCH_ADD',
   PQC_WATCH_UPDATE: 'audit.ev.PQC_WATCH_UPDATE',
   PQC_WATCH_DELETE: 'audit.ev.PQC_WATCH_DELETE',
+  PQC_CBOM_EXPORT: 'audit.ev.PQC_CBOM_EXPORT',
   // Hatırlatmalar (2026-12-11) — "REMINDER" nesne sözlüğünde yok; her tür kendi etiketiyle
   REMINDER_CREATE: 'audit.ev.REMINDER_CREATE',
   REMINDER_UPDATE: 'audit.ev.REMINDER_UPDATE',

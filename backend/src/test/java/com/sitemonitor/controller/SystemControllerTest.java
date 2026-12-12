@@ -714,6 +714,18 @@ class SystemControllerTest {
     }
 
     @Test
+    @DisplayName("F3: sağlık yanıtı gömülü Chrome Root Store kataloğunun künyesini taşır (bellekten)")
+    void healthCarriesPqcCatalog() throws Exception {
+        mvc.perform(get("/api/admin/system").session(userSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.pqc_catalog.version").value(com.sitemonitor.service.crypto.ChromeRootStore.VERSION))
+                .andExpect(jsonPath("$.data.pqc_catalog.retrieved").value(com.sitemonitor.service.crypto.ChromeRootStore.RETRIEVED))
+                .andExpect(jsonPath("$.data.pqc_catalog.stale_after_days").value(com.sitemonitor.service.crypto.ChromeRootStore.STALE_AFTER_DAYS))
+                .andExpect(jsonPath("$.data.pqc_catalog.age_days").isNumber())
+                .andExpect(jsonPath("$.data.pqc_catalog.stale").isBoolean());
+    }
+
+    @Test
     @DisplayName("N1: bu pod'un önbellek yolu durumu sağlık yanıtında (bean varsa); okunamazsa error — yanıt düşmez")
     void healthCarriesCacheBusStatus() throws Exception {
         com.sitemonitor.service.cache.CacheBus bus = org.mockito.Mockito.mock(com.sitemonitor.service.cache.CacheBus.class);

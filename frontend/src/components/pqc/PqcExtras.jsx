@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarRange, Download, FileSpreadsheet, FileText, TrendingDown } from 'lucide-react'
+import { CalendarRange, Download, FileJson, FileSpreadsheet, FileText, Presentation, TrendingDown } from 'lucide-react'
 import { api } from '../../api/client'
-import { useT } from '../../i18n/index.jsx'
+import { useLanguage, useT } from '../../i18n/index.jsx'
 import { importWithDeadline } from '../../utils/importWithDeadline.js'
 import { clientFailure } from '../../utils/errorMessages.js'
 import { useToast } from '../ui/Toast.jsx'
 import SegmentedControl from '../ui/SegmentedControl.jsx'
 import { Button } from '@/components/shadcn/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/shadcn/card'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/shadcn/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/shadcn/dropdown-menu'
 import { Skeleton } from '@/components/shadcn/skeleton'
 import { Area, AreaChart, CartesianGrid, ChartContainer, ChartTooltip, ChartTooltipContent, XAxis, YAxis } from '@/components/shadcn/chart'
 import { cn } from '@/lib/utils'
-import { TREND_LEVELS, expiryCalendar, exportSheets, num, trendDelta, trendPoints } from './pqcPageModel.js'
+import {
+  TREND_LEVELS, catalogInfo, cbomOutcome, expiryCalendar, exportSheets, num, presentationModel, trendDelta, trendPoints,
+} from './pqcPageModel.js'
 
 /**
  * Kuantum Geçişi sayfası ek kartları (paket D2, 2026-12-11): kritik sertifikaların yenileme takvimi, günlük eğilim
@@ -180,17 +182,34 @@ export function TrendCard({ scope, lang }) {
 }
 
 /** Excel / PDF dışa aktarım menüsü — modül yalnız tıklamada iner; tarayıcı indirmeyi başlatamazsa hata söylenir. */
-export function ExportMenu({ data }) {
+export function ExportMenu({ data, scope = 'mine' }) {
   const t = useT()
+  const { lang } = useLanguage()
   const toast = useToast()
   const [busy, setBusy] = useState(null)
   const run = async (kind) => {
     if (busy) return
     setBusy(kind)
     try {
+      if (kind === 'cbom') {
+        // CBOM sunucuda üretilir (paket F3): sayılar sayfayla aynı liste + kapsam; eski pod 404 / 405 → "bu sürümde yok"
+        let res
+        try { res = await api.pqc.cbom({ scope }) } catch { res = { success: false, status: 0 } }
+        const o = cbomOutcome(res)
+        if (o === 'ok') toast.success(res.certificates != null ? t('pqp.x.cbomDone', res.certificates) : t('pqp.x.cbomDonePlain'))
+        else if (o === 'truncated') toast.info(t('pqp.x.cbomTruncated', res.certificates ?? '—'))
+        else if (o === 'unsupported') toast.info(t('pqp.x.cbomUnsupported'))
+        else if (o === 'download') toast.error(t('pqp.x.failed'))
+        else toast.error(res?.error || t('pqp.x.cbomFailed'), { details: res?.errorInfo })
+        return
+      }
       const mod = await importWithDeadline(() => import('./pqcExport.js'))
-      const sheets = exportSheets(data, t)
-      const ok = kind === 'xlsx' ? mod.exportPqcXlsx(sheets, t) : await mod.exportPqcPdf(sheets, t)
+      let ok
+      if (kind === 'presentation') ok = await mod.exportPqcPresentation(presentationModel(data), t, lang)
+      else {
+        const sheets = exportSheets(data, t)
+        ok = kind === 'xlsx' ? mod.exportPqcXlsx(sheets, t) : await mod.exportPqcPdf(sheets, t)
+      }
       if (ok === false) toast.error(t('pqp.x.failed'))
     } catch (e) {
       const f = clientFailure(e, { fallback: t('pqp.x.failed'), chunk: t('pqp.x.failed') })
@@ -210,7 +229,38 @@ export function ExportMenu({ data }) {
       <DropdownMenuContent align="end">
         <DropdownMenuItem data-format="xlsx" onSelect={() => run('xlsx')}><FileSpreadsheet aria-hidden="true" />{t('pqp.x.xlsx')}</DropdownMenuItem>
         <DropdownMenuItem data-format="pdf" onSelect={() => run('pdf')}><FileText aria-hidden="true" />{t('pqp.x.pdf')}</DropdownMenuItem>
+        <DropdownMenuItem data-format="presentation" onSelect={() => run('presentation')}><Presentation aria-hidden="true" />{t('pqp.x.presentation')}</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem data-format="cbom" onSelect={() => run('cbom')}><FileJson aria-hidden="true" />{t('pqp.x.cbom')}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+/**
+ * Gömülü Chrome Root Store kataloğunun künyesi (paket F3): sürüm + tarih sönük bilgi satırı; 90 günden eskiyse uyarı bandı
+ * (yenileme betiği adıyla). Alan yoksa (eski sunucu) çizilmez; tazelik bilinmiyorsa uyarı da "taze" de demez.
+ */
+export function CatalogNote({ catalog, lang }) {
+  const t = useT()
+  const c = catalogInfo(catalog)
+  if (!c) return null
+  const date = c.retrieved ? new Date(`${c.retrieved}T00:00:00Z`).toLocaleDateString(lang === 'en' ? 'en-GB' : 'tr-TR',
+    { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '—'
+  const version = c.version == null ? '—' : String(c.version)
+  if (c.stale === true) {
+    return (
+      <div role="status" data-slot="pqp-catalog" data-stale="true"
+        className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning [overflow-wrap:anywhere]">
+        {t('pqp.catalog.stale', version, date, c.ageDays ?? '—')}{' '}
+        <code className="rounded bg-muted px-1 font-mono text-xs text-foreground">scripts/refresh-chrome-root-store.sh</code>
+      </div>
+    )
+  }
+  return (
+    <p data-slot="pqp-catalog" data-stale={c.stale === false ? 'false' : 'unknown'}
+      className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+      {t('pqp.catalog.info', version, date)}
+    </p>
   )
 }

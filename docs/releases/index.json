@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-12T07:12:51Z",
+  "generatedAt": "2026-12-12T08:09:37Z",
   "repo": "inanmise/site-monitor",
-  "count": 918,
+  "count": 919,
   "releases": [
+    {
+      "version": "20.258.0",
+      "tag": "v20.258.0",
+      "releasedAt": "2026-12-12T08:09:28Z",
+      "commit": "b82a6358f4fda80dac4bb65f905e2cfdb9e94d16",
+      "prevVersion": "20.257.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "b82a6358",
+          "subject": "kuantum geçişi F3 — CBOM dışa aktarımı, yönetici sunumu PDF'i, kök katalog tazeliği"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.257.0",
       "tag": "v20.257.0",
