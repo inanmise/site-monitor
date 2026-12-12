@@ -22,11 +22,31 @@ function Count({ n, ink }) {
 }
 
 /**
+ * Tıklanabilir sayı (2026-12-12, kullanıcı isteği: "tablodaki rakamların üzerine tıklansın"): geçiş listesini o takım + o
+ * kategori / öncelik bandına süzer; aynı hücreye yeniden basmak süzgeci kaldırır. 0 düz metin kalır (listelenecek kayıt yok).
+ * Telefonda ve dokunmatikte gerçek 40 × 40 px hedef; masaüstünde (ince işaretçi, ≥ 640 px) satır yüksekliği değişmez.
+ */
+function CountButton({ n, ink, label, pressed, onClick, strong = false }) {
+  if (!(n > 0)) return <Count n={n ?? 0} ink={ink} />
+  return (
+    <Button type="button" variant="ghost" data-slot="cinv-team-cell" aria-pressed={pressed} aria-label={label} title={label}
+      onClick={onClick}
+      className={cn('h-auto rounded-sm px-1 py-0 font-semibold tabular-nums',
+        'underline decoration-dotted underline-offset-4 hover:decoration-solid',
+        'min-h-10 min-w-10 sm:min-h-0 sm:min-w-0 pointer-coarse:h-auto pointer-coarse:min-h-10 pointer-coarse:min-w-10',
+        pressed && 'bg-secondary decoration-solid', strong ? '' : ink)}>
+      {n}
+    </Button>
+  )
+}
+
+/**
  * Takım bazlı geçiş özeti (2026-10-10): takım başına kategori sayıları, P1/P2, en yüksek puan, en yakın geçiş tarihi.
- * "Listele" geçiş listesini o takıma süzer ve listeye kaydırır. Geniş kapta tablo, dar kapta kart. Takımsız kayıtlar
+ * "Listele" geçiş listesini o takıma süzer ve listeye kaydırır; bir sayıya basmak (toplam / kategori / P1 / P2) listeyi o
+ * takım + o kategori ya da banda süzer (`onPickCell`, hücre `cinv-team-cell`). Geniş kapta tablo, dar kapta kart. Takımsız kayıtlar
  * (yalnız global görünümde var) en sonda. Test kancaları: `data-slot="cinv-teams"`, satır `cinv-team-row` (`data-team`).
  */
-export default function CryptoTeamsCard({ teams, unowned, activeTeam, onPick }) {
+export default function CryptoTeamsCard({ teams, unowned, activeTeam, activeCategory = '', activeBand = '', onPick, onPickCell }) {
   const t = useT()
   const [measureRef, width] = useElementWidth()
   const tableMode = width === 0 || width >= TABLE_MIN_WIDTH
@@ -43,6 +63,14 @@ export default function CryptoTeamsCard({ teams, unowned, activeTeam, onPick }) 
         <ListFilter aria-hidden="true" />{t('cinv.teamShowShort')}
       </Button>
     )
+  }
+  /** Sayı hücresi: `extra` = {} (toplam) | { category } | { band }. `onPickCell` yoksa (eski kullanım) düz sayı. */
+  const cell = (r, n, ink, extra, labelKey, strong = false) => {
+    if (!onPickCell) return strong ? <span className="font-semibold tabular-nums">{n ?? 0}</span> : <Count n={n ?? 0} ink={ink} />
+    const name = r.team_name
+    const pressed = activeTeam === keyOf(r) && activeCategory === (extra.category || '') && activeBand === (extra.band || '')
+    return <CountButton n={n ?? 0} ink={ink} strong={strong} pressed={pressed} onClick={() => onPickCell(keyOf(r), extra)}
+      label={r._none ? t('cinv.cellShowNoTeam', labelKey, n ?? 0) : t('cinv.cellShow', name, labelKey, n ?? 0)} />
   }
   const teamCell = (r) => (r._none
     ? <span className="text-muted-foreground">{t('cinv.noTeam')}</span>
@@ -76,10 +104,10 @@ export default function CryptoTeamsCard({ teams, unowned, activeTeam, onPick }) 
               {rows.map((r) => (
                 <TableRow key={keyOf(r)} data-slot="cinv-team-row" data-team={keyOf(r)} data-state={activeTeam === keyOf(r) ? 'selected' : undefined}>
                   <TableCell className="whitespace-normal"><div className="max-w-56 min-w-0 [&_[data-slot=team-badge]]:max-w-full">{teamCell(r)}</div></TableCell>
-                  <TableCell className={NUM}>{r.total ?? 0}</TableCell>
-                  {CATEGORIES.map((c) => <TableCell key={c} className={NUM}><Count n={r.by_category?.[c] ?? 0} ink={CAT_INK[c]} /></TableCell>)}
-                  <TableCell className={NUM}><Count n={r.by_band?.P1 ?? 0} ink="text-destructive" /></TableCell>
-                  <TableCell className={NUM}><Count n={r.by_band?.P2 ?? 0} ink="text-amber-700 dark:text-amber-300" /></TableCell>
+                  <TableCell className={NUM}>{cell(r, r.total, '', {}, t('cinv.col.total'), true)}</TableCell>
+                  {CATEGORIES.map((c) => <TableCell key={c} className={NUM}>{cell(r, r.by_category?.[c], CAT_INK[c], { category: c }, t(`cinv.catShort.${c}`))}</TableCell>)}
+                  <TableCell className={NUM}>{cell(r, r.by_band?.P1, 'text-destructive', { band: 'P1' }, 'P1')}</TableCell>
+                  <TableCell className={NUM}>{cell(r, r.by_band?.P2, 'text-amber-700 dark:text-amber-300', { band: 'P2' }, 'P2')}</TableCell>
                   <TableCell className={cn(NUM, 'font-semibold')}>{r.top_score ?? 0}</TableCell>
                   <TableCell className="whitespace-nowrap">{r.next_migrate_by ? formatDateOnly(r.next_migrate_by) : '—'}</TableCell>
                   <TableCell className="text-right">{pickButton(r)}</TableCell>
@@ -97,14 +125,14 @@ export default function CryptoTeamsCard({ teams, unowned, activeTeam, onPick }) 
                   {pickButton(r)}
                 </div>
                 <dl className="m-0 mt-2 grid grid-cols-3 gap-x-3 gap-y-1.5 text-sm">
-                  <div className="flex flex-col"><dt className="text-xs text-muted-foreground">{t('cinv.col.total')}</dt><dd className="m-0 font-semibold tabular-nums">{r.total ?? 0}</dd></div>
+                  <div className="flex flex-col"><dt className="text-xs text-muted-foreground">{t('cinv.col.total')}</dt><dd className="m-0">{cell(r, r.total, '', {}, t('cinv.col.total'), true)}</dd></div>
                   {CATEGORIES.map((c) => (
                     <div key={c} className="flex min-w-0 flex-col">
-                      <dt className="truncate text-xs text-muted-foreground">{t(`cinv.catShort.${c}`)}</dt>
-                      <dd className="m-0"><Count n={r.by_category?.[c] ?? 0} ink={CAT_INK[c]} /></dd>
+                      <dt className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{t(`cinv.catShort.${c}`)}</dt>
+                      <dd className="m-0">{cell(r, r.by_category?.[c], CAT_INK[c], { category: c }, t(`cinv.catShort.${c}`))}</dd>
                     </div>
                   ))}
-                  <div className="flex flex-col"><dt className="text-xs text-muted-foreground">{t('cinv.band.P1')}</dt><dd className="m-0"><Count n={r.by_band?.P1 ?? 0} ink="text-destructive" /></dd></div>
+                  <div className="flex flex-col"><dt className="text-xs text-muted-foreground">{t('cinv.band.P1')}</dt><dd className="m-0">{cell(r, r.by_band?.P1, 'text-destructive', { band: 'P1' }, 'P1')}</dd></div>
                   <div className="flex flex-col"><dt className="text-xs text-muted-foreground">{t('cinv.col.topScore')}</dt><dd className="m-0 font-semibold tabular-nums">{r.top_score ?? 0}</dd></div>
                   <div className="col-span-2 flex flex-col"><dt className="text-xs text-muted-foreground">{t('cinv.col.nextMigrate')}</dt><dd className="m-0">{r.next_migrate_by ? formatDateOnly(r.next_migrate_by) : '—'}</dd></div>
                 </dl>

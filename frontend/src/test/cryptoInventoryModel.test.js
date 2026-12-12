@@ -61,7 +61,7 @@ describe('cryptoInventoryModel — süzme', () => {
     expect(isFiltered(f({ team: '2' }))).toBe(true)
   })
 
-  it('kalıntı ve yenileme penceresi (yalnız kuantuma açık, ≤ 90 gün)', () => {
+  it('kalıntı ve yenileme penceresi (yalnız kuantuma dayanıksız, ≤ 90 gün)', () => {
     expect(names(filterRows(ROWS, f({ remnant: true })))).toEqual(['a.example.com'])
     expect(names(filterRows(ROWS, f({ due: true })))).toEqual(['b.example.com'])   // keystore 5 gün ama pqc UNKNOWN; pqc 50 gün ama PQC
   })

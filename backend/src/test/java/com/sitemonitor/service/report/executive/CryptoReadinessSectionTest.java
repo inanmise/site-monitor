@@ -104,7 +104,7 @@ class CryptoReadinessSectionTest {
         assertThat(r.status()).isEqualTo(SectionResult.CRITICAL);
         assertThat(verdictCodes(r)).containsExactly("BROKEN", "QUANTUM", "LEGACY", "REMNANTS", "P1");
         assertThat(kpi(r, "broken").value()).isEqualTo(2);
-        // kuantuma açık: (2 + 5 + 3) / (13 − 2 bilinmeyen) = %90,9
+        // kuantuma dayanıksız: (2 + 5 + 3) / (13 − 2 bilinmeyen) = %90,9
         assertThat(kpi(r, "vulnerable_share").value()).isEqualTo(90.9);
         assertThat(kpi(r, "vulnerable_share").hintParams()).containsExactly(11, 10, 1);
         assertThat(kpi(r, "legacy").value()).isEqualTo(5);

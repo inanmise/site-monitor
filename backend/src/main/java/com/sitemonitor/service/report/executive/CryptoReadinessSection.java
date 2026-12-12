@@ -29,7 +29,7 @@ import static com.sitemonitor.service.report.executive.SectionResult.*;
  * sorgu); "kurum geneli" notu yerine takım kapsamı notu düşülür.
  *
  * <h2>Paylar</h2>
- * Paydalar anahtarı OKUNAN uç noktalardır: kuantuma açık payı = VULNERABLE / (toplam − PQC durumu bilinmeyen); 2030 altı
+ * Paydalar anahtarı OKUNAN uç noktalardır: kuantuma dayanıksız payı = VULNERABLE / (toplam − PQC durumu bilinmeyen); 2030 altı
  * payı = LEGACY / (toplam − kategorisi bilinmeyen). Veri olmayan kayıt payı sulandırmaz, ayrıca sayılır.
  *
  * <h2>Durum eşikleri</h2>
@@ -114,7 +114,7 @@ public class CryptoReadinessSection implements ExecutiveSummarySection {
                 b.verdict("NO_BROKEN", T_OK, "Bugün zayıf algoritma kullanan uç nokta yok.");
             }
             b.verdict("QUANTUM", T_NEUTRAL, "Anahtarı okunan " + knownPqc + " uç noktanın " + vulnerable
-                    + " tanesi kuantuma açık (RSA / ECC); PQC ya da hibrit: " + pqcReady + ".", knownPqc, vulnerable, pqcReady);
+                    + " tanesi kuantuma dayanıksız (RSA / ECC); PQC ya da hibrit: " + pqcReady + ".", knownPqc, vulnerable, pqcReady);
             if (legacy > 0) {
                 b.verdict("LEGACY", warn ? T_WARN : T_NEUTRAL, legacy + " uç nokta 2030 altı anahtar kullanıyor (RSA 2048–3071 "
                         + "/ DSA, pay " + ExecFormat.pct(legacyShare, 1) + "); " + legacyReissue
@@ -132,7 +132,7 @@ public class CryptoReadinessSection implements ExecutiveSummarySection {
         // ── Göstergeler ──
         b.kpi(new Kpi("broken", "Bugün zayıf", noData ? null : Integer.valueOf(broken), "int", noData ? T_NEUTRAL : broken > 0 ? T_BAD : T_OK,
                 "MD5/SHA-1 imza ya da kısa anahtar", List.of(), null, null, null));
-        b.kpi(new Kpi("vulnerable_share", "Kuantuma açık", vulnerableShare, "pct", T_NEUTRAL,
+        b.kpi(new Kpi("vulnerable_share", "Kuantuma dayanıksız", vulnerableShare, "pct", T_NEUTRAL,
                 knownPqc + " uç noktanın " + vulnerable + " tanesi · " + pqcReady + " PQC / hibrit",
                 List.of(knownPqc, vulnerable, pqcReady), null, null, null));
         b.kpi(new Kpi("legacy", "2030 altı", noData ? null : Integer.valueOf(legacy), "int",

@@ -99,6 +99,17 @@ export default function CryptoInventoryView() {
     if (!off) scrollToList()
   }
 
+  /**
+   * Takım tablosunda sayıya basma: takım + (kategori | bant) birlikte uygulanır, öbür boyut temizlenir (sayı o kesişimi
+   * sayar). Aynı hücreye yeniden basmak üçünü de kaldırır.
+   */
+  const pickTeamCell = (teamKey, extra) => {
+    const target = { team: teamKey, category: extra.category || '', band: extra.band || '' }
+    const same = filters.team === target.team && filters.category === target.category && filters.band === target.band
+    patch(same ? { team: DEFAULT_FILTERS.team, category: DEFAULT_FILTERS.category, band: DEFAULT_FILTERS.band } : target)
+    if (!same) scrollToList()
+  }
+
   async function runExport(kind) {
     if (!data || busy) return
     setBusy(kind)
@@ -213,7 +224,8 @@ export default function CryptoInventoryView() {
           </div>
 
           {/* ── Takım bazlı geçiş özeti ── */}
-          <CryptoTeamsCard teams={data?.teams} unowned={data?.unowned} activeTeam={filters.team} onPick={(id) => toggle('team', id)} />
+          <CryptoTeamsCard teams={data?.teams} unowned={data?.unowned} activeTeam={filters.team} activeCategory={filters.category}
+            activeBand={filters.band} onPick={(id) => toggle('team', id)} onPickCell={pickTeamCell} />
 
           {/* ── Geçiş listesi ── */}
           <div ref={listAnchor} data-slot="cinv-list-anchor" className={cn('min-w-0 scroll-mt-4')}>

@@ -52,9 +52,15 @@ export function isLogoutPending() {
   try { return !!store()?.getItem(PENDING_LOGOUT_KEY) } catch { return false }
 }
 
-/** İşareti bırakır; jetonu döner (yalnız aynı jetonla silinir — bkz. {@link clearLogoutPending}). */
-export function markLogoutPending(now = Date.now()) {
-  const token = `${now}-${Math.random().toString(36).slice(2, 10)}`
+/** Boşta çıkışın bekleyen işaretindeki son ek: yeniden deneme de "beni hatırla"yı SİLMEDEN çıkar (2026-12-12). */
+export const KEEP_REMEMBER_SUFFIX = '-k'
+
+/**
+ * İşareti bırakır; jetonu döner (yalnız aynı jetonla silinir — bkz. {@link clearLogoutPending}). `keepRemember`: boşta otomatik
+ * çıkış — sonraki denemeler de hatırlama çerezini korur ({@link pendingLogoutKeepsRemember}).
+ */
+export function markLogoutPending(now = Date.now(), { keepRemember = false } = {}) {
+  const token = `${now}-${Math.random().toString(36).slice(2, 10)}${keepRemember ? KEEP_REMEMBER_SUFFIX : ''}`
   try { store()?.setItem(PENDING_LOGOUT_KEY, token) } catch { /* depolama kapalı: işaret yok, temizlik yine yapıldı */ }
   return token
 }
@@ -66,6 +72,36 @@ export function clearLogoutPending(token = null) {
     if (!s) return
     if (token == null || s.getItem(PENDING_LOGOUT_KEY) === token) s.removeItem(PENDING_LOGOUT_KEY)
   } catch { /* yoksay */ }
+}
+
+/** Bekleyen çıkış boşta otomatik çıkıştan mı (hatırlama çerezi korunur)? İşaret yoksa false. */
+export function pendingLogoutKeepsRemember() {
+  const token = pendingLogoutToken()
+  return !!token && token.endsWith(KEEP_REMEMBER_SUFFIX)
+}
+
+/**
+ * Boşta çıkışın "beni hatırla korundu" işareti (2026-12-12): çıkan sekme, kişisel kayıtları (sahip anahtarı dahil) silmeden
+ * ÖNCE yazar. Öteki sekmeler sahip silinince bunu görür ve yoklama yapmadan yerel çıkış yapar — yoklama hatırlama çerezini
+ * kullanıp oturumu sessizce geri açardı. Değer yalnız zaman damgası; kısa ömürlü.
+ */
+export const IDLE_REMEMBER_KEY = 'sm.logout.idleRemember'
+export const IDLE_REMEMBER_TTL_MS = 60_000
+
+export function markIdleRemembered(now = Date.now()) {
+  try { store()?.setItem(IDLE_REMEMBER_KEY, String(now)) } catch { /* depolama kapalı: öteki sekmeler yoklamaya düşer */ }
+}
+
+/** İşaret son {@link IDLE_REMEMBER_TTL_MS} içinde mi yazıldı? Gelecek zamanlı (saat oynaması) ya da bozuk değer = hayır. */
+export function idleRememberedFresh(now = Date.now()) {
+  try {
+    const t = Number(store()?.getItem(IDLE_REMEMBER_KEY))
+    return Number.isFinite(t) && t > 0 && now - t >= 0 && now - t <= IDLE_REMEMBER_TTL_MS
+  } catch { return false }
+}
+
+export function clearIdleRemembered() {
+  try { store()?.removeItem(IDLE_REMEMBER_KEY) } catch { /* yoksay */ }
 }
 
 /** Mevcut jeton (yoksa null). */

@@ -143,7 +143,7 @@ export function teamOptions(rows) {
   return opts
 }
 
-/** PQC hazır payı (hibrit + PQC) ve kuantuma açık payı — yüzde, bir ondalık. */
+/** PQC hazır payı (hibrit + PQC) ve kuantuma dayanıksız payı — yüzde, bir ondalık. */
 export function readiness(summary) {
   const total = Number(summary?.total) || 0
   const by = summary?.by_pqc || {}

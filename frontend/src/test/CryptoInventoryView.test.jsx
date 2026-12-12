@@ -144,6 +144,43 @@ describe('CryptoInventoryView', () => {
     expect(window.location.search).not.toContain('ci_team=1')
   })
 
+  it('takım tablosunda sayıya basmak listeyi o takım + o sütuna süzer; aynı sayıya yeniden basmak kaldırır (2026-12-12)', async () => {
+    await mount()
+    const rowA = document.querySelector('[data-slot="cinv-team-row"][data-team="1"]')
+    const cells = [...rowA.querySelectorAll('[data-slot="cinv-team-cell"]')]
+    // Takım A: toplam 2, Bozuk 1, Modern 1, P1 1 → dört tıklanabilir sayı; 0'lar düz metin
+    expect(cells.map((c) => c.textContent)).toEqual(['2', '1', '1', '1'])
+    const modern = cells[2]
+    fireEvent.click(modern)
+    await waitFor(() => expect(listRows()).toEqual(['keystore-app']))
+    expect(modern.getAttribute('aria-pressed')).toBe('true')
+    await waitFor(() => expect(window.location.search).toContain('ci_cat=MODERN'))
+    expect(window.location.search).toContain('ci_team=1')
+    // P1 hücresi kategoriyi temizler, bandı uygular
+    fireEvent.click(cells[3])
+    await waitFor(() => expect(listRows()).toEqual(['odeme.example.com']))
+    await waitFor(() => expect(window.location.search).toContain('ci_band=P1'))
+    expect(window.location.search).not.toContain('ci_cat=')
+    // toplam = yalnız takım
+    fireEvent.click(cells[0])
+    await waitFor(() => expect(listRows()).toEqual(['odeme.example.com', 'keystore-app']))
+    // aynı hücre → süzgeç kalkar
+    fireEvent.click(cells[0])
+    await waitFor(() => expect(listRows()).toEqual(['odeme.example.com', 'portal.example.com', 'keystore-app']))
+    await waitFor(() => expect(window.location.search).not.toContain('ci_team='))
+    expect(cells[0].getAttribute('aria-label')).toBe(EN['cinv.cellShow'].replace('{0}', 'Takım A').replace('{1}', EN['cinv.col.total']).replace('{2}', '2'))
+  })
+
+  it('dar kapta (kart) da sayılar tıklanır', async () => {
+    width.value = 380
+    render(<CryptoInventoryView />)
+    await screen.findByTestId('crypto-inventory')
+    await waitFor(() => expect(document.querySelectorAll('[data-slot="cinv-card"]').length).toBe(3))
+    const card = document.querySelector('li[data-slot="cinv-team-row"][data-team="2"]')
+    fireEvent.click(card.querySelector('[data-slot="cinv-team-cell"]'))
+    await waitFor(() => expect(document.querySelectorAll('[data-slot="cinv-card"]').length).toBe(1))
+  })
+
   it('öncelik puanı dokununca bileşen dökümünü açar', async () => {
     await mount()
     const chip = document.querySelector('[data-slot="cinv-row"][data-domain="odeme.example.com"] [data-slot="cinv-priority"]')
