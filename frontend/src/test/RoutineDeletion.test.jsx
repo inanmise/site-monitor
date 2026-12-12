@@ -137,7 +137,7 @@ describe('sayfa bandı', () => {
     expect($('or-deleted-by').textContent).toBe(tr('or.del.bannerBy', MANAGER, '01.12.2026 10:30'))
     expect(screen.getByText(TR['or.del.bannerBody'])).toBeInTheDocument()
     const buttons = within($('or-deleted')).getAllByRole('button')
-    expect(buttons.map((b) => b.dataset.slot)).toEqual(['or-deleted-restore', 'or-deleted-fresh'])
+    expect(buttons.map((b) => b.dataset.slot)).toEqual(['or-deleted-restore', 'or-deleted-fresh', 'or-deleted-purge'])
     expect($('or-deleted-ask')).toBeNull()
   })
 
@@ -145,6 +145,7 @@ describe('sayfa bandı', () => {
     mount({ deleted: { ...DELETED, can_restore: false } })
     expect($('or-deleted-restore')).toBeNull()
     expect($('or-deleted-fresh')).toBeNull()
+    expect($('or-deleted-purge')).toBeNull()
     expect($('or-deleted-ask').textContent).toBe(TR['or.del.askManager'])
   })
 

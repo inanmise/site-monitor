@@ -858,6 +858,28 @@ public class OnCallRoutineController {
         return ok(res.data());
     }
 
+    /**
+     * Silinmiş rutini KALICI siler (2026-12-12): şablon, sürümler, ayarlar, günler, görevler, sorunlar + görseller, olaylar,
+     * devirler, devralmalar, bildirimler, "kişiye bildir" satırları, aylık rapor ayarı / kayıtları — hepsi; takım kalır.
+     * Gövde {@code {confirm_name}} = takımın adı (Türkçe katlamayla eşit; değilse 400 alan {@code confirm_name}). Yetki
+     * silmeyle aynı ({@link #canDeleteRoutine}); silinmemiş → 409 ROUTINE_NOT_DELETED. Tek denetim kaydı (satır sayıları).
+     */
+    @PostMapping("/teams/{teamId}/purge")
+    public ResponseEntity<Map<String, Object>> purgeRoutine(@PathVariable Long teamId,
+                                                            @RequestBody(required = false) Map<String, Object> body,
+                                                            HttpSession session, HttpServletRequest request) {
+        TeamCtx c = readable(teamId, session);
+        requireDelete(session, permissionService, c);
+        Object confirm = body == null ? null : body.get("confirm_name");
+        OnCallRoutineService.PurgeResult res = svc.purgeRoutine(c.teamId(), c.teamName(), confirm, actor(session));
+        Map<String, Object> det = new LinkedHashMap<>(res.audit());
+        det.put("team_id", c.teamId());
+        det.put("team_name", c.teamName());
+        auditService.recordAction(OnCallRoutineCodes.AUDIT_PURGE, session, request, "TEAM", String.valueOf(c.teamId()),
+                AuditDetail.ofMap(det));
+        return ok(res.data());
+    }
+
     @PutMapping("/teams/{teamId}/settings")
     public ResponseEntity<Map<String, Object>> saveSettings(@PathVariable Long teamId, @RequestBody Map<String, Object> body,
                                                             HttpSession session, HttpServletRequest request) {

@@ -536,6 +536,91 @@ class OnCallRoutineSoftDeleteTest {
         assertThat(rig.store.team(TEAM).enabled()).isTrue();
     }
 
+    // ── Kalıcı silme (2026-12-12) ────────────────────────────────────────────────────────────
+
+    /** Bir tablonun belirli takıma ait satır sayısı. */
+    int countFor(String table, Long team) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE team_id = ?", Integer.class, team);
+        return n == null ? 0 : n;
+    }
+
+    @Test
+    @DisplayName("kalıcı silme: yalnız silinmiş rutin; o takımın TÜM rutin satırları (rapor ayarı / kayıtları dahil) gider, "
+            + "başka takımın rutini ve denetim izi kayıt defteri kalır; sonra rutin sıfırdan kurulur")
+    void purgeRemovesEverythingOfThatTeamOnly() {
+        Long other = 8L;
+        rig.team(other, "Ağ Yönetimi", true);
+        try {
+            configureMonday();
+            rig.at(TUE_1000);
+            TeamCtx c = rig.ctx();
+            rig.svc.applyState(c, TUE, "d1", "DAY", "2026-11-24", "DONE", null, null, A, true);
+            rig.svc.createProblem(c, TUE, "d1", "DAY", "2026-11-24", "LOW", "Not var", false, A);
+            Long problemId = jdbc.queryForObject("SELECT MAX(id) FROM oncall_routine_problems WHERE team_id = ?", Long.class, TEAM);
+            Long shareId = rig.shares.insertShare(TEAM, "SHARE", "PROBLEM", problemId, null, "d1", "2026-11-24", "Not var", "LOW",
+                    null, null, null, null, A.id(), A.name(), "2026-11-24T07:01:00");
+            rig.shares.insertRecipient(shareId, TEAM, "SHARE", problemId, 11L, "Kişi B", false, "PENDING", null, null, "PENDING",
+                    null, "2026-11-24T07:01:00");
+            rig.shares.insertComment(problemId, TEAM, "Bakıyorum", A.id(), A.name(), "2026-11-24T07:02:00");
+            jdbc.update("INSERT INTO oncall_routine_report_settings (team_id, monthly_report, updated_by_name, updated_at) "
+                    + "VALUES (?, TRUE, 'Kişi A', '2026-11-24T07:00:00')", TEAM);
+            // Başka takımın rutini
+            rig.svc.saveTemplate(other, 0, OnCallRoutineTestRig.template(), "EDITOR", A);
+            rig.svc.applyState(rig.svc.ctx(other), TUE, "d1", "DAY", "2026-11-24", "DONE", null, null, A, true);
+            jdbc.update("INSERT INTO oncall_routine_report_settings (team_id, monthly_report, updated_by_name, updated_at) "
+                    + "VALUES (?, TRUE, 'Kişi A', '2026-11-24T07:00:00')", other);
+            int otherDays = countFor("oncall_routine_days", other);
+            int otherItems = countFor("oncall_routine_items", other);
+            assertThat(otherDays).isPositive();
+
+            // Silinmemiş rutin kalıcı silinmez
+            assertThatThrownBy(() -> rig.svc.purgeRoutine(TEAM, OnCallRoutineTestRig.TEAM_NAME, OnCallRoutineTestRig.TEAM_NAME, A))
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo("ROUTINE_NOT_DELETED"));
+            deleteAt(TUE_1000.plusSeconds(60));
+            // Yanlış ad: hiçbir şey silinmez
+            assertThatThrownBy(() -> rig.svc.purgeRoutine(TEAM, OnCallRoutineTestRig.TEAM_NAME, "Ödeme", A))
+                    .isInstanceOf(com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException.class);
+            assertThat(rig.store.team(TEAM)).isNotNull();
+            assertThat(countFor("oncall_routine_problems", TEAM)).isEqualTo(1);
+
+            rig.at(THU_0930);
+            OnCallRoutineService.PurgeResult r = rig.svc.purgeRoutine(TEAM, OnCallRoutineTestRig.TEAM_NAME, "ödeme sistemleri", B);
+            assertThat(r.data()).containsEntry("purged", true);
+            assertThat(r.audit()).containsEntry("rows_problems", 1).containsEntry("rows_teams", 1)
+                    .containsEntry("rows_report_settings", 1).containsKey("rows_total");
+            for (String t : OnCallRoutineStore.ROUTINE_TABLES) assertThat(countFor(t, TEAM)).as(t).isZero();
+            for (String t : OnCallRoutineStore.PURGE_EXTRA_TABLES) assertThat(countFor(t, TEAM)).as(t).isZero();
+            assertThat(rig.store.team(TEAM)).isNull();
+            // Başka takım dokunulmaz
+            assertThat(rig.store.team(other)).isNotNull();
+            assertThat(countFor("oncall_routine_days", other)).isEqualTo(otherDays);
+            assertThat(countFor("oncall_routine_items", other)).isEqualTo(otherItems);
+            assertThat(countFor("oncall_routine_report_settings", other)).isEqualTo(1);
+            // Rutin yok: ikinci kalıcı silme 409 ROUTINE_NOT_CONFIGURED; sıfırdan kurulur
+            assertThatThrownBy(() -> rig.svc.purgeRoutine(TEAM, OnCallRoutineTestRig.TEAM_NAME, OnCallRoutineTestRig.TEAM_NAME, A))
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo("ROUTINE_NOT_CONFIGURED"));
+            rig.saveTemplate(OnCallRoutineTestRig.template());
+            TeamRow fresh = rig.store.team(TEAM);
+            assertThat(fresh.deleted()).isFalse();
+            assertThat(fresh.templateVersion()).isEqualTo(1);
+            assertThat(fresh.deletedRanges()).isEmpty();
+        } finally {
+            for (String t : OnCallRoutineStore.PURGE_EXTRA_TABLES) jdbc.update("DELETE FROM " + t);
+        }
+    }
+
+    @Test
+    @DisplayName("kalıcı silme onayı: baş / son boşluk ve Türkçe büyük / küçük harf (İ / ı) önemsiz; boş, eksik ya da başka ad reddedilir")
+    void purgeNameRule() {
+        assertThat(OnCallRoutineService.purgeNameMatches("  ÖDEME SİSTEMLERİ ", "Ödeme Sistemleri")).isTrue();
+        assertThat(OnCallRoutineService.purgeNameMatches("istanbul", "İSTANBUL")).isTrue();
+        assertThat(OnCallRoutineService.purgeNameMatches("Ödeme", "Ödeme Sistemleri")).isFalse();
+        assertThat(OnCallRoutineService.purgeNameMatches("", "")).isFalse();
+        assertThat(OnCallRoutineService.purgeNameMatches(null, "Ödeme")).isFalse();
+        assertThat(OnCallRoutineService.purgeNameMatches(42, "42")).isFalse();
+        assertThat(OnCallRoutineService.purgeNameMatches("Odeme Sistemleri", "Ödeme Sistemleri")).isFalse();
+    }
+
     // ── Çok pod ──────────────────────────────────────────────────────────────────────────────
 
     <T> List<T> race(Supplier<T> body) throws Exception {

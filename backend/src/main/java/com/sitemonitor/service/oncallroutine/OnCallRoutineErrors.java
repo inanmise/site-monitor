@@ -61,6 +61,20 @@ public final class OnCallRoutineErrors {
                 "The team's on-call routine isn't deleted. To start fresh, delete the routine first or edit the template."));
     }
 
+    /** Kalıcı silme (2026-12-12) yalnız önce silinmiş (yumuşak) rutinde. */
+    public static CodedConflictException notDeletedForPurge() {
+        return new CodedConflictException("ROUTINE_NOT_DELETED", Msg.t(
+                "Takımın nöbet rutini silinmiş değil; kalıcı silmek için önce rutini Ayarlar bölümünden silin.",
+                "The team's on-call routine isn't deleted. To delete it permanently, first delete it from the Settings view."));
+    }
+
+    /** Kalıcı silme onayı: yazılan takım adı takımın adıyla eşleşmiyor. */
+    public static FieldValidationException purgeNameMismatch() {
+        return new FieldValidationException("confirm_name", Msg.t(
+                "Yazdığınız ad takımın adıyla eşleşmiyor. Kalıcı silmeyi onaylamak için takımın adını tam olarak yazın.",
+                "The name you typed doesn't match the team's name. Type the team's name exactly to confirm the permanent deletion."));
+    }
+
     public static CodedNotFoundException taskNotFound() {
         return new CodedNotFoundException("TASK_NOT_FOUND", Msg.t(
                 "Görev şablonda yok ya da etkin değil. Sayfayı yenileyip güncel listeden işaretleyin.",

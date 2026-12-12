@@ -696,6 +696,68 @@ class OnCallRoutineControllerTest {
         assertThat(rig.store.team(TEAM).deleted()).isFalse();
     }
 
+    static Map<String, Object> purgeBody(Object name) {
+        Map<String, Object> b = new HashMap<>();
+        b.put("confirm_name", name);
+        return b;
+    }
+
+    @Test
+    @DisplayName("kalıcı silme: silmeyle aynı kapı (üye / AUDIT 403, paylaşım / 7/24 404, modül kapalı 403); silinmemiş 409; "
+            + "yanlış ad 400 confirm_name; doğru ad (Türkçe katlama) siler, tek denetim; sonra rutin hiç yok ve yeniden kurulur")
+    void purgeMatrix() {
+        configure();
+        MockHttpServletRequest req = new MockHttpServletRequest();
+        // Silinmemiş rutin kalıcı silinmez
+        assertThatThrownBy(() -> ctrl.purgeRoutine(TEAM, purgeBody(OnCallRoutineTestRig.TEAM_NAME), global("ADMIN"), req))
+                .satisfies(e -> assertThat(anyCode(e)).isEqualTo("ROUTINE_NOT_DELETED"));
+        ctrl.deleteRoutine(TEAM, global("ADMIN"), req);
+        // Üye ve AUDIT 403; paylaşım ve 7/24 takımı görmez
+        assertThatThrownBy(() -> ctrl.purgeRoutine(TEAM, purgeBody(OnCallRoutineTestRig.TEAM_NAME), member(10, TEAM, "USER"), req))
+                .isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> ctrl.purgeRoutine(TEAM, purgeBody(OnCallRoutineTestRig.TEAM_NAME), global("AUDIT"), req))
+                .isInstanceOf(SecurityException.class);
+        MockHttpSession grant = member(41, 8L, "TEAM_ADMIN");
+        grant.setAttribute("grantViewTeamIds", List.of(TEAM));
+        grant.setAttribute("grantEditTeamIds", List.of(TEAM));
+        grant.setAttribute("grantDeleteTeamIds", List.of(TEAM));
+        assertThatThrownBy(() -> ctrl.purgeRoutine(TEAM, purgeBody(OnCallRoutineTestRig.TEAM_NAME), grant, req))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("TEAM_NOT_FOUND"));
+        MockHttpSession noc = member(42, 8L, "TEAM_ADMIN");
+        noc.setAttribute("nocOperator", true);
+        assertThatThrownBy(() -> ctrl.purgeRoutine(TEAM, purgeBody(OnCallRoutineTestRig.TEAM_NAME), noc, req))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("TEAM_NOT_FOUND"));
+        // Yanlış / boş / eksik ad → 400 confirm_name, hiçbir şey silinmez
+        for (Object bad : new Object[] {"Ödeme", "", null, 42}) {
+            assertThatThrownBy(() -> ctrl.purgeRoutine(TEAM, purgeBody(bad), scopedManager(), req))
+                    .isInstanceOf(FieldValidationException.class)
+                    .satisfies(e -> assertThat(((FieldValidationException) e).getFields()).containsKey("confirm_name"));
+        }
+        assertThatThrownBy(() -> ctrl.purgeRoutine(TEAM, null, scopedManager(), req))
+                .isInstanceOf(FieldValidationException.class);
+        assertThat(rig.store.team(TEAM)).isNotNull();
+        assertThat(auditCount(OnCallRoutineCodes.AUDIT_PURGE)).isZero();
+        // Modül kapalı → 403 (global admin bile)
+        AppSettingsService settings = mock(AppSettingsService.class);
+        when(settings.getString(eq(OnCallRoutineVisibility.KEY_TEAM_IDS), anyString())).thenReturn("8");
+        OnCallRoutineVisibility.setCurrent(new OnCallRoutineVisibility(settings));
+        assertThatThrownBy(() -> ctrl.purgeRoutine(TEAM, purgeBody(OnCallRoutineTestRig.TEAM_NAME), global("ADMIN"), req))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("ROUTINE_MODULE_HIDDEN"));
+        OnCallRoutineVisibility.setCurrent(null);
+        // Takım yöneticisi, büyük harf ve boşlukla yazılmış adla siler (İ / ı katlaması)
+        Map<String, Object> d = data(ctrl.purgeRoutine(TEAM, purgeBody("  ÖDEME SİSTEMLERİ "), member(12, TEAM, "TEAM_ADMIN"), req));
+        assertThat(d).containsEntry("purged", true).containsEntry("deleted", false);
+        assertThat(auditCount(OnCallRoutineCodes.AUDIT_PURGE)).isEqualTo(1);
+        assertThat(rig.store.team(TEAM)).isNull();
+        assertThat(data(ctrl.template(TEAM, scopedManager()))).containsEntry("configured", false).containsEntry("deleted", null);
+        // İkinci kalıcı silme: rutin yok → 409
+        assertThatThrownBy(() -> ctrl.purgeRoutine(TEAM, purgeBody(OnCallRoutineTestRig.TEAM_NAME), global("ADMIN"), req))
+                .satisfies(e -> assertThat(anyCode(e)).isEqualTo("ROUTINE_NOT_CONFIGURED"));
+        // Sıfırdan kurulur
+        data(ctrl.saveTemplate(TEAM, templateBody(0), scopedManager(), req));
+        assertThat(rig.store.team(TEAM).configured()).isTrue();
+    }
+
     @Test
     @DisplayName("hazır mesaj kalıplarını yalnız takım yöneticisi / genel yönetici değiştirir; üye aynı listeyle diğer ayarları kaydeder")
     void messageTemplatesManagerOnly() {

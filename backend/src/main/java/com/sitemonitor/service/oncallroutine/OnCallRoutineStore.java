@@ -1456,22 +1456,43 @@ public class OnCallRoutineStore {
     // Yaşam döngüsü
     // ═══════════════════════════════════════════════════════════════════════════════════════════
 
+    /**
+     * Takım rutininin tabloları, SİLME SIRASIYLA (görseller → sorunlar → … → takım satırı). Takım silme ve kalıcı silme
+     * (2026-12-12) aynı listeyi kullanır — yeni bir rutin tablosu buraya eklenir.
+     */
+    public static final List<String> ROUTINE_TABLES = List.of(
+            "oncall_routine_share_recipients", "oncall_routine_shares", "oncall_routine_problem_comments",
+            "oncall_routine_problem_images", "oncall_routine_problems", "oncall_routine_item_images", "oncall_routine_items",
+            "oncall_routine_events", "oncall_routine_notices", "oncall_routine_handovers", "oncall_routine_assignments",
+            "oncall_routine_days", "oncall_routine_template_versions", "oncall_routine_teams");
+
+    /**
+     * Kalıcı silmede (2026-12-12) ek olarak silinenler: aylık uyum raporu ayarı ve gönderim kayıtları — rutinin kendi
+     * verisi. Denetim izi PDF kayıt defteri ({@code oncall_routine_audit_reports}) KALIR: daha önce indirilmiş PDF'ler
+     * doğrulanabilmeli (yalnız rapor no, aralık, özet; içerik yok — kendi saklama kuralı temizler).
+     */
+    public static final List<String> PURGE_EXTRA_TABLES = List.of(
+            "oncall_routine_report_settings", "oncall_routine_monthly_reports");
+
     /** Takım silinince tüm rutin satırları (sıra: görseller → sorunlar → … → takım satırı). */
     public void deleteForTeam(Long teamId) {
-        jdbc.update("DELETE FROM oncall_routine_share_recipients WHERE team_id = ?", teamId);
-        jdbc.update("DELETE FROM oncall_routine_shares WHERE team_id = ?", teamId);
-        jdbc.update("DELETE FROM oncall_routine_problem_comments WHERE team_id = ?", teamId);
-        jdbc.update("DELETE FROM oncall_routine_problem_images WHERE team_id = ?", teamId);
-        jdbc.update("DELETE FROM oncall_routine_problems WHERE team_id = ?", teamId);
-        jdbc.update("DELETE FROM oncall_routine_item_images WHERE team_id = ?", teamId);
-        jdbc.update("DELETE FROM oncall_routine_items WHERE team_id = ?", teamId);
-        jdbc.update("DELETE FROM oncall_routine_events WHERE team_id = ?", teamId);
-        jdbc.update("DELETE FROM oncall_routine_notices WHERE team_id = ?", teamId);
-        jdbc.update("DELETE FROM oncall_routine_handovers WHERE team_id = ?", teamId);
-        jdbc.update("DELETE FROM oncall_routine_assignments WHERE team_id = ?", teamId);
-        jdbc.update("DELETE FROM oncall_routine_days WHERE team_id = ?", teamId);
-        jdbc.update("DELETE FROM oncall_routine_template_versions WHERE team_id = ?", teamId);
-        jdbc.update("DELETE FROM oncall_routine_teams WHERE team_id = ?", teamId);
+        for (String t : ROUTINE_TABLES) jdbc.update("DELETE FROM " + t + " WHERE team_id = ?", teamId);
+    }
+
+    /**
+     * Rutinin KALICI silinmesi (2026-12-12): {@link #ROUTINE_TABLES} + {@link #PURGE_EXTRA_TABLES}; takımın kendisine
+     * dokunulmaz. Çağıranın işleminde (takım satırı önce kilitlenmiş olmalı) koşar. Dönüş: kısa tablo adı → silinen satır
+     * sayısı (ekleme sırasıyla; denetim kaydı için — içerik değil).
+     */
+    public Map<String, Integer> purgeForTeam(Long teamId) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (String t : PURGE_EXTRA_TABLES) counts.put(shortTable(t), jdbc.update("DELETE FROM " + t + " WHERE team_id = ?", teamId));
+        for (String t : ROUTINE_TABLES) counts.put(shortTable(t), jdbc.update("DELETE FROM " + t + " WHERE team_id = ?", teamId));
+        return counts;
+    }
+
+    static String shortTable(String table) {
+        return table.startsWith("oncall_routine_") ? table.substring("oncall_routine_".length()) : table;
     }
 
     /** Takım silme etkisi: [configured, tasks_active, days, open_problems]. */
