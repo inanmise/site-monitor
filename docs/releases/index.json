@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-12T02:30:51Z",
+  "generatedAt": "2026-12-12T03:25:21Z",
   "repo": "inanmise/site-monitor",
-  "count": 915,
+  "count": 916,
   "releases": [
+    {
+      "version": "20.255.0",
+      "tag": "v20.255.0",
+      "releasedAt": "2026-12-12T03:25:15Z",
+      "commit": "9d20a3bb5066fcd149c585c6bc92ae374227df76",
+      "prevVersion": "20.254.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "9d20a3bb",
+          "subject": "kuantum geçişi paket B — toplu tarama, envantere ekleme, tedarikçi listesi"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.254.0",
       "tag": "v20.254.0",
