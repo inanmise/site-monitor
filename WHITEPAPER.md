@@ -1900,6 +1900,12 @@ Kuantum Geçişi ekranı (`?tab=quantum`, menüde Sertifikalar altında) iki sor
 | Katman ve takım | Katmana ve takıma göre seviye dağılımı; en çok kritik ve riskli sertifikası olan takım önce. Takım adı Tüm Sertifikalar'ı o takım ve en kötü seviyesi ile süzer |
 | Önce bunlar | Kritik, riskli ve kısmen hazır uçlar, en kötü seviye ve en kritik katman önce (en çok 50); alan adına basınca sertifika penceresi açılır |
 
+Sayfanın üstündeki görünüm anahtarı üç görünüm sunar: **Genel bakış** (yukarıdaki analiz), **Toplu tarama** ve **Tedarikçi listesi**.
+
+**Toplu tarama.** Envanterde olmayan ana bilgisayarları (tedarikçi, iş ortağı, yeni kurulan sistem) tek seferde ölçer. Kutuya her satıra bir ad ya da `ad:port` yapıştırın ya da `.txt` / `.csv` dosyası yükleyin (en çok 200 ana bilgisayar; yinelenen satırlar bir kez sayılır, geçersiz satırlar daha başlatmadan satır numarasıyla gösterilir). Her ana bilgisayar Sertifika Denetleyici'nin kullandığı ölçümle sunucuda ölçülür: TLS 1.3, kuantum sonrası anahtar değişimi, zincir ve Chrome P-256 kuralı; sonuçlar geldikçe listeye düşer. Bir tarama en çok 15 dakika, ana bilgisayar başına en çok 90 saniye sürer; süresinde bitmeyen ya da durdurulan taramada ölçülmeyen ana bilgisayarlar "Ölçülmedi" ve nedeniyle listelenir, hiçbiri hazır sayılmaz. Taramayı envanter düzenleme yetkisi olan kişiler başlatır (saatte en çok 10); taramalar yalnız başlatan kişiye görünür ve 30 gün sonra silinir. Sonuçlar seviyeye göre süzülür, CSV ya da Excel olarak indirilir; seçilen satırlar "Seçilenleri envantere ekle" ile seçtiğiniz takıma sertifika kaydı olarak eklenir (Envanter'deki ekleme kuralları geçerlidir, 7/24 bildirimi bir kez sorulur, her satırın sonucu ayrı yazılır).
+
+**Tedarikçi listesi.** Takımınızın bağımlı olduğu dış sistemleri (ödeme sağlayıcısı, kimlik doğrulama hizmeti gibi) listeye ekleyin; liste her gün bir kez ölçülür ve son 30 günün seviyesi şerit olarak, son değişim ("Kötüleşti: Hazır → Kritik") yanında görünür. Takım başına en çok 200 ana bilgisayar eklenir; listeyi takım üyeleri ve takımı yöneten yöneticiler görür, takımın envanterine yazabilenler düzenler. Liste bildirim göndermez ve alarm açmaz; "Toplu taramada şimdi ölç" bir ana bilgisayarı (ya da "Hepsini şimdi ölç" tüm listeyi) toplu tarama kutusuna taşır.
+
 ---
 
 ## 15. Operasyonel Prosedürler

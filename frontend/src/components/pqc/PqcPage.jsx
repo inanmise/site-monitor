@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { Atom, RefreshCw, ShieldAlert, CalendarClock, KeyRound, Link2, Layers, ListChecks, ArrowRight } from 'lucide-react'
 import { api } from '../../api/client'
 import { useLanguage, useT } from '../../i18n/index.jsx'
@@ -11,6 +11,9 @@ import { Skeleton } from '@/components/shadcn/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/shadcn/table'
 import { cn } from '@/lib/utils'
 import PageHeader from '../ui/PageHeader.jsx'
+import SegmentedControl from '../ui/SegmentedControl.jsx'
+import { readUrlParam, useUrlQuerySync } from '../../hooks/useUrlQuerySync.js'
+import { PQP_VIEWS, normalizeView } from './bulk/pqcBulkModel.js'
 import StatusBlock from '../ui/StatusBlock.jsx'
 import TeamScopeSwitch, { normalizeScope } from '../ui/TeamScopeSwitch.jsx'
 import PqcBadge from './PqcBadge.jsx'
@@ -19,6 +22,36 @@ import { PQC_LEVELS, PQC_TONE } from './pqcModel.js'
 import {
   PQC_BAR, allLink, barSegments, countdownTone, levelCounts, num, pctOf, reasonCounts, verdict,
 } from './pqcPageModel.js'
+
+const PqcBulkView = lazy(() => import('./bulk/PqcBulkView.jsx'))
+const PqcWatchView = lazy(() => import('./bulk/PqcWatchView.jsx'))
+
+/**
+ * Kuantum Geçişi sekmesi (paket D + B): görünüm anahtarı `pqp_view` = overview (analiz) | bulk (toplu tarama) |
+ * watch (tedarikçi listesi). Toplu tarama ve tedarikçi listesi ayrı (tembel) parçalardır.
+ */
+export default function PqcPage({ writeTeams = null }) {
+  const t = useT()
+  const [view, setView] = useState(() => normalizeView(readUrlParam('pqp_view')))
+  const [prefill, setPrefill] = useState(null)
+  useUrlQuerySync({ pqp_view: view === 'overview' ? null : view }, { debounceMs: 0 })
+  const switcher = (
+    <div className="mb-4 flex min-w-0" data-slot="pqp-view-switch">
+      <SegmentedControl value={view} onChange={(v) => setView(normalizeView(v))} ariaLabel={t('pqb.view.label')}
+        className="max-w-full flex-wrap"
+        options={PQP_VIEWS.map((v) => ({ value: v, label: t(`pqb.view.${v}`) }))} />
+    </div>
+  )
+  if (view === 'overview') return <PqcOverview switcher={switcher} />
+  const fallback = <div className="grid gap-3" aria-busy="true"><Skeleton className="h-36 w-full" /></div>
+  return (
+    <Suspense fallback={<div data-slot="pqp-page">{switcher}{fallback}</div>}>
+      {view === 'bulk'
+        ? <PqcBulkView switcher={switcher} writeTeams={writeTeams} prefill={prefill} onPrefillUsed={() => setPrefill(null)} />
+        : <PqcWatchView switcher={switcher} writeTeams={writeTeams} onScanNow={(text) => { setPrefill(text); setView('bulk') }} />}
+    </Suspense>
+  )
+}
 
 /** Takım tablosu ancak kapsayıcı bu genişlikteyse; altında kartlar (jsdom genişliği 0 → tablo). */
 export const PQC_TEAM_TABLE_MIN_PX = 760
@@ -48,7 +81,7 @@ function fmtDate(iso, lang) {
  * listesi. Her sayı Tüm Sertifikalar tablosundaki `c_pq` süzgecinin satır sayısına eşittir (aynı liste + kapsam);
  * kutucuklar ve satırlar oraya götürür. Bilinmeyen hiçbir yerde yeşil değil.
  */
-export default function PqcPage() {
+function PqcOverview({ switcher = null }) {
   const t = useT()
   const { lang } = useLanguage()
   const [scope, setScope] = useState('mine')
@@ -104,18 +137,18 @@ export default function PqcPage() {
   )
 
   if (state === 'forbidden') {
-    return <div data-slot="pqp-page">{header}<StatusBlock tone="neutral" icon={ShieldAlert}
+    return <div data-slot="pqp-page">{header}{switcher}<StatusBlock tone="neutral" icon={ShieldAlert}
       title={t('pqp.forbiddenTitle')} description={t('pqp.forbiddenBody')} /></div>
   }
   if (state === 'failed') {
-    return <div data-slot="pqp-page">{header}<StatusBlock tone="danger" icon={ShieldAlert} role="alert"
+    return <div data-slot="pqp-page">{header}{switcher}<StatusBlock tone="danger" icon={ShieldAlert} role="alert"
       title={t('pqp.failedTitle')} description={t('pqp.failedBody')}
       actions={<Button onClick={() => { setState('loading'); load() }} data-slot="pqp-retry">{t('pqp.retry')}</Button>} /></div>
   }
   if (state === 'loading' || !data) {
     return (
       <div data-slot="pqp-page" data-state="loading">
-        {header}
+        {header}{switcher}
         <div className="grid gap-3" aria-busy="true" aria-label={t('pqp.loading')}>
           <Skeleton className="h-36 w-full" />
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -132,7 +165,7 @@ export default function PqcPage() {
 
   return (
     <div data-slot="pqp-page" data-state="ok" className="@container/pqp flex min-w-0 flex-col gap-4">
-      {header}
+      {header}{switcher}
       {state === 'stale' && (
         <div role="status" data-slot="pqp-stale"
           className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">

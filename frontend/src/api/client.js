@@ -1262,6 +1262,17 @@ export const api = {
       if (scope === 'all') q.set('scope', 'all')
       return request(`/pqc/series?${q.toString()}`, { withStatus: true, ...opts })
     },
+    // Paket B (2026-12-11): toplu tarama (kişisel) + tedarikçi izleme listesi (takım). Eski pod 404 / 405 döner.
+    bulkList: (opts = {}) => request('/pqc/bulk-scans', { withStatus: true, timeoutMs: 20000, ...opts }),
+    bulkStart: (body) => request('/pqc/bulk-scans', { method: 'POST', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: 30000 }),
+    bulkGet: (id, after = 0, opts = {}) =>
+      request(`/pqc/bulk-scans/${encodeURIComponent(id)}?after=${encodeURIComponent(after || 0)}`, { withStatus: true, timeoutMs: 20000, ...opts }),
+    bulkCancel: (id) => request(`/pqc/bulk-scans/${encodeURIComponent(id)}/cancel`, { method: 'POST', withStatus: true, timeoutMs: 20000 }),
+    watchList: (team = null, opts = {}) =>
+      request(team ? `/pqc/watch?team=${encodeURIComponent(team)}` : '/pqc/watch', { withStatus: true, timeoutMs: 20000, ...opts }),
+    watchAdd: (body) => request('/pqc/watch', { method: 'POST', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: 20000 }),
+    watchUpdate: (id, body) => request(`/pqc/watch/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: 20000 }),
+    watchDelete: (id) => request(`/pqc/watch/${encodeURIComponent(id)}`, { method: 'DELETE', withStatus: true, timeoutMs: 20000 }),
   },
   cryptoInventory: {
     get: (fresh = false) => request(fresh === true ? '/crypto-inventory?fresh=1' : '/crypto-inventory'),

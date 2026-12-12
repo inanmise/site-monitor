@@ -43,6 +43,21 @@ class UserServiceAlertForwardHookTest {
     }
 
     @Test
+    @DisplayName("takım silme: kuantum tedarikçi izleme listesi takım satırından önce silinir; reddedilirse dokunulmaz")
+    void deleteTeamDeletesPqcWatchFirst() {
+        com.sitemonitor.service.crypto.PqcWatchService watch = mock(com.sitemonitor.service.crypto.PqcWatchService.class);
+        service.setPqcWatch(watch);
+        service.deleteTeam(3L);
+        InOrder o = inOrder(watch, teamRepo);
+        o.verify(watch).deleteForTeam(3L);
+        o.verify(teamRepo).deleteById(3L);
+
+        when(inventoryRepo.existsByTeamIdAndActiveTrueAndDeletedAtIsNull(4L)).thenReturn(true);
+        assertThatThrownBy(() -> service.deleteTeam(4L)).isInstanceOf(IllegalStateException.class);
+        verify(watch, never()).deleteForTeam(4L);
+    }
+
+    @Test
     @DisplayName("takım silme reddedilirse (aktif sertifika) iletimlere dokunulmaz")
     void refusedDeleteKeepsForwards() {
         service.setAlertForwards(forwards);

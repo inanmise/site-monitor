@@ -785,6 +785,23 @@ public final class RetentionCatalog {
                 + "takımsız / kurum) başına TEK satır — kritik, risk, kısmen, hazır, bilinmiyor ve uygulanmaz sertifika "
                 + "sayısı. PqcSnapshotJob her yazımda 400 günden eski satırları siler → en fazla ~400 × (takım sayısı + 2) "
                 + "satır. Kişisel veri yok."),
+        info("pqc-bulk-scans", "pqc_bulk_scans", Mode.EXTERNAL, DataClass.PERSONAL,
+                "Kuantum geçişi toplu taraması (2026-12-11, paket B): kişi başına başlattığı tarama satırı — sahibin adı, "
+                + "hedef ana bilgisayar listesi, sayılar, durum. KİŞİSEL (yalnız başlatan görür). PqcBulkScanService her "
+                + "taramada 30 günden eski bitmiş taramaları sonuçlarıyla siler (çağrı başına ≤ 200)."),
+        orphan("pqc-bulk-results-orphan", "pqc_bulk_results",
+                "NOT EXISTS (SELECT 1 FROM pqc_bulk_scans s WHERE s.id = pqc_bulk_results.scan_id)",
+                DataClass.OPERATIONAL,
+                "Toplu tarama sonuç satırları: taraması silinmiş satır (budama yarıda kaldıysa) burada temizlenir."),
+        orphan("pqc-watch-hosts-orphan", "pqc_watch_hosts",
+                "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = pqc_watch_hosts.team_id)",
+                DataClass.OPERATIONAL,
+                "Tedarikçi izleme listesi (2026-12-11, paket B): takımı silinmiş ana bilgisayar satırı burada temizlenir."),
+        orphan("pqc-watch-daily-orphan", "pqc_watch_daily",
+                "NOT EXISTS (SELECT 1 FROM pqc_watch_hosts h WHERE h.id = pqc_watch_daily.host_id)",
+                DataClass.OPERATIONAL,
+                "Tedarikçi günlük ölçümleri: ana bilgisayarı silinmiş satır burada temizlenir. Yaşlı satırları (400 günden eski) "
+                + "PqcWatchScanJob her turda siler (≤ 2000)."),
         info("spring-session", "spring_session", Mode.EXTERNAL, DataClass.PERSONAL,
                 "Spring Session JDBC deposu — Spring'in kendi dakikalık cleanup job'ı süresi dolan oturumları siler "
                 + "(spring.session.timeout=24h). Bu uygulama dokunmaz."),

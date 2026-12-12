@@ -29,7 +29,7 @@ const SECTIONS = ['domains', 'ug_domains', 'monitors', 'users', 'contacts', 'gro
 // için taşınınca DURAKLATILANLAR (hedef takımın bütün izlemelerini kapsardı — gözden geçirilip yeniden etkinleştirilir)
 const MOVED_KEYS = ['domains', 'ug_domains', 'monitors', 'users', 'contacts', 'groups', 'te_channels', 'te_templates', 'maintenance_windows',
   'dbq_connections', 'dbq_templates', 'alert_forwards', 'alert_forwards_paused', 'alert_forwards_removed', 'team_guides',
-  'team_guides_kept', 'reminders', 'reminder_lists', 'open_alerts']
+  'team_guides_kept', 'reminders', 'reminder_lists', 'pqc_watch', 'open_alerts']
 /** Alarm iletimi sayısı (2026-11-05): sunucu sayı ya da `{count}` gönderebilir; okunamayan / eksik → 0 (satır çizilmez). */
 const fwdCount = (v) => {
   const n = Number(v != null && typeof v === 'object' ? v.count : v)
@@ -157,6 +157,13 @@ export default function TeamDeleteImpactModal({ team, teams = [], onClose, onDel
             <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="team-impact-reminders">
               {t(empty ? 'team.impactRemindersDeleted' : 'team.impactRemindersMoved',
                 reminderCounts(impact.reminders).items, reminderCounts(impact.reminders).lists)}
+            </p>
+          )}
+          {/* Kuantum tedarikçi izleme listesi (2026-12-11, paket B) — silmeyi ENGELLEMEZ, yalnız bilgi: "Taşı" listeyi hedef
+              takıma geçirir (aynı ana bilgisayar / sınır → 409, hiçbir şey taşınmaz), takım silinirse liste de silinir. */}
+          {fwdCount(impact.pqc_watch) > 0 && (
+            <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="team-impact-pqc-watch">
+              {t(empty ? 'team.impactPqcWatchDeleted' : 'team.impactPqcWatchMoved', fwdCount(impact.pqc_watch))}
             </p>
           )}
           {/* Alarm iletimi (2026-11-05) — silmeyi ENGELLEMEZ, yalnız bilgi: takımın kendi iletimleri "Taşı" ile hedef takıma
