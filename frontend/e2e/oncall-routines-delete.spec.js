@@ -5,7 +5,9 @@
 //     bandı (kim / ne zaman), gün salt okunur; "Restore" → bant kalkar, gün yeniden okunur. Gövdeler / istek sayıları sözleşmeyle.
 //  2) Üye (can_restore yok): bant yalnız bilgi ("your team manager can restore"), düğme yok.
 //  3) "Start afresh": onaylı; şablon görünümüne geçer.
-//  4) Rehber: her açılışta kapalı, tek satırla açılır, × kapatır, açık bırakılsa da yeniden yüklemede yine kapalı; haftalık görev bölümü
+//  4) Kalıcı silme (2026-12-12): silinmiş rutin bandında "Delete permanently" → pencere neyin silineceğini listeler, takım adı
+//     yazılana dek onay kapalı; Türkçe büyük harfle yazılan ad da eşleşir; istek tek; bant kalkar. Üye düğmeyi görmez.
+//  5) Rehber: her açılışta kapalı, tek satırla açılır, × kapatır, açık bırakılsa da yeniden yüklemede yine kapalı; haftalık görev bölümü
 //     ve örneği sığar.
 // Her adımda (layoutAudit): sayfa yatay kaymaz, ad / uzun metin kırpılmaz, dokunmatikte hedefler ≥ 40 px. Tam sayfa görüntüsü
 // EN SONDA alınır (fullPage görüntüsü Chromium'un dokunmatik öykünmesini sıfırlar).
@@ -14,6 +16,7 @@ import { EN } from '../src/i18n/en.js'
 import { mockApi } from './support/monitorMocks.js'
 import { VIEWPORTS, checkLayout } from './support/layoutAudit.js'
 import { mockOncallRoutines, OR_TEAM_ID, OR_TEAM_NAME, OR_NOW, OR_SELIN } from './support/oncallRoutineMocks.js'
+import { purgeNameMatches } from '../src/components/oncallroutine/routinePurgeModel.js'
 
 const PAGE = '[data-slot="or-page"]'
 const API = '/api/oncall-routines'
@@ -31,7 +34,7 @@ function tx(key, ...args) {
  * getirebilir mi (yönetici). Silmek / geri getirmek / sıfırdan başlamak durumu değiştirir.
  */
 function deletionMock({ initial = null, canRestore = true } = {}) {
-  const box = { del: initial ? { ...initial } : null, calls: [] }
+  const box = { del: initial ? { ...initial } : null, calls: [], bodies: [] }
   const wire = () => (box.del ? { ...box.del, can_restore: canRestore } : null)
   const transform = {
     overview: (data) => {
@@ -49,11 +52,19 @@ function deletionMock({ initial = null, canRestore = true } = {}) {
       ...(box.del ? { can_work: false, locked_reason: 'DELETED', editable: false } : {}),
     }),
   }
-  const hooks = [async ({ method, path, ok, fail }) => {
-    const m = /^\/teams\/(\d+)\/(delete|restore|start-fresh)$/.exec(path)
+  const hooks = [async ({ method, path, body, ok, fail }) => {
+    const m = /^\/teams\/(\d+)\/(delete|restore|start-fresh|purge)$/.exec(path)
     if (!m || method !== 'POST') return false
     box.calls.push(m[2])
+    box.bodies.push(body ?? null)
     if (!canRestore) { await fail(403, 'FORBIDDEN', 'mock: not a manager'); return true }
+    if (m[2] === 'purge') {
+      if (!box.del) { await fail(409, 'ROUTINE_NOT_DELETED', 'mock: not deleted'); return true }
+      if (!purgeNameMatches(body?.confirm_name, OR_TEAM_NAME)) { await fail(400, 'VALIDATION_FAILED', 'mock: name'); return true }
+      box.del = null
+      await ok({ purged: true, deleted: false, rows_total: 42, rows: { days: 30, teams: 1 } })
+      return true
+    }
     if (m[2] === 'delete') {
       const changed = !box.del
       if (changed) box.del = { at: DELETED_AT, by_name: OR_SELIN.name }
@@ -158,6 +169,7 @@ for (const vp of VIEWPORTS) {
       await expect(banner.locator('[data-slot="or-deleted-ask"]')).toHaveText(tx('or.del.askManager'))
       await expect(banner.locator('[data-slot="or-deleted-restore"]')).toHaveCount(0)
       await expect(banner.locator('[data-slot="or-deleted-fresh"]')).toHaveCount(0)
+      await expect(banner.locator('[data-slot="or-deleted-purge"]')).toHaveCount(0)
       await checkLayout(page, `member banner ${vp.name}`, PAGE)
       expect(del.box.calls).toEqual([])
       await finish(page, st, `member-banner-${vp.name}`)
@@ -177,6 +189,46 @@ for (const vp of VIEWPORTS) {
       await expect(page.locator('[data-slot="or-deleted"]')).toHaveCount(0)
       expect(del.box.calls).toEqual(['start-fresh'])
       await finish(page, st, `start-fresh-${vp.name}`)
+    })
+
+    test('kalıcı silme: pencere listeler, ad yazılana dek kapalı, büyük harfle yazılan ad eşleşir, tek istek, bant kalkar', async ({ page }) => {
+      test.setTimeout(90_000)
+      const del = deletionMock({ initial: { at: DELETED_AT, by_name: OR_SELIN.name } })
+      const st = await boot(page, { del })
+      const banner = page.locator('[data-slot="or-deleted"]')
+      await expect(banner).toBeVisible({ timeout: 30_000 })
+      await checkLayout(page, `purge banner ${vp.name}`, PAGE)
+      await banner.locator('[data-slot="or-deleted-purge"]').click()
+
+      const dlg = page.locator('[data-slot="or-purge-dialog"]')
+      await expect(dlg).toBeVisible()
+      await expect(dlg.locator('[data-slot="or-purge-body"]')).toHaveText(tx('or.purge.body', OR_TEAM_NAME))
+      await expect(dlg.locator('[data-slot="or-purge-irreversible"]')).toHaveText(tx('or.purge.irreversible'))
+      await expect(dlg.locator('[data-slot="or-purge-list"] li')).toHaveCount(5)
+      await expect(dlg.locator('[data-slot="or-purge-team"]')).toHaveText(OR_TEAM_NAME)
+      const confirm = dlg.locator('[data-slot="or-purge-confirm"]')
+      await expect(confirm).toBeDisabled()
+      await checkLayout(page, `purge dialog ${vp.name}`, '[data-slot="or-purge-dialog"]')
+
+      const input = dlg.locator('[data-slot="or-purge-name"]')
+      await input.fill('Dijital Kanallar')
+      await expect(confirm).toBeDisabled()
+      await expect(confirm).toHaveAttribute('data-ready', 'false')
+      const upper = OR_TEAM_NAME.toLocaleUpperCase('tr-TR')
+      await input.fill(`  ${upper} `)
+      await expect(confirm).toBeEnabled()
+      await expect(confirm).toHaveAttribute('data-ready', 'true')
+      await checkLayout(page, `purge dialog ready ${vp.name}`, '[data-slot="or-purge-dialog"]')
+
+      await confirm.click()
+      await expect(dlg).toHaveCount(0, { timeout: 15_000 })
+      expect(del.box.calls).toEqual(['purge'])
+      expect(del.box.bodies).toEqual([{ confirm_name: `  ${upper} ` }])
+      await expect(page.getByText(tx('or.purge.done', OR_TEAM_NAME)).first()).toBeVisible()
+      await expect(page.locator('[data-slot="or-deleted"]')).toHaveCount(0, { timeout: 15_000 })
+      expect(st.requests.filter((r) => r.method === 'POST' && r.path === `${API}/teams/${OR_TEAM_ID}/purge`)).toHaveLength(1)
+      await checkLayout(page, `purged ${vp.name}`, PAGE)
+      await finish(page, st, `purge-${vp.name}`)
     })
 
     test('rehber: her açılışta kapalı, göster → açılır, açık bırakıp yeniden yüklemede yine kapalı; haftalık bölüm ve örnek sığar', async ({ page }) => {

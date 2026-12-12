@@ -2157,6 +2157,8 @@ export const api = {
       deleteRoutine: (teamId) => write(`${team(teamId)}/delete`, 'POST'),
       restoreRoutine: (teamId) => write(`${team(teamId)}/restore`, 'POST'),
       startFresh: (teamId) => write(`${team(teamId)}/start-fresh`, 'POST'),
+      // Kalıcı silme (2026-12-12): yalnız silinmiş rutin; `confirm_name` = takımın adı. Eski sunucu → 404 / 405.
+      purgeRoutine: (teamId, confirmName) => write(`${team(teamId)}/purge`, 'POST', { confirm_name: confirmName }),
       people: (teamId, opts) => read(`${team(teamId)}/people`, opts),
       signals: (teamId, { fresh = false, signal } = {}) => read(`${team(teamId)}/signals${fresh ? '?fresh=1' : ''}`, { signal }),
       setItemState: (teamId, body) => write(`${team(teamId)}/items/state`, 'POST', body),

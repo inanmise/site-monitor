@@ -298,4 +298,6 @@ public final class OnCallRoutineCodes {
     public static final String AUDIT_DELETE = "ONCALL_ROUTINE_DELETE";
     public static final String AUDIT_RESTORE = "ONCALL_ROUTINE_RESTORE";
     public static final String AUDIT_START_FRESH = "ONCALL_ROUTINE_START_FRESH";
+    /** Rutin kalıcı silindi (2026-12-12; ayrıntı = tablo başına silinen satır sayısı). */
+    public static final String AUDIT_PURGE = "ONCALL_ROUTINE_PURGE";
 }

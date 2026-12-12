@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-12T08:09:37Z",
+  "generatedAt": "2026-12-12T09:05:19Z",
   "repo": "inanmise/site-monitor",
-  "count": 919,
+  "count": 920,
   "releases": [
+    {
+      "version": "20.259.0",
+      "tag": "v20.259.0",
+      "releasedAt": "2026-12-12T09:05:12Z",
+      "commit": "c37f220e5aaf88425beb419adf7ea8e7b4c8b64e",
+      "prevVersion": "20.258.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "c37f220e",
+          "subject": "nöbet rutini kalıcı silme seçeneği"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.258.0",
       "tag": "v20.258.0",

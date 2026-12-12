@@ -5,7 +5,8 @@
  * kayıtları, işaretler, sorunlar, devir notları ve istatistik KORUNUR ve görünür. Bant ne olduğunu ve kimin ne zaman sildiğini
  * söyler; takım yöneticisi (ya da genel yönetici — sunucunun `can_restore`'u) için ilk seçenek "Geri getir" (kaldığı yerden
  * sürer), ikincisi "Sıfırdan başla" (boş şablon yeni sürüm olur, eski şablon sürüm geçmişinde kalır, ayarlar ve geçmiş korunur).
- * Diğerleri yalnız bilgi görür ("takım yöneticiniz geri getirebilir").
+ * Diğerleri yalnız bilgi görür ("takım yöneticiniz geri getirebilir"). Üçüncü seçenek (2026-12-12) "Kalıcı olarak sil": aynı
+ * yetki; takım adını yazdıran onay penceresi (`PurgeRoutineDialog`) rutinin tüm kayıtlarını geri dönüşsüz siler.
  *
  * Sonucu belirsiz istek (zaman aşımı / ağ) asla "oldu" denmez: sayfa yeniden okunur ve kullanıcıya söylenir.
  */
@@ -21,6 +22,7 @@ import { isUnsureResult } from '../../utils/unsureResult.js'
 import { codeOf, thrownResult } from './routineModel.js'
 import { serverText } from './routineUi.jsx'
 import { istanbulStamp } from './templateEditorModel.js'
+import PurgeRoutineDialog from './PurgeRoutineDialog.jsx'
 
 /** Silinme cümlesi: kim + ne zaman (biri / ikisi bilinmiyorsa kısa biçim — asla "undefined"). */
 export function deletedLine(t, deleted) {
@@ -31,11 +33,12 @@ export function deletedLine(t, deleted) {
   return t('or.del.bannerPlain')
 }
 
-export default function RoutineDeletedBanner({ teamId, teamName, deleted, onChanged = () => {}, onStartedFresh = () => {} }) {
+export default function RoutineDeletedBanner({ teamId, teamName, deleted, onChanged = () => {}, onStartedFresh = () => {}, onPurged }) {
   const t = useT()
   const toast = useToast()
   const { showConfirm } = useDialog()
   const [busy, setBusy] = useState(null)   // null | 'restore' | 'fresh'
+  const [purgeOpen, setPurgeOpen] = useState(false)
   const busyRef = useRef(false)
 
   const run = useCallback(async (kind) => {
@@ -110,6 +113,10 @@ export default function RoutineDeletedBanner({ teamId, teamName, deleted, onChan
               disabled={!!busy} onClick={() => run('fresh')}>
               <Eraser aria-hidden="true" />{busy === 'fresh' ? t('or.del.freshing') : t('or.del.fresh')}
             </Button>
+            <Button type="button" size="sm" variant="destructive" className="pointer-coarse:h-10" data-slot="or-deleted-purge"
+              disabled={!!busy || purgeOpen} onClick={() => setPurgeOpen(true)}>
+              <Trash2 aria-hidden="true" />{t('or.purge.open')}
+            </Button>
           </div>
         ) : null}>
         <span className="flex min-w-0 flex-col gap-1 [overflow-wrap:anywhere]">
@@ -118,6 +125,11 @@ export default function RoutineDeletedBanner({ teamId, teamName, deleted, onChan
           {!canRestore && <span data-slot="or-deleted-ask">{t('or.del.askManager')}</span>}
         </span>
       </AlertBanner>
+      {canRestore && purgeOpen && (
+        <PurgeRoutineDialog teamId={teamId} teamName={teamName} onClose={() => setPurgeOpen(false)}
+          onPurged={(data) => { setPurgeOpen(false); (onPurged || onChanged)(data) }}
+          onUnsure={() => { setPurgeOpen(false); onChanged(null) }} />
+      )}
     </div>
   )
 }

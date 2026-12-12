@@ -4,7 +4,8 @@
  * (takım yöneticisi ya da genel yönetici) olan satırda — "Geri getir". "Rutini aç" takımın Nöbet Rutinleri sayfasına gider.
  *
  * Okunamazsa "okunamadı" + yeniden dene (asla "silinen rutin yok"); eski sunucu (uç yok, 404 / 405) "bu sürümde yok" der.
- * Geri getirmenin sonucu belirsizse (zaman aşımı / ağ) "oldu" denmez, liste yeniden okunur.
+ * Geri getirmenin sonucu belirsizse (zaman aşımı / ağ) "oldu" denmez, liste yeniden okunur. Aynı yetkiyle satırda
+ * "Kalıcı olarak sil" (2026-12-12): takım adını yazdıran onay penceresi (`PurgeRoutineDialog`); sonra liste yeniden okunur.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArchiveRestore, CircleAlert, ExternalLink, EyeOff, RefreshCw, Trash2 } from 'lucide-react'
@@ -24,6 +25,7 @@ import { cn } from '@/lib/utils'
 import { codeOf, errorKey, thrownResult } from '../oncallroutine/routineModel.js'
 import { istanbulStamp } from '../oncallroutine/templateEditorModel.js'
 import { deletedRows, isUnsupported } from './onCallRoutineSettingsModel.js'
+import PurgeRoutineDialog from '../oncallroutine/PurgeRoutineDialog.jsx'
 
 const TOUCH = 'pointer-coarse:min-h-10'
 const WRAP_BADGE = 'h-auto overflow-visible rounded-md whitespace-normal text-left'
@@ -42,6 +44,7 @@ export default function OnCallRoutineDeletedList({ onRestored = () => {} }) {
   const toast = useToast()
   const [state, setState] = useState({ status: 'loading', rows: null, error: null })
   const [busyId, setBusyId] = useState(null)
+  const [purgeRow, setPurgeRow] = useState(null)
   const alive = useRef(true)
   const seq = useRef(0)
   const busyRef = useRef(false)
@@ -157,6 +160,13 @@ export default function OnCallRoutineDeletedList({ onRestored = () => {} }) {
                         aria-label={t('or.adm.del.openAria', r.name || t('or.adm.teamUnnamed'))}>
                         <ExternalLink aria-hidden="true" />{t('or.adm.del.open')}
                       </Button>
+                      {r.canRestore && (
+                        <Button type="button" size="sm" variant="destructive" className="pointer-coarse:h-10" data-slot="ors-deleted-purge"
+                          disabled={busyId != null || purgeRow != null} onClick={() => setPurgeRow(r)}
+                          aria-label={t('or.adm.del.purgeAria', r.name || t('or.adm.teamUnnamed'))}>
+                          <Trash2 aria-hidden="true" />{t('or.purge.open')}
+                        </Button>
+                      )}
                     </div>
                   </CardContent>
                 </Card>
@@ -165,6 +175,11 @@ export default function OnCallRoutineDeletedList({ onRestored = () => {} }) {
           </ul>
         )}
       </div>
+      {purgeRow && (
+        <PurgeRoutineDialog teamId={purgeRow.id} teamName={purgeRow.name || ''} onClose={() => setPurgeRow(null)}
+          onPurged={() => { setPurgeRow(null); onRestored(); load() }}
+          onUnsure={() => { setPurgeRow(null); load() }} />
+      )}
     </SettingsSection>
   )
 }

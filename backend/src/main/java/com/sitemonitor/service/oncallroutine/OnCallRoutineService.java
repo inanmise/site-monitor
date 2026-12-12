@@ -1535,6 +1535,54 @@ public class OnCallRoutineService {
         });
     }
 
+    /** Kalıcı silme sonucu: tel verisi + denetim ayrıntısı (yalnız sayılar — içerik yok). */
+    public record PurgeResult(Map<String, Object> data, Map<String, Object> audit) { }
+
+    /**
+     * Rutini KALICI siler (2026-12-12): yalnız yumuşak silinmiş rutin (değilse 409 ROUTINE_NOT_DELETED); yazılan takım adı
+     * takımın güncel adıyla eşleşmeli ({@link #purgeNameMatches}; değilse 400 alan {@code confirm_name}). Takım satırı önce
+     * kilitlenir (kilit sırası takım → …), tek işlemde rutinin TÜM satırları silinir ({@link OnCallRoutineStore#purgeForTeam});
+     * takımın kendisine dokunulmaz — sonra takımda rutin yoktur (hiç tanımlanmamış gibi), sıfırdan kurulabilir. Olay yazılmaz
+     * (olaylar da silinir); iz denetim kaydıdır.
+     */
+    public PurgeResult purgeRoutine(Long teamId, String teamName, Object confirmName, Actor actor) {
+        return tx.execute(st -> {
+            TeamRow row = store.lockTeam(teamId);
+            if (row == null) throw OnCallRoutineErrors.notConfigured();
+            if (!row.deleted()) throw OnCallRoutineErrors.notDeletedForPurge();
+            if (!purgeNameMatches(confirmName, teamName)) throw OnCallRoutineErrors.purgeNameMismatch();
+            Map<String, Integer> counts = store.purgeForTeam(teamId);
+            Map<String, Object> det = new LinkedHashMap<>();
+            det.put("deleted_at", OnCallRoutineWire.z(row.deletedAt()));
+            det.put("deleted_by_name", row.deletedByName());
+            det.put("template_version", row.templateVersion());
+            int total = 0;
+            for (Map.Entry<String, Integer> e : counts.entrySet()) {
+                det.put("rows_" + e.getKey(), e.getValue());
+                total += e.getValue() == null ? 0 : e.getValue();
+            }
+            det.put("rows_total", total);
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("purged", true);
+            data.put("deleted", false);
+            data.put("rows_total", total);
+            data.put("rows", new LinkedHashMap<>(counts));
+            return new PurgeResult(data, det);
+        });
+    }
+
+    /**
+     * Kalıcı silme onayı: yazılan ad ile takımın güncel adı, baş / son boşluk atılıp Türkçe harf katlamasıyla
+     * ({@link com.sitemonitor.service.keyword.KeywordFold}: İ / I / ı / i → i, büyük / küçük harf duyarsız) eşit olmalı. Ön
+     * yüz eşi {@code routinePurgeModel.purgeNameMatches} (aynı kural, {@code utils/keywordFold.js}).
+     */
+    public static boolean purgeNameMatches(Object raw, String teamName) {
+        if (!(raw instanceof String s) || teamName == null) return false;
+        String typed = com.sitemonitor.service.keyword.KeywordFold.fold(s.strip());
+        String name = com.sitemonitor.service.keyword.KeywordFold.fold(teamName.strip());
+        return !typed.isEmpty() && typed.equals(name);
+    }
+
     /** Silinme günü → dünü kapanmış aralık olarak ekler (aynı gün → değişmez). */
     static String closedRanges(TeamRow row, LocalDate today) {
         LocalDate from = row.deletedDay();
