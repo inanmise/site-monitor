@@ -73,7 +73,7 @@ public class PublicTlsCheckController {
             "public_key_size", "fingerprint", "chain", "chain_status", "intermediate_expiry", "intermediate_days_remaining",
             "trust_status", "revocation_status", "tls_version", "cipher_suite", "alpn", "pq_key_exchange",
             "chrome_p256_ca", "chrome_p256_ca_subjects", "chrome_p256_ca_link", "tls13_supported", "pq_kex_group",
-            "hsts", "elapsed_ms", "via");
+            "pq_hello_compat", "hsts", "elapsed_ms", "via");
 
     private final CertificateCheckerService checker;
     private final ClientIpResolver ipResolver;

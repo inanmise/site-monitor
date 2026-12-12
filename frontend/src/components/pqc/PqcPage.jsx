@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
-import { Atom, RefreshCw, ShieldAlert, CalendarClock, KeyRound, Link2, Layers, ListChecks, ArrowRight, Wrench } from 'lucide-react'
+import { Atom, RefreshCw, ShieldAlert, CalendarClock, KeyRound, Link2, Layers, ListChecks, ArrowRight, Wrench, Building2 } from 'lucide-react'
 import { api } from '../../api/client'
 import { useLanguage, useT } from '../../i18n/index.jsx'
 import { navigateTo } from '../../utils/navigate.js'
@@ -22,7 +22,7 @@ import { fixInputFromRow } from './pqcFixModel.js'
 import { CatalogNote, ExpiryCard, ExportMenu, TrendCard } from './PqcExtras.jsx'
 import { PQC_LEVELS, PQC_TONE } from './pqcModel.js'
 import {
-  PQC_BAR, allLink, barSegments, countdownTone, levelCounts, num, pctOf, reasonCounts, verdict,
+  PQC_BAR, allLink, barSegments, countdownTone, levelCounts, num, pctOf, privatePkiView, reasonCounts, verdict,
 } from './pqcPageModel.js'
 
 const PqcBulkView = lazy(() => import('./bulk/PqcBulkView.jsx'))
@@ -192,6 +192,7 @@ function PqcOverview({ switcher = null }) {
             <TierCard data={data} lang={lang} t={t} />
           </div>
           <TeamsCard data={data} lang={lang} t={t} scope={scope} onGo={go} />
+          <PrivatePkiCard data={data} lang={lang} t={t} />
           <ActionsCard data={data} lang={lang} t={t} scope={scope} onGo={go} />
         </>
       )}
@@ -378,6 +379,78 @@ function ChainCard({ data, lang, t }) {
             <p className="mt-2 text-xs text-muted-foreground">{t('pqp.casMore', fmtNum(data.by_ca_total - cas.length, lang))}</p>
           )}
         </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+/**
+ * Özel PKI envanteri (2026-12-12, paket F4): kökü Chrome Root Store'da OLMAYAN zincirler veren CA'ya göre. Bilgi amaçlı —
+ * Chrome'un 15 Mart 2027 kuralı uygulanmaz; kurum kendi PQC geçişini planlar. Eski sunucu bloğu göndermez → çizilmez.
+ */
+function PrivatePkiCard({ data, lang, t }) {
+  const v = privatePkiView(data)
+  if (!v) return null
+  return (
+    <Card data-slot="pqp-private" className="min-w-0">
+      <CardHeader>
+        <CardTitle className="flex flex-wrap items-center gap-2 text-base">
+          <Building2 className="size-4" aria-hidden="true" />{t('pqp.privTitle')}
+          <Badge variant="secondary" data-slot="pqp-private-info" className="h-auto rounded-md whitespace-normal">
+            {t('pqp.privInfo')}
+          </Badge>
+        </CardTitle>
+        <CardDescription>{t('pqp.privDesc')}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        {v.total === 0 || v.groups.length === 0 ? (
+          <p data-slot="pqp-private-none" className="text-sm text-muted-foreground">{t('pqp.privNone')}</p>
+        ) : (
+          <>
+            <p data-slot="pqp-private-total" className="text-sm">{t('pqp.privTotal', fmtNum(v.total, lang))}</p>
+            <ul className="grid gap-2 @3xl/pqp:grid-cols-2">
+              {v.groups.map((g) => (
+                <li key={g.key} data-slot="pqp-private-group" className="flex min-w-0 flex-col gap-1.5 rounded-lg border p-3">
+                  <div className="flex min-w-0 items-start justify-between gap-3">
+                    <span className="min-w-0 font-medium [overflow-wrap:anywhere]" title={g.issuerDn || undefined}>
+                      {g.issuer || t('pqp.privUnknownCa')}
+                    </span>
+                    <span className="shrink-0 tabular-nums text-muted-foreground">{t('pqp.privCount', fmtNum(g.count, lang))}</span>
+                  </div>
+                  {(g.teams.length > 0 || g.teamless > 0) && (
+                    <span data-slot="pqp-private-teams" className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                      {[...g.teams,
+                        g.teamsMore > 0 ? t('pqp.privMore', fmtNum(g.teamsMore, lang)) : null,
+                        g.teamless > 0 ? t('pqp.privTeamless', fmtNum(g.teamless, lang)) : null,
+                      ].filter(Boolean).join(' · ')}
+                    </span>
+                  )}
+                  {g.domains.length > 0 && (
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+                      {g.domains.map((d) => (
+                        <Button key={d} variant="link" data-slot="pqp-private-domain"
+                          className="h-auto min-h-8 min-w-0 shrink pointer-coarse:min-h-10 justify-start whitespace-normal p-0 text-left font-mono text-xs [overflow-wrap:anywhere]"
+                          onClick={() => navigateTo('dashboard', { domain: d, open: 'cert' })}>
+                          {d}
+                        </Button>
+                      ))}
+                      {g.domainsMore > 0 && (
+                        <span data-slot="pqp-private-domains-more" className="text-xs text-muted-foreground">
+                          {t('pqp.privMore', fmtNum(g.domainsMore, lang))}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+            {v.groupsMore > 0 && (
+              <p data-slot="pqp-private-groups-more" className="text-xs text-muted-foreground">
+                {t('pqp.privGroupsMore', fmtNum(v.groupsMore, lang))}
+              </p>
+            )}
+          </>
+        )}
       </CardContent>
     </Card>
   )

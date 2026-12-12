@@ -55,7 +55,8 @@ public class PqcHostProbe {
                 str(r.get("chrome_p256_ca")), str(r.get("pq_key_exchange")),
                 r.get("tls13_supported") instanceof Boolean b ? b : null,
                 str(r.get("public_key_algorithm")),
-                r.get("public_key_size") instanceof Number n ? Integer.valueOf(n.intValue()) : null, false);
+                r.get("public_key_size") instanceof Number n ? Integer.valueOf(n.intValue()) : null, false,
+                str(r.get("pq_hello_compat")));
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("host", host);
         m.put("port", port);
@@ -65,6 +66,9 @@ public class PqcHostProbe {
         m.put("tls13", r.get("tls13_supported") instanceof Boolean b ? b : null);
         m.put("pq_kex", str(r.get("pq_key_exchange")));
         m.put("pq_group", clip(str(r.get("pq_kex_group")), 60));
+        // Paket F4: büyük ClientHello uyumu (yalnız ok / failed) + STARTTLS lehçesi (ya da PROXY = vekilden ölçülmedi)
+        m.put("hello_compat", com.sitemonitor.dto.CertificateDto.knownHelloCompat(str(r.get("pq_hello_compat"))));
+        m.put("starttls", clip(str(r.get("pq_starttls")), 8));
         m.put("chrome_p256", str(r.get("chrome_p256_ca")));
         m.put("chrome_link", str(r.get("chrome_p256_ca_link")));
         m.put("ca_subjects", subjects(r.get("chrome_p256_ca_subjects")));

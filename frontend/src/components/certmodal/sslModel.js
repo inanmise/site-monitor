@@ -17,6 +17,9 @@ import { revocationReason } from '../../utils/revocationInfo.js'
 /** Satır durumu — `data-status` değeri ve simge/ton seçimi. */
 export const ST = Object.freeze({ OK: 'ok', WARN: 'warn', FAIL: 'fail', UNKNOWN: 'unknown', INFO: 'info' })
 
+/** STARTTLS lehçeleri (sunucu `StartTlsPreamble.Protocol`; paket F4). */
+export const STARTTLS_DIALECTS = ['SMTP', 'IMAP', 'POP3', 'LDAP']
+
 /**
  * Sonuç DOSYADAN yüklenen (manuel) bir sertifikanın çevrim-dışı değerlendirmesi mi (2026-10-07) — `via: 'upload'` /
  * `manual: true` (ManualCertificateEvaluationService). Ağa özgü satırlar (DNS, protokol, şifre, PFS, HSTS) ve alan adı
@@ -158,6 +161,39 @@ export function chromeP256Row(d, now = Date.now()) {
   return row('chromeP256', ST.UNKNOWN, 'sslv.chromeP256.unknown')
 }
 
+/**
+ * Kuantum sonrası anahtar değişimi satırları (X25519MLKEM768 sondası + paket F4 büyük ClientHello / STARTTLS). Bağlantı
+ * grubunda ve — STARTTLS ucunda kontrol HATALI kaldığından — bağlantı hatası kartında aynı satırlar çizilir.
+ */
+export function pqRows(data) {
+  const d = data || {}
+  const rows = []
+  // Kuantum sonrası hibrit anahtar değişimi (X25519MLKEM768) — sunucunun ayrı TLS 1.3 sondası (PqKeyExchangeProbe).
+  // Hüküm sunucudan; alan yoksa (eski sürüm, hafif kontrol, proxy yolu, sonda kapalı) satır HİÇ yok — karar sayıları
+  // bugünküyle aynı kalır. UNKNOWN yalnız sonda koşup hüküm veremediğinde görünür.
+  if (d.pq_key_exchange != null && d.pq_key_exchange !== '') {
+    const pq = pqKexStatus(d.pq_key_exchange)
+    // Sonda TLS 1.3'ü hiç görmediyse ayrı metin: önce TLS 1.3 açılmalı. Değer = sunucunun seçtiği grup (varsa).
+    const noTls13 = pq === ST.WARN && d.tls13_supported === false
+    const group = typeof d.pq_kex_group === 'string' && d.pq_kex_group ? d.pq_kex_group : null
+    rows.push(row('pqkex', pq, noTls13 ? 'sslv.pqkex.noTls13' : `sslv.pqkex.${pq}`, [], {
+      value: pq === ST.OK ? (group || 'X25519MLKEM768') : group, mono: true, advice: pq === ST.WARN,
+    }))
+  } else if (d.pq_starttls === 'PROXY') {
+    // Paket F4: STARTTLS ön konuşması vekile gönderilmez → ölçülmedi (bilinmiyor, asla yeşil değil).
+    rows.push(row('pqkex', ST.UNKNOWN, 'sslv.pqkex.proxyStarttls'))
+  }
+  // Paket F4: büyük (hibrit) ClientHello yolda düşüyor — klasik küçük ClientHello cevap aldı.
+  if (d.pq_hello_compat === 'failed') {
+    rows.push(row('pqhello', ST.WARN, 'sslv.pqhello.failed', [], { advice: true }))
+  }
+  // Paket F4: STARTTLS ucu — ölçüm lehçenin ön konuşmasından sonra yapıldı (bilgi; payda dışı).
+  if (STARTTLS_DIALECTS.includes(d.pq_starttls)) {
+    rows.push(row('pqstarttls', ST.INFO, 'sslv.pqstarttls.dialect', [d.pq_starttls], { value: d.pq_starttls, mono: true }))
+  }
+  return rows
+}
+
 export function buildSslGroups(data, now = Date.now()) {
   const d = data || {}
   const a = d.assessment || {}
@@ -185,18 +221,7 @@ export function buildSslGroups(data, now = Date.now()) {
   const pfs = a.pfs != null ? ruleStatus(a.pfs) : ST.UNKNOWN
   conn.push(row('pfs', pfs === ST.WARN ? ST.WARN : pfs, `sslv.pfs.${pfs === ST.WARN ? ST.UNKNOWN : pfs}`, [], { advice: true }))
 
-  // Kuantum sonrası hibrit anahtar değişimi (X25519MLKEM768) — sunucunun ayrı TLS 1.3 sondası (PqKeyExchangeProbe).
-  // Hüküm sunucudan; alan yoksa (eski sürüm, hafif kontrol, proxy yolu, sonda kapalı) satır HİÇ yok — karar sayıları
-  // bugünküyle aynı kalır. UNKNOWN yalnız sonda koşup hüküm veremediğinde görünür.
-  if (d.pq_key_exchange != null && d.pq_key_exchange !== '') {
-    const pq = pqKexStatus(d.pq_key_exchange)
-    // Sonda TLS 1.3'ü hiç görmediyse ayrı metin: önce TLS 1.3 açılmalı. Değer = sunucunun seçtiği grup (varsa).
-    const noTls13 = pq === ST.WARN && d.tls13_supported === false
-    const group = typeof d.pq_kex_group === 'string' && d.pq_kex_group ? d.pq_kex_group : null
-    conn.push(row('pqkex', pq, noTls13 ? 'sslv.pqkex.noTls13' : `sslv.pqkex.${pq}`, [], {
-      value: pq === ST.OK ? (group || 'X25519MLKEM768') : group, mono: true, advice: pq === ST.WARN,
-    }))
-  }
+  conn.push(...pqRows(d))
 
   if (d.hsts === true) conn.push(row('hsts', ST.OK, 'sslv.hsts.ok', [], { advice: true }))
   else if (d.hsts === false) conn.push(row('hsts', ST.WARN, 'sslv.hsts.missing', [], { advice: true }))

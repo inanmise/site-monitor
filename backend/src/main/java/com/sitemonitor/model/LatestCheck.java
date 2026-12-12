@@ -117,6 +117,21 @@ public class LatestCheck {
     @Column(length = 32)
     private String pqKexGroup;
 
+    /**
+     * Büyük (hibrit) ClientHello uyumu (2026-12-12, kuantum geçişi paket F4): {@code ok} / {@code failed} / {@code unknown}
+     * ({@code service.crypto.PqKeyExchangeProbe#probeWithCompat}). {@code failed} = hibrit ClientHello yolda düşürülüyor,
+     * küçük klasik ClientHello cevap alıyor. Null = ölçülmedi (eski kayıt, bağlantı kurulamadı).
+     */
+    @Column(length = 16)
+    private String pqHelloCompat;
+
+    /**
+     * PQ sondası STARTTLS ön konuşmasıyla mı koştu (paket F4): {@code SMTP} / {@code IMAP} / {@code POP3} / {@code LDAP};
+     * {@code PROXY} = STARTTLS portu, vekil üzerinden ÖLÇÜLMEDİ (ön konuşma vekilden gönderilmez). Null = doğrudan TLS.
+     */
+    @Column(length = 8)
+    private String pqStarttls;
+
     /** Uygulama katmanı sağlık kontrolleri — modal açılışında DEĞİL, kullanıcı isteğiyle koşar
      *  (K3/K4). Durum kısa bir etiket ("CLEAN"/"MIXED"/"ENABLED"/"MISSING"/"UNKNOWN"), yanında
      *  ne zaman bakıldığı; kanıt detayı gerekmiyor — satır tıklanınca canlı bakılabilir. */

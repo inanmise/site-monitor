@@ -25,7 +25,8 @@ import java.util.Locale;
  *
  * <p>Nedenler ({@link #REASONS} sırası kalıcı, UI {@code pqc.reason.<KOD>}):
  * {@code CHROME_P256_CA}, {@code NO_TLS13}, {@code NO_PQ_KEX}, {@code LEAF_P256}, {@code KEX_UNMEASURED},
- * {@code CHAIN_UNKNOWN}, {@code PRIVATE_PKI}.
+ * {@code CHAIN_UNKNOWN}, {@code PRIVATE_PKI}, {@code LARGE_HELLO_DROPPED} (2026-12-12, paket F4: hibrit ClientHello yolda
+ * düşürülüyor — küçük klasik ClientHello cevap alıyor; {@code RISK}).
  */
 public final class PqcReadiness {
 
@@ -46,9 +47,10 @@ public final class PqcReadiness {
     public static final String R_KEX_UNMEASURED = "KEX_UNMEASURED";
     public static final String R_CHAIN_UNKNOWN = "CHAIN_UNKNOWN";
     public static final String R_PRIVATE_PKI = "PRIVATE_PKI";
+    public static final String R_LARGE_HELLO_DROPPED = "LARGE_HELLO_DROPPED";
 
     public static final List<String> REASONS = List.of(R_CHROME_P256_CA, R_NO_TLS13, R_NO_PQ_KEX, R_LEAF_P256,
-            R_KEX_UNMEASURED, R_CHAIN_UNKNOWN, R_PRIVATE_PKI);
+            R_KEX_UNMEASURED, R_CHAIN_UNKNOWN, R_PRIVATE_PKI, R_LARGE_HELLO_DROPPED);
 
     /** @param level  {@link #LEVELS} üyesi
      *  @param reasons {@link #REASONS} sırasında, tekrarsız */
@@ -66,6 +68,17 @@ public final class PqcReadiness {
      */
     public static Result evaluate(String chromeP256, String pqKex, Boolean tls13, String leafKeyAlg,
                                   Integer leafKeySize, boolean manual) {
+        return evaluate(chromeP256, pqKex, tls13, leafKeyAlg, leafKeySize, manual, null);
+    }
+
+    /**
+     * @param helloCompat büyük (hibrit) ClientHello uyumu ({@link PqKeyExchangeProbe#COMPAT_OK} / {@code failed} /
+     *                    {@code unknown}; null = ölçülmedi). Yalnız {@code failed} sayılır: {@link #R_LARGE_HELLO_DROPPED}
+     *                    → {@link #RISK}; anahtar değişimi o zaman ölçülemediği için {@link #R_KEX_UNMEASURED} yazılmaz
+     *                    (düşürme nedeni zaten söyleniyor).
+     */
+    public static Result evaluate(String chromeP256, String pqKex, Boolean tls13, String leafKeyAlg,
+                                  Integer leafKeySize, boolean manual, String helloCompat) {
         String chain = norm(chromeP256);
         String kex = norm(pqKex);
         List<String> reasons = new ArrayList<>();
@@ -78,16 +91,20 @@ public final class PqcReadiness {
         boolean leafP256 = leafKeyAlg != null && leafKeySize != null && leafKeySize == 256
                 && (leafKeyAlg.equalsIgnoreCase("EC") || leafKeyAlg.equalsIgnoreCase("ECDSA"));
         if (leafP256) reasons.add(R_LEAF_P256);
-        boolean kexUnknown = !manual && !noTls13 && !noPq && !PqKeyExchangeProbe.Result.SUPPORTED.name().equals(kex);
+        boolean helloDropped = !manual && PqKeyExchangeProbe.COMPAT_FAILED.equalsIgnoreCase(
+                helloCompat == null ? "" : helloCompat.trim());
+        boolean kexUnknown = !manual && !noTls13 && !noPq && !helloDropped
+                && !PqKeyExchangeProbe.Result.SUPPORTED.name().equals(kex);
         if (kexUnknown) reasons.add(R_KEX_UNMEASURED);
         boolean chainUnknown = chain == null || ChromeP256CaRule.UNKNOWN.equals(chain);
         if (chainUnknown) reasons.add(R_CHAIN_UNKNOWN);
         if (ChromeP256CaRule.PRIVATE.equals(chain)) reasons.add(R_PRIVATE_PKI);
+        if (helloDropped) reasons.add(R_LARGE_HELLO_DROPPED);
 
         String level;
         if (affected) level = CRITICAL;
         else if (manual) level = chainUnknown ? UNKNOWN : NOT_APPLICABLE;
-        else if (noTls13 || noPq) level = RISK;
+        else if (noTls13 || noPq || helloDropped) level = RISK;
         else if (kexUnknown || chainUnknown) level = UNKNOWN;
         else if (leafP256) level = PARTIAL;
         else level = READY;

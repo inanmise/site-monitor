@@ -175,6 +175,27 @@ public class CertificateDto {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private String pqKexGroup;
 
+    /**
+     * Büyük (hibrit) ClientHello uyumu (2026-12-12, kuantum geçişi paket F4) — YALNIZ bilinen değer ({@code ok} /
+     * {@code failed}); {@code unknown} / ölçülmedi yazılmaz.
+     */
+    @JsonProperty("pq_hello_compat")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String pqHelloCompat;
+
+    /** PQ sondasının STARTTLS lehçesi (SMTP / IMAP / POP3 / LDAP) ya da {@code PROXY} (vekilden ölçülmedi); null = doğrudan TLS. */
+    @JsonProperty("pq_starttls")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String pqStarttls;
+
+    /** Saklanan uyum değeri → yanıt değeri (yalnız ok / failed; diğerleri null). */
+    public static String knownHelloCompat(String raw) {
+        if (raw == null) return null;
+        String v = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        return com.sitemonitor.service.crypto.PqKeyExchangeProbe.COMPAT_OK.equals(v)
+                || com.sitemonitor.service.crypto.PqKeyExchangeProbe.COMPAT_FAILED.equals(v) ? v : null;
+    }
+
     /** Kuantum geçişi hazırlık seviyesi + nedenleri ({@code service.crypto.PqcReadiness}, okuma anında hesaplanır). */
     @JsonProperty("pqc_level")
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
@@ -190,7 +211,7 @@ public class CertificateDto {
         this.tls13Supported = tls13;
         this.pqKexGroup = group == null || group.isBlank() ? null : group.trim();
         com.sitemonitor.service.crypto.PqcReadiness.Result r = com.sitemonitor.service.crypto.PqcReadiness.evaluate(
-                chromeP256Ca, pqKeyExchange, tls13, getPublicKeyAlgorithm(), getPublicKeySize(), manual);
+                chromeP256Ca, pqKeyExchange, tls13, getPublicKeyAlgorithm(), getPublicKeySize(), manual, pqHelloCompat);
         this.pqcLevel = r.level();
         this.pqcReasons = r.reasons();
         return this;
@@ -466,9 +487,13 @@ public class CertificateDto {
         dto.applyLastKnown(c);
         // Kuantum geçişi hazırlığı (2026-12-11, paket C): kart etiketi ve süzgeç için yalnız seviye + nedenler
         // (ham PQ alanları listeyi şişirmesin diye yalnız /history yolunda). Yüklenen sertifikada KEX ölçülemez.
+        boolean uploaded = com.sitemonitor.service.CertificateHealthRules.VIA_UPLOAD.equals(c.getVia());
+        // Paket F4 (2026-12-12): büyük ClientHello uyumu + STARTTLS lehçesi — yalnız bilinen değer (NON_NULL, liste şişmez).
+        dto.pqHelloCompat = uploaded ? null : knownHelloCompat(c.getPqHelloCompat());
+        dto.pqStarttls = uploaded || c.getPqStarttls() == null || c.getPqStarttls().isBlank() ? null : c.getPqStarttls().trim();
         com.sitemonitor.service.crypto.PqcReadiness.Result pqc = com.sitemonitor.service.crypto.PqcReadiness.evaluate(
                 c.getChromeP256Ca(), c.getPqKeyExchange(), c.getTls13Supported(), c.getPublicKeyAlgorithm(),
-                c.getPublicKeySize(), com.sitemonitor.service.CertificateHealthRules.VIA_UPLOAD.equals(c.getVia()));
+                c.getPublicKeySize(), uploaded, dto.pqHelloCompat);
         dto.pqcLevel = pqc.level();
         dto.pqcReasons = pqc.reasons().isEmpty() ? null : pqc.reasons();
         return dto;

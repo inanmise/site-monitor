@@ -183,6 +183,11 @@ public class CertificateCheckerService {
             return errorWithClass(domain, be.getMessage(), "BLOCKED");
         }
         CheckOptions opts = resolveOptions(forceProxy, tlsModeOverride, domain, timeoutOverride);
+        return withStartTlsPq(domain, port, checkAttempts(domain, port, opts), opts.timeoutSeconds());
+    }
+
+    /** Deneme döngüsü (SSRF doğrulamasından sonra) — {@link #check(String, int, boolean, String, Integer)}. */
+    private Map<String, Object> checkAttempts(String domain, int port, CheckOptions opts) {
         long attemptsStartMs = System.currentTimeMillis();
         // Deneme sayısı SAYILIR, sabit yazılmaz: rakam mesajda kullanıcıya gösteriliyor ve
         // sabit bir literal, kod bir gün gerçekten döngüye dönerse sessizce yalan söylerdi.
@@ -490,11 +495,7 @@ public class CertificateCheckerService {
                 if (p256.link() != null) result.put("chrome_p256_ca_link", p256.link());
                 com.sitemonitor.service.crypto.PqKeyExchangeProbe.Detail pq =
                         pqKeyExchangeDetail(opts.lightweight(), useProxy, route.get("peer_ip"), domain, port, timeoutSec);
-                if (pq != null) {
-                    result.put("pq_key_exchange", pq.result().name());
-                    if (pq.tls13() != null) result.put("tls13_supported", pq.tls13());
-                    if (pq.group() != null) result.put("pq_kex_group", pq.group());
-                }
+                putPqDetail(result, pq);
 
                 String revocation = "UNKNOWN";
                 if (opts.lightweight()) {
@@ -675,18 +676,77 @@ public class CertificateCheckerService {
     com.sitemonitor.service.crypto.PqKeyExchangeProbe.Detail pqKeyExchangeDetail(boolean skip, boolean viaProxy,
             Object peerIp, String domain, int port, int timeoutSec) {
         if (!pqProbeEnabled || skip) return null;
-        int timeoutMs = Math.max(1_000, Math.min(PQ_PROBE_MAX_TIMEOUT_MS, timeoutSec * 1000));
+        int timeoutMs = pqTimeoutMs(timeoutSec);
         try {
+            // Paket F4 (2026-12-12): büyük (hibrit) ClientHello uyumu dâhil — hibrit cevapsızsa küçük klasik ClientHello
+            // denenir (sağlıklı uçta tek bağlantı). Vekil yolunda da aynı CONNECT tüneli.
             if (viaProxy) {
                 if (proxySettings == null || !proxySettings.enabled()) return null;
-                return com.sitemonitor.service.crypto.PqKeyExchangeProbe.probeDetailed(
-                        (to, onSocket) -> proxySettings.openConnectTunnel(domain, port, to, onSocket), domain, timeoutMs);
+                return com.sitemonitor.service.crypto.PqKeyExchangeProbe.probeWithCompat(
+                        (to, onSocket) -> proxySettings.openConnectTunnel(domain, port, to, onSocket), domain, timeoutMs, null);
             }
             String host = peerIp instanceof String s && !s.isBlank() ? s : domain;
-            return com.sitemonitor.service.crypto.PqKeyExchangeProbe.probeDetailed(host, domain, port, timeoutMs);
+            return com.sitemonitor.service.crypto.PqKeyExchangeProbe.probeWithCompat(host, domain, port, timeoutMs, null);
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    private static int pqTimeoutMs(int timeoutSec) {
+        return Math.max(1_000, Math.min(PQ_PROBE_MAX_TIMEOUT_MS, timeoutSec * 1000));
+    }
+
+    /** Sonda ayrıntısını sonuç haritasına yazar (null = sonda koşmadı → hiçbir alan yazılmaz). */
+    public static void putPqDetail(Map<String, Object> result, com.sitemonitor.service.crypto.PqKeyExchangeProbe.Detail pq) {
+        if (pq == null) return;
+        result.put("pq_key_exchange", pq.result().name());
+        if (pq.tls13() != null) result.put("tls13_supported", pq.tls13());
+        if (pq.group() != null) result.put("pq_kex_group", pq.group());
+        if (pq.helloCompat() != null) result.put("pq_hello_compat", pq.helloCompat());
+    }
+
+    /**
+     * STARTTLS uçlarının PQ sondası (2026-12-12, kuantum geçişi paket F4). Sertifika kontrolü düz TLS el sıkışması yapar;
+     * düz metinle açılan SMTP 25 / 587, IMAP 143, POP3 110 ve LDAP 389 uçlarında el sıkışması düşer ve satır HATALI kalır
+     * (bu sürüm sertifika okuma hattını değiştirmez — sertifika, zincir ve süre bu uçlarda okunmaz). Burada yalnız kuantum
+     * sondası, {@link com.sitemonitor.service.crypto.StartTlsPreamble} ön konuşmasıyla, ANA KONTROLÜN BAĞLANDIĞI IP'ye
+     * koşar ve anahtar değişimi / TLS 1.3 / büyük ClientHello uyumunu hatalı satıra ekler (hazırlık seviyesi bunu okur).
+     *
+     * <p>Koşmaz: sonda kapalı, port STARTTLS portu değil, satır hatasız (uç zaten doğrudan TLS konuşuyor — sonda normal
+     * yoldan koştu), TCP hiç kurulamadı ({@code peer_ip} yok — ulaşılamayan uca ikinci bağlantı yok). Vekil yolunda
+     * ön konuşma vekilden GÖNDERİLMEZ: {@code pq_starttls = PROXY} yazılır, anahtar değişimi ölçülmemiş kalır (bilinmeyen,
+     * asla hazır değil). Hiçbir kimlik bilgisi gönderilmez. Hata fırlatmaz.
+     */
+    Map<String, Object> withStartTlsPq(String domain, int port, Map<String, Object> result, int timeoutSec) {
+        return withStartTlsPq(domain, port, result, timeoutSec, startTlsFor(port));
+    }
+
+    /** Port → STARTTLS lehçesi (test alt sınıfı rastgele portu bir lehçeye bağlayabilsin diye ayrı). */
+    com.sitemonitor.service.crypto.StartTlsPreamble.Protocol startTlsFor(int port) {
+        return com.sitemonitor.service.crypto.StartTlsPreamble.forPort(port);
+    }
+
+    /** Lehçe açıkça verilir (testte rastgele port). */
+    Map<String, Object> withStartTlsPq(String domain, int port, Map<String, Object> result, int timeoutSec,
+                                       com.sitemonitor.service.crypto.StartTlsPreamble.Protocol st) {
+        try {
+            if (!pqProbeEnabled || result == null) return result;
+            if (st == null || !"error".equals(result.get("status")) || result.containsKey("pq_key_exchange")) return result;
+            if ("proxy".equals(result.get("via"))) {
+                result.put("pq_starttls", "PROXY");
+                return result;
+            }
+            Object peer = result.get("peer_ip");
+            if (!(peer instanceof String host) || host.isBlank()) return result;
+            com.sitemonitor.service.crypto.PqKeyExchangeProbe.Detail pq =
+                    com.sitemonitor.service.crypto.PqKeyExchangeProbe.probeWithCompat(host, domain, port,
+                            pqTimeoutMs(timeoutSec), st);
+            result.put("pq_starttls", st.name());
+            putPqDetail(result, pq);
+        } catch (RuntimeException e) {
+            log.debug("STARTTLS PQ sondası atlandı ({}:{}): {}", SecretMask.logUrl(domain), port, e.getClass().getSimpleName());
+        }
+        return result;
     }
 
     private java.util.List<java.security.cert.X509Certificate> corporateAnchors() {

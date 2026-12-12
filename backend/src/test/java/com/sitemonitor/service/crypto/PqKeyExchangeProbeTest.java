@@ -190,6 +190,221 @@ class PqKeyExchangeProbeTest {
         }
     }
 
+    // ── paket F4: STARTTLS + büyük ClientHello uyumu ──────────────────
+
+    @Test
+    @DisplayName("Klasik ClientHello küçüktür (tek parçaya sığar) ve yalnız X25519 anahtar payı taşır")
+    void classicHelloShape() {
+        byte[] share = PqKeyExchangeProbe.keyShare();
+        byte[] ch = PqKeyExchangeProbe.classicClientHello("example.test", share);
+        assertTrue(ch.length < 400, "küçük: " + ch.length);
+        assertTrue(PqKeyExchangeProbe.clientHello("example.test", share).length > 1200, "hibrit büyük");
+        String hex = hex(ch);
+        assertTrue(hex.contains("001d0020"), "key_share x25519 32 bayt");
+        assertTrue(!hex.contains("11ec04c0"), "ML-KEM payı yok");
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(20)
+    @DisplayName("STARTTLS (SMTP, IMAP, POP3, LDAP) ön konuşmasından sonra ServerHello → SUPPORTED, uyum ok, tek bağlantı")
+    void starttlsDialects() throws Exception {
+        for (StartTlsPreamble.Protocol p : StartTlsPreamble.Protocol.values()) {
+            byte[] reply = record(0x16, serverHello(false, 0x0304, 0x11EC));
+            try (ServerSocket ss = new ServerSocket(0)) {
+                java.util.concurrent.atomic.AtomicInteger conns = new java.util.concurrent.atomic.AtomicInteger();
+                CompletableFuture<Void> server = serve(ss, conns, (in, out) -> {
+                    starttlsServer(p, in, out);
+                    drainClientHello(in);
+                    out.write(reply);
+                    out.flush();
+                });
+                PqKeyExchangeProbe.Detail d = PqKeyExchangeProbe.probeWithCompat(
+                        "127.0.0.1", "mail.example.test", ss.getLocalPort(), 2000, p);
+                assertEquals(Result.SUPPORTED, d.result(), p.name());
+                assertEquals(Boolean.TRUE, d.tls13());
+                assertEquals(PqKeyExchangeProbe.COMPAT_OK, d.helloCompat());
+                assertEquals(1, conns.get(), "sağlıklı uçta tek bağlantı");
+                server.cancel(true);
+            }
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(20)
+    @DisplayName("STARTTLS reddedilirse sonda ölçmez: failure STARTTLS, uyum null")
+    void starttlsRefused() throws Exception {
+        try (ServerSocket ss = new ServerSocket(0)) {
+            java.util.concurrent.atomic.AtomicInteger conns = new java.util.concurrent.atomic.AtomicInteger();
+            CompletableFuture<Void> server = serve(ss, conns, (in, out) -> {
+                out.write("554 no service\r\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                out.flush();
+            });
+            PqKeyExchangeProbe.Detail d = PqKeyExchangeProbe.probeWithCompat(
+                    "127.0.0.1", "mail.example.test", ss.getLocalPort(), 2000, StartTlsPreamble.Protocol.SMTP);
+            assertEquals(Result.UNKNOWN, d.result());
+            assertEquals(PqKeyExchangeProbe.F_STARTTLS, d.failure());
+            assertEquals(null, d.helloCompat());
+            assertEquals(1, conns.get());
+            server.cancel(true);
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(20)
+    @DisplayName("Büyük ClientHello'yu düşüren ama küçüğe cevap veren uç → uyum failed, TLS 1.3 klasik cevaptan")
+    void largeHelloDropped() throws Exception {
+        byte[] classicReply = record(0x16, serverHello(false, 0x0304, 0x001D));
+        try (ServerSocket ss = new ServerSocket(0)) {
+            java.util.concurrent.atomic.AtomicInteger conns = new java.util.concurrent.atomic.AtomicInteger();
+            CompletableFuture<Void> server = serve(ss, conns, (in, out) -> {
+                int len = drainClientHello(in);
+                if (len > 600) {
+                    in.read();                                   // düşür: istemci kapatana dek sessiz
+                    return;
+                }
+                out.write(classicReply);
+                out.flush();
+            });
+            PqKeyExchangeProbe.Detail d = PqKeyExchangeProbe.probeWithCompat(
+                    "127.0.0.1", "example.test", ss.getLocalPort(), 400, null);
+            assertEquals(Result.UNKNOWN, d.result(), "PQ desteği ölçülemedi — hüküm uydurulmaz");
+            assertEquals(PqKeyExchangeProbe.COMPAT_FAILED, d.helloCompat());
+            assertEquals(Boolean.TRUE, d.tls13());
+            assertEquals(3, conns.get(), "hibrit + klasik + hibrit teyidi");
+            server.cancel(true);
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(20)
+    @DisplayName("Teyitte hibrit cevap aldı (anlık yavaşlık) → uyum ok, hibrit hükmü")
+    void largeHelloRetrySucceeds() throws Exception {
+        byte[] pqReply = record(0x16, serverHello(false, 0x0304, 0x11EC));
+        byte[] classicReply = record(0x16, serverHello(false, 0x0304, 0x001D));
+        try (ServerSocket ss = new ServerSocket(0)) {
+            java.util.concurrent.atomic.AtomicInteger conns = new java.util.concurrent.atomic.AtomicInteger();
+            CompletableFuture<Void> server = serve(ss, conns, (in, out) -> {
+                int n = conns.get();
+                int len = drainClientHello(in);
+                if (n == 1) {
+                    in.read();
+                    return;
+                }
+                out.write(len > 600 ? pqReply : classicReply);
+                out.flush();
+            });
+            PqKeyExchangeProbe.Detail d = PqKeyExchangeProbe.probeWithCompat(
+                    "127.0.0.1", "example.test", ss.getLocalPort(), 400, null);
+            assertEquals(Result.SUPPORTED, d.result());
+            assertEquals(PqKeyExchangeProbe.COMPAT_OK, d.helloCompat());
+            server.cancel(true);
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(20)
+    @DisplayName("Hiç cevap vermeyen uç (büyük de küçük de) → uyum unknown, iki deneme")
+    void bothSilent() throws Exception {
+        try (ServerSocket ss = new ServerSocket(0)) {
+            java.util.concurrent.atomic.AtomicInteger conns = new java.util.concurrent.atomic.AtomicInteger();
+            CompletableFuture<Void> server = serve(ss, conns, (in, out) -> {
+                drainClientHello(in);
+                in.read();
+            });
+            long t0 = System.nanoTime();
+            PqKeyExchangeProbe.Detail d = PqKeyExchangeProbe.probeWithCompat(
+                    "127.0.0.1", "example.test", ss.getLocalPort(), 300, null);
+            assertEquals(Result.UNKNOWN, d.result());
+            assertEquals(PqKeyExchangeProbe.COMPAT_UNKNOWN, d.helloCompat());
+            assertEquals(2, conns.get());
+            assertTrue((System.nanoTime() - t0) / 1_000_000 < 5_000, "sınırlı süre");
+            server.cancel(true);
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(20)
+    @DisplayName("Alert cevabı da cevaptır → uyum ok, tek bağlantı; kapalı port → uyum null")
+    void alertIsAnAnswer() throws Exception {
+        try (ServerSocket ss = new ServerSocket(0)) {
+            java.util.concurrent.atomic.AtomicInteger conns = new java.util.concurrent.atomic.AtomicInteger();
+            CompletableFuture<Void> server = serve(ss, conns, (in, out) -> {
+                drainClientHello(in);
+                out.write(record(0x15, new byte[] {2, 40}));
+                out.flush();
+            });
+            PqKeyExchangeProbe.Detail d = PqKeyExchangeProbe.probeWithCompat(
+                    "127.0.0.1", "example.test", ss.getLocalPort(), 1000, null);
+            assertEquals(Result.UNKNOWN, d.result());
+            assertEquals(PqKeyExchangeProbe.COMPAT_OK, d.helloCompat());
+            assertEquals(1, conns.get());
+            server.cancel(true);
+        }
+        int closed;
+        try (ServerSocket ss = new ServerSocket(0)) {
+            closed = ss.getLocalPort();
+        }
+        PqKeyExchangeProbe.Detail none = PqKeyExchangeProbe.probeWithCompat("127.0.0.1", "example.test", closed, 500, null);
+        assertEquals(null, none.helloCompat());
+        assertEquals(PqKeyExchangeProbe.F_CONNECT, none.failure());
+    }
+
+    interface Handler {
+        void handle(InputStream in, OutputStream out) throws Exception;
+    }
+
+    /** Kapatılana dek bağlantı kabul eden sahte sunucu; her bağlantı sayılır. */
+    private static CompletableFuture<Void> serve(ServerSocket ss, java.util.concurrent.atomic.AtomicInteger conns,
+                                                 Handler h) {
+        return CompletableFuture.runAsync(() -> {
+            while (!ss.isClosed()) {
+                try (Socket s = ss.accept()) {
+                    s.setSoTimeout(5_000);
+                    conns.incrementAndGet();
+                    h.handle(s.getInputStream(), s.getOutputStream());
+                } catch (Exception ignored) {
+                    // bir sonraki bağlantı ya da kapanış
+                }
+            }
+        });
+    }
+
+    private static void starttlsServer(StartTlsPreamble.Protocol p, InputStream in, OutputStream out) throws Exception {
+        switch (p) {
+            case SMTP -> {
+                say(out, "220 mx ESMTP\r\n");
+                line(in);
+                say(out, "250-mx\r\n250 STARTTLS\r\n");
+                line(in);
+                say(out, "220 go\r\n");
+            }
+            case IMAP -> {
+                say(out, "* OK ready\r\n");
+                line(in);
+                say(out, "a OK begin\r\n");
+            }
+            case POP3 -> {
+                say(out, "+OK ready\r\n");
+                line(in);
+                say(out, "+OK begin\r\n");
+            }
+            case LDAP -> {
+                in.readNBytes(StartTlsPreamble.ldapStartTlsRequest().length);
+                out.write(StartTlsPreambleTest.ldapResponse(1, 0));
+                out.flush();
+            }
+        }
+    }
+
+    private static void say(OutputStream out, String s) throws java.io.IOException {
+        out.write(s.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        out.flush();
+    }
+
+    private static String line(InputStream in) throws java.io.IOException {
+        return StartTlsPreamble.readLine(in);
+    }
+
     // ── yardımcılar ──────────────────────────────────────────────────
 
     /** El sıkışma başlığı (tür + 3 bayt uzunluk) olmadan gövde. */
@@ -197,9 +412,12 @@ class PqKeyExchangeProbeTest {
         return java.util.Arrays.copyOfRange(hs, 4, hs.length);
     }
 
-    private static void drainClientHello(InputStream in) throws java.io.IOException {
+    private static int drainClientHello(InputStream in) throws java.io.IOException {
         byte[] h = in.readNBytes(5);
-        if (h.length == 5) in.readNBytes(((h[3] & 0xFF) << 8) | (h[4] & 0xFF));
+        if (h.length != 5) return -1;
+        int len = ((h[3] & 0xFF) << 8) | (h[4] & 0xFF);
+        in.readNBytes(len);
+        return len;
     }
 
     private static Result run(byte[] serverBytes) throws Exception {
