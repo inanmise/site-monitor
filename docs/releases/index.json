@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-12T11:27:58Z",
+  "generatedAt": "2026-12-12T12:03:14Z",
   "repo": "inanmise/site-monitor",
-  "count": 923,
+  "count": 924,
   "releases": [
+    {
+      "version": "20.263.0",
+      "tag": "v20.263.0",
+      "releasedAt": "2026-12-12T12:03:07Z",
+      "commit": "349c70c2757d3b07c358c9801de767d90466ac50",
+      "prevVersion": "20.262.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "349c70c2",
+          "subject": "tedarikçi takibi sorgularına zaman aşımı"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "57b4a1e4",
+          "subject": "kuantum geçişi G2 — tedarikçi takibi, eski istemci uyumluluk kataloğu"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.262.0",
       "tag": "v20.262.0",
