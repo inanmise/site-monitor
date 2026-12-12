@@ -2948,6 +2948,7 @@ export const TR = {
   'general.lbl.site.monitor.login-issues.enabled':         'Login "Sorun Bildir" özelliği',
   'general.lbl.site.monitor.public-check.apm-banner.enabled':   'Herkese açık /check sayfası: bilgi şeridini göster',
   'general.lbl.site.monitor.public-check.proxy-option.enabled': 'Herkese açık /check sayfası: "Proxy üzerinden dene" seçeneğini sun',
+  "general.lbl.site.monitor.public-check.pqc-summary": "Herkese açık /check sayfası: kurumun kuantum geçişi özetini göster",
   'general.lbl.site.monitor.client-errors.enabled':        'Otomatik çökme bildirimi (ErrorBoundary → kayıt + admin maili)',
   'general.lbl.site.monitor.deploy.notify.enabled':        'Dağıtım bildirimi (yeni sürüm devreye alınınca sistem yöneticisine e-posta + push)',
   'general.lbl.site.monitor.environment':                  'Ortam adı (sürüm penceresi, dağıtım geçmişi ve Grafana etiketi)',
@@ -4374,6 +4375,17 @@ export const TR = {
   'pcheck.apm.open': "{0}'ye git",
   'pcheck.apm.other': 'Test ortamı:',
   'pcheck.apm.others': 'Diğer ortamlar:',
+  "pcheck.pqc.title": "Kurumun kuantum geçişi durumu",
+  "pcheck.pqc.body": "Kurumda izlenen ağ sertifikalarının hazırlık seviyeleri — yalnız sayılar. Sertifika bazında ayrıntı Kuantum Geçişi sayfasında.",
+  "pcheck.pqc.bodyLinkOnly": "Kurumda izlenen bütün sertifikaların kuantum geçişi analizi (Chrome P-256 CA kuralı, kuantum sonrası anahtar değişimi, TLS 1.3) Kuantum Geçişi sayfasında.",
+  "pcheck.pqc.total": "Toplam {0} ağ sertifikası",
+  "pcheck.pqc.tileAria": "{0}: {1} sertifika",
+  "pcheck.pqc.tileAria.one": "{0}: {1} sertifika",
+  "pcheck.pqc.loading": "Kurum özeti yükleniyor…",
+  "pcheck.pqc.readFailed": "Kurum özeti şu an okunamadı — biraz sonra yeniden deneyin.",
+  "pcheck.pqc.retry": "Yeniden dene",
+  "pcheck.pqc.openPage": "Kuantum Geçişi sayfasını aç",
+  "pcheck.pqc.loginNote": "Giriş gerekir; girişten sonra sayfa açılır.",
   'sslv.hsts.ok': 'Açık — tarayıcılar bu adrese yalnız HTTPS ile bağlanır',
   'sslv.hsts.missing': 'Kapalı — Strict-Transport-Security başlığı eklenmesi önerilir',
   'sslv.hsts.unknown': 'HTTPS isteği yanıt vermediği için denetlenemedi',
@@ -20558,6 +20570,7 @@ export const TR = {
     'Ne işe yarar: Herkese açık /check sayfasının üstündeki bilgi şeridini (kurum içi APM bağlantıları) gösterir ya da gizler.\nFaydası: Şerit, yeni sürüm çıkmadan kaldırılabilir; örneğin bir adres değişirken.\nÖnerilen değer: true (varsayılan). Denetimin kendisi etkilenmez.',
   'help.set.site.monitor.public-check.proxy-option.enabled':
     'Ne işe yarar: Herkese açık /check sayfasında "Proxy üzerinden dene" seçeneğini sunar; proxy adresi kodda sabittir, ziyaretçi değiştiremez.\nFaydası: Yalnız proxy üzerinden erişilen adresler de denetlenebilir; kapatınca bu yol hemen kapanır.\nÖnerilen değer: true (varsayılan). Proxy erişilemiyorsa ya da bu sayfadan kullanılmaması gerekiyorsa kapatın.',
+  "help.set.site.monitor.public-check.pqc-summary": "Ne işe yarar: Herkese açık /check sayfasında, giriş yapmadan, kurumda izlenen ağ sertifikalarının kuantum geçişi hazırlık sayılarını (kritik, risk, kısmi, hazır, bilinmiyor) ve 15 Mart 2027 son tarihine kalan günü gösterir. Yalnız sayılar yayınlanır; alan adı, takım ya da CA adı yoktur.\nFaydası: Kurum içinde herkes giriş yapmadan genel durumu görür; ayrıntı için Kuantum Geçişi sayfasına yönlendirilir.\nÖnerilen değer: true (varsayılan). Sayfa internetten erişilebiliyorsa ya da envanter büyüklüğü dışarıya gösterilmemeliyse kapatın.",
   'help.set.site.monitor.client-errors.enabled':
     'Ne işe yarar: Arayüzde bir ekran çökerse (ErrorBoundary) hatayı kaydeder ve yöneticiye e-posta atar.\nFaydası: Kullanıcının bildirmediği beyaz ekranlar görünür olur; yığın izi kaybolmaz.\nÖnerilen değer: true (varsayılan). Kapatmak hataları yok etmez, yalnız görünmez kılar.',
   'help.set.site.monitor.cors.allowed-origins':

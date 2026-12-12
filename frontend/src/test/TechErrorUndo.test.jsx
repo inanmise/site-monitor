@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest'
 import { useCallback, useState } from 'react'
 import { render, screen, fireEvent, waitFor, within, act } from './test-utils.jsx'
 import { channel, overview, reportResponse, TEMPLATE, openAllSections } from './helpers/techErrorFixtures.js'
@@ -63,6 +63,9 @@ beforeEach(() => {
 afterEach(() => {
   globalThis.fetch = realFetch
 })
+// sonner kapanan bildirimi 200 ms sonra (TIME_BEFORE_UNMOUNT) kaldırır; son testin zamanlayıcısı jsdom
+// söküldükten sonra çalışırsa "window is not defined" yakalanmamış hatası koşuyu kırmızıya çeviriyordu (CI titrekliği)
+afterAll(async () => { await new Promise((r) => setTimeout(r, 300)) })
 
 function respond(issues, images = []) {
   return reportResponse({ template: TPL, values: { fields: { 'error-count': 5000 }, issues: { issues }, texts: {} }, images })

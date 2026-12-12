@@ -372,9 +372,11 @@ public class PqcBulkScanService {
     /** İptal: sahibin koşan taraması. Koşturan pod nabzı ölü ise burada doğrudan kapatılır. false = yok / bitmiş. */
     public boolean cancel(long ownerId, long id) {
         long now = clock.getAsLong();
-        if (localCancel.containsKey(id)) localCancel.put(id, Boolean.TRUE);
+        // Önce sahiplik (koşullu UPDATE): yerel durdurma bayrağı YALNIZ sahibin isteği eşleşince kurulur —
+        // başkasının iptal isteği (yanıtı "bulunamadı") taramayı bu pod'da durdurmamalı
         int n = jdbc.update(SQL_CANCEL, id, ownerId);
-        jdbc.update(SQL_CANCEL_STALE, now, id, ownerId, now - STALE_MS);
+        int stale = jdbc.update(SQL_CANCEL_STALE, now, id, ownerId, now - STALE_MS);
+        if ((n > 0 || stale > 0) && localCancel.containsKey(id)) localCancel.put(id, Boolean.TRUE);
         return n > 0;
     }
 

@@ -66,7 +66,11 @@ public class AuthInterceptor implements HandlerInterceptor {
             // sabit bağlantı, IP başına oran sınırı ve pod başına eşzamanlılık tavanı PublicTlsCheckController'da;
             // hiçbir şey yazılmaz. Kapalıyken 404.
             "/api/public/tls-check",
-            "/api/public/tls-check/config");
+            "/api/public/tls-check/config",
+            // /check sayfasının kurum geneli kuantum geçişi özeti (2026-12-12): YALNIZ sayılar (seviye sayımları, son tarih);
+            // alan adı / takım / CA yok. Bellekli, istek başına sorgu ve dış bağlantı yok; kapalıyken 404
+            // (PublicPqcSummaryController, ayar site.monitor.public-check.pqc-summary).
+            "/api/public/pqc-summary");
 
     /**
      * Nabız sinyali (2026-11-26): zamanlanmış işler oturumsuz {@code POST /api/public/heartbeat/<genel kimlik>[/start|/fail|/success]}

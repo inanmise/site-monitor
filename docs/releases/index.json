@@ -1,9 +1,58 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-12T03:25:21Z",
+  "generatedAt": "2026-12-12T05:25:18Z",
   "repo": "inanmise/site-monitor",
-  "count": 916,
+  "count": 917,
   "releases": [
+    {
+      "version": "20.256.0",
+      "tag": "v20.256.0",
+      "releasedAt": "2026-12-12T05:25:08Z",
+      "commit": "fd373f3bf296675a3e07fda5489810ec8b2c876e",
+      "prevVersion": "20.255.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 1
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "fd373f3b",
+          "subject": "kuantum toplu tarama iptali — yerel durdurma bayrağı yalnız sahibin isteğiyle kurulur"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "e9561892",
+          "subject": "TechErrorUndo sonner kaldırma zamanlayıcısını dosya sonunda bekler (jsdom sonrası window hatası titrekliği)"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "5243ec15",
+          "subject": "/check kuantum özeti inceleme bulguları — sınırlı kilit beklemesi, tek bayat-özet kuralı, istek anında kalan gün, ekran okuyucu metni ve tekil EN biçim"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "76297b40",
+          "subject": "/check sayfasında kuantum geçişi verileri — sonuç kartında PQ kartı, Kuantum Geçişi bağlantısı ve girişsiz kurum özeti (yalnız sayılar)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.255.0",
       "tag": "v20.255.0",
