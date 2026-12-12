@@ -2,7 +2,7 @@ import { useId } from 'react'
 import AvailabilityHint from '../ui/AvailabilityHint.jsx'
 import {
   Target, BellRing, CalendarClock, RefreshCw, FileChartColumn, CircleCheck, TriangleAlert, OctagonAlert, Info, Clock,
-  ShieldCheck, KeyRound, ClipboardCheck, CircleDashed, ZapOff, Globe, ChartNoAxesCombined,
+  ShieldCheck, KeyRound, ClipboardCheck, CircleDashed, ZapOff, Globe, ChartNoAxesCombined, Atom,
 } from 'lucide-react'
 import { useT, useLanguage } from '../../i18n/index.jsx'
 import { Badge } from '@/components/shadcn/badge'
@@ -16,7 +16,7 @@ import { AvailabilityTrend, CryptoCategoryDistribution, MonthlyTrend, RenewalDis
 export const SECTION_ICON = {
   availability: Target, noise: BellRing, expirations: CalendarClock, renewals: RefreshCw,
   'tls-grade': ShieldCheck, 'crypto-readiness': KeyRound, 'data-quality': ClipboardCheck,
-  outages: ZapOff, 'domain-expirations': Globe, trend: ChartNoAxesCombined,
+  outages: ZapOff, 'domain-expirations': Globe, trend: ChartNoAxesCombined, pqc: Atom,
 }
 
 export function sectionIcon(key) {

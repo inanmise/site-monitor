@@ -87,6 +87,8 @@ export const PUSH_TYPE_ALIASES = {
   flap_digest: 'flap_digest',
   // Hatırlatmalar (2026-12-11): hatırlatma push'ları (tür REMINDER)
   reminder: 'reminder',
+  // Kuantum geçişi (paket E, 2026-12-12): geri sayım ve gerileme push'ları (tür PQC)
+  pqc: 'pqc',
 }
 
 /**

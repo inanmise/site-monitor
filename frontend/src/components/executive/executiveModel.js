@@ -50,6 +50,7 @@ export const CODE_LABEL_KEY = Object.freeze({
   pqc_band: (c) => `cinv.band.${c}`,
   dq_rule: (c) => `dq.rule.${c}.title`,
   dq_band: (c) => `dq.band.${c}`,
+  pqc_level: (c) => `pqc.level.${c}`,
 })
 
 /** Yanıt beklenen biçimde mi? */
@@ -184,7 +185,8 @@ export function formatValue(value, format, { t, lang = 'tr' } = {}) {
     case 'crypto_category':
     case 'pqc_band':
     case 'dq_rule':
-    case 'dq_band': {
+    case 'dq_band':
+    case 'pqc_level': {
       const k = CODE_LABEL_KEY[f](value)
       const s = t(k)
       return s === k ? String(value) : s

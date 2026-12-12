@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-12T05:25:18Z",
+  "generatedAt": "2026-12-12T07:12:51Z",
   "repo": "inanmise/site-monitor",
-  "count": 917,
+  "count": 918,
   "releases": [
+    {
+      "version": "20.257.0",
+      "tag": "v20.257.0",
+      "releasedAt": "2026-12-12T07:12:42Z",
+      "commit": "f479dce9f8f0a95c63749a184eac66849a718f55",
+      "prevVersion": "20.256.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 2,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "f479dce9",
+          "subject": "kuantum geçişi E — geri sayım ve gerileme bildirimleri, yönetici özeti, Grafana"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "6d9c2447",
+          "subject": "kuantum geçişi F1 — sertifika penceresi bölümü, yapılandırma örnekleri, CA rehberi"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.256.0",
       "tag": "v20.256.0",

@@ -414,4 +414,15 @@ describe('tembel parça kapısı — açılış paketi ve ekran ön-yükleme gra
     const chartUsers = FILES.filter(({ src }) => staticImports(src).some((s) => /(^|\/)sql\/ResultChart(\.jsx)?$/.test(s))).map((x) => x.rel)
     expect(chartUsers).toEqual([])
   })
+
+  it('Kuantum "Nasıl düzeltilir" (2026-12-12, paket F1): rehber içeriği ve kataloglar yalnız import() ile', () => {
+    // Sertifika penceresi (SslCheckerPanel → PqcCertSection) ve Kuantum sayfası yalnız küçük kabuğu (PqcFixDialog)
+    // içe aktarır; yapılandırma örnekleri + CA kataloğu tembel PqcFixGuide parçasında.
+    const guideUsers = FILES.filter(({ src }) => staticImports(src).some((s) => /(^|\/)PqcFixGuide(\.jsx)?$/.test(s))).map((x) => x.rel)
+    expect(guideUsers).toEqual([])
+    expect(hasDynamic('components/pqc/PqcFixDialog.jsx', dynamicPathRe('PqcFixGuide'))).toBe(true)
+    const catalogUsers = FILES.filter(({ src }) => staticImports(src).some((s) => /(^|\/)(configExamples|caGuide)(\.js)?$/.test(s)))
+      .map((x) => x.rel).sort()
+    expect(catalogUsers).toEqual(['components/pqc/PqcFixGuide.jsx'])
+  })
 })

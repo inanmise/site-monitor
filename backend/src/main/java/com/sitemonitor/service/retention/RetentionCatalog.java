@@ -832,6 +832,25 @@ public final class RetentionCatalog {
                 + "deneme sayısı; kişi verisi yok). Satır, (alan, seri) başına bildirimin bir kez gitmesini sağlar; bu yüzden "
                 + "yaşı oluşturma anından DEĞİL ara sertifikanın bitişinden (not_after) sayılır: ara sertifika dolmadan satır "
                 + "silinmez, yoksa aynı ara sertifika için ikinci bildirim giderdi. Bitişten bu kadar gün sonra silinir."),
+        // ── Kuantum geçişi bildirimleri (2026-12-12, paket E) ───────────────────────────────────────
+        age("pqc-level-changes", "pqc_level_changes", "changed_at", "site.monitor.series.certificate.retention-days",
+                180, 30, false, DataClass.OPERATIONAL,
+                "Kuantum hazırlık seviyesi değişim günlüğü (alan adı, önceki → yeni seviye, takım kimlikleri, bildirim "
+                + "durumu; kişi verisi yok). Satır yalnız karara bağlanmış seviye DEĞİŞİNCE doğar; sertifika kontrol serisiyle "
+                + "aynı pencere (aynı ayar anahtarı)."),
+        orphan("pqc-level-status-orphan", "pqc_level_status",
+                "NOT EXISTS (SELECT 1 FROM certificate_inventory i WHERE i.domain = pqc_level_status.domain)",
+                DataClass.OPERATIONAL,
+                "Alan adı başına son bilinen kuantum hazırlık seviyesi (gerileme bildiriminin tabanı). Bildirim turu listede "
+                + "olmayan alan adını zaten budar; envanterden silinen alan adının kalan satırı burada temizlenir."),
+        info("pqc-countdown-notices", "pqc_countdown_notices", Mode.BOUNDED, DataClass.OPERATIONAL,
+                "Kuantum geçişi geri sayım bildirimi talepleri: takım × eşik (gün) başına TEK satır (gönderim durumu, kalan "
+                + "gün, kritik sertifika sayısı; kişi verisi yok) — en fazla takım sayısı × eşik sayısı satır. Satır, eşiğin "
+                + "takıma bir kez gitmesini sağlar; silinmez (silinirse aynı eşik yeniden gönderilirdi)."),
+        orphan("pqc-countdown-notices-orphan", "pqc_countdown_notices",
+                "team_id <> 0 AND NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = pqc_countdown_notices.team_id)",
+                DataClass.OPERATIONAL,
+                "Silinen takımın geri sayım bildirimi satırları burada temizlenir (takımsız iz satırları, team_id = 0, kalır)."),
         orphan("tls-grade-status-orphan", "tls_grade_status",
                 "NOT EXISTS (SELECT 1 FROM certificate_inventory i WHERE i.id = tls_grade_status.inventory_id)",
                 DataClass.OPERATIONAL,

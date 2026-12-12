@@ -512,6 +512,11 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.alerts.unreached-net.grace-minutes",   "alert-noise", Type.INT),
         new Setting("site.monitor.tls-grade.drop-notify",           "tls-grade", Type.BOOL),
         new Setting("site.monitor.tls-grade.drop-notify-min-grade", "tls-grade", Type.ENUM, java.util.List.of("A", "B", "C", "D", "F")),
+        // Kuantum geçişi paket E (2026-12-12): Chrome 15 Mart 2027 geri sayımı + seviye gerilemesi takım bildirimleri.
+        // Ayarlar → Genel → Kuantum geçişi. Eşik CSV kayıtta katı (1–365, PqcNoticeRules.parseStrict); GLOBAL_ONLY (aşağıda).
+        new Setting("site.monitor.pqc.countdown-notice",           "pqc", Type.BOOL),
+        new Setting("site.monitor.pqc.countdown-days",             "pqc", Type.CSV),
+        new Setting("site.monitor.pqc.regression-notice",          "pqc", Type.BOOL),
         // Kendi kendini izleme (2026-10-11) — Ayarlar → Genel → Kendi kendini izleme. Aralıklar WatchdogSettings.validate;
         // alıcı / push / webhook anahtarları GLOBAL_ONLY (aşağıda).
         new Setting("site.monitor.watchdog.enabled",             "watchdog", Type.BOOL),
@@ -805,6 +810,10 @@ public final class AppSettingsCatalog {
         "site.monitor.cert.interval-tighten",
         "site.monitor.cert.intermediate-notice",
         "site.monitor.cert.intermediate-notice-days",
+        // Kuantum geçişi bildirimleri (2026-12-12, paket E): bütün takımlara giden geri sayım / gerileme — kurum geneli
+        "site.monitor.pqc.countdown-notice",
+        "site.monitor.pqc.countdown-days",
+        "site.monitor.pqc.regression-notice",
         // Alarm gürültüsü ve ulaşma (İ2): her takımın alarm bildirimini değiştirir — kurum geneli karar
         "site.monitor.alerts.flap.enabled",
         "site.monitor.alerts.flap.min-openings",

@@ -124,6 +124,7 @@ final class EmailSamples {
         oncallRoutine();
         reminderModule();
         intermediateExpiry();
+        pqcNotices();
         userLifecycle();
         alertNoise();
         addHtml("smtp-test", "smtp", "[Site Monitor] SMTP test e-postası", smtp.buildTestHtml(smtpSettings), "ok");
@@ -198,6 +199,33 @@ final class EmailSamples {
         var m = com.sitemonitor.service.mail.IntermediateExpiryMail.build(TR, rows, "https://sitemonitor.example.com");
         add("cert-intermediate-expiry", "reminder", com.sitemonitor.service.mail.IntermediateExpiryMail.subject(TR, rows),
                 m.html(), m.text(), "warn");
+    }
+
+    // ── Kuantum geçişi paket E (2026-12-12) ─────────────────────────────────
+
+    /** Geri sayım (TR + EN; uzun takım adı, 32 satır → "N tane daha") ve gerileme (Hazır → Kritik, Kısmi → Risk). */
+    private void pqcNotices() {
+        String team = "Dijital Kanallar Mobil Bankacılık Uygulama Geliştirme (" + TR + ")";
+        var rows = new java.util.ArrayList<com.sitemonitor.service.mail.PqcNoticeMail.Row>();
+        rows.add(new com.sitemonitor.service.mail.PqcNoticeMail.Row(LONG_HOST, 443, 1, null, "CRITICAL",
+                "CN=Örnek Genel Sunucu CA ECC P-256 G2 (Uzun Bölüm Adı),O=Örnek Güven Hizmetleri A.Ş.,C=TR"));
+        for (int i = 0; i < 31; i++) {
+            rows.add(new com.sitemonitor.service.mail.PqcNoticeMail.Row("uc" + i + ".example.com.tr", 8443, 2, null, "CRITICAL",
+                    "CN=Örnek ECC CA"));
+        }
+        var cd = com.sitemonitor.service.mail.PqcNoticeMail.countdown(team, 90, 90, rows, rows.size(), BASE, false);
+        add("pqc-countdown", "reminder", com.sitemonitor.service.mail.PqcNoticeMail.countdownSubject(team, 90, rows.size(), false),
+                cd.html(), cd.text(), "warn");
+        var cdEn = com.sitemonitor.service.mail.PqcNoticeMail.countdown(team, 14, 14, rows.subList(0, 3), 3, BASE, true);
+        add("pqc-countdown-en", "reminder", com.sitemonitor.service.mail.PqcNoticeMail.countdownSubject(team, 14, 3, true),
+                cdEn.html(), cdEn.text(), "critical");
+        var reg = List.of(
+                new com.sitemonitor.service.mail.PqcNoticeMail.Row(LONG_HOST, 443, 1, "READY", "CRITICAL",
+                        "CN=Örnek Genel Sunucu CA ECC P-256 G2,O=Örnek Güven Hizmetleri A.Ş.,C=TR"),
+                new com.sitemonitor.service.mail.PqcNoticeMail.Row("odeme.example.com.tr", 443, 2, "PARTIAL", "RISK", null));
+        var rm = com.sitemonitor.service.mail.PqcNoticeMail.regression(team, reg, BASE, false);
+        add("pqc-regression", "alert", com.sitemonitor.service.mail.PqcNoticeMail.regressionSubject(team, reg, false),
+                rm.html(), rm.text(), "critical");
     }
 
     // ── Gürültü ve ulaşma (İ2, 2026-12-03) ──────────────────────────────────

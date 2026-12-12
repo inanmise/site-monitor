@@ -768,6 +768,33 @@ public final class MonitoringMetricsModel {
     // ── Sertifikalar ─────────────────────────────────────────────────────────────────────────────────────
 
     /**
+     * Kuantum geçişi (2026-12-12, paket E): sorumlu (SY) takım × seviye sertifika adedi — her görülen takım için BÜTÜN
+     * {@code PqcReadiness.LEVELS} (sıfırlar dahil), takımsız "Takımsız" / 0. Seviyesiz ya da tanınmayan seviye UNKNOWN
+     * sayılır (bilinmeyen asla "hazır" değildir). Aynı alan adı bir kez sayılır. Kalan gün KÜME serisi ayrıca yazılır.
+     */
+    public static void pqc(Families f, List<CertificateDto> certs, TeamDirectory teams, long daysLeft) {
+        if (teams == null) return;
+        List<String> levels = com.sitemonitor.service.crypto.PqcReadiness.LEVELS;
+        Map<Long, long[]> byTeam = new TreeMap<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (CertificateDto c : certs == null ? List.<CertificateDto>of() : certs) {
+            if (c == null || c.getDomain() == null || Boolean.TRUE.equals(c.getPaused()) || !seen.add(c.getDomain())) continue;
+            long key = c.getTeamId() == null || c.getTeamId() <= 0 ? 0L : c.getTeamId();
+            int idx = c.getPqcLevel() == null ? -1 : levels.indexOf(c.getPqcLevel());
+            if (idx < 0) idx = levels.indexOf(com.sitemonitor.service.crypto.PqcReadiness.UNKNOWN);
+            byTeam.computeIfAbsent(key, k -> new long[levels.size()])[idx]++;
+        }
+        for (Map.Entry<Long, long[]> e : byTeam.entrySet()) {
+            Long id = e.getKey() == 0L ? null : e.getKey();
+            for (int i = 0; i < levels.size(); i++) {
+                f.add(MonitoringMetricNames.PQC_CERTS, e.getValue()[i], "team", teams.name(id), "team_id", TeamDirectory.id(id),
+                        "level", levels.get(i));
+            }
+        }
+        f.add(MonitoringMetricNames.PQC_DAYS_LEFT, Math.max(0L, daysLeft));
+    }
+
+    /**
      * Aktif envanterin son sertifika kontrolleri ({@code CertificateService.getAllLatest}) → toplamlar (+ sertifika başına).
      * {@code team} = envanterin SY takımı, {@code ug_team} = UG takımı (farklıysa).
      */

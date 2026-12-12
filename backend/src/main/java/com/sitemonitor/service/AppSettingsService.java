@@ -472,6 +472,13 @@ public class AppSettingsService {
         if (com.sitemonitor.service.noise.AlertNoiseSettings.isKey(s.key())) {
             com.sitemonitor.service.noise.AlertNoiseSettings.validate(s.key(), val);
         }
+        // Kuantum geçişi geri sayım eşikleri (2026-12-12, paket E): virgüllü 1–365 gün, en az bir, en çok 12.
+        if (com.sitemonitor.service.crypto.PqcNoticeService.KEY_COUNTDOWN_DAYS.equals(s.key())
+                && com.sitemonitor.service.crypto.PqcNoticeRules.parseStrict(val) == null) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("pqc_countdown_days", Msg.t(
+                    "Geri sayım eşikleri virgülle ayrılmış 1–365 arası tam sayılar olmalı (en az bir, en çok 12; ör. 90,60,30,14,7).",
+                    "Countdown thresholds must be comma-separated whole numbers between 1 and 365 (at least one, at most 12; e.g. 90,60,30,14,7)."));
+        }
         // Ara sertifika bitiş bildirimi eşiği (2026-12-03, S1 madde 12): 1–365 gün.
         if (com.sitemonitor.service.certexpiry.IntermediateExpiryNotifier.KEY_DAYS.equals(s.key())) {
             Integer v = null;

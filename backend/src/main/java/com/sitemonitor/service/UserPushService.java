@@ -943,7 +943,8 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
             case "DOMAIN" -> List.of("domain");
             case "SCRIPTED" -> List.of("scripted");
             // TLS notu düşüşü "CERT" türüyle gelir (TlsGradeDropNotifier) — sertifika ailesidir (L-P1)
-            case "CERTIFICATE", "CERT" -> List.of("cert");
+            // Kuantum geçişi geri sayım / gerileme bildirimi "PQC" türüyle gelir (PqcNoticeService) — sertifika ailesidir
+            case "CERTIFICATE", "CERT", "PQC" -> List.of("cert");
             default -> null;
         };
     }

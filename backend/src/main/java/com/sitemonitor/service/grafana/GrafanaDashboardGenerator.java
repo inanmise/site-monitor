@@ -50,7 +50,7 @@ public final class GrafanaDashboardGenerator {
      * Pano içerik revizyonu — içerik (panel, sorgu, değişken) değişen HER sürümde artır ve
      * {@code src/test/resources/grafana/dashboard-content.sha256} dosyasını güncelle (kapı mesajı yeni satırı yazar).
      */
-    public static final int DASHBOARD_REVISION = 22;
+    public static final int DASHBOARD_REVISION = 23;
     /** "Kritik / yüksek alarm açıldı" anotasyonunun penceresi (sn) — açılış zamanı bu kadar yeni olan alarmlar. */
     static final int ALERT_OPENED_WINDOW_S = 900;
     /** Aktarıcı tazelik eşiği (sn) — sunucunun {@code max(180, 3 × refresh-seconds)} kuralının varsayılan değeri. */
@@ -2027,6 +2027,69 @@ public final class GrafanaDashboardGenerator {
             domBuckets.timeseries("short", true, "line");
             domBuckets.fixedColors(dc);
             add(domBuckets);
+            pqc();
+        }
+
+        /**
+         * Kuantum geçişi (revizyon 23, 2026-12-12 — paket E): Chrome'un 15 Mart 2027 P-256 CA kuralına kalan gün (KÜME) ve
+         * sorumlu (SY) takım × hazırlık seviyesi sertifika adedi (KURUM ailesi; pod'lar arası {@code max}). Okunamazsa
+         * {@code guard} "veri yok" der (sahte 0 değil). UG takımı sayılmaz — aynı sertifika iki kez sayılmaz.
+         */
+        void pqc() {
+            String PL = "team, team_id, level";
+            String crit = "sum(max by (" + PL + ") (" + metric(MonitoringMetricNames.PQC_CERTS, TEAM, "level=\"CRITICAL\"") + "))";
+            add(stat(t("Chrome P-256 kuralına kalan gün", "Days left until the Chrome P-256 rule"),
+                    t("Chrome'un 15 Mart 2027 P-256 CA kuralına kalan gün (İstanbul takvim günü). 30 günün altı kırmızı, 90 günün altı turuncu.",
+                            "Days left until Chrome's 15 March 2027 P-256 CA rule (Istanbul calendar days). Below 30 red, below 90 amber."),
+                    "max(" + metric(MonitoringMetricNames.PQC_DAYS_LEFT) + ")", daysUnit(), thresholds(RED, null, AMBER, 30, BLUE, 90),
+                    "background", links() ? url("tab=quantum") : null).size(6, 4));
+            add(stat(t("Kuantum: kritik sertifika", "Quantum: critical certificates"),
+                    t("Zinciri Chrome Root Store'a bağlı ve CA anahtarı ECDSA P-256 olan sertifikalar — kural yürürlüğe girince Chrome uyarı gösterecek. Takım = sorumlu (SY) takım.",
+                            "Certificates anchored in the Chrome Root Store with an ECDSA P-256 CA key — Chrome will warn once the rule is in effect. Team = owner (SY) team."),
+                    guard(crit, "pqc"), "short", thresholds(GREEN, null, RED, 1), "background",
+                    links() ? url("tab=quantum") : null).size(6, 4));
+            add(stat(t("Kuantum: risk", "Quantum: risk"),
+                    t("TLS 1.3 ya da kuantum sonrası anahtar değişimi olmayan sertifikalar.", "Certificates without TLS 1.3 or post-quantum key exchange."),
+                    guard("sum(max by (" + PL + ") (" + metric(MonitoringMetricNames.PQC_CERTS, TEAM, "level=\"RISK\"") + "))", "pqc"),
+                    "short", thresholds(GREEN, null, AMBER, 1), "value", null).size(6, 4));
+            add(stat(t("Kuantum: bilinmiyor", "Quantum: unknown"),
+                    t("Hazırlığı ölçülemeyen sertifikalar — \"sorun yok\" sayılmaz.", "Certificates whose readiness could not be measured — not \"no issue\"."),
+                    guard("sum(max by (" + PL + ") (" + metric(MonitoringMetricNames.PQC_CERTS, TEAM, "level=\"UNKNOWN\"") + "))", "pqc"),
+                    "short", thresholds(GREY, null), "value", null).size(6, 4));
+
+            Panel levels = new Panel("barchart", t("Kuantum hazırlık seviyeleri", "Quantum readiness levels"),
+                    t("Sertifikaların kuantum hazırlık seviyesine dağılımı (Kritik, Risk, Kısmi, Hazır, Bilinmiyor, Uygulanmaz).",
+                            "Certificates by quantum readiness level (Critical, Risk, Partial, Ready, Unknown, Not applicable)."));
+            levels.w = 12; levels.h = 9;
+            levels.targetTable("sum by (level) (max by (" + PL + ") (" + metric(MonitoringMetricNames.PQC_CERTS, TEAM) + "))", "A");
+            Map<String, Object> lopt = new LinkedHashMap<>();
+            lopt.put("barRadius", 0.1);
+            lopt.put("barWidth", 0.8);
+            lopt.put("groupWidth", 0.7);
+            lopt.put("legend", legend("list", "bottom", List.of()));
+            lopt.put("orientation", "vertical");
+            lopt.put("showValue", "always");
+            lopt.put("stacking", "none");
+            lopt.put("tooltip", tooltip("single"));
+            lopt.put("xField", "level");
+            levels.options(lopt);
+            levels.defaultsCustom(om("fillOpacity", 85, "lineWidth", 0, "gradientMode", "none"));
+            levels.override("Value", "displayName", t("Sertifika", "Certificates"));
+            levels.override("Value", "color", om("mode", "fixed", "fixedColor", BLUE));
+            levels.override("level", "displayName", t("Seviye", "Level"));
+            levels.override("level", "mappings", List.of(valueMap(new Object[][]{
+                    {"CRITICAL", t("Kritik", "Critical"), RED}, {"RISK", t("Risk", "Risk"), AMBER},
+                    {"PARTIAL", t("Kısmi", "Partial"), YELLOW}, {"READY", t("Hazır", "Ready"), GREEN},
+                    {"UNKNOWN", t("Bilinmiyor", "Unknown"), GREY}, {"NOT_APPLICABLE", t("Uygulanmaz", "Not applicable"), GREY}})));
+            add(levels);
+
+            Panel byTeam = new Panel("bargauge", t("Takım başına kritik sertifika (kuantum)", "Critical certificates per team (quantum)"),
+                    t("Sorumlu (SY) takım başına Chrome P-256 kuralından etkilenecek sertifika sayısı; en çok olan üstte.",
+                            "Certificates per owner (SY) team that the Chrome P-256 rule will affect; the most at the top."));
+            byTeam.w = 12; byTeam.h = 9;
+            byTeam.targetInstant("sort_desc(max by (team) (" + metric(MonitoringMetricNames.PQC_CERTS, TEAM, "level=\"CRITICAL\"") + ") > 0)", "{{team}}");
+            byTeam.bargauge("short", thresholds(AMBER, null, RED, 1));
+            add(byTeam);
         }
 
         // ── Bildirimler ve fırtınalar ────────────────────────────────────────────────────────────────────

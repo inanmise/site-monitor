@@ -81,6 +81,15 @@ public final class MonitoringMetricNames {
     public static final String CERT_STATUS = "sitemonitor.certificate.status";
     public static final String CERT_TLS_GRADE = "sitemonitor.certificate.tls.grade";
     public static final String CERT_LAST_CHECK = "sitemonitor.certificate.last.check.timestamp.seconds";
+    /**
+     * Kuantum geçişi (2026-12-12, paket E): sorumlu (SY) takım × {@code PqcReadiness} seviyesi başına sertifika adedi (bütün
+     * seviyeler, sıfırlar dahil; takımsız "Takımsız" / 0). Kaynak paylaşılan {@code getAllLatest} satırlarının
+     * {@code pqc_level} alanı (Kuantum Geçişi sayfasıyla aynı kural); seviyesiz satır UNKNOWN sayılır. UG takımı sayılmaz —
+     * aynı sertifika iki kez sayılmasın ({@code pqc_daily} ile aynı kova).
+     */
+    public static final String PQC_CERTS = "sitemonitor.pqc.certificates";
+    /** Chrome'un 15 Mart 2027 P-256 CA kuralına kalan gün (Europe/Istanbul takvim günü; kural yürürlükteyse 0). */
+    public static final String PQC_DAYS_LEFT = "sitemonitor.pqc.days.left";
     public static final String CERTS = "sitemonitor.certificates";
     public static final String CERTS_EXPIRY = "sitemonitor.certificates.expiry";
     public static final String CERTS_GRADE = "sitemonitor.certificates.tls.grade";
@@ -351,6 +360,11 @@ public final class MonitoringMetricNames {
                 "Certificate state code: 0 valid, 1 warning, 2 high, 3 critical, 4 expired, 5 check error"));
         l.add(new Def(CERT_TLS_GRADE, Scope.ENTITY, CERT_LABELS, "TLS configuration grade rank: 6 A+, 5 A, 4 B, 3 C, 2 D, 1 F"));
         l.add(new Def(CERT_LAST_CHECK, Scope.ENTITY, CERT_LABELS, "Time of the last certificate check, seconds since epoch"));
+        // Kuantum geçişi (2026-12-12, paket E)
+        l.add(new Def(PQC_CERTS, Scope.AGGREGATE, List.of("team", "team_id", "level"),
+                "Certificates per owner (SY) team and quantum readiness level (CRITICAL, RISK, PARTIAL, READY, UNKNOWN, NOT_APPLICABLE; zeros included)"));
+        l.add(new Def(PQC_DAYS_LEFT, Scope.CLUSTER, List.of(),
+                "Days left until Chrome's 15 March 2027 P-256 CA rule (Europe/Istanbul calendar days; 0 once in effect)"));
         l.add(new Def(CERTS, Scope.AGGREGATE, List.of("team", "team_id", "ug_team", "ug_team_id", "status"),
                 "Certificates by owning teams and state (valid, warning, high, critical, expired, error)"));
         l.add(new Def(CERTS_EXPIRY, Scope.AGGREGATE, List.of("team", "team_id", "ug_team", "ug_team_id", "bucket"),

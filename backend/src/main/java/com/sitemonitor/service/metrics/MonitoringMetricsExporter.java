@@ -798,6 +798,11 @@ public class MonitoringMetricsExporter {
             List<CertificateDto> certs = read(sources, "certificates", () -> certificateService == null ? null : certificateService.getAllLatest());
             if (certs != null) MonitoringMetricsModel.certificates(f, certs, owners, teams, perEntity, maxEntities);
         }
+        // Kuantum geçişi (2026-12-12, paket E): takım × seviye + kalan gün. Sertifika listesi ya da takım dizini okunamazsa
+        // kaynak düşer (source_up{source="pqc"} = 0) — hiçbir seri yazılmaz, sahte 0 yok.
+        if (certificateService != null) {
+            mergeInto(f, read(sources, "pqc", () -> pqcFamilies(certificateService.getAllLatest(), teams, now)));
+        }
 
         // Fırtınalar
         if (teams != null) {
@@ -1247,6 +1252,14 @@ public class MonitoringMetricsExporter {
         if (c.usedBytes() != null) t.add(MonitoringMetricNames.DB_SIZE_BYTES, c.usedBytes());
         // Bayat görüntüden (> 3 gün) dolma günü yazılmaz — seri yok, sahte geri sayım değil
         if (c.daysUntilFull() != null && !c.forecastStale()) t.add(MonitoringMetricNames.DB_DAYS_UNTIL_FULL, c.daysUntilFull());
+        return t;
+    }
+
+    /** Kuantum geçişi aileleri; takım dizini ya da sertifika listesi yoksa hata (kaynak düşer, seri yazılmaz). */
+    static Families pqcFamilies(List<CertificateDto> certs, TeamDirectory teams, Instant now) {
+        if (certs == null || teams == null) throw new IllegalStateException("kuantum geçişi verisi okunamadı");
+        Families t = new Families();
+        MonitoringMetricsModel.pqc(t, certs, teams, com.sitemonitor.service.crypto.PqcNoticeRules.daysLeft(now));
         return t;
     }
 
