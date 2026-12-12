@@ -194,7 +194,7 @@ describe('PqcWatchView', () => {
   it('okuma hatası "liste boş" değil; eski sunucu "bu sürümde yok"', async () => {
     api.pqc.watchList.mockResolvedValueOnce({ success: false, status: 500 })
     const r = render(<PqcWatchView />)
-    expect(await screen.findByText('The supplier list could not be read')).toBeInTheDocument()
+    expect(await screen.findByText('The supplier servers could not be read')).toBeInTheDocument()
     r.unmount()
     api.pqc.watchList.mockResolvedValueOnce({ success: false, status: 404, code: 'NOT_FOUND' })
     render(<PqcWatchView />)
@@ -208,7 +208,7 @@ describe('PqcPage görünüm anahtarı', () => {
     render(<PqcPage />)
     expect(await screen.findByText('Bulk scan', { selector: 'h1' })).toBeInTheDocument()
     api.pqc.watchList.mockResolvedValue({ success: true, data: { ...WATCH, hosts: [], teams: [] } })
-    fireEvent.click(screen.getByRole('button', { name: 'Supplier list' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Supplier servers' }))
     expect(await screen.findByText('No hosts in the list')).toBeInTheDocument()
     await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
     expect(new URL(window.location.href).searchParams.get('pqp_view')).toBe('watch')
