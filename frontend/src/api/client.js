@@ -1251,6 +1251,12 @@ export const api = {
       const s = q.toString()
       return request(s ? `/pqc/overview?${s}` : '/pqc/overview')
     },
+    // Günlük eğilim (paket D2): gün 7–365; eski pod 404 / 405 döner (kart "bu sürümde yok" der)
+    series: ({ scope = 'mine', days = 90 } = {}, opts = {}) => {
+      const q = new URLSearchParams({ days: String(days) })
+      if (scope === 'all') q.set('scope', 'all')
+      return request(`/pqc/series?${q.toString()}`, { withStatus: true, ...opts })
+    },
   },
   cryptoInventory: {
     get: (fresh = false) => request(fresh === true ? '/crypto-inventory?fresh=1' : '/crypto-inventory'),

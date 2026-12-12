@@ -14,6 +14,7 @@ import SslCheckGroups, { SslStatusIcon } from './certmodal/SslCheckGroups.jsx'
 import SslChainView from './certmodal/SslChainView.jsx'
 import { ST, buildChain, buildConnectionError, buildSslGroups, buildVerdict, isUploadResult, prettyTls, pqKexStatus } from './certmodal/sslModel.js'
 import { previewTarget } from './certmodal/certHierarchyModel.js'
+import PqcSslCard from './pqc/PqcSslCard.jsx'
 
 // Tarayıcı gibi hiyerarşi (2026-10-07) yalnız manuel kayıtta ve istenince yüklenir — ağ satırının paketine girmez.
 const ManualCertHierarchy = lazy(() => import('./certmodal/ManualCertHierarchy.jsx'))
@@ -331,6 +332,7 @@ export default function SslCheckerPanel({ data, onRecheck, rechecking = false, r
     <div data-slot="ssl-panel" data-source={upload ? 'upload' : undefined} className="flex min-w-0 flex-col gap-4">
       {banner}
       <Verdict data={data} verdict={verdict} onRecheck={onRecheck} rechecking={rechecking} t={t} />
+      <PqcSslCard data={data} />
       <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <SslCheckGroups groups={groups} />
         {upload

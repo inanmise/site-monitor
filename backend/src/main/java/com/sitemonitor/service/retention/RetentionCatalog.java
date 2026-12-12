@@ -780,6 +780,11 @@ public final class RetentionCatalog {
                 + "başına TEK satır — toplam, değerlendirilen, temiz, 30 / 7 gün altı, dolmuş ve hatalı sertifika sayısı. "
                 + "CertHealthSnapshotJob her yazımda 120 günden eski satırları siler → en fazla ~120 × (takım sayısı + 1) satır. "
                 + "Kişisel veri yok."),
+        info("pqc-daily", "pqc_daily", Mode.BOUNDED, DataClass.OPERATIONAL,
+                "Kuantum geçişi hazırlığının günlük görüntüsü (2026-12-11, eğilim / burn-down): gün × kova (SY takımı / "
+                + "takımsız / kurum) başına TEK satır — kritik, risk, kısmen, hazır, bilinmiyor ve uygulanmaz sertifika "
+                + "sayısı. PqcSnapshotJob her yazımda 400 günden eski satırları siler → en fazla ~400 × (takım sayısı + 2) "
+                + "satır. Kişisel veri yok."),
         info("spring-session", "spring_session", Mode.EXTERNAL, DataClass.PERSONAL,
                 "Spring Session JDBC deposu — Spring'in kendi dakikalık cleanup job'ı süresi dolan oturumları siler "
                 + "(spring.session.timeout=24h). Bu uygulama dokunmaz."),

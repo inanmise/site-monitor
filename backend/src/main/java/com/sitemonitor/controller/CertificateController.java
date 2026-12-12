@@ -114,6 +114,7 @@ public class CertificateController {
         a.put("signature", CertificateHealthRules.signatureStatus(sigAlg).name());
         a.put("key_size", CertificateHealthRules.keySizeStatus(keyAlg, keySize).name());
         result.put("assessment", a);
+        putPqcReadiness(result, true);
         Object domain = result.get("domain");
         result.put("security_flags", CertificateHealthRules.securityFlags(domain == null ? null : domain.toString(), san,
                 trust, true));
@@ -518,6 +519,24 @@ public class CertificateController {
         a.put("key_size", CertificateHealthRules.keySizeStatus(keyAlg, keySize).name());
         result.put("assessment", a);
         result.put("security_flags", CertificateHealthRules.securityFlags(domain, san, trust));
+        putPqcReadiness(result, false);
+    }
+
+    /**
+     * Kuantum geçişi hazırlığı (2026-12-11, paket D2): önizleme haritasına liste satırıyla AYNI kural
+     * ({@link com.sitemonitor.service.crypto.PqcReadiness#evaluate}) — sertifika penceresinin SSL sekmesindeki özet kartı
+     * bunu okur. Yüklenen sertifikada anahtar değişimi ölçülemez ({@code NOT_APPLICABLE}). Hiçbir şey yazmaz.
+     */
+    static void putPqcReadiness(Map<String, Object> result, boolean manual) {
+        com.sitemonitor.service.crypto.PqcReadiness.Result p = com.sitemonitor.service.crypto.PqcReadiness.evaluate(
+                result.get("chrome_p256_ca") instanceof String s ? s : null,
+                result.get("pq_key_exchange") instanceof String s ? s : null,
+                result.get("tls13_supported") instanceof Boolean b ? b : null,
+                result.get("public_key_algorithm") instanceof String s ? s : null,
+                result.get("public_key_size") instanceof Number n ? Integer.valueOf(n.intValue()) : null,
+                manual);
+        result.put("pqc_level", p.level());
+        if (!p.reasons().isEmpty()) result.put("pqc_reasons", p.reasons());
     }
 
     // NOT: eski /api/activity (yalnız sertifika, run-id gruplu) → yeni birleşik ActivityController devraldı

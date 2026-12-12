@@ -41,6 +41,8 @@ public class PqcOverviewService {
     public static final int TOP_LIMIT = 50;
     /** CA ve anahtar değişimi grubu listelerinin tavanı. */
     public static final int LIST_LIMIT = 20;
+    /** Yenileme takviminde en çok kaç ay (ileriye dönük ~3 yıl; fazlası {@code months_truncated}). */
+    public static final int MONTHS_LIMIT = 36;
     /** Chrome kuralının yürürlüğe girdiği gün (İstanbul takvimi). */
     public static final LocalDate DEADLINE = LocalDate.of(2027, 3, 15);
     private static final ZoneId ORG_ZONE = ZoneId.of("Europe/Istanbul");
@@ -82,6 +84,16 @@ public class PqcOverviewService {
         Map<String, Map<String, Object>> tiers = new LinkedHashMap<>();
         List<CertificateDto> actionable = new ArrayList<>();
         int network = 0;
+        // Yenileme takvimi (paket D2): kritik sertifikalar NE ZAMAN bitiyor — kural tarihinden önce bitenler doğal yenilemede
+        // P-256 olmayan CA'ya geçebilir; sonra bitenler erken yenileme ister. Ay = İstanbul takvim ayı.
+        Instant deadlineAt = DEADLINE.atStartOfDay(ORG_ZONE).toInstant();
+        Map<String, Integer> critMonths = new java.util.TreeMap<>();
+        // ay başına kural tarihinden ÖNCE bitenler (kural ayının çubuğu ikiye bölünür — ayın 15'inden önce / sonra)
+        Map<String, Integer> critMonthsBefore = new java.util.HashMap<>();
+        int critBefore = 0, critAfter = 0, critUnknown = 0, critExpired = 0;
+        // Süresi zaten dolmuş kritikler ayrı sayılır ve BU AYIN çubuğuna katılır: eski aylar 36 aylık pencereyi doldurup
+        // gerçek yaklaşan ayları dışarı itmesin.
+        java.time.YearMonth thisMonth = java.time.YearMonth.from(now.atZone(ORG_ZONE));
 
         for (CertificateDto c : list) {
             if (c == null) continue;
@@ -137,6 +149,18 @@ public class PqcOverviewService {
                     || PqcReadiness.PARTIAL.equals(level)) {
                 actionable.add(c);
             }
+            if (PqcReadiness.CRITICAL.equals(level)) {
+                Instant na = parseInstant(c.getNotAfter());
+                if (na == null) critUnknown++;
+                else {
+                    if (na.isBefore(deadlineAt)) critBefore++; else critAfter++;
+                    if (na.isBefore(now)) critExpired++;
+                    java.time.YearMonth ym = java.time.YearMonth.from(na.atZone(ORG_ZONE));
+                    String monthKey = (ym.isBefore(thisMonth) ? thisMonth : ym).toString();
+                    critMonths.merge(monthKey, 1, Integer::sum);
+                    if (na.isBefore(deadlineAt)) critMonthsBefore.merge(monthKey, 1, Integer::sum);
+                }
+            }
         }
 
         actionable.sort(Comparator
@@ -159,6 +183,7 @@ public class PqcOverviewService {
             m.put("tls13_supported", c.getTls13Supported());
             m.put("pq_kex_group", c.getPqKexGroup());
             m.put("days_remaining", c.getDaysRemaining());
+            m.put("not_after", c.getNotAfter());
             top.add(m);
         }
 
@@ -191,7 +216,34 @@ public class PqcOverviewService {
         out.put("top", top);
         out.put("top_total", actionable.size());
         out.put("top_truncated", actionable.size() > top.size());
+        Map<String, Object> expiry = new LinkedHashMap<>();
+        expiry.put("before_deadline", critBefore);
+        expiry.put("after_deadline", critAfter);
+        expiry.put("unknown", critUnknown);
+        expiry.put("expired", critExpired);
+        List<Map<String, Object>> months = new ArrayList<>();
+        for (Map.Entry<String, Integer> e : critMonths.entrySet()) {
+            if (months.size() >= MONTHS_LIMIT) break;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("month", e.getKey());
+            m.put("count", e.getValue());
+            m.put("before", critMonthsBefore.getOrDefault(e.getKey(), 0));
+            months.add(m);
+        }
+        expiry.put("months", months);
+        expiry.put("months_truncated", critMonths.size() > months.size());
+        out.put("critical_expiry", expiry);
         return out;
+    }
+
+    /** Bitiş anı: bölgeli ISO ({@code …Z}) ya da bölgesiz (UTC sayılır); okunamazsa null (bilinmiyor). */
+    static Instant parseInstant(String v) {
+        if (v == null || v.isBlank() || v.length() > 40) return null;
+        String t = v.trim();
+        try { return Instant.parse(t); } catch (java.time.format.DateTimeParseException ignored) { /* bölgesiz dene */ }
+        try { return java.time.OffsetDateTime.parse(t).toInstant(); } catch (java.time.format.DateTimeParseException ignored) { /* bölgesiz dene */ }
+        try { return java.time.LocalDateTime.parse(t).toInstant(ZoneOffset.UTC); } catch (java.time.format.DateTimeParseException ignored) { /* gün dene */ }
+        try { return LocalDate.parse(t).atStartOfDay(ZoneOffset.UTC).toInstant(); } catch (java.time.format.DateTimeParseException e) { return null; }
     }
 
     private static Map<String, Integer> zeroMap(List<String> keys) {

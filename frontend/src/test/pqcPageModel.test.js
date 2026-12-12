@@ -69,3 +69,79 @@ describe('pqcPageModel', () => {
     expect(verdict(null)).toBe('unknown')
   })
 })
+
+/** Paket D2 (2026-12-11): yenileme takvimi, günlük eğilim ve dışa aktarım satırları. */
+describe('pqcPageModel — D2', async () => {
+  const { expiryCalendar, trendPoints, trendDelta, exportSheets, TREND_LEVELS } = await import('../components/pqc/pqcPageModel.js')
+  const { pqcOverview, pqcSeries } = await import('../../e2e/support/pqcMocks.js')
+  const t = (k, ...a) => (a.length ? `${k}(${a.join(',')})` : k)
+
+  it('expiryCalendar: alan yoksa null (eski sunucu); bozuk aylar atlanır; kural ayından önce / ay işaretli', () => {
+    expect(expiryCalendar({})).toBeNull()
+    expect(expiryCalendar({ critical_expiry: 'x' })).toBeNull()
+    const cal = expiryCalendar({ deadline: '2027-03-15', critical_expiry: {
+      before_deadline: 2, after_deadline: 1, unknown: null, months_truncated: true,
+      months: [{ month: '2027-02', count: 2 }, { month: '2027-03', count: 1 }, { month: '2027-04', count: 3 },
+        { month: 'bozuk', count: 1 }, { month: '2027-05', count: 'x' }, null] } })
+    expect(cal.months.map((m) => m.month)).toEqual(['2027-02', '2027-03', '2027-04'])
+    expect(cal.months.map((m) => m.before)).toEqual([true, false, false])
+    expect(cal.months.map((m) => m.deadlineMonth)).toEqual([false, true, false])
+    expect(cal.max).toBe(3)
+    expect(cal.unknown).toBeNull()
+    expect(cal.truncated).toBe(true)
+  })
+
+  it('expiryCalendar: kural ayı sunucunun önce / sonra sayısıyla ikiye bölünür; eski sunucuda ay karşılaştırması', () => {
+    const cal = expiryCalendar({ deadline: '2027-03-15', critical_expiry: { months: [
+      { month: '2027-02', count: 2, before: 2 }, { month: '2027-03', count: 5, before: 3 }, { month: '2027-04', count: 1, before: 0 },
+      { month: '2027-05', count: 2, before: 9 }] } })
+    expect(cal.months.map((m) => [m.beforeCount, m.afterCount])).toEqual([[2, 0], [3, 2], [0, 1], [2, 0]])
+    expect(cal.months.map((m) => m.before)).toEqual([true, false, false, true])
+    const old = expiryCalendar({ deadline: '2027-03-15', critical_expiry: { months: [
+      { month: '2027-02', count: 2 }, { month: '2027-03', count: 4 }] } })
+    expect(old.months.map((m) => [m.beforeCount, m.afterCount])).toEqual([[2, 0], [0, 4]])
+  })
+
+  it('istanbulDay: dilimsiz damga UTC, İstanbul gününe çevrilir; yalnız tarih aynı; boş / bozuk güvenli', async () => {
+    const { istanbulDay } = await import('../components/pqc/pqcPageModel.js')
+    expect(istanbulDay('2027-03-14T21:30:00')).toBe('2027-03-15')
+    expect(istanbulDay('2027-03-14T21:30:00Z')).toBe('2027-03-15')
+    expect(istanbulDay('2027-03-14T20:59:59+00:00')).toBe('2027-03-14')
+    expect(istanbulDay('2027-03-14')).toBe('2027-03-14')
+    expect(istanbulDay(null)).toBe('')
+    expect(istanbulDay('bozuk-deger')).toBe('bozuk-dege')
+  })
+
+  it('trendPoints / trendDelta: eksik sayı 0, ACTION = kritik + riskli; < 2 nokta değişim yok', () => {
+    expect(trendPoints(null)).toEqual([])
+    const pts = trendPoints({ points: [{ day: '2026-12-01', CRITICAL: 5, RISK: 10 }, { day: 7 }, { day: '2026-12-02', CRITICAL: 3, RISK: 8, READY: 'x' }] })
+    expect(pts).toHaveLength(2)
+    expect(pts[1]).toMatchObject({ CRITICAL: 3, RISK: 8, READY: 0, ACTION: 11 })
+    expect(Object.keys(pts[0]).filter((k) => TREND_LEVELS.includes(k))).toEqual(TREND_LEVELS)
+    expect(trendDelta(pts)).toBe(-4)
+    expect(trendDelta(pts.slice(0, 1))).toBeNull()
+    const s = trendPoints(pqcSeries(30))
+    expect(s).toHaveLength(30)
+    expect(trendDelta(s)).toBeLessThan(0)
+  })
+
+  it('exportSheets: özet, takım, eylem ve takvim satırları; bilinmeyen boş hücre, ham kod yok', () => {
+    const sh = exportSheets(pqcOverview({ tls13: { yes: 32, no: 5 } }), t)
+    expect(sh.summary[0]).toEqual(['pqp.x.field', 'pqp.x.value'])
+    expect(sh.summary).toContainEqual(['pqp.x.deadline', '2027-03-15'])
+    expect(sh.summary).toContainEqual(['pqc.level.CRITICAL', 3])
+    expect(sh.summary).toContainEqual(['pqp.x.tls13Unknown', ''])
+    expect(sh.teams[0].at(-1)).toBe('pqp.colTotal')
+    expect(sh.teams.at(-1)[0]).toBe('pqp.teamNone')
+    expect(sh.actions).toHaveLength(3)
+    expect(sh.actions[1]).toEqual([expect.stringContaining('kurumsal-musteri'), 443, 'pqc.level.CRITICAL',
+      'pqc.reason.CHROME_P256_CA; pqc.reason.LEAF_P256', expect.stringContaining('Dijital Kanallar'), 1,
+      'Kurumsal Örnek ECC CA', '2027-04-10', 'X25519MLKEM768', 'pqp.x.yes'])
+    expect(sh.actions[2][9]).toBe('pqp.x.no')
+    expect(sh.calendar).toEqual([['pqp.x.month', 'pqp.x.criticalCount'], ['2027-01', 1], ['2027-02', 1], ['2027-04', 1]])
+    expect(sh.actionsTruncated).toBe(true)
+    const bare = exportSheets({ top: [{ domain: 'a', level: 'WHAT', reasons: ['BOGUS'] }] }, t)
+    expect(bare.actions[1]).toEqual(['a', '', '', '', 'pqp.teamNone', '', '', '', '', ''])
+    expect(bare.calendar).toHaveLength(1)
+  })
+})

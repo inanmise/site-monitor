@@ -14,6 +14,7 @@ import PageHeader from '../ui/PageHeader.jsx'
 import StatusBlock from '../ui/StatusBlock.jsx'
 import TeamScopeSwitch, { normalizeScope } from '../ui/TeamScopeSwitch.jsx'
 import PqcBadge from './PqcBadge.jsx'
+import { ExpiryCard, ExportMenu, TrendCard } from './PqcExtras.jsx'
 import { PQC_LEVELS, PQC_TONE } from './pqcModel.js'
 import {
   PQC_BAR, allLink, barSegments, countdownTone, levelCounts, num, pctOf, reasonCounts, verdict,
@@ -93,6 +94,7 @@ export default function PqcPage() {
     <PageHeader icon={Atom} title={t('pqp.title')} description={t('pqp.desc')}
       actions={<>
         <TeamScopeSwitch value={scope} onChange={changeScope} visible={!!data?.visible_to_all} />
+        <ExportMenu data={state === 'ok' || state === 'stale' ? data : null} />
         <Button variant="outline" data-slot="pqp-refresh" aria-busy={refreshing || undefined}
           onClick={() => load({ fresh: true })}>
           <RefreshCw className={cn(refreshing && 'animate-spin motion-reduce:animate-none')} aria-hidden="true" />
@@ -143,6 +145,10 @@ export default function PqcPage() {
         <StatusBlock tone="neutral" icon={Atom} title={t('pqp.emptyTitle')} description={t('pqp.emptyBody')} />
       ) : (
         <>
+          <div className="grid min-w-0 gap-4 @3xl/pqp:grid-cols-2">
+            <TrendCard scope={scope} lang={lang} />
+            <ExpiryCard data={data} lang={lang} />
+          </div>
           <div className="grid min-w-0 gap-4 @3xl/pqp:grid-cols-2">
             <ReasonsCard data={data} lang={lang} t={t} />
             <KexCard data={data} lang={lang} t={t} />
