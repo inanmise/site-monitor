@@ -265,8 +265,8 @@ public class PqcWatchService {
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM pqc_watch_hosts WHERE team_id = ?", Integer.class, teamId);
         if (count != null && count >= MAX_PER_TEAM) {
             throw new com.sitemonitor.config.GlobalExceptionHandler.CodedConflictException("PQC_WATCH_LIMIT",
-                    Msg.t("Bu takımın tedarikçi listesi dolu (en çok " + MAX_PER_TEAM + " ana bilgisayar).",
-                            "This team's supplier list is full (at most " + MAX_PER_TEAM + " hosts)."));
+                    Msg.t("Bu takımın tedarikçi sunucuları listesi dolu (en çok " + MAX_PER_TEAM + " ana bilgisayar).",
+                            "This team's supplier server list is full (at most " + MAX_PER_TEAM + " hosts)."));
         }
         GeneratedKeyHolder kh = new GeneratedKeyHolder();
         String name = actorName == null ? null : (actorName.length() > 200 ? actorName.substring(0, 200) : actorName);

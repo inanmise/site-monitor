@@ -182,8 +182,8 @@ public class PqcBulkController {
             throw new FieldValidationException("team_id", Msg.t("Bir takım seçin.", "Choose a team."));
         }
         if (!SessionScope.canWriteInventoryOwn(session, teamId)) {
-            throw new SecurityException(Msg.t("Bu takımın tedarikçi listesine ekleyemezsiniz.",
-                    "You cannot add to this team's supplier list."));
+            throw new SecurityException(Msg.t("Bu takımın tedarikçi sunucularına ekleyemezsiniz.",
+                    "You cannot add to this team's supplier servers."));
         }
         Object host = body.get("host");
         Object note = body.get("note");
@@ -233,8 +233,8 @@ public class PqcBulkController {
         Long team = (Long) cur.get("team_id");
         if (!SessionScope.canView(session, team)) return null;
         if (!SessionScope.canWriteInventoryOwn(session, team)) {
-            throw new SecurityException(Msg.t("Bu takımın tedarikçi listesini değiştiremezsiniz.",
-                    "You cannot change this team's supplier list."));
+            throw new SecurityException(Msg.t("Bu takımın tedarikçi sunucularını değiştiremezsiniz.",
+                    "You cannot change this team's supplier servers."));
         }
         return cur;
     }
