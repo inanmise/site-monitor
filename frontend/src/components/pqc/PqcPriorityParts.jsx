@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils'
 import HintPopover from '../ui/HintPopover.jsx'
 import SegmentedControl from '../ui/SegmentedControl.jsx'
 import { useElementWidth } from '../../hooks/useElementWidth.js'
-import { bandTone, filterTeams, rankTeams, rowPriority, sensitivityTone, TEAM_RANK_FILTERS } from './pqcPriorityModel.js'
+import { bandTone, filterTeams, formatBaselineDay, rankTeams, rowPriority, sensitivityTone, TEAM_RANK_FILTERS } from './pqcPriorityModel.js'
 
 // Kuantum geçişi paket G3 (2026-12-12): eylem satırının öncelik / hassasiyet / HNDL rozetleri, HNDL özeti ve takım sıralaması.
 
@@ -103,7 +103,7 @@ export function TeamRanking({ data, t, lang, target, name, tableMinPx = 760, ren
   const table = !width || width >= tableMinPx
   const fmt = (v) => (v == null ? '—' : new Intl.NumberFormat(lang).format(v))
   const baseNote = !baseline || baseline.status === 'unavailable' ? t('pqp.rank.baseUnknown')
-    : baseline.status === 'none' ? t('pqp.rank.baseNone') : t('pqp.rank.baseDay', baseline.day || '—')
+    : baseline.status === 'none' ? t('pqp.rank.baseNone') : t('pqp.rank.baseDay', formatBaselineDay(baseline.day, lang) || '—')
   const hasHndl = rows.some((r) => Object.prototype.hasOwnProperty.call(r, 'hndl_at_risk'))
   return (
     <div ref={ref} data-slot="pqp-rank" data-layout={table ? 'table' : 'cards'} data-filter={filter}

@@ -94,6 +94,20 @@ export function sensitivityTone(code) {
 
 export const TEAM_RANK_FILTERS = ['all', 'improved', 'below']
 
+/**
+ * Karşılaştırma gününü (`team_baseline.day`, yyyy-MM-dd) sayfanın diğer tarihleri gibi okunur yazar ("12 Kasım 2026").
+ * Takvim günüdür: UTC'de biçimlenir (tarayıcının saat dilimi günü kaydırmaz). Bozuk / boş değer → null (çağıran "—" yazar).
+ */
+export function formatBaselineDay(day, lang) {
+  const m = typeof day === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(day) : null
+  if (!m) return null
+  const y = Number(m[1]); const mo = Number(m[2]); const d = Number(m[3])
+  const date = new Date(Date.UTC(y, mo - 1, d))
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return null
+  return date.toLocaleDateString(lang === 'en' ? 'en-GB' : 'tr-TR',
+    { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+}
+
 /** 30 gün önceki puan: `team_baseline` durumu + bu takımın değeri. */
 export function baselineOf(baseline, teamId) {
   if (!baseline || baseline.status !== 'ok') return { state: baseline?.status === 'none' ? 'none' : 'unknown', score: null }
