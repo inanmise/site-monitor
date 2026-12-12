@@ -72,14 +72,25 @@ public class PqcVendorService {
     /** Kayıt sonucu: talep satırı (DTO) + değişti mi + değişen alan adları. */
     public record Saved(Map<String, Object> request, boolean changed, List<String> changedFields) {}
 
-    private final JdbcTemplate jdbc;
+    final JdbcTemplate jdbc;
     private final CertificateService certificateService;
     private TransactionTemplate tx;
     LongSupplier clock = System::currentTimeMillis;
 
+    /** Her deyim için sorgu zaman aşımı (sn) — kilit beklemesi isteği havuzun soket süresince asılı tutmaz. */
+    static final int QUERY_TIMEOUT_SECONDS = 10;
+
     public PqcVendorService(JdbcTemplate jdbc, CertificateService certificateService) {
-        this.jdbc = jdbc;
+        this.jdbc = withQueryTimeout(jdbc);
         this.certificateService = certificateService;
+    }
+
+    /** Aynı veri kaynağında, sorgu zaman aşımlı ayrı şablon (paylaşılan şablona dokunulmaz; işlemlere katılır). */
+    static JdbcTemplate withQueryTimeout(JdbcTemplate shared) {
+        if (shared == null || shared.getDataSource() == null) return shared;
+        JdbcTemplate own = new JdbcTemplate(shared.getDataSource());
+        own.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
+        return own;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
