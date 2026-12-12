@@ -145,6 +145,24 @@ class PqcOverviewF2Test {
                 .containsEntry("pq_kex_group", "X25519MLKEM768");
     }
 
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("liste satırında özel PKI hükmü yalnız ham girdide olsa da özel PKI envanterine sayılır (paket F4 + F2)")
+    void privatePkiFromListInputs() {
+        LatestCheck lc = new LatestCheck();
+        lc.setDomain("ic.local");
+        lc.setStatus("valid");
+        lc.setChromeP256Ca("PRIVATE");
+        lc.setIssuerDn("CN=Kurum Ic CA,O=Kurum");
+        CertificateDto dto = CertificateDto.from(lc, List.of(), List.of(), List.of());
+        dto.setPqcReasons(null);   // neden listesi olmasa da zincir hükmü yeterli
+        assertThat(dto.getChromeP256Ca()).isNull();
+        assertThat(PqcOverviewService.isPrivatePki(dto)).isTrue();
+        Map<String, Object> o = PqcOverviewService.build(List.of(dto), NOW);
+        assertThat((Map<String, Integer>) o.get("chain")).containsEntry("private", 1);
+        assertThat((Map<String, Object>) o.get("private_pki")).containsEntry("total", 1);
+    }
+
     @Test
     @DisplayName("servis: planlar belleklenen hesapta bir kez okunur; okunamazsa (null) 'unavailable'")
     void serviceReadsPlans() {

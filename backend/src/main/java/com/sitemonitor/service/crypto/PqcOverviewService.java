@@ -324,7 +324,7 @@ public class PqcOverviewService {
 
     /** Özel PKI satırı mı: zincir hükmü PRIVATE ya da (liste satırında hüküm yoksa) neden listesinde {@code PRIVATE_PKI}. */
     static boolean isPrivatePki(CertificateDto c) {
-        if (ChromeP256CaRule.PRIVATE.equals(c.getChromeP256Ca())) return true;
+        if (ChromeP256CaRule.PRIVATE.equals(c.pqcChainValue())) return true;
         List<String> rs = c.getPqcReasons();
         return rs != null && rs.contains(PqcReadiness.R_PRIVATE_PKI);
     }
