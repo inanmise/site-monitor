@@ -126,6 +126,9 @@ public class PqcOverviewService {
         sensCounts.put("UNKNOWN", 0);
         int hndlAtRisk = 0, hndlUnknown = 0, hndlExposed = 0;
         Map<CertificateDto, PqcPriority.Result> prio = new java.util.IdentityHashMap<>();
+        Map<String, Integer> helloCounts = new LinkedHashMap<>();
+        for (String k : List.of("ok", "failed", "unknown", "not_asked")) helloCounts.put(k, 0);
+        List<CertificateDto> helloFailed = new ArrayList<>();
 
         for (CertificateDto c : list) {
             if (c == null) continue;
@@ -138,6 +141,14 @@ public class PqcOverviewService {
             boolean manual = PqcReadiness.NOT_APPLICABLE.equals(level);
             if (!manual) {
                 network++;
+                // Büyük ClientHello uyumu (paket F4) — eski istemci kataloğu (paket G2) bu sayıyı bağ olarak gösterir
+                String hc = c.getPqHelloCompat();
+                String hk = hc == null ? "not_asked" : switch (hc) {
+                    case "ok", "failed", "unknown" -> hc;
+                    default -> "not_asked";
+                };
+                helloCounts.merge(hk, 1, Integer::sum);
+                if ("failed".equals(hk)) helloFailed.add(c);
                 Boolean t13 = c.pqcTls13Value();
                 tls13.merge(t13 == null ? "unknown" : (t13 ? "yes" : "no"), 1, Integer::sum);
                 String g = c.pqcKexGroupValue();
@@ -292,6 +303,7 @@ public class PqcOverviewService {
         expiry.put("months_truncated", critMonths.size() > months.size());
         out.put("critical_expiry", expiry);
         out.put("private_pki", privateSummary(privGroups, privTotal));
+        out.put("hello_compat", helloSummary(helloCounts, helloFailed));
         // Takım hazırlık puanı (paket F2): kurum / kapsam puanı — aynı tanım (PqcTeamScore)
         PqcTeamScore.Score org = PqcTeamScore.of(levels);
         Map<String, Object> score = new LinkedHashMap<>();
@@ -430,6 +442,33 @@ public class PqcOverviewService {
         java.util.Set<String> ts = (java.util.Set<String>) g.get("teams");
         if (c.getTeamId() == null) g.put("teamless", (Integer) g.get("teamless") + 1);
         else ts.add(c.getTeamName() != null && !c.getTeamName().isBlank() ? c.getTeamName() : ("#" + c.getTeamId()));
+    }
+
+    /** Büyük ClientHello sondasında yolun hibrit selamı düşürdüğü kayıtlar: en çok bu kadarı listelenir (paket G2). */
+    public static final int HELLO_FAILED_LIMIT = 20;
+
+    /**
+     * Büyük ClientHello uyumu özeti (paket G2, eski istemci kataloğu): ağdan ölçülen satırlar {@code ok | failed | unknown
+     * | not_asked} (sonda henüz sorulmamış / eski satır), düşüren yolların ilk {@value #HELLO_FAILED_LIMIT} kaydı alan adı
+     * sırasıyla + kalan sayı.
+     */
+    static Map<String, Object> helloSummary(Map<String, Integer> counts, List<CertificateDto> failed) {
+        List<CertificateDto> sorted = new ArrayList<>(failed);
+        sorted.sort(Comparator.comparing(c -> c.getDomain() == null ? "" : c.getDomain()));
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (CertificateDto c : sorted) {
+            if (rows.size() >= HELLO_FAILED_LIMIT) break;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("domain", c.getDomain());
+            m.put("port", c.getPort());
+            m.put("team_name", c.getTeamName());
+            m.put("level", c.getPqcLevel());
+            rows.add(m);
+        }
+        Map<String, Object> out = new LinkedHashMap<>(counts);
+        out.put("failed_domains", rows);
+        out.put("failed_more", Math.max(0, sorted.size() - rows.size()));
+        return out;
     }
 
     @SuppressWarnings("unchecked")

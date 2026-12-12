@@ -88,7 +88,7 @@ class PermanentDeletionServiceTest {
         for (String t : List.of("certificate_checks", "latest_checks", "certificate_note_revisions", "certificate_notes",
                 "manual_certificate_versions", "port_checks", "port_monitors", "dns_records", "dns_monitors", "uptime_checks",
                 "weak_algo_exception", "diagnostic_runs", "monitor_notes", "monitor_guide", "monitor_check_daily",
-                "monitor_check_hourly", "alert_events", "certificate_inventory")) {
+                "monitor_check_hourly", "alert_events", "pqc_vendor_requests", "certificate_inventory")) {
             jdbc.update("DELETE FROM " + t);
         }
     }
@@ -235,6 +235,25 @@ class PermanentDeletionServiceTest {
                 .extracting(CertificateInventory::getId).isEqualTo(again.getId());
         assertThat(count("certificate_checks", "domain = ?", GONE)).as("eski kontrol geçmişi diriltilmez").isZero();
         assertThat(count("certificate_notes", "domain = ?", GONE)).isZero();
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @DisplayName("kuantum tedarikçi takibi (paket G2): kaydın talep satırı aynı işlemde silinir, başka kaydınki kalır")
+    void deleteInventory_removesVendorRequest() {
+        CertificateInventory gone = inventory("vendor-gone.example.com", 443, 5L, null);
+        CertificateInventory other = inventory(KEEP, 443, 5L, null);
+        for (Long inv : List.of(gone.getId(), other.getId())) {
+            jdbc.update("INSERT INTO pqc_vendor_requests (inventory_id, team_id, status, created_at, updated_at, version) "
+                    + "VALUES (?, 5, 'CONTACTED', ?, ?, 1)", inv, NOW, NOW);
+        }
+
+        var r = service.deleteInventory(gone);
+
+        assertThat(r.rows()).containsEntry("pqc_vendor_requests", 1);
+        assertThat(count("pqc_vendor_requests", "inventory_id = ?", gone.getId())).isZero();
+        assertThat(count("pqc_vendor_requests", "inventory_id = ?", other.getId())).isEqualTo(1);
+        jdbc.update("DELETE FROM pqc_vendor_requests");
     }
 
     @Test
