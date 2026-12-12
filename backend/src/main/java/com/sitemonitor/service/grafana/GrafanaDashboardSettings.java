@@ -85,7 +85,10 @@ public final class GrafanaDashboardSettings {
         int topN = Math.max(TOP_N_MIN, Math.min(TOP_N_MAX, s.getInt(KEY_TOP_N, DEFAULT_TOP_N)));
         return new GrafanaDashboardOptions(title.trim(), uid.trim(), trimUrl(link), selector.trim(), timeFrom, refresh, language,
                 sections, perMonitor, team.trim(), topN, appVersion,
-                com.sitemonitor.service.AvailabilityPolicy.slaTargetOf(s));   // R1 (B4): eşikler uygulamanın hedefiyle aynı
+                com.sitemonitor.service.AvailabilityPolicy.slaTargetOf(s),    // R1 (B4): eşikler uygulamanın hedefiyle aynı
+                com.sitemonitor.service.crypto.PqcTeamScore.targetOrDefault(s.getInt(
+                        com.sitemonitor.service.crypto.PqcTeamScore.KEY_TARGET,
+                        com.sitemonitor.service.crypto.PqcTeamScore.DEFAULT_TARGET)));   // G3: takım puanı eşiği
     }
 
     private static String pick(String v, List<String> allowed, String fallback) {

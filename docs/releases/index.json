@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-12T09:55:00Z",
+  "generatedAt": "2026-12-12T10:57:42Z",
   "repo": "inanmise/site-monitor",
-  "count": 921,
+  "count": 922,
   "releases": [
+    {
+      "version": "20.261.0",
+      "tag": "v20.261.0",
+      "releasedAt": "2026-12-12T10:57:33Z",
+      "commit": "d2fa752f0796d5388d50151555a4752436ff6ad3",
+      "prevVersion": "20.260.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "d2fa752f",
+          "subject": "kuantum geçişi G3 — veri hassasiyeti önceliği, takım sıralaması, Grafana"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.260.0",
       "tag": "v20.260.0",

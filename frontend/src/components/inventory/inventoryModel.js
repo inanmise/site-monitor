@@ -425,6 +425,8 @@ export const IMPORT_COLUMNS = [
   ...INVENTORY_FLAGS.map(({ key }) => key), 'change_description',
   // 7/24 izleme ekibi (2026-09-27): noc_notify (evet/hayır/1/0), noc_groups (grup ADLARI `;`/`|`; `-` = varsayılana dön)
   'noc_notify', 'noc_groups',
+  // Veri hassasiyeti (kuantum paket G3): PUBLIC / INTERNAL / CONFIDENTIAL / SECRET ya da TR / EN etiketi; "-" = temizle
+  'data_sensitivity',
 ]
 
 /** RFC-4180'e yakın: tırnaklı hücre, çift tırnak kaçışı, CRLF; ayırıcı otomatik (',' ya da ';'). */

@@ -251,6 +251,9 @@ export function InventoryDetails({ record, teamMap, platformNames, platformDescr
           <FactGrid>
             <Fact label={t('inv.formPlatform')} value={platformName} hint={platformDesc || null} />
             <Fact label={t('inv.formPlatformDetail')} value={record.platform_detail ? <LinkifiedText text={record.platform_detail} /> : null} mono />
+            {/* Veri hassasiyeti (kuantum paket G3); belirtilmemiş = boş değer çizgisi */}
+            <Fact data-slot="inv-data-sensitivity" label={t('inv.formDataSensitivity')}
+              value={record.data_sensitivity ? t(`pqc.sens.${record.data_sensitivity}`) : null} />
             {!manual && <Fact label={t('inv.formTlsMode')} value={t(tlsModeLabelKey(record.tls_mode))} />}
             {!manual && <Fact label={t('inv.formInterval')} value={t(intervalLabelKey(record.check_interval_hours))} />}
             {!manual && <Fact label={t('inv.formTimeout')} value={timeout ?? t('inv.det.timeoutGlobal')} />}

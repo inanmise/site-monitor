@@ -559,6 +559,7 @@ public class CertificateService {
         List<CertificateInventory> activeInventory = inventoryRepo.findByActiveTrueOrderByDomainAsc();
         Set<String> activeDomains = new HashSet<>(activeInventory.size());
         Map<String, Integer> tierMap = new HashMap<>(activeInventory.size());
+        Map<String, String> sensitivityMap = new HashMap<>();   // veri hassasiyeti (kuantum paket G3) — çoğu kayıtta boş
         // domain → sorumlu (SY) takım — dashboard kart etiketi + takım filtresi için.
         // Yalnız aktif envanterin atıf yaptığı takımları yükle (tüm teams tablosu yerine).
         Set<Long> neededTeamIds = activeInventory.stream()
@@ -589,6 +590,7 @@ public class CertificateService {
             if (inv.getGroupName() != null && !inv.getGroupName().isBlank()) groupMap.put(d, inv.getGroupName());
             if (inv.getTags() != null && !inv.getTags().isBlank()) tagsMap.put(d, inv.getTags());
             if (inv.getTier() != null) tierMap.put(d, inv.getTier());
+            if (inv.getDataSensitivity() != null) sensitivityMap.put(d, inv.getDataSensitivity());
             if (inv.getPlatform() != null) platformMap.put(d, inv.getPlatform());
             if (inv.getPlatformDetail() != null && !inv.getPlatformDetail().isBlank()) platformDetailMap.put(d, inv.getPlatformDetail());
             if (inv.getPort() != null) portMap.put(d, inv.getPort());
@@ -617,6 +619,7 @@ public class CertificateService {
                 .map(c -> {
                     CertificateDto dto = toDto(c);
                     dto.setTier(tierMap.get(c.getDomain()));
+                    dto.setDataSensitivity(sensitivityMap.get(c.getDomain()));
                     dto.setPort(portMap.get(c.getDomain()));
                     dto.setTeamId(teamIdMap.get(c.getDomain()));
                     dto.setTeamName(teamNameMap.get(c.getDomain()));
@@ -863,6 +866,7 @@ public class CertificateService {
                 dto.setDomain(d);
             }
             dto.setTier(inv.getTier());
+            dto.setDataSensitivity(inv.getDataSensitivity());
             dto.setPort(inv.getPort());
             dto.setTeamId(inv.getTeamId());
             dto.setTeamName(inv.getTeamId() == null ? null : teamNames.get(inv.getTeamId()));

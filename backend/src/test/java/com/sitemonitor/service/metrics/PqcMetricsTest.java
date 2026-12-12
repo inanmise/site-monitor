@@ -69,6 +69,32 @@ class PqcMetricsTest {
     }
 
     @Test
+    @DisplayName("paket G3: takım puanı yalnız kararlı sertifika varken; HNDL = açık + Gizli / Çok gizli (sıfır dahil)")
+    void pqcTeamScoreAndHndl() {
+        TeamDirectory teams = new TeamDirectory(Map.of(
+                14L, new TeamRef(14L, "Dijital Kanallar", true),
+                15L, new TeamRef(15L, "Ödeme Sistemleri", true)));
+        CertificateDto secret = cert("a.example.com", 14L, PqcReadiness.RISK);
+        secret.setPqcReasons(List.of("NO_PQ_KEX"));
+        secret.setDataSensitivity("SECRET");
+        CertificateDto unknownSens = cert("b.example.com", 14L, PqcReadiness.RISK);
+        unknownSens.setPqcReasons(List.of("NO_TLS13"));
+        CertificateDto ready = cert("c.example.com", 14L, PqcReadiness.READY);
+        ready.setDataSensitivity("CONFIDENTIAL");
+        CertificateDto onlyUnknown = cert("d.example.com", 15L, null);
+        Families f = new Families();
+        MonitoringMetricsModel.pqc(f, List.of(secret, unknownSens, ready, onlyUnknown), teams, 30);
+
+        assertThat(value(f, MonitoringMetricNames.PQC_HNDL_AT_RISK, Map.of("team_id", "14"))).isEqualTo(1);
+        assertThat(value(f, MonitoringMetricNames.PQC_HNDL_AT_RISK, Map.of("team_id", "15"))).as("sıfır dahil").isZero();
+        assertThat(f.get(MonitoringMetricNames.PQC_HNDL_AT_RISK)).hasSize(2);
+        assertThat(f.get(MonitoringMetricNames.PQC_TEAM_SCORE)).as("yalnız bilinmeyeni olan takımın puanı YOK (0 değil)")
+                .extracting(r -> r.labels().get("team_id")).containsExactly("14");
+        Integer expected = com.sitemonitor.service.crypto.PqcTeamScore.of(0, 2, 0, 1, 0).score();
+        assertThat(value(f, MonitoringMetricNames.PQC_TEAM_SCORE, Map.of("team_id", "14"))).isEqualTo(expected.doubleValue());
+    }
+
+    @Test
     @DisplayName("liste ya da takım dizini yoksa aile hata verir (kaynak düşer, sahte 0 yok)")
     void familiesNeedInputs() {
         TeamDirectory teams = new TeamDirectory(Map.of());

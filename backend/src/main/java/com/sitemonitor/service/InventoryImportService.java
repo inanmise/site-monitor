@@ -54,14 +54,18 @@ public class InventoryImportService {
             "transferred_to_sy", "change_description", "platform", "platform_detail",
             // 7/24 İzleme Ekibi (2026-09-27): aç/kapa + grup ADLARI (";" ya da "|" ile ayrılmış; boş hücre = dokunma,
             // "-" = varsayılan gruplara dön). Ad harf duyarsız eşlenir; bilinmeyen ad satırı "unknown_noc_group" ile düşürür.
-            "noc_notify", "noc_groups");
+            "noc_notify", "noc_groups",
+            // Veri hassasiyeti (2026-12-12, kuantum paket G3): PUBLIC / INTERNAL / CONFIDENTIAL / SECRET ya da TR / EN etiketi;
+            // boş hücre = dokunma, "-" = temizle (belirtilmemiş). Tanınmayan değer satırı "invalid_data_sensitivity" ile düşürür.
+            "data_sensitivity");
 
     private static final String[] HISTORY_FIELDS = {
         "domain", "port", "active", "tier", "description", "owner", "tags", "externalVendor",
         "actionRequired", "openshift", "sslPinning", "internalCert", "jksKeystore", "serverUpdate",
         "netscaler", "wafEnabled", "inUse", "evCertificate", "transferredToSy", "useProxy",
         "purchasedBy", "platform", "platformDetail", "changeDescription", "teamId", "ugTeamId", "groupName",
-        "svcMgmtContact", "appDevContact", "iisAdminContact", "wafAdminContact", "nocNotify", "nocGroupIds"
+        "svcMgmtContact", "appDevContact", "iisAdminContact", "wafAdminContact", "nocNotify", "nocGroupIds",
+        "dataSensitivity"
     };
 
     private final CertificateInventoryRepository inventoryRepo;
@@ -213,6 +217,15 @@ public class InventoryImportService {
                 if (platform == null) { out.add(new RowResult(line, domain, "error", "unknown_platform", List.of())); errors++; continue; }
             }
 
+            // Veri hassasiyeti (kuantum paket G3): boş = dokunma, "-" = temizle; tanınmayan değer satır hatası
+            String sensRaw = str(r.get("data_sensitivity")).trim();
+            if (!sensRaw.isEmpty() && !"-".equals(sensRaw)) {
+                try { com.sitemonitor.model.DataSensitivity.normalize(sensRaw); }
+                catch (IllegalArgumentException e) {
+                    out.add(new RowResult(line, domain, "error", "invalid_data_sensitivity", List.of())); errors++; continue;
+                }
+            }
+
             String tooLong = tooLongColumn(r);
             if (tooLong != null) { out.add(new RowResult(line, domain, "error", "value_too_long", List.of(tooLong))); errors++; continue; }
 
@@ -339,6 +352,12 @@ public class InventoryImportService {
         if (platform != null && !Objects.equals(it.getPlatform(), platform)) { it.setPlatform(platform); ch.add("platform"); }
         text(r, "platform_detail", it.getPlatformDetail(), v -> it.setPlatformDetail(v), ch);
         text(r, "change_description", it.getChangeDescription(), v -> it.setChangeDescription(v), ch);
+        String sens = str(r.get("data_sensitivity")).trim();
+        if (!sens.isEmpty()) {
+            // çağıran döngü doğruladı; "-" = temizle
+            String v = "-".equals(sens) ? null : com.sitemonitor.model.DataSensitivity.normalize(sens);
+            if (!Objects.equals(it.getDataSensitivity(), v)) { it.setDataSensitivity(v); ch.add("data_sensitivity"); }
+        }
         text(r, "svc_mgmt_contact", it.getSvcMgmtContact(), v -> it.setSvcMgmtContact(v), ch);
         text(r, "app_dev_contact", it.getAppDevContact(), v -> it.setAppDevContact(v), ch);
         text(r, "iis_admin_contact", it.getIisAdminContact(), v -> it.setIisAdminContact(v), ch);

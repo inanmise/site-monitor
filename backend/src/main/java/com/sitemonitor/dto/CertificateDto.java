@@ -305,6 +305,13 @@ public class CertificateDto {
     /** Criticality tier from inventory (1–4, null = unclassified) */
     private Integer tier;
 
+    /**
+     * Envanterin veri hassasiyeti (2026-12-12, kuantum paket G3; {@code DataSensitivity} kodu, null = belirtilmemiş).
+     * Liste JSON'una YAZILMAZ (Pano / Tüm Sertifikalar şişmez); kuantum özeti, öncelik ve Grafana aktarıcısı okur.
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String dataSensitivity;
+
     /** Envanterdeki TLS portu (443 dışı hedefler için; null = envantersiz). */
     private Integer port;
 

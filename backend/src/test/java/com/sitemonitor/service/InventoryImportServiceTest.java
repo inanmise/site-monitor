@@ -90,6 +90,27 @@ class InventoryImportServiceTest {
     }
 
     @Test
+    @DisplayName("G3: data_sensitivity — Türkçe ad normalize yazılır, '-' temizler, tanınmayan değer satır hatası (yazılmaz)")
+    void dataSensitivityColumn() {
+        CertificateInventory ex = new CertificateInventory();
+        ex.setId(8L); ex.setDomain("s.example.com"); ex.setTeamId(5L); ex.setPort(443);
+        when(inventoryRepo.findByDomain("s.example.com")).thenReturn(Optional.of(ex));
+
+        var r = service.commit(List.of(row("domain", "s.example.com", "data_sensitivity", "Çok gizli")), t -> true, "admin", null);
+        assertThat(r.updated()).isEqualTo(1);
+        assertThat(r.rows().get(0).changes()).containsExactly("data_sensitivity");
+        assertThat(ex.getDataSensitivity()).isEqualTo("SECRET");
+
+        var bad = service.commit(List.of(row("domain", "s.example.com", "data_sensitivity", "ultra")), t -> true, "admin", null);
+        assertThat(bad.rows().get(0).reason()).isEqualTo("invalid_data_sensitivity");
+        assertThat(ex.getDataSensitivity()).isEqualTo("SECRET");
+
+        var clear = service.commit(List.of(row("domain", "s.example.com", "data_sensitivity", "-")), t -> true, "admin", null);
+        assertThat(clear.updated()).isEqualTo(1);
+        assertThat(ex.getDataSensitivity()).isNull();
+    }
+
+    @Test
     @DisplayName("2026-11-19: içe aktarmada port değişirse türev Port izlemesi yeni porta TAŞINIR (ikinci türev satır doğmaz); plan taşımaz")
     void portChange_retargetsDerivedPort() {
         PermanentDeletionService deletion = mock(PermanentDeletionService.class);

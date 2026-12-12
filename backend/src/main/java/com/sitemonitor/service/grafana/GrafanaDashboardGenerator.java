@@ -50,7 +50,7 @@ public final class GrafanaDashboardGenerator {
      * Pano içerik revizyonu — içerik (panel, sorgu, değişken) değişen HER sürümde artır ve
      * {@code src/test/resources/grafana/dashboard-content.sha256} dosyasını güncelle (kapı mesajı yeni satırı yazar).
      */
-    public static final int DASHBOARD_REVISION = 23;
+    public static final int DASHBOARD_REVISION = 24;
     /** "Kritik / yüksek alarm açıldı" anotasyonunun penceresi (sn) — açılış zamanı bu kadar yeni olan alarmlar. */
     static final int ALERT_OPENED_WINDOW_S = 900;
     /** Aktarıcı tazelik eşiği (sn) — sunucunun {@code max(180, 3 × refresh-seconds)} kuralının varsayılan değeri. */
@@ -2090,6 +2090,45 @@ public final class GrafanaDashboardGenerator {
             byTeam.targetInstant("sort_desc(max by (team) (" + metric(MonitoringMetricNames.PQC_CERTS, TEAM, "level=\"CRITICAL\"") + ") > 0)", "{{team}}");
             byTeam.bargauge("short", thresholds(AMBER, null, RED, 1));
             add(byTeam);
+            pqcPriority();
+        }
+
+        /**
+         * Kuantum önceliği (revizyon 24, 2026-12-12 — paket G3): takım hazırlık puanı (hedef eşikli çubuk) ve "şimdi topla,
+         * sonra çöz" (HNDL) riski taşıyan sertifika sayısı — Gizli / Çok gizli veri + kuantum dirençli anahtar değişimi yok.
+         * Kararlı sertifikası olmayan takımın puan serisi yoktur ("veri yok", sahte 0 değil).
+         */
+        void pqcPriority() {
+            int target = o.pqcTeamTarget();
+            Panel score = new Panel("bargauge", t("Takım kuantum hazırlık puanı", "Team quantum readiness score"),
+                    t("Sorumlu (SY) takımın kuantum hazırlık puanı (0–100: Hazır 4, Kısmi 2, Risk 1, Kritik 0 ağırlıkla; bilinmeyenler paydaya girmez). "
+                                    + "Yeşil = hedef (" + target + ") ve üstü, turuncu = hedefe 20 puandan yakın, kırmızı = daha düşük. En düşük takım üstte.",
+                            "Quantum readiness score of the owner (SY) team (0-100: Ready 4, Partial 2, Risk 1, Critical 0; unknown certificates are left out). "
+                                    + "Green = target (" + target + ") or above, amber = within 20 points of it, red = lower. Lowest team on top."));
+            score.w = 12; score.h = 9;
+            score.targetInstant("sort(max by (team) (" + metric(MonitoringMetricNames.PQC_TEAM_SCORE, TEAM) + "))", "{{team}}");
+            score.bargauge("short", thresholds(RED, null, AMBER, Math.max(0, target - 20), GREEN, target));
+            score.minMax(0, 100);
+            add(score);
+
+            Panel hndl = new Panel("table", t("HNDL riski taşıyan sertifikalar (takım)", "Certificates at HNDL risk (team)"),
+                    t("Gizli ya da Çok gizli veri taşıyan ve kuantum dirençli anahtar değişimi (ya da TLS 1.3) olmayan sertifikalar — bugün kaydedilen trafik "
+                                    + "ileride çözülebilir (\"şimdi topla, sonra çöz\"). Veri hassasiyeti envanterde girilir; girilmeyen sertifika burada sayılmaz.",
+                            "Certificates carrying confidential or secret data without post-quantum key exchange (or TLS 1.3) — traffic recorded today could be "
+                                    + "decrypted later (\"harvest now, decrypt later\"). Data sensitivity is set in the inventory; certificates without it are not counted here."));
+            hndl.w = 12; hndl.h = 9;
+            hndl.targetTable("max by (team, team_id) (" + metric(MonitoringMetricNames.PQC_HNDL_AT_RISK, TEAM) + ") > 0", "A");
+            hndl.targetTable("max by (team, team_id) (" + metric(MonitoringMetricNames.PQC_TEAM_SCORE, TEAM) + ")", "B");
+            hndl.mergeTable();
+            hndl.override("team", "displayName", t("Takım", "Team"));
+            if (links()) hndl.override("team", "links", List.of(link(t("Kuantum Geçişi'nde aç", "Open in Quantum transition"),
+                    url("tab=quantum"))));
+            hndl.override("team_id", "custom.hidden", true);
+            hndl.valueColumn("A", t("HNDL riski", "HNDL risk"), "short", thresholds("transparent", null, RED, 1), "color-background", null);
+            hndl.valueColumn("B", t("Hazırlık puanı", "Readiness score"), "short",
+                    thresholds(RED, null, AMBER, Math.max(0, target - 20), GREEN, target), "color-text", null);
+            hndl.sortBy(t("HNDL riski", "HNDL risk"), true);
+            add(hndl);
         }
 
         // ── Bildirimler ve fırtınalar ────────────────────────────────────────────────────────────────────

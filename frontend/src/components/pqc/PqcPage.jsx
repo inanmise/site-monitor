@@ -22,6 +22,7 @@ import { fixInputFromRow } from './pqcFixModel.js'
 import { CatalogNote, ExpiryCard, ExportMenu, TrendCard } from './PqcExtras.jsx'
 import PqcPlanBlock from './PqcPlanBlock.jsx'
 import PqcSimulateCard from './PqcSimulateCard.jsx'
+import { ActionSortSwitch, HndlSummary, PriorityBadges, TeamRanking } from './PqcPriorityParts.jsx'
 import {
   planOf, plansKnown, reconcilePlanOverrides, scoreTone, teamTargetOf, withPlanOverride,
 } from './pqcPlanModel.js'
@@ -141,7 +142,9 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
 
   const viewData = useMemo(() => {
     if (!data || !Array.isArray(data.top) || Object.keys(overrides).length === 0) return data
-    return { ...data, top: data.top.map((r) => withPlanOverride(r, overrides[r.domain])) }
+    const apply = (r) => withPlanOverride(r, overrides[r.domain])
+    return { ...data, top: data.top.map(apply),
+      ...(Array.isArray(data.top_by_priority) ? { top_by_priority: data.top_by_priority.map(apply) } : {}) }
   }, [data, overrides])
   const canPlan = typeof canPlanRow === 'function' ? canPlanRow : () => false
   const openPlan = (r) => setPlanRow({
@@ -571,8 +574,13 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
   const name = (r) => r.team_id == null ? t('pqp.teamNone') : (r.team_name || t('pqp.teamUnnamed'))
   // takım bağlantısı yalnız takımla süzer: tablodaki satır sayısı bu satırın Toplam'ına eşit (en kötü seviye önce sıralı)
   const link = (r) => onGo(allLink({ teamId: r.team_id, teamless: r.team_id == null, scope }))
+  // Takım sıralaması (paket G3): yalnız puan taşıyan sunucuda; görünüm URL'de (pqp_tv=rank)
+  const [tview, setTview] = useState(() => (readUrlParam('pqp_tv') === 'rank' ? 'rank' : 'levels'))
+  useUrlQuerySync({ pqp_tv: tview === 'rank' && scored ? 'rank' : null }, { debounceMs: 0 })
+  const ranking = scored && tview === 'rank'
+  const scoreCell = (r) => <ScoreButton r={r} name={name(r)} target={target} lang={lang} t={t} onOpen={() => setTrend(r)} />
   return (
-    <Card data-slot="pqp-teams" className="min-w-0">
+    <Card data-slot="pqp-teams" data-view={ranking ? 'rank' : 'levels'} className="min-w-0">
       <CardHeader>
         <CardTitle className="text-base">{t('pqp.teamsTitle')}</CardTitle>
         <CardDescription>{t('pqp.teamsDesc')}</CardDescription>
@@ -582,9 +590,19 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
             {num(org?.unknown) > 0 && ` ${t('pqp.score.unknownNote', fmtNum(org.unknown, lang))}`}
           </p>
         )}
+        {scored && rows.length > 0 && (
+          <div data-slot="pqp-teams-view" className="flex min-w-0">
+            <SegmentedControl value={tview} onChange={(v) => setTview(v === 'rank' ? 'rank' : 'levels')} ariaLabel={t('pqp.rank.view')}
+              className="max-w-full flex-wrap"
+              options={[{ value: 'levels', label: t('pqp.rank.viewLevels') }, { value: 'rank', label: t('pqp.rank.viewRank') }]} />
+          </div>
+        )}
       </CardHeader>
       <CardContent ref={ref} data-layout={table ? 'table' : 'cards'}>
-        {rows.length === 0 ? <p className="text-sm text-muted-foreground">{t('pqp.teamsNone')}</p> : table ? (
+        {rows.length === 0 ? <p className="text-sm text-muted-foreground">{t('pqp.teamsNone')}</p> : ranking ? (
+          <TeamRanking data={data} t={t} lang={lang} target={target} name={name} tableMinPx={PQC_TEAM_TABLE_MIN_PX}
+            renderScore={scoreCell} />
+        ) : table ? (
           <Table className="table-fixed">
             <TableHeader>
               <TableRow>
@@ -650,7 +668,11 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
 }
 
 function ActionsCard({ data, lang, t, scope, onGo, canPlan = () => false, onPlan }) {
-  const rows = Array.isArray(data.top) ? data.top : []
+  // Sıra (paket G3): Seviye (sunucu `top`) | Öncelik (`top_by_priority`; eski sunucuda `top` istemcide sıralanır)
+  const [sort, setSort] = useState(() => (readUrlParam('pqp_sort') === 'priority' ? 'priority' : 'level'))
+  useUrlQuerySync({ pqp_sort: sort === 'priority' ? 'priority' : null }, { debounceMs: 0 })
+  const levelRows = Array.isArray(data.top) ? data.top : []
+  const rows = sort === 'priority' && Array.isArray(data.top_by_priority) ? data.top_by_priority : levelRows
   // "Nasıl düzeltilir" (2026-12-12, paket F1): satırın kendi seviyesi / nedenleri / P-256 halkasıyla rehber penceresi
   const [fix, setFix] = useState(null)
   // Yenileme planı (paket F2): alan yoksa (eski sunucu) plan satırı çizilmez; 'unavailable' → "okunamadı", asla "plan yok"
@@ -676,6 +698,8 @@ function ActionsCard({ data, lang, t, scope, onGo, canPlan = () => false, onPlan
         {planSupported && !known && (
           <p data-slot="pqp-plan-unknown" className="m-0 text-xs text-muted-foreground">{t('pqp.plan.unavailable')}</p>
         )}
+        <HndlSummary data={data} t={t} lang={lang} />
+        {levelRows.length > 0 && Array.isArray(data.top_by_priority) && <ActionSortSwitch value={sort} onChange={(v) => setSort(v === 'priority' ? 'priority' : 'level')} t={t} />}
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {rows.length === 0 ? (
@@ -699,6 +723,7 @@ function ActionsCard({ data, lang, t, scope, onGo, canPlan = () => false, onPlan
                   {Array.isArray(r.reasons) && r.reasons.length > 0 && (
                     <span className="text-xs [overflow-wrap:anywhere]">{r.reasons.map((c) => t(`pqc.reason.${c}`)).join(' ')}</span>
                   )}
+                  <PriorityBadges row={r} t={t} lang={lang} />
                   {planSupported && known && (
                     <PqcPlanBlock variant="row" plan={planOf(r, known)} level={r.level} canPlan={canPlan(r)}
                       onPlan={() => onPlan?.(r)} domain={r.domain} />

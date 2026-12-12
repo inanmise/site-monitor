@@ -90,6 +90,13 @@ public final class MonitoringMetricNames {
     public static final String PQC_CERTS = "sitemonitor.pqc.certificates";
     /** Chrome'un 15 Mart 2027 P-256 CA kuralına kalan gün (Europe/Istanbul takvim günü; kural yürürlükteyse 0). */
     public static final String PQC_DAYS_LEFT = "sitemonitor.pqc.days.left";
+    /**
+     * Paket G3 (2026-12-12): takım (SY) kuantum hazırlık puanı 0–100 ({@code PqcTeamScore}); kararlı sertifikası olmayan
+     * takımın serisi YOK (bilinmeyen asla 0 değildir).
+     */
+    public static final String PQC_TEAM_SCORE = "sitemonitor.pqc.team.score";
+    /** Paket G3: takım başına HNDL riski — Gizli / Çok gizli veri + kuantum dirençli anahtar değişimi yok. */
+    public static final String PQC_HNDL_AT_RISK = "sitemonitor.pqc.hndl.at.risk";
     public static final String CERTS = "sitemonitor.certificates";
     public static final String CERTS_EXPIRY = "sitemonitor.certificates.expiry";
     public static final String CERTS_GRADE = "sitemonitor.certificates.tls.grade";
@@ -365,6 +372,11 @@ public final class MonitoringMetricNames {
                 "Certificates per owner (SY) team and quantum readiness level (CRITICAL, RISK, PARTIAL, READY, UNKNOWN, NOT_APPLICABLE; zeros included)"));
         l.add(new Def(PQC_DAYS_LEFT, Scope.CLUSTER, List.of(),
                 "Days left until Chrome's 15 March 2027 P-256 CA rule (Europe/Istanbul calendar days; 0 once in effect)"));
+        // Kuantum geçişi (2026-12-12, paket G3)
+        l.add(new Def(PQC_TEAM_SCORE, Scope.AGGREGATE, List.of("team", "team_id"),
+                "Quantum readiness score per owner (SY) team, 0-100 (READY 4, PARTIAL 2, RISK 1, CRITICAL 0 over decided certificates); no series without a decided certificate"));
+        l.add(new Def(PQC_HNDL_AT_RISK, Scope.AGGREGATE, List.of("team", "team_id"),
+                "Certificates per owner (SY) team with confidential or secret data and no post-quantum key exchange (harvest now, decrypt later)"));
         l.add(new Def(CERTS, Scope.AGGREGATE, List.of("team", "team_id", "ug_team", "ug_team_id", "status"),
                 "Certificates by owning teams and state (valid, warning, high, critical, expired, error)"));
         l.add(new Def(CERTS_EXPIRY, Scope.AGGREGATE, List.of("team", "team_id", "ug_team", "ug_team_id", "bucket"),

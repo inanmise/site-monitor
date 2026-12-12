@@ -54,6 +54,19 @@ public class PqcDailyService {
     /** Görüntü yazılmış günler (kurum kovası her gün yazılır) — kapsamlı seride satırı olmayan gün 0 sayılır, atlanmaz. */
     static final String SQL_ORG_DAYS = "SELECT snap_day FROM pqc_daily WHERE snap_day >= ? AND team_key = 0";
     static final String SQL_FIRST_ORG = "SELECT MIN(snap_day) FROM pqc_daily WHERE team_key = 0";
+    /**
+     * Takım karşılaştırması (paket G3): {@code ?} gününe EŞİT ya da ÖNCEKİ, ama {@link #BASELINE_WINDOW_DAYS} günden eski
+     * olmayan en yakın görüntü günü (kurum satırı her gün yazılır).
+     */
+    static final String SQL_BASELINE_DAY = "SELECT MAX(snap_day) FROM pqc_daily WHERE team_key = 0 AND snap_day <= ? AND snap_day >= ?";
+    static final String SQL_BASELINE_ROWS = "SELECT team_key, critical_count, risk_count, partial_count, ready_count, "
+            + "unknown_count, na_count FROM pqc_daily WHERE snap_day = ? AND team_key <> 0";
+    /** Takım karşılaştırmasının hedef geriliği (gün) ve aranan pencere (hedef gün ile 7 gün öncesi arası). */
+    public static final int BASELINE_DAYS = 30;
+    public static final int BASELINE_WINDOW_DAYS = 7;
+    /** Karşılaştırma sonucu en çok bu kadar tutulur (gün değişene ya da 10 dk dolana dek). */
+    static final long BASELINE_CACHE_MS = 600_000L;
+    private volatile Object[] baselineMemo;   // {String today, Long atMs, Map<String,Object>}
 
     private final JdbcTemplate jdbc;
     private final CertificateService certService;
@@ -78,6 +91,41 @@ public class PqcDailyService {
         int pruned = jdbc.update(SQL_PRUNE, LocalDate.ofInstant(now, IST).minusDays(KEEP_DAYS).toString());
         log.info("Kuantum geçişi günlük görüntüsü: {} kova yazıldı ({}), {} eski satır silindi", rows.size(), day, pruned);
         return rows.size();
+    }
+
+    /**
+     * Takım hazırlık puanlarının {@value #BASELINE_DAYS} gün önceki değeri (paket G3, takım sıralaması): {@code status}
+     * {@code ok} (bulundu) | {@code none} (o tarihte görüntü yok — veri yeni birikiyor). {@code scores} = takım anahtarı
+     * ({@code "<id>"}, takımsız {@code "none"}) → puan ({@code null} = o gün kararlı sertifikası yoktu). Okuma hatası
+     * FIRLAR (çağıran "bilinmiyor" der, asla 0). Sonuç {@value #BASELINE_CACHE_MS} ms bellekte (başarısız okuma saklanmaz).
+     */
+    public Map<String, Object> teamScoresAgo() {
+        LocalDate today = LocalDate.now(IST);
+        Object[] memo = baselineMemo;
+        long now = System.currentTimeMillis();
+        if (memo != null && today.toString().equals(memo[0]) && now - (Long) memo[1] < BASELINE_CACHE_MS) {
+            @SuppressWarnings("unchecked") Map<String, Object> m = (Map<String, Object>) memo[2];
+            return m;
+        }
+        LocalDate target = today.minusDays(BASELINE_DAYS);
+        String day = jdbc.queryForObject(SQL_BASELINE_DAY, String.class, target.toString(),
+                target.minusDays(BASELINE_WINDOW_DAYS).toString());
+        Map<String, Object> out = new LinkedHashMap<>();
+        Map<String, Integer> scores = new LinkedHashMap<>();
+        if (day != null) {
+            jdbc.query(SQL_BASELINE_ROWS, rs -> {
+                long key = rs.getLong(1);
+                scores.put(key == TEAMLESS_KEY ? "none" : String.valueOf(key), PqcTeamScore.of(rs.getInt(2), rs.getInt(3),
+                        rs.getInt(4), rs.getInt(5), rs.getInt(6)).score());
+            }, day);
+        }
+        out.put("status", day == null ? "none" : "ok");
+        out.put("day", day);
+        out.put("days_ago", day == null ? null : java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(day), today));
+        out.put("scores", scores);
+        Map<String, Object> frozen = java.util.Collections.unmodifiableMap(out);
+        baselineMemo = new Object[]{today.toString(), now, frozen};
+        return frozen;
     }
 
     /** Kova → seviye sayaçları ({@code PqcReadiness.LEVELS} sırası). Seviyesiz satır UNKNOWN sayılır (sayfanın kuralı). */

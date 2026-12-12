@@ -761,6 +761,20 @@ bakımı yeniden sayar (yüzdeler önceki gibi). Nişan satırı kalır — yeni
 **Geri alma:** eski sürüm yeni tabloları (`pqc_countdown_notices`, `pqc_level_status`, `pqc_level_changes`) okumaz, bildirim
 göndermez; içe aktarılmış revizyon 23 kuantum panelleri "veri yok" gösterir.
 
+### Kuantum geçişi paket G3 (veri hassasiyeti önceliği, takım sıralaması, Grafana) — bir kerelik
+
+**Sonrası**
+- [ ] **Grafana panosu revizyon 24** (`GrafanaDashboardGenerator.DASHBOARD_REVISION`; kuantum panellerinin sonunda takım
+      kuantum hazırlık puanı (hedef eşiği = Ayarlar'daki takım hedefi) ve HNDL riski taşıyan sertifikalar tablosu) — Ayarlar →
+      Grafana panosu → JSON indir ve aynı UID ile içe aktarın. Yeni seriler (`sitemonitor_pqc_team_score`,
+      `sitemonitor_pqc_hndl_at_risk`) yalnız belirteçli `/metrics/sitemonitor` ucundadır; puanı hesaplanamayan takımın puan
+      serisi yoktur (0 değildir).
+- [ ] **Veri hassasiyeti** envanterde yeni, boş bir alandır (`certificate_inventory.data_sensitivity`); boş kalan kayıtlar
+      "belirtilmemiş" sayılır, düşük öncelik sayılmaz. Takımlar envanter formundan ya da CSV içe aktarımıyla doldurur.
+
+**Geri alma:** eski sürüm `data_sensitivity` sütununu okumaz ve yazmaz (değerler kalır); öncelik sırası ve takım sıralaması
+görünmez; içe aktarılmış revizyon 24 panellerinin yeni ikisi "veri yok" gösterir.
+
 ### Kapsam ve sürüm
 - [ ] Dağıtılan şey **tag'lenmiş sürüm** (`git checkout v$VERSION`); çalışma ağacındaki commit'lenmemiş iş
       bu dağıtıma dahil değildir.

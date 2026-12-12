@@ -15,6 +15,7 @@ import NocNotifyField from '../noc/forms/NocNotifyField.jsx'
 import { useNocSaveConfirm } from '../noc/forms/useNocSaveConfirm.jsx'
 import { nocIdsFrom, nocGroupIdsBody } from '../noc/forms/nocFormModel.js'
 import { INVENTORY_FLAGS, emptyFlags } from '../../utils/inventoryFlags.js'
+import { DATA_SENSITIVITIES } from '../pqc/pqcPriorityModel.js'
 import { CONTACT_FIELDS, looksLikeBrokenEmail } from '../../utils/inventoryContacts.js'
 import { LoadingBlock } from '../ui/Progress.jsx'
 import AlertBanner from '../ui/AlertBanner.jsx'
@@ -62,6 +63,7 @@ const EMPTY = {
   svc_mgmt_contact: '', app_dev_contact: '', iis_admin_contact: '', waf_admin_contact: '',
   change_description: '',
   expected_fingerprint: '', expected_subject: '',
+  data_sensitivity: '',   // veri hassasiyeti (kuantum paket G3, 2026-12-12); '' = belirtilmemiş
 }
 
 /**
@@ -108,7 +110,7 @@ export function domainLooksInvalid(v) {
 }
 
 /** Sunucunun alan hatası gelen ve formda ALAN olarak çizilen anahtarlar (H paketi 2026-11-26) — diğerleri tost olarak kalır. */
-const SERVER_FIELD_KEYS = new Set(['expected_fingerprint'])
+const SERVER_FIELD_KEYS = new Set(['expected_fingerprint', 'data_sensitivity'])
 
 /**
  * Alan-bazlı doğrulama: { domain?, team_id?, group_name?, tags?, expected_fingerprint? } — ilk hata alt çubuktaki özet
@@ -165,6 +167,7 @@ function formFrom(item) {
     expected_fingerprint: item.expected_fingerprint ?? '',
     expected_subject:   item.expected_subject ?? '',
     tier:               item.tier ?? null,
+    data_sensitivity:   item.data_sensitivity ?? '',
   }
 }
 
@@ -525,6 +528,8 @@ export default function InventoryFormModal({ mode = 'add', record = null, teams:
         ...(manual ? {} : expectedFingerprintPatch(form.expected_fingerprint, storedFp, { edit: mode === 'edit' })),
         expected_subject:    form.expected_subject || null,
         tier:               form.tier ? Number(form.tier) : null,
+        // Veri hassasiyeti (G3): iş verisi — paylaşımla (EDIT) yazan da değiştirebilir; '' = belirtilmemiş (null)
+        data_sensitivity:   form.data_sensitivity || null,
       }
       const res = mode === 'edit'
         ? await api.admin.updateInventory(record.id, payload)
@@ -804,6 +809,22 @@ export default function InventoryFormModal({ mode = 'add', record = null, teams:
                   { value: '2', label: t('inv.tier2') },
                   { value: '3', label: t('inv.tier3') },
                   { value: '4', label: t('inv.tier4') },
+                ]}
+              />
+            )}
+          </FormField>
+
+          {/* Veri hassasiyeti (kuantum paket G3): HNDL önceliğinin girdisi; yönlendirme değil, paylaşım kilidinde açık */}
+          <FormField label={t('inv.formDataSensitivity')} hint={t('inv.formDataSensitivityHint')} error={errors.data_sensitivity} name="data_sensitivity">
+            {({ id }) => (
+              <SearchableSelect
+                id={id}
+                value={form.data_sensitivity || ''}
+                onChange={v => f('data_sensitivity', v || '')}
+                disabled={!fieldsEnabled}
+                options={[
+                  { value: '', label: t('pqc.sens.none') },
+                  ...DATA_SENSITIVITIES.map(code => ({ value: code, label: t(`pqc.sens.${code}`), hint: t(`pqc.sens.${code}.hint`) })),
                 ]}
               />
             )}
