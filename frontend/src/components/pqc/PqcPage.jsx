@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
-import { Atom, RefreshCw, ShieldAlert, CalendarClock, KeyRound, Link2, Layers, ListChecks, ArrowRight } from 'lucide-react'
+import { Atom, RefreshCw, ShieldAlert, CalendarClock, KeyRound, Link2, Layers, ListChecks, ArrowRight, Wrench } from 'lucide-react'
 import { api } from '../../api/client'
 import { useLanguage, useT } from '../../i18n/index.jsx'
 import { navigateTo } from '../../utils/navigate.js'
@@ -17,6 +17,8 @@ import { PQP_VIEWS, normalizeView } from './bulk/pqcBulkModel.js'
 import StatusBlock from '../ui/StatusBlock.jsx'
 import TeamScopeSwitch, { normalizeScope } from '../ui/TeamScopeSwitch.jsx'
 import PqcBadge from './PqcBadge.jsx'
+import PqcFixDialog from './PqcFixDialog.jsx'
+import { fixInputFromRow } from './pqcFixModel.js'
 import { ExpiryCard, ExportMenu, TrendCard } from './PqcExtras.jsx'
 import { PQC_LEVELS, PQC_TONE } from './pqcModel.js'
 import {
@@ -489,6 +491,8 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
 
 function ActionsCard({ data, lang, t, scope, onGo }) {
   const rows = Array.isArray(data.top) ? data.top : []
+  // "Nasıl düzeltilir" (2026-12-12, paket F1): satırın kendi seviyesi / nedenleri / P-256 halkasıyla rehber penceresi
+  const [fix, setFix] = useState(null)
   return (
     <Card data-slot="pqp-actions" className="min-w-0">
       <CardHeader>
@@ -518,8 +522,18 @@ function ActionsCard({ data, lang, t, scope, onGo }) {
                     <span className="text-xs [overflow-wrap:anywhere]">{r.reasons.map((c) => t(`pqc.reason.${c}`)).join(' ')}</span>
                   )}
                 </div>
-                <PqcBadge cert={{ pqc_level: r.level, pqc_reasons: r.reasons }} rowLabel={r.domain}
-                  onOpenDetail={() => navigateTo('dashboard', { domain: r.domain, open: 'cert' })} />
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <PqcBadge cert={{ pqc_level: r.level, pqc_reasons: r.reasons }} rowLabel={r.domain}
+                    onOpenDetail={() => navigateTo('dashboard', { domain: r.domain, open: 'cert' })} />
+                  {fixInputFromRow(r) && (
+                    <Button type="button" variant="outline" size="sm" data-slot="pqp-action-fix"
+                      aria-label={t('pqc.fix.openFor', r.domain)}
+                      className="h-auto min-h-8 whitespace-normal pointer-coarse:min-h-10"
+                      onClick={() => setFix(fixInputFromRow(r))}>
+                      <Wrench aria-hidden="true" />{t('pqc.fix.open')}
+                    </Button>
+                  )}
+                </div>
               </li>
             ))}
           </ul>
@@ -535,6 +549,7 @@ function ActionsCard({ data, lang, t, scope, onGo }) {
           </Button>
         </div>
       </CardContent>
+      <PqcFixDialog open={fix != null} onClose={() => setFix(null)} input={fix} />
     </Card>
   )
 }

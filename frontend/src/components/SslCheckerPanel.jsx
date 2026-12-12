@@ -15,6 +15,7 @@ import SslChainView from './certmodal/SslChainView.jsx'
 import { ST, buildChain, buildConnectionError, buildSslGroups, buildVerdict, isUploadResult, prettyTls, pqKexStatus } from './certmodal/sslModel.js'
 import { previewTarget } from './certmodal/certHierarchyModel.js'
 import PqcSslCard from './pqc/PqcSslCard.jsx'
+import PqcCertSection from './pqc/PqcCertSection.jsx'
 
 // Tarayıcı gibi hiyerarşi (2026-10-07) yalnız manuel kayıtta ve istenince yüklenir — ağ satırının paketine girmez.
 const ManualCertHierarchy = lazy(() => import('./certmodal/ManualCertHierarchy.jsx'))
@@ -302,7 +303,7 @@ function NetworkChainArea({ data, chain, view, onViewChange, domain, cache, t })
 }
 
 export default function SslCheckerPanel({ data, onRecheck, rechecking = false, recheckError = null, chainView, onChainViewChange,
-  networkHierarchyDomain = null }) {
+  networkHierarchyDomain = null, pqcGuide = false }) {
   const t = useT()
   // Manuel kayıtta zincir görünümü: dışarıdan denetlenebilir (pencere oturum boyunca hatırlar), yoksa bileşen içi
   const [ownView, setOwnView] = useState('chain')
@@ -332,7 +333,9 @@ export default function SslCheckerPanel({ data, onRecheck, rechecking = false, r
     <div data-slot="ssl-panel" data-source={upload ? 'upload' : undefined} className="flex min-w-0 flex-col gap-4">
       {banner}
       <Verdict data={data} verdict={verdict} onRecheck={onRecheck} rechecking={rechecking} t={t} />
-      <PqcSslCard data={data} />
+      {/* Sertifika penceresi (2026-12-12, paket F1): seviye özeti yerine "Kuantum geçişi" bölümü — nedenler, son tarih,
+          P-256 halkası ve "Nasıl düzeltilir" penceresi. Açık TLS denetim sayfası eski özet kartını gösterir. */}
+      {pqcGuide ? <PqcCertSection data={data} /> : <PqcSslCard data={data} />}
       <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <SslCheckGroups groups={groups} />
         {upload
