@@ -76,3 +76,76 @@ export async function mockPqc(page, { data = pqcOverview(), status = 200, calls 
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data }) })
   })
 }
+
+// ── Kuantum geçişi paket F2 (2026-12-12): yenileme planı, takım hazırlık puanı, "ne olursa" simülasyonu ──
+export const PQC_PLAN_NOTE_LONG = 'CA değişimi için değişiklik kurulu onayı bekleniyor; yeni ara sertifika zinciri UG ekibince test ortamında doğrulanacak'
+
+/** F2 özet yanıtı: planlar okundu, kritik plan sayıları, takım / kurum puanı, hedef. */
+export function pqcOverviewF2(over = {}) {
+  const base = pqcOverview()
+  return {
+    ...base,
+    renewal_plans: 'ok',
+    critical_plans: { planned: 2, after_deadline: 1, unplanned: 1 },
+    score: { score: 58, decided: 37, unknown: 3 },
+    team_target: 90, team_target_date: '2027-03-15',
+    by_team: base.by_team.map((r, i) => ({ ...r, score: [52, 61, 95][i], score_decided: [19, 14, 4][i], score_unknown: [1, 1, 0][i] })),
+    top: [
+      { ...base.top[0], renewal_planned_at: '2027-04-01', renewal_planned_note: PQC_PLAN_NOTE_LONG, plan_after_deadline: true },
+      { ...base.top[1], plan_after_deadline: false },
+    ],
+    ...over,
+  }
+}
+
+/** Takım eğilimi (`/api/pqc/series?team=`): her noktada puan; ilk gün puansız (boşluk). */
+export function pqcTeamSeries(days = 30, team = '41', over = {}) {
+  const s = pqcSeries(days)
+  return {
+    ...s,
+    points: s.points.map((p, i) => ({ ...p, score: i === 0 ? null : Math.min(100, 40 + Math.floor(i / 2)) })),
+    team, team_target: 90, ...over,
+  }
+}
+
+/** `/api/pqc/simulate` yanıtı. */
+export function pqcSimResult(over = {}) {
+  return {
+    simulation: true, target: 'chain', selector: { kind: 'ca', ca: 'x' },
+    matched: 2, changed: 2, unsimulated: 0,
+    before: lv({ CRITICAL: 2 }), after: lv({ RISK: 1, PARTIAL: 1 }),
+    scope_before: lv({ CRITICAL: 3, RISK: 12, PARTIAL: 4, READY: 18, UNKNOWN: 3, NOT_APPLICABLE: 2 }),
+    scope_after: lv({ CRITICAL: 1, RISK: 13, PARTIAL: 5, READY: 18, UNKNOWN: 3, NOT_APPLICABLE: 2 }),
+    score_before: { score: 58, decided: 37, unknown: 3 }, score_after: { score: 63, decided: 37, unknown: 3 },
+    critical_expiry: { before_deadline: 1, after_deadline: 1, unknown: 0 },
+    deadline: '2027-03-15', days_left: 94, scope: 'mine',
+    ...over,
+  }
+}
+
+/** F2 yollarını kaydeder (mockPqc'den SONRA çağrılır): simülasyon, takım serisi, yenileme planı. */
+export async function mockPqcF2(page, { sim = pqcSimResult(), simStatus = 200, simCalls = null, planCalls = null } = {}) {
+  await page.route((u) => new URL(u).pathname === '/api/pqc/simulate', (route) => {
+    if (simCalls) simCalls.push(Object.fromEntries(new URL(route.request().url()).searchParams))
+    if (simStatus !== 200) {
+      return route.fulfill({ status: simStatus, contentType: 'application/json',
+        body: JSON.stringify({ success: false, code: simStatus === 404 ? 'NOT_FOUND' : 'VALIDATION_FAILED', error: 'x' }) })
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: sim }) })
+  })
+  await page.route((u) => new URL(u).pathname === '/api/pqc/series', (route) => {
+    const q = new URL(route.request().url()).searchParams
+    const days = Number(q.get('days')) || 90
+    const data = q.get('team') ? pqcTeamSeries(days, q.get('team')) : pqcSeries(days)
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data }) })
+  })
+  await page.route((u) => /^\/api\/forecast\/[^/]+\/plan$/.test(new URL(u).pathname), (route) => {
+    const domain = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[3])
+    const body = route.request().postData() ? JSON.parse(route.request().postData()) : {}
+    if (planCalls) planCalls.push({ method: route.request().method(), domain, ...body })
+    const data = route.request().method() === 'DELETE'
+      ? { domain, renewal_planned_at: null, renewal_planned_note: null, changed: true }
+      : { domain, renewal_planned_at: body.date, renewal_planned_note: body.note || null }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data }) })
+  })
+}

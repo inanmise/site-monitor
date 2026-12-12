@@ -1735,6 +1735,15 @@ public class CertificateService {
 
     /** domain → {planlanan gün, not}; okunamazsa boş (öneriler plansız da doğru). */
     private Map<String, String[]> renewalPlans() {
+        Map<String, String[]> out = renewalPlansOrNull();
+        return out == null ? new HashMap<>() : out;
+    }
+
+    /**
+     * domain → {planlanan gün (yyyy-MM-dd), not}; yalnız planı olan kayıtlar (tek küçük sorgu). Okunamazsa {@code null}
+     * (bilinmiyor — çağıran "plan yok" demez; kuantum geçişi paket F2 eylem listesi bunu ayırır).
+     */
+    public Map<String, String[]> renewalPlansOrNull() {
         Map<String, String[]> out = new HashMap<>();
         try {
             List<Object[]> rows = inventoryRepo.findRenewalPlans();
@@ -1745,6 +1754,7 @@ public class CertificateService {
             }
         } catch (RuntimeException e) {
             log.debug("Yenileme planları okunamadı: {}", e.toString());
+            return null;
         }
         return out;
     }

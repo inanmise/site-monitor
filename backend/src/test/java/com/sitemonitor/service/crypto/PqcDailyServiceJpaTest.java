@@ -72,7 +72,8 @@ class PqcDailyServiceJpaTest {
         List<Map<String, Object>> p = (List<Map<String, Object>>) org.get("points");
         assertThat(p).hasSize(1);
         assertThat(p.get(0)).containsEntry("CRITICAL", 1).containsEntry("RISK", 1).containsEntry("READY", 1)
-                .containsEntry("UNKNOWN", 1).containsEntry("NOT_APPLICABLE", 1);
+                .containsEntry("UNKNOWN", 1).containsEntry("NOT_APPLICABLE", 1)
+                .containsEntry("score", 41);   // paket F2: floor(100 × (1 + 0,25) / 3)
         assertThat(org.get("collecting_since")).isEqualTo(LocalDate.now(ZoneId.of("Europe/Istanbul")).toString());
 
         // kapsamlı: takım 1 + 2 toplamı; takımsız (-1) dahil değil

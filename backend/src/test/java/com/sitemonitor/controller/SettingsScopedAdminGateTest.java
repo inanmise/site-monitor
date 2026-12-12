@@ -397,6 +397,17 @@ class SettingsScopedAdminGateTest {
     }
 
     @Test
+    @DisplayName("2026-12-12 (kuantum geçişi paket F2): takım hazırlık hedefi GLOBAL_ONLY, INT, grup pqc")
+    void pqcTeamTargetKey_globalOnly() {
+        String key = com.sitemonitor.service.crypto.PqcTeamScore.KEY_TARGET;
+        AppSettingsCatalog.Setting s = AppSettingsCatalog.byKey(key);
+        assertThat(s).as("katalogda: " + key).isNotNull();
+        assertThat(s.group()).isEqualTo("pqc");
+        assertThat(s.type()).isEqualTo(AppSettingsCatalog.Type.INT);
+        assertThat(AppSettingsCatalog.isGlobalOnly(key)).isTrue();
+    }
+
+    @Test
     @DisplayName("2026-10-31: veritabanı sorgu izlemesi kapasite / güvenlik sınırları, alarm aç/kapa, elle bekleme ve saatlik deneme sınırı GLOBAL_ONLY")
     void dbQueryLimits_globalOnly() {
         assertThat(AppSettingsCatalog.GLOBAL_ONLY).contains(

@@ -1,5 +1,5 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
-import { Atom, RefreshCw, ShieldAlert, CalendarClock, KeyRound, Link2, Layers, ListChecks, ArrowRight, Wrench, Building2 } from 'lucide-react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Atom, RefreshCw, ShieldAlert, CalendarClock, KeyRound, Link2, Layers, ListChecks, ArrowRight, Wrench, Building2, TrendingUp } from 'lucide-react'
 import { api } from '../../api/client'
 import { useLanguage, useT } from '../../i18n/index.jsx'
 import { navigateTo } from '../../utils/navigate.js'
@@ -20,6 +20,12 @@ import PqcBadge from './PqcBadge.jsx'
 import PqcFixDialog from './PqcFixDialog.jsx'
 import { fixInputFromRow } from './pqcFixModel.js'
 import { CatalogNote, ExpiryCard, ExportMenu, TrendCard } from './PqcExtras.jsx'
+import PqcPlanBlock from './PqcPlanBlock.jsx'
+import PqcSimulateCard from './PqcSimulateCard.jsx'
+import {
+  planOf, plansKnown, reconcilePlanOverrides, scoreTone, teamTargetOf, withPlanOverride,
+} from './pqcPlanModel.js'
+import { expiryKey } from '../../pages/forecastModel.js'
 import { PQC_LEVELS, PQC_TONE } from './pqcModel.js'
 import {
   PQC_BAR, allLink, barSegments, countdownTone, levelCounts, num, pctOf, privatePkiView, reasonCounts, verdict,
@@ -27,12 +33,15 @@ import {
 
 const PqcBulkView = lazy(() => import('./bulk/PqcBulkView.jsx'))
 const PqcWatchView = lazy(() => import('./bulk/PqcWatchView.jsx'))
+// Yenileme planı penceresi ve takım eğilimi (paket F2) yalnız açılınca iner
+const RenewalPlanModal = lazy(() => import('../RenewalPlanModal.jsx'))
+const PqcTeamTrendDialog = lazy(() => import('./PqcTeamTrendDialog.jsx'))
 
 /**
  * Kuantum Geçişi sekmesi (paket D + B): görünüm anahtarı `pqp_view` = overview (analiz) | bulk (toplu tarama) |
  * watch (tedarikçi listesi). Toplu tarama ve tedarikçi listesi ayrı (tembel) parçalardır.
  */
-export default function PqcPage({ writeTeams = null }) {
+export default function PqcPage({ writeTeams = null, canPlanRow = null }) {
   const t = useT()
   const [view, setView] = useState(() => normalizeView(readUrlParam('pqp_view')))
   const [prefill, setPrefill] = useState(null)
@@ -44,7 +53,7 @@ export default function PqcPage({ writeTeams = null }) {
         options={PQP_VIEWS.map((v) => ({ value: v, label: t(`pqb.view.${v}`) }))} />
     </div>
   )
-  if (view === 'overview') return <PqcOverview switcher={switcher} />
+  if (view === 'overview') return <PqcOverview switcher={switcher} canPlanRow={canPlanRow} />
   const fallback = <div className="grid gap-3" aria-busy="true"><Skeleton className="h-36 w-full" /></div>
   return (
     <Suspense fallback={<div data-slot="pqp-page">{switcher}{fallback}</div>}>
@@ -83,7 +92,7 @@ function fmtDate(iso, lang) {
  * listesi. Her sayı Tüm Sertifikalar tablosundaki `c_pq` süzgecinin satır sayısına eşittir (aynı liste + kapsam);
  * kutucuklar ve satırlar oraya götürür. Bilinmeyen hiçbir yerde yeşil değil.
  */
-function PqcOverview({ switcher = null }) {
+function PqcOverview({ switcher = null, canPlanRow = null }) {
   const t = useT()
   const { lang } = useLanguage()
   const [scope, setScope] = useState('mine')
@@ -91,6 +100,10 @@ function PqcOverview({ switcher = null }) {
   const [data, setData] = useState(null)
   const [refreshing, setRefreshing] = useState(false)
   const seq = useRef(0)
+  // Yenileme planı (paket F2): kayıt / kaldırma sonrası yerel geçersiz kılma — sunucu özeti ≤ 30 sn bellekte; aynı
+  // değeri dönünce ya da 2 dk sonra düşer. `planRow` = açık plan penceresinin satırı.
+  const [overrides, setOverrides] = useState({})
+  const [planRow, setPlanRow] = useState(null)
 
   const load = useCallback(async ({ fresh = false, sc = scope } = {}) => {
     const my = ++seq.current
@@ -103,6 +116,7 @@ function PqcOverview({ switcher = null }) {
     if (res === null) return
     if (res?.success && res.data && res.data.levels) {
       setData(res.data)
+      setOverrides((o) => reconcilePlanOverrides(o, res.data.top))
       if (res.data.scope && normalizeScope(res.data.scope) !== sc) setScope(normalizeScope(res.data.scope))
       setState('ok')
       return
@@ -124,6 +138,22 @@ function PqcOverview({ switcher = null }) {
   }
 
   const go = (params) => navigateTo('all', params)
+
+  const viewData = useMemo(() => {
+    if (!data || !Array.isArray(data.top) || Object.keys(overrides).length === 0) return data
+    return { ...data, top: data.top.map((r) => withPlanOverride(r, overrides[r.domain])) }
+  }, [data, overrides])
+  const canPlan = typeof canPlanRow === 'function' ? canPlanRow : () => false
+  const openPlan = (r) => setPlanRow({
+    domain: r.domain, renewal_planned_at: r.renewal_planned_at || '', renewal_planned_note: r.renewal_planned_note || '',
+    expiry_key: expiryKey(r),
+  })
+  const planDone = (domain, d) => {
+    const at = d && typeof d.renewal_planned_at === 'string' && d.renewal_planned_at ? d.renewal_planned_at.slice(0, 10) : null
+    setOverrides((o) => ({ ...o, [domain]: { at, note: at ? (d?.renewal_planned_note || null) : null, ts: Date.now() } }))
+    setPlanRow(null)
+    load({ fresh: true })
+  }
 
   const header = (
     <PageHeader icon={Atom} title={t('pqp.title')} description={t('pqp.desc')}
@@ -193,8 +223,15 @@ function PqcOverview({ switcher = null }) {
           </div>
           <TeamsCard data={data} lang={lang} t={t} scope={scope} onGo={go} />
           <PrivatePkiCard data={data} lang={lang} t={t} />
-          <ActionsCard data={data} lang={lang} t={t} scope={scope} onGo={go} />
+          <ActionsCard data={viewData} lang={lang} t={t} scope={scope} onGo={go} canPlan={canPlan} onPlan={openPlan} />
+          <PqcSimulateCard data={data} scope={scope} lang={lang} />
         </>
+      )}
+      {planRow && (
+        <Suspense fallback={null}>
+          <RenewalPlanModal row={planRow} onClose={() => setPlanRow(null)}
+            onSaved={(d) => planDone(planRow.domain, d)} onCleared={(d) => planDone(planRow.domain, d)} />
+        </Suspense>
       )}
     </div>
   )
@@ -501,9 +538,35 @@ function TierCard({ data, lang, t }) {
   )
 }
 
+/** Puan tonu → sınıf (paket F2). Yalnız 'met' (hedefte, bilinmeyen yok) yeşil; bilinmeyen soluk, hedef altı uyarı. */
+const SCORE_TONE = {
+  met: 'border-success/40 bg-success/15 text-success',
+  partial: 'border-border bg-card text-foreground',
+  below: 'border-warning/40 bg-warning/10 text-warning',
+  unknown: 'border-border bg-muted text-muted-foreground',
+}
+
+function ScoreButton({ r, name, target, lang, t, onOpen, className }) {
+  const tone = scoreTone(r.score, target, r.score_unknown)
+  const label = r.score == null ? '—' : fmtNum(r.score, lang)
+  return (
+    <Button type="button" variant="outline" data-slot="pqp-team-score" data-tone={tone} data-score={r.score ?? ''}
+      aria-label={t('pqp.score.openAria', name, r.score == null ? t('pqp.score.none') : r.score, target)}
+      className={cn('h-auto min-h-9 gap-1.5 whitespace-normal px-2 tabular-nums pointer-coarse:min-h-10', SCORE_TONE[tone], className)}
+      onClick={onOpen}>
+      <TrendingUp aria-hidden="true" className="size-3.5" />{label}
+    </Button>
+  )
+}
+
 function TeamsCard({ data, lang, t, scope, onGo }) {
   const [ref, width] = useElementWidth()
   const rows = Array.isArray(data.by_team) ? data.by_team : []
+  // Takım hazırlık puanı (paket F2): eski sunucu `score` göndermez → sütun çizilmez
+  const scored = rows.some((r) => Object.prototype.hasOwnProperty.call(r, 'score'))
+  const target = teamTargetOf(data)
+  const [trend, setTrend] = useState(null)
+  const org = data.score && typeof data.score === 'object' ? data.score : null
   const table = !width || width >= PQC_TEAM_TABLE_MIN_PX
   const name = (r) => r.team_id == null ? t('pqp.teamNone') : (r.team_name || t('pqp.teamUnnamed'))
   // takım bağlantısı yalnız takımla süzer: tablodaki satır sayısı bu satırın Toplam'ına eşit (en kötü seviye önce sıralı)
@@ -513,17 +576,24 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
       <CardHeader>
         <CardTitle className="text-base">{t('pqp.teamsTitle')}</CardTitle>
         <CardDescription>{t('pqp.teamsDesc')}</CardDescription>
+        {scored && (
+          <p data-slot="pqp-score-summary" className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {t('pqp.score.summary', org?.score == null ? '—' : fmtNum(org.score, lang), target, fmtDate(data.team_target_date || data.deadline, lang))}
+            {num(org?.unknown) > 0 && ` ${t('pqp.score.unknownNote', fmtNum(org.unknown, lang))}`}
+          </p>
+        )}
       </CardHeader>
       <CardContent ref={ref} data-layout={table ? 'table' : 'cards'}>
         {rows.length === 0 ? <p className="text-sm text-muted-foreground">{t('pqp.teamsNone')}</p> : table ? (
           <Table className="table-fixed">
             <TableHeader>
               <TableRow>
-                <TableHead className="w-[30%] whitespace-normal">{t('pqp.colTeam')}</TableHead>
+                <TableHead className={cn(scored ? 'w-[24%]' : 'w-[30%]', 'whitespace-normal')}>{t('pqp.colTeam')}</TableHead>
                 {TEAM_LEVELS.map((l) => (
-                  <TableHead key={l} className="w-[10%] whitespace-normal text-right">{t(`pqc.short.${l}`)}</TableHead>
+                  <TableHead key={l} className={cn(scored ? 'w-[9%]' : 'w-[10%]', 'whitespace-normal text-right')}>{t(`pqc.short.${l}`)}</TableHead>
                 ))}
-                <TableHead className="w-[10%] whitespace-normal text-right">{t('pqp.colTotal')}</TableHead>
+                <TableHead className={cn(scored ? 'w-[9%]' : 'w-[10%]', 'whitespace-normal text-right')}>{t('pqp.colTotal')}</TableHead>
+                {scored && <TableHead className="w-[13%] whitespace-normal text-right">{t('pqp.score.col')}</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -539,6 +609,11 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
                     </TableCell>
                   ))}
                   <TableCell className="text-right tabular-nums font-medium">{fmtNum(r.total, lang)}</TableCell>
+                  {scored && (
+                    <TableCell className="text-right">
+                      <ScoreButton r={r} name={name(r)} target={target} lang={lang} t={t} onOpen={() => setTrend(r)} />
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>
@@ -554,24 +629,53 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
                   <span className="shrink-0 pt-2 text-sm tabular-nums text-muted-foreground">{fmtNum(r.total, lang)}</span>
                 </div>
                 <LevelMini levels={r.levels} lang={lang} t={t} />
+                {scored && (
+                  <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span>{t('pqp.score.col')}:</span>
+                    <ScoreButton r={r} name={name(r)} target={target} lang={lang} t={t} onOpen={() => setTrend(r)} />
+                  </div>
+                )}
               </li>
             ))}
           </ul>
+        )}
+        {trend && (
+          <Suspense fallback={null}>
+            <PqcTeamTrendDialog team={trend} scope={scope} target={target} lang={lang} onClose={() => setTrend(null)} />
+          </Suspense>
         )}
       </CardContent>
     </Card>
   )
 }
 
-function ActionsCard({ data, lang, t, scope, onGo }) {
+function ActionsCard({ data, lang, t, scope, onGo, canPlan = () => false, onPlan }) {
   const rows = Array.isArray(data.top) ? data.top : []
   // "Nasıl düzeltilir" (2026-12-12, paket F1): satırın kendi seviyesi / nedenleri / P-256 halkasıyla rehber penceresi
   const [fix, setFix] = useState(null)
+  // Yenileme planı (paket F2): alan yoksa (eski sunucu) plan satırı çizilmez; 'unavailable' → "okunamadı", asla "plan yok"
+  const planSupported = typeof data.renewal_plans === 'string'
+  const known = plansKnown(data)
+  const cp = known && data.critical_plans && typeof data.critical_plans === 'object' ? data.critical_plans : null
+  const planFor = (r) => (planSupported ? {
+    plan: planOf(r, known),
+    canPlan: canPlan(r),
+    onPlan: () => { setFix(null); onPlan?.(r) },
+  } : null)
   return (
     <Card data-slot="pqp-actions" className="min-w-0">
       <CardHeader>
         <CardTitle className="text-base">{t('pqp.actionsTitle')}</CardTitle>
         <CardDescription>{t('pqp.actionsDesc')}</CardDescription>
+        {cp && num(data.levels?.CRITICAL) > 0 && (
+          <p data-slot="pqp-plan-summary" data-late={num(cp.after_deadline) > 0 ? 'true' : 'false'}
+            className={cn('m-0 text-xs [overflow-wrap:anywhere]', num(cp.after_deadline) > 0 ? 'text-warning' : 'text-muted-foreground')}>
+            {t('pqp.plan.summary', fmtNum(cp.planned, lang), fmtNum(cp.unplanned, lang), fmtNum(cp.after_deadline, lang))}
+          </p>
+        )}
+        {planSupported && !known && (
+          <p data-slot="pqp-plan-unknown" className="m-0 text-xs text-muted-foreground">{t('pqp.plan.unavailable')}</p>
+        )}
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {rows.length === 0 ? (
@@ -595,6 +699,10 @@ function ActionsCard({ data, lang, t, scope, onGo }) {
                   {Array.isArray(r.reasons) && r.reasons.length > 0 && (
                     <span className="text-xs [overflow-wrap:anywhere]">{r.reasons.map((c) => t(`pqc.reason.${c}`)).join(' ')}</span>
                   )}
+                  {planSupported && known && (
+                    <PqcPlanBlock variant="row" plan={planOf(r, known)} level={r.level} canPlan={canPlan(r)}
+                      onPlan={() => onPlan?.(r)} domain={r.domain} />
+                  )}
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
                   <PqcBadge cert={{ pqc_level: r.level, pqc_reasons: r.reasons }} rowLabel={r.domain}
@@ -603,7 +711,7 @@ function ActionsCard({ data, lang, t, scope, onGo }) {
                     <Button type="button" variant="outline" size="sm" data-slot="pqp-action-fix"
                       aria-label={t('pqc.fix.openFor', r.domain)}
                       className="h-auto min-h-8 whitespace-normal pointer-coarse:min-h-10"
-                      onClick={() => setFix(fixInputFromRow(r))}>
+                      onClick={() => setFix({ input: fixInputFromRow(r), row: r })}>
                       <Wrench aria-hidden="true" />{t('pqc.fix.open')}
                     </Button>
                   )}
@@ -623,7 +731,7 @@ function ActionsCard({ data, lang, t, scope, onGo }) {
           </Button>
         </div>
       </CardContent>
-      <PqcFixDialog open={fix != null} onClose={() => setFix(null)} input={fix} />
+      <PqcFixDialog open={fix != null} onClose={() => setFix(null)} input={fix?.input} plan={fix ? planFor(fix.row) : null} />
     </Card>
   )
 }
