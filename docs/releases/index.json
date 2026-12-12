@@ -1,9 +1,65 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-12T01:37:00Z",
+  "generatedAt": "2026-12-12T02:30:51Z",
   "repo": "inanmise/site-monitor",
-  "count": 914,
+  "count": 915,
   "releases": [
+    {
+      "version": "20.254.0",
+      "tag": "v20.254.0",
+      "releasedAt": "2026-12-12T02:30:45Z",
+      "commit": "579ecfe6ddc55cc814a6551af1977dae8605cb35",
+      "prevVersion": "20.253.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 3,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 1
+      },
+      "changes": [
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "579ecfe6",
+          "subject": "kripto envanteri takım özeti — sayıya basmak geçiş listesini o takım ve sütuna süzer"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "165cdd03",
+          "subject": "kaynak okuyan çıkış kapıları parametreli endSessionLocally / logoutEverywhere'i kabul eder"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "3d2df39e",
+          "subject": "boşta çıkışta öteki sekmeler hatırlama çereziyle sessizce geri girmez; -k yeniden deneme yolları testli"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "5e24d00a",
+          "subject": "quantum-vulnerable çevirisi \"kuantuma dayanıksız\""
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "532ef60b",
+          "subject": "boşta otomatik çıkış \"beni hatırla\" çerezini silmez (elle çıkış siler); hatırlanan tarayıcıda giriş ekranında \"Devam et\""
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.253.0",
       "tag": "v20.253.0",
