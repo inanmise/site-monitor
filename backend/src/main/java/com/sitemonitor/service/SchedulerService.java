@@ -1012,6 +1012,11 @@ public class SchedulerService {
         patch("ALTER TABLE certificate_checks ADD COLUMN tls13_supported BOOLEAN");
         patch("ALTER TABLE latest_checks ADD COLUMN pq_kex_group VARCHAR(32)");
         patch("ALTER TABLE certificate_checks ADD COLUMN pq_kex_group VARCHAR(32)");
+        // Kuantum geçişi paket F4 (2026-12-12): büyük ClientHello uyumu + STARTTLS lehçesi
+        patch("ALTER TABLE latest_checks ADD COLUMN pq_hello_compat VARCHAR(16)");
+        patch("ALTER TABLE certificate_checks ADD COLUMN pq_hello_compat VARCHAR(16)");
+        patch("ALTER TABLE latest_checks ADD COLUMN pq_starttls VARCHAR(8)");
+        patch("ALTER TABLE certificate_checks ADD COLUMN pq_starttls VARCHAR(8)");
         // Uygulama katmanı satırları (istemli koşar, sonucu tarihiyle saklanır).
         patch("ALTER TABLE latest_checks ADD COLUMN mixed_content_status TEXT");
         patch("ALTER TABLE latest_checks ADD COLUMN mixed_content_at TEXT");

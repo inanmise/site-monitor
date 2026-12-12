@@ -41,6 +41,10 @@ public class PqcOverviewService {
     public static final int TOP_LIMIT = 50;
     /** CA ve anahtar değişimi grubu listelerinin tavanı. */
     public static final int LIST_LIMIT = 20;
+    /** Özel PKI envanterinde en çok kaç CA grubu (paket F4; fazlası {@code truncated}). */
+    public static final int PRIVATE_GROUP_LIMIT = 50;
+    /** Bir özel PKI grubunda gösterilen en çok alan adı / takım adı. */
+    public static final int PRIVATE_SAMPLE_LIMIT = 5;
     /** Yenileme takviminde en çok kaç ay (ileriye dönük ~3 yıl; fazlası {@code months_truncated}). */
     public static final int MONTHS_LIMIT = 36;
     /** Chrome kuralının yürürlüğe girdiği gün (İstanbul takvimi). */
@@ -101,6 +105,10 @@ public class PqcOverviewService {
         // Süresi zaten dolmuş kritikler ayrı sayılır ve BU AYIN çubuğuna katılır: eski aylar 36 aylık pencereyi doldurup
         // gerçek yaklaşan ayları dışarı itmesin.
         java.time.YearMonth thisMonth = java.time.YearMonth.from(now.atZone(ORG_ZONE));
+        // Özel PKI envanteri (2026-12-12, paket F4): kökü Chrome Root Store'da olmayan zincirler — Chrome'un kuralı bunlara
+        // UYGULANMAZ; kurum kendi PQC geçişini planlar. Bilgi amaçlı, ağ isteği yok, AYNI geçişte sayılır.
+        Map<String, Map<String, Object>> privGroups = new LinkedHashMap<>();
+        int privTotal = 0;
 
         for (CertificateDto c : list) {
             if (c == null) continue;
@@ -131,6 +139,10 @@ public class PqcOverviewService {
                     String name = s.trim();
                     if (seen.add(name)) caCounts.merge(name, 1, Integer::sum);
                 }
+            }
+            if (isPrivatePki(c)) {
+                privTotal++;
+                notePrivate(privGroups, c);
             }
             String teamKey = c.getTeamId() == null ? "-" : String.valueOf(c.getTeamId());
             Map<String, Object> tr = teams.computeIfAbsent(teamKey, k -> {
@@ -240,7 +252,93 @@ public class PqcOverviewService {
         expiry.put("months", months);
         expiry.put("months_truncated", critMonths.size() > months.size());
         out.put("critical_expiry", expiry);
+        out.put("private_pki", privateSummary(privGroups, privTotal));
         return out;
+    }
+
+    /** Özel PKI satırı mı: zincir hükmü PRIVATE ya da (liste satırında hüküm yoksa) neden listesinde {@code PRIVATE_PKI}. */
+    static boolean isPrivatePki(CertificateDto c) {
+        if (ChromeP256CaRule.PRIVATE.equals(c.getChromeP256Ca())) return true;
+        List<String> rs = c.getPqcReasons();
+        return rs != null && rs.contains(PqcReadiness.R_PRIVATE_PKI);
+    }
+
+    /** Veren CA adı: CN, yoksa DN içindeki CN, yoksa ham veren; hiçbiri yoksa null (bilinmeyen CA grubu). */
+    static String issuingCaName(CertificateDto c) {
+        if (c.getIssuerCn() != null && !c.getIssuerCn().isBlank()) return c.getIssuerCn().trim();
+        String dn = c.getIssuerDn();
+        if (dn != null && !dn.isBlank()) {
+            // Doğrusal tarama: "CN=" ile başlayan ilk RDN (RFC 2253 kaçışlı ayırıcı atlanır)
+            int n = Math.min(dn.length(), 2048);
+            int start = 0;
+            boolean esc = false;
+            for (int i = 0; i <= n; i++) {
+                char ch = i < n ? dn.charAt(i) : ',';
+                if (esc) { esc = false; continue; }
+                if (ch == '\\') { esc = true; continue; }
+                if (ch == ',' || ch == '+') {
+                    String rdn = dn.substring(start, i).trim();
+                    if (rdn.regionMatches(true, 0, "CN=", 0, 3) && rdn.length() > 3) return rdn.substring(3).trim();
+                    start = i + 1;
+                }
+            }
+            return dn.trim();
+        }
+        return c.getIssuer() != null && !c.getIssuer().isBlank() ? c.getIssuer().trim() : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void notePrivate(Map<String, Map<String, Object>> groups, CertificateDto c) {
+        String name = issuingCaName(c);
+        String key = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+        Map<String, Object> g = groups.computeIfAbsent(key, k -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("issuer", name);
+            m.put("issuer_dn", c.getIssuerDn() == null || c.getIssuerDn().isBlank() ? null : c.getIssuerDn().trim());
+            m.put("count", 0);
+            m.put("domains", new ArrayList<String>());
+            m.put("teams", new java.util.LinkedHashSet<String>());
+            m.put("teamless", 0);
+            return m;
+        });
+        g.put("count", (Integer) g.get("count") + 1);
+        List<String> ds = (List<String>) g.get("domains");
+        if (ds.size() < PRIVATE_SAMPLE_LIMIT && c.getDomain() != null) ds.add(c.getDomain());
+        java.util.Set<String> ts = (java.util.Set<String>) g.get("teams");
+        if (c.getTeamId() == null) g.put("teamless", (Integer) g.get("teamless") + 1);
+        else ts.add(c.getTeamName() != null && !c.getTeamName().isBlank() ? c.getTeamName() : ("#" + c.getTeamId()));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> privateSummary(Map<String, Map<String, Object>> groups, int total) {
+        List<Map<String, Object>> all = new ArrayList<>(groups.values());
+        all.sort(Comparator.comparingInt((Map<String, Object> m) -> -((Integer) m.get("count")))
+                .thenComparing(m -> m.get("issuer") == null ? 1 : 0)
+                .thenComparing(m -> m.get("issuer") == null ? "" : String.valueOf(m.get("issuer"))));
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> g : all) {
+            if (out.size() >= PRIVATE_GROUP_LIMIT) break;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("issuer", g.get("issuer"));
+            m.put("issuer_dn", g.get("issuer_dn"));
+            int count = (Integer) g.get("count");
+            m.put("count", count);
+            List<String> ds = (List<String>) g.get("domains");
+            m.put("domains", List.copyOf(ds));
+            m.put("domains_more", Math.max(0, count - ds.size()));
+            List<String> teams = new ArrayList<>((java.util.Set<String>) g.get("teams"));
+            teams.sort(String.CASE_INSENSITIVE_ORDER);
+            m.put("teams", teams.size() > PRIVATE_SAMPLE_LIMIT ? List.copyOf(teams.subList(0, PRIVATE_SAMPLE_LIMIT)) : teams);
+            m.put("teams_total", teams.size());
+            m.put("teamless", g.get("teamless"));
+            out.add(m);
+        }
+        Map<String, Object> r = new LinkedHashMap<>();
+        r.put("total", total);
+        r.put("groups", out);
+        r.put("groups_total", all.size());
+        r.put("truncated", all.size() > out.size());
+        return r;
     }
 
     /** Bitiş anı: bölgeli ISO ({@code …Z}) ya da bölgesiz (UTC sayılır); okunamazsa null (bilinmiyor). */

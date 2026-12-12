@@ -8,7 +8,7 @@
 export const PQC_LEVELS = ['CRITICAL', 'RISK', 'PARTIAL', 'READY', 'UNKNOWN', 'NOT_APPLICABLE']
 
 /** Java `PqcReadiness.REASONS` ile AYNI sıra. */
-export const PQC_REASONS = ['CHROME_P256_CA', 'NO_TLS13', 'NO_PQ_KEX', 'LEAF_P256', 'KEX_UNMEASURED', 'CHAIN_UNKNOWN', 'PRIVATE_PKI']
+export const PQC_REASONS = ['CHROME_P256_CA', 'NO_TLS13', 'NO_PQ_KEX', 'LEAF_P256', 'KEX_UNMEASURED', 'CHAIN_UNKNOWN', 'PRIVATE_PKI', 'LARGE_HELLO_DROPPED']
 
 /**
  * Kart rozeti yalnız karar verilmiş seviyelerde (bilinmeyen / uygulanmaz her kartta gürültü olur; tabloda ve süzgeçte

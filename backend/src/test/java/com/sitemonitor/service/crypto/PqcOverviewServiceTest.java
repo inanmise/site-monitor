@@ -198,4 +198,73 @@ class PqcOverviewServiceTest {
         assertThat(PqcOverviewService.parseInstant("x")).isNull();
         assertThat(PqcOverviewService.parseInstant(null)).isNull();
     }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("paket F4: özel PKI envanteri veren CA'ya göre gruplanır; takımlar, örnek alanlar, tavanlar")
+    void privatePki() {
+        List<CertificateDto> rows = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            CertificateDto c = row("int" + i + ".corp", "READY", List.of("PRIVATE_PKI"), i % 2 == 0 ? 1L : null,
+                    i % 2 == 0 ? "Altyapı" : null, 2, true, "X25519MLKEM768", "PRIVATE", null);
+            c.setIssuerCn("Corp Issuing CA 01");
+            rows.add(c);
+        }
+        CertificateDto dnOnly = row("ldap.corp", "RISK", List.of("NO_PQ_KEX", "PRIVATE_PKI"), 2L, "Kimlik", 1, true,
+                null, null, null);              // liste satırında zincir alanı yok → neden listesinden
+        dnOnly.setIssuerDn("OU=PKI\\, Ops,CN=Corp Root G2,O=Corp");
+        rows.add(dnOnly);
+        CertificateDto unknownCa = row("x.corp", "READY", List.of("PRIVATE_PKI"), 3L, "Ağ", 1, true, null, "PRIVATE", null);
+        rows.add(unknownCa);
+        rows.add(row("public.example", "READY", List.of(), 1L, "Altyapı", 1, true, "X25519MLKEM768", "OK", null));
+
+        Map<String, Object> pk = (Map<String, Object>) PqcOverviewService.build(rows, Instant.parse("2026-12-11T10:00:00Z"))
+                .get("private_pki");
+        assertThat(pk.get("total")).isEqualTo(9);
+        assertThat(pk.get("groups_total")).isEqualTo(3);
+        assertThat(pk.get("truncated")).isEqualTo(false);
+        List<Map<String, Object>> groups = (List<Map<String, Object>>) pk.get("groups");
+        Map<String, Object> first = groups.get(0);
+        assertThat(first.get("issuer")).isEqualTo("Corp Issuing CA 01");
+        assertThat(first.get("count")).isEqualTo(7);
+        assertThat((List<String>) first.get("domains")).hasSize(PqcOverviewService.PRIVATE_SAMPLE_LIMIT);
+        assertThat(first.get("domains_more")).isEqualTo(2);
+        assertThat(first.get("teams")).isEqualTo(List.of("Altyapı"));
+        assertThat(first.get("teamless")).isEqualTo(3);
+        assertThat(groups.get(1).get("issuer")).isEqualTo("Corp Root G2");
+        assertThat(groups.get(1).get("issuer_dn")).isEqualTo("OU=PKI\\, Ops,CN=Corp Root G2,O=Corp");
+        assertThat(groups.get(2).get("issuer")).isNull();   // bilinmeyen CA en sonda
+
+        List<CertificateDto> many = new ArrayList<>();
+        for (int i = 0; i < PqcOverviewService.PRIVATE_GROUP_LIMIT + 4; i++) {
+            CertificateDto c = row("h" + i + ".corp", "READY", List.of("PRIVATE_PKI"), 1L, "T", 1, true, null, "PRIVATE", null);
+            c.setIssuerCn("CA " + i);
+            many.add(c);
+        }
+        Map<String, Object> capped = (Map<String, Object>) PqcOverviewService.build(many, Instant.parse("2026-12-11T10:00:00Z"))
+                .get("private_pki");
+        assertThat((List<?>) capped.get("groups")).hasSize(PqcOverviewService.PRIVATE_GROUP_LIMIT);
+        assertThat(capped.get("groups_total")).isEqualTo(PqcOverviewService.PRIVATE_GROUP_LIMIT + 4);
+        assertThat(capped.get("truncated")).isEqualTo(true);
+
+        Map<String, Object> none = (Map<String, Object>) PqcOverviewService.build(List.of(), Instant.parse("2026-12-11T10:00:00Z"))
+                .get("private_pki");
+        assertThat(none.get("total")).isEqualTo(0);
+        assertThat((List<?>) none.get("groups")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("paket F4: veren CA adı CN → DN içindeki CN (kaçışlı virgül) → ham veren")
+    void issuingCaName() {
+        CertificateDto c = new CertificateDto();
+        assertThat(PqcOverviewService.issuingCaName(c)).isNull();
+        c.setIssuer("Raw Issuer");
+        assertThat(PqcOverviewService.issuingCaName(c)).isEqualTo("Raw Issuer");
+        c.setIssuerDn("O=A\\,B,CN=My CA");
+        assertThat(PqcOverviewService.issuingCaName(c)).isEqualTo("My CA");
+        c.setIssuerDn("O=Only Org");
+        assertThat(PqcOverviewService.issuingCaName(c)).isEqualTo("O=Only Org");
+        c.setIssuerCn(" Named CA ");
+        assertThat(PqcOverviewService.issuingCaName(c)).isEqualTo("Named CA");
+    }
 }

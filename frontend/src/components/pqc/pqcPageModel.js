@@ -259,3 +259,32 @@ export function presentationModel(data) {
     catalog: catalogInfo(data?.catalog), scope: data?.scope === 'all' ? 'all' : 'mine',
   }
 }
+
+/**
+ * Özel PKI envanteri (2026-12-12, paket F4): `/api/pqc/overview` `private_pki` bloğu → ekran modeli. Blok yoksa (eski
+ * sunucu) null — bölüm çizilmez; sayılar bilgi amaçlıdır (Chrome kuralı özel köklere uygulanmaz).
+ */
+export function privatePkiView(data) {
+  const p = data?.private_pki
+  if (!p || typeof p !== 'object') return null
+  const groups = (Array.isArray(p.groups) ? p.groups : []).map((g, i) => {
+    const domains = Array.isArray(g?.domains) ? g.domains.filter((d) => typeof d === 'string' && d) : []
+    const teams = Array.isArray(g?.teams) ? g.teams.filter((x) => typeof x === 'string' && x) : []
+    return {
+      key: `${i}:${g?.issuer ?? ''}`,
+      issuer: typeof g?.issuer === 'string' && g.issuer ? g.issuer : null,
+      issuerDn: typeof g?.issuer_dn === 'string' && g.issuer_dn ? g.issuer_dn : null,
+      count: num(g?.count),
+      domains,
+      domainsMore: Math.max(0, num(g?.domains_more)),
+      teams,
+      teamsMore: Math.max(0, num(g?.teams_total) - teams.length),
+      teamless: Math.max(0, num(g?.teamless)),
+    }
+  })
+  return {
+    total: num(p.total),
+    groups,
+    groupsMore: Math.max(0, num(p.groups_total) - groups.length),
+  }
+}

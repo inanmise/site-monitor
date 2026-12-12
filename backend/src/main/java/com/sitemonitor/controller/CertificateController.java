@@ -534,7 +534,8 @@ public class CertificateController {
                 result.get("tls13_supported") instanceof Boolean b ? b : null,
                 result.get("public_key_algorithm") instanceof String s ? s : null,
                 result.get("public_key_size") instanceof Number n ? Integer.valueOf(n.intValue()) : null,
-                manual);
+                manual,
+                result.get("pq_hello_compat") instanceof String s ? s : null);
         result.put("pqc_level", p.level());
         if (!p.reasons().isEmpty()) result.put("pqc_reasons", p.reasons());
     }
