@@ -12,7 +12,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { cn } from '@/lib/utils'
 import SslCheckGroups, { SslStatusIcon } from './certmodal/SslCheckGroups.jsx'
 import SslChainView from './certmodal/SslChainView.jsx'
-import { ST, buildChain, buildConnectionError, buildSslGroups, buildVerdict, isUploadResult, prettyTls, pqKexStatus } from './certmodal/sslModel.js'
+import { ST, STARTTLS_DIALECTS, buildChain, buildConnectionError, buildSslGroups, buildVerdict, isUploadResult, prettyTls, pqKexStatus, pqRows } from './certmodal/sslModel.js'
 import { previewTarget } from './certmodal/certHierarchyModel.js'
 import PqcSslCard from './pqc/PqcSslCard.jsx'
 import PqcCertSection from './pqc/PqcCertSection.jsx'
@@ -213,6 +213,9 @@ function ConnectionDetails({ data, t }) {
 /** Bağlantı kurulamadı (`status: 'error'`): hata sınıfına göre düz dille neden + ham ileti + IP'ler + deneme sayısı. */
 function ConnectionError({ data, onRecheck, rechecking, t }) {
   const e = buildConnectionError(data)
+  // Paket F4: STARTTLS ucu — sertifika kontrolü STARTTLS konuşmaz (hata kalır); PQ sondası ön konuşmayla ölçtü.
+  const starttls = STARTTLS_DIALECTS.includes(data.pq_starttls) || data.pq_starttls === 'PROXY'
+  const pq = pqRows(data)
   return (
     <Card data-slot="ssl-error" data-tone="fail"
       className="min-w-0 gap-3 border-destructive/50 bg-destructive/5 px-4 py-4 shadow-none sm:px-5 dark:bg-destructive/10">
@@ -241,6 +244,12 @@ function ConnectionError({ data, onRecheck, rechecking, t }) {
         {e.ips.map((ip) => <Fact key={ip} className="font-mono">{ip}</Fact>)}
       </div>
       <CheckedLine data={data} t={t} />
+      {starttls && (
+        <p data-slot="ssl-error-starttls" className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+          {t('sslv.err.starttls')}
+        </p>
+      )}
+      {pq.length > 0 && <SslCheckGroups groups={[{ key: 'pq', rows: pq }]} />}
     </Card>
   )
 }

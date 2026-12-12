@@ -70,9 +70,44 @@ public final class PqKeyExchangeProbe {
      * okunamadı), {@code group} = sunucunun seçtiği / HelloRetryRequest'te istediği anahtar değişimi grubu
      * ({@link #groupName}; TLS 1.2'de ServerHello grubu söylemez → null).
      */
-    public record Detail(Result result, Boolean tls13, String group) {
+    public record Detail(Result result, Boolean tls13, String group, String failure, String helloCompat) {
         static final Detail UNKNOWN_DETAIL = new Detail(Result.UNKNOWN, null, null);
+
+        /** Paket A biçimi (başarısızlık nedeni ve büyük ClientHello uyumu yok). */
+        public Detail(Result result, Boolean tls13, String group) {
+            this(result, tls13, group, null, null);
+        }
+
+        static Detail failed(String failure) {
+            return new Detail(Result.UNKNOWN, null, null, failure, null);
+        }
+
+        Detail withCompat(String compat) {
+            return new Detail(result, tls13, group, failure, compat);
+        }
     }
+
+    // ── Başarısızlık nedenleri (yalnız bellekte; DB'ye yazılmaz) ─────────────
+    /** Soket açılamadı (TCP / vekil tüneli). */
+    static final String F_CONNECT = "CONNECT";
+    /** STARTTLS ön konuşması başarısız ({@link StartTlsPreamble}). */
+    static final String F_STARTTLS = "STARTTLS";
+    /** ClientHello gönderildi ama cevap yok: zaman aşımı, sıfırlama (RST), bağlantı kapandı, bekçi kesti. */
+    static final String F_NO_ANSWER = "NO_ANSWER";
+    /** Sunucu TLS alert ile cevap verdi (büyük ClientHello DÜŞÜRÜLMEDİ). */
+    static final String F_ALERT = "ALERT";
+    /** Cevap geldi ama okunamadı (TLS değil / bozuk). */
+    static final String F_BAD_REPLY = "BAD_REPLY";
+    /** Anahtar üretilemedi (sağlayıcı yok). */
+    static final String F_NO_KEYS = "NO_KEYS";
+
+    // ── Büyük ClientHello uyumu (2026-12-12, paket F4; DB {@code pq_hello_compat}, değerler kalıcı) ──
+    /** Hibrit ClientHello (~1.3 KB, birden çok TCP parçası) bir TLS cevabı aldı. */
+    public static final String COMPAT_OK = "ok";
+    /** Hibrit ClientHello cevapsız kaldı, küçük klasik ClientHello cevap aldı, hibrit yeniden denemesi yine cevapsız. */
+    public static final String COMPAT_FAILED = "failed";
+    /** Hibrit cevapsız ama klasik de cevapsız / ikinci deneme bağlanamadı — karar verilemedi. */
+    public static final String COMPAT_UNKNOWN = "unknown";
 
     /** Ham soketi açan çağıran (doğrudan bağlantı ya da vekil CONNECT tüneli). {@code onSocket}: bekçiye kayıt. */
     @FunctionalInterface
@@ -102,12 +137,7 @@ public final class PqKeyExchangeProbe {
     public static Detail probeDetailed(String connectHost, String sni, int port, int timeoutMs) {
         String host = connectHost == null || connectHost.isBlank() ? sni : connectHost;
         if (host == null || host.isBlank()) return Detail.UNKNOWN_DETAIL;
-        return probeDetailed((to, onSocket) -> {
-            Socket s = new Socket();
-            onSocket.accept(s);
-            s.connect(new InetSocketAddress(host, port), to);
-            return s;
-        }, sni, timeoutMs);
+        return probeDetailed(directOpener(host, port), sni, timeoutMs);
     }
 
     /**
@@ -115,21 +145,94 @@ public final class PqKeyExchangeProbe {
      * (bağlantı, tünel yanıtı ya da ServerHello okunurken bile) ve sonuç {@link Result#UNKNOWN} olur.
      */
     public static Detail probeDetailed(Opener opener, String sni, int timeoutMs) {
-        if (opener == null) return Detail.UNKNOWN_DETAIL;
+        return probeDetailed(opener, sni, timeoutMs, null, true);
+    }
+
+    /**
+     * Tek deneme. {@code starttls} null değilse ClientHello'dan önce {@link StartTlsPreamble} ön konuşması yapılır;
+     * {@code hybrid} false ise küçük klasik ClientHello (yalnız X25519 anahtar payı, ~250 B) gönderilir. Toplam süre
+     * {@code 2 × timeoutMs} (ön konuşma dâhil). Hata fırlatmaz; başarısızlık {@link Detail#failure()}'da.
+     */
+    static Detail probeDetailed(Opener opener, String sni, int timeoutMs, StartTlsPreamble.Protocol starttls,
+                                boolean hybrid) {
+        if (opener == null) return Detail.failed(F_CONNECT);
         int to = Math.max(250, timeoutMs);
         java.util.concurrent.atomic.AtomicReference<Socket> held = new java.util.concurrent.atomic.AtomicReference<>();
         java.util.concurrent.ScheduledFuture<?> guard = DEADLINE.schedule(() -> closeQuietly(held.get()),
                 2L * to, java.util.concurrent.TimeUnit.MILLISECONDS);
-        try (Socket s = opener.open(to, held::set)) {
+        int phase = 0;                                   // 0 bağlanıyor, 1 ön konuşma, 2 ClientHello gönderildi
+        Socket s = null;
+        try {
+            s = opener.open(to, held::set);
             held.set(s);
             s.setSoTimeout(to);
-            return exchangeDetailed(s.getInputStream(), s.getOutputStream(), sni);
+            phase = 1;
+            InputStream in = s.getInputStream();
+            OutputStream out = s.getOutputStream();
+            StartTlsPreamble.negotiate(in, out, starttls);
+            byte[] share = keyShare();
+            if (share == null) return Detail.failed(F_NO_KEYS);
+            byte[] hello = hybrid ? clientHello(sni, share) : classicClientHello(sni, share);
+            phase = 2;
+            out.write(hello);
+            out.flush();
+            Reply reply = readReply(new DataInputStream(in));
+            if (reply.failure() != null) return Detail.failed(reply.failure());
+            Detail d = classifyDetailed(reply.body());
+            return d.result() == Result.UNKNOWN && d.tls13() == null ? Detail.failed(F_BAD_REPLY) : d;
+        } catch (IOException e) {
+            return Detail.failed(phase == 0 ? F_CONNECT : phase == 1 ? F_STARTTLS : F_NO_ANSWER);
         } catch (Exception e) {
-            return Detail.UNKNOWN_DETAIL;
+            return Detail.failed(phase == 2 ? F_BAD_REPLY : phase == 1 ? F_STARTTLS : F_CONNECT);
         } finally {
             guard.cancel(false);
             closeQuietly(held.get());
+            closeQuietly(s);
         }
+    }
+
+    /**
+     * Büyük (hibrit) ClientHello uyumu dâhil sonda (2026-12-12, paket F4). Hibrit ClientHello ML-KEM-768 anahtar payıyla
+     * ~1.3 KB'tır ve tek TCP parçasına sığmaz; bazı ara cihazlar (güvenlik duvarı, yük dengeleyici, IPS) böyle ClientHello'yu
+     * sessizce düşürür. Yol:
+     * <ol>
+     *   <li>Hibrit deneme cevap aldı (ServerHello ya da alert) → {@link #COMPAT_OK}.</li>
+     *   <li>Cevapsız ({@link #F_NO_ANSWER}) → küçük klasik ClientHello. O da cevapsızsa {@link #COMPAT_UNKNOWN}
+     *       (uç genel olarak cevap vermiyor).</li>
+     *   <li>Klasik cevap aldıysa hibrit BİR KEZ daha denenir (anlık yavaşlık yanlış alarm olmasın): cevap gelirse onun
+     *       hükmü + {@link #COMPAT_OK}; yine cevapsızsa {@link #COMPAT_FAILED} — TLS 1.3 bilgisi klasik cevaptan.</li>
+     * </ol>
+     * Sağlıklı uçta TEK bağlantı (trafik ikiye katlanmaz); bağlanılamayan / ön konuşması başarısız uçta uyum null
+     * (ölçülmedi). En kötü süre üç deneme × {@code 2 × timeoutMs}.
+     */
+    public static Detail probeWithCompat(Opener opener, String sni, int timeoutMs, StartTlsPreamble.Protocol starttls) {
+        Detail big = probeDetailed(opener, sni, timeoutMs, starttls, true);
+        if (big.failure() == null || F_ALERT.equals(big.failure())) return big.withCompat(COMPAT_OK);
+        if (!F_NO_ANSWER.equals(big.failure())) return big;            // bağlantı / ön konuşma / bozuk cevap: ölçülmedi
+        Detail small = probeDetailed(opener, sni, timeoutMs, starttls, false);
+        boolean smallAnswered = small.failure() == null || F_ALERT.equals(small.failure());
+        if (!smallAnswered) return big.withCompat(COMPAT_UNKNOWN);
+        Detail again = probeDetailed(opener, sni, timeoutMs, starttls, true);
+        if (again.failure() == null || F_ALERT.equals(again.failure())) return again.withCompat(COMPAT_OK);
+        if (!F_NO_ANSWER.equals(again.failure())) return big.withCompat(COMPAT_UNKNOWN);
+        return new Detail(Result.UNKNOWN, small.tls13(), null, F_NO_ANSWER, COMPAT_FAILED);
+    }
+
+    /** Doğrudan bağlantıyla uyum dâhil sonda. */
+    public static Detail probeWithCompat(String connectHost, String sni, int port, int timeoutMs,
+                                         StartTlsPreamble.Protocol starttls) {
+        String host = connectHost == null || connectHost.isBlank() ? sni : connectHost;
+        if (host == null || host.isBlank()) return Detail.failed(F_CONNECT);
+        return probeWithCompat(directOpener(host, port), sni, timeoutMs, starttls);
+    }
+
+    private static Opener directOpener(String host, int port) {
+        return (to, onSocket) -> {
+            Socket s = new Socket();
+            onSocket.accept(s);
+            s.connect(new InetSocketAddress(host, port), to);
+            return s;
+        };
     }
 
     private static void closeQuietly(Socket s) {
@@ -156,31 +259,42 @@ public final class PqKeyExchangeProbe {
 
     /** İlk el sıkışma mesajı (ServerHello / HRR) gövdesi; alert ya da beklenmeyen kayıt → null. */
     static byte[] readFirstServerMessage(DataInputStream in) throws IOException {
+        return readReply(in).body();
+    }
+
+    /** Sunucunun ilk cevabı: gövde ya da başarısızlık nedeni ({@link #F_NO_ANSWER} / {@link #F_ALERT} / {@link #F_BAD_REPLY}). */
+    record Reply(byte[] body, String failure) {}
+
+    static Reply readReply(DataInputStream in) throws IOException {
         ByteArrayOutputStream hs = new ByteArrayOutputStream();
-        while (true) {
+        boolean any = false;
+        for (int rec = 0; rec < 64; rec++) {             // ≤ 64 kayıt (≤ 64 KB el sıkışma) — sonsuz döngü yok
             int type;
             try {
                 type = in.readUnsignedByte();
             } catch (EOFException e) {
-                return null;
+                return new Reply(null, F_NO_ANSWER);
             }
+            any = true;
             in.readUnsignedShort();                      // legacy record version
             int len = in.readUnsignedShort();
-            if (len <= 0 || len > 18_432) return null;
+            if (len <= 0 || len > 18_432) return new Reply(null, F_BAD_REPLY);
             byte[] frag = new byte[len];
             in.readFully(frag);
-            if (type != 0x16) return null;               // 0x15 alert, diğerleri beklenmez
+            if (type == 0x15) return new Reply(null, F_ALERT);
+            if (type != 0x16) return new Reply(null, F_BAD_REPLY);
             hs.write(frag);
             byte[] buf = hs.toByteArray();
             if (buf.length >= 4) {
                 int msgLen = ((buf[1] & 0xFF) << 16) | ((buf[2] & 0xFF) << 8) | (buf[3] & 0xFF);
-                if (msgLen > MAX_HANDSHAKE_BYTES) return null;
+                if (msgLen > MAX_HANDSHAKE_BYTES) return new Reply(null, F_BAD_REPLY);
                 if (buf.length >= 4 + msgLen) {
-                    if ((buf[0] & 0xFF) != 0x02) return null;   // ServerHello değil
-                    return Arrays.copyOfRange(buf, 4, 4 + msgLen);
+                    if ((buf[0] & 0xFF) != 0x02) return new Reply(null, F_BAD_REPLY);   // ServerHello değil
+                    return new Reply(Arrays.copyOfRange(buf, 4, 4 + msgLen), null);
                 }
             }
         }
+        return new Reply(null, any ? F_BAD_REPLY : F_NO_ANSWER);
     }
 
     /** SAF: ServerHello / HRR gövdesinden hüküm. */
@@ -241,8 +355,22 @@ public final class PqKeyExchangeProbe {
         };
     }
 
-    /** TLS 1.3 ClientHello kaydı (yalnız sondaya yeterli eklentiler). */
+    /** TLS 1.3 ClientHello kaydı (yalnız sondaya yeterli eklentiler) — hibrit anahtar paylı (~1.3 KB). */
     static byte[] clientHello(String sni, byte[] share) {
+        return clientHello(sni, u16s(GROUP_X25519MLKEM768, GROUP_X25519, GROUP_SECP256R1, GROUP_SECP384R1),
+                GROUP_X25519MLKEM768, share);
+    }
+
+    /**
+     * Küçük klasik ClientHello (paket F4): yalnız klasik gruplar ve X25519 anahtar payı (~250 B, tek TCP parçası). Hibrit
+     * ClientHello'nun düşürülüp düşürülmediğini ayırt etmek için. X25519 açık anahtarı hibrit payın son 32 baytıdır.
+     */
+    static byte[] classicClientHello(String sni, byte[] hybridShare) {
+        byte[] x25519 = Arrays.copyOfRange(hybridShare, hybridShare.length - X25519_PUB_LEN, hybridShare.length);
+        return clientHello(sni, u16s(GROUP_X25519, GROUP_SECP256R1, GROUP_SECP384R1), GROUP_X25519, x25519);
+    }
+
+    private static byte[] clientHello(String sni, byte[] groups, int shareGroup, byte[] share) {
         ByteArrayOutputStream ext = new ByteArrayOutputStream();
         if (sni != null && !sni.isBlank() && !IP_LITERAL.matcher(sni).matches()) {
             byte[] name = sni.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.US_ASCII);
@@ -253,14 +381,14 @@ public final class PqKeyExchangeProbe {
             e.writeBytes(name);
             extension(ext, 0x0000, e.toByteArray());
         }
-        extension(ext, 0x000A, vec16(u16s(GROUP_X25519MLKEM768, GROUP_X25519, GROUP_SECP256R1, GROUP_SECP384R1)));
+        extension(ext, 0x000A, vec16(groups));
         extension(ext, 0x000B, new byte[] {1, 0});       // ec_point_formats: uncompressed (TLS 1.2 ECDHE)
         extension(ext, 0xFF01, new byte[] {0});          // renegotiation_info (boş)
         extension(ext, 0x000D, vec16(u16s(0x0403, 0x0503, 0x0603, 0x0804, 0x0805, 0x0806, 0x0807, 0x0401, 0x0501, 0x0601)));
         extension(ext, 0x002B, new byte[] {2, 0x03, 0x04});
         extension(ext, 0x002D, new byte[] {1, 1});       // psk_key_exchange_modes: psk_dhe_ke
         ByteArrayOutputStream ks = new ByteArrayOutputStream();
-        put16(ks, GROUP_X25519MLKEM768);
+        put16(ks, shareGroup);
         put16(ks, share.length);
         ks.writeBytes(share);
         extension(ext, 0x0033, vec16(ks.toByteArray()));

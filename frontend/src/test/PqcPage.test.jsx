@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, within } from './test-utils.jsx'
 import PqcPage from '../components/pqc/PqcPage.jsx'
+import { PQC_REASONS } from '../components/pqc/pqcModel.js'
 import { pqcOverview } from '../../e2e/support/pqcMocks.js'
 
 /**
@@ -39,7 +40,7 @@ describe('PqcPage', () => {
     const tiles = [...document.querySelectorAll('[data-slot="pqp-tile"]')]
     expect(tiles.map((t) => t.getAttribute('data-level'))).toEqual(['CRITICAL', 'RISK', 'PARTIAL', 'READY', 'UNKNOWN', 'NOT_APPLICABLE'])
     expect(tiles[0]).toHaveAttribute('data-count', '3')
-    expect(document.querySelectorAll('[data-slot="pqp-reason"]')).toHaveLength(7)
+    expect(document.querySelectorAll('[data-slot="pqp-reason"]')).toHaveLength(PQC_REASONS.length)
     expect(document.querySelectorAll('[data-slot="pqp-team"]')).toHaveLength(3)
     expect(screen.getByText('No team')).toBeInTheDocument()
     expect(document.querySelectorAll('[data-slot="pqp-action"]')).toHaveLength(2)
