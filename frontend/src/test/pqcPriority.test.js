@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { readJavaTest, readJavaMain, javaStringTable } from './helpers/javaTable.js'
 import {
   DATA_SENSITIVITIES, HNDL_REASONS, PRIORITY_WEIGHTS, priorityOf, rowPriority, sortByPriority, rankTeams, filterTeams,
-  baselineOf,
+  baselineOf, formatBaselineDay,
 } from '../components/pqc/pqcPriorityModel.js'
 
 // Kuantum paket G3: öncelik puanı — Java `PqcPriorityTest.TABLE` ile AYNI doğruluk tablosu (iki taraf ayrışamaz).
@@ -70,5 +70,16 @@ describe('takım sıralaması', () => {
     expect(baselineOf(undefined, 1).state).toBe('unknown')
     expect(baselineOf({ status: 'none' }, 1).state).toBe('none')
     expect(filterTeams(items, 'improved')).toEqual([])
+  })
+})
+
+describe('formatBaselineDay', () => {
+  it('takvim günü okunur yazılır; bozuk değer null', () => {
+    expect(formatBaselineDay('2026-11-12', 'tr')).toBe('12 Kasım 2026')
+    expect(formatBaselineDay('2026-11-12', 'en')).toBe('12 November 2026')
+    expect(formatBaselineDay('2026-01-01', 'tr')).toBe('1 Ocak 2026')
+    for (const bad of [null, undefined, '', '2026-02-31', '2026-13-01', '12.11.2026', '2026-11-12T00:00:00Z', 20261112]) {
+      expect(formatBaselineDay(bad, 'tr')).toBeNull()
+    }
   })
 })
