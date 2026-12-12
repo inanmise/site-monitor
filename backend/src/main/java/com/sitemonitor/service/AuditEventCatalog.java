@@ -284,6 +284,7 @@ public final class AuditEventCatalog {
             "PQC_WATCH_UPDATE",    // tedarikçi kaydı değişti (vekil / not)
             "PQC_WATCH_DELETE",    // tedarikçi kaydı silindi
             "PQC_CBOM_EXPORT",     // kuantum geçişi CBOM'u (CycloneDX) dışa aktarıldı (yalnız sayılar; 2026-12-12)
+            "PQC_WEEKLY_SETTINGS_SAVE", // kuantum haftalık takım özeti ayarı değişti (paket G1, 2026-12-12)
             "REMINDER_CREATE",   // hatırlatmalar (2026-12-11)
             "REMINDER_UPDATE",   // hatırlatmalar (2026-12-11)
             "REMINDER_DELETE",   // hatırlatmalar (2026-12-11)

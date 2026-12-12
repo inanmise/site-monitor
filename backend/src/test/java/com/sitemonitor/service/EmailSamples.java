@@ -226,6 +226,30 @@ final class EmailSamples {
         var rm = com.sitemonitor.service.mail.PqcNoticeMail.regression(team, reg, BASE, false);
         add("pqc-regression", "alert", com.sitemonitor.service.mail.PqcNoticeMail.regressionSubject(team, reg, false),
                 rm.html(), rm.text(), "critical");
+        // Paket G1 (2026-12-12): düzelme bildirimi (Kritik / Risk → Hazır) ve haftalık takım özeti (TR + EN)
+        var rec = List.of(
+                new com.sitemonitor.service.mail.PqcNoticeMail.Row(LONG_HOST, 443, 1, "CRITICAL", "READY",
+                        "CN=Örnek Genel Sunucu CA RSA 4096 G3,O=Örnek Güven Hizmetleri A.Ş.,C=TR"),
+                new com.sitemonitor.service.mail.PqcNoticeMail.Row("odeme.example.com.tr", 443, 2, "RISK", "READY", null));
+        var rcm = com.sitemonitor.service.mail.PqcNoticeMail.recovery(team, rec, BASE, false);
+        add("pqc-recovery", "resolved", com.sitemonitor.service.mail.PqcNoticeMail.recoverySubject(team, rec, false),
+                rcm.html(), rcm.text(), "ok");
+        var levels = new java.util.LinkedHashMap<String, Integer>();
+        levels.put("CRITICAL", 4); levels.put("RISK", 2); levels.put("PARTIAL", 6); levels.put("READY", 31); levels.put("UNKNOWN", 3);
+        var top = new java.util.ArrayList<com.sitemonitor.service.mail.PqcWeeklyMail.Row>();
+        top.add(new com.sitemonitor.service.mail.PqcWeeklyMail.Row(LONG_HOST, 443, 1,
+                "CN=Örnek Genel Sunucu CA ECC P-256 G2 (Uzun Bölüm Adı),O=Örnek Güven Hizmetleri A.Ş.,C=TR"));
+        for (int i = 0; i < 4; i++) {
+            top.add(new com.sitemonitor.service.mail.PqcWeeklyMail.Row("kritik" + i + ".example.com.tr", 8443, 2, "CN=Örnek ECC CA"));
+        }
+        var wk = new com.sitemonitor.service.mail.PqcWeeklyMail.Summary(levels, 46, 93,
+                new com.sitemonitor.service.mail.PqcWeeklyMail.Delta("ok", 4, 6, 31, 28), 3, 1, top);
+        var wm = com.sitemonitor.service.mail.PqcWeeklyMail.build(team, wk, BASE, false);
+        add("pqc-weekly", "report", com.sitemonitor.service.mail.PqcWeeklyMail.subject(team, wk, false), wm.html(), wm.text(), "warn");
+        var wkEn = new com.sitemonitor.service.mail.PqcWeeklyMail.Summary(levels, 46, 93,
+                com.sitemonitor.service.mail.PqcWeeklyMail.Delta.unreadable(), null, null, top.subList(0, 2));
+        var wmEn = com.sitemonitor.service.mail.PqcWeeklyMail.build(team, wkEn, BASE, true);
+        add("pqc-weekly-en", "report", com.sitemonitor.service.mail.PqcWeeklyMail.subject(team, wkEn, true), wmEn.html(), wmEn.text(), "warn");
     }
 
     // ── Gürültü ve ulaşma (İ2, 2026-12-03) ──────────────────────────────────

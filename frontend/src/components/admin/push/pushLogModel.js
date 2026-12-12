@@ -18,7 +18,7 @@ export const TRIGGERS = ['OPEN', 'ESCALATION', 'RE_ALERT', 'RESOLVE', 'RESEND', 
   // 2026-12-03: ara sertifika bitiş bildirimi (IntermediateExpiryNotifier takım push'u)
   'CERT_INTERMEDIATE_EXPIRY',
   // 2026-12-12 (kuantum geçişi paket E): geri sayım ve gerileme bildirimleri (PqcNoticeService takım push'u)
-  'PQC_COUNTDOWN', 'PQC_REGRESSION',
+  'PQC_COUNTDOWN', 'PQC_REGRESSION', 'PQC_RECOVERY', 'PQC_WEEKLY',
   // 2026-11-05: alarm iletimi bilgi bildirimi (iletime eklenen alıcı takıma / üyelere tek seferlik push)
   'ALERT_FORWARD_ADDED',
   // 2026-11-15: haftalık nöbet bildirimi (takım üyelerine push)

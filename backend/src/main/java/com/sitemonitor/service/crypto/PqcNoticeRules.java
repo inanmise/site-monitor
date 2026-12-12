@@ -122,4 +122,13 @@ public final class PqcNoticeRules {
         if (b < a) return Change.IMPROVE;
         return Change.NONE;
     }
+
+    /**
+     * Düzelme (paket G1, 2026-12-12): KRİTİK ya da RİSKLİ seviyeden HAZIR'a geçiş — sahip takımlara "düzeldi" bildirimi
+     * gider. Diğer iyileşmeler (ör. Kritik → Kısmi, Kısmi → Hazır) yalnız kayıttır.
+     */
+    public static boolean isRecovery(String from, String to) {
+        return PqcReadiness.READY.equals(to)
+                && (PqcReadiness.CRITICAL.equals(from) || PqcReadiness.RISK.equals(from));
+    }
 }

@@ -1330,6 +1330,10 @@ export const api = {
     watchAdd: (body) => request('/pqc/watch', { method: 'POST', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: 20000 }),
     watchUpdate: (id, body) => request(`/pqc/watch/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: 20000 }),
     watchDelete: (id) => request(`/pqc/watch/${encodeURIComponent(id)}`, { method: 'DELETE', withStatus: true, timeoutMs: 20000 }),
+    // Paket G1 (2026-12-12): haftalık takım özeti ayarları. Eski pod 404 / 405 döner.
+    weekly: (opts = {}) => request('/pqc/weekly', { withStatus: true, timeoutMs: 20000, ...opts }),
+    weeklySave: (teamId, body) =>
+      request(`/pqc/weekly/${encodeURIComponent(teamId)}`, { method: 'PUT', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: 20000 }),
   },
   cryptoInventory: {
     get: (fresh = false) => request(fresh === true ? '/crypto-inventory?fresh=1' : '/crypto-inventory'),

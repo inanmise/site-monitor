@@ -31,6 +31,10 @@ export const STAT_DEFS = Object.freeze([
   // hazır düzeni DEĞİŞMEZ (kullanıcı kararı — mevcut duvarlar aynı kalır); "Kutu ekle"den eklenir.
   { type: 'stat_channel_reports_missing', source: 'channels', perm: ['tech_error_reports.read', '@channel_reports'], tab: 'channelreports',
     tabParams: { te_st: 'missing' }, preset: false },
+  // Kuantum geçişi (paket G1, 2026-12-12): kendi kapsamımdaki KRİTİK (Chrome P-256 CA kuralından etkilenen) sertifika sayısı.
+  // Kaynak Kuantum Geçişi sayfasının `GET /api/pqc/overview`; 0 yalnız kararlaştırılmış en az bir sertifika varken yeşil.
+  // `preset: false`: hazır düzenlere girmez, yalnız "Kutu ekle"den.
+  { type: 'stat_pqc_critical', source: 'pqc', perm: 'inventory.list', tab: 'quantum', preset: false },
 ])
 
 export const STAT_TYPES = Object.freeze(STAT_DEFS.map((d) => d.type))

@@ -1,11 +1,11 @@
 import {
-  AlarmClockOff, BellOff, CalendarX, Clock, FileWarning, FileX, Gauge, PhoneOff, ServerCrash, ShieldAlert, ShieldX, Siren, TimerOff,
+  AlarmClockOff, Atom, BellOff, CalendarX, Clock, FileWarning, FileX, Gauge, PhoneOff, ServerCrash, ShieldAlert, ShieldX, Siren, TimerOff,
   TriangleAlert, Users,
 } from 'lucide-react'
 import { useLanguage, useT } from '../../i18n/index.jsx'
 import WidgetCard from './WidgetCard.jsx'
 import { useWidgetData } from './useWidgetData.js'
-import { fetchChannelReports, fetchOpenAlerts, fetchOverview, fetchStats, fetchStatus, linkTo } from './widgetParts.jsx'
+import { fetchChannelReports, fetchOpenAlerts, fetchOverview, fetchPqcOverview, fetchStats, fetchStatus, linkTo } from './widgetParts.jsx'
 import { fetchNocUncalled } from './nocWidgets.jsx'
 import { formatPct } from './myDashModel.js'
 import { STAT_DEFS, statDef, statReading } from './statModel.js'
@@ -17,7 +17,7 @@ import { STAT_DEFS, statDef, statReading } from './statModel.js'
  */
 
 const FETCHERS = { alerts: fetchOpenAlerts, overview: fetchOverview, stats: fetchStats, status: fetchStatus, noc: fetchNocUncalled,
-  channels: fetchChannelReports }
+  channels: fetchChannelReports, pqc: fetchPqcOverview }
 
 const ICONS = {
   stat_alarms_critical: Siren,
@@ -35,6 +35,7 @@ const ICONS = {
   stat_certs_month: Clock,
   stat_cert_errors: ShieldAlert,
   stat_channel_reports_missing: FileX,
+  stat_pqc_critical: Atom,
 }
 
 /** Dakika → kısa süre metni (TV'den okunur: "45 dk", "3 sa", "2 gün"). */
@@ -56,6 +57,7 @@ function StatWidget({ type, frame, refreshKey }) {
         : r.minutes ? durationText(t, r.value)
           : r.atLeast ? `${r.value}+` : r.value
   const sub = r.reason === 'noaccess' ? t('mydash.noAccess')
+    : r.reason === 'unsupported' ? t('mydash.or.unsupportedShort')
     : r.reason === 'partial' ? t('mydash.noc.partial')
       : r.reason === 'nodata' && data != null ? t('mydash.st.noData')
         : r.sub ? t(...r.sub) : null
