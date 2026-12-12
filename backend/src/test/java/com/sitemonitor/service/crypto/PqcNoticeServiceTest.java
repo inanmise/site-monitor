@@ -84,6 +84,7 @@ class PqcNoticeServiceTest {
         settings = mock(AppSettingsService.class);
         when(settings.getBoolean(PqcNoticeService.KEY_COUNTDOWN, true)).thenReturn(true);
         when(settings.getBoolean(PqcNoticeService.KEY_REGRESSION, true)).thenReturn(true);
+        when(settings.getBoolean(PqcNoticeService.KEY_RECOVERY, true)).thenReturn(true);
         when(settings.getString(eq(PqcNoticeService.KEY_COUNTDOWN_DAYS), anyString())).thenReturn("90,60,30,14,7");
         when(settings.getString(eq("site.monitor.app.base-url"), anyString())).thenReturn("https://sm.example.com");
         escalation = mock(EscalationService.class);
@@ -180,7 +181,7 @@ class PqcNoticeServiceTest {
     void unknownNeverRegressesImprovementNotNotified() {
         when(settings.getBoolean(PqcNoticeService.KEY_COUNTDOWN, true)).thenReturn(false);
         set("a.example.com", 1L, null, PqcReadiness.READY);
-        set("b.example.com", 1L, null, PqcReadiness.CRITICAL);
+        set("b.example.com", 1L, null, PqcReadiness.PARTIAL);
         PqcNoticeService svc = service();
         svc.runOnce(NOW);
 
@@ -404,5 +405,115 @@ class PqcNoticeServiceTest {
         when(certs.getAllLatestForTeams(null)).thenThrow(new IllegalStateException("db"));
         assertThat(service().runOnce(NOW).skipped()).isTrue();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pqc_level_status", Integer.class)).isZero();
+    }
+
+    // ── düzelme (paket G1) ──
+
+    @Test
+    @DisplayName("Kritik / Riskli → Hazır düzelmesi SY ve UG takımına ayrı özet; Kısmi → Hazır bildirilmez")
+    void recoveryNotifiesOwnerTeams() {
+        when(settings.getBoolean(PqcNoticeService.KEY_COUNTDOWN, true)).thenReturn(false);
+        set("a.example.com", 1L, 2L, PqcReadiness.CRITICAL);
+        set("b.example.com", 1L, null, PqcReadiness.RISK);
+        set("c.example.com", 1L, null, PqcReadiness.PARTIAL);
+        PqcNoticeService svc = service();
+        svc.runOnce(NOW);
+
+        set("a.example.com", 1L, 2L, PqcReadiness.READY);
+        set("b.example.com", 1L, null, PqcReadiness.READY);
+        set("c.example.com", 1L, null, PqcReadiness.READY);
+        PqcNoticeService.Result r = svc.runOnce(NOW.plusSeconds(3600));
+        assertThat(r.improvements()).isEqualTo(3);
+        assertThat(r.recoveryTeams()).isEqualTo(2);
+        assertThat(mailedSubjects()).hasSize(2).allMatch(sub -> sub.startsWith("[Site Monitor] Kuantum hazırlığı düzeldi"));
+        assertThat(logsOf(PqcNoticeService.TRIGGER_RECOVERY)).hasSize(2)
+                .allSatisfy(l -> assertThat(l.getEmailStatus()).isEqualTo("SENT"));
+        assertThat(jdbc.queryForList("SELECT domain, notify_state FROM pqc_level_changes ORDER BY domain"))
+                .extracting(m -> m.get("DOMAIN") + ":" + m.get("NOTIFY_STATE"))
+                .containsExactly("a.example.com:SENT", "b.example.com:SENT", "c.example.com:null");
+        // ikinci tur: hiçbir şey yeniden gönderilmez
+        svc.runOnce(NOW.plusSeconds(7200));
+        assertThat(mailedSubjects()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("düzelme bildirimi kapalıyken satır SKIPPED doğar, sonradan açılınca gönderilmez; gerileme bildirimine dokunmaz")
+    void recoveryOffSkipped() {
+        when(settings.getBoolean(PqcNoticeService.KEY_COUNTDOWN, true)).thenReturn(false);
+        when(settings.getBoolean(PqcNoticeService.KEY_RECOVERY, true)).thenReturn(false);
+        set("a.example.com", 1L, null, PqcReadiness.CRITICAL);
+        set("b.example.com", 1L, null, PqcReadiness.READY);
+        PqcNoticeService svc = service();
+        svc.runOnce(NOW);
+        set("a.example.com", 1L, null, PqcReadiness.READY);
+        set("b.example.com", 1L, null, PqcReadiness.RISK);
+        svc.runOnce(NOW.plusSeconds(3600));
+        assertThat(jdbc.queryForObject("SELECT notify_state FROM pqc_level_changes WHERE domain = 'a.example.com'", String.class))
+                .isEqualTo("SKIPPED");
+        assertThat(mailedSubjects()).singleElement().satisfies(sub -> assertThat(sub).contains("geriledi"));
+        when(settings.getBoolean(PqcNoticeService.KEY_RECOVERY, true)).thenReturn(true);
+        svc.runOnce(NOW.plusSeconds(7200));
+        assertThat(mailedSubjects()).hasSize(1);
+        assertThat(logsOf(PqcNoticeService.TRIGGER_RECOVERY)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("bu özellikten önce kaydedilen iyileşme (notify_state boş) hiçbir zaman gönderilmez")
+    void legacyImprovementNeverSent() {
+        jdbc.update("INSERT INTO pqc_level_changes (domain, team_id, from_level, to_level, kind, changed_at) "
+                + "VALUES ('old.example.com', 1, 'CRITICAL', 'READY', 'IMPROVE', '2027-02-20T08:00:00')");
+        when(settings.getBoolean(PqcNoticeService.KEY_COUNTDOWN, true)).thenReturn(false);
+        PqcNoticeService svc = service();
+        assertThat(svc.notifyRecoveries(NOW, "")).isZero();
+        svc.runOnce(NOW);
+        verify(email, never()).sendHtml(any(String[].class), any(), anyString(), anyString(), any(), any(), anyBoolean(), any());
+        assertThat(jdbc.queryForObject("SELECT notify_state FROM pqc_level_changes", String.class)).isNull();
+    }
+
+    @Test
+    @DisplayName("iki pod aynı anda düzelmeyi gönderir: tek talep, tek e-posta")
+    void twoPodsOneRecoveryNotice() throws Exception {
+        jdbc.update("INSERT INTO pqc_level_changes (domain, team_id, from_level, to_level, kind, changed_at, notify_state) "
+                + "VALUES ('a.example.com', 1, 'CRITICAL', 'READY', 'IMPROVE', '2027-02-23T08:59:00', 'PENDING')");
+        PqcNoticeService a = service(), b = service();
+        CountDownLatch go = new CountDownLatch(1);
+        ExecutorService ex = Executors.newFixedThreadPool(2);
+        try {
+            Future<Integer> fa = ex.submit(() -> { go.await(5, TimeUnit.SECONDS); return a.notifyRecoveries(NOW, ""); });
+            Future<Integer> fb = ex.submit(() -> { go.await(5, TimeUnit.SECONDS); return b.notifyRecoveries(NOW, ""); });
+            go.countDown();
+            assertThat(fa.get(30, TimeUnit.SECONDS) + fb.get(30, TimeUnit.SECONDS)).isEqualTo(1);
+        } finally {
+            ex.shutdownNow();
+        }
+        verify(email, times(1)).sendHtml(any(String[].class), any(), anyString(), anyString(), any(), any(), anyBoolean(), any());
+        assertThat(jdbc.queryForObject("SELECT notify_state FROM pqc_level_changes", String.class)).isEqualTo("SENT");
+        assertThat(logsOf(PqcNoticeService.TRIGGER_RECOVERY)).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("yarıda kalan düzelme talebi UNKNOWN olur, düzelme tetiğiyle bir iz bırakır, yeniden gönderilmez")
+    void staleRecoveryUnknownOnce() {
+        jdbc.update("INSERT INTO pqc_level_changes (domain, team_id, from_level, to_level, kind, changed_at, notify_state, notified_at) "
+                + "VALUES ('r.example.com', 1, 'RISK', 'READY', 'IMPROVE', '2027-02-23T08:00:00', 'SENDING', '2027-02-23T08:00:00')");
+        when(settings.getBoolean(PqcNoticeService.KEY_COUNTDOWN, true)).thenReturn(false);
+        PqcNoticeService svc = service();
+        svc.runOnce(NOW);
+        svc.runOnce(NOW.plusSeconds(3600));
+        assertThat(jdbc.queryForObject("SELECT notify_state FROM pqc_level_changes", String.class)).isEqualTo("UNKNOWN");
+        assertThat(logsOf(PqcNoticeService.TRIGGER_RECOVERY)).singleElement()
+                .satisfies(l -> assertThat(l.getEmailStatus()).isEqualTo(PqcNoticeService.STATUS_RESULT_UNKNOWN));
+        verify(email, never()).sendHtml(any(String[].class), any(), anyString(), anyString(), any(), any(), anyBoolean(), any());
+    }
+
+    @Test
+    @DisplayName("düzelme kuralı: yalnız Kritik / Riskli → Hazır")
+    void recoveryRule() {
+        assertThat(PqcNoticeRules.isRecovery(PqcReadiness.CRITICAL, PqcReadiness.READY)).isTrue();
+        assertThat(PqcNoticeRules.isRecovery(PqcReadiness.RISK, PqcReadiness.READY)).isTrue();
+        assertThat(PqcNoticeRules.isRecovery(PqcReadiness.PARTIAL, PqcReadiness.READY)).isFalse();
+        assertThat(PqcNoticeRules.isRecovery(PqcReadiness.CRITICAL, PqcReadiness.PARTIAL)).isFalse();
+        assertThat(PqcNoticeRules.isRecovery(PqcReadiness.UNKNOWN, PqcReadiness.READY)).isFalse();
+        assertThat(PqcNoticeRules.isRecovery(null, PqcReadiness.READY)).isFalse();
     }
 }

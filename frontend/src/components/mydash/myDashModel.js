@@ -73,6 +73,10 @@ export const WIDGET_CATALOG = Object.freeze([
   // Hatırlatmalarım (2026-12-11): görünen hatırlatmalarımdan gecikenler, bugün olanlar ve 7 gün içinde olanlar (en yakın önce) —
   // kaynak sayfayla aynı `/api/reminders`. Yalnız "Kutu ekle"den — varsayılan düzende ve hazır düzenlerde YOK
   { type: 'my_reminders',          size: 'md', tab: 'reminders', perm: 'reminders.read' },
+  // Kuantum geçişi (2026-12-12, paket G1): kendi kapsamımdaki sertifikaların hazırlık seviyeleri + kurala kalan gün — kaynak
+  // Kuantum Geçişi sayfasının `/api/pqc/overview`; renkli panel = kritik sayısı. Yalnız "Kutu ekle"den — varsayılan düzende
+  // ve hazır düzenlerde YOK
+  { type: 'pqc_summary',           size: 'md', tab: 'quantum',   perm: 'inventory.list' },
   // Renkli panel kutuları (2026-10-13): tek gösterge, her zaman renkli panel — "Kutu ekle"de ayrı grup (statDefs.js)
   ...STAT_DEFS.map((d) => ({ type: d.type, size: 'sm', tab: d.tab, perm: d.perm, group: 'stat' })),
 ])

@@ -8,6 +8,7 @@
  */
 import { zonedMs } from '../../utils/relativeTime.js'
 import { channelCounts } from '../techerror/channelListModel.js'
+import { pqcCriticalReading } from './pqcSummaryModel.js'
 import { alertsSummary, certSummary, incidentsSummary, lightSummary, nocUncalledSummary, teamTypeMatrix } from './myDashModel.js'
 
 export { STAT_DEFS, STAT_TYPES, statDef } from './statDefs.js'
@@ -153,6 +154,9 @@ export function statReading(type, data, nowMs = Date.now()) {
       return { value: c.missing, tone: countTone(c.missing, 'warning'), sub: ['mydash.st.channelsSent', c.active, c.sent],
         link: ['channelreports', { te_st: 'missing' }] }
     }
+    case 'stat_pqc_critical':
+      // Kuantum geçişi (paket G1): kritik sertifika sayısı — yetki yok / eski sürüm / kararlaştırılmış seviye yok gri.
+      return pqcCriticalReading(data)
     default:
       return NONE('nodata')
   }

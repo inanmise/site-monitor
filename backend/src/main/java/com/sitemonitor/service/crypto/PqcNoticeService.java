@@ -75,9 +75,13 @@ public class PqcNoticeService {
     public static final String KEY_COUNTDOWN = "site.monitor.pqc.countdown-notice";
     public static final String KEY_COUNTDOWN_DAYS = "site.monitor.pqc.countdown-days";
     public static final String KEY_REGRESSION = "site.monitor.pqc.regression-notice";
+    /** Düzelme bildirimi (paket G1): Kritik / Riskli → Hazır olan sertifikalar sahip takımlara bildirilir. */
+    public static final String KEY_RECOVERY = "site.monitor.pqc.recovery-notice";
 
     public static final String TRIGGER_COUNTDOWN = "PQC_COUNTDOWN";
     public static final String TRIGGER_REGRESSION = "PQC_REGRESSION";
+    /** Düzelme bildirimi tetiği (paket G1, 2026-12-12) — kalıcı ad. */
+    public static final String TRIGGER_RECOVERY = "PQC_RECOVERY";
     /** Push türü (push günlüğü / "Push bildirimlerim" etiketi). */
     public static final String PUSH_TYPE = "PQC";
     /** Kilit ve yan iş adı — yayından sonra DEĞİŞTİRİLMEZ. */
@@ -109,6 +113,7 @@ public class PqcNoticeService {
     static final String SKIP_NO_RECIPIENT = "SKIPPED: alıcı yok";
     static final String SKIP_TEAM_INACTIVE = "SKIPPED: takım pasif";
     static final String SKIP_OFF = "bildirim kapalı";
+    static final String SKIP_MAIL_OFF = "SKIPPED: e-posta kanalı kapalı (takım ayarı)";
     static final String RECIPIENTS_UNREADABLE = "FAILED: alıcılar okunamadı";
     static final String STATUS_RESULT_UNKNOWN =
             "FAILED: sonuç bilinmiyor — gönderen pod yarıda durdu; yeniden gönderilmedi";
@@ -125,14 +130,15 @@ public class PqcNoticeService {
     static final String SQL_CHANGE_INSERT = "INSERT INTO pqc_level_changes (domain, team_id, ug_team_id, from_level, to_level, "
             + "kind, changed_at, notify_state, notify_detail, issuer) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     static final String SQL_CHANGE_OFF = "UPDATE pqc_level_changes SET notify_state = 'SKIPPED', notify_detail = ?, "
-            + "notified_at = ? WHERE notify_state = 'PENDING'";
+            + "notified_at = ? WHERE notify_state = 'PENDING' AND kind = ?";
     static final String SQL_CHANGE_PENDING = "SELECT id, domain, team_id, ug_team_id, from_level, to_level, issuer "
-            + "FROM pqc_level_changes WHERE notify_state = 'PENDING' ORDER BY id FETCH FIRST " + MAX_PENDING + " ROWS ONLY";
+            + "FROM pqc_level_changes WHERE notify_state = 'PENDING' AND kind = ? ORDER BY id FETCH FIRST " + MAX_PENDING
+            + " ROWS ONLY";
     static final String SQL_CHANGE_CLAIM = "UPDATE pqc_level_changes SET notify_state = 'SENDING', notified_at = ? "
             + "WHERE id = ? AND notify_state = 'PENDING'";
     static final String SQL_CHANGE_FINISH = "UPDATE pqc_level_changes SET notify_state = ?, notify_detail = ?, notified_at = ? "
             + "WHERE id = ? AND notify_state = 'SENDING' AND notified_at = ?";
-    static final String SQL_CHANGE_STALE = "SELECT id, domain, notified_at FROM pqc_level_changes "
+    static final String SQL_CHANGE_STALE = "SELECT id, domain, kind, notified_at FROM pqc_level_changes "
             + "WHERE notify_state = 'SENDING' AND notified_at < ? ORDER BY id FETCH FIRST 100 ROWS ONLY";
     static final String SQL_CHANGE_UNKNOWN = "UPDATE pqc_level_changes SET notify_state = 'UNKNOWN', notify_detail = ? "
             + "WHERE id = ? AND notify_state = 'SENDING' AND notified_at = ?";
@@ -190,7 +196,12 @@ public class PqcNoticeService {
 
     /** Tur sonucu (testler ve günlük). */
     public record Result(int seeded, int regressions, int improvements, int regressionTeams, int countdownTeams,
-                         int stale, boolean muted, boolean skipped) {
+                         int stale, boolean muted, boolean skipped, int recoveryTeams) {
+        /** Paket E biçimi (düzelme takımı 0). */
+        public Result(int seeded, int regressions, int improvements, int regressionTeams, int countdownTeams,
+                      int stale, boolean muted, boolean skipped) {
+            this(seeded, regressions, improvements, regressionTeams, countdownTeams, stale, muted, skipped, 0);
+        }
         static Result none() { return new Result(0, 0, 0, 0, 0, 0, false, true); }
     }
 
@@ -240,8 +251,10 @@ public class PqcNoticeService {
         String appUrl = safeAppUrl();
         int regTeams = notifyRegressions(now, appUrl);
         if (stopping()) return new Result(rec[0], rec[1], rec[2], regTeams, 0, stale, false, false);
+        int recTeams = notifyRecoveries(now, appUrl);
+        if (stopping()) return new Result(rec[0], rec[1], rec[2], regTeams, 0, stale, false, false, recTeams);
         int cdTeams = countdown(rows, now, appUrl);
-        return new Result(rec[0], rec[1], rec[2], regTeams, cdTeams, stale, false, false);
+        return new Result(rec[0], rec[1], rec[2], regTeams, cdTeams, stale, false, false, recTeams);
     }
 
     // ── (1) eşleştirme ──
@@ -265,6 +278,7 @@ public class PqcNoticeService {
             if (r.get("domain") != null) stored.put(String.valueOf(r.get("domain")), r.get("level") == null ? null : String.valueOf(r.get("level")));
         }
         boolean notifyOn = regressionEnabled();
+        boolean recoveryOn = recoveryEnabled();
         String at = ISO.format(now);
         int seeded = 0, regressed = 0, improved = 0;
         Set<String> seen = new HashSet<>();
@@ -281,12 +295,16 @@ public class PqcNoticeService {
                     case REGRESS, IMPROVE -> {
                         if (jdbc.update(SQL_STATUS_MOVE, level, at, domain, prev) != 1) break;   // aynı anda değişti
                         boolean reg = c == PqcNoticeRules.Change.REGRESS;
+                        // Düzelme (paket G1): yalnız Kritik / Riskli → Hazır bildirilir; diğer iyileşme yalnız kayıt
+                        // (notify_state boş). Sürümden önce yazılmış IMPROVE satırları boş kalır — hiç gönderilmez.
+                        boolean recovery = !reg && PqcNoticeRules.isRecovery(prev, level);
+                        boolean on = reg ? notifyOn : recoveryOn;
                         Long[] owners = owners(d);
                         try {
                             jdbc.update(SQL_CHANGE_INSERT, domain, owners[0], owners[1], prev, level,
-                                    reg ? "REGRESS" : "IMPROVE", at,
-                                    reg ? (notifyOn ? ST_PENDING : ST_SKIPPED) : null,
-                                    reg && !notifyOn ? SKIP_OFF : null, clip(issuerOf(d), LOG_FIELD_MAX));
+                                    reg ? KIND_REGRESS : KIND_IMPROVE, at,
+                                    reg || recovery ? (on ? ST_PENDING : ST_SKIPPED) : null,
+                                    (reg || recovery) && !on ? SKIP_OFF : null, clip(issuerOf(d), LOG_FIELD_MAX));
                         } catch (RuntimeException ex) {
                             // Değişim satırı yazılamadı: taban geri alınır → sonraki tur aynı değişimi yeniden görür
                             jdbc.update(SQL_STATUS_MOVE, prev, at, domain, level);
@@ -343,18 +361,32 @@ public class PqcNoticeService {
 
     record Change(long id, String domain, Long teamId, Long ugTeamId, String from, String to, String issuer) { }
 
+    static final String KIND_REGRESS = "REGRESS";
+    static final String KIND_IMPROVE = "IMPROVE";
+
     /** Dönüş: bildirimi ulaşan takım sayısı. */
     int notifyRegressions(Instant now, String appUrl) {
+        return notifyChanges(now, appUrl, false);
+    }
+
+    /** Düzelme bildirimleri (paket G1): Kritik / Riskli → Hazır. Dönüş: bildirimi ulaşan takım sayısı. */
+    int notifyRecoveries(Instant now, String appUrl) {
+        return notifyChanges(now, appUrl, true);
+    }
+
+    private int notifyChanges(Instant now, String appUrl, boolean recovery) {
         String at = ISO.format(now);
-        if (!regressionEnabled()) {
-            try { jdbc.update(SQL_CHANGE_OFF, SKIP_OFF, at); } catch (RuntimeException e) { /* sonraki tur */ }
+        String kind = recovery ? KIND_IMPROVE : KIND_REGRESS;
+        String trigger = recovery ? TRIGGER_RECOVERY : TRIGGER_REGRESSION;
+        if (!(recovery ? recoveryEnabled() : regressionEnabled())) {
+            try { jdbc.update(SQL_CHANGE_OFF, SKIP_OFF, at, kind); } catch (RuntimeException e) { /* sonraki tur */ }
             return 0;
         }
         List<Map<String, Object>> rows;
         try {
-            rows = jdbc.queryForList(SQL_CHANGE_PENDING);
+            rows = jdbc.queryForList(SQL_CHANGE_PENDING, kind);
         } catch (RuntimeException e) {
-            log.warn("Kuantum geçişi gerileme satırları okunamadı (sonraki turda): {}", e.toString());
+            log.warn("Kuantum geçişi {} satırları okunamadı (sonraki turda): {}", recovery ? "düzelme" : "gerileme", e.toString());
             return 0;
         }
         if (rows.isEmpty()) return 0;
@@ -380,20 +412,29 @@ public class PqcNoticeService {
         for (var e : byTeam.entrySet()) {
             if (stopping()) break;   // kalanlar SENDING kalır → 15 dk sonra UNKNOWN (yeniden gönderilmez)
             List<PqcNoticeMail.Row> mailRows = e.getValue().stream().map(PqcNoticeService::row).toList();
+            String ids = e.getValue().stream().map(c -> String.valueOf(c.id())).reduce((a, b) -> a + "," + b).orElse("");
             Delivery d;
             try {
-                d = sendToTeam(e.getKey(), TRIGGER_REGRESSION,
-                        name -> PqcNoticeMail.regressionSubject(name, mailRows, false),
-                        name -> PqcNoticeMail.regression(name, mailRows, appUrl, false),
-                        PqcNoticeMail.regressionPush(mailRows, false), PqcNoticeMail.regressionPush(mailRows, true),
-                        mailRows.stream().anyMatch(r -> PqcReadiness.CRITICAL.equals(r.toLevel())) ? "HIGH" : "WARNING",
-                        mailRows.size() == 1 ? mailRows.get(0).domain() : null,
-                        "pqc-reg:" + e.getKey() + ":" + e.getValue().stream().map(c -> String.valueOf(c.id()))
-                                .reduce((a, b) -> a + "," + b).orElse(""));
+                d = recovery
+                        ? sendToTeam(e.getKey(), TRIGGER_RECOVERY,
+                                name -> PqcNoticeMail.recoverySubject(name, mailRows, false),
+                                name -> PqcNoticeMail.recovery(name, mailRows, appUrl, false),
+                                PqcNoticeMail.recoveryPush(mailRows, false), PqcNoticeMail.recoveryPush(mailRows, true),
+                                "WARNING", mailRows.size() == 1 ? mailRows.get(0).domain() : null,
+                                "pqc-rec:" + e.getKey() + ":" + ids)
+                        : sendToTeam(e.getKey(), TRIGGER_REGRESSION,
+                                name -> PqcNoticeMail.regressionSubject(name, mailRows, false),
+                                name -> PqcNoticeMail.regression(name, mailRows, appUrl, false),
+                                PqcNoticeMail.regressionPush(mailRows, false), PqcNoticeMail.regressionPush(mailRows, true),
+                                mailRows.stream().anyMatch(r -> PqcReadiness.CRITICAL.equals(r.toLevel())) ? "HIGH" : "WARNING",
+                                mailRows.size() == 1 ? mailRows.get(0).domain() : null,
+                                "pqc-reg:" + e.getKey() + ":" + ids);
             } catch (RuntimeException ex) {
-                log.warn("Kuantum geçişi gerileme bildirimi takım {} için gönderilemedi: {}", e.getKey(), ex.toString());
-                saveLog("Takım #" + e.getKey(), List.of(), PqcNoticeMail.regressionSubject(null, mailRows, false),
-                        "FAILED: bildirim hazırlanamadı (" + ex.getClass().getSimpleName() + ")", TRIGGER_REGRESSION);
+                log.warn("Kuantum geçişi {} bildirimi takım {} için gönderilemedi: {}", recovery ? "düzelme" : "gerileme",
+                        e.getKey(), ex.toString());
+                saveLog("Takım #" + e.getKey(), List.of(), recovery ? PqcNoticeMail.recoverySubject(null, mailRows, false)
+                                : PqcNoticeMail.regressionSubject(null, mailRows, false),
+                        "FAILED: bildirim hazırlanamadı (" + ex.getClass().getSimpleName() + ")", trigger);
                 d = Delivery.FAILED;
             }
             if (d == Delivery.DELIVERED) delivered++;
@@ -401,7 +442,8 @@ public class PqcNoticeService {
         }
         String finishedAt = ISO.format(now);
         for (Change c : teamless) {
-            saveLog("-", List.of(), PqcNoticeMail.regressionSubject(null, List.of(row(c)), false), SKIP_NO_TEAM, TRIGGER_REGRESSION);
+            saveLog("-", List.of(), recovery ? PqcNoticeMail.recoverySubject(null, List.of(row(c)), false)
+                    : PqcNoticeMail.regressionSubject(null, List.of(row(c)), false), SKIP_NO_TEAM, trigger);
             finishChange(c.id(), ST_SKIPPED, SKIP_NO_TEAM, finishedAt, at);
         }
         for (Change c : claimed) {
@@ -583,8 +625,9 @@ public class PqcNoticeService {
             for (Map<String, Object> r : jdbc.queryForList(SQL_CHANGE_STALE, cutoff)) {
                 if (jdbc.update(SQL_CHANGE_UNKNOWN, STATUS_RESULT_UNKNOWN, r.get("id"), r.get("notified_at")) == 1) {
                     n++;
-                    saveLog("-", List.of(), "[Site Monitor] Kuantum hazırlığı geriledi: " + r.get("domain"),
-                            STATUS_RESULT_UNKNOWN, TRIGGER_REGRESSION);
+                    boolean rec = KIND_IMPROVE.equals(str(r.get("kind")));
+                    saveLog("-", List.of(), (rec ? "[Site Monitor] Kuantum hazırlığı düzeldi: " : "[Site Monitor] Kuantum hazırlığı geriledi: ")
+                                    + r.get("domain"), STATUS_RESULT_UNKNOWN, rec ? TRIGGER_RECOVERY : TRIGGER_REGRESSION);
                 }
             }
         } catch (RuntimeException e) {
@@ -599,6 +642,13 @@ public class PqcNoticeService {
     /** Takıma tek özet: e-posta (alıcı varsa) + takım push'u. Her karar bir {@code notification_logs} satırı. */
     Delivery sendToTeam(Long teamId, String trigger, Function<String, String> subjectFor, Function<String, MailDoc.Mail> mailFor,
                         String pushTr, String pushEn, String pushLevel, String pushName, String dedupe) {
+        return sendToTeam(teamId, trigger, subjectFor, mailFor, pushTr, pushEn, pushLevel, pushName, dedupe, true, true);
+    }
+
+    /** Kanal anahtarlı biçim (paket G1 haftalık özet): kapalı kanal denenmez; e-posta kapalıysa iz "e-posta kapalı" der. */
+    Delivery sendToTeam(Long teamId, String trigger, Function<String, String> subjectFor, Function<String, MailDoc.Mail> mailFor,
+                        String pushTr, String pushEn, String pushLevel, String pushName, String dedupe,
+                        boolean mailOn, boolean pushOn) {
         String teamName;
         Team team;
         try {
@@ -625,7 +675,9 @@ public class PqcNoticeService {
         if (recipients == null) recipients = List.of();
         String status;
         boolean delivered = false, attempted = false;
-        if (unreadable) {
+        if (!mailOn) {
+            status = SKIP_MAIL_OFF;
+        } else if (unreadable) {
             status = RECIPIENTS_UNREADABLE;
             attempted = true;
         } else if (recipients.isEmpty()) {
@@ -639,7 +691,7 @@ public class PqcNoticeService {
                     SecretMask.maskEmails(recipients), status);
         }
         int queued = 0;
-        if (push != null) {
+        if (push != null && pushOn) {
             try {
                 Map<String, Object> pr = push.enqueueTeamNoticeLocalized(teamId, trigger, pushLevel, "PQC",
                         pushName == null ? teamName : pushName, new UserPushService.LocalizedText(pushTr, pushEn), dedupe, Set.of());
@@ -678,6 +730,8 @@ public class PqcNoticeService {
     boolean countdownEnabled() { return safeBool(KEY_COUNTDOWN, true); }
 
     boolean regressionEnabled() { return safeBool(KEY_REGRESSION, true); }
+
+    boolean recoveryEnabled() { return safeBool(KEY_RECOVERY, true); }
 
     private boolean safeBool(String key, boolean def) {
         try { return appSettings.getBoolean(key, def); } catch (RuntimeException e) { return def; }

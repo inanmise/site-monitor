@@ -70,6 +70,18 @@ export const fetchChannelReports = async () => {
   return res
 }
 
+/**
+ * Kuantum geçişi özeti (paket G1, 2026-12-12): Kuantum Geçişi sayfasıyla aynı `GET /api/pqc/overview` (kendi kapsamım —
+ * sunucu 30 sn paylaşır). 403 → yetki yok (`visible:false`), eski pod (404 / 405) → `unsupported` — ikisi de gri.
+ */
+export const fetchPqcOverview = async () => {
+  const res = await api.pqc.overview({ scope: 'mine' })
+  const st = res && res.success === false ? (res.status ?? res.errorInfo?.status) : null
+  if (st === 403) return { success: true, data: { visible: false } }
+  if (st === 404 || st === 405) return { success: true, data: { unsupported: true } }
+  return res
+}
+
 // ── Ortak sunum parçaları ─────────────────────────────────────────────────────────────────────────────────────
 
 /**
