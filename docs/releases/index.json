@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-12T10:57:42Z",
+  "generatedAt": "2026-12-12T11:27:58Z",
   "repo": "inanmise/site-monitor",
-  "count": 922,
+  "count": 923,
   "releases": [
+    {
+      "version": "20.262.0",
+      "tag": "v20.262.0",
+      "releasedAt": "2026-12-12T11:27:51Z",
+      "commit": "070f672e25d91ed1e00cd8589dd62eff138383f2",
+      "prevVersion": "20.261.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "070f672e",
+          "subject": "kuantum geçişi G1 — haftalık takım özeti, düzelme bildirimi, Panom kutusu"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.261.0",
       "tag": "v20.261.0",
