@@ -83,7 +83,7 @@ FROM ${PREVIOUS_IMAGE:-previous-release-none} AS previous-release
 
 # ── Stage 1: React build ─────────────────────────────
 # Node 26 LTS = the CI version (since 2026-11-17; Node 20 reached end-of-life on 2026-04-30).
-FROM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS frontend-build
+FROM node:26.15.0-alpine3.24@sha256:5ad993aa6dbdfde1ee44f2e9d3cfba127e9985815965d4269b7ade77b54a8392 AS frontend-build
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json* ./
 RUN npm ci
