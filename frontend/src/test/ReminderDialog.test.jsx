@@ -138,3 +138,86 @@ describe('ReminderDialog — düzenleme', () => {
     await waitFor(() => expect(title()?.value).toBe('SSL sözleşmesi yenile'))
   })
 })
+
+describe('ReminderDialog — 2026-12-17 düzeltmeleri', () => {
+  beforeEach(() => {
+    for (const f of [api.reminders.get, api.reminders.update, api.reminders.create]) f.mockReset()
+  })
+  const repeatSel = () => document.querySelector('[data-slot="rm-f-repeat"]')
+  const notes = () => document.querySelector('[data-slot="rm-f-notes"]')
+
+  it('409 → "Son hâli yükle": yazılan başlık korunur, başkasının notu gelir, kayıt yeni sürümle gider', async () => {
+    api.reminders.get.mockResolvedValueOnce({ success: true, data: DETAIL })
+      .mockResolvedValueOnce({ success: true, data: { ...DETAIL, notes: 'Mehmet ekledi', version: 6, updated_by_name: 'Mehmet Demir' } })
+    api.reminders.update
+      .mockResolvedValueOnce({ success: false, status: 409, code: 'CONCURRENT_MODIFICATION', updated_by_name: 'Mehmet Demir', current_version: 6 })
+      .mockResolvedValueOnce({ success: true, data: { ...DETAIL, title: 'SSL yenile', notes: 'Mehmet ekledi', version: 7 } })
+    const h = open({ reminderId: 7 })
+    await waitFor(() => expect(title()?.value).toBe('SSL sözleşmesi yenile'))
+    fireEvent.change(title(), { target: { value: 'SSL yenile' } })
+    fireEvent.click(save())
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-dlg-conflict"]')).toBeTruthy())
+    fireEvent.click(document.querySelector('[data-slot="rm-dlg-reload"]'))
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-dlg-conflict"]')).toBeNull())
+    expect(title().value).toBe('SSL yenile')
+    expect(notes().value).toBe('Mehmet ekledi')
+    expect(document.querySelector('[data-slot="rm-dlg-banner"]').textContent).toContain('changed fields: 1')
+    expect(save().disabled).toBe(false)
+    fireEvent.click(save())
+    await waitFor(() => expect(api.reminders.update).toHaveBeenCalledTimes(2))
+    expect(api.reminders.update.mock.calls[1]).toEqual([7, { title: 'SSL yenile', version: 6 }])
+    await waitFor(() => expect(h.onClose).toHaveBeenCalled())
+  })
+
+  it('409 sonrası okuma başarısız → form olduğu gibi kalır, bant söyler', async () => {
+    api.reminders.get.mockResolvedValueOnce({ success: true, data: DETAIL }).mockResolvedValueOnce({ success: false, status: 500 })
+    api.reminders.update.mockResolvedValue({ success: false, status: 409, code: 'CONCURRENT_MODIFICATION' })
+    open({ reminderId: 7 })
+    await waitFor(() => expect(title()?.value).toBe('SSL sözleşmesi yenile'))
+    fireEvent.change(title(), { target: { value: 'SSL yenile' } })
+    fireEvent.click(save())
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-dlg-conflict"]')).toBeTruthy())
+    fireEvent.click(document.querySelector('[data-slot="rm-dlg-reload"]'))
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-dlg-banner"]')?.textContent).toMatch(/couldn't be read/))
+    expect(title().value).toBe('SSL yenile')
+  })
+
+  it('sonucu bilinmeyen yeni kayıt: pencere kapanır, liste yenilenir, "listeyi kontrol edin" uyarısı', async () => {
+    api.reminders.create.mockResolvedValue({ success: false, status: 0, code: 'NETWORK_ERROR' })
+    const h = open({ initial: {} })
+    await waitFor(() => expect(title()).toBeTruthy())
+    fireEvent.change(title(), { target: { value: 'Kira ödemesi' } })
+    fireEvent.click(save())
+    await waitFor(() => expect(h.onClose).toHaveBeenCalled())
+    expect(h.onSaved).toHaveBeenCalledWith(null)
+    expect(api.reminders.create).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText(/check the list before creating it again/)).toBeTruthy()
+  })
+
+  it('tekrarlayan hatırlatmanın tarihi temizlenince yineleme "yok" olur ve kayıt gider', async () => {
+    api.reminders.get.mockResolvedValue({ success: true, data: { ...DETAIL, repeat_unit: 'YEAR', repeat_every: 1 } })
+    api.reminders.update.mockResolvedValue({ success: true, data: { ...DETAIL, due_date: null, due_at: null, version: 6 } })
+    const h = open({ reminderId: 7 })
+    await waitFor(() => expect(repeatSel()?.value).toBe('YEAR'))
+    fireEvent.click(document.querySelector('[data-slot="smart-datetime-clear"]'))
+    await waitFor(() => expect(repeatSel().value).toBe('NONE'))
+    fireEvent.click(save())
+    await waitFor(() => expect(api.reminders.update).toHaveBeenCalledTimes(1))
+    expect(api.reminders.update.mock.calls[0][1]).toMatchObject({ due_at: null, repeat_unit: 'NONE', version: 5 })
+    await waitFor(() => expect(h.onClose).toHaveBeenCalled())
+  })
+
+  it('mevcut alt görevin done\'u yalnız tıklanınca gider; başlık değişikliği done taşımaz', async () => {
+    const subs = [{ id: 11, title: 'Teklif al', done: false }, { id: 12, title: 'Onay', done: true }]
+    api.reminders.get.mockResolvedValue({ success: true, data: { ...DETAIL, subtasks: subs, subtasks_total: 2, subtasks_done: 1 } })
+    api.reminders.update.mockResolvedValue({ success: true, data: { ...DETAIL, version: 6 } })
+    open({ reminderId: 7 })
+    await waitFor(() => expect(document.querySelectorAll('[data-slot="rm-f-subtask"]')).toHaveLength(2))
+    fireEvent.click(document.querySelectorAll('[data-slot="rm-f-subtask-check"]')[0])
+    fireEvent.click(save())
+    await waitFor(() => expect(api.reminders.update).toHaveBeenCalledTimes(1))
+    expect(api.reminders.update.mock.calls[0][1]).toEqual({
+      subtasks: [{ id: 11, title: 'Teklif al', done: true }, { id: 12, title: 'Onay' }], version: 5,
+    })
+  })
+})

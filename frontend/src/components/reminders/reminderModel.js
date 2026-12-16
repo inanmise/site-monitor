@@ -201,7 +201,8 @@ export function stateOf(it, nowMs) {
   const today = istanbulParts(nowMs).date
   const ms = dueMsOf(it)
   const timed = !!it.due_time || (!it.due_date && Number.isFinite(ms))
-  if (day < today || (timed && Number.isFinite(ms) && ms < nowMs)) return 'overdue'
+  // Sunucunun kuralı (`ReminderRules.state`): saatli hatırlatma an GELDİĞİNDE gecikmiştir (`!now.isBefore(an)`)
+  if (day < today || (timed && Number.isFinite(ms) && ms <= nowMs)) return 'overdue'
   if (day === today) return 'due_today'
   const days = Math.round((localMs(day, '00:00') - localMs(today, '00:00')) / DAY_MS)
   return days <= 7 ? 'due_soon' : 'upcoming'
@@ -327,23 +328,65 @@ export function toForm(item, defaults = {}) {
     notify_mail: it.notify_mail !== false,
     notify_push: it.notify_push !== false,
     responsible_user_id: it.responsible_user_id != null ? String(it.responsible_user_id) : '',
-    subtasks: (Array.isArray(it.subtasks) ? it.subtasks : []).map((s) => ({ id: s.id, key: `s${s.id}`, title: s.title || '', done: s.done === true })),
+    // `done0`: okunan değer — mevcut alt görevin `done`'u yalnız kullanıcı bu pencerede değiştirdiyse gider (sözleşme 1)
+    subtasks: (Array.isArray(it.subtasks) ? it.subtasks : []).map((s) => ({
+      id: s.id, key: `s${s.id}`, title: s.title || '', done: s.done === true, done0: s.done === true,
+    })),
   }
 }
 
-/** Satırın `due_at`'i (yoksa gün + saatten, saat yoksa gönderim saati) → form değeri (UTC ISO, bölge eki yok). */
-export function dueAtOf(it, sendTime = '09:00') {
-  const ms = dueMsOf(it || {}, sendTime)
+/**
+ * Tarih alanının değeri (SmartDateTimeField): alan TARAYICININ yerel saatini gösterir / alır. Hatırlatmanın saati her yerde
+ * İstanbul saatidir (kart, takvim, bildirim), bu yüzden alana İstanbul duvar saati "yerel saat gibi" verilir: İstanbul
+ * 20.12 14:30 → yerel 20.12 14:30'un UTC ISO'su. UTC+3 tarayıcıda gerçek UTC anıyla aynıdır; başka bölgedeki tarayıcıda
+ * gün / saat kaymaz (2026-12-17 düzeltmesi). Tarihsiz → ''.
+ */
+export function fieldIsoOf(ms) {
   if (!Number.isFinite(ms)) return ''
-  return new Date(ms).toISOString().slice(0, 19)
+  const p = istanbulParts(ms)
+  const [y, mo, d] = p.date.split('-').map(Number)
+  const [h, mi] = p.time.split(':').map(Number)
+  const local = new Date(y, mo - 1, d, h, mi, 0, 0)
+  return Number.isFinite(local.getTime()) ? local.toISOString().slice(0, 19) : ''
+}
+
+/** Alan değeri → İstanbul `{ date, time }` (alanın yerel parçaları = İstanbul duvar saati). Okunamayan → null. */
+export function fieldParts(iso) {
+  const ms = isoMs(iso)
+  if (!Number.isFinite(ms)) return null
+  const d = new Date(ms)
+  return {
+    date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+    time: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
+  }
+}
+
+/** İstanbul günü + saati → alan değeri (testler ve önayarlar için). */
+export function fieldIsoFor(date, time = '09:00') {
+  return fieldIsoOf(localMs(date, time))
+}
+
+/** Satırın anı (yoksa gün + saatten, saat yoksa gönderim saati) → form değeri (`fieldIsoOf`). */
+export function dueAtOf(it, sendTime = '09:00') {
+  return fieldIsoOf(dueMsOf(it || {}, sendTime))
 }
 
 export function newSubtask(title = '') {
   return { key: newKey(), title, done: false }
 }
 
+/**
+ * Alt görevler → gövde. Mevcut (`id`'li) alt görevde `done` YALNIZ kullanıcı bu pencerede değiştirdiyse gönderilir
+ * (sözleşme 1: anahtar yoksa sunucu kayıtlı `done` / kim / ne zaman'ı korur — başkasının tıkı ezilmez). Yeni alt görev
+ * `done` taşır.
+ */
 const normSubs = (subs) => (Array.isArray(subs) ? subs : [])
-  .map((s) => ({ ...(s.id != null ? { id: s.id } : {}), title: String(s.title ?? '').trim(), done: s.done === true }))
+  .map((s) => {
+    const title = String(s.title ?? '').trim()
+    if (s.id == null) return { title, done: s.done === true }
+    const toggled = s.done0 !== undefined && (s.done === true) !== (s.done0 === true)
+    return { id: s.id, title, ...(toggled || s.done0 === undefined ? { done: s.done === true } : {}) }
+  })
   .filter((s) => s.title)
 
 /**
@@ -352,11 +395,12 @@ const normSubs = (subs) => (Array.isArray(subs) ? subs : [])
  */
 export function dueFields(form) {
   if (!form.due_at) return { due_at: null }
-  if (form.all_day) {
-    const ms = isoMs(form.due_at)
-    if (Number.isFinite(ms)) return { due_date: istanbulParts(ms).date, due_time: null }
-  }
-  return { due_at: form.due_at }
+  // Alanın değeri İstanbul duvar saatidir (`fieldIsoOf`) — gün / saat tarayıcının bölgesinden bağımsız
+  const p = fieldParts(form.due_at)
+  if (!p) return { due_at: form.due_at }
+  if (form.all_day) return { due_date: p.date, due_time: null }
+  const ms = localMs(p.date, p.time)
+  return Number.isFinite(ms) ? { due_at: new Date(ms).toISOString().slice(0, 19) } : { due_at: form.due_at }
 }
 
 /** Form → tam gövde (yeni kayıt). */
@@ -406,6 +450,61 @@ export function diffBody(form, baseline) {
   if (now.new_list) out.new_list = now.new_list
   else if (!same(now.list_id, was.list_id)) out.list_id = now.list_id
   return out
+}
+
+const FORM_KEYS = Object.freeze(['owner_type', 'team_id', 'list_id', 'new_list_name', 'new_list_color', 'title', 'notes', 'url',
+  'flagged', 'priority', 'tags', 'due_at', 'all_day', 'repeat_unit', 'repeat_every', 'lead_days', 'notify_mail', 'notify_push',
+  'responsible_user_id'])
+
+/**
+ * 409 sonrası "son hâli yükle": kullanıcının bu pencerede yaptığı değişiklikler (`form` ↔ `baseline`) taze kaydın formunun
+ * (`fresh`) üstüne yeniden uygulanır — yazılan metin asla sessizce kaybolmaz. Alt görevler birleştirilir: taze listeden
+ * başlanır; kullanıcının sildiği mevcut alt görev çıkar, başlığını / tikini değiştirdiği güncellenir (tik taze değere göre
+ * `done0` ile — gönderilir), yeni eklediği sona eklenir. Dönüş: `{ form, changed: [alan anahtarları] }`.
+ */
+export function reapplyEdits(form, baseline, fresh) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  const next = { ...fresh }
+  const changed = []
+  for (const k of FORM_KEYS) {
+    if (!same(form[k], baseline[k])) { next[k] = form[k]; changed.push(k) }
+  }
+  const mine = Array.isArray(form.subtasks) ? form.subtasks : []
+  const was = new Map((Array.isArray(baseline.subtasks) ? baseline.subtasks : []).filter((s) => s.id != null).map((s) => [String(s.id), s]))
+  const mineById = new Map(mine.filter((s) => s.id != null).map((s) => [String(s.id), s]))
+  let subsChanged = false
+  const subs = []
+  for (const s of Array.isArray(fresh.subtasks) ? fresh.subtasks : []) {
+    const k = String(s.id)
+    const before = was.get(k)
+    const now = mineById.get(k)
+    if (before && !now) { subsChanged = true; continue }   // kullanıcı sildi
+    let row = s
+    if (before && now) {
+      if (now.title !== before.title) { row = { ...row, title: now.title }; subsChanged = true }
+      if (now.done !== before.done) { row = { ...row, done: now.done }; subsChanged = true }
+    }
+    subs.push(row)
+  }
+  for (const s of mine) if (s.id == null) { subs.push(s); subsChanged = true }
+  next.subtasks = subs
+  if (subsChanged) changed.push('subtasks')
+  return { form: next, changed }
+}
+
+/**
+ * Adresteki takım / liste süzgeci yüklenen veride yoksa (silinmiş ya da görünmez) temizlenir — aksi hâlde her şey gizlenir
+ * ve açıklanamaz. Dönüş: düzeltme yaması (`{}` = değişiklik yok).
+ */
+export function staleFilterPatch(filters, data) {
+  const patch = {}
+  const teams = Array.isArray(data?.teams) ? data.teams : []
+  const lists = Array.isArray(data?.lists) ? data.lists : []
+  const items = Array.isArray(data?.items) ? data.items : []
+  if (filters.team && !teams.some((x) => String(x.id) === String(filters.team))
+    && !items.some((x) => String(x.team_id) === String(filters.team))) patch.team = ''
+  if (filters.list && filters.list !== 'none' && !lists.some((l) => String(l.id) === String(filters.list))) patch.list = ''
+  return patch
 }
 
 /** İstemci doğrulaması — `{ alan: { key, params } }`; sunucu son sözü söyler. */

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   CATEGORIES, LIST_COLORS, calendarEvents, categoryCounts, diffBody, dueParts, filterItems, formToBody, inCategory,
   leadList, leadsProblem, listCounts, localMs, parseUrlState, sortItems, stateOf, tagList, tagsProblem, toForm, urlMapping,
-  urlProblem, validateForm, isUnsupported, codeOf, subtaskProgress, dueDateOf,
+  urlProblem, validateForm, isUnsupported, codeOf, subtaskProgress, dueDateOf, fieldIsoFor,
 } from '../components/reminders/reminderModel.js'
 import { buildRemindersIcs } from '../components/reminders/reminderIcs.js'
 import { dueText, repeatText, stateText } from '../components/reminders/reminderFormat.js'
@@ -129,7 +129,8 @@ describe('form → gövde ve doğrulama', () => {
     // başka bir gün seçilince saatsiz kalır
     expect(diffBody({ ...timeless, due_at: '2026-12-22T06:00:00' }, timeless)).toEqual({ due_date: '2026-12-22', due_time: null })
     // saat eklenince saatli gövde
-    expect(diffBody({ ...timeless, all_day: false, due_at: '2026-12-20T11:30:00' }, timeless)).toEqual({ due_at: '2026-12-20T11:30:00' })
+    // Alan değeri İstanbul duvar saatidir (fieldIsoFor) — tarayıcının bölgesinden bağımsız
+    expect(diffBody({ ...timeless, all_day: false, due_at: fieldIsoFor('2026-12-20', '14:30') }, timeless)).toEqual({ due_at: '2026-12-20T11:30:00' })
     const timed = toForm(r({ due_date: '2026-12-20', due_time: '14:30', due_at: '2026-12-20T11:30:00' }))
     expect(timed.all_day).toBe(false)
     expect(diffBody({ ...timed, all_day: true }, timed)).toEqual({ due_date: '2026-12-20', due_time: null })

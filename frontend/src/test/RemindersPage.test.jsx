@@ -64,6 +64,7 @@ const tileValue = (key) => tile(key)?.textContent || ''
 
 beforeEach(() => {
   vi.clearAllMocks()
+  for (const f of [api.reminders.get, api.reminders.complete]) f.mockReset()
   window.history.replaceState(null, '', '/?tab=reminders')
 })
 afterEach(() => { window.history.replaceState(null, '', '/') })
@@ -170,17 +171,74 @@ describe('RemindersPage — tamamlama', () => {
     })
   })
 
-  it('çakışma (409) pencereyi kapatmaz, hata metni gösterir', async () => {
+  it('çakışma (409), aynı dönem açık: pencere taze sürümle kalır, yeniden onay yeni sürümü gönderir', async () => {
     api.reminders.list.mockResolvedValue(okList())
-    api.reminders.complete.mockResolvedValue({ success: false, status: 409, code: 'CONCURRENT_MODIFICATION',
+    api.reminders.get.mockResolvedValue({ success: true, data: { ...ITEMS[1], notes: 'Mehmet ekledi', version: 4 } })
+    api.reminders.complete.mockResolvedValueOnce({ success: false, status: 409, code: 'CONCURRENT_MODIFICATION',
       error: 'Kayıt siz açtıktan sonra değişti — yeniden yükleyin.' })
+      .mockResolvedValueOnce({ success: true, data: { reminder: { ...ITEMS[1], status: 'DONE', state: 'done', version: 5 },
+        advanced: false, next_due_date: null } })
     render(<RemindersPage />)
     await waitFor(() => expect(page().dataset.state).toBe('ok'))
     const card = cards().find((c) => c.textContent.includes('Lisans kontrolü'))
     fireEvent.click(card.querySelector('[data-slot="rm-card-complete"]'))
     await waitFor(() => expect(document.querySelector('[data-slot="rm-complete-dialog"]')).toBeTruthy())
     fireEvent.click(document.querySelector('[data-slot="rm-complete-confirm"]'))
-    await waitFor(() => expect(document.querySelector('[data-slot="rm-complete-error"]')).toBeTruthy())
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-complete-error"]')?.textContent).toMatch(/same period is still open/))
     expect(screen.getByRole('dialog')).toBeTruthy()
+    fireEvent.click(document.querySelector('[data-slot="rm-complete-confirm"]'))
+    await waitFor(() => expect(api.reminders.complete).toHaveBeenCalledTimes(2))
+    expect(api.reminders.complete.mock.calls[1]).toEqual([2, { version: 4 }])
+  })
+
+  it('çakışma (409), dönem bu arada tamamlanıp ilerlemiş: pencere kapanır, SONRAKİ dönem tamamlanamaz', async () => {
+    api.reminders.list.mockResolvedValue(okList())
+    api.reminders.get.mockResolvedValue({ success: true, data: { ...ITEMS[2], due_date: '2027-12-20', due_at: '2027-12-20T06:00:00',
+      state: 'upcoming', version: 4 } })
+    api.reminders.complete.mockResolvedValue({ success: false, status: 409, code: 'CONCURRENT_MODIFICATION' })
+    render(<RemindersPage />)
+    await waitFor(() => expect(page().dataset.state).toBe('ok'))
+    const card = cards().find((c) => c.textContent.includes('Yıllık denetim'))
+    fireEvent.click(card.querySelector('[data-slot="rm-card-complete"]'))
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-complete-dialog"]')).toBeTruthy())
+    fireEvent.click(document.querySelector('[data-slot="rm-complete-confirm"]'))
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-complete-dialog"]')).toBeNull())
+    expect(await screen.findByText(/the next date is/)).toBeTruthy()
+    expect(api.reminders.complete).toHaveBeenCalledTimes(1)
+  })
+
+  it('çakışma (409), kayıt başkası tarafından bitirilmiş: pencere kapanır', async () => {
+    api.reminders.list.mockResolvedValue(okList())
+    api.reminders.get.mockResolvedValue({ success: true, data: { ...ITEMS[1], status: 'DONE', state: 'done', version: 4 } })
+    api.reminders.complete.mockResolvedValue({ success: false, status: 409, code: 'CONCURRENT_MODIFICATION' })
+    render(<RemindersPage />)
+    await waitFor(() => expect(page().dataset.state).toBe('ok'))
+    const card = cards().find((c) => c.textContent.includes('Lisans kontrolü'))
+    fireEvent.click(card.querySelector('[data-slot="rm-card-complete"]'))
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-complete-dialog"]')).toBeTruthy())
+    fireEvent.click(document.querySelector('[data-slot="rm-complete-confirm"]'))
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-complete-dialog"]')).toBeNull())
+    expect(api.reminders.complete).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('RemindersPage — adresteki görünmeyen süzgeç', () => {
+  it('silinmiş / görünmeyen takım (rm_team) süzgeci temizlenir, kartlar görünür, adres de temizlenir', async () => {
+    window.history.replaceState(null, '', '/?tab=reminders&rm_team=99')
+    api.reminders.list.mockResolvedValue(okList())
+    render(<RemindersPage />)
+    await waitFor(() => expect(page().dataset.state).toBe('ok'))
+    await waitFor(() => expect(cards().length).toBe(4))
+    expect(await screen.findByText(/the filter was cleared/)).toBeTruthy()
+    await waitFor(() => expect(window.location.search).not.toContain('rm_team'), { timeout: 3000 })
+  })
+
+  it('görünmeyen liste (rm_list) süzgeci de temizlenir', async () => {
+    window.history.replaceState(null, '', '/?tab=reminders&rm_list=88')
+    api.reminders.list.mockResolvedValue(okList())
+    render(<RemindersPage />)
+    await waitFor(() => expect(page().dataset.state).toBe('ok'))
+    await waitFor(() => expect(cards().length).toBe(4))
+    await waitFor(() => expect(window.location.search).not.toContain('rm_list'), { timeout: 3000 })
   })
 })

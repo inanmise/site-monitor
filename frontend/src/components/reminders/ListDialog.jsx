@@ -20,6 +20,9 @@ import { DEFAULT_COLOR, DEFAULT_LIMITS, codeOf } from './reminderModel.js'
  * Liste ekleme / düzenleme / silme penceresi (2026-12-11). Yeni listede sahiplik (kişisel / takım) ve takım seçilir;
  * düzenlemede yalnız ad + renk (değişen alanlar + `version`). Silme: hatırlatmalar SİLİNMEZ, "Listesiz"e düşer (sunucu
  * `{moved:n}` döner). Ad sahiplik içinde tekil (409 `REMINDER_LIST_NAME_TAKEN` → alanın altında).
+ * 409 `CONCURRENT_MODIFICATION`: liste yeniden okunur ve yeni sürüm / ad / renk taban olur (kullanıcının bu pencerede
+ * değiştirdiği ad / renk korunur, değiştirmediği taze değeri alır) — sonraki "Kaydet" eski sürümle yeniden 409 almaz ve
+ * başkasının değişikliğini ezmez. Liste silinmişse pencere kapanır.
  */
 export default function ListDialog({ open, list = null, data, defaults = null, onClose, onSaved, onDeleted }) {
   const t = useT()
@@ -33,11 +36,14 @@ export default function ListDialog({ open, list = null, data, defaults = null, o
   const [errors, setErrors] = useState({})
   const [busy, setBusy] = useState(false)
   const [banner, setBanner] = useState(null)
+  const [current, setCurrent] = useState(null)   // 409 sonrası yeniden okunan liste satırı (sürüm + taban)
+  const base = editing ? (current && String(current.id) === String(list.id) ? current : list) : null
 
   useEffect(() => {
     if (!open) return
     setErrors({})
     setBanner(null)
+    setCurrent(null)
     if (list) setForm({ owner_type: list.owner_type, team_id: list.team_id != null ? String(list.team_id) : '', name: list.name || '', color: list.color || DEFAULT_COLOR })
     else {
       const ownerType = defaults?.owner_type || (canPersonal ? 'USER' : 'TEAM')
@@ -65,9 +71,9 @@ export default function ListDialog({ open, list = null, data, defaults = null, o
     setBusy(true)
     try {
       if (editing) {
-        const body = { version: list.version }
-        if (name !== list.name) body.name = name
-        if (form.color !== list.color) body.color = form.color
+        const body = { version: base.version }
+        if (name !== base.name) body.name = name
+        if (form.color !== base.color) body.color = form.color
         if (Object.keys(body).length === 1) { onClose(); return }
         res = await api.reminders.updateList(list.id, body)
       } else {
@@ -87,9 +93,30 @@ export default function ListDialog({ open, list = null, data, defaults = null, o
     if (code === 'REMINDER_LIST_NAME_TAKEN') { setErrors({ name: t('rm.err.listNameTaken') }); return }
     const fields = serverFieldErrors(res)
     if (fields) { setErrors(fields); return }
-    if (code === 'CONCURRENT_MODIFICATION') { setBanner(t('rm.err.listConflict')); onSaved(null); return }
+    if (code === 'CONCURRENT_MODIFICATION') { await reloadAfterConflict(); return }
     if (code === 'REMINDER_LIST_LIMIT') { setBanner(t('rm.err.listLimit')); return }
     setBanner(isUnsureResult(res) ? t('rm.err.unsureSave') : (res?.error || t('rm.err.saveFailed')))
+  }
+
+  /** 409: listeyi yeniden oku, yeni sürümü taban yap (form korunur); silinmişse kapat; okunamazsa eski metin. */
+  async function reloadAfterConflict() {
+    onSaved(null)   // sayfa da yenilensin
+    setBusy(true)
+    let res
+    try { res = await api.reminders.list() } catch { res = null } finally { setBusy(false) }
+    const rows = res?.success && Array.isArray(res.data?.lists) ? res.data.lists : null
+    if (!rows) { setBanner(t('rm.err.listConflict')); return }
+    const row = rows.find((l) => String(l.id) === String(list.id))
+    if (!row) { toast.info(t('rm.err.listGoneNow')); onClose(); return }
+    // Kullanıcının bu pencerede DEĞİŞTİRMEDİĞİ alan taze değeri alır; değiştirdiği korunur (başkasının rengi ezilmez)
+    const was = base
+    setForm((f) => ({
+      ...f,
+      name: f.name.trim() === String(was?.name ?? '') ? (row.name || '') : f.name,
+      color: f.color === (was?.color || DEFAULT_COLOR) ? (row.color || DEFAULT_COLOR) : f.color,
+    }))
+    setCurrent(row)
+    setBanner({ tone: 'warning', text: t('rm.err.listConflictReloaded') })
   }
 
   async function remove() {
@@ -132,7 +159,11 @@ export default function ListDialog({ open, list = null, data, defaults = null, o
         </div>
       )}>
       <div className="flex min-w-0 flex-col" data-slot="rm-list-dialog">
-        {banner && <AlertBanner tone="danger" className="mb-3">{banner}</AlertBanner>}
+        {banner && (
+          <div data-slot="rm-list-banner" className="mb-3 min-w-0">
+            <AlertBanner tone={typeof banner === 'object' ? banner.tone : 'danger'}>{typeof banner === 'object' ? banner.text : banner}</AlertBanner>
+          </div>
+        )}
         <fieldset disabled={readOnly} className="m-0 flex min-w-0 flex-col border-0 p-0">
           {!editing && (
             <Field label={t('rm.form.owner')} name="owner_type">

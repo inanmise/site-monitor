@@ -30,7 +30,7 @@ import ReminderDialog from './ReminderDialog.jsx'
 import { exportRemindersIcs } from './reminderIcs.js'
 import {
   CATEGORIES, PRIORITIES, SORTS, calendarEvents, categoryCounts, codeOf, colorVars, filterItems, isActive, isUnsupported,
-  listCounts, nowFrom, parseUrlState, sortItems, urlMapping,
+  listCounts, nowFrom, parseUrlState, sortItems, staleFilterPatch, urlMapping,
 } from './reminderModel.js'
 import { dayText } from './reminderFormat.js'
 
@@ -135,6 +135,17 @@ export default function RemindersPage() {
   const filtersActive = !!(filters.q || filters.list || filters.owner !== 'any' || filters.prio !== 'any' || filters.tag || filters.team)
   const clearFilters = () => setF({ q: '', list: '', owner: 'any', prio: 'any', tag: '', team: '' })
 
+  // ── Adresteki takım / liste süzgeci yüklenen veride yoksa (silinmiş / görünmez) temizlenir ─────────────────────────
+  // Aksi hâlde tüm hatırlatmalar açıklamasız gizlenir (tek takımda takım seçimi çizilmediği için temizlenemezdi de).
+  useEffect(() => {
+    if (state !== 'ok' || !data) return
+    const patch = staleFilterPatch(filters, data)
+    if (!Object.keys(patch).length) return
+    setFilters((f) => ({ ...f, ...patch }))
+    toast.info(t('rm.f.staleCleared'))
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- yalnız veri / süzgeç değişince; toast kararlı
+  }, [state, data, filters.team, filters.list])
+
   // ── Derin bağlantı (rm_id + rm_act=complete): veri yüklenince bir kez ──────────────────────────────────────────────
   useEffect(() => {
     const dl = deepLink.current
@@ -229,6 +240,7 @@ export default function RemindersPage() {
     if (!item || complete.busy) return
     setComplete((c) => ({ ...c, busy: true, error: null }))
     let res
+    // Sözleşme 3: `version` her zaman gider (sunucu ister) — hangi dönemin tamamlandığını o bağlar
     try { res = await api.reminders.complete(item.id, { ...(note ? { note } : {}), version: item.version }) } catch { res = { success: false, status: 0 } }
     if (res === null) { setComplete(null); return }
     if (res?.success) {
@@ -242,15 +254,27 @@ export default function RemindersPage() {
       return
     }
     if (isUnsureResult(res)) { setComplete(null); toast.error(t('rm.err.unsureAction')); load({ silent: true }); return }
-    setComplete((c) => ({ ...c, busy: false, error: failText(res, 'rm.err.completeFailed') }))
     if (codeOf(res) === 'CONCURRENT_MODIFICATION') {
+      // Kayıt bu arada değişti. Aynı dönem hâlâ açıksa pencere taze sürümle kalır ve kullanıcı YENİDEN onaylar; dönem
+      // ilerlediyse (başkası tamamladı) ya da kayıt bittiyse pencere kapanır — ikinci tıklama bir SONRAKİ dönemi tamamlamaz.
       load({ silent: true })
-      // Pencere taze sürümle kalır — bir sonraki "Tamamla" yeniden 409 almasın (aynı kayıt açık kaldıysa)
       let fresh = null
       try { fresh = await api.reminders.get(item.id) } catch { fresh = null }
       const row = fresh?.success ? (fresh.data?.reminder || fresh.data) : null
-      if (row && row.id === item.id) setComplete((c) => (c && c.item?.id === item.id ? { ...c, item: row } : c))
+      const samePeriod = !!row && String(row.id) === String(item.id) && isActive(row)
+        && (row.due_date ?? null) === (item.due_date ?? null)
+      if (samePeriod) {
+        setComplete((c) => (c && c.item?.id === item.id ? { ...c, item: row, busy: false, error: t('rm.complete.changedSamePeriod') } : c))
+        return
+      }
+      setComplete(null)
+      if (row && String(row.id) === String(item.id) && !isActive(row)) toast.info(t('rm.toast.alreadyDone'))
+      else if (row && String(row.id) === String(item.id) && row.due_date) {
+        toast.info(t('rm.complete.periodMoved', dayText(row.due_date, lang, { withYear: true })))
+      } else toast.error(t('rm.err.changedMeanwhile'))
+      return
     }
+    setComplete((c) => ({ ...c, busy: false, error: failText(res, 'rm.err.completeFailed') }))
   }
 
   function exportList() {
@@ -386,11 +410,16 @@ export default function RemindersPage() {
               <NativeSelectOption value="team">{t('rm.f.ownerTeam')}</NativeSelectOption>
               <NativeSelectOption value="personal">{t('rm.f.ownerPersonal')}</NativeSelectOption>
             </NativeSelect>
-            {teams.length > 1 && (
+            {(teams.length > 1 || filters.team) && (
               <NativeSelect value={filters.team} aria-label={t('rm.f.team')} data-slot="rm-f-team-filter"
                 onChange={(e) => setF({ team: e.target.value })}>
                 <NativeSelectOption value="">{t('rm.f.teamAny')}</NativeSelectOption>
                 {teams.map((x) => <NativeSelectOption key={x.id} value={String(x.id)}>{x.name}</NativeSelectOption>)}
+                {filters.team && !teams.some((x) => String(x.id) === String(filters.team)) && (
+                  <NativeSelectOption value={filters.team}>
+                    {items.find((x) => String(x.team_id) === String(filters.team))?.team_name || t('rm.teamUnnamed')}
+                  </NativeSelectOption>
+                )}
               </NativeSelect>
             )}
             <NativeSelect value={filters.prio} aria-label={t('rm.f.prio')} data-slot="rm-f-prio-filter"
