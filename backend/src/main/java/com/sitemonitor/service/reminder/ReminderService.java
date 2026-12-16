@@ -67,6 +67,12 @@ public class ReminderService {
 
     /** Liste yanıtının üst sınırı (kişisel + görünen takım hatırlatmaları). */
     public static final int MAX_LIST = 5000;
+    /** {@code ReminderRepository.LIST_ORDER}'ın Java ikizi: etkin önce, bitiş günü erken önce (tarihsiz sonda), en yeni kimlik. */
+    static final java.util.Comparator<Reminder> LIST_ORDER = java.util.Comparator
+            .comparingInt((Reminder r) -> ReminderRules.STATUS_ACTIVE.equals(r.getStatus()) ? 0 : 1)
+            .thenComparingInt(r -> r.getDueDate() == null ? 1 : 0)
+            .thenComparing(r -> r.getDueDate() == null ? "" : r.getDueDate())
+            .thenComparing(Reminder::getId, java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()));
     static final int CHUNK = 500;
     /** Saklanan zaman damgası: UTC, saniye, {@code Z} ekli (kesir yok). */
     static final DateTimeFormatter ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(java.time.ZoneOffset.UTC);
@@ -118,6 +124,11 @@ public class ReminderService {
      */
     public record Viewer(Long userId, String name, Set<Long> readTeams, Set<Long> writeTeams, boolean canManage,
                          Function<Object, Long> users) {
+        /** Ad TEK yerde kesilir: {@code created_by_name} / {@code updated_by_name} / {@code done_by_name} 200 karakter. */
+        public Viewer {
+            name = ReminderRules.cutName(name);
+        }
+
         boolean readsTeam(Long teamId) {
             return teamId != null && (readTeams == null || readTeams.contains(teamId));
         }
@@ -194,13 +205,17 @@ public class ReminderService {
     /** Görünen tüm hatırlatmalar + listeler (sabit sayıda sorgu). */
     @Transactional(readOnly = true)
     public Map<String, Object> list(Viewer v) {
+        // Her kaynak en çok MAX_LIST + 1 satır, LIST_ORDER sırasıyla (etkin + erken biten önce) okunur; birleşik liste aynı
+        // sırayla dizilip MAX_LIST'te kesilir. Kesilen taraf tamamlanmış / en geç bitenlerdir, "truncated" doğru söyler.
         List<Reminder> rows = new ArrayList<>();
-        if (v.userId() != null) rows.addAll(reminders.findPersonal(v.userId(), PageRequest.of(0, MAX_LIST)));
+        PageRequest page = PageRequest.of(0, MAX_LIST + 1);
+        if (v.userId() != null) rows.addAll(reminders.findPersonal(v.userId(), page));
         if (v.readTeams() == null) {
-            rows.addAll(reminders.findAllTeamOwned(PageRequest.of(0, MAX_LIST)));
+            rows.addAll(reminders.findAllTeamOwned(page));
         } else if (!v.readTeams().isEmpty()) {
-            for (List<Long> part : chunks(v.readTeams())) rows.addAll(reminders.findForTeams(part, PageRequest.of(0, MAX_LIST)));
+            for (List<Long> part : chunks(v.readTeams())) rows.addAll(reminders.findForTeams(part, page));
         }
+        rows.sort(LIST_ORDER);
         boolean truncated = rows.size() > MAX_LIST;
         if (truncated) rows = new ArrayList<>(rows.subList(0, MAX_LIST));
 
@@ -349,6 +364,8 @@ public class ReminderService {
         m.put("due_at", due == null ? null : utcIso(ReminderRules.dueMoment(due, r.getDueTime(), st)));
         m.put("repeat_unit", r.getRepeatUnit() == null ? ReminderRules.REPEAT_NONE : r.getRepeatUnit());
         m.put("repeat_every", r.getRepeatEvery());
+        LocalDate anchor = ReminderRules.storedDate(r.getAnchorDate());
+        m.put("anchor_date", anchor == null ? null : anchor.toString());   // tekrar ızgarası (ay sonu: 31 → 28 sıkışır, çapa 31 kalır)
         m.put("lead_days", r.getLeadDays() == null ? ReminderRules.DEFAULT_LEADS : ReminderRules.storedLeads(r.getLeadDays()));
         m.put("notify_mail", r.isNotifyMail());
         m.put("notify_push", r.isNotifyPush());
@@ -579,7 +596,9 @@ public class ReminderService {
             if (lid == null) {
                 r.setListId(null);
             } else {
-                ReminderList l = lists.findById(lid).orElse(null);
+                // Liste satırı KİLİTLENİR: eşzamanlı liste silmesi ya önce biter (satır yok → alan hatası) ya bu kayıt
+                // kesinleşene dek bekler (sonra "Listesiz"e düşürür) — silinmiş listeye asılı list_id kalmaz.
+                ReminderList l = lockList(lid);
                 if (l == null || !sameOwner(l, r)) {
                     throw ReminderRules.field("list_id", "Liste bu hatırlatmanın sahibine (takım / kişi) ait değil",
                             "The list doesn't belong to this reminder's owner (team / person)");
@@ -630,6 +649,8 @@ public class ReminderService {
             if (body.containsKey("due_time")) r.setDueTime(ReminderRules.time(body.get("due_time")));
             if (r.getDueDate() == null) r.setDueTime(null);
         }
+        String oldUnit = r.getRepeatUnit();
+        Integer oldEvery = r.getRepeatEvery();
         if (body.containsKey("repeat_unit") || body.containsKey("repeat_every")) {
             String unit = body.containsKey("repeat_unit") ? ReminderRules.repeatUnit(body.get("repeat_unit")) : r.getRepeatUnit();
             Object every = body.containsKey("repeat_every") ? body.get("repeat_every") : r.getRepeatEvery();
@@ -641,11 +662,13 @@ public class ReminderService {
                     "Choose a date for a repeating reminder");
         }
         LocalDate newDate = ReminderRules.storedDate(r.getDueDate());
-        boolean dueChanged = !Objects.equals(oldDate, newDate) || !Objects.equals(oldTime, r.getDueTime());
-        if (create || (dueTouched && dueChanged)) {
-            r.setScheduledAt(ISO.format(now));
-            r.setAnchorDate(r.getDueDate());
-        } else if (body.containsKey("repeat_unit") && r.getAnchorDate() == null) {
+        boolean dateChanged = !Objects.equals(oldDate, newDate);
+        boolean dueChanged = dateChanged || !Objects.equals(oldTime, r.getDueTime());
+        boolean repeatChanged = !Objects.equals(oldUnit, r.getRepeatUnit()) || !Objects.equals(oldEvery, r.getRepeatEvery());
+        if (create || (dueTouched && dueChanged)) r.setScheduledAt(ISO.format(now));
+        // Çapa (tekrar ızgarasının başlangıcı) yalnız GÜN ya da tekrar kuralı değişince bugünkü hedefe taşınır. Yalnız saat
+        // değişince çapa KALIR — ay sonu ızgarası kaymasın (çapa 31 Ocak → hedef 28 Şubat, saat değişse de sonraki 31 Mart).
+        if (create || (dueTouched && dateChanged) || repeatChanged || r.getAnchorDate() == null) {
             r.setAnchorDate(r.getDueDate());
         }
     }
@@ -700,7 +723,6 @@ public class ReminderService {
         for (Object o : in) {
             if (!(o instanceof Map<?, ?> m)) throw ReminderRules.field("subtasks", "Alt görev biçimi geçersiz", "Invalid subtask");
             String title = ReminderRules.subtaskTitle(m.get("title"));
-            boolean done = m.get("done") instanceof Boolean b && b;
             Long sid = id(m.get("id"));
             ReminderSubtask s = sid == null ? null : existing.get(sid);
             if (s == null) {
@@ -709,15 +731,21 @@ public class ReminderService {
             } else {
                 kept.add(sid);
             }
-            if (done && !s.isDone()) {
-                s.setDoneAt(ISO.format(now));
-                s.setDoneByName(actor);
-            } else if (!done) {
-                s.setDoneAt(null);
-                s.setDoneByName(null);
+            // Sözleşme 1: VAR OLAN alt görevde "done" anahtarı yoksa saklı işaret (done / done_by / done_at) KORUNUR —
+            // düzenleme penceresi açıkken başkasının attığı tik kaybolmaz; istemci "done"u yalnız kullanıcı değiştirince yollar.
+            boolean keepStored = s.getId() != null && !m.containsKey("done");
+            if (!keepStored) {
+                boolean done = m.get("done") instanceof Boolean b && b;
+                if (done && !s.isDone()) {
+                    s.setDoneAt(ISO.format(now));
+                    s.setDoneByName(actor);
+                } else if (!done) {
+                    s.setDoneAt(null);
+                    s.setDoneByName(null);
+                }
+                s.setDone(done);
             }
             s.setTitle(title);
-            s.setDone(done);
             s.setSortOrder(order++);
             save.add(s);
         }
@@ -768,6 +796,9 @@ public class ReminderService {
     @Transactional
     public Completion complete(Viewer v, Long id, Map<String, Object> body) {
         Reminder r = lock(v, id);
+        // Sözleşme 3: tamamlama sürümsüz kabul edilmez — eski pencereden gelen ikinci tık başka dönemi kapatmasın.
+        if (body.get("version") == null) throw ReminderRules.field("version",
+                "Sürüm eksik — sayfayı yenileyip yeniden deneyin", "The version is missing — refresh the page and try again");
         checkVersion(r, body.get("version"));
         if (!ReminderRules.STATUS_ACTIVE.equals(r.getStatus())) {
             throw new CodedConflictException("REMINDER_ALREADY_DONE", Msg.t("Bu hatırlatma zaten tamamlanmış.",
@@ -790,10 +821,13 @@ public class ReminderService {
                 completions.pruneOlder(r.getId(), keep.get(keep.size() - 1).getId());
             }
         }
+        // Anlar karşılaştırılır: bugün henüz gelmemiş dönem (ör. 17:00) eski dönem 10:00'da kapatılınca atlanmaz.
         LocalDate next = due == null ? null : ReminderRules.nextTarget(ReminderRules.storedDate(r.getAnchorDate()) == null
                         ? due : ReminderRules.storedDate(r.getAnchorDate()), r.getRepeatUnit(), r.getRepeatEvery(), due,
-                ReminderRules.today(now));
+                now, r.getDueTime(), sendTime());
         boolean advanced = next != null;
+        // Tamamlama "bu hâlâ geçerli" teyididir: yıllık geçerlilik sorusunun çapası bugüne taşınır.
+        r.setValidConfirmedAt(ReminderRules.today(now).toString());
         if (advanced) {
             r.setDueDate(next.toString());
             r.setScheduledAt(ISO.format(now));
@@ -854,11 +888,17 @@ public class ReminderService {
         return detail(v, reminders.saveAndFlush(r));
     }
 
+    /**
+     * Satır kilidi ÖNCE alınır (yönetilen sürümlü varlık yüklenip sonra kilitlenince Hibernate sürüm denetimi
+     * {@code OptimisticLockException} → 500 veriyordu); sonra erişim denetimi. Kilit çatışması 503 LOCK_CONFLICT, sürüm
+     * çatışması 409 — hiçbiri 500 değil.
+     */
     private Reminder lock(Viewer v, Long id) {
-        Reminder probe = editable(v, id);
-        Reminder r = em == null ? probe : em.find(Reminder.class, probe.getId(), LockModeType.PESSIMISTIC_WRITE);
-        if (r == null) throw notFound();
-        if (em != null) em.refresh(r);
+        if (em == null) return editable(v, id);
+        Reminder r = id == null ? null : lockRow(Reminder.class, id);
+        if (r == null || !canRead(v, r)) throw notFound();
+        if (!canEdit(v, r)) throw new SecurityException(Msg.t("Bu hatırlatmayı değiştirme yetkiniz yok.",
+                "You don't have permission to change this reminder."));
         return r;
     }
 
@@ -883,7 +923,16 @@ public class ReminderService {
 
     @Transactional
     public Map<String, Object> uploadImage(Viewer v, Long id, byte[] data, String fileName) {
+        // Sahip başına bayt sınırı kilitsiz denetlenirse iki eşzamanlı yükleme (farklı hatırlatmalar) sınırı birlikte aşar:
+        // önce SAHİP satırı (takım / kullanıcı) kilitlenir, sonra hatırlatma — kilit sırası takım taşımayla aynı (takım →
+        // hatırlatma), kilitlenme yok. Sahip bu arada değiştiyse (takım taşındı) çatışma.
+        String probeKey = lockOwnerOf(id);
         Reminder r = lock(v, id);
+        if (probeKey != null && !probeKey.equals(ownerKey(r))) {
+            throw new CodedConflictException("CONCURRENT_MODIFICATION", Msg.t(
+                    "Hatırlatma bu arada başka bir takıma taşındı. Sayfayı yenileyip yeniden deneyin.",
+                    "The reminder was moved to another team meanwhile. Refresh the page and try again."));
+        }
         TechErrorImageValidator.Checked chk = TechErrorImageValidator.check(data);
         if (images.countFor(r.getId()) >= ReminderRules.MAX_IMAGES) {
             throw new CodedConflictException("REMINDER_IMAGE_LIMIT", Msg.t("Bir hatırlatmaya en çok " + ReminderRules.MAX_IMAGES
@@ -944,6 +993,29 @@ public class ReminderService {
         return images.findData(imageId);
     }
 
+    /**
+     * Hatırlatmanın sahip satırını ({@code teams} ya da {@code app_users}) {@code FOR UPDATE} ile kilitler — varlık yüklemeden,
+     * dar okuma. Dönüş: kilitlenen sahibin anahtarı ({@link #ownerKey}); hatırlatma yoksa / bağlam yoksa null (çağıran
+     * {@link #lock} ile 404 verir).
+     */
+    private String lockOwnerOf(Long id) {
+        if (em == null || id == null) return null;
+        List<?> o = em.createQuery("SELECT r.ownerType, r.teamId, r.ownerUserId FROM Reminder r WHERE r.id = :id")
+                .setParameter("id", id).getResultList();
+        if (o.isEmpty()) return null;
+        Object[] x = (Object[]) o.get(0);
+        boolean personal = ReminderRules.OWNER_USER.equals(x[0]);
+        Long ownerId = (Long) (personal ? x[2] : x[1]);
+        if (ownerId == null) return null;
+        try {
+            em.createNativeQuery(personal ? "SELECT id FROM app_users WHERE id = ? FOR UPDATE"
+                    : "SELECT id FROM teams WHERE id = ? FOR UPDATE").setParameter(1, ownerId).getResultList();
+        } catch (jakarta.persistence.PersistenceException e) {
+            throw lockFailure(e, Reminder.class, id);
+        }
+        return (personal ? "U:" : "T:") + ownerId;
+    }
+
     static String ownerKey(Reminder r) {
         return ReminderRules.OWNER_USER.equals(r.getOwnerType()) ? "U:" + r.getOwnerUserId() : "T:" + r.getTeamId();
     }
@@ -997,13 +1069,65 @@ public class ReminderService {
         return listRow(saved, context(List.of(), List.of(saved)), v);
     }
 
-    /** Liste silinir; hatırlatmaları silinmez, "Listesiz"e düşer. Dönüş: taşınan hatırlatma sayısı. */
+    /**
+     * Liste silinir; hatırlatmaları silinmez, "Listesiz"e düşer. Dönüş: taşınan hatırlatma sayısı. Liste satırı önce
+     * KİLİTLENİR (kaydetme de aynı satırı kilitler) — aynı anda listeye atanan hatırlatma silinmiş listeye asılı kalmaz.
+     */
     @Transactional
     public int deleteList(Viewer v, Long id) {
-        ReminderList l = editableList(v, id);
+        ReminderList l = id == null ? null : lockList(id);
+        if (l == null || !canRead(v, l)) throw new NoSuchElementException(Msg.t("Liste bulunamadı.", "The list wasn't found."));
+        if (!canEdit(v, l)) throw new SecurityException(Msg.t("Bu listeyi değiştirme yetkiniz yok.", "You can't change this list."));
         int moved = reminders.clearList(l.getId());
         lists.delete(l);
+        lists.flush();
         return moved;
+    }
+
+    /** Liste satırını {@code FOR UPDATE} ile okur (kalıcılık bağlamı yoksa düz okuma); yoksa null. */
+    private ReminderList lockList(Long listId) {
+        if (listId == null) return null;
+        if (em == null) return lists.findById(listId).orElse(null);
+        return lockRow(ReminderList.class, listId);
+    }
+
+    /**
+     * Satırı {@code SELECT … FOR UPDATE} ile okur ve tazeler; yoksa null. JPA kilit istisnaları istemciye 500 olarak
+     * gitmesin: kilit bekleme zaman aşımı / kilitlenme → {@code PessimisticLockingFailureException} (503 LOCK_CONFLICT),
+     * sürüm çatışması → {@code OptimisticLockingFailureException} (409 CONCURRENT_MODIFICATION).
+     */
+    private <T> T lockRow(Class<T> type, Long id) {
+        try {
+            T row = em.find(type, id, LockModeType.PESSIMISTIC_WRITE);
+            if (row != null) em.refresh(row);
+            return row;
+        } catch (jakarta.persistence.EntityNotFoundException e) {
+            return null;
+        } catch (jakarta.persistence.PersistenceException e) {
+            throw lockFailure(e, type, id);
+        }
+    }
+
+    /** JPA kilit / sürüm istisnasını Spring karşılığına çevirir (503 LOCK_CONFLICT / 409); başkası olduğu gibi döner. */
+    static RuntimeException lockFailure(jakarta.persistence.PersistenceException e, Class<?> type, Object id) {
+        if (e instanceof jakarta.persistence.OptimisticLockException) {
+            return new org.springframework.orm.ObjectOptimisticLockingFailureException(type, id, e);
+        }
+        if (e instanceof jakarta.persistence.PessimisticLockException || e instanceof jakarta.persistence.LockTimeoutException) {
+            return new org.springframework.dao.PessimisticLockingFailureException(String.valueOf(e.getMessage()), e);
+        }
+        Throwable c = e;
+        for (int guard = 0; c != null && guard < com.sitemonitor.util.CauseChain.MAX_DEPTH; guard++, c = c.getCause()) {
+            if (c instanceof org.hibernate.exception.LockAcquisitionException
+                    || c instanceof org.hibernate.PessimisticLockException
+                    || c instanceof org.hibernate.exception.LockTimeoutException) {
+                return new org.springframework.dao.PessimisticLockingFailureException(String.valueOf(e.getMessage()), e);
+            }
+            if (c instanceof org.hibernate.StaleStateException) {
+                return new org.springframework.orm.ObjectOptimisticLockingFailureException(type, id, e);
+            }
+        }
+        return e;
     }
 
     private ReminderList editableList(Viewer v, Long id) {

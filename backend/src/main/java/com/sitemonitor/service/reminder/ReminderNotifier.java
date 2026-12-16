@@ -76,6 +76,9 @@ public class ReminderNotifier {
     static final String SKIPPED_NO_RECIPIENT = "SKIPPED: alıcı yok";
     static final String SKIPPED_MAIL_OFF = "SKIPPED: e-posta kapalı (hatırlatma ayarı)";
     static final String FAILED_UNKNOWN = "FAILED: sonuç bilinmiyor — gönderen pod durdu; yeniden gönderilmedi";
+    static final String SKIPPED_NOT_OPEN = "SKIPPED: hatırlatma artık açık değil";
+    static final String SKIPPED_STALE_TARGET = "SKIPPED: hedef değişti — eski döneme ait bildirim gönderilmedi";
+    static final String SKIPPED_STALE_VALIDITY = "SKIPPED: geçerlilik zaten teyit edildi — eski soru gönderilmedi";
 
     private final ReminderRepository reminders;
     private final ReminderNoticeRepository notices;
@@ -194,13 +197,26 @@ public class ReminderNotifier {
                 if (wrapped && start > 0 && xid > start) break outer;   // sarıldı, başlangıca varıldı
                 read++;
                 after = xid;
-                List<Plan> plans = plansFor(x, st, now);
+                List<Plan> plans;
+                try {
+                    plans = plansFor(x, st, now);
+                } catch (RuntimeException e) {
+                    // Bozuk tek satır turu durdurmaz: bu hatırlatma atlanır, diğerleri işlenir.
+                    log.warn("Hatırlatma planı çıkarılamadı (hatırlatma {}): {}", xid, e.toString());
+                    continue;
+                }
                 if (plans.isEmpty()) continue;
                 if (mute) { muted += plans.size(); continue; }   // bakım: talep YOK, bakım bitince gönderilir
                 for (Plan p : plans) {
                     if (stopping()) break outer;
                     if (sends >= MAX_SENDS_PER_TICK) { capped = true; after = xid - 1; break outer; }
-                    String status = claimAndSend(p, now);
+                    String status;
+                    try {
+                        status = claimAndSend(p, now);
+                    } catch (RuntimeException e) {
+                        log.warn("Hatırlatma bildirimi işlenemedi (hatırlatma {}): {}", xid, e.toString());
+                        status = null;
+                    }
                     if (status == null) continue;
                     sends++;
                     switch (status) {
@@ -233,7 +249,9 @@ public class ReminderNotifier {
         List<Plan> out = new ArrayList<>(3);
         ReminderRules.Moment m = ReminderRules.mainDue(due, time, st,
                 leadsCsv == null ? ReminderRules.DEFAULT_LEADS : ReminderRules.storedLeads(leadsCsv), scheduled, now);
-        if (m != null && !m.ref().equals(x[8])) out.add(new Plan(id, m, "main"));
+        // notified_main hedefe daha yakın bir uyarıyı (küçük gün sayılı ön uyarı / hedef / gecikme) gösteriyorsa daha gevşek ön
+        // uyarı bir daha düşmez — eski talep satırı saklama süresiyle silinmiş, gün listesinden bir değer çıkarılmış olsa da.
+        if (m != null && !m.ref().equals(x[8]) && !ReminderRules.staleWarning(m, (String) x[8])) out.add(new Plan(id, m, "main"));
         if (ReminderRules.OWNER_TEAM.equals(owner)) {
             ReminderRules.Moment e = ReminderRules.escalation(due, time, st, scheduled, now);
             if (e != null && !e.ref().equals(x[9])) out.add(new Plan(id, e, "esc"));
@@ -256,6 +274,7 @@ public class ReminderNotifier {
         n.setReminderId(p.reminderId());
         n.setKind(p.moment().kind());
         n.setRefKey(p.moment().ref());
+        n.setCycleTarget(cycleOf(p.moment().ref()));
         n.setStatus("SENDING");
         n.setAttempts(1);
         n.setClaimedAt(claimedAt);
@@ -291,16 +310,28 @@ public class ReminderNotifier {
     /** Talep edilmiş bildirimi gönderir ve son durumu yazar. */
     String send(ReminderNotice row, String claimedAt, Instant now) {
         String trigger = triggerOf(row.getKind());
-        Reminder r = reminders.findById(row.getReminderId()).orElse(null);
-        if (r == null || !ReminderRules.STATUS_ACTIVE.equals(r.getStatus())) {
-            finish(row, claimedAt, "SKIPPED", "SKIPPED: hatırlatma artık açık değil", null, now);
-            return "SKIPPED";
-        }
         String mailStatus = null, pushStatus = null;
         String subject = null;
+        boolean mailOk = false, pushOk = false;
         try {
+            // Okuma da denemenin içinde: veritabanı hatası talebi SENDING'de bırakmaz, FAILED (yeniden denenir) olur.
+            Reminder r = reminders.findById(row.getReminderId()).orElse(null);
+            String fallbackSubject = "[Site Monitor] Hatırlatma #" + row.getReminderId();
+            if (r == null || !ReminderRules.STATUS_ACTIVE.equals(r.getStatus())) {
+                saveLog(trigger, fallbackSubject, "-", "", SKIPPED_NOT_OPEN, null, now);
+                finish(row, claimedAt, "SKIPPED", SKIPPED_NOT_OPEN, null, now);
+                return "SKIPPED";
+            }
             LocalTime st = service.sendTime();
             LocalDate due = ReminderRules.storedDate(r.getDueDate());
+            // Talep eski döneme aitse (bu arada tamamlandı / tarihi ya da saati değişti) gönderilmez — yeni tarihten "N gündür
+            // gecikiyor" (ya da eksi gün) kurulmaz.
+            String stale = staleReason(row, r, due, st, now);
+            if (stale != null) {
+                saveLog(trigger, fallbackSubject, "-", "", stale, null, now);
+                finish(row, claimedAt, "SKIPPED", stale, null, now);
+                return "SKIPPED";
+            }
             boolean personal = ReminderRules.OWNER_USER.equals(r.getOwnerType());
             String teamName = null;
             Team team = null;
@@ -324,8 +355,11 @@ public class ReminderNotifier {
             // Alıcılar
             boolean escalate = ReminderRules.KIND_ESCALATE.equals(row.getKind());
             boolean validity = ReminderRules.KIND_VALIDITY.equals(row.getKind());
+            boolean wantMail = r.isNotifyMail() || escalate || validity;
+            boolean wantPush = r.isNotifyPush() && !escalate && !validity;
             List<Person> direct = new ArrayList<>();
             boolean teamNotice = false;
+            String unreachable = null;
             if (escalate) {
                 Person m = manager(team);
                 if (m != null) direct.add(m);
@@ -334,15 +368,20 @@ public class ReminderNotifier {
                 if (o != null && o.active()) direct.add(o);
             } else {
                 Person resp = r.getResponsibleUserId() == null ? null : person(r.getResponsibleUserId());
+                boolean teamOpen = team != null && !Boolean.FALSE.equals(team.getActive());
                 if (resp != null && resp.active() && team != null && service.isMember(resp.id(), team.getId())) {
-                    direct.add(resp);
-                } else if (team != null && !Boolean.FALSE.equals(team.getActive())) {
+                    if (reachable(resp, wantMail, wantPush && push != null)) {
+                        direct.add(resp);
+                    } else if (teamOpen) {
+                        // Sorumlu üye ama bu bildirimi alamaz (e-postası yok, push kapalı / reddetmiş): takıma gider.
+                        teamNotice = true;
+                        unreachable = resp.name();
+                    }
+                } else if (teamOpen) {
                     teamNotice = true;
                 }
             }
-            boolean wantMail = r.isNotifyMail() || escalate || validity;
-            boolean wantPush = r.isNotifyPush() && !escalate && !validity;
-            boolean mailOk = false, pushOk = false, anyFail = false;
+            boolean anyFail = false;
             String html = null;
 
             if (wantMail) {
@@ -407,17 +446,65 @@ public class ReminderNotifier {
             String logStatus = mailStatus + (pushStatus == null ? "" : " · push: " + pushStatus);
             // Kişisel hatırlatmanın içeriği (notlar, bağlantı, alt görevler) gönderim günlüğüne YAZILMAZ — yalnız sahibine ait;
             // gövdesiz satır SMTP günlüğünden yeniden gönderilemez (NO_BODY).
-            saveLog(trigger, subject, recipientLabel(teamNotice, teamName, direct), recipientEmails(direct), logStatus,
-                    personal ? null : html, now);
+            String label = recipientLabel(teamNotice, teamName, direct);
+            if (unreachable != null) label = label + " (sorumlu " + unreachable + " ulaşılamıyor — takıma gönderildi)";
+            saveLog(trigger, subject, label, recipientEmails(direct), logStatus, personal ? null : html, now);
             finish(row, claimedAt, status, mailStatus, pushStatus, now);
             return status;
         } catch (RuntimeException e) {
+            // Bir kanal TESLİM ettiyse (e-posta gitti / push kuyruğa girdi) sonuç FAILED yazılmaz — FAILED yeniden denenir ve
+            // ikinci e-posta / push gönderirdi. Yalnız hiçbir şey ulaşmadıysa FAILED (yeniden denenebilir).
+            boolean delivered = mailOk || pushOk;
+            String status = delivered ? "PARTIAL" : "FAILED";
             log.warn("Hatırlatma gönderilemedi (hatırlatma {}, {}): {}", row.getReminderId(), row.getKind(), e.toString());
-            saveLog(trigger, subject == null ? "[Site Monitor] Hatırlatma" : subject, "-", "",
-                    "FAILED: hatırlatma hazırlanamadı (" + e.getClass().getSimpleName() + ")", null, now);
-            finish(row, claimedAt, "FAILED", mailStatus, pushStatus, now);
-            return "FAILED";
+            String cls = e.getClass().getSimpleName();
+            String logStatus = delivered
+                    ? (mailStatus == null ? "-" : mailStatus) + (pushOk ? " · push: queued" : "")
+                            + " · sonra hata (" + cls + ") — kısmen gönderildi, yeniden gönderilmeyecek"
+                    : "FAILED: hatırlatma hazırlanamadı (" + cls + ")";
+            saveLog(trigger, subject == null ? "[Site Monitor] Hatırlatma #" + row.getReminderId() : subject, "-", "",
+                    logStatus, null, now);
+            finish(row, claimedAt, status, mailStatus, delivered && pushOk ? "queued" : pushStatus, now);
+            return status;
         }
+    }
+
+    /** Sorumlu bu bildirimi alabilir mi: istenen kanallardan en az biri ona ulaşır. */
+    static boolean reachable(Person p, boolean wantMail, boolean wantPush) {
+        boolean mail = wantMail && p.email() != null && p.email().contains("@");
+        boolean pushable = wantPush && !p.pushOptOut() && p.username() != null && !p.username().isBlank();
+        return mail || pushable;
+    }
+
+    /**
+     * Talep eski bir döneme mi ait: hedef bildirimlerinde başvurunun hedefi hatırlatmanın BUGÜNKÜ hedefinden farklıysa
+     * (tamamlanıp sonraki döneme geçti, tarihi / saati değişti) ya da gün sayısı türüyle çelişiyorsa (ön uyarıda kalan gün
+     * ≤ 0, gecikmede ≥ 0); geçerlilik sorusunda çapa değiştiyse (teyit edildi). Dönüş: iz metni ya da null (geçerli).
+     */
+    static String staleReason(ReminderNotice row, Reminder r, LocalDate due, LocalTime st, Instant now) {
+        String kind = row.getKind();
+        if (ReminderRules.KIND_VALIDITY.equals(kind)) {
+            if (!ReminderRules.validityApplies(r.getRepeatUnit(), due)) return SKIPPED_STALE_VALIDITY;
+            LocalDate anchor = ReminderRules.storedDate(r.getValidConfirmedAt());
+            if (anchor == null && r.getCreatedAt() != null) {
+                Instant ci = parse(r.getCreatedAt());
+                if (ci != null) anchor = ReminderRules.today(ci);
+            }
+            return anchor != null && ("val:" + anchor).equals(row.getRefKey()) ? null : SKIPPED_STALE_VALIDITY;
+        }
+        String target = ReminderRules.targetKey(due, r.getDueTime(), st);
+        if (target == null || !target.equals(ReminderRules.refTarget(row.getRefKey()))) return SKIPPED_STALE_TARGET;
+        long daysLeft = ChronoUnit.DAYS.between(ReminderRules.today(now), due);
+        if (ReminderRules.KIND_PRE.equals(kind) && daysLeft <= 0) return SKIPPED_STALE_TARGET;
+        if (ReminderRules.KIND_OVERDUE.equals(kind) && daysLeft >= 0) return SKIPPED_STALE_TARGET;
+        return null;
+    }
+
+    /** Talep satırının {@code cycle_target}'ı: başvurudaki hedefin GÜNÜ (sütun 10 karakter); geçerlilikte çapa günü. */
+    static String cycleOf(String ref) {
+        String t = ref != null && ref.startsWith("val:") ? ref.substring(4) : ReminderRules.refTarget(ref);
+        if (t == null) return null;
+        return t.length() > 10 ? t.substring(0, 10) : t;
     }
 
     /** Yönetici (etkin), yoksa lider (etkin); ikisi de yoksa null. */
