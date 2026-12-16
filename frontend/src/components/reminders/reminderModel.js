@@ -350,6 +350,18 @@ export function fieldIsoOf(ms) {
   return Number.isFinite(local.getTime()) ? local.toISOString().slice(0, 19) : ''
 }
 
+/**
+ * Alanın "şimdi"si: İstanbul duvar saatini taşıyan YEREL Date (saniye + milisaniye dahil). Alan değeri de İstanbul duvar saatini
+ * tarayıcı yerel saati gibi taşıdığı için çipler, "Şimdi", yazılan "şimdi / bugün / yarın" ve bağlam satırı bununla tutarlıdır.
+ * İstanbul'daki tarayıcıda `new Date(ms)` ile birebir aynı.
+ */
+export function istanbulWallNow(ms = Date.now()) {
+  if (!Number.isFinite(ms)) return new Date(NaN)
+  const d = new Date(ms + ISTANBUL_OFFSET_MS)
+  return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(),
+    d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds())
+}
+
 /** Alan değeri → İstanbul `{ date, time }` (alanın yerel parçaları = İstanbul duvar saati). Okunamayan → null. */
 export function fieldParts(iso) {
   const ms = isoMs(iso)
@@ -486,7 +498,19 @@ export function reapplyEdits(form, baseline, fresh) {
     }
     subs.push(row)
   }
-  for (const s of mine) if (s.id == null) { subs.push(s); subsChanged = true }
+  // Başkasının sildiği ama kullanıcının bu pencerede başlığını / tikini değiştirdiği alt görev sessizce düşmez: kimliksiz,
+  // YENİ bir alt görev olarak geri eklenir (kaydedilince yeniden oluşur). Kullanıcının dokunmadığı silinmiş satır düşer.
+  const freshIds = new Set((Array.isArray(fresh.subtasks) ? fresh.subtasks : []).map((s) => String(s.id)))
+  for (const s of mine) {
+    if (s.id == null) { subs.push(s); subsChanged = true; continue }
+    const k = String(s.id)
+    if (freshIds.has(k)) continue
+    const before = was.get(k)
+    if (before && (s.title !== before.title || s.done !== before.done)) {
+      subs.push({ key: newKey(), title: s.title, done: !!s.done })
+      subsChanged = true
+    }
+  }
   next.subtasks = subs
   if (subsChanged) changed.push('subtasks')
   return { form: next, changed }
@@ -625,6 +649,39 @@ export function urlMapping(s) {
 /** Sunucu kodu (yanıtın `code` ya da `errorInfo.code`). */
 export function codeOf(res) {
   return res?.code || res?.errorInfo?.code || res?.error_code || null
+}
+
+/**
+ * Tamamlama 409 aldıktan sonra taze kayda bakarak NE olduğunu söyler (2026-12-17 inceleme): eski satır `item` (pencerenin
+ * tamamlamaya çalıştığı), taze satır `row` (detay okuması — `completions`, `done_at`, `updated_at` taşır).
+ *   'done'      — kayıt bitti (status DONE);
+ *   'completed' — bu dönem bu arada GERÇEKTEN tamamlandı: dönemin hedef günüyle (`target_date`) bir tamamlama, eski satırın son
+ *                 değişikliğinden sonra yazılmış; ya da (tamamlama listesi yoksa) `done_at` ilerlemiş ve tarih kaymış;
+ *   'edited'    — yalnız düzenlendi (tarih ya da başka alan) — "başkası tamamladı" DENMEZ, pencere yeni sürümle kalır;
+ *   'unknown'   — satır tamamlama bilgisi taşımıyor (eski sunucu) — tarafsız "değişti" denir.
+ */
+export function completionSeen(item, row) {
+  if (!row) return 'unknown'
+  if (!isActive(row)) return 'done'
+  const target = item?.due_date ?? null
+  const since = Math.max(
+    Number.isFinite(isoMs(item?.updated_at)) ? isoMs(item.updated_at) : -Infinity,
+    Number.isFinite(isoMs(item?.done_at)) ? isoMs(item.done_at) : -Infinity,
+  )
+  const list = Array.isArray(row.completions) ? row.completions : null
+  if (list) {
+    const hit = list.some((c) => (c?.target_date ?? null) === target
+      && (since === -Infinity || isoMs(c?.done_at) >= since))
+    return hit ? 'completed' : 'edited'
+  }
+  if (Object.prototype.hasOwnProperty.call(row, 'done_at')) {
+    const rowDone = isoMs(row.done_at)
+    const itemDone = isoMs(item?.done_at)
+    const advanced = Number.isFinite(rowDone) && (!Number.isFinite(itemDone) || rowDone > itemDone)
+    if (advanced && (row.due_date ?? null) !== target) return 'completed'
+    if (!advanced) return 'edited'
+  }
+  return 'unknown'
 }
 
 /** Liste ucu bu sürümde yok mu (eski pod): 404 ya da 405 — liste ucu başka nedenle 404 dönmez. */

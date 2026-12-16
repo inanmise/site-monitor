@@ -137,7 +137,25 @@ export default function ListDialog({ open, list = null, data, defaults = null, o
       onClose()
       return
     }
-    setBanner(isUnsureResult(res) ? t('rm.err.unsureDelete') : (res?.error || t('rm.err.deleteFailed')))
+    if (codeOf(res) === 'LOCK_CONFLICT') { setBanner({ tone: 'warning', text: t('rm.err.lockConflictRetry') }); return }
+    if (isUnsureResult(res)) {
+      // Sonuç bilinmiyor: listeler GERÇEKTEN yeniden okunur — liste yoksa silinmiştir; varsa sayfa da yenilenir ve bant
+      // "kontrol edin" der. Okuma da başarısızsa "yenilendi" denmez.
+      setBusy(true)
+      let chk
+      try { chk = await api.reminders.list() } catch { chk = null } finally { setBusy(false) }
+      const rows = chk?.success && Array.isArray(chk.data?.lists) ? chk.data.lists : null
+      if (rows && !rows.some((l) => String(l.id) === String(list.id))) {
+        toast.success(t('rm.toast.listDeleted'))
+        onDeleted(list.id)
+        onClose()
+        return
+      }
+      onSaved(null)
+      setBanner({ tone: 'warning', text: rows ? t('rm.err.unsureDelete') : t('rm.err.unsureDeleteUnread') })
+      return
+    }
+    setBanner(res?.error || t('rm.err.deleteFailed'))
   }
 
   return (

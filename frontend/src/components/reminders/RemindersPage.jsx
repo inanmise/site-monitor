@@ -29,8 +29,8 @@ import ReminderCard from './ReminderCard.jsx'
 import ReminderDialog from './ReminderDialog.jsx'
 import { exportRemindersIcs } from './reminderIcs.js'
 import {
-  CATEGORIES, PRIORITIES, SORTS, calendarEvents, categoryCounts, codeOf, colorVars, filterItems, isActive, isUnsupported,
-  listCounts, nowFrom, parseUrlState, sortItems, staleFilterPatch, urlMapping,
+  CATEGORIES, PRIORITIES, SORTS, calendarEvents, categoryCounts, codeOf, colorVars, completionSeen, filterItems, isActive,
+  isUnsupported, listCounts, nowFrom, parseUrlState, sortItems, staleFilterPatch, urlMapping,
 } from './reminderModel.js'
 import { dayText } from './reminderFormat.js'
 
@@ -253,25 +253,48 @@ export default function RemindersPage() {
       load({ silent: true })
       return
     }
+    const code = codeOf(res)
+    // Kilit çatışması (503): sunucu işlemi geri aldı — pencere açık kalır, not korunur; birkaç saniye sonra yeniden onay.
+    if (code === 'LOCK_CONFLICT') {
+      setComplete((c) => (c && c.item?.id === item.id ? { ...c, busy: false, error: t('rm.complete.lockConflict') } : c))
+      return
+    }
     if (isUnsureResult(res)) { setComplete(null); toast.error(t('rm.err.unsureAction')); load({ silent: true }); return }
-    if (codeOf(res) === 'CONCURRENT_MODIFICATION') {
-      // Kayıt bu arada değişti. Aynı dönem hâlâ açıksa pencere taze sürümle kalır ve kullanıcı YENİDEN onaylar; dönem
-      // ilerlediyse (başkası tamamladı) ya da kayıt bittiyse pencere kapanır — ikinci tıklama bir SONRAKİ dönemi tamamlamaz.
+    if (code === 'REMINDER_ALREADY_DONE') {
+      setComplete((c) => (c && c.item?.id === item.id ? null : c))
+      toast.info(t('rm.toast.alreadyDone'))
+      load({ silent: true })
+      return
+    }
+    if (code === 'CONCURRENT_MODIFICATION') {
+      // Kayıt bu arada değişti — taze kayıttan NE olduğu ayırt edilir (`completionSeen`): bu dönem gerçekten tamamlandıysa
+      // (ya da kayıt bittiyse) pencere kapanır — ikinci tıklama bir SONRAKİ dönemi tamamlamaz; yalnız düzenlendiyse (tarih ya
+      // da başka alan) pencere taze sürümle kalır ve kullanıcı YENİDEN onaylar — "başkası tamamladı" denmez.
       load({ silent: true })
       let fresh = null
       try { fresh = await api.reminders.get(item.id) } catch { fresh = null }
-      const row = fresh?.success ? (fresh.data?.reminder || fresh.data) : null
-      const samePeriod = !!row && String(row.id) === String(item.id) && isActive(row)
-        && (row.due_date ?? null) === (item.due_date ?? null)
-      if (samePeriod) {
-        setComplete((c) => (c && c.item?.id === item.id ? { ...c, item: row, busy: false, error: t('rm.complete.changedSamePeriod') } : c))
+      const raw = fresh?.success ? (fresh.data?.reminder || fresh.data) : null
+      const row = raw && typeof raw === 'object' && String(raw.id) === String(item.id) ? raw : null
+      const mine = (c) => !!c && c.item?.id === item.id
+      if (!row) {
+        setComplete((c) => (mine(c) ? null : c))
+        toast.error(t('rm.err.changedMeanwhile'))
         return
       }
-      setComplete(null)
-      if (row && String(row.id) === String(item.id) && !isActive(row)) toast.info(t('rm.toast.alreadyDone'))
-      else if (row && String(row.id) === String(item.id) && row.due_date) {
-        toast.info(t('rm.complete.periodMoved', dayText(row.due_date, lang, { withYear: true })))
-      } else toast.error(t('rm.err.changedMeanwhile'))
+      const seen = completionSeen(item, row)
+      if (seen === 'done' || seen === 'completed') {
+        setComplete((c) => (mine(c) ? null : c))
+        if (seen === 'done') toast.info(t('rm.toast.alreadyDone'))
+        else if (row.due_date) toast.info(t('rm.complete.periodMoved', dayText(row.due_date, lang, { withYear: true })))
+        else toast.info(t('rm.toast.alreadyDone'))
+        return
+      }
+      const samePeriod = (row.due_date ?? null) === (item.due_date ?? null)
+      const dateNow = row.due_date ? dayText(row.due_date, lang, { withYear: true }) : t('rm.state.undated')
+      const error = samePeriod
+        ? t('rm.complete.changedSamePeriod')
+        : t(seen === 'edited' ? 'rm.complete.dateEdited' : 'rm.complete.changedUnknown', dateNow)
+      setComplete((c) => (mine(c) ? { ...c, item: row, busy: false, error } : c))
       return
     }
     setComplete((c) => ({ ...c, busy: false, error: failText(res, 'rm.err.completeFailed') }))

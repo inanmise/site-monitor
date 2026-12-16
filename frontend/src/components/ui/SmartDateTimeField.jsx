@@ -37,14 +37,22 @@ const pad = (n) => String(n).padStart(2, '0')
  * `presetMode="future"` (2026-12-11, hatırlatmalar; isteğe bağlı — varsayılan `past` olay kaydı davranışı DEĞİŞMEZ): çipler ileriye
  * ("Bu akşam 18:00", "Yarın 09:00", "Gelecek pazartesi 09:00", "Bir ay sonra"), yazımda "yarın 14:30" tanınır, yılsız gün bir
  * sonraki oluşa gider, bağlam satırı "N sonra" der ve GEÇMİŞTEKİ anı uyarı renginde söyler; takvim 10 yıl ileriye açılır.
+ * `nowFn` (isteğe bağlı, 2026-12-17): "şimdi"nin kaynağı — çipler, takvimdeki "Şimdi", yazılan "şimdi / bugün / yarın" ve bağlam
+ * satırı onu kullanır. Alanın değeri tarayıcı saatinden başka bir duvar saatini (hatırlatmalar: İstanbul) gösteriyorsa aynı
+ * duvar saatini veren bir işlev geçilir; verilmezse tarayıcı saati (olay kaydı davranışı değişmez).
  * `id` / `describedBy` / `invalid` `ui/Field`'dan gelir (etiket ↔ yazılabilir alan bağı); `label` (alanın adı) düğmelerin
  * erişilebilir adlarını alana özgü yapar; `minLabel` en erken izin verilen anın adı (sıra uyarısı).
  */
 export default function SmartDateTimeField({
   id, value, onChange, disabled, clearable, min, anchor, anchorLabel, minLabel, label, invalid, describedBy, onProblem,
-  presets = true, presetMode = 'past',
+  presets = true, presetMode = 'past', nowFn,
 }) {
   const future = presetMode === 'future'
+  // "Şimdi" kaynağı: varsayılan tarayıcı saati (olay kaydı davranışı değişmez); hatırlatmalar İstanbul duvar saatini verir
+  const clock = () => {
+    const d = typeof nowFn === 'function' ? nowFn() : null
+    return d instanceof Date && Number.isFinite(d.getTime()) ? d : new Date()
+  }
   const t = useT()
   const cal = useCalendarProps()
   const ownId = useId()
@@ -103,7 +111,7 @@ export default function SmartDateTimeField({
   function settle(raw) {
     const base = parseIso(baselineRef.current)
     if (base && raw === formatLocal(base)) { commit(base); setText(formatLocal(base)); return }
-    const r = parseTyped(raw, { base, future })
+    const r = parseTyped(raw, { now: clock(), base, future })
     if (r.empty) { commit(null); setText(''); return }
     if (r.date) { commit(r.date); setText(formatLocal(r.date)); return }
     restore(raw)
@@ -114,7 +122,7 @@ export default function SmartDateTimeField({
     setText(raw)
     setProblem(null)
     if (!liveReady(raw, { future })) return
-    const r = parseTyped(raw, { base: parseIso(baselineRef.current), future })
+    const r = parseTyped(raw, { now: clock(), base: parseIso(baselineRef.current), future })
     if (r.date && r.complete) commit(r.date, true)
   }
 
@@ -130,7 +138,7 @@ export default function SmartDateTimeField({
       return
     }
     if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.altKey) {
-      const r = parseTyped(e.currentTarget.value, { base: selected, future })
+      const r = parseTyped(e.currentTarget.value, { now: clock(), base: selected, future })
       const next = stepValue(r.date || selected, e.key, e.shiftKey)
       if (!next) return
       e.preventDefault()
@@ -141,7 +149,7 @@ export default function SmartDateTimeField({
 
   // Değer yokken saat / gün kaynağı: önce çapa (oluş), sonra en erken an, en son şimdi — "tespit" alanında oluş gününü
   // seçmek oluştan önceki bir saate düşmesin
-  const fallback = () => floorMinute(anchorDate || minDate || new Date())
+  const fallback = () => floorMinute(anchorDate || minDate || clock())
   const notBeforeMin = (d) => (minDate && d.getTime() < floorMinute(minDate).getTime() ? floorMinute(minDate) : d)
 
   function pickDay(day) {
@@ -165,7 +173,7 @@ export default function SmartDateTimeField({
     setText(formatLocal(d))
   }
 
-  const now = new Date()
+  const now = clock()
   const presetItems = useMemo(() => (!presets ? [] : future ? futurePresetsFor({ now }) : presetsFor({ anchor: anchorDate, min: minDate, now })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [presets, future, anchor, min, Math.floor(now.getTime() / 60_000)])
@@ -229,7 +237,7 @@ export default function SmartDateTimeField({
                 </span>
                 <div className="flex gap-2">
                   <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10"
-                    onClick={() => pickDate(floorMinute(new Date()))}>{t('sdt.p.now')}</Button>
+                    onClick={() => pickDate(floorMinute(clock()))}>{t('sdt.p.now')}</Button>
                   <Button type="button" size="sm" className="pointer-coarse:h-10" onClick={() => setOpen(false)}>{t('dp.done')}</Button>
                 </div>
               </div>

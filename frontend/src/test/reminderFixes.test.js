@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  diffBody, dueFields, fieldIsoFor, fieldIsoOf, fieldParts, formToBody, isoMs, localMs, reapplyEdits, staleFilterPatch,
-  stateOf, toForm,
+  completionSeen, diffBody, dueFields, fieldIsoFor, fieldIsoOf, fieldParts, formToBody, isoMs, istanbulWallNow, localMs,
+  reapplyEdits, staleFilterPatch, stateOf, toForm,
 } from '../components/reminders/reminderModel.js'
 import { buildRemindersIcs, repeatRule } from '../components/reminders/reminderIcs.js'
 import { TR } from '../i18n/tr.js'
@@ -67,6 +67,47 @@ describe('tarih alanı İstanbul duvar saati (tarayıcı bölgesinden bağımsı
   })
 })
 
+describe('İstanbul duvar saati "şimdi"si (istanbulWallNow)', () => {
+  it('yerel parçaları her bölgede İstanbul saatidir; İstanbul tarayıcısında new Date(ms) ile aynıdır', () => {
+    const ms = Date.UTC(2026, 11, 17, 22, 30, 15, 250) // İstanbul 18.12.2026 01:30:15.250
+    inZones((tz) => {
+      const d = istanbulWallNow(ms)
+      expect([d.getFullYear(), d.getMonth() + 1, d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds()], tz)
+        .toEqual([2026, 12, 18, 1, 30, 15, 250])
+      // Alanın değeri bu "şimdi"den kurulunca gün / saat İstanbul'unkidir
+      expect(fieldParts(fieldIsoOf(ms)), tz).toEqual({ date: '2026-12-18', time: '01:30' })
+      if (tz === 'Europe/Istanbul') expect(d.getTime(), tz).toBe(ms)
+    })
+    expect(Number.isNaN(istanbulWallNow(NaN).getTime())).toBe(true)
+  })
+})
+
+describe('tamamlama 409 sonrası taze satır ne diyor (completionSeen)', () => {
+  const item = r({ id: 3, version: 4, due_date: '2026-12-20', updated_at: '2026-12-10T08:00:00', done_at: null })
+  it('satır yok → unknown; DONE → done', () => {
+    expect(completionSeen(item, null)).toBe('unknown')
+    expect(completionSeen(item, r({ id: 3, status: 'DONE', due_date: '2026-12-20' }))).toBe('done')
+  })
+  it('bu dönemin tamamlaması, kullanıcının okumasından sonra yazıldıysa → completed', () => {
+    const row = r({ id: 3, due_date: '2027-01-20', done_at: '2026-12-11T08:00:00',
+      completions: [{ target_date: '2026-12-20', done_at: '2026-12-11T08:00:00', done_by_name: 'B' }] })
+    expect(completionSeen(item, row)).toBe('completed')
+  })
+  it('tamamlama listesi bu dönemi içermiyorsa ya da tamamlama okumadan ÖNCEyse → edited', () => {
+    expect(completionSeen(item, r({ id: 3, due_date: '2026-12-25', completions: [] }))).toBe('edited')
+    const old = r({ id: 3, due_date: '2026-12-25',
+      completions: [{ target_date: '2026-12-20', done_at: '2026-11-01T08:00:00' }] })
+    expect(completionSeen(item, old)).toBe('edited')
+  })
+  it('liste yoksa: done_at ilerledi ve tarih değiştiyse completed; done_at aynıysa edited; done_at anahtarı yoksa unknown', () => {
+    expect(completionSeen(item, r({ id: 3, due_date: '2027-01-20', done_at: '2026-12-11T08:00:00' }))).toBe('completed')
+    expect(completionSeen(item, r({ id: 3, due_date: '2026-12-25', done_at: null }))).toBe('edited')
+    const noKey = r({ id: 3, due_date: '2026-12-25' })
+    delete noKey.done_at
+    expect(completionSeen(item, noKey)).toBe('unknown')
+  })
+})
+
 describe('alt görevler: mevcut alt görevin done\'u yalnız değiştirildiyse gider (sözleşme 1)', () => {
   const item = r({ due_date: '2026-12-20', subtasks: [{ id: 11, title: 'Teklif al', done: false }, { id: 12, title: 'Onay', done: true }] })
   it('dokunulmayan alt görevde done anahtarı yok; yeni alt görev done taşır', () => {
@@ -105,6 +146,20 @@ describe('409 sonrası değişiklikler taze kaydın üstüne (reapplyEdits)', ()
     expect(diffBody(form, fresh)).toEqual({
       title: 'SSL sözleşmesi yenile',
       subtasks: [{ id: 11, title: 'a', done: true }, { id: 12, title: 'b2' }, { id: 14, title: 'd' }, { title: 'yeni', done: false }],
+    })
+  })
+  it('başkasının sildiği ama kullanıcının değiştirdiği alt görev YENİ alt görev olarak geri eklenir; dokunulmayan düşer', () => {
+    const was = toForm(r({ version: 5, subtasks: [
+      { id: 11, title: 'a', done: false }, { id: 12, title: 'b', done: false }, { id: 13, title: 'c', done: false }] }))
+    const mine = { ...was, subtasks: [{ ...was.subtasks[0], title: 'a2' }, { ...was.subtasks[1], done: true }, was.subtasks[2]] }
+    // Başkası 11, 12 ve 13'ü sildi
+    const fresh = toForm(r({ version: 6, subtasks: [{ id: 20, title: 'z', done: false }] }))
+    const { form, changed } = reapplyEdits(mine, was, fresh)
+    expect(changed).toEqual(['subtasks'])
+    expect(form.subtasks.map((s) => [s.id ?? 'yeni', s.title, s.done])).toEqual([[20, 'z', false], ['yeni', 'a2', false], ['yeni', 'b', true]])
+    expect(form.subtasks.filter((s) => s.id == null).every((s) => typeof s.key === 'string' && s.key)).toBe(true)
+    expect(diffBody(form, fresh)).toEqual({
+      subtasks: [{ id: 20, title: 'z' }, { title: 'a2', done: false }, { title: 'b', done: true }],
     })
   })
   it('değişiklik yoksa taze kayıt aynen; changed boş', () => {

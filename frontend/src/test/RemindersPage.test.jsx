@@ -193,8 +193,10 @@ describe('RemindersPage — tamamlama', () => {
 
   it('çakışma (409), dönem bu arada tamamlanıp ilerlemiş: pencere kapanır, SONRAKİ dönem tamamlanamaz', async () => {
     api.reminders.list.mockResolvedValue(okList())
+    // Tamamlama izi: dönemin hedef günüyle (2026-12-20) bir tamamlama, satırın son değişikliğinden sonra yazılmış
     api.reminders.get.mockResolvedValue({ success: true, data: { ...ITEMS[2], due_date: '2027-12-20', due_at: '2027-12-20T06:00:00',
-      state: 'upcoming', version: 4 } })
+      state: 'upcoming', version: 4, done_at: '2026-12-11T08:00:00', done_by_name: 'Mehmet Demir',
+      completions: [{ target_date: '2026-12-20', done_at: '2026-12-11T08:00:00', done_by_name: 'Mehmet Demir', note: null }] } })
     api.reminders.complete.mockResolvedValue({ success: false, status: 409, code: 'CONCURRENT_MODIFICATION' })
     render(<RemindersPage />)
     await waitFor(() => expect(page().dataset.state).toBe('ok'))
@@ -219,6 +221,64 @@ describe('RemindersPage — tamamlama', () => {
     fireEvent.click(document.querySelector('[data-slot="rm-complete-confirm"]'))
     await waitFor(() => expect(document.querySelector('[data-slot="rm-complete-dialog"]')).toBeNull())
     expect(api.reminders.complete).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('RemindersPage — tamamlama 409: tamamlandı mı, düzenlendi mi (2026-12-17 inceleme)', () => {
+  const openComplete = async (titleText) => {
+    render(<RemindersPage />)
+    await waitFor(() => expect(page().dataset.state).toBe('ok'))
+    const card = cards().find((c) => c.textContent.includes(titleText))
+    fireEvent.click(card.querySelector('[data-slot="rm-card-complete"]'))
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-complete-dialog"]')).toBeTruthy())
+    fireEvent.change(document.querySelector('[data-slot="rm-complete-note"]'), { target: { value: 'Teklif onaylandı' } })
+    fireEvent.click(document.querySelector('[data-slot="rm-complete-confirm"]'))
+  }
+
+  it('yalnız tarih düzenlenmiş (tamamlama izi yok): pencere yeni tarihle kalır, "başkası tamamladı" denmez', async () => {
+    api.reminders.list.mockResolvedValue(okList())
+    api.reminders.get.mockResolvedValue({ success: true, data: { ...ITEMS[2], due_date: '2027-01-15', due_at: '2027-01-15T06:00:00',
+      state: 'upcoming', version: 4, updated_at: '2026-12-11T08:00:00', completions: [] } })
+    api.reminders.complete.mockResolvedValueOnce({ success: false, status: 409, code: 'CONCURRENT_MODIFICATION' })
+      .mockResolvedValueOnce({ success: true, data: { reminder: { ...ITEMS[2], due_date: '2028-01-15', version: 5 },
+        advanced: true, next_due_date: '2028-01-15' } })
+    await openComplete('Yıllık denetim')
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-complete-error"]')?.textContent).toMatch(/edited meanwhile; its date is now/))
+    expect(document.querySelector('[data-slot="rm-complete-dialog"]')).toBeTruthy()
+    expect(screen.queryByText(/completed this period/)).toBeNull()
+    expect(document.querySelector('[data-slot="rm-complete-note"]').value).toBe('Teklif onaylandı')
+    fireEvent.click(document.querySelector('[data-slot="rm-complete-confirm"]'))
+    await waitFor(() => expect(api.reminders.complete).toHaveBeenCalledTimes(2))
+    expect(api.reminders.complete.mock.calls[1]).toEqual([3, { note: 'Teklif onaylandı', version: 4 }])
+  })
+
+  it('satır tamamlama bilgisi taşımıyor (eski sunucu) ve tarih farklı: tarafsız "değişti" + şu anki tarih, pencere kalır', async () => {
+    api.reminders.list.mockResolvedValue(okList())
+    const fresh = { ...ITEMS[2], due_date: '2027-01-15', due_at: '2027-01-15T06:00:00', state: 'upcoming', version: 4 }
+    delete fresh.done_at
+    api.reminders.get.mockResolvedValue({ success: true, data: fresh })
+    api.reminders.complete.mockResolvedValue({ success: false, status: 409, code: 'CONCURRENT_MODIFICATION' })
+    await openComplete('Yıllık denetim')
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-complete-error"]')?.textContent).toMatch(/changed meanwhile; its current date is/))
+    expect(document.querySelector('[data-slot="rm-complete-dialog"]')).toBeTruthy()
+    expect(screen.queryByText(/completed this period/)).toBeNull()
+  })
+
+  it('503 LOCK_CONFLICT: pencere ve not kalır, "birkaç saniye sonra" denir; liste kapatılmaz', async () => {
+    api.reminders.list.mockResolvedValue(okList())
+    api.reminders.complete.mockResolvedValue({ success: false, status: 503, code: 'LOCK_CONFLICT', retryAfter: 2 })
+    await openComplete('Lisans kontrolü')
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-complete-error"]')?.textContent).toMatch(/in a few seconds/))
+    expect(document.querySelector('[data-slot="rm-complete-note"]').value).toBe('Teklif onaylandı')
+    expect(screen.queryByText(/unknown whether the action was done/)).toBeNull()
+  })
+
+  it('REMINDER_ALREADY_DONE: pencere kapanır, "zaten tamamlanmış" denir', async () => {
+    api.reminders.list.mockResolvedValue(okList())
+    api.reminders.complete.mockResolvedValue({ success: false, status: 409, code: 'REMINDER_ALREADY_DONE', error: 'Bu hatırlatma zaten tamamlanmış.' })
+    await openComplete('Lisans kontrolü')
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-complete-dialog"]')).toBeNull())
+    expect(await screen.findByText(/already completed/)).toBeTruthy()
   })
 })
 

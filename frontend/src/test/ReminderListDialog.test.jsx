@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from './test-utils.jsx'
+import { render, screen, fireEvent, waitFor, within } from './test-utils.jsx'
 
 /**
  * Liste düzenleme penceresi (ListDialog) — 2026-12-17: 409 `CONCURRENT_MODIFICATION` sonrası liste yeniden okunur ve yeni
@@ -74,5 +74,52 @@ describe('ListDialog — 409 sonrası sürüm tazelenir', () => {
     fireEvent.click(save())
     await waitFor(() => expect(document.querySelector('[data-slot="rm-list-banner"]')).toBeTruthy())
     expect(name().value).toBe('Lisanslar')
+  })
+})
+
+describe('ListDialog — sonucu bilinmeyen silme listeleri gerçekten yeniden okur', () => {
+  beforeEach(() => { api.reminders.deleteList.mockReset() })
+  /** Onay penceresi (Dialog.jsx onayı role="dialog" verir — kabuk da dialog; içerik dilimiyle bulunur). */
+  const confirmBox = () => waitFor(() => {
+    const el = document.querySelector('[data-slot="alert-dialog-content"]')
+    expect(el).toBeTruthy()
+    return el
+  })
+  const confirmDelete = async () => {
+    fireEvent.click(document.querySelector('[data-slot="rm-list-delete"]'))
+    fireEvent.click(within(await confirmBox()).getByRole('button', { name: 'Delete list' }))
+  }
+
+  it('liste hâlâ varsa: sayfa yenilenir, "liste yenilendi" bandı, pencere açık', async () => {
+    api.reminders.deleteList.mockResolvedValue({ success: false, status: 0, code: 'NETWORK_ERROR' })
+    api.reminders.list.mockResolvedValue({ success: true, data: { lists: [LIST], items: [] } })
+    const h = open()
+    await waitFor(() => expect(name()?.value).toBe('Sözleşmeler'))
+    await confirmDelete()
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-list-banner"]')?.textContent).toMatch(/list was reloaded/))
+    expect(api.reminders.list).toHaveBeenCalledTimes(1)
+    expect(h.onSaved).toHaveBeenCalledWith(null)
+    expect(h.onDeleted).not.toHaveBeenCalled()
+    expect(h.onClose).not.toHaveBeenCalled()
+  })
+
+  it('liste artık yoksa silinmiş sayılır: pencere kapanır', async () => {
+    api.reminders.deleteList.mockResolvedValue({ success: false, status: 504, code: 'GATEWAY_TIMEOUT' })
+    api.reminders.list.mockResolvedValue({ success: true, data: { lists: [], items: [] } })
+    const h = open()
+    await waitFor(() => expect(name()?.value).toBe('Sözleşmeler'))
+    await confirmDelete()
+    await waitFor(() => expect(h.onDeleted).toHaveBeenCalledWith(7))
+    expect(h.onClose).toHaveBeenCalled()
+  })
+
+  it('listeler de okunamazsa "yenilendi" denmez', async () => {
+    api.reminders.deleteList.mockResolvedValue({ success: false, status: 0, code: 'NETWORK_ERROR' })
+    api.reminders.list.mockResolvedValue({ success: false, status: 0, code: 'NETWORK_ERROR' })
+    open()
+    await waitFor(() => expect(name()?.value).toBe('Sözleşmeler'))
+    await confirmDelete()
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-list-banner"]')?.textContent).toMatch(/could not be read again/))
+    expect(document.querySelector('[data-slot="rm-list-banner"]').textContent).not.toMatch(/list was reloaded/)
   })
 })
