@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-23T22:02:57Z",
+  "generatedAt": "2026-12-23T23:04:36Z",
   "repo": "inanmise/site-monitor",
-  "count": 927,
+  "count": 928,
   "releases": [
+    {
+      "version": "20.263.4",
+      "tag": "v20.263.4",
+      "releasedAt": "2026-12-23T23:04:27Z",
+      "commit": "916501963370f987cb37d77977a980e8161a5e6c",
+      "prevVersion": "20.263.3",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 2,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "docs",
+          "scope": null,
+          "breaking": false,
+          "sha": "91650196",
+          "subject": "CLAUDE.md — var olmayan START.bat kaldırıldı"
+        },
+        {
+          "type": "docs",
+          "scope": null,
+          "breaking": false,
+          "sha": "d01f6c80",
+          "subject": "README baştan yazıldı — güncel özellikler, kurulum, yapılandırma, mimari"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.263.3",
       "tag": "v20.263.3",
