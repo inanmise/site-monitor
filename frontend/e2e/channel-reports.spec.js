@@ -2987,12 +2987,13 @@ for (const vp of VIEWPORTS) {
       await expect(bar.locator('[data-slot="te-cap-count"]')).toHaveText(/\b1 (\/|of) 3\b/)
       await expect(rows).toHaveCount(1)
       await expect(bar.locator('[data-slot="te-cap-live-dot"]')).toBeVisible()
-      // Belirgin: birincil tonlu zemin + kenarlık (durum rengi değil), yapışkan
+      // Belirgin: birincil tonlu zemin + kenarlık (durum rengi değil); yapışkan YALNIZ geniş ve yüksek ekranda (≥ 1024 × 700)
       const look = await bar.evaluate((n) => {
         const cs = getComputedStyle(n)
         return { pos: cs.position, bg: cs.backgroundColor, border: cs.borderTopWidth, left: cs.borderLeftWidth }
       })
-      expect(look.pos).toBe('sticky')
+      // (Görsel panelinde: tek paylaşımda en az 480 × 700 pencerede yapışkan)
+      expect(look.pos, 'tek paylaşımda yapışkanlık').toBe((inPanel ? vp.width >= 480 && vp.height >= 700 : vp.width >= 1024 && vp.height >= 700) ? 'sticky' : 'static')
       expect(look.bg).not.toBe('rgba(0, 0, 0, 0)')
       expect(look.border).toBe(look.left)   // sol renk şeridi yok: dört kenar eşit
       await barFits('tek paylaşım')
@@ -3011,7 +3012,7 @@ for (const vp of VIEWPORTS) {
       // Birden çok paylaşımda çubuk uzar: yalnız geniş ve yüksek ekranda (≥ 1024 × 700) yapışkan — dar / kısa ekranda
       // yuvaların düğmelerini örtmesin diye bölümün başında kalır
       expect(await bar.evaluate((n) => getComputedStyle(n).position), 'çok paylaşımda yapışkanlık')
-        .toBe(vp.width >= 1024 && vp.height >= 700 ? 'sticky' : 'static')
+        .toBe(!inPanel && vp.width >= 1024 && vp.height >= 700 ? 'sticky' : 'static')
       await barFits('üç paylaşım')
       await bar.screenshot({ path: `test-results/te-cap-multi-bar-${vp.name}.png` })
 
@@ -3092,6 +3093,84 @@ for (const vp of VIEWPORTS) {
       await bar.locator('[data-slot="te-cap-stop-all"]').click()
       await expect(page.locator(barSel)).toHaveCount(0)
       expect(await stopped()).toEqual([true, true, true])
+    })
+
+    // İnceleme 2026-12-24: tek paylaşımlı çubuk rapor bölümlerinde yapışkan olunca yuvaların düğmelerini örtebilir. ÖLÇÜM:
+    // görsel bölümlerindeki her yuva eylem düğmesi sayfa altta / üstteyken odaklanır (tarayıcının kendi odak kaydırması)
+    // ve geriye doğru Shift+Tab ile gezilir; odaklanan düğmenin hiçbir noktası paylaşım çubuğunun altında kalmamalı.
+    test('ekran paylaşımı çubuğu (tek paylaşım) yuva düğmelerini örtmez: odaklanan düğme görünür kalır (rapor + Görsel paneli, odak + geri sekme)', async ({ page, context }) => {
+      test.setTimeout(300_000)
+      await mockMultiCapture(context)
+      await mock(page, { target: context })
+      const ACTIONS = '[data-slot="te-images"] [data-slot="te-image-main-actions"]'
+      const probe = () => page.evaluate((sel) => {
+        const ae = document.activeElement
+        if (!ae?.closest?.(sel)) return null
+        const r = ae.getBoundingClientRect()
+        let hidden = 0
+        for (const y of [r.top + 2, r.top + r.height / 2, r.bottom - 2]) {
+          const hit = document.elementFromPoint(r.left + r.width / 2, y)
+          if (hit?.closest('[data-slot="te-cap-chip"]')) hidden++
+        }
+        return { name: (ae.getAttribute('aria-label') || ae.textContent || '').trim().slice(0, 60), hidden, top: Math.round(r.top) }
+      }, ACTIONS)
+      const scrollEnd = (where) => page.evaluate(({ w, sel }) => {
+        const el = document.querySelector(`${sel} button`)
+        let s = el?.parentElement
+        while (s && !(/(auto|scroll)/.test(getComputedStyle(s).overflowY) && s.scrollHeight > s.clientHeight)) s = s.parentElement
+        const sc = s || document.scrollingElement
+        sc.scrollTop = w === 'bottom' ? sc.scrollHeight : 0
+      }, { w: where, sel: ACTIONS })
+      const pages = [
+        { what: 'rapor', url: '/?tab=channelreports&te_view=report&te_ch=10&te_rep=100', root: '[data-slot="te-report"]',
+          sticky: vp.width >= 1024 && vp.height >= 700 },
+        { what: 'panel', url: '/?tab=channelreports&te_view=images&te_rep=100', root: '[data-slot="te-panel-body"]', sticky: vp.width >= 480 && vp.height >= 700 },
+      ].filter((pg) => pg.what === 'panel' || vp.width >= 768)   // telefonda raporda ekrandan alma yok (panelde var)
+      for (const pg of pages) {
+        await page.goto(pg.url)
+        const slot = page.locator(`${pg.root} [data-slot-id="tech-errors"]`)
+        await expect(slot).toBeVisible({ timeout: 20_000 })
+        await slot.locator('[data-slot="te-image-snip"]').click()
+        const dlg = page.locator('[data-slot="te-cap-dialog"]')
+        await expect(dlg).toBeVisible({ timeout: 15_000 })
+        await dlg.locator('[data-slot="te-cap-cancel"]').click()
+        await expect(dlg).toHaveCount(0)
+        const bar = page.locator(`${pg.root} [data-slot="te-cap-chip"]`).first()
+        await expect(bar.locator('[data-slot="te-cap-share"]')).toHaveCount(1)
+        // Önizleme o paylaşımın kendi akışını gösterir (yeni akış açılmaz)
+        const prev = bar.locator('video[data-slot="te-cap-preview"]')
+        await expect(prev).toHaveCount(1)
+        await expect.poll(() => prev.evaluate((v) => !!v.srcObject && v.srcObject.getVideoTracks().length === 1)).toBe(true)
+        expect(await page.evaluate(() => window.__capCalls)).toBe(1)
+        expect(await bar.evaluate((n) => getComputedStyle(n).position), `yapışkanlık (${pg.what})`).toBe(pg.sticky ? 'sticky' : 'static')
+        const covered = []
+        const buttons = page.locator(`${ACTIONS} button:not([disabled])`)
+        const btnCount = await buttons.count()
+        expect(btnCount).toBeGreaterThan(3)
+        for (let i = 0; i < btnCount; i++) {
+          for (const where of ['bottom', 'top']) {
+            await scrollEnd(where)
+            await page.waitForTimeout(60)
+            await buttons.nth(i).evaluate((b) => b.focus())
+            await page.waitForTimeout(60)
+            const r = await probe()
+            if (r?.hidden) covered.push({ ...r, via: `focus/${where}` })
+          }
+        }
+        // Geriye doğru klavye gezintisi: en alttaki yuva düğmesinden yukarı
+        await scrollEnd('bottom')
+        await buttons.last().evaluate((b) => b.focus())
+        for (let k = 0; k < 160; k++) {
+          await page.keyboard.press('Shift+Tab')
+          const r = await probe()
+          if (r?.hidden) covered.push({ ...r, via: 'shift-tab' })
+          if (await page.evaluate(() => !!document.activeElement?.closest?.('[data-slot="te-cap-chip"]'))) break
+        }
+        const barBox = await bar.boundingBox()
+        console.log(`[${vp.name}/${pg.what}] çubuk yüksekliği ${Math.round(barBox.height)} px, konum ${await bar.evaluate((n) => getComputedStyle(n).position)}`)
+        expect(covered, `odaklanan yuva düğmesi paylaşım çubuğunun altında kalmaz (${pg.what})`).toEqual([])
+        await page.evaluate(() => { window.__capCalls = 0 })
+      }
     })
 
     test('takım şablon kütüphanesi (D17) + raporun şablon sürümü (D19): yönetim penceresi, yeni kanal kaynağı, kütüphaneye kaydet, varsayılana dön; sığar, kesilmez', async ({ page }) => {
