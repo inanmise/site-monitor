@@ -2,6 +2,10 @@
 // `service/crypto/PqcHostList.java`; iki taraf `PqcHostListTest.TABLE` doğruluk tablosunu paylaşır
 // (pqcHostListModel.test.js Java kaynağını okur). Ön izleme içindir — karar her zaman sunucunun.
 // Doğrusal tarama, düzenli ifade yok; satır / girdi / ad sayısı sınırlı.
+// Kırpma (2026-12-24, paket H): JS `trim()` ile Java `strip()` farklı kırpar — TEK küme `ipRanges.js cleanText` =
+// Java `IpRanges.clean` (bölünmez boşluk, BOM, U+001C… iki tarafta aynı).
+
+import { cleanText } from '../../dns/ipRanges.js'
 
 export const MAX_HOSTS = 200
 export const MAX_INPUT_CHARS = 64000
@@ -27,7 +31,7 @@ function isAscii(s) {
 
 function unquote(s) {
   if (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) {
-    return s.slice(1, -1).trim()
+    return cleanText(s.slice(1, -1))
   }
   return s
 }
@@ -83,7 +87,7 @@ function toAscii(host) {
 /** Tek satır → { host, port, error } (host + error ikisi null = atlanan satır). */
 export function parseLine(raw) {
   if (raw == null) return SKIP
-  let s = String(raw).trim()
+  let s = cleanText(raw)
   if (s === '' || s.startsWith('#')) return SKIP
   if (s.length > MAX_LINE_CHARS) return err(E_LINE_TOO_LONG)
   if (s.includes(',') || s.includes(';') || s.includes('\t')) {
@@ -91,7 +95,7 @@ export function parseLine(raw) {
     let start = 0
     for (let i = 0; i <= s.length; i++) {
       if (i === s.length || s[i] === ',' || s[i] === ';' || s[i] === '\t') {
-        const cell = unquote(s.slice(start, i).trim())
+        const cell = unquote(cleanText(s.slice(start, i)))
         if (cell !== '') { first = cell; break }
         start = i + 1
       }
@@ -169,7 +173,8 @@ export function parseHostList(text) {
       if (nl < 0) break
       continue
     }
-    const shown = raw.trim().length <= 120 ? raw.trim() : `${raw.trim().slice(0, 120)}…`
+    const trimmed = cleanText(raw)
+    const shown = trimmed.length <= 120 ? trimmed : `${trimmed.slice(0, 120)}…`
     if (one.error) {
       errors.push({ line: lineNo, text: shown, code: one.error })
     } else {

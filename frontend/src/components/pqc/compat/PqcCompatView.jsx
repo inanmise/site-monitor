@@ -160,22 +160,35 @@ function CatalogList({ entries, L, t }) {
 
 /** Envanterdeki etkisi: büyük ClientHello'yu düşüren yollar (Kuantum Geçişi özetinin `hello_compat` bloğu). */
 function HelloImpact({ t }) {
-  const [state, setState] = useState('loading')   // loading | ok | failed | unsupported
+  const [state, setState] = useState('loading')   // loading | ok | failed | unsupported | forbidden
   const [h, setH] = useState(null)
   const seq = useRef(0)
+  const ctrl = useRef(null)
+  // Paket H (2026-12-24): istemci HTTP durumunu taşır (403 → erişim yok, 404 / 405 → bu sürümde yok), açık zaman aşımı
+  // (api.pqc.overview), iptal edilebilir — kart kapanınca bekleyen okuma bırakılır.
   const load = useCallback(async () => {
     const my = ++seq.current
+    ctrl.current?.abort()
+    const ac = new AbortController()
+    ctrl.current = ac
     let res
-    try { res = await api.pqc.overview({ scope: 'mine' }) } catch { res = null }
+    try { res = await api.pqc.overview({ scope: 'mine' }, { signal: ac.signal }) } catch { res = null }
     if (my !== seq.current) return
+    ctrl.current = null
     if (res?.success && res.data) {
       if (res.data.hello_compat && typeof res.data.hello_compat === 'object') { setH(res.data.hello_compat); setState('ok') }
       else setState('unsupported')
       return
     }
-    setState('failed')
+    const status = Number(res?.status ?? res?.errorInfo?.status)
+    if (status === 403) setState('forbidden')
+    else if (status === 404 || status === 405) setState('unsupported')
+    else setState('failed')
   }, [])
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    load()
+    return () => { seq.current++; ctrl.current?.abort() }
+  }, [load])
 
   let body
   if (state === 'loading') body = <Skeleton className="h-16 w-full" />
@@ -187,6 +200,7 @@ function HelloImpact({ t }) {
       </div>
     )
   } else if (state === 'unsupported') body = <p className="m-0 text-sm text-muted-foreground" data-slot="pqcc-impact-unsupported">{t('pqcc.impactUnsupported')}</p>
+  else if (state === 'forbidden') body = <p className="m-0 text-sm text-muted-foreground" data-slot="pqcc-impact-forbidden">{t('pqcc.impactForbidden')}</p>
   else {
     const failed = Number(h.failed) || 0
     const unknown = (Number(h.unknown) || 0) + (Number(h.not_asked) || 0)

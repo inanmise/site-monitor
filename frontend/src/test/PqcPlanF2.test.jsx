@@ -83,7 +83,7 @@ describe('PqcPage — paket F2', () => {
     fireEvent.click(save)
     await waitFor(() => expect(api.forecastPlan).toHaveBeenCalled())
     expect(api.forecastPlan.mock.calls[0][0]).toBe('odeme.example.com')
-    await waitFor(() => expect(api.pqc.overview).toHaveBeenLastCalledWith({ scope: 'mine', fresh: true }))
+    await waitFor(() => expect(api.pqc.overview).toHaveBeenLastCalledWith({ scope: 'mine', fresh: true }, expect.anything()))
     await waitFor(() => expect(qa('pqc-plan')[1]).toHaveAttribute('data-state', 'set'))
   })
 

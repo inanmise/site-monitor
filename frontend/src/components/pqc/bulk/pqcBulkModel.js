@@ -1,7 +1,7 @@
 // Kuantum geçişi paket B (2026-12-11) — toplu tarama ve tedarikçi listesi ekranlarının SAF kuralları.
 // Bilinmeyen hiçbir yerde yeşil değil: yalnız READY "hazır" sayılır; ölçülemeyen satır UNKNOWN kalır.
 
-import { PQC_LEVELS } from '../pqcModel.js'
+import { PQC_LEVELS, reasonTexts } from '../pqcModel.js'
 import { csvCell, csvNumber } from '../../../utils/csv.js'
 
 /** Seviye sırası (küçük = kötü). Bilinmeyen / uygulanmaz en sonda — "sorun yok" sayılmaz, ayrı süzülür. */
@@ -110,7 +110,7 @@ export function exportRows(results, t) {
   const yn = (v) => (v === true ? t('pqb.yes') : v === false ? t('pqb.no') : '')
   const rows = filterSort(results, { sort: 'level' }).map((r) => [
     r.host, r.port, t(`pqc.level.${levelOf(r)}`),
-    (Array.isArray(r.reasons) ? r.reasons : []).map((c) => t(`pqc.reason.${c}`)).join('; '),
+    reasonTexts(t, r.reasons).join('; '),
     yn(r.tls13), r.pq_kex ? t(kexKey(r.pq_kex)) : '', r.pq_group || '',
     r.chrome_p256 ? t(chainKey(r.chrome_p256)) : '', r.issuer_cn || '', r.not_after || '',
     Number.isFinite(r.days_remaining) ? r.days_remaining : '',
@@ -129,9 +129,28 @@ export function toCsv(rows) {
   return `\uFEFF${rows.map((r) => r.map(cell).join(',')).join('\r\n')}\r\n`
 }
 
-/** Envantere eklenebilir mi: ölçülmüş (ok) satır — alan adı envanter anahtarına uymayan (IP) satır da eklenebilir. */
+/**
+ * Envantere eklenebilir mi: YALNIZ ölçülmüş (`status: ok`) satır (paket H, 2026-12-24 — ulaşılamayan / zaman aşımına
+ * uğrayan / taranmayan sunucu önerilmez). Alan adı envanter anahtarına uymayan (IP) satır da eklenebilir.
+ */
 export function canAddToInventory(r) {
-  return !!r && typeof r.host === 'string' && r.host.length > 0 && r.host.length <= 253
+  return !!r && r.status === 'ok' && typeof r.host === 'string' && r.host.length > 0 && r.host.length <= 253
+}
+
+/**
+ * Tedarikçi sunucularından toplu tarama isteği (paket H): satırın kendi vekil seçimi taşınır. Hepsi vekilli → vekil
+ * işaretli; karışık → işaretsiz + `mixed` (toplu taramada tek seçim var — görünüm bunu söyler); en çok `max` sunucu.
+ */
+export function watchScanRequest(hosts, max) {
+  const list = (Array.isArray(hosts) ? hosts : []).slice(0, max)
+  const proxied = list.filter((h) => h?.use_proxy === true).length
+  return {
+    text: list.map((h) => (Number(h.port) === 443 ? h.host : `${h.host}:${h.port}`)).join('\n'),
+    useProxy: list.length > 0 && proxied === list.length,
+    mixed: proxied > 0 && proxied < list.length,
+    proxied,
+    total: list.length,
+  }
 }
 
 /**
@@ -172,6 +191,17 @@ export function historyStrip(history, today, days = 30) {
     out.push({ day: key, status: row?.status ?? null, level: row?.status === 'OK' ? levelOf(row) : null })
   }
   return out
+}
+
+/**
+ * Geçmiş şeridi hücresinin türü (paket H): seviyeli ölçüm `level`, bugün sürmekte olan ölçüm `running` (nötr — henüz
+ * sonuç yok, uyarı değil), başarısız / yarıda kalan ölçüm `failed` (uyarı), ölçüm yok `none` (gri).
+ */
+export function stripCellKind(c) {
+  if (c?.status === 'SCANNING') return 'running'
+  if (c?.level) return 'level'
+  if (c?.status) return 'failed'
+  return 'none'
 }
 
 /** Tedarikçi listesi özet kutucukları: seviye sayıları (son ölçüme göre), ölçülmemiş ve kötüleşen sayısı. */

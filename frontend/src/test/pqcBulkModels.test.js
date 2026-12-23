@@ -153,7 +153,10 @@ describe('pqcBulkModel', () => {
     expect(addOutcome(null)).toBe('unknown')
     expect(addOutcome({ success: false, status: 504 })).toBe('unknown')
     expect(addOutcome({ success: false, status: 500 })).toBe('failed')
-    expect(canAddToInventory({ host: 'x.example.com' })).toBe(true)
+    expect(canAddToInventory({ host: 'x.example.com', status: 'ok' })).toBe(true)
+    expect(canAddToInventory({ host: 'x.example.com' })).toBe(false)
+    expect(canAddToInventory({ host: 'x.example.com', status: 'error' })).toBe(false)
+    expect(canAddToInventory({ host: 'x.example.com', status: 'timeout' })).toBe(false)
     expect(canAddToInventory({ host: '' })).toBe(false)
   })
 

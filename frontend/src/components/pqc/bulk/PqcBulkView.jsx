@@ -66,6 +66,9 @@ export default function PqcBulkView({ switcher = null, writeTeams = null, prefil
     if (my !== listSeq.current) return
     if (res?.success && Array.isArray(res.data?.scans)) {
       setList({ state: 'ok', scans: res.data.scans, limits: res.data.limits || null, canStart: res.data.can_start === true })
+      // Paket H: sayfa yeniden açılınca kişinin sürmekte olan taraması yeniden bağlanır (ilerleme / iptal görünür kalır)
+      const live = res.data.scans.find((s) => s.status === 'RUNNING')
+      if (live?.id != null) setActiveId((cur) => cur ?? live.id)
       return
     }
     if (isUnsupported(res)) { setList((l) => ({ ...l, state: 'unsupported' })); return }
@@ -75,8 +78,20 @@ export default function PqcBulkView({ switcher = null, writeTeams = null, prefil
 
   useEffect(() => { loadList() }, [loadList])
 
+  // Tedarikçi sunucularından gelen ön doldurma (paket H): `{ text, useProxy, mixed, proxied, total }` — satırların vekil
+  // seçimi kutuya taşınır; karışık seçimde kutu işaretsiz kalır ve not söyler. Düz metin (eski çağıran) da kabul edilir.
+  const [prefillMixed, setPrefillMixed] = useState(null)
   useEffect(() => {
-    if (prefill) { setText(prefill); onPrefillUsed?.() }
+    if (!prefill) return
+    if (typeof prefill === 'string') {
+      setText(prefill)
+      setPrefillMixed(null)
+    } else {
+      setText(typeof prefill.text === 'string' ? prefill.text : '')
+      setUseProxy(prefill.useProxy === true)
+      setPrefillMixed(prefill.mixed ? { proxied: prefill.proxied, total: prefill.total } : null)
+    }
+    onPrefillUsed?.()
   }, [prefill, onPrefillUsed])
 
   const parsed = useMemo(() => parseHostList(text), [text])
@@ -91,6 +106,7 @@ export default function PqcBulkView({ switcher = null, writeTeams = null, prefil
     try { res = await api.pqc.bulkStart({ text, use_proxy: useProxy }) } catch { res = null } finally { setStarting(false) }
     if (res?.success && res.data?.scan?.id) {
       setActiveId(res.data.scan.id)
+      setPrefillMixed(null)
       toast.success(t('pqb.started', res.data.scan.total))
       loadList()
       return
@@ -169,7 +185,7 @@ export default function PqcBulkView({ switcher = null, writeTeams = null, prefil
                 <Upload aria-hidden="true" />{t('pqb.fromFile')}
               </Button>
               <Label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm font-normal">
-                <Checkbox checked={useProxy} onCheckedChange={(v) => setUseProxy(v === true)} data-slot="pqb-proxy" />
+                <Checkbox checked={useProxy} onCheckedChange={(v) => { setUseProxy(v === true); setPrefillMixed(null) }} data-slot="pqb-proxy" />
                 {t('pqb.useProxy')}
               </Label>
               <Button className="ms-auto" data-slot="pqb-start" onClick={start}
@@ -178,6 +194,12 @@ export default function PqcBulkView({ switcher = null, writeTeams = null, prefil
                 <ScanSearch aria-hidden="true" />{t('pqb.start', parsed.entries.length)}
               </Button>
             </div>
+            {prefillMixed && (
+              <p role="status" data-slot="pqb-prefill-mixed"
+                className="m-0 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning [overflow-wrap:anywhere]">
+                {t('pqb.prefillMixed', prefillMixed.proxied, prefillMixed.total)}
+              </p>
+            )}
             {running && <p className="m-0 text-sm text-muted-foreground" data-slot="pqb-running-note">{t('pqb.runningNote')}</p>}
             {startError && (
               <div role="alert" data-slot="pqb-start-error" data-code={startError.code || undefined}

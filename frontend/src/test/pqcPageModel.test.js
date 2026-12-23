@@ -112,6 +112,23 @@ describe('pqcPageModel — D2', async () => {
     expect(istanbulDay('bozuk-deger')).toBe('bozuk-dege')
   })
 
+  it('paket H: istanbulDay doğruluk tablosu — bölge yalnız sonda okunur (±HH:MM, ±HHMM, Z)', async () => {
+    const { istanbulDay } = await import('../components/pqc/pqcPageModel.js')
+    const TABLE = [
+      ['2027-03-14T21:30:00+00:00', '2027-03-15'],   // eski ifade "+00:00"ı tanımazdı → 14 (yanlış)
+      ['2027-03-14T23:30:00+0000', '2027-03-15'],
+      ['2027-03-15T01:00:00+03:00', '2027-03-15'],
+      ['2027-03-14T22:00:00-02:00', '2027-03-15'],
+      ['2027-03-14T20:59:59.999Z', '2027-03-14'],
+      ['2027-03-14T21:00:00z', '2027-03-15'],
+      ['2027-03-14T12:00:00', '2027-03-14'],
+      ['2027-12-31T21:00:00', '2028-01-01'],
+      ['2027-03-14', '2027-03-14'],
+      ['', ''],
+    ]
+    for (const [raw, want] of TABLE) expect(istanbulDay(raw), raw).toBe(want)
+  })
+
   it('trendPoints / trendDelta: eksik sayı 0, ACTION = kritik + riskli; < 2 nokta değişim yok', () => {
     expect(trendPoints(null)).toEqual([])
     const pts = trendPoints({ points: [{ day: '2026-12-01', CRITICAL: 5, RISK: 10 }, { day: 7 }, { day: '2026-12-02', CRITICAL: 3, RISK: 8, READY: 'x' }] })
@@ -141,7 +158,8 @@ describe('pqcPageModel — D2', async () => {
     expect(sh.calendar).toEqual([['pqp.x.month', 'pqp.x.criticalCount'], ['2027-01', 1], ['2027-02', 1], ['2027-04', 1]])
     expect(sh.actionsTruncated).toBe(true)
     const bare = exportSheets({ top: [{ domain: 'a', level: 'WHAT', reasons: ['BOGUS'] }] }, t)
-    expect(bare.actions[1]).toEqual(['a', '', '', '', 'pqp.teamNone', '', '', '', '', ''])
+    // Paket H: bilinmeyen neden kodu sessizce düşmez, tek genel cümle olur (ham kod yok)
+    expect(bare.actions[1]).toEqual(['a', '', '', 'pqc.reasonUnknown', 'pqp.teamNone', '', '', '', '', ''])
     expect(bare.calendar).toHaveLength(1)
   })
 })

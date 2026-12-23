@@ -3,7 +3,7 @@
  * Tüm Sertifikalar tablosuyla aynı liste ve kapsam); burada yalnız sunum: bağlantılar, oranlar, tonlar.
  * Bilinmeyen ASLA yeşil değildir; okunamayan alan "—" gösterilir, 0 değil.
  */
-import { PQC_LEVELS, PQC_REASONS } from './pqcModel.js'
+import { PQC_LEVELS, PQC_REASONS, reasonTexts } from './pqcModel.js'
 
 /** Seviye çubuğu dolgu renkleri (durum renkleri yalnız ilgili seviyede; bilinmeyen gri). */
 export const PQC_BAR = {
@@ -41,6 +41,27 @@ export function barSegments(data) {
   const total = rows.reduce((s, r) => s + r.count, 0)
   if (!total) return []
   return rows.map((r) => ({ ...r, pct: Math.max(0.8, (r.count / total) * 100) }))
+}
+
+/**
+ * Sunum PDF'inin seviye çubuğu dikdörtgenleri (paket H, 2026-12-24): her sıfır olmayan dilim en az {@code minW} genişlikte,
+ * toplam hiçbir zaman {@code width}'i aşmaz (aşarsa hepsi aynı oranda küçültülür) — eski kod küçük dilimlerin taban
+ * genişliğiyle çubuğun sonunu geçip negatif genişlikte dikdörtgen çiziyordu. Saf; [{level, x, w}] döner.
+ */
+export function pdfBarRects(levels, x0, width, minW = 2) {
+  const rows = (Array.isArray(levels) ? levels : []).filter((r) => (num(r?.count) || 0) > 0)
+  const total = rows.reduce((s, r) => s + r.count, 0)
+  if (!total || !(width > 0)) return []
+  const raw = rows.map((r) => Math.max(minW, (r.count / total) * width))
+  const sum = raw.reduce((s, w) => s + w, 0)
+  const k = sum > width ? width / sum : 1
+  let x = x0
+  return rows.map((r, i) => {
+    const w = raw[i] * k
+    const rect = { level: r.level, x, w }
+    x += w
+    return rect
+  })
 }
 
 /** Oran (0–100, tek ondalık, aşağı yuvarlanır — "%100" yalnız gerçekten hepsiyse). */
@@ -132,6 +153,20 @@ export function trendPoints(series) {
   })
 }
 
+/**
+ * Ekran okuyucu tablosu için seyreltilmiş satırlar (paket H): ilk ve son nokta her zaman, aradakiler eşit aralıkla,
+ * en çok {@code max}. 365 günlük seriyi 365 satırlık tabloya çevirmez. Saf.
+ */
+export function sampleRows(points, max = 12) {
+  const list = Array.isArray(points) ? points : []
+  if (max < 2) return list.slice(0, Math.max(0, max))
+  if (list.length <= max) return list.slice()
+  const out = []
+  const step = (list.length - 1) / (max - 1)
+  for (let i = 0; i < max; i++) out.push(list[Math.round(i * step)])
+  return out
+}
+
 /** İki uç arasındaki değişim (kritik + risk); iki noktadan azsa null. */
 export function trendDelta(points) {
   if (!Array.isArray(points) || points.length < 2) return null
@@ -144,8 +179,9 @@ export function trendDelta(points) {
  */
 export function istanbulDay(raw) {
   if (typeof raw !== 'string' || !raw) return ''
-  if (/^d{4}-d{2}-d{2}$/.test(raw)) return raw
-  const iso = /[zZ]|[+-]d{2}:?d{2}$/.test(raw) ? raw : `${raw}Z`
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw
+  // bölge YALNIZ sonda: `Z` / `±HH:MM` / `±HHMM` (2026-12-24, paket H — eski ifadede ters bölü yoktu, `Z` her yerde eşleşirdi)
+  const iso = /(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : `${raw}Z`
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return raw.slice(0, 10)
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
@@ -171,8 +207,7 @@ export function exportSheets(data, t) {
   const actions = [[t('pqp.x.domain'), t('pqp.x.port'), t('pqp.x.level'), t('pqp.x.reasons'), t('pqp.colTeam'),
     t('pqp.x.tier'), t('pqp.x.issuer'), t('pqp.x.notAfter'), t('pqp.x.kexGroup'), t('pqp.x.tls13')]]
   for (const r of Array.isArray(data?.top) ? data.top : []) {
-    const reasons = (Array.isArray(r.reasons) ? r.reasons : []).filter((c) => PQC_REASONS.includes(c))
-      .map((c) => t(`pqc.reason.${c}`)).join('; ')
+    const reasons = reasonTexts(t, r.reasons).join('; ')
     actions.push([r.domain || '', v(r.port), PQC_LEVELS.includes(r.level) ? t(`pqc.level.${r.level}`) : '', reasons,
       r.team_id == null ? t('pqp.teamNone') : (r.team_name || ''), v(r.tier), r.issuer_cn || '',
       istanbulDay(r.not_after), r.pq_kex_group || '',

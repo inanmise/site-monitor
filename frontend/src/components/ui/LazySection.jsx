@@ -31,10 +31,11 @@ export function SectionSkeleton({ label, rows = 3, className }) {
  * ErrorBoundary'nin bilinen yolu işler: sürüm başına bir kez otomatik yenileme, sonra çökme ekranı ("Yenile" sayfayı
  * yeniden yükler — önbelleklenmiş başarısız `lazy()` sözü yeniden denenmez, bu yüzden yerinde yeniden bağlama yok).
  */
-export default function LazySection({ sectionKey, label, rows, className, children }) {
+export default function LazySection({ sectionKey, label, rows, className, fallback = null, children }) {
+  // `fallback` (isteğe bağlı, 2026-12-24): bekleme yerine çizilecek öğe — ör. görünüm anahtarı + iskelet; yoksa iskelet
   return (
     <ErrorBoundary key={sectionKey}>
-      <Suspense fallback={<SectionSkeleton label={label} rows={rows} className={className} />}>
+      <Suspense fallback={fallback ?? <SectionSkeleton label={label} rows={rows} className={className} />}>
         {children}
       </Suspense>
     </ErrorBoundary>
