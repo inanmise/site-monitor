@@ -119,6 +119,31 @@ for (const vp of VIEWPORTS) {
       await finish(page, `reminders-detail-${vp.name}`)
     })
 
+    test('düzenleme: uzun AD adlı sorumlu kesilmez, alan dokunmatikte ≥ 40 px (2026-12-24)', async ({ page }) => {
+      test.setTimeout(120_000)
+      const st = await boot(page)
+      const LONG_RESP = 'Mehmet Can Öztürk Yıldırım (Ödeme Sistemleri ve Kart Operasyonları / Kıdemli İş Analisti)'
+      st.items.find((x) => x.id === 101).responsible_name = LONG_RESP
+      await expect(page.locator(`${PAGE}[data-state="ok"]`)).toBeVisible({ timeout: 30_000 })
+      await page.locator('[data-slot="rm-card"][data-state="overdue"] [data-slot="rm-card-open"]').click()
+      const dlg = page.locator(DIALOG).last()
+      const field = dlg.locator('[data-field="responsible_user_id"]')
+      await field.scrollIntoViewIfNeeded()
+      // Üye listesi okundu ve sorumlu listede yok; sunucu "takımdan ayrıldı" diyor → ad + "takımda değil"
+      await expect(field).toContainText(`${LONG_RESP} (${tx('rm.resp.notMember')})`)
+      const trigger = field.locator('button').first()
+      const geo = await trigger.evaluate((el) => {
+        const span = el.querySelector('span') || el
+        const r = el.getBoundingClientRect()
+        return { h: r.height, w: r.width, sw: span.scrollWidth, cw: span.clientWidth, vw: document.documentElement.clientWidth }
+      })
+      expect(geo.sw, 'sorumlu adı yatay kesilmez').toBeLessThanOrEqual(geo.cw + 1)
+      expect(geo.w).toBeLessThanOrEqual(geo.vw)
+      if (vp.touch) expect(geo.h, 'sorumlu alanı dokunmatikte ≥ 40 px').toBeGreaterThanOrEqual(40)
+      await checkLayout(page, `${vp.name} responsible`, DIALOG)
+      await finish(page, `reminders-responsible-${vp.name}`)
+    })
+
     test('tamamlama notlu gider, yinelenen kayıt ileri alınır', async ({ page }) => {
       test.setTimeout(120_000)
       const st = await boot(page)

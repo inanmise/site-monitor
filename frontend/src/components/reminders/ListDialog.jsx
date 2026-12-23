@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ListPlus, RefreshCw, Trash2 } from 'lucide-react'
 import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
@@ -37,6 +37,8 @@ export default function ListDialog({ open, list = null, data, defaults = null, o
   const [busy, setBusy] = useState(false)
   const [banner, setBanner] = useState(null)
   const [current, setCurrent] = useState(null)   // 409 sonrası yeniden okunan liste satırı (sürüm + taban)
+  // Sonucu bilinmeyen OLUŞTURMA: aynı ad + sahiplikle sonraki "ad kullanılıyor" (409) büyük olasılıkla ilk denemenin kendisidir
+  const unsureCreate = useRef(null)
   const base = editing ? (current && String(current.id) === String(list.id) ? current : list) : null
 
   useEffect(() => {
@@ -44,6 +46,7 @@ export default function ListDialog({ open, list = null, data, defaults = null, o
     setErrors({})
     setBanner(null)
     setCurrent(null)
+    unsureCreate.current = null
     if (list) setForm({ owner_type: list.owner_type, team_id: list.team_id != null ? String(list.team_id) : '', name: list.name || '', color: list.color || DEFAULT_COLOR })
     else {
       const ownerType = defaults?.owner_type || (canPersonal ? 'USER' : 'TEAM')
@@ -90,12 +93,45 @@ export default function ListDialog({ open, list = null, data, defaults = null, o
       return
     }
     const code = codeOf(res)
-    if (code === 'REMINDER_LIST_NAME_TAKEN') { setErrors({ name: t('rm.err.listNameTaken') }); return }
+    const createKey = editing ? null : `${form.owner_type}|${form.owner_type === 'TEAM' ? form.team_id : ''}|${name.toLocaleLowerCase('tr')}`
+    if (code === 'REMINDER_LIST_NAME_TAKEN') {
+      if (createKey && unsureCreate.current === createKey) { await settleNameTakenAfterUnsure(name); return }
+      setErrors({ name: t('rm.err.listNameTaken') })
+      return
+    }
     const fields = serverFieldErrors(res)
     if (fields) { setErrors(fields); return }
     if (code === 'CONCURRENT_MODIFICATION') { await reloadAfterConflict(); return }
     if (code === 'REMINDER_LIST_LIMIT') { setBanner(t('rm.err.listLimit')); return }
-    setBanner(isUnsureResult(res) ? t('rm.err.unsureSave') : (res?.error || t('rm.err.saveFailed')))
+    if (isUnsureResult(res)) {
+      if (createKey) { unsureCreate.current = createKey; onSaved(null) }   // sayfa da yenilensin
+      setBanner(t('rm.err.unsureSave'))
+      return
+    }
+    setBanner(res?.error || t('rm.err.saveFailed'))
+  }
+
+  /**
+   * Sonucu bilinmeyen oluşturmadan sonra aynı ad "kullanılıyor" dendi (2026-12-24): ilk deneme büyük olasılıkla kaydoldu.
+   * Listeler yeniden okunur — aynı sahiplikte o adlı liste varsa oluşturulmuş sayılır ve pencere kapanır; yoksa / okunamazsa
+   * ad alanının altında "önceki denemeniz kaydolmuş olabilir" denir (sessiz "ad kullanılıyor" değil).
+   */
+  async function settleNameTakenAfterUnsure(name) {
+    setBusy(true)
+    let chk
+    try { chk = await api.reminders.list() } catch { chk = null } finally { setBusy(false) }
+    const rows = chk?.success && Array.isArray(chk.data?.lists) ? chk.data.lists : null
+    const key = name.toLocaleLowerCase('tr')
+    const row = rows && rows.find((l) => String(l.name ?? '').trim().toLocaleLowerCase('tr') === key
+      && l.owner_type === form.owner_type && (form.owner_type !== 'TEAM' || String(l.team_id) === String(form.team_id)))
+    if (row) {
+      unsureCreate.current = null
+      toast.success(t('rm.toast.listCreatedEarlier'))
+      onSaved(row)
+      onClose()
+      return
+    }
+    setErrors({ name: t('rm.err.listNameTakenAfterUnsure') })
   }
 
   /** 409: listeyi yeniden oku, yeni sürümü taban yap (form korunur); silinmişse kapat; okunamazsa eski metin. */

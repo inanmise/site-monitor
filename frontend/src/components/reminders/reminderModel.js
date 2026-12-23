@@ -501,8 +501,22 @@ export function reapplyEdits(form, baseline, fresh) {
   // Başkasının sildiği ama kullanıcının bu pencerede başlığını / tikini değiştirdiği alt görev sessizce düşmez: kimliksiz,
   // YENİ bir alt görev olarak geri eklenir (kaydedilince yeniden oluşur). Kullanıcının dokunmadığı silinmiş satır düşer.
   const freshIds = new Set((Array.isArray(fresh.subtasks) ? fresh.subtasks : []).map((s) => String(s.id)))
+  // Kullanıcının YENİ (kimliksiz) alt görevi: taze kayıtta tabanda OLMAYAN aynı başlıklı bir alt görev varsa — sonucu
+  // bilinmeyen kaydetme aslında kaydolmuştu — yeniden eklenmez (2026-12-24: "Son hâli yükle" alt görevi çift açıyordu).
+  // Her taze satır bir kez eşleşir (aynı başlıklı iki yeni alt görev iki taze satırla eşleşir).
+  const unmatchedNew = new Map()
+  for (const s of Array.isArray(fresh.subtasks) ? fresh.subtasks : []) {
+    if (s.id == null || was.has(String(s.id))) continue
+    const k = String(s.title ?? '').trim()
+    if (k) unmatchedNew.set(k, (unmatchedNew.get(k) || 0) + 1)
+  }
   for (const s of mine) {
-    if (s.id == null) { subs.push(s); subsChanged = true; continue }
+    if (s.id == null) {
+      const k = String(s.title ?? '').trim()
+      const n = unmatchedNew.get(k) || 0
+      if (k && n > 0) { unmatchedNew.set(k, n - 1); continue }   // zaten kayıtlı: taze satır listede
+      subs.push(s); subsChanged = true; continue
+    }
     const k = String(s.id)
     if (freshIds.has(k)) continue
     const before = was.get(k)
@@ -514,6 +528,48 @@ export function reapplyEdits(form, baseline, fresh) {
   next.subtasks = subs
   if (subsChanged) changed.push('subtasks')
   return { form: next, changed }
+}
+
+/**
+ * Sonucu bilinmeyen düzenlemeden (zaman aşımı / ağ / 502–504) sonra yeniden okunan kayıt, GÖNDERİLEN gövdeyi taşıyor mu?
+ * `sent` = `diffBody` çıktısı (+ `version`), `freshForm` = `toForm(taze kayıt)`. Gövdedeki HER alan tazede aynıysa true
+ * (kaydolmuş sayılır); tek bir fark false (başkası da yazmış olabilir → çakışma yolu). Alt görevler sırayla karşılaştırılır:
+ * yeni (kimliksiz) alt görev tazede aynı başlık + tikle; mevcut olan aynı kimlik + başlık (tik yalnız gönderildiyse).
+ * Ön uyarı günleri sıradan bağımsız karşılaştırılır (sunucu sıralar).
+ */
+export function savedBodyLanded(sent, freshForm) {
+  if (!sent || typeof sent !== 'object' || !freshForm) return false
+  const now = formToBody(freshForm)
+  const due = dueFields(freshForm)
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  const sorted = (v) => (Array.isArray(v) ? [...v].map(Number).sort((a, b) => a - b) : v)
+  for (const [k, v] of Object.entries(sent)) {
+    if (k === 'version') continue
+    if (k === 'due_at' || k === 'due_date' || k === 'due_time') {
+      if (!same(v ?? null, due[k] ?? null)) return false
+    } else if (k === 'new_list') {
+      if (!now.list_id) return false
+    } else if (k === 'lead_days') {
+      if (!same(sorted(v), sorted(now.lead_days))) return false
+    } else if (k === 'responsible_user_id') {
+      if (String(v ?? '') !== String(now.responsible_user_id ?? '')) return false
+    } else if (k === 'subtasks') {
+      const fresh = (Array.isArray(freshForm.subtasks) ? freshForm.subtasks : []).filter((s) => String(s.title ?? '').trim())
+      const list = Array.isArray(v) ? v : []
+      if (list.length !== fresh.length) return false
+      const ok = list.every((s, i) => {
+        const f = fresh[i]
+        if (String(f.title ?? '').trim() !== String(s.title ?? '').trim()) return false
+        if (s.id != null && String(s.id) !== String(f.id)) return false
+        if (s.done !== undefined && (s.done === true) !== (f.done === true)) return false
+        return true
+      })
+      if (!ok) return false
+    } else if (!same(v, now[k])) {
+      return false
+    }
+  }
+  return true
 }
 
 /**
@@ -531,8 +587,12 @@ export function staleFilterPatch(filters, data) {
   return patch
 }
 
-/** İstemci doğrulaması — `{ alan: { key, params } }`; sunucu son sözü söyler. */
-export function validateForm(form, limits = DEFAULT_LIMITS, { teams = [] } = {}) {
+/**
+ * İstemci doğrulaması — `{ alan: { key, params } }`; sunucu son sözü söyler. `baseline` (yalnız DÜZENLEMEDE verilir): takım
+ * DEĞİŞMEDİYSE yazma yetkisi denetlenmez — takım sonradan pasife alındıysa sunucunun takım listesinde (`teams`) yoktur ama
+ * kayıt düzenlenebilir (takım gövdede gitmez; 2026-12-24).
+ */
+export function validateForm(form, limits = DEFAULT_LIMITS, { teams = [], baseline = null } = {}) {
   const e = {}
   const title = form.title.trim()
   if (!title) e.title = { key: 'rm.err.titleRequired' }
@@ -554,7 +614,9 @@ export function validateForm(form, limits = DEFAULT_LIMITS, { teams = [] } = {})
     e.due_at = { key: 'rm.err.repeatNeedsDate' }
   }
   if (form.owner_type === 'TEAM' && !form.team_id) e.team_id = { key: 'rm.err.teamRequired' }
-  if (form.owner_type === 'TEAM' && form.team_id && teams.length && !teams.some((x) => String(x.id) === String(form.team_id) && x.can_write)) {
+  const teamUnchanged = baseline != null && baseline.owner_type === 'TEAM' && String(baseline.team_id ?? '') === String(form.team_id ?? '')
+  if (form.owner_type === 'TEAM' && form.team_id && !teamUnchanged && teams.length
+    && !teams.some((x) => String(x.id) === String(form.team_id) && x.can_write)) {
     e.team_id = { key: 'rm.err.teamNotWritable' }
   }
   if (form.list_id === 'new') {

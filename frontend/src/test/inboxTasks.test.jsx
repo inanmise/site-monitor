@@ -216,4 +216,16 @@ describe('Panom — Bana düşenler', () => {
     await waitFor(() => expect(widget()?.textContent).toMatch(/No report awaiting approval/))
     expect(widget().getAttribute('data-tone')).not.toBe('success')
   })
+
+  it('hatırlatma satırı bitiş gününü okunur yazar (sub = İstanbul günü), ham ISO göstermez (2026-12-24)', async () => {
+    api.me.inbox.mockResolvedValue({ success: true, data: [
+      { key: 'reminder_due:7', kind: 'reminder_due', level: 'WARNING', title: 'SSL sözleşmesi yenile', sub: '2026-12-24',
+        at: '2026-12-23T22:30:00Z', tab: 'reminders', params: { rm_id: '7' } },
+    ] })
+    render(<Shell><MyDashPage /></Shell>)
+    await waitFor(() => expect(widget()?.querySelector('[data-slot="mydash-task"]')?.textContent).toMatch(/SSL sözleşmesi yenile/))
+    const row = widget().querySelector('[data-slot="mydash-task"]')
+    expect(row.textContent).toMatch(/Due: 24 Dec 2026/)
+    expect(row.textContent).not.toContain('2026-12-24')
+  })
 })

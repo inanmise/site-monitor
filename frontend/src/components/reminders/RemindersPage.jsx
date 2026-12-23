@@ -307,11 +307,22 @@ export default function RemindersPage() {
     toast.success(r.skipped ? t('rm.ics.doneSkipped', r.count, r.skipped) : t('rm.ics.done', r.count))
   }
 
+  /**
+   * Yeni hatırlatma varsayılanları süzgeçlerden. Süzgeçteki takım (ya da takım listesi) yalnız YAZILABİLİRSE kullanılır —
+   * okuyup yazamadığı takım seçiliyken "Yeni hatırlatma" kaydedilemeyen bir takımla açılmasın (2026-12-24); takım istenmişse
+   * ilk yazılabilir takım.
+   */
   const newDefaults = () => {
-    const l = filters.list && filters.list !== 'none' ? listById.get(String(filters.list)) : null
+    const canTeam = (id) => id != null && id !== '' && writableTeams.some((x) => String(x.id) === String(id))
+    const found = filters.list && filters.list !== 'none' ? listById.get(String(filters.list)) : null
+    const l = found && (found.owner_type !== 'TEAM' || canTeam(found.team_id)) ? found : null
+    const wantTeam = l ? l.owner_type === 'TEAM' : filters.owner === 'team'
+    const teamId = l?.owner_type === 'TEAM' ? l.team_id
+      : canTeam(filters.team) ? filters.team
+        : wantTeam || filters.team ? (writableTeams[0]?.id ?? null) : null
     return {
       owner_type: l ? l.owner_type : (filters.owner === 'team' ? 'TEAM' : filters.owner === 'personal' ? 'USER' : undefined),
-      team_id: l?.team_id ?? (filters.team || null),
+      team_id: teamId,
       list_id: l ? l.id : null,
       flagged: filters.cat === 'flagged',
     }

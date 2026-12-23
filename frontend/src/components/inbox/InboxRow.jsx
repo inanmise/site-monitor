@@ -7,7 +7,7 @@ import TeamBadge from '../ui/TeamBadge.jsx'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { cn } from '@/lib/utils'
-import { LEVEL_TONE, fmtDuration, isInfoOnly, itemTime, kindMeta, relativeTime, toMs } from './inboxModel.js'
+import { LEVEL_TONE, dayText, fmtDuration, isInfoOnly, itemTime, kindMeta, relativeTime, toMs } from './inboxModel.js'
 import { alertTypeLabel } from '../../utils/alertTypeMeta.js'
 
 /** Görev satırının alt türü okunur metne (2026-12-03, D1): iletilen alarm türü etiketi, nöbet yer değişimi, rapor dönemi. */
@@ -15,14 +15,9 @@ function taskSub(it, t) {
   if (it.kind === 'forward_received') return it.sub ? alertTypeLabel(t, it.sub) : null
   if (it.kind === 'oncall_upcoming') return it.sub === 'override' ? t('inbox.oncallOverride') : null
   if (it.kind === 'approval_pending') return it.sub ? t('inbox.reportPeriod', it.sub) : null
+  // Hatırlatmanın `sub`'ı bitiş GÜNÜ (yyyy-MM-dd) — zaman çizgisinde biçimlenmiş yazılır, özette ham ISO gösterilmez
+  if (it.kind === 'reminder_due') return null
   return it.sub
-}
-
-/** Saf gün (`yyyy-MM-dd…`, saat yok) — UTC'de biçimlenir; yerel saat dilimi günü kaydırmaz. */
-function dayText(iso, locale) {
-  const d = String(iso || '').slice(0, 10)
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null
-  try { return new Date(`${d}T00:00:00Z`).toLocaleDateString(locale, { timeZone: 'UTC', day: '2-digit', month: 'short', year: 'numeric' }) } catch { return d }
 }
 
 /**
@@ -71,7 +66,11 @@ export default function InboxRow({ it, unread, dismissed = false, history = fals
   } else if (it.kind === 'oncall_upcoming' && start) {
     parts.push(t('inbox.oncallStarts', formatDateSec(start)))
     if (it.ended_at) parts.push(t('inbox.oncallEnds', formatDateSec(it.ended_at)))
-  } else if ((it.kind === 'action_overdue' || it.kind === 'reminder_due') && dayText(at, locale)) {
+  } else if (it.kind === 'reminder_due' && dayText(it.sub, locale)) {
+    // `at` UTC anıdır (…Z): ilk 10 karakteri İstanbul gününden bir gün geri olabilir (23:30 → önceki gün). Gün sunucunun
+    // İstanbul günüdür (`sub`, 2026-12-24 düzeltmesi).
+    parts.push(t('inbox.dueOn', dayText(it.sub, locale)))
+  } else if (it.kind === 'action_overdue' && dayText(at, locale)) {
     parts.push(t('inbox.dueOn', dayText(at, locale)))
   } else if (at) {
     parts.push(formatDateSec(at))

@@ -123,3 +123,56 @@ describe('ListDialog — sonucu bilinmeyen silme listeleri gerçekten yeniden ok
     expect(document.querySelector('[data-slot="rm-list-banner"]').textContent).not.toMatch(/list was reloaded/)
   })
 })
+
+describe('ListDialog — sonucu bilinmeyen oluşturmadan sonra "ad kullanılıyor" (2026-12-24)', () => {
+  beforeEach(() => { api.reminders.createList.mockReset() })
+  const openNew = () => {
+    const h = { onClose: vi.fn(), onSaved: vi.fn(), onDeleted: vi.fn() }
+    render(<ListDialog open list={null} data={DATA} defaults={{ owner_type: 'USER' }} {...h} />)
+    return h
+  }
+  const errorText = () => document.querySelector('[data-field="name"]')?.textContent || ''
+
+  it('ilk deneme kaydolmuşsa liste okunur, "önceki denemede oluşturuldu" denir ve pencere kapanır', async () => {
+    api.reminders.createList
+      .mockResolvedValueOnce({ success: false, status: 0, code: 'NETWORK_ERROR' })
+      .mockResolvedValueOnce({ success: false, status: 409, code: 'REMINDER_LIST_NAME_TAKEN' })
+    const created = { id: 9, owner_type: 'USER', team_id: null, name: 'Kişisel İşler', color: 'blue', version: 0 }
+    api.reminders.list.mockResolvedValue({ success: true, data: { lists: [LIST, created], items: [] } })
+    const h = openNew()
+    await waitFor(() => expect(name()).toBeTruthy())
+    fireEvent.change(name(), { target: { value: 'Kişisel İşler' } })
+    fireEvent.click(save())
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-list-banner"]')).toBeTruthy())
+    expect(h.onSaved).toHaveBeenCalledWith(null)
+    fireEvent.click(save())
+    await waitFor(() => expect(h.onClose).toHaveBeenCalled())
+    expect(h.onSaved).toHaveBeenLastCalledWith(created)
+    expect(await screen.findByText(/created by the previous attempt/)).toBeTruthy()
+  })
+
+  it('liste okunamazsa ad alanının altında "önceki denemeniz büyük olasılıkla kaydoldu" denir', async () => {
+    api.reminders.createList
+      .mockResolvedValueOnce({ success: false, status: 504, code: 'GATEWAY_TIMEOUT' })
+      .mockResolvedValueOnce({ success: false, status: 409, code: 'REMINDER_LIST_NAME_TAKEN' })
+    api.reminders.list.mockResolvedValue({ success: false, status: 500 })
+    const h = openNew()
+    await waitFor(() => expect(name()).toBeTruthy())
+    fireEvent.change(name(), { target: { value: 'Kişisel İşler' } })
+    fireEvent.click(save())
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-list-banner"]')).toBeTruthy())
+    fireEvent.click(save())
+    await waitFor(() => expect(errorText()).toMatch(/previous attempt most likely went through/))
+    expect(h.onClose).not.toHaveBeenCalled()
+  })
+
+  it('önce belirsiz deneme yoksa "ad kullanılıyor" düz metniyle kalır, liste okunmaz', async () => {
+    api.reminders.createList.mockResolvedValue({ success: false, status: 409, code: 'REMINDER_LIST_NAME_TAKEN' })
+    openNew()
+    await waitFor(() => expect(name()).toBeTruthy())
+    fireEvent.change(name(), { target: { value: 'Kişisel İşler' } })
+    fireEvent.click(save())
+    await waitFor(() => expect(errorText()).toMatch(/already exists/))
+    expect(api.reminders.list).not.toHaveBeenCalled()
+  })
+})

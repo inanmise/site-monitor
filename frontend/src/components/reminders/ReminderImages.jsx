@@ -78,6 +78,29 @@ export function uploadRetryable(res) {
   return isUnsureResult(res) || code === 'RATE_LIMITED' || (Number.isFinite(status) && status >= 500)
 }
 
+/** Sunucunun sakladığı dosya adı (`ReminderService.cleanFileName` kuralı): tek satır, yolsuz, ≤ 200; boş → null. */
+export function storedImageName(raw) {
+  if (raw == null) return null
+  let s = String(raw).replace(/[\r\n\t]/g, ' ').trim()
+  const slash = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'))
+  if (slash >= 0) s = s.slice(slash + 1)
+  return s ? s.slice(0, 200) : null
+}
+
+/**
+ * Sonucu bilinmeyen yüklemenin görseli sunucuda kaydolmuş mu? `server` = yeniden okunan görsel listesi, `known` = yükleme
+ * BAŞLARKEN bilinen görsel kimlikleri, `file` = gönderilen (hazırlanmış) dosya. Yeni (bilinmeyen) bir görsel aynı dosya adı
+ * ve boyutu taşıyorsa o yüklemenin kendisidir (tech-error `isOwnUpload` deseni). Bulunamazsa null.
+ */
+export function findOwnUpload(server, known, file) {
+  if (!Array.isArray(server) || !file) return null
+  const name = storedImageName(file.name)
+  const size = Number(file.size)
+  const seen = new Set((Array.isArray(known) ? known : []).map((x) => String(x)))
+  return server.find((img) => img && img.id != null && !seen.has(String(img.id))
+    && (img.file_name ?? null) === name && Number(img.size_bytes) === size) || null
+}
+
 function reminderCaptureTexts(full) {
   return {
     zoneLabel: (t, keys, label) => t('rm.cap.zoneLabel', label, keys.paste),
@@ -101,8 +124,9 @@ export default function ReminderImages({ reminder, editable = false, maxImages =
   const { showConfirm } = useDialog()
   const images = Array.isArray(reminder?.images) ? reminder.images : []
   const room = maxImages - images.length
-  const [busy, setBusy] = useState(null)              // null | { phase: 'prep' | 'upload', pct }
+  const [busy, setBusy] = useState(null)              // null | { phase: 'prep' | 'check' | 'upload', pct }
   const [problemText, setProblemText] = useState(null)
+  const [infoText, setInfoText] = useState(null)
   const [kept, setKept] = useState(null)
   const [deletingId, setDeletingId] = useState(null)
   const [drag, setDrag] = useState(false)
@@ -124,7 +148,7 @@ export default function ReminderImages({ reminder, editable = false, maxImages =
     return () => { alive.current = false }
   }, [])
 
-  const send = useCallback(async (prepared) => {
+  const send = useCallback(async (prepared, known = imagesRef.current.map((x) => x.id)) => {
     const id = reminder?.id
     if (id == null) return false
     setBusy({ phase: 'upload', pct: 0 })
@@ -151,7 +175,9 @@ export default function ReminderImages({ reminder, editable = false, maxImages =
       return true
     }
     setProblemText(uploadFailureText(res, t, maxImages))
-    setKept(uploadRetryable(res) ? prepared : null)
+    // Tutulan dosya ilk denemenin bildiği görsel kimlikleriyle saklanır: yeniden denemeden önce sunucu listesi bununla
+    // karşılaştırılır (belirsiz yükleme kaydolduysa ikinci kez yüklenmez)
+    setKept(uploadRetryable(res) ? { file: prepared, known, unsure: isUnsureResult(res) } : null)
     return false
   }, [reminder?.id, t, maxImages])
 
@@ -161,6 +187,7 @@ export default function ReminderImages({ reminder, editable = false, maxImages =
     if (imagesRef.current.length >= maxImages) { setProblemText(t('rm.img.errLimit', maxImages)); return }
     busyRef.current = true
     setProblemText(null)
+    setInfoText(null)
     setKept(null)
     setBusy({ phase: 'prep', pct: 0 })
     try {
@@ -177,11 +204,36 @@ export default function ReminderImages({ reminder, editable = false, maxImages =
     }
   }, [lang, send, t, maxImages])
 
+  /**
+   * "Yeniden dene" (2026-12-24): önceki deneme sonucu bilinmiyorsa (zaman aşımı / ağ / 502–504) önce kayıt YENİDEN OKUNUR —
+   * görsel aslında kaydolmuşsa (aynı ad + boyutta yeni görsel) listeye alınır, ikinci kez yüklenmez. Okuma başarısızsa
+   * yükleme denenir (sunucu çift görseli reddetmez; kullanıcı fazlasını silebilir).
+   */
   async function retryKept() {
     if (!kept || busyRef.current) return
     busyRef.current = true
     setProblemText(null)
-    try { await send(kept) } finally {
+    setInfoText(null)
+    try {
+      if (kept.unsure && reminder?.id != null) {
+        setBusy({ phase: 'check', pct: 0 })
+        let chk
+        try { chk = await api.reminders.get(reminder.id) } catch { chk = null }
+        if (!alive.current) return
+        const own = chk?.success ? findOwnUpload(chk.data?.images, kept.known, kept.file) : null
+        if (own) {
+          if (!imagesRef.current.some((x) => x.id === own.id)) {
+            const next = [...imagesRef.current, own]
+            imagesRef.current = next
+            onChangeRef.current(next)
+          }
+          setKept(null)
+          setInfoText(t('rm.img.retryLanded'))
+          return
+        }
+      }
+      await send(kept.file, kept.known)
+    } finally {
       busyRef.current = false
       if (alive.current) setBusy(null)
     }
@@ -274,7 +326,7 @@ export default function ReminderImages({ reminder, editable = false, maxImages =
                 <Button type="button" size="sm" variant={images.length ? 'outline' : 'default'} disabled={!!busy}
                   className={SLOT_ACTION_CLASS} data-slot="rm-image-add" onClick={() => inputRef.current?.click()}>
                   {busy ? <RefreshCw aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <Upload aria-hidden="true" />}
-                  {busy ? (busy.phase === 'prep' ? t('rm.img.preparing') : t('rm.img.uploadingPct', busy.pct)) : t('rm.img.add')}
+                  {busy ? (busy.phase === 'prep' ? t('rm.img.preparing') : busy.phase === 'check' ? t('rm.img.checking') : t('rm.img.uploadingPct', busy.pct)) : t('rm.img.add')}
                 </Button>
                 {cap.snipButton}
                 {cap.pasteButton}
@@ -289,6 +341,9 @@ export default function ReminderImages({ reminder, editable = false, maxImages =
           <p className="text-xs text-muted-foreground" data-slot="rm-image-full">{t('rm.img.full')}</p>
         )}
         {cap.notes}
+        {infoText && !problemText && (
+          <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]" role="status" data-slot="rm-image-info">{infoText}</p>
+        )}
         {problemText && (
           <div className="flex min-w-0 flex-col gap-2" data-slot="rm-image-problem">
             <p className="text-sm text-destructive [overflow-wrap:anywhere]" role="alert">{problemText}</p>
