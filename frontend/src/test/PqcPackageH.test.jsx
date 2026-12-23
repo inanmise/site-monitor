@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { lazy } from 'react'
 import { render, screen, waitFor, fireEvent, within } from './test-utils.jsx'
-import { pqcOverview, pqcSeries } from '../../e2e/support/pqcMocks.js'
+import { pqcOverview, pqcSeries, pqcSimResult } from '../../e2e/support/pqcMocks.js'
 import PqcPage from '../components/pqc/PqcPage.jsx'
 import PqcSimulateCard from '../components/pqc/PqcSimulateCard.jsx'
 import PqcVendorsView from '../components/pqc/vendors/PqcVendorsView.jsx'
@@ -110,6 +110,38 @@ describe('PqcSimulateCard — seçim uzlaştırma', () => {
     fireEvent.click(document.querySelector('[data-slot="pqp-sim-run"]'))
     await waitFor(() => expect(api.pqc.simulate).toHaveBeenCalled())
     expect(api.pqc.simulate.mock.calls[0][0]).toMatchObject({ scope: 'mine', ca: 'CN=Yeni CA' })
+  })
+
+  it('uzlaştırma seçimi değiştirirse eski sonuç temizlenir (etiketsiz kalmaz); seçim aynıysa sonuç durur', async () => {
+    const d1 = pqcOverview()
+    api.pqc.simulate.mockResolvedValue({ success: true, data: pqcSimResult() })
+    const { rerender } = render(<PqcSimulateCard data={d1} scope="mine" lang="en" />)
+    fireEvent.click(document.querySelector('[data-slot="pqp-sim-run"]'))
+    await waitFor(() => expect(document.querySelector('[data-slot="pqp-sim"]')).toHaveAttribute('data-state', 'ok'))
+    expect(document.querySelector('[data-slot="pqp-sim-result"]')).not.toBeNull()
+    // aynı CA'lar yeni nesnede: seçim değişmez → sonuç kalır
+    rerender(<PqcSimulateCard data={{ ...d1, by_ca: [...d1.by_ca] }} scope="mine" lang="en" />)
+    expect(document.querySelector('[data-slot="pqp-sim-result"]')).not.toBeNull()
+    // seçili CA yeni listede yok → seçim düşer, sonuç temizlenir
+    rerender(<PqcSimulateCard data={{ ...d1, by_ca: [{ name: 'CN=Yeni CA', count: 4 }] }} scope="mine" lang="en" />)
+    expect(document.querySelector('[data-slot="pqp-sim"]')).toHaveAttribute('data-state', 'idle')
+    expect(document.querySelector('[data-slot="pqp-sim-result"]')).toBeNull()
+  })
+
+  it('süren istek uzlaştırmadan sonra dönerse yanıtı yok sayılır', async () => {
+    const d1 = pqcOverview()
+    let resolve
+    api.pqc.simulate.mockImplementation(() => new Promise((r) => { resolve = r }))
+    const { rerender } = render(<PqcSimulateCard data={d1} scope="mine" lang="en" />)
+    fireEvent.click(document.querySelector('[data-slot="pqp-sim-run"]'))
+    await waitFor(() => expect(api.pqc.simulate).toHaveBeenCalledTimes(1))
+    expect(document.querySelector('[data-slot="pqp-sim"]')).toHaveAttribute('data-state', 'running')
+    rerender(<PqcSimulateCard data={{ ...d1, by_ca: [{ name: 'CN=Yeni CA', count: 4 }] }} scope="mine" lang="en" />)
+    expect(document.querySelector('[data-slot="pqp-sim"]')).toHaveAttribute('data-state', 'idle')
+    resolve({ success: true, data: pqcSimResult() })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(document.querySelector('[data-slot="pqp-sim"]')).toHaveAttribute('data-state', 'idle')
+    expect(document.querySelector('[data-slot="pqp-sim-result"]')).toBeNull()
   })
 })
 

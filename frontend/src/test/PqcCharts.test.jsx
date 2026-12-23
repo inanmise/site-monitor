@@ -110,6 +110,45 @@ describe('PaceCard', () => {
     expect(document.querySelector('[data-slot="pqp-pace"]')).toHaveAttribute('data-state', 'passed')
     expect(document.querySelector('[data-slot="pqp-pace-passed"]')).not.toBeNull()
   })
+  it('"şimdi" canlı sayıdır; kritik 0 + ölçülemeyen > 0 nötr (asla yeşil değil), ikisi de 0 → bitti', () => {
+    const stat = (k) => document.querySelector(`[data-slot="pqp-pace-stat"][data-key="${k}"] dd`).textContent
+    const card = () => document.querySelector('[data-slot="pqp-pace"]')
+    const badge = () => document.querySelector('[data-slot="pqp-pace-badge"]')
+    const verdict = () => document.querySelector('[data-slot="pqp-pace-verdict"]').textContent
+    const { rerender } = render(<PaceCard shared={{ state: 'ok', data: onTrackSeries() }} lang="en" live={{ critical: 0, unknown: 4 }} />)
+    expect(card()).toHaveAttribute('data-verdict', 'zero_unknown')
+    expect(stat('now')).toBe('0')
+    expect(badge()).toHaveTextContent('No critical seen, some unmeasured')
+    expect(badge().className).not.toMatch(/success/)
+    expect(verdict()).toMatch(/4 records could not be measured/)
+    rerender(<PaceCard shared={{ state: 'ok', data: onTrackSeries() }} lang="en" live={{ critical: 0, unknown: 1 }} />)
+    expect(verdict()).toMatch(/1 record could not be measured/)
+    rerender(<PaceCard shared={{ state: 'ok', data: onTrackSeries() }} lang="en" live={{ critical: 0, unknown: null }} />)
+    expect(card()).toHaveAttribute('data-verdict', 'zero_unknown')
+    expect(verdict()).toMatch(/could not be read/)
+    rerender(<PaceCard shared={{ state: 'ok', data: onTrackSeries() }} lang="en" live={{ critical: 0, unknown: 0 }} />)
+    expect(card()).toHaveAttribute('data-verdict', 'done')
+    expect(badge()).toHaveTextContent('No critical left')
+    // canlı sayı son görüntüyü (70) ezer; gereken hız bugünden ve canlı sayıdan
+    rerender(<PaceCard shared={{ state: 'ok', data: onTrackSeries() }} lang="en" live={{ critical: 35, unknown: 0 }} />)
+    expect(card()).toHaveAttribute('data-verdict', 'on_track')
+    expect(stat('now')).toBe('35')
+    expect(document.querySelector('[data-slot="pqp-pace-stale"]')).toBeNull()
+  })
+
+  it('son görüntü dünden eskiyse not: canlıyken "şimdi canlı", canlı yokken "görüntünün sayısı"', () => {
+    const s = onTrackSeries()
+    const old = { ...s, points: s.points.slice(0, 24) }   // son görüntü 2026-12-30, bugün 2027-01-04
+    const { rerender } = render(<PaceCard shared={{ state: 'ok', data: old }} lang="en" live={{ critical: 60, unknown: 0 }} />)
+    const note = () => document.querySelector('[data-slot="pqp-pace-stale"]')
+    expect(note()).toHaveAttribute('data-live', 'true')
+    expect(note().textContent).toMatch(/30 Dec 2026/)
+    expect(note().textContent).toMatch(/is live/)
+    expect(document.querySelector('[data-slot="pqp-pace-stat"][data-key="now"] dd').textContent).toBe('60')
+    rerender(<PaceCard shared={{ state: 'ok', data: old }} lang="en" />)
+    expect(note()).toHaveAttribute('data-live', 'false')
+    expect(note().textContent).toMatch(/today's state may differ/)
+  })
 })
 
 describe('ReasonImpactCard', () => {
@@ -151,6 +190,20 @@ describe('PriorityBubbleCard', () => {
     expect(within(table).getByText('a.example')).toBeInTheDocument()
     expect(within(table).queryByText('c.example')).toBeNull()
   })
+
+  it('ekran okuyucu tablosu önceliğe göre ilk 20 kaydı listeler, başlık "ilk 20 / N" der', () => {
+    const top = Array.from({ length: 25 }, (_, i) => ({
+      domain: `d${String(i).padStart(2, '0')}.example`, port: 443, days_remaining: 10 + i, priority: 30 + i, tier: 2,
+      hndl: false, level: 'RISK',
+    }))
+    render(<PriorityBubbleCard data={pqcOverview({ top_by_priority: top })} lang="en" />)
+    const table = document.querySelector('[data-slot="pqp-bubbles-table"]')
+    expect(table.textContent).toMatch(/first 20 of 25 by priority/)
+    const rows = within(table).getAllByRole('row').slice(1)
+    expect(rows).toHaveLength(20)
+    expect(rows[0].textContent).toMatch(/d24\.example/)   // en yüksek öncelik ilk
+    expect(within(table).queryByText('d04.example')).toBeNull()   // en düşük 5 dışarıda
+  })
 })
 
 describe('TeamScoreTrendCard', () => {
@@ -165,6 +218,18 @@ describe('TeamScoreTrendCard', () => {
     expect(within(table).getAllByText('—').length).toBeGreaterThan(0)   // puansız gün boş, 0 değil
     fireEvent.click(screen.getByRole('button', { name: '90 days' }))
     await waitFor(() => expect(api.pqc.teamScores).toHaveBeenLastCalledWith({ scope: 'mine', days: 90 }, expect.anything()))
+  })
+
+  it('okunamadı → "Tekrar dene" yeniden okur (sayfa yenileme istenmez)', async () => {
+    api.pqc.teamScores.mockResolvedValueOnce({ success: false, status: 500 })
+      .mockResolvedValueOnce({ success: true, data: teamScoresData() })
+    render(<TeamScoreTrendCard scope="mine" lang="en" />)
+    await waitFor(() => expect(document.querySelector('[data-slot="pqp-team-scores"]')).toHaveAttribute('data-state', 'failed'))
+    const failed = document.querySelector('[data-slot="pqp-team-scores-failed"]')
+    expect(failed.textContent).not.toMatch(/refresh|reload/i)
+    fireEvent.click(document.querySelector('[data-slot="pqp-team-scores-retry"]'))
+    await waitFor(() => expect(document.querySelector('[data-slot="pqp-team-scores"]')).toHaveAttribute('data-state', 'ok'))
+    expect(api.pqc.teamScores).toHaveBeenCalledTimes(2)
   })
 
   it.each([[404, 'unsupported'], [405, 'unsupported'], [500, 'failed']])('HTTP %s → %s', async (status, state) => {

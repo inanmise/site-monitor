@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   dayIndex, dayOfIndex, theilSenSlope, paceModel, tileTrends, weekDeltaTone, sparkPaths, reasonImpactRows,
   bubblePoints, heatmapRows, heatIntensity, teamScoreLines, isLonePoint, PACE_MIN_DAYS, TILE_LEVELS, TIER_SIZE, TIER_SIZE_NONE,
-  HEATMAP_MAX_TEAMS, TEAM_LINE_COLORS,
+  HEATMAP_MAX_TEAMS, TEAM_LINE_COLORS, TEAM_LINE_DASHES,
 } from '../components/pqc/charts/pqcChartsModel.js'
 
 /**
@@ -86,11 +86,58 @@ describe('paceModel', () => {
     expect(up.actualWeekly).toBeLessThan(0)
   })
 
-  it('kritik yok → tamam; kural günü geçti → passed', () => {
-    const done = paceModel(series('2026-12-07', [...Array(20).fill(5), ...Array(9).fill(0)], { today: '2027-01-04' }))
+  it('kritik yok → tamam yalnız ölçülemeyen de yokken; ölçülemeyen var / sayısı bilinmiyor → nötr; kural günü geçti → passed', () => {
+    const vals = [...Array(20).fill(5), ...Array(9).fill(0)]
+    const done = paceModel(series('2026-12-07', vals, { today: '2027-01-04', extra: { UNKNOWN: 0 } }))
     expect(done.verdict).toBe('done')
+    const withUnknown = paceModel(series('2026-12-07', vals, { today: '2027-01-04', extra: { UNKNOWN: 40 } }))
+    expect(withUnknown.verdict).toBe('zero_unknown')
+    expect(withUnknown.unknownCount).toBe(40)
+    const noField = paceModel(series('2026-12-07', vals, { today: '2027-01-04' }))
+    expect(noField.verdict).toBe('zero_unknown')
+    expect(noField.unknownCount).toBeNull()
     const passed = paceModel(series('2027-03-01', Array(20).fill(3)))
     expect(passed.state).toBe('passed')
+  })
+
+  it('canlı sayı: "şimdi" canlıdır; görüntüde 0 olsa da canlı kritik 3 ise tamam değil (gün içi artış)', () => {
+    const vals = Array(29).fill(0)
+    const s = series('2026-12-07', vals, { today: '2027-01-04', extra: { UNKNOWN: 0 } })
+    const m = paceModel(s, { live: { critical: 3, unknown: 0 } })
+    expect(m.live).toBe(true)
+    expect(m.current).toBe(3)
+    expect(m.verdict).toBe('behind')                    // düz geçmiş, 3 kritik → yetişmez; asla "Kritik yok"
+    expect(m.rows.find((r) => r.x === m.todayX).actual).toBe(3)   // bugünün noktası canlı sayı
+    const done = paceModel(s, { live: { critical: 0, unknown: 0 } })
+    expect(done.verdict).toBe('done')
+    const unk = paceModel(s, { live: { critical: 0, unknown: 40 } })
+    expect(unk.verdict).toBe('zero_unknown')            // 40 ölçülemeyen varken yeşil "Kritik yok" yok
+    const unkNa = paceModel(s, { live: { critical: 0 } })
+    expect(unkNa.verdict).toBe('zero_unknown')
+    expect(unkNa.unknownCount).toBeNull()
+  })
+
+  it('gereken çizgi, haftalık gereken ve izdüşüm bugünden ve canlı sayıdan başlar; eski görüntü notu', () => {
+    // Görüntüler 2026-12-07 … 2026-12-30 (günde 1 azalış), iş durdu; bugün 2027-01-04, canlı 60
+    const vals = Array.from({ length: 24 }, (_, i) => 98 - i)
+    const s = series('2026-12-07', vals, { today: '2027-01-04' })
+    const m = paceModel(s, { live: { critical: 60, unknown: 0 } })
+    expect(m.todayX).toBe(dayIndex('2027-01-04'))
+    expect(m.lastX).toBe(dayIndex('2026-12-30'))
+    expect(m.stale).toBe(true)
+    expect(m.lastDay).toBe('2026-12-30')
+    expect(m.daysLeft).toBe(70)
+    expect(m.requiredWeekly).toBe(6)                    // 60 / 10 hafta — canlı sayı ve bugün
+    const today = m.rows.find((r) => r.x === m.todayX)
+    expect(today).toMatchObject({ actual: 60, required: 60, projection: 60 })
+    expect(m.rows.find((r) => r.x === m.lastX).required).toBeUndefined()
+    // eski görüntü ile bugün arası köprülenmez (boşluk günü null)
+    expect(m.rows.find((r) => r.x === m.lastX + 1)).toEqual({ x: m.lastX + 1, actual: null })
+    expect(m.zeroDay).toBe('2027-03-05')                // bugün + 60 gün (günde 1)
+    // taze: dünün görüntüsü eski sayılmaz
+    const fresh = paceModel(series('2026-12-07', Array.from({ length: 28 }, (_, i) => 98 - i), { today: '2027-01-04' }),
+      { live: { critical: 70, unknown: 0 } })
+    expect(fresh.stale).toBe(false)
   })
 
   it('pencerede iki nokta yoksa hız ölçülemez → bilinmiyor (asla yetişir değil)', () => {
@@ -125,6 +172,31 @@ describe('paceModel', () => {
 })
 
 describe('tileTrends / weekDeltaTone', () => {
+  it('canlı sayıyla: kıvılcımın son noktası canlı, değişim = canlı − TAM 7 gün önceki görüntü; o gün yoksa fark yok', () => {
+    const extra = { RISK: 4, PARTIAL: 2, READY: 30, UNKNOWN: 1, NOT_APPLICABLE: 0 }
+    const s = series('2026-12-01', Array.from({ length: 31 }, (_, i) => 40 - i), { extra })   // son gün 2026-12-31 = bugün
+    const tt = tileTrends(s, { live: { CRITICAL: 2, RISK: 4, PARTIAL: 2, READY: 33, UNKNOWN: 1, NOT_APPLICABLE: 0 } })
+    expect(tt.CRITICAL.spark[29]).toBe(2)
+    expect(tt.CRITICAL.weekDelta).toBe(2 - 17)          // 7 gün önce (2026-12-24) görüntüde 17
+    expect(tt.READY.weekDelta).toBe(3)
+    // 7 gün önceki gün görüntüsüz → yakın günle tahmin edilmez, fark gösterilmez
+    const holes = Array.from({ length: 31 }, (_, i) => (i === 23 ? null : 40 - i))
+    const th = tileTrends(series('2026-12-01', holes, { extra }), { live: { CRITICAL: 2 } })
+    expect(th.CRITICAL.weekDelta).toBeNull()
+  })
+
+  it('eski görüntü: canlı sayı yoksa fark gösterilmez; kıvılcım bugüne kadar uzar ve sondaki boşluk görünür', () => {
+    const s = series('2026-12-01', Array.from({ length: 20 }, (_, i) => 40 - i), { today: '2026-12-31' })   // son görüntü 12-20
+    const tt = tileTrends(s)
+    expect(tt.CRITICAL.weekDelta).toBeNull()
+    expect(tt.CRITICAL.spark).toHaveLength(30)
+    expect(tt.CRITICAL.spark.slice(-11).every((v) => v == null)).toBe(true)
+    // canlı sayıyla: 7 gün önce (12-24) görüntü yok → fark yine yok, ama kıvılcımın son noktası canlı
+    const tl = tileTrends(s, { live: { CRITICAL: 5 } })
+    expect(tl.CRITICAL.weekDelta).toBeNull()
+    expect(tl.CRITICAL.spark[29]).toBe(5)
+  })
+
   it('30 günlük kıvılcım (eksik gün null), haftalık değişim 7 gün önceye göre; 7 gün önce yoksa null', () => {
     const extra = { RISK: 4, PARTIAL: 2, READY: 30, UNKNOWN: 1, NOT_APPLICABLE: 0 }
     const s = series('2026-12-01', Array.from({ length: 31 }, (_, i) => 40 - i), { extra })
@@ -143,7 +215,8 @@ describe('tileTrends / weekDeltaTone', () => {
   it('ton yalnız yön belliyse: kritik / riskli / kısmi azalması, hazır artması iyi; bilinmeyen / uygulanmaz nötr', () => {
     expect(weekDeltaTone('CRITICAL', -3)).toBe('good')
     expect(weekDeltaTone('RISK', 2)).toBe('bad')
-    expect(weekDeltaTone('PARTIAL', -1)).toBe('good')
+    expect(weekDeltaTone('PARTIAL', -1)).toBe('neutral')   // kısmi azalması riskliye düşmek de olabilir: yönsüz
+    expect(weekDeltaTone('PARTIAL', 4)).toBe('neutral')
     expect(weekDeltaTone('READY', 5)).toBe('good')
     expect(weekDeltaTone('READY', -5)).toBe('bad')
     expect(weekDeltaTone('UNKNOWN', -5)).toBe('neutral')
@@ -232,7 +305,7 @@ describe('heatmapRows / heatIntensity', () => {
 })
 
 describe('teamScoreLines', () => {
-  it('birleşik gün satırları; puanı olmayan gün null; renk durum dışı, 5.+ takım kesikli', () => {
+  it('birleşik gün satırları; puanı olmayan gün null; renk durum dışı, her takım ayrı {renk, desen} çifti', () => {
     expect(teamScoreLines({})).toBeNull()
     const teams = Array.from({ length: 6 }, (_, i) => ({ team_id: i + 1, team_name: `Takım ${i + 1}`, points: [
       { day: '2026-12-01', score: i === 0 ? 50 : null }, { day: '2026-12-02', score: 60 + i },
@@ -244,11 +317,30 @@ describe('teamScoreLines', () => {
     expect(l.rows[1].t5).toBe(65)
     expect(l.lines[0].color).toBe(TEAM_LINE_COLORS[0])
     expect(l.lines.every((x) => !/chart-[234]/.test(x.color))).toBe(true)
-    expect(l.lines[3].dash).toBe(false)
-    expect(l.lines[4].dash).toBe(true)
+    expect(l.lines[0].dash).toBeNull()
+    expect(l.lines[2].dash).toBe('6 3')                 // 1. ile 3. takım aynı tonu paylaşır → desenle de ayrılır
+    expect(l.lines[4].dash).toBe('2 3')
     expect(l.anyScore).toBe(true)
     expect(l.more).toBe(3)
     const none = teamScoreLines({ teams: [{ team_id: 1, team_name: 'X', points: [{ day: '2026-12-01', score: null }] }] })
     expect(none.anyScore).toBe(false)
+  })
+
+  it('ilk 8 takımın {renk, desen} çiftleri birbirinden farklı; aynı tonlu takımlar desenle ayrılır', () => {
+    const teams = Array.from({ length: 8 }, (_, i) => ({ team_id: i + 1, team_name: `T${i}`, points: [{ day: '2026-12-01', score: 50 }] }))
+    const l = teamScoreLines({ teams })
+    const pairs = l.lines.map((x) => `${x.color}|${x.dash}`)
+    expect(new Set(pairs).size).toBe(8)
+    expect(TEAM_LINE_DASHES).toHaveLength(8)
+    for (let i = 0; i < 8; i++) {
+      for (let j = i + 1; j < 8; j++) {
+        if (l.lines[i].color === l.lines[j].color) expect(l.lines[i].dash).not.toBe(l.lines[j].dash)
+      }
+    }
+    // aynı ton ailesi (karışım dahil): 1. (chart-1) ile 3. (chart-1 karışımı) takımın deseni farklı
+    expect(l.lines[0].color).toContain('chart-1')
+    expect(l.lines[2].color).toContain('chart-1')
+    expect(l.lines[0].dash).not.toBe(l.lines[2].dash)
+    expect(l.lines.every((x) => !/chart-[234]/.test(x.color))).toBe(true)
   })
 })

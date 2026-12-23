@@ -197,7 +197,7 @@ export default function PqcVendorsView({ switcher = null }) {
           </div>
         </div>
         <p className="m-0 text-sm text-muted-foreground" aria-live="polite" data-slot="pqv-count">
-          {t('pqv.count', shown.length, items.length)}
+          {data.truncated === true ? t('pqv.countTruncated', shown.length, items.length) : t('pqv.count', shown.length, items.length)}
         </p>
       </div>
       {items.length === 0 ? (
@@ -236,7 +236,9 @@ function Tiles({ counts, filter, onFilter, t }) {
           className={cn('h-auto min-h-16 flex-col items-start justify-start gap-1 whitespace-normal p-3 text-start', x.tone,
             filter === x.key && 'ring-2 ring-ring')}>
           <span className="text-xs font-normal [overflow-wrap:anywhere]">{x.label}</span>
-          <span className="text-2xl font-semibold tabular-nums">{x.value}</span>
+          <span className="text-2xl font-semibold tabular-nums" data-at-least={counts.atLeast ? 'true' : undefined}>
+            {counts.atLeast ? t('pqv.tile.atLeast', x.value) : x.value}
+          </span>
         </Button>
       ))}
     </div>

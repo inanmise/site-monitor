@@ -89,6 +89,10 @@ for (const vp of VIEWPORTS) {
       await expect(scores.locator('[data-slot="pqp-team-scores-chart"] .recharts-line')).toHaveCount(3)
       // Boşluktan önce tek başına kalan ilk gün görünür nokta olarak çizilir (çizgi parçası yok)
       await expect(scores.locator('[data-slot="pqp-lone-dot"]')).toHaveCount(1)
+      // Lejantta her takımın kendi çizgi örneği (renk + kesik): üçüncü takım kesikli — ilk takımla karışmaz
+      const legend = scores.locator('[data-slot="pqp-team-legend-line"]')
+      await expect(legend).toHaveCount(3)
+      expect(await legend.evaluateAll((els) => els.map((e) => e.getAttribute('data-dash')))).toEqual(['solid', 'solid', '6 3'])
       expect(calls[0]).toEqual({ days: '30' })   // kendi kapsam: scope gönderilmez (seri ucuyla aynı)
 
       await noPageOverflow(page)
@@ -156,6 +160,21 @@ test.describe('kuantum grafikleri — eski sunucu ve okunamayan seri (1280)', ()
     await pace.locator('[data-slot="pqp-pace-retry"]').click()
     await expect(pace).toHaveAttribute('data-state', 'ok')
     await noPageOverflow(page)
+  })
+
+  test('takım puanı okunamaz → "Tekrar dene" kartı yerinde yeniden okur', async ({ page }) => {
+    test.setTimeout(90_000)
+    await mockApi(page)
+    await mockPqc(page, { data: pqcOverviewH() })
+    await mockPqcH(page, { status: 500 })
+    await page.goto('/?tab=quantum')
+    const scores = page.locator('[data-slot="pqp-team-scores"]')
+    await expect(scores).toHaveAttribute('data-state', 'failed', { timeout: 20_000 })
+    await expect(scores.locator('[data-slot="pqp-team-scores-failed"]')).not.toContainText('refresh')
+    await mockPqcH(page)   // sonradan kaydedilen yol önce eşleşir
+    await scores.locator('[data-slot="pqp-team-scores-retry"]').click()
+    await expect(scores).toHaveAttribute('data-state', 'ok')
+    await expect(scores.locator('[data-slot="pqp-team-scores-chart"] .recharts-line')).toHaveCount(3)
   })
 
   test('azalan seri: yetişir rozeti, haftalık değişim çubukları çizilir', async ({ page }) => {

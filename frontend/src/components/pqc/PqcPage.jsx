@@ -238,7 +238,11 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
   // Paket H: tek sayfa düzeyi seri okuması (90 gün) — hız kartı, kutucuk kıvılcımları ve eğilim kartının 90 günlük görünümü
   // paylaşır; ilk özet gelmeden okunmaz, kapsam değişince yenilenir (eski yanıt düşer).
   const shared = useSeriesRead(dataScope ?? 'mine', TREND_SHARED_DAYS, dataScope != null)
-  const trends = useMemo(() => (shared.state === 'ok' ? tileTrends(shared.data) : null), [shared.state, shared.data])
+  // Canlı sayılar (özet): kutucuk farkı ve hız kartının "şimdi"si günde bir yazılan görüntüden değil bundan gelir
+  const liveLevels = data?.levels
+  const trends = useMemo(() => (shared.state === 'ok' ? tileTrends(shared.data, { live: liveLevels }) : null),
+    [shared.state, shared.data, liveLevels])
+  const paceLive = useMemo(() => (liveLevels ? { critical: liveLevels.CRITICAL, unknown: liveLevels.UNKNOWN } : null), [liveLevels])
   const goLevel = useCallback((level) => navigateTo('all', allLink({ level, scope: shownScope })), [shownScope])
 
   const viewData = useMemo(() => {
@@ -329,7 +333,7 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
         <StatusBlock tone="neutral" icon={Atom} title={t('pqp.emptyTitle')} description={t('pqp.emptyBody')} />
       ) : (
         <>
-          <MemoPaceCard shared={shared} lang={lang} />
+          <MemoPaceCard shared={shared} lang={lang} live={paceLive} />
           <div className="grid min-w-0 gap-4 @3xl/pqp:grid-cols-2">
             <MemoTrendCard scope={shownScope} lang={lang} shared={shared} />
             <MemoExpiryCard data={data} lang={lang} />
