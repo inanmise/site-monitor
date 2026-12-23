@@ -493,9 +493,35 @@ public class OnCallRoutineShareSender {
     private List<RecipientRow> claimDigestRows(Long problemId, Long userId, String nowTs, String at) {
         List<Long> ids = shares.dueDigestIds(problemId, userId, nowTs, MAX_GROUP);
         if (ids.isEmpty()) return List.of();
+        Instant nowI = parseTs(nowTs);
+        if (nowI != null && problemId != null) {
+            String recent = OnCallRoutineStore.ts(nowI.minus(OnCallRoutineCodes.REPLY_MAIL_GAP));
+            // Aynı kişi × sorun için ana gönderimi süren canlı bir yanıt varsa özet onu bekler — ikisi tek postaya girer
+            // (inceleme #9). Bekleme sınırlı: o satır saniyeler içinde DONE olur ya da 10 dk sonra canlı sayılmaz.
+            if (shares.pendingReplySibling(problemId, userId, recent)) return List.of();
+            // Son 10 dakikada bu kişiye bu sorun için yanıt postası gittiyse özet son posta + 10 dk'ya kayar
+            String last = shares.lastReplyMailAt(problemId, userId, recent);
+            Instant lastI = parseTs(last);
+            if (lastI != null) {
+                Instant next = lastI.plus(OnCallRoutineCodes.REPLY_MAIL_GAP);
+                if (nowI.isBefore(next)) {
+                    shares.postponeDigestIds(ids, OnCallRoutineStore.ts(next));
+                    return List.of();
+                }
+            }
+        }
         int n = shares.claimDigestIds(ids, at);
         if (n <= 0) return List.of();
         return n == ids.size() ? shares.recipientsByIds(ids) : shares.claimedDigestRows(ids, at);
+    }
+
+    static Instant parseTs(String ts) {
+        if (ts == null) return null;
+        try {
+            return Instant.parse(ts.endsWith("Z") ? ts : ts + "Z");
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     boolean sendDigest(Long problemId, Long userId, String nowTs) {

@@ -152,7 +152,17 @@ public class OnCallRoutineProblemSla {
 
     /** Tur: verilen (etkin rutinli) takımların süre ihlallerini bildirir; gönderilen bildirim sayısını döner. Fırlatmaz. */
     public int run(List<TeamCtx> ctxs, Instant now, BooleanSupplier stop) {
+        return run(ctxs, now, stop, new int[] {SEND_MAX});
+    }
+
+    /**
+     * {@link #run} — turun ORTAK gönderim bütçesiyle (inceleme 2026-12-24: iş takımları sayfa sayfa işler; tur başına en çok
+     * {@link #SEND_MAX} deneme sınırı sayfalar arasında korunur). Bu çağrının denediği gönderim sayısı bütçeden düşülür.
+     */
+    public int run(List<TeamCtx> ctxs, Instant now, BooleanSupplier stop, int[] sendBudget) {
         if (ctxs == null || ctxs.isEmpty()) return 0;
+        int cap = sendBudget == null || sendBudget.length == 0 ? SEND_MAX : Math.min(SEND_MAX, sendBudget[0]);
+        if (cap <= 0) return 0;
         Map<Long, TeamCtx> byTeam = new HashMap<>();
         Map<Long, String> since = new HashMap<>();
         for (TeamCtx c : ctxs) {
@@ -184,7 +194,8 @@ public class OnCallRoutineProblemSla {
                 log.info("Nöbet rutini çözüm süresi bildirimi sistem bakımı nedeniyle bekletildi ({} aday)", open.size());
                 return 0;
             }
-            if (open.size() > SEND_MAX) open = new ArrayList<>(open.subList(0, SEND_MAX));
+            if (open.size() > cap) open = new ArrayList<>(open.subList(0, cap));
+            if (sendBudget != null && sendBudget.length > 0) sendBudget[0] -= open.size();
             LocalDate today = OnCallRoutineCalendar.localDate(now);
             Prepared prep = prepare(open, today);
             int sent = 0;

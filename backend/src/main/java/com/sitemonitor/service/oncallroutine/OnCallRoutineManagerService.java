@@ -4,7 +4,6 @@ import com.sitemonitor.service.oncallroutine.OnCallRoutineCompliance.Tally;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineReportStore.StatusCount;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineService.TeamCtx;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineService.TodaySummary;
-import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.TeamRow;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -117,13 +116,16 @@ public class OnCallRoutineManagerService {
         Instant at = svc.now();
         LocalDate today = svc.today();
         // 1) Takımlar: şablonu olan, etkin, silinmemiş, modülü açık (ada göre ilkleri)
+        // Yalnız kimlikler (inceleme 2026-12-24): şablon JSON'u okunmaz; etkin + silinmemiş süzgeci SQL'de. Tarama sınırı
+        // aşılırsa (bir fazla istenir) pano "kesildi" der; pasif takımlar ada göre kesmeden ÖNCE düşer (yer tüketmez).
+        int scanMax = OnCallRoutineReportCodes.MANAGER_MAX_TEAMS * 2;
+        List<Long> scanned = store.liveConfiguredTeamIds(null, scanMax + 1);
+        boolean scanCut = scanned.size() > scanMax;
         List<Long> ids = new ArrayList<>();
-        for (TeamRow r : store.configuredTeams(OnCallRoutineReportCodes.MANAGER_MAX_TEAMS * 2)) {
-            if (r == null || r.teamId() == null || r.deleted() || !r.enabled()) continue;
-            if (!OnCallRoutineVisibility.visible(r.teamId())) continue;
-            ids.add(r.teamId());
+        for (Long id : scanCut ? scanned.subList(0, scanMax) : scanned) {
+            if (id != null && OnCallRoutineVisibility.visible(id)) ids.add(id);
         }
-        OnCallRoutineService.CtxPage page = svc.ctxsByName(ids, OnCallRoutineReportCodes.MANAGER_MAX_TEAMS);
+        OnCallRoutineService.CtxPage page = svc.ctxsByName(ids, OnCallRoutineReportCodes.MANAGER_MAX_TEAMS, true);
         List<TeamCtx> ctxs = new ArrayList<>();
         for (TeamCtx c : page.ctxs()) if (c.teamActive()) ctxs.add(c);
         List<Long> teamIds = ctxs.stream().map(TeamCtx::teamId).toList();
@@ -205,7 +207,7 @@ public class OnCallRoutineManagerService {
             cards.add(new TeamCard(c.teamId(), c.teamName(), state, today, required, resolved, overdue, resp,
                     c.nonWorkdayReason(today), c.holidayName(today), pr, w == null ? null : w[0], w == null ? null : w[1], wk));
         }
-        return new Snapshot(startedMs, at, today, List.copyOf(cards), page.truncated(), todayFailed, problemsFailed,
+        return new Snapshot(startedMs, at, today, List.copyOf(cards), page.truncated() || scanCut, todayFailed, problemsFailed,
                 complianceFailed, trendFailed, weeks);
     }
 

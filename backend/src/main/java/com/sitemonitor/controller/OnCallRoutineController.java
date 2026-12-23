@@ -31,7 +31,6 @@ import com.sitemonitor.service.oncallroutine.OnCallRoutineStore;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.DayRow;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.ImageMeta;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.ProblemRow;
-import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.TeamRow;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineTemplate;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineVisibility;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineWire;
@@ -369,8 +368,12 @@ public class OnCallRoutineController {
         permissionService.require(session, R_READ, "view");
         boolean global = SessionScope.isGlobalViewer(session);
         Set<Long> ids = new LinkedHashSet<>();
+        boolean scanCut = false;
         if (global) {
-            for (TeamRow r : svc.store().configuredTeams(OVERVIEW_SCAN)) ids.add(r.teamId());
+            // Yalnız kimlikler (inceleme 2026-12-24): şablon JSON'u kimlik için okunmaz; kesilme bayrağı için bir fazla istenir
+            List<Long> scanned = svc.store().configuredTeamIds(OVERVIEW_SCAN + 1);
+            scanCut = scanned.size() > OVERVIEW_SCAN;
+            ids.addAll(scanCut ? scanned.subList(0, OVERVIEW_SCAN) : scanned);
             ids.addAll(SessionScope.memberTeamIds(session));
         } else {
             for (Long t : OnCallRoutineVisibility.ownTeamIds(session)) {
@@ -381,7 +384,7 @@ public class OnCallRoutineController {
         // Ada göre sıralayıp keser, sonra yalnız gösterilecek takımların şablonunu okur (genel görüntüleyicide ≤ 1000 aday)
         OnCallRoutineService.CtxPage page = svc.ctxsByName(ids, OVERVIEW_MAX);
         List<TeamCtx> ctxs = page.ctxs();
-        boolean truncated = page.truncated();
+        boolean truncated = page.truncated() || scanCut;
         Map<Long, TodaySummary> today = svc.todaySummaries(ctxs);
         Long me = userId(session);
         List<Map<String, Object>> rows = new ArrayList<>();

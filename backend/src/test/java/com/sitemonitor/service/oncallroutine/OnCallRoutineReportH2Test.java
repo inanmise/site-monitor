@@ -203,7 +203,12 @@ class OnCallRoutineReportH2Test {
     }
 
     OnCallRoutineMonthlyReportJob job(EmailNotificationService mail, NotificationLogRepository logs, Instant now) {
-        OnCallRoutineMonthlyReportJob j = new OnCallRoutineMonthlyReportJob(svc, rig.store, reports);
+        return job(mail, logs, now, reports);
+    }
+
+    OnCallRoutineMonthlyReportJob job(EmailNotificationService mail, NotificationLogRepository logs, Instant now,
+                                      OnCallRoutineReportStore store) {
+        OnCallRoutineMonthlyReportJob j = new OnCallRoutineMonthlyReportJob(svc, rig.store, store);
         j.email = mail;
         j.notificationLogs = logs;
         j.teams = rig.teams;
@@ -505,5 +510,99 @@ class OnCallRoutineReportH2Test {
         assertThat(reports.latestMonthly(TEAM).status()).isEqualTo("UNKNOWN");
         verify(logs, times(1)).save(any(NotificationLog.class));
         verify(mail, never()).sendHtml(any(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), anyList());
+    }
+
+    // ── inceleme 2026-12-24 #12 / #13 ─────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("aylık rapor #12: takım adı sahiplenmeden sonra değişse de yarıda kalan satır SAKLANAN konuyla izden kapanır")
+    void monthlyStaleUsesStoredSubject() {
+        fixture();
+        String subject = com.sitemonitor.service.mail.OnCallRoutineMonthlyMail.subject(rig.ctx().teamName(), "Kasım 2026");
+        Long id = reports.claimMonthly(TEAM, "2026-11", "SENDING", null, "2026-12-01T06:00:00", "pod-x", subject);
+        assertThat(id).isNotNull();
+        assertThat(reports.latestMonthly(TEAM).mailSubject()).isEqualTo(subject);
+        rig.teamRows.get(TEAM).setName("Yeniden Adlandırılmış Takım (Dijital Kanallar)");
+        NotificationLogRepository logs = mock(NotificationLogRepository.class);
+        NotificationLog trace = new NotificationLog();
+        trace.setEmailStatus("SENT");
+        when(logs.findTopByTriggerAndSubjectAndSentAtGreaterThanEqualOrderByIdDesc(anyString(),
+                org.mockito.ArgumentMatchers.eq(subject), anyString())).thenReturn(Optional.of(trace));
+        Instant later = Instant.parse("2026-12-01T07:00:00Z");
+        assertThat(job(mock(EmailNotificationService.class), logs, later).settleStale(later)).isEqualTo(1);
+        MonthlyRow r = reports.latestMonthly(TEAM);
+        assertThat(r.status()).isEqualTo("SENT");
+        verify(logs, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("aylık rapor #12: konu sahiplenmede saklanır; yeniden denemede yenilenir, eski satır (konusuz) güncel adla aranır")
+    void monthlySubjectStoredAtClaim() {
+        fixture();
+        rig.teamRows.get(TEAM).setManagerId(10L);
+        reports.saveSetting(TEAM, true, "Kişi A", "2026-11-26T06:30:00");
+        NotificationLogRepository logs = mock(NotificationLogRepository.class);
+        runAt(failingMail("FAILED: zaman aşımı"), logs, null, "2026-12-01T06:00:00Z");
+        String expected = com.sitemonitor.service.mail.OnCallRoutineMonthlyMail.subject(rig.ctx().teamName(), "Kasım 2026");
+        assertThat(reports.latestMonthly(TEAM).mailSubject()).isEqualTo(expected);
+        rig.teamRows.get(TEAM).setName("Yeni Ad");
+        runAt(failingMail("SENT"), logs, null, "2026-12-01T06:15:00Z");
+        MonthlyRow r = reports.latestMonthly(TEAM);
+        assertThat(r.status()).isEqualTo("SENT");
+        assertThat(r.mailSubject()).isEqualTo(com.sitemonitor.service.mail.OnCallRoutineMonthlyMail.subject("Yeni Ad", "Kasım 2026"));
+        // eski sürümün satırı (konusuz): bayat kapanışta güncel adla aranır
+        jdbc.update("DELETE FROM oncall_routine_monthly_reports");
+        reports.claimMonthly(TEAM, "2026-11", "SENDING", null, "2026-12-01T06:00:00", "eski-pod");
+        assertThat(reports.latestMonthly(TEAM).mailSubject()).isNull();
+        NotificationLogRepository logs2 = mock(NotificationLogRepository.class);
+        Instant later = Instant.parse("2026-12-01T07:00:00Z");
+        job(mock(EmailNotificationService.class), logs2, later).settleStale(later);
+        verify(logs2).findTopByTriggerAndSubjectAndSentAtGreaterThanEqualOrderByIdDesc(anyString(),
+                org.mockito.ArgumentMatchers.eq(com.sitemonitor.service.mail.OnCallRoutineMonthlyMail.subject("Yeni Ad", "Kasım 2026")),
+                anyString());
+    }
+
+    @Test
+    @DisplayName("aylık rapor #13: posta gitti ama ilk sonuç yazımı düştü → satır postanın GERÇEK sonucunu alır (SENT), ikinci iz yok")
+    void monthlySentButFirstFinishFailed() {
+        fixture();
+        rig.teamRows.get(TEAM).setManagerId(10L);
+        reports.saveSetting(TEAM, true, "Kişi A", "2026-11-26T06:30:00");
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        OnCallRoutineReportStore flaky = new OnCallRoutineReportStore(jdbc) {
+            @Override
+            public int finishMonthly(Long id, String claimedAt, String status, String reason, String recipientSource,
+                                     String recipients, String mailStatus, Double onTimePct, String at) {
+                if (calls.getAndIncrement() == 0) {
+                    throw new org.springframework.dao.TransientDataAccessResourceException("bağlantı koptu");
+                }
+                return super.finishMonthly(id, claimedAt, status, reason, recipientSource, recipients, mailStatus, onTimePct, at);
+            }
+        };
+        EmailNotificationService mail = failingMail("SENT");
+        NotificationLogRepository logs = mock(NotificationLogRepository.class);
+        Instant at = Instant.parse("2026-12-01T06:00:00Z");
+        rig.at(at);
+        OnCallRoutineMonthlyReportJob.Result res = job(mail, logs, at, flaky).run(at, () -> false);
+        assertThat(res.sent()).isEqualTo(1);
+        assertThat(calls.get()).isEqualTo(2);
+        MonthlyRow r = reports.latestMonthly(TEAM);
+        assertThat(r.status()).isEqualTo("SENT");
+        assertThat(r.reason()).isNull();
+        assertThat(r.mailStatus()).isEqualTo("SENT");
+        verify(mail, times(1)).sendHtml(any(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), anyList());
+        verify(logs, times(1)).save(any(NotificationLog.class));
+    }
+
+    @Test
+    @DisplayName("aylık rapor #11: açık takımlar kimlik anahtarıyla sayfalanır (sessiz 500 sınırı yok)")
+    void monthlyEnabledTeamsKeyset() {
+        for (long t = 100L; t < 106L; t++) reports.saveSetting(t, true, "Kişi A", "2026-11-26T06:30:00");
+        reports.saveSetting(103L, false, "Kişi A", "2026-11-26T06:30:00");
+        assertThat(reports.monthlyEnabledTeams(null, 2)).containsExactly(100L, 101L);
+        assertThat(reports.monthlyEnabledTeams(101L, 2)).containsExactly(102L, 104L);
+        assertThat(reports.monthlyEnabledTeams(104L, 2)).containsExactly(105L);
+        assertThat(reports.monthlyEnabledTeams(105L, 2)).isEmpty();
+        assertThat(reports.monthlyEnabledTeams(3)).containsExactly(100L, 101L, 102L);
     }
 }

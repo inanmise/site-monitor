@@ -202,6 +202,9 @@ class OnCallRoutineSharePostgresTest {
                 null, at);
     }
 
+    /** "Canlı" sınırı gelecekte: ana gönderimi süren her satır yarıda kalmış sayılır. */
+    private static final String FAR_FUTURE = "9999-01-01T00:00:00";
+
     private String col(String column, Long id) {
         return jdbc().queryForObject("SELECT " + column + " FROM oncall_routine_share_recipients WHERE id = ?", String.class, id);
     }
@@ -216,17 +219,21 @@ class OnCallRoutineSharePostgresTest {
         for (int i = 0; i < 3; i++) ids.add(recipientOf(OnCallRoutineCodes.SHARE_REPLY, problem, "WAIT", "2026-11-26T06:10:00"));
         jdbc().update("UPDATE oncall_routine_share_recipients SET state = 'DONE' WHERE team_id = ?", team);
         assertThat(shares().dueDigestIds(problem, 11L, "2026-11-26T07:00:00", 200)).containsExactlyElementsOf(ids);
-        assertThat(shares().waitingReplyDue(problem, 11L)).isEqualTo("2026-11-26T06:10:00");
+        assertThat(shares().waitingReplyDue(problem, 11L, FAR_FUTURE)).isEqualTo("2026-11-26T06:10:00");
         assertThat(shares().claimDigest(ids.get(0), "2026-11-26T07:00:00")).isEqualTo(1);
         assertThat(shares().claimDigestIds(ids, "2026-11-26T07:00:01")).isEqualTo(2);
         assertThat(shares().claimDigestIds(ids, "2026-11-26T07:00:02")).isZero();
         assertThat(shares().claimedDigestRows(ids, "2026-11-26T07:00:01")).extracting(OnCallRoutineShareStore.RecipientRow::id)
                 .containsExactlyElementsOf(ids.subList(1, 3));
-        assertThat(shares().waitingReplyDue(problem, 11L)).isNull();
+        assertThat(shares().waitingReplyDue(problem, 11L, FAR_FUTURE)).isNull();
         // Ana gönderimi yarıda kalan WAIT satırı: SENDING iken de, UNKNOWN olunca da yeni yanıtın zamanını belirlemez
         Long w = recipientOf(OnCallRoutineCodes.SHARE_REPLY, problem, "WAIT", "2026-11-26T06:20:00");
         assertThat(shares().claim(w, "2026-11-26T06:00:00", "olu-pod")).isEqualTo(1);
-        assertThat(shares().waitingReplyDue(problem, 11L)).isNull();
+        assertThat(shares().waitingReplyDue(problem, 11L, FAR_FUTURE)).isNull();
+        assertThat(shares().pendingReplySibling(problem, 11L, FAR_FUTURE)).isFalse();
+        // inceleme 2026-12-24 #9: son 10 dk içinde yazılmış, ana gönderimi süren satır canlıdır — yeni yanıt onun grubuna katılır
+        assertThat(shares().waitingReplyDue(problem, 11L, "2000-01-01T00:00:00")).isEqualTo("2026-11-26T06:20:00");
+        assertThat(shares().pendingReplySibling(problem, 11L, "2000-01-01T00:00:00")).isTrue();
         assertThat(shares().markUnknown(w, "2026-11-26T06:00:00", "2026-11-26T06:30:00")).isEqualTo(1);
         assertThat(col("state", w)).isEqualTo("UNKNOWN");
         assertThat(col("mail_state", w)).isEqualTo("UNKNOWN");

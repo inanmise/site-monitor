@@ -16,12 +16,14 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -46,9 +48,9 @@ class OnCallRoutineSectionScopeTest {
     @SuppressWarnings("unchecked")
     void hiddenTeamsAndTruncation() {
         OnCallRoutineStore store = mock(OnCallRoutineStore.class);
-        List<TeamRow> rows = new ArrayList<>();
-        for (long i = 1; i <= OnCallRoutineSection.MAX_TEAMS + 1; i++) rows.add(row(i));
-        when(store.configuredTeams(anyInt())).thenReturn(rows);
+        List<Long> rows = new ArrayList<>();
+        for (long i = 1; i <= OnCallRoutineSection.MAX_TEAMS + 1; i++) rows.add(i);
+        when(store.liveConfiguredTeamIds(any(), anyInt())).thenReturn(rows);
         OnCallRoutineReportStore reports = mock(OnCallRoutineReportStore.class);
         when(reports.rangeCounts(anyCollection(), anyString(), anyString())).thenReturn(List.of());
         when(reports.openProblemsBySeverity(anyCollection())).thenReturn(Map.of());
@@ -58,7 +60,8 @@ class OnCallRoutineSectionScopeTest {
 
         SectionResult s = new OnCallRoutineSection(store, reports).compute(ExecTestSupport.ctx());
         assertThat(ExecTestSupport.noteCodes(s)).contains("TRUNCATED");
-        verify(store).configuredTeams(OnCallRoutineSection.MAX_TEAMS + 1);
+        verify(store).liveConfiguredTeamIds(null, OnCallRoutineSection.MAX_TEAMS + 1);
+        verify(store, never()).configuredTeams(anyInt());
         ArgumentCaptor<Collection<Long>> ids = ArgumentCaptor.forClass(Collection.class);
         verify(reports, atLeastOnce()).rangeCounts(ids.capture(), anyString(), anyString());
         assertThat(ids.getValue()).containsExactlyInAnyOrder(1L, 2L);
@@ -68,7 +71,7 @@ class OnCallRoutineSectionScopeTest {
     @DisplayName("sınırın altında not yok")
     void noTruncationNote() {
         OnCallRoutineStore store = mock(OnCallRoutineStore.class);
-        when(store.configuredTeams(anyInt())).thenReturn(List.of(row(1)));
+        when(store.liveConfiguredTeamIds(any(), anyInt())).thenReturn(List.of(1L));
         OnCallRoutineReportStore reports = mock(OnCallRoutineReportStore.class);
         when(reports.rangeCounts(anyCollection(), anyString(), anyString())).thenReturn(List.of());
         when(reports.openProblemsBySeverity(anyCollection())).thenReturn(Map.of());

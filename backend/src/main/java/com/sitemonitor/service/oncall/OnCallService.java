@@ -243,6 +243,48 @@ public class OnCallService {
         return out;
     }
 
+    /**
+     * Tek takımın birden çok anındaki nöbetçisi (nöbet rutini hafta görünümü, inceleme 2026-12-24): {@link #slotsAt} kuralı
+     * (çizelge etkin, devirler, kişi) ama SABİT sorgu — çizelge, devirler ve kişiler birer kez okunur; gün başına üç sorgu
+     * değil. Nöbetçisi olmayan an haritada yoktur.
+     */
+    public Map<Instant, OnCallPerson> slotsOfTeamAt(Long teamId, java.util.Collection<Instant> instants) {
+        if (teamId == null || instants == null || instants.isEmpty()) return Map.of();
+        List<Instant> at = new ArrayList<>();
+        for (Instant i : instants) if (i != null) at.add(i);
+        if (at.isEmpty()) return Map.of();
+        OnCallSchedule sched = null;
+        for (OnCallSchedule s : schedules.findByTeamIdIn(List.of(teamId))) {
+            if (Boolean.TRUE.equals(s.getEnabled())) sched = s;
+        }
+        if (sched == null) return Map.of();
+        Instant earliest = at.stream().min(Instant::compareTo).orElse(null);
+        List<OnCallRotation.Override> ovr = new ArrayList<>();
+        for (OnCallOverride o : overrides.findByTeamIdInAndEndsAtGreaterThan(List.of(teamId), ISO.format(earliest))) {
+            ovr.add(toOverride(o));
+        }
+        OnCallRotation.Config cfg = config(sched);
+        Map<Instant, OnCallRotation.Slot> slots = new LinkedHashMap<>();
+        Set<Long> userIds = new LinkedHashSet<>();
+        for (Instant i : at) {
+            OnCallRotation.Slot slot = OnCallRotation.current(cfg, ovr, i);
+            if (slot.userId() == null) continue;
+            slots.put(i, slot);
+            userIds.add(slot.userId());
+        }
+        if (slots.isEmpty()) return Map.of();
+        Map<Long, Person> byId = peopleById(userIds);
+        Map<Instant, OnCallPerson> out = new LinkedHashMap<>();
+        for (Map.Entry<Instant, OnCallRotation.Slot> e : slots.entrySet()) {
+            Person u = byId.get(e.getValue().userId());
+            if (u == null) continue;
+            out.put(e.getKey(), new OnCallPerson(teamId, u.id(), u.username(), u.displayName(), u.email(),
+                    !Boolean.FALSE.equals(u.active()), e.getValue().override(),
+                    e.getValue().end() == null ? null : ISO.format(e.getValue().end())));
+        }
+        return out;
+    }
+
     // ── Görevlerim (2026-12-03, D1 günlük akış) ──────────────────────────────────────────────
 
     /** Bildirim kutusu "Görevlerim" yaklaşan nöbet penceresi bellek tavanı (takım kümesi başına). */

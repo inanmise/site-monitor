@@ -1166,4 +1166,126 @@ class OnCallRoutineJobTest {
         job.closePeriods(c, now, none);
         assertThat(none[0]).isEqualTo(50);   // bu pod'da kapananlar yeniden koşmaz
     }
+
+    // ── Etkin takımlar kimlik sayfalarıyla (inceleme 2026-12-24: ilk 500 takım dışındakiler sessizce işlenmiyordu) ──
+
+    /** {@code n} etkin rutin satırı (şablonsuz) + takım kaydı; kimlikler {@code from}'dan başlar. */
+    void enabledTeams(long from, int n) {
+        for (long id = from; id < from + n; id++) {
+            rig.team(id, "Takım " + id, true);
+            jdbc.update("INSERT INTO oncall_routine_teams (team_id, template_version, tasks_active, settings_version, enabled, "
+                    + "created_at) VALUES (?, 0, 0, 0, TRUE, '2026-11-20T00:00:00')", id);
+        }
+    }
+
+    /** Sayfaları işlemeyen, yalnız hangi takımların hangi sayfada geldiğini kaydeden iş. */
+    static final class RecordingJob extends OnCallRoutineJob {
+        final List<List<Long>> pages = new ArrayList<>();
+
+        RecordingJob(OnCallRoutineStore store, OnCallRoutineService svc, OnCallRoutineNotifier notifier) {
+            super(store, svc, notifier);
+        }
+
+        @Override
+        int[] processEnabledPage(List<TeamCtx> ctxs, Instant now, int[] budget, int[] periodBudget, int[] slaBudget) {
+            pages.add(ctxs.stream().map(TeamCtx::teamId).toList());
+            return new int[] {0, 0, 0, 0};
+        }
+
+        List<Long> all() {
+            return pages.stream().flatMap(List::stream).toList();
+        }
+    }
+
+    RecordingJob recordingJob(Instant now) {
+        RecordingJob j = new RecordingJob(rig.store, rig.svc, notifier(now));
+        j.clock = Clock.fixed(now, ZoneOffset.UTC);
+        return j;
+    }
+
+    @Test
+    @DisplayName("650 etkin takım: tek tur hepsini 200'lük kimlik sayfalarıyla işler (eskiden ilk 500'ün ötesi sessizce atlanıyordu)")
+    void enabledTeamsAreProcessedInPages() {
+        enabledTeams(1000, 650);
+        RecordingJob j = recordingJob(THU_0930);
+        j.tick(THU_0930);
+        assertThat(j.pages).hasSize(4);
+        assertThat(j.pages.get(0)).hasSize(OnCallRoutineJob.TEAM_PAGE).startsWith(1000L);
+        assertThat(j.pages.get(3)).hasSize(50).endsWith(1649L);
+        assertThat(j.all()).hasSize(650).doesNotHaveDuplicates().isSorted();
+        // ikinci tur yine baştan (kesilme yoktu, imleç yok)
+        j.pages.clear();
+        j.tick(THU_0930);
+        assertThat(j.all()).hasSize(650).startsWith(1000L);
+    }
+
+    @Test
+    @DisplayName("süre bütçesi aşılınca tur keser, sonraki tur kaldığı takımdan sürer, ondan sonraki baştan başlar")
+    void cutTickResumesFromCursor() {
+        enabledTeams(1000, 450);
+        RecordingJob j = recordingJob(THU_0930);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        // 1. çağrı süre sınırını kurar, 2. çağrı (ilk sayfa öncesi) sınır içinde, sonrakiler sınırı aşmış
+        j.nanoClock = () -> calls.incrementAndGet() <= 2 ? 0L : OnCallRoutineJob.TEAM_BUDGET.toNanos() * 2;
+        j.tick(THU_0930);
+        assertThat(j.all()).hasSize(OnCallRoutineJob.TEAM_PAGE).startsWith(1000L).endsWith(1199L);
+
+        j.nanoClock = System::nanoTime;
+        j.pages.clear();
+        j.tick(THU_0930);
+        assertThat(j.all()).hasSize(250).startsWith(1200L).endsWith(1449L);   // kaldığı yerden
+
+        j.pages.clear();
+        j.tick(THU_0930);
+        assertThat(j.all()).hasSize(450).startsWith(1000L);                  // imleç sıfırlandı
+    }
+
+    @Test
+    @DisplayName("duraklatılmış / silinmiş rutin etkin sayfalara girmez")
+    void disabledTeamsNotInPages() {
+        enabledTeams(1000, 3);
+        jdbc.update("UPDATE oncall_routine_teams SET enabled = FALSE WHERE team_id = 1001");
+        jdbc.update("UPDATE oncall_routine_teams SET deleted_at = '2026-11-25T10:00:00' WHERE team_id = 1002");
+        RecordingJob j = recordingJob(THU_0930);
+        j.tick(THU_0930);
+        assertThat(j.all()).containsExactly(1000L);
+    }
+
+    @Test
+    @DisplayName("sayfa yolu: gün kapanışı ön okumaları sayfa başına tek sorgu; takım başına kapanış durumu okunmaz")
+    void pageReadsCloseInputsOnce() {
+        rig.at(MON_0900);
+        rig.saveTemplate(OnCallRoutineTestRig.template());
+        rig.at(THU_0930);
+        OnCallRoutineStore spy = org.mockito.Mockito.spy(rig.store);
+        OnCallRoutineJob j = new OnCallRoutineJob(spy, rig.svc, notifier(THU_0930));
+        j.clock = Clock.fixed(THU_0930, ZoneOffset.UTC);
+        assertThat(j.tick(THU_0930).closedDays()).isEqualTo(3);
+        assertThat(rig.store.day(TEAM, "2026-11-23").status()).isEqualTo("MISSED");
+        assertThat(rig.store.day(TEAM, "2026-11-25").status()).isEqualTo("MISSED");
+        verify(spy, times(1)).dayCloseStates(any());
+        verify(spy, times(1)).daysOfTeamsBetween(any(), anyString(), anyString());
+        verify(spy, never()).dayCloseState(anyLong());
+        verify(spy, never()).enabledTeams(org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @Test
+    @DisplayName("hatırlatma: açık yuva yokken gün satırı okunmaz (her takım × her dakika bir sorgu değil); yuva açıkken bir kez")
+    void reminderReadsDayRowOnlyWhenSlotDue() {
+        TeamCtx c = withResponsible();
+        OnCallRoutineStore spy = org.mockito.Mockito.spy(rig.store);
+        OnCallRoutineNotifier n = new OnCallRoutineNotifier(spy, rig.svc, rig.teams, rig.users, logs);
+        n.escalation = escalation;
+        n.email = email;
+        n.push = push;
+        n.systemMaintenance = maintenance;
+        Instant noon = Instant.parse("2026-11-26T09:00:00Z");   // 12:00 İstanbul: ne hatırlatma ne sabah yuvası açık
+        n.clock = Clock.fixed(noon, ZoneOffset.UTC);
+        assertThat(n.reminders(c, noon)).isZero();
+        verify(spy, never()).day(anyLong(), anyString());
+        Instant t1631 = Instant.parse("2026-11-26T13:31:00Z");
+        n.clock = Clock.fixed(t1631, ZoneOffset.UTC);
+        assertThat(n.reminders(c, t1631)).isEqualTo(1);
+        verify(spy, times(1)).day(TEAM, "2026-11-26");
+    }
 }
