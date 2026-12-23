@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { CAPTURE_IDLE_MS } from './captureModel.js'
-import { attachVideo, readVideoFrame, startLivePaint } from './frameReader.js'
+import { attachVideo, readVideoFrame, releaseFrame, startLivePaint } from './frameReader.js'
 import { onSessionReset } from '../../../utils/sessionResetBus.js'
 
 /**
@@ -83,7 +83,9 @@ export function canCaptureScreen() {
 export const MAX_SHARES = 3
 
 const NO_SHARES = Object.freeze([])
-const NO_STOP = Object.freeze({ stopReason: null, stoppedAt: 0, stoppedLabel: '', stoppedSurface: '', stoppedRemaining: 0, stoppedId: null })
+const NO_STOP = Object.freeze({
+  stopReason: null, stoppedAt: 0, stoppedLabel: '', stoppedSurface: '', stoppedOrdinal: 0, stoppedRemaining: 0, stoppedId: null,
+})
 
 /**
  * Oturum fabrikası (testler sahte bağımlılıkla kurar). `media()`: mediaDevices; `attach(stream)` → video;
@@ -98,14 +100,21 @@ const NO_STOP = Object.freeze({ stopReason: null, stoppedAt: 0, stoppedLabel: ''
  *
  * <p>Durum (`getState()`): üst düzey alanlar ETKİN paylaşımı yansıtır (`status` off | starting | live, `label`, `surface`,
  * `scroll`) — tek paylaşım kullanan çağıranlar için bugünkü sözleşme aynen; `shares` (yalnız canlı paylaşımlar, açılış
- * sırasıyla: `id`, `index` (1'den), `label`, `surface`, `scroll`, `active`), `activeId`, `count`, `starting` (seçici açık),
- * `max`; son durma: `stopReason`, `stoppedAt`, `stoppedLabel`, `stoppedSurface`, `stoppedRemaining` (durmadan sonra kalan
- * canlı paylaşım), `stoppedId`.
+ * sırasıyla: `id`, `index` (1'den), `label`, `surface`, `scroll`, `active`, `ordinal`), `activeId`, `count`, `starting`
+ * (seçici açık), `max`; son durma: `stopReason`, `stoppedAt`, `stoppedLabel`, `stoppedSurface`, `stoppedOrdinal`,
+ * `stoppedRemaining` (durmadan sonra kalan canlı paylaşım), `stoppedId`.
+ *
+ * <p>NUMARALI AD (2026-12-24, inceleme): Chrome sekme paylaşımının iz etiketi makine kimliğidir (adı yoktur) — iki sekme
+ * "paylaşılan sekme" diye ayırt edilemezdi. Her paylaşım canlı olduğu anda yüzey türüne göre KALICI bir sıra numarası alır
+ * (`ordinal`: sekmeler 1, 2…; pencereler 1, 2…; ekranlar 1, 2…) — başka paylaşım kapansa da değişmez; arayüz adı yoksa
+ * "Sekme 2" der. Sayaç yalnız hiç paylaşım kalmayınca sıfırlanır; yüzey türü değişirse (tarayıcıdan kaynak değiştirme) o
+ * türün sıradaki numarasını alır.
  */
 export function createCaptureSession({
   media = () => globalThis.navigator?.mediaDevices,
   attach = attachVideo,
   read = readVideoFrame,
+  release = releaseFrame,
   paintLive = startLivePaint,
   permissions = () => globalThis.navigator?.permissions,
   idleMs = CAPTURE_IDLE_MS,
@@ -120,6 +129,8 @@ export function createCaptureSession({
   let shares = []
   let activeId = null
   let nextId = 1
+  // Yüzey türü → o türde verilen son sıra numarası (numaralı ad); hiç paylaşım kalmayınca sıfırlanır
+  let ordinals = new Map()
   let lastStop = NO_STOP
   let scopes = 0
   let releaseTimer = null
@@ -133,6 +144,7 @@ export function createCaptureSession({
     const list = live.length
       ? Object.freeze(live.map((x, i) => Object.freeze({
         id: x.id, index: i + 1, label: x.label, surface: x.surface, scroll: x.scroll, active: x.id === activeId,
+        ordinal: x.ordinal,
       })))
       : NO_SHARES
     return Object.freeze({
@@ -160,9 +172,28 @@ export function createCaptureSession({
   const activeShare = () => (activeId != null ? liveShare(activeId) : null)
   const liveCount = () => shares.filter((x) => x.status === 'live').length
 
+  /** Numaralı ad için yüzey türü: sekme, pencere, ekran, bilinmeyen (paylaşım). */
+  const kindOf = (surface) => (surface === 'browser' ? 'tab' : surface === 'window' ? 'window'
+    : surface === 'monitor' ? 'screen' : 'share')
+
+  /** Paylaşıma, yüzey türünde sıradaki numarayı verir (zaten o türde numarası varsa dokunmaz). */
+  function assignOrdinal(sh) {
+    const k = kindOf(sh.surface)
+    if (sh.ordinal > 0 && sh.ordinalKind === k) return
+    const n = (ordinals.get(k) || 0) + 1
+    ordinals.set(k, n)
+    sh.ordinal = n
+    sh.ordinalKind = k
+  }
+
+  /** Hiç paylaşım kalmadıysa numaralar baştan başlar. */
+  function resetOrdinalsIfEmpty() {
+    if (!shares.length) ordinals = new Map()
+  }
+
   function newShare() {
     return {
-      id: nextId++, status: 'starting', label: '', surface: '', scroll: false,
+      id: nextId++, status: 'starting', label: '', surface: '', scroll: false, ordinal: 0, ordinalKind: '',
       stream: null, video: null, track: null,
       // Paylaşımın denetleyicisi (CaptureController): odak davranışı + paylaşılan sekmeyi kaydırma (forwardWheel)
       controller: null,
@@ -173,6 +204,10 @@ export function createCaptureSession({
       // Bu paylaşımda tarayıcıya bir ÖĞE için forwardWheel çağrısı yapıldı mı — yapılmadıysa "durdur" çağrısı da yapılmaz
       // (izin sorulmamışken, kullanıcı hiçbir şeye basmadan tarayıcının kaydırma arayüzüne dokunulmaz)
       wheelIssued: false,
+      // Her forwardWheel isteğinde artar; `wheelWant` = en son istenen hedef (öğe ya da null). Yanıtı geç gelen bir öğe
+      // çağrısı (yanıtlanmayan izin sorusu) arada "durdur" istendiyse iletimi hemen kapatır — iki sekme birden kaymaz
+      wheelGen: 0,
+      wheelWant: null,
       idleTimer: null,
       // Durduruldu: seçici açıkken durdurulduysa gelen akış hemen kapatılır; geç gelen olaylar yok sayılır
       dead: false,
@@ -207,13 +242,14 @@ export function createCaptureSession({
     sh.dead = true
     teardownShare(sh)
     shares = shares.filter((x) => x !== sh)
+    resetOrdinalsIfEmpty()
     if (activeId === sh.id) {
       const next = [...shares].reverse().find((x) => x.status === 'live')
       activeId = next ? next.id : null
     }
     lastStop = Object.freeze({
       stopReason: reason, stoppedAt: now(), stoppedLabel: sh.label, stoppedSurface: sh.surface,
-      stoppedRemaining: liveCount(), stoppedId: sh.id,
+      stoppedOrdinal: sh.ordinal, stoppedRemaining: liveCount(), stoppedId: sh.id,
     })
     publish()
     return true
@@ -225,11 +261,12 @@ export function createCaptureSession({
     if (!list.length) return
     for (const sh of list) { sh.dead = true; teardownShare(sh) }
     shares = []
+    resetOrdinalsIfEmpty()
     activeId = null
     const one = list.length === 1 ? list[0] : null
     lastStop = Object.freeze({
       stopReason: reason, stoppedAt: now(), stoppedLabel: one ? one.label : '', stoppedSurface: one ? one.surface : '',
-      stoppedRemaining: 0, stoppedId: one ? one.id : null,
+      stoppedOrdinal: one ? one.ordinal : 0, stoppedRemaining: 0, stoppedId: one ? one.id : null,
     })
     publish()
   }
@@ -271,6 +308,7 @@ export function createCaptureSession({
       if (!sh.dead) {
         sh.dead = true
         shares = shares.filter((x) => x !== sh)
+        resetOrdinalsIfEmpty()
         publish()
       }
       const name = e?.name
@@ -286,6 +324,7 @@ export function createCaptureSession({
       stopTracks(s)
       sh.dead = true
       shares = shares.filter((x) => x !== sh)
+      resetOrdinalsIfEmpty()
       publish()
       throw new CaptureError('failed')
     }
@@ -304,6 +343,7 @@ export function createCaptureSession({
     }
     if (sh.dead) throw new CaptureError('ended')
     Object.assign(sh, { status: 'live' }, sourceOf(sh))
+    assignOrdinal(sh)
     activeId = sh.id
     publish()
     // 10 dk sayacı paylaşım açılır açılmaz kurulur: ilk kare okunamasa da akış sonsuza dek açık kalmaz (inceleme 2026-10-18)
@@ -329,6 +369,7 @@ export function createCaptureSession({
     const next = sourceOf(sh)
     if (next.label !== sh.label || next.surface !== sh.surface || next.scroll !== sh.scroll) {
       Object.assign(sh, next)
+      assignOrdinal(sh)
       publish()
     }
   }
@@ -412,6 +453,10 @@ export function createCaptureSession({
     const sh = shareId != null ? shares.find((x) => x.id === shareId) || null : activeShare()
     if (!sh) return element == null ? Promise.resolve() : Promise.reject(new CaptureError('ended'))
     const c = sh.controller
+    const gen = ++sh.wheelGen
+    sh.wheelWant = element ?? null
+    // Bu öğe çağrısından SONRA "durdur" istendi mi (kaynak değişti, pencere kapandı)?
+    const stopRequestedAfter = () => sh.wheelGen !== gen && sh.wheelWant == null
     const run = async () => {
       if (element == null) {
         if (sh.dead || !sh.wheelIssued) return
@@ -421,6 +466,8 @@ export function createCaptureSession({
         return
       }
       if (sh.dead || sh.status !== 'live') throw new CaptureError('ended')
+      // Sırada beklerken "durdur" istendi: tarayıcıya hiç gidilmez (izin sorusu da açılmaz)
+      if (stopRequestedAfter()) throw new CaptureError('ended')
       if (!sh.scroll || typeof c?.forwardWheel !== 'function') throw new CaptureError('scrollUnsupported')
       try {
         sh.wheelIssued = true
@@ -431,6 +478,13 @@ export function createCaptureSession({
           : name === 'NotSupportedError' ? 'scrollUnsupported' : 'scrollFailed', e)
       }
       if (sh.dead || sh.status !== 'live') throw new CaptureError('ended')
+      if (stopRequestedAfter()) {
+        // Yanıtı geç geldi (izin sorusu uzun süre yanıtsız kaldı) ve arada "durdur" istendi: iletim HEMEN kapatılır —
+        // aksi hâlde başka bir paylaşıma geçilmişken bu sekme de kaymaya devam ederdi
+        sh.wheelIssued = false
+        try { await c.forwardWheel(null) } catch { /* yok */ }
+        throw new CaptureError('ended')
+      }
       // İletim şimdi açık: araya giren (süre sınırıyla öne geçen) bir "durdur" bayrağı indirmiş olabilir
       sh.wheelIssued = true
       touch(sh)
@@ -470,7 +524,11 @@ export function createCaptureSession({
       if (sh.dead || sh.status !== 'live') throw new CaptureError('ended', e)
       throw new CaptureError('failed', e)
     }
-    if (sh.dead || sh.status !== 'live') throw new CaptureError('ended')
+    if (sh.dead || sh.status !== 'live') {
+      // Paylaşım okunurken bitti: kare kullanılmayacak, bellekte kalmasın
+      try { release(frame) } catch { /* yok */ }
+      throw new CaptureError('ended')
+    }
     touch(sh)
     // Kullanıcı tarayıcıdan paylaşılan sekmeyi değiştirmiş olabilir (olay her tarayıcıda yok): her karede ad yeniden okunur
     refreshSource(sh)
@@ -492,6 +550,14 @@ export function createCaptureSession({
     if (shares.length >= limit) throw new CaptureError('limit')
     const sh = await startShare()
     return { shareId: sh.id, surface: sh.surface, label: sh.label }
+  }
+
+  /**
+   * Canlı paylaşımın kendi akışı (küçük canlı önizleme için; yeni akış AÇILMAZ, aynı MediaStream bir video öğesine
+   * bağlanır). Paylaşım yoksa `null`.
+   */
+  function streamOf(id) {
+    return liveShare(id)?.stream || null
   }
 
   /** Bir canlı paylaşımı etkin yapar ("Kullan"). Değişiklik yoksa / paylaşım yoksa false. */
@@ -540,6 +606,7 @@ export function createCaptureSession({
     addShare,
     setActive,
     stopShare,
+    streamOf,
     paint,
     forwardWheel,
     scrollPermission,

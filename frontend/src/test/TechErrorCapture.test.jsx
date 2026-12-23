@@ -563,7 +563,7 @@ describe('birden çok paylaşım', () => {
     expect(screen.queryAllByText(/tarayıcıdan durduruldu/)).toHaveLength(1)
   })
 
-  it('kırpma penceresinde kaynak seçici: başka paylaşıma geçince ondan yeni kare alınır, seçim yeni kareye sığdırılır; Alt+2 ile döner; yüklenen kare seçilen paylaşımın', async () => {
+  it('kırpma penceresinde kaynak seçici: başka paylaşıma geçince ondan yeni kare alınır, seçim yeni kareye sığdırılır; düz 2 ile döner; yüklenen kare seçilen paylaşımın', async () => {
     stream.track.getSettings = () => ({ displaySurface: 'window' })   // iki donuk pencere: seçim korunur
     const { slot } = await openEditor()
     await firstShare(slot)
@@ -579,7 +579,7 @@ describe('birden çok paylaşım', () => {
       .find((o) => o.textContent.includes(name)).closest('button')
     expect(optFor(GRAFANA)).toHaveAttribute('aria-pressed', 'true')
     expect(optFor(QLIK)).toHaveAttribute('aria-pressed', 'false')
-    expect(source.querySelector('[data-slot="te-cap-source-hint"]')).toHaveTextContent('Alt + 1–2')
+    expect(source.querySelector('[data-slot="te-cap-source-keys"]')).toHaveTextContent('1–2 tuşları')
     // Grafana karesinde seçimi daralt ve kaydır
     fireEvent.keyDown(stage, { key: 'ArrowLeft', altKey: true, shiftKey: true })
     fireEvent.keyDown(stage, { key: 'ArrowUp', altKey: true, shiftKey: true })
@@ -597,10 +597,13 @@ describe('birden çok paylaşım', () => {
     fireEvent.click(within(dlg).getByRole('button', { name: /Yeniden çek/ }))
     await waitFor(() => expect(readVideoFrame).toHaveBeenCalledTimes(4))
     expect(readVideoFrame).toHaveBeenLastCalledWith(expect.anything(), stream.track)
-    // Seçimi sağa kaydır; Alt+2 → Grafana (küçük kare): seçim içine sığdırılır
+    // Seçimi sağa kaydır; Alt + 2 dokunulmaz (Linux Chrome'da tarayıcı sekmesi değiştirir); düz 2 → Grafana (küçük kare):
+    // seçim içine sığdırılır
     for (let i = 0; i < 5; i += 1) fireEvent.keyDown(stage, { key: 'ArrowRight', shiftKey: true })
     expect(stage).toHaveAttribute('data-rect', '60,10,1190,790')
     fireEvent.keyDown(stage, { key: '2', code: 'Digit2', altKey: true })
+    expect(readVideoFrame).toHaveBeenCalledTimes(4)
+    fireEvent.keyDown(stage, { key: '2', code: 'Digit2' })
     await waitFor(() => expect(stage).toHaveAttribute('data-source', '1200x800'))
     expect(stage).toHaveAttribute('data-rect', '10,10,1190,790')
     expect(releaseFrame).toHaveBeenCalled()
@@ -636,6 +639,110 @@ describe('birden çok paylaşım', () => {
     await waitFor(() => expect(stage).toHaveAttribute('data-live', 'true'))
     expect(startLivePaint).toHaveBeenCalled()
     await waitFor(() => expect(dlg.querySelector('[data-slot="te-cap-source"]')).toBeNull())
+  })
+
+  // İnceleme 2026-12-24: Chrome sekme paylaşımında iz etiketi makine kimliğidir; iki sekme "paylaşılan sekme" diye
+  // ayırt edilemiyordu. Her paylaşım türünde başlama sırasına göre kalıcı numaralı ad alır; satırda ve seçicide o
+  // paylaşımın KENDİ akışından küçük canlı önizleme.
+  it('makine etiketli (adsız) iki sekme paylaşımı "Sekme 1" / "Sekme 2" diye ayrılır; önizleme kendi akışı; duyuru ve bildirim numaralı adla', async () => {
+    stream.track.label = 'web-contents-media-stream://1234:5'
+    s2.track.label = 'web-contents-media-stream://1234:6'
+    s2.track.getSettings = () => ({ displaySurface: 'browser' })
+    s3.track.label = 'web-contents-media-stream://1234:7'
+    s3.track.getSettings = () => ({ displaySurface: 'browser' })
+    const labels = () => rows().map((r) => r.querySelector('[data-slot="te-cap-share-label"]').textContent)
+    const previewOf = (name) => rowOf(name).querySelector('video[data-slot="te-cap-preview"]')
+    const { slot } = await openEditor()
+    await firstShare(slot)
+    await addShare(2)
+    expect(labels()).toEqual(['Sekme 1', 'Sekme 2'])
+    expect(within(rowOf('Sekme 2')).getByRole('button', { name: 'Durdur: Sekme 2' })).toBeInTheDocument()
+    // Önizleme: yeni akış açılmaz — paylaşımın kendi akışı; ekran okuyucudan gizli, sessiz
+    expect(md.getDisplayMedia).toHaveBeenCalledTimes(2)
+    expect(previewOf('Sekme 1').srcObject).toBe(stream)
+    expect(previewOf('Sekme 2').srcObject).toBe(s2)
+    expect(previewOf('Sekme 1')).toHaveAttribute('aria-hidden', 'true')
+    expect(previewOf('Sekme 1').muted).toBe(true)
+    await waitFor(() => expect(announce()).toHaveTextContent('Ekran paylaşımı başladı: Sekme 2. Açık paylaşım: 2 / 3.'))
+    // Kırpma penceresinin seçicisi de numaralı adla ve önizlemeyle
+    fireEvent.click(within(slot()).getByRole('button', { name: `Ekrandan al: ${LABEL}` }))
+    const dlg = await screen.findByRole('dialog')
+    const opts = [...dlg.querySelectorAll('[data-slot="te-cap-source-option"]')].map((o) => o.closest('button'))
+    expect(opts.map((b) => b.textContent)).toEqual([expect.stringContaining('Sekme 1'), expect.stringContaining('Sekme 2')])
+    expect(opts[1].querySelector('video[data-slot="te-cap-preview"]').srcObject).toBe(s2)
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Vazgeç' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // Tarayıcıdan biten paylaşım numaralı adıyla söylenir; önizleme öğesinin akışı boşaltılır
+    const gone = previewOf('Sekme 2')
+    act(() => s2.track.fire('ended'))
+    expect(await screen.findByText('“Sekme 2” paylaşımı tarayıcıdan durduruldu; öteki paylaşımlar açık.')).toBeInTheDocument()
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    expect(gone.srcObject).toBeNull()
+    // Numara yeniden verilmez: yeni sekme "Sekme 3" (2 biten sekmeyi anlatıyordu)
+    await addShare(2)
+    expect(labels()).toEqual(['Sekme 1', 'Sekme 3'])
+  })
+
+  it('kaynak değişirken onay, Enter ve yeniden çek kapalı; kare gelmeden pencere kapanırsa gelen kare bırakılır, pencere yeniden açılmaz', async () => {
+    stream.track.getSettings = () => ({ displaySurface: 'window' })
+    const { slot } = await openEditor()
+    await firstShare(slot)
+    await addShare(2)   // Grafana etkin
+    fireEvent.click(within(slot()).getByRole('button', { name: `Ekrandan al: ${LABEL}` }))
+    const dlg = await screen.findByRole('dialog')
+    const stage = dlg.querySelector('[data-slot="te-cap-stage"]')
+    expect(stage).toHaveAttribute('data-source', '1200x800')
+    // Qlik'in karesi bekletilir: değişim sürüyor
+    let finish
+    const late = { width: 1600, height: 900, canvas: document.createElement('canvas'), uniform: false, from: QLIK }
+    readVideoFrame.mockImplementationOnce(() => new Promise((r) => { finish = r }))
+    const reads = readVideoFrame.mock.calls.length
+    fireEvent.keyDown(stage, { key: '1', code: 'Digit1' })
+    const source = dlg.querySelector('[data-slot="te-cap-source"]')
+    await waitFor(() => expect(source).toHaveAttribute('data-busy', 'true'))
+    expect(source.querySelector('[data-slot="te-cap-source-busy"]')).not.toBeNull()
+    const confirm = within(dlg).getByRole('button', { name: /Bu alanı yükle/ })
+    expect(confirm).toBeDisabled()
+    fireEvent.keyDown(stage, { key: 'Enter' })
+    fireEvent.click(confirm)
+    expect(cropFrameToFile).not.toHaveBeenCalled()
+    const retake = within(dlg).getByRole('button', { name: /Yeniden çek/ })
+    expect(retake).toBeDisabled()
+    fireEvent.click(retake)
+    // İkinci rakam da yeni bir okuma başlatmaz (bileşende aynı anda tek kare okuması)
+    fireEvent.keyDown(stage, { key: '2', code: 'Digit2' })
+    expect(readVideoFrame.mock.calls.length).toBe(reads + 1)
+    for (const b of source.querySelectorAll('[data-slot="te-cap-source-option"]')) expect(b.closest('button')).toBeDisabled()
+    // Kare gelmeden pencere kapandı: gelen kare bırakılır, pencere yeniden açılmaz, hiçbir şey yüklenmez
+    releaseFrame.mockClear()
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Vazgeç' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await act(async () => { finish(late) })
+    await waitFor(() => expect(releaseFrame).toHaveBeenCalledWith(late))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(te().uploadImage).not.toHaveBeenCalled()
+  })
+
+  it('satırın "Durdur"undan sonra odak sonraki satıra, "Tümünü durdur"dan sonra yuvanın "Ekrandan al"ına geçer (gövdeye düşmez)', async () => {
+    const { slot } = await openEditor()
+    await firstShare(slot)
+    await addShare(2)
+    await addShare(3)
+    // Çubuk bir bölge (landmark) değil, adlı bir gruptur: birden çok çubuk aynı adlı bölge üretmez
+    expect(bar().tagName).not.toBe('SECTION')
+    expect(bar()).toHaveAttribute('role', 'group')
+    const stopBtn = within(rowOf(GRAFANA)).getByRole('button', { name: `Durdur: ${GRAFANA}` })
+    stopBtn.focus()
+    fireEvent.click(stopBtn)
+    await waitFor(() => expect(rows()).toHaveLength(2))
+    await waitFor(() => expect(document.activeElement).toBe(within(rowOf(JIRA)).getByRole('button', { name: `Durdur: ${JIRA}` })))
+    const all = within(bar()).getByRole('button', { name: 'Tümünü durdur' })
+    all.focus()
+    fireEvent.click(all)
+    await waitFor(() => expect(document.querySelector('[data-slot="te-cap-chip"]')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toHaveAttribute('data-capture-snip', 'true'))
+    expect(document.activeElement).not.toBe(document.body)
   })
 
   it('üçüncü paylaşımdan sonra yenisi istenemez (oturum seçici açmadan reddeder)', async () => {

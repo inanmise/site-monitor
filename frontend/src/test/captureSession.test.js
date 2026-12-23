@@ -327,13 +327,14 @@ describe('canlı önizleme ve paylaşılan sekmeyi kaydırma', () => {
     expect(fw).not.toHaveBeenCalled()
   })
 
-  it('çağrılar sırayla işlenir; yanıtsız kalan çağrı (açık izin sorusu) sıradakini en çok 10 sn tutar', async () => {
+  it('çağrılar sırayla işlenir; yanıtsız kalan çağrı (açık izin sorusu) sıradakini en çok 10 sn tutar; geç gelen yanıt iletimi hemen kapatır', async () => {
     let allow
     const calls = []
     const fw = vi.fn((el) => { calls.push(el); return el === 'pad1' ? new Promise((r) => { allow = r }) : Promise.resolve() })
     const { session, timers } = setup({ makeController: () => controllerOf(fw) })
     await session.grab()
     const p1 = session.forwardWheel('pad1')
+    await tick()   // çağrı tarayıcıya gitti, izin sorusu açık
     const stopped = session.forwardWheel(null)
     await tick()
     // İzin sorusu yanıt bekliyor: durdurma sırada, denetleyiciye gitmedi
@@ -345,12 +346,34 @@ describe('canlı önizleme ve paylaşılan sekmeyi kaydırma', () => {
     waiting[0].fn()
     await stopped
     expect(calls).toEqual(['pad1', null])
-    // Kullanıcı sonunda izin verdi: ilk çağrı biter, sıra boşalır, sonraki çağrı hemen çalışır
+    // Kullanıcı sonunda izin verdi (inceleme 2026-12-24): arada "durdur" istendiği için geç açılan iletim HEMEN kapatılır
+    // (başka paylaşıma geçilmişken bu sekme kaymaya devam etmesin); çağrı başarı sayılmaz
     allow()
-    await p1
+    await expect(p1).rejects.toMatchObject({ kind: 'ended' })
+    expect(calls).toEqual(['pad1', null, null])
     await session.forwardWheel('pad2')
-    expect(calls).toEqual(['pad1', null, 'pad2'])
+    expect(calls).toEqual(['pad1', null, null, 'pad2'])
     expect(timers.filter((h) => h.on && h.ms === WHEEL_QUEUE_WAIT_MS)).toHaveLength(0)
+  })
+
+  it('sırada beklerken "durdur" istenen öğe çağrısı tarayıcıya hiç gitmez (izin sorusu açılmaz)', async () => {
+    let allow
+    const calls = []
+    const fw = vi.fn((el) => { calls.push(el); return el === 'pad0' ? new Promise((r) => { allow = r }) : Promise.resolve() })
+    const { session } = setup({ makeController: () => controllerOf(fw) })
+    await session.grab()
+    const p0 = session.forwardWheel('pad0')
+    await tick()   // pad0 tarayıcıya gitti, izin sorusu açık
+    const p1 = session.forwardWheel('pad1')
+    const stopped = session.forwardWheel(null)
+    await tick()
+    expect(calls).toEqual(['pad0'])
+    allow()
+    // pad0'ın geç yanıtı kapatılır; pad1 hiç çağrılmaz; son "durdur" tarayıcıya ikinci kez gitmez (iletim zaten kapalı)
+    await expect(p0).rejects.toMatchObject({ kind: 'ended' })
+    await expect(p1).rejects.toMatchObject({ kind: 'ended' })
+    await expect(stopped).resolves.toBeUndefined()
+    expect(calls).toEqual(['pad0', null])
   })
 
   it('sıra: önceki çağrı bitince sıradaki çalışır (durdur → yeni öğe yarışmaz)', async () => {
@@ -455,6 +478,7 @@ describe('pencerenin oturumu', () => {
 // arasında gezebileyim"): oturum en çok MAX_SHARES (3) paylaşım tutar; her paylaşımın kendi izi, boşta sayacı, adı ve
 // tekerlek sırası vardır; "etkin" paylaşım "Ekrandan al"ın varsayılanıdır.
 describe('çoklu paylaşım', () => {
+  const tick = () => new Promise((r) => setTimeout(r, 0))
   function multi(over = {}) {
     const streams = [fakeStream('Qlik Sense — A'), fakeStream('Grafana — B'), fakeStream('Jira — C'), fakeStream('Dördüncü — D')]
     streams[1].track.getSettings = () => ({ displaySurface: 'window' })
@@ -649,6 +673,61 @@ describe('çoklu paylaşım', () => {
     await session.grab()
     const st = session.getState()
     expect(st).toMatchObject({ status: 'live', label: 'Qlik Sense — Kanal Raporu', surface: 'browser', count: 1 })
-    expect(st.shares).toEqual([{ id: st.activeId, index: 1, label: 'Qlik Sense — Kanal Raporu', surface: 'browser', scroll: false, active: true }])
+    expect(st.shares).toEqual([{ id: st.activeId, index: 1, label: 'Qlik Sense — Kanal Raporu', surface: 'browser', scroll: false, active: true, ordinal: 1 }])
+  })
+
+  // NUMARALI AD (inceleme 2026-12-24): Chrome sekme paylaşımında iz etiketi makine kimliğidir (ad boş kalır) — iki sekme
+  // ayırt edilemiyordu. Her paylaşım yüzey türünde başlama sırasına göre KALICI bir numara alır.
+  it('numara yüzey türüne göre başlama sırasıyla; kapanan paylaşımın numarası yeniden verilmez; hepsi kapanınca baştan', async () => {
+    const streams = [fakeStream('web-contents-media-stream://1:2'), fakeStream(''), fakeStream('ekran:0'), fakeStream(''), fakeStream('')]
+    streams[2].track.getSettings = () => ({ displaySurface: 'window' })
+    let n = 0
+    const md = { getDisplayMedia: vi.fn(async () => streams[n++]) }
+    const { session } = multi({ media: () => md })
+    await session.grab()
+    await session.addShare()
+    await session.addShare()
+    expect(session.getState().shares.map((s) => [s.surface, s.ordinal])).toEqual([['browser', 1], ['browser', 2], ['window', 1]])
+    const second = session.getState().shares[1]
+    session.stopShare(second.id, 'user')
+    expect(session.getState()).toMatchObject({ stoppedOrdinal: 2, stoppedSurface: 'browser' })
+    // Birinci sekme numarasını korur; yeni sekme 3 olur (2 başka bir sekmeyi anlatıyordu)
+    await session.addShare()
+    expect(session.getState().shares.map((s) => [s.surface, s.ordinal])).toEqual([['browser', 1], ['window', 1], ['browser', 3]])
+    session.stop('user')
+    await session.grab()
+    expect(session.getState().shares.map((s) => s.ordinal)).toEqual([1])
+  })
+
+  it('streamOf: canlı paylaşımın KENDİ akışı (yeni akış açılmaz); kapanınca null', async () => {
+    const { session, streams, md } = multi()
+    await session.grab()
+    const b = await session.addShare()
+    const a = session.getState().shares[0]
+    expect(session.streamOf(a.id)).toBe(streams[0])
+    expect(session.streamOf(b.shareId)).toBe(streams[1])
+    expect(session.streamOf(4242)).toBeNull()
+    expect(md.getDisplayMedia).toHaveBeenCalledTimes(2)
+    session.stopShare(b.shareId)
+    expect(session.streamOf(b.shareId)).toBeNull()
+  })
+
+  it('kare okunurken paylaşım biterse okunan kare bırakılır (bellekte kalmaz) ve ended', async () => {
+    let finish
+    const release = vi.fn()
+    const frame = { from: 'Grafana — B' }
+    const { session } = multi({ read: vi.fn(() => new Promise((r) => { finish = r })), release })
+    // İlk grab okumayı bekler: ilk paylaşımı okumadan açmak için önce okuma bitirilir
+    const first = session.grab()
+    await tick()
+    finish({ from: 'A' })
+    await first
+    const b = await session.addShare()
+    const p = session.grabFrame(b.shareId)
+    await tick()
+    session.stopShare(b.shareId, 'user')
+    finish(frame)
+    await expect(p).rejects.toMatchObject({ kind: 'ended' })
+    expect(release).toHaveBeenCalledWith(frame)
   })
 })

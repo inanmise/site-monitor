@@ -203,6 +203,17 @@ describe('kırpma penceresi — canlı kip', () => {
       + 'Klavyeyle kaydırmak için paylaşılan sekmeye geçin; klavyeyle alan seçmek için önce “Dondur”a basın.')
   })
 
+  it('katmandaki tekerlek pencere gövdesini kaydırmaz (pasif olmayan dinleyici varsayılanı engeller); gövde overscroll-contain', async () => {
+    const { pad, stage } = live()
+    const dlg = await screen.findByRole('dialog')
+    const ev = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true })
+    pad().dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(true)
+    expect(dlg.className).toContain('overscroll-contain')
+    // Canlı değilken katman yoktur (sahnede tekerlek varsayılan davranır)
+    expect(stage()).toHaveAttribute('data-live', 'true')
+  })
+
   it('tekerlekle kaydırma yalnız GERÇEKTEN açıkken vaat edilir: izin yok / desteklenmiyor iken yardım metni tekerlekten söz etmez', async () => {
     const frame = { ...FRAME, canvas: document.createElement('canvas') }
     const props = { open: true, frame, label: 'Yuva', live: true, canLive: true, onConfirm: () => {}, onCancel: () => {} }
@@ -435,8 +446,9 @@ describe('kırpma penceresi — canlı kip', () => {
 })
 
 // KAYNAK SEÇİCİ (2026-12-24, çoklu paylaşım): birden çok canlı paylaşım varsa (ya da karenin paylaşımı kapandıysa ve
-// başka biri açıksa) pencerede "Kaynak" seçicisi; seçim çağırana `onSwitchShare(kimlik)` ile gider. Alt + 1–3 aynı işi
-// görür (sahne odaktayken). `shares` verilmeyen eski çağrıda seçici yoktur.
+// başka biri açıksa) pencerede "Kaynak" seçicisi; seçim çağırana `onSwitchShare(kimlik)` ile gider. Sahne odaktayken düz
+// 1–9 aynı işi görür (inceleme 2026-12-24: Alt + rakam Linux Chrome'da sekme değiştirir). Yeni kare yüklenirken
+// (değişim / yeniden çek) seçenekler, onay, Enter ve yeniden çek kapalıdır. `shares` verilmeyen eski çağrıda seçici yoktur.
 describe('kırpma penceresi — kaynak seçici', () => {
   const SHARES = [
     { id: 11, index: 1, label: 'Qlik Sense — Kanal Raporu (Eylül)', surface: 'browser', active: false },
@@ -469,7 +481,10 @@ describe('kırpma penceresi — kaynak seçici', () => {
     // Uzun ad kesilmez: düğme satır kırar
     expect(optFor(12).className).toContain('whitespace-normal')
     expect(optFor(12).className).not.toMatch(/\btruncate\b/)
-    expect(source().querySelector('[data-slot="te-cap-source-hint"]')).toHaveTextContent('Alt + 1–2')
+    expect(source().querySelector('[data-slot="te-cap-source-hint"]')).toHaveTextContent('Başka bir paylaşıma basınca')
+    expect(source().querySelector('[data-slot="te-cap-source-keys"]')).toHaveTextContent('1–2 tuşları')
+    // Her seçenekte o paylaşımın küçük canlı önizlemesi (ek akış yok — oturumun akışı)
+    expect(optFor(11).querySelector('video[data-slot="te-cap-preview"]')).not.toBeNull()
     fireEvent.click(optFor(11))
     expect(onSwitchShare).toHaveBeenCalledWith(11)
     // Basılı olana yeniden basmak bir şey yapmaz
@@ -477,36 +492,65 @@ describe('kırpma penceresi — kaynak seçici', () => {
     expect(onSwitchShare).toHaveBeenCalledTimes(1)
   })
 
-  it('Alt + rakam (sahne odaktayken) o sıradaki paylaşımı seçer; olmayan sıra ve kendi sırası hiçbir şey yapmaz', async () => {
+  it('düz rakam (sahne odaktayken) o sıradaki paylaşımı seçer; Alt / Ctrl + rakam, olmayan sıra ve kendi sırası hiçbir şey yapmaz', async () => {
     const onSwitchShare = vi.fn()
     const { stage } = setup({ shares: SHARES, shareId: 12, onSwitchShare })
     await screen.findByRole('dialog')
-    fireEvent.keyDown(stage(), { key: '¡', code: 'Digit1', altKey: true })   // macOS Option + 1 başka karakter üretir
+    // Alt + rakam Linux Chrome'da tarayıcı sekmesi değiştirir: dokunulmaz
+    fireEvent.keyDown(stage(), { key: '1', code: 'Digit1', altKey: true })
+    fireEvent.keyDown(stage(), { key: '1', code: 'Digit1', ctrlKey: true })
+    expect(onSwitchShare).not.toHaveBeenCalled()
+    fireEvent.keyDown(stage(), { key: '&', code: 'Digit1' })   // AZERTY: rakam başka karakterle gelir — fiziksel tuş okunur
     expect(onSwitchShare).toHaveBeenCalledWith(11)
-    fireEvent.keyDown(stage(), { key: '2', code: 'Digit2', altKey: true })
-    fireEvent.keyDown(stage(), { key: '3', code: 'Digit3', altKey: true })
+    fireEvent.keyDown(stage(), { key: '2', code: 'Digit2' })
+    fireEvent.keyDown(stage(), { key: '3', code: 'Digit3' })
     expect(onSwitchShare).toHaveBeenCalledTimes(1)
     // Seçim kıpırdamadı (rakam ok tuşu değildir)
     expect(stage()).toHaveAttribute('data-rect', '0,0,1600,900')
   })
 
-  it('değişim sürerken ya da meşgulken seçenekler kapalı, "alınıyor" söylenir; Alt + rakam da çalışmaz', async () => {
+  it('değişim sürerken seçenekler, onay, Enter ve yeniden çek kapalı; "alınıyor" söylenir; rakam da çalışmaz', async () => {
     const onSwitchShare = vi.fn()
-    const { stage } = setup({ shares: SHARES, shareId: 12, onSwitchShare, switching: true })
+    const { stage, onConfirm, onRetake } = setup({ shares: SHARES, shareId: 12, onSwitchShare, switching: true })
     await screen.findByRole('dialog')
     expect(source()).toHaveAttribute('data-busy', 'true')
     expect(source().querySelector('[data-slot="te-cap-source-busy"]')).not.toBeNull()
     expect(optFor(11)).toBeDisabled()
-    fireEvent.keyDown(stage(), { key: '1', code: 'Digit1', altKey: true })
+    fireEvent.keyDown(stage(), { key: '1', code: 'Digit1' })
     expect(onSwitchShare).not.toHaveBeenCalled()
+    // Eski karenin pikselleri yüklenmez: onay düğmesi kapalı, Enter yutulur
+    expect(screen.getByRole('button', { name: /Bu alanı yükle/ })).toBeDisabled()
+    fireEvent.keyDown(stage(), { key: 'Enter' })
+    expect(onConfirm).not.toHaveBeenCalled()
+    // Aynı anda ikinci kare okunmaz: yeniden çek kapalı
+    const retake = screen.getByRole('button', { name: /Yeniden çek/ })
+    expect(retake).toBeDisabled()
+    fireEvent.click(retake)
+    expect(onRetake).not.toHaveBeenCalled()
+    // Seçim de başlamaz (kare değişecek)
+    fireEvent.pointerDown(stage(), at(100, 50))
+    expect(stage()).toHaveAttribute('data-rect', '0,0,1600,900')
   })
 
-  it('karenin paylaşımı kapandıysa kalan tek paylaşım sunulur (hiçbiri basılı değil)', async () => {
+  it('yeniden çek sürerken kaynak seçenekleri görünür biçimde kapalı (seçim sessizce yutulmaz)', async () => {
+    const onSwitchShare = vi.fn()
+    const { stage, onConfirm } = setup({ shares: SHARES, shareId: 12, onSwitchShare, retaking: true })
+    await screen.findByRole('dialog')
+    expect(source()).toHaveAttribute('data-busy', 'true')
+    expect(optFor(11)).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Bu alanı yükle/ })).toBeDisabled()
+    fireEvent.keyDown(stage(), { key: 'Enter' })
+    expect(onConfirm).not.toHaveBeenCalled()
+  })
+
+  it('karenin paylaşımı kapandıysa kalan tek paylaşım sunulur (hiçbiri basılı değil); tek seçenekte tuş ipucu yok', async () => {
     const onSwitchShare = vi.fn()
     setup({ shares: [SHARES[0]], shareId: 12, onSwitchShare })
     await screen.findByRole('dialog')
     expect(source()).not.toBeNull()
     expect(optFor(11)).toHaveAttribute('aria-pressed', 'false')
+    expect(source().querySelector('[data-slot="te-cap-source-keys"]')).toBeNull()
+    expect(source().querySelector('[data-slot="te-cap-source-hint"]')?.textContent || '').not.toMatch(/1–1/)
     fireEvent.click(optFor(11))
     expect(onSwitchShare).toHaveBeenCalledWith(11)
   })

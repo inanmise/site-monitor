@@ -13,7 +13,7 @@ import {
   sourceRect, toDisplayRect, toSourcePoint,
 } from './captureModel.js'
 import { mountFrame } from './frameReader.js'
-import { SurfaceIcon, sourceName, surfaceKind } from './shareSource.jsx'
+import { SharePreview, SurfaceIcon, sourceName, surfaceKind } from './shareSource.jsx'
 
 /** Tutamağın seçim kutusundaki yeri (yüzde) ve imleci. */
 const HANDLE_POS = {
@@ -59,9 +59,15 @@ export const LIVE_SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'A
  *
  * <p>KAYNAK SEÇİCİ (2026-12-24, çoklu paylaşım): `shares` (oturumun canlı paylaşımları) birden çoksa — ya da açık karenin
  * paylaşımı kapanmış ve başka bir paylaşım açıksa — başlığın altında "Kaynak" seçicisi çizilir (`te-cap-source`): her
- * paylaşım sıra numarası, yüzey simgesi ve adıyla (ad sarar). Seçim `onSwitchShare(kimlik)` çağırır; çağıran o
- * paylaşımdan yeni kare alır (sekmeyse canlı, değilse donuk — seçim yeni kareye sığdırılır). Sahne odaktayken Alt + 1–3
- * aynı işi görür. `shares` verilmezse (eski çağrı) seçici yoktur.
+ * paylaşım sıra numarası, küçük canlı önizleme (paylaşımın kendi akışı), yüzey simgesi ve adıyla (ad sarar; adı olmayan
+ * paylaşım "Sekme 2" gibi kalıcı numaralı ad alır). Seçim `onSwitchShare(kimlik)` çağırır; çağıran o paylaşımdan yeni
+ * kare alır (sekmeyse canlı, değilse donuk — seçim yeni kareye sığdırılır). Sahne odaktayken DÜZ 1–9 tuşları aynı işi
+ * görür (inceleme 2026-12-24: Alt + rakam Linux Chrome'da sekme değiştirme kısayoludur, tarayıcı önce alır). `shares`
+ * verilmezse (eski çağrı) seçici yoktur.
+ *
+ * <p>YENİ KARE YÜKLENİRKEN (`switching` ya da `retaking`): onay, Enter, "Yeniden çek", "Canlıya dön", "Dondur", sahnede
+ * seçim ve kaynak seçenekleri KAPALIDIR (görünür biçimde) ve durum satırı "Çekiliyor…" der — eski kare yüklenmez,
+ * iki okuma yarışmaz.
  */
 export default function CaptureCropDialog({
   open, frame, label, busy = false, retaking = false, error = null, onRetake, onConfirm, onCancel, returnFocusRef,
@@ -162,8 +168,11 @@ export default function CaptureCropDialog({
     onFreeze?.()
   }
 
+  // Yeni kare yükleniyor: eski karede seçim / onay anlamsız (yeni kare gelince değişir)
+  const frameBusy = switching || retaking
+
   function onPointerDown(e) {
-    if (busy || !W || !H) return
+    if (busy || frameBusy || !W || !H) return
     if (e.pointerType === 'mouse' && e.button !== 0) return
     onActivity?.()
     freezeIfLive()
@@ -205,15 +214,17 @@ export default function CaptureCropDialog({
   const sourceHintId = useId()
 
   function pickSource(id) {
-    if (busy || switching || id === shareId) return
+    if (busy || frameBusy || id === shareId) return
     onActivity?.()
     onSwitchShare?.(id)
   }
 
   function onKeyDown(e) {
-    // Alt + 1–3: kaynak seçicideki sıradaki paylaşım (fiziksel tuş — macOS'ta Option + 1 başka karakter üretir)
-    if (showSource && e.altKey && !e.ctrlKey && !e.metaKey) {
-      const digit = /^Digit([1-9])$/.exec(e.code || '')?.[1] || (/^[1-9]$/.test(e.key) ? e.key : null)
+    // Düz 1–9: kaynak seçicideki sıradaki paylaşım. Sahne metin alanı değildir; değiştirici tuşla basılırsa (Alt + rakam
+    // Linux Chrome'da tarayıcı sekmesi değiştirir, Shift + rakam simge yazar) dokunulmaz. Klavye düzeni rakamı başka
+    // karakterle verirse (AZERTY) fiziksel tuş okunur
+    if (showSource && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      const digit = /^[1-9]$/.test(e.key) ? e.key : /^(?:Digit|Numpad)([1-9])$/.exec(e.code || '')?.[1] || null
       if (digit) {
         const target = sourceList[Number(digit) - 1]
         if (target) {
@@ -223,8 +234,10 @@ export default function CaptureCropDialog({
         return
       }
     }
-    if (e.key === 'Enter' && !busy) {
+    if (e.key === 'Enter') {
+      // Yeni kare yüklenirken Enter yüklemez (eski karenin pikselleri gitmesin)
       e.preventDefault()
+      if (busy || frameBusy) return
       onConfirm?.(sourceRect(rectRef.current, W, H))
       return
     }
@@ -247,6 +260,24 @@ export default function CaptureCropDialog({
     setRect(next)
   }
 
+  // Canlı katman (pad): KARARLI ref — çağıranın `onPad`'i güncel okunur. Katmana pasif OLMAYAN tekerlek dinleyicisi
+  // eklenir ve varsayılan engellenir (inceleme 2026-12-24): pencere gövdesi kayar (overflow-y-auto) — engellenmezse aynı
+  // tekerlek hem paylaşılan sekmeyi hem pencereyi kaydırırdı. İletim kesilmez: tarayıcı engellenmiş tekerleği de
+  // paylaşılan sekmeye iletir (gerçek Chromium 159'da ölçüldü)
+  const onPadRef = useRef(onPad)
+  onPadRef.current = onPad
+  const padOff = useRef(null)
+  const padRef = useCallback((node) => {
+    padOff.current?.()
+    padOff.current = null
+    if (node) {
+      const keepBodyStill = (ev) => { if (ev.cancelable) ev.preventDefault() }
+      node.addEventListener('wheel', keepBodyStill, { passive: false })
+      padOff.current = () => node.removeEventListener('wheel', keepBodyStill)
+    }
+    onPadRef.current?.(node)
+  }, [])
+
   // Canlı kip çubuğu: yalnız canlı özellik kullanılıyorsa (eski çağrıda pencere bugünkü gibi)
   const showBar = live || canLive || scrollHint || liveEnded
   const canEnable = live && (scroll === 'ask' || scroll === 'failed')
@@ -264,7 +295,7 @@ export default function CaptureCropDialog({
       <DialogContent showCloseButton={false} data-slot="te-cap-dialog"
         onCloseAutoFocus={(e) => { if (returnFocusRef?.current) { e.preventDefault(); returnFocusRef.current.focus() } }}
         onOpenAutoFocus={(e) => { e.preventDefault(); stageRef.current?.focus?.({ preventScroll: true }) }}
-        className={cn('flex h-[92dvh] w-[96vw] max-w-[96vw] flex-col gap-3 overflow-y-auto p-4 sm:max-w-[min(96vw,1400px)] max-sm:w-full', PHONE_FULLSCREEN)}>
+        className={cn('flex h-[92dvh] w-[96vw] max-w-[96vw] flex-col gap-3 overflow-y-auto overscroll-contain p-4 sm:max-w-[min(96vw,1400px)] max-sm:w-full', PHONE_FULLSCREEN)}>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <DialogTitle className="min-w-0 flex-1 text-base leading-snug [overflow-wrap:anywhere] max-sm:basis-full">
             {t('te.cap.cropTitle', label)}
@@ -280,10 +311,10 @@ export default function CaptureCropDialog({
           {live ? t(scroll === 'on' ? 'te.cap.liveHelp' : 'te.cap.liveHelpPlain') : t('te.cap.cropHelp')}
         </DialogDescription>
         {showSource && (
-          <div className="flex flex-col gap-1.5" data-slot="te-cap-source" data-busy={switching ? 'true' : undefined}>
+          <div className="flex flex-col gap-1.5" data-slot="te-cap-source" data-busy={frameBusy ? 'true' : undefined}>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="text-sm font-medium" aria-hidden="true">{t('te.cap.sourceLabel')}</span>
-              {switching && (
+              {frameBusy && (
                 <span className="flex items-center gap-1 text-xs text-muted-foreground" role="status" data-slot="te-cap-source-busy">
                   <RefreshCw aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> {t('te.cap.retaking')}
                 </span>
@@ -294,10 +325,11 @@ export default function CaptureCropDialog({
               itemClassName="h-auto min-h-8 max-w-full justify-start whitespace-normal py-1.5 text-left pointer-coarse:h-auto pointer-coarse:min-h-10"
               options={sourceList.map((s) => ({
                 value: s.id,
-                disabled: busy || switching,
+                disabled: busy || frameBusy,
                 label: (
                   <span className="flex min-w-0 items-start gap-1.5" data-slot="te-cap-source-option" data-share={s.id}>
                     <span className="tabular-nums" aria-hidden="true">{`${s.index}.`}</span>
+                    <SharePreview shareId={s.id} className="h-8 w-14" />
                     <SurfaceIcon surface={s.surface} className="mt-0.5 size-3.5 shrink-0" />
                     <span className="min-w-0 [overflow-wrap:anywhere]">{sourceName(s, t)}</span>
                     {' '}<span className="sr-only">{`(${surfaceKind(s.surface, t)})`}</span>
@@ -305,7 +337,9 @@ export default function CaptureCropDialog({
                 ),
               }))} />
             <p id={sourceHintId} className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="te-cap-source-hint">
-              {t('te.cap.sourceHint', Math.min(sourceList.length, 9))}
+              {t('te.cap.sourceHint')}
+              {/* Tek seçenek kalınca klavye ipucu yok ("1–1" okunmasın) */}
+              {sourceList.length > 1 && <>{' '}<span data-slot="te-cap-source-keys">{t('te.cap.sourceKeys', Math.min(sourceList.length, 9))}</span></>}
             </p>
           </div>
         )}
@@ -331,13 +365,13 @@ export default function CaptureCropDialog({
                 </Button>
               )}
               {live && (
-                <Button type="button" variant="outline" className="pointer-coarse:min-h-10" disabled={busy}
+                <Button type="button" variant="outline" className="pointer-coarse:min-h-10" disabled={busy || frameBusy}
                   onClick={() => { freezeIfLive(); focusStage() }} data-slot="te-cap-freeze">
                   <Pause aria-hidden="true" /> {t('te.cap.freeze')}
                 </Button>
               )}
               {!live && canLive && (
-                <Button type="button" variant="outline" className="pointer-coarse:min-h-10" disabled={busy}
+                <Button type="button" variant="outline" className="pointer-coarse:min-h-10" disabled={busy || frameBusy}
                   onClick={() => { onResume?.(); focusStage() }} data-slot="te-cap-resume">
                   <Play aria-hidden="true" /> {t('te.cap.resume')}
                 </Button>
@@ -395,7 +429,7 @@ export default function CaptureCropDialog({
             </div>
             {/* Canlı kip katmanı: fare tekerleği buradan paylaşılan sekmeye iletilir (koordinatlar sahneyle aynı);
                 basılınca olay sahneye çıkar — görüntü donar ve seçim başlar */}
-            {live && <div ref={onPad} aria-hidden="true" data-slot="te-cap-pad" className="absolute inset-0 z-10 cursor-crosshair" />}
+            {live && <div ref={padRef} aria-hidden="true" data-slot="te-cap-pad" className="absolute inset-0 z-10 cursor-crosshair" />}
           </div>
         </div>
         <p className="text-sm tabular-nums text-muted-foreground [overflow-wrap:anywhere]" aria-hidden="true" data-slot="te-cap-size">
@@ -411,7 +445,7 @@ export default function CaptureCropDialog({
             </Button>
             {/* Sekme paylaşımında "Canlıya dön" aynı işi görür (yeni kare + kaydırma): iki düğme karışıklık olurdu */}
             {onRetake && !canLive && !live && (
-              <Button type="button" variant="outline" className="pointer-coarse:min-h-10" disabled={busy || retaking}
+              <Button type="button" variant="outline" className="pointer-coarse:min-h-10" disabled={busy || frameBusy}
                 onClick={() => onRetake()} data-slot="te-cap-retake">
                 <RefreshCw aria-hidden="true" className={retaking ? 'animate-spin motion-reduce:animate-none' : undefined} />
                 {retaking ? t('te.cap.retaking') : t('te.cap.retake')}
@@ -423,7 +457,7 @@ export default function CaptureCropDialog({
               data-slot="te-cap-cancel">
               {t('te.cancel')}
             </Button>
-            <Button type="button" className="pointer-coarse:min-h-10" disabled={busy || !W || !H}
+            <Button type="button" className="pointer-coarse:min-h-10" disabled={busy || frameBusy || !W || !H}
               onClick={() => onConfirm?.(sourceRect(rectRef.current, W, H))} data-slot="te-cap-confirm">
               {busy ? <RefreshCw aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <Upload aria-hidden="true" />}
               {busy ? t('te.img.preparing') : t('te.cap.confirm')}

@@ -179,7 +179,9 @@ describe('captureModel — kare, dosya adı, pano', () => {
     expect(friendlyTrackLabel('Qlik Sense — Kanal Raporu')).toBe('Qlik Sense — Kanal Raporu')
     expect(friendlyTrackLabel('Screen 1')).toBe('Screen 1')
     expect(friendlyTrackLabel('')).toBe('')
-    expect(friendlyTrackLabel('A '.repeat(80)).length).toBe(120)
+    // Uzun pencere başlığı KESİLMEZ (adlar sararak tam gösterilir); yalnız baştaki / sondaki boşluk atılır
+    expect(friendlyTrackLabel('A '.repeat(80))).toBe('A '.repeat(80).trim())
+    expect(friendlyTrackLabel('A '.repeat(80))).not.toContain('…')
   })
 
   it('shortcutFamily: Windows / macOS / diğer', () => {
