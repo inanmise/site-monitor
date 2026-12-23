@@ -24,8 +24,22 @@ public final class ReminderMail {
                        boolean flagged, String when, long daysLeft, String teamName, boolean personal, int subtasksTotal,
                        int subtasksDone, String appUrl) { }
 
+    /**
+     * Kişisel hatırlatma postasının konu öneki — takım hatırlatmalarının konusu hiçbir zaman böyle başlamaz. Posta servisi
+     * 421 sonucunu konu + alıcıyla günlük satırına eşler; kişisel postanın konusu takımınkiyle çakışsaydı sonuç takım satırına
+     * yazılır ya da eşleşmeme uyarısı kişisel başlığı uygulama günlüğüne düşürürdü (inceleme 2026-12-24).
+     */
+    public static final String PERSONAL_SUBJECT_TR = "[Site Monitor] Kişisel hatırlatma #";
+    public static final String PERSONAL_SUBJECT_EN = "[Site Monitor] Personal reminder #";
+
     public static String subject(Info in, boolean en) {
         String urgent = in.flagged() ? (en ? "URGENT · " : "ACİL · ") : "";
+        if (in.personal()) {
+            // "[Site Monitor] Kişisel hatırlatma #<id> · [ACİL · ]<durum>: <başlık>" — başlık yalnız sahibine giden postada;
+            // "#<id>"e kadarki kısım günlük konusuyla (logSubject) aynıdır, uygulama günlüğü yalnız onu yazar (logSafeSubject).
+            return (en ? PERSONAL_SUBJECT_EN : PERSONAL_SUBJECT_TR) + in.id() + " · " + urgent + personalHead(in, en)
+                    + ": " + oneLine(in.title(), 120);
+        }
         String head = switch (in.kind()) {
             case "PRE" -> in.daysLeft() <= 0 ? (en ? "Reminder due today" : "Hatırlatma: bugün")
                     : en ? "Reminder in " + in.daysLeft() + " days" : "Hatırlatma: " + in.daysLeft() + " gün kaldı";
@@ -62,7 +76,34 @@ public final class ReminderMail {
      * "[Site Monitor] Kişisel hatırlatma #id" (günlük yöneticiye açık); takımda gönderilen konunun aynısı.
      */
     public static String logSubject(Info in) {
-        return in.personal() ? "[Site Monitor] Kişisel hatırlatma #" + in.id() : subject(in, false);
+        return in.personal() ? PERSONAL_SUBJECT_TR + in.id() : subject(in, false);
+    }
+
+    /**
+     * Uygulama günlüğüne / 421 geri yazım eşlemesine giden konu: kişisel hatırlatma postasında "#<id>"den sonrası (durum +
+     * BAŞLIK) kesilir — sonuç {@link #logSubject} ile aynı olur, posta servisi kişisel postanın 421 sonucunu kendi günlük satırına
+     * yazar. Başka her konu aynen döner. Doğrusal, düzenli ifade yok.
+     */
+    public static String logSafeSubject(String subject) {
+        if (subject == null) return null;
+        String prefix = subject.startsWith(PERSONAL_SUBJECT_TR) ? PERSONAL_SUBJECT_TR
+                : subject.startsWith(PERSONAL_SUBJECT_EN) ? PERSONAL_SUBJECT_EN : null;
+        if (prefix == null) return subject;
+        int end = prefix.length();
+        while (end < subject.length() && end - prefix.length() < 19 && subject.charAt(end) >= '0' && subject.charAt(end) <= '9') end++;
+        return PERSONAL_SUBJECT_TR + subject.substring(prefix.length(), end);
+    }
+
+    /** Kişisel postanın konusundaki kısa durum ("Hatırlatma" öneki zaten var). */
+    private static String personalHead(Info in, boolean en) {
+        return switch (in.kind()) {
+            case "PRE" -> in.daysLeft() <= 0 ? (en ? "due today" : "bugün")
+                    : en ? "in " + in.daysLeft() + " days" : in.daysLeft() + " gün kaldı";
+            case "DUE" -> en ? "due now" : "zamanı geldi";
+            case "OVERDUE" -> en ? "overdue " + (-in.daysLeft()) + " days" : (-in.daysLeft()) + " gündür gecikiyor";
+            case "VALIDITY" -> en ? "still needed?" : "hâlâ geçerli mi?";
+            default -> en ? "reminder" : "hatırlatma";
+        };
     }
 
     private static String state(Info in, boolean en) {

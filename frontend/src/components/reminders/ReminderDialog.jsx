@@ -88,6 +88,10 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
   baselineRef.current = baseline
   // Tarih temizlenince tutulan yineleme: tarih yeniden seçilince ve kullanıcı yinelemeyi bu arada değiştirmediyse geri gelir
   const [heldRepeat, setHeldRepeat] = useState(null)
+  // Sonucu ÇÖZÜLEMEYEN (okuma başarısız / başkası da yazmış) kaydetmenin gönderdiği yeni alt görev başlıkları: ardından gelen
+  // 409 "Son hâli yükle" yalnız bunları tazedeki aynı başlıklı satırla eşleştirir (kendi kaydolmuş alt görevi çift açılmaz;
+  // başkasının eklediği aynı başlık kullanıcınınkini yutmaz). Kaydetmenin kaydolmadığı / kaydolduğu anlaşılınca temizlenir.
+  const pendingNewRef = useRef(null)
 
   useCaptureScope()
 
@@ -132,6 +136,7 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
     setSubDraft('')
     setReloading(false)
     setHeldRepeat(null)
+    pendingNewRef.current = null
     if (editing) {
       setForm(null)
       setDetail(null)
@@ -168,7 +173,8 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
       const mine = formRef.current
       const was = baselineRef.current
       if (!mine || !was) return
-      const { form: merged, changed } = reapplyEdits(mine, was, fresh)
+      const { form: merged, changed } = reapplyEdits(mine, was, fresh, { savedNew: pendingNewRef.current || false })
+      pendingNewRef.current = null
       setDetail(d)
       setBaseline(fresh)
       setForm(merged)
@@ -295,10 +301,13 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
    * kaydedebilirsiniz"); sürüm ilerlemiş ve gönderilen gövde tazede aynıysa kaydolmuştur — bu arada bir şey yazılmadıysa
    * pencere kapanır, yazıldıysa taze kayıt yeni taban olur ve sonradan yazılanlar üstüne uygulanır (alt görev çift açılmaz);
    * sürüm ilerlemiş ama gövde tutmuyorsa başkası da yazmıştır → çakışma bandı. Okuma başarısızsa yazılanlar korunur ve bant
-   * "yeniden kaydederseniz çakışma bandı çıkabilir" der.
+   * "yeniden kaydederseniz çakışma bandı çıkabilir" der. `sentBaseline` / `knownListIds` kaydetme ANINDAKİ taban ve
+   * bilinen listelerdir ("Yeni liste" gerçekten oluştu mu — `savedBodyLanded`; arkadaki liste yenilemesi onları değiştirmez).
    */
-  async function settleUnsureEdit(sentBody, sentForm) {
+  async function settleUnsureEdit(sentBody, sentForm, sentBaseline, knownListIds) {
     const my = ++seq.current
+    // Varsayılan: sonuç çözülemedi (okuma başarısız, ya da başkası da yazmış) → bu kaydetmenin yeni alt görevleri bekler
+    pendingNewRef.current = (Array.isArray(sentBody?.subtasks) ? sentBody.subtasks : []).filter((s) => s?.id == null).map((s) => s.title)
     let chk
     try { chk = await api.reminders.get(reminderId) } catch { chk = { success: false, status: 0 } }
     if (my !== seq.current) return
@@ -310,14 +319,17 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
     const d = chk.data
     const sentVersion = sentBody?.version
     if (sentVersion != null && d.version != null && Number(d.version) === Number(sentVersion)) {
+      pendingNewRef.current = null   // kaydolmadı: kimliksiz alt görevler gerçekten yeni
       setBanner({ tone: 'warning', text: t('rm.err.unsureNotSaved') })
       return
     }
     const fresh = toForm(d, { send_time: sendTime })
-    if (sentVersion == null || d.version == null || !savedBodyLanded(sentBody, fresh)) {
+    const landed = savedBodyLanded(sentBody, fresh, { baseline: sentBaseline, listName: d.list_name, knownListIds })
+    if (sentVersion == null || d.version == null || !landed) {
       setConflict({ by: d.updated_by_name || null })
       return
     }
+    pendingNewRef.current = null   // kaydolduğu anlaşıldı: eşleştirme aşağıda bir kez yapılır
     const mine = formRef.current
     if (!mine || JSON.stringify(mine) === JSON.stringify(sentForm)) {
       toast.success(t('rm.toast.saved'))
@@ -325,7 +337,8 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
       onClose()
       return
     }
-    const { form: merged } = reapplyEdits(mine, sentForm, fresh)
+    // Yalnız burada: gönderilen yeni alt görevler kaydolmuştu — sonradan yazılanlar uygulanırken çift açılmaz, tik taşınır
+    const { form: merged } = reapplyEdits(mine, sentForm, fresh, { savedNew: true })
     setDetail(d)
     setBaseline(fresh)
     setForm(merged)
@@ -347,6 +360,8 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
     let res
     let sentBody = null
     const sentForm = form
+    const sentBaseline = baseline
+    const knownListIds = (Array.isArray(data?.lists) ? data.lists : []).map((l) => String(l.id))
     if (editing) {
       const body = diffBody(form, baseline)
       if (!Object.keys(body).length) {
@@ -366,7 +381,7 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
       // Sonuç bilinmiyor: liste arkada yenilenir; kayıt yeniden okunurken "Kaydet" kilitli kalır (çift gönderim yok).
       // 503 LOCK_CONFLICT sonuçlu bir yanıttır (sunucu işlemi geri aldı) — aşağıda kendi bandıyla işlenir.
       onSaved(null)
-      try { await settleUnsureEdit(sentBody, sentForm) } finally { setSaving(false) }
+      try { await settleUnsureEdit(sentBody, sentForm, sentBaseline, knownListIds) } finally { setSaving(false) }
       return
     }
     setSaving(false)

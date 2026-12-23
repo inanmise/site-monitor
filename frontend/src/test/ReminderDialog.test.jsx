@@ -515,4 +515,106 @@ describe('ReminderDialog — 2026-12-24 düzeltmeleri', () => {
     await waitFor(() => expect(h.onClose).toHaveBeenCalled())
     expect(api.reminders.update).toHaveBeenCalledTimes(2)
   })
+
+  // ── İnceleme 2026-12-24 (2. tur) ────────────────────────────────────────────────────────────────────────────────────
+  const LISTS = { ...DATA, lists: [{ id: 7, owner_type: 'TEAM', team_id: 41, name: 'Sözleşmeler', color: 'blue' }] }
+  async function pickNewList(name) {
+    fireEvent.change(document.querySelector('[data-slot="rm-f-list"]'), { target: { value: 'new' } })
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-f-newlist-name"]')).toBeTruthy())
+    fireEvent.change(document.querySelector('[data-slot="rm-f-newlist-name"]'), { target: { value: name } })
+  }
+
+  it('sonucu bilinmeyen "Yeni liste" kaydı: kayıt zaten X listesindeydi, tazede hâlâ X → kaydolmuş SAYILMAZ, çakışma bandı', async () => {
+    api.reminders.get.mockResolvedValueOnce({ success: true, data: { ...DETAIL, list_id: 7, list_name: 'Sözleşmeler' } })
+      .mockResolvedValueOnce({ success: true, data: {
+        ...DETAIL, list_id: 7, list_name: 'Sözleşmeler', notes: 'Başkası yazdı', version: 6, updated_by_name: 'Mehmet Demir',
+      } })
+    api.reminders.update.mockResolvedValue({ success: false, status: 504, code: 'GATEWAY_TIMEOUT' })
+    const h = open({ reminderId: 7, data: LISTS })
+    await waitFor(() => expect(title()?.value).toBe('SSL sözleşmesi yenile'))
+    await pickNewList('İnşaat İşleri')
+    fireEvent.click(save())
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-dlg-conflict"]')?.textContent).toContain('Mehmet Demir'))
+    expect(api.reminders.update.mock.calls[0][1]).toEqual({ new_list: { name: 'İnşaat İşleri', color: expect.any(String) }, version: 5 })
+    expect(h.onClose).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-slot="rm-f-newlist-name"]').value).toBe('İnşaat İşleri')
+  })
+
+  it('sonucu bilinmeyen "Yeni liste" kaydı kaydolmuş: tazede YENİ liste ve adı aynı (Türkçe katlama) → pencere kapanır', async () => {
+    api.reminders.get.mockResolvedValueOnce({ success: true, data: { ...DETAIL, list_id: 7, list_name: 'Sözleşmeler' } })
+      .mockResolvedValueOnce({ success: true, data: { ...DETAIL, list_id: 9, list_name: 'inşaat işleri', version: 6 } })
+    api.reminders.update.mockResolvedValue({ success: false, status: 504, code: 'GATEWAY_TIMEOUT' })
+    const h = open({ reminderId: 7, data: LISTS })
+    await waitFor(() => expect(title()?.value).toBe('SSL sözleşmesi yenile'))
+    await pickNewList('İnşaat İşleri')
+    fireEvent.click(save())
+    await waitFor(() => expect(h.onClose).toHaveBeenCalled())
+    expect(h.onSaved).toHaveBeenLastCalledWith(expect.objectContaining({ version: 6, list_id: 9 }))
+    expect(api.reminders.update).toHaveBeenCalledTimes(1)
+  })
+
+  it('sonucu bilinmeyen "Yeni liste" kaydı: listesizdi, bu arada başkası kaydı Z listesine koydu → çakışma bandı', async () => {
+    api.reminders.get.mockResolvedValueOnce({ success: true, data: DETAIL })
+      .mockResolvedValueOnce({ success: true, data: { ...DETAIL, list_id: 12, list_name: 'Z listesi', version: 6, updated_by_name: 'Mehmet Demir' } })
+    api.reminders.update.mockResolvedValue({ success: false, status: 504, code: 'GATEWAY_TIMEOUT' })
+    const h = open({ reminderId: 7, data: LISTS })
+    await waitFor(() => expect(title()?.value).toBe('SSL sözleşmesi yenile'))
+    await pickNewList('İnşaat İşleri')
+    fireEvent.click(save())
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-dlg-conflict"]')).toBeTruthy())
+    expect(h.onClose).not.toHaveBeenCalled()
+  })
+
+  it('olağan 409 → "Son hâli yükle": başkasının aynı başlıkla eklediği alt görev kullanıcınınkini ve tikini yutmaz', async () => {
+    api.reminders.get.mockResolvedValueOnce({ success: true, data: DETAIL })
+      .mockResolvedValueOnce({ success: true, data: {
+        ...DETAIL, subtasks: [{ id: 31, title: 'Teklif al', done: false }], subtasks_total: 1, version: 6,
+      } })
+    api.reminders.update
+      .mockResolvedValueOnce({ success: false, status: 409, code: 'CONCURRENT_MODIFICATION', updated_by_name: 'Mehmet Demir' })
+      .mockResolvedValueOnce({ success: true, data: { ...DETAIL, version: 7 } })
+    const h = open({ reminderId: 7 })
+    await waitFor(() => expect(title()?.value).toBe('SSL sözleşmesi yenile'))
+    fireEvent.change(document.querySelector('[data-slot="rm-f-subtask-new"]'), { target: { value: 'Teklif al' } })
+    fireEvent.click(document.querySelector('[data-slot="rm-f-subtask-add"]'))
+    await waitFor(() => expect(subtasks()).toHaveLength(1))
+    fireEvent.click(document.querySelector('[data-slot="rm-f-subtask-check"]'))
+    await waitFor(() => expect(subtasks()[0].getAttribute('data-done')).toBe('true'))
+    fireEvent.click(save())
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-dlg-conflict"]')).toBeTruthy())
+    fireEvent.click(document.querySelector('[data-slot="rm-dlg-reload"]'))
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-dlg-conflict"]')).toBeNull())
+    await waitFor(() => expect(subtasks()).toHaveLength(2))
+    expect(subtasks().map((li) => li.getAttribute('data-done'))).toEqual(['false', 'true'])
+    fireEvent.click(save())
+    await waitFor(() => expect(api.reminders.update).toHaveBeenCalledTimes(2))
+    expect(api.reminders.update.mock.calls[1][1]).toEqual({
+      subtasks: [{ id: 31, title: 'Teklif al' }, { title: 'Teklif al', done: true }], version: 6,
+    })
+    await waitFor(() => expect(h.onClose).toHaveBeenCalled())
+  })
+
+  it('sonucu bilinmeyen kayıt kaydolmuş, okuma sürerken tiklenen yeni alt görev: çift açılmaz, tik taze satıra taşınır', async () => {
+    let resolveGet
+    api.reminders.get.mockResolvedValueOnce({ success: true, data: DETAIL })
+      .mockImplementationOnce(() => new Promise((r) => { resolveGet = r }))
+    api.reminders.update.mockResolvedValueOnce({ success: false, status: 504, code: 'GATEWAY_TIMEOUT' })
+      .mockResolvedValueOnce({ success: true, data: { ...DETAIL, version: 7 } })
+    const h = open({ reminderId: 7 })
+    await waitFor(() => expect(title()?.value).toBe('SSL sözleşmesi yenile'))
+    fireEvent.change(document.querySelector('[data-slot="rm-f-subtask-new"]'), { target: { value: 'Teklif al' } })
+    fireEvent.click(document.querySelector('[data-slot="rm-f-subtask-add"]'))
+    await waitFor(() => expect(subtasks()).toHaveLength(1))
+    fireEvent.click(save())
+    await waitFor(() => expect(resolveGet).toBeTypeOf('function'))
+    fireEvent.click(document.querySelector('[data-slot="rm-f-subtask-check"]'))   // okuma sürerken tikledi
+    resolveGet({ success: true, data: { ...DETAIL, subtasks: [{ id: 21, title: 'Teklif al', done: false }], subtasks_total: 1, version: 6 } })
+    await waitFor(() => expect(banner()).toMatch(/the change was saved/))
+    expect(subtasks()).toHaveLength(1)
+    expect(subtasks()[0].getAttribute('data-done')).toBe('true')
+    fireEvent.click(save())
+    await waitFor(() => expect(api.reminders.update).toHaveBeenCalledTimes(2))
+    expect(api.reminders.update.mock.calls[1][1]).toEqual({ subtasks: [{ id: 21, title: 'Teklif al', done: true }], version: 6 })
+    await waitFor(() => expect(h.onClose).toHaveBeenCalled())
+  })
 })
