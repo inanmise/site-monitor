@@ -388,7 +388,7 @@ public final class ReminderRules {
         return REPEAT_YEAR.equals(unit) ? anchor.plusYears(every * k) : anchor.plusMonths(every * k);
     }
 
-    /** Sınıf açıklamasındaki kural; tek seferlikte null. En çok 1200 adım. */
+    /** Sınıf açıklamasındaki kural (GÜN karşılaştırması); tek seferlikte null. En çok 1200 adım. */
     public static LocalDate nextTarget(LocalDate anchor, String unit, Integer every, LocalDate done, LocalDate today) {
         if (anchor == null || every == null || every < 1 || REPEAT_NONE.equals(unit) || unit == null) return null;
         LocalDate floor = done.isAfter(today) ? done : today;
@@ -398,6 +398,30 @@ public final class ReminderRules {
         for (int i = 0; i < 1200; i++, k++) {
             LocalDate d = gridDate(anchor, unit, every, k);
             if (d.isAfter(floor)) return d.isAfter(MAX_DATE) ? null : d;
+        }
+        return null;
+    }
+
+    /**
+     * Tamamlamada kullanılan kural — ANLAR karşılaştırılır (gün değil): sonraki hedef, tamamlanan hedeften sonraki ve henüz
+     * GEÇMEMİŞ ilk ızgara tarihidir. Saatli kayıtta "geçmemiş" = bitiş anı {@code now}'dan sonra (bugün 17:00'deki dönem
+     * 10:00'da tamamlanan eski dönemden sonra hâlâ sıradadır, atlanmaz); saatsiz kayıtta bugünün dönemi gün boyu sıradadır
+     * (sözleşme 2: saatsiz hatırlatma bütün gün "bugün"). Tek seferlikte null. En çok 1200 adım.
+     */
+    public static LocalDate nextTarget(LocalDate anchor, String unit, Integer every, LocalDate done, Instant now, String time,
+                                       LocalTime fallback) {
+        if (anchor == null || every == null || every < 1 || REPEAT_NONE.equals(unit) || unit == null || done == null) return null;
+        LocalDate today = today(now);
+        boolean timed = validTime(time);
+        LocalDate start = done.isAfter(today) ? done : today;
+        long months = ChronoUnit.MONTHS.between(anchor, start);
+        long step = REPEAT_YEAR.equals(unit) ? 12L * every : every;
+        long k = Math.max(1, months / step - 2);
+        for (int i = 0; i < 1200; i++, k++) {
+            LocalDate d = gridDate(anchor, unit, every, k);
+            if (!d.isAfter(done)) continue;
+            boolean pending = timed ? dueMoment(d, time, fallback).isAfter(now) : !d.isBefore(today);
+            if (pending) return d.isAfter(MAX_DATE) ? null : d;
         }
         return null;
     }
@@ -414,9 +438,18 @@ public final class ReminderRules {
     public record Moment(String kind, String ref, Instant at) { }
 
     /**
-     * Ana zincir: şimdiye kadar düşmüş anların EN SONU ({@code ≥ scheduledAt}); yoksa null. Ön uyarı L gün önce aynı saatte,
-     * hedef anı ({@code DUE}), sonra her gün aynı saatte {@code OVERDUE}. Başvuru bitiş anını içerir — tarih ya da saat
-     * değişince yeni zincir başlar.
+     * Ana zincir: şimdiye kadar düşmüş anların EN SONU; yoksa null. Ön uyarı L gün önce aynı saatte, hedef anı ({@code DUE}),
+     * sonra her gün aynı saatte {@code OVERDUE}. Başvuru bitiş anını içerir — tarih ya da saat değişince yeni zincir başlar.
+     * Ön uyarı yalnız {@code ≥ scheduledAt} ise düşer.
+     *
+     * <p>Hedef anı geçtikten sonra İSTANBUL TAKVİM GÜNÜ başına en çok BİR ana bildirim: gün sayısı {@code k} takvim günüdür
+     * (hedef günü 0 = {@code DUE}, sonraki günler {@code OVERDUE over:<hedef>:<k>}) — başvuru ile e-postadaki "N gündür
+     * gecikiyor" aynı sayıyı söyler. Bugünün anı ({@code hedef saati}) henüz gelmediyse önceki günün anı BUGÜN gönderilmez
+     * (null): geçmiş tarihle oluşturulan / yeniden açılan / tarihi geçmişe alınan ya da kesintiden dönen bir hatırlatma
+     * bugün saat 08:00'de geçmiş bir günün bildirimini, 09:00'da da bugünün bildirimini almaz — tek bildirim bugünün anında
+     * gider. {@code DUE} yalnız hedef GÜNÜNDE döner. Bugünün anı geçtiyse ve taban ondan sonraysa (ör. 10:00'da oluşturuldu,
+     * hedef saati 09:00) an tabana çekilir: ilk bildirim ertesi güne kalmaz; tek (en son) an seçildiği için sel olmaz, tekil
+     * talep + {@code notified_main} tekrarı keser.
      */
     public static Moment mainDue(LocalDate date, String time, LocalTime fallback, List<Integer> leads, Instant scheduledAt,
                                  Instant now) {
@@ -434,20 +467,82 @@ public final class ReminderRules {
             }
             return best;
         }
-        long k = ChronoUnit.DAYS.between(m, now.atZone(ZONE));
-        if (k > MAX_OVERDUE_DAYS) k = MAX_OVERDUE_DAYS;
-        Instant at = m.plusDays(k).toInstant();
-        if (at.isBefore(floor)) return null;
+        long k = ChronoUnit.DAYS.between(date, today(now));   // takvim günü (İstanbul): başvuru ile e-posta metni aynı sayı
+        Instant at;
+        if (k > MAX_OVERDUE_DAYS) {
+            k = MAX_OVERDUE_DAYS;
+            at = m.plusDays(k).toInstant();
+        } else {
+            at = m.plusDays(k).toInstant();                    // bugünün anı (k = 0: hedef anı)
+            if (now.isBefore(at)) return null;                 // bugünün anı gelmedi: önceki günün anı bugün gönderilmez
+        }
+        if (at.isBefore(floor)) at = floor;   // bugünün anı tabandan önce: en son an tabanda bir kez (yukarıdaki açıklama)
         return k == 0 ? new Moment(KIND_DUE, "due:" + key, at) : new Moment(KIND_OVERDUE, "over:" + key + ":" + k, at);
     }
 
-    /** Yükseltme: bitişten {@value #ESCALATE_AFTER_DAYS} gün sonra (yalnız takım hatırlatması), {@code ≥ scheduledAt}. */
+    /**
+     * Yükseltme (yalnız takım hatırlatması): bitişten {@value #ESCALATE_AFTER_DAYS} gün sonra ya da — hatırlatma bitişten
+     * sonra oluşturuldu / yeniden açıldı / tarihi geçmişe alındıysa — tabandan {@value #ESCALATE_AFTER_DAYS} gün sonra
+     * (hangisi geç ise). Başvuru hedefe bağlı ({@code esc:<hedef>}): hedef başına en çok bir kez.
+     */
     public static Moment escalation(LocalDate date, String time, LocalTime fallback, Instant scheduledAt, Instant now) {
         if (date == null) return null;
         ZonedDateTime m = ZonedDateTime.of(date, parseTime(time, fallback), ZONE);
         Instant at = m.plusDays(ESCALATE_AFTER_DAYS).toInstant();
-        if (now.isBefore(at) || (scheduledAt != null && at.isBefore(scheduledAt))) return null;
+        if (scheduledAt != null) {
+            Instant fromFloor = scheduledAt.atZone(ZONE).plusDays(ESCALATE_AFTER_DAYS).toInstant();
+            if (fromFloor.isAfter(at)) at = fromFloor;
+        }
+        if (now.isBefore(at)) return null;
         return new Moment(KIND_ESCALATE, "esc:" + key(m, time), at);
+    }
+
+    /** Hedef anahtarı (bildirim başvurusunun hedef parçası): saatli kayıtta {@code yyyy-MM-ddTHH:mm}, saatsizde gün. */
+    public static String targetKey(LocalDate date, String time, LocalTime fallback) {
+        if (date == null) return null;
+        return key(ZonedDateTime.of(date, parseTime(time, fallback), ZONE), time);
+    }
+
+    /**
+     * Başvurudan hedef anahtarı: {@code pre:<L>:<hedef>}, {@code due:<hedef>}, {@code over:<hedef>:<k>}, {@code esc:<hedef>};
+     * geçerlilik ({@code val:}) ve tanınmayan biçim → null (hedefe bağlı değil).
+     */
+    public static String refTarget(String ref) {
+        if (ref == null) return null;
+        if (ref.startsWith("due:")) return ref.substring(4);
+        if (ref.startsWith("esc:")) return ref.substring(4);
+        if (ref.startsWith("pre:")) {
+            int c = ref.indexOf(':', 4);
+            return c < 0 ? null : ref.substring(c + 1);
+        }
+        if (ref.startsWith("over:")) {
+            int c = ref.lastIndexOf(':');
+            return c <= 5 ? null : ref.substring(5, c);
+        }
+        return null;
+    }
+
+    /** Ön uyarı başvurusunun gün sayısı ({@code pre:<L>:…}); değilse null. */
+    static Integer preLead(String ref) {
+        if (ref == null || !ref.startsWith("pre:")) return null;
+        int c = ref.indexOf(':', 4);
+        if (c < 0) return null;
+        String n = ref.substring(4, c);
+        return n.matches("\\d{1,4}") ? Integer.parseInt(n) : null;
+    }
+
+    /**
+     * Aynı hedef için DAHA YAKIN bir uyarı (küçük gün sayılı ön uyarı, ya da hedef / gecikme bildirimi) zaten gönderildiyse,
+     * daha GEVŞEK ön uyarı bir daha gönderilmez (ör. 30 günlük uyarı gitti, sonra 30 listeden çıkarıldı → 90 günlük uyarı
+     * tekrar düşmez; eski talep satırı saklama süresiyle silinmiş olsa da).
+     */
+    public static boolean staleWarning(Moment m, String notifiedMain) {
+        if (m == null || !KIND_PRE.equals(m.kind()) || notifiedMain == null) return false;
+        String target = refTarget(m.ref());
+        if (target == null || !target.equals(refTarget(notifiedMain))) return false;
+        if (!notifiedMain.startsWith("pre:")) return true;   // hedef / gecikme bildirimi zaten gitti
+        Integer sent = preLead(notifiedMain), lead = preLead(m.ref());
+        return sent != null && lead != null && lead > sent;
     }
 
     /** Geçerlilik sorusu: çapadan {@value #VALIDITY_DAYS} gün sonra gönderim saatinde. */
@@ -471,16 +566,33 @@ public final class ReminderRules {
         return due == null || REPEAT_YEAR.equals(repeatUnit);
     }
 
-    /** Liste durumu: undated | upcoming | due_soon (≤ 7 gün) | due_today | overdue | done. */
+    /**
+     * Liste durumu: undated | upcoming | due_soon (≤ 7 gün) | due_today | overdue | done. Saatsiz hatırlatma kendi gününde
+     * BÜTÜN gün {@code due_today}, ertesi gün {@code overdue} (sözleşme 2 — istemcinin {@code stateOf}'u aynı kural); saatli
+     * hatırlatma bitiş anı geçince {@code overdue}.
+     */
     public static String state(String status, LocalDate date, String time, LocalTime fallback, Instant now) {
         if (STATUS_DONE.equals(status)) return "done";
         if (date == null) return "undated";
         LocalDate today = today(now);
         long d = ChronoUnit.DAYS.between(today, date);
         if (d < 0) return "overdue";
-        if (d == 0) return now.isBefore(dueMoment(date, time, fallback)) ? "due_today" : "overdue";
+        if (d == 0) {
+            if (!validTime(time)) return "due_today";
+            return now.isBefore(dueMoment(date, time, fallback)) ? "due_today" : "overdue";
+        }
         return d <= SOON_DAYS ? "due_soon" : "upcoming";
     }
+
+    /** Kişi adı sütunlara sığsın ({@code *_by_name} 200): 200 karakterde vekil çiftini bölmeden kesilir; null kalır. */
+    public static String cutName(String name) {
+        if (name == null || name.length() <= MAX_NAME) return name;
+        int end = MAX_NAME;
+        if (Character.isHighSurrogate(name.charAt(end - 1))) end--;
+        return name.substring(0, end);
+    }
+
+    public static final int MAX_NAME = 200;
 
     public static boolean validityDue(LocalDate anchor, LocalDate today) {
         return anchor != null && !today.isBefore(anchor.plusDays(VALIDITY_DAYS));

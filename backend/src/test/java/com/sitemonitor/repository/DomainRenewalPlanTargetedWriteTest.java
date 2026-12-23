@@ -5,6 +5,7 @@ import com.sitemonitor.service.ActivityLogService;
 import com.sitemonitor.service.DomainRenewalPlanService;
 import com.sitemonitor.service.MonitorHistoryService;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
@@ -31,6 +32,8 @@ class DomainRenewalPlanTargetedWriteTest {
 
     @Autowired DomainMonitorRepository repo;
 
+    private final java.util.List<Long> createdIds = new java.util.ArrayList<>();
+
     private DomainRenewalPlanService svc() {
         return new DomainRenewalPlanService(repo, mock(MonitorHistoryService.class), mock(ActivityLogService.class));
     }
@@ -50,7 +53,16 @@ class DomainRenewalPlanTargetedWriteTest {
         m.setActive(true);
         m.setWarningDays(30);
         m.setCriticalDays(7);
-        return repo.save(m);
+        DomainMonitor saved = repo.save(m);
+        createdIds.add(saved.getId());
+        return saved;
+    }
+
+    /** İşlem dışında kalıcı yazıldı: kendi satırlarını sil — paylaşılan bağlamda "takım 1" adına kalıntı bırakmaz. */
+    @AfterEach
+    void cleanup() {
+        repo.deleteAllById(createdIds);
+        createdIds.clear();
     }
 
     @Test

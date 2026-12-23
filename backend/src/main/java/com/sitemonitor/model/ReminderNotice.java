@@ -8,8 +8,10 @@ import lombok.NoArgsConstructor;
  * Hatırlatma bildiriminin TALEP satırı (2026-12-11): hatırlatma × tür × başvuru başına EN ÇOK bir gönderim (tekil kısıt —
  * iki pod aynı bildirimi iki kez göndermez). Önce SENDING yazılır (talep), sonra gönderilir, sonra son durum koşullu yazılır;
  * 15 dk'dan eski SENDING = gönderen pod durdu → UNKNOWN + tek iz (yeniden GÖNDERİLMEZ). Hiçbir şey ulaşmadan FAILED olan
- * satır en çok üç denemeye kadar yeniden talep edilebilir. {@code cycle_target}: talep anındaki hedef — saklama kuralı açık
- * döngünün talebini silmez (silinirse gevşek ön uyarı yeniden gönderilirdi).
+ * satır en çok üç denemeye kadar yeniden talep edilebilir. {@code cycle_target}: talebin ait olduğu döngünün hedef günü
+ * (geçerlilikte çapa günü) — yalnız BİLGİ amaçlı (destek / iz); hiçbir karar onu okumaz. Eskimiş talep kararı başvurudaki
+ * hedeften verilir ({@code ReminderRules.refTarget(ref_key)}); saklama süresiyle silinen bir talebin yeniden gönderilmemesini
+ * hatırlatmanın {@code notified_main / notified_esc / notified_val} işaretleri ve {@code ReminderRules.staleWarning} sağlar.
  */
 @Entity
 @Table(name = "reminder_notices",
@@ -36,6 +38,7 @@ public class ReminderNotice {
     @Column(name = "ref_key", nullable = false, length = 60)
     private String refKey;
 
+    /** Bilgi amaçlı: talebin döngüsünün hedef günü (karar vermez — sınıf açıklaması). */
     @Column(name = "cycle_target", length = 10)
     private String cycleTarget;
 

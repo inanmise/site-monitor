@@ -1661,11 +1661,14 @@ sözdizimi farkı yoktur. "Adayı etkin yap" / "Yedeğe geri dön" dağıtım s�
 4. İstisnanın son tarihi geçince istisna kendiliğinden düşer ve yayın yeniden durur — bilerek: sorunu kapatın ya da
    gerekçeyi gözden geçirip tarihi yenileyin.
 
-Şu anki istisnalar: **yok** (2026-11-20). k6 2.3.0'ın 5 CVE'lik bloğu (6 bulgu; `usr/bin/k6`, son tarih 2027-01-31) k6
-2.4 terfisiyle silindi: 2.3.0 imajdan çıktı, eşleşecek bulgu kalmadı. Terfiyi tetikleyen bulgu CVE-2026-97054 idi
-(`usr/bin/k6`, k6 2.3.0 / go1.26.8 — Go `net/http` HTTP/1 sunucusu `MaxBytesReader` yarışı; go 1.26.11'de kapalı): istisna
-eklenmedi, ikili yükseltildi ("k6 sürüm geçişi (2.3 → 2.4, aday ikili)" → "2. adım — terfi"). `.trivyignore.yaml`'da
-`vulnerabilities: []` satırı BİLEREK durur (dosya geçerli bir YAML belgesi kalsın); yeni istisna o listeye eklenir.
+Şu anki istisnalar (2026-12-23): **k6 2.4.0** bloğu — 4 CVE (CVE-2026-97044, -97048, -97049, -97053), yalnız `usr/bin/k6`,
+son tarih **2027-01-31**. Hepsi Go stdlib / `golang.org/x/net` kaynaklı (k6 2.4.0 = go1.26.11 + x/net v0.62.0); düzeltmeler
+go 1.26.12 / x/net 0.64.0'da, bunlarla derlenmiş k6 sürümü yok. Gerekçe (her CVE'nin `statement`'ında): k6 burada kısa ömürlü
+bir istemci süreçtir (sunucu açmaz), her koşu zaman aşımı / bellek sınırıyla kesilir, vekil her zaman sistemce verilen
+`http://` adresidir (`ProxySettings.proxyUrl`; kullanıcı vekil değişkeni tanımlayamaz — `ScriptedEnvPolicy`). **k6 yeni sürüm
+çıkarınca** Dockerfile `K6_VERSION` + iki SHA-256 güncellenir ve blok silinir; 31 Ocak 2027'ye dek çıkmazsa yayın yeniden durur
+— o gün gerekçe gözden geçirilip tarih yenilenir. Önceki k6 2.3.0 bloğu (5 CVE) 2026-11-20'de k6 2.4 terfisiyle silinmişti
+(terfiyi tetikleyen CVE-2026-97054 için istisna eklenmedi, ikili yükseltildi).
 
 **OWASP bağımlılık taraması (`dependency-check.yml`):** Pazartesi ve Perşembe 06:00 UTC + elle. Temiz değilse iş KIRMIZI
 (önceden her durumda yeşildi):

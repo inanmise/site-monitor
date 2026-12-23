@@ -1,9 +1,142 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-12T14:57:27Z",
+  "generatedAt": "2026-12-23T22:02:57Z",
   "repo": "inanmise/site-monitor",
-  "count": 926,
+  "count": 927,
   "releases": [
+    {
+      "version": "20.263.3",
+      "tag": "v20.263.3",
+      "releasedAt": "2026-12-23T22:02:50Z",
+      "commit": "3d1b1367b5b1ad5fe4a08d0b94f9e8abbc07a6fa",
+      "prevVersion": "20.263.2",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 9,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 1,
+        "other": 6
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "test",
+          "breaking": false,
+          "sha": "3d1b1367",
+          "subject": "takım etkisi testleri paylaşılan H2 bağlamındaki kalıntı satırlardan bağımsız"
+        },
+        {
+          "type": "fix",
+          "scope": "ci",
+          "breaking": false,
+          "sha": "2cb7fbc3",
+          "subject": "k6 2.4.0 Go stdlib / x/net bulguları için süreli Trivy istisnası"
+        },
+        {
+          "type": "fix",
+          "scope": "deps",
+          "breaking": false,
+          "sha": "bd6210f6",
+          "subject": "radix-ui 1.9.1 (iç içe pencerede Escape sırası), dependency-check-maven 12.1.0'da kalır; Spring Boot 4.2.1 Tomcat 11.0.30 (CVE-2026-118028)"
+        },
+        {
+          "type": "fix",
+          "scope": "test",
+          "breaking": false,
+          "sha": "d43cb023",
+          "subject": "iki tarih saatli bombası — kullanıcı dizini son girişi ve kuantum haftalık özet gönderim anı göreli"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "dba455f7",
+          "subject": "hatırlatma penceresi — yerini başkasına bırakan yeniden okuma düğmeyi kilitli bırakmaz"
+        },
+        {
+          "type": "docs",
+          "scope": null,
+          "breaking": false,
+          "sha": "6d9e4a8f",
+          "subject": "hatırlatma kuralları — gün başına tek ana bildirim, kilit sırası, cycle_target bilgi amaçlı"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "7af1b018",
+          "subject": "hatırlatmalar ön yüz — tamamlama çakışması ayrıştırılır, belirsiz kayıtta pencere açık, saat İstanbul"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "66803c45",
+          "subject": "hatırlatma arka ucu inceleme düzeltmeleri — gün başına tek ana bildirim, kilit sırası, eski talep nedenleri"
+        },
+        {
+          "type": "build",
+          "scope": "deps",
+          "breaking": false,
+          "sha": "2b821a69",
+          "subject": "Bump the npm-minor-patch group across 1 directory with 10 updates"
+        },
+        {
+          "type": "build",
+          "scope": "deps",
+          "breaking": false,
+          "sha": "fdc8c267",
+          "subject": "Bump the maven-minor-patch group in /backend with 2 updates"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "603759ea",
+          "subject": "hatırlatmalar ön yüz — çakışmada yazılanlar korunur, tarih İstanbul saatiyle, tamamlama dönemi kaymaz"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "49715a7b",
+          "subject": "hatırlatma arka ucu — kaçan / eski / yinelenen bildirim ve veri yarışları"
+        },
+        {
+          "type": "build",
+          "scope": "deps",
+          "breaking": false,
+          "sha": "a907bb41",
+          "subject": "Bump actions/setup-node from 7.1.0 to 7.2.0"
+        },
+        {
+          "type": "build",
+          "scope": "deps",
+          "breaking": false,
+          "sha": "29d339e9",
+          "subject": "Bump actions/download-artifact from 7.0.0 to 8.0.2"
+        },
+        {
+          "type": "build",
+          "scope": "deps",
+          "breaking": false,
+          "sha": "34b8b1b6",
+          "subject": "Bump node from 26.14.0-alpine3.24 to 26.15.0-alpine3.24"
+        },
+        {
+          "type": "build",
+          "scope": "deps",
+          "breaking": false,
+          "sha": "3c3da243",
+          "subject": "Bump docker/build-push-action from 7.3.0 to 7.4.0"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.263.2",
       "tag": "v20.263.2",

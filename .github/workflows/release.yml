@@ -289,7 +289,7 @@ jobs:
       # --check: mevcut dosya tag geçmişiyle tutarlı mı (tam tag geçmişi gerekir → checkout fetch-depth: 0).
       # --append: bu sürümü BUMP COMMIT'İNDEN ÖNCE ekler; commit = content_sha, tarih = build_time.
       - name: Set up Node 26
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
 
@@ -372,7 +372,7 @@ jobs:
       # kapısı (Trivy)".
       - name: Build Docker image (local, scanned before push)
         id: build
-        uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           push: false

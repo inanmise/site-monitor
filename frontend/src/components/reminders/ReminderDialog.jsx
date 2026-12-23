@@ -26,7 +26,8 @@ import { CaptureStopNotice, useCaptureScope } from '../techerror/capture/Capture
 import ReminderImages from './ReminderImages.jsx'
 import ColorPicker from './ColorPicker.jsx'
 import {
-  DEFAULT_LIMITS, PRIORITIES, REPEAT_UNITS, codeOf, diffBody, formToBody, isoMs, newSubtask, tagList, toForm, validateForm,
+  DEFAULT_LIMITS, PRIORITIES, REPEAT_UNITS, codeOf, diffBody, formToBody, isoMs, istanbulWallNow, newSubtask, reapplyEdits,
+  tagList, toForm, validateForm,
 } from './reminderModel.js'
 import { dayText } from './reminderFormat.js'
 
@@ -43,8 +44,12 @@ export function stampText(v, lang = 'tr') {
  * Hatırlatma ekleme / düzenleme penceresi (2026-12-11). Yeni kayıtta tam gövde, düzenlemede YALNIZ değişen alanlar +
  * `version` (`diffBody`); değişiklik yoksa istek gitmez. Satır içi "Yeni liste" (ad + renk) aynı istekle oluşur. Görseller
  * yalnız KAYITLI hatırlatmada (yeni kayıtta "önce kaydedin" notu). Alan hataları alanın altında (`data-field`); sunucunun
- * 400 alanları da. 409 `CONCURRENT_MODIFICATION` → kim değiştirdiyse bant + "Son hâlini yükle" (yazılan form kaybolmaz:
- * yükleme ayrı bir tıklama).
+ * 400 alanları da. 409 `CONCURRENT_MODIFICATION` → kim değiştirdiyse bant + "Son hâlini yükle": taze kayıt yeni taban olur,
+ * kullanıcının bu pencerede yaptığı değişiklikler üstüne yeniden uygulanır (`reapplyEdits` — yazılan metin kaybolmaz, okuma
+ * başarısızsa form olduğu gibi kalır) ve kayıt yeni sürümle gider. Sonucu bilinmeyen DÜZENLEME (zaman aşımı / ağ / 502–504)
+ * pencereyi açık bırakır, yazılanları korur ve "yeniden kaydetmek güvenli" der (kaydolduysa ikinci "Kaydet" 409 → "Son hâli
+ * yükle"); sonucu bilinmeyen YENİ kayıt pencereyi kapatır, listeyi yeniler ve "yeniden oluşturmadan önce listeyi kontrol edin"
+ * der — ikinci "Kaydet" çift kayıt açmaz. 503 LOCK_CONFLICT: pencere açık, "birkaç saniye sonra yeniden kaydedin".
  *
  * Props: `open`, `reminderId` (null = yeni), `initial` (yeni kayıt varsayılanları: owner_type, team_id, list_id, flagged),
  * `data` (sayfanın son okuması: lists, teams, can_personal, limits, settings, items), `onClose()`, `onSaved(reminder)`,
@@ -69,11 +74,19 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
   const [errors, setErrors] = useState({})
   const [saving, setSaving] = useState(false)
   const [conflict, setConflict] = useState(null)
+  const [reloading, setReloading] = useState(false)
   const [banner, setBanner] = useState(null)
   const [dateProblem, setDateProblem] = useState(false)
   const [subDraft, setSubDraft] = useState('')
   const bodyRef = useRef(null)
   const seq = useRef(0)
+  // Yanıt geldiği ANDAKİ form / taban (409 sonrası yeniden okuma sırasında yazılanlar da korunsun — tıklama anının kopyası değil)
+  const formRef = useRef(form)
+  formRef.current = form
+  const baselineRef = useRef(baseline)
+  baselineRef.current = baseline
+  // Tarih temizlenince tutulan yineleme: tarih yeniden seçilince ve kullanıcı yinelemeyi bu arada değiştirmediyse geri gelir
+  const [heldRepeat, setHeldRepeat] = useState(null)
 
   useCaptureScope()
 
@@ -116,6 +129,8 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
     setConflict(null)
     setErrors({})
     setSubDraft('')
+    setReloading(false)
+    setHeldRepeat(null)
     if (editing) {
       setForm(null)
       setDetail(null)
@@ -130,6 +145,41 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, reminderId])
 
+  /**
+   * 409 sonrası "Son hâli yükle": kayıt yeniden okunur, yeni taban olur; kullanıcının değişiklikleri (form ↔ eski taban)
+   * üstüne uygulanır. Okuma başarısızsa form dokunulmadan kalır (bant söyler).
+   */
+  async function reloadKeepingEdits() {
+    if (!editing || reloading || !form || !baseline) return
+    const my = ++seq.current
+    setReloading(true)
+    let res
+    try {
+      try { res = await api.reminders.get(reminderId) } catch { res = { success: false, status: 0 } }
+    } finally {
+      setReloading(false)   // yerini başkasına bırakan okuma da düğmeyi kilitli bırakmaz
+    }
+    if (my !== seq.current) return   // geç kalan / yerini başkasına bırakan yanıt yok sayılır
+    if (res?.success && res.data && typeof res.data === 'object') {
+      const d = res.data
+      const fresh = toForm(d, { send_time: sendTime })
+      // Değişiklikler YANIT anındaki formdan alınır: okuma sürerken yazılan da korunur
+      const mine = formRef.current
+      const was = baselineRef.current
+      if (!mine || !was) return
+      const { form: merged, changed } = reapplyEdits(mine, was, fresh)
+      setDetail(d)
+      setBaseline(fresh)
+      setForm(merged)
+      setErrors({})
+      setConflict(null)
+      setBanner({ tone: 'info', text: changed.length ? t('rm.conflict.reapplied', changed.length) : t('rm.conflict.reloadedNoEdits') })
+      return
+    }
+    const status = Number(res?.errorInfo?.status ?? res?.status)
+    setBanner({ tone: 'danger', text: status === 404 ? t('rm.conflict.goneNow') : t('rm.conflict.reloadFailed') })
+  }
+
   const readOnly = editing && detail?.can_edit === false
   const set = (patch) => {
     setForm((f) => ({ ...f, ...patch }))
@@ -141,6 +191,21 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
       if (patch.list_id != null || patch.new_list_name != null) delete next['new_list.name']
       return next
     })
+  }
+  /**
+   * Tarih alanı. Temizlenince yineleme "yok" olur (tarihsiz hatırlatma yinelenmez) ama önceki yineleme TUTULUR: tarih yeniden
+   * seçilince — kullanıcı yinelemeyi bu arada değiştirmediyse (tarihsizken seçici kapalıdır) — geri gelir.
+   */
+  const changeDue = (v) => {
+    if (v) {
+      if (heldRepeat && !form?.due_at && form?.repeat_unit === 'NONE') {
+        set({ due_at: v, repeat_unit: heldRepeat.unit, repeat_every: heldRepeat.every })
+      } else set({ due_at: v })
+      setHeldRepeat(null)
+      return
+    }
+    if (form?.repeat_unit && form.repeat_unit !== 'NONE') setHeldRepeat({ unit: form.repeat_unit, every: form.repeat_every })
+    set({ due_at: '', repeat_unit: 'NONE' })
   }
 
   // ── Takım üyeleri (sorumlu kişi) ───────────────────────────────────────────────────────────────────────────────────
@@ -236,15 +301,29 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
       setConflict({ by: res?.updated_by_name || res?.updated_by || null })
       return
     }
+    // Kilit çatışması (503 LOCK_CONFLICT): sunucu işlemi geri aldı — pencere açık kalır, yazılanlar korunur, birkaç saniye
+    // sonra yeniden "Kaydet". (Oluşturma tek işlemdir: kilit çatışmasında kayıt oluşmaz.)
+    if (code === 'LOCK_CONFLICT') {
+      setBanner({ tone: 'warning', text: t('rm.err.lockConflict') })
+      return
+    }
+    // Sonuç bilinmiyor (zaman aşımı / ağ / 502–504) — düzenlemede pencere AÇIK kalır, yazılanlar korunur: değişiklik
+    // kaydolduysa ikinci "Kaydet" eski sürümle gider ve 409 → "Son hâli yükle" yolunu açar (çift yazım olmaz); liste arkada
+    // yenilenir. Yeni kayıtta pencere kapanır, liste yenilenir; ikinci "Kaydet" çift kayıt açamaz.
+    if (isUnsureResult(res)) {
+      onSaved(null)
+      if (editing) {
+        setBanner({ tone: 'warning', text: t('rm.err.unsureSaveKept') })
+        return
+      }
+      toast.error(t('rm.err.unsureCreate'), { duration: 10000 })
+      onClose()
+      return
+    }
     const fields = serverFieldErrors(res)
     if (fields) {
       setErrors(fields)
       requestAnimationFrame(() => focusFormError(fields, bodyRef.current))
-      return
-    }
-    if (isUnsureResult(res)) {
-      setBanner({ tone: 'warning', text: t(editing ? 'rm.err.unsureSave' : 'rm.err.unsureCreate') })
-      onSaved(null)
       return
     }
     const known = { REMINDER_LIMIT: 'rm.err.limit', REMINDER_LIST_LIMIT: 'rm.err.listLimit', REMINDER_LIST_NAME_TAKEN: 'rm.err.listNameTaken' }[code]
@@ -263,13 +342,23 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
     let res
     try { res = await api.reminders.remove(reminderId) } catch { res = { success: false, status: 0 } } finally { setSaving(false) }
     if (res === null) return
-    if (res?.success || Number(res?.errorInfo?.status ?? res?.status) === 404) {
+    const deleted = () => {
       toast.success(t('rm.toast.deleted'))
       onDeleted(reminderId)
       onClose()
+    }
+    if (res?.success || Number(res?.errorInfo?.status ?? res?.status) === 404) { deleted(); return }
+    if (codeOf(res) === 'LOCK_CONFLICT') { setBanner({ tone: 'warning', text: t('rm.err.lockConflictRetry') }); return }
+    if (isUnsureResult(res)) {
+      // Sonuç bilinmiyor: kayıt yeniden okunur — yoksa silinmiştir; varsa liste yenilenir ve bant "kontrol edin" der
+      let check
+      try { check = await api.reminders.get(reminderId) } catch { check = { success: false, status: 0 } }
+      if (Number(check?.errorInfo?.status ?? check?.status) === 404) { deleted(); return }
+      onSaved(null)
+      setBanner({ tone: 'warning', text: t('rm.err.unsureDelete') })
       return
     }
-    setBanner({ tone: 'danger', text: isUnsureResult(res) ? t('rm.err.unsureDelete') : (res?.error || t('rm.err.deleteFailed')) })
+    setBanner({ tone: 'danger', text: res?.error || t('rm.err.deleteFailed') })
   }
 
   function addSub() {
@@ -324,7 +413,12 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
           <>
             {conflict && (
               <div data-slot="rm-dlg-conflict" className="mb-3 min-w-0 last:mb-0"><AlertBanner tone="warning" title={t('rm.conflict.title')}
-                actions={<Button type="button" size="sm" variant="outline" onClick={loadDetail} data-slot="rm-dlg-reload">{t('rm.conflict.reload')}</Button>}>
+                actions={(
+                  <Button type="button" size="sm" variant="outline" onClick={reloadKeepingEdits} disabled={reloading} data-slot="rm-dlg-reload">
+                    {reloading && <RefreshCw aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
+                    {t('rm.conflict.reload')}
+                  </Button>
+                )}>
                 {conflict.by ? t('rm.conflict.bodyBy', conflict.by) : t('rm.conflict.body')}
               </AlertBanner></div>
             )}
@@ -404,8 +498,8 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
               <Field label={t('rm.form.due')} name="due_at" error={errorText('due_at')} hint={t('rm.form.dueHint', sendTime)}>
                 {({ id, describedBy, invalid }) => (
                   <SmartDateTimeField id={id} value={form.due_at} presetMode="future" clearable label={t('rm.form.due')}
-                    describedBy={describedBy} invalid={invalid} onProblem={setDateProblem}
-                    onChange={(v) => set({ due_at: v || '' })} />
+                    describedBy={describedBy} invalid={invalid} onProblem={setDateProblem} nowFn={istanbulWallNow}
+                    onChange={changeDue} />
                 )}
               </Field>
               {dated && (
@@ -421,9 +515,11 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
 
               <div className="grid min-w-0 gap-x-4 sm:grid-cols-2">
                 <Field label={t('rm.form.repeat')} name="repeat_unit" error={errorText('repeat_unit')}
-                  hint={!dated ? t('rm.form.repeatNeedsDate') : undefined}>
+                  hint={!dated
+                    ? (heldRepeat ? t('rm.form.repeatHeld', t(`rm.repeat.unit.${heldRepeat.unit}`)) : t('rm.form.repeatNeedsDate'))
+                    : undefined}>
                   {({ id, describedBy }) => (
-                    <NativeSelect id={id} value={form.repeat_unit} disabled={!dated} aria-describedby={describedBy}
+                    <NativeSelect id={id} value={form.repeat_unit} disabled={!dated && form.repeat_unit === 'NONE'} aria-describedby={describedBy}
                       data-slot="rm-f-repeat" className="w-full" onChange={(e) => set({ repeat_unit: e.target.value })}>
                       {REPEAT_UNITS.map((u) => <NativeSelectOption key={u} value={u}>{t(`rm.repeat.unit.${u}`)}</NativeSelectOption>)}
                     </NativeSelect>

@@ -17,8 +17,8 @@ public final class ReminderMail {
     private ReminderMail() { }
 
     /**
-     * Girdi. {@code when} = "dd.MM.yyyy HH:mm" (İstanbul; tarihsizde null); {@code daysLeft} hedefe kalan gün (geçtiyse
-     * negatif); {@code subtasksTotal/Done} alt görev özeti; {@code appUrl} boşsa bağlantı düğmesi çizilmez.
+     * Girdi. {@code when} = "dd.MM.yyyy HH:mm" (İstanbul; tarihsizde null); {@code daysLeft} hedefe kalan takvim günü
+     * (geçtiyse negatif; ön uyarıda 0 = "bugün"); {@code subtasksTotal/Done} alt görev özeti; {@code appUrl} boşsa bağlantı düğmesi çizilmez.
      */
     public record Info(String kind, long id, String title, String notes, String url, String listName, String priority,
                        boolean flagged, String when, long daysLeft, String teamName, boolean personal, int subtasksTotal,
@@ -27,7 +27,8 @@ public final class ReminderMail {
     public static String subject(Info in, boolean en) {
         String urgent = in.flagged() ? (en ? "URGENT · " : "ACİL · ") : "";
         String head = switch (in.kind()) {
-            case "PRE" -> en ? "Reminder in " + in.daysLeft() + " days" : "Hatırlatma: " + in.daysLeft() + " gün kaldı";
+            case "PRE" -> in.daysLeft() <= 0 ? (en ? "Reminder due today" : "Hatırlatma: bugün")
+                    : en ? "Reminder in " + in.daysLeft() + " days" : "Hatırlatma: " + in.daysLeft() + " gün kaldı";
             case "DUE" -> en ? "Reminder due now" : "Hatırlatma zamanı geldi";
             case "OVERDUE" -> en ? "Reminder overdue " + (-in.daysLeft()) + " days" : "Hatırlatma " + (-in.daysLeft()) + " gündür gecikiyor";
             case "ESCALATE" -> en ? "Team reminder still open" : "Takım hatırlatması hâlâ açık";
@@ -42,7 +43,8 @@ public final class ReminderMail {
         String urgent = in.flagged() ? (en ? "URGENT: " : "ACİL: ") : "";
         String when = in.when() == null ? "" : " — " + in.when();
         String state = switch (in.kind()) {
-            case "PRE" -> en ? " (in " + in.daysLeft() + " days)" : " (" + in.daysLeft() + " gün kaldı)";
+            case "PRE" -> in.daysLeft() <= 0 ? (en ? " (today)" : " (bugün)")
+                    : en ? " (in " + in.daysLeft() + " days)" : " (" + in.daysLeft() + " gün kaldı)";
             case "DUE" -> en ? " (due now)" : " (zamanı geldi)";
             case "OVERDUE" -> en ? " (overdue " + (-in.daysLeft()) + " d)" : " (" + (-in.daysLeft()) + " gündür gecikiyor)";
             default -> "";
@@ -120,7 +122,9 @@ public final class ReminderMail {
 
     static String lead(Info in, boolean en) {
         return switch (in.kind()) {
-            case "PRE" -> en ? "Due in " + in.daysLeft() + " days (" + in.when() + ")." : in.when() + " tarihine " + in.daysLeft() + " gün kaldı.";
+            // Ön uyarı hedef gününe kaldıysa (1 günlük uyarı gece yarısından sonra gitti) "0 gün kaldı" değil "bugün" yazar.
+            case "PRE" -> in.daysLeft() <= 0 ? (en ? "Due today (" + in.when() + ")." : in.when() + " — bugün.")
+                    : en ? "Due in " + in.daysLeft() + " days (" + in.when() + ")." : in.when() + " tarihine " + in.daysLeft() + " gün kaldı.";
             case "DUE" -> en ? "It is due now (" + in.when() + ")." : "Zamanı geldi (" + in.when() + ").";
             case "OVERDUE" -> en ? "It was due " + (-in.daysLeft()) + " days ago (" + in.when() + ") and is not done yet."
                     : in.when() + " tarihinde bitmesi gerekiyordu; " + (-in.daysLeft()) + " gündür tamamlanmadı.";

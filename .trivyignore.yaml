@@ -9,7 +9,7 @@
 # Biçim: https://trivy.dev/docs/latest/configuration/filtering/#trivyignoreyaml (Trivy ≥ 0.47).
 # Ayrıntı: docs/RUNBOOK.md "Yayın güvenlik kapısı (Trivy)".
 #
-# Şu an istisna yok (2026-11-20). k6 2.3.0 bloğu (5 CVE, usr/bin/k6 — go1.26.8, golang.org/x/net v0.58.0) k6 2.3 → 2.4
+# Şu an tek istisna bloğu: k6 2.4.0 Go stdlib / x/net (2026-12-23, aşağıda). Önceki k6 2.3.0 bloğu (5 CVE, usr/bin/k6 — go1.26.8, golang.org/x/net v0.58.0) k6 2.3 → 2.4
 # terfisiyle SİLİNDİ: 2.3.0 imajdan çıktı, /usr/bin/k6 artık 2.4.0 (go1.26.11, x/net v0.62.0). Terfiyi tetikleyen bulgu:
 # CVE-2026-97054 (Go net/http HTTP/1 sunucusu MaxBytesReader yarışı; go 1.26.11'de kapalı) — istisna EKLENMEDİ, ikili
 # yükseltildi (kullanıcı kararı).
@@ -24,4 +24,42 @@
 #     statement: >-
 #       Neden şimdi kapatılamıyor, ne zaman kapanacak.
 
-vulnerabilities: []
+vulnerabilities:
+  # ── k6 2.4.0 (/usr/bin/k6 — go1.26.11, golang.org/x/net v0.62.0) — 2026-12-23, kullanıcı kararı ──────────────────
+  # Düzeltmeler go 1.26.12 / x/net 0.64.0'da; bunlarla derlenmiş bir k6 sürümü YOK (son sürüm 2.4.0). k6 yeni sürüm
+  # yayınlayınca Dockerfile ARG'ları (K6_VERSION + iki SHA-256) güncellenir ve bu blok SİLİNİR. Ortak bağlam: k6 burada
+  # kısa ömürlü bir İSTEMCİ süreçtir (sunucu açmaz, REST API kapalı); her koşu süreç zaman aşımı, bellek ve istek
+  # sınırlarıyla kesilir; betikleri takımın kendisi yazar; vekil her zaman sistemce verilen http:// adresidir
+  # (ProxySettings.proxyUrl) ve kullanıcı vekil değişkeni tanımlayamaz (ScriptedEnvPolicy).
+  - id: CVE-2026-97044
+    paths:
+      - "usr/bin/k6"
+    expired_at: 2027-01-31
+    statement: >-
+      k6 2.4.0 net/http · x/net/idna (GO-2026-7051) — çok uzun geçersiz alan adının IDNA dönüşümünde aşırı işlemci.
+      Alan adları takımın kendi betiğinden ya da izlenen sitenin yönlendirmesinden gelir; etkisi tek bir k6 koşusuyla
+      sınırlı ve koşu süreç zaman aşımıyla kesilir. k6 go 1.26.12 / x/net 0.64.0 ile çıkınca kapanır.
+  - id: CVE-2026-97048
+    paths:
+      - "usr/bin/k6"
+    expired_at: 2027-01-31
+    statement: >-
+      k6 2.4.0 mime/multipart · net/http (GO-2026-7037) — RFC 2231 devam parametreleriyle aşırı bellek ayırma. Asıl etki
+      istek ayrıştıran SUNUCULARDA; k6 sunucu açmaz, istemci olarak yanıt ayrıştırırsa etkisi bellek sınırlı tek koşu.
+      k6 go 1.26.12 ile çıkınca kapanır.
+  - id: CVE-2026-97049
+    paths:
+      - "usr/bin/k6"
+    expired_at: 2027-01-31
+    statement: >-
+      k6 2.4.0 mime/multipart (GO-2026-7039) — küçük alan adı uzun Content-Disposition başlığını bellekte tutar. Yalnız
+      çok parçalı gövde ayrıştıran tek bir k6 koşusunu etkiler (bellek sınırı GOMEMLIMIT). k6 go 1.26.12 ile çıkınca
+      kapanır.
+  - id: CVE-2026-97053
+    paths:
+      - "usr/bin/k6"
+    expired_at: 2027-01-31
+    statement: >-
+      k6 2.4.0 net/http (GO-2026-7049) — https:// vekil üzerinden şifresiz isteklerde bağlantı havuzu karışması. Bizde
+      vekil her zaman http:// (ProxySettings.proxyUrl) ve kullanıcı HTTPS_PROXY tanımlayamaz; koşul oluşmaz. k6 go
+      1.26.12 ile çıkınca kapanır.

@@ -165,6 +165,10 @@ class ReminderServiceH2Test {
         return ((Number) svc.create(v, body(kv)).get("id")).longValue();
     }
 
+    long ver(Long id) {
+        return reminders.findById(id).orElseThrow().getVersion();
+    }
+
     int mailCount() {
         return org.mockito.Mockito.mockingDetails(email).getInvocations().stream()
                 .filter(i -> i.getMethod().getName().equals("sendHtml")).toList().size();
@@ -228,15 +232,22 @@ class ReminderServiceH2Test {
     }
 
     @Test
-    @DisplayName("geçmiş tarihli yeni hatırlatma bugüne kadar bildirim göndermez")
+    @DisplayName("geçmiş tarihli yeni hatırlatma: oluşturulunca TEK bildirim (sel yok), sonra günlük gecikme")
     void pastDueCreateDoesNotFlood() {
         setNow(ist("2027-03-10T10:00"));
-        create(member(alice), "owner_type", "USER", "title", "Eski", "due_date", "2027-03-01", "due_time", "09:00");
+        create(member(alice), "owner_type", "USER", "title", "Eski", "due_date", "2027-03-01", "due_time", "09:00",
+                "lead_days", List.of(30, 7));
         notifier.tick(now);
-        assertThat(mailCount()).isZero();
-        setNow(ist("2027-03-11T09:00"));
+        // Hedef 9 gün önce geçti: en son an (gecikme gün 9) tabanda BİR kez — 9 günlük birikim ya da ön uyarılar gitmez
+        assertThat(mailCount()).isEqualTo(1);
+        assertThat(notices.findAll()).extracting(ReminderNotice::getRefKey).containsExactly("over:2027-03-01T09:00:9");
+        notifier.tick(now);
+        setNow(ist("2027-03-10T23:00"));
         notifier.tick(now);
         assertThat(mailCount()).isEqualTo(1);
+        setNow(ist("2027-03-11T09:00"));
+        notifier.tick(now);
+        assertThat(mailCount()).isEqualTo(2);
     }
 
     @Test
@@ -312,7 +323,11 @@ class ReminderServiceH2Test {
         users.save(m);
         create(member(alice), "owner_type", "TEAM", "team_id", teamA, "title", "İkinci", "due_at", "2027-03-02T06:00:00",
                 "lead_days", List.of(), "notify_push", false);
+        // bitişten sonra oluşturuldu: yükseltme bitiş + 3 gün (5 Mart) değil, oluşturma + 3 gün (7 Mart) — takıma önce 3 gün
         setNow(ist("2027-03-05T09:00"));
+        notifier.tick(now);
+        assertThat(notices.findAll()).filteredOn(n -> "ESCALATE".equals(n.getKind())).hasSize(1);   // yalnız ilki
+        setNow(ist("2027-03-07T09:00"));
         notifier.tick(now);
         ArgumentCaptor<String[]> to2 = ArgumentCaptor.forClass(String[].class);
         verify(email, org.mockito.Mockito.atLeast(3)).sendHtml(to2.capture(), any(), anyString(), anyString(), anyString(),
@@ -385,7 +400,7 @@ class ReminderServiceH2Test {
         assertThat(d.get("status")).isEqualTo("ACTIVE");   // bütün alt görevler işaretli ama üst açık
         assertThat(((Number) d.get("subtasks_done")).intValue()).isEqualTo(2);
         setNow(ist("2027-04-10T10:00"));
-        ReminderService.Completion c = svc.complete(member(alice), id, new HashMap<>(Map.of("note", "tamam")));
+        ReminderService.Completion c = svc.complete(member(alice), id, new HashMap<>(Map.of("note", "tamam", "version", ver(id))));
         assertThat(c.advanced()).isTrue();
         assertThat(c.nextDueDate()).isEqualTo("2027-05-01");   // tamamlanmadan ileri değil hedef ızgarasından
         Map<String, Object> after = svc.get(member(alice), id);
@@ -393,9 +408,9 @@ class ReminderServiceH2Test {
         assertThat((List<?>) after.get("completions")).hasSize(1);
         // tek seferlik tamamlanır → DONE, sonra yeniden açılır
         Long once = create(member(alice), "owner_type", "USER", "title", "Bir kez", "due_date", "2027-04-20");
-        svc.complete(member(alice), once, new HashMap<>());
+        svc.complete(member(alice), once, body("version", ver(once)));
         assertThat(svc.get(member(alice), once).get("status")).isEqualTo("DONE");
-        assertThatThrownBy(() -> svc.complete(member(alice), once, new HashMap<>()))
+        assertThatThrownBy(() -> svc.complete(member(alice), once, body("version", ver(once))))
                 .isInstanceOf(com.sitemonitor.config.GlobalExceptionHandler.CodedConflictException.class);
         svc.reopen(member(alice), once, new HashMap<>());
         assertThat(svc.get(member(alice), once).get("status")).isEqualTo("ACTIVE");
@@ -421,7 +436,7 @@ class ReminderServiceH2Test {
                 "lead_days", List.of());
         assertThatThrownBy(() -> svc.update(member(alice), id, body("title", "x", "version", 99)))
                 .isInstanceOf(com.sitemonitor.config.GlobalExceptionHandler.CodedConflictException.class);
-        svc.complete(member(alice), id, new HashMap<>());
+        svc.complete(member(alice), id, body("version", ver(id)));
         notifier.tick(now);
         assertThat(mailCount()).isZero();
         Reminder r = reminders.findById(id).orElseThrow();
@@ -514,5 +529,615 @@ class ReminderServiceH2Test {
         assertThat(all).filteredOn(l -> l.getMessage() == null).hasSize(1);
         assertThat(all).filteredOn(l -> l.getMessage() != null && l.getMessage().contains("Takım işi")).hasSize(1);
         assertThat(all).noneMatch(l -> l.getMessage() != null && l.getMessage().contains("Gizli kişisel"));
+    }
+
+    // ── 2026-12-17 düzeltmeleri: bildirim ───────────────────────────────────────────────────────
+
+    @Autowired org.springframework.transaction.PlatformTransactionManager txm;
+
+    static byte[] png() throws Exception {
+        java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(40, 30, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(img, "png", out);
+        return out.toByteArray();
+    }
+
+    static void pause(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Test
+    @DisplayName("bitişten 3 günden sonra oluşturulan takım hatırlatması: yükseltme kaybolmaz, oluşturma + 3 günde bir kez")
+    void escalationAfterLateCreateIsNotLost() {
+        setNow(ist("2027-03-10T10:00"));
+        create(member(alice), "owner_type", "TEAM", "team_id", teamA, "title", "Geç girilen", "due_at", "2027-03-01T06:00:00",
+                "lead_days", List.of(), "notify_push", false);
+        notifier.tick(now);
+        assertThat(notices.findAll()).filteredOn(n -> "ESCALATE".equals(n.getKind())).isEmpty();
+        setNow(ist("2027-03-13T10:00"));
+        notifier.tick(now);
+        assertThat(notices.findAll()).filteredOn(n -> "ESCALATE".equals(n.getKind()))
+                .extracting(ReminderNotice::getRefKey).containsExactly("esc:2027-03-01T09:00");
+        ArgumentCaptor<String[]> to = ArgumentCaptor.forClass(String[].class);
+        verify(email, org.mockito.Mockito.atLeastOnce()).sendHtml(to.capture(), any(), anyString(), anyString(), anyString(),
+                any(), anyBoolean(), any());
+        assertThat(to.getAllValues()).anyMatch(a -> List.of(a).contains("mgr@x.test"));
+        // hedef başına en çok bir kez
+        setNow(ist("2027-03-15T10:00"));
+        notifier.tick(now);
+        assertThat(notices.findAll()).filteredOn(n -> "ESCALATE".equals(n.getKind())).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("başarısız talep tamamlamadan sonra yeniden denenince eski dönem bildirimi gitmez (SKIPPED + iz)")
+    void staleNoticeAfterCompleteIsSkipped() {
+        Long id = create(member(alice), "owner_type", "USER", "title", "Aylık", "due_at", "2027-03-01T06:00:00",
+                "repeat_unit", "MONTH", "repeat_every", 1, "lead_days", List.of(), "notify_push", false);
+        when(email.sendHtml(any(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), any()))
+                .thenReturn("FAILED: smtp kapalı");
+        setNow(ist("2027-03-01T09:00"));
+        notifier.tick(now);
+        ReminderNotice first = notices.findAll().get(0);
+        assertThat(first.getStatus()).isEqualTo("FAILED");
+        assertThat(first.getCycleTarget()).isEqualTo("2027-03-01");
+        setNow(ist("2027-03-01T09:05"));
+        assertThat(svc.complete(member(alice), id, body("version", ver(id))).nextDueDate()).isEqualTo("2027-04-01");
+        when(email.sendHtml(any(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), any())).thenReturn("SENT");
+        setNow(ist("2027-03-01T09:16"));
+        notifier.tick(now);
+        assertThat(mailCount()).isEqualTo(1);   // yalnız ilk (başarısız) deneme; yeni tarihten "gecikiyor" postası yok
+        ReminderNotice after = notices.findById(first.getId()).orElseThrow();
+        assertThat(after.getStatus()).isEqualTo("SKIPPED");
+        assertThat(after.getMailStatus()).isEqualTo(ReminderNotifier.SKIPPED_STALE_TARGET);
+        assertThat(logs.findAll()).extracting(NotificationLog::getEmailStatus).contains(ReminderNotifier.SKIPPED_STALE_TARGET);
+    }
+
+    @Test
+    @DisplayName("tarihi değişen hatırlatmanın eski hedefe ait başarısız talebi yeniden denenmez")
+    void staleNoticeAfterDateMoveIsSkipped() {
+        Long id = create(member(alice), "owner_type", "USER", "title", "Taşınan", "due_at", "2027-03-01T06:00:00",
+                "lead_days", List.of(), "notify_push", false);
+        when(email.sendHtml(any(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), any()))
+                .thenReturn("FAILED: smtp kapalı");
+        setNow(ist("2027-03-01T09:00"));
+        notifier.tick(now);
+        svc.update(member(alice), id, body("due_at", "2027-03-20T06:00:00", "version", ver(id)));
+        when(email.sendHtml(any(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), any())).thenReturn("SENT");
+        setNow(ist("2027-03-01T09:11"));
+        notifier.tick(now);
+        assertThat(mailCount()).isEqualTo(1);
+        assertThat(notices.findAll().get(0).getStatus()).isEqualTo("SKIPPED");
+    }
+
+    @Test
+    @DisplayName("e-posta gittikten sonra push hata verirse talep PARTIAL — FAILED yazılıp ikinci e-posta gitmez")
+    void deliveredThenErrorIsPartialNotRetried() {
+        create(member(alice), "owner_type", "USER", "title", "Kısmi", "due_at", "2027-03-01T05:00:00", "lead_days", List.of());
+        when(push.enqueueDirectLocalized(any(), any(), anyString(), anyString(), anyString(), any(), any(), anyString()))
+                .thenThrow(new IllegalStateException("push kuyruğu yok"));
+        notifier.tick(now);
+        assertThat(mailCount()).isEqualTo(1);
+        assertThat(notices.findAll().get(0).getStatus()).isEqualTo("PARTIAL");
+        setNow(ist("2027-03-01T08:20"));
+        notifier.tick(now);
+        assertThat(mailCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("hatırlatma okunamazsa talep FAILED (SENDING'de kalmaz), aynı turdaki diğer hatırlatma gönderilir")
+    void readFailureFailsNoticeAndTickContinues() {
+        Long bad = create(member(alice), "owner_type", "USER", "title", "Okunamaz", "due_at", "2027-03-01T05:00:00",
+                "lead_days", List.of(), "notify_push", false);
+        create(member(alice), "owner_type", "USER", "title", "Sağlam", "due_at", "2027-03-01T05:00:00",
+                "lead_days", List.of(), "notify_push", false);
+        ReminderRepository flaky = mock(ReminderRepository.class, org.mockito.AdditionalAnswers.delegatesTo(reminders));
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataAccessResourceFailureException("db koptu"))
+                .when(flaky).findById(bad);
+        ReminderNotifier pod = new ReminderNotifier(flaky, notices, subtasks, lists, teams, users, logs, svc);
+        pod.setEmail(email);
+        pod.setPush(push);
+        pod.setEscalation(escalation);
+        pod.setSystemMaintenance(maintenance);
+        pod.clock = notifier.clock;
+        ReminderNotifier.TickResult r = pod.tick(now);
+        assertThat(r.failed()).isEqualTo(1);
+        assertThat(r.sent()).isEqualTo(1);
+        assertThat(mailCount()).isEqualTo(1);
+        assertThat(notices.findAll()).filteredOn(n -> n.getReminderId().equals(bad))
+                .extracting(ReminderNotice::getStatus).containsExactly("FAILED");
+    }
+
+    @Test
+    @DisplayName("sorumlu üye ama ulaşılamıyor (e-posta yok, push reddi) → takıma gider, günlükte söylenir")
+    void unreachableResponsibleFallsBackToTeam() {
+        AppUser b = users.findById(bob).orElseThrow();
+        b.setEmail(null);
+        b.setPushOptOut(true);
+        users.save(b);
+        create(member(alice), "owner_type", "TEAM", "team_id", teamA, "title", "Sorumlusu sessiz", "due_at",
+                "2027-03-01T05:00:00", "lead_days", List.of(), "responsible_user_id", bob);
+        notifier.tick(now);
+        ArgumentCaptor<String[]> to = ArgumentCaptor.forClass(String[].class);
+        verify(email).sendHtml(to.capture(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), any());
+        assertThat(to.getValue()).containsExactly("teama@x.test");
+        verify(push).enqueueTeamNoticeLocalized(eq(teamA), eq("REMINDER_DUE"), anyString(), eq("REMINDER"), any(), any(),
+                anyString(), any());
+        verify(push, never()).enqueueDirectLocalized(any(), any(), anyString(), anyString(), anyString(), any(), any(), anyString());
+        assertThat(notices.findAll().get(0).getStatus()).isEqualTo("SENT");
+        assertThat(logs.findAll()).extracting(NotificationLog::getRecipientName)
+                .anyMatch(n -> n.contains("ulaşılamıyor") && n.contains("BOB"));
+    }
+
+    @Test
+    @DisplayName("7 günlük uyarı gitti, 7 listeden çıkarıldı, eski talepler silindi: 30 günlük uyarı bir daha gitmez")
+    void prunedPreWarningNotResent() {
+        Long id = create(member(alice), "owner_type", "USER", "title", "Lisans", "due_at", "2027-04-30T06:00:00",
+                "lead_days", List.of(30, 7), "notify_push", false);
+        setNow(ist("2027-04-23T09:00"));
+        notifier.tick(now);
+        assertThat(notices.findAll()).extracting(ReminderNotice::getRefKey).containsExactly("pre:7:2027-04-30T09:00");
+        svc.update(member(alice), id, body("lead_days", List.of(30), "version", ver(id)));
+        notices.deleteAll();   // saklama süresi talep satırlarını sildi
+        setNow(ist("2027-04-24T09:00"));
+        notifier.tick(now);
+        assertThat(mailCount()).isEqualTo(1);
+        assertThat(notices.findAll()).isEmpty();
+    }
+
+    // ── 2026-12-17 düzeltmeleri: veri / servis ──────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("tamamlama yıllık geçerlilik sorusunun çapasını bugüne taşır")
+    void completeRefreshesValidity() {
+        Long id = create(member(alice), "owner_type", "USER", "title", "Yıllık", "due_date", "2027-03-01",
+                "repeat_unit", "YEAR", "repeat_every", 1);
+        setNow(ist("2027-03-02T10:00"));
+        svc.complete(member(alice), id, body("version", ver(id)));
+        assertThat(reminders.findById(id).orElseThrow().getValidConfirmedAt()).isEqualTo("2027-03-02");
+    }
+
+    @Test
+    @DisplayName("çapa: yalnız saat değişince kalır (ay sonu ızgarası), tekrar kuralı değişince bugünkü hedefe taşınır")
+    void anchorFollowsDateAndRepeatChangesOnly() {
+        setNow(ist("2027-01-01T08:00"));
+        Long id = create(member(alice), "owner_type", "USER", "title", "Ay sonu", "due_date", "2027-01-31", "due_time", "09:00",
+                "repeat_unit", "MONTH", "repeat_every", 1, "lead_days", List.of());
+        setNow(ist("2027-01-31T10:00"));
+        assertThat(svc.complete(member(alice), id, body("version", ver(id))).nextDueDate()).isEqualTo("2027-02-28");
+        svc.update(member(alice), id, body("due_time", "10:00", "version", ver(id)));
+        assertThat(reminders.findById(id).orElseThrow().getAnchorDate()).isEqualTo("2027-01-31");
+        setNow(ist("2027-02-28T11:00"));
+        assertThat(svc.complete(member(alice), id, body("version", ver(id))).nextDueDate()).isEqualTo("2027-03-31");
+        // tekrar kuralı değişti (aylık → 3 ayda bir): çapa bugünkü hedef (31 Mart)
+        svc.update(member(alice), id, body("repeat_every", 3, "version", ver(id)));
+        assertThat(reminders.findById(id).orElseThrow().getAnchorDate()).isEqualTo("2027-03-31");
+        // aynı kural yeniden gönderilirse çapa kalır
+        svc.update(member(alice), id, body("repeat_unit", "MONTH", "repeat_every", 3, "version", ver(id)));
+        assertThat(reminders.findById(id).orElseThrow().getAnchorDate()).isEqualTo("2027-03-31");
+        setNow(ist("2027-03-31T12:00"));
+        assertThat(svc.complete(member(alice), id, body("version", ver(id))).nextDueDate()).isEqualTo("2027-06-30");
+    }
+
+    @Test
+    @DisplayName("sözleşme 1: var olan alt görevde \"done\" anahtarı yoksa saklı işaret korunur")
+    void subtaskDoneKeptWithoutKey() {
+        Long id = create(member(alice), "owner_type", "USER", "title", "Listeli", "subtasks",
+                List.of(Map.of("title", "a", "done", true), Map.of("title", "b")));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> st = (List<Map<String, Object>>) svc.get(member(alice), id).get("subtasks");
+        Object aId = st.get(0).get("id"), bId = st.get(1).get("id");
+        String doneBy = (String) st.get(0).get("done_by_name");
+        assertThat(doneBy).isNotNull();
+        svc.update(member(alice), id, body("subtasks", List.of(Map.of("id", aId, "title", "a2"), Map.of("id", bId, "title", "b",
+                "done", true)), "version", ver(id)));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> after = (List<Map<String, Object>>) svc.get(member(alice), id).get("subtasks");
+        assertThat(after.get(0).get("title")).isEqualTo("a2");
+        assertThat(after.get(0).get("done")).isEqualTo(true);
+        assertThat(after.get(0).get("done_by_name")).isEqualTo(doneBy);
+        assertThat(after.get(1).get("done")).isEqualTo(true);
+        // açıkça false gelen işaret kaldırılır
+        svc.update(member(alice), id, body("subtasks", List.of(Map.of("id", aId, "title", "a2", "done", false)),
+                "version", ver(id)));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> cleared = (List<Map<String, Object>>) svc.get(member(alice), id).get("subtasks");
+        assertThat(cleared.get(0).get("done")).isEqualTo(false);
+    }
+
+    @Test
+    @DisplayName("sözleşme 3: sürümsüz tamamlama 400 (alan version)")
+    void completeRequiresVersion() {
+        Long id = create(member(alice), "owner_type", "USER", "title", "Sürümsüz", "due_date", "2027-03-05");
+        assertThatThrownBy(() -> svc.complete(member(alice), id, new HashMap<>()))
+                .isInstanceOfSatisfying(com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException.class,
+                        e -> assertThat(e.getFields()).containsKey("version"));
+        assertThat(reminders.findById(id).orElseThrow().getStatus()).isEqualTo("ACTIVE");
+    }
+
+    @Test
+    @DisplayName("tamamlama anları karşılaştırır: bugün 17:00'deki dönem 10:00'da eski dönem kapatılınca atlanmaz")
+    void completeKeepsTodaysLaterOccurrence() {
+        setNow(ist("2027-02-01T08:00"));
+        Long id = create(member(alice), "owner_type", "USER", "title", "Akşam", "due_date", "2027-02-15", "due_time", "17:00",
+                "repeat_unit", "MONTH", "repeat_every", 1, "lead_days", List.of());
+        setNow(ist("2027-03-15T10:00"));
+        assertThat(svc.complete(member(alice), id, body("version", ver(id))).nextDueDate()).isEqualTo("2027-03-15");
+    }
+
+    @Test
+    @DisplayName("aynı anda iki tamamlama: ikincisi 409 (CONCURRENT_MODIFICATION), 500 değil")
+    void concurrentCompleteIsConflictNot500() throws Exception {
+        Long id = create(member(alice), "owner_type", "USER", "title", "Yarış", "due_date", "2027-03-01",
+                "repeat_unit", "MONTH", "repeat_every", 1);
+        long v0 = ver(id);
+        ExecutorService ex = Executors.newSingleThreadExecutor();
+        try {
+            List<Future<Throwable>> other = new ArrayList<>();
+            new org.springframework.transaction.support.TransactionTemplate(txm).executeWithoutResult(tx -> {
+                svc.complete(member(alice), id, body("version", v0));   // satır kilidi işlem bitene dek tutulur
+                other.add(ex.submit(() -> {
+                    try {
+                        svc.complete(member(alice), id, body("version", v0));
+                        return null;
+                    } catch (Throwable t) {
+                        return t;
+                    }
+                }));
+                pause(400);
+            });
+            Throwable t = other.get(0).get(30, TimeUnit.SECONDS);
+            assertThat(t).isInstanceOfSatisfying(com.sitemonitor.config.GlobalExceptionHandler.CodedConflictException.class,
+                    e -> assertThat(e.getCode()).isEqualTo("CONCURRENT_MODIFICATION"));
+        } finally {
+            ex.shutdownNow();
+        }
+        assertThat(reminders.findById(id).orElseThrow().getDueDate()).isEqualTo("2027-04-01");
+    }
+
+    @Test
+    @DisplayName("liste silinirken aynı listeye atanan hatırlatma silinmiş listeye asılı kalmaz")
+    void deleteListVsConcurrentAssign() throws Exception {
+        Long id = create(member(alice), "owner_type", "TEAM", "team_id", teamA, "title", "Atanacak");
+        Long listId = ((Number) svc.createList(member(alice), body("owner_type", "TEAM", "team_id", teamA, "name", "Geçici",
+                "color", "red")).get("id")).longValue();
+        long v0 = ver(id);
+        ExecutorService ex = Executors.newSingleThreadExecutor();
+        Throwable t;
+        try {
+            List<Future<Throwable>> other = new ArrayList<>();
+            new org.springframework.transaction.support.TransactionTemplate(txm).executeWithoutResult(tx -> {
+                svc.deleteList(member(alice), listId);
+                other.add(ex.submit(() -> {
+                    try {
+                        svc.update(member(alice), id, body("list_id", listId, "version", v0));
+                        return null;
+                    } catch (Throwable e) {
+                        return e;
+                    }
+                }));
+                pause(400);
+            });
+            t = other.get(0).get(30, TimeUnit.SECONDS);
+        } finally {
+            ex.shutdownNow();
+        }
+        assertThat(lists.findById(listId)).isEmpty();
+        assertThat(reminders.findById(id).orElseThrow().getListId()).isNull();
+        assertThat(t).isInstanceOfSatisfying(com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException.class,
+                e -> assertThat(e.getFields()).containsKey("list_id"));
+    }
+
+    @Test
+    @DisplayName("uzun AD görünen adı (255) 200 karakterde kesilir — kayıt 22001/500 ile düşmez")
+    void longDisplayNameIsCut() {
+        String longName = "Çok Uzun Ad Soyad (Dijital Kanallar Direktörlüğü / Uygulama Geliştirme) ".repeat(4).substring(0, 255);
+        ReminderService.Viewer v = new ReminderService.Viewer(alice, longName, Set.of(teamA), Set.of(teamA), true,
+                ReminderService::id);
+        Long id = create(v, "owner_type", "TEAM", "team_id", teamA, "title", "Uzun ad", "due_date", "2027-03-05",
+                "subtasks", List.of(Map.of("title", "a", "done", true)));
+        Reminder r = reminders.findById(id).orElseThrow();
+        assertThat(r.getCreatedByName()).hasSize(200).isEqualTo(longName.substring(0, 200));
+        svc.complete(v, id, body("version", ver(id)));
+        assertThat(reminders.findById(id).orElseThrow().getDoneByName()).hasSize(200);
+    }
+
+    @Test
+    @DisplayName("aynı takımın iki hatırlatmasına eşzamanlı görsel: sahip satırı kilitli, bayt sınırı sırayla denetlenir")
+    void imageUploadLocksOwnerRow() throws Exception {
+        Long a = create(member(alice), "owner_type", "TEAM", "team_id", teamA, "title", "A");
+        Long b = create(member(alice), "owner_type", "TEAM", "team_id", teamA, "title", "B");
+        byte[] img = png();
+        ExecutorService ex = Executors.newSingleThreadExecutor();
+        try {
+            List<Future<Map<String, Object>>> other = new ArrayList<>();
+            List<Boolean> doneWhileLocked = new ArrayList<>();
+            new org.springframework.transaction.support.TransactionTemplate(txm).executeWithoutResult(tx -> {
+                svc.uploadImage(member(alice), a, img, "a.png");
+                other.add(ex.submit(() -> svc.uploadImage(member(alice), b, img, "b.png")));
+                pause(400);
+                doneWhileLocked.add(other.get(0).isDone());
+            });
+            assertThat(doneWhileLocked).containsExactly(false);   // takım satırı kilidini bekledi
+            assertThat(other.get(0).get(30, TimeUnit.SECONDS).get("id")).isNotNull();
+        } finally {
+            ex.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("liste sırası: etkinler önce, erken biten önce, tarihsiz sonra, tamamlanmış en sonda")
+    void listOrderActiveByDueDate() {
+        Long done = create(member(alice), "owner_type", "USER", "title", "Bitti", "due_date", "2027-03-02");
+        svc.complete(member(alice), done, body("version", ver(done)));
+        Long undated = create(member(alice), "owner_type", "USER", "title", "Tarihsiz");
+        Long late = create(member(alice), "owner_type", "USER", "title", "Geç", "due_date", "2027-09-01");
+        Long early = create(member(alice), "owner_type", "USER", "title", "Erken", "due_date", "2027-03-10");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> items = (List<Map<String, Object>>) svc.list(member(alice)).get("items");
+        assertThat(items).extracting(m -> ((Number) m.get("id")).longValue()).containsExactly(early, late, undated, done);
+        assertThat(svc.list(member(alice)).get("truncated")).isEqualTo(false);
+    }
+
+    @Test
+    @DisplayName("satır sözleşmesi: ayın 31'ine çapalı aylık hatırlatma 28'e sıkışınca anchor_date 31 olarak döner")
+    void anchorDateInEveryRow() {
+        setNow(ist("2027-01-01T08:00"));
+        Long id = create(member(alice), "owner_type", "USER", "title", "Ay sonu", "due_date", "2027-01-31",
+                "repeat_unit", "MONTH", "repeat_every", 1, "lead_days", List.of());
+        assertThat(svc.get(member(alice), id).get("anchor_date")).isEqualTo("2027-01-31");
+        setNow(ist("2027-02-01T10:00"));
+        ReminderService.Completion c = svc.complete(member(alice), id, body("version", ver(id)));
+        assertThat(c.reminder().get("due_date")).isEqualTo("2027-02-28");
+        assertThat(c.reminder().get("anchor_date")).isEqualTo("2027-01-31");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> items = (List<Map<String, Object>>) svc.list(member(alice)).get("items");
+        assertThat(items).singleElement().satisfies(m -> {
+            assertThat(m.get("due_date")).isEqualTo("2027-02-28");
+            assertThat(m.get("anchor_date")).isEqualTo("2027-01-31");
+        });
+        Map<String, Object> upd = svc.update(member(alice), id, body("title", "Ay sonu 2", "version", ver(id)));
+        assertThat(upd.get("anchor_date")).isEqualTo("2027-01-31");
+        // tarihsiz hatırlatmada çapa yok
+        Long undated = create(member(alice), "owner_type", "USER", "title", "Tarihsiz");
+        assertThat(svc.get(member(alice), undated)).containsEntry("anchor_date", null);
+    }
+    // ── 2026-12-17 inceleme (ikinci tur): bildirim günü, eskime, kilit sırası, kesme ──────────────
+
+    @Autowired com.sitemonitor.repository.ReminderImageRepository images;
+    @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager em;
+
+    @Test
+    @DisplayName("geçmiş tarihli hatırlatma 08:00'de oluşturuldu (dün / 5 gün önce): o gün TEK bildirim, gönderim saatinde")
+    void pastTargetCatchUpOneNoticePerDay() {
+        setNow(ist("2027-03-05T08:00"));
+        create(member(alice), "owner_type", "USER", "title", "Dün", "due_date", "2027-03-04", "lead_days", List.of(),
+                "notify_push", false);
+        create(member(alice), "owner_type", "USER", "title", "Beş gün", "due_date", "2027-02-28", "lead_days", List.of(),
+                "notify_push", false);
+        notifier.tick(now);
+        assertThat(mailCount()).isZero();   // eski kural: 08:00'de geçmiş günün bildirimi, 09:00'da bir daha
+        assertThat(notices.findAll()).isEmpty();
+        setNow(ist("2027-03-05T09:00"));
+        notifier.tick(now);
+        setNow(ist("2027-03-05T12:00"));
+        notifier.tick(now);
+        assertThat(mailCount()).isEqualTo(2);
+        assertThat(notices.findAll()).extracting(ReminderNotice::getRefKey)
+                .containsExactlyInAnyOrder("over:2027-03-04:1", "over:2027-02-28:5");
+        // e-postadaki gün sayısı başvurudakiyle aynı (takvim günü)
+        ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
+        verify(email, times(2)).sendHtml(any(), any(), subject.capture(), anyString(), anyString(), any(), anyBoolean(), any());
+        assertThat(subject.getAllValues()).anyMatch(x -> x.contains("1 gündür")).anyMatch(x -> x.contains("5 gündür"));
+    }
+
+    @Test
+    @DisplayName("23:30'luk hedefin 1 günlük ön uyarısı gece yarısından sonra (bakım bitti) yine gider ve \"bugün\" der")
+    void preWarningAfterMidnightIsStillSent() {
+        create(member(alice), "owner_type", "USER", "title", "Gece", "due_at", "2027-03-02T20:30:00",
+                "lead_days", List.of(1), "notify_push", false);   // 2027-03-02 23:30 İstanbul
+        when(maintenance.notificationsMuted()).thenReturn(true);
+        setNow(ist("2027-03-01T23:30"));
+        notifier.tick(now);
+        assertThat(notices.findAll()).isEmpty();
+        when(maintenance.notificationsMuted()).thenReturn(false);
+        setNow(ist("2027-03-02T00:10"));
+        notifier.tick(now);
+        ArgumentCaptor<String> subject = ArgumentCaptor.forClass(String.class);
+        verify(email).sendHtml(any(), any(), subject.capture(), anyString(), anyString(), any(), anyBoolean(), any());
+        assertThat(subject.getValue()).contains("bugün");
+        assertThat(notices.findAll()).singleElement().satisfies(n -> {
+            assertThat(n.getRefKey()).isEqualTo("pre:1:2027-03-02T23:30");
+            assertThat(n.getStatus()).isEqualTo("SENT");
+        });
+    }
+
+    @Test
+    @DisplayName("hedef anından sonra yeniden denenen ön uyarı ve ertesi güne kalan hedef bildirimi gitmez (doğru iz)")
+    void delayedPreAndDueAreSuperseded() {
+        create(member(alice), "owner_type", "USER", "title", "Gece", "due_at", "2027-03-02T20:30:00",
+                "lead_days", List.of(1), "notify_push", false);   // 2027-03-02 23:30 İstanbul
+        when(email.sendHtml(any(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), any()))
+                .thenReturn("FAILED: smtp kapalı");
+        setNow(ist("2027-03-01T23:30"));
+        notifier.tick(now);                    // ön uyarı FAILED
+        setNow(ist("2027-03-02T23:35"));
+        notifier.tick(now);                    // hedef bildirimi talep edilir (FAILED); ön uyarının yeniden denemesi atlanır
+        ReminderNotice pre = notices.findAll().stream().filter(n -> "PRE".equals(n.getKind())).findFirst().orElseThrow();
+        assertThat(pre.getStatus()).isEqualTo("SKIPPED");
+        assertThat(pre.getMailStatus()).isEqualTo(ReminderNotifier.SKIPPED_PRE_SUPERSEDED);
+        when(email.sendHtml(any(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), any())).thenReturn("SENT");
+        setNow(ist("2027-03-03T00:05"));
+        notifier.tick(now);                    // hedef bildiriminin yeniden denemesi ertesi gün: atlanır
+        assertThat(mailCount()).isEqualTo(2);  // ön uyarı + hedef bildirimi denemeleri; geçmiş günün "zamanı geldi"si yok
+        ReminderNotice due = notices.findAll().stream().filter(n -> "DUE".equals(n.getKind())).findFirst().orElseThrow();
+        assertThat(due.getStatus()).isEqualTo("SKIPPED");
+        assertThat(due.getMailStatus()).isEqualTo(ReminderNotifier.SKIPPED_DUE_SUPERSEDED);
+        assertThat(logs.findAll()).extracting(NotificationLog::getEmailStatus)
+                .contains(ReminderNotifier.SKIPPED_PRE_SUPERSEDED, ReminderNotifier.SKIPPED_DUE_SUPERSEDED);
+        setNow(ist("2027-03-03T23:30"));
+        notifier.tick(now);                    // o günün tek bildirimi: gecikme 1. gün
+        assertThat(mailCount()).isEqualTo(3);
+        assertThat(notices.findAll()).extracting(ReminderNotice::getRefKey).contains("over:2027-03-02T23:30:1");
+    }
+
+    @Test
+    @DisplayName("liste kesme: birleşik (kişisel + takım) liste sınırda doğru kesilir, kesilen taraf tamamlanmış / en geç")
+    void listTruncationAcrossSources() {
+        Long pEarly = create(member(alice), "owner_type", "USER", "title", "K erken", "due_date", "2027-03-02");
+        Long pLate = create(member(alice), "owner_type", "USER", "title", "K geç", "due_date", "2027-09-01");
+        Long tMid = create(member(alice), "owner_type", "TEAM", "team_id", teamA, "title", "T orta", "due_date", "2027-03-05");
+        Long tUndated = create(member(alice), "owner_type", "TEAM", "team_id", teamA, "title", "T tarihsiz");
+        Long tDone = create(member(alice), "owner_type", "TEAM", "team_id", teamA, "title", "T bitti", "due_date", "2027-03-03");
+        svc.complete(member(alice), tDone, body("version", ver(tDone)));
+        // svc vekil (proxy): alan hedef nesnede
+        ReminderService target = org.springframework.test.util.AopTestUtils.getTargetObject(svc);
+        int saved = target.maxList;
+        try {
+            target.maxList = 3;
+            Map<String, Object> l3 = svc.list(member(alice));
+            assertThat(l3.get("truncated")).isEqualTo(true);
+            assertThat(ids(l3)).containsExactly(pEarly, tMid, pLate);   // tarihsiz + tamamlanmış kesildi
+            target.maxList = 4;
+            Map<String, Object> l4 = svc.list(member(alice));
+            assertThat(l4.get("truncated")).isEqualTo(true);
+            assertThat(ids(l4)).containsExactly(pEarly, tMid, pLate, tUndated);
+            target.maxList = 5;   // tam sınır: kesme yok
+            Map<String, Object> l5 = svc.list(member(alice));
+            assertThat(l5.get("truncated")).isEqualTo(false);
+            assertThat(ids(l5)).containsExactly(pEarly, tMid, pLate, tUndated, tDone);
+            // tek kaynak (bob kişisel görmez): sınır + 1 satır → kesildi, sınır kadar → kesilmedi
+            target.maxList = 2;
+            Map<String, Object> b2 = svc.list(member(bob));
+            assertThat(b2.get("truncated")).isEqualTo(true);
+            assertThat(ids(b2)).containsExactly(tMid, tUndated);
+            target.maxList = 3;
+            assertThat(svc.list(member(bob)).get("truncated")).isEqualTo(false);
+        } finally {
+            target.maxList = saved;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    static List<Long> ids(Map<String, Object> list) {
+        return ((List<Map<String, Object>>) list.get("items")).stream().map(m -> ((Number) m.get("id")).longValue()).toList();
+    }
+
+    @Test
+    @DisplayName("görsel yüklenirken hatırlatma başka takıma taşınırsa görsel GÜNCEL sahiple kalır (eski takım kotasında kalmaz)")
+    void imageUploadVsTeamChangeKeepsCurrentOwner() throws Exception {
+        Long id = create(member(alice), "owner_type", "TEAM", "team_id", teamA, "title", "Taşınacak");
+        long v0 = ver(id);
+        ReminderService.Viewer admin = new ReminderService.Viewer(mgr, "Yönetici", null, null, true, ReminderService::id);
+        byte[] img = png();
+        ExecutorService ex = Executors.newSingleThreadExecutor();
+        Throwable t;
+        try {
+            List<Future<Throwable>> other = new ArrayList<>();
+            new org.springframework.transaction.support.TransactionTemplate(txm).executeWithoutResult(tx -> {
+                svc.uploadImage(member(alice), id, img, "a.png");
+                other.add(ex.submit(() -> {
+                    try {
+                        svc.update(admin, id, body("team_id", teamB, "version", v0));
+                        return null;
+                    } catch (Throwable e) {
+                        return e;
+                    }
+                }));
+                pause(400);
+            });
+            t = other.get(0).get(30, TimeUnit.SECONDS);
+        } finally {
+            ex.shutdownNow();
+        }
+        assertThat(t).isNull();
+        assertThat(reminders.findById(id).orElseThrow().getTeamId()).isEqualTo(teamB);
+        assertThat(images.findAll()).filteredOn(im -> id.equals(im.getReminderId())).singleElement()
+                .satisfies(im -> assertThat(im.getOwnerKey()).isEqualTo("T:" + teamB));
+    }
+
+    @Test
+    @DisplayName("yetkisiz yazma isteği satır kilidi beklemez: sahip / hatırlatma satırı başkasında kilitliyken hemen 404")
+    void unauthorizedWriteDoesNotWaitForLocks() throws Exception {
+        Long id = create(member(alice), "owner_type", "TEAM", "team_id", teamA, "title", "Kilitli");
+        long v0 = ver(id);
+        ReminderService.Viewer other = new ReminderService.Viewer(outsider, "Eve", Set.of(teamB), Set.of(teamB), true,
+                ReminderService::id);
+        byte[] img = png();
+        ExecutorService ex = Executors.newFixedThreadPool(3);
+        try {
+            List<Future<Throwable>> calls = new ArrayList<>();
+            List<Boolean> doneWhileLocked = new ArrayList<>();
+            new org.springframework.transaction.support.TransactionTemplate(txm).executeWithoutResult(tx -> {
+                svc.uploadImage(member(alice), id, img, "a.png");   // takım A satırı + hatırlatma satırı kilitli
+                calls.add(ex.submit(() -> catchAny(() -> svc.uploadImage(other, id, img, "x.png"))));
+                calls.add(ex.submit(() -> catchAny(() -> svc.complete(other, id, body("version", v0)))));
+                calls.add(ex.submit(() -> catchAny(() -> svc.delete(other, id))));
+                pause(400);
+                for (Future<Throwable> f : calls) doneWhileLocked.add(f.isDone());
+            });
+            assertThat(doneWhileLocked).containsExactly(true, true, true);
+            for (Future<Throwable> f : calls) assertThat(f.get(30, TimeUnit.SECONDS)).isInstanceOf(NoSuchElementException.class);
+        } finally {
+            ex.shutdownNow();
+        }
+        assertThat(reminders.findById(id)).isPresent();
+    }
+
+    static Throwable catchAny(Runnable r) {
+        try {
+            r.run();
+            return null;
+        } catch (Throwable t) {
+            return t;
+        }
+    }
+
+    @Test
+    @DisplayName("kilit bekleme süresi dolunca 503 karşılığı (PessimisticLockingFailureException), 500 değil")
+    void lockTimeoutIsMappedTo503() throws Exception {
+        Long id = create(member(alice), "owner_type", "USER", "title", "Bekleyen", "due_date", "2027-03-01");
+        long v0 = ver(id);
+        ExecutorService ex2 = Executors.newSingleThreadExecutor();
+        try {
+            List<Future<Throwable>> other = new ArrayList<>();
+            new org.springframework.transaction.support.TransactionTemplate(txm).executeWithoutResult(tx -> {
+                svc.update(member(alice), id, body("title", "Kilit tutan", "version", v0));   // satır bu işlem bitene dek kilitli
+                other.add(ex2.submit(() -> new org.springframework.transaction.support.TransactionTemplate(txm).execute(t2 -> {
+                    org.hibernate.Session session = em.unwrap(org.hibernate.Session.class);
+                    Object prev = session.doReturningWork(c -> {
+                        try (var st = c.createStatement(); var rs = st.executeQuery("SELECT LOCK_TIMEOUT()")) {
+                            rs.next();
+                            Object p = rs.getObject(1);
+                            st.execute("SET LOCK_TIMEOUT 200");
+                            return p;
+                        }
+                    });
+                    try {
+                        return catchAny(() -> svc.complete(member(alice), id, body("version", v0)));
+                    } finally {
+                        session.doWork(c -> {
+                            try (var st = c.createStatement()) {
+                                st.execute("SET LOCK_TIMEOUT " + prev);
+                            }
+                        });
+                        t2.setRollbackOnly();
+                    }
+                })));
+                try {
+                    other.get(0).get(30, TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            assertThat(other.get(0).get(30, TimeUnit.SECONDS))
+                    .isInstanceOf(org.springframework.dao.PessimisticLockingFailureException.class);
+        } finally {
+            ex2.shutdownNow();
+        }
+        assertThat(reminders.findById(id).orElseThrow().getStatus()).isEqualTo("ACTIVE");
     }
 }

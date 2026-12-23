@@ -79,14 +79,60 @@ class ReminderRulesTest {
     }
 
     @Test
+    void catchUpSendsOneNoticeOnTheFloorsDay() {
+        // 2026-12-17 inceleme: geçmiş tarihli hatırlatma bugün 08:00'de oluşturuldu, gönderim saati 09:00. Eski kural 08:00'de
+        // geçmiş günün bildirimini (DUE ya da over:k), 09:00'da bugününkini (over:k+1) gönderiyordu — aynı gün iki bildirim.
+        // Şimdi bugünün anı gelene dek hiçbir şey; bugünün anında TEK bildirim, gün sayısı takvim günü.
+        Instant created = ist("2027-03-05T08:00");
+        LocalDate yesterday = LocalDate.of(2027, 3, 4);
+        assertThat(ReminderRules.mainDue(yesterday, null, NINE, List.of(), created, created)).isNull();
+        ReminderRules.Moment y = ReminderRules.mainDue(yesterday, null, NINE, List.of(), created, ist("2027-03-05T09:00"));
+        assertThat(y.kind()).isEqualTo("OVERDUE");
+        assertThat(y.ref()).isEqualTo("over:2027-03-04:1");
+        assertThat(y.at()).isEqualTo(ist("2027-03-05T09:00"));
+
+        LocalDate fiveAgo = LocalDate.of(2027, 2, 28);
+        assertThat(ReminderRules.mainDue(fiveAgo, null, NINE, List.of(7), created, created)).isNull();
+        assertThat(ReminderRules.mainDue(fiveAgo, null, NINE, List.of(7), created, ist("2027-03-05T08:59"))).isNull();
+        ReminderRules.Moment f = ReminderRules.mainDue(fiveAgo, null, NINE, List.of(7), created, ist("2027-03-05T09:00"));
+        assertThat(f.ref()).isEqualTo("over:2027-02-28:5");
+
+        // saatli: hedef 14:00, 10:00'da oluşturuldu → 14:00'e dek yok, 14:00'te over:5 (taban bugünün anından önce)
+        Instant at10 = ist("2027-03-06T10:00");
+        LocalDate due = LocalDate.of(2027, 3, 1);
+        assertThat(ReminderRules.mainDue(due, "14:00", NINE, List.of(), at10, at10)).isNull();
+        ReminderRules.Moment t = ReminderRules.mainDue(due, "14:00", NINE, List.of(), at10, ist("2027-03-06T14:00"));
+        assertThat(t.ref()).isEqualTo("over:2027-03-01T14:00:5");
+        assertThat(t.at()).isEqualTo(ist("2027-03-06T14:00"));
+    }
+
+    @Test
+    void dueOnlyOnTheTargetDayAndCalendarDayCount() {
+        // 23:30'luk hedef: ertesi gün 00:30'da (bugünün 23:30'u gelmedi) geçmiş günün DUE'su dönmez; gün sayısı takvim günü
+        LocalDate due = LocalDate.of(2027, 3, 1);
+        assertThat(ReminderRules.mainDue(due, "23:30", NINE, List.of(), null, ist("2027-03-01T23:30")).kind()).isEqualTo("DUE");
+        assertThat(ReminderRules.mainDue(due, "23:30", NINE, List.of(), null, ist("2027-03-02T00:30"))).isNull();
+        ReminderRules.Moment o = ReminderRules.mainDue(due, "23:30", NINE, List.of(), null, ist("2027-03-02T23:45"));
+        assertThat(o.ref()).isEqualTo("over:2027-03-01T23:30:1");
+        // kesintiden dönüş: aynı saat aralığında bir önceki günün anı bugün gönderilmez, bugünün anında tek bildirim
+        assertThat(ReminderRules.mainDue(due, "23:30", NINE, List.of(), null, ist("2027-03-05T12:00"))).isNull();
+        assertThat(ReminderRules.mainDue(due, "23:30", NINE, List.of(), null, ist("2027-03-05T23:31")).ref())
+                .isEqualTo("over:2027-03-01T23:30:4");
+    }
+
+    @Test
     void dueMomentAndScheduledFloor() {
         LocalDate due = LocalDate.of(2027, 3, 1);
         ReminderRules.Moment m = ReminderRules.mainDue(due, null, NINE, List.of(), null, ist("2027-03-01T09:00"));
         assertThat(m.kind()).isEqualTo("DUE");
         assertThat(m.ref()).isEqualTo("due:2027-03-01");   // saatsiz: anahtar yalnız gün
-        // geçmişte bir tarihle OLUŞTURULDU (scheduledAt = şimdi) → bugünkü ana kadar hiçbir şey
+        // geçmişte bir tarihle OLUŞTURULDU (scheduledAt = şimdi) → en son düşmüş an (OVERDUE gün 4) tabanda BİR kez —
+        // ilk bildirim ertesi güne kalmaz; geçmiş günler sel yapmaz (tek an)
         Instant created = ist("2027-03-05T10:00");
-        assertThat(ReminderRules.mainDue(due, null, NINE, List.of(7), created, created)).isNull();
+        ReminderRules.Moment catchUp = ReminderRules.mainDue(due, null, NINE, List.of(7), created, created);
+        assertThat(catchUp.kind()).isEqualTo("OVERDUE");
+        assertThat(catchUp.ref()).isEqualTo("over:2027-03-01:4");
+        assertThat(catchUp.at()).isEqualTo(created);
         // ertesi gün 09:00 → OVERDUE gün 5
         ReminderRules.Moment next = ReminderRules.mainDue(due, null, NINE, List.of(7), created, ist("2027-03-06T09:00"));
         assertThat(next.ref()).isEqualTo("over:2027-03-01:5");
@@ -102,8 +148,103 @@ class ReminderRulesTest {
         ReminderRules.Moment e = ReminderRules.escalation(due, "10:00", NINE, null, ist("2027-03-04T10:00"));
         assertThat(e.kind()).isEqualTo("ESCALATE");
         assertThat(e.ref()).isEqualTo("esc:2027-03-01T10:00");
-        // tabandan önceki yükseltme hiç gönderilmez
+        // tabandan 3 gün geçmeden yükseltme yok
         assertThat(ReminderRules.escalation(due, "10:00", NINE, ist("2027-03-10T00:00"), ist("2027-03-10T00:01"))).isNull();
+    }
+
+    @Test
+    void escalationAfterLateCreateIsNotLost() {
+        // Hatırlatma bitişten 9 gün sonra oluşturuldu / yeniden açıldı: bitiş + 3 gün tabandan önce kaldı. Eski kural yükseltmeyi
+        // hiç göndermiyordu; şimdi tabandan 3 gün sonra (hangisi geç ise) — başvuru hedefe bağlı, hedef başına bir kez.
+        LocalDate due = LocalDate.of(2027, 3, 1);
+        Instant created = ist("2027-03-10T10:00");
+        assertThat(ReminderRules.escalation(due, "09:00", NINE, created, ist("2027-03-13T09:59"))).isNull();
+        ReminderRules.Moment e = ReminderRules.escalation(due, "09:00", NINE, created, ist("2027-03-13T10:00"));
+        assertThat(e).isNotNull();
+        assertThat(e.at()).isEqualTo(ist("2027-03-13T10:00"));
+        assertThat(e.ref()).isEqualTo("esc:2027-03-01T09:00");
+        // günler sonra da AYNI başvuru (tekil talep bir kez gönderir)
+        assertThat(ReminderRules.escalation(due, "09:00", NINE, created, ist("2027-03-20T10:00")).ref()).isEqualTo(e.ref());
+        // taban bitişten önceyse eski kural aynen: bitiş + 3 gün
+        assertThat(ReminderRules.escalation(due, "09:00", NINE, ist("2027-02-01T00:00"), ist("2027-03-04T09:00")).at())
+                .isEqualTo(ist("2027-03-04T09:00"));
+    }
+
+    @Test
+    void refTargetAndTargetKey() {
+        assertThat(ReminderRules.refTarget("due:2027-03-01T14:30")).isEqualTo("2027-03-01T14:30");
+        assertThat(ReminderRules.refTarget("esc:2027-03-01")).isEqualTo("2027-03-01");
+        assertThat(ReminderRules.refTarget("pre:30:2027-03-01T14:30")).isEqualTo("2027-03-01T14:30");
+        assertThat(ReminderRules.refTarget("over:2027-03-01T14:30:12")).isEqualTo("2027-03-01T14:30");
+        assertThat(ReminderRules.refTarget("over:2027-03-01:3")).isEqualTo("2027-03-01");
+        assertThat(ReminderRules.refTarget("val:2026-01-10")).isNull();
+        assertThat(ReminderRules.refTarget(null)).isNull();
+        LocalDate due = LocalDate.of(2027, 3, 1);
+        assertThat(ReminderRules.targetKey(due, "14:30", NINE)).isEqualTo("2027-03-01T14:30");
+        assertThat(ReminderRules.targetKey(due, null, NINE)).isEqualTo("2027-03-01");
+        assertThat(ReminderRules.targetKey(due, null, LocalTime.of(10, 0))).isEqualTo("2027-03-01");   // gönderim saati değişse de
+        assertThat(ReminderRules.targetKey(null, null, NINE)).isNull();
+        // planlanan her ana başvurunun hedefi = hatırlatmanın hedef anahtarı
+        Instant created = ist("2027-01-01T00:00");
+        for (String at : List.of("2027-01-30T14:30", "2027-03-01T14:30", "2027-03-05T14:30")) {
+            ReminderRules.Moment m = ReminderRules.mainDue(due, "14:30", NINE, List.of(30), created, ist(at));
+            assertThat(ReminderRules.refTarget(m.ref())).as(at).isEqualTo(ReminderRules.targetKey(due, "14:30", NINE));
+        }
+    }
+
+    @Test
+    void staleWarningNeverResendsLooserPreWarning() {
+        LocalDate due = LocalDate.of(2027, 4, 30);
+        ReminderRules.Moment pre30 = ReminderRules.mainDue(due, "09:00", NINE, List.of(30), null, ist("2027-04-24T09:00"));
+        assertThat(pre30.ref()).isEqualTo("pre:30:2027-04-30T09:00");
+        // 7 günlük uyarı gitti, sonra 7 listeden çıkarıldı (eski talep satırları saklama süresiyle silindi): 30 bir daha düşmez
+        assertThat(ReminderRules.staleWarning(pre30, "pre:7:2027-04-30T09:00")).isTrue();
+        assertThat(ReminderRules.staleWarning(pre30, "due:2027-04-30T09:00")).isTrue();
+        assertThat(ReminderRules.staleWarning(pre30, "over:2027-04-30T09:00:2")).isTrue();
+        // daha gevşek uyarı gitmişse daha sıkı olan gider; başka hedef (tarih değişti) engellemez
+        assertThat(ReminderRules.staleWarning(pre30, "pre:90:2027-04-30T09:00")).isFalse();
+        assertThat(ReminderRules.staleWarning(pre30, "pre:7:2027-05-30T09:00")).isFalse();
+        assertThat(ReminderRules.staleWarning(pre30, null)).isFalse();
+        // hedef / gecikme bildirimleri hiç "eski uyarı" sayılmaz
+        ReminderRules.Moment due0 = ReminderRules.mainDue(due, "09:00", NINE, List.of(), null, ist("2027-04-30T09:00"));
+        assertThat(ReminderRules.staleWarning(due0, "pre:7:2027-04-30T09:00")).isFalse();
+    }
+
+    @Test
+    void nextTargetComparesMomentsNotDays() {
+        LocalDate anchor = LocalDate.of(2026, 11, 15);
+        // 15 Kasım dönemi gecikmiş; 15 Aralık 10:00'da tamamlandı, 15 Aralık dönemi 17:00'de → sonraki hedef 15 Aralık
+        assertThat(ReminderRules.nextTarget(anchor, "MONTH", 1, anchor, ist("2026-12-15T10:00"), "17:00", NINE))
+                .isEqualTo(LocalDate.of(2026, 12, 15));
+        // 17:30'da tamamlandı: 15 Aralık dönemi de geçti → 15 Ocak
+        assertThat(ReminderRules.nextTarget(anchor, "MONTH", 1, anchor, ist("2026-12-15T17:30"), "17:00", NINE))
+                .isEqualTo(LocalDate.of(2027, 1, 15));
+        // saatsiz: bugünün dönemi bütün gün sırada (sözleşme 2)
+        assertThat(ReminderRules.nextTarget(anchor, "MONTH", 1, anchor, ist("2026-12-15T22:00"), null, NINE))
+                .isEqualTo(LocalDate.of(2026, 12, 15));
+        // zamanında tamamlanan dönem: bir sonraki ızgara (ileri)
+        assertThat(ReminderRules.nextTarget(anchor, "MONTH", 1, anchor, ist("2026-11-15T08:00"), "17:00", NINE))
+                .isEqualTo(LocalDate.of(2026, 12, 15));
+        // ay sonu ızgarası korunur: çapa 31 Ocak, hedef 28 Şubat tamamlandı → 31 Mart
+        assertThat(ReminderRules.nextTarget(LocalDate.of(2027, 1, 31), "MONTH", 1, LocalDate.of(2027, 2, 28),
+                ist("2027-02-28T12:00"), "10:00", NINE)).isEqualTo(LocalDate.of(2027, 3, 31));
+        assertThat(ReminderRules.nextTarget(anchor, "NONE", null, anchor, ist("2026-12-15T10:00"), null, NINE)).isNull();
+        // eski gün kuralı aynı durumda 15 Aralık'ı atlıyordu (bu yüzden tamamlama ANLARLA çalışır)
+        assertThat(ReminderRules.nextTarget(anchor, "MONTH", 1, anchor, LocalDate.of(2026, 12, 15)))
+                .isEqualTo(LocalDate.of(2027, 1, 15));
+    }
+
+    @Test
+    void cutNameKeepsSurrogatePairs() {
+        assertThat(ReminderRules.cutName(null)).isNull();
+        assertThat(ReminderRules.cutName("Ad Soyad")).isEqualTo("Ad Soyad");
+        String longName = "A".repeat(255);
+        assertThat(ReminderRules.cutName(longName)).hasSize(200);
+        // 200. karakter bir vekil çiftinin ilk yarısı: çift bölünmez
+        String emoji = "A".repeat(199) + "😀" + "B".repeat(20);
+        String cut = ReminderRules.cutName(emoji);
+        assertThat(cut).hasSize(199);
+        assertThat(Character.isHighSurrogate(cut.charAt(cut.length() - 1))).isFalse();
     }
 
     @Test
@@ -146,6 +287,10 @@ class ReminderRulesTest {
             "ACTIVE, 2027-03-01, , 2027-02-28T23:00, due_soon",
             "ACTIVE, 2027-03-20, , 2027-03-01T10:00, upcoming",
             "ACTIVE, 2027-03-01, , 2027-03-02T00:00, overdue",
+            // sözleşme 2: saatsiz hatırlatma kendi gününde gönderim saati geçse de BÜTÜN gün "bugün"
+            "ACTIVE, 2027-03-01, , 2027-03-01T20:00, due_today",
+            "ACTIVE, 2027-03-01, , 2027-03-01T09:00, due_today",
+            "ACTIVE, 2027-03-01, , 2027-03-01T23:59, due_today",
     })
     void stateTable(String status, String date, String time, String now, String expected) {
         assertThat(ReminderRules.state(status, date == null ? null : LocalDate.parse(date), time, NINE, ist(now)))

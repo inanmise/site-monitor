@@ -1,5 +1,7 @@
 package com.sitemonitor.service;
 
+import com.sitemonitor.support.TeamRefs;
+import com.sitemonitor.model.DomainMonitor;
 import com.sitemonitor.model.HeartbeatMonitor;
 import com.sitemonitor.model.Team;
 import com.sitemonitor.repository.*;
@@ -63,7 +65,9 @@ class TeamAdminHeartbeatTest {
         Team t = new Team();
         t.setName(name);
         t.setActive(true);
-        return teamRepo.saveAndFlush(t).getId();
+        Long id = teamRepo.saveAndFlush(t).getId();
+        TeamRefs.clear(jdbc, id);   // paylaşılan bağlamda başka testlerden kalmış yabancı satırlar (bkz. TeamRefs)
+        return id;
     }
 
     private HeartbeatMonitor hb(Long team, String name, String publicId) {
@@ -88,6 +92,24 @@ class TeamAdminHeartbeatTest {
         assertThat(String.valueOf(r.get("monitors"))).contains("HEARTBEAT: Gece yedeği");
         assertThat(service.stats().get(a)).containsEntry("monitors", 1);
         assertThat(service.stats().get(b)).containsEntry("monitors", 0);
+    }
+
+    @Test
+    @DisplayName("sıra bağımlılığı (2026-12-23): başka testten kalmış, yeni takımın id'sini taşıyan satır temizlenir; takım boş sayılır")
+    void leftoverRowOfAnotherTestIsCleared() {
+        Team t = new Team();
+        t.setName("Kalıntılı Ekip");
+        t.setActive(true);
+        Long id = teamRepo.saveAndFlush(t).getId();
+        DomainMonitor leftover = new DomainMonitor();   // ör. işlem dışında kalıcı yazıp silmeyen bir test
+        leftover.setName("Kalıntı");
+        leftover.setDomain("kalinti.com.tr");
+        leftover.setTeamId(id);
+        leftover.setActive(true);
+        domainRepo.saveAndFlush(leftover);
+        assertThat(service.impact(id).get("empty")).isEqualTo(false);
+        assertThat(TeamRefs.clear(jdbc, id)).isPositive();
+        assertThat(service.impact(id).get("empty")).isEqualTo(true);
     }
 
     @Test

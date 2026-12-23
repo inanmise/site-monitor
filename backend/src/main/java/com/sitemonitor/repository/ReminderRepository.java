@@ -13,14 +13,21 @@ import java.util.List;
 
 public interface ReminderRepository extends JpaRepository<Reminder, Long> {
 
-    @Query("SELECT r FROM Reminder r WHERE r.ownerType = 'USER' AND r.ownerUserId = :userId ORDER BY r.id ASC")
+    /**
+     * Liste sırası (sınıra takılınca KESİLEN taraf en az önemli olsun): önce etkinler, bitiş günü erken olan önce (tarihsiz
+     * en sonda), sonra en yeni kimlik. {@code ReminderService.LIST_ORDER} aynı kuralı birleşik listede uygular.
+     */
+    String LIST_ORDER = " ORDER BY CASE WHEN r.status = 'ACTIVE' THEN 0 ELSE 1 END ASC, "
+            + "CASE WHEN r.dueDate IS NULL THEN 1 ELSE 0 END ASC, r.dueDate ASC, r.id DESC";
+
+    @Query("SELECT r FROM Reminder r WHERE r.ownerType = 'USER' AND r.ownerUserId = :userId" + LIST_ORDER)
     List<Reminder> findPersonal(@Param("userId") Long userId, Pageable page);
 
-    @Query("SELECT r FROM Reminder r WHERE r.ownerType = 'TEAM' AND r.teamId IN :teamIds ORDER BY r.id ASC")
+    @Query("SELECT r FROM Reminder r WHERE r.ownerType = 'TEAM' AND r.teamId IN :teamIds" + LIST_ORDER)
     List<Reminder> findForTeams(@Param("teamIds") Collection<Long> teamIds, Pageable page);
 
     /** Tüm takım hatırlatmaları — yalnız kurum geneli görüntüleyici. */
-    @Query("SELECT r FROM Reminder r WHERE r.ownerType = 'TEAM' ORDER BY r.id ASC")
+    @Query("SELECT r FROM Reminder r WHERE r.ownerType = 'TEAM'" + LIST_ORDER)
     List<Reminder> findAllTeamOwned(Pageable page);
 
     @Query("SELECT COUNT(r) FROM Reminder r WHERE r.ownerType = 'TEAM' AND r.teamId = :teamId")
