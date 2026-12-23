@@ -174,10 +174,16 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
     ctrl.current = ac
     setRefreshing(true)
     let res
-    try { res = await api.pqc.overview({ scope: target, fresh }, { signal: ac.signal }) } catch { res = { success: false, status: 0 } }
+    try {
+      res = await api.pqc.overview({ scope: target, fresh }, { signal: ac.signal })
+    } catch {
+      res = { success: false, status: 0 }
+    } finally {
+      // Yalnız son okuma bayrağı kapatır; daha yeni bir okuma sürerken "yenileniyor" kalır.
+      if (my === seq.current) setRefreshing(false)
+    }
     if (my !== seq.current) return   // daha yeni bir okuma ya da sayfa kapandı
     ctrl.current = null
-    setRefreshing(false)
     if (res === null) return
     if (res?.success && res.data && res.data.levels) {
       const d = res.data

@@ -67,10 +67,16 @@ export default function PqcVendorsView({ switcher = null }) {
     ctrl.current = ac
     setBusy(true)
     let res
-    try { res = await api.pqc.vendorList({ scope: target }, { signal: ac.signal }) } catch { res = null }
+    try {
+      res = await api.pqc.vendorList({ scope: target }, { signal: ac.signal })
+    } catch {
+      res = null
+    } finally {
+      // Yalnız son istek bayrağı kapatır; daha yeni bir okuma sürerken düğme meşgul kalır.
+      if (my === seq.current) setBusy(false)
+    }
     if (my !== seq.current) return null
     ctrl.current = null
-    setBusy(false)
     if (res?.success && Array.isArray(res.data?.items)) {
       const got = res.data.scope ? normalizeScope(res.data.scope) : target
       scopeRef.current = got
