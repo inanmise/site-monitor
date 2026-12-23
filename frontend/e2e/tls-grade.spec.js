@@ -33,6 +33,9 @@ const DETAIL = {
   history: [{ from: 'A', to: 'B', direction: 'DROP', at: iso(3_600_000), reasons: ['TLS10_ENABLED'] }],
   drop: { from: 'A', to: 'B', at: iso(3_600_000) },
   can_rescan: true,
+  // 2026-12-24: sunucu sürüm alanını gönderir → protokol / zımbalama / zayıf takım ve TEK "Yeniden ölç" sürüm bölümünde
+  tls_versions: { '1.0': 'on', '1.1': 'off', '1.2': 'on', '1.3': 'off', status: 'OK', probed_at: iso(7_200_000), via: 'direct', ocsp: 'on', weak_cipher: 'off' },
+  tls_negotiated: '1.2',
 }
 const FACETS = { all: 4, levels: { valid: 4 }, windows: {}, teams: [], no_team: 4, insecure: 0, tiers: {}, nonstd_port: 0,
   trust: {}, grades: { 'A+': 1, A: 0, B: 1, C: 0, D: 0, F: 0, none: 2 } }
@@ -112,9 +115,18 @@ for (const vp of VIEWPORTS) {
     await expect(section).toBeVisible({ timeout: 15_000 })
     await expect(section).toHaveAttribute('data-grade', 'B')
     await expect(section.locator('[data-slot="tls-grade-reason-row"]')).toHaveCount(3)
-    await expect(section.locator('[data-slot="tls-proto"][data-proto="tls10"]')).toHaveAttribute('data-tone', 'bad')
+    // Tekrar yok: protokol satırları ve yeniden tarama düğmesi TLS notu bölümünde değil, sürüm bölümünde
+    await expect(section.locator('[data-slot="tls-proto"]')).toHaveCount(0)
+    await expect(section.locator('[data-slot="tls-grade-rescan"]')).toHaveCount(0)
+    await expect(section.locator('[data-slot="tls-profile-extras"]')).toBeVisible()
     await fitsViewport(section, vp)
-    const rescan = section.locator('[data-slot="tls-grade-rescan"]')
+    const versions = page.locator('[data-slot="tls-versions-section"]')
+    await expect(versions).toBeVisible()
+    await expect(versions.locator('[data-slot="tls-versions-table-row"][data-version="1.0"]')).toHaveAttribute('data-state', 'on')
+    await expect(versions.locator('[data-slot="tls-versions-section-negotiated"]')).toHaveText('TLS 1.2 · TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384')
+    await fitsViewport(versions, vp)
+    const rescan = page.locator('[data-slot="tls-versions-rescan"]')
+    await expect(rescan).toHaveCount(1)
     await expect(rescan).toBeVisible()
     if (vp.width < 768) expect((await rescan.boundingBox()).height).toBeGreaterThanOrEqual(39)
     // Bölümün içinde yatay kaydırma yok (uzun takım adı kırılır)

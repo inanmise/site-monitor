@@ -3,6 +3,7 @@ package com.sitemonitor.service.tlsgrade;
 import com.sitemonitor.dto.CertificateDto;
 import com.sitemonitor.model.TlsProfile;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -22,9 +23,12 @@ import java.util.Map;
  *       {@code probed_at}, {@code via}, {@code ocsp}, {@code weak_cipher} (+ {@code weak_cipher_suite}),
  *       {@code preferred_cipher};</li>
  *   <li>profil yok (henüz ölçülmedi): yalnız {@code {"status":"PENDING"}};</li>
- *   <li>elle yüklenen sertifika / profil okunamadı: alan YAZILMAZ (bilinmiyor — asla "kapalı" sayılmaz).</li>
+ *   <li>elle yüklenen sertifika / profil okunamadı: alan YAZILMAZ (bilinmiyor — asla "kapalı" sayılmaz); okuma hatasında
+ *       satır {@code tls_versions_unreadable} taşır. Alanı olmayan satır HİÇBİR süzgece (bilinmiyor dahil) uymaz.</li>
  * </ul>
  * Profilin bilinmeyen dediği sürüm son kontrolde anlaşılan sürümse {@code on} sayılır (sunucu o sürümle el sıkıştı).
+ * Profilin KAPALI dediği sürüm son kontrolde anlaşıldıysa iki ölçüm çelişir: sürüm {@code unknown} yazılır ve
+ * {@code conflict} listesine girer (arayüz "profil ile son bağlantı çelişiyor — yeniden ölçün" der; asla yeşil değil).
  */
 public final class TlsVersionsView {
 
@@ -35,6 +39,8 @@ public final class TlsVersionsView {
     public static final String UNKNOWN = "unknown";
     /** Profil hiç yok (iş turu henüz ölçmedi). */
     public static final String STATUS_PENDING = "PENDING";
+    /** Profil "kapalı" dediği hâlde son kontrolün anlaştığı sürümler (satır alanında liste; boşsa anahtar yok). */
+    public static final String CONFLICT = "conflict";
 
     /** Süzgeç değerleri (sıra kalıcı; arayüz listesi aynı). */
     public static final List<String> FILTERS = List.of("legacy_on", "no_tls13", "tls13_only", "unknown");
@@ -51,11 +57,13 @@ public final class TlsVersionsView {
             m.put("status", STATUS_PENDING);
             return m;
         }
-        m.put("1.0", versionState(p.getTls10(), "1.0", negotiated));
-        m.put("1.1", versionState(p.getTls11(), "1.1", negotiated));
-        m.put("1.2", versionState(p.getTls12(), "1.2", negotiated));
-        m.put("1.3", versionState(p.getTls13(), "1.3", negotiated));
+        List<String> conflict = new ArrayList<>(1);
+        m.put("1.0", versionState(p.getTls10(), "1.0", negotiated, conflict));
+        m.put("1.1", versionState(p.getTls11(), "1.1", negotiated, conflict));
+        m.put("1.2", versionState(p.getTls12(), "1.2", negotiated, conflict));
+        m.put("1.3", versionState(p.getTls13(), "1.3", negotiated, conflict));
         m.put("status", p.getStatus() == null || p.getStatus().isBlank() ? STATUS_PENDING : p.getStatus());
+        if (!conflict.isEmpty()) m.put(CONFLICT, List.copyOf(conflict));
         if (p.getProbedAt() != null && !p.getProbedAt().isBlank()) m.put("probed_at", p.getProbedAt());
         if (p.getVia() != null && !p.getVia().isBlank()) m.put("via", p.getVia());
         m.put("ocsp", triState(p.getOcspStapling()));
@@ -87,9 +95,18 @@ public final class TlsVersionsView {
         return UNKNOWN;
     }
 
-    private static String versionState(String yesNo, String version, String negotiated) {
+    /**
+     * Profil durumu + son bağlantı: bilinmiyor + anlaşıldı → açık; KAPALI + anlaşıldı → çelişki (bilinmiyor, listeye girer).
+     */
+    private static String versionState(String yesNo, String version, String negotiated, List<String> conflict) {
         String s = triState(yesNo);
-        return UNKNOWN.equals(s) && version.equals(negotiated) ? ON : s;
+        if (!version.equals(negotiated)) return s;
+        if (UNKNOWN.equals(s)) return ON;
+        if (OFF.equals(s)) {
+            conflict.add(version);
+            return UNKNOWN;
+        }
+        return s;
     }
 
     private static String clip(String s) {
@@ -110,12 +127,29 @@ public final class TlsVersionsView {
         return ON.equals(v) || OFF.equals(v) ? (String) v : UNKNOWN;
     }
 
-    /** Ağdan kontrol edilen satırda hiçbir sürümün durumu bilinmiyor (profil yok, ölçüm başarısız ya da alan yok). */
+    /**
+     * Ağdan kontrol edilen satırın alanı VAR ve hiçbir sürümün durumu bilinmiyor (henüz ölçülmedi ya da ölçüm başarısız).
+     * Alanı olmayan satır (profil okunamadı, eski yanıt) "ölçülmedi" DEĞİLDİR — hiçbir süzgece uymaz.
+     */
     public static boolean isUnknown(CertificateDto c) {
         if (c == null || manual(c)) return false;
         Map<String, Object> m = c.getTlsVersions();
+        if (m == null) return false;
         for (String v : VERSIONS) if (!UNKNOWN.equals(state(m, v))) return false;
         return true;
+    }
+
+    /** Profil okuması hata verdiği için sürümleri okunamayan ağ satırı ({@code tls_versions_unreadable}). */
+    public static boolean unreadable(CertificateDto c) {
+        return c != null && !manual(c) && c.getTlsVersions() == null && Boolean.TRUE.equals(c.getTlsVersionsUnreadable());
+    }
+
+    /** Profil ile son bağlantının çeliştiği sürümler (boş liste = çelişki yok). */
+    public static List<String> conflicts(Map<String, Object> m) {
+        if (m == null || !(m.get(CONFLICT) instanceof List<?> l)) return List.of();
+        List<String> out = new ArrayList<>(l.size());
+        for (Object o : l) if (o instanceof String v && VERSIONS.contains(v)) out.add(v);
+        return out;
     }
 
     public static boolean legacyOn(CertificateDto c) {
@@ -128,10 +162,12 @@ public final class TlsVersionsView {
         return c != null && !manual(c) && OFF.equals(state(c.getTlsVersions(), "1.3"));
     }
 
+    /** Yalnız TLS 1.3: 1.0, 1.1 ve 1.2 KAPALI (ölçülmüş), 1.3 açık. Bilinmeyen eski sürüm "yalnız 1.3" sayılmaz. */
     public static boolean tls13Only(CertificateDto c) {
         if (c == null || manual(c)) return false;
         Map<String, Object> m = c.getTlsVersions();
-        return OFF.equals(state(m, "1.2")) && ON.equals(state(m, "1.3"));
+        return OFF.equals(state(m, "1.0")) && OFF.equals(state(m, "1.1")) && OFF.equals(state(m, "1.2"))
+                && ON.equals(state(m, "1.3"));
     }
 
     /** Süzgeç: boş / tanınmayan değer = süzgeç yok (bozuk bağlantı listeyi boşaltmasın); elle yüklenen satır hiçbirine uymaz. */
@@ -146,9 +182,13 @@ public final class TlsVersionsView {
         };
     }
 
-    /** Sıralama anahtarı (artan = sorunlu önce): eski sürüm açık 0, TLS 1.3 kapalı 1, diğer ölçülmüş 2, bilinmiyor 3, elle 4. */
+    /**
+     * Sıralama anahtarı (artan = sorunlu önce): eski sürüm açık 0, TLS 1.3 kapalı 1, diğer ölçülmüş 2, bilinmiyor / alan
+     * yok (okunamadı) 3, elle 4.
+     */
     public static int rank(CertificateDto c) {
         if (c == null || manual(c)) return 4;
+        if (c.getTlsVersions() == null) return 3;
         if (legacyOn(c)) return 0;
         if (noTls13(c)) return 1;
         if (isUnknown(c)) return 3;

@@ -1040,10 +1040,14 @@ public class CertificateService {
         // Desteklenen TLS sürümleri facet'i (2026-12-24): değerler örtüşebilir (eski sürüm açık + TLS 1.3 kapalı), sıfırlar dahil
         Map<String, Integer> tlsVersions = new LinkedHashMap<>();
         for (String f : com.sitemonitor.service.tlsgrade.TlsVersionsView.FILTERS) tlsVersions.put(f, 0);
+        // Profil okuması hata verdiği için sürümleri OKUNAMAYAN satırlar ayrı sayılır (hiçbir süzgece uymazlar; arayüz
+        // "TLS sürümleri okunamadı" der — "ölçülmedi" sayısına karışmaz)
+        int tlsUnreadable = 0;
         for (CertificateDto c : allBut.apply("tls")) {
             for (String f : com.sitemonitor.service.tlsgrade.TlsVersionsView.FILTERS) {
                 if (com.sitemonitor.service.tlsgrade.TlsVersionsView.matches(c, f)) tlsVersions.merge(f, 1, Integer::sum);
             }
+            if (com.sitemonitor.service.tlsgrade.TlsVersionsView.unreadable(c)) tlsUnreadable++;
         }
 
         Map<String, Object> facets = new LinkedHashMap<>();
@@ -1058,6 +1062,7 @@ public class CertificateService {
         facets.put("grades", grades);
         facets.put("pqc", pqc);
         facets.put("tls_versions", tlsVersions);
+        facets.put("tls_unreadable", tlsUnreadable);
         facets.put("all", all.size());
 
         Map<String, Object> out = new LinkedHashMap<>();

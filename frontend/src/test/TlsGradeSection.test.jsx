@@ -87,6 +87,55 @@ describe('TlsGradeSection', () => {
     expect(document.querySelector('[data-slot="tls-proto"]')).toBeNull()
   })
 
+  it('sunucu tls_versions gönderince tekrar yok: protokol / zımbalama / zayıf takım / son tarama satırları ve ikinci düğme çizilmez', async () => {
+    const withVersions = {
+      ...DATA,
+      tls_versions: { '1.0': 'on', '1.1': 'off', '1.2': 'on', '1.3': 'off', status: 'OK', probed_at: '2026-10-10T06:00:00', via: 'direct', ocsp: 'off', weak_cipher: 'off' },
+      tls_negotiated: '1.2',
+    }
+    api.getTlsGrade.mockResolvedValue({ success: true, data: withVersions })
+    api.rescanTlsProfile.mockResolvedValue({ success: true, data: withVersions })
+    render(<TlsGradeSection domain="shop.example.com" />)
+    await screen.findByRole('region', { name: /TLS configuration grade/ })
+    // nedenler kalır
+    expect(document.querySelectorAll('[data-slot="tls-grade-reason-row"]')).toHaveLength(3)
+    // TLS notu bölümünde tekrar eden satırlar yok
+    expect(document.querySelector('[data-slot="tls-proto"]')).toBeNull()
+    expect(document.querySelector('[data-slot="tls-stapling"]')).toBeNull()
+    expect(document.querySelector('[data-slot="tls-weak"]')).toBeNull()
+    expect(document.querySelector('[data-slot="tls-profile-meta"]')).toBeNull()
+    expect(document.querySelector('[data-slot="tls-grade-rescan"]')).toBeNull()
+    // tekrarlanmayan bilgiler kalır: tercih edilen takım, HSTS; sürüm bölümüne yönlendirme notu
+    const extras = document.querySelector('[data-slot="tls-profile-extras"]')
+    expect(extras).toHaveTextContent('“Supported TLS versions” section below')
+    expect(extras).toHaveTextContent('TLS_RSA_WITH_AES_128_GCM_SHA256')
+    expect(extras).toHaveTextContent('HSTS')
+    // sürüm bölümü çizilir ve TEK yeniden tarama düğmesi onun
+    const versions = screen.getByRole('region', { name: 'Supported TLS versions' })
+    expect(versions.querySelectorAll('[data-slot="tls-versions-table-row"]')).toHaveLength(4)
+    expect(screen.queryByRole('button', { name: 'Rescan TLS profile' })).toBeNull()
+    const buttons = screen.getAllByRole('button', { name: 'Measure again' })
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]).toHaveAttribute('data-slot', 'tls-versions-rescan')
+    fireEvent.click(buttons[0])
+    await waitFor(() => expect(api.rescanTlsProfile).toHaveBeenCalledWith('shop.example.com'))
+  })
+
+  it('tls_versions gelince profil hatası ve vekil notu yine TLS notu bölümünde', async () => {
+    api.getTlsGrade.mockResolvedValue({ success: true, data: {
+      ...DATA,
+      profile: { ...DATA.profile, status: 'FAILED', error: 'connect timed out', via: 'proxy', preferred_cipher: null },
+      hsts: null,
+      tls_versions: { '1.0': 'unknown', '1.1': 'unknown', '1.2': 'unknown', '1.3': 'unknown', status: 'FAILED' },
+    } })
+    render(<TlsGradeSection domain="shop.example.com" />)
+    await screen.findByRole('region', { name: /TLS configuration grade/ })
+    const extras = document.querySelector('[data-slot="tls-profile-extras"]')
+    expect(extras).toHaveTextContent('connect timed out')
+    expect(extras).not.toHaveTextContent('HSTS')
+    expect(document.querySelector('[data-slot="tls-proto"]')).toBeNull()
+  })
+
   it('profil henüz yoksa dürüst metin; yükleme hatası afişte', async () => {
     api.getTlsGrade.mockResolvedValueOnce({ success: true, data: { ...DATA, profile: null } })
     const { unmount } = render(<TlsGradeSection domain="shop.example.com" />)

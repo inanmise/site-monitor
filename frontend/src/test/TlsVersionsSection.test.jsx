@@ -42,9 +42,50 @@ describe('TlsVersionsSection', () => {
     expect(rows[0]).not.toHaveAttribute('data-inferred')
     expect(rows[3]).toHaveTextContent('turning it on is recommended')
     expect(sec).toHaveTextContent('A legacy version (TLS 1.0 / 1.1) is on')
-    expect(sec).toHaveTextContent('TLS 1.2 · TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384')
+    // şifre takımı pencere ayrıntısından (negotiated.cipher_suite) — liste satırı taşımaz
+    expect(sec.querySelector('[data-slot="tls-versions-section-negotiated"]')).toHaveTextContent('TLS 1.2 · TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384')
     expect(sec).toHaveTextContent('through the proxy')
-    expect(sec.querySelector('[data-slot="tls-versions-section-probed"]')).toHaveTextContent('@2026-12-23T08:00:00')
+    const probed = sec.querySelector('[data-slot="tls-versions-section-probed"]')
+    expect(probed).toHaveTextContent('@2026-12-23T08:00:00')
+    // profil durumu çevrilmiş (ham PARTIAL kodu yazılmaz); elle tarama değil
+    expect(probed).toHaveTextContent('incomplete')
+    expect(probed).not.toHaveTextContent('PARTIAL')
+    expect(probed).not.toHaveTextContent('scanned manually')
+  })
+
+  it('son ölçüm satırı: elle taramayı ve tanınmayan durumu çevirerek yazar; takımı olmayan son bağlantı yalnız sürüm', () => {
+    render(<TlsVersionsSection data={detail({
+      profile: { status: 'WEIRD', trigger: 'MANUAL', probed_at: '2026-12-23T08:00:00', protocols: {} },
+      negotiated: { tls_version: 'TLSv1.2', cipher_suite: '  ', tls_mode_used: 'default' },
+    })} />)
+    const probed = document.querySelector('[data-slot="tls-versions-section-probed"]')
+    expect(probed).toHaveTextContent('scanned manually')
+    expect(probed).toHaveTextContent('failed')
+    expect(probed).not.toHaveTextContent('WEIRD')
+    expect(document.querySelector('[data-slot="tls-versions-section-negotiated"]').textContent).toBe('TLS 1.2')
+  })
+
+  it('profil ile son bağlantı çelişiyor: bilinmiyor + uyarı cümlesi "Yeniden ölç" önerir; yeşil değil', () => {
+    render(<TlsVersionsSection data={detail({
+      profile: { status: 'OK', probed_at: '2026-12-23T08:00:00', protocols: { tls13: 'NO', tls12: 'YES', tls11: 'NO', tls10: 'NO' } },
+      tls_versions: { '1.0': 'off', '1.1': 'off', '1.2': 'on', '1.3': 'unknown', status: 'OK', conflict: ['1.3'], probed_at: '2026-12-23T08:00:00' },
+      tls_negotiated: '1.3',
+      negotiated: { tls_version: 'TLSv1.3', cipher_suite: 'TLS_AES_128_GCM_SHA256', tls_mode_used: 'default' },
+    })} onRescan={() => {}} />)
+    const sec = document.querySelector('[data-slot="tls-versions-section"]')
+    expect(sec).toHaveAttribute('data-conflict', 'true')
+    const summary = sec.querySelector('[data-slot="tls-versions-section-summary"]')
+    expect(summary).toHaveTextContent('The profile and the last connection disagree: the profile says TLS 1.3 is off')
+    expect(summary).toHaveTextContent('Measure again')
+    expect(summary.className).toMatch(/amber/)
+    const row = [...sec.querySelectorAll('[data-slot="tls-versions-table-row"]')].find((r) => r.dataset.version === '1.3')
+    expect(row).toHaveAttribute('data-state', 'unknown')
+    expect(row).toHaveAttribute('data-conflict', 'true')
+    expect(row).toHaveTextContent('measure again')
+    expect(row.innerHTML).not.toMatch(/text-success/)
+    // çelişen sürüm "son bağlantıdan biliniyor" DEĞİL
+    expect(row).not.toHaveAttribute('data-inferred')
+    expect(screen.getAllByRole('button', { name: 'Measure again' })).toHaveLength(1)
   })
 
   it('"Yeniden ölç" yalnız can_rescan ile; meşgulken kilitli; tıklama onRescan çağırır', () => {

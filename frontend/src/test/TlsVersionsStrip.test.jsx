@@ -17,7 +17,6 @@ const measured = (over = {}) => ({
     ocsp: 'on', weak_cipher: 'off', preferred_cipher: 'TLS_AES_128_GCM_SHA256',
   },
   tls_negotiated: '1.2',
-  tls_negotiated_cipher: 'TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256',
   ...over,
 })
 
@@ -105,7 +104,9 @@ describe('TlsVersionsStrip', () => {
     expect(rows[0]).toHaveTextContent('legacy — turn it off on the server')
     expect(rows[2]).toHaveTextContent('last connection')
     expect(rows[3]).toHaveTextContent('recommended')
-    expect(d).toHaveTextContent('TLS 1.2 · TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256')
+    // anlaşılan şifre takımı liste satırında yok — açılır kutu yalnız sürümü yazar (takım Sağlık sekmesinde)
+    expect(d).toHaveTextContent('TLS 1.2')
+    expect(d).not.toHaveTextContent('TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256')
     expect(d).toHaveTextContent('OCSP stapling')
     expect(d).toHaveTextContent('Weak cipher suite')
     expect(d).toHaveTextContent('Rejected')
@@ -126,6 +127,41 @@ describe('TlsVersionsStrip', () => {
     expect(d).toHaveTextContent('this is not the highest version the server supports')
     expect(d).toHaveTextContent('TLS_RSA_WITH_RC4_128_SHA')
     expect(d).toHaveTextContent('Accepted')
+  })
+
+  it('profil ile son bağlantı çelişiyor: segment bilinmiyor + "!" (yeşil değil), özet ve satır notu "yeniden ölçün" der', () => {
+    render(<TlsVersionsStrip cert={measured({
+      tls_versions: { '1.0': 'off', '1.1': 'off', '1.2': 'unknown', '1.3': 'on', status: 'OK', conflict: ['1.2'] },
+      tls_negotiated: '1.2',
+    })} />)
+    const seg = segs().find((x) => x.dataset.version === '1.2')
+    expect(seg).toHaveAttribute('data-state', 'unknown')
+    expect(seg).toHaveAttribute('data-conflict', 'true')
+    expect(seg.className).not.toMatch(/success/)
+    expect(seg).toHaveTextContent('1.2!')
+    const trigger = screen.getByRole('button', { name: /TLS 1\.2 unknown \(profile and last connection disagree, last connection\)/ })
+    fireEvent.click(trigger)
+    const d = document.querySelector('[data-slot="tls-versions-detail"]')
+    const summary = d.querySelector('[data-slot="tls-versions-summary"]')
+    expect(summary).toHaveAttribute('data-conflict', 'true')
+    expect(summary).toHaveTextContent('The profile and the last connection disagree: the profile says TLS 1.2 is off')
+    expect(summary).toHaveTextContent('Measure again')
+    const row = [...d.querySelectorAll('[data-slot="tls-versions-row"]')].find((r) => r.dataset.version === '1.2')
+    expect(row).toHaveAttribute('data-conflict', 'true')
+    expect(row).toHaveTextContent('the profile says off but the last connection used this version — measure again')
+  })
+
+  it('profil okunamadı: tek nötr "TLS versions could not be read" segmenti; "ölçülmedi" demez', () => {
+    render(<TlsVersionsStrip cert={{ domain: 'db.example.com', tls_versions_unreadable: true }} />)
+    const root = document.querySelector('[data-slot="tls-versions"]')
+    expect(root).toHaveAttribute('data-mode', 'unreadable')
+    const s = segs()
+    expect(s).toHaveLength(1)
+    expect(s[0].className).not.toMatch(/success/)
+    expect(root).toHaveTextContent('TLS versions could not be read')
+    expect(root).not.toHaveTextContent('not measured yet')
+    fireEvent.click(screen.getByRole('button', { name: 'TLS versions, db.example.com: TLS versions could not be read' }))
+    expect(document.querySelector('[data-slot="tls-versions-detail"]')).toHaveTextContent('this does not mean “not measured”')
   })
 
   it('ayrıntı düğmesi yoksa (onOpenDetail verilmedi) "Open in the certificate window" çizilmez', () => {

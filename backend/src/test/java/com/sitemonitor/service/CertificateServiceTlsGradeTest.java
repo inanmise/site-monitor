@@ -14,6 +14,7 @@ import com.sitemonitor.repository.TlsGradeChangeRepository;
 import com.sitemonitor.repository.TlsGradeStatusRepository;
 import com.sitemonitor.repository.TlsProfileRepository;
 import com.sitemonitor.service.tlsgrade.TlsGradeService;
+import com.sitemonitor.service.tlsgrade.TlsVersionsView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -271,14 +272,16 @@ class CertificateServiceTlsGradeTest {
         assertThat(aplus.getTlsVersions()).containsEntry("1.0", "off").containsEntry("1.1", "off").containsEntry("1.2", "on")
                 .containsEntry("1.3", "on").containsEntry("status", "OK").containsEntry("ocsp", "on").containsEntry("weak_cipher", "off");
         assertThat(aplus.getTlsNegotiated()).isEqualTo("1.2");
-        assertThat(aplus.getTlsNegotiatedCipher()).isEqualTo("TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256");
+        assertThat(aplus.getTlsVersions()).as("şifre takımı liste satırında değil (pencere ayrıntısında)")
+                .doesNotContainKey(TlsVersionsView.CONFLICT);
+        assertThat(aplus.getTlsVersionsUnreadable()).isNull();
         assertThat(byDomain(rows, "tls10.example.com").getTlsVersions()).containsEntry("1.0", "on");
         assertThat(byDomain(rows, "pending.example.com").getTlsVersions()).containsExactly(Map.entry("status", "PENDING"));
         assertThat(byDomain(rows, "pending.example.com").getTlsNegotiated()).isEqualTo("1.2");
         CertificateDto manual = byDomain(rows, "upload-key");
         assertThat(manual.getTlsVersions()).isNull();
         assertThat(manual.getTlsNegotiated()).isNull();
-        assertThat(manual.getTlsNegotiatedCipher()).isNull();
+        assertThat(manual.getTlsVersionsUnreadable()).isNull();
         verify(profileRepo, times(1)).findByDomainIn(anyCollection());
     }
 
@@ -292,7 +295,6 @@ class CertificateServiceTlsGradeTest {
         CertificateDto err = byDomain(rows, "expired.example.com");
         assertThat(err.getTlsVersions()).containsEntry("1.3", "on");
         assertThat(err.getTlsNegotiated()).isNull();
-        assertThat(err.getTlsNegotiatedCipher()).isNull();
 
         when(profileRepo.findByDomainIn(anyCollection())).thenThrow(new RuntimeException("tablo yok"));
         List<CertificateDto> failed = service.getAllLatest();
@@ -300,6 +302,34 @@ class CertificateServiceTlsGradeTest {
         assertThat(byDomain(failed, "pending.example.com").getTlsVersions()).isNull();
         assertThat(byDomain(failed, "aplus.example.com").getTlsNegotiated()).as("anlaşılan sürüm profilden bağımsız").isEqualTo("1.2");
         assertThat(byDomain(failed, "aplus.example.com").getTlsGrade()).as("not yine hesaplanır").isNotNull();
+        assertThat(byDomain(failed, "aplus.example.com").getTlsVersionsUnreadable()).as("arayüz 'okunamadı' der").isTrue();
+        assertThat(byDomain(failed, "pending.example.com").getTlsVersionsUnreadable()).isTrue();
+        assertThat(byDomain(failed, "upload-key").getTlsVersionsUnreadable()).as("elle yüklenen satıra uygulanmaz").isNull();
+    }
+
+    @Test
+    @DisplayName("Profil okunamazsa: 'bilinmiyor' süzgecine / facet'ine girmez, ayrı 'tls_unreadable' sayılır")
+    @SuppressWarnings("unchecked")
+    void unreadableIsNotUnknown() {
+        when(profileRepo.findByDomainIn(anyCollection())).thenThrow(new RuntimeException("tablo yok"));
+        Map<String, Object> res = service.getPaginated(tlsQuery("domain", "unknown"), null);
+        assertThat((List<CertificateDto>) res.get("data")).as("okunamayan satır 'ölçülmedi' sayılmaz").isEmpty();
+        Map<String, Object> facets = (Map<String, Object>) res.get("facets");
+        Map<String, Integer> facet = (Map<String, Integer>) facets.get("tls_versions");
+        assertThat(facet).containsEntry("unknown", 0).containsEntry("legacy_on", 0);
+        assertThat(facets).containsEntry("tls_unreadable", 4);
+    }
+
+    @Test
+    @DisplayName("Profil 'kapalı' der ama son bağlantı o sürümü kullandı: bilinmiyor + çelişki; hiçbir süzgeç onu iyi saymaz")
+    @SuppressWarnings("unchecked")
+    void profileConflictsWithLastConnection() {
+        profiles.stream().filter(p -> p.getDomain().equals("aplus.example.com")).findFirst().orElseThrow()
+                .setTls12(TlsProfile.NO);
+        CertificateDto aplus = byDomain(service.getAllLatest(), "aplus.example.com");
+        assertThat(aplus.getTlsVersions()).containsEntry("1.2", "unknown").containsEntry(TlsVersionsView.CONFLICT, List.of("1.2"));
+        Map<String, Object> only13 = service.getPaginated(tlsQuery("domain", "tls13_only"), null);
+        assertThat((List<CertificateDto>) only13.get("data")).as("çelişen satır 'yalnız 1.3' sayılmaz").isEmpty();
     }
 
     @Test
@@ -312,6 +342,7 @@ class CertificateServiceTlsGradeTest {
         assertThat(facet.keySet()).containsExactly("legacy_on", "no_tls13", "tls13_only", "unknown");
         assertThat(facet).containsEntry("legacy_on", 1).containsEntry("no_tls13", 0).containsEntry("tls13_only", 0)
                 .containsEntry("unknown", 1);
+        assertThat((Map<String, Object>) legacy.get("facets")).containsEntry("tls_unreadable", 0);
 
         Map<String, Object> unknown = service.getPaginated(tlsQuery("domain", "unknown"), null);
         assertThat((List<CertificateDto>) unknown.get("data")).extracting(CertificateDto::getDomain)
@@ -348,5 +379,7 @@ class CertificateServiceTlsGradeTest {
         assertThat(pending).contains("\"tls_versions\":{\"status\":\"PENDING\"}").contains("\"tls_negotiated\":\"1.2\"");
         String manual = new ObjectMapper().writeValueAsString(byDomain(rows, "upload-key"));
         assertThat(manual).doesNotContain("tls_versions").doesNotContain("tls_negotiated");
+        assertThat(pending).as("şifre takımı liste yükünde yok").doesNotContain("tls_negotiated_cipher")
+                .doesNotContain("tls_versions_unreadable");
     }
 }

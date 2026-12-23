@@ -6,7 +6,7 @@ import { relTimeOrRaw } from '../../utils/relativeTime.js'
 import { Button } from '@/components/shadcn/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/shadcn/popover'
 import { cn } from '@/lib/utils'
-import { MODE_HINT_KEY, MODE_KEY, stateKey, stripAria, summaryKey, tlsVersionsOfRow, versionNoteKey } from './tlsVersionsModel.js'
+import { MODE_HINT_KEY, MODE_KEY, stateKey, stripAria, summaryText, tlsVersionsOfRow, versionNoteKey } from './tlsVersionsModel.js'
 
 const stop = (e) => e.stopPropagation()
 
@@ -34,17 +34,20 @@ const STATE_BADGE = {
  *
  * <p>Dört segment: TLS 1.0 · 1.1 · 1.2 · 1.3. Eski sürüm açık = turuncu, modern sürüm açık = yeşil, kapalı = üstü
  * çizili soluk, bilinmiyor = kesikli nötr; saatlik kontrolün anlaştığı sürüm noktayla işaretli ("son bağlantı").
- * Profil hiç ölçülmediyse / ölçülemediyse tek nötr segment. Durum ekran okuyucuya SÖZCÜKLE söylenir (düğme adı).
+ * Profil hiç ölçülmediyse / ölçülemediyse / okunamadıysa tek nötr segment. Profil "kapalı" dediği hâlde son bağlantı o
+ * sürümü kullandıysa (sunucu `conflict`) segment bilinmiyor + "!" ve açılır kutu "profil ile son bağlantı çelişiyor —
+ * yeniden ölçün" der (asla yeşil değil). Durum ekran okuyucuya SÖZCÜKLE söylenir (düğme adı).
  *
  * <p>Şerit bir DÜĞMEDİR: dokununca / tıklayınca (fare, klavye, dokunmatik — yalnız-hover bilgi yok) açılır kutu her
- * sürümü sözcükle, son bağlantıyı (sürüm + takım), OCSP zımbalamayı, zayıf takım kabulünü, sunucunun tercih ettiği
- * takımı, son ölçümü (İstanbul saati, göreli) ve yolu (vekil / doğrudan) gösterir. Veri SATIRDAN gelir
- * (`tls_versions`, `tls_negotiated`, `tls_negotiated_cipher` — liste anlık görüntüsü; ek istek yok). Elle yüklenen ya da
- * alanı olmayan satırda hiçbir şey çizilmez.
+ * sürümü sözcükle, son bağlantının sürümünü, OCSP zımbalamayı, zayıf takım kabulünü, sunucunun tercih ettiği takımı,
+ * son ölçümü (İstanbul saati, göreli) ve yolu (vekil / doğrudan) gösterir. Veri SATIRDAN gelir (`tls_versions`,
+ * `tls_negotiated`, `tls_versions_unreadable` — liste anlık görüntüsü; ek istek yok; anlaşılan şifre takımı yalnız
+ * pencerenin Sağlık sekmesinde). Elle yüklenen ya da alanı olmayan satırda hiçbir şey çizilmez.
  *
  * <p>Kart / satır tıklaması pencereyi açar: tetik ve içerik tıklaması dışarı taşınmaz. Test kancaları:
  * `data-slot="tls-versions"` (+ `data-mode`, `data-legacy`), `tls-versions-trigger`, `tls-versions-seg`
- * (+ `data-version`, `data-state`, `data-negotiated`), `tls-versions-detail`, `tls-versions-row`, `tls-versions-open`.
+ * (+ `data-version`, `data-state`, `data-negotiated`, `data-conflict`), `tls-versions-detail`, `tls-versions-row`
+ * (+ `data-conflict`), `tls-versions-summary` (+ `data-conflict`), `tls-versions-open`.
  *
  * @param compact      Kompakt kart / tablo hücresi: "Eski sürüm açık" metni yazılmaz
  * @param onOpenDetail sertifika penceresinin Sağlık sekmesini açar (verilmezse düğme çizilmez)
@@ -72,10 +75,11 @@ export default function TlsVersionsStrip({ cert, compact = false, rowLabel, onOp
                 <span aria-hidden="true" className="text-[10.5px] font-bold tracking-wide text-muted-foreground">TLS</span>
                 {view.versions.map((x) => (
                   <span key={x.version} aria-hidden="true" data-slot="tls-versions-seg" data-version={x.version} data-state={x.state}
-                    data-negotiated={x.negotiated ? 'true' : undefined}
-                    className={cn('inline-flex h-5 items-center gap-0.5 rounded border px-1.5 text-[11px] leading-none font-semibold tabular-nums', SEGMENT_TONE[x.tone])}>
+                    data-negotiated={x.negotiated ? 'true' : undefined} data-conflict={x.conflict ? 'true' : undefined}
+                    className={cn('inline-flex h-5 items-center gap-0.5 rounded border px-1.5 text-[11px] leading-none font-semibold tabular-nums', SEGMENT_TONE[x.tone],
+                      x.conflict && 'border-amber-500/60 text-amber-800 dark:text-amber-300')}>
                     {x.version}
-                    {x.state === 'unknown' && <span className="no-underline opacity-70">?</span>}
+                    {x.state === 'unknown' && <span className="no-underline opacity-70">{x.conflict ? '!' : '?'}</span>}
                     {x.negotiated && <span data-slot="tls-versions-negotiated-dot" className="ml-0.5 size-1.5 shrink-0 rounded-full bg-current no-underline" />}
                   </span>
                 ))}
@@ -100,8 +104,10 @@ export default function TlsVersionsStrip({ cert, compact = false, rowLabel, onOp
           className="z-(--z-menu) flex max-h-(--radix-popover-content-available-height) w-[min(22rem,calc(100vw-1.5rem))] flex-col overflow-hidden p-0 text-left">
           <div className="shrink-0 border-b px-3 py-2.5">
             <p className="m-0 text-sm font-semibold">{t('tlsv.title')}</p>
-            <p className={cn('m-0 mt-0.5 text-xs leading-relaxed', view.legacyOn ? 'font-medium text-amber-800 dark:text-amber-300' : 'text-muted-foreground')}>
-              {measured ? t(summaryKey(view)) : t(MODE_HINT_KEY[view.mode])}
+            <p data-slot="tls-versions-summary" data-conflict={view.conflicts.length ? 'true' : undefined}
+              className={cn('m-0 mt-0.5 text-xs leading-relaxed',
+                view.legacyOn || view.conflicts.length ? 'font-medium text-amber-800 dark:text-amber-300' : 'text-muted-foreground')}>
+              {measured ? summaryText(t, view) : t(MODE_HINT_KEY[view.mode])}
             </p>
           </div>
           {/* Uzun içerik (telefon, alt kenara yakın kart) gövdede kayar; klavyeyle de kaydırılabilsin diye odaklanabilir */}
@@ -110,15 +116,16 @@ export default function TlsVersionsStrip({ cert, compact = false, rowLabel, onOp
             {measured && (
               <ul className="m-0 flex list-none flex-col gap-1 border-b py-2.5 ps-0" aria-label={t('tlsv.versionsList')}>
                 {view.versions.map((x) => {
-                  const note = versionNoteKey(x.version, x.state)
+                  const note = versionNoteKey(x.version, x.state, x.conflict)
                   return (
                     <li key={x.version} data-slot="tls-versions-row" data-version={x.version} data-state={x.state}
+                      data-conflict={x.conflict ? 'true' : undefined}
                       className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-3 text-xs">
                       <span className="w-12 shrink-0 font-semibold tabular-nums">TLS {x.version}</span>
                       <span className={cn('inline-flex items-center rounded border px-1.5 py-px text-[11px] font-semibold', STATE_BADGE[x.tone])}>
                         {t(stateKey(x.state))}
                       </span>
-                      {note && <span className="text-muted-foreground">{t(note)}</span>}
+                      {note && <span className={x.conflict ? 'font-medium text-amber-800 dark:text-amber-300' : 'text-muted-foreground'}>{t(note)}</span>}
                       {x.negotiated && (
                         <span className="inline-flex items-center gap-1 font-medium text-foreground/80">
                           <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />{t('tlsv.negotiatedShort')}
@@ -133,7 +140,7 @@ export default function TlsVersionsStrip({ cert, compact = false, rowLabel, onOp
               <Fact label={t('tlsv.negotiated')}>
                 {view.negotiated ? (
                   <>
-                    <span className="font-mono">TLS {view.negotiated}{view.cipher ? ` · ${view.cipher}` : ''}</span>
+                    <span className="font-mono">TLS {view.negotiated}</span>
                     {browserMode && <span className="mt-0.5 block text-muted-foreground">{t('tlsv.browserModeNote')}</span>}
                   </>
                 ) : <span className="text-muted-foreground">{t('tlsv.negotiatedUnknown')}</span>}
