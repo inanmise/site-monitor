@@ -966,12 +966,14 @@ public class CertificateService {
                 .filter(com.sitemonitor.service.crypto.PqcReadiness.LEVELS::contains)
                 .collect(Collectors.toSet());
         java.util.function.Predicate<CertificateDto> byPqc = c -> pqcWanted.isEmpty() || pqcWanted.contains(c.getPqcLevel());
+        // Desteklenen TLS sürümleri süzgeci (2026-12-24): satırın protokol şeridiyle AYNI kural (TlsVersionsView = arayüz modeli)
+        java.util.function.Predicate<CertificateDto> byTls = c -> com.sitemonitor.service.tlsgrade.TlsVersionsView.matches(c, q.filterTls());
 
         // Boyut adı → süzgeç; facet sayımında o boyut dışarıda bırakılır
         Map<String, java.util.function.Predicate<CertificateDto>> dims = new LinkedHashMap<>();
         dims.put("text", byText); dims.put("status", byStatus); dims.put("window", byWindow); dims.put("team", byTeam);
         dims.put("insecure", byInsecure); dims.put("tier", byTier); dims.put("port", byPort); dims.put("fp", byFp);
-        dims.put("trust", byTrust); dims.put("grade", byGrade); dims.put("pqc", byPqc);
+        dims.put("trust", byTrust); dims.put("grade", byGrade); dims.put("pqc", byPqc); dims.put("tls", byTls);
         java.util.function.Function<String, List<CertificateDto>> allBut = skip -> all.stream()
                 .filter(c -> dims.entrySet().stream().allMatch(e -> e.getKey().equals(skip) || e.getValue().test(c)))
                 .collect(Collectors.toList());
@@ -1035,6 +1037,15 @@ public class CertificateService {
             if (c.getPqcLevel() != null) pqc.merge(c.getPqcLevel(), 1, Integer::sum);
         }
 
+        // Desteklenen TLS sürümleri facet'i (2026-12-24): değerler örtüşebilir (eski sürüm açık + TLS 1.3 kapalı), sıfırlar dahil
+        Map<String, Integer> tlsVersions = new LinkedHashMap<>();
+        for (String f : com.sitemonitor.service.tlsgrade.TlsVersionsView.FILTERS) tlsVersions.put(f, 0);
+        for (CertificateDto c : allBut.apply("tls")) {
+            for (String f : com.sitemonitor.service.tlsgrade.TlsVersionsView.FILTERS) {
+                if (com.sitemonitor.service.tlsgrade.TlsVersionsView.matches(c, f)) tlsVersions.merge(f, 1, Integer::sum);
+            }
+        }
+
         Map<String, Object> facets = new LinkedHashMap<>();
         facets.put("levels", levels);
         facets.put("windows", windows);
@@ -1046,6 +1057,7 @@ public class CertificateService {
         facets.put("trust", trust);
         facets.put("grades", grades);
         facets.put("pqc", pqc);
+        facets.put("tls_versions", tlsVersions);
         facets.put("all", all.size());
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -1142,6 +1154,8 @@ public class CertificateService {
                     .thenComparing(c -> c.getDomain().toLowerCase());
             case "pqc" -> Comparator.comparingInt((CertificateDto c) -> pqcOrder(c.getPqcLevel()))
                     .thenComparing(c -> c.getDomain().toLowerCase());
+            case "tls_versions" -> Comparator.comparingInt(com.sitemonitor.service.tlsgrade.TlsVersionsView::rank)
+                    .thenComparing(c -> c.getDomain().toLowerCase());
             default -> Comparator.comparing(c -> c.getDomain().toLowerCase());
         };
     }
@@ -1161,7 +1175,7 @@ public class CertificateService {
         Map<String, Object> res = getPaginated(
                 new com.sitemonitor.dto.CertListQuery(1, 5000, q.sortBy(), q.sortDir(), q.filterDomain(), q.filterIssuer(),
                         q.filterStatus(), q.filterTeam(), q.filterWindow(), q.filterInsecure(), q.filterTier(), q.filterPort(), q.filterFp(),
-                        q.filterTrust(), q.filterGrade(), q.filterPqc()),
+                        q.filterTrust(), q.filterGrade(), q.filterPqc(), q.filterTls()),
                 teamIds);
         @SuppressWarnings("unchecked")
         List<CertificateDto> rows = (List<CertificateDto>) res.get("data");
@@ -1214,6 +1228,12 @@ public class CertificateService {
         m.put("tls_grade_reasons", r -> r.c().getTlsGradeReasons() == null ? "" : String.join("|", r.c().getTlsGradeReasons()));
         m.put("pqc_level", r -> r.c().getPqcLevel() == null ? "" : r.c().getPqcLevel());
         m.put("pqc_reasons", r -> r.c().getPqcReasons() == null ? "" : String.join("|", r.c().getPqcReasons()));
+        // Desteklenen TLS sürümleri (2026-12-24) — sona eklendi: on | off | unknown (elle yüklenen satırda boş)
+        m.put("tls10", r -> com.sitemonitor.service.tlsgrade.TlsVersionsView.csvState(r.c(), "1.0"));
+        m.put("tls11", r -> com.sitemonitor.service.tlsgrade.TlsVersionsView.csvState(r.c(), "1.1"));
+        m.put("tls12", r -> com.sitemonitor.service.tlsgrade.TlsVersionsView.csvState(r.c(), "1.2"));
+        m.put("tls13", r -> com.sitemonitor.service.tlsgrade.TlsVersionsView.csvState(r.c(), "1.3"));
+        m.put("tls_negotiated", r -> r.c().getTlsNegotiated() == null ? "" : r.c().getTlsNegotiated());
         CSV_COLUMNS = Collections.unmodifiableMap(m);
     }
 

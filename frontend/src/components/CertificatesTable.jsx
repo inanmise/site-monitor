@@ -30,6 +30,8 @@ import { TABLE_COLUMNS, COLUMN_BY_KEY, STATUS_OPTIONS, EMPTY_FILTERS, LEVEL_TEXT
 import TrustBadge from './certtable/TrustBadge.jsx'   // Güven rozeti + neden açıklaması (2026-10-09)
 import TlsGradeBadge from './tlsgrade/TlsGradeBadge.jsx'   // TLS notu rozeti + "Neden B?" (2026-10-10)
 import TlsGradeOverview from './tlsgrade/TlsGradeOverview.jsx'
+import TlsVersionsStrip from './tlsversions/TlsVersionsStrip.jsx'   // desteklenen TLS sürümleri şeridi (2026-12-24)
+import TlsLegacyChip from './tlsversions/TlsLegacyChip.jsx'
 import { gradeOfRow } from './tlsgrade/tlsGradeModel.js'
 import PqcBadge from './pqc/PqcBadge.jsx'   // kuantum geçişi hazırlığı rozeti (2026-12-11, paket C)
 import { pqcOfRow } from './pqc/pqcModel.js'
@@ -320,6 +322,13 @@ export default function CertificatesTable({ onRowClick, refreshKey, onCheckNow, 
       {/* TLS notu dağılımı (2026-10-10): facet sayıları (süzgeçlerle tutarlı), çipe dokununca o nota süzer; son düşüşler */}
       <TlsGradeOverview facets={facets} value={filters.grade} onSelect={(g) => updateFilters({ ...filters, grade: g })}
         onOpenCert={(d) => onRowClick(d, 'health')} />
+      {/* "Eski TLS açık (N)" kısayolu (2026-12-24): facet sayısı (kendi boyutu hariç süzgeçlerle tutarlı); basınca
+          legacy_on süzgeci, tekrar basınca kalkar. Sayı 0 ama bilinmeyen varsa nötr not — "sorun yok" denmez. */}
+      {facets?.tls_versions && (
+        <TlsLegacyChip className="mb-2.5" count={Number(facets.tls_versions.legacy_on) || 0} unknown={Number(facets.tls_versions.unknown) || 0}
+          active={filters.tlsv === 'legacy_on'}
+          onToggle={() => updateFilters({ ...filters, tlsv: filters.tlsv === 'legacy_on' ? '' : 'legacy_on' })} />
+      )}
 
       <CertBulkBar selected={selected} rows={selectableCerts} cols={cols} shared={shared} canManage={canManage} globalAdmin={globalAdmin}
         onClear={() => setSelected(new Set())} onToggleAll={toggleAllPage} onDone={() => { onRefresh?.(); loadRef.current({ silent: true }) }} download={download} />
@@ -481,6 +490,10 @@ function CertRow({ cert, cols, shared, selected, onToggle, onOpen, onCheckNow, c
       // Kuantum geçişi hazırlığı (2026-12-11): seviye sunucudan; eski sunucu yanıtında seviye yoksa tire
       case 'pqc': return td(pqcOfRow(cert)
         ? <PqcBadge cert={cert} rowLabel={cert.domain} onOpenDetail={() => open('ssl')} />
+        : <span className="text-muted-foreground">—</span>)
+      // Desteklenen TLS sürümleri (2026-12-24): şerit + açılır ayrıntı; alan yoksa (elle yüklenen / eski sunucu) tire
+      case 'tlsv': return td(cert.tls_versions && typeof cert.tls_versions === 'object'
+        ? <TlsVersionsStrip cert={cert} compact rowLabel={cert.domain} onOpenDetail={() => open('health')} />
         : <span className="text-muted-foreground">—</span>)
       case 'san': return td(sanList.length, undefined, { title: sanList.join('\n') })
       case 'shared': return td(shared > 1 ? sharedBtn(false) : '—')

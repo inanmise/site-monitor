@@ -16,6 +16,7 @@ import {
 } from './certcard/certCardModel.js'
 import ManualCertBadge from './manualcert/ManualCertBadge.jsx'
 import TlsGradeBadge from './tlsgrade/TlsGradeBadge.jsx'
+import TlsVersionsStrip from './tlsversions/TlsVersionsStrip.jsx'
 import PqcBadge from './pqc/PqcBadge.jsx'
 import { showOnCard as showPqcOnCard } from './pqc/pqcModel.js'
 import { isManualCert } from './manualcert/manualCertModel.js'
@@ -179,6 +180,9 @@ function CertificateCard({ cert, onClick, hasSilentAlert = false, hasMailFailure
           )}
         </div>
         <CertIssuerLine cert={cert} tone={tone} isWeak={isWeak} />
+        {/* Desteklenen TLS sürümleri (2026-12-24): satırın `tls_versions` alanı; elle yüklenen / alanı olmayan satırda çizilmez. */}
+        <TlsVersionsStrip cert={cert} compact={!extra} rowLabel={domain} triggerClassName={CARD_LAYER} className="mb-2.5"
+          onOpenDetail={onOpenHealth ? () => onOpenHealth(domain) : undefined} />
         <CertMeta cert={cert} rich={!!extra} />
       </MonitorCardHeader>
 

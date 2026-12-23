@@ -22,13 +22,15 @@ package com.sitemonitor.dto;
  *   <li>{@code filterGrade} — TLS notu (2026-10-10): {@code A+ | A | B | C | D | F} ya da {@code none} (notsuz satır).</li>
  *   <li>{@code filterPqc} — kuantum geçişi hazırlık seviyesi (2026-12-11): {@code PqcReadiness.LEVELS} üyesi, virgülle birden
  *       çok ({@code CRITICAL,RISK}).</li>
+ *   <li>{@code filterTls} — desteklenen TLS sürümleri (2026-12-24): {@code legacy_on | no_tls13 | tls13_only | unknown}
+ *       ({@link com.sitemonitor.service.tlsgrade.TlsVersionsView}); tanınmayan değer = süzgeç yok.</li>
  * </ul>
  */
 public record CertListQuery(int page, int perPage, String sortBy, String sortDir,
                             String filterDomain, String filterIssuer, String filterStatus,
                             String filterTeam, String filterWindow, boolean filterInsecure,
                             Integer filterTier, String filterPort, String filterFp, String filterTrust,
-                            String filterGrade, String filterPqc) {
+                            String filterGrade, String filterPqc, String filterTls) {
 
     public CertListQuery {
         page = Math.max(1, page);
@@ -45,6 +47,17 @@ public record CertListQuery(int page, int perPage, String sortBy, String sortDir
         filterTrust = nz(filterTrust, "");
         filterGrade = nz(filterGrade, "");
         filterPqc = nz(filterPqc, "");
+        filterTls = nz(filterTls, "");
+    }
+
+    /** TLS sürümü süzgeci olmadan (2026-12-24 öncesi çağrı biçimi — mevcut çağıranlar ve testler değişmez). */
+    public CertListQuery(int page, int perPage, String sortBy, String sortDir,
+                         String filterDomain, String filterIssuer, String filterStatus,
+                         String filterTeam, String filterWindow, boolean filterInsecure,
+                         Integer filterTier, String filterPort, String filterFp, String filterTrust,
+                         String filterGrade, String filterPqc) {
+        this(page, perPage, sortBy, sortDir, filterDomain, filterIssuer, filterStatus, filterTeam, filterWindow,
+                filterInsecure, filterTier, filterPort, filterFp, filterTrust, filterGrade, filterPqc, "");
     }
 
     /** Kuantum süzgeci olmadan (2026-12-11 öncesi çağrı biçimi — mevcut çağıranlar ve testler değişmez). */
