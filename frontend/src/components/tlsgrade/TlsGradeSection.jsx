@@ -10,6 +10,7 @@ import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { Card, CardContent } from '@/components/shadcn/card'
 import { cn } from '@/lib/utils'
+import TlsVersionsSection from '../tlsversions/TlsVersionsSection.jsx'
 import { GRADE_TONE, gradeLabelKey, gradeRank, isGrade, protocolRows, reasonTexts, triTone } from './tlsGradeModel.js'
 
 const VALUE_TONE = {
@@ -94,6 +95,7 @@ export default function TlsGradeSection({ domain, reloadKey = 0 }) {
   const decisiveTitles = reasons.filter((r) => decisive.has(r.code)).map((r) => t(`tlsg.reason.${r.code}.title`))
 
   return (
+    <>
     <Card data-slot="tls-grade-section" data-grade={grade || 'none'} data-state={data.state}
       role="region" aria-labelledby={headingId} className="mb-3 gap-0 overflow-hidden py-0 shadow-none">
       {/* ── Başlık: not karosu · başlık + gerekçe · yeniden tara ── */}
@@ -297,6 +299,9 @@ export default function TlsGradeSection({ domain, reloadKey = 0 }) {
         </AccordionItem>
       </Accordion>
     </Card>
+    {/* Desteklenen TLS sürümleri (2026-12-24): aynı yanıttan (`tls_versions`), aynı "Yeniden ölç" ve meşguliyet */}
+    <TlsVersionsSection data={data} busy={busy} onRescan={rescan} />
+    </>
   )
 }
 

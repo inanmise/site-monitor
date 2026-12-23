@@ -447,6 +447,26 @@ public class CertificateDto {
     private java.util.Map<String, Object> tlsGradeDrop;
 
     /**
+     * Desteklenen TLS sürümleri (2026-12-24, kart protokol şeridi): {@code {"1.0".."1.3": on|off|unknown, status,
+     * probed_at, via, ocsp, weak_cipher, …}} ya da profil hiç yoksa {@code {"status":"PENDING"}}
+     * ({@link com.sitemonitor.service.tlsgrade.TlsVersionsView}). Yalnız {@code getAllLatest} doldurur (TLS notuyla aynı
+     * toplu profil okuması); elle yüklenen satırda / profil okunamadığında null → YAZILMAZ (arayüz şerit çizmez).
+     */
+    @JsonProperty("tls_versions")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private java.util.Map<String, Object> tlsVersions;
+
+    /** Son kontrolün anlaştığı sürüm ({@code "1.0".."1.3"}); bilinmiyorsa / elle yüklenen satırda null → YAZILMAZ. */
+    @JsonProperty("tls_negotiated")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String tlsNegotiated;
+
+    /** Son kontrolün anlaştığı şifre takımı (protokol şeridi ayrıntısı); yoksa YAZILMAZ. */
+    @JsonProperty("tls_negotiated_cipher")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String tlsNegotiatedCipher;
+
+    /**
      * Son bilinen bitiş (2026-12-03, S1 madde 1): son kontrol HATALIYSA ({@code status=error} — sertifika okunamadı) son
      * BAŞARILI okumanın bitişi, ona kalan gün (okuma anında hesaplanır) ve görüldüğü an. Hatasız satırda / hiç başarılı
      * okuması olmayan satırda / elle yüklenen sertifikada null → YAZILMAZ (yanıtlar bugünküyle bayt bayt aynı). Son

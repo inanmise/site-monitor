@@ -193,7 +193,8 @@ class CertificateServiceTlsGradeTest {
         String all = service.exportCsv(new CertListQuery(1, 50, "domain", "asc", "", "", "", "", "", false, null, "", "", "", ""),
                 null, List.of());
         String header = all.lines().findFirst().orElseThrow();
-        assertThat(header).startsWith("domain,issuer,subject").endsWith("error,tls_grade,tls_grade_reasons,pqc_level,pqc_reasons");
+        assertThat(header).startsWith("domain,issuer,subject")
+                .endsWith("error,tls_grade,tls_grade_reasons,pqc_level,pqc_reasons,tls10,tls11,tls12,tls13,tls_negotiated");
     }
     private LatestCheck lc(String domain) {
         return latest.stream().filter(c -> c.getDomain().equals(domain)).findFirst().orElseThrow();
@@ -252,5 +253,100 @@ class CertificateServiceTlsGradeTest {
         String csv = service.exportCsv(new CertListQuery(1, 50, "domain", "asc", "", "", "", "", "", false, null, "", "", "", "",
                 "CRITICAL"), null, List.of("domain", "pqc_level", "pqc_reasons"));
         assertThat(csv).contains("aplus.example.com,CRITICAL,CHROME_P256_CA|LEAF_P256").doesNotContain("tls10.example.com");
+    }
+
+    private static CertificateDto byDomain(List<CertificateDto> rows, String domain) {
+        return rows.stream().filter(r -> r.getDomain().equals(domain)).findFirst().orElseThrow();
+    }
+
+    private static CertListQuery tlsQuery(String sortBy, String filterTls) {
+        return new CertListQuery(1, 50, sortBy, "asc", "", "", "", "", "", false, null, "", "", "", "", "", filterTls);
+    }
+
+    @Test
+    @DisplayName("Desteklenen TLS sürümleri: profil satıra yazılır (tek toplu okuma); profilsiz = PENDING; elle yüklenen satırda alan yok")
+    void listRowsCarryTlsVersions() {
+        List<CertificateDto> rows = service.getAllLatest();
+        CertificateDto aplus = byDomain(rows, "aplus.example.com");
+        assertThat(aplus.getTlsVersions()).containsEntry("1.0", "off").containsEntry("1.1", "off").containsEntry("1.2", "on")
+                .containsEntry("1.3", "on").containsEntry("status", "OK").containsEntry("ocsp", "on").containsEntry("weak_cipher", "off");
+        assertThat(aplus.getTlsNegotiated()).isEqualTo("1.2");
+        assertThat(aplus.getTlsNegotiatedCipher()).isEqualTo("TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256");
+        assertThat(byDomain(rows, "tls10.example.com").getTlsVersions()).containsEntry("1.0", "on");
+        assertThat(byDomain(rows, "pending.example.com").getTlsVersions()).containsExactly(Map.entry("status", "PENDING"));
+        assertThat(byDomain(rows, "pending.example.com").getTlsNegotiated()).isEqualTo("1.2");
+        CertificateDto manual = byDomain(rows, "upload-key");
+        assertThat(manual.getTlsVersions()).isNull();
+        assertThat(manual.getTlsNegotiated()).isNull();
+        assertThat(manual.getTlsNegotiatedCipher()).isNull();
+        verify(profileRepo, times(1)).findByDomainIn(anyCollection());
+    }
+
+    @Test
+    @DisplayName("Son kontrolü başarısız (notsuz) satır da sürümleri taşır; profil okuması hata verirse alan yazılmaz (henüz ölçülmedi DENMEZ)")
+    void tlsVersionsWhenUngradedOrReadFails() {
+        lc("expired.example.com").setStatus("error");
+        lc("expired.example.com").setTlsVersion(null);
+        lc("expired.example.com").setCipherSuite(null);
+        List<CertificateDto> rows = service.getAllLatest();
+        CertificateDto err = byDomain(rows, "expired.example.com");
+        assertThat(err.getTlsVersions()).containsEntry("1.3", "on");
+        assertThat(err.getTlsNegotiated()).isNull();
+        assertThat(err.getTlsNegotiatedCipher()).isNull();
+
+        when(profileRepo.findByDomainIn(anyCollection())).thenThrow(new RuntimeException("tablo yok"));
+        List<CertificateDto> failed = service.getAllLatest();
+        assertThat(byDomain(failed, "aplus.example.com").getTlsVersions()).isNull();
+        assertThat(byDomain(failed, "pending.example.com").getTlsVersions()).isNull();
+        assertThat(byDomain(failed, "aplus.example.com").getTlsNegotiated()).as("anlaşılan sürüm profilden bağımsız").isEqualTo("1.2");
+        assertThat(byDomain(failed, "aplus.example.com").getTlsGrade()).as("not yine hesaplanır").isNotNull();
+    }
+
+    @Test
+    @DisplayName("TLS sürümü süzgeci + facet (kendi boyutu hariç, sıfırlar dahil) + sıralama + CSV (sona eklenen sütunlar)")
+    @SuppressWarnings("unchecked")
+    void tlsVersionsFilterFacetSortCsv() {
+        Map<String, Object> legacy = service.getPaginated(tlsQuery("domain", "legacy_on"), null);
+        assertThat((List<CertificateDto>) legacy.get("data")).extracting(CertificateDto::getDomain).containsExactly("tls10.example.com");
+        Map<String, Integer> facet = (Map<String, Integer>) ((Map<String, Object>) legacy.get("facets")).get("tls_versions");
+        assertThat(facet.keySet()).containsExactly("legacy_on", "no_tls13", "tls13_only", "unknown");
+        assertThat(facet).containsEntry("legacy_on", 1).containsEntry("no_tls13", 0).containsEntry("tls13_only", 0)
+                .containsEntry("unknown", 1);
+
+        Map<String, Object> unknown = service.getPaginated(tlsQuery("domain", "unknown"), null);
+        assertThat((List<CertificateDto>) unknown.get("data")).extracting(CertificateDto::getDomain)
+                .as("elle yüklenen satır 'bilinmiyor' sayılmaz").containsExactly("pending.example.com");
+
+        Map<String, Object> bogus = service.getPaginated(tlsQuery("domain", "bogus"), null);
+        assertThat((List<CertificateDto>) bogus.get("data")).as("tanınmayan değer = süzgeç yok").hasSize(5);
+
+        // Başka süzgeç (TLS notu B) facet'i daraltır; TLS sürümü boyutu kendisi hariç sayılır
+        Map<String, Object> gradeB = service.getPaginated(new CertListQuery(1, 50, "domain", "asc", "", "", "", "", "", false,
+                null, "", "", "", "B", "", "unknown"), null);
+        assertThat((List<CertificateDto>) gradeB.get("data")).isEmpty();
+        Map<String, Integer> gradeFacet = (Map<String, Integer>) ((Map<String, Object>) gradeB.get("facets")).get("tls_versions");
+        assertThat(gradeFacet).containsEntry("legacy_on", 1).containsEntry("unknown", 0);
+
+        Map<String, Object> sorted = service.getPaginated(tlsQuery("tls_versions", ""), null);
+        assertThat((List<CertificateDto>) sorted.get("data")).extracting(CertificateDto::getDomain)
+                .containsExactly("tls10.example.com", "aplus.example.com", "expired.example.com", "pending.example.com", "upload-key");
+
+        String csv = service.exportCsv(tlsQuery("domain", ""), null,
+                List.of("domain", "tls10", "tls11", "tls12", "tls13", "tls_negotiated"));
+        assertThat(csv).contains("tls10.example.com,on,off,on,on,1.2")
+                .contains("pending.example.com,unknown,unknown,unknown,unknown,1.2")
+                .contains("upload-key,,,,,");
+        String filtered = service.exportCsv(tlsQuery("domain", "legacy_on"), null, List.of("domain"));
+        assertThat(filtered.lines().toList()).containsExactly("domain", "tls10.example.com");
+    }
+
+    @Test
+    @DisplayName("JSON: profilsiz satırda status=PENDING; elle yüklenen satırda tls_versions / tls_negotiated hiç yok")
+    void tlsVersionsJson() throws Exception {
+        List<CertificateDto> rows = service.getAllLatest();
+        String pending = new ObjectMapper().writeValueAsString(byDomain(rows, "pending.example.com"));
+        assertThat(pending).contains("\"tls_versions\":{\"status\":\"PENDING\"}").contains("\"tls_negotiated\":\"1.2\"");
+        String manual = new ObjectMapper().writeValueAsString(byDomain(rows, "upload-key"));
+        assertThat(manual).doesNotContain("tls_versions").doesNotContain("tls_negotiated");
     }
 }

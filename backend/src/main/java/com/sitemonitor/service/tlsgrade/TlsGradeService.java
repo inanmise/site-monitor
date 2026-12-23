@@ -79,9 +79,17 @@ public class TlsGradeService {
 
     // ── Liste satırları ───────────────────────────────────────────────────────────────────────
 
-    /** Liste kurulurken bir kez okunan profil + durum haritaları. */
-    public record Snapshot(Map<String, TlsProfile> profiles, Map<Long, TlsGradeStatus> statuses) {
-        static final Snapshot EMPTY = new Snapshot(Map.of(), Map.of());
+    /**
+     * Liste kurulurken bir kez okunan profil + durum haritaları. {@code readFailed}: toplu okuma hata verdi (tablo yok, DB
+     * hatası) — "profil yok" ile ayrışır: desteklenen sürümler bilinmiyor sayılır, satıra "henüz ölçülmedi" YAZILMAZ.
+     */
+    public record Snapshot(Map<String, TlsProfile> profiles, Map<Long, TlsGradeStatus> statuses, boolean readFailed) {
+        static final Snapshot EMPTY = new Snapshot(Map.of(), Map.of(), false);
+        static final Snapshot FAILED = new Snapshot(Map.of(), Map.of(), true);
+
+        public Snapshot(Map<String, TlsProfile> profiles, Map<Long, TlsGradeStatus> statuses) {
+            this(profiles, statuses, false);
+        }
     }
 
     /** İki toplu sorgu (profil: alan adı IN; durum: kimlik IN). Hata → boş anlık görüntü (not yine hesaplanır). */
@@ -97,7 +105,7 @@ public class TlsGradeService {
             }
         } catch (Exception e) {
             log.debug("TLS notu anlık görüntüsü okunamadı (tablo henüz yok?): {}", e.toString());
-            return Snapshot.EMPTY;
+            return Snapshot.FAILED;
         }
         return new Snapshot(profiles, statuses);
     }
@@ -110,13 +118,31 @@ public class TlsGradeService {
         if (dto == null || lc == null) return;
         Snapshot s = snap == null ? Snapshot.EMPTY : snap;
         boolean manual = inv != null && inv.isManual();
-        Grade g = TlsGradeRules.evaluate(lc, s.profiles().get(lc.getDomain()), manual, dto.getSecurityFlags());
+        TlsProfile profile = s.profiles().get(lc.getDomain());
+        if (!manual) applyVersions(dto, lc, profile, s.readFailed());
+        Grade g = TlsGradeRules.evaluate(lc, profile, manual, dto.getSecurityFlags());
         if (!g.graded()) return;
         dto.setTlsGrade(g.grade());
         List<String> codes = g.codes();
         dto.setTlsGradeReasons(codes.size() > ROW_REASONS_MAX ? codes.subList(0, ROW_REASONS_MAX) : codes);
         TlsGradeStatus st = inv == null || inv.getId() == null ? null : s.statuses().get(inv.getId());
         dto.setTlsGradeDrop(dropOf(st, g.grade(), Instant.now()));
+    }
+
+    /**
+     * Desteklenen TLS sürümleri (2026-12-24): {@code tls_versions} + son kontrolün anlaştığı sürüm / şifre takımı. Notlanamayan
+     * (ör. son kontrolü başarısız) satıra da yazılır — profil bağımsız ölçümdür. Profil okuması hata verdiyse sürüm alanı
+     * yazılmaz (bilinmiyor; "henüz ölçülmedi" demek yanlış olurdu).
+     */
+    static void applyVersions(CertificateDto dto, LatestCheck lc, TlsProfile profile, boolean readFailed) {
+        String negotiated = TlsVersionsView.negotiated(lc.getTlsVersion());
+        dto.setTlsNegotiated(negotiated);
+        if (negotiated != null && lc.getCipherSuite() != null && !lc.getCipherSuite().isBlank()) {
+            String cs = lc.getCipherSuite().trim();
+            dto.setTlsNegotiatedCipher(cs.length() > TlsVersionsView.CIPHER_MAX ? cs.substring(0, TlsVersionsView.CIPHER_MAX) : cs);
+        }
+        if (profile == null && readFailed) return;
+        dto.setTlsVersions(TlsVersionsView.of(profile, negotiated));
     }
 
     /** Etkin düşüş: süre penceresinde ve not, düşmeden önceki değerin hâlâ ALTINDA. */
@@ -309,6 +335,13 @@ public class TlsGradeService {
         out.put("decisive", g.decisive().stream().map(Finding::code).toList());
         out.put("notes", g.notes().stream().map(Finding::toJson).toList());
         out.put("profile", manual ? null : profileJson(profile));
+        // Desteklenen TLS sürümleri (2026-12-24): liste satırıyla AYNI kural (TlsVersionsView) — pencere tablosu istemcide
+        // çıkarım yapmaz. Elle yüklenende anahtar yok (uygulanmaz).
+        if (!manual) {
+            String negotiated = TlsVersionsView.negotiated(lc == null ? null : lc.getTlsVersion());
+            out.put("tls_versions", TlsVersionsView.of(profile, negotiated));
+            out.put("tls_negotiated", negotiated);
+        }
         if (lc != null && !manual) {
             Map<String, Object> neg = new LinkedHashMap<>();
             neg.put("tls_version", lc.getTlsVersion());

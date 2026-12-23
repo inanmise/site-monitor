@@ -28,6 +28,8 @@ import { LANDING_SCOPE_WAIT_MS, landingTabOptions } from './utils/landingTabs.js
 import { installLeaveBeacon } from './utils/tabPresence.js'
 import { APPLY_VIEW_EVENT, applyTabView } from './utils/navigate.js'
 import DashboardFilters from './components/dashboard/DashboardFilters.jsx'   // Genel Bakış kart araç çubuğu (2026-09-28)
+import TlsLegacyChip from './components/tlsversions/TlsLegacyChip.jsx'   // "Eski TLS açık (N)" kısayolu (2026-12-24)
+import { legacyOn as tlsLegacyOn, legacyQuickState } from './components/tlsversions/tlsVersionsModel.js'
 import { PLATFORM_NONE, PLATFORM_URL_KEY, parsePlatformParam, serializePlatformParam, matchesPlatform, countPlatforms, buildPlatformOptions } from './utils/platformFilter.js'
 import Login, { REMEMBER_KEY } from './pages/Login'
 import AccountInactiveDialog from './components/AccountInactiveDialog.jsx'
@@ -2017,12 +2019,16 @@ export default function App() {
     expired:    (c) => c.days_remaining != null && c.days_remaining < 0,
     weak:       (c) => weakDomainSet.has(c.domain),
     certissue:  (c) => c.revocation_status === 'REVOKED' || c.chain_status === 'BROKEN' || c.chain_status === 'INCOMPLETE' || c.trust_status === 'UNTRUSTED' || c.deployment_status === 'INCOMPLETE' || c.deployment_status === 'MISMATCH',
+    // Desteklenen TLS sürümleri (2026-12-24): TLS 1.0 ya da 1.1 açık (sunucu `tls_versions`; bilinmeyen eşleşmez)
+    legacytls:  (c) => tlsLegacyOn(c),
   }
   const STAT_FILTER_LABEL = {
     total: t('stat.total'), valid: t('stat.valid'), critical: t('stat.critical'), high: t('stat.high'),
     warning: t('stat.warning'), error: t('stat.error'), expiring7: t('stat.expiring7'), expiring30: t('stat.expiring30'), expired: t('stat.expired'),
-    weak: t('stat.weak'), certissue: t('stat.certIssue'),
+    weak: t('stat.weak'), certissue: t('stat.certIssue'), legacytls: t('tlsv.quick.filterLabel'),
   }
+  // "Eski TLS açık (N)" kısayolu: yalnız AKTİF kartlar (istatistik süzgeci gibi); alanı olmayan satır sayılmaz
+  const tlsLegacy = useMemo(() => legacyQuickState(certs), [certs])
 
   function handleStatClick(key) {
     const next = statsFilter === key ? null : key
@@ -2464,6 +2470,10 @@ export default function App() {
                   onClearAll={clearDashFilters} shown={sorted.length} total={dashAll.length}
                   densityToggle={<CardDensityToggle value={cardMode} onChange={(v) => { if (v !== cardMode) toggleCardMode() }} tip={t('ccx.modeTip')} hideLabelsOnPhone />}
                   sslChecker={{ initialValue: newDomainRef.current, readInitial: readNewDomainText, onValueChange: setNewDomainText, onSubmit: submitNewDomain, busy: checkLoading }} />
+                {/* "Eski TLS açık (N)" (2026-12-24): basınca kartlar TLS 1.0 / 1.1 açık olanlara süzülür, tekrar basınca
+                    kalkar (istatistik süzgeci `legacytls`). Sayı 0 ama ölçülmemiş kart varsa nötr not — "sorun yok" denmez. */}
+                <TlsLegacyChip className="mb-4" count={tlsLegacy.count} unknown={tlsLegacy.unknown} active={statsFilter === 'legacytls'}
+                  onToggle={() => setStatsFilter((s) => (s === 'legacytls' ? null : 'legacytls'))} />
                 {/* İstatistik kartı süzgeci şeridi (davranış aynı; eskiden .dashboard-header içindeydi) */}
                 {statsFilter && (
                   <div className="stats-filter-bar mb-4">

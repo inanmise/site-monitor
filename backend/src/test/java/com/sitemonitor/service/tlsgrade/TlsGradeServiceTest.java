@@ -240,6 +240,30 @@ class TlsGradeServiceTest {
     }
 
     @Test
+    @DisplayName("Pencere ayrıntısı: desteklenen TLS sürümleri liste satırıyla aynı kuralla; elle yüklende anahtar yok")
+    void detailCarriesTlsVersions() {
+        TlsProfile p = TlsGradeRulesTest.perfectProfile();
+        p.setTls10(TlsProfile.YES);
+        p.setTls12(TlsProfile.UNKNOWN);   // anlaşılan sürüm 1.2 → sunucu "açık" çıkarır
+        when(profileRepo.findById("www.example.com")).thenReturn(Optional.of(p));
+        Map<String, Object> d = service.detail(inv(5, "www.example.com"), TlsGradeRulesTest.perfectCheck());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> v = (Map<String, Object>) d.get("tls_versions");
+        assertThat(v).containsEntry("1.0", "on").containsEntry("1.1", "off").containsEntry("1.2", "on").containsEntry("1.3", "on");
+        assertThat(d).containsEntry("tls_negotiated", "1.2");
+
+        when(profileRepo.findById("pending.example.com")).thenReturn(Optional.empty());
+        Map<String, Object> pending = service.detail(inv(6, "pending.example.com"), TlsGradeRulesTest.perfectCheck());
+        assertThat(pending.get("tls_versions")).isEqualTo(Map.of("status", "PENDING"));
+
+        CertificateInventory manual = inv(7, "upload-key");
+        manual.setCertSource(CertificateInventory.SOURCE_MANUAL);
+        when(profileRepo.findById("upload-key")).thenReturn(Optional.of(p));
+        Map<String, Object> m = service.detail(manual, TlsGradeRulesTest.perfectCheck());
+        assertThat(m).doesNotContainKey("tls_versions").doesNotContainKey("tls_negotiated");
+    }
+
+    @Test
     @DisplayName("Elle yüklenen satıra not yazılmaz")
     void manualRowNotGraded() {
         CertificateInventory i = inv(6, "upload-key");
