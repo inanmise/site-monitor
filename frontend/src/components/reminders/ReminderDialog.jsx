@@ -154,9 +154,12 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
     const my = ++seq.current
     setReloading(true)
     let res
-    try { res = await api.reminders.get(reminderId) } catch { res = { success: false, status: 0 } }
+    try {
+      try { res = await api.reminders.get(reminderId) } catch { res = { success: false, status: 0 } }
+    } finally {
+      setReloading(false)   // yerini başkasına bırakan okuma da düğmeyi kilitli bırakmaz
+    }
     if (my !== seq.current) return   // geç kalan / yerini başkasına bırakan yanıt yok sayılır
-    setReloading(false)
     if (res?.success && res.data && typeof res.data === 'object') {
       const d = res.data
       const fresh = toForm(d, { send_time: sendTime })
