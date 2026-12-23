@@ -423,10 +423,12 @@ class ReminderServiceH2Test {
                 "new_list", Map.of("name", "Sözleşmeler", "color", "teal"));
         Map<String, Object> d = svc.get(member(alice), id);
         Long listId = ((Number) d.get("list_id")).longValue();
+        assertThat(d.get("list_name")).as("ayrıntı listenin adını taşır (ek alan)").isEqualTo("Sözleşmeler");
         assertThatThrownBy(() -> svc.createList(member(alice), body("owner_type", "TEAM", "team_id", teamA, "name", "sözleşmeler",
                 "color", "red"))).isInstanceOf(com.sitemonitor.config.GlobalExceptionHandler.CodedConflictException.class);
         assertThat(svc.deleteList(member(alice), listId)).isEqualTo(1);
         assertThat(svc.get(member(alice), id).get("list_id")).isNull();
+        assertThat(svc.get(member(alice), id)).containsEntry("list_name", null);
     }
 
     @Test
@@ -774,7 +776,6 @@ class ReminderServiceH2Test {
         Long id = create(member(alice), "owner_type", "USER", "title", "Yarış", "due_date", "2027-03-01",
                 "repeat_unit", "MONTH", "repeat_every", 1);
         long v0 = ver(id);
-        byte[] img = png();
         ExecutorService ex = Executors.newSingleThreadExecutor();
         try {
             List<Future<Throwable>> other = new ArrayList<>();
@@ -1183,7 +1184,8 @@ class ReminderServiceH2Test {
         assertThat(logs.findAll()).anyMatch(l -> "SKIPPED_DISABLED".equals(l.getEmailStatus()))
                 .noneMatch(l -> l.getSubject() != null && l.getSubject().contains("Gizli"));
 
-        // 421 kuyruğu: günlük satırı QUEUED_RETRY bırakılmaz (yetim süpürücü yanlış "pod kapandı" yazardı); talep SENT
+        // 421 kuyruğu: günlük satırı (başlıksız konu) QUEUED_RETRY — posta servisi sonucu bu satıra yazar (konu "#id"e kadar
+        // eşlenir), gelmezse yetim süpürücü kapatır; talep SENT
         when(email.mailDisabled()).thenReturn(false);
         when(email.sendHtml(any(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), any()))
                 .thenReturn("QUEUED_RETRY: 421 meşgul");
@@ -1192,7 +1194,14 @@ class ReminderServiceH2Test {
         setNow(ist("2027-03-03T08:00"));
         notifier.tick(now);
         assertThat(logs.findAll()).filteredOn(l -> ("[Site Monitor] Kişisel hatırlatma #" + qid).equals(l.getSubject()))
-                .singleElement().satisfies(l -> assertThat(l.getEmailStatus()).isEqualTo(ReminderNotifier.QUEUED_PERSONAL));
+                .singleElement().satisfies(l -> assertThat(l.getEmailStatus()).startsWith("QUEUED_RETRY: 421"));
+        // Gönderilen postanın konusu kişisel önekli (takım konularıyla çakışmaz) ve günlüğe güvenli hâli bu satırın konusu
+        ArgumentCaptor<String> qsub = ArgumentCaptor.forClass(String.class);
+        verify(email, org.mockito.Mockito.atLeastOnce()).sendHtml(any(), any(), qsub.capture(), anyString(), anyString(), any(),
+                anyBoolean(), any());
+        assertThat(qsub.getAllValues()).filteredOn(x -> x.contains("Gizli üçüncü")).singleElement()
+                .satisfies(x -> assertThat(com.sitemonitor.service.mail.ReminderMail.logSafeSubject(x))
+                        .isEqualTo("[Site Monitor] Kişisel hatırlatma #" + qid));
         assertThat(notices.findAll()).filteredOn(n -> n.getReminderId().equals(qid)).singleElement()
                 .satisfies(n -> assertThat(n.getStatus()).isEqualTo("SENT"));
     }

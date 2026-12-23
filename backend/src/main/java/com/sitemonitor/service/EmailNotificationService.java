@@ -274,7 +274,7 @@ public class EmailNotificationService {
                             String domain, String level, String alertType,
                             Integer daysRemaining, Map<String, Object> certContext) {
         if (!isEnabled()) {
-            log.info("⚠ Email devre dışı — TO={} | KONU={}", SecretMask.maskEmails(to), subject);
+            log.info("⚠ Email devre dışı — TO={} | KONU={}", SecretMask.maskEmails(to), logSafeSubject(subject));
             return "SKIPPED_DISABLED";
         }
         try {
@@ -299,7 +299,7 @@ public class EmailNotificationService {
                             String domain, String level, String alertType,
                             Integer daysRemaining, Map<String, Object> certContext) {
         if (!isEnabled()) {
-            log.info("⚠ Email devre dışı — TO={} | KONU={}", SecretMask.maskEmails(toAddresses), subject);
+            log.info("⚠ Email devre dışı — TO={} | KONU={}", SecretMask.maskEmails(toAddresses), logSafeSubject(subject));
             return "SKIPPED_DISABLED";
         }
         try {
@@ -482,7 +482,7 @@ public class EmailNotificationService {
      */
     void writeBackRetryStatus(MimeMessage msg, String terminalStatus) {
         try {
-            String subject = msg.getSubject();
+            String subject = logSafeSubject(msg.getSubject());
             if (subject == null || subject.isBlank()) return;
             java.util.Set<String> to = toAddresses(msg);
             String prefix = "QUEUED_RETRY";
@@ -629,7 +629,7 @@ public class EmailNotificationService {
      */
     boolean resentElsewhere(MimeMessage msg) {
         try {
-            String subject = msg.getSubject();
+            String subject = logSafeSubject(msg.getSubject());
             if (subject == null || subject.isBlank()) return false;
             java.util.Set<String> to = toAddresses(msg);
             com.sitemonitor.model.NotificationLog row = retryRowFor(subject, to);
@@ -652,7 +652,7 @@ public class EmailNotificationService {
         int n = 0;
         for (RetryTask t : new ArrayList<>(pendingRetryTasks)) {
             try {
-                String subject = t.msg.getSubject();
+                String subject = logSafeSubject(t.msg.getSubject());
                 if (subject == null || subject.isBlank()) continue;
                 com.sitemonitor.model.NotificationLog row = retryRowFor(subject, toAddresses(t.msg));
                 if (row == null || row.getId() == null || resentElsewhere(row)) continue;
@@ -763,13 +763,23 @@ public class EmailNotificationService {
 
     // ── Mail tanılama yardımcıları (yalnız log; mail GÖVDESİ ve SMTP PAROLASI asla loglanmaz) ──
 
+    /**
+     * Uygulama günlüğüne yazılan / 421 sonucunun günlük satırına eşlendiği konu. Kişisel hatırlatma postasının konusunda
+     * "#<id>"den sonrası (BAŞLIK) kesilir — günlük satırının konusuyla ({@code ReminderMail.logSubject}) aynı olur: başlık
+     * uygulama günlüğüne hiçbir yoldan düşmez ve 421 sonucu kişisel postanın kendi satırına yazılır (inceleme 2026-12-24).
+     * Başka her konu aynen döner.
+     */
+    static String logSafeSubject(String subject) {
+        return com.sitemonitor.service.mail.ReminderMail.logSafeSubject(subject);
+    }
+
     /** Mesaj meta verisi (alıcılar, konu, boyut) — gövde OKUNMAZ. Hata olsa bile gönderimi etkilemez. */
     private static String describeMessage(MimeMessage msg) {
         try {
             jakarta.mail.Address[] rcpts = msg.getAllRecipients();
             int size = msg.getSize();
             return "alıcılar=" + Arrays.toString(rcpts)
-                    + " konu=" + msg.getSubject()
+                    + " konu=" + logSafeSubject(msg.getSubject())
                     + " boyut=" + (size >= 0 ? size + "B" : "?");
         } catch (Exception ex) {
             return "msg=?(okunamadı: " + ex.getClass().getSimpleName() + ")";
@@ -2870,9 +2880,9 @@ public class EmailNotificationService {
                                     List<InlineImage> inline, boolean force, List<MailAttachment> attachments) {
         boolean bccOnly = (to == null || to.length == 0) && bcc != null && bcc.length > 0;
         if (!force && !isEnabled()) {
-            if (bccOnly) log.info("⚠ Email devre dışı — BCC={} alıcı | KONU={}", bcc.length, subject);
+            if (bccOnly) log.info("⚠ Email devre dışı — BCC={} alıcı | KONU={}", bcc.length, logSafeSubject(subject));
             else log.info("⚠ Email devre dışı — TO={} CC={} | KONU={}",
-                    SecretMask.maskEmails(to), SecretMask.maskEmails(cc), subject);
+                    SecretMask.maskEmails(to), SecretMask.maskEmails(cc), logSafeSubject(subject));
             return "SKIPPED_DISABLED";
         }
         try {

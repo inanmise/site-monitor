@@ -473,8 +473,15 @@ const FORM_KEYS = Object.freeze(['owner_type', 'team_id', 'list_id', 'new_list_n
  * (`fresh`) üstüne yeniden uygulanır — yazılan metin asla sessizce kaybolmaz. Alt görevler birleştirilir: taze listeden
  * başlanır; kullanıcının sildiği mevcut alt görev çıkar, başlığını / tikini değiştirdiği güncellenir (tik taze değere göre
  * `done0` ile — gönderilir), yeni eklediği sona eklenir. Dönüş: `{ form, changed: [alan anahtarları] }`.
+ *
+ * `opts.savedNew` (yalnız sonucu bilinmeyen kaydetmeden sonra): kullanıcının yeni (kimliksiz) alt görevi tazede tabanda
+ * olmayan aynı başlıklı bir satırla eşleşirse yeniden eklenmez (gönderilen kayıt aslında kaydolmuştu); kullanıcının tiki o
+ * taze satıra taşınır. `true` = her yeni alt görev (`settleUnsureEdit`: gönderilen gövde tazede bulundu); başlık dizisi =
+ * yalnız o başlıklar, her biri bir kez (sonucu çözülemeyen kaydetmenin gönderdikleri — ardından gelen 409 "Son hâli yükle").
+ * Verilmezse (olağan 409: başkası kaydetti) eşleştirme YAPILMAZ: başkasının aynı başlıkla eklediği alt görev kullanıcınınkini
+ * ve tikini yutmamalı (inceleme 2026-12-24).
  */
-export function reapplyEdits(form, baseline, fresh) {
+export function reapplyEdits(form, baseline, fresh, { savedNew = false } = {}) {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
   const next = { ...fresh }
   const changed = []
@@ -486,6 +493,11 @@ export function reapplyEdits(form, baseline, fresh) {
   const mineById = new Map(mine.filter((s) => s.id != null).map((s) => [String(s.id), s]))
   let subsChanged = false
   const subs = []
+  // savedNew: tabanda olmayan taze satırların `subs` içindeki yerleri, başlığa göre (tik taşımak için)
+  const freshNewAt = new Map()
+  // Başlık dizisi verildiyse yalnız o başlıklar (çoklu küme) eşleşebilir
+  const allowed = Array.isArray(savedNew) ? new Map() : null
+  if (allowed) for (const x of savedNew) { const t = String(x ?? '').trim(); if (t) allowed.set(t, (allowed.get(t) || 0) + 1) }
   for (const s of Array.isArray(fresh.subtasks) ? fresh.subtasks : []) {
     const k = String(s.id)
     const before = was.get(k)
@@ -496,25 +508,28 @@ export function reapplyEdits(form, baseline, fresh) {
       if (now.title !== before.title) { row = { ...row, title: now.title }; subsChanged = true }
       if (now.done !== before.done) { row = { ...row, done: now.done }; subsChanged = true }
     }
+    if ((savedNew === true || allowed) && !before && s.id != null) {
+      const t = String(s.title ?? '').trim()
+      if (t) { const at = freshNewAt.get(t) || []; at.push(subs.length); freshNewAt.set(t, at) }
+    }
     subs.push(row)
   }
   // Başkasının sildiği ama kullanıcının bu pencerede başlığını / tikini değiştirdiği alt görev sessizce düşmez: kimliksiz,
   // YENİ bir alt görev olarak geri eklenir (kaydedilince yeniden oluşur). Kullanıcının dokunmadığı silinmiş satır düşer.
   const freshIds = new Set((Array.isArray(fresh.subtasks) ? fresh.subtasks : []).map((s) => String(s.id)))
-  // Kullanıcının YENİ (kimliksiz) alt görevi: taze kayıtta tabanda OLMAYAN aynı başlıklı bir alt görev varsa — sonucu
-  // bilinmeyen kaydetme aslında kaydolmuştu — yeniden eklenmez (2026-12-24: "Son hâli yükle" alt görevi çift açıyordu).
-  // Her taze satır bir kez eşleşir (aynı başlıklı iki yeni alt görev iki taze satırla eşleşir).
-  const unmatchedNew = new Map()
-  for (const s of Array.isArray(fresh.subtasks) ? fresh.subtasks : []) {
-    if (s.id == null || was.has(String(s.id))) continue
-    const k = String(s.title ?? '').trim()
-    if (k) unmatchedNew.set(k, (unmatchedNew.get(k) || 0) + 1)
-  }
+  // Kullanıcının YENİ (kimliksiz) alt görevi — yalnız `savedNew` (sonucu bilinmeyen kaydetme): taze kayıtta tabanda OLMAYAN
+  // aynı başlıklı bir alt görev varsa kaydolmuştu, yeniden eklenmez; tiki taze satıra taşınır (taze `done0` kalır, fark
+  // gönderilir). Her taze satır bir kez eşleşir (aynı başlıklı iki yeni alt görev iki taze satırla eşleşir).
   for (const s of mine) {
     if (s.id == null) {
       const k = String(s.title ?? '').trim()
-      const n = unmatchedNew.get(k) || 0
-      if (k && n > 0) { unmatchedNew.set(k, n - 1); continue }   // zaten kayıtlı: taze satır listede
+      const at = k ? freshNewAt.get(k) : null
+      if (at && at.length > 0 && (!allowed || (allowed.get(k) || 0) > 0)) {
+        const i = at.shift()
+        if (allowed) allowed.set(k, allowed.get(k) - 1)
+        if ((subs[i].done === true) !== (s.done === true)) { subs[i] = { ...subs[i], done: s.done === true }; subsChanged = true }
+        continue
+      }
       subs.push(s); subsChanged = true; continue
     }
     const k = String(s.id)
@@ -536,8 +551,14 @@ export function reapplyEdits(form, baseline, fresh) {
  * (kaydolmuş sayılır); tek bir fark false (başkası da yazmış olabilir → çakışma yolu). Alt görevler sırayla karşılaştırılır:
  * yeni (kimliksiz) alt görev tazede aynı başlık + tikle; mevcut olan aynı kimlik + başlık (tik yalnız gönderildiyse).
  * Ön uyarı günleri sıradan bağımsız karşılaştırılır (sunucu sıralar).
+ *
+ * `new_list` (inceleme 2026-12-24): yalnız "bir listeye bağlı" yetmez — kayıt zaten X'teyken "Yeni liste: Y" ile kaydedilip
+ * yanıt kaybolduysa ve bu arada başkası başka bir alanı değiştirdiyse sürüm ilerler, Y hiç oluşmamış olabilir. Kaydolmuş
+ * sayılması için taze kaydın listesi TABANDAKİNDEN (`ctx.baseline.list_id`) farklı, kaydetmeden önce bilinen listelerden
+ * (`ctx.knownListIds`) biri değil ve adı (`ctx.listName`, sunucunun `list_name`'i) `new_list.name` ile Türkçe katlamalı,
+ * büyük / küçük harf duyarsız aynı olmalı. Bilinmeyen (eski sunucu: `list_name` yok, taban yok) → false = çakışma yolu.
  */
-export function savedBodyLanded(sent, freshForm) {
+export function savedBodyLanded(sent, freshForm, ctx = {}) {
   if (!sent || typeof sent !== 'object' || !freshForm) return false
   const now = formToBody(freshForm)
   const due = dueFields(freshForm)
@@ -548,7 +569,7 @@ export function savedBodyLanded(sent, freshForm) {
     if (k === 'due_at' || k === 'due_date' || k === 'due_time') {
       if (!same(v ?? null, due[k] ?? null)) return false
     } else if (k === 'new_list') {
-      if (!now.list_id) return false
+      if (!newListLanded(v, now.list_id, ctx)) return false
     } else if (k === 'lead_days') {
       if (!same(sorted(v), sorted(now.lead_days))) return false
     } else if (k === 'responsible_user_id') {
@@ -570,6 +591,23 @@ export function savedBodyLanded(sent, freshForm) {
     }
   }
   return true
+}
+
+/** Liste adı karşılaştırması: Türkçe katlama, büyük / küçük harf ve boşluk farkı yok (sunucu tek satıra indirip kırpar). */
+const listNameKey = (s) => fold(s).replace(/\s+/g, ' ').trim()
+
+/** `savedBodyLanded` → `new_list`: taze liste yeni mi, adı gönderilen ad mı (yukarıdaki kural). */
+function newListLanded(sentList, freshListId, ctx) {
+  if (freshListId == null || freshListId === '') return false
+  const baseline = ctx?.baseline
+  if (!baseline) return false
+  const before = baseline.list_id === 'new' ? '' : String(baseline.list_id ?? '')
+  const fresh = String(freshListId)
+  if (fresh === before) return false
+  if (Array.isArray(ctx.knownListIds) && ctx.knownListIds.some((id) => String(id) === fresh)) return false
+  const want = listNameKey(sentList?.name)
+  if (!want || typeof ctx.listName !== 'string') return false
+  return listNameKey(ctx.listName) === want
 }
 
 /**

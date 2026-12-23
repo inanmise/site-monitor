@@ -85,11 +85,6 @@ public class ReminderNotifier {
     static final String SKIPPED_OVERDUE_SUPERSEDED = "SKIPPED: gün değişti — önceki günün gecikme bildiriminin yerini bugünkü aldı";
     /** Hatırlatmada iki kanal da kapalı: kimseye gönderilmedi (sorumlu / takım çözülmez, "ulaşılamıyor" denmez). */
     static final String SKIPPED_ALL_OFF = "SKIPPED: e-posta ve push kapalı (hatırlatma ayarı)";
-    /**
-     * Kişisel hatırlatmanın 421 kuyruğu: günlük satırının konusu başlıksız olduğundan yeniden denemenin sonucu satıra
-     * yazılamaz — {@code QUEUED_RETRY} bırakılsaydı yetim süpürücü "gönderen pod kapandı" yazardı.
-     */
-    static final String QUEUED_PERSONAL = "QUEUED: SMTP 421 — yeniden deneniyor; sonuç bu satıra yazılmaz (kişisel hatırlatma)";
 
     private final ReminderRepository reminders;
     private final ReminderNoticeRepository notices;
@@ -465,8 +460,9 @@ public class ReminderNotifier {
             }
 
             String status = (pushOk || mailOk) ? (anyFail ? "PARTIAL" : "SENT") : (anyFail ? "FAILED" : "SKIPPED");
-            String loggedMail = personal && mailStatus != null && mailStatus.startsWith("QUEUED_RETRY") ? QUEUED_PERSONAL : mailStatus;
-            String logStatus = loggedMail + (pushStatus == null ? "" : " · push: " + pushStatus);
+            // Kişisel postanın 421 kuyruğu da QUEUED_RETRY yazılır: posta servisi sonucu konunun "#<id>"e kadarki kısmıyla
+            // (= logSubject) bu satıra yazar; sonuç gelmezse yetim süpürücü her kuyruk satırı gibi kapatır.
+            String logStatus = mailStatus + (pushStatus == null ? "" : " · push: " + pushStatus);
             // Kişisel hatırlatmanın içeriği (notlar, bağlantı, alt görevler) gönderim günlüğüne YAZILMAZ — yalnız sahibine ait;
             // gövdesiz satır SMTP günlüğünden yeniden gönderilemez (NO_BODY).
             String label = recipientLabel(teamNotice, teamName, direct);

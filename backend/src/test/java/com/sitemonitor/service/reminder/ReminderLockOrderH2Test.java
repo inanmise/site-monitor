@@ -222,6 +222,37 @@ class ReminderLockOrderH2Test {
         assertThat(images.findAll()).allSatisfy(im -> assertThat(im.getOwnerKey()).isEqualTo("T:" + teamB));
     }
 
+    /** Hata beklenen işlemin SQL'i (işlem fırlatsa da yakalanan deyimler döner). */
+    static List<String> captureFailing(Runnable op, Class<? extends Throwable> expected) {
+        List<String> sql = new CopyOnWriteArrayList<>();
+        SqlCapture.sink = sql;
+        try {
+            org.assertj.core.api.Assertions.assertThatThrownBy(op::run).isInstanceOf(expected);
+        } finally {
+            SqlCapture.sink = null;
+        }
+        return new ArrayList<>(sql);
+    }
+
+    @Test
+    @DisplayName("inceleme 2026-12-24: yetkisiz / var olmayan hedef takıma taşıma — denetim kilitten ÖNCE, hiçbir takım satırı "
+            + "FOR UPDATE ile tutulmaz; hatırlatma değişmez")
+    void unauthorizedOrUnknownTargetLocksNoTeam() {
+        Long id = create(member(), "owner_type", "TEAM", "team_id", teamA, "title", "Taşınamaz");
+        long v0 = ver(id);
+        // Üye yalnız A takımına yazar: B'ye taşıma yetkisiz
+        List<String> denied = captureFailing(() -> svc.update(member(), id, body("team_id", teamB, "version", v0)),
+                SecurityException.class);
+        assertThat(denied).as("yetkisiz taşımada takım satırı kilitlenmez").noneMatch(q -> "teams".equals(lockedTable(q)));
+        assertThat(denied).noneMatch(q -> lockedTable(q) != null);
+        // Var olmayan takım kimliği: alan hatası, kilit yok
+        List<String> unknown = captureFailing(() -> svc.update(admin(), id, body("team_id", 987654321L, "version", v0)),
+                com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException.class);
+        assertThat(unknown).noneMatch(q -> "teams".equals(lockedTable(q)));
+        assertThat(reminders.findById(id).orElseThrow().getTeamId()).isEqualTo(teamA);
+        assertThat(ver(id)).isEqualTo(v0);
+    }
+
     @Test
     @DisplayName("silme: hatırlatma satırı alt satırlardan ÖNCE kilitlenir (tamamlamanın sırası)")
     void deleteLocksReminderBeforeChildren() throws Exception {

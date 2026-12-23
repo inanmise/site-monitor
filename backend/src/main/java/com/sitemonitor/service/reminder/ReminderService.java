@@ -292,6 +292,9 @@ public class ReminderService {
         if (r.getListId() != null) lists.findById(r.getListId()).ifPresent(ls::add);
         Ctx ctx = context(List.of(r), ls);
         Map<String, Object> out = row(r, ctx, v, clock.get(), sendTime());
+        // Ek (geriye uyumlu): listenin adı — sonucu bilinmeyen kaydetmeden sonra "Yeni liste: Y" gerçekten Y'ye mi bağlandı
+        // sorusunu istemci bununla yanıtlar (liste satırı zaten okundu; yeni sorgu yok).
+        out.put("list_name", ls.isEmpty() ? null : ls.get(0).getName());
         List<Map<String, Object>> st = new ArrayList<>();
         for (ReminderSubtask s : subtasks.forReminder(r.getId())) {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -584,6 +587,11 @@ public class ReminderService {
         if (!probed.personal() && body.containsKey("team_id")) {
             Long to = id(body.get("team_id"));
             if (to != null && !to.equals(probed.teamId())) {
+                // Hedef takım ve taşıma yetkisi kilitten ÖNCE kilitsiz okumayla denetlenir: yetkisiz biri (ya da var olmayan
+                // takım kimliği) hiçbir takımın satırını FOR UPDATE ile tutamaz. Kilit altında apply() yeniden denetler.
+                if (!teamExists(to)) throw ReminderRules.field("team_id", "Takım seçin", "Choose a team");
+                if (!v.writesTeam(to)) throw new SecurityException(Msg.t("Bu takıma hatırlatma taşıma yetkiniz yok.",
+                        "You can't move reminders to this team."));
                 if (probed.teamId() == null) lockIds("SELECT id FROM teams WHERE id = ? FOR UPDATE", to);
                 else lockIds("SELECT id FROM teams WHERE id IN (?, ?) ORDER BY id FOR UPDATE", probed.teamId(), to);
             }
