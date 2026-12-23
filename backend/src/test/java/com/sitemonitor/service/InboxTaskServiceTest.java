@@ -195,4 +195,58 @@ class InboxTaskServiceTest {
         // items() eski sözleşme: satırlar (atmaz)
         assertThat(svc.items(ctx(true, true, true))).isEmpty();
     }
+
+    @Test
+    @DisplayName("yaklaşan hatırlatma: geciken HIGH, bugünkü WARNING, bayraklı HIGH; an İstanbul saatiyle Z'li; tarihsiz atlanır; izinsiz sorgu yok")
+    void reminderDueItems() {
+        com.sitemonitor.service.reminder.ReminderService rs = mock(com.sitemonitor.service.reminder.ReminderService.class);
+        when(rs.sendTime()).thenReturn(java.time.LocalTime.of(9, 0));
+        LocalDate today = LocalDate.now(ZoneId.of("Europe/Istanbul"));
+        com.sitemonitor.model.Reminder late = reminder(1L, "Geciken", today.minusDays(2).toString(), null, false);
+        com.sitemonitor.model.Reminder soon = reminder(2L, "Bugün 17:00", today.toString(), "17:00", false);
+        com.sitemonitor.model.Reminder flagged = reminder(3L, "Acil", today.plusDays(3).toString(), null, true);
+        com.sitemonitor.model.Reminder undated = reminder(4L, "Tarihsiz", null, null, false);
+        when(rs.dueForPerson(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(List.of(late, soon, flagged, undated));
+        svc.setReminders(rs);
+        InboxTaskService.Context withReminders = new InboxTaskService.Context(42L, List.of(1L), false, false, false, false,
+                t -> false, false, true);
+        List<InboxService.Item> items = svc.items(withReminders);
+        assertThat(items).extracting(InboxService.Item::key).containsExactly(
+                "reminder:1:" + today.minusDays(2), "reminder:2:" + today, "reminder:3:" + today.plusDays(3));
+        assertThat(items).extracting(InboxService.Item::kind).containsOnly("reminder_due");
+        assertThat(items).extracting(InboxService.Item::level).containsExactly("HIGH", "WARNING", "HIGH");
+        InboxService.Item at17 = items.get(1);
+        assertThat(at17.sub()).isEqualTo(today.toString());   // İstanbul günü — istemci bunu biçimler
+        assertThat(at17.at()).isEqualTo(today.atTime(17, 0).atZone(ZoneId.of("Europe/Istanbul")).toInstant().toString());
+        assertThat(items.get(0).at()).isEqualTo(today.minusDays(2).atTime(9, 0).atZone(ZoneId.of("Europe/Istanbul"))
+                .toInstant().toString());
+        assertThat(at17.tab()).isEqualTo("reminders");
+        assertThat(at17.params()).containsEntry("rm_id", 2L);
+        verify(rs).dueForPerson(org.mockito.ArgumentMatchers.eq(42L), any(), any(),
+                org.mockito.ArgumentMatchers.eq(InboxTaskService.MAX_PER_KIND));
+
+        // okunamazsa tür "okunamadı" (boş liste ≠ iş yok)
+        when(rs.dueForPerson(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenThrow(new RuntimeException("db down"));
+        InboxTaskService.Outcome failed = svc.read(withReminders);
+        assertThat(failed.items()).isEmpty();
+        assertThat(failed.unreadable()).containsExactly("reminder_due");
+
+        // izin yoksa hiç sorulmaz
+        com.sitemonitor.service.reminder.ReminderService quiet = mock(com.sitemonitor.service.reminder.ReminderService.class);
+        svc.setReminders(quiet);
+        assertThat(svc.read(ctx(false, false, false)).unreadable()).isEmpty();
+        verifyNoInteractions(quiet);
+    }
+
+    private static com.sitemonitor.model.Reminder reminder(Long id, String title, String due, String time, boolean flagged) {
+        com.sitemonitor.model.Reminder r = new com.sitemonitor.model.Reminder();
+        r.setId(id);
+        r.setTitle(title);
+        r.setDueDate(due);
+        r.setDueTime(time);
+        r.setFlagged(flagged);
+        return r;
+    }
 }

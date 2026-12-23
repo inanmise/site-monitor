@@ -235,6 +235,15 @@ public class EmailNotificationService {
     private boolean isEnabled() {
         return Boolean.TRUE.equals(smtpSettings.getOrDefaults().getEnabled());
     }
+
+    /**
+     * E-posta (SMTP) ayarlardan kapalı mı — gönderim {@code SKIPPED_DISABLED} dönerdi. Konusu günlüğe yazılmaması gereken
+     * gönderim (kişisel hatırlatma) çağırmadan önce sorar: kapalı postanın "Email devre dışı … KONU=" satırı uygulama
+     * günlüğüne konuyu yazar.
+     */
+    public boolean mailDisabled() {
+        return !isEnabled();
+    }
     private String currentFrom() {
         String f = smtpSettings.getOrDefaults().getFromAddress();
         return (f != null && !f.isBlank()) ? f : "noreply@sitemonitor";
