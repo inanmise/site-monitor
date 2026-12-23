@@ -35,7 +35,7 @@ npx vitest run src/test/Nav.test.jsx   # single file
 
 ### Local full-stack (Windows)
 - `start-local.ps1` — kills running `java.exe`, reads `.env`, maps env vars to `-D` system properties, launches the freshly built jar, polls `/health` for UP. Backend log goes to `backend\app.log`; errors to `backend\app-err.log`.
-- `START.bat` / `start-backend.bat` / `start-frontend.bat` — simpler convenience launchers.
+- `start-backend.bat` / `start-frontend.bat` — simpler convenience launchers.
 
 ### Smoke + perf
 ```
