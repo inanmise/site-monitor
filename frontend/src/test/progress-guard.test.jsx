@@ -31,6 +31,9 @@ const EXEMPT = new Set([
   // her bölüt bir seviyenin ya da nedenin PAYI (veri grafiği; tek değerli role="progressbar" anlamı yanlış olurdu)
   path.join('components', 'pqc', 'PqcPage.jsx'),
   path.join('components', 'pqc', 'PqcExtras.jsx'),
+  // Kuantum geçişi grafikleri (2026-12-24): neden etkisi çubukları (etkilenen / iyileşen sayısının en büyük nedene oranı)
+  // ve ısı haritasının takım başına yığın çubuğu (seviye payları) — veri grafiği, tek değerli doluluk değil
+  path.join('components', 'pqc', 'charts', 'PqcCharts.jsx'),
 ])
 
 function walk(dir, acc = []) {

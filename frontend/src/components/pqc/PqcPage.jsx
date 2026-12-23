@@ -23,11 +23,15 @@ import TeamScopeSwitch, { normalizeScope } from '../ui/TeamScopeSwitch.jsx'
 import PqcBadge from './PqcBadge.jsx'
 import PqcFixDialog from './PqcFixDialog.jsx'
 import { fixInputFromRow } from './pqcFixModel.js'
-import { CatalogNote, ExpiryCard, ExportMenu, TrendCard } from './PqcExtras.jsx'
+import { CatalogNote, ExpiryCard, ExportMenu, TREND_SHARED_DAYS, TrendCard } from './PqcExtras.jsx'
 import PqcPlanBlock from './PqcPlanBlock.jsx'
 import PqcSimulateCard from './PqcSimulateCard.jsx'
 import { ActionSortSwitch, HndlSummary, PriorityBadges, TeamRanking } from './PqcPriorityParts.jsx'
 import PqcWeeklyButton from './weekly/PqcWeeklyButton.jsx'
+import {
+  PaceCard, PriorityBubbleCard, ReasonImpactCard, TeamHeatmap, TeamScoreTrendCard, TileSpark, useSeriesRead,
+} from './charts/PqcCharts.jsx'
+import { tileTrends, weekDeltaTone } from './charts/pqcChartsModel.js'
 import {
   planOf, plansKnown, reconcilePlanOverrides, scoreTone, teamTargetOf, withPlanOverride,
 } from './pqcPlanModel.js'
@@ -127,6 +131,10 @@ const MemoTeamsCard = memo(TeamsCard)
 const MemoPrivatePkiCard = memo(PrivatePkiCard)
 const MemoActionsCard = memo(ActionsCard)
 const MemoSimulateCard = memo(PqcSimulateCard)
+const MemoPaceCard = memo(PaceCard)
+const MemoReasonImpactCard = memo(ReasonImpactCard)
+const MemoPriorityBubbleCard = memo(PriorityBubbleCard)
+const MemoTeamScoreTrendCard = memo(TeamScoreTrendCard)
 
 /**
  * Kuantum Geçişi analiz sayfası (paket D, 2026-12-11; `?tab=quantum`). Chrome'un 15 Mart 2027 P-256 CA kuralına
@@ -221,6 +229,10 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
 
   const go = useCallback((params) => navigateTo('all', params), [])
   const shownScope = dataScope ?? scope
+  // Paket H: tek sayfa düzeyi seri okuması (90 gün) — hız kartı, kutucuk kıvılcımları ve eğilim kartının 90 günlük görünümü
+  // paylaşır; ilk özet gelmeden okunmaz, kapsam değişince yenilenir (eski yanıt düşer).
+  const shared = useSeriesRead(dataScope ?? 'mine', TREND_SHARED_DAYS, dataScope != null)
+  const trends = useMemo(() => (shared.state === 'ok' ? tileTrends(shared.data) : null), [shared.state, shared.data])
   const goLevel = useCallback((level) => navigateTo('all', allLink({ level, scope: shownScope })), [shownScope])
 
   const viewData = useMemo(() => {
@@ -306,13 +318,14 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
       )}
       <MemoHero data={data} verdict={v} lang={lang} t={t} />
       <CatalogNote catalog={data.catalog} lang={lang} />
-      <MemoLevelTiles data={data} lang={lang} t={t} onGo={goLevel} />
+      <MemoLevelTiles data={data} lang={lang} t={t} onGo={goLevel} trends={trends} />
       {total === 0 ? (
         <StatusBlock tone="neutral" icon={Atom} title={t('pqp.emptyTitle')} description={t('pqp.emptyBody')} />
       ) : (
         <>
+          <MemoPaceCard shared={shared} lang={lang} />
           <div className="grid min-w-0 gap-4 @3xl/pqp:grid-cols-2">
-            <MemoTrendCard scope={shownScope} lang={lang} />
+            <MemoTrendCard scope={shownScope} lang={lang} shared={shared} />
             <MemoExpiryCard data={data} lang={lang} />
           </div>
           <div className="grid min-w-0 gap-4 @3xl/pqp:grid-cols-2">
@@ -321,7 +334,16 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
             <MemoChainCard data={data} lang={lang} t={t} />
             <MemoTierCard data={data} lang={lang} t={t} />
           </div>
+          {(data.reason_impact || Array.isArray(data.top_by_priority)) && (
+            <div className="grid min-w-0 gap-4 @3xl/pqp:grid-cols-2">
+              <MemoReasonImpactCard data={data} lang={lang} />
+              <MemoPriorityBubbleCard data={data} lang={lang} />
+            </div>
+          )}
           <MemoTeamsCard data={data} lang={lang} t={t} scope={shownScope} onGo={go} />
+          {Array.isArray(data.by_team) && data.by_team.some((r) => r && Object.prototype.hasOwnProperty.call(r, 'score')) && (
+            <MemoTeamScoreTrendCard scope={shownScope} lang={lang} />
+          )}
           <MemoPrivatePkiCard data={data} lang={lang} t={t} />
           <MemoActionsCard data={viewData} lang={lang} t={t} scope={shownScope} onGo={go} canPlan={canPlan} onPlan={openPlan} />
           <MemoSimulateCard data={data} scope={shownScope} lang={lang} />
@@ -380,24 +402,44 @@ function Hero({ data, verdict: v, lang, t }) {
   )
 }
 
-function LevelTiles({ data, lang, t, onGo }) {
+/** Haftalık değişim metni (paket H): "+3 bu hafta" / "−5 bu hafta" / "bu hafta değişmedi"; bilinmiyorsa boş. */
+function weekDeltaText(delta, lang, t) {
+  if (num(delta) == null) return ''
+  if (delta === 0) return t('pqp.tileDeltaFlat')
+  return delta > 0 ? t('pqp.tileDeltaUp', fmtNum(delta, lang)) : t('pqp.tileDeltaDown', fmtNum(-delta, lang))
+}
+
+const DELTA_TONE = { good: 'text-success', bad: 'text-destructive', neutral: '' }
+
+function LevelTiles({ data, lang, t, onGo, trends = null }) {
   const total = num(data.total)
   return (
     <ul data-slot="pqp-tiles" className="grid grid-cols-2 gap-3 sm:grid-cols-3 @5xl/pqp:grid-cols-6">
       {levelCounts(data).map(({ level, count }) => {
         const active = (count || 0) > 0
         const pct = fmtPct(pctOf(count, total), lang)
+        const tr = trends?.[level] || null
+        const deltaText = tr ? weekDeltaText(tr.weekDelta, lang, t) : ''
+        const tone = tr ? weekDeltaTone(level, tr.weekDelta) : 'neutral'
+        const base = pct ? t('pqp.tileAriaPct', t(`pqc.level.${level}`), fmtNum(count, lang), pct)
+          : t('pqp.tileAria', t(`pqc.level.${level}`), fmtNum(count, lang))
         return (
           <li key={level} className="min-w-0">
             <Button type="button" variant="outline" data-slot="pqp-tile" data-level={level} data-count={count ?? ''}
               onClick={() => onGo(level)}
-              aria-label={pct ? t('pqp.tileAriaPct', t(`pqc.level.${level}`), fmtNum(count, lang), pct)
-                : t('pqp.tileAria', t(`pqc.level.${level}`), fmtNum(count, lang))}
+              aria-label={deltaText ? t('pqp.tileAriaDelta', base, deltaText) : base}
               className={cn('flex h-full min-h-20 w-full min-w-0 flex-col items-start justify-start gap-1 whitespace-normal rounded-xl p-3 text-left',
                 active ? PQC_TONE[level] : 'border-border bg-card text-muted-foreground')}>
-              <span className="text-2xl font-semibold tabular-nums">{fmtNum(count, lang)}</span>
+              <span className="flex w-full min-w-0 flex-wrap items-end justify-between gap-x-2 gap-y-1">
+                <span className="text-2xl font-semibold tabular-nums">{fmtNum(count, lang)}</span>
+                {tr && <TileSpark values={tr.spark} />}
+              </span>
               <span className="text-xs font-medium [overflow-wrap:anywhere]">{t(`pqc.short.${level}`)}</span>
               <span data-slot="pqp-tile-pct" className="text-xs font-medium tabular-nums">{pct}</span>
+              {deltaText && (
+                <span data-slot="pqp-tile-delta" data-tone={tone} aria-hidden="true"
+                  className={cn('text-xs font-medium tabular-nums [overflow-wrap:anywhere]', DELTA_TONE[tone])}>{deltaText}</span>
+              )}
             </Button>
           </li>
         )
@@ -487,6 +529,7 @@ function ChainCard({ data, lang, t }) {
   const total = num(data.total)
   const ch = data.chain || {}
   const cas = Array.isArray(data.by_ca) ? data.by_ca : []
+  const caMax = cas.reduce((m, c) => Math.max(m, num(c.count) || 0), 0)
   return (
     <Card data-slot="pqp-chain" className="min-w-0">
       <CardHeader>
@@ -505,11 +548,19 @@ function ChainCard({ data, lang, t }) {
           {cas.length === 0 ? (
             <p data-slot="pqp-cas-none" className="text-sm text-muted-foreground">{t('pqp.casNone')}</p>
           ) : (
-            <ul className="flex flex-col gap-1.5">
+            <ul className="flex flex-col gap-2.5">
               {cas.map((c) => (
-                <li key={c.name} data-slot="pqp-ca" className="flex min-w-0 items-start justify-between gap-3 text-sm">
-                  <span className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">{c.name}</span>
-                  <span className="shrink-0 tabular-nums">{fmtNum(c.count, lang)}</span>
+                <li key={c.name} data-slot="pqp-ca" className="flex min-w-0 flex-col gap-1 text-sm">
+                  <div className="flex min-w-0 items-start justify-between gap-3">
+                    <span className="min-w-0 font-mono text-xs [overflow-wrap:anywhere]">{c.name}</span>
+                    <span className="shrink-0 tabular-nums">{fmtNum(c.count, lang)}</span>
+                  </div>
+                  {caMax > 0 && num(c.count) > 0 && (
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                      <span data-slot="pqp-ca-bar" className="block h-full rounded-full bg-destructive/70"
+                        style={{ width: `${Math.max(2, (100 * num(c.count)) / caMax)}%` }} />
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
@@ -678,15 +729,26 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
   const link = (r) => onGo(allLink({ teamId: r.team_id, teamless: r.team_id == null, scope }))
   // Takım sıralaması (paket G3): yalnız puan taşıyan sunucuda; görünüm URL'de (pqp_tv=rank). Anahtar kullanıcının SEÇİMİNİ
   // izler: puanın henüz okunmadığı / gelmediği an (yükleme, puansız yanıt) onu silmez — yalnız "Seviyeler" seçimi siler
-  const [tview, setTview] = useState(() => (readUrlParam('pqp_tv') === 'rank' ? 'rank' : 'levels'))
-  useUrlQuerySync({ pqp_tv: tview === 'rank' ? 'rank' : null }, { debounceMs: 0 })
+  // Paket H: üçüncü görünüm "Isı haritası" (pqp_tv=heat) — takım × seviye; her sunucuda (puan gerekmez)
+  const [tview, setTview] = useState(() => {
+    const v = readUrlParam('pqp_tv')
+    return v === 'rank' || v === 'heat' ? v : 'levels'
+  })
+  useUrlQuerySync({ pqp_tv: tview === 'rank' || tview === 'heat' ? tview : null }, { debounceMs: 0 })
   const ranking = scored && tview === 'rank'
+  const heat = tview === 'heat'
+  const viewOptions = [
+    { value: 'levels', label: t('pqp.rank.viewLevels') },
+    { value: 'heat', label: t('pqp.rank.viewHeat') },
+    ...(scored ? [{ value: 'rank', label: t('pqp.rank.viewRank') }] : []),
+  ]
+  const cellGo = (r, level) => onGo(allLink({ teamId: r.teamId, teamless: r.teamId == null, level, scope }))
   const scoreCell = (r) => <ScoreButton r={r} name={name(r)} target={target} lang={lang} t={t} onOpen={() => setTrend(r)} />
   // Seviye görünümü sayfalı (paket H): yüzlerce takımlı kapsamda kart tek seferde yüzlerce satır çizmez
   const pager = usePagination(rows, { listKey: 'pqp-teams', preset: 'panel', resetDeps: [scope] })
   const paged = rows.length > TEAM_PAGE_MIN
   return (
-    <Card data-slot="pqp-teams" data-view={ranking ? 'rank' : 'levels'} className="min-w-0">
+    <Card data-slot="pqp-teams" data-view={ranking ? 'rank' : heat ? 'heat' : 'levels'} className="min-w-0">
       <CardHeader>
         <CardTitle className="text-base">{t('pqp.teamsTitle')}</CardTitle>
         <CardDescription>{t('pqp.teamsDesc')}</CardDescription>
@@ -696,16 +758,19 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
             {num(org?.unknown) > 0 && ` ${t('pqp.score.unknownNote', fmtNum(org.unknown, lang))}`}
           </p>
         )}
-        {scored && rows.length > 0 && (
+        {rows.length > 0 && (
           <div data-slot="pqp-teams-view" className="flex min-w-0">
-            <SegmentedControl value={tview} onChange={(v) => setTview(v === 'rank' ? 'rank' : 'levels')} ariaLabel={t('pqp.rank.view')}
-              className="max-w-full flex-wrap"
-              options={[{ value: 'levels', label: t('pqp.rank.viewLevels') }, { value: 'rank', label: t('pqp.rank.viewRank') }]} />
+            <SegmentedControl value={ranking ? 'rank' : heat ? 'heat' : 'levels'}
+              onChange={(v) => setTview(v === 'rank' || v === 'heat' ? v : 'levels')} ariaLabel={t('pqp.rank.view')}
+              className="max-w-full flex-wrap" options={viewOptions} />
           </div>
         )}
       </CardHeader>
       <CardContent ref={ref} data-layout={table ? 'table' : 'cards'}>
-        {rows.length === 0 ? <p className="text-sm text-muted-foreground">{t('pqp.teamsNone')}</p> : ranking ? (
+        {rows.length === 0 ? <p className="text-sm text-muted-foreground">{t('pqp.teamsNone')}</p> : heat ? (
+          <TeamHeatmap data={data} lang={lang} name={(r) => (r.teamId == null ? t('pqp.teamNone') : (r.name || t('pqp.teamUnnamed')))}
+            onCell={cellGo} />
+        ) : ranking ? (
           <TeamRanking data={data} t={t} lang={lang} target={target} name={name} tableMinPx={PQC_TEAM_TABLE_MIN_PX}
             renderScore={scoreCell} />
         ) : table ? (
@@ -763,7 +828,7 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
             ))}
           </ul>
         )}
-        {!ranking && paged && <div className="mt-3"><PaginationBar {...pager} /></div>}
+        {!ranking && !heat && paged && <div className="mt-3"><PaginationBar {...pager} /></div>}
         {trend && (
           <Suspense fallback={null}>
             <PqcTeamTrendDialog team={trend} scope={scope} target={target} lang={lang} onClose={() => setTrend(null)} />

@@ -117,15 +117,26 @@ const TREND_COLORS = {
 }
 const RANGES = [30, 90, 365]
 
-/** Günlük eğilim: seviye sayıları üst üste alan grafiği + kritik / risk değişimi. Seri sunucuda saatlik tıkla birikir. */
-export function TrendCard({ scope, lang }) {
+/** Sayfanın paylaşılan seri okumasının gün sayısı: bu aralıkta kart kendi isteğini atmaz (paket H). */
+export const TREND_SHARED_DAYS = 90
+
+/**
+ * Günlük eğilim: seviye sayıları üst üste alan grafiği + kritik / risk değişimi. Seri sunucuda saatlik tıkla birikir.
+ * `shared` (paket H) = sayfanın 90 günlük seri okuması ({state, data}); 90 gün seçiliyken onu kullanır, diğer aralıklar
+ * kendi okumasını yapar. Verilmezse (tek başına kullanım) her aralığı kendisi okur.
+ */
+export function TrendCard({ scope, lang, shared = null }) {
   const t = useT()
   const [days, setDays] = useState(90)
-  const [state, setState] = useState('loading')   // loading | ok | failed | unsupported
-  const [series, setSeries] = useState(null)
+  const [ownState, setState] = useState('loading')   // loading | ok | failed | unsupported
+  const [ownSeries, setSeries] = useState(null)
   const seq = useRef(0)
+  const useShared = shared != null && days === TREND_SHARED_DAYS
+  const state = useShared ? (shared.state === 'ok' && !Array.isArray(shared.data?.points) ? 'failed' : shared.state || 'loading') : ownState
+  const series = useShared ? (shared.state === 'ok' ? shared.data : null) : ownSeries
 
   useEffect(() => {
+    if (useShared) { seq.current++; return undefined }
     const my = ++seq.current
     const ctl = new AbortController()
     setState('loading')
@@ -137,7 +148,7 @@ export function TrendCard({ scope, lang }) {
       setState(status === 404 || status === 405 ? 'unsupported' : 'failed')
     }).catch(() => { if (my === seq.current && !ctl.signal.aborted) setState('failed') })
     return () => ctl.abort()
-  }, [scope, days])
+  }, [scope, days, useShared])
 
   const points = useMemo(() => trendPoints(series), [series])
   const delta = trendDelta(points)
