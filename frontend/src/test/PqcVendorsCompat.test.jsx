@@ -63,6 +63,25 @@ describe('PqcVendorsView', () => {
     expect(document.querySelector('[data-slot="pqv-count"]')).toHaveTextContent('1 / 3')
   })
 
+  it('kesik liste: sayaç yüklenen kayıtlar içinde olduğunu söyler; sunucu sayımı yoksa kutucuk "en az" der', async () => {
+    api.pqc.vendorList.mockResolvedValueOnce(list([item(), item({ inventory_id: 2, domain: 'b.example' })], { truncated: true }))
+    const { unmount } = render(<PqcVendorsView />)
+    await screen.findByText('b.example')
+    expect(document.querySelector('[data-slot="pqv-truncated"]')).toHaveTextContent('the filter and the search work on the loaded records only')
+    expect(document.querySelector('[data-slot="pqv-count"]')).toHaveTextContent('2 / 2 records (within the first 2 loaded)')
+    const total = document.querySelector('[data-slot="pqv-tile"][data-key="all"] [data-at-least]')
+    expect(total).toHaveTextContent('at least 2')
+    unmount()
+    // Sunucu sayımı varsa kutucuk kesin sayıyı yazar ("en az" yok); sayaç yine kesik olduğunu söyler
+    api.pqc.vendorList.mockResolvedValueOnce(list([item()], { truncated: true,
+      counts: { total: 1500, by_status: { NOT_CONTACTED: 1500 }, overdue: 0, resolved: 0, active: 1500, unknown: 0 } }))
+    render(<PqcVendorsView />)
+    await screen.findByText('odeme.tedarikci.example')
+    expect(document.querySelector('[data-slot="pqv-tile"][data-key="all"]')).toHaveTextContent('1500')
+    expect(document.querySelector('[data-at-least]')).toBeNull()
+    expect(document.querySelector('[data-slot="pqv-count"]')).toHaveTextContent('within the first 1 loaded')
+  })
+
   it('okunamayan liste "kayıt yok" değil; eski sunucu "bu sürümde yok"; boş liste yol gösterir', async () => {
     api.pqc.vendorList.mockResolvedValueOnce({ success: false, status: 500, error: 'x' })
     const { unmount } = render(<PqcVendorsView />)

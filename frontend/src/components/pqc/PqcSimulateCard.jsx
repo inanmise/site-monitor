@@ -68,10 +68,12 @@ export default function PqcSimulateCard({ data, scope, lang }) {
   const [state, setState] = useState('idle')   // idle | running | ok | failed | unsupported | invalid
   const [result, setResult] = useState(null)
   const [error, setError] = useState(null)
+  const [selGen, setSelGen] = useState(0)
   const seq = useRef(0)
   const ctl = useRef(null)
 
-  // Veri yenilenince seçimler render sırasında uzlaştırılır (efekt değil — hızlı bir tıklamayı geri almaz)
+  // Veri yenilenince seçimler render sırasında uzlaştırılır (efekt değil — hızlı bir tıklamayı geri almaz). Seçim
+  // değiştiyse gösterilen sonuç artık başka bir seçime aittir: temizlenir (etiketsiz eski sonuç kalmaz), süren istek düşer.
   if (seenData !== data) {
     setSeenData(data)
     const next = reconcileSimulation({ ca, team, picked }, { cas, teams, rows })
@@ -79,10 +81,14 @@ export default function PqcSimulateCard({ data, scope, lang }) {
       if (next.ca !== ca) setCa(next.ca)
       if (next.team !== team) setTeam(next.team)
       if (next.picked !== picked) setPicked(next.picked)
+      setResult(null); setState('idle'); setError(null)
+      setSelGen((g) => g + 1)
     }
   }
 
   useEffect(() => () => { seq.current++; ctl.current?.abort() }, [])
+  // Uzlaştırma seçimi değiştirdiyse süren simülasyon isteği eski seçime aittir: yanıtı yok sayılır
+  useEffect(() => { if (selGen > 0) { seq.current++; ctl.current?.abort() } }, [selGen])
   // Kapsam (mine / all) değişince eski sonuç başka listeye aittir
   useEffect(() => { seq.current++; ctl.current?.abort(); setResult(null); setState('idle'); setError(null) }, [scope])
 

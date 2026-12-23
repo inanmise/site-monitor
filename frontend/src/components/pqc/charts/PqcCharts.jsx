@@ -88,6 +88,7 @@ const VERDICT_TONE = {
   on_track: 'border-success/40 bg-success/15 text-success',
   behind: 'border-destructive/40 bg-destructive/10 text-destructive',
   unknown: 'border-border bg-muted text-muted-foreground',
+  zero_unknown: 'border-border bg-muted text-muted-foreground',   // ölçülemeyen varken "kritik yok" asla yeşil değil
 }
 
 /** Haftalık değişim ekseni her zaman 0'ı içerir: çubuklar taban çizgisinden (0) başlar, kesik eksen yanıltmaz. */
@@ -105,14 +106,32 @@ function verdictArgs(m, lang) {
   if (m.verdict === 'on_track') return [fmt(m.current, lang), req, m.zeroDay ? dayLabel(m.zeroDay, lang, { year: true }) : '']
   if (m.verdict === 'behind') return [fmt(m.projectedAtDeadline, lang), req]
   if (m.verdict === 'unknown') return [req]
+  if (m.verdict === 'zero_unknown' && m.unknownCount != null) return [fmt(m.unknownCount, lang)]
   return []
 }
 
-/** Hız ve yetişme: kritik sertifikaların gerçek eğrisi, gereken çizgi ve bu hızla izdüşüm + haftalık değişim çubukları. */
-export function PaceCard({ shared, lang }) {
+/** Karar cümlesinin anahtarı: "kritik yok, ölçülemeyen var" sayıya göre tekil / çoğul, sayı okunamadıysa ayrı cümle. */
+function verdictKey(m) {
+  if (m.verdict === 'zero_unknown') {
+    if (m.unknownCount == null) return 'pqp.pace.verdict.zero_unknown_na'
+    return m.unknownCount === 1 ? 'pqp.pace.verdict.zero_unknown.one' : 'pqp.pace.verdict.zero_unknown'
+  }
+  return `pqp.pace.verdict.${m.verdict}`
+}
+
+/**
+ * Hız ve yetişme: kritik sertifikaların gerçek eğrisi, gereken çizgi ve bu hızla izdüşüm + haftalık değişim çubukları.
+ * {@code live} = özetin canlı `{critical, unknown}` sayıları: "şimdi", gereken çizgi ve izdüşüm bugünden ve canlı
+ * sayıdan başlar; geçmiş eğri ve hız günlük görüntülerden gelir.
+ */
+export function PaceCard({ shared, lang, live = null }) {
   const t = useT()
   const state = shared?.state || 'loading'
-  const model = useMemo(() => (state === 'ok' ? paceModel(shared.data) : null), [state, shared?.data])
+  const liveCritical = num(live?.critical)
+  const liveUnknown = num(live?.unknown)
+  const model = useMemo(() => (state === 'ok'
+    ? paceModel(shared.data, { live: liveCritical == null ? null : { critical: liveCritical, unknown: liveUnknown } })
+    : null), [state, shared?.data, liveCritical, liveUnknown])
   const cardState = state !== 'ok' ? state : model.state
   const config = useMemo(() => ({
     actual: { label: t('pqp.pace.legendActual'), color: 'var(--chart-1)' },
@@ -174,8 +193,14 @@ export function PaceCard({ shared, lang }) {
               ))}
             </dl>
             <p data-slot="pqp-pace-verdict" className="m-0 text-sm [overflow-wrap:anywhere]">
-              {t(`pqp.pace.verdict.${model.verdict}`, ...verdictArgs(model, lang))}
+              {t(verdictKey(model), ...verdictArgs(model, lang))}
             </p>
+            {model.stale && (
+              <p data-slot="pqp-pace-stale" data-live={model.live ? 'true' : 'false'}
+                className="m-0 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning [overflow-wrap:anywhere]">
+                {t(model.live ? 'pqp.pace.stale' : 'pqp.pace.staleSnapshot', dayLabel(model.lastDay, lang, { year: true }))}
+              </p>
+            )}
             <div aria-hidden="true" className="min-w-0" data-slot="pqp-pace-chart">
               <ChartContainer config={config} className="aspect-auto h-56 w-full">
                 <ComposedChart data={model.rows} margin={{ top: 16, right: 12, bottom: 0, left: -8 }}>
@@ -185,7 +210,7 @@ export function PaceCard({ shared, lang }) {
                   <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={40} fontSize={11} domain={[0, 'auto']} />
                   <ChartTooltip cursor={false}
                     content={<ChartTooltipContent labelFormatter={(_, p) => dl(p?.[0]?.payload?.x, true)} />} />
-                  <ReferenceLine x={model.lastX} {...REF_LINE} label={refLabel(t('pqp.pace.today'), 'insideTopRight')} />
+                  <ReferenceLine x={model.todayX} {...REF_LINE} label={refLabel(t('pqp.pace.today'), 'insideTopRight')} />
                   <ReferenceLine x={model.deadlineX} {...REF_LINE}
                     label={refLabel(t('pqp.pace.deadlineLabel', dl(model.deadlineX, true)), 'insideTopRight')} />
                   <Line dataKey="actual" type="linear" stroke="var(--color-actual)" strokeWidth={2}
@@ -314,6 +339,9 @@ export function ReasonImpactCard({ data, lang }) {
   )
 }
 
+/** Öncelik haritasının ekran okuyucu tablosundaki satır sayısı (öncelik sırasıyla ilk N). */
+const BUBBLE_TABLE_ROWS = 20
+
 /** Öncelik haritası: x = bitişe kalan gün, y = öncelik, büyüklük = katman, renk = HNDL. Noktaya tıklamak sertifikayı açar. */
 export function PriorityBubbleCard({ data, lang }) {
   const t = useT()
@@ -328,7 +356,8 @@ export function PriorityBubbleCard({ data, lang }) {
   const daysLeft = num(data?.days_left)
   const open = (p) => { if (p?.domain) navigateTo('dashboard', { domain: p.domain, open: 'cert' }) }
   const onPoint = (e) => open(e?.payload ?? e)
-  const sr = sampleRows(bp.points, 20)
+  // Ekran okuyucu tablosu: öncelik sırasıyla ilk 20 (örnekleme değil — en önemliler); fazlası başlıkta "ilk 20 / N"
+  const sr = [...bp.points].sort((a, b) => b.y - a.y).slice(0, BUBBLE_TABLE_ROWS)
   const deadlineLabel = dayLabel(data?.deadline, lang, { year: true })
   return (
     <Card data-slot="pqp-bubbles" data-count={bp.points.length} className="min-w-0">
@@ -375,7 +404,11 @@ export function PriorityBubbleCard({ data, lang }) {
             <p className="m-0 text-xs text-muted-foreground">{t('pqp.bubbles.hint')}</p>
             <div data-slot="pqp-bubbles-table" className="sr-only">
               <Table>
-                <TableCaption>{t('pqp.bubbles.tableCaption')}</TableCaption>
+                <TableCaption>
+                  {bp.points.length > sr.length
+                    ? t('pqp.bubbles.tableCaptionFirst', fmt(sr.length, lang), fmt(bp.points.length, lang))
+                    : t('pqp.bubbles.tableCaption')}
+                </TableCaption>
                 <TableHeader>
                   <TableRow>
                     <TableHead scope="col">{t('pqp.bubbles.colDomain')}</TableHead>
@@ -473,13 +506,26 @@ export function TeamHeatmap({ data, lang, name, onCell }) {
 
 const SCORE_DAYS = [30, 90]
 
+/** Açıklamadaki çizgi örneği: takımın rengi VE deseni (renkleri yakın iki takım desenle ayrılır). */
+const legendLine = (color, dash) => function TeamLegendLine() {
+  return (
+    <svg data-slot="pqp-team-legend-line" data-dash={dash || 'solid'} width="20" height="8" viewBox="0 0 20 8"
+      aria-hidden="true" className="h-2! w-5! shrink-0">
+      <line x1="1" y1="4" x2="19" y2="4" style={{ stroke: color }} strokeWidth="2" strokeLinecap="round"
+        strokeDasharray={dash || undefined} />
+    </svg>
+  )
+}
+
 /** Takım hazırlık puanı eğilimi: özetin ilk 8 takımı, tek sunucu okuması; hedef çizgisi; puansız gün boşluk. */
 export function TeamScoreTrendCard({ scope, lang }) {
   const t = useT()
   const [days, setDays] = useState(30)
   const [state, setState] = useState('loading')   // loading | ok | failed | unsupported
   const [resp, setResp] = useState(null)
+  const [nonce, setNonce] = useState(0)
   const seq = useRef(0)
+  const retry = useCallback(() => setNonce((v) => v + 1), [])
   useEffect(() => {
     const my = ++seq.current
     const ctl = new AbortController()
@@ -494,12 +540,13 @@ export function TeamScoreTrendCard({ scope, lang }) {
       setState(status === 404 || status === 405 ? 'unsupported' : 'failed')
     }).catch(() => { if (my === seq.current && !ctl.signal.aborted) setState('failed') })
     return () => ctl.abort()
-  }, [scope, days])
+  }, [scope, days, nonce])
 
   const lines = useMemo(() => teamScoreLines(resp), [resp])
   const target = num(resp?.team_target)
   const teamName = (l) => (l.teamId == null ? t('pqp.teamNone') : (l.name || t('pqp.teamUnnamed')))
-  const config = useMemo(() => Object.fromEntries((lines?.lines || []).map((l) => [l.key, { label: teamName(l), color: l.color }])),
+  const config = useMemo(() => Object.fromEntries((lines?.lines || []).map((l) => [l.key,
+    { label: teamName(l), color: l.color, icon: legendLine(l.color, l.dash) }])),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [lines, t])
   const sr = useMemo(() => (lines ? sampleRows(lines.rows, 12) : []), [lines])
@@ -518,7 +565,14 @@ export function TeamScoreTrendCard({ scope, lang }) {
         {state === 'loading' ? <Skeleton className="h-52 w-full" /> : state === 'unsupported' ? (
           <p data-slot="pqp-team-scores-unsupported" className="m-0 text-sm text-muted-foreground">{t('pqp.teamScores.unsupported')}</p>
         ) : state === 'failed' ? (
-          <p data-slot="pqp-team-scores-failed" role="alert" className="m-0 text-sm text-destructive">{t('pqp.teamScores.failed')}</p>
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <p data-slot="pqp-team-scores-failed" role="alert" className="m-0 min-w-0 flex-1 basis-56 text-sm text-destructive">
+              {t('pqp.teamScores.failed')}
+            </p>
+            <Button type="button" variant="outline" size="sm" data-slot="pqp-team-scores-retry" className="pointer-coarse:h-10" onClick={retry}>
+              {t('pqp.retry')}
+            </Button>
+          </div>
         ) : lines.lines.length === 0 ? (
           <p data-slot="pqp-team-scores-none" className="m-0 text-sm text-muted-foreground">{t('pqp.teamScores.none')}</p>
         ) : cardState === 'collecting' ? (
@@ -541,7 +595,7 @@ export function TeamScoreTrendCard({ scope, lang }) {
                   )}
                   {lines.lines.map((l) => (
                     <Line key={l.key} dataKey={l.key} type="linear" stroke={`var(--color-${l.key})`} strokeWidth={2}
-                      strokeDasharray={l.dash ? '6 3' : undefined} dot={loneDot(lines.rows, l.key, `var(--color-${l.key})`)}
+                      strokeDasharray={l.dash || undefined} dot={loneDot(lines.rows, l.key, `var(--color-${l.key})`)}
                       activeDot={{ r: 4 }} connectNulls={false}
                       isAnimationActive={false} />
                   ))}

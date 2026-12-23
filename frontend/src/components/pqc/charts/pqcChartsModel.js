@@ -83,21 +83,39 @@ function valueOnOrBefore(rows, x, key, back) {
   return null
 }
 
+/** "Bugün": yanıtın `today` günü (son görüntüden önce değilse), yoksa son görüntünün günü. */
+function anchorDay(series, lastX) {
+  const todayX = dayIndex(series?.today)
+  return todayX != null && todayX >= lastX ? todayX : lastX
+}
+
 /**
- * Hız ve yetişme modeli. {@code series} = `/api/pqc/series` yanıtı (points, today, deadline, collecting_since).
+ * Son günlük görüntü eski mi: D gününün görüntüsü D günü 00:40'ta yazılır, yani bugünün ya da dünün görüntüsü tazedir;
+ * daha eskisi (iş durmuş) eskidir.
+ */
+function snapshotStale(anchorX, lastX) {
+  return anchorX - lastX > 1
+}
+
+/**
+ * Hız ve yetişme modeli. {@code series} = `/api/pqc/series` yanıtı (points, today, deadline, collecting_since);
+ * {@code live} = özetin canlı sayıları `{critical, unknown}` (kutucuktaki sayılar). Günlük görüntü günde bir yazılır,
+ * bu yüzden "şimdi" canlı sayıdır; geçmiş eğri ve hız görüntülerden gelir.
  *
  * Dönüş {@code state}: `collecting` (geçmiş < {@link PACE_MIN_DAYS} gün — `since`, `have`), `passed` (kural günü geçti),
- * `ok`. `ok` iken: `current` (son noktanın kritik sayısı), `daysLeft`, `weeksLeft`, `requiredWeekly` (haftada gereken
- * azalma), `actualWeekly` (son {@link PACE_WINDOW_DAYS} günün Theil–Sen hızı; pozitif = azalıyor, null = ölçülemedi),
- * `verdict` (`done` kritik yok | `on_track` bu hızla yetişir | `behind` yetişmez | `unknown` hız ölçülemedi),
- * `projectedAtDeadline` (izdüşümle kural gününde kalan, ≥ 0), `zeroDay` (izdüşümün sıfıra indiği gün), `rows` (grafik:
- * {x, actual, required, projection}; geçmişteki boşluk günü `actual: null` — çizgi köprülemez) ve `velocity`
- * (haftalık değişim çubukları: {weekEnd, delta|null}).
+ * `ok`. `ok` iken: `current` (canlı kritik sayısı; canlı yoksa son görüntününki — `live` bayrağı), `unknownCount`
+ * (canlı ölçülemeyen sayısı; okunamadıysa null), `todayX` (gereken çizgi, haftalık gereken ve izdüşüm bu günden ve
+ * `current`'tan başlar), `stale` + `lastDay` (son görüntü dünden eski — iş durmuş olabilir), `daysLeft`, `weeksLeft`,
+ * `requiredWeekly` (haftada gereken azalma), `actualWeekly` (son {@link PACE_WINDOW_DAYS} günün Theil–Sen hızı;
+ * pozitif = azalıyor, null = ölçülemedi), `verdict` (`done` kritik yok VE ölçülemeyen yok | `zero_unknown` kritik yok
+ * ama ölçülemeyen var ya da sayısı bilinmiyor — asla yeşil değil | `on_track` bu hızla yetişir | `behind` yetişmez |
+ * `unknown` hız ölçülemedi), `projectedAtDeadline` (izdüşümle kural gününde kalan, ≥ 0), `zeroDay` (izdüşümün sıfıra
+ * indiği gün), `rows` (grafik: {x, actual, required, projection}; geçmişteki boşluk günü `actual: null` — çizgi
+ * köprülemez; canlı sayı bugünün noktası) ve `velocity` (haftalık değişim çubukları: {weekEnd, delta|null}).
  */
-export function paceModel(series, { minDays = PACE_MIN_DAYS, windowDays = PACE_WINDOW_DAYS } = {}) {
+export function paceModel(series, { minDays = PACE_MIN_DAYS, windowDays = PACE_WINDOW_DAYS, live = null } = {}) {
   const rows = seriesRows(series).filter((r) => n(r.p?.CRITICAL) != null)
   const deadlineX = dayIndex(series?.deadline)
-  const todayX = dayIndex(series?.today)
   if (rows.length === 0 || deadlineX == null) {
     return { state: 'collecting', since: series?.collecting_since || null, have: 0 }
   }
@@ -105,10 +123,14 @@ export function paceModel(series, { minDays = PACE_MIN_DAYS, windowDays = PACE_W
   const last = rows[rows.length - 1]
   const span = last.x - first.x
   if (span < minDays) return { state: 'collecting', since: series?.collecting_since || first.day, have: span }
-  const anchorX = todayX != null && todayX >= last.x ? todayX : last.x
+  const anchorX = anchorDay(series, last.x)
+  const liveCritical = n(live?.critical)
+  const isLive = liveCritical != null
+  const current = isLive ? liveCritical : n(last.p.CRITICAL)
+  const unknownCount = isLive ? n(live?.unknown) : n(last.p.UNKNOWN)
+  const stale = snapshotStale(anchorX, last.x)
   const daysLeft = deadlineX - anchorX
-  const current = n(last.p.CRITICAL)
-  if (daysLeft <= 0) return { state: 'passed', current, daysLeft }
+  if (daysLeft <= 0) return { state: 'passed', current, daysLeft, live: isLive, stale, lastDay: last.day }
   const weeksLeft = daysLeft / 7
   const requiredWeekly = current / weeksLeft
   const windowPts = rows.filter((r) => r.x >= last.x - windowDays).map((r) => ({ x: r.x, y: n(r.p.CRITICAL) }))
@@ -118,31 +140,36 @@ export function paceModel(series, { minDays = PACE_MIN_DAYS, windowDays = PACE_W
   let projectedAtDeadline = null
   let zeroDay = null
   if (current === 0) {
-    verdict = 'done'
+    // "Kritik yok" yalnız ölçülemeyen de yokken yeşil; ölçülemeyen kayıtların arasında kritik olabilir
+    verdict = unknownCount === 0 ? 'done' : 'zero_unknown'
     projectedAtDeadline = 0
   } else if (slope == null) {
     verdict = 'unknown'
   } else if (slope >= 0) {
     verdict = 'behind'
-    projectedAtDeadline = Math.max(0, Math.round(current + slope * (deadlineX - last.x)))
+    projectedAtDeadline = Math.max(0, Math.round(current + slope * (deadlineX - anchorX)))
   } else {
-    const zx = last.x + Math.ceil(current / -slope)
-    projectedAtDeadline = Math.max(0, Math.round(current + slope * (deadlineX - last.x)))
+    const zx = anchorX + Math.ceil(current / -slope)
+    projectedAtDeadline = Math.max(0, Math.round(current + slope * (deadlineX - anchorX)))
     if (zx <= deadlineX) { verdict = 'on_track'; zeroDay = dayOfIndex(zx); projectedAtDeadline = 0 }
     else verdict = 'behind'
   }
 
-  // Grafik satırları: geçmiş (boşluk = null), bugün (gereken + izdüşüm başlangıcı), sıfır günü, kural günü
+  // Grafik satırları: geçmiş (boşluk = null), bugün (canlı sayı; gereken + izdüşüm başlangıcı), sıfır günü, kural günü
   const chart = new Map()
   const put = (x, k, v) => { const r = chart.get(x) || { x }; r[k] = v; chart.set(x, r) }
   rows.forEach((r, i) => {
     if (i > 0 && r.x - rows[i - 1].x > 1) put(rows[i - 1].x + 1, 'actual', null)
     put(r.x, 'actual', n(r.p.CRITICAL))
   })
-  put(last.x, 'required', current)
+  if (isLive) {
+    if (anchorX - last.x > 1) put(last.x + 1, 'actual', null)   // eski görüntü ile bugün arası köprülenmez
+    put(anchorX, 'actual', current)
+  }
+  put(anchorX, 'required', current)
   put(deadlineX, 'required', 0)
   if (slope != null && current > 0) {
-    put(last.x, 'projection', current)
+    put(anchorX, 'projection', current)
     if (zeroDay != null) {
       put(dayIndex(zeroDay), 'projection', 0)
       put(deadlineX, 'projection', 0)
@@ -164,42 +191,60 @@ export function paceModel(series, { minDays = PACE_MIN_DAYS, windowDays = PACE_W
   }
 
   return {
-    state: 'ok', current, daysLeft, weeksLeft, requiredWeekly, actualWeekly, verdict, projectedAtDeadline, zeroDay,
-    deadlineX, lastX: last.x, firstX: first.x, rows: chartRows, velocity,
+    state: 'ok', current, unknownCount, live: isLive, stale, lastDay: last.day, daysLeft, weeksLeft, requiredWeekly,
+    actualWeekly, verdict, projectedAtDeadline, zeroDay, deadlineX, todayX: anchorX, lastX: last.x, firstX: first.x,
+    rows: chartRows, velocity,
   }
 }
 
 /**
- * Seviye kutucuğu eğilimi: son {@code days} günün değeri (eksik gün null — kıvılcım çizgisi orada kırılır) ve bu haftaki
- * değişim (son nokta − 7 gün önceki; o gün yoksa ≤ 2 gün öncesi; o da yoksa null). Seri yoksa / boşsa null.
+ * Seviye kutucuğu eğilimi. {@code live} = özetin canlı seviye sayıları (`data.levels`, kutucuktaki sayılar).
+ *
+ * Kıvılcım: bugünle biten {@code days} gün (eksik gün null — çizgi orada kırılır; görüntü eskiyse sondaki boşluk
+ * görünür); bugünün noktası canlı sayıdır. Bu haftaki değişim: canlı sayı − TAM 7 gün önceki görüntü; canlı sayı
+ * yoksa son görüntü − ondan tam 7 gün önceki görüntü (yalnız son görüntü tazeyken). O gün görüntüsü yoksa ya da
+ * görüntü eskiyse değişim gösterilmez (null) — aralığı 7 günden farklı bir fark "bu hafta" diye yazılmaz.
+ * Seri yoksa / boşsa null.
  */
-export function tileTrends(series, { days = SPARK_DAYS } = {}) {
+export function tileTrends(series, { days = SPARK_DAYS, live = null } = {}) {
   const rows = seriesRows(series)
   if (rows.length === 0) return null
   const last = rows[rows.length - 1]
-  const from = last.x - (days - 1)
+  const anchorX = anchorDay(series, last.x)
+  const stale = snapshotStale(anchorX, last.x)
+  const from = anchorX - (days - 1)
   const byX = new Map(rows.map((r) => [r.x, r.p]))
+  const liveLevels = live && typeof live === 'object' ? live : null
   const out = {}
   for (const level of TILE_LEVELS) {
+    const liveNow = liveLevels ? n(liveLevels[level]) : null
     const spark = []
-    for (let x = from; x <= last.x; x++) {
+    for (let x = from; x <= anchorX; x++) {
+      if (x === anchorX && liveNow != null) { spark.push(liveNow); continue }
       const p = byX.get(x)
       spark.push(p ? n(p[level]) : null)
     }
-    const now = n(last.p[level])
-    const before = valueOnOrBefore(rows, last.x - 7, level, 2)
-    out[level] = { spark, weekDelta: now == null || before == null || last.x - 7 < rows[0].x - 2 ? null : now - before }
+    let weekDelta = null
+    if (liveNow != null) {
+      const before = byX.has(anchorX - 7) ? n(byX.get(anchorX - 7)[level]) : null
+      weekDelta = before == null ? null : liveNow - before
+    } else if (!stale) {
+      const now = n(last.p[level])
+      const before = byX.has(last.x - 7) ? n(byX.get(last.x - 7)[level]) : null
+      weekDelta = now == null || before == null ? null : now - before
+    }
+    out[level] = { spark, weekDelta }
   }
   return out
 }
 
 /**
- * Haftalık değişimin tonu: kritik / riskli / kısmi azalması iyi, hazır artması iyi; bilinmeyen ve uygulanmaz yönsüz.
- * Değişim yok / bilinmiyor → nötr.
+ * Haftalık değişimin tonu: kritik / riskli azalması iyi, hazır artması iyi. Kısmi, bilinmeyen ve uygulanmaz yönsüz
+ * (kısmi azalması riskliye düşmek de olabilir, artması riskliden çıkmak da). Değişim yok / bilinmiyor → nötr.
  */
 export function weekDeltaTone(level, delta) {
   if (n(delta) == null || delta === 0) return 'neutral'
-  if (level === 'CRITICAL' || level === 'RISK' || level === 'PARTIAL') return delta < 0 ? 'good' : 'bad'
+  if (level === 'CRITICAL' || level === 'RISK') return delta < 0 ? 'good' : 'bad'
   if (level === 'READY') return delta > 0 ? 'good' : 'bad'
   return 'neutral'
 }
@@ -303,12 +348,15 @@ export function heatIntensity(count, colMax) {
 /**
  * Takım puanı çizgileri (`/api/pqc/team-scores`): gün sıralı birleşik satırlar ({day, t0, t1, …}; puanı olmayan gün
  * null — çizgi kırılır) ve takımlar ({key, teamId, name, color, dash}). Renk yalnız durum dışı belirteçler (mavi / mor +
- * karışımları), 5.–8. takım kesikli çizgi. Bozuk yanıt null.
+ * koyu karışımları); sekiz takımın her biri ayrı bir {renk, çizgi deseni} çifti alır — aynı tonu paylaşan iki takım
+ * desenle de ayrılır (1. ile 3. takım: düz ile kesikli), açıklamada da çizgi örneği desenle çizilir.
  */
 export const TEAM_LINE_COLORS = [
   'var(--chart-1)', 'var(--chart-5)',
-  'color-mix(in oklab, var(--chart-1) 55%, var(--foreground))', 'color-mix(in oklab, var(--chart-5) 55%, var(--foreground))',
+  'color-mix(in oklab, var(--chart-1) 50%, var(--foreground))', 'color-mix(in oklab, var(--chart-5) 50%, var(--foreground))',
 ]
+/** Takım sırasına göre çizgi deseni (null = düz); renkle birlikte ilk 8 takımda her çift ayrı. */
+export const TEAM_LINE_DASHES = [null, null, '6 3', '6 3', '2 3', '2 3', '10 3 2 3', '10 3 2 3']
 export function teamScoreLines(resp) {
   const teams = Array.isArray(resp?.teams) ? resp.teams : null
   if (!teams) return null
@@ -324,7 +372,7 @@ export function teamScoreLines(resp) {
     }
     return {
       key, teamId: tm?.team_id ?? null, name: tm?.team_name || null,
-      color: TEAM_LINE_COLORS[i % TEAM_LINE_COLORS.length], dash: i >= TEAM_LINE_COLORS.length,
+      color: TEAM_LINE_COLORS[i % TEAM_LINE_COLORS.length], dash: TEAM_LINE_DASHES[i % TEAM_LINE_DASHES.length],
     }
   })
   const rows = [...byDay.values()].sort((a, b) => a.x - b.x)

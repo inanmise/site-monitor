@@ -82,7 +82,11 @@ export function serverCounts(data) {
 
 /** Kutucuk sayıları: sunucu sayıları varsa onlar, yoksa yüklenen satırların istemci sayımı. */
 export function tileCounts(data, items, today) {
-  return serverCounts(data) ?? vendorCounts(items, today)
+  const server = serverCounts(data)
+  if (server) return server
+  // Sunucu sayımı yokken liste kesikse yüklenen satırların sayımı alt sınırdır ("en az N")
+  const own = vendorCounts(items, today)
+  return data?.truncated === true ? { ...own, atLeast: true } : own
 }
 
 function fold(s) {

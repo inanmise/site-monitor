@@ -127,6 +127,40 @@ class PqcControllerHTest {
     }
 
     @Test
+    @DisplayName("7/24 operatörü: izleme okuma kapsamı tüm takımlar (özet kapsamı null), kova listesi özet sırası")
+    void nocOperatorReadsAllTeams() throws Exception {
+        MockHttpSession noc = session(List.of(5L));
+        noc.setAttribute(SessionScope.ATTR_NOC_OPERATOR, Boolean.TRUE);
+        noc.setAttribute(SessionScope.ATTR_NOC_TEAM_IDS, List.of(5L));
+        mvc.perform(get("/api/pqc/team-scores").session(noc))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.teams.length()").value(PqcDailyService.TEAM_SCORE_LIMIT))
+                .andExpect(jsonPath("$.data.teams_total").value(11))
+                .andExpect(jsonPath("$.data.scope").value("mine"));
+        verify(overviewService).overview(isNull(), eq(false));
+        verify(dailyService).teamScoreSeries(eq(List.of(1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L)), eq(30));
+    }
+
+    @Test
+    @DisplayName("VIEW paylaşımı alan kapsamlı kullanıcı: kendi takımları + paylaşan takım; yalnız özetin takımları döner")
+    void viewGrantScopedUser() throws Exception {
+        when(overviewService.overview(any(), anyBoolean()))
+                .thenReturn(Map.of("by_team", List.of(team(3L, "Paylaşan Takım"), team(1L, "Kendi Takımı"))));
+        MockHttpSession grantee = session(List.of(1L));
+        grantee.setAttribute(SessionScope.ATTR_GRANT_VIEW, List.of(3L));
+        mvc.perform(get("/api/pqc/team-scores?days=30").session(grantee))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.teams.length()").value(2))
+                .andExpect(jsonPath("$.data.teams[0].team_id").value(3))
+                .andExpect(jsonPath("$.data.teams[0].team_name").value("Paylaşan Takım"))
+                .andExpect(jsonPath("$.data.teams[1].team_id").value(1))
+                .andExpect(jsonPath("$.data.teams_total").value(2))
+                .andExpect(jsonPath("$.data.truncated").value(false));
+        verify(overviewService).overview(eq(List.of(1L, 3L)), eq(false));
+        verify(dailyService).teamScoreSeries(eq(List.of(3L, 1L)), eq(30));
+    }
+
+    @Test
     @DisplayName("bozuk gün → 400 days (servis çağrılmaz); izin yoksa reddedilir")
     void invalidDays() throws Exception {
         for (String bad : List.of("7", "abc", "1000", "30.5", "-30")) {

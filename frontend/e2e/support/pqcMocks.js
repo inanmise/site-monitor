@@ -44,7 +44,7 @@ export function pqcOverview(over = {}) {
   }
 }
 
-/** `/api/pqc/series` yanıtı: `days` günlük nokta (kritik + riskli azalan), son gün 2026-12-11. */
+/** `/api/pqc/series` yanıtı: `days` günlük nokta (kritik + riskli azalan, hazır bugünkü canlı 18'e doğru artan), son gün 2026-12-11. */
 export function pqcSeries(days = 30, over = {}) {
   const points = []
   const end = Date.UTC(2026, 11, 11)
@@ -52,7 +52,7 @@ export function pqcSeries(days = 30, over = {}) {
     const d = new Date(end - i * 86400000).toISOString().slice(0, 10)
     const k = days - 1 - i
     points.push({ day: d, ...lv({ CRITICAL: Math.max(3, 9 - Math.floor(k / 5)), RISK: Math.max(12, 20 - Math.floor(k / 4)),
-      PARTIAL: 4, READY: 10 + Math.floor(k / 3), UNKNOWN: 3, NOT_APPLICABLE: 2 }) })
+      PARTIAL: 4, READY: Math.max(2, 18 - Math.floor(i / 3)), UNKNOWN: 3, NOT_APPLICABLE: 2 }) })
   }
   return { points, collecting_since: points[0]?.day ?? null, deadline: '2027-03-15', days, today: '2026-12-11', scope: 'mine', ...over }
 }
