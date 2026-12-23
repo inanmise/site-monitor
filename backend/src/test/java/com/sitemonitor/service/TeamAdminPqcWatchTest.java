@@ -1,5 +1,6 @@
 package com.sitemonitor.service;
 
+import com.sitemonitor.support.TeamRefs;
 import com.sitemonitor.model.Team;
 import com.sitemonitor.repository.*;
 import org.junit.jupiter.api.BeforeEach;
@@ -60,7 +61,9 @@ class TeamAdminPqcWatchTest {
         Team t = new Team();
         t.setName(name);
         t.setActive(true);
-        return teamRepo.saveAndFlush(t).getId();
+        Long id = teamRepo.saveAndFlush(t).getId();
+        TeamRefs.clear(jdbc, id);   // paylaşılan bağlamda başka testlerden kalmış yabancı satırlar (bkz. TeamRefs)
+        return id;
     }
 
     private long host(Long team, String host) {
