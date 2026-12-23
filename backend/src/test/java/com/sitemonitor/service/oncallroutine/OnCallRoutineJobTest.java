@@ -1240,6 +1240,82 @@ class OnCallRoutineJobTest {
         assertThat(j.all()).hasSize(450).startsWith(1000L);                  // imleç sıfırlandı
     }
 
+    /** Belirli kimlikle başlayan sayfada patlayan (diğerlerini kaydeden) iş. */
+    static final class FailingPageJob extends OnCallRoutineJob {
+        final List<List<Long>> pages = new ArrayList<>();
+        final List<Long> failedStarts = new ArrayList<>();
+        Long failFrom;
+
+        FailingPageJob(OnCallRoutineStore store, OnCallRoutineService svc, OnCallRoutineNotifier notifier) {
+            super(store, svc, notifier);
+        }
+
+        @Override
+        int[] processEnabledPage(List<TeamCtx> ctxs, Instant now, int[] budget, int[] periodBudget, int[] slaBudget) {
+            Long first = ctxs.isEmpty() ? null : ctxs.get(0).teamId();
+            if (failFrom != null && failFrom.equals(first)) {
+                failedStarts.add(first);
+                throw new IllegalStateException("sayfa bozuk");
+            }
+            pages.add(ctxs.stream().map(TeamCtx::teamId).toList());
+            return new int[] {0, 0, 0, 0};
+        }
+
+        List<Long> all() {
+            return pages.stream().flatMap(List::stream).toList();
+        }
+    }
+
+    @Test
+    @DisplayName("imleçten sonraki sayfa her turda patlasa bile: sayfa atlanır, sonraki sayfalar işlenir, imleç sıfırlanır → "
+            + "imleçten önceki takımlar da sırasını alır (eskiden her tur aynı yerde düşüp onları hiç işlemiyordu)")
+    void failingPageAfterCursorDoesNotStarveEarlierTeams() {
+        enabledTeams(1000, 450);
+        FailingPageJob j = new FailingPageJob(rig.store, rig.svc, notifier(THU_0930));
+        j.clock = Clock.fixed(THU_0930, ZoneOffset.UTC);
+        AtomicInteger calls = new AtomicInteger();
+        j.nanoClock = () -> calls.incrementAndGet() <= 2 ? 0L : OnCallRoutineJob.TEAM_BUDGET.toNanos() * 2;
+        j.tick(THU_0930);                                        // ilk sayfadan sonra kesilir → imleç 1199
+        assertThat(j.all()).hasSize(OnCallRoutineJob.TEAM_PAGE).endsWith(1199L);
+
+        j.nanoClock = System::nanoTime;
+        j.failFrom = 1200L;                                      // imleçten sonraki sayfa HER turda patlar
+        j.pages.clear();
+        j.tick(THU_0930);
+        assertThat(j.failedStarts).containsExactly(1200L);
+        assertThat(j.all()).as("bozuk sayfadan sonraki sayfa yine işlenir").hasSize(50).startsWith(1400L).endsWith(1449L);
+
+        j.pages.clear();
+        j.tick(THU_0930);
+        assertThat(j.all()).as("imleç sıfırlandı: baştaki takımlar işlenir").startsWith(1000L).contains(1199L, 1449L)
+                .doesNotContain(1200L);
+        assertThat(j.failedStarts).containsExactly(1200L, 1200L);
+    }
+
+    @Test
+    @DisplayName("imleçten sonraki kimlik okuması düşerse imleç sıfırlanır; sonraki tur baştan başlar")
+    void idReadFailureResetsCursor() {
+        enabledTeams(1000, 450);
+        OnCallRoutineStore spy = org.mockito.Mockito.spy(rig.store);
+        FailingPageJob j = new FailingPageJob(spy, rig.svc, notifier(THU_0930));
+        j.clock = Clock.fixed(THU_0930, ZoneOffset.UTC);
+        AtomicInteger calls = new AtomicInteger();
+        j.nanoClock = () -> calls.incrementAndGet() <= 2 ? 0L : OnCallRoutineJob.TEAM_BUDGET.toNanos() * 2;
+        j.tick(THU_0930);
+        assertThat(j.all()).endsWith(1199L);
+
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataAccessResourceFailureException("okunamadı"))
+                .when(spy).enabledTeamIds(org.mockito.ArgumentMatchers.eq(1199L), org.mockito.ArgumentMatchers.anyInt());
+        j.nanoClock = System::nanoTime;
+        j.pages.clear();
+        j.tick(THU_0930);                                        // imleçten sonrası okunamadı
+        assertThat(j.all()).isEmpty();
+
+        j.pages.clear();
+        j.tick(THU_0930);                                        // baştan: 1199'dan sonrası yine okunamaz ama baştakiler işlenir
+        assertThat(j.all()).hasSize(OnCallRoutineJob.TEAM_PAGE).startsWith(1000L).endsWith(1199L);
+    }
+
     @Test
     @DisplayName("duraklatılmış / silinmiş rutin etkin sayfalara girmez")
     void disabledTeamsNotInPages() {

@@ -10,6 +10,7 @@ import { Spinner } from '@/components/shadcn/spinner'
 import AlertBanner from '../ui/AlertBanner.jsx'
 import ProblemCard from './ProblemCard.jsx'
 import ProblemComposer from './ProblemComposer.jsx'
+import { ProblemIncidentScope } from './ProblemIncidentButton.jsx'
 import { serverText } from './ProblemImages.jsx'
 import { assignedToMe } from './share/shareModel.js'
 import { CaptureSessionChip } from '../techerror/capture/CaptureParts.jsx'
@@ -49,14 +50,16 @@ function prefersReducedMotion() {
  * `focusProblemId` verilirse o kart bir kez görünür alana kaydırılır ve kısa süre vurgulanır (`or_problem` adres anahtarı).
  *
  * Props: `{ teamId, teamName, date, problems, total, canWork, canCreate, focusProblemId, onProblemCreated, onProblemChange,
- * onProblemDelete, imagesPanel }`. `canWork` = çöz / yeniden aç / düzenle (güne bağlı değil); `canCreate` = bu güne sorun
+ * onProblemDelete, imagesPanel, clockOffsetMs }`. `canWork` = çöz / yeniden aç / düzenle (güne bağlı değil); `canCreate` = bu güne sorun
  * yazmak (sunucu gelecek, 7 günden eski ve duraklatılmış günde reddeder — verilmezse `canWork`). `imagesPanel` (2026-12-03):
  * başlıkta "Görsel paneli" düğmesi (sorun yazabilen, rutini silinmemiş; telefonda yok); "Sıralı doldur" anahtarı ve ekran
- * paylaşımı çipi panelin başında (sağlayıcı DayView'de).
+ * paylaşımı çipi panelin başında (sağlayıcı DayView'de). `clockOffsetMs` (2026-12-24): sunucu − istemci saat farkı (gün
+ * sayfasının `now` alanından; bilinmiyorsa null) — "olay kaydı oluştur" yanıtı gelmeyince yeniden okuma penceresi için.
  */
 export default function ProblemsPanel({
   teamId, teamName, date, problems = [], total = 0, canWork = false, canCreate = null, focusProblemId = null,
   onProblemCreated = () => {}, onProblemChange = () => {}, onProblemDelete = () => {}, imagesPanel = false,
+  clockOffsetMs = null,
 }) {
   const t = useT()
   const mayCreate = canCreate == null ? canWork : canCreate
@@ -76,6 +79,19 @@ export default function ProblemsPanel({
   const abortRef = useRef(null)
   const focusedRef = useRef(null)
   const addBtnRef = useRef(null)
+  // "Olay kaydı oluştur" yeniden okuması için kapsam (2026-12-24): değerler gönderim anında okunur, bağlam değeri sabit
+  const scopeRef = useRef({ list, resolved: [], clockOffsetMs })
+  scopeRef.current = { list, resolved: resolved.items, clockOffsetMs }
+  const incidentScope = useMemo(() => ({
+    clockOffsetMs: () => (Number.isFinite(scopeRef.current.clockOffsetMs) ? scopeRef.current.clockOffsetMs : null),
+    linkedIncidentIds: () => {
+      const ids = new Set()
+      for (const p of [...scopeRef.current.list, ...scopeRef.current.resolved]) {
+        if (p?.incident?.id != null) ids.add(String(p.incident.id))
+      }
+      return ids
+    },
+  }), [])
 
   // Takım değişince çözülenler listesi ve yazma kutusu sıfırlanır (başka takımın verisi görünmesin)
   useEffect(() => {
@@ -200,6 +216,7 @@ export default function ProblemsPanel({
   }
 
   return (
+    <ProblemIncidentScope.Provider value={incidentScope}>
     <Card ref={rootRef} data-slot="or-problems" className="@container min-w-0 gap-3 rounded-xl py-4">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-4">
         <h3 className="flex items-center gap-2 text-sm font-semibold">
@@ -307,5 +324,6 @@ export default function ProblemsPanel({
         </div>
       </div>
     </Card>
+    </ProblemIncidentScope.Provider>
   )
 }

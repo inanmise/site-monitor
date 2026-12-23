@@ -36,15 +36,19 @@ public class OnCallRoutineStore {
     static final int QUERY_TIMEOUT_SECONDS = 15;
 
     /**
-     * Satır kilidi bekleme sınırı (ms): PostgreSQL'de {@code FOR UPDATE} öncesi işlem başına bir kez {@code SET LOCAL
-     * lock_timeout}. Sorgu sınırından KISA — aşılınca 55P03 → {@code CannotAcquireLockException} → 503 LOCK_CONFLICT (500 değil).
+     * Satır kilidi bekleme sınırı (ms): PostgreSQL'de her {@code FOR UPDATE} ifadesinden ÖNCE {@code lock_timeout} bu değere
+     * çekilir, ifadeden SONRA önceki değere geri yüklenir — işlemin kalanı (INSERT … ON CONFLICT, UPDATE, JPA flush) eski
+     * davranışta kalır. Sorgu sınırından KISA — aşılınca 55P03 → {@link OnCallRoutineLockTranslator} →
+     * {@code CannotAcquireLockException} → 503 LOCK_CONFLICT (500 değil; Spring'in varsayılan çeviricisi 55 sınıfını tanımaz).
      */
     static final int LOCK_TIMEOUT_MS = 10_000;
 
-    static final String SQL_LOCK_TIMEOUT = "SET LOCAL lock_timeout = '" + LOCK_TIMEOUT_MS + "ms'";
+    /** Önceki değeri okur ve sınırı koyar — TEK ifade; PostgreSQL hedef listesini soldan sağa değerlendirir. */
+    static final String SQL_LOCK_TIMEOUT = "SELECT current_setting('lock_timeout'), set_config('lock_timeout', '"
+            + LOCK_TIMEOUT_MS + "ms', true)";
 
-    /** İşleme bağlı işaret: bu işlemde kilit sınırı zaten kondu. */
-    private static final Object LOCK_BOUND_KEY = new Object();
+    /** Kilit ifadesinden sonra önceki değeri bu işlem için geri yükler. */
+    static final String SQL_RESTORE_LOCK_TIMEOUT = "SELECT set_config('lock_timeout', ?, true)";
 
     private final JdbcTemplate jdbc;
 
@@ -52,7 +56,7 @@ public class OnCallRoutineStore {
     private volatile Boolean postgres;
 
     public OnCallRoutineStore(JdbcTemplate jdbc) {
-        this.jdbc = com.sitemonitor.service.evalstate.EvalStateSql.withQueryTimeout(jdbc, QUERY_TIMEOUT_SECONDS);
+        this.jdbc = OnCallRoutineLockTranslator.template(jdbc, QUERY_TIMEOUT_SECONDS);
     }
 
     /** Test: ifadelerin koştuğu şablon (sorgu sınırı doğrulaması). */
@@ -66,46 +70,32 @@ public class OnCallRoutineStore {
     }
 
     /**
-     * {@code FOR UPDATE} öncesi: PostgreSQL'de etkin işlem içinde, işlem başına BİR kez kilit bekleme sınırı. H2 / bilinmeyen
-     * tür / işlemsiz çağrı → hiçbir şey (taşınabilir). Kurulamazsa sessiz geçilir; sorgu sınırı yine bağlar.
+     * {@code FOR UPDATE} adımı: PostgreSQL'de etkin işlem içinde, ifadeden önce {@code lock_timeout} {@link #LOCK_TIMEOUT_MS}'e
+     * çekilir (önceki değer aynı ifadede okunur), ifade başarıyla bitince önceki değer geri yüklenir. H2 / bilinmeyen tür /
+     * işlemsiz çağrı → yalnız ifade (taşınabilir; {@code set_config(…, true)} işlem dışında anlamsız). Sınır konamazsa hata
+     * yükselir ve kilit ifadesi koşmaz (sessiz geçilmez — PostgreSQL'de hata işlemi zaten bozar). Kilit ifadesi hata verirse
+     * geri yükleme YAPILMAZ: işlem bozulmuştur (çağıran geri alır) ve bozuk işlemde koşan geri yükleme asıl hatayı (55P03 →
+     * 503) "işlem iptal edildi" hatasıyla örterdi.
      */
-    private void boundLockWait() {
-        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) return;
-        if (!Boolean.TRUE.equals(isPostgres())) return;
-        boolean sync = org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive();
-        // İşaret = bu işlemin bağlantı tutucusu: askıya alınan dış işlemin işareti REQUIRES_NEW iç işleme (ya da dış işlemin
-        // afterCommit'inde açılan yeni işleme) taşınmaz — iç işlem kendi sınırını koyar
-        Object mark = connectionMark();
-        Object bound = sync ? org.springframework.transaction.support.TransactionSynchronizationManager.getResource(LOCK_BOUND_KEY) : null;
-        if (bound != null && bound == mark) return;
-        applyLockTimeout();
-        if (sync) {
-            if (bound != null) org.springframework.transaction.support.TransactionSynchronizationManager.unbindResourceIfPossible(LOCK_BOUND_KEY);
-            org.springframework.transaction.support.TransactionSynchronizationManager.bindResource(LOCK_BOUND_KEY, mark);
-            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                    new org.springframework.transaction.support.TransactionSynchronization() {
-                        @Override
-                        public void afterCompletion(int status) {
-                            if (org.springframework.transaction.support.TransactionSynchronizationManager
-                                    .getResource(LOCK_BOUND_KEY) == mark) {
-                                org.springframework.transaction.support.TransactionSynchronizationManager
-                                        .unbindResourceIfPossible(LOCK_BOUND_KEY);
-                            }
-                        }
-                    });
+    private <T> T lockStep(java.util.function.Supplier<T> step) {
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()
+                || !Boolean.TRUE.equals(isPostgres())) {
+            return step.get();
         }
+        String prev = applyLockTimeout();
+        T out = step.get();
+        restoreLockTimeout(prev);
+        return out;
     }
 
-    /** Etkin işlemin veri kaynağı bağlantı tutucusu (yoksa sabit işaret — her işlemde bir kez yine geçerli). */
-    private Object connectionMark() {
-        javax.sql.DataSource ds = jdbc.getDataSource();
-        Object holder = ds == null ? null : org.springframework.transaction.support.TransactionSynchronizationManager.getResource(ds);
-        return holder != null ? holder : LOCK_BOUND_KEY;
+    /** Kilit bekleme sınırını koyar, önceki değeri döner (test kancası: sayım). */
+    String applyLockTimeout() {
+        return jdbc.queryForObject(SQL_LOCK_TIMEOUT, (rs, n) -> rs.getString(1));
     }
 
-    /** Kilit bekleme sınırını bu işleme koyar (test kancası: sayım). */
-    void applyLockTimeout() {
-        jdbc.execute(SQL_LOCK_TIMEOUT);
+    /** Önceki değeri bu işlem için geri yükler (test kancası: sayım). */
+    void restoreLockTimeout(String prev) {
+        jdbc.queryForObject(SQL_RESTORE_LOCK_TIMEOUT, (rs, n) -> rs.getString(1), prev == null || prev.isBlank() ? "0" : prev);
     }
 
     private Boolean isPostgres() {
@@ -305,8 +295,8 @@ public class OnCallRoutineStore {
     }
 
     public TeamRow lockTeam(Long teamId) {
-        boundLockWait();
-        List<TeamRow> l = jdbc.query("SELECT " + TEAM_COLS + " FROM oncall_routine_teams WHERE team_id = ? FOR UPDATE", TEAM, teamId);
+        List<TeamRow> l = lockStep(() ->
+                jdbc.query("SELECT " + TEAM_COLS + " FROM oncall_routine_teams WHERE team_id = ? FOR UPDATE", TEAM, teamId));
         return l.isEmpty() ? null : l.get(0);
     }
 
@@ -322,9 +312,8 @@ public class OnCallRoutineStore {
      * ayar JSON'unu taşımaz. Satır yoksa null. Kilit sırası değişmez (takım → gün → görev).
      */
     public TeamLock lockTeamState(Long teamId) {
-        boundLockWait();
-        List<TeamLock> l = jdbc.query("SELECT deleted_at FROM oncall_routine_teams WHERE team_id = ? FOR UPDATE",
-                (rs, n) -> new TeamLock(rs.getString("deleted_at")), teamId);
+        List<TeamLock> l = lockStep(() -> jdbc.query("SELECT deleted_at FROM oncall_routine_teams WHERE team_id = ? FOR UPDATE",
+                (rs, n) -> new TeamLock(rs.getString("deleted_at")), teamId));
         return l.isEmpty() ? null : l.get(0);
     }
 
@@ -630,9 +619,9 @@ public class OnCallRoutineStore {
     }
 
     public DayRow lockDay(Long teamId, String day) {
-        boundLockWait();
-        List<DayRow> l = jdbc.query("SELECT " + DAY_COLS + " FROM oncall_routine_days WHERE team_id = ? AND routine_day = ? FOR UPDATE",
-                DAY, teamId, day);
+        List<DayRow> l = lockStep(() -> jdbc.query(
+                "SELECT " + DAY_COLS + " FROM oncall_routine_days WHERE team_id = ? AND routine_day = ? FOR UPDATE",
+                DAY, teamId, day));
         return l.isEmpty() ? null : l.get(0);
     }
 
@@ -791,9 +780,8 @@ public class OnCallRoutineStore {
     }
 
     public OnCallRoutinePlan.Row lockItem(Long teamId, String kind, String key, String taskId) {
-        boundLockWait();
-        List<OnCallRoutinePlan.Row> l = jdbc.query("SELECT " + ITEM_COLS + " FROM oncall_routine_items WHERE team_id = ? "
-                + "AND task_id = ? AND period_kind = ? AND period_key = ? FOR UPDATE", ITEM, teamId, taskId, kind, key);
+        List<OnCallRoutinePlan.Row> l = lockStep(() -> jdbc.query("SELECT " + ITEM_COLS + " FROM oncall_routine_items WHERE team_id = ? "
+                + "AND task_id = ? AND period_kind = ? AND period_key = ? FOR UPDATE", ITEM, teamId, taskId, kind, key));
         return l.isEmpty() ? null : l.get(0);
     }
 
@@ -806,9 +794,8 @@ public class OnCallRoutineStore {
     /** Satırları kimlik sırasıyla kilitler (gün tamamlama — kilitlenme yok: herkes aynı sırayla). */
     public List<OnCallRoutinePlan.Row> lockItemsById(Collection<Long> ids) {
         if (ids == null || ids.isEmpty()) return List.of();
-        boundLockWait();
-        return jdbc.query("SELECT " + ITEM_COLS + " FROM oncall_routine_items WHERE id IN (" + marks(ids.size())
-                + ") ORDER BY id FOR UPDATE", ITEM, ids.toArray());
+        return lockStep(() -> jdbc.query("SELECT " + ITEM_COLS + " FROM oncall_routine_items WHERE id IN (" + marks(ids.size())
+                + ") ORDER BY id FOR UPDATE", ITEM, ids.toArray()));
     }
 
     public int setItemState(Long id, int expectedVersion, String state, Long byId, String byName, String at, String skipReason) {
@@ -956,8 +943,8 @@ public class OnCallRoutineStore {
     }
 
     public ProblemRow lockProblem(Long id) {
-        boundLockWait();
-        List<ProblemRow> l = jdbc.query("SELECT " + PROBLEM_COLS + " FROM oncall_routine_problems WHERE id = ? FOR UPDATE", PROBLEM, id);
+        List<ProblemRow> l = lockStep(() ->
+                jdbc.query("SELECT " + PROBLEM_COLS + " FROM oncall_routine_problems WHERE id = ? FOR UPDATE", PROBLEM, id));
         return l.isEmpty() ? null : l.get(0);
     }
 

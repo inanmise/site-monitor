@@ -611,7 +611,7 @@ export default function DayView({
           total={sheet.open_problems_total ?? (sheet.open_problems || []).length} canWork={!!sheet.can_work}
           canCreate={dayWritable(sheet) && sheet.workday !== false}
           focusProblemId={focusProblemId} onProblemCreated={applyProblemData} onProblemChange={onProblemChange} onProblemDelete={onProblemDelete}
-          imagesPanel={!!sheet.can_work && !sheet.deleted} />
+          imagesPanel={!!sheet.can_work && !sheet.deleted} clockOffsetMs={clock.known ? clock.offsetMs : null} />
       </div>
       {sheet.workday && (
         <DayNote teamId={teamId} date={sheet.date} day={sheet.day} canWrite={dayWritable(sheet)} canShare={!!sheet.can_work}

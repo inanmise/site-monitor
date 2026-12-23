@@ -20,6 +20,11 @@ import NotifyButton from './share/NotifyButton.jsx'
 
 /** Kayıt gecikmesi (ms). */
 export const NOTE_DEBOUNCE_MS = 800
+/**
+ * "Benimkini koru" kaydının işareti (inceleme 2026-12-24): zorlanan sürüm TIK anında değil, kayıt GERÇEKTEN koşarken
+ * okunur — sırada bekleyen kayıt, öndeki kaydın getirdiği daha yeni çakışma sürümüyle gider (ikinci 409 yok).
+ */
+const KEEP_MINE = 'keep-mine'
 
 /** Taslak ömrü: 7 günlük düzenleme penceresi + 1 gün. Daha eski taslak okunmaz, silinir. */
 export const NOTE_DRAFT_MAX_AGE_MS = 8 * 86_400_000
@@ -113,6 +118,8 @@ function NoteEditorImpl({
   const areaRef = useRef(null)
   const conflictRef = useRef(null)
   conflictRef.current = conflict
+  // Sunucunun bildirdiği son çakışma (panel kapansa da kalır) — "benimkini koru" sürümü buradan okunur
+  const lastConflict = useRef(null)
   const maxRef = useRef(maxLength)
   maxRef.current = maxLength
 
@@ -162,7 +169,9 @@ function NoteEditorImpl({
       if (alive.current) setStatus((s) => (s === 'dirty' ? 'idle' : s))
       return
     }
-    const ver = force != null ? force : base.current.version
+    const ver = force === KEEP_MINE
+      ? Math.max(Number(lastConflict.current?.note_version) || 0, Number(base.current.version) || 0)
+      : (force != null ? force : base.current.version)
     if (alive.current) { setStatus('saving'); setError(null) }
     const p = (async () => {
       let res
@@ -173,6 +182,7 @@ function NoteEditorImpl({
         const cur = d.item || d.day || d.handover || d
         const nextVer = Number(cur?.note_version ?? (ver + 1))
         base.current = { value: cur?.note ?? note, version: nextVer }
+        lastConflict.current = null
         const stillSame = normalizeNote(textRef.current) === note
         const inc = incoming.current
         incoming.current = null
@@ -194,6 +204,7 @@ function NoteEditorImpl({
         return
       }
       if (codeOf(res) === 'NOTE_CHANGED' && res.current) {
+        lastConflict.current = res.current
         if (alive.current) { setConflict(res.current); setStatus('conflict') }
         return
       }
@@ -280,11 +291,17 @@ function NoteEditorImpl({
     areaRef.current?.focus()
   }
 
-  const keepMine = () => { incoming.current = null; setConflict(null); doSave({ force: Number(conflict?.note_version) || 0 }) }
+  const keepMine = () => {
+    incoming.current = null
+    if (conflict && Number(conflict.note_version) > (Number(lastConflict.current?.note_version) || 0)) lastConflict.current = conflict
+    setConflict(null)
+    doSave({ force: KEEP_MINE })
+  }
   const takeTheirs = () => {
     const v = conflict?.note ?? ''
     base.current = { value: v, version: Number(conflict?.note_version) || 0 }
     incoming.current = null
+    lastConflict.current = null
     setText(v)
     writeNoteDraft(draftKey, null)
     setConflict(null)

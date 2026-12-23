@@ -536,6 +536,33 @@ describe('TaskNote — sıralı kayıt (inceleme 2026-12-24)', () => {
     expect(draftText()).toBeNull()
   })
 
+  it('"Benimkini kaydet" sıraya girerse sürümü KOŞARKEN okur: öndeki kaydın getirdiği yeni çakışma sürümüyle gider (ikinci 409 yok)', async () => {
+    renderNote({ note: null, note_version: 0 })
+    const theirs2 = { note: 'Kuyruk boşaltıldı.', note_version: 2, note_by_name: OTHER.name, note_at: '2026-11-26T10:44:00Z' }
+    const theirs3 = { note: 'Kuyruk boşaltıldı, izlemede.', note_version: 3, note_by_name: OTHER.name, note_at: '2026-11-26T10:46:00Z' }
+    save().mockResolvedValueOnce(fail(409, 'NOTE_CHANGED', { current: theirs2 }))
+    fireEvent.change(area(), { target: { value: 'Benim' } })
+    fireEvent.blur(area())
+    await waitFor(() => expect(slot('or-task-note-conflict')).not.toBeNull())
+    // Çakışma açıkken yazmaya devam: zamanlayıcı kurulur, alandan çıkınca eski sürümle kayıt uçuşa çıkar
+    const d2 = deferred()
+    save().mockReturnValueOnce(d2.promise)
+    fireEvent.change(area(), { target: { value: 'Benim notum' } })
+    fireEvent.blur(area())
+    expect(save()).toHaveBeenCalledTimes(2)
+    // Kayıt uçuştayken "Benimkini kaydet": sıraya girer
+    save().mockResolvedValueOnce(savedResponse('Benim notum', 4))
+    fireEvent.click(slot('or-task-note-keep-mine'))
+    expect(save()).toHaveBeenCalledTimes(2)
+    // Öndeki kayıt arada yine değişen notu (sürüm 3) getirir
+    await act(async () => { d2.resolve(fail(409, 'NOTE_CHANGED', { current: theirs3 })) })
+    await waitFor(() => expect(save()).toHaveBeenCalledTimes(3))
+    expect(save().mock.calls[2][1]).toMatchObject({ note: 'Benim notum', note_version: 3 })
+    await waitFor(() => expect(status()).toHaveAttribute('data-status', 'saved'))
+    expect(slot('or-task-note-conflict')).toBeNull()
+    expect(save()).toHaveBeenCalledTimes(3)
+  })
+
   it('Esc (kapat) uçuştaki kaydın ardından KENDİ kaydını bekler, sonra kapatır', async () => {
     const { onClose } = renderNote({ note: null, note_version: 0 })
     const d1 = deferred()
