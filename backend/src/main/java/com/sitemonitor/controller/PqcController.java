@@ -170,13 +170,15 @@ public class PqcController {
         List<Long> teams = all ? null : SessionScope.monitoringViewTeamIds(session);
         if (team != null && !team.isBlank()) {
             // Takım eğilimi (paket F2): tek takım kovası (SY takımı; "none" = takımsız). Görünmeyen takım → 403,
-            // takımsız kova yalnız tüm envanteri görene; bozuk kimlik → 400 alan hatası.
+            // takımsız kova yalnız kurum genelini görene (tüm envanter ya da tüm izleme); bozuk kimlik → 400 alan hatası.
             Long key = teamKey(team);
             if (key == null) {
                 throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("team",
                         com.sitemonitor.util.Msg.t("Takım kimliği geçersiz.", "The team id is not valid."));
             }
-            boolean visible = all || (key > 0 && teams != null && teams.contains(key));
+            // Tüm izlemeyi gören (genel yönetici, AUDIT, 7/24 operatörü — teams == null) her takımı ve takımsız kovayı
+            // görür; özet sayfası da onlara bu takımları listeler (2026-12-23: kapsam 'mine' iken 403 dönüyordu).
+            boolean visible = all || teams == null || (key > 0 && teams.contains(key));
             if (!visible) {
                 return ResponseEntity.status(403).body(Map.of("success", false, "code", "FORBIDDEN",
                         "error", com.sitemonitor.util.Msg.t("Bu takımın eğilimini görme yetkiniz yok.",

@@ -44,6 +44,24 @@ class PqcSimulationTest {
     }
 
     @Test
+    @DisplayName("büyük ClientHello düşürülen (F4) satırlar da kayıpsız geri kurulur ve simüle edilir; düşürme nedeni simülasyonda kalır")
+    void largeHelloDroppedRows() {
+        int n = 0;
+        for (String chain : CHAINS) for (String kex : KEXES) for (Boolean t13 : TLS) for (String[] leaf : LEAVES) {
+            Integer size = leaf[1] == null ? null : Integer.valueOf(leaf[1]);
+            PqcReadiness.Result orig = PqcReadiness.evaluate(chain, kex, t13, leaf[0], size, false, "failed");
+            PqcSimulation.Inputs in = PqcSimulation.reconstruct(orig.level(), orig.reasons(), false);
+            assertThat(in).isNotNull();
+            assertThat(PqcSimulation.evaluate(in)).as("%s %s %s %s/%s", chain, kex, t13, leaf[0], leaf[1]).isEqualTo(orig);
+            n++;
+        }
+        assertThat(n).isEqualTo(5 * 5 * 3 * 5);
+        // kritik + büyük hello düşürülüyor: zincir düzelince RISK kalır (yol sorunu sürer), eskiden simüle edilmiyordu
+        assertThat(sim("CRITICAL", List.of("CHROME_P256_CA", "LARGE_HELLO_DROPPED"), false, "chain")).isEqualTo("RISK");
+        assertThat(sim("CRITICAL", List.of("CHROME_P256_CA", "LARGE_HELLO_DROPPED"), false, "chain_pq")).isEqualTo("RISK");
+    }
+
+    @Test
     @DisplayName("hedef zincir: yalnız etkilenen zincir temizlenir; anahtar değişimi / TLS / yaprak aynen; bilinmeyen zincir bilinmeyen kalır")
     void transformChain() {
         // kritik + PQ var + yaprak RSA → hazır

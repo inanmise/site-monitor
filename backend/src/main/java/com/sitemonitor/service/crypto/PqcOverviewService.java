@@ -66,7 +66,9 @@ public class PqcOverviewService {
     public Map<String, Object> overview(List<Long> teamIds, boolean fresh) {
         long ttl = fresh && cacheMs > 0 ? Math.min(cacheMs, FRESH_MIN_MS) : cacheMs;
         Map<String, Object> m = memo.get(TtlMemo.scopeKey(teamIds == null, teamIds), ttl, false,
-                () -> build(certService.getAllLatestForTeams(teamIds), Instant.now(), certService.renewalPlansOrNull(), true));
+                () -> build(certService.getAllLatestForTeams(teamIds), Instant.now(), certService.renewalPlansOrNull(), true),
+                // Okunamayan bölümlü (plan okunamadı) yanıt belleğe alınmaz — bir okuma hatası 30 sn herkese yansımasın.
+                v -> "unavailable".equals(v.get("renewal_plans")) ? 0L : Long.MAX_VALUE);
         return m == null ? null : new LinkedHashMap<>(m);
     }
 

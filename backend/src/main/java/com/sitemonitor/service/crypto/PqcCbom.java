@@ -78,7 +78,7 @@ public final class PqcCbom {
             String sigRef = algorithmRef(c.getSignatureAlgorithm(), signaturePrimitive(c.getSignatureAlgorithm()), shared, fresh);
             String keyAlgRef = algorithmRef(c.getPublicKeyAlgorithm(), keyPrimitive(c.getPublicKeyAlgorithm()), shared, fresh);
             String keyRef = keyRef(c.getPublicKeyAlgorithm(), c.getPublicKeySize(), keyAlgRef, shared, fresh);
-            String kexGroup = manual ? null : text(c.getPqKexGroup());
+            String kexGroup = manual ? null : text(c.pqcKexGroupValue());
             String kexRef = kexGroup == null ? null : algorithmRef(kexGroup, kexPrimitive(kexGroup), shared, fresh);
             int need = fresh.size() + 1 + (manual ? 0 : 1);
             if (components.size() + shared.size() + need > MAX_COMPONENTS) {
@@ -161,8 +161,8 @@ public final class PqcCbom {
             for (String r : c.getPqcReasons()) if (r != null && PqcReadiness.REASONS.contains(r)) rs.add(r);
             if (!rs.isEmpty()) prop(props, "sitemonitor:pqc-reasons", String.join(",", rs));
         }
-        prop(props, "sitemonitor:chrome-p256-ca", text(c.getChromeP256Ca()));
-        prop(props, "sitemonitor:chrome-p256-ca-link", text(c.getChromeP256CaLink()));
+        prop(props, "sitemonitor:chrome-p256-ca", text(c.pqcChainValue()));
+        prop(props, "sitemonitor:chrome-p256-ca-link", text(c.pqcCaLinkValue()));
         prop(props, "sitemonitor:serial-number", text(c.getSerialNumber()));
         prop(props, "sitemonitor:sha256-fingerprint", text(c.getFingerprint()));
         if (c.getTier() != null) prop(props, "sitemonitor:tier", String.valueOf(c.getTier()));
@@ -173,8 +173,8 @@ public final class PqcCbom {
     private static Map<String, Object> protocol(CertificateDto c, String ref, String endpoint, String kexRef) {
         Map<String, Object> pp = new LinkedHashMap<>();
         pp.put("type", "tls");
-        putIf(pp, "version", tlsVersion(c.getTlsVersion()));
-        String suite = text(c.getCipherSuite());
+        putIf(pp, "version", tlsVersion(c.pqcTlsVersionValue()));
+        String suite = text(c.pqcCipherSuiteValue());
         if (suite != null) pp.put("cipherSuites", List.of(Map.of("name", suite)));
         if (kexRef != null) pp.put("cryptoRefArray", List.of(kexRef));
         Map<String, Object> crypto = new LinkedHashMap<>();
@@ -187,9 +187,9 @@ public final class PqcCbom {
         m.put("cryptoProperties", crypto);
         List<Map<String, Object>> props = new ArrayList<>();
         prop(props, "sitemonitor:endpoint", endpoint);
-        Boolean t13 = c.getTls13Supported();
+        Boolean t13 = c.pqcTls13Value();
         prop(props, "sitemonitor:tls13-supported", t13 == null ? "unknown" : String.valueOf(t13));
-        prop(props, "sitemonitor:pq-key-exchange-group", text(c.getPqKexGroup()));
+        prop(props, "sitemonitor:pq-key-exchange-group", text(c.pqcKexGroupValue()));
         m.put("properties", props);
         return m;
     }

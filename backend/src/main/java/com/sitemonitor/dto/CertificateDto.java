@@ -216,7 +216,13 @@ public class CertificateDto {
     private PqcInputs pqcInputs;
 
     /** Liste satırının ham kuantum girdileri (JSON'a yazılmaz). */
-    public record PqcInputs(String chain, java.util.List<String> caSubjects, String caLink, Boolean tls13, String kexGroup) {}
+    public record PqcInputs(String chain, java.util.List<String> caSubjects, String caLink, Boolean tls13, String kexGroup,
+                            String tlsVersion, String cipherSuite) {
+        /** TLS sürümü / şifre takımı olmadan (eski çağıranlar, testler). */
+        public PqcInputs(String chain, java.util.List<String> caSubjects, String caLink, Boolean tls13, String kexGroup) {
+            this(chain, caSubjects, caLink, tls13, kexGroup, null, null);
+        }
+    }
 
     /** Chrome P-256 zincir hükmü: ayrıntı alanı, yoksa liste girdisi (null = ölçülmedi). */
     public String pqcChainValue() {
@@ -238,6 +244,16 @@ public class CertificateDto {
 
     public String pqcKexGroupValue() {
         return pqKexGroup != null ? pqKexGroup : (pqcInputs == null ? null : pqcInputs.kexGroup());
+    }
+
+    /** Anlaşılan TLS sürümü: ayrıntı alanı, yoksa liste girdisi (CBOM; 2026-12-23). */
+    public String pqcTlsVersionValue() {
+        return tlsVersion != null ? tlsVersion : (pqcInputs == null ? null : pqcInputs.tlsVersion());
+    }
+
+    /** Anlaşılan şifre takımı: ayrıntı alanı, yoksa liste girdisi (CBOM; 2026-12-23). */
+    public String pqcCipherSuiteValue() {
+        return cipherSuite != null ? cipherSuite : (pqcInputs == null ? null : pqcInputs.cipherSuite());
     }
 
     private static String blankToNullTrim(String s) {
@@ -547,7 +563,8 @@ public class CertificateDto {
         java.util.List<String> subs = subjectLines == null ? java.util.List.of()
                 : java.util.Arrays.stream(subjectLines.split("\n")).map(String::trim).filter(x -> !x.isEmpty()).toList();
         dto.pqcInputs = new PqcInputs(blankToNullTrim(c.getChromeP256Ca()), subs.isEmpty() ? null : subs,
-                blankToNullTrim(c.getChromeP256CaLink()), c.getTls13Supported(), blankToNullTrim(c.getPqKexGroup()));
+                blankToNullTrim(c.getChromeP256CaLink()), c.getTls13Supported(), blankToNullTrim(c.getPqKexGroup()),
+                blankToNullTrim(c.getTlsVersion()), blankToNullTrim(c.getCipherSuite()));
         return dto;
     }
 

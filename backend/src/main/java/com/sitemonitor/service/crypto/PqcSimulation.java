@@ -44,7 +44,13 @@ public final class PqcSimulation {
     private static final ZoneId ORG_ZONE = ZoneId.of("Europe/Istanbul");
 
     /** Kural girdileri ({@link PqcReadiness#evaluate} parametreleri). */
-    public record Inputs(String chain, String pqKex, Boolean tls13, String leafAlg, Integer leafSize, boolean manual) {}
+    public record Inputs(String chain, String pqKex, Boolean tls13, String leafAlg, Integer leafSize, boolean manual,
+                         String helloCompat) {
+        /** Büyük ClientHello bilgisi olmadan (2026-12-23 öncesi çağıranlar, testler). */
+        public Inputs(String chain, String pqKex, Boolean tls13, String leafAlg, Integer leafSize, boolean manual) {
+            this(chain, pqKex, tls13, leafAlg, leafSize, manual, null);
+        }
+    }
 
     /**
      * Seçim: {@code kind} = {@link #SEL_CA} (değer: CA adı, birebir), {@link #SEL_TEAM} ({@code teamId}; null = takımsız)
@@ -73,20 +79,23 @@ public final class PqcSimulation {
             else if (!rs.contains(PqcReadiness.R_KEX_UNMEASURED)) kex = PqKeyExchangeProbe.Result.SUPPORTED.name();
         }
         boolean leaf = rs.contains(PqcReadiness.R_LEAF_P256);
-        return new Inputs(chain, kex, tls13, leaf ? "EC" : null, leaf ? 256 : null, manual);
+        // Büyük ClientHello düşürülüyor (F4): yol sorunudur, hedeflerin hiçbiri düzeltmez — simülasyondan sonra da kalır.
+        String hello = !manual && rs.contains(PqcReadiness.R_LARGE_HELLO_DROPPED) ? PqKeyExchangeProbe.COMPAT_FAILED : null;
+        return new Inputs(chain, kex, tls13, leaf ? "EC" : null, leaf ? 256 : null, manual, hello);
     }
 
     public static PqcReadiness.Result evaluate(Inputs in) {
-        return PqcReadiness.evaluate(in.chain(), in.pqKex(), in.tls13(), in.leafAlg(), in.leafSize(), in.manual());
+        return PqcReadiness.evaluate(in.chain(), in.pqKex(), in.tls13(), in.leafAlg(), in.leafSize(), in.manual(), in.helloCompat());
     }
 
     /** Hedefe göre girdileri değiştirir: etkilenen zincir → temiz; {@code chain_pq} ağ ucunda TLS 1.3 + PQ var sayar. */
     public static Inputs transform(Inputs in, String target) {
         String chain = ChromeP256CaRule.AFFECTED.equals(in.chain()) ? ChromeP256CaRule.OK : in.chain();
         if (TARGET_CHAIN_PQ.equals(target) && !in.manual()) {
-            return new Inputs(chain, PqKeyExchangeProbe.Result.SUPPORTED.name(), Boolean.TRUE, in.leafAlg(), in.leafSize(), false);
+            return new Inputs(chain, PqKeyExchangeProbe.Result.SUPPORTED.name(), Boolean.TRUE, in.leafAlg(), in.leafSize(), false,
+                    in.helloCompat());
         }
-        return new Inputs(chain, in.pqKex(), in.tls13(), in.leafAlg(), in.leafSize(), in.manual());
+        return new Inputs(chain, in.pqKex(), in.tls13(), in.leafAlg(), in.leafSize(), in.manual(), in.helloCompat());
     }
 
     /** Satırın simülasyon sonrası seviyesi; simüle edilemezse null (önce = sonra). */

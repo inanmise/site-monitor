@@ -78,6 +78,22 @@ class PqcControllerF2Test {
     }
 
     @Test
+    @DisplayName("takım eğilimi: tüm izlemeyi gören (genel görüntüleyici, 7/24 operatörü) kapsam 'mine' iken de her takımı ve takımsız kovayı görür")
+    void teamSeriesOrgWideViewer() throws Exception {
+        // genel görüntüleyici: viewTeamIds = null (genel yönetici / AUDIT) — wantsAll false (kapsam mine)
+        mvc.perform(get("/api/pqc/series?team=8").session(session(null)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.team").value("8"));
+        mvc.perform(get("/api/pqc/series?team=none").session(session(null)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.team").value("none"));
+        // 7/24 operatörü: kendi takımı 7, izleme okuması tüm takımlar
+        MockHttpSession op = session(List.of(7L));
+        op.setAttribute(SessionScope.ATTR_NOC_OPERATOR, Boolean.TRUE);
+        mvc.perform(get("/api/pqc/series?team=8").session(op))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.team").value("8"));
+        verify(dailyService, org.mockito.Mockito.times(2)).series(eq(List.of(8L)), anyInt());
+    }
+
+    @Test
     @DisplayName("takım eğilimi: görünen takım → tek kova; görünmeyen / takımsız (kapsamlı) → 403; bozuk kimlik → 400 team")
     void teamSeries() throws Exception {
         mvc.perform(get("/api/pqc/series?team=7&days=30").session(session(List.of(7L, 9L))))

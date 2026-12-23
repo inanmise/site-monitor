@@ -113,6 +113,7 @@ class PqcOverviewServiceTest {
     void memoAndScope() {
         CertificateService cs = mock(CertificateService.class);
         when(cs.getAllLatestForTeams(any())).thenReturn(List.of());
+        when(cs.renewalPlansOrNull()).thenReturn(Map.of());
         PqcOverviewService s = new PqcOverviewService(cs);
         s.cacheMs = 60_000L;
         s.overview(null, false);
@@ -123,6 +124,23 @@ class PqcOverviewServiceTest {
         Map<String, Object> a = s.overview(null, false);
         a.put("total", 999);   // üst düzey kopya: paylaşılan bellek değişmez
         assertThat(s.overview(null, false).get("total")).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("yenileme planları okunamayan yanıt belleğe alınmaz: sonraki çağrı yeniden hesaplar, plan okununca bellek işler")
+    void unreadablePlansNotMemoised() {
+        CertificateService cs = mock(CertificateService.class);
+        when(cs.getAllLatestForTeams(any())).thenReturn(List.of());
+        when(cs.renewalPlansOrNull()).thenReturn(null);
+        PqcOverviewService s = new PqcOverviewService(cs);
+        s.cacheMs = 60_000L;
+        assertThat(s.overview(null, false).get("renewal_plans")).isEqualTo("unavailable");
+        s.overview(null, false);
+        verify(cs, times(2)).getAllLatestForTeams(null);
+        when(cs.renewalPlansOrNull()).thenReturn(Map.of());
+        assertThat(s.overview(null, false).get("renewal_plans")).isEqualTo("ok");
+        s.overview(null, false);
+        verify(cs, times(3)).getAllLatestForTeams(null);
     }
 
     @SuppressWarnings("unchecked")
