@@ -67,6 +67,8 @@ public class ReminderService {
 
     /** Liste yanıtının üst sınırı (kişisel + görünen takım hatırlatmaları). */
     public static final int MAX_LIST = 5000;
+    /** Satır kilidi bekleme sınırı (PostgreSQL {@code SET LOCAL lock_timeout}); aşılınca 503 LOCK_CONFLICT. */
+    static final long LOCK_TIMEOUT_MS = 10_000L;
     /** {@code ReminderRepository.LIST_ORDER}'ın Java ikizi: etkin önce, bitiş günü erken önce (tarihsiz sonda), en yeni kimlik. */
     static final java.util.Comparator<Reminder> LIST_ORDER = java.util.Comparator
             .comparingInt((Reminder r) -> ReminderRules.STATUS_ACTIVE.equals(r.getStatus()) ? 0 : 1)
@@ -93,6 +95,9 @@ public class ReminderService {
     private EntityManager em;
 
     private Supplier<Instant> clock = Instant::now;
+    /** Liste sınırı — testler kesme yolunu küçük sayıyla sınar (üretimde {@link #MAX_LIST}). */
+    int maxList = MAX_LIST;
+    private volatile Boolean postgres;
 
     public ReminderService(ReminderRepository reminders, ReminderListRepository lists, ReminderSubtaskRepository subtasks,
                            ReminderImageRepository images, ReminderCompletionRepository completions,
@@ -138,28 +143,53 @@ public class ReminderService {
         }
     }
 
+    /**
+     * Sahiplik izdüşümü (varlık YÜKLENMEZ): erişim kilitten ÖNCE bununla denetlenir — yetkisiz istek hiçbir satırı
+     * kilitlemez; yönetilen sürümlü varlık da olmadığı için ardından alınan satır kilidi sürüm denetimine takılmaz.
+     */
+    record Owner(String type, Long teamId, Long userId) {
+        static Owner of(Reminder r) {
+            return new Owner(r.getOwnerType(), r.getTeamId(), r.getOwnerUserId());
+        }
+
+        static Owner of(ReminderList l) {
+            return new Owner(l.getOwnerType(), l.getTeamId(), l.getOwnerUserId());
+        }
+
+        boolean personal() {
+            return ReminderRules.OWNER_USER.equals(type);
+        }
+
+        /** Görsel bayt sınırının sahip anahtarı ({@link #ownerKey}). */
+        String key() {
+            return personal() ? "U:" + userId : "T:" + teamId;
+        }
+    }
+
+    static boolean canRead(Viewer v, Owner o) {
+        if (o.personal()) return v.userId() != null && v.userId().equals(o.userId());
+        return v.readsTeam(o.teamId());
+    }
+
+    static boolean canEdit(Viewer v, Owner o) {
+        if (o.personal()) return v.canManage() && v.userId() != null && v.userId().equals(o.userId());
+        return v.writesTeam(o.teamId());
+    }
+
     boolean canRead(Viewer v, Reminder r) {
-        if (ReminderRules.OWNER_USER.equals(r.getOwnerType())) return v.userId() != null && v.userId().equals(r.getOwnerUserId());
-        return v.readsTeam(r.getTeamId());
+        return canRead(v, Owner.of(r));
     }
 
     boolean canEdit(Viewer v, Reminder r) {
-        if (ReminderRules.OWNER_USER.equals(r.getOwnerType())) {
-            return v.canManage() && v.userId() != null && v.userId().equals(r.getOwnerUserId());
-        }
-        return v.writesTeam(r.getTeamId());
+        return canEdit(v, Owner.of(r));
     }
 
     boolean canRead(Viewer v, ReminderList l) {
-        if (ReminderRules.OWNER_USER.equals(l.getOwnerType())) return v.userId() != null && v.userId().equals(l.getOwnerUserId());
-        return v.readsTeam(l.getTeamId());
+        return canRead(v, Owner.of(l));
     }
 
     boolean canEdit(Viewer v, ReminderList l) {
-        if (ReminderRules.OWNER_USER.equals(l.getOwnerType())) {
-            return v.canManage() && v.userId() != null && v.userId().equals(l.getOwnerUserId());
-        }
-        return v.writesTeam(l.getTeamId());
+        return canEdit(v, Owner.of(l));
     }
 
     private Reminder readable(Viewer v, Long id) {
@@ -170,9 +200,13 @@ public class ReminderService {
 
     private Reminder editable(Viewer v, Long id) {
         Reminder r = readable(v, id);
-        if (!canEdit(v, r)) throw new SecurityException(Msg.t("Bu hatırlatmayı değiştirme yetkiniz yok.",
-                "You don't have permission to change this reminder."));
+        if (!canEdit(v, r)) throw forbidden();
         return r;
+    }
+
+    private static SecurityException forbidden() {
+        return new SecurityException(Msg.t("Bu hatırlatmayı değiştirme yetkiniz yok.",
+                "You don't have permission to change this reminder."));
     }
 
     static NoSuchElementException notFound() {
@@ -207,8 +241,9 @@ public class ReminderService {
     public Map<String, Object> list(Viewer v) {
         // Her kaynak en çok MAX_LIST + 1 satır, LIST_ORDER sırasıyla (etkin + erken biten önce) okunur; birleşik liste aynı
         // sırayla dizilip MAX_LIST'te kesilir. Kesilen taraf tamamlanmış / en geç bitenlerdir, "truncated" doğru söyler.
+        int cap = maxList;
         List<Reminder> rows = new ArrayList<>();
-        PageRequest page = PageRequest.of(0, MAX_LIST + 1);
+        PageRequest page = PageRequest.of(0, cap + 1);
         if (v.userId() != null) rows.addAll(reminders.findPersonal(v.userId(), page));
         if (v.readTeams() == null) {
             rows.addAll(reminders.findAllTeamOwned(page));
@@ -216,8 +251,8 @@ public class ReminderService {
             for (List<Long> part : chunks(v.readTeams())) rows.addAll(reminders.findForTeams(part, page));
         }
         rows.sort(LIST_ORDER);
-        boolean truncated = rows.size() > MAX_LIST;
-        if (truncated) rows = new ArrayList<>(rows.subList(0, MAX_LIST));
+        boolean truncated = rows.size() > cap;
+        if (truncated) rows = new ArrayList<>(rows.subList(0, cap));
 
         List<ReminderList> ls = new ArrayList<>();
         if (v.userId() != null) ls.addAll(lists.findPersonal(v.userId()));
@@ -531,7 +566,7 @@ public class ReminderService {
         r.setCreatedByName(v.name());
         r.setUpdatedAt(ISO.format(now));
         r.setUpdatedByName(v.name());
-        apply(v, r, body, true, now);
+        apply(v, r, body, true, now, null);
         Reminder saved = reminders.saveAndFlush(r);
         if (body.containsKey("subtasks")) replaceSubtasks(saved, body.get("subtasks"), v.name(), now);
         return detail(v, saved);
@@ -540,7 +575,13 @@ public class ReminderService {
     /** Değişen alanlar + {@code version}. */
     @Transactional
     public Map<String, Object> update(Viewer v, Long id, Map<String, Object> body) {
-        Reminder r = editable(v, id);
+        // Kilit sırası (sınıf sonundaki "Kilit sırası"): erişim düz okumayla → liste satırı → hatırlatma satırı → alt satırlar
+        // (görsel sahip anahtarı, alt görevler). Hatırlatma satırı görseller yeniden anahtarlanmadan ÖNCE kilitlenir:
+        // eşzamanlı görsel yüklemesi ya önce biter (yeni görseli de taşınır) ya takım değişimini görüp 409 alır.
+        probe(v, id);
+        Long listTo = body.get("new_list") instanceof Map<?, ?> ? null : id(body.get("list_id"));
+        ReminderList preLocked = listTo == null ? null : lockListForAssign(v, listTo);
+        Reminder r = lockProbed(v, id);
         checkVersion(r, body.get("version"));
         if (body.containsKey("owner_type")) {
             Object o = body.get("owner_type");
@@ -550,7 +591,7 @@ public class ReminderService {
             }
         }
         Instant now = clock.get();
-        apply(v, r, body, false, now);
+        apply(v, r, body, false, now, preLocked);
         r.setUpdatedAt(ISO.format(now));
         r.setUpdatedByName(v.name());
         Reminder saved = reminders.saveAndFlush(r);
@@ -558,8 +599,11 @@ public class ReminderService {
         return detail(v, saved);
     }
 
-    /** Alanları uygular (oluşturmada yoksa varsayılan; güncellemede yalnız gönderilen anahtarlar). */
-    private void apply(Viewer v, Reminder r, Map<String, Object> body, boolean create, Instant now) {
+    /**
+     * Alanları uygular (oluşturmada yoksa varsayılan; güncellemede yalnız gönderilen anahtarlar). {@code lockedList}:
+     * güncellemenin hatırlatma satırından ÖNCE kilitlediği liste (kilit sırası); oluşturmada null — liste burada kilitlenir.
+     */
+    private void apply(Viewer v, Reminder r, Map<String, Object> body, boolean create, Instant now, ReminderList lockedList) {
         if (!create && body.containsKey("title")) r.setTitle(ReminderRules.title(body.get("title")));
         if (body.containsKey("notes")) r.setNotes(ReminderRules.notes(body.get("notes")));
         if (body.containsKey("url")) r.setUrl(ReminderRules.url(body.get("url")));
@@ -598,7 +642,10 @@ public class ReminderService {
             } else {
                 // Liste satırı KİLİTLENİR: eşzamanlı liste silmesi ya önce biter (satır yok → alan hatası) ya bu kayıt
                 // kesinleşene dek bekler (sonra "Listesiz"e düşürür) — silinmiş listeye asılı list_id kalmaz.
-                ReminderList l = lockList(lid);
+                // Güncellemede liste hatırlatmadan ÖNCE kilitlendi (lockedList); kilitlenmediyse yazanın yazamadığı bir
+                // listedir — sahibi tutmaz, alan hatası (kilit alınmaz). Oluşturmada liste burada kilitlenir.
+                ReminderList l = lockedList != null && lid.equals(lockedList.getId()) ? lockedList
+                        : create ? lockListForAssign(v, lid) : lists.findById(lid).orElse(null);
                 if (l == null || !sameOwner(l, r)) {
                     throw ReminderRules.field("list_id", "Liste bu hatırlatmanın sahibine (takım / kişi) ait değil",
                             "The list doesn't belong to this reminder's owner (team / person)");
@@ -757,7 +804,7 @@ public class ReminderService {
 
     @Transactional
     public Map<String, Object> toggleSubtask(Viewer v, Long id, Long sid, Object done) {
-        Reminder r = editable(v, id);
+        Reminder r = lock(v, id);   // hatırlatma → alt görev (tamamlamanın sırası)
         ReminderSubtask s = subtasks.findById(sid).orElse(null);
         if (s == null || !r.getId().equals(s.getReminderId())) throw notFound();
         boolean d = ReminderRules.bool(done, "done");
@@ -773,7 +820,8 @@ public class ReminderService {
 
     @Transactional
     public void delete(Viewer v, Long id) {
-        Reminder r = editable(v, id);
+        // Hatırlatma satırı alt satırlardan ÖNCE kilitlenir (tamamlamanın sırası): eşzamanlı tamamlama ile kilitlenme olmaz.
+        Reminder r = lock(v, id);
         purge(List.of(r.getId()));
     }
 
@@ -873,7 +921,7 @@ public class ReminderService {
     /** "Hâlâ geçerli mi?" — keep: teyit bugüne; remove: silinir (dönüş null). */
     @Transactional
     public Map<String, Object> validity(Viewer v, Long id, Object action) {
-        Reminder r = editable(v, id);
+        Reminder r = lock(v, id);
         String a = action instanceof String s ? s.trim().toLowerCase(Locale.ROOT) : "";
         if ("remove".equals(a)) {
             purge(List.of(r.getId()));
@@ -889,17 +937,42 @@ public class ReminderService {
     }
 
     /**
-     * Satır kilidi ÖNCE alınır (yönetilen sürümlü varlık yüklenip sonra kilitlenince Hibernate sürüm denetimi
-     * {@code OptimisticLockException} → 500 veriyordu); sonra erişim denetimi. Kilit çatışması 503 LOCK_CONFLICT, sürüm
-     * çatışması 409 — hiçbiri 500 değil.
+     * Yazılacak hatırlatma: erişim önce sahiplik izdüşümüyle (düz okuma, kilitsiz — yetkisiz istek satır kilitlemez), sonra
+     * satır kilidi (yönetilen sürümlü varlık yüklenip sonra kilitlenince Hibernate sürüm denetimi
+     * {@code OptimisticLockException} → 500 veriyordu; izdüşüm varlık yüklemez), sonra kilitli satırla yeniden denetim (bu
+     * arada silindi / taşındı). Kilit çatışması 503 LOCK_CONFLICT, sürüm çatışması 409 — hiçbiri 500 değil.
      */
     private Reminder lock(Viewer v, Long id) {
+        probe(v, id);
+        return lockProbed(v, id);
+    }
+
+    /** Erişimi {@link #probe} ile denetlenmiş hatırlatmanın satırını kilitler (sınırlı bekleme) ve erişimi yeniden denetler. */
+    private Reminder lockProbed(Viewer v, Long id) {
         if (em == null) return editable(v, id);
-        Reminder r = id == null ? null : lockRow(Reminder.class, id);
+        Reminder r = lockRow(Reminder.class, id);
         if (r == null || !canRead(v, r)) throw notFound();
-        if (!canEdit(v, r)) throw new SecurityException(Msg.t("Bu hatırlatmayı değiştirme yetkiniz yok.",
-                "You don't have permission to change this reminder."));
+        if (!canEdit(v, r)) throw forbidden();
         return r;
+    }
+
+    /** Hatırlatmanın sahipliği (düz okuma); yoksa null. */
+    private Owner ownerOf(Long id) {
+        if (id == null) return null;
+        if (em == null) return reminders.findById(id).map(Owner::of).orElse(null);
+        List<?> o = em.createQuery("SELECT r.ownerType, r.teamId, r.ownerUserId FROM Reminder r WHERE r.id = :id")
+                .setParameter("id", id).getResultList();
+        if (o.isEmpty()) return null;
+        Object[] x = (Object[]) o.get(0);
+        return new Owner((String) x[0], (Long) x[1], (Long) x[2]);
+    }
+
+    /** Yazma erişimi — kilitsiz: görünmüyorsa 404, yazamıyorsa 403. */
+    private Owner probe(Viewer v, Long id) {
+        Owner o = ownerOf(id);
+        if (o == null || !canRead(v, o)) throw notFound();
+        if (!canEdit(v, o)) throw forbidden();
+        return o;
     }
 
     private static void checkVersion(Reminder r, Object raw) {
@@ -924,11 +997,13 @@ public class ReminderService {
     @Transactional
     public Map<String, Object> uploadImage(Viewer v, Long id, byte[] data, String fileName) {
         // Sahip başına bayt sınırı kilitsiz denetlenirse iki eşzamanlı yükleme (farklı hatırlatmalar) sınırı birlikte aşar:
-        // önce SAHİP satırı (takım / kullanıcı) kilitlenir, sonra hatırlatma — kilit sırası takım taşımayla aynı (takım →
-        // hatırlatma), kilitlenme yok. Sahip bu arada değiştiyse (takım taşındı) çatışma.
-        String probeKey = lockOwnerOf(id);
-        Reminder r = lock(v, id);
-        if (probeKey != null && !probeKey.equals(ownerKey(r))) {
+        // erişim önce düz okumayla (yetkisiz istek sahip satırını kilitlemez), sonra SAHİP satırı (takım / kullanıcı), sonra
+        // hatırlatma — kilit sırası (sınıf sonundaki "Kilit sırası"), kilitlenme yok. Sahip bu arada değiştiyse (takım
+        // taşındı ya da güncelleme takımı değiştirdi) çatışma: görsel daima hatırlatmanın GÜNCEL sahibiyle kalır.
+        Owner probed = probe(v, id);
+        lockOwnerRow(probed);
+        Reminder r = lockProbed(v, id);
+        if (!probed.key().equals(ownerKey(r))) {
             throw new CodedConflictException("CONCURRENT_MODIFICATION", Msg.t(
                     "Hatırlatma bu arada başka bir takıma taşındı. Sayfayı yenileyip yeniden deneyin.",
                     "The reminder was moved to another team meanwhile. Refresh the page and try again."));
@@ -974,7 +1049,7 @@ public class ReminderService {
 
     @Transactional
     public void deleteImage(Viewer v, Long id, Long imageId) {
-        Reminder r = editable(v, id);
+        Reminder r = lock(v, id);
         if (images.deleteOne(imageId, r.getId()) == 0) throw notFound();
     }
 
@@ -993,27 +1068,12 @@ public class ReminderService {
         return images.findData(imageId);
     }
 
-    /**
-     * Hatırlatmanın sahip satırını ({@code teams} ya da {@code app_users}) {@code FOR UPDATE} ile kilitler — varlık yüklemeden,
-     * dar okuma. Dönüş: kilitlenen sahibin anahtarı ({@link #ownerKey}); hatırlatma yoksa / bağlam yoksa null (çağıran
-     * {@link #lock} ile 404 verir).
-     */
-    private String lockOwnerOf(Long id) {
-        if (em == null || id == null) return null;
-        List<?> o = em.createQuery("SELECT r.ownerType, r.teamId, r.ownerUserId FROM Reminder r WHERE r.id = :id")
-                .setParameter("id", id).getResultList();
-        if (o.isEmpty()) return null;
-        Object[] x = (Object[]) o.get(0);
-        boolean personal = ReminderRules.OWNER_USER.equals(x[0]);
-        Long ownerId = (Long) (personal ? x[2] : x[1]);
-        if (ownerId == null) return null;
-        try {
-            em.createNativeQuery(personal ? "SELECT id FROM app_users WHERE id = ? FOR UPDATE"
-                    : "SELECT id FROM teams WHERE id = ? FOR UPDATE").setParameter(1, ownerId).getResultList();
-        } catch (jakarta.persistence.PersistenceException e) {
-            throw lockFailure(e, Reminder.class, id);
-        }
-        return (personal ? "U:" : "T:") + ownerId;
+    /** Sahip satırını ({@code teams} ya da {@code app_users}) {@code FOR UPDATE} ile kilitler — varlık yüklemeden. */
+    private void lockOwnerRow(Owner o) {
+        Long ownerId = o.personal() ? o.userId() : o.teamId();
+        if (em == null || ownerId == null) return;
+        lockIds(o.personal() ? "SELECT id FROM app_users WHERE id = ? FOR UPDATE" : "SELECT id FROM teams WHERE id = ? FOR UPDATE",
+                ownerId);
     }
 
     static String ownerKey(Reminder r) {
@@ -1075,9 +1135,12 @@ public class ReminderService {
      */
     @Transactional
     public int deleteList(Viewer v, Long id) {
-        ReminderList l = id == null ? null : lockList(id);
-        if (l == null || !canRead(v, l)) throw new NoSuchElementException(Msg.t("Liste bulunamadı.", "The list wasn't found."));
-        if (!canEdit(v, l)) throw new SecurityException(Msg.t("Bu listeyi değiştirme yetkiniz yok.", "You can't change this list."));
+        listProbe(v, id);                 // erişim düz okumayla: yetkisiz istek satır kilitlemez
+        ReminderList l = lockList(id);
+        if (l == null || !canRead(v, l)) throw listNotFound();
+        if (!canEdit(v, l)) throw listForbidden();
+        // Kilit sırası: liste → listedeki hatırlatmalar (kimlik sırasıyla) — toplu UPDATE satırları tarama sırasıyla kilitler.
+        lockIds("SELECT id FROM reminders WHERE list_id = ? ORDER BY id FOR UPDATE", l.getId());
         int moved = reminders.clearList(l.getId());
         lists.delete(l);
         lists.flush();
@@ -1091,20 +1154,129 @@ public class ReminderService {
         return lockRow(ReminderList.class, listId);
     }
 
+    /** Liste yazma erişimi — kilitsiz izdüşüm: görünmüyorsa 404, yazamıyorsa 403. */
+    private void listProbe(Viewer v, Long id) {
+        Owner o = listOwnerOf(id);
+        if (o == null || !canRead(v, o)) throw listNotFound();
+        if (!canEdit(v, o)) throw listForbidden();
+    }
+
+    /** Listenin sahipliği (düz okuma, varlık yüklenmez); yoksa null. */
+    private Owner listOwnerOf(Long id) {
+        if (id == null) return null;
+        if (em == null) return lists.findById(id).map(Owner::of).orElse(null);
+        List<?> x = em.createQuery("SELECT l.ownerType, l.teamId, l.ownerUserId FROM ReminderList l WHERE l.id = :id")
+                .setParameter("id", id).getResultList();
+        if (x.isEmpty()) return null;
+        Object[] a = (Object[]) x.get(0);
+        return new Owner((String) a[0], (Long) a[1], (Long) a[2]);
+    }
+
     /**
-     * Satırı {@code SELECT … FOR UPDATE} ile okur ve tazeler; yoksa null. JPA kilit istisnaları istemciye 500 olarak
-     * gitmesin: kilit bekleme zaman aşımı / kilitlenme → {@code PessimisticLockingFailureException} (503 LOCK_CONFLICT),
-     * sürüm çatışması → {@code OptimisticLockingFailureException} (409 CONCURRENT_MODIFICATION).
+     * Hatırlatmanın atanacağı liste: yazan bu listeyi YAZABİLİYORSA satırı kilitlenir (eşzamanlı liste silmesi ya önce biter
+     * ya bu kayıt kesinleşene dek bekler); yazamıyorsa kilit alınmaz, null (çağıran alan hatası verir — listenin sahibi
+     * hatırlatmanınkini tutmaz).
+     */
+    private ReminderList lockListForAssign(Viewer v, Long listId) {
+        Owner o = listOwnerOf(listId);
+        if (o == null || !canEdit(v, o)) return null;
+        return lockList(listId);
+    }
+
+    private static NoSuchElementException listNotFound() {
+        return new NoSuchElementException(Msg.t("Liste bulunamadı.", "The list wasn't found."));
+    }
+
+    private static SecurityException listForbidden() {
+        return new SecurityException(Msg.t("Bu listeyi değiştirme yetkiniz yok.", "You can't change this list."));
+    }
+
+    /*
+     * ── Kilit sırası (TEK sıra — her çok-kilitli yol buna uyar) ─────────────────────────────────────────────────────────
+     *   1. sahip satırları      : teams / app_users          (TeamAdminService takım taşımada takım satırlarını önce kilitler;
+     *                                                          görsel yükleme sahip satırını)
+     *   2. liste satırları      : reminder_lists  (kimlik sırasıyla)
+     *   3. hatırlatma satırları : reminders       (kimlik sırasıyla)
+     *   4. alt satırlar         : reminder_subtasks / reminder_images / reminder_completions / reminder_notices
+     * Bir yol bu basamaklardan yalnız bir kısmını alabilir ama SIRAYI bozamaz (ör. güncelleme: liste → hatırlatma → görsel;
+     * silme: hatırlatma → alt satırlar; liste silme: liste → listedeki hatırlatmalar; takım taşıma / takım silme / kullanıcı
+     * silme: listeler → hatırlatmalar → alt satırlar). Toplu UPDATE / DELETE satırları tarama sırasıyla kilitlediği için
+     * birden çok satır önce {@link #lockIds} ile kimlik sırasıyla kilitlenir. Erişim kilitten ÖNCE düz okumayla denetlenir
+     * ({@link #probe} / {@link #listProbe}); her bekleme {@link #LOCK_TIMEOUT_MS} ile sınırlı ({@link #bounded}).
+     */
+
+    /**
+     * Satırı {@code SELECT … FOR UPDATE} ile okur ve tazeler (sınırlı bekleme); yoksa null. JPA kilit istisnaları istemciye
+     * 500 olarak gitmesin: kilit bekleme zaman aşımı / kilitlenme → {@code PessimisticLockingFailureException} (503
+     * LOCK_CONFLICT), sürüm çatışması → {@code OptimisticLockingFailureException} (409 CONCURRENT_MODIFICATION).
      */
     private <T> T lockRow(Class<T> type, Long id) {
+        return bounded(() -> {
+            try {
+                T row = em.find(type, id, LockModeType.PESSIMISTIC_WRITE);
+                if (row != null) em.refresh(row);
+                return row;
+            } catch (jakarta.persistence.EntityNotFoundException e) {
+                return null;
+            } catch (jakarta.persistence.PersistenceException e) {
+                throw lockFailure(e, type, id);
+            }
+        });
+    }
+
+    /**
+     * Sorgunun döndürdüğü satırları kilitler (sınırlı bekleme) ve kimliklerini döndürür; sorgu {@code ORDER BY id FOR
+     * UPDATE} ile yazılır — kimlik sırasıyla kilit (bkz. "Kilit sırası").
+     */
+    private List<Long> lockIds(String sql, Object... params) {
+        if (em == null) return List.of();
+        return bounded(() -> {
+            jakarta.persistence.Query q = em.createNativeQuery(sql);
+            for (int i = 0; i < params.length; i++) q.setParameter(i + 1, params[i]);
+            try {
+                List<Long> out = new ArrayList<>();
+                for (Object o : q.getResultList()) if (o instanceof Number n) out.add(n.longValue());
+                return out;
+            } catch (jakarta.persistence.PersistenceException e) {
+                throw lockFailure(e, Reminder.class, null);
+            }
+        });
+    }
+
+    /**
+     * Kilit bekleme sınırı: PostgreSQL'de etkin işlem içinde {@code SET LOCAL lock_timeout} {@link #LOCK_TIMEOUT_MS} (55P03
+     * → 503 LOCK_CONFLICT; Hibernate PostgreSQL lehçesi sorgu ipucundaki pozitif kilit süresini yok sayar), adım bitince
+     * önceki değer geri yüklenir (çağıranın işleminin kalanı — ör. takım taşıma — etkilenmez). H2 / işlem yokken olduğu gibi.
+     */
+    <T> T bounded(Supplier<T> step) {
+        if (em == null || !org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()
+                || !isPostgres()) {
+            return step.get();
+        }
+        String prev;
         try {
-            T row = em.find(type, id, LockModeType.PESSIMISTIC_WRITE);
-            if (row != null) em.refresh(row);
-            return row;
-        } catch (jakarta.persistence.EntityNotFoundException e) {
-            return null;
+            prev = String.valueOf(em.createNativeQuery("SELECT current_setting('lock_timeout')").getSingleResult());
+            em.createNativeQuery("SET LOCAL lock_timeout = '" + LOCK_TIMEOUT_MS + "ms'").executeUpdate();
         } catch (jakarta.persistence.PersistenceException e) {
-            throw lockFailure(e, type, id);
+            throw lockFailure(e, Reminder.class, null);
+        }
+        T out = step.get();
+        // Başarısız adımda geri yükleme yok: 55P03 işlemi zaten bozar (geri alınır).
+        em.createNativeQuery("SELECT set_config('lock_timeout', ?, true)").setParameter(1, prev).getSingleResult();
+        return out;
+    }
+
+    private boolean isPostgres() {
+        Boolean p = postgres;
+        if (p != null) return p;
+        try {
+            String product = em.unwrap(org.hibernate.Session.class)
+                    .doReturningWork(c -> c.getMetaData().getDatabaseProductName());
+            p = product != null && product.toLowerCase(Locale.ROOT).contains("postgres");
+            postgres = p;
+            return p;
+        } catch (RuntimeException e) {
+            return false;
         }
     }
 
@@ -1132,8 +1304,8 @@ public class ReminderService {
 
     private ReminderList editableList(Viewer v, Long id) {
         ReminderList l = id == null ? null : lists.findById(id).orElse(null);
-        if (l == null || !canRead(v, l)) throw new NoSuchElementException(Msg.t("Liste bulunamadı.", "The list wasn't found."));
-        if (!canEdit(v, l)) throw new SecurityException(Msg.t("Bu listeyi değiştirme yetkiniz yok.", "You can't change this list."));
+        if (l == null || !canRead(v, l)) throw listNotFound();
+        if (!canEdit(v, l)) throw listForbidden();
         return l;
     }
 
@@ -1198,6 +1370,11 @@ public class ReminderService {
     /** Takım taşıma: hatırlatmalar + listeler hedef takıma; aynı ada sahip liste varsa yine taşınır (adın sonuna takım). */
     @Transactional
     public Map<String, Object> moveTeam(Long from, Long to) {
+        // Kilit sırası: çağıran (TeamAdminService) takım satırlarını kilitledi → iki takımın listeleri → taşınan
+        // hatırlatmalar (kimlik sırasıyla) → görseller. Liste silme / listeye atama (liste → hatırlatma) ile ters sıra yok.
+        lockIds("SELECT id FROM reminder_lists WHERE owner_type = 'TEAM' AND (team_id = ? OR team_id = ?) ORDER BY id FOR UPDATE",
+                from, to);
+        lockIds("SELECT id FROM reminders WHERE owner_type = 'TEAM' AND team_id = ? ORDER BY id FOR UPDATE", from);
         List<Long> ids = reminders.idsOfTeam(from);
         int moved = reminders.moveTeam(from, to);
         if (!ids.isEmpty()) for (List<Long> part : chunks(ids)) images.setOwnerKey(part, "T:" + to);
@@ -1232,6 +1409,9 @@ public class ReminderService {
     public void deleteForTeam(Long teamId) {
         if (teamId == null) return;
         afterCommitOwn(() -> {
+            // Kilit sırası: listeler → hatırlatmalar (kimlik sırasıyla) → alt satırlar.
+            lockIds("SELECT id FROM reminder_lists WHERE owner_type = 'TEAM' AND team_id = ? ORDER BY id FOR UPDATE", teamId);
+            lockIds("SELECT id FROM reminders WHERE owner_type = 'TEAM' AND team_id = ? ORDER BY id FOR UPDATE", teamId);
             purge(reminders.idsOfTeam(teamId));
             lists.deleteForTeam(teamId);
         }, "Hatırlatmalar takımla silinemedi (takım " + teamId + ") — yetim saklama kuralı temizler");
@@ -1241,6 +1421,10 @@ public class ReminderService {
     public void deleteUser(Long userId) {
         if (userId == null) return;
         afterCommitOwn(() -> {
+            // Kilit sırası: kişisel listeler → kişisel + sorumlu olduğu hatırlatmalar (kimlik sırasıyla) → alt satırlar.
+            lockIds("SELECT id FROM reminder_lists WHERE owner_type = 'USER' AND owner_user_id = ? ORDER BY id FOR UPDATE", userId);
+            lockIds("SELECT id FROM reminders WHERE (owner_type = 'USER' AND owner_user_id = ?) OR responsible_user_id = ?"
+                    + " ORDER BY id FOR UPDATE", userId, userId);
             purge(reminders.idsOfPersonal(userId));
             lists.deleteForUser(userId);
             reminders.clearResponsible(userId);

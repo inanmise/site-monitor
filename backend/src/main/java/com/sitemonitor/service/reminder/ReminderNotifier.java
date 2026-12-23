@@ -79,6 +79,8 @@ public class ReminderNotifier {
     static final String SKIPPED_NOT_OPEN = "SKIPPED: hatırlatma artık açık değil";
     static final String SKIPPED_STALE_TARGET = "SKIPPED: hedef değişti — eski döneme ait bildirim gönderilmedi";
     static final String SKIPPED_STALE_VALIDITY = "SKIPPED: geçerlilik zaten teyit edildi — eski soru gönderilmedi";
+    static final String SKIPPED_PRE_SUPERSEDED = "SKIPPED: hedef anı geldi — ön uyarının yerini hedef bildirimi aldı";
+    static final String SKIPPED_DUE_SUPERSEDED = "SKIPPED: hedef günü geçti — hedef bildiriminin yerini gecikme bildirimi aldı";
 
     private final ReminderRepository reminders;
     private final ReminderNoticeRepository notices;
@@ -478,8 +480,10 @@ public class ReminderNotifier {
 
     /**
      * Talep eski bir döneme mi ait: hedef bildirimlerinde başvurunun hedefi hatırlatmanın BUGÜNKÜ hedefinden farklıysa
-     * (tamamlanıp sonraki döneme geçti, tarihi / saati değişti) ya da gün sayısı türüyle çelişiyorsa (ön uyarıda kalan gün
-     * ≤ 0, gecikmede ≥ 0); geçerlilik sorusunda çapa değiştiyse (teyit edildi). Dönüş: iz metni ya da null (geçerli).
+     * (tamamlanıp sonraki döneme geçti, tarihi / saati değişti → {@link #SKIPPED_STALE_TARGET}); ön uyarı hedef ANI geldikten
+     * sonra ({@link #SKIPPED_PRE_SUPERSEDED}), gecikme hedef anından önce ({@link #SKIPPED_STALE_TARGET}), hedef bildirimi
+     * hedef GÜNÜ geçtikten sonra ({@link #SKIPPED_DUE_SUPERSEDED}); geçerlilik sorusunda çapa değiştiyse (teyit edildi).
+     * Dönüş: iz metni ya da null (geçerli).
      */
     static String staleReason(ReminderNotice row, Reminder r, LocalDate due, LocalTime st, Instant now) {
         String kind = row.getKind();
@@ -494,13 +498,21 @@ public class ReminderNotifier {
         }
         String target = ReminderRules.targetKey(due, r.getDueTime(), st);
         if (target == null || !target.equals(ReminderRules.refTarget(row.getRefKey()))) return SKIPPED_STALE_TARGET;
-        long daysLeft = ChronoUnit.DAYS.between(ReminderRules.today(now), due);
-        if (ReminderRules.KIND_PRE.equals(kind) && daysLeft <= 0) return SKIPPED_STALE_TARGET;
-        if (ReminderRules.KIND_OVERDUE.equals(kind) && daysLeft >= 0) return SKIPPED_STALE_TARGET;
+        Instant dueAt = ReminderRules.dueMoment(due, r.getDueTime(), st);
+        // Ön uyarı / gecikme hedef ANINA göre (takvim gününe göre değil): 23:30'luk hatırlatmanın 1 günlük ön uyarısı gece
+        // yarısından sonra (sistem bakımı bitti, yeniden deneme) hâlâ geçerli; hedef anı geldiyse yerini hedef bildirimi aldı.
+        if (ReminderRules.KIND_PRE.equals(kind) && !now.isBefore(dueAt)) return SKIPPED_PRE_SUPERSEDED;
+        if (ReminderRules.KIND_OVERDUE.equals(kind) && now.isBefore(dueAt)) return SKIPPED_STALE_TARGET;
+        // Hedef bildirimi yalnız hedef GÜNÜNDE: ertesi güne kalan bir deneme geçmiş günün "zamanı geldi" postasını atmaz,
+        // o günün gecikme bildirimi (ReminderRules.mainDue) yerini alır.
+        if (ReminderRules.KIND_DUE.equals(kind) && ReminderRules.today(now).isAfter(due)) return SKIPPED_DUE_SUPERSEDED;
         return null;
     }
 
-    /** Talep satırının {@code cycle_target}'ı: başvurudaki hedefin GÜNÜ (sütun 10 karakter); geçerlilikte çapa günü. */
+    /**
+     * Talep satırının {@code cycle_target}'ı: başvurudaki hedefin GÜNÜ (sütun 10 karakter); geçerlilikte çapa günü. Yalnız
+     * bilgi amaçlı yazılır; eskimiş talep kararı {@link #staleReason} ile başvurudan verilir.
+     */
     static String cycleOf(String ref) {
         String t = ref != null && ref.startsWith("val:") ? ref.substring(4) : ReminderRules.refTarget(ref);
         if (t == null) return null;

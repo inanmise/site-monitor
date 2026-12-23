@@ -79,6 +79,48 @@ class ReminderRulesTest {
     }
 
     @Test
+    void catchUpSendsOneNoticeOnTheFloorsDay() {
+        // 2026-12-17 inceleme: geçmiş tarihli hatırlatma bugün 08:00'de oluşturuldu, gönderim saati 09:00. Eski kural 08:00'de
+        // geçmiş günün bildirimini (DUE ya da over:k), 09:00'da bugününkini (over:k+1) gönderiyordu — aynı gün iki bildirim.
+        // Şimdi bugünün anı gelene dek hiçbir şey; bugünün anında TEK bildirim, gün sayısı takvim günü.
+        Instant created = ist("2027-03-05T08:00");
+        LocalDate yesterday = LocalDate.of(2027, 3, 4);
+        assertThat(ReminderRules.mainDue(yesterday, null, NINE, List.of(), created, created)).isNull();
+        ReminderRules.Moment y = ReminderRules.mainDue(yesterday, null, NINE, List.of(), created, ist("2027-03-05T09:00"));
+        assertThat(y.kind()).isEqualTo("OVERDUE");
+        assertThat(y.ref()).isEqualTo("over:2027-03-04:1");
+        assertThat(y.at()).isEqualTo(ist("2027-03-05T09:00"));
+
+        LocalDate fiveAgo = LocalDate.of(2027, 2, 28);
+        assertThat(ReminderRules.mainDue(fiveAgo, null, NINE, List.of(7), created, created)).isNull();
+        assertThat(ReminderRules.mainDue(fiveAgo, null, NINE, List.of(7), created, ist("2027-03-05T08:59"))).isNull();
+        ReminderRules.Moment f = ReminderRules.mainDue(fiveAgo, null, NINE, List.of(7), created, ist("2027-03-05T09:00"));
+        assertThat(f.ref()).isEqualTo("over:2027-02-28:5");
+
+        // saatli: hedef 14:00, 10:00'da oluşturuldu → 14:00'e dek yok, 14:00'te over:5 (taban bugünün anından önce)
+        Instant at10 = ist("2027-03-06T10:00");
+        LocalDate due = LocalDate.of(2027, 3, 1);
+        assertThat(ReminderRules.mainDue(due, "14:00", NINE, List.of(), at10, at10)).isNull();
+        ReminderRules.Moment t = ReminderRules.mainDue(due, "14:00", NINE, List.of(), at10, ist("2027-03-06T14:00"));
+        assertThat(t.ref()).isEqualTo("over:2027-03-01T14:00:5");
+        assertThat(t.at()).isEqualTo(ist("2027-03-06T14:00"));
+    }
+
+    @Test
+    void dueOnlyOnTheTargetDayAndCalendarDayCount() {
+        // 23:30'luk hedef: ertesi gün 00:30'da (bugünün 23:30'u gelmedi) geçmiş günün DUE'su dönmez; gün sayısı takvim günü
+        LocalDate due = LocalDate.of(2027, 3, 1);
+        assertThat(ReminderRules.mainDue(due, "23:30", NINE, List.of(), null, ist("2027-03-01T23:30")).kind()).isEqualTo("DUE");
+        assertThat(ReminderRules.mainDue(due, "23:30", NINE, List.of(), null, ist("2027-03-02T00:30"))).isNull();
+        ReminderRules.Moment o = ReminderRules.mainDue(due, "23:30", NINE, List.of(), null, ist("2027-03-02T23:45"));
+        assertThat(o.ref()).isEqualTo("over:2027-03-01T23:30:1");
+        // kesintiden dönüş: aynı saat aralığında bir önceki günün anı bugün gönderilmez, bugünün anında tek bildirim
+        assertThat(ReminderRules.mainDue(due, "23:30", NINE, List.of(), null, ist("2027-03-05T12:00"))).isNull();
+        assertThat(ReminderRules.mainDue(due, "23:30", NINE, List.of(), null, ist("2027-03-05T23:31")).ref())
+                .isEqualTo("over:2027-03-01T23:30:4");
+    }
+
+    @Test
     void dueMomentAndScheduledFloor() {
         LocalDate due = LocalDate.of(2027, 3, 1);
         ReminderRules.Moment m = ReminderRules.mainDue(due, null, NINE, List.of(), null, ist("2027-03-01T09:00"));

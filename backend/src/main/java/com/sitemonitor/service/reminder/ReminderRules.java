@@ -440,10 +440,16 @@ public final class ReminderRules {
     /**
      * Ana zincir: şimdiye kadar düşmüş anların EN SONU; yoksa null. Ön uyarı L gün önce aynı saatte, hedef anı ({@code DUE}),
      * sonra her gün aynı saatte {@code OVERDUE}. Başvuru bitiş anını içerir — tarih ya da saat değişince yeni zincir başlar.
-     * Ön uyarı yalnız {@code ≥ scheduledAt} ise düşer. Hedef anı GEÇMİŞ bir hatırlatma (geçmiş tarihle oluşturuldu, yeniden
-     * açıldı ya da saati geçmiş bir ana alındı) için en son düşmüş DUE / OVERDUE anı tabanda BİR kez gönderilir (anı = taban) —
-     * ilk bildirim ertesi güne kalmaz; yalnız tek (en son) an seçildiği için sel olmaz, tekil talep + {@code notified_main}
-     * tekrarı keser.
+     * Ön uyarı yalnız {@code ≥ scheduledAt} ise düşer.
+     *
+     * <p>Hedef anı geçtikten sonra İSTANBUL TAKVİM GÜNÜ başına en çok BİR ana bildirim: gün sayısı {@code k} takvim günüdür
+     * (hedef günü 0 = {@code DUE}, sonraki günler {@code OVERDUE over:<hedef>:<k>}) — başvuru ile e-postadaki "N gündür
+     * gecikiyor" aynı sayıyı söyler. Bugünün anı ({@code hedef saati}) henüz gelmediyse önceki günün anı BUGÜN gönderilmez
+     * (null): geçmiş tarihle oluşturulan / yeniden açılan / tarihi geçmişe alınan ya da kesintiden dönen bir hatırlatma
+     * bugün saat 08:00'de geçmiş bir günün bildirimini, 09:00'da da bugünün bildirimini almaz — tek bildirim bugünün anında
+     * gider. {@code DUE} yalnız hedef GÜNÜNDE döner. Bugünün anı geçtiyse ve taban ondan sonraysa (ör. 10:00'da oluşturuldu,
+     * hedef saati 09:00) an tabana çekilir: ilk bildirim ertesi güne kalmaz; tek (en son) an seçildiği için sel olmaz, tekil
+     * talep + {@code notified_main} tekrarı keser.
      */
     public static Moment mainDue(LocalDate date, String time, LocalTime fallback, List<Integer> leads, Instant scheduledAt,
                                  Instant now) {
@@ -461,10 +467,16 @@ public final class ReminderRules {
             }
             return best;
         }
-        long k = ChronoUnit.DAYS.between(m, now.atZone(ZONE));
-        if (k > MAX_OVERDUE_DAYS) k = MAX_OVERDUE_DAYS;
-        Instant at = m.plusDays(k).toInstant();
-        if (at.isBefore(floor)) at = floor;   // geçmiş hedef: en son an tabanda bir kez (yukarıdaki açıklama)
+        long k = ChronoUnit.DAYS.between(date, today(now));   // takvim günü (İstanbul): başvuru ile e-posta metni aynı sayı
+        Instant at;
+        if (k > MAX_OVERDUE_DAYS) {
+            k = MAX_OVERDUE_DAYS;
+            at = m.plusDays(k).toInstant();
+        } else {
+            at = m.plusDays(k).toInstant();                    // bugünün anı (k = 0: hedef anı)
+            if (now.isBefore(at)) return null;                 // bugünün anı gelmedi: önceki günün anı bugün gönderilmez
+        }
+        if (at.isBefore(floor)) at = floor;   // bugünün anı tabandan önce: en son an tabanda bir kez (yukarıdaki açıklama)
         return k == 0 ? new Moment(KIND_DUE, "due:" + key, at) : new Moment(KIND_OVERDUE, "over:" + key + ":" + k, at);
     }
 
