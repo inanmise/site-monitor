@@ -433,3 +433,81 @@ describe('kırpma penceresi — canlı kip', () => {
     expect(screen.getByRole('button', { name: /Dondur/ })).toBeDisabled()
   })
 })
+
+// KAYNAK SEÇİCİ (2026-12-24, çoklu paylaşım): birden çok canlı paylaşım varsa (ya da karenin paylaşımı kapandıysa ve
+// başka biri açıksa) pencerede "Kaynak" seçicisi; seçim çağırana `onSwitchShare(kimlik)` ile gider. Alt + 1–3 aynı işi
+// görür (sahne odaktayken). `shares` verilmeyen eski çağrıda seçici yoktur.
+describe('kırpma penceresi — kaynak seçici', () => {
+  const SHARES = [
+    { id: 11, index: 1, label: 'Qlik Sense — Kanal Raporu (Eylül)', surface: 'browser', active: false },
+    { id: 12, index: 2, label: 'Grafana — Ödeme Paneli (Üretim, Kanal Operasyon Ekibi / Gece Nöbeti)', surface: 'window', active: true },
+  ]
+  const source = () => document.querySelector('[data-slot="te-cap-source"]')
+  const optFor = (id) => source().querySelector(`[data-slot="te-cap-source-option"][data-share="${id}"]`).closest('button')
+
+  it('eski çağrıda (shares yok) ve tek paylaşımda seçici yoktur', async () => {
+    const onSwitchShare = vi.fn()
+    const { view } = setup()
+    await screen.findByRole('dialog')
+    expect(source()).toBeNull()
+    view.unmount()
+    setup({ shares: [SHARES[0]], shareId: 11, onSwitchShare })
+    await screen.findByRole('dialog')
+    expect(source()).toBeNull()
+  })
+
+  it('iki paylaşımda seçici: sıra, ad (sarar) ve yüzey türü; karenin paylaşımı basılı; başkası seçilince onSwitchShare', async () => {
+    const onSwitchShare = vi.fn()
+    setup({ shares: SHARES, shareId: 12, onSwitchShare })
+    await screen.findByRole('dialog')
+    expect(source()).not.toBeNull()
+    expect(screen.getByRole('group', { name: 'Görüntünün alınacağı paylaşım' })).toBeInTheDocument()
+    expect(optFor(12)).toHaveAttribute('aria-pressed', 'true')
+    expect(optFor(11)).toHaveAttribute('aria-pressed', 'false')
+    expect(optFor(11)).toHaveAccessibleName('Qlik Sense — Kanal Raporu (Eylül) (Tarayıcı sekmesi)')
+    expect(optFor(12).textContent).toContain('2.')
+    // Uzun ad kesilmez: düğme satır kırar
+    expect(optFor(12).className).toContain('whitespace-normal')
+    expect(optFor(12).className).not.toMatch(/\btruncate\b/)
+    expect(source().querySelector('[data-slot="te-cap-source-hint"]')).toHaveTextContent('Alt + 1–2')
+    fireEvent.click(optFor(11))
+    expect(onSwitchShare).toHaveBeenCalledWith(11)
+    // Basılı olana yeniden basmak bir şey yapmaz
+    fireEvent.click(optFor(12))
+    expect(onSwitchShare).toHaveBeenCalledTimes(1)
+  })
+
+  it('Alt + rakam (sahne odaktayken) o sıradaki paylaşımı seçer; olmayan sıra ve kendi sırası hiçbir şey yapmaz', async () => {
+    const onSwitchShare = vi.fn()
+    const { stage } = setup({ shares: SHARES, shareId: 12, onSwitchShare })
+    await screen.findByRole('dialog')
+    fireEvent.keyDown(stage(), { key: '¡', code: 'Digit1', altKey: true })   // macOS Option + 1 başka karakter üretir
+    expect(onSwitchShare).toHaveBeenCalledWith(11)
+    fireEvent.keyDown(stage(), { key: '2', code: 'Digit2', altKey: true })
+    fireEvent.keyDown(stage(), { key: '3', code: 'Digit3', altKey: true })
+    expect(onSwitchShare).toHaveBeenCalledTimes(1)
+    // Seçim kıpırdamadı (rakam ok tuşu değildir)
+    expect(stage()).toHaveAttribute('data-rect', '0,0,1600,900')
+  })
+
+  it('değişim sürerken ya da meşgulken seçenekler kapalı, "alınıyor" söylenir; Alt + rakam da çalışmaz', async () => {
+    const onSwitchShare = vi.fn()
+    const { stage } = setup({ shares: SHARES, shareId: 12, onSwitchShare, switching: true })
+    await screen.findByRole('dialog')
+    expect(source()).toHaveAttribute('data-busy', 'true')
+    expect(source().querySelector('[data-slot="te-cap-source-busy"]')).not.toBeNull()
+    expect(optFor(11)).toBeDisabled()
+    fireEvent.keyDown(stage(), { key: '1', code: 'Digit1', altKey: true })
+    expect(onSwitchShare).not.toHaveBeenCalled()
+  })
+
+  it('karenin paylaşımı kapandıysa kalan tek paylaşım sunulur (hiçbiri basılı değil)', async () => {
+    const onSwitchShare = vi.fn()
+    setup({ shares: [SHARES[0]], shareId: 12, onSwitchShare })
+    await screen.findByRole('dialog')
+    expect(source()).not.toBeNull()
+    expect(optFor(11)).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(optFor(11))
+    expect(onSwitchShare).toHaveBeenCalledWith(11)
+  })
+})

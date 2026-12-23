@@ -176,7 +176,7 @@ export default function RoutineImagesPanelPage({ teamId, day = null }) {
           </div>
         </header>
         <main className="flex flex-col gap-4 p-4" data-slot="or-panel-body">
-          <CaptureSessionChip className="sticky top-2 z-10 bg-background shadow-sm" />
+          <CaptureSessionChip inPanel className="top-2" />
           <CaptureStopNotice />
           {state.error && (
             <AlertBanner tone="danger" title={t('or.cap.panelReloadFailed')} details={state.res}
