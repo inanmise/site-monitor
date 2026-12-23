@@ -128,6 +128,61 @@ public class PqcDailyService {
         return frozen;
     }
 
+    /** Takım puanı eğilimi (paket H): en çok bu kadar takım (sayfanın takım kartındaki ilk sıradakiler). */
+    public static final int TEAM_SCORE_LIMIT = 8;
+    /** Takım puanı eğiliminin izinli gün sayıları. */
+    public static final List<Integer> TEAM_SCORE_DAYS = List.of(30, 90);
+    static final String SQL_TEAM_SCORES_PREFIX = "SELECT snap_day, team_key, critical_count, risk_count, partial_count, "
+            + "ready_count, unknown_count FROM pqc_daily WHERE snap_day >= ? AND team_key IN (";
+
+    /**
+     * Takım hazırlık puanı eğilimi (2026-12-24, paket H): seçilen takım kovalarının ({@code keys} ≤
+     * {@value #TEAM_SCORE_LIMIT}; takımsız {@link #TEAMLESS_KEY}) son {@code days} günü — SABİT 3 sorgu (takım satırları,
+     * görüntü günleri, ilk görüntü günü). Dönüş: {@code series} = kova → [{day, score}]; görüntünün yazıldığı ama takım
+     * satırı olmayan gün o takımın o gün sertifikası yoktu → {@code score: null} (grafikte boşluk, asla 0); görüntü hiç
+     * yazılmamış gün listede yok. Okuma hatası FIRLAR (çağıran "okunamadı" der).
+     */
+    public Map<String, Object> teamScoreSeries(List<Long> keys, int days) {
+        int d = TEAM_SCORE_DAYS.contains(days) ? days : TEAM_SCORE_DAYS.get(0);
+        String from = LocalDate.now(IST).minusDays(d - 1L).toString();
+        List<Long> ks = keys == null ? List.of() : keys.stream().filter(java.util.Objects::nonNull).distinct()
+                .limit(TEAM_SCORE_LIMIT).toList();
+        Map<Long, Map<String, Integer>> byKey = new LinkedHashMap<>();
+        for (Long k : ks) byKey.put(k, new TreeMap<>());
+        if (!ks.isEmpty()) {
+            String sql = SQL_TEAM_SCORES_PREFIX + String.join(", ", java.util.Collections.nCopies(ks.size(), "?")) + ")";
+            Object[] args = new Object[ks.size() + 1];
+            args[0] = from;
+            for (int i = 0; i < ks.size(); i++) args[i + 1] = ks.get(i);
+            jdbc.query(sql, rs -> {
+                Map<String, Integer> m = byKey.get(rs.getLong(2));
+                if (m != null) m.put(rs.getString(1), PqcTeamScore.of(rs.getInt(3), rs.getInt(4), rs.getInt(5),
+                        rs.getInt(6), rs.getInt(7)).score());
+            }, args);
+        }
+        java.util.TreeSet<String> snapDays = new java.util.TreeSet<>();
+        jdbc.query(SQL_ORG_DAYS, rs -> { snapDays.add(rs.getString(1)); }, from);
+        Map<Long, List<Map<String, Object>>> series = new LinkedHashMap<>();
+        for (Map.Entry<Long, Map<String, Integer>> e : byKey.entrySet()) {
+            java.util.TreeSet<String> all = new java.util.TreeSet<>(snapDays);
+            all.addAll(e.getValue().keySet());
+            List<Map<String, Object>> pts = new ArrayList<>();
+            for (String day : all) {
+                Map<String, Object> p = new LinkedHashMap<>();
+                p.put("day", day);
+                p.put("score", e.getValue().get(day));
+                pts.add(p);
+            }
+            series.put(e.getKey(), pts);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("days", d);
+        out.put("today", LocalDate.now(IST).toString());
+        out.put("series", series);
+        out.put("collecting_since", jdbc.queryForObject(SQL_FIRST_ORG, String.class));
+        return out;
+    }
+
     /** Kova → seviye sayaçları ({@code PqcReadiness.LEVELS} sırası). Seviyesiz satır UNKNOWN sayılır (sayfanın kuralı). */
     static Map<Long, int[]> counts(Collection<CertificateDto> rows) {
         Map<Long, int[]> out = new LinkedHashMap<>();

@@ -102,6 +102,13 @@ class PqcOverviewServiceTest {
         assertThat(o.get("top_truncated")).isEqualTo(false);
         List<Map<String, Object>> tiers = (List<Map<String, Object>>) o.get("by_tier");
         assertThat(tiers).extracting(m -> m.get("tier")).containsExactly(1, 2, 3, null);
+
+        // paket H: neden etkisi aynı satırlardan — kuralın asla üretmediği neden bileşimi (NO_TLS13 + NO_PQ_KEX) simüle edilmez
+        Map<String, Object> impact = (Map<String, Object>) o.get("reason_impact");
+        assertThat(impact).containsEntry("considered", 3).containsEntry("unsimulated", 1);
+        Map<String, Object> first = ((List<Map<String, Object>>) impact.get("items")).get(0);
+        assertThat(first).containsEntry("reason", "CHROME_P256_CA").containsEntry("affected", 2)
+                .containsEntry("improved", 2).containsEntry("resolved", 2);
     }
 
     @SuppressWarnings("unchecked")

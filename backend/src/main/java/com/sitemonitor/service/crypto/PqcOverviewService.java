@@ -268,6 +268,8 @@ public class PqcOverviewService {
         out.put("network_total", network);
         out.put("levels", levels);
         out.put("reasons", reasons);
+        // Paket H (etki grafiği): tek neden giderilseydi kaç kritik / riskli sertifika iyileşirdi — aynı satırlar, saf hesap
+        out.put("reason_impact", PqcSimulation.reasonImpact(list));
         out.put("tls13", tls13);
         out.put("kex_groups", ranked(kex, "group"));
         out.put("kex_unknown", kexUnknown);
