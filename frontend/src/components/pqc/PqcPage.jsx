@@ -1,9 +1,12 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Atom, RefreshCw, ShieldAlert, CalendarClock, KeyRound, Link2, Layers, ListChecks, ArrowRight, Wrench, Building2, TrendingUp } from 'lucide-react'
 import { api } from '../../api/client'
 import { useLanguage, useT } from '../../i18n/index.jsx'
 import { navigateTo } from '../../utils/navigate.js'
 import { useElementWidth } from '../../hooks/useElementWidth.js'
+import { usePagination } from '../../hooks/usePagination.js'
+import { PAGINATION_PRESETS } from '../../hooks/paginationPresets.js'
+import PaginationBar from '../ui/PaginationBar.jsx'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/shadcn/card'
@@ -15,6 +18,7 @@ import SegmentedControl from '../ui/SegmentedControl.jsx'
 import { readUrlParam, useUrlQuerySync } from '../../hooks/useUrlQuerySync.js'
 import { PQP_VIEWS, normalizeView } from './bulk/pqcBulkModel.js'
 import StatusBlock from '../ui/StatusBlock.jsx'
+import LazySection from '../ui/LazySection.jsx'
 import TeamScopeSwitch, { normalizeScope } from '../ui/TeamScopeSwitch.jsx'
 import PqcBadge from './PqcBadge.jsx'
 import PqcFixDialog from './PqcFixDialog.jsx'
@@ -28,7 +32,7 @@ import {
   planOf, plansKnown, reconcilePlanOverrides, scoreTone, teamTargetOf, withPlanOverride,
 } from './pqcPlanModel.js'
 import { expiryKey } from '../../pages/forecastModel.js'
-import { PQC_LEVELS, PQC_TONE } from './pqcModel.js'
+import { PQC_LEVELS, PQC_TONE, reasonTexts } from './pqcModel.js'
 import {
   PQC_BAR, allLink, barSegments, countdownTone, levelCounts, num, pctOf, privatePkiView, reasonCounts, verdict,
 } from './pqcPageModel.js'
@@ -61,14 +65,17 @@ export default function PqcPage({ writeTeams = null, canPlanRow = null }) {
   )
   if (view === 'overview') return <PqcOverview switcher={switcher} canPlanRow={canPlanRow} />
   const fallback = <div className="grid gap-3" aria-busy="true"><Skeleton className="h-36 w-full" /></div>
+  // Alt görünümler tembel parça: hata sınırı görünüm başına (paket H) — bir parça yüklenemezse sayfanın geri kalanı ve
+  // öbür görünümler çalışır; bayat paket ErrorBoundary'nin bilinen yolundan (bir kez yenileme) geçer
   return (
-    <Suspense fallback={<div data-slot="pqp-page">{switcher}{fallback}</div>}>
+    <LazySection sectionKey={view} label={t(`pqb.view.${view}`)}
+      fallback={<div data-slot="pqp-page">{switcher}{fallback}</div>}>
       {view === 'bulk'
         ? <PqcBulkView switcher={switcher} writeTeams={writeTeams} prefill={prefill} onPrefillUsed={() => setPrefill(null)} />
         : view === 'vendors' ? <PqcVendorsView switcher={switcher} />
           : view === 'compat' ? <PqcCompatView switcher={switcher} />
-            : <PqcWatchView switcher={switcher} writeTeams={writeTeams} onScanNow={(text) => { setPrefill(text); setView('bulk') }} />}
-    </Suspense>
+            : <PqcWatchView switcher={switcher} writeTeams={writeTeams} onScanNow={(req) => { setPrefill(req); setView('bulk') }} />}
+    </LazySection>
   )
 }
 
@@ -86,6 +93,15 @@ function fmtNum(v, lang) {
   return n == null ? '—' : n.toLocaleString(lang === 'en' ? 'en-GB' : 'tr-TR')
 }
 
+/**
+ * Yüzde metni dilin biçimiyle (paket H): TR "%12,5", EN "12.5%". `pct` 0–100 (pctOf'un tek ondalığı); null → ''.
+ */
+export function fmtPct(pct, lang) {
+  if (pct == null || !Number.isFinite(pct)) return ''
+  return new Intl.NumberFormat(lang === 'en' ? 'en-GB' : 'tr-TR', { style: 'percent', maximumFractionDigits: 1 })
+    .format(pct / 100)
+}
+
 function fmtDate(iso, lang) {
   if (!iso) return '—'
   const [y, m, d] = String(iso).split('-').map(Number)
@@ -94,58 +110,118 @@ function fmtDate(iso, lang) {
     { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
 }
 
+/** Plan izni verilmediğinde sabit (kararlı referans — not alan kartlar yeniden çizilmesin). */
+const NO_PLAN = () => false
+
+// Kartlar `memo` (paket H, 2026-12-24): yenileme göstergesi / plan penceresi gibi sayfa durumları kartları yeniden çizmez;
+// kartların aldığı her prop kararlıdır (veri aynı yanıtta aynı nesne, geri çağrılar useCallback).
+const MemoHero = memo(Hero)
+const MemoLevelTiles = memo(LevelTiles)
+const MemoTrendCard = memo(TrendCard)
+const MemoExpiryCard = memo(ExpiryCard)
+const MemoReasonsCard = memo(ReasonsCard)
+const MemoKexCard = memo(KexCard)
+const MemoChainCard = memo(ChainCard)
+const MemoTierCard = memo(TierCard)
+const MemoTeamsCard = memo(TeamsCard)
+const MemoPrivatePkiCard = memo(PrivatePkiCard)
+const MemoActionsCard = memo(ActionsCard)
+const MemoSimulateCard = memo(PqcSimulateCard)
+
 /**
  * Kuantum Geçişi analiz sayfası (paket D, 2026-12-11; `?tab=quantum`). Chrome'un 15 Mart 2027 P-256 CA kuralına
  * geri sayım, seviye dağılımı, nedenler, anahtar değişimi, zincir / CA, katman ve takım kırılımı ve en kötüden eylem
  * listesi. Her sayı Tüm Sertifikalar tablosundaki `c_pq` süzgecinin satır sayısına eşittir (aynı liste + kapsam);
  * kutucuklar ve satırlar oraya götürür. Bilinmeyen hiçbir yerde yeşil değil.
+ *
+ * <p>Okuma (paket H, 2026-12-24): her okuma öncekini iptal eder (AbortController) ve sıra numarasıyla korunur; sayfa
+ * kapanınca bekleyen okuma iptal edilir. Kapsam değişimi başarısız olursa gösterilen veri ve anahtar ÖNCEKİ görünümde
+ * kalır, üstte "istenen görünüm okunamadı" bandı + yeniden dene; "Tüm takımlar" anahtarı son bilinen `visible_to_all`
+ * ile kalır (bir okuma hatası onu gizlemez). Sunucu kapsamı düşürürse (izin yok) yeni istek atılmaz — anahtar yanıtı izler.
  */
 function PqcOverview({ switcher = null, canPlanRow = null }) {
   const t = useT()
   const { lang } = useLanguage()
-  const [scope, setScope] = useState('mine')
-  const [state, setState] = useState('loading')   // loading | ok | failed | forbidden
+  const [scope, setScope] = useState('mine')          // anahtarın gösterdiği kapsam
+  const [state, setState] = useState('loading')       // loading | ok | failed | forbidden
   const [data, setData] = useState(null)
+  const [dataScope, setDataScope] = useState(null)    // gösterilen verinin kapsamı
+  const [canAll, setCanAll] = useState(false)         // son başarılı yanıtın visible_to_all değeri
+  const [problem, setProblem] = useState(null)        // veri varken başarısız okuma: { scope }
   const [refreshing, setRefreshing] = useState(false)
   const seq = useRef(0)
+  const ctrl = useRef(null)
+  const scopeRef = useRef('mine')
+  const dataScopeRef = useRef(null)
   // Yenileme planı (paket F2): kayıt / kaldırma sonrası yerel geçersiz kılma — sunucu özeti ≤ 30 sn bellekte; aynı
   // değeri dönünce ya da 2 dk sonra düşer. `planRow` = açık plan penceresinin satırı.
   const [overrides, setOverrides] = useState({})
   const [planRow, setPlanRow] = useState(null)
 
-  const load = useCallback(async ({ fresh = false, sc = scope } = {}) => {
+  const load = useCallback(async ({ fresh = false, sc } = {}) => {
+    const target = normalizeScope(sc ?? scopeRef.current)
     const my = ++seq.current
+    ctrl.current?.abort()
+    const ac = new AbortController()
+    ctrl.current = ac
     setRefreshing(true)
     let res
-    try { res = await api.pqc.overview({ scope: sc, fresh }) } catch { res = { success: false, status: 0 } } finally {
-      if (my === seq.current) setRefreshing(false)
-    }
-    if (my !== seq.current) return
+    try { res = await api.pqc.overview({ scope: target, fresh }, { signal: ac.signal }) } catch { res = { success: false, status: 0 } }
+    if (my !== seq.current) return   // daha yeni bir okuma ya da sayfa kapandı
+    ctrl.current = null
+    setRefreshing(false)
     if (res === null) return
     if (res?.success && res.data && res.data.levels) {
-      setData(res.data)
-      setOverrides((o) => reconcilePlanOverrides(o, res.data.top))
-      if (res.data.scope && normalizeScope(res.data.scope) !== sc) setScope(normalizeScope(res.data.scope))
+      const d = res.data
+      const got = d.scope ? normalizeScope(d.scope) : target
+      scopeRef.current = got
+      dataScopeRef.current = got
+      setScope(got)
+      setData(d)
+      setDataScope(got)
+      setCanAll(d.visible_to_all === true)
+      setProblem(null)
+      setOverrides((o) => reconcilePlanOverrides(o, d.top))
       setState('ok')
       return
     }
-    const status = Number(res?.errorInfo?.status ?? res?.status)
-    if (status === 403) setState('forbidden')
-    else setState((s) => (s === 'ok' || s === 'stale' ? 'stale' : 'failed'))   // eski veri varsa korunur
-  }, [scope])
-
-  useEffect(() => { load() // eslint-disable-next-line react-hooks/exhaustive-deps -- yalnız ilk açılış
+    const status = Number(res?.status ?? res?.errorInfo?.status)
+    if (status === 403) { setState('forbidden'); return }
+    if (dataScopeRef.current != null) {
+      // eski veri korunur; anahtar gösterilen verinin kapsamına döner (başka kapsamın sayıları yanlış etiketlenmez)
+      scopeRef.current = dataScopeRef.current
+      setScope(dataScopeRef.current)
+      setProblem({ scope: target })
+      return
+    }
+    setState('failed')
   }, [])
 
-  const changeScope = (v) => {
-    const n = normalizeScope(v)
-    setScope(n)
-    setData(null)
-    setState('loading')
-    load({ sc: n })
-  }
+  useEffect(() => {
+    load()
+    return () => { seq.current++; ctrl.current?.abort() }
+  }, [load])
 
-  const go = (params) => navigateTo('all', params)
+  const changeScope = useCallback((v) => {
+    const n = normalizeScope(v)
+    if (n === scopeRef.current && n === dataScopeRef.current) return
+    scopeRef.current = n
+    setScope(n)
+    setProblem(null)
+    load({ sc: n })
+  }, [load])
+
+  const retryProblem = useCallback(() => {
+    const target = problem?.scope ?? scopeRef.current
+    scopeRef.current = target
+    setScope(target)
+    setProblem(null)
+    load({ sc: target, fresh: true })
+  }, [problem, load])
+
+  const go = useCallback((params) => navigateTo('all', params), [])
+  const shownScope = dataScope ?? scope
+  const goLevel = useCallback((level) => navigateTo('all', allLink({ level, scope: shownScope })), [shownScope])
 
   const viewData = useMemo(() => {
     if (!data || !Array.isArray(data.top) || Object.keys(overrides).length === 0) return data
@@ -153,11 +229,11 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
     return { ...data, top: data.top.map(apply),
       ...(Array.isArray(data.top_by_priority) ? { top_by_priority: data.top_by_priority.map(apply) } : {}) }
   }, [data, overrides])
-  const canPlan = typeof canPlanRow === 'function' ? canPlanRow : () => false
-  const openPlan = (r) => setPlanRow({
+  const canPlan = typeof canPlanRow === 'function' ? canPlanRow : NO_PLAN
+  const openPlan = useCallback((r) => setPlanRow({
     domain: r.domain, renewal_planned_at: r.renewal_planned_at || '', renewal_planned_note: r.renewal_planned_note || '',
     expiry_key: expiryKey(r),
-  })
+  }), [])
   const planDone = (domain, d) => {
     const at = d && typeof d.renewal_planned_at === 'string' && d.renewal_planned_at ? d.renewal_planned_at.slice(0, 10) : null
     setOverrides((o) => ({ ...o, [domain]: { at, note: at ? (d?.renewal_planned_note || null) : null, ts: Date.now() } }))
@@ -165,11 +241,13 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
     load({ fresh: true })
   }
 
+  // Kapsam değişirken öbür kapsamın sayıları gösterilmez: başlığın altında iskelet
+  const switching = refreshing && dataScope != null && scope !== dataScope
   const header = (
     <PageHeader icon={Atom} title={t('pqp.title')} description={t('pqp.desc')}
       actions={<>
-        <TeamScopeSwitch value={scope} onChange={changeScope} visible={!!data?.visible_to_all} />
-        <ExportMenu data={state === 'ok' || state === 'stale' ? data : null} scope={scope} />
+        <TeamScopeSwitch value={scope} onChange={changeScope} visible={canAll} />
+        <ExportMenu data={state === 'ok' && !switching ? data : null} scope={shownScope} />
         <PqcWeeklyButton />
         <Button variant="outline" data-slot="pqp-refresh" aria-busy={refreshing || undefined}
           onClick={() => load({ fresh: true })}>
@@ -177,6 +255,15 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
           {t('pqp.refresh')}
         </Button>
       </>} />
+  )
+  const skeleton = (
+    <div className="grid gap-3" aria-busy="true" aria-label={t('pqp.loading')} data-slot="pqp-skeleton">
+      <Skeleton className="h-36 w-full" />
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {PQC_LEVELS.map((l) => <Skeleton key={l} className="h-20" />)}
+      </div>
+      <Skeleton className="h-64 w-full" />
+    </div>
   )
 
   if (state === 'forbidden') {
@@ -188,54 +275,56 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
       title={t('pqp.failedTitle')} description={t('pqp.failedBody')}
       actions={<Button onClick={() => { setState('loading'); load() }} data-slot="pqp-retry">{t('pqp.retry')}</Button>} /></div>
   }
-  if (state === 'loading' || !data) {
+  if (state === 'loading' || !data || switching) {
     return (
-      <div data-slot="pqp-page" data-state="loading">
+      <div data-slot="pqp-page" data-state="loading" className="@container/pqp flex min-w-0 flex-col gap-4">
         {header}{switcher}
-        <div className="grid gap-3" aria-busy="true" aria-label={t('pqp.loading')}>
-          <Skeleton className="h-36 w-full" />
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            {PQC_LEVELS.map((l) => <Skeleton key={l} className="h-20" />)}
-          </div>
-          <Skeleton className="h-64 w-full" />
-        </div>
+        {skeleton}
       </div>
     )
   }
 
   const total = num(data.total)
   const v = verdict(data)
+  const stale = problem != null && problem.scope === dataScope
 
   return (
-    <div data-slot="pqp-page" data-state="ok" className="@container/pqp flex min-w-0 flex-col gap-4">
+    <div data-slot="pqp-page" data-state="ok" data-scope={dataScope} className="@container/pqp flex min-w-0 flex-col gap-4">
       {header}{switcher}
-      {state === 'stale' && (
-        <div role="status" data-slot="pqp-stale"
-          className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
-          {t('pqp.staleNote')}
+      {problem != null && (
+        <div role="status" data-slot={stale ? 'pqp-stale' : 'pqp-scope-failed'}
+          className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
+          <span className="min-w-0 flex-1 basis-64 [overflow-wrap:anywhere]">
+            {stale ? t('pqp.staleNote')
+              : t('pqp.scopeFailed', t(problem.scope === 'all' ? 'scope.all' : 'scope.mine'), t(dataScope === 'all' ? 'scope.all' : 'scope.mine'))}
+          </span>
+          <Button type="button" variant="outline" size="sm" data-slot="pqp-problem-retry" onClick={retryProblem}
+            className="pointer-coarse:h-10">
+            {t('pqp.retry')}
+          </Button>
         </div>
       )}
-      <Hero data={data} verdict={v} lang={lang} t={t} />
+      <MemoHero data={data} verdict={v} lang={lang} t={t} />
       <CatalogNote catalog={data.catalog} lang={lang} />
-      <LevelTiles data={data} lang={lang} t={t} onGo={(level) => go(allLink({ level, scope }))} />
+      <MemoLevelTiles data={data} lang={lang} t={t} onGo={goLevel} />
       {total === 0 ? (
         <StatusBlock tone="neutral" icon={Atom} title={t('pqp.emptyTitle')} description={t('pqp.emptyBody')} />
       ) : (
         <>
           <div className="grid min-w-0 gap-4 @3xl/pqp:grid-cols-2">
-            <TrendCard scope={scope} lang={lang} />
-            <ExpiryCard data={data} lang={lang} />
+            <MemoTrendCard scope={shownScope} lang={lang} />
+            <MemoExpiryCard data={data} lang={lang} />
           </div>
           <div className="grid min-w-0 gap-4 @3xl/pqp:grid-cols-2">
-            <ReasonsCard data={data} lang={lang} t={t} />
-            <KexCard data={data} lang={lang} t={t} />
-            <ChainCard data={data} lang={lang} t={t} />
-            <TierCard data={data} lang={lang} t={t} />
+            <MemoReasonsCard data={data} lang={lang} t={t} />
+            <MemoKexCard data={data} lang={lang} t={t} />
+            <MemoChainCard data={data} lang={lang} t={t} />
+            <MemoTierCard data={data} lang={lang} t={t} />
           </div>
-          <TeamsCard data={data} lang={lang} t={t} scope={scope} onGo={go} />
-          <PrivatePkiCard data={data} lang={lang} t={t} />
-          <ActionsCard data={viewData} lang={lang} t={t} scope={scope} onGo={go} canPlan={canPlan} onPlan={openPlan} />
-          <PqcSimulateCard data={data} scope={scope} lang={lang} />
+          <MemoTeamsCard data={data} lang={lang} t={t} scope={shownScope} onGo={go} />
+          <MemoPrivatePkiCard data={data} lang={lang} t={t} />
+          <MemoActionsCard data={viewData} lang={lang} t={t} scope={shownScope} onGo={go} canPlan={canPlan} onPlan={openPlan} />
+          <MemoSimulateCard data={data} scope={shownScope} lang={lang} />
         </>
       )}
       {planRow && (
@@ -297,16 +386,18 @@ function LevelTiles({ data, lang, t, onGo }) {
     <ul data-slot="pqp-tiles" className="grid grid-cols-2 gap-3 sm:grid-cols-3 @5xl/pqp:grid-cols-6">
       {levelCounts(data).map(({ level, count }) => {
         const active = (count || 0) > 0
+        const pct = fmtPct(pctOf(count, total), lang)
         return (
           <li key={level} className="min-w-0">
             <Button type="button" variant="outline" data-slot="pqp-tile" data-level={level} data-count={count ?? ''}
               onClick={() => onGo(level)}
-              aria-label={t('pqp.tileAria', t(`pqc.level.${level}`), fmtNum(count, lang))}
+              aria-label={pct ? t('pqp.tileAriaPct', t(`pqc.level.${level}`), fmtNum(count, lang), pct)
+                : t('pqp.tileAria', t(`pqc.level.${level}`), fmtNum(count, lang))}
               className={cn('flex h-full min-h-20 w-full min-w-0 flex-col items-start justify-start gap-1 whitespace-normal rounded-xl p-3 text-left',
                 active ? PQC_TONE[level] : 'border-border bg-card text-muted-foreground')}>
               <span className="text-2xl font-semibold tabular-nums">{fmtNum(count, lang)}</span>
               <span className="text-xs font-medium [overflow-wrap:anywhere]">{t(`pqc.short.${level}`)}</span>
-              <span className="text-[11px] opacity-80">{pctOf(count, total) == null ? '' : `%${pctOf(count, total)}`}</span>
+              <span data-slot="pqp-tile-pct" className="text-xs font-medium tabular-nums">{pct}</span>
             </Button>
           </li>
         )
@@ -504,6 +595,9 @@ function PrivatePkiCard({ data, lang, t }) {
   )
 }
 
+/** Takım listesi bu sayıdan uzunsa sayfalanır (panel ön ayarının en küçük boyutu). */
+const TEAM_PAGE_MIN = PAGINATION_PRESETS.panel.sizeOptions[0]
+
 /** Takım / katman sütunları: yüklenen sertifikalar (Uygulanmaz) da sütun — Toplam sütunlarının toplamına eşit. */
 const TEAM_LEVELS = ['CRITICAL', 'RISK', 'PARTIAL', 'READY', 'UNKNOWN', 'NOT_APPLICABLE']
 
@@ -588,6 +682,9 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
   useUrlQuerySync({ pqp_tv: tview === 'rank' ? 'rank' : null }, { debounceMs: 0 })
   const ranking = scored && tview === 'rank'
   const scoreCell = (r) => <ScoreButton r={r} name={name(r)} target={target} lang={lang} t={t} onOpen={() => setTrend(r)} />
+  // Seviye görünümü sayfalı (paket H): yüzlerce takımlı kapsamda kart tek seferde yüzlerce satır çizmez
+  const pager = usePagination(rows, { listKey: 'pqp-teams', preset: 'panel', resetDeps: [scope] })
+  const paged = rows.length > TEAM_PAGE_MIN
   return (
     <Card data-slot="pqp-teams" data-view={ranking ? 'rank' : 'levels'} className="min-w-0">
       <CardHeader>
@@ -624,7 +721,7 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.map((r) => (
+              {pager.pageItems.map((r) => (
                 <TableRow key={r.team_id ?? 'none'} data-slot="pqp-team" data-team={r.team_id ?? ''}>
                   <TableCell className="whitespace-normal">
                     <Button variant="link" className="h-auto min-h-9 min-w-0 shrink pointer-coarse:min-h-10 justify-start whitespace-normal p-0 text-left [overflow-wrap:anywhere]"
@@ -647,7 +744,7 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
           </Table>
         ) : (
           <ul className="grid gap-2 @xl/pqp:grid-cols-2">
-            {rows.map((r) => (
+            {pager.pageItems.map((r) => (
               <li key={r.team_id ?? 'none'} data-slot="pqp-team" data-team={r.team_id ?? ''}
                 className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
                 <div className="flex min-w-0 items-start justify-between gap-2">
@@ -666,6 +763,7 @@ function TeamsCard({ data, lang, t, scope, onGo }) {
             ))}
           </ul>
         )}
+        {!ranking && paged && <div className="mt-3"><PaginationBar {...pager} /></div>}
         {trend && (
           <Suspense fallback={null}>
             <PqcTeamTrendDialog team={trend} scope={scope} target={target} lang={lang} onClose={() => setTrend(null)} />
@@ -715,7 +813,7 @@ function ActionsCard({ data, lang, t, scope, onGo, canPlan = () => false, onPlan
           <p data-slot="pqp-actions-none" className="text-sm text-muted-foreground">{t('pqp.actionsNone')}</p>
         ) : (
           <ul className="flex flex-col divide-y">
-            {rows.map((r) => (
+            {rows.map((r) => { const fixIn = fixInputFromRow(r); const why = reasonTexts(t, r.reasons); return (
               <li key={`${r.domain}:${r.port ?? ''}`} data-slot="pqp-action" data-level={r.level}
                 className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1 py-2.5">
                 <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1">
@@ -729,8 +827,8 @@ function ActionsCard({ data, lang, t, scope, onGo, canPlan = () => false, onPlan
                       r.tier != null ? t('pqp.tier', r.tier) : null,
                       r.issuer_cn].filter(Boolean).join(' · ')}
                   </span>
-                  {Array.isArray(r.reasons) && r.reasons.length > 0 && (
-                    <span className="text-xs [overflow-wrap:anywhere]">{r.reasons.map((c) => t(`pqc.reason.${c}`)).join(' ')}</span>
+                  {why.length > 0 && (
+                    <span data-slot="pqp-action-reasons" className="text-xs [overflow-wrap:anywhere]">{why.join(' ')}</span>
                   )}
                   <PriorityBadges row={r} t={t} lang={lang} />
                   {planSupported && known && (
@@ -741,17 +839,17 @@ function ActionsCard({ data, lang, t, scope, onGo, canPlan = () => false, onPlan
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
                   <PqcBadge cert={{ pqc_level: r.level, pqc_reasons: r.reasons }} rowLabel={r.domain}
                     onOpenDetail={() => navigateTo('dashboard', { domain: r.domain, open: 'cert' })} />
-                  {fixInputFromRow(r) && (
+                  {fixIn && (
                     <Button type="button" variant="outline" size="sm" data-slot="pqp-action-fix"
                       aria-label={t('pqc.fix.openFor', r.domain)}
                       className="h-auto min-h-8 whitespace-normal pointer-coarse:min-h-10"
-                      onClick={() => setFix({ input: fixInputFromRow(r), row: r })}>
+                      onClick={() => setFix({ input: fixIn, row: r })}>
                       <Wrench aria-hidden="true" />{t('pqc.fix.open')}
                     </Button>
                   )}
                 </div>
               </li>
-            ))}
+            ) })}
           </ul>
         )}
         {data.top_truncated && (

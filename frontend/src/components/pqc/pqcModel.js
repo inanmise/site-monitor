@@ -36,6 +36,21 @@ export function pqcOfRow(cert) {
   return { level, reasons }
 }
 
+/**
+ * Neden kodlarını metne çevirir (paket H, 2026-12-24). Tanınmayan kod (daha yeni bir sunucu) ham i18n anahtarı
+ * basmaz: hepsi TEK genel "tanınmayan neden" metnine düşer; bilinenler sunucunun verdiği sırada kalır.
+ */
+export function reasonTexts(t, codes) {
+  const out = []
+  let unknown = 0
+  for (const c of Array.isArray(codes) ? codes : []) {
+    if (PQC_REASONS.includes(c)) out.push(t(`pqc.reason.${c}`))
+    else unknown++
+  }
+  if (unknown > 0) out.push(t('pqc.reasonUnknown'))
+  return out
+}
+
 /** Kartta gösterilir mi (karar verilmiş seviye). */
 export function showOnCard(cert) {
   const p = pqcOfRow(cert)

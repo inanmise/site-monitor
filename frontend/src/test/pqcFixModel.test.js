@@ -74,6 +74,17 @@ describe('pqcFixModel', () => {
     expect(fixInputFromRow({ domain: 'x', level: 'NOPE' })).toBeNull()
   })
 
+  it('paket H: yüklenen (elle) KRİTİK satır yapılandırma sekmesi almaz — `uploaded: true`; alan yoksa ağ satırı', () => {
+    const up = fixInputFromRow({ domain: 'yuklenen-kok', level: 'CRITICAL', reasons: ['CHROME_P256_CA'],
+      chrome_p256_ca_link: 'INTERMEDIATE', uploaded: true })
+    expect(up.upload).toBe(true)
+    expect(fixTabs(up)).toEqual(['steps', 'ca'])
+    expect(sectionLinks(up).config).toBe(false)
+    const old = fixInputFromRow({ domain: 'ag.example.com', level: 'CRITICAL', reasons: ['CHROME_P256_CA'] })
+    expect(old.upload).toBe(false)
+    expect(fixInputFromRow({ domain: 'ag.example.com', level: 'CRITICAL', reasons: [], uploaded: 'true' }).upload).toBe(false)
+  })
+
   it('komuta yalnız geçerli host adı girer; aksi yer tutucu', () => {
     expect(hostForCommand('www.example.com')).toBe('www.example.com')
     expect(hostForCommand('a.b; rm -rf /')).toBe('example.com')

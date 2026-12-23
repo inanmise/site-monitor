@@ -5,6 +5,7 @@ import { drawBrandHeader } from '../../utils/pdfBrand.js'
 import { registerRobotoFont } from '../../utils/exportInventory.js'
 import { buildXlsx, XLSX_MIME } from '../../utils/xlsxWriter.js'
 import { exportFileName } from '../stats/statsExportModel.js'
+import { pdfBarRects } from './pqcPageModel.js'
 
 /**
  * Kuantum Geçişi — Excel ve PDF dışa aktarımı (paket D2, 2026-12-11). Sayfa bu modülü TEMBEL yükler (jsPDF yalnız PDF
@@ -118,11 +119,8 @@ export async function exportPqcPresentation(model, t, lang = 'tr') {
   y += 8
   let x = M
   if (total > 0) {
-    for (const r of model.levels) {
-      if (!r.count) continue
-      const w = Math.max(2, (r.count / total) * barW)
-      doc.setFillColor(...LEVEL_RGB[r.level]).rect(x, y, Math.min(w, M + barW - x), 12, 'F')
-      x += w
+    for (const seg of pdfBarRects(model.levels, M, barW)) {
+      doc.setFillColor(...LEVEL_RGB[seg.level]).rect(seg.x, y, seg.w, 12, 'F')
     }
   } else {
     doc.setFillColor(229, 231, 235).rect(M, y, barW, 12, 'F')

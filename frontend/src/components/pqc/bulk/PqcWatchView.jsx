@@ -20,7 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { cn } from '@/lib/utils'
 import { PQC_LEVELS, PQC_TONE } from '../pqcModel.js'
 import { MAX_HOSTS } from './pqcHostListModel.js'
-import { historyStrip, isUnsupported, watchSummary } from './pqcBulkModel.js'
+import { historyStrip, isUnsupported, stripCellKind, watchScanRequest, watchSummary } from './pqcBulkModel.js'
 import { mergeTeams } from './PqcAddInventoryDialog.jsx'
 
 /** Liste tablosu ancak kapsayıcı bu genişlikteyse; altında kartlar (jsdom genişliği 0 → tablo). */
@@ -101,10 +101,8 @@ export default function PqcWatchView({ switcher = null, onScanNow, writeTeams = 
 
   const hosts = team === 'all' ? data.hosts : data.hosts.filter((h) => String(h.team_id) === team)
 
-  const scanAll = () => {
-    const lines = hosts.slice(0, MAX_HOSTS).map((h) => (Number(h.port) === 443 ? h.host : `${h.host}:${h.port}`))
-    onScanNow?.(lines.join('\n'))
-  }
+  // Satırın vekil seçimi toplu taramaya taşınır (paket H): "Şimdi ölç" tek satır, "Tümünü ölç" süzgeçteki satırlar
+  const scanAll = () => onScanNow?.(watchScanRequest(hosts, MAX_HOSTS))
   const editNote = async (h) => {
     const note = await showPrompt({ title: t('pqw.noteTitle', h.host), message: t('pqw.noteBody'), defaultValue: h.note || '',
       placeholder: t('pqw.notePlaceholder') })
@@ -123,7 +121,7 @@ export default function PqcWatchView({ switcher = null, onScanNow, writeTeams = 
     const res = await api.pqc.watchDelete(h.id)
     if (res?.success) { toast.success(t('pqw.removed')); load() } else toast.error(res?.error || t('pqw.saveFailed'))
   }
-  const actions = { scan: (h) => onScanNow?.(Number(h.port) === 443 ? h.host : `${h.host}:${h.port}`), editNote, toggleProxy, remove }
+  const actions = { scan: (h) => onScanNow?.(watchScanRequest([h], 1)), editNote, toggleProxy, remove }
 
   return (
     <div data-slot="pqw-page" data-state="ok" className="@container/pqw flex min-w-0 flex-col gap-4">
@@ -354,7 +352,9 @@ const Strip = memo(function Strip({ h, today, days, t }) {
       aria-label={t('pqw.stripAria', h.host, cells.filter((c) => c.level).length, cells.length)}>
       {cells.map((c) => (
         <span key={c.day} title={label(c)} data-slot="pqw-cell" data-day={c.day} data-level={c.level || 'none'}
-          className={cn('min-w-0 flex-1 rounded-[2px]', c.level ? STRIP_TONE[c.level] : c.status ? 'bg-warning/50' : 'bg-muted')} />
+          data-kind={stripCellKind(c)}
+          className={cn('min-w-0 flex-1 rounded-[2px]', c.level ? STRIP_TONE[c.level]
+            : stripCellKind(c) === 'running' ? 'bg-muted-foreground/30' : c.status ? 'bg-warning/50' : 'bg-muted')} />
       ))}
     </div>
   )

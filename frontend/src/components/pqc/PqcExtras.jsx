@@ -10,10 +10,14 @@ import { Button } from '@/components/shadcn/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/shadcn/card'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/shadcn/dropdown-menu'
 import { Skeleton } from '@/components/shadcn/skeleton'
-import { Area, AreaChart, CartesianGrid, ChartContainer, ChartTooltip, ChartTooltipContent, XAxis, YAxis } from '@/components/shadcn/chart'
+import {
+  Area, AreaChart, CartesianGrid, ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, XAxis, YAxis,
+} from '@/components/shadcn/chart'
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/shadcn/table'
 import { cn } from '@/lib/utils'
 import {
-  TREND_LEVELS, catalogInfo, cbomOutcome, expiryCalendar, exportSheets, num, presentationModel, trendDelta, trendPoints,
+  TREND_LEVELS, catalogInfo, cbomOutcome, expiryCalendar, exportSheets, num, presentationModel, sampleRows, trendDelta,
+  trendPoints,
 } from './pqcPageModel.js'
 
 /**
@@ -22,6 +26,18 @@ import {
  */
 
 const fmt = (v, lang) => { const n = num(v); return n == null ? '—' : n.toLocaleString(lang === 'en' ? 'en-GB' : 'tr-TR') }
+
+/**
+ * Saf gün (yyyy-MM-dd, İstanbul günü) → yerel kısa / uzun etiket; tarayıcının saat dilimi etkilemez (UTC'de kurulur).
+ * Okunamayan değer olduğu gibi döner (paket H: eksenlerde ham "MM-DD" yerine yerelleştirilmiş gün).
+ */
+export function dayLabel(day, lang, { year = false } = {}) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day ?? ''))
+  if (!m) return String(day ?? '')
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+  return d.toLocaleDateString(lang === 'en' ? 'en-GB' : 'tr-TR',
+    year ? { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' } : { day: 'numeric', month: 'short', timeZone: 'UTC' })
+}
 
 function monthLabel(ym, lang) {
   const [y, m] = ym.split('-').map(Number)
@@ -128,9 +144,11 @@ export function TrendCard({ scope, lang }) {
   const config = useMemo(() => Object.fromEntries(TREND_LEVELS.map((l) => [l, { label: t(`pqc.short.${l}`), color: TREND_COLORS[l] }])), [t])
   const last = points[points.length - 1]
 
+  const srRows = useMemo(() => sampleRows(points, 12), [points])
+
   return (
-    <Card data-slot="pqp-trend" data-state={state} className="min-w-0">
-      <CardHeader className="flex flex-col gap-3 @md/pqp:flex-row @md/pqp:items-start @md/pqp:justify-between">
+    <Card data-slot="pqp-trend" data-state={state} className="@container/pqtr min-w-0">
+      <CardHeader className="flex flex-col gap-3 @md/pqtr:flex-row @md/pqtr:items-start @md/pqtr:justify-between">
         <div className="min-w-0">
           <CardTitle className="flex items-center gap-2 text-base"><TrendingDown className="size-4" aria-hidden="true" />{t('pqp.trendTitle')}</CardTitle>
           <CardDescription>{t('pqp.trendDesc')}</CardDescription>
@@ -145,7 +163,7 @@ export function TrendCard({ scope, lang }) {
           <p data-slot="pqp-trend-failed" role="alert" className="m-0 text-sm text-destructive">{t('pqp.trendFailed')}</p>
         ) : points.length < 2 ? (
           <p data-slot="pqp-trend-collecting" className="m-0 text-sm text-muted-foreground">
-            {series?.collecting_since ? t('pqp.trendCollecting', series.collecting_since) : t('pqp.trendCollectingSoon')}
+            {series?.collecting_since ? t('pqp.trendCollecting', dayLabel(series.collecting_since, lang, { year: true })) : t('pqp.trendCollectingSoon')}
           </p>
         ) : (
           <>
@@ -158,22 +176,44 @@ export function TrendCard({ scope, lang }) {
                 </span>
               )}
             </p>
-            <div aria-hidden="true" className="min-w-0">
-              <ChartContainer config={config} className="aspect-auto h-48 w-full">
+            <div aria-hidden="true" className="min-w-0" data-slot="pqp-trend-chart">
+              <ChartContainer config={config} className="aspect-auto h-56 w-full">
                 <AreaChart data={points} margin={{ top: 8, right: 8, bottom: 0, left: -8 }}>
-                  <CartesianGrid vertical={false} strokeDasharray="3 3" />
-                  <XAxis dataKey="day" tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={24} fontSize={11}
-                    tickFormatter={(d) => String(d).slice(5)} />
+                  <CartesianGrid vertical={false} strokeOpacity={0.6} />
+                  <XAxis dataKey="day" tickLine={false} axisLine={false} interval="preserveStartEnd" minTickGap={28} fontSize={11}
+                    tickFormatter={(d) => dayLabel(d, lang)} />
                   <YAxis allowDecimals={false} tickLine={false} axisLine={false} width={40} fontSize={11} />
-                  <ChartTooltip cursor={false} content={<ChartTooltipContent labelKey="day" />} />
+                  <ChartTooltip cursor={false}
+                    content={<ChartTooltipContent labelFormatter={(_, p) => dayLabel(p?.[0]?.payload?.day, lang, { year: true })} />} />
                   {TREND_LEVELS.map((l) => (
-                    <Area key={l} dataKey={l} type="monotone" stackId="lv" stroke={`var(--color-${l})`} fill={`var(--color-${l})`}
-                      fillOpacity={0.35} isAnimationActive={false} />
+                    <Area key={l} dataKey={l} type="monotone" stackId="lv" stroke={`var(--color-${l})`} strokeWidth={2}
+                      fill={`var(--color-${l})`} fillOpacity={0.35} isAnimationActive={false} />
                   ))}
+                  <ChartLegend content={<ChartLegendContent className="flex-wrap gap-x-4 gap-y-1" />} />
                 </AreaChart>
               </ChartContainer>
             </div>
-            <p className="sr-only">{t('pqp.trendSr', points[0].day, last.day, fmt(points[0].ACTION, lang), fmt(last.ACTION, lang))}</p>
+            <p className="sr-only">{t('pqp.trendSr', dayLabel(points[0].day, lang, { year: true }), dayLabel(last.day, lang, { year: true }),
+              fmt(points[0].ACTION, lang), fmt(last.ACTION, lang))}</p>
+            <div data-slot="pqp-trend-table" className="sr-only">
+              <Table>
+                <TableCaption>{t('pqp.trendTableCaption')}</TableCaption>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead scope="col">{t('pqp.trendDay')}</TableHead>
+                    {TREND_LEVELS.map((l) => <TableHead key={l} scope="col">{t(`pqc.short.${l}`)}</TableHead>)}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {srRows.map((p) => (
+                    <TableRow key={p.day}>
+                      <TableCell>{dayLabel(p.day, lang, { year: true })}</TableCell>
+                      {TREND_LEVELS.map((l) => <TableCell key={l}>{fmt(p[l], lang)}</TableCell>)}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           </>
         )}
       </CardContent>

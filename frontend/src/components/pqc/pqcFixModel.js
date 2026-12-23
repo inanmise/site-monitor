@@ -143,7 +143,9 @@ export function fixInputFromRow(row) {
     issuerOrg: null,
     tls13: row.tls13_supported,
     kexGroup: row.pq_kex_group,
-    upload: false,
+    // paket H (2026-12-24): sunucu satırı yüklenen sertifikayı `uploaded` ile söyler — yapılandırma sekmesi gösterilmez
+    // (bağlantı ölçülmez). Alan yoksa (eski sunucu) ağ satırı sayılır, bugünkü gibi.
+    upload: row.uploaded === true,
   })
 }
 
