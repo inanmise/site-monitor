@@ -1312,6 +1312,12 @@ export const api = {
       if (team != null && team !== '') q.set('team', String(team))
       return request(`/pqc/series?${q.toString()}`, { withStatus: true, ...opts })
     },
+    // Takım hazırlık puanı eğilimi (paket H): days 30 | 90; ilk 8 takım (özetin sırası). Eski pod 404 / 405 döner.
+    teamScores: ({ scope = 'mine', days = 30 } = {}, opts = {}) => {
+      const q = new URLSearchParams({ days: String(days) })
+      if (scope === 'all') q.set('scope', 'all')
+      return request(`/pqc/team-scores?${q.toString()}`, { withStatus: true, timeoutMs: 30000, ...opts })
+    },
     // "Ne olursa" simülasyonu (paket F2): SALT OKUMA. Tam bir seçici (ca | team | domains). Eski pod 404 / 405 döner.
     simulate: ({ scope = 'mine', target = 'chain', ca, team, domains } = {}, opts = {}) => {
       const q = new URLSearchParams({ target })
