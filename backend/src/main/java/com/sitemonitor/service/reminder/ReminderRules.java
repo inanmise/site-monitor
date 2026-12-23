@@ -522,6 +522,18 @@ public final class ReminderRules {
         return null;
     }
 
+    /** Gecikme başvurusunun gün sayısı ({@code over:<hedef>:<k>}); değilse / okunamazsa null. */
+    static Long overdueDay(String ref) {
+        if (ref == null || !ref.startsWith("over:")) return null;
+        int c = ref.lastIndexOf(':');
+        if (c <= 5 || c == ref.length() - 1 || ref.length() - c > 12) return null;
+        try {
+            return Long.parseLong(ref.substring(c + 1));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     /** Ön uyarı başvurusunun gün sayısı ({@code pre:<L>:…}); değilse null. */
     static Integer preLead(String ref) {
         if (ref == null || !ref.startsWith("pre:")) return null;

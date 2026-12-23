@@ -35,6 +35,10 @@ public interface ReminderImageRepository extends JpaRepository<ReminderImage, Lo
     @Query("SELECT COALESCE(SUM(i.sizeBytes), 0) FROM ReminderImage i WHERE i.ownerKey = :key")
     long bytesOf(@Param("key") String key);
 
+    /** Tek hatırlatmanın görsellerinin toplam baytı — başka takıma taşırken hedef takımın bayt sınırı için. */
+    @Query("SELECT COALESCE(SUM(i.sizeBytes), 0) FROM ReminderImage i WHERE i.reminderId = :id")
+    long bytesForReminder(@Param("id") Long id);
+
     @Modifying
     @Transactional
     @Query("DELETE FROM ReminderImage i WHERE i.id = :id AND i.reminderId = :reminderId")

@@ -209,14 +209,15 @@ class ReminderLockOrderH2Test {
     }
 
     @Test
-    @DisplayName("güncelleme (liste + takım değişimi): liste → hatırlatma → görsel")
+    @DisplayName("güncelleme (liste + takım değişimi): iki takım satırı (hedefin görsel bayt sınırı) → liste → hatırlatma → görsel")
     void updateWithListAndTeamChange() throws Exception {
         Long id = create(member(), "owner_type", "TEAM", "team_id", teamA, "title", "Taşınacak");
         svc.uploadImage(member(), id, ReminderServiceH2Test.png(), "a.png");
         Long listB = list(admin(), teamB, "Hedef");
         long v0 = ver(id);
         List<String> sql = capture(() -> svc.update(admin(), id, body("team_id", teamB, "list_id", listB, "version", v0)));
-        assertOrdered(sql, "reminder_lists", "reminders", "reminder_images");
+        assertOrdered(sql, "teams", "reminder_lists", "reminders", "reminder_images");
+        assertThat(sql).anyMatch(q -> q.toLowerCase(Locale.ROOT).contains("from teams where id in"));
         assertThat(reminders.findById(id).orElseThrow().getListId()).isEqualTo(listB);
         assertThat(images.findAll()).allSatisfy(im -> assertThat(im.getOwnerKey()).isEqualTo("T:" + teamB));
     }

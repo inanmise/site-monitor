@@ -42,14 +42,37 @@ public final class ReminderMail {
     public static String pushText(Info in, boolean en) {
         String urgent = in.flagged() ? (en ? "URGENT: " : "ACİL: ") : "";
         String when = in.when() == null ? "" : " — " + in.when();
-        String state = switch (in.kind()) {
+        return urgent + oneLine(in.title(), 140) + when + state(in, en);
+    }
+
+    /**
+     * Push'a giden metin. Kişisel hatırlatmada BAŞLIK YOK (2026-12-24): push satırı ({@code user_push_deliveries.message})
+     * yöneticinin push günlüğünde okunur, kişisel hatırlatma yalnız sahibine aittir — "Kişisel hatırlatma — zaman (durum)";
+     * başlık sahibine giden e-postada ve uygulamada. Takım hatırlatması {@link #pushText}.
+     */
+    public static String pushMessage(Info in, boolean en) {
+        if (!in.personal()) return pushText(in, en);
+        String urgent = in.flagged() ? (en ? "URGENT: " : "ACİL: ") : "";
+        String when = in.when() == null ? "" : " — " + in.when();
+        return urgent + (en ? "Personal reminder" : "Kişisel hatırlatma") + when + state(in, en);
+    }
+
+    /**
+     * Bildirim günlüğüne ({@code notification_logs.subject}) yazılan konu. Kişisel hatırlatmada başlıksız —
+     * "[Site Monitor] Kişisel hatırlatma #id" (günlük yöneticiye açık); takımda gönderilen konunun aynısı.
+     */
+    public static String logSubject(Info in) {
+        return in.personal() ? "[Site Monitor] Kişisel hatırlatma #" + in.id() : subject(in, false);
+    }
+
+    private static String state(Info in, boolean en) {
+        return switch (in.kind()) {
             case "PRE" -> in.daysLeft() <= 0 ? (en ? " (today)" : " (bugün)")
                     : en ? " (in " + in.daysLeft() + " days)" : " (" + in.daysLeft() + " gün kaldı)";
             case "DUE" -> en ? " (due now)" : " (zamanı geldi)";
             case "OVERDUE" -> en ? " (overdue " + (-in.daysLeft()) + " d)" : " (" + (-in.daysLeft()) + " gündür gecikiyor)";
             default -> "";
         };
-        return urgent + oneLine(in.title(), 140) + when + state;
     }
 
     public static String pushTitle(Info in, boolean en) {
