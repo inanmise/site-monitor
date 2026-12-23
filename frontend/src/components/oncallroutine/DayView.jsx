@@ -37,6 +37,7 @@ import {
   addDays, allItems, canComplete, codeOf, computeProgress, dayWritable, findItem, handoverWritable, hmOf, isCompletedStatus, keyOf, keyboardOrder,
   mergePolled, progressState, sectionKey, serverClock, shortDate, showYesterday, stepKey, isPendingVisible, replaceItem,
   sortProblems, thrownResult, weekWithDayCounts,
+  sameSignalMap,
 } from './routineModel.js'
 import { serverText, useServerNow } from './routineUi.jsx'
 import { useItemActions } from './useItemActions.js'
@@ -110,8 +111,18 @@ export default function DayView({
   const [sheet, setSheetState] = useState(null)
   const [state, setState] = useState('loading')
   const [loadError, setLoadError] = useState(null)
-  const [signals, setSignals] = useState(null)
+  const [signals, setSignalsState] = useState(null)
   const [signalsLoading, setSignalsLoading] = useState(false)
+  // Sayaç haritası şu an var mı (eşzamanlı): "yükleniyor" yalnız İLK okumada işaretlenir — 60 sn'lik yoklama her satırı iki kez
+  // çizdirmesin (inceleme 2026-12-24)
+  const signalsRef = useRef(null)
+  const setSignals = useCallback((fn) => {
+    setSignalsState((prev) => {
+      const next = typeof fn === 'function' ? fn(prev) : fn
+      signalsRef.current = next
+      return next
+    })
+  }, [])
   const [collapsed, setCollapsed] = useState(() => readCollapsed(teamId))
   const [panel, setPanel] = useState(null)
   const [completeOpen, setCompleteOpen] = useState(false)
@@ -180,6 +191,7 @@ export default function DayView({
   useEffect(() => {
     setSheetState(null)
     sheetRef.current = null
+    signalsRef.current = null
     setSignals(null)
     setPanel(null)
     setCompletedBanner(false)
@@ -219,13 +231,17 @@ export default function DayView({
   const sigSeq = useRef(0)
   const loadSignals = useCallback(async (fresh = false) => {
     const my = ++sigSeq.current
-    setSignalsLoading(true)
+    if (signalsRef.current == null) setSignalsLoading(true)
     let res
     try { res = await api.oncallRoutines.signals(teamId, { fresh }) } catch { res = null } finally {
       if (my === sigSeq.current) setSignalsLoading(false)
     }
     if (my !== sigSeq.current) return
-    if (res?.success) setSignals(res.data?.signals || {})
+    // Değişmeyen yanıt (aynı değerler) eski haritayı korur: sayfa ve satırlar yeniden çizilmez
+    if (res?.success) {
+      const next = res.data?.signals || {}
+      setSignals((prev) => (prev && sameSignalMap(prev, next) ? prev : next))
+    }
     else setSignals((prev) => {
       // okunamadı: eski değerler kalır, hiç yoksa her anahtar "okunamadı" (gri "—")
       if (prev) return prev
@@ -233,7 +249,7 @@ export default function DayView({
       for (const k of sigKeys) out[k] = { value: null, error: 'unavailable' }
       return out
     })
-  }, [sigKeys, teamId])
+  }, [setSignals, sigKeys, teamId])
   useEffect(() => { if (sigNeeded) loadSignals(false) }, [sigNeeded, teamId]) // eslint-disable-line react-hooks/exhaustive-deps
   useVisibleInterval(() => loadSignals(false), sigNeeded ? SIGNALS_POLL_MS : 0, false)
 
@@ -321,8 +337,13 @@ export default function DayView({
       return next
     })
     refreshRoutineBadge()
-    if (data.problem) postProblemsChanged(teamId)
-  }, [setSheet, teamId])
+    if (data.problem) {
+      postProblemsChanged(teamId)
+      // Bu değişiklikten ÖNCE başlamış sessiz yoklama (yanıtı yeni sorunu bilmez) düşürülür: yeniden okuma sırayı ilerletip
+      // süreni iptal eder, sunucunun güncel hâli gelir (inceleme 2026-12-24 — geç yanıt yeni sorunu siliyordu)
+      load({ silent: true })
+    }
+  }, [load, setSheet, teamId])
   const onProblemCreated = useLatestCallback((data) => applyProblemData(data))
   const onImagesDone = useLatestCallback((problem) => applyProblemData({ problem }))
   const onProblemChange = useCallback((problem) => {

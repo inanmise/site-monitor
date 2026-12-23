@@ -15,7 +15,7 @@ import Field from '../../ui/Field.jsx'
 import DateTimeField from '../../ui/DateTimeField.jsx'
 import { isUnsureResult } from '../../../utils/unsureResult.js'
 import { TONE_BADGE, serverText } from '../routineUi.jsx'
-import { thrownResult } from '../routineModel.js'
+import { istanbulParts, thrownResult } from '../routineModel.js'
 import { AUDIT_MAX_RANGE_DAYS, addDaysKey, isUnsupported, pctText, rangeProblems } from './reportModel.js'
 import VerifyAuditDialog from './VerifyAuditDialog.jsx'
 
@@ -150,7 +150,8 @@ function AuditReportCard({ teamId, today }) {
   const t = useT()
   const { lang } = useLanguage()
   const toast = useToast()
-  const end = today || new Date().toISOString().slice(0, 10)
+  // Gün anahtarı İstanbul günüdür (UTC değil): 21:00–24:00 UTC arasında UTC tarihi bir gün geride kalır
+  const end = today || istanbulParts(Date.now()).date
   const [from, setFrom] = useState(addDaysKey(end, -29))
   const [to, setTo] = useState(end)
   const [busy, setBusy] = useState(false)

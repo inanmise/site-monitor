@@ -503,3 +503,51 @@ describe('TaskNote — "Kişiye bildir" düğmesi (karar 2026-12-02: çalışma 
     expect(status()).toHaveAttribute('data-status', 'saved')
   })
 })
+
+/**
+ * İnceleme 2026-12-24: kayıtlar SIRAYLA koşar. Uçuştayken gelen kayıt istekleri öncekinin yanıtını bekler, sonra GÜNCEL metni ve
+ * yanıttaki sürümü okur; eski metin / eski sürümle ikinci istek gidip kendi kaydına 409 NOTE_CHANGED almaz.
+ */
+describe('TaskNote — sıralı kayıt (inceleme 2026-12-24)', () => {
+  it('uçuştayken iki kayıt daha istenir: biri GÜNCEL metin + yeni sürümle gider, diğeri istek atmaz; 409 yok', async () => {
+    renderNote({ note: null, note_version: 0 })
+    const d1 = deferred()
+    const d2 = deferred()
+    save().mockReturnValueOnce(d1.promise).mockReturnValueOnce(d2.promise)
+    fireEvent.change(area(), { target: { value: 'A' } })
+    fireEvent.blur(area())
+    expect(save()).toHaveBeenCalledTimes(1)
+    expect(save().mock.calls[0][1]).toMatchObject({ note: 'A', note_version: 0 })
+    // Birinci kayıt sürerken iki kez daha kaydet istenir
+    fireEvent.change(area(), { target: { value: 'AB' } })
+    fireEvent.blur(area())
+    fireEvent.change(area(), { target: { value: 'ABC' } })
+    fireEvent.blur(area())
+    expect(save()).toHaveBeenCalledTimes(1)
+    await act(async () => { d1.resolve(savedResponse('A', 1)) })
+    await waitFor(() => expect(save()).toHaveBeenCalledTimes(2))
+    // İkinci istek güncel metni ve birinci kaydın sürümünü taşır (eski "AB" / eski sürüm 0 değil)
+    expect(save().mock.calls[1][1]).toMatchObject({ note: 'ABC', note_version: 1 })
+    await act(async () => { d2.resolve(savedResponse('ABC', 2)) })
+    await waitFor(() => expect(status()).toHaveAttribute('data-status', 'saved'))
+    // Üçüncü istek metin tabanla aynı olduğundan gitmez
+    expect(save()).toHaveBeenCalledTimes(2)
+    expect(slot('or-task-note-conflict')).toBeNull()
+    expect(draftText()).toBeNull()
+  })
+
+  it('Esc (kapat) uçuştaki kaydın ardından KENDİ kaydını bekler, sonra kapatır', async () => {
+    const { onClose } = renderNote({ note: null, note_version: 0 })
+    const d1 = deferred()
+    save().mockReturnValueOnce(d1.promise).mockResolvedValueOnce(savedResponse('İki', 2))
+    fireEvent.change(area(), { target: { value: 'Bir' } })
+    fireEvent.blur(area())
+    fireEvent.change(area(), { target: { value: 'İki' } })
+    fireEvent.keyDown(area(), { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+    await act(async () => { d1.resolve(savedResponse('Bir', 1)) })
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    expect(save()).toHaveBeenCalledTimes(2)
+    expect(save().mock.calls[1][1]).toMatchObject({ note: 'İki', note_version: 1 })
+  })
+})

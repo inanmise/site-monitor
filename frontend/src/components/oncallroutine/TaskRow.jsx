@@ -499,10 +499,12 @@ export function sameRowProps(a, b) {
   const kb = Object.keys(b)
   if (ka.length !== kb.length) return false
   for (const k of kb) {
-    if (k === 'signals' || k === 'nowMs') continue
+    if (k === 'signals' || k === 'nowMs' || k === 'signalsLoading') continue
     if (a[k] !== b[k]) return false
   }
   const keys = Array.isArray(b.item?.signals) ? [...b.item.signals] : []
+  // "Yükleniyor" yalnız sayaç çiplerini çizen (kendi sayaç anahtarı olan) satırı ilgilendirir (her yoklamada tüm satırlar çizilmesin)
+  if (keys.length && b.showSignals !== false && !!a.signalsLoading !== !!b.signalsLoading) return false
   // Paket A: sistem doğrulamasının sayacı da satırı ilgilendirir
   const vsig = b.item?.quality?.verify?.signal
   if (vsig && !keys.includes(vsig)) keys.push(vsig)
