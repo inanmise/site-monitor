@@ -370,7 +370,7 @@ export function buildSelectionCsv(rows, cols, shared, t) {
       case 'checked': return c.checked_at || ''
       case 'grade': return c.tls_grade || ''
       case 'pqc': return c.pqc_level || ''
-      case 'tlsv': return onVersionsText(c)
+      case 'tlsv': return onVersionsText(c, t)
       default: return ''
     }
   }

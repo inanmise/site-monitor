@@ -13,8 +13,9 @@ const LONG_CIPHER = 'TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384_WITH_A_VERY_LONG_SUFF
 const versions = (a, b, c, d, extra = {}) => ({ status: 'OK', '1.0': a, '1.1': b, '1.2': c, '1.3': d,
   probed_at: iso(7_200_000) + 'Z', via: 'direct', ocsp: 'on', weak_cipher: 'off', preferred_cipher: LONG_CIPHER, ...extra })
 const ROWS = CERTS.map((c, i) => {
-  if (i === 0) return { ...c, tls_versions: versions('on', 'off', 'on', 'off'), tls_negotiated: '1.2', tls_negotiated_cipher: LONG_CIPHER, tls_mode_used: 'browser' }
-  if (i === 1) return { ...c, tls_versions: versions('off', 'off', 'on', 'on'), tls_negotiated: '1.3' }
+  if (i === 0) return { ...c, tls_versions: versions('on', 'off', 'on', 'off'), tls_negotiated: '1.2', tls_mode_used: 'browser' }
+  // profil 1.3'e "kapalı" dedi ama son bağlantı 1.3 → sunucu bilinmiyor + çelişki yazar
+  if (i === 1) return { ...c, tls_versions: versions('off', 'off', 'on', 'unknown', { conflict: ['1.3'] }), tls_negotiated: '1.3' }
   if (i === 2) return { ...c, tls_versions: { status: 'PENDING', '1.0': 'unknown', '1.1': 'unknown', '1.2': 'unknown', '1.3': 'unknown' } }
   return c
 })
@@ -110,6 +111,13 @@ for (const vp of VIEWPORTS) {
       await expect(pending).toHaveAttribute('data-mode', 'pending')
       await expect(pending.locator('[data-slot="tls-versions-seg"]')).toHaveCount(1)
       await expect(grid.locator(`[data-slot="card"][data-domain="${ROWS[3].domain}"] [data-slot="tls-versions"]`)).toHaveCount(0)
+      // Çelişki: 1.3 bilinmiyor + işaretli (yeşil değil), şeritte kırpılma yok
+      const conflictCard = grid.locator(`[data-slot="card"][data-domain="${ROWS[1].domain}"]`)
+      const conflictSeg = conflictCard.locator('[data-slot="tls-versions-seg"][data-version="1.3"]')
+      await expect(conflictSeg).toHaveAttribute('data-state', 'unknown')
+      await expect(conflictSeg).toHaveAttribute('data-conflict', 'true')
+      await expect(conflictCard.locator('[data-slot="tls-versions-trigger"]')).toHaveAttribute('aria-label', /profile and last connection disagree/)
+      expect(await clipped(conflictCard.locator('[data-slot="tls-versions"]')), 'çelişki şeridinde kırpılan metin').toEqual([])
       const trigger = strip.locator('[data-slot="tls-versions-trigger"]')
       if (vp.touch) expect((await trigger.boundingBox()).height).toBeGreaterThanOrEqual(39)
       expect(await clipped(card.locator('[data-slot="tls-versions"]')), 'şeritte kırpılan metin').toEqual([])
@@ -140,8 +148,13 @@ for (const vp of VIEWPORTS) {
       await expect(section.locator('[data-slot="tls-versions-table-row"]')).toHaveCount(4)
       await expect(section.locator('[data-slot="tls-versions-table-row"][data-version="1.0"]')).toHaveAttribute('data-state', 'on')
       await expect(section.locator('[data-slot="tls-versions-table-row"][data-version="1.3"]')).toHaveAttribute('data-state', 'off')
+      // anlaşılan şifre takımı yalnız burada (pencere ayrıntısının negotiated.cipher_suite alanı)
+      await expect(section.locator('[data-slot="tls-versions-section-negotiated"]')).toHaveText(`TLS 1.2 · ${LONG_CIPHER}`)
       const rescan = section.locator('[data-slot="tls-versions-rescan"]')
       await expect(rescan).toBeVisible()
+      // TEK yeniden tarama düğmesi: TLS notu bölümü kendi düğmesini ve protokol satırlarını çizmez
+      await expect(page.locator('[data-slot="tls-grade-rescan"]')).toHaveCount(0)
+      await expect(page.locator('[data-slot="tls-grade-section"] [data-slot="tls-proto"]')).toHaveCount(0)
       if (vp.touch) expect((await rescan.boundingBox()).height).toBeGreaterThanOrEqual(39)
       await fitsViewport(section, vp)
       const inner = await section.evaluate((el) => el.scrollWidth - el.clientWidth)

@@ -461,10 +461,14 @@ public class CertificateDto {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private String tlsNegotiated;
 
-    /** Son kontrolün anlaştığı şifre takımı (protokol şeridi ayrıntısı); yoksa YAZILMAZ. */
-    @JsonProperty("tls_negotiated_cipher")
+    /**
+     * TLS profili toplu okuması HATA verdi (tablo yok, DB hatası) — satırda {@code tls_versions} yok ama bu "henüz
+     * ölçülmedi" DEĞİL: arayüz "TLS sürümleri okunamadı" der. Yalnız {@code true} yazılır (aksi halde alan yok). Şifre
+     * takımı liste satırında taşınmaz (pencere ayrıntısı {@code /tls-grade} → {@code negotiated.cipher_suite} okur).
+     */
+    @JsonProperty("tls_versions_unreadable")
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-    private String tlsNegotiatedCipher;
+    private Boolean tlsVersionsUnreadable;
 
     /**
      * Son bilinen bitiş (2026-12-03, S1 madde 1): son kontrol HATALIYSA ({@code status=error} — sertifika okunamadı) son

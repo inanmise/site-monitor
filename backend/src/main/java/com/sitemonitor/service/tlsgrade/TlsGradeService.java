@@ -130,18 +130,18 @@ public class TlsGradeService {
     }
 
     /**
-     * Desteklenen TLS sürümleri (2026-12-24): {@code tls_versions} + son kontrolün anlaştığı sürüm / şifre takımı. Notlanamayan
-     * (ör. son kontrolü başarısız) satıra da yazılır — profil bağımsız ölçümdür. Profil okuması hata verdiyse sürüm alanı
-     * yazılmaz (bilinmiyor; "henüz ölçülmedi" demek yanlış olurdu).
+     * Desteklenen TLS sürümleri (2026-12-24): {@code tls_versions} + son kontrolün anlaştığı sürüm. Notlanamayan (ör. son
+     * kontrolü başarısız) satıra da yazılır — profil bağımsız ölçümdür. Profil okuması hata verdiyse sürüm alanı yazılmaz,
+     * yerine {@code tls_versions_unreadable = true} (arayüz "okunamadı" der; "henüz ölçülmedi" demek yanlış olurdu). Şifre
+     * takımı liste satırına yazılmaz (yük; pencere ayrıntısı {@code negotiated.cipher_suite} okur).
      */
     static void applyVersions(CertificateDto dto, LatestCheck lc, TlsProfile profile, boolean readFailed) {
         String negotiated = TlsVersionsView.negotiated(lc.getTlsVersion());
         dto.setTlsNegotiated(negotiated);
-        if (negotiated != null && lc.getCipherSuite() != null && !lc.getCipherSuite().isBlank()) {
-            String cs = lc.getCipherSuite().trim();
-            dto.setTlsNegotiatedCipher(cs.length() > TlsVersionsView.CIPHER_MAX ? cs.substring(0, TlsVersionsView.CIPHER_MAX) : cs);
+        if (profile == null && readFailed) {
+            dto.setTlsVersionsUnreadable(Boolean.TRUE);
+            return;
         }
-        if (profile == null && readFailed) return;
         dto.setTlsVersions(TlsVersionsView.of(profile, negotiated));
     }
 

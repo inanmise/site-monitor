@@ -34,6 +34,16 @@ describe('TlsLegacyChip', () => {
     expect(note.className).not.toMatch(/success/)
   })
 
+  it('sayı 0 ve sürümler OKUNAMADI: ayrı nötr not ("ölçülmedi" denmez), düğme yok, yeşil yok', () => {
+    render(<TlsLegacyChip count={0} unknown={0} unreadable={4} onToggle={() => {}} />)
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(document.querySelector('[data-slot="tls-legacy-unknown"]')).toBeNull()
+    const note = document.querySelector('[data-slot="tls-legacy-unreadable"]')
+    expect(note).toHaveTextContent('Legacy TLS: cannot be counted right now — the TLS versions of 4 certificates could not be read')
+    expect(note).not.toHaveTextContent('not measured on')
+    expect(note.className).not.toMatch(/success/)
+  })
+
   it('sayı 0 ve bilinmeyen yok ya da sayı bilinmiyor: hiçbir şey çizilmez', () => {
     const { container, rerender } = render(<TlsLegacyChip count={0} unknown={0} />)
     expect(container.querySelector('[data-slot^="tls-legacy"]')).toBeNull()

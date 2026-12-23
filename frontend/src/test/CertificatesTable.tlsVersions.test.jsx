@@ -109,6 +109,23 @@ describe('CertificatesTable — TLS sürümleri sütunu', () => {
     expect(document.querySelector('[data-slot="tls-legacy-unknown"]')).toBeNull()
   })
 
+  it('profil okunamadı: facet tls_unreadable → "okunamadı" notu ("ölçülmedi" değil); hücrede nötr "okunamadı" segmenti', async () => {
+    withColumn()
+    const unreadableRow = row({ domain: 'db-down.example.com', tls_versions_unreadable: true })
+    api.getCertificatesPaginated.mockImplementation(() => Promise.resolve({
+      ...page([unreadableRow], { legacy_on: 0, no_tls13: 0, tls13_only: 0, unknown: 0 }),
+      facets: { ...facets({ legacy_on: 0, no_tls13: 0, tls13_only: 0, unknown: 0 }), tls_unreadable: 1 },
+    }))
+    render(<CertificatesTable onRowClick={() => {}} />)
+    await screen.findByText('db-down.example.com')
+    expect(document.querySelector('[data-slot="tls-legacy-chip"]')).toBeNull()
+    expect(document.querySelector('[data-slot="tls-legacy-unknown"]')).toBeNull()
+    expect(document.querySelector('[data-slot="tls-legacy-unreadable"]')).toHaveTextContent('could not be read')
+    const strip = cell('db-down.example.com').querySelector('[data-slot="tls-versions"]')
+    expect(strip).toHaveAttribute('data-mode', 'unreadable')
+    expect(strip).toHaveTextContent('TLS versions could not be read')
+  })
+
   it('başlık tıklaması sunucu sıralamasına sort_by=tls_versions gönderir', async () => {
     withColumn()
     render(<CertificatesTable onRowClick={() => {}} />)
