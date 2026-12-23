@@ -24,9 +24,10 @@ import static com.sitemonitor.service.oncallroutine.OnCallRoutineTestRig.TEAM;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Nöbet rutini deposunun kilit kuralları (inceleme 2026-12-24): PostgreSQL'de {@code FOR UPDATE} öncesi işlem başına BİR kez
- * {@code SET LOCAL lock_timeout} (aşılınca 55P03 → 503 LOCK_CONFLICT, sonsuz bekleme yok), H2 / işlemsiz çağrıda hiçbir şey;
- * dar takım kilidi yalnız {@code deleted_at} okur; ifadeler kendi 15 sn sorgu sınırıyla koşar.
+ * Nöbet rutini deposunun kilit kuralları (inceleme 2026-12-24): PostgreSQL'de her {@code FOR UPDATE} ifadesinden önce
+ * {@code lock_timeout} konur ve ifadeden sonra önceki değere geri yüklenir (aşılınca 55P03 → 503 LOCK_CONFLICT, sonsuz bekleme
+ * yok; işlemin kalanı etkilenmez), H2 / işlemsiz çağrıda hiçbir şey; dar takım kilidi yalnız {@code deleted_at} okur; ifadeler
+ * kendi 15 sn sorgu sınırıyla ve kilit hatalarını tanıyan çeviriciyle koşar.
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -40,17 +41,25 @@ class OnCallRoutineStoreLockTest {
     OnCallRoutineTestRig rig;
     TransactionTemplate tx;
 
-    /** Kilit sınırının kaç kez konduğunu sayar (H2'de gerçek ifade koşmaz). */
+    /** Kilit sınırının kaç kez konup geri yüklendiğini sayar (H2'de gerçek ifade koşmaz). */
     static final class CountingStore extends OnCallRoutineStore {
         final AtomicInteger applied = new AtomicInteger();
+        final AtomicInteger restored = new AtomicInteger();
+        final java.util.List<String> restoredValues = new java.util.ArrayList<>();
 
         CountingStore(JdbcTemplate jdbc) {
             super(jdbc);
         }
 
         @Override
-        void applyLockTimeout() {
-            applied.incrementAndGet();
+        String applyLockTimeout() {
+            return "prev-" + applied.incrementAndGet();
+        }
+
+        @Override
+        void restoreLockTimeout(String prev) {
+            restored.incrementAndGet();
+            restoredValues.add(prev);
         }
     }
 
@@ -69,8 +78,8 @@ class OnCallRoutineStoreLockTest {
     }
 
     @Test
-    @DisplayName("PostgreSQL: kilit bekleme sınırı işlem başına bir kez konur; işlem bitince sonraki işlem yeniden koyar")
-    void lockTimeoutOncePerTransaction() {
+    @DisplayName("PostgreSQL: her kilit ifadesinden önce sınır konur, sonra o ifadenin okuduğu önceki değer geri yüklenir")
+    void lockTimeoutAroundEveryLock() {
         CountingStore s = new CountingStore(jdbc);
         s.postgresForTest(true);
         tx.executeWithoutResult(st -> {
@@ -78,15 +87,18 @@ class OnCallRoutineStoreLockTest {
             s.lockTeam(TEAM);
             s.lockTeamState(TEAM);
         });
-        assertThat(s.applied).hasValue(1);
-        tx.executeWithoutResult(st -> s.lockTeamState(TEAM));
-        assertThat(s.applied).hasValue(2);
-        s.lockTeamState(TEAM);   // işlem dışında: sınır konmaz (SET LOCAL işlem dışında anlamsız)
-        assertThat(s.applied).hasValue(2);
+        assertThat(s.applied).hasValue(3);
+        assertThat(s.restored).hasValue(3);
+        assertThat(s.restoredValues).containsExactly("prev-1", "prev-2", "prev-3");
+        tx.executeWithoutResult(st -> s.lockItemsById(java.util.List.of()));   // boş liste: ifade yok, sınır yok
+        assertThat(s.applied).hasValue(3);
+        s.lockTeamState(TEAM);   // işlem dışında: sınır konmaz (set_config(…, true) işlem dışında anlamsız)
+        assertThat(s.applied).hasValue(3);
+        assertThat(s.restored).hasValue(3);
     }
 
     @Test
-    @DisplayName("PostgreSQL: REQUIRES_NEW iç işlem ve dış işlemin afterCommit'inde açılan işlem kendi kilit sınırını koyar")
+    @DisplayName("PostgreSQL: REQUIRES_NEW iç işlem ve dış işlemin afterCommit'inde açılan işlem de kendi kilit sınırını koyup geri yükler")
     void innerTransactionGetsItsOwnLockTimeout() {
         CountingStore s = new CountingStore(jdbc);
         s.postgresForTest(true);
@@ -95,7 +107,7 @@ class OnCallRoutineStoreLockTest {
         tx.executeWithoutResult(st -> {
             s.lockTeamState(TEAM);                                        // dış işlem: 1
             inner.executeWithoutResult(i -> s.lockTeamState(424242L));    // iç işlem kendi bağlantısında: 2
-            s.lockTeamState(TEAM);                                        // dış işlem yeniden koyar (zararsız): 3
+            s.lockTeamState(TEAM);                                        // dış işlemde her kilit yeniden: 3
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
@@ -104,6 +116,7 @@ class OnCallRoutineStoreLockTest {
             });
         });
         assertThat(s.applied).hasValue(4);
+        assertThat(s.restored).hasValue(4);
     }
 
     @Test
@@ -112,6 +125,7 @@ class OnCallRoutineStoreLockTest {
         CountingStore s = new CountingStore(jdbc);
         tx.executeWithoutResult(st -> s.lockTeamState(TEAM));
         assertThat(s.applied).hasValue(0);
+        assertThat(s.restored).hasValue(0);
     }
 
     @Test
@@ -128,5 +142,10 @@ class OnCallRoutineStoreLockTest {
         assertThat(missing).isNull();
         assertThat(s.jdbcForTest().getQueryTimeout()).isEqualTo(OnCallRoutineStore.QUERY_TIMEOUT_SECONDS);
         assertThat(jdbc.getQueryTimeout()).isNotEqualTo(OnCallRoutineStore.QUERY_TIMEOUT_SECONDS);
+        // kilit hatalarını tanıyan çevirici deponun KENDİ şablonunda; paylaşılan şablona dokunulmaz
+        assertThat(s.jdbcForTest().getExceptionTranslator()).isInstanceOf(OnCallRoutineLockTranslator.class);
+        assertThat(jdbc.getExceptionTranslator()).isNotInstanceOf(OnCallRoutineLockTranslator.class);
+        assertThat(new OnCallRoutineShareStore(jdbc).jdbcForTest().getExceptionTranslator())
+                .isInstanceOf(OnCallRoutineLockTranslator.class);
     }
 }

@@ -50,7 +50,7 @@ public class OnCallRoutineShareStore {
     static final int QUERY_TIMEOUT_SECONDS = 15;
 
     public OnCallRoutineShareStore(JdbcTemplate jdbc) {
-        this.jdbc = com.sitemonitor.service.evalstate.EvalStateSql.withQueryTimeout(jdbc, QUERY_TIMEOUT_SECONDS);
+        this.jdbc = OnCallRoutineLockTranslator.template(jdbc, QUERY_TIMEOUT_SECONDS);
     }
 
     /** Test: ifadelerin koştuğu şablon (sorgu sınırı doğrulaması). */

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { ClipboardPlus, EyeOff, ListChecks } from 'lucide-react'
 import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
@@ -101,33 +101,53 @@ function epochOf(s) {
   return Number.isFinite(ms) ? ms : null
 }
 
-/** Saat farkı payı: istemci ile sunucu saatleri arasındaki fark yüzünden yeni kaydı kaçırmamak için. */
-const CREATED_SKEW_MS = 10 * 60 * 1000
+/** Saat farkı bilinmiyorken pay: istemci ile sunucu saatleri arasındaki fark yüzünden yeni kaydı kaçırmamak için. */
+export const CREATED_SKEW_MS = 10 * 60 * 1000
+/** Sunucu saati (gün sayfasının `now` alanı) biliniyorken pay: ağ gecikmesi + saat ölçüm hatası. */
+export const CREATED_SKEW_KNOWN_MS = 60 * 1000
+
+/**
+ * Sorun paneli kapsamı (2026-12-24): yeniden okumada dışlanacak olay kimlikleri (panelde yüklü başka sorunlara zaten
+ * bağlı olanlar) ve sunucu saat farkı. Değerler gönderim anında okunur (getter) — bağlam değeri değişmez, kartlar yeniden çizilmez.
+ */
+export const ProblemIncidentScope = createContext(null)
 
 /**
  * Yanıtı gelmeyen bir "olay kaydı oluştur" isteğinin sonucunu yeniden okur (2026-12-24): oturumun kendi açtığı
- * (`created_by=@me`), aynı takımın, AYNI başlıklı ve isteğin başlangıcından (saat payıyla) sonra oluşmuş en yeni kayıt.
+ * (`created_by=@me`), aynı takımın, AYNI başlıklı, AYNI oluş zamanlı (sunucuda `since` = `until` = oluş zamanı) ve isteğin
+ * başlangıcından sonra oluşmuş en yeni kayıt — panelde başka bir soruna zaten bağlı olanlar hariç. Pencere sunucu saatine
+ * göre kurulur (`clockOffsetMs` = sunucu − istemci; biliniyorsa 1 dk pay, bilinmiyorsa 10 dk). En son güncellenen önce
+ * (`sort=updated`) okunur: yeni kayıt 20 satırın dışına itilmez.
  * Dönüş: kayıt (oluşmuş) · null (bulunamadı) · undefined (liste okunamadı — bilinmiyor).
  */
-export async function findCreatedIncident(payload, startedAt) {
+export async function findCreatedIncident(payload, startedAt, { clockOffsetMs = null, excludeIds = null } = {}) {
   const title = String(payload?.title ?? '').trim()
   if (!title) return null
+  const occurred = toFormIso(payload?.occurred_at)
   let res
   try {
     res = await api.incidents.list({
       q: title.slice(0, 200), created_by: '@me', team_id: payload?.team_id || undefined,
+      since: occurred || undefined, until: occurred || undefined, sort: 'updated',
       size: 20, fields: 'summary',
     }, { timeoutMs: 20000 })
   } catch {
     return undefined
   }
   if (!res?.success || !Array.isArray(res.data)) return undefined
-  const since = Number.isFinite(startedAt) ? startedAt - CREATED_SKEW_MS : null
+  const known = Number.isFinite(clockOffsetMs)
+  const since = Number.isFinite(startedAt)
+    ? startedAt + (known ? clockOffsetMs : 0) - (known ? CREATED_SKEW_KNOWN_MS : CREATED_SKEW_MS)
+    : null
   let best = null
   for (const row of res.data) {
     if (!row || row.id == null || String(row.title ?? '').trim() !== title) continue
-    const at = epochOf(row.created_at)
-    if (since != null && at != null && at < since) continue
+    if (excludeIds && (excludeIds.has(row.id) || excludeIds.has(String(row.id)))) continue
+    if (occurred && row.occurred_at != null && toFormIso(row.occurred_at) !== occurred) continue
+    if (since != null) {
+      const at = epochOf(row.created_at)
+      if (at == null || at < since) continue
+    }
     if (!best || Number(row.id) > Number(best.id)) best = row
   }
   return best
@@ -164,6 +184,7 @@ export default function ProblemIncidentButton({ teamId, teamName, problem, onCha
   problemRef.current = problem
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
+  const scope = useContext(ProblemIncidentScope)
 
   const loadOptions = useCallback(async () => {
     const res = await Promise.all(OPTION_TYPES.map(([, type]) =>
@@ -244,7 +265,10 @@ export default function ProblemIncidentButton({ teamId, teamName, problem, onCha
     // Yanıt yok / ağ geçidi kesti: kayıt sunucuda oluşmuş OLABİLİR — körlemesine yeniden kaydettirmeyiz (ikinci tık
     // ikinci kayıt açar); kendi açtığımız aynı başlıklı kaydı Olay & Hata Geçmişi'nden yeniden okuruz.
     if (isUnsureResult(res)) {
-      const found = await findCreatedIncident(payload, startedAt)
+      const found = await findCreatedIncident(payload, startedAt, {
+        clockOffsetMs: scope?.clockOffsetMs?.() ?? null,
+        excludeIds: scope?.linkedIncidentIds?.() ?? null,
+      })
       if (found === undefined) return { ok: false, error: t('or.prob.incidentUnsure') }
       if (found) return created(found, 'or.prob.incidentCreatedChecked')
       return { ok: false, error: t('or.prob.incidentUnsureNotFound') }

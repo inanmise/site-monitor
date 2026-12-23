@@ -79,6 +79,9 @@ public class OnCallRoutineJob {
     private volatile Long resumeAfter;
     /** Kesilme uyarısının son yazıldığı an (dakikada en çok bir WARN). */
     private volatile long lastCutWarnMs;
+    /** Sayfa hatası uyarısının son yazıldığı an (dakikada en çok bir WARN; arada atlananlar sayılır). */
+    private volatile long lastPageWarnMs;
+    private final java.util.concurrent.atomic.AtomicInteger suppressedPageWarns = new java.util.concurrent.atomic.AtomicInteger();
     /** Süre ölçümü (test seam): artan nanosaniye. */
     java.util.function.LongSupplier nanoClock = System::nanoTime;
 
@@ -204,15 +207,30 @@ public class OnCallRoutineJob {
                     cut = true;
                     break;
                 }
-                List<Long> ids = store.enabledTeamIds(after, TEAM_PAGE);
+                List<Long> ids;
+                try {
+                    ids = store.enabledTeamIds(after, TEAM_PAGE);
+                } catch (RuntimeException e) {
+                    // Kimlikler okunamadı: tur keser, imleç SIFIRLANIR (aşağıda — kesilme sayılmaz) → sonraki tur baştan başlar;
+                    // imleçten önceki takımlar aynı yerde düşen bir okuma yüzünden hiç işlenmeden kalmaz
+                    pageWarn("Nöbet rutini takım sayfası okunamadı (takım " + after + " sonrası); sonraki tur baştan başlar", e);
+                    break;
+                }
                 if (ids.isEmpty()) break;
                 pages++;
-                List<TeamCtx> ctxs = svc.ctxs(ids);
-                int[] counts = processEnabledPage(ctxs, now, budget, periodBudget, slaBudget);
-                reminders += counts[0];
-                closedDays += counts[1];
-                periods += counts[2];
-                handovers += counts[3];
+                try {
+                    List<TeamCtx> ctxs = svc.ctxs(ids);
+                    int[] counts = processEnabledPage(ctxs, now, budget, periodBudget, slaBudget);
+                    reminders += counts[0];
+                    closedDays += counts[1];
+                    periods += counts[2];
+                    handovers += counts[3];
+                } catch (RuntimeException e) {
+                    // Bir sayfanın hatası turu durdurmaz: sayfa atlanır, imleç sayfanın ötesine geçer (sonraki sayfalar işlenir;
+                    // atlanan sayfa sonraki turda yeniden denenir)
+                    pageWarn("Nöbet rutini takım sayfası işlenemedi (takım " + ids.get(0) + "–" + ids.get(ids.size() - 1)
+                            + "); sayfa atlandı, sonraki tur yeniden dener", e);
+                }
                 after = ids.get(ids.size() - 1);
                 lastDone = after;
                 if (ids.size() < TEAM_PAGE) break;
@@ -253,6 +271,18 @@ public class OnCallRoutineJob {
             log.warn("Nöbet rutini turu tamamlanamadı (sonraki tur yeniden dener): {}", e.toString());
         }
         return new TickResult(stale, completions, reminders, closedDays, periods, handovers);
+    }
+
+    /** Sayfa hatası uyarısı: dakikada en çok bir WARN (araya düşenler bir sonraki satırda sayılır). */
+    private void pageWarn(String what, RuntimeException e) {
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastPageWarnMs > 60_000) {
+            lastPageWarnMs = nowMs;
+            int skipped = suppressedPageWarns.getAndSet(0);
+            log.warn("{}{}: {}", what, skipped > 0 ? " (son dakikada " + skipped + " benzer uyarı daha)" : "", e.toString());
+        } else {
+            suppressedPageWarns.incrementAndGet();
+        }
     }
 
     /**
