@@ -133,6 +133,23 @@ class PqcCbomTest {
     }
 
     @Test
+    @DisplayName("liste satırı (ayrıntı alanları boş, yalnız ham kuantum girdileri dolu): protokol, şifre, grup ve zincir yine yazılır")
+    void listRowUsesPqcInputs() throws Exception {
+        CertificateDto c = row("list.example.com", 443, "CRITICAL", "SHA256withECDSA", "EC", 256, null, null, null);
+        c.setCipherSuite(null);
+        c.setChromeP256Ca(null);
+        c.setPqcInputs(new CertificateDto.PqcInputs("AFFECTED", List.of("CN=Liste CA"), "INTERMEDIATE", true,
+                "X25519MLKEM768", "TLSv1.3", "TLS_AES_256_GCM_SHA384"));
+        JsonNode b = json(PqcCbom.build(List.of(c), NOW, null, "all", SERIAL));
+        String all = b.toString();
+        assertThat(all).contains("\"version\":\"1.3\"").contains("TLS_AES_256_GCM_SHA384").contains("\"primitive\":\"kem\"")
+                .contains("\"sitemonitor:chrome-p256-ca\",\"value\":\"AFFECTED\"")
+                .contains("\"sitemonitor:chrome-p256-ca-link\",\"value\":\"INTERMEDIATE\"")
+                .contains("\"sitemonitor:tls13-supported\",\"value\":\"true\"")
+                .contains("\"sitemonitor:pq-key-exchange-group\",\"value\":\"X25519MLKEM768\"");
+    }
+
+    @Test
     @DisplayName("bilinmeyen alan yazılmaz: algoritma / anahtar / tarih yoksa başvuru da yok, seviyesiz satır UNKNOWN")
     void unknownFieldsNotInvented() throws Exception {
         CertificateDto c = new CertificateDto();

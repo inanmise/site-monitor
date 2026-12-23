@@ -164,7 +164,7 @@ class PqcOverviewF2Test {
     }
 
     @Test
-    @DisplayName("servis: planlar belleklenen hesapta bir kez okunur; okunamazsa (null) 'unavailable'")
+    @DisplayName("servis: planlar okunabildiyse belleklenen hesapta bir kez okunur; okunamazsa (null) 'unavailable' ve bellekte tutulmaz")
     void serviceReadsPlans() {
         CertificateService cs = mock(CertificateService.class);
         when(cs.getAllLatestForTeams(any())).thenReturn(List.of(row("a.com", "CRITICAL", List.of("CHROME_P256_CA"), 1L)));
@@ -173,6 +173,10 @@ class PqcOverviewF2Test {
         s.cacheMs = 60_000L;
         assertThat(s.overview(null, false).get("renewal_plans")).isEqualTo("unavailable");
         s.overview(null, false);
-        verify(cs, times(1)).renewalPlansOrNull();
+        verify(cs, times(2)).renewalPlansOrNull();   // okunamayan yanıt saklanmaz: ikinci çağrı yeniden okur
+        when(cs.renewalPlansOrNull()).thenReturn(Map.of());
+        assertThat(s.overview(null, false).get("renewal_plans")).isEqualTo("ok");
+        s.overview(null, false);
+        verify(cs, times(3)).renewalPlansOrNull();   // okunan yanıt bellekte
     }
 }
