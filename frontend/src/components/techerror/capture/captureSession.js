@@ -4,7 +4,8 @@ import { attachVideo, readVideoFrame, startLivePaint } from './frameReader.js'
 import { onSessionReset } from '../../../utils/sessionResetBus.js'
 
 /**
- * EKRAN PAYLAŞIMI OTURUMU — pencere başına TEK (2026-10-18). İlk "Ekrandan al" tarayıcının paylaşım seçicisini açar
+ * EKRAN PAYLAŞIMI OTURUMU — pencere başına TEK oturum (2026-10-18); 2026-12-24'ten beri oturum aynı anda en çok
+ * {@link MAX_SHARES} paylaşım tutar (aşağıda "ÇOKLU PAYLAŞIM"). İlk "Ekrandan al" tarayıcının paylaşım seçicisini açar
  * (sekme / pencere / ekran); akış AÇIK kalır, sonraki her yuva yeniden seçmeden paylaşılan yüzeyin O ANKİ karesini alır
  * (kullanıcı Qlik sekmesine geçer, grafiği açar, döner, yuvanın "Ekrandan al"ına basar).
  *
@@ -51,7 +52,8 @@ export const DISPLAY_OPTIONS = Object.freeze({
 
 export class CaptureError extends Error {
   /**
-   * `kind`: denied (kullanıcı vazgeçti / izin yok — sessiz not) | failed | ended | busy | unsupported; kaydırma için
+   * `kind`: denied (kullanıcı vazgeçti / izin yok — sessiz not) | failed | ended | busy | unsupported | limit (zaten
+   * {@link MAX_SHARES} paylaşım açık — seçici açılmadı); kaydırma için
    * scrollUnsupported (sekme değil / tarayıcı desteklemiyor) | scrollNeedsGesture (izin yok — tıklama içinde çağrılmalı) |
    * scrollDenied (NotAllowedError: kullanıcı / izin politikası engelledi YA DA izin sorusu yanıtlanmadan kapatıldı —
    * hangisi olduğunu `scrollPermission()` söyler) | scrollFailed
@@ -74,12 +76,31 @@ export function canCaptureScreen() {
   }
 }
 
-const OFF = Object.freeze({ status: 'off', label: '', surface: '', scroll: false, stopReason: null, stoppedAt: 0 })
+/**
+ * Aynı anda en çok bu kadar paylaşım (2026-12-24, kullanıcı isteği: "aynı anda 2-3 ekrandan görüntü paylaşımı yapılabilir
+ * olsun. sekmeler arasında gezebileyim"). Fazlası seçici AÇILMADAN reddedilir (`limit`).
+ */
+export const MAX_SHARES = 3
+
+const NO_SHARES = Object.freeze([])
+const NO_STOP = Object.freeze({ stopReason: null, stoppedAt: 0, stoppedLabel: '', stoppedSurface: '', stoppedRemaining: 0, stoppedId: null })
 
 /**
  * Oturum fabrikası (testler sahte bağımlılıkla kurar). `media()`: mediaDevices; `attach(stream)` → video;
  * `read(video, track)` → kare; `paintLive(video, tuval, seçenekler)` → durdurma fonksiyonu; `permissions()` → Permissions
- * API (izin durumu sorgusu); zamanlayıcılar enjekte edilebilir.
+ * API (izin durumu sorgusu); zamanlayıcılar enjekte edilebilir; `max` = aynı anda en çok paylaşım.
+ *
+ * <p>ÇOKLU PAYLAŞIM (2026-12-24): oturum en çok {@link MAX_SHARES} paylaşımın KAYDIDIR. Her paylaşımın kendi akışı, izi,
+ * videosu, boşta sayacı, kaynak adı / yüzey türü, `CaptureController`'ı ve tekerlek sırası vardır; tarayıcının
+ * "Paylaşımı durdur"u ve 10 dk boşta yalnız O paylaşımı kapatır. "Etkin" paylaşım "Ekrandan al"ın varsayılanıdır: yeni
+ * açılan paylaşım etkin olur; etkin olan kapanınca en son açılan kalan paylaşım etkin olur. Çıkış, sayfa kapanışı ve son
+ * kapsamın bırakılması HEPSİNİ kapatır.
+ *
+ * <p>Durum (`getState()`): üst düzey alanlar ETKİN paylaşımı yansıtır (`status` off | starting | live, `label`, `surface`,
+ * `scroll`) — tek paylaşım kullanan çağıranlar için bugünkü sözleşme aynen; `shares` (yalnız canlı paylaşımlar, açılış
+ * sırasıyla: `id`, `index` (1'den), `label`, `surface`, `scroll`, `active`), `activeId`, `count`, `starting` (seçici açık),
+ * `max`; son durma: `stopReason`, `stoppedAt`, `stoppedLabel`, `stoppedSurface`, `stoppedRemaining` (durmadan sonra kalan
+ * canlı paylaşım), `stoppedId`.
  */
 export function createCaptureSession({
   media = () => globalThis.navigator?.mediaDevices,
@@ -92,71 +113,151 @@ export function createCaptureSession({
   clearTimer = (h) => clearTimeout(h),
   now = () => Date.now(),
   makeController = () => (typeof globalThis.CaptureController === 'function' ? new globalThis.CaptureController() : null),
+  max = MAX_SHARES,
 } = {}) {
-  let state = OFF
-  let stream = null
-  let video = null
-  let track = null
-  // Paylaşımın denetleyicisi (CaptureController): odak davranışı + paylaşılan sekmeyi kaydırma (forwardWheel)
-  let controller = null
-  // forwardWheel çağrıları SIRAYLA işlenir: "durdur" ile "yeni öğe" çağrıları yarışmasın (son çağrı kazanır)
-  let wheelQueue = Promise.resolve()
-  // Sırada bekleyen çağrıların süre sınırı zamanlayıcıları: paylaşım durunca hepsi iptal edilir (zamanlayıcı kalmaz)
-  const wheelWaits = new Set()
-  // Bu paylaşımda tarayıcıya bir ÖĞE için forwardWheel çağrısı yapıldı mı — yapılmadıysa "durdur" çağrısı da yapılmaz
-  // (izin sorulmamışken, kullanıcı hiçbir şeye basmadan tarayıcının kaydırma arayüzüne dokunulmaz)
-  let wheelIssued = false
-  let idleTimer = null
-  let gen = 0
+  const limit = Math.max(1, Math.floor(Number(max) || MAX_SHARES))
+  // Paylaşımlar açılış sırasıyla (seçicisi açık olan dahil)
+  let shares = []
+  let activeId = null
+  let nextId = 1
+  let lastStop = NO_STOP
   let scopes = 0
   let releaseTimer = null
   const listeners = new Set()
+  let state = snapshot()
 
-  const emit = (next) => {
-    state = Object.freeze({ ...state, ...next })
+  function snapshot() {
+    const live = shares.filter((x) => x.status === 'live')
+    const act = live.find((x) => x.id === activeId) || null
+    const pending = shares.some((x) => x.status === 'starting')
+    const list = live.length
+      ? Object.freeze(live.map((x, i) => Object.freeze({
+        id: x.id, index: i + 1, label: x.label, surface: x.surface, scroll: x.scroll, active: x.id === activeId,
+      })))
+      : NO_SHARES
+    return Object.freeze({
+      status: act ? 'live' : pending ? 'starting' : 'off',
+      label: act ? act.label : '',
+      surface: act ? act.surface : '',
+      scroll: !!act?.scroll,
+      ...lastStop,
+      shares: list,
+      activeId: act ? act.id : null,
+      count: live.length,
+      starting: pending,
+      max: limit,
+    })
+  }
+
+  function publish() {
+    state = snapshot()
     for (const fn of [...listeners]) {
       try { fn() } catch { /* dinleyici hatası diğerlerini durdurmaz */ }
     }
   }
 
-  function teardown() {
-    if (idleTimer != null) { clearTimer(idleTimer); idleTimer = null }
-    const s = stream
-    stream = null
-    track = null
-    controller = null
-    wheelIssued = false
-    wheelQueue = Promise.resolve()
-    // Sırada bekleyenler hemen serbest kalır: zamanlayıcı kalmaz; çalışınca kuşak değiştiği için tarayıcıya çağrı yapmazlar
-    for (const w of [...wheelWaits]) w.release()
-    if (s) {
-      try { for (const tr of s.getTracks?.() || []) tr.stop() } catch { /* yok */ }
-    }
-    if (video) {
-      try { video.pause?.() } catch { /* yok */ }
-      try { video.srcObject = null } catch { /* yok */ }
-      video = null
+  const liveShare = (id) => shares.find((x) => x.id === id && x.status === 'live') || null
+  const activeShare = () => (activeId != null ? liveShare(activeId) : null)
+  const liveCount = () => shares.filter((x) => x.status === 'live').length
+
+  function newShare() {
+    return {
+      id: nextId++, status: 'starting', label: '', surface: '', scroll: false,
+      stream: null, video: null, track: null,
+      // Paylaşımın denetleyicisi (CaptureController): odak davranışı + paylaşılan sekmeyi kaydırma (forwardWheel)
+      controller: null,
+      // forwardWheel çağrıları SIRAYLA işlenir: "durdur" ile "yeni öğe" çağrıları yarışmasın (son çağrı kazanır)
+      wheelQueue: Promise.resolve(),
+      // Sırada bekleyen çağrıların süre sınırı zamanlayıcıları: paylaşım durunca hepsi iptal edilir (zamanlayıcı kalmaz)
+      wheelWaits: new Set(),
+      // Bu paylaşımda tarayıcıya bir ÖĞE için forwardWheel çağrısı yapıldı mı — yapılmadıysa "durdur" çağrısı da yapılmaz
+      // (izin sorulmamışken, kullanıcı hiçbir şeye basmadan tarayıcının kaydırma arayüzüne dokunulmaz)
+      wheelIssued: false,
+      idleTimer: null,
+      // Durduruldu: seçici açıkken durdurulduysa gelen akış hemen kapatılır; geç gelen olaylar yok sayılır
+      dead: false,
     }
   }
 
+  function stopTracks(s) {
+    try { for (const tr of s?.getTracks?.() || []) tr.stop() } catch { /* yok */ }
+  }
+
+  function teardownShare(sh) {
+    if (sh.idleTimer != null) { clearTimer(sh.idleTimer); sh.idleTimer = null }
+    const s = sh.stream
+    sh.stream = null
+    sh.track = null
+    sh.controller = null
+    sh.wheelIssued = false
+    sh.wheelQueue = Promise.resolve()
+    // Sırada bekleyenler hemen serbest kalır: zamanlayıcı kalmaz; çalışınca paylaşım öldüğü için tarayıcıya çağrı yapmazlar
+    for (const w of [...sh.wheelWaits]) w.release()
+    stopTracks(s)
+    if (sh.video) {
+      try { sh.video.pause?.() } catch { /* yok */ }
+      try { sh.video.srcObject = null } catch { /* yok */ }
+      sh.video = null
+    }
+  }
+
+  /** Tek paylaşımı kapatır (izleri, sayacı, tekerlek sırası); etkinse en son açılan kalan paylaşım etkin olur. */
+  function stopShareObj(sh, reason) {
+    if (!sh || sh.dead) return false
+    sh.dead = true
+    teardownShare(sh)
+    shares = shares.filter((x) => x !== sh)
+    if (activeId === sh.id) {
+      const next = [...shares].reverse().find((x) => x.status === 'live')
+      activeId = next ? next.id : null
+    }
+    lastStop = Object.freeze({
+      stopReason: reason, stoppedAt: now(), stoppedLabel: sh.label, stoppedSurface: sh.surface,
+      stoppedRemaining: liveCount(), stoppedId: sh.id,
+    })
+    publish()
+    return true
+  }
+
+  /** Bütün paylaşımları kapatır (Tümünü durdur, çıkış, ayrılma, sayfa kapanışı). Kapalıyken hiçbir şey yayınlamaz. */
   function stop(reason = 'user') {
-    const wasOn = state.status !== 'off'
-    gen++
-    teardown()
-    if (wasOn) emit({ status: 'off', label: '', surface: '', scroll: false, stopReason: reason, stoppedAt: now() })
+    const list = shares
+    if (!list.length) return
+    for (const sh of list) { sh.dead = true; teardownShare(sh) }
+    shares = []
+    activeId = null
+    const one = list.length === 1 ? list[0] : null
+    lastStop = Object.freeze({
+      stopReason: reason, stoppedAt: now(), stoppedLabel: one ? one.label : '', stoppedSurface: one ? one.surface : '',
+      stoppedRemaining: 0, stoppedId: one ? one.id : null,
+    })
+    publish()
   }
 
-  function touch() {
-    if (idleTimer != null) clearTimer(idleTimer)
-    const my = gen
-    idleTimer = setTimer(() => { if (my === gen && state.status === 'live') stop('idle') }, idleMs)
+  /** Tek paylaşımı kapatır (paylaşım çubuğundaki satırın "Durdur"u). Bilinmeyen kimlik: hiçbir şey yapmaz. */
+  function stopShare(id, reason = 'user') {
+    return stopShareObj(shares.find((x) => x.id === id) || null, reason)
   }
 
-  async function start() {
+  function touch(sh) {
+    if (sh.idleTimer != null) clearTimer(sh.idleTimer)
+    sh.idleTimer = setTimer(() => {
+      sh.idleTimer = null
+      if (!sh.dead && sh.status === 'live') stopShareObj(sh, 'idle')
+    }, idleMs)
+  }
+
+  /**
+   * Yeni paylaşım: seçiciyi açar. Kullanıcı hareketi kaybolmasın diye getDisplayMedia bu fonksiyonda İLK beklenen
+   * çağrıdır (tıklama olayının içinde çağrılmalı). Döner: canlı paylaşım (etkin olur).
+   */
+  async function startShare() {
     const md = media()
     if (typeof md?.getDisplayMedia !== 'function') throw new CaptureError('unsupported')
-    const my = ++gen
-    emit({ status: 'starting', stopReason: null })
+    const sh = newShare()
+    shares = [...shares, sh]
+    lastStop = NO_STOP
+    publish()
     let ctrl = null
     try {
       ctrl = makeController()
@@ -165,70 +266,83 @@ export function createCaptureSession({
     } catch { ctrl = null }
     let s
     try {
-      // Kullanıcı hareketi kaybolmasın: getDisplayMedia bu fonksiyonda İLK beklenen çağrıdır
       s = await md.getDisplayMedia(ctrl ? { ...DISPLAY_OPTIONS, controller: ctrl } : DISPLAY_OPTIONS)
     } catch (e) {
-      if (my === gen) emit({ status: 'off' })
+      if (!sh.dead) {
+        sh.dead = true
+        shares = shares.filter((x) => x !== sh)
+        publish()
+      }
       const name = e?.name
       throw new CaptureError(name === 'NotAllowedError' || name === 'AbortError' ? 'denied' : 'failed', e)
     }
-    if (my !== gen) {
-      // Seçici açıkken durduruldu (çıkış, ayrılma): gelen akış hemen kapatılır
-      try { for (const tr of s?.getTracks?.() || []) tr.stop() } catch { /* yok */ }
+    if (sh.dead) {
+      // Seçici açıkken durduruldu (çıkış, ayrılma, satırın Durdur'u): gelen akış hemen kapatılır
+      stopTracks(s)
       throw new CaptureError('ended')
     }
     const t = s?.getVideoTracks?.()[0]
     if (!t) {
-      try { for (const tr of s?.getTracks?.() || []) tr.stop() } catch { /* yok */ }
-      emit({ status: 'off' })
+      stopTracks(s)
+      sh.dead = true
+      shares = shares.filter((x) => x !== sh)
+      publish()
       throw new CaptureError('failed')
     }
-    stream = s
-    track = t
-    controller = ctrl
-    t.addEventListener?.('ended', () => { if (my === gen) stop('ended') })
-    // Tarayıcının "bunun yerine bu sekmeyi paylaş"ı (surfaceSwitching) kaynağı aynı izde değiştirir: çipin adı güncellenir
-    t.addEventListener?.('configurationchange', () => { if (my === gen) refreshSource() })
+    sh.stream = s
+    sh.track = t
+    sh.controller = ctrl
+    // Tarayıcının "Paylaşımı durdur"u yalnız BU paylaşımı kapatır
+    t.addEventListener?.('ended', () => { stopShareObj(sh, 'ended') })
+    // Tarayıcının "bunun yerine bu sekmeyi paylaş"ı (surfaceSwitching) kaynağı aynı izde değiştirir: satırın adı güncellenir
+    t.addEventListener?.('configurationchange', () => { if (!sh.dead) refreshSource(sh) })
     try {
-      video = await attach(s)
+      sh.video = await attach(s)
     } catch (e) {
-      stop('failed')
+      stopShareObj(sh, 'failed')
       throw new CaptureError('failed', e)
     }
-    if (my !== gen) throw new CaptureError('ended')
-    emit({ status: 'live', ...sourceOf(t), stopReason: null })
+    if (sh.dead) throw new CaptureError('ended')
+    Object.assign(sh, { status: 'live' }, sourceOf(sh))
+    activeId = sh.id
+    publish()
     // 10 dk sayacı paylaşım açılır açılmaz kurulur: ilk kare okunamasa da akış sonsuza dek açık kalmaz (inceleme 2026-10-18)
-    touch()
+    touch(sh)
+    return sh
   }
 
   /**
-   * İzin o anki kaynağı: etiket (pencere / sekme başlığı), yüzey türü ve `scroll` = paylaşılan yüzey buradan
+   * Paylaşımın o anki kaynağı: etiket (pencere / sekme başlığı), yüzey türü ve `scroll` = paylaşılan yüzey buradan
    * kaydırılabilir mi (yalnız tarayıcı SEKMESİ + `CaptureController.forwardWheel` olan tarayıcı).
    */
-  function sourceOf(t) {
+  function sourceOf(sh) {
     let surface = ''
-    try { surface = String(t?.getSettings?.().displaySurface || '') } catch { /* yok */ }
+    try { surface = String(sh.track?.getSettings?.().displaySurface || '') } catch { /* yok */ }
     let label = ''
-    try { label = String(t?.label || '') } catch { /* yok */ }
-    return { label, surface, scroll: surface === 'browser' && typeof controller?.forwardWheel === 'function' }
+    try { label = String(sh.track?.label || '') } catch { /* yok */ }
+    return { label, surface, scroll: surface === 'browser' && typeof sh.controller?.forwardWheel === 'function' }
   }
 
-  /** Paylaşılan kaynak değiştiyse (yüzey değiştirme) çip yeni adı gösterir; değişmediyse yayın yok. */
-  function refreshSource() {
-    if (state.status !== 'live' || !track) return
-    const next = sourceOf(track)
-    if (next.label !== state.label || next.surface !== state.surface || next.scroll !== state.scroll) emit(next)
+  /** Paylaşılan kaynak değiştiyse (yüzey değiştirme) satır yeni adı gösterir; değişmediyse yayın yok. */
+  function refreshSource(sh) {
+    if (sh.dead || sh.status !== 'live' || !sh.track) return
+    const next = sourceOf(sh)
+    if (next.label !== sh.label || next.surface !== sh.surface || next.scroll !== sh.scroll) {
+      Object.assign(sh, next)
+      publish()
+    }
   }
 
   /**
-   * CANLI ÖNİZLEME: paylaşılan yüzeyin karelerini verilen tuvale çizer (kırpma penceresinin sahnesi). Döner: durdurma
-   * fonksiyonu; paylaşım açık değilse `null`. Çizim yalnız durdurulana dek sürer — pencere kapanınca / dondurulunca
-   * çağıran durdurur; paylaşım biterse video kare vermez.
+   * CANLI ÖNİZLEME: paylaşılan yüzeyin karelerini verilen tuvale çizer (kırpma penceresinin sahnesi). `shareId` verilmezse
+   * etkin paylaşım. Döner: durdurma fonksiyonu; paylaşım açık değilse `null`. Çizim yalnız durdurulana dek sürer — pencere
+   * kapanınca / dondurulunca çağıran durdurur; paylaşım biterse video kare vermez.
    */
-  function paint(canvas, opts) {
-    if (state.status !== 'live' || !video || !canvas) return null
+  function paint(canvas, opts, shareId = null) {
+    const sh = shareId != null ? liveShare(shareId) : activeShare()
+    if (!sh || !sh.video || !canvas) return null
     try {
-      const stopPaint = paintLive(video, canvas, opts)
+      const stopPaint = paintLive(sh.video, canvas, opts)
       return typeof stopPaint === 'function' ? stopPaint : null
     } catch {
       return null
@@ -237,7 +351,8 @@ export function createCaptureSession({
 
   /**
    * Kaydırma izninin durumu: `granted` | `prompt` (henüz sorulmadı / soru kapatıldı) | `denied` | `unknown` (tarayıcı
-   * sorgulatmıyor ya da {@link PERMISSION_QUERY_MS} içinde yanıt vermedi). Hiç reddetmez; bekleme sınırlıdır.
+   * sorgulatmıyor ya da {@link PERMISSION_QUERY_MS} içinde yanıt vermedi). Hiç reddetmez; bekleme sınırlıdır. İzin siteye
+   * aittir (paylaşım başına değil): bütün paylaşımlar için aynı yanıt.
    */
   function scrollPermission() {
     return new Promise((resolve) => {
@@ -265,18 +380,18 @@ export function createCaptureSession({
 
   /**
    * Önceki tekerlek çağrısının bitmesini EN ÇOK {@link WHEEL_QUEUE_WAIT_MS} bekler (hiç reddetmez). Paylaşım durursa
-   * bekleme hemen biter ({@link teardown}) — zamanlayıcı geride kalmaz.
+   * bekleme hemen biter ({@link teardownShare}) — zamanlayıcı geride kalmaz.
    */
-  function afterPrevious(prev) {
+  function afterPrevious(sh, prev) {
     return new Promise((resolve) => {
       const wait = { release: null }
       let timer = null
       wait.release = () => {
-        if (!wheelWaits.delete(wait)) return
+        if (!sh.wheelWaits.delete(wait)) return
         if (timer != null) { clearTimer(timer); timer = null }
         resolve()
       }
-      wheelWaits.add(wait)
+      sh.wheelWaits.add(wait)
       timer = setTimer(() => { timer = null; wait.release() }, WHEEL_QUEUE_WAIT_MS)
       prev.then(wait.release)
     })
@@ -284,81 +399,121 @@ export function createCaptureSession({
 
   /**
    * Paylaşılan SEKMEYİ kaydırma: `element` üzerindeki fare tekerleği / dokunmatik yüzey hareketi paylaşılan sekmeye
-   * iletilir (`null` = iletimi durdur). Yalnız `scroll` durumu açıkken. İzin verilmemişse tarayıcı kullanıcıya sorar ve
-   * söz yanıt gelene dek bekler — bu yüzden izin `prompt` iken çağrı yalnız kullanıcının tıklamasıyla yapılır (çağıran
-   * önce {@link scrollPermission}'a bakar). Çağrılar sıraya konur ("durdur" ile "yeni öğe" yarışmasın); sıradaki çağrı
-   * öncekini en çok {@link WHEEL_QUEUE_WAIT_MS} bekler, sonra beklemeden yapılır (yanıtsız kalan izin sorusu durdurmayı
-   * tutamaz — bağlı olmayan eski öğeye iletim zararsızdır: o öğe tekerlek olayı almaz). "Durdur" yalnız bu paylaşımda bir
-   * öğe için çağrı yapıldıysa tarayıcıya gider (hiç açılmamış iletim için tarayıcı arayüzüne dokunulmaz); paylaşım
-   * bittiyse / değiştiyse hiç gitmez.
+   * iletilir (`null` = iletimi durdur). `shareId` verilmezse etkin paylaşım; her paylaşımın kendi denetleyicisi ve SIRASI
+   * vardır. Yalnız o paylaşımın `scroll` durumu açıkken. İzin verilmemişse tarayıcı kullanıcıya sorar ve söz yanıt gelene
+   * dek bekler — bu yüzden izin `prompt` iken çağrı yalnız kullanıcının tıklamasıyla yapılır (çağıran önce
+   * {@link scrollPermission}'a bakar). Çağrılar sıraya konur ("durdur" ile "yeni öğe" yarışmasın); sıradaki çağrı öncekini
+   * en çok {@link WHEEL_QUEUE_WAIT_MS} bekler, sonra beklemeden yapılır (yanıtsız kalan izin sorusu durdurmayı tutamaz —
+   * bağlı olmayan eski öğeye iletim zararsızdır: o öğe tekerlek olayı almaz). "Durdur" yalnız bu paylaşımda bir öğe için
+   * çağrı yapıldıysa tarayıcıya gider (hiç açılmamış iletim için tarayıcı arayüzüne dokunulmaz); paylaşım bittiyse hiç
+   * gitmez.
    */
-  function forwardWheel(element) {
-    const c = controller
-    const my = gen
+  function forwardWheel(element, shareId = null) {
+    const sh = shareId != null ? shares.find((x) => x.id === shareId) || null : activeShare()
+    if (!sh) return element == null ? Promise.resolve() : Promise.reject(new CaptureError('ended'))
+    const c = sh.controller
     const run = async () => {
       if (element == null) {
-        if (my !== gen || !wheelIssued) return
-        wheelIssued = false
+        if (sh.dead || !sh.wheelIssued) return
+        sh.wheelIssued = false
         // Paylaşım bu arada bittiyse denetleyici geçersizdir; durdurma hatası söylenmez
         try { await c?.forwardWheel?.(null) } catch { /* yok */ }
         return
       }
-      if (my !== gen || state.status !== 'live') throw new CaptureError('ended')
-      if (!state.scroll || typeof c?.forwardWheel !== 'function') throw new CaptureError('scrollUnsupported')
+      if (sh.dead || sh.status !== 'live') throw new CaptureError('ended')
+      if (!sh.scroll || typeof c?.forwardWheel !== 'function') throw new CaptureError('scrollUnsupported')
       try {
-        wheelIssued = true
+        sh.wheelIssued = true
         await c.forwardWheel(element)
       } catch (e) {
         const name = e?.name
         throw new CaptureError(name === 'NotAllowedError' ? 'scrollDenied' : name === 'InvalidStateError' ? 'scrollNeedsGesture'
           : name === 'NotSupportedError' ? 'scrollUnsupported' : 'scrollFailed', e)
       }
-      if (my !== gen || state.status !== 'live') throw new CaptureError('ended')
+      if (sh.dead || sh.status !== 'live') throw new CaptureError('ended')
       // İletim şimdi açık: araya giren (süre sınırıyla öne geçen) bir "durdur" bayrağı indirmiş olabilir
-      wheelIssued = true
-      touch()
+      sh.wheelIssued = true
+      touch(sh)
     }
-    const p = afterPrevious(wheelQueue).then(run)
-    wheelQueue = p.catch(() => {})
+    const p = afterPrevious(sh, sh.wheelQueue).then(run)
+    sh.wheelQueue = p.catch(() => {})
     return p
   }
 
-  /** Kullanıcı canlı önizlemeyle uğraşıyor (kaydırma, seçim): 10 dakikalık boşta sayacı yeniden başlar. */
-  function keepAlive() {
-    if (state.status === 'live') touch()
+  /** Kullanıcı canlı önizlemeyle uğraşıyor (kaydırma, seçim): o paylaşımın 10 dakikalık boşta sayacı yeniden başlar. */
+  function keepAlive(shareId = null) {
+    const sh = shareId != null ? liveShare(shareId) : activeShare()
+    if (sh) touch(sh)
   }
 
   /**
-   * Paylaşılan yüzeyin o anki karesi. Paylaşım kapalıysa önce başlatır (seçici açılır — tıklama olayında
-   * ÇAĞRILMALI). Seçici zaten açıksa `busy`.
+   * Bir paylaşımın o anki karesi. `shareId` verilmezse etkin paylaşım; hiç canlı paylaşım yoksa önce paylaşım başlatır
+   * (seçici açılır — tıklama olayında ÇAĞRILMALI); yalnız seçici açıksa `busy`. `shareId` verilir ve o paylaşım artık
+   * yoksa `ended`. Döner: `{ frame, shareId, surface, label }`.
    */
-  async function grab() {
-    if (state.status === 'starting') throw new CaptureError('busy')
-    if (state.status !== 'live' || !video) await start()
-    const my = gen
+  async function grabFrame(shareId = null) {
+    let sh
+    if (shareId != null) {
+      sh = liveShare(shareId)
+      if (!sh) throw new CaptureError('ended')
+    } else {
+      sh = activeShare()
+      if (!sh) {
+        if (shares.some((x) => x.status === 'starting')) throw new CaptureError('busy')
+        sh = await startShare()
+      }
+    }
     let frame
     try {
-      frame = await read(video, track)
+      frame = await read(sh.video, sh.track)
     } catch (e) {
-      if (my !== gen || state.status !== 'live') throw new CaptureError('ended', e)
+      if (sh.dead || sh.status !== 'live') throw new CaptureError('ended', e)
       throw new CaptureError('failed', e)
     }
-    if (my !== gen || state.status !== 'live') throw new CaptureError('ended')
-    touch()
+    if (sh.dead || sh.status !== 'live') throw new CaptureError('ended')
+    touch(sh)
     // Kullanıcı tarayıcıdan paylaşılan sekmeyi değiştirmiş olabilir (olay her tarayıcıda yok): her karede ad yeniden okunur
-    refreshSource()
-    return frame
+    refreshSource(sh)
+    return { frame, shareId: sh.id, surface: sh.surface, label: sh.label }
+  }
+
+  /** Etkin paylaşımın o anki karesi (tek paylaşımlı çağıranlar için; {@link grabFrame}). */
+  async function grab() {
+    return (await grabFrame()).frame
+  }
+
+  /**
+   * "+ Ekran ekle": yeni bir paylaşım açar (seçici — tıklama olayında ÇAĞRILMALI); açılan paylaşım etkin olur. Zaten
+   * {@link MAX_SHARES} paylaşım varsa seçici açılmadan `limit`; başka bir seçici açıksa `busy`. Döner: `{ shareId,
+   * surface, label }`.
+   */
+  async function addShare() {
+    if (shares.some((x) => x.status === 'starting')) throw new CaptureError('busy')
+    if (shares.length >= limit) throw new CaptureError('limit')
+    const sh = await startShare()
+    return { shareId: sh.id, surface: sh.surface, label: sh.label }
+  }
+
+  /** Bir canlı paylaşımı etkin yapar ("Kullan"). Değişiklik yoksa / paylaşım yoksa false. */
+  function setActive(id) {
+    if (!liveShare(id) || activeId === id) return false
+    activeId = id
+    publish()
+    return true
   }
 
   /** Son durma notunu kaldırır (gösterildi). */
   function clearStopReason() {
-    if (state.stopReason) emit({ stopReason: null })
+    if (lastStop.stopReason) {
+      lastStop = Object.freeze({ ...lastStop, stopReason: null })
+      publish()
+    }
   }
 
   /**
    * Kapsam: paylaşımı kullanan görünüm (rapordaki görsel bölümleri, görsel paneli) bağlıyken tutar; son kapsam
-   * bırakılınca paylaşım durur ("rapordan ayrılma"). Bırakma bir tur ertelenir: aynı karede yeniden bağlanan görünüm
-   * (StrictMode, yeniden kurulum) paylaşımı kesmez.
+   * bırakılınca bütün paylaşımlar durur ("rapordan ayrılma"). Bırakma bir tur ertelenir: aynı karede yeniden bağlanan
+   * görünüm (StrictMode, yeniden kurulum) paylaşımı kesmez.
    */
   function retain() {
     scopes++
@@ -381,6 +536,10 @@ export function createCaptureSession({
     getState: () => state,
     subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
     grab,
+    grabFrame,
+    addShare,
+    setActive,
+    stopShare,
     paint,
     forwardWheel,
     scrollPermission,

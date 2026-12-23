@@ -545,7 +545,7 @@ export function ProblemComposer({
 
       {/* Görev satırındaki kutu: ekran paylaşımı açıkken hangi yüzeyin paylaşıldığı ve Durdur burada da görünür (sorun panelindeki
           genel kutuda panelin kendi çipi yeter) */}
-      {compact && <CaptureSessionChip />}
+      {compact && <CaptureSessionChip sticky={false} />}
       {/* Görseller: kayıttan SONRA tek tek yüklenir; burada yalnız hazırlanıp sıraya girer */}
       <div {...cap.zoneProps} className={cn('flex min-w-0 flex-col gap-2 rounded-md', cap.zoneClassName)} data-slot="or-problem-composer-images">
         {images.length > 0 && (

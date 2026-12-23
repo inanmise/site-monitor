@@ -6,12 +6,14 @@ import { Badge } from '@/components/shadcn/badge'
 import { cn } from '@/lib/utils'
 import { useT } from '../../../i18n/index.jsx'
 import AlertBanner from '../../ui/AlertBanner.jsx'
+import SegmentedControl from '../../ui/SegmentedControl.jsx'
 import { PHONE_FULLSCREEN } from '../../ui/modalClasses.js'
 import {
   DRAG_THRESHOLD, HANDLES, clampRect, drawRect, fitScale, fullRect, isFullRect, keyRect, moveRect, pointInRect, resizeRect,
   sourceRect, toDisplayRect, toSourcePoint,
 } from './captureModel.js'
 import { mountFrame } from './frameReader.js'
+import { SurfaceIcon, sourceName, surfaceKind } from './shareSource.jsx'
 
 /** Tutamağın seçim kutusundaki yeri (yüzde) ve imleci. */
 const HANDLE_POS = {
@@ -54,11 +56,18 @@ export const LIVE_SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'A
  *
  * <p>`onPad` KARARLI bir fonksiyon olmalıdır (ör. `setState`): `ref` olarak verilir; her çizimde değişen bir fonksiyon
  * katmanı her çizimde boş → öğe diye yeniden bildirir.
+ *
+ * <p>KAYNAK SEÇİCİ (2026-12-24, çoklu paylaşım): `shares` (oturumun canlı paylaşımları) birden çoksa — ya da açık karenin
+ * paylaşımı kapanmış ve başka bir paylaşım açıksa — başlığın altında "Kaynak" seçicisi çizilir (`te-cap-source`): her
+ * paylaşım sıra numarası, yüzey simgesi ve adıyla (ad sarar). Seçim `onSwitchShare(kimlik)` çağırır; çağıran o
+ * paylaşımdan yeni kare alır (sekmeyse canlı, değilse donuk — seçim yeni kareye sığdırılır). Sahne odaktayken Alt + 1–3
+ * aynı işi görür. `shares` verilmezse (eski çağrı) seçici yoktur.
  */
 export default function CaptureCropDialog({
   open, frame, label, busy = false, retaking = false, error = null, onRetake, onConfirm, onCancel, returnFocusRef,
   live = false, canLive = false, scroll = 'off', scrollHint = false, liveEnded = false,
   onFreeze, onResume, onEnableScroll, onPad, onActivity,
+  shares = null, shareId = null, switching = false, onSwitchShare,
 }) {
   const t = useT()
   const W = frame?.width || 0
@@ -189,7 +198,31 @@ export default function CaptureCropDialog({
     setAnnounced(sizeRef.current)
   }
 
+  // Kaynak seçici: birden çok canlı paylaşım, ya da karenin paylaşımı kapanmış ve başka biri açık
+  const sourceList = Array.isArray(shares) ? shares : []
+  const showSource = !!onSwitchShare
+    && (sourceList.length > 1 || (sourceList.length === 1 && sourceList[0].id !== shareId))
+  const sourceHintId = useId()
+
+  function pickSource(id) {
+    if (busy || switching || id === shareId) return
+    onActivity?.()
+    onSwitchShare?.(id)
+  }
+
   function onKeyDown(e) {
+    // Alt + 1–3: kaynak seçicideki sıradaki paylaşım (fiziksel tuş — macOS'ta Option + 1 başka karakter üretir)
+    if (showSource && e.altKey && !e.ctrlKey && !e.metaKey) {
+      const digit = /^Digit([1-9])$/.exec(e.code || '')?.[1] || (/^[1-9]$/.test(e.key) ? e.key : null)
+      if (digit) {
+        const target = sourceList[Number(digit) - 1]
+        if (target) {
+          e.preventDefault()
+          pickSource(target.id)
+        }
+        return
+      }
+    }
     if (e.key === 'Enter' && !busy) {
       e.preventDefault()
       onConfirm?.(sourceRect(rectRef.current, W, H))
@@ -223,12 +256,15 @@ export default function CaptureCropDialog({
       : canLive ? t('te.cap.frozenHint')
         : scrollHint ? t('te.cap.scrollOther') : ''
 
+  // Pencere gövdesi kayar (overflow-y-auto): dar / kısa ekranda kaynak seçicinin uzun adları satırlara sarılınca alt
+  // düğmeler ekranın dışına itilmesin — sahne en az 160 px kalır, "Bu alanı yükle" kaydırılarak her zaman erişilir
+  // (e2e 390 px panelde ölçüldü: önce düğme görünüm alanının dışında kalıyordu).
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o && !busy) onCancel?.() }}>
       <DialogContent showCloseButton={false} data-slot="te-cap-dialog"
         onCloseAutoFocus={(e) => { if (returnFocusRef?.current) { e.preventDefault(); returnFocusRef.current.focus() } }}
         onOpenAutoFocus={(e) => { e.preventDefault(); stageRef.current?.focus?.({ preventScroll: true }) }}
-        className={cn('flex h-[92dvh] w-[96vw] max-w-[96vw] flex-col gap-3 p-4 sm:max-w-[min(96vw,1400px)] max-sm:w-full', PHONE_FULLSCREEN)}>
+        className={cn('flex h-[92dvh] w-[96vw] max-w-[96vw] flex-col gap-3 overflow-y-auto p-4 sm:max-w-[min(96vw,1400px)] max-sm:w-full', PHONE_FULLSCREEN)}>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <DialogTitle className="min-w-0 flex-1 text-base leading-snug [overflow-wrap:anywhere] max-sm:basis-full">
             {t('te.cap.cropTitle', label)}
@@ -243,6 +279,36 @@ export default function CaptureCropDialog({
               tersini söylerdi) */}
           {live ? t(scroll === 'on' ? 'te.cap.liveHelp' : 'te.cap.liveHelpPlain') : t('te.cap.cropHelp')}
         </DialogDescription>
+        {showSource && (
+          <div className="flex flex-col gap-1.5" data-slot="te-cap-source" data-busy={switching ? 'true' : undefined}>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="text-sm font-medium" aria-hidden="true">{t('te.cap.sourceLabel')}</span>
+              {switching && (
+                <span className="flex items-center gap-1 text-xs text-muted-foreground" role="status" data-slot="te-cap-source-busy">
+                  <RefreshCw aria-hidden="true" className="size-3.5 animate-spin motion-reduce:animate-none" /> {t('te.cap.retaking')}
+                </span>
+              )}
+            </div>
+            <SegmentedControl value={shareId} onChange={pickSource} ariaLabel={t('te.cap.sourceSwitch')}
+              className="flex w-full flex-wrap"
+              itemClassName="h-auto min-h-8 max-w-full justify-start whitespace-normal py-1.5 text-left pointer-coarse:h-auto pointer-coarse:min-h-10"
+              options={sourceList.map((s) => ({
+                value: s.id,
+                disabled: busy || switching,
+                label: (
+                  <span className="flex min-w-0 items-start gap-1.5" data-slot="te-cap-source-option" data-share={s.id}>
+                    <span className="tabular-nums" aria-hidden="true">{`${s.index}.`}</span>
+                    <SurfaceIcon surface={s.surface} className="mt-0.5 size-3.5 shrink-0" />
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{sourceName(s, t)}</span>
+                    {' '}<span className="sr-only">{`(${surfaceKind(s.surface, t)})`}</span>
+                  </span>
+                ),
+              }))} />
+            <p id={sourceHintId} className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="te-cap-source-hint">
+              {t('te.cap.sourceHint', Math.min(sourceList.length, 9))}
+            </p>
+          </div>
+        )}
         {showBar && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2" data-slot="te-cap-live-bar"
             data-live={live ? 'true' : 'false'} data-scroll={live ? scroll : 'off'}>
@@ -301,7 +367,7 @@ export default function CaptureCropDialog({
         <div ref={setBoxEl} className="relative flex min-h-40 min-w-0 flex-1 items-center justify-center overflow-hidden rounded-md border bg-muted/40"
           data-slot="te-cap-box">
           {/* Sahne: karenin ekrandaki kopyası değil kendisi (tuval); seçim kutusu karartmanın içinde boşluk bırakır */}
-          <div ref={stageRef} tabIndex={0} role="group" aria-label={t('te.cap.stageLabel', out.w, out.h)} aria-describedby={keysId}
+          <div ref={stageRef} tabIndex={0} role="group" aria-label={t('te.cap.stageLabel', out.w, out.h)} aria-describedby={showSource ? `${keysId} ${sourceHintId}` : keysId}
             data-slot="te-cap-stage" data-rect={`${out.x},${out.y},${out.w},${out.h}`} data-source={`${W}x${H}`}
             data-scale={(dw / (W || 1)).toFixed(4)} data-live={live ? 'true' : undefined}
             className="relative shrink-0 touch-none select-none overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-ring"
