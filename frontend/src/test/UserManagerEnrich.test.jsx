@@ -4,6 +4,9 @@ import UserManager from '../components/admin/UserManager.jsx'
 import UserDetailPanel from '../components/admin/UserDetailPanel.jsx'
 import { toCsv } from '../utils/csvExport.js'
 
+// Son giriş HER ZAMAN yakın geçmiş: sabit tarih 90 günü aşınca "90+ gündür" rozeti seçenek metniyle çakışıyordu (2026-12-18 saatli bomba).
+const RECENT_LOGIN = new Date(Date.now() - 10 * 86400000).toISOString().slice(0, 19)
+
 const { withApiFallback } = await vi.hoisted(() => import('./apiMock.js'))
 const confirmMock = vi.hoisted(() => vi.fn())
 
@@ -25,7 +28,7 @@ import { api } from '../api/client'
 
 const TEAMS = [{ id: 1, name: 'Takım A' }, { id: 2, name: 'Takım B' }]
 const USERS = [
-  { id: 1, username: 'ali', display_name: 'Ali', email: 'ali@example.com', system_role: 'USER', team_id: 1, team_ids: [1], active: true, auth_source: 'LDAP', last_login_at: '2026-09-19T10:00:00' },
+  { id: 1, username: 'ali', display_name: 'Ali', email: 'ali@example.com', system_role: 'USER', team_id: 1, team_ids: [1], active: true, auth_source: 'LDAP', last_login_at: RECENT_LOGIN },
   { id: 2, username: 'veli', display_name: 'Veli', email: 'veli@example.com', system_role: 'USER', team_id: 1, team_ids: [1], active: true, auth_source: 'LOCAL', last_login_at: null },
 ]
 
@@ -40,7 +43,7 @@ describe('UserManager — zenginleştirme', () => {
 
   it('son giriş sütunu: göreli süre (tam zaman ipucunda/adında) ya da "hiç girmedi"; LDAP rozeti yalnız LDAP hesapta', async () => {
     render(<UserManager systemRole="ADMIN" teams={TEAMS} currentUsername="admin" />)
-    expect(await screen.findByLabelText(/2026-09-19T10:00:00/)).toHaveAttribute('data-login-rel')
+    expect(await screen.findByLabelText(new RegExp(RECENT_LOGIN))).toHaveAttribute('data-login-rel')
     expect(screen.getByText(/hiç girmedi|^never$/)).toBeInTheDocument()
     expect(screen.getAllByText('LDAP').length).toBe(1)
   })
@@ -156,7 +159,7 @@ describe('UserDetailPanel', () => {
 
   it('admin: erişim, takımlar, eskalasyon kaydı, push kararı, ROLE göre etkin yetkiler ve son değişiklikler', async () => {
     await renderAct(<UserDetailPanel user={USERS[0]} teams={TEAMS} isAdmin globalAdmin onClose={() => {}} />)
-    expect(await screen.findByText('2026-09-19T10:00:00')).toBeInTheDocument()   // Genel Bakış: son giriş (tam zaman)
+    expect(await screen.findByText(RECENT_LOGIN)).toBeInTheDocument()   // Genel Bakış: son giriş (tam zaman)
     expect(screen.getAllByText('Takım A').length).toBeGreaterThanOrEqual(1)
     openTab(/^(Bildirimler|Notifications)/)
     expect(await screen.findByText(/HIGH and above|YÜKSEK ve üzeri/)).toBeInTheDocument()   // eskalasyon kaydı

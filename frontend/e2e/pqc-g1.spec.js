@@ -14,6 +14,9 @@ const VIEWPORTS = [
 
 const PERMS = { 'inventory.list': { view: true }, 'inventory.crud': { view: true, edit: true } }
 
+/** Gelecekteki bir gönderim anı (UTC, saniyesiz): sabit tarih geçmişte kalınca "birazdan" görünüyordu (2026-12-20 saatli bomba). */
+function inDays(n) { return new Date(Date.now() + n * 86400000).toISOString().slice(0, 16) + ':00Z' }
+
 function weeklyRow(over = {}) {
   return {
     team_id: 41, team_name: PQC_TEAM_LONG, enabled: false, mail: true, push: true, day: 1, time: '09:00',
@@ -25,10 +28,10 @@ function weeklyData() {
   return {
     teams: [
       weeklyRow(),
-      weeklyRow({ team_id: 7, team_name: 'Ödeme Sistemleri', enabled: true, day: 5, time: '08:30', next_at: '2026-12-18T05:30:00Z',
+      weeklyRow({ team_id: 7, team_name: 'Ödeme Sistemleri', enabled: true, day: 5, time: '08:30', next_at: inDays(5),
         last: { week: '2026-12-07', status: 'SENT', reason: null, at: '2026-12-11T05:30:12Z' } }),
       weeklyRow({ team_id: 9, team_name: 'Altyapı ve Ağ Operasyonları Takımı (Kurumsal Uygulamalar)', enabled: true,
-        can_edit: false, next_at: '2026-12-14T06:00:00Z',
+        can_edit: false, next_at: inDays(2),
         last: { week: '2026-12-07', status: 'SKIPPED', reason: 'NO_CERTIFICATES', at: '2026-12-07T06:00:03Z' } }),
     ],
     truncated: false, defaults: { day: 1, time: '09:00' }, reasons: [],
@@ -41,7 +44,7 @@ async function mockWeekly(page, puts) {
     if (req.method() === 'PUT') {
       const body = JSON.parse(req.postData() || '{}')
       puts.push(body)
-      const row = weeklyRow({ ...body, next_at: body.enabled ? '2026-12-15T06:00:00Z' : null, changed: true })
+      const row = weeklyRow({ ...body, next_at: body.enabled ? inDays(3) : null, changed: true })
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: row }) })
     }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: weeklyData() }) })
