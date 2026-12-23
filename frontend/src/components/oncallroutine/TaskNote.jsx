@@ -103,6 +103,8 @@ function NoteEditorImpl({
   textRef.current = text
   const timer = useRef(null)
   const saving = useRef(null)
+  // Uçuştaki kaydın bitmesini sırada bekleyen kayıt sayısı (uçuştaki kayıt = `saving.current`)
+  const waitingSaves = useRef(0)
   const alive = useRef(true)
   const saveRef = useRef(save)
   saveRef.current = save
@@ -122,8 +124,9 @@ function NoteEditorImpl({
     const ver = Number(version) || 0
     if (ver === base.current.version && v === base.current.value) return
     const local = normalizeNote(textRef.current)
-    if (saving.current || local !== normalizeNote(base.current.value)) {
-      if (!saving.current && local === normalizeNote(v)) {
+    const busy = !!saving.current || waitingSaves.current > 0
+    if (busy || local !== normalizeNote(base.current.value)) {
+      if (!busy && local === normalizeNote(v)) {
         // Başkası tam bu metni kaydetti: çakışma yok, taban yeni sürüme geçer
         base.current = { value: v, version: ver }
         incoming.current = null
@@ -140,9 +143,10 @@ function NoteEditorImpl({
     writeNoteDraft(draftKey, null)
   }, [value, version, draftKey])
 
-  const doSave = useCallback(async ({ force = null } = {}) => {
-    if (readOnly) return
-    if (timer.current) { clearTimeout(timer.current); timer.current = null }
+  // Kayıtlar SIRAYLA koşar (tek uçuşta): sıradaki kayıt öncekinin yanıtını bekler, sonra GÜNCEL metni ve sürümü okur — eski
+  // metin / eski sürümle ikinci istek gidip kendi kaydına 409 NOTE_CHANGED almaz (inceleme 2026-12-24)
+  const queue = useRef(Promise.resolve())
+  const runSave = useCallback(async (force) => {
     const note = normalizeNote(textRef.current)
     // Sınırı aşan metin gönderilmez (sunucu reddeder); alan altında "çok uzun" görünür, taslak kalır
     if (maxRef.current && note.length > maxRef.current) { if (alive.current) setStatus('dirty'); return }
@@ -158,7 +162,6 @@ function NoteEditorImpl({
       if (alive.current) setStatus((s) => (s === 'dirty' ? 'idle' : s))
       return
     }
-    if (saving.current) { await saving.current; if (normalizeNote(textRef.current) === normalizeNote(base.current.value)) return }
     const ver = force != null ? force : base.current.version
     if (alive.current) { setStatus('saving'); setError(null) }
     const p = (async () => {
@@ -201,7 +204,24 @@ function NoteEditorImpl({
     })()
     saving.current = p
     try { await p } finally { if (saving.current === p) saving.current = null }
-  }, [draftKey, readOnly, t])
+  }, [draftKey, t])
+
+  const doSave = useCallback(({ force = null } = {}) => {
+    if (readOnly) return Promise.resolve()
+    if (timer.current) { clearTimeout(timer.current); timer.current = null }
+    // Uçuşta kayıt yoksa hemen (eşzamanlı) başlar; varsa onun bitişini bekler. Sırada bekleyen de "kayıt sürüyor" sayılır
+    // (yoklamadan gelen not tabanı taşımaz)
+    if (!saving.current && waitingSaves.current === 0) {
+      const p = runSave(force)
+      queue.current = p.catch(() => {})
+      return p
+    }
+    waitingSaves.current += 1
+    const run = () => { waitingSaves.current -= 1; return runSave(force) }
+    const p = queue.current.then(run, run)
+    queue.current = p.catch(() => {})
+    return p
+  }, [readOnly, runSave])
 
   const schedule = useCallback(() => {
     if (timer.current) clearTimeout(timer.current)

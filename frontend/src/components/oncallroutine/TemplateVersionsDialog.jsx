@@ -67,7 +67,7 @@ export function contactParts(t, x) {
 }
 
 /** Farkı okunur satırlara çevirir. */
-function DiffView({ diff }) {
+export function DiffView({ diff }) {
   const t = useT()
   const w = (x) => windowLabel(t, x?.from, x?.to) || t('or.tpl.noWindow')
   const sec = diff.sections
@@ -116,7 +116,7 @@ function DiffView({ diff }) {
       return <DiffLine key={`ts-${x.id}`} kind="changed">{t('or.tpl.ver.taskSignals', x.title, parts.join(' · '))}</DiffLine>
     }),
     ...(tk.contacts || []).map((x) => (
-      <DiffLine key={`tc-${x.id}`} kind="changed">{t('or.tpl.ver.taskContacts', x.title, contactParts(t, x).join(' · '))}</DiffLine>
+      <DiffLine key={`tct-${x.id}`} kind="changed">{t('or.tpl.ver.taskContacts', x.title, contactParts(t, x).join(' · '))}</DiffLine>
     )),
     ...(tk.quality || []).map((x) => (
       <DiffLine key={`tqa-${x.id}`} kind="changed">

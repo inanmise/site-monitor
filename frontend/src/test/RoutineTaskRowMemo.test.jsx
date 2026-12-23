@@ -7,7 +7,7 @@ import { describe, it, expect } from 'vitest'
  * `true` = aynı (yeniden çizilmez).
  */
 import TaskRow, { sameRowProps } from '../components/oncallroutine/TaskRow.jsx'
-import { istanbulInstantMs } from '../components/oncallroutine/routineModel.js'
+import { istanbulInstantMs, sameSignalMap } from '../components/oncallroutine/routineModel.js'
 import { TEAM_ID, TODAY, buildItem } from './helpers/oncallRoutineFixtures.js'
 
 const at = (hm) => istanbulInstantMs(TODAY, hm)
@@ -135,5 +135,24 @@ describe('sameRowProps — doğruluk tablosu', () => {
       { canEditTemplate: true },
     ]
     for (const c of cases) expect(sameRowProps(props(), props(c)), Object.keys(c)[0]).toBe(false)
+  })
+
+  it('signalsLoading yalnız KENDİ sayaç çipi olan (ve sayaçları gösteren) satırı yeniden çizer (inceleme 2026-12-24)', () => {
+    // sayaçlı satır: yükleniyor ↔ yüklendi → farklı
+    expect(sameRowProps(props({ signalsLoading: false }), props({ signalsLoading: true }))).toBe(false)
+    // sayacı olmayan satır: her yoklamada iki kez çizilmez
+    const plain = buildItem({ task_id: 't-errors', title: 'Gece hata kayıtlarını incele', window_to: '10:30' })
+    expect(sameRowProps(props({ item: plain, signalsLoading: false }), props({ item: plain, signalsLoading: true }))).toBe(true)
+    // sayaçlar gizliyken de çizilmez
+    expect(sameRowProps(props({ showSignals: false, signalsLoading: false }), props({ showSignals: false, signalsLoading: true }))).toBe(true)
+  })
+})
+
+describe('sameSignalMap — değişmeyen yoklama önceki haritayı korur', () => {
+  it('aynı içerik → aynı; değer / anahtar farkı → farklı', () => {
+    expect(sameSignalMap(SIGNALS, { open_alerts: sig(), down_monitors: { ...SIGNALS.down_monitors } })).toBe(true)
+    expect(sameSignalMap(SIGNALS, withSignals({ open_alerts: sig({ value: 4 }) }))).toBe(false)
+    expect(sameSignalMap(SIGNALS, { open_alerts: sig() })).toBe(false)
+    expect(sameSignalMap(null, SIGNALS)).toBe(false)
   })
 })

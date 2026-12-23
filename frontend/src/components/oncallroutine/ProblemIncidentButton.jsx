@@ -93,6 +93,46 @@ export function IncidentChip({ incident }) {
   )
 }
 
+/** Sunucu zaman damgası → epoch ms (bölge eki yoksa UTC); okunamazsa null. */
+function epochOf(s) {
+  const iso = toFormIso(s)
+  if (!iso) return null
+  const ms = Date.parse(`${iso}Z`)
+  return Number.isFinite(ms) ? ms : null
+}
+
+/** Saat farkı payı: istemci ile sunucu saatleri arasındaki fark yüzünden yeni kaydı kaçırmamak için. */
+const CREATED_SKEW_MS = 10 * 60 * 1000
+
+/**
+ * Yanıtı gelmeyen bir "olay kaydı oluştur" isteğinin sonucunu yeniden okur (2026-12-24): oturumun kendi açtığı
+ * (`created_by=@me`), aynı takımın, AYNI başlıklı ve isteğin başlangıcından (saat payıyla) sonra oluşmuş en yeni kayıt.
+ * Dönüş: kayıt (oluşmuş) · null (bulunamadı) · undefined (liste okunamadı — bilinmiyor).
+ */
+export async function findCreatedIncident(payload, startedAt) {
+  const title = String(payload?.title ?? '').trim()
+  if (!title) return null
+  let res
+  try {
+    res = await api.incidents.list({
+      q: title.slice(0, 200), created_by: '@me', team_id: payload?.team_id || undefined,
+      size: 20, fields: 'summary',
+    }, { timeoutMs: 20000 })
+  } catch {
+    return undefined
+  }
+  if (!res?.success || !Array.isArray(res.data)) return undefined
+  const since = Number.isFinite(startedAt) ? startedAt - CREATED_SKEW_MS : null
+  let best = null
+  for (const row of res.data) {
+    if (!row || row.id == null || String(row.title ?? '').trim() !== title) continue
+    const at = epochOf(row.created_at)
+    if (since != null && at != null && at < since) continue
+    if (!best || Number(row.id) > Number(best.id)) best = row
+  }
+  return best
+}
+
 /** Bağlama yanıtından sorun (ya da null). */
 function problemOf(res) {
   const d = res?.data?.problem ?? res?.data
@@ -184,20 +224,33 @@ export default function ProblemIncidentButton({ teamId, teamName, problem, onCha
     })
   }
 
+  /** Kayıt oluştu: form kapanır, soruna bağlanır (bağlama formu BEKLETMEZ; sonucu ayrıca bildirilir). */
+  function created(data, messageKey) {
+    setForm(null)
+    toast.success(t(messageKey, data?.id ?? ''))
+    void link(data)
+    return { ok: true, data }
+  }
+
   async function submit(payload) {
+    const startedAt = Date.now()
     let res
     try {
       res = await api.incidents.create(payload)
     } catch {
-      return { ok: false, error: t('inc.saveError') }
+      res = null
+    }
+    if (res?.success) return created(res.data, 'or.prob.incidentCreated')
+    // Yanıt yok / ağ geçidi kesti: kayıt sunucuda oluşmuş OLABİLİR — körlemesine yeniden kaydettirmeyiz (ikinci tık
+    // ikinci kayıt açar); kendi açtığımız aynı başlıklı kaydı Olay & Hata Geçmişi'nden yeniden okuruz.
+    if (isUnsureResult(res)) {
+      const found = await findCreatedIncident(payload, startedAt)
+      if (found === undefined) return { ok: false, error: t('or.prob.incidentUnsure') }
+      if (found) return created(found, 'or.prob.incidentCreatedChecked')
+      return { ok: false, error: t('or.prob.incidentUnsureNotFound') }
     }
     // fields: sunucunun alan hataları (400 VALIDATION_FAILED) — form iletiyi ilgili alanın altında gösterir
-    if (!res?.success) return { ok: false, error: res?.error || t('inc.saveError'), fields: serverFieldErrors(res) }
-    setForm(null)
-    toast.success(t('or.prob.incidentCreated', res.data?.id ?? ''))
-    // Bağlama formu BEKLETMEZ: form kaydı tamamladı (taslağı silinir); bağlantı arkada kurulur, sonucu bildirilir
-    void link(res.data)
-    return { ok: true, data: res.data }
+    return { ok: false, error: res?.error || t('inc.saveError'), fields: serverFieldErrors(res) }
   }
 
   const addOption = async (type, value) => {

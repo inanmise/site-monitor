@@ -220,8 +220,10 @@ export function ProblemComposer({
           res = { success: false, status: 0, code: 'NETWORK_ERROR' }
         }
         if (res === null) {
-          // Oturum bitti (401 yolu uygulamada işlendi) — kalan yüklemeler yapılmaz
-          patchImage(next.key, { status: 'failed', message: t('or.prob.imgSessionEnded'), retryable: false })
+          // Oturum bitti (401 yolu uygulamada işlendi) — kalan yüklemeler yapılmaz: sıradakiler de "yüklenemedi" olur (sırada
+          // asılı kalıp karar verilmesini engellemesin); yüklenmiş olanlar aşağıdaki `settle` ile soruna eklenir
+          writeImages((list) => list.map((i) => (i.key === next.key || i.status === 'queued'
+            ? { ...i, status: 'failed', message: t('or.prob.imgSessionEnded'), retryable: false } : i)))
           return
         }
         if (res?.success) patchImage(next.key, { status: 'done', pct: 100, meta: imageMetaOf(res) })
@@ -229,8 +231,9 @@ export function ProblemComposer({
       }
     } finally {
       uploadingRef.current = false
+      // Her çıkışta (401 dahil) karar verilir: yüklenenler soruna eklenir, kutu kapandıysa kalanlar bildirimle söylenir
+      settle()
     }
-    settle()
   })
 
   useEffect(() => {
