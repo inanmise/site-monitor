@@ -217,4 +217,21 @@ class OnCallRoutineStatsTest {
         assertThat(probs).hasSize(1);
         assertThat(probs.get(0)).doesNotContainKey("images");
     }
+
+    @Test
+    @DisplayName("satırsız geçmiş gün O GÜN yürürlükteki şablonla sayılır: haftalığa geçmeden önceki günler beklenir (inceleme F8)")
+    @SuppressWarnings("unchecked")
+    void rowlessDayUsesTemplateInForceThatDay() {
+        rig.at(Instant.parse("2026-11-23T07:00:00Z"));                       // Pazartesi: zorunlu günlük görevli şablon
+        rig.saveTemplate(OnCallRoutineTestRig.template());
+        rig.at(Instant.parse("2026-11-25T07:00:00Z"));                       // Çarşamba: yalnız haftalık görev
+        rig.saveTemplate(Map.of("sections", List.of(Map.of("id", "s2", "title", "Haftalık", "tasks", List.of(
+                Map.of("id", "w1", "title", "Yedek deneme", "frequency", "WEEKLY", "weekday", 5))))));
+        rig.at(OnCallRoutineTestRig.THU_0930);
+        Map<String, Object> s = stats.stats(rig.ctx(), MON, THU);
+        // Pazartesi + Salı beklenen ve yapılmamış (eskiden bugünkü haftalık şablona bakılıp hiç beklenmiyordu → null);
+        // Çarşamba gün sonunda haftalık şablon yürürlükteydi → beklenmez; Perşembe bugün ve tamamlanmamış → sayılmaz
+        assertThat(s).containsEntry("on_time_pct", 0.0);
+        assertThat((Map<String, Object>) s.get("days")).containsEntry("none", 4);
+    }
 }

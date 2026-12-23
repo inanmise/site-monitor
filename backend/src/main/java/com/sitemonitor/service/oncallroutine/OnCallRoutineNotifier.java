@@ -716,10 +716,9 @@ public class OnCallRoutineNotifier {
         if (!rem.enabled() || !c.enabled() || !c.configured() || !c.teamActive()) return 0;   // silinmiş rutin: c.enabled() false
         LocalDate today = OnCallRoutineCalendar.localDate(now);
         if (!c.workday(today) || c.paused(today) || !visible(c.teamId())) return 0;
-        DayRow day = store.day(c.teamId(), today.toString());
-        if (day != null && OnCallRoutineCodes.completed(day.status())) return 0;
 
-        // Hangi yuvalar şu an açık?
+        // Hangi yuvalar şu an açık? (Önce saf hesap — gün satırı yalnız açık yuva varken okunur: her takım × her dakika bir
+        // sorgu değil; inceleme 2026-12-24)
         List<Slot> due = new ArrayList<>();
         List<String> times = rem.times();
         for (int i = 0; i < times.size(); i++) {
@@ -744,6 +743,8 @@ public class OnCallRoutineNotifier {
             }
         }
         if (due.isEmpty()) return 0;
+        DayRow day = store.day(c.teamId(), today.toString());
+        if (day != null && OnCallRoutineCodes.completed(day.status())) return 0;
         // Daha önce karar verilmiş yuvalar atlanır (ucuz: takım × tür × anahtar benzersiz satırı). Geçici bir hatayla
         // kuyruğa alınamamış (FAILED) yuva, penceresi içinde RETRY_AFTER sonra BİR KEZ yeniden denenir (2026-12-11).
         List<Slot> open = new ArrayList<>();
@@ -1112,8 +1113,7 @@ public class OnCallRoutineNotifier {
         int workdays = 0, completed = 0, skippedItems = 0, missedItems = 0;
         java.util.Map<String, DayRow> byDay = new java.util.HashMap<>();
         for (DayRow r : store.days(c.teamId(), f, t)) byDay.put(r.day(), r);
-        java.util.Map<String, Integer> probs = new java.util.HashMap<>();
-        for (ProblemRow p : store.problemsOnDays(c.teamId(), f, t, 5000)) probs.merge(p.day(), 1, Integer::sum);
+        java.util.Map<String, Integer> probs = store.problemCountsByDay(c.teamId(), f, t);
         Instant settledAt = now();
         for (LocalDate d : prev.days()) {
             if (!c.workday(d)) continue;

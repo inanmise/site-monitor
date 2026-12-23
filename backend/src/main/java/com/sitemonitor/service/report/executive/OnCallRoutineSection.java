@@ -5,7 +5,6 @@ import com.sitemonitor.service.oncallroutine.OnCallRoutineCompliance.Tally;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineReportStore;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineReportStore.StatusCount;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStore;
-import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.TeamRow;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineVisibility;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -66,13 +65,14 @@ public class OnCallRoutineSection implements ExecutiveSummarySection {
         YearMonth m = ctx.month();
         Raw raw = ctx.shared("oncall-routine:raw:" + m, () -> {
             List<Long> ids = new ArrayList<>();
-            List<TeamRow> rows = store.configuredTeams(MAX_TEAMS + 1);
-            boolean truncated = rows.size() > MAX_TEAMS;
-            for (TeamRow r : truncated ? rows.subList(0, MAX_TEAMS) : rows) {
-                if (r == null || r.teamId() == null || r.deleted() || !r.enabled()) continue;
+            // Yalnız kimlikler, etkin + silinmemiş süzgeci SQL'de (inceleme 2026-12-24 — şablon JSON'u okunmaz)
+            List<Long> scanned = store.liveConfiguredTeamIds(null, MAX_TEAMS + 1);
+            boolean truncated = scanned.size() > MAX_TEAMS;
+            for (Long id : truncated ? scanned.subList(0, MAX_TEAMS) : scanned) {
+                if (id == null) continue;
                 // Modülün kapalı olduğu takım (Ayarlar → Nöbet rutinleri görünürlüğü) özete girmez.
-                if (!OnCallRoutineVisibility.visible(r.teamId())) continue;
-                ids.add(r.teamId());
+                if (!OnCallRoutineVisibility.visible(id)) continue;
+                ids.add(id);
             }
             String from = m.atDay(1).toString();
             String toExcl = m.plusMonths(1).atDay(1).toString();

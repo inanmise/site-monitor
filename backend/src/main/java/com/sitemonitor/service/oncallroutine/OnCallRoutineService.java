@@ -243,9 +243,21 @@ public class OnCallRoutineService {
     }
 
     public CtxPage ctxsByName(Collection<Long> teamIds, int limit) {
+        return ctxsByName(teamIds, limit, false);
+    }
+
+    /**
+     * {@link #ctxsByName(Collection, int)} — {@code activeOnly}: pasif takımlar kesmeden ÖNCE düşer (inceleme 2026-12-24 —
+     * yönetici panosunda pasif takımlar sonuç yerlerini tüketiyordu); {@code total} aktif takım sayısıdır.
+     */
+    public CtxPage ctxsByName(Collection<Long> teamIds, int limit, boolean activeOnly) {
         if (teamIds == null || teamIds.isEmpty() || limit <= 0) return new CtxPage(List.of(), 0);
         List<Team> found = new ArrayList<>();
-        for (Team t : teams.findAllById(teamIds)) if (t != null && t.getId() != null) found.add(t);
+        for (Team t : teams.findAllById(teamIds)) {
+            if (t == null || t.getId() == null) continue;
+            if (activeOnly && Boolean.FALSE.equals(t.getActive())) continue;
+            found.add(t);
+        }
         int total = found.size();
         java.text.Collator coll = java.text.Collator.getInstance(java.util.Locale.forLanguageTag("tr"));
         found.sort(Comparator.comparing((Team t) -> t.getName() == null ? "" : t.getName(), coll).thenComparing(Team::getId));
@@ -374,6 +386,78 @@ public class OnCallRoutineService {
             out.putIfAbsent(c.teamId(), Responsible.none());
             AssignmentRow ig = ignored.get(c.teamId());
             if (ig != null) out.computeIfPresent(c.teamId(), (k, r) -> r.withIgnored(ig));
+        }
+        return out;
+    }
+
+    /**
+     * Tek takımın birden çok gündeki sorumlusu (hafta görünümü — inceleme 2026-12-24): {@link #responsibles} kuralı aynen (gün
+     * devralması → hafta devralması → nöbet çizelgesi → yok; yok sayılan devralma), SABİT sorgu: devralmalar, kişiler, üyelik
+     * ve nöbet dilimleri birer kez okunur (gün başına dört-beş sorgu değil).
+     */
+    public Map<LocalDate, Responsible> responsiblesForDays(TeamCtx c, Collection<LocalDate> days) {
+        Map<LocalDate, Responsible> out = new LinkedHashMap<>();
+        if (c == null || days == null || days.isEmpty()) return out;
+        Map<LocalDate, String> periodKey = new HashMap<>();
+        Set<String> keys = new LinkedHashSet<>();
+        for (LocalDate d : days) {
+            keys.add(d.toString());
+            String k = c.period(d).key().toString();
+            periodKey.put(d, k);
+            keys.add(k);
+        }
+        Map<String, AssignmentRow> dayAssign = new HashMap<>();
+        Map<String, AssignmentRow> weekAssign = new HashMap<>();
+        for (AssignmentRow a : store.assignmentsOf(List.of(c.teamId()), keys)) {
+            if ("DAY".equals(a.scope())) dayAssign.put(a.scopeKey(), a);
+            if ("WEEK".equals(a.scope())) weekAssign.put(a.scopeKey(), a);
+        }
+        Set<Long> userIds = new HashSet<>();
+        for (AssignmentRow a : dayAssign.values()) userIds.add(a.userId());
+        for (AssignmentRow a : weekAssign.values()) userIds.add(a.userId());
+        Map<Long, Person> people = persons(userIds);
+        Map<Long, Set<Long>> memberOf = dayAssign.isEmpty() && weekAssign.isEmpty() ? new HashMap<>()
+                : memberships(Set.of(c.teamId()));
+        Map<LocalDate, AssignmentRow> ignored = new HashMap<>();
+        Map<LocalDate, Instant> needSlot = new LinkedHashMap<>();
+        for (LocalDate d : days) {
+            AssignmentRow a = dayAssign.get(d.toString());
+            if (a != null) {
+                if (takeoverValid(a, people, memberOf)) {
+                    out.put(d, fromPerson(people.get(a.userId()), OnCallRoutineCodes.RESP_TAKEOVER_DAY, a));
+                    continue;
+                }
+                ignored.putIfAbsent(d, a);
+            }
+            a = weekAssign.get(periodKey.get(d));
+            if (a != null) {
+                if (takeoverValid(a, people, memberOf)) {
+                    out.put(d, fromPerson(people.get(a.userId()), OnCallRoutineCodes.RESP_TAKEOVER_WEEK, a)
+                            .withIgnored(ignored.get(d)));
+                    continue;
+                }
+                ignored.putIfAbsent(d, a);
+            }
+            if (c.scheduleEnabled()) needSlot.put(d, OnCallRoutineCalendar.at(d, c.dayStart()));
+        }
+        if (!needSlot.isEmpty() && onCall != null) {
+            try {
+                Map<Instant, OnCallService.OnCallPerson> slots = onCall.slotsOfTeamAt(c.teamId(), needSlot.values());
+                for (Map.Entry<LocalDate, Instant> e : needSlot.entrySet()) {
+                    OnCallService.OnCallPerson p = slots.get(e.getValue());
+                    if (p == null) continue;
+                    String name = p.displayName() == null || p.displayName().isBlank() ? p.username() : p.displayName();
+                    out.put(e.getKey(), new Responsible(p.userId(), name, p.username(), p.active(),
+                            p.override() ? OnCallRoutineCodes.RESP_OVERRIDE : OnCallRoutineCodes.RESP_SCHEDULE, null));
+                }
+            } catch (RuntimeException ex) {
+                log.debug("Nöbet dilimleri okunamadı (rutin sorumlusu atanmamış görünür): {}", ex.toString());
+            }
+        }
+        for (LocalDate d : days) {
+            out.putIfAbsent(d, Responsible.none());
+            AssignmentRow ig = ignored.get(d);
+            if (ig != null) out.computeIfPresent(d, (k, r) -> r.withIgnored(ig));
         }
         return out;
     }
@@ -652,10 +736,7 @@ public class OnCallRoutineService {
     public List<DayCell> cells(TeamCtx c, LocalDate from, LocalDate to, LocalDate today, LocalTime nowLocal) {
         Map<String, DayRow> rowByDay = new HashMap<>();
         for (DayRow r : store.days(c.teamId(), from.toString(), to.toString())) rowByDay.put(r.day(), r);
-        Map<String, Integer> probs = new HashMap<>();
-        for (ProblemRow pr : store.problemsOnDays(c.teamId(), from.toString(), to.toString(), 5000)) {
-            probs.merge(pr.day(), 1, Integer::sum);
-        }
+        Map<String, Integer> probs = store.problemCountsByDay(c.teamId(), from.toString(), to.toString());
         // Canlı hesap gereken günler (pencere içi, satırı açık ya da yok, iş günü, duraklatılmamış)
         LocalDate liveFrom = today.minusDays(OnCallRoutineCodes.EDIT_WINDOW_DAYS);
         List<LocalDate> live = new ArrayList<>();
@@ -1072,7 +1153,7 @@ public class OnCallRoutineService {
                 notes.add(n);
             }
         }
-        int opened = store.problemsOnDays(c.teamId(), prev.first().toString(), prev.last().toString(), 10_000).size();
+        int opened = store.countProblemsOnDays(c.teamId(), prev.first().toString(), prev.last().toString());
         int open = store.countProblems(c.teamId(), OnCallRoutineCodes.PROBLEM_OPEN);
         return new HandoverSummary(workdays, completed, partial, incomplete, missed, skippedItems, missedItems, opened, open, notes,
                 openDays);
@@ -1142,6 +1223,13 @@ public class OnCallRoutineService {
         m.put("handover_previous", c.configured() && !prev.end().isAfter(now) ? handoverWire(c, p, prev, now) : null);
         Map<String, DayRow> rowByDay = new HashMap<>();
         for (DayRow r : store.days(c.teamId(), monday.toString(), sunday.toString())) rowByDay.put(r.day(), r);
+        // Satırında sorumlu olmayan iş günleri toplu çözülür (sabit sorgu — gün başına responsible() çağrısı değil)
+        List<LocalDate> unresolved = new ArrayList<>();
+        for (LocalDate x = monday; !x.isAfter(sunday); x = x.plusDays(1)) {
+            DayRow r = rowByDay.get(x.toString());
+            if ((r == null || r.responsibleSource() == null) && c.workday(x)) unresolved.add(x);
+        }
+        Map<LocalDate, Responsible> resolved = unresolved.isEmpty() ? Map.of() : responsiblesForDays(c, unresolved);
         Map<String, Object> byDay = new LinkedHashMap<>();
         for (LocalDate x = monday; !x.isAfter(sunday); x = x.plusDays(1)) {
             DayRow r = rowByDay.get(x.toString());
@@ -1151,7 +1239,7 @@ public class OnCallRoutineService {
                 rm.put("source", r.responsibleSource());
                 rm.put("is_me", r.responsibleUserId() != null && r.responsibleUserId().equals(p.me()));
             } else if (c.workday(x)) {
-                Responsible rs = responsible(c, x);
+                Responsible rs = resolved.getOrDefault(x, Responsible.none());
                 rm.put("name", rs.name());
                 rm.put("source", rs.source());
                 rm.put("is_me", rs.userId() != null && rs.userId().equals(p.me()));
@@ -1724,7 +1812,8 @@ public class OnCallRoutineService {
      * sırası her yerde takım → gün → görev / sorun (silme / geri getirme de takım satırını kilitler).
      */
     void lockLiveTeam(Long teamId) {
-        TeamRow row = store.lockTeam(teamId);
+        // Dar kilit (inceleme 2026-12-24): yalnız deleted_at — şablon / ayar JSON'u her yazımda okunmaz
+        OnCallRoutineStore.TeamLock row = store.lockTeamState(teamId);
         if (row != null && row.deleted()) throw OnCallRoutineErrors.routineDeleted();
     }
 

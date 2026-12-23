@@ -65,4 +65,12 @@ public class OnCallRoutineMonthlyReport {
     /** Gönderim denemesi (sahiplenme 1; geçici hatadan sonraki her yeniden sahiplenme +1). NULL = eski satır (1 sayılır). */
     @Column(name = "attempts")
     private Integer attempts;
+
+    /**
+     * Sahiplenme anındaki posta konusu ({@code notification_logs.subject} ile aynı, 255'e sığdırılmış; 2026-12-24 inceleme
+     * #12): bayat SENDING satırı izden kapatılırken bugünkü takım adıyla yeniden kurulmaz (takım adı değiştiyse iz
+     * bulunamayıp ikinci iz yazılıyordu). NULL = eski satır (konu takımın güncel adıyla kurulur).
+     */
+    @Column(name = "mail_subject", length = 255)
+    private String mailSubject;
 }
