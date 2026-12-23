@@ -88,7 +88,7 @@ public final class PqcHostList {
                 if (nl < 0) break;
                 continue;
             }
-            String shown = clip(raw.strip());
+            String shown = clip(strip(raw));
             if (one.error() != null) {
                 errors.add(new LineError(lineNo, shown, one.error()));
             } else {
@@ -113,7 +113,7 @@ public final class PqcHostList {
     /** SAF: tek satır → girdi / hata / atla. */
     public static One parseLine(String raw) {
         if (raw == null) return One.skip();
-        String s = raw.strip();
+        String s = strip(raw);
         if (s.isEmpty() || s.startsWith("#")) return One.skip();
         if (s.length() > MAX_LINE_CHARS) return One.err(E_LINE_TOO_LONG);
         // CSV / TSV: ilk boş olmayan sütun
@@ -122,7 +122,7 @@ public final class PqcHostList {
             int start = 0;
             for (int i = 0; i <= s.length(); i++) {
                 if (i == s.length() || s.charAt(i) == ',' || s.charAt(i) == ';' || s.charAt(i) == '\t') {
-                    String cell = unquote(s.substring(start, i).strip());
+                    String cell = unquote(strip(s.substring(start, i)));
                     if (!cell.isEmpty()) { first = cell; break; }
                     start = i + 1;
                 }
@@ -178,9 +178,20 @@ public final class PqcHostList {
         return new One(ascii, port, null);
     }
 
+    /**
+     * Baştaki / sondaki görünmez karakterleri kırpar (2026-12-24, paket H). Java {@code strip()} ile JS {@code trim()} aynı
+     * kümeyi kırpmaz (bölünmez boşluk / BOM / U+001C…) — web / Excel'den yapıştırılan satır bir tarafta geçerli, öbüründe
+     * hatalıydı. TEK küme iki tarafta: {@link com.sitemonitor.service.dns.IpRanges#isTrimChar} = ön yüz
+     * {@code ipRanges.js isTrimCode}.
+     */
+    static String strip(String s) {
+        String c = com.sitemonitor.service.dns.IpRanges.clean(s);
+        return c == null ? "" : c;
+    }
+
     private static String unquote(String s) {
         if (s.length() >= 2 && ((s.startsWith("\"") && s.endsWith("\"")) || (s.startsWith("'") && s.endsWith("'")))) {
-            return s.substring(1, s.length() - 1).strip();
+            return strip(s.substring(1, s.length() - 1));
         }
         return s;
     }
