@@ -52,6 +52,18 @@ class PqcHostListTest {
             {"   ", null, null, null},
             {",,,", null, null, null},
             {"''", null, null, null},
+            // paket H (2026-12-24): iki tarafta TEK kırpma kümesi (IpRanges.isTrimChar = ipRanges.js isTrimCode)
+            {"\u00a0nbsp.example.com\u00a0", "nbsp.example.com", "443", null},
+            {"\ufeffbom.example.com", "bom.example.com", "443", null},
+            {"\u2007fig.example.com:8443\u202f", "fig.example.com", "8443", null},
+            {"\u001cfs.example.com\u001f", "fs.example.com", "443", null},
+            {"\u3000ideo.example.com\u3000", "ideo.example.com", "443", null},
+            {"\u0085nel.example.com", "nel.example.com", "443", null},
+            {"\u00a0,cell.example.com", "cell.example.com", "443", null},
+            {"'\u00a0q.example.com\u00a0'", "q.example.com", "443", null},
+            {"\u00a0\u00a0", null, null, null},
+            {"\u00a0#yorum", null, null, null},
+            {"a\u00a0b.example.com", null, null, "INVALID_HOST"},
     };
 
     @Test

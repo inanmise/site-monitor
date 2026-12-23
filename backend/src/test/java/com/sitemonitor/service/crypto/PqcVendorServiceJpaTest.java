@@ -131,6 +131,37 @@ class PqcVendorServiceJpaTest {
     }
 
     @Test
+    @DisplayName("paket H: ölçülemeyen / uygulanmayan talepli kayıt 'çözüldü' sayılmaz — active_issue null, sayımda unknown")
+    void unknownLevelIsNotResolved() {
+        inv("kritik.example.com", 901L, true, "CRITICAL");
+        long unknown = inv("bilinmeyen.example.com", 901L, true, "UNKNOWN");
+        long na = inv("yuklenen.example.com", 901L, true, "NOT_APPLICABLE");
+        long gone = inv("olcumsuz.example.com", 901L, true, null);
+        long ready = inv("hazir.example.com", 901L, true, "READY");
+        for (long id : new long[] {unknown, na, gone, ready}) svc.save(svc.ref(id), Map.of("status", "CONTACTED"), "Ayşe");
+
+        Map<String, Object> l = svc.list(null);
+        Map<String, Map<String, Object>> byDomain = new java.util.HashMap<>();
+        for (Map<String, Object> m : items(l)) byDomain.put((String) m.get("domain"), m);
+        assertThat(byDomain.get("kritik.example.com")).containsEntry("active_issue", true);
+        assertThat(byDomain.get("bilinmeyen.example.com")).containsEntry("active_issue", null);
+        assertThat(byDomain.get("yuklenen.example.com")).containsEntry("active_issue", null);
+        assertThat(byDomain.get("olcumsuz.example.com")).containsEntry("active_issue", null);
+        assertThat(byDomain.get("hazir.example.com")).containsEntry("active_issue", false);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> counts = (Map<String, Object>) l.get("counts");
+        assertThat(counts).containsEntry("total", 5).containsEntry("active", 1).containsEntry("resolved", 1)
+                .containsEntry("unknown", 3);
+        // sıra: etkin sorun → bilinmeyen → çözülmüş
+        List<Object> order = items(l).stream().map(m -> m.get("active_issue")).toList();
+        assertThat(order.get(0)).isEqualTo(true);
+        assertThat(order.get(order.size() - 1)).isEqualTo(false);
+        assertThat(PqcVendorService.activeIssue("PARTIAL")).isFalse();
+        assertThat(PqcVendorService.activeIssue("RISK")).isTrue();
+        assertThat(PqcVendorService.activeIssue("UNKNOWN")).isNull();
+    }
+
+    @Test
     @DisplayName("kapsam: takım listesi süzer, boş liste sorgusuz boş, null hepsi")
     void listScope() {
         inv("a.example.com", 901L, true, "CRITICAL");

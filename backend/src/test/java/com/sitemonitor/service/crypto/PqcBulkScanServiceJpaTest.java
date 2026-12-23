@@ -231,6 +231,24 @@ class PqcBulkScanServiceJpaTest {
     }
 
     @Test
+    @DisplayName("paket H: gerçek sayaçla saatte TAM OLARAK PER_HOUR tarama — sonraki reddedilir, sınır bir eksik / fazla değil")
+    void hourlyLimitIsExact() throws Exception {
+        svc.setLimiter(RateLimitCounterService.memoryOnly());
+        for (int i = 1; i <= PqcBulkScanService.PER_HOUR; i++) {
+            PqcBulkScanService.StartResult r = svc.start(7L, "A", "ready.example.com", false);
+            assertThat(r.outcome()).as("tarama %d", i).isEqualTo(PqcBulkScanService.Outcome.STARTED);
+            awaitDone(7L, r.runningId());
+        }
+        PqcBulkScanService.StartResult over = svc.start(7L, "A", "ready.example.com", false);
+        assertThat(over.outcome()).isEqualTo(PqcBulkScanService.Outcome.RATE_LIMITED);
+        assertThat(over.retryAfterSeconds()).isPositive();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pqc_bulk_scans WHERE owner_user_id = 7", Integer.class))
+                .isEqualTo(PqcBulkScanService.PER_HOUR);
+        // başka kişi etkilenmez
+        assertThat(svc.start(8L, "B", "ready.example.com", false).outcome()).isEqualTo(PqcBulkScanService.Outcome.STARTED);
+    }
+
+    @Test
     @DisplayName("blok sürerken deneme sayılmaz (hit çağrılmaz) — reddedilen istek bloğu uzatmaz")
     void blockedDoesNotCount() {
         RateLimitCounterService limiter = mock(RateLimitCounterService.class);

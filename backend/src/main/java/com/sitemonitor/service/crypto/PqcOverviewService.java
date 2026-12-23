@@ -351,6 +351,8 @@ public class PqcOverviewService {
         m.put("pq_kex_group", c.pqcKexGroupValue());
         m.put("days_remaining", c.getDaysRemaining());
         m.put("not_after", c.getNotAfter());
+        // Paket H (2026-12-24): yüklenen (elle) sertifika — "nasıl düzeltilir" yapılandırma sekmesi göstermez
+        m.put("uploaded", uploaded(c));
         // Paket G3: veri hassasiyeti (null = belirtilmemiş), öncelik puanı / bandı ve HNDL durumu (null = bilinmiyor)
         m.put("data_sensitivity", c.getDataSensitivity());
         m.put("priority", pr == null ? null : pr.priority());
@@ -365,6 +367,12 @@ public class PqcOverviewService {
             }
         }
         return m;
+    }
+
+    /** Yüklenen (elle) sertifika mı: ölçüm yolu {@code upload} ya da envanter kaynağı {@code MANUAL}. */
+    static boolean uploaded(CertificateDto c) {
+        return c != null && (com.sitemonitor.service.CertificateHealthRules.VIA_UPLOAD.equals(c.getVia())
+                || "MANUAL".equals(c.getCertSource()));
     }
 
     private static int priorityOf(PqcPriority.Result r) {

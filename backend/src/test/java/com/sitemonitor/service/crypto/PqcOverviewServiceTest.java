@@ -35,6 +35,27 @@ class PqcOverviewServiceTest {
 
     @SuppressWarnings("unchecked")
     @Test
+    @DisplayName("paket H: eylem satırı yüklenen (elle) sertifikayı `uploaded` ile söyler — ağ satırı false")
+    void topRowCarriesUploaded() {
+        CertificateDto up = row("yuklenen.com", "CRITICAL", List.of("CHROME_P256_CA"), 1L, "Alfa", 1, null, null,
+                "AFFECTED", List.of("CN=Ca One"));
+        up.setVia(com.sitemonitor.service.CertificateHealthRules.VIA_UPLOAD);
+        CertificateDto manualInv = row("envanter.com", "CRITICAL", List.of("CHROME_P256_CA"), 1L, "Alfa", 1, null, null,
+                "AFFECTED", null);
+        manualInv.setCertSource("MANUAL");
+        CertificateDto net = row("ag.com", "CRITICAL", List.of("CHROME_P256_CA"), 1L, "Alfa", 1, true, "x25519",
+                "AFFECTED", null);
+        Map<String, Object> o = PqcOverviewService.build(List.of(up, manualInv, net), Instant.parse("2026-12-11T10:00:00Z"));
+        Map<String, Boolean> byDomain = new java.util.HashMap<>();
+        for (Map<String, Object> m : (List<Map<String, Object>>) o.get("top")) {
+            byDomain.put((String) m.get("domain"), (Boolean) m.get("uploaded"));
+        }
+        assertThat(byDomain).containsEntry("yuklenen.com", true).containsEntry("envanter.com", true)
+                .containsEntry("ag.com", false);
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
     @DisplayName("seviye / neden / TLS 1.3 / grup / zincir / CA sayımları; yüklenen sertifika ağ sayımına girmez")
     void counts() {
         List<CertificateDto> rows = List.of(
