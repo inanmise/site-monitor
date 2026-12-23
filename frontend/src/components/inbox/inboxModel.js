@@ -92,6 +92,13 @@ export function fmtDuration(ms, t) {
 const MIN = 60_000, HOUR = 3_600_000, DAY = 86_400_000
 
 /** Göreli zaman: "az önce" / "12 dakika önce" / "3 saat önce" / "2 gün önce" / "3 saat sonra" (yerel Intl). */
+/** Saf gün (`yyyy-MM-dd…`, saat yok) okunur tarihe — UTC'de biçimlenir, yerel saat dilimi günü kaydırmaz; geçersiz → null. */
+export function dayText(iso, locale) {
+  const d = String(iso || '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return null
+  try { return new Date(`${d}T00:00:00Z`).toLocaleDateString(locale, { timeZone: 'UTC', day: '2-digit', month: 'short', year: 'numeric' }) } catch { return d }
+}
+
 export function relativeTime(iso, t, locale, now = Date.now()) {
   const ms = toMs(iso)
   if (!Number.isFinite(ms)) return ''

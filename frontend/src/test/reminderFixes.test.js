@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   completionSeen, diffBody, dueFields, fieldIsoFor, fieldIsoOf, fieldParts, formToBody, isoMs, istanbulWallNow, localMs,
-  reapplyEdits, staleFilterPatch, stateOf, toForm,
+  reapplyEdits, savedBodyLanded, staleFilterPatch, stateOf, toForm,
 } from '../components/reminders/reminderModel.js'
 import { buildRemindersIcs, repeatRule } from '../components/reminders/reminderIcs.js'
 import { TR } from '../i18n/tr.js'
@@ -234,5 +234,37 @@ describe('.ics tekrar kuralı: ay sonu ve 29 Şubat (sunucu son güne çeker)', 
     const { ics } = buildRemindersIcs([r({ id: 3, due_date: '2026-12-20', due_time: '14:00' })], t, new Date('2026-12-11T07:30:00Z'))
     expect(ics).toContain('DTSTART:20261220T110000Z')
     expect(ics).not.toContain('VTIMEZONE')
+  })
+})
+
+describe('sonucu bilinmeyen düzenleme sonrası (2026-12-24)', () => {
+  it('reapplyEdits: kaydolmuş yeni alt görev (tazede kimlikli, tabanda yok) yeniden EKLENMEZ; aynı başlıktan iki tane ikisi de eşleşir', () => {
+    const was = toForm(r({ version: 5, subtasks: [{ id: 11, title: 'a', done: false }] }))
+    const mine = { ...was, subtasks: [was.subtasks[0], { key: 'n1', title: 'Teklif al', done: false },
+      { key: 'n2', title: 'Teklif al', done: false }, { key: 'n3', title: 'Yeni iş', done: false }] }
+    const fresh = toForm(r({ version: 6, subtasks: [{ id: 11, title: 'a', done: false },
+      { id: 21, title: 'Teklif al', done: false }, { id: 22, title: 'Teklif al', done: false }] }))
+    const { form } = reapplyEdits(mine, was, fresh)
+    expect(form.subtasks.map((s) => [s.id ?? 'yeni', s.title])).toEqual([[11, 'a'], [21, 'Teklif al'], [22, 'Teklif al'], ['yeni', 'Yeni iş']])
+  })
+  it('reapplyEdits: TABANDA zaten olan aynı başlıklı alt görev eşleşme sayılmaz (kullanıcının ikinci kopyası korunur)', () => {
+    const was = toForm(r({ version: 5, subtasks: [{ id: 11, title: 'Teklif al', done: false }] }))
+    const mine = { ...was, subtasks: [was.subtasks[0], { key: 'n1', title: 'Teklif al', done: false }] }
+    const fresh = toForm(r({ version: 6, notes: 'başkası', subtasks: [{ id: 11, title: 'Teklif al', done: false }] }))
+    const { form } = reapplyEdits(mine, was, fresh)
+    expect(form.subtasks).toHaveLength(2)
+  })
+  it('savedBodyLanded: gönderilen her alan tazede aynıysa true; tek fark false', () => {
+    const fresh = toForm(r({ version: 6, title: 'SSL yenile', notes: 'n', lead_days: [7, 30], responsible_user_id: 'u-1',
+      subtasks: [{ id: 21, title: 'Teklif al', done: true }] }))
+    expect(savedBodyLanded({ title: 'SSL yenile', version: 5 }, fresh)).toBe(true)
+    expect(savedBodyLanded({ title: 'Başka', version: 5 }, fresh)).toBe(false)
+    expect(savedBodyLanded({ lead_days: [30, 7], version: 5 }, fresh)).toBe(true)      // sıra önemsiz
+    expect(savedBodyLanded({ responsible_user_id: 'u-1', version: 5 }, fresh)).toBe(true)
+    expect(savedBodyLanded({ subtasks: [{ title: 'Teklif al', done: true }], version: 5 }, fresh)).toBe(true)
+    expect(savedBodyLanded({ subtasks: [{ title: 'Teklif al', done: false }], version: 5 }, fresh)).toBe(false)
+    expect(savedBodyLanded({ subtasks: [{ id: 21, title: 'Teklif al' }], version: 5 }, fresh)).toBe(true)   // tik gönderilmedi
+    expect(savedBodyLanded({ subtasks: [], version: 5 }, fresh)).toBe(false)
+    expect(savedBodyLanded(null, fresh)).toBe(false)
   })
 })
