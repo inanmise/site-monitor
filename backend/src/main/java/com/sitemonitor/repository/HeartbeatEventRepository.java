@@ -60,6 +60,8 @@ public interface HeartbeatEventRepository extends JpaRepository<HeartbeatEvent, 
                                          @Param("runId") String runId, @Param("from") String fromIso);
 
     /** Verilen tekillik anahtarlarından KAYITLI olanlar (kaçırılan dönem satırları — tek sorgu, tekil dizin). */
+    @QueryHints(@jakarta.persistence.QueryHint(name = "jakarta.persistence.query.timeout",
+            value = HeartbeatMonitorRepository.SWEEP_QUERY_TIMEOUT_MS))
     @Query("SELECT e.dedupeKey FROM HeartbeatEvent e WHERE e.dedupeKey IN :keys")
     List<String> existingDedupeKeys(@Param("keys") Collection<String> keys);
 
@@ -77,6 +79,8 @@ public interface HeartbeatEventRepository extends JpaRepository<HeartbeatEvent, 
      * Küme genelinde son GELEN sinyal (SUCCESS / FAIL / START; süpürmenin MISSED / OVERRUN satırları sayılmaz) — alım
      * sessizliği koruması. {@code idx_hbe_received_at} geri taraması.
      */
+    @QueryHints(@jakarta.persistence.QueryHint(name = "jakarta.persistence.query.timeout",
+            value = HeartbeatMonitorRepository.SWEEP_QUERY_TIMEOUT_MS))
     @Query("SELECT MAX(e.receivedAt) FROM HeartbeatEvent e WHERE e.signal IN ('SUCCESS', 'FAIL', 'START')")
     String lastPingAt();
 

@@ -121,6 +121,21 @@ class AlarmFeedRowsTest {
     }
 
     @Test
+    @DisplayName("2026-12-24 prod kapısı: parolasında ham '?' ya da '#' olan kullanıcı bilgisi sızmaz (önce kullanıcı bilgisi atılır)")
+    void rawPasswordWithQuestionOrHashNeverLeaks() {
+        String a = AlarmFeedRows.stripUrl("https://user:pa?ss@host.example.com/p");
+        assertThat(a).isEqualTo("https://host.example.com/p").doesNotContain("pa").doesNotContain("ss").doesNotContain("user");
+        String b = AlarmFeedRows.stripUrl("https://u:p#w@host.example.com/x");
+        assertThat(b).isEqualTo("https://host.example.com/x").doesNotContain("p#w").doesNotContain("u:");
+        // Hedef: kullanıcı bilgisi atıldığı için ham adresten farklı → anahtarlı özet eki
+        String t = AlarmFeedRows.target(alarm("HTTP_DOWN", "HIGH", "https://user:pa?ss@host.example.com/p", null),
+                "salt".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThat(t).startsWith("https://host.example.com/p #").doesNotContain("pa?ss").doesNotContain("user");
+        // Serbest metinde de aynı kural
+        assertThat(AlarmFeedRows.safeText("hata https://u:p#w@h.example.com/z oldu")).doesNotContain("p#w").contains("h.example.com/z");
+    }
+
+    @Test
     @DisplayName("Her şemadaki URL temizlenir; parolasında '/' olan kullanıcı bilgisi de atılır; izleme adı da temizlenir")
     void everySchemeAndTrickyUserinfo() {
         assertThat(AlarmFeedRows.stripUrl("https://u:a/b@host.example.com/p?q=1")).isEqualTo("https://host.example.com/p");

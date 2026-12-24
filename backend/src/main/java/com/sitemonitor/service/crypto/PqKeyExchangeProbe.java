@@ -115,13 +115,23 @@ public final class PqKeyExchangeProbe {
         Socket open(int timeoutMs, java.util.function.Consumer<Socket> onSocket) throws IOException;
     }
 
-    /** Toplam süre bekçisi: yavaş damlatan bir sunucu / vekil her okumada timeoutMs'i yenileyemesin. */
-    private static final java.util.concurrent.ScheduledExecutorService DEADLINE =
-            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "pq-probe-deadline");
-                t.setDaemon(true);
-                return t;
-            });
+    /**
+     * Toplam süre bekçisi: yavaş damlatan bir sunucu / vekil her okumada timeoutMs'i yenileyemesin. İptal edilen görev
+     * kuyruktan HEMEN silinir (2026-12-24 prod kapısı): her sertifika kontrolü sonda başına bir bekçi kurup bitince iptal
+     * ediyor; silinmeyen iptal görevleri 2 × zaman aşımı boyunca kuyrukta kapanmış soketleri tutuyordu (saatlik taramada
+     * envanter × deneme kadar birikim).
+     */
+    static final java.util.concurrent.ScheduledThreadPoolExecutor DEADLINE = deadlinePool();
+
+    private static java.util.concurrent.ScheduledThreadPoolExecutor deadlinePool() {
+        java.util.concurrent.ScheduledThreadPoolExecutor ex = new java.util.concurrent.ScheduledThreadPoolExecutor(1, r -> {
+            Thread t = new Thread(r, "pq-probe-deadline");
+            t.setDaemon(true);
+            return t;
+        });
+        ex.setRemoveOnCancelPolicy(true);
+        return ex;
+    }
 
     /**
      * Sondayı çalıştırır. Hata fırlatmaz: her başarısızlık {@link Result#UNKNOWN}.

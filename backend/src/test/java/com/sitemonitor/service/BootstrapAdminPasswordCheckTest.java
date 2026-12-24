@@ -118,6 +118,30 @@ class BootstrapAdminPasswordCheckTest {
         assertThat(markerRows()).isEqualTo(1);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"REPLACEME", "replace_me", "change-me", "changeme",
+            "CHANGE-ME-STRONG-PASSWORD", "replace-with-strong-password"})
+    @DisplayName("prod kapısı 2026-12-24: isPlaceholderPassword'ün kabul ettiği yazımlar BCrypt denetiminde de yakalanır (liste türetilir)")
+    void derivedPlaceholderVariants_flagged(String raw) {
+        assertThat(UserService.isPlaceholderPassword(raw)).isTrue();
+        assertThat(UserService.placeholderPasswordsForCheck()).contains(raw);
+        AppUser admin = user("admin", raw, "ADMIN", "LOCAL");
+        job("admin").run();
+        assertThat(mustChange(admin.getId())).as(raw).isTrue();
+    }
+
+    @Test
+    @DisplayName("prod kapısı 2026-12-24: denetim listesi PLACEHOLDER_PASSWORDS'un büyük / küçük × _ / - yazımlarını ve boşu içerir, tekrar yok, her girdi yer tutucu")
+    void placeholderCheckListDerivedFromSet() {
+        java.util.List<String> list = UserService.placeholderPasswordsForCheck();
+        assertThat(list).doesNotHaveDuplicates().contains("", "change-me-strong-password");
+        for (String key : UserService.PLACEHOLDER_PASSWORDS) {
+            String low = key.toLowerCase(java.util.Locale.ROOT);
+            assertThat(list).as(key).contains(key, key.replace('_', '-'), low, low.replace('_', '-'));
+        }
+        for (String p : list) assertThat(UserService.isPlaceholderPassword(p)).as(p).isTrue();
+    }
+
     @Test
     @DisplayName("B3: parolası değişmiş yönetici, AD hesabı, zaten bayraklı hesap ve olmayan hesap → dokunulmaz, nişan yine yazılır")
     void otherCases_untouched() {

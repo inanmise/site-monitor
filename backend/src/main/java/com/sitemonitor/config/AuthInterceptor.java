@@ -455,6 +455,13 @@ public class AuthInterceptor implements HandlerInterceptor {
                     com.sitemonitor.service.AdAccountStatusService.Decision ad = adAccountStatus.checkForLogin(user);
                     if (ad != null && !ad.allowed()) return refuseRememberMeForAd(user, ad.code(), rememberIp, req, res);
                 }
+                // OTURUM SABİTLEME (2026-12-24 prod kapısı): istekte kimliksiz bir oturum varsa (saldırganın yerleştirdiği
+                // çerez, eski anonim oturum) kimliği DEĞİŞTİRİLİR — yeni kimlik kaydedilir, eski kimlik kimlik doğrulanmış
+                // oturuma asla dönüşmez. Parola / kod girişi (establishSession) eski oturumu zaten kapatır.
+                HttpSession existing = req.getSession(false);
+                if (existing != null) {
+                    try { req.changeSessionId(); } catch (IllegalStateException ignored) { /* eşzamanlı istek kapattı */ }
+                }
                 HttpSession newSession = req.getSession(true);
                 authController.populateSession(newSession, user);
                 findRememberMeCookie(req).map(rememberMeService::hashOf)

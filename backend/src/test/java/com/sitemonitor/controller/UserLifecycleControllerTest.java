@@ -101,10 +101,25 @@ class UserLifecycleControllerTest {
 
     @Test
     void impact_managerOfTheTeamOnly_adminTargetsGlobalOnly() {
-        assertThatThrownBy(() -> c.impact("7", scopedManager(List.of(1L)))).isInstanceOf(SecurityException.class);
+        // 7 başka takımda (2): görülemeyen kullanıcı artık 404 (2026-12-24 prod kapısı — önce 403 varlığı sızdırıyordu)
+        assertThatThrownBy(() -> c.impact("7", scopedManager(List.of(1L)))).isInstanceOf(NoSuchElementException.class);
         assertThatThrownBy(() -> c.impact("6", scopedManager(List.of(1L)))).isInstanceOf(SecurityException.class);
         assertThatThrownBy(() -> c.impact("5", plainUser())).isInstanceOf(SecurityException.class);
         assertThatThrownBy(() -> c.impact("999", globalAdmin())).isInstanceOf(NoSuchElementException.class);
+        verify(impact, never()).analyze(any());
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("prod kapısı 2026-12-24: görülemeyen takımın kullanıcısının etki analizi 404 — 403'ten ÖNCE, varlık sızmaz")
+    void impact_invisibleTarget_404() {
+        // Görmediği takımın (2) kullanıcısı: USER, TEAM_ADMIN ve kapsamlı müdür için 404
+        assertThatThrownBy(() -> c.impact("7", plainUser())).isInstanceOf(NoSuchElementException.class);
+        assertThatThrownBy(() -> c.impact("7", teamAdmin(List.of(1L), List.of(1L)))).isInstanceOf(NoSuchElementException.class);
+        assertThatThrownBy(() -> c.impact("7", scopedManager(List.of(1L)))).isInstanceOf(NoSuchElementException.class);
+        // Gördüğü ama yönetmediği takımın kullanıcısı: 403 kalır
+        assertThatThrownBy(() -> c.impact("5", plainUser())).isInstanceOf(SecurityException.class);
+        // Global görüntüleyici (AUDIT) her kullanıcıyı görür → yönetemediği için 403 (404 değil)
+        assertThatThrownBy(() -> c.impact("7", audit())).isInstanceOf(SecurityException.class);
         verify(impact, never()).analyze(any());
     }
 

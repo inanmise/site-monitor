@@ -164,6 +164,22 @@ class PqKeyExchangeProbeTest {
     }
 
     @Test
+    @DisplayName("Prod kapısı 2026-12-24: biten sondanın bekçisi kuyruktan silinir — iptal görevleri 2 × zaman aşımı birikmez")
+    void cancelledDeadlinesLeaveTheQueue() {
+        assertTrue(PqKeyExchangeProbe.DEADLINE.getRemoveOnCancelPolicy(), "iptal edilen bekçi kuyruktan silinmeli");
+        int before = PqKeyExchangeProbe.DEADLINE.getQueue().size();
+        for (int i = 0; i < 300; i++) {
+            // Bağlanamayan açıcı: sonda hemen biter, bekçi (2 × 60 sn) finally'de iptal edilir
+            PqKeyExchangeProbe.Detail d = PqKeyExchangeProbe.probeDetailed((to, onSocket) -> {
+                throw new java.io.IOException("bağlantı reddedildi");
+            }, "example.test", 60_000);
+            assertEquals(Result.UNKNOWN, d.result());
+        }
+        int after = PqKeyExchangeProbe.DEADLINE.getQueue().size();
+        assertTrue(after - before < 10, "iptal edilen bekçiler kuyrukta kaldı: " + (after - before));
+    }
+
+    @Test
     @DisplayName("Damlatan sunucu toplam süre bekçisiyle kesilir (≤ 2 × timeout) → UNKNOWN")
     void dripServerIsCut() throws Exception {
         try (ServerSocket ss = new ServerSocket(0)) {

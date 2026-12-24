@@ -99,6 +99,26 @@ describe('incidentSummary / nocRowSummary', () => {
     expect(quiet.text).toMatch(/^Call records: Not called$/m)
     expect(quiet.text).toMatch(/^Team: No team$/m)
   })
+
+  it('prod kapısı 2026-12-24: takım kimliği VAR ama adı okunamadı → takım satırı yazılmaz, "Takımsız" uydurulmaz', () => {
+    const inc = { id: 78, domain: 'db.example.com', monitor: { name: 'DB sorgusu', type: 'dbquery' }, status: 'ongoing',
+      alert_level: 'HIGH', alert_type: 'DBQUERY_FAIL', team_id: 12, team_name: null, started_at: '2026-12-03T07:00:00' }
+    for (const t of [tEn, tTr]) {
+      const s = incidentSummary(inc, { t, locale: 'en-GB', nowMs: NOW })
+      expect(s.text + s.markdown).not.toContain(t('sum.noTeam'))
+      expect(s.text).not.toMatch(new RegExp(`^${t('sum.team')}:`, 'm'))
+      // Gerçekten takımsız kayıt "Takımsız" der (eski davranış)
+      const teamless = incidentSummary({ ...inc, team_id: null }, { t, locale: 'en-GB', nowMs: NOW })
+      expect(teamless.text).toContain(`${t('sum.team')}: ${t('sum.noTeam')}`)
+    }
+    const row = { id: 10, domain: 'a.example.com', monitor: { name: 'Ana sayfa' }, alert_type: 'HTTP_DOWN', level: 'CRITICAL',
+      resolved: false, created_at: '2026-12-03T09:00:00', team_id: 4, team_name: null, ug_team_id: null, ug_team_name: null }
+    const s = nocRowSummary(row, { t: tEn, locale: 'en-GB', nowMs: NOW })
+    expect(s.text).not.toMatch(/^Team:/m)
+    expect(s.text).not.toContain('No team')
+    const ugOnly = nocRowSummary({ ...row, team_id: null, ug_team_id: 8 }, { t: tEn, locale: 'en-GB', nowMs: NOW })
+    expect(ugOnly.text).not.toContain('No team')
+  })
 })
 
 describe('yardımcılar', () => {

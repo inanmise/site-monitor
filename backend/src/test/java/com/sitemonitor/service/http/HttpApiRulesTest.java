@@ -236,6 +236,30 @@ class HttpApiRulesTest {
     }
 
     @Test
+    @DisplayName("prod kapısı 2026-12-24: başlık kuralı hata metni hassas başlığın değerini yazmaz, diğer değerlerdeki belirteçleri maskeler")
+    void headerFailureTextNeverLeaksSecrets() {
+        // Hassas başlık adları: değer (gelen ve beklenen) hiç yazılmaz
+        for (String name : List.of("Set-Cookie", "Cookie", "Authorization", "Proxy-Authorization", "X-Api-Key", "X-Auth-Token", "X-Client-Secret")) {
+            Map<String, List<String>> h = Map.of(name.toLowerCase(java.util.Locale.ROOT), List.of("SESSION=abc123secretvalue"));
+            String text = eval(List.of(new HttpApiRules.Rule("HEADER", null, name, "EQ", "expected-secret-value", null, null)),
+                    "AND", BODY, h, "https://x");
+            assertThat(text).as(name).contains(name + " başlığı").contains("*****")
+                    .doesNotContain("abc123secretvalue").doesNotContain("expected-secret-value");
+            assertThat(HttpApiRules.summary(List.of(new HttpApiRules.Rule("HEADER", null, name, "CONTAINS", "expected-secret-value", null, null)), "AND"))
+                    .as(name).doesNotContain("expected-secret-value");
+        }
+        // Sıradan başlık: değer kalır ama içindeki belirteç / JWT maskelenir
+        String jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
+        Map<String, List<String>> h = Map.of("x-debug", List.of("trace token=SECRET123 jwt " + jwt));
+        String text = eval(List.of(new HttpApiRules.Rule("HEADER", null, "X-Debug", "EQ", "ok", null, null)), "AND", BODY, h, "https://x");
+        assertThat(text).contains("X-Debug başlığı \"trace token=").doesNotContain("SECRET123").doesNotContain(jwt);
+        // Hassas olmayan değer aynen yazılır (eski davranış)
+        assertThat(eval(List.of(new HttpApiRules.Rule("HEADER", null, "X-Cache", "EQ", "MISS", null, null)), "AND", BODY,
+                Map.of("x-cache", List.of("HIT from edge")), "https://x"))
+                .contains("X-Cache başlığı \"HIT from edge\" (beklenen = \"MISS\")");
+    }
+
+    @Test
     @DisplayName("düzenli ifade zaman bütçeli ve 512 K ile sınırlı — büyük değer testi takılmaz")
     void evaluate_regexBounded() {
         String big = "{\"v\":\"" + "a".repeat(1_500_000) + "\"}";
