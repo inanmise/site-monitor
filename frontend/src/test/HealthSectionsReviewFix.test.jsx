@@ -18,7 +18,7 @@ import WatchdogSection from '../components/admin/health/WatchdogSection.jsx'
 import IntegrationsSection from '../components/admin/health/IntegrationsSection.jsx'
 import SystemSection from '../components/admin/health/SystemSection.jsx'
 import { HealthKpiGrid, HealthStatusBanner } from '../components/admin/health/HealthStatusBanner.jsx'
-import { SectionError } from '../components/admin/health/HealthParts.jsx'
+import { SectionError, SysCard } from '../components/admin/health/HealthParts.jsx'
 import { deriveKpis } from '../components/admin/health/healthModel.js'
 import { checkState } from '../components/admin/health/watchdogModel.js'
 
@@ -219,5 +219,16 @@ describe('Dokunmatik hedefler 40 px (bulgu 8)', () => {
     render(<SectionError t={t} onRetry={() => {}} />)
     const retry = screen.getAllByRole('button').find((b) => /retry|Tekrar|health/i.test(b.textContent))
     expect(retry.className).toContain('pointer-coarse:h-10')
+  })
+})
+
+describe('SysCard — başlık kırpılmaz (2026-12-24, ad ve uzun metin kuralı)', () => {
+  it('uzun başlık sararak tam görünür: truncate yok, overflow-wrap anywhere', () => {
+    const LONG = 'Zamanlayıcı kilidi ve dağıtık tarama liderliği durumu — çok uzun bir başlık metni (Küme)'
+    const { container } = render(<SysCard title={LONG} cardKey="x" right={<span>R</span>}>gövde</SysCard>)
+    const h3 = container.querySelector('[data-slot="sys-card"] h3')
+    expect(h3).toHaveTextContent(LONG)
+    expect(h3.className).not.toMatch(/\btruncate\b/)
+    expect(h3.className).toContain('[overflow-wrap:anywhere]')
   })
 })

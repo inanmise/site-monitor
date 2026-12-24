@@ -68,7 +68,7 @@ function AddressList({ list }) {
   if (!list.length) return <span className="text-muted-foreground">—</span>
   return (
     <span className="flex min-w-0 flex-wrap gap-1.5">
-      {list.map((a) => <Badge key={a} variant="outline" className="h-6 max-w-full rounded-md px-2 font-mono text-[11.5px] font-normal"><span className="truncate">{a}</span></Badge>)}
+      {list.map((a) => <Badge key={a} variant="outline" className="h-auto min-h-6 max-w-full overflow-visible rounded-md px-2 font-mono text-[11.5px] font-normal whitespace-normal"><span className="min-w-0 [overflow-wrap:anywhere]">{a}</span></Badge>)}
     </span>
   )
 }
