@@ -42,6 +42,8 @@ public class RenewalForecastService {
     public static final String KEY_LEAD_T4 = "site.monitor.renewal.lead-days-t4";
     /** Yenileme geçmişi penceresi (gün) — parmak izi değişimleri bu kadar geriye bakılarak bulunur. */
     public static final int RENEWAL_WINDOW_DAYS = 90;
+    /** Ortak parmak izi gruplarının geriye bakış penceresi (gün): yenileme penceresi + 400 (önceki sertifika da görünsün). */
+    public static final int GROUP_WINDOW_DAYS = RENEWAL_WINDOW_DAYS + 400;
 
     private static final DateTimeFormatter ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
 
@@ -352,7 +354,7 @@ public class RenewalForecastService {
             return cached.byDomain();
         }
         long generation = renewalGeneration.get();
-        String since = ISO.format(Instant.now().minus(RENEWAL_WINDOW_DAYS + 400, ChronoUnit.DAYS));   // önceki sertifika da görünsün
+        String since = ISO.format(Instant.now().minus(GROUP_WINDOW_DAYS, ChronoUnit.DAYS));   // önceki sertifika da görünsün
         Map<String, List<Object[]>> byDomain = new HashMap<>();
         jdbc.query("SELECT domain, fingerprint, MIN(checked_at) AS first_seen, MAX(not_after) AS not_after "
                 + "FROM certificate_checks WHERE checked_at >= ? AND fingerprint IS NOT NULL AND fingerprint <> '' "

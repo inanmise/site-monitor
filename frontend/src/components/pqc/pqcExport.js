@@ -17,6 +17,11 @@ export function exportPqcXlsx(sheets, t) {
     { name: t('pqp.x.sheetTeams'), rows: sheets.teams, freezeHeader: true, autoFilter: true, widths: [36, 10, 10, 10, 10, 10, 14, 10] },
     { name: t('pqp.x.sheetActions'), rows: sheets.actions, freezeHeader: true, autoFilter: true, widths: [40, 8, 14, 50, 30, 8, 30, 12, 20, 10] },
     { name: t('pqp.x.sheetCalendar'), rows: sheets.calendar, freezeHeader: true, widths: [12, 16] },
+    // Paket K-C: yenileme tuzağı + sertifika ömrü (blok yoksa — eski sunucu — sayfa yok)
+    ...(sheets.renewal ? [{ name: t('pqp.kc.x.sheetRenewal'), rows: sheets.renewal, freezeHeader: true, autoFilter: true,
+      widths: [40, 8, 30, 8, 30, 14, 14, 14, 60, 10] }] : []),
+    ...(sheets.lifetime ? [{ name: t('pqp.kc.x.sheetLifetime'), rows: sheets.lifetime, freezeHeader: true,
+      widths: [36, 10, 12, 12, 12, 12, 14, 14, 12, 12, 12] }] : []),
   ])
   return downloadBlob(exportFileName('quantum-transition', 'xlsx'), new Blob([bytes], { type: XLSX_MIME }))
 }
@@ -54,6 +59,16 @@ export async function exportPqcPdf(sheets, t) {
     if (y > doc.internal.pageSize.getHeight() - MARGIN) { doc.addPage(); y = MARGIN + 8 }
     doc.setFontSize(8).setTextColor(110)
     doc.text(t('pqp.x.actionsTruncated'), MARGIN, y)
+    y += 14
+  }
+  // Paket K-C: yenileme tuzağı + sertifika ömrü tabloları (blok yoksa çizilmez)
+  for (const [rows, title] of [[sheets.renewal, 'pqp.kc.x.sheetRenewal'], [sheets.lifetime, 'pqp.kc.x.sheetLifetime']]) {
+    if (!rows || rows.length < 2) continue
+    if (y > doc.internal.pageSize.getHeight() - MARGIN - 40) { doc.addPage(); y = MARGIN + 8 }
+    doc.setFont('Roboto', 'bold').setFontSize(10).setTextColor(30)
+    doc.text(t(title), MARGIN, y)
+    doc.setFont('Roboto', 'normal')
+    y = table(rows, { startY: y + 6 })
   }
   return downloadBlob(exportFileName('quantum-transition', 'pdf'), doc.output('blob'))
 }
@@ -165,6 +180,23 @@ export async function exportPqcPresentation(model, t, lang = 'tr') {
     doc.text(lines, M, y)
     y += 12 * lines.length + 4
   })
+
+  // Paket K-C: yenileme tuzağı + yıllık yenileme işi (tek satır; alan yoksa — eski sunucu — basılmaz). "≥" yerine "en az".
+  const kc = model.renewal
+  if (kc) {
+    const parts = []
+    if (kc.traps != null) parts.push(t('pqp.pres.kcTraps', fmtN(kc.traps)))
+    if (kc.current != null) {
+      parts.push(t(kc.lowerBound ? 'pqp.pres.kcWorkMin' : 'pqp.pres.kcWork', fmtN(kc.current), fmtN(kc.r100), fmtN(kc.r47)))
+    }
+    const lines = parts.length ? doc.splitTextToSize(parts.join(' '), W - 2 * M).slice(0, 2) : []
+    // sayfa tek kalır: alt satıra (künye) yer kalmıyorsa bu satır basılmaz (çakışma yerine eksik bilgi — ekranda var)
+    if (lines.length && y + 12 * lines.length + 6 <= H - M - 24) {
+      doc.setFont('Roboto', 'normal').setFontSize(9.5).setTextColor(40)
+      doc.text(lines, M, y + 2)
+      y += 12 * lines.length + 6
+    }
+  }
 
   // Alt satır: katalog künyesi + yöntem notu (sayfanın dibinde, sayfa taşmaz)
   const footY = Math.max(y + 8, H - M - 12)

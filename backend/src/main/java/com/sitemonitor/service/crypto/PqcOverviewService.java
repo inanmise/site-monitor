@@ -3,7 +3,14 @@ package com.sitemonitor.service.crypto;
 import com.sitemonitor.dto.CertificateDto;
 import com.sitemonitor.service.CertificateService;
 import com.sitemonitor.util.TtlMemo;
+import com.sitemonitor.service.RenewalForecastService;
+import com.sitemonitor.service.retention.RetentionCatalog;
+import com.sitemonitor.service.retention.RetentionPolicy;
+import com.sitemonitor.service.retention.RetentionService;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -53,7 +60,19 @@ public class PqcOverviewService {
     private static final DateTimeFormatter ISO =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneOffset.UTC);
 
+    private static final Logger log = LoggerFactory.getLogger(PqcOverviewService.class);
+
     private final CertificateService certService;
+
+    /**
+     * Paket K-C: parmak izi grupları (Vade Takvimi'nin kurum geneli belleği, ek sorgu yok). Yoksa (elle kurulan testler,
+     * dilim testleri) yenileme tuzağı / ömür blokları HİÇ yazılmaz — eski yanıt birebir.
+     */
+    @Autowired(required = false)
+    RenewalForecastService renewalForecast;
+    /** {@code certificate_checks} saklama günü — geçmişin kaç günü kapsadığı (yoksa politika varsayılanı). */
+    @Autowired(required = false)
+    RetentionService retentionService;
 
     @Value("${site.monitor.pqc.overview-cache-ms:30000}")
     long cacheMs = 30_000L;
@@ -66,10 +85,72 @@ public class PqcOverviewService {
     public Map<String, Object> overview(List<Long> teamIds, boolean fresh) {
         long ttl = fresh && cacheMs > 0 ? Math.min(cacheMs, FRESH_MIN_MS) : cacheMs;
         Map<String, Object> m = memo.get(TtlMemo.scopeKey(teamIds == null, teamIds), ttl, false,
-                () -> build(certService.getAllLatestForTeams(teamIds), Instant.now(), certService.renewalPlansOrNull(), true),
-                // Okunamayan bölümlü (plan okunamadı) yanıt belleğe alınmaz — bir okuma hatası 30 sn herkese yansımasın.
-                v -> "unavailable".equals(v.get("renewal_plans")) ? 0L : Long.MAX_VALUE);
+                () -> build(certService.getAllLatestForTeams(teamIds), Instant.now(), certService.renewalPlansOrNull(), true,
+                        history()),
+                // Okunamayan bölümlü (plan / yenileme geçmişi okunamadı) yanıt belleğe alınmaz — bir okuma hatası 30 sn
+                // herkese yansımasın.
+                v -> "unavailable".equals(v.get("renewal_plans")) || historyUnavailable(v) ? 0L : Long.MAX_VALUE);
         return m == null ? null : new LinkedHashMap<>(m);
+    }
+
+    /**
+     * Yenileme geçmişi (paket K-C): kurum geneli parmak izi grupları + kapsadığı gün. Bean yoksa {@code null} (bloklar
+     * yazılmaz); okuma hatası → {@link PqcRenewalInsights.History#unavailable} (bloklar "okunamadı" der, belleğe alınmaz).
+     */
+    PqcRenewalInsights.History history() {
+        if (renewalForecast == null) return null;
+        int days = historyDays();
+        try {
+            return new PqcRenewalInsights.History(renewalForecast.sharedRenewalGroups(), true, days);
+        } catch (RuntimeException e) {
+            log.warn("Kuantum özeti: yenileme geçmişi okunamadı — tuzak / ömür blokları 'okunamadı' der: {}",
+                    e.getClass().getSimpleName());
+            return PqcRenewalInsights.History.unavailable(days);
+        }
+    }
+
+    /** Geçmişin kapsadığı gün: grup penceresi ile sertifika kontrolleri saklama süresinin küçüğü. */
+    int historyDays() {
+        int retention = 180;
+        RetentionPolicy p = RetentionCatalog.byId("series-certificate").orElse(null);
+        if (p != null) {
+            retention = p.defaultDays();
+            try {
+                if (retentionService != null) {
+                    int d = retentionService.effectiveDays(p);
+                    if (d > 0) retention = d;
+                }
+            } catch (RuntimeException e) {
+                // okunamadı → politika varsayılanı
+            }
+        }
+        return Math.min(RenewalForecastService.GROUP_WINDOW_DAYS, retention);
+    }
+
+    @SuppressWarnings("unchecked")
+    static boolean historyUnavailable(Map<String, Object> v) {
+        Object t = v.get("renewal_trap");
+        return t instanceof Map<?, ?> m && "unavailable".equals(((Map<String, Object>) m).get("status"));
+    }
+
+    /**
+     * Sertifika penceresinin kuantum bölümü (paket K-C): tek kaydın yenileme tuzağı / sabitleme / ömür özeti. Kayıt
+     * sayfanın AYNI önbellekli listesinden (aynı kapsam) bulunur; yoksa {@code null} (denetleyici 404 der).
+     */
+    public Map<String, Object> certInsight(List<Long> teamIds, String domain, Integer port) {
+        if (domain == null || domain.isBlank()) return null;
+        String d = domain.trim();
+        CertificateDto hit = null;
+        for (CertificateDto c : certService.getAllLatestForTeams(teamIds)) {
+            if (c == null || c.getDomain() == null || !c.getDomain().equalsIgnoreCase(d)) continue;
+            if (port != null && c.getPort() != null && !port.equals(c.getPort())) continue;
+            hit = c;
+            break;
+        }
+        if (hit == null) return null;
+        Map<String, Object> out = PqcRenewalInsights.certInsight(hit, history(), Instant.now().atZone(ORG_ZONE).toLocalDate());
+        out.put("history_available", renewalForecast != null);
+        return out;
     }
 
     /**
@@ -90,6 +171,16 @@ public class PqcOverviewService {
      */
     public static Map<String, Object> build(List<CertificateDto> rows, Instant now, Map<String, String[]> plans,
                                             boolean includePlans) {
+        return build(rows, now, plans, includePlans, null);
+    }
+
+    /**
+     * Saf hesap, yenileme geçmişiyle (paket K-C): {@code history} null = bean yok → {@code renewal_trap} / {@code lifetime}
+     * HİÇ yazılmaz; okunamadı → bloklar {@code status} "unavailable" / "partial" ile yazılır. {@code pinned_affected}
+     * geçmiş istemez, her zaman yazılır.
+     */
+    public static Map<String, Object> build(List<CertificateDto> rows, Instant now, Map<String, String[]> plans,
+                                            boolean includePlans, PqcRenewalInsights.History history) {
         List<CertificateDto> list = rows == null ? List.of() : rows;
         LocalDate today = now.atZone(ORG_ZONE).toLocalDate();
 
@@ -227,9 +318,10 @@ public class PqcOverviewService {
                 .comparingInt((CertificateDto c) -> PqcReadiness.LEVELS.indexOf(c.getPqcLevel()))
                 .thenComparingInt(c -> c.getTier() == null ? 99 : c.getTier())
                 .thenComparing(c -> c.getDomain() == null ? "" : c.getDomain()));
+        Map<CertificateDto, PqcRenewalTrap.Verdict> traps = PqcRenewalInsights.verdicts(list, history);
         Map<CertificateDto, Map<String, Object>> rowMaps = new java.util.IdentityHashMap<>();
         java.util.function.Function<CertificateDto, Map<String, Object>> rowOf = c -> rowMaps.computeIfAbsent(c,
-                k -> topRow(k, prio.get(k), includePlans ? plans : null));
+                k -> topRow(k, prio.get(k), includePlans ? plans : null, traps.get(k), today));
         List<Map<String, Object>> top = new ArrayList<>();
         for (CertificateDto c : actionable) {
             if (top.size() >= TOP_LIMIT) break;
@@ -308,6 +400,12 @@ public class PqcOverviewService {
         out.put("critical_expiry", expiry);
         out.put("private_pki", privateSummary(privGroups, privTotal));
         out.put("hello_compat", helloSummary(helloCounts, helloFailed));
+        // Paket K-C: sabitlenmiş (pinning) ve P-256 kuralından etkilenen kayıtlar — geçmiş istemez
+        out.put("pinned_affected", PqcRenewalInsights.pinnedSummary(list));
+        if (history != null) {
+            out.put("renewal_trap", PqcRenewalInsights.trapSummary(list, traps, history, today));
+            out.put("lifetime", PqcRenewalInsights.lifetimeSummary(list, history, today));
+        }
         // Takım hazırlık puanı (paket F2): kurum / kapsam puanı — aynı tanım (PqcTeamScore)
         PqcTeamScore.Score org = PqcTeamScore.of(levels);
         Map<String, Object> score = new LinkedHashMap<>();
@@ -339,6 +437,12 @@ public class PqcOverviewService {
 
     /** Eylem listesi satırı ({@code top} ve {@code top_by_priority} aynı biçim). {@code plans} null = plan alanları yok. */
     static Map<String, Object> topRow(CertificateDto c, PqcPriority.Result pr, Map<String, String[]> plans) {
+        return topRow(c, pr, plans, null, null);
+    }
+
+    /** Paket K-C: tuzak hükmü (null = geçmiş yok) ve bugünün İstanbul günü ile. */
+    static Map<String, Object> topRow(CertificateDto c, PqcPriority.Result pr, Map<String, String[]> plans,
+                                      PqcRenewalTrap.Verdict trap, LocalDate today) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("domain", c.getDomain());
         m.put("port", c.getPort());
@@ -368,6 +472,15 @@ public class PqcOverviewService {
                 m.put("plan_after_deadline", planAfterDeadline(c.getPqcLevel(), p[0]));
             }
         }
+        // Paket K-C (yalnız kanıt varken yazılır — eski satır biçimi aynen kalır)
+        if (trap != null && trap.trap()) {
+            m.put("renewal_trap", true);
+            if (trap.renewedAt() != null) m.put("renewed_at", ISO.format(trap.renewedAt()));
+        }
+        if (today != null && PqcRenewalTrap.candidate(c)) {
+            m.put("issuer_guidance", PqcIssuerGuidance.api(PqcIssuerGuidance.of(issuingCaName(c)), today));
+        }
+        if (PqcRenewalInsights.pinnedAffected(c)) m.put("ssl_pinned_affected", true);
         return m;
     }
 
