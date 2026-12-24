@@ -34,6 +34,9 @@ import java.time.Instant;
 @NoArgsConstructor
 public class TechErrorReportIncident {
 
+    /** {@code parts} sütun uzunluğu; tüm parçaların CSV'si buna sığmalı (kapı {@code TechErrorIncidentColumnFitTest}). */
+    public static final int PARTS_COLUMN_LENGTH = 400;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
@@ -61,8 +64,12 @@ public class TechErrorReportIncident {
     @Column(name = "pinned", length = 120)
     private String pinned;
 
-    /** İçe alırken seçilen açıklama parçaları (CSV). */
-    @Column(name = "parts", length = 60)
+    /**
+     * İçe alırken seçilen açıklama parçaları (CSV). 2026-12-24: "Olay bilgileri" parçaları eklenince 13 parçanın hepsi
+     * ~104 karakter tutar; sütun 60 idi ve hepsi seçilince içe alma {@code VALUE_TOO_LONG} ile reddediliyordu. Eski
+     * veritabanları {@code SchedulerService.applySchemaPatches} satırıyla genişler.
+     */
+    @Column(name = "parts", length = PARTS_COLUMN_LENGTH)
     private String parts;
 
     /** Olayın son senkron / içe alma anındaki {@code updated_at} değeri. */
