@@ -487,6 +487,39 @@ class TechErrorIncidentControllerTest {
     }
 
     @Test
+    @DisplayName("bana test gönder (inceleme 2026-12-25): olay bağlarının yetişmesi (rapor satırını kilitleyip yazar) adres ve dakikalık sınır"
+            + " denetiminden SONRA — PDF / önizleme gibi: adresi olmayan (409 NO_EMAIL) ve sınıra takılan (429) istek yetiştirmez; geçen istek"
+            + " yetiştirir")
+    void testMailCatchUpRunsAfterTheLimiter() throws Exception {
+        MockHttpSession noMail = member();
+        noMail.setAttribute("userId", 71L);
+        when(service.userEmail(71L)).thenReturn(null);
+        mvc.perform(post(BASE + "/reports/100/mail-preview/test").session(noMail))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("NO_EMAIL"));
+        verify(sync, never()).catchUpQuietly(any(TechErrorReport.class));
+
+        when(service.userEmail(72L)).thenReturn("t@example.com");
+        when(sync.catchUpQuietly(any(TechErrorReport.class))).thenReturn(1);
+        when(sender.sendTest(any(), any(), any(), any(), eq("t@example.com"), anyString()))
+                .thenReturn(new TechErrorReportSender.Result("SENT", "SENT", List.of("t@example.com"), 10, "[TEST] Konu"));
+        for (int i = 0; i < 3; i++) {
+            MockHttpSession s = member();
+            s.setAttribute("userId", 72L);
+            mvc.perform(post(BASE + "/reports/100/mail-preview/test").session(s)).andExpect(status().isOk());
+        }
+        verify(sync, org.mockito.Mockito.times(3)).catchUpQuietly(any(TechErrorReport.class));
+        // Dördüncü deneme aynı dakikada sınıra takılır: yetişme yine çalışmaz (rapor satırı kilitlenmez)
+        MockHttpSession fourth = member();
+        fourth.setAttribute("userId", 72L);
+        mvc.perform(post(BASE + "/reports/100/mail-preview/test").session(fourth))
+                .andExpect(status().is(429))
+                .andExpect(jsonPath("$.code").value("RATE_LIMITED"));
+        verify(sync, org.mockito.Mockito.times(3)).catchUpQuietly(any(TechErrorReport.class));
+        verify(sender, org.mockito.Mockito.times(3)).sendTest(any(), any(), any(), any(), eq("t@example.com"), anyString());
+    }
+
+    @Test
     @DisplayName("olayın kullanıldığı raporlar: bulunamayan ve görülemeyen olay AYNI 404 yanıtı; okunabilen olayda liste; geçersiz kimlik 400")
     void usageSameAnswerForMissingAndHidden() throws Exception {
         IncidentRecord other = new IncidentRecord();
