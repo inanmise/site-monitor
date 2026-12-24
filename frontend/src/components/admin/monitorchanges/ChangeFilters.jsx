@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { SlidersHorizontal, X } from 'lucide-react'
 import SearchableSelect from '../../ui/SearchableSelect.jsx'
 import Field from '../../ui/Field.jsx'
+import { BADGE_WRAP, BADGE_TEXT } from '../../ui/badgeWrap.js'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '@/components/shadcn/sheet'
@@ -96,8 +97,8 @@ export function ActiveFilterChips({ t, chips, onClearAll, status, statusClassNam
           className="flex min-w-0 flex-wrap items-center gap-1.5">
           {chips.map(c => (
             <Badge key={c.key} variant="outline" data-filter-chip={c.key}
-              className="h-7 max-w-full gap-1 overflow-visible py-0 pr-0.5 pl-2.5 font-normal">
-              <span className="min-w-0 truncate"><span className="text-muted-foreground">{c.label}:</span> <span className="font-medium">{c.value}</span></span>
+              className={cn(BADGE_WRAP, 'min-h-7 gap-1 py-0.5 pr-0.5 pl-2.5 font-normal')}>
+              <span className={BADGE_TEXT}><span className="text-muted-foreground">{c.label}:</span> <span className="font-medium">{c.value}</span></span>
               <Button type="button" variant="ghost" size="icon-xs"
                 className="relative shrink-0 rounded-full text-muted-foreground after:absolute after:-inset-2 hover:text-foreground"
                 aria-label={t('chg.removeFilter', `${c.label}: ${c.value}`)} onClick={c.onRemove}>

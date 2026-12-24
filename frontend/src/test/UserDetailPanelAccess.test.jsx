@@ -51,6 +51,13 @@ describe('canSeeEffectiveAccess — sunucu kapısının aynası', () => {
     [{ isAdmin: true, globalAdmin: false, scope: { manage_team_ids: [1] }, user: { ...USER, team_id: null } }, false],
     [{ isAdmin: true, globalAdmin: false, scope: null, user: USER }, false],
     [{ isAdmin: true, globalAdmin: false, scope: {}, user: USER }, false],
+    // Global görüntüleyici (AUDIT, 2026-12-24): yönetici değil ama users.list görüntüleme izniyle sunucu açar
+    [{ isAdmin: false, globalAdmin: false, scope: { global_viewer: true }, user: USER, canListUsers: true }, true],
+    [{ isAdmin: false, globalAdmin: false, scope: { global_viewer: true }, user: { ...USER, system_role: 'ADMIN', team_id: 2 }, canListUsers: true }, true],
+    [{ isAdmin: false, globalAdmin: false, scope: { global_viewer: true }, user: USER, canListUsers: false }, false],
+    [{ isAdmin: false, globalAdmin: false, scope: { global_viewer: true }, user: USER }, false],
+    [{ isAdmin: false, globalAdmin: false, scope: { global_viewer: 'true' }, user: USER, canListUsers: true }, false],
+    [{ isAdmin: false, globalAdmin: false, scope: {}, user: USER, canListUsers: true }, false],
   ])('%j → %s', (input, expected) => {
     expect(canSeeEffectiveAccess(input)).toBe(expected)
   })
@@ -100,6 +107,14 @@ describe('UserDetailPanel — Etkin erişim sekmesi kapısı', () => {
     await renderPanel({ globalAdmin: false })
     expect(accessTab()).toBeNull()
     expect(api.admin.userEffectiveAccess).not.toHaveBeenCalled()
+  })
+
+  it('AUDIT (global görüntüleyici): yönetici olmadan da sekme görünür ve okunur — sunucu kapısının aynası', async () => {
+    perms.scope = { global_admin: false, global_viewer: true }
+    await renderPanel({ isAdmin: false, globalAdmin: false, user: { ...USER, system_role: 'ADMIN', team_id: 2 } })
+    expect(accessTab()).toBeInTheDocument()
+    fireEvent.mouseDown(accessTab(), { button: 0 })
+    await waitFor(() => expect(api.admin.userEffectiveAccess).toHaveBeenCalledWith(7))
   })
 
   it('yönetici değil (USER / TEAM_ADMIN oturumu): sekme yok', async () => {

@@ -5,6 +5,7 @@ import { relativeTime } from '../admin/audit/auditFormat.js'
 import { tagsOf } from '../../utils/monitorFilters.js'
 import { toUtc } from '../../utils/localDay.js'
 import { Badge } from '@/components/shadcn/badge'
+import { BADGE_WRAP, BADGE_TEXT } from '../ui/badgeWrap.js'
 import SimpleTooltip from '../ui/SimpleTooltip.jsx'
 import HintPopover from '../ui/HintPopover.jsx'
 import { ProgressBar } from '../ui/Progress.jsx'
@@ -48,9 +49,10 @@ export function PageScopeChips({ monitor: m, className }) {
   return (
     <div data-slot="page-scope" className={cn('flex min-w-0 flex-wrap items-center gap-1.5', className)}>
       <Badge variant="outline" data-chip="mode"
-        className={cn(CHIP, 'max-w-full border-sky-600/30 bg-sky-500/10 text-sky-800 dark:border-sky-400/30 dark:text-sky-300')}>
+        className={cn(CHIP, BADGE_WRAP, 'min-h-5 border-sky-600/30 bg-sky-500/10 py-0.5 text-sky-800 dark:border-sky-400/30 dark:text-sky-300')}>
         {crawl ? <Layers3 aria-hidden="true" /> : <FileText aria-hidden="true" />}
-        <span className="truncate">{crawl ? t('page.modeCrawl') : t('page.modeSingle')}{crawlBits.length ? ` · ${crawlBits.join(' · ')}` : ''}</span>
+        {/* Kip · derinlik · azami sayfa KESİLMEZ — çipin içinde sarar. */}
+        <span className={BADGE_TEXT}>{crawl ? t('page.modeCrawl') : t('page.modeSingle')}{crawlBits.length ? ` · ${crawlBits.join(' · ')}` : ''}</span>
       </Badge>
       {every && (
         <Badge variant="outline" data-chip="interval" className={cn(CHIP, 'font-medium text-muted-foreground')}>

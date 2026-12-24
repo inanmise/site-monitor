@@ -77,6 +77,7 @@ public final class WatchdogMessages {
             case CLOCK_SKEW -> clockSkew(f, en);
             case CHECK_QUEUE -> checkQueue(f, en);
             case DB_CAPACITY -> dbCapacity(f, en);
+            case CLEANUP -> cleanup(f, en);
         };
     }
 
@@ -159,6 +160,18 @@ public final class WatchdogMessages {
         Object tp = f.get("threshold_pct"), td = f.get("threshold_days");
         sb.append(en ? " (limits: " + tp + "% used or " + td + " days to full)"
                 : " (sınırlar: %" + tp + " kullanım ya da dolmaya " + td + " gün)");
+        return sb.toString();
+    }
+
+    /** Gece temizliği (2026-12-24): son çalışmanın yaşı, başarısız politika sayısı, silinen satır, sınır. */
+    private static String cleanup(Map<String, Object> f, boolean en) {
+        Object h = f.get("hours_since"), fc = f.get("failed_count"), td = f.get("total_deleted"), lim = f.get("limit_hours");
+        StringBuilder sb = new StringBuilder(en ? "Last cleanup " + h + " h ago" : "Son temizlik " + h + " sa önce");
+        if (fc instanceof Number n && n.intValue() > 0) {
+            sb.append(en ? "; " + n.intValue() + " policy(ies) failed" : "; " + n.intValue() + " politika başarısız");
+        }
+        sb.append(en ? "; " + td + " row(s) deleted." : "; " + td + " satır silindi.");
+        sb.append(en ? " (limit " + lim + " h)" : " (sınır " + lim + " sa)");
         return sb.toString();
     }
 
@@ -269,6 +282,12 @@ public final class WatchdogMessages {
                     : "Uygulanmaz: veritabanı büyümesi yalnız PostgreSQL'de ölçülür.";
             case "no_db_growth" -> en ? "Not applicable: database growth tracking is not available on this pod."
                     : "Uygulanmaz: veritabanı büyümesi izlemesi bu pod'da yok.";
+            case "no_retention" -> en ? "Not applicable: data retention is not available on this pod."
+                    : "Uygulanmaz: veri saklama bu pod'da yok.";
+            case "retention_hold" -> en ? "Not applicable: legal hold is on (the cleanup deletes nothing)."
+                    : "Uygulanmaz: legal hold açık (temizlik hiçbir şey silmez).";
+            case "cleanup_never_run" -> en ? "Not applicable: the nightly cleanup has not run yet."
+                    : "Uygulanmaz: gece temizliği henüz hiç çalışmadı.";
             case "overview_unavailable", "probe_failed" -> en ? "Could not be measured this round." : "Bu turda ölçülemedi.";
             default -> en ? "Not applicable." : "Uygulanmaz.";
         };

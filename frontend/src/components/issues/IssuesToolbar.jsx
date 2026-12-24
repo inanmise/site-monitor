@@ -4,6 +4,7 @@ import { useT } from '../../i18n/index.jsx'
 import DateTimeField from '../ui/DateTimeField.jsx'
 import { Button } from '@/components/shadcn/button'
 import { Badge } from '@/components/shadcn/badge'
+import { BADGE_WRAP, BADGE_TEXT } from '../ui/badgeWrap.js'
 import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-select'
 import { InputGroup, InputGroupInput, InputGroupAddon } from '@/components/shadcn/input-group'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription, SheetFooter, SheetClose } from '@/components/shadcn/sheet'
@@ -164,8 +165,9 @@ export default function IssuesToolbar({
             {active.map((f) => {
               const label = labelOf(f)
               return (
-                <Badge key={f.key} variant="outline" data-filter={f.key} className="h-7 gap-1 rounded-full bg-primary/5 pr-1 pl-2.5 font-medium">
-                  <span className="max-w-[14rem] truncate">{label}</span>
+                <Badge key={f.key} variant="outline" data-filter={f.key} className={cn(BADGE_WRAP, 'min-h-7 gap-1 bg-primary/5 py-0.5 pr-1 pl-2.5 font-medium')}>
+                  {/* Süzgeç etiketi KESİLMEZ — çipin içinde sarar. */}
+                  <span className={cn(BADGE_TEXT, 'max-w-[14rem]')}>{label}</span>
                   <Button type="button" variant="ghost" size="icon-xs" className="size-5 rounded-full pointer-coarse:size-7"
                     aria-label={t('issues.removeFilter', label)} onClick={() => patch(f.patch)}>
                     <X aria-hidden="true" className="size-3" />

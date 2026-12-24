@@ -66,7 +66,6 @@ class UserActivityServiceEnrichmentTest {
         AuditLoginStubs.mirrorLoginWindow(auditLogRepo);   // 2026-12-24 perf: kişiye süzülmüş / gruplanmış sorgular, fikstür aynı
         when(appSettings.getInt(eq("site.monitor.ui.inactivity-minutes"), anyInt())).thenReturn(30);
         when(teamRepo.findAll()).thenReturn(List.of(team(5L, "Takım A"), team(9L, "Takım B")));
-        when(userRepo.findAllWithActiveSession()).thenReturn(List.of());
         when(pageUsage.rowsSince(anyInt())).thenReturn(List.of());
         when(auditLogRepo.findLoginEventsSince(any(), any())).thenReturn(List.of());
     }
@@ -213,7 +212,6 @@ class UserActivityServiceEnrichmentTest {
     void activeSessionIdleAndExpiry() {
         AppUser u = user(1, "admin", 5L, true, ISO.format(Instant.now()));
         u.setActiveSessionId("sid-1"); u.setLastSeenAt(ISO.format(Instant.now().minusSeconds(120)));
-        when(userRepo.findAllWithActiveSession()).thenReturn(List.of(u));
         when(userRepo.findAll()).thenReturn(List.of(u));
         when(userService.hasLiveSession(u)).thenReturn(true);
         // Oturumun LOGIN satırı 50 dk önce; aynı oturumdaki daha yeni denetim satırı (anomali onayı) süreyi SIFIRLAMAMALI

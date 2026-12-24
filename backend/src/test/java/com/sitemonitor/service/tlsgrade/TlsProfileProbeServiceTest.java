@@ -22,7 +22,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * TLS profili yoklaması (2026-10-10): sürüm/zımbalama/zayıf takım birleştirmesi, SSRF engeli, vekil kararı ve reddi,
+ * TLS profili yoklaması (2026-10-10): sürüm/stapling/zayıf takım birleştirmesi, SSRF engeli, vekil kararı ve reddi,
  * hiçbir şey kabul edilmeyince "bilinmiyor" (tahmin yok) ve uç başına süre bütçesi.
  */
 @Timeout(value = 60, unit = TimeUnit.SECONDS)
@@ -43,7 +43,7 @@ class TlsProfileProbeServiceTest {
         service.endpointBudgetMs = 20_000;
     }
 
-    /** Modern sunucu: 1.3 + 1.2 (zımbalama var), 1.0/1.1 protocol_version ile ret, zayıf takım handshake_failure. */
+    /** Modern sunucu: 1.3 + 1.2 (stapling var), 1.0/1.1 protocol_version ile ret, zayıf takım handshake_failure. */
     static Reply modernServer(FakeTlsServer.Hello h) {
         if (h.offersTls13()) return Reply.of(FakeTlsServer.serverHello(0x0304, 0x1301, true, false));
         if (h.legacyVersion() < 0x0303) return Reply.of(FakeTlsServer.alert(2, 70));
@@ -55,7 +55,7 @@ class TlsProfileProbeServiceTest {
     }
 
     @Test
-    @DisplayName("Modern sunucu: TLS 1.3/1.2 açık, 1.1/1.0 kapalı, zımbalama var, zayıf takım yok → OK")
+    @DisplayName("Modern sunucu: TLS 1.3/1.2 açık, 1.1/1.0 kapalı, stapling var, zayıf takım yok → OK")
     void modernProfile() throws IOException {
         try (FakeTlsServer s = new FakeTlsServer(TlsProfileProbeServiceTest::modernServer, 5)) {
             service.connectorFactory = (host, port, viaProxy, addrs) -> s.connector();

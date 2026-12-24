@@ -5,6 +5,7 @@ import { relativeTime } from '../admin/audit/auditFormat.js'
 import { tagsOf } from '../../utils/monitorFilters.js'
 import { toUtc } from '../../utils/localDay.js'
 import { Badge } from '@/components/shadcn/badge'
+import { BADGE_WRAP, BADGE_TEXT } from '../ui/badgeWrap.js'
 import CopyButton from '../ui/CopyButton.jsx'
 import HintPopover from '../ui/HintPopover.jsx'
 import SimpleTooltip from '../ui/SimpleTooltip.jsx'
@@ -199,13 +200,14 @@ export function ScriptedRunResult({ monitor: m, status }) {
           <span className="flex min-w-0 flex-wrap items-center justify-end gap-1">
             {exit && (
               <Badge variant="outline" data-slot="scripted-exit"
-                className="h-5 max-w-full rounded-md border-destructive/35 bg-card px-1.5 text-[10.5px] font-semibold text-destructive">
-                <span className="truncate">{exit}</span>
+                className={cn(BADGE_WRAP, 'min-h-5 border-destructive/35 bg-card px-1.5 py-0.5 text-[10.5px] font-semibold text-destructive')}>
+                {/* Çıkış açıklaması KESİLMEZ — rozetin içinde sarar. */}
+                <span className={BADGE_TEXT}>{exit}</span>
               </Badge>
             )}
             {stuck && (
-              <Badge variant="outline" data-slot="scripted-stuck" className="h-5 max-w-full rounded-md bg-card px-1.5 text-[10.5px] font-medium text-muted-foreground">
-                <span className="truncate">{stuck}</span>
+              <Badge variant="outline" data-slot="scripted-stuck" className={cn(BADGE_WRAP, 'min-h-5 bg-card px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground')}>
+                <span className={BADGE_TEXT}>{stuck}</span>
               </Badge>
             )}
           </span>
@@ -419,8 +421,9 @@ export function ScriptedTags({ monitor, max = 3 }) {
     <span data-slot="scripted-tags" className="flex min-w-0 flex-wrap items-center gap-1">
       <span className="sr-only">{t('scripted.card.tags')}</span>
       {shown.map((tag) => (
-        <Badge key={tag} variant="secondary" className="h-5 max-w-40 rounded-md px-1.5 text-[10.5px] font-medium">
-          <span className="truncate">{tag}</span>
+        <Badge key={tag} variant="secondary" className={cn(BADGE_WRAP, 'min-h-5 max-w-40 px-1.5 py-0.5 text-[10.5px] font-medium')}>
+          {/* Uzun etiket KESİLMEZ — rozetin içinde sarar. */}
+          <span className={BADGE_TEXT}>{tag}</span>
         </Badge>
       ))}
       {rest.length > 0 && (

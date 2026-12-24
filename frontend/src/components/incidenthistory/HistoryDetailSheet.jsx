@@ -337,7 +337,7 @@ export default function HistoryDetailSheet({
             <h3 className="px-4 pt-3 text-xs font-bold tracking-wide text-muted-foreground uppercase">{t('inc.dFacts')}</h3>
             <dl className="m-0 grid grid-cols-1 gap-x-4 gap-y-3 px-4 py-3 sm:grid-cols-2">
               <Fact label={t('inc.colTeam')}>
-                {r.team_name || r.team_id != null ? <TeamBadge teamId={r.team_id} teamName={r.team_name} /> : <Dash />}
+                {r.team_name || r.team_id != null ? <TeamBadge teamId={r.team_id} teamName={r.team_name} wrap /> : <Dash />}
               </Fact>
               <Fact label={t('inc.fProblemType')}><CsvChips value={r.problem_types} max={6} empty={<Dash />} /></Fact>
               <Fact label={t('inc.fChannel')}><CsvChips value={r.channel} max={8} empty={<Dash />} /></Fact>

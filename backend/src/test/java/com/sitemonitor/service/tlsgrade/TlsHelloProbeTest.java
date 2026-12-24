@@ -19,7 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * Ham ClientHello yoklaması (2026-10-10) — sahte sunucuyla: sürüm kabul / ret, zaman aşımı, çöp yanıt, kapanma, vekil
- * reddi, zımbalama ve HelloRetryRequest. Her test kendi zaman sınırıyla koşar (sonsuz bekleme olmaz).
+ * reddi, stapling ve HelloRetryRequest. Her test kendi zaman sınırıyla koşar (sonsuz bekleme olmaz).
  */
 @Timeout(value = 30, unit = TimeUnit.SECONDS)
 class TlsHelloProbeTest {
@@ -91,7 +91,7 @@ class TlsHelloProbeTest {
     }
 
     @Test
-    @DisplayName("Zımbalama: CertificateStatus görülürse YES")
+    @DisplayName("Stapling: CertificateStatus görülürse YES")
     void staplingYes() throws IOException {
         byte[] reply = FakeTlsServer.concat(
                 FakeTlsServer.serverHello(0x0303, GCM, false, true),
@@ -106,7 +106,7 @@ class TlsHelloProbeTest {
     }
 
     @Test
-    @DisplayName("Zımbalama: yankı var ama ServerHelloDone önce gelirse NO; yankı yoksa NO")
+    @DisplayName("Stapling: yankı var ama ServerHelloDone önce gelirse NO; yankı yoksa NO")
     void staplingNo() throws IOException {
         byte[] promisedButAbsent = FakeTlsServer.concat(
                 FakeTlsServer.serverHello(0x0303, GCM, false, true),
@@ -123,7 +123,7 @@ class TlsHelloProbeTest {
     }
 
     @Test
-    @DisplayName("Zımbalama yankılandı ama sunucu sustu → kabul edildi, zımbalama UNKNOWN (tahmin yok)")
+    @DisplayName("Stapling yankılandı ama sunucu sustu → kabul edildi, stapling UNKNOWN (tahmin yok)")
     void staplingUnknownOnStall() throws IOException {
         try (FakeTlsServer s = new FakeTlsServer(h -> new Reply(FakeTlsServer.serverHello(0x0303, GCM, false, true), 3_000), 1)) {
             HelloResult r = TlsHelloProbe.probe(s.connector(), "www.example.com", TlsHelloProbe.TLS12, Kind.VERSION, true, 1_000);

@@ -1,6 +1,7 @@
 import { OctagonAlert, TriangleAlert, CircleAlert, ArrowDownCircle, CircleDot, Search, ShieldHalf, CheckCircle2, Lock } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import { Badge } from '@/components/shadcn/badge'
+import { BADGE_WRAP, BADGE_TEXT } from '../ui/badgeWrap.js'
 import { cn } from '@/lib/utils'
 import { csvList } from './incidentHistoryModel.js'
 
@@ -62,7 +63,7 @@ export function SlaBadge({ className }) {
 
 /**
  * CSV değerlerinin ilk `max` tanesi rozet, kalanı "+N" (tam liste `title`'da ve ekran okuyucu metninde). Boşsa
- * `empty` (varsayılan hiçbir şey). Uzun değer (alan adı) sarmak yerine rozetin içinde kırpılır.
+ * `empty` (varsayılan hiçbir şey). Uzun değer (alan adı) KESİLMEZ — rozetin içinde sarar.
  */
 export function CsvChips({ value, max = 2, icon: Icon, className, empty = null, chipClassName }) {
   const t = useT()
@@ -74,8 +75,8 @@ export function CsvChips({ value, max = 2, icon: Icon, className, empty = null, 
     <span data-slot="ih-chips" className={cn('inline-flex min-w-0 flex-wrap items-center gap-1', className)}>
       {shown.map((v) => (
         <Badge key={v} variant="secondary" title={v}
-          className={cn('max-w-[14rem] min-w-0 gap-1 font-medium', chipClassName)}>
-          {Icon && <Icon aria-hidden="true" />}<span className="truncate">{v}</span>
+          className={cn(BADGE_WRAP, 'max-w-[14rem] gap-1 font-medium', chipClassName)}>
+          {Icon && <Icon aria-hidden="true" />}<span className={BADGE_TEXT}>{v}</span>
         </Badge>
       ))}
       {rest > 0 && (

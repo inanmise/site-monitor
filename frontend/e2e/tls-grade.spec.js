@@ -33,7 +33,7 @@ const DETAIL = {
   history: [{ from: 'A', to: 'B', direction: 'DROP', at: iso(3_600_000), reasons: ['TLS10_ENABLED'] }],
   drop: { from: 'A', to: 'B', at: iso(3_600_000) },
   can_rescan: true,
-  // 2026-12-24: sunucu sürüm alanını gönderir → protokol / zımbalama / zayıf takım ve TEK "Yeniden ölç" sürüm bölümünde
+  // 2026-12-24: sunucu sürüm alanını gönderir → protokol / stapling / zayıf takım ve TEK "Yeniden ölç" sürüm bölümünde
   tls_versions: { '1.0': 'on', '1.1': 'off', '1.2': 'on', '1.3': 'off', status: 'OK', probed_at: iso(7_200_000), via: 'direct', ocsp: 'on', weak_cipher: 'off' },
   tls_negotiated: '1.2',
 }

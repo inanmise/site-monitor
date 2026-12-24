@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest'
 import { render, screen, waitFor, fireEvent, within } from './test-utils.jsx'
 import PqcPage from '../components/pqc/PqcPage.jsx'
 import PqcCertSection from '../components/pqc/PqcCertSection.jsx'
@@ -36,6 +36,10 @@ async function renderPage(data = pqcOverviewF2(), props = {}) {
 }
 
 describe('PqcPage — paket F2', () => {
+  // Plan penceresi PqcPage'de tembel (React.lazy) yüklenir; soğuk bir CI işçisinde modülün ilk dönüşümü (takvim,
+  // date-fns ağacı) waitFor süresini aşabiliyordu. Modülü testlerden önce bir kez yükle — testler yalnız çizimi bekler.
+  beforeAll(async () => { await import('../components/RenewalPlanModal.jsx') }, 60000)
+
   beforeEach(() => {
     api.pqc.overview.mockReset()
     api.pqc.series.mockReset()

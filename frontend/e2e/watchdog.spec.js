@@ -3,7 +3,7 @@
 // yok, dokunma hedefleri ≥ 40 px; onaylı kritik sorun genel bandı kritiğe çeker. API mock'lu. 2026-10-29 (çok pod R3-3): 8. kontrol
 // "Dağıtık kontrol kuyruğu" (ana anahtar kapalıyken uygulanmaz). 2026-10-29 (çok pod R3-4, paket C1): sertifika taraması kontrolü
 // parçalı tarama açıkken ek olgular ve uzun bir ayrıntı cümlesi taşır (karar aynı) — sarar, kırpılmaz. 2026-11-13: 9. kontrol
-// "Veritabanı doluluğu" (kapasite tanımlı değilken uygulanmaz).
+// "Veritabanı doluluğu" (kapasite tanımlı değilken uygulanmaz). 2026-12-24: 10. kontrol "Gece temizliği" (temiz bir gece → tamam).
 import { test, expect } from '@playwright/test'
 import { mockApi } from './support/monitorMocks.js'
 
@@ -37,6 +37,9 @@ const WATCHDOG = {
     // Veritabanı doluluğu (2026-11-13): kapasite tanımlı değilken "uygulanmaz" (sorgu yok)
     C('db_capacity', 'Veritabanı doluluğu', { last_result: 'NA', detail: 'Uygulanmaz: veritabanı kapasitesi tanımlı değil (Sistem Sağlığı → Veritabanı büyümesi).',
       facts: { reason: 'capacity_unknown' } }),
+    // Gece temizliği (2026-12-24): son gerçek saklama çalışması temiz ve 36 saatten yeni → tamam
+    C('cleanup', 'Gece temizliği', { detail: 'Son temizlik 7 sa önce; 12480 satır silindi. (sınır 36 sa)',
+      facts: { last_run: iso(7 * 3_600_000), hours_since: 7, failed_count: 0, total_deleted: 12480, limit_hours: 36 } }),
   ],
   channels: { email_recipients: 3, push_users: 2, webhook: true, reminder_hours: 6, confirm_checks: 2 },
 }
@@ -92,10 +95,12 @@ for (const vp of VIEWPORTS) {
       await expect(page.locator('[data-slot="health-overall"]')).toHaveAttribute('data-level', 'down')
       const sections = await page.locator('[data-section]').evaluateAll((els) => els.map((e) => e.getAttribute('data-section')))
       expect(sections[0]).toBe('watchdog')
-      await expect(sec.locator('[data-slot="watchdog-check"]')).toHaveCount(9)
+      await expect(sec.locator('[data-slot="watchdog-check"]')).toHaveCount(10)
       await expect(sec.locator('[data-key="sweep_leader"]')).toHaveAttribute('data-state', 'problem')
       await expect(sec.locator('[data-key="check_queue"]')).toHaveAttribute('data-state', 'na')
       await expect(sec.locator('[data-key="db_capacity"]')).toHaveAttribute('data-state', 'na')
+      await expect(sec.locator('[data-key="cleanup"]')).toHaveAttribute('data-state', 'ok')
+      await expect(sec.locator('[data-key="cleanup"]')).toContainText('Gece temizliği')
       await expect(sec.locator('[data-key="cert_sweep"]')).toHaveAttribute('data-state', 'ok')
       await expect(sec.locator('[data-key="cert_sweep"]')).toContainText('Parçalı tarama açık')
       await sec.scrollIntoViewIfNeeded()

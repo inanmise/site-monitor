@@ -135,9 +135,9 @@ function AccountSection({ row, globalAdmin }) {
       <DirField label={t('uact.detailAccountState')}><AccountBadges row={row} /></DirField>
       <DirField label={t('uact.colCreated')}><Stamp iso={row.created_at} /></DirField>
       <DirField label={t('uact.detailEmail')} mono full>{row.email || '—'}</DirField>
-      <DirField label={t('uact.colTeam')}>{row.team_name ? <TeamBadge teamId={row.team_id} teamName={row.team_name} /> : '—'}</DirField>
+      <DirField label={t('uact.colTeam')}>{row.team_name ? <TeamBadge teamId={row.team_id} teamName={row.team_name} wrap /> : '—'}</DirField>
       <DirField label={t('uact.detailExtraTeams')}>
-        {extra.length ? <span className="inline-flex flex-wrap gap-1">{extra.map((id) => <TeamBadge key={id} teamId={id} size={11} />)}</span> : '—'}
+        {extra.length ? <span className="inline-flex flex-wrap gap-1">{extra.map((id) => <TeamBadge key={id} teamId={id} size={11} wrap />)}</span> : '—'}
       </DirField>
       <DirField label={t('uact.detailTitle')}>{[row.title, row.department].filter(Boolean).join(' · ') || '—'}</DirField>
       <DirField label={t('uact.detailEmployeeId')} mono={globalAdmin}>{globalAdmin ? (row.employee_id || '—') : t('uact.masked')}</DirField>

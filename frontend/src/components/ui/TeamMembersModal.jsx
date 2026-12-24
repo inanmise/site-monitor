@@ -15,6 +15,7 @@ import {
   commonUnit, isInactiveMember, memberActivityCounts, memberSeed, resolveModalLeader, resolveModalManager,
 } from './teamMembersModel.js'
 import { Badge } from '@/components/shadcn/badge'
+import { BADGE_WRAP, BADGE_TEXT } from './badgeWrap.js'
 import { Button } from '@/components/shadcn/button'
 import { Skeleton } from '@/components/shadcn/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/shadcn/tabs'
@@ -248,8 +249,9 @@ export default function TeamMembersModal({ team, open, onClose, canManage = fals
               )}
             {info.active === false && <Badge variant="outline" className={TONE_CLASS.danger}>{t('team.inactive')}</Badge>}
             {unit && (
-              <Badge variant="outline" data-slot="team-unit" className="max-w-full font-normal">
-                <Building2 aria-hidden="true" /> <span className="truncate">{unit}</span>
+              <Badge variant="outline" data-slot="team-unit" className={`${BADGE_WRAP} font-normal`}>
+                {/* Birim adı (AD birimi) KESİLMEZ — rozetin içinde sarar. */}
+                <Building2 aria-hidden="true" /> <span className={BADGE_TEXT}>{unit}</span>
               </Badge>
             )}
           </div>

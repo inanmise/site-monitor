@@ -107,7 +107,6 @@ class IdentityMaskGateTest {
         AppUser bob = user(1, "bob", "192.0.2.31", "192.0.2.32", "192.0.2.33");
         AppUser alice = user(2, "alice", SELF_IP, SELF_IP, SELF_IP);
         when(userRepo.findAll()).thenReturn(List.of(bob, alice));
-        when(userRepo.findAllWithActiveSession()).thenReturn(List.of(bob, alice));
         when(userService.hasLiveSession(any())).thenReturn(true);
 
         List<AuditLog> window = new ArrayList<>(List.of(

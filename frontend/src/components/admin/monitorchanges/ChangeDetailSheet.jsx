@@ -151,7 +151,7 @@ export default function ChangeDetailSheet({ row, t, now, onClose, onFilterResour
               </Fact>
               <Fact label={t('chg.colUser')} className="col-span-2 sm:col-span-1"><ActorBadge r={r} t={t} full /></Fact>
               <Fact label={t('chg.filterTeam')}>
-                {r.team_name ? <TeamBadge teamId={r.team_id} teamName={r.team_name} size={12} className="max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-3" /> : <span className="text-muted-foreground">—</span>}
+                {r.team_name ? <TeamBadge teamId={r.team_id} teamName={r.team_name} size={12} className="max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-3" wrap /> : <span className="text-muted-foreground">—</span>}
               </Fact>
               <Fact label={t('chg.colIp')}><IpCopy ip={r.ip_address} t={t} masked={r.identity_masked === true} className="-ml-1 max-md:min-h-10" /></Fact>
               {(r.user_agent || r.identity_masked === true) && (

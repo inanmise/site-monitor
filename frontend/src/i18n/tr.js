@@ -15723,6 +15723,8 @@ export const TR = {
   'health.partSmtp': 'SMTP gönderim özeti',
   'health.partLock': 'Zamanlayıcı kilidi',
   'health.partExecutor': 'Görev kuyruğu',
+  'health.partCleanup': 'Gece temizliği durumu',
+  'health.partWeekly': 'Haftalık erişilebilirlik raporu durumu',
   'team.memberAdminOnly': 'ADMIN ve AUDIT hesaplarını yalnız global yönetici takıma ekler ya da takımdan çıkarır.',
   'team.memberAdminLocked': 'Yalnız global yönetici',
   'wr.submitNotSaved': 'Son değişiklikler henüz kaydedilmedi, rapor onaya gönderilmedi. Birkaç saniye bekleyip Onaya Gönder ile yeniden deneyin.',

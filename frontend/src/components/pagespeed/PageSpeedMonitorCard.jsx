@@ -11,6 +11,7 @@ import MonitorSpark from '../ui/MonitorSpark.jsx'
 import { ProgressBar } from '../ui/Progress.jsx'
 import MonitorCardMeta from '../MonitorCardMeta.jsx'
 import { Badge } from '@/components/shadcn/badge'
+import { BADGE_WRAP, BADGE_TEXT } from '../ui/badgeWrap.js'
 import { cn } from '@/lib/utils'
 import {
   MonitorCard, MonitorCardHeader, MonitorCardTop, MonitorCardTitle, MonitorCardContent, MonitorCardFooter,
@@ -393,12 +394,13 @@ function BreachWeekChip({ w7, w14 }) {
     <HintPopover content={`${t('pspd.breachWeekTip')}\n${t('pspd.breachWeek', w.thisWeek, w.lastWeek)}`}
       aria-label={`${count}, ${spoken}`}
       // Kenar boşlukları sarmalayıcıda (pspd-chips, inceleme F10): mb-2 alt çubukla, gap-y-5 iki çip satırı arasında.
-      triggerClassName={cn(CARD_LAYER, 'max-w-full rounded-full pointer-coarse:min-h-0 pointer-coarse:after:absolute pointer-coarse:after:-inset-y-2.5 pointer-coarse:after:inset-x-0')}>
+      triggerClassName={cn(CARD_LAYER, 'max-w-full rounded-md pointer-coarse:min-h-0 pointer-coarse:after:absolute pointer-coarse:after:-inset-y-2.5 pointer-coarse:after:inset-x-0')}>
+      {/* Metin KESİLMEZ — dar kartta çipin içinde sarar (çok satırlı yazı yuvarlak köşede kırpılmasın diye rounded-md). */}
       <Badge variant="outline" data-slot="breach-week" data-trend={w.trend}
-        className={cn('max-w-full gap-1.5 px-2.5 py-0.5 text-[11px] font-medium tabular-nums', TREND_TONE[w.trend])}>
-        <span className="truncate">{count}</span>
+        className={cn(BADGE_WRAP, 'flex-wrap gap-x-1.5 gap-y-0 px-2.5 py-0.5 text-[11px] font-medium tabular-nums', TREND_TONE[w.trend])}>
+        <span className={BADGE_TEXT}>{count}</span>
         <span aria-hidden="true" className="text-muted-foreground">·</span>
-        <span className={cn('truncate', w.trend === 'same' && 'text-muted-foreground')}>{shown}</span>
+        <span className={cn(BADGE_TEXT, w.trend === 'same' && 'text-muted-foreground')}>{shown}</span>
       </Badge>
     </HintPopover>
   )

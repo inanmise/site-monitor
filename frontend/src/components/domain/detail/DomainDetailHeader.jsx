@@ -13,6 +13,7 @@ import CopyButton from '../../ui/CopyButton.jsx'
 import HintPopover from '../../ui/HintPopover.jsx'
 import MaintenanceBadge from '../../ui/MaintenanceBadge.jsx'
 import { ProgressBar, Spinner } from '../../ui/Progress.jsx'
+import { BADGE_WRAP, BADGE_TEXT } from '../../ui/badgeWrap.js'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { cn } from '@/lib/utils'
@@ -145,9 +146,9 @@ function DetailFlags({ monitor: m }) {
       {m.active_alarm && (
         <Badge variant="outline" data-slot="domain-detail-alarm" data-level={level || undefined}
           data-acknowledged={m.alarm_acknowledged ? 'true' : 'false'}
-          className={cn(CHIP, 'h-7 px-2.5 text-xs', CHIP_TONE[ALARM_TONE[level] ?? 'warn'])}>
+          className={cn(CHIP, BADGE_WRAP, 'min-h-7 px-2.5 py-0.5 text-xs', CHIP_TONE[ALARM_TONE[level] ?? 'warn'])}>
           <AlertTriangle aria-hidden="true" className={cn('size-3.5', !m.alarm_acknowledged && 'animate-pulse motion-reduce:animate-none')} />
-          <span className="min-w-0 truncate">
+          <span className={BADGE_TEXT}>
             {t('dom.activeAlarm')}{levelText ? ` · ${levelText}` : ''}
             <span className="font-normal opacity-80"> · {m.alarm_acknowledged ? t('domdet.alarmAcked') : t('domdet.alarmUnacked')}</span>
           </span>

@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { AlertCircle, X } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import { Badge } from '@/components/shadcn/badge'
+import { BADGE_WRAP, BADGE_TEXT } from '../ui/badgeWrap.js'
 import { Button } from '@/components/shadcn/button'
 import { Input } from '@/components/shadcn/input'
 import { cn } from '@/lib/utils'
@@ -74,8 +75,9 @@ export default function EmailChipsInput({
           disabled && 'pointer-events-none opacity-50')}>
         {emails.map((e) => (
           <Badge key={e} variant="secondary" data-slot="email-chip"
-            className="h-8 max-w-full gap-0.5 py-0 pr-0.5 pl-2.5 font-normal sm:h-7">
-            <span className="min-w-0 truncate" title={e}>{e}</span>
+            className={cn(BADGE_WRAP, 'min-h-8 gap-0.5 py-0.5 pr-0.5 pl-2.5 font-normal sm:min-h-7')}>
+            {/* Uzun adres KESİLMEZ — çipin içinde sarar. */}
+            <span className={BADGE_TEXT} title={e}>{e}</span>
             {!disabled && (
               <Button type="button" variant="ghost" size="icon-xs" aria-label={t('noc.removeEmail', e)}
                 className="relative size-7 rounded-full text-muted-foreground hover:bg-foreground/10 sm:size-6 pointer-coarse:after:absolute pointer-coarse:after:-inset-1.5 sm:pointer-coarse:after:-inset-2"
@@ -87,11 +89,11 @@ export default function EmailChipsInput({
         ))}
         {invalid.map((e) => (
           <Badge key={`!${e}`} variant="outline" data-slot="email-chip" data-invalid="true"
-            className="h-8 max-w-full gap-0.5 border-destructive/50 bg-destructive/10 py-0 pr-0.5 pl-1 font-normal text-destructive sm:h-7 dark:bg-destructive/20">
+            className={cn(BADGE_WRAP, 'min-h-8 gap-0.5 border-destructive/50 bg-destructive/10 py-0.5 pr-0.5 pl-1 font-normal text-destructive sm:min-h-7 dark:bg-destructive/20')}>
             <Button type="button" variant="ghost" size="xs" aria-label={t('noc.editInvalid', e)} title={t('noc.editInvalid', e)}
-              className="relative h-7 min-w-0 max-w-full gap-1 px-1.5 font-normal text-inherit hover:bg-destructive/10 hover:text-destructive sm:h-6 pointer-coarse:after:absolute pointer-coarse:after:-inset-y-1.5 sm:pointer-coarse:after:-inset-y-2"
+              className="relative h-auto min-h-7 min-w-0 max-w-full shrink gap-1 px-1.5 py-0.5 text-left font-normal whitespace-normal text-inherit hover:bg-destructive/10 hover:text-destructive sm:min-h-6 pointer-coarse:after:absolute pointer-coarse:after:-inset-y-1.5 sm:pointer-coarse:after:-inset-y-2"
               onClick={() => editInvalid(e)}>
-              <AlertCircle aria-hidden="true" /><span className="min-w-0 truncate">{e}</span>
+              <AlertCircle aria-hidden="true" /><span className={BADGE_TEXT}>{e}</span>
             </Button>
             <Button type="button" variant="ghost" size="icon-xs" aria-label={t('noc.removeEmail', e)}
               className="relative size-7 rounded-full text-inherit hover:bg-destructive/15 hover:text-destructive sm:size-6 pointer-coarse:after:absolute pointer-coarse:after:-inset-1.5 sm:pointer-coarse:after:-inset-2"

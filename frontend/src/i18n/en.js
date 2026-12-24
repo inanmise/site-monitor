@@ -15702,6 +15702,8 @@ export const EN = {
   'health.partSmtp': 'SMTP delivery summary',
   'health.partLock': 'Scheduler lock',
   'health.partExecutor': 'Task queue',
+  'health.partCleanup': 'Nightly cleanup status',
+  'health.partWeekly': 'Weekly availability report status',
   'team.memberAdminOnly': 'Only a global administrator can add ADMIN and AUDIT accounts to a team or remove them from it.',
   'team.memberAdminLocked': 'Global admin only',
   'wr.submitNotSaved': 'Your latest changes are not saved yet, so the report was not sent for approval. Wait a few seconds and use Submit for Approval again.',

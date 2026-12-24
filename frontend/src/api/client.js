@@ -2011,7 +2011,7 @@ export const api = {
     request(`/certificates/${encodeURIComponent(domain)}/health/confirm-renewal`, { method: 'POST' }),
   // TLS yapılandırma notu (2026-10-10): not + nedenler + TLS profili (kalıcı veriden, ağ beklemez).
   getTlsGrade: (domain) => request(`/certificates/${encodeURIComponent(domain)}/tls-grade`),
-  // TLS profilini ŞİMDİ yeniden tarar (protokol sürümleri, OCSP zımbalama) — uç başına ≤ 30 sn; sunucu süre sınırlı.
+  // TLS profilini ŞİMDİ yeniden tarar (protokol sürümleri, OCSP stapling) — uç başına ≤ 30 sn; sunucu süre sınırlı.
   rescanTlsProfile: (domain) =>
     request(`/certificates/${encodeURIComponent(domain)}/tls-grade/rescan`, { method: 'POST' }),
   // Son not düşüşleri + profil kapsaması (kullanıcının izleme kapsamında).

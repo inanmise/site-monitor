@@ -134,5 +134,6 @@ class UserActivityProjectionGateTest {
         assertThat(n2).containsEntry("has_photo", false);
         assertThat((List<Long>) n2.get("team_ids")).isEmpty();
         verify(users, never()).findAll();
+        verify(users, never()).findAllWithActiveSession();   // 2026-12-24: aktif kullanıcılar da dar satırdan
     }
 }

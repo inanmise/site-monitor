@@ -64,3 +64,17 @@ describe('InventoryDetails — Sorumlu Ekipler', () => {
       .toBeTruthy()
   })
 })
+
+describe('InventoryDetails — takım adları kesilmez', () => {
+  it('uzun SY ve UG takım adı rozette SARAR (TeamBadge wrap — truncate yok, köşe düz)', () => {
+    const LONG = 'Dijital Kanallar Teknoloji Servis Yönetimi Bölümü (Mobil ve İnternet Şubesi Uygulamaları)'
+    const { container } = render(<InventoryDetails record={{ ...BASE, team_name: LONG, ug_team_id: 7, ug_team_name: `${LONG} UG` }} />)
+    const badges = [...container.querySelectorAll('[data-slot="inv-summary-meta"] [data-slot="team-badge"]')]
+    expect(badges.map((b) => b.textContent)).toEqual([LONG, `${LONG} UG`])
+    for (const b of badges) {
+      expect(b.className).toMatch(/whitespace-normal/)
+      expect(b.className).toMatch(/rounded-md/)
+      expect(b.querySelector('.truncate')).toBeNull()
+    }
+  })
+})

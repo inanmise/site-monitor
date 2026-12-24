@@ -152,7 +152,7 @@ export default function AuditDetailPanel({
           <dd className="flex flex-col gap-1">
             <ActorLabel row={row} />
             {row.actor && <span className={cn(SUB, 'font-mono')}>{row.actor}</span>}
-            {row.actor_team_id != null && <span className="text-xs"><TeamBadge teamId={row.actor_team_id} /></span>}
+            {row.actor_team_id != null && <span className="text-xs"><TeamBadge teamId={row.actor_team_id} wrap /></span>}
           </dd>
 
           <dt>{t('audit.colIp')}</dt>

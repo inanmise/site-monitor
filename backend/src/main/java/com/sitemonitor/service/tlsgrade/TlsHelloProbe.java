@@ -32,7 +32,7 @@ import java.util.Map;
  * gelmeden bağlantı kapandı/sıfırlandı (çağıran, aynı sunucu başka bir sürümü kabul ettiyse bunu "kapalı" sayar).
  * {@link Outcome#TIMEOUT} / {@link Outcome#CONNECT_FAILED} / {@link Outcome#PROTOCOL_ERROR}: bilinmiyor — tahmin edilmez.
  *
- * <p>OCSP zımbalama (yalnız TLS 1.2): ClientHello {@code status_request} taşır; sunucu ServerHello'da yankılarsa
+ * <p>OCSP stapling (yalnız TLS 1.2): ClientHello {@code status_request} taşır; sunucu ServerHello'da yankılarsa
  * Certificate'tan sonra gelen CertificateStatus (tip 22) beklenir: görülürse {@code YES}, ServerHelloDone (14) önce
  * gelirse ya da yankı yoksa {@code NO}, sınırlar dolarsa {@code UNKNOWN}. TLS 1.3'te bu iletiler şifrelidir → ölçülmez.
  */
@@ -64,7 +64,7 @@ public final class TlsHelloProbe {
      * @param outcome   sonuç
      * @param version   sunucunun seçtiği sürüm (0 = ServerHello yok)
      * @param cipher    sunucunun seçtiği takım kodu (0 = yok)
-     * @param stapling  "YES" / "NO" / "UNKNOWN" (yalnız zımbalama sorulduysa anlamlı)
+     * @param stapling  "YES" / "NO" / "UNKNOWN" (yalnız stapling sorulduysa anlamlı)
      * @param alert     ölümcül uyarı açıklama kodu (RFC 8446 §6), yoksa null
      * @param error     kısa açıklama (yığın izi değil), yoksa null
      * @param elapsedMs geçen süre

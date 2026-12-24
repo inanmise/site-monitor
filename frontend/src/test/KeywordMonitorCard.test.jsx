@@ -190,12 +190,16 @@ describe('KeywordMonitorCard', () => {
     expect((await screen.findByRole('tooltip')).textContent).toMatch(/Upper and lower case must match exactly/)
   })
 
-  it('uzun anahtar kelime iki satırda kırpılır, tamamı dokun-gör; kısa kelimede tetik yok. Uzun eşleşme çevresi de dokun-gör', async () => {
+  it('uzun anahtar kelime KESİLMEZ (çipte sarar), ayrıca dokun-gör; kısa kelimede tetik yok. Uzun eşleşme çevresi de dokun-gör', async () => {
     const long = 'Hoş geldiniz — oturum açma sayfası yüklendi ve form gönderime hazır durumda'
     expect(long.length).toBeGreaterThan(LONG_KEYWORD)
     const { container } = renderCard({ keyword: long, snippet: `<div class="banner"> ${long} </div> <footer>` })
     const chip = slot(container, 'keyword-chip')
-    expect(chip.querySelector('.line-clamp-2')).not.toBeNull()
+    // Satır sınırı yok: metnin tamamı çipin içinde, sarar (2026-12-24 — rozet içi kırpma kapısı)
+    expect(chip.querySelector('[class*="line-clamp"]')).toBeNull()
+    expect(chip.querySelector('.truncate')).toBeNull()
+    expect(chip.textContent).toBe(`«${long}»`)
+    expect(chip.className).toMatch(/whitespace-normal/)
     fireEvent.click(screen.getByRole('button', { name: `${URL_} — Show the full keyword` }))
     expect((await screen.findByRole('tooltip')).textContent).toBe(long)
     fireEvent.keyDown(document.activeElement || document.body, { key: 'Escape' })

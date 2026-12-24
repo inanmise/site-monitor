@@ -184,9 +184,14 @@ export function changeModel(row, t, limit = 4) {
  * (`manage_team_ids`) ve hedef USER / TEAM_ADMIN. Bu paneli yönetici (`isAdmin`) açar; global yönetici her kullanıcıyı
  * görür, kapsamlı müdür yalnız yönettiği takımın USER / TEAM_ADMIN kişisini. Kapsam bilinmiyorsa (eski sunucu, görüntü
  * gelmedi) çizilmez — basılıp 403 yiyen sekme yok; asıl karar yine sunucunun.
+ *
+ * Global görüntüleyici (2026-12-24): sunucu kapsamsız AUDIT oturumuna da `users.list` görüntüleme izniyle açar; AUDIT
+ * paneli `isAdmin` olmadan açar. Kapsam görüntüsünün `global_viewer` bayrağı TAM `true` ve `canListUsers` TAM `true`
+ * olmalı — eski sunucu (bayrak yok) ya da izin görüntüsü gelmedi → çizilmez.
  */
 export const EFFECTIVE_ACCESS_SCOPED_ROLES = ['USER', 'TEAM_ADMIN']
-export function canSeeEffectiveAccess({ isAdmin, globalAdmin, scope, user }) {
+export function canSeeEffectiveAccess({ isAdmin, globalAdmin, scope, user, canListUsers = false }) {
+  if (scope && scope.global_viewer === true && canListUsers === true) return true
   if (!isAdmin) return false
   if (globalAdmin) return true
   if (!user || !EFFECTIVE_ACCESS_SCOPED_ROLES.includes(user.system_role)) return false

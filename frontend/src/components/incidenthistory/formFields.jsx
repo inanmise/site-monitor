@@ -7,6 +7,7 @@ import SmartDateTimeField from '../ui/SmartDateTimeField.jsx'
 import SearchableSelect from '../ui/SearchableSelect.jsx'
 import MarkdownEditor from '../ui/MarkdownEditor.jsx'
 import { Spinner } from '../ui/Progress.jsx'
+import { BADGE_WRAP, BADGE_TEXT } from '../ui/badgeWrap.js'
 import { formatFileSize } from '../../utils/formatBytes.js'
 import { prepareImage, ImagePrepError } from '../techerror/imagePrep.js'
 import { Skeleton } from '@/components/shadcn/skeleton'
@@ -122,17 +123,18 @@ export function CreatableSelect({ label, value, onChange, options, disabled, onC
 
 /**
  * Renkli değer çipi. Düzenlenebilirken ÇİPİN TAMAMI kaldırma düğmesidir (× ikonu görsel ipucu; telefonda 40 px
- * hedef) — ad satırı ayırır ("<değer> etiketini kaldır"). Salt okunurken düz Badge. Ton `hue` (0-360).
+ * hedef) — ad satırı ayırır ("<değer> etiketini kaldır"). Salt okunurken düz Badge. Ton `hue` (0-360). Uzun değer
+ * KESİLMEZ — çipin içinde sarar (çok satırda düz köşe: hap köşesi satır uçlarını keser).
  */
 export function HueChip({ value, hue, disabled, onRemove, removeLabel }) {
   const style = { background: `hsl(${hue},70%,93%)`, color: `hsl(${hue},65%,30%)`, borderColor: `hsl(${hue},70%,78%)` }
   if (disabled) {
-    return <Badge variant="outline" data-tag={value} className="max-w-full rounded-full px-2.5 font-semibold" style={style}><span className="truncate">{value}</span></Badge>
+    return <Badge variant="outline" data-tag={value} className={cn(BADGE_WRAP, 'px-2.5 font-semibold')} style={style}><span className={BADGE_TEXT}>{value}</span></Badge>
   }
   return (
     <Button type="button" variant="outline" size="xs" data-tag={value} aria-label={removeLabel} title={removeLabel} onClick={onRemove}
-      className="h-7 max-w-full gap-1 rounded-full pr-1.5 pl-2.5 font-semibold hover:opacity-85 max-sm:h-10 dark:border-transparent pointer-coarse:h-10" style={style}>
-      <span className="truncate">{value}</span>
+      className="h-auto min-h-7 max-w-full gap-1 rounded-md py-1 pr-1.5 pl-2.5 text-left font-semibold whitespace-normal hover:opacity-85 max-sm:min-h-10 dark:border-transparent pointer-coarse:min-h-10" style={style}>
+      <span className={BADGE_TEXT}>{value}</span>
       <X aria-hidden="true" className="size-3.5 opacity-70" />
     </Button>
   )

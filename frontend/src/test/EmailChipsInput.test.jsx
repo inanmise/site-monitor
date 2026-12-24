@@ -50,4 +50,15 @@ describe('EmailChipsInput — geçersiz çipi düzelt', () => {
     expect(spy).toHaveBeenLastCalledWith({ emails: [], invalid: [] })
     expect(box).toHaveValue('yarim@')
   })
+
+  it('uzun adres çipte KESİLMEZ: geçerli ve geçersiz çip sarar (truncate yok, köşe düz)', () => {
+    const LONG = 'dijital-kanallar-teknoloji-servis-yonetimi-bolumu-nobet-listesi@ornek-kurumsal-alan-adi.com.tr'
+    render(<Harness initial={{ emails: [LONG], invalid: [`${LONG}@@`] }} spy={vi.fn()} />)
+    expect(validChips()).toEqual([LONG])
+    for (const chip of document.querySelectorAll('[data-slot="email-chip"]')) {
+      expect(chip.className).toMatch(/whitespace-normal/)
+      expect(chip.className).toMatch(/rounded-md/)
+      expect(chip.querySelector('.truncate')).toBeNull()
+    }
+  })
 })

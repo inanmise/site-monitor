@@ -1442,7 +1442,8 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.scope.noc_console").value(false))
                 .andExpect(jsonPath("$.scope.channel_reports").value(true))   // görünürlük bean'i yok → herkes (S6)
                 .andExpect(jsonPath("$.scope.oncall_routines").value(true))   // görünürlük bean'i yok → herkes (2026-11-26)
-                .andExpect(jsonPath("$.scope.global_admin").value(false));   // K1 (2026-10-22)
+                .andExpect(jsonPath("$.scope.global_admin").value(false))   // K1 (2026-10-22)
+                .andExpect(jsonPath("$.scope.global_viewer").value(false));   // 2026-12-24
 
         MockHttpSession operator = new MockHttpSession();
         operator.setAttribute("authenticated", Boolean.TRUE);
@@ -1465,7 +1466,8 @@ class AuthControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.scope.monitoring_all").value(false))
                 .andExpect(jsonPath("$.scope.noc_console").value(false))
-                .andExpect(jsonPath("$.scope.global_admin").value(false));   // K1: rol ADMIN ama GLOBAL değil
+                .andExpect(jsonPath("$.scope.global_admin").value(false))   // K1: rol ADMIN ama GLOBAL değil
+                .andExpect(jsonPath("$.scope.global_viewer").value(false));   // kapsamlı müdür global görüntüleyici değil
 
         MockHttpSession global = new MockHttpSession();
         global.setAttribute("authenticated", Boolean.TRUE);
@@ -1473,7 +1475,8 @@ class AuthControllerTest {
         global.setAttribute("systemRole", "ADMIN");
         mvc.perform(get("/api/me/permissions").session(global))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.scope.global_admin").value(true));
+                .andExpect(jsonPath("$.scope.global_admin").value(true))
+                .andExpect(jsonPath("$.scope.global_viewer").value(true));
 
         MockHttpSession audit = new MockHttpSession();
         audit.setAttribute("authenticated", Boolean.TRUE);
@@ -1484,7 +1487,8 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.scope.monitoring_all").value(true))
                 .andExpect(jsonPath("$.scope.noc_operator").value(false))
                 .andExpect(jsonPath("$.scope.noc_console").value(true))
-                .andExpect(jsonPath("$.scope.global_admin").value(false));   // AUDIT global GÖRÜNTÜLEYİCİ, yönetici değil
+                .andExpect(jsonPath("$.scope.global_admin").value(false))   // AUDIT global GÖRÜNTÜLEYİCİ, yönetici değil
+                .andExpect(jsonPath("$.scope.global_viewer").value(true));   // 2026-12-24: Etkin erişim sekmesi bunu okur
     }
 
     // ── Hata avı 2026-10-22 (PKG-1) ──────────────────────────────────────────────────────────────────────────

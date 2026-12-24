@@ -1357,9 +1357,9 @@ groups:
 
 ## Kendi kendini izleme
 
-2026-10-11'den beri uygulama dakikada bir, kümede tek pod'da (`scheduler_lock` `watchdog`) kendi işleyişini 9 kontrolle
+2026-10-11'den beri uygulama dakikada bir, kümede tek pod'da (`scheduler_lock` `watchdog`) kendi işleyişini 10 kontrolle
 (aşağıdaki tablo — `WatchdogCheck` sırası; anahtarlar `sweep_leader`, `monitor_sweep`, `cert_sweep`, `notifications`,
-`push_outbox`, `database`, `clock_skew`, `check_queue`, `db_capacity`) ölçer ve iki
+`push_outbox`, `database`, `clock_skew`, `check_queue`, `db_capacity`, `cleanup`) ölçer ve iki
 ardışık ölçümde doğrulanan sorunu / düzelmeyi bildirir (e-posta: Ayarlar → Genel → Kendi kendini izleme alıcıları, boşsa
 sistem yöneticisi adresi; isteğe bağlı webhook ve doğrudan push). Ekran: Sistem Sağlığı → Kendi kendini izleme. Dış izleyici:
 `GET /api/public/health/watchdog` (oturumsuz; UP/DEGRADED 200, kritik sorun ya da 5 dk'dan eski değerlendirme 503).
@@ -1375,6 +1375,7 @@ sistem yöneticisi adresi; isteğe bağlı webhook ve doğrudan push). Ekran: Si
 | Saat uyumu (`clock_skew`, 2026-10-23) | Canlı pod'ların saatleri ARASINDAKİ fark (en ileri − en geri) > 5 sn (uyarı) / > 30 sn (ciddi); veritabanı saatinin farkı yalnız bilgidir | Düğümün NTP / chrony durumu (ön koşul P2); `system_metric_samples.clock_skew_ms` |
 | Dağıtık kontrol kuyruğu (`check_queue`, 2026-10-29) | Dağıtık kontrol anahtarı AÇIKKEN: en eski bekleyen iş ya da en eski değerlendirilmemiş sonuç 120 sn'den eski, ya da kirası dolmuş sahiplenme var. Anahtar kapalıyken "uygulanmaz" (sorgu yok) | Sistem Sağlığı → Küme kartı → "Dağıtık kontroller" (işçiler, kuyruk); gerekirse ana anahtarı kapatın — [Dağıtık kontroller](#dağıtık-kontroller-çok-pod-sürüm-3-3) |
 | Veritabanı doluluğu (`db_capacity`, 2026-11-13) | Kapasite (`site.monitor.db.capacity-gb` / `DB_CAPACITY_GB`) tanımlıyken kullanım ≥ %85 ya da tahmin ≤ 30 gün (en az 7 günlük görüntüyle); ≥ %95 ya da ≤ 7 gün yüksek önem. Kapasite 0 (varsayılan) ya da veritabanı PostgreSQL değilse "uygulanmaz" | [DB dolması](#db-dolması), Sistem Sağlığı → Veritabanı büyümesi |
+| Gece temizliği (`cleanup`, 2026-12-24) | Son gerçek (dry-run olmayan) saklama çalışmasında başarısız politika var ya da son çalışma 36 saatten eski (Sistem Sağlığı "Gece temizliği" kartının kuralı). Legal hold açıkken ya da temizlik hiç çalışmamışken "uygulanmaz"; çalışma kaydı okunamazsa "ölçülemedi" | Ayarlar → Veri Saklama → Son çalışmalar (başarısız politikalar), `nightly-cleanup` günlük satırları |
 
 Bildirimler `notification_logs`'ta tetik `WATCHDOG` (test `WATCHDOG_TEST`). Hiçbir kanaldan gidemeyen bildirim 15 dk'da
 bir yeniden denenir; sistem bakımı "bildirimler sussun" açıkken gönderilmez (iz `SKIPPED: sistem bakımı`). Veritabanı

@@ -126,7 +126,7 @@ export default function StormDetailModal({ stormId, onClose }) {
         <div className="flex flex-col gap-4" data-slot="sf-detail">
           {/* Anlık görüntü */}
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Fact label={t('sf.history.col.team')}>{s.team_id != null ? <TeamBadge teamId={s.team_id} teamName={s.team_name} size={12} static /> : <Badge variant="outline">{t('sf.legacy')}</Badge>}</Fact>
+            <Fact label={t('sf.history.col.team')}>{s.team_id != null ? <TeamBadge teamId={s.team_id} teamName={s.team_name} size={12} static wrap /> : <Badge variant="outline">{t('sf.legacy')}</Badge>}</Fact>
             <Fact label={t('sf.storm.since')}>{formatIncidentTime(s.created_at, locale)}</Fact>
             <Fact label={t('sf.storm.duration')}>{s.duration_ms != null ? formatDuration(s.duration_ms, t) : '—'}</Fact>
             <Fact label={t('sf.storm.resolvedAt')}>{s.resolved_at ? formatIncidentTime(s.resolved_at, locale) : t('sf.reason.OPEN')}</Fact>

@@ -24,14 +24,14 @@ const RUBRIC_GRADES = ['F', 'D', 'C', 'B', 'A', 'A+']
  * Sertifika penceresi → Sağlık sekmesi → "TLS yapılandırma notu" bölümü (2026-10-10).
  *
  * <p>Notu ve TÜM nedenleri (sunucunun parametreleriyle: anahtar boyu, takım adı, HSTS günü) "neden + ne yapmalı" diye
- * açıklar; protokol desteğini (TLS 1.0–1.3), OCSP zımbalamayı, zayıf takım kabulünü, sunucunun seçtiği takımı, HSTS'i ve
+ * açıklar; protokol desteğini (TLS 1.0–1.3), OCSP stapling'i, zayıf takım kabulünü, sunucunun seçtiği takımı, HSTS'i ve
  * not geçmişini gösterir. Not SUNUCUDA hesaplanır (`/certificates/{domain}/tls-grade`); burada kural yazılmaz.
  *
  * <p>"TLS profilini yeniden tara" yalnız sunucu `can_rescan` derse çizilir (tanılama izni + takım kapsamı); tarama uç
  * başına en çok ~30 sn sürer, sunucu dakikalık sınır uygular (429 iletisi toast'ta). Saatlik "Şimdi kontrol et" bu
  * taramayı yapmaz.
  *
- * <p>Sunucu `tls_versions` gönderince (2026-12-24) protokol satırları, OCSP zımbalama, zayıf takım, son bağlantı, son
+ * <p>Sunucu `tls_versions` gönderince (2026-12-24) protokol satırları, OCSP stapling, zayıf takım, son bağlantı, son
  * tarama künyesi ve yeniden tarama düğmesi BURADA ÇİZİLMEZ — hepsi alttaki "Desteklenen TLS sürümleri" bölümünde (tek
  * "Yeniden ölç" düğmesi, tekrar yok); burada nedenler, tercih edilen takım, HSTS, profil hatası / vekil notu ve geçmiş
  * kalır. Alan gelmezse (eski sunucu) eski görünüm aynen çizilir.
@@ -99,7 +99,7 @@ export default function TlsGradeSection({ domain, reloadKey = 0 }) {
   const drop = data.drop && isGrade(data.drop.from) ? data.drop : null
   const TileIcon = !graded ? ShieldQuestion : gradeRank(grade) >= gradeRank('A') ? ShieldCheck : ShieldAlert
   const decisiveTitles = reasons.filter((r) => decisive.has(r.code)).map((r) => t(`tlsg.reason.${r.code}.title`))
-  // Sürüm bölümü (alt) protokol / zımbalama / zayıf takım / son bağlantı / son tarama satırlarını ve TEK yeniden tarama
+  // Sürüm bölümü (alt) protokol / stapling / zayıf takım / son bağlantı / son tarama satırlarını ve TEK yeniden tarama
   // düğmesini taşır; alan yoksa (eski sunucu) bu bölüm eskisi gibi hepsini çizer.
   const versionsShown = !!data.tls_versions && typeof data.tls_versions === 'object' && !Array.isArray(data.tls_versions)
 
@@ -318,7 +318,7 @@ export default function TlsGradeSection({ domain, reloadKey = 0 }) {
 
 /**
  * Sürüm bölümü görünürken TLS profili alanında YALNIZ orada olmayanlar: tercih edilen takım, HSTS, profil hatası, vekil
- * notu. Protokoller / zımbalama / zayıf takım / son bağlantı / son tarama alttaki bölümde (tekrar yok).
+ * notu. Protokoller / stapling / zayıf takım / son bağlantı / son tarama alttaki bölümde (tekrar yok).
  */
 function ProfileExtras({ t, data, profile }) {
   const error = profile?.error && profile.status !== 'OK' ? profile.error : null

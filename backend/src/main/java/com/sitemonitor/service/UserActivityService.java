@@ -92,11 +92,22 @@ public class UserActivityService {
         // A5 D-2 (2026-09-29): pencere = günlük serinin İLK kovasının başlangıcı (İstanbul takvim günü) — kayan "şimdi − 7 gün"
         // ile kova toplamı ≠ özet toplamı oluyordu (ilk kovadan önceki saatler özete giriyor, seriden düşüyordu).
         String since7d = tsOf(bucketStarts(Gran.DAY).get(0));
-        List<AuditLog> window = auditLogRepo.findLoginEventsSince(LOGIN_TYPES, since7d);
+        // 2026-12-24 perf: 7 günlük pencere ve 4 haftalık ısı haritaları ayrı ayrı TAM varlık okuyordu (aynı satırlar iki
+        // kez, detail TEXT dahil). Artık en eski sınırdan TEK dar okuma; pencere Java'da aynı kuralla (eventTime >= sınır)
+        // süzülür. Isı haritası penceresi (bu haftanın Pazartesi'si − 3 hafta) her zaman 7 günden eskidir.
+        String sinceHeat = heatmapSince();
+        String readSince = sinceHeat.compareTo(since7d) < 0 ? sinceHeat : since7d;
+        List<AuditLog> rows = loginRowsSince(readSince);
+        List<AuditLog> window = new ArrayList<>();
+        for (AuditLog a : rows) {
+            String t = a.getEventTime();
+            if (t != null && t.compareTo(since7d) >= 0) window.add(a);
+        }
         Map<Long, String> teamNames = teamNameMap();
-        Map<String, AppUser> usersByName = usersByName();   // username → AppUser (ad/soyad/resim drill-down için)
+        List<AppUser> allUsers = activityUsers();
+        Map<String, AppUser> usersByName = byName(allUsers);   // username → AppUser (ad/soyad/resim drill-down için)
 
-        List<Map<String, Object>> activeUsers = buildActiveUsers(teamNames);
+        List<Map<String, Object>> activeUsers = buildActiveUsers(allUsers, teamNames);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("summary",      buildSummary(window, activeUsers.size(), usersByName));
@@ -107,7 +118,7 @@ public class UserActivityService {
         out.put("top_sources",  buildTopSources(window));
         out.put("anomalies",    buildAnomalies(window, usersByName, teamNames));
         out.put("role_team",    buildRoleTeam(window, teamNames, usersByName));
-        out.put("heatmaps",     buildWeeklyHeatmaps());   // bu hafta + 1 önceki + 2 önceki (her biri from/to'lu)
+        out.put("heatmaps",     buildWeeklyHeatmaps(rows));   // bu hafta + 3 önceki (her biri from/to'lu)
         out.put("details",      buildKpiDetails(window, usersByName, teamNames)); // KPI drill-down listeleri
         out.put("usage",        buildUsage(usersByName, teamNames));   // #1: sayfa kullanımı (7 gün)
         out.put("generated_at", ISO.format(Instant.now()));
@@ -382,18 +393,32 @@ public class UserActivityService {
     }
 
     // ── Aktif kullanıcılar ───────────────────────────────────────────────────────
-    private List<Map<String, Object>> buildActiveUsers(Map<Long, String> teamNames) {
+    private List<Map<String, Object>> buildActiveUsers(List<AppUser> allUsers, Map<Long, String> teamNames) {
         List<Map<String, Object>> rows = new ArrayList<>();
         Instant now = Instant.now();
-        for (AppUser u : userRepo.findAllWithActiveSession()) {
+        // 2026-12-24 perf: aktif kullanıcılar ayrıca tam varlık (fotoğraf dahil) okunmaz — zaten yüklü dar satırlardan,
+        // eski sorgunun kuralıyla (oturum kimliği var ve TERMINATED işareti değil) ve aynı sırayla (kullanıcı adı).
+        List<AppUser> live = new ArrayList<>();
+        for (AppUser u : allUsers) {
+            String sid = u.getActiveSessionId();
+            if (sid == null || sid.startsWith(UserService.SESSION_TERMINATED_PREFIX)) continue;
             // Yalnız CANLI oturumlar: son ping tazelik penceresinde olmalı. Logout'suz kapatılan/ölen
             // oturumlar (ping durmuş) sayımdan ve listeden otomatik düşer.
             if (!userService.hasLiveSession(u)) continue;
+            live.add(u);
+        }
+        // Ad sırası (inceleme 2026-12-24): eski sorgu veritabanı harmanlamasıyla sıralıyordu — büyük / küçük harf
+        // ayrımı yapılmaz, eşitlikte doğal sıra (karar verici sabit kalsın).
+        live.sort(Comparator.comparing(AppUser::getUsername, Comparator.nullsLast(
+                String.CASE_INSENSITIVE_ORDER.thenComparing(Comparator.naturalOrder()))));
+        Map<String, AuditLog> sessionLogins = sessionLoginRows(live);
+        for (AppUser u : live) {
             // Oturuma ait audit satırı → login zamanı + IP/konum/tarayıcı. Fallback: son başarılı LOGIN.
-            // Önce oturumun LOGIN satırı (süre = login'den beri); yoksa oturumun herhangi bir satırı; o da yoksa son LOGIN.
-            AuditLog ev = auditLogRepo
-                    .findTopByActorAndSessionIdAndEventTypeOrderByEventTimeDesc(u.getUsername(), u.getActiveSessionId(), "LOGIN")
-                    .or(() -> auditLogRepo.findTopByActorAndSessionIdOrderByEventTimeDesc(u.getUsername(), u.getActiveSessionId()))
+            // Önce oturumun LOGIN satırı (süre = login'den beri; hepsi tek toplu sorguda); yoksa oturumun herhangi bir
+            // satırı; o da yoksa son LOGIN (yalnız eşleşmeyenler için kişi başı sorgu).
+            AuditLog found = sessionLogins.get(sessionKey(u.getUsername(), u.getActiveSessionId()));
+            AuditLog ev = found != null ? found : auditLogRepo
+                    .findTopByActorAndSessionIdOrderByEventTimeDesc(u.getUsername(), u.getActiveSessionId())
                     .orElseGet(() -> auditLogRepo
                             .findTopByActorAndEventTypeAndOutcomeOrderByEventTimeDesc(
                                     u.getUsername(), "LOGIN", "SUCCESS")
@@ -804,6 +829,20 @@ public class UserActivityService {
      *  eşleştiği için her iki yazım da giriş yapabilir → eşleştirmeyi de case-insensitive yapmalıyız,
      *  aksi halde küçük-harf login eden kullanıcının resmi/adı top-user & rol/takım listesinde çıkmaz. */
     private Map<String, AppUser> usersByName() {
+        return byName(activityUsers());
+    }
+
+    /** Geçici kullanıcı listesi → küçük harf ad anahtarlı harita (eşleştirme case-insensitive). */
+    private static Map<String, AppUser> byName(List<AppUser> users) {
+        Map<String, AppUser> m = new HashMap<>();
+        for (AppUser u : users) {
+            if (u.getUsername() != null) m.put(lc(u.getUsername()), u);
+        }
+        return m;
+    }
+
+    /** Bütün kullanıcılar, dar satırdan kurulan geçici nesneler olarak (aktif kullanıcı listesi de bundan süzülür). */
+    private List<AppUser> activityUsers() {
         // 2026-11-17 perf: Sistem Sağlığı bu ucu 30 sn'de bir yoklar — findAll() her kullanıcının AD fotoğrafını (base64 TEXT)
         // yüklüyordu. Dar satırdan KAYDEDİLMEYEN geçici kullanıcı nesneleri kurulur (yalnız bu servisin okuduğu alanlar;
         // kapı UserActivityProjectionGateTest), ek takımlar tek sorguyla. Fotoğrafın kendisi değil VAR MI bayrağı taşınır.
@@ -813,12 +852,106 @@ public class UserActivityService {
                 extraTeams.computeIfAbsent(id.longValue(), k -> new HashSet<>()).add(t.longValue());
             }
         }
-        Map<String, AppUser> m = new HashMap<>();
+        List<AppUser> out = new ArrayList<>();
         for (Object[] r : userRepo.findActivityRows()) {
             AppUser u = activityUser(r, extraTeams);
-            if (u != null && u.getUsername() != null) m.put(lc(u.getUsername()), u);
+            if (u != null && u.getUsername() != null) out.add(u);
         }
-        return m;
+        return out;
+    }
+
+    /** {@code AuditLogRepository#findLoginRowsSince} sütun sayısı — sorgu ile aynı sıra. */
+    static final int LOGIN_ROW_COLUMNS = 15;
+
+    /** Login satırları dar sütunlarla (tam varlık değil) — özetin okuduğu alanlarla doldurulmuş geçici nesneler. */
+    private List<AuditLog> loginRowsSince(String since) {
+        List<AuditLog> out = new ArrayList<>();
+        for (Object[] r : auditLogRepo.findLoginRowsSince(LOGIN_TYPES, since)) {
+            AuditLog a = loginRow(r);
+            if (a != null) out.add(a);
+        }
+        return out;
+    }
+
+    /** Dar login satırı → geçici (kaydedilmeyen) denetim nesnesi. Kapı: UserActivityLoginRowGateTest. */
+    static AuditLog loginRow(Object[] r) {
+        if (r == null || r.length < LOGIN_ROW_COLUMNS) return null;
+        AuditLog a = new AuditLog();
+        a.setId(r[0] instanceof Number n ? n.longValue() : null);
+        a.setEventTime((String) r[1]);
+        a.setEventType((String) r[2]);
+        a.setActor((String) r[3]);
+        a.setActorTeamId(r[4] instanceof Number n ? n.longValue() : null);
+        a.setActorRole((String) r[5]);
+        a.setIpAddress((String) r[6]);
+        a.setIpCountry((String) r[7]);
+        a.setIpCity((String) r[8]);
+        a.setIpOrg((String) r[9]);
+        a.setIpReverseHost((String) r[10]);
+        a.setUserAgent((String) r[11]);
+        a.setOutcome((String) r[12]);
+        a.setFailureReason((String) r[13]);
+        a.setAnomalyFlags((String) r[14]);
+        return a;
+    }
+
+    /** {@code findSessionLoginRows} parça boyutu (aktör ve oturum listeleri IN içinde). */
+    static final int SESSION_LOGIN_CHUNK = 500;
+
+    /** (aktör, oturum) → o oturumun en yeni LOGIN satırı; aktif kullanıcılar için TEK (parça başına bir) sorgu. */
+    private Map<String, AuditLog> sessionLoginRows(List<AppUser> live) {
+        Map<String, AuditLog> out = new HashMap<>();
+        for (int i = 0; i < live.size(); i += SESSION_LOGIN_CHUNK) {
+            List<AppUser> part = live.subList(i, Math.min(live.size(), i + SESSION_LOGIN_CHUNK));
+            Set<String> actors = new LinkedHashSet<>();
+            Set<String> sids = new LinkedHashSet<>();
+            for (AppUser u : part) {
+                if (u.getUsername() != null && u.getActiveSessionId() != null) {
+                    actors.add(u.getUsername());
+                    sids.add(u.getActiveSessionId());
+                }
+            }
+            if (actors.isEmpty()) continue;
+            for (Object[] r : auditLogRepo.findSessionLoginRows(actors, sids)) {
+                AuditLog a = sessionLoginRow(r);
+                if (a == null) continue;
+                String key = sessionKey(a.getActor(), a.getSessionId());
+                out.merge(key, a, (x, y) -> newer(y, x) ? y : x);
+            }
+        }
+        return out;
+    }
+
+    /** {@code findSessionLoginRows} satırı: [0 actor, 1 sessionId, 2 eventTime, 3 id, 4 ip, 5 ülke, 6 şehir, 7 org, 8 UA]. */
+    static AuditLog sessionLoginRow(Object[] r) {
+        if (r == null || r.length < 9 || r[0] == null || r[1] == null) return null;
+        AuditLog a = new AuditLog();
+        a.setActor((String) r[0]);
+        a.setSessionId((String) r[1]);
+        a.setEventTime((String) r[2]);
+        a.setId(r[3] instanceof Number n ? n.longValue() : null);
+        a.setEventType("LOGIN");
+        a.setIpAddress((String) r[4]);
+        a.setIpCountry((String) r[5]);
+        a.setIpCity((String) r[6]);
+        a.setIpOrg((String) r[7]);
+        a.setUserAgent((String) r[8]);
+        return a;
+    }
+
+    /** a, b'den daha yeni mi (eventTime, eşitlikte büyük id). */
+    private static boolean newer(AuditLog a, AuditLog b) {
+        String ta = a.getEventTime() == null ? "" : a.getEventTime();
+        String tb = b.getEventTime() == null ? "" : b.getEventTime();
+        int c = ta.compareTo(tb);
+        if (c != 0) return c > 0;
+        long ia = a.getId() == null ? Long.MIN_VALUE : a.getId();
+        long ib = b.getId() == null ? Long.MIN_VALUE : b.getId();
+        return ia > ib;
+    }
+
+    private static String sessionKey(String actor, String sessionId) {
+        return actor + '\u0000' + sessionId;
     }
 
     /** {@code findActivityRows} satırı: [0 id … 28 activeSessionId, 29 hasPhoto] — sorgu ile aynı sıra. */
@@ -901,14 +1034,22 @@ public class UserActivityService {
     // ── Peak ısı haritaları: bu hafta + 1 önceki + 2 önceki (her biri from/to + matrix/max/cells) ──
     // Pencereler YEREL gün sınırına hizalı (her biri 7 ayrı gün) — rolling olsa sınır günü aynı
     // hafta-gününü iki kez sayardı. week0 = bugün + önceki 6 gün; week1/2 = ondan önceki 7'şer gün.
-    private List<Map<String, Object>> buildWeeklyHeatmaps() {
+    /** Isı haritalarının en eski sınırı: bu haftanın Pazartesi'si (İstanbul) − 3 hafta. */
+    private static String heatmapSince() {
+        return ISO.format(mondayThisWeek().minusWeeks(3).toInstant());
+    }
+
+    /** ISO hafta: Pazartesi başlangıç → bu haftanın Pazartesi'si 00:00 İstanbul (bugün dahil geriye en yakın Pzt). */
+    private static ZonedDateTime mondayThisWeek() {
         ZonedDateTime todayStart = ZonedDateTime.now(ZONE).toLocalDate().atStartOfDay(ZONE);
-        // ISO hafta: Pazartesi başlangıç → bu haftanın Pazartesi'si (bugün dahil geriye en yakın Pzt).
-        ZonedDateTime mondayThisWeek = todayStart.with(
-                java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
+        return todayStart.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
+    }
+
+    /** @param all en az {@link #heatmapSince()}'tan beri login satırları (getOverview'un tek okuması). */
+    private List<Map<String, Object>> buildWeeklyHeatmaps(List<AuditLog> all) {
+        ZonedDateTime todayStart = ZonedDateTime.now(ZONE).toLocalDate().atStartOfDay(ZONE);
+        ZonedDateTime mondayThisWeek = mondayThisWeek();
         int todayDow = todayStart.getDayOfWeek().getValue() - 1;   // bugünün hafta-günü 0(Pzt)..6(Paz)
-        String sinceK = ISO.format(mondayThisWeek.minusWeeks(3).toInstant());
-        List<AuditLog> all = auditLogRepo.findLoginEventsSince(LOGIN_TYPES, sinceK);
         List<Map<String, Object>> out = new ArrayList<>(4);
         for (int w = 0; w < 4; w++) {   // bu hafta + 3 önceki = 4 hafta
             ZonedDateTime fromZ = mondayThisWeek.minusWeeks(w);    // o haftanın Pazartesi 00:00
