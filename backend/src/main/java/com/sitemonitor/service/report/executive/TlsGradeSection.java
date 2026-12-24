@@ -409,7 +409,7 @@ public class TlsGradeSection implements ExecutiveSummarySection {
                 + "hesaplanmaz. Düşüşler not değişim günlüğünden okunur; ilk tarama ya da eksik profil kaynaklı bilgi "
                 + "değişimleri düşüş sayılmaz. Günlük, sertifika kontrol serisiyle aynı süre saklanır (varsayılan 180 gün).");
         if (cov != null && endpoints > 0 && probed == 0) {
-            b.note("NO_PROFILES", "TLS profilleri henüz taranmadı: protokol sürümleri ve OCSP zımbalama bilinmediği için notlar "
+            b.note("NO_PROFILES", "TLS profilleri henüz taranmadı: protokol sürümleri ve OCSP stapling desteği bilinmediği için notlar "
                     + "en çok A olabilir. Günlük tarama ilerledikçe dağılım netleşir.");
         }
         if (dw == null) {

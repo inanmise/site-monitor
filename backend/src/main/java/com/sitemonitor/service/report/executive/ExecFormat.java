@@ -82,7 +82,7 @@ public final class ExecFormat {
             java.util.Map.entry("tls_reason.HSTS_MISSING", "HSTS yok"),
             java.util.Map.entry("tls_reason.HSTS_SHORT", "HSTS süresi kısa"),
             java.util.Map.entry("tls_reason.HSTS_NOT_CHECKED", "HSTS denetlenmedi"),
-            java.util.Map.entry("tls_reason.OCSP_STAPLING_MISSING", "OCSP zımbalama yok"),
+            java.util.Map.entry("tls_reason.OCSP_STAPLING_MISSING", "OCSP stapling kapalı"),
             java.util.Map.entry("tls_reason.PROFILE_PENDING", "TLS profili henüz taranmadı"),
             java.util.Map.entry("tls_reason.PROFILE_FAILED", "TLS profili taranamadı"),
             java.util.Map.entry("tls_reason.PROFILE_PARTIAL", "TLS profili eksik"),
