@@ -405,9 +405,23 @@ public class EscalationService {
 
     // Inter-domain catch-up pacing now comes from the DB-backed SMTP settings
     // (admin Settings → SMTP → Gelişmiş), falling back to the env default.
-    private long interDomainDelayMs() {
+    long interDomainDelayMs() {
         Integer v = smtpSettings.getOrDefaults().getInterDomainDelayMs();
-        return v != null ? v.longValue() : 3000L;
+        return clampInterDomainDelay(v);
+    }
+
+    /** Başlangıç telafisindeki iki gönderim arası beklemenin üst sınırı (1 dk). */
+    static final long MAX_INTER_DOMAIN_DELAY_MS = 60_000L;
+
+    /**
+     * Kayıtlı alan-adları-arası bekleme → güvenli değer. Ayarlar ekranı alanı doğrulamaz: negatif değer
+     * {@code Thread.sleep}'te {@link IllegalArgumentException} atıp telafi döngüsünü İLK gönderimden sonra kesiyordu
+     * (kalan kaçırılmış bildirimler hiç gitmiyordu); çok büyük değer telafiyi günlerce bekletiyordu.
+     * Boş → 3 sn, negatif → 0, üst sınır {@link #MAX_INTER_DOMAIN_DELAY_MS}.
+     */
+    static long clampInterDomainDelay(Integer v) {
+        if (v == null) return 3000L;
+        return Math.max(0L, Math.min(v.longValue(), MAX_INTER_DOMAIN_DELAY_MS));
     }
 
     private static final DateTimeFormatter ISO =
