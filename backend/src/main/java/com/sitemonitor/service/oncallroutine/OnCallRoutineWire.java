@@ -80,6 +80,12 @@ public final class OnCallRoutineWire {
         m.put("removed", i.removed());
         m.put("snapshot_differs", i.snapshotDiffers());
         m.put("version", r == null ? 0 : r.version());
+        // N-A (2026-12-24): yalnız varsa — koşulsuz, tek seferlik olmayan görevin biçimi eskisiyle birebir
+        if (i.condition() != null) {
+            m.put("condition", i.condition());
+            if (i.conditionState() != null) m.put("condition_state", i.conditionState());
+        }
+        if (i.onceDate() != null) m.put("once_date", i.onceDate());
         putQuality(m, i, me, imagesByItem);
         return m;
     }

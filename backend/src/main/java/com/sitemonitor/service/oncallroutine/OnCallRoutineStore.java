@@ -568,12 +568,26 @@ public class OnCallRoutineStore {
                          Integer doneCount, Integer skippedCount, Integer pendingCount, Integer problemsOpened,
                          Long completedById, String completedByName, String completedAt, boolean completedLate,
                          int completionSeq, int notifiedSeq, String note, int noteVersion, String noteByName, String noteAt,
-                         Integer templateVersion, String closedAt, int version) { }
+                         Integer templateVersion, String closedAt, int version, String conditionsJson) {
+
+        /** Koşul anlık görüntüsüz biçim (2026-12-24 N-A öncesi). */
+        public DayRow(Long id, Long teamId, String day, String weekKey, String handoverKey, String status,
+                      Long responsibleUserId, String responsibleName, String responsibleSource, Integer requiredCount,
+                      Integer doneCount, Integer skippedCount, Integer pendingCount, Integer problemsOpened,
+                      Long completedById, String completedByName, String completedAt, boolean completedLate,
+                      int completionSeq, int notifiedSeq, String note, int noteVersion, String noteByName, String noteAt,
+                      Integer templateVersion, String closedAt, int version) {
+            this(id, teamId, day, weekKey, handoverKey, status, responsibleUserId, responsibleName, responsibleSource,
+                    requiredCount, doneCount, skippedCount, pendingCount, problemsOpened, completedById, completedByName,
+                    completedAt, completedLate, completionSeq, notifiedSeq, note, noteVersion, noteByName, noteAt,
+                    templateVersion, closedAt, version, null);
+        }
+    }
 
     private static final String DAY_COLS = "id, team_id, routine_day, week_key, handover_key, status, responsible_user_id, "
             + "responsible_name, responsible_source, required_count, done_count, skipped_count, pending_count, problems_opened, "
             + "completed_by_id, completed_by_name, completed_at, completed_late, completion_seq, notified_seq, note, note_version, "
-            + "note_by_name, note_at, template_version, closed_at, version";
+            + "note_by_name, note_at, template_version, closed_at, version, conditions_json";
 
     private static final RowMapper<DayRow> DAY = (rs, n) -> new DayRow(lng(rs, "id"), lng(rs, "team_id"),
             rs.getString("routine_day"), rs.getString("week_key"), rs.getString("handover_key"), rs.getString("status"),
@@ -583,7 +597,21 @@ public class OnCallRoutineStore {
             rs.getString("completed_by_name"), rs.getString("completed_at"), rs.getBoolean("completed_late"),
             num(rs, "completion_seq"), num(rs, "notified_seq"), rs.getString("note"), num(rs, "note_version"),
             rs.getString("note_by_name"), rs.getString("note_at"), intOrNull(rs, "template_version"),
-            rs.getString("closed_at"), num(rs, "version"));
+            rs.getString("closed_at"), num(rs, "version"), rs.getString("conditions_json"));
+
+    /**
+     * Günün koşul anlık görüntüsü (2026-12-24, N-A): {@code conditions_json} okunan değerden değişmediyse yazılır (iki yazar
+     * birbirinin kararını ezmez; kaybeden çağıran yeniden okur). Sürüm / güncelleme zamanı ARTMAZ — gün içeriği değil, girdinin
+     * kaydı. 0 = başkası değiştirdi.
+     */
+    public int updateDayConditions(Long teamId, String day, String expectedJson, String json) {
+        if (expectedJson == null) {
+            return jdbc.update("UPDATE oncall_routine_days SET conditions_json = ? WHERE team_id = ? AND routine_day = ? "
+                    + "AND conditions_json IS NULL", json, teamId, day);
+        }
+        return jdbc.update("UPDATE oncall_routine_days SET conditions_json = ? WHERE team_id = ? AND routine_day = ? "
+                + "AND conditions_json = ?", json, teamId, day, expectedJson);
+    }
 
     public DayRow day(Long teamId, String day) {
         List<DayRow> l = jdbc.query("SELECT " + DAY_COLS + " FROM oncall_routine_days WHERE team_id = ? AND routine_day = ?",
@@ -790,6 +818,15 @@ public class OnCallRoutineStore {
                 templateVersion, ts(now), ts(now), OnCallRoutineQuality.json(i.quality()));
     }
 
+    /**
+     * Koşullu görev satırının zorunluluğunu günün kesin koşul kararına çeker (2026-12-24, N-A; yalnız kapanışta): koşul
+     * okunamadığı anda maddeleşen satır zorunsuz yazılmıştı, kapanışta koşul tuttuysa zorunlu olur (ya da tersi). Sürüm artmaz.
+     */
+    public int setItemRequired(Long teamId, String kind, String key, String taskId, boolean required) {
+        return jdbc.update("UPDATE oncall_routine_items SET required = ? WHERE team_id = ? AND period_kind = ? AND period_key = ? "
+                + "AND task_id = ? AND required <> ?", required, teamId, kind, key, taskId, required);
+    }
+
     public OnCallRoutinePlan.Row lockItem(Long teamId, String kind, String key, String taskId) {
         List<OnCallRoutinePlan.Row> l = lockStep(() -> jdbc.query("SELECT " + ITEM_COLS + " FROM oncall_routine_items WHERE team_id = ? "
                 + "AND task_id = ? AND period_kind = ? AND period_key = ? FOR UPDATE", ITEM, teamId, taskId, kind, key));
@@ -862,6 +899,27 @@ public class OnCallRoutineStore {
      * olduğu günler, 2026-12-02) PENDING kalır. Liste dönem günleriyle sınırlı (≤ 31).
      */
     public int missPending(Long teamId, String kind, String key, String at, Collection<String> exceptDueDays) {
+        return missPending(teamId, kind, key, at, exceptDueDays, List.of());
+    }
+
+    /**
+     * {@link #missPending} + koşulu okunamayan görevler (2026-12-24, N-A) dışarıda: o görevlerin bekleyen satırları KAÇIRILMIŞ
+     * sayılmaz, bekler kalır.
+     */
+    public int missPending(Long teamId, String kind, String key, String at, Collection<String> exceptDueDays,
+                           Collection<String> exceptTaskIds) {
+        if (exceptTaskIds != null && !exceptTaskIds.isEmpty()) {
+            List<Object> args = new ArrayList<>(List.of(at, teamId, kind, key));
+            StringBuilder sql = new StringBuilder("UPDATE oncall_routine_items SET state = 'MISSED', version = version + 1, "
+                    + "updated_at = ? WHERE team_id = ? AND period_kind = ? AND period_key = ? AND state = 'PENDING'");
+            if (exceptDueDays != null && !exceptDueDays.isEmpty()) {
+                sql.append(" AND due_day NOT IN (").append(marks(exceptDueDays.size())).append(')');
+                args.addAll(exceptDueDays);
+            }
+            sql.append(" AND task_id NOT IN (").append(marks(exceptTaskIds.size())).append(')');
+            args.addAll(exceptTaskIds);
+            return jdbc.update(sql.toString(), args.toArray());
+        }
         if (exceptDueDays == null || exceptDueDays.isEmpty()) {
             return jdbc.update("UPDATE oncall_routine_items SET state = 'MISSED', version = version + 1, updated_at = ? "
                     + "WHERE team_id = ? AND period_kind = ? AND period_key = ? AND state = 'PENDING'", at, teamId, kind, key);

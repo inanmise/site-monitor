@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CheckCheck, RotateCcw, History, ChevronsDownUp, ChevronsUpDown, CalendarX2, CircleSlash, PauseCircle, Lock, ListTodo, Trash2,
-  TriangleAlert, Info, RefreshCw, CircleDashed, Flag, ArrowLeft,
+  TriangleAlert, Info, RefreshCw, CircleDashed, Flag, ArrowLeft, CalendarPlus,
 } from 'lucide-react'
 import { Button } from '@/components/shadcn/button'
 import { Switch } from '@/components/shadcn/switch'
@@ -58,6 +58,7 @@ import ResponsibleCard from './ResponsibleCard.jsx'
 import HandoverPanel from './HandoverPanel.jsx'
 import HandoverNote, { DayNote } from './HandoverNote.jsx'
 import CompleteDayDialog from './CompleteDayDialog.jsx'
+import TodayTaskDialog from './TodayTaskDialog.jsx'
 import ProblemsPanel from './ProblemsPanel.jsx'
 import { CaptureStopNotice, useCaptureScope } from '../techerror/capture/CaptureParts.jsx'
 import { RoutineImageFillProvider } from './RoutineImageFill.jsx'
@@ -130,6 +131,7 @@ export default function DayView({
   const [bulkBusy, setBulkBusy] = useState(null)
   const [eventsFor, setEventsFor] = useState(null)
   const [notesOpen, setNotesOpen] = useState(false)
+  const [todayTaskOpen, setTodayTaskOpen] = useState(false)
   const [calOpen, setCalOpen] = useState(false)
   // "Yalnız bekleyenler" açıkken az önce işaretlenen satır kaybolmaz (odak, geri alma ve ritim bozulmasın); süzgeç / gün /
   // takım değişince sıfırlanır — kapsam anahtarıyla, etkisiz (render sırasında) türetilir
@@ -468,6 +470,9 @@ export default function DayView({
     onDateChange?.(n === sh.today ? null : n)
   })
   const completed = isCompletedStatus(sheet?.day?.status)
+  // N-A: "Yalnız bugün için görev ekle" — şablonu düzenleyebilen, bugün, iş günü, tamamlanmamış ve silinmemiş rutinde
+  const canAddToday = !!sheet?.can_edit_template && !!sheet?.today && sheet?.date === sheet?.today && sheet?.workday !== false
+    && sheet?.recorded !== false && !sheet?.deleted && !completed
   const canDoComplete = canComplete(sheet)
   // Alt çubuğun tonu ilerleme kartıyla aynı kural (kısmen tamamlanan gün yeşil "Tamam" değil)
   const barState = progressState(sheet, progress)
@@ -670,6 +675,12 @@ export default function DayView({
                   {t('or.day.pendingOnly')}
                 </label>
                 <div className="flex flex-wrap items-center gap-1">
+                  {canAddToday && (
+                    <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 pointer-coarse:h-10" data-slot="or-today-task-open"
+                      onClick={() => setTodayTaskOpen(true)}>
+                      <CalendarPlus aria-hidden="true" />{t('or.todayTask.open')}
+                    </Button>
+                  )}
                   <Button type="button" variant="ghost" size="sm" className="h-8 gap-1.5 pointer-coarse:h-10" data-slot="or-day-history"
                     onClick={() => setEventsFor({ taskId: null, title: null })}>
                     <History aria-hidden="true" />{t('or.day.history')}
@@ -737,6 +748,10 @@ export default function DayView({
         </div>
       )}
 
+      {todayTaskOpen && (
+        <TodayTaskDialog open={todayTaskOpen} onClose={() => setTodayTaskOpen(false)} teamId={teamId} today={sheet.today}
+          onAdded={() => { load({ silent: true }); refreshRoutineBadge() }} />
+      )}
       {completeOpen && (
         <CompleteDayDialog open={completeOpen} onClose={() => setCompleteOpen(false)} teamId={teamId} sheet={sheet} progress={progress}
           onCompleted={onCompleted} onReload={() => load({ silent: true })} />

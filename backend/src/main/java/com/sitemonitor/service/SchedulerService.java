@@ -2238,6 +2238,7 @@ public class SchedulerService {
         patch("ALTER TABLE oncall_routine_teams ADD COLUMN deleted_ranges TEXT");
         // Nöbet rutini gün kapanışı işareti + borç kalan günler (2026-12-11): NULL = eski satır (son 8 gün taranır).
         patch("ALTER TABLE oncall_routine_teams ADD COLUMN day_closed_through VARCHAR(10)");
+        patch("ALTER TABLE oncall_routine_days ADD COLUMN conditions_json VARCHAR(500)");   // nöbet rutini koşul anlık görüntüsü (2026-12-24, N-A)
         patch("ALTER TABLE oncall_routine_teams ADD COLUMN day_close_owed VARCHAR(2000)");
         // Nöbet rutini dönem kapanışı borcu (inceleme 2026-12-11 #5): NULL = borç yok (eski satırlar).
         patch("ALTER TABLE oncall_routine_teams ADD COLUMN period_close_owed VARCHAR(2000)");

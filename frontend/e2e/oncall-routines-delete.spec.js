@@ -17,6 +17,7 @@ import { mockApi } from './support/monitorMocks.js'
 import { VIEWPORTS, checkLayout } from './support/layoutAudit.js'
 import { mockOncallRoutines, OR_TEAM_ID, OR_TEAM_NAME, OR_NOW, OR_SELIN } from './support/oncallRoutineMocks.js'
 import { purgeNameMatches } from '../src/components/oncallroutine/routinePurgeModel.js'
+import { GUIDE_SECTIONS } from '../src/components/oncallroutine/routineGuideSections.js'
 
 const PAGE = '[data-slot="or-page"]'
 const API = '/api/oncall-routines'
@@ -240,7 +241,7 @@ for (const vp of VIEWPORTS) {
       await guide.locator('[data-slot="or-guide-show"]').click()
       await expect(guide).toHaveAttribute('data-open', 'true')
       await expect(guide).toContainText(tx('or.guide.title'))
-      await expect(guide.locator('[data-slot="or-guide-section"]')).toHaveCount(11)
+      await expect(guide.locator('[data-slot="or-guide-section"]')).toHaveCount(GUIDE_SECTIONS.length)
       await checkLayout(page, `guide open ${vp.name}`, '[data-slot="or-guide"]')
 
       const weekly = guide.locator('[data-slot="or-guide-section"][data-section="weekly"] [data-slot="or-guide-trigger"]')

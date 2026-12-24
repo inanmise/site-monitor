@@ -265,6 +265,18 @@ function TaskRowImpl({
                 {kindChip}
               </Badge>
             )}
+            {item.once_date && (
+              <Badge variant="outline" data-slot="or-task-once" className="h-auto rounded-md px-1.5 text-[11px] font-normal whitespace-normal">
+                {t('or.task.once')}
+              </Badge>
+            )}
+            {item.condition && (
+              <Badge variant="outline" data-slot="or-task-cond" data-cond={item.condition} data-cond-state={item.condition_state || undefined}
+                className={cn('h-auto rounded-md px-1.5 text-[11px] font-normal whitespace-normal',
+                  item.condition_state === 'U' && 'border-warning/60')}>
+                {t(`or.task.cond.${item.condition}`)}
+              </Badge>
+            )}
             {item.snapshot_differs && (
               <HintPopover content={t('or.task.snapshotDiffers')} contentLabel={t('or.task.snapshotDiffersLabel')}
                 triggerClassName="text-[11px] text-muted-foreground underline decoration-dotted underline-offset-2">
@@ -379,6 +391,12 @@ function TaskRowImpl({
             )}
             {!overdue && !done && !skipped && item.window_to && item.period_kind === 'DAY' && item.due_day === today && (
               <span className="tabular-nums">{t('or.task.until', item.window_to)}</span>
+            )}
+            {item.condition && item.condition_state === 'U' && (
+              <span data-slot="or-task-cond-unknown" className="inline-flex items-start gap-1 [overflow-wrap:anywhere]">
+                <CircleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0 text-warning" />
+                {t('or.task.condUnknown')}
+              </span>
             )}
             {item.removed && <span className="italic">{t('or.task.removed')}</span>}
             {!done && !skipped && !missed && !overdue && !notBefore && !item.removed && !(item.window_to && item.due_day === today) && (
