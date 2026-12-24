@@ -48,6 +48,24 @@ public interface AdAccountSyncRunRepository extends JpaRepository<AdAccountSyncR
     @Query("UPDATE AdAccountSyncRun r SET r.notifyState = :state WHERE r.id = :id AND r.notifyState = 'SENDING'")
     int finishNotify(@Param("id") long id, @Param("state") String state);
 
+    /**
+     * Kapanmış ama bildirimi hiç sahiplenilmemiş turlar (DONE / INTERRUPTED): turu sonuçlayan pod bildirimden önce öldü.
+     * {@code finishedAt} sınırı canlı pod'un kendi sahiplenmesine yetişmesi içindir.
+     */
+    @Query("SELECT r FROM AdAccountSyncRun r WHERE r.status IN ('DONE', 'INTERRUPTED') AND r.notifyState IS NULL "
+            + "AND r.finishedAt < :before ORDER BY r.id")
+    List<AdAccountSyncRun> findUnnotified(@Param("before") String before, Pageable page);
+
+    /** Sahiplenilip sonucu yazılmamış bildirimler (gönderen pod öldü) — sahiplenme turun kapanışından hemen sonra olur. */
+    @Query("SELECT r FROM AdAccountSyncRun r WHERE r.notifyState = 'SENDING' AND r.finishedAt < :before ORDER BY r.id")
+    List<AdAccountSyncRun> findStaleNotify(@Param("before") String before, Pageable page);
+
+    /** Yarıda kalmış bildirim → UNKNOWN; yalnız hâlâ SENDING ise (iz yalnız kazanan pod'dan, yeniden gönderilmez). */
+    @Modifying
+    @Transactional
+    @Query("UPDATE AdAccountSyncRun r SET r.notifyState = 'UNKNOWN' WHERE r.id = :id AND r.notifyState = 'SENDING'")
+    int markNotifyUnknown(@Param("id") long id);
+
     /** Bildirim gerekmedi (kimse pasife alınmadı) — yalnız NULL iken. */
     @Modifying
     @Transactional

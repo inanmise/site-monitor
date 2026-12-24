@@ -147,6 +147,47 @@ class TeamAccessExpiryNoticeServiceTest {
     }
 
     @Test
+    void twoManagerAccountsSharingAnAddress_oneMailWithBothTeamsRows() {
+        // Aynı kişinin iki hesabı (farklı takımları yönetiyor), aynı adres: ikinci hesabın satırları DÜŞMEZ — tek posta, iki takım.
+        when(q.allUsers()).thenReturn(List.of(
+                new UserRow(10, "N10", "Takım Lideri", "lider@x.com", "TEAM_ADMIN", "LDAP", true, 1L, null, null, null, null),
+                new UserRow(40, "MP10", "Takım Lideri (MP)", "LIDER@x.com", "TEAM_ADMIN", "LDAP", true, 4L, null, null, null, null)));
+        when(q.teams()).thenReturn(List.of(
+                new TeamRow(1, "Ödeme Sistemleri", true, 10L, null, "odeme@x.com"),
+                new TeamRow(2, "Kart", true, null, null, null),
+                new TeamRow(4, "Kasa Operasyonları", true, 40L, null, null)));
+        grant(1, 1, "TEAM", 2L, null, "EDIT", NOW.plus(5, ChronoUnit.DAYS));
+        grant(7, 4, "TEAM", 2L, null, "VIEW", NOW.plus(3, ChronoUnit.DAYS));
+
+        TeamAccessExpiryNoticeService.Result r = svc.run();
+        assertThat(r.claimed()).isEqualTo(2);
+        assertThat(r.mails()).isEqualTo(1);
+        ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
+        verify(email, times(1)).sendHtml(argThat(a -> a.length == 1 && "lider@x.com".equalsIgnoreCase(a[0])), any(), any(), any(),
+                text.capture(), any(), anyBoolean(), any());
+        assertThat(text.getValue()).contains("Ödeme Sistemleri").contains("Kasa Operasyonları");
+        verify(logs, times(1)).save(any(NotificationLog.class));
+    }
+
+    @Test
+    void sendException_logsClassNameNotRawMessage() {
+        grant(1, 1, "TEAM", 2L, null, "EDIT", NOW.plus(3, ChronoUnit.DAYS));
+        when(email.sendHtml(any(), any(), any(), any(), any(), any(), anyBoolean(), any()))
+                .thenThrow(new IllegalStateException("smtp.internal.example:25 bağlantı reddedildi"))
+                .thenThrow(new IllegalStateException());
+        svc.run();
+        ArgumentCaptor<NotificationLog> log = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(logs, atLeastOnce()).save(log.capture());
+        assertThat(log.getValue().getEmailStatus()).isEqualTo("FAILED: IllegalStateException");
+
+        // mesajsız istisna da "FAILED: null" yazmaz
+        jdbc.update("UPDATE team_access_grants SET expires_at = ? WHERE id = 1", ISO.format(NOW.plus(4, ChronoUnit.DAYS)));
+        svc.run();
+        verify(logs, atLeastOnce()).save(log.capture());
+        assertThat(log.getValue().getEmailStatus()).isEqualTo("FAILED: IllegalStateException");
+    }
+
+    @Test
     void claimIsConditional_secondClaimLoses() {
         grant(1, 1, "TEAM", 2L, null, "EDIT", NOW.plus(3, ChronoUnit.DAYS));
         String exp = ISO.format(NOW.plus(3, ChronoUnit.DAYS));

@@ -179,6 +179,17 @@ public class OnCallRoutineStore {
                 TEAM, teamIds.toArray());
     }
 
+    /**
+     * Verilen takımlardan şablonu olan, etkin ve silinmemiş olanların KİMLİKLERİ (inceleme 2026-12-24) — 60 sn'de bir sorulan
+     * {@code /me} rozeti şablon ayrıştırmadan önce bununla süzer; ölçüt {@link TeamRow#configured()} ∧ etkin ∧ silinmemiş.
+     */
+    public List<Long> liveConfiguredTeamIdsAmong(Collection<Long> teamIds) {
+        if (teamIds == null || teamIds.isEmpty()) return List.of();
+        return jdbc.queryForList("SELECT team_id FROM oncall_routine_teams WHERE template_version > 0 AND tasks_active > 0 "
+                + "AND enabled = TRUE AND deleted_at IS NULL AND team_id IN (" + marks(teamIds.size()) + ")", Long.class,
+                teamIds.toArray());
+    }
+
     /** Şablonu olan takımlar (kurum geneli görüntüleyicinin listesi). */
     public List<TeamRow> configuredTeams(int limit) {
         return jdbc.query("SELECT " + TEAM_COLS + " FROM oncall_routine_teams WHERE template_version > 0 AND tasks_active > 0 "

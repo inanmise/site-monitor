@@ -31,12 +31,18 @@ public final class PqcWeeklyMail {
 
     /**
      * Geçen haftaya göre değişim. {@code state}: {@code ok} (iki gün de okundu), {@code none} (geçmiş birikmedi),
-     * {@code unreadable} (okuma hatası). Sayılar yalnız {@code ok} iken dolu.
+     * {@code unreadable} (okuma hatası). Sayılar yalnız {@code ok} iken dolu. Günlük geçmiş ({@code pqc_daily}) takımı SY
+     * takımı olduğu sertifikalarla tutar; seviye sayıları ise SY ∪ UG — {@code ugOnly} = takımın yalnız UG olarak sorumlu olduğu
+     * ve bu yüzden karşılaştırmada OLMAYAN sertifika adedi (metinde söylenir; inceleme 2026-12-24).
      */
-    public record Delta(String state, Integer criticalNow, Integer criticalPrev, Integer readyNow, Integer readyPrev) {
+    public record Delta(String state, Integer criticalNow, Integer criticalPrev, Integer readyNow, Integer readyPrev, int ugOnly) {
+        public Delta(String state, Integer criticalNow, Integer criticalPrev, Integer readyNow, Integer readyPrev) {
+            this(state, criticalNow, criticalPrev, readyNow, readyPrev, 0);
+        }
         public static Delta none() { return new Delta("none", null, null, null, null); }
         public static Delta unreadable() { return new Delta("unreadable", null, null, null, null); }
         public boolean ok() { return "ok".equals(state); }
+        public Delta withUgOnly(int n) { return new Delta(state, criticalNow, criticalPrev, readyNow, readyPrev, Math.max(0, n)); }
     }
 
     /**
@@ -146,13 +152,20 @@ public final class PqcWeeklyMail {
             return en ? "Change since last week: no comparison yet (daily history is still building up)."
                       : "Geçen haftaya göre değişim: henüz karşılaştırma yok (günlük geçmiş birikiyor).";
         }
+        // Karşılaştırma günlük geçmişten (takımın SY olduğu sertifikalar); yukarıdaki seviye sayıları SY ∪ UG — fark söylenir.
+        String scope = d.ugOnly() <= 0 ? ""
+                : en ? " Not included: " + d.ugOnly() + " certificate(s) your team owns only as the UG team (the daily history is"
+                        + " kept per SY team)."
+                     : " Karşılaştırmaya dahil değil: takımınızın yalnız UG takımı olarak sorumlu olduğu " + d.ugOnly()
+                        + " sertifika (günlük geçmiş SY takımına göre tutulur).";
         return en
-                ? "Change since last week (owner-team certificates): critical " + signed(d.criticalNow() - d.criticalPrev())
+                ? "Change since last week (certificates where your team is the SY team): critical "
+                        + signed(d.criticalNow() - d.criticalPrev())
                         + " (" + d.criticalPrev() + " → " + d.criticalNow() + "), ready " + signed(d.readyNow() - d.readyPrev())
-                        + " (" + d.readyPrev() + " → " + d.readyNow() + ")."
-                : "Geçen haftaya göre değişim (sorumlu olunan sertifikalar): kritik " + signed(d.criticalNow() - d.criticalPrev())
+                        + " (" + d.readyPrev() + " → " + d.readyNow() + ")." + scope
+                : "Geçen haftaya göre değişim (SY takımı olduğunuz sertifikalar): kritik " + signed(d.criticalNow() - d.criticalPrev())
                         + " (" + d.criticalPrev() + " → " + d.criticalNow() + "), hazır " + signed(d.readyNow() - d.readyPrev())
-                        + " (" + d.readyPrev() + " → " + d.readyNow() + ").";
+                        + " (" + d.readyPrev() + " → " + d.readyNow() + ")." + scope;
     }
 
     static String changeLine(Integer improved, Integer regressed, boolean en) {

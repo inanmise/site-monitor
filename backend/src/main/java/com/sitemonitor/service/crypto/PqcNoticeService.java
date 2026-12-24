@@ -401,9 +401,7 @@ public class PqcNoticeService {
         Map<Long, List<Change>> byTeam = new LinkedHashMap<>();
         List<Change> teamless = new ArrayList<>();
         for (Change c : claimed) {
-            Set<Long> owners = new LinkedHashSet<>();
-            if (c.teamId() != null) owners.add(c.teamId());
-            if (c.ugTeamId() != null) owners.add(c.ugTeamId());
+            Set<Long> owners = ownerTeams(c);
             if (owners.isEmpty()) teamless.add(c);
             for (Long t : owners) byTeam.computeIfAbsent(t, k -> new ArrayList<>()).add(c);
         }
@@ -449,11 +447,21 @@ public class PqcNoticeService {
         for (Change c : claimed) {
             if (c.teamId() == null && c.ugTeamId() == null) continue;
             Map<Long, Delivery> m = outcome.get(c.id());
-            if (m == null) continue;   // durdurulan tur: SENDING kalır
+            // Durdurulan tur: sahip takımlardan biri bile denenmediyse satır SENDING kalır → 15 dk sonra UNKNOWN
+            // (denenmeyen takıma hiç gitmedi; SENT yazmak onu yok saymak olurdu).
+            if (m == null || !m.keySet().containsAll(ownerTeams(c))) continue;
             String[] sd = rowState(m.values());
             finishChange(c.id(), sd[0], sd[1], finishedAt, at);
         }
         return delivered;
+    }
+
+    /** Değişimin sahip takımları (SY, varsa UG). */
+    static Set<Long> ownerTeams(Change c) {
+        Set<Long> owners = new LinkedHashSet<>();
+        if (c.teamId() != null) owners.add(c.teamId());
+        if (c.ugTeamId() != null) owners.add(c.ugTeamId());
+        return owners;
     }
 
     /** Satır durumu: hepsi ulaştı → SENT; bir kısmı → PARTIAL; deneyip hiç ulaşmadı → FAILED; denenmedi → SKIPPED. */
