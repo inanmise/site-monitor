@@ -2226,6 +2226,9 @@ public class SchedulerService {
         // Anomali konusu görselleri (2026-10-18): yuva kimliği iss:<bölüm>:<konu>:<n> 40 karakteri aşabilir (bölüm + konu
         // kimliği 40'ar) — TechErrorReportImage.slotId 120. PostgreSQL'de VARCHAR büyütmek tabloyu yeniden yazmaz.
         patch("ALTER TABLE tech_error_report_images ALTER COLUMN slot_id TYPE VARCHAR(120)");
+        // Olay kaydını rapora alma (2026-12-24): "Olay bilgileri" parçalarıyla 13 parçanın CSV'si 60 karakteri aşar
+        // (hepsi seçilince ~104) — TechErrorReportIncident.PARTS_COLUMN_LENGTH 400. Büyütmek tabloyu yeniden yazmaz.
+        patch("ALTER TABLE tech_error_report_incidents ALTER COLUMN parts TYPE VARCHAR(400)");
         // Nöbet rutini yumuşak silme (2026-12-02): NULL = silinmemiş (eski satırlar). Yalnız hedefli koşullu UPDATE yazar.
         patch("ALTER TABLE oncall_routine_teams ADD COLUMN deleted_at VARCHAR(30)");
         patch("ALTER TABLE oncall_routine_teams ADD COLUMN deleted_by_id BIGINT");
