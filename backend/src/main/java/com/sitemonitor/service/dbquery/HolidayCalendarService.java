@@ -54,6 +54,8 @@ public class HolidayCalendarService {
     /** Gün → ad (aynı okumada dolar; nöbet rutinleri sayfası "tatil: …" yazar). */
     private volatile Map<LocalDate, String> names = Map.of();
     private volatile long loadedAtMs = -1;
+    /** En az bir okuma başarılı oldu mu — hiç okunamadıysa {@link #days()} boş küme "tatil yok" değil, BİLİNMİYOR demektir. */
+    private volatile boolean everLoaded;
     private final AtomicLong generation = new AtomicLong();
     private volatile CacheBus cacheBus;
 
@@ -85,6 +87,7 @@ public class HolidayCalendarService {
                 }
                 snapshot = Set.copyOf(out);
                 names = Map.copyOf(named);
+                everLoaded = true;
             } catch (RuntimeException e) {
                 log.warn("Tatil takvimi okunamadı — önceki özet kullanılıyor: {}", e.getClass().getSimpleName());
             }
@@ -92,6 +95,15 @@ public class HolidayCalendarService {
             loadedAtMs = generation.get() == gen ? now : -1;
         }
         return snapshot;
+    }
+
+    /**
+     * Takvim bilinir mi (2026-12-24, nöbet rutini "tatil sonrası" koşulu): en az bir okuma başarılıysa true (son okuma düşse
+     * de önceki özet kullanılır); hiç okunamadıysa false — boş küme "tatil yok" sanılmasın.
+     */
+    public boolean known() {
+        days();
+        return everLoaded;
     }
 
     /**

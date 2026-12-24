@@ -1216,12 +1216,26 @@ class WeeklyReportServiceTest {
         when(teamRepo.findByActiveTrueOrderByNameAsc()).thenReturn(List.of(t2, t7));
         LocalDate today = WeeklyReportService.today();
         int y = today.get(WeekFields.ISO.weekBasedYear()), w = today.get(WeekFields.ISO.weekOfWeekBasedYear());
-        when(reportRepo.findByTeamIdAndReportYearAndWeekNo(2L, y, w)).thenReturn(Optional.of(report(5L, 2L, "DRAFT")));
-        when(reportRepo.findByTeamIdAndReportYearAndWeekNo(7L, y, w)).thenReturn(Optional.empty());
+        int[] pw = WeeklyReportService.previousIsoWeekOf(today);
+        // Tek dar okuma (2026-12-25, P-B incelemesi): iki hafta birlikte — [teamId, yıl, hafta, id, durum, updatedAt, sentAt,
+        // submittedBy, approvedBy, updatedBy, createdBy]
+        when(reportRepo.findWeekStripRows(org.mockito.ArgumentMatchers.anyCollection(), org.mockito.ArgumentMatchers.eq(y),
+                org.mockito.ArgumentMatchers.eq(w), org.mockito.ArgumentMatchers.eq(pw[0]), org.mockito.ArgumentMatchers.eq(pw[1])))
+                .thenReturn(List.<Object[]>of(
+                        new Object[]{2L, y, w, 5L, "DRAFT", "2026-12-21T09:00:00", null, null, null, "Ayşe", "Ayşe"},
+                        new Object[]{2L, pw[0], pw[1], 4L, "APPROVED", "2026-12-18T09:00:00", "2026-12-18T10:00:00", "Ayşe", "PO Kişi", "PO Kişi", "Ayşe"}));
 
-        @SuppressWarnings("unchecked") var mine = (java.util.List<java.util.Map<String, Object>>) service.thisWeek(USER_T2).get("teams");
+        java.util.Map<String, Object> mineView = service.thisWeek(USER_T2);
+        @SuppressWarnings("unchecked") var mine = (java.util.List<java.util.Map<String, Object>>) mineView.get("teams");
         assertThat(mine).hasSize(1);
-        assertThat(mine.get(0)).containsEntry("team_id", 2L).containsEntry("status", "DRAFT").containsEntry("report_id", 5L);
+        assertThat(mine.get(0)).containsEntry("team_id", 2L).containsEntry("status", "DRAFT").containsEntry("report_id", 5L)
+                .containsEntry("updated_at", "2026-12-21T09:00:00").containsEntry("who", "Ayşe");
+        assertThat(mineView).containsEntry("prev_year", pw[0]).containsEntry("prev_week", pw[1]);
+        assertThat(mine.get(0).get("prev")).isEqualTo(java.util.Map.of("status", "APPROVED", "report_id", 4L,
+                "sent_at", "2026-12-18T10:00:00", "who", "PO Kişi"));
+        // İçerik JSON'u okuyan tek-rapor okuması artık yapılmaz
+        org.mockito.Mockito.verify(reportRepo, org.mockito.Mockito.never())
+                .findByTeamIdAndReportYearAndWeekNo(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
 
         java.util.Map<String, Object> adminView = service.thisWeek(ADMIN);
         @SuppressWarnings("unchecked") var all = (java.util.List<java.util.Map<String, Object>>) adminView.get("teams");
@@ -1230,6 +1244,41 @@ class WeeklyReportServiceTest {
         assertThat(String.valueOf(adminView.get("due_at"))).matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}");
         assertThat(adminView.get("is_past")).isInstanceOf(Boolean.class);
         assertThat(adminView.get("deadline_day")).isEqualTo("FRI");
+        // Yönetici görünümü de önceki haftayı taşır
+        @SuppressWarnings("unchecked") var adminPrev = (java.util.Map<String, Object>) all.get(0).get("prev");
+        assertThat(adminPrev).containsEntry("status", "APPROVED").containsEntry("report_id", 4L);
+    }
+
+    @Test
+    @DisplayName("P-B incelemesi (2026-12-25): önceki ISO hafta yıl sınırını geçer; şerit satırı yoksa MISSING + who null")
+    void thisWeek_previousWeekAndMissing() {
+        assertThat(WeeklyReportService.previousIsoWeekOf(LocalDate.of(2027, 1, 4))).containsExactly(2026, 53);
+        assertThat(WeeklyReportService.previousIsoWeekOf(LocalDate.of(2027, 1, 10))).containsExactly(2026, 53);
+        assertThat(WeeklyReportService.previousIsoWeekOf(LocalDate.of(2026, 1, 1))).containsExactly(2025, 52);
+        assertThat(WeeklyReportService.previousIsoWeekOf(LocalDate.of(2026, 12, 23))).containsExactly(2026, 51);
+
+        Team t2 = team(2L, "TakimA", "a@test"); t2.setWeeklyReminderEnabled(true); t2.setActive(true);
+        when(teamRepo.findByActiveTrueOrderByNameAsc()).thenReturn(List.of(t2));
+        when(reportRepo.findWeekStripRows(org.mockito.ArgumentMatchers.anyCollection(), org.mockito.ArgumentMatchers.anyInt(),
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(List.of());
+        @SuppressWarnings("unchecked") var all = (java.util.List<java.util.Map<String, Object>>) service.thisWeek(ADMIN).get("teams");
+        assertThat(all.get(0)).containsEntry("status", "MISSING").containsEntry("who", null);
+        @SuppressWarnings("unchecked") var prev = (java.util.Map<String, Object>) all.get(0).get("prev");
+        assertThat(prev).containsEntry("status", "MISSING").containsEntry("report_id", null).containsEntry("who", null);
+    }
+
+    @Test
+    @DisplayName("P-B incelemesi (2026-12-25): şeritteki 'kim' kuralı — onaylı → onaylayan (yoksa gönderen), onay bekleyen → gönderen, diğerleri → düzenleyen")
+    void stripWhoRule() {
+        assertThat(WeeklyReportService.stripWho(new Object[]{1L, 2026, 1, 1L, "APPROVED", null, null, "Gönderen", "Onaylayan", "Düz", "Kur"})).isEqualTo("Onaylayan");
+        assertThat(WeeklyReportService.stripWho(new Object[]{1L, 2026, 1, 1L, "APPROVED", null, null, "Gönderen", " ", "Düz", "Kur"})).isEqualTo("Gönderen");
+        assertThat(WeeklyReportService.stripWho(new Object[]{1L, 2026, 1, 1L, "PENDING_APPROVAL", null, null, "Gönderen", null, "Düz", "Kur"})).isEqualTo("Gönderen");
+        assertThat(WeeklyReportService.stripWho(new Object[]{1L, 2026, 1, 1L, "DRAFT", null, null, null, null, null, "Kur"})).isEqualTo("Kur");
+        assertThat(WeeklyReportService.stripWho(new Object[]{1L, 2026, 1, 1L, "REJECTED", null, null, null, null, "Düz", "Kur"})).isEqualTo("Düz");
+        assertThat(WeeklyReportService.stripWho(new Object[]{1L, 2026, 1, 1L, "PENDING_APPROVAL", null, null, null, null, "Düz", null})).as("gönderen yoksa düzenleyen").isEqualTo("Düz");
+        assertThat(WeeklyReportService.stripWho(new Object[]{1L, 2026, 1, 1L, "DRAFT", null, null, null, null, " ", null})).isNull();
+        assertThat(WeeklyReportService.stripWho(null)).isNull();
     }
 
     @Test

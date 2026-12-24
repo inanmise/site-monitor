@@ -16,21 +16,10 @@ import { Button } from '@/components/shadcn/button'
 import { Card } from '@/components/shadcn/card'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/shadcn/accordion'
 import { SHORTCUTS_EVENT } from '../../utils/keyboardShortcuts.js'
+import { GUIDE_SECTIONS } from './routineGuideSections.js'
 
-/** Rehber bölümleri ve her bölümün madde sayısı (anahtar `or.guide.s.<id>.<n>`, başlık `or.guide.s.<id>.title`). */
-export const GUIDE_SECTIONS = Object.freeze([
-  { id: 'who', items: 4 },
-  { id: 'template', items: 6 },
-  { id: 'weekly', items: 5, example: true },
-  { id: 'monthly', items: 4 },
-  { id: 'daily', items: 7 },
-  { id: 'quality', items: 6 },
-  { id: 'handover', items: 4 },
-  { id: 'notify', items: 5 },
-  { id: 'share', items: 6 },
-  { id: 'problems', items: 5 },
-  { id: 'delete', items: 6 },
-])
+// Bölüm listesi düz bir modülde (e2e de aynı listeyi okur — bölüm sayısı elle yazılmaz)
+export { GUIDE_SECTIONS }
 
 export default function RoutineGuide() {
   const t = useT()

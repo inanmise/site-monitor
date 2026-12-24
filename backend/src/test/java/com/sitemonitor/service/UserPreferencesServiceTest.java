@@ -198,6 +198,101 @@ class UserPreferencesServiceTest {
     }
 
     @Test
+    @DisplayName("P-B 2026-12-24: not kutusu — satır sonu serbest, CRLF → LF, kırpılır, 1–1000 kod noktası; yalnız `note` türünde; geçersiz düşer, 400 değil")
+    void dashboardWidgetNote() {
+        String thousand = "ç".repeat(1000);
+        var d = savedDashboard(map("widgets", List.of(
+                map("id", "n1", "type", "note", "size", "md", "note", "  Vardiya:\r\n- yedek al\r\n\tsonra kontrol et  "),
+                map("id", "n2", "type", "alerts_open", "size", "md", "note", "başka türde saklanmaz"),
+                map("id", "n3", "type", "oncall", "size", "sm"))));
+        var w = widgetsOf(d);
+        assertThat(w.get(0)).containsEntry("note", "Vardiya:\n- yedek al\n\tsonra kontrol et");
+        assertThat(w.get(1)).doesNotContainKey("note");
+        assertThat(UserPreferencesService.normalizeWidgetNote(thousand)).isEqualTo(thousand);
+        assertThat(UserPreferencesService.normalizeWidgetNote(thousand + "x")).isNull();
+        assertThat(UserPreferencesService.normalizeWidgetNote("😀".repeat(1000))).hasSize(2000);   // sınır kod noktası
+        assertThat(UserPreferencesService.normalizeWidgetNote("a\u0007b")).isNull();       // kontrol karakteri
+        assertThat(UserPreferencesService.normalizeWidgetNote("a‮b")).isNull();       // yön denetimi
+        assertThat(UserPreferencesService.normalizeWidgetNote("a b")).isNull();       // satır ayırıcı
+        assertThat(UserPreferencesService.normalizeWidgetNote(" \n\t ")).isNull();
+        assertThat(UserPreferencesService.normalizeWidgetNote(42)).isNull();
+        assertThat(UserPreferencesService.normalizeWidgetNote("x".repeat(5000))).isNull();
+    }
+
+    @Test
+    @DisplayName("P-B: hızlı bağlantılar — sekme + parametre ya da http(s) adres; kural dışı öğe tek başına düşer, en çok 12, yalnız `quick_links` türünde")
+    void dashboardQuickLinks() {
+        List<Object> links = new ArrayList<>();
+        links.add(map("label", " Alarmlar ", "tab", "alerthistory", "params", map("view", "open", "level", "CRITICAL")));
+        links.add(map("label", "Wiki", "url", " https://wiki.example.com/nobet?x=1#a "));
+        links.add(map("label", "Kötü şema", "url", "javascript:alert(1)"));
+        links.add(map("label", "Kimlik", "url", "https://user:pass@example.com/"));
+        links.add(map("label", "İkisi", "tab", "dashboard", "url", "https://example.com/"));
+        links.add(map("label", "Hiçbiri"));
+        links.add(map("label", "  ", "tab", "dashboard"));
+        links.add(map("label", "Büyük sekme", "tab", "Dashboard"));
+        links.add(map("label", "tab param", "tab", "dashboard", "params", map("tab", "x")));
+        links.add(map("label", "boş param", "tab", "dashboard", "params", map("q", "")));
+        links.add(map("label", "Port", "url", "http://10.0.0.5:8443/a"));
+        links.add("metin");
+        var d = savedDashboard(map("widgets", List.of(
+                map("id", "q1", "type", "quick_links", "size", "md", "links", links),
+                map("id", "q2", "type", "note", "size", "sm", "links", List.of(map("label", "x", "tab", "dashboard"))))));
+        var w = widgetsOf(d);
+        @SuppressWarnings("unchecked")
+        var saved = (List<Map<String, Object>>) w.get(0).get("links");
+        assertThat(saved).hasSize(3);
+        assertThat(saved.get(0)).isEqualTo(map("label", "Alarmlar", "tab", "alerthistory", "params", map("view", "open", "level", "CRITICAL")));
+        assertThat(saved.get(1)).isEqualTo(map("label", "Wiki", "url", "https://wiki.example.com/nobet?x=1#a"));
+        assertThat(saved.get(2)).containsEntry("url", "http://10.0.0.5:8443/a");
+        assertThat(w.get(1)).doesNotContainKey("links");
+
+        List<Object> many = new ArrayList<>();
+        for (int i = 0; i < 20; i++) many.add(map("label", "L" + i, "tab", "dashboard"));
+        @SuppressWarnings("unchecked")
+        var capped = (List<Map<String, Object>>) widgetsOf(savedDashboard(map("widgets",
+                List.of(map("id", "q", "type", "quick_links", "size", "sm", "links", many))))).get(0).get("links");
+        assertThat(capped).hasSize(UserPreferencesService.MAX_QUICK_LINKS);
+        assertThat(UserPreferencesService.normalizeQuickLinks(List.of(map("label", "x", "url", "ftp://a")))).isNull();
+        assertThat(UserPreferencesService.normalizeQuickLinks("liste değil")).isNull();
+    }
+
+    @Test
+    @DisplayName("P-B incelemesi (2026-12-25): belgede BİRER not ve hızlı bağlantılar kutusu — sonrakiler sessizce düşer, telefon listesinden de")
+    void dashboardSingleNoteAndQuickLinks() {
+        var d = savedDashboard(map("widgets", List.of(
+                map("id", "n1", "type", "note", "size", "md", "note", "ilk"),
+                map("id", "q1", "type", "quick_links", "size", "md", "links", List.of(map("label", "A", "tab", "dashboard"))),
+                map("id", "n2", "type", "note", "size", "md", "note", "ikinci"),
+                map("id", "a1", "type", "alerts_open", "size", "sm"),
+                map("id", "q2", "type", "quick_links", "size", "sm", "links", List.of(map("label", "B", "tab", "dashboard"))),
+                map("id", "n3", "type", "note", "size", "sm")),
+                "phoneWidgets", List.of("n2", "a1", "n1", "q2")));
+        var w = widgetsOf(d);
+        assertThat(w).extracting(x -> x.get("id")).containsExactly("n1", "q1", "a1");
+        assertThat(w.get(0)).containsEntry("note", "ilk");
+        assertThat(d.get("phoneWidgets")).isEqualTo(List.of("a1", "n1"));
+        // Kimlik tekrarı düşen kutuda da hata kalır
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> UserPreferencesService.normalizeDashboard(map("widgets", List.of(
+                map("id", "n1", "type", "note", "size", "md"), map("id", "n1", "type", "note", "size", "md")))))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("P-B: dış adres kuralı — http(s), yazdırılabilir ASCII, kullanıcı bilgisi yok, boş olmayan konak, port 1–5 rakam, ≤ 500")
+    void quickLinkUrlRule() {
+        for (String ok : List.of("https://example.com", "HTTP://Example.com/x", "https://a.b/c?d=e&f=g#h", "http://[::1]:8080/",
+                "https://wiki.example.com/%C3%A7ay", "https://h:65535/")) {
+            assertThat(UserPreferencesService.validLinkUrl(ok)).as(ok).isTrue();
+        }
+        for (String bad : List.of("", "example.com", "https://", "https:///x", "https://a b.com", "https://ö.com",
+                "https://a.com/\"x", "https://a.com/<x>", "https://u@a.com", "https://a.com:port/", "https://a.com:123456/",
+                "https://[::1", "mailto:a@b.c", "javascript:x", "https://" + "a".repeat(495))) {
+            assertThat(UserPreferencesService.validLinkUrl(bad)).as(bad).isFalse();
+        }
+    }
+
+    @Test
     @DisplayName("P-C: renkli panel eşikleri — tür başına kural (sayaç / oran / yaş), sıra, aralık; bilinmeyen anahtar düşer, kural dışı tüm eşiği düşürür")
     void dashboardWidgetThresholds() {
         var d = savedDashboard(map("widgets", List.of(

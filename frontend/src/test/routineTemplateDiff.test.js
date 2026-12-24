@@ -184,3 +184,26 @@ describe('contactParts — sürüm farkında "İlgili kişiler" satırı', () =>
     expect(contactParts(t, { added: 1, removed: 1, added_names: ['A'], removed_names: ['B'] })).toEqual(['+ A', '− B'])
   })
 })
+
+describe('N-A tek seferlik + koşullu sıklık farkta görünür', () => {
+  it('frequencyOf yeni alanları taşır', () => {
+    expect(frequencyOf(task('t', 'x', { frequency: 'ONCE', once_date: '2026-12-25', condition: 'AFTER_HOLIDAY' })))
+      .toEqual({ frequency: 'ONCE', once_date: '2026-12-25' })
+    expect(frequencyOf(task('t', 'x', { condition: 'MAINTENANCE_DAY' }))).toEqual({ frequency: 'DAILY', condition: 'MAINTENANCE_DAY' })
+    expect(frequencyOf(task('t', 'x', { condition: 'BOGUS' }))).toEqual({ frequency: 'DAILY' })
+  })
+
+  it('koşul ekleme / tek seferlik tarih değişimi bir sıklık değişikliği sayılır', () => {
+    const after = clone(BASE)
+    after.sections[0].tasks[0].condition = 'AFTER_CRITICAL_ALERT'
+    const d = diffTemplates(BASE, after)
+    expect(isEmptyDiff(d)).toBe(false)
+    expect(d.tasks.frequency).toEqual([{ id: 't-1', title: 'Bir', from: { frequency: 'DAILY' }, to: { frequency: 'DAILY', condition: 'AFTER_CRITICAL_ALERT' } }])
+    expect(diffCounts(d)['tasks.frequency']).toBe(1)
+    const a = tpl(sec('s-a', 'A', [task('t-1', 'Bir', { frequency: 'ONCE', once_date: '2026-12-25' })]))
+    const b = clone(a)
+    b.sections[0].tasks[0].once_date = '2026-12-26'
+    expect(isEmptyDiff(diffTemplates(a, b))).toBe(false)
+    expect(isEmptyDiff(diffTemplates(a, clone(a)))).toBe(true)
+  })
+})

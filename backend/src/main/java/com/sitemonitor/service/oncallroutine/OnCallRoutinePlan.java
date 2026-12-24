@@ -71,7 +71,24 @@ public final class OnCallRoutinePlan {
                        LocalDate dueDay, String title, String description, List<Link> links, List<String> signals,
                        boolean requiredFlag, boolean required, String frequency, Integer weekday, String monthlyRule,
                        Integer monthDay, Integer nth, String windowFrom, String windowTo, Row row, boolean removed,
-                       boolean snapshotDiffers, int sectionOrder, int taskOrder, OnCallRoutineQuality.Quality quality) {
+                       boolean snapshotDiffers, int sectionOrder, int taskOrder, OnCallRoutineQuality.Quality quality,
+                       String condition, String conditionState, String onceDate) {
+
+        /** Koşulsuz / tek seferlik alansız biçim (2026-12-24 N-A öncesi). */
+        public Item(String taskId, String sectionId, String sectionTitle, String periodKind, String periodKey,
+                    LocalDate dueDay, String title, String description, List<Link> links, List<String> signals,
+                    boolean requiredFlag, boolean required, String frequency, Integer weekday, String monthlyRule,
+                    Integer monthDay, Integer nth, String windowFrom, String windowTo, Row row, boolean removed,
+                    boolean snapshotDiffers, int sectionOrder, int taskOrder, OnCallRoutineQuality.Quality quality) {
+            this(taskId, sectionId, sectionTitle, periodKind, periodKey, dueDay, title, description, links, signals, requiredFlag,
+                    required, frequency, weekday, monthlyRule, monthDay, nth, windowFrom, windowTo, row, removed, snapshotDiffers,
+                    sectionOrder, taskOrder, quality, null, null, null);
+        }
+
+        /** Koşulu okunamadı: görev gösterilir ("koşul denetlenemedi — gerekiyorsa yapın"), zorunlu değil, kaçırılmış sayılmaz. */
+        public boolean conditionUnknown() {
+            return condition != null && OnCallRoutineCodes.COND_UNKNOWN.equals(conditionState);
+        }
 
         public String key() {
             return itemKey(periodKind, periodKey, taskId);
@@ -145,6 +162,18 @@ public final class OnCallRoutinePlan {
         return kind + ":" + periodKey + ":" + taskId;
     }
 
+    /**
+     * Koşullu günlük görevlerin girdisi (2026-12-24, N-A): koşulun o gün için durumu {@code Y} (tuttu) / {@code N} (tutmadı) /
+     * {@code U} (okunamadı). Saf plan bu arayüzü sorar; gerçek kaynak {@link OnCallRoutineConditions} (tatil, alarm, bakım) ve
+     * günün anlık görüntüsüdür. {@link #UNKNOWN} = her koşul okunamadı → koşullu görev görünür ama zorunlu değil.
+     */
+    @FunctionalInterface
+    public interface Facts {
+        String state(String condition, LocalDate day);
+
+        Facts UNKNOWN = (c, d) -> OnCallRoutineCodes.COND_UNKNOWN;
+    }
+
     // ── Plan ─────────────────────────────────────────────────────────────────────────────────────
 
     /**
@@ -153,6 +182,13 @@ public final class OnCallRoutinePlan {
      */
     public static Sheet sheet(Template tpl, OnCallRoutineSettings.Settings s, Set<LocalDate> holidays, LocalDate day,
                               List<Row> rows, boolean frozen) {
+        return sheet(tpl, s, holidays, day, rows, frozen, Facts.UNKNOWN);
+    }
+
+    /** Koşul girdili gün sayfası (2026-12-24, N-A). {@code facts} null → {@link Facts#UNKNOWN}. */
+    public static Sheet sheet(Template tpl, OnCallRoutineSettings.Settings s, Set<LocalDate> holidays, LocalDate day,
+                              List<Row> rows, boolean frozen, Facts facts) {
+        Facts f = facts == null ? Facts.UNKNOWN : facts;
         Predicate<LocalDate> workday = OnCallRoutineCalendar.workdayTest(s, holidays);
         Template t = tpl == null ? Template.empty() : tpl;
         Map<String, Row> byKey = new HashMap<>();
@@ -171,7 +207,7 @@ public final class OnCallRoutinePlan {
             for (Section sec : t.sections()) {
                 for (Task k : sec.tasks()) {
                     if (!k.active()) continue;
-                    for (Planned p : planned(k, day, workday)) {
+                    for (Planned p : planned(k, day, workday, f)) {
                         String key = itemKey(p.kind(), p.periodKey(), k.id());
                         Row r = byKey.get(key);
                         if (r != null) used.add(key);
@@ -187,28 +223,46 @@ public final class OnCallRoutinePlan {
         for (Row r : rest) {
             OnCallRoutineTemplate.Located loc = t.find(r.taskId());
             boolean removed;
+            boolean optional = false;
             if (frozen) {
                 removed = false;
             } else {
                 removed = loc == null || !loc.task().active()
                         || !OnCallRoutineCodes.kindOf(loc.task().frequency()).equals(r.periodKind());
+                // N-A: koşulu bu gün tutmayan (ya da tarihi başka güne taşınan tek seferlik) görevin satırı kalır ama zorunlu değildir
+                optional = !removed && OnCallRoutineCodes.KIND_DAY.equals(r.periodKind()) && workday.test(day)
+                        && (loc.task().condition() != null || OnCallRoutineCodes.FREQ_ONCE.equals(loc.task().frequency()));
             }
             Integer so = loc != null ? sectionOrder.get(loc.section().id())
                     : (r.sectionId() != null && sectionOrder.containsKey(r.sectionId()) ? sectionOrder.get(r.sectionId()) : null);
             Integer to = loc != null ? taskOrder.get(r.taskId()) : null;
-            out.add(fromRow(r, loc, day, removed, so, to));
+            String condState = loc != null && loc.task().condition() != null && OnCallRoutineCodes.KIND_DAY.equals(r.periodKind())
+                    ? conditionState(f, loc.task().condition(), day) : null;
+            out.add(fromRow(r, loc, day, removed, optional, condState, so, to));
         }
         out.sort(ORDER);
         return new Sheet(out);
     }
 
-    /** Görevin bu günden görülen dönem(ler)i. */
-    record Planned(String kind, String periodKey, LocalDate due) { }
+    /** Görevin bu günden görülen dönem(ler)i; {@code condState} koşullu görevde Y / U (N planlanmaz), aksi halde null. */
+    record Planned(String kind, String periodKey, LocalDate due, String condState) {
+        Planned(String kind, String periodKey, LocalDate due) {
+            this(kind, periodKey, due, null);
+        }
+    }
 
     static List<Planned> planned(Task k, LocalDate day, Predicate<LocalDate> workday) {
+        return planned(k, day, workday, Facts.UNKNOWN);
+    }
+
+    static List<Planned> planned(Task k, LocalDate day, Predicate<LocalDate> workday, Facts facts) {
         List<Planned> out = new ArrayList<>(2);
         if (!workday.test(day)) return out;
         switch (k.frequency()) {
+            case OnCallRoutineCodes.FREQ_ONCE -> {
+                // Tek seferlik: yalnız kendi günü (tarih okunamazsa hiçbir gün)
+                if (day.equals(k.onceDay())) out.add(new Planned(OnCallRoutineCodes.KIND_DAY, day.toString(), day));
+            }
             case "WEEKLY" -> {
                 LocalDate mon = OnCallRoutineCalendar.monday(day);
                 OnCallRoutineCalendar.weeklyDueDay(mon, k.weekday() == null ? 5 : k.weekday(), workday)
@@ -224,9 +278,30 @@ public final class OnCallRoutinePlan {
                     out.add(new Planned(OnCallRoutineCodes.KIND_MONTH, ym.toString(), due.get()));
                 }
             }
-            default -> out.add(new Planned(OnCallRoutineCodes.KIND_DAY, day.toString(), day));
+            default -> {
+                String cond = k.condition();
+                if (cond == null) {
+                    out.add(new Planned(OnCallRoutineCodes.KIND_DAY, day.toString(), day));
+                } else {
+                    String st = conditionState(facts, cond, day);
+                    if (!OnCallRoutineCodes.COND_NO.equals(st)) {
+                        out.add(new Planned(OnCallRoutineCodes.KIND_DAY, day.toString(), day, st));
+                    }
+                }
+            }
         }
         return out;
+    }
+
+    /** Koşul durumu; kaynak null / tanınmayan değer / istisna = bilinmiyor. */
+    static String conditionState(Facts facts, String condition, LocalDate day) {
+        try {
+            String st = facts == null ? null : facts.state(condition, day);
+            if (OnCallRoutineCodes.COND_YES.equals(st) || OnCallRoutineCodes.COND_NO.equals(st)) return st;
+        } catch (RuntimeException ignored) {
+            // okunamadı
+        }
+        return OnCallRoutineCodes.COND_UNKNOWN;
     }
 
     /**
@@ -235,6 +310,15 @@ public final class OnCallRoutinePlan {
      */
     public static List<Item> periodItems(Template tpl, OnCallRoutineSettings.Settings s, Set<LocalDate> holidays,
                                          String kind, String periodKey) {
+        return periodItems(tpl, s, holidays, kind, periodKey, Facts.UNKNOWN);
+    }
+
+    /**
+     * Koşul girdili dönem planı (2026-12-24, N-A): tek seferlik görev yalnız kendi günü, koşullu görev yalnız koşul TUTTUYSA
+     * ({@code Y}) gelir — okunamayan koşul (U) kaçırılmış sayılmaz, bu listeye girmez.
+     */
+    public static List<Item> periodItems(Template tpl, OnCallRoutineSettings.Settings s, Set<LocalDate> holidays,
+                                         String kind, String periodKey, Facts facts) {
         Predicate<LocalDate> workday = OnCallRoutineCalendar.workdayTest(s, holidays);
         List<Item> out = new ArrayList<>();
         if (tpl == null) return out;
@@ -246,7 +330,15 @@ public final class OnCallRoutinePlan {
                 if (!k.active() || !OnCallRoutineCodes.kindOf(k.frequency()).equals(kind)) continue;
                 Optional<LocalDate> due = OnCallRoutineCalendar.dueDay(k, kind, periodKey, workday);
                 if (due.isEmpty()) continue;
-                out.add(virtualOrRow(sec, k, new Planned(kind, periodKey, due.get()), due.get(), null, si, order));
+                String cs = null;
+                if (OnCallRoutineCodes.KIND_DAY.equals(kind)) {
+                    if (OnCallRoutineCodes.FREQ_ONCE.equals(k.frequency()) && !due.get().equals(k.onceDay())) continue;
+                    if (k.condition() != null) {
+                        cs = conditionState(facts, k.condition(), due.get());
+                        if (!OnCallRoutineCodes.COND_YES.equals(cs)) continue;
+                    }
+                }
+                out.add(virtualOrRow(sec, k, new Planned(kind, periodKey, due.get(), cs), due.get(), null, si, order));
             }
             si++;
         }
@@ -256,12 +348,14 @@ public final class OnCallRoutinePlan {
     private static Item virtualOrRow(Section sec, Task k, Planned p, LocalDate day, Row r, Integer so, Integer to) {
         String wf = k.windowFrom() != null ? k.windowFrom() : sec.windowFrom();
         String wt = k.windowTo() != null ? k.windowTo() : sec.windowTo();
+        // N-A: koşulu okunamayan görev zorunlu değildir (satıra da zorunsuz yazılır — kapanış onu kaçırılmış saymaz)
+        boolean flag = k.required() && !OnCallRoutineCodes.COND_UNKNOWN.equals(p.condState());
         if (r == null) {
-            boolean required = k.required() && (OnCallRoutineCodes.KIND_DAY.equals(p.kind()) || !day.isBefore(p.due()));
+            boolean required = flag && (OnCallRoutineCodes.KIND_DAY.equals(p.kind()) || !day.isBefore(p.due()));
             return new Item(k.id(), sec.id(), sec.title(), p.kind(), p.periodKey(), p.due(), k.title(), k.description(),
-                    k.links(), k.signals(), k.required(), required, k.frequency(), k.weekday(), k.monthlyRule(),
+                    k.links(), k.signals(), flag, required, k.frequency(), k.weekday(), k.monthlyRule(),
                     k.monthDay(), k.nth(), wf, wt, null, false, false, so == null ? 999 : so, to == null ? 999 : to,
-                    k.quality());
+                    k.quality(), k.condition(), p.condState(), k.onceDate());
         }
         LocalDate due = parseDay(r.dueDay(), p.due());
         // Açık gün (2026-12-03, kullanıcı isteği: "işaretlendikten sonra şablonda değişen görevin SON hâli gösterilmeli"):
@@ -269,15 +363,17 @@ public final class OnCallRoutinePlan {
         // zorunluluk GÜNCEL şablondan gelir — kimin ne zaman işaretlediği, notu ve durumu satırdan. Satırın kayıt anındaki
         // kopyası (dışa aktarım, olay geçmişi) değişmez; tamamlanmış / donmuş gün ise yalnız satırlardan çizilir (fromRow) —
         // "tamamlanmış günler değişmez". Hedef gün satırdaki kalır (kapanış işi onu okur).
-        boolean required = k.required() && (OnCallRoutineCodes.KIND_DAY.equals(r.periodKind()) || !day.isBefore(due));
+        boolean required = flag && (OnCallRoutineCodes.KIND_DAY.equals(r.periodKind()) || !day.isBefore(due));
         return new Item(r.taskId(), sec.id(), sec.title(), r.periodKind(), r.periodKey(), due, k.title(), k.description(),
-                k.links(), k.signals(), k.required(), required, k.frequency(), k.weekday(), k.monthlyRule(), k.monthDay(),
-                k.nth(), wf, wt, r, false, false, so == null ? 999 : so, to == null ? 999 : to, k.quality());
+                k.links(), k.signals(), flag, required, k.frequency(), k.weekday(), k.monthlyRule(), k.monthDay(),
+                k.nth(), wf, wt, r, false, false, so == null ? 999 : so, to == null ? 999 : to, k.quality(),
+                k.condition(), p.condState(), k.onceDate());
     }
 
-    private static Item fromRow(Row r, OnCallRoutineTemplate.Located loc, LocalDate day, boolean removed, Integer so, Integer to) {
+    private static Item fromRow(Row r, OnCallRoutineTemplate.Located loc, LocalDate day, boolean removed, boolean optional,
+                                String condState, Integer so, Integer to) {
         LocalDate due = parseDay(r.dueDay(), day);
-        boolean required = !removed && r.required()
+        boolean required = !removed && !optional && r.required()
                 && (OnCallRoutineCodes.KIND_DAY.equals(r.periodKind()) || !day.isBefore(due));
         Task k = loc == null ? null : loc.task();
         return new Item(r.taskId(), r.sectionId(), r.sectionTitle(), r.periodKind(), r.periodKey(), due, r.title(),
@@ -285,7 +381,8 @@ public final class OnCallRoutinePlan {
                 r.frequency(), k == null ? null : k.weekday(), k == null ? null : k.monthlyRule(),
                 k == null ? null : k.monthDay(), k == null ? null : k.nth(), r.windowFrom(), r.windowTo(), r, removed, false,
                 so == null ? 9_000 : so, to == null ? 9_000 + (int) Math.min(900, r.id() == null ? 0 : r.id() % 900) : to,
-                OnCallRoutineQuality.readJson(r.ex().qualityJson()));
+                OnCallRoutineQuality.readJson(r.ex().qualityJson()), k == null ? null : k.condition(), condState,
+                k == null ? null : k.onceDate());
     }
 
     /** Satır bu günden görülür mü (DAY: o gün; WEEK: o hafta; MONTH: son gününün haftasının Pazartesi'sinden ay sonuna). */
