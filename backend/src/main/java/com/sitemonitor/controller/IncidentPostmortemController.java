@@ -6,6 +6,7 @@ import com.sitemonitor.model.IncidentRecord;
 import com.sitemonitor.service.AuditService;
 import com.sitemonitor.service.IncidentService;
 import com.sitemonitor.service.PermissionService;
+import com.sitemonitor.service.incident.IncidentActionOpenSeriesService;
 import com.sitemonitor.service.incident.IncidentPostmortemService;
 import com.sitemonitor.service.userref.UserPublicIds;
 import com.sitemonitor.util.Msg;
@@ -45,6 +46,9 @@ public class IncidentPostmortemController {
 
     /** Opak kullanıcı kimliği çözümü (yoksa sayısal — dilim testleri). */
     @Autowired(required = false) private UserPublicIds userPublicIds;
+
+    /** Açık aksiyon serisi (2026-12-24); yoksa uç 404 (dilim testleri kurucuyu değiştirmeden çalışsın). */
+    @Autowired(required = false) private IncidentActionOpenSeriesService openSeries;
 
     public IncidentPostmortemController(IncidentService incidents, IncidentPostmortemService pm, PermissionService permissions,
                                         AuditService audit) {
@@ -160,6 +164,65 @@ public class IncidentPostmortemController {
         String query = q == null ? null : (q.length() > 200 ? q.substring(0, 200) : q);
         return ok(Map.of("data", pm.search(!all, scope, sessionUserId(session), mine, status, overdue, query, page, size,
                 (team, createdBy) -> IncidentController.canReadIncident(session, team, createdBy))));
+    }
+
+    /**
+     * Açık aksiyon serisi (2026-12-24) — gün gün açık aksiyon sayısı, takım kırılımı, aylık kapanma süresi ve
+     * {@code days_over} günden yaşlı açık aksiyonların müdürlük dağılımı. Kapı ve kapsam {@link #listActions} ile AYNI,
+     * tek farkla: aksiyon sahibi istisnası YOK (yalnız olay kaydı okuma kuralı). Salt okuma, denetime yazılmaz.
+     * {@code months}: 3 | 6 | 12 (varsayılan 6); {@code team}: takım id | {@code none} | {@code all};
+     * {@code days_over}: 30 | 50 | 90 (varsayılan 50); {@code fresh=1}: bellek en çok 5 sn.
+     */
+    @GetMapping("/actions/open-series")
+    public ResponseEntity<Map<String, Object>> actionOpenSeries(
+            @RequestParam(required = false) String months,
+            @RequestParam(required = false) String team,
+            @RequestParam(name = "days_over", required = false) String daysOver,
+            @RequestParam(required = false) String fresh,
+            HttpSession session) {
+        requireView(session);
+        if (openSeries == null) throw new java.util.NoSuchElementException("Açık aksiyon serisi bu sürümde yok");
+        int m = choice(months, IncidentActionOpenSeriesService.MONTH_CHOICES, IncidentActionOpenSeriesService.DEFAULT_MONTHS,
+                "months", "Ay sayısı 3, 6 ya da 12 olmalı.", "Months must be 3, 6 or 12.");
+        int d = choice(daysOver, IncidentActionOpenSeriesService.DAYS_OVER_CHOICES,
+                IncidentActionOpenSeriesService.DEFAULT_DAYS_OVER,
+                "days_over", "Eşik gün sayısı 30, 50 ya da 90 olmalı.", "The day threshold must be 30, 50 or 90.");
+        String teamKey = teamKey(team);
+        boolean all = SessionScope.seesAllMonitoring(session) || SessionScope.isGlobalViewer(session);
+        List<Long> scope = all ? null : SessionScope.viewTeamIdsWithGrants(session);   // + erişim paylaşımı
+        if (!all && teamKey != null && !IncidentActionOpenSeriesService.NO_TEAM.equals(teamKey)
+                && (scope == null || !scope.contains(Long.valueOf(teamKey)))) {
+            throw new SecurityException("Bu takımın aksiyonlarını görme yetkiniz yok");
+        }
+        boolean f = "1".equals(fresh) || "true".equalsIgnoreCase(fresh);
+        return ok(Map.of("data", openSeries.series(m, d, teamKey, all, scope,
+                (t, c) -> IncidentController.canReadIncident(session, t, c), f)));
+    }
+
+    /** İzinli değerlerden biri; boş → varsayılan; aksi 400 {@code VALIDATION_FAILED} + alan. */
+    private static int choice(String raw, List<Integer> allowed, int def, String field, String tr, String en) {
+        if (raw == null || raw.isBlank()) return def;
+        String v = raw.trim();
+        if (v.length() <= 4 && v.chars().allMatch(Character::isDigit)) {
+            int n = Integer.parseInt(v);
+            if (allowed.contains(n)) return n;
+        }
+        throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException(field, Msg.t(tr, en));
+    }
+
+    /** {@code team}: boş / {@code all} → null (tümü); {@code none} → takımsız; pozitif tam sayı → takım id; aksi 400. */
+    private static String teamKey(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String v = raw.trim();
+        if ("all".equalsIgnoreCase(v)) return null;
+        if (IncidentActionOpenSeriesService.NO_TEAM.equalsIgnoreCase(v)) return IncidentActionOpenSeriesService.NO_TEAM;
+        if (v.length() <= 18 && v.chars().allMatch(Character::isDigit)) {
+            long id = Long.parseLong(v);
+            if (id > 0) return String.valueOf(id);
+        }
+        throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("team", Msg.t(
+                "Takım bir takım kimliği, \"none\" ya da \"all\" olmalı.",
+                "Team must be a team id, \"none\" or \"all\"."));
     }
 
     // ── Yardımcılar ─────────────────────────────────────────────────────────────────────────────────

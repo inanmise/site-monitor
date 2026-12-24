@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { CircleHelp } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
+import { cn } from '@/lib/utils'
 import { Button } from '@/components/shadcn/button'
 import {
   Popover,
@@ -34,7 +35,7 @@ import {
  * "help.set.site.monitor.x" ham anahtarını gösterirdi. Tetikleyici de çizilmez —
  * boş baloncuk açan bir ikon, yardımın var olmadığından daha kötüdür.
  */
-export default function HelpTip({ helpKey, label }) {
+export default function HelpTip({ helpKey, label, ariaLabel, className }) {
   const t = useT()
   const [open, setOpen] = useState(false)
   const popId = useId()
@@ -43,7 +44,9 @@ export default function HelpTip({ helpKey, label }) {
   // Eksik çeviri: t() anahtarın kendisini döndürür → ham anahtar göstermek yerine hiç çizme.
   if (!helpKey || !text || text === helpKey) return null
 
-  const aria = label ? `${t('helptip.aria')}: ${label}` : t('helptip.aria')
+  // ariaLabel (2026-12-24, isteğe bağlı): çağıran kendi erişilebilir adını verir (ör. form alanlarında "Yardım: <alan adı>");
+  // yoksa eski kural.
+  const aria = ariaLabel || (label ? `${t('helptip.aria')}: ${label}` : t('helptip.aria'))
 
   const toggle = (e) => {
     // Tetikleyici bir <label> İÇİNDE de durabiliyor; varsayılan davranış tıklamayı
@@ -57,7 +60,7 @@ export default function HelpTip({ helpKey, label }) {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button asChild variant="ghost" size="icon-xs"
-          className="relative ml-[5px] size-[18px] cursor-pointer rounded-full align-[-3px] pointer-coarse:after:absolute pointer-coarse:after:-inset-[11px] text-muted-foreground hover:bg-transparent hover:text-primary data-[state=open]:text-primary dark:hover:bg-transparent">
+          className={cn('relative ml-[5px] size-[18px] cursor-pointer rounded-full align-[-3px] pointer-coarse:after:absolute pointer-coarse:after:-inset-[11px] text-muted-foreground hover:bg-transparent hover:text-primary data-[state=open]:text-primary dark:hover:bg-transparent', className)}>
           {/* <button> DEĞİL, role="button" taşıyan <span>: tetikleyici çoğu ekranda kontrolü
               SARAN bir <label> içinde duruyor ve <button> "labelable" bir elemandır — etiketin
               kontrolü sessizce bu düğme olur, asıl input ERİŞİLEBİLİR ADINI KAYBEDER ve etikete

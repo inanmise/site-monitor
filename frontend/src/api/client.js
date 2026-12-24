@@ -2371,6 +2371,20 @@ export const api = {
       const qs = q.toString()
       return request(`/incidents/actions${qs ? '?' + qs : ''}`)
     },
+    /**
+     * Açık aksiyon serisi (2026-12-24): `months` 3|6|12, `team` takım id | 'none' | 'all', `days_over` 30|50|90,
+     * `fresh` → sunucu belleği en çok 5 sn. `withStatus`: eski sunucu (404 / 405) ve yetki (403) ayırt edilir.
+     * `opts` = { timeoutMs, signal } — geç gelen yanıt çağıranın sıra korumasıyla düşürülür.
+     */
+    actionsOpenSeries: ({ months, team, days_over: daysOver, fresh } = {}, opts = {}) => {
+      const q = new URLSearchParams()
+      if (months != null && months !== '') q.set('months', String(months))
+      if (team != null && team !== '') q.set('team', String(team))
+      if (daysOver != null && daysOver !== '') q.set('days_over', String(daysOver))
+      if (fresh) q.set('fresh', '1')
+      const qs = q.toString()
+      return request(`/incidents/actions/open-series${qs ? '?' + qs : ''}`, { withStatus: true, timeoutMs: 30000, ...opts })
+    },
   },
 
   weeklyReports: {

@@ -6,6 +6,8 @@ import {
   FieldError as ShadcnFieldError,
 } from '@/components/shadcn/field'
 import { cn } from '@/lib/utils'
+import { useT } from '../../i18n/index.jsx'
+import HelpTip from './HelpTip.jsx'
 
 /**
  * Form alanı sarmalayıcısı — etiket ↔ kontrol bağını, ipucunu ve alan hatasını TEK yerde kurar.
@@ -46,8 +48,9 @@ export function FieldError({ id, children }) {
 }
 
 export default function Field({
-  label, required = false, hint, hintTone, error, name, className = '', children,
+  label, required = false, hint, hintTone, error, name, help, className = '', children,
 }) {
+  const t = useT()
   const base = useId()
   const id = `${base}-c`
   const hintId = hint ? `${base}-h` : null
@@ -74,11 +77,23 @@ export default function Field({
     // `name` → data-field: doğrulama hatası olan alana kaydırma/odak kancası (utils/formErrors.focusFormError, 2026-09-30).
     <ShadcnField role={undefined} data-invalid={error ? true : undefined} data-field={name || undefined}
       className={cn('mb-3.5 gap-1.5', className)}>
-      {label && (
-        <FieldLabel id={labelId} htmlFor={id} className="gap-1 font-semibold">
-          {label}{required && <> <span data-slot="field-required" className="text-destructive">*</span></>}
-        </FieldLabel>
-      )}
+      {label && (() => {
+        const labelEl = (
+          <FieldLabel id={labelId} htmlFor={id} className="gap-1 font-semibold">
+            {label}{required && <> <span data-slot="field-required" className="text-destructive">*</span></>}
+          </FieldLabel>
+        )
+        // help (2026-12-24): açıklama ikonu etiketin YANINDA, etiketin DIŞINDA — <label> içinde dursaydı kontrolün
+        // erişilebilir adına "Yardım: …" eklenirdi (accname gömülü düğmeyi okur). Yardım yoksa DOM eskisiyle aynı.
+        if (!help) return labelEl
+        const text = typeof label === 'string' ? label : undefined
+        return (
+          <div data-slot="field-label-row" className="flex min-w-0 flex-wrap items-center gap-x-1">
+            {labelEl}
+            <HelpTip helpKey={help} label={text} ariaLabel={text ? t('field.helpAria', text) : undefined} className="ml-0" />
+          </div>
+        )
+      })()}
       {control}
       {hint && <FieldHint id={hintId} tone={hintTone}>{hint}</FieldHint>}
       {error && <FieldError id={errorId}>{error}</FieldError>}

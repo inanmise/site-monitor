@@ -624,4 +624,19 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
     @Query("SELECT u.id, u.username, u.displayName, u.email, u.pushOptOut, u.pushLang FROM AppUser u "
          + "WHERE u.active = true AND u.systemRole = 'ADMIN' AND (u.authSource IS NULL OR UPPER(u.authSource) <> 'LDAP')")
     List<Object[]> findActiveGlobalAdminContactRows();
+
+    // ── Açık aksiyon serisi müdürlük kuralı (2026-12-24) ───────────────────────────────────────────────────
+
+    /** Kişilerin müdürlüğü — [id, müdürlük id, müdürlük adı] (foto / takım listesi yüklenmez). */
+    @Query("SELECT u.id, u.mudurlukId, u.mudurlukName FROM AppUser u WHERE u.id IN :ids")
+    List<Object[]> findDirectorateRowsByIds(@Param("ids") Collection<Long> ids);
+
+    /**
+     * Takımların AKTİF üyelerinin (birincil takım) müdürlük dağılımı — TEK gruplu sorgu:
+     * [takım id, müdürlük id, müdürlük adı, kişi sayısı]. Adı boş olan satırlar okunmaz.
+     */
+    @Query("SELECT u.teamId, u.mudurlukId, u.mudurlukName, COUNT(u) FROM AppUser u "
+         + "WHERE u.active = true AND u.teamId IN :teamIds AND u.mudurlukName IS NOT NULL "
+         + "GROUP BY u.teamId, u.mudurlukId, u.mudurlukName")
+    List<Object[]> countMemberDirectoratesByTeam(@Param("teamIds") Collection<Long> teamIds);
 }

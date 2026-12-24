@@ -271,7 +271,7 @@ export default function RetentionSettings({ readOnly = false }) {
   const section = ({ id, open, onToggle, Icon, label, extra, hint, children }) => (
     <CollapsibleSection key={id} data-section={id} open={open} onOpenChange={onToggle} icon={Icon}
       label={<>{label}{extra}</>} hint={hint} className="mb-3" contentClassName="pt-2.5"
-      triggerClassName="whitespace-normal [&>span:first-of-type]:min-w-0 [&>span:first-of-type]:flex-[1_1_0%] sm:[&>span:first-of-type]:flex-initial">
+      triggerClassName="whitespace-normal [&>[data-slot=stats-toggle-label]]:min-w-0 [&>[data-slot=stats-toggle-label]]:flex-[1_1_0%] sm:[&>[data-slot=stats-toggle-label]]:flex-initial">
       {children}
     </CollapsibleSection>
   )

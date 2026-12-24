@@ -63,6 +63,8 @@ const INCIDENTS = [
 ]
 
 beforeEach(() => {
+  // "Ayrıntılı döküm ve trend" artık varsayılan AÇIK (2026-12-24); bu dosyanın testleri kapalı başlayıp şeridi açar
+  localStorage.setItem('sm.ih.analysisOpen', '0')
   vi.clearAllMocks()
   // 2026-09-28 yeniden tasarım: süzgeçler adrese (`ih_*`) yazılıyor — önceki testin süzgeci sonrakine taşınmasın.
   window.history.replaceState({}, '', '/')
