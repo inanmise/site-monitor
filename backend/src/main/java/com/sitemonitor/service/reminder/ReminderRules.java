@@ -610,10 +610,16 @@ public final class ReminderRules {
         return anchor != null && !today.isBefore(anchor.plusDays(VALIDITY_DAYS));
     }
 
-    /** "dd.MM.yyyy HH:mm" (İstanbul) — e-posta / push metni. */
-    public static String fmt(LocalDate date, String time, LocalTime fallback) {
+    /**
+     * "dd.MM.yyyy HH:mm" (İstanbul) — e-posta / push metni. Saatsiz hatırlatmada yalnız "dd.MM.yyyy": bildirimin gönderildiği
+     * sistem saati (ayar) hatırlatmanın saati değildir, metne saat olarak yazılmaz (inceleme 2026-12-24).
+     */
+    public static String fmt(LocalDate date, String time) {
         if (date == null) return "";
-        LocalTime t = parseTime(time, fallback);
+        if (!validTime(time)) {
+            return String.format(Locale.ROOT, "%02d.%02d.%04d", date.getDayOfMonth(), date.getMonthValue(), date.getYear());
+        }
+        LocalTime t = parseTime(time, LocalTime.MIDNIGHT);
         return String.format(Locale.ROOT, "%02d.%02d.%04d %02d:%02d", date.getDayOfMonth(), date.getMonthValue(),
                 date.getYear(), t.getHour(), t.getMinute());
     }

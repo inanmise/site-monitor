@@ -409,4 +409,104 @@ class AdAccountSyncServiceTest {
     void outcomesAreUnique() {
         assertThat(new HashSet<>(AdAccountSyncService.OUTCOMES)).hasSize(AdAccountSyncService.OUTCOMES.size());
     }
+
+    // ── Bildirim yarıda kalırsa (pod öldü) — son durum ──
+
+    private static AdAccountSyncRun closedRun(long id, String status, String finishedAt, String deactivatedJson, int count) {
+        AdAccountSyncRun r = new AdAccountSyncRun();
+        r.setId(id);
+        r.setStatus(status);
+        r.setStartedAt("2026-12-02T23:30:00");
+        r.setFinishedAt(finishedAt);
+        r.setDeactivatedCount(count);
+        r.setDeactivatedJson(deactivatedJson);
+        return r;
+    }
+
+    @Test
+    void doneRunNeverNotified_nextRoundSettlesAndSendsOnce() {
+        // Tur DONE yazıldı, pod bildirimden önce öldü (notify_state NULL); sonraki tur başında bildirim sahiplenilip gönderilir.
+        when(q.allUsers()).thenReturn(List.of(
+                new UserRow(900L, "admin", "Yönetici", "admin@x.com", "ADMIN", "LOCAL", true, null, null, null, null, null)));
+        AdAccountSyncRun dead = closedRun(30L, AdAccountSyncRun.DONE, "2026-12-03T02:00:00",
+                "[{\"id\":3,\"username\":\"N3\",\"name\":\"Kişi 3\",\"reason\":\"DISABLED\"}]", 1);
+        when(runs.findUnnotified(anyString(), any())).thenReturn(List.of(dead));
+
+        svc.settleStale();
+
+        verify(runs).claimNotify(30L);
+        verify(email, times(1)).sendHtml(any(), any(), any(), any(), any(), any(), anyBoolean(), any());
+        verify(runs).finishNotify(30L, "SENT");
+    }
+
+    @Test
+    void unnotifiedRunOlderThanTwoDays_skippedWithTrace_noMail() {
+        AdAccountSyncRun old = closedRun(31L, AdAccountSyncRun.DONE, "2026-11-28T02:00:00",
+                "[{\"id\":3,\"username\":\"N3\",\"reason\":\"DISABLED\"}]", 1);
+        when(runs.findUnnotified(anyString(), any())).thenReturn(List.of(old));
+        ArgumentCaptor<NotificationLog> log = ArgumentCaptor.forClass(NotificationLog.class);
+
+        svc.settleStale();
+
+        verify(email, never()).sendHtml(any(), any(), any(), any(), any(), any(), anyBoolean(), any());
+        verify(runs).finishNotify(31L, "SKIPPED");
+        verify(logs).save(log.capture());
+        assertThat(log.getValue().getEmailStatus()).isEqualTo(AdAccountSyncService.STATUS_NOTIFY_TOO_OLD);
+    }
+
+    @Test
+    void staleSendingNotification_becomesUnknownWithOneTrace_neverResent() {
+        AdAccountSyncRun sending = closedRun(32L, AdAccountSyncRun.DONE, "2026-12-03T00:00:00", "[]", 2);
+        when(runs.findStaleNotify(anyString(), any())).thenReturn(List.of(sending));
+        when(runs.markNotifyUnknown(32L)).thenReturn(1);
+        ArgumentCaptor<NotificationLog> log = ArgumentCaptor.forClass(NotificationLog.class);
+
+        svc.settleStale();
+
+        verify(runs).markNotifyUnknown(32L);
+        verify(email, never()).sendHtml(any(), any(), any(), any(), any(), any(), anyBoolean(), any());
+        verify(runs, never()).claimNotify(32L);
+        verify(logs).save(log.capture());
+        assertThat(log.getValue().getEmailStatus()).isEqualTo(AdAccountSyncService.STATUS_NOTIFY_UNKNOWN);
+
+        // Başka pod kazandıysa (0 satır) iz yok.
+        org.mockito.Mockito.clearInvocations(logs);
+        when(runs.markNotifyUnknown(32L)).thenReturn(0);
+        svc.settleStale();
+        verify(logs, never()).save(any());
+    }
+
+    @Test
+    void twoManagerAccountsSharingAnAddress_oneMailWithBothTeamsPeople() {
+        // Aynı kişinin iki hesabı (MP / N), farklı takımları yönetiyor, aynı e-posta: tek posta, iki takımın kişisi de içinde.
+        when(q.allUsers()).thenReturn(List.of(
+                new UserRow(801L, "MP801", "Müdür", "mgr@x.com", "TEAM_ADMIN", "LDAP", true, 10L, null, null, null, null),
+                new UserRow(802L, "N801", "Müdür", "MGR@x.com", "TEAM_ADMIN", "LDAP", true, 20L, null, null, null, null)));
+        when(q.teams()).thenReturn(List.of(
+                new UserLifecycleQueries.TeamRow(10L, "Takım On", true, null, null, null),
+                new UserLifecycleQueries.TeamRow(20L, "Takım Yirmi", true, null, null, null)));
+        ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
+
+        svc.notifyDeactivated(5L, List.of(
+                Map.of("id", 3, "username", "N3", "name", "Kişi Üç", "reason", "DISABLED", "team_id", 10),
+                Map.of("id", 4, "username", "N4", "name", "Kişi Dört", "reason", "DISABLED", "team_id", 20)), null);
+
+        verify(email, times(1)).sendHtml(any(), any(), any(), any(), text.capture(), any(), anyBoolean(), any());
+        assertThat(text.getValue()).contains("Kişi Üç").contains("Kişi Dört");
+        verify(runs).finishNotify(5L, "SENT");
+    }
+
+    @Test
+    void sendException_logsClassNameNotRawMessage() {
+        when(q.allUsers()).thenReturn(List.of(
+                new UserRow(900L, "admin", "Yönetici", "admin@x.com", "ADMIN", "LOCAL", true, null, null, null, null, null)));
+        when(email.sendHtml(any(), any(), any(), any(), any(), any(), anyBoolean(), any()))
+                .thenThrow(new IllegalStateException("smtp.corp.local:25 iç ayrıntı"));
+        ArgumentCaptor<NotificationLog> log = ArgumentCaptor.forClass(NotificationLog.class);
+
+        svc.notifyDeactivated(5L, List.of(Map.of("id", 3, "username", "N3", "reason", "DISABLED")), null);
+
+        verify(logs).save(log.capture());
+        assertThat(log.getValue().getEmailStatus()).isEqualTo("FAILED: IllegalStateException");
+    }
 }

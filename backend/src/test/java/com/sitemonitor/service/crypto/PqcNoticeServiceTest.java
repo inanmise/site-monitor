@@ -516,4 +516,36 @@ class PqcNoticeServiceTest {
         assertThat(PqcNoticeRules.isRecovery(PqcReadiness.UNKNOWN, PqcReadiness.READY)).isFalse();
         assertThat(PqcNoticeRules.isRecovery(null, PqcReadiness.READY)).isFalse();
     }
+
+    @Test
+    @DisplayName("iki sahipli gerileme: tur ilk takımdan sonra durdurulursa satır SENT yazılmaz, SENDING kalır (denenmeyen takım yok sayılmaz)")
+    void stoppedAfterFirstTeam_twoOwnerChangeNotSent() {
+        jdbc.update("INSERT INTO pqc_level_changes (domain, team_id, ug_team_id, from_level, to_level, kind, changed_at, notify_state) "
+                + "VALUES ('two.example.com', 1, 2, 'READY', 'CRITICAL', 'REGRESS', '2027-02-23T08:00:00', 'PENDING')");
+        jdbc.update("INSERT INTO pqc_level_changes (domain, team_id, from_level, to_level, kind, changed_at, notify_state) "
+                + "VALUES ('one.example.com', 1, 'READY', 'CRITICAL', 'REGRESS', '2027-02-23T08:00:00', 'PENDING')");
+        SchedulerService sched = mock(SchedulerService.class);
+        when(sched.sideJobsStopping()).thenReturn(false, true);   // ilk takım (1) denenir, sonra kapanış
+        @SuppressWarnings("unchecked")
+        ObjectProvider<SchedulerService> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(sched);
+        PqcNoticeService svc = new PqcNoticeService(jdbc, settings, escalation, email, logRepo, teamRepo, certs, provider);
+
+        int delivered = svc.notifyRegressions(NOW, "https://sm.example.com");
+
+        assertThat(delivered).isEqualTo(1);
+        verify(email, times(1)).sendHtml(any(String[].class), any(), anyString(), anyString(), any(), any(), anyBoolean(), any());
+        // yalnız takım 1'e ait satır tamamlandı; takım 2 hiç denenmedi → iki sahipli satır SENDING kalır
+        assertThat(jdbc.queryForObject("SELECT notify_state FROM pqc_level_changes WHERE domain = 'one.example.com'", String.class))
+                .isEqualTo("SENT");
+        assertThat(jdbc.queryForObject("SELECT notify_state FROM pqc_level_changes WHERE domain = 'two.example.com'", String.class))
+                .isEqualTo("SENDING");
+        // 15 dk sonra bayat kuralı UNKNOWN + iz yazar, yeniden göndermez
+        when(sched.sideJobsStopping()).thenReturn(false);
+        when(settings.getBoolean(PqcNoticeService.KEY_COUNTDOWN, true)).thenReturn(false);
+        svc.runOnce(NOW.plusSeconds(16 * 60));
+        assertThat(jdbc.queryForObject("SELECT notify_state FROM pqc_level_changes WHERE domain = 'two.example.com'", String.class))
+                .isEqualTo("UNKNOWN");
+        verify(email, times(1)).sendHtml(any(String[].class), any(), anyString(), anyString(), any(), any(), anyBoolean(), any());
+    }
 }

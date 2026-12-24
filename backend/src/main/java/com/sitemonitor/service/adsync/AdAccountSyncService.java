@@ -54,6 +54,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 
@@ -79,7 +80,8 @@ import java.util.function.Supplier;
  *       (tetik {@value #TRIGGER}); sistem bakımı susturması → SKIPPED satırı.</li>
  * </ol>
  * Koşucu pod ölürse: sonraki tur, 1 saatten eski RUNNING satırı INTERRUPTED yapar ve listesindeki kişilerin bildirimini
- * (sahiplenilmemişse) tamamlar. Fark raporu (e-posta / telefon / unvan / ad / birim) yalnız ALAN ANAHTARLARIYLA saklanır.
+ * (sahiplenilmemişse) tamamlar; tur kapanıp bildirimi sahiplenilmeden ölürse bildirimi sonraki tur gönderir (2 günden eski
+ * ise yalnız SKIPPED izi); bildirim sahiplenilip sonucu yazılmadan ölürse satır UNKNOWN + iz olur, yeniden gönderilmez. Fark raporu (e-posta / telefon / unvan / ad / birim) yalnız ALAN ANAHTARLARIYLA saklanır.
  */
 @Slf4j
 @Service
@@ -96,6 +98,15 @@ public class AdAccountSyncService {
     public static final int MAX_DRIFT_ROWS = 2_000;
     public static final int KEEP_RUNS = 90;
     public static final long STALE_MS = 60 * 60_000L;
+    /** Kapanmış turun bildirimi bu süre içinde sahiplenilmediyse sonuçlayan pod öldü sayılır (sonraki tur tamamlar). */
+    public static final long NOTIFY_SETTLE_MS = 10 * 60_000L;
+    /** Bundan eski, bildirimi hiç gönderilmemiş tur artık bildirilmez (eski pasife almalar için geç posta yok) — iz kalır. */
+    public static final long NOTIFY_MAX_AGE_MS = 2 * 24 * 60 * 60_000L;
+    static final String STATUS_NOTIFY_TOO_OLD =
+            "SKIPPED: bildirim zamanı geçti — turun bildirimi gönderilemeden pod durmuştu; 2 günden eski, gönderilmedi";
+    /** Yarıda kalmış bildirim izi — yeniden gönderilmez. */
+    public static final String STATUS_NOTIFY_UNKNOWN =
+            "FAILED: sonuç bilinmiyor — bildirimi gönderen pod yarıda durdu; yeniden gönderilmedi";
     /** Bağlama hesabı parolası bu kadar gün içinde dolacaksa uyar. */
     public static final int BIND_WARN_DAYS = 14;
     /** Bu kadar ya da daha çok hesabın HEPSİ AD'de bulunamazsa tur okunamamış sayılır (hiçbir hesap değişmez). */
@@ -452,26 +463,38 @@ public class AdAccountSyncService {
             }
             String base = settings.getString("site.monitor.app.base-url", "");
             boolean muted = muted();
-            Set<String> seen = new HashSet<>();
-            int sent = 0;
+            String subjectAll = AdAccountSyncMail.subjectDeactivated(people.size());
+            // Alıcılar adres başına BİRLEŞTİRİLİR: aynı adresi paylaşan hesaplar (aynı kişinin iki hesabı) tek posta alır; global
+            // yönetici adresi tüm listeyi alır, takım yöneticisi hesaplarının kişileri birleşir (ikinci hesabın takımı düşmez).
+            Map<String, Recipient> byAddr = new LinkedHashMap<>();
             // Global yöneticiler: tüm liste
             for (UserRow u : dir.users()) {
                 if (!u.active() || !dir.globalAdmin(u)) continue;
-                sent += sendOne(u, people, true, base, muted, seen, runId) ? 1 : 0;
+                Recipient r = recipientFor(byAddr, u, true, subjectAll);
+                if (r != null) r.global = true;
             }
             // Takım yöneticileri: yalnız yönettiği takımların kişileri
-            Map<Long, List<AdAccountSyncMail.Person>> byManager = new LinkedHashMap<>();
+            Map<Long, Set<Integer>> byManager = new LinkedHashMap<>();
             for (int i = 0; i < done.size(); i++) {
                 Long team = teamOf.get(((Number) done.get(i).get("id")).longValue());
                 if (team == null) continue;
                 for (Long mgr : dir.scopedManagersOf(team)) {
-                    byManager.computeIfAbsent(mgr, k -> new ArrayList<>()).add(people.get(i));
+                    byManager.computeIfAbsent(mgr, k -> new LinkedHashSet<>()).add(i);
                 }
             }
-            for (Map.Entry<Long, List<AdAccountSyncMail.Person>> en : byManager.entrySet()) {
+            for (Map.Entry<Long, Set<Integer>> en : byManager.entrySet()) {
                 UserRow m = dir.user(en.getKey());
                 if (m == null || !m.active() || dir.globalAdmin(m)) continue;
-                sent += sendOne(m, en.getValue(), false, base, muted, seen, runId) ? 1 : 0;
+                Recipient r = recipientFor(byAddr, m, false,
+                        AdAccountSyncMail.subjectDeactivated(en.getValue().size()));
+                if (r != null) r.people.addAll(en.getValue());
+            }
+            int sent = 0;
+            for (Recipient r : byAddr.values()) {
+                List<AdAccountSyncMail.Person> list = new ArrayList<>();
+                if (r.global) list.addAll(people);
+                else for (Integer i : new TreeSet<>(r.people)) list.add(people.get(i));
+                sent += sendOne(r.to, r.addr, list, r.global, base, muted, runId) ? 1 : 0;
             }
             if (muted) state = "SKIPPED";
             log.info("AD eşitlemesi bildirimi: {} alıcıya gönderildi [run {}]", sent, runId);
@@ -485,16 +508,33 @@ public class AdAccountSyncService {
         }
     }
 
-    private boolean sendOne(UserRow to, List<AdAccountSyncMail.Person> people, boolean global, String base, boolean muted,
-                            Set<String> seen, long runId) {
-        String addr = to.email() == null ? "" : to.email().strip();
+    /** Bir adrese giden tek posta (ilk hesabın adıyla); global ise tüm liste, değilse birleşen kişi sıraları. */
+    private static final class Recipient {
+        final UserRow to;
+        final String addr;
+        boolean global;
+        final Set<Integer> people = new LinkedHashSet<>();
+
+        Recipient(UserRow to, String addr) {
+            this.to = to;
+            this.addr = addr;
+        }
+    }
+
+    /** Adressiz hesap hemen iz bırakır ({@code null}); aksi adres başına tek alıcı (büyük-küçük harf duyarsız). */
+    private Recipient recipientFor(Map<String, Recipient> byAddr, UserRow u, boolean global, String subject) {
+        String addr = u.email() == null ? "" : u.email().strip();
+        if (addr.isBlank()) {
+            saveLog(u.name(), "", subject, global ? "SYSTEM_ADMIN" : "TEAM_MANAGER", "SKIPPED: e-posta adresi yok");
+            return null;
+        }
+        return byAddr.computeIfAbsent(addr.toLowerCase(Locale.ROOT), k -> new Recipient(u, addr));
+    }
+
+    private boolean sendOne(UserRow to, String addr, List<AdAccountSyncMail.Person> people, boolean global, String base,
+                            boolean muted, long runId) {
         String role = global ? "SYSTEM_ADMIN" : "TEAM_MANAGER";
         String subject = AdAccountSyncMail.subjectDeactivated(people.size());
-        if (addr.isBlank()) {
-            saveLog(to.name(), "", subject, role, "SKIPPED: e-posta adresi yok");
-            return false;
-        }
-        if (!seen.add(addr.toLowerCase(Locale.ROOT))) return false;   // aynı adrese ikinci posta yok
         if (muted) {
             saveLog(to.name(), addr, subject, role, "SKIPPED: sistem bakımı");
             return false;
@@ -505,7 +545,7 @@ public class AdAccountSyncService {
             String st = email.sendHtml(new String[] {addr}, null, subject, mail.html(), mail.text(), null, false, null);
             status = st == null ? "FAILED: yanıt yok" : st;
         } catch (RuntimeException e) {
-            status = "FAILED: " + clip(e.getMessage(), 180);
+            status = "FAILED: " + e.getClass().getSimpleName();   // ham istisna metni günlüğe yazılmaz
         }
         saveLog(to.name(), addr, subject, role, status);
         return status.startsWith("SENT") || status.startsWith("QUEUED");
@@ -545,7 +585,7 @@ public class AdAccountSyncService {
                     String st = email.sendHtml(new String[] {addr}, null, subject, mail.html(), mail.text(), null, false, null);
                     status = st == null ? "FAILED: yanıt yok" : st;
                 } catch (RuntimeException e) {
-                    status = "FAILED: " + clip(e.getMessage(), 180);
+                    status = "FAILED: " + e.getClass().getSimpleName();   // ham istisna metni günlüğe yazılmaz
                 }
                 saveLog(u.name(), addr, subject, "SYSTEM_ADMIN", status);
             }
@@ -573,8 +613,24 @@ public class AdAccountSyncService {
 
     // ── Yarım kalan turlar / saklama ──────────────────────────────────────────────────
 
-    /** 1 saatten eski RUNNING satırları kapatır ve (sahiplenilmemişse) listesindeki kişilerin bildirimini tamamlar. */
+    /**
+     * Yarım kalanları sonuçlar (kilit altında, tur başında): (1) sahiplenilip sonucu yazılmamış bildirim (gönderen pod öldü)
+     * → UNKNOWN + tek iz, YENİDEN GÖNDERİLMEZ; (2) 1 saatten eski RUNNING satır → INTERRUPTED + (sahiplenilmemişse)
+     * listesindeki kişilerin bildirimi; (3) kapanmış (DONE / INTERRUPTED) ama bildirimi hiç sahiplenilmemiş tur (sonuçlayan
+     * pod bildirimden önce öldü) → bildirim şimdi sahiplenilip gönderilir.
+     */
     void settleStale() {
+        try {
+            String notifyBefore = ISO.format(Instant.now(clock).minusMillis(STALE_MS));
+            for (AdAccountSyncRun r : runs.findStaleNotify(notifyBefore, PageRequest.of(0, 10))) {
+                if (runs.markNotifyUnknown(r.getId()) != 1) continue;
+                log.warn("AD eşitlemesi: yarıda kalmış bildirim UNKNOWN yapıldı, yeniden gönderilmedi (run {})", r.getId());
+                saveLog("-", "", AdAccountSyncMail.subjectDeactivated(n(r.getDeactivatedCount())), "SYSTEM_ADMIN",
+                        STATUS_NOTIFY_UNKNOWN);
+            }
+        } catch (RuntimeException e) {
+            log.warn("AD eşitlemesi: yarıda kalan bildirimler okunamadı: {}", e.toString());
+        }
         try {
             String before = ISO.format(Instant.now(clock).minusMillis(STALE_MS));
             for (AdAccountSyncRun r : runs.findStaleRunning(before, PageRequest.of(0, 10))) {
@@ -585,6 +641,25 @@ public class AdAccountSyncService {
             }
         } catch (RuntimeException e) {
             log.warn("AD eşitlemesi: yarım kalan turlar okunamadı: {}", e.toString());
+        }
+        try {
+            String before = ISO.format(Instant.now(clock).minusMillis(NOTIFY_SETTLE_MS));
+            String tooOld = ISO.format(Instant.now(clock).minusMillis(NOTIFY_MAX_AGE_MS));
+            for (AdAccountSyncRun r : runs.findUnnotified(before, PageRequest.of(0, 10))) {
+                List<Map<String, Object>> done = parseList(r.getDeactivatedJson());
+                if (!done.isEmpty() && r.getFinishedAt() != null && r.getFinishedAt().compareTo(tooOld) < 0) {
+                    if (runs.claimNotify(r.getId()) != 1) continue;
+                    saveLog("-", "", AdAccountSyncMail.subjectDeactivated(done.size()), "SYSTEM_ADMIN", STATUS_NOTIFY_TOO_OLD);
+                    runs.finishNotify(r.getId(), "SKIPPED");
+                    continue;
+                }
+                if (!done.isEmpty()) {
+                    log.warn("AD eşitlemesi: bildirimi gönderilmemiş tur tamamlanıyor (run {}, {} kişi)", r.getId(), done.size());
+                }
+                notifyDeactivated(r.getId(), done, safeImpact(done));   // sahiplenme koşullu — yalnız bir pod gönderir
+            }
+        } catch (RuntimeException e) {
+            log.warn("AD eşitlemesi: bildirimi bekleyen turlar okunamadı: {}", e.toString());
         }
     }
 

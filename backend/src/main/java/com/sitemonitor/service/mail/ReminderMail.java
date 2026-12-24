@@ -1,5 +1,6 @@
 package com.sitemonitor.service.mail;
 
+import com.sitemonitor.service.PushText;
 import com.sitemonitor.service.mail.MailKit.Badge;
 import com.sitemonitor.service.mail.MailKit.Row;
 import com.sitemonitor.service.mail.MailTokens.Tone;
@@ -17,7 +18,8 @@ public final class ReminderMail {
     private ReminderMail() { }
 
     /**
-     * Girdi. {@code when} = "dd.MM.yyyy HH:mm" (İstanbul; tarihsizde null); {@code daysLeft} hedefe kalan takvim günü
+     * Girdi. {@code when} = "dd.MM.yyyy HH:mm" (İstanbul; saatsiz hatırlatmada yalnız "dd.MM.yyyy" — sistemin gönderim saati
+     * hatırlatmanın saati değildir; tarihsizde null); {@code daysLeft} hedefe kalan takvim günü
      * (geçtiyse negatif; ön uyarıda 0 = "bugün"); {@code subtasksTotal/Done} alt görev özeti; {@code appUrl} boşsa bağlantı düğmesi çizilmez.
      */
     public record Info(String kind, long id, String title, String notes, String url, String listName, String priority,
@@ -42,9 +44,9 @@ public final class ReminderMail {
         }
         String head = switch (in.kind()) {
             case "PRE" -> in.daysLeft() <= 0 ? (en ? "Reminder due today" : "Hatırlatma: bugün")
-                    : en ? "Reminder in " + in.daysLeft() + " days" : "Hatırlatma: " + in.daysLeft() + " gün kaldı";
+                    : en ? "Reminder in " + days(in.daysLeft()) : "Hatırlatma: " + in.daysLeft() + " gün kaldı";
             case "DUE" -> en ? "Reminder due now" : "Hatırlatma zamanı geldi";
-            case "OVERDUE" -> en ? "Reminder overdue " + (-in.daysLeft()) + " days" : "Hatırlatma " + (-in.daysLeft()) + " gündür gecikiyor";
+            case "OVERDUE" -> en ? "Reminder overdue " + days(-in.daysLeft()) : "Hatırlatma " + (-in.daysLeft()) + " gündür gecikiyor";
             case "ESCALATE" -> en ? "Team reminder still open" : "Takım hatırlatması hâlâ açık";
             case "VALIDITY" -> en ? "Is this reminder still needed?" : "Bu hatırlatma hâlâ geçerli mi?";
             default -> en ? "Reminder" : "Hatırlatma";
@@ -60,12 +62,37 @@ public final class ReminderMail {
     }
 
     /**
+     * Push metnini kişinin canlı mesaj tavanına ({@code UserPushService.messageCharLimit()}, en az 80) sığdırır: yalnız BAŞLIK
+     * kısaltılır, zaman ve durum ("3 gün kaldı", "gecikiyor") hep kalır — push servisi taşan metni SONDAN kestiğinden uzun bir
+     * başlık tarih ve durumu düşürüyordu (inceleme 2026-12-24). Ölçüm kanala giden biçimle ({@link PushText#pushSafe}) yapılır.
+     * {@code limit <= 0} (bilinmiyor) → {@link #pushText} aynen. Döngü başlık uzunluğuyla (≤ 140) sınırlı.
+     */
+    public static String pushText(Info in, boolean en, int limit) {
+        String full = pushText(in, en);
+        if (limit <= 0 || PushText.pushSafe(full).length() <= limit) return full;
+        String urgent = in.flagged() ? (en ? "URGENT: " : "ACİL: ") : "";
+        String tail = (in.when() == null ? "" : " — " + in.when()) + state(in, en);
+        String title = oneLine(in.title(), 140);
+        String candidate = full;
+        for (int keep = title.length() - 1; keep >= 1; keep--) {
+            candidate = urgent + cut(title, keep).trim() + "…" + tail;
+            if (PushText.pushSafe(candidate).length() <= limit) return candidate;
+        }
+        return candidate;   // tavan zaman + durumu bile almıyor (pratikte olmaz: en kötü ~50 karakter); servis keser
+    }
+
+    /**
      * Push'a giden metin. Kişisel hatırlatmada BAŞLIK YOK (2026-12-24): push satırı ({@code user_push_deliveries.message})
      * yöneticinin push günlüğünde okunur, kişisel hatırlatma yalnız sahibine aittir — "Kişisel hatırlatma — zaman (durum)";
      * başlık sahibine giden e-postada ve uygulamada. Takım hatırlatması {@link #pushText}.
      */
     public static String pushMessage(Info in, boolean en) {
-        if (!in.personal()) return pushText(in, en);
+        return pushMessage(in, en, 0);
+    }
+
+    /** {@link #pushMessage(Info, boolean)} — takım hatırlatmasında başlık {@code limit}'e sığdırılır ({@link #pushText(Info, boolean, int)}). */
+    public static String pushMessage(Info in, boolean en, int limit) {
+        if (!in.personal()) return pushText(in, en, limit);
         String urgent = in.flagged() ? (en ? "URGENT: " : "ACİL: ") : "";
         String when = in.when() == null ? "" : " — " + in.when();
         return urgent + (en ? "Personal reminder" : "Kişisel hatırlatma") + when + state(in, en);
@@ -98,9 +125,9 @@ public final class ReminderMail {
     private static String personalHead(Info in, boolean en) {
         return switch (in.kind()) {
             case "PRE" -> in.daysLeft() <= 0 ? (en ? "due today" : "bugün")
-                    : en ? "in " + in.daysLeft() + " days" : in.daysLeft() + " gün kaldı";
+                    : en ? "in " + days(in.daysLeft()) : in.daysLeft() + " gün kaldı";
             case "DUE" -> en ? "due now" : "zamanı geldi";
-            case "OVERDUE" -> en ? "overdue " + (-in.daysLeft()) + " days" : (-in.daysLeft()) + " gündür gecikiyor";
+            case "OVERDUE" -> en ? "overdue " + days(-in.daysLeft()) : (-in.daysLeft()) + " gündür gecikiyor";
             case "VALIDITY" -> en ? "still needed?" : "hâlâ geçerli mi?";
             default -> en ? "reminder" : "hatırlatma";
         };
@@ -109,7 +136,7 @@ public final class ReminderMail {
     private static String state(Info in, boolean en) {
         return switch (in.kind()) {
             case "PRE" -> in.daysLeft() <= 0 ? (en ? " (today)" : " (bugün)")
-                    : en ? " (in " + in.daysLeft() + " days)" : " (" + in.daysLeft() + " gün kaldı)";
+                    : en ? " (in " + days(in.daysLeft()) + ")" : " (" + in.daysLeft() + " gün kaldı)";
             case "DUE" -> en ? " (due now)" : " (zamanı geldi)";
             case "OVERDUE" -> en ? " (overdue " + (-in.daysLeft()) + " d)" : " (" + (-in.daysLeft()) + " gündür gecikiyor)";
             default -> "";
@@ -160,7 +187,7 @@ public final class ReminderMail {
         d.keyValue(rows);
         if (in.notes() != null && !in.notes().isBlank()) {
             d.heading(en ? "Notes" : "Notlar");
-            d.paragraph(in.notes().length() > 2000 ? in.notes().substring(0, 2000) + "…" : in.notes());
+            d.paragraph(in.notes().length() > 2000 ? cut(in.notes(), 2000) + "…" : in.notes());
         }
         String base = in.appUrl() == null ? "" : in.appUrl().replaceAll("/+$", "");
         if (!base.isBlank()) {
@@ -188,9 +215,9 @@ public final class ReminderMail {
         return switch (in.kind()) {
             // Ön uyarı hedef gününe kaldıysa (1 günlük uyarı gece yarısından sonra gitti) "0 gün kaldı" değil "bugün" yazar.
             case "PRE" -> in.daysLeft() <= 0 ? (en ? "Due today (" + in.when() + ")." : in.when() + " — bugün.")
-                    : en ? "Due in " + in.daysLeft() + " days (" + in.when() + ")." : in.when() + " tarihine " + in.daysLeft() + " gün kaldı.";
+                    : en ? "Due in " + days(in.daysLeft()) + " (" + in.when() + ")." : in.when() + " tarihine " + in.daysLeft() + " gün kaldı.";
             case "DUE" -> en ? "It is due now (" + in.when() + ")." : "Zamanı geldi (" + in.when() + ").";
-            case "OVERDUE" -> en ? "It was due " + (-in.daysLeft()) + " days ago (" + in.when() + ") and is not done yet."
+            case "OVERDUE" -> en ? "It was due " + days(-in.daysLeft()) + " ago (" + in.when() + ") and is not done yet."
                     : in.when() + " tarihinde bitmesi gerekiyordu; " + (-in.daysLeft()) + " gündür tamamlanmadı.";
             case "ESCALATE" -> en ? "Due " + in.when() + ", still open." : in.when() + " tarihliydi, hâlâ açık.";
             case "VALIDITY" -> en ? "Please confirm whether this reminder is still needed." : "Bu hatırlatmanın hâlâ gerekli olup olmadığını teyit edin.";
@@ -215,7 +242,22 @@ public final class ReminderMail {
             char c = s.charAt(i);
             b.append(c < 0x20 || c == 0x7f ? ' ' : c);
         }
+        // Kesim bir vekil çiftin ortasına düşmesin (yarım emoji "?" olarak görünür).
+        if (s.length() > max && b.length() > 0 && Character.isHighSurrogate(b.charAt(b.length() - 1))) b.setLength(b.length() - 1);
         String out = b.toString().trim();
         return s.length() > max ? out + "…" : out;
+    }
+
+    /** İlk {@code max} karakter — vekil çiftin ortasından kesmez (yüksek vekil sonda kalırsa o da düşer). */
+    static String cut(String s, int max) {
+        if (s == null || s.length() <= max) return s;
+        int end = Math.max(0, max);
+        if (end > 0 && Character.isHighSurrogate(s.charAt(end - 1))) end--;
+        return s.substring(0, end);
+    }
+
+    /** İngilizce gün sayısı: 1 → "1 day", diğerleri "N days" (Türkçe metin tekil / çoğul ayırmaz). */
+    static String days(long n) {
+        return n + (n == 1 ? " day" : " days");
     }
 }

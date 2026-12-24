@@ -271,6 +271,21 @@ public class OnCallRoutineService {
         return new CtxPage(out, total);
     }
 
+    /**
+     * {@code /me} rozeti (60 sn'de bir sorulur; inceleme 2026-12-24): verilen takımlardan rutini kurulu + etkin + silinmemiş
+     * olanların ada göre ilk {@code limit}'i. Uygun kimlikler ÖNCE okunur, sıralanıp kesilir; şablon yalnız seçilen takımlar için
+     * ayrıştırılır (eskiden okunabilen her takımın şablonu her istekte ayrıştırılıp sonra süzülüyordu). Sonuç
+     * {@code ctxs(ids)} + süz + sırala + kes ile aynıdır; okuma ile kurma arasında değişen satır yine süzülür.
+     */
+    public List<TeamCtx> liveCtxsByName(Collection<Long> teamIds, int limit) {
+        if (teamIds == null || teamIds.isEmpty() || limit <= 0) return List.of();
+        List<Long> live = store.liveConfiguredTeamIdsAmong(teamIds);
+        if (live.isEmpty()) return List.of();
+        List<TeamCtx> out = new ArrayList<>();
+        for (TeamCtx c : ctxsByName(live, limit).ctxs()) if (c.configured() && c.enabled()) out.add(c);
+        return out;
+    }
+
     private TeamCtx build(Team t, TeamRow row, OnCallRotation.Config rot) {
         OnCallRoutineTemplate.Read read = row == null ? new OnCallRoutineTemplate.Read(Template.empty(), false)
                 : OnCallRoutineTemplate.readStored(row.templateJson());

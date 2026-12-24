@@ -724,8 +724,7 @@ public class StatusPageService {
             for (int i = 0; i < hTotal.length; i++) {
                 char tone = dayTone(hTotal[i], hUp[i], target);
                 tones.append(tone);
-                pcts.add(hTotal[i] <= 0 ? null : tone == 'o' ? com.sitemonitor.util.AvailabilityMath.pct(hTotal[i], hUp[i], 2)
-                        : ExecutiveStatsService.belowTargetPct(hTotal[i], hTotal[i] - hUp[i], target));
+                pcts.add(periodPct(hTotal[i], hUp[i], target));
                 if (hMaint[i] > 0) maint.put(String.valueOf(i), hMaint[i]);
                 t90 += hTotal[i]; u90 += hUp[i]; m90 += hMaint[i];
                 if (i >= hTotal.length - 30) { t30 += hTotal[i]; u30 += hUp[i]; }
@@ -739,8 +738,10 @@ public class StatusPageService {
             h.put("tones", tones.toString());
             h.put("maint_hours", maint);
             h.put("alarms", history.alarmsAvailable() ? new java.util.TreeMap<>(seen) : null);
-            h.put("uptime_30d", t30 > 0 ? com.sitemonitor.util.AvailabilityMath.pct(t30, u30, 2) : null);
-            h.put("uptime_90d", t90 > 0 ? com.sitemonitor.util.AvailabilityMath.pct(t90, u90, 2) : null);
+            // 30 / 90 gün özeti de gün yüzdesiyle AYNI kural: hedef altı dönem aşağı kesilir — yarım-yukarı yuvarlama 99,8955'i
+            // 99,90 yazıp hedefte görünmesin (inceleme 2026-12-24).
+            h.put("uptime_30d", periodPct(t30, u30, target));
+            h.put("uptime_90d", periodPct(t90, u90, target));
             h.put("maint_hours_90d", m90);
             return h;
         }
@@ -975,6 +976,19 @@ public class StatusPageService {
         long ttl = cacheMs > 0 ? UPTIME_CACHE_MS : 0;
         String key = from + (ex ? "|m" : "") + (withUptime ? "|u" : "");
         return uptimeMemo.get(key, ttl, false, () -> loadUptime(from, to, uptimeSql(ex, withUptime)));
+    }
+
+    /**
+     * Bir dönemin (gün / 30 / 90 gün) erişilebilirlik yüzdesi: hedefi KESİN oranla karşılıyorsa 2 hane (hata varken 100 değil),
+     * karşılamıyorsa aşağı kesilmiş ve hedefin altında yazılan değer ({@link ExecutiveStatsService#belowTargetPct}); veri yoksa null.
+     */
+    static Double periodPct(long total, long up, double target) {
+        if (total <= 0) return null;
+        long ok = Math.min(Math.max(0, up), total);
+        long fail = total - ok;
+        return Boolean.TRUE.equals(AvailabilityWeekService.meetsTarget(total, fail, target))
+                ? com.sitemonitor.util.AvailabilityMath.pct(total, ok, 2)
+                : ExecutiveStatsService.belowTargetPct(total, fail, target);
     }
 
     /** Gün tonu (saf kural): n veri yok, o hedefte, w hedefin 1 puan altına kadar, b daha altı — kesin oranla. */
