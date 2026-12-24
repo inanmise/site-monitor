@@ -98,6 +98,7 @@ class IdentityMaskGateTest {
     void setUp() {
         service = new UserActivityService(auditLogRepo, userRepo, teamRepo, userService, pageUsage, jdbc, appSettings);
         com.sitemonitor.service.UserActivityRows.mirrorFindAll(userRepo);   // 2026-11-17 perf: dar satır, fikstür aynı
+        com.sitemonitor.service.AuditLoginStubs.mirrorLoginWindow(auditLogRepo);   // 2026-12-24 perf: kişiye süzülmüş sorgu
         Team t = new Team(); t.setId(5L); t.setName("Takım A");
         when(teamRepo.findAll()).thenReturn(List.of(t));
         when(appSettings.getInt(eq("site.monitor.ui.inactivity-minutes"), anyInt())).thenReturn(30);

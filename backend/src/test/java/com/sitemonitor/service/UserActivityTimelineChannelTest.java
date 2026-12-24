@@ -59,6 +59,7 @@ class UserActivityTimelineChannelTest {
                 ev(3, "LOGIN", "SUCCESS", null, null, 30),
                 ev(4, "LOGIN_FAILED", "FAILURE", "BAD_PASSWORD: attempt #1/5 for x", "{\"method\":\"LDAP\"}", 20),
                 ev(5, "LOGIN", "SUCCESS", null, "{\"method\":\"OTP_EMAIL\"}", 10)));
+        AuditLoginStubs.mirrorLoginWindow(audit);   // 2026-12-24 perf: kişiye süzülmüş / sayım sorguları, fikstür aynı
         UserActivityService svc = new UserActivityService(audit, users, mock(TeamRepository.class), mock(UserService.class),
                 mock(PageUsageService.class), mock(JdbcTemplate.class), mock(AppSettingsService.class));
 

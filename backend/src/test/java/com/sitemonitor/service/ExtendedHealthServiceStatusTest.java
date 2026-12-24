@@ -79,7 +79,9 @@ class ExtendedHealthServiceStatusTest {
     void domainExpirySource_clientThrows_alarm() {
         when(rdapDomainClient.getSourceStatus()).thenThrow(new IllegalStateException("rdap down"));
         Map<String, Object> m = service.getDomainExpirySourceStatus();
-        assertThat(m).containsEntry("source", "NONE").containsEntry("alarm", true).containsEntry("reason", "rdap down");
+        assertThat(m).containsEntry("source", "NONE").containsEntry("alarm", true).containsEntry("reason", "IllegalStateException");
+        // Ham hata metni yanıta girmez (2026-12-24): yalnız sınıf adı
+        assertThat(m.values()).doesNotContain("rdap down");
     }
 
     @Test
@@ -113,6 +115,28 @@ class ExtendedHealthServiceStatusTest {
                 .containsEntry("last_network_errors", 12)
                 .containsKeys("detected_at", "resolved_at", "last_error_rate", "threshold", "min_errors",
                         "pending_alert_email", "pending_resolved_email");
+    }
+
+    @Test
+    @DisplayName("getNetworkStatus: kesinti durumu okunamadıysa son bilinen değerlerle birlikte error (sınıf adı) gelir")
+    void networkStatus_readErrorIsCarried() {
+        SchedulerService sched = mock(SchedulerService.class);
+        when(sched.networkOutageSnapshot()).thenReturn(
+                com.sitemonitor.service.outage.CertNetworkOutageService.NONE.withReadError("CannotGetJdbcConnectionException"));
+        ReflectionTestUtils.setField(service, "schedulerService", sched);
+
+        Map<String, Object> m = service.getNetworkStatus();
+        assertThat(m).containsEntry("alarm", false).containsEntry("error", "CannotGetJdbcConnectionException");
+    }
+
+    @Test
+    @DisplayName("getNetworkStatus: okuma başarılıysa error alanı hiç yoktur (eski şekil)")
+    void networkStatus_okHasNoError() {
+        SchedulerService sched = mock(SchedulerService.class);
+        when(sched.networkOutageSnapshot()).thenReturn(com.sitemonitor.service.outage.CertNetworkOutageService.NONE);
+        ReflectionTestUtils.setField(service, "schedulerService", sched);
+
+        assertThat(service.getNetworkStatus()).doesNotContainKey("error").containsEntry("alarm", false);
     }
 
     // ── Heartbeat kaydı + dağıtım kancası ────────────────────────────────────
@@ -171,7 +195,7 @@ class ExtendedHealthServiceStatusTest {
     void heartbeatStatus_repoThrows_alarmWithError() {
         when(heartbeatRepo.findTop5ByOrderByRecordedAtDesc()).thenThrow(new RuntimeException("timeout"));
         Map<String, Object> m = service.getHeartbeatStatus();
-        assertThat(m).containsEntry("alarm", true).containsEntry("minutes_since", -1).containsEntry("error", "timeout");
+        assertThat(m).containsEntry("alarm", true).containsEntry("minutes_since", -1).containsEntry("error", "RuntimeException");
     }
 
     // ── Gece temizliği ───────────────────────────────────────────────────────
@@ -229,7 +253,7 @@ class ExtendedHealthServiceStatusTest {
     void cleanup_repoThrows_noAlarmWithError() {
         when(retentionRunRepo.findFirstByDryRunFalseOrderByStartedAtDesc()).thenThrow(new RuntimeException("db down"));
         Map<String, Object> m = service.getCleanupStatus();
-        assertThat(m).containsEntry("alarm", false).containsEntry("error", "db down").containsEntry("hours_since", -1);
+        assertThat(m).containsEntry("alarm", false).containsEntry("error", "RuntimeException").containsEntry("hours_since", -1);
     }
 
     // ── Heartbeat zaman çizelgesi ─────────────────────────────────────────────
@@ -283,7 +307,7 @@ class ExtendedHealthServiceStatusTest {
         when(notificationLogRepo.smtpPeriodCounts(anyString(), anyString(), anyString(), anyString())).thenThrow(new RuntimeException("db down"));
         Map<String, Object> m = service.getSmtpStats();
         assertThat(m).containsEntry("total", 0).containsEntry("rate", 100).containsEntry("alarm", false)
-                .containsEntry("error", "db down");
+                .containsEntry("error", "RuntimeException");
     }
 
     @Test

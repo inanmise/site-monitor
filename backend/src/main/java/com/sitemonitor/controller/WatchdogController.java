@@ -49,9 +49,34 @@ public class WatchdogController {
 
     @GetMapping("/api/public/health/watchdog")
     public ResponseEntity<Map<String, Object>> publicStatus() {
-        Map<String, Object> body = watchdog.publicStatus(Instant.now());
+        Map<String, Object> body = publicBody();
         int code = "DOWN".equals(body.get("status")) ? 503 : 200;
         return ResponseEntity.status(code).cacheControl(CacheControl.noStore()).body(body);
+    }
+
+    /** Açık ucun pod içi belleği (2026-12-24, {@code DatabaseHealthService.current()} deseni). */
+    static final long PUBLIC_MEMO_MS = 5_000L;
+    /** Test için saat. */
+    java.util.function.LongSupplier nowMs = System::currentTimeMillis;
+    private Map<String, Object> publicMemo;
+    private long publicMemoAtMs;
+
+    /**
+     * Dış izleyici uçu oturumsuz ve sık çağrılır (yük dengeleyici, Grafana, Uptime Kuma …): eskiden her çağrı durum
+     * tablosunu baştan okuyordu. Sonuç {@link #PUBLIC_MEMO_MS} tutulur; aynı anda gelen çağrılar tek okumayı paylaşır.
+     * Elle değerlendirme belleği düşürür.
+     */
+    synchronized Map<String, Object> publicBody() {
+        long now = nowMs.getAsLong();
+        if (publicMemo == null || now - publicMemoAtMs >= PUBLIC_MEMO_MS || now < publicMemoAtMs) {
+            publicMemo = watchdog.publicStatus(Instant.ofEpochMilli(now));
+            publicMemoAtMs = now;
+        }
+        return new LinkedHashMap<>(publicMemo);
+    }
+
+    synchronized void dropPublicMemo() {
+        publicMemo = null;
     }
 
     @GetMapping("/api/admin/system/watchdog")
@@ -75,6 +100,7 @@ public class WatchdogController {
                     "Another evaluation is running right now; try again in a few seconds."));
         }
         WatchdogService.Round r = run.get();
+        dropPublicMemo();
         auditService.recordAction("WATCHDOG_EVALUATE", session, request, "SYSTEM", "watchdog",
                 "{\"alerts\":" + r.alerts() + ",\"reminders\":" + r.reminders() + ",\"recoveries\":" + r.recoveries() + "}");
         Map<String, Object> data = new LinkedHashMap<>(watchdog.adminStatus(Instant.now()));

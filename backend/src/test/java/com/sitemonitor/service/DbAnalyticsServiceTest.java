@@ -298,4 +298,45 @@ class DbAnalyticsServiceTest {
         assertThat(DbAnalyticsService.percentile(new long[]{7}, 1, 95)).isEqualTo(7L);
         assertThat(DbAnalyticsService.percentile(new long[0], 0, 95)).isNull();
     }
+
+    @Test
+    @DisplayName("önbellek anahtarı normalleştirilmiş pencere: 2 / 3 / 7 gün tek hesap, 30 ve 1 ayrı (2026-12-24)")
+    void getOverview_cacheKeyIsNormalisedWindow() {
+        assertThat(DbAnalyticsService.windowOf(0)).isEqualTo(1);
+        assertThat(DbAnalyticsService.windowOf(1)).isEqualTo(1);
+        assertThat(DbAnalyticsService.windowOf(2)).isEqualTo(7);
+        assertThat(DbAnalyticsService.windowOf(29)).isEqualTo(7);
+        assertThat(DbAnalyticsService.windowOf(30)).isEqualTo(30);
+        assertThat(DbAnalyticsService.windowOf(365)).isEqualTo(30);
+        when(historyRepo.findByExecutedAtGreaterThanEqualOrderByExecutedAtDesc(any(), any())).thenReturn(List.of());
+        try (var ctx = new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
+            ctx.register(CachingConfig.class);
+            ctx.registerBean(JdbcTemplate.class, () -> jdbcTemplate);
+            ctx.registerBean(SqlQueryHistoryRepository.class, () -> historyRepo);
+            ctx.registerBean(DbAnalyticsService.class);
+            ctx.refresh();
+            DbAnalyticsService cached = ctx.getBean(DbAnalyticsService.class);
+            Map<String, Object> a = cached.getOverview(2);
+            Map<String, Object> b = cached.getOverview(3);
+            Map<String, Object> c = cached.getOverview(7);
+            assertThat(b).isSameAs(a);
+            assertThat(c).isSameAs(a);
+            org.mockito.Mockito.verify(historyRepo, org.mockito.Mockito.times(1))
+                    .findByExecutedAtGreaterThanEqualOrderByExecutedAtDesc(any(), any());
+            assertThat(((Map<?, ?>) cached.getOverview(45).get("summary")).get("days")).isEqualTo(30);
+            assertThat(cached.getOverview(30)).isSameAs(cached.getOverview(45));
+            assertThat(((Map<?, ?>) cached.getOverview(1).get("summary")).get("days")).isEqualTo(1);
+            org.mockito.Mockito.verify(historyRepo, org.mockito.Mockito.times(3))
+                    .findByExecutedAtGreaterThanEqualOrderByExecutedAtDesc(any(), any());
+        }
+    }
+
+    @org.springframework.context.annotation.Configuration
+    @org.springframework.cache.annotation.EnableCaching
+    static class CachingConfig {
+        @org.springframework.context.annotation.Bean
+        org.springframework.cache.CacheManager cacheManager() {
+            return new org.springframework.cache.concurrent.ConcurrentMapCacheManager("db-analytics-overview");
+        }
+    }
 }

@@ -160,6 +160,25 @@ class HttpMetricsQueryServiceTest {
                 .containsEntry("last_seen", "2026-06-18T10:00:00");
     }
 
+    @Test
+    @DisplayName("2026-12-24: endpoints aralığı seri ile aynı kural — from > to / okunamayan tarih 400, 31 günden uzunu kırpılır")
+    void endpoints_rangeIsValidatedAndClamped() {
+        repo.save(row("2026-03-01T10:00:00", "GET /api/old", 7, 0, 70, 10, 10));     // kırpılan bölgede
+        repo.save(row("2026-06-18T10:00:00", "GET /api/new", 3, 0, 30, 10, 10));
+
+        assertThat(service.endpoints("2026-01-01T00:00:00", "2026-06-18T23:59:59"))
+                .extracting(m -> m.get("endpoint")).containsExactly("GET /api/new");
+        assertThat(service.endpoints("2026-06-18T00:00:00.000Z", "2026-06-18T23:59:59.999Z"))
+                .extracting(m -> m.get("endpoint")).containsExactly("GET /api/new");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> service.endpoints("2026-06-19T00:00:00", "2026-06-18T00:00:00"))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.endpoints("dün", "2026-06-18T00:00:00"))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.endpoints(null, "2026-06-18T00:00:00"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     // ── İstek Gezgini (2026-09-28): overview / durum kodları / en yavaş-en çok hata ──────────────
 
     private HttpMetricMinute row(String bucketUtc, String endpoint, long count, long errors, long sumMs, long maxMs,
