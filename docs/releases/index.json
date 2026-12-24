@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-24T17:47:53Z",
+  "generatedAt": "2026-12-24T18:43:44Z",
   "repo": "inanmise/site-monitor",
-  "count": 940,
+  "count": 941,
   "releases": [
+    {
+      "version": "20.270.1",
+      "tag": "v20.270.1",
+      "releasedAt": "2026-12-24T18:43:34Z",
+      "commit": "8f299babb62d968129f240a418fb6b1e3db04ac4",
+      "prevVersion": "20.270.0",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "d3df22c6",
+          "subject": "olay kaydını rapora alma — tüm açıklama parçaları seçilince VALUE_TOO_LONG"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.270.0",
       "tag": "v20.270.0",
