@@ -332,3 +332,40 @@ describe('motor — yenileme güvenliği (2026-10-12)', () => {
     engine.dispose()
   })
 })
+
+describe('motor — kalıcı ret bildirimi (P-C inceleme 2026-12-24)', () => {
+  it('4xx: reddedilen üst düzey anahtarlar onRejected ile bildirilir; geçici hata (503) ve başarı bildirmez', async () => {
+    const rejected = []
+    let next = { success: false, status: 400 }
+    const engine = createPrefsEngine({ storage: localStorage, debounceMs: 10, save: () => Promise.resolve(next),
+      onRejected: (keys) => rejected.push(keys) })
+    engine.hydrate({}, { migrate: false })
+    engine.setTop('dashboard', { v: 1, widgets: [] })
+    await engine.flushNow()
+    expect(rejected).toEqual([['dashboard']])
+    next = { success: false, status: 503 }
+    engine.setTop('landingTab', 'alerts')
+    await engine.flushNow()
+    next = { success: true, prefs: {} }
+    engine.setTop('landingTab', 'stats')
+    await engine.flushNow()
+    expect(rejected).toEqual([['dashboard']])
+    engine.dispose()
+  })
+
+  it('denetleyici: Panom kaydı 4xx ile düşünce dashboardRejected artar; başka anahtarın reddi artırmaz', async () => {
+    server.doc = {}
+    const { result, unmount } = renderHook(() => useUserPrefsController('ayse', { debounceMs: 30 }))
+    await waitFor(() => expect(result.current.ready).toBe(true))
+    expect(result.current.dashboardRejected).toBe(0)
+    server.fail = { success: false, status: 400, error: 'bad' }
+    act(() => { result.current.setLandingTab('alerts') })
+    await waitFor(() => expect(api.me.savePreferences).toHaveBeenCalledTimes(1))
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
+    expect(result.current.dashboardRejected).toBe(0)
+    server.fail = { success: false, status: 400, error: 'bad' }
+    act(() => { result.current.setDashboard({ v: 1, widgets: [{ id: 'a', type: 'activity', size: 'md' }] }) })
+    await waitFor(() => expect(result.current.dashboardRejected).toBe(1))
+    unmount()
+  })
+})

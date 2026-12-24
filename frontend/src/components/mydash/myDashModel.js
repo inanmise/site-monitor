@@ -14,6 +14,7 @@
 import { zonedMs } from '../../utils/relativeTime.js'
 import { STAT_DEFS, STAT_PRESET_DEFS } from './statDefs.js'
 import { TV_DEFAULT_DENSITY, normalizeDensity } from './tvLayout.js'
+import { normalizeThresholds, normalizeTitle, settingsFields } from './dashSettingsModel.js'
 
 export const MAX_WIDGETS = 24
 export const SIZES = Object.freeze(['sm', 'md', 'lg'])
@@ -245,6 +246,11 @@ export function normalizeLayout(doc) {
     const item = { id, type, size }
     if (STYLES.includes(w.style)) item.style = w.style
     if (scope) item.scope = scope
+    // Kişiselleştirme (P-C, 2026-12-24): özel ad ve renkli panel eşiği — kural dışı değer düşer (sunucuyla aynı kural)
+    const title = normalizeTitle(w.title)
+    if (title) item.title = title
+    const thresholds = normalizeThresholds(type, w.thresholds)
+    if (thresholds) item.thresholds = thresholds
     out.push(item)
     if (out.length >= MAX_WIDGETS) break
   }
@@ -261,17 +267,46 @@ export function visibleWidgets(list, canView) {
   return (list || []).filter((w) => typeVisible(w.type, canView))
 }
 
-export function toDoc(list) {
-  return {
-    v: 1,
-    widgets: (list || []).slice(0, MAX_WIDGETS).map(({ id, type, size, style, scope }) => {
-      const out = { id, type, size }
-      if (STYLES.includes(style)) out.style = style
-      const sc = normalizeScope(scope)
-      if (sc) out.scope = sc
-      return out
-    }),
-  }
+/**
+ * Liste (+ isteğe bağlı pano ayarları `settings` = {range, refreshSec, phoneWidgets}) → sunucu belgesi. Ayar verilmezse
+ * belge yalnız `widgets` taşır (eski çağrılar BİREBİR aynı çıktı). Varsayılan değerler yazılmaz; telefon listesi kalan kutu
+ * kimliklerine süzülür (masaüstünden kaldırılan kutu telefondan da kalkar).
+ */
+export function toDoc(list, settings = null) {
+  const widgets = (list || []).slice(0, MAX_WIDGETS).map(({ id, type, size, style, scope, title, thresholds }) => {
+    const out = { id, type, size }
+    if (STYLES.includes(style)) out.style = style
+    const sc = normalizeScope(scope)
+    if (sc) out.scope = sc
+    const tt = normalizeTitle(title)
+    if (tt) out.title = tt
+    const th = normalizeThresholds(type, thresholds)
+    if (th) out.thresholds = th
+    return out
+  })
+  return { v: 1, widgets, ...settingsFields(settings, widgets.map((w) => w.id)) }
+}
+
+/**
+ * Kutunun kişisel ayarları (P-C): `patch` yalnız DEĞİŞEN alanları taşır — `title` (null / boş = varsayılan ad) ve
+ * `thresholds` (null = varsayılan eşik). Alan verilmezse dokunulmaz.
+ */
+export function setWidgetSettings(list, id, patch = {}) {
+  return (list || []).map((w) => {
+    if (w.id !== id) return w
+    const next = { ...w }
+    if ('title' in patch) {
+      delete next.title
+      const tt = normalizeTitle(patch.title)
+      if (tt) next.title = tt
+    }
+    if ('thresholds' in patch) {
+      delete next.thresholds
+      const th = normalizeThresholds(w.type, patch.thresholds)
+      if (th) next.thresholds = th
+    }
+    return next
+  })
 }
 
 /**
@@ -386,7 +421,9 @@ export function sameLayout(a, b) {
   const x = a || [], y = b || []
   if (x.length !== y.length) return false
   return x.every((w, i) => w.id === y[i].id && w.type === y[i].type && w.size === y[i].size && (w.style || null) === (y[i].style || null)
-    && scopeKey(normalizeScope(w.scope)) === scopeKey(normalizeScope(y[i].scope)))
+    && scopeKey(normalizeScope(w.scope)) === scopeKey(normalizeScope(y[i].scope))
+    && (normalizeTitle(w.title) || null) === (normalizeTitle(y[i].title) || null)
+    && JSON.stringify(normalizeThresholds(w.type, w.thresholds)) === JSON.stringify(normalizeThresholds(y[i].type, y[i].thresholds)))
 }
 
 // ── Izgara + TV sayfalaması ─────────────────────────────────────────────────────────────────────────────────
