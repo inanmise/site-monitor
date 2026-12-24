@@ -80,8 +80,18 @@ public interface DbQueryMonitorRepository extends JpaRepository<DbQueryMonitor, 
     @Transactional
     @Modifying
     @Query(value = "UPDATE dbquery_monitors SET skipped_runs = COALESCE(skipped_runs, 0) + 1, "
-         + "skipped_since = COALESCE(skipped_since, :now) WHERE id = :id", nativeQuery = true)
+         + "skipped_since = COALESCE(skipped_since, :now), skip_reason = NULL WHERE id = :id", nativeQuery = true)
     int markDbQuerySkipped(@Param("id") Long id, @Param("now") String now);
+
+    /**
+     * Gerekçeli atlama (V-A): sayaç + 1, ilk atlanma zamanı ve gerekçe kodu ({@code DB_BUSY} | {@code DB_DAILY_LIMIT} |
+     * {@code DB_INTERNAL}) — kart "günlük sınır doldu" gibi ayrı bir durum gösterir.
+     */
+    @Transactional
+    @Modifying
+    @Query(value = "UPDATE dbquery_monitors SET skipped_runs = COALESCE(skipped_runs, 0) + 1, "
+         + "skipped_since = COALESCE(skipped_since, :now), skip_reason = :reason WHERE id = :id", nativeQuery = true)
+    int markDbQuerySkippedFor(@Param("id") Long id, @Param("now") String now, @Param("reason") String reason);
 
     // ── Ardışık değerlendirilemeyen çalıştırma (r177, H-2) — hedefli, varlık kaydı ezmez ────────────────────────────
 
@@ -101,6 +111,7 @@ public interface DbQueryMonitorRepository extends JpaRepository<DbQueryMonitor, 
     /** Bir çalıştırma gerçekleşti: ardışık atlama sıfırlanır. */
     @Transactional
     @Modifying
-    @Query(value = "UPDATE dbquery_monitors SET skipped_runs = 0, skipped_since = NULL WHERE id = :id", nativeQuery = true)
+    @Query(value = "UPDATE dbquery_monitors SET skipped_runs = 0, skipped_since = NULL, skip_reason = NULL WHERE id = :id",
+           nativeQuery = true)
     int clearDbQuerySkipped(@Param("id") Long id);
 }

@@ -430,6 +430,9 @@ class SettingsScopedAdminGateTest {
                 "site.monitor.dbquery.unknown-alert-runs",
                 "site.monitor.dbquery.writable-account-mode",
                 "site.monitor.dbquery.local-timezone",
+                // V-A: bağlantı kimlik devresi — eşik ve bekleme kurum geneli (hesap kilitlenmesi)
+                "site.monitor.dbquery.auth-breaker-threshold",
+                "site.monitor.dbquery.auth-breaker-cooldown-minutes",
                 // saklama anahtarları otomatik GLOBAL_ONLY (RetentionCatalog)
                 "site.monitor.metrics.dbquery.retention-days",
                 "site.monitor.dbquery.alert-rows.retention-days");

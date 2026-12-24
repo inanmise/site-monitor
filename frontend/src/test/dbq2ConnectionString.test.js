@@ -18,7 +18,24 @@ const TABLE = [
     { ok: true, db_type: 'POSTGRESQL', hadPassword: true, fields: { host: 'pg.local', port: 6543, database_name: 'app', username: 'reader', ssl_mode: 'require' } }],
   ['postgresql:// portsuz', 'postgresql://pg.local/app', { ok: true, fields: { host: 'pg.local', database_name: 'app' } }],
   ['PG ssl=true → require', 'jdbc:postgresql://pg.local/app?ssl=true', { ok: true, fields: { ssl_mode: 'require' } }],
-  ['PG çoklu sunucu → ilki + not', 'jdbc:postgresql://h1:5432,h2:5432/db', { ok: true, notes: ['MULTI_HOST'], fields: { host: 'h1', port: 5432 } }],
+  ['PG çoklu sunucu → ilki + ek sunucular (V-A)', 'jdbc:postgresql://h1:5432,h2:5432/db',
+    { ok: true, noNotes: ['MULTI_HOST'], fields: { host: 'h1', port: 5432, extra_hosts: 'h2:5432' } }],
+  ['PG çoklu sunucu + targetServerType', 'jdbc:postgresql://h1:5432,h2:5433,[::2]:5434/db?targetServerType=preferSecondary',
+    { ok: true, notes: [], fields: { host: 'h1', extra_hosts: 'h2:5433, [::2]:5434', pg_target_server_type: 'preferSecondary' } }],
+  ['PG libpq target_session_attrs=read-only → okuma kopyası', 'postgresql://h1,h2/db?target_session_attrs=read-only',
+    { ok: true, noNotes: ['TARGET_TYPE_IGNORED'], fields: { extra_hosts: 'h2', pg_target_server_type: 'secondary' } }],
+  ['PG libpq target_session_attrs=read-write → birincil', 'postgresql://h1,h2/db?target_session_attrs=read-write',
+    { ok: true, fields: { pg_target_server_type: 'primary' } }],
+  ['PG bilinmeyen hedef türü → yok sayılır + not', 'postgresql://h1,h2/db?target_session_attrs=balanced',
+    { ok: true, notes: ['TARGET_TYPE_IGNORED'], noFields: ['pg_target_server_type'], fields: { extra_hosts: 'h2' } }],
+  ['PG targetServerType takma adları', 'jdbc:postgresql://h1,h2/db?targetServerType=slave', { ok: true, fields: { pg_target_server_type: 'secondary' } }],
+  ['PG targetServerType master', 'jdbc:postgresql://h1/db?targetServerType=master', { ok: true, fields: { pg_target_server_type: 'primary' } }],
+  ['PG preferPrimary → desteklenmez + not', 'jdbc:postgresql://h1/db?targetServerType=preferPrimary',
+    { ok: true, notes: ['TARGET_TYPE_IGNORED'], noFields: ['pg_target_server_type'] }],
+  ['PG 6 sunucu → 4 ek + kısmi not', 'jdbc:postgresql://a1,a2,a3,a4,a5,a6/db',
+    { ok: true, notes: ['EXTRA_HOSTS_PARTIAL'], fields: { host: 'a1', extra_hosts: 'a2, a3, a4, a5' } }],
+  ['PG bozuk portlu ek sunucu atlanır + not', 'jdbc:postgresql://a1:5432,a2:99999,a3:5433/db',
+    { ok: true, notes: ['EXTRA_HOSTS_PARTIAL'], fields: { host: 'a1', extra_hosts: 'a3:5433' } }],
   ['PG IPv6', 'jdbc:postgresql://[::1]:5432/db', { ok: true, fields: { host: '::1', port: 5432 } }],
   ['PG desteklenmeyen sslmode', 'jdbc:postgresql://db/x?sslmode=verify-ca', { ok: true, notes: ['SSL_MODE_IGNORED'], noFields: ['ssl_mode'] }],
   ['PG geçersiz port', 'jdbc:postgresql://db:99999/x', { ok: true, notes: ['PORT_INVALID'], noFields: ['port'], fields: { host: 'db' } }],
@@ -54,8 +71,24 @@ const TABLE = [
   ['Oracle DESCRIPTION SID (boşluklu, çok satır)', 'jdbc:oracle:thin:@(DESCRIPTION =\n (ADDRESS = (PROTOCOL = TCP)(HOST = ora02)(PORT = 1521))\n (CONNECT_DATA = (SID = ORA2)))',
     { ok: true, fields: { host: 'ora02', port: 1521, oracle_tcps: false, database_name: 'ORA2', oracle_mode: 'SID' } }],
   ['Oracle DESCRIPTION servissiz', 'jdbc:oracle:thin:@(DESCRIPTION=(ADDRESS=(HOST=ora03)(PORT=1521)))', { ok: true, notes: ['DESCRIPTION_PARTIAL'], noFields: ['database_name'] }],
-  ['Oracle DESCRIPTION iki adres', 'jdbc:oracle:thin:@(DESCRIPTION=(ADDRESS=(HOST=a1)(PORT=1521))(ADDRESS=(HOST=a2)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=S)))',
-    { ok: true, notes: ['MULTI_HOST'], fields: { host: 'a1' } }],
+  ['Oracle DESCRIPTION iki adres (servis → ek sunucu, V-A)', 'jdbc:oracle:thin:@(DESCRIPTION=(ADDRESS=(HOST=a1)(PORT=1521))(ADDRESS=(HOST=a2)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=S)))',
+    { ok: true, noNotes: ['MULTI_HOST'], fields: { host: 'a1', extra_hosts: 'a2:1521', oracle_mode: 'SERVICE' } }],
+  ['Oracle ADDRESS_LIST FAILOVER', 'jdbc:oracle:thin:@(DESCRIPTION=(ADDRESS_LIST=(FAILOVER=on)(ADDRESS=(PROTOCOL=TCP)(HOST=o1)(PORT=1521))(ADDRESS=(PROTOCOL=TCP)(HOST=o2)(PORT=1522)))(CONNECT_DATA=(SERVICE_NAME=SVC)))',
+    { ok: true, fields: { host: 'o1', port: 1521, extra_hosts: 'o2:1522', database_name: 'SVC' } }],
+  ['Oracle SID iki adres → ek sunucu yok + not', 'jdbc:oracle:thin:@(DESCRIPTION=(ADDRESS=(HOST=a1)(PORT=1521))(ADDRESS=(HOST=a2)(PORT=1521))(CONNECT_DATA=(SID=X)))',
+    { ok: true, notes: ['MULTI_HOST'], noFields: ['extra_hosts'], fields: { host: 'a1', oracle_mode: 'SID' } }],
+  ['Oracle TCPS iki adres → ek sunucu yok + not', 'jdbc:oracle:thin:@(DESCRIPTION=(ADDRESS=(PROTOCOL=TCPS)(HOST=a1)(PORT=2484))(ADDRESS=(PROTOCOL=TCPS)(HOST=a2)(PORT=2484))(CONNECT_DATA=(SERVICE_NAME=S)))',
+    { ok: true, notes: ['MULTI_HOST'], noFields: ['extra_hosts'], fields: { oracle_tcps: true } }],
+  ['Oracle EZConnect Plus çoklu sunucu', 'jdbc:oracle:thin:@//o1:1521,o2:1521/svc', { ok: true, fields: { host: 'o1', extra_hosts: 'o2:1521', database_name: 'svc' } }],
+  ['MSSQL Always On (applicationIntent + multiSubnetFailover)', 'jdbc:sqlserver://ag-listener:1433;databaseName=Odeme;applicationIntent=ReadOnly;multiSubnetFailover=true',
+    { ok: true, db_type: 'MSSQL', fields: { host: 'ag-listener', mssql_read_only_intent: true, mssql_multi_subnet_failover: true } }],
+  ['MSSQL applicationIntent=ReadWrite → kapalı', 'jdbc:sqlserver://s;applicationIntent=ReadWrite;multiSubnetFailover=false',
+    { ok: true, fields: { mssql_read_only_intent: false, mssql_multi_subnet_failover: false } }],
+  ['MSSQL bilinmeyen applicationIntent yok sayılır', 'jdbc:sqlserver://s;applicationIntent=Sometimes', { ok: true, noFields: ['mssql_read_only_intent'] }],
+  ['ADO.NET ApplicationIntent', 'Server=tcp:ag.corp,1433;Database=Ops;ApplicationIntent=ReadOnly;MultiSubnetFailover=True',
+    { ok: true, db_type: 'MSSQL', fields: { mssql_read_only_intent: true, mssql_multi_subnet_failover: true } }],
+  ['Npgsql çoklu sunucu + Target Session Attributes', 'Host=pg1,pg2:5433;Database=app;Username=ro;Target Session Attributes=standby',
+    { ok: true, db_type: 'POSTGRESQL', fields: { host: 'pg1', extra_hosts: 'pg2:5433', pg_target_server_type: 'secondary' } }],
   ['ADO.NET SQL Server', 'Server=tcp:sql04.example.com,1433;Database=Ops;User Id=ro;Password=x;Encrypt=True;TrustServerCertificate=False',
     { ok: true, db_type: 'MSSQL', hadPassword: true,
       fields: { host: 'sql04.example.com', port: 1433, database_name: 'Ops', username: 'ro', mssql_encrypt: true, mssql_trust_server_certificate: false } }],
@@ -149,6 +182,10 @@ const SECRET_TABLE = [
   ['kullanıcı bilgisi belirsiz → UNSAFE', 'scott:ti@ger/x@', 'ti@ger/x', { ok: false }],
   ['Azure: kullanıcı adı sorgu değerinde @', 'jdbc:postgresql://h:5432/db?user=admin@srv&password=p@q99', 'p@q99',
     { ok: true, fields: { host: 'h', port: 5432, username: 'admin@srv', database_name: 'db' } }],
+  ['V-A: parolada virgül ek sunuculara düşmez', 'postgres://u:Gz,Leak9@h1,h2/db', 'Gz,Leak9',
+    { ok: true, fields: { username: 'u', host: 'h1', extra_hosts: 'h2' } }],
+  ['V-A: EZConnect Plus parola + çoklu sunucu', 'scott/Tgr,2026@o1:1521,o2:1521/SVC', 'Tgr,2026',
+    { ok: true, db_type: 'ORACLE', fields: { username: 'scott', host: 'o1', database_name: 'SVC' } }],
 ]
 
 /** Parolanın kendisi ve ≥ 4 karakterlik parçaları — hiçbir alanda / not değerinde olmamalı. */
@@ -278,6 +315,23 @@ describe('applyConnectionString — forma uygulama', () => {
     // Örneksiz portsuz dize: varsayılan port olduğu gibi (değişmeyen davranış)
     const plain = applyConnectionString({ ...emptyForm(3, 'MSSQL') }, parseConnectionString('Server=db1;Database=X'))
     expect(plain.form.port).toBe('1433')
+  })
+
+  it('V-A: ek sunucular ve hedef türü PG formuna uygulanır; tek sunuculu dize eski ek sunucuları temizler', () => {
+    const pg = applyConnectionString(base, parseConnectionString('jdbc:postgresql://h1:5432,h2:5433/db?targetServerType=secondary'))
+    expect(pg.form).toMatchObject({ host: 'h1', extra_hosts: 'h2:5433', pg_target_server_type: 'secondary' })
+    expect(pg.filled).toEqual(expect.arrayContaining(['extra_hosts', 'pg_target_server_type']))
+    const single = applyConnectionString(pg.form, parseConnectionString('jdbc:postgresql://h9/db'))
+    expect(single.form.extra_hosts).toBe('')
+    expect(single.form.host).toBe('h9')
+  })
+
+  it('V-A: MSSQL anahtarları yalnız MSSQL formunda; ek sunucular MSSQL formuna uygulanmaz', () => {
+    const ms = applyConnectionString({ ...emptyForm(3, 'MSSQL') },
+      parseConnectionString('jdbc:sqlserver://ag:1433;databaseName=X;applicationIntent=ReadOnly;multiSubnetFailover=true'))
+    expect(ms.form).toMatchObject({ mssql_read_only_intent: true, mssql_multi_subnet_failover: true })
+    const ora = applyConnectionString({ ...emptyForm(3, 'ORACLE') }, parseConnectionString('jdbc:oracle:thin:@//o1:1521,o2:1521/svc'))
+    expect(ora.form.extra_hosts).toBe('o2:1521')
   })
 
   it('başarısız ayrıştırma formu değiştirmez', () => {

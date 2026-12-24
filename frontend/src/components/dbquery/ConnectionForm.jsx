@@ -16,9 +16,10 @@ import ConnectionStringPaste from './ConnectionStringPaste.jsx'
 import ConnectionExamples from './ConnectionExamples.jsx'
 import { placeholdersFor } from './connectionExamples.js'
 import SegmentedControl from '../ui/SegmentedControl.jsx'
+import { dateLocale } from '../../i18n/dateLocale.js'
 import {
-  CONNECT_TIMEOUT, DB_TYPES, DEFAULT_PORT, ORACLE_MODES, ORACLE_TCPS_PORT, PG_SSL_MODES, PG_WEAK_SSL, changeDbType, instanceOnDefaultPort,
-  readOnlyAccountScript, setOracleTcps,
+  CONNECT_TIMEOUT, DB_TYPES, DEFAULT_PORT, MAX_EXTRA_HOSTS, MAX_RUNS_PER_DAY, ORACLE_MODES, ORACLE_TCPS_PORT, PG_SSL_MODES,
+  PG_TARGET_SERVER_TYPES, PG_WEAK_SSL, changeDbType, instanceOnDefaultPort, readOnlyAccountScript, setOracleTcps,
 } from './connectionModel.js'
 
 const CONTROL = 'h-9 w-full pointer-coarse:h-10'
@@ -36,7 +37,7 @@ export default function ConnectionForm({ form, onChange, errors = {}, disabled =
   const t = useT()
   const set = (patch) => onChange({ ...form, ...patch })
   const type = form.db_type
-  const encId = useId(), trustId = useId(), clearId = useId(), tcpsId = useId()
+  const encId = useId(), trustId = useId(), clearId = useId(), tcpsId = useId(), roId = useId(), msfId = useId()
   // Alan yer tutucuları türe (ve Oracle kipine) göre — örneklerle aynı kaynak (connectionExamples.js)
   const ph = placeholdersFor(type, form.oracle_mode)
   const defaultPort = type === 'ORACLE' && form.oracle_tcps ? ORACLE_TCPS_PORT : DEFAULT_PORT[type]
@@ -161,6 +162,44 @@ export default function ConnectionForm({ form, onChange, errors = {}, disabled =
         </div>
       )}
 
+      {/* Okuma kopyası / yük devretme (V-A, 2026-12-24): PostgreSQL ve Oracle ek sunucular, PostgreSQL hedef türü, SQL Server
+          salt-okur yönlendirme + çok alt ağ. Her ek sunucu ağ politikasından geçer; bu alanların değişmesi parolayı yeniden ister. */}
+      <div data-slot="dbq-conn-ha" data-type={type} className="mb-3.5 flex flex-col gap-1 rounded-md border p-3">
+        <span className="text-sm font-semibold">{t('dbq.conn.ha.title')}</span>
+        <p className="m-0 mb-2 text-xs text-muted-foreground">{t(`dbq.conn.ha.intro.${type}`)}</p>
+        {(type === 'POSTGRESQL' || type === 'ORACLE') && field('extra_hosts', t('dbq.conn.extraHosts'),
+          { placeholder: t(`dbq.conn.ph.extraHosts.${type}`), className: cn(CONTROL, 'font-mono') },
+          { hint: t(type === 'ORACLE' ? 'dbq.conn.extraHostsHintOracle' : 'dbq.conn.extraHostsHint', MAX_EXTRA_HOSTS), className: 'mb-2' })}
+        {type === 'POSTGRESQL' && (
+          <Field label={t('dbq.conn.targetType')} name="pg_target_server_type" error={errors.pg_target_server_type}
+            hint={t(`dbq.conn.targetTypeHint.${form.pg_target_server_type || 'default'}`)} className={cn(FULL_SELECT, 'mb-0')}>
+            {({ id, describedBy, invalid }) => (
+              <NativeSelect id={id} aria-describedby={describedBy} aria-invalid={invalid} disabled={disabled} className={CONTROL}
+                value={form.pg_target_server_type ?? ''} onChange={(e) => set({ pg_target_server_type: e.target.value })}>
+                <NativeSelectOption value="">{t('dbq.conn.targetTypeName.default')}</NativeSelectOption>
+                {PG_TARGET_SERVER_TYPES.map((v) => <NativeSelectOption key={v} value={v}>{t(`dbq.conn.targetTypeName.${v}`)}</NativeSelectOption>)}
+              </NativeSelect>
+            )}
+          </Field>
+        )}
+        {type === 'MSSQL' && (
+          <>
+            <div className="flex min-h-9 items-center gap-2 pointer-coarse:min-h-10">
+              <Switch id={roId} checked={form.mssql_read_only_intent !== false} disabled={disabled}
+                onCheckedChange={(b) => set({ mssql_read_only_intent: b === true })} />
+              <Label htmlFor={roId} className="cursor-pointer self-stretch font-normal">{t('dbq.conn.readOnlyIntent')}</Label>
+            </div>
+            <p className="m-0 mb-1 text-xs text-muted-foreground">{t('dbq.conn.readOnlyIntentHint')}</p>
+            <div className="flex min-h-9 items-center gap-2 pointer-coarse:min-h-10">
+              <Switch id={msfId} checked={!!form.mssql_multi_subnet_failover} disabled={disabled}
+                onCheckedChange={(b) => set({ mssql_multi_subnet_failover: b === true })} />
+              <Label htmlFor={msfId} className="cursor-pointer self-stretch font-normal">{t('dbq.conn.multiSubnet')}</Label>
+            </div>
+            <p className="m-0 text-xs text-muted-foreground">{t('dbq.conn.multiSubnetHint')}</p>
+          </>
+        )}
+      </div>
+
       <div className={GRID}>
         {field('username', t('dbq.conn.username'), { placeholder: ph.username }, { required: true, hint: t('dbq.conn.usernameHint') })}
         {/* Parola isteğe bağlı (O1): boş = parolasız bağlantı (yeni) / kayıtlı parola değişmez (düzenleme). Zorunlu yıldızı yok. */}
@@ -188,6 +227,10 @@ export default function ConnectionForm({ form, onChange, errors = {}, disabled =
 
       {field('connect_timeout_ms', t('dbq.conn.timeout'), { inputMode: 'numeric', placeholder: String(CONNECT_TIMEOUT.def), className: cn(CONTROL, 'tabular-nums sm:w-48') },
         { hint: t('dbq.conn.timeoutHint', CONNECT_TIMEOUT.min, CONNECT_TIMEOUT.max, CONNECT_TIMEOUT.def) })}
+
+      {/* Günlük çalıştırma sınırı (V-A): boş = sınırsız; sayılan her bağlantı açılışı (zamanlanmış, elle, deneme, teyit) */}
+      {field('max_runs_per_day', t('dbq.conn.maxRunsPerDay'), { inputMode: 'numeric', placeholder: t('dbq.conn.ph.maxRunsPerDay'), className: cn(CONTROL, 'tabular-nums sm:w-48') },
+        { hint: t('dbq.conn.maxRunsPerDayHint', MAX_RUNS_PER_DAY.toLocaleString(dateLocale())) })}
 
       <Field label={t('dbq.conn.description')} name="description" error={errors.description} className="mb-0">
         {({ id, describedBy, invalid }) => (

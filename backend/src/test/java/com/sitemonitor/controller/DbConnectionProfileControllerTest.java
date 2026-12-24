@@ -412,6 +412,36 @@ class DbConnectionProfileControllerTest {
     // ── dbq2 inceleme D5: bağlantı denemesi küme kotasından düşer; oturum beklemesi atomik ──────────────────────
 
     @Test
+    @DisplayName("V-A: günlük sınır doluyken bağlantı denemesi yapılmaz — saatlik hak geri verilir; HA hedef alanları hedef değişimi sayılır")
+    void va_dailyLimitRefundsAndHaTargetChanges() throws Exception {
+        when(repo.findById(5L)).thenReturn(Optional.of(stored(5L, 1L)));
+        var ticket = org.mockito.Mockito.mock(com.sitemonitor.service.dbquery.DbQueryTestQuota.Ticket.class);
+        when(testQuota.consume(any())).thenReturn(ticket);
+        when(checker.testConnection(any(), isNull())).thenReturn(new DbQueryRunner.ConnectionTest(false, 0L, null,
+                "Günlük sınır doldu", com.sitemonitor.service.dbquery.DbConnectionGuard.DB_DAILY_LIMIT));
+        mvc.perform(post("/api/monitoring/dbquery/connections/5/test").session(user(1L)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.failure_reason").value("DB_DAILY_LIMIT"));
+        verify(testQuota).refund(ticket);
+
+        DbConnectionProfile a = stored(7L, 1L);
+        DbConnectionProfile b = stored(7L, 1L);
+        b.setExtraHosts("db2.example:5432");
+        b.setPgTargetServerType("secondary");
+        assertThat(DbConnectionProfileService.targetChanges(a, b)).contains("extra_hosts", "pg_target_server_type");
+        DbConnectionProfile c = stored(7L, 1L);
+        c.setMaxRunsPerDay(10);
+        assertThat(DbConnectionProfileService.targetChanges(a, c)).as("günlük sınır hedef değil").isEmpty();
+        DbConnectionProfile m1 = stored(8L, 1L);
+        m1.setDbType("MSSQL"); m1.setSslMode(null); m1.setMssqlEncrypt(true);
+        DbConnectionProfile m2 = stored(8L, 1L);
+        m2.setDbType("MSSQL"); m2.setSslMode(null); m2.setMssqlEncrypt(true);
+        m2.setMssqlReadOnlyIntent(false); m2.setMssqlMultiSubnetFailover(true);
+        assertThat(DbConnectionProfileService.targetChanges(m1, m2))
+                .contains("mssql_read_only_intent", "mssql_multi_subnet_failover");
+    }
+
+    @Test
     @DisplayName("D5: bağlantı denemesi saatlik KÜME kotasından düşer (sorgu denemesiyle ortak); yürütülmeyen deneme (motor meşgul) "
             + "hakkı geri verir; kota doluysa 429 RATE_LIMITED, deneme yapılmaz, oturum damgası geri alınır")
     void connectionTestCountsHourlyQuota() throws Exception {

@@ -184,8 +184,9 @@ describe('ConnectionsManager', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }))
     await waitFor(() => expect(api.monitoring.updateDbConnection).toHaveBeenCalled())
     const body = api.monitoring.updateDbConnection.mock.calls[0][1]
+    // V-A: ek sunucular + hedef sunucu türü de hedef alanıdır (sunucu birleşik kaydı bütün olarak doğrular)
     expect(body).toEqual({ db_type: 'POSTGRESQL', host: 'pg-yeni-01.example.com.tr', port: 5432, database_name: 'muhasebe',
-      username: 'sm_reader', ssl_mode: 'require', password: 'yeni-gizli' })
+      username: 'sm_reader', ssl_mode: 'require', extra_hosts: null, pg_target_server_type: null, password: 'yeni-gizli' })
   })
 
   it('"Kayıtlı parolayı kaldır" kaydedilebilir (O1): parola zorunlu değil, yıldız yok, gövde password_clear', async () => {

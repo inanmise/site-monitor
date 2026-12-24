@@ -13,7 +13,20 @@ package com.sitemonitor.service.dbquery;
 public record DbConnectionSpec(DbType type, String host, int port, String database, String oracleMode,
                                String mssqlInstance, String username, String password, String sslMode,
                                boolean mssqlEncrypt, boolean mssqlTrustServerCertificate, int connectTimeoutMs,
-                               String appName, boolean oracleTcps) {
+                               String appName, boolean oracleTcps, DbConnectionHa ha) {
+
+    public DbConnectionSpec {
+        ha = ha == null ? DbConnectionHa.NONE : ha;
+    }
+
+    /** r177 biçimi (yedek sunucu / okuma yönlendirme yok — {@link DbConnectionHa#NONE}). */
+    public DbConnectionSpec(DbType type, String host, int port, String database, String oracleMode,
+                            String mssqlInstance, String username, String password, String sslMode,
+                            boolean mssqlEncrypt, boolean mssqlTrustServerCertificate, int connectTimeoutMs,
+                            String appName, boolean oracleTcps) {
+        this(type, host, port, database, oracleMode, mssqlInstance, username, password, sslMode, mssqlEncrypt,
+                mssqlTrustServerCertificate, connectTimeoutMs, appName, oracleTcps, DbConnectionHa.NONE);
+    }
 
     /** Uygulama adı yoksa kullanılan ad (eski davranış). */
     public static final String DEFAULT_APP_NAME = "SiteMonitor";
@@ -23,13 +36,13 @@ public record DbConnectionSpec(DbType type, String host, int port, String databa
                             String mssqlInstance, String username, String password, String sslMode,
                             boolean mssqlEncrypt, boolean mssqlTrustServerCertificate, int connectTimeoutMs) {
         this(type, host, port, database, oracleMode, mssqlInstance, username, password, sslMode, mssqlEncrypt,
-                mssqlTrustServerCertificate, connectTimeoutMs, null, false);
+                mssqlTrustServerCertificate, connectTimeoutMs, null, false, DbConnectionHa.NONE);
     }
 
     /** Aynı tanım, başka uygulama adıyla. */
     public DbConnectionSpec withAppName(String name) {
         return new DbConnectionSpec(type, host, port, database, oracleMode, mssqlInstance, username, password, sslMode,
-                mssqlEncrypt, mssqlTrustServerCertificate, connectTimeoutMs, name, oracleTcps);
+                mssqlEncrypt, mssqlTrustServerCertificate, connectTimeoutMs, name, oracleTcps, ha);
     }
 
     /**

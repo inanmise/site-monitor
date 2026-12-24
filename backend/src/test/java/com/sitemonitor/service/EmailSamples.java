@@ -124,6 +124,7 @@ final class EmailSamples {
         oncallRoutine();
         reminderModule();
         intermediateExpiry();
+        dbPasswordExpiry();
         pqcNotices();
         userLifecycle();
         alertNoise();
@@ -187,6 +188,17 @@ final class EmailSamples {
         var grantee = com.sitemonitor.service.mail.TeamAccessExpiryMail.build(longName, rows.subList(1, 2), true, BASE);
         add("reminder-team-access-expiry-grantee", "reminder", com.sitemonitor.service.mail.TeamAccessExpiryMail.subject(rows.subList(1, 2)),
                 grantee.html(), grantee.text(), "ok");
+    }
+
+    /** V-A — veritabanı hesabının parolası 3 gün sonra doluyor (uzun bağlantı / takım adı). */
+    private void dbPasswordExpiry() {
+        var info = new com.sitemonitor.service.mail.DbPasswordExpiryMail.Info(
+                "Sipariş ve Ödeme Veritabanı — Salt Okunur İzleme Hesabı (Üretim)", "ORACLE", LONG_HOST, 1521, "ORCLPDB1",
+                "2026-12-27T09:00:00", 3);
+        var m = com.sitemonitor.service.mail.DbPasswordExpiryMail.build(
+                "Dijital Kanallar Mobil Bankacılık Uygulama Geliştirme (" + TR + ")", info, "https://sitemonitor.example.com");
+        add("dbquery-password-expiry", "reminder", com.sitemonitor.service.mail.DbPasswordExpiryMail.subject(info.connectionName(), 3),
+                m.html(), m.text(), "warn");
     }
 
     private void intermediateExpiry() {

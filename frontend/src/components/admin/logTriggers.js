@@ -108,6 +108,7 @@ const COMMON_KEYS = {
   MAINTENANCE_VERIFY: 'logtrig.MAINTENANCE_VERIFY', // İ2 §10: bakım sonu doğrulama özeti
   TLS_GRADE_DROP: 'userpush.trigger.TLS_GRADE_DROP',
   CERT_INTERMEDIATE_EXPIRY: 'userpush.trigger.CERT_INTERMEDIATE_EXPIRY',   // ara sertifika bitiş bildirimi (2026-12-03): e-posta + push
+  DBQUERY_PASSWORD_EXPIRY: 'userpush.trigger.DBQUERY_PASSWORD_EXPIRY',   // V-A: veritabanı hesabı parola bitişi (e-posta + push)
   PQC_COUNTDOWN: 'userpush.trigger.PQC_COUNTDOWN',     // kuantum geçişi geri sayımı (paket E, 2026-12-12): e-posta + push
   PQC_REGRESSION: 'userpush.trigger.PQC_REGRESSION',   // kuantum hazırlığı gerilemesi (paket E): e-posta + push
   PQC_RECOVERY: 'userpush.trigger.PQC_RECOVERY',       // kuantum hazırlığı düzeldi (paket G1, 2026-12-12): e-posta + push

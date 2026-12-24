@@ -146,6 +146,12 @@ public final class SqlSensitiveColumns {
                 "Parçalı sertifika taraması parçasının sahiplenme kimliği — kimlik doğrulama verisi değil.");
         e.put("ad_account_sync_runs.bind_password_expires_at",
                 "AD eşitleme hizmet hesabı parolasının bitiş zamanı (dizinden okunan tarih) — parolanın kendisi değil.");
+        e.put("db_connection_profiles.password_expires_at",
+                "Bağlantı hesabı parolasının veritabanından okunan bitiş zamanı — parolanın kendisi (password_enc) maskelenir.");
+        e.put("db_connection_profiles.password_expiry_state",
+                "Parola süresi denetiminin sonucu (EXPIRES / NEVER / UNKNOWN kodu) — sır değil.");
+        e.put("db_connection_profiles.password_expiry_checked_at",
+                "Parola süresinin en son denetlendiği zaman — sır değil.");
         EXEMPT = Collections.unmodifiableMap(e);
     }
 

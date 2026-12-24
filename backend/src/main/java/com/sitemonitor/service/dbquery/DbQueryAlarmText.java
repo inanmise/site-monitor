@@ -245,6 +245,8 @@ public final class DbQueryAlarmText {
             case "DB_BUSY" -> "Eşzamanlı çalıştırma sınırı dolu";
             case "DB_RULE_UNEVALUABLE" -> "Kural sorgu sonucundan değerlendirilemedi";
             case "DB_ACCOUNT_WRITABLE" -> "Bağlantı hesabı yazma / yönetici yetkisine sahip";
+            case "DB_AUTH_BREAKER_OPEN" -> "Parola art arda reddedildi — bağlantı durduruldu (kilitlenmeyi önlemek için)";
+            case "DB_DAILY_LIMIT" -> "Bağlantının günlük çalıştırma sınırı doldu";
             case "DB_UNKNOWN" -> "Bilinmeyen hata";
             default -> code;
         };
