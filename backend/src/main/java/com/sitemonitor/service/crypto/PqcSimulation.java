@@ -44,7 +44,13 @@ public final class PqcSimulation {
     private static final ZoneId ORG_ZONE = ZoneId.of("Europe/Istanbul");
 
     /** Kural girdileri ({@link PqcReadiness#evaluate} parametreleri). */
-    public record Inputs(String chain, String pqKex, Boolean tls13, String leafAlg, Integer leafSize, boolean manual) {}
+    public record Inputs(String chain, String pqKex, Boolean tls13, String leafAlg, Integer leafSize, boolean manual,
+                         String helloCompat) {
+        /** Büyük ClientHello bilgisi olmadan (2026-12-23 öncesi çağıranlar, testler). */
+        public Inputs(String chain, String pqKex, Boolean tls13, String leafAlg, Integer leafSize, boolean manual) {
+            this(chain, pqKex, tls13, leafAlg, leafSize, manual, null);
+        }
+    }
 
     /**
      * Seçim: {@code kind} = {@link #SEL_CA} (değer: CA adı, birebir), {@link #SEL_TEAM} ({@code teamId}; null = takımsız)
@@ -73,20 +79,23 @@ public final class PqcSimulation {
             else if (!rs.contains(PqcReadiness.R_KEX_UNMEASURED)) kex = PqKeyExchangeProbe.Result.SUPPORTED.name();
         }
         boolean leaf = rs.contains(PqcReadiness.R_LEAF_P256);
-        return new Inputs(chain, kex, tls13, leaf ? "EC" : null, leaf ? 256 : null, manual);
+        // Büyük ClientHello düşürülüyor (F4): yol sorunudur, hedeflerin hiçbiri düzeltmez — simülasyondan sonra da kalır.
+        String hello = !manual && rs.contains(PqcReadiness.R_LARGE_HELLO_DROPPED) ? PqKeyExchangeProbe.COMPAT_FAILED : null;
+        return new Inputs(chain, kex, tls13, leaf ? "EC" : null, leaf ? 256 : null, manual, hello);
     }
 
     public static PqcReadiness.Result evaluate(Inputs in) {
-        return PqcReadiness.evaluate(in.chain(), in.pqKex(), in.tls13(), in.leafAlg(), in.leafSize(), in.manual());
+        return PqcReadiness.evaluate(in.chain(), in.pqKex(), in.tls13(), in.leafAlg(), in.leafSize(), in.manual(), in.helloCompat());
     }
 
     /** Hedefe göre girdileri değiştirir: etkilenen zincir → temiz; {@code chain_pq} ağ ucunda TLS 1.3 + PQ var sayar. */
     public static Inputs transform(Inputs in, String target) {
         String chain = ChromeP256CaRule.AFFECTED.equals(in.chain()) ? ChromeP256CaRule.OK : in.chain();
         if (TARGET_CHAIN_PQ.equals(target) && !in.manual()) {
-            return new Inputs(chain, PqKeyExchangeProbe.Result.SUPPORTED.name(), Boolean.TRUE, in.leafAlg(), in.leafSize(), false);
+            return new Inputs(chain, PqKeyExchangeProbe.Result.SUPPORTED.name(), Boolean.TRUE, in.leafAlg(), in.leafSize(), false,
+                    in.helloCompat());
         }
-        return new Inputs(chain, in.pqKex(), in.tls13(), in.leafAlg(), in.leafSize(), in.manual());
+        return new Inputs(chain, in.pqKex(), in.tls13(), in.leafAlg(), in.leafSize(), in.manual(), in.helloCompat());
     }
 
     /** Satırın simülasyon sonrası seviyesi; simüle edilemezse null (önce = sonra). */
@@ -175,6 +184,101 @@ public final class PqcSimulation {
         out.put("deadline", PqcOverviewService.DEADLINE.toString());
         out.put("days_left", ChronoUnit.DAYS.between(now.atZone(ORG_ZONE).toLocalDate(), PqcOverviewService.DEADLINE));
         return out;
+    }
+
+    /**
+     * Neden etkisi (2026-12-24, paket H — etki grafiği): yalnız TEK nedenin kaynağı giderilseydi kaç KRİTİK / RİSKLİ
+     * sertifika daha iyi seviyeye geçerdi? Giderilebilir nedenler ({@link #FIXABLE_REASONS}) ve düzeltmeleri:
+     * {@code CHROME_P256_CA} → zincir temiz; {@code NO_TLS13} → TLS 1.3 + hibrit PQ anahtar değişimi (PQ grubu TLS 1.3
+     * olmadan sunulamaz); {@code NO_PQ_KEX} → PQ anahtar değişimi; {@code LEAF_P256} → yaprak P-256 değil;
+     * {@code LARGE_HELLO_DROPPED} → yol büyük ClientHello'yu geçirir ve hibrit grup çalışır. Ölçüm / bilgi nedenleri
+     * (ölçülmemiş anahtar değişimi, bilinmeyen zincir, özel PKI) giderilebilir bir neden değildir — listede yok.
+     *
+     * <p>Daha iyi = seviye sırası ({@code CRITICAL < RISK < PARTIAL < READY}; yüklenen sertifikada UYGULANMAZ = sorunsuz)
+     * yükselir; BİLİNMEYEN'e geçiş iyileşme sayılmaz. {@code resolved} = sorun kalmayan (HAZIR / UYGULANMAZ). Satır, nedenlerinden geri kurulan girdi kendi seviye ve nedenlerini birebir vermiyorsa simüle edilmez
+     * ({@code unsimulated}). Sayım sayfanın satır kuralıyla (tekrar ayıklamadan, seviye kutucuklarıyla aynı küme).
+     */
+    public static final List<String> FIXABLE_REASONS = List.of(PqcReadiness.R_CHROME_P256_CA, PqcReadiness.R_NO_TLS13,
+            PqcReadiness.R_NO_PQ_KEX, PqcReadiness.R_LEAF_P256, PqcReadiness.R_LARGE_HELLO_DROPPED);
+
+    public static Map<String, Object> reasonImpact(List<CertificateDto> rows) {
+        Map<String, int[]> acc = new LinkedHashMap<>();   // {affected, improved, resolved, from_critical}
+        for (String r : FIXABLE_REASONS) acc.put(r, new int[4]);
+        int considered = 0, unsimulated = 0;
+        if (rows != null) {
+            for (CertificateDto c : rows) {
+                if (c == null) continue;
+                String level = c.getPqcLevel();
+                if (!PqcReadiness.CRITICAL.equals(level) && !PqcReadiness.RISK.equals(level)) continue;
+                considered++;
+                boolean manual = CertificateHealthRules.VIA_UPLOAD.equals(c.getVia());
+                List<String> own = c.getPqcReasons() == null ? List.of() : c.getPqcReasons();
+                Inputs in = reconstruct(level, own, manual);
+                PqcReadiness.Result back = in == null ? null : evaluate(in);
+                if (back == null || !back.level().equals(level) || !back.reasons().equals(own)) {
+                    unsimulated++;
+                    continue;
+                }
+                for (String r : FIXABLE_REASONS) {
+                    if (!own.contains(r)) continue;
+                    int[] a = acc.get(r);
+                    a[0]++;
+                    String next = evaluate(fixOnly(in, r)).level();
+                    if (rank(next) > rank(level)) {
+                        a[1]++;
+                        if (rank(next) == 3) a[2]++;
+                        if (PqcReadiness.CRITICAL.equals(level)) a[3]++;
+                    }
+                }
+            }
+        }
+        List<Map<String, Object>> items = new java.util.ArrayList<>();
+        for (Map.Entry<String, int[]> e : acc.entrySet()) {
+            int[] a = e.getValue();
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("reason", e.getKey());
+            m.put("affected", a[0]);
+            m.put("improved", a[1]);
+            m.put("resolved", a[2]);
+            m.put("from_critical", a[3]);
+            items.add(m);
+        }
+        items.sort(java.util.Comparator.comparingInt((Map<String, Object> m) -> -(Integer) m.get("improved"))
+                .thenComparingInt(m -> FIXABLE_REASONS.indexOf((String) m.get("reason"))));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("considered", considered);
+        out.put("unsimulated", unsimulated);
+        out.put("items", items);
+        return out;
+    }
+
+    /** Yalnız {@code reason}'ın kaynağını giderir (bkz. {@link #reasonImpact}). */
+    static Inputs fixOnly(Inputs in, String reason) {
+        return switch (reason) {
+            case PqcReadiness.R_CHROME_P256_CA -> new Inputs(ChromeP256CaRule.OK, in.pqKex(), in.tls13(), in.leafAlg(),
+                    in.leafSize(), in.manual(), in.helloCompat());
+            case PqcReadiness.R_NO_TLS13 -> new Inputs(in.chain(), PqKeyExchangeProbe.Result.SUPPORTED.name(), Boolean.TRUE,
+                    in.leafAlg(), in.leafSize(), in.manual(), in.helloCompat());
+            case PqcReadiness.R_NO_PQ_KEX -> new Inputs(in.chain(), PqKeyExchangeProbe.Result.SUPPORTED.name(), in.tls13(),
+                    in.leafAlg(), in.leafSize(), in.manual(), in.helloCompat());
+            case PqcReadiness.R_LEAF_P256 -> new Inputs(in.chain(), in.pqKex(), in.tls13(), null, null, in.manual(),
+                    in.helloCompat());
+            case PqcReadiness.R_LARGE_HELLO_DROPPED -> new Inputs(in.chain(), PqKeyExchangeProbe.Result.SUPPORTED.name(),
+                    in.tls13(), in.leafAlg(), in.leafSize(), in.manual(), null);
+            default -> in;
+        };
+    }
+
+    /**
+     * İyileşme sırası: kötüden iyiye 0..3; UYGULANMAZ (yüklenen sertifika — yalnız zincir ölçülür) sorunsuz sayılır (3);
+     * BİLİNMEYEN -1 (iyileşme sayılmaz).
+     */
+    static int rank(String level) {
+        if (PqcReadiness.CRITICAL.equals(level)) return 0;
+        if (PqcReadiness.RISK.equals(level)) return 1;
+        if (PqcReadiness.PARTIAL.equals(level)) return 2;
+        if (PqcReadiness.READY.equals(level) || PqcReadiness.NOT_APPLICABLE.equals(level)) return 3;
+        return -1;
     }
 
     private static Map<String, Integer> zero() {

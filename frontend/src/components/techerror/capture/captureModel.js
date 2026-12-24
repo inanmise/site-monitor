@@ -237,14 +237,14 @@ export function imageFromDataTransfer(dt) {
 /**
  * Paylaşım izinin etiketi okunur bir ad mı? Chrome çoğu zaman makine kimliği verir (`screen:0:0`, `window:5:0`,
  * `web-contents-media-stream://…`, uzun boşluksuz belirteç) — o zaman boş döner, arayüz yüzey türünü (sekme / pencere /
- * ekran) yazar. Okunur ad (pencere başlığı) 120 karaktere kısaltılır.
+ * ekran) yazar. Okunur ad (pencere başlığı) KESİLMEZ — arayüz onu sararak tam gösterir (adlar kesilmez kuralı).
  */
 export function friendlyTrackLabel(label) {
   const s = String(label || '').trim()
   if (!s) return ''
   if (/^(screen|window|tab|web-contents-media-stream|display|monitor)[:-]/i.test(s) || /:\/\//.test(s)) return ''
   if (!/\s/.test(s) && s.length > 24) return ''
-  return s.length > 120 ? `${s.slice(0, 119)}…` : s
+  return s
 }
 
 /** Kısayol ipucunun işletim sistemi ailesi (Windows / macOS / diğer). */

@@ -62,6 +62,33 @@ export function vendorCounts(items, today) {
   return { total: (items || []).length, by_status: by, overdue, resolved, active, unknown }
 }
 
+/**
+ * Sunucunun `counts` alanı (paket H, 2026-12-24): liste en çok `LIST_MAX` satır taşır, sunucu sayıları TÜM kayıtlar
+ * üzerinden. Biçim bozuksa / yoksa (eski sunucu) null. `unknown` yoksa null (bilinmiyor — sıfır sayılmaz).
+ */
+export function serverCounts(data) {
+  const c = data?.counts
+  if (!c || typeof c !== 'object' || !Number.isFinite(c.total) || !c.by_status || typeof c.by_status !== 'object') return null
+  const n = (v) => (Number.isFinite(v) && v >= 0 ? v : 0)
+  return {
+    total: n(c.total),
+    by_status: Object.fromEntries(VENDOR_STATUSES.map((s) => [s, n(c.by_status[s])])),
+    overdue: n(c.overdue),
+    resolved: n(c.resolved),
+    active: n(c.active),
+    unknown: Number.isFinite(c.unknown) ? c.unknown : null,
+  }
+}
+
+/** Kutucuk sayıları: sunucu sayıları varsa onlar, yoksa yüklenen satırların istemci sayımı. */
+export function tileCounts(data, items, today) {
+  const server = serverCounts(data)
+  if (server) return server
+  // Sunucu sayımı yokken liste kesikse yüklenen satırların sayımı alt sınırdır ("en az N")
+  const own = vendorCounts(items, today)
+  return data?.truncated === true ? { ...own, atLeast: true } : own
+}
+
 function fold(s) {
   return String(s ?? '').toLocaleLowerCase('tr-TR').replace(/ı/g, 'i').normalize('NFD').replace(/[̀-ͯ]/g, '')
 }

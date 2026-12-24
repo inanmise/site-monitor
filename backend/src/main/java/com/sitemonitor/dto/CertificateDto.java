@@ -216,7 +216,13 @@ public class CertificateDto {
     private PqcInputs pqcInputs;
 
     /** Liste satırının ham kuantum girdileri (JSON'a yazılmaz). */
-    public record PqcInputs(String chain, java.util.List<String> caSubjects, String caLink, Boolean tls13, String kexGroup) {}
+    public record PqcInputs(String chain, java.util.List<String> caSubjects, String caLink, Boolean tls13, String kexGroup,
+                            String tlsVersion, String cipherSuite) {
+        /** TLS sürümü / şifre takımı olmadan (eski çağıranlar, testler). */
+        public PqcInputs(String chain, java.util.List<String> caSubjects, String caLink, Boolean tls13, String kexGroup) {
+            this(chain, caSubjects, caLink, tls13, kexGroup, null, null);
+        }
+    }
 
     /** Chrome P-256 zincir hükmü: ayrıntı alanı, yoksa liste girdisi (null = ölçülmedi). */
     public String pqcChainValue() {
@@ -238,6 +244,16 @@ public class CertificateDto {
 
     public String pqcKexGroupValue() {
         return pqKexGroup != null ? pqKexGroup : (pqcInputs == null ? null : pqcInputs.kexGroup());
+    }
+
+    /** Anlaşılan TLS sürümü: ayrıntı alanı, yoksa liste girdisi (CBOM; 2026-12-23). */
+    public String pqcTlsVersionValue() {
+        return tlsVersion != null ? tlsVersion : (pqcInputs == null ? null : pqcInputs.tlsVersion());
+    }
+
+    /** Anlaşılan şifre takımı: ayrıntı alanı, yoksa liste girdisi (CBOM; 2026-12-23). */
+    public String pqcCipherSuiteValue() {
+        return cipherSuite != null ? cipherSuite : (pqcInputs == null ? null : pqcInputs.cipherSuite());
     }
 
     private static String blankToNullTrim(String s) {
@@ -447,6 +463,30 @@ public class CertificateDto {
     private java.util.Map<String, Object> tlsGradeDrop;
 
     /**
+     * Desteklenen TLS sürümleri (2026-12-24, kart protokol şeridi): {@code {"1.0".."1.3": on|off|unknown, status,
+     * probed_at, via, ocsp, weak_cipher, …}} ya da profil hiç yoksa {@code {"status":"PENDING"}}
+     * ({@link com.sitemonitor.service.tlsgrade.TlsVersionsView}). Yalnız {@code getAllLatest} doldurur (TLS notuyla aynı
+     * toplu profil okuması); elle yüklenen satırda / profil okunamadığında null → YAZILMAZ (arayüz şerit çizmez).
+     */
+    @JsonProperty("tls_versions")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private java.util.Map<String, Object> tlsVersions;
+
+    /** Son kontrolün anlaştığı sürüm ({@code "1.0".."1.3"}); bilinmiyorsa / elle yüklenen satırda null → YAZILMAZ. */
+    @JsonProperty("tls_negotiated")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String tlsNegotiated;
+
+    /**
+     * TLS profili toplu okuması HATA verdi (tablo yok, DB hatası) — satırda {@code tls_versions} yok ama bu "henüz
+     * ölçülmedi" DEĞİL: arayüz "TLS sürümleri okunamadı" der. Yalnız {@code true} yazılır (aksi halde alan yok). Şifre
+     * takımı liste satırında taşınmaz (pencere ayrıntısı {@code /tls-grade} → {@code negotiated.cipher_suite} okur).
+     */
+    @JsonProperty("tls_versions_unreadable")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Boolean tlsVersionsUnreadable;
+
+    /**
      * Son bilinen bitiş (2026-12-03, S1 madde 1): son kontrol HATALIYSA ({@code status=error} — sertifika okunamadı) son
      * BAŞARILI okumanın bitişi, ona kalan gün (okuma anında hesaplanır) ve görüldüğü an. Hatasız satırda / hiç başarılı
      * okuması olmayan satırda / elle yüklenen sertifikada null → YAZILMAZ (yanıtlar bugünküyle bayt bayt aynı). Son
@@ -547,7 +587,8 @@ public class CertificateDto {
         java.util.List<String> subs = subjectLines == null ? java.util.List.of()
                 : java.util.Arrays.stream(subjectLines.split("\n")).map(String::trim).filter(x -> !x.isEmpty()).toList();
         dto.pqcInputs = new PqcInputs(blankToNullTrim(c.getChromeP256Ca()), subs.isEmpty() ? null : subs,
-                blankToNullTrim(c.getChromeP256CaLink()), c.getTls13Supported(), blankToNullTrim(c.getPqKexGroup()));
+                blankToNullTrim(c.getChromeP256CaLink()), c.getTls13Supported(), blankToNullTrim(c.getPqKexGroup()),
+                blankToNullTrim(c.getTlsVersion()), blankToNullTrim(c.getCipherSuite()));
         return dto;
     }
 

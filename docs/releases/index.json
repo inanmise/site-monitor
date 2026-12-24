@@ -1,9 +1,135 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-23T23:59:59Z",
+  "generatedAt": "2026-12-24T01:01:11Z",
   "repo": "inanmise/site-monitor",
-  "count": 929,
+  "count": 930,
   "releases": [
+    {
+      "version": "20.264.0",
+      "tag": "v20.264.0",
+      "releasedAt": "2026-12-24T01:01:03Z",
+      "commit": "e698947adf4aa754b929d45b0dc972240cb26955",
+      "prevVersion": "20.263.5",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 4,
+        "fix": 10,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 1,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "nöbet-rutinleri",
+          "breaking": false,
+          "sha": "e698947a",
+          "subject": "kilit zaman aşımı 503, iş sayfası hatası ve olay yeniden okuması"
+        },
+        {
+          "type": "fix",
+          "scope": "nöbet-rutinleri",
+          "breaking": false,
+          "sha": "2e8f718c",
+          "subject": "arka uç inceleme düzeltmeleri — sorgu/kilit sınırı, takım sayfaları, dar okumalar, yanıt özeti, aylık rapor konusu"
+        },
+        {
+          "type": "fix",
+          "scope": "nöbet-rutinleri",
+          "breaking": false,
+          "sha": "74918d37",
+          "subject": "ön yüz inceleme düzeltmeleri — sayaç yoklaması, sorun yoklaması, not kaydı sırası"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "56c1b6a0",
+          "subject": "ekran paylaşımı — bağımsız inceleme düzeltmeleri (kaynak geçişi kilidi, numaralı adlar + önizleme, yapışkanlık ölçümü)"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "3f24850c",
+          "subject": "ekran paylaşımı — belirgin paylaşım çubuğu, aynı anda 3 paylaşım, kırpma penceresinde kaynak seçici"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "b91410c9",
+          "subject": "kuantum grafikleri inceleme düzeltmeleri — canlı \"şimdi\", eski görüntü notu, ayırt edilir takım çizgileri"
+        },
+        {
+          "type": "fix",
+          "scope": "test",
+          "breaking": false,
+          "sha": "c882bdbb",
+          "subject": "kuantum okuma bayrakları finally içinde kapanır (işlem bayrağı kapısı)"
+        },
+        {
+          "type": "docs",
+          "scope": null,
+          "breaking": false,
+          "sha": "60d082e7",
+          "subject": "CLAUDE.md — kuantum paket H (grafikler ve düzeltmeler), tedarikçi sorun durumu ve kapsam hatası düzeltmeleri"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "f9aa1971",
+          "subject": "kuantum sayfası grafikleri — yetişme hızı, kutucuk kıvılcımı, neden etkisi, öncelik haritası, takım ısı haritası ve puan eğilimi"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "16c33915",
+          "subject": "kuantum sunucu — neden etkisi ve takım puanı eğilimi ucu"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "affe5546",
+          "subject": "kuantum sayfası — kapsam hatası veriyi korur, bilinmeyen neden, alt görünümler, eğilim grafiği erişilebilir"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "bc180956",
+          "subject": "kuantum sunucu — tedarikçi sorun durumu üç durumlu, yüklenen satır işareti, sunucu listesi boşluk kırpma"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "94b4e39a",
+          "subject": "kuantum sayfası — kapsam, CBOM / haftalık özet alanları, okunamayan plan önbelleğe alınmaz, simülasyon büyük ClientHello"
+        },
+        {
+          "type": "fix",
+          "scope": "tls",
+          "breaking": false,
+          "sha": "f4f67568",
+          "subject": "TLS sürümleri inceleme bulguları — çelişki, okunamayan profil, tek yeniden ölçüm"
+        },
+        {
+          "type": "feat",
+          "scope": null,
+          "breaking": false,
+          "sha": "215a0f95",
+          "subject": "desteklenen TLS sürümleri — kartta protokol şeridi, Tüm Sertifikalar sütunu + süzgeci, pencere ayrıntısı, pano kısayolu"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.263.5",
       "tag": "v20.263.5",

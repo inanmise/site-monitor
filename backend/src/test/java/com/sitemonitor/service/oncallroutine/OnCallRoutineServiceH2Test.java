@@ -408,6 +408,85 @@ class OnCallRoutineServiceH2Test {
     // ── Devralma / sorumlu ───────────────────────────────────────────────────────────────────
 
     @Test
+    @DisplayName("hafta görünümü: sorumlular gün başına değil toplu okunur ve gün başına responsible() ile aynıdır (inceleme F5)")
+    @SuppressWarnings("unchecked")
+    void weekResponsiblesBatchedEqualsPerDay() {
+        TeamCtx c = configured();
+        LocalDate mon = LocalDate.parse("2026-11-23");
+        rig.person(21L, "N21", "Zeynep Kaya", true, true);
+        rig.person(22L, "N22", "Ali Veli", true, true);
+        rig.person(23L, "N23", "Eski Üye", true, true);
+        svc.assign(c, "WEEK", "2026-11-23", mon, 21L, "Zeynep Kaya", null, A);
+        svc.assign(c, "DAY", "2026-11-25", WED, 22L, "Ali Veli", null, A);
+        svc.assign(c, "DAY", "2026-11-26", THU, 23L, "Eski Üye", null, A);
+        rig.members.put(23L, false);   // devralan artık üye değil → hafta devri geçerli, yok sayılan devralma bildirilir
+        List<LocalDate> days = List.of(mon, TUE, WED, THU, LocalDate.parse("2026-11-27"));
+        Map<LocalDate, Responsible> batched = svc.responsiblesForDays(c, days);
+        for (LocalDate d : days) assertThat(batched.get(d)).as(d.toString()).isEqualTo(svc.responsible(c, d));
+        assertThat(batched.get(THU).ignored()).isNotNull();
+        Map<String, Object> byDay = (Map<String, Object>) svc.week(c, WORKER, mon).get("responsible_by_day");
+        assertThat((Map<String, Object>) byDay.get("2026-11-25")).containsEntry("name", "Ali Veli")
+                .containsEntry("source", "TAKEOVER_DAY");
+        assertThat((Map<String, Object>) byDay.get("2026-11-26")).containsEntry("name", "Zeynep Kaya")
+                .containsEntry("source", "TAKEOVER_WEEK");
+    }
+
+    @Test
+    @DisplayName("takvim + devir: sorun sayıları gruplu sayılır, 5000 satır sınırıyla kesilmez (inceleme F6)")
+    void problemCountsAreNotCapped() {
+        TeamCtx c = configured();
+        List<Object[]> args = new ArrayList<>();
+        for (int i = 0; i < 5200; i++) args.add(new Object[] {TEAM, "2026-11-25", "Sorun " + i});
+        jdbc.batchUpdate("INSERT INTO oncall_routine_problems (team_id, routine_day, severity, status, note, created_by_name, "
+                + "created_at, version) VALUES (?, ?, 'LOW', 'OPEN', ?, 'Kişi A', '2026-11-25T08:00:00', 0)", args);
+        jdbc.update("INSERT INTO oncall_routine_problems (team_id, routine_day, severity, status, note, created_by_name, "
+                + "created_at, version) VALUES (?, '2026-11-24', 'LOW', 'OPEN', 'Salı', 'Kişi A', '2026-11-24T08:00:00', 0)", TEAM);
+        List<OnCallRoutineService.DayCell> cells = svc.cells(c, LocalDate.parse("2026-11-23"), THU, THU,
+                java.time.LocalTime.of(9, 30));
+        assertThat(cells).filteredOn(x -> x.date().equals(WED)).singleElement()
+                .satisfies(x -> assertThat(x.problemsOpened()).isEqualTo(5200));
+        assertThat(cells).filteredOn(x -> x.date().equals(TUE)).singleElement()
+                .satisfies(x -> assertThat(x.problemsOpened()).isEqualTo(1));
+        assertThat(store.countProblemsOnDays(TEAM, "2026-11-23", "2026-11-29")).isEqualTo(5201);
+        assertThat(store.problemCountsByDay(TEAM, "2026-11-23", "2026-11-29"))
+                .containsEntry("2026-11-25", 5200).containsEntry("2026-11-24", 1).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("kimlik sorguları: canlı yapılandırılmış / etkin takımlar kimlik sırasıyla sayfalanır; silinmiş ve duraklatılmış düşer")
+    void teamIdQueries() {
+        for (long id = 100; id <= 105; id++) {
+            rig.team(id, "Takım " + id, true);
+            jdbc.update("INSERT INTO oncall_routine_teams (team_id, template_version, tasks_active, settings_version, enabled, "
+                    + "created_at) VALUES (?, 1, 2, 0, TRUE, '2026-11-20T00:00:00')", id);
+        }
+        jdbc.update("UPDATE oncall_routine_teams SET enabled = FALSE WHERE team_id = 101");
+        jdbc.update("UPDATE oncall_routine_teams SET deleted_at = '2026-11-24T10:00:00' WHERE team_id = 102");
+        jdbc.update("UPDATE oncall_routine_teams SET tasks_active = 0 WHERE team_id = 103");
+        assertThat(store.liveConfiguredTeamIds(null, 10)).containsExactly(100L, 104L, 105L);
+        assertThat(store.liveConfiguredTeamIds(100L, 1)).containsExactly(104L);
+        assertThat(store.configuredTeamIds(10)).containsExactly(100L, 101L, 102L, 104L, 105L);
+        assertThat(store.enabledTeamIds(null, 10)).containsExactly(100L, 103L, 104L, 105L);
+        assertThat(store.enabledTeamIds(104L, 10)).containsExactly(105L);
+    }
+
+    @Test
+    @DisplayName("ada göre kesme: activeOnly'de pasif takım kesmeden ÖNCE düşer ve sonuç yeri tüketmez (yönetici panosu)")
+    void ctxsByNameActiveOnly() {
+        rig.team(201L, "A Pasif Takım", false);
+        rig.team(202L, "B Takım", true);
+        rig.team(203L, "C Takım", true);
+        List<Long> ids = List.of(201L, 202L, 203L);
+        OnCallRoutineService.CtxPage all = svc.ctxsByName(ids, 2, false);
+        assertThat(all.ctxs()).extracting(TeamCtx::teamId).containsExactly(201L, 202L);
+        assertThat(all.truncated()).isTrue();
+        OnCallRoutineService.CtxPage active = svc.ctxsByName(ids, 2, true);
+        assertThat(active.ctxs()).extracting(TeamCtx::teamId).containsExactly(202L, 203L);
+        assertThat(active.total()).isEqualTo(2);
+        assertThat(active.truncated()).isFalse();
+    }
+
+    @Test
     @DisplayName("devralma: gün devri hafta devrinin önündedir; anahtar kuralları; silinen kullanıcının devralmaları gider")
     void assignmentsPrecedence() {
         TeamCtx c = configured();

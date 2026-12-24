@@ -130,6 +130,14 @@ function renderCard(p, props = {}) {
 }
 
 describe('kart', () => {
+  it('alarm bağı çipi alarm türünün OKUNUR adını gösterir, ham kodu değil (inceleme 2026-12-24)', () => {
+    renderCard(problem({ link: { kind: 'ALERT', type: null, id: 812, name: 'api.example.com', alert_type: 'HTTP_DOWN', resolved: false } }))
+    const chip = slot('or-problem-link')
+    expect(chip).not.toBeNull()
+    expect(chip.textContent).toContain(TR['incov.type.HTTP_DOWN'])
+    expect(chip.textContent).not.toContain('HTTP_DOWN')
+  })
+
   it('alanlar yoksa bugünkü kart: SLA rozeti, tekrar notu, bağ çipi YOK; olay düğmesi altta', () => {
     renderCard(problem())
     expect(slot('or-problem-sla')).toBeNull()

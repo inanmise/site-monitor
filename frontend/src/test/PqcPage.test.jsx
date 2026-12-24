@@ -33,7 +33,7 @@ describe('PqcPage', () => {
     render(<PqcPage />)
     const page = await screen.findByText('94 days left')
     expect(page).toBeInTheDocument()
-    expect(api.pqc.overview).toHaveBeenCalledWith({ scope: 'mine', fresh: false })
+    expect(api.pqc.overview).toHaveBeenCalledWith({ scope: 'mine', fresh: false }, expect.objectContaining({ signal: expect.anything() }))
     const hero = document.querySelector('[data-slot="pqp-hero"]')
     expect(hero).toHaveAttribute('data-verdict', 'critical')
     expect(screen.getByText('Chrome P-256 CA rule: 15 March 2027')).toBeInTheDocument()
@@ -76,7 +76,7 @@ describe('PqcPage', () => {
     await screen.findByText('94 days left')
     api.pqc.overview.mockResolvedValue({ success: true, data: pqcOverview({ scope: 'all' }) })
     fireEvent.click(within(document.querySelector('[data-slot="team-scope-switch"]')).getByRole('button', { name: /All teams/ }))
-    await waitFor(() => expect(api.pqc.overview).toHaveBeenLastCalledWith({ scope: 'all', fresh: false }))
+    await waitFor(() => expect(api.pqc.overview).toHaveBeenLastCalledWith({ scope: 'all', fresh: false }, expect.anything()))
     await screen.findByText('94 days left')
     const { ev, off } = navEvents()
     try {
@@ -84,7 +84,7 @@ describe('PqcPage', () => {
       expect(ev.at(-1).params).toEqual({ c_pq: 'CRITICAL', c_scope: 'all', c_sort: 'pqc|asc' })
     } finally { off() }
     fireEvent.click(document.querySelector('[data-slot="pqp-refresh"]'))
-    await waitFor(() => expect(api.pqc.overview).toHaveBeenLastCalledWith({ scope: 'all', fresh: true }))
+    await waitFor(() => expect(api.pqc.overview).toHaveBeenLastCalledWith({ scope: 'all', fresh: true }, expect.anything()))
   })
 
   it('okunamayan yanıt → hata + yeniden dene; 403 → erişim yok; yenileme hatası eski veriyi uyarıyla korur', async () => {

@@ -5,6 +5,7 @@ import { useT } from '../../i18n/index.jsx'
 import { navigateTo } from '../../utils/navigate.js'
 import { serverFieldErrors } from '../../utils/formErrors.js'
 import { isUnsureResult } from '../../utils/unsureResult.js'
+import { alertTypeLabel } from '../../utils/alertTypeMeta.js'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { Input } from '@/components/shadcn/input'
@@ -71,7 +72,8 @@ export function RecurringNote({ recurring, hasIncident = false, action = null })
 function linkDetail(t, link) {
   if (link.kind === 'ALERT') {
     const bits = [t('or.pm.alertNo', link.id)]
-    if (link.alert_type) bits.push(link.alert_type)
+    // Alarm türünün okunur adı (ham kod gösterilmez; çevirisi olmayan yeni tür enum adıyla düşer)
+    if (link.alert_type) bits.push(alertTypeLabel(t, link.alert_type))
     if (link.resolved === true) bits.push(t('or.pm.alertResolved'))
     return bits.join(' · ')
   }

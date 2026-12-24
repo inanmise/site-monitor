@@ -88,6 +88,71 @@ public class OnCallRoutineStatsService {
         }
     }
 
+    /** Takım başına sürüm geçmişi üst sınırı (BOUNDED saklama: takım başına ≤ 200 sürüm). */
+    static final int VERSION_STAMPS_MAX = 200;
+
+    /**
+     * Satırsız günlerden kaçında, O GÜN yürürlükte olan şablon zorunlu bir günlük görev planlıyordu (kapanışın
+     * {@code closeDayResult} kuralı: gün sonu anına kadar kaydedilmiş en yeni sürüm; o anda sürüm yoksa kapanış hiçbir şey
+     * yazmaz — gün beklenmez). İki ifade: sürüm damgaları (JSON'suz) + yalnız kullanılan sürümlerin JSON'u. Sürüm geçmişi
+     * okunamazsa bugünkü şablonla eski kural uygulanır (bilinmeyen "görev yoktu" sayılmaz).
+     */
+    int plannedRowless(TeamCtx c, List<LocalDate> days) {
+        if (days.isEmpty()) return 0;
+        LocalDate last = days.get(days.size() - 1);
+        List<OnCallRoutineStore.VersionStamp> stamps;
+        Map<Integer, OnCallRoutineTemplate.Template> templates = new HashMap<>();
+        Map<LocalDate, Integer> versionOf = new HashMap<>();
+        try {
+            stamps = store.versionStampsUpTo(c.teamId(), endStamp(last), VERSION_STAMPS_MAX);
+            for (LocalDate d : days) {
+                String end = endStamp(d);
+                for (OnCallRoutineStore.VersionStamp v : stamps) {          // en yeni önce
+                    if (v.savedAt() != null && v.savedAt().compareTo(end) <= 0) {
+                        versionOf.put(d, v.version());
+                        break;
+                    }
+                }
+            }
+            Map<Integer, String> json = store.templateJsonByVersions(c.teamId(), new java.util.HashSet<>(versionOf.values()));
+            for (Map.Entry<Integer, String> e : json.entrySet()) {
+                try {
+                    templates.put(e.getKey(), OnCallRoutineTemplate.readStored(e.getValue()).template());
+                } catch (RuntimeException bad) {
+                    templates.put(e.getKey(), null);
+                }
+            }
+        } catch (RuntimeException e) {
+            int n = 0;
+            for (LocalDate d : days) if (requiredDailyPlanned(c, d)) n++;
+            return n;
+        }
+        int n = 0;
+        for (LocalDate d : days) {
+            Integer v = versionOf.get(d);
+            if (v == null) {
+                // O gün sonuna kadar hiç sürüm kaydedilmemiş: geçmiş kısaltıldıysa (sürüm sınırı) bilinmiyor → sayılır;
+                // gerçekten şablon yoksa kapanış günü yazmaz → beklenmez
+                if (stamps.size() >= VERSION_STAMPS_MAX) n++;
+                continue;
+            }
+            if (!templates.containsKey(v)) { n++; continue; }              // JSON okunamadı → bilinmeyen sayılmaz "yok"
+            OnCallRoutineTemplate.Template tpl = templates.get(v);
+            if (tpl == null) { n++; continue; }
+            try {
+                if (!OnCallRoutineService.requiredDay(
+                        OnCallRoutinePlan.sheet(tpl, c.settings(), c.holidays(), d, List.of(), false)).isEmpty()) n++;
+            } catch (RuntimeException e) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    private static String endStamp(LocalDate d) {
+        return OnCallRoutineStore.ts(OnCallRoutineCalendar.at(d, java.time.LocalTime.of(23, 59, 59)));
+    }
+
     public Map<String, Object> stats(TeamCtx c, LocalDate from, LocalDate to) {
         LocalDate today = svc.today();
         Long team = c.teamId();
@@ -108,6 +173,7 @@ public class OnCallRoutineStatsService {
         // Rutin etkinleşmeden önceki ve duraklatılmış günler rutinin günü değildir (hata avı: "son 30 gün" bir hafta önce
         // başlayan rutinde 22 günü "satır yok" sayıp zamanında oranını düşürüyordu — bilinmeyen, eksik değildir).
         String since = c.row() == null ? null : c.row().enabledSince();
+        List<LocalDate> rowless = new ArrayList<>();
         for (LocalDate d = from; !d.isAfter(to) && !d.isAfter(today); d = d.plusDays(1)) {
             if (!c.workday(d)) continue;
             if (since != null && d.toString().compareTo(since) < 0) continue;
@@ -131,11 +197,18 @@ public class OnCallRoutineStatsService {
             // Satırı olmayan geçmiş gün yalnız şablon o gün zorunlu bir günlük görev planlıyorsa sayılır (yalnız haftalık /
             // aylık ya da isteğe bağlı görevli şablonun günü — NOTHING_DUE — paydaya girmez).
             boolean done = r != null && OnCallRoutineCodes.completed(r.status());
-            if ((d.isBefore(today) || done) && (r != null || requiredDailyPlanned(c, d))) {
-                dueDays++;
-                if (done && !r.completedLate()) onTime++;
+            if (d.isBefore(today) || done) {
+                if (r != null) {
+                    dueDays++;
+                    if (done && !r.completedLate()) onTime++;
+                } else {
+                    rowless.add(d);
+                }
             }
         }
+        // Satırsız geçmiş günler: o GÜN yürürlükte olan şablon zorunlu günlük görev planlıyor muydu (kapanışın kuralı —
+        // bugünkü şablon değil; inceleme F8). Sabit ifade sayısı: sürüm damgaları + kullanılan sürümlerin JSON'u.
+        dueDays += plannedRowless(c, rowless);
         Map<Long, int[]> perPerson = new LinkedHashMap<>(); // [responsible, completed, on_time, items_done, problems]
         Map<Long, String> names = new HashMap<>();
         for (DayRow r : days) {

@@ -20,6 +20,11 @@ import NotifyButton from './share/NotifyButton.jsx'
 
 /** Kayıt gecikmesi (ms). */
 export const NOTE_DEBOUNCE_MS = 800
+/**
+ * "Benimkini koru" kaydının işareti (inceleme 2026-12-24): zorlanan sürüm TIK anında değil, kayıt GERÇEKTEN koşarken
+ * okunur — sırada bekleyen kayıt, öndeki kaydın getirdiği daha yeni çakışma sürümüyle gider (ikinci 409 yok).
+ */
+const KEEP_MINE = 'keep-mine'
 
 /** Taslak ömrü: 7 günlük düzenleme penceresi + 1 gün. Daha eski taslak okunmaz, silinir. */
 export const NOTE_DRAFT_MAX_AGE_MS = 8 * 86_400_000
@@ -103,6 +108,8 @@ function NoteEditorImpl({
   textRef.current = text
   const timer = useRef(null)
   const saving = useRef(null)
+  // Uçuştaki kaydın bitmesini sırada bekleyen kayıt sayısı (uçuştaki kayıt = `saving.current`)
+  const waitingSaves = useRef(0)
   const alive = useRef(true)
   const saveRef = useRef(save)
   saveRef.current = save
@@ -111,6 +118,8 @@ function NoteEditorImpl({
   const areaRef = useRef(null)
   const conflictRef = useRef(null)
   conflictRef.current = conflict
+  // Sunucunun bildirdiği son çakışma (panel kapansa da kalır) — "benimkini koru" sürümü buradan okunur
+  const lastConflict = useRef(null)
   const maxRef = useRef(maxLength)
   maxRef.current = maxLength
 
@@ -122,8 +131,9 @@ function NoteEditorImpl({
     const ver = Number(version) || 0
     if (ver === base.current.version && v === base.current.value) return
     const local = normalizeNote(textRef.current)
-    if (saving.current || local !== normalizeNote(base.current.value)) {
-      if (!saving.current && local === normalizeNote(v)) {
+    const busy = !!saving.current || waitingSaves.current > 0
+    if (busy || local !== normalizeNote(base.current.value)) {
+      if (!busy && local === normalizeNote(v)) {
         // Başkası tam bu metni kaydetti: çakışma yok, taban yeni sürüme geçer
         base.current = { value: v, version: ver }
         incoming.current = null
@@ -140,9 +150,10 @@ function NoteEditorImpl({
     writeNoteDraft(draftKey, null)
   }, [value, version, draftKey])
 
-  const doSave = useCallback(async ({ force = null } = {}) => {
-    if (readOnly) return
-    if (timer.current) { clearTimeout(timer.current); timer.current = null }
+  // Kayıtlar SIRAYLA koşar (tek uçuşta): sıradaki kayıt öncekinin yanıtını bekler, sonra GÜNCEL metni ve sürümü okur — eski
+  // metin / eski sürümle ikinci istek gidip kendi kaydına 409 NOTE_CHANGED almaz (inceleme 2026-12-24)
+  const queue = useRef(Promise.resolve())
+  const runSave = useCallback(async (force) => {
     const note = normalizeNote(textRef.current)
     // Sınırı aşan metin gönderilmez (sunucu reddeder); alan altında "çok uzun" görünür, taslak kalır
     if (maxRef.current && note.length > maxRef.current) { if (alive.current) setStatus('dirty'); return }
@@ -158,8 +169,9 @@ function NoteEditorImpl({
       if (alive.current) setStatus((s) => (s === 'dirty' ? 'idle' : s))
       return
     }
-    if (saving.current) { await saving.current; if (normalizeNote(textRef.current) === normalizeNote(base.current.value)) return }
-    const ver = force != null ? force : base.current.version
+    const ver = force === KEEP_MINE
+      ? Math.max(Number(lastConflict.current?.note_version) || 0, Number(base.current.version) || 0)
+      : (force != null ? force : base.current.version)
     if (alive.current) { setStatus('saving'); setError(null) }
     const p = (async () => {
       let res
@@ -170,6 +182,7 @@ function NoteEditorImpl({
         const cur = d.item || d.day || d.handover || d
         const nextVer = Number(cur?.note_version ?? (ver + 1))
         base.current = { value: cur?.note ?? note, version: nextVer }
+        lastConflict.current = null
         const stillSame = normalizeNote(textRef.current) === note
         const inc = incoming.current
         incoming.current = null
@@ -191,6 +204,7 @@ function NoteEditorImpl({
         return
       }
       if (codeOf(res) === 'NOTE_CHANGED' && res.current) {
+        lastConflict.current = res.current
         if (alive.current) { setConflict(res.current); setStatus('conflict') }
         return
       }
@@ -201,7 +215,24 @@ function NoteEditorImpl({
     })()
     saving.current = p
     try { await p } finally { if (saving.current === p) saving.current = null }
-  }, [draftKey, readOnly, t])
+  }, [draftKey, t])
+
+  const doSave = useCallback(({ force = null } = {}) => {
+    if (readOnly) return Promise.resolve()
+    if (timer.current) { clearTimeout(timer.current); timer.current = null }
+    // Uçuşta kayıt yoksa hemen (eşzamanlı) başlar; varsa onun bitişini bekler. Sırada bekleyen de "kayıt sürüyor" sayılır
+    // (yoklamadan gelen not tabanı taşımaz)
+    if (!saving.current && waitingSaves.current === 0) {
+      const p = runSave(force)
+      queue.current = p.catch(() => {})
+      return p
+    }
+    waitingSaves.current += 1
+    const run = () => { waitingSaves.current -= 1; return runSave(force) }
+    const p = queue.current.then(run, run)
+    queue.current = p.catch(() => {})
+    return p
+  }, [readOnly, runSave])
 
   const schedule = useCallback(() => {
     if (timer.current) clearTimeout(timer.current)
@@ -260,11 +291,17 @@ function NoteEditorImpl({
     areaRef.current?.focus()
   }
 
-  const keepMine = () => { incoming.current = null; setConflict(null); doSave({ force: Number(conflict?.note_version) || 0 }) }
+  const keepMine = () => {
+    incoming.current = null
+    if (conflict && Number(conflict.note_version) > (Number(lastConflict.current?.note_version) || 0)) lastConflict.current = conflict
+    setConflict(null)
+    doSave({ force: KEEP_MINE })
+  }
   const takeTheirs = () => {
     const v = conflict?.note ?? ''
     base.current = { value: v, version: Number(conflict?.note_version) || 0 }
     incoming.current = null
+    lastConflict.current = null
     setText(v)
     writeNoteDraft(draftKey, null)
     setConflict(null)

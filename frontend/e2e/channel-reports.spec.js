@@ -234,6 +234,53 @@ async function mockLiveTabCapture(target, { perm = 'prompt' } = {}) {
     }
   }, { W: CAP_W, H: CAP_H, BW: CAP_BW, BH: CAP_BH, COLORS: CAP_COLORS, perm0: perm })
 }
+// Birden çok ekran paylaşımı (2026-12-24): her getDisplayMedia çağrısı AYRI bir paylaşımdır — kendi tuvali, ölçüsü,
+// renk sırası (palet kayması), etiketi (uzun ad) ve yüzeyi. Hangi paylaşımdan kare alındığı, yüklenen PNG'nin ölçüsü ve
+// blok renkleriyle doğrulanır. `__capStoppedIdx[i]`: i. paylaşımın izi durduruldu mu.
+const MULTI_SHARES = [
+  { label: 'Qlik Sense — Kanal Teknik Hata Panosu (Eylül 2026, Bireysel İnternet Şubesi ve Mobil Bankacılık Ortak Kanalı)',
+    surface: 'window', w: 1600, h: 900, shift: 0 },
+  { label: 'Grafana — Ödeme Sistemleri Üretim Paneli (Kanal Operasyon Ekibi / Gece Nöbeti / Kritik Fonksiyonlar)',
+    surface: 'monitor', w: 1280, h: 720, shift: 3 },
+  { label: 'Jira — Açık Teknik Hata Kayıtları (Dijital Kanallar)', surface: 'window', w: 1600, h: 900, shift: 1 },
+]
+async function mockMultiCapture(target) {
+  await target.addInitScript(({ SHARES, BW, BH, COLORS }) => {
+    window.__capCalls = 0
+    window.__capStoppedIdx = []
+    const md = navigator.mediaDevices || {}
+    if (!navigator.mediaDevices) Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: md })
+    md.getDisplayMedia = async () => {
+      const i = window.__capCalls++
+      const sh = SHARES[i % SHARES.length]
+      const c = document.createElement('canvas')
+      c.width = sh.w
+      c.height = sh.h
+      const ctx = c.getContext('2d')
+      const paint = () => {
+        for (let by = 0; by * BH < sh.h; by++) {
+          for (let bx = 0; bx * BW < sh.w; bx++) {
+            const [r, g, b] = COLORS[(bx + by * 3 + sh.shift) % COLORS.length]
+            ctx.fillStyle = `rgb(${r}, ${g}, ${b})`
+            ctx.fillRect(bx * BW, by * BH, BW, BH)
+          }
+        }
+      }
+      paint()
+      const stream = c.captureStream(10)
+      const timer = setInterval(paint, 100)
+      window.__capStoppedIdx[i] = false
+      for (const tr of stream.getTracks()) {
+        const stop = tr.stop.bind(tr)
+        tr.stop = () => { window.__capStoppedIdx[i] = true; clearInterval(timer); stop() }
+        const settings = tr.getSettings.bind(tr)
+        tr.getSettings = () => ({ ...settings(), displaySurface: sh.surface })
+        Object.defineProperty(tr, 'label', { configurable: true, get: () => sh.label })
+      }
+      return stream
+    }
+  }, { SHARES: MULTI_SHARES, BW: CAP_BW, BH: CAP_BH, COLORS: CAP_COLORS })
+}
 // Çok parçalı yükleme gövdesindeki PNG'nin boyutu (IHDR)
 function pngSize(body) {
   const i = body.indexOf(Buffer.from([0x89, 0x50, 0x4e, 0x47]))
@@ -2888,6 +2935,242 @@ for (const vp of VIEWPORTS) {
       await pdlg.locator('[data-slot="te-cap-cancel"]').click()
       await expect(pdlg).toHaveCount(0)
       await panel.close()
+    })
+
+    test('birden çok ekran paylaşımı (2026-12-24): belirgin çubuk, 3 paylaşım, "Kullan", pencerede kaynak seçici; yüklenen = seçilen paylaşımın karesi; birini durdur; sığar', async ({ page, context }) => {
+      test.setTimeout(300_000)
+      await mockMultiCapture(context)
+      await mock(page, { target: context })
+      persistUploads = true
+      // Telefonda raporda ekrandan alma yok: aynı akış Görsel paneli sayfasında (dar pencere; panelde "Ekrandan al" ve
+      // "Ekran ekle" vardır) denetlenir
+      const inPanel = vp.width < 768
+      await page.goto(inPanel ? '/?tab=channelreports&te_view=images&te_rep=100' : '/?tab=channelreports&te_view=report&te_ch=10&te_rep=100')
+      const root = page.locator(inPanel ? '[data-slot="te-panel"]' : '[data-slot="te-report"]')
+      const slot = root.locator('[data-slot-id="tech-errors"]')
+      if (inPanel) await expect(page.locator('[data-slot="te-panel"][data-state="ready"]')).toBeVisible({ timeout: 20_000 })
+      await expect(slot).toBeVisible({ timeout: 20_000 })
+      // Raporda çubuk görsel bölümünün başında (yuvanın bölümü); panelde gövdenin üstünde
+      const barSel = inPanel ? '[data-slot="te-panel"] [data-slot="te-cap-chip"]' : '[data-slot="te-images"] [data-slot="te-cap-chip"]'
+      const bar = page.locator(barSel).first()
+      const rows = bar.locator('[data-slot="te-cap-share"]')
+      const rowOf = (i) => rows.filter({ hasText: MULTI_SHARES[i].label })
+      const dlg = page.locator('[data-slot="te-cap-dialog"]')
+      const stopped = () => page.evaluate(() => window.__capStoppedIdx.slice())
+      const barFits = async (what) => {
+        await page.waitForTimeout(250)
+        expect(await page.evaluate(overflowX), `yatay taşma (${what})`).toBeLessThanOrEqual(1)
+        expect(await page.evaluate(clipped, barSel), `kırpılan metin (${what})`).toEqual([])
+        if (vp.touch) expect(await page.evaluate(smallTargets, barSel), `küçük hedef (${what})`).toEqual([])
+        // Çubuk ve düğmeleri sayfanın içinde; uzun kaynak adları satır kırar (tek satıra sıkışıp taşmaz)
+        const bb = await bar.boundingBox()
+        expect(bb.x, `çubuk solda (${what})`).toBeGreaterThanOrEqual(-1)
+        expect(bb.x + bb.width, `çubuk sağda (${what})`).toBeLessThanOrEqual(vp.width + 1)
+        for (const b of await bar.locator('button').all()) {
+          const r = await b.boundingBox()
+          expect(r.x + r.width, `çubuk düğmesi çubuğun içinde (${what})`).toBeLessThanOrEqual(bb.x + bb.width + 1)
+        }
+        for (const l of await bar.locator('[data-slot="te-cap-share-label"]').all()) {
+          const t = await l.evaluate((n) => ({ sw: n.scrollWidth, cw: n.clientWidth, ws: getComputedStyle(n).whiteSpace }))
+          expect(t.sw, `kaynak adı sığar (${what})`).toBeLessThanOrEqual(t.cw + 1)
+          expect(t.ws, `kaynak adı sarar (${what})`).not.toBe('nowrap')
+        }
+      }
+
+      // 1) İlk "Ekrandan al" paylaşımı başlatır; pencere kapatılır → çubuk: başlık, sayı, tek satır, "Ekran ekle"
+      await slot.locator('[data-slot="te-image-snip"]').click()
+      await expect(dlg).toBeVisible({ timeout: 15_000 })
+      await expect(dlg.locator('[data-slot="te-cap-source"]')).toHaveCount(0)   // tek paylaşım: seçici yok
+      await dlg.locator('[data-slot="te-cap-cancel"]').click()
+      await expect(dlg).toHaveCount(0)
+      await expect(bar).toContainText(/Ekran paylaşımı açık|Screen sharing on/)
+      await expect(bar.locator('[data-slot="te-cap-count"]')).toHaveText(/\b1 (\/|of) 3\b/)
+      await expect(rows).toHaveCount(1)
+      await expect(bar.locator('[data-slot="te-cap-live-dot"]')).toBeVisible()
+      // Belirgin: birincil tonlu zemin + kenarlık (durum rengi değil); yapışkan YALNIZ geniş ve yüksek ekranda (≥ 1024 × 700)
+      const look = await bar.evaluate((n) => {
+        const cs = getComputedStyle(n)
+        return { pos: cs.position, bg: cs.backgroundColor, border: cs.borderTopWidth, left: cs.borderLeftWidth }
+      })
+      // (Görsel panelinde: tek paylaşımda en az 480 × 700 pencerede yapışkan)
+      expect(look.pos, 'tek paylaşımda yapışkanlık').toBe((inPanel ? vp.width >= 480 && vp.height >= 700 : vp.width >= 1024 && vp.height >= 700) ? 'sticky' : 'static')
+      expect(look.bg).not.toBe('rgba(0, 0, 0, 0)')
+      expect(look.border).toBe(look.left)   // sol renk şeridi yok: dört kenar eşit
+      await barFits('tek paylaşım')
+
+      // 2) "Ekran ekle" ikinci ve üçüncü paylaşımı açar; yenisi etkin
+      await bar.locator('[data-slot="te-cap-add"]').click()
+      await expect(rows).toHaveCount(2)
+      await bar.locator('[data-slot="te-cap-add"]').click()
+      await expect(rows).toHaveCount(3)
+      expect(await page.evaluate(() => window.__capCalls)).toBe(3)
+      await expect(bar.locator('[data-slot="te-cap-count"]')).toHaveText(/\b3 (\/|of) 3\b/)
+      await expect(bar.locator('[data-slot="te-cap-add"]')).toBeDisabled()
+      await expect(bar.locator('[data-slot="te-cap-limit"]')).toBeVisible()
+      await expect(rowOf(2)).toHaveAttribute('data-active', 'true')
+      for (let i = 0; i < 3; i++) await expect(rowOf(i).locator('[data-slot="te-cap-share-label"]')).toHaveText(MULTI_SHARES[i].label)
+      // Birden çok paylaşımda çubuk uzar: yalnız geniş ve yüksek ekranda (≥ 1024 × 700) yapışkan — dar / kısa ekranda
+      // yuvaların düğmelerini örtmesin diye bölümün başında kalır
+      expect(await bar.evaluate((n) => getComputedStyle(n).position), 'çok paylaşımda yapışkanlık')
+        .toBe(!inPanel && vp.width >= 1024 && vp.height >= 700 ? 'sticky' : 'static')
+      await barFits('üç paylaşım')
+      await bar.screenshot({ path: `test-results/te-cap-multi-bar-${vp.name}.png` })
+
+      // 3) "Kullan": Grafana (2. paylaşım) etkin; "Ekrandan al" ondan alır (1280 × 720), pencerede kaynak seçici
+      await rowOf(1).locator('[data-slot="te-cap-use"]').click()
+      await expect(rowOf(1)).toHaveAttribute('data-active', 'true')
+      await slot.locator('[data-slot="te-image-snip"]').click()
+      await expect(dlg).toBeVisible()
+      const stage = dlg.locator('[data-slot="te-cap-stage"]')
+      await expect(stage).toHaveAttribute('data-source', '1280x720')
+      const source = dlg.locator('[data-slot="te-cap-source"]')
+      await expect(source).toBeVisible()
+      const opt = (i) => source.locator('[data-slot="te-cap-source-option"]').filter({ hasText: MULTI_SHARES[i].label }).locator('xpath=ancestor::*[@aria-pressed][1]')
+      await expect(opt(1)).toHaveAttribute('aria-pressed', 'true')
+      // Pencere sığar, seçenek adları sarar (kesilmez), dokunmatikte ≥ 40 px
+      await page.waitForTimeout(250)
+      const db = await dlg.boundingBox()
+      expect(db.x + db.width, 'pencere sağda taşmaz').toBeLessThanOrEqual(vp.width + 1)
+      expect(db.y + db.height, 'pencere altta taşmaz').toBeLessThanOrEqual(vp.height + 1)
+      expect(await page.evaluate(clipped, '[data-slot="te-cap-dialog"]'), 'kırpılan metin (kaynak seçici)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-cap-dialog"]'), 'küçük hedef (kaynak seçici)').toEqual([])
+      for (let i = 0; i < 3; i++) {
+        const b = await opt(i).boundingBox()
+        expect(b.x + b.width, `seçenek ${i + 1} pencerenin içinde`).toBeLessThanOrEqual(db.x + db.width + 1)
+      }
+      expect((await stage.boundingBox()).height, 'sahne görünür (seçici varken)').toBeGreaterThan(100)
+      await page.screenshot({ path: `test-results/te-cap-multi-dialog-${vp.name}.png` })
+
+      // 4) Qlik'e (1. paylaşım) geç: ondan yeni kare (1600 × 900); bölge seç ve yükle → PNG Qlik'in bloklarını taşır
+      await opt(0).click()
+      await expect(stage).toHaveAttribute('data-source', '1600x900')
+      await expect(opt(0)).toHaveAttribute('aria-pressed', 'true')
+      await expect(rowOf(0)).toHaveAttribute('data-active', 'true')
+      const sb = await stage.boundingBox()
+      await page.mouse.move(sb.x + sb.width * 0.1, sb.y + sb.height * 0.1)
+      await page.mouse.down()
+      await page.mouse.move(sb.x + sb.width * 0.4, sb.y + sb.height * 0.4, { steps: 6 })
+      await page.mouse.move(sb.x + sb.width * 0.6, sb.y + sb.height * 0.7, { steps: 6 })
+      await page.mouse.up()
+      const [rx, ry, rw, rh] = (await stage.getAttribute('data-rect')).split(',').map(Number)
+      expect(rw).toBeGreaterThan(400)
+      // Uzun kaynak adları dar ekranda pencereyi uzatır: gövde kayar, "Bu alanı yükle" kaydırılarak görünür olur
+      const confirmBtn = dlg.locator('[data-slot="te-cap-confirm"]')
+      await confirmBtn.scrollIntoViewIfNeeded()
+      const cb = await confirmBtn.boundingBox()
+      expect(cb.y + cb.height, 'yükle düğmesi görünür alanda').toBeLessThanOrEqual(vp.height + 1)
+      expect(cb.y, 'yükle düğmesi görünür alanda (üst)').toBeGreaterThanOrEqual(0)
+      await confirmBtn.click()
+      await expect.poll(() => uploads.length, { timeout: 20_000 }).toBe(1)
+      await expect(dlg).toHaveCount(0)
+      const img = decodePng(uploadBodies[0])
+      expect(img, 'yüklenen PNG çözülür').not.toBeNull()
+      expect([img.w, img.h]).toEqual([rw, rh])
+      const q = MULTI_SHARES[0]
+      let checked = 0
+      for (let by = 0; by * CAP_BH < q.h; by++) {
+        for (let bx = 0; bx * CAP_BW < q.w; bx++) {
+          const cx = bx * CAP_BW + CAP_BW / 2
+          const cy = by * CAP_BH + CAP_BH / 2
+          if (cx < rx + 4 || cy < ry + 4 || cx >= rx + rw - 4 || cy >= ry + rh - 4) continue
+          const got = img.px(cx - rx, cy - ry)
+          const want = CAP_COLORS[(bx + by * 3 + q.shift) % CAP_COLORS.length]
+          got.forEach((v, k) => expect(Math.abs(v - want[k]), `blok ${bx},${by} kanal ${k}: ${got} ≠ ${want} (Qlik)`).toBeLessThanOrEqual(14))
+          checked++
+        }
+      }
+      expect(checked, 'denetlenen blok').toBeGreaterThanOrEqual(2)
+      expect(await page.evaluate(() => window.__capCalls), 'seçici yeniden açılmadı').toBe(3)
+
+      // 5) Jira'yı (3. paylaşım) durdur: yalnız onun izi kapanır, iki paylaşım kalır, "Ekran ekle" yeniden açık
+      await rowOf(2).locator('[data-slot="te-cap-stop"]').click()
+      await expect(rows).toHaveCount(2)
+      expect(await stopped()).toEqual([false, false, true])
+      await expect(bar.locator('[data-slot="te-cap-add"]')).toBeEnabled()
+      await expect(bar.locator('[data-slot="te-cap-count"]')).toHaveText(/\b2 (\/|of) 3\b/)
+      await barFits('bir paylaşım durdu')
+      // 6) "Tümünü durdur": hepsi kapanır, çubuk kalkar
+      await bar.locator('[data-slot="te-cap-stop-all"]').click()
+      await expect(page.locator(barSel)).toHaveCount(0)
+      expect(await stopped()).toEqual([true, true, true])
+    })
+
+    // İnceleme 2026-12-24: tek paylaşımlı çubuk rapor bölümlerinde yapışkan olunca yuvaların düğmelerini örtebilir. ÖLÇÜM:
+    // görsel bölümlerindeki her yuva eylem düğmesi sayfa altta / üstteyken odaklanır (tarayıcının kendi odak kaydırması)
+    // ve geriye doğru Shift+Tab ile gezilir; odaklanan düğmenin hiçbir noktası paylaşım çubuğunun altında kalmamalı.
+    test('ekran paylaşımı çubuğu (tek paylaşım) yuva düğmelerini örtmez: odaklanan düğme görünür kalır (rapor + Görsel paneli, odak + geri sekme)', async ({ page, context }) => {
+      test.setTimeout(300_000)
+      await mockMultiCapture(context)
+      await mock(page, { target: context })
+      const ACTIONS = '[data-slot="te-images"] [data-slot="te-image-main-actions"]'
+      const probe = () => page.evaluate((sel) => {
+        const ae = document.activeElement
+        if (!ae?.closest?.(sel)) return null
+        const r = ae.getBoundingClientRect()
+        let hidden = 0
+        for (const y of [r.top + 2, r.top + r.height / 2, r.bottom - 2]) {
+          const hit = document.elementFromPoint(r.left + r.width / 2, y)
+          if (hit?.closest('[data-slot="te-cap-chip"]')) hidden++
+        }
+        return { name: (ae.getAttribute('aria-label') || ae.textContent || '').trim().slice(0, 60), hidden, top: Math.round(r.top) }
+      }, ACTIONS)
+      const scrollEnd = (where) => page.evaluate(({ w, sel }) => {
+        const el = document.querySelector(`${sel} button`)
+        let s = el?.parentElement
+        while (s && !(/(auto|scroll)/.test(getComputedStyle(s).overflowY) && s.scrollHeight > s.clientHeight)) s = s.parentElement
+        const sc = s || document.scrollingElement
+        sc.scrollTop = w === 'bottom' ? sc.scrollHeight : 0
+      }, { w: where, sel: ACTIONS })
+      const pages = [
+        { what: 'rapor', url: '/?tab=channelreports&te_view=report&te_ch=10&te_rep=100', root: '[data-slot="te-report"]',
+          sticky: vp.width >= 1024 && vp.height >= 700 },
+        { what: 'panel', url: '/?tab=channelreports&te_view=images&te_rep=100', root: '[data-slot="te-panel-body"]', sticky: vp.width >= 480 && vp.height >= 700 },
+      ].filter((pg) => pg.what === 'panel' || vp.width >= 768)   // telefonda raporda ekrandan alma yok (panelde var)
+      for (const pg of pages) {
+        await page.goto(pg.url)
+        const slot = page.locator(`${pg.root} [data-slot-id="tech-errors"]`)
+        await expect(slot).toBeVisible({ timeout: 20_000 })
+        await slot.locator('[data-slot="te-image-snip"]').click()
+        const dlg = page.locator('[data-slot="te-cap-dialog"]')
+        await expect(dlg).toBeVisible({ timeout: 15_000 })
+        await dlg.locator('[data-slot="te-cap-cancel"]').click()
+        await expect(dlg).toHaveCount(0)
+        const bar = page.locator(`${pg.root} [data-slot="te-cap-chip"]`).first()
+        await expect(bar.locator('[data-slot="te-cap-share"]')).toHaveCount(1)
+        // Önizleme o paylaşımın kendi akışını gösterir (yeni akış açılmaz)
+        const prev = bar.locator('video[data-slot="te-cap-preview"]')
+        await expect(prev).toHaveCount(1)
+        await expect.poll(() => prev.evaluate((v) => !!v.srcObject && v.srcObject.getVideoTracks().length === 1)).toBe(true)
+        expect(await page.evaluate(() => window.__capCalls)).toBe(1)
+        expect(await bar.evaluate((n) => getComputedStyle(n).position), `yapışkanlık (${pg.what})`).toBe(pg.sticky ? 'sticky' : 'static')
+        const covered = []
+        const buttons = page.locator(`${ACTIONS} button:not([disabled])`)
+        const btnCount = await buttons.count()
+        expect(btnCount).toBeGreaterThan(3)
+        for (let i = 0; i < btnCount; i++) {
+          for (const where of ['bottom', 'top']) {
+            await scrollEnd(where)
+            await page.waitForTimeout(60)
+            await buttons.nth(i).evaluate((b) => b.focus())
+            await page.waitForTimeout(60)
+            const r = await probe()
+            if (r?.hidden) covered.push({ ...r, via: `focus/${where}` })
+          }
+        }
+        // Geriye doğru klavye gezintisi: en alttaki yuva düğmesinden yukarı
+        await scrollEnd('bottom')
+        await buttons.last().evaluate((b) => b.focus())
+        for (let k = 0; k < 160; k++) {
+          await page.keyboard.press('Shift+Tab')
+          const r = await probe()
+          if (r?.hidden) covered.push({ ...r, via: 'shift-tab' })
+          if (await page.evaluate(() => !!document.activeElement?.closest?.('[data-slot="te-cap-chip"]'))) break
+        }
+        const barBox = await bar.boundingBox()
+        console.log(`[${vp.name}/${pg.what}] çubuk yüksekliği ${Math.round(barBox.height)} px, konum ${await bar.evaluate((n) => getComputedStyle(n).position)}`)
+        expect(covered, `odaklanan yuva düğmesi paylaşım çubuğunun altında kalmaz (${pg.what})`).toEqual([])
+        await page.evaluate(() => { window.__capCalls = 0 })
+      }
     })
 
     test('takım şablon kütüphanesi (D17) + raporun şablon sürümü (D19): yönetim penceresi, yeni kanal kaynağı, kütüphaneye kaydet, varsayılana dön; sığar, kesilmez', async ({ page }) => {

@@ -224,8 +224,14 @@ public class OnCallRoutineReportStore {
 
     /** Aylık raporu açık takımlar (en çok {@code limit}). */
     public List<Long> monthlyEnabledTeams(int limit) {
-        return jdbc.query("SELECT team_id FROM oncall_routine_report_settings WHERE monthly_report = TRUE ORDER BY team_id LIMIT ?",
-                (rs, i) -> OnCallRoutineStore.lng(rs, "team_id"), limit);
+        return monthlyEnabledTeams(null, limit);
+    }
+
+    /** Aylık raporu açık takımlar — kimlik anahtarı sayfası ({@code team_id > after}; null = baştan). */
+    public List<Long> monthlyEnabledTeams(Long after, int limit) {
+        return jdbc.query("SELECT team_id FROM oncall_routine_report_settings WHERE monthly_report = TRUE AND team_id > ? "
+                        + "ORDER BY team_id LIMIT ?",
+                (rs, i) -> OnCallRoutineStore.lng(rs, "team_id"), after == null ? Long.MIN_VALUE : after, limit);
     }
 
     public boolean anyMonthlyEnabled() {
@@ -240,7 +246,7 @@ public class OnCallRoutineReportStore {
 
     public record MonthlyRow(Long id, Long teamId, String month, String status, String reason, String recipientSource,
                              String recipients, String mailStatus, Double onTimePct, String claimedAt, String finishedAt,
-                             String createdAt, Integer attempts) {
+                             String createdAt, Integer attempts, String mailSubject) {
         /** Deneme sayısı (NULL = eski satır = 1). */
         public int attemptCount() {
             return attempts == null || attempts < 1 ? 1 : attempts;
@@ -248,13 +254,13 @@ public class OnCallRoutineReportStore {
     }
 
     private static final String MONTHLY_COLS = "id, team_id, report_month, status, reason, recipient_source, recipients, "
-            + "mail_status, on_time_pct, claimed_at, finished_at, created_at, attempts";
+            + "mail_status, on_time_pct, claimed_at, finished_at, created_at, attempts, mail_subject";
 
     private static final RowMapper<MonthlyRow> MONTHLY = (rs, i) -> new MonthlyRow(OnCallRoutineStore.lng(rs, "id"),
             OnCallRoutineStore.lng(rs, "team_id"), rs.getString("report_month"), rs.getString("status"), rs.getString("reason"),
             rs.getString("recipient_source"), rs.getString("recipients"), rs.getString("mail_status"), dbl(rs, "on_time_pct"),
             rs.getString("claimed_at"), rs.getString("finished_at"), rs.getString("created_at"),
-            OnCallRoutineStore.intOrNull(rs, "attempts"));
+            OnCallRoutineStore.intOrNull(rs, "attempts"), rs.getString("mail_subject"));
 
     /** Takımların bu ay için var olan satırları (takım → satır). */
     public Map<Long, MonthlyRow> monthlyRows(Collection<Long> teamIds, String month) {
@@ -281,12 +287,19 @@ public class OnCallRoutineReportStore {
      * satırı). Kazanılırsa kimlik, kaybedilirse null.
      */
     public Long claimMonthly(Long teamId, String month, String status, String reason, String at, String by) {
+        return claimMonthly(teamId, month, status, reason, at, by, null);
+    }
+
+    /** {@link #claimMonthly} + sahiplenme anındaki posta konusu (bayat satır izden kapatılırken bu konuyla aranır). */
+    public Long claimMonthly(Long teamId, String month, String status, String reason, String at, String by, String subject) {
         int n;
         try {
             n = jdbc.update("INSERT INTO oncall_routine_monthly_reports (team_id, report_month, status, reason, claimed_at, "
-                    + "claimed_by, finished_at, created_at, attempts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1) ON CONFLICT DO NOTHING",
+                    + "claimed_by, finished_at, created_at, attempts, mail_subject) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?) "
+                    + "ON CONFLICT DO NOTHING",
                     teamId, month, status, reason, at, OnCallRoutineStore.fit(by, 120),
-                    OnCallRoutineReportCodes.MONTHLY_STATUSES.get(0).equals(status) ? null : at, at);
+                    OnCallRoutineReportCodes.MONTHLY_STATUSES.get(0).equals(status) ? null : at, at,
+                    com.sitemonitor.model.NotificationLog.fit(subject, 255));
         } catch (DataIntegrityViolationException e) {
             return null;
         }
@@ -325,10 +338,15 @@ public class OnCallRoutineReportStore {
      * tek kazanan). Kazanılırsa 1.
      */
     public int reclaimMonthly(Long id, int seenAttempts, String seenFinishedAt, String at, String by) {
+        return reclaimMonthly(id, seenAttempts, seenFinishedAt, at, by, null);
+    }
+
+    /** {@link #reclaimMonthly} + bu denemenin posta konusu (null = önceki konu korunur). */
+    public int reclaimMonthly(Long id, int seenAttempts, String seenFinishedAt, String at, String by, String subject) {
         return jdbc.update("UPDATE oncall_routine_monthly_reports SET status = 'SENDING', reason = NULL, claimed_at = ?, "
-                + "claimed_by = ?, finished_at = NULL, attempts = ? WHERE id = ? AND status = 'FAILED' "
-                + "AND COALESCE(attempts, 1) = ? AND finished_at = ?", at, OnCallRoutineStore.fit(by, 120), seenAttempts + 1, id,
-                seenAttempts, seenFinishedAt);
+                + "claimed_by = ?, finished_at = NULL, attempts = ?, mail_subject = COALESCE(?, mail_subject) WHERE id = ? "
+                + "AND status = 'FAILED' AND COALESCE(attempts, 1) = ? AND finished_at = ?", at, OnCallRoutineStore.fit(by, 120),
+                seenAttempts + 1, com.sitemonitor.model.NotificationLog.fit(subject, 255), id, seenAttempts, seenFinishedAt);
     }
 
     /** Bayat SENDING satırını izin yazdığı son durumla kapatır (yalnız hâlâ bu sahiplenmenin SENDING'i ise). */

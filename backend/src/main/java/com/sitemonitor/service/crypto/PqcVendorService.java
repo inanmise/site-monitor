@@ -33,7 +33,7 @@ import java.util.function.LongSupplier;
  *
  * <p><b>Ne listelenir.</b> Envanterde {@code external_vendor = true} ve etkin olan kayıtlardan kuantum seviyesi CRITICAL ya
  * da RISK olanlar (aday) + zaten bir talep satırı olanlar (seviyesi iyileşse de talep görünür kalır; {@code active_issue
- * = false}). Seviye Tüm Sertifikalar listesinin ÖNBELLEKLİ satırlarından okunur ({@link CertificateService#getAllLatestForTeams});
+ * = false} yalnız seviye HAZIR / KISMİ iken; BİLİNMİYOR / UYGULANMAZ → {@code null}, "çözüldü" sayılmaz). Seviye Tüm Sertifikalar listesinin ÖNBELLEKLİ satırlarından okunur ({@link CertificateService#getAllLatestForTeams});
  * kapsam aynı kural (SY takımı, {@code null} = tümü). Sabit sorgu sayısı: dış kayıtlar (takım adıyla) + talep satırları
  * (500'lük parçalar).
  *
@@ -137,7 +137,7 @@ public class PqcVendorService {
             Map<String, Object> m = new LinkedHashMap<>(e);
             m.put("level", level);
             m.put("reasons", c == null || c.getPqcReasons() == null ? List.of() : c.getPqcReasons());
-            m.put("active_issue", candidate);
+            m.put("active_issue", activeIssue(level));
             if (c != null) {
                 if (m.get("team_name") == null && c.getTeamName() != null) m.put("team_name", c.getTeamName());
                 m.put("issuer_cn", c.getIssuerCn());
@@ -152,7 +152,7 @@ public class PqcVendorService {
             items.add(m);
         }
         items.sort(Comparator
-                .comparingInt((Map<String, Object> m) -> Boolean.TRUE.equals(m.get("active_issue")) ? 0 : 1)
+                .comparingInt((Map<String, Object> m) -> issueRank(m.get("active_issue")))
                 .thenComparingInt(m -> PqcReadiness.LEVELS.indexOf((String) m.get("level")))
                 .thenComparingInt(m -> STATUSES.indexOf(statusOf(m)))
                 .thenComparing(m -> String.valueOf(m.get("domain"))));
@@ -163,6 +163,22 @@ public class PqcVendorService {
         out.put("external_total", external.size());
         out.put("truncated", truncated);
         return out;
+    }
+
+    /**
+     * Etkin sorun mu (2026-12-24, paket H): aday seviye (KRİTİK / RİSK) → true; ölçümün sorunu GÖRMEDİĞİ kanıtlanmış seviye
+     * (HAZIR / KISMİ) → false; ölçülemeyen ya da uygulanmayan (BİLİNMİYOR / UYGULANMAZ) → null. Bilinmeyen asla "çözüldü"
+     * sayılmaz (ön yüz yalnız {@code false}'u çözülmüş sayar).
+     */
+    static Boolean activeIssue(String level) {
+        if (CANDIDATE_LEVELS.contains(level)) return Boolean.TRUE;
+        if (PqcReadiness.READY.equals(level) || PqcReadiness.PARTIAL.equals(level)) return Boolean.FALSE;
+        return null;
+    }
+
+    /** Sıra: etkin sorun → bilinmeyen → çözülmüş. */
+    private static int issueRank(Object v) {
+        return Boolean.TRUE.equals(v) ? 0 : Boolean.FALSE.equals(v) ? 2 : 1;
     }
 
     /** Talebi olmayan satırın durumu NOT_CONTACTED sayılır. */
@@ -176,10 +192,13 @@ public class PqcVendorService {
     static Map<String, Object> counts(List<Map<String, Object>> items, String today) {
         Map<String, Integer> byStatus = new LinkedHashMap<>();
         for (String s : STATUSES) byStatus.put(s, 0);
-        int active = 0, resolved = 0, overdue = 0;
+        int active = 0, resolved = 0, unknown = 0, overdue = 0;
         for (Map<String, Object> m : items) {
             byStatus.merge(statusOf(m), 1, Integer::sum);
-            if (Boolean.TRUE.equals(m.get("active_issue"))) active++; else resolved++;
+            Object ai = m.get("active_issue");
+            if (Boolean.TRUE.equals(ai)) active++;
+            else if (Boolean.FALSE.equals(ai)) resolved++;
+            else unknown++;
             Object r = m.get("request");
             if (r instanceof Map<?, ?> rm && rm.get("expected_date") instanceof String d && d.compareTo(today) < 0
                     && !DONE.equals(rm.get("status")) && Boolean.TRUE.equals(m.get("active_issue"))) {
@@ -191,6 +210,7 @@ public class PqcVendorService {
         out.put("by_status", byStatus);
         out.put("active", active);
         out.put("resolved", resolved);
+        out.put("unknown", unknown);
         out.put("overdue", overdue);
         return out;
     }

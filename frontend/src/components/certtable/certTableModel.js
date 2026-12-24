@@ -11,6 +11,7 @@ import { mergeNewDefaultCols } from '../../utils/columnPrefs.js'
 import { roundedAgoParts } from '../../utils/relativeTime.js'
 import { GRADE_FILTERS } from '../tlsgrade/tlsGradeModel.js'
 import { PQC_LEVELS } from '../pqc/pqcModel.js'
+import { TLS_FILTERS, onVersionsText } from '../tlsversions/tlsVersionsModel.js'
 
 /** Sütun kataloğu — `sort`: sunucu sıralama anahtarı (yoksa başlık tıklanmaz). */
 export const TABLE_COLUMNS = [
@@ -27,6 +28,9 @@ export const TABLE_COLUMNS = [
   { key: 'grade',        labelKey: 'tbl.colTlsGrade',     def: true,    sort: 'tls_grade' },
   // Kuantum geçişi hazırlığı (2026-12-11, paket C): rozet + nedenler; varsayılan KAPALI (tablo genişliği), süzgeç açık
   { key: 'pqc',          labelKey: 'tbl.colPqc',          def: false,   sort: 'pqc' },
+  // Desteklenen TLS sürümleri (2026-12-24): protokol şeridi; varsayılan KAPALI. Anahtar `tlsv` — `tls` (TLS kipi) dolu.
+  // Sıralama artan = eski sürüm açık önce, sonra 1.3 kapalı, bilinmeyen sonda (sunucu `tls_versions`).
+  { key: 'tlsv',         labelKey: 'tbl.colTlsVersions',  def: false,   sort: 'tls_versions' },
   { key: 'san',          labelKey: 'tbl.colSan',          def: false },
   { key: 'shared',       labelKey: 'tbl.colShared',       def: false,   sort: 'shared' },
   { key: 'key',          labelKey: 'tbl.colKey',          def: false,   sort: 'key_size' },
@@ -50,8 +54,12 @@ const CSV_KEY = {
   port: 'port', tier: 'tier', via: 'via', tls: 'tls', intermediate: 'intermediate', notBefore: 'not_before',
   fingerprint: 'fingerprint', serial: 'serial', checked: 'checked', grade: 'tls_grade',
   pqc: 'pqc_level',
+  // tek sütun → sunucunun beş CSV sütunu (her sürüm on / off / unknown + son bağlantı sürümü)
+  tlsv: ['tls10', 'tls11', 'tls12', 'tls13', 'tls_negotiated'],
 }
-export function csvColumnsFor(cols) { return cols.map((k) => CSV_KEY[k]).filter(Boolean) }
+export function csvColumnsFor(cols) {
+  return cols.flatMap((k) => { const v = CSV_KEY[k]; return v == null ? [] : Array.isArray(v) ? v : [v] })
+}
 
 export function defaultCols() { return TABLE_COLUMNS.filter((c) => c.fixed || c.def).map((c) => c.key) }
 
@@ -120,7 +128,7 @@ export function savePreset(list, preset) {
 }
 
 // ── Süzgeç durumu ──────────────────────────────────────────────────────────
-export const EMPTY_FILTERS = { domain: '', issuer: '', status: '', team: '', window: '', insecure: false, tier: '', port: '', fp: '', trust: '', grade: '', pqc: '' }
+export const EMPTY_FILTERS = { domain: '', issuer: '', status: '', team: '', window: '', insecure: false, tier: '', port: '', fp: '', trust: '', grade: '', pqc: '', tlsv: '' }
 // `icon`: lucide bileşeni (2026-10-09; eskiden emoji karakterleriydi — proje kuralı: ikonlar yalnız lucide). Renk çizen
 // yerin ton sınıfından (currentColor) gelir; şekiller ayrı: dolmuş = sekizgen X, kritik = sekizgen !, yüksek = daire !,
 // uyarı = üçgen !, geçerli = daire onay, hata = daire X (renk tek sinyal değil).
@@ -178,6 +186,7 @@ export function toQuery(f, { page, perPage, sortBy, scope }) {
   if (f.trust) q.filter_trust = f.trust
   if (f.grade) q.filter_grade = f.grade
   if (f.pqc) q.filter_pqc = f.pqc
+  if (f.tlsv) q.filter_tls = f.tlsv
   return q
 }
 
@@ -186,7 +195,7 @@ export function toQuery(f, { page, perPage, sortBy, scope }) {
  * 2026-09-26'dan beri standart `useServerPagination` tarafından okunur/yazılır (ps ön ayar listesine karşı doğrulanır,
  * sayfa > 1 ise ps de yazılır); burada yalnız süzgeç + sıralama kalır — iki yazıcı aynı anahtarda yarışmasın.
  */
-export const URL_KEYS = { domain: 'c_q', issuer: 'c_iss', status: 'c_st', team: 'c_team', window: 'c_win', insecure: 'c_sec', tier: 'c_tier', port: 'c_port', fp: 'c_fp', trust: 'c_tr', grade: 'c_gr', pqc: 'c_pq' }
+export const URL_KEYS = { domain: 'c_q', issuer: 'c_iss', status: 'c_st', team: 'c_team', window: 'c_win', insecure: 'c_sec', tier: 'c_tier', port: 'c_port', fp: 'c_fp', trust: 'c_tr', grade: 'c_gr', pqc: 'c_pq', tlsv: 'c_tlsv' }
 export function toUrlMapping(f, { sortBy, scope }) {
   const m = {}
   for (const [k, p] of Object.entries(URL_KEYS)) {
@@ -239,6 +248,7 @@ export function filtersFromUrl(readParam) {
   const tr = s('trust'); if (TRUST_FILTERS.includes(tr)) f.trust = tr
   const gr = s('grade'); if (GRADE_FILTERS.includes(gr)) f.grade = gr
   const pq = s('pqc'); if (PQC_LEVELS.includes(pq)) f.pqc = pq
+  const tv = s('tlsv'); if (TLS_FILTERS.includes(tv)) f.tlsv = tv
   return f
 }
 
@@ -360,6 +370,7 @@ export function buildSelectionCsv(rows, cols, shared, t) {
       case 'checked': return c.checked_at || ''
       case 'grade': return c.tls_grade || ''
       case 'pqc': return c.pqc_level || ''
+      case 'tlsv': return onVersionsText(c, t)
       default: return ''
     }
   }

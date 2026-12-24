@@ -210,7 +210,9 @@ describe('kayıtlı sorun — üç eşit düğme', () => {
     fireEvent.click(screen.getByRole('button', { name: `Ekrandan al: ${LABEL}` }))
     const dlg = await screen.findByRole('dialog', { name: `Ekrandan al: ${LABEL}` })
     expect(md.getDisplayMedia).toHaveBeenCalledTimes(1)
-    expect(screen.getAllByText('Ekran paylaşımı açık: Qlik Sense — Kanal Raporu').length).toBeGreaterThan(0)
+    // Paylaşım çubuğu: başlık + paylaşım satırı (kaynak adı)
+    expect(slot('te-cap-chip')).toHaveTextContent('Ekran paylaşımı açık')
+    expect(slot('te-cap-share-label')).toHaveTextContent('Qlik Sense — Kanal Raporu')
     fireEvent.click(within(dlg).getByRole('button', { name: /Bu alanı yükle/ }))
     await waitFor(() => expect(or().uploadProblemImage).toHaveBeenCalledTimes(1))
     expect(cropFrameToFile).toHaveBeenCalledWith(expect.objectContaining({ width: 1600, height: 900 }),

@@ -179,6 +179,17 @@ export function useSlotCapture({
   const [liveEnded, setLiveEnded] = useState(false)
   // Açık kare bir SEKME paylaşımından mı geldi (paylaşım biterse / yüzey değişirse pencere bunu söyler)
   const [tab, setTab] = useState(false)
+  // Açık kare HANGİ paylaşımdan alındı (çoklu paylaşım, 2026-12-24): canlı çizim, kaydırma, boşta sayacı ve "Yeniden
+  // çek" bu paylaşıma bağlıdır; kırpma penceresinin kaynak seçicisi bunu değiştirir
+  const [frameShareId, setFrameShareId] = useState(null)
+  const frameShareRef = useRef(null)
+  frameShareRef.current = frameShareId
+  const [switching, setSwitching] = useState(false)
+  // AYNI ANDA TEK KARE OKUMA (inceleme 2026-12-24): "Yeniden çek", kaynak değiştirme ve "Ekrandan al" bu bileşende
+  // birbirini bekler — iki okuma yarışınca bir kare iki kez bırakılıyor, diğeri hiç bırakılmıyordu. Kararlar durum
+  // değişkenine değil bu ref'lere bakar: durum bir sonraki çizime dek eskidir (hızlı ikinci tıklama, Enter)
+  const grabRef = useRef(null)
+  const cropBusyRef = useRef(false)
   const liveRef = useRef(false)
   liveRef.current = live
   const stopPaintRef = useRef(null)
@@ -213,8 +224,12 @@ export function useSlotCapture({
     },
   }), [])
 
-  // Paylaşılan yüzey bir sekme ve paylaşım açık: pencere canlı çalışabilir
-  const canLive = capture.status === 'live' && capture.surface === 'browser'
+  // Karenin paylaşımı hâlâ açık mı, yüzeyi bir sekme mi: pencere canlı çalışabilir
+  const frameShare = frameShareId != null ? capture.shares.find((s) => s.id === frameShareId) || null : null
+  const shareLive = !!frameShare
+  const canLive = shareLive && frameShare.surface === 'browser'
+  const shareScroll = !!frameShare?.scroll
+  const shareLabel = frameShare?.label || ''
   const canvas = frame?.canvas || null
 
   /**
@@ -234,12 +249,24 @@ export function useSlotCapture({
     }
   }, [])
 
+  /**
+   * Kare okur ve okuma bitene dek {@link grabRef}'i tutar (tek okuma kuralı). `grabFrame` eşzamanlı başlar: paylaşım
+   * yoksa tarayıcının seçicisi tıklamanın içinde açılır.
+   */
+  const grabOnce = useCallback((shareId) => {
+    const p = captureSession.grabFrame(shareId)
+    const settled = p.then(() => {}, () => {})
+    grabRef.current = settled
+    settled.then(() => { if (grabRef.current === settled) grabRef.current = null })
+    return p
+  }, [])
+
   // Canlı çizim: yalnız pencere açık + canlıyken; dondurma / kapanış / ayrılma durdurur
   useEffect(() => {
     if (!canvas || !live) return undefined
     const stop = captureSession.paint(canvas, {
       onResize: (w, h) => setFrame((cur) => (cur && cur.canvas === canvas ? { ...cur, width: w, height: h } : cur)),
-    })
+    }, frameShareRef.current)
     if (!stop) {
       // Paylaşım bu arada kapandı: eldeki kare donuk kalır
       haltLive()
@@ -252,22 +279,22 @@ export function useSlotCapture({
       stopPaintRef.current = null
       stop()
     }
-  }, [canvas, live, haltLive])
+  }, [canvas, live, haltLive, frameShareId])
 
   // Sekme paylaşımı pencere açıkken biterse (tarayıcıdan durdurma, 10 dk boşta) — canlıyken de DONUKKEN de: son görüntü
   // donar ve pencere bunu söyler ("Canlıya dön" artık yoktur; çubuk sessizce kaybolmaz)
   const hasFrame = !!frame
   useEffect(() => {
-    if (!hasFrame || !tab || liveEnded || capture.status === 'live') return
+    if (!hasFrame || !tab || liveEnded || shareLive) return
     haltLive()
     setLiveEnded(true)
-  }, [hasFrame, tab, liveEnded, capture.status, haltLive])
+  }, [hasFrame, tab, liveEnded, shareLive, haltLive])
 
   // Canlıyken paylaşılan yüzey sekme olmaktan çıkarsa (tarayıcıdan başka kaynağa geçiş): pencere / ekran buradan
   // kaydırılamaz — görüntü donar, pencere nedenini söyler ("tarayıcınız desteklemiyor" denmez) ve "Yeniden çek" gelir
   useEffect(() => {
-    if (live && capture.status === 'live' && !canLive) haltLive()
-  }, [live, capture.status, canLive, haltLive])
+    if (live && shareLive && !canLive) haltLive()
+  }, [live, shareLive, canLive, haltLive])
 
   // Tekerlek iletimi: canlıyken katman hazır olunca ÖNCE izin durumuna bakılır. İzin verilmişse sessizce açılır; henüz
   // sorulmamışsa (`prompt`) çağrı YAPILMAZ — tarayıcının izin sorusu yalnız kullanıcı "Kaydırmayı etkinleştir"e basınca
@@ -275,9 +302,11 @@ export function useSlotCapture({
   // denenir. Donunca / kapanınca iletim durdurulur.
   useEffect(() => {
     if (!live || !padEl) { setScroll('off'); return undefined }
-    if (!capture.scroll) { setScroll('unsupported'); return undefined }
+    if (!shareScroll) { setScroll('unsupported'); return undefined }
+    const shareId = frameShareId
     const my = ++wheelSeq.current
-    const mine = () => alive.current && wheelSeq.current === my
+    // Yanıt geldiğinde pencere hâlâ AYNI paylaşımda mı: kaynak değiştiyse eski paylaşımın sonucu durumu değiştirmez
+    const mine = () => alive.current && wheelSeq.current === my && frameShareRef.current === shareId
     setScroll('checking')
     captureSession.scrollPermission().then((perm) => {
       if (!mine()) return
@@ -285,16 +314,16 @@ export function useSlotCapture({
       if (perm === 'prompt') { setScroll('ask'); return }
       // Sorgulanamayan tarayıcıda çağrı izin sorusu açabilir: pencere beklediğini söyler
       if (perm !== 'granted') setScroll('asking')
-      captureSession.forwardWheel(padEl).then(
+      captureSession.forwardWheel(padEl, shareId).then(
         () => { if (mine()) setScroll('on') },
         (e) => scrollStateAfter(e, false, captureSession.scrollPermission).then((s) => { if (mine()) setScroll(s) }),
       )
     })
     return () => {
       wheelSeq.current++
-      captureSession.forwardWheel(null).catch(() => {})
+      captureSession.forwardWheel(null, shareId).catch(() => {})
     }
-  }, [live, padEl, capture.scroll, capture.label])
+  }, [live, padEl, frameShareId, shareScroll, shareLabel])
 
   const editable = !readOnly
   const desktop = inPanel || !isMobile
@@ -372,21 +401,22 @@ export function useSlotCapture({
   }
 
   async function snip() {
-    if (busyRef.current || snipping) return
+    if (busyRef.current || snipping || grabRef.current) return
     setNote(null)
     markActivity()
     setSnipping(true)
     try {
-      // Tıklama olayının içinde: paylaşım kapalıysa tarayıcının seçicisi açılır
-      const f = await captureSession.grab()
+      // Tıklama olayının içinde: paylaşım kapalıysa tarayıcının seçicisi açılır; açıksa ETKİN paylaşımın karesi
+      const r = await grabOnce(null)
       markActivity()
-      if (!alive.current) { releaseFrame(f); return }
+      if (!alive.current || frameRef.current) { releaseFrame(r.frame); return }
       releaseFrame(frameRef.current)
       setCropError(null)
       setLiveEnded(false)
-      setFrame(f)
+      setFrame(r.frame)
+      setFrameShareId(r.shareId)
       // Sekme paylaşımında pencere CANLI açılır (kaydırıp doğru yeri bulmak için); pencere / ekranda donuk kare
-      const isTab = captureSession.getState().surface === 'browser'
+      const isTab = r.surface === 'browser'
       setTab(isTab)
       setLive(isTab)
     } catch (e) {
@@ -400,14 +430,16 @@ export function useSlotCapture({
   const freeze = useCallback(() => {
     if (!liveRef.current) return
     haltLive()
-    captureSession.keepAlive()
+    captureSession.keepAlive(frameShareRef.current)
     markActivity()
   }, [haltLive])
 
   /** Canlıya dön: paylaşılan sekmede başka bir yere gitmek için (pencere seçimi tüm kareye döndürür). */
   function resume() {
-    if (!frameRef.current || cropBusy || liveRef.current) return
-    if (captureSession.getState().status !== 'live' || captureSession.getState().surface !== 'browser') return
+    // Yeni kare yüklenirken (kaynak değiştirme, yeniden çekme) ya da yükleme sürerken canlıya dönülmez
+    if (!frameRef.current || cropBusyRef.current || grabRef.current || liveRef.current) return
+    const sh = captureSession.getState().shares.find((s) => s.id === frameShareRef.current)
+    if (!sh || sh.surface !== 'browser') return
     markActivity()
     setCropError(null)
     setLive(true)
@@ -420,7 +452,7 @@ export function useSlotCapture({
     const my = ++wheelSeq.current
     const mine = () => alive.current && wheelSeq.current === my
     setScroll('asking')
-    captureSession.forwardWheel(padEl).then(
+    captureSession.forwardWheel(padEl, frameShareRef.current).then(
       () => { if (mine()) setScroll('on') },
       (e) => scrollStateAfter(e, true, captureSession.scrollPermission).then((s) => { if (mine()) setScroll(s) }),
     )
@@ -431,31 +463,72 @@ export function useSlotCapture({
     const now = Date.now()
     if (now - lastKeep.current < LIVE_KEEPALIVE_MS) return
     lastKeep.current = now
-    captureSession.keepAlive()
+    captureSession.keepAlive(frameShareRef.current)
     markActivity()
   }, [])
 
   async function retake() {
-    if (retaking) return
+    // Başka bir kare okunurken (kaynak değiştirme) ya da yükleme sürerken yeni okuma başlamaz (tek okuma kuralı)
+    if (grabRef.current || cropBusyRef.current) return
     markActivity()
     setRetaking(true)
     setCropError(null)
     const seq = cropSeq.current
     try {
-      const f = await captureSession.grab()
-      // Kare beklenirken pencere kapatıldıysa (Vazgeç / Esc) sonuç pencereyi yeniden AÇMAZ: kare bırakılır
-      if (!alive.current || cropSeq.current !== seq) { releaseFrame(f); return }
+      // Karenin paylaşımı açıksa ondan; kapandıysa etkin paylaşımdan (hiç paylaşım yoksa yeni paylaşım başlar)
+      const own = frameShareRef.current
+      const keep = own != null && captureSession.getState().shares.some((s) => s.id === own)
+      const r = await grabOnce(keep ? own : null)
+      // Kare beklenirken pencere kapatıldıysa (Vazgeç / Esc) sonuç pencereyi yeniden AÇMAZ; yükleme başladıysa eldeki
+      // kareyi değiştirmez — kullanılmayan kare bırakılır
+      if (!alive.current || cropSeq.current !== seq || cropBusyRef.current) { releaseFrame(r.frame); return }
       releaseFrame(frameRef.current)
       setLiveEnded(false)
-      setFrame(f)
+      setFrame(r.frame)
+      setFrameShareId(r.shareId)
       // Paylaşım bitmişken "Yeniden çek" yeni paylaşım başlatır: bu kez sekme seçildiyse pencere canlıya geçer
-      const isTab = captureSession.getState().surface === 'browser'
+      const isTab = r.surface === 'browser'
       setTab(isTab)
       setLive(isTab)
     } catch (e) {
       if (alive.current && cropSeq.current === seq) setCropError(captureNote(e).text)
     } finally {
       if (alive.current) setRetaking(false)
+    }
+  }
+
+  /**
+   * Kırpma penceresinin KAYNAK SEÇİCİSİ (çoklu paylaşım, 2026-12-24): seçilen paylaşım etkin olur ve ondan YENİ kare
+   * alınır. Sekmeyse pencere canlıya geçer (seçim tüm kare), pencere / ekransa kare donuktur ve önceki seçim yeni kareye
+   * sığdırılır. Kare beklenirken pencere kapanırsa sonuç pencereyi yeniden açmaz.
+   */
+  async function switchShare(id) {
+    if (grabRef.current || cropBusyRef.current || id == null || id === frameShareRef.current) return
+    if (!captureSession.getState().shares.some((s) => s.id === id)) return
+    markActivity()
+    captureSession.setActive(id)
+    setSwitching(true)
+    setCropError(null)
+    const seq = cropSeq.current
+    try {
+      const r = await grabOnce(id)
+      if (!alive.current || cropSeq.current !== seq || cropBusyRef.current) { releaseFrame(r.frame); return }
+      // Eski karenin canlı çizimi bırakılmadan önce EŞZAMANLI durur (bırakılan tuval yeniden boyanmasın)
+      liveRef.current = false
+      const stop = stopPaintRef.current
+      stopPaintRef.current = null
+      try { stop?.() } catch { /* yok */ }
+      releaseFrame(frameRef.current)
+      setLiveEnded(false)
+      setFrame(r.frame)
+      setFrameShareId(r.shareId)
+      const isTab = r.surface === 'browser'
+      setTab(isTab)
+      setLive(isTab)
+    } catch (e) {
+      if (alive.current && cropSeq.current === seq) setCropError(captureNote(e).text)
+    } finally {
+      if (alive.current) setSwitching(false)
     }
   }
 
@@ -468,6 +541,7 @@ export function useSlotCapture({
     try { stop?.() } catch { /* yok */ }
     releaseFrame(frameRef.current)
     setFrame(null)
+    setFrameShareId(null)
     setLive(false)
     setTab(false)
     setLiveEnded(false)
@@ -476,10 +550,13 @@ export function useSlotCapture({
 
   async function confirmCrop(rect) {
     const f = frameRef.current
-    if (!f || cropBusy) return
+    // Kaynak değişirken / yeniden çekilirken onay YOK (inceleme 2026-12-24): yeni kare gelmeden Enter'a basılınca eski
+    // paylaşımın karesi yükleniyordu
+    if (!f || cropBusyRef.current || grabRef.current) return
     // Canlıyken yükleme: önce dondur — kesilen pikseller kullanıcının o an gördüğü kare olur
     freeze()
     markActivity()
+    cropBusyRef.current = true
     setCropBusy(true)
     setCropError(null)
     let file
@@ -489,6 +566,7 @@ export function useSlotCapture({
       if (alive.current) setCropError(t('te.cap.cropFailed'))
       return
     } finally {
+      cropBusyRef.current = false
       if (alive.current) setCropBusy(false)
     }
     if (!alive.current) return
@@ -513,7 +591,7 @@ export function useSlotCapture({
   ) : null
   const snipButton = showSnip ? (
     <Button ref={snipRef} type="button" size="sm" variant="outline" disabled={busy || snipping} onClick={snip}
-      className={SLOT_ACTION_CLASS} data-slot={names.snip}>
+      className={SLOT_ACTION_CLASS} data-slot={names.snip} data-capture-snip="true">
       {snipping ? <RefreshCw aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : <ScreenShare aria-hidden="true" />}
       {t('te.cap.snipButton')}
       <span className="sr-only">{`: ${label}`}</span>
@@ -536,8 +614,9 @@ export function useSlotCapture({
       <CaptureCropDialog open frame={frame} label={label} busy={cropBusy} retaking={retaking} error={cropError}
         onRetake={retake} onConfirm={confirmCrop} onCancel={closeCrop} returnFocusRef={returnFocusRef}
         live={live} canLive={canLive} scroll={scroll} liveEnded={liveEnded}
-        scrollHint={!canLive && capture.status === 'live'}
-        onFreeze={freeze} onResume={resume} onEnableScroll={enableScroll} onPad={setPadEl} onActivity={liveActivity} />
+        scrollHint={!canLive && shareLive}
+        onFreeze={freeze} onResume={resume} onEnableScroll={enableScroll} onPad={setPadEl} onActivity={liveActivity}
+        shares={capture.shares} shareId={frameShareId} switching={switching} onSwitchShare={switchShare} />
     </Suspense>
   ) : null
 

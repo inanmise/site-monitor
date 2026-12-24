@@ -46,8 +46,16 @@ public class OnCallRoutineShareStore {
 
     private final JdbcTemplate jdbc;
 
+    /** Her ifade en çok bu kadar (sn) — kilit / yavaş disk beklemesi isteği ya da gönderim işini süresiz tutmaz (2026-12-24). */
+    static final int QUERY_TIMEOUT_SECONDS = 15;
+
     public OnCallRoutineShareStore(JdbcTemplate jdbc) {
-        this.jdbc = jdbc;
+        this.jdbc = OnCallRoutineLockTranslator.template(jdbc, QUERY_TIMEOUT_SECONDS);
+    }
+
+    /** Test: ifadelerin koştuğu şablon (sorgu sınırı doğrulaması). */
+    JdbcTemplate jdbcForTest() {
+        return jdbc;
     }
 
     // ═══════════════════════════════════════════════════════════════════════════════════════════
@@ -308,11 +316,42 @@ public class OnCallRoutineShareStore {
         return l.isEmpty() ? null : l.get(0);
     }
 
-    /** Kişinin bu sorun için bekleyen (WAIT) yanıt özeti zamanı; yoksa null. */
-    public String waitingReplyDue(Long problemId, Long userId) {
-        List<String> l = jdbc.queryForList("SELECT MIN(mail_due_at) FROM oncall_routine_share_recipients WHERE "
-                + DIGEST_WAITING + " AND problem_id = ? AND user_id = ?", String.class, problemId, userId);
+    /**
+     * Henüz ana gönderimi bitmemiş (PENDING / SENDING) ama özete girecek yanıt satırı — son {@code recentSince}'ten beri
+     * yazılmışsa canlı sayılır (inceleme #9: hızlı iki yanıtın ikincisi birincinin ana gönderimi bitmeden yazılınca ayrı
+     * zaman alıyor, birinci tek başına postalanıp ikincisi saniyeler sonra ikinci posta oluyordu). Daha eski satır yarıda
+     * kalmış sayılır (15 dk sonra UNKNOWN olur) — ne yeni yanıtın zamanını belirler ne özeti bekletir.
+     */
+    static final String REPLY_PENDING_SIBLING = "kind = 'REPLY' AND mail_state = 'WAIT' AND state IN ('PENDING', 'SENDING') "
+            + "AND created_at >= ?";
+
+    /**
+     * Kişinin bu sorun için bekleyen (WAIT) yanıt özeti zamanı; yoksa null. Ana gönderimi bitmiş satırlar
+     * ({@link #DIGEST_WAITING}) ile son {@code recentSince}'ten beri yazılmış, ana gönderimi süren satırlar
+     * ({@link #REPLY_PENDING_SIBLING}) birlikte sayılır — yeni yanıt o gruba katılır.
+     */
+    public String waitingReplyDue(Long problemId, Long userId, String recentSince) {
+        List<String> l = jdbc.queryForList("SELECT MIN(mail_due_at) FROM oncall_routine_share_recipients WHERE problem_id = ? "
+                + "AND user_id = ? AND ((" + DIGEST_WAITING + ") OR (" + REPLY_PENDING_SIBLING + "))", String.class, problemId,
+                userId, recentSince);
         return l.isEmpty() ? null : l.get(0);
+    }
+
+    /** Grubun ana gönderimi süren canlı bir yanıt satırı var mı ({@link #REPLY_PENDING_SIBLING}) — özet onu bekler. */
+    public boolean pendingReplySibling(Long problemId, Long userId, String recentSince) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM (SELECT 1 FROM oncall_routine_share_recipients WHERE problem_id = ? "
+                + "AND user_id = ? AND " + REPLY_PENDING_SIBLING + " LIMIT 1) x", Integer.class, problemId, userId, recentSince);
+        return n != null && n > 0;
+    }
+
+    /** Özet bekleyen satırların zamanını ileri alır (son yanıt postasından 10 dk dolmadan ikinci posta gitmesin). */
+    public int postponeDigestIds(Collection<Long> ids, String due) {
+        if (ids == null || ids.isEmpty()) return 0;
+        List<Object> args = new ArrayList<>();
+        args.add(due);
+        args.addAll(ids);
+        return jdbc.update("UPDATE oncall_routine_share_recipients SET mail_due_at = ? WHERE id IN (" + marks(ids.size())
+                + ") AND " + DIGEST_WAITING, args.toArray());
     }
 
     /** Zamanı gelmiş özet satırları (yalnız ana gönderimi bitmiş — DONE — satırlar). */

@@ -32,10 +32,84 @@ public class OnCallRoutineStore {
 
     static final DateTimeFormatter ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
 
+    /** Her ifade en çok bu kadar (sn) — yavaş disk / kilit beklemesi isteği ya da işi süresiz tutmaz (inceleme 2026-12-24). */
+    static final int QUERY_TIMEOUT_SECONDS = 15;
+
+    /**
+     * Satır kilidi bekleme sınırı (ms): PostgreSQL'de her {@code FOR UPDATE} ifadesinden ÖNCE {@code lock_timeout} bu değere
+     * çekilir, ifadeden SONRA önceki değere geri yüklenir — işlemin kalanı (INSERT … ON CONFLICT, UPDATE, JPA flush) eski
+     * davranışta kalır. Sorgu sınırından KISA — aşılınca 55P03 → {@link OnCallRoutineLockTranslator} →
+     * {@code CannotAcquireLockException} → 503 LOCK_CONFLICT (500 değil; Spring'in varsayılan çeviricisi 55 sınıfını tanımaz).
+     */
+    static final int LOCK_TIMEOUT_MS = 10_000;
+
+    /** Önceki değeri okur ve sınırı koyar — TEK ifade; PostgreSQL hedef listesini soldan sağa değerlendirir. */
+    static final String SQL_LOCK_TIMEOUT = "SELECT current_setting('lock_timeout'), set_config('lock_timeout', '"
+            + LOCK_TIMEOUT_MS + "ms', true)";
+
+    /** Kilit ifadesinden sonra önceki değeri bu işlem için geri yükler. */
+    static final String SQL_RESTORE_LOCK_TIMEOUT = "SELECT set_config('lock_timeout', ?, true)";
+
     private final JdbcTemplate jdbc;
 
+    /** Veritabanı türü (null = henüz okunmadı). */
+    private volatile Boolean postgres;
+
     public OnCallRoutineStore(JdbcTemplate jdbc) {
-        this.jdbc = jdbc;
+        this.jdbc = OnCallRoutineLockTranslator.template(jdbc, QUERY_TIMEOUT_SECONDS);
+    }
+
+    /** Test: ifadelerin koştuğu şablon (sorgu sınırı doğrulaması). */
+    JdbcTemplate jdbcForTest() {
+        return jdbc;
+    }
+
+    /** Test: veritabanı türünü sabitler (null = okunur). */
+    void postgresForTest(Boolean p) {
+        postgres = p;
+    }
+
+    /**
+     * {@code FOR UPDATE} adımı: PostgreSQL'de etkin işlem içinde, ifadeden önce {@code lock_timeout} {@link #LOCK_TIMEOUT_MS}'e
+     * çekilir (önceki değer aynı ifadede okunur), ifade başarıyla bitince önceki değer geri yüklenir. H2 / bilinmeyen tür /
+     * işlemsiz çağrı → yalnız ifade (taşınabilir; {@code set_config(…, true)} işlem dışında anlamsız). Sınır konamazsa hata
+     * yükselir ve kilit ifadesi koşmaz (sessiz geçilmez — PostgreSQL'de hata işlemi zaten bozar). Kilit ifadesi hata verirse
+     * geri yükleme YAPILMAZ: işlem bozulmuştur (çağıran geri alır) ve bozuk işlemde koşan geri yükleme asıl hatayı (55P03 →
+     * 503) "işlem iptal edildi" hatasıyla örterdi.
+     */
+    private <T> T lockStep(java.util.function.Supplier<T> step) {
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()
+                || !Boolean.TRUE.equals(isPostgres())) {
+            return step.get();
+        }
+        String prev = applyLockTimeout();
+        T out = step.get();
+        restoreLockTimeout(prev);
+        return out;
+    }
+
+    /** Kilit bekleme sınırını koyar, önceki değeri döner (test kancası: sayım). */
+    String applyLockTimeout() {
+        return jdbc.queryForObject(SQL_LOCK_TIMEOUT, (rs, n) -> rs.getString(1));
+    }
+
+    /** Önceki değeri bu işlem için geri yükler (test kancası: sayım). */
+    void restoreLockTimeout(String prev) {
+        jdbc.queryForObject(SQL_RESTORE_LOCK_TIMEOUT, (rs, n) -> rs.getString(1), prev == null || prev.isBlank() ? "0" : prev);
+    }
+
+    private Boolean isPostgres() {
+        Boolean p = postgres;
+        if (p != null) return p;
+        try {
+            String product = jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<String>) c ->
+                    c.getMetaData().getDatabaseProductName());
+            p = product != null && product.toLowerCase(java.util.Locale.ROOT).contains("postgres");
+            postgres = p;
+            return p;
+        } catch (RuntimeException e) {
+            return null;   // okunamadı: bu çağrıda sınır yok, sonraki çağrı yeniden dener
+        }
     }
 
     public static String ts(Instant i) {
@@ -120,6 +194,33 @@ public class OnCallRoutineStore {
                         + "ORDER BY team_id LIMIT ?", TEAM, limit);
     }
 
+    /**
+     * Yalnız kimlikler (inceleme 2026-12-24): şablonu olan, etkin, silinmemiş takımlar — kimlik anahtarı sayfası
+     * ({@code team_id > after}, artan). Yönetim paneli / yönetici özeti / genel bakış kimlik için tam satır okumaz;
+     * {@code limit + 1} istenip kesilme bayrağı çıkarılır. {@code after} null = baştan.
+     */
+    public List<Long> liveConfiguredTeamIds(Long after, int limit) {
+        return jdbc.queryForList("SELECT team_id FROM oncall_routine_teams WHERE template_version > 0 AND tasks_active > 0 "
+                + "AND enabled = TRUE AND deleted_at IS NULL AND team_id > ? ORDER BY team_id LIMIT ?", Long.class,
+                after == null ? Long.MIN_VALUE : after, Math.max(1, limit));
+    }
+
+    /** Yalnız kimlikler: şablonu olan takımlar (silinmiş / duraklatılmış dahil — çağıran süzer), kimlik sırası. */
+    public List<Long> configuredTeamIds(int limit) {
+        return jdbc.queryForList("SELECT team_id FROM oncall_routine_teams WHERE template_version > 0 AND tasks_active > 0 "
+                + "ORDER BY team_id LIMIT ?", Long.class, Math.max(1, limit));
+    }
+
+    /**
+     * Yalnız kimlikler: işin işlediği takımlar (etkin VE silinmemiş), kimlik anahtarı sayfası ({@code team_id > after}). İş her
+     * 60 sn bunu sorar — tam satır yalnız sayfadaki takımlar için {@code teams(ids)} ile okunur.
+     */
+    public List<Long> enabledTeamIds(Long after, int limit) {
+        return jdbc.queryForList("SELECT team_id FROM oncall_routine_teams WHERE enabled = TRUE AND deleted_at IS NULL "
+                + "AND team_id > ? ORDER BY team_id LIMIT ?", Long.class, after == null ? Long.MIN_VALUE : after,
+                Math.max(1, limit));
+    }
+
     public boolean anyEnabled() {
         Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM (SELECT 1 FROM oncall_routine_teams WHERE enabled = TRUE "
                 + "AND deleted_at IS NULL LIMIT 1) x", Integer.class);
@@ -194,7 +295,25 @@ public class OnCallRoutineStore {
     }
 
     public TeamRow lockTeam(Long teamId) {
-        List<TeamRow> l = jdbc.query("SELECT " + TEAM_COLS + " FROM oncall_routine_teams WHERE team_id = ? FOR UPDATE", TEAM, teamId);
+        List<TeamRow> l = lockStep(() ->
+                jdbc.query("SELECT " + TEAM_COLS + " FROM oncall_routine_teams WHERE team_id = ? FOR UPDATE", TEAM, teamId));
+        return l.isEmpty() ? null : l.get(0);
+    }
+
+    /** Dar takım kilidi sonucu: satır var mı, silinmiş mi (şablon / ayar JSON'u okunmaz). */
+    public record TeamLock(String deletedAt) {
+        public boolean deleted() {
+            return deletedAt != null && !deletedAt.isBlank();
+        }
+    }
+
+    /**
+     * Takım satırını yalnız {@code deleted_at} okuyarak kilitler (inceleme 2026-12-24): her tik / not / sorun yazımı şablon ve
+     * ayar JSON'unu taşımaz. Satır yoksa null. Kilit sırası değişmez (takım → gün → görev).
+     */
+    public TeamLock lockTeamState(Long teamId) {
+        List<TeamLock> l = lockStep(() -> jdbc.query("SELECT deleted_at FROM oncall_routine_teams WHERE team_id = ? FOR UPDATE",
+                (rs, n) -> new TeamLock(rs.getString("deleted_at")), teamId));
         return l.isEmpty() ? null : l.get(0);
     }
 
@@ -249,6 +368,26 @@ public class OnCallRoutineStore {
                     return new DayCloseState(rs.getString(1), owed, OnCallRoutineDeletion.parse(owed));
                 }, teamId);
         return l.isEmpty() ? new DayCloseState(null, null, List.of()) : l.get(0);
+    }
+
+    /**
+     * Birçok takımın gün kapanışı durumu TEK sorguda (inceleme 2026-12-24 — iş her dakika takım başına ayrı sorgu atıyordu).
+     * Satırı olmayan takım haritada yoktur; çağıran {@link #dayCloseState} gibi boş durum varsayar.
+     */
+    public Map<Long, DayCloseState> dayCloseStates(Collection<Long> teamIds) {
+        Map<Long, DayCloseState> out = new HashMap<>();
+        if (teamIds == null || teamIds.isEmpty()) return out;
+        List<Long> ids = new ArrayList<>(new java.util.LinkedHashSet<>(teamIds));
+        ids.remove(null);
+        for (int i = 0; i < ids.size(); i += 500) {
+            List<Long> part = ids.subList(i, Math.min(ids.size(), i + 500));
+            jdbc.query("SELECT team_id, day_closed_through, day_close_owed FROM oncall_routine_teams WHERE team_id IN ("
+                    + marks(part.size()) + ")", rs -> {
+                        String owed = rs.getString(3);
+                        out.put(lng(rs, "team_id"), new DayCloseState(rs.getString(2), owed, OnCallRoutineDeletion.parse(owed)));
+                    }, part.toArray());
+        }
+        return out;
     }
 
     /** Gün kapanışı işaretini ileri alır (tekdüze: yalnız daha büyük gün yazılır). 1 = yazıldı. */
@@ -372,6 +511,32 @@ public class OnCallRoutineStore {
         return l.isEmpty() ? null : l.get(0);
     }
 
+    /** Şablon sürümünün yalnız numarası ve kayıt anı (JSON yok) — istatistiğin "o gün yürürlükteki şablon" kuralı için. */
+    public record VersionStamp(int version, String savedAt) { }
+
+    /** {@code atStamp} anına kadar kaydedilmiş sürümler (en yeni önce), JSON okunmaz; takım başına sürüm sayısı sınırlı. */
+    public List<VersionStamp> versionStampsUpTo(Long teamId, String atStamp, int limit) {
+        return jdbc.query("SELECT version, saved_at FROM oncall_routine_template_versions WHERE team_id = ? AND saved_at <= ? "
+                        + "ORDER BY saved_at DESC, version DESC LIMIT ?",
+                (rs, n) -> new VersionStamp(num(rs, "version"), rs.getString("saved_at")), teamId, atStamp, limit);
+    }
+
+    /** Verilen sürüm numaralarının şablon JSON'u (tek ifade; en çok 500 numara). */
+    public Map<Integer, String> templateJsonByVersions(Long teamId, Collection<Integer> versions) {
+        Map<Integer, String> out = new HashMap<>();
+        if (versions == null || versions.isEmpty()) return out;
+        List<Integer> ids = new ArrayList<>(new java.util.LinkedHashSet<>(versions));
+        if (ids.size() > 500) ids = ids.subList(0, 500);
+        String in = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        List<Object> args = new ArrayList<>();
+        args.add(teamId);
+        args.addAll(ids);
+        jdbc.query("SELECT version, template_json FROM oncall_routine_template_versions WHERE team_id = ? AND version IN ("
+                + in + ")", (org.springframework.jdbc.core.RowCallbackHandler) rs ->
+                out.put(num(rs, "version"), rs.getString("template_json")), args.toArray());
+        return out;
+    }
+
     public List<VersionRow> versions(Long teamId, int limit) {
         return jdbc.query("SELECT version, NULL AS template_json, summary_json, source, saved_at, saved_by_name "
                 + "FROM oncall_routine_template_versions WHERE team_id = ? ORDER BY version DESC LIMIT ?", VERSION, teamId, limit);
@@ -430,11 +595,18 @@ public class OnCallRoutineStore {
 
     public List<DayRow> daysOfTeamsBetween(Collection<Long> teamIds, String from, String to) {
         if (teamIds == null || teamIds.isEmpty()) return List.of();
-        List<Object> args = new ArrayList<>(teamIds);
-        args.add(from);
-        args.add(to);
-        return jdbc.query("SELECT " + DAY_COLS + " FROM oncall_routine_days WHERE team_id IN (" + marks(teamIds.size())
-                + ") AND routine_day >= ? AND routine_day <= ?", DAY, args.toArray());
+        List<Long> ids = new ArrayList<>(new java.util.LinkedHashSet<>(teamIds));
+        ids.remove(null);
+        List<DayRow> out = new ArrayList<>();
+        for (int i = 0; i < ids.size(); i += 500) {
+            List<Long> part = ids.subList(i, Math.min(ids.size(), i + 500));
+            List<Object> args = new ArrayList<>(part);
+            args.add(from);
+            args.add(to);
+            out.addAll(jdbc.query("SELECT " + DAY_COLS + " FROM oncall_routine_days WHERE team_id IN (" + marks(part.size())
+                    + ") AND routine_day >= ? AND routine_day <= ?", DAY, args.toArray()));
+        }
+        return out;
     }
 
     /** Gün satırı yoksa ekler (durum OPEN, sorumlu anlık görüntüsüyle). */
@@ -447,8 +619,9 @@ public class OnCallRoutineStore {
     }
 
     public DayRow lockDay(Long teamId, String day) {
-        List<DayRow> l = jdbc.query("SELECT " + DAY_COLS + " FROM oncall_routine_days WHERE team_id = ? AND routine_day = ? FOR UPDATE",
-                DAY, teamId, day);
+        List<DayRow> l = lockStep(() -> jdbc.query(
+                "SELECT " + DAY_COLS + " FROM oncall_routine_days WHERE team_id = ? AND routine_day = ? FOR UPDATE",
+                DAY, teamId, day));
         return l.isEmpty() ? null : l.get(0);
     }
 
@@ -607,8 +780,8 @@ public class OnCallRoutineStore {
     }
 
     public OnCallRoutinePlan.Row lockItem(Long teamId, String kind, String key, String taskId) {
-        List<OnCallRoutinePlan.Row> l = jdbc.query("SELECT " + ITEM_COLS + " FROM oncall_routine_items WHERE team_id = ? "
-                + "AND task_id = ? AND period_kind = ? AND period_key = ? FOR UPDATE", ITEM, teamId, taskId, kind, key);
+        List<OnCallRoutinePlan.Row> l = lockStep(() -> jdbc.query("SELECT " + ITEM_COLS + " FROM oncall_routine_items WHERE team_id = ? "
+                + "AND task_id = ? AND period_kind = ? AND period_key = ? FOR UPDATE", ITEM, teamId, taskId, kind, key));
         return l.isEmpty() ? null : l.get(0);
     }
 
@@ -621,8 +794,8 @@ public class OnCallRoutineStore {
     /** Satırları kimlik sırasıyla kilitler (gün tamamlama — kilitlenme yok: herkes aynı sırayla). */
     public List<OnCallRoutinePlan.Row> lockItemsById(Collection<Long> ids) {
         if (ids == null || ids.isEmpty()) return List.of();
-        return jdbc.query("SELECT " + ITEM_COLS + " FROM oncall_routine_items WHERE id IN (" + marks(ids.size())
-                + ") ORDER BY id FOR UPDATE", ITEM, ids.toArray());
+        return lockStep(() -> jdbc.query("SELECT " + ITEM_COLS + " FROM oncall_routine_items WHERE id IN (" + marks(ids.size())
+                + ") ORDER BY id FOR UPDATE", ITEM, ids.toArray()));
     }
 
     public int setItemState(Long id, int expectedVersion, String state, Long byId, String byName, String at, String skipReason) {
@@ -770,7 +943,8 @@ public class OnCallRoutineStore {
     }
 
     public ProblemRow lockProblem(Long id) {
-        List<ProblemRow> l = jdbc.query("SELECT " + PROBLEM_COLS + " FROM oncall_routine_problems WHERE id = ? FOR UPDATE", PROBLEM, id);
+        List<ProblemRow> l = lockStep(() ->
+                jdbc.query("SELECT " + PROBLEM_COLS + " FROM oncall_routine_problems WHERE id = ? FOR UPDATE", PROBLEM, id));
         return l.isEmpty() ? null : l.get(0);
     }
 
@@ -822,6 +996,26 @@ public class OnCallRoutineStore {
     public List<ProblemRow> problemsOnDays(Long teamId, String from, String to, int limit) {
         return jdbc.query("SELECT " + PROBLEM_COLS + " FROM oncall_routine_problems WHERE team_id = ? AND routine_day >= ? "
                 + "AND routine_day <= ? ORDER BY id DESC LIMIT ?", PROBLEM, teamId, from, to, limit);
+    }
+
+    /**
+     * Gün başına açılan sorun sayısı (inceleme 2026-12-24): gruplu {@code COUNT} — takvim / hafta / devir özeti için tam satır
+     * (açıklama metinleri dahil, 5000'e kadar) okunmaz ve sınırın ötesi sessizce 0 sayılmaz.
+     */
+    public Map<String, Integer> problemCountsByDay(Long teamId, String from, String to) {
+        Map<String, Integer> out = new HashMap<>();
+        jdbc.query("SELECT routine_day, COUNT(*) AS n FROM oncall_routine_problems WHERE team_id = ? AND routine_day >= ? "
+                + "AND routine_day <= ? GROUP BY routine_day", rs -> {
+                    out.put(rs.getString(1), rs.getInt(2));
+                }, teamId, from, to);
+        return out;
+    }
+
+    /** Aralıkta açılan sorun sayısı (devir özeti) — tek {@code COUNT}. */
+    public int countProblemsOnDays(Long teamId, String from, String to) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM oncall_routine_problems WHERE team_id = ? AND routine_day >= ? "
+                + "AND routine_day <= ?", Integer.class, teamId, from, to);
+        return n == null ? 0 : n;
     }
 
     public int countProblemsOnDay(Long teamId, String day) {

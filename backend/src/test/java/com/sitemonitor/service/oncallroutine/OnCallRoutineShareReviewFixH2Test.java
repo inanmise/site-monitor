@@ -926,4 +926,65 @@ class OnCallRoutineShareReviewFixH2Test {
         List<Map<String, Object>> all = (List<Map<String, Object>>) admin.deleted(global(1L)).getBody().get("data");
         assertThat(all).hasSize(500);
     }
+
+    // ── 9 (inceleme 2026-12-24) — iki hızlı yanıt tek postaya girer; 10 dk aralığı gönderimde de korunur ──
+
+    @Test
+    @DisplayName("9: ikinci yanıt birincinin ana gönderimi bitmeden yazılır → aynı zaman; özet onu bekler, ikisi TEK posta")
+    void twoQuickRepliesOneMail() {
+        TeamCtx c = configured();
+        ProblemRow pr = problem(c, "Kuyruk");
+        shares.addComment(pr, "r1", B, c, B.id());
+        rig.at(plus(Duration.ofSeconds(5)));
+        shares.addComment(pr, "r2", B, c, B.id());
+        List<RecipientRow> rs = rows(OnCallRoutineCodes.SHARE_REPLY, A.id());
+        assertThat(rs).hasSize(2);
+        assertThat(rs.get(1).mailDueAt()).isEqualTo(rs.get(0).mailDueAt());
+        // r1'in ana gönderimi bitti; r2'ninki sürüyor (başka bir pod sahiplendi)
+        jdbc.update("UPDATE oncall_routine_share_recipients SET state = 'DONE' WHERE id = ?", rs.get(0).id());
+        assertThat(rig.shares.claim(rs.get(1).id(), OnCallRoutineStore.ts(plus(Duration.ofSeconds(6))), "pod-b")).isEqualTo(1);
+        Instant t10 = plus(Duration.ofSeconds(10));
+        OnCallRoutineShareSender s = sender(t10);
+        s.txm = txm;
+        assertThat(s.sendDigests(t10, () -> false)).isZero();
+        assertThat(mails.get()).isZero();
+        assertThat(rig.shares.recipient(rs.get(0).id()).mailState()).isEqualTo(OnCallRoutineShareStore.C_WAIT);
+        jdbc.update("UPDATE oncall_routine_share_recipients SET state = 'DONE' WHERE id = ?", rs.get(1).id());
+        assertThat(s.sendDigests(plus(Duration.ofSeconds(11)), () -> false)).isEqualTo(1);
+        assertThat(mails.get()).isEqualTo(1);
+        assertThat(ourLogs(OnCallRoutineCodes.TRIGGER_PROBLEM_REPLY)).singleElement()
+                .satisfies(l -> assertThat(l.getSubject()).contains("2 yeni yanıt"));
+        assertThat(jdbc.queryForList("SELECT DISTINCT mail_log_id FROM oncall_routine_share_recipients WHERE problem_id = ? "
+                + "AND kind = 'REPLY'", Long.class, pr.id())).singleElement().isNotNull();
+    }
+
+    @Test
+    @DisplayName("9: zamanı erken yazılmış özet satırı (eski pod / yarış) son postadan 10 dk dolmadan gönderilmez — ileri alınır")
+    void digestGapEnforcedAtSendTime() {
+        TeamCtx c = configured();
+        ProblemRow pr = problem(c, "Kuyruk");
+        shares.addComment(pr, "r1", B, c, B.id());
+        run(plus(Duration.ofSeconds(1)));                              // r1 + özet postası T+1sn
+        assertThat(mails.get()).isEqualTo(1);
+        rig.at(plus(min(2)));
+        shares.addComment(pr, "r2", B, c, B.id());
+        RecipientRow r2 = row(OnCallRoutineCodes.SHARE_REPLY, A.id());
+        jdbc.update("UPDATE oncall_routine_share_recipients SET mail_due_at = ? WHERE id = ?",
+                OnCallRoutineStore.ts(plus(min(2))), r2.id());
+        run(plus(min(3)));
+        assertThat(mails.get()).isEqualTo(1);
+        assertThat(rig.shares.recipient(r2.id()).mailDueAt()).isEqualTo(OnCallRoutineStore.ts(plus(min(10)).plusSeconds(1)));
+        assertThat(rig.shares.recipient(r2.id()).mailState()).isEqualTo(OnCallRoutineShareStore.C_WAIT);
+        run(plus(min(10)).plusSeconds(1));
+        assertThat(mails.get()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("14 / F9: paylaşım ve rutin deposu kendi şablonunda 15 sn sorgu süresiyle çalışır")
+    void storesHaveQueryTimeout() {
+        assertThat(new OnCallRoutineShareStore(jdbc).jdbcForTest().getQueryTimeout())
+                .isEqualTo(OnCallRoutineStore.QUERY_TIMEOUT_SECONDS);
+        assertThat(new OnCallRoutineStore(jdbc).jdbcForTest().getQueryTimeout()).isEqualTo(OnCallRoutineStore.QUERY_TIMEOUT_SECONDS);
+        assertThat(jdbc.getQueryTimeout()).isNotEqualTo(OnCallRoutineStore.QUERY_TIMEOUT_SECONDS);
+    }
 }

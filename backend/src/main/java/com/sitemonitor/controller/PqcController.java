@@ -170,13 +170,15 @@ public class PqcController {
         List<Long> teams = all ? null : SessionScope.monitoringViewTeamIds(session);
         if (team != null && !team.isBlank()) {
             // Takım eğilimi (paket F2): tek takım kovası (SY takımı; "none" = takımsız). Görünmeyen takım → 403,
-            // takımsız kova yalnız tüm envanteri görene; bozuk kimlik → 400 alan hatası.
+            // takımsız kova yalnız kurum genelini görene (tüm envanter ya da tüm izleme); bozuk kimlik → 400 alan hatası.
             Long key = teamKey(team);
             if (key == null) {
                 throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("team",
                         com.sitemonitor.util.Msg.t("Takım kimliği geçersiz.", "The team id is not valid."));
             }
-            boolean visible = all || (key > 0 && teams != null && teams.contains(key));
+            // Tüm izlemeyi gören (genel yönetici, AUDIT, 7/24 operatörü — teams == null) her takımı ve takımsız kovayı
+            // görür; özet sayfası da onlara bu takımları listeler (2026-12-23: kapsam 'mine' iken 403 dönüyordu).
+            boolean visible = all || teams == null || (key > 0 && teams.contains(key));
             if (!visible) {
                 return ResponseEntity.status(403).body(Map.of("success", false, "code", "FORBIDDEN",
                         "error", com.sitemonitor.util.Msg.t("Bu takımın eğilimini görme yetkiniz yok.",
@@ -191,6 +193,69 @@ public class PqcController {
         Map<String, Object> data = new java.util.LinkedHashMap<>(dailyService.series(teams, days));
         data.put("scope", all ? "all" : "mine");
         data.put("team_target", teamTarget());
+        return ResponseEntity.ok(Map.of("success", true, "data", data));
+    }
+
+    /**
+     * Takım hazırlık puanı eğilimi (2026-12-24, paket H): {@code GET /api/pqc/team-scores?scope=mine|all&days=30|90}.
+     * Kapsam {@link #overview} ile AYNI; takımlar özetin {@code by_team} sırasından (en kötü önce) ilk
+     * {@value PqcDailyService#TEAM_SCORE_LIMIT} takım — yalnız bu yanıtın takımları (sızıntı yok), adlar özetten.
+     * {@code pqc_daily}'den SABİT 3 sorgu. Geçersiz gün → 400 alan hatası; günlük servis yoksa 404; okuma hatası genel
+     * hata işleyicisine (503) — arayüz asla boş eğilim çizmez.
+     */
+    @GetMapping("/team-scores")
+    public ResponseEntity<Map<String, Object>> teamScores(@RequestParam(defaultValue = "mine") String scope,
+                                                          @RequestParam(defaultValue = "30") String days,
+                                                          HttpSession session) {
+        permissionService.require(session, "inventory.list", "view");
+        String dt = days == null ? "" : days.trim();
+        Integer d = !dt.isEmpty() && dt.length() <= 3 && dt.chars().allMatch(c -> c >= '0' && c <= '9')
+                ? Integer.valueOf(dt) : null;
+        if (d == null || !PqcDailyService.TEAM_SCORE_DAYS.contains(d)) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("days",
+                    com.sitemonitor.util.Msg.t("Gün sayısı 30 ya da 90 olmalı.", "The number of days must be 30 or 90."));
+        }
+        if (dailyService == null) {
+            return ResponseEntity.status(404).body(Map.of("success", false, "code", "NOT_FOUND"));
+        }
+        boolean all = inventoryVisibility != null && inventoryVisibility.wantsAll(session, scope);
+        List<Long> teams = all ? null : SessionScope.monitoringViewTeamIds(session);
+        Object byTeam = overviewService.overview(teams, false).get("by_team");
+        List<Long> keys = new java.util.ArrayList<>();
+        Map<Long, Object> names = new java.util.LinkedHashMap<>();
+        int total = 0;
+        if (byTeam instanceof List<?> rows) {
+            for (Object o : rows) {
+                if (!(o instanceof Map<?, ?> row)) continue;
+                total++;
+                if (keys.size() >= PqcDailyService.TEAM_SCORE_LIMIT) continue;
+                Long key = row.get("team_id") instanceof Number n ? Long.valueOf(n.longValue()) : PqcDailyService.TEAMLESS_KEY;
+                keys.add(key);
+                names.put(key, row.get("team_name"));
+            }
+        }
+        Map<String, Object> raw = dailyService.teamScoreSeries(keys, d);
+        @SuppressWarnings("unchecked") Map<Long, List<Map<String, Object>>> series = raw.get("series") instanceof Map<?, ?> m
+                ? (Map<Long, List<Map<String, Object>>>) m : Map.of();
+        List<Map<String, Object>> out = new java.util.ArrayList<>();
+        for (Long key : keys) {
+            Map<String, Object> t = new java.util.LinkedHashMap<>();
+            boolean teamless = key == PqcDailyService.TEAMLESS_KEY;
+            t.put("team_id", teamless ? null : key);
+            t.put("team_name", names.get(key));
+            t.put("points", series.getOrDefault(key, List.of()));
+            out.add(t);
+        }
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("days", raw.get("days"));
+        data.put("today", raw.get("today"));
+        data.put("deadline", com.sitemonitor.service.crypto.PqcOverviewService.DEADLINE.toString());
+        data.put("team_target", teamTarget());
+        data.put("teams", out);
+        data.put("teams_total", total);
+        data.put("truncated", total > keys.size());
+        data.put("collecting_since", raw.get("collecting_since"));
+        data.put("scope", all ? "all" : "mine");
         return ResponseEntity.ok(Map.of("success", true, "data", data));
     }
 

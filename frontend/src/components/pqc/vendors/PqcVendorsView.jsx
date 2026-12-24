@@ -23,7 +23,7 @@ import { PQC_LEVELS, PQC_TONE } from '../pqcModel.js'
 import { isUnsupported } from '../bulk/pqcBulkModel.js'
 import {
   VENDOR_FILTERS, VENDOR_LIMITS, VENDOR_STATUSES, VENDOR_TABLE_MIN_PX, filterVendors, isOverdue, mailtoHref, statusOf,
-  statusTone, vendorCounts, vendorFieldProblems, vendorForm, vendorLetter, vendorSaveBody,
+  statusTone, tileCounts, vendorFieldProblems, vendorForm, vendorLetter, vendorSaveBody,
 } from './pqcVendorModel.js'
 
 const TONE = {
@@ -41,44 +41,102 @@ const TONE = {
 export default function PqcVendorsView({ switcher = null }) {
   const t = useT()
   const [scope, setScope] = useState('mine')
-  const [state, setState] = useState('loading')   // loading | ok | stale | failed | forbidden | unsupported
+  const [state, setState] = useState('loading')   // loading | ok | failed | forbidden | unsupported
   const [data, setData] = useState(null)
+  const [dataScope, setDataScope] = useState(null) // gösterilen verinin kapsamı
+  const [canAll, setCanAll] = useState(false)      // son başarılı yanıtın visible_to_all değeri
+  const [problem, setProblem] = useState(null)     // veri varken başarısız okuma: { scope }
+  const [busy, setBusy] = useState(false)
   const [filter, setFilter] = useState('all')
   const [q, setQ] = useState('')
   const [editing, setEditing] = useState(null)     // inventory_id
   const [letterFor, setLetterFor] = useState(null) // inventory_id
   const seq = useRef(0)
+  const ctrl = useRef(null)
+  const scopeRef = useRef('mine')
+  const dataScopeRef = useRef(null)
 
-  const load = useCallback(async (sc = scope) => {
+  // Okuma (paket H, 2026-12-24): yalnız açıkça çağrılır (ilk açılış, kapsam değişimi, yenile) — kapsam durumuna bağlı
+  // bir etki yoktur, sunucu kapsamı düşürünce ikinci istek atılmaz. Başarısız kapsam değişiminde gösterilen veri ve
+  // anahtar önceki görünümde kalır (başka kapsamın satırları yanlış etiketle gösterilmez) + üstte bant.
+  const load = useCallback(async ({ sc } = {}) => {
+    const target = normalizeScope(sc ?? scopeRef.current)
     const my = ++seq.current
+    ctrl.current?.abort()
+    const ac = new AbortController()
+    ctrl.current = ac
+    setBusy(true)
     let res
-    try { res = await api.pqc.vendorList({ scope: sc }) } catch { res = null }
+    try {
+      res = await api.pqc.vendorList({ scope: target }, { signal: ac.signal })
+    } catch {
+      res = null
+    } finally {
+      // Yalnız son istek bayrağı kapatır; daha yeni bir okuma sürerken düğme meşgul kalır.
+      if (my === seq.current) setBusy(false)
+    }
     if (my !== seq.current) return null
+    ctrl.current = null
     if (res?.success && Array.isArray(res.data?.items)) {
+      const got = res.data.scope ? normalizeScope(res.data.scope) : target
+      scopeRef.current = got
+      dataScopeRef.current = got
+      setScope(got)
+      setDataScope(got)
       setData(res.data)
+      setCanAll(res.data.visible_to_all === true)
+      setProblem(null)
       setState('ok')
-      if (res.data.scope && normalizeScope(res.data.scope) !== sc) setScope(normalizeScope(res.data.scope))
       return res.data
     }
     if (isUnsupported(res)) { setState('unsupported'); return null }
     const status = Number(res?.errorInfo?.status ?? res?.status)
-    setState((s) => (status === 403 ? 'forbidden' : (s === 'ok' || s === 'stale') ? 'stale' : 'failed'))
+    if (status === 403) { setState('forbidden'); return null }
+    if (dataScopeRef.current != null) {
+      scopeRef.current = dataScopeRef.current
+      setScope(dataScopeRef.current)
+      setProblem({ scope: target })
+      return null
+    }
+    setState('failed')
     return null
-  }, [scope])
+  }, [])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    load()
+    return () => { seq.current++; ctrl.current?.abort() }
+  }, [load])
+
+  const changeScope = useCallback((v) => {
+    const n = normalizeScope(v)
+    if (n === scopeRef.current && n === dataScopeRef.current) return
+    scopeRef.current = n
+    setScope(n)
+    setProblem(null)
+    load({ sc: n })
+  }, [load])
+
+  const retryProblem = () => {
+    const target = problem?.scope ?? scopeRef.current
+    scopeRef.current = target
+    setScope(target)
+    setProblem(null)
+    load({ sc: target })
+  }
 
   const today = data?.today || null
   const items = useMemo(() => data?.items || [], [data])
-  const counts = useMemo(() => vendorCounts(items, today), [items, today])
+  // Kutucuklar sunucunun `counts` alanından (tüm kayıtlar; liste en çok 1000 satır taşır), yoksa istemci sayımı
+  const counts = useMemo(() => tileCounts(data, items, today), [data, items, today])
   const shown = useMemo(() => filterVendors(items, { filter, q, today }), [items, filter, q, today])
   const editItem = editing == null ? null : items.find((it) => it.inventory_id === editing) || null
   const letterItem = letterFor == null ? null : items.find((it) => it.inventory_id === letterFor) || null
+  const switching = busy && dataScope != null && scope !== dataScope
 
   const header = (
     <PageHeader icon={Handshake} title={t('pqv.title')} description={t('pqv.desc')}
       actions={<>
-        <TeamScopeSwitch value={scope} onChange={(v) => { const n = normalizeScope(v); setScope(n) }} visible={!!data?.visible_to_all} />
+        <TeamScopeSwitch value={scope} onChange={changeScope} visible={canAll} />
         <Button variant="outline" data-slot="pqv-refresh" onClick={() => load()}><RefreshCw aria-hidden="true" />{t('pqp.refresh')}</Button>
       </>} />
   )
@@ -95,16 +153,25 @@ export default function PqcVendorsView({ switcher = null }) {
       title={t('pqv.failedTitle')} description={t('pqv.failedBody')}
       actions={<Button data-slot="pqv-retry" onClick={() => { setState('loading'); load() }}>{t('pqp.retry')}</Button>} /></div></div>
   }
-  if (state === 'loading' || !data) {
+  if (state === 'loading' || !data || switching) {
     return <div data-slot="pqv-page" data-state="loading">{header}{switcher}<Skeleton className="h-48 w-full" /></div>
   }
+  const stale = problem != null && problem.scope === dataScope
 
   return (
     <div data-slot="pqv-page" data-state="ok" className="@container/pqv flex min-w-0 flex-col gap-4">
       {header}{switcher}
-      {state === 'stale' && (
-        <div role="status" data-slot="pqv-stale" className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
-          {t('pqp.staleNote')}
+      {problem != null && (
+        <div role="status" data-slot={stale ? 'pqv-stale' : 'pqv-scope-failed'}
+          className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
+          <span className="min-w-0 flex-1 basis-64 [overflow-wrap:anywhere]">
+            {stale ? t('pqp.staleNote')
+              : t('pqp.scopeFailed', t(problem.scope === 'all' ? 'scope.all' : 'scope.mine'), t(dataScope === 'all' ? 'scope.all' : 'scope.mine'))}
+          </span>
+          <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" data-slot="pqv-problem-retry"
+            onClick={retryProblem}>
+            {t('pqp.retry')}
+          </Button>
         </div>
       )}
       <p className="m-0 text-sm text-muted-foreground" data-slot="pqv-how">{t('pqv.how')}</p>
@@ -130,7 +197,7 @@ export default function PqcVendorsView({ switcher = null }) {
           </div>
         </div>
         <p className="m-0 text-sm text-muted-foreground" aria-live="polite" data-slot="pqv-count">
-          {t('pqv.count', shown.length, items.length)}
+          {data.truncated === true ? t('pqv.countTruncated', shown.length, items.length) : t('pqv.count', shown.length, items.length)}
         </p>
       </div>
       {items.length === 0 ? (
@@ -169,7 +236,9 @@ function Tiles({ counts, filter, onFilter, t }) {
           className={cn('h-auto min-h-16 flex-col items-start justify-start gap-1 whitespace-normal p-3 text-start', x.tone,
             filter === x.key && 'ring-2 ring-ring')}>
           <span className="text-xs font-normal [overflow-wrap:anywhere]">{x.label}</span>
-          <span className="text-2xl font-semibold tabular-nums">{x.value}</span>
+          <span className="text-2xl font-semibold tabular-nums" data-at-least={counts.atLeast ? 'true' : undefined}>
+            {counts.atLeast ? t('pqv.tile.atLeast', x.value) : x.value}
+          </span>
         </Button>
       ))}
     </div>

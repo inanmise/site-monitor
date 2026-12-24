@@ -35,6 +35,27 @@ class PqcOverviewServiceTest {
 
     @SuppressWarnings("unchecked")
     @Test
+    @DisplayName("paket H: eylem satırı yüklenen (elle) sertifikayı `uploaded` ile söyler — ağ satırı false")
+    void topRowCarriesUploaded() {
+        CertificateDto up = row("yuklenen.com", "CRITICAL", List.of("CHROME_P256_CA"), 1L, "Alfa", 1, null, null,
+                "AFFECTED", List.of("CN=Ca One"));
+        up.setVia(com.sitemonitor.service.CertificateHealthRules.VIA_UPLOAD);
+        CertificateDto manualInv = row("envanter.com", "CRITICAL", List.of("CHROME_P256_CA"), 1L, "Alfa", 1, null, null,
+                "AFFECTED", null);
+        manualInv.setCertSource("MANUAL");
+        CertificateDto net = row("ag.com", "CRITICAL", List.of("CHROME_P256_CA"), 1L, "Alfa", 1, true, "x25519",
+                "AFFECTED", null);
+        Map<String, Object> o = PqcOverviewService.build(List.of(up, manualInv, net), Instant.parse("2026-12-11T10:00:00Z"));
+        Map<String, Boolean> byDomain = new java.util.HashMap<>();
+        for (Map<String, Object> m : (List<Map<String, Object>>) o.get("top")) {
+            byDomain.put((String) m.get("domain"), (Boolean) m.get("uploaded"));
+        }
+        assertThat(byDomain).containsEntry("yuklenen.com", true).containsEntry("envanter.com", true)
+                .containsEntry("ag.com", false);
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
     @DisplayName("seviye / neden / TLS 1.3 / grup / zincir / CA sayımları; yüklenen sertifika ağ sayımına girmez")
     void counts() {
         List<CertificateDto> rows = List.of(
@@ -81,6 +102,13 @@ class PqcOverviewServiceTest {
         assertThat(o.get("top_truncated")).isEqualTo(false);
         List<Map<String, Object>> tiers = (List<Map<String, Object>>) o.get("by_tier");
         assertThat(tiers).extracting(m -> m.get("tier")).containsExactly(1, 2, 3, null);
+
+        // paket H: neden etkisi aynı satırlardan — kuralın asla üretmediği neden bileşimi (NO_TLS13 + NO_PQ_KEX) simüle edilmez
+        Map<String, Object> impact = (Map<String, Object>) o.get("reason_impact");
+        assertThat(impact).containsEntry("considered", 3).containsEntry("unsimulated", 1);
+        Map<String, Object> first = ((List<Map<String, Object>>) impact.get("items")).get(0);
+        assertThat(first).containsEntry("reason", "CHROME_P256_CA").containsEntry("affected", 2)
+                .containsEntry("improved", 2).containsEntry("resolved", 2);
     }
 
     @SuppressWarnings("unchecked")
@@ -113,6 +141,7 @@ class PqcOverviewServiceTest {
     void memoAndScope() {
         CertificateService cs = mock(CertificateService.class);
         when(cs.getAllLatestForTeams(any())).thenReturn(List.of());
+        when(cs.renewalPlansOrNull()).thenReturn(Map.of());
         PqcOverviewService s = new PqcOverviewService(cs);
         s.cacheMs = 60_000L;
         s.overview(null, false);
@@ -123,6 +152,23 @@ class PqcOverviewServiceTest {
         Map<String, Object> a = s.overview(null, false);
         a.put("total", 999);   // üst düzey kopya: paylaşılan bellek değişmez
         assertThat(s.overview(null, false).get("total")).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("yenileme planları okunamayan yanıt belleğe alınmaz: sonraki çağrı yeniden hesaplar, plan okununca bellek işler")
+    void unreadablePlansNotMemoised() {
+        CertificateService cs = mock(CertificateService.class);
+        when(cs.getAllLatestForTeams(any())).thenReturn(List.of());
+        when(cs.renewalPlansOrNull()).thenReturn(null);
+        PqcOverviewService s = new PqcOverviewService(cs);
+        s.cacheMs = 60_000L;
+        assertThat(s.overview(null, false).get("renewal_plans")).isEqualTo("unavailable");
+        s.overview(null, false);
+        verify(cs, times(2)).getAllLatestForTeams(null);
+        when(cs.renewalPlansOrNull()).thenReturn(Map.of());
+        assertThat(s.overview(null, false).get("renewal_plans")).isEqualTo("ok");
+        s.overview(null, false);
+        verify(cs, times(3)).getAllLatestForTeams(null);
     }
 
     @SuppressWarnings("unchecked")

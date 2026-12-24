@@ -115,6 +115,61 @@ class PqcDailyServiceJpaTest {
         svc.writeDailySnapshot(Instant.now());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pqc_daily WHERE snap_day = ?", Integer.class, old)).isZero();
     }
+    /** İfade sayacı — hazırlanan ve düz ifadeler (sabit sorgu sayısı kanıtı). */
+    static final class CountingDataSource extends org.springframework.jdbc.datasource.DelegatingDataSource {
+        final java.util.concurrent.atomic.AtomicInteger prepared = new java.util.concurrent.atomic.AtomicInteger();
+        CountingDataSource(DataSource ds) { super(ds); }
+        @Override
+        public java.sql.Connection getConnection() throws java.sql.SQLException {
+            java.sql.Connection c = super.getConnection();
+            return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[]{java.sql.Connection.class}, (p, m, a) -> {
+                        if (m.getName().startsWith("prepareStatement") || m.getName().equals("createStatement")) prepared.incrementAndGet();
+                        try { return m.invoke(c, a); }
+                        catch (java.lang.reflect.InvocationTargetException e) { throw e.getCause(); }
+                    });
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("paket H takım puanı eğilimi: seçilen kovalar, görüntü günü + takım satırı yok → null (boşluk), sabit 3 sorgu")
+    void teamScoreSeries() {
+        LocalDate today = LocalDate.now(ZoneId.of("Europe/Istanbul"));
+        String d3 = today.minusDays(3).toString(), d2 = today.minusDays(2).toString(), d0 = today.toString();
+        insert(d3, 0L, 1, 0, 0, 1, 0);
+        insert(d3, 1L, 1, 0, 0, 1, 0);      // 50
+        insert(d3, -1L, 0, 0, 0, 2, 0);     // takımsız 100
+        insert(d2, 0L, 0, 0, 0, 1, 0);      // görüntü var, takım 1 satırı yok → null
+        insert(d0, 0L, 0, 0, 0, 2, 0);
+        insert(d0, 1L, 0, 0, 0, 2, 0);      // 100
+        insert(d0, 2L, 0, 0, 0, 0, 3);      // kararlı yok → null
+        insert(today.minusDays(40).toString(), 1L, 1, 0, 0, 0, 0);   // pencere dışı (30 gün)
+        CountingDataSource counting = new CountingDataSource(dataSource);
+        PqcDailyService s = new PqcDailyService(new JdbcTemplate(counting), certService);
+        Map<String, Object> out = s.teamScoreSeries(List.of(1L, -1L, 2L), 30);
+        assertThat(counting.prepared.get()).isEqualTo(3);
+        assertThat(out.get("days")).isEqualTo(30);
+        Map<Long, List<Map<String, Object>>> series = (Map<Long, List<Map<String, Object>>>) out.get("series");
+        assertThat(series.keySet()).containsExactly(1L, -1L, 2L);
+        assertThat(series.get(1L)).extracting(m -> m.get("day")).containsExactly(d3, d2, d0);
+        assertThat(series.get(1L)).extracting(m -> m.get("score")).containsExactly(50, null, 100);
+        assertThat(series.get(-1L)).extracting(m -> m.get("score")).containsExactly(100, null, null);
+        assertThat(series.get(2L)).extracting(m -> m.get("score")).containsExactly(null, null, null);
+        assertThat(out.get("collecting_since")).isEqualTo(d3);   // ilk KURUM görüntüsü (takım 1'in eski satırı değil)
+
+        // izinli olmayan gün → 30; boş anahtar listesi takım sorgusu atmaz (2 sorgu)
+        CountingDataSource c2 = new CountingDataSource(dataSource);
+        Map<String, Object> empty = new PqcDailyService(new JdbcTemplate(c2), certService).teamScoreSeries(List.of(), 7);
+        assertThat(empty.get("days")).isEqualTo(30);
+        assertThat((Map<?, ?>) empty.get("series")).isEmpty();
+        assertThat(c2.prepared.get()).isEqualTo(2);
+        // en çok TEAM_SCORE_LIMIT kova
+        List<Long> many = new java.util.ArrayList<>();
+        for (long i = 1; i <= 12; i++) many.add(i);
+        assertThat((Map<?, ?>) s.teamScoreSeries(many, 90).get("series")).hasSize(PqcDailyService.TEAM_SCORE_LIMIT);
+    }
+
     private void insert(String day, long key, int crit, int risk, int partial, int ready, int unknown) {
         jdbc.update(PqcDailyService.SQL_INSERT, day, key, crit, risk, partial, ready, unknown, 0, "2026-01-01T00:00:00Z");
     }

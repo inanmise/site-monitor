@@ -4,7 +4,6 @@ import com.sitemonitor.service.SchedulerService;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineCalendar.Period;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineService.TeamCtx;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.DayRow;
-import com.sitemonitor.service.oncallroutine.OnCallRoutineStore.TeamRow;
 import com.sitemonitor.service.schedule.SideJob;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,7 +36,17 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class OnCallRoutineJob {
 
+    /** Etkin olmayan (borçlu) takım adayları tur başına en çok bu kadar (kimlik sorgusu). */
     static final int MAX_TEAMS = 500;
+    /**
+     * Etkin takımlar kimlik anahtarı sayfalarıyla işlenir (inceleme 2026-12-24 — ilk 500 takım dışındakiler sessizce
+     * işlenmiyordu): sayfa başına bağlam bir kez kurulur, gün kapanışı ön okumaları sayfa başına TEK sorgudur.
+     */
+    static final int TEAM_PAGE = 200;
+    /** Tur başına en çok bu kadar sayfa (≤ 5000 takım). Kesilirse sonraki tur kaldığı yerden sürer (pod başına imleç). */
+    static final int MAX_TEAM_PAGES = 25;
+    /** Takım sayfalarının tur başına süre bütçesi; aşılınca tur keser, sonraki tur imleçten sürer (WARN). */
+    static final Duration TEAM_BUDGET = Duration.ofSeconds(45);
     static final int MAX_DAY_CLOSES = 50;
     static final int MAX_PERIOD_CLOSES = 100;
     static final int WEEKS_BACK = 5;
@@ -66,6 +75,16 @@ public class OnCallRoutineJob {
     Clock clock = Clock.systemUTC();
 
     private volatile boolean closing;
+    /** Kesilen turun kaldığı yer (pod başına; null = baştan). Sonraki tur bu kimlikten SONRAKİ takımlardan başlar. */
+    private volatile Long resumeAfter;
+    /** Kesilme uyarısının son yazıldığı an (dakikada en çok bir WARN). */
+    private volatile long lastCutWarnMs;
+    /** Sayfa hatası uyarısının son yazıldığı an (dakikada en çok bir WARN; arada atlananlar sayılır). */
+    private volatile long lastPageWarnMs;
+    private final java.util.concurrent.atomic.AtomicInteger suppressedPageWarns = new java.util.concurrent.atomic.AtomicInteger();
+    /** Süre ölçümü (test seam): artan nanosaniye. */
+    java.util.function.LongSupplier nanoClock = System::nanoTime;
+
     /** Bu pod'da kapatılmış hafta / ay dönemleri (yeniden başlatmada bir kez daha koşar — işlem eşgüçlü). */
     private final Set<String> closedPeriods = ConcurrentHashMap.newKeySet();
 
@@ -170,68 +189,186 @@ public class OnCallRoutineJob {
                 }
                 if (stopping()) return new TickResult(stale, completions, 0, 0, 0, 0);
             }
-            List<TeamRow> enabled = store.enabledTeams(MAX_TEAMS);
             // Etkin olmayan ama gün / dönem kapanışı borcu kalabilecek takımlar (duraklatıldı / silindi): YALNIZ kapanışlara
-            // girer. Yalnız kimlik okunur; bağlamlar tek {@code ctxs} çağrısıyla kurulur (perf 2026-12-11).
+            // girer. Yalnız kimlik okunur (perf 2026-12-11).
             java.util.LinkedHashSet<Long> owingIds = new java.util.LinkedHashSet<>(dayCloseCandidates());
             owingIds.addAll(periodCloseCandidates());
-            if (enabled.isEmpty() && owingIds.isEmpty()) return new TickResult(stale, completions, 0, 0, 0, 0);
-            List<TeamCtx> ctxs = enabled.isEmpty() ? List.of() : svc.ctxs(enabled.stream().map(TeamRow::teamId).toList());
-            List<TeamCtx> owingCtxs = owingIds.isEmpty() ? List.of() : svc.ctxs(new ArrayList<>(owingIds));
-            // 3) Hatırlatmalar
-            for (TeamCtx c : ctxs) {
-                if (stopping()) break;
-                try {
-                    reminders += notifier.reminders(c, now);
-                } catch (RuntimeException e) {
-                    log.warn("Nöbet rutini hatırlatması değerlendirilemedi (takım {}): {}", c.teamId(), e.toString());
-                }
-            }
-            // 3b) Sorun çözüm süresi (paket B): yalnız ayarı açık takımlar; tur başına sınırlı
-            if (problemSla != null && !stopping()) {
-                try {
-                    int n = problemSla.run(ctxs, now, this::stopping);
-                    if (n > 0) log.info("Nöbet rutini çözüm süresi: {} bildirim", n);
-                } catch (RuntimeException e) {
-                    log.warn("Nöbet rutini çözüm süresi taraması koşamadı: {}", e.toString());
-                }
-            }
-            // 4) Gün kapanışı
             int[] budget = {MAX_DAY_CLOSES};
-            List<TeamCtx> closeTargets = new ArrayList<>(ctxs);
-            closeTargets.addAll(owingCtxs);
-            for (TeamCtx c : closeTargets) {
-                if (stopping() || budget[0] <= 0) break;
-                try {
-                    closedDays += closeDays(c, now, budget);
-                } catch (RuntimeException e) {
-                    log.warn("Nöbet rutini gün kapanışı yapılamadı (takım {}): {}", c.teamId(), e.toString());
-                }
-            }
-            // 5) Hafta / ay kapanışı (açılışta 500 takım × 7 dönem birden koşmasın — tur başına sınırlı)
             int[] periodBudget = {MAX_PERIOD_CLOSES};
-            // Duraklatılmış / silinmiş takımın dönem sonunda ETKİN olduğu dönemler de kapanır (inceleme 2026-12-11 #5)
-            for (TeamCtx c : closeTargets) {
-                if (stopping() || periodBudget[0] <= 0) break;
-                try {
-                    periods += closePeriods(c, now, periodBudget);
-                } catch (RuntimeException e) {
-                    log.warn("Nöbet rutini dönem kapanışı yapılamadı (takım {}): {}", c.teamId(), e.toString());
+            int[] slaBudget = {OnCallRoutineProblemSla.SEND_MAX};
+            // 3–6) Etkin takımlar: kimlik sayfaları (tam satır yalnız sayfadaki takımlar için, bağlam sayfa başına bir kez)
+            long deadline = nanoClock.getAsLong() + TEAM_BUDGET.toNanos();
+            Long after = resumeAfter;
+            Long lastDone = null;
+            boolean cut = false;
+            int pages = 0;
+            while (!stopping()) {
+                if (pages >= MAX_TEAM_PAGES || nanoClock.getAsLong() > deadline) {
+                    cut = true;
+                    break;
                 }
-            }
-            // 6) Devir özeti + bildirimi
-            for (TeamCtx c : ctxs) {
-                if (stopping()) break;
+                List<Long> ids;
                 try {
-                    if (handover(c, now, budget)) handovers++;
+                    ids = store.enabledTeamIds(after, TEAM_PAGE);
                 } catch (RuntimeException e) {
-                    log.warn("Nöbet devri değerlendirilemedi (takım {}): {}", c.teamId(), e.toString());
+                    // Kimlikler okunamadı: tur keser, imleç SIFIRLANIR (aşağıda — kesilme sayılmaz) → sonraki tur baştan başlar;
+                    // imleçten önceki takımlar aynı yerde düşen bir okuma yüzünden hiç işlenmeden kalmaz
+                    pageWarn("Nöbet rutini takım sayfası okunamadı (takım " + after + " sonrası); sonraki tur baştan başlar", e);
+                    break;
+                }
+                if (ids.isEmpty()) break;
+                pages++;
+                try {
+                    List<TeamCtx> ctxs = svc.ctxs(ids);
+                    int[] counts = processEnabledPage(ctxs, now, budget, periodBudget, slaBudget);
+                    reminders += counts[0];
+                    closedDays += counts[1];
+                    periods += counts[2];
+                    handovers += counts[3];
+                } catch (RuntimeException e) {
+                    // Bir sayfanın hatası turu durdurmaz: sayfa atlanır, imleç sayfanın ötesine geçer (sonraki sayfalar işlenir;
+                    // atlanan sayfa sonraki turda yeniden denenir)
+                    pageWarn("Nöbet rutini takım sayfası işlenemedi (takım " + ids.get(0) + "–" + ids.get(ids.size() - 1)
+                            + "); sayfa atlandı, sonraki tur yeniden dener", e);
+                }
+                after = ids.get(ids.size() - 1);
+                lastDone = after;
+                if (ids.size() < TEAM_PAGE) break;
+            }
+            if (cut && lastDone != null) {
+                resumeAfter = lastDone;
+                long nowMs = System.currentTimeMillis();
+                if (nowMs - lastCutWarnMs > 60_000) {
+                    lastCutWarnMs = nowMs;
+                    log.warn("Nöbet rutini turu {} sayfadan sonra süre / sayfa sınırında kesildi; sonraki tur takım {} sonrasından sürer",
+                            pages, lastDone);
+                }
+            } else if (!stopping()) {
+                resumeAfter = null;
+            }
+            // Etkin olmayan borçlu takımlar: yalnız gün / dönem kapanışı (bütçeler etkin takımlarla ortak)
+            if (!owingIds.isEmpty() && !stopping() && (budget[0] > 0 || periodBudget[0] > 0)) {
+                List<TeamCtx> owingCtxs = svc.ctxs(new ArrayList<>(owingIds));
+                CloseInputs in = closeInputs(owingCtxs, now);
+                for (TeamCtx c : owingCtxs) {
+                    if (stopping() || budget[0] <= 0) break;
+                    try {
+                        closedDays += closeDays(c, now, budget, in);
+                    } catch (RuntimeException e) {
+                        log.warn("Nöbet rutini gün kapanışı yapılamadı (takım {}): {}", c.teamId(), e.toString());
+                    }
+                }
+                for (TeamCtx c : owingCtxs) {
+                    if (stopping() || periodBudget[0] <= 0) break;
+                    try {
+                        periods += closePeriods(c, now, periodBudget);
+                    } catch (RuntimeException e) {
+                        log.warn("Nöbet rutini dönem kapanışı yapılamadı (takım {}): {}", c.teamId(), e.toString());
+                    }
                 }
             }
         } catch (RuntimeException e) {
             log.warn("Nöbet rutini turu tamamlanamadı (sonraki tur yeniden dener): {}", e.toString());
         }
         return new TickResult(stale, completions, reminders, closedDays, periods, handovers);
+    }
+
+    /** Sayfa hatası uyarısı: dakikada en çok bir WARN (araya düşenler bir sonraki satırda sayılır). */
+    private void pageWarn(String what, RuntimeException e) {
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastPageWarnMs > 60_000) {
+            lastPageWarnMs = nowMs;
+            int skipped = suppressedPageWarns.getAndSet(0);
+            log.warn("{}{}: {}", what, skipped > 0 ? " (son dakikada " + skipped + " benzer uyarı daha)" : "", e.toString());
+        } else {
+            suppressedPageWarns.incrementAndGet();
+        }
+    }
+
+    /**
+     * Bir sayfa etkin takım: hatırlatmalar, çözüm süresi, gün kapanışı, dönem kapanışı, devir. Gün kapanışının ön okumaları
+     * (kapanış durumu + son günlerin satırları) sayfa başına TEK sorgudur. Dönen: {hatırlatma, gün, dönem, devir}.
+     */
+    int[] processEnabledPage(List<TeamCtx> ctxs, Instant now, int[] budget, int[] periodBudget, int[] slaBudget) {
+        int reminders = 0, closedDays = 0, periods = 0, handovers = 0;
+        for (TeamCtx c : ctxs) {
+            if (stopping()) break;
+            try {
+                reminders += notifier.reminders(c, now);
+            } catch (RuntimeException e) {
+                log.warn("Nöbet rutini hatırlatması değerlendirilemedi (takım {}): {}", c.teamId(), e.toString());
+            }
+        }
+        // Sorun çözüm süresi (paket B): yalnız ayarı açık takımlar; gönderim bütçesi TUR başına (sayfalar arasında ortak)
+        if (problemSla != null && !stopping() && slaBudget[0] > 0) {
+            try {
+                int n = problemSla.run(ctxs, now, this::stopping, slaBudget);
+                if (n > 0) log.info("Nöbet rutini çözüm süresi: {} bildirim", n);
+            } catch (RuntimeException e) {
+                log.warn("Nöbet rutini çözüm süresi taraması koşamadı: {}", e.toString());
+            }
+        }
+        if (budget[0] > 0 && !stopping()) {
+            CloseInputs in = closeInputs(ctxs, now);
+            for (TeamCtx c : ctxs) {
+                if (stopping() || budget[0] <= 0) break;
+                try {
+                    closedDays += closeDays(c, now, budget, in);
+                } catch (RuntimeException e) {
+                    log.warn("Nöbet rutini gün kapanışı yapılamadı (takım {}): {}", c.teamId(), e.toString());
+                }
+            }
+        }
+        for (TeamCtx c : ctxs) {
+            if (stopping() || periodBudget[0] <= 0) break;
+            try {
+                periods += closePeriods(c, now, periodBudget);
+            } catch (RuntimeException e) {
+                log.warn("Nöbet rutini dönem kapanışı yapılamadı (takım {}): {}", c.teamId(), e.toString());
+            }
+        }
+        for (TeamCtx c : ctxs) {
+            if (stopping()) break;
+            try {
+                if (handover(c, now, budget)) handovers++;
+            } catch (RuntimeException e) {
+                log.warn("Nöbet devri değerlendirilemedi (takım {}): {}", c.teamId(), e.toString());
+            }
+        }
+        return new int[] {reminders, closedDays, periods, handovers};
+    }
+
+    /**
+     * Gün kapanışı ön okumaları (bir sayfa takım): kapanış durumları ve [bugün − 8, dün] gün satırları — iki sorgu. Okunamazsa
+     * null alanlar → {@link #closeDays} takım başına okur (eski yol).
+     */
+    record CloseInputs(Map<Long, OnCallRoutineStore.DayCloseState> states, LocalDate rowsFrom, Map<Long, Map<String, DayRow>> rows) {
+        static final CloseInputs NONE = new CloseInputs(null, null, null);
+    }
+
+    CloseInputs closeInputs(List<TeamCtx> ctxs, Instant now) {
+        List<Long> ids = new ArrayList<>();
+        for (TeamCtx c : ctxs) if (c.templateVersion() > 0) ids.add(c.teamId());
+        if (ids.isEmpty()) return CloseInputs.NONE;
+        LocalDate today = OnCallRoutineCalendar.localDate(now);
+        LocalDate from = today.minusDays(OnCallRoutineCodes.EDIT_WINDOW_DAYS + 1L);
+        Map<Long, OnCallRoutineStore.DayCloseState> states = null;
+        Map<Long, Map<String, DayRow>> rows = null;
+        try {
+            states = store.dayCloseStates(ids);
+        } catch (RuntimeException e) {
+            log.debug("Nöbet rutini gün kapanışı durumları okunamadı (sütun henüz yok?): {}", e.toString());
+        }
+        try {
+            rows = new HashMap<>();
+            for (DayRow r : store.daysOfTeamsBetween(ids, from.toString(), today.minusDays(1).toString())) {
+                rows.computeIfAbsent(r.teamId(), k -> new HashMap<>()).put(r.day(), r);
+            }
+        } catch (RuntimeException e) {
+            log.debug("Nöbet rutini gün satırları toplu okunamadı: {}", e.toString());
+            rows = null;
+        }
+        return new CloseInputs(states, rows == null ? null : from, rows);
     }
 
     private List<Long> dayCloseCandidates() {
@@ -271,17 +408,29 @@ public class OnCallRoutineJob {
      * ({@link OnCallRoutineStore#dayCloseCandidates}). Yeniden etkinleştirmede kapanmadan kalan günler borç aralığıdır.
      */
     int closeDays(TeamCtx c, Instant now, int[] budget) {
+        return closeDays(c, now, budget, CloseInputs.NONE);
+    }
+
+    /** {@link #closeDays} — ön okunmuş durum / satırlarla (sayfa başına toplu); eksikse takım için okunur. */
+    int closeDays(TeamCtx c, Instant now, int[] budget, CloseInputs in) {
         if (c.templateVersion() <= 0) return 0;
         LocalDate today = OnCallRoutineCalendar.localDate(now);
         String since = c.row() == null ? null : c.row().enabledSince();
-        OnCallRoutineStore.DayCloseState state = dayCloseState(c.teamId());
+        OnCallRoutineStore.DayCloseState state = in.states() != null
+                ? in.states().getOrDefault(c.teamId(), new OnCallRoutineStore.DayCloseState(null, null, List.of()))
+                : dayCloseState(c.teamId());
         LocalDate marker = state == null ? null : day(state.closedThrough());
         LocalDate from = today.minusDays(OnCallRoutineCodes.EDIT_WINDOW_DAYS + 1L);
         if (marker != null && marker.plusDays(1).isBefore(from)) from = marker.plusDays(1);
         LocalDate floor = today.minusDays(MAX_CATCHUP_DAYS);
         if (from.isBefore(floor)) from = floor;
-        Map<String, DayRow> rows = new HashMap<>();
-        for (DayRow r : store.days(c.teamId(), from.toString(), today.minusDays(1).toString())) rows.put(r.day(), r);
+        Map<String, DayRow> rows;
+        if (in.rows() != null && in.rowsFrom() != null && !from.isBefore(in.rowsFrom())) {
+            rows = in.rows().getOrDefault(c.teamId(), Map.of());
+        } else {
+            rows = new HashMap<>();
+            for (DayRow r : store.days(c.teamId(), from.toString(), today.minusDays(1).toString())) rows.put(r.day(), r);
+        }
         int n = 0;
         LocalDate decidedThrough = from.minusDays(1);
         boolean contiguous = true;

@@ -10,6 +10,7 @@ import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { Card, CardContent } from '@/components/shadcn/card'
 import { cn } from '@/lib/utils'
+import TlsVersionsSection from '../tlsversions/TlsVersionsSection.jsx'
 import { GRADE_TONE, gradeLabelKey, gradeRank, isGrade, protocolRows, reasonTexts, triTone } from './tlsGradeModel.js'
 
 const VALUE_TONE = {
@@ -30,9 +31,15 @@ const RUBRIC_GRADES = ['F', 'D', 'C', 'B', 'A', 'A+']
  * başına en çok ~30 sn sürer, sunucu dakikalık sınır uygular (429 iletisi toast'ta). Saatlik "Şimdi kontrol et" bu
  * taramayı yapmaz.
  *
+ * <p>Sunucu `tls_versions` gönderince (2026-12-24) protokol satırları, OCSP zımbalama, zayıf takım, son bağlantı, son
+ * tarama künyesi ve yeniden tarama düğmesi BURADA ÇİZİLMEZ — hepsi alttaki "Desteklenen TLS sürümleri" bölümünde (tek
+ * "Yeniden ölç" düğmesi, tekrar yok); burada nedenler, tercih edilen takım, HSTS, profil hatası / vekil notu ve geçmiş
+ * kalır. Alan gelmezse (eski sunucu) eski görünüm aynen çizilir.
+ *
  * <p>Mobil: başlık alt alta, düğme tam genişlik; nedenler ve profil tek sütun (lg'de iki sütun); uzun takım adları
  * kırılır. Test kancaları: `data-slot="tls-grade-section"` (+ `data-grade`, `data-state`), `tls-grade-reason-row`
- * (+ `data-code`, `data-cap`), `tls-proto` (+ `data-proto`, `data-tone`), `tls-grade-rescan`, `tls-grade-history-row`.
+ * (+ `data-code`, `data-cap`), `tls-proto` (+ `data-proto`, `data-tone`), `tls-grade-rescan`, `tls-grade-history-row`,
+ * `tls-profile-extras` (sürüm bölümü görünürken profil alanı).
  *
  * @param reloadKey değişince yeniden yüklenir (Sağlık listesinde "Şimdi kontrol et" HSTS'i değiştirmiş olabilir)
  */
@@ -92,8 +99,12 @@ export default function TlsGradeSection({ domain, reloadKey = 0 }) {
   const drop = data.drop && isGrade(data.drop.from) ? data.drop : null
   const TileIcon = !graded ? ShieldQuestion : gradeRank(grade) >= gradeRank('A') ? ShieldCheck : ShieldAlert
   const decisiveTitles = reasons.filter((r) => decisive.has(r.code)).map((r) => t(`tlsg.reason.${r.code}.title`))
+  // Sürüm bölümü (alt) protokol / zımbalama / zayıf takım / son bağlantı / son tarama satırlarını ve TEK yeniden tarama
+  // düğmesini taşır; alan yoksa (eski sunucu) bu bölüm eskisi gibi hepsini çizer.
+  const versionsShown = !!data.tls_versions && typeof data.tls_versions === 'object' && !Array.isArray(data.tls_versions)
 
   return (
+    <>
     <Card data-slot="tls-grade-section" data-grade={grade || 'none'} data-state={data.state}
       role="region" aria-labelledby={headingId} className="mb-3 gap-0 overflow-hidden py-0 shadow-none">
       {/* ── Başlık: not karosu · başlık + gerekçe · yeniden tara ── */}
@@ -122,7 +133,7 @@ export default function TlsGradeSection({ domain, reloadKey = 0 }) {
             )}
           </div>
         </div>
-        {data.can_rescan && (
+        {data.can_rescan && !versionsShown && (
           <Button type="button" variant="outline" size="sm" data-slot="tls-grade-rescan" onClick={rescan} disabled={busy}
             aria-busy={busy || undefined} className="w-full shrink-0 sm:w-auto max-md:h-10 pointer-coarse:h-10">
             {busy ? <Spinner decorative size={14} /> : <RefreshCw aria-hidden="true" />}
@@ -191,7 +202,9 @@ export default function TlsGradeSection({ domain, reloadKey = 0 }) {
           {/* ── TLS profili ── */}
           <section className="min-w-0">
             <h4 className="m-0 mb-2 text-sm font-semibold">{t('tlsg.sec.profile')}</h4>
-            {!profile ? (
+            {versionsShown ? (
+              <ProfileExtras t={t} data={data} profile={profile} />
+            ) : !profile ? (
               <p data-slot="tls-profile-never" className="m-0 text-sm text-muted-foreground">{t('tlsg.sec.profileNever')}</p>
             ) : (
               <>
@@ -297,6 +310,42 @@ export default function TlsGradeSection({ domain, reloadKey = 0 }) {
         </AccordionItem>
       </Accordion>
     </Card>
+    {/* Desteklenen TLS sürümleri (2026-12-24): aynı yanıttan (`tls_versions`), aynı "Yeniden ölç" ve meşguliyet */}
+    <TlsVersionsSection data={data} busy={busy} onRescan={rescan} />
+    </>
+  )
+}
+
+/**
+ * Sürüm bölümü görünürken TLS profili alanında YALNIZ orada olmayanlar: tercih edilen takım, HSTS, profil hatası, vekil
+ * notu. Protokoller / zımbalama / zayıf takım / son bağlantı / son tarama alttaki bölümde (tekrar yok).
+ */
+function ProfileExtras({ t, data, profile }) {
+  const error = profile?.error && profile.status !== 'OK' ? profile.error : null
+  const proxy = profile?.via === 'proxy'
+  const hasAny = !!profile?.preferred_cipher || !!data.hsts || !!error || proxy
+  return (
+    <div data-slot="tls-profile-extras">
+      <p className="m-0 text-xs text-muted-foreground">{t('tlsg.sec.versionsBelow')}</p>
+      {hasAny && (
+        <dl className="m-0 mt-3 flex flex-col gap-2 border-t pt-3 text-xs">
+          {profile?.preferred_cipher && (
+            <div className="min-w-0">
+              <dt className="text-muted-foreground">{t('tlsg.sec.preferred')}</dt>
+              <dd className="m-0 font-mono break-all">{profile.preferred_cipher}</dd>
+            </div>
+          )}
+          {data.hsts && (
+            <div className="min-w-0">
+              <dt className="text-muted-foreground">HSTS</dt>
+              <dd className="m-0">{hstsText(t, data.hsts)}</dd>
+            </div>
+          )}
+          {error && <p className="m-0 font-mono text-[11px] break-all text-muted-foreground">{error}</p>}
+          {proxy && <p className="m-0 text-muted-foreground">{t('tlsg.sec.proxyNote')}</p>}
+        </dl>
+      )}
+    </div>
   )
 }
 

@@ -25,7 +25,10 @@ describe('certTableModel — sütunlar', () => {
     expect(moveCol(['domain', 'issuer', 'status'], 0, 2)[0]).toBe('domain')
   })
   it('CSV sütun eşlemesi her katalog sütununu kapsar (sunucu anahtarı)', () => {
-    expect(csvColumnsFor(TABLE_COLUMNS.map((c) => c.key))).toHaveLength(TABLE_COLUMNS.length)
+    for (const c of TABLE_COLUMNS) expect(csvColumnsFor([c.key]).length).toBeGreaterThanOrEqual(1)
+    // "TLS sürümleri" tek sütun → sunucunun beş CSV sütunu (2026-12-24); diğerleri bire bir
+    expect(csvColumnsFor(TABLE_COLUMNS.map((c) => c.key))).toHaveLength(TABLE_COLUMNS.length + 4)
+    expect(csvColumnsFor(['tlsv'])).toEqual(['tls10', 'tls11', 'tls12', 'tls13', 'tls_negotiated'])
     expect(csvColumnsFor(['notBefore', 'bogus'])).toEqual(['not_before'])
   })
 })
@@ -197,5 +200,42 @@ describe('certTableModel — güven süzgeci ve açıklaması', () => {
     expect(opts[1].label).toBe('tbl.trust.partial (5)')
     expect(opts[4].label).toBe('— tbl.trust.chain (1)')
     expect(trustFilterOptions(t, null)[0].label).toBe('tbl.trust.ok')   // facet yokken sayı yazılmaz
+  })
+})
+
+describe('certTableModel — desteklenen TLS sürümleri (2026-12-24)', () => {
+  it('sütun varsayılan KAPALI, sunucu sıralama anahtarı tls_versions; `tls` (TLS kipi) ayrı', () => {
+    const col = TABLE_COLUMNS.find((c) => c.key === 'tlsv')
+    expect(col).toMatchObject({ labelKey: 'tbl.colTlsVersions', def: false, sort: 'tls_versions' })
+    expect(defaultCols()).not.toContain('tlsv')
+    expect(TABLE_COLUMNS.find((c) => c.key === 'tls').labelKey).toBe('tbl.colTls')
+  })
+  it('süzgeç → filter_tls, URL c_tlsv gidiş-dönüş; tanınmayan değer yok sayılır; çip olur', () => {
+    const f = { ...EMPTY_FILTERS, tlsv: 'legacy_on' }
+    expect(toQuery(f, { page: 1, perPage: 20, sortBy: 'priority|asc' }).filter_tls).toBe('legacy_on')
+    expect(toQuery(EMPTY_FILTERS, { page: 1, perPage: 20 }).filter_tls).toBeUndefined()
+    expect(toUrlMapping(f, { sortBy: 'priority|asc' }).c_tlsv).toBe('legacy_on')
+    expect(toUrlMapping(EMPTY_FILTERS, { sortBy: 'priority|asc' }).c_tlsv).toBeNull()
+    expect(filtersFromUrl((k) => ({ c_tlsv: 'no_tls13' })[k] ?? null).tlsv).toBe('no_tls13')
+    expect(filtersFromUrl((k) => ({ c_tlsv: 'bogus' })[k] ?? null).tlsv).toBe('')
+    expect(activeFilterChips(f)).toEqual([{ key: 'tlsv', value: 'legacy_on' }])
+  })
+  it('seçim CSV ÇEVRİLMİŞ metin yazar (ham kod yok): açık sürümler, açık sürüm yok, çelişki, ölçülmedi, okunamadı; elle boş', () => {
+    const rows = [
+      { domain: 'a', tls_versions: { '1.0': 'off', '1.1': 'off', '1.2': 'on', '1.3': 'on', status: 'OK' } },
+      { domain: 'b', tls_versions: { status: 'PENDING' } },
+      { domain: 'c', cert_source: 'MANUAL' },
+      { domain: 'd', tls_versions: { '1.0': 'off', '1.1': 'off', '1.2': 'off', '1.3': 'off', status: 'OK' } },
+      { domain: 'e', tls_versions: { '1.0': 'off', '1.1': 'off', '1.2': 'unknown', '1.3': 'on', status: 'OK', conflict: ['1.2'] } },
+      { domain: 'f', tls_versions_unreadable: true },
+    ]
+    const csv = buildSelectionCsv(rows, ['domain', 'tlsv'], {}, t)
+    expect(csv).toContain('a,"1.2, 1.3"')
+    expect(csv).toContain('b,tlsv.mode.pending')
+    expect(csv).toMatch(/c,\s*$/m)
+    expect(csv).toContain('d,tlsv.csv.noneOn')
+    expect(csv).toContain('e,1.3 — tlsv.csv.conflict:TLS 1.2')
+    expect(csv).toContain('f,tlsv.mode.unreadable')
+    expect(csv).not.toMatch(/,pending\b|,unknown\b/)
   })
 })

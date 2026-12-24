@@ -14,7 +14,12 @@ vi.mock('../components/incidenthistory/IncidentFormModal.jsx', () => ({
   default: function FakeIncidentForm({ initial, onSubmit, onClose }) {
     return (
       <div data-slot="fake-incident-form" data-initial={JSON.stringify(initial)}>
-        <button type="button" onClick={async () => { const r = await onSubmit({ ...initial }); if (r?.ok) onClose() }}>fake-save</button>
+        <button type="button" onClick={async (e) => {
+          const host = e.currentTarget.parentElement
+          const r = await onSubmit({ ...initial })
+          if (r?.ok) onClose()
+          else host?.setAttribute('data-error', r?.error || '')
+        }}>fake-save</button>
       </div>
     )
   },
@@ -39,7 +44,7 @@ vi.mock('../api/client', () => ({
       deleteProblemImage: vi.fn(), linkIncident: vi.fn(), problems: vi.fn(),
       problemImageUrl: (id, imageId) => `/api/oncall-routines/problems/${id}/images/${imageId}`,
     },
-    incidents: { create: vi.fn(), options: vi.fn(), addOption: vi.fn(), deleteOption: vi.fn() },
+    incidents: { create: vi.fn(), list: vi.fn(), options: vi.fn(), addOption: vi.fn(), deleteOption: vi.fn() },
     admin: { getTeams: vi.fn() },
   }),
 }))
@@ -53,6 +58,7 @@ import { LANG_STORAGE_KEY } from '../i18n/dateLocale.js'
 import { ProblemComposer } from '../components/oncallroutine/ProblemComposer.jsx'
 import ProblemCard from '../components/oncallroutine/ProblemCard.jsx'
 import ProblemsPanel from '../components/oncallroutine/ProblemsPanel.jsx'
+import { CREATED_SKEW_KNOWN_MS, findCreatedIncident } from '../components/oncallroutine/ProblemIncidentButton.jsx'
 
 const or = () => api.oncallRoutines
 const ok = (data) => ({ success: true, status: 200, data })
@@ -90,7 +96,7 @@ beforeEach(() => {
   prepareImage.mockReset()
   prepareImage.mockImplementation(async (file) => ({ file, info: {} }))
   for (const fn of [or().createProblem, or().updateProblem, or().deleteProblem, or().uploadProblemImage,
-    or().deleteProblemImage, or().linkIncident, or().problems, api.incidents.create]) fn.mockReset()
+    or().deleteProblemImage, or().linkIncident, or().problems, api.incidents.create, api.incidents.list]) fn.mockReset()
   api.incidents.options.mockResolvedValue({ success: true, data: [] })
   api.admin.getTeams.mockResolvedValue({ success: true, data: [{ id: 12, name: 'Dijital Kanallar SY' }] })
 })
@@ -165,6 +171,46 @@ describe('sorun yazma kutusu', () => {
     expect(or().uploadProblemImage).toHaveBeenCalledTimes(2)
     expect(or().uploadProblemImage.mock.calls[1][1]).toBe(first)
     expect(h.onImagesDone).toHaveBeenCalledWith(expect.objectContaining({ images: [expect.objectContaining({ id: 9 })] }))
+  })
+
+  it('oturum biterse (yanıt null) sıradaki görseller de "yüklenemedi" olur, sırada asılı kalmaz (inceleme 2026-12-24)', async () => {
+    or().createProblem.mockResolvedValue(ok({ problem: problem() }))
+    or().uploadProblemImage.mockResolvedValueOnce(ok(IMAGE_META(7))).mockResolvedValueOnce(null)
+    const h = renderComposer()
+    fireEvent.change(composer().querySelector('input[type="file"]'), { target: { files: [png('a.png'), png('b.png'), png('c.png')] } })
+    await waitFor(() => expect(slots('or-problem-queued-image')).toHaveLength(3))
+    typeNote('Kuyruk birikiyor')
+    await act(async () => { fireEvent.click(slot('or-problem-save')) })
+    await waitFor(() => expect(slots('or-problem-upload').filter((n) => n.getAttribute('data-status') === 'failed')).toHaveLength(2))
+    expect(or().uploadProblemImage).toHaveBeenCalledTimes(2)                       // üçüncüsü denenmez
+    expect(slots('or-problem-upload').some((n) => n.getAttribute('data-status') === 'queued')).toBe(false)
+    for (const n of slots('or-problem-upload').filter((x) => x.getAttribute('data-status') === 'failed')) {
+      expect(n.textContent).toContain('Oturum sona erdiği için')
+    }
+    expect(slot('or-problem-upload-retry')).toBeNull()
+    for (let i = 0; i < 2; i++) await act(async () => { fireEvent.click(slot('or-problem-upload-drop')) })
+    await waitFor(() => expect(h.onClose).toHaveBeenCalledTimes(1))
+    expect(h.onImagesDone).toHaveBeenCalledWith(expect.objectContaining({ images: [expect.objectContaining({ id: 7 })] }))
+  })
+
+  it('kutu kapandıktan sonra oturum biterse yüklenen görsel soruna eklenir, kalanlar bildirimle söylenir', async () => {
+    or().createProblem.mockResolvedValue(ok({ problem: problem() }))
+    let releaseFirst
+    or().uploadProblemImage
+      .mockImplementationOnce(() => new Promise((res) => { releaseFirst = () => res(ok(IMAGE_META(7))) }))
+      .mockResolvedValueOnce(null)
+    const h = renderComposer()
+    fireEvent.change(composer().querySelector('input[type="file"]'), { target: { files: [png('a.png'), png('b.png'), png('c.png')] } })
+    await waitFor(() => expect(slots('or-problem-queued-image')).toHaveLength(3))
+    typeNote('Kuyruk birikiyor')
+    await act(async () => { fireEvent.click(slot('or-problem-save')) })
+    await waitFor(() => expect(or().uploadProblemImage).toHaveBeenCalledTimes(1))
+    h.rerender(<div data-slot="composer-gone" />)
+    await act(async () => { releaseFirst() })
+    await waitFor(() => expect(h.onImagesDone).toHaveBeenCalledTimes(1))
+    expect(h.onImagesDone).toHaveBeenCalledWith(expect.objectContaining({ id: 55, images: [expect.objectContaining({ id: 7 })] }))
+    expect(await screen.findByText(/yüklenemeyen görsel sayısı: 2/)).toBeInTheDocument()
+    expect(or().uploadProblemImage).toHaveBeenCalledTimes(2)
   })
 
   it('sınır reddi (PROBLEM_IMAGE_LIMIT) yeniden denenmez; "Bırak" görseli bırakır ve kutu kapanır', async () => {
@@ -401,6 +447,123 @@ describe('olay kaydı', () => {
     expect(navEvents).toEqual([{ tab: 'incident-history', params: { ih_id: '813' } }])
   })
 
+  describe('yanıtı gelmeyen kayıt (inceleme 2026-12-24)', () => {
+    const TITLE = 'Altyapı panolarını kontrol et: Kuyruk birikiyor'
+    const nowUtc = () => new Date().toISOString().slice(0, 19)
+    async function openAndSave(createResult) {
+      const h = renderCard()
+      fireEvent.click(slot('or-problem-incident'))
+      await waitFor(() => expect(slot('fake-incident-form')).not.toBeNull())
+      if (createResult instanceof Error) api.incidents.create.mockRejectedValueOnce(createResult)
+      else api.incidents.create.mockResolvedValueOnce(createResult)
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'fake-save' })) })
+      return h
+    }
+
+    it('zaman aşımı: kendi açtığı aynı başlıklı kayıt bulunursa form kapanır ve O kayıt bağlanır (ikinci kayıt yok)', async () => {
+      api.incidents.list.mockResolvedValueOnce(ok([
+        { id: 900, title: TITLE, status: 'OPEN', created_at: '2020-01-01T00:00:00' },          // eski: sayılmaz
+        { id: 901, title: `${TITLE} (başka)`, status: 'OPEN', created_at: nowUtc() },            // başka başlık
+        { id: 905, title: TITLE, status: 'OPEN', created_at: nowUtc() },
+      ]))
+      or().linkIncident.mockResolvedValueOnce(ok({ problem: problem({ version: 2, incident: { id: 905, title: TITLE, status: 'OPEN' } }) }))
+      const h = await openAndSave({ success: false, status: 0, code: 'REQUEST_TIMEOUT', error: 'Zaman aşımı' })
+      await waitFor(() => expect(or().linkIncident).toHaveBeenCalledWith(55, { version: 1, incident_id: 905 }))
+      expect(api.incidents.create).toHaveBeenCalledTimes(1)
+      const [params, opts] = api.incidents.list.mock.calls[0]
+      expect(params).toMatchObject({ q: TITLE, created_by: '@me', team_id: '12' })
+      expect(opts).toMatchObject({ timeoutMs: expect.any(Number) })
+      expect(slot('fake-incident-form')).toBeNull()
+      expect(await screen.findByText(/Olay kaydı #905 oluşmuş/)).toBeInTheDocument()
+      await waitFor(() => expect(h.onChange).toHaveBeenLastCalledWith(expect.objectContaining({ incident: expect.objectContaining({ id: 905 }) })))
+    })
+
+    it('ağ hatası + kayıt bulunamadı: form açık kalır, "bilinmiyor — denetleyin" yazar, kendiliğinden yeniden kaydetmez', async () => {
+      api.incidents.list.mockResolvedValueOnce(ok([]))
+      await openAndSave(new TypeError('Failed to fetch'))
+      const form = slot('fake-incident-form')
+      expect(form).not.toBeNull()
+      expect(form.getAttribute('data-error')).toContain('henüz görünmüyor')
+      expect(api.incidents.create).toHaveBeenCalledTimes(1)
+      expect(or().linkIncident).not.toHaveBeenCalled()
+    })
+
+    it('denetim listesi de okunamazsa sonuç bilinmiyor denir (asla "başarısız" değil)', async () => {
+      api.incidents.list.mockResolvedValueOnce({ success: false, status: 503, code: 'DB_UNAVAILABLE', error: 'x' })
+      await openAndSave({ success: false, status: 504, error: 'Ağ geçidi' })
+      expect(slot('fake-incident-form').getAttribute('data-error')).toContain('bilinmiyor')
+      expect(api.incidents.create).toHaveBeenCalledTimes(1)
+    })
+
+    it('sunucunun kesin reddi (400) denetim okuması yapmaz; iletiyi gösterir', async () => {
+      await openAndSave({ success: false, status: 400, code: 'VALIDATION_FAILED', error: 'Başlık çok uzun.' })
+      expect(api.incidents.list).not.toHaveBeenCalled()
+      expect(slot('fake-incident-form').getAttribute('data-error')).toBe('Başlık çok uzun.')
+    })
+
+    it('yeniden okuma isteği dar: oluş zamanı (since = until), en son güncellenen önce, kendi kayıtları', async () => {
+      api.incidents.list.mockResolvedValueOnce(ok([]))
+      await openAndSave({ success: false, status: 0, code: 'NETWORK_ERROR' })
+      const [params] = api.incidents.list.mock.calls[0]
+      expect(params).toMatchObject({
+        q: TITLE, created_by: '@me', team_id: '12', since: '2026-11-24T06:42:00', until: '2026-11-24T06:42:00',
+        sort: 'updated', size: 20,
+      })
+    })
+  })
+
+  describe('findCreatedIncident — sunucu saati ve başka sorunun olayı (inceleme 2026-12-24)', () => {
+    const TITLE = 'Kuyruk birikiyor'
+    const OCC = '2026-11-24T06:42:00'
+    const payload = { title: TITLE, team_id: '12', occurred_at: OCC }
+    const started = Date.parse('2026-12-24T10:00:00Z')            // istemci saati
+    const offset = 5 * 60_000                                     // sunucu 5 dk ileride → sunucuda 10:05:00
+    const at = (iso) => ({ title: TITLE, occurred_at: OCC, created_at: iso })
+
+    it('sunucu saati biliniyorsa pencere 1 dk: 2 dk önce açılmış aynı başlıklı kayıt (eski 10 dk payında sayılırdı) seçilmez', async () => {
+      api.incidents.list.mockResolvedValueOnce(ok([
+        { id: 40, ...at('2026-12-24T10:03:00') },                  // sunucu başlangıcından 2 dk önce: başkası
+        { id: 41, ...at('2026-12-24T10:04:30') },                  // 1 dk payın içinde
+      ]))
+      const found = await findCreatedIncident(payload, started, { clockOffsetMs: offset })
+      expect(found?.id).toBe(41)
+      api.incidents.list.mockResolvedValueOnce(ok([{ id: 40, ...at('2026-12-24T10:03:00') }]))
+      expect(await findCreatedIncident(payload, started, { clockOffsetMs: offset })).toBeNull()
+      expect(CREATED_SKEW_KNOWN_MS).toBe(60_000)
+    })
+
+    it('saat farkı bilinmiyorsa 10 dk pay istemci saatine göre kalır', async () => {
+      api.incidents.list.mockResolvedValueOnce(ok([{ id: 40, ...at('2026-12-24T09:52:00') }, { id: 39, ...at('2026-12-24T09:40:00') }]))
+      expect((await findCreatedIncident(payload, started))?.id).toBe(40)
+    })
+
+    it('başka bir soruna zaten bağlı olay dışlanır (kimlik sayı ya da metin); yalnız o varsa bulunamadı', async () => {
+      api.incidents.list.mockResolvedValueOnce(ok([{ id: 41, ...at('2026-12-24T10:05:00') }, { id: 42, ...at('2026-12-24T10:05:01') }]))
+      const found = await findCreatedIncident(payload, started, { clockOffsetMs: offset, excludeIds: new Set(['42']) })
+      expect(found?.id).toBe(41)
+      api.incidents.list.mockResolvedValueOnce(ok([{ id: 42, ...at('2026-12-24T10:05:01') }]))
+      expect(await findCreatedIncident(payload, started, { clockOffsetMs: offset, excludeIds: new Set([42]) })).toBeNull()
+    })
+
+    it('oluş zamanı farklı ya da açılış zamanı okunamayan kayıt seçilmez', async () => {
+      api.incidents.list.mockResolvedValueOnce(ok([
+        { id: 43, title: TITLE, occurred_at: '2026-11-24T07:00:00', created_at: '2026-12-24T10:05:00' },
+        { id: 44, title: TITLE, occurred_at: OCC, created_at: null },
+      ]))
+      expect(await findCreatedIncident(payload, started, { clockOffsetMs: offset })).toBeNull()
+    })
+
+    it('liste okunamaz / istek atar → bilinmiyor (undefined); boş başlık istek atmaz', async () => {
+      api.incidents.list.mockResolvedValueOnce({ success: false, status: 503, code: 'DB_UNAVAILABLE' })
+      expect(await findCreatedIncident(payload, started)).toBeUndefined()
+      api.incidents.list.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      expect(await findCreatedIncident(payload, started)).toBeUndefined()
+      api.incidents.list.mockClear()
+      expect(await findCreatedIncident({ title: '  ' }, started)).toBeNull()
+      expect(api.incidents.list).not.toHaveBeenCalled()
+    })
+  })
+
   it('bağlı olay çipi Olay & Hata Geçmişi\'nde kaydı açar; gizli olay tıklanmaz', () => {
     renderCard(problem({ incident: { id: 812, title: 'Ödeme kesintisi', status: 'INVESTIGATING' } }))
     expect(slot('or-problem-incident')).toBeNull()                              // bağlıyken yeni kayıt düğmesi yok
@@ -428,6 +591,29 @@ describe('açık sorunlar paneli', () => {
       {...handlers} {...props} />)
     return handlers
   }
+
+  it('yanıtı gelmeyen olay kaydı: panel sunucu saat farkını ve başka soruna bağlı olayları yeniden okumaya verir (inceleme 2026-12-24)', async () => {
+    const TITLE = 'Altyapı panolarını kontrol et: Kuyruk birikiyor'
+    const offset = 5 * 60_000
+    const serverAgo = (ms) => new Date(Date.now() + offset - ms).toISOString().slice(0, 19)
+    renderPanel({
+      clockOffsetMs: offset, total: 2,
+      problems: [problem(), problem({ id: 56, incident: { id: 905, title: TITLE, status: 'OPEN' } })],
+    })
+    expect(slots('or-problem-incident')).toHaveLength(1)
+    fireEvent.click(slot('or-problem-incident'))
+    await waitFor(() => expect(slot('fake-incident-form')).not.toBeNull())
+    api.incidents.list.mockResolvedValueOnce(ok([
+      { id: 905, title: TITLE, status: 'OPEN', created_at: serverAgo(0) },           // 56. soruna bağlı: dışlanır
+      { id: 904, title: TITLE, status: 'OPEN', created_at: serverAgo(3 * 60_000) },  // sunucu saatine göre 1 dk payın dışında
+      { id: 903, title: TITLE, status: 'OPEN', created_at: serverAgo(20_000) },
+    ]))
+    or().linkIncident.mockResolvedValueOnce(ok({ problem: problem({ version: 2, incident: { id: 903, title: TITLE, status: 'OPEN' } }) }))
+    api.incidents.create.mockResolvedValueOnce({ success: false, status: 504, error: 'Ağ geçidi' })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'fake-save' })) })
+    await waitFor(() => expect(or().linkIncident).toHaveBeenCalledWith(55, { version: 1, incident_id: 903 }))
+    expect(api.incidents.create).toHaveBeenCalledTimes(1)
+  })
 
   it('açık sorun yokken nötr "Açık sorun yok"; sayı 0', () => {
     renderPanel()

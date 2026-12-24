@@ -651,3 +651,17 @@ export function handoverWritable(hc, today) {
   const len = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS) + 1
   return to >= addDays(today, -len)
 }
+
+/** İki canlı sayaç haritası aynı değerleri mi taşıyor (her yoklama yeni nesne getirir; küçük harita, JSON karşılaştırması ucuz). */
+export function sameSignalMap(a, b) {
+  if (a === b) return true
+  if (!a || !b) return false
+  const ka = Object.keys(a)
+  const kb = Object.keys(b)
+  if (ka.length !== kb.length) return false
+  for (const k of kb) {
+    if (!Object.prototype.hasOwnProperty.call(a, k)) return false
+    if (JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null)) return false
+  }
+  return true
+}

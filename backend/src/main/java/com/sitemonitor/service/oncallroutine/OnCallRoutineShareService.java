@@ -182,7 +182,7 @@ public class OnCallRoutineShareService {
             Locked locked = tx.execute(st -> {
                 // Takım satırı kilidi (sıra: takım → …): iki sekme / iki pod aynı anda gönderirse saatlik sınır ve "10 dk içinde
                 // bildirildi" denetimi kilit altında, INSERT ile AYNI işlemde yeniden yapılır — çift bildirim / sınır aşımı yok.
-                OnCallRoutineStore.TeamRow row = store.lockTeam(c.teamId());
+                OnCallRoutineStore.TeamLock row = store.lockTeamState(c.teamId());
                 if (row == null) throw OnCallRoutineErrors.notConfigured();
                 if (row.deleted()) throw OnCallRoutineErrors.routineDeleted();
                 rateLimit(a, now);
@@ -727,11 +727,12 @@ public class OnCallRoutineShareService {
     }
 
     /**
-     * Yanıt e-postasının zamanı: bekleyen özet varsa onun zamanı (birleşir); son 10 dakikada e-posta gittiyse son e-posta +
-     * 10 dk; değilse hemen.
+     * Yanıt e-postasının zamanı: bekleyen özet varsa onun zamanı (birleşir — ana gönderimi henüz bitmemiş canlı satırınki
+     * de); son 10 dakikada e-posta gittiyse son e-posta + 10 dk; değilse hemen.
      */
     String replyDue(Long problemId, Long userId, Instant now) {
-        String waiting = shares.waitingReplyDue(problemId, userId);
+        String waiting = shares.waitingReplyDue(problemId, userId,
+                OnCallRoutineStore.ts(now.minus(OnCallRoutineCodes.REPLY_MAIL_GAP)));
         if (waiting != null) return waiting;
         String last = shares.lastReplyMailAt(problemId, userId, OnCallRoutineStore.ts(now.minus(OnCallRoutineCodes.REPLY_MAIL_GAP)));
         if (last != null) {

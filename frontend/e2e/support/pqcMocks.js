@@ -44,7 +44,7 @@ export function pqcOverview(over = {}) {
   }
 }
 
-/** `/api/pqc/series` yanıtı: `days` günlük nokta (kritik + riskli azalan), son gün 2026-12-11. */
+/** `/api/pqc/series` yanıtı: `days` günlük nokta (kritik + riskli azalan, hazır bugünkü canlı 18'e doğru artan), son gün 2026-12-11. */
 export function pqcSeries(days = 30, over = {}) {
   const points = []
   const end = Date.UTC(2026, 11, 11)
@@ -52,7 +52,7 @@ export function pqcSeries(days = 30, over = {}) {
     const d = new Date(end - i * 86400000).toISOString().slice(0, 10)
     const k = days - 1 - i
     points.push({ day: d, ...lv({ CRITICAL: Math.max(3, 9 - Math.floor(k / 5)), RISK: Math.max(12, 20 - Math.floor(k / 4)),
-      PARTIAL: 4, READY: 10 + Math.floor(k / 3), UNKNOWN: 3, NOT_APPLICABLE: 2 }) })
+      PARTIAL: 4, READY: Math.max(2, 18 - Math.floor(i / 3)), UNKNOWN: 3, NOT_APPLICABLE: 2 }) })
   }
   return { points, collecting_since: points[0]?.day ?? null, deadline: '2027-03-15', days, today: '2026-12-11', scope: 'mine', ...over }
 }
@@ -147,5 +147,63 @@ export async function mockPqcF2(page, { sim = pqcSimResult(), simStatus = 200, s
       ? { domain, renewal_planned_at: null, renewal_planned_note: null, changed: true }
       : { domain, renewal_planned_at: body.date, renewal_planned_note: body.note || null }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data }) })
+  })
+}
+
+// ── Kuantum geçişi paket H (2026-12-24): grafikler — neden etkisi, öncelik haritası, takım puanı eğilimi ──
+/** H özet yanıtı: F2 (takım puanları) + `reason_impact` + `top_by_priority` (gerçek uzunlukta alan adı, bitişi bilinmeyen bir satır). */
+export function pqcOverviewH(over = {}) {
+  const base = pqcOverviewF2()
+  const prio = (r, priority, band, hndl, sens) => ({ ...r, priority, priority_band: band, hndl, data_sensitivity: sens })
+  return {
+    ...base,
+    reason_impact: { considered: 19, unsimulated: 1, items: [
+      { reason: 'NO_PQ_KEX', affected: 12, improved: 8, resolved: 4, from_critical: 0 },
+      { reason: 'CHROME_P256_CA', affected: 3, improved: 3, resolved: 1, from_critical: 3 },
+      { reason: 'NO_TLS13', affected: 5, improved: 2, resolved: 0, from_critical: 0 },
+      { reason: 'LEAF_P256', affected: 7, improved: 0, resolved: 0, from_critical: 0 },
+    ] },
+    top_by_priority: [
+      prio(base.top[0], 92, 'P1', true, 'SECRET'),
+      prio(base.top[1], 61, 'P2', false, 'INTERNAL'),
+      prio({ ...base.top[1], domain: 'hesap-ozeti.example.com', port: 443, days_remaining: 210, tier: 3 }, 44, 'P3', false, null),
+      prio({ ...base.top[1], domain: 'kart-limit.example.com', port: 443, days_remaining: 75, tier: 1 }, 78, 'P1', true, 'CONFIDENTIAL'),
+      prio({ ...base.top[1], domain: 'eski-api.example.com', port: 443, days_remaining: null, tier: null }, 55, 'P2', false, null),
+    ],
+    ...over,
+  }
+}
+
+/** `/api/pqc/team-scores` yanıtı: üç takım (biri takımsız), son gün 2026-12-11; 2. günde birinci takım puansız (boşluk). */
+export function pqcTeamScores(days = 30, over = {}) {
+  const end = Date.UTC(2026, 11, 11)
+  const pts = (base, gapAt = -1) => Array.from({ length: days }, (_, i) => {
+    const day = new Date(end - (days - 1 - i) * 86400000).toISOString().slice(0, 10)
+    return { day, score: i === gapAt ? null : Math.min(100, base + Math.floor(i / 3)) }
+  })
+  return {
+    days, today: '2026-12-11', deadline: '2027-03-15', team_target: 90, scope: 'mine',
+    collecting_since: new Date(end - (days - 1) * 86400000).toISOString().slice(0, 10),
+    teams: [
+      { team_id: 41, team_name: PQC_TEAM_LONG, points: pts(40, 1) },
+      { team_id: 7, team_name: 'Ödeme Sistemleri', points: pts(55) },
+      { team_id: null, team_name: null, points: pts(80) },
+    ],
+    teams_total: 3, truncated: false,
+    ...over,
+  }
+}
+
+/** H yollarını kaydeder (mockPqc'den SONRA): takım puanı eğilimi (`status` ≠ 200 → o kodla hata). */
+export async function mockPqcH(page, { status = 200, calls = null } = {}) {
+  await page.route((u) => new URL(u).pathname === '/api/pqc/team-scores', (route) => {
+    const q = new URL(route.request().url()).searchParams
+    if (calls) calls.push(Object.fromEntries(q))
+    if (status !== 200) {
+      return route.fulfill({ status, contentType: 'application/json',
+        body: JSON.stringify({ success: false, code: status === 404 ? 'NOT_FOUND' : 'INTERNAL_ERROR', error: 'x' }) })
+    }
+    const days = Number(q.get('days')) || 30
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: pqcTeamScores(days) }) })
   })
 }

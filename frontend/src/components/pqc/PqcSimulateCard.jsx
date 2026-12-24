@@ -18,6 +18,29 @@ import { SIM_MAX_DOMAINS, SIM_TARGETS, simulateParams, simulateRows } from './pq
 const fmt = (v, lang) => { const n = num(v); return n == null ? '—' : n.toLocaleString(lang === 'en' ? 'en-GB' : 'tr-TR') }
 const KINDS = ['ca', 'team', 'domains']
 const TEAMLESS = 'none'
+const teamValue = (r) => (r.team_id == null ? TEAMLESS : String(r.team_id))
+
+/**
+ * Paket H (2026-12-24): sayfa verisi yenilenince (Yenile, kapsam değişimi) seçili CA / takım / kayıtlar yeni listede
+ * yoksa düşürülür — eski bir seçim, görünmeyen bir kapsamla simülasyon isteği gönderemez. Saf; değişmeyen alan aynı
+ * değeri döner ({@code changed} yalnız bir şey düştüğünde true).
+ */
+export function reconcileSimulation({ ca, team, picked }, { cas, teams, rows }) {
+  const caNames = new Set(cas.map((c) => c.name))
+  const nextCa = caNames.has(ca) ? ca : (cas[0]?.name || '')
+  const teamVals = teams.map(teamValue)
+  const nextTeam = teamVals.includes(team) ? team : (teamVals[0] || '')
+  const doms = new Set(rows.map((r) => r.domain))
+  let dropped = 0
+  const nextPicked = new Set()
+  for (const d of picked) { if (doms.has(d)) nextPicked.add(d); else dropped++ }
+  return {
+    ca: nextCa,
+    team: nextTeam,
+    picked: dropped > 0 ? nextPicked : picked,
+    changed: nextCa !== ca || nextTeam !== team || dropped > 0,
+  }
+}
 
 /**
  * "Ne olursa" simülasyonu (2026-12-12, kuantum geçişi paket F2). SALT OKUMA: sunucu (`/api/pqc/simulate`) sayfanın aynı
@@ -38,19 +61,34 @@ export default function PqcSimulateCard({ data, scope, lang }) {
   const rows = useMemo(() => (Array.isArray(data?.top) ? data.top : []), [data])
   const [kind, setKind] = useState(() => (cas.length > 0 ? 'ca' : 'team'))
   const [ca, setCa] = useState(() => cas[0]?.name || '')
-  const [team, setTeam] = useState(() => {
-    const first = teams[0]
-    return first ? (first.team_id == null ? TEAMLESS : String(first.team_id)) : ''
-  })
+  const [team, setTeam] = useState(() => (teams[0] ? teamValue(teams[0]) : ''))
   const [picked, setPicked] = useState(() => new Set())
+  const [seenData, setSeenData] = useState(data)
   const [target, setTarget] = useState('chain')
   const [state, setState] = useState('idle')   // idle | running | ok | failed | unsupported | invalid
   const [result, setResult] = useState(null)
   const [error, setError] = useState(null)
+  const [selGen, setSelGen] = useState(0)
   const seq = useRef(0)
   const ctl = useRef(null)
 
+  // Veri yenilenince seçimler render sırasında uzlaştırılır (efekt değil — hızlı bir tıklamayı geri almaz). Seçim
+  // değiştiyse gösterilen sonuç artık başka bir seçime aittir: temizlenir (etiketsiz eski sonuç kalmaz), süren istek düşer.
+  if (seenData !== data) {
+    setSeenData(data)
+    const next = reconcileSimulation({ ca, team, picked }, { cas, teams, rows })
+    if (next.changed) {
+      if (next.ca !== ca) setCa(next.ca)
+      if (next.team !== team) setTeam(next.team)
+      if (next.picked !== picked) setPicked(next.picked)
+      setResult(null); setState('idle'); setError(null)
+      setSelGen((g) => g + 1)
+    }
+  }
+
   useEffect(() => () => { seq.current++; ctl.current?.abort() }, [])
+  // Uzlaştırma seçimi değiştirdiyse süren simülasyon isteği eski seçime aittir: yanıtı yok sayılır
+  useEffect(() => { if (selGen > 0) { seq.current++; ctl.current?.abort() } }, [selGen])
   // Kapsam (mine / all) değişince eski sonuç başka listeye aittir
   useEffect(() => { seq.current++; ctl.current?.abort(); setResult(null); setState('idle'); setError(null) }, [scope])
 
@@ -116,7 +154,7 @@ export default function PqcSimulateCard({ data, scope, lang }) {
             <NativeSelect data-slot="pqp-sim-team" value={team} onChange={(e) => setTeam(e.target.value)} aria-label={t('pqp.sim.teamLabel')}
               className="h-10 w-full min-w-0 max-w-full">
               {teams.map((r) => {
-                const v = r.team_id == null ? TEAMLESS : String(r.team_id)
+                const v = teamValue(r)
                 const name = r.team_id == null ? t('pqp.teamNone') : (r.team_name || t('pqp.teamUnnamed'))
                 return <NativeSelectOption key={v} value={v}>{`${name} (${fmt(r.total, lang)})`}</NativeSelectOption>
               })}

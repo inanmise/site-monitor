@@ -67,7 +67,7 @@ describe('PqcExtras', () => {
     r3.unmount()
     api.pqc.series.mockResolvedValue({ success: true, data: pqcSeries(1) })
     render(<TrendCard scope="all" lang="en" />)
-    await waitFor(() => expect(document.querySelector('[data-slot="pqp-trend-collecting"]')).toHaveTextContent('2026-12-11'))
+    await waitFor(() => expect(document.querySelector('[data-slot="pqp-trend-collecting"]')).toHaveTextContent('11 Dec 2026'))
     expect(document.querySelector('[data-slot="pqp-trend-delta"]')).toBeNull()
   })
 

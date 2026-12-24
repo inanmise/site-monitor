@@ -1293,12 +1293,14 @@ export const api = {
    */
   // Kuantum geçişi analiz sayfası (paket D, 2026-12-11): kapsam Tüm Sertifikalar tablosuyla aynı (mine | all).
   pqc: {
-    overview: ({ scope = 'mine', fresh = false } = {}) => {
+    // Paket H (2026-12-24): hata gövdesi HTTP durumunu taşır (403 / eski pod 404 / 405 ayrılır), açık zaman aşımı,
+    // isteğe bağlı `signal` (sayfa eski isteği iptal eder).
+    overview: ({ scope = 'mine', fresh = false } = {}, opts = {}) => {
       const q = new URLSearchParams()
       if (scope === 'all') q.set('scope', 'all')
       if (fresh) q.set('fresh', '1')
       const s = q.toString()
-      return request(s ? `/pqc/overview?${s}` : '/pqc/overview')
+      return request(s ? `/pqc/overview?${s}` : '/pqc/overview', { withStatus: true, timeoutMs: 45000, ...opts })
     },
     // CBOM (paket F3): CycloneDX 1.6 JSON indirme; eski pod 404 / 405
     cbom: ({ scope = 'mine' } = {}) => downloadPqcCbom(scope),
@@ -1309,6 +1311,12 @@ export const api = {
       if (scope === 'all') q.set('scope', 'all')
       if (team != null && team !== '') q.set('team', String(team))
       return request(`/pqc/series?${q.toString()}`, { withStatus: true, ...opts })
+    },
+    // Takım hazırlık puanı eğilimi (paket H): days 30 | 90; ilk 8 takım (özetin sırası). Eski pod 404 / 405 döner.
+    teamScores: ({ scope = 'mine', days = 30 } = {}, opts = {}) => {
+      const q = new URLSearchParams({ days: String(days) })
+      if (scope === 'all') q.set('scope', 'all')
+      return request(`/pqc/team-scores?${q.toString()}`, { withStatus: true, timeoutMs: 30000, ...opts })
     },
     // "Ne olursa" simülasyonu (paket F2): SALT OKUMA. Tam bir seçici (ca | team | domains). Eski pod 404 / 405 döner.
     simulate: ({ scope = 'mine', target = 'chain', ca, team, domains } = {}, opts = {}) => {

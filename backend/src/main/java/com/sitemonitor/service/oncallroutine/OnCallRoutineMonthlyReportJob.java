@@ -224,38 +224,54 @@ public class OnCallRoutineMonthlyReportJob {
         String m = month.toString();
         int unknown = settleStale(now);
         int sent = 0, skipped = 0, failed = 0;
-        List<Long> enabled;
-        try {
-            enabled = reports.monthlyEnabledTeams(OnCallRoutineReportCodes.MONTHLY_MAX_TEAMS);
-        } catch (RuntimeException e) {
-            log.warn("Nöbet rutini aylık raporu: ayarlar okunamadı: {}", e.toString());
-            return new Result(m, 0, 0, 0, unknown);
-        }
-        if (enabled.isEmpty()) return new Result(m, 0, 0, 0, unknown);
-        Map<Long, MonthlyRow> existing = reports.monthlyRows(enabled, m);
         boolean muted = maintenance != null && maintenance.notificationsMuted();
         boolean last = lastChance(LocalDateTime.ofInstant(now, TZ));
-        Map<Long, MonthlyRow> retry = retryable(enabled, m, now);
-        RecipientContext rc = new RecipientContext(enabled);
-        for (Long teamId : enabled) {
+        // Kimlik anahtarı sayfaları (inceleme #11): ilk 500 takımın ötesi sessizce hiç işlenmiyordu. Sayfa sınırı tükenirse
+        // (gerçekçi değil) bir WARN; kalanlar telafi turlarında aynı sırayla sürer (satırı yazılanlar atlanır).
+        Long after = null;
+        for (int page = 0; ; page++) {
             if (stop.getAsBoolean()) break;
-            MonthlyRow prior = existing.get(teamId);
-            if (prior != null && !retry.containsKey(teamId)) continue;
-            try {
-                String st = one(teamId, month, now, muted, last, rc, prior);
-                switch (st) {
-                    case "SENT" -> sent++;
-                    case "SKIPPED" -> skipped++;
-                    case "FAILED" -> failed++;
-                    default -> { }
-                }
-            } catch (RuntimeException e) {
-                failed++;
-                log.warn("Nöbet rutini aylık raporu: takım {} işlenemedi: {}", teamId, e.toString());
+            if (page >= MONTHLY_MAX_PAGES) {
+                log.warn("Nöbet rutini aylık raporu: {} sayfa ({} takım) sınırına ulaşıldı — kalan takımlar sonraki telafi "
+                        + "turunda işlenir", MONTHLY_MAX_PAGES, MONTHLY_MAX_PAGES * OnCallRoutineReportCodes.MONTHLY_MAX_TEAMS);
+                break;
             }
+            List<Long> enabled;
+            try {
+                enabled = reports.monthlyEnabledTeams(after, OnCallRoutineReportCodes.MONTHLY_MAX_TEAMS);
+            } catch (RuntimeException e) {
+                log.warn("Nöbet rutini aylık raporu: ayarlar okunamadı: {}", e.toString());
+                break;
+            }
+            if (enabled.isEmpty()) break;
+            Map<Long, MonthlyRow> existing = reports.monthlyRows(enabled, m);
+            Map<Long, MonthlyRow> retry = retryable(enabled, m, now);
+            RecipientContext rc = new RecipientContext(enabled);
+            for (Long teamId : enabled) {
+                if (stop.getAsBoolean()) break;
+                MonthlyRow prior = existing.get(teamId);
+                if (prior != null && !retry.containsKey(teamId)) continue;
+                try {
+                    String st = one(teamId, month, now, muted, last, rc, prior);
+                    switch (st) {
+                        case "SENT" -> sent++;
+                        case "SKIPPED" -> skipped++;
+                        case "FAILED" -> failed++;
+                        default -> { }
+                    }
+                } catch (RuntimeException e) {
+                    failed++;
+                    log.warn("Nöbet rutini aylık raporu: takım {} işlenemedi: {}", teamId, e.toString());
+                }
+            }
+            if (enabled.size() < OnCallRoutineReportCodes.MONTHLY_MAX_TEAMS) break;
+            after = enabled.get(enabled.size() - 1);
         }
         return new Result(m, sent, skipped, failed, unknown);
     }
+
+    /** Bir turda okunan en çok sayfa ({@code MONTHLY_MAX_TEAMS} takımlık). */
+    static final int MONTHLY_MAX_PAGES = 20;
 
     /** Bu ayın yeniden denenebilir FAILED satırları (takım → satır); okunamazsa boş (yeniden deneme bu tur yok). */
     Map<Long, MonthlyRow> retryable(List<Long> enabled, String month, Instant now) {
@@ -283,7 +299,8 @@ public class OnCallRoutineMonthlyReportJob {
             String before = OnCallRoutineStore.ts(now.minus(OnCallRoutineReportCodes.MONTHLY_STALE_SENDING));
             String at = OnCallRoutineStore.ts(now);
             for (MonthlyRow r : reports.staleMonthly(before, 50)) {
-                String subject = subjectOf(r.teamId(), YearMonth.parse(r.month()));
+                // Sahiplenme anındaki konu (takım adı sonradan değişse de izle eşleşir); eski satırda güncel adla kurulur
+                String subject = r.mailSubject() != null ? r.mailSubject() : subjectOf(r.teamId(), YearMonth.parse(r.month()));
                 NotificationLog prior = priorTrace(subject, r.claimedAt());
                 if (prior != null && prior.getEmailStatus() != null) {
                     String ms = prior.getEmailStatus();
@@ -307,7 +324,7 @@ public class OnCallRoutineMonthlyReportJob {
         if (notificationLogs == null || claimedAt == null) return null;
         try {
             return notificationLogs.findTopByTriggerAndSubjectAndSentAtGreaterThanEqualOrderByIdDesc(
-                    OnCallRoutineReportCodes.TRIGGER_MONTHLY, subject, claimedAt).orElse(null);
+                    OnCallRoutineReportCodes.TRIGGER_MONTHLY, NotificationLog.fit(subject, 255), claimedAt).orElse(null);
         } catch (RuntimeException e) {
             log.debug("Nöbet rutini aylık raporu: iz okunamadı: {}", e.toString());
             return null;
@@ -373,10 +390,10 @@ public class OnCallRoutineMonthlyReportJob {
         }
         Long id;
         if (prior != null) {
-            if (reports.reclaimMonthly(prior.id(), prior.attemptCount(), prior.finishedAt(), at, by) != 1) return "LOST";
+            if (reports.reclaimMonthly(prior.id(), prior.attemptCount(), prior.finishedAt(), at, by, subject) != 1) return "LOST";
             id = prior.id();
         } else {
-            id = reports.claimMonthly(teamId, m, "SENDING", null, at, by);
+            id = reports.claimMonthly(teamId, m, "SENDING", null, at, by, subject);
         }
         if (id == null) return "LOST";
         String mailStatus = null;
@@ -409,15 +426,19 @@ public class OnCallRoutineMonthlyReportJob {
         } catch (Exception e) {
             String trace = "FAILED: aylık rapor hazırlanamadı (" + e.getClass().getSimpleName() + ")";
             if (mailStatus == null) saveLog(teamName, rcpt.emails(), subject, trace, null);
+            // Posta servise teslim edildiyse (mailStatus var) satır postanın GERÇEK sonucunu alır — iz / sonuç yazımı
+            // başarısız olduysa bile gönderilmiş posta "UNKNOWN" sayılmaz (2026-12-24 inceleme #13). Yazım yine düşerse satır
+            // SENDING kalır → 30 dk sonra izden (varsa) ya da UNKNOWN olarak kapanır; yeniden gönderilmez.
+            String status = mailStatus == null ? "FAILED" : statusOf(mailStatus);
+            String reason = mailStatus == null ? "ERROR" : reasonOf(status, mailStatus);
             try {
-                reports.finishMonthly(id, at, mailStatus == null ? "FAILED" : "UNKNOWN", mailStatus == null ? "ERROR" : "INTERRUPTED",
-                        rcpt.source(), String.join(", ", rcpt.emails()), mailStatus == null ? trace : mailStatus, onTime,
-                        OnCallRoutineStore.ts(clock.instant()));
+                reports.finishMonthly(id, at, status, reason, rcpt.source(), String.join(", ", rcpt.emails()),
+                        mailStatus == null ? trace : mailStatus, onTime, OnCallRoutineStore.ts(clock.instant()));
             } catch (RuntimeException ignored) {
-                // satır SENDING kalır → 30 dk sonra UNKNOWN (yeniden gönderilmez)
+                // satır SENDING kalır → 30 dk sonra izden ya da UNKNOWN (yeniden gönderilmez)
             }
             log.warn("Nöbet rutini aylık raporu: takım {} gönderilemedi: {}", teamName, e.toString());
-            return "FAILED";
+            return mailStatus == null ? "FAILED" : status;
         }
     }
 

@@ -119,6 +119,55 @@ class OnCallRoutinePostgresTest {
     }
 
     @Test
+    @DisplayName("kilit beklemesi sınırlı (inceleme 2026-12-24): FOR UPDATE tutan oturum bırakmazsa gün kilidi ~10 sn sonra "
+            + "kilit hatası (CannotAcquireLockException → 503 LOCK_CONFLICT) verir — çevrilmemiş 500 değil")
+    void dayLockTimeoutIsLockConflict() throws Exception {
+        store().ensureDay(team, "2026-11-26", "2026-11-23", "2026-11-23", null, null, "NONE", Instant.now());
+        org.springframework.transaction.support.TransactionTemplate tx =
+                PostgresIt.app().bean(org.springframework.transaction.support.TransactionTemplate.class);
+        try (Connection a = PostgresIt.app().newSession()) {
+            a.setAutoCommit(false);
+            try (PreparedStatement ps = a.prepareStatement(
+                    "SELECT id FROM oncall_routine_days WHERE team_id = ? AND routine_day = '2026-11-26' FOR UPDATE")) {
+                ps.setLong(1, team);
+                ps.executeQuery().close();
+            }
+            long t0 = System.nanoTime();
+            Throwable thrown = org.assertj.core.api.Assertions.catchThrowable(() ->
+                    tx.execute(st -> store().lockDay(team, "2026-11-26")));
+            long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0);
+            a.rollback();
+            assertThat(thrown).as("çevrilmiş kilit hatası").isInstanceOf(org.springframework.dao.CannotAcquireLockException.class)
+                    .isInstanceOf(org.springframework.dao.PessimisticLockingFailureException.class);
+            assertThat(ms).as("lock_timeout ile sınırlı bekleme").isBetween(OnCallRoutineStore.LOCK_TIMEOUT_MS - 1_000L,
+                    OnCallRoutineStore.LOCK_TIMEOUT_MS + 4_000L);
+        }
+    }
+
+    @Test
+    @DisplayName("kilit sınırı yalnız kilit ifadesinde (inceleme 2026-12-24): kilitten sonra işlemin lock_timeout değeri önceki "
+            + "değerine döner (varsayılan da, işlemin kendi koyduğu değer de)")
+    void lockTimeoutIsRestoredAfterLock() {
+        store().ensureDay(team, "2026-11-26", "2026-11-23", "2026-11-23", null, null, "NONE", Instant.now());
+        org.springframework.transaction.support.TransactionTemplate tx =
+                PostgresIt.app().bean(org.springframework.transaction.support.TransactionTemplate.class);
+        String[] plain = tx.execute(st -> {
+            String before = jdbc().queryForObject("SELECT current_setting('lock_timeout')", String.class);
+            store().lockDay(team, "2026-11-26");
+            store().lockTeamState(team);
+            String after = jdbc().queryForObject("SELECT current_setting('lock_timeout')", String.class);
+            return new String[] {before, after};
+        });
+        assertThat(plain[1]).isEqualTo(plain[0]);
+        String custom = tx.execute(st -> {
+            jdbc().execute("SET LOCAL lock_timeout = '3s'");
+            store().lockDay(team, "2026-11-26");
+            return jdbc().queryForObject("SELECT current_setting('lock_timeout')", String.class);
+        });
+        assertThat(custom).isEqualTo("3s");
+    }
+
+    @Test
     @DisplayName("istatistik / gün / dönem sorguları dizin kullanır (enable_seqscan kapalıyken bile tablo taraması yok)")
     void queriesUseIndexes() throws Exception {
         // Gerçekçi hacim: boş tabloda planlayıcı hangi dizini seçerse seçsin ucuzdur (team_id öncüllü benzersiz dizin + süzgeç

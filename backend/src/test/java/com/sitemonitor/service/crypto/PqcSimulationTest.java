@@ -44,6 +44,24 @@ class PqcSimulationTest {
     }
 
     @Test
+    @DisplayName("büyük ClientHello düşürülen (F4) satırlar da kayıpsız geri kurulur ve simüle edilir; düşürme nedeni simülasyonda kalır")
+    void largeHelloDroppedRows() {
+        int n = 0;
+        for (String chain : CHAINS) for (String kex : KEXES) for (Boolean t13 : TLS) for (String[] leaf : LEAVES) {
+            Integer size = leaf[1] == null ? null : Integer.valueOf(leaf[1]);
+            PqcReadiness.Result orig = PqcReadiness.evaluate(chain, kex, t13, leaf[0], size, false, "failed");
+            PqcSimulation.Inputs in = PqcSimulation.reconstruct(orig.level(), orig.reasons(), false);
+            assertThat(in).isNotNull();
+            assertThat(PqcSimulation.evaluate(in)).as("%s %s %s %s/%s", chain, kex, t13, leaf[0], leaf[1]).isEqualTo(orig);
+            n++;
+        }
+        assertThat(n).isEqualTo(5 * 5 * 3 * 5);
+        // kritik + büyük hello düşürülüyor: zincir düzelince RISK kalır (yol sorunu sürer), eskiden simüle edilmiyordu
+        assertThat(sim("CRITICAL", List.of("CHROME_P256_CA", "LARGE_HELLO_DROPPED"), false, "chain")).isEqualTo("RISK");
+        assertThat(sim("CRITICAL", List.of("CHROME_P256_CA", "LARGE_HELLO_DROPPED"), false, "chain_pq")).isEqualTo("RISK");
+    }
+
+    @Test
     @DisplayName("hedef zincir: yalnız etkilenen zincir temizlenir; anahtar değişimi / TLS / yaprak aynen; bilinmeyen zincir bilinmeyen kalır")
     void transformChain() {
         // kritik + PQ var + yaprak RSA → hazır
@@ -136,6 +154,57 @@ class PqcSimulationTest {
         c.setPqcInputs(new CertificateDto.PqcInputs("AFFECTED", List.of("CN=List Ca"), "INTERMEDIATE", true, "X25519MLKEM768"));
         assertThat(PqcSimulation.matches(c, new PqcSimulation.Selector("ca", "CN=List Ca", null, null))).isTrue();
         assertThat(PqcSimulation.matches(c, new PqcSimulation.Selector("ca", "CN=Other", null, null))).isFalse();
+    }
+
+    /** reasonImpact satırı: [reason, affected, improved, resolved, from_critical]. */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Integer> impactOf(Map<String, Object> out, String reason) {
+        for (Map<String, Object> m : (List<Map<String, Object>>) out.get("items")) {
+            if (reason.equals(m.get("reason"))) {
+                return Map.of("affected", (Integer) m.get("affected"), "improved", (Integer) m.get("improved"),
+                        "resolved", (Integer) m.get("resolved"), "from_critical", (Integer) m.get("from_critical"));
+            }
+        }
+        throw new AssertionError("yok: " + reason);
+    }
+
+    @Test
+    @DisplayName("neden etkisi (paket H): yalnız o neden giderilseydi iyileşen kritik / riskli sayısı — doğruluk tablosu")
+    void reasonImpactTruthTable() {
+        List<CertificateDto> rows = new ArrayList<>();
+        rows.add(row("a", "CRITICAL", List.of("CHROME_P256_CA"), 1L, null));                      // zincir → HAZIR
+        rows.add(row("b", "CRITICAL", List.of("CHROME_P256_CA", "NO_TLS13"), 1L, null));          // zincir → RISK; tls → KRİTİK kalır
+        rows.add(row("c", "RISK", List.of("NO_PQ_KEX"), 1L, null));                               // kex → HAZIR
+        rows.add(row("d", "RISK", List.of("NO_PQ_KEX", "LEAF_P256"), 1L, null));                  // kex → KISMİ; yaprak → RISK kalır
+        rows.add(row("e", "RISK", List.of("LARGE_HELLO_DROPPED"), 1L, null));                     // yol → HAZIR
+        rows.add(row("f", "RISK", List.of("NO_TLS13", "CHAIN_UNKNOWN"), 1L, null));               // tls → BİLİNMEYEN (iyileşme değil)
+        rows.add(row("g", "CRITICAL", List.of(), 1L, null));                                      // geri kurulamaz → unsimulated
+        CertificateDto up = row("h", "CRITICAL", List.of("CHROME_P256_CA"), 1L, null);
+        up.setVia("upload");                                                                      // yüklenen: zincir → UYGULANMAZ = sorunsuz
+        rows.add(up);
+        rows.add(row("i", "READY", List.of(), 1L, null));                                         // sayılmaz
+        rows.add(row("j", "PARTIAL", List.of("LEAF_P256"), 1L, null));                            // sayılmaz (yalnız kritik / riskli)
+        rows.add(null);
+        Map<String, Object> out = PqcSimulation.reasonImpact(rows);
+        assertThat(out.get("considered")).isEqualTo(8);
+        assertThat(out.get("unsimulated")).isEqualTo(1);
+        assertThat(impactOf(out, "CHROME_P256_CA")).isEqualTo(Map.of("affected", 3, "improved", 3, "resolved", 2, "from_critical", 3));
+        assertThat(impactOf(out, "NO_TLS13")).isEqualTo(Map.of("affected", 2, "improved", 0, "resolved", 0, "from_critical", 0));
+        assertThat(impactOf(out, "NO_PQ_KEX")).isEqualTo(Map.of("affected", 2, "improved", 2, "resolved", 1, "from_critical", 0));
+        assertThat(impactOf(out, "LEAF_P256")).isEqualTo(Map.of("affected", 1, "improved", 0, "resolved", 0, "from_critical", 0));
+        assertThat(impactOf(out, "LARGE_HELLO_DROPPED")).isEqualTo(Map.of("affected", 1, "improved", 1, "resolved", 1, "from_critical", 0));
+        // sıralama: iyileşen ↓, eşitlikte neden sırası; giderilemeyen nedenler (ölçüm / bilgi) listede yok
+        @SuppressWarnings("unchecked") List<Map<String, Object>> items = (List<Map<String, Object>>) out.get("items");
+        assertThat(items).extracting(m -> m.get("reason")).containsExactly("CHROME_P256_CA", "NO_PQ_KEX",
+                "LARGE_HELLO_DROPPED", "NO_TLS13", "LEAF_P256");
+        assertThat(PqcSimulation.reasonImpact(null).get("considered")).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("neden etkisi: TLS 1.3 eksikliği giderilince (hibrit grupla) riskli satır hazıra geçer")
+    void reasonImpactTls13Fix() {
+        Map<String, Object> out = PqcSimulation.reasonImpact(List.of(row("a", "RISK", List.of("NO_TLS13"), 1L, null)));
+        assertThat(impactOf(out, "NO_TLS13")).isEqualTo(Map.of("affected", 1, "improved", 1, "resolved", 1, "from_critical", 0));
     }
 
     private static String sim(String level, List<String> reasons, boolean manual, String target) {

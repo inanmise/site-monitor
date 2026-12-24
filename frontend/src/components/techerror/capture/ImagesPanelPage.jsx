@@ -177,8 +177,8 @@ export default function ImagesPanelPage({ reportId }) {
         </div>
       </header>
       <main className="flex flex-col gap-4 p-4" data-slot="te-panel-body">
-        {/* Paylaşım açıkken kaydırırken de görünür: hangi yüzey paylaşılıyor, tek dokunuşla Durdur */}
-        <CaptureSessionChip className="sticky top-2 z-10 bg-background shadow-sm" />
+        {/* Paylaşım açıkken kaydırırken de görünür: açık paylaşımlar, etkin olan, Kullan / Durdur, Ekran ekle */}
+        <CaptureSessionChip inPanel className="top-2" />
         <CaptureStopNotice />
         {state.error && (
           <AlertBanner tone="danger" title={t('te.reloadFailed')}

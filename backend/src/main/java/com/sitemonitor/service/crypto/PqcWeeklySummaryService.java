@@ -385,7 +385,7 @@ public class PqcWeeklySummaryService {
     }
 
     private static String caOf(CertificateDto d) {
-        List<String> subj = d.getChromeP256CaSubjects();
+        List<String> subj = d.pqcCaSubjectsValue();
         if (subj != null && !subj.isEmpty() && subj.get(0) != null) return subj.get(0);
         return d.getIssuer();
     }

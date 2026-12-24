@@ -4,7 +4,7 @@ import path from 'node:path'
 import {
   VENDOR_STATUSES, VENDOR_FIELDS, VENDOR_LIMITS, VENDOR_FILTERS, CHROME_RULE_DAY, LETTER_REASONS, MAILTO_MAX,
   statusTone, isOverdue, vendorCounts, filterVendors, vendorForm, vendorSaveBody, vendorFieldProblems, emailOf,
-  mailtoHref, vendorLetter,
+  mailtoHref, vendorLetter, tileCounts,
 } from '../components/pqc/vendors/pqcVendorModel.js'
 
 /**
@@ -81,6 +81,15 @@ describe('durum, sayım, süzgeç', () => {
     expect(c.unknown).toBe(1)
     expect(c.active).toBe(1)
     expect(c.by_status).toEqual({ NOT_CONTACTED: 1, CONTACTED: 1, RESPONDED: 0, PLANNED: 0, DONE: 1, NO_RESPONSE: 0 })
+  })
+
+  it('kutucuk sayısı: sunucu sayımı tümünü sayar; yoksa ve liste kesikse yüklenen satır sayımı alt sınırdır (en az)', () => {
+    const rows = [item(), item({ inventory_id: 2, request: req() })]
+    const server = { total: 1500, by_status: { NOT_CONTACTED: 1400, CONTACTED: 100 }, overdue: 3, resolved: 2, active: 1490, unknown: 8 }
+    expect(tileCounts({ truncated: true, counts: server }, rows, TODAY)).toMatchObject({ total: 1500 })
+    expect(tileCounts({ truncated: true, counts: server }, rows, TODAY).atLeast).toBeUndefined()
+    expect(tileCounts({ truncated: true }, rows, TODAY)).toMatchObject({ total: 2, atLeast: true })
+    expect(tileCounts({ truncated: false }, rows, TODAY).atLeast).toBeUndefined()
   })
 
   it('süzgeç + Türkçe katlamalı arama (alan adı, takım, tedarikçi, iletişim)', () => {
