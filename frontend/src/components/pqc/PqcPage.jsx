@@ -28,6 +28,8 @@ import PqcPlanBlock from './PqcPlanBlock.jsx'
 import PqcSimulateCard from './PqcSimulateCard.jsx'
 import { ActionSortSwitch, HndlSummary, PriorityBadges, TeamRanking } from './PqcPriorityParts.jsx'
 import PqcWeeklyButton from './weekly/PqcWeeklyButton.jsx'
+import LevelChangesCard from './levelChanges/LevelChangesCard.jsx'
+import { LC_DOMAIN_KEY } from './levelChanges/levelChangesModel.js'
 import {
   PaceCard, PriorityBubbleCard, ReasonImpactCard, TeamHeatmap, TeamScoreTrendCard, TileSpark, useSeriesRead,
 } from './charts/PqcCharts.jsx'
@@ -60,6 +62,13 @@ export default function PqcPage({ writeTeams = null, canPlanRow = null }) {
   const [view, setView] = useState(() => normalizeView(readUrlParam('pqp_view')))
   const [prefill, setPrefill] = useState(null)
   useUrlQuerySync({ pqp_view: view === 'overview' ? null : view }, { debounceMs: 0 })
+  // Sertifika penceresinin "Geçmişi gör" bağlantısı sekme açıkken gelirse (`sm:tab-params`) seviye değişiklikleri kartı
+  // analiz görünümündedir: başka görünümdeyken analize dönülür; kart süzgeci adresten okur (2026-12-24)
+  useEffect(() => {
+    const on = (e) => { if (typeof e?.detail?.[LC_DOMAIN_KEY] === 'string') setView('overview') }
+    window.addEventListener('sm:tab-params', on)
+    return () => window.removeEventListener('sm:tab-params', on)
+  }, [])
   const switcher = (
     <div className="mb-4 flex min-w-0" data-slot="pqp-view-switch">
       <SegmentedControl value={view} onChange={(v) => setView(normalizeView(v))} ariaLabel={t('pqb.view.label')}
@@ -359,6 +368,8 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
           <MemoSimulateCard data={data} scope={shownScope} lang={lang} />
         </>
       )}
+      {/* Seviye değişiklikleri geçmişi (2026-12-24): sertifika sayısı 0 olan kapsamda da geçmiş kalabilir */}
+      <LevelChangesCard scope={shownScope} lang={lang} />
       {planRow && (
         <Suspense fallback={null}>
           <RenewalPlanModal row={planRow} onClose={() => setPlanRow(null)}

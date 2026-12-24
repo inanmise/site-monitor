@@ -950,6 +950,26 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
     }
 
     /**
+     * Takım bildiriminin push hedef kitlesi — GÖNDERMEDEN (2026-12-24, kuantum geçişi e-posta yedeği): takım bildiriminin
+     * kullandığı AYNI çözüm (rol grupları, opt-out, seviye, susturma, aile süzgeci; kişisel sessiz saat alıcı sayılır) ve
+     * atlanmayan hesapların kullanıcı adları. Kanal genel anahtarı ({@code enabled()}) bakılmaz: "push'u alan ya da alacak"
+     * kişiler sorulur. Takım yok / rol grubu kapalı → boş liste.
+     */
+    public List<String> teamNoticeAudience(Long teamId, String alertLevel, String monitorType) {
+        if (teamId == null) return List.of();
+        List<String> out = new ArrayList<>();
+        for (UserPushRecipientResolver.Recipient r : UserPushRecipientResolver.withFamilies(
+                resolver.resolve(teamId, alertLevel), noticeFamilies(monitorType))) {
+            String skip = r.skipReason();
+            if ((skip == null || UserPushRecipientResolver.SKIPPED_USER_QUIET_HOURS.equals(skip))
+                    && r.username() != null && !r.username().isBlank()) {
+                out.add(r.username());
+            }
+        }
+        return out;
+    }
+
+    /**
      * Takım bildirimi — iki dilli metinle (kişinin push diline göre, 2026-10-04). Ayrı ad bilinçli: aynı adlı aşırı yükleme
      * {@code any()} eşleyicili sahte nesnelerde belirsizlik doğururdu.
      */
