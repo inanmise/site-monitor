@@ -201,7 +201,24 @@ public class CertNetworkOutageService {
      */
     public record Snapshot(boolean active, Long eventId, String detectedAt, String resolvedAt,
                            int lastNetworkErrors, int lastTotal, double lastErrorRate,
-                           boolean pendingAlertEmail, boolean pendingResolvedEmail) {
+                           boolean pendingAlertEmail, boolean pendingResolvedEmail, String readError) {
+
+        /** Okuma başarılı (eski 9 bileşenli kurucu korunur — {@code readError} = null). */
+        public Snapshot(boolean active, Long eventId, String detectedAt, String resolvedAt,
+                        int lastNetworkErrors, int lastTotal, double lastErrorRate,
+                        boolean pendingAlertEmail, boolean pendingResolvedEmail) {
+            this(active, eventId, detectedAt, resolvedAt, lastNetworkErrors, lastTotal, lastErrorRate,
+                    pendingAlertEmail, pendingResolvedEmail, null);
+        }
+
+        /**
+         * Okuma düştü (2026-12-24): son bilinen durum (yoksa "kesinti yok") gösterilir ama {@code readError} = istisna
+         * sınıf adı — okuyucu (Sistem Sağlığı) bayat / bilinmeyen durumu "temiz" diye yeşile boyamaz.
+         */
+        public Snapshot withReadError(String error) {
+            return new Snapshot(active, eventId, detectedAt, resolvedAt, lastNetworkErrors, lastTotal, lastErrorRate,
+                    pendingAlertEmail, pendingResolvedEmail, error);
+        }
     }
 
     public static final Snapshot NONE = new Snapshot(false, null, null, null, 0, 0, 0.0, false, false);
@@ -223,7 +240,7 @@ public class CertNetworkOutageService {
             // Okunamadı: son bilinen durum (yoksa "kesinti yok") — ezberlenmez, sonraki çağrı yeniden dener.
             log.debug("Ağ kesintisi durumu okunamadı: {}", e.getMessage());
             Snapshot known = lastKnown;
-            return known != null ? known : NONE;
+            return (known != null ? known : NONE).withReadError(e.getClass().getSimpleName());
         }
     }
 

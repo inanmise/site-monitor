@@ -524,13 +524,24 @@ public class WatchdogService {
 
     // ── Okuma ─────────────────────────────────────────────────────────────────────────────────
 
-    /** Kayıtlı (ya da DB çökükken bellekteki) durumlar, katalog sırasıyla. */
+    /**
+     * Kayıtlı (ya da DB çökükken bellekteki) durumlar, katalog sırasıyla. Bellek durumu yalnız kayıtlı satırdan DAHA YENİ
+     * değerlendirildiyse kullanılır (2026-12-24): eskiden bellek her zaman kazanıyordu — kesinti sırasında yerel kalan eski
+     * bir "sorun" durumu, başka pod'un sonradan yazdığı sağlıklı satırı ekranda ve açık uçta gölgeliyordu. DB okunamazsa
+     * yalnız bellek.
+     */
     List<WatchdogState> currentStates() {
-        Map<String, WatchdogState> byKey = new HashMap<>(memory);
+        Map<String, WatchdogState> byKey = new HashMap<>();
         try {
-            for (WatchdogState s : repo.findAll()) byKey.putIfAbsent(s.getCheckKey(), s);
+            for (WatchdogState s : repo.findAll()) byKey.put(s.getCheckKey(), s);
         } catch (Exception e) {
             log.debug("watchdog durumu okunamadı: {}", e.toString());
+        }
+        for (Map.Entry<String, WatchdogState> m : memory.entrySet()) {
+            WatchdogState stored = byKey.get(m.getKey());
+            if (stored == null || newer(m.getValue().getEvaluatedAt(), stored.getEvaluatedAt())) {
+                byKey.put(m.getKey(), m.getValue());
+            }
         }
         List<WatchdogState> out = new ArrayList<>();
         for (WatchdogCheck c : WatchdogCheck.values()) {

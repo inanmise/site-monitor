@@ -63,6 +63,7 @@ class UserActivityServiceEnrichmentTest {
     void setUp() {
         service = new UserActivityService(auditLogRepo, userRepo, teamRepo, userService, pageUsage, jdbc, appSettings);
         UserActivityRows.mirrorFindAll(userRepo);   // 2026-11-17 perf: servis dar satırı okur, fikstür aynı
+        AuditLoginStubs.mirrorLoginWindow(auditLogRepo);   // 2026-12-24 perf: kişiye süzülmüş / gruplanmış sorgular, fikstür aynı
         when(appSettings.getInt(eq("site.monitor.ui.inactivity-minutes"), anyInt())).thenReturn(30);
         when(teamRepo.findAll()).thenReturn(List.of(team(5L, "Takım A"), team(9L, "Takım B")));
         when(userRepo.findAllWithActiveSession()).thenReturn(List.of());

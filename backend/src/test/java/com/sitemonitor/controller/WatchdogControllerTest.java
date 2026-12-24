@@ -35,6 +35,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class WatchdogControllerTest {
 
     @Autowired MockMvc mvc;
+    @Autowired WatchdogController controller;
+    final java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong(1_800_000_000_000L);
+
+    @org.junit.jupiter.api.BeforeEach
+    void resetPublicMemo() {
+        controller.nowMs = clock::get;
+        controller.dropPublicMemo();
+    }
     @MockitoBean WatchdogService watchdog;
     @MockitoBean PermissionService permissionService;
     @MockitoBean AuditService auditService;
@@ -61,7 +69,36 @@ class WatchdogControllerTest {
                 .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
                 .andExpect(jsonPath("$.status").value("UP"));
         when(watchdog.publicStatus(any())).thenReturn(Map.of("status", "DOWN"));
+        clock.addAndGet(WatchdogController.PUBLIC_MEMO_MS);
         mvc.perform(get("/api/public/health/watchdog")).andExpect(status().isServiceUnavailable());
+    }
+
+    @Test
+    @DisplayName("2026-12-24: dış uç 5 sn bellekte — sık çağrı durum tablosunu her seferinde okumaz; elle değerlendirme belleği düşürür")
+    void publicEndpointIsMemoised() throws Exception {
+        when(watchdog.publicStatus(any())).thenReturn(Map.of("status", "UP"));
+        for (int i = 0; i < 5; i++) {
+            mvc.perform(get("/api/public/health/watchdog")).andExpect(status().isOk());
+            clock.addAndGet(500);
+        }
+        verify(watchdog, org.mockito.Mockito.times(1)).publicStatus(any());
+        when(watchdog.publicStatus(any())).thenReturn(Map.of("status", "DOWN"));
+        mvc.perform(get("/api/public/health/watchdog")).andExpect(status().isOk());   // hâlâ bellekte
+        clock.addAndGet(WatchdogController.PUBLIC_MEMO_MS);
+        mvc.perform(get("/api/public/health/watchdog")).andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")));
+        verify(watchdog, org.mockito.Mockito.times(2)).publicStatus(any());
+
+        // Elle değerlendirme → bir sonraki çağrı tabloyu yeniden okur
+        when(watchdog.publicStatus(any())).thenReturn(Map.of("status", "UP"));
+        when(watchdog.enabled()).thenReturn(true);
+        when(watchdog.evaluateManually(any())).thenReturn(java.util.Optional.of(
+                new WatchdogService.Round(6, 0, 0, 0, "NONE", false)));
+        when(watchdog.adminStatus(any())).thenReturn(Map.of("status", "UP"));
+        mvc.perform(post("/api/admin/system/watchdog/evaluate").session(session("admin", "ADMIN", true)))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/public/health/watchdog")).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("UP"));
+        verify(watchdog, org.mockito.Mockito.times(3)).publicStatus(any());
     }
 
     @Test

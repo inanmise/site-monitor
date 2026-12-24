@@ -591,18 +591,8 @@ class SystemControllerTest {
     // Bu dort uc `HttpSession` parametresini ALIYOR ama hic kullanmiyordu: AuthInterceptor
     // yalniz kimlik dogruluyor ve `/api/admin/**` onekinin rol kapisi yok, yani izin
     // matrisinden `system_health.read` geri alinsa bile ucler veri dondurmeye devam ediyordu.
-    // En agiri `smtp-logs`: 365 gune kadar HER takimin alici e-postasi, konusu ve alarm
-    // govdesi. Asagidaki dortlu, kapinin varligini uctan uca pinler — kapi silinirse kirmizi.
-
-    @Test
-    @DisplayName("GET /smtp-logs: system_health.read reddedilirse 403 (izin kapisi)")
-    void smtpLogs_permissionDenied_returns403() throws Exception {
-        denySystemHealthRead();
-        mvc.perform(get("/api/admin/system/smtp-logs?days=365").session(userSession()))
-                .andExpect(status().isForbidden());
-        // Kapi ACTUALLY calisti mi: reddedilen istek servise HIC ulasmamali.
-        verify(extendedHealthService, never()).getSmtpFailures(anyInt());
-    }
+    // Asagidakiler kapinin varligini uctan uca pinler — kapi silinirse kirmizi. (Eski `smtp-logs` ucu
+    // 2026-12-24'te kaldirildi; bkz. smtpLogs_removed_returns404.)
 
     @Test
     @DisplayName("GET /db-stats: system_health.read reddedilirse 403 (izin kapisi)")
@@ -933,10 +923,9 @@ class SystemControllerTest {
                 .require(any(jakarta.servlet.http.HttpSession.class), eq("system_health.read"), eq("view"));
     }
 
-    // ── smtp-logs: yalniz GLOBAL gorucu (A3, 2026-09-28) ───────────────────────
-    // Uc takim suzgecsiz TUM posta gunlugunu donduruyordu (her takimin alici adresi + alarm govdesi);
-    // arayuz artik /api/admin/smtp-log/* (satir bazinda takim kapsami) kullaniyor. system_health.read
-    // USER/TEAM_ADMIN varsayilaninda oldugu icin izin kapisi tek basina SIZINTIYI durdurmuyordu.
+    // ── smtp-logs: KALDIRILDI (2026-12-24) ─────────────────────────────────────
+    // Uc takim suzgecsiz TUM posta gunlugunu tam govdeleriyle ve sinirsiz donduruyordu (A3'te global goruculere
+    // daraltilmisti); arayuz /api/admin/smtp-log/* (satir bazinda takim kapsami, sayfali) kullaniyor.
 
     private MockHttpSession teamAdminSession() {
         MockHttpSession s = new MockHttpSession();
@@ -960,25 +949,26 @@ class SystemControllerTest {
     }
 
     @Test
-    @DisplayName("A3 smtp-logs: USER / TEAM_ADMIN / kapsamli mudur izinle bile 403 — servis HIC cagrilmaz")
-    void smtpLogs_nonGlobal_returns403() throws Exception {
-        for (MockHttpSession s : List.of(userSession(), teamAdminSession(), scopedAdminSession())) {
-            mvc.perform(get("/api/admin/system/smtp-logs").session(s))
-                    .andExpect(status().isForbidden());
+    @DisplayName("smtp-logs kaldirildi: global admin / AUDIT dahil hicbir oturumda veri donmez (404)")
+    void smtpLogs_removed_returns404() throws Exception {
+        for (MockHttpSession s : List.of(adminSession(), auditSession(), userSession(), teamAdminSession(), scopedAdminSession())) {
+            mvc.perform(get("/api/admin/system/smtp-logs?days=365").session(s))
+                    .andExpect(status().isNotFound());
         }
-        verify(extendedHealthService, never()).getSmtpFailures(anyInt());
     }
 
     @Test
-    @DisplayName("A3 smtp-logs: global admin ve AUDIT (global gorucu) 200 — gun tavani korunur")
-    void smtpLogs_globalViewer_returns200() throws Exception {
-        when(extendedHealthService.getSmtpFailures(anyInt())).thenReturn(java.util.List.of());
-        for (MockHttpSession s : List.of(adminSession(), auditSession())) {
-            mvc.perform(get("/api/admin/system/smtp-logs?days=999").session(s))
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.days").value(365));
-        }
-        verify(extendedHealthService, org.mockito.Mockito.times(2)).getSmtpFailures(365);
+    @DisplayName("GET /db-stats: PostgreSQL'e ozgu sorgu duserse 500 degil 200 + data null + error (sinif adi, ham metin yok)")
+    void dbStats_queryFails_returnsErrorPart() throws Exception {
+        when(extendedHealthService.getTableStats()).thenThrow(
+                new org.springframework.jdbc.BadSqlGrammarException("stats", "SELECT ... pg_stat_user_tables",
+                        new java.sql.SQLException("Table \"PG_STAT_USER_TABLES\" not found")));
+        mvc.perform(get("/api/admin/system/db-stats").session(adminSession()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data").doesNotExist())
+                .andExpect(jsonPath("$.error").value("BadSqlGrammarException"))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("pg_stat_user_tables"))));
     }
 
     /** `system_health.read` reddi: PermissionService.require SecurityException atar → 403. */

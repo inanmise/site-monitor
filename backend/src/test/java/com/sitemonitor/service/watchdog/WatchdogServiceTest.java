@@ -439,4 +439,42 @@ class WatchdogServiceTest {
         mem.setNotifiedKind("ALERT_FAILED");
         assertThat(WatchdogService.announcedProblem(mem)).isFalse();
     }
+
+    @Test
+    @DisplayName("2026-12-24: okumada bellek durumu yalnız kayıtlı satırdan daha yeniyse kazanır; DB okunamazsa yalnız bellek")
+    @SuppressWarnings("unchecked")
+    void currentStatesNewerEvaluationWins() {
+        Map<String, WatchdogState> memory =
+                (Map<String, WatchdogState>) org.springframework.test.util.ReflectionTestUtils.getField(svc, "memory");
+        WatchdogState oldLocal = new WatchdogState();
+        oldLocal.setCheckKey(WatchdogCheck.DATABASE.key());
+        oldLocal.setStatus("PROBLEM");
+        oldLocal.setEvaluatedAt("2026-10-11T12:00:00");
+        memory.put(oldLocal.getCheckKey(), oldLocal);
+        WatchdogState storedNewer = new WatchdogState();
+        storedNewer.setCheckKey(WatchdogCheck.DATABASE.key());
+        storedNewer.setStatus("OK");
+        storedNewer.setEvaluatedAt("2026-10-11T12:05:00");
+        table.put(storedNewer.getCheckKey(), storedNewer);
+        WatchdogState localOnly = new WatchdogState();
+        localOnly.setCheckKey(WatchdogCheck.CERT_SWEEP.key());
+        localOnly.setStatus("PROBLEM");
+        localOnly.setEvaluatedAt("2026-10-11T12:01:00");
+        memory.put(localOnly.getCheckKey(), localOnly);
+
+        List<WatchdogState> states = svc.currentStates();
+        assertThat(states).extracting(WatchdogState::getCheckKey).containsExactly("cert_sweep", "database");
+        assertThat(states.get(1)).as("kayıtlı satır daha yeni → o").isSameAs(storedNewer);
+        assertThat(states.get(0)).as("kayıtlı satır yok → bellek").isSameAs(localOnly);
+
+        WatchdogState newerLocal = new WatchdogState();
+        newerLocal.setCheckKey(WatchdogCheck.DATABASE.key());
+        newerLocal.setStatus("PROBLEM");
+        newerLocal.setEvaluatedAt("2026-10-11T12:06:00");
+        memory.put(newerLocal.getCheckKey(), newerLocal);
+        assertThat(svc.currentStates().get(1)).as("bellek daha yeni → bellek").isSameAs(newerLocal);
+
+        when(repo.findAll()).thenThrow(new RuntimeException("DB yok"));
+        assertThat(svc.currentStates()).containsExactly(localOnly, newerLocal);
+    }
 }

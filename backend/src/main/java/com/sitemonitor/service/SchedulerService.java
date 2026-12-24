@@ -4191,7 +4191,7 @@ public class SchedulerService {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("last_run",       st.lastRun() != null ? st.lastRun() : "Not yet run");
         m.put("next_run",       nextCertificateSweepAt());
-        m.put("active_domains", inventoryRepo.countByActiveTrue());
+        putActiveDomains(m);
         m.put("schedule",       "Hourly (top of every hour) + stale sweep every 5 minutes");
         m.put("running",        st.running());
         m.put("running_on",     st.runningOn());
@@ -4301,9 +4301,33 @@ public class SchedulerService {
             lockMap.put("held_by_me",  live && ownerId().equals(by));
         } catch (Exception e) {
             lockMap.put("held", false);
-            lockMap.put("error", e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+            // İstemciye yalnız sınıf adı — ham hata metni (SQL, host, şema adı) yanıta konmaz; ayrıntı günlükte.
+            log.debug("cert-check kilit satırı okunamadı: {}", e.getMessage());
+            lockMap.put("error", e.getClass().getSimpleName());
         }
         return lockMap;
+    }
+
+    /** Okunamayan sağlık parçası: yalnız istisna sınıf adı yanıta girer (ham metin günlükte) — null mesajda da NPE yok. */
+    private Map<String, Object> errorPart(String what, Exception e) {
+        log.debug("{} okunamadı: {}", what, e.getMessage());
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("error", e.getClass().getSimpleName());
+        return m;
+    }
+
+    /**
+     * Etkin envanter sayısı; okunamazsa {@code active_domains = null} + {@code active_domains_error} (istisna sınıf
+     * adı) — bilinmeyen sayı 0 gösterilmez ve tüm sağlık / durum yanıtını düşürmez (2026-12-24).
+     */
+    private void putActiveDomains(Map<String, Object> m) {
+        try {
+            m.put("active_domains", inventoryRepo.countByActiveTrue());
+        } catch (RuntimeException e) {
+            log.debug("Etkin envanter sayısı okunamadı: {}", e.getMessage());
+            m.put("active_domains", null);
+            m.put("active_domains_error", e.getClass().getSimpleName());
+        }
     }
 
     /** Kilit satırı canlı mı: süresi geçmemiş; biçimi okunamayan süre "tutuluyor" sayılır (bilinmeyen serbest sayılmaz). */
@@ -4331,7 +4355,12 @@ public class SchedulerService {
         return m;
     }
 
-    @Transactional(readOnly = true)
+    /**
+     * Sistem Sağlığı yükü. Yöntem düzeyinde transaction YOK (2026-12-24): {@code readOnly} transaction açılışta havuzdan
+     * bağlantı alıyordu — veritabanı düşük / havuz doluyken tüm {@code /api/admin/system} 503 oluyor ve bellekteki
+     * parçalar (JVM, havuz, görev kuyruğu) da kayboluyordu; tam o anda gerekli olanlardı. Her okuma kendi tek
+     * deyimidir ve kendi hatasını kendi parçasına yazar.
+     */
     public Map<String, Object> getSystemHealth() {
         Map<String, Object> h = new LinkedHashMap<>();
 
@@ -4352,7 +4381,7 @@ public class SchedulerService {
         // (ör. yarım saatte bir) bu yanlış zaman gösterebiliyordu — artık ifadeden hesaplanıyor.
         schedulerMap.put("next_run",       nextCertificateSweepAt());
         schedulerMap.put("instance_id",    INSTANCE_ID);
-        schedulerMap.put("active_domains", inventoryRepo.countByActiveTrue());
+        putActiveDomains(schedulerMap);
         // İzleme taramalarını koşturan pod (kira sahibi, 2026-10-09) — bean yoksa alan hiç eklenmez (eski şekil).
         Map<String, Object> leader = sweepLeaderStatus();
         if (leader != null) schedulerMap.put("sweep_leader", leader);
@@ -4406,7 +4435,7 @@ public class SchedulerService {
             wa.put("running", lockHeld);
             h.put("weekly_availability", wa);
         } catch (Exception e) {
-            h.put("weekly_availability", Map.of("error", String.valueOf(e.getMessage())));
+            h.put("weekly_availability", errorPart("Haftalık erişilebilirlik durumu", e));
         }
 
         // HikariCP pool stats
@@ -4422,7 +4451,7 @@ public class SchedulerService {
                 h.put("pool", poolMap);
             }
         } catch (Exception e) {
-            h.put("pool", Map.of("error", e.getMessage()));
+            h.put("pool", errorPart("Bağlantı havuzu durumu", e));
         }
 
         // certCheckExecutor task queue stats
@@ -4444,7 +4473,7 @@ public class SchedulerService {
                     ManagementFactory.getRuntimeMXBean().getStartTime())));
             h.put("executor_pool", ex);
         } catch (Exception e) {
-            h.put("executor_pool", Map.of("error", e.getMessage()));
+            h.put("executor_pool", errorPart("Görev kuyruğu durumu", e));
         }
 
         // JVM memory
@@ -6150,7 +6179,8 @@ public class SchedulerService {
             m.put("last_sweep_tick", tick > 0 ? ISO.format(Instant.ofEpochMilli(tick)) : null);
             if (wedgeYieldedAt > 0) m.put("wedge_yielded_at", ISO.format(Instant.ofEpochMilli(wedgeYieldedAt)));
         } catch (Exception e) {
-            m.put("error", e.getMessage());
+            log.debug("Tarama lideri kirası okunamadı: {}", e.getMessage());
+            m.put("error", e.getClass().getSimpleName());
         }
         return m;
     }
