@@ -159,6 +159,46 @@ public interface AuditLogRepository extends Repository<AuditLog, Long> {
     List<AuditLog> findLoginEventsBetween(@Param("types") List<String> types,
                                           @Param("from") String from, @Param("to") String to);
 
+    /**
+     * Esnek login serisi (2026-12-24): satır taşımadan UTC SAAT × sonuç sayıları ({@code [yyyy-MM-ddTHH, outcome, count]}).
+     * İstanbul tam saat farkında olduğu için UTC saat kovası İstanbul saat / gün kovasına birebir katlanır. Uzunluk bir
+     * LİTERAL (SELECT ve GROUP BY'da aynı ifade — PostgreSQL bağlı parametreyi farklı ifade sayar).
+     */
+    @Query("SELECT SUBSTRING(a.eventTime, 1, 13), a.outcome, COUNT(a) FROM AuditLog a"
+         + " WHERE a.eventType IN :types AND a.eventTime >= :from AND a.eventTime <= :to"
+         + " GROUP BY SUBSTRING(a.eventTime, 1, 13), a.outcome")
+    List<Object[]> countLoginOutcomesByHourBetween(@Param("types") List<String> types,
+                                                   @Param("from") String from, @Param("to") String to);
+
+    /** Dakika granülaritesi için aynı sayım ({@code [yyyy-MM-ddTHH:mm, outcome, count]}). */
+    @Query("SELECT SUBSTRING(a.eventTime, 1, 16), a.outcome, COUNT(a) FROM AuditLog a"
+         + " WHERE a.eventType IN :types AND a.eventTime >= :from AND a.eventTime <= :to"
+         + " GROUP BY SUBSTRING(a.eventTime, 1, 16), a.outcome")
+    List<Object[]> countLoginOutcomesByMinuteBetween(@Param("types") List<String> types,
+                                                     @Param("from") String from, @Param("to") String to);
+
+    /**
+     * Kullanıcı zaman çizelgesi (2026-12-24): YALNIZ bu kişinin login satırları, en yeni önce, sınırlı (harf duyarsız
+     * aktör; çağıran küçük harfe çevirir — PostgreSQL'de {@code idx_audit_lower_actor_type_time}). Eskiden 30 günün
+     * TÜM kullanıcı satırları entity olarak yükleniyor ve Java'da süzülüyordu.
+     */
+    @Query("SELECT a FROM AuditLog a WHERE a.eventType IN :types AND a.eventTime >= :since AND LOWER(a.actor) = :actor"
+         + " ORDER BY a.eventTime DESC, a.id DESC LIMIT :limit")
+    List<AuditLog> findLoginEventsForActorSince(@Param("types") List<String> types, @Param("since") String since,
+                                                @Param("actor") String actor, @Param("limit") int limit);
+
+    /** Aynı kişinin sonuç başına sayısı ({@code [outcome, count]}) — satır sınırından bağımsız, kesin toplamlar. */
+    @Query("SELECT a.outcome, COUNT(a) FROM AuditLog a WHERE a.eventType IN :types AND a.eventTime >= :since"
+         + " AND LOWER(a.actor) = :actor GROUP BY a.outcome")
+    List<Object[]> countLoginOutcomesForActorSince(@Param("types") List<String> types, @Param("since") String since,
+                                                   @Param("actor") String actor);
+
+    /** Aynı kişinin farklı IP sayısı (null IP sayılmaz). */
+    @Query("SELECT COUNT(DISTINCT a.ipAddress) FROM AuditLog a WHERE a.eventType IN :types AND a.eventTime >= :since"
+         + " AND LOWER(a.actor) = :actor AND a.ipAddress IS NOT NULL")
+    long countDistinctIpsForActorSince(@Param("types") List<String> types, @Param("since") String since,
+                                       @Param("actor") String actor);
+
     Optional<AuditLog> findTopByActorAndSessionIdOrderByEventTimeDesc(String actor, String sessionId);
 
     /** Oturumun LOGIN satırı — oturum süresi bunun zamanından hesaplanır (aynı oturumdaki sonraki denetim

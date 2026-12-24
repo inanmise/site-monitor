@@ -20,8 +20,10 @@ export default function SystemSection({ t, health, metrics, metricsPod, metricsE
   const servedPod = health?.served_by_pod || health?.served_by || scheduler?.instance_id || null
   // Oturum deposu (2026-10-09): jdbc = veritabanı (pod yeniden başlayınca oturum sürer), memory = pod belleği
   const sessionStore = health?.session_store
-  const memLevel = !memory ? 'ok' : memory.used_pct >= MEMORY_PCT.crit ? 'crit' : memory.used_pct >= MEMORY_PCT.warn ? 'warn' : undefined
-  const memTone = memLevel === 'crit' ? ERR_T : memLevel === 'warn' ? WARN_T : OK_T
+  // Bellek okunamadıysa (alan yok / yüzde sayı değil) BİLİNMİYOR — yeşil değil (inceleme 2026-12-24)
+  const memLevel = !memory || !Number.isFinite(memory.used_pct) ? 'unknown'
+    : memory.used_pct >= MEMORY_PCT.crit ? 'crit' : memory.used_pct >= MEMORY_PCT.warn ? 'warn' : undefined
+  const memTone = memLevel === 'crit' ? ERR_T : memLevel === 'warn' ? WARN_T : memLevel === 'unknown' ? 'text-muted-foreground' : OK_T
   const mono = 'font-mono'
   const monoSm = 'font-mono text-xs'
   const chart = (label, key, unit, color, thresholds, maxY) => {
@@ -79,11 +81,11 @@ export default function SystemSection({ t, health, metrics, metricsPod, metricsE
         </SysCard>
 
         <SysCard icon={MemoryStick} iconClass={memTone} title={t('sys.memTitle')} cardKey="memory" alarm={memLevel === 'crit'}
-          right={memory && <ToneBadge tone={memLevel === 'crit' ? 'danger' : memLevel === 'warn' ? 'warning' : 'success'} className="font-semibold">{formatPercent(memory.used_pct)}</ToneBadge>}>
+          right={memory && <ToneBadge tone={memLevel === 'crit' ? 'danger' : memLevel === 'warn' ? 'warning' : memLevel === 'unknown' ? 'muted' : 'success'} className="font-semibold" data-slot="mem-badge" data-level={memLevel || 'ok'}>{memLevel === 'unknown' ? '—' : formatPercent(memory.used_pct)}</ToneBadge>}>
           <PodChip t={t} pod={servedPod} />
           {memory ? (
             <>
-              <ProgressBar value={memory.used_pct} max={100} size="sm" showValue label={t('sys.memUsed')} tone={memLevel} />
+              <ProgressBar value={memory.used_pct} max={100} size="sm" showValue label={t('sys.memUsed')} tone={memLevel === 'unknown' ? undefined : memLevel} />
               <KvList>
                 <dt>{t('sys.memUsed')}</dt><dd>{memory.used_mb} MB</dd>
                 <dt>{t('sys.memFree')}</dt><dd>{memory.free_mb} MB</dd>

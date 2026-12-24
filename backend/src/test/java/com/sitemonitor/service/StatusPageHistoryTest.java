@@ -71,6 +71,24 @@ class StatusPageHistoryTest {
     }
 
     @Test
+    @DisplayName("dönem yüzdesi (gün / 30 / 90 gün): hedef altı KESİN oran aşağı kesilir, hedefin altında yazılır; hedefte 2 hane, hata varken 100 değil")
+    void periodPctFloorsBelowTarget() {
+        assertThat(StatusPageService.periodPct(0, 0, 99.9)).isNull();
+        // 199 791 / 200 000 = 99,8955 → yarım-yukarı 99,90 (hedefte görünürdü); kesin oran hedef altı → 99,89
+        assertThat(StatusPageService.periodPct(200_000, 199_791, 99.9)).isEqualTo(99.89);
+        assertThat(StatusPageService.periodPct(1000, 999, 99.9)).isEqualTo(99.9);              // tam hedef
+        assertThat(StatusPageService.periodPct(100_000, 99_999, 99.9)).isEqualTo(99.99);       // hedefte, hata var → 100 değil
+        assertThat(StatusPageService.periodPct(1000, 1000, 99.9)).isEqualTo(100.0);
+        assertThat(StatusPageService.periodPct(1000, 990, 99.9)).isEqualTo(99.0);
+        assertThat(StatusPageService.periodPct(10, 25, 99.9)).isEqualTo(100.0);               // bozuk sayı kırpılır
+        // gün tonu ile aynı karar: hedefte ⇔ 'o'
+        for (long up : new long[] { 199_791, 199_800, 200_000, 190_000 }) {
+            boolean onTarget = StatusPageService.dayTone(200_000, up, 99.9) == 'o';
+            assertThat(StatusPageService.periodPct(200_000, up, 99.9) >= 99.9).isEqualTo(onTarget);
+        }
+    }
+
+    @Test
     @DisplayName("ayar KAPALI + Durum İzleme yok = 7 günlük cümle BAYT BAYT bugünkü; açıkken bakım düşülür / UPTIME eklenir")
     void uptimeSqlByteIdenticalWhenOff() {
         assertThat(StatusPageService.uptimeSql(false, false)).isSameAs(StatusPageService.UPTIME_SQL);

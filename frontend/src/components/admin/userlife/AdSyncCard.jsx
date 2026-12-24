@@ -12,6 +12,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/shadcn/ca
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/shadcn/collapsible'
 import { cn } from '@/lib/utils'
 import { adSyncRunTone, driftFieldLabel, formatRunTime, runSummaryCount, runSummaryKey } from './adSyncModel.js'
+import { isUnsureResult } from '../../../utils/unsureResult.js'
+import { thrownResult } from '../../oncallroutine/routineModel.js'
 
 /** Uç yoksa (eski istemci / test sahtesi) "atla"; istek fırlarsa null (= okunamadı). */
 const SKIP = Object.freeze({ success: false, status: 403 })
@@ -39,6 +41,9 @@ export default function AdSyncCard({ globalViewer = false }) {
   const [showDrift, setShowDrift] = useState(false)
   const [busy, setBusy] = useState(false)
   const seq = useRef(0)
+  // Tur başlatıldıktan sonraki gecikmeli yeniden okuma: bileşen kalkınca iptal edilir (kalkmış kartı okumaz)
+  const reloadTimer = useRef(null)
+  useEffect(() => () => { clearTimeout(reloadTimer.current); reloadTimer.current = null }, [])
 
   const load = useCallback(async () => {
     const my = ++seq.current
@@ -71,10 +76,14 @@ export default function AdSyncCard({ globalViewer = false }) {
     if (!ok) return
     setBusy(true)
     try {
-      const res = await api.admin.adSyncRun(dryRun)
+      let res
+      try { res = await api.admin.adSyncRun(dryRun) } catch (e) { res = thrownResult(e) }
       if (res?.success) toast.success(t(dryRun ? 'adsync.dryStarted' : 'adsync.started'))
+      // Yanıt gelmedi / ağ geçidi kesti: tur sunucuda başlamış OLABİLİR — körlemesine yeniden denetme, durumu kontrol ettir
+      else if (isUnsureResult(res)) toast.error(t('adsync.runUnsure'))
       else toast.error(res?.error || t('adsync.runFailed'))
-      setTimeout(() => load(), 1500)
+      clearTimeout(reloadTimer.current)
+      reloadTimer.current = setTimeout(() => { reloadTimer.current = null; load() }, 1500)
     } finally { setBusy(false) }
   }
 

@@ -6,8 +6,8 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent, BarChart, Bar, Cell,
 import { cn } from '@/lib/utils'
 import AlertBanner from '../../ui/AlertBanner.jsx'
 import ToneBadge from '../ToneBadge.jsx'
-import { POD_STATE_TONE, relTime } from './healthModel.js'
-import { CARD_GRID, ERR_T, OK_T, WARN_T, CardCta, KvList, PodChip, RefreshButton, SectionError, SysCard } from './HealthParts.jsx'
+import { POD_STATE_TONE, heartbeatState, relTime } from './healthModel.js'
+import { CARD_GRID, ERR_T, OK_T, WARN_T, LEVEL_T, CardCta, KvList, PodChip, RefreshButton, SectionError, SysCard } from './HealthParts.jsx'
 
 const FILL = { ok: '#10b981', partial: '#f59e0b', low: '#f97316', missing: '#dc2626' }
 function statusOf(b) {
@@ -71,11 +71,14 @@ function PodsCard({ t, heartbeat }) {
   )
 }
 
-export default function HeartbeatSection({ t, heartbeat, isAdmin, refreshing, onRefresh, onOpenHistory }) {
+export default function HeartbeatSection({ t, heartbeat, isAdmin, canRefresh, refreshing, onRefresh, onOpenHistory }) {
   const [timeline, setTimeline] = useState(null)
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(true)
   const [seed, setSeed] = useState(0)
+  // Şerit kartla birlikte tazelenir (inceleme 2026-12-24): eskiden bölüm başına BİR kez okunuyordu — yoklama ya da
+  // "heartbeat'i yenile" yeni sinyal getirse de şerit eski kalıyordu. Yeni son sinyal = yeni okuma; önceki şerit okunurken durur.
+  const refreshKey = heartbeat?.last_heartbeat ?? null
 
   useEffect(() => {
     let alive = true
@@ -85,10 +88,15 @@ export default function HeartbeatSection({ t, heartbeat, isAdmin, refreshing, on
       .catch((e) => { if (alive) setError(e?.message || true) })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [seed])
+  }, [seed, refreshKey])
 
-  const hbMinutes = heartbeat?.minutes_since ?? -1
-  const alarm = !!heartbeat?.alarm
+  // Yenile düğmesi sunucunun matris yetkisini de ister (sayfa `canRefresh` verir); verilmezse eski kural
+  const showRefresh = canRefresh ?? isAdmin
+  // Tek kural (healthModel.heartbeatState): okunamadı / alan yok → BİLİNMİYOR (gri, "alarm" yazmaz); alarm → kırmızı
+  const hb = heartbeatState(heartbeat)
+  const alarm = hb.level === 'down'
+  const signalText = hb.minutes != null ? t('health.hbMinutes').replace('{n}', hb.minutes)
+    : alarm ? t('health.hbAlarm') : t('health.hbUnknown')
   const buckets = (timeline?.buckets || []).map((b) => ({ ...b, status: statusOf(b), label: formatDate(b.start) }))
   const received = buckets.reduce((s, b) => s + (b.received || 0), 0)
   const expected = buckets.reduce((s, b) => s + (b.expected || 0), 0)
@@ -96,15 +104,15 @@ export default function HeartbeatSection({ t, heartbeat, isAdmin, refreshing, on
 
   return (
     <div className={CARD_GRID}>
-      <SysCard icon={HeartPulse} cardKey="heartbeat" iconClass={alarm ? cn(ERR_T, 'animate-pulse motion-reduce:animate-none') : OK_T} title={t('health.hbTitle')} alarm={alarm}
-        right={isAdmin && <RefreshButton onClick={onRefresh} busy={refreshing} label={t('sys.poolRefresh')} />}>
+      <SysCard icon={HeartPulse} cardKey="heartbeat" iconClass={alarm ? cn(ERR_T, 'animate-pulse motion-reduce:animate-none') : LEVEL_T[hb.level]} title={t('health.hbTitle')} alarm={alarm}
+        right={showRefresh && <RefreshButton onClick={onRefresh} busy={refreshing} label={t('sys.poolRefresh')} />}>
         <PodChip t={t} scope="cluster" />
         {alarm && <AlertBanner tone="danger" className="mb-0">{t('health.hbAlarm')}</AlertBanner>}
         <KvList>
           <dt>{t('health.hbLast')}</dt>
           <dd>{heartbeat?.last_heartbeat ? formatDate(heartbeat.last_heartbeat) : t('sys.never')}</dd>
           <dt>{t('health.hbSignal')}</dt>
-          <dd className={alarm ? ERR_T : OK_T}>{hbMinutes >= 0 ? t('health.hbMinutes').replace('{n}', hbMinutes) : t('health.hbAlarm')}</dd>
+          <dd className={LEVEL_T[hb.level]} data-slot="hb-signal" data-level={hb.level}>{signalText}</dd>
         </KvList>
         {heartbeat?.recent?.length > 0 && (
           <div className="border-t pt-2.5">
@@ -131,9 +139,9 @@ export default function HeartbeatSection({ t, heartbeat, isAdmin, refreshing, on
           </span>
         )}>
         <p className="text-xs text-muted-foreground" data-slot="hb-strip-scope">{t('hmp.stripCluster')}</p>
-        {loading ? (
+        {loading && !timeline ? (
           <Skeleton className="h-20 w-full rounded-lg motion-reduce:animate-none" data-testid="hb-strip-skeleton" />
-        ) : error ? (
+        ) : error && !timeline ? (
           <SectionError t={t} onRetry={() => setSeed((s) => s + 1)} description={typeof error === 'string' ? error : undefined} />
         ) : (
           <ChartContainer data-testid="hb-strip" config={{ received: { label: t('health.hbDetailReceived'), color: FILL.ok } }}
@@ -149,9 +157,11 @@ export default function HeartbeatSection({ t, heartbeat, isAdmin, refreshing, on
             </BarChart>
           </ChartContainer>
         )}
-        <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-          {[['ok', t('health.hbLegOk')], ['partial', t('health.hbLegPartial')], ['missing', t('health.hbLegMissing')]].map(([s, label]) => (
-            <span key={s} className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="inline-block size-2.5 rounded-[2px]" style={{ background: FILL[s] }} />{label}</span>
+        {error && timeline && <p className="text-xs text-amber-600 dark:text-amber-400" role="status" data-slot="hb-strip-stale">{t('health.staleData')}</p>}
+        {/* Lejant çizilen HER rengi söyler (inceleme 2026-12-24: turuncu "az" kovası lejantta yoktu) */}
+        <div className="flex flex-wrap gap-3 text-xs text-muted-foreground" data-slot="hb-legend">
+          {[['ok', t('health.hbLegOk')], ['partial', t('health.hbLegPartial')], ['low', t('health.hbLegLow')], ['missing', t('health.hbLegMissing')]].map(([s, label]) => (
+            <span key={s} data-leg={s} className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="inline-block size-2.5 rounded-[2px]" style={{ background: FILL[s] }} />{label}</span>
           ))}
         </div>
       </SysCard>

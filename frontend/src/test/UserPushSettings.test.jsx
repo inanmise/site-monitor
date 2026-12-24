@@ -113,6 +113,21 @@ describe('UserPushSettings', () => {
     expect(port).toHaveAttribute('aria-pressed', 'true')
   })
 
+  // 2026-12-24 mweb: kapsam çipleri dokunmatikte ≥ 40 px; uzun takım adı sarar (hap köşeleri satır uçlarını kırpmaz).
+  it('kapsam çipi dokunmatikte 40 px, uzun ad sarar (rounded-md + overflow-visible, sabit yükseklik yok)', async () => {
+    render(<UserPushSettings />)
+    await screen.findByDisplayValue('Authorization')
+    const http = screen.getByRole('button', { name: 'HTTP' })
+    expect(http.className).toContain('pointer-coarse:min-h-10')
+    expect(http.className).toContain('whitespace-normal')
+    expect(http.className).toContain('rounded-md')
+    expect(http.className).toContain('overflow-visible')
+    expect(http.className).toContain('[overflow-wrap:anywhere]')
+    expect(http.className).not.toMatch(/(^|\s)h-8(\s|$)/)
+    expect(http.className).not.toContain('rounded-full')
+    expect(http.className).not.toContain('whitespace-nowrap')
+  })
+
   it('şablon önizlemesi yer tutucuları örnek değerlerle doldurur', async () => {
     render(<UserPushSettings />)
     await screen.findByDisplayValue('Authorization')

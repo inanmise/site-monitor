@@ -386,6 +386,17 @@ class ReminderRulesTest {
     }
 
     @Test
+    void fmtWritesDateOnlyForUntimedReminder() {
+        LocalDate d = LocalDate.of(2027, 3, 1);
+        // saatsiz: sistemin gönderim saati metne saat olarak yazılmaz
+        assertThat(ReminderRules.fmt(d, null)).isEqualTo("01.03.2027");
+        assertThat(ReminderRules.fmt(d, " ")).isEqualTo("01.03.2027");
+        assertThat(ReminderRules.fmt(d, "25:00")).isEqualTo("01.03.2027");
+        assertThat(ReminderRules.fmt(d, "17:05")).isEqualTo("01.03.2027 17:05");
+        assertThat(ReminderRules.fmt(null, "17:05")).isEmpty();
+    }
+
+    @Test
     void overdueDayParsesRefCount() {
         assertThat(ReminderRules.overdueDay("over:2027-03-02T14:30:3")).isEqualTo(3L);
         assertThat(ReminderRules.overdueDay("over:2027-03-02:12")).isEqualTo(12L);

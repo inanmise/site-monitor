@@ -80,11 +80,19 @@ public class DbAnalyticsService {
         }
     }
 
+    /** İstenen gün sayısı → desteklenen pencere (1 / 7 / 30); önbellek anahtarı da budur. */
+    public static int windowOf(int days) {
+        return days <= 1 ? 1 : days >= 30 ? 30 : 7;
+    }
+
     /** Tek payload — frontend tek çağrı yapar; days = pencere (1/7/30).
-     *  60 sn cache (pencereye göre): pg_stat çağrıları + sql_query_history taraması her açılışta değil. */
-    @org.springframework.cache.annotation.Cacheable("db-analytics-overview")
+     *  60 sn cache (pencereye göre): pg_stat çağrıları + sql_query_history taraması her açılışta değil. Anahtar
+     *  NORMALLEŞTİRİLMİŞ pencere (2026-12-24): ham {@code days} anahtar olunca 2, 3 … 29 her biri aynı 7 günlük ağır
+     *  hesabı ayrı ayrı yapıyor ve önbellekte ayrı kopya tutuyordu. */
+    @org.springframework.cache.annotation.Cacheable(value = "db-analytics-overview",
+            key = "T(com.sitemonitor.service.DbAnalyticsService).windowOf(#p0)")
     public Map<String, Object> getOverview(int days) {
-        int win = days <= 1 ? 1 : days >= 30 ? 30 : 7;
+        int win = windowOf(days);
         // A5 D-2 (2026-09-29, AlertNoiseService deseni): pencere ile seri kovaları AYNI takvimden. Eskiden `since` kayan
         // (şimdi − N gün) iken kovalar İstanbul takvim günleriydi; ilk kovadan önceki saatlerde koşan sorgular özete
         // giriyor ama seriden düşüyordu ("7 gün: 5 sorgu" — grafik toplamı 0). since = ilk kovanın başlangıcı.

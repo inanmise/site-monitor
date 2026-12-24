@@ -149,38 +149,31 @@ public class SystemController {
         body.put("served_by_pod", com.sitemonitor.service.health.ClusterHealthStore.podOf(SchedulerService.instanceId()));
     }
 
-    // IZIN KAPISI (system_health.read): asagidaki dort uc `session` parametresini ALIYOR ama
-    // hic kullanmiyordu — AuthInterceptor yalniz kimlik dogruluyor, `/api/admin/**` onekinin
-    // rol kapisi YOK. Yani izin matrisinden `system_health.read` geri alinsa bile bu dortlu
-    // veri dondurmeye devam ediyordu (smtp-logs: her takimin alici e-postasi + alarm govdesi).
+    // IZIN KAPISI (system_health.read): asagidaki uclar `session` parametresini aliyor; AuthInterceptor yalniz
+    // kimlik dogruluyor, `/api/admin/**` onekinin rol kapisi YOK — izin her ucta ayrica sorulur.
     // Tier bilincli olarak `heartbeat-timeline` ile ayni: requireSystemRead DEGIL, cunku Sistem
     // Sagligi sekmesi tum rollere acik (Nav `show: true`) ve `system_health.read` USER
     // varsayilanlarinda VAR — admin/AUDIT daraltmasi ekrani siradan kullaniciya kirardi.
     //
-    // ISTISNA smtp-logs (2026-09-28, A3): bu uc TAKIM SUZGECSIZ tum posta gunlugunu (her takimin alici
-    // adresi/adi, konu, alarm govdesi) donduruyordu ve 7/24 satirlarini maskelemiyordu. Arayuz bu ucu
-    // artik KULLANMIYOR — Sistem Sagligi -> SMTP Gonderim Logu `/api/admin/smtp-log/*` (SmtpLogController,
-    // satir bazinda takim kapsami) uzerinden okur. Bu yuzden eski uc GLOBAL GORUCUYE (admin/AUDIT) daraltildi;
-    // kapsamli mudur / TEAM_ADMIN / USER 403 alir. 7/24 satirlari servis tarafinda maskelenir.
-    @GetMapping("/smtp-logs")
-    public ResponseEntity<Map<String, Object>> getSmtpLogs(
-            @RequestParam(defaultValue = "30") int days,
-            HttpSession session) {
-        permissionService.require(session, "system_health.read", "view");
-        if (!SessionScope.isGlobalViewer(session))
-            throw new SecurityException(com.sitemonitor.util.Msg.t(
-                    "Tüm takımların posta günlüğü yalnız global görüntüleyiciye açık; SMTP Gönderim Logu ekranını kullanın",
-                    "The organisation-wide mail log is available to global viewers only; use the SMTP Delivery Log screen"));
-        int d = Math.max(1, Math.min(days, 365));
-        return ok(Map.of(
-                "data", extendedHealthService.getSmtpFailures(d),
-                "days", d));
-    }
+    // Eski `/smtp-logs` ucu KALDIRILDI (2026-12-24): takim suzgecsiz tum posta gunlugunu tam govdeleriyle ve
+    // SINIRSIZ (365 gune kadar her satir, HTML govde dahil) donduruyordu; arayuz cok once SMTP Gonderim Logu
+    // ekranina (`/api/admin/smtp-log/*`, SmtpLogController, satir bazinda takim kapsami + sayfalama) gecti.
 
     @GetMapping("/db-stats")
     public ResponseEntity<Map<String, Object>> getDbStats(HttpSession session) {
         permissionService.require(session, "system_health.read", "view");
-        return ok(Map.of("data", extendedHealthService.getTableStats()));
+        // Sorgu PostgreSQL'e özgü (pg_stat_user_tables): H2'de / yetki yokken 500 yerine okunamadı parçası
+        // (2026-12-24) — {@code data: null} + {@code error} (istisna sınıf adı; ham metin günlükte).
+        try {
+            return ok(Map.of("data", extendedHealthService.getTableStats()));
+        } catch (RuntimeException e) {
+            org.slf4j.LoggerFactory.getLogger(SystemController.class)
+                    .debug("Tablo istatistikleri okunamadı: {}", e.getMessage());
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("data", null);
+            body.put("error", e.getClass().getSimpleName());
+            return ok(body);
+        }
     }
 
     @GetMapping("/metrics")

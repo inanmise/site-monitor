@@ -53,6 +53,7 @@ class UserActivityServiceTest {
     @BeforeEach
     void setUp() {
         service = new UserActivityService(auditLogRepo, userRepo, teamRepo, userService, pageUsage, jdbc, appSettings);
+        AuditLoginStubs.mirrorLoginWindow(auditLogRepo);   // 2026-12-24 perf: kişiye süzülmüş / gruplanmış sorgular, fikstür aynı
     }
 
     private AuditLog ev(String actor, String ip, String outcome, String role, Long teamId,

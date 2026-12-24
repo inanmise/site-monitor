@@ -46,7 +46,9 @@ function pctLevel(pct, { warn, crit }) {
 
 /** Webhook push özeti → oran YÜZDE (eski kart 0–1 oranını "%" diye basıyordu: "0.98765…%"). */
 export function pushStats(kpi) {
-  const k = kpi || {}
+  // Özet okunamadı / henüz gelmedi (`null`): adetler BİLİNMİYOR — "0 gönderildi / 0 kuyrukta" basılmaz (inceleme 2026-12-24)
+  if (kpi == null) return { sent: null, failed: null, attempted: null, queued: null, rate: null, level: 'unknown', unavailable: true }
+  const k = kpi
   const sent = k.sent || 0, failed = k.failed || 0
   const attempted = sent + failed
   const rate = attempted > 0 ? Math.round((sent / attempted) * 1000) / 10 : null
@@ -59,7 +61,8 @@ export function pushStats(kpi) {
 export function smtpStats(smtp, period) {
   // UIA-D5 (20.165.1): sunucu SMTP özetini okuyamadıysa (`error`, `periods` yok, yer tutucu rate 100) "%100 sağlıklı"
   // DEĞİL — bilinmiyor. Seviye `unknown`, oran/adet yok.
-  if (smtp?.error && !smtp?.periods) {
+  // İnceleme 2026-12-24: özet HİÇ yoksa (sağlık yüklenemedi, alan gelmedi) da bilinmiyor — eskiden "%100 / ok" sayılıyordu.
+  if (!smtp || (smtp.error && !smtp.periods)) {
     return { data: {}, rate: null, alarm: false, level: 'unknown', rateTone: null, sent: null, attempted: null, unavailable: true }
   }
   const data = smtp?.periods?.[period] ?? smtp ?? {}
@@ -119,16 +122,36 @@ export function executorStats(ex) {
     core: ex.core_pool_size ?? 0, max: ex.max_pool_size ?? 0, completed: ex.completed_tasks ?? 0, level }
 }
 
-/** DB bağlantı havuzu durumu. */
+/**
+ * DB bağlantı havuzu durumu. `occLevel` = doluluk (bekleyen istek ya da ≥ %80), `msLevel` = sorgu süresi; kart rozetleri bu
+ * iki seviyeden çizilir (inceleme 2026-12-24: kart kendi eşiklerini kullanıyordu — %80 tam iken model uyarı, kart yeşildi).
+ */
 export function poolStats(pool, dbMs) {
   if (!pool || pool.error) return null
   const max = pool.max_size ?? 0, active = pool.active ?? 0
   const pct = max > 0 ? Math.round((active / max) * 100) : 0
   const waiting = pool.waiting ?? 0
-  const level = waiting > 0 ? 'warn' : pct >= POOL_PCT.warn ? 'warn' : 'ok'
+  const occLevel = waiting > 0 ? 'warn' : pct >= POOL_PCT.warn ? 'warn' : 'ok'
   const msLevel = dbMs == null ? 'unknown' : dbMs < 0 ? 'down' : dbMs >= HEALTH_THRESHOLDS.dbMs.crit ? 'warn' : 'ok'
-  return { active, idle: pool.idle ?? 0, total: pool.total ?? 0, waiting, max, pct, level: worstLevel([level, msLevel]), ms: dbMs ?? null }
+  return { active, idle: pool.idle ?? 0, total: pool.total ?? 0, waiting, max, pct, occLevel, msLevel,
+    level: worstLevel([occLevel, msLevel]), ms: dbMs ?? null }
 }
+
+/**
+ * Heartbeat durumu — TEK kural (kart, KPI kutucuğu, genel bant aynı yerden okur; inceleme 2026-12-24). Sunucu okuyamadıysa
+ * (`error`) ya da alan yoksa BİLİNMİYOR (yeşil değil, "alarm" da değil); alarm bayrağı kritik; dakika yoksa bilinmiyor.
+ * @returns {{level: string, minutes: number|null, unreadable: boolean}}
+ */
+export function heartbeatState(hb) {
+  if (!hb) return { level: 'unknown', minutes: null, unreadable: false }
+  if (hb.error) return { level: 'unknown', minutes: null, unreadable: true }
+  const m = typeof hb.minutes_since === 'number' && hb.minutes_since >= 0 ? hb.minutes_since : null
+  if (hb.alarm) return { level: 'down', minutes: m, unreadable: false }
+  return m == null ? { level: 'unknown', minutes: null, unreadable: false } : { level: 'ok', minutes: m, unreadable: false }
+}
+
+/** Ayrı yüklenen parçalar → genel bantta götürdükleri bölüm (`loadPart` sebebi). */
+const LOAD_PART_SECTION = { metrics: 'sys', http: 'http', users: 'users', watchdog: 'watchdog', push: 'integrations' }
 
 /**
  * Genel durum: sebep listesi (seviye + i18n kodu + argümanlar + hedef bölüm) ve en kötü seviye.
@@ -146,10 +169,13 @@ export function deriveOverall({ health, httpMetrics, pushKpi, smtpPeriod = '7d',
   for (const r of watchdogReasons(watchdog)) reasons.push(r)
 
   if (loadErrors.health) add('down', 'loadHealth', null)
-  if (h.heartbeat?.alarm) add('down', 'hbAlarm', 'heartbeat')
+  const hbs = heartbeatState(h.heartbeat)
+  if (hbs.level === 'down') add('down', 'hbAlarm', 'heartbeat')
+  // Sunucu heartbeat'i okuyamadı: "sinyal yok" kritiği DEĞİL — veri alınamadı (bilinmeyen yeşil de sayılmaz)
+  else if (hbs.unreadable && health && !loadErrors.health) add('warn', 'loadPart', 'heartbeat', ['heartbeat'])
   // Çok pod (2026-10-23, R2b, MP-35): işaretsiz susan pod (çöktü / zamanlayıcısı takıldı) — kümenin son sinyali başka pod'dan
   // geldiği için yukarıdaki alarm onu göstermez. Uyarı (kritik değil: küme yaşıyor).
-  if (!h.heartbeat?.alarm && Number(h.heartbeat?.pods_silent) > 0) add('warn', 'podSilent', 'heartbeat', [h.heartbeat.pods_silent])
+  if (hbs.level !== 'down' && Number(h.heartbeat?.pods_silent) > 0) add('warn', 'podSilent', 'heartbeat', [h.heartbeat.pods_silent])
   if (h.scan_alarm) add('down', 'scanAlarm', 'sched')
   if (h.network?.alarm) add('down', 'networkAlarm', 'integrations')
 
@@ -198,7 +224,8 @@ export function deriveOverall({ health, httpMetrics, pushKpi, smtpPeriod = '7d',
   // dediyse (alan yok / bilinmiyor → sebep yok; bilinmeyen "bayat" iddia edilmez, "taze" de sayılmaz).
   const cat = h.pqc_catalog
   if (cat && cat.stale === true) add('warn', 'pqcCatalogStale', 'sys', [cat.age_days ?? null, cat.version ?? null])
-  for (const part of ['metrics', 'http', 'users']) if (loadErrors[part]) add('warn', 'loadPart', part === 'metrics' ? 'sys' : part, [part])
+  // Kendi kendini izleme (watchdog) ve push özeti de ayrı yüklenir (inceleme 2026-12-24): okunamazlarsa bant "sağlıklı" demez
+  for (const part of Object.keys(LOAD_PART_SECTION)) if (loadErrors[part]) add('warn', 'loadPart', LOAD_PART_SECTION[part], [part])
   // Sunucunun okuyamadığı alt yükler (2026-10-22, FE-8): kartları UIA-D5'ten beri "bilinmiyor" çiziliyor ama genel bant
   // "Tüm sistemler çalışıyor" diyordu — bilinmeyen asla yeşil değil; aynı "Veri alınamadı" sebebi, ilgili bölüme götürür.
   if (health && !loadErrors.health) {
@@ -229,8 +256,14 @@ export function deriveKpis({ health, httpMetrics, metrics, metricsPod = null, pu
   const memSeriesOk = !metricsPod || !hp || metricsPod === hp
   // Tarama durumu bu pod'un belleğindense (scan_runs okunamadı) zamanlayıcı kutucuğu "bilinmiyor" (inceleme H2)
   const schedLocal = h.scheduler?.status_source === 'local' || h.scan?.source === 'local'
-  const series = (arr, pick) => (Array.isArray(arr) ? arr : []).map((p) => ({ v: Number(pick(p)) || 0 }))
-  const hbMin = h.heartbeat?.minutes_since ?? -1
+  // Eksik nokta 0 DEĞİL boşluk (null) — kıvılcımda sahte "sıfıra düşüş" çizilmez (inceleme 2026-12-24)
+  const series = (arr, pick) => (Array.isArray(arr) ? arr : []).map((p) => {
+    const raw = pick(p)
+    const n = raw == null || raw === '' ? NaN : Number(raw)
+    return { v: Number.isFinite(n) ? n : null }
+  })
+  const hbs = heartbeatState(h.heartbeat)
+  const hbMin = hbs.minutes ?? -1
   const ex = executorStats(h.executor_pool)
   const pool = poolStats(h.pool, h.db_ms)
   const sum = httpMetrics?.summary
@@ -239,9 +272,14 @@ export function deriveKpis({ health, httpMetrics, metrics, metricsPod = null, pu
   const memPct = h.memory?.used_pct
   const ints = integrationList({ health, pushKpi, smtpPeriod, configChecks })
   const counted = ints.filter((i) => i.level !== 'off' && i.level !== 'unknown')
+  const unknownInts = ints.filter((i) => i.level === 'unknown').length
+  const intWorst = worstLevel(ints.map((i) => i.level))
+  // Susan pod genel bantta uyarı; kutucuk da (inceleme 2026-12-24: bant uyarı derken kutucuk yeşildi)
+  const uptimeLevel = hbs.level === 'down' ? 'down' : hbs.level === 'unknown' ? 'unknown'
+    : Number(h.heartbeat?.pods_silent) > 0 ? 'warn' : 'ok'
   return {
-    uptime: { seconds: h.build?.uptime_seconds ?? null, since: h.build?.started_at ?? null, hbMinutes: hbMin,
-      level: h.heartbeat ? (h.heartbeat.alarm ? 'down' : 'ok') : 'unknown' },
+    uptime: { seconds: h.build?.uptime_seconds ?? null, since: h.build?.started_at ?? null, hbMinutes: hbMin, hbLevel: hbs.level,
+      level: uptimeLevel },
     scheduler: { running: !!h.scheduler?.running, nextRun: h.scheduler?.next_run ?? null, lastRun: h.scheduler?.last_run ?? null,
       level: h.scan_alarm ? 'down' : !h.scheduler || schedLocal ? 'unknown' : 'ok' },
     executor: ex ? { ...ex } : null,
@@ -252,8 +290,10 @@ export function deriveKpis({ health, httpMetrics, metrics, metricsPod = null, pu
       series: series(httpMetrics?.history, (b) => b.errors) },
     memory: h.memory ? { pct: memPct, usedMb: h.memory.used_mb, maxMb: h.memory.max_mb, level: pctLevel(memPct, MEMORY_PCT),
       series: memSeriesOk ? series(metrics, (p) => p.heap_pct) : [] } : null,
-    integrations: { ok: counted.filter((i) => i.level === 'ok').length, total: counted.length, list: ints,
-      level: worstLevel(ints.map((i) => i.level)) },
+    // Bilinmeyen kalem varken (ör. push özeti okunamadı) ya da hiç ölçülebilir kalem yokken kutucuk YEŞİL değil — nötr
+    // (inceleme 2026-12-24: "3 / 3" ya da "0 / 0" yeşil çiziliyordu). Uyarı / kritik her zaman önce gelir.
+    integrations: { ok: counted.filter((i) => i.level === 'ok').length, total: counted.length, unknown: unknownInts, list: ints,
+      level: intWorst !== 'ok' ? intWorst : (unknownInts > 0 || counted.length === 0) ? 'unknown' : 'ok' },
     pods: { health: hp, http: httpPod, metrics: metricsPod || null },
   }
 }

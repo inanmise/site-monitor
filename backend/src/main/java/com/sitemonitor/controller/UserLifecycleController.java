@@ -47,8 +47,11 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>{@code GET /api/admin/users/{id}/impact} — ayrılış etki analizi; kapı = kullanıcı YAZMA kapısı (global yönetici
  *       ya da hedefin birincil takımını yöneten, {@code users.crud/edit}, ADMIN / AUDIT hedefi yalnız global yönetici).
  *       Görüş kapsamı dışındaki takımların kalemleri yalnız sayılır ({@code counts.hidden});</li>
- *   <li>{@code GET /api/admin/users/{id}/effective-access} — etkin erişim açıklayıcısı; kapı = kullanıcı OKUMA kapısı
- *       ({@code users.list/view} + hedefin birincil takımı görüş kapsamında, global görücü her kullanıcı);</li>
+ *   <li>{@code GET /api/admin/users/{id}/effective-access} — etkin erişim açıklayıcısı (kimin hangi takıma hangi
+ *       düzeyde eriştiği, ayrıcalıklı yetkiler): global görücü (global yönetici / AUDIT, {@code users.list/view}) ya da
+ *       {@code /impact} ile AYNI yazma kapısı (hedefin birincil takımını yöneten + {@code users.crud/edit}, ADMIN / AUDIT
+ *       hedefi yalnız global). 2026-12-24 güvenlik: eskiden yalnız okuma kapısıydı — USER / TEAM_ADMIN varsayılan
+ *       {@code users.list} ile takım arkadaşlarının erişim haritasını okuyabiliyordu;</li>
  *   <li>{@code GET /api/admin/privileged-access} + {@code …/export?format=csv|json} — ayrıcalıklı erişim panosu: YALNIZ
  *       global yönetici ve AUDIT; dışa aktarım denetlenir ({@code PRIVILEGED_ACCESS_EXPORT}), kişi başı 6 / dk.</li>
  * </ul>
@@ -129,10 +132,26 @@ public class UserLifecycleController {
     @GetMapping("/users/{id}/effective-access")
     public ResponseEntity<Map<String, Object>> effectiveAccess(@PathVariable("id") String idRef, HttpSession session) {
         AppUser target = resolve(idRef, session);
-        permissionService.require(session, "users.list", "view");
-        if (!SessionScope.isGlobalViewer(session) && !SessionScope.canView(session, target.getTeamId())) {
+        boolean viewer = SessionScope.isGlobalViewer(session);
+        if (!viewer && !SessionScope.canView(session, target.getTeamId())) {
             // Göremediği kullanıcının varlığı da sızmasın
             throw new NoSuchElementException(Msg.t("Kullanıcı bulunamadı.", "User not found."));
+        }
+        if (viewer) {
+            permissionService.require(session, "users.list", "view");
+        } else {
+            // Global olmayan: /impact ile aynı kapı — hedefin takımını YÖNETEN + kullanıcı yazma izni; görmek yetmez.
+            if (!SessionScope.canManage(session, target.getTeamId())) {
+                throw new SecurityException(Msg.t("Bu kullanıcının etkin erişimini görme yetkiniz yok.",
+                        "You are not allowed to see this user's effective access."));
+            }
+            permissionService.require(session, "users.crud", "edit");
+            if (!NON_GLOBAL_ASSIGNABLE.contains(target.getSystemRole())) {
+                throw new SecurityException(Msg.t("Bu bir " + target.getSystemRole() + " hesabı — etkin erişimini yalnız "
+                                + "global yönetici ya da AUDIT görür.",
+                        "This is an " + target.getSystemRole() + " account — only a global administrator or AUDIT sees its "
+                                + "effective access."));
+            }
         }
         Map<String, Object> data = privilegedService.effectiveAccess(target.getId());
         if (data == null) throw new NoSuchElementException(Msg.t("Kullanıcı bulunamadı.", "User not found."));

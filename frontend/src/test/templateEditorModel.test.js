@@ -4,7 +4,7 @@ import {
   countTasks, dirtyCount, errorCountsBySection, errorSectionId, errorTaskId, frequencyLabel, importLimitProblems, insertTask,
   isDirty, isSectionLevelKey, istanbulStamp, locateTask, mapServerErrors, moveSection, moveTask, moveTaskTo, newId,
   normalizeSettings, normalizeTemplate, pasteUrlIntoLink, removeSection, removeTask, reidSections, resolveLimits,
-  settingsPatch, suggestLabel, taskErrorSignature, taskSummary, toWire, toggleSignal, updateTask, validateSettings,
+  sectionErrorSignatures, settingsPatch, suggestLabel, taskErrorSignature, taskErrorSignatures, taskSummary, toWire, toggleSignal, updateTask, validateSettings,
   validateTemplate, visibleErrors, windowLabel, withFrequency, withMonthlyRule, linkUrlProblem,
 } from '../components/oncallroutine/templateEditorModel.js'
 
@@ -253,6 +253,29 @@ describe('doğrulama', () => {
     expect([...errorCountsBySection(errs)]).toEqual([['s-1', 2], ['s-2', 1]])
     expect(taskErrorSignature(errs, 't-1')).toBe('template.s-1.t-1.title=a')
     expect(taskErrorSignature(errs, 't-5')).toBe('')
+  })
+
+  it('taskErrorSignatures / sectionErrorSignatures: tek geçişte, görev başına imza taskErrorSignature ile birebir aynı', () => {
+    const errs = {
+      'template.s-1.title': 'Boş',
+      'template.s-1.t-1.title': 'Zorunlu',
+      'template.s-1.t-1.links.0.url': { k: 'or.tpl.v.url' },
+      'template.s-1.t-2.window_to': 'Sıra',
+      'template.s-2.t-9.title': { k: 'b' },
+      template: 'Genel',
+    }
+    const all = taskErrorSignatures(errs)
+    for (const id of ['t-1', 't-2', 't-9', 't-5']) expect(all.get(id) || '').toBe(taskErrorSignature(errs, id))
+    const sections = sectionErrorSignatures(errs)
+    expect(sections.get('s-1')).toBe([
+      'template.s-1.t-1.links.0.url=or.tpl.v.url', 'template.s-1.t-1.title=Zorunlu', 'template.s-1.t-2.window_to=Sıra',
+      'template.s-1.title=Boş',
+    ].join('|'))
+    expect(sections.get('s-2')).toBe('template.s-2.t-9.title=b')
+    expect(sections.has('template')).toBe(false)
+    // Metin değişince imza da değişir (memo'lu kart yeniden çizilir)
+    expect(sectionErrorSignatures({ ...errs, 'template.s-1.title': 'Başka' }).get('s-1')).not.toBe(sections.get('s-1'))
+    expect(taskErrorSignatures({}).size).toBe(0)
   })
 
   it('sunucu alan hataları', () => {

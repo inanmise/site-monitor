@@ -1,14 +1,12 @@
 package com.sitemonitor.service;
 
 import com.sitemonitor.model.AlertEvent;
-import com.sitemonitor.model.NotificationLog;
 import com.sitemonitor.model.SystemHeartbeat;
 import com.sitemonitor.repository.AlertEventRepository;
 import com.sitemonitor.repository.NotificationLogRepository;
 import com.sitemonitor.repository.SystemHeartbeatRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -112,7 +110,9 @@ public class ExtendedHealthService {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("source", "NONE");
             m.put("alarm", true);
-            m.put("reason", e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+            // Yanıta yalnız sınıf adı (ham metin günlükte) — 2026-12-24.
+            log.debug("RDAP kaynak durumu okunamadı: {}", e.getMessage());
+            m.put("reason", e.getClass().getSimpleName());
             m.put("scope", "local");
             m.put("observed_by", instanceId());
             m.put("observed_by_pod", com.sitemonitor.service.health.ClusterHealthStore.podOf(instanceId()));
@@ -294,6 +294,8 @@ public class ExtendedHealthService {
             m.put("min_errors",          schedulerService.getMinNetworkErrors());
             m.put("pending_alert_email", s.pendingAlertEmail());
             m.put("pending_resolved_email", s.pendingResolvedEmail());
+            // Durum okunamadıysa (2026-12-24, eklenti): gösterilen değerler son bilinen / varsayılan — "bilinmiyor" işareti.
+            if (s.readError() != null) m.put("error", s.readError());
             return m;
         }
         m.put("alarm",               schedulerService.isNetworkOutageActive());
@@ -308,9 +310,6 @@ public class ExtendedHealthService {
         m.put("pending_resolved_email", schedulerService.isPendingAdminResolvedEmail());
         return m;
     }
-
-    @Value("${site.monitor.email.from:noreply@sitemonitor}")
-    private String emailFrom;
 
     // ── Heartbeat ─────────────────────────────────────────────────────────────
 
@@ -407,7 +406,7 @@ public class ExtendedHealthService {
             m.put("minutes_since", -1);
             m.put("alarm", true);
             m.put("recent", List.of());
-            m.put("error", e.getMessage());
+            m.put("error", e.getClass().getSimpleName());
             return m;
         }
     }
@@ -551,7 +550,7 @@ public class ExtendedHealthService {
             m.put("last_run", null);
             m.put("hours_since", -1);
             m.put("alarm", false);
-            m.put("error", e.getMessage());
+            m.put("error", e.getClass().getSimpleName());
             return m;
         }
     }
@@ -650,52 +649,6 @@ public class ExtendedHealthService {
 
     // ── SMTP stats ────────────────────────────────────────────────────────────
 
-    public List<Map<String, Object>> getSmtpFailures() {
-        return getSmtpFailures(30);
-    }
-
-    public List<Map<String, Object>> getSmtpFailures(int days) {
-        String cutoff = LocalDateTime.now(ZoneOffset.UTC).minusDays(days)
-                .format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
-        List<NotificationLog> logs = notificationLogRepo.findAllSince(cutoff);
-        Map<Long, String> aeToDomain = aeIdToDomainMap(logs);
-        // 7/24 satırı MASKELİ (A3, 2026-09-28): gövdedeki arama listesi telefonları ve 7/24 grup adresleri
-        // SmtpLogQueryService / alarm bildirim listesiyle aynı biçimde gizlenir — bu uç atlıyordu.
-        return logs.stream()
-                .map(com.sitemonitor.service.noc.NocLogRedaction::forViewer)
-                .map(n -> {
-                    String status = n.getEmailStatus() != null ? n.getEmailStatus() : "";
-                    String kind   = status.equals("SENT") ? "SENT"
-                                  : status.startsWith("FAILED") ? "FAILED"
-                                  : status.startsWith("SKIPPED") ? "SKIPPED" : "UNKNOWN";
-                    String error  = (status.startsWith("FAILED") || status.startsWith("SKIPPED"))
-                                  ? status.replaceFirst("^(FAILED|SKIPPED)[_:]?\\s*", "").trim() : "";
-                    Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("id",              n.getId());
-                    m.put("alert_event_id",  n.getAlertEventId());
-                    m.put("domain",          aeToDomain.get(n.getAlertEventId()));
-                    m.put("sent_at",         n.getSentAt());
-                    m.put("sender_email",    emailFrom);
-                    m.put("recipient_name",  n.getRecipientName());
-                    m.put("recipient_email", n.getRecipientEmail());
-                    m.put("subject",         n.getSubject());
-                    m.put("message",         n.getMessage());
-                    m.put("kind",            kind);
-                    m.put("error",           error);
-                    m.put("trigger",         n.getTrigger());
-                    return m;
-                })
-                .collect(java.util.stream.Collectors.toList());
-    }
-
-    private Map<Long, String> aeIdToDomainMap(List<NotificationLog> logs) {
-        java.util.Set<Long> ids = logs.stream()
-                .map(NotificationLog::getAlertEventId)
-                .filter(java.util.Objects::nonNull)
-                .collect(java.util.stream.Collectors.toSet());
-        return aeIdToDomain(ids);
-    }
-
     private Map<Long, String> aeIdToDomain(java.util.Set<Long> ids) {
         if (ids.isEmpty()) return java.util.Collections.emptyMap();
         return alertEventRepo.findAllById(ids).stream()
@@ -790,7 +743,7 @@ public class ExtendedHealthService {
             m.put("sent", 0);
             m.put("rate", 100);
             m.put("alarm", false);
-            m.put("error", e.getMessage());
+            m.put("error", e.getClass().getSimpleName());
             return m;
         }
     }

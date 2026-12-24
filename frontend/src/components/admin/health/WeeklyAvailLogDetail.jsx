@@ -140,7 +140,7 @@ export default function WeeklyAvailLogDetail({ t, id, ids = [], onNavigate, onCl
     <ModalShell open onClose={onClose} title={t('waLogs.detailTitle')} icon={Mail} size="xl" scrollBody closeLabel={t('app.dismiss')} footer={footer}>
       {state.loading ? <LoadingBlock label={t('sys.loading')} fullWidth /> : state.error ? (
         <AlertBanner tone="danger" title={t('waLogs.detail.loadError')} className="mb-0"
-          actions={<Button type="button" variant="outline" size="sm" onClick={load}>{t('waLogs.retry')}</Button>}>
+          actions={<Button type="button" variant="outline" size="sm" onClick={load} className="pointer-coarse:h-10">{t('waLogs.retry')}</Button>}>
           {state.error}
         </AlertBanner>
       ) : item && (

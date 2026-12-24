@@ -62,7 +62,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.text.Collator;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -458,11 +457,8 @@ public class OnCallRoutineController {
         if (manage != null) ids.addAll(manage);
         ids.remove(null);
         ids.removeIf(t -> !OnCallRoutineVisibility.visible(t));
-        List<TeamCtx> ctxs = new ArrayList<>(svc.ctxs(ids).stream().filter(c -> c.configured() && c.enabled()).toList());
-        Collator coll = Collator.getInstance(Locale.forLanguageTag("tr"));
-        ctxs.sort(Comparator.comparing((TeamCtx c) -> c.teamName() == null ? "" : c.teamName(), coll)
-                .thenComparing(TeamCtx::teamId));
-        if (ctxs.size() > 20) ctxs = new ArrayList<>(ctxs.subList(0, 20));
+        // Uygun (kurulu + etkin + silinmemiş) kimlikler önce, ada göre ilk 20 — şablon yalnız onlar için ayrıştırılır.
+        List<TeamCtx> ctxs = svc.liveCtxsByName(ids, 20);
         Map<Long, TodaySummary> sums = svc.todaySummaries(ctxs);
         Long me = userId(session);
         LocalTime nowLocal = LocalDateTime.ofInstant(svc.now(), OnCallRoutineCodes.TZ).toLocalTime();

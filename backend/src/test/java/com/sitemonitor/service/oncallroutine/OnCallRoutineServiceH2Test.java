@@ -740,4 +740,43 @@ class OnCallRoutineServiceH2Test {
                 .containsExactly("Ağ Yönetimi", "Bulut", "Çağrı Merkezi", "Ödeme Sistemleri", "Zeta");
         assertThat(svc.ctxsByName(List.of(), 5).ctxs()).isEmpty();
     }
+
+    @Test
+    @DisplayName("/me rozeti (inceleme 2026-12-24): uygun kimlikler ÖNCE okunur; şablon yalnız ada göre seçilen ilk N takım için okunur, "
+            + "sonuç eski 'hepsini kur + süz + sırala + kes' ile aynıdır")
+    @SuppressWarnings("unchecked")
+    void liveCtxsByNameReadsOnlyChosenTeams() {
+        long[] ids = {300, 301, 302, 303, 304, 305};
+        String[] names = {"Zeta Ekibi", "Ağ Yönetimi", "Bulut", "Çağrı Merkezi", "Depo", "Erişim"};
+        for (int i = 0; i < ids.length; i++) {
+            rig.team(ids[i], names[i], true);
+            jdbc.update("INSERT INTO oncall_routine_teams (team_id, template_version, tasks_active, settings_version, enabled, "
+                    + "created_at) VALUES (?, 1, 2, 0, TRUE, '2026-11-20T00:00:00')", ids[i]);
+        }
+        jdbc.update("UPDATE oncall_routine_teams SET enabled = FALSE WHERE team_id = 301");                  // Ağ: kapalı
+        jdbc.update("UPDATE oncall_routine_teams SET deleted_at = '2026-11-24T10:00:00' WHERE team_id = 302"); // Bulut: silinmiş
+        jdbc.update("UPDATE oncall_routine_teams SET tasks_active = 0 WHERE team_id = 303");                 // Çağrı: kurulu değil
+        rig.team(306L, "Alfa (rutinsiz)", true);                                                            // satırı yok
+        List<Long> asked = List.of(300L, 301L, 302L, 303L, 304L, 305L, 306L, 999L);
+
+        OnCallRoutineStore spyStore = org.mockito.Mockito.spy(store);
+        OnCallRoutineService probe = new OnCallRoutineService(spyStore, rig.teams, rig.users, txm);
+        List<TeamCtx> two = probe.liveCtxsByName(asked, 2);
+        assertThat(two).extracting(TeamCtx::teamName).containsExactly("Depo", "Erişim");
+        // Şablon satırları (store.teams) yalnız seçilen iki takım için okunur — uygun olmayan / kesilen takımlar için hiç.
+        org.mockito.ArgumentCaptor<java.util.Collection<Long>> read = org.mockito.ArgumentCaptor.forClass(java.util.Collection.class);
+        org.mockito.Mockito.verify(spyStore, org.mockito.Mockito.times(1)).teams(read.capture());
+        assertThat(read.getValue()).containsExactlyInAnyOrder(304L, 305L);
+
+        // Eski kural (hepsini kur, süz, Türkçe ada göre sırala, kes) ile aynı sonuç.
+        java.text.Collator coll = java.text.Collator.getInstance(java.util.Locale.forLanguageTag("tr"));
+        List<Long> old = svc.ctxs(asked).stream().filter(c -> c.configured() && c.enabled())
+                .sorted(java.util.Comparator.comparing((TeamCtx c) -> c.teamName() == null ? "" : c.teamName(), coll)
+                        .thenComparing(TeamCtx::teamId))
+                .limit(20).map(TeamCtx::teamId).toList();
+        assertThat(svc.liveCtxsByName(asked, 20)).extracting(TeamCtx::teamId).containsExactlyElementsOf(old)
+                .containsExactly(304L, 305L, 300L);
+        assertThat(svc.liveCtxsByName(List.of(301L, 302L, 303L), 20)).isEmpty();
+        assertThat(svc.liveCtxsByName(List.of(), 20)).isEmpty();
+    }
 }

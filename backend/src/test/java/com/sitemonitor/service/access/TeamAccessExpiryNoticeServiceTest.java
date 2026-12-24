@@ -128,6 +128,48 @@ class TeamAccessExpiryNoticeServiceTest {
     }
 
     @Test
+    void passiveOrDeletedOrAddresslessRecipients_skippedWithTrace_activeOneStillMailed() {
+        // Takım 1'i yönetenler: 10 pasif lider, 12 adressiz TEAM_ADMIN, 13 etkin TEAM_ADMIN; 20 pasif alan kişi; 99 silinmiş.
+        when(q.allUsers()).thenReturn(List.of(
+                new UserRow(10, "N10", "Pasif Lider", "lider@x.com", "TEAM_ADMIN", "LDAP", false, 1L, null, null, null, null),
+                new UserRow(12, "N12", "Adressiz Yönetici", "  ", "TEAM_ADMIN", "LDAP", true, 1L, null, null, null, null),
+                new UserRow(13, "N13", "Etkin Yönetici", "etkin@x.com", "TEAM_ADMIN", "LDAP", true, 1L, null, null, null, null),
+                new UserRow(20, "N20", "Pasif Alan", "alan@x.com", "USER", "LDAP", false, 2L, null, null, null, null),
+                new UserRow(30, "admin", "Kurulum", "admin@x.com", "ADMIN", "LOCAL", true, null, null, null, null, null)));
+        grant(1, 1, "TEAM", 2L, null, "EDIT", NOW.plus(5, ChronoUnit.DAYS));
+        grant(2, 1, "USER", null, 20L, "VIEW", NOW.plus(1, ChronoUnit.DAYS));
+        grant(3, 1, "USER", null, 99L, "VIEW", NOW.plus(1, ChronoUnit.DAYS));
+
+        TeamAccessExpiryNoticeService.Result r = svc.run();
+
+        assertThat(r.claimed()).isEqualTo(3);
+        assertThat(r.mails()).isEqualTo(1);                   // yalnız etkin, adresi olan yönetici
+        ArgumentCaptor<String[]> to = ArgumentCaptor.forClass(String[].class);
+        ArgumentCaptor<String> html = ArgumentCaptor.forClass(String.class);
+        verify(email, times(1)).sendHtml(to.capture(), any(), any(), html.capture(), any(), any(), anyBoolean(), any());
+        assertThat(to.getValue()).containsExactly("etkin@x.com");
+        assertThat(html.getValue()).contains("Silinmiş kullanıcı").contains("Pasif Alan");
+        verify(email, never()).sendHtml(argThat(a -> a != null && a.length == 1
+                        && ("lider@x.com".equals(a[0]) || "alan@x.com".equals(a[0]) || "admin@x.com".equals(a[0]))),
+                any(), any(), any(), any(), any(), anyBoolean(), any());
+
+        ArgumentCaptor<NotificationLog> log = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(logs, times(5)).save(log.capture());
+        assertThat(log.getAllValues()).extracting(n -> n.getRecipientRole() + "|" + n.getRecipientName() + "|"
+                        + n.getEmailStatus())
+                .containsExactlyInAnyOrder(
+                        "TEAM_MANAGER|Pasif Lider|SKIPPED: pasif kullanıcı",
+                        "TEAM_MANAGER|Adressiz Yönetici|SKIPPED: e-posta adresi yok",
+                        "TEAM_MANAGER|Etkin Yönetici|SENT",
+                        "GRANTEE|Pasif Alan|SKIPPED: pasif kullanıcı",
+                        "GRANTEE|-|SKIPPED: kullanıcı yok");
+        assertThat(log.getAllValues()).allSatisfy(n -> assertThat(n.getTrigger()).isEqualTo(TeamAccessExpiryNoticeService.TRIGGER));
+        // Atlanan alıcılar da paylaşımı sahiplenmiş sayar: aynı gün yeniden denenmez (bir kez kuralı).
+        assertThat(svc.run().claimed()).isZero();
+        verify(email, times(1)).sendHtml(any(), any(), any(), any(), any(), any(), anyBoolean(), any());
+    }
+
+    @Test
     void mutedMaintenance_noClaim_traceRow_thenSentWhenUnmuted() {
         grant(1, 1, "TEAM", 2L, null, "EDIT", NOW.plus(3, ChronoUnit.DAYS));
         SystemMaintenanceService sm = mock(SystemMaintenanceService.class);
@@ -144,6 +186,47 @@ class TeamAccessExpiryNoticeServiceTest {
 
         when(sm.notificationsMuted()).thenReturn(false);
         assertThat(svc.run().claimed()).isEqualTo(1);
+    }
+
+    @Test
+    void twoManagerAccountsSharingAnAddress_oneMailWithBothTeamsRows() {
+        // Aynı kişinin iki hesabı (farklı takımları yönetiyor), aynı adres: ikinci hesabın satırları DÜŞMEZ — tek posta, iki takım.
+        when(q.allUsers()).thenReturn(List.of(
+                new UserRow(10, "N10", "Takım Lideri", "lider@x.com", "TEAM_ADMIN", "LDAP", true, 1L, null, null, null, null),
+                new UserRow(40, "MP10", "Takım Lideri (MP)", "LIDER@x.com", "TEAM_ADMIN", "LDAP", true, 4L, null, null, null, null)));
+        when(q.teams()).thenReturn(List.of(
+                new TeamRow(1, "Ödeme Sistemleri", true, 10L, null, "odeme@x.com"),
+                new TeamRow(2, "Kart", true, null, null, null),
+                new TeamRow(4, "Kasa Operasyonları", true, 40L, null, null)));
+        grant(1, 1, "TEAM", 2L, null, "EDIT", NOW.plus(5, ChronoUnit.DAYS));
+        grant(7, 4, "TEAM", 2L, null, "VIEW", NOW.plus(3, ChronoUnit.DAYS));
+
+        TeamAccessExpiryNoticeService.Result r = svc.run();
+        assertThat(r.claimed()).isEqualTo(2);
+        assertThat(r.mails()).isEqualTo(1);
+        ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
+        verify(email, times(1)).sendHtml(argThat(a -> a.length == 1 && "lider@x.com".equalsIgnoreCase(a[0])), any(), any(), any(),
+                text.capture(), any(), anyBoolean(), any());
+        assertThat(text.getValue()).contains("Ödeme Sistemleri").contains("Kasa Operasyonları");
+        verify(logs, times(1)).save(any(NotificationLog.class));
+    }
+
+    @Test
+    void sendException_logsClassNameNotRawMessage() {
+        grant(1, 1, "TEAM", 2L, null, "EDIT", NOW.plus(3, ChronoUnit.DAYS));
+        when(email.sendHtml(any(), any(), any(), any(), any(), any(), anyBoolean(), any()))
+                .thenThrow(new IllegalStateException("smtp.internal.example:25 bağlantı reddedildi"))
+                .thenThrow(new IllegalStateException());
+        svc.run();
+        ArgumentCaptor<NotificationLog> log = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(logs, atLeastOnce()).save(log.capture());
+        assertThat(log.getValue().getEmailStatus()).isEqualTo("FAILED: IllegalStateException");
+
+        // mesajsız istisna da "FAILED: null" yazmaz
+        jdbc.update("UPDATE team_access_grants SET expires_at = ? WHERE id = 1", ISO.format(NOW.plus(4, ChronoUnit.DAYS)));
+        svc.run();
+        verify(logs, atLeastOnce()).save(log.capture());
+        assertThat(log.getValue().getEmailStatus()).isEqualTo("FAILED: IllegalStateException");
     }
 
     @Test

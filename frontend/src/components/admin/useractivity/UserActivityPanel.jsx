@@ -61,7 +61,10 @@ const IDLE_DOT = {
  * Çizim shadcn (Card / Table / Badge / Button / DropdownMenu / Collapsible); ortak parçalar ../HealthUi.jsx.
  */
 /** canAck (2026-09-19): anomali onayı/geri alma yalnız global admin / AUDIT — panel artık her kademeye görünür. */
-export default function UserActivityPanel({ data, error, refreshing, onRefresh, isAdmin, globalAdmin, canAck = true, username, onTerminated }) {
+export default function UserActivityPanel({ data, error, refreshing, onRefresh, isAdmin, globalAdmin, canTerminate, canAck = true, username, onTerminated }) {
+  // Oturum sonlandırma: global yönetici VE matris izni (system_health.terminate/execute) — sayfa `canTerminate` verir
+  // (inceleme 2026-12-24: yalnız globalAdmin'e bakılıyordu, izni kapatılmış yöneticide düğme 403 alıyordu); verilmezse eski kural
+  const mayTerminate = canTerminate ?? !!globalAdmin
   const t = useT()
   const toast = useToast()
   const [filters, setFilters] = useState(() => paramsToFilters(readUrlParam))
@@ -376,7 +379,7 @@ export default function UserActivityPanel({ data, error, refreshing, onRefresh, 
                     <TableCell className={TD} data-label={t('uact.colAction')}>
                       <span className="inline-flex flex-wrap gap-1.5">
                         <Button type="button" variant="secondary" size="sm" onClick={() => setSessionDetail(u)}>{t('uact.openDetail')}</Button>
-                        {globalAdmin && !self && <Button type="button" variant="destructive" size="sm" disabled={busyUser === u.username} onClick={() => setTerminate({ username: u.username })}>{busyUser === u.username ? t('uact.terminating') : t('uact.terminate')}</Button>}
+                        {mayTerminate && !self && <Button type="button" variant="destructive" size="sm" disabled={busyUser === u.username} onClick={() => setTerminate({ username: u.username })}>{busyUser === u.username ? t('uact.terminating') : t('uact.terminate')}</Button>}
                       </span>
                     </TableCell>
                   </TableRow>
@@ -570,10 +573,10 @@ export default function UserActivityPanel({ data, error, refreshing, onRefresh, 
             byName={new Map((ua.login_status || []).map((u) => [String(u.username || '').toLowerCase(), u]))}
             onClose={() => setKpiDetail(null)} onUser={(row) => setSessionDetail(row)} />
         : kpiDetail && <KpiDetailModal detail={kpiDetail} data={ua} onClose={() => setKpiDetail(null)} onUser={(row) => setSessionDetail(row)} winLabel={winLabel} />}
-      {directory && <UserDirectoryModal data={ua} initial={directory} isAdmin={isAdmin} globalAdmin={globalAdmin} username={username} refreshing={refreshing} onClose={() => setDirectory(null)}
+      {directory && <UserDirectoryModal data={ua} initial={directory} isAdmin={isAdmin} globalAdmin={globalAdmin} canTerminate={mayTerminate} username={username} refreshing={refreshing} onClose={() => setDirectory(null)}
         onUser={(row) => setSessionDetail(row)} onTerminate={(u) => setTerminate({ username: u })} onRefresh={onRefresh} />}
       {sessionDetail && <SessionDetailModal row={sessionDetail} full={detailRecord(sessionDetail.username)}
-        isAdmin={isAdmin} globalAdmin={globalAdmin} canAck={canAck} identityMasked={idMasked} self={username && String(sessionDetail.username).toLowerCase() === String(username).toLowerCase()} activeSet={activeSet}
+        isAdmin={isAdmin} globalAdmin={globalAdmin} canTerminate={mayTerminate} canAck={canAck} identityMasked={idMasked} self={username && String(sessionDetail.username).toLowerCase() === String(username).toLowerCase()} activeSet={activeSet}
         onClose={() => setSessionDetail(null)} onTerminate={(u) => setTerminate({ username: u })} onAck={doAck} ackBusy={ackBusy} onRefresh={onRefresh} teams={ua.role_team?.by_team || []} />}
       {terminate && <TerminateModal target={terminate.username} busy={busyUser === terminate.username} onClose={() => setTerminate(null)} onConfirm={(reason) => doTerminate(terminate.username, reason)} />}
       {ackTarget && <AckModal row={ackTarget} busy={ackBusy === ackTarget.id} onClose={() => setAckTarget(null)} onConfirm={(note) => doAck(ackTarget, true, note)} />}

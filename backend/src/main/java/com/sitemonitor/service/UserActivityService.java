@@ -68,6 +68,8 @@ public class UserActivityService {
     private static final int DORMANT_LONG_DAYS = 90;
     private static final int USAGE_DAYS = 7;           // sayfa kullanımı penceresi (#1)
     private static final int RECENT_ANOMALIES = 20;
+    /** Kullanıcı zaman çizelgesinde okunan en fazla satır (en yeni önce; aşılırsa yanıtta {@code truncated}). */
+    static final int TIMELINE_MAX_ROWS = 5_000;
     private static final int HEATMAP_CELL_CAP = 200;   // hücre başına en fazla login detayı
     private static final int DETAIL_CAP = 500;         // KPI drill-down liste üst sınırı
     /** Atıl hesaplar TAM liste tavanı (2026-10-09, {@link #getDormantAccounts}): istatistikler listeden türetilir.
@@ -131,8 +133,12 @@ public class UserActivityService {
             default       -> Gran.DAY;
         };
         String fromKey = ISO.format(from), toKey = ISO.format(to);
-        List<AuditLog> window = auditLogRepo.findLoginEventsBetween(LOGIN_TYPES, fromKey, toKey);
-        List<Map<String, Object>> buckets = fillSeries(bucketRange(from, to, g), g, window);
+        // 2026-12-24: satır (entity) taşınmaz — UTC saat / dakika × sonuç sayıları veritabanında gruplanır; İstanbul tam
+        // saat farkında olduğu için kovalar satır satır hesapla birebir aynıdır (eskiden 31 güne kadar tüm satırlar yükleniyordu).
+        List<Object[]> counts = g == Gran.MINUTE
+                ? auditLogRepo.countLoginOutcomesByMinuteBetween(LOGIN_TYPES, fromKey, toKey)
+                : auditLogRepo.countLoginOutcomesByHourBetween(LOGIN_TYPES, fromKey, toKey);
+        List<Map<String, Object>> buckets = fillSeriesCounts(bucketRange(from, to, g), g, counts);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("buckets", buckets);
         out.put("granularity", g.name().toLowerCase());
@@ -532,14 +538,41 @@ public class UserActivityService {
     }
 
     private List<Map<String, Object>> fillSeries(List<ZonedDateTime> starts, Gran g, List<AuditLog> window) {
-        LinkedHashMap<String, long[]> buckets = new LinkedHashMap<>();
-        for (ZonedDateTime z : starts) buckets.put(tsOf(z), new long[3]); // [success, failed, blocked]
+        LinkedHashMap<String, long[]> buckets = emptyBuckets(starts);
         for (AuditLog a : window) {
             Instant t = parse(a.getEventTime());
             if (t == null) continue;
             long[] c = buckets.get(tsOf(bucketStart(t.atZone(ZONE), g)));
-            if (c != null) c[outcomeIdx(a)]++;
+            if (c != null) c[outcomeIdx(a.getOutcome())]++;
         }
+        return seriesRows(buckets);
+    }
+
+    /**
+     * {@link #fillSeries}'in gruplanmış sayılarla eşi: satır {@code [UTC kova anahtarı (yyyy-MM-ddTHH | …:mm), outcome,
+     * count]}. Anahtar kovanın başlangıcına tamamlanıp aynı İstanbul kovasına yerleştirilir; okunamayan anahtar atlanır
+     * (satır satır yolda okunamayan zaman da atlanıyordu).
+     */
+    private List<Map<String, Object>> fillSeriesCounts(List<ZonedDateTime> starts, Gran g, List<Object[]> counts) {
+        LinkedHashMap<String, long[]> buckets = emptyBuckets(starts);
+        for (Object[] r : counts) {
+            if (r == null || r.length < 3 || r[0] == null) continue;
+            String key = r[0].toString();
+            Instant t = parse(key.length() == 13 ? key + ":00:00" : key.length() == 16 ? key + ":00" : key);
+            if (t == null) continue;
+            long[] c = buckets.get(tsOf(bucketStart(t.atZone(ZONE), g)));
+            if (c != null) c[outcomeIdx(r[1] == null ? null : r[1].toString())] += r[2] instanceof Number n ? n.longValue() : 0L;
+        }
+        return seriesRows(buckets);
+    }
+
+    private LinkedHashMap<String, long[]> emptyBuckets(List<ZonedDateTime> starts) {
+        LinkedHashMap<String, long[]> buckets = new LinkedHashMap<>();
+        for (ZonedDateTime z : starts) buckets.put(tsOf(z), new long[3]); // [success, failed, blocked]
+        return buckets;
+    }
+
+    private List<Map<String, Object>> seriesRows(LinkedHashMap<String, long[]> buckets) {
         List<Map<String, Object>> out = new ArrayList<>(buckets.size());
         for (var e : buckets.entrySet()) {
             long[] c = e.getValue();
@@ -988,11 +1021,17 @@ public class UserActivityService {
     /** Kullanıcı zaman çizelgesi (#3): son 30 günün login/başarısız/anomali olayları — detay modalı. */
     public Map<String, Object> userTimeline(String username, int limit) {
         String since = ISO.format(Instant.now().minusSeconds(30 * DAY_SECONDS));
-        List<AuditLog> all = auditLogRepo.findLoginEventsSince(LOGIN_TYPES, since);
         String want = lc(username);
-        List<AuditLog> mine = all.stream().filter(a -> a.getActor() != null && lc(a.getActor()).equals(want)).toList();
+        // 2026-12-24: YALNIZ bu kişinin satırları, en yeni önce, ≤ TIMELINE_MAX_ROWS (+1 = kesildi mi?). Eskiden 30 günün
+        // TÜM kullanıcı login satırları entity olarak yüklenip Java'da süzülüyordu (her detay açılışında). Toplamlar
+        // (başarılı / başarısız / farklı IP) satır sınırından bağımsız sayım sorgularıyla kesin kalır.
+        List<AuditLog> loaded = want == null ? List.of()
+                : auditLogRepo.findLoginEventsForActorSince(LOGIN_TYPES, since, want, TIMELINE_MAX_ROWS + 1);
+        boolean truncated = loaded.size() > TIMELINE_MAX_ROWS;
+        // Java süzgeci güvenlik ağı (harf katlaması veritabanınınkinden farklıysa yabancı satır girmesin)
+        List<AuditLog> mine = loaded.stream().limit(TIMELINE_MAX_ROWS)
+                .filter(a -> a.getActor() != null && lc(a.getActor()).equals(want)).toList();
         List<Map<String, Object>> events = eventRows(mine).stream().limit(Math.max(1, limit)).toList();
-        Map<Long, Map<String, Object>> acks = ackMap(mine.stream().map(AuditLog::getId).filter(Objects::nonNull).toList());
         // Giriş KANALI (2026-10-03, Giriş Yöntemleri → İstatistikler ile TEK kural — LoginEventClassifier): satır başına kanal
         // rozeti + kanal özeti. Yöntemsiz eski satır bu kişinin BUGÜNKÜ hesap kaynağıyla tahmin edilir (channel_estimated).
         String ownerSource = ownerSource(username);
@@ -1005,8 +1044,13 @@ public class UserActivityService {
             long[] c = byChannel.computeIfAbsent(r.channel().name(), k -> new long[2]);
             if (r.kind() == com.sitemonitor.service.loginstats.LoginEventClassifier.Kind.SUCCESS) c[0]++; else c[1]++;
         }
+        List<AuditLog> shown = mine.stream()
+                .sorted((x, y) -> nullSafe(y.getEventTime()).compareTo(nullSafe(x.getEventTime())))
+                .limit(Math.max(1, limit)).toList();
+        // Onay damgaları yalnız GÖSTERİLEN satırlar için (eskiden 30 günün tüm satırları IN (…) ile — on binlerce parametre)
+        Map<Long, Map<String, Object>> acks = ackMap(shown.stream().map(AuditLog::getId).filter(Objects::nonNull).toList());
         List<Map<String, Object>> withId = new ArrayList<>();
-        for (AuditLog a : mine.stream().sorted((x, y) -> nullSafe(y.getEventTime()).compareTo(nullSafe(x.getEventTime()))).limit(Math.max(1, limit)).toList()) {
+        for (AuditLog a : shown) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", a.getId()); m.put("time", a.getEventTime()); m.put("ip", a.getIpAddress());
             m.put("country", a.getIpCountry()); m.put("city", a.getIpCity()); m.put("outcome", a.getOutcome());
@@ -1022,10 +1066,26 @@ public class UserActivityService {
         out.put("username", username);
         out.put("events", withId.isEmpty() ? events : withId);
         out.put("anomalies", withId.stream().filter(e -> e.get("flags") != null && !String.valueOf(e.get("flags")).isBlank()).toList());
-        out.put("logins", mine.stream().filter(a -> "SUCCESS".equals(a.getOutcome())).count());
-        out.put("failed", mine.stream().filter(a -> !"SUCCESS".equals(a.getOutcome())).count());
-        out.put("distinct_ips", mine.stream().map(AuditLog::getIpAddress).filter(Objects::nonNull).distinct().count());
+        long logins = 0, failed = 0;
+        long distinctIps;
+        if (want == null) {
+            distinctIps = 0;
+        } else {
+            for (Object[] r : auditLogRepo.countLoginOutcomesForActorSince(LOGIN_TYPES, since, want)) {
+                long n = r != null && r.length > 1 && r[1] instanceof Number num ? num.longValue() : 0L;
+                if (r != null && "SUCCESS".equals(r[0])) logins += n; else failed += n;
+            }
+            distinctIps = auditLogRepo.countDistinctIpsForActorSince(LOGIN_TYPES, since, want);
+        }
+        out.put("logins", logins);
+        out.put("failed", failed);
+        out.put("distinct_ips", distinctIps);
         out.put("since", since);
+        // Satır sınırı aşıldıysa (eklenti): olay listesi ve kanal özeti en yeni TIMELINE_MAX_ROWS satırdan — toplamlar kesin
+        if (truncated) {
+            out.put("truncated", true);
+            out.put("max_rows", TIMELINE_MAX_ROWS);
+        }
         // 2026-10-03: kanal özeti (30 gün) — {LDAP: {success, failed}, …}; bilinmeyen / kanalsız satırlar sayılmaz
         Map<String, Object> channels = new LinkedHashMap<>();
         byChannel.forEach((ch, c) -> channels.put(ch, Map.of("success", c[0], "failed", c[1])));
@@ -1142,8 +1202,7 @@ public class UserActivityService {
     }
 
     /** SUCCESS=0, BLOCKED=2, diğer (FAILURE/null)=1. */
-    private int outcomeIdx(AuditLog a) {
-        String o = a.getOutcome();
+    private int outcomeIdx(String o) {
         if ("SUCCESS".equals(o)) return 0;
         if ("BLOCKED".equals(o)) return 2;
         return 1;

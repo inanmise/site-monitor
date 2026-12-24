@@ -6,6 +6,12 @@ import { resolve } from 'path'
 
 const version = readFileSync(resolve(import.meta.dirname, '../VERSION'), 'utf8').trim()
 
+// Birim testleri saat dilimi SABİT (UTC) koşar (2026-12-24): CI koşucuları UTC'dir; geliştirici makinesi İstanbul'da olunca
+// gün sınırına bakan bir test yerelde geçip CI'da düşebiliyordu (ya da tersi). Vitest `process.env.VITEST`'i yapılandırmayı
+// yüklemeden ÖNCE kurar; işçi süreçleri ortamı bu değerle devralır. Başka bir dilimi denemek için TZ'yi açıkça verin
+// (`TZ=Europe/Istanbul npx vitest run …`). Geliştirme sunucusu ve derleme (`vite`, `vite build`) etkilenmez.
+if (process.env.VITEST && !process.env.TZ) process.env.TZ = 'UTC'
+
 // CI parçalı birim testi (2026-10-08, ci.yml `frontend-unit` matrisi): her parça kapsamın yalnız bir KISMINI görür.
 // Parçada eşik kontrolü haksız kırmızı verirdi, rapor üretmek de boşa zamandı — parça yalnız ham kapsamı blob'a
 // yazar; eşik ve raporlar (json-summary → coverage:floor) birleştirmede (`vitest --merge-reports --coverage`) uygulanır.

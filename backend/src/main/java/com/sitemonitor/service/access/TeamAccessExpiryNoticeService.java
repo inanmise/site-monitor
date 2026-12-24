@@ -31,8 +31,9 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -47,7 +48,8 @@ import java.util.Set;
  *   <li>Aşama: kalan İstanbul günü ≤ 7 ve &gt; 1 → "7", ≤ 1 → "1". Her paylaşım × aşama BİR KEZ, gönderimden ÖNCE koşullu
  *       UPDATE ile sahiplenilir ({@code expiry_notice_<aşama>_for = expires_at}; süre uzatılırsa yeni tarih için yeniden);</li>
  *   <li>Alıcı: sahip takımın yöneticileri (lider / takım yöneticisi / AD müdürü — global yöneticiler hariç) ve KİŞİ
- *       paylaşımında alan kişi; kişi başı TEK özet posta; her karar bir {@code notification_logs} satırı (tetik
+ *       paylaşımında alan kişi; adres başı TEK özet posta (aynı adresi paylaşan hesapların satırları birleşir); her karar bir
+ *       {@code notification_logs} satırı (tetik
  *       {@value #TRIGGER}); sistem bakımı susturması → satır YOK sahiplenilmez, SKIPPED izi (aşama penceresi sürerse ertesi
  *       gün gider).</li>
  * </ol>
@@ -164,38 +166,66 @@ public class TeamAccessExpiryNoticeService {
                     + " paylaşım)");
         }
         String base = settings.getString("site.monitor.app.base-url", "");
+        // Alıcılar görünüm × adres başına BİRLEŞTİRİLİR: aynı adresi paylaşan iki hesap (aynı kişinin iki hesabı, farklı takımları
+        // yönetiyor) tek posta alır ve ikinci hesabın satırları düşmez; aynı paylaşım iki kez yazılmaz.
+        Map<String, Target> targets = new LinkedHashMap<>();
+        for (var en : forManager.entrySet()) collect(targets, dir.user(en.getKey()), en.getValue(), false);
+        for (var en : forGrantee.entrySet()) collect(targets, dir.user(en.getKey()), en.getValue(), true);
         int mails = 0;
-        Set<String> seen = new LinkedHashSet<>();
-        for (var en : forManager.entrySet()) mails += send(dir.user(en.getKey()), en.getValue(), false, base, seen) ? 1 : 0;
-        for (var en : forGrantee.entrySet()) mails += send(dir.user(en.getKey()), en.getValue(), true, base, seen) ? 1 : 0;
+        for (Target t : targets.values()) mails += send(t.to, t.rows, t.asGrantee, base) ? 1 : 0;
         if (claimed > 0) log.info("Erişim paylaşımı süre hatırlatması: {} paylaşım, {} posta", claimed, mails);
         return new Result(rows.size(), claimed, mails, skipped);
     }
 
-    private boolean send(UserRow to, List<TeamAccessExpiryMail.Row> rows, boolean asGrantee, String base, Set<String> seen) {
+    /** Bir adrese (görünüm başına) giden tek posta: ilk hesabın adıyla, tüm hesapların satırları (aynı satır bir kez). */
+    private static final class Target {
+        final UserRow to;
+        final boolean asGrantee;
+        final List<TeamAccessExpiryMail.Row> rows = new ArrayList<>();
+        final Set<TeamAccessExpiryMail.Row> seenRows = Collections.newSetFromMap(new IdentityHashMap<>());
+
+        Target(UserRow to, boolean asGrantee) {
+            this.to = to;
+            this.asGrantee = asGrantee;
+        }
+
+        void add(List<TeamAccessExpiryMail.Row> more) {
+            for (TeamAccessExpiryMail.Row r : more) if (seenRows.add(r)) rows.add(r);
+        }
+    }
+
+    /** Gönderilebilir alıcıyı adres başına toplar; gönderilemeyen (yok / pasif / adressiz) hemen iz bırakır. */
+    private void collect(Map<String, Target> targets, UserRow to, List<TeamAccessExpiryMail.Row> rows, boolean asGrantee) {
         String role = asGrantee ? "GRANTEE" : "TEAM_MANAGER";
         String subject = TeamAccessExpiryMail.subject(rows);
         if (to == null) {
             saveLog("-", "", subject, role, "SKIPPED: kullanıcı yok");
-            return false;
+            return;
         }
         if (!to.active()) {
             saveLog(to.name(), to.email(), subject, role, "SKIPPED: pasif kullanıcı");
-            return false;
+            return;
         }
         String addr = to.email() == null ? "" : to.email().strip();
         if (addr.isBlank()) {
             saveLog(to.name(), "", subject, role, "SKIPPED: e-posta adresi yok");
-            return false;
+            return;
         }
-        if (!seen.add(role + ":" + addr.toLowerCase(Locale.ROOT))) return false;
+        targets.computeIfAbsent(role + ":" + addr.toLowerCase(Locale.ROOT), k -> new Target(to, asGrantee)).add(rows);
+    }
+
+    private boolean send(UserRow to, List<TeamAccessExpiryMail.Row> rows, boolean asGrantee, String base) {
+        String role = asGrantee ? "GRANTEE" : "TEAM_MANAGER";
+        String subject = TeamAccessExpiryMail.subject(rows);
+        String addr = to.email().strip();
         String status;
         try {
             MailDoc.Mail mail = TeamAccessExpiryMail.build(to.name(), rows, asGrantee, base);
             String st = email.sendHtml(new String[] {addr}, null, subject, mail.html(), mail.text(), null, false, null);
             status = st == null ? "FAILED: yanıt yok" : st;
         } catch (RuntimeException e) {
-            status = "FAILED: " + (e.getMessage() == null ? e.getClass().getSimpleName() : clip(e.getMessage(), 180));
+            // Ham istisna metni (sunucu / SMTP ayrıntısı) günlüğe yazılmaz — yalnız sınıf adı.
+            status = "FAILED: " + e.getClass().getSimpleName();
         }
         saveLog(to.name(), addr, subject, role, status);
         return status.startsWith("SENT") || status.startsWith("QUEUED");

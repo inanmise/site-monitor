@@ -219,11 +219,15 @@ function DeliveryList({ children }) {
 /**
  * Basılabilir seçim çipi — shadcn Toggle (aria-pressed; kapalı = soluk, açık = dolgulu).
  * Tip/takım matrisi ve KPI modalının durum/takım süzgeçleri aynı çipi kullanır.
+ * Uzun AD takım adı KESİLMEZ, sarar (2026-12-24, mweb incelemesi): yükseklik içerikten (`min-h-8`, dokunmatikte 40 px),
+ * köşe `rounded-md` + `overflow-visible` (çok satırlı adı yuvarlak köşe kırpmasın — CLAUDE.md "names never clipped").
  */
+const CHIP_TOGGLE_CLASS = 'group/chip h-auto min-h-8 max-w-full rounded-md overflow-visible px-3 py-1 text-left text-[0.86em] font-normal whitespace-normal text-muted-foreground [overflow-wrap:anywhere] hover:border-primary hover:bg-transparent hover:text-foreground data-[state=on]:border-primary data-[state=on]:bg-primary/10 data-[state=on]:font-bold data-[state=on]:text-primary pointer-coarse:min-h-10'
+
 function ChipToggle({ pressed, onPress, title, children, disabled = false }) {
   return (
     <Toggle variant="outline" size="sm" pressed={!!pressed} onPressedChange={() => onPress()} title={title} disabled={disabled}
-      className="group/chip h-8 rounded-full px-3 text-[0.86em] font-normal text-muted-foreground hover:border-primary hover:bg-transparent hover:text-foreground data-[state=on]:border-primary data-[state=on]:bg-primary/10 data-[state=on]:font-bold data-[state=on]:text-primary">
+      className={CHIP_TOGGLE_CLASS}>
       {children}
     </Toggle>
   )

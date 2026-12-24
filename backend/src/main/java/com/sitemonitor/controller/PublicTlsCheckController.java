@@ -71,7 +71,7 @@ public class PublicTlsCheckController {
             "domain", "status", "error", "error_class", "subject", "issuer", "issuer_cn", "not_before", "not_after",
             "days_remaining", "warning", "san", "serial_number", "signature_algorithm", "public_key_algorithm",
             "public_key_size", "fingerprint", "chain", "chain_status", "intermediate_expiry", "intermediate_days_remaining",
-            "trust_status", "revocation_status", "tls_version", "cipher_suite", "alpn", "pq_key_exchange",
+            "trust_status", "revocation_status", "revocation_reason", "tls_version", "cipher_suite", "alpn", "pq_key_exchange",
             "chrome_p256_ca", "chrome_p256_ca_subjects", "chrome_p256_ca_link", "tls13_supported", "pq_kex_group",
             "pq_hello_compat", "hsts", "elapsed_ms", "via");
 
@@ -110,6 +110,14 @@ public class PublicTlsCheckController {
     String apmName = PublicCheckDefaults.APM_NAME;
 
     private final Semaphore concurrency;
+
+    /**
+     * Tek istemci IP'sinin aynı anda tutabileceği denetim sayısı (2026-12-24 güvenlik incelemesi): dakikalık sınır tek başına
+     * bir IP'nin bütün izinleri (varsayılan 8) aynı anda doldurmasını engellemiyordu. Harita yalnız sürmekte olan denetimleri
+     * tutar (0'a inen girdi silinir) — üst sınırı izin sayısıdır.
+     */
+    static final int MAX_IN_FLIGHT_PER_IP = 2;
+    private final java.util.concurrent.ConcurrentHashMap<String, Integer> inFlight = new java.util.concurrent.ConcurrentHashMap<>();
 
     public PublicTlsCheckController(CertificateCheckerService checker, ClientIpResolver ipResolver,
                                     @Value("${site.monitor.public-check.max-concurrent:8}") int maxConcurrent) {
@@ -221,8 +229,9 @@ public class PublicTlsCheckController {
                     "Enter a valid domain name (e.g. example.com). IP addresses and ports are not accepted; port 443 is checked."));
         }
 
+        String ip = clientIp(request);
         if (limiter != null) {
-            RateLimitCounterService.State st = limiter.hit(RateLimitCounterService.key(RATE_SCOPE, clientIp(request)),
+            RateLimitCounterService.State st = limiter.hit(RateLimitCounterService.key(RATE_SCOPE, ip),
                     new RateLimitCounterService.Limit(60_000L, ratePerMinute, 60_000L));
             if (st.attempts() > ratePerMinute) {
                 long wait = Math.max(1L, (st.blockedUntil() - System.currentTimeMillis() + 999) / 1000);
@@ -251,7 +260,13 @@ public class PublicTlsCheckController {
                             "This checker only tests publicly routable addresses."));
         }
 
+        if (!enterIp(ip)) {
+            return fail(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", Msg.t(
+                    "Aynı anda en çok " + MAX_IN_FLIGHT_PER_IP + " denetim çalıştırılabilir — süren denetim bitince yeniden deneyin.",
+                    "At most " + MAX_IN_FLIGHT_PER_IP + " checks can run at once — retry when the running check finishes."));
+        }
         if (!concurrency.tryAcquire()) {
+            leaveIp(ip);
             return fail(HttpStatus.SERVICE_UNAVAILABLE, "BUSY", Msg.t(
                     "Denetleyici şu an meşgul — birkaç saniye sonra yeniden deneyin.",
                     "The checker is busy — retry in a few seconds."));
@@ -264,6 +279,7 @@ public class PublicTlsCheckController {
                     : checker.checkPinned(host, PORT, ips, "default", timeoutSeconds);
         } finally {
             concurrency.release();
+            leaveIp(ip);
         }
 
         Map<String, Object> data = new LinkedHashMap<>();
@@ -281,6 +297,27 @@ public class PublicTlsCheckController {
         body.put("data", data);
         body.put("timestamp", Instant.now().toString());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
+    }
+
+    /** IP başına sürmekte olan denetim sayacı: sınır doluysa false (sayaç artmaz). */
+    boolean enterIp(String ip) {
+        boolean[] ok = { false };
+        inFlight.compute(ip == null ? "" : ip, (k, n) -> {
+            int cur = n == null ? 0 : n;
+            if (cur >= MAX_IN_FLIGHT_PER_IP) return n;
+            ok[0] = true;
+            return cur + 1;
+        });
+        return ok[0];
+    }
+
+    void leaveIp(String ip) {
+        inFlight.computeIfPresent(ip == null ? "" : ip, (k, n) -> n <= 1 ? null : n - 1);
+    }
+
+    /** Test dikişi: sürmekte olan denetimi olan IP sayısı. */
+    int inFlightIps() {
+        return inFlight.size();
     }
 
     /** Kullanıcı girdisi → küçük harfli ASCII alan adı ya da null. URL yapıştırılırsa ana bilgisayar kısmı alınır. */

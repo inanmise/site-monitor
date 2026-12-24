@@ -528,11 +528,17 @@ describe('SystemHealth — kendi kendini izleme (2026-10-11)', () => {
     await waitFor(() => expect(api.admin.testWatchdog).toHaveBeenCalledTimes(1))
   })
 
-  it('uç yetkisizse (403) ya da hiç yüklenemezse bölüm çizilmez', async () => {
-    api.admin.getWatchdog.mockResolvedValue({ success: false, error: 'forbidden' })
-    await renderLoaded()
+  // İnceleme 2026-12-24: yalnız uç YOK (404 / 405, eski sürüm) ya da YETKİSİZ (403) iken bölüm çizilmez. Başka her okuma hatası
+  // (5xx, ağ) bölümü hata bandıyla gösterir — eskiden bölüm sessizce kayboluyordu (bkz. SystemHealthReviewFix.test.jsx).
+  it('uç yetkisizse (403) ya da yoksa (404) bölüm çizilmez', async () => {
+    api.admin.getWatchdog.mockResolvedValue({ success: false, status: 403, error: 'forbidden' })
+    const { unmount } = await renderLoaded()
     expect(toggleOf('watchdog')).toBeNull()
     expect(toggleOf('sys')).not.toBeNull()
+    unmount()
+    api.admin.getWatchdog.mockResolvedValue({ success: false, status: 404, error: 'not found' })
+    await renderLoaded()
+    expect(toggleOf('watchdog')).toBeNull()
   })
 
   it('test düğmesi yalnız global yöneticide', async () => {

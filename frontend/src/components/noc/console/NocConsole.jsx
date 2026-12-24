@@ -224,9 +224,10 @@ export default function NocConsole({ canWrite: canWriteProp = false }) {
                 {chips.map((c) => {
                   const label = chipLabel(c)
                   return (
-                    <Badge key={c.key} variant="outline" data-filter={c.key} className="h-10 gap-1 rounded-full bg-primary/5 pr-1 pl-2.5 font-medium sm:h-7 sm:pointer-coarse:h-11">
-                      <span className="max-w-[16rem] truncate">{label}</span>
-                      <Button type="button" variant="ghost" size="icon-xs" className="size-10 rounded-full sm:size-5 sm:pointer-coarse:size-10"
+                    // Etiket KESİLMEZ, sarar (2026-12-24, mweb incelemesi).
+                    <Badge key={c.key} variant="outline" data-filter={c.key} className="h-auto min-h-10 max-w-full gap-1 overflow-visible rounded-md bg-primary/5 py-0.5 pr-1 pl-2.5 font-medium whitespace-normal sm:min-h-7 sm:pointer-coarse:min-h-11 sm:pointer-coarse:py-0">
+                      <span data-slot="filter-chip-label" className="min-w-0 text-left [overflow-wrap:anywhere]">{label}</span>
+                      <Button type="button" variant="ghost" size="icon-xs" className="size-10 shrink-0 rounded-full sm:size-5 sm:pointer-coarse:size-10"
                         aria-label={t('noc.con.removeFilter', label)} onClick={() => { if (c.key === 'q') setDraftQ(''); patch(c.patch) }}>
                         <X aria-hidden="true" className="size-3" />
                       </Button>

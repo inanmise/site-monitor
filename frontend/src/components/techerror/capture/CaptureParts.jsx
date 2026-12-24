@@ -335,7 +335,7 @@ export function PanelBlocked({ url }) {
   return (
     <span className="flex flex-col gap-1" data-slot="te-panel-blocked">
       <span>{t('te.cap.panelBlocked')}</span>
-      <Button asChild variant="link" size="sm" className="h-auto w-fit p-0">
+      <Button asChild variant="link" size="sm" className="h-auto w-fit p-0 pointer-coarse:min-h-10 pointer-coarse:px-2">
         <a href={url} target="_blank" rel="noopener noreferrer" data-slot="te-panel-blocked-link">{t('te.cap.panelOpenTab')}</a>
       </Button>
     </span>

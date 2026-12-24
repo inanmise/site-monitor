@@ -131,6 +131,58 @@ describe('PqcVendorsView', () => {
     await waitFor(() => expect(api.pqc.vendorList).toHaveBeenCalledTimes(2))
   })
 
+  it('kayıt yanıtsız kalırsa (ağ hatası / 504) "kaydedilemedi" denmez: pencere kapanır, liste yeniden okunur', async () => {
+    api.pqc.vendorList.mockResolvedValue(list([item({ request: req() })]))
+    api.pqc.vendorSave.mockRejectedValueOnce(new Error('Failed to fetch'))
+    render(<PqcVendorsView />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit the request for odeme.tedarikci.example' }))
+    let dlg = await screen.findByRole('dialog')
+    fireEvent.change(within(dlg).getByLabelText('Status'), { target: { value: 'PLANNED' } })
+    fireEvent.click(within(dlg).getByText('Save'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await screen.findByText(/did not answer for the request for odeme\.tedarikci\.example; it may have been saved/)).toBeInTheDocument()
+    expect(screen.queryByText(/could not be saved/)).toBeNull()
+    await waitFor(() => expect(api.pqc.vendorList).toHaveBeenCalledTimes(2))
+
+    // 504 ağ geçidi yanıtı da belirsizdir
+    api.pqc.vendorSave.mockResolvedValueOnce({ success: false, status: 504, error: 'Gateway Timeout' })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the request for odeme.tedarikci.example' }))
+    dlg = await screen.findByRole('dialog')
+    fireEvent.change(within(dlg).getByLabelText('Status'), { target: { value: 'DONE' } })
+    fireEvent.click(within(dlg).getByText('Save'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(api.pqc.vendorList).toHaveBeenCalledTimes(3))
+
+    // Kesin ret (400, alan dışı) pencereyi açık tutar ve sunucu metnini gösterir
+    api.pqc.vendorSave.mockResolvedValueOnce({ success: false, status: 400, error: 'Kayıt dış taraf değil; talep açılamaz.' })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit the request for odeme.tedarikci.example' }))
+    dlg = await screen.findByRole('dialog')
+    fireEvent.change(within(dlg).getByLabelText('Status'), { target: { value: 'RESPONDED' } })
+    fireEvent.click(within(dlg).getByText('Save'))
+    expect(await screen.findByText('Kayıt dış taraf değil; talep açılamaz.')).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(api.pqc.vendorList).toHaveBeenCalledTimes(3)
+  })
+
+  it('uzun liste sayfalanır (25 satır); kutucuk sayımları tüm liste üzerinden, süzgeç değişince sayfa 1', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => item({ inventory_id: i + 1, domain: `host-${String(i + 1).padStart(2, '0')}.example`,
+      request: i % 2 === 0 ? req({ status: 'PLANNED', vendor_name: `V${i}` }) : null }))
+    api.pqc.vendorList.mockResolvedValue(list(many))
+    render(<PqcVendorsView />)
+    await screen.findByText('host-01.example')
+    expect(document.querySelectorAll('[data-slot="pqv-row"]')).toHaveLength(25)
+    expect(document.querySelector('[data-slot="pqv-tile"][data-key="all"]')).toHaveTextContent('60')
+    expect(document.querySelector('[data-slot="pqv-count"]')).toHaveTextContent('60 / 60')
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await waitFor(() => expect(screen.getByText('host-26.example')).toBeInTheDocument())
+    expect(screen.queryByText('host-01.example')).toBeNull()
+    // Süzgeç değişince ilk sayfaya döner
+    fireEvent.click(document.querySelector('[data-slot="pqv-tile"][data-key="PLANNED"]'))
+    await waitFor(() => expect(screen.getByText('host-01.example')).toBeInTheDocument())
+    expect(document.querySelectorAll('[data-slot="pqv-row"]')).toHaveLength(25)
+    expect(document.querySelector('[data-slot="pqv-count"]')).toHaveTextContent('30 / 60')
+  })
+
   it('mektup: TR / EN, kopyala, mailto; adres yoksa not', async () => {
     api.pqc.vendorList.mockResolvedValue(list([item({ request: req() }), item({ inventory_id: 2, domain: 'b.example' })]))
     render(<PqcVendorsView />)

@@ -66,14 +66,25 @@ export function serverText(res, t, fallbackKey) {
 
 /**
  * Canlı sunucu saati (ms) — `tickMs` aralıkla yeniden çizer (geciken rozetleri yoklama beklemeden belirsin). Saat farkı
- * `clock` (routineModel.serverClock) ile düzeltilir. Görünmeyen sekmede tarayıcı zamanlayıcıyı zaten yavaşlatır.
+ * `clock` (routineModel.serverClock) ile düzeltilir. Sekme gizliyken zamanlayıcı DURUR (arka planda gün sayfasının tamamı
+ * her turda boşa yeniden çiziliyordu); sekme görünür olunca saat hemen güncellenir ve tıklama yeniden başlar.
  */
 export function useServerNow(clock, tickMs = 30_000) {
   const [now, setNow] = useState(() => serverNowMs(clock))
   useEffect(() => {
-    setNow(serverNowMs(clock))
-    const id = setInterval(() => setNow(serverNowMs(clock)), tickMs)
-    return () => clearInterval(id)
+    const doc = typeof document === 'undefined' ? null : document
+    let id = null
+    const tick = () => setNow(serverNowMs(clock))
+    const start = () => { if (id == null) id = setInterval(tick, tickMs) }
+    const stop = () => { if (id != null) { clearInterval(id); id = null } }
+    const onVisibility = () => {
+      if (doc?.hidden) stop()
+      else { tick(); start() }
+    }
+    tick()
+    if (!doc?.hidden) start()
+    doc?.addEventListener('visibilitychange', onVisibility)
+    return () => { stop(); doc?.removeEventListener('visibilitychange', onVisibility) }
   }, [clock, tickMs])
   return now
 }

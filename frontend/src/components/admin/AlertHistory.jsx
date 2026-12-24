@@ -699,19 +699,19 @@ export default function AlertHistory({ domain = null, urlSync = false, types = n
       </div>
       {selected.size > 0 && (
         <div className="flex flex-wrap items-center gap-2" data-testid="alh-bulk-actions">
-          <Button type="button" variant="outline" size="sm" className="h-9" disabled={bulkBusy} onClick={() => bulkAction('acknowledge')}>
+          <Button type="button" variant="outline" size="sm" className="h-9 pointer-coarse:h-10" disabled={bulkBusy} onClick={() => bulkAction('acknowledge')}>
             <UserCheck aria-hidden="true" />{t('alh.ack')}
           </Button>
           {/* Yalnız paylaşımla eylem yapılan alarmlar seçiliyse toplu yeniden bildirim yok (sunucu atlardı, 2026-10-12) */}
           {alerts.some((a) => selected.has(a.id) && a.notify_scope !== false) && (
-            <Button type="button" variant="outline" size="sm" className="h-9" disabled={bulkBusy} onClick={() => bulkAction('re-notify')}>
+            <Button type="button" variant="outline" size="sm" className="h-9 pointer-coarse:h-10" disabled={bulkBusy} onClick={() => bulkAction('re-notify')}>
               <BellRing aria-hidden="true" />{t('alh.renotify')}
             </Button>
           )}
-          <Button type="button" variant="success" size="sm" className="h-9" disabled={bulkBusy} onClick={() => bulkAction('resolve')}>
+          <Button type="button" variant="success" size="sm" className="h-9 pointer-coarse:h-10" disabled={bulkBusy} onClick={() => bulkAction('resolve')}>
             <CheckCircle2 aria-hidden="true" />{t('alh.resolveAction')}
           </Button>
-          <Button type="button" variant="ghost" size="sm" className="h-9" disabled={bulkBusy} onClick={() => setSelected(new Set())}>
+          <Button type="button" variant="ghost" size="sm" className="h-9 pointer-coarse:h-10" disabled={bulkBusy} onClick={() => setSelected(new Set())}>
             {t('alh.bulk.clear')}
           </Button>
         </div>

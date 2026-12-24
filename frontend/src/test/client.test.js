@@ -399,17 +399,6 @@ describe('api.admin.getDbStats', () => {
   })
 })
 
-describe('api.admin.getSmtpLogs', () => {
-  it('GETs /api/admin/system/smtp-logs', async () => {
-    mockFetch([])
-    await api.admin.getSmtpLogs()
-    expect(global.fetch).toHaveBeenCalledWith(
-      '/api/admin/system/smtp-logs',
-      expect.any(Object)
-    )
-  })
-})
-
 describe('api.admin.getSystemHealth', () => {
   it('GETs /api/admin/system', async () => {
     mockFetch({ success: true })

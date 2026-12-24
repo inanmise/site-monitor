@@ -151,4 +151,26 @@ describe('Haftalık e-posta gönderim logu — pencere', () => {
     expect(await screen.findByText('No deliveries yet.')).toBeInTheDocument()
     expect(screen.queryByText('ağ yok')).toBeNull()
   })
+
+  it('uzun takım adı, alıcı, konu ve hata satırda KIRPILMAZ (inceleme 2026-12-24 — truncate yok, sararak tam)', async () => {
+    const LONG_TEAM = 'Dijital Kanallar Ödeme Sistemleri ve Kart Operasyonları Takımı (Bölüm / Uygulama Geliştirme)'
+    const LONG_TO = 'cok-uzun-bir-takim-adresi.dijital-kanallar-odeme-sistemleri@ornek-kurum.com.tr'
+    const LONG_SUBJECT = 'Haftalık erişilebilirlik raporu — ' + LONG_TEAM
+    const LONG_ERR = 'relay denied: 550 5.7.1 alıcı sunucu bu gönderene izin vermiyor, kurumsal geçidi denetleyin'
+    api.admin.getWeeklyAvailHistory.mockResolvedValue({ success: true, data: [
+      { id: 1, sent_at: '2026-09-28T07:30:00', team: LONG_TEAM, to: LONG_TO, cc: 'mudur.ve.lider.adresleri@ornek-kurum.com.tr', subject: LONG_SUBJECT, status: `FAILED: ${LONG_ERR}`, trigger: 'WEEKLY_AVAILABILITY' },
+    ] })
+    render(<Harness />)
+    await waitFor(() => expect(dataRows()).toHaveLength(1))
+    const row = dataRows()[0]
+    expect(row.querySelector('.truncate')).toBeNull()
+    expect(row.querySelector('[data-slot="wa-team"]')).toHaveTextContent(LONG_TEAM)
+    expect(row.querySelector('[data-slot="wa-to"]')).toHaveTextContent(LONG_TO)
+    expect(row.querySelector('[data-slot="wa-cc"]')).toHaveTextContent('mudur.ve.lider.adresleri@ornek-kurum.com.tr')
+    expect(row.querySelector('[data-slot="wa-subject"]')).toHaveTextContent(LONG_SUBJECT)
+    expect(row.querySelector('[data-slot="wa-err"]')).toHaveTextContent(LONG_ERR)
+    for (const s of ['wa-team', 'wa-to', 'wa-subject', 'wa-err']) {
+      expect(row.querySelector(`[data-slot="${s}"]`).className).toContain('[overflow-wrap:anywhere]')
+    }
+  })
 })

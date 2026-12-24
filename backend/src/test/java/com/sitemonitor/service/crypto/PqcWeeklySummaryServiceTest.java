@@ -276,6 +276,29 @@ class PqcWeeklySummaryServiceTest {
     }
 
     @Test
+    @DisplayName("değişim SY kovasından, seviye sayıları SY ∪ UG: yalnız UG olunan sertifikalar karşılaştırmada yok ve metin bunu adetle söyler")
+    void deltaScopeNamesUgOnlyCertificates() {
+        cert("a.example.com", 1L, null, PqcReadiness.CRITICAL, 1);   // takım 1 SY
+        cert("b.example.com", 2L, 1L, PqcReadiness.CRITICAL, 1);     // takım 1 yalnız UG
+        jdbc.update("INSERT INTO pqc_daily (snap_day, team_key, critical_count, risk_count, partial_count, ready_count, "
+                + "unknown_count, na_count) VALUES ('2027-02-22', 0, 2, 0, 0, 0, 0, 0), ('2027-02-15', 0, 2, 0, 0, 0, 0, 0), "
+                + "('2027-02-22', 1, 1, 0, 0, 0, 0, 0), ('2027-02-15', 1, 1, 0, 0, 0, 0, 0)");
+        PqcWeeklySummaryService s = service();
+        PqcWeeklyMail.Summary sum = s.summarize(1L, List.copyOf(rows), MON_10, s.new DailyContext(MON_10));
+        assertThat(sum.count(PqcReadiness.CRITICAL)).isEqualTo(2);               // SY ∪ UG
+        assertThat(sum.delta()).isEqualTo(new PqcWeeklyMail.Delta("ok", 1, 1, 0, 0, 1));
+        String tr = PqcWeeklyMail.build("Takım 1", sum, "", false).text();
+        assertThat(tr).contains("SY takımı olduğunuz").contains("yalnız UG takımı olarak sorumlu olduğu 1 sertifika");
+        assertThat(PqcWeeklyMail.build("Team 1", sum, "", true).text()).contains("Not included: 1 certificate(s)");
+
+        // yalnız SY sertifikası olan takım: ek cümle yok
+        PqcWeeklyMail.Summary only = s.summarize(2L, List.copyOf(rows), MON_10, s.new DailyContext(MON_10));
+        assertThat(only.delta().ugOnly()).isZero();
+        assertThat(PqcWeeklyMail.build("Takım 2", only, "", false).text()).contains("SY takımı olduğunuz")
+                .doesNotContain("dahil değil");
+    }
+
+    @Test
     @DisplayName("geçen haftaya göre değişim: okunamazsa 'okunamadı', geçmiş yoksa 'karşılaştırma yok', varsa sayılar — asla sahte 0")
     void deltaStates() {
         cert("a.example.com", 1L, null, PqcReadiness.CRITICAL, 1);

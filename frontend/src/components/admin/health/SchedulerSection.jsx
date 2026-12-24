@@ -6,8 +6,8 @@ import AlertBanner from '../../ui/AlertBanner.jsx'
 import HintPopover from '../../ui/HintPopover.jsx'
 import { ProgressBar, Spinner } from '../../ui/Progress.jsx'
 import ToneBadge from '../ToneBadge.jsx'
-import { executorStats, poolStats, clusterModel, relTime, SCAN_KINDS, HEALTH_THRESHOLDS, BADGE_TONE, LOCK_STATE_TONE } from './healthModel.js'
-import { CARD_GRID, ERR_T, OK_T, WARN_T, KvList, PodChip, RefreshButton, SectionToolbar, SubTitle, SysCard } from './HealthParts.jsx'
+import { executorStats, poolStats, clusterModel, relTime, SCAN_KINDS, BADGE_TONE, LOCK_STATE_TONE } from './healthModel.js'
+import { CARD_GRID, ERR_T, OK_T, WARN_T, LEVEL_T, KvList, PodChip, RefreshButton, SectionToolbar, SubTitle, SysCard } from './HealthParts.jsx'
 import { EvalRecorderRows, EvalVerifySection, SideJobsRows, CertChunksSection, CertChunksPodRows, CertModeBadge } from './ClusterRuntimeParts.jsx'
 import { scanChunkModel } from './clusterRuntimeModel.js'
 
@@ -166,9 +166,13 @@ function ClusterCard({ t, health }) {
  * (veritabanı); yürütücü ve havuz BU POD — kartlar etiketli (2026-10-23, çok pod R2b, MP-34 / MP-37a).
  */
 export default function SchedulerSection({
-  t, health, isAdmin, poolLastRefreshed, poolRefreshing, onRefreshPool,
+  t, health, isAdmin, canForceRun, canForceRelease, poolLastRefreshed, poolRefreshing, onRefreshPool,
   triggering, onForceRun, releasing, onForceRelease,
 }) {
+  // İnceleme 2026-12-24: düğmeler sunucunun matris yetkisini de ister (`scheduler.run` / `system_health.scheduler_lock`) —
+  // sayfa ikisini de hesaplayıp verir; verilmezse (eski çağıran) eski kural: global yönetici.
+  const showForceRun = canForceRun ?? isAdmin
+  const showForceRelease = canForceRelease ?? isAdmin
   const { scheduler, lock, executor_pool: executorPool, pool, scan, scan_alarm: scanAlarm, db_ms: dbMs } = health || {}
   const servedPod = health?.served_by_pod || health?.served_by || scheduler?.instance_id || null
   const isRunning = !!scheduler?.running
@@ -177,10 +181,14 @@ export default function SchedulerSection({
   const lockUnknown = !!lock?.error
   const ex = executorStats(executorPool)
   const pl = poolStats(pool, dbMs)
-  const dbMsTone = dbMs == null ? undefined : dbMs < 0 ? ERR_T : dbMs >= HEALTH_THRESHOLDS.dbMs.crit ? ERR_T : dbMs >= HEALTH_THRESHOLDS.dbMs.warn ? WARN_T : OK_T
+  // Tonlar modelin seviyelerinden (inceleme 2026-12-24): kart kendi eşiklerini kullanıyordu — %80 tam doluluk modelde uyarı,
+  // kartta yeşil; 200–499 ms kartta sarı ama genel bant sağlıklı. Artık bant, KPI ve kart aynı kararı çizer.
+  const dbMsTone = pl ? LEVEL_T[pl.msLevel] : undefined
+  const poolTone = pl ? (pl.occLevel === 'ok' ? OK_T : WARN_T) : 'text-muted-foreground'
   const mono = 'font-mono'
   const monoSm = 'font-mono text-xs'
   const scanLocal = scan?.source === 'local'
+  const scanUnknown = scanLocal || !scan || (!scan.last_run && !isRunning)
   const runs = scan?.runs || {}
   const scanChunks = scanChunkModel(scan)
   const updated = poolLastRefreshed
@@ -218,7 +226,7 @@ export default function SchedulerSection({
             <dd>{scheduler?.active_domains ?? '—'}</dd>
           </KvList>
           {runningElsewhere && <p className="text-xs text-muted-foreground" data-slot="sched-elsewhere">{t('hmp.runningElsewhereHint')}</p>}
-          {isAdmin && (
+          {showForceRun && (
             <Button type="button" className="h-10 self-start sm:h-9 pointer-coarse:h-10" disabled={isRunning || triggering} onClick={onForceRun} aria-busy={triggering || undefined}>
               {triggering ? t('sys.triggering') : t('sys.forceRun')}
             </Button>
@@ -240,7 +248,7 @@ export default function SchedulerSection({
                 <dt>{t('sys.lockedUntil')}</dt><dd>{formatDate(lock.locked_until)}</dd>
                 <dt>{t('hmp.heldByServingPod')}</dt><dd>{lock.held_by_me ? t('sys.yes') : t('sys.no')}</dd>
               </KvList>
-              {!lock.held_by_me && isAdmin && (
+              {!lock.held_by_me && showForceRelease && (
                 <Button type="button" variant="destructive" className="h-10 self-start sm:h-9 pointer-coarse:h-10" disabled={releasing} onClick={onForceRelease} aria-busy={releasing || undefined}>
                   {releasing ? t('sys.releasing') : t('sys.forceRelease')}
                 </Button>
@@ -261,7 +269,7 @@ export default function SchedulerSection({
         {ex && (
           <SysCard icon={Zap} cardKey="executor" iconClass={ex.saturated || ex.callerRuns > 0 ? WARN_T : 'text-amber-500'} title={t('health.queueTitle')}
             alarm={ex.saturated}
-            right={<ToneBadge tone={ex.queue === 0 ? 'success' : ex.saturated ? 'danger' : 'warning'} data-kind={ex.queue === 0 ? 'free' : 'locked'} className="font-semibold tabular-nums">{ex.queue}</ToneBadge>}>
+            right={<ToneBadge tone={BADGE_TONE[ex.level]} data-kind={ex.queue === 0 ? 'free' : 'locked'} data-level={ex.level} className="font-semibold tabular-nums">{ex.queue}</ToneBadge>}>
             <PodChip t={t} pod={servedPod} />
             <ProgressBar value={ex.queue} max={ex.cap} size="sm" showValue label={t('health.queuePending')} tone={ex.saturated ? 'crit' : ex.queue > ex.cap * 0.5 ? 'warn' : undefined} />
             <ProgressBar value={ex.active} max={Math.max(1, ex.pool)} size="sm" showValue label={t('health.queueActive')} tone={ex.active >= ex.pool && ex.pool > 0 ? 'warn' : undefined} />
@@ -304,29 +312,30 @@ export default function SchedulerSection({
         )}
 
         {/* DB bağlantı havuzu — BU POD */}
-        <SysCard icon={Database} cardKey="pool" iconClass={pl ? (pl.waiting > 0 ? ERR_T : pl.pct > 80 ? WARN_T : OK_T) : 'text-muted-foreground'} title={t('sys.poolTitle')}
-          right={pl && <ToneBadge tone={pl.waiting > 0 ? 'danger' : pl.pct > 80 ? 'warning' : 'success'} className="font-semibold tabular-nums">{pl.active} / {pl.max}</ToneBadge>}>
+        <SysCard icon={Database} cardKey="pool" iconClass={poolTone} title={t('sys.poolTitle')}
+          right={pl && <ToneBadge tone={BADGE_TONE[pl.occLevel]} data-level={pl.occLevel} className="font-semibold tabular-nums">{pl.active} / {pl.max}</ToneBadge>}>
           <PodChip t={t} pod={servedPod} />
           {pl ? (
             <>
-              <ProgressBar value={pl.active} max={pl.max} size="sm" showValue label={t('sys.poolActive')} tone={pl.waiting > 0 ? 'crit' : pl.pct > 80 ? 'warn' : undefined} />
+              <ProgressBar value={pl.active} max={pl.max} size="sm" showValue label={t('sys.poolActive')} tone={pl.occLevel === 'warn' ? 'warn' : undefined} />
               <KvList>
                 <dt>{t('sys.poolActive')}</dt><dd>{pl.active}</dd>
                 <dt>{t('sys.poolIdle')}</dt><dd>{pl.idle}</dd>
                 <dt>{t('sys.poolTotal')}</dt><dd>{pl.total}</dd>
                 <dt>{t('sys.poolWaiting')}</dt><dd className={pl.waiting > 0 ? WARN_T : undefined}>{pl.waiting}</dd>
                 <dt>{t('sys.poolMax')}</dt><dd>{pl.max}</dd>
-                {dbMs != null && (<><dt>{t('health.dbResponseMs')}</dt><dd className={dbMsTone}>{dbMs < 0 ? t('health.stDown') : `${dbMs} ms`}</dd></>)}
+                {dbMs != null && (<><dt>{t('health.dbResponseMs')}</dt><dd className={dbMsTone} data-slot="pool-db-ms" data-level={pl.msLevel}>{dbMs < 0 ? t('health.stDown') : `${dbMs} ms`}</dd></>)}
               </KvList>
             </>
           ) : <p className="text-[0.9em] text-muted-foreground">{t('sys.poolUnavailable')}</p>}
         </SysCard>
 
         {/* Sertifika taraması — KÜME (scan_runs; tablo okunamazsa bu pod'un belleği) */}
-        <SysCard icon={Radar} cardKey="scan" iconClass={scanAlarm ? ERR_T : scanLocal ? 'text-muted-foreground' : OK_T} title={t('health.scanTitle')} alarm={!!scanAlarm}
+        <SysCard icon={Radar} cardKey="scan" iconClass={scanAlarm ? ERR_T : scanUnknown ? 'text-muted-foreground' : OK_T} title={t('health.scanTitle')} alarm={!!scanAlarm}
           right={scanAlarm ? <ToneBadge tone="danger" className="font-semibold">{t('health.scanAlarm')}</ToneBadge>
-            // Küme kaydı okunamadıysa "Tamam" denmez — bu pod'un belleği kümeyi söylemez (inceleme H2: unknown ≠ OK)
-            : scanLocal ? <ToneBadge tone="muted" data-kind="unknown" className="font-semibold">{t('health.stUnknown')}</ToneBadge>
+            // Küme kaydı okunamadıysa "Tamam" denmez — bu pod'un belleği kümeyi söylemez (inceleme H2: unknown ≠ OK). Tarama verisi
+            // hiç yoksa / hiç koşu yoksa da "Tamam" değil (inceleme 2026-12-24)
+            : scanUnknown ? <ToneBadge tone="muted" data-kind="unknown" className="font-semibold">{t('health.stUnknown')}</ToneBadge>
               : <ToneBadge tone="success" className="font-semibold">{t('health.stOk')}</ToneBadge>}>
           {scanLocal ? <PodChip t={t} pod={servedPod} /> : <PodChip t={t} scope="cluster" />}
           {scanAlarm && <AlertBanner tone="danger" className="mb-0">{t('health.scanAlarm')}</AlertBanner>}

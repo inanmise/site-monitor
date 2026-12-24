@@ -354,7 +354,7 @@ public class ReminderNotifier {
             }
             long daysLeft = due == null ? 0 : ChronoUnit.DAYS.between(ReminderRules.today(now), due);
             ReminderMail.Info info = new ReminderMail.Info(row.getKind(), r.getId(), r.getTitle(), r.getNotes(), r.getUrl(),
-                    listName, r.getPriority(), r.isFlagged(), due == null ? null : ReminderRules.fmt(due, r.getDueTime(), st),
+                    listName, r.getPriority(), r.isFlagged(), due == null ? null : ReminderRules.fmt(due, r.getDueTime()),
                     daysLeft, teamName, personal, total, done, appUrl);
             subject = ReminderMail.subject(info, false);
             // Kişisel hatırlatmanın başlığı gönderim günlüğüne / push satırına / uygulama günlüğüne YAZILMAZ (yalnız sahibine
@@ -434,8 +434,10 @@ public class ReminderNotifier {
             }
 
             if (wantPush && push != null) {
-                UserPushService.LocalizedText text = new UserPushService.LocalizedText(ReminderMail.pushMessage(info, false),
-                        ReminderMail.pushMessage(info, true));
+                // Takım hatırlatmasında başlık kişinin push tavanına sığdırılır; zaman + durum düşmez (servis sondan keser).
+                int limit = push.messageCharLimit();
+                UserPushService.LocalizedText text = new UserPushService.LocalizedText(ReminderMail.pushMessage(info, false, limit),
+                        ReminderMail.pushMessage(info, true, limit));
                 String level = r.isFlagged() ? "HIGH" : "WARNING";
                 String key = "rem:" + r.getId() + ":" + row.getRefKey();
                 Map<String, Object> pr;

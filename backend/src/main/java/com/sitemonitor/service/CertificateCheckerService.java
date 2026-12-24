@@ -329,13 +329,18 @@ public class CertificateCheckerService {
     }
 
     /** {@code proxy} null = sunucunun kendi proxy ayarı ({@code site.monitor.proxy.*}). */
-    record CheckOptions(boolean viaProxy, String tlsMode, int timeoutSeconds, boolean lightweight, ProxyEndpoint proxy) {
+    record CheckOptions(boolean viaProxy, String tlsMode, int timeoutSeconds, boolean lightweight, ProxyEndpoint proxy,
+                        PublicMode pub) {
         CheckOptions(boolean viaProxy, String tlsMode, int timeoutSeconds, boolean lightweight) {
-            this(viaProxy, tlsMode, timeoutSeconds, lightweight, null);
+            this(viaProxy, tlsMode, timeoutSeconds, lightweight, null, null);
         }
 
-        CheckOptions withViaProxy(boolean v) { return new CheckOptions(v, tlsMode, timeoutSeconds, lightweight, proxy); }
-        CheckOptions withTlsMode(String m)   { return new CheckOptions(viaProxy, m, timeoutSeconds, lightweight, proxy); }
+        CheckOptions(boolean viaProxy, String tlsMode, int timeoutSeconds, boolean lightweight, ProxyEndpoint proxy) {
+            this(viaProxy, tlsMode, timeoutSeconds, lightweight, proxy, null);
+        }
+
+        CheckOptions withViaProxy(boolean v) { return new CheckOptions(v, tlsMode, timeoutSeconds, lightweight, proxy, pub); }
+        CheckOptions withTlsMode(String m)   { return new CheckOptions(viaProxy, m, timeoutSeconds, lightweight, proxy, pub); }
 
         String describe() { return (viaProxy ? "proxy" : "direct") + "/" + tlsMode; }
     }
@@ -354,6 +359,28 @@ public class CertificateCheckerService {
                 ? Math.min(timeoutOverride, MAX_TIMEOUT_SECONDS) : timeoutSeconds;
         return new CheckOptions(viaProxy, mode, timeout, false);
     }
+
+    /**
+     * Herkese açık (oturumsuz) denetleyici kipi — 2026-12-24 güvenlik incelemesi. Ana TLS soketi zaten doğrulanmış IP'lere
+     * (ya da statik proxy'ye) sabitliydi; yan istekler ise uygulama geneli kuralla gidiyordu: HSTS HEAD'i yönlendirmeleri
+     * iç adreslere izliyor, OCSP/CRL sertifikanın yazdığı adreslere çıkıyor (5 MB'lık listeleri paylaşılan önbelleğe
+     * dolduruyor), proxy yolunda sunucunun proxy kimlik bilgisi gidiyordu. Bu kipte:
+     * <ul>
+     *   <li>OCSP/CRL ağ çağrısı YAPILMAZ — iptal durumu {@link RevocationReason#NOT_CHECKED} (yalnız ağsız ön karar);</li>
+     *   <li>HSTS yalnız AYNI ada, AYNI porta ve doğrulanmış IP'lere (ya da statik proxy'ye, kimlik bilgisiz) sorulur;
+     *       başka hosta yönlendirme izlenmez, karar verilemezse {@code hsts} null (bilinmiyor);</li>
+     *   <li>DNS zenginleştirmesi yapılmaz, PQ sondası doğrulanmış IP'ye / statik proxy'ye gider;</li>
+     *   <li>bütün kontrol {@link #PUBLIC_TOTAL_MS} ile sınırlıdır (ana soket süre sonunda kapatılır).</li>
+     * </ul>
+     */
+    record PublicMode(long deadlineMs, List<String> pinnedIps) {
+        long remainingMs() { return deadlineMs - System.currentTimeMillis(); }
+    }
+
+    /** Herkese açık denetimin TOPLAM süre tavanı (ms): bağlantı + el sıkışma + PQ sondası + HSTS. */
+    static final long PUBLIC_TOTAL_MS = 30_000L;
+    /** Test dikişi — üretimde sabitin değeri. */
+    long publicTotalMs = PUBLIC_TOTAL_MS;
 
     /** Kayıt bazlı zaman aşımı tavanı — iki deneme yapıldığı için gerçek bekleme bunun 2 katına yaklaşır. */
     static final int MAX_TIMEOUT_SECONDS = 60;
@@ -380,9 +407,12 @@ public class CertificateCheckerService {
                                            int timeoutSec) {
         if (pinnedIps == null || pinnedIps.isEmpty()) throw new IllegalArgumentException("pinnedIps");
         String mode = tlsModeOverride == null || tlsModeOverride.isBlank() ? tlsMode : tlsModeOverride;
-        CheckOptions opts = new CheckOptions(false, mode, Math.max(1, Math.min(timeoutSec, MAX_TIMEOUT_SECONDS)), false);
         long startMs = System.currentTimeMillis();
-        Map<String, Object> result = doTryCheckOnce(domain, port, opts, startMs, List.copyOf(pinnedIps));
+        List<String> ips = List.copyOf(pinnedIps);
+        PublicMode pub = new PublicMode(startMs + publicTotalMs, ips);
+        CheckOptions opts = new CheckOptions(false, mode, Math.max(1, Math.min(timeoutSec, MAX_TIMEOUT_SECONDS)), false,
+                null, pub);
+        Map<String, Object> result = publicTimeLimit(doTryCheckOnce(domain, port, opts, startMs, ips), pub);
         result.put("via", "direct");
         result.put("tls_mode_used", opts.tlsMode());
         result.put("elapsed_ms", System.currentTimeMillis() - startMs);
@@ -397,12 +427,23 @@ public class CertificateCheckerService {
                                              int timeoutSec) {
         if (proxy == null) throw new IllegalArgumentException("proxy");
         String mode = tlsModeOverride == null || tlsModeOverride.isBlank() ? tlsMode : tlsModeOverride;
-        CheckOptions opts = new CheckOptions(true, mode, Math.max(1, Math.min(timeoutSec, MAX_TIMEOUT_SECONDS)), false, proxy);
         long startMs = System.currentTimeMillis();
-        Map<String, Object> result = doTryCheckOnce(domain, port, opts, startMs, List.of());
+        PublicMode pub = new PublicMode(startMs + publicTotalMs, List.of());
+        CheckOptions opts = new CheckOptions(true, mode, Math.max(1, Math.min(timeoutSec, MAX_TIMEOUT_SECONDS)), false,
+                proxy, pub);
+        Map<String, Object> result = publicTimeLimit(doTryCheckOnce(domain, port, opts, startMs, List.of()), pub);
         result.put("via", "proxy");
         result.put("tls_mode_used", opts.tlsMode());
         result.put("elapsed_ms", System.currentTimeMillis() - startMs);
+        return result;
+    }
+
+    /** Toplam süre dolduğu için kesilen herkese açık kontrol hatası, soket hatası değil SÜRE hatası olarak yazılır. */
+    private Map<String, Object> publicTimeLimit(Map<String, Object> result, PublicMode pub) {
+        if ("error".equals(result.get("status")) && pub.remainingMs() <= 0) {
+            result.put("error", "Check exceeded the total time limit (" + (publicTotalMs / 1000) + "s)");
+            result.put("error_class", "NETWORK");
+        }
         return result;
     }
 
@@ -438,6 +479,12 @@ public class CertificateCheckerService {
                     ? (opts.proxy() != null ? openViaProxy(factory, domain, port, timeoutSec, opts.proxy())
                                             : openViaProxy(factory, domain, port, timeoutSec))
                     : connectFirstReachable(factory, domain, port, timeoutSec, resolvedIps);
+            // Herkese açık kip: toplam süre sonunda ana soket kapatılır — el sıkışmayı damla damla yollayan sunucu, okuma
+            // başına zaman aşımını yenileyerek denetleyici iznini süresiz tutamaz.
+            java.util.concurrent.ScheduledFuture<?> publicWatch = opts.pub() == null ? null
+                    : CAPTURE_DEADLINE.schedule(() -> {
+                        try { socket.close(); } catch (IOException ignore) { /* zaten kapandı */ }
+                    }, Math.max(1L, opts.pub().remainingMs()), java.util.concurrent.TimeUnit.MILLISECONDS);
             try (socket) {
                 captureRoute(route, socket);
                 socket.setSoTimeout(timeoutSec * 1000);
@@ -493,8 +540,9 @@ public class CertificateCheckerService {
                 result.put("chrome_p256_ca", p256.status());
                 if (!p256.subjects().isEmpty()) result.put("chrome_p256_ca_subjects", p256.subjects());
                 if (p256.link() != null) result.put("chrome_p256_ca_link", p256.link());
-                com.sitemonitor.service.crypto.PqKeyExchangeProbe.Detail pq =
-                        pqKeyExchangeDetail(opts.lightweight(), useProxy, route.get("peer_ip"), domain, port, timeoutSec);
+                com.sitemonitor.service.crypto.PqKeyExchangeProbe.Detail pq = opts.pub() != null
+                        ? publicPqDetail(opts, route.get("peer_ip"), domain, port, timeoutSec)
+                        : pqKeyExchangeDetail(opts.lightweight(), useProxy, route.get("peer_ip"), domain, port, timeoutSec);
                 putPqDetail(result, pq);
 
                 String revocation = "UNKNOWN";
@@ -521,7 +569,11 @@ public class CertificateCheckerService {
 
                     // Revocation (OCSP then CRL)
                     // + NEDEN (2026-10-08): "UNKNOWN" tek başına sebebi söylemiyordu (adres yok / LDAP / ulaşılamadı).
-                    ChainValidationService.RevocationCheck rc = chainValidator.checkRevocationDetailed(peerCerts);
+                    // Herkese açık kip: OCSP/CRL'e ÇIKILMAZ (adresi denetlenen sunucunun sertifikası yazıyor) — yalnız ağsız
+                    // ön karar, yoksa NOT_CHECKED ("sorgulanmadı"; hiçbir zaman sahte VALID değil).
+                    ChainValidationService.RevocationCheck rc = opts.pub() != null
+                            ? publicRevocation(peerCerts)
+                            : chainValidator.checkRevocationDetailed(peerCerts);
                     revocation = rc != null && rc.status() != null ? rc.status() : "UNKNOWN";
                     result.put("revocation_status", revocation);
                     if (rc != null && rc.reason() != null) result.put("revocation_reason", rc.reason());
@@ -556,6 +608,16 @@ public class CertificateCheckerService {
                 if (opts.lightweight()) {
                     result.put("resolved_ip", resolvedIps.isEmpty() ? null : resolvedIps.get(0));
                     result.put("hsts", null);
+                    return result;
+                }
+
+                if (opts.pub() != null) {
+                    // Herkese açık kip: DNS zenginleştirmesi YOK (ad yeniden çözülmez), HSTS yalnız aynı ada / doğrulanmış
+                    // IP'lere ya da statik proxy'ye, kimlik bilgisiz (bkz. PublicMode).
+                    result.put("resolved_ip", resolvedIps.isEmpty() ? null : resolvedIps.get(0));
+                    PublicHead head = publicHsts(domain, port, opts);
+                    result.put("hsts", head.hsts());
+                    result.put("http_status", head.finalStatus());
                     return result;
                 }
 
@@ -626,6 +688,8 @@ public class CertificateCheckerService {
                 }
 
                 return result;
+            } finally {
+                if (publicWatch != null) publicWatch.cancel(false);
             }
         } catch (java.net.SocketTimeoutException e) {
             logCheckFailure(useProxy, "timeout", domain, port, startMs, resolvedIps, e);
@@ -694,6 +758,176 @@ public class CertificateCheckerService {
 
     private static int pqTimeoutMs(int timeoutSec) {
         return Math.max(1_000, Math.min(PQ_PROBE_MAX_TIMEOUT_MS, timeoutSec * 1000));
+    }
+
+    /**
+     * Herkese açık kipin PQ sondası: doğrudan yolda YALNIZ doğrulanmış IP'ye (ad yeniden çözülmez), proxy yolunda statik
+     * proxy ucuna kimlik bilgisiz {@code CONNECT}. Sonda en kötü 3 deneme × 2 × zaman aşımı sürdüğü için zaman aşımı kalan
+     * toplam sürenin altıda birini geçmez; 1 sn'den az kaldıysa koşmaz (alanlar boş = bilinmiyor). Hata fırlatmaz.
+     */
+    com.sitemonitor.service.crypto.PqKeyExchangeProbe.Detail publicPqDetail(CheckOptions opts, Object peerIp,
+            String domain, int port, int timeoutSec) {
+        if (!pqProbeEnabled || opts.pub() == null) return null;
+        long budget = Math.min(pqTimeoutMs(timeoutSec), opts.pub().remainingMs() / 6);
+        if (budget < 1_000) return null;
+        int timeoutMs = (int) budget;
+        try {
+            if (opts.viaProxy()) {
+                ProxyEndpoint p = opts.proxy();
+                if (p == null) return null;
+                return com.sitemonitor.service.crypto.PqKeyExchangeProbe.probeWithCompat(
+                        (to, onSocket) -> ProxySettings.openTunnel(p.host(), p.port(), null, null, domain, port, to, onSocket),
+                        domain, timeoutMs, null);
+            }
+            String host = peerIp instanceof String s && !s.isBlank() ? s
+                    : (opts.pub().pinnedIps().isEmpty() ? null : opts.pub().pinnedIps().get(0));
+            if (host == null) return null;
+            return com.sitemonitor.service.crypto.PqKeyExchangeProbe.probeWithCompat(host, domain, port, timeoutMs, null);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Herkese açık kipin iptal sonucu: ağsız ön karar ya da {@link RevocationReason#NOT_CHECKED} — OCSP/CRL'e çıkılmaz. */
+    private ChainValidationService.RevocationCheck publicRevocation(Certificate[] peerCerts) {
+        ChainValidationService.RevocationCheck pre = chainValidator.revocationPrecheck(peerCerts);
+        return pre != null ? pre : ChainValidationService.RevocationCheck.unknown(RevocationReason.NOT_CHECKED, null);
+    }
+
+    /** Herkese açık HSTS yoklamasının sonucu: {@code hsts} true / false / null (bilinmiyor) + son (yönlendirme dışı) durum kodu. */
+    record PublicHead(Boolean hsts, Integer finalStatus) {
+        static final PublicHead UNKNOWN = new PublicHead(null, null);
+    }
+
+    /** Tek HEAD yanıtının okunan kısmı. */
+    record RawHead(int status, boolean sts, String location) {}
+
+    /** Herkese açık HEAD yanıt başlıklarının toplam bayt tavanı. */
+    static final int PUBLIC_HEAD_MAX_HEADER_BYTES = 16 * 1024;
+    /** İzlenen yönlendirmenin yol + sorgu uzunluk tavanı (istek satırı). */
+    static final int PUBLIC_HEAD_MAX_PATH = 2048;
+
+    /**
+     * Herkese açık kipin HSTS yoklaması: {@code https://domain/} adresine HEAD — doğrudan yolda yalnız DOĞRULANMIŞ IP'lere,
+     * proxy yolunda statik proxy'ye kimlik bilgisiz. Yönlendirme yalnız AYNI ad + AYNI port + https ise izlenir (yeni çözümleme
+     * yok); başka hosta / porta / şemaya giden yönlendirmede ya da herhangi bir hatada sonuç null (bilinmiyor) — o host'un
+     * politikası bu adı bağlamaz ve doğrulanmamış bir adrese bağlantı açılmaz. Başlık bulunduğu her yanıtta true; yönlendirme
+     * olmayan bir yanıtta yoksa false. Hop başına süre min({@link #hstsHopTotalMs}, kalan toplam süre).
+     */
+    PublicHead publicHsts(String domain, int port, CheckOptions opts) {
+        String path = "/";
+        try {
+            for (int hop = 0; hop < SafeRedirect.MAX_HOPS; hop++) {
+                long remaining = opts.pub().remainingMs();
+                if (remaining < 500) return PublicHead.UNKNOWN;
+                RawHead r = publicHead(domain, port, path, opts, Math.min(hstsHopTotalMs, remaining));
+                boolean redirect = SafeRedirect.isRedirect(r.status());
+                if (r.sts()) return new PublicHead(true, redirect ? null : r.status());
+                if (!redirect) return new PublicHead(false, r.status());
+                URI cur = URI.create("https://" + domain + (isDefaultHttpsPort(port) ? "" : ":" + port) + path);
+                URI next = SafeRedirect.nextHop(cur, r.location());
+                if (next == null || !"https".equalsIgnoreCase(next.getScheme()) || next.getHost() == null
+                        || !domain.equalsIgnoreCase(next.getHost())
+                        || (next.getPort() == -1 ? 443 : next.getPort()) != port) {
+                    return PublicHead.UNKNOWN;
+                }
+                String rawPath = next.getRawPath();
+                String nextPath = (rawPath == null || rawPath.isEmpty() ? "/" : rawPath)
+                        + (next.getRawQuery() == null ? "" : "?" + next.getRawQuery());
+                if (nextPath.length() > PUBLIC_HEAD_MAX_PATH) return PublicHead.UNKNOWN;
+                path = nextPath;
+            }
+        } catch (Exception e) {
+            log.debug("Public HSTS check failed for {}: {}", domain, e.getMessage());
+        }
+        return PublicHead.UNKNOWN;
+    }
+
+    /** Tek hop: doğrulanmış IP'lere / statik proxy'ye TLS + ham HEAD; toplam süre bekçisi soketi kapatır. */
+    RawHead publicHead(String domain, int port, String path, CheckOptions opts, long budgetMs) throws IOException {
+        long started = System.currentTimeMillis();
+        int perOpMs = (int) Math.max(1_000L, Math.min(4_000L, budgetMs));
+        int perOpSec = Math.max(1, perOpMs / 1000);
+        SSLSocket socket;
+        if (opts.viaProxy()) {
+            if (opts.proxy() == null) throw new IOException("public proxy missing");
+            socket = openViaProxy(TRUST_ALL_FACTORY, domain, port, perOpSec, opts.proxy());
+        } else {
+            // Boş liste adla bağlanmak (yeniden çözümleme) demek olurdu — herkese açık doğrudan yolda yasak.
+            if (opts.pub().pinnedIps().isEmpty()) throw new IOException("no validated address");
+            socket = connectFirstReachable(TRUST_ALL_FACTORY, domain, port, perOpSec, opts.pub().pinnedIps());
+        }
+        long left = Math.max(1L, budgetMs - (System.currentTimeMillis() - started));
+        java.util.concurrent.ScheduledFuture<?> watch = CAPTURE_DEADLINE.schedule(() -> {
+            try { socket.close(); } catch (IOException ignore) { /* zaten kapandı */ }
+        }, left, java.util.concurrent.TimeUnit.MILLISECONDS);
+        try (socket) {
+            socket.setSoTimeout(perOpMs);
+            SSLParameters params = socket.getSSLParameters();
+            params.setServerNames(Collections.singletonList(new SNIHostName(domain)));
+            socket.setSSLParameters(params);
+            socket.startHandshake();
+            String hostHeader = isDefaultHttpsPort(port) ? domain : domain + ":" + port;
+            String req = "HEAD " + path + " HTTP/1.1\r\n"
+                    + "Host: " + hostHeader + "\r\n"
+                    + "User-Agent: Java/" + System.getProperty("java.version", "") + "\r\n"
+                    + "Accept: */*\r\n"
+                    + "Connection: close\r\n\r\n";
+            socket.getOutputStream().write(req.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            socket.getOutputStream().flush();
+            RawHead head = readRawHead(socket.getInputStream());
+            // Süre dolduktan sonra okunan (yarıda kesilmiş olabilecek) başlıklar kullanılmaz — "HSTS yok" diye raporlanmasın.
+            if (System.currentTimeMillis() - started >= budgetMs) throw new IOException("HSTS time limit");
+            return head;
+        } finally {
+            watch.cancel(false);
+        }
+    }
+
+    /** HEAD yanıt başlıkları — tavanlı (toplam 16 KB, satır 8 KB, 100 başlık, en çok 4 ara 1xx yanıt). */
+    static RawHead readRawHead(java.io.InputStream in) throws IOException {
+        int[] budget = { PUBLIC_HEAD_MAX_HEADER_BYTES };
+        for (int interim = 0; interim < 5; interim++) {
+            String statusLine = rawHeadLine(in, budget);
+            if (statusLine == null) throw new IOException("empty response");
+            if (!statusLine.startsWith("HTTP/1.") || statusLine.length() < 12) throw new IOException("bad status line");
+            int code;
+            try {
+                code = Integer.parseInt(statusLine.substring(9, 12));
+            } catch (NumberFormatException e) {
+                throw new IOException("bad status code");
+            }
+            boolean sts = false;
+            String location = null;
+            int lines = 0;
+            String line;
+            while ((line = rawHeadLine(in, budget)) != null && !line.isEmpty()) {
+                if (++lines > 100) throw new IOException("too many headers");
+                int c = line.indexOf(':');
+                if (c <= 0) continue;
+                String name = line.substring(0, c).trim();
+                if (name.equalsIgnoreCase("Strict-Transport-Security")) sts = true;
+                else if (name.equalsIgnoreCase("Location") && location == null) location = line.substring(c + 1).trim();
+            }
+            if (line == null) throw new IOException("headers cut short");
+            if (code >= 100 && code < 200) continue;
+            return new RawHead(code, sts, location);
+        }
+        throw new IOException("too many interim responses");
+    }
+
+    private static String rawHeadLine(java.io.InputStream in, int[] budget) throws IOException {
+        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+        int b;
+        while ((b = in.read()) != -1) {
+            if (--budget[0] < 0) throw new IOException("headers too large");
+            if (b == '\n') break;
+            if (buf.size() >= 8192) throw new IOException("header line too long");
+            buf.write(b);
+        }
+        if (b == -1 && buf.size() == 0) return null;
+        String line = buf.toString(java.nio.charset.StandardCharsets.ISO_8859_1);
+        return line.endsWith("\r") ? line.substring(0, line.length() - 1) : line;
     }
 
     /** Sonda ayrıntısını sonuç haritasına yazar (null = sonda koşmadı → hiçbir alan yazılmaz). */

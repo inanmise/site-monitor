@@ -87,6 +87,21 @@ public class ChainValidationService {
     @Value("${site.monitor.cache.crl-max-size:200}")
     private int crlCacheMaxSize;
 
+    /**
+     * CRL önbelleğinin BAYT bütçesi (MB, 2026-12-24 güvenlik incelemesi). Yalnız kayıt sayısı sınırı yetmiyordu:
+     * tek liste {@link #MAX_CRL_BYTES} (5 MB) olabilir ve ayrıştırılmış X509CRL bellekte DER'in kat kat fazlasını
+     * tutar — 200 kayıt × büyük liste heap'i tek başına doldurabiliyordu. Ağırlık = DER uzunluğu ×
+     * {@link #CRL_HEAP_FACTOR}; her kayıt en az bütçe / {@code crl-max-size} sayılır, böylece kayıt sayısı sınırı da
+     * korunur. 0 ya da negatif = önbellek kapalı (her kontrol listeyi yeniden indirir).
+     */
+    @Value("${site.monitor.cache.crl-max-mb:64}")
+    private int crlCacheMaxMb = 64;
+
+    /** Ayrıştırılmış CRL'nin heap'te DER boyutuna göre kaba katsayısı (girdi nesneleri + imzalı baytlar). */
+    static final int CRL_HEAP_FACTOR = 8;
+    /** Bütçe üst sınırı (MB): yanlış girilmiş dev bir değer int / long taşmasına yol açmasın. */
+    static final int CRL_CACHE_MAX_MB_CAP = 4096;
+
     @Value("${site.monitor.cache.crl-ttl-hours:1}")
     private int crlCacheTtlHours;
 
@@ -114,11 +129,44 @@ public class ChainValidationService {
 
     @PostConstruct
     public void init() {
+        long budget = crlCacheBudgetBytes();
+        int floor = crlCacheMaxSize > 0 && budget > 0
+                ? (int) Math.min(Integer.MAX_VALUE, Math.max(1L, budget / crlCacheMaxSize)) : 1;
         crlCache = Caffeine.newBuilder()
-                .maximumSize(crlCacheMaxSize)
+                .maximumWeight(crlCacheMaxSize > 0 ? budget : 0L)
+                .weigher((String url, X509CRL crl) -> crlWeight(crl, floor))
                 .expireAfterWrite(crlCacheTtlHours, TimeUnit.HOURS)
                 .build();
         resolveProxyFromEnv();
+    }
+
+    /** Önbelleğin bayt bütçesi; ayar sıkıştırılır (0 … {@link #CRL_CACHE_MAX_MB_CAP} MB). */
+    long crlCacheBudgetBytes() {
+        int mb = Math.max(0, Math.min(CRL_CACHE_MAX_MB_CAP, crlCacheMaxMb));
+        return mb * 1024L * 1024L;
+    }
+
+    /**
+     * Bir CRL'nin önbellek ağırlığı: DER uzunluğu × {@link #CRL_HEAP_FACTOR}, en az {@code floor}. Kodlama
+     * okunamazsa en kötü durum ({@link #MAX_CRL_BYTES}) sayılır — ağırlık hiçbir zaman eksik tahmin edilmez.
+     */
+    static int crlWeight(X509CRL crl, int floor) {
+        long der;
+        try {
+            byte[] enc = crl == null ? null : crl.getEncoded();
+            der = enc == null ? MAX_CRL_BYTES : enc.length;
+        } catch (Exception e) {
+            der = MAX_CRL_BYTES;
+        }
+        long w = Math.max((long) Math.max(1, floor), der * CRL_HEAP_FACTOR);
+        return (int) Math.min(Integer.MAX_VALUE, w);
+    }
+
+    /** Test dikişi: önbellekteki kayıt sayısı ve toplam ağırlık (bekleyen tahliyeler işlendikten sonra). */
+    long[] crlCacheStats() {
+        crlCache.cleanUp();
+        long weighted = crlCache.policy().eviction().map(e -> e.weightedSize().orElse(-1L)).orElse(-1L);
+        return new long[] { crlCache.estimatedSize(), weighted };
     }
 
     /**
@@ -535,9 +583,9 @@ public class ChainValidationService {
                     // TAVANLI: CRL adresi sertifikanın CRL-DP uzantısından geliyor — izlenen
                     // sunucunun yazdığı bir dize. İzleme hedefini sıradan bir kullanıcı
                     // tanımlayabildiği için tavansız okuma, tek-pod üretimde OOM ile kesinti
-                    // demekti. AYRICA: indirilen CRL crlCache'e giriyor ve cache 200 KAYIT
-                    // tutuyor (bayt değil) — tavan olmadan 200 büyük liste heap'i tek başına
-                    // doldurabilirdi. Gerçek CRL'ler çoğunlukla < 1 MB.
+                    // demekti. AYRICA: indirilen CRL crlCache'e giriyor; önbellek artık BAYT
+                    // bütçesiyle (crl-max-mb) sınırlı, bu tavan tek kaydın üst sınırı.
+                    // Gerçek CRL'ler çoğunlukla < 1 MB.
                     der = com.sitemonitor.util.HttpBodies.readCapped(is, MAX_CRL_BYTES, "CRL");
                 }
             } finally {

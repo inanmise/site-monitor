@@ -28,7 +28,7 @@ export function WeeklyStatusChips({ facets, value, onChange, mineCount, showMine
   const current = value || ALL
   const chip = (v, text, extra) => (
     <ToggleGroupItem key={v} value={v} role="button" aria-pressed={current === v} aria-checked={undefined} data-chip={v}
-      className={cn('h-8 flex-none rounded-full border px-3 text-xs font-medium data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground', extra)}>
+      className={cn('h-8 flex-none rounded-full border px-3 text-xs font-medium pointer-coarse:h-10 data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground', extra)}>
       {text}
     </ToggleGroupItem>
   )

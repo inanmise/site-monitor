@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { useLanguage, useT } from '../../i18n/index.jsx'
 import { localeFor } from '../../i18n/dateLocale.js'
 import { useElementWidth } from '../../hooks/useElementWidth.js'
+import { useCoarsePointer } from '../../hooks/useCoarsePointer.js'
 import MonthCalendar from '../ui/MonthCalendar.jsx'
 import { DAY_STATUSES, addDays, daysBetween, isIsoDate, mondayOf, shortDate } from './routineModel.js'
 import { cn } from '@/lib/utils'
@@ -15,6 +16,8 @@ import { cn } from '@/lib/utils'
  *    WAI "grid" deseni: tek odaklanabilir hücre (gezici tabindex), oklar gün/hafta gezer, Home/End aralığın uçları,
  *    Enter / Boşluk günü açar (`onOpenDay(date)`).
  *  - daha dar kapta `ui/MonthCalendar` (ay görünümü, ay gezinmesi; telefonda noktalı yoğun kip).
+ *  - Dokunmatikte (`(pointer: coarse)`, 2026-12-24 mweb incelemesi) kap ne kadar geniş olursa olsun ay görünümü: yıl
+ *    ızgarasının 12–20 px hücreleri parmakla doğru güne dokunulacak boyda değil (geniş tablet / yatay ekran).
  *  - Ölçüm 0 iken (jsdom, ilk boyamadan önce) YIL ızgarası seçilir: birim testleri ızgarayı görür. Gerçek tarayıcıda
  *    `useElementWidth`'in geri çağrılı ref'i ölçümü commit sırasında (boyamadan önce) yapar — telefonda ızgara görünüp
  *    kaybolmaz.
@@ -37,6 +40,16 @@ export function isFutureDay(date, status, today) {
 }
 
 export const HEAT_GRID_MIN_PX = 900
+
+/**
+ * Yerleşim kararı: dokunmatik → her zaman ay görünümü; fareyle kap ≥ `HEAT_GRID_MIN_PX` (ya da ölçülemedi: 0) → yıl
+ * ızgarası, daha dar → ay görünümü.
+ */
+export function heatmapMode(width, coarse) {
+  if (coarse) return 'month'
+  return width === 0 || width >= HEAT_GRID_MIN_PX ? 'grid' : 'month'
+}
+
 export const HEAT_GAP_PX = 3
 /** Gün sayılan (rengi olan) durumlar. */
 export const COUNTED_STATUSES = Object.freeze(['COMPLETED', 'COMPLETED_PARTIAL', 'INCOMPLETE', 'MISSED', 'OPEN'])
@@ -284,7 +297,8 @@ export default function RoutineHeatmap({ days = [], from, to, today, onOpenDay =
   const { lang } = useLanguage()
   const locale = localeFor(lang)
   const [ref, width] = useElementWidth()
-  const mode = width === 0 || width >= HEAT_GRID_MIN_PX ? 'grid' : 'month'
+  const coarse = useCoarsePointer()
+  const mode = heatmapMode(width, coarse)
   const byDate = useMemo(() => {
     const m = new Map()
     for (const d of Array.isArray(days) ? days : []) if (d && isIsoDate(d.date)) m.set(d.date, d)

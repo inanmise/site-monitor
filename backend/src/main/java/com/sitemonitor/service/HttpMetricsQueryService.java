@@ -88,12 +88,18 @@ public class HttpMetricsQueryService {
         this.topCache = null;
     }
 
-    /** Endpoint listesi (seçici + özet): aralıkta endpoint başına toplamlar (GROUP BY — satır taşınmaz). */
+    /**
+     * Endpoint listesi (seçici + özet): aralıkta endpoint başına toplamlar (GROUP BY — satır taşınmaz). 2026-12-24:
+     * {@link #series} / {@link #overview} ile AYNI aralık kuralı — doğrulanır (from &gt; to ya da okunamayan tarih → 400) ve
+     * {@value #MAX_RANGE_DAYS} güne kırpılır; eskiden ham metin doğrudan sorguya gidiyor, yıllık aralık tüm tabloyu
+     * grupluyordu.
+     */
     public List<Map<String, Object>> endpoints(String from, String to) {
+        Range rg = Range.of(from, to);
         // Güvenli ada çevirme iki ham adı aynı ada katlayabilir (eski satırlar) → birleştir.
         Map<String, long[]> merged = new LinkedHashMap<>();
         Map<String, String> lastSeen = new HashMap<>();
-        for (Object[] r : repo.aggregateByEndpoint(from, to)) {
+        for (Object[] r : repo.aggregateByEndpoint(rg.from(), rg.to())) {
             String name = HttpMetricsAggregate.safeEndpoint(r[0] == null ? null : r[0].toString());
             long[] a = merged.computeIfAbsent(name, k -> new long[4]);
             a[0] += num(r[1]);

@@ -43,6 +43,26 @@ describe('PqcBadge', () => {
     expect(outer).not.toHaveBeenCalled()
   })
 
+  // 2026-12-24 mweb: kısa ekranda (telefon, yatay tablet) açıklama ekrandan taşmaz —
+  // içerik kullanılabilir yüksekliğe sınırlı, gövde kayar, ayrıntı düğmesi altta sabit kalır.
+  it('açıklama kullanılabilir yüksekliğe sınırlı; gövde kayar, ayrıntı düğmesi gövde dışında', async () => {
+    render(<PqcBadge cert={{ domain: 'bank.example.com', pqc_level: 'CRITICAL', pqc_reasons: ['CHROME_P256_CA', 'LEAF_P256', 'NO_PQ_KEX', 'NO_TLS13'] }}
+      rowLabel="bank.example.com" onOpenDetail={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: /quantum readiness: Critical/ }))
+    const detail = await screen.findByRole('dialog', { name: 'Quantum readiness' })
+    expect(detail.className).toContain('max-h-(--radix-popover-content-available-height)')
+    expect(detail.className).toContain('flex-col')
+    expect(detail.className).toContain('overflow-hidden')
+    const body = detail.querySelector('[data-slot="pqc-detail-body"]')
+    expect(body).not.toBeNull()
+    expect(body.className).toContain('overflow-y-auto')
+    expect(body.className).toContain('min-h-0')
+    expect(body.getAttribute('tabindex')).toBe('0')
+    expect(body.querySelectorAll('[data-slot="pqc-reason"]').length).toBe(4)
+    const open = within(detail).getByRole('button', { name: /Open certificate details/ })
+    expect(body.contains(open)).toBe(false)
+  })
+
   it('nedensiz hazır seviyede "ek bulgu yok"', async () => {
     render(<PqcBadge cert={{ domain: 'ok', pqc_level: 'READY' }} />)
     fireEvent.click(screen.getByRole('button', { name: /quantum readiness: Ready/ }))

@@ -243,6 +243,77 @@ class PublicTlsCheckControllerTest {
         assertThat((List<?>) d2.get("apm_links")).isNotEmpty();
     }
 
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("2026-12-24 güvenlik: revocation_reason yanıtta (\"sorgulanmadı\" bilinmeyen gösterilir, yeşil değil)")
+    void revocationReasonCarried() {
+        CertificateCheckerService checker = mock(CertificateCheckerService.class);
+        Map<String, Object> raw = new LinkedHashMap<>();
+        raw.put("status", "ok");
+        raw.put("revocation_status", "UNKNOWN");
+        raw.put("revocation_reason", "NOT_CHECKED");
+        when(checker.checkPinned(eq("example.com"), eq(443), any(), eq("default"), anyInt())).thenReturn(raw);
+        Map<String, Object> data = (Map<String, Object>) controller(checker, "93.184.215.14")
+                .check("example.com", null, new MockHttpServletRequest()).getBody().get("data");
+        assertThat(data).containsEntry("revocation_status", "UNKNOWN").containsEntry("revocation_reason", "NOT_CHECKED");
+    }
+
+    @Test
+    @DisplayName("2026-12-24 güvenlik: aynı IP'den aynı anda en çok 2 denetim; üçüncüsü 429, sayaç bitince temizlenir")
+    void perIpInFlightCap() throws Exception {
+        CertificateCheckerService checker = mock(CertificateCheckerService.class);
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(2);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        when(checker.checkPinned(anyString(), anyInt(), any(), any(), anyInt())).thenAnswer(inv -> {
+            entered.countDown();
+            assertThat(release.await(20, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            return new LinkedHashMap<>(Map.of("status", "ok"));
+        });
+        PublicTlsCheckController c = controller(checker, "93.184.215.14");
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<ResponseEntity<Map<String, Object>>> a =
+                    pool.submit(() -> c.check("a.example", null, new MockHttpServletRequest()));
+            java.util.concurrent.Future<ResponseEntity<Map<String, Object>>> b =
+                    pool.submit(() -> c.check("b.example", null, new MockHttpServletRequest()));
+            assertThat(entered.await(20, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+            ResponseEntity<Map<String, Object>> third = c.check("c.example", null, new MockHttpServletRequest());
+            assertThat(third.getStatusCode().value()).isEqualTo(429);
+            assertThat(third.getBody()).containsEntry("code", "RATE_LIMITED");
+
+            // Başka bir IP etkilenmez.
+            assertThat(c.enterIp("198.51.100.7")).isTrue();
+            c.leaveIp("198.51.100.7");
+
+            release.countDown();
+            assertThat(a.get(20, java.util.concurrent.TimeUnit.SECONDS).getStatusCode().value()).isEqualTo(200);
+            assertThat(b.get(20, java.util.concurrent.TimeUnit.SECONDS).getStatusCode().value()).isEqualTo(200);
+            assertThat(c.inFlightIps()).isZero();
+            assertThat(c.check("d.example", null, new MockHttpServletRequest()).getStatusCode().value()).isEqualTo(200);
+            assertThat(c.inFlightIps()).isZero();
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("enterIp / leaveIp: sınır 2, boşalınca kayıt silinir")
+    void enterLeaveRule() {
+        PublicTlsCheckController c = controller(mock(CertificateCheckerService.class), "93.184.215.14");
+        assertThat(c.enterIp("203.0.113.1")).isTrue();
+        assertThat(c.enterIp("203.0.113.1")).isTrue();
+        assertThat(c.enterIp("203.0.113.1")).isFalse();
+        c.leaveIp("203.0.113.1");
+        assertThat(c.enterIp("203.0.113.1")).isTrue();
+        c.leaveIp("203.0.113.1");
+        c.leaveIp("203.0.113.1");
+        assertThat(c.inFlightIps()).isZero();
+        c.leaveIp("203.0.113.1");
+        assertThat(c.inFlightIps()).isZero();
+    }
+
     private static PublicTlsCheckController controller(CertificateCheckerService checker, String... ips) {
         return new PublicTlsCheckController(checker, null, 8) {
             @Override

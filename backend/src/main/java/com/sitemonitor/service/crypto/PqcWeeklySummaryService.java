@@ -51,7 +51,8 @@ import java.util.function.Supplier;
  * </ul>
  *
  * İçerik {@link PqcWeeklyMail}: takımın SY ∪ UG sertifikalarının seviye sayıları (Kuantum Geçişi sayfasıyla aynı önbellekli
- * liste), geçen haftaya göre değişim ({@code pqc_daily} SY kovası; okunamazsa söylenir, asla 0), son 7 günün
+ * liste), geçen haftaya göre değişim ({@code pqc_daily} SY kovası — yalnız UG olunan sertifikalar bu karşılaştırmada yoktur ve
+ * metin bunu adetle söyler; okunamazsa söylenir, asla 0), son 7 günün
  * iyileşme / gerileme sayısı ({@code pqc_level_changes}), kalan gün ve ilk 5 kritik sertifika.
  */
 @Slf4j
@@ -350,10 +351,11 @@ public class PqcWeeklySummaryService {
         Map<String, Integer> levels = new LinkedHashMap<>();
         for (String l : PqcReadiness.LEVELS) levels.put(l, 0);
         List<CertificateDto> critical = new ArrayList<>();
-        int total = 0;
+        int total = 0, ugOnly = 0;
         for (CertificateDto d : rows) {
             if (d == null || !owns(d, teamId)) continue;
             total++;
+            if (!teamId.equals(d.getTeamId())) ugOnly++;   // takım bu sertifikada yalnız UG — günlük geçmişte (SY kovası) yok
             String level = d.getPqcLevel() == null || !levels.containsKey(d.getPqcLevel()) ? PqcReadiness.UNKNOWN : d.getPqcLevel();
             levels.merge(level, 1, Integer::sum);
             if (PqcReadiness.CRITICAL.equals(level)) critical.add(d);
@@ -375,7 +377,10 @@ public class PqcWeeklySummaryService {
         } catch (RuntimeException e) {
             log.warn("Kuantum haftalık özeti: seviye değişiklikleri okunamadı (takım {}): {}", teamId, e.toString());
         }
-        return new PqcWeeklyMail.Summary(levels, total, PqcNoticeRules.daysLeft(now), daily.delta(teamId), improved, regressed, top);
+        // Değişim günlük geçmişin SY kovasından; seviye sayıları SY ∪ UG — yalnız UG olunan sertifika adedi metinde söylenir.
+        PqcWeeklyMail.Delta delta = daily.delta(teamId);
+        if (delta.ok()) delta = delta.withUgOnly(ugOnly);
+        return new PqcWeeklyMail.Summary(levels, total, PqcNoticeRules.daysLeft(now), delta, improved, regressed, top);
     }
 
     static boolean owns(CertificateDto d, Long teamId) {

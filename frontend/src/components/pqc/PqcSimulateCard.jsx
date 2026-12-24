@@ -94,11 +94,17 @@ export default function PqcSimulateCard({ data, scope, lang }) {
 
   const kindOptions = KINDS.map((k) => ({ value: k, label: t(`pqp.sim.kind.${k}`) }))
   const targetOptions = SIM_TARGETS.map((v) => ({ value: v, label: t(`pqp.sim.target.${v}`) }))
-  const toggle = (d, on) => setPicked((s) => {
-    const n = new Set(s)
-    if (on) { if (n.size < SIM_MAX_DOMAINS) n.add(d) } else n.delete(d)
-    return n
-  })
+  // Seçim (tür, CA, takım, kayıt, hedef) değişince gösterilen sonuç ve süren istek artık ekrandaki seçime ait değildir:
+  // sonuç temizlenir, süren isteğin yanıtı yok sayılır (geç dönen eski seçimin sonucu yeni seçimin altında görünmez).
+  const invalidate = () => { seq.current++; ctl.current?.abort(); setResult(null); setState('idle'); setError(null) }
+  const toggle = (d, on) => {
+    invalidate()
+    setPicked((s) => {
+      const n = new Set(s)
+      if (on) { if (n.size < SIM_MAX_DOMAINS) n.add(d) } else n.delete(d)
+      return n
+    })
+  }
 
   const run = async () => {
     const p = simulateParams({ kind, ca, team, domains: [...picked], target })
@@ -119,7 +125,10 @@ export default function PqcSimulateCard({ data, scope, lang }) {
     setError(res?.error || res?.errorInfo?.message || t('pqp.sim.failed'))
   }
 
-  const changeKind = (k) => { setKind(k); setResult(null); setState('idle'); setError(null) }
+  const changeKind = (k) => { invalidate(); setKind(k) }
+  const changeCa = (v) => { invalidate(); setCa(v) }
+  const changeTeam = (v) => { invalidate(); setTeam(v) }
+  const changeTarget = (v) => { invalidate(); setTarget(v) }
 
   return (
     <Card data-slot="pqp-sim" data-state={state} className="min-w-0">
@@ -143,7 +152,7 @@ export default function PqcSimulateCard({ data, scope, lang }) {
           {kind === 'ca' && (cas.length === 0 ? (
             <p data-slot="pqp-sim-ca-none" className="m-0 text-sm text-muted-foreground">{t('pqp.sim.caNone')}</p>
           ) : (
-            <NativeSelect data-slot="pqp-sim-ca" value={ca} onChange={(e) => setCa(e.target.value)} aria-label={t('pqp.sim.caLabel')}
+            <NativeSelect data-slot="pqp-sim-ca" value={ca} onChange={(e) => changeCa(e.target.value)} aria-label={t('pqp.sim.caLabel')}
               className="h-10 w-full min-w-0 max-w-full">
               {cas.map((c) => <NativeSelectOption key={c.name} value={c.name}>{`${c.name} (${fmt(c.count, lang)})`}</NativeSelectOption>)}
             </NativeSelect>
@@ -151,7 +160,7 @@ export default function PqcSimulateCard({ data, scope, lang }) {
           {kind === 'team' && (teams.length === 0 ? (
             <p className="m-0 text-sm text-muted-foreground">{t('pqp.teamsNone')}</p>
           ) : (
-            <NativeSelect data-slot="pqp-sim-team" value={team} onChange={(e) => setTeam(e.target.value)} aria-label={t('pqp.sim.teamLabel')}
+            <NativeSelect data-slot="pqp-sim-team" value={team} onChange={(e) => changeTeam(e.target.value)} aria-label={t('pqp.sim.teamLabel')}
               className="h-10 w-full min-w-0 max-w-full">
               {teams.map((r) => {
                 const v = teamValue(r)
@@ -191,7 +200,7 @@ export default function PqcSimulateCard({ data, scope, lang }) {
         <div className="flex min-w-0 flex-col gap-2">
           <p className="m-0 text-sm font-medium">{t('pqp.sim.targetLabel')}</p>
           <div className="flex min-w-0">
-            <SegmentedControl value={target} onChange={setTarget} ariaLabel={t('pqp.sim.targetLabel')}
+            <SegmentedControl value={target} onChange={changeTarget} ariaLabel={t('pqp.sim.targetLabel')}
               className="max-w-full flex-wrap" options={targetOptions} />
           </div>
           <p data-slot="pqp-sim-target" data-value={target}

@@ -609,6 +609,49 @@ describe('routineModel — değişmez güncelleme, iyimser işaret, yoklama', ()
     expect(mergePolled(prev, null)).toBe(prev)
   })
 
+  it('mergePolled: maddeleri ve kendi alanları değişmeyen bölüm / bant ESKİ nesne; değişen yeni', () => {
+    const prev = buildSheet()
+    const next = buildSheet({ now: '2026-11-26T10:41:32Z' })
+    // Yalnız haftalık bantta bir madde değişti
+    next.groups[1].sections[0].items[1] = { ...next.groups[1].sections[0].items[1], state: 'DONE' }
+    const merged = mergePolled(prev, next)
+    expect(merged).not.toBe(prev)
+    expect(merged.now).toBe('2026-11-26T10:41:32Z')
+    expect(merged.groups[0]).toBe(prev.groups[0]) // DAY değişmedi: bant ve bölümleri aynı nesne
+    expect(merged.groups[0].sections[0]).toBe(prev.groups[0].sections[0])
+    expect(merged.groups[0].sections[1]).toBe(prev.groups[0].sections[1])
+    expect(merged.groups[2]).toBe(prev.groups[2])
+    expect(merged.groups[1]).not.toBe(prev.groups[1])
+    expect(merged.groups[1].sections[0]).not.toBe(prev.groups[1].sections[0])
+    expect(merged.groups[1].sections[0].items[0]).toBe(prev.groups[1].sections[0].items[0])
+    expect(merged.groups[1].sections[0].items[1].state).toBe('DONE')
+
+    // Bölümün kendi alanı (pencere) değişirse bölüm yeni nesne; maddeleri eski nesne
+    const next2 = buildSheet()
+    next2.groups[0].sections[1] = { ...next2.groups[0].sections[1], window_from: '16:00' }
+    const merged2 = mergePolled(prev, next2)
+    expect(merged2.groups[0]).not.toBe(prev.groups[0])
+    expect(merged2.groups[0].sections[0]).toBe(prev.groups[0].sections[0])
+    expect(merged2.groups[0].sections[1]).not.toBe(prev.groups[0].sections[1])
+    expect(merged2.groups[0].sections[1].window_from).toBe('16:00')
+    expect(merged2.groups[0].sections[1].items[0]).toBe(prev.groups[0].sections[1].items[0])
+
+    // Madde çıkarılırsa bölüm yeni
+    const next3 = buildSheet()
+    next3.groups[0].sections[0] = { ...next3.groups[0].sections[0], items: next3.groups[0].sections[0].items.slice(0, 4) }
+    const merged3 = mergePolled(prev, next3)
+    expect(merged3.groups[0].sections[0]).not.toBe(prev.groups[0].sections[0])
+    expect(merged3.groups[0].sections[0].items).toHaveLength(4)
+
+    // Bant dönemi değişirse (yeni hafta) eski bant / bölüm kullanılmaz
+    const next4 = buildSheet()
+    next4.groups[1] = { ...next4.groups[1], period_key: '2026-W49' }
+    const merged4 = mergePolled(prev, next4)
+    expect(merged4.groups[1]).not.toBe(prev.groups[1])
+    expect(merged4.groups[1].sections[0]).not.toBe(prev.groups[1].sections[0])
+    expect(merged4.groups[1].period_key).toBe('2026-W49')
+  })
+
   it('mergePolled: yoklama çıktıktan SONRA yerleşen madde eski (onaylı) hâlinde kalır; sonraki yoklama uygulanır', () => {
     // Tik bitti (kuyruk silindi): ekranda sunucunun onayladığı DONE (sürüm 2). Tikten ÖNCE çıkmış yoklama PENDING (sürüm 1) getirir.
     const prev = buildSheet()

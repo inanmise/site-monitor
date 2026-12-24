@@ -470,8 +470,43 @@ class CertNetworkOutageMultiPodTest {
 
         assertThat(s.onRun(8, 10, 0.8, true, 3, 0.5)).isFalse();
         assertThat(s.onRun(0, 40, 0.0, false, 3, 0.5)).isTrue();
-        assertThat(s.snapshot()).isEqualTo(CertNetworkOutageService.NONE);
+        // Okunamayan durum "kesinti yok" ile birlikte okuma hatasını da taşır (2026-12-24) — okuyucu yeşile boyamaz
+        assertThat(s.snapshot()).isEqualTo(CertNetworkOutageService.NONE.withReadError("DataAccessResourceFailureException"));
+        assertThat(s.snapshot().active()).isFalse();
         assertThat(alertMails.get() + resolvedMails.get()).isZero();
+    }
+
+    @Test
+    @DisplayName("Okuma düşerse son bilinen durum gösterilir ama okuma hatası işareti taşır; okuma dönünce işaret kalkar")
+    void readFailure_keepsLastKnownWithErrorFlag() {
+        JdbcTemplate flaky = mock(JdbcTemplate.class);
+        java.util.Map<String, Object> row = new java.util.HashMap<>();
+        row.put("id", 7L);
+        row.put("detected_at", "2026-12-24T01:00:00");
+        row.put("status", "ONGOING");
+        row.put("network_errors", 8);
+        row.put("total_checks", 10);
+        row.put("error_rate", 0.8);
+        when(flaky.queryForList(anyString()))
+                .thenReturn(List.of(row))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("bağlantı yok"))
+                .thenReturn(List.of(row));
+        CertNetworkOutageService s = new CertNetworkOutageService(flaky, email, settings).withSystemAdminEmailDefault(ADMIN);
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000_000L);
+        s.clock = now::get;
+
+        CertNetworkOutageService.Snapshot ok = s.snapshot();
+        assertThat(ok.active()).isTrue();
+        assertThat(ok.readError()).isNull();
+
+        now.addAndGet(CertNetworkOutageService.MEMO_MS + 1);
+        CertNetworkOutageService.Snapshot failed = s.snapshot();
+        assertThat(failed.active()).as("son bilinen durum korunur").isTrue();
+        assertThat(failed.lastNetworkErrors()).isEqualTo(8);
+        assertThat(failed.readError()).isEqualTo("DataAccessResourceFailureException");
+
+        CertNetworkOutageService.Snapshot again = s.snapshot();
+        assertThat(again.readError()).as("hata ezberlenmez, sonraki okuma yeniden dener").isNull();
     }
 
     private long traces(String subject, String statusPart) {

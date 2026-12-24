@@ -14,7 +14,8 @@ import ChangesTab from './userdetail/ChangesTab.jsx'
 import EffectiveAccessTab from './userlife/EffectiveAccessTab.jsx'
 import { SectionCard } from './userdetail/parts.jsx'
 import { useSection, unwrap } from './userdetail/useSection.js'
-import { effectivePermissions, fullNameOf, teamIdsOf } from './userdetail/userDetailModel.js'
+import { canSeeEffectiveAccess, effectivePermissions, fullNameOf, teamIdsOf } from './userdetail/userDetailModel.js'
+import { usePermissions } from '../../contexts/PermissionsProvider.jsx'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader } from '@/components/shadcn/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/shadcn/tabs'
 import { Badge } from '@/components/shadcn/badge'
@@ -61,11 +62,15 @@ export default function UserDetailPanel({ user, teams = [], isAdmin, globalAdmin
   // Kullanıcı değişiklik geçmişi YALNIZ global yönetici: sunucu (`/api/admin/history?resource=USER`) kapsamlı müdüre
   // 403 verir (`requireNotScopedAdmin`) — sekme ve istek kapsamlı müdürde hiç yok (eskiden 403 hatasıyla açılıyordu).
   const canSeeHistory = !!isAdmin && !!globalAdmin
+  // Etkin erişim (2026-12-24 güvenlik): sunucu kapısının aynası — global yönetici ya da hedefin takımını YÖNETEN müdür
+  // (USER / TEAM_ADMIN hedefi). Geçemeyen için sekme ve istek hiç yok (hata bandı da yok).
+  const { scope } = usePermissions()
+  const canSeeAccess = canSeeEffectiveAccess({ isAdmin, globalAdmin, scope, user })
   const [tab, setTab] = useState(() => {
     if (initialTab === 'directory') return showDirectory ? 'directory' : 'overview'
     if (initialTab === 'permissions' && !isAdmin) return 'overview'
     if (initialTab === 'changes' && !canSeeHistory) return 'overview'
-    if (initialTab === 'access' && !isAdmin) return 'overview'
+    if (initialTab === 'access' && !canSeeAccess) return 'overview'
     return initialTab || 'overview'
   })
   const bodyRef = useRef(null)
@@ -98,10 +103,10 @@ export default function UserDetailPanel({ user, teams = [], isAdmin, globalAdmin
     sp.bind(unwrap(await api.admin.history('USER', user.id, { page: sp.apiPage, size: sp.pageSize }), t('ud.errChanges')))
   ), canSeeHistory)
 
-  // Etkin erişim (Y2 §11): sekme açılınca okunur (sunucu: users.list + kapsam; kapsam dışı 404)
+  // Etkin erişim (Y2 §11): sekme açılınca okunur (sunucu: global görücü ya da takımı yöneten müdür; görmediği kişi 404)
   const [accessOpened, setAccessOpened] = useState(() => initialTab === 'access')
   const access = useSection(`ea:${user.id}`, async () => unwrap(await api.admin.userEffectiveAccess(user.id), t('eacc.err')).data,
-    !!isAdmin && accessOpened)
+    canSeeAccess && accessOpened)
 
   const perms = useMemo(() => effectivePermissions(matrix.data, user.system_role), [matrix.data, user.system_role])
 
@@ -130,7 +135,7 @@ export default function UserDetailPanel({ user, teams = [], isAdmin, globalAdmin
       count: membership.data ? membership.data.memberships.length : (membership.loading ? null : teamIds.length) },
     { key: 'notifications', label: t('ud.tabNotifications'), icon: BellRing, count: contacts.data ? contacts.data.length : null },
     isAdmin && { key: 'permissions', label: t('ud.tabPermissions'), icon: ShieldCheck, count: perms ? perms.granted : null },
-    isAdmin && { key: 'access', label: t('eacc.tab'), icon: KeyRound },
+    canSeeAccess && { key: 'access', label: t('eacc.tab'), icon: KeyRound },
     canSeeHistory && { key: 'changes', label: t('ud.tabChanges'), icon: History, count: history.data ? Number(history.data.total ?? 0) : null },
     showDirectory && { key: 'directory', label: t('ud.tabDirectory'), icon: SearchCheck },
   ].filter(Boolean)
@@ -172,7 +177,7 @@ export default function UserDetailPanel({ user, teams = [], isAdmin, globalAdmin
             onOpenDirectory={showDirectory ? () => openTab('directory') : undefined} />
         </SheetHeader>
 
-        <Tabs value={tab} onValueChange={openTab} className="flex min-h-0 flex-1 flex-col gap-0">
+        <Tabs value={tab === 'access' && !canSeeAccess ? 'overview' : tab} onValueChange={openTab} className="flex min-h-0 flex-1 flex-col gap-0">
           <div className="shrink-0 border-y bg-background">
             {/* Telefonda sekmeler yatay kayar; kenarlar yumuşak solar (kaydırılabilir olduğu görünsün), hedefler 44 px */}
             <TabsList variant="line" aria-label={t('ud.tabsLabel')}
@@ -203,7 +208,7 @@ export default function UserDetailPanel({ user, teams = [], isAdmin, globalAdmin
                 <PermissionsTab role={user.system_role} section={matrix} perms={perms} />
               </TabsContent>
             )}
-            {isAdmin && (
+            {canSeeAccess && (
               <TabsContent value="access" className="mt-0">
                 <EffectiveAccessTab section={access} />
               </TabsContent>
