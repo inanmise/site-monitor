@@ -560,6 +560,7 @@ public class CertificateService {
         Set<String> activeDomains = new HashSet<>(activeInventory.size());
         Map<String, Integer> tierMap = new HashMap<>(activeInventory.size());
         Map<String, String> sensitivityMap = new HashMap<>();   // veri hassasiyeti (kuantum paket G3) — çoğu kayıtta boş
+        Set<String> pinnedDomains = new HashSet<>();            // SSL pinning bayrağı (kuantum paket K-C) — çoğu kayıtta yok
         // domain → sorumlu (SY) takım — dashboard kart etiketi + takım filtresi için.
         // Yalnız aktif envanterin atıf yaptığı takımları yükle (tüm teams tablosu yerine).
         Set<Long> neededTeamIds = activeInventory.stream()
@@ -591,6 +592,7 @@ public class CertificateService {
             if (inv.getTags() != null && !inv.getTags().isBlank()) tagsMap.put(d, inv.getTags());
             if (inv.getTier() != null) tierMap.put(d, inv.getTier());
             if (inv.getDataSensitivity() != null) sensitivityMap.put(d, inv.getDataSensitivity());
+            if (Boolean.TRUE.equals(inv.getSslPinning())) pinnedDomains.add(d);
             if (inv.getPlatform() != null) platformMap.put(d, inv.getPlatform());
             if (inv.getPlatformDetail() != null && !inv.getPlatformDetail().isBlank()) platformDetailMap.put(d, inv.getPlatformDetail());
             if (inv.getPort() != null) portMap.put(d, inv.getPort());
@@ -620,6 +622,7 @@ public class CertificateService {
                     CertificateDto dto = toDto(c);
                     dto.setTier(tierMap.get(c.getDomain()));
                     dto.setDataSensitivity(sensitivityMap.get(c.getDomain()));
+                    if (pinnedDomains.contains(c.getDomain())) dto.setSslPinning(Boolean.TRUE);
                     dto.setPort(portMap.get(c.getDomain()));
                     dto.setTeamId(teamIdMap.get(c.getDomain()));
                     dto.setTeamName(teamNameMap.get(c.getDomain()));

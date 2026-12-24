@@ -328,6 +328,14 @@ public class CertificateDto {
     @com.fasterxml.jackson.annotation.JsonIgnore
     private String dataSensitivity;
 
+    /**
+     * Envanterin "SSL pinning" bayrağı (2026-12-24, kuantum paket K-C): yalnız {@code true} anlamlıdır (bayrak yöneticinin
+     * elle işaretidir; null = işaretlenmemiş). Liste JSON'una YAZILMAZ; kuantum özeti "sabitlenmiş ara sertifika
+     * yenilemede değişecek" uyarısı için okur.
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private Boolean sslPinning;
+
     /** Envanterdeki TLS portu (443 dışı hedefler için; null = envantersiz). */
     private Integer port;
 
