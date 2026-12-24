@@ -417,11 +417,74 @@ class OnCallRoutineReportH2Test {
         OnCallRoutineManagerService.Snapshot s = m.snapshot(60_000);
         assertThat(s).isNotNull();
         assertThat(calls.get()).isEqualTo(2);
-        // Sonraki hata eldeki (eski) görüntüyü bozmaz: eskiyince hesap hata verse de o döner
+        // Sonraki hata eldeki (eski) görüntüyü bozmaz: eskiyince hesap hata verse de o döner — ama yalnız
+        // maxAge + STALE_GRACE_MS içinde; daha eski görüntü null (2026-12-24 inceleme: dışa aktarıcı bayat seri yazmasın).
         failing[0] = true;
-        now[0] += 120_000;
+        now[0] += 90_000;
         assertThat(m.snapshot(60_000)).isSameAs(s);
         assertThat(calls.get()).isEqualTo(3);
+        now[0] += OnCallRoutineManagerService.FAILURE_BACKOFF_MS - 1;   // geri çekilme içinde, yaş 100 sn
+        assertThat(m.snapshot(60_000)).isSameAs(s);
+        assertThat(calls.get()).isEqualTo(3);
+        now[0] += 30_000;                                               // yaş 130 sn > 60 + 60 → okunamadı
+        assertThat(m.snapshot(60_000)).isNull();
+        assertThat(calls.get()).isEqualTo(4);
+        now[0] += 1;                                                    // geri çekilme içinde de null kalır
+        assertThat(m.snapshot(60_000)).isNull();
+        assertThat(calls.get()).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("2026-12-24 inceleme: başka istek hesaplarken eski görüntü yalnız maxAge + STALE_GRACE_MS içinde döner")
+    void managerStaleWhileComputingIsBounded() throws Exception {
+        OnCallRoutineManagerService m = new OnCallRoutineManagerService(svc, rig.store, reports) {
+            @Override
+            Snapshot compute() {
+                return new Snapshot(clock.getAsLong(), Instant.EPOCH, LocalDate.parse("2026-11-26"), List.of(), false,
+                        false, false, false, false, List.of());
+            }
+        };
+        long[] now = { 1_000_000L };
+        m.clock = () -> now[0];
+        OnCallRoutineManagerService.Snapshot s = m.snapshot(60_000);
+        assertThat(s).isNotNull();
+        java.util.concurrent.CountDownLatch held = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread holder = new Thread(() -> {
+            m.lock.lock();
+            try {
+                held.countDown();
+                release.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                m.lock.unlock();
+            }
+        });
+        holder.setDaemon(true);
+        holder.start();
+        try {
+            assertThat(held.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            now[0] += 90_000;   // eski ama sınır içinde → beklemeden döner
+            assertThat(m.snapshot(60_000)).isSameAs(s);
+            now[0] += 60_000;   // yaş 150 sn → null (çağıran 503 / source_up 0)
+            assertThat(m.snapshot(60_000)).isNull();
+        } finally {
+            release.countDown();
+            holder.join(10_000);
+        }
+    }
+
+    @Test
+    @DisplayName("2026-12-24 inceleme: recentOrNull sınırı")
+    void managerRecentOrNullRule() {
+        OnCallRoutineManagerService.Snapshot s = new OnCallRoutineManagerService.Snapshot(1_000L, Instant.EPOCH,
+                LocalDate.parse("2026-11-26"), List.of(), false, false, false, false, false, List.of());
+        long grace = OnCallRoutineManagerService.STALE_GRACE_MS;
+        assertThat(OnCallRoutineManagerService.recentOrNull(null, 5_000, 60_000)).isNull();
+        assertThat(OnCallRoutineManagerService.recentOrNull(s, 1_000 + 60_000 + grace, 60_000)).isSameAs(s);
+        assertThat(OnCallRoutineManagerService.recentOrNull(s, 1_000 + 60_000 + grace + 1, 60_000)).isNull();
+        assertThat(OnCallRoutineManagerService.recentOrNull(s, 999, 60_000)).isNull();   // saat geri gitti
     }
 
     EmailNotificationService failingMail(String status) {

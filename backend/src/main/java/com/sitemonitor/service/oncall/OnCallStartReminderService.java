@@ -215,7 +215,6 @@ public class OnCallStartReminderService {
             log.warn("Nöbet hatırlatması için kişiler / çizelgeler okunamadı — tur atlandı: {}", e.toString());
             return new TickResult(0, 0, 0, unknown);
         }
-        prefCursor = nextCursor;
         List<Candidate> candidates = new java.util.ArrayList<>();
         for (OnCallReminderPref p : wanted) {
             if (closing || (scheduler != null && scheduler.sideJobsStopping())) break;
@@ -237,7 +236,10 @@ public class OnCallStartReminderService {
                 candidates.add(new Candidate(u, p, slot));
             }
         }
-        if (candidates.isEmpty()) return new TickResult(0, 0, 0, unknown);
+        if (candidates.isEmpty()) {
+            prefCursor = nextCursor;
+            return new TickResult(0, 0, 0, unknown);
+        }
         // Pasif ya da silinmiş takımın dilimine hatırlatma yok (inceleme #7) — aday takımlar tek okumayla
         Map<Long, Team> teamById = new HashMap<>();
         try {
@@ -248,6 +250,9 @@ public class OnCallStartReminderService {
             log.warn("Nöbet hatırlatması için takımlar okunamadı — tur atlandı: {}", e.toString());
             return new TickResult(0, 0, 0, unknown);
         }
+        // İmleç ancak bütün okumalar (kişiler, çizelgeler, takımlar) başarılıysa ilerler (2026-12-24 inceleme): takımlar
+        // okunamazsa aynı sayfa sonraki turda yeniden denenir. Gönderim döngüsünün kendisi talep satırlarıyla korunur.
+        prefCursor = nextCursor;
         Map<Long, java.util.Optional<Long>> openByTeam = new HashMap<>();
         for (Candidate c : candidates) {
             if (closing || (scheduler != null && scheduler.sideJobsStopping())) break;

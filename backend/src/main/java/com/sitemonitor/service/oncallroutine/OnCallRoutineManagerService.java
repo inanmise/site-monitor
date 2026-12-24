@@ -52,6 +52,12 @@ public class OnCallRoutineManagerService {
     static final long FAILURE_BACKOFF_MS = 10_000L;
     /** Kilit bekleme sınırı (testlerde kısaltılır). */
     long lockWaitMs = LOCK_WAIT_MS;
+    /**
+     * Hesap yapılamadığında (başka istek hesaplıyor, geri çekilme, hata) eldeki görüntü en çok {@code maxAgeMs} + bu süre
+     * eskiyse döner; daha eskiyse {@code null} (2026-12-24 inceleme: veritabanı uzun süre okunamazken eski görüntü sınırsız
+     * dönüyor, dışa aktarıcı `source_up` 1 ile bayat nöbet rutini serileri yazıyordu).
+     */
+    static final long STALE_GRACE_MS = 60_000L;
     private volatile long failedAt = Long.MIN_VALUE;
 
     public OnCallRoutineManagerService(OnCallRoutineService svc, OnCallRoutineStore store, OnCallRoutineReportStore reports) {
@@ -85,7 +91,7 @@ public class OnCallRoutineManagerService {
      * {@code as_of}'unu taşır); hiç görüntü yoksa kilit en çok {@link #LOCK_WAIT_MS} beklenir (2026-12-24: sınırsız
      * {@code lock()} istek iş parçacıklarını kilitlenen bir hesabın arkasında bekletiyordu) — alınamazsa {@code null}.
      * Başarısız hesap {@link #FAILURE_BACKOFF_MS} boyunca hatırlanır; o sürede ve hesap hata verdiğinde de eldeki (eski)
-     * görüntü, o da yoksa {@code null} döner. {@code null} = "okunamadı" — çağıran 503 verir, asla boş pano uydurulmaz.
+     * görüntü — en çok {@code maxAgeMs} + {@link #STALE_GRACE_MS} eskiyse —, değilse {@code null} döner. {@code null} = "okunamadı" — çağıran 503 verir, asla boş pano uydurulmaz.
      */
     public Snapshot snapshot(long maxAgeMs) {
         Snapshot c = cached;
@@ -97,22 +103,22 @@ public class OnCallRoutineManagerService {
                     : lock.tryLock(Math.max(0, lockWaitMs), java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return c;
+            return recentOrNull(c, now, maxAgeMs);
         }
-        if (!locked) return c;
+        if (!locked) return recentOrNull(c, now, maxAgeMs);
         try {
             c = cached;
             now = clock.getAsLong();
             if (usable(c, now, maxAgeMs)) return c;
             long since = now - failedAt;
-            if (failedAt != Long.MIN_VALUE && since >= 0 && since < FAILURE_BACKOFF_MS) return c;
+            if (failedAt != Long.MIN_VALUE && since >= 0 && since < FAILURE_BACKOFF_MS) return recentOrNull(c, now, maxAgeMs);
             Snapshot s;
             try {
                 s = compute();
             } catch (RuntimeException e) {
                 failedAt = now;
                 log.warn("Nöbet rutini yönetici panosu hesaplanamadı: {}", e.getClass().getSimpleName());
-                return c;
+                return recentOrNull(c, now, maxAgeMs);
             }
             failedAt = Long.MIN_VALUE;
             cached = s;
@@ -120,6 +126,13 @@ public class OnCallRoutineManagerService {
         } finally {
             lock.unlock();
         }
+    }
+
+    /** Hesap yapılamadığında dönebilecek görüntü: en çok {@code maxAgeMs + STALE_GRACE_MS} eski, değilse null. */
+    static Snapshot recentOrNull(Snapshot c, long now, long maxAgeMs) {
+        if (c == null) return null;
+        long age = now - c.computedAtMs();
+        return age >= 0 && age <= maxAgeMs + STALE_GRACE_MS ? c : null;
     }
 
     static boolean usable(Snapshot c, long now, long maxAgeMs) {

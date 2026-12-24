@@ -375,6 +375,8 @@ public class ReminderNotifier {
             List<Person> direct = new ArrayList<>();
             boolean teamNotice = false;
             String unreachable = null;
+            String level = r.isFlagged() ? "HIGH" : "WARNING";
+            Map<String, String> respSkips = null;
             if (escalate) {
                 Person m = manager(team);
                 if (m != null) direct.add(m);
@@ -385,7 +387,13 @@ public class ReminderNotifier {
                 Person resp = r.getResponsibleUserId() == null ? null : person(r.getResponsibleUserId());
                 boolean teamOpen = team != null && !Boolean.FALSE.equals(team.getActive());
                 if (resp != null && resp.active() && team != null && service.isMember(resp.id(), team.getId())) {
-                    if (reachable(resp, wantMail, wantPush && push != null)) {
+                    // Kişisel push kuralı (susturma / seviye / sessiz saat) sorumlunun push'unu düşürüyorsa push ona ULAŞMAZ
+                    // (2026-12-24 inceleme): yalnız opt-out'a bakılırsa e-postası olmayan / e-postası kapalı hatırlatmada
+                    // sorumlu "ulaşılabilir" sayılıyor, push atlanıyor ve takıma hiç söylenmiyordu.
+                    boolean pushWanted = wantPush && push != null;
+                    if (pushWanted) respSkips = personalSkips(List.of(resp), level, now);
+                    boolean pushOpen = pushWanted && !skippedFor(respSkips, resp);
+                    if (reachable(resp, wantMail, pushOpen)) {
                         direct.add(resp);
                     } else if (teamOpen) {
                         // Sorumlu üye ama bu bildirimi alamaz (e-postası yok, push kapalı / reddetmiş): takıma gider.
@@ -439,7 +447,6 @@ public class ReminderNotifier {
                 int limit = push.messageCharLimit();
                 UserPushService.LocalizedText text = new UserPushService.LocalizedText(ReminderMail.pushMessage(info, false, limit),
                         ReminderMail.pushMessage(info, true, limit));
-                String level = r.isFlagged() ? "HIGH" : "WARNING";
                 String key = "rem:" + r.getId() + ":" + row.getRefKey();
                 Map<String, Object> pr;
                 if (teamNotice) {
@@ -448,7 +455,7 @@ public class ReminderNotifier {
                 } else if (!direct.isEmpty()) {
                     // Kişisel push kuralları (prod kapısı 2026-12-24): seviye / susturma / kişisel sessiz saat — süzülen kişi
                     // nedeniyle satır alır (sessiz kayıp yok). Opt-out DirectRecipient'ta ayrı taşınır.
-                    Map<String, String> skips = personalSkips(direct, level, now);
+                    Map<String, String> skips = respSkips != null ? respSkips : personalSkips(direct, level, now);
                     List<UserPushService.DirectRecipient> rec = new ArrayList<>();
                     for (Person p : direct) {
                         String skip = p.username() == null ? null : skips.get(p.username().trim().toUpperCase(java.util.Locale.ROOT));
@@ -519,6 +526,12 @@ public class ReminderNotifier {
             log.debug("Hatırlatma push tercihleri okunamadı (kural uygulanmadan gönderilir): {}", e.toString());
         }
         return out;
+    }
+
+    /** Kişinin push'u kişisel kural nedeniyle atlanıyor mu ({@link #personalSkips} sonucundan). */
+    static boolean skippedFor(Map<String, String> skips, Person p) {
+        if (skips == null || skips.isEmpty() || p.username() == null) return false;
+        return skips.containsKey(p.username().trim().toUpperCase(java.util.Locale.ROOT));
     }
 
     /** Sorumlu bu bildirimi alabilir mi: istenen kanallardan en az biri ona ulaşır. */

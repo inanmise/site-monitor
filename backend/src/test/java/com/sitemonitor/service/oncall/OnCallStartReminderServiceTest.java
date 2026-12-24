@@ -376,6 +376,33 @@ class OnCallStartReminderServiceTest {
     }
 
     @Test
+    @DisplayName("2026-12-24 inceleme: takımlar okunamayan turda imleç ilerlemez — aynı dolu sayfa sonraki turda işlenir")
+    void cursorStaysWhenTeamsUnreadable() {
+        // 999 dolgu + kişi 10 = tam bir sayfa (1000); kişi 10 sayfanın son kaydı
+        List<OnCallReminderPref> filler = new ArrayList<>();
+        for (long id = -(OnCallStartReminderService.MAX_PREFS_PER_TICK - 1); id < 0; id++) {
+            OnCallReminderPref p = new OnCallReminderPref();
+            p.setUserId(id);
+            p.setEnabled(true);
+            p.setMinutesBefore(60);
+            p.setPush(true);
+            p.setMail(false);
+            filler.add(p);
+        }
+        prefs.saveAll(filler);
+        pref(true, 60, true, false);
+        when(teams.findAllById(any()))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("db kapalı"))
+                .thenAnswer(i -> List.of(team));
+        Instant now = START.minusSeconds(30 * 60);
+        OnCallStartReminderService s = pod(now);
+        assertThat(s.tick(now).sent()).isZero();                       // takımlar okunamadı: tur atlandı
+        assertThat(pushKeys).isEmpty();
+        assertThat(s.tick(now.plusSeconds(60)).sent()).isEqualTo(1);   // aynı sayfa yeniden: kişi 10 hatırlatılır
+        assertThat(pushKeys).containsExactly("oncall-start:5:10:2026-12-07T06:00:00");
+    }
+
+    @Test
     @DisplayName("inceleme #4: zamanlanmış tık gövdeyi yan iş koşucusuna verir (paylaşılan havuzu tutmaz)")
     void scheduledTickOffloadsSideJob() {
         pref(true, 60, true, false);
