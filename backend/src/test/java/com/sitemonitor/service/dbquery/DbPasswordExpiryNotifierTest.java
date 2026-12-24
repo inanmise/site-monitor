@@ -272,4 +272,31 @@ class DbPasswordExpiryNotifierTest {
         assertThat(row(far).getPwNoticeState()).isNull();
         assertThat(logs).isEmpty();
     }
+    @Test
+    @DisplayName("inceleme 2026-12-24: en sıkı eşiği bildirilmiş 600 dolmuş satır + bu eşiği zaten bildirilmiş 520 satır, "
+            + "büyük kimlikli yeni adayın önünü kesmez (SQL dışlar, sınır yalnız sahiplenme denemesini sayar)")
+    void oldNotifiedRowsDoNotStarveNewCandidate() {
+        for (int i = 0; i < 600; i++) {
+            long id = profile("2026-11-01T21:00:00");
+            assertThat(repo.claimPasswordNotice(id, "2026-11-01T21:00:00", 1, "2026-11-01T08:00:00")).isEqualTo(1);
+            repo.finishPasswordNotice(id, "2026-11-01T08:00:00", DbPasswordExpiryNotifier.ST_SENT);
+        }
+        for (int i = 0; i < 520; i++) {
+            long id = profile("2027-01-03T21:00:00");
+            assertThat(repo.claimPasswordNotice(id, "2027-01-03T21:00:00", 14, "2026-12-23T08:00:00")).isEqualTo(1);
+            repo.finishPasswordNotice(id, "2026-12-23T08:00:00", DbPasswordExpiryNotifier.ST_SENT);
+        }
+        long fresh = profile("2026-12-26T21:00:00");
+        // en sıkı eşiği bildirilmiş dolmuş satırlar sorguda hiç dönmez
+        assertThat(repo.findPasswordNoticeCandidates("2027-01-08T08:00:00", 0L,
+                org.springframework.data.domain.PageRequest.of(0, 2000))).hasSize(521);
+
+        DbPasswordExpiryNotifier.Result r = notifier().runOnce(NOW);
+
+        assertThat(r.claimed()).isEqualTo(1);
+        assertThat(r.alreadyClaimed()).isZero();
+        assertThat(row(fresh).getPwNoticeThreshold()).isEqualTo(3);
+        assertThat(row(fresh).getPwNoticeState()).isEqualTo(DbPasswordExpiryNotifier.ST_SENT);
+        verify(email, times(1)).sendHtml(any(String[].class), any(), anyString(), anyString(), any(), any(), anyBoolean(), any());
+    }
 }

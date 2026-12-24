@@ -376,7 +376,8 @@ export function runsTodayView(profile) {
   if (!r || typeof r !== 'object') return { state: 'absent' }
   const limit = Number.isInteger(r.limit) ? r.limit : null
   const today = Number.isInteger(r.today) ? r.today : null
-  if (limit == null) return { state: 'unlimited', today }
+  // Sınır yokken sayaç yazılmaz — kalan değer bayattır, gösterilmez (inceleme 2026-12-24)
+  if (limit == null) return { state: 'unlimited', today: null }
   return { state: r.reached === true || (today != null && today >= limit) ? 'reached' : 'counting', limit, today }
 }
 

@@ -1,6 +1,7 @@
 package com.sitemonitor.repository;
 
 import com.sitemonitor.model.DbConnectionProfile;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -116,6 +117,21 @@ public interface DbConnectionProfileRepository extends JpaRepository<DbConnectio
     int claimNextAuthProbe(@Param("id") Long id, @Param("openAt") String openAt, @Param("seen") String seen,
                            @Param("at") String at);
 
+    /** Bağlanılmayan ilk yoklamanın hakkını geri verir — damga hâlâ bu sahiplenmeninse NULL'a döner. */
+    @Transactional
+    @Modifying
+    @Query("UPDATE DbConnectionProfile p SET p.authBreakerProbeAt = NULL WHERE p.id = :id "
+         + "AND p.authBreakerOpenAt = :openAt AND p.authBreakerProbeAt = :claimedAt")
+    int releaseFirstAuthProbe(@Param("id") Long id, @Param("openAt") String openAt, @Param("claimedAt") String claimedAt);
+
+    /** Bağlanılmayan sonraki yoklamanın hakkını geri verir — damga hâlâ bu sahiplenmeninse önceki değere döner. */
+    @Transactional
+    @Modifying
+    @Query("UPDATE DbConnectionProfile p SET p.authBreakerProbeAt = :previous WHERE p.id = :id "
+         + "AND p.authBreakerOpenAt = :openAt AND p.authBreakerProbeAt = :claimedAt")
+    int releaseNextAuthProbe(@Param("id") Long id, @Param("openAt") String openAt, @Param("claimedAt") String claimedAt,
+                             @Param("previous") String previous);
+
     // ── V-A: bağlantı başına günlük çalıştırma sınırı (İstanbul günü, atomik) ───────────────────────────────────────
 
     /**
@@ -139,13 +155,19 @@ public interface DbConnectionProfileRepository extends JpaRepository<DbConnectio
     int recordPasswordExpiry(@Param("id") Long id, @Param("state") String state, @Param("expiresAt") String expiresAt,
                              @Param("checkedAt") String checkedAt);
 
-    /** Uyarı adayları (dar satır): {@code [id, teamId, name, dbType, host, port, databaseName, passwordExpiresAt,
-     * pwNoticeExpiresAt, pwNoticeThreshold, pwNoticeState]} — bitişi {@code :until}'den önce olan EXPIRES hesaplar. */
+    /** Uyarı adayları (dar satır, kimlik sırasıyla sayfa sayfa — {@code p.id > :afterId}): {@code [id, teamId, name,
+     * dbType, host, port, databaseName, passwordExpiresAt, pwNoticeExpiresAt, pwNoticeThreshold, pwNoticeState]} —
+     * bitişi {@code :until}'den önce olan EXPIRES hesaplar. Aynı bitiş değeri için en sıkı eşiği (1 gün) zaten
+     * sahiplenilmiş satırlar DÖNMEZ: süresi çoktan dolmuş, bildirimi bitmiş eski bağlantılar yeni adayların önünü
+     * kesmez (inceleme 2026-12-24). */
     @Query("SELECT p.id, p.teamId, p.name, p.dbType, p.host, p.port, p.databaseName, p.passwordExpiresAt, "
          + "p.pwNoticeExpiresAt, p.pwNoticeThreshold, p.pwNoticeState FROM DbConnectionProfile p "
          + "WHERE p.passwordExpiryState = 'EXPIRES' AND p.passwordExpiresAt IS NOT NULL AND p.passwordExpiresAt <= :until "
+         + "AND p.id > :afterId AND (p.pwNoticeExpiresAt IS NULL OR p.pwNoticeThreshold IS NULL "
+         + "OR p.pwNoticeExpiresAt <> p.passwordExpiresAt OR p.pwNoticeThreshold > 1) "
          + "ORDER BY p.id")
-    List<Object[]> findPasswordNoticeCandidates(@Param("until") String until);
+    List<Object[]> findPasswordNoticeCandidates(@Param("until") String until, @Param("afterId") long afterId,
+                                                Pageable page);
 
     /**
      * Eşik bildirimini SAHİPLENİR (göndermeden önce): aynı bitiş değeri için bu eşik ya da daha sıkısı henüz

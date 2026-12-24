@@ -149,7 +149,10 @@ class DbConnectionGuardTest {
         // yoklama yine DB_AUTH → açık kalır, sayaç ilerlemez (eşik yeniden işlemez)
         podA.afterAttempt(fresh(id), DbQueryErrors.DB_AUTH, false, true, "probe");
         assertThat(DbConnectionGuard.breakerOpen(fresh(id))).isTrue();
-        verify(audit).recordSystemEvent(eq(DbConnectionGuard.AUDIT_OPEN), anyString(), anyString(), contains("probe_failed"));
+        // inceleme 2026-12-24: başarısız yoklama yeni bir açılış değildir — denetim satırı yazılmaz, pod sayacı artar
+        verify(audit, times(1)).recordSystemEvent(eq(DbConnectionGuard.AUDIT_OPEN), anyString(), anyString(), anyString());
+        verify(audit, never()).recordSystemEvent(anyString(), anyString(), anyString(), contains("probe_failed"));
+        assertThat(podA.probeFailures()).isEqualTo(1);
 
         // aynı dakikada bir sonraki tık: bekleme son yoklamadan sayılır → BLOCKED
         now.addAndGet(60_000L);
@@ -167,6 +170,53 @@ class DbConnectionGuardTest {
         assertThat(closed.getAuthFailCount()).isZero();
         assertThat(closed.getAuthBreakerProbeAt()).isNull();
         verify(audit).recordSystemEvent(eq(DbConnectionGuard.AUDIT_CLOSE), anyString(), eq(String.valueOf(id)), contains("probe_ok"));
+    }
+
+    @Test
+    @DisplayName("inceleme 2026-12-24: decide yazmaz; claimProbe iki pod arasında bir kez kazanılır; releaseProbe hakkı geri "
+            + "verir (ilk yoklama → boş, sonraki → önceki damga) ve sonraki çalıştırma yeniden yoklayabilir")
+    void decideClaimRelease() {
+        long id = saved().getId();
+        for (int i = 0; i < 3; i++) podA.afterAttempt(fresh(id), DbQueryErrors.DB_AUTH, false, false, "scheduled");
+        now.addAndGet(61 * 60_000L);
+        assertThat(podA.decide(fresh(id), true)).isEqualTo(DbConnectionGuard.Gate.PROBE);
+        assertThat(podB.decide(fresh(id), true)).isEqualTo(DbConnectionGuard.Gate.PROBE);
+        assertThat(fresh(id).getAuthBreakerProbeAt()).as("decide yazmaz").isNull();
+        assertThat(podA.decide(fresh(id), false)).isEqualTo(DbConnectionGuard.Gate.BLOCKED);
+
+        DbConnectionProfile seenA = fresh(id), seenB = fresh(id);
+        DbConnectionGuard.ProbeClaim ca = podA.claimProbe(seenA), cb = podB.claimProbe(seenB);
+        assertThat(ca == null ^ cb == null).as("yalnız biri kazanır").isTrue();
+        DbConnectionGuard.ProbeClaim won = ca != null ? ca : cb;
+        assertThat(won.previous()).isNull();
+        assertThat(fresh(id).getAuthBreakerProbeAt()).isEqualTo("2026-12-24T09:01:00");
+
+        // günlük sınır doldu, bağlanılmadı → hak geri verilir; sonraki tık yeniden yoklar
+        podA.releaseProbe(id, won);
+        assertThat(fresh(id).getAuthBreakerProbeAt()).isNull();
+        now.addAndGet(60_000L);
+        assertThat(podB.gate(fresh(id), true)).isEqualTo(DbConnectionGuard.Gate.PROBE);
+        String second = fresh(id).getAuthBreakerProbeAt();
+        assertThat(second).isEqualTo("2026-12-24T09:02:00");
+        podB.afterAttempt(fresh(id), DbQueryErrors.DB_AUTH, false, true, "probe");
+
+        // sonraki yoklama (önceki damga var) geri verilince önceki damgaya döner
+        now.addAndGet(61 * 60_000L);
+        DbConnectionGuard.ProbeClaim next = podA.claimProbe(fresh(id));
+        assertThat(next).isNotNull();
+        assertThat(next.previous()).isEqualTo(second);
+        podA.releaseProbe(id, next);
+        assertThat(fresh(id).getAuthBreakerProbeAt()).isEqualTo(second);
+
+        // geri verme koşulludur: damga başka bir sahiplenmeyle değiştiyse dokunmaz
+        now.addAndGet(60_000L);
+        DbConnectionGuard.ProbeClaim again = podB.claimProbe(fresh(id));
+        assertThat(again).isNotNull();
+        podA.releaseProbe(id, next);   // eski sahiplenmenin geri vermesi
+        assertThat(fresh(id).getAuthBreakerProbeAt()).isEqualTo(again.claimedAt());
+        podA.releaseProbe(null, again);
+        podA.releaseProbe(id, null);
+        assertThat(fresh(id).getAuthBreakerProbeAt()).isEqualTo(again.claimedAt());
     }
 
     @Test

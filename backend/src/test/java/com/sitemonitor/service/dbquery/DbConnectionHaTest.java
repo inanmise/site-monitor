@@ -139,6 +139,39 @@ class DbConnectionHaTest {
     }
 
     @Test
+    @DisplayName("inceleme 2026-12-24: Oracle devretme listesinde bağlanma süresi adres başına bölünür, yeniden deneme kapalı; "
+            + "tek adreste bugünkü süre")
+    void oracleFailoverConnectTimeoutIsSplit() throws Exception {
+        List<DbJdbcUrls.Extra> four = new java.util.ArrayList<>();
+        for (int i = 0; i < 4; i++)
+            four.add(new DbJdbcUrls.Extra(new DbConnectionHa.HostPort("ora" + (i + 2), 1521),
+                    InetAddress.getByName("10.0.0." + (21 + i))));
+        DbConnectionHa ha = new DbConnectionHa(four.stream().map(DbJdbcUrls.Extra::hostPort).toList(), null, null, false);
+        DbConnectionSpec svc = new DbConnectionSpec(DbType.ORACLE, "ora1", 1521, "ORCLPDB", "SERVICE", null, "u", "p", null,
+                false, false, 20_000, null, false, ha);
+        // 5 adres × 20 sn değil: toplam 20 sn / 5 = 4 sn adres başına
+        DbJdbcUrls.Target t = DbJdbcUrls.build(svc, InetAddress.getByName("10.0.0.10"), four, 10);
+        assertThat(t.url()).startsWith("jdbc:oracle:thin:@(DESCRIPTION=(CONNECT_TIMEOUT=4)(RETRY_COUNT=0)(ADDRESS_LIST=");
+        assertThat(t.props().getProperty("oracle.net.CONNECT_TIMEOUT")).isEqualTo("4000");
+
+        // kısa toplam süre: alt sınır 2 sn adres başına
+        DbConnectionSpec quick = new DbConnectionSpec(DbType.ORACLE, "ora1", 1521, "ORCLPDB", "SERVICE", null, "u", "p",
+                null, false, false, 5_000, null, false, ha);
+        DbJdbcUrls.Target q = DbJdbcUrls.build(quick, InetAddress.getByName("10.0.0.10"), four, 10);
+        assertThat(q.url()).contains("(CONNECT_TIMEOUT=2)(RETRY_COUNT=0)");
+        assertThat(q.props().getProperty("oracle.net.CONNECT_TIMEOUT")).isEqualTo("2000");
+
+        // tek adres: süre bölünmez, RETRY_COUNT eklenmez (bugünkü URL)
+        DbJdbcUrls.Target one = DbJdbcUrls.build(svc, InetAddress.getByName("10.0.0.10"), List.of(), 10);
+        assertThat(one.url()).startsWith("jdbc:oracle:thin:@(DESCRIPTION=(CONNECT_TIMEOUT=20)(ADDRESS=").doesNotContain("RETRY_COUNT");
+        assertThat(one.props().getProperty("oracle.net.CONNECT_TIMEOUT")).isEqualTo("20000");
+
+        assertThat(DbJdbcUrls.oraclePerAddressConnectMs(10_000, 1)).isEqualTo(10_000);
+        assertThat(DbJdbcUrls.oraclePerAddressConnectMs(10_000, 2)).isEqualTo(5_000);
+        assertThat(DbJdbcUrls.oraclePerAddressConnectMs(1_000, 3)).isEqualTo(1_000);   // toplamdan fazla değil
+    }
+
+    @Test
     @DisplayName("MSSQL: okuma niyeti varsayılan açık (bugünkü davranış), kapatılabilir; çok alt ağlı devretme anahtarı")
     void mssqlFlags() throws Exception {
         DbConnectionSpec def = new DbConnectionSpec(DbType.MSSQL, "sql1", 1433, "orders", null, null, "u", "p", null,

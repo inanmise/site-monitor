@@ -394,15 +394,18 @@ public class DbConnectionProfileService {
         return e;
     }
 
-    /** Bugünkü (İstanbul) çalıştırma sayısı ve sınır — sayaç başka güne aitse 0; sınır yoksa {@code limit} null. */
+    /**
+     * Bugünkü (İstanbul) çalıştırma sayısı ve sınır — sayaç başka güne aitse 0. Sınır yoksa {@code limit} VE {@code today}
+     * null: sayaç yalnız sınır tanımlıyken yazılır, kalan değer bayattır (inceleme 2026-12-24 — asla gösterilmez).
+     */
     static Map<String, Object> runsView(DbConnectionProfile p, Instant now) {
         Map<String, Object> r = new LinkedHashMap<>();
         String today = java.time.LocalDate.ofInstant(now, DbPasswordExpiry.ORG_ZONE).toString();
         Integer limit = DbConnectionGuard.limitOf(p);
         int count = today.equals(p.getRunsDay()) && p.getRunsToday() != null ? p.getRunsToday() : 0;
         r.put("day", today);
-        // Sınır yokken sayaç yazılmaz — bugünkü sayı bilinmez (null; asla 0 değil)
-        r.put("today", limit == null && !today.equals(p.getRunsDay()) ? null : count);
+        // Sınır yokken sayaç yazılmaz — bugünkü sayı bilinmez (null; asla 0 ya da bayat değer değil)
+        r.put("today", limit == null ? null : count);
         r.put("limit", limit);
         r.put("reached", limit != null && count >= limit);
         return r;

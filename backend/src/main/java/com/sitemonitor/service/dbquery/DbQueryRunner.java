@@ -252,7 +252,12 @@ public class DbQueryRunner {
     }
 
     /** @param supported false = bu tür için plan okunamaz (Oracle); cost / rows planın tahmini. */
-    public record PlanResult(boolean supported, boolean ok, Double cost, Double rows, String error) {}
+    /** {@code failureReason} = bağlanma / oturum hatası sınıfı ({@link DbQueryErrors}; V-A devre kararı için), yoksa null. */
+    public record PlanResult(boolean supported, boolean ok, Double cost, Double rows, String error, String failureReason) {
+        public PlanResult(boolean supported, boolean ok, Double cost, Double rows, String error) {
+            this(supported, ok, cost, rows, error, null);
+        }
+    }
 
     private final SsrfGuard ssrf;
     private final Connector connector;
@@ -679,7 +684,8 @@ public class DbQueryRunner {
         try {
             s = open(spec, timeout);
         } catch (Throwable e) {
-            return new PlanResult(true, false, null, null, failed(spec, e, DbQueryErrors.Phase.CONNECT, false, 0, sql).error());
+            QueryResult f = failed(spec, e, DbQueryErrors.Phase.CONNECT, false, 0, sql);
+            return new PlanResult(true, false, null, null, f.error(), f.failureReason());
         }
         try {
             String exec = DbQuerySqlGuard.executableSql(sql, spec.type());
@@ -717,7 +723,8 @@ public class DbQueryRunner {
                 }
             }
         } catch (Throwable e) {
-            return new PlanResult(true, false, null, null, failed(spec, e, DbQueryErrors.Phase.QUERY, s.fired, 0, sql).error());
+            QueryResult f = failed(spec, e, DbQueryErrors.Phase.QUERY, s.fired, 0, sql);
+            return new PlanResult(true, false, null, null, f.error(), f.failureReason());
         } finally {
             s.close();
         }

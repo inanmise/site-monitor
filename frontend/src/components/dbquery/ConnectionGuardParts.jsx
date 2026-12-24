@@ -102,7 +102,7 @@ export function RunsTodayFact({ profile }) {
   const r = runsTodayView(profile)
   if (r.state === 'absent') return null
   if (r.state === 'unlimited') {
-    return <span data-slot="dbq-conn-runs" data-state="unlimited">{r.today == null ? t('dbq.conn.runs.unlimited') : t('dbq.conn.runs.unlimitedToday', r.today)}</span>
+    return <span data-slot="dbq-conn-runs" data-state="unlimited">{t('dbq.conn.runs.unlimited')}</span>
   }
   const today = r.today == null ? '—' : r.today
   return (

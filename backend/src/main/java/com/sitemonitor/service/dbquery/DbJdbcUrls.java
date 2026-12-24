@@ -174,10 +174,14 @@ final class DbJdbcUrls {
             }
             address = list.append(')').toString();
         }
-        String url = "jdbc:oracle:thin:@(DESCRIPTION=(CONNECT_TIMEOUT=" + Math.max(1, connectMs / 1_000)
-                + ")" + address + "(CONNECT_DATA=" + data + ")"
+        // Oracle Net CONNECT_TIMEOUT ADRES BAŞINA uygulanır: devretme listesinde süre adres sayısına bölünür (alt sınır
+        // ORACLE_MIN_ADDRESS_CONNECT_MS) ve yeniden deneme kapatılır — bağlanma N × süreye uzamasın (inceleme 2026-12-24).
+        // Tek adreste süre ve URL bugünküyle aynı.
+        int perAddressMs = oraclePerAddressConnectMs(connectMs, 1 + extras.size());
+        String url = "jdbc:oracle:thin:@(DESCRIPTION=(CONNECT_TIMEOUT=" + Math.max(1, perAddressMs / 1_000)
+                + ")" + (extras.isEmpty() ? "" : "(RETRY_COUNT=0)") + address + "(CONNECT_DATA=" + data + ")"
                 + (tcps ? "(SECURITY=(SSL_SERVER_DN_MATCH=TRUE))" : "") + ")";
-        p.setProperty("oracle.net.CONNECT_TIMEOUT", String.valueOf(connectMs));
+        p.setProperty("oracle.net.CONNECT_TIMEOUT", String.valueOf(perAddressMs));
         p.setProperty("oracle.jdbc.ReadTimeout", String.valueOf(readSec * 1_000));
         p.setProperty("v$session.program", spec.safeAppName());
         if (tcps) {
@@ -185,6 +189,18 @@ final class DbJdbcUrls {
             return new Target(url, p, new OracleTcps(host, ip));
         }
         return new Target(url, p);
+    }
+
+    /** Oracle devretme listesinde adres başına bağlanma süresinin alt sınırı (ms). */
+    static final int ORACLE_MIN_ADDRESS_CONNECT_MS = 2_000;
+
+    /**
+     * Oracle devretme listesinde adres başına bağlanma süresi: toplam süre / adres sayısı, en az
+     * {@link #ORACLE_MIN_ADDRESS_CONNECT_MS} (ama tek adreste toplam süreden fazla değil). Tek adres → toplam süre.
+     */
+    static int oraclePerAddressConnectMs(int connectMs, int addresses) {
+        if (addresses <= 1) return connectMs;
+        return Math.min(connectMs, Math.max(ORACLE_MIN_ADDRESS_CONNECT_MS, connectMs / addresses));
     }
 
     /** Ad doğrulamasının köşeli parantezsiz biçimi (IPv6 sertifika eşleşmesi düz yazımla yapılır). */

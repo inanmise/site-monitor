@@ -62,6 +62,9 @@ public class DbPasswordExpiryNotifier {
     static final int MAX_DAYS = 14;
     /** Tek turda en çok bu kadar bağlantı. */
     static final int MAX_CANDIDATES = 500;
+    /** Aday okuma sayfası ve sayfa sınırı (bir turda en çok PAGE_SIZE × MAX_PAGES satır okunur). */
+    static final int PAGE_SIZE = 500;
+    static final int MAX_PAGES = 20;
     private static final int LOG_FIELD_MAX = 255;
 
     public static final String ST_SENT = "SENT";
@@ -138,51 +141,74 @@ public class DbPasswordExpiryNotifier {
             return new Result(0, 0, 0, stale, true);
         }
         String until = ISO.format(now.plus(java.time.Duration.ofDays(MAX_DAYS + 1L)));
-        List<Object[]> rows = profiles.findPasswordNoticeCandidates(until);
-        int claimed = 0, already = 0, sent = 0, n = 0;
+        int claimed = 0, already = 0, sent = 0, attempts = 0;
         String appUrl = safeAppUrl();
-        for (Object[] r : rows) {
-            if (++n > MAX_CANDIDATES) break;
-            Long id = asLong(r[0]);
-            String expiresAt = str(r[7]);
-            Instant exp = DbConnectionGuard.parse(expiresAt);
-            if (id == null || exp == null) continue;
-            Long days = DbPasswordExpiry.daysLeft(exp, now);
-            Integer threshold = DbPasswordExpiry.threshold(days);
-            if (threshold == null) continue;
-            // Bu bitiş değeri için bu eşik (ya da daha sıkısı) zaten sahiplenildiyse: hiç denenmez (sorgu yok)
-            String seenExp = str(r[8]);
-            Integer seenThreshold = r[9] instanceof Number num ? num.intValue() : null;
-            if (expiresAt.equals(seenExp) && seenThreshold != null && seenThreshold <= threshold) continue;
-            String claimAt = ISO.format(now);
-            int won;
-            try {
-                won = profiles.claimPasswordNotice(id, expiresAt, threshold, claimAt);
-            } catch (RuntimeException e) {
-                log.warn("Veritabanı parola bitiş bildirimi sahiplenilemedi (bağlantı {}): {}", id, e.toString());
-                continue;
+        long afterId = 0L;
+        // Kimlik sırasıyla sayfa sayfa (≤ MAX_PAGES × PAGE_SIZE satır); sınır yalnız SAHİPLENME DENEMELERİNİ sayar —
+        // bu eşiği zaten bildirilmiş satırlar sayılmaz, yeni bir adayın önünü kesmez (inceleme 2026-12-24).
+        scan:
+        for (int page = 0; page < MAX_PAGES; page++) {
+            List<Object[]> rows = profiles.findPasswordNoticeCandidates(until, afterId,
+                    org.springframework.data.domain.PageRequest.of(0, PAGE_SIZE));
+            if (rows == null || rows.isEmpty()) break;
+            for (Object[] r : rows) {
+                Long rowId = asLong(r[0]);
+                if (rowId != null && rowId > afterId) afterId = rowId;
+                if (attempts >= MAX_CANDIDATES) break scan;
+                Result one = consider(r, now, appUrl);
+                if (one == null) continue;
+                attempts++;
+                claimed += one.claimed();
+                already += one.alreadyClaimed();
+                sent += one.sent();
             }
-            if (won != 1) { already++; continue; }
-            claimed++;
-            DbPasswordExpiryMail.Info info = new DbPasswordExpiryMail.Info(str(r[2]), str(r[3]), str(r[4]),
-                    r[5] instanceof Number p ? p.intValue() : null, str(r[6]), expiresAt, days);
-            String state;
-            try {
-                state = sendToTeam(asLong(r[1]), id, threshold, info, appUrl);
-            } catch (RuntimeException e) {
-                log.warn("Veritabanı parola bitiş bildirimi gönderilemedi (bağlantı {}): {}", id, e.toString());
-                saveLog("Takım #" + asLong(r[1]), List.of(), DbPasswordExpiryMail.subject(info.connectionName(), days),
-                        "FAILED: bildirim hazırlanamadı (" + e.getClass().getSimpleName() + ")");
-                state = ST_FAILED;
-            }
-            if (ST_SENT.equals(state) || ST_PARTIAL.equals(state)) sent++;
-            finish(id, claimAt, state);
+            if (rows.size() < PAGE_SIZE) break;
         }
         if (claimed > 0 || stale > 0) {
             log.info("Veritabanı parola bitiş bildirimi: {} bağlantı sahiplenildi, {} gönderildi, {} yarıda kalan kapatıldı",
                     claimed, sent, stale);
         }
         return new Result(claimed, already, sent, stale, false);
+    }
+
+    /**
+     * Tek aday satır: eşiği bu bitiş için zaten bildirilmişse ya da hesaplanamıyorsa {@code null} (sahiplenme denemesi
+     * yok, sınıra sayılmaz); aksi halde sahiplenmeyi dener ve sonucu (0/1 sayılar) döner.
+     */
+    private Result consider(Object[] r, Instant now, String appUrl) {
+        Long id = asLong(r[0]);
+        String expiresAt = str(r[7]);
+        Instant exp = DbConnectionGuard.parse(expiresAt);
+        if (id == null || exp == null) return null;
+        Long days = DbPasswordExpiry.daysLeft(exp, now);
+        Integer threshold = DbPasswordExpiry.threshold(days);
+        if (threshold == null) return null;
+        // Bu bitiş değeri için bu eşik (ya da daha sıkısı) zaten sahiplenildiyse: hiç denenmez (sorgu yok)
+        String seenExp = str(r[8]);
+        Integer seenThreshold = r[9] instanceof Number num ? num.intValue() : null;
+        if (expiresAt.equals(seenExp) && seenThreshold != null && seenThreshold <= threshold) return null;
+        String claimAt = ISO.format(now);
+        int won;
+        try {
+            won = profiles.claimPasswordNotice(id, expiresAt, threshold, claimAt);
+        } catch (RuntimeException e) {
+            log.warn("Veritabanı parola bitiş bildirimi sahiplenilemedi (bağlantı {}): {}", id, e.toString());
+            return new Result(0, 0, 0, 0, false);
+        }
+        if (won != 1) return new Result(0, 1, 0, 0, false);
+        DbPasswordExpiryMail.Info info = new DbPasswordExpiryMail.Info(str(r[2]), str(r[3]), str(r[4]),
+                r[5] instanceof Number p ? p.intValue() : null, str(r[6]), expiresAt, days);
+        String state;
+        try {
+            state = sendToTeam(asLong(r[1]), id, threshold, info, appUrl);
+        } catch (RuntimeException e) {
+            log.warn("Veritabanı parola bitiş bildirimi gönderilemedi (bağlantı {}): {}", id, e.toString());
+            saveLog("Takım #" + asLong(r[1]), List.of(), DbPasswordExpiryMail.subject(info.connectionName(), days),
+                    "FAILED: bildirim hazırlanamadı (" + e.getClass().getSimpleName() + ")");
+            state = ST_FAILED;
+        }
+        finish(id, claimAt, state);
+        return new Result(1, 0, ST_SENT.equals(state) || ST_PARTIAL.equals(state) ? 1 : 0, 0, false);
     }
 
     /** Takıma bildirim: e-posta (alıcı varsa) + takım push'u. Dönen değer satırın son durumu. */

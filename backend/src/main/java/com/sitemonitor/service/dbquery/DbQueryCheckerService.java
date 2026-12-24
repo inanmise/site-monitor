@@ -541,6 +541,12 @@ public class DbQueryCheckerService {
         } finally {
             lease.release();
         }
+        if (p == null) p = new DbQueryRunner.PlanResult(true, false, null, null, null);
+        // V-A: plan da kayıtlı parolayla bağlanır — parola reddi devreye sayılır, başarılı oturum sayacı sıfırlar
+        // (yalnız bağlantı denendiyse: desteklenmeyen tür / boş sonuç dokunmaz; inceleme 2026-12-24)
+        if (connGuard != null && p.supported() && (p.ok() || p.failureReason() != null))
+            connGuard.afterAttempt(profile, p.ok() ? null : p.failureReason(),
+                    DbConnectionGuard.loginWorked(p.ok(), p.failureReason()), false, "plan_check");
         if (!p.supported()) return new PlanVerdict(false, "UNKNOWN", null, null, null);
         if (!p.ok() || p.cost() == null)
             return new PlanVerdict(true, "UNKNOWN", p.cost(), p.rows(), Msg.t(
@@ -652,16 +658,13 @@ public class DbQueryCheckerService {
 
         // V-A kimlik doğrulama devresi: açıkken bağlanılmaz (hesap kilitlenmesin). Zamanlanmış çalıştırma / teyit bir FAIL
         // satırı yazar (açık DBQUERY_FAIL sürer); elle "Şimdi kontrol et" ve deneme ATLANIR (kodlu ret — bir şey çalışmaz).
-        // Zamanlanmış çalıştırma, bekleme dolduysa ve sahiplenmeyi kazanırsa TEK yarı açık yoklama yapar.
-        boolean probe = false;
+        // Zamanlanmış çalıştırma, bekleme dolduysa TEK yarı açık yoklama yapar — yoklama izin ve günlük sınır ALINDIKTAN
+        // sonra sahiplenilir; sınır doluysa hak geri verilir (denenmeyen yoklama devreyi bir bekleme daha açık tutmasın).
+        boolean probeDue = false;
         if (connGuard != null) {
-            DbConnectionGuard.Gate gate = connGuard.gate(p, run == Run.SCHEDULED && recordHealth);
-            if (gate == DbConnectionGuard.Gate.BLOCKED) {
-                if (recordHealth && run != Run.MANUAL)
-                    return fail(m, DB_AUTH_BREAKER_OPEN, msgBreakerOpen(p), p.getId(), null);
-                return skipped(m, p.getId(), DB_AUTH_BREAKER_OPEN, msgBreakerOpen(p));
-            }
-            probe = gate == DbConnectionGuard.Gate.PROBE;
+            DbConnectionGuard.Gate gate = connGuard.decide(p, run == Run.SCHEDULED && recordHealth);
+            if (gate == DbConnectionGuard.Gate.BLOCKED) return breakerBlocked(m, p, run, recordHealth);
+            probeDue = gate == DbConnectionGuard.Gate.PROBE;
         }
 
         int timeout = clampInt(m.getQueryTimeoutSeconds() == null ? DEFAULT_TIMEOUT : m.getQueryTimeoutSeconds(),
@@ -682,13 +685,23 @@ public class DbQueryCheckerService {
         Lease lease = reserved != null ? reserved : acquire(p.getId(), waitMs);
         if (lease == null) return skipped(m, p.getId(), DB_BUSY, msgBusy());
         DbQueryRunner.QueryResult qr;
+        DbConnectionGuard.ProbeClaim claim = null;
         try {
+            if (probeDue) {
+                claim = connGuard.claimProbe(p);
+                // Yoklamayı başka pod sahiplendi (ya da yazılamadı): bu çalıştırma bağlanmaz
+                if (claim == null) return breakerBlocked(m, p, run, recordHealth);
+            }
             // V-A günlük sınır: bağlantı açacak her çalıştırma sayılır (atomik, küme geneli); doluysa ATLANIR
-            if (connGuard != null && !connGuard.countRun(p)) return skipped(m, p.getId(), DB_DAILY_LIMIT, msgDailyLimit(p));
+            if (connGuard != null && !connGuard.countRun(p)) {
+                if (claim != null) connGuard.releaseProbe(p.getId(), claim);
+                return skipped(m, p.getId(), DB_DAILY_LIMIT, msgDailyLimit(p));
+            }
             qr = runner.run(spec, m.getSqlText(), timeout, maxRows, opts);
         } finally {
             lease.release();
         }
+        boolean probe = claim != null;
         if (qr == null) qr = new DbQueryRunner.QueryResult(false, 0, 0, false, List.of(), List.of(), false, null,
                 DbQueryErrors.DB_DRIVER, null);
         if (refuseWritable && qr.privileges() != null) notePrivileges(p, qr.privileges());
@@ -718,6 +731,12 @@ public class DbQueryCheckerService {
         return new Result(status, outcome.level(), qr.durationMs(), qr.rowCount(), qr.rowCountCapped(),
                 qr.columns(), mail.columns, mail.rows, mail.masked, mail.truncated, outcome.results(),
                 outcome.metricValue(), slow, null, null, at, hash, p.getId(), qr.serverVersion());
+    }
+
+    /** Devre açık, bağlanılmadı: zamanlanmış çalıştırma / teyit FAIL satırı, elle kontrol / deneme ATLANIR. */
+    private Result breakerBlocked(DbQueryMonitor m, DbConnectionProfile p, Run run, boolean recordHealth) {
+        if (recordHealth && run != Run.MANUAL) return fail(m, DB_AUTH_BREAKER_OPEN, msgBreakerOpen(p), p.getId(), null);
+        return skipped(m, p.getId(), DB_AUTH_BREAKER_OPEN, msgBreakerOpen(p));
     }
 
     /**

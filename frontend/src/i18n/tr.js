@@ -31850,7 +31850,6 @@ export const TR = {
   "dbq.conn.pwexp.checkedAt": "Son okuma: {0}",
   "dbq.conn.runs.reachedBadge": "Günlük sınır doldu",
   "dbq.conn.runs.unlimited": "Sınırsız",
-  "dbq.conn.runs.unlimitedToday": "{0} çalıştırma (sınır yok)",
   "dbq.conn.runs.reached": "{0} / {1} — sınır doldu; bugünkü çalıştırmalar atlanıyor",
   "dbq.conn.runs.counting": "{0} / {1}",
   "dbq.conn.h.security": "Bağlantı güvenliği",

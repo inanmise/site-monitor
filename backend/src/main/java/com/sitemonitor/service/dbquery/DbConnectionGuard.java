@@ -56,6 +56,11 @@ public class DbConnectionGuard {
     private AuditService audit;
     /** Saat (testler sabitler). */
     LongSupplier clock = System::currentTimeMillis;
+    /** Bu pod'da başarısız yarı açık yoklama sayısı (denetim satırı yazılmaz; günlük + sayaç). */
+    private final java.util.concurrent.atomic.AtomicLong probeFailures = new java.util.concurrent.atomic.AtomicLong();
+
+    /** Bu pod'un başlangıcından beri başarısız yarı açık yoklama sayısı. */
+    public long probeFailures() { return probeFailures.get(); }
 
     public DbConnectionGuard(DbConnectionProfileRepository profiles, AppSettingsService settings) {
         this.profiles = profiles;
@@ -117,27 +122,67 @@ public class DbConnectionGuard {
     public enum Gate { ALLOW, PROBE, BLOCKED }
 
     /**
-     * Zamanlanmış çalıştırmanın devre kapısı: kapalı → ALLOW; açık ve yoklama vakti geldi ve sahiplenme KAZANILDI → PROBE
-     * (tek bağlantı denemesi); aksi BLOCKED (bağlanmaz). {@code probeAllowed} false (elle / deneme / teyit) → açık devre her
-     * zaman BLOCKED.
+     * Zamanlanmış çalıştırmanın devre kapısı (kararı verir VE yoklamayı sahiplenir): kapalı → ALLOW; açık ve yoklama vakti
+     * geldi ve sahiplenme KAZANILDI → PROBE (tek bağlantı denemesi); aksi BLOCKED (bağlanmaz). {@code probeAllowed} false
+     * (elle / deneme / teyit) → açık devre her zaman BLOCKED. Çalıştırıcı {@link #decide} + izin/sınır + {@link #claimProbe}
+     * sırasını kullanır (denenmeyen yoklama hak tüketmesin, inceleme 2026-12-24); bu birleşik biçim aynı kuraldır.
      */
     public Gate gate(DbConnectionProfile p, boolean probeAllowed) {
+        Gate g = decide(p, probeAllowed);
+        if (g != Gate.PROBE) return g;
+        return claimProbe(p) != null ? Gate.PROBE : Gate.BLOCKED;
+    }
+
+    /**
+     * Kapı kararı, YAZMADAN: kapalı → ALLOW; açık + yoklama izni + bekleme doldu → PROBE (henüz sahiplenilmedi — çağıran
+     * izin ve günlük sınırı aldıktan sonra {@link #claimProbe} ile sahiplenir); aksi BLOCKED.
+     */
+    public Gate decide(DbConnectionProfile p, boolean probeAllowed) {
         if (!breakerOpen(p)) return Gate.ALLOW;
         if (!probeAllowed || p.getId() == null) return Gate.BLOCKED;
         int cooldown = cooldownMinutes();
         if (cooldown <= 0) return Gate.BLOCKED;
-        String openAt = p.getAuthBreakerOpenAt(), seen = p.getAuthBreakerProbeAt();
-        Instant base = parse(seen != null && !seen.isBlank() ? seen : openAt);
+        String seen = p.getAuthBreakerProbeAt();
+        Instant base = parse(seen != null && !seen.isBlank() ? seen : p.getAuthBreakerOpenAt());
         Instant now = Instant.ofEpochMilli(clock.getAsLong());
         if (base != null && base.plus(cooldown, ChronoUnit.MINUTES).isAfter(now)) return Gate.BLOCKED;
-        String at = ISO.format(now.truncatedTo(ChronoUnit.SECONDS));
+        return Gate.PROBE;
+    }
+
+    /** Sahiplenilmiş yarı açık yoklama ({@link #releaseProbe} için: devrenin açılış anı, önceki ve yazılan damga). */
+    public record ProbeClaim(String openAt, String previous, String claimedAt) { }
+
+    /**
+     * Yarı açık yoklamayı SAHİPLENİR (koşullu UPDATE — iki pod'dan yalnız biri kazanır). Kazanılamadı / yazılamadı → null
+     * (çağıran bağlanmaz). Vakit denetimi {@link #decide}'dadır.
+     */
+    public ProbeClaim claimProbe(DbConnectionProfile p) {
+        if (!breakerOpen(p) || p.getId() == null) return null;
+        String openAt = p.getAuthBreakerOpenAt(), seen = p.getAuthBreakerProbeAt();
+        boolean first = seen == null || seen.isBlank();
+        String at = ISO.format(Instant.ofEpochMilli(clock.getAsLong()).truncatedTo(ChronoUnit.SECONDS));
         try {
-            int won = seen == null || seen.isBlank() ? profiles.claimFirstAuthProbe(p.getId(), openAt, at)
+            int won = first ? profiles.claimFirstAuthProbe(p.getId(), openAt, at)
                     : profiles.claimNextAuthProbe(p.getId(), openAt, seen, at);
-            return won == 1 ? Gate.PROBE : Gate.BLOCKED;
+            return won == 1 ? new ProbeClaim(openAt, first ? null : seen, at) : null;
         } catch (RuntimeException e) {
             log.debug("Bağlantı devresi yoklaması sahiplenilemedi (#{}): {}", p.getId(), e.getClass().getSimpleName());
-            return Gate.BLOCKED;
+            return null;
+        }
+    }
+
+    /**
+     * Sahiplenilen ama bağlanılmayan (günlük sınır doldu …) yoklamanın hakkını geri verir: damga yalnız hâlâ bu
+     * sahiplenmenin değeriyse önceki değerine döner (koşullu) — sonraki zamanlanmış çalıştırma yeniden yoklayabilir.
+     */
+    public void releaseProbe(Long profileId, ProbeClaim claim) {
+        if (profileId == null || claim == null) return;
+        try {
+            if (claim.previous() == null)
+                profiles.releaseFirstAuthProbe(profileId, claim.openAt(), claim.claimedAt());
+            else profiles.releaseNextAuthProbe(profileId, claim.openAt(), claim.claimedAt(), claim.previous());
+        } catch (RuntimeException e) {
+            log.debug("Bağlantı devresi yoklaması geri verilemedi (#{}): {}", profileId, e.getClass().getSimpleName());
         }
     }
 
@@ -152,9 +197,14 @@ public class DbConnectionGuard {
         try {
             if (DbQueryErrors.DB_AUTH.equals(failureReason)) {
                 if (probe || breakerOpen(p)) {
-                    // Başarısız yarı açık yoklama devreyi yeniden açar (denetlenir); açıkken yapılan bağlantı denemesi
-                    // (kullanıcının kendi işlemi, ayrıca denetlenir) devre satırına yazmaz
-                    if (probe) audit(AUDIT_OPEN, id, "{\"reason\":\"probe_failed\",\"via\":\"" + safe(via) + "\"}");
+                    // Başarısız yarı açık yoklama devreyi AÇIK tutar — yeni bir açılış değildir, denetim satırı yazılmaz
+                    // (yalnız gerçek açılış denetlenir; inceleme 2026-12-24): günlük satırı + pod sayacı. Açıkken yapılan
+                    // bağlantı denemesi (kullanıcının kendi işlemi, ayrıca denetlenir) devre satırına yazmaz.
+                    if (probe) {
+                        probeFailures.incrementAndGet();
+                        log.warn("Veritabanı bağlantısı #{} yarı açık yoklaması yine parola reddi aldı — devre açık kalıyor "
+                                + "(sonraki yoklama {} dk sonra)", id, cooldownMinutes());
+                    }
                     return;
                 }
                 profiles.noteAuthFail(id);

@@ -154,6 +154,8 @@ describe('sağlık görünümleri (bilinmeyen asla yeşil değil)', () => {
   it('bugünkü çalıştırma: sınır yoksa bilinmeyen sayı 0 değil', () => {
     const v = (r) => runsTodayView({ health: { runs: r } })
     expect(v({ limit: null, today: null })).toEqual({ state: 'unlimited', today: null })
+    // inceleme 2026-12-24: sınır yokken eski sunucunun gönderdiği bayat sayaç gösterilmez
+    expect(v({ limit: null, today: 7 })).toEqual({ state: 'unlimited', today: null })
     expect(v({ limit: 10, today: 4, reached: false })).toEqual({ state: 'counting', limit: 10, today: 4 })
     expect(v({ limit: 10, today: 10, reached: false })).toMatchObject({ state: 'reached' })
     expect(v({ limit: 10, today: null, reached: true })).toMatchObject({ state: 'reached', today: null })
@@ -166,6 +168,33 @@ describe('sağlık görünümleri (bilinmeyen asla yeşil değil)', () => {
     expect(statusLabelKey(m)).toBe('dbq.status.dailyLimit')
     expect(dailyLimitSkipped({ ...m, skipped_runs: 0 })).toBe(false)
     expect(dailyLimitSkipped({ ...m, skip_reason: 'DB_BUSY' })).toBe(false)
+  })
+
+  it('inceleme 2026-12-24: günlük sınıra takılan izleme ihlal / yavaşlık tonunu korur (sınır yalnız ek not)', () => {
+    const lim = { active: true, skip_reason: 'DB_DAILY_LIMIT', skipped_runs: 2 }
+    const crit = { ...lim, status: 'BREACH', breach_level: 'CRITICAL' }
+    expect(statusOf(crit)).toBe('down')
+    expect(statusLabelKey(crit)).toBe('dbq.status.breachCritical')
+    const warn = { ...lim, status: 'BREACH', breach_level: 'WARNING' }
+    expect(statusOf(warn)).toBe('warn')
+    expect(statusLabelKey(warn)).toBe('dbq.status.breachWarning')
+    const slow = { ...lim, status: 'OK', slow: true }
+    expect(statusOf(slow)).toBe('warn')
+    expect(statusLabelKey(slow)).toBe('dbq.status.slow')
+    expect(statusOf({ ...lim, status: 'FAIL' })).toBe('down')
+    // ölçülmemiş / değerlendirilememiş son sonuç: sınır nedeni söylenir, ton yine bilinmeyen
+    expect(statusOf({ ...lim, status: null })).toBe('unknown')
+    expect(statusLabelKey({ ...lim, status: null })).toBe('dbq.status.dailyLimit')
+    expect(statusOf({ ...lim, status: 'UNKNOWN' })).toBe('unknown')
+  })
+
+  it('inceleme 2026-12-24: kritik ihlalde günlük sınır notu kartta ek satır, ton kırmızı kalır', () => {
+    render(<DbQueryMonitorCard monitor={{ id: 1, name: 'Sipariş kuyruğu', active: true, status: 'BREACH', breach_level: 'CRITICAL',
+      metric_value: 50, row_count: 1, duration_ms: 20, last_check: '2026-12-24T07:00:00', profile_id: 3,
+      profile: { id: 3, name: 'Sipariş DB', db_type: 'POSTGRESQL' }, interval_seconds: 300,
+      skip_reason: 'DB_DAILY_LIMIT', skipped_runs: 2 }} status="down" />)
+    expect(document.querySelector('[data-slot="dbq-daily-limit"]')).not.toBeNull()
+    expect(document.body.textContent).not.toContain('Günlük sınır doldu')
   })
 })
 
@@ -225,7 +254,9 @@ describe('ConnectionGuardParts', () => {
     const el = () => container.querySelector('[data-slot="dbq-conn-runs"]')
     expect(el().textContent).toBe('Sınırsız')
     rerender(<RunsTodayFact profile={prof({ runs: { limit: null, today: 7 } })} />)
-    expect(el().textContent).toContain('7 çalıştırma (sınır yok)')
+    // inceleme 2026-12-24: sınır yokken sayaç yazılmaz → eski sunucunun bayat sayısı gösterilmez
+    expect(el().textContent).toBe('Sınırsız')
+    expect(el().textContent).not.toContain('7')
     rerender(<RunsTodayFact profile={prof({ runs: { limit: 100, today: 40 } })} />)
     expect(el().textContent).toBe('40 / 100')
     rerender(<RunsTodayFact profile={prof({ runs: { limit: 100, today: 100, reached: true } })} />)

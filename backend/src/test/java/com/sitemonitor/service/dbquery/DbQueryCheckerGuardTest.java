@@ -64,7 +64,7 @@ class DbQueryCheckerGuardTest {
         profile.setAuthFailCount(3);
         when(cipher.decrypt("enc:v1:xyz")).thenReturn("secret");
         when(profiles.findById(7L)).thenReturn(Optional.of(profile));
-        when(guard.gate(any(), anyBoolean())).thenReturn(DbConnectionGuard.Gate.ALLOW);
+        when(guard.decide(any(), anyBoolean())).thenReturn(DbConnectionGuard.Gate.ALLOW);
         when(guard.countRun(any())).thenReturn(true);
     }
 
@@ -85,19 +85,19 @@ class DbQueryCheckerGuardTest {
 
     @Test
     void scheduledBlockedWritesFailWithoutConnecting() {
-        when(guard.gate(any(), anyBoolean())).thenReturn(DbConnectionGuard.Gate.BLOCKED);
+        when(guard.decide(any(), anyBoolean())).thenReturn(DbConnectionGuard.Gate.BLOCKED);
         DbQueryCheckerService.Result r = svc.check(monitor(), false);
         assertThat(r.status()).isEqualTo("FAIL");
         assertThat(r.failureReason()).isEqualTo(DbConnectionGuard.DB_AUTH_BREAKER_OPEN);
         assertThat(r.error()).contains("3");
-        verify(guard).gate(any(), eq(true));   // yalnız zamanlanmış çalıştırma yoklama yapabilir
+        verify(guard).decide(any(), eq(true));   // yalnız zamanlanmış çalıştırma yoklama yapabilir
         verifyNoInteractions(runner);
         verify(guard, never()).countRun(any());   // bağlanmayan çalıştırma günlük sınıra sayılmaz
     }
 
     @Test
     void manualAndRecheckNeverProbe() {
-        when(guard.gate(any(), anyBoolean())).thenReturn(DbConnectionGuard.Gate.BLOCKED);
+        when(guard.decide(any(), anyBoolean())).thenReturn(DbConnectionGuard.Gate.BLOCKED);
         DbQueryCheckerService.Result manual = svc.check(monitor(), true);
         assertThat(manual.status()).isEqualTo(DbQueryCheckerService.STATUS_SKIPPED);
         assertThat(manual.failureReason()).isEqualTo(DbConnectionGuard.DB_AUTH_BREAKER_OPEN);
@@ -106,13 +106,14 @@ class DbQueryCheckerGuardTest {
         assertThat(recheck.failureReason()).isEqualTo(DbConnectionGuard.DB_AUTH_BREAKER_OPEN);
         DbQueryCheckerService.Result test = svc.test(monitor(), null);
         assertThat(test.status()).isEqualTo(DbQueryCheckerService.STATUS_SKIPPED);
-        verify(guard, org.mockito.Mockito.times(3)).gate(any(), eq(false));
+        verify(guard, org.mockito.Mockito.times(3)).decide(any(), eq(false));
         verifyNoInteractions(runner);
     }
 
     @Test
     void probeIsReportedAsProbe() {
-        when(guard.gate(any(), anyBoolean())).thenReturn(DbConnectionGuard.Gate.PROBE);
+        when(guard.decide(any(), anyBoolean())).thenReturn(DbConnectionGuard.Gate.PROBE);
+        when(guard.claimProbe(any())).thenReturn(new DbConnectionGuard.ProbeClaim("2026-12-24T08:00:00", null, "2026-12-24T09:00:00"));
         when(runner.run(any(), anyString(), anyInt(), anyInt(), any(DbQueryRunner.RunOptions.class)))
                 .thenReturn(new DbQueryRunner.QueryResult(false, 5, 0, false, List.of(), List.of(), false,
                         "password authentication failed", DbQueryErrors.DB_AUTH, null));
@@ -164,6 +165,69 @@ class DbQueryCheckerGuardTest {
         when(runner.test(any(), anyBoolean())).thenReturn(new DbQueryRunner.ConnectionTest(true, 8, "PostgreSQL 16", null, null));
         assertThat(svc.testConnection(profile, null).ok()).isTrue();
         verify(runner).test(any(), anyBoolean());
+        verify(guard, never()).decide(any(), anyBoolean());
+        verify(guard, never()).claimProbe(any());
+    }
+
+    @Test
+    void probeDueButDailyLimitReachedGivesTheProbeBack() {
+        // inceleme 2026-12-24: sınıra takılan (denenmeyen) yoklama hakkı geri verilir — devre bir bekleme daha boş yere
+        // açık kalmasın
+        DbConnectionGuard.ProbeClaim claim = new DbConnectionGuard.ProbeClaim("2026-12-24T08:00:00", null, "2026-12-24T09:00:00");
+        when(guard.decide(any(), anyBoolean())).thenReturn(DbConnectionGuard.Gate.PROBE);
+        when(guard.claimProbe(any())).thenReturn(claim);
+        when(guard.countRun(any())).thenReturn(false);
+        profile.setMaxRunsPerDay(5);
+        DbQueryCheckerService.Result r = svc.check(monitor(), false);
+        assertThat(r.status()).isEqualTo(DbQueryCheckerService.STATUS_SKIPPED);
+        assertThat(r.failureReason()).isEqualTo(DbConnectionGuard.DB_DAILY_LIMIT);
+        verify(guard).releaseProbe(eq(7L), eq(claim));
+        verifyNoInteractions(runner);
+        verify(guard, never()).afterAttempt(any(), any(), anyBoolean(), anyBoolean(), any());
+    }
+
+    @Test
+    void probeClaimedByAnotherPodWritesFailWithoutConnecting() {
+        when(guard.decide(any(), anyBoolean())).thenReturn(DbConnectionGuard.Gate.PROBE);
+        when(guard.claimProbe(any())).thenReturn(null);
+        DbQueryCheckerService.Result r = svc.check(monitor(), false);
+        assertThat(r.status()).isEqualTo("FAIL");
+        assertThat(r.failureReason()).isEqualTo(DbConnectionGuard.DB_AUTH_BREAKER_OPEN);
+        verifyNoInteractions(runner);
+        verify(guard, never()).countRun(any());
+        verify(guard, never()).releaseProbe(any(), any());
+    }
+
+    @Test
+    void decideRunsBeforeAnyWriteAndClaimOnlyWhenProbeDue() {
+        runnerOk();
+        assertThat(svc.check(monitor(), false).status()).isEqualTo("OK");
+        verify(guard).decide(any(), eq(true));
+        verify(guard, never()).claimProbe(any());
         verify(guard, never()).gate(any(), anyBoolean());
+    }
+
+    @Test
+    void planCheckAuthRejectionFeedsTheBreaker() {
+        // inceleme 2026-12-24: plan denetimi de kayıtlı parolayla bağlanır — parola reddi devreye sayılır
+        when(runner.plan(any(), anyString(), anyInt()))
+                .thenReturn(new DbQueryRunner.PlanResult(true, false, null, null, "password authentication failed",
+                        DbQueryErrors.DB_AUTH));
+        DbQueryCheckerService.PlanVerdict v = svc.planCheck(profile, "SELECT 1");
+        assertThat(v.verdict()).isEqualTo("UNKNOWN");
+        verify(guard).afterAttempt(any(), eq(DbQueryErrors.DB_AUTH), eq(false), eq(false), eq("plan_check"));
+    }
+
+    @Test
+    void planCheckSuccessResetsAndUnsupportedLeavesBreakerAlone() {
+        when(runner.plan(any(), anyString(), anyInt()))
+                .thenReturn(new DbQueryRunner.PlanResult(true, true, 12.0, 3.0, null));
+        assertThat(svc.planCheck(profile, "SELECT 1").verdict()).isEqualTo("OK");
+        verify(guard).afterAttempt(any(), isNull(), eq(true), eq(false), eq("plan_check"));
+        org.mockito.Mockito.clearInvocations(guard);
+        when(runner.plan(any(), anyString(), anyInt()))
+                .thenReturn(new DbQueryRunner.PlanResult(false, false, null, null, null));
+        svc.planCheck(profile, "SELECT 1");
+        verify(guard, never()).afterAttempt(any(), any(), anyBoolean(), anyBoolean(), any());
     }
 }

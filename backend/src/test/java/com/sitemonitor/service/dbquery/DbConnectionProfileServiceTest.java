@@ -451,6 +451,13 @@ class DbConnectionProfileServiceTest {
         p.setRunsDay("2026-12-23");   // dünün sayacı bugünü etkilemez
         assertThat(DbConnectionProfileService.runsView(p, now).get("today")).isEqualTo(0);
         assertThat(DbConnectionProfileService.runsView(p, now).get("reached")).isEqualTo(false);
+        // inceleme 2026-12-24: sınır kaldırıldı, sayaç BUGÜNÜN olsa da bayat (artık yazılmıyor) → bilinmez, gösterilmez
+        p.setRunsDay("2026-12-24");
+        p.setRunsToday(7);
+        p.setMaxRunsPerDay(null);
+        assertThat(DbConnectionProfileService.runsView(p, now).get("today")).isNull();
+        assertThat(DbConnectionProfileService.runsView(p, now).get("limit")).isNull();
+        assertThat(DbConnectionProfileService.runsView(p, now).get("reached")).isEqualTo(false);
         p.setPasswordExpiryState(DbPasswordExpiry.EXPIRES);
         p.setPasswordExpiresAt("bozuk");
         assertThat(DbConnectionProfileService.passwordExpiry(p, now).get("state")).isEqualTo(DbPasswordExpiry.UNKNOWN);

@@ -22,10 +22,12 @@ export function dbqueryStatusKey(m) {
   if (!m) return 'unknown'
   const s = m.status
   if (s === 'FAIL') return 'down'
+  // İhlal / yavaşlık tonu korunur (günlük sınır notu kartta ek satırdır; inceleme 2026-12-24)
+  if (s === 'BREACH') return m.breach_level === 'CRITICAL' ? 'down' : 'warn'
+  if (s === 'OK' && m.slow) return 'warn'
   // V-A: günlük sınıra takılıp atlanan izleme — son sonuç OK olsa da bugün ölçülmüyor; asla 'up' değil
   if (dailyLimitSkipped(m)) return 'unknown'
-  if (s === 'BREACH') return m.breach_level === 'CRITICAL' ? 'down' : 'warn'
-  if (s === 'OK') return m.slow ? 'warn' : 'up'
+  if (s === 'OK') return 'up'
   // UNKNOWN (2.A): en az bir kural değerlendirilemedi, karar ihlal değil — nötr; asla 'up' değil
   return 'unknown'
 }
@@ -34,9 +36,10 @@ export function dbqueryStatusKey(m) {
 export function dbqueryStatusLabelKey(m) {
   const s = m?.status
   if (s === 'FAIL') return 'dbq.status.fail'
-  if (dailyLimitSkipped(m)) return 'dbq.status.dailyLimit'
   if (s === 'BREACH') return m.breach_level === 'CRITICAL' ? 'dbq.status.breachCritical' : 'dbq.status.breachWarning'
-  if (s === 'OK') return m.slow ? 'dbq.status.slow' : 'dbq.status.ok'
+  if (s === 'OK' && m.slow) return 'dbq.status.slow'
+  if (dailyLimitSkipped(m)) return 'dbq.status.dailyLimit'
+  if (s === 'OK') return 'dbq.status.ok'
   if (s === 'UNKNOWN') return 'dbq.status.unevaluated'
   return 'dbq.status.unknown'
 }
