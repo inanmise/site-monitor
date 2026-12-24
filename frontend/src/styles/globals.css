@@ -105,6 +105,32 @@
   --sidebar-border: #3f3f46;
 }
 
+/* Koyu lacivert kenar çubuğu (2026-12-24, kullanıcı kararı "Koyu lacivert panel": "sol taraftaki ana menüyü daha belirgin,
+   profesyonel bir görüntü"). YALNIZ temel açık temada: Nav, menü yüzeyini `data-scheme="dark" data-nav-surface="navy"` ile
+   işaretler (components/nav/NavSurface.jsx) — iç içe koyu şema sayesinde `dark:` yardımcıları ve koyu jetonlar menünün içinde
+   geçerli olur (Kbd, rozet, kart), üstüne bu blok lacivert yüzeyi koyar. Diğer temalar kendi --sidebar jetonlarıyla kalır.
+   Açılır pencereler (ipucu, açılır menü, kullanıcı menüsü) gövdeye taşındığı için sayfanın açık görünümünde kalır.
+   Özgüllük (0,2,0): dosya sırasından bağımsız olarak koyu şema bloklarını ezer. Kontrast kapısı: themeContrast.test.js. */
+[data-scheme="dark"][data-nav-surface="navy"] {
+  --background: #0a1529;
+  --foreground: #f1f5fb;
+  --card: #12213d;
+  --card-foreground: #f1f5fb;
+  --muted: #1a2b4a;
+  --muted-foreground: #a3b3cc;
+  --accent: #1a2b4a;
+  --accent-foreground: #f8fafc;
+  --border: #263b60;
+  --input: #2d4369;
+  --sidebar: #0e1b33;
+  --sidebar-foreground: #ccd7e8;
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #1b2d4d;
+  --sidebar-accent-foreground: #f8fafc;
+  --sidebar-border: #263b60;
+}
+
 @theme inline {
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --radius-sm: calc(var(--radius) - 4px);

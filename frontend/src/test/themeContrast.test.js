@@ -159,6 +159,8 @@ const TEXT_PAIRS = [
   ['--destructive', '--background'],
   ['--sidebar-foreground', '--sidebar'],
   ['--sidebar-accent-foreground', '--sidebar-accent'],
+  // etkin menü öğesi dolgulu birincil kutu (2026-12-24, "belirgin menü")
+  ['--sidebar-primary-foreground', '--sidebar-primary'],
   // legacy gövde metni (body: color var(--text) on var(--bg)) ve kart metni
   ['--text', '--bg'],
   ['--text', '--bg-card'],
@@ -244,6 +246,58 @@ describe('tema kontrast kapısı (WCAG 2.1)', () => {
       })
     })
   }
+
+  describe('koyu lacivert kenar çubuğu (Açık tema, 2026-12-24)', () => {
+    // NavSurface Açık temada menünün içini data-scheme="dark" + data-nav-surface="navy" ile sarar: içerik kökten (Açık)
+    // değişkenleri miras alır, sonra koyu şema kuralları, en son lacivert kural (özgüllük 0,2,0) uygulanır.
+    const NAVY = '[data-scheme="dark"][data-nav-surface="navy"]'
+    const navyVars = (() => {
+      const vars = tokensFor('light', 'light')
+      const apply = (r) => { for (const m of r.body.matchAll(/(--[A-Za-z0-9_-]+)\s*:\s*([^;]+);?/g)) vars[m[1]] = m[2].trim() }
+      for (const r of RULES) if (r.selectors.includes('[data-scheme="dark"]')) apply(r)
+      for (const r of RULES) if (r.selectors.includes(NAVY)) apply(r)
+      return vars
+    })()
+    const color = (k) => parseColor(`var(${k})`, navyVars)
+    const alpha = (c, a) => ({ ...c, a: c.a * a })
+
+    it('lacivert kural kaynakta tek bloktur ve sekiz kenar çubuğu jetonunun hepsini verir', () => {
+      const own = RULES.filter((r) => r.selectors.includes(NAVY))
+      expect(own.length).toBe(1)
+      const declared = new Set([...own[0].body.matchAll(/(--[A-Za-z0-9_-]+)\s*:/g)].map((m) => m[1]))
+      const sidebar = ['--sidebar', '--sidebar-foreground', '--sidebar-primary', '--sidebar-primary-foreground',
+        '--sidebar-accent', '--sidebar-accent-foreground', '--sidebar-border']
+      expect(sidebar.filter((k) => !declared.has(k))).toEqual([])
+      expect(lum(color('--sidebar'))).toBeLessThan(0.05)   // gerçekten koyu panel
+    })
+
+    it('menü metinleri ≥ 4.5:1 (normal, üzerine gelince, etkin, bölüm başlığı)', () => {
+      const sidebar = color('--sidebar')
+      const pairs = [
+        ['--sidebar-foreground / --sidebar', color('--sidebar-foreground'), sidebar],
+        ['--sidebar-accent-foreground / --sidebar-accent', color('--sidebar-accent-foreground'), color('--sidebar-accent')],
+        ['--sidebar-primary-foreground / --sidebar-primary', color('--sidebar-primary-foreground'), color('--sidebar-primary')],
+        ['etkin + üzerine gelince (/90)', color('--sidebar-primary-foreground'), over(alpha(color('--sidebar-primary'), 0.9), sidebar)],
+        ['bölüm başlığı (--sidebar-foreground/75)', over(alpha(color('--sidebar-foreground'), 0.75), sidebar), sidebar],
+        ['--muted-foreground / --sidebar', color('--muted-foreground'), sidebar],
+        ['--foreground / --background', color('--foreground'), color('--background')],
+        ['--card-foreground / --card', color('--card-foreground'), color('--card')],
+      ]
+      const bad = pairs.map(([n, fg, bg]) => [n, contrast(fg, bg)]).filter(([, r]) => r < 4.5).map(([n, r]) => `${n} = ${r.toFixed(2)}`)
+      expect(bad).toEqual([])
+    })
+
+    it('menü simgeleri ve odak halkası ≥ 3:1', () => {
+      const sidebar = color('--sidebar')
+      const pairs = [
+        ['ok simgesi (--sidebar-foreground/50)', over(alpha(color('--sidebar-foreground'), 0.5), sidebar)],
+        ['--sidebar-ring', color('--sidebar-ring')],
+        ['--ring', color('--ring')],
+      ]
+      const bad = pairs.map(([n, fg]) => [n, contrast(fg, sidebar)]).filter(([, r]) => r < 3).map(([n, r]) => `${n} = ${r.toFixed(2)}`)
+      expect(bad).toEqual([])
+    })
+  })
 
   it('kapı gerçekten okuyor: Koyu temanın --primary değeri App.css kaskadından (#2563eb) gelir', () => {
     const v = tokensFor('dark', 'dark')

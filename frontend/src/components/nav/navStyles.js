@@ -5,8 +5,10 @@ import { cn } from '@/lib/utils'
  *
  * Her satır bir DÜĞME gibi: 40 px, yuvarlak köşe, hover zemini, odak halkası; ikon küçük yuvarlak bir kutucukta.
  * Kutucuk ayrı bir sarmalayıcı değil, ikonun (ilk svg çocuğun) KENDİSİ: dolgu + zemin alan svg kutu olur — böylece
- * InboxBell gibi yalnız `className` alan tetikler de aynı görünümü sınıf üzerinden giyer. Etkin durum DOLU
- * (`bg-primary/10` + birincil renk + yarı kalın + boyalı kutucuk); sol şerit YOK (kalıcı kullanıcı kararı).
+ * InboxBell gibi yalnız `className` alan tetikler de aynı görünümü sınıf üzerinden giyer. Etkin durum DOLU: 2026-12-24'ten
+ * (kullanıcı kararı "Koyu lacivert panel" — menü daha belirgin, profesyonel) birincil renkli kutu + beyaz yazı + yarı kalın
+ * (`bg-sidebar-primary` / `text-sidebar-primary-foreground` — her tema kendi birincil rengini verir); etkin sekmeyi içeren
+ * bölümün / alt grubun kutucuğu da dolu birincil (`ACTIVE_TILE`). Sol şerit YOK (kalıcı kullanıcı kararı).
  * Seçiciler tek katmanlı arbitrary variant'lar (`[&:hover>svg:first-child]`) — bölüm okunun (son svg) kutucuğa
  * dönüşmemesi için yalnız İLK svg hedeflenir.
  */
@@ -14,14 +16,24 @@ const ICON_TILE = [
   '[&>svg:first-child]:size-7 [&>svg:first-child]:shrink-0 [&>svg:first-child]:rounded-md [&>svg:first-child]:p-1.5',
   '[&>svg:first-child]:bg-sidebar-accent/70 [&>svg:first-child]:text-sidebar-foreground/85 [&>svg:first-child]:transition-colors',
   '[&:hover>svg:first-child]:bg-sidebar-accent-foreground/10 [&:hover>svg:first-child]:text-sidebar-accent-foreground',
-  '[&[data-active=true]>svg:first-child]:bg-primary/15 [&[data-active=true]>svg:first-child]:text-primary',
+  '[&[data-active=true]>svg:first-child]:bg-sidebar-primary-foreground/15 [&[data-active=true]>svg:first-child]:text-sidebar-primary-foreground',
+  '[&[data-active=true]:hover>svg:first-child]:bg-sidebar-primary-foreground/20 [&[data-active=true]:hover>svg:first-child]:text-sidebar-primary-foreground',
 ]
+
+/** Etkin satırın dolgusu (ana satır ve alt sekme aynı): birincil renkli kutu, beyaz yazı, hover'da da okunur. */
+const ACTIVE_FILL = [
+  'data-[active=true]:bg-sidebar-primary data-[active=true]:font-semibold data-[active=true]:text-sidebar-primary-foreground data-[active=true]:shadow-sm',
+  'data-[active=true]:hover:bg-sidebar-primary/90 data-[active=true]:hover:text-sidebar-primary-foreground',
+]
+
+/** Etkin sekmeyi içeren bölüm / alt grup başlığının kutucuğu ("buradasın" izi; akordeon kapalıyken de görünür). */
+export const ACTIVE_TILE = '[&>svg:first-child]:bg-sidebar-primary [&>svg:first-child]:text-sidebar-primary-foreground'
 
 /** Ana menü satırı (bölümler, Pano, Yardım, Ara, Bildirimler). */
 export const NAV_ITEM = cn(
   'h-10 gap-2.5 rounded-md px-1.5 text-sm text-sidebar-foreground',
   'hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
-  'data-[active=true]:bg-primary/10 data-[active=true]:font-semibold data-[active=true]:text-primary data-[active=true]:hover:bg-primary/15',
+  ...ACTIVE_FILL,
   // İkon kipi: 32 px düğmede 28 px kutucuk ortada
   'group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-0.5!',
   ...ICON_TILE,
@@ -40,11 +52,12 @@ export const NAV_SUB_ITEM = cn(
   'in-data-[mobile=true]:min-h-10 pointer-coarse:min-h-10',
   '[&>span:last-child]:whitespace-normal! [&>span:last-child]:[overflow-wrap:anywhere]',
   'hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
-  'data-[active=true]:bg-primary/10 data-[active=true]:font-semibold data-[active=true]:text-primary',
+  ...ACTIVE_FILL,
   '[&>svg:first-child]:size-6 [&>svg:first-child]:shrink-0 [&>svg:first-child]:rounded-sm [&>svg:first-child]:p-1',
   '[&>svg:first-child]:bg-sidebar-accent/60 [&>svg:first-child]:text-sidebar-foreground/80 [&>svg:first-child]:transition-colors',
   '[&:hover>svg:first-child]:bg-sidebar-accent-foreground/10 [&:hover>svg:first-child]:text-sidebar-accent-foreground',
-  '[&[data-active=true]>svg:first-child]:bg-primary/15 [&[data-active=true]>svg:first-child]:text-primary',
+  '[&[data-active=true]>svg:first-child]:bg-sidebar-primary-foreground/15 [&[data-active=true]>svg:first-child]:text-sidebar-primary-foreground',
+  '[&[data-active=true]:hover>svg:first-child]:bg-sidebar-primary-foreground/20 [&[data-active=true]:hover>svg:first-child]:text-sidebar-primary-foreground',
 )
 
 /**
@@ -60,5 +73,5 @@ export const NAV_SUB_GROUP = cn(
   '[&:hover>svg:first-child]:bg-sidebar-accent-foreground/10 [&:hover>svg:first-child]:text-sidebar-accent-foreground',
 )
 
-/** Grup etiketi: küçük, büyük harf, harf aralıklı. */
-export const NAV_GROUP_LABEL = 'h-7 px-2 text-[11px] font-semibold tracking-wider text-sidebar-foreground/60 uppercase'
+/** Grup etiketi: küçük, büyük harf, harf aralıklı; 2026-12-24'ten daha okunur (%60 → %75 opaklık). */
+export const NAV_GROUP_LABEL = 'h-7 px-2 text-[11px] font-semibold tracking-[0.12em] text-sidebar-foreground/75 uppercase'

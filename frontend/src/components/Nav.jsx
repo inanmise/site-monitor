@@ -23,6 +23,7 @@ import TeamBadge from './ui/TeamBadge.jsx'
 import { usePermissions } from '../contexts/PermissionsProvider.jsx'
 import { useTour } from './tour/TourProvider.jsx'
 import NavBrand from './nav/NavBrand.jsx'
+import NavSurface from './nav/NavSurface.jsx'
 import NavMain, { NavLeafItem } from './nav/NavMain.jsx'
 import NavUser from './nav/NavUser.jsx'
 import { useOpenAlerts } from '../hooks/useOpenAlerts.js'
@@ -325,6 +326,7 @@ function Nav({ activeTab, onTabChange, username, teamName, myTeams = [], systemR
   return (
     <>
       <Sidebar collapsible="icon">
+        <NavSurface>
         {/* ── Başlık: marka (Pano) + hızlı arama + bildirimler; alt kenarla ana menüden ayrılır ── */}
         <SidebarHeader className="gap-1.5 border-b border-sidebar-border">
           <NavBrand onHome={() => go('dashboard')} onTabChange={go} collapsed={collapsed} isMobile={isMobile} globalStatus={globalStatus} />
@@ -379,6 +381,7 @@ function Nav({ activeTab, onTabChange, username, teamName, myTeams = [], systemR
             onLogout={logout} />
         </SidebarFooter>
         <SidebarRail />
+        </NavSurface>
       </Sidebar>
 
       {/* Kenar çubuğunun DIŞINDA: telefonda çekmece kapanınca içeriği DOM'dan çıkar — palet ve pencereler yaşasın. */}
