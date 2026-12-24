@@ -69,7 +69,10 @@ public class UserPreferencesService {
     public static final String LANDING_TAB_PHONE = "landingTabPhone";
     public static final String SAVED_VIEWS = "savedViews";
     public static final String LOCAL = "local";
-    /** "Panom" kişisel pano yerleşimi (2026-10-11): {@code {v:1, widgets:[{id, type, size}]}}. */
+    /**
+     * "Panom" kişisel pano yerleşimi (2026-10-11): {@code {v:1, widgets:[{id, type, size, style?, scope?, title?, thresholds?}],
+     * range?, refreshSec?, phoneWidgets?}} — P-C 2026-12-24 alanları geçersizse düşer.
+     */
     public static final String DASHBOARD = "dashboard";
     public static final int MAX_WIDGETS = 24;
     public static final Set<String> WIDGET_SIZES = Set.of("sm", "md", "lg");
@@ -280,12 +283,163 @@ public class UserPreferencesService {
             if (w.get("style") instanceof String style && WIDGET_STYLES.contains(style)) out.put("style", style);
             Map<String, Object> scope = normalizeWidgetScope(w.get("scope"));
             if (scope != null) out.put("scope", scope);
+            // P-C (2026-12-24): kişisel başlık + renkli panel eşikleri — geçersizse DÜŞÜRÜLÜR, istek reddedilmez (style kuralı)
+            String title = normalizeWidgetTitle(w.get("title"));
+            if (title != null) out.put("title", title);
+            Map<String, Object> thresholds = normalizeWidgetThresholds(type, w.get("thresholds"));
+            if (thresholds != null) out.put("thresholds", thresholds);
             widgets.add(out);
         }
         Map<String, Object> doc = new LinkedHashMap<>();
         doc.put("v", 1);
         doc.put("widgets", widgets);
+        // P-C: pano düzeyi ayarlar — geçersiz değer düşer (varsayılan geçerli olur), istek reddedilmez
+        if (m.get("range") instanceof String range && DASHBOARD_RANGES.contains(range)) doc.put("range", range);
+        Integer refresh = normalizeRefreshSec(m.get("refreshSec"));
+        if (refresh != null) doc.put("refreshSec", refresh);
+        List<String> phone = normalizePhoneWidgets(m.get("phoneWidgets"), ids);
+        if (phone != null) doc.put("phoneWidgets", phone);
         return doc;
+    }
+
+    // ── P-C kişiselleştirme (2026-12-24) ─────────────────────────────────────────────────────────────────────────
+
+    /** Kutu başlığı en çok bu kadar karakter (kod noktası) — ön yüz dashSettingsModel.TITLE_MAX ile aynı. */
+    public static final int MAX_WIDGET_TITLE = 60;
+    /**
+     * Pano zaman aralığı: aralık kabul eden MEVCUT uçların değerleri (bugün yalnız alarm eğilimi {@code /me/alert-trend}).
+     * Ön yüz dashSettingsModel.DASH_RANGES ile aynı.
+     */
+    public static final Set<String> DASHBOARD_RANGES = Set.of("24h", "7d");
+    /** Yenileme aralığı (sn); varsayılan 60 (alan yoksa). Ön yüz dashSettingsModel.REFRESH_SECS ile aynı. */
+    public static final List<Integer> REFRESH_SECONDS = List.of(30, 60, 120, 300);
+    /** Sayaç eşiği üst sınırı; yaş eşiği (dakika) üst sınırı (7 gün). */
+    public static final int MAX_COUNT_THRESHOLD = 100_000;
+    public static final int MAX_AGE_THRESHOLD_MIN = 10_080;
+    /**
+     * Eşik taşıyabilen renkli panel türleri ve eşik türleri — ön yüz statDefs.js `th` alanıyla aynı (kapı testi okur).
+     * count: {warn?, crit?} tam sayı 1..100000, en az biri, ikisi varsa warn ≤ crit (değer ≥ crit kırmızı, ≥ warn turuncu).
+     * rate: {warn, crit} 0..100, en çok 2 ondalık, ikisi de gerekli, crit ≤ warn (≥ warn yeşil, ≥ crit turuncu, altı kırmızı).
+     * age: {crit} dakika 1..10080 (≥ crit kırmızı, altı turuncu). Listede olmayan tür eşik taşımaz.
+     */
+    public static final Map<String, String> THRESHOLD_KINDS = Map.ofEntries(
+            Map.entry("stat_alarms_critical", "count"),
+            Map.entry("stat_noc_overdue", "count"),
+            Map.entry("stat_alarm_oldest", "age"),
+            Map.entry("stat_alarms_unacked", "count"),
+            Map.entry("stat_monitors_down", "count"),
+            Map.entry("stat_monitors_stale", "count"),
+            Map.entry("stat_success_rate", "rate"),
+            Map.entry("stat_teams_failing", "count"),
+            Map.entry("stat_incidents_severe", "count"),
+            Map.entry("stat_certs_expired", "count"),
+            Map.entry("stat_certs_week", "count"),
+            Map.entry("stat_certs_month", "count"),
+            Map.entry("stat_cert_errors", "count"),
+            Map.entry("stat_channel_reports_missing", "count"));
+
+    /** Geçersiz sayı işareti (alan VAR ama kullanılamaz → tüm eşik düşer). */
+    private static final Object INVALID = new Object();
+
+    /**
+     * Kutu başlığı: düz metin, kırpılır, 1..{@value #MAX_WIDGET_TITLE} kod noktası; kontrol karakteri, satır/paragraf ayırıcı,
+     * yön (bidi) denetim karakteri, BOM ve yarım vekil yasak. Geçersiz → null (alan düşer).
+     */
+    static String normalizeWidgetTitle(Object raw) {
+        if (!(raw instanceof String s)) return null;
+        if (s.length() > MAX_WIDGET_TITLE * 4) return null;
+        String v = s.strip();
+        if (v.isEmpty() || v.codePointCount(0, v.length()) > MAX_WIDGET_TITLE) return null;
+        for (int i = 0; i < v.length(); ) {
+            int cp = v.codePointAt(i);
+            if (forbiddenTitleChar(cp)) return null;
+            i += Character.charCount(cp);
+        }
+        return v;
+    }
+
+    static boolean forbiddenTitleChar(int cp) {
+        int type = Character.getType(cp);
+        return type == Character.CONTROL || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR
+                || type == Character.SURROGATE || cp == 0x200E || cp == 0x200F || (cp >= 0x202A && cp <= 0x202E)
+                || (cp >= 0x2066 && cp <= 0x2069) || cp == 0xFEFF;
+    }
+
+    /** Renkli panel eşikleri (bkz. {@link #THRESHOLD_KINDS}); bilinmeyen anahtar düşer, kural dışı değer tüm eşiği düşürür. */
+    static Map<String, Object> normalizeWidgetThresholds(String type, Object raw) {
+        if (!(raw instanceof Map<?, ?> m)) return null;
+        String kind = THRESHOLD_KINDS.get(type);
+        if (kind == null) return null;
+        Object warn, crit;
+        switch (kind) {
+            case "count" -> {
+                warn = wholeIn(m.get("warn"), 1, MAX_COUNT_THRESHOLD);
+                crit = wholeIn(m.get("crit"), 1, MAX_COUNT_THRESHOLD);
+                if (warn == INVALID || crit == INVALID || (warn == null && crit == null)) return null;
+                if (warn != null && crit != null && ((Number) warn).longValue() > ((Number) crit).longValue()) return null;
+            }
+            case "rate" -> {
+                warn = percentIn(m.get("warn"));
+                crit = percentIn(m.get("crit"));
+                if (warn == null || crit == null || warn == INVALID || crit == INVALID) return null;
+                if (((Number) crit).doubleValue() > ((Number) warn).doubleValue()) return null;
+            }
+            case "age" -> {
+                warn = null;
+                crit = wholeIn(m.get("crit"), 1, MAX_AGE_THRESHOLD_MIN);
+                if (crit == null || crit == INVALID) return null;
+            }
+            default -> { return null; }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (warn != null) out.put("warn", warn);
+        if (crit != null) out.put("crit", crit);
+        return out;
+    }
+
+    /** null = alan yok; {@link #INVALID} = alan var ama tam sayı değil / aralık dışı; aksi Long. */
+    private static Object wholeIn(Object v, long min, long max) {
+        if (v == null) return null;
+        if (!(v instanceof Number n)) return INVALID;
+        double d = n.doubleValue();
+        if (!Double.isFinite(d) || d != Math.rint(d) || d < min || d > max) return INVALID;
+        return (long) d;
+    }
+
+    /** Yüzde eşiği 0..100, en çok 2 ondalık; tam sayı Long, ondalıklı Double döner. */
+    private static Object percentIn(Object v) {
+        if (v == null) return null;
+        if (!(v instanceof Number n)) return INVALID;
+        double d = n.doubleValue();
+        if (!Double.isFinite(d) || d < 0 || d > 100) return INVALID;
+        if (java.math.BigDecimal.valueOf(d).stripTrailingZeros().scale() > 2) return INVALID;
+        return d == Math.rint(d) ? (Object) (long) d : (Object) d;
+    }
+
+    /** Yenileme aralığı: yalnız {@link #REFRESH_SECONDS} değerleri; aksi null (alan düşer, 60 sn geçerli). */
+    static Integer normalizeRefreshSec(Object raw) {
+        if (!(raw instanceof Number n)) return null;
+        double d = n.doubleValue();
+        if (!Double.isFinite(d) || d != Math.rint(d)) return null;
+        int v = (int) d;
+        return REFRESH_SECONDS.contains(v) ? v : null;
+    }
+
+    /**
+     * Telefon düzeni: kutu kimlikleri dizisi (sıra = telefondaki sıra), {@code widgets}'ta olmayan kimlik süzülür (masaüstünden
+     * kaldırılan kutu telefondan da düşer), yinelenen bir kez. Dizi değilse / biçimi bozuk öğe varsa / aşırı uzunsa alan
+     * düşer (telefon masaüstü düzenini izler). Boş dizi geçerlidir (telefonda kutu gösterilmez).
+     */
+    static List<String> normalizePhoneWidgets(Object raw, Set<String> ids) {
+        if (!(raw instanceof List<?> list)) return null;
+        if (list.size() > MAX_WIDGETS * 2) return null;
+        List<String> out = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (Object o : list) {
+            if (!(o instanceof String id) || !WIDGET_ID.matcher(id).matches()) return null;
+            if (ids.contains(id) && seen.add(id)) out.add(id);
+        }
+        return out;
     }
 
     /** Kutu kapsamında en çok takım (R3, 2026-12-10). */

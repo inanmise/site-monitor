@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ArrowUpRight, Filter, GripVertical, Palette, TriangleAlert, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ArrowUpRight, EyeOff, Filter, GripVertical, Palette, Settings2, TriangleAlert, X } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import { navigateTo } from '../../utils/navigate.js'
 import { agoText } from '../../utils/relativeTime.js'
@@ -10,6 +10,8 @@ import { Toggle } from '@/components/shadcn/toggle'
 import { ToggleGroup, ToggleGroupItem } from '@/components/shadcn/toggle-group'
 import { cn } from '@/lib/utils'
 import { SIZES } from './myDashModel.js'
+import { normalizeTitle } from './dashSettingsModel.js'
+import { useDashPollMs } from './dashContext.js'
 import { WIDGET_POLL_MS } from './useWidgetData.js'
 import { LINK_RESET } from './widgetParts.jsx'
 
@@ -21,6 +23,16 @@ import { LINK_RESET } from './widgetParts.jsx'
  * yeşil üç dakikaya uzuyordu. Tek seferlik hata (ilk başarısız tur ≈ 60 sn) kutuyu oynatmaz.
  */
 export const STALE_AFTER_MS = 2 * WIDGET_POLL_MS - 15_000
+/** Bayat eşiğinin yoklama aralığını en çok aşabileceği süre. */
+export const STALE_MAX_EXTRA_MS = 120_000
+/**
+ * Yoklama aralığına göre bayat eşiği (P-C: pano yenileme sıklığı 30 sn – 5 dk) — 60 sn'de {@link STALE_AFTER_MS}. Üst sınır
+ * aralık + 2 dk (inceleme 2026-12-24): 5 dk yenilemede iki tur (≈ 10 dk) eski yeşili çok uzun tutardı — en çok 7 dk.
+ */
+export function staleAfterMs(pollMs) {
+  const p = pollMs || WIDGET_POLL_MS
+  return Math.min(2 * p - 15_000, p + STALE_MAX_EXTRA_MS)
+}
 
 /** Boyut → ızgara açıklığı (kap sorguları; sütun eşikleri myDashModel.columnsFor ile aynı). */
 export const SPAN_CLASS = {
@@ -77,6 +89,8 @@ function StatBody({ stat, tv }) {
       </span>
       {stat.label && <span className={cn('block font-medium [overflow-wrap:anywhere]', tv ? cn('mt-1', TV_STAT_TEXT.label) : 'mt-2 text-base')}>{stat.label}</span>}
       {stat.sub && <span className={cn('mt-1 block opacity-90 [overflow-wrap:anywhere]', tv ? TV_STAT_TEXT.sub : 'text-sm')}>{stat.sub}</span>}
+      {/* Özel eşik (P-C): kullanıcının renk eşiği varsayılandan farklıysa panel bunu söyler */}
+      {stat.note && <span data-slot="mydash-stat-thresholds" className={cn('mt-1 block font-medium opacity-90 [overflow-wrap:anywhere]', tv ? TV_STAT_TEXT.foot : 'text-xs')}>{stat.note}</span>}
     </>
   )
   const cls = cn('flex flex-1 flex-col items-center justify-center text-center', tv ? 'min-h-0 py-1' : 'min-h-28 py-2')
@@ -101,13 +115,19 @@ export default function WidgetCard({
   frame, Icon, title, description, tone = 'muted', toneLabel, tab, tabParams, loading, error, at, children, className, stat, forceStat = false,
 }) {
   const t = useT()
-  const { widget, edit, tv, canPrev, canNext, onMove, onResize, onRemove, onStyle, onScope, dnd } = frame
+  const { widget, edit, tv, canPrev, canNext, onMove, onResize, onRemove, onStyle, onScope, onSettings, dnd } = frame
+  // Kişiselleştirme (P-C, 2026-12-24): özel ad başlıkta (TV dahil); erişilebilir adlar TÜRÜ de söyler: "<özel ad> (<tür>)".
+  // Telefon düzeni düzenlenirken (`frame.phone`) boyut seçici yok (tek sütun) ve "kaldır" telefonda GİZLER.
+  const customTitle = normalizeTitle(widget?.title)
+  const name = customTitle ? t('mydash.titleWithKind', customTitle, title) : title
+  const phone = !!frame.phone
+  const pollMs = useDashPollMs()
   // Kapsam çipleri (R3, 2026-12-10): kutu yalnız seçili takımları / türleri gösteriyorsa başlığın altında adlarıyla (sarar)
   const scopeChips = Array.isArray(frame.scopeChips) ? frame.scopeChips : []
   // Hiç veri alınamadıysa (ilk yükleme hatası) gövde ÇİZİLMEZ: özet fonksiyonları boş veride "her şey yolunda" der ve duvar
   // ekranı kesintide yeşil görünürdü (2026-10-12). Durum rozeti de gösterilmez; kutu "veri yok" der.
   const failed = !!error && !at
-  const stale = !!error && !!at && Date.now() - at >= STALE_AFTER_MS
+  const stale = !!error && !!at && Date.now() - at >= staleAfterMs(pollMs)
   const showBody = !(loading && !at)
   const shownTone = failed || stale ? 'muted' : tone
   // Renkli panel: kutu destekliyorsa (`stat` verildi), görünüm açıksa ve veri GEÇERLİYSE; tonu boyanabilir değilse klasik kart.
@@ -142,7 +162,10 @@ export default function WidgetCard({
                   <Icon className={tv && !tvStat ? 'size-5' : 'size-4'} />
                 </span>
               )}
-              <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
+              <span className="min-w-0 [overflow-wrap:anywhere]" data-slot="mydash-widget-title" data-custom={customTitle ? 'true' : undefined}>
+                {customTitle || title}
+                {customTitle && <span className="sr-only"> ({title})</span>}
+              </span>
             </span>
             {toneLabel && !failed && !stale && (statOn
               // Renkli zeminde rozet yerine sade etiket — durum rengin yanında METİNLE de söylenir
@@ -162,11 +185,14 @@ export default function WidgetCard({
               ))}
             </ul>
           )}
+          {edit && customTitle && (
+            <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="mydash-widget-kind">{t('mydash.wset.kind', title)}</p>
+          )}
           {description && !tv && !statOn && <CardDescription className="[overflow-wrap:anywhere]">{description}</CardDescription>}
           {tab && !tv && !edit && (
             <CardAction>
               <Button type="button" variant="ghost" size="icon" className={cn('size-8', HIT, statOn && 'text-current hover:bg-black/10 hover:text-current dark:hover:bg-black/10')} data-slot="mydash-open"
-                aria-label={t('mydash.openPage', title)} title={t('mydash.openPage', title)} onClick={() => navigateTo(tab, tabParams)}>
+                aria-label={t('mydash.openPage', name)} title={t('mydash.openPage', name)} onClick={() => navigateTo(tab, tabParams)}>
                 <ArrowUpRight aria-hidden="true" />
               </Button>
             </CardAction>
@@ -181,39 +207,48 @@ export default function WidgetCard({
               <GripVertical className="size-4" />
             </span>
             <Button type="button" variant="outline" size="icon" className={cn('size-8', HIT)} disabled={!canPrev}
-              aria-label={t('mydash.movePrev', title)} title={t('mydash.movePrev', title)} onClick={() => onMove(-1)}>
+              aria-label={t('mydash.movePrev', name)} title={t('mydash.movePrev', name)} onClick={() => onMove(-1)}>
               <ArrowLeft aria-hidden="true" />
             </Button>
             <Button type="button" variant="outline" size="icon" className={cn('size-8', HIT)} disabled={!canNext}
-              aria-label={t('mydash.moveNext', title)} title={t('mydash.moveNext', title)} onClick={() => onMove(1)}>
+              aria-label={t('mydash.moveNext', name)} title={t('mydash.moveNext', name)} onClick={() => onMove(1)}>
               <ArrowRight aria-hidden="true" />
             </Button>
             {onScope && (
               <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 px-2 text-xs font-semibold pointer-coarse:h-10"
-                aria-label={t('mydash.wscope.editTitle', title)} title={t('mydash.wscope.editTitle', title)} onClick={onScope} data-slot="mydash-scope-edit">
+                aria-label={t('mydash.wscope.editTitle', name)} title={t('mydash.wscope.editTitle', name)} onClick={onScope} data-slot="mydash-scope-edit">
                 <Filter aria-hidden="true" /><span>{t('mydash.wscope.edit')}</span>
               </Button>
             )}
             {stat !== undefined && onStyle && !forceStat && (
               // Renkli panel görünümü (kutu başına, sunucuda saklanır) — yalnız büyük sayısı olan kutularda
               <Toggle variant="outline" size="sm" pressed={widget.style === 'stat'} onPressedChange={(on) => onStyle(on ? 'stat' : null)}
-                aria-label={t('mydash.styleTitle', title)} title={t('mydash.styleTitle', title)} data-slot="mydash-style"
+                aria-label={t('mydash.styleTitle', name)} title={t('mydash.styleTitle', name)} data-slot="mydash-style"
                 className="h-8 gap-1.5 px-2 text-xs font-semibold pointer-coarse:h-10">
                 <Palette aria-hidden="true" /><span>{t('mydash.style')}</span>
               </Toggle>
             )}
-            <ToggleGroup type="single" variant="outline" size="sm" value={widget.size} aria-label={t('mydash.size', title)}
-              onValueChange={(v) => { if (v) onResize(v) }} className="ml-auto">
-              {SIZES.map((s) => (
-                <ToggleGroupItem key={s} value={s} className="h-8 min-w-9 px-2 text-xs font-semibold pointer-coarse:h-10 pointer-coarse:min-w-10"
-                  aria-label={t('mydash.size.' + s)} title={t('mydash.size.' + s)}>
-                  {t('mydash.sizeShort.' + s)}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
+            {onSettings && (
+              <Button type="button" variant="outline" size="sm" className="h-8 gap-1.5 px-2 text-xs font-semibold pointer-coarse:h-10"
+                aria-label={t('mydash.wset.editTitle', name)} title={t('mydash.wset.editTitle', name)} onClick={onSettings} data-slot="mydash-widget-settings">
+                <Settings2 aria-hidden="true" /><span>{t('mydash.wset.button')}</span>
+              </Button>
+            )}
+            {phone ? <span className="ml-auto" aria-hidden="true" /> : (
+              <ToggleGroup type="single" variant="outline" size="sm" value={widget.size} aria-label={t('mydash.size', name)}
+                onValueChange={(v) => { if (v) onResize(v) }} className="ml-auto">
+                {SIZES.map((s) => (
+                  <ToggleGroupItem key={s} value={s} className="h-8 min-w-9 px-2 text-xs font-semibold pointer-coarse:h-10 pointer-coarse:min-w-10"
+                    aria-label={t('mydash.size.' + s)} title={t('mydash.size.' + s)}>
+                    {t('mydash.sizeShort.' + s)}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            )}
             <Button type="button" variant="ghost" size="icon" className={cn('size-8 text-destructive hover:text-destructive', HIT)}
-              aria-label={t('mydash.remove', title)} title={t('mydash.remove', title)} onClick={onRemove} data-slot="mydash-remove">
-              <X aria-hidden="true" />
+              aria-label={t(phone ? 'mydash.layout.hideAria' : 'mydash.remove', name)} title={t(phone ? 'mydash.layout.hideAria' : 'mydash.remove', name)}
+              onClick={onRemove} data-slot="mydash-remove" data-phone={phone || undefined}>
+              {phone ? <EyeOff aria-hidden="true" /> : <X aria-hidden="true" />}
             </Button>
           </div>
         )}
