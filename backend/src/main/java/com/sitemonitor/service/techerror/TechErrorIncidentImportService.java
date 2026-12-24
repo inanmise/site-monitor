@@ -449,7 +449,7 @@ public class TechErrorIncidentImportService {
             l.setPinned(null);
             l.setParts(csv(req.parts() == null ? DEFAULT_PARTS : req.parts(), PARTS));
             l.setIncidentUpdatedAt(p.incident().getUpdatedAt());
-            l.setSourceFp(sourceFp(TechErrorIncidentMapper.Source.of(p.incident())));
+            l.setSourceFp(sourceFp(TechErrorIncidentMapper.Source.of(p.incident()), req.parts() == null ? DEFAULT_PARTS : req.parts()));
             l.setSyncNotes(TechErrorIncidentSyncService.notesCsv(p.notes()));
             l.setImportedAt(now);
             l.setImportedByName(byName == null ? null : (byName.length() > 200 ? byName.substring(0, 200) : byName));
@@ -569,7 +569,7 @@ public class TechErrorIncidentImportService {
         Map<Long, IncidentImageRepository.Meta> byId = new LinkedHashMap<>();
         for (var m : metas) byId.put(m.getId(), m);
         LinkedHashMap<Long, String> order = new LinkedHashMap<>();               // kimlik → alt metin
-        for (String p : PARTS) {
+        for (String p : TEXT_PARTS) {
             if (!chosen.contains(p)) continue;
             String md = switch (p) {
                 case P_RCA -> e.getRcaSummary();

@@ -900,6 +900,32 @@ class TechErrorIncidentImportServiceTest {
         assertThat(topic(r.getId(), iid).description()).isEqualTo("**Teknik açıklama**\nYeni teknik ayrıntı");
     }
 
+    @Test
+    @DisplayName("olay bilgileri parçaları (2026-12-24): teknik hata adedi açıklamaya yazılır, bağın kaynak izi seçilen parçaları izler,"
+            + " olayda değişen müşteri sayısı senkronda açıklamaya yansır")
+    void factPartsAreWrittenAndFollowed() {
+        TechErrorReport r = report(1);
+        IncidentRecord a = simple(1, "Ödeme");
+        List<String> parts = List.of(P_RCA, P_ERRORS, P_CUSTOMERS);
+        var out = importer.importIncidents(r.getId(), r.getVersion(),
+                new Request("issues", List.of(a.getId()), parts, false), 7L, "x", ALL);
+        String iid = (String) out.imported().get(0).get("issue_id");
+        TechErrorReportIncident l = link(r.getId());
+        assertThat(l.getParts()).isEqualTo("rca,errors,customers");
+        String desc = topic(r.getId(), iid).description();
+        assertThat(desc).contains("**Olay bilgileri**").contains("Teknik hata adedi: **1.250**")
+                .contains("Etkilenen müşteri: 320").contains("Disk **doldu**")
+                .doesNotContain("Ödemeler gecikti");
+        IncidentRecord stored = incidents.findById(a.getId()).orElseThrow();
+        assertThat(l.getSourceFp()).isEqualTo(sourceFp(TechErrorIncidentMapper.Source.of(stored), parts))
+                .isNotEqualTo(sourceFp(TechErrorIncidentMapper.Source.of(stored)));
+
+        incidentService.update(a.getId(), new HashMap<>(Map.of("affected_customers", 450)), "olayci");
+        assertThat(topic(r.getId(), iid).description()).contains("Etkilenen müşteri: 450").doesNotContain("Etkilenen müşteri: 320");
+        assertThat(link(r.getId()).getSourceFp())
+                .isEqualTo(sourceFp(TechErrorIncidentMapper.Source.of(incidents.findById(a.getId()).orElseThrow()), parts));
+    }
+
     // ── İnceleme düzeltmeleri (2026-11-20) ───────────────────────────────────────────────────────────
 
     private void assertNotWritten(Long reportId, TechErrorReport before, String issueId, String topicName) {

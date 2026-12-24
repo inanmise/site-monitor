@@ -100,6 +100,33 @@ describe('olay kaydından rapora — pencere', () => {
     expect(await screen.findByText('Olay kaydı rapora eklendi.')).toBeInTheDocument()
   })
 
+  it('açıklama bölümleri seçilir: teknik hata adedi + zaman çizelgesi gönderilir, seçim saklanır', async () => {
+    render(<AddToReportDialog incident={incident()} onClose={() => {}} />)
+    const dlg = await dialog()
+    await waitFor(() => expect(dlg.querySelector('[data-slot="inc-to-report-target"]')).not.toBeNull())
+    const picker = dlg.querySelector('[data-slot="te-inc-parts"]')
+    expect(picker).not.toBeNull()
+    fireEvent.click(within(dlg).getByRole('checkbox', { name: 'Teknik hata adedi' }))
+    fireEvent.click(within(dlg).getByRole('checkbox', { name: 'Zaman çizelgesi' }))
+    fireEvent.click(within(dlg).getByRole('checkbox', { name: 'İş etkisi' }))
+    expect(JSON.parse(localStorage.getItem('sm.te.incParts'))).toEqual(['rca', 'resolution', 'errors', 'timeline'])
+    fireEvent.click(submit())
+    await waitFor(() => expect(te().importIncidents).toHaveBeenCalledTimes(1))
+    expect(te().importIncidents.mock.calls[0][1].parts).toEqual(['rca', 'resolution', 'errors', 'timeline'])
+  })
+
+  it('kayıtlı son seçimle açılır (kanal raporundaki pencereyle ortak); hiçbir bölüm yoksa uyarı', async () => {
+    localStorage.setItem('sm.te.incParts', JSON.stringify([]))
+    render(<AddToReportDialog incident={incident()} onClose={() => {}} />)
+    const dlg = await dialog()
+    await waitFor(() => expect(dlg.querySelector('[data-slot="te-inc-parts"]')).not.toBeNull())
+    expect(within(dlg).getByRole('checkbox', { name: 'Kök neden' })).toHaveAttribute('aria-checked', 'false')
+    expect(dlg.querySelector('[data-slot="te-inc-parts-none"]')).not.toBeNull()
+    fireEvent.click(submit())
+    await waitFor(() => expect(te().importIncidents).toHaveBeenCalledTimes(1))
+    expect(te().importIncidents.mock.calls[0][1].parts).toEqual([])
+  })
+
   it('o ayın raporu yoksa oluşturulur, sonra güncel sürümle içe alınır', async () => {
     te().reports.mockResolvedValue({ success: true, data: { reports: [] } })
     te().createReport.mockResolvedValue({ success: true, data: { id: 101 } })

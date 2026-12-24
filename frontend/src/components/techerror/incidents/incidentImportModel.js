@@ -13,10 +13,20 @@ import { LIMITS, topicOpenId } from '../techErrorModel.js'
 
 /** Konunun olaydan beslenen alan grupları — sunucunun kanonik sırası (iğneli grupların gösterim sırası da budur). */
 export const INCIDENT_GROUPS = Object.freeze(['topic', 'description', 'date', 'time', 'errors', 'outage', 'impact'])
-/** Açıklamaya alınabilecek olay bölümleri (sunucunun yazma sırası). */
-export const DESCRIPTION_PARTS = Object.freeze(['rca', 'impact', 'resolution', 'technical'])
-/** Varsayılan parçalar: kök neden, iş etkisi, çözüm (teknik açıklama isteğe bağlı). */
+/** Metin bölümleri — olayın markdown alanları (her biri kendi kalın başlığıyla yazılır; sunucunun yazma sırası). */
+export const TEXT_PARTS = Object.freeze(['rca', 'impact', 'resolution', 'technical'])
+/**
+ * Olay bilgileri (2026-12-24, kullanıcı isteği: "açıklamaya alınacak bölümler genişletilebilir, kullanıcı duruma göre
+ * seçer") — seçilenler açıklamanın başında "Olay bilgileri" listesi olarak yazılır. Sunucu `TechErrorIncidentLinks.FACT_PARTS`
+ * ile aynı sıra (adlar KALICI; kapı Java'yı okur).
+ */
+export const FACT_PARTS = Object.freeze(['errors', 'customers', 'timeline', 'outage', 'classification', 'services', 'codes', 'types', 'sla'])
+/** Açıklamaya alınabilecek bütün parçalar — sunucunun `PARTS` sırası (metin bölümleri, sonra olay bilgileri). */
+export const DESCRIPTION_PARTS = Object.freeze([...TEXT_PARTS, ...FACT_PARTS])
+/** Varsayılan parçalar: kök neden, iş etkisi, çözüm (teknik açıklama ve olay bilgileri isteğe bağlı). */
 export const DEFAULT_PARTS = Object.freeze(['rca', 'impact', 'resolution'])
+/** Son parça seçimi — kişisel depoda (çıkışta silinir; `personalStorage.PERSONAL_PREFIXES`). */
+export const PARTS_STORAGE_KEY = 'sm.te.incParts'
 /** Sunucunun içe alma / eşitleme not kodları (UI `te.inc.note.<kod>`). */
 export const NOTE_CODES = Object.freeze([
   'topic_clipped', 'description_clipped', 'started_before_month', 'date_outside_month', 'time_unknown', 'outage_id_missing',
@@ -54,7 +64,61 @@ const PART_LABEL_KEY = Object.freeze({
   impact: 'te.inc.part.impact',
   resolution: 'te.inc.part.resolution',
   technical: 'te.inc.part.technical',
+  // Anahtar adında "error" yok (errorMessageQuality kapısı): `errors` parçası "count" anahtarıyla
+  errors: 'te.inc.part.count',
+  customers: 'te.inc.part.customers',
+  timeline: 'te.inc.part.timeline',
+  outage: 'te.inc.part.outage',
+  classification: 'te.inc.part.classification',
+  services: 'te.inc.part.services',
+  codes: 'te.inc.part.codes',
+  types: 'te.inc.part.types',
+  sla: 'te.inc.part.sla',
 })
+
+const PART_HINT_KEY = Object.freeze({
+  errors: 'te.inc.partHint.count',
+  customers: 'te.inc.partHint.customers',
+  timeline: 'te.inc.partHint.timeline',
+  outage: 'te.inc.partHint.outage',
+  classification: 'te.inc.partHint.classification',
+  services: 'te.inc.partHint.services',
+  codes: 'te.inc.partHint.codes',
+  types: 'te.inc.partHint.types',
+  sla: 'te.inc.partHint.sla',
+})
+
+/** Olay bilgisi parçasının kısa açıklamasının i18n anahtarı (metin bölümleri ve bilinmeyen parça → null). */
+export function partHintKey(part) {
+  return PART_HINT_KEY[part] ?? null
+}
+
+/**
+ * Kayıtlı son parça seçimi (yoksa / okunamazsa / bozuksa varsayılan). Boş seçim de geçerli bir seçimdir ("[]" saklanır).
+ * `storage` test için verilebilir; yoksa `localStorage` (erişim hatası yutulur).
+ */
+export function loadStoredParts(key, storage) {
+  try {
+    const st = storage ?? (typeof localStorage === 'undefined' ? null : localStorage)
+    const raw = st?.getItem(key)
+    if (raw == null || raw.length > 1000) return [...DEFAULT_PARTS]
+    const arr = JSON.parse(raw)
+    if (!Array.isArray(arr)) return [...DEFAULT_PARTS]
+    return orderParts(arr.filter((p) => typeof p === 'string'))
+  } catch {
+    return [...DEFAULT_PARTS]
+  }
+}
+
+/** Parça seçimini kişisel depoya yazar (kanonik sıra; hata yutulur — tercih kaybolursa varsayılan döner). */
+export function storeParts(key, parts, storage) {
+  try {
+    const st = storage ?? (typeof localStorage === 'undefined' ? null : localStorage)
+    st?.setItem(key, JSON.stringify(orderParts([...parts])))
+  } catch {
+    // depo dolu / kapalı: tercih bu oturumda tutulmaz, içe alma etkilenmez
+  }
+}
 
 /** Not kodunun i18n anahtarı; bilinmeyen kod (daha yeni sunucu) genel metne düşer — ham kod yazılmaz. */
 export function noteKey(code) {
