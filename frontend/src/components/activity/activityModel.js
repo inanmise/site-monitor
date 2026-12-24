@@ -355,10 +355,30 @@ const SUMMARY_WORDS = Object.freeze({
   up: 'act.tok.up', down: 'act.tok.down', ok: 'act.tok.ok', mixed: 'act.tok.mixed',
 })
 const MAX_SUMMARY = 500
+/** Kuantum seviye değişikliği satırları (2026-12-24, sunucu `PqcNoticeService.recordActivity`). */
+const PQC_LEVEL_ACTIONS = new Set(['PQC_LEVEL_REGRESSED', 'PQC_LEVEL_IMPROVED'])
+const PQC_LEVEL_SUMMARY = /^PQ ([A-Z_]{1,20}) → ([A-Z_]{1,20})$/
+const PQC_SUMMARY_LEVELS = new Set(['CRITICAL', 'RISK', 'PARTIAL', 'READY', 'UNKNOWN', 'NOT_APPLICABLE'])
+
+/**
+ * Kuantum seviye değişikliği özeti satırın dilinde: sunucu `PQ RISK → READY` yazar (makinece okunur seviye kodları);
+ * burada "Kuantum seviyesi: Risk → Hazır" olur. Eylem ya da biçim tanınmazsa null (sunucu metni gösterilir); tanınmayan
+ * seviye kodu ham basılmaz.
+ */
+export function pqcLevelSummary(row, summary, t) {
+  if (!PQC_LEVEL_ACTIONS.has(String(row?.action || '').toUpperCase())) return null
+  const m = PQC_LEVEL_SUMMARY.exec(String(summary || '').trim())
+  if (!m) return null
+  const lv = (c) => (PQC_SUMMARY_LEVELS.has(c) ? t(`pqc.short.${c}`) : t('pqp.lc.levelUnknown'))
+  return t('act.pqcLevel', lv(m[1]), lv(m[2]))
+}
+
 export function localizeSummary(summary, t, row) {
   // Alarm olayı satırı: özet satırın dilinde, sunucunun makinece okunur `alert_info`'sundan (be1, FR D5)
   const alarm = row ? alertInfoSummary(row, t) : null
   if (alarm) return alarm
+  const pq = row ? pqcLevelSummary(row, summary, t) : null
+  if (pq) return pq
   if (!summary) return summary
   let s = String(summary).slice(0, MAX_SUMMARY)
   for (const [tr, key] of SUMMARY_PHRASES) s = s.split(tr).join(t(key))

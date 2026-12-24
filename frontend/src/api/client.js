@@ -1327,6 +1327,18 @@ export const api = {
       if (domains) q.set('domains', domains)
       return request(`/pqc/simulate?${q.toString()}`, { withStatus: true, timeoutMs: 30000, ...opts })
     },
+    // Seviye değişiklik geçmişi (2026-12-24): kötüleşme / düzelme satırları + bildirim sonucu (kod). Kapsam özetle aynı;
+    // domain = tam eşleşme (sertifika penceresinin son değişiklik satırı size=1 ile okur). Eski pod 404 / 405 döner.
+    levelChanges: ({ scope = 'mine', domain = null, kind = 'all', days = null, page = 0, size = 25 } = {}, opts = {}) => {
+      const q = new URLSearchParams()
+      if (scope === 'all') q.set('scope', 'all')
+      if (domain) q.set('domain', String(domain))
+      if (kind && kind !== 'all') q.set('kind', String(kind))
+      if (days != null) q.set('days', String(days))
+      if (page) q.set('page', String(page))
+      q.set('size', String(size))
+      return request(`/pqc/level-changes?${q.toString()}`, { withStatus: true, timeoutMs: 20000, ...opts })
+    },
     // Paket B (2026-12-11): toplu tarama (kişisel) + tedarikçi izleme listesi (takım). Eski pod 404 / 405 döner.
     bulkList: (opts = {}) => request('/pqc/bulk-scans', { withStatus: true, timeoutMs: 20000, ...opts }),
     bulkStart: (body) => request('/pqc/bulk-scans', { method: 'POST', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: 30000 }),

@@ -173,4 +173,12 @@ class PqcControllerHTest {
         mvc.perform(get("/api/pqc/team-scores").session(noPerm))
                 .andExpect(result -> org.assertj.core.api.Assertions.assertThat(result.getResponse().getStatus()).isGreaterThanOrEqualTo(400));
     }
+
+    @Test
+    @DisplayName("seviye değişiklik geçmişi: servis yoksa (dilim / eski kurulum) 404 NOT_FOUND")
+    void levelChangesWithoutServiceIs404() throws Exception {
+        mvc.perform(get("/api/pqc/level-changes").session(session(List.of(1L))))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+    }
 }

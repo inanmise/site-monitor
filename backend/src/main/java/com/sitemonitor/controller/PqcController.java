@@ -84,6 +84,10 @@ public class PqcController {
     @Autowired(required = false)
     private com.sitemonitor.service.CertificateService certificateService;
 
+    /** Seviye değişiklik geçmişi (2026-12-24) — isteğe bağlı: dilim testlerinde yoksa uç 404. */
+    @Autowired(required = false)
+    private com.sitemonitor.service.crypto.PqcLevelChangeService levelChangeService;
+
     /** Takım hedefi (0–100): ayar okunamazsa / aralık dışıysa varsayılan. */
     int teamTarget() {
         if (appSettings == null) return com.sitemonitor.service.crypto.PqcTeamScore.DEFAULT_TARGET;
@@ -257,6 +261,63 @@ public class PqcController {
         data.put("collecting_since", raw.get("collecting_since"));
         data.put("scope", all ? "all" : "mine");
         return ResponseEntity.ok(Map.of("success", true, "data", data));
+    }
+
+    /**
+     * Seviye değişiklik geçmişi (2026-12-24): {@code GET /api/pqc/level-changes?scope=mine|all&domain=&kind=all|regress|
+     * improve&days=1–400&page=&size=1–200}. Kapı ve kapsam {@link #overview} ile AYNI ({@code scope=all} yalnız org geneli
+     * görünürlük açıkken); kapsamlı kişi yalnız SY ya da UG takımı görebildiği takımlardan olan satırları, takımsız satırı
+     * yalnız kurum genelini gören alır — süzgeç SQL'de. En yeni önce, {@code id DESC} eşitlik bozucu. Bildirim sonucu kod
+     * olarak döner (SMTP metni yok). Bozuk girdi → 400 alan hatası; salt okuma, denetim kaydı yok.
+     */
+    @GetMapping("/level-changes")
+    public ResponseEntity<Map<String, Object>> levelChanges(@RequestParam(defaultValue = "mine") String scope,
+                                                            @RequestParam(value = "domain", required = false) String domain,
+                                                            @RequestParam(value = "kind", required = false) String kind,
+                                                            @RequestParam(value = "days", required = false) String days,
+                                                            @RequestParam(value = "page", required = false) String page,
+                                                            @RequestParam(value = "size", required = false) String size,
+                                                            HttpSession session) {
+        permissionService.require(session, "inventory.list", "view");
+        String k = kind == null || kind.isBlank() ? "all" : kind.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!com.sitemonitor.service.crypto.PqcLevelChangeService.KINDS.contains(k)) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("kind",
+                    Msg.t("Tür all, regress ya da improve olmalı.", "The kind must be all, regress or improve."));
+        }
+        int d = boundedInt(days, com.sitemonitor.service.crypto.PqcLevelChangeService.DEFAULT_DAYS, 1,
+                com.sitemonitor.service.crypto.PqcLevelChangeService.MAX_DAYS, "days",
+                Msg.t("Gün sayısı 1 ile 400 arasında olmalı.", "The number of days must be between 1 and 400."));
+        int p = boundedInt(page, 0, 0, com.sitemonitor.service.crypto.PqcLevelChangeService.MAX_PAGE, "page",
+                Msg.t("Sayfa numarası geçersiz.", "The page number is not valid."));
+        int s = boundedInt(size, com.sitemonitor.service.crypto.PqcLevelChangeService.DEFAULT_SIZE, 1,
+                com.sitemonitor.service.crypto.PqcLevelChangeService.MAX_SIZE, "size",
+                Msg.t("Sayfa boyutu 1 ile 200 arasında olmalı.", "The page size must be between 1 and 200."));
+        String dom = domain == null || domain.isBlank() ? null : domain.trim();
+        if (dom != null && dom.length() > com.sitemonitor.service.crypto.PqcLevelChangeService.MAX_DOMAIN_CHARS) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("domain",
+                    Msg.t("Alan adı çok uzun.", "The domain is too long."));
+        }
+        if (levelChangeService == null) {
+            return ResponseEntity.status(404).body(Map.of("success", false, "code", "NOT_FOUND"));
+        }
+        boolean all = inventoryVisibility != null && inventoryVisibility.wantsAll(session, scope);
+        List<Long> teams = all ? null : SessionScope.monitoringViewTeamIds(session);
+        Map<String, Object> data = new java.util.LinkedHashMap<>(levelChangeService.list(
+                new com.sitemonitor.service.crypto.PqcLevelChangeService.Query(teams, dom, k, d, p, s), Instant.now()));
+        data.put("scope", all ? "all" : "mine");
+        return ResponseEntity.ok(Map.of("success", true, "data", data));
+    }
+
+    /** Boş → varsayılan; yalnız ASCII rakam ve aralık içi; aksi hâlde 400 alan hatası. */
+    static int boundedInt(String raw, int def, int min, int max, String field, String message) {
+        if (raw == null || raw.isBlank()) return def;
+        String t = raw.trim();
+        if (t.length() > 6 || !t.chars().allMatch(c -> c >= '0' && c <= '9')) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException(field, message);
+        }
+        int v = Integer.parseInt(t);
+        if (v < min || v > max) throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException(field, message);
+        return v;
     }
 
     /** "none" → takımsız kova; pozitif tam sayı → o takım; başka her şey null (geçersiz). */
