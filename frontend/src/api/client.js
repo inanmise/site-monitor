@@ -3264,8 +3264,6 @@ export const api = {
       runAnalysis: () => request('/admin/system/db-growth/analysis', { method: 'POST' }),
       latestAnalysis: () => request('/admin/system/db-growth/analysis/latest'),
     },
-    getSmtpLogs: (days) =>
-      request(`/admin/system/smtp-logs${days ? `?days=${days}` : ''}`),
     // SMTP Gönderim Logu v2 (2026-09-19): sunucu taraflı arama/özet/dışa aktarma/detay/yeniden gönderim.
     // params: { from, to, status, trigger, teamId, domain, recipient, errorClass, q, sort, page, size } — boşlar atılır.
     smtpLog: {
