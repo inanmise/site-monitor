@@ -327,6 +327,32 @@ class RequestLoggingFilterTest {
     }
 
     @Test
+    @DisplayName("2026-12-24 prod kapısı: hatırlatma uçları — kişisel başlık / not (istek + yanıt) hiçbir biçimde loglanmaz")
+    void trace_reminders_bodiesNeverLogged() throws Exception {
+        logbackLogger.setLevel(Level.TRACE);
+        String requestBody = "{\"title\":\"GIZLI-KISISEL-BASLIK\",\"notes\":\"GIZLI-NOT\",\"owner\":\"USER\"}";
+        String responseBody = "{\"success\":true,\"data\":{\"title\":\"GIZLI-YANIT-BASLIK\",\"version\":1}}";
+        for (String uri : new String[] { "/api/reminders", "/api/reminders/42", "/api/reminders/42/complete",
+                "/api/reminders/images/7", "/api;x=1/reminders/42", "/api//Reminders/42", "/api/%72eminders/42" }) {
+            assertThat(RequestLoggingFilter.bodyNeverLogged(new MockHttpServletRequest("PUT", uri))).as(uri).isTrue();
+            appender.list.clear();
+            MockHttpServletRequest req = new MockHttpServletRequest("PUT", uri);
+            req.setContentType("application/json");
+            req.setContent(requestBody.getBytes(StandardCharsets.UTF_8));
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            filter.doFilter(req, resp, (request, response) -> {
+                request.getInputStream().readAllBytes();
+                response.setContentType("application/json");
+                response.getOutputStream().write(responseBody.getBytes(StandardCharsets.UTF_8));
+            });
+            assertThat(resp.getContentAsString()).as("yanıt bozulmaz").isEqualTo(responseBody);
+            String all = appender.list.stream().map(ILoggingEvent::getFormattedMessage).reduce("", (a, b) -> a + "\n" + b);
+            assertThat(all).as(uri).contains(RequestLoggingFilter.BODY_OMITTED)
+                    .doesNotContain("GIZLI-KISISEL-BASLIK").doesNotContain("GIZLI-NOT").doesNotContain("GIZLI-YANIT-BASLIK");
+        }
+    }
+
+    @Test
     @DisplayName("2026-11-26: nabız uçları — X-Heartbeat-Key başlığı maskeli, sinyal / anahtar yanıtı gövdeleri hiç loglanmaz")
     void trace_heartbeat_keyHeaderMaskedAndBodiesNeverLogged() throws Exception {
         logbackLogger.setLevel(Level.TRACE);

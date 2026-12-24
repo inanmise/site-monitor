@@ -369,32 +369,24 @@ public final class AlarmFeedRows {
     }
 
     /**
-     * Bir URL'den sorgu, parça ve kullanıcı bilgisi atılır (her şema). Kullanıcı bilgisi: yetki bölümündeki '@', ya da
-     * ilk '/'tan önce ':' taşıyan bir önek (parolada '/' olabilir: {@code https://u:a/b@host}) — bu durumda son '@'a
-     * kadar her şey atılır. Kuşkuda fazla atılır (görünüm bozulur, sır sızmaz).
+     * Bir URL'den kullanıcı bilgisi, sorgu ve parça atılır (her şema). Kullanıcı bilgisi ÖNCE atılır — günlük adresiyle
+     * AYNI kural ({@link SecretMask#userinfoEnd}: yetki bölümündeki son '@', parolası ham {@code / ? #} taşıyan adreste
+     * ayraçtan sonraki ilk '?' / '#'e dek görülen son '@'); sorgu / parça SONRA kesilir. Önce kesmek, parolası '?' ya da
+     * '#' taşıyan adreste parolanın başını görünür bırakıyordu ({@code https://user:pa?ss@host/p} → {@code https://user:pa};
+     * 2026-12-24 prod kapısı). Kuşkuda fazla atılır (görünüm bozulur, sır sızmaz).
      */
     static String stripUrl(String url) {
         String t = url.length() > 2048 ? url.substring(0, 2048) : url;
-        int cut = -1;
+        int sch = t.indexOf("://");
+        int hs = sch >= 0 ? sch + 3 : 0;
+        int ue = SecretMask.userinfoEnd(t, hs);
+        if (ue > hs) t = t.substring(0, hs) + t.substring(ue);
         for (int i = 0; i < t.length(); i++) {
             char ch = t.charAt(i);
             if (ch == '?' || ch == '#') {
-                cut = i;
+                t = t.substring(0, i);
                 break;
             }
-        }
-        if (cut >= 0) t = t.substring(0, cut);
-        int sch = t.indexOf("://");
-        int hs = sch >= 0 ? sch + 3 : 0;
-        int at = t.lastIndexOf('@');
-        if (at >= hs) {
-            int slash = t.indexOf('/', hs);
-            if (slash < 0) slash = t.length();
-            String before = t.substring(hs, at);
-            int colon = before.indexOf(':');
-            int firstSlash = before.indexOf('/');
-            boolean userinfo = at < slash || colon >= 0 && (firstSlash < 0 || colon < firstSlash);
-            if (userinfo) t = t.substring(0, hs) + t.substring(at + 1);
         }
         return t;
     }

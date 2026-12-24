@@ -894,6 +894,24 @@ class UserPushForwardTest {
     }
 
     @Test
+    @DisplayName("2026-12-24: iletim kopyası 80 karakter tavanında da arıza sınıfı etiketini taşır (önekin yeri ayrılır, tek boşluk)")
+    void forwardCopyAtLimitKeepsFailureClassLabel() {
+        when(settings.getBoolean(eq(com.sitemonitor.service.failure.FailureClassText.KEY), any(Boolean.class))).thenReturn(true);
+        when(settings.getInt(eq("site.monitor.userpush.max-message-chars"), any(Integer.class))).thenReturn(80);
+        user("N20071", "TECH", recipient);
+        AlertEvent e = alarm(owner, "HTTP_DOWN", "HIGH");
+        push.enqueueForwards(e.getId(), "INITIAL", List.of(whole(recipient, RECIPIENT_NAME)),
+                Map.of("failure_reason", "TLS_TRUST"), Set.of());
+
+        String label = PushText.pushSafe(com.sitemonitor.service.failure.FailureClassText.of("TLS_TRUST", null, "tr").label());
+        UserPushDelivery d = rowOf(forwardRows(e.getId()), "N20071");
+        assertThat(d.getMessage()).startsWith("Ödeme Sistemleri takımından: ");
+        assertThat(d.getMessage()).endsWith(" · " + label);
+        assertThat(d.getMessage()).doesNotContain("  ·");
+        assertThat(d.getMessage().length()).isLessThanOrEqualTo(80);
+    }
+
+    @Test
     @DisplayName("H1#5: sessiz saat işaretli bağlam → alıcı takımda SKIPPED_TEAM_QUIET karar satırı, kişi satırı / gönderim YOK")
     void quietDeferredOwnerLeavesTraceOnly() {
         user("N20062", "TECH", recipient);

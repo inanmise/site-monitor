@@ -126,7 +126,7 @@ export function incidentSummary(inc, { t, locale, nowMs = Date.now(), link = nul
       { label: t('sum.type'), value: alertTypeLabel(t, inc.alert_type) },
       { label: t('alh.fact.monitorType'), value: t(typeKey) },
       { label: t('sum.target'), value: inc.domain && inc.domain !== name ? inc.domain : null },
-      { label: t('sum.team'), value: inc.team_name || t('sum.noTeam') },
+      { label: t('sum.team'), value: teamText(t, { rowName: inc.team_name, teamId: inc.team_id }) },
       { label: t('sum.rootCause'), value: inc.root_cause?.code || null },
       { label: t('sum.opened'), value: inc.started_at ? formatIncidentTime(inc.started_at, locale) : null },
       { label: resolved ? t('sum.lasted') : t('sum.openFor'), value: formatDuration(durationMs(inc.started_at, inc.resolved_at, nowMs), t) },
@@ -145,7 +145,9 @@ export function nocRowSummary(row, { t, locale, nowMs = Date.now(), link = null 
   const noc = row.noc
   const calls = Number(row.call_count) || (row.last_call ? 1 : 0)
   const ug = row.ug_team_name ? `${t('alh.ugTeam')}: ${row.ug_team_name}` : null
-  const nocTeam = row.team_name ? (ug ? `${row.team_name} · ${ug}` : row.team_name) : (ug || t('sum.noTeam'))
+  // Takım kimliği var ama adı okunamadı → satır yazılmaz ("Takımsız" uydurulmaz, 2026-12-24 prod kapısı)
+  const nocTeam = row.team_name ? (ug ? `${row.team_name} · ${ug}` : row.team_name)
+    : (ug || (row.team_id != null || row.ug_team_id != null ? null : t('sum.noTeam')))
   return buildSummary({
     title: t('sum.alertTitle', row.id, name),
     rows: [

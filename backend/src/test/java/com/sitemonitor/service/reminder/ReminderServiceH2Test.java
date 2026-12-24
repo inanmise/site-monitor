@@ -1467,4 +1467,112 @@ class ReminderServiceH2Test {
         assertThat(notices.findAll()).filteredOn(n -> "ESCALATE".equals(n.getKind()))
                 .extracting(ReminderNotice::getRefKey).containsExactly("esc:2027-03-10T09:00");
     }
+
+    // ── prod kapısı 2026-12-24: kişisel push kuralları doğrudan alıcıya uygulanır ──────────────────
+
+    @SuppressWarnings("unchecked")
+    List<UserPushService.DirectRecipient> lastDirect() {
+        ArgumentCaptor<List<UserPushService.DirectRecipient>> rec = ArgumentCaptor.forClass(List.class);
+        verify(push, org.mockito.Mockito.atLeastOnce()).enqueueDirectLocalized(rec.capture(), any(), anyString(), anyString(),
+                anyString(), any(), any(), anyString());
+        return rec.getValue();
+    }
+
+    @Test
+    @DisplayName("prod kapısı: push'u ertelemiş (susturmuş) sahibe hatırlatma push'u SKIPPED_USER_SNOOZE nedeniyle iletilir")
+    void snoozedOwnerPushSkipped() {
+        AppUser a = users.findById(alice).orElseThrow();
+        a.setPushSnoozeUntil("2027-03-09T00:00:00");
+        a.setPushSnoozeCritical(false);
+        users.save(a);
+        create(member(alice), "owner_type", "USER", "title", "Fatura", "due_at", "2027-03-02T11:30:00", "lead_days", List.of());
+        setNow(ist("2027-03-02T14:30"));
+        notifier.tick(now);
+        List<UserPushService.DirectRecipient> rec = lastDirect();
+        assertThat(rec).singleElement().satisfies(r -> {
+            assertThat(r.username()).isEqualTo("alice");
+            assertThat(r.skipReason()).isEqualTo(com.sitemonitor.service.UserPushRecipientResolver.SKIPPED_USER_SNOOZE);
+        });
+    }
+
+    @Test
+    @DisplayName("prod kapısı: en düşük push seviyesi CRITICAL olan sahibe UYARI ön bildirimi SKIPPED_USER_LEVEL ile iletilir")
+    void minLevelCriticalSkipsWarningPreWarning() {
+        AppUser a = users.findById(alice).orElseThrow();
+        a.setPushMinLevel("CRITICAL");
+        users.save(a);
+        create(member(alice), "owner_type", "USER", "title", "Lisans", "due_at", "2027-03-08T11:30:00", "lead_days", List.of(7));
+        setNow(ist("2027-03-01T14:30"));
+        notifier.tick(now);
+        assertThat(notices.findAll()).extracting(ReminderNotice::getRefKey).singleElement().asString().startsWith("pre:");
+        List<UserPushService.DirectRecipient> rec = lastDirect();
+        assertThat(rec).singleElement().extracting(UserPushService.DirectRecipient::skipReason)
+                .isEqualTo(com.sitemonitor.service.UserPushRecipientResolver.SKIPPED_USER_LEVEL);
+    }
+
+    @Test
+    @DisplayName("prod kapısı: tercihi olmayan sahibe push kuralsız gider (atlama nedeni yok — bugünkü davranış)")
+    void ownerWithoutPreferencesHasNoSkip() {
+        create(member(alice), "owner_type", "USER", "title", "Fatura", "due_at", "2027-03-02T11:30:00", "lead_days", List.of());
+        setNow(ist("2027-03-02T14:30"));
+        notifier.tick(now);
+        assertThat(lastDirect()).singleElement().extracting(UserPushService.DirectRecipient::skipReason).isNull();
+    }
+
+    // ── 2026-12-24 inceleme: kişisel push kuralı sorumluya ulaşmayı engelliyorsa takıma düşer ──────────────
+
+    @Test
+    @DisplayName("inceleme: e-postasız sorumlunun push'u susturulmuş → takıma gider (sessiz SKIPPED değil)")
+    void snoozedResponsibleWithoutEmailFallsBackToTeam() {
+        AppUser b = users.findById(bob).orElseThrow();
+        b.setEmail(null);
+        b.setPushSnoozeUntil("2027-03-09T00:00:00");
+        b.setPushSnoozeCritical(false);
+        users.save(b);
+        create(member(alice), "owner_type", "TEAM", "team_id", teamA, "title", "Sorumlusu susturmuş", "due_at",
+                "2027-03-01T05:00:00", "lead_days", List.of(), "responsible_user_id", bob);
+        notifier.tick(now);
+        ArgumentCaptor<String[]> to = ArgumentCaptor.forClass(String[].class);
+        verify(email).sendHtml(to.capture(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), any());
+        assertThat(to.getValue()).containsExactly("teama@x.test");
+        verify(push).enqueueTeamNoticeLocalized(eq(teamA), eq("REMINDER_DUE"), anyString(), eq("REMINDER"), any(), any(),
+                anyString(), any());
+        verify(push, never()).enqueueDirectLocalized(any(), any(), anyString(), anyString(), anyString(), any(), any(), anyString());
+        assertThat(logs.findAll()).extracting(NotificationLog::getRecipientName)
+                .anyMatch(n -> n.contains("ulaşılamıyor") && n.contains("BOB"));
+    }
+
+    @Test
+    @DisplayName("inceleme: e-postası kapalı hatırlatmada sorumlunun push'u susturulmuş → takım push'u, e-posta yok")
+    void mailOffSnoozedResponsibleFallsBackToTeamPush() {
+        AppUser b = users.findById(bob).orElseThrow();
+        b.setPushSnoozeUntil("2027-03-09T00:00:00");
+        b.setPushSnoozeCritical(false);
+        users.save(b);
+        create(member(alice), "owner_type", "TEAM", "team_id", teamA, "title", "Yalnız push", "due_at",
+                "2027-03-01T05:00:00", "lead_days", List.of(), "responsible_user_id", bob, "notify_mail", false);
+        notifier.tick(now);
+        verify(email, never()).sendHtml(any(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), any());
+        verify(push).enqueueTeamNoticeLocalized(eq(teamA), eq("REMINDER_DUE"), anyString(), eq("REMINDER"), any(), any(),
+                anyString(), any());
+        verify(push, never()).enqueueDirectLocalized(any(), any(), anyString(), anyString(), anyString(), any(), any(), anyString());
+    }
+
+    @Test
+    @DisplayName("inceleme: e-postası olan sorumlunun push'u susturulmuş → e-posta sorumluya, push satırı atlama nedeniyle")
+    void snoozedResponsibleWithEmailKeepsDirectMail() {
+        AppUser b = users.findById(bob).orElseThrow();
+        b.setPushSnoozeUntil("2027-03-09T00:00:00");
+        b.setPushSnoozeCritical(false);
+        users.save(b);
+        create(member(alice), "owner_type", "TEAM", "team_id", teamA, "title", "E-postalı sorumlu", "due_at",
+                "2027-03-01T05:00:00", "lead_days", List.of(), "responsible_user_id", bob);
+        notifier.tick(now);
+        ArgumentCaptor<String[]> to = ArgumentCaptor.forClass(String[].class);
+        verify(email).sendHtml(to.capture(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), any());
+        assertThat(to.getValue()).doesNotContain("teama@x.test");
+        verify(push, never()).enqueueTeamNoticeLocalized(any(), anyString(), anyString(), anyString(), any(), any(), anyString(), any());
+        assertThat(lastDirect()).singleElement().extracting(UserPushService.DirectRecipient::skipReason)
+                .isEqualTo(com.sitemonitor.service.UserPushRecipientResolver.SKIPPED_USER_SNOOZE);
+    }
 }

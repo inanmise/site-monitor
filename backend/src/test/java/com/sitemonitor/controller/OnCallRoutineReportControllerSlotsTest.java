@@ -67,4 +67,23 @@ class OnCallRoutineReportControllerSlotsTest {
         verify(audits, times(1)).build(any(), any(), any(), any());
         assertThat(c.auditSlots.availablePermits()).isEqualTo(OnCallRoutineReportCodes.AUDIT_POD_SLOTS);
     }
+
+    @Test
+    @DisplayName("yönetici panosu hesaplanamadı (görüntü yok) → 503 ROUTINE_MANAGER_UNAVAILABLE + Retry-After, boş pano uydurulmaz")
+    void managerBoardUnavailableIs503() {
+        OnCallRoutineManagerService manager = mock(OnCallRoutineManagerService.class);
+        when(manager.snapshot(anyLong())).thenReturn(null);
+        OnCallRoutineReportController c = new OnCallRoutineReportController(mock(OnCallRoutineService.class), manager,
+                mock(OnCallRoutineAuditReportService.class), mock(OnCallRoutineReportStore.class),
+                mock(PermissionService.class), mock(AuditService.class));
+        MockHttpSession s = new MockHttpSession();
+        s.setAttribute("systemRole", "ADMIN");
+        s.setAttribute("username", "yonetici");
+        ResponseEntity<Map<String, Object>> r = c.managerBoard(null, s);
+        assertThat(r.getStatusCode().value()).isEqualTo(503);
+        assertThat(r.getBody()).containsEntry("code", "ROUTINE_MANAGER_UNAVAILABLE").containsEntry("success", false);
+        assertThat(r.getHeaders().getFirst("Retry-After")).isEqualTo("5");
+        verify(manager, never()).view(any(), any());
+        assertThat(OnCallRoutineReportCodes.ERROR_CODES).contains("ROUTINE_MANAGER_UNAVAILABLE");
+    }
 }

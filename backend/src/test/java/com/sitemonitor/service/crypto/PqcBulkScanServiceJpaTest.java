@@ -293,4 +293,20 @@ class PqcBulkScanServiceJpaTest {
         assertThat(svc.prune(old + PqcBulkScanService.KEEP_MS + 1)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pqc_bulk_results", Integer.class)).isZero();
     }
+
+    @Test
+    @DisplayName("2026-12-24 prod kapısı: koordinatör yazımları dahil her deyim sorgu zaman aşımlı kendi şablonundan; paylaşılan şablona dokunulmaz")
+    void everyStatementCarriesTheQueryTimeout() throws Exception {
+        assertThat(jdbc.getQueryTimeout()).isEqualTo(-1);
+        assertThat(svc.queryTimeoutSeconds()).isEqualTo(PqcBulkScanService.QUERY_TIMEOUT_SECONDS);
+        assertThat(PqcBulkScanService.QUERY_TIMEOUT_SECONDS).isBetween(1, 30);
+        // Davranış: zaman aşımlı şablonla da tarama baştan sona koşar (nabız, sonuç, bitiş yazımları)
+        PqcBulkScanService.StartResult r = svc.start(7L, "A", "ready.example.com", false);
+        assertThat(r.outcome()).isEqualTo(PqcBulkScanService.Outcome.STARTED);
+        long id = r.runningId();
+        awaitDone(7L, id);
+        assertThat(jdbc.queryForObject("SELECT status FROM pqc_bulk_scans WHERE id = ?", String.class, id))
+                .isEqualTo(PqcBulkScanService.DONE);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pqc_bulk_results WHERE scan_id = ?", Integer.class, id)).isEqualTo(1);
+    }
 }

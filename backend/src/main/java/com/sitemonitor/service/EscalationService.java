@@ -6566,7 +6566,8 @@ public class EscalationService {
                 String es = n.getEmailStatus();
                 String ws = n.getWebhookStatus();
                 if (es != null && (es.startsWith("SENT") || es.startsWith("QUEUED"))) return true;
-                if (ws != null && ws.startsWith("SENT")) return true;
+                // 202 "ACCEPTED" (Teams Workflows) teslime verildi — ağ / çözüm kararı SENT ile aynı okur.
+                if (ws != null && (ws.startsWith("SENT") || WebhookService.handedOver(ws))) return true;
             }
             return false;
         } catch (Exception e) {

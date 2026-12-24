@@ -156,6 +156,9 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
             // Nöbet rutinleri (2026-11-26): şablon bağlantıları (sorgu dizesinde belirteç olabilir), notlar ve sorun metinleri
             // serbest metindir; sorun görseli yanıtı ham bayttır — hiçbiri günlüğe yazılmaz
             "/api/oncall-routines",
+            // Hatırlatmalar (2026-12-24 prod kapısı): kişisel hatırlatmanın başlığı / notu / adresi YALNIZ sahibinindir;
+            // takım hatırlatmasının notu serbest metindir; görsel yanıtı ham bayttır — hiçbiri günlüğe yazılmaz
+            "/api/reminders",
             // SQL Playground (2026-11-13): sorgu sonucu satırları (hassas tablolar dahil), parametre DEĞERLERİ ve dışa
             // aktarım dosyası taşır — parametre değeri hiçbir günlüğe yazılmaz
             "/api/admin/sql",

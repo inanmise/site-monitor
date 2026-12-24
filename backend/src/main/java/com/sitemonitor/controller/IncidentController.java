@@ -678,30 +678,107 @@ public class IncidentController {
         return ok(Map.of("data", updated));
     }
 
-    /** Gidecek bildirim mailinin ÖNİZLEME HTML'i — kaydetmez/göndermez (modal'daki "Mail Önizle"). */
+    /** Kişi başına dakikada önizleme (pod belleği — yük sınırı; 2026-12-24 prod kapısı). */
+    static final int PREVIEW_PER_MINUTE = 20;
+    /** Önizleme sınırlayıcısının en çok tuttuğu kişi anahtarı — dolunca yalnız süresi geçenler budanır (canlı sayaç silinmez). */
+    static final int PREVIEW_LIMITER_MAX_KEYS = 1000;
+    private final Map<String, java.util.Deque<Long>> previewCalls = new java.util.HashMap<>();
+
+    /**
+     * Gidecek bildirim mailinin ÖNİZLEME HTML'i — kaydetmez/göndermez (modal'daki "Mail Önizle").
+     *
+     * <p>Takım kapsamı (2026-12-24 prod kapısı): önizleme gövdedeki {@code team_id}'nin alıcı kaynaklarını (takım lideri adı,
+     * varsayılan grup / takım adresi var mı) yazar. Oturum o takımda olay GİREMİYORSA (create'in {@code requireTransferTarget}
+     * kuralı; düzenlenen KENDİ kaydının takımı da sayılır) takım gövdeden çıkarılır — önizleme yine çizilir, kaynak cümlesi
+     * yazılmaz. Kişi başına dakikada {@value #PREVIEW_PER_MINUTE} önizleme (429 {@code RATE_LIMITED} + {@code Retry-After}).
+     */
     @PostMapping("/preview-notification")
     public ResponseEntity<Map<String, Object>> previewNotification(
             @RequestBody Map<String, Object> body, HttpSession session) {
         requireManage(session);
+        Long retry = reservePreview(exportKey(session), System.currentTimeMillis());
+        if (retry != null) {
+            return tooMany("RATE_LIMITED", retry, com.sitemonitor.util.Msg.t(
+                    "Önizleme sınırına ulaşıldı: kişi başına dakikada en çok " + PREVIEW_PER_MINUTE + " önizleme. "
+                            + retry + " saniye sonra yeniden deneyin.",
+                    "Preview limit reached: at most " + PREVIEW_PER_MINUTE + " previews per person per minute. Try again in "
+                            + retry + " seconds."));
+        }
         String kind = body.get("kind") instanceof String k ? k : "UPDATED";
         // Görsel planı (2026-11-20) bu olayın görsellerini okur: gövdedeki kimlik ancak okunabilen bir kayıtsa kullanılır
         // (başkasının kaydının görselleri önizlemeyle sınanamaz). Silinmiş / görülemeyen kayıt → kimliksiz (yeni kayıt) önizleme.
         Map<String, Object> dto = body;
         Long id = longVal(body.get("id"));
+        IncidentRecord cur = null;
         if (id != null) {
             boolean readable;
             try {
-                IncidentRecord cur = service.get(id);
+                cur = service.get(id);
                 readable = SessionScope.isGlobalViewer(session) || canReadIncident(session, cur.getTeamId(), cur.getCreatedByTeamId());
             } catch (java.util.NoSuchElementException e) {
                 readable = false;
             }
             if (!readable) {
+                cur = null;
                 dto = new LinkedHashMap<>(body);
                 dto.remove("id");
             }
         }
+        Long teamId = longVal(body.get("team_id"));
+        if (teamId != null && !previewTeamAllowed(session, teamId, cur)) {
+            if (dto == body) dto = new LinkedHashMap<>(body);
+            dto.remove("team_id");
+        }
         return ok(Map.of("html", notificationService.previewHtml(dto, kind, (String) session.getAttribute("username"))));
+    }
+
+    /**
+     * Önizlemenin takımı: global görüntüleyici her takımı; diğerleri yalnız olay GİREBİLDİĞİ takımı (create / transfer hedef
+     * kuralı = kendi üyelik kapsamı) ya da yazabildiği kaydın KENDİ takımını (girenin takımı kapsamda olan kayıt başka takıma
+     * aitse, gerçek gönderim o takıma gider — önizleme de onu gösterir).
+     */
+    private static boolean previewTeamAllowed(HttpSession session, Long teamId, IncidentRecord cur) {
+        if (SessionScope.isGlobalViewer(session)) return true;
+        List<Long> v = SessionScope.viewTeamIds(session);
+        if (v != null && v.contains(teamId)) return true;
+        return cur != null && java.util.Objects.equals(cur.getTeamId(), teamId)
+                && inOwnIncidentScope(session, cur.getTeamId(), cur.getCreatedByTeamId());
+    }
+
+    /**
+     * Önizleme dakikalık hakkı — dolu ise kalan saniye, yoksa null (hak düşülür). Harita {@value #PREVIEW_LIMITER_MAX_KEYS}
+     * anahtara dolunca yalnız süresi geçen girdiler budanır; yine doluysa YENİ anahtar en yakın boşalmaya kadar bekletilir
+     * (canlı sayaçlar asla sıfırlanmaz — sıfırlamak sınırı aşmanın yolu olurdu).
+     */
+    Long reservePreview(String who, long now) {
+        synchronized (previewCalls) {
+            java.util.Deque<Long> q = previewCalls.get(who);
+            if (q == null) {
+                if (previewCalls.size() >= PREVIEW_LIMITER_MAX_KEYS) {
+                    long soonest = Long.MAX_VALUE;
+                    java.util.Iterator<java.util.Map.Entry<String, java.util.Deque<Long>>> it = previewCalls.entrySet().iterator();
+                    while (it.hasNext()) {
+                        java.util.Deque<Long> d = it.next().getValue();
+                        while (!d.isEmpty() && now - d.peekFirst() >= 60_000L) d.pollFirst();
+                        if (d.isEmpty()) it.remove();
+                        else soonest = Math.min(soonest, 60_000L - (now - d.peekLast()));
+                    }
+                    if (previewCalls.size() >= PREVIEW_LIMITER_MAX_KEYS)
+                        return Math.max(1L, Math.min(60L, (soonest + 999) / 1000));
+                }
+                q = new java.util.ArrayDeque<>();
+                previewCalls.put(who, q);
+            }
+            while (!q.isEmpty() && now - q.peekFirst() >= 60_000L) q.pollFirst();
+            if (q.size() >= PREVIEW_PER_MINUTE) return Math.max(1L, (60_000L - (now - q.peekFirst()) + 999) / 1000);
+            q.addLast(now);
+            return null;
+        }
+    }
+
+    /** Test kapısı: önizleme sınırlayıcısının tuttuğu anahtar sayısı. */
+    int previewLimiterKeys() {
+        synchronized (previewCalls) { return previewCalls.size(); }
     }
 
     @PostMapping("/transfer")

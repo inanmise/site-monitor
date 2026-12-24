@@ -851,4 +851,92 @@ class IncidentControllerTest {
         verify(notificationService).previewHtml(argThat(m -> m.get("id") instanceof Number n && n.longValue() == 3L),
                 eq("UPDATED"), eq("sre1"));
     }
+
+    @Test
+    @DisplayName("Prod kapısı 2026-12-24: önizleme başka takımın team_id'siyle o takımın alıcı kaynaklarını göstermez — takım gövdeden çıkar; kendi takımı ve yazabildiği kaydın takımı geçer")
+    void preview_foreignTeamIdStripped() throws Exception {
+        allowManage();
+        when(notificationService.previewHtml(anyMap(), anyString(), any())).thenReturn("<html/>");
+        MockHttpSession s = userSessionTeam(5L);
+        s.setAttribute("username", "preview-team-user");
+        // Başka takım (9) → team_id çıkarılır, önizleme yine 200
+        mvc.perform(post("/api/incidents/preview-notification").session(s)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"team_id\":9,\"title\":\"x\",\"kind\":\"NEW\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.html").value("<html/>"));
+        verify(notificationService).previewHtml(argThat(m -> !m.containsKey("team_id")), eq("NEW"), eq("preview-team-user"));
+        // Kendi takımı (5) → korunur
+        mvc.perform(post("/api/incidents/preview-notification").session(s)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"team_id\":5,\"title\":\"x\",\"kind\":\"UPDATED\"}"))
+                .andExpect(status().isOk());
+        verify(notificationService).previewHtml(argThat(m -> m.get("team_id") instanceof Number n && n.longValue() == 5L),
+                eq("UPDATED"), eq("preview-team-user"));
+        // Kendi takımının GİRDİĞİ (yazabildiği) ama takımı 9 olan kayıt → gerçek gönderim 9'a gider, önizleme de onu gösterir
+        IncidentRecord created = sample();
+        created.setId(11L);
+        created.setTeamId(9L);
+        created.setCreatedByTeamId(5L);
+        when(service.get(11L)).thenReturn(created);
+        mvc.perform(post("/api/incidents/preview-notification").session(s)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"id\":11,\"team_id\":9,\"title\":\"x\",\"kind\":\"RESOLVED\"}"))
+                .andExpect(status().isOk());
+        verify(notificationService).previewHtml(argThat(m -> m.get("team_id") instanceof Number n && n.longValue() == 9L),
+                eq("RESOLVED"), eq("preview-team-user"));
+        // Global yönetici her takımı önizler
+        MockHttpSession admin = adminSession();
+        admin.setAttribute("username", "preview-team-admin");
+        mvc.perform(post("/api/incidents/preview-notification").session(admin)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"team_id\":9,\"title\":\"x\",\"kind\":\"NEW\"}"))
+                .andExpect(status().isOk());
+        verify(notificationService).previewHtml(argThat(m -> m.get("team_id") instanceof Number n && n.longValue() == 9L),
+                eq("NEW"), eq("preview-team-admin"));
+    }
+
+    @Test
+    @DisplayName("Prod kapısı 2026-12-24: önizleme kişi başına dakikada 20 — 21. istek 429 RATE_LIMITED + Retry-After, önizleme çizilmez")
+    void preview_perUserRateLimit() throws Exception {
+        allowManage();
+        when(notificationService.previewHtml(anyMap(), anyString(), any())).thenReturn("<html/>");
+        MockHttpSession s = userSessionTeam(5L);
+        s.setAttribute("username", "preview-rate-user");
+        for (int i = 0; i < IncidentController.PREVIEW_PER_MINUTE; i++) {
+            mvc.perform(post("/api/incidents/preview-notification").session(s)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"x\",\"kind\":\"NEW\"}"))
+                    .andExpect(status().isOk());
+        }
+        mvc.perform(post("/api/incidents/preview-notification").session(s)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"x\",\"kind\":\"NEW\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"))
+                .andExpect(jsonPath("$.code").value("RATE_LIMITED"))
+                .andExpect(jsonPath("$.retry_after_seconds").isNumber());
+        verify(notificationService, times(IncidentController.PREVIEW_PER_MINUTE))
+                .previewHtml(anyMap(), anyString(), eq("preview-rate-user"));
+        // Başka kişi etkilenmez
+        MockHttpSession other = userSessionTeam(5L);
+        other.setAttribute("username", "preview-rate-other");
+        mvc.perform(post("/api/incidents/preview-notification").session(other)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"x\",\"kind\":\"NEW\"}"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("Prod kapısı 2026-12-24: önizleme sınırlayıcısı dolunca canlı sayaçlar sıfırlanmaz — yalnız süresi geçen budanır, yeni anahtar bekletilir")
+    void preview_limiterNeverResetsLiveCounters() {
+        IncidentController c = new IncidentController(service, permissionService, auditService, notificationService, alertLinks);
+        long t0 = 1_000_000L;
+        // Bir kişi hakkını doldurur
+        for (int i = 0; i < IncidentController.PREVIEW_PER_MINUTE; i++) assertThat(c.reservePreview("u:busy", t0)).isNull();
+        assertThat(c.reservePreview("u:busy", t0)).isNotNull();
+        // Harita dolana kadar farklı anahtarlar
+        for (int i = 1; i < IncidentController.PREVIEW_LIMITER_MAX_KEYS; i++) assertThat(c.reservePreview("u:k" + i, t0)).isNull();
+        assertThat(c.previewLimiterKeys()).isEqualTo(IncidentController.PREVIEW_LIMITER_MAX_KEYS);
+        // Yeni anahtar: hiçbir girdi süresi geçmedi → bekletilir, harita büyümez, canlı sayaç durur
+        assertThat(c.reservePreview("u:new", t0 + 1)).isNotNull();
+        assertThat(c.previewLimiterKeys()).isEqualTo(IncidentController.PREVIEW_LIMITER_MAX_KEYS);
+        assertThat(c.reservePreview("u:busy", t0 + 2)).as("dolu harita sayaçları sıfırlamaz").isNotNull();
+        // Bir dakika sonra süresi geçenler budanır, yeni anahtar girer
+        assertThat(c.reservePreview("u:new", t0 + 60_001L)).isNull();
+        assertThat(c.previewLimiterKeys()).isEqualTo(1);
+    }
 }

@@ -55,6 +55,12 @@ public class PqcController {
     private static final ZoneId ORG_ZONE = ZoneId.of("Europe/Istanbul");
     /** CBOM dışa aktarımı: kişi başına dakikada (pod belleği — yük sınırı). */
     static final int CBOM_PER_MINUTE = 6;
+    /**
+     * Dakikalık sınır haritasının üst sınırı (anahtar = kişi). Dolunca yalnız süresi geçmiş girdiler atılır; hâlâ doluysa
+     * YENİ kişi beklemeden 429 alır — canlı sayaçlar asla sıfırlanmaz (2026-12-24 prod kapısı: eskiden harita bütünüyle
+     * temizleniyor, herkesin dakikası birden açılıyordu).
+     */
+    static final int CBOM_LIMITER_MAX_KEYS = 1000;
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
     private final Map<String, Deque<Long>> cbomCalls = new HashMap<>();
     private final Set<String> cbomRunning = ConcurrentHashMap.newKeySet();
@@ -423,8 +429,14 @@ public class PqcController {
                     "Your previous CBOM export is still being prepared; one export per person can run at a time. Try again when it has finished."));
         }
         try {
-            Long retry = reserve(who);
-            if (retry != null) {
+            CbomRefusal refusal = reserveCbom(who, System.currentTimeMillis());
+            if (refusal != null && refusal.busy()) {
+                return tooMany("EXPORT_BUSY", refusal.retrySeconds(), Msg.t(
+                        "CBOM dışa aktarımı şu an çok yoğun; " + refusal.retrySeconds() + " saniye sonra yeniden deneyin.",
+                        "CBOM export is very busy right now; try again in " + refusal.retrySeconds() + " seconds."));
+            }
+            if (refusal != null) {
+                long retry = refusal.retrySeconds();
                 return tooMany("RATE_LIMITED", retry, Msg.t(
                         "CBOM dışa aktarım sınırına ulaşıldı: kişi başına dakikada en çok " + CBOM_PER_MINUTE + ". "
                                 + retry + " saniye sonra yeniden deneyin.",
@@ -471,16 +483,59 @@ public class PqcController {
         return u != null ? "u:" + u : "s:" + (session == null ? "-" : session.getId());
     }
 
-    /** Dakikalık hak — doluysa kalan saniye, yoksa null (hak düşülür). */
-    private Long reserve(String who) {
-        long now = System.currentTimeMillis();
+    /** Dakikalık hak reddi: {@code busy} = harita dolu (yeni kişi alınamadı), değilse kişinin dakikası dolu. */
+    record CbomRefusal(boolean busy, long retrySeconds) {}
+
+    /**
+     * Dakikalık hak — verilirse null (hak düşülür), verilmezse ret. Harita {@link #CBOM_LIMITER_MAX_KEYS} kişiye ulaştığında
+     * yeni kişi için önce süresi geçmiş girdiler atılır; hâlâ doluysa yeni kişi reddedilir (busy). Var olan kişilerin
+     * sayaçlarına dokunulmaz. Budama en çok harita boyu kadar (sınırlı) tek geçiştir.
+     */
+    CbomRefusal reserveCbom(String who, long now) {
         synchronized (cbomCalls) {
-            if (cbomCalls.size() > 1000) cbomCalls.clear();
-            Deque<Long> q = cbomCalls.computeIfAbsent(who, k -> new ArrayDeque<>());
+            Deque<Long> q = cbomCalls.get(who);
+            if (q == null) {
+                if (cbomCalls.size() >= CBOM_LIMITER_MAX_KEYS) {
+                    long soonest = pruneCbom(now);
+                    if (cbomCalls.size() >= CBOM_LIMITER_MAX_KEYS) {
+                        return new CbomRefusal(true, Math.max(1L, Math.min(60L, (soonest + 999) / 1000)));
+                    }
+                }
+                q = new ArrayDeque<>();
+                cbomCalls.put(who, q);
+            }
             while (!q.isEmpty() && now - q.peekFirst() >= 60_000L) q.pollFirst();
-            if (q.size() >= CBOM_PER_MINUTE) return Math.max(1L, (60_000L - (now - q.peekFirst()) + 999) / 1000);
+            if (q.size() >= CBOM_PER_MINUTE) {
+                return new CbomRefusal(false, Math.max(1L, (60_000L - (now - q.peekFirst()) + 999) / 1000));
+            }
             q.addLast(now);
             return null;
+        }
+    }
+
+    /**
+     * Süresi geçmiş istekleri ve boşalan kişileri atar; kalan kişilerden birinin boşalmasına en az ne kadar kaldığını (ms)
+     * döner. Yalnız {@code cbomCalls} kilidi altında çağrılır.
+     */
+    private long pruneCbom(long now) {
+        long soonest = 60_000L;
+        java.util.Iterator<Map.Entry<String, Deque<Long>>> it = cbomCalls.entrySet().iterator();
+        while (it.hasNext()) {
+            Deque<Long> d = it.next().getValue();
+            while (!d.isEmpty() && now - d.peekFirst() >= 60_000L) d.pollFirst();
+            if (d.isEmpty()) {
+                it.remove();
+            } else {
+                soonest = Math.min(soonest, Math.max(0L, 60_000L - (now - d.peekLast())));
+            }
+        }
+        return soonest;
+    }
+
+    /** Test dikişi: dakikalık sınır haritasındaki kişi sayısı. */
+    int cbomLimiterKeys() {
+        synchronized (cbomCalls) {
+            return cbomCalls.size();
         }
     }
 

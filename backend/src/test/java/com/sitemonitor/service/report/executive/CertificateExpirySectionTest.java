@@ -102,6 +102,32 @@ class CertificateExpirySectionTest {
     }
 
     @Test
+    @DisplayName("2026-12-24: bitiş tarihi bilinmeyen sertifika varken 'yakında biten yok' SORUNSUZ değil — DİKKAT + UNKNOWN")
+    void unknownExpiryIsNotClear() {
+        ExecutiveSummaryContext c = ctx(SEP, NOW, 99.9, 30,
+                List.of(cert("x.com", 1L, 1, in(70), null), cert("nodate.com", 1L, 1, null, null),
+                        cert("nodate2.com", 1L, 1, null, null)), Map.of(), Map.of());
+        SectionResult r = section.compute(c);
+        assertThat(r.status()).isEqualTo(SectionResult.ATTENTION);
+        assertThat(verdictCodes(r)).containsExactly("UNKNOWN");
+        assertThat(r.verdicts().get(0).tone()).isEqualTo(SectionResult.T_WARN);
+        assertThat(r.verdicts().get(0).params()).containsExactly(2, 1);
+        assertThat(r.verdicts().get(0).text()).contains("2 sertifikanın bitiş tarihi bilinmiyor");
+        assertThat(kpi(r, "unknown").value()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("2026-12-24: hiçbir sertifikanın bitiş tarihi bilinmiyorsa VERİ YOK + ALL_UNKNOWN (asla SORUNSUZ değil)")
+    void allUnknownIsNoData() {
+        ExecutiveSummaryContext c = ctx(SEP, NOW, 99.9, 30,
+                List.of(cert("a.com", 1L, 1, null, null), cert("b.com", 2L, 2, null, null)), Map.of(), Map.of());
+        SectionResult r = section.compute(c);
+        assertThat(r.status()).isEqualTo(SectionResult.NO_DATA);
+        assertThat(verdictCodes(r)).containsExactly("ALL_UNKNOWN");
+        assertThat(r.verdicts().get(0).params()).containsExactly(2);
+    }
+
+    @Test
     @DisplayName("bitiş günü İstanbul takvimiyle: 21:30Z → ertesi gün")
     void expiryDayIstanbul() {
         ExecutiveSummaryContext c = ctx(SEP, NOW, 99.9, 30,

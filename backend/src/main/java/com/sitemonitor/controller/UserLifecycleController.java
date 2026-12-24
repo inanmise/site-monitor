@@ -108,6 +108,11 @@ public class UserLifecycleController {
     public ResponseEntity<Map<String, Object>> impact(@PathVariable("id") String idRef, HttpSession session) {
         AppUser target = resolve(idRef, session);
         boolean global = SessionScope.isGlobalAdmin(session);
+        if (!global && !SessionScope.isGlobalViewer(session) && !SessionScope.canView(session, target.getTeamId())) {
+            // Göremediği kullanıcının varlığı da sızmasın (2026-12-24 prod kapısı): 403 "yetkiniz yok" hesabın var olduğunu
+            // söylüyordu — effective-access ile aynı kural, önce 404.
+            throw new NoSuchElementException(Msg.t("Kullanıcı bulunamadı.", "User not found."));
+        }
         if (!global && !SessionScope.canManage(session, target.getTeamId())) {
             throw new SecurityException(Msg.t("Bu kullanıcının etki analizini görme yetkiniz yok.",
                     "You are not allowed to see this user's impact analysis."));

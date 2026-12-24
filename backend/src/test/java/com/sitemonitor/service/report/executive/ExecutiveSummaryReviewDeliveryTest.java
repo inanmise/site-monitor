@@ -202,6 +202,99 @@ class ExecutiveSummaryReviewDeliveryTest {
         assertThat(ExecutiveSummaryDeliveryService.reviewAutoSendAt(awaiting(null))).isNull();
     }
 
+    // ── Prod kapısı 2026-12-24: bırakma telafi penceresinden SONRA olur — gözden geçirilmiş ay pencereden bağımsız kurtarılır ──
+
+    private ExecutiveSummaryReport reviewed(String status, int attempts, java.time.Instant claimed) {
+        ExecutiveSummaryReport r = awaiting(STARTED);
+        String at = ExecutiveSummaryContext.UTC_ISO.format(claimed);
+        r.setStatus(status);
+        r.setReviewState("AUTO");
+        r.setReviewedBy("system");
+        r.setReviewedAt(at);
+        r.setClaimedAt(at);
+        r.setTriggerKind("REVIEW_AUTO");
+        r.setAttempts(attempts);
+        return r;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static org.springframework.jdbc.core.JdbcTemplate traces(List<String[]> rows) {
+        org.springframework.jdbc.core.JdbcTemplate j = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        when(j.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), any(), any(), any())).thenReturn(rows);
+        return j;
+    }
+
+    @Test
+    @DisplayName("kendiliğinden bırakma FAILED bitti, telafi penceresi kapalı → sonraki telafi turu saklı özetle yeniden dener (deneme + 1)")
+    void autoReleaseFailedIsRetriedOutsideWindow() {
+        reviewOn();
+        ExecutiveSummaryReport row = reviewed(ExecutiveReportRow.FAILED, 1, NOW.minus(Duration.ofHours(4)));
+        when(repo.findByStatusInAndReviewStateIn(any(), any())).thenReturn(List.of(row));
+        when(repo.reclaim(eq(42L), eq("FAILED"), eq(1), eq(2), anyString(), eq("REVIEW_AUTO"), eq("system"))).thenReturn(1);
+
+        ExecutiveSummaryDeliveryService.Result r = svc.catchUp();
+        assertThat(r.status()).isEqualTo("WINDOW_CLOSED");   // aylık telafi penceresi kapalı — yine de yeniden denendi
+        verify(repo).reclaim(eq(42L), eq("FAILED"), eq(1), eq(2), anyString(), eq("REVIEW_AUTO"), eq("system"));
+        verify(email, times(1)).sendHtmlBccWithAttachments(eq(new String[]{ "yonetim@x.com" }), anyString(), anyString(),
+                anyString(), anyList());
+        verify(summaryService, never()).compute(any());   // saklı özet gönderilir, yeniden hesaplanmaz
+        verify(repo).finishIfClaimed(eq(42L), anyString(), eq(ExecutiveReportRow.SENT), eq(1), eq(1), any(), any(), any(),
+                any(), any());
+    }
+
+    @Test
+    @DisplayName("gözden geçirilmiş FAILED: deneme hakkı doldu / son denemeden 30 dk geçmedi / bırakma 72 saatten eski / kapsam kapalı → dokunulmaz")
+    void reviewedRetryGuards() {
+        reviewOn();
+        when(repo.findByStatusInAndReviewStateIn(any(), any())).thenReturn(List.of(
+                reviewed(ExecutiveReportRow.FAILED, ExecutiveSummaryDeliveryService.MAX_ATTEMPTS, NOW.minus(Duration.ofHours(4))),
+                reviewed(ExecutiveReportRow.FAILED, 1, NOW.minus(Duration.ofMinutes(10))),
+                reviewed(ExecutiveReportRow.FAILED, 1, NOW.minus(Duration.ofHours(80)))));
+        svc.catchUp();
+        verify(repo, never()).reclaim(any(), any(), any(), any(), any(), any(), any());
+        verify(email, never()).sendHtmlBccWithAttachments(any(), anyString(), anyString(), anyString(), anyList());
+
+        // kurum özeti arada kapatıldı → gönderilmez
+        when(repo.findByStatusInAndReviewStateIn(any(), any()))
+                .thenReturn(List.of(reviewed(ExecutiveReportRow.FAILED, 1, NOW.minus(Duration.ofHours(4)))));
+        when(appSettings.getBoolean(eq(ExecutiveSummarySettings.ENABLED_KEY), anyBoolean())).thenReturn(false);
+        svc.catchUp();
+        verify(repo, never()).reclaim(any(), any(), any(), any(), any(), any(), any());
+        verify(email, never()).sendHtmlBccWithAttachments(any(), anyString(), anyString(), anyString(), anyList());
+    }
+
+    @Test
+    @DisplayName("kendiliğinden bırakmada pod öldü (bayat SENDING, hiç dilim izi yok) → pencere kapalıyken de FAILED yazılır ve saklı özetle TEK kez yeniden gönderilir")
+    void staleAutoReleaseSendingRecovered() {
+        reviewOn();
+        ExecutiveSummaryReport row = reviewed(ExecutiveReportRow.SENDING, 1, NOW.minus(Duration.ofHours(2)));
+        when(repo.findByStatusInAndReviewStateIn(any(), any())).thenReturn(List.of(row));
+        svc.setJdbc(traces(List.of()));
+        when(repo.reclaim(eq(42L), eq("FAILED"), eq(1), eq(2), anyString(), eq("REVIEW_AUTO"), eq("system"))).thenReturn(1);
+
+        assertThat(svc.catchUp().status()).isEqualTo("WINDOW_CLOSED");
+        verify(email, times(1)).sendHtmlBccWithAttachments(any(), anyString(), anyString(), anyString(), anyList());
+        verify(summaryService, never()).compute(any());
+        ArgumentCaptor<NotificationLog> log = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(logs, atLeastOnce()).save(log.capture());
+        assertThat(log.getAllValues()).anySatisfy(n -> assertThat(n.getEmailStatus()).startsWith("SKIPPED: Gönderen pod yarıda durdu"));
+    }
+
+    @Test
+    @DisplayName("kendiliğinden bırakmada pod öldü, dilim izi var ama işaret yok → sonuç bilinmiyor: PARTIAL, YENİDEN GÖNDERİLMEZ")
+    void staleAutoReleaseWithTracesIsUnknown() {
+        reviewOn();
+        ExecutiveSummaryReport row = reviewed(ExecutiveReportRow.SENDING, 1, NOW.minus(Duration.ofHours(2)));
+        when(repo.findByStatusInAndReviewStateIn(any(), any())).thenReturn(List.of(row));
+        svc.setJdbc(traces(List.<String[]>of(new String[] { "BCC×1: yonetim@x.com", "SENT" })));
+
+        svc.catchUp();
+        verify(email, never()).sendHtmlBccWithAttachments(any(), anyString(), anyString(), anyString(), anyList());
+        verify(repo, never()).reclaim(any(), any(), any(), any(), any(), any(), any());
+        verify(repo).finishIfClaimed(eq(42L), anyString(), eq(ExecutiveReportRow.PARTIAL), any(), any(), any(), any(), any(),
+                any(), any());
+    }
+
     @Test
     @DisplayName("not yok / boş not → özet postası notsuz ile BİREBİR aynı")
     void mailByteIdenticalWithoutNote() {

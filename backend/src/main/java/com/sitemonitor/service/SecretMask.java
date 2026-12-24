@@ -356,7 +356,7 @@ public final class SecretMask {
      * Kalan belirsizlikler (ham, RFC dışı adres): {@code :}'dan sonra yalnız rakam gelen ve ardından ayraç taşıyan parola
      * ({@code u:1234/x@h}) kapı sanılır; hem {@code @} hem ayraç taşıyan parolanın {@code @}'tan sonraki parçası görünebilir.
      */
-    static int userinfoEnd(String url, int hs) {
+    public static int userinfoEnd(String url, int hs) {
         int n = url.length();
         int authEnd = hs;
         while (authEnd < n) {

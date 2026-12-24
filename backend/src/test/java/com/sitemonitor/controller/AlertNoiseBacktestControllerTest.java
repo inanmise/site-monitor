@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -47,7 +48,7 @@ class AlertNoiseBacktestControllerTest {
         session = new MockHttpSession();
         session.setAttribute("username", "ayse");
         session.setAttribute("systemRole", "ADMIN");
-        when(service.resolve(eq("http"), eq("https://a/"), any(), any())).thenReturn(target);
+        when(service.resolve(eq("http"), eq("https://a/"), any(), any(), anyBoolean())).thenReturn(target);
         when(service.run(any(), any())).thenReturn(new HashMap<>(Map.of("approximate", true)));
     }
 
@@ -86,9 +87,23 @@ class AlertNoiseBacktestControllerTest {
     }
 
     @Test
+    @DisplayName("2026-12-24: takımsız izleme yalnız tüm izlemeyi gören oturuma açılır — genel yönetici true, kapsamlı yönetici false")
+    void teamlessVisibilityFollowsSeesAllMonitoring() {
+        controller.backtest(body(), session);
+        verify(service).resolve(eq("http"), eq("https://a/"), any(), any(), eq(true));
+
+        MockHttpSession scoped = new MockHttpSession();
+        scoped.setAttribute("username", "mehmet");
+        scoped.setAttribute("systemRole", "ADMIN");
+        scoped.setAttribute("viewTeamIds", List.of(5L));
+        controller.backtest(body(), scoped);
+        verify(service).resolve(eq("http"), eq("https://a/"), any(), any(), eq(false));
+    }
+
+    @Test
     @DisplayName("görülemeyen / bulunmayan izleme → 404 NOISE_BACKTEST_MONITOR_NOT_FOUND, dakika hakkı harcanmaz")
     void notFound() {
-        when(service.resolve(anyString(), anyString(), any(), any())).thenReturn(null);
+        when(service.resolve(anyString(), anyString(), any(), any(), anyBoolean())).thenReturn(null);
         ResponseEntity<Map<String, Object>> r = controller.backtest(body(), session);
         assertThat(r.getStatusCode().value()).isEqualTo(404);
         assertThat(r.getBody()).containsEntry("code", "NOISE_BACKTEST_MONITOR_NOT_FOUND");
@@ -137,7 +152,7 @@ class AlertNoiseBacktestControllerTest {
         assertThat(r.getStatusCode().value()).isEqualTo(503);
         assertThat(r.getBody()).containsEntry("code", "DB_UNAVAILABLE");
         assertThat(controller.slots.availablePermits()).isEqualTo(AlertNoiseBacktestController.CONCURRENCY);
-        when(service.resolve(anyString(), anyString(), isNull(), any())).thenThrow(new RuntimeException("db down"));
+        when(service.resolve(anyString(), anyString(), isNull(), any(), anyBoolean())).thenThrow(new RuntimeException("db down"));
         assertThat(controller.backtest(body(), session).getStatusCode().value()).isEqualTo(503);
     }
 }

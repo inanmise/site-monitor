@@ -286,18 +286,37 @@ class RememberMeServiceTest {
     }
 
     @Test
-    @DisplayName("Sürgülü: tavan 0 = sınırsız uzar; tarihsiz eski satırda oluşturulma ilk bitişten çıkarılır")
+    @DisplayName("Sürgülü: tavan 0 = sınırsız uzar (tarihsiz satır da); tavan açıkken tarihsiz eski satır uzatılmaz")
     void slide_noCapAndLegacyRow() {
         ReflectionTestUtils.setField(service, "maxLifetimeSeconds", 0L);
         RememberMeToken t = row("U", 60, isoAgo(400 * 86400));
         when(repo.findByToken(anyString())).thenReturn(Optional.of(t));
         when(repo.extendIfUnchanged(anyLong(), anyLong(), anyLong(), anyLong())).thenReturn(1);
         assertThat(service.slide("ham", "U").getAsLong()).isBetween(604800L - 5, 604800L);
-
-        ReflectionTestUtils.setField(service, "maxLifetimeSeconds", 2592000L);
-        RememberMeToken legacy = row("U", 86400, null);   // ilk bitiş 1 gün sonra → oluşturulma 6 gün önce
         long now = Instant.now().getEpochSecond();
-        assertThat(service.slideTarget(legacy, now)).isEqualTo(now + 604800L);
+        assertThat(service.slideTarget(row("U", 86400, null), now)).isEqualTo(now + 604800L);   // tavan yok → tarih gerekmez
+
+        // Tavan açık + tarihsiz satır: oluşturulma bilinmiyor → mevcut bitiş (uzatma yok; 2026-12-24 prod kapısı)
+        ReflectionTestUtils.setField(service, "maxLifetimeSeconds", 2592000L);
+        RememberMeToken legacy = row("U", 86400, null);
+        assertThat(service.slideTarget(legacy, now)).isEqualTo(legacy.getExpiresAt());
+    }
+
+    @Test
+    @DisplayName("Sürgülü (2026-12-24): oluşturulma damgası boş / okunamayan satır tavan açıkken hiç uzatılmaz — tavan sonsuza dek kaymaz")
+    void slide_withoutCreatedAt_neverPastCap() {
+        ReflectionTestUtils.setField(service, "maxLifetimeSeconds", 2592000L);
+        for (String created : new String[] {null, "", "   ", "bozuk-tarih"}) {
+            reset(repo);
+            RememberMeToken t = row("U", 3600, created);
+            when(repo.findByToken(anyString())).thenReturn(Optional.of(t));
+            when(repo.extendIfUnchanged(anyLong(), anyLong(), anyLong(), anyLong())).thenReturn(1);
+            // Defalarca kaydırılsa da (eski yedek "ilk bitiş − TTL" her uzatmada ileri kayıyordu) hiçbir yazım yapılmaz
+            for (int i = 0; i < 5; i++) {
+                assertThat(service.slide("ham", "U")).as("created=%s deneme %d", created, i).isEmpty();
+            }
+            verify(repo, never()).extendIfUnchanged(anyLong(), anyLong(), anyLong(), anyLong());
+        }
     }
 
     @Test
