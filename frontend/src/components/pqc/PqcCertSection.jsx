@@ -6,6 +6,7 @@ import { Card } from '@/components/shadcn/card'
 import { cn } from '@/lib/utils'
 import PqcFixDialog from './PqcFixDialog.jsx'
 import PqcPlanBlock from './PqcPlanBlock.jsx'
+import PqcLatestChange from './levelChanges/PqcLatestChange.jsx'
 import { planFromExtra } from './pqcPlanModel.js'
 import { PQC_TONE } from './pqcModel.js'
 import {
@@ -34,8 +35,12 @@ const DEADLINE_TONE = {
  * bilinmiyor, `renewal: null` → plan yok — pqcPlanModel `planFromExtra`) ya da hazır `{ plan, … }` verilirse kaydın
  * MEVCUT yenileme planı bölümde ve "Nasıl düzeltilir" penceresinde gösterilir; "Planla" pencereyi kapatıp çağıranın plan
  * penceresini açar. Verilmezse (önizleme, eski çağıran) plan satırı çizilmez.
+ *
+ * <p>Son seviye değişikliği (2026-12-24): `history` = `{ domain, onLeave }` verilirse "Son değişiklik: Risk → Hazır ·
+ * zaman · bildirim: …" satırı ve Kuantum Geçişi sayfasındaki geçmişe bağlantı çizilir (`PqcLatestChange`, sekme açılınca
+ * tek dizinli okuma). Yüklenen sertifikada ve önizlemede verilmez.
  */
-export default function PqcCertSection({ data, now, plan: planIn = null }) {
+export default function PqcCertSection({ data, now, plan: planIn = null, history = null }) {
   const t = useT()
   const [dlg, setDlg] = useState(null)
   const plan = planIn ? { ...planIn, plan: planIn.plan || planFromExtra(planIn.extra) } : null
@@ -75,6 +80,8 @@ export default function PqcCertSection({ data, now, plan: planIn = null }) {
           <span className="[overflow-wrap:anywhere]">{deadlineText}</span>
         </p>
       )}
+
+      {history?.domain && !input.upload && <PqcLatestChange domain={history.domain} onLeave={history.onLeave} />}
 
       {plan?.plan && (
         <PqcPlanBlock plan={plan.plan} level={level} canPlan={!!plan.canPlan} onPlan={plan.onPlan} domain={input.domain} />

@@ -42,6 +42,13 @@ public interface AppUserRepository extends JpaRepository<AppUser, Long> {
          + "FROM AppUser u WHERE UPPER(u.username) IN :upperNames")
     List<Object[]> findPushPrefRowsByUpperUsernames(@Param("upperNames") java.util.Collection<String> upperNames);
 
+    /**
+     * Kuantum geçişi e-posta yedeği (2026-12-24): takım adresi / varsayılan grubu olmayan takımda bildirimin push hedef
+     * kitlesindeki AKTİF hesapların kişisel e-postası — dar satır {@code [username, email]} (fotoğraf / tüm hesap okunmaz).
+     */
+    @Query("SELECT u.username, u.email FROM AppUser u WHERE u.active = true AND UPPER(u.username) IN :upperNames")
+    List<Object[]> findActiveEmailRowsByUpperUsernames(@Param("upperNames") java.util.Collection<String> upperNames);
+
     /** SICAK YOL (her /api/** isteği): tek-oturum supersede kontrolü için YALNIZ activeSessionId
      *  kolonunu çeker — tam AppUser entity'sini hidrate etmez ve EAGER teamIds (app_user_teams)
      *  join'ini tetiklemez. Eski findByUsername iki SELECT'e mal oluyordu; bu tek hafif indexli okuma. */

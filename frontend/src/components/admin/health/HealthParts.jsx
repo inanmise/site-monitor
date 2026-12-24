@@ -96,7 +96,7 @@ export function SysCard({ icon: Icon, iconClass, title, right, alarm = false, on
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           {Icon && <Icon size={20} aria-hidden="true" className={cn('shrink-0', iconClass)} />}
-          <h3 className="min-w-0 truncate text-[0.95em] font-semibold">{title}</h3>
+          <h3 className="min-w-0 text-[0.95em] font-semibold [overflow-wrap:anywhere]">{title}</h3>
         </div>
         {right && <div className="flex shrink-0 items-center gap-1.5" onClick={(e) => e.stopPropagation()}>{right}</div>}
       </div>

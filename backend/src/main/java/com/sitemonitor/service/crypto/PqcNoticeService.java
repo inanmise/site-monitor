@@ -3,12 +3,15 @@ package com.sitemonitor.service.crypto;
 import com.sitemonitor.dto.CertificateDto;
 import com.sitemonitor.model.NotificationLog;
 import com.sitemonitor.model.Team;
+import com.sitemonitor.repository.AppUserRepository;
 import com.sitemonitor.repository.NotificationLogRepository;
 import com.sitemonitor.repository.TeamRepository;
+import com.sitemonitor.service.ActivityLogService;
 import com.sitemonitor.service.AppSettingsService;
 import com.sitemonitor.service.CertificateService;
 import com.sitemonitor.service.EmailNotificationService;
 import com.sitemonitor.service.EscalationService;
+import com.sitemonitor.service.InactiveRecipientGuard;
 import com.sitemonitor.service.SchedulerService;
 import com.sitemonitor.service.SecretMask;
 import com.sitemonitor.service.SystemMaintenanceService;
@@ -16,6 +19,7 @@ import com.sitemonitor.service.UserPushService;
 import com.sitemonitor.service.mail.MailDoc;
 import com.sitemonitor.service.mail.PqcNoticeMail;
 import com.sitemonitor.service.schedule.SideJob;
+import com.sitemonitor.service.techerror.TechErrorReportSender;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +39,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -115,6 +120,16 @@ public class PqcNoticeService {
     static final String SKIP_OFF = "bildirim kapalı";
     static final String SKIP_MAIL_OFF = "SKIPPED: e-posta kanalı kapalı (takım ayarı)";
     static final String RECIPIENTS_UNREADABLE = "FAILED: alıcılar okunamadı";
+    /** Takım adresi yok ve üye adresleri okunamadı (2026-12-24 üye yedeği). */
+    static final String MEMBERS_UNREADABLE = "FAILED: üye adresleri okunamadı";
+    /** Üye yedeğiyle giden e-postanın günlük satırındaki alıcı adı eki. */
+    static final String MEMBERS_SUFFIX = " (üyeler)";
+    /** Üye yedeğinde en çok bu kadar kişisel adres (büyük takımda tek postaya sınır). */
+    static final int MAX_MEMBER_EMAILS = 50;
+    /** Etkinlik akışı eylemleri (2026-12-24) — kalıcı, arayüz {@code act.ac.<kod>}. */
+    public static final String ACTION_REGRESSED = "PQC_LEVEL_REGRESSED";
+    public static final String ACTION_IMPROVED = "PQC_LEVEL_IMPROVED";
+    static final String SQL_INVENTORY_ID = "SELECT id FROM certificate_inventory WHERE domain = ? ORDER BY id FETCH FIRST 1 ROWS ONLY";
     static final String STATUS_RESULT_UNKNOWN =
             "FAILED: sonuç bilinmiyor — gönderen pod yarıda durdu; yeniden gönderilmedi";
     static final String DETAIL_COVERED = "daha küçük eşik gönderildi";
@@ -173,6 +188,11 @@ public class PqcNoticeService {
 
     @Autowired(required = false) private UserPushService push;
     @Autowired(required = false) private SystemMaintenanceService systemMaintenance;
+    /** Üye e-posta yedeği (2026-12-24): push hedef kitlesinin aktif hesaplarının adresleri — isteğe bağlı. */
+    @Autowired(required = false) private AppUserRepository appUserRepo;
+    @Autowired(required = false) private InactiveRecipientGuard inactiveGuard;
+    /** Seviye değişikliğinin etkinlik akışı satırı (2026-12-24) — isteğe bağlı. */
+    @Autowired(required = false) private ActivityLogService activityLog;
 
     public PqcNoticeService(JdbcTemplate jdbc, AppSettingsService appSettings, EscalationService escalation,
                             EmailNotificationService email, NotificationLogRepository notificationLogRepo,
@@ -193,6 +213,9 @@ public class PqcNoticeService {
     /** Test kancaları. */
     void setPush(UserPushService push) { this.push = push; }
     void setSystemMaintenance(SystemMaintenanceService s) { this.systemMaintenance = s; }
+    void setAppUserRepo(AppUserRepository r) { this.appUserRepo = r; }
+    void setInactiveGuard(InactiveRecipientGuard g) { this.inactiveGuard = g; }
+    void setActivityLog(ActivityLogService a) { this.activityLog = a; }
 
     /** Tur sonucu (testler ve günlük). */
     public record Result(int seeded, int regressions, int improvements, int regressionTeams, int countdownTeams,
@@ -206,6 +229,14 @@ public class PqcNoticeService {
     }
 
     enum Delivery { DELIVERED, FAILED, NONE }
+
+    /**
+     * Bir takıma gönderimin ayrıntısı (2026-12-24, seviye geçmişi): teslim sonucu + e-posta kodu
+     * ({@link PqcNotifyDetail} {@code MAIL_*}) + üye adresi sayısı + kuyruğa alınan push sayısı.
+     */
+    record TeamResult(Delivery delivery, String mail, int members, int push) {
+        PqcNotifyDetail.Team forTeam(long teamId) { return new PqcNotifyDetail.Team(teamId, mail, members, push); }
+    }
 
     // ── zamanlama ──
 
@@ -311,6 +342,8 @@ public class PqcNoticeService {
                             throw ex;
                         }
                         if (reg) regressed++; else improved++;
+                        // Etkinlik akışı (2026-12-24): her değişim bir satır — yazılamazsa eşleştirme sürer
+                        recordActivity(domain, owners[0], prev, level, reg);
                     }
                     default -> { }
                 }
@@ -331,6 +364,27 @@ public class PqcNoticeService {
             log.info("Kuantum geçişi seviye eşleştirmesi: {} yeni taban, {} gerileme, {} iyileşme", seeded, regressed, improved);
         }
         return new int[] {seeded, regressed, improved};
+    }
+
+    /**
+     * Seviye değişikliğinin etkinlik akışı satırı: tür {@code CERT}, izleme kimliği envanter kaydı (bulunamazsa boş,
+     * hedef alan adı), özet {@code PQ <ÖNCE> → <SONRA>} (arayüz seviye adlarına çevirir). Hiçbir hata eşleştirmeyi
+     * durdurmaz — satır yalnız kayıttır, karar okumaz.
+     */
+    void recordActivity(String domain, Long teamId, String from, String to, boolean regressed) {
+        if (activityLog == null) return;
+        try {
+            Long inventoryId = null;
+            try {
+                inventoryId = jdbc.query(SQL_INVENTORY_ID, rs -> rs.next() ? Long.valueOf(rs.getLong(1)) : null, domain);
+            } catch (RuntimeException e) {
+                log.debug("Kuantum seviye değişikliği: envanter kimliği okunamadı ({}): {}", domain, e.toString());
+            }
+            activityLog.recordLifecycle(ActivityLogService.CERT, inventoryId, domain, domain, teamId,
+                    regressed ? "PQC_LEVEL_REGRESSED" : "PQC_LEVEL_IMPROVED", "system", "PQ " + from + " → " + to);
+        } catch (RuntimeException e) {
+            log.debug("Kuantum seviye değişikliği etkinlik satırı yazılamadı ({}): {}", domain, e.toString());
+        }
     }
 
     /** {SY, UG} — UG yalnız SY'den farklıysa. */
@@ -405,37 +459,37 @@ public class PqcNoticeService {
             if (owners.isEmpty()) teamless.add(c);
             for (Long t : owners) byTeam.computeIfAbsent(t, k -> new ArrayList<>()).add(c);
         }
-        Map<Long, Map<Long, Delivery>> outcome = new HashMap<>();
+        Map<Long, Map<Long, TeamResult>> outcome = new HashMap<>();
         int delivered = 0;
         for (var e : byTeam.entrySet()) {
             if (stopping()) break;   // kalanlar SENDING kalır → 15 dk sonra UNKNOWN (yeniden gönderilmez)
             List<PqcNoticeMail.Row> mailRows = e.getValue().stream().map(PqcNoticeService::row).toList();
             String ids = e.getValue().stream().map(c -> String.valueOf(c.id())).reduce((a, b) -> a + "," + b).orElse("");
-            Delivery d;
+            TeamResult d;
             try {
                 d = recovery
-                        ? sendToTeam(e.getKey(), TRIGGER_RECOVERY,
+                        ? sendToTeamDetailed(e.getKey(), TRIGGER_RECOVERY,
                                 name -> PqcNoticeMail.recoverySubject(name, mailRows, false),
                                 name -> PqcNoticeMail.recovery(name, mailRows, appUrl, false),
                                 PqcNoticeMail.recoveryPush(mailRows, false), PqcNoticeMail.recoveryPush(mailRows, true),
                                 "WARNING", mailRows.size() == 1 ? mailRows.get(0).domain() : null,
-                                "pqc-rec:" + e.getKey() + ":" + ids)
-                        : sendToTeam(e.getKey(), TRIGGER_REGRESSION,
+                                "pqc-rec:" + e.getKey() + ":" + ids, true, true)
+                        : sendToTeamDetailed(e.getKey(), TRIGGER_REGRESSION,
                                 name -> PqcNoticeMail.regressionSubject(name, mailRows, false),
                                 name -> PqcNoticeMail.regression(name, mailRows, appUrl, false),
                                 PqcNoticeMail.regressionPush(mailRows, false), PqcNoticeMail.regressionPush(mailRows, true),
                                 mailRows.stream().anyMatch(r -> PqcReadiness.CRITICAL.equals(r.toLevel())) ? "HIGH" : "WARNING",
                                 mailRows.size() == 1 ? mailRows.get(0).domain() : null,
-                                "pqc-reg:" + e.getKey() + ":" + ids);
+                                "pqc-reg:" + e.getKey() + ":" + ids, true, true);
             } catch (RuntimeException ex) {
                 log.warn("Kuantum geçişi {} bildirimi takım {} için gönderilemedi: {}", recovery ? "düzelme" : "gerileme",
                         e.getKey(), ex.toString());
                 saveLog("Takım #" + e.getKey(), List.of(), recovery ? PqcNoticeMail.recoverySubject(null, mailRows, false)
                                 : PqcNoticeMail.regressionSubject(null, mailRows, false),
                         "FAILED: bildirim hazırlanamadı (" + ex.getClass().getSimpleName() + ")", trigger);
-                d = Delivery.FAILED;
+                d = new TeamResult(Delivery.FAILED, PqcNotifyDetail.MAIL_ERROR, 0, 0);
             }
-            if (d == Delivery.DELIVERED) delivered++;
+            if (d.delivery() == Delivery.DELIVERED) delivered++;
             for (Change c : e.getValue()) outcome.computeIfAbsent(c.id(), k -> new LinkedHashMap<>()).put(e.getKey(), d);
         }
         String finishedAt = ISO.format(now);
@@ -446,12 +500,13 @@ public class PqcNoticeService {
         }
         for (Change c : claimed) {
             if (c.teamId() == null && c.ugTeamId() == null) continue;
-            Map<Long, Delivery> m = outcome.get(c.id());
+            Map<Long, TeamResult> m = outcome.get(c.id());
             // Durdurulan tur: sahip takımlardan biri bile denenmediyse satır SENDING kalır → 15 dk sonra UNKNOWN
             // (denenmeyen takıma hiç gitmedi; SENT yazmak onu yok saymak olurdu).
             if (m == null || !m.keySet().containsAll(ownerTeams(c))) continue;
-            String[] sd = rowState(m.values());
-            finishChange(c.id(), sd[0], sd[1], finishedAt, at);
+            String[] sd = rowState(m.values().stream().map(TeamResult::delivery).toList());
+            // Ayrıntı kodlanır (2026-12-24): takım başına e-posta sonucu, üye sayısı, push sayısı — geçmiş ekranı okur
+            finishChange(c.id(), sd[0], encodeTeams(m), finishedAt, at);
         }
         return delivered;
     }
@@ -473,6 +528,12 @@ public class PqcNoticeService {
         if (ok > 0) return new String[] {ST_PARTIAL, "bazı takımlara ulaşmadı"};
         if (failed > 0) return new String[] {ST_FAILED, "hiçbir takıma ulaşmadı"};
         return new String[] {ST_SKIPPED, SKIP_NO_RECIPIENT};
+    }
+
+    static String encodeTeams(Map<Long, TeamResult> m) {
+        List<PqcNotifyDetail.Team> teams = new ArrayList<>();
+        for (var e : m.entrySet()) teams.add(e.getValue().forTeam(e.getKey()));
+        return PqcNotifyDetail.encode(teams);
     }
 
     private void finishChange(long id, String state, String detail, String finishedAt, String claimedAt) {
@@ -657,6 +718,18 @@ public class PqcNoticeService {
     Delivery sendToTeam(Long teamId, String trigger, Function<String, String> subjectFor, Function<String, MailDoc.Mail> mailFor,
                         String pushTr, String pushEn, String pushLevel, String pushName, String dedupe,
                         boolean mailOn, boolean pushOn) {
+        return sendToTeamDetailed(teamId, trigger, subjectFor, mailFor, pushTr, pushEn, pushLevel, pushName, dedupe,
+                mailOn, pushOn).delivery();
+    }
+
+    /**
+     * Ayrıntılı biçim (2026-12-24): teslim sonucuna ek olarak e-posta kodu, üye adresi sayısı ve push sayısı. Takım adresi /
+     * varsayılan grubu YOKSA e-posta, takım push'unu alan (ya da alacak) aktif üyelerin kişisel adreslerine gider
+     * ({@link #memberEmails}); günlük satırının alıcı adı {@code <takım> (üyeler)} der. Takım adresi varsa bugünkü yol.
+     */
+    TeamResult sendToTeamDetailed(Long teamId, String trigger, Function<String, String> subjectFor,
+                                  Function<String, MailDoc.Mail> mailFor, String pushTr, String pushEn, String pushLevel,
+                                  String pushName, String dedupe, boolean mailOn, boolean pushOn) {
         String teamName;
         Team team;
         try {
@@ -664,12 +737,12 @@ public class PqcNoticeService {
             teamName = team != null && team.getName() != null ? team.getName() : "Takım #" + teamId;
         } catch (RuntimeException ex) {
             saveLog("Takım #" + teamId, List.of(), subjectFor.apply(null), RECIPIENTS_UNREADABLE, trigger);
-            return Delivery.FAILED;
+            return new TeamResult(Delivery.FAILED, PqcNotifyDetail.MAIL_UNREADABLE, 0, 0);
         }
         String subject = subjectFor.apply(teamName);
         if (team != null && Boolean.FALSE.equals(team.getActive())) {
             saveLog(teamName, List.of(), subject, SKIP_TEAM_INACTIVE, trigger);
-            return Delivery.NONE;
+            return new TeamResult(Delivery.NONE, PqcNotifyDetail.MAIL_TEAM_INACTIVE, 0, 0);
         }
         List<String> recipients;
         boolean unreadable = false;
@@ -681,22 +754,46 @@ public class PqcNoticeService {
             unreadable = true;
         }
         if (recipients == null) recipients = List.of();
+        // Üye yedeği (2026-12-24): takım adresi / varsayılan grup yoksa push'u alan aktif üyelerin kişisel adresleri
+        boolean toMembers = false;
+        boolean membersUnreadable = false;
+        if (mailOn && !unreadable && recipients.isEmpty()) {
+            try {
+                List<String> members = memberEmails(teamId, pushLevel);
+                if (!members.isEmpty()) {
+                    recipients = members;
+                    toMembers = true;
+                }
+            } catch (RuntimeException ex) {
+                log.warn("Kuantum geçişi bildirimi: takım {} üye adresleri okunamadı: {}", teamId, ex.toString());
+                membersUnreadable = true;
+            }
+        }
         String status;
+        String mailCode;
         boolean delivered = false, attempted = false;
         if (!mailOn) {
             status = SKIP_MAIL_OFF;
+            mailCode = PqcNotifyDetail.MAIL_OFF;
         } else if (unreadable) {
             status = RECIPIENTS_UNREADABLE;
+            mailCode = PqcNotifyDetail.MAIL_UNREADABLE;
+            attempted = true;
+        } else if (membersUnreadable) {
+            status = MEMBERS_UNREADABLE;
+            mailCode = PqcNotifyDetail.MAIL_UNREADABLE;
             attempted = true;
         } else if (recipients.isEmpty()) {
             status = SKIP_NO_RECIPIENT;
+            mailCode = PqcNotifyDetail.MAIL_NO_RECIPIENT;
         } else {
             MailDoc.Mail mail = mailFor.apply(teamName);
             status = email.sendHtml(recipients.toArray(new String[0]), null, subject, mail.html(), mail.text(), null, false, null);
             delivered = status != null && (status.startsWith("SENT") || status.startsWith("QUEUED"));
             attempted = status == null || !status.startsWith("SKIPPED");
-            log.info("Kuantum geçişi e-postası ({}): takım={} alıcı={} durum={}", trigger, teamName,
-                    SecretMask.maskEmails(recipients), status);
+            mailCode = PqcNotifyDetail.mailCode(status, toMembers);
+            log.info("Kuantum geçişi e-postası ({}): takım={}{} alıcı={} durum={}", trigger, teamName,
+                    toMembers ? MEMBERS_SUFFIX : "", SecretMask.maskEmails(recipients), status);
         }
         int queued = 0;
         if (push != null && pushOn) {
@@ -709,9 +806,54 @@ public class PqcNoticeService {
                 log.warn("Kuantum geçişi push'u kuyruğa alınamadı (takım {}): {}", teamId, ex.toString());
             }
         }
-        saveLog(teamName, recipients, subject, (status == null ? "?" : status) + (queued > 0 ? " · push " + queued : ""), trigger);
-        if (delivered) return Delivery.DELIVERED;
-        return attempted ? Delivery.FAILED : Delivery.NONE;
+        saveLog(toMembers ? teamName + MEMBERS_SUFFIX : teamName, recipients, subject,
+                (status == null ? "?" : status) + (queued > 0 ? " · push " + queued : ""), trigger);
+        Delivery d = delivered ? Delivery.DELIVERED : attempted ? Delivery.FAILED : Delivery.NONE;
+        return new TeamResult(d, mailCode, toMembers ? recipients.size() : 0, queued);
+    }
+
+    /**
+     * Takım adresi olmayan takımda e-postanın gideceği kişisel adresler: takım push'unun hedef kitlesi
+     * ({@link UserPushService#teamNoticeAudience} — rol grupları, opt-out, seviye, susturma, aile; push'u alan ya da
+     * alacak kişiler) → aktif hesapların teslim edilebilir e-postası, yalnız pasif hesaplara ait adresler düşer,
+     * büyük-küçük harf duyarsız tekilleştirilir, en çok {@value #MAX_MEMBER_EMAILS}. Push servisi / kullanıcı deposu yoksa
+     * boş liste (bugünkü "alıcı yok"). Okuma hatası çağırana fırlar (iz "üye adresleri okunamadı" der).
+     */
+    List<String> memberEmails(Long teamId, String pushLevel) {
+        if (push == null || appUserRepo == null || teamId == null) return List.of();
+        List<String> usernames = push.teamNoticeAudience(teamId, pushLevel, PUSH_TYPE);
+        if (usernames == null || usernames.isEmpty()) return List.of();
+        List<String> upper = new ArrayList<>();
+        Set<String> seenUser = new HashSet<>();
+        for (String u : usernames) {
+            if (u == null || u.isBlank()) continue;
+            String k = u.trim().toUpperCase(Locale.ROOT);
+            if (seenUser.add(k)) upper.add(k);
+        }
+        Map<String, String> emailByUser = new HashMap<>();
+        for (int i = 0; i < upper.size(); i += CHUNK) {
+            for (Object[] r : appUserRepo.findActiveEmailRowsByUpperUsernames(upper.subList(i, Math.min(upper.size(), i + CHUNK)))) {
+                if (r == null || r.length < 2 || r[0] == null || r[1] == null) continue;
+                emailByUser.put(String.valueOf(r[0]).trim().toUpperCase(Locale.ROOT), String.valueOf(r[1]).trim());
+            }
+        }
+        List<String> out = new ArrayList<>();
+        Set<String> seenMail = new HashSet<>();
+        for (String k : upper) {                       // push hedef kitlesinin sırası korunur
+            String e = emailByUser.get(k);
+            if (e == null || !TechErrorReportSender.isDeliverable(e)) continue;
+            if (inactiveGuard != null) {
+                try {
+                    if (inactiveGuard.isInactiveOnlyEmail(e)) continue;
+                } catch (RuntimeException ex) {
+                    log.debug("Kuantum geçişi üye adresi pasif denetimi okunamadı: {}", ex.toString());
+                }
+            }
+            if (!seenMail.add(e.toLowerCase(Locale.ROOT))) continue;
+            out.add(e);
+            if (out.size() >= MAX_MEMBER_EMAILS) break;
+        }
+        return out;
     }
 
     void saveLog(String recipientName, Collection<String> recipients, String subject, String status, String trigger) {

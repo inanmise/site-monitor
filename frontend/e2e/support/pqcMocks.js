@@ -58,6 +58,12 @@ export function pqcSeries(days = 30, over = {}) {
 }
 
 export async function mockPqc(page, { data = pqcOverview(), status = 200, calls = null, series = pqcSeries(90), seriesStatus = 200 } = {}) {
+  // Seviye değişiklikleri kartı (2026-12-24): varsayılan boş liste — kendi spesifikasyonu (pqc-level-changes) sonradan
+  // daha özel rota kaydeder
+  await page.route((u) => new URL(u).pathname === '/api/pqc/level-changes', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ success: true, data: { rows: [], page: 0, size: 25, total: 0, total_capped: false, truncated: false, has_more: false } }),
+  }))
   await page.route((u) => new URL(u).pathname === '/api/pqc/series', (route) => {
     if (seriesStatus !== 200) {
       return route.fulfill({ status: seriesStatus, contentType: 'application/json',

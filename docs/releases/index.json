@@ -1,9 +1,51 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-24T10:00:19Z",
+  "generatedAt": "2026-12-24T10:29:48Z",
   "repo": "inanmise/site-monitor",
-  "count": 935,
+  "count": 936,
   "releases": [
+    {
+      "version": "20.267.0",
+      "tag": "v20.267.0",
+      "releasedAt": "2026-12-24T10:29:38Z",
+      "commit": "c059d1cd2a57d6bdfe6b8ea715a99a5314c270dd",
+      "prevVersion": "20.266.2",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "kuantum",
+          "breaking": false,
+          "sha": "c059d1cd",
+          "subject": "seviye geçmişi kartında yükleme bayrağı finally ile indirilir"
+        },
+        {
+          "type": "fix",
+          "scope": "sistem-sağlığı",
+          "breaking": false,
+          "sha": "fa986e62",
+          "subject": "kart başlığı ve ayrıntı penceresindeki alıcı adresleri kırpılmaz"
+        },
+        {
+          "type": "feat",
+          "scope": "kuantum",
+          "breaking": false,
+          "sha": "da0ad9d6",
+          "subject": "seviye değişikliği geçmişi, aktivite kaydı ve üye e-posta yedeği"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.266.2",
       "tag": "v20.266.2",

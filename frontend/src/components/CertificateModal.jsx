@@ -562,7 +562,8 @@ export default function CertificateModal({ domain, alertLevel, onClose, initialD
             <SslCheckerPanel data={sslData} onRecheck={() => probeSsl(domain)} rechecking={sslLoading} recheckError={sslError}
               chainView={sslChainView} onChainViewChange={setSslChainView}
               networkHierarchyDomain={!previewMode && !isManual && sslForDomain ? domain : null} pqcGuide
-              pqcPlan={previewMode ? null : pqcPlan} />
+              pqcPlan={previewMode ? null : pqcPlan}
+              pqcHistory={previewMode || isManual ? null : { domain, onLeave: onClose }} />
           ) : sslError != null ? (
             <StatusBlock tone="danger" icon={ShieldX} title={t(isManual ? 'sslv.m.loadFailed' : 'sslv.loadFailed')} description={sslError || t('sslv.loadFailedHint')}
               actions={(
