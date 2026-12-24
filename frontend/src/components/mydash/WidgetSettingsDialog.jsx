@@ -11,6 +11,8 @@ import {
   TITLE_MAX, customThresholds, greenCountRange, normalizeTitle, sameThresholds, thresholdDefaults, thresholdKind,
   thresholdRuleParts, titleLength, titleProblem, validateThresholdInputs,
 } from './dashSettingsModel.js'
+import { NOTE_MAX, NOTE_TYPE, QUICK_LINKS_TYPE, normalizeNote, sameLinks } from './personalModel.js'
+import { LinksEditor, NoteField, draftsOf, noteError, validateDrafts } from './PersonalSettingsFields.jsx'
 
 /** Eşik alanlarının etiket / ipucu anahtarları — çeşide göre. */
 const TH_FIELDS = Object.freeze({
@@ -38,12 +40,21 @@ export default function WidgetSettingsDialog({ widget, onSubmit, onClose }) {
   const [title, setTitle] = useState(() => normalizeTitle(widget.title) || '')
   const [th, setTh] = useState(() => ({ warn: asText(storedTh?.warn), crit: asText(storedTh?.crit) }))
   const [tried, setTried] = useState(false)
+  // P-B (2026-12-24): not ve hızlı bağlantılar — yalnız kendi türünde
+  const isNote = type === NOTE_TYPE
+  const isLinks = type === QUICK_LINKS_TYPE
+  const [note, setNote] = useState(() => (isNote ? normalizeNote(widget.note) || '' : ''))
+  const [drafts, setDrafts] = useState(() => (isLinks ? draftsOf(widget.links) : []))
+  const origin = typeof window !== 'undefined' ? window.location.origin : null
 
   const titleErr = titleProblem(title)
   const thCheck = validateThresholdInputs(type, th)
-  // Eşik hataları kayıt denemesinden sonra (ilk alanı yazarken "ikisi de gerekli" uyarısı belirmesin); ad hatası hemen
+  const noteErr = isNote ? noteError(note) : null
+  const linkCheck = isLinks ? validateDrafts(drafts, origin) : { links: [], errors: {} }
+  // Eşik ve bağlantı hataları kayıt denemesinden sonra (ilk alanı yazarken "ikisi de gerekli" uyarısı belirmesin); ad / not hatası hemen
   const errors = {
     title: titleErr ? t('mydash.wset.err.' + titleErr, TITLE_MAX) : null,
+    note: noteErr ? t(noteErr, NOTE_MAX) : null,
     ...(tried ? Object.fromEntries(Object.entries(thCheck.errors).map(([k, [key, ...args]]) => ['th.' + k, t(key, ...args)])) : {}),
   }
 
@@ -51,6 +62,8 @@ export default function WidgetSettingsDialog({ widget, onSubmit, onClose }) {
     setTried(true)
     const all = {
       title: titleErr ? 'x' : null,
+      note: noteErr ? 'x' : null,
+      ...Object.fromEntries(Object.keys(linkCheck.errors).map((k) => [k, 'x'])),
       ...Object.fromEntries(Object.keys(thCheck.errors).map((k) => ['th.' + k, 'x'])),
     }
     if (Object.values(all).some(Boolean)) {
@@ -62,6 +75,8 @@ export default function WidgetSettingsDialog({ widget, onSubmit, onClose }) {
     const nextTitle = normalizeTitle(title)
     if (nextTitle !== (normalizeTitle(widget.title) || null)) patch.title = nextTitle
     if (kind && !sameThresholds(thCheck.thresholds, storedTh) && (thCheck.thresholds || storedTh)) patch.thresholds = thCheck.thresholds
+    if (isNote && (normalizeNote(note) || null) !== (normalizeNote(widget.note) || null)) patch.note = normalizeNote(note)
+    if (isLinks && !sameLinks(linkCheck.links, widget.links)) patch.links = linkCheck.links.length ? linkCheck.links : null
     if (!Object.keys(patch).length) { onClose(); return }
     onSubmit(patch)
   }
@@ -100,6 +115,8 @@ export default function WidgetSettingsDialog({ widget, onSubmit, onClose }) {
               data-slot="mydash-wset-title" />
           )}
         </Field>
+        {isNote && <NoteField value={note} onChange={setNote} error={errors.note} />}
+        {isLinks && <LinksEditor drafts={drafts} onChange={setDrafts} errors={tried ? linkCheck.errors : {}} />}
         {kind && (
           <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0" data-slot="mydash-wset-thresholds" data-kind={kind}>
             <legend className="mb-1 text-sm font-semibold">{t('mydash.wset.thTitle')}</legend>

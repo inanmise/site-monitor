@@ -27,6 +27,8 @@ import { ONCALL_ROUTINE_WIDGETS } from './oncallRoutineWidget.jsx'
 import { REMINDER_WIDGETS } from './remindersWidget.jsx'
 import { PQC_WIDGETS } from './pqcSummaryWidget.jsx'
 import { MY_TASKS_WIDGETS } from './myTasksWidget.jsx'   // Bana düşenler (2026-12-03, D1)
+import { NEW_WIDGETS } from './newWidgets.jsx'   // Yeni veri kutuları (P-B, 2026-12-24)
+import { PERSONAL_WIDGETS } from './personalWidgets.jsx'   // Not + hızlı bağlantılar (P-B, 2026-12-24)
 import { useWidgetData } from './useWidgetData.js'
 import {
   WATCHDOG_TONE, alertsSummary, certSummary, formatPct, monitorSummary, oncallRows, qualityTone, scopeAlerts, scopeOverview, scopeStatus,
@@ -462,6 +464,8 @@ export const WIDGETS = {
   ...REMINDER_WIDGETS,
   ...PQC_WIDGETS,
   ...MY_TASKS_WIDGETS,
+  ...NEW_WIDGETS,
+  ...PERSONAL_WIDGETS,
   ...STAT_WIDGETS,
 }
 

@@ -15,6 +15,7 @@ import { zonedMs } from '../../utils/relativeTime.js'
 import { STAT_DEFS, STAT_PRESET_DEFS } from './statDefs.js'
 import { TV_DEFAULT_DENSITY, normalizeDensity } from './tvLayout.js'
 import { normalizeThresholds, normalizeTitle, settingsFields } from './dashSettingsModel.js'
+import { NOTE_TYPE, QUICK_LINKS_TYPE, normalizeLinks, normalizeNote, sameLinks } from './personalModel.js'
 
 export const MAX_WIDGETS = 24
 export const SIZES = Object.freeze(['sm', 'md', 'lg'])
@@ -78,6 +79,17 @@ export const WIDGET_CATALOG = Object.freeze([
   // Kuantum Geçişi sayfasının `/api/pqc/overview`; renkli panel = kritik sayısı. Yalnız "Kutu ekle"den — varsayılan düzende
   // ve hazır düzenlerde YOK
   { type: 'pqc_summary',           size: 'md', tab: 'quantum',   perm: 'inventory.list' },
+  // P-B (2026-12-24): yeni kutular — yalnız "Kutu ekle"den, varsayılan düzende ve hazır düzenlerde YOK. Veri kutuları
+  // MEVCUT uçları okur (newWidgets.jsx); "Not" ve "Hızlı bağlantılar" verisini kutunun kendi tercih kaydında tutar
+  // (personalWidgets.jsx, sunucu doğrular).
+  { type: 'note',                  size: 'sm', tab: null,        perm: null },
+  { type: 'quick_links',           size: 'sm', tab: null,        perm: null },
+  { type: 'heartbeat_late',        size: 'md', tab: 'heartbeat', perm: 'monitoring.read' },
+  { type: 'weekly_report',         size: 'md', tab: 'weeklyreports', perm: 'weekly_reports.read' },
+  { type: 'renewal_plans_week',    size: 'md', tab: 'forecast',  perm: 'inventory.list' },
+  { type: 'recent_changes',        size: 'md', tab: 'monitorchanges', perm: 'monitoring.read' },
+  { type: 'noisy_monitors',        size: 'md', tab: 'alerthistory', perm: 'alerts.read' },
+  { type: 'maintenance_upcoming',  size: 'md', tab: 'maintenance', perm: 'maintenance.view' },
   // Renkli panel kutuları (2026-10-13): tek gösterge, her zaman renkli panel — "Kutu ekle"de ayrı grup (statDefs.js)
   ...STAT_DEFS.map((d) => ({ type: d.type, size: 'sm', tab: d.tab, perm: d.perm, group: 'stat' })),
 ])
@@ -251,8 +263,26 @@ export function normalizeLayout(doc) {
     if (title) item.title = title
     const thresholds = normalizeThresholds(type, w.thresholds)
     if (thresholds) item.thresholds = thresholds
+    Object.assign(item, personalFields(type, w))
     out.push(item)
     if (out.length >= MAX_WIDGETS) break
+  }
+  return out
+}
+
+/**
+ * P-B (2026-12-24): kişisel not (`note` türü) ve hızlı bağlantılar (`quick_links` türü) — yalnız kendi türünde, kural dışı
+ * değer düşer (sunucu normalizeWidgetNote / normalizeQuickLinks ile aynı kural).
+ */
+export function personalFields(type, w) {
+  const out = {}
+  if (type === NOTE_TYPE) {
+    const note = normalizeNote(w?.note)
+    if (note) out.note = note
+  }
+  if (type === QUICK_LINKS_TYPE) {
+    const links = normalizeLinks(w?.links)
+    if (links) out.links = links
   }
   return out
 }
@@ -273,7 +303,7 @@ export function visibleWidgets(list, canView) {
  * kimliklerine süzülür (masaüstünden kaldırılan kutu telefondan da kalkar).
  */
 export function toDoc(list, settings = null) {
-  const widgets = (list || []).slice(0, MAX_WIDGETS).map(({ id, type, size, style, scope, title, thresholds }) => {
+  const widgets = (list || []).slice(0, MAX_WIDGETS).map(({ id, type, size, style, scope, title, thresholds, note, links }) => {
     const out = { id, type, size }
     if (STYLES.includes(style)) out.style = style
     const sc = normalizeScope(scope)
@@ -282,6 +312,7 @@ export function toDoc(list, settings = null) {
     if (tt) out.title = tt
     const th = normalizeThresholds(type, thresholds)
     if (th) out.thresholds = th
+    Object.assign(out, personalFields(type, { note, links }))
     return out
   })
   return { v: 1, widgets, ...settingsFields(settings, widgets.map((w) => w.id)) }
@@ -304,6 +335,14 @@ export function setWidgetSettings(list, id, patch = {}) {
       delete next.thresholds
       const th = normalizeThresholds(w.type, patch.thresholds)
       if (th) next.thresholds = th
+    }
+    if ('note' in patch) {
+      delete next.note
+      Object.assign(next, personalFields(w.type, { note: patch.note }))
+    }
+    if ('links' in patch) {
+      delete next.links
+      Object.assign(next, personalFields(w.type, { links: patch.links }))
     }
     return next
   })
@@ -423,7 +462,9 @@ export function sameLayout(a, b) {
   return x.every((w, i) => w.id === y[i].id && w.type === y[i].type && w.size === y[i].size && (w.style || null) === (y[i].style || null)
     && scopeKey(normalizeScope(w.scope)) === scopeKey(normalizeScope(y[i].scope))
     && (normalizeTitle(w.title) || null) === (normalizeTitle(y[i].title) || null)
-    && JSON.stringify(normalizeThresholds(w.type, w.thresholds)) === JSON.stringify(normalizeThresholds(y[i].type, y[i].thresholds)))
+    && JSON.stringify(normalizeThresholds(w.type, w.thresholds)) === JSON.stringify(normalizeThresholds(y[i].type, y[i].thresholds))
+    && (normalizeNote(w.note) || null) === (normalizeNote(y[i].note) || null)
+    && sameLinks(w.links, y[i].links))
 }
 
 // ── Izgara + TV sayfalaması ─────────────────────────────────────────────────────────────────────────────────
@@ -529,6 +570,8 @@ export const DETAIL_ONLY_TYPES = Object.freeze(new Set([
   'oncall_routine',
   // Hatırlatmalarım (2026-12-11): yaklaşan kayıt satırları — tek sayıya inmez
   'my_reminders',
+  // P-B (2026-12-24): not, bağlantılar ve satır listeleri — tek sayıya inmez (nabız gecikenler panel olur)
+  'note', 'quick_links', 'weekly_report', 'renewal_plans_week', 'recent_changes', 'noisy_monitors', 'maintenance_upcoming',
 ]))
 
 /**

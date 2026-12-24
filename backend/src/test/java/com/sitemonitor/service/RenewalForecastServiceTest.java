@@ -340,4 +340,27 @@ class RenewalForecastServiceTest {
         assertThat(service.renewalGroupsForDomain(" ")).isEmpty();
         assertThat(sqls).hasSize(2);     // taze bellekten, sorgu yok
     }
+
+    @Test
+    @DisplayName("P-B incelemesi (2026-12-25): alan adı bölümü okunamazsa liste boş + domains_error=true (\"plan yok\" değil); okunursa anahtar yok")
+    void domainSectionReadFailureIsFlagged() {
+        com.sitemonitor.repository.DomainMonitorRepository monitors = mock(com.sitemonitor.repository.DomainMonitorRepository.class);
+        com.sitemonitor.repository.DomainCheckRepository checks = mock(com.sitemonitor.repository.DomainCheckRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "domainMonitorRepo", monitors);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "domainCheckRepo", checks);
+        when(certificateService.getAllLatestForTeams(any())).thenReturn(List.of());
+        when(checks.findLatestPerMonitor()).thenReturn(List.of());
+
+        com.sitemonitor.model.DomainMonitor m = new com.sitemonitor.model.DomainMonitor();
+        m.setId(1L); m.setDomain("ornek.com.tr"); m.setTeamId(5L); m.setActive(true);
+        when(monitors.findByActiveTrue()).thenReturn(List.of(m));
+        Map<String, Object> ok = service.build(List.of(5L), t -> true);
+        assertThat(ok).doesNotContainKey("domains_error");
+        assertThat((List<?>) ok.get("domains")).hasSize(1);
+
+        when(monitors.findByActiveTrue()).thenThrow(new RuntimeException("db down"));
+        Map<String, Object> failed = service.build(List.of(5L), t -> true);
+        assertThat(failed).containsEntry("domains_error", true);
+        assertThat((List<?>) failed.get("domains")).isEmpty();
+    }
 }

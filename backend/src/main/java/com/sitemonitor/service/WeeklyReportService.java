@@ -2940,18 +2940,75 @@ public class WeeklyReportService {
         } else {
             scope = List.of();
         }
+        // Önceki ISO hafta (2026-12-25, P-B incelemesi): Kişisel Panom kutusu "geçen hafta"yı da gösterir — tam liste yerine
+        // ikisi TEK dar okumada (içerik JSON'u okunmaz). Yıl sınırı: önceki haftanın pazartesisinin ISO yılı / haftası.
+        int[] pw = previousIsoWeekOf(today);
+        int prevYear = pw[0], prevWeek = pw[1];
+        out.put("prev_year", prevYear); out.put("prev_week", prevWeek);
+        Map<String, Object[]> rows = weekStripRows(scope, isoYear, week, prevYear, prevWeek);
         for (Team t : scope) {
             Map<String, Object> m = new java.util.LinkedHashMap<>();
             m.put("team_id", t.getId()); m.put("team_name", t.getName());
-            WeeklyReport r = reportRepo.findByTeamIdAndReportYearAndWeekNo(t.getId(), isoYear, week).orElse(null);
-            m.put("status", r == null ? "MISSING" : r.getStatus());
-            m.put("report_id", r == null ? null : r.getId());
-            m.put("updated_at", r == null ? null : r.getUpdatedAt());
-            m.put("sent_at", r == null ? null : r.getSentAt());   // APPROVED + gönderildi → şeritte "Gönderildi"
+            Object[] r = rows.get(t.getId() + "|" + isoYear + "|" + week);
+            m.put("status", r == null ? "MISSING" : r[4]);
+            m.put("report_id", r == null ? null : r[3]);
+            m.put("updated_at", r == null ? null : r[5]);
+            m.put("sent_at", r == null ? null : r[6]);   // APPROVED + gönderildi → şeritte "Gönderildi"
+            m.put("who", stripWho(r));
+            Object[] p = rows.get(t.getId() + "|" + prevYear + "|" + prevWeek);
+            Map<String, Object> prev = new java.util.LinkedHashMap<>();
+            prev.put("status", p == null ? "MISSING" : p[4]);
+            prev.put("report_id", p == null ? null : p[3]);
+            prev.put("sent_at", p == null ? null : p[6]);
+            prev.put("who", stripWho(p));
+            m.put("prev", prev);
             teams.add(m);
         }
         out.put("teams", teams);
         return out;
+    }
+
+    /** {@code day}'in içinde olduğu ISO haftanın BİR ÖNCEKİ haftası {@code [ISO yılı, hafta]} (yıl sınırı dahil). */
+    static int[] previousIsoWeekOf(LocalDate day) {
+        LocalDate prevMonday = day.with(java.time.temporal.WeekFields.ISO.dayOfWeek(), 1).minusDays(7);
+        return new int[]{ prevMonday.get(java.time.temporal.WeekFields.ISO.weekBasedYear()),
+                prevMonday.get(java.time.temporal.WeekFields.ISO.weekOfWeekBasedYear()) };
+    }
+
+    /** Şerit satırları {@code "takım|yıl|hafta" → [teamId, reportYear, weekNo, id, status, updatedAt, sentAt, submittedBy,
+     *  approvedBy, updatedBy, createdBy]} — 500'lük dilimler; okuma hatası çağırana yükselir (uç "okunamadı" der). */
+    private Map<String, Object[]> weekStripRows(List<Team> scope, int y1, int w1, int y2, int w2) {
+        Map<String, Object[]> out = new java.util.HashMap<>();
+        List<Long> ids = scope.stream().map(Team::getId).filter(java.util.Objects::nonNull).distinct().toList();
+        for (int i = 0; i < ids.size(); i += 500) {
+            List<Long> chunk = ids.subList(i, Math.min(ids.size(), i + 500));
+            List<Object[]> found = reportRepo.findWeekStripRows(chunk, y1, w1, y2, w2);
+            if (found == null) continue;
+            for (Object[] r : found) {
+                if (r == null || r.length < 11 || r[0] == null) continue;
+                out.put(r[0] + "|" + r[1] + "|" + r[2], r);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Raporu kimin ilerlettiği (görünen ad) — şerit satırından: onaylı → onaylayan (yoksa gönderen), onay bekleyen →
+     * gönderen, diğerleri → son düzenleyen (yoksa oluşturan); boş → null. İstemcinin eski {@code weeklyWho} kuralı.
+     */
+    static String stripWho(Object[] r) {
+        if (r == null || r.length < 11) return null;
+        String status = r[4] == null ? null : String.valueOf(r[4]);
+        Object pick = "APPROVED".equals(status) ? firstNonBlank(r[8], r[7])
+                : "PENDING_APPROVAL".equals(status) ? firstNonBlank(r[7])
+                : firstNonBlank(r[9], r[10]);
+        if (pick == null) pick = firstNonBlank(r[9], r[10]);
+        return pick == null ? null : String.valueOf(pick).trim();
+    }
+
+    private static Object firstNonBlank(Object... values) {
+        for (Object v : values) if (v != null && !String.valueOf(v).isBlank()) return v;
+        return null;
     }
 
     // ── Yorum dizisi (2026-09-13, ikinci tur) ─────────────────────────────────

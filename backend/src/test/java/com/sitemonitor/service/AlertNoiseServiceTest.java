@@ -468,4 +468,65 @@ class AlertNoiseServiceTest {
         when(inventoryRepo.findActiveDomainTeams()).thenReturn(List.<Object[]>of(new Object[]{ "ug.example.com", 2L }));
         assertThat(svc.build(7, u)).containsEntry("total", 0);
     }
+
+    @Test
+    @DisplayName("P-B incelemesi (2026-12-25): bellek açıkken ham satırlar BİR kez okunur; kapsam ve takım süzgeci her çağrıda bellekte uygulanır")
+    void memo_readsOrgRowsOnce_scopePerCall() {
+        stubInventory();
+        stubEvents(List.of(ev(1, "a.example.com", "HTTP_DOWN", 1L, 2, 60), ev(2, "b.example.com", "PORT_DOWN", 2L, 3, 60),
+                ev(3, "b.example.com", "PORT_DOWN", 2L, 4, 60)));
+        AlertNoiseService svc = svc();
+        svc.setCacheMs(60_000);
+
+        assertThat(svc.build(7, t -> true)).containsEntry("total", 3);
+        assertThat(svc.build(7, t -> t != null && t == 1L)).as("takım 1 kapsamı").containsEntry("total", 1);
+        assertThat(svc.build(7, t -> t != null && t == 2L)).as("takım 2 kapsamı").containsEntry("total", 2);
+        assertThat(svc.build(7, 2L, t -> true)).as("takım süzgeci").containsEntry("total", 2);
+
+        org.mockito.Mockito.verify(alertEventRepo, org.mockito.Mockito.times(1)).findNoiseRowsSince(anyString());
+        org.mockito.Mockito.verify(inventoryRepo, org.mockito.Mockito.times(1)).findActiveDomainTeams();
+        org.mockito.Mockito.verify(stormRepo, org.mockito.Mockito.times(1)).lastStormPerTeam(anyString());
+
+        // Başka gün sayısı = başka anahtar → yeniden okunur
+        svc.build(30, t -> true);
+        org.mockito.Mockito.verify(alertEventRepo, org.mockito.Mockito.times(2)).findNoiseRowsSince(anyString());
+    }
+
+    @Test
+    @DisplayName("P-B incelemesi (2026-12-25): envanter ya da fırtına okunamayan anlık görüntü saklanmaz — sonraki çağrı yeniden okur")
+    void memo_partialReadNotStored() {
+        stubEvents(List.of(ev(1, "a.example.com", "HTTP_DOWN", 1L, 2, 60)));
+        when(inventoryRepo.findActiveDomainTeams()).thenThrow(new RuntimeException("db down"));
+        AlertNoiseService svc = svc();
+        svc.setCacheMs(60_000);
+        assertThat(svc.build(7, t -> true)).containsEntry("total", 1);
+        assertThat(svc.build(7, t -> true)).containsEntry("total", 1);
+        org.mockito.Mockito.verify(alertEventRepo, org.mockito.Mockito.times(2)).findNoiseRowsSince(anyString());
+
+        // Fırtına okuması da aynı kural
+        org.mockito.Mockito.reset(inventoryRepo);
+        stubInventory();
+        when(stormRepo.lastStormPerTeam(anyString())).thenThrow(new RuntimeException("db down"));
+        svc.build(7, t -> true);
+        svc.build(7, t -> true);
+        org.mockito.Mockito.verify(alertEventRepo, org.mockito.Mockito.times(4)).findNoiseRowsSince(anyString());
+
+        // Okuma düzelince saklanır
+        org.mockito.Mockito.reset(stormRepo);
+        when(stormRepo.lastStormPerTeam(anyString())).thenReturn(List.of());
+        svc.build(7, t -> true);
+        svc.build(7, t -> true);
+        org.mockito.Mockito.verify(alertEventRepo, org.mockito.Mockito.times(5)).findNoiseRowsSince(anyString());
+    }
+
+    @Test
+    @DisplayName("P-B incelemesi (2026-12-25): bellek kapalıyken (0, test varsayılanı) her çağrı yeniden okur")
+    void memo_offReadsEveryCall() {
+        stubInventory();
+        stubEvents(List.of(ev(1, "a.example.com", "HTTP_DOWN", 1L, 2, 60)));
+        AlertNoiseService svc = svc();
+        svc.build(7, t -> true);
+        svc.build(7, t -> true);
+        org.mockito.Mockito.verify(alertEventRepo, org.mockito.Mockito.times(2)).findNoiseRowsSince(anyString());
+    }
 }

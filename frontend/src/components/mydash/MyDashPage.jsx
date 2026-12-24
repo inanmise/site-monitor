@@ -38,7 +38,7 @@ const RANGE_LABEL = Object.freeze({ auto: 'mydash.dash.rangeAuto', '24h': 'mydas
 const REFRESH_LABEL = Object.freeze({ 30: 'mydash.dash.refresh30', 60: 'mydash.dash.refresh60', 120: 'mydash.dash.refresh120', 300: 'mydash.dash.refresh300' })
 /** Sunucunun düşürdüğü kişiselleştirme alanlarının adları (eski sürüm sunucu). */
 const LOST_LABEL = Object.freeze({ title: 'mydash.lost.title', thresholds: 'mydash.lost.thresholds', range: 'mydash.lost.range',
-  refresh: 'mydash.lost.refresh', phone: 'mydash.lost.phone' })
+  refresh: 'mydash.lost.refresh', phone: 'mydash.lost.phone', note: 'mydash.lost.note', links: 'mydash.lost.links' })
 
 /**
  * Izgara YOĞUN yerleşimli (`grid-flow-row-dense`): orta kutunun sığmadığı satır sonundaki boşluğu sonraki küçük kutu
