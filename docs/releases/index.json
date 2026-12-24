@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-24T05:38:04Z",
+  "generatedAt": "2026-12-24T06:19:08Z",
   "repo": "inanmise/site-monitor",
-  "count": 931,
+  "count": 932,
   "releases": [
+    {
+      "version": "20.265.0",
+      "tag": "v20.265.0",
+      "releasedAt": "2026-12-24T06:18:58Z",
+      "commit": "9c94e688a2024410b8d4c932efdb7afbce6e98b7",
+      "prevVersion": "20.264.1",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "feat",
+          "scope": "sertifika-kartı",
+          "breaking": false,
+          "sha": "9c94e688",
+          "subject": "TLS sürümleri şeridi yerine durum satırında küçük rozet"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.264.1",
       "tag": "v20.264.1",
