@@ -209,16 +209,48 @@ class ReminderLockOrderH2Test {
     }
 
     @Test
-    @DisplayName("güncelleme (liste + takım değişimi): liste → hatırlatma → görsel")
+    @DisplayName("güncelleme (liste + takım değişimi): iki takım satırı (hedefin görsel bayt sınırı) → liste → hatırlatma → görsel")
     void updateWithListAndTeamChange() throws Exception {
         Long id = create(member(), "owner_type", "TEAM", "team_id", teamA, "title", "Taşınacak");
         svc.uploadImage(member(), id, ReminderServiceH2Test.png(), "a.png");
         Long listB = list(admin(), teamB, "Hedef");
         long v0 = ver(id);
         List<String> sql = capture(() -> svc.update(admin(), id, body("team_id", teamB, "list_id", listB, "version", v0)));
-        assertOrdered(sql, "reminder_lists", "reminders", "reminder_images");
+        assertOrdered(sql, "teams", "reminder_lists", "reminders", "reminder_images");
+        assertThat(sql).anyMatch(q -> q.toLowerCase(Locale.ROOT).contains("from teams where id in"));
         assertThat(reminders.findById(id).orElseThrow().getListId()).isEqualTo(listB);
         assertThat(images.findAll()).allSatisfy(im -> assertThat(im.getOwnerKey()).isEqualTo("T:" + teamB));
+    }
+
+    /** Hata beklenen işlemin SQL'i (işlem fırlatsa da yakalanan deyimler döner). */
+    static List<String> captureFailing(Runnable op, Class<? extends Throwable> expected) {
+        List<String> sql = new CopyOnWriteArrayList<>();
+        SqlCapture.sink = sql;
+        try {
+            org.assertj.core.api.Assertions.assertThatThrownBy(op::run).isInstanceOf(expected);
+        } finally {
+            SqlCapture.sink = null;
+        }
+        return new ArrayList<>(sql);
+    }
+
+    @Test
+    @DisplayName("inceleme 2026-12-24: yetkisiz / var olmayan hedef takıma taşıma — denetim kilitten ÖNCE, hiçbir takım satırı "
+            + "FOR UPDATE ile tutulmaz; hatırlatma değişmez")
+    void unauthorizedOrUnknownTargetLocksNoTeam() {
+        Long id = create(member(), "owner_type", "TEAM", "team_id", teamA, "title", "Taşınamaz");
+        long v0 = ver(id);
+        // Üye yalnız A takımına yazar: B'ye taşıma yetkisiz
+        List<String> denied = captureFailing(() -> svc.update(member(), id, body("team_id", teamB, "version", v0)),
+                SecurityException.class);
+        assertThat(denied).as("yetkisiz taşımada takım satırı kilitlenmez").noneMatch(q -> "teams".equals(lockedTable(q)));
+        assertThat(denied).noneMatch(q -> lockedTable(q) != null);
+        // Var olmayan takım kimliği: alan hatası, kilit yok
+        List<String> unknown = captureFailing(() -> svc.update(admin(), id, body("team_id", 987654321L, "version", v0)),
+                com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException.class);
+        assertThat(unknown).noneMatch(q -> "teams".equals(lockedTable(q)));
+        assertThat(reminders.findById(id).orElseThrow().getTeamId()).isEqualTo(teamA);
+        assertThat(ver(id)).isEqualTo(v0);
     }
 
     @Test

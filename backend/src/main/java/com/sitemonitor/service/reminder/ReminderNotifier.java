@@ -81,6 +81,10 @@ public class ReminderNotifier {
     static final String SKIPPED_STALE_VALIDITY = "SKIPPED: geçerlilik zaten teyit edildi — eski soru gönderilmedi";
     static final String SKIPPED_PRE_SUPERSEDED = "SKIPPED: hedef anı geldi — ön uyarının yerini hedef bildirimi aldı";
     static final String SKIPPED_DUE_SUPERSEDED = "SKIPPED: hedef günü geçti — hedef bildiriminin yerini gecikme bildirimi aldı";
+    /** Gece yarısını geçen gecikme denemesi: o günün gecikme bildirimi (yeni gün sayısıyla) yerini alır — aynı gün ikinci posta yok. */
+    static final String SKIPPED_OVERDUE_SUPERSEDED = "SKIPPED: gün değişti — önceki günün gecikme bildiriminin yerini bugünkü aldı";
+    /** Hatırlatmada iki kanal da kapalı: kimseye gönderilmedi (sorumlu / takım çözülmez, "ulaşılamıyor" denmez). */
+    static final String SKIPPED_ALL_OFF = "SKIPPED: e-posta ve push kapalı (hatırlatma ayarı)";
 
     private final ReminderRepository reminders;
     private final ReminderNoticeRepository notices;
@@ -313,7 +317,7 @@ public class ReminderNotifier {
     String send(ReminderNotice row, String claimedAt, Instant now) {
         String trigger = triggerOf(row.getKind());
         String mailStatus = null, pushStatus = null;
-        String subject = null;
+        String subject = null, logSubject = null;
         boolean mailOk = false, pushOk = false;
         try {
             // Okuma da denemenin içinde: veritabanı hatası talebi SENDING'de bırakmaz, FAILED (yeniden denenir) olur.
@@ -353,12 +357,20 @@ public class ReminderNotifier {
                     listName, r.getPriority(), r.isFlagged(), due == null ? null : ReminderRules.fmt(due, r.getDueTime(), st),
                     daysLeft, teamName, personal, total, done, appUrl);
             subject = ReminderMail.subject(info, false);
-
-            // Alıcılar
+            // Kişisel hatırlatmanın başlığı gönderim günlüğüne / push satırına / uygulama günlüğüne YAZILMAZ (yalnız sahibine
+            // giden e-postada) — günlükler yöneticiye açık.
+            logSubject = ReminderMail.logSubject(info);
             boolean escalate = ReminderRules.KIND_ESCALATE.equals(row.getKind());
             boolean validity = ReminderRules.KIND_VALIDITY.equals(row.getKind());
             boolean wantMail = r.isNotifyMail() || escalate || validity;
             boolean wantPush = r.isNotifyPush() && !escalate && !validity;
+            if (!wantMail && !(wantPush && push != null)) {
+                // İki kanal da kapalı: alıcı çözülmez — "sorumlu ulaşılamıyor, takıma gönderildi" gibi yanlış bir karar yazılmaz.
+                String off = wantPush ? SKIPPED_MAIL_OFF + " · push: off" : SKIPPED_ALL_OFF;
+                saveLog(trigger, logSubject, "-", "", off, null, now);
+                finish(row, claimedAt, "SKIPPED", wantPush ? SKIPPED_MAIL_OFF : SKIPPED_ALL_OFF, wantPush ? "off" : null, now);
+                return "SKIPPED";
+            }
             List<Person> direct = new ArrayList<>();
             boolean teamNotice = false;
             String unreachable = null;
@@ -405,6 +417,9 @@ public class ReminderNotifier {
                         mailStatus = SKIPPED_NO_RECIPIENT;
                     } else if (email == null) {
                         mailStatus = "SKIPPED: e-posta servisi yok";
+                    } else if (personal && email.mailDisabled()) {
+                        // E-posta kapalı: posta servisinin "Email devre dışı … KONU=<başlık>" günlük satırı yazılmasın.
+                        mailStatus = "SKIPPED_DISABLED";
                     } else {
                         MailDoc.Mail m = ReminderMail.build(info, false);
                         html = m.html();
@@ -419,8 +434,8 @@ public class ReminderNotifier {
             }
 
             if (wantPush && push != null) {
-                UserPushService.LocalizedText text = new UserPushService.LocalizedText(ReminderMail.pushText(info, false),
-                        ReminderMail.pushText(info, true));
+                UserPushService.LocalizedText text = new UserPushService.LocalizedText(ReminderMail.pushMessage(info, false),
+                        ReminderMail.pushMessage(info, true));
                 String level = r.isFlagged() ? "HIGH" : "WARNING";
                 String key = "rem:" + r.getId() + ":" + row.getRefKey();
                 Map<String, Object> pr;
@@ -445,12 +460,14 @@ public class ReminderNotifier {
             }
 
             String status = (pushOk || mailOk) ? (anyFail ? "PARTIAL" : "SENT") : (anyFail ? "FAILED" : "SKIPPED");
+            // Kişisel postanın 421 kuyruğu da QUEUED_RETRY yazılır: posta servisi sonucu konunun "#<id>"e kadarki kısmıyla
+            // (= logSubject) bu satıra yazar; sonuç gelmezse yetim süpürücü her kuyruk satırı gibi kapatır.
             String logStatus = mailStatus + (pushStatus == null ? "" : " · push: " + pushStatus);
             // Kişisel hatırlatmanın içeriği (notlar, bağlantı, alt görevler) gönderim günlüğüne YAZILMAZ — yalnız sahibine ait;
             // gövdesiz satır SMTP günlüğünden yeniden gönderilemez (NO_BODY).
             String label = recipientLabel(teamNotice, teamName, direct);
             if (unreachable != null) label = label + " (sorumlu " + unreachable + " ulaşılamıyor — takıma gönderildi)";
-            saveLog(trigger, subject, label, recipientEmails(direct), logStatus, personal ? null : html, now);
+            saveLog(trigger, logSubject, label, recipientEmails(direct), logStatus, personal ? null : html, now);
             finish(row, claimedAt, status, mailStatus, pushStatus, now);
             return status;
         } catch (RuntimeException e) {
@@ -464,7 +481,7 @@ public class ReminderNotifier {
                     ? (mailStatus == null ? "-" : mailStatus) + (pushOk ? " · push: queued" : "")
                             + " · sonra hata (" + cls + ") — kısmen gönderildi, yeniden gönderilmeyecek"
                     : "FAILED: hatırlatma hazırlanamadı (" + cls + ")";
-            saveLog(trigger, subject == null ? "[Site Monitor] Hatırlatma #" + row.getReminderId() : subject, "-", "",
+            saveLog(trigger, logSubject == null ? "[Site Monitor] Hatırlatma #" + row.getReminderId() : logSubject, "-", "",
                     logStatus, null, now);
             finish(row, claimedAt, status, mailStatus, delivered && pushOk ? "queued" : pushStatus, now);
             return status;
@@ -503,6 +520,13 @@ public class ReminderNotifier {
         // yarısından sonra (sistem bakımı bitti, yeniden deneme) hâlâ geçerli; hedef anı geldiyse yerini hedef bildirimi aldı.
         if (ReminderRules.KIND_PRE.equals(kind) && !now.isBefore(dueAt)) return SKIPPED_PRE_SUPERSEDED;
         if (ReminderRules.KIND_OVERDUE.equals(kind) && now.isBefore(dueAt)) return SKIPPED_STALE_TARGET;
+        // Gecikme günü değiştiyse (deneme gece yarısını geçti) bugünün gecikme bildirimi — yeni gün sayısıyla — yerini alır:
+        // dünkü denemenin "k gündür" postası bugün gidip bugünün anında ikinci bir posta daha gitmez.
+        if (ReminderRules.KIND_OVERDUE.equals(kind)) {
+            Long k = ReminderRules.overdueDay(row.getRefKey());
+            long today = Math.min(ChronoUnit.DAYS.between(due, ReminderRules.today(now)), ReminderRules.MAX_OVERDUE_DAYS);
+            if (k == null || k != today) return SKIPPED_OVERDUE_SUPERSEDED;
+        }
         // Hedef bildirimi yalnız hedef GÜNÜNDE: ertesi güne kalan bir deneme geçmiş günün "zamanı geldi" postasını atmaz,
         // o günün gecikme bildirimi (ReminderRules.mainDue) yerini alır.
         if (ReminderRules.KIND_DUE.equals(kind) && ReminderRules.today(now).isAfter(due)) return SKIPPED_DUE_SUPERSEDED;

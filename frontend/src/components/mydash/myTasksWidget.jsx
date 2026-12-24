@@ -4,7 +4,7 @@ import { useT, useDateLocale } from '../../i18n/index.jsx'
 import WidgetCard from './WidgetCard.jsx'
 import { useWidgetData } from './useWidgetData.js'
 import { Empty, List, More, Row, linkTo, listLimit } from './widgetParts.jsx'
-import { isTaskItem, kindMeta, relativeTime, unreadableTaskNames } from '../inbox/inboxModel.js'
+import { dayText, isTaskItem, kindMeta, relativeTime, unreadableTaskNames } from '../inbox/inboxModel.js'
 import { alertTypeLabel } from '../../utils/alertTypeMeta.js'
 import { Button } from '@/components/shadcn/button'
 
@@ -39,10 +39,12 @@ export function myTasks(data, limit) {
     more: Math.max(0, tasks.length - limit) }
 }
 
-function subText(it, t) {
+function subText(it, t, locale) {
   if (it.kind === 'forward_received') return it.sub ? alertTypeLabel(t, it.sub) : null
   if (it.kind === 'oncall_upcoming') return it.sub === 'override' ? t('inbox.oncallOverride') : null
   if (it.kind === 'approval_pending') return it.sub ? t('inbox.reportPeriod', it.sub) : null
+  // Hatırlatmanın `sub`'ı bitiş GÜNÜ (yyyy-MM-dd) — ham ISO gösterilmez, dilde biçimlenir (2026-12-24)
+  if (it.kind === 'reminder_due') return dayText(it.sub, locale) ? t('inbox.dueOn', dayText(it.sub, locale)) : null
   return it.sub || null
 }
 
@@ -85,7 +87,7 @@ export function MyTasksWidget({ frame, refreshKey }) {
         <List slot="mydash-tasks-list">
           {s.rows.map((it) => {
             const Icon = kindMeta(it.kind).icon
-            const meta = [t(`inbox.kind.${it.kind}`), subText(it, t), it.team_name].filter(Boolean).join(' · ')
+            const meta = [t(`inbox.kind.${it.kind}`), subText(it, t, locale), it.team_name].filter(Boolean).join(' · ')
             const when = relativeTime(it.at || it.started_at, t, locale)
             return (
               <Row key={it.key} slot="mydash-task" title={it.title || '—'} meta={meta}

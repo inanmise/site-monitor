@@ -365,4 +365,33 @@ class ReminderRulesTest {
         assertThat(ReminderRules.validTime("9:00")).isFalse();
         assertThat(ReminderRules.validTime("09:00")).isTrue();
     }
+
+    @Test
+    void yearlyFeb29AnchorReturnsToFeb29() {
+        LocalDate anchor = LocalDate.of(2024, 2, 29);
+        // ara yıllarda 28 Şubat, artık yılda yeniden 29 Şubat (ızgara çapadan hesaplanır, kayan tarih değil)
+        LocalDate y25 = ReminderRules.nextTarget(anchor, "YEAR", 1, anchor, ist("2024-03-01T10:00"), null, NINE);
+        assertThat(y25).isEqualTo(LocalDate.of(2025, 2, 28));
+        LocalDate y26 = ReminderRules.nextTarget(anchor, "YEAR", 1, y25, ist("2025-03-01T10:00"), null, NINE);
+        assertThat(y26).isEqualTo(LocalDate.of(2026, 2, 28));
+        LocalDate y27 = ReminderRules.nextTarget(anchor, "YEAR", 1, y26, ist("2026-03-01T10:00"), null, NINE);
+        assertThat(y27).isEqualTo(LocalDate.of(2027, 2, 28));
+        assertThat(ReminderRules.nextTarget(anchor, "YEAR", 1, y27, ist("2027-03-01T10:00"), null, NINE))
+                .isEqualTo(LocalDate.of(2028, 2, 29));
+        // saatli kayıt + gün kuralı da aynı ızgarayı verir; 4 yılda bir tekrar hep 29 Şubat
+        assertThat(ReminderRules.nextTarget(anchor, "YEAR", 1, LocalDate.of(2027, 2, 28), LocalDate.of(2027, 3, 1)))
+                .isEqualTo(LocalDate.of(2028, 2, 29));
+        assertThat(ReminderRules.nextTarget(anchor, "YEAR", 4, anchor, ist("2024-03-01T10:00"), "17:00", NINE))
+                .isEqualTo(LocalDate.of(2028, 2, 29));
+    }
+
+    @Test
+    void overdueDayParsesRefCount() {
+        assertThat(ReminderRules.overdueDay("over:2027-03-02T14:30:3")).isEqualTo(3L);
+        assertThat(ReminderRules.overdueDay("over:2027-03-02:12")).isEqualTo(12L);
+        assertThat(ReminderRules.overdueDay("due:2027-03-02")).isNull();
+        assertThat(ReminderRules.overdueDay("over:2027-03-02:")).isNull();
+        assertThat(ReminderRules.overdueDay("over:2027-03-02:x")).isNull();
+        assertThat(ReminderRules.overdueDay(null)).isNull();
+    }
 }

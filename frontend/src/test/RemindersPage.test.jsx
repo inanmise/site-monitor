@@ -302,3 +302,36 @@ describe('RemindersPage — adresteki görünmeyen süzgeç', () => {
     await waitFor(() => expect(window.location.search).not.toContain('rm_list'), { timeout: 3000 })
   })
 })
+
+describe('RemindersPage — yeni hatırlatma varsayılanları (2026-12-24)', () => {
+  const READ_ONLY_TEAM = 'Ağ Güvenliği Operasyon Ekibi (yalnız okuma)'
+  const withReadOnlyTeam = () => {
+    const res = okList([...ITEMS, row(6, { title: 'Okunan takım işi', team_id: 42, team_name: READ_ONLY_TEAM, can_edit: false })])
+    res.data.teams = [...res.data.teams, { id: 42, name: READ_ONLY_TEAM, can_write: false }]
+    return res
+  }
+
+  it('süzgeçteki takım yazılamıyorsa yeni hatırlatma ilk YAZILABİLİR takımla açılır', async () => {
+    window.history.replaceState(null, '', '/?tab=reminders&rm_owner=team&rm_team=42')
+    api.reminders.list.mockResolvedValue(withReadOnlyTeam())
+    render(<RemindersPage />)
+    await waitFor(() => expect(page().dataset.state).toBe('ok'))
+    fireEvent.click(document.querySelector('[data-slot="rm-new"]'))
+    const team = await waitFor(() => {
+      const el = document.querySelector('[data-field="team_id"]')
+      expect(el).toBeTruthy()
+      return el
+    })
+    expect(team.textContent).toContain(LONG_TEAM)
+    expect(team.textContent).not.toContain(READ_ONLY_TEAM)
+  })
+
+  it('süzgeçteki takım yazılabilirse o takım kullanılır', async () => {
+    window.history.replaceState(null, '', '/?tab=reminders&rm_owner=team&rm_team=41')
+    api.reminders.list.mockResolvedValue(withReadOnlyTeam())
+    render(<RemindersPage />)
+    await waitFor(() => expect(page().dataset.state).toBe('ok'))
+    fireEvent.click(document.querySelector('[data-slot="rm-new"]'))
+    await waitFor(() => expect(document.querySelector('[data-field="team_id"]')?.textContent).toContain(LONG_TEAM))
+  })
+})

@@ -17,7 +17,7 @@ vi.mock('../api/client', () => ({
   formatDateSec: (s) => s ?? '',
   api: withApiFallback({
     reminders: {
-      uploadImage: vi.fn(), deleteImage: vi.fn(), imageUrl: (id) => `/api/reminders/images/${id}`,
+      get: vi.fn(), uploadImage: vi.fn(), deleteImage: vi.fn(), imageUrl: (id) => `/api/reminders/images/${id}`,
     },
   }),
 }))
@@ -29,7 +29,7 @@ vi.mock('../components/techerror/imagePrep.js', async (importOriginal) => {
 import { api } from '../api/client'
 import { ImagePrepError, prepareImage } from '../components/techerror/imagePrep.js'
 import ReminderImages, {
-  prepareForUpload, uploadFailureText, uploadRetryable, pasteKey,
+  prepareForUpload, uploadFailureText, uploadRetryable, pasteKey, storedImageName, findOwnUpload,
 } from '../components/reminders/ReminderImages.jsx'
 
 const IMG = (id) => ({ id, width: 800, height: 600, size_bytes: 1000 })
@@ -45,6 +45,8 @@ const t = (k, ...p) => [k, ...p].join('|')
 beforeEach(() => {
   vi.clearAllMocks()
   prepareImage.mockImplementation(async (file) => ({ file, info: {} }))
+  api.reminders.get.mockReset()
+  api.reminders.get.mockResolvedValue({ success: true, data: { id: 7, images: [] } })
 })
 
 describe('ReminderImages — bileşen', () => {
@@ -176,5 +178,66 @@ describe('ReminderImages — saf yardımcılar', () => {
 
   it('pasteKey bir kısayol döner', () => {
     expect(['Ctrl+V', '⌘V']).toContain(pasteKey())
+  })
+})
+
+describe('ReminderImages — sonucu bilinmeyen yüklemenin yeniden denemesi (2026-12-24)', () => {
+  it('önce kayıt okunur: görsel kaydolmuşsa listeye alınır, İKİNCİ kez yüklenmez', async () => {
+    const onChange = vi.fn()
+    api.reminders.uploadImage.mockResolvedValueOnce({ success: false, status: 504, code: 'GATEWAY_TIMEOUT' })
+    api.reminders.get.mockResolvedValueOnce({ success: true, data: { id: 7, images: [
+      IMG(1), { id: 12, file_name: 'ekran.png', size_bytes: 4, width: 800, height: 600 },
+    ] } })
+    render(<ReminderImages reminder={rem([IMG(1)])} editable onChange={onChange} />)
+    pick('ekran.png')
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-image-retry"]')).toBeTruthy())
+    fireEvent.click(document.querySelector('[data-slot="rm-image-retry"]'))
+    await waitFor(() => expect(onChange).toHaveBeenCalled())
+    expect(onChange.mock.calls[0][0].map((x) => x.id)).toEqual([1, 12])
+    expect(api.reminders.uploadImage).toHaveBeenCalledTimes(1)
+    expect(api.reminders.get).toHaveBeenCalledWith(7)
+    expect(document.querySelector('[data-slot="rm-image-info"]')).toBeTruthy()
+    expect(document.querySelector('[data-slot="rm-image-retry"]')).toBeNull()
+  })
+
+  it('kayıtta yükleme yoksa (ya da okunamazsa) aynı dosya yeniden yüklenir', async () => {
+    const onChange = vi.fn()
+    api.reminders.uploadImage
+      .mockResolvedValueOnce({ success: false, status: 0, code: 'NETWORK_ERROR' })
+      .mockResolvedValueOnce({ success: true, data: IMG(13) })
+    // Aynı adda ama başka boyutta görsel başkasınındır — eşleşmez
+    api.reminders.get.mockResolvedValueOnce({ success: true, data: { id: 7, images: [{ id: 12, file_name: 'ekran.png', size_bytes: 999 }] } })
+    render(<ReminderImages reminder={rem()} editable onChange={onChange} />)
+    const f = pick('ekran.png')
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-image-retry"]')).toBeTruthy())
+    fireEvent.click(document.querySelector('[data-slot="rm-image-retry"]'))
+    await waitFor(() => expect(api.reminders.uploadImage).toHaveBeenCalledTimes(2))
+    expect(api.reminders.uploadImage.mock.calls[1][1]).toBe(f)
+    await waitFor(() => expect(onChange).toHaveBeenCalled())
+  })
+
+  it('belirsiz OLMAYAN geçici ret (429): okuma yapılmadan yeniden yüklenir', async () => {
+    api.reminders.uploadImage
+      .mockResolvedValueOnce({ success: false, status: 429, code: 'RATE_LIMITED' })
+      .mockResolvedValueOnce({ success: true, data: IMG(14) })
+    render(<ReminderImages reminder={rem()} editable onChange={vi.fn()} />)
+    pick()
+    await waitFor(() => expect(document.querySelector('[data-slot="rm-image-retry"]')).toBeTruthy())
+    fireEvent.click(document.querySelector('[data-slot="rm-image-retry"]'))
+    await waitFor(() => expect(api.reminders.uploadImage).toHaveBeenCalledTimes(2))
+    expect(api.reminders.get).not.toHaveBeenCalled()
+  })
+
+  it('storedImageName / findOwnUpload: sunucu dosya adı kuralı ve "kendi yüklemem" eşleşmesi', () => {
+    expect(storedImageName('  C:\\Users\\a\\ekran.png ')).toBe('ekran.png')
+    expect(storedImageName('dir/a\nb.png')).toBe('a b.png')
+    expect(storedImageName('   ')).toBeNull()
+    expect(storedImageName('x'.repeat(250))).toHaveLength(200)
+    const file = { name: 'ekran.png', size: 4 }
+    const server = [{ id: 1, file_name: 'ekran.png', size_bytes: 4 }, { id: 2, file_name: 'ekran.png', size_bytes: 4 }]
+    expect(findOwnUpload(server, [1], file)?.id).toBe(2)          // bilinen görsel kendi yüklemem sayılmaz
+    expect(findOwnUpload(server, [1, 2], file)).toBeNull()
+    expect(findOwnUpload([{ id: 3, file_name: 'ekran.png', size_bytes: 5 }], [], file)).toBeNull()
+    expect(findOwnUpload(null, [], file)).toBeNull()
   })
 })

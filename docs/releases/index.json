@@ -1,9 +1,51 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-23T23:04:36Z",
+  "generatedAt": "2026-12-23T23:59:59Z",
   "repo": "inanmise/site-monitor",
-  "count": 928,
+  "count": 929,
   "releases": [
+    {
+      "version": "20.263.5",
+      "tag": "v20.263.5",
+      "releasedAt": "2026-12-23T23:59:51Z",
+      "commit": "c6b1500d3b0cee2bdd4cf50262f44c7589fb47ff",
+      "prevVersion": "20.263.4",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 3,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "reminders",
+          "breaking": false,
+          "sha": "c6b1500d",
+          "subject": "inceleme 2. tur — yeni liste doğrulaması, kişisel konu günlüğe düşmez, taşıma ön denetimi, alt görev eşleştirmesi"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "3cf1fa9f",
+          "subject": "hatırlatmalar ön yüz — pasif takım düzenlemesi, belirsiz kayıt yeniden okunur, sorumlu etiketi, görsel ve liste yeniden deneme"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "374ebbf0",
+          "subject": "hatırlatma arka ucu — kişisel başlık günlüğe / push'a yazılmaz, gece yarısı gecikme tekrarı, kanal kapalı, taşıma görsel sınırı, tekil liste adları"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.263.4",
       "tag": "v20.263.4",

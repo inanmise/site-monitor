@@ -27,7 +27,7 @@ import ReminderImages from './ReminderImages.jsx'
 import ColorPicker from './ColorPicker.jsx'
 import {
   DEFAULT_LIMITS, PRIORITIES, REPEAT_UNITS, codeOf, diffBody, formToBody, isoMs, istanbulWallNow, newSubtask, reapplyEdits,
-  tagList, toForm, validateForm,
+  savedBodyLanded, tagList, toForm, validateForm,
 } from './reminderModel.js'
 import { dayText } from './reminderFormat.js'
 
@@ -47,8 +47,9 @@ export function stampText(v, lang = 'tr') {
  * 400 alanları da. 409 `CONCURRENT_MODIFICATION` → kim değiştirdiyse bant + "Son hâlini yükle": taze kayıt yeni taban olur,
  * kullanıcının bu pencerede yaptığı değişiklikler üstüne yeniden uygulanır (`reapplyEdits` — yazılan metin kaybolmaz, okuma
  * başarısızsa form olduğu gibi kalır) ve kayıt yeni sürümle gider. Sonucu bilinmeyen DÜZENLEME (zaman aşımı / ağ / 502–504)
- * pencereyi açık bırakır, yazılanları korur ve "yeniden kaydetmek güvenli" der (kaydolduysa ikinci "Kaydet" 409 → "Son hâli
- * yükle"); sonucu bilinmeyen YENİ kayıt pencereyi kapatır, listeyi yeniler ve "yeniden oluşturmadan önce listeyi kontrol edin"
+ * kaydı yeniden okur (`settleUnsureEdit`): kaydolmadıysa "yeniden kaydedebilirsiniz", kaydolduysa pencere kapanır (ya da
+ * sonradan yazılanlar taze kaydın üstüne uygulanır), başkası da yazdıysa çakışma bandı; "Son hâli yükle" kaydolmuş yeni alt
+ * görevi ikinci kez eklemez. Sonucu bilinmeyen YENİ kayıt pencereyi kapatır, listeyi yeniler ve "yeniden oluşturmadan önce listeyi kontrol edin"
  * der — ikinci "Kaydet" çift kayıt açmaz. 503 LOCK_CONFLICT: pencere açık, "birkaç saniye sonra yeniden kaydedin".
  *
  * Props: `open`, `reminderId` (null = yeni), `initial` (yeni kayıt varsayılanları: owner_type, team_id, list_id, flagged),
@@ -87,6 +88,10 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
   baselineRef.current = baseline
   // Tarih temizlenince tutulan yineleme: tarih yeniden seçilince ve kullanıcı yinelemeyi bu arada değiştirmediyse geri gelir
   const [heldRepeat, setHeldRepeat] = useState(null)
+  // Sonucu ÇÖZÜLEMEYEN (okuma başarısız / başkası da yazmış) kaydetmenin gönderdiği yeni alt görev başlıkları: ardından gelen
+  // 409 "Son hâli yükle" yalnız bunları tazedeki aynı başlıklı satırla eşleştirir (kendi kaydolmuş alt görevi çift açılmaz;
+  // başkasının eklediği aynı başlık kullanıcınınkini yutmaz). Kaydetmenin kaydolmadığı / kaydolduğu anlaşılınca temizlenir.
+  const pendingNewRef = useRef(null)
 
   useCaptureScope()
 
@@ -131,6 +136,7 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
     setSubDraft('')
     setReloading(false)
     setHeldRepeat(null)
+    pendingNewRef.current = null
     if (editing) {
       setForm(null)
       setDetail(null)
@@ -167,7 +173,8 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
       const mine = formRef.current
       const was = baselineRef.current
       if (!mine || !was) return
-      const { form: merged, changed } = reapplyEdits(mine, was, fresh)
+      const { form: merged, changed } = reapplyEdits(mine, was, fresh, { savedNew: pendingNewRef.current || false })
+      pendingNewRef.current = null
       setDetail(d)
       setBaseline(fresh)
       setForm(merged)
@@ -221,23 +228,49 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
     if (my !== memberSeq.current) return
     if (res?.success && Array.isArray(res.data)) setMembers({ state: 'ok', items: res.data })
     else {
+      // Uç ilk hatırlatma sürümünden beri var: 404 = takım pasif / silinmiş / okunamıyor (eski sunucu DEĞİL); yalnız 405 desteklenmiyor
       const status = Number(res?.errorInfo?.status ?? res?.status)
-      setMembers({ state: status === 404 || status === 405 ? 'unsupported' : 'failed', items: [] })
+      setMembers({ state: status === 404 ? 'unavailable' : status === 405 ? 'unsupported' : 'failed', items: [] })
     }
   }, [])
   useEffect(() => { if (open && !readOnly) loadMembers(teamId) }, [open, teamId, readOnly, loadMembers])
 
+  /**
+   * Sorumlu kişi seçenekleri: sunucu yalnız ETKİN üyeleri döner. Kayıtlı sorumlu listede yoksa: üye listesi OKUNDUYSA
+   * "takımda değil" (sunucunun durumu "pasif" diyorsa "pasif"); okunamadıysa / okunmadıysa (salt okunur görünüm, pasif takım)
+   * üyelik BİLİNMEZ — sunucunun kendi durumu (`responsible_state`) varsa o, yoksa yalnız ad (2026-12-24: her durumda "takımda
+   * değil" yazıyordu).
+   */
   const memberOptions = useMemo(() => {
     const opts = [{ value: '', label: t('rm.form.respNone') }]
-    for (const m of members.items) {
-      opts.push({ value: String(m.user_id), label: m.active === false ? `${m.name} (${t('rm.resp.inactiveShort')})` : m.name })
-    }
+    for (const m of members.items) opts.push({ value: String(m.user_id), label: m.name || t('rm.resp.unknownName') })
     const cur = form?.responsible_user_id
     if (cur && !opts.some((o) => o.value === String(cur))) {
-      opts.push({ value: String(cur), label: `${detail?.responsible_name || t('rm.resp.unknownName')} (${t('rm.resp.notMember')})` })
+      const stored = String(detail?.responsible_user_id ?? '') === String(cur)
+      const name = (stored && detail?.responsible_name) || t('rm.resp.unknownName')
+      const st = stored ? detail?.responsible_state : null
+      const note = st === 'inactive' ? t('rm.resp.inactiveShort')
+        : st === 'left' || (members.state === 'ok' && st !== 'deleted') ? t('rm.resp.notMember') : null
+      opts.push({ value: String(cur), label: note ? `${name} (${note})` : name })
     }
     return opts
-  }, [members.items, form?.responsible_user_id, detail?.responsible_name, t])
+  }, [members.items, members.state, form?.responsible_user_id, detail?.responsible_user_id, detail?.responsible_name,
+    detail?.responsible_state, t])
+
+  /**
+   * Takım seçenekleri: yazılabilir takımlar. Düzenlenen kaydın KENDİ takımı listede yoksa (sonradan pasife alındı ya da
+   * yazma yetkisi bu listede görünmüyor) "mevcut takım" olarak eklenir — kayıt takımı değiştirmeden kaydedilebilir.
+   */
+  const ownTeamId = editing && baseline?.owner_type === 'TEAM' ? baseline.team_id : ''
+  const ownTeamListed = !ownTeamId || writableTeams.some((x) => String(x.id) === String(ownTeamId))
+  const teamOptions = useMemo(() => {
+    const opts = writableTeams.map((x) => ({ value: String(x.id), label: x.name }))
+    if (!ownTeamListed) {
+      const name = detail?.team_name || teams.find((x) => String(x.id) === String(ownTeamId))?.name || t('rm.form.teamUnnamed')
+      opts.unshift({ value: String(ownTeamId), label: `${name} (${t('rm.form.teamCurrent')})` })
+    }
+    return opts
+  }, [writableTeams, ownTeamListed, ownTeamId, detail?.team_name, teams, t])
 
   // ── Liste seçenekleri (aynı sahiplik) ──────────────────────────────────────────────────────────────────────────────
   const listOptions = useMemo(() => {
@@ -263,10 +296,61 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
     return t(e.key, ...(e.params || []))
   }
 
+  /**
+   * Sonucu bilinmeyen DÜZENLEMEDEN sonra kayıt yeniden okunur (2026-12-24): sürüm aynıysa kaydolmamıştır ("yeniden
+   * kaydedebilirsiniz"); sürüm ilerlemiş ve gönderilen gövde tazede aynıysa kaydolmuştur — bu arada bir şey yazılmadıysa
+   * pencere kapanır, yazıldıysa taze kayıt yeni taban olur ve sonradan yazılanlar üstüne uygulanır (alt görev çift açılmaz);
+   * sürüm ilerlemiş ama gövde tutmuyorsa başkası da yazmıştır → çakışma bandı. Okuma başarısızsa yazılanlar korunur ve bant
+   * "yeniden kaydederseniz çakışma bandı çıkabilir" der. `sentBaseline` / `knownListIds` kaydetme ANINDAKİ taban ve
+   * bilinen listelerdir ("Yeni liste" gerçekten oluştu mu — `savedBodyLanded`; arkadaki liste yenilemesi onları değiştirmez).
+   */
+  async function settleUnsureEdit(sentBody, sentForm, sentBaseline, knownListIds) {
+    const my = ++seq.current
+    // Varsayılan: sonuç çözülemedi (okuma başarısız, ya da başkası da yazmış) → bu kaydetmenin yeni alt görevleri bekler
+    pendingNewRef.current = (Array.isArray(sentBody?.subtasks) ? sentBody.subtasks : []).filter((s) => s?.id == null).map((s) => s.title)
+    let chk
+    try { chk = await api.reminders.get(reminderId) } catch { chk = { success: false, status: 0 } }
+    if (my !== seq.current) return
+    if (!(chk?.success && chk.data && typeof chk.data === 'object')) {
+      const status = Number(chk?.errorInfo?.status ?? chk?.status)
+      setBanner({ tone: 'warning', text: status === 404 ? t('rm.conflict.goneNow') : t('rm.err.unsureSaveKept') })
+      return
+    }
+    const d = chk.data
+    const sentVersion = sentBody?.version
+    if (sentVersion != null && d.version != null && Number(d.version) === Number(sentVersion)) {
+      pendingNewRef.current = null   // kaydolmadı: kimliksiz alt görevler gerçekten yeni
+      setBanner({ tone: 'warning', text: t('rm.err.unsureNotSaved') })
+      return
+    }
+    const fresh = toForm(d, { send_time: sendTime })
+    const landed = savedBodyLanded(sentBody, fresh, { baseline: sentBaseline, listName: d.list_name, knownListIds })
+    if (sentVersion == null || d.version == null || !landed) {
+      setConflict({ by: d.updated_by_name || null })
+      return
+    }
+    pendingNewRef.current = null   // kaydolduğu anlaşıldı: eşleştirme aşağıda bir kez yapılır
+    const mine = formRef.current
+    if (!mine || JSON.stringify(mine) === JSON.stringify(sentForm)) {
+      toast.success(t('rm.toast.saved'))
+      onSaved(d)
+      onClose()
+      return
+    }
+    // Yalnız burada: gönderilen yeni alt görevler kaydolmuştu — sonradan yazılanlar uygulanırken çift açılmaz, tik taşınır
+    const { form: merged } = reapplyEdits(mine, sentForm, fresh, { savedNew: true })
+    setDetail(d)
+    setBaseline(fresh)
+    setForm(merged)
+    setErrors({})
+    setConflict(null)
+    setBanner({ tone: 'info', text: t('rm.err.unsureLanded') })
+  }
+
   async function save() {
     if (!form || saving || readOnly) return
     setBanner(null)
-    const errs = validateForm(form, limits, { teams })
+    const errs = validateForm(form, limits, { teams, baseline: editing ? baseline : null })
     if (dateProblem) errs.due_at = { key: 'rm.err.dateUnreadable' }
     if (Object.keys(errs).length) {
       setErrors(errs)
@@ -274,6 +358,10 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
       return
     }
     let res
+    let sentBody = null
+    const sentForm = form
+    const sentBaseline = baseline
+    const knownListIds = (Array.isArray(data?.lists) ? data.lists : []).map((l) => String(l.id))
     if (editing) {
       const body = diffBody(form, baseline)
       if (!Object.keys(body).length) {
@@ -282,11 +370,19 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
         return
       }
       body.version = detail?.version
+      sentBody = body
       setSaving(true)
       try { res = await api.reminders.update(reminderId, body) } catch { res = { success: false, status: 0, code: 'NETWORK_ERROR' } }
     } else {
       setSaving(true)
       try { res = await api.reminders.create(formToBody(form)) } catch { res = { success: false, status: 0, code: 'NETWORK_ERROR' } }
+    }
+    if (editing && res !== null && !res?.success && isUnsureResult(res) && codeOf(res) !== 'LOCK_CONFLICT') {
+      // Sonuç bilinmiyor: liste arkada yenilenir; kayıt yeniden okunurken "Kaydet" kilitli kalır (çift gönderim yok).
+      // 503 LOCK_CONFLICT sonuçlu bir yanıttır (sunucu işlemi geri aldı) — aşağıda kendi bandıyla işlenir.
+      onSaved(null)
+      try { await settleUnsureEdit(sentBody, sentForm, sentBaseline, knownListIds) } finally { setSaving(false) }
+      return
     }
     setSaving(false)
     if (res === null) return
@@ -307,15 +403,10 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
       setBanner({ tone: 'warning', text: t('rm.err.lockConflict') })
       return
     }
-    // Sonuç bilinmiyor (zaman aşımı / ağ / 502–504) — düzenlemede pencere AÇIK kalır, yazılanlar korunur: değişiklik
-    // kaydolduysa ikinci "Kaydet" eski sürümle gider ve 409 → "Son hâli yükle" yolunu açar (çift yazım olmaz); liste arkada
-    // yenilenir. Yeni kayıtta pencere kapanır, liste yenilenir; ikinci "Kaydet" çift kayıt açamaz.
+    // Sonuç bilinmiyor (zaman aşımı / ağ / 502–504) — düzenleme yukarıda yeniden okunarak sonuçlandı (`settleUnsureEdit`).
+    // Yeni kayıtta pencere kapanır, liste yenilenir; ikinci "Kaydet" çift kayıt açamaz.
     if (isUnsureResult(res)) {
       onSaved(null)
-      if (editing) {
-        setBanner({ tone: 'warning', text: t('rm.err.unsureSaveKept') })
-        return
-      }
       toast.error(t('rm.err.unsureCreate'), { duration: 10000 })
       onClose()
       return
@@ -463,12 +554,12 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
 
               {form.owner_type === 'TEAM' && (
                 <Field label={t('rm.form.team')} required name="team_id" error={errorText('team_id')}
-                  hint={editing ? t('rm.form.teamMoveHint') : undefined}>
+                  hint={!editing ? undefined : ownTeamListed ? t('rm.form.teamMoveHint') : t('rm.form.teamNotListed')}>
                   {({ id, describedBy, invalid }) => (
                     <SearchableSelect id={id} wrapLabels ariaDescribedBy={describedBy} ariaInvalid={invalid}
                       value={form.team_id} placeholder={t('rm.form.teamPick')}
                       onChange={(v) => set({ team_id: String(v || ''), list_id: '', responsible_user_id: '' })}
-                      options={writableTeams.map((x) => ({ value: String(x.id), label: x.name }))} />
+                      options={teamOptions} />
                   )}
                 </Field>
               )}
@@ -591,6 +682,9 @@ export default function ReminderDialog({ open, reminderId = null, initial = null
                       )}
                       {members.state === 'unsupported' && (
                         <p className="text-xs text-muted-foreground" data-slot="rm-f-members-unsupported">{t('rm.form.membersUnsupported')}</p>
+                      )}
+                      {members.state === 'unavailable' && (
+                        <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="rm-f-members-unavailable">{t('rm.form.membersUnavailable')}</p>
                       )}
                     </div>
                   )}

@@ -75,6 +75,17 @@ class MailRetryOrphanSweeperTest {
     }
 
     @Test
+    @DisplayName("hatırlatma: kişisel hatırlatmanın 421 satırı da (QUEUED_RETRY + push notu) sonuç gelmezse yetim süresinde "
+            + "\"sonuç yok\" olur — SMTP günlüğünde süresiz kuyrukta kalmaz (inceleme 2026-12-24)")
+    void personalReminderQueuedRowIsOrphaned() {
+        Instant now = Instant.now();
+        long personal = row(now.minus(Duration.ofMinutes(25)), "QUEUED_RETRY: 421 meşgul · push: queued");
+        MailRetryOrphanSweeper sweeper = new MailRetryOrphanSweeper(mp.jdbc(), email);
+        assertThat(sweeper.sweep(now)).isEqualTo(1);
+        assertThat(status(personal)).isEqualTo(EmailNotificationService.STATUS_RETRY_ORPHANED);
+    }
+
+    @Test
     @DisplayName("çok pod R2a (MP-41): aynı tur, yetim satırlar yazıldıktan SONRA kanal teknik hata raporlarının kuyrukları sonuçlandırılır; hatası turu bozmaz")
     void techErrorQueuesReconciledInSameRound() {
         Instant now = Instant.now();

@@ -292,6 +292,9 @@ public class ReminderService {
         if (r.getListId() != null) lists.findById(r.getListId()).ifPresent(ls::add);
         Ctx ctx = context(List.of(r), ls);
         Map<String, Object> out = row(r, ctx, v, clock.get(), sendTime());
+        // Ek (geriye uyumlu): listenin adı — sonucu bilinmeyen kaydetmeden sonra "Yeni liste: Y" gerçekten Y'ye mi bağlandı
+        // sorusunu istemci bununla yanıtlar (liste satırı zaten okundu; yeni sorgu yok).
+        out.put("list_name", ls.isEmpty() ? null : ls.get(0).getName());
         List<Map<String, Object>> st = new ArrayList<>();
         for (ReminderSubtask s : subtasks.forReminder(r.getId())) {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -578,7 +581,21 @@ public class ReminderService {
         // Kilit sırası (sınıf sonundaki "Kilit sırası"): erişim düz okumayla → liste satırı → hatırlatma satırı → alt satırlar
         // (görsel sahip anahtarı, alt görevler). Hatırlatma satırı görseller yeniden anahtarlanmadan ÖNCE kilitlenir:
         // eşzamanlı görsel yüklemesi ya önce biter (yeni görseli de taşınır) ya takım değişimini görüp 409 alır.
-        probe(v, id);
+        Owner probed = probe(v, id);
+        // Başka takıma taşıma: önce iki takımın satırı (kimlik sırasıyla) — hedef takımın görsel bayt sınırı, aynı takıma
+        // eşzamanlı görsel yükleme / başka taşıma ile birlikte aşılamaz (sahip satırı kilidi, bkz. uploadImage).
+        if (!probed.personal() && body.containsKey("team_id")) {
+            Long to = id(body.get("team_id"));
+            if (to != null && !to.equals(probed.teamId())) {
+                // Hedef takım ve taşıma yetkisi kilitten ÖNCE kilitsiz okumayla denetlenir: yetkisiz biri (ya da var olmayan
+                // takım kimliği) hiçbir takımın satırını FOR UPDATE ile tutamaz. Kilit altında apply() yeniden denetler.
+                if (!teamExists(to)) throw ReminderRules.field("team_id", "Takım seçin", "Choose a team");
+                if (!v.writesTeam(to)) throw new SecurityException(Msg.t("Bu takıma hatırlatma taşıma yetkiniz yok.",
+                        "You can't move reminders to this team."));
+                if (probed.teamId() == null) lockIds("SELECT id FROM teams WHERE id = ? FOR UPDATE", to);
+                else lockIds("SELECT id FROM teams WHERE id IN (?, ?) ORDER BY id FOR UPDATE", probed.teamId(), to);
+            }
+        }
         Long listTo = body.get("new_list") instanceof Map<?, ?> ? null : id(body.get("list_id"));
         ReminderList preLocked = listTo == null ? null : lockListForAssign(v, listTo);
         Reminder r = lockProbed(v, id);
@@ -624,6 +641,16 @@ public class ReminderService {
                 if (reminders.countForTeam(to) >= ReminderRules.MAX_PER_TEAM) {
                     throw new CodedConflictException("REMINDER_LIMIT", Msg.t("Hedef takımın hatırlatma sınırı dolu.",
                             "The target team's reminder limit is full."));
+                }
+                // Görseller hedef takımın bayt sınırına sayılır (güncelleme iki takımın satırını önce kilitledi).
+                long carried = r.getId() == null ? 0 : images.bytesForReminder(r.getId());
+                if (carried > 0 && images.bytesOf("T:" + to) + carried > ReminderRules.MAX_TEAM_IMAGE_BYTES) {
+                    long mb = ReminderRules.MAX_TEAM_IMAGE_BYTES / (1024 * 1024);
+                    throw new CodedConflictException("REMINDER_MOVE_IMAGE_LIMIT", Msg.t("Hedef takımın görsel alanı yetmiyor (en çok "
+                            + mb + " MB): bu hatırlatmanın görselleri sığmaz. Hedef takımın eski hatırlatmalarındaki gereksiz görselleri "
+                            + "ya da bu hatırlatmadan bazı görselleri silip yeniden deneyin.", "The target team's image space isn't "
+                            + "enough (at most " + mb + " MB) for this reminder's images. Delete images you don't need from the target "
+                            + "team's older reminders or from this reminder and try again."));
                 }
                 r.setTeamId(to);
                 r.setListId(null);
@@ -1385,12 +1412,21 @@ public class ReminderService {
                 if (!isMember(uid, to)) responsibleCleared += reminders.clearResponsibleIn(part, uid);
             }
         }
-        Set<String> taken = new HashSet<>();
-        for (ReminderList l : lists.listsOfTeam(to)) taken.add(l.getName().toLowerCase(Locale.ROOT));
-        for (ReminderList l : lists.listsOfTeam(from)) {
-            if (taken.contains(l.getName().toLowerCase(Locale.ROOT))) {
-                String n = l.getName() + " (" + from + ")";
-                l.setName(n.length() > ReminderRules.MAX_LIST_NAME ? n.substring(0, ReminderRules.MAX_LIST_NAME) : n);
+        // Hedefte aynı adlı liste varsa taşınan liste yeniden adlandırılır — yeni ad da TEKİL olmalı (hedefin adları, taşınan
+        // ve adı değişmeyen listeler, bu döngüde verilen adlar); sütun sınırında kesilen ad bile çakışmaz.
+        Set<String> targetNames = new HashSet<>();
+        for (ReminderList l : lists.listsOfTeam(to)) targetNames.add(l.getName().toLowerCase(Locale.ROOT));
+        List<ReminderList> moving = lists.listsOfTeam(from);
+        Set<String> taken = new HashSet<>(targetNames);
+        for (ReminderList l : moving) {
+            String lc = l.getName().toLowerCase(Locale.ROOT);
+            if (!targetNames.contains(lc)) taken.add(lc);
+        }
+        for (ReminderList l : moving) {
+            if (targetNames.contains(l.getName().toLowerCase(Locale.ROOT))) {
+                String n = renamedListName(l.getName(), from, taken);
+                taken.add(n.toLowerCase(Locale.ROOT));
+                l.setName(n);
                 lists.save(l);
             }
         }
@@ -1400,6 +1436,29 @@ public class ReminderService {
         m.put("lists", listsMoved);
         m.put("responsible_cleared", responsibleCleared);
         return m;
+    }
+
+    /**
+     * Taşınan listenin tekil yeni adı: {@code "<ad> (<eski takım>)"}, doluysa {@code "<ad> (<eski takım>-2)"}, … —
+     * {@value ReminderRules#MAX_LIST_NAME} karakteri aşmaz (önce ad kesilir, ek korunur; vekil çift bölünmez). Deneme sınırlı.
+     */
+    static String renamedListName(String name, Long from, Set<String> taken) {
+        String base = name == null ? "" : name.trim();
+        String candidate = null;
+        int max = ReminderRules.MAX_LISTS * 4 + 4;
+        for (int n = 1; n <= max; n++) {
+            String suffix = n == 1 ? " (" + from + ")" : " (" + from + "-" + n + ")";
+            int room = Math.max(0, ReminderRules.MAX_LIST_NAME - suffix.length());
+            String b = base;
+            if (b.length() > room) {
+                int cut = room;
+                if (cut > 0 && Character.isHighSurrogate(b.charAt(cut - 1))) cut--;
+                b = b.substring(0, cut).stripTrailing();
+            }
+            candidate = b + suffix;
+            if (!taken.contains(candidate.toLowerCase(Locale.ROOT))) return candidate;
+        }
+        return candidate;
     }
 
     @Autowired(required = false)

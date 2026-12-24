@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   completionSeen, diffBody, dueFields, fieldIsoFor, fieldIsoOf, fieldParts, formToBody, isoMs, istanbulWallNow, localMs,
-  reapplyEdits, staleFilterPatch, stateOf, toForm,
+  reapplyEdits, savedBodyLanded, staleFilterPatch, stateOf, toForm,
 } from '../components/reminders/reminderModel.js'
 import { buildRemindersIcs, repeatRule } from '../components/reminders/reminderIcs.js'
 import { TR } from '../i18n/tr.js'
@@ -234,5 +234,76 @@ describe('.ics tekrar kuralı: ay sonu ve 29 Şubat (sunucu son güne çeker)', 
     const { ics } = buildRemindersIcs([r({ id: 3, due_date: '2026-12-20', due_time: '14:00' })], t, new Date('2026-12-11T07:30:00Z'))
     expect(ics).toContain('DTSTART:20261220T110000Z')
     expect(ics).not.toContain('VTIMEZONE')
+  })
+})
+
+describe('sonucu bilinmeyen düzenleme sonrası (2026-12-24)', () => {
+  it('reapplyEdits (savedNew): kaydolmuş yeni alt görev (tazede kimlikli, tabanda yok) yeniden EKLENMEZ; aynı başlıktan iki tane ikisi de eşleşir', () => {
+    const was = toForm(r({ version: 5, subtasks: [{ id: 11, title: 'a', done: false }] }))
+    const mine = { ...was, subtasks: [was.subtasks[0], { key: 'n1', title: 'Teklif al', done: false },
+      { key: 'n2', title: 'Teklif al', done: false }, { key: 'n3', title: 'Yeni iş', done: false }] }
+    const fresh = toForm(r({ version: 6, subtasks: [{ id: 11, title: 'a', done: false },
+      { id: 21, title: 'Teklif al', done: false }, { id: 22, title: 'Teklif al', done: false }] }))
+    const { form } = reapplyEdits(mine, was, fresh, { savedNew: true })
+    expect(form.subtasks.map((s) => [s.id ?? 'yeni', s.title])).toEqual([[11, 'a'], [21, 'Teklif al'], [22, 'Teklif al'], ['yeni', 'Yeni iş']])
+  })
+  it('reapplyEdits (savedNew): eşleşen taze satıra kullanıcının tiki taşınır, taze done0 kalır (fark gönderilir)', () => {
+    const was = toForm(r({ version: 5, subtasks: [] }))
+    // Kaydetme anında tiksiz gönderildi, yanıt kayboldu; kullanıcı bu arada tikledi
+    const mine = { ...was, subtasks: [{ key: 'n1', title: 'Teklif al', done: true }] }
+    const fresh = toForm(r({ version: 6, subtasks: [{ id: 21, title: 'Teklif al', done: false }] }))
+    const { form, changed } = reapplyEdits(mine, was, fresh, { savedNew: true })
+    expect(form.subtasks).toHaveLength(1)
+    expect(form.subtasks[0]).toMatchObject({ id: 21, title: 'Teklif al', done: true, done0: false })
+    expect(changed).toContain('subtasks')
+    expect(formToBody(form).subtasks).toEqual([{ id: 21, title: 'Teklif al', done: true }])
+  })
+  it('reapplyEdits (olağan 409): başkasının aynı başlıkla eklediği alt görev kullanıcınınkini ve tikini YUTMAZ', () => {
+    const was = toForm(r({ version: 5, subtasks: [] }))
+    const mine = { ...was, subtasks: [{ key: 'n1', title: 'Teklif al', done: true }] }
+    const fresh = toForm(r({ version: 6, subtasks: [{ id: 31, title: 'Teklif al', done: false }] }))   // başkası ekledi
+    const { form, changed } = reapplyEdits(mine, was, fresh)
+    expect(form.subtasks.map((s) => [s.id ?? 'yeni', s.title, s.done])).toEqual([[31, 'Teklif al', false], ['yeni', 'Teklif al', true]])
+    expect(changed).toContain('subtasks')
+  })
+  it('reapplyEdits: TABANDA zaten olan aynı başlıklı alt görev eşleşme sayılmaz (kullanıcının ikinci kopyası korunur)', () => {
+    const was = toForm(r({ version: 5, subtasks: [{ id: 11, title: 'Teklif al', done: false }] }))
+    const mine = { ...was, subtasks: [was.subtasks[0], { key: 'n1', title: 'Teklif al', done: false }] }
+    const fresh = toForm(r({ version: 6, notes: 'başkası', subtasks: [{ id: 11, title: 'Teklif al', done: false }] }))
+    expect(reapplyEdits(mine, was, fresh).form.subtasks).toHaveLength(2)
+    expect(reapplyEdits(mine, was, fresh, { savedNew: true }).form.subtasks).toHaveLength(2)
+  })
+  it('savedBodyLanded: gönderilen her alan tazede aynıysa true; tek fark false', () => {
+    const fresh = toForm(r({ version: 6, title: 'SSL yenile', notes: 'n', lead_days: [7, 30], responsible_user_id: 'u-1',
+      subtasks: [{ id: 21, title: 'Teklif al', done: true }] }))
+    expect(savedBodyLanded({ title: 'SSL yenile', version: 5 }, fresh)).toBe(true)
+    expect(savedBodyLanded({ title: 'Başka', version: 5 }, fresh)).toBe(false)
+    expect(savedBodyLanded({ lead_days: [30, 7], version: 5 }, fresh)).toBe(true)      // sıra önemsiz
+    expect(savedBodyLanded({ responsible_user_id: 'u-1', version: 5 }, fresh)).toBe(true)
+    expect(savedBodyLanded({ subtasks: [{ title: 'Teklif al', done: true }], version: 5 }, fresh)).toBe(true)
+    expect(savedBodyLanded({ subtasks: [{ title: 'Teklif al', done: false }], version: 5 }, fresh)).toBe(false)
+    expect(savedBodyLanded({ subtasks: [{ id: 21, title: 'Teklif al' }], version: 5 }, fresh)).toBe(true)   // tik gönderilmedi
+    expect(savedBodyLanded({ subtasks: [], version: 5 }, fresh)).toBe(false)
+    expect(savedBodyLanded(null, fresh)).toBe(false)
+  })
+  it('savedBodyLanded (new_list): taze liste tabandakinden FARKLI, önceden bilinmeyen ve adı aynı olmalı (Türkçe katlama)', () => {
+    const sent = { new_list: { name: 'İnşaat İşleri', color: 'blue' }, version: 5 }
+    const inX = toForm(r({ version: 5, list_id: 7 }))        // kayıt zaten X listesindeydi
+    const noList = toForm(r({ version: 5, list_id: null }))  // kayıt listesizdi
+    const fresh = (id) => toForm(r({ version: 6, list_id: id }))
+    // X'teyken "Yeni liste: Y" gönderildi, yanıt kayboldu; tazede hâlâ X (başkası başka alanı değiştirdi) → kaydolmadı
+    expect(savedBodyLanded(sent, fresh(7), { baseline: inX, listName: 'Sözleşmeler', knownListIds: ['7'] })).toBe(false)
+    // Tazede yeni liste Y, adı aynı (büyük / küçük harf, İ / i, boşluk farkı) → kaydoldu
+    expect(savedBodyLanded(sent, fresh(9), { baseline: inX, listName: '  inşaat   işleri ', knownListIds: ['7'] })).toBe(true)
+    expect(savedBodyLanded(sent, fresh(9), { baseline: noList, listName: 'İNŞAAT İŞLERİ', knownListIds: [] })).toBe(true)
+    // Listesizdi; bu arada başkası kaydı başka bir listeye (Z) koydu → adı tutmuyor → çakışma yolu
+    expect(savedBodyLanded(sent, fresh(12), { baseline: noList, listName: 'Z listesi', knownListIds: ['12'] })).toBe(false)
+    // Adı tutsa da kaydetmeden ÖNCE bilinen bir liste → bu kaydetmenin oluşturduğu liste değil
+    expect(savedBodyLanded(sent, fresh(12), { baseline: noList, listName: 'İnşaat işleri', knownListIds: ['12'] })).toBe(false)
+    // Bilinmeyen: eski sunucu `list_name` göndermez, taban yok, taze listesiz → false (çakışma yolu)
+    expect(savedBodyLanded(sent, fresh(9), { baseline: inX, knownListIds: [] })).toBe(false)
+    expect(savedBodyLanded(sent, fresh(9), { listName: 'İnşaat İşleri' })).toBe(false)
+    expect(savedBodyLanded(sent, fresh(null), { baseline: inX, listName: 'İnşaat İşleri' })).toBe(false)
+    expect(savedBodyLanded(sent, fresh(9))).toBe(false)
   })
 })
