@@ -113,6 +113,8 @@ describe('TlsVersionsStrip', () => {
     expect(d).toHaveTextContent('TLS_AES_128_GCM_SHA256')
     expect(d.querySelector('[data-slot="tls-versions-probed"]')).toHaveTextContent('@2026-12-23T08:00:00')
     expect(d).toHaveTextContent('direct')
+    // tablo şeridinde renk açıklaması (lejant) var — kart rozetinde yok
+    expect(d.querySelector('[data-slot="tls-versions-legend"]')).not.toBeNull()
     fireEvent.click(d)
     expect(onParent).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: /Open in the certificate window/ }))

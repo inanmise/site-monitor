@@ -224,6 +224,47 @@ export function summaryText(t, view) {
   return key === 'tlsv.summary.conflict' ? t(key, versionList(view.conflicts)) : t(key)
 }
 
+/**
+ * Açık sürümlerin aralık metni: ardışık sürümler "1.2–1.3", tek sürüm "1.3", kopuk olanlar "1.0, 1.2–1.3"; açık sürüm
+ * yoksa "".
+ */
+export function onRangeText(versions) {
+  const idx = (versions || [])
+    .filter((x) => x.state === ON)
+    .map((x) => TLS_VERSIONS.indexOf(x.version))
+    .filter((i) => i >= 0)
+    .sort((a, b) => a - b)
+  const runs = []
+  for (const i of idx) {
+    const last = runs[runs.length - 1]
+    if (last && i === last[1] + 1) last[1] = i
+    else if (!last || i !== last[1]) runs.push([i, i])
+  }
+  return runs.map(([a, b]) => (a === b ? TLS_VERSIONS[a] : `${TLS_VERSIONS[a]}–${TLS_VERSIONS[b]}`)).join(', ')
+}
+
+/**
+ * Kart rozetinin özeti (2026-12-24, kullanıcı: "kartta TLS şeridini küçültelim, TLS'e tıklayınca ayrıntı açılsın").
+ *
+ * <p>`text`: açık sürümlerin aralığı ("1.2–1.3"); hiç açık sürüm yok ama bazıları bilinmiyor → "?", hepsi kapalı →
+ * "—"; ölçülmemiş / okunamayan kip → "?". `mark`: profil ile son bağlantı çelişiyor → "!", bazı sürümler bilinmiyor →
+ * "?" (metin zaten "?" değilse). `tone`: eski sürüm açık ya da çelişki → `warn`; yalnız özet "iyi" iken (eski kapalı,
+ * 1.3 açık, hiçbir sürüm bilinmez değil) → `good`; ölçülmemiş → `unknown`; geri kalanı (1.3 kapalı, kısmi ölçüm) →
+ * `neutral`. Bilinmeyen ASLA `good` olmaz.
+ */
+export function badgeView(view) {
+  if (!view) return null
+  if (view.mode !== 'measured') return { text: '?', mark: null, tone: 'unknown' }
+  const range = onRangeText(view.versions)
+  const anyUnknown = view.versions.some((x) => x.state === UNKNOWN)
+  const text = range || (anyUnknown ? '?' : '—')
+  const mark = view.conflicts.length ? '!' : (anyUnknown && text !== '?' ? '?' : null)
+  let tone = 'neutral'
+  if (view.legacyOn || view.conflicts.length) tone = 'warn'
+  else if (summaryKey(view) === 'tlsv.summary.good') tone = 'good'
+  return { text, mark, tone }
+}
+
 /** "TLS 1.2" / "TLS 1.2, TLS 1.3" */
 function versionList(list) {
   return (list || []).map((v) => `TLS ${v}`).join(', ')
