@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-24T21:49:28Z",
+  "generatedAt": "2026-12-24T22:23:06Z",
   "repo": "inanmise/site-monitor",
-  "count": 944,
+  "count": 945,
   "releases": [
+    {
+      "version": "20.274.0",
+      "tag": "v20.274.0",
+      "releasedAt": "2026-12-24T22:22:56Z",
+      "commit": "82a903605215378448426ccd0b539c382022fedd",
+      "prevVersion": "20.273.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "panom",
+          "breaking": false,
+          "sha": "0f896b31",
+          "subject": "yeni kutular inceleme düzeltmeleri — hafif haftalık yol, gürültü önbelleği, bilinmeyen asla yeşil"
+        },
+        {
+          "type": "feat",
+          "scope": "panom",
+          "breaking": false,
+          "sha": "1d76e305",
+          "subject": "yeni kutular — not, hızlı bağlantılar ve altı veri kutusu"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.273.0",
       "tag": "v20.273.0",
