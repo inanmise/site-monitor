@@ -1,9 +1,100 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-24T07:13:20Z",
+  "generatedAt": "2026-12-24T08:12:56Z",
   "repo": "inanmise/site-monitor",
-  "count": 933,
+  "count": 934,
   "releases": [
+    {
+      "version": "20.266.1",
+      "tag": "v20.266.1",
+      "releasedAt": "2026-12-24T08:12:46Z",
+      "commit": "8b4e74890962373302536b057b8cc2fa946ae01c",
+      "prevVersion": "20.266.0",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 8,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 2
+      },
+      "changes": [
+        {
+          "type": "test",
+          "scope": "sistem-sağlığı",
+          "breaking": false,
+          "sha": "8b4e7489",
+          "subject": "tembel SMTP görünümü testinde bekleme payı yük altında yeterli"
+        },
+        {
+          "type": "test",
+          "scope": null,
+          "breaking": false,
+          "sha": "f577c8e6",
+          "subject": "eksik kapı testleri eklendi, zayıf testler güçlendirildi"
+        },
+        {
+          "type": "fix",
+          "scope": "sistem-sağlığı",
+          "breaking": false,
+          "sha": "a8557911",
+          "subject": "yarış, yetki, bilinmeyen-yeşil ve günlük ekranı hataları"
+        },
+        {
+          "type": "fix",
+          "scope": "sistem-sağlığı",
+          "breaking": false,
+          "sha": "d20e5d3c",
+          "subject": "kaldırılan SMTP günlüğü ucunun ölü istemci işlevi silindi"
+        },
+        {
+          "type": "fix",
+          "scope": "sistem-sağlığı",
+          "breaking": false,
+          "sha": "f630f8fc",
+          "subject": "VT düşükken sağlık yanıtı, ham hata metni, kullanıcı etkinliği sorguları ve küçük düzeltmeler"
+        },
+        {
+          "type": "fix",
+          "scope": "güvenlik",
+          "breaking": false,
+          "sha": "e75edcd9",
+          "subject": "herkese açık /check yan istekleri, CRL önbellek bayt sınırı, etkin erişim kapısı"
+        },
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "67494d43",
+          "subject": "UI durum yarışları — eski sonuç, belirsiz yazım, sessiz yenileme ve yazma maliyeti"
+        },
+        {
+          "type": "fix",
+          "scope": "bildirim",
+          "breaking": false,
+          "sha": "b1f0b24d",
+          "subject": "son inceleme bulguları — yarım kalan bildirimler, adres birleştirme, hatırlatma metni, durum sayfası yüzdesi, PQC haftalık kapsamı, /me maliyeti"
+        },
+        {
+          "type": "fix",
+          "scope": "mweb",
+          "breaking": false,
+          "sha": "e13be6f4",
+          "subject": "süzgeç çipi yorumu yeni sarma kuralına göre güncellendi"
+        },
+        {
+          "type": "fix",
+          "scope": "mweb",
+          "breaking": false,
+          "sha": "5c71a770",
+          "subject": "dokunmatik hedefler 40 px, adlar ve süzgeç çipleri kesilmez, /check başlığı telefonda sığar"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.266.0",
       "tag": "v20.266.0",
