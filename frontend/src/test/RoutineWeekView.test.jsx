@@ -482,6 +482,31 @@ describe('WeekView — haftalık / aylık maddeler', () => {
     await waitFor(() => expect(taskRow(KEY.weekly).dataset.state).toBe('PENDING'))
   })
 
+  it('belirsiz yazımdan sonraki yeniden okuma, okuma çıktıktan sonra yerleşen başka bir işareti geri almaz', async () => {
+    renderWeek()
+    await loaded()
+    expect(taskRow(KEY.monthly).dataset.state).toBe('DONE')
+    // Haftalık işaret belirsiz (504) → hafta sessizce yeniden okunur; okuma yazımdan ÖNCEKİ durumu taşır
+    const reload = deferred()
+    or().week.mockImplementationOnce(() => reload.promise)
+    or().setItemState.mockImplementationOnce(() => Promise.resolve(fail(504, 'GATEWAY_TIMEOUT')))
+    fireEvent.click(check(KEY.weekly))
+    await waitFor(() => expect(or().week).toHaveBeenCalledTimes(2))
+    // Okuma sürerken aylık madde işaretlenir ve sunucu onaylar (PENDING)
+    or().setItemState.mockImplementationOnce(() => Promise.resolve(ok({
+      item: serverItem('t-certs', { state: 'PENDING', state_by_name: null, state_by_me: false, state_at: null }, buildWeekResponse()),
+      changed: true,
+    })))
+    fireEvent.click(check(KEY.monthly))
+    await waitFor(() => expect(taskRow(KEY.monthly).dataset.state).toBe('PENDING'))
+    await waitFor(() => expect(refreshRoutineBadge).toHaveBeenCalled())
+    // Eski okuma şimdi döner (aylık madde DONE): onaylı PENDING ezilmez
+    await act(async () => { reload.resolve(ok(buildWeekResponse())) })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(taskRow(KEY.monthly).dataset.state).toBe('PENDING')
+    expect(taskRow(KEY.weekly).dataset.state).toBe('PENDING')
+  })
+
   it('dönem görevi yoksa bilgi satırı (boş bölümler de "yok" sayılır)', async () => {
     const empty = buildWeekResponse()
     empty.groups = empty.groups.map((g) => ({ ...g, sections: g.sections.map((s) => ({ ...s, items: [] })) }))

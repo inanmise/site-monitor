@@ -20,7 +20,7 @@ import { useElementWidth } from '../../hooks/useElementWidth.js'
 import { useLatestCallback } from '../../hooks/useLatestCallback.js'
 import AlertBanner from '../ui/AlertBanner.jsx'
 import {
-  EDIT_WINDOW_DAYS, addDays, codeOf, findItem, handoverWritable, hmOf, isoWeekday, istanbulDayOfStamp, keyOf, keyboardOrder, replaceItem,
+  EDIT_WINDOW_DAYS, addDays, codeOf, findItem, handoverWritable, hmOf, isoWeekday, istanbulDayOfStamp, keyOf, keyboardOrder, mergePolled, replaceItem,
   sectionKey, shortDate, stepKey, thrownResult,
 } from './routineModel.js'
 import { DayStatusBadge, PersonName, serverText } from './routineUi.jsx'
@@ -83,21 +83,30 @@ export default function WeekView({ teamId, week = null, onWeekChange, onOpenDay,
     })
   }, [])
 
+  const actionsRef = useRef(null)
   const load = useCallback(async ({ silent = false } = {}) => {
     const my = ++seq.current
     abort.current?.abort()
     const ac = new AbortController()
     abort.current = ac
     if (!silent) { setState('loading'); setErr(null) }
+    // Bu okuma çıktıktan SONRA yazımı biten maddeler yanıtla ezilmez (yanıt yazımdan önceki durumu taşır) — gün görünümünün kuralı
+    const settleAt = actionsRef.current?.settleMark?.() ?? 0
     let res
     try { res = await api.oncallRoutines.week(teamId, week || undefined, { signal: ac.signal }) } catch (e) {
       res = thrownResult(e)
     }
     if (my !== seq.current || res === null) return null
     if (res?.success && res.data) {
+      const next = res.data
       // Bugünün satırı varsa o; yoksa yanıt zarfının anı (İstanbul günü); ikisi de yoksa bilinmiyor (kısıt konmaz, sunucu karar verir)
-      setServerToday((res.data.days || []).find((d) => d?.today)?.date || istanbulDayOfStamp(res.timestamp) || null)
-      setData(res.data); setState('ok'); return res.data
+      setServerToday((next.days || []).find((d) => d?.today)?.date || istanbulDayOfStamp(res.timestamp) || null)
+      // Sessiz okuma (emin olunamayan yazımdan sonraki yeniden okuma dahil) haftanın tamamını değiştirmez: uçuştaki ya da bu
+      // okumadan sonra yerleşen maddeler korunur, değişmeyen madde nesneleri aynı kalır
+      setData((prev) => (silent && prev && prev.week?.key === next.week?.key
+        ? mergePolled(prev, next, actionsRef.current?.inFlightKeys?.() || new Set(), actionsRef.current?.settledSince?.(settleAt) || null)
+        : next))
+      setState('ok'); return next
     }
     if (!silent || !dataRef.current) { setState('error'); setErr(res) }
     return null
@@ -128,6 +137,7 @@ export default function WeekView({ teamId, week = null, onWeekChange, onOpenDay,
     teamId, contextDate: fallbackDate, sheetRef: dataRef, setSheet: setData, me: meName,
     reload: () => load({ silent: true }), onChanged: () => refreshRoutineBadge(), contextDateOf: dateOf,
   })
+  actionsRef.current = actions
 
   const onToggle = useLatestCallback((item, st) => { if (canWork && dateOf(item)) actions.setState(item, st) })
   const onSkip = useLatestCallback((item, reason) => { if (canWork && dateOf(item)) actions.setState(item, 'SKIPPED', { skipReason: reason }) })

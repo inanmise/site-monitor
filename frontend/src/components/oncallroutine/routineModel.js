@@ -331,17 +331,18 @@ function itemVersion(it) {
  *  - yoklama isteği çıktıktan SONRA yazımı tamamlananlar (`settledKeys` — yanıt yazımdan önceki durumu taşır),
  *  - sunucunun onayladığı eski hâli yoklamadakinden DAHA YENİ sürümde olanlar (iyimser olmayan, aynı `item_id`; sürüm
  *    geri gitmez).
- * Değişmeyen maddeler ESKİ nesne referansını korur (memo).
+ * Değişmeyen maddeler, bölümler ve bantlar ESKİ nesne referansını korur (memo).
  */
 export function mergePolled(prev, next, inFlightKeys = new Set(), settledKeys = null) {
   if (!next) return prev
   if (!prev || prev.team_id !== next.team_id || prev.date !== next.date) return next
   const prevByKey = new Map(allItems(prev).map((it) => [keyOf(it), it]))
-  const groups = (next.groups || []).map((g) => ({
-    ...g,
-    sections: (g.sections || []).map((s) => ({
-      ...s,
-      items: (s.items || []).map((it) => {
+  const prevGroups = new Map((prev.groups || []).map((g) => [`${g.kind}|${g.period_key}`, g]))
+  const groups = (next.groups || []).map((g) => {
+    const oldGroup = prevGroups.get(`${g.kind}|${g.period_key}`)
+    const oldSections = new Map((oldGroup?.sections || []).map((s) => [s.id, s]))
+    const sections = (g.sections || []).map((s) => {
+      const items = (s.items || []).map((it) => {
         const k = keyOf(it)
         const old = prevByKey.get(k)
         if (old && inFlightKeys.has(k)) return old
@@ -350,10 +351,37 @@ export function mergePolled(prev, next, inFlightKeys = new Set(), settledKeys = 
         if (old && !old.optimistic && old.item_id != null && old.item_id === it.item_id
           && itemVersion(old) > itemVersion(it)) return old
         return old && sameItem(old, it) ? old : it
-      }),
-    })),
-  }))
+      })
+      // Maddeleri ve kendi alanları değişmeyen bölüm ESKİ nesneyi korur (her yoklamada yeni nesne memo'yu boşa çıkarıyordu)
+      const oldSection = oldSections.get(s.id)
+      if (oldSection && sameRefs(oldSection.items, items) && sameShallow(oldSection, s, 'items')) return oldSection
+      return { ...s, items }
+    })
+    if (oldGroup && sameRefs(oldGroup.sections, sections) && sameShallow(oldGroup, g, 'sections')) return oldGroup
+    return { ...g, sections }
+  })
   return { ...next, groups }
+}
+
+/** İki dizi aynı uzunlukta ve aynı sırada aynı nesneleri mi taşıyor. */
+function sameRefs(a, b) {
+  if (!Array.isArray(a) || a.length !== b.length) return false
+  for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+/** İki nesne alt dizi alanı (`skip`) dışında aynı mı — sığ karşılaştırma, iç içe değerler JSON ile. */
+function sameShallow(a, b, skip) {
+  const ka = Object.keys(a).filter((k) => k !== skip)
+  if (ka.length !== Object.keys(b).filter((k) => k !== skip).length) return false
+  for (const k of ka) {
+    const x = a[k]
+    const y = b[k]
+    if (x === y) continue
+    if (x == null || y == null || typeof x !== 'object' || typeof y !== 'object') return false
+    if (JSON.stringify(x) !== JSON.stringify(y)) return false
+  }
+  return true
 }
 
 /**
