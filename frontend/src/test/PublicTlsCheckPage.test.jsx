@@ -112,6 +112,31 @@ describe('PublicTlsCheckPage', () => {
     expect(window.location.search).toBe('?host=example.com&proxy=1')
   })
 
+  // 2026-12-24 mweb: dar telefonda başlık taşmaz — ad kırpılmaz (sarar), satır sarar,
+  // dil düğmesi yalnız simge (sr-only metin), giriş düğmesi kısa etikete geçer.
+  it('başlık telefonda sığar: ad sarar, dil yalnız simge, girişin kısa etiketi var', async () => {
+    const { container } = render(<BrandingProvider><PublicTlsCheckPage /></BrandingProvider>)
+    const header = container.querySelector('[data-slot="pcheck-header"]')
+    expect(header.className).toContain('flex-wrap')
+    const name = container.querySelector('[data-slot="pcheck-app-name"]')
+    expect(name.className).not.toContain('truncate')
+    expect(name.className).toContain('[overflow-wrap:anywhere]')
+    const langBtn = container.querySelector('[data-slot="pcheck-lang"]')
+    expect(langBtn.querySelector('.max-sm\\:sr-only')).not.toBeNull()
+    expect(langBtn.className).toContain('max-sm:w-10')
+    const login = container.querySelector('[data-slot="pcheck-login"]')
+    expect(login.hasAttribute('aria-label')).toBe(false)
+    // Uzun adla geniş etiket de sarar (640–767 px'te taşmaz)
+    expect(login.className).toContain('whitespace-normal')
+    expect(login.className).toContain('min-h-10')
+    const long = login.querySelector('.max-sm\\:hidden')
+    const short = login.querySelector('.sm\\:hidden')
+    expect(long).not.toBeNull()
+    expect(short).not.toBeNull()
+    expect(short.textContent).toBe('Sign in')
+    expect(long.textContent.length).toBeGreaterThan(short.textContent.length)
+  })
+
   it('açılışta ?host= varsa kendiliğinden denetler', async () => {
     window.history.replaceState({}, '', '/check?host=example.com')
     const { container } = render(<BrandingProvider><PublicTlsCheckPage /></BrandingProvider>)

@@ -64,7 +64,7 @@ function ColumnFilter({ label, name, value, options, onChange }) {
       <DropdownMenuTrigger asChild>
         <Button type="button" variant="ghost" size="icon-xs" data-slot="column-filter" data-column={name} data-active={on || undefined}
           aria-label={t('alh.colFilter', label)} onClick={(e) => e.stopPropagation()}
-          className={cn('size-7', on ? 'text-primary' : 'text-muted-foreground opacity-60 hover:opacity-100')}>
+          className={cn('size-7 pointer-coarse:size-10', on ? 'text-primary' : 'text-muted-foreground opacity-60 hover:opacity-100')}>
           <Filter aria-hidden="true" className="size-3.5" />
         </Button>
       </DropdownMenuTrigger>
@@ -101,7 +101,7 @@ function ColumnHead({ label, sortKey, sort, onSort, filter, className }) {
         {sortable ? (
           <Button type="button" variant="ghost" size="sm" data-slot="sort-button" data-active={active || undefined}
             aria-label={t('alh.sort.by', label)} onClick={() => onSort(sortKey)}
-            className={cn('-ml-2 h-8 gap-1 px-2 text-[length:inherit] font-semibold tracking-wide uppercase',
+            className={cn('-ml-2 h-8 gap-1 px-2 text-[length:inherit] font-semibold tracking-wide uppercase pointer-coarse:h-10',
               active ? 'text-foreground' : 'text-muted-foreground')}>
             {label}<Icon aria-hidden="true" className={cn('size-3.5', !active && 'opacity-50')} />
           </Button>
@@ -200,7 +200,7 @@ export function OpenAlertCard({
       <Button type="button" variant="ghost" data-alert-open="" onClick={() => onOpen(a)}
         aria-label={t('alh.openAlert', name)} title={t('alh.openDetail')} className={cn(STRETCHED, 'mt-2')}>
         <AlertTypeIcon type={a.alert_type} className="mt-px" />
-        <span className="line-clamp-2 min-w-0 pt-0.5 [overflow-wrap:anywhere]">{a.domain}</span>
+        <span data-slot="alert-target" className="min-w-0 pt-0.5 [overflow-wrap:anywhere]">{a.domain}</span>
       </Button>
       <AlertMonitorName alert={a} className="mt-0.5 px-3 sm:px-4" />
 
@@ -383,7 +383,7 @@ export function AlertRowsList({
                       <Button type="button" variant="ghost" data-alert-open="" onClick={() => onOpen(a)}
                         aria-label={t('alh.openAlert', name)} title={t('alh.openDetail')} className={cn(STRETCHED, 'mt-1.5 px-3 sm:px-3')}>
                         <AlertTypeIcon type={a.alert_type} className="mt-px" />
-                        <span className="line-clamp-2 min-w-0 pt-0.5 [overflow-wrap:anywhere]">{a.domain}</span>
+                        <span data-slot="alert-target" className="min-w-0 pt-0.5 [overflow-wrap:anywhere]">{a.domain}</span>
                       </Button>
                       <AlertMonitorName alert={a} className="mt-0.5 px-3" />
                       <div data-slot="alert-card-types" className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 text-xs">
@@ -459,7 +459,7 @@ export function AlertRowsList({
                       <div className="min-w-0">
                         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                           <AlertMonitorTypeBadge alert={a} />
-                          <span className="line-clamp-2 font-semibold [overflow-wrap:anywhere]" title={a.domain}>{a.domain}</span>
+                          <span data-slot="alert-target" className="font-semibold [overflow-wrap:anywhere]">{a.domain}</span>
                           <MaintenanceBadge target={a.domain} />
                           <RepeatBadge count={a.repeat_count} />
                           <FlapBadge brake={a.flap_brake} />

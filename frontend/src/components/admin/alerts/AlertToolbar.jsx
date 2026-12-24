@@ -398,9 +398,10 @@ export default function AlertToolbar({ tab, filters, patch, reset, typeCounts = 
           {active.map((f) => {
             const label = labelFor(f)
             return (
-              <Badge key={f.key} variant="outline" data-filter={f.key} className="h-7 gap-1 rounded-full bg-primary/5 pr-1 pl-2.5 font-medium pointer-coarse:h-11 pointer-coarse:py-0">
-                <span className="max-w-[16rem] truncate">{label}</span>
-                <Button type="button" variant="ghost" size="icon-xs" className="size-5 rounded-full pointer-coarse:size-10"
+              // Etiket KESİLMEZ, sarar (2026-12-24, mweb incelemesi): uzun takım / izleme adı çipte tam görünür.
+              <Badge key={f.key} variant="outline" data-filter={f.key} className="h-auto min-h-7 max-w-full gap-1 overflow-visible rounded-md bg-primary/5 py-0.5 pr-1 pl-2.5 font-medium whitespace-normal pointer-coarse:min-h-11 pointer-coarse:py-0">
+                <span data-slot="filter-chip-label" className="min-w-0 text-left [overflow-wrap:anywhere]">{label}</span>
+                <Button type="button" variant="ghost" size="icon-xs" className="size-5 shrink-0 rounded-full pointer-coarse:size-10"
                   aria-label={t('alh.removeFilter', label)} onClick={() => { if (f.key === 'q') setDraft(''); patch(f.patch) }}>
                   <X aria-hidden="true" className="size-3" />
                 </Button>
