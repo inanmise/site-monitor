@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-24T18:43:44Z",
+  "generatedAt": "2026-12-24T20:01:29Z",
   "repo": "inanmise/site-monitor",
-  "count": 941,
+  "count": 942,
   "releases": [
+    {
+      "version": "20.271.0",
+      "tag": "v20.271.0",
+      "releasedAt": "2026-12-24T20:01:22Z",
+      "commit": "d11099b1e5daac554add7084586a9088ddf81d7e",
+      "prevVersion": "20.270.1",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "panom",
+          "breaking": false,
+          "sha": "a4808f18",
+          "subject": "kişiselleştirme bağımsız inceleme düzeltmeleri"
+        },
+        {
+          "type": "feat",
+          "scope": "panom",
+          "breaking": false,
+          "sha": "de369d77",
+          "subject": "kutu adı, eşikler, pano dönemi, yenileme sıklığı ve ayrı telefon düzeni"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.270.1",
       "tag": "v20.270.1",
