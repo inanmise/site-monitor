@@ -1406,13 +1406,27 @@ public class OnCallRoutineService {
     public record SaveResult(boolean changed, Map<String, Object> data, Map<String, Object> audit) { }
 
     public SaveResult saveTemplate(Long teamId, Integer expectedVersion, Object templateRaw, String source, Actor actor) {
-        Template t = OnCallRoutineTemplate.parseStrict(templateRaw);
+        Template t = OnCallRoutineTemplate.parseStrict(templateRaw, today());
         String json = OnCallRoutineTemplate.toJson(t);
         OnCallRoutineTemplate.checkSize(json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
         String src = source != null && OnCallRoutineCodes.TEMPLATE_SOURCES.contains(source) ? source : "EDITOR";
         Instant now = now();
         String at = OnCallRoutineStore.ts(now);
         String today = today().toString();
+        // Tatil takvimi yazma işleminden ÖNCE okunur (işlem içinde dış kaynak okunmaz; 2026-12-24, N-A düzeltme).
+        // takvim servisi hiç yoksa (dar test dilimi) tatil yoktur — uyarı yok; servis var ama okunamıyorsa uyarı verilir
+        Set<LocalDate> hol = Set.of();
+        boolean holKnown = holidays == null;
+        if (holidays != null) {
+            try {
+                holKnown = holidays.known();
+                hol = holidays.days();
+            } catch (RuntimeException e) {
+                log.debug("Tatil takvimi okunamadı (tek seferlik görev günü tatilsiz denetlenir): {}", e.toString());
+            }
+        }
+        final Set<LocalDate> holidaysNow = hol;
+        final boolean holidaysKnown = holKnown;
         return tx.execute(st -> {
             store.ensureTeamRow(teamId, now);
             TeamRow row = store.lockTeam(teamId);
@@ -1432,7 +1446,8 @@ public class OnCallRoutineService {
             }
             int active = t.activeCount();
             Settings s = OnCallRoutineSettings.read(row.settingsJson());
-            checkOnceDates(t, old.unreadable() ? null : old.template(), s, today());
+            List<String> unchecked = checkOnceDates(t, old.unreadable() ? null : old.template(), s, today(),
+                    holidaysNow, holidaysKnown);
             boolean enabled = s.enabled() && active > 0;
             String[] since = transitions(row, enabled, today);
             recordOwedDays(teamId, row, enabled, today());
@@ -1451,6 +1466,7 @@ public class OnCallRoutineService {
             d.put("template_updated_at", OnCallRoutineWire.z(at));
             d.put("summary", sum.toMap());
             d.put("changed", true);
+            if (!unchecked.isEmpty()) d.put("warnings", onceHolidayWarnings(unchecked));
             Map<String, Object> audit = new LinkedHashMap<>(sum.toMap());
             audit.put("version", version);
             audit.put("source", src);
@@ -1462,16 +1478,14 @@ public class OnCallRoutineService {
      * Tek seferlik görevlerin günü (2026-12-24, N-A): YENİ ya da günü DEĞİŞEN tek seferlik görev bugün ya da ileride, en çok
      * {@link OnCallRoutineCodes#ONCE_MAX_AHEAD_DAYS} gün sonra ve takımın İŞ GÜNÜ olmalı (iş günü olmayan gün hiç gelmez).
      * Değişmeyen görev yeniden denetlenmez (günü geçmiş tek seferlik görev geçmişte kalır, şablon kaydı kilitlenmez).
+     * Tatil takvimi çağıran tarafından işlemden önce okunur. Takvim hiç okunamadıysa ({@code holidaysKnown} false) ve takım
+     * tatilleri atlıyorsa gün tatil denetimi YAPILMADAN kabul edilir (kayıt engellenmez); döndürülen listede o görevlerin
+     * alan adı vardır — yanıt {@code warnings} ile söyler, sessizce kabul edilmez.
      */
-    void checkOnceDates(Template t, Template old, Settings s, LocalDate today) {
-        Set<LocalDate> hol = Set.of();
-        if (holidays != null) {
-            try {
-                hol = holidays.days();
-            } catch (RuntimeException e) {
-                log.debug("Tatil takvimi okunamadı (tek seferlik görev günü tatilsiz denetlenir): {}", e.toString());
-            }
-        }
+    List<String> checkOnceDates(Template t, Template old, Settings s, LocalDate today, Set<LocalDate> hol,
+                                boolean holidaysKnown) {
+        List<String> unchecked = new ArrayList<>();
+        if (hol == null) hol = Set.of();
         for (OnCallRoutineTemplate.Section sec : t.sections()) {
             for (OnCallRoutineTemplate.Task k : sec.tasks()) {
                 if (!OnCallRoutineCodes.FREQ_ONCE.equals(k.frequency())) continue;
@@ -1499,8 +1513,22 @@ public class OnCallRoutineService {
                             "The chosen day is not a workday for the team (weekend or public holiday), so the task would never "
                                     + "appear. Choose a workday.");
                 }
+                if (!holidaysKnown && s.skipHolidays()) unchecked.add(f);
             }
         }
+        return unchecked;
+    }
+
+    /** Tatil takvimi okunamadığı için tatil denetimi yapılmayan tek seferlik görevler (kodlar kalıcı). */
+    static List<Map<String, Object>> onceHolidayWarnings(List<String> fields) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (String f : fields) {
+            Map<String, Object> w = new LinkedHashMap<>();
+            w.put("code", OnCallRoutineCodes.WARN_ONCE_HOLIDAY_UNCHECKED);
+            w.put("field", f);
+            out.add(w);
+        }
+        return out;
     }
 
     private static com.sitemonitor.config.GlobalExceptionHandler.CodedConflictException templateConflict(int v, String by, String at) {
@@ -1938,8 +1966,8 @@ public class OnCallRoutineService {
      * satırı bırakıyordu — istatistiğe ve kapanışa girmesin); o yazımlar gün satırı olmadan yürür (görev / sorun satırı
      * kendi kilidiyle yazılır).
      */
-    void ensureDayRow(TeamCtx c, LocalDate d, Instant now) {
-        if (!c.workday(d)) return;
+    DayRow ensureDayRow(TeamCtx c, LocalDate d, Instant now) {
+        if (!c.workday(d)) return null;
         DayRow day = store.day(c.teamId(), d.toString());
         if (day == null) {
             Responsible r = responsible(c, d);
@@ -1950,6 +1978,23 @@ public class OnCallRoutineService {
         // N-A: her yazımda eksik kesin kararlar eklenir (gün sürerken sonradan eklenen bakım "bakım günü" EVET olarak kalıcılaşır);
         // şablonda koşullu görev yoksa ya da görüntü tamsa okuma da yazma da yapılmaz
         if (day != null && !c.facts().equals(OnCallRoutinePlan.Facts.UNKNOWN)) settleConditions(c, c.template(), d, day, false);
+        return day;
+    }
+
+    /**
+     * İşlemden ÖNCE (inceleme 2026-12-24 #1): şablonun kullandığı ve gün satırında henüz kararı olmayan koşulları bağlamın
+     * belleğine okur. İşlem içindeki kesinleştirme ({@link #settleConditions} {@code finalize}) kararları bellekten alır;
+     * bir veritabanı işlemi açıkken koşul kaynağı (alarm blokları, bakım pencereleri, tatil takvimi) okunmaz — PostgreSQL'de
+     * düşen bir okuma işlemi bozmaz (25P02) ve uzak sorgu kilit tutulurken beklemez.
+     */
+    void prewarmConditions(TeamCtx c, Template tpl, LocalDate d, DayRow day) {
+        if (c.facts().equals(OnCallRoutinePlan.Facts.UNKNOWN)) return;
+        Set<String> used = OnCallRoutineConditionSnapshot.usedConditions(tpl);
+        if (used.isEmpty()) return;
+        Map<String, String> snap = OnCallRoutineConditionSnapshot.parse(day == null ? null : day.conditionsJson());
+        for (String cond : used) {
+            if (!snap.containsKey(cond)) OnCallRoutinePlan.conditionState(c.facts(), cond, d);
+        }
     }
 
     /**
@@ -2013,13 +2058,22 @@ public class OnCallRoutineService {
         public static final TickInput NONE = new TickInput(null, false, null, false);
     }
 
-    /** Satırın sayfadaki görünümü (açık gün = güncel şablon, donmuş = satır anlık görüntüsü). */
-    Item sheetItem(TeamCtx c, LocalDate d, Row row) {
-        Sheet s = OnCallRoutinePlan.sheet(c.template(), c.settings(), c.holidays(), d, List.of(row), false, c.facts());
+    /**
+     * Satırın sayfadaki görünümü (açık gün = güncel şablon, donmuş = satır anlık görüntüsü). {@code facts} koşul girdisi:
+     * yalnız kalite tanımı (ölçüm / kanıt / adım / dört göz) okunan yerlerde {@link #qualityItem} — koşul kalite tanımını
+     * değiştirmez, işlem içinde koşul kaynağı okunmaz (inceleme 2026-12-24 #1).
+     */
+    Item sheetItem(TeamCtx c, LocalDate d, Row row, OnCallRoutinePlan.Facts facts) {
+        Sheet s = OnCallRoutinePlan.sheet(c.template(), c.settings(), c.holidays(), d, List.of(row), false, facts);
         Item i = s.find(row.periodKind(), row.periodKey(), row.taskId());
         if (i != null) return i;
-        Sheet frozen = OnCallRoutinePlan.sheet(c.template(), c.settings(), c.holidays(), d, List.of(row), true, c.facts());
+        Sheet frozen = OnCallRoutinePlan.sheet(c.template(), c.settings(), c.holidays(), d, List.of(row), true, facts);
         return frozen.find(row.periodKind(), row.periodKey(), row.taskId());
+    }
+
+    /** Yalnız kalite tanımı için satır görünümü (koşul girdisi kullanılmaz — bilinmeyen koşullu görev de görünür). */
+    Item qualityItem(TeamCtx c, LocalDate d, Row row) {
+        return sheetItem(c, d, row, OnCallRoutinePlan.Facts.UNKNOWN);
     }
 
     /**
@@ -2028,7 +2082,7 @@ public class OnCallRoutineService {
      * olmayan görevde null (eski davranış).
      */
     OnCallRoutineStore.TickQuality tickQuality(TeamCtx c, LocalDate d, Row row, TickInput in) {
-        Item cur = sheetItem(c, d, row);
+        Item cur = qualityItem(c, d, row);
         OnCallRoutineQuality.Quality q = cur == null ? null : cur.quality();
         if (q == null) {
             if (in.verify()) throw OnCallRoutineErrors.verifyUnavailable();
@@ -2115,7 +2169,8 @@ public class OnCallRoutineService {
     Map<String, Object> itemWireOf(TeamCtx c, LocalDate d, Row row) {
         LocalDate today = today();
         LocalTime nowLocal = nowLocal();
-        Item i = sheetItem(c, d, row);
+        // Gün satırının kararları + bağlamın belleği (işlem içinde kaynak okunmaz; bellekte olmayan karar bilinmiyor)
+        Item i = sheetItem(c, d, row, c.factsOn(d, store.day(c.teamId(), d.toString())));
         if (i == null) return Map.of("task_id", row.taskId(), "state", row.state(), "version", row.version());
         Map<Long, Integer> byItem = new HashMap<>();
         return OnCallRoutineWire.item(i, d, today, nowLocal, null, byItem, imagesFor(List.of(i)));
@@ -2202,7 +2257,7 @@ public class OnCallRoutineService {
         Boolean res = tx.execute(st -> {
             lockLiveTeam(c.teamId());
             Row row = lockedRowForWrite(c, d, taskId, kind, periodKey, now);
-            Item cur = sheetItem(c, d, row);
+            Item cur = qualityItem(c, d, row);
             OnCallRoutineQuality.Quality q = cur == null ? null : cur.quality();
             if (q == null || q.step(stepId) == null) throw OnCallRoutineErrors.stepNotFound();
             Map<String, Object> stored = new LinkedHashMap<>();
@@ -2273,7 +2328,7 @@ public class OnCallRoutineService {
             if (expectedVersion != null && expectedVersion != row.version()) {
                 throw OnCallRoutineErrors.itemChanged(itemWireOf(c, d, row));
             }
-            Item cur = sheetItem(c, d, row);
+            Item cur = qualityItem(c, d, row);
             OnCallRoutineQuality.Quality q = cur == null ? null : cur.quality();
             boolean approved = row.ex().approvedAt() != null;
             if (approve) {
@@ -2315,7 +2370,7 @@ public class OnCallRoutineService {
         // gün satırı yazılmadan önce sınanır; işlem içinde kilit altında yeniden sınanır (yarış)
         Row ex = store.item(c.teamId(), kind, periodKey, taskId);
         Item pre = plannedItem(c, d, taskId, kind, periodKey, ex);
-        Item preCur = ex != null ? sheetItem(c, d, ex) : pre;
+        Item preCur = ex != null ? qualityItem(c, d, ex) : pre;
         if (preCur == null || preCur.quality() == null || !preCur.quality().acceptsImage()) {
             throw OnCallRoutineErrors.field("file", "Bu görev kanıt görseli kabul etmiyor.",
                     "This task doesn't take evidence images.");
@@ -2331,7 +2386,7 @@ public class OnCallRoutineService {
         return tx.execute(st -> {
             lockLiveTeam(c.teamId());
             Row row = lockedRowForWrite(c, d, taskId, kind, periodKey, now);
-            Item cur = sheetItem(c, d, row);
+            Item cur = qualityItem(c, d, row);
             if (cur == null || cur.quality() == null || !cur.quality().acceptsImage()) {
                 throw OnCallRoutineErrors.field("file", "Bu görev kanıt görseli kabul etmiyor.",
                         "This task doesn't take evidence images.");
@@ -2779,7 +2834,8 @@ public class OnCallRoutineService {
         Instant now = now();
         String at = OnCallRoutineStore.ts(now);
         Responsible resp = responsible(c, d);
-        ensureDayRow(c, d, now);
+        DayRow pre = ensureDayRow(c, d, now);
+        prewarmConditions(c, c.template(), d, pre);
         return tx.execute(st -> {
             lockLiveTeam(c.teamId());
             DayRow day = store.lockDay(c.teamId(), d.toString());
@@ -2794,9 +2850,15 @@ public class OnCallRoutineService {
             // Açık gün: sayfanın görevlerini maddeleştir (açık görünüm kuralıyla). Kapanmış gün (INCOMPLETE / MISSED, geç
             // tamamlama): sayfa donmuştur — kapanışın maddeleştirdiği satırlar kullanılır, yeni görev eklenmez.
             boolean fz = !OnCallRoutineCodes.DAY_OPEN.equals(day.status());
-            // N-A: açık günde kesin koşul kararları satıra yazılır (yeniden açılan gün sonradan eklenen bakımı yine görür —
-            // gün sürerken "bakım günü" yalnız EVET olarak kalıcılaşır); donmuş gün görüntü + canlı girdiyle çizilir
-            OnCallRoutinePlan.Facts facts = fz ? c.factsOn(d, day) : settleConditions(c, c.template(), d, day, false);
+            // N-A: açık günde koşul kararları KESİNLEŞİR (inceleme 2026-12-24 #6 — tamamlanan günün rozeti sonradan değişmez;
+            // yeniden açılan gün ilk kararları korur, kararlar işlemden önce belleğe okundu); donmuş gün görüntüyle çizilir
+            OnCallRoutinePlan.Facts facts;
+            if (fz) {
+                facts = c.factsOn(d, day);
+            } else {
+                facts = settleConditions(c, c.template(), d, day, true);
+                settleConditionalRequired(c, c.template(), d, facts);
+            }
             List<Row> rows = store.items(c.teamId(), OnCallRoutinePlan.periodsSeenFrom(d));
             Sheet sheet = OnCallRoutinePlan.sheet(c.template(), c.settings(), c.holidays(), d, rows, fz, facts);
             if (!fz) {
@@ -3344,6 +3406,7 @@ public class OnCallRoutineService {
                     resp.userId(), resp.name(), resp.source(), now);
         }
         boolean reopened = existing != null && existing.completionSeq() > 0;
+        prewarmConditions(c, tpl, d, existing);
         Boolean closed = tx.execute(st -> {
             DayRow day = store.lockDay(c.teamId(), d.toString());
             if (day == null || !OnCallRoutineCodes.DAY_OPEN.equals(day.status())) return false;

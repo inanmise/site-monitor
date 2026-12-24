@@ -2,8 +2,9 @@
  * Nöbet Rutinleri — "Yalnız bugün için görev ekle" (N-A, 2026-12-24). Gün sayfasından şablonu düzenleyebilen kişi bugüne
  * ait TEK SEFERLİK bir görev ekler. Yan kanal yoktur: şablon okunur, sonuna `ONCE` görevi eklenir ve NORMAL şablon kaydı
  * gönderilir (sürüm denetimi, sürüm geçmişi, denetim kaydı). Başkası bu arada kaydetmişse şablon yeniden okunup bir kez daha
- * denenir (yalnız ekleme — başkasının değişikliği ezilmez). Sonucu belirsiz yanıtta şablon yeniden okunur; görev kaydedilmişse
- * "eklendi" sayılır — körlemesine ikinci kez gönderilmez.
+ * denenir (yalnız ekleme — başkasının değişikliği ezilmez). Sonucu belirsiz yanıtta ve sürüm çakışmasında (409 — önceki
+ * belirsiz kayıt aslında yazılmış olabilir) şablon yeniden okunur; görev kaydedilmişse "eklendi" sayılır — körlemesine
+ * ikinci kez gönderilmez.
  */
 import { useEffect, useId, useRef, useState } from 'react'
 import { CalendarPlus } from 'lucide-react'
@@ -22,7 +23,7 @@ import { PHONE_FULLSCREEN } from '../ui/modalClasses.js'
 import { isUnsureResult } from '../../utils/unsureResult.js'
 import { codeOf, shortDate, thrownResult } from './routineModel.js'
 import { serverText } from './routineUi.jsx'
-import { DEFAULT_LIMITS, addTodayTask, normalizeTemplate, resolveLimits, toWire } from './templateEditorModel.js'
+import { DEFAULT_LIMITS, addTodayTask, normalizeTemplate, resolveLimits, saveWarningKeys, toWire } from './templateEditorModel.js'
 
 /** Şablon bu arada değişirse en çok bu kadar kez yeniden okunup denenir. */
 export const TODAY_TASK_RETRIES = 1
@@ -124,6 +125,7 @@ export default function TodayTaskDialog({ open, onClose, teamId, today, onAdded 
         if (res === null) return
         if (res?.success) {
           toast.success(t('or.todayTask.added', clean))
+          for (const k of saveWarningKeys(res.data)) toast.info(t(k), 10000)
           onAdded?.()
           onClose?.()
           return
@@ -141,14 +143,23 @@ export default function TodayTaskDialog({ open, onClose, teamId, today, onAdded 
           if (again.ok) setTplData(again)
           return
         }
-        if (codeOf(res) === 'CONCURRENT_MODIFICATION' && attempt < TODAY_TASK_RETRIES) {
+        if (codeOf(res) === 'CONCURRENT_MODIFICATION') {
+          // Şablon bu arada değişti. Değiştiren bu görevin önceki (sonucu bilinmeyen) kaydı olabilir: görev şablonda
+          // varsa eklendi sayılır — ikinci kopya gönderilmez (inceleme 2026-12-24 #4).
           const again = await readTemplate()
           if (!again.ok) { setError(t('or.todayTask.conflict')); return }
-          data = again
           setTplData(again)
-          continue
+          if (findTodayTask(again.tpl, clean, today)) {
+            toast.success(t('or.todayTask.added', clean))
+            onAdded?.()
+            onClose?.()
+            return
+          }
+          if (attempt < TODAY_TASK_RETRIES) { data = again; continue }
+          setError(t('or.todayTask.conflict'))
+          return
         }
-        setError(codeOf(res) === 'CONCURRENT_MODIFICATION' ? t('or.todayTask.conflict') : serverText(res, t, 'or.todayTask.saveFailed'))
+        setError(serverText(res, t, 'or.todayTask.saveFailed'))
         return
       }
     } finally {

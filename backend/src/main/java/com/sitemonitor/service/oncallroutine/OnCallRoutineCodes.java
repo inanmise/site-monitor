@@ -219,6 +219,11 @@ public final class OnCallRoutineCodes {
     public static final String COND_UNKNOWN = "U";
     /** Tek seferlik görevin tarihi bugünden en çok bu kadar gün ileride olabilir (kayıtta denetlenir). */
     public static final int ONCE_MAX_AHEAD_DAYS = 366;
+    /**
+     * Şablon kaydı yanıtındaki uyarı (2026-12-24, N-A düzeltme): tatil takvimi okunamadığı için tek seferlik görevin günü
+     * tatil denetimi yapılmadan kabul edildi (kayıt engellenmez, kalıcı kod).
+     */
+    public static final String WARN_ONCE_HOLIDAY_UNCHECKED = "ONCE_HOLIDAY_UNCHECKED";
     public static final List<String> MONTHLY_RULES = List.of("FIRST_WORKDAY", "LAST_WORKDAY", "DAY", "NTH_WEEKDAY");
 
     /** Sıklık → dönem türü. */

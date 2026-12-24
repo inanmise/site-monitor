@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -21,10 +22,13 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 
 /**
@@ -38,34 +42,51 @@ import java.util.function.Predicate;
  *
  * <p>Okunamayan girdi = BİLİNMİYOR ({@code U}): görev gösterilir ama zorunlu değil, kaçırılmış sayılmaz. Her bağlam için tek
  * {@link LazyFacts}: kaynaklar yalnız sorulunca okunur (alarm: 32 günlük bloklar, en çok {@link #MAX_ALERT_BLOCKS} sorgu;
- * bakım: tek pencere okuması, oluşumlar bellekte), sonuçlar bağlam ömrünce bellekte tutulur.
+ * bakım: 32 günlük bloklar, blok başına aralığa değebilecek pencereler en yeni önce {@link #WINDOWS_MAX} + 1 tavanla, en çok
+ * {@link #MAX_MAINT_BLOCKS} sorgu — tavan aşılırsa ya da oluşum tavanı dolarsa sonuç {@code U}, asla kesin "hayır"),
+ * sonuçlar bağlam ömrünce bellekte tutulur.
+ *
+ * <p>İnceleme 2026-12-24: (1) kaynak okuması ASLA bir veritabanı işleminin içinde yapılmaz — işlem içinde bellekte olmayan
+ * karar sorulursa {@code U} döner ve belleğe yazılmaz (yazma yolları kararları işlemden ÖNCE ısıtır, bkz.
+ * {@code OnCallRoutineService.prewarmConditions}); (3) kaynağa dayanan kesin kararlar (Y / N) süreç içinde takım × koşul × gün
+ * anahtarıyla {@link #CACHE_TTL_MS} ms paylaşılır ({@code /me} yoklaması ve takvim her istekte kaynağa gitmesin). Hata ve
+ * {@code U} önbelleğe girmez. Sonuç: bir gün satırına yazılan karar ({@code conditions_json}) en çok 60 sn eski bir kaynağa
+ * dayanabilir (yeni eklenen bakım / alarm, iş günü ayarı ya da tatil takvimi değişikliği en geç 60 sn sonra görünür).
  */
 @Component
 public class OnCallRoutineConditions {
 
     private static final Logger log = LoggerFactory.getLogger(OnCallRoutineConditions.class);
 
-    /** Alarm okuma bloğu (gün). */
+    /** Alarm / bakım okuma bloğu (gün). */
     static final int BLOCK_DAYS = 32;
     /** Bir bağlamın en çok alarm sorgusu; ötesi bilinmiyor. */
     static final int MAX_ALERT_BLOCKS = 6;
     /** Blok başına alarm tavanı (kesilirse en eski görülen günden önceki günler bilinmiyor). */
     static final int ALERT_ROWS_MAX = 500;
-    /** Pencere tavanı (takım + sahipsiz "tüm izlemeler"). */
+    /** Blok başına pencere tavanı (takım + sahipsiz "tüm izlemeler"); aşılırsa o blok bilinmiyor. */
     static final int WINDOWS_MAX = 200;
-    /** Bir aralıkta en çok oluşum. */
+    /** Bir aralıkta en çok oluşum; aşılırsa bilinmiyor. */
     static final int OCCURRENCES_MAX = 200;
+    /** Bir bağlamın en çok bakım penceresi sorgusu; ötesi bilinmiyor. */
+    static final int MAX_MAINT_BLOCKS = 6;
+    /** Tek seferlik pencere için geriye bakış (gün): en uzun oluşum 30 gün ({@code MaintenanceService}) + pay. */
+    static final int ONE_OFF_LOOKBACK_DAYS = 33;
     /** Önceki iş gününü ararken en çok geriye bakılan gün. */
     static final int MAX_LOOKBACK_DAYS = 31;
+    /** Süreç içi paylaşılan karar önbelleğinin ömrü (ms). */
+    static final long CACHE_TTL_MS = 60_000L;
+    /** Süreç içi önbelleğin en çok anahtarı. */
+    static final int CACHE_MAX = 5_000;
 
     private static final DateTimeFormatter UTC = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
 
     /** Takımın alarm günleri: {@code days} kesin; {@code knownFrom} doluysa ondan ÖNCEKİ günler bilinmiyor (tavan kesti). */
     public record AlertDays(Set<LocalDate> days, LocalDate knownFrom) { }
 
-    /** Bakım oluşumları (pencereler bir kez okunmuş; {@code between} bellekte hesaplar). */
+    /** Bakım oluşumları. */
     public interface Occurrences {
-        /** {@code [from, to)} ile kesişen {@code [start, end]} çiftleri. */
+        /** {@code [from, to)} ile kesişen {@code [start, end]} çiftleri; {@code null} = okunamadı ya da tavan aşıldı (bilinmiyor). */
         List<Instant[]> between(Instant from, Instant to);
     }
 
@@ -86,10 +107,52 @@ public class OnCallRoutineConditions {
 
     /** Test kancası; null → depolardan oku. */
     Sources sources;
+    /** Test kancası: paylaşılan önbelleğin ömrü (≤ 0 = kapalı). */
+    long cacheTtlMs = CACHE_TTL_MS;
+    /** Test kancası: önbellek saati. */
+    LongSupplier clock = System::currentTimeMillis;
+
+    private record Cached(String state, long expiresAt) { }
+
+    private final ConcurrentHashMap<String, Cached> cache = new ConcurrentHashMap<>();
 
     /** Bağlamın koşul girdisi (tembel; bağlam ömrünce önbellekli). */
     public LazyFacts forTeam(long teamId, OnCallRoutineSettings.Settings settings, Set<LocalDate> holidaySet) {
-        return new LazyFacts(teamId, settings, holidaySet, sources != null ? sources : new RepoSources());
+        return new LazyFacts(teamId, settings, holidaySet, sources != null ? sources : new RepoSources(), this);
+    }
+
+    /** Paylaşılan önbellekteki taze karar; yoksa ya da süresi dolduysa null. */
+    String cached(String key) {
+        if (cacheTtlMs <= 0 || key == null) return null;
+        Cached c = cache.get(key);
+        if (c == null) return null;
+        if (c.expiresAt() <= clock.getAsLong()) {
+            cache.remove(key, c);
+            return null;
+        }
+        return c.state();
+    }
+
+    /** Yalnız kesin kararlar (Y / N) saklanır; tavanda süresi dolanlar atılır, yine doluysa yazılmaz. */
+    void remember(String key, String state) {
+        if (cacheTtlMs <= 0 || key == null) return;
+        if (!OnCallRoutineCodes.COND_YES.equals(state) && !OnCallRoutineCodes.COND_NO.equals(state)) return;
+        long now = clock.getAsLong();
+        if (cache.size() >= CACHE_MAX) {
+            cache.entrySet().removeIf(e -> e.getValue().expiresAt() <= now);
+            if (cache.size() >= CACHE_MAX) return;
+        }
+        cache.put(key, new Cached(state, now + cacheTtlMs));
+    }
+
+    /** Test: paylaşılan önbellekteki anahtar sayısı. */
+    int cacheSize() {
+        return cache.size();
+    }
+
+    /** Okuma bir veritabanı işleminin içinde mi (Spring işlem eşzamanlaması). */
+    static boolean inTransaction() {
+        return TransactionSynchronizationManager.isActualTransactionActive();
     }
 
     /** Depo kaynakları. */
@@ -132,16 +195,7 @@ public class OnCallRoutineConditions {
         @Override
         public Occurrences maintenance(long teamId) {
             if (windows == null || maintenance == null) throw new IllegalStateException("maintenance");
-            List<MaintenanceWindow> ws = windows.findActiveForTeamOrOrg(teamId, PageRequest.of(0, WINDOWS_MAX));
-            List<MaintenanceWindow> list = List.copyOf(ws);
-            return (from, to) -> {
-                List<Instant[]> out = new ArrayList<>();
-                for (MaintenanceWindow w : list) {
-                    out.addAll(maintenance.occurrencesBetween(w, from, to, OCCURRENCES_MAX));
-                    if (out.size() >= OCCURRENCES_MAX) break;
-                }
-                return out;
-            };
+            return new RepoOccurrences(teamId);
         }
 
         private Map<String, Long[]> inventoryOwners(Set<String> domains) {
@@ -159,17 +213,101 @@ public class OnCallRoutineConditions {
         }
     }
 
+    /**
+     * Bir takımın bakım oluşumları — 32 günlük İstanbul blokları başına tek sorgu (aralığa değebilecek pencereler, en yeni
+     * önce, {@link #WINDOWS_MAX} + 1 tavanlı). Tavan aşan ya da okunamayan blok bilinmiyor; bir aralık {@link #OCCURRENCES_MAX}
+     * oluşumu aşarsa bilinmiyor. Eski pencereler yenilerini tavanın dışına itemez (sorgu aralıkla sınırlı).
+     */
+    final class RepoOccurrences implements Occurrences {
+        private final long teamId;
+        private final Map<Long, List<MaintenanceWindow>> blocks = new HashMap<>();
+        private final Set<Long> unknownBlocks = new HashSet<>();
+        private int reads;
+
+        RepoOccurrences(long teamId) {
+            this.teamId = teamId;
+        }
+
+        @Override
+        public synchronized List<Instant[]> between(Instant from, Instant to) {
+            if (from == null || to == null || !to.isAfter(from)) return List.of();
+            long b0 = block(from);
+            long b1 = block(to.minusNanos(1));
+            if (b1 - b0 > 2) return null;   // çağıranlar ≤ 32 gün sorar; daha geniş aralık bilinmiyor
+            Map<Long, MaintenanceWindow> ws = new LinkedHashMap<>();
+            for (long b = b0; b <= b1; b++) {
+                List<MaintenanceWindow> list = windowsOf(b);
+                if (list == null) return null;
+                for (MaintenanceWindow w : list) {
+                    if (w != null) ws.putIfAbsent(w.getId() == null ? -1L - ws.size() : w.getId(), w);
+                }
+            }
+            List<Instant[]> out = new ArrayList<>();
+            for (MaintenanceWindow w : ws.values()) {
+                out.addAll(maintenance.occurrencesBetween(w, from, to, OCCURRENCES_MAX + 1));
+                if (out.size() > OCCURRENCES_MAX) {
+                    log.debug("Bakım oluşum tavanı aşıldı (takım {}) — koşul bilinmiyor", teamId);
+                    return null;
+                }
+            }
+            return out;
+        }
+
+        private List<MaintenanceWindow> windowsOf(long b) {
+            if (unknownBlocks.contains(b)) return null;
+            List<MaintenanceWindow> cachedList = blocks.get(b);
+            if (cachedList != null) return cachedList;
+            if (reads >= MAX_MAINT_BLOCKS) return null;
+            reads++;
+            LocalDate start = LocalDate.ofEpochDay(b * BLOCK_DAYS);
+            String since = start.minusDays(ONE_OFF_LOOKBACK_DAYS).toString();
+            String until = start.plusDays(BLOCK_DAYS + 2L).toString();
+            List<MaintenanceWindow> rows;
+            try {
+                rows = windows.findActiveForTeamOrOrgTouching(teamId, since, until, PageRequest.of(0, WINDOWS_MAX + 1));
+            } catch (RuntimeException e) {
+                unknownBlocks.add(b);
+                log.debug("Bakım pencereleri okunamadı (takım {}): {}", teamId, e.getClass().getSimpleName());
+                return null;
+            }
+            if (rows == null || rows.size() > WINDOWS_MAX) {
+                unknownBlocks.add(b);
+                log.debug("Bakım penceresi tavanı aşıldı (takım {}, {} – {}) — koşul bilinmiyor", teamId, since, until);
+                return null;
+            }
+            List<MaintenanceWindow> copy = List.copyOf(rows);
+            blocks.put(b, copy);
+            return copy;
+        }
+
+        private long block(Instant t) {
+            return Math.floorDiv(t.atZone(OnCallRoutineCodes.TZ).toLocalDate().toEpochDay(), BLOCK_DAYS);
+        }
+    }
+
     // ── Bağlam başına tembel girdi ───────────────────────────────────────────────────────────────
 
+    /** İşlem içinde bellekte olmayan karar soruldu (kaynak okunmaz; karar bilinmiyor, belleğe yazılmaz). */
+    private static final class InTransaction extends RuntimeException {
+        InTransaction() {
+            super("in-transaction", null, false, false);
+        }
+    }
+
+    private static final InTransaction IN_TX = new InTransaction();
+
     /**
-     * Bir takım bağlamının koşul girdisi. Durumlar {@code (koşul, gün)} başına bellekte; kaynak okuması yalnız sorulunca.
-     * İş parçacığı güvenli (eşzamanlı istekler aynı bağlamı paylaşmaz ama iş zamanlayıcısı paylaşabilir).
+     * Bir takım bağlamının koşul girdisi. Durumlar {@code (koşul, gün)} başına bellekte; kaynak okuması yalnız sorulunca ve
+     * yalnız bir veritabanı işleminin DIŞINDA. İş parçacığı güvenli (eşzamanlı istekler aynı bağlamı paylaşmaz ama iş
+     * zamanlayıcısı paylaşabilir).
      */
     public static final class LazyFacts implements OnCallRoutinePlan.Facts {
         private final long teamId;
         private final Predicate<LocalDate> workday;
+        private final String workdaySig;
         private final Set<LocalDate> holidaySet;
         private final Sources src;
+        private final OnCallRoutineConditions owner;
         private final Map<String, String> memo = new HashMap<>();
         private final Map<Long, AlertDays> alertBlocks = new HashMap<>();
         private final Set<Long> failedBlocks = new HashSet<>();
@@ -179,10 +317,17 @@ public class OnCallRoutineConditions {
         private boolean maintenanceFailed;
 
         LazyFacts(long teamId, OnCallRoutineSettings.Settings settings, Set<LocalDate> holidaySet, Sources src) {
+            this(teamId, settings, holidaySet, src, null);
+        }
+
+        LazyFacts(long teamId, OnCallRoutineSettings.Settings settings, Set<LocalDate> holidaySet, Sources src,
+                  OnCallRoutineConditions owner) {
             this.teamId = teamId;
             this.holidaySet = holidaySet == null ? Set.of() : holidaySet;
             this.workday = OnCallRoutineCalendar.workdayTest(settings, this.holidaySet);
+            this.workdaySig = settings == null ? "-" : settings.workdays() + ":" + settings.skipHolidays();
             this.src = src;
+            this.owner = owner;
         }
 
         @Override
@@ -191,6 +336,14 @@ public class OnCallRoutineConditions {
             String key = condition + "|" + day;
             String v = memo.get(key);
             if (v != null) return v;
+            String shared = sharedKey(condition, day);
+            if (shared != null) {
+                String hit = owner.cached(shared);
+                if (hit != null) {
+                    memoPut(key, hit);
+                    return hit;
+                }
+            }
             String st;
             try {
                 st = switch (condition) {
@@ -200,17 +353,43 @@ public class OnCallRoutineConditions {
                     case OnCallRoutineCodes.COND_MAINTENANCE_DAY -> maintenanceDay(day);
                     default -> OnCallRoutineCodes.COND_UNKNOWN;
                 };
+            } catch (InTransaction e) {
+                // Belleğe yazılmaz: işlem dışındaki ilk soru kaynağı okur
+                log.debug("Nöbet rutini koşulu işlem içinde okunmadı ({} {}) — bilinmiyor", condition, day);
+                return OnCallRoutineCodes.COND_UNKNOWN;
             } catch (RuntimeException e) {
                 log.debug("Nöbet rutini koşulu okunamadı ({} {}): {}", condition, day, e.getClass().getSimpleName());
                 st = OnCallRoutineCodes.COND_UNKNOWN;
             }
-            if (memo.size() < 4_000) memo.put(key, st);
+            memoPut(key, st);
+            if (shared != null) owner.remember(shared, st);
             return st;
+        }
+
+        private void memoPut(String key, String st) {
+            if (memo.size() < 4_000) memo.put(key, st);
+        }
+
+        /** Kaynağa dayanan koşulların süreç içi önbellek anahtarı; {@code AFTER_HOLIDAY} bellekten hesaplanır (anahtarsız). */
+        private String sharedKey(String condition, LocalDate day) {
+            if (owner == null) return null;
+            return switch (condition) {
+                case OnCallRoutineCodes.COND_AFTER_CRITICAL_ALERT, OnCallRoutineCodes.COND_MAINTENANCE_DAY ->
+                        teamId + "|" + condition + "|" + day;
+                // Önceki iş günü iş günü ayarına bağlı
+                case OnCallRoutineCodes.COND_AFTER_MAINTENANCE -> teamId + "|" + condition + "|" + day + "|" + workdaySig;
+                default -> null;
+            };
+        }
+
+        private static void outsideTransaction() {
+            if (inTransaction()) throw IN_TX;
         }
 
         /** Önceki gün(ler)de — iş günü olmayan ya da tatil olan ardışık günlerde — en az bir resmî tatil var mı. */
         private String afterHoliday(LocalDate day) {
             if (holidaysKnown == null) {
+                outsideTransaction();
                 try {
                     holidaysKnown = src.holidaysKnown();
                 } catch (RuntimeException e) {
@@ -234,6 +413,7 @@ public class OnCallRoutineConditions {
             AlertDays ad = alertBlocks.get(block);
             if (ad == null) {
                 if (alertReads >= MAX_ALERT_BLOCKS) return OnCallRoutineCodes.COND_UNKNOWN;
+                outsideTransaction();
                 alertReads++;
                 LocalDate from = LocalDate.ofEpochDay(block * BLOCK_DAYS);
                 try {
@@ -260,7 +440,10 @@ public class OnCallRoutineConditions {
             LocalDate prev = previousWorkday(day);
             Instant from = prev.atStartOfDay(OnCallRoutineCodes.TZ).toInstant();
             Instant dayStart = day.atStartOfDay(OnCallRoutineCodes.TZ).toInstant();
-            for (Instant[] o : occ.between(from, dayStart)) {
+            outsideTransaction();
+            List<Instant[]> list = occ.between(from, dayStart);
+            if (list == null) return OnCallRoutineCodes.COND_UNKNOWN;
+            for (Instant[] o : list) {
                 if (o == null || o.length < 2 || o[0] == null || o[1] == null) continue;
                 // Bu günden önce başladı VE (önceki iş gününün başından beri başladı YA DA bu günün başında hâlâ sürüyor)
                 if (o[0].isBefore(dayStart) && (!o[0].isBefore(from) || !o[1].isBefore(dayStart))) return OnCallRoutineCodes.COND_YES;
@@ -273,7 +456,10 @@ public class OnCallRoutineConditions {
             if (occ == null) return OnCallRoutineCodes.COND_UNKNOWN;
             Instant from = day.atStartOfDay(OnCallRoutineCodes.TZ).toInstant();
             Instant to = day.plusDays(1).atStartOfDay(OnCallRoutineCodes.TZ).toInstant();
-            for (Instant[] o : occ.between(from, to)) {
+            outsideTransaction();
+            List<Instant[]> list = occ.between(from, to);
+            if (list == null) return OnCallRoutineCodes.COND_UNKNOWN;
+            for (Instant[] o : list) {
                 if (o != null && o.length >= 2 && o[0] != null && o[1] != null && o[0].isBefore(to) && o[1].isAfter(from)) {
                     return OnCallRoutineCodes.COND_YES;
                 }
@@ -284,6 +470,7 @@ public class OnCallRoutineConditions {
         private Occurrences occurrences() {
             if (maintenanceFailed) return null;
             if (occurrences == null) {
+                outsideTransaction();
                 try {
                     occurrences = src.maintenance(teamId);
                 } catch (RuntimeException e) {

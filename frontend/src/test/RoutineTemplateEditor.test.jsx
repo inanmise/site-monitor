@@ -710,3 +710,25 @@ describe('N-A tek seferlik + koşullu görevler', () => {
     expect(group.querySelector('[data-slot="or-tpl-past-once-remove"]')).toBeNull()
   })
 })
+
+describe('kayıt uyarıları (N-A inceleme 2026-12-24)', () => {
+  it('sunucu tatil takvimini okuyamadıysa kayıt yine geçer, uyarı bir kez bilgi bildirimi olarak söylenir', async () => {
+    r().saveTemplate.mockImplementationOnce(async (_id, body) => ({
+      ...savedOk(body.template), data: { ...savedOk(body.template).data, warnings: [{ code: 'ONCE_HOLIDAY_UNCHECKED' }, { code: 'BOGUS' }] },
+    }))
+    await mount()
+    fireEvent.change(titleInput('s-1', 't-1'), { target: { value: 'Küme izleme (güncel)' } })
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(screen.getByText(TR['or.tpl.onceHolidayUnchecked'])).toBeInTheDocument())
+    expect(screen.getAllByText(TR['or.tpl.onceHolidayUnchecked'])).toHaveLength(1)
+    expect(screen.getByText(tr('or.tpl.saved', 8))).toBeInTheDocument()
+  })
+
+  it('uyarısız yanıtta uyarı bildirimi yok', async () => {
+    await mount()
+    fireEvent.change(titleInput('s-1', 't-1'), { target: { value: 'Küme izleme (güncel)' } })
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(screen.getByText(tr('or.tpl.saved', 8))).toBeInTheDocument())
+    expect(screen.queryByText(TR['or.tpl.onceHolidayUnchecked'])).toBeNull()
+  })
+})

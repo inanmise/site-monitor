@@ -34,7 +34,7 @@ import { hasOpenDialog } from '../techerror/capture/panelWindow.js'
 import { SIGNAL_KEYS, codeOf, errorKey, thrownResult } from './routineModel.js'
 import DateTimeField from '../ui/DateTimeField.jsx'
 import {
-  CONDITIONS, FREQUENCIES, MONTHLY_RULES, ONCE_MAX_AHEAD_DAYS, addDaysIso, dayText, isPastOnce, istanbulToday, NTHS, WEEKDAYS, addSection, addTask, applyImport, canonicalJson, collectIds, countActive,
+  CONDITIONS, FREQUENCIES, MONTHLY_RULES, ONCE_MAX_AHEAD_DAYS, addDaysIso, dayText, isPastOnce, istanbulToday, NTHS, WEEKDAYS, addSection, addTask, applyImport, canonicalJson, collectIds, countActive, saveWarningKeys,
   countTasks, dirtyCount, emptyTemplate, errorCountsBySection, errorSectionId, errorTaskId, insertTask,
   isSectionLevelKey, istanbulStamp, locateTask, mapServerErrors, moveSection, moveTask, moveTaskTo, normalizeTemplate,
   pasteUrlIntoLink, reidSections, removeSection, removeTask, resolveLimits, sectionErrorSignatures, taskErrorSignatures, taskSummary, toWire,
@@ -1066,6 +1066,7 @@ export default function RoutineTemplateEditor({
         setMeta((m) => ({ ...(m || {}), configured: true, version, updatedBy: d.template_updated_by_name ?? meName ?? null,
           updatedAt: d.template_updated_at ?? res.timestamp ?? new Date().toISOString(), unreadable: false }))
         toast.success(t('or.tpl.saved', version))
+        for (const k of saveWarningKeys(d)) toast.info(t(k), 10000)
         savedCb.current?.(version)
         return
       }

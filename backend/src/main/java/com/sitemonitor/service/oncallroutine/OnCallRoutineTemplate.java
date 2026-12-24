@@ -155,15 +155,39 @@ public final class OnCallRoutineTemplate {
         if (json == null || json.isBlank()) return new Read(Template.empty(), false);
         try {
             Object raw = JSON.readValue(json, Object.class);
-            return new Read(parse(raw, false), false);
+            return new Read(parse(raw, false, null), false);
         } catch (RuntimeException e) {
             return new Read(Template.empty(), true);
         }
     }
 
-    /** Gönderilen şablon — KATI; kural ihlalinde alan adlı {@link FieldValidationException}. */
+    /** Gönderilen şablon — KATI; kural ihlalinde alan adlı {@link FieldValidationException}. Her görev sınırlara sayılır. */
     public static Template parseStrict(Object raw) {
-        return parse(raw, true);
+        return parse(raw, true, null);
+    }
+
+    /**
+     * Gönderilen şablon — KATI, bugünün tarihiyle (2026-12-24, N-A düzeltme): günü düzenleme penceresinden
+     * ({@link OnCallRoutineCodes#EDIT_WINDOW_DAYS} gün) eski tek seferlik görevler etkin görev ve bölüm sınırlarına
+     * SAYILMAZ ({@link #countsTowardLimits}); toplam görev sınırı ({@link #MAX_TASKS}) her görevi sayar.
+     */
+    public static Template parseStrict(Object raw, java.time.LocalDate today) {
+        return parse(raw, true, today);
+    }
+
+    /**
+     * Görev etkin görev / bölüm sınırına sayılır mı. Tek seferlik olmayan görev her zaman sayılır. Katı okumada ({@code today}
+     * verilmişse) günü {@code today − EDIT_WINDOW_DAYS}'ten önce olan tek seferlik görev SAYILMAZ: o gün artık değiştirilemez,
+     * görev bir daha gelmez — kaydı kilitlememeli (görev otomatik silinmez; düzenleyicide geçmiş grubunda durur, kullanıcı
+     * siler). Esnek okumada ({@code strict} false) HİÇBİR tek seferlik görev sayılmaz: esnek okuma, katının bir gün kabul
+     * ettiği şablondan asla görev düşürmemeli (katı kabul kümesi zamanla büyür).
+     */
+    static boolean countsTowardLimits(Task t, boolean strict, java.time.LocalDate today) {
+        if (!OnCallRoutineCodes.FREQ_ONCE.equals(t.frequency())) return true;
+        if (!strict) return false;
+        if (today == null) return true;
+        java.time.LocalDate d = t.onceDay();
+        return d == null || !d.isBefore(today.minusDays(OnCallRoutineCodes.EDIT_WINDOW_DAYS));
     }
 
     /**
@@ -179,7 +203,7 @@ public final class OnCallRoutineTemplate {
         }
     }
 
-    private static Template parse(Object raw, boolean strict) {
+    private static Template parse(Object raw, boolean strict, java.time.LocalDate today) {
         if (!(raw instanceof Map<?, ?> root)) {
             if (strict) throw field("template", "Şablon gönderilmedi ya da biçimi bozuk. Sayfayı yenileyip yeniden deneyin.",
                     "The template wasn't sent or its format is broken. Reload the page and try again.");
@@ -228,22 +252,32 @@ public final class OnCallRoutineTemplate {
             List<Task> tasks = new ArrayList<>();
             ids.add(sid);
             if (tl instanceof List<?> tasksRaw) {
-                if (strict && tasksRaw.size() > MAX_TASKS_PER_SECTION) {
-                    throw field(sp + "tasks", "Bir bölümde en çok " + MAX_TASKS_PER_SECTION + " görev olabilir. Görevleri başka bölümlere dağıtın.",
-                            "A section can have at most " + MAX_TASKS_PER_SECTION + " tasks. Spread the tasks over other sections.");
-                }
+                int sectionCounted = 0;
                 for (Object to : tasksRaw) {
                     if (total >= MAX_TASKS) {
-                        if (strict) throw field("template", "Şablonda en çok " + MAX_TASKS + " görev olabilir. Kullanılmayan görevleri silin.",
-                                "A template can have at most " + MAX_TASKS + " tasks. Delete tasks you don't use.");
+                        if (strict) throw field("template", "Şablonda en çok " + MAX_TASKS + " görev olabilir. Kullanılmayan görevleri "
+                                        + "ve günü geçmiş tek seferlik görevleri silin.",
+                                "A template can have at most " + MAX_TASKS + " tasks. Delete tasks you don't use and one-off tasks "
+                                        + "whose day has passed.");
                         break;
                     }
-                    if (tasks.size() >= MAX_TASKS_PER_SECTION) break;
                     Task t = task(to, sp, ids, strict);
                     if (t == null) continue;
-                    if (t.active() && active >= MAX_ACTIVE_TASKS) {
-                        if (strict) throw field("template", "Şablonda en çok " + MAX_ACTIVE_TASKS + " etkin görev olabilir. Bazı görevleri pasife alın.",
-                                "A template can have at most " + MAX_ACTIVE_TASKS + " active tasks. Deactivate some tasks.");
+                    boolean counted = countsTowardLimits(t, strict, today);
+                    if (counted && sectionCounted >= MAX_TASKS_PER_SECTION) {
+                        if (strict) throw field(sp + "tasks", "Bir bölümde en çok " + MAX_TASKS_PER_SECTION + " görev olabilir (günü "
+                                        + OnCallRoutineCodes.EDIT_WINDOW_DAYS + " günden eski tek seferlik görevler sayılmaz). Görevleri "
+                                        + "başka bölümlere dağıtın.",
+                                "A section can have at most " + MAX_TASKS_PER_SECTION + " tasks (one-off tasks whose day is more than "
+                                        + OnCallRoutineCodes.EDIT_WINDOW_DAYS + " days ago don't count). Spread the tasks over other sections.");
+                        continue;
+                    }
+                    if (counted && t.active() && active >= MAX_ACTIVE_TASKS) {
+                        if (strict) throw field("template", "Şablonda en çok " + MAX_ACTIVE_TASKS + " etkin görev olabilir (günü "
+                                        + OnCallRoutineCodes.EDIT_WINDOW_DAYS + " günden eski tek seferlik görevler sayılmaz). Bazı "
+                                        + "görevleri pasife alın.",
+                                "A template can have at most " + MAX_ACTIVE_TASKS + " active tasks (one-off tasks whose day is more than "
+                                        + OnCallRoutineCodes.EDIT_WINDOW_DAYS + " days ago don't count). Deactivate some tasks.");
                         continue;
                     }
                     if (links + t.links().size() > MAX_LINKS) {
@@ -257,7 +291,8 @@ public final class OnCallRoutineTemplate {
                     tasks.add(t);
                     total++;
                     links += t.links().size();
-                    if (t.active()) active++;
+                    if (counted) sectionCounted++;
+                    if (counted && t.active()) active++;
                 }
             } else if (tl != null && strict) {
                 throw field(sp + "tasks", "Bölümün görev listesi bozuk. Sayfayı yenileyip yeniden deneyin.",

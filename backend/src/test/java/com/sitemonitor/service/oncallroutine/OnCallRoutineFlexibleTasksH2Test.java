@@ -20,6 +20,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -30,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static com.sitemonitor.service.oncallroutine.OnCallRoutineTestRig.A;
 import static com.sitemonitor.service.oncallroutine.OnCallRoutineTestRig.MON_0900;
@@ -65,6 +67,7 @@ class OnCallRoutineFlexibleTasksH2Test {
     OnCallRoutineTestRig rig;
     OnCallRoutineService svc;
     OnCallRoutineStore store;
+    OnCallRoutineConditions conditions;
     final FakeSources src = new FakeSources();
 
     /** Değiştirilebilir koşul kaynakları (her {@code rig.ctx()} yeni tembel girdi kurar — değişiklik görünür). */
@@ -73,20 +76,31 @@ class OnCallRoutineFlexibleTasksH2Test {
         volatile boolean alertsFail;
         volatile List<Instant[]> occ = new ArrayList<>();
         volatile boolean maintenanceFail;
+        /** Bir veritabanı işlemi açıkken yapılan kaynak okumaları (inceleme 2026-12-24 #1: hep 0 olmalı). */
+        final AtomicInteger inTxCalls = new AtomicInteger();
+        final AtomicInteger maintenanceReads = new AtomicInteger();
+
+        private void noteTx() {
+            if (TransactionSynchronizationManager.isActualTransactionActive()) inTxCalls.incrementAndGet();
+        }
 
         @Override
         public boolean holidaysKnown() {
+            noteTx();
             return true;
         }
 
         @Override
         public AlertDays criticalAlertDays(long teamId, LocalDate from, LocalDate toExclusive) {
+            noteTx();
             if (alertsFail) throw new IllegalStateException("db");
             return new AlertDays(alertDays, null);
         }
 
         @Override
         public Occurrences maintenance(long teamId) {
+            noteTx();
+            maintenanceReads.incrementAndGet();
             if (maintenanceFail) throw new IllegalStateException("db");
             List<Instant[]> snap = List.copyOf(occ);
             return (from, to) -> snap.stream().filter(o -> o[0].isBefore(to) && o[1].isAfter(from)).toList();
@@ -99,14 +113,17 @@ class OnCallRoutineFlexibleTasksH2Test {
         rig.clean();
         svc = rig.svc;
         store = rig.store;
-        OnCallRoutineConditions conditions = new OnCallRoutineConditions();
+        conditions = new OnCallRoutineConditions();
         conditions.sources = src;
+        // testler kaynakları aynı saniyede değiştirir; paylaşılan önbellek ayrı testte açılır
+        conditions.cacheTtlMs = 0;
         svc.conditions = conditions;
     }
 
     @AfterEach
     void tearDown() {
         rig.clean();
+        assertThat(src.inTxCalls.get()).as("koşul kaynağı bir veritabanı işleminin içinde okunmadı").isZero();
     }
 
     static Map<String, Object> task(String id, Object... kv) {
@@ -349,5 +366,95 @@ class OnCallRoutineFlexibleTasksH2Test {
         assertThat(store.day(TEAM, "2026-11-25").status()).isEqualTo("MISSED");
         Map<String, String> snap = new HashMap<>(OnCallRoutineConditionSnapshot.parse(store.day(TEAM, "2026-11-25").conditionsJson()));
         assertThat(snap).containsEntry("AFTER_CRITICAL_ALERT", "Y");
+    }
+
+    // ── İnceleme 2026-12-24 ──────────────────────────────────────────────────────────────────────
+
+    @Test
+    @DisplayName("tamamlama koşulları kesinleştirir (finalize): gün içinde bile N ve okunamayan U yazılır; işlem içinde kaynak okunmaz")
+    void completeDayFinalizesConditions() {
+        rig.at(MON_0900);
+        rig.saveTemplate(tpl(task("d1"), task("cm", "condition", "MAINTENANCE_DAY"), task("ca", "condition", "AFTER_CRITICAL_ALERT")));
+        src.alertsFail = true;
+        rig.at(TUE_1000);
+        svc.applyState(rig.ctx(), TUE, "d1", "DAY", "2026-11-24", "DONE", null, null, A, true);
+        assertThat(OnCallRoutineConditionSnapshot.parse(store.day(TEAM, "2026-11-24").conditionsJson()))
+                .as("gün sürerken N / U yazılmaz").isEmpty();
+        int v = store.day(TEAM, "2026-11-24").version();
+        OnCallRoutineService.Completion done = svc.completeDay(rig.ctx(), TUE, v, null, null, A);
+        assertThat(done.status()).isEqualTo("COMPLETED");
+        assertThat(OnCallRoutineConditionSnapshot.parse(store.day(TEAM, "2026-11-24").conditionsJson()))
+                .containsEntry("MAINTENANCE_DAY", "N").containsEntry("AFTER_CRITICAL_ALERT", "U");
+        // kaynak sonradan değişse de tamamlanmış gün aynı kalır
+        src.alertsFail = false;
+        src.alertDays = Set.of(MON);
+        src.occ = List.<Instant[]>of(new Instant[] {at(TUE, 14), at(TUE, 15)});
+        Map<String, Map<String, Object>> after = itemsOf(svc.day(rig.ctx(), WORKER, TUE));
+        assertThat(after).doesNotContainKey("cm");
+        assertThat(after.get("ca")).containsEntry("required", false);
+    }
+
+    @Test
+    @DisplayName("paylaşılan önbellek: aynı gün iki sayfa açılışı tek bakım okuması yapar")
+    void sharedCacheOneSourceRead() {
+        conditions.cacheTtlMs = OnCallRoutineConditions.CACHE_TTL_MS;
+        rig.at(MON_0900);
+        rig.saveTemplate(tpl(task("d1"), task("cm", "condition", "MAINTENANCE_DAY")));
+        src.occ = List.<Instant[]>of(new Instant[] {at(TUE, 14), at(TUE, 15)});
+        rig.at(TUE_1000);
+        int before = src.maintenanceReads.get();
+        assertThat(itemsOf(svc.day(rig.ctx(), WORKER, TUE)).get("cm")).containsEntry("required", true);
+        int afterFirst = src.maintenanceReads.get();
+        assertThat(afterFirst).isGreaterThan(before);
+        assertThat(store.day(TEAM, "2026-11-24")).as("gün satırı yok — karar görüntüden değil önbellekten gelmeli").isNull();
+        assertThat(itemsOf(svc.day(rig.ctx(), WORKER, TUE)).get("cm")).containsEntry("required", true);
+        assertThat(src.maintenanceReads.get()).as("ikinci açılış kaynağı yeniden okumaz").isEqualTo(afterFirst);
+    }
+
+    @Test
+    @DisplayName("geçmiş tek seferlik görev bölüm / etkin sınırına sayılmaz (günü düzenleme penceresinden eskiyse); penceredeyse sayılır")
+    void spentOnceTaskDoesNotFillSectionLimit() {
+        rig.at(MON_0900);
+        List<Object> base = new ArrayList<>();
+        for (int i = 0; i < OnCallRoutineTemplate.MAX_TASKS_PER_SECTION - 1; i++) base.add(task("d" + i));
+        List<Object> first = new ArrayList<>(base);
+        first.add(task("o1", "frequency", "ONCE", "once_date", "2026-11-23"));
+        rig.saveTemplate(Map.of("sections", List.of(Map.of("id", "s1", "title", "Sabah", "tasks", first))));
+
+        List<Object> grown = new ArrayList<>(first);
+        grown.add(task("dx"));
+        Map<String, Object> grownTpl = Map.of("sections", List.of(Map.of("id", "s1", "title", "Sabah", "tasks", grown)));
+        // 7 gün sonra (Pazartesi 30 Kasım): 23 Kasım hâlâ pencerede → sayılır → bölüm sınırı
+        rig.at(MON2_0900);
+        assertThatThrownBy(() -> rig.saveTemplate(grownTpl))
+                .satisfies(e -> assertThat(fieldOf(e)).isEqualTo("template.s1.tasks"));
+        // 9 gün sonra (2 Aralık): pencere dışı → sayılmaz → kayıt geçer
+        rig.at(Instant.parse("2026-12-02T07:00:00Z"));
+        rig.saveTemplate(grownTpl);
+        assertThat(rig.ctx().template().sections().get(0).tasks()).hasSize(OnCallRoutineTemplate.MAX_TASKS_PER_SECTION + 1);
+    }
+
+    @Test
+    @DisplayName("tatil takvimi okunamıyorsa tek seferlik görev günü engellenmez; yanıt uyarı taşır (sessizce kabul edilmez)")
+    void unknownHolidayCalendarWarns() {
+        com.sitemonitor.service.dbquery.HolidayCalendarService hol =
+                org.mockito.Mockito.mock(com.sitemonitor.service.dbquery.HolidayCalendarService.class);
+        org.mockito.Mockito.when(hol.known()).thenReturn(false);
+        org.mockito.Mockito.when(hol.days()).thenReturn(Set.of());
+        svc.holidays = hol;
+        rig.at(MON_0900);
+        OnCallRoutineService.SaveResult r = rig.saveTemplate(tpl(task("d1"), task("o1", "frequency", "ONCE", "once_date", "2026-11-25")));
+        assertThat(r.changed()).isTrue();
+        assertThat(r.data().get("warnings")).isEqualTo(List.of(Map.of("code", OnCallRoutineCodes.WARN_ONCE_HOLIDAY_UNCHECKED,
+                "field", "template.s1.o1.once_date")));
+        // değişmeyen görev yeniden denetlenmez → uyarı yok
+        OnCallRoutineService.SaveResult again = rig.saveTemplate(tpl(task("d1"), task("d2"),
+                task("o1", "frequency", "ONCE", "once_date", "2026-11-25")));
+        assertThat(again.data()).doesNotContainKey("warnings");
+        // takvim okunuyorsa uyarı yok
+        org.mockito.Mockito.when(hol.known()).thenReturn(true);
+        OnCallRoutineService.SaveResult known = rig.saveTemplate(tpl(task("d1"), task("d2"),
+                task("o1", "frequency", "ONCE", "once_date", "2026-11-26")));
+        assertThat(known.data()).doesNotContainKey("warnings");
     }
 }

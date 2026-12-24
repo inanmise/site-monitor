@@ -7,7 +7,9 @@ import {
   sectionErrorSignatures, settingsPatch, suggestLabel, taskErrorSignature, taskErrorSignatures, taskSummary, toWire, toggleSignal, updateTask, validateSettings,
   validateTemplate, visibleErrors, windowLabel, withFrequency, withMonthlyRule, linkUrlProblem,
   CONDITIONS as NA_CONDITIONS, addDaysIso, addTodayTask, isPastOnce, istanbulToday, dayText,
+  isSpentOnce, countActiveLimited, sectionLimitedCount, SPENT_ONCE_DAYS, saveWarningKeys, SAVE_WARNING_KEYS,
 } from '../components/oncallroutine/templateEditorModel.js'
+import { readJavaMain } from './helpers/javaTable.js'
 
 /**
  * Nöbet rutini şablon düzenleyicisinin SAF modeli (2026-11-26): biçim, kimlik, taslak işlemleri, sunucu doğrulamasının
@@ -484,5 +486,64 @@ describe('N-A tek seferlik + koşullu görevler', () => {
     expect(frequencyLabel(fakeT, { frequency: 'ONCE', once_date: '2026-12-25' })).toBe('or.freq.ONCE · 25.12.2026')
     expect(frequencyLabel(fakeT, { frequency: 'ONCE' })).toBe('or.freq.ONCE · ?')
     expect(frequencyLabel(fakeT, { frequency: 'DAILY', condition: 'AFTER_MAINTENANCE' })).toBe('or.freq.DAILY · or.cond.AFTER_MAINTENANCE')
+  })
+})
+
+describe('N-A inceleme düzeltmeleri (2026-12-24): eski tek seferlik görev sınırlara sayılmaz, kayıt uyarıları', () => {
+  const CODES_SRC = readJavaMain('service/oncallroutine/OnCallRoutineCodes.java')
+  const today = '2026-12-24'
+  const once = (id, day) => task(id, id, { frequency: 'ONCE', once_date: day })
+
+  it('SPENT_ONCE_DAYS = Java EDIT_WINDOW_DAYS, uyarı kodu = Java WARN_ONCE_HOLIDAY_UNCHECKED', () => {
+    const m = /EDIT_WINDOW_DAYS\s*=\s*(\d+)\s*;/.exec(CODES_SRC)
+    expect(m).not.toBeNull()
+    expect(SPENT_ONCE_DAYS).toBe(Number(m[1]))
+    const w = /WARN_ONCE_HOLIDAY_UNCHECKED\s*=\s*"([^"]+)"/.exec(CODES_SRC)
+    expect(w).not.toBeNull()
+    expect(Object.keys(SAVE_WARNING_KEYS)).toEqual([w[1]])
+  })
+
+  it('isSpentOnce doğruluk tablosu: sınır günü (today − 7) sayılır, bir gün öncesi sayılmaz', () => {
+    expect(isSpentOnce(once('a', '2026-12-17'), today)).toBe(false)
+    expect(isSpentOnce(once('a', '2026-12-16'), today)).toBe(true)
+    expect(isSpentOnce(once('a', '2027-01-05'), today)).toBe(false)
+    expect(isSpentOnce(once('a', null), today)).toBe(false)
+    expect(isSpentOnce(once('a', '2026-02-31'), today)).toBe(false)
+    expect(isSpentOnce(task('d', 'd', { once_date: '2020-01-01' }), today)).toBe(false)
+    expect(isSpentOnce(once('a', '2020-01-01'), null)).toBe(false)
+  })
+
+  it('countActiveLimited / sectionLimitedCount eski tek seferlik görevi saymaz, toplam her görevi sayar', () => {
+    const t = tpl(sec('s-1', 'A', [task('t-1'), once('t-2', '2026-11-01'), once('t-3', '2026-12-20'), task('t-4', 't-4', { active: false })]))
+    expect(countTasks(t)).toBe(4)
+    expect(countActive(t)).toBe(3)
+    expect(countActiveLimited(t, today)).toBe(2)
+    expect(sectionLimitedCount(t.sections[0].tasks, today)).toBe(3)
+  })
+
+  it('validateTemplate: geçmiş tek seferlik görev bölüm sınırını doldurmaz, güncel olan doldurur', () => {
+    const limits = { ...DEFAULT_LIMITS, tasks_per_section: 2, active_tasks: 2 }
+    const spent = tpl(sec('s-1', 'A', [task('t-1'), task('t-2'), once('t-3', '2026-11-01')]))
+    const ok = validateTemplate(spent, limits, { today })
+    expect(ok['template.s-1.tasks']).toBeUndefined()
+    expect(ok.template).toBeUndefined()
+    const fresh = tpl(sec('s-1', 'A', [task('t-1'), task('t-2'), once('t-3', '2026-12-20')]))
+    const bad = validateTemplate(fresh, limits, { today })
+    expect(bad.template || bad['template.s-1.tasks']).toBeTruthy()
+  })
+
+  it('importLimitProblems aynı kuralı uygular', () => {
+    const limits = { ...DEFAULT_LIMITS, tasks_per_section: 2 }
+    const spent = tpl(sec('s-1', 'A', [task('t-1'), task('t-2'), once('t-3', '2026-11-01')]))
+    expect(importLimitProblems(spent, limits, { today })).toEqual([])
+    const fresh = tpl(sec('s-1', 'A', [task('t-1'), task('t-2'), once('t-3', '2026-12-30')]))
+    expect(importLimitProblems(fresh, limits, { today }).length).toBe(1)
+  })
+
+  it('saveWarningKeys: bilinen kodlar bir kez, bilinmeyen ve bozuk girdiler atlanır', () => {
+    expect(saveWarningKeys(null)).toEqual([])
+    expect(saveWarningKeys({ warnings: 'x' })).toEqual([])
+    expect(saveWarningKeys({ warnings: [{ code: 'ONCE_HOLIDAY_UNCHECKED' }, { code: 'ONCE_HOLIDAY_UNCHECKED' }, { code: 'BOGUS' }, null] }))
+      .toEqual(['or.tpl.onceHolidayUnchecked'])
   })
 })

@@ -132,6 +132,56 @@ describe('TodayTaskDialog', () => {
     expect(onAdded).not.toHaveBeenCalled()
   })
 
+  it('zaman aşımı → yeniden okuma hatası → yeniden Kaydet → 409: görev şablondaysa eklendi sayılır, ikinci kopya gönderilmez (inceleme 2026-12-24 #4)', async () => {
+    const saved = JSON.parse(JSON.stringify(TPL))
+    saved.sections[1].tasks.push(task('t-x', 'Kontrol', { frequency: 'ONCE', once_date: TODAY }))
+    r().template
+      .mockResolvedValueOnce(loaded())                                                       // açılış
+      .mockResolvedValueOnce({ success: false, status: 503, code: 'DB_UNAVAILABLE', error: 'db' })  // belirsizlik sonrası okuma
+      .mockResolvedValueOnce(loaded(saved, 8))                                                // 409 sonrası okuma: ilk kayıt yazılmış
+    r().saveTemplate
+      .mockResolvedValueOnce({ success: false, status: 504, code: 'REQUEST_TIMEOUT', error: 'zaman' })
+      .mockResolvedValueOnce({ success: false, status: 409, code: 'CONCURRENT_MODIFICATION', error: 'x' })
+    const { onAdded, onClose } = mount()
+    await ready()
+    typeTitle('Kontrol')
+    fireEvent.click(slot('or-today-task-save'))
+    await waitFor(() => expect(document.body.textContent).toContain(TR['or.todayTask.unsure']))
+    expect(onAdded).not.toHaveBeenCalled()
+    fireEvent.click(slot('or-today-task-save'))
+    await waitFor(() => expect(onAdded).toHaveBeenCalledTimes(1))
+    expect(onClose).toHaveBeenCalled()
+    expect(r().saveTemplate).toHaveBeenCalledTimes(2)
+    expect(r().saveTemplate.mock.calls[1][1].version).toBe(7)
+    expect(toastMock.success).toHaveBeenCalledWith(TR['or.todayTask.added'].replace('{0}', 'Kontrol'))
+  })
+
+  it('409 ve görev şablonda yok: yeniden okunan şablonla bir kez daha denenir (davranış korunur)', async () => {
+    const theirs = JSON.parse(JSON.stringify(TPL))
+    theirs.sections[0].tasks.push(task('t-y', 'Kontrol'))   // aynı başlıklı ama GÜNLÜK — bugünün tek seferlik görevi değil
+    r().template.mockResolvedValueOnce(loaded()).mockResolvedValueOnce(loaded(theirs, 9))
+    r().saveTemplate.mockResolvedValueOnce({ success: false, status: 409, code: 'CONCURRENT_MODIFICATION', error: 'x' })
+    const { onAdded } = mount()
+    await ready()
+    typeTitle('Kontrol')
+    fireEvent.click(slot('or-today-task-save'))
+    await waitFor(() => expect(r().saveTemplate).toHaveBeenCalledTimes(2))
+    expect(lastBody().version).toBe(9)
+    await waitFor(() => expect(onAdded).toHaveBeenCalledTimes(1))
+  })
+
+  it('kayıt yanıtındaki uyarı (tatil takvimi okunamadı) bilgi bildirimiyle söylenir', async () => {
+    r().saveTemplate.mockResolvedValueOnce({ success: true, data: { changed: true, template_version: 8,
+      warnings: [{ code: 'ONCE_HOLIDAY_UNCHECKED', field: 'template.s-2.t-a.once_date' }, { code: 'BILINMEYEN', field: 'x' }] } })
+    const { onAdded } = mount()
+    await ready()
+    typeTitle('Kontrol')
+    fireEvent.click(slot('or-today-task-save'))
+    await waitFor(() => expect(onAdded).toHaveBeenCalled())
+    expect(toastMock.info).toHaveBeenCalledTimes(1)
+    expect(toastMock.info).toHaveBeenCalledWith(TR['or.tpl.onceHolidayUnchecked'], 10000)
+  })
+
   it('sunucunun alan hatası (ör. iş günü değil) gösterilir', async () => {
     const msg = 'Tek seferlik görevin günü iş günü değil. Bir iş günü seçin.'
     r().saveTemplate.mockResolvedValueOnce({ success: false, status: 400, code: 'VALIDATION_FAILED', error: msg, field: 'template.s-2.t-a.once_date' })

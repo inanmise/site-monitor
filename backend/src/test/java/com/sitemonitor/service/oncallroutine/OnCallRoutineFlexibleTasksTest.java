@@ -216,7 +216,7 @@ class OnCallRoutineFlexibleTasksTest {
 
     // ── Koşul kaynakları ─────────────────────────────────────────────────────────────────────────
 
-    static final class FakeSources implements Sources {
+    static class FakeSources implements Sources {
         boolean holidaysKnown = true;
         Set<LocalDate> alertDays = Set.of();
         LocalDate knownFrom;
@@ -362,5 +362,133 @@ class OnCallRoutineFlexibleTasksTest {
         Template t = OnCallRoutineTemplate.parseStrict(tpl(task("c1", "condition", "MAINTENANCE_DAY"),
                 task("c2", "condition", "AFTER_HOLIDAY", "active", false), task("d1")));
         assertThat(OnCallRoutineConditionSnapshot.usedConditions(t)).containsExactly("MAINTENANCE_DAY");
+    }
+
+    // ── İnceleme 2026-12-24: işlem dışı okuma, paylaşılan önbellek, tavan → bilinmiyor, geçmiş tek seferlik görev ─────
+
+    @Test
+    @DisplayName("işlem içinde: bellekte olmayan koşul kaynağı OKUMAZ, U döner ve belleğe yazmaz; işlem dışında okunur")
+    void noSourceReadInsideTransaction() {
+        FakeSources src = new FakeSources();
+        src.occ.add(new Instant[] {at(TUE, 10, 0), at(TUE, 11, 0)});
+        src.alertDays = Set.of(MON);
+        OnCallRoutineConditions c = new OnCallRoutineConditions();
+        c.sources = src;
+        OnCallRoutineConditions.LazyFacts f = c.forTeam(7L, S, Set.of());
+        org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            assertThat(f.state("MAINTENANCE_DAY", TUE)).isEqualTo("U");
+            assertThat(f.state("AFTER_CRITICAL_ALERT", TUE)).isEqualTo("U");
+            assertThat(f.state("AFTER_MAINTENANCE", WED)).isEqualTo("U");
+            assertThat(src.maintenanceReads.get()).isZero();
+            assertThat(src.alertReads.get()).isZero();
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+        assertThat(f.state("MAINTENANCE_DAY", TUE)).as("işlem dışında kaynak okunur, U kalıcı değildi").isEqualTo("Y");
+        assertThat(f.state("AFTER_CRITICAL_ALERT", TUE)).isEqualTo("Y");
+        // ısıtılmış karar işlem içinde bellekten gelir
+        org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            assertThat(f.state("MAINTENANCE_DAY", TUE)).isEqualTo("Y");
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+    }
+
+    @Test
+    @DisplayName("paylaşılan önbellek: aynı takım × koşul × gün iki bağlamda tek kaynak okuması; süre dolunca yeniden; U önbelleğe girmez")
+    void sharedCacheOneRead() {
+        FakeSources src = new FakeSources();
+        src.occ.add(new Instant[] {at(TUE, 10, 0), at(TUE, 11, 0)});
+        java.util.concurrent.atomic.AtomicLong now = new java.util.concurrent.atomic.AtomicLong(1_000_000L);
+        OnCallRoutineConditions c = new OnCallRoutineConditions();
+        c.sources = src;
+        c.clock = now::get;
+        assertThat(c.forTeam(7L, S, Set.of()).state("MAINTENANCE_DAY", TUE)).isEqualTo("Y");
+        assertThat(c.forTeam(7L, S, Set.of()).state("MAINTENANCE_DAY", TUE)).isEqualTo("Y");
+        assertThat(src.maintenanceReads.get()).isEqualTo(1);
+        // başka takım ayrı anahtar
+        c.forTeam(8L, S, Set.of()).state("MAINTENANCE_DAY", TUE);
+        assertThat(src.maintenanceReads.get()).isEqualTo(2);
+        now.addAndGet(OnCallRoutineConditions.CACHE_TTL_MS + 1);
+        c.forTeam(7L, S, Set.of()).state("MAINTENANCE_DAY", TUE);
+        assertThat(src.maintenanceReads.get()).as("süre doldu, yeniden okunur").isEqualTo(3);
+
+        FakeSources failing = new FakeSources();
+        failing.maintenanceFail = new IllegalStateException("db");
+        OnCallRoutineConditions c2 = new OnCallRoutineConditions();
+        c2.sources = failing;
+        assertThat(c2.forTeam(7L, S, Set.of()).state("MAINTENANCE_DAY", TUE)).isEqualTo("U");
+        failing.maintenanceFail = null;
+        failing.occ.add(new Instant[] {at(TUE, 10, 0), at(TUE, 11, 0)});
+        assertThat(c2.forTeam(7L, S, Set.of()).state("MAINTENANCE_DAY", TUE)).as("hata önbelleğe girmedi").isEqualTo("Y");
+        assertThat(c2.cacheSize()).isEqualTo(1);
+
+        c2.cacheTtlMs = 0;
+        int before = failing.maintenanceReads.get();
+        c2.forTeam(9L, S, Set.of()).state("MAINTENANCE_DAY", TUE);
+        c2.forTeam(9L, S, Set.of()).state("MAINTENANCE_DAY", TUE);
+        assertThat(failing.maintenanceReads.get()).as("önbellek kapalı").isEqualTo(before + 2);
+    }
+
+    @Test
+    @DisplayName("bakım kaynağı bilinmiyor (pencere ya da oluşum tavanı aşıldı, between null) → U, asla N")
+    void maintenanceUnknownWhenCapped() {
+        FakeSources src = new FakeSources() {
+            @Override
+            public Occurrences maintenance(long teamId) {
+                maintenanceReads.incrementAndGet();
+                return (from, to) -> null;
+            }
+        };
+        OnCallRoutineConditions.LazyFacts f = lazy(src, Set.of());
+        assertThat(f.state("MAINTENANCE_DAY", TUE)).isEqualTo("U");
+        assertThat(f.state("AFTER_MAINTENANCE", WED)).isEqualTo("U");
+    }
+
+    @Test
+    @DisplayName("geçmiş tek seferlik görev: günü düzenleme penceresinden eski olan etkin / bölüm sınırına sayılmaz; toplam sınır sayar")
+    void spentOnceTasksDoNotFillLimits() {
+        LocalDate today = LocalDate.parse("2026-12-24");
+        String spent = today.minusDays(OnCallRoutineCodes.EDIT_WINDOW_DAYS + 1L).toString();
+        String edge = today.minusDays(OnCallRoutineCodes.EDIT_WINDOW_DAYS).toString();
+        List<Object> full = new ArrayList<>();
+        for (int i = 0; i < OnCallRoutineTemplate.MAX_TASKS_PER_SECTION; i++) full.add(task("d" + i));
+        List<Object> withSpent = new ArrayList<>(full);
+        for (int i = 0; i < 5; i++) withSpent.add(task("o" + i, "frequency", "ONCE", "once_date", spent));
+        Map<String, Object> raw = Map.of("sections", List.of(Map.of("id", "s1", "title", "Sabah", "tasks", withSpent)));
+        Template t = OnCallRoutineTemplate.parseStrict(raw, today);
+        assertThat(t.sections().get(0).tasks()).hasSize(OnCallRoutineTemplate.MAX_TASKS_PER_SECTION + 5);
+        // bugünsüz katı okuma her görevi sayar (eski davranış)
+        assertThatThrownBy(() -> OnCallRoutineTemplate.parseStrict(raw))
+                .satisfies(e -> assertThat(fieldOf(e)).isEqualTo("template.s1.tasks"));
+        // penceredeki (değiştirilebilir) tek seferlik görev sayılır
+        List<Object> withEdge = new ArrayList<>(full);
+        withEdge.add(task("oe", "frequency", "ONCE", "once_date", edge));
+        assertThatThrownBy(() -> OnCallRoutineTemplate.parseStrict(
+                Map.of("sections", List.of(Map.of("id", "s1", "title", "Sabah", "tasks", withEdge))), today))
+                .satisfies(e -> assertThat(fieldOf(e)).isEqualTo("template.s1.tasks"))
+                .hasMessageContaining(String.valueOf(OnCallRoutineCodes.EDIT_WINDOW_DAYS));
+        // esnek okuma katının kabul ettiğini düşürmez
+        Template back = OnCallRoutineTemplate.readStored(OnCallRoutineTemplate.toJson(t)).template();
+        assertThat(back.sections().get(0).tasks()).hasSize(OnCallRoutineTemplate.MAX_TASKS_PER_SECTION + 5);
+
+        // etkin sınır: 200 etkin + geçmiş tek seferlik etkin görevler kabul
+        List<Object> secs = new ArrayList<>();
+        int n = 0;
+        int[] sizes = {70, 70, OnCallRoutineTemplate.MAX_ACTIVE_TASKS - 140};
+        for (int sIdx = 0; sIdx < sizes.length; sIdx++) {
+            List<Object> tasks = new ArrayList<>();
+            for (int i = 0; i < sizes[sIdx]; i++) tasks.add(task("a" + (n++)));
+            if (sIdx == sizes.length - 1) tasks.add(task("os", "frequency", "ONCE", "once_date", spent));
+            secs.add(Map.of("id", "s" + sIdx, "title", "B" + sIdx, "tasks", tasks));
+        }
+        Template active = OnCallRoutineTemplate.parseStrict(Map.of("sections", secs), today);
+        assertThat(active.activeCount()).isEqualTo(OnCallRoutineTemplate.MAX_ACTIVE_TASKS + 1);
+        assertThatThrownBy(() -> OnCallRoutineTemplate.parseStrict(Map.of("sections", secs)))
+                .satisfies(e -> assertThat(fieldOf(e)).isEqualTo("template"));
+        assertThat(OnCallRoutineTemplate.readStored(OnCallRoutineTemplate.toJson(active)).template().activeCount())
+                .isEqualTo(OnCallRoutineTemplate.MAX_ACTIVE_TASKS + 1);
     }
 }

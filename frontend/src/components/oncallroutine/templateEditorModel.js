@@ -268,6 +268,26 @@ export function countActive(tpl) {
   return n
 }
 
+/**
+ * Etkin görev / bölüm sınırına sayılan görev sayıları (sunucu `OnCallRoutineTemplate.countsTowardLimits` ile AYNI kural,
+ * 2026-12-24): günü düzenleme penceresinden ({@link SPENT_ONCE_DAYS} gün) eski tek seferlik görev sayılmaz — o gün artık
+ * değiştirilemez, görev bir daha gelmez. Toplam görev sınırı her görevi sayar. `today` okunamazsa her görev sayılır.
+ */
+export function countActiveLimited(tpl, today = istanbulToday()) {
+  let active = 0
+  for (const s of tpl?.sections || []) {
+    for (const t of s.tasks || []) if (t.active !== false && !isSpentOnce(t, today)) active += 1
+  }
+  return active
+}
+
+/** Bölüm sınırına sayılan görev sayısı (aynı kural). */
+export function sectionLimitedCount(tasks, today = istanbulToday()) {
+  let n = 0
+  for (const t of tasks || []) if (!isSpentOnce(t, today)) n += 1
+  return n
+}
+
 export function countLinks(tpl) {
   let n = 0
   for (const s of tpl?.sections || []) {
@@ -397,6 +417,36 @@ export function isPastOnce(task, today) {
   if (task?.frequency !== 'ONCE' || !dayOrNull(today)) return false
   const d = dayOrNull(task.once_date)
   return d != null && d < today
+}
+
+/**
+ * Şablon kaydı yanıtının uyarıları (`data.warnings[].code`, sunucu `OnCallRoutineCodes.WARN_*`; kodlar kalıcı) → çeviri
+ * anahtarları. Kayıt geçmiştir; uyarı yalnız söylenir (ör. tatil takvimi okunamadığı için tek seferlik görevin günü tatil
+ * denetimi yapılmadan kaydedildi). Bilinmeyen kod atlanır, her anahtar bir kez.
+ */
+export const SAVE_WARNING_KEYS = Object.freeze({ ONCE_HOLIDAY_UNCHECKED: 'or.tpl.onceHolidayUnchecked' })
+
+export function saveWarningKeys(data) {
+  const out = []
+  for (const w of Array.isArray(data?.warnings) ? data.warnings : []) {
+    const k = SAVE_WARNING_KEYS[w?.code]
+    if (k && !out.includes(k)) out.push(k)
+  }
+  return out
+}
+
+/** Tek seferlik görevin sınırlara sayılmadığı yaş (sunucu `EDIT_WINDOW_DAYS`; günü bundan eskiyse değiştirilemez). */
+export const SPENT_ONCE_DAYS = 7
+
+/**
+ * Sınırlara sayılmayan ("tükenmiş") tek seferlik görev mi: günü `today − SPENT_ONCE_DAYS`'ten önce. Sunucu kuralının
+ * aynası (`OnCallRoutineTemplate.countsTowardLimits`); günü okunamayan görev sayılır (tükenmiş sayılmaz).
+ */
+export function isSpentOnce(task, today) {
+  if (task?.frequency !== 'ONCE') return false
+  const cut = addDaysIso(today, -SPENT_ONCE_DAYS)
+  const d = dayOrNull(task.once_date)
+  return cut != null && d != null && d < cut
 }
 
 /** `dd.MM.yyyy` gösterimi; okunamazsa ham değer. */
@@ -572,14 +622,15 @@ function checkWindow(errors, prefix, from, to) {
  * required }` (`required` = yalnız "boş bırakılamaz"; arayüz bunları ancak kayıt denemesinden sonra gösterir).
  * `signalKeys` verilirse bilinmeyen sayaç da hatadır.
  */
-export function validateTemplate(tpl, limits = DEFAULT_LIMITS, { signalKeys = null } = {}) {
+export function validateTemplate(tpl, limits = DEFAULT_LIMITS, { signalKeys = null, today = istanbulToday() } = {}) {
   const L = resolveLimits(limits)
   const errors = {}
   const sections = tpl?.sections || []
   if (sections.length === 0) errors.template = err('or.tpl.v.sectionsMin', [], true)
   else if (sections.length > L.sections) errors.template = err('or.tpl.v.sectionsMax', [L.sections, sections.length])
   const total = countTasks(tpl)
-  const active = countActive(tpl)
+  // günü düzenleme penceresinden eski tek seferlik görev etkin / bölüm sınırına sayılmaz (sunucunun kuralı)
+  const active = countActiveLimited(tpl, today)
   const links = countLinks(tpl)
   if (!errors.template && total > L.tasks) errors.template = err('or.tpl.v.tasksMax', [L.tasks, total])
   if (!errors.template && active > L.active_tasks) errors.template = err('or.tpl.v.activeMax', [L.active_tasks, active])
@@ -594,7 +645,8 @@ export function validateTemplate(tpl, limits = DEFAULT_LIMITS, { signalKeys = nu
     checkTitle(errors, `${sp}.title`, s.title, L.section_title)
     checkWindow(errors, sp, s.window_from, s.window_to)
     const tasks = s.tasks || []
-    if (tasks.length > L.tasks_per_section) errors[`${sp}.tasks`] = err('or.tpl.v.sectionTasksMax', [L.tasks_per_section, tasks.length])
+    const counted = sectionLimitedCount(tasks, today)
+    if (counted > L.tasks_per_section) errors[`${sp}.tasks`] = err('or.tpl.v.sectionTasksMax', [L.tasks_per_section, counted])
     for (const t of tasks) {
       if (!ID_RE.test(strOr(t.id)) || seen.has(t.id)) badIds = true
       seen.add(t.id)
@@ -783,19 +835,19 @@ export function applyImport(draft, sections, mode = 'append', taken = new Set())
 }
 
 /** Birleşmiş şablonun sınır sorunları (içe aktar düğmesi bunlarla kilitlenir). `[{ k, a }]`. */
-export function importLimitProblems(tpl, limits = DEFAULT_LIMITS) {
+export function importLimitProblems(tpl, limits = DEFAULT_LIMITS, { today = istanbulToday() } = {}) {
   const L = resolveLimits(limits)
   const out = []
   const sections = tpl?.sections || []
   if (sections.length > L.sections) out.push(err('or.tpl.v.sectionsMax', [L.sections, sections.length]))
   const total = countTasks(tpl)
   if (total > L.tasks) out.push(err('or.tpl.v.tasksMax', [L.tasks, total]))
-  const active = countActive(tpl)
+  const active = countActiveLimited(tpl, today)
   if (active > L.active_tasks) out.push(err('or.tpl.v.activeMax', [L.active_tasks, active]))
   const links = countLinks(tpl)
   if (links > L.links_total) out.push(err('or.tpl.v.linksTotal', [L.links_total, links]))
   for (const s of sections) {
-    const n = (s.tasks || []).length
+    const n = sectionLimitedCount(s.tasks, today)
     if (n > L.tasks_per_section) { out.push(err('or.tpl.v.sectionTasksMax', [L.tasks_per_section, n])); break }
   }
   return out
