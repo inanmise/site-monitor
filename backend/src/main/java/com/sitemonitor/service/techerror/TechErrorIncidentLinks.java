@@ -16,8 +16,9 @@ import java.util.*;
  * "rapor dondurulmuş mu", CSV / JSON kodlaması. Veritabanına dokunmaz.
  *
  * <p><b>Grup anahtarları KALICI</b>: {@code topic}, {@code description}, {@code date}, {@code time}, {@code errors},
- * {@code outage}, {@code impact}. Açıklama parçaları KALICI: {@code rca}, {@code impact}, {@code resolution},
- * {@code technical}. Not kodları KALICI ({@link #NOTE_CODES}).
+ * {@code outage}, {@code impact}. Açıklama parçaları KALICI: metin {@link #TEXT_PARTS} ({@code rca}, {@code impact},
+ * {@code resolution}, {@code technical}) ve olay bilgileri {@link #FACT_PARTS} (2026-12-24). Not kodları KALICI
+ * ({@link #NOTE_CODES}).
  */
 public final class TechErrorIncidentLinks {
 
@@ -37,9 +38,32 @@ public final class TechErrorIncidentLinks {
     public static final String P_IMPACT = "impact";
     public static final String P_RESOLUTION = "resolution";
     public static final String P_TECHNICAL = "technical";
-    /** Açıklama parçalarının kanonik sırası. */
-    public static final List<String> PARTS = List.of(P_RCA, P_IMPACT, P_RESOLUTION, P_TECHNICAL);
+    /** Metin parçaları: olay kaydının markdown alanları (kalın başlık + dönüştürülmüş metin). */
+    public static final List<String> TEXT_PARTS = List.of(P_RCA, P_IMPACT, P_RESOLUTION, P_TECHNICAL);
+
+    // Olay bilgileri parçaları (2026-12-24, KALICI): kaydın kısa alanları, açıklamanın başında "Olay bilgileri" bloğunda
+    // birer madde satırı olur. Kullanıcı içe alırken duruma göre seçer; değeri olmayan parça satır yazmaz.
+    public static final String P_ERRORS = "errors";
+    public static final String P_CUSTOMERS = "customers";
+    public static final String P_TIMELINE = "timeline";
+    public static final String P_OUTAGE = "outage";
+    public static final String P_CLASSIFICATION = "classification";
+    public static final String P_SERVICES = "services";
+    public static final String P_CODES = "codes";
+    public static final String P_TYPES = "types";
+    public static final String P_SLA = "sla";
+    /** Olay bilgileri parçalarının kanonik sırası (bloktaki satır sırası). */
+    public static final List<String> FACT_PARTS = List.of(P_ERRORS, P_CUSTOMERS, P_TIMELINE, P_OUTAGE, P_CLASSIFICATION,
+            P_SERVICES, P_CODES, P_TYPES, P_SLA);
+    /** Bütün açıklama parçalarının kanonik sırası (CSV sırası): önce metin, sonra olay bilgileri. */
+    public static final List<String> PARTS = List.copyOf(concat(TEXT_PARTS, FACT_PARTS));
     public static final List<String> DEFAULT_PARTS = List.of(P_RCA, P_IMPACT, P_RESOLUTION);
+
+    private static List<String> concat(List<String> a, List<String> b) {
+        List<String> out = new ArrayList<>(a);
+        out.addAll(b);
+        return out;
+    }
 
     public static final String N_TOPIC_CLIPPED = "topic_clipped";
     public static final String N_DESCRIPTION_CLIPPED = "description_clipped";
@@ -111,12 +135,43 @@ public final class TechErrorIncidentLinks {
      * yazılmaz), kaçan değişiklik olmaz.
      */
     public static String sourceFp(TechErrorIncidentMapper.Source src) {
+        return sourceFp(src, null);
+    }
+
+    /**
+     * {@link #sourceFp(TechErrorIncidentMapper.Source)} + bağın SEÇİLİ olay bilgileri parçalarının okuduğu ek alanlar
+     * (2026-12-24). Yalnız seçili olay bilgileri parçası varsa iz uzar: o parçaları seçmemiş (bu sürümden önceki) bağın izi
+     * birebir aynı kalır — sürüm sonrası her bağ bir kez boşuna bayat görünmez.
+     */
+    public static String sourceFp(TechErrorIncidentMapper.Source src, Collection<String> parts) {
         if (src == null) return null;
         StringBuilder b = new StringBuilder(256);
         b.append(s(src.title())).append(SEP).append(s(src.occurredAt())).append(SEP).append(s(src.resolvedAt())).append(SEP)
                 .append(num(src.techErrorCount())).append(SEP).append(bool(src.outageRelated())).append(SEP)
                 .append(s(src.outageId())).append(SEP).append(num(src.affectedCustomers()));
-        for (String p : PARTS) {
+        if (parts != null) {
+            for (String p : FACT_PARTS) {
+                if (!parts.contains(p)) continue;
+                b.append(SEP).append(p).append('=');
+                switch (p) {
+                    case P_ERRORS -> b.append(num(src.techErrorCount()));
+                    case P_CUSTOMERS -> b.append(num(src.affectedCustomers())).append(SEP).append(num(src.affectedTransactions()));
+                    case P_TIMELINE -> b.append(s(src.occurredAt())).append(SEP).append(s(src.detectedAt())).append(SEP)
+                            .append(s(src.resolvedAt())).append(SEP).append(num(src.durationMinutes()));
+                    case P_OUTAGE -> b.append(bool(src.outageRelated())).append(SEP).append(s(src.outageId()));
+                    case P_CLASSIFICATION -> b.append(s(src.severity())).append(SEP).append(s(src.status())).append(SEP)
+                            .append(s(src.category()));
+                    case P_SERVICES -> b.append(s(src.service())).append(SEP).append(s(src.channel())).append(SEP)
+                            .append(s(src.affectedServices())).append(SEP).append(s(src.affectedApp())).append(SEP)
+                            .append(s(src.affectedSystems()));
+                    case P_CODES -> b.append(s(src.errorCode())).append(SEP).append(s(src.functionCode())).append(SEP)
+                            .append(s(src.channelCode()));
+                    case P_TYPES -> b.append(s(src.problemTypes())).append(SEP).append(s(src.tags()));
+                    default -> b.append(bool(src.slaBreached())).append(SEP).append(num(src.errorBudgetBurnPct()));
+                }
+            }
+        }
+        for (String p : TEXT_PARTS) {
             b.append(SEP);
             String md = switch (p) {
                 case P_RCA -> src.rcaSummary();

@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest'
+import { readJavaMain } from './helpers/javaTable.js'
 import { TR } from '../i18n/tr.js'
 import { EN } from '../i18n/en.js'
 import {
-  INCIDENT_GROUPS, DESCRIPTION_PARTS, DEFAULT_PARTS, NOTE_CODES, IMAGE_SKIP_REASONS, LINK_STATES, MAX_IMPORT,
+  INCIDENT_GROUPS, DESCRIPTION_PARTS, DEFAULT_PARTS, TEXT_PARTS, FACT_PARTS, PARTS_STORAGE_KEY, partHintKey, loadStoredParts,
+  storeParts, NOTE_CODES, IMAGE_SKIP_REASONS, LINK_STATES, MAX_IMPORT,
   noteKey, imageSkipKey, groupLabelKey, partLabelKey, parseList, orderGroups, positiveId, linkKey,
   normalizeLink, linksIndex, hasStaleLink, reportFrozen, linkStateMeta, canRefreshLink, canOpenLinkedIncident,
   candidateRow, candidatesFrom, importCapacity, selectionBlock, toggleId, orderParts, CANDIDATE_SCAN_MAX,
@@ -20,7 +22,10 @@ import {
 describe('incidentImportModel — sözleşme listeleri', () => {
   it('kalıcı adlar sözleşmedeki sırada', () => {
     expect(INCIDENT_GROUPS).toEqual(['topic', 'description', 'date', 'time', 'errors', 'outage', 'impact'])
-    expect(DESCRIPTION_PARTS).toEqual(['rca', 'impact', 'resolution', 'technical'])
+    expect(TEXT_PARTS).toEqual(['rca', 'impact', 'resolution', 'technical'])
+    expect(FACT_PARTS).toEqual(['errors', 'customers', 'timeline', 'outage', 'classification', 'services', 'codes', 'types', 'sla'])
+    expect(DESCRIPTION_PARTS).toEqual([...TEXT_PARTS, ...FACT_PARTS])
+    expect(PARTS_STORAGE_KEY).toBe('sm.te.incParts')
     expect(DEFAULT_PARTS).toEqual(['rca', 'impact', 'resolution'])
     expect(NOTE_CODES).toEqual(['topic_clipped', 'description_clipped', 'started_before_month', 'date_outside_month',
       'time_unknown', 'outage_id_missing', 'will_be_hidden', 'value_refused', 'image_skipped'])
@@ -33,7 +38,9 @@ describe('incidentImportModel — sözleşme listeleri', () => {
     const keys = [
       ...NOTE_CODES.map(noteKey), noteKey('brand_new_code'), noteKey(undefined),
       ...IMAGE_SKIP_REASONS.map(imageSkipKey), imageSkipKey('weird'),
-      ...INCIDENT_GROUPS.map(groupLabelKey), ...DESCRIPTION_PARTS.map(partLabelKey),
+      ...INCIDENT_GROUPS.map(groupLabelKey), ...DESCRIPTION_PARTS.map(partLabelKey), ...FACT_PARTS.map(partHintKey),
+      'te.inc.partsText', 'te.inc.partsFacts', 'te.inc.partsFactsHint', 'te.inc.partsAll', 'te.inc.partsDefault',
+      'te.inc.partsClear', 'te.inc.partsNone', 'inc.toReport.imagesNote',
       ...[...LINK_STATES, 'mystery'].map((s) => linkStateMeta(s).key), linkStateMeta('stale', { syncing: true }).key,
       'te.hist.kind.INCIDENT_IMPORT', 'te.hist.kind.INCIDENT_SYNC', 'te.hist.kind.INCIDENT_UNLINK',
     ]
@@ -47,6 +54,12 @@ describe('incidentImportModel — sözleşme listeleri', () => {
     expect(groupLabelKey('errors')).toBe('te.inc.grp.count')
     expect(groupLabelKey('nope')).toBeNull()
     expect(partLabelKey('nope')).toBeNull()
+    // "errors" parçasının anahtarlarında da "error" yok
+    expect(partLabelKey('errors')).toBe('te.inc.part.count')
+    expect(partHintKey('errors')).toBe('te.inc.partHint.count')
+    // Metin bölümlerinin açıklama satırı yok, bilinmeyen parça null
+    for (const p of TEXT_PARTS) expect(partHintKey(p)).toBeNull()
+    expect(partHintKey('nope')).toBeNull()
   })
 
   it('sayılı metinlerin İngilizce tekili var', () => {
@@ -461,5 +474,66 @@ describe('incidentImportModel — ters giriş (olay kaydından rapora)', () => {
     expect(rows[1].state).toBe('unknown')
     expect(usageRows({ success: true, data: { items: [] } })).toEqual([])
     expect(usageRows({ success: false, status: 500 })).toBeNull()
+  })
+})
+
+/** Java `TechErrorIncidentLinks` listeleri: `List.of(P_X, …)` sabitleri `P_X = "…"` tanımlarından çözülür. */
+function javaParts(src, name) {
+  const consts = Object.fromEntries([...src.matchAll(/String\s+(P_[A-Z_]+)\s*=\s*"([^"]+)"/g)].map((m) => [m[1], m[2]]))
+  const m = new RegExp(`(?<![A-Za-z0-9_])${name}\\s*=\\s*List\\.of\\(([^;]*)\\);`).exec(src)
+  if (!m) throw new Error(`${name} = List.of(…) Java kaynağında yok`)
+  const out = m[1].split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
+    if (!(x in consts)) throw new Error(`${x} sabiti çözülemedi`)
+    return consts[x]
+  })
+  if (!out.length) throw new Error(`${name} boş okundu`)
+  return out
+}
+
+describe('incidentImportModel — parça listeleri sunucuyla aynı', () => {
+  const src = readJavaMain('service/techerror/TechErrorIncidentLinks.java')
+  it('TEXT_PARTS, FACT_PARTS ve DEFAULT_PARTS Java ile aynı sırada', () => {
+    expect(javaParts(src, 'TEXT_PARTS')).toEqual([...TEXT_PARTS])
+    expect(javaParts(src, 'FACT_PARTS')).toEqual([...FACT_PARTS])
+    expect(javaParts(src, 'DEFAULT_PARTS')).toEqual([...DEFAULT_PARTS])
+  })
+})
+
+describe('incidentImportModel — parça seçimini saklama', () => {
+  function mem(init = {}) {
+    const m = new Map(Object.entries(init))
+    return {
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem: (k, v) => { m.set(k, String(v)) },
+      dump: () => Object.fromEntries(m),
+    }
+  }
+
+  it('kayıt yoksa, bozuksa ya da çok uzunsa varsayılan döner', () => {
+    expect(loadStoredParts('k', mem())).toEqual([...DEFAULT_PARTS])
+    expect(loadStoredParts('k', mem({ k: '{not json' }))).toEqual([...DEFAULT_PARTS])
+    expect(loadStoredParts('k', mem({ k: '{"a":1}' }))).toEqual([...DEFAULT_PARTS])
+    expect(loadStoredParts('k', mem({ k: JSON.stringify(['x'.repeat(1001)]) }))).toEqual([...DEFAULT_PARTS])
+  })
+
+  it('kayıtlı seçim kanonik sıraya dizilir; bilinmeyen ve metin olmayan değerler atılır', () => {
+    const st = mem({ k: JSON.stringify(['sla', 'zzz', 7, 'errors', 'rca', 'errors']) })
+    expect(loadStoredParts('k', st)).toEqual(['rca', 'errors', 'sla'])
+  })
+
+  it('boş seçim de bir seçimdir ("[]" saklanır, varsayılana dönmez)', () => {
+    const st = mem()
+    storeParts('k', [], st)
+    expect(st.dump().k).toBe('[]')
+    expect(loadStoredParts('k', st)).toEqual([])
+  })
+
+  it('yazma kanonik sıradadır; depo hatası yutulur', () => {
+    const st = mem()
+    storeParts('k', new Set(['timeline', 'rca', 'errors']), st)
+    expect(JSON.parse(st.dump().k)).toEqual(['rca', 'errors', 'timeline'])
+    const broken = { getItem: () => { throw new Error('denied') }, setItem: () => { throw new Error('quota') } }
+    expect(() => storeParts('k', ['rca'], broken)).not.toThrow()
+    expect(loadStoredParts('k', broken)).toEqual([...DEFAULT_PARTS])
   })
 })

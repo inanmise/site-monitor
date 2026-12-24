@@ -20,11 +20,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { cn } from '@/lib/utils'
 import { SeverityBadge, StatusBadge } from '../../incidenthistory/HistoryBadges.jsx'
 import { RichText } from '../RichText.jsx'
+import IncidentPartsPicker from './IncidentPartsPicker.jsx'
+import { personalKey } from '../../../utils/personalStorage.js'
 import { formatCount, issueDayLabel, monthName } from '../techErrorModel.js'
 import {
-  CANDIDATE_SCAN_MAX, CANDIDATE_TABLE_MIN_PX, DEFAULT_PARTS, DESCRIPTION_PARTS, MAX_IMPORT, SEARCH_DEBOUNCE_MS, SEARCH_MAX, candidatesFrom,
-  failureMessage, failureRetryable, groupLabelKey, imageSkipKey, importCapacity, importFailure, incidentTimeLabel, noteKey, orderParts,
-  partLabelKey, proposalRows, proposalsFrom, selectionBlock,
+  CANDIDATE_SCAN_MAX, CANDIDATE_TABLE_MIN_PX, MAX_IMPORT, PARTS_STORAGE_KEY, SEARCH_DEBOUNCE_MS, SEARCH_MAX, candidatesFrom,
+  failureMessage, failureRetryable, groupLabelKey, imageSkipKey, importCapacity, importFailure, incidentTimeLabel, loadStoredParts, noteKey, orderParts,
+  proposalRows, storeParts, proposalsFrom, selectionBlock,
 } from './incidentImportModel.js'
 
 /** Tekil / çoğul (projenin deseni: `<anahtar>.one` yalnız 1 için). */
@@ -111,7 +113,7 @@ export default function IncidentImportDialog({ open, reportId, sections, initial
   const [reloadKey, setReloadKey] = useState(0)
   const [selected, setSelected] = useState(() => new Map())   // id → aday satırı (sayfalar arası korunur)
   const [localImported, setLocalImported] = useState(() => new Set())
-  const [parts, setParts] = useState(() => new Set(DEFAULT_PARTS))
+  const [parts, setParts] = useState(() => new Set(loadStoredParts(personalKey(PARTS_STORAGE_KEY))))
   const [images, setImages] = useState(true)
   const [preview, setPreview] = useState({ loading: false, proposals: null, failure: null, res: null })
   const [busy, setBusy] = useState(false)
@@ -211,13 +213,10 @@ export default function IncidentImportDialog({ open, reportId, sections, initial
     })
   }
 
-  function togglePart(p, on) {
-    setParts((s) => {
-      const next = new Set(s)
-      if (on) next.add(p)
-      else next.delete(p)
-      return next
-    })
+  /** Parça seçimi değişti: durum + kişisel depo (bir sonraki içe almada son seçim gelir). */
+  function changeParts(next) {
+    setParts(next)
+    storeParts(personalKey(PARTS_STORAGE_KEY), next)
   }
 
   /** Olay bu rapora (başka bir yerde) alınmış: yerel "zaten bu raporda" işareti + seçimden düşürme. */
@@ -473,19 +472,7 @@ export default function IncidentImportDialog({ open, reportId, sections, initial
               </p>
             </div>
 
-            <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0" data-slot="te-inc-parts">
-              <legend className="mb-1 p-0 text-sm font-medium">{t('te.inc.parts')}</legend>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {DESCRIPTION_PARTS.map((p) => (
-                  <div key={p} className="flex min-h-10 items-center gap-2.5">
-                    <Checkbox id={`te-inc-part-${p}`} checked={parts.has(p)} onCheckedChange={(c) => togglePart(p, c === true)}
-                      aria-labelledby={`te-inc-part-${p}-label`} />
-                    <label id={`te-inc-part-${p}-label`} htmlFor={`te-inc-part-${p}`} className="text-sm leading-snug">{t(partLabelKey(p))}</label>
-                  </div>
-                ))}
-              </div>
-              {parts.size === 0 && <p className="m-0 text-xs text-muted-foreground">{t('te.inc.partsNone')}</p>}
-            </fieldset>
+            <IncidentPartsPicker value={parts} onChange={changeParts} idPrefix="te-inc-part" />
             {allowImages && (
               <div className="flex items-start gap-2.5" data-slot="te-inc-images">
                 <Checkbox id="te-inc-images" className="mt-0.5" checked={images} onCheckedChange={(c) => setImages(c === true)}
