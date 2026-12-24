@@ -121,6 +121,19 @@ class HeartbeatHistoryTest {
         assertThat(out.get("truncated")).isEqualTo(true);
     }
 
+    /** İnceleme 2026-12-25: duraklatılmış izlemeye gelen sinyal ({@code ok} null, yalnız geçmiş) yuva değildir. */
+    @Test
+    void pausedSignalIsNotASlot() {
+        List<Object[]> rows = List.of(
+                row(T0 + HOUR - MIN, "SUCCESS", true, false, T0 + HOUR, null, "r1"),
+                row(T0 + 2 * HOUR, "SUCCESS", null, null, null, null, "p1"),
+                row(T0 + 2 * HOUR + MIN, "FAIL", null, null, null, 5_000L, "p2"));
+        List<Map<String, Object>> it = items(HeartbeatHistory.timeline(monitor(false, true, null, null), rows, T0,
+                T0 + 3 * HOUR, T0 + 3 * HOUR, Set.of()));
+        assertThat(it).extracting(x -> x.get("run_id")).containsExactly("r1");
+        assertThat(it).extracting(x -> x.get("outcome")).containsExactly("on_time");
+    }
+
     @Test
     void outcomeCodesArePermanent() {
         assertThat(HeartbeatEvaluator.OUTCOMES).contains("on_time", "late", "missed", "failed", "running", "pending");

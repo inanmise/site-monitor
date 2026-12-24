@@ -839,4 +839,28 @@ class MonitoringControllerHeartbeatTest {
         when(heartbeatMonitorRepo.findById(8L)).thenReturn(Optional.of(mon(8L, 6L)));
         mvc.perform(get("/api/monitoring/heartbeat/8/timeline").session(member5())).andExpect(status().isForbidden());
     }
+
+    /**
+     * İnceleme 2026-12-25: sorgu EN YENİ satırları yeniden eskiye verir (tavan dolarsa eski satırlar düşer); denetleyici
+     * listeyi eskiden yeniye çevirip çizelgeye verir — yuvalar zaman sırasında, en yeniler sonda.
+     */
+    @Test
+    @DisplayName("zaman çizelgesi: yeniden eskiye okunan satırlar eskiden yeniye yuva olur")
+    void timeline_newestRowsReversedToOldestFirst() throws Exception {
+        when(heartbeatMonitorRepo.findById(7L)).thenReturn(Optional.of(mon(7L, 5L)));
+        long t1 = java.time.Instant.parse("2026-12-24T09:00:30Z").toEpochMilli();
+        long t2 = java.time.Instant.parse("2026-12-24T10:00:30Z").toEpochMilli();
+        List<Object[]> newestFirst = new ArrayList<>();
+        newestFirst.add(new Object[] {t2, "FAIL", false, false, "2026-12-24T10:00:00", 1_000L, "r2"});
+        newestFirst.add(new Object[] {t1, "SUCCESS", true, false, "2026-12-24T09:00:00", 2_000L, "r1"});
+        when(heartbeatEventRepo.timelineRaw(eq(7L), anyString(), anyString(), anyInt())).thenReturn(newestFirst);
+        mvc.perform(get("/api/monitoring/heartbeat/7/timeline?days=1").session(admin()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].expected_at").value("2026-12-24T09:00:00"))
+                .andExpect(jsonPath("$.data.items[0].outcome").value("on_time"))
+                .andExpect(jsonPath("$.data.items[1].expected_at").value("2026-12-24T10:00:00"))
+                .andExpect(jsonPath("$.data.items[1].outcome").value("failed"));
+        verify(heartbeatEventRepo).timelineRaw(eq(7L), anyString(), anyString(),
+                eq(com.sitemonitor.service.heartbeat.HeartbeatHistory.MAX_ROWS));
+    }
 }

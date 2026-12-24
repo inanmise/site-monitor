@@ -13236,8 +13236,10 @@ public class MonitoringController {
         int d = days <= 1 ? 1 : days <= 7 ? 7 : 30;
         long now = hbNowMs();
         long fromMs = now - d * 86_400_000L;
-        List<Object[]> rows = hbEventRepo().timelineRaw(id, hbIso(fromMs), hbIso(now),
-                com.sitemonitor.service.heartbeat.HeartbeatHistory.MAX_ROWS);
+        // Sorgu EN YENİ satırları yeniden eskiye verir (tavan dolarsa eskiler düşer); çizelge eskiden yeniye okur.
+        List<Object[]> rows = new ArrayList<>(hbEventRepo().timelineRaw(id, hbIso(fromMs), hbIso(now),
+                com.sitemonitor.service.heartbeat.HeartbeatHistory.MAX_ROWS));
+        java.util.Collections.reverse(rows);
         return ok(com.sitemonitor.service.heartbeat.HeartbeatHistory.timeline(mon, rows, fromMs, now, now, scriptedHolidays()));
     }
 
