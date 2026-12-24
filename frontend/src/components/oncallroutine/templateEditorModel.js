@@ -603,6 +603,44 @@ export function taskErrorSignature(errors, taskId) {
   return keys.length ? keys.map((k) => `${k}=${errors[k]?.k || errors[k]}`).join('|') : ''
 }
 
+const signatureOf = (errors, keys) => keys.sort().map((k) => `${k}=${errors[k]?.k || errors[k]}`).join('|')
+
+/**
+ * Tüm görevlerin hata imzaları tek geçişte (`taskErrorSignature` ile birebir aynı dize): görev başına her çizimde tüm hata
+ * anahtarlarını taramak yerine bir kez kurulur. Anahtar, içinde `.<kimlik>.` geçen her kimliğe sayılır (iç parçalar).
+ */
+export function taskErrorSignatures(errors) {
+  const byId = new Map()
+  for (const k of Object.keys(errors || {})) {
+    const parts = k.split('.')
+    const seen = new Set()
+    for (let i = 1; i < parts.length - 1; i++) {
+      const id = parts[i]
+      if (seen.has(id)) continue
+      seen.add(id)
+      const list = byId.get(id)
+      if (list) list.push(k); else byId.set(id, [k])
+    }
+  }
+  const out = new Map()
+  for (const [id, keys] of byId) out.set(id, signatureOf(errors, keys))
+  return out
+}
+
+/** Bölüm başına hata imzası (bölümün kendisi + görevleri; memo'lu bölüm kartının karşılaştırması için kararlı dize). */
+export function sectionErrorSignatures(errors) {
+  const bySection = new Map()
+  for (const k of Object.keys(errors || {})) {
+    const s = errorSectionId(k)
+    if (!s) continue
+    const list = bySection.get(s)
+    if (list) list.push(k); else bySection.set(s, [k])
+  }
+  const out = new Map()
+  for (const [s, keys] of bySection) out.set(s, signatureOf(errors, keys))
+  return out
+}
+
 /**
  * Sunucu 400 yanıtındaki alan hataları → `{ alan: ileti }` (yalnız `template…` anahtarları) + genel ileti. Alan hatası
  * yoksa `general` sunucunun metnidir.

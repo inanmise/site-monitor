@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown, ArrowUp, Check, ChevronRight, ChevronsDownUp, ChevronsUpDown, FilePlus2, FolderInput, GripVertical, History,
   Import, ListTodo, Plus, RotateCcw, Save, Sparkles, Trash2, X,
@@ -34,9 +34,9 @@ import { hasOpenDialog } from '../techerror/capture/panelWindow.js'
 import { SIGNAL_KEYS, codeOf, errorKey, thrownResult } from './routineModel.js'
 import {
   FREQUENCIES, MONTHLY_RULES, NTHS, WEEKDAYS, addSection, addTask, applyImport, canonicalJson, collectIds, countActive,
-  countTasks, dirtyCount, emptyTemplate, errorCountsBySection, errorSectionId, errorTaskId, insertTask, isDirty,
+  countTasks, dirtyCount, emptyTemplate, errorCountsBySection, errorSectionId, errorTaskId, insertTask,
   isSectionLevelKey, istanbulStamp, locateTask, mapServerErrors, moveSection, moveTask, moveTaskTo, normalizeTemplate,
-  pasteUrlIntoLink, reidSections, removeSection, removeTask, resolveLimits, taskErrorSignature, taskSummary, toWire,
+  pasteUrlIntoLink, reidSections, removeSection, removeTask, resolveLimits, sectionErrorSignatures, taskErrorSignatures, taskSummary, toWire,
   toggleSignal, updateSection, updateTask, validateTemplate, visibleErrors, windowLabel, withFrequency, withMonthlyRule,
 } from './templateEditorModel.js'
 import WikiImportDialog from './WikiImportDialog.jsx'
@@ -407,9 +407,15 @@ const TaskRow = memo(function TaskRow({
   && a.sectionOptions === b.sectionOptions && a.signalDefs === b.signalDefs && a.limits === b.limits && a.actions === b.actions
   && a.teamId === b.teamId && a.contactPeople === b.contactPeople)
 
-function SectionCard({
+/**
+ * Bölüm kartı — memo'lu: bir görevde yazarken yalnız o görevin bölümü yeniden çizilir. Hata nesnesinin kimliği her
+ * doğrulamada değişir; karşılaştırma bunun yerine bölümün hata İMZASINA (`errSig`, bölüm + görevleri) bakar — imza aynıysa
+ * bölümün ve görevlerinin gösterdiği hatalar da aynıdır (`taskSigs` de bu yüzden karşılaştırılmaz).
+ */
+const NO_SIGS = new Map()
+const SectionCard = memo(function SectionCard({
   section, index, count, open, errors, errCount, locked, sectionOptions, signalDefs, limits, actions, details, drop,
-  teamId = null, contactPeople = null,
+  teamId = null, contactPeople = null, taskSigs = NO_SIGS,
 }) {
   const t = useT()
   const sp = `template.${section.id}`
@@ -479,7 +485,7 @@ function SectionCard({
             <ol data-slot="or-tpl-tasks" className="mt-3 flex flex-col gap-3">
               {tasks.map((task, i) => (
                 <TaskRow key={task.id} task={task} sectionId={section.id} index={i} count={tasks.length} errors={errors}
-                  errSig={taskErrorSignature(errors, task.id)} locked={locked} detailsOpen={details.has(task.id)}
+                  errSig={taskSigs.get(task.id) || ''} locked={locked} detailsOpen={details.has(task.id)}
                   dropPos={drop?.taskId === task.id ? drop.pos : null} sectionOptions={sectionOptions}
                   signalDefs={signalDefs} limits={limits} actions={actions} teamId={teamId} contactPeople={contactPeople} />
               ))}
@@ -503,7 +509,10 @@ function SectionCard({
       </Collapsible>
     </Card>
   )
-}
+}, (a, b) => a.section === b.section && a.index === b.index && a.count === b.count && a.open === b.open
+  && a.errCount === b.errCount && a.errSig === b.errSig && a.locked === b.locked && a.sectionOptions === b.sectionOptions
+  && a.signalDefs === b.signalDefs && a.limits === b.limits && a.actions === b.actions && a.details === b.details
+  && a.drop === b.drop && a.teamId === b.teamId && a.contactPeople === b.contactPeople)
 
 // ── Düzenleyici ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -655,10 +664,20 @@ export default function RoutineTemplateEditor({
     return () => { seq.current += 1; ctrl.current?.abort() }
   }, [loadTemplate])
 
-  useEffect(() => { collectIds(draft, usedIds.current) }, [draft])
+  // Pahalı türetilmiş değerler (doğrulama, değişiklik sayısı, kimlik toplama) taslağın ERTELENMİŞ kopyasından hesaplanır:
+  // hızlı yazarken her tuşta tüm şablon yeniden doğrulanmaz, yazım durulunca güncellenir. Kayıt canlı taslağı doğrular.
+  const deferredDraft = useDeferredValue(draft)
+  useEffect(() => { collectIds(deferredDraft, usedIds.current) }, [deferredDraft])
 
-  const dirty = useMemo(() => isDirty(base, draft), [base, draft])
-  const changes = useMemo(() => (dirty ? dirtyCount(base, draft) : 0), [dirty, base, draft])
+  // Kaydedilmiş hâlin kanonik JSON'u yalnız `base` değişince kurulur; her tuşta yalnız taslak serileştirilir
+  const baseJson = useMemo(() => canonicalJson(base), [base])
+  const draftJson = useMemo(() => canonicalJson(draft), [draft])
+  const dirty = !!draft && (!base || draftJson !== baseJson)
+  const changes = useMemo(() => {
+    if (!dirty) return 0
+    // Ertelenmiş taslak henüz eski (kaydedilmiş) hâldeyse sayı en az 1 gösterilir — "0 değişiklik" yanıp sönmez
+    return Math.max(1, dirtyCount(base, deferredDraft))
+  }, [dirty, base, deferredDraft])
 
   // Ana sayfa ve "ana pencerede aç" istekleri taslağı sessizce bırakmasın
   // Geri çağrılar ref'ten okunur: üst bileşen her çizimde yeni işlev verse de etki yeniden koşmaz (döngü olmaz)
@@ -705,7 +724,8 @@ export default function RoutineTemplateEditor({
   }, [dirty, editable, flushBackup])
 
   // Doğrulama + gösterilecek hatalar (istemci önce, sonra sunucu)
-  const allErrors = useMemo(() => (draft ? validateTemplate(draft, limits, { signalKeys }) : {}), [draft, limits, signalKeys])
+  const allErrors = useMemo(() => (deferredDraft ? validateTemplate(deferredDraft, limits, { signalKeys }) : {}),
+    [deferredDraft, limits, signalKeys])
   const errors = useMemo(() => {
     const out = {}
     for (const [k, e] of Object.entries(visibleErrors(allErrors, showRequired))) out[k] = t(e.k, ...(e.a || []))
@@ -713,6 +733,9 @@ export default function RoutineTemplateEditor({
     return out
   }, [allErrors, showRequired, serverErrors, t])
   const errCounts = useMemo(() => errorCountsBySection(errors), [errors])
+  // Görev ve bölüm hata imzaları her çizimde bir kez kurulur (her bölümün her görev için tüm hataları taraması yerine)
+  const taskSigs = useMemo(() => taskErrorSignatures(errors), [errors])
+  const sectionSigs = useMemo(() => sectionErrorSignatures(errors), [errors])
   const invalidTotal = Object.keys(allErrors).length
 
   const clearServer = useCallback((keys) => {
@@ -903,9 +926,11 @@ export default function RoutineTemplateEditor({
   const saving$ = useRef(false)
   const save = useCallback(async () => {
     if (!editable || saving$.current || !draft || !dirty || conflict) return
-    if (invalidTotal > 0) {
+    // Gösterilen hatalar ertelenmiş taslaktan; kayıt kararı CANLI taslağın doğrulamasına dayanır (son tuş dahil)
+    const liveErrors = validateTemplate(draft, limits, { signalKeys })
+    if (Object.keys(liveErrors).length > 0) {
       setShowRequired(true)
-      revealErrors(Object.keys(allErrors))
+      revealErrors(Object.keys(liveErrors))
       return
     }
     // Eski sürüme dayanan yedek geri yüklendiyse: kaydetmek o arada yapılan değişikliğin ÜZERİNE yazar → önce sorulur
@@ -982,7 +1007,7 @@ export default function RoutineTemplateEditor({
       saving$.current = false
       setSaving(false)
     }
-  }, [editable, draft, dirty, conflict, invalidTotal, allErrors, revealErrors, teamId, meta?.version, meta?.updatedBy, source, toast, t,
+  }, [editable, draft, dirty, conflict, limits, signalKeys, revealErrors, teamId, meta?.version, meta?.updatedBy, source, toast, t,
     restoredFrom, showConfirm, meName])
 
   // Ctrl/⌘+S — düzenleyici açıkken, açık pencere yokken
@@ -1265,7 +1290,8 @@ export default function RoutineTemplateEditor({
             {sections.map((s, i) => (
               <SectionCard key={s.id} section={s} index={i} count={sections.length} open={!collapsed.has(s.id)} errors={errors}
                 errCount={errCounts.get(s.id) || 0} locked={locked} sectionOptions={sectionOptions} signalDefs={signalDefs}
-                limits={limits} actions={actions} details={details} drop={drop} teamId={contactsTeamId} contactPeople={contactPeople} />
+                limits={limits} actions={actions} details={details} drop={drop} teamId={contactsTeamId} contactPeople={contactPeople}
+                errSig={sectionSigs.get(s.id) || ''} taskSigs={taskSigs} />
             ))}
           </div>
           {editable && (

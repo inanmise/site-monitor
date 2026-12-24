@@ -10,6 +10,9 @@ import StatusBlock from '../../ui/StatusBlock.jsx'
 import SegmentedControl from '../../ui/SegmentedControl.jsx'
 import TeamScopeSwitch, { normalizeScope } from '../../ui/TeamScopeSwitch.jsx'
 import { copyText } from '../../../utils/copyText.js'
+import { isUnsureResult } from '../../../utils/unsureResult.js'
+import { usePagination } from '../../../hooks/usePagination.js'
+import PaginationBar from '../../ui/PaginationBar.jsx'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { Input } from '@/components/shadcn/input'
@@ -207,7 +210,7 @@ export default function PqcVendorsView({ switcher = null }) {
         <div data-slot="pqv-no-match"><StatusBlock tone="neutral" icon={Search} title={t('pqv.noMatch')}
           actions={<Button variant="outline" onClick={() => { setFilter('all'); setQ('') }}>{t('pqv.clear')}</Button>} /></div>
       ) : (
-        <VendorList items={shown} today={today} t={t} onEdit={setEditing} onLetter={setLetterFor} />
+        <VendorList items={shown} today={today} t={t} onEdit={setEditing} onLetter={setLetterFor} resetKey={`${filter}|${q}|${dataScope}`} />
       )}
       {editItem && (
         <EditDialog key={`${editItem.inventory_id}:${editItem.request?.version ?? 0}`} item={editItem} today={today}
@@ -245,48 +248,55 @@ function Tiles({ counts, filter, onFilter, t }) {
   )
 }
 
-function VendorList({ items, today, t, onEdit, onLetter }) {
+function VendorList({ items, today, t, onEdit, onLetter, resetKey }) {
   const [ref, width] = useElementWidth()
   const table = width === 0 || width >= VENDOR_TABLE_MIN_PX
+  // Liste en çok 1000 satır taşır: hepsini birden çizmek yerine sayfalanır (kutucuk sayımları ve süzgeçler tüm liste
+  // üzerinde kalır). Süzgeç / arama / kapsam değişince sayfa 1'e döner.
+  const pager = usePagination(items, { listKey: 'pqc-vendors', preset: 'panel', resetDeps: [resetKey] })
+  const rows = pager.pageItems
   return (
-    <div ref={ref} className="min-w-0" data-slot="pqv-list">
-      {table ? (
-        <Table data-slot="pqv-table" className="table-fixed">
-          <TableHeader>
-            <TableRow>
-              <TableHead className="w-[28%] whitespace-normal">{t('pqv.col.endpoint')}</TableHead>
-              <TableHead className="w-[17%] whitespace-normal">{t('pqv.col.team')}</TableHead>
-              <TableHead className="w-[15%] whitespace-normal">{t('pqv.col.level')}</TableHead>
-              <TableHead className="w-[26%] whitespace-normal">{t('pqv.col.status')}</TableHead>
-              <TableHead className="w-[14%] whitespace-normal"><span className="sr-only">{t('pqv.col.actions')}</span></TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.map((it) => (
-              <TableRow key={it.inventory_id} data-slot="pqv-row" data-status={statusOf(it)} data-level={it.level}>
-                <TableCell className="whitespace-normal align-top"><Endpoint it={it} /></TableCell>
-                <TableCell className="whitespace-normal align-top [overflow-wrap:anywhere]">{it.team_name || t('pqw.teamUnnamed')}</TableCell>
-                <TableCell className="whitespace-normal align-top"><Level it={it} t={t} /></TableCell>
-                <TableCell className="whitespace-normal align-top"><StatusCell it={it} today={today} t={t} /></TableCell>
-                <TableCell className="whitespace-normal align-top"><Actions it={it} t={t} onEdit={onEdit} onLetter={onLetter} /></TableCell>
+    <div className="flex min-w-0 flex-col gap-2">
+      <div ref={ref} className="min-w-0" data-slot="pqv-list">
+        {table ? (
+          <Table data-slot="pqv-table" className="table-fixed">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[28%] whitespace-normal">{t('pqv.col.endpoint')}</TableHead>
+                <TableHead className="w-[17%] whitespace-normal">{t('pqv.col.team')}</TableHead>
+                <TableHead className="w-[15%] whitespace-normal">{t('pqv.col.level')}</TableHead>
+                <TableHead className="w-[26%] whitespace-normal">{t('pqv.col.status')}</TableHead>
+                <TableHead className="w-[14%] whitespace-normal"><span className="sr-only">{t('pqv.col.actions')}</span></TableHead>
               </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((it) => (
+                <TableRow key={it.inventory_id} data-slot="pqv-row" data-status={statusOf(it)} data-level={it.level}>
+                  <TableCell className="whitespace-normal align-top"><Endpoint it={it} /></TableCell>
+                  <TableCell className="whitespace-normal align-top [overflow-wrap:anywhere]">{it.team_name || t('pqw.teamUnnamed')}</TableCell>
+                  <TableCell className="whitespace-normal align-top"><Level it={it} t={t} /></TableCell>
+                  <TableCell className="whitespace-normal align-top"><StatusCell it={it} today={today} t={t} /></TableCell>
+                  <TableCell className="whitespace-normal align-top"><Actions it={it} t={t} onEdit={onEdit} onLetter={onLetter} /></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        ) : (
+          <ul className="m-0 grid list-none gap-2 p-0 @xl/pqv:grid-cols-2" data-slot="pqv-cards">
+            {rows.map((it) => (
+              <li key={it.inventory_id} data-slot="pqv-card" data-status={statusOf(it)} data-level={it.level}
+                className="flex min-w-0 flex-col gap-2 rounded-lg border bg-card p-3">
+                <Endpoint it={it} />
+                <div className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{it.team_name || t('pqw.teamUnnamed')}</div>
+                <Level it={it} t={t} />
+                <StatusCell it={it} today={today} t={t} />
+                <Actions it={it} t={t} onEdit={onEdit} onLetter={onLetter} />
+              </li>
             ))}
-          </TableBody>
-        </Table>
-      ) : (
-        <ul className="m-0 grid list-none gap-2 p-0 @xl/pqv:grid-cols-2" data-slot="pqv-cards">
-          {items.map((it) => (
-            <li key={it.inventory_id} data-slot="pqv-card" data-status={statusOf(it)} data-level={it.level}
-              className="flex min-w-0 flex-col gap-2 rounded-lg border bg-card p-3">
-              <Endpoint it={it} />
-              <div className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{it.team_name || t('pqw.teamUnnamed')}</div>
-              <Level it={it} t={t} />
-              <StatusCell it={it} today={today} t={t} />
-              <Actions it={it} t={t} onEdit={onEdit} onLetter={onLetter} />
-            </li>
-          ))}
-        </ul>
-      )}
+          </ul>
+        )}
+      </div>
+      <PaginationBar {...pager} />
     </div>
   )
 }
@@ -375,6 +385,14 @@ function EditDialog({ item, today, onClose, onSaved, reload }) {
     try { res = await api.pqc.vendorSave(item.inventory_id, body) } catch { res = null } finally { setBusy(false) }
     if (res?.success) {
       toast.success(t('pqv.saved', item.domain))
+      onSaved?.()
+      onClose()
+      return
+    }
+    // Yanıt gelmedi (zaman aşımı / ağ / ağ geçidi): kayıt sunucuda yazılmış olabilir. "Kaydedilemedi" denmez; pencere
+    // kapanır, liste yeniden okunur ve sonucun bilinmediği söylenir (kör yeniden deneme yok).
+    if (isUnsureResult(res)) {
+      toast.error(t('pqv.saveUnsure', item.domain))
       onSaved?.()
       onClose()
       return

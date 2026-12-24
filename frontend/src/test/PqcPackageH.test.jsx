@@ -143,6 +143,56 @@ describe('PqcSimulateCard — seçim uzlaştırma', () => {
     expect(document.querySelector('[data-slot="pqp-sim"]')).toHaveAttribute('data-state', 'idle')
     expect(document.querySelector('[data-slot="pqp-sim-result"]')).toBeNull()
   })
+
+  it('CA ile süren istek varken tür değişirse geç yanıt gösterilmez ve istek iptal edilir', async () => {
+    const d1 = pqcOverview()
+    let resolve
+    let signal
+    api.pqc.simulate.mockImplementation((_p, opts) => { signal = opts?.signal; return new Promise((r) => { resolve = r }) })
+    render(<PqcSimulateCard data={d1} scope="mine" lang="en" />)
+    fireEvent.click(document.querySelector('[data-slot="pqp-sim-run"]'))
+    await waitFor(() => expect(api.pqc.simulate).toHaveBeenCalledTimes(1))
+    expect(document.querySelector('[data-slot="pqp-sim"]')).toHaveAttribute('data-state', 'running')
+    fireEvent.click(within(document.querySelector('[data-slot="pqp-sim-kind"]')).getByRole('button', { name: /team/i }))
+    expect(document.querySelector('[data-slot="pqp-sim"]')).toHaveAttribute('data-state', 'idle')
+    expect(signal?.aborted).toBe(true)
+    resolve({ success: true, data: pqcSimResult() })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(document.querySelector('[data-slot="pqp-sim"]')).toHaveAttribute('data-state', 'idle')
+    expect(document.querySelector('[data-slot="pqp-sim-result"]')).toBeNull()
+  })
+
+  it('sonuç gösterilirken CA, hedef ya da süren istekte CA değişirse sonuç temizlenir / geç yanıt yok sayılır', async () => {
+    const d1 = pqcOverview()
+    api.pqc.simulate.mockResolvedValue({ success: true, data: pqcSimResult() })
+    render(<PqcSimulateCard data={d1} scope="mine" lang="en" />)
+    const run = () => fireEvent.click(document.querySelector('[data-slot="pqp-sim-run"]'))
+    const stateOf = () => document.querySelector('[data-slot="pqp-sim"]').getAttribute('data-state')
+    run()
+    await waitFor(() => expect(stateOf()).toBe('ok'))
+    fireEvent.change(document.querySelector('[data-slot="pqp-sim-ca"]'), { target: { value: d1.by_ca[1].name } })
+    expect(stateOf()).toBe('idle')
+    expect(document.querySelector('[data-slot="pqp-sim-result"]')).toBeNull()
+
+    run()
+    await waitFor(() => expect(stateOf()).toBe('ok'))
+    const targetCtl = document.querySelector('[data-slot="pqp-sim-target"]').previousElementSibling
+    const other = within(targetCtl).getAllByRole('button').find((b) => b.getAttribute('aria-pressed') !== 'true')
+    fireEvent.click(other)
+    expect(stateOf()).toBe('idle')
+    expect(document.querySelector('[data-slot="pqp-sim-result"]')).toBeNull()
+
+    let resolve
+    api.pqc.simulate.mockImplementation(() => new Promise((r) => { resolve = r }))
+    run()
+    await waitFor(() => expect(stateOf()).toBe('running'))
+    fireEvent.change(document.querySelector('[data-slot="pqp-sim-ca"]'), { target: { value: d1.by_ca[0].name } })
+    expect(stateOf()).toBe('idle')
+    resolve({ success: true, data: pqcSimResult() })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(stateOf()).toBe('idle')
+    expect(document.querySelector('[data-slot="pqp-sim-result"]')).toBeNull()
+  })
 })
 
 describe('PqcVendorsView — kapsam hatası', () => {

@@ -22,6 +22,7 @@ import { PQC_LEVELS, PQC_TONE } from '../pqcModel.js'
 import { MAX_HOSTS } from './pqcHostListModel.js'
 import { historyStrip, isUnsupported, stripCellKind, watchScanRequest, watchSummary } from './pqcBulkModel.js'
 import { mergeTeams } from './PqcAddInventoryDialog.jsx'
+import { isUnsureResult } from '../../../utils/unsureResult.js'
 
 /** Liste tablosu ancak kapsayıcı bu genişlikteyse; altında kartlar (jsdom genişliği 0 → tablo). */
 export const PQW_TABLE_MIN_PX = 900
@@ -99,27 +100,37 @@ export default function PqcWatchView({ switcher = null, onScanNow, writeTeams = 
     return <div data-slot="pqw-page" data-state="loading">{header}{switcher}<Skeleton className="h-48 w-full" /></div>
   }
 
-  const hosts = team === 'all' ? data.hosts : data.hosts.filter((h) => String(h.team_id) === team)
+  // Seçili takım yenilenen listede yoksa (takım silindi / kapsam değişti) ya da seçici gizliyse (≤ 1 takım) süzgeç "tümü"ne
+  // döner — görünmeyen bir süzgeç listeyi sessizce boş göstermez (render sırasında; efekt değil)
+  const teams = Array.isArray(data.teams) ? data.teams : []
+  const teamOk = team === 'all' || (teams.length > 1 && teams.some((tm) => String(tm.id) === team))
+  if (!teamOk) setTeam('all')
+  const effTeam = teamOk ? team : 'all'
+  const hosts = effTeam === 'all' ? data.hosts : data.hosts.filter((h) => String(h.team_id) === effTeam)
 
   // Satırın vekil seçimi toplu taramaya taşınır (paket H): "Şimdi ölç" tek satır, "Tümünü ölç" süzgeçteki satırlar
   const scanAll = () => onScanNow?.(watchScanRequest(hosts, MAX_HOSTS))
+  // Yazma: istek fırlarsa (ağ / zaman aşımı) ya da ağ geçidi keserse sonuç bilinmiyor — yazım sunucuda olmuş OLABİLİR:
+  // liste yeniden okunur ve kullanıcıya "kontrol edin" denir (körlemesine yeniden deneme yok)
+  const write = async (call, okKey) => {
+    let res
+    try { res = await call() } catch { res = null }
+    if (res?.success) { toast.success(t(okKey)); load(); return }
+    if (isUnsureResult(res)) { toast.error(t('pqw.unsure')); load(); return }
+    toast.error(res?.error || t('pqw.saveFailed'))
+  }
   const editNote = async (h) => {
     const note = await showPrompt({ title: t('pqw.noteTitle', h.host), message: t('pqw.noteBody'), defaultValue: h.note || '',
       placeholder: t('pqw.notePlaceholder') })
     if (note == null) return
-    const res = await api.pqc.watchUpdate(h.id, { note })
-    if (res?.success) { toast.success(t('pqw.saved')); load() } else toast.error(res?.error || t('pqw.saveFailed'))
+    await write(() => api.pqc.watchUpdate(h.id, { note }), 'pqw.saved')
   }
-  const toggleProxy = async (h) => {
-    const res = await api.pqc.watchUpdate(h.id, { use_proxy: !h.use_proxy })
-    if (res?.success) { toast.success(t('pqw.saved')); load() } else toast.error(res?.error || t('pqw.saveFailed'))
-  }
+  const toggleProxy = (h) => write(() => api.pqc.watchUpdate(h.id, { use_proxy: !h.use_proxy }), 'pqw.saved')
   const remove = async (h) => {
     const ok = await showConfirm({ title: t('pqw.removeTitle'), message: t('pqw.removeBody', h.host), confirmText: t('pqw.remove'),
       cancelText: t('pqb.add.cancel'), variant: 'danger' })
     if (!ok) return
-    const res = await api.pqc.watchDelete(h.id)
-    if (res?.success) { toast.success(t('pqw.removed')); load() } else toast.error(res?.error || t('pqw.saveFailed'))
+    await write(() => api.pqc.watchDelete(h.id), 'pqw.removed')
   }
   const actions = { scan: (h) => onScanNow?.(watchScanRequest([h], 1)), editNote, toggleProxy, remove }
 
@@ -139,10 +150,10 @@ export default function PqcWatchView({ switcher = null, onScanNow, writeTeams = 
       <Summary hosts={hosts} t={t} truncated={data.truncated === true} />
       {data.can_edit && <AddForm teams={addTeams} t={t} onAdded={load} />}
       <div className="flex flex-wrap items-center gap-2">
-        {data.teams?.length > 1 && (
-          <NativeSelect value={team} onChange={(e) => setTeam(e.target.value)} aria-label={t('pqw.teamFilter')} data-slot="pqw-team">
+        {teams.length > 1 && (
+          <NativeSelect value={effTeam} onChange={(e) => setTeam(e.target.value)} aria-label={t('pqw.teamFilter')} data-slot="pqw-team">
             <NativeSelectOption value="all">{t('pqw.allTeams')}</NativeSelectOption>
-            {data.teams.map((tm) => <NativeSelectOption key={tm.id} value={String(tm.id)}>{tm.name || t('pqw.teamUnnamed')}</NativeSelectOption>)}
+            {teams.map((tm) => <NativeSelectOption key={tm.id} value={String(tm.id)}>{tm.name || t('pqw.teamUnnamed')}</NativeSelectOption>)}
           </NativeSelect>
         )}
         {hosts.length > 0 && (

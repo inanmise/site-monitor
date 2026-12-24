@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from './test-utils.jsx'
 import { EN } from '../i18n/en.js'
+import { restoreRealTimers } from './helpers/fakeTimers.js'
 
 /**
  * Kişi yaşam döngüsü bileşenleri (Y2, 2026-12-03): ayrılma etkisi paneli (tek kişi kırmızı, okunamayan bölüm "etki yok"
@@ -153,6 +154,49 @@ describe('AdSyncCard', () => {
     render(<AdSyncCard globalViewer />)
     await waitFor(() => expect(document.querySelector('[data-slot="adsync-card"][data-state="ok"]')).toBeTruthy())
     expect(document.querySelector('[data-slot="adsync-run"]')).toBeNull()
+  })
+
+  it('çalıştırma isteği ağ hatasıyla fırlarsa "sonuç bilinmiyor" der (işlenmeyen ret yok); durum yeniden okunur', async () => {
+    api.admin.adSync.mockResolvedValue({ success: true, data: STATUS })
+    api.admin.adSyncDrift.mockResolvedValue({ success: true, data: { available: false, rows: [] } })
+    api.admin.adSyncRun.mockRejectedValue(Object.assign(new Error('Failed to fetch'), { errorInfo: { status: 0, code: 'NETWORK_ERROR' } }))
+    window.history.replaceState({}, '', '/?tab=admin&g_tab=users&g_adsync=1')
+    render(<AdSyncCard globalViewer />)
+    const run = await waitFor(() => {
+      const b = document.querySelector('[data-slot="adsync-run"]')
+      expect(b).toBeTruthy()
+      return b
+    })
+    const reads = api.admin.adSync.mock.calls.length
+    fireEvent.click(run)
+    expect(await screen.findByText(EN['adsync.runUnsure'])).toBeInTheDocument()
+    expect(screen.queryByText(EN['adsync.runFailed'])).toBeNull()
+    await waitFor(() => expect(document.querySelector('[data-slot="adsync-run"]')).not.toBeDisabled())
+    await waitFor(() => expect(api.admin.adSync.mock.calls.length).toBeGreaterThan(reads), { timeout: 3000 })
+  })
+
+  it('504 yanıtı da "sonuç bilinmiyor"; kart kalkınca gecikmeli yeniden okuma çalışmaz', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      api.admin.adSync.mockResolvedValue({ success: true, data: STATUS })
+      api.admin.adSyncDrift.mockResolvedValue({ success: true, data: { available: false, rows: [] } })
+      api.admin.adSyncRun.mockResolvedValue({ success: false, status: 504 })
+      window.history.replaceState({}, '', '/?tab=admin&g_tab=users&g_adsync=1')
+      const { unmount } = render(<AdSyncCard globalViewer />)
+      const run = await waitFor(() => {
+        const b = document.querySelector('[data-slot="adsync-run"]')
+        expect(b).toBeTruthy()
+        return b
+      })
+      fireEvent.click(run)
+      expect(await screen.findByText(EN['adsync.runUnsure'])).toBeInTheDocument()
+      const reads = api.admin.adSync.mock.calls.length
+      unmount()
+      vi.advanceTimersByTime(2000)
+      expect(api.admin.adSync.mock.calls.length).toBe(reads)
+    } finally {
+      restoreRealTimers()
+    }
   })
 
   it('görücü olmayan yalnız alan farkını okur; eski sunucuda kart hiç çizilmez', async () => {

@@ -3,6 +3,8 @@ import { render, screen, waitFor, fireEvent, within, act } from './test-utils.js
 import PqcBulkView from '../components/pqc/bulk/PqcBulkView.jsx'
 import PqcWatchView from '../components/pqc/bulk/PqcWatchView.jsx'
 import PqcPage from '../components/pqc/PqcPage.jsx'
+import { EN } from '../i18n/en.js'
+import { pressMenuTrigger } from './helpers/dropdownMenu.js'
 
 /**
  * Kuantum geçişi paket B — toplu tarama ve tedarikçi listesi ekranları: canlı önizleme, başlatma sonuçları, sınırlı
@@ -189,6 +191,62 @@ describe('PqcWatchView', () => {
     fireEvent.click(document.querySelector('[data-slot="pqw-add-submit"]'))
     await waitFor(() => expect(api.pqc.watchAdd).toHaveBeenLastCalledWith({ team_id: 3, host: 'x.partner.example', note: null, use_proxy: false }))
     await waitFor(() => expect(api.pqc.watchList).toHaveBeenCalledTimes(2))
+  })
+
+  it('vekil değişimi ağ hatasıyla fırlarsa "sonuç bilinmiyor" der ve liste yeniden okunur; kesin ret sunucu metniyle', async () => {
+    api.pqc.watchList.mockResolvedValue({ success: true, data: WATCH })
+    api.pqc.watchUpdate.mockRejectedValueOnce(Object.assign(new Error('Failed to fetch'), { errorInfo: { status: 0, code: 'NETWORK_ERROR' } }))
+    render(<PqcWatchView />)
+    await waitFor(() => expect(document.querySelectorAll('[data-slot="pqw-row"]')).toHaveLength(2))
+    pressMenuTrigger(document.querySelector('[data-slot="pqw-row-menu"]'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /proxy/i }))
+    expect(await screen.findByText(EN['pqw.unsure'])).toBeInTheDocument()
+    await waitFor(() => expect(api.pqc.watchList).toHaveBeenCalledTimes(2))
+
+    api.pqc.watchDelete.mockResolvedValueOnce({ success: false, status: 504 })
+    pressMenuTrigger(document.querySelector('[data-slot="pqw-row-menu"]'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: EN['pqw.remove'] }))
+    fireEvent.click(await screen.findByRole('button', { name: EN['pqw.remove'] }))
+    await waitFor(() => expect(api.pqc.watchDelete).toHaveBeenCalledWith(1))
+    await waitFor(() => expect(api.pqc.watchList).toHaveBeenCalledTimes(3))
+
+    api.pqc.watchUpdate.mockResolvedValueOnce({ success: false, status: 400, error: 'Note is too long.' })
+    pressMenuTrigger(document.querySelector('[data-slot="pqw-row-menu"]'))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /proxy/i }))
+    expect(await screen.findByText('Note is too long.')).toBeInTheDocument()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(api.pqc.watchList).toHaveBeenCalledTimes(3)
+  })
+
+  it('seçili takım yenilenen listede yoksa ya da seçici gizlendiyse süzgeç "tümü"ne döner', async () => {
+    const two = { ...WATCH, teams: [{ id: 3, name: 'Takım A' }, { id: 4, name: 'Takım B' }],
+      hosts: [...WATCH.hosts, { ...WATCH.hosts[1], id: 9, team_id: 4, team_name: 'Takım B', host: 'b.partner.example' }] }
+    api.pqc.watchList.mockResolvedValueOnce({ success: true, data: two })
+    render(<PqcWatchView />)
+    await waitFor(() => expect(document.querySelectorAll('[data-slot="pqw-row"]')).toHaveLength(3))
+    fireEvent.change(document.querySelector('[data-slot="pqw-team"]'), { target: { value: '4' } })
+    await waitFor(() => expect(document.querySelectorAll('[data-slot="pqw-row"]')).toHaveLength(1))
+    // Takım B gitti, iki takım kaldı (A + yeni C): süzgeç "tümü" olur, Takım A satırları görünür
+    const next = { ...WATCH, teams: [{ id: 3, name: 'Takım A' }, { id: 5, name: 'Takım C' }] }
+    api.pqc.watchList.mockResolvedValueOnce({ success: true, data: next })
+    fireEvent.click(document.querySelector('[data-slot="pqw-refresh"]'))
+    await waitFor(() => expect(document.querySelectorAll('[data-slot="pqw-row"]')).toHaveLength(2))
+    expect(document.querySelector('[data-slot="pqw-team"]')).toHaveValue('all')
+    expect(document.querySelector('[data-slot="pqw-empty"]')).toBeNull()
+  })
+
+  it('seçici gizlenince (tek takım) önceki takım süzgeci listeyi boşaltmaz', async () => {
+    const two = { ...WATCH, teams: [{ id: 3, name: 'Takım A' }, { id: 4, name: 'Takım B' }],
+      hosts: [...WATCH.hosts, { ...WATCH.hosts[1], id: 9, team_id: 4, team_name: 'Takım B', host: 'b.partner.example' }] }
+    api.pqc.watchList.mockResolvedValueOnce({ success: true, data: two })
+    render(<PqcWatchView />)
+    await waitFor(() => expect(document.querySelectorAll('[data-slot="pqw-row"]')).toHaveLength(3))
+    fireEvent.change(document.querySelector('[data-slot="pqw-team"]'), { target: { value: '4' } })
+    await waitFor(() => expect(document.querySelectorAll('[data-slot="pqw-row"]')).toHaveLength(1))
+    api.pqc.watchList.mockResolvedValueOnce({ success: true, data: { ...WATCH, teams: [{ id: 3, name: 'Takım A' }] } })
+    fireEvent.click(document.querySelector('[data-slot="pqw-refresh"]'))
+    await waitFor(() => expect(document.querySelectorAll('[data-slot="pqw-row"]')).toHaveLength(2))
+    expect(document.querySelector('[data-slot="pqw-team"]')).toBeNull()
   })
 
   it('okuma hatası "liste boş" değil; eski sunucu "bu sürümde yok"', async () => {
