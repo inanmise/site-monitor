@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { javaStringTable, readJavaMain, readJavaTest } from './helpers/javaTable.js'
 import {
-  TLS_FILTERS, TLS_VERSIONS, conflictsOf, isUnknown, isUnreadable, legacyOn, legacyQuickState, matchesTlsFilter, noTls13,
-  normalizeVersion, onVersionsText, segmentTone, stripAria, summaryKey, summaryText, tls13Only, tlsFilterOptions,
+  TLS_FILTERS, TLS_VERSIONS, badgeView, conflictsOf, isUnknown, isUnreadable, legacyOn, legacyQuickState, matchesTlsFilter, noTls13,
+  normalizeVersion, onRangeText, onVersionsText, segmentTone, stripAria, summaryKey, summaryText, tls13Only, tlsFilterOptions,
   tlsVersionsOfRow, tlsVersionsRank, versionNoteKey,
 } from '../components/tlsversions/tlsVersionsModel.js'
 
@@ -256,5 +256,44 @@ describe('yardımcılar', () => {
     expect(s.unreadable).toBe(TABLE.filter((r) => r[0] === 'unreadable').length)
     expect(legacyQuickState([{ domain: 'a' }, { domain: 'b', tls_versions: null }])).toEqual({ count: 0, unknown: 0, known: 0, unreadable: 0 })
     expect(legacyQuickState(null)).toEqual({ count: 0, unknown: 0, known: 0, unreadable: 0 })
+  })
+})
+
+describe('kart rozeti (2026-12-24) — onRangeText / badgeView', () => {
+  const v = (m, extra = {}) => tlsVersionsOfRow({ domain: 'x', tls_versions: { status: 'OK', ...m }, ...extra })
+
+  it('açık sürümler ardışık aralık olarak yazılır, boşluk virgülle ayrılır', () => {
+    const range = (m) => onRangeText(v(m).versions)
+    expect(range({ '1.0': 'off', '1.1': 'off', '1.2': 'on', '1.3': 'on' })).toBe('1.2–1.3')
+    expect(range({ '1.0': 'on', '1.1': 'on', '1.2': 'on', '1.3': 'on' })).toBe('1.0–1.3')
+    expect(range({ '1.0': 'on', '1.1': 'off', '1.2': 'on', '1.3': 'on' })).toBe('1.0, 1.2–1.3')
+    expect(range({ '1.0': 'off', '1.1': 'off', '1.2': 'off', '1.3': 'on' })).toBe('1.3')
+    expect(range({ '1.0': 'on', '1.1': 'off', '1.2': 'on', '1.3': 'off' })).toBe('1.0, 1.2')
+    expect(range({ '1.0': 'off', '1.1': 'off', '1.2': 'off', '1.3': 'off' })).toBe('')
+    expect(onRangeText(null)).toBe('')
+  })
+
+  it('ton: eski açık / çelişki = uyarı; yalnız modern ve hepsi biliniyor = iyi; 1.3 kapalı = nötr; bilinmeyen asla iyi değil', () => {
+    expect(badgeView(v({ '1.0': 'off', '1.1': 'off', '1.2': 'on', '1.3': 'on' }))).toEqual({ text: '1.2–1.3', mark: null, tone: 'good' })
+    expect(badgeView(v({ '1.0': 'on', '1.1': 'off', '1.2': 'on', '1.3': 'on' }))).toEqual({ text: '1.0, 1.2–1.3', mark: null, tone: 'warn' })
+    expect(badgeView(v({ '1.0': 'off', '1.1': 'off', '1.2': 'on', '1.3': 'off' }))).toEqual({ text: '1.2', mark: null, tone: 'neutral' })
+    // bazı sürümler bilinmiyor: aralık + "?" işareti, yeşil DEĞİL
+    expect(badgeView(v({ '1.0': 'off', '1.1': 'unknown', '1.2': 'on', '1.3': 'on' }))).toEqual({ text: '1.2–1.3', mark: '?', tone: 'neutral' })
+    // hiçbir sürüm bilinmiyor (ölçülmüş satır): yalnız "?"
+    expect(badgeView(v({ '1.0': 'unknown', '1.1': 'unknown', '1.2': 'unknown', '1.3': 'unknown' })))
+      .toEqual({ text: '?', mark: null, tone: 'neutral' })
+    // açık sürüm yok (hepsi kapalı): "—", nötr
+    expect(badgeView(v({ '1.0': 'off', '1.1': 'off', '1.2': 'off', '1.3': 'off' }))).toEqual({ text: '—', mark: null, tone: 'neutral' })
+  })
+
+  it('çelişki: "!" işareti + uyarı tonu (iyi DEMEZ)', () => {
+    const b = badgeView(v({ '1.0': 'off', '1.1': 'off', '1.2': 'unknown', '1.3': 'on', conflict: ['1.2'] }, { tls_negotiated: '1.2' }))
+    expect(b).toEqual({ text: '1.3', mark: '!', tone: 'warn' })
+  })
+
+  it('ölçülmemiş / okunamadı / engellendi → kesikli "?"; alanı olmayan satır → null', () => {
+    expect(badgeView(tlsVersionsOfRow({ domain: 'x', tls_versions: { status: 'PENDING' } }))).toEqual({ text: '?', mark: null, tone: 'unknown' })
+    expect(badgeView(tlsVersionsOfRow({ domain: 'x', tls_versions_unreadable: true }))).toEqual({ text: '?', mark: null, tone: 'unknown' })
+    expect(badgeView(null)).toBeNull()
   })
 })

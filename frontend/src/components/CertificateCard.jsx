@@ -16,7 +16,7 @@ import {
 } from './certcard/certCardModel.js'
 import ManualCertBadge from './manualcert/ManualCertBadge.jsx'
 import TlsGradeBadge from './tlsgrade/TlsGradeBadge.jsx'
-import TlsVersionsStrip from './tlsversions/TlsVersionsStrip.jsx'
+import TlsVersionsBadge from './tlsversions/TlsVersionsBadge.jsx'
 import PqcBadge from './pqc/PqcBadge.jsx'
 import { showOnCard as showPqcOnCard } from './pqc/pqcModel.js'
 import { isManualCert } from './manualcert/manualCertModel.js'
@@ -125,6 +125,10 @@ function CertificateCard({ cert, onClick, hasSilentAlert = false, hasMailFailure
               Kompakt = yalnız harf; not düştüyse aşağı ok + açıklamada "A → B". */}
           <TlsGradeBadge cert={cert} compact={!extra} rowLabel={domain} triggerClassName={CARD_LAYER}
             onOpenDetail={onOpenHealth ? () => onOpenHealth(domain) : undefined} />
+          {/* Desteklenen TLS sürümleri (2026-12-24, küçük rozet): notun yanında, aynı boyda "TLS 1.2–1.3"; dokununca
+              ayrıntı kutusu. Elle yüklenen / alanı olmayan satırda çizilmez. Tüm Sertifikalar tablosu şeridi kullanır. */}
+          <TlsVersionsBadge cert={cert} compact={!extra} rowLabel={domain} triggerClassName={CARD_LAYER}
+            onOpenDetail={onOpenHealth ? () => onOpenHealth(domain) : undefined} />
           {/* Kuantum geçişi hazırlığı (2026-12-11, paket C): yalnız karar verilmiş seviyede (bilinmeyen kartta gürültü) */}
           {showPqcOnCard(cert) && (
             <PqcBadge cert={cert} rowLabel={domain} triggerClassName={CARD_LAYER}
@@ -180,9 +184,6 @@ function CertificateCard({ cert, onClick, hasSilentAlert = false, hasMailFailure
           )}
         </div>
         <CertIssuerLine cert={cert} tone={tone} isWeak={isWeak} />
-        {/* Desteklenen TLS sürümleri (2026-12-24): satırın `tls_versions` alanı; elle yüklenen / alanı olmayan satırda çizilmez. */}
-        <TlsVersionsStrip cert={cert} compact={!extra} rowLabel={domain} triggerClassName={CARD_LAYER} className="mb-2.5"
-          onOpenDetail={onOpenHealth ? () => onOpenHealth(domain) : undefined} />
         <CertMeta cert={cert} rich={!!extra} />
       </MonitorCardHeader>
 
