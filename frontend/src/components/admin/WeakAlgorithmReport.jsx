@@ -77,7 +77,7 @@ function Section({ id, icon, title, count, tone, open, onToggle, children, hint 
       )}</>}
       // shadcn Button `whitespace-nowrap` taşır → uzun başlık/ipucu telefonda sarmayıp taşıyordu; başlık span'ı
       // telefonda kalan genişliği alır (yoksa flex-wrap ikonu ve oku ayrı satırlara iterdi)
-      triggerClassName="whitespace-normal [&>span:first-of-type]:min-w-0 [&>span:first-of-type]:flex-[1_1_0%] sm:[&>span:first-of-type]:flex-initial" contentClassName="pt-2.5">
+      triggerClassName="whitespace-normal [&>[data-slot=stats-toggle-label]]:min-w-0 [&>[data-slot=stats-toggle-label]]:flex-[1_1_0%] sm:[&>[data-slot=stats-toggle-label]]:flex-initial" contentClassName="pt-2.5">
       {children}
     </CollapsibleSection>
   )

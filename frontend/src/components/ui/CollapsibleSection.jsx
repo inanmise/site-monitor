@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils'
  * <p>2026-12-24 (Olay geçmişi görünürlük): başlık satırı daha belirgin — ikon renkli bir kutucukta, açıkken çerçeve
  * birincil renge döner (`data-state=open`), isteğe bağlı sayı / özet rozeti (`badge`, her iki durumda görünür,
  * `data-slot="stats-toggle-badge"`). Props ve test kancaları geriye uyumlu; dokunmatikte tetik ≥ 44 px.
+ * Etiketi hedefleyen çağıran `[&>[data-slot=stats-toggle-label]]` kullanır — `span:first-of-type` artık ikon kutusudur.
  *
  * @param {boolean}  open           açık mı
  * @param {Function} onOpenChange   (next) => void
@@ -50,7 +51,7 @@ export default function CollapsibleSection({
                 <Icon className="size-[18px]" />
               </span>
             )}
-            <span className="min-w-0 flex-1 text-[15px] font-semibold break-words sm:flex-none">{label}</span>
+            <span data-slot="stats-toggle-label" className="min-w-0 flex-1 text-[15px] font-semibold break-words sm:flex-none">{label}</span>
             {badge != null && badge !== false && badge !== '' && (
               <span data-slot="stats-toggle-badge"
                 className="inline-flex min-h-6 shrink-0 items-center rounded-md border border-border bg-muted px-2 text-xs font-medium text-muted-foreground tabular-nums">
