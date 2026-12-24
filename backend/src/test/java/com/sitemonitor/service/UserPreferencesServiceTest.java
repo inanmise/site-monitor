@@ -164,6 +164,131 @@ class UserPreferencesServiceTest {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> savedDashboard(Map<String, Object> dashboard) {
+        return (Map<String, Object>) service.merge(3L, map("dashboard", dashboard)).prefs().get("dashboard");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> widgetsOf(Map<String, Object> d) { return (List<Map<String, Object>>) d.get("widgets"); }
+
+    @Test
+    @DisplayName("P-C 2026-12-24: kutu başlığı — kırpılır, 1–60 kod noktası, kontrol / bidi / BOM yasak; geçersiz düşer, 400 değil")
+    void dashboardWidgetTitle() {
+        String sixty = "ş".repeat(60);
+        String emoji60 = "😀".repeat(60);
+        var d = savedDashboard(map("widgets", List.of(
+                map("id", "w1", "type", "alerts_open", "size", "md", "title", "  Gece vardiyası alarmları  "),
+                map("id", "w2", "type", "oncall", "size", "sm", "title", sixty),
+                map("id", "w3", "type", "storms", "size", "sm", "title", sixty + "x"),
+                map("id", "w4", "type", "activity", "size", "sm", "title", "a\nb"),
+                map("id", "w5", "type", "watchdog", "size", "sm", "title", "ab\u202Ecd"),
+                map("id", "w6", "type", "data_quality", "size", "sm", "title", "   "),
+                map("id", "w7", "type", "maintenance", "size", "sm", "title", 42),
+                map("id", "w8", "type", "incidents_open", "size", "sm", "title", emoji60),
+                map("id", "w9", "type", "status_services", "size", "sm", "title", "x\uFEFF"),
+                map("id", "w10", "type", "service_grid", "size", "sm", "title", "\uD800 yarım"))));
+        var w = widgetsOf(d);
+        assertThat(w).hasSize(10);
+        assertThat(w.get(0)).containsEntry("title", "Gece vardiyası alarmları");
+        assertThat(w.get(1)).containsEntry("title", sixty);
+        assertThat(w.get(7)).containsEntry("title", emoji60);   // 60 kod noktası = 120 char — sınır kod noktası
+        for (int i : new int[]{2, 3, 4, 5, 6, 8, 9}) assertThat(w.get(i)).as("w%d", i + 1).doesNotContainKey("title");
+        assertThat(UserPreferencesService.normalizeWidgetTitle("x".repeat(500))).isNull();
+    }
+
+    @Test
+    @DisplayName("P-C: renkli panel eşikleri — tür başına kural (sayaç / oran / yaş), sıra, aralık; bilinmeyen anahtar düşer, kural dışı tüm eşiği düşürür")
+    void dashboardWidgetThresholds() {
+        var d = savedDashboard(map("widgets", List.of(
+                map("id", "a", "type", "stat_alarms_critical", "size", "sm", "thresholds", map("warn", 2, "crit", 5, "extra", 9)),
+                map("id", "b", "type", "stat_monitors_stale", "size", "sm", "thresholds", map("warn", 3)),
+                map("id", "c", "type", "stat_success_rate", "size", "sm", "thresholds", map("warn", 99.5, "crit", 97)),
+                map("id", "d", "type", "stat_alarm_oldest", "size", "sm", "thresholds", map("crit", 45, "warn", 10)),
+                map("id", "e", "type", "stat_service_outages", "size", "sm", "thresholds", map("warn", 1)),
+                map("id", "f", "type", "alerts_open", "size", "sm", "thresholds", map("warn", 1)))));
+        var w = widgetsOf(d);
+        assertThat(w.get(0).get("thresholds")).isEqualTo(Map.of("warn", 2L, "crit", 5L));
+        assertThat(w.get(1).get("thresholds")).isEqualTo(Map.of("warn", 3L));
+        assertThat(w.get(2).get("thresholds")).isEqualTo(Map.of("warn", 99.5, "crit", 97L));
+        assertThat(w.get(3).get("thresholds")).isEqualTo(Map.of("crit", 45L));   // yaşta warn yok sayılır
+        assertThat(w.get(4)).doesNotContainKey("thresholds");   // hizmet kesintisi: sayısal eşik yok
+        assertThat(w.get(5)).doesNotContainKey("thresholds");   // renkli panel olmayan kutu
+        // Kural dışı: sıra ters, aralık dışı, ondalık sayaç, metin, oran tek sınır, 3 ondalık, yaş sınır dışı, boş
+        List<Object[]> bad = List.of(
+                new Object[]{"stat_alarms_critical", map("warn", 5, "crit", 2)},
+                new Object[]{"stat_alarms_critical", map("warn", 0)},
+                new Object[]{"stat_alarms_critical", map("warn", 100_001)},
+                new Object[]{"stat_alarms_critical", map("warn", 1.5)},
+                new Object[]{"stat_alarms_critical", map("warn", "3")},
+                new Object[]{"stat_alarms_critical", map()},
+                new Object[]{"stat_alarms_critical", map("crit", true)},
+                new Object[]{"stat_success_rate", map("warn", 99)},
+                new Object[]{"stat_success_rate", map("warn", 95, "crit", 99)},
+                new Object[]{"stat_success_rate", map("warn", 99.123, "crit", 90)},
+                new Object[]{"stat_success_rate", map("warn", 101, "crit", 90)},
+                new Object[]{"stat_success_rate", map("warn", 99, "crit", -1)},
+                new Object[]{"stat_alarm_oldest", map("crit", 0)},
+                new Object[]{"stat_alarm_oldest", map("crit", 10_081)},
+                new Object[]{"stat_alarm_oldest", map("warn", 10)},
+                new Object[]{"stat_alarms_critical", "x"});
+        for (Object[] c : bad) {
+            var dd = savedDashboard(map("widgets", List.of(map("id", "x", "type", c[0], "size", "sm", "thresholds", c[1]))));
+            assertThat(widgetsOf(dd).get(0)).as("%s %s", c[0], c[1]).doesNotContainKey("thresholds");
+        }
+        // Sınır değerleri geçerli
+        var edge = savedDashboard(map("widgets", List.of(
+                map("id", "p", "type", "stat_cert_errors", "size", "sm", "thresholds", map("warn", 100_000, "crit", 100_000)),
+                map("id", "q", "type", "stat_success_rate", "size", "sm", "thresholds", map("warn", 100, "crit", 0)),
+                map("id", "r", "type", "stat_alarm_oldest", "size", "sm", "thresholds", map("crit", 10_080)))));
+        assertThat(widgetsOf(edge)).allSatisfy(x -> assertThat(x).containsKey("thresholds"));
+    }
+
+    @Test
+    @DisplayName("P-C: pano aralığı, yenileme aralığı, telefon düzeni — geçerli saklanır, geçersiz düşer; telefon listesi widgets alt kümesi")
+    void dashboardSettings() {
+        List<Object> widgets = List.of(map("id", "w1", "type", "alerts_open", "size", "md"),
+                map("id", "w2", "type", "oncall", "size", "sm"), map("id", "w3", "type", "storms", "size", "sm"));
+        var d = savedDashboard(map("widgets", widgets, "range", "7d", "refreshSec", 120,
+                "phoneWidgets", List.of("w3", "w1", "w3", "gone")));
+        assertThat(d).containsEntry("range", "7d").containsEntry("refreshSec", 120);
+        assertThat(d.get("phoneWidgets")).isEqualTo(List.of("w3", "w1"));
+        // Boş telefon listesi geçerli (telefonda kutu yok)
+        assertThat(savedDashboard(map("widgets", widgets, "phoneWidgets", List.of())).get("phoneWidgets")).isEqualTo(List.of());
+        // Geçersizler düşer, belge yine kaydedilir
+        for (Object[] c : List.of(new Object[]{"range", "30d"}, new Object[]{"range", 7}, new Object[]{"refreshSec", 45},
+                new Object[]{"refreshSec", "60"}, new Object[]{"refreshSec", 60.5}, new Object[]{"phoneWidgets", "w1"},
+                new Object[]{"phoneWidgets", List.of("w1", "W 2")}, new Object[]{"phoneWidgets", List.of("w1", 3)})) {
+            var dd = savedDashboard(map("widgets", widgets, (String) c[0], c[1]));
+            assertThat(dd).as("%s=%s", c[0], c[1]).doesNotContainKey((String) c[0]);
+            assertThat(widgetsOf(dd)).hasSize(3);
+        }
+        List<Object> tooMany = new ArrayList<>();
+        for (int i = 0; i < 49; i++) tooMany.add("w1");
+        assertThat(savedDashboard(map("widgets", widgets, "phoneWidgets", tooMany))).doesNotContainKey("phoneWidgets");
+        assertThat(savedDashboard(map("widgets", widgets, "refreshSec", 30))).containsEntry("refreshSec", 30);
+        assertThat(savedDashboard(map("widgets", widgets, "refreshSec", 300.0))).containsEntry("refreshSec", 300);
+    }
+
+    @Test
+    @DisplayName("P-C: tam dolu 24 kutu + 60 karakter başlık + eşik + telefon düzeni 64 KB sınırına sığar; widget sınırı aynı")
+    void dashboardFullDocFitsCap() {
+        List<Object> widgets = new ArrayList<>();
+        List<Object> phone = new ArrayList<>();
+        for (int i = 0; i < 24; i++) {
+            widgets.add(map("id", "w" + i, "type", "stat_alarms_critical", "size", "sm", "style", "stat",
+                    "title", "Ş".repeat(60), "thresholds", map("warn", 99_999, "crit", 100_000),
+                    "scope", map("team_ids", List.of(1, 2, 3, 4, 5, 6, 7, 8, 9, 10), "types", List.of("http"))));
+            phone.add("w" + (23 - i));
+        }
+        var d = savedDashboard(map("widgets", widgets, "range", "24h", "refreshSec", 30, "phoneWidgets", phone));
+        assertThat(widgetsOf(d)).hasSize(24).allSatisfy(x -> assertThat(x).containsKeys("title", "thresholds", "scope"));
+        assertThat((List<?>) d.get("phoneWidgets")).hasSize(24);
+        List<Object> many = new ArrayList<>(widgets);
+        many.add(map("id", "extra", "type", "activity", "size", "sm"));
+        assertThatThrownBy(() -> service.merge(3L, map("dashboard", map("widgets", many)))).isInstanceOf(IllegalArgumentException.class);
+    }
+
     @Test
     @DisplayName("bilinmeyen üst düzey anahtar 400 (IAE) — belge yazılmaz")
     void unknownKeyRejected() {

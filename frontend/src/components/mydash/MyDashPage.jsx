@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Building2, Check, Filter, LayoutGrid, Palette, Pencil, Plus, RadioTower, RefreshCw, RotateCcw, Tv, Users } from 'lucide-react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Building2, Check, Copy, Eye, Filter, LayoutGrid, Palette, Pencil, Plus, RadioTower, RefreshCw, RotateCcw, Smartphone, Tv, Users } from 'lucide-react'
 import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
 import { useUserPrefs } from '../../hooks/useUserPrefs.js'
 import { useUrlQuerySync, readUrlParam } from '../../hooks/useUrlQuerySync.js'
 import { useCoarsePointer } from '../../hooks/useCoarsePointer.js'
+import { useIsMobile } from '../../hooks/use-mobile.js'
 import { usePermissions } from '../../contexts/PermissionsProvider.jsx'
 import PageHeader from '../ui/PageHeader.jsx'
 import StatusBlock from '../ui/StatusBlock.jsx'
@@ -14,14 +15,30 @@ import { LoadingBlock } from '../ui/Progress.jsx'
 import { useDialog } from '../ui/Dialog.jsx'
 import { Button } from '@/components/shadcn/button'
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/shadcn/item'
+import { ToggleGroup, ToggleGroupItem } from '@/components/shadcn/toggle-group'
+import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-select'
 import {
   CHANNEL_REPORTS, MAX_WIDGETS, NOC_CONSOLE, NOC_PRESET, ONCALL_ROUTINES, STAT_PRESET, addWidget, addableTypes, catalogEntry, effectiveLayout, moveWidget, moveWidgetTo,
-  presetLayout, removeWidget, resizeWidget, scopeCaps, scopeLost, setWidgetScope, setWidgetStyle, toDoc, typeVisible, visibleWidgets, widgetScope,
+  presetLayout, removeWidget, resizeWidget, scopeCaps, scopeLost, setWidgetScope, setWidgetSettings, setWidgetStyle, toDoc, typeVisible, visibleWidgets,
+  widgetScope,
 } from './myDashModel.js'
+import {
+  DASH_RANGES, PHONE_IDS_MAX, RANGE_TYPES, REFRESH_SECS, dashSettings, docPersonalized, phoneHidden, phoneOrder, pollMsOf, settingsLost, widgetLabel,
+} from './dashSettingsModel.js'
+import { DashPollContext, DashRangeContext } from './dashContext.js'
+import WidgetSettingsDialog from './WidgetSettingsDialog.jsx'
 import { scopeChipsOf, scopeTeamOptions } from './scopeLabels.js'
 import ScopeDialog from './ScopeDialog.jsx'
 import { WIDGETS } from './widgets.jsx'
 import MyDashTv from './MyDashTv.jsx'
+
+/** Pano dönemi seçeneklerinin etiketleri (`auto` = her kutu kendi dönemi). */
+const RANGE_LABEL = Object.freeze({ auto: 'mydash.dash.rangeAuto', '24h': 'mydash.dash.range24h', '7d': 'mydash.dash.range7d' })
+/** Yenileme sıklığı seçeneklerinin etiketleri. */
+const REFRESH_LABEL = Object.freeze({ 30: 'mydash.dash.refresh30', 60: 'mydash.dash.refresh60', 120: 'mydash.dash.refresh120', 300: 'mydash.dash.refresh300' })
+/** Sunucunun düşürdüğü kişiselleştirme alanlarının adları (eski sürüm sunucu). */
+const LOST_LABEL = Object.freeze({ title: 'mydash.lost.title', thresholds: 'mydash.lost.thresholds', range: 'mydash.lost.range',
+  refresh: 'mydash.lost.refresh', phone: 'mydash.lost.phone' })
 
 /**
  * Izgara YOĞUN yerleşimli (`grid-flow-row-dense`): orta kutunun sığmadığı satır sonundaki boşluğu sonraki küçük kutu
@@ -65,18 +82,49 @@ export default function MyDashPage({ nocConsole = false }) {
   // Kutu kapsamı (R3, 2026-12-10): düzenlenen / kapsamla eklenecek kutu
   const [scopeEdit, setScopeEdit] = useState(null)
   const [scopeLostShown, setScopeLostShown] = useState(false)
+  // Kişiselleştirme (P-C, 2026-12-24): ayarları düzenlenen kutu; sunucunun düşürdüğü alanlar (eski sürüm)
+  const [settingsEditId, setSettingsEditId] = useState(null)
+  const [lostKinds, setLostKinds] = useState([])
   const sentRef = useRef(null)
+  const isPhone = useIsMobile()
+  const rangeLabelId = useId()
+  const refreshId = useId()
 
   useUrlQuerySync({ md_tv: tv ? '1' : null }, { debounceMs: 0 })
 
   const list = useMemo(() => effectiveLayout(prefs.dashboard, canView), [prefs.dashboard, canView])
+  // Pano ayarları (P-C): dönem (null = her kutu kendi dönemi), yenileme sıklığı, ayrı telefon düzeni (null = masaüstüyle aynı)
+  const settings = useMemo(() => dashSettings(prefs.dashboard), [prefs.dashboard])
+  const phoneIds = settings.phoneWidgets
+  const phoneSeparate = Array.isArray(phoneIds)
+  const pollMs = pollMsOf(settings.refreshSec)
   const anyScoped = useMemo(() => list.some((w) => widgetScope(w)), [list])
   const scopeTeams = useScopeTeams(anyScoped || !!scopeEdit, scope?.monitoring_all)
-  // Eski sürüm sunucu kapsam alanını düşürdüyse (kayıttan dönen belgede kutu kapsamsız) kullanıcıya söylenir
+  // Eski sürüm sunucu kapsam alanını ya da kişiselleştirme alanlarını düşürdüyse (kayıttan dönen belgede yok) kullanıcıya BİR
+  // kez söylenir; yeniden gönderilmez (döngü yok)
   useEffect(() => {
-    if (sentRef.current && scopeLost(sentRef.current, prefs.dashboard)) { setScopeLostShown(true); sentRef.current = null }
+    const sent = sentRef.current
+    // Kendi iyimser güncellememiz (aynı nesne) henüz sunucu yanıtı değil — bekle
+    if (!sent || prefs.dashboard === sent.raw) return
+    // İlk FARKLI belge sunucunun yanıtıdır: bir kez değerlendirilir, sonra bırakılır (sonraki sekmeler arası okumalar
+    // kullanıcının başka sekmedeki bilinçli değişikliğini "sunucu düşürdü" diye bildirmesin)
+    sentRef.current = null
+    const scopeGone = !!sent.list && scopeLost(sent.list, prefs.dashboard)
+    const lost = sent.doc ? settingsLost(sent.doc, prefs.dashboard) : []
+    if (scopeGone) setScopeLostShown(true)
+    if (lost.length) setLostKinds(lost)
   }, [prefs.dashboard])
+  // Kayıt kalıcı retle düştü (4xx): gönderdiğimiz belge sunucuya hiç yazılmadı — sonraki okuma sunucunun eski belgesini
+  // getirir; bu "eski sürüm alanları düşürdü" DEĞİLDİR, denetim bırakılır (yanlış bant çıkmasın)
+  useEffect(() => { if (prefs.dashboardRejected) sentRef.current = null }, [prefs.dashboardRejected])
   const shown = useMemo(() => visibleWidgets(list, canView), [list, canView])
+  // Telefon düzeni (P-C): 768 px altında ızgara telefon sırasıyla ve yalnız telefonda gösterilen kutularla çizilir (alan yoksa
+  // masaüstü düzeni). TV her zaman masaüstü düzenini kullanır.
+  const gridShown = useMemo(() => (isPhone ? visibleWidgets(phoneOrder(list, phoneIds), canView) : shown),
+    [isPhone, list, phoneIds, canView, shown])
+  const hiddenOnPhone = useMemo(() => (isPhone ? visibleWidgets(phoneHidden(list, phoneIds), canView) : []), [isPhone, list, phoneIds, canView])
+  // Pano dönemini İZLEYEN kutular (yalnız ucu aralık alanlar) — sayfa hangilerinin izlediğini söyler
+  const rangeFollowerNames = useMemo(() => shown.filter((w) => RANGE_TYPES.includes(w.type)).map((w) => widgetLabel(w, t)), [shown, t])
   const addable = useMemo(() => addableTypes(list, canView), [list, canView])
   const isVisible = useCallback((w) => typeVisible(w.type, canView), [canView])
   const presetAvailable = typeVisible('noc_light', canView)
@@ -89,25 +137,84 @@ export default function MyDashPage({ nocConsole = false }) {
   // kaydedilirse yetkili kutular belgeden düşerdi.
   const canEdit = prefs.ready && permsLoaded
   const titleOf = (type) => t('mydash.w.' + type)
+  // Kutunun gösterilen adı: özel ad (P-C) ya da varsayılan çevrilmiş ad
+  const labelOf = (w) => widgetLabel(w, t)
 
-  const apply = (next, message) => {
+  const apply = (next, message, nextSettings = settings) => {
     if (!canEdit) return
-    sentRef.current = next.some((w) => w.scope) ? next : null
+    const doc = toDoc(next, nextSettings)
+    const sentList = next.some((w) => w.scope) ? next : null
+    const sentDoc = docPersonalized(doc) ? doc : null
+    sentRef.current = sentList || sentDoc ? { list: sentList, doc: sentDoc, raw: doc } : null
     setScopeLostShown(false)
-    prefs.setDashboard(toDoc(next))
+    setLostKinds([])
+    prefs.setDashboard(doc)
     if (message) setAnnounce(message)
   }
 
+  // Telefon düzeni düzenlenirken ayrı liste yoksa önce masaüstü sırası kopyalanır (sonra telefon kendi yolunda)
+  const phoneBase = () => (phoneSeparate ? phoneIds : list.map((w) => w.id))
+  const phoneList = () => phoneOrder(list, phoneBase())
+  const applyPhone = (ids, message) => apply(list, message, { ...settings, phoneWidgets: ids })
+  const hideOnPhone = (w) => applyPhone(phoneBase().filter((id) => id !== w.id), t('mydash.layout.hiddenDone', labelOf(w)))
+  const showOnPhone = (w) => applyPhone([...phoneBase().filter((id) => id !== w.id), w.id], t('mydash.layout.shownDone', labelOf(w)))
+  // Yeni eklenen kutu: ayrı telefon listesi varken (masaüstünde de, telefonda da eklense) telefon listesinin sonuna da eklenir
+  // (inceleme 2026-12-24); liste PHONE_IDS_MAX'ı aşmaz — sığmayan yeni kutu telefonda gizli bölümde durur
+  const withNewOnPhone = (next) => {
+    if (!phoneSeparate) return settings
+    const old = new Set(list.map((w) => w.id))
+    const added = next.filter((w) => !old.has(w.id)).map((w) => w.id)
+    return { ...settings, phoneWidgets: [...phoneIds, ...added].slice(0, PHONE_IDS_MAX) }
+  }
+
   const move = (w, dir) => {
+    if (isPhone) {
+      const next = moveWidget(phoneList(), w.id, dir, isVisible)
+      const vis = visibleWidgets(next, canView)
+      applyPhone(next.map((x) => x.id), t('mydash.moved', labelOf(w), vis.findIndex((x) => x.id === w.id) + 1, vis.length))
+      return
+    }
     const next = moveWidget(list, w.id, dir, isVisible)
     const pos = visibleWidgets(next, canView).findIndex((x) => x.id === w.id) + 1
-    apply(next, t('mydash.moved', titleOf(w.type), pos, shown.length))
+    apply(next, t('mydash.moved', labelOf(w), pos, shown.length))
+  }
+
+  const copyDesktop = async () => {
+    if (!canEdit) return
+    const ok = await showConfirm({ title: t('mydash.layout.copyTitle'), message: t('mydash.layout.copyMsg'),
+      confirmText: t('mydash.layout.copyDesktop'), cancelText: t('dlg.cancel'), variant: 'warning' })
+    if (!ok) return
+    apply(list, t('mydash.layout.copyDone'), { ...settings, phoneWidgets: null })
+  }
+
+  const setRange = (v) => {
+    if (!v) return
+    const r = DASH_RANGES.includes(v) ? v : null
+    if (r === settings.range) return
+    apply(list, t('mydash.dash.rangeSet', t(RANGE_LABEL[r || 'auto'])), { ...settings, range: r })
+  }
+
+  const setRefresh = (sec) => {
+    if (!REFRESH_SECS.includes(sec) || sec === settings.refreshSec) return
+    apply(list, t('mydash.dash.refreshSet', t(REFRESH_LABEL[sec])), { ...settings, refreshSec: sec })
+  }
+
+  const submitSettings = (patch) => {
+    const w = list.find((x) => x.id === settingsEditId)
+    setSettingsEditId(null)
+    if (!w) return
+    const next = setWidgetSettings(list, w.id, patch)
+    apply(next, t('mydash.wset.saved', labelOf(next.find((x) => x.id === w.id) || w)))
   }
 
   const reset = async () => {
     const ok = await showConfirm({ title: t('mydash.resetTitle'), message: t('mydash.resetMsg'),
       confirmText: t('mydash.reset'), cancelText: t('dlg.cancel'), variant: 'warning' })
     if (!ok) return
+    // Sıfırlama kişiselleştirme göndermez: önceki kaydın "düşürüldü mü" denetimi ve bandı bırakılır
+    sentRef.current = null
+    setLostKinds([])
+    setScopeLostShown(false)
     prefs.setDashboard(null)
     setAnnounce(t('mydash.resetDone'))
   }
@@ -115,7 +222,8 @@ export default function MyDashPage({ nocConsole = false }) {
   const add = (type) => {
     // Panoda zaten olan kapsamlı tür: aynı türün kapsamlı bir kopyası — önce kapsam seçilir (R3)
     if (list.some((w) => w.type === type) && scopeCaps(type)) { setCatalogOpen(false); setScopeEdit({ mode: 'add', type }); return }
-    apply(addWidget(list, type), t('mydash.added', titleOf(type)))
+    const next = addWidget(list, type)
+    apply(next, t('mydash.added', titleOf(type)), withNewOnPhone(next))
   }
 
   const submitScope = (sc) => {
@@ -123,12 +231,12 @@ export default function MyDashPage({ nocConsole = false }) {
     if (scopeEdit.mode === 'add') {
       const next = addWidget(list, scopeEdit.type, sc)
       if (next === list) return false
-      apply(next, t('mydash.added', titleOf(scopeEdit.type)))
+      apply(next, t('mydash.added', titleOf(scopeEdit.type)), withNewOnPhone(next))
     } else {
       const w = list.find((x) => x.id === scopeEdit.id)
       const next = setWidgetScope(list, scopeEdit.id, sc)
       if (next === list && w) return false
-      if (w) apply(next, t(sc ? 'mydash.wscope.applied' : 'mydash.wscope.cleared', titleOf(w.type)))
+      if (w) apply(next, t(sc ? 'mydash.wscope.applied' : 'mydash.wscope.cleared', labelOf(w)))
     }
     setScopeEdit(null)
     return true
@@ -145,7 +253,8 @@ export default function MyDashPage({ nocConsole = false }) {
     const ok = await showConfirm({ title: t(keys + '.confirmTitle'), message: t('mydash.preset.confirmMsg'),
       confirmText: t('mydash.preset.apply'), cancelText: t('dlg.cancel'), variant: 'warning' })
     if (!ok) return
-    apply(presetLayout(preset, list, canView), t(keys + '.done'))
+    // Hazır düzen yerleşimi değiştirir: telefon da yeni düzeni izler (ayrı telefon listesi bırakılır)
+    apply(presetLayout(preset, list, canView), t(keys + '.done'), { ...settings, phoneWidgets: null })
     setCatalogOpen(false)
   }
 
@@ -172,10 +281,13 @@ export default function MyDashPage({ nocConsole = false }) {
         try { from = from || e.dataTransfer.getData('text/plain') } catch { /* jsdom */ }
         setDragId(null); setOverId(null)
         if (!from || from === w.id) return
-        const next = moveWidgetTo(list, from, w.id)
+        const base = isPhone ? phoneList() : list
+        const next = moveWidgetTo(base, from, w.id)
         const moved = next.find((x) => x.id === from)
-        const pos = visibleWidgets(next, canView).findIndex((x) => x.id === from) + 1
-        apply(next, moved ? t('mydash.moved', titleOf(moved.type), pos, shown.length) : null)
+        const vis = visibleWidgets(next, canView)
+        const msg = moved ? t('mydash.moved', labelOf(moved), vis.findIndex((x) => x.id === from) + 1, vis.length) : null
+        if (isPhone) applyPhone(next.map((x) => x.id), msg)
+        else apply(next, msg)
       },
     }
   }
@@ -193,7 +305,9 @@ export default function MyDashPage({ nocConsole = false }) {
   }
 
   return (
-    <div className="tab-content active" data-slot="mydash-page" data-edit={edit ? 'on' : 'off'}>
+    <DashRangeContext.Provider value={settings.range}>
+    <DashPollContext.Provider value={pollMs}>
+    <div className="tab-content active" data-slot="mydash-page" data-edit={edit ? 'on' : 'off'} data-layout={isPhone ? 'phone' : 'desktop'}>
       <PageHeader icon={LayoutGrid} title={t('mydash.title')} description={t('mydash.desc')}
         // Görüş kapsamı (2026-10-13, kullanıcı isteği: 7/24 ekibi tüm sistemleri görür) — kutular bu kapsamı okur
         meta={typeof scope?.monitoring_all === 'boolean' ? (
@@ -239,10 +353,67 @@ export default function MyDashPage({ nocConsole = false }) {
         </div>
       )}
 
+      {lostKinds.length > 0 && (
+        <div data-slot="mydash-settings-lost" className="mb-3">
+          <AlertBanner tone="warning" className="mb-0">{t('mydash.lost.body', lostKinds.map((k) => t(LOST_LABEL[k])).join(', '))}</AlertBanner>
+        </div>
+      )}
+
+      {!loadingPrefs && shown.length > 0 && (
+        // Pano ayarları (P-C): dönem — yalnız ucu aralık alan kutular izler, sayfa hangileri olduğunu söyler — ve yenileme sıklığı
+        <div className="@container mb-3" data-slot="mydash-settings">
+          <div className="flex min-w-0 flex-col gap-3 rounded-lg border border-border bg-card p-3 @3xl:flex-row @3xl:items-start @3xl:justify-between">
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <span id={rangeLabelId} className="text-sm font-medium">{t('mydash.dash.range')}</span>
+              <ToggleGroup type="single" variant="outline" size="sm" value={settings.range || 'auto'} onValueChange={setRange}
+                disabled={!canEdit} aria-labelledby={rangeLabelId} className="flex-wrap" data-slot="mydash-range">
+                {['auto', ...DASH_RANGES].map((r) => (
+                  <ToggleGroupItem key={r} value={r} className="h-8 px-2.5 text-xs font-semibold pointer-coarse:h-10 pointer-coarse:min-w-10"
+                    data-value={r}>
+                    {t(RANGE_LABEL[r])}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+              <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="mydash-range-note">
+                {rangeFollowerNames.length ? t('mydash.dash.rangeFollows', rangeFollowerNames.join(', ')) : t('mydash.dash.rangeNone')}
+              </p>
+            </div>
+            <div className="flex min-w-0 flex-col gap-1.5 @3xl:max-w-xs">
+              <label htmlFor={refreshId} className="text-sm font-medium">{t('mydash.dash.refresh')}</label>
+              <NativeSelect id={refreshId} value={String(settings.refreshSec)} disabled={!canEdit}
+                onChange={(e) => setRefresh(Number(e.target.value))} data-slot="mydash-refresh-interval">
+                {REFRESH_SECS.map((s) => <NativeSelectOption key={s} value={String(s)}>{t(REFRESH_LABEL[s])}</NativeSelectOption>)}
+              </NativeSelect>
+              <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{t('mydash.dash.refreshHint')}</p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {edit && (
         <p className="mb-3 text-sm text-muted-foreground" data-slot="mydash-edit-hint">
           {coarse ? t('mydash.editHintTouch') : t('mydash.editHint')}
         </p>
+      )}
+
+      {edit && (
+        // Hangi düzen düzenleniyor (P-C): telefonda telefon düzeni, aksi masaüstü; ad / eşik / renkli panel ikisinde ortak
+        <div className="mb-3" data-slot="mydash-layout-mode" data-mode={isPhone ? 'phone' : 'desktop'} data-separate={phoneSeparate ? 'true' : 'false'}>
+          <AlertBanner tone="info" className="mb-0" icon={isPhone ? Smartphone : LayoutGrid}
+            title={t(isPhone ? 'mydash.layout.phone' : 'mydash.layout.desktop')}>
+            <span className="block">
+              {t(isPhone ? (phoneSeparate ? 'mydash.layout.phoneSeparate' : 'mydash.layout.phoneSame')
+                : (phoneSeparate ? 'mydash.layout.desktopSeparate' : 'mydash.layout.desktopSame'))}
+            </span>
+            {isPhone && phoneSeparate && (
+              // Telefonda dar ekran: düğme metnin ALTINDA (yan sütunda metni sıkıştırmasın)
+              <Button type="button" variant="outline" size="sm" className="mt-2 pointer-coarse:h-10" onClick={copyDesktop} disabled={!canEdit}
+                data-slot="mydash-copy-desktop">
+                <Copy aria-hidden="true" /> {t('mydash.layout.copyDesktop')}
+              </Button>
+            )}
+          </AlertBanner>
+        </div>
       )}
 
       {permsUnavailable && shown.length > 0 && (
@@ -274,20 +445,32 @@ export default function MyDashPage({ nocConsole = false }) {
               <Button type="button" variant="outline" className="pointer-coarse:h-10" onClick={reset}><RotateCcw aria-hidden="true" /> {t('mydash.reset')}</Button>
             </>
           ) : null} />
-      ) : tv ? null : (
+      ) : tv ? null : isPhone && gridShown.length === 0 ? (
+        // Telefon düzeninde bütün kutular gizlenmiş (P-C): boş pano değil — masaüstü düzeni kopyalanabilir
+        <div data-slot="mydash-phone-empty">
+          <StatusBlock icon={Smartphone} title={t('mydash.layout.phoneEmptyTitle')} description={t('mydash.layout.phoneEmptyBody')}
+            actions={canEdit ? (
+              <Button type="button" variant="outline" className="pointer-coarse:h-10" onClick={copyDesktop} data-slot="mydash-copy-desktop">
+                <Copy aria-hidden="true" /> {t('mydash.layout.copyDesktop')}
+              </Button>
+            ) : null} />
+        </div>
+      ) : (
         // TV kipi açıkken altındaki ızgara çizilmez: her kutu iki kez yoklanmasın (2026-10-12)
         <div className="@container" data-slot="mydash-grid-wrap">
           <div className="grid grid-flow-row-dense grid-cols-1 gap-4 @2xl:grid-cols-2 @4xl:grid-cols-3 @7xl:grid-cols-4" data-slot="mydash-grid">
-            {shown.map((w, i) => {
+            {gridShown.map((w, i) => {
               const def = WIDGETS[w.type]
               if (!def) return null
               const C = def.Component
               const frame = {
-                widget: w, edit, tv: false, canPrev: i > 0, canNext: i < shown.length - 1,
+                widget: w, edit, tv: false, phone: isPhone, canPrev: i > 0, canNext: i < gridShown.length - 1,
                 onMove: (dir) => move(w, dir),
-                onResize: (size) => apply(resizeWidget(list, w.id, size), t('mydash.resized', titleOf(w.type), t('mydash.size.' + size))),
-                onRemove: () => apply(removeWidget(list, w.id), t('mydash.removed', titleOf(w.type))),
-                onStyle: (style) => apply(setWidgetStyle(list, w.id, style), t(style ? 'mydash.styleOn' : 'mydash.styleOff', titleOf(w.type))),
+                onResize: (size) => apply(resizeWidget(list, w.id, size), t('mydash.resized', labelOf(w), t('mydash.size.' + size))),
+                // Telefonda "kaldır" kutuyu yalnız telefonda gizler (masaüstünde kalır); masaüstünde kaldırma telefondan da kaldırır
+                onRemove: isPhone ? () => hideOnPhone(w) : () => apply(removeWidget(list, w.id), t('mydash.removed', labelOf(w))),
+                onStyle: (style) => apply(setWidgetStyle(list, w.id, style), t(style ? 'mydash.styleOn' : 'mydash.styleOff', labelOf(w))),
+                onSettings: () => setSettingsEditId(w.id),
                 stat: w.style === 'stat',
                 dnd: dndFor(w),
                 onScope: scopeCaps(w.type) ? () => setScopeEdit({ mode: 'edit', id: w.id }) : undefined,
@@ -297,6 +480,28 @@ export default function MyDashPage({ nocConsole = false }) {
             })}
           </div>
         </div>
+      )}
+
+      {edit && isPhone && hiddenOnPhone.length > 0 && !tv && (
+        <section className="mt-4" data-slot="mydash-phone-hidden">
+          <h3 className="mb-1 text-sm font-semibold">{t('mydash.layout.hiddenTitle', hiddenOnPhone.length)}</h3>
+          <p className="mb-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">{t('mydash.layout.hiddenHint')}</p>
+          <ItemGroup className="gap-2">
+            {hiddenOnPhone.map((w) => (
+              <Item key={w.id} variant="outline" className="flex-wrap" data-slot="mydash-phone-hidden-item" data-type={w.type}>
+                <ItemContent className="min-w-[10rem]">
+                  <ItemTitle className="[overflow-wrap:anywhere]">{labelOf(w)}</ItemTitle>
+                </ItemContent>
+                <ItemActions>
+                  <Button type="button" size="sm" variant="outline" className="pointer-coarse:h-10" onClick={() => showOnPhone(w)}
+                    disabled={!canEdit} aria-label={t('mydash.layout.showPhoneAria', labelOf(w))} data-slot="mydash-phone-show">
+                    <Eye aria-hidden="true" /> {t('mydash.layout.showPhone')}
+                  </Button>
+                </ItemActions>
+              </Item>
+            ))}
+          </ItemGroup>
+        </section>
       )}
 
       {catalogOpen && (
@@ -375,15 +580,22 @@ export default function MyDashPage({ nocConsole = false }) {
         const type = w ? w.type : scopeEdit.type
         if (!type) return null
         return (
-          <ScopeDialog type={type} title={titleOf(type)} mode={scopeEdit.mode} initial={w ? widgetScope(w) : null}
+          <ScopeDialog type={type} title={w ? labelOf(w) : titleOf(type)} mode={scopeEdit.mode} initial={w ? widgetScope(w) : null}
             teamOptions={scopeTeams.options} teamsLoading={scopeTeams.state === 'loading'} teamsFailed={scopeTeams.state === 'failed'}
             onRetryTeams={scopeTeams.retry} onSubmit={submitScope} onClose={() => setScopeEdit(null)} />
         )
       })()}
 
+      {settingsEditId && (() => {
+        const w = list.find((x) => x.id === settingsEditId)
+        return w ? <WidgetSettingsDialog widget={w} onSubmit={submitSettings} onClose={() => setSettingsEditId(null)} /> : null
+      })()}
+
       {tv && <MyDashTv widgets={shown} refreshKey={refreshKey} onExit={() => setTv(false)}
         permsFailed={permsUnavailable} onRetryPerms={retryPerms} scopeOf={scopeProps} />}
     </div>
+    </DashPollContext.Provider>
+    </DashRangeContext.Provider>
   )
 }
 

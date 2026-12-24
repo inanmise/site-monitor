@@ -88,8 +88,9 @@ export function tapStorage(storage, onWrite) {
 /**
  * Eşitleme motoru — React'ten bağımsız (birim testte sahte zamanlayıcıyla sınanır). `save(patch, opts)` PUT'u yapar,
  * `onSaved(doc)` sunucunun döndürdüğü belgeyi (henüz gönderilmemiş açık seçimler üstüne yazılmış hâliyle) bildirir.
+ * `onRejected(keys)` kalıcı (4xx) retle düşen üst düzey anahtarları bildirir (yeniden gönderilmezler).
  */
-export function createPrefsEngine({ storage, debounceMs = 1000, save, onSaved = () => {} }) {
+export function createPrefsEngine({ storage, debounceMs = 1000, save, onSaved = () => {}, onRejected = () => {} }) {
   let ready = false
   let disposed = false
   let suppress = false
@@ -164,7 +165,7 @@ export function createPrefsEngine({ storage, debounceMs = 1000, save, onSaved = 
       }
       const status = Number(res?.status)
       const permanent = !threw && status >= 400 && status < 500
-      if (permanent) return
+      if (permanent) { try { onRejected(Object.keys(sentTop)) } catch { /* bildirim hatası kaydı etkilemez */ } return }
       // Geçici hata: gönderilemeyen girdiler (daha yenisi yoksa) kuyruğa döner; bir SONRAKİ değişiklikle gider.
       for (const [k, v] of sentLocal) if (!dirty.has(k)) dirty.set(k, v)
       for (const [k, v] of Object.entries(sentTop)) if (!(k in pendingTop)) pendingTop[k] = v
@@ -256,6 +257,9 @@ function sameDoc(a, b) {
  */
 export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = null } = {}) {
   const [state, setState] = useState(IDLE)
+  // Panom belgesinin kaydı kalıcı retle düştüğünde artan sayaç (P-C inceleme 2026-12-24): Panom "eski sunucu alanları
+  // düşürdü" denetimini bırakır — reddedilen kayıt sonraki okumada sunucunun eski belgesini getirir, bu "düşürme" değildir.
+  const [dashboardRejected, setDashboardRejected] = useState(0)
   const prefsRef = useRef({})
   const engineRef = useRef(null)
   const canMigrateRef = useRef(canMigrate)
@@ -280,6 +284,7 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
         // Diğer sekmelere "belge değişti" (storage olayı) — aynalanan anahtar değil, sunucuya gitmez
         try { safeStorage()?.setItem(PREFS_REV_KEY, String(Date.now())) } catch { /* kapalı depo: odak yenilemesi yeter */ }
       },
+      onRejected: (keys) => { if (alive && keys.includes('dashboard')) setDashboardRejected((n) => n + 1) },
     })
     engineRef.current = engine
 
@@ -408,6 +413,8 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
     /** "Panom" yerleşimi (2026-10-11): {v:1, widgets:[{id,type,size}]} ya da null (varsayılan). */
     dashboard: state.prefs.dashboard && typeof state.prefs.dashboard === 'object' ? state.prefs.dashboard : null,
     setDashboard: (v) => setTop('dashboard', v || null),
+    /** Panom kaydı kalıcı retle düştükçe artar (P-C) — 0 = hiç reddedilmedi. */
+    dashboardRejected,
     viewsFor: (listKey) => viewsOf(state.prefs.savedViews, listKey),
     /** → { full, replaced } ya da null. */
     saveView: (listKey, name, params) => {
@@ -461,7 +468,7 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
       return Promise.race([engine.flushNow({ keepalive: true }), new Promise((r) => { timer = setTimeout(r, FLUSH_TIMEOUT_MS) })])
         .finally(() => clearTimeout(timer))
     },
-  }), [ready, user, state.status, state.prefs, state.hydratedKeys, favorites, favSet, setTop])
+  }), [ready, user, state.status, state.prefs, state.hydratedKeys, favorites, favSet, setTop, dashboardRejected])
 }
 
 const NOOP = Object.freeze({
@@ -469,7 +476,7 @@ const NOOP = Object.freeze({
   isFavorite: () => false, toggleFavorite: () => null, renameFavorite: () => false, landingTab: null, setLandingTab: () => false,
   landingTabPhone: null, setLandingTabPhone: () => false,
   defaultViewFor: () => null, setDefaultView: () => null, adoptLegacyViews: () => false, legacyViewsAllowed: true,
-  dashboard: null, setDashboard: () => false,
+  dashboard: null, setDashboard: () => false, dashboardRejected: 0,
   viewsFor: () => [], saveView: () => null, renameView: () => null, deleteView: () => null, flush: () => null,
 })
 

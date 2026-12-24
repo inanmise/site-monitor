@@ -12,6 +12,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/shadcn/toggle-group'
 import { cn } from '@/lib/utils'
 import WidgetCard from './WidgetCard.jsx'
 import { useWidgetData } from './useWidgetData.js'
+import { useDashRange } from './dashContext.js'
 import { Empty, LINK_RESET, List, More, Row, ScopeGate, Tile, linkTo, listLimit, scopeLinkParams, scopedFetcher } from './widgetParts.jsx'
 import { formatPct, serverScopeState, teamCsv } from './myDashModel.js'
 import { Gauge, GapSpark, SERIES_CLASS, TrendBars } from './seriesCharts.jsx'
@@ -58,7 +59,12 @@ const TOTAL_LABEL = { opened: 'mydash.trend.opened', closed: 'mydash.trend.close
 export function AlertTrendWidget({ frame, refreshKey }) {
   const t = useT()
   const locale = useDateLocale()
-  const [range, setRange] = useState(readTrendRange)
+  const [ownRange, setRange] = useState(readTrendRange)
+  // Pano dönemi (P-C, 2026-12-24): panonun dönem seçimi "Kutunun kendi dönemi" değilse bu kutu ONU izler; kendi seçimi
+  // saklı kalır ama gösterilmez (seçici yerine "pano dönemini izliyor" notu)
+  const dashRange = useDashRange()
+  const follows = TREND_RANGES.includes(dashRange)
+  const range = follows ? dashRange : ownRange
   const scope = frame.scope || null
   const { data, loading, error, at } = useWidgetData(trendFetcherFor(range, teamCsv(scope?.team_ids)), { refreshKey })
   // Kapsam (R3): takım süzgeci sunucuda; eski sürüm uygulamadıysa ya da takımların hiçbiri görülmüyorsa sayı gösterilmez
@@ -69,7 +75,7 @@ export function AlertTrendWidget({ frame, refreshKey }) {
   // söyler. Yeni aralık okunamadıysa (hata) soluk kalmaz — eldeki veri kendi dönem adıyla geçerlidir, alt not hatayı söyler.
   const shown = s.range || range
   const pending = s.valid && s.range != null && s.range !== range && !error
-  const pick = (v) => { if (!v || v === range || !TREND_RANGES.includes(v)) return; writeTrendRange(v); setRange(v) }
+  const pick = (v) => { if (follows || !v || v === range || !TREND_RANGES.includes(v)) return; writeTrendRange(v); setRange(v) }
 
   const points = useMemo(() => s.points.map((p) => {
     const l = trendPointLabels(p, s.bucket, locale)
@@ -107,14 +113,20 @@ export function AlertTrendWidget({ frame, refreshKey }) {
           {!frame.tv && (
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium text-muted-foreground [overflow-wrap:anywhere]" data-slot="mydash-trend-period">{periodText}</span>
-              <ToggleGroup type="single" variant="outline" size="sm" value={range} onValueChange={pick}
-                aria-label={t('mydash.trend.rangeAria')} data-slot="mydash-trend-range">
-                {TREND_RANGES.map((r) => (
-                  <ToggleGroupItem key={r} value={r} className="h-8 px-2.5 text-xs font-semibold pointer-coarse:h-10 pointer-coarse:min-w-10">
-                    {t(RANGE_LABEL[r])}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
+              {follows ? (
+                <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="mydash-trend-follows">
+                  {t('mydash.trend.follows')}
+                </span>
+              ) : (
+                <ToggleGroup type="single" variant="outline" size="sm" value={range} onValueChange={pick}
+                  aria-label={t('mydash.trend.rangeAria')} data-slot="mydash-trend-range">
+                  {TREND_RANGES.map((r) => (
+                    <ToggleGroupItem key={r} value={r} className="h-8 px-2.5 text-xs font-semibold pointer-coarse:h-10 pointer-coarse:min-w-10">
+                      {t(RANGE_LABEL[r])}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              )}
             </div>
           )}
           <div className={cn('flex min-w-0 flex-col gap-3', frame.tv && 'min-h-0 flex-1', pending && 'opacity-50')}

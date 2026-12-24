@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useVisibleInterval } from '../../hooks/useVisibleInterval.js'
+import { useDashPollMs } from './dashContext.js'
 
-/** Kutu yoklama aralığı — sekme gizliyken durur; TV kipinde de aynı (sunucu uçları 10–60 sn paylaşımlı bellek tutar). */
+/**
+ * Varsayılan kutu yoklama aralığı — sekme gizliyken durur; TV kipinde de aynı (sunucu uçları 10–60 sn paylaşımlı bellek
+ * tutar). Kullanıcı pano ayarından 30 sn / 2 dk / 5 dk seçebilir (P-C, DashPollContext).
+ */
 export const WIDGET_POLL_MS = 60_000
 
 export { sharedFetch, clearSharedFetches } from '../../utils/sharedFetch.js'
@@ -11,8 +15,11 @@ import { sharedFetch } from '../../utils/sharedFetch.js'
  * Panom kutusu veri kancası: `fetcher()` → `{success, data}`. İlk yükleme + görünürken periyodik tazeleme; yığılma yok
  * (useVisibleInterval), geç gelen eski yanıt yenisini ezmez (sıra numarası). Hata son bilinen veriyi SİLMEZ — kutu eski
  * veriyi "güncellenemedi" notuyla göstermeye devam eder. `refreshKey` değişince (sayfanın Yenile düğmesi) hemen tazeler.
+ * `pollMs` verilmezse pano yenileme sıklığı (DashPollContext), o da yoksa {@link WIDGET_POLL_MS}.
  */
-export function useWidgetData(fetcher, { pollMs = WIDGET_POLL_MS, enabled = true, refreshKey = 0 } = {}) {
+export function useWidgetData(fetcher, { pollMs, enabled = true, refreshKey = 0 } = {}) {
+  const dashPoll = useDashPollMs()
+  const effPoll = pollMs ?? dashPoll ?? WIDGET_POLL_MS
   const [state, setState] = useState({ data: null, error: null, loading: enabled, at: null })
   const seq = useRef(0)
   const alive = useRef(true)
@@ -37,7 +44,7 @@ export function useWidgetData(fetcher, { pollMs = WIDGET_POLL_MS, enabled = true
     }
   }, [fetcher, enabled])
 
-  useVisibleInterval(load, enabled ? pollMs : 0)
+  useVisibleInterval(load, enabled ? effPoll : 0)
   // Getirici değişince (ör. kutu büyütülünce daha çok satır isteyen getirici) bir sonraki 60 sn'lik turu beklemeden yükle (2026-10-12)
   const lastFetcher = useRef(fetcher)
   useEffect(() => {
