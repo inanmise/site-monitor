@@ -5,7 +5,7 @@ import { useLanguage, useT } from '../../i18n/index.jsx'
 import { Badge } from '@/components/shadcn/badge'
 import { cn } from '@/lib/utils'
 import { GuidanceLine, kcDate } from './PqcGuidance.jsx'
-import { LIFETIME_REGIMES, insightView, parseInsight } from './pqcRenewalModel.js'
+import { LIFETIME_REGIMES, insightView, parseInsight, renewalsText } from './pqcRenewalModel.js'
 import { INFLIGHT_JOIN_MAX_MS } from '../../utils/timedFetch.js'
 import { storageOwner } from '../../utils/personalStorage.js'
 
@@ -136,6 +136,11 @@ export default function PqcCertInsight({ domain, port = null }) {
           {lifetime.cadenceDays != null && (
             <span className="text-muted-foreground [overflow-wrap:anywhere]">
               {t(lifetime.cadenceSource === 'history' ? 'pqp.kc.cert.cadenceHistory' : 'pqp.kc.cert.cadenceValidity', lifetime.cadenceDays)}
+            </span>
+          )}
+          {lifetime.renewals && (
+            <span data-slot="pqc-cert-kc-renewals" className="text-muted-foreground [overflow-wrap:anywhere]">
+              {renewalsText(t, lifetime.renewals, (n) => n.toLocaleString(lang === 'en' ? 'en-GB' : 'tr-TR'))}
             </span>
           )}
           {lifetime.reasons.length > 0 && (

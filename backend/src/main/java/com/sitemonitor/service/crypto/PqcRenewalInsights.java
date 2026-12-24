@@ -4,6 +4,7 @@ import com.sitemonitor.dto.CertificateDto;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -30,6 +31,8 @@ public final class PqcRenewalInsights {
 
     static final DateTimeFormatter ISO =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'").withZone(ZoneOffset.UTC);
+    /** Kurumun takvimi (İstanbul) — rejim yürürlüğü ve kesim günü sayımı. */
+    static final ZoneId ORG_ZONE = ZoneId.of("Europe/Istanbul");
 
     /**
      * Yenileme geçmişi girdisi. {@code groups} alan adı → ham gruplar ({@code null} = okunamadı), {@code historyDays} =
@@ -189,8 +192,10 @@ public final class PqcRenewalInsights {
     }
 
     /** {@code lifetime} bloğu (ayrıntı paket K-C açıklamasında). */
-    static Map<String, Object> lifetimeSummary(List<CertificateDto> list, History h, LocalDate today) {
+    static Map<String, Object> lifetimeSummary(List<CertificateDto> list, History h, Instant now) {
+        LocalDate today = now.atZone(ORG_ZONE).toLocalDate();
         boolean readable = h != null && h.readable();
+        int historyDays = h == null ? 0 : h.historyDays();
         int considered = 0, unknown = 0, exPrivate = 0, exUploaded = 0;
         Map<String, Integer> buckets = new LinkedHashMap<>();
         for (String b : PqcLifetime.BUCKETS) buckets.put(b, 0);
@@ -209,7 +214,7 @@ public final class PqcRenewalInsights {
             if (PqcOverviewService.isPrivatePki(c)) { exPrivate++; continue; }
             considered++;
             PqcLifetime.Cert lc = PqcLifetime.of(c.getNotBefore(), c.getNotAfter(),
-                    h == null ? null : h.of(c.getDomain()), readable);
+                    h == null ? null : h.of(c.getDomain()), readable, now, historyDays);
             Map<String, Object> tr = teams.computeIfAbsent(c.getTeamId() == null ? "-" : String.valueOf(c.getTeamId()),
                     k -> newTeamRow(c));
             if (tr.get("team_name") == null && c.getTeamName() != null) tr.put("team_name", c.getTeamName());
@@ -261,6 +266,9 @@ public final class PqcRenewalInsights {
             m.put("from", r.from().toString());
             m.put("in_force", !today.isBefore(r.from()));
             m.put("fits", fits.get(r.key()));
+            // "over" = bugünkü geçerliliği bu rejimin üst sınırını aşan bilinen sertifikalar: SONRAKİ yenilemede bu
+            // süreyle düzenlenemez. Yürürlükteki rejimde rejimden önce düzenlenmiş (süresi dolana dek geçerli) sertifikalar
+            // da sayılır; ekran etiketi bu yüzden "sonraki yenilemede sığmayacak"tır, "kurala aykırı" değil.
             m.put("over", known - fits.get(r.key()));
             regimes.add(m);
         }
@@ -367,7 +375,8 @@ public final class PqcRenewalInsights {
     // ── Tek sertifika özeti (sertifika penceresi) ──────────────────────────────────────────────────────────────
 
     /** Sertifika penceresinin kuantum bölümü için tek kaydın tuzak / sabitleme / ömür özeti. */
-    static Map<String, Object> certInsight(CertificateDto c, History h, LocalDate today) {
+    static Map<String, Object> certInsight(CertificateDto c, History h, Instant now) {
+        LocalDate today = now.atZone(ORG_ZONE).toLocalDate();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("domain", c.getDomain());
         out.put("port", c.getPort());
@@ -391,7 +400,7 @@ public final class PqcRenewalInsights {
         out.put("pinning", pin);
         if (lifetimeApplies(c)) {
             PqcLifetime.Cert lc = PqcLifetime.of(c.getNotBefore(), c.getNotAfter(),
-                    h == null ? null : h.of(c.getDomain()), readable);
+                    h == null ? null : h.of(c.getDomain()), readable, now, h == null ? 0 : h.historyDays());
             Map<String, Object> lt = new LinkedHashMap<>();
             lt.put("known", lc.known());
             lt.put("validity_days", lc.validityDays());

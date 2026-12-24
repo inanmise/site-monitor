@@ -21,7 +21,9 @@ import java.util.Map;
  * <p>Yıllık yenileme: bugünkü tempo geçmişten (ardışık yenilemeler arasındaki aralıkların ORTANCASI, en az iki yenileme),
  * yoksa geçerlilik süresinden (sertifika bitişinde yenilenir varsayımı). Bir rejimde gereken = max(bugünkü tempo,
  * ⌈365 / L⌉). "Muhtemelen elle yenileniyor" bir TAHMİNDİR, asla gerçek olarak gösterilmez: geçerlilik 200 günden uzun,
- * yenileme aralıkları düzensiz ya da okunabilen geçmişte hiç yenileme yok.
+ * yenileme aralıkları düzensiz ya da okunabilen geçmişte hiç yenileme yok. "Hiç yenileme yok" yalnız alan, sertifikanın
+ * geçerlilik süresi kadar GÖZLENMİŞSE söylenir (gözlenen = şimdi − alanın en eski grubunun ilk görülmesi, en çok geçmiş
+ * penceresi): yeni eklenmiş alan ya da saklaması geçerlilikten kısa geçmiş "yenilenmedi" sayılmaz, bilinmiyor kalır.
  */
 public final class PqcLifetime {
 
@@ -66,13 +68,21 @@ public final class PqcLifetime {
         public boolean manualLikely() { return manualReasons != null && !manualReasons.isEmpty(); }
     }
 
+    /** Gözlem penceresi bilinmeden ({@code now} yok): "geçmişte yenileme yok" asla söylenmez. */
+    public static Cert of(String notBefore, String notAfter, List<Object[]> domainGroups, boolean historyReadable) {
+        return of(notBefore, notAfter, domainGroups, historyReadable, null, 0);
+    }
+
     /**
      * @param notBefore       sertifikanın başlangıcı (DTO metni)
      * @param notAfter        bitişi
      * @param domainGroups    alanın ham parmak izi grupları (null = görülmedi)
      * @param historyReadable geçmiş okunabildi mi (false → tempo yalnız geçerlilikten, IRREGULAR / NO_HISTORY iddia edilmez)
+     * @param now             hesap anı (null → gözlenen süre bilinmez, NO_HISTORY iddia edilmez)
+     * @param historyDays     geçmiş penceresi (gün; ≤ 0 = sınırsız) — gözlenen süre bunu aşamaz
      */
-    public static Cert of(String notBefore, String notAfter, List<Object[]> domainGroups, boolean historyReadable) {
+    public static Cert of(String notBefore, String notAfter, List<Object[]> domainGroups, boolean historyReadable,
+                          Instant now, int historyDays) {
         Instant nb = PqcOverviewService.parseInstant(notBefore);
         Instant na = PqcOverviewService.parseInstant(notAfter);
         Long seconds = nb != null && na != null && !na.isBefore(nb) ? Duration.between(nb, na).getSeconds() + 1 : null;
@@ -111,8 +121,23 @@ public final class PqcLifetime {
             double spread = Collections.max(intervals) - Collections.min(intervals);
             if (spread > Math.max(IRREGULAR_MIN_SPREAD_DAYS, IRREGULAR_SPREAD_RATIO * median)) manual.add(M_IRREGULAR);
         }
-        if (historyReadable && !gs.isEmpty() && renewals.isEmpty()) manual.add(M_NO_HISTORY);
+        if (historyReadable && !gs.isEmpty() && renewals.isEmpty() && seconds != null) {
+            Long observed = observedSeconds(gs, now, historyDays);
+            // Gözlenen süre geçerlilikten kısaysa yenileme henüz beklenmezdi: bilinmiyor, iddia yok.
+            if (observed != null && observed >= seconds) manual.add(M_NO_HISTORY);
+        }
         return new Cert(seconds, days, bucket, fits, cadence, source, List.copyOf(manual), current, rates);
+    }
+
+    /**
+     * Alanın gözlendiği süre (saniye): {@code now} − en eski grubun ilk görülmesi, en çok {@code historyDays} gün; anı yoksa
+     * ya da grup yoksa null (bilinmiyor). Grup listesi ilk görülmeye göre sıralıdır.
+     */
+    static Long observedSeconds(List<PqcRenewalHistory.Group> gs, Instant now, int historyDays) {
+        if (now == null || gs == null || gs.isEmpty() || gs.get(0).firstSeen() == null) return null;
+        long seen = Duration.between(gs.get(0).firstSeen(), now).getSeconds();
+        if (seen < 0) seen = 0;
+        return historyDays > 0 ? Math.min(seen, historyDays * DAY) : seen;
     }
 
     static String bucketOf(long seconds) {

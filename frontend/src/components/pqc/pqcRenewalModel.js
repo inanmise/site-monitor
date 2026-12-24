@@ -12,7 +12,7 @@ import { istanbulDay, num } from './pqcPageModel.js'
 /** Yenileme tuzağı hükümleri — `PqcRenewalTrap.STATES` ile aynı sıra. */
 export const TRAP_STATES = ['NOT_CANDIDATE', 'UNKNOWN', 'NOT_RENEWED', 'NOT_LATEST', 'TRAP']
 /** Veren CA rehberi kodları — `PqcIssuerGuidance.CODES`. */
-export const GUIDANCE_CODES = ['GTS_WE1', 'GENERIC']
+export const GUIDANCE_CODES = ['GTS_WE_P256', 'GENERIC']
 /** CA/B Forum SC-081 aşamaları — `PqcLifetime.REGIMES` (anahtar, gün, yürürlük). */
 export const LIFETIME_REGIMES = [
   { key: 'r200', days: 200, from: '2026-03-15' },
@@ -42,13 +42,18 @@ export function guidanceOf(g) {
   }
 }
 
-/** Kesim günü tonu: geçti / ≤ 7 gün → tehlike, kalan → uyarı; bilinmiyor → nötr. */
+/**
+ * Güvenli yenileme günü tonu. `cutoff` İLK GÜVENLİ GÜNdür (GTS: 2027-01-12): gün kala (> 0, kesim günü dahil) henüz güvenli
+ * değil — ≤ 7 gün tehlike, kalan uyarı; o gün ve sonrası (≤ 0) yönlendirici `action` ("şimdi yenileyin", tehlike değil);
+ * bilinmiyor → nötr.
+ */
 export function cutoffTone(daysLeft) {
   if (daysLeft == null) return 'neutral'
+  if (daysLeft <= 0) return 'action'
   return daysLeft <= CUTOFF_DANGER_DAYS ? 'danger' : 'warning'
 }
 
-/** "N gün kaldı" / "bugün" / "geçti"; bilinmiyor → null. */
+/** "henüz güvenli değil — N gün" / "bugünden itibaren güvenli" / "kesim geçti — şimdi yenileyin"; bilinmiyor → null. */
 export function cutoffDaysText(t, daysLeft, fmt = String) {
   if (daysLeft == null) return null
   if (daysLeft > 0) return t(daysLeft === 1 ? 'pqp.kc.cutoffDays.one' : 'pqp.kc.cutoffDays', fmt(daysLeft))
@@ -56,12 +61,12 @@ export function cutoffDaysText(t, daysLeft, fmt = String) {
   return t('pqp.kc.cutoffPassed')
 }
 
-/** Rehber cümlesi (ekran + Excel): GTS WE1 → sonraki ara sertifikalar + kesim günü; diğerleri genel metin. */
+/** Rehber cümlesi (ekran + Excel + PDF): GTS WE1–WE5 → sonraki ara sertifikalar + ilk güvenli gün; diğerleri genel metin. */
 export function guidanceText(t, g, dateText = (d) => d) {
   const v = guidanceOf(g)
   if (!v) return ''
-  if (v.code === 'GTS_WE1') {
-    return t('pqp.kc.guide.GTS_WE1', v.next || 'WE6–WE10', v.cutoff ? dateText(v.cutoff) : '—')
+  if (v.code === 'GTS_WE_P256') {
+    return t('pqp.kc.guide.GTS_WE_P256', v.next || 'WE6–WE10', v.cutoff ? dateText(v.cutoff) : '—')
   }
   return t('pqp.kc.guide.GENERIC')
 }
@@ -119,6 +124,20 @@ const regimeMap = (m) => {
   return out
 }
 
+/** Yıllık yenileme haritası `{current, r200, r100, r47}` → sayılar; harita değilse (eski / bozuk yanıt) null. */
+export function renewalsOf(m) {
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return null
+  const out = { current: num(m.current), ...regimeMap(m) }
+  return Object.values(out).every((x) => x == null) ? null : out
+}
+
+/** "Yılda yenileme: bugün ~N · 200 günle … " satırı; harita yoksa null, okunamayan değer "—". */
+export function renewalsText(t, rn, fmt = String) {
+  if (!rn) return null
+  const f = (x) => (x == null ? '—' : fmt(x))
+  return t('pqp.kc.cert.renewals', f(rn.current), f(rn.r200), f(rn.r100), f(rn.r47))
+}
+
 /**
  * `lifetime` bloğu → ekran modeli; blok yoksa null. `known` = ölçülen kayıt; hiç ölçülen yoksa iş yükü null ("—").
  * `partial` = geçmiş okunamadı (tempo geçerlilikten tahmin, düzensizlik / geçmiş yok nedenleri bilinmiyor).
@@ -161,7 +180,7 @@ export function lifetimeView(data) {
     tier: num(r.tier), validityDays: num(r.validity_days), bucket: LIFETIME_BUCKETS.includes(r.bucket) ? r.bucket : null,
     cadenceDays: num(r.cadence_days), cadenceSource: r.cadence_source === 'history' || r.cadence_source === 'validity' ? r.cadence_source : null,
     reasons: Array.isArray(r.manual_reasons) ? r.manual_reasons.filter((x) => MANUAL_REASONS.includes(x)) : [],
-    renewals: num(r.renewals),
+    renewals: renewalsOf(r.renewals),
   }))
   return {
     partial: b.status !== 'ok', historyDays: num(b.history_days), historyReadable: b.history_readable === true,
@@ -232,7 +251,7 @@ export function insightView(d) {
     cadenceDays: num(d.lifetime.cadence_days),
     cadenceSource: d.lifetime.cadence_source === 'history' || d.lifetime.cadence_source === 'validity' ? d.lifetime.cadence_source : null,
     reasons: Array.isArray(d.lifetime.manual_reasons) ? d.lifetime.manual_reasons.filter((x) => MANUAL_REASONS.includes(x)) : [],
-    renewals: num(d.lifetime.renewals),
+    renewals: renewalsOf(d.lifetime.renewals),
     historyDays: num(d.lifetime.history_days), historyReadable: d.lifetime.history_readable === true,
   } : null
   if (!trap && !pinning && !lt) return null

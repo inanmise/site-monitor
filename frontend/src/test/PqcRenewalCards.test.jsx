@@ -18,7 +18,7 @@ vi.mock('../api/client', () => ({
   formatDateSec: (s) => s || '',
 }))
 import { api } from '../api/client'
-import { LifetimeCard, RenewalRowBadges, RenewalTrapCard, KC_MANUAL_SHOWN } from '../components/pqc/PqcRenewalCards.jsx'
+import { LifetimeCard, RenewalRowBadges, RenewalTrapCard } from '../components/pqc/PqcRenewalCards.jsx'
 import PqcCertInsight from '../components/pqc/PqcCertInsight.jsx'
 
 const t = (k, ...a) => {
@@ -33,12 +33,12 @@ const LONG_TEAM = 'Dijital Kanallar ve Ödeme Sistemleri Uygulama Geliştirme M�
 
 const trapBlock = (over = {}) => ({
   status: 'ok', history_days: 180, candidates: 5, count: 2, unknown: 1, not_renewed: 2, not_latest: 0,
-  by_issuer: [{ issuer: 'WE1', candidates: 4, traps: 2, guidance: { code: 'GTS_WE1', cutoff: '2027-01-11', cutoff_days_left: 18, next: 'WE6–WE10' } },
+  by_issuer: [{ issuer: 'WE1', candidates: 4, traps: 2, guidance: { code: 'GTS_WE_P256', cutoff: '2027-01-12', cutoff_days_left: 19, next: 'WE6–WE10' } },
     { issuer: 'Kurumsal Ara CA', candidates: 1, traps: 0, guidance: { code: 'GENERIC' } }],
   by_issuer_total: 3,
   top: [{ domain: 'odeme.example.com', port: 8443, team_id: 1, team_name: LONG_TEAM, tier: 1, issuer_cn: 'WE1',
     renewed_at: '2026-11-01T08:00:00Z', previous_not_after: '2026-12-01T00:00:00Z', not_after: '2027-02-01T00:00:00Z',
-    guidance: { code: 'GTS_WE1', cutoff: '2027-01-11', cutoff_days_left: 3 }, ssl_pinned: true }],
+    guidance: { code: 'GTS_WE_P256', cutoff: '2027-01-12', cutoff_days_left: 3 }, ssl_pinned: true }],
   top_total: 2, top_truncated: true,
   ...over,
 })
@@ -58,7 +58,8 @@ const lifeBlock = (over = {}) => ({
   { team_id: 2, team_name: 'B', total: 2, unknown: 2, fits: { r200: 0, r100: 0, r47: 0 }, manual_likely: 0,
     workload: { current: 0, r200: 0, r100: 0, r47: 0 } }],
   top: [{ domain: 'm.example', port: 443, team_id: 1, team_name: 'A', tier: 2, validity_days: 397, bucket: 'le_398',
-    cadence_days: 365, cadence_source: 'history', manual_reasons: ['LONG_VALIDITY'], renewals: 1 }],
+    cadence_days: 365, cadence_source: 'history', manual_reasons: ['LONG_VALIDITY'],
+    renewals: { current: 1, r200: 2, r100: 4, r47: 8 } }],
   top_total: 5, top_truncated: true,
   ...over,
 })
@@ -82,9 +83,10 @@ describe('RenewalTrapCard', () => {
     expect(slot('pqp-kc-trap-count').getAttribute('data-tone')).toBe('warning')
     expect(slot('pqp-kc-history').textContent).toContain('180')
     const issuers = slots('pqp-kc-issuer')
-    expect(issuers.map((e) => e.getAttribute('data-code'))).toEqual(['GTS_WE1', 'GENERIC'])
+    expect(issuers.map((e) => e.getAttribute('data-code'))).toEqual(['GTS_WE_P256', 'GENERIC'])
     expect(issuers[0].textContent).toContain('WE6–WE10')
-    expect(issuers[0].textContent).toContain('11 Ocak 2027')
+    expect(issuers[0].textContent).toContain('12 Ocak 2027')
+    expect(issuers[0].textContent).toContain(t('pqp.kc.cutoffDays', '19'))
     expect(slot('pqp-kc-cutoff', issuers[0]).getAttribute('data-tone')).toBe('warning')
     expect(slot('pqp-kc-cutoff', issuers[1])).toBeNull()
     expect(slot('pqp-kc-issuers-more')).not.toBeNull()
@@ -121,6 +123,31 @@ describe('RenewalTrapCard', () => {
     expect(slot('pqp-kc-trap-count').textContent).toContain('—')
     expect(slot('pqp-kc-trap-count').textContent).not.toMatch(/\b0\b/)
     expect(slot('pqp-kc-trap-row')).toBeNull()
+  })
+
+  it('beş kutu: aday toplamı + dört durum, durumlar toplanınca adayı verir (NOT_LATEST dahil)', () => {
+    render(<RenewalTrapCard data={{ renewal_trap: trapBlock({ candidates: 6, count: 2, not_renewed: 2, not_latest: 1, unknown: 1 }) }}
+      lang="tr" t={t} />)
+    const val = (s) => Number(slot(s).querySelector('.text-xl').textContent)
+    expect(slot('pqp-kc-trap-notlatest').textContent).toContain(t('pqp.kc.tileNotLatest'))
+    const states = ['pqp-kc-trap-count', 'pqp-kc-trap-notrenewed', 'pqp-kc-trap-notlatest', 'pqp-kc-trap-unknown']
+    expect(states.reduce((a, s) => a + val(s), 0)).toBe(val('pqp-kc-trap-candidates'))
+    expect(val('pqp-kc-trap-notlatest')).toBe(1)
+  })
+
+  it('aday 0 → sayaç kutuları yok, kısa bilgi satırı; sabitleme uyarısı yine çizilir', () => {
+    render(<RenewalTrapCard data={{
+      renewal_trap: trapBlock({ candidates: 0, count: 0, not_renewed: 0, not_latest: 0, unknown: 0, by_issuer: [], top: [] }),
+      pinned_affected: { count: 1, top: [{ domain: 'pin.example.com', team_id: 1, team_name: 'A' }], truncated: false },
+    }} lang="tr" t={t} />)
+    const card = slot('pqp-kc-trap')
+    expect(card.getAttribute('data-state')).toBe('empty')
+    expect(card.getAttribute('data-tone')).toBe('neutral')
+    expect(slot('pqp-kc-trap-empty').textContent).toBe(t('pqp.kc.trapNoCandidates'))
+    expect(slot('pqp-kc-trap-candidates')).toBeNull()
+    expect(slot('pqp-kc-trap-count')).toBeNull()
+    expect(slot('pqp-kc-pinned')).not.toBeNull()
+    expect(card.textContent).not.toMatch(/pqp\.|undefined|NaN/)
   })
 
   it('aday var tuzak yok → "tuzak yok" notu, ton nötr (yeşil değil)', () => {
@@ -187,19 +214,38 @@ describe('LifetimeCard', () => {
     expect(slot('pqp-kc-life-partial')).not.toBeNull()
   })
 
-  it(`elle tahmini listesi ilk ${KC_MANUAL_SHOWN} satır, "tümünü göster" açar ve kapsam değişince kapanır`, () => {
-    const top = Array.from({ length: KC_MANUAL_SHOWN + 3 }, (_, i) => ({
+  it('elle tahmini listesi standart sayfalı: 25 satıra kadar çubuk yok, üstünde ilk sayfa 25 + çubuk, kapsam değişince 1. sayfa', () => {
+    localStorage.clear()
+    const mk = (n) => Array.from({ length: n }, (_, i) => ({
       domain: `m${i}.example`, port: 443, team_id: 1, team_name: 'A', validity_days: 397, manual_reasons: ['LONG_VALIDITY'],
     }))
-    const { rerender } = render(<LifetimeCard data={{ scope: 'mine', lifetime: lifeBlock({ top, top_total: top.length, top_truncated: false }) }} lang="tr" t={t} />)
-    expect(slots('pqp-kc-manual-row')).toHaveLength(KC_MANUAL_SHOWN)
-    const toggle = slot('pqp-kc-manual-toggle')
-    expect(toggle.getAttribute('aria-expanded')).toBe('false')
-    fireEvent.click(toggle)
-    expect(slots('pqp-kc-manual-row')).toHaveLength(KC_MANUAL_SHOWN + 3)
-    expect(slot('pqp-kc-manual-toggle').getAttribute('aria-expanded')).toBe('true')
-    rerender(<LifetimeCard data={{ scope: 'all', lifetime: lifeBlock({ top, top_total: top.length, top_truncated: false }) }} lang="tr" t={t} />)
-    expect(slots('pqp-kc-manual-row')).toHaveLength(KC_MANUAL_SHOWN)
+    const block = (top) => lifeBlock({ by_team: [], top, top_total: top.length, top_truncated: false })
+    const { unmount } = render(<LifetimeCard data={{ scope: 'mine', lifetime: block(mk(25)) }} lang="tr" t={t} />)
+    expect(slots('pqp-kc-manual-row')).toHaveLength(25)
+    expect(slot('pagination-bar')).toBeNull()
+    expect(slot('pqp-kc-manual-toggle')).toBeNull()
+    unmount()
+    const top = mk(30)
+    const { rerender } = render(<LifetimeCard data={{ scope: 'mine', lifetime: block(top) }} lang="tr" t={t} />)
+    expect(slots('pqp-kc-manual-row')).toHaveLength(25)
+    expect(slot('pagination-bar')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /sonraki|next/i }))
+    expect(slots('pqp-kc-manual-row')).toHaveLength(5)
+    expect(slot('pqp-kc-manual-open').textContent).toBe('m25.example')
+    rerender(<LifetimeCard data={{ scope: 'all', lifetime: block(top) }} lang="tr" t={t} />)
+    expect(slots('pqp-kc-manual-row')).toHaveLength(25)
+    expect(slot('pqp-kc-manual-open').textContent).toBe('m0.example')
+  })
+
+  it('elle tahmini satırı yıllık yenileme haritasını okur (sayı olarak, asla "—" yerine 0 değil)', () => {
+    render(<LifetimeCard data={{ scope: 'mine', lifetime: lifeBlock() }} lang="tr" t={t} />)
+    expect(slot('pqp-kc-manual-renewals').textContent).toBe(t('pqp.kc.cert.renewals', '1', '2', '4', '8'))
+  })
+
+  it('aşama kutusu "sonraki yenilemede sığmayacak" der (yürürlükteki sınırda eski sertifikalar da sayılır)', () => {
+    render(<LifetimeCard data={{ scope: 'mine', lifetime: lifeBlock() }} lang="tr" t={t} />)
+    expect(slots('pqp-kc-regime')[0].textContent).toContain(t('pqp.kc.regimeFits', '3', '5'))
+    expect(slots('pqp-kc-regime')[0].textContent).toContain('sonraki yenilemede sığmayacak')
   })
 
   it('100 gün sınırını aşan yoksa bilgi tonu (yeşil değil)', () => {
@@ -216,11 +262,11 @@ describe('RenewalRowBadges', () => {
   })
   it('tuzak + sabitleme + rehber', () => {
     render(<RenewalRowBadges row={{ renewal_trap: true, renewed_at: '2026-11-01T08:00:00Z', ssl_pinned_affected: true,
-      issuer_guidance: { code: 'GTS_WE1', cutoff: '2027-01-11', cutoff_days_left: 18 } }} t={t} lang="tr" />)
+      issuer_guidance: { code: 'GTS_WE_P256', cutoff: '2027-01-12', cutoff_days_left: 19 } }} t={t} lang="tr" />)
     expect(slot('pqp-action-trap').textContent).toContain(t('pqp.kc.trapBadge'))
     expect(slot('pqp-action-pinned')).not.toBeNull()
     expect(slot('pqp-action-renewed').textContent).toContain('1 Kasım 2026')
-    expect(slot('pqp-kc-guide', slot('pqp-action-guide')).getAttribute('data-code')).toBe('GTS_WE1')
+    expect(slot('pqp-kc-guide', slot('pqp-action-guide')).getAttribute('data-code')).toBe('GTS_WE_P256')
   })
 })
 
@@ -232,10 +278,10 @@ describe('PqcCertInsight', () => {
     data: {
       domain: 'odeme.example.com', port: 443,
       trap: { state: 'TRAP', renewed_at: '2026-11-01T08:00:00Z', issuer_cn: 'WE1',
-        guidance: { code: 'GTS_WE1', cutoff: '2027-01-11', cutoff_days_left: 18 }, history_days: 180, history_readable: true },
+        guidance: { code: 'GTS_WE_P256', cutoff: '2027-01-12', cutoff_days_left: 19 }, history_days: 180, history_readable: true },
       pinning: { pinned: true, affected: true },
       lifetime: { known: true, validity_days: 90, bucket: 'le_100', fits: { r200: true, r100: true, r47: false },
-        cadence_days: 60, cadence_source: 'history', manual_reasons: [] },
+        cadence_days: 60, cadence_source: 'history', manual_reasons: [], renewals: { current: 6.1, r200: 2, r100: 4, r47: 8 } },
       ...over,
     },
   })
@@ -248,9 +294,11 @@ describe('PqcCertInsight', () => {
     expect(api.pqc.certInsight).toHaveBeenCalledTimes(1)
     expect(api.pqc.certInsight.mock.calls[0][0]).toEqual({ scope: 'all', domain: 'odeme.example.com', port: 443 })
     expect(slot('pqc-cert-kc-trap').getAttribute('data-state')).toBe('TRAP')
-    expect(slot('pqp-kc-guide').getAttribute('data-code')).toBe('GTS_WE1')
+    expect(slot('pqp-kc-guide').getAttribute('data-code')).toBe('GTS_WE_P256')
     expect(slot('pqc-cert-kc-pinned')).not.toBeNull()
     expect(slots('pqc-cert-kc-fit').map((e) => e.getAttribute('data-fits'))).toEqual(['true', 'true', 'false'])
+    // Pencere uygulama dilinde çizilir (testte varsayılan EN): en-GB ondalık noktası.
+    expect(slot('pqc-cert-kc-renewals').textContent).toBe('Renewals per year: today ~6.1 · at 200 days 2 · at 100 days 4 · at 47 days 8')
     expect(slot('pqc-cert-kc').textContent).not.toMatch(/pqp\.|undefined|NaN/)
   })
 

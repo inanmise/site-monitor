@@ -80,15 +80,22 @@ class PqcRenewalTrapTest {
     }
 
     @Test
-    @DisplayName("yenilemeden sonra yeniden yayımlanan (kısa bitişli) sertifika da tuzaktır — yenileme anı son yenilemedir")
+    @DisplayName("yenilemeden sonra yeniden yayımlanan (bitişi uzatmayan) sertifika tuzak sayılmaz: UNKNOWN, tarih yok")
     void reissueAfterRenewal() {
         List<Object[]> groups = List.of(
                 g("AA", "2026-01-01T00:00:00", "2026-06-01T00:00:00"),
                 g("BB", "2026-05-20T00:00:00", "2026-12-01T00:00:00"),
                 g("CC", "2026-07-01T00:00:00", "2026-11-01T00:00:00"));
         PqcRenewalTrap.Verdict v = PqcRenewalTrap.evaluate(cert("CRITICAL", P256, "CC"), groups, true);
-        assertThat(v.state()).isEqualTo(PqcRenewalTrap.TRAP);
-        assertThat(v.renewedAt()).isEqualTo(Instant.parse("2026-05-20T00:00:00Z"));
+        // CC yenilemenin kendisi değil; "yenilendi 20 Mayıs, önceki bitiş 1 Haziran" BB'yi anlatırdı.
+        assertThat(v.state()).isEqualTo(PqcRenewalTrap.UNKNOWN);
+        assertThat(v.renewedAt()).isNull();
+        assertThat(v.previousNotAfter()).isNull();
+        // Yenilemenin kendisi (BB) sunuluyorsa tuzaktır; tarihler BB'yi anlatır.
+        PqcRenewalTrap.Verdict bb = PqcRenewalTrap.evaluate(cert("CRITICAL", P256, "BB"), groups, true);
+        assertThat(bb.state()).isEqualTo(PqcRenewalTrap.TRAP);
+        assertThat(bb.renewedAt()).isEqualTo(Instant.parse("2026-05-20T00:00:00Z"));
+        assertThat(bb.previousNotAfter()).isEqualTo(Instant.parse("2026-06-01T00:00:00Z"));
     }
 
     @Test

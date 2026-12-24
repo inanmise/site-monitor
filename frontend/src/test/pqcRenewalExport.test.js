@@ -57,11 +57,11 @@ const REGULAR = ttfCodePoints(fs.readFileSync(path.join(FONT, 'Roboto-Regular.tt
 
 const trap = {
   status: 'ok', history_days: 180, candidates: 3, count: 2, unknown: 0, not_renewed: 1, not_latest: 0,
-  by_issuer: [{ issuer: 'WE1', candidates: 3, traps: 2, guidance: { code: 'GTS_WE1', cutoff: '2027-01-11', cutoff_days_left: 18 } }],
+  by_issuer: [{ issuer: 'WE1', candidates: 3, traps: 2, guidance: { code: 'GTS_WE_P256', cutoff: '2027-01-12', cutoff_days_left: 19, next: 'WE6–WE10' } }],
   by_issuer_total: 1,
   top: [{ domain: 'odeme.example.com', port: 443, team_id: 1, team_name: 'Ödeme', tier: 1, issuer_cn: 'WE1',
     renewed_at: '2026-11-01T08:00:00Z', previous_not_after: '2026-12-01T00:00:00Z', not_after: '2027-02-01T00:00:00Z',
-    guidance: { code: 'GTS_WE1', cutoff: '2027-01-11' }, ssl_pinned: false }],
+    guidance: { code: 'GTS_WE_P256', cutoff: '2027-01-12' }, ssl_pinned: false }],
   top_total: 1, top_truncated: false,
 }
 const lifetime = {
@@ -90,16 +90,24 @@ describe('K-C dışa aktarım', () => {
     expect(calls.sheets).toHaveLength(4)
   })
 
-  it('PDF raporu: iki K-C tablosu basılır, bilinmeyen "—"', async () => {
-    const t = tOf(EN)
-    const data = pqcOverview({ renewal_trap: trap, lifetime })
-    expect(await exportPqcPdf({ ...exportSheets(data, t), ...renewalSheets(data, t) }, t)).toBe(true)
-    const printed = calls.text.join('\n')
-    expect(printed).toContain(t('pqp.kc.x.sheetRenewal'))
-    expect(printed).toContain(t('pqp.kc.x.sheetLifetime'))
-    const bodies = calls.tables.flatMap((o) => o.body.flat()).map(String)
-    expect(bodies.filter((c) => /pqp\.|undefined|NaN/.test(c))).toEqual([])
-  })
+  for (const [lang, D] of [['tr', TR], ['en', EN]]) {
+    it(`${lang} PDF raporu: iki K-C tablosu basılır, bilinmeyen "—", tüm metin gömülü Roboto'da (WE6–WE10 en tiresi dahil)`, async () => {
+      const t = tOf(D)
+      const data = pqcOverview({ renewal_trap: trap, lifetime })
+      expect(await exportPqcPdf({ ...exportSheets(data, t), ...renewalSheets(data, t) }, t)).toBe(true)
+      const printed = calls.text.join('\n')
+      expect(printed).toContain(t('pqp.kc.x.sheetRenewal'))
+      expect(printed).toContain(t('pqp.kc.x.sheetLifetime'))
+      const bodies = calls.tables.flatMap((o) => o.body.flat()).map(String)
+      expect(bodies.filter((c) => /pqp\.|undefined|NaN/.test(c))).toEqual([])
+      const heads = calls.tables.flatMap((o) => (o.head || []).flat()).map(String)
+      const all = [printed, ...heads, ...bodies].join('\n')
+      // rehber cümlesi (WE1–WE5 → WE6–WE10, ilk güvenli gün) tabloda gerçekten var: glif taraması boş geçmesin
+      expect(all).toContain('WE6–WE10')
+      expect(all).toContain('WE1–WE5')
+      expect(missingGlyphs(all, REGULAR)).toEqual([])
+    })
+  }
 
   for (const [lang, D] of [['tr', TR], ['en', EN]]) {
     it(`${lang} sunum: tek sayfa, K-C satırı "en az" ile, gömülü glifler`, async () => {

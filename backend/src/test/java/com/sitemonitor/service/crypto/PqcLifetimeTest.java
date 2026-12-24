@@ -3,6 +3,7 @@ package com.sitemonitor.service.crypto;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -76,10 +77,15 @@ class PqcLifetimeTest {
     @Test
     @DisplayName("elle tahmini: uzun geçerlilik / düzensiz aralık / geçmişte hiç yenileme yok — okunamayan geçmişte iki geçmiş nedeni iddia edilmez")
     void manualHeuristic() {
-        // uzun geçerlilik (>200 gün) tek başına yeter
+        // uzun geçerlilik (>200 gün) tek başına yeter; alan bir geçerlilik süresinden uzun gözlendi → "yenileme yok" da
         PqcLifetime.Cert lng = PqcLifetime.of("2026-01-01T00:00:00Z", "2026-12-31T23:59:59Z",
-                List.<Object[]>of(g("A", "2026-06-01T00:00:00", "2026-12-31T23:59:59")), true);
+                List.<Object[]>of(g("A", "2026-06-01T00:00:00", "2026-12-31T23:59:59")), true,
+                Instant.parse("2027-06-02T00:00:00Z"), 490);
         assertThat(lng.manualReasons()).containsExactly(PqcLifetime.M_LONG_VALIDITY, PqcLifetime.M_NO_HISTORY);
+        // gözlem anı verilmeden (4 bağımsız değişkenli biçim) "yenileme yok" iddia edilmez
+        assertThat(PqcLifetime.of("2026-01-01T00:00:00Z", "2026-12-31T23:59:59Z",
+                List.<Object[]>of(g("A", "2026-06-01T00:00:00", "2026-12-31T23:59:59")), true).manualReasons())
+                .containsExactly(PqcLifetime.M_LONG_VALIDITY);
 
         // düzensiz: aralıklar 30, 90 gün (fark 60 > max(14, 0,25 × 60))
         List<Object[]> irregular = List.of(
@@ -105,6 +111,37 @@ class PqcLifetimeTest {
 
         // alan geçmişte hiç görülmedi (grup yok) → "yenileme yok" iddia edilmez
         assertThat(PqcLifetime.of("2026-05-01T00:00:00Z", "2026-07-29T23:59:59Z", null, true).manualReasons()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("'yenileme yok' yalnız alan bir geçerlilik süresi kadar gözlendiyse: yeni eklenmiş alan ve saklama < geçerlilik → bilinmiyor")
+    void noHistoryNeedsObservationAsLongAsValidity() {
+        // 90 günlük sertifika, alan 10 gün önce eklendi (tek grup, yenileme yok) → henüz beklenmezdi
+        List<Object[]> fresh = List.<Object[]>of(g("A", "2026-12-14T00:00:00", "2027-03-13T23:59:59"));
+        PqcLifetime.Cert newDomain = PqcLifetime.of("2026-12-14T00:00:00Z", "2027-03-13T23:59:59Z", fresh, true,
+                Instant.parse("2026-12-24T00:00:00Z"), 180);
+        assertThat(newDomain.manualReasons()).isEmpty();
+
+        // 365 günlük sertifika, alan 2 yıldır izleniyor ama geçmiş yalnız 180 gün saklanıyor → gözlenen 180 < 365
+        List<Object[]> old = List.<Object[]>of(g("A", "2026-06-27T00:00:00", "2027-06-01T00:00:00"));
+        PqcLifetime.Cert shortRetention = PqcLifetime.of("2026-06-01T00:00:00Z", "2027-05-31T23:59:59Z", old, true,
+                Instant.parse("2026-12-24T00:00:00Z"), 180);
+        assertThat(shortRetention.manualReasons()).containsExactly(PqcLifetime.M_LONG_VALIDITY);
+
+        // 90 günlük sertifika, alan 120 gündür aynı parmak iziyle görülüyor (pencere 180) → gözlenen ≥ geçerlilik
+        List<Object[]> stale = List.<Object[]>of(g("A", "2026-08-26T00:00:00", "2026-11-24T23:59:59"));
+        PqcLifetime.Cert noRenewal = PqcLifetime.of("2026-08-26T00:00:00Z", "2026-11-24T23:59:59Z", stale, true,
+                Instant.parse("2026-12-24T00:00:00Z"), 180);
+        assertThat(noRenewal.manualReasons()).containsExactly(PqcLifetime.M_NO_HISTORY);
+
+        // gözlenen süre hesap kuralı: pencereyle sınırlı, gelecekteki ilk görülme 0
+        List<PqcRenewalHistory.Group> gs = List.of(new PqcRenewalHistory.Group("A",
+                Instant.parse("2026-01-01T00:00:00Z"), null, false));
+        assertThat(PqcLifetime.observedSeconds(gs, Instant.parse("2026-12-24T00:00:00Z"), 180))
+                .isEqualTo(180L * PqcLifetime.DAY);
+        assertThat(PqcLifetime.observedSeconds(gs, Instant.parse("2025-12-01T00:00:00Z"), 180)).isZero();
+        assertThat(PqcLifetime.observedSeconds(gs, null, 180)).isNull();
+        assertThat(PqcLifetime.observedSeconds(List.of(), Instant.parse("2026-12-24T00:00:00Z"), 180)).isNull();
     }
 
     @Test

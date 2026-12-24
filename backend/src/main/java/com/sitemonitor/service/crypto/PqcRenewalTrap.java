@@ -13,7 +13,9 @@ import java.util.List;
  *
  * <p>Bilinmeyen asla iddia edilmez: geçmiş okunamadı, sertifikanın parmak izi yok ya da geçmişte bulunmuyor → {@link #UNKNOWN};
  * geçmişte hiç yenileme yok → {@link #NOT_RENEWED}; daha yeni bir yenileme görülmüş ama şu an eski sertifika sunuluyor →
- * {@link #NOT_LATEST}. Yalnız {@link #TRAP} sayılır / rozet alır. {@link PqcReadiness} seviyesi DEĞİŞMEZ (seviye okuma
+ * {@link #NOT_LATEST}; şu an sunulan sertifika en yeni yenilemeden SONRA görülen ama bitişi uzatmayan bir değişim (yeniden
+ * anahtarlama / aynı bitişle yeniden düzenleme) → {@link #UNKNOWN} (yenilemenin kendisi değil; tarihleri başka sertifikayı
+ * anlatırdı). Yalnız {@link #TRAP} sayılır / rozet alır. {@link PqcReadiness} seviyesi DEĞİŞMEZ (seviye okuma
  * anında ölçümden; tuzak geçmiş ister — bu yüzden ayrı bir neden kodu eklenmedi).
  */
 public final class PqcRenewalTrap {
@@ -59,6 +61,8 @@ public final class PqcRenewalTrap {
         int last = PqcRenewalHistory.lastRenewal(gs);
         if (last < 0) return new Verdict(NOT_RENEWED, null, null);
         if (current < last) return new Verdict(NOT_LATEST, null, null);
+        // Sunulan sertifika yenilemenin kendisi değil (sonraki, bitişi uzatmayan bir değişim): tarihler onu anlatmaz.
+        if (current > last) return new Verdict(UNKNOWN, null, null);
         return new Verdict(TRAP, gs.get(last).firstSeen(), gs.get(last - 1).notAfter());
     }
 }

@@ -13,6 +13,8 @@ const CUTOFF_TONE = {
   danger: 'border-destructive/40 bg-destructive/5 text-destructive',
   warning: 'border-warning/40 bg-warning/10 text-warning',
   neutral: 'border-border bg-muted/40 text-foreground',
+  // İlk güvenli gün geldi ya da geçti: yönlendirici, tehlike değil ('şimdi yenileyin').
+  action: 'border-primary/40 bg-primary/5 text-primary',
 }
 
 function fmtNum(v, lang) {
@@ -29,7 +31,7 @@ export function kcDate(raw, lang) {
     { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
 }
 
-/** Veren CA rehberi: cümle + (varsa) yeni ara sertifika kesim günü ve kalan gün. */
+/** Veren CA rehberi: cümle + (varsa) ilk güvenli yenileme günü ve ona kalan gün. */
 export function GuidanceLine({ guidance, t, lang, compact = false }) {
   if (!guidance) return null
   const days = cutoffDaysText(t, guidance.daysLeft, (n) => fmtNum(n, lang))

@@ -67,7 +67,7 @@ class PqcControllerKcTest {
         trap.put("state", "TRAP");
         trap.put("renewed_at", "2026-11-01T10:00:00Z");
         trap.put("issuer_cn", "WE1");
-        trap.put("guidance", Map.of("code", "GTS_WE1", "cutoff", "2027-01-11", "cutoff_days_left", 18));
+        trap.put("guidance", Map.of("code", "GTS_WE_P256", "cutoff", "2027-01-12", "cutoff_days_left", 19));
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("domain", "a.com");
         m.put("port", 443);
@@ -87,8 +87,8 @@ class PqcControllerKcTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.trap.state").value("TRAP"))
-                .andExpect(jsonPath("$.data.trap.guidance.code").value("GTS_WE1"))
-                .andExpect(jsonPath("$.data.trap.guidance.cutoff_days_left").value(18))
+                .andExpect(jsonPath("$.data.trap.guidance.code").value("GTS_WE_P256"))
+                .andExpect(jsonPath("$.data.trap.guidance.cutoff_days_left").value(19))
                 .andExpect(jsonPath("$.data.pinning.affected").value(true))
                 .andExpect(jsonPath("$.data.lifetime.validity_days").value(90))
                 .andExpect(jsonPath("$.data.scope").value("mine"));

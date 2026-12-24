@@ -134,23 +134,54 @@ public class PqcOverviewService {
     }
 
     /**
-     * Sertifika penceresinin kuantum bölümü (paket K-C): tek kaydın yenileme tuzağı / sabitleme / ömür özeti. Kayıt
-     * sayfanın AYNI önbellekli listesinden (aynı kapsam) bulunur; yoksa {@code null} (denetleyici 404 der).
+     * Sertifika penceresinin kuantum bölümü (paket K-C): tek kaydın yenileme tuzağı / sabitleme / ömür özeti. Kayıt kurum
+     * geneli önbellekli listeden bulunur; kapsam SY ∪ UG ({@code owner_team_ids} — sertifika penceresiyle aynı kural): kapsam
+     * dışı ya da yok → {@code null} (denetleyici 404 der, sızıntı yok). Özet sayfası ({@link #overview}) SY kapsamını
+     * kullanır; bu fark belgelidir. Geçmiş yalnız bu alanın gruplarıdır (kurum belleği tazeyse ondan, değilse dar sorgu) —
+     * pencere her açılışta kurum geneli sorguyu tetiklemez.
      */
     public Map<String, Object> certInsight(List<Long> teamIds, String domain, Integer port) {
         if (domain == null || domain.isBlank()) return null;
+        if (teamIds != null && teamIds.isEmpty()) return null;
         String d = domain.trim();
         CertificateDto hit = null;
-        for (CertificateDto c : certService.getAllLatestForTeams(teamIds)) {
+        for (CertificateDto c : certService.getAllLatest()) {
             if (c == null || c.getDomain() == null || !c.getDomain().equalsIgnoreCase(d)) continue;
             if (port != null && c.getPort() != null && !port.equals(c.getPort())) continue;
+            if (!inScope(c, teamIds)) continue;
             hit = c;
             break;
         }
         if (hit == null) return null;
-        Map<String, Object> out = PqcRenewalInsights.certInsight(hit, history(), Instant.now().atZone(ORG_ZONE).toLocalDate());
+        Instant now = Instant.now();
+        Map<String, Object> out = PqcRenewalInsights.certInsight(hit, domainHistory(hit.getDomain()), now);
         out.put("history_available", renewalForecast != null);
         return out;
+    }
+
+    /** Kayıt kapsamda mı: {@code null} = herkes; aksi halde sahip takımlardan (SY ∪ UG) biri listede. */
+    static boolean inScope(CertificateDto c, List<Long> teamIds) {
+        if (teamIds == null) return true;
+        List<Long> owners = c.getOwnerTeamIds();
+        if (owners == null || owners.isEmpty()) return c.getTeamId() != null && teamIds.contains(c.getTeamId());
+        for (Long id : owners) if (id != null && teamIds.contains(id)) return true;
+        return false;
+    }
+
+    /** Tek alanın geçmişi (sertifika penceresi); bean yoksa {@code null}, okuma hatası → "okunamadı". */
+    PqcRenewalInsights.History domainHistory(String domain) {
+        if (renewalForecast == null) return null;
+        int days = historyDays();
+        try {
+            List<Object[]> g = renewalForecast.renewalGroupsForDomain(domain);
+            Map<String, List<Object[]>> m = new java.util.HashMap<>();
+            if (domain != null && g != null) m.put(domain, g);
+            return new PqcRenewalInsights.History(m, true, days);
+        } catch (RuntimeException e) {
+            log.warn("Kuantum sertifika özeti: alanın yenileme geçmişi okunamadı — durum bilinmiyor: {}",
+                    e.getClass().getSimpleName());
+            return PqcRenewalInsights.History.unavailable(days);
+        }
     }
 
     /**
@@ -404,7 +435,7 @@ public class PqcOverviewService {
         out.put("pinned_affected", PqcRenewalInsights.pinnedSummary(list));
         if (history != null) {
             out.put("renewal_trap", PqcRenewalInsights.trapSummary(list, traps, history, today));
-            out.put("lifetime", PqcRenewalInsights.lifetimeSummary(list, history, today));
+            out.put("lifetime", PqcRenewalInsights.lifetimeSummary(list, history, now));
         }
         // Takım hazırlık puanı (paket F2): kurum / kapsam puanı — aynı tanım (PqcTeamScore)
         PqcTeamScore.Score org = PqcTeamScore.of(levels);

@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { Hourglass, Pin, RefreshCcw } from 'lucide-react'
 import { useElementWidth } from '../../hooks/useElementWidth.js'
 import { usePagination } from '../../hooks/usePagination.js'
@@ -13,7 +12,7 @@ import { cn } from '@/lib/utils'
 import { num } from './pqcPageModel.js'
 import { GuidanceLine, kcDate } from './PqcGuidance.jsx'
 import {
-  LIFETIME_REGIMES, MANUAL_REASONS, lifetimeTone, lifetimeView, pinnedView, rowBadges, trapView,
+  LIFETIME_REGIMES, MANUAL_REASONS, lifetimeTone, lifetimeView, pinnedView, renewalsText, rowBadges, trapView,
 } from './pqcRenewalModel.js'
 
 export { GuidanceLine, kcDate }
@@ -24,17 +23,18 @@ export { GuidanceLine, kcDate }
  * (`/api/pqc/overview` `renewal_trap`, `lifetime`, `pinned_affected`); blok yoksa (eski sunucu) kart çizilmez.
  * Bilinmeyen asla 0 ya da yeşil değil; adlar sarar, kesilmez.
  *
- * <p>Test kancaları: `pqp-kc-trap` (+ `data-state` ok | unavailable, `data-tone`), `pqp-kc-trap-count`,
+ * <p>Test kancaları: `pqp-kc-trap` (+ `data-state` ok | unavailable | empty, `data-tone`), `pqp-kc-trap-count`,
+ * `pqp-kc-trap-candidates`, `pqp-kc-trap-notrenewed`, `pqp-kc-trap-notlatest`, `pqp-kc-trap-unknown`, `pqp-kc-trap-empty`,
  * `pqp-kc-issuer` (+ `data-code`), `pqp-kc-cutoff` (+ `data-tone`), `pqp-kc-trap-row`, `pqp-kc-history`,
  * `pqp-kc-pinned`, `pqp-kc-pinned-row`, `pqp-kc-lifetime` (+ `data-tone`, `data-partial`, `data-layout`),
  * `pqp-kc-regime` (+ `data-key`), `pqp-kc-work` (+ `data-key`), `pqp-kc-manual`, `pqp-kc-team`, `pqp-kc-manual-row`,
+ * `pqp-kc-manual-renewals`,
  * `pqp-action-trap`, `pqp-action-pinned`, `pqp-action-guide`.
  */
 
 /** Ömür kartının takım tablosu bu kap genişliğinden itibaren tablo, altında kart (10 sütun). */
 export const KC_TEAM_TABLE_MIN_PX = 900
-/** Elle yenilenen tahmin listesinde gösterilen ilk satır sayısı (geri kalan "N tane daha" olarak söylenir). */
-export const KC_MANUAL_SHOWN = 10
+/** Takım tablosu ve elle yenilenen listesi: sayfalama çubuğu yalnız bu satır sayısının üstünde çizilir (`panel` ön ayarı). */
 const TEAM_PAGE_MIN = PAGINATION_PRESETS.panel.sizeOptions[0]
 
 const TONE = {
@@ -78,6 +78,24 @@ export function RenewalTrapCard({ data, lang, t }) {
   const v = trapView(data)
   const pin = pinnedView(data)
   if (!v) return null
+  if (v.candidates === 0) {
+    // Aday yok: sayaç kutuları anlamsız — kısa bir bilgi satırı (sabitleme uyarısı yine çizilir).
+    return (
+      <Card data-slot="pqp-kc-trap" data-state="empty" data-tone="neutral" className="min-w-0">
+        <CardHeader>
+          <CardTitle className="flex flex-wrap items-center gap-2 text-base">
+            <RefreshCcw className="size-4" aria-hidden="true" />{t('pqp.kc.trapTitle')}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <p data-slot="pqp-kc-trap-empty" className="m-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+            {t('pqp.kc.trapNoCandidates')}
+          </p>
+          {pin && (pin.count || 0) > 0 && <PinnedSection pin={pin} t={t} lang={lang} />}
+        </CardContent>
+      </Card>
+    )
+  }
   const state = v.unavailable ? 'unavailable' : 'ok'
   return (
     <Card data-slot="pqp-kc-trap" data-state={state} data-tone={v.tone} className={cn('min-w-0', TONE[v.tone])}>
@@ -99,11 +117,16 @@ export function RenewalTrapCard({ data, lang, t }) {
             {t('pqp.kc.trapUnavailable', fmtNum(v.historyDays, lang))}
           </p>
         )}
-        <div className="grid min-w-0 grid-cols-2 gap-2 @3xl/pqp:grid-cols-4">
+        {/* Aday kutusu toplamdır; altındaki dört durum (yenilendi hâlâ etkilenen, yenilenmemiş, daha yeni görülen,
+            bulunamayan) toplanınca adayı verir. */}
+        <div className="grid min-w-0 grid-cols-2 gap-2 @3xl/pqp:grid-cols-5">
+          <div className="col-span-2 grid min-w-0 @3xl/pqp:col-span-1">
+            <Tile slot="pqp-kc-trap-candidates" label={t('pqp.kc.tileCandidates')} value={fmtNum(v.candidates, lang)} />
+          </div>
           <Tile slot="pqp-kc-trap-count" label={t('pqp.kc.tileTraps')} value={fmtNum(v.count, lang)}
             tone={v.count == null ? 'neutral' : v.count > 0 ? 'warning' : 'neutral'} />
-          <Tile slot="pqp-kc-trap-candidates" label={t('pqp.kc.tileCandidates')} value={fmtNum(v.candidates, lang)} />
           <Tile slot="pqp-kc-trap-notrenewed" label={t('pqp.kc.tileNotRenewed')} value={fmtNum(v.notRenewed, lang)} />
+          <Tile slot="pqp-kc-trap-notlatest" label={t('pqp.kc.tileNotLatest')} value={fmtNum(v.notLatest, lang)} />
           <Tile slot="pqp-kc-trap-unknown" label={t('pqp.kc.tileUnknown')} value={fmtNum(v.unknown, lang)} />
         </div>
         {v.count === 0 && v.candidates > 0 && (
@@ -207,15 +230,12 @@ export function LifetimeCard({ data, lang, t }) {
   const [ref, width] = useElementWidth()
   const rows = v ? v.byTeam : []
   const pager = usePagination(rows, { listKey: 'pqp-kc-teams', preset: 'panel', resetDeps: [data?.scope] })
-  const [showAll, setShowAll] = useState(false)
-  // kapsam değişince "tümünü göster" kapanır — efektte değil, çizim sırasında (efekt ilk çizimde de koşar)
-  const [shownScope, setShownScope] = useState(data?.scope)
-  if (shownScope !== data?.scope) { setShownScope(data?.scope); setShowAll(false) }
+  const manualRows = v ? v.top : []
+  const manualPager = usePagination(manualRows, { listKey: 'pqp-kc-manual', preset: 'panel', resetDeps: [data?.scope] })
   if (!v) return null
   const tone = lifetimeTone(v)
   const table = !width || width >= KC_TEAM_TABLE_MIN_PX
   const paged = rows.length > TEAM_PAGE_MIN
-  const manualShown = showAll ? v.top : v.top.slice(0, KC_MANUAL_SHOWN)
   const regimeLabel = (r) => t(r.inForce ? 'pqp.kc.regimeInForce' : 'pqp.kc.regimeFrom', r.days, kcDate(r.from, lang))
   const w = v.workload
   return (
@@ -366,13 +386,18 @@ export function LifetimeCard({ data, lang, t }) {
           <section className="flex min-w-0 flex-col gap-2" aria-labelledby="pqp-kc-manual-list-title">
             <h3 id="pqp-kc-manual-list-title" className="m-0 text-sm font-semibold">{t('pqp.kc.manualListTitle')}</h3>
             <ul className="m-0 flex list-none flex-col divide-y p-0">
-              {manualShown.map((r) => (
+              {manualPager.pageItems.map((r) => (
                 <li key={`${r.domain}:${r.port ?? ''}`} data-slot="pqp-kc-manual-row" className="flex min-w-0 flex-col gap-0.5 py-2">
                   <DomainButton domain={r.domain} port={r.port} slot="pqp-kc-manual-open" />
                   <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
                     {[teamName(t, r), r.tier != null ? t('pqp.tier', r.tier) : null,
                       r.validityDays != null ? t('pqp.kc.validityDays', fmtNum(r.validityDays, lang)) : null].filter(Boolean).join(' · ')}
                   </span>
+                  {r.renewals && (
+                    <span data-slot="pqp-kc-manual-renewals" className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                      {renewalsText(t, r.renewals, (n) => fmtNum(n, lang))}
+                    </span>
+                  )}
                   <span className="flex min-w-0 flex-wrap gap-1">
                     {r.reasons.filter((x) => MANUAL_REASONS.includes(x)).map((x) => (
                       <Badge key={x} variant="outline" data-slot="pqp-kc-manual-badge" data-code={x}
@@ -382,12 +407,7 @@ export function LifetimeCard({ data, lang, t }) {
                 </li>
               ))}
             </ul>
-            {v.top.length > KC_MANUAL_SHOWN && (
-              <Button type="button" variant="outline" size="sm" data-slot="pqp-kc-manual-toggle" aria-expanded={showAll}
-                className="w-fit pointer-coarse:h-10" onClick={() => setShowAll((s) => !s)}>
-                {showAll ? t('pqp.kc.showLess') : t('pqp.kc.showAll', fmtNum(v.top.length, lang))}
-              </Button>
-            )}
+            {manualRows.length > TEAM_PAGE_MIN && <PaginationBar {...manualPager} />}
             {v.truncated && (
               <p data-slot="pqp-kc-manual-more" className="m-0 text-xs text-muted-foreground">
                 {t('pqp.kc.listMore', fmtNum(v.top.length, lang), fmtNum(v.topTotal, lang))}

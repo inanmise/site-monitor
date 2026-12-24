@@ -13,6 +13,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 /**
@@ -80,8 +81,8 @@ class PqcRenewalInsightsTest {
                 .containsEntry("not_renewed", 1).containsEntry("unknown", 1).containsEntry("not_latest", 0);
         List<Map<String, Object>> issuers = (List<Map<String, Object>>) t.get("by_issuer");
         assertThat(issuers.get(0)).containsEntry("issuer", "WE1").containsEntry("candidates", 2).containsEntry("traps", 1);
-        assertThat((Map<String, Object>) issuers.get(0).get("guidance")).containsEntry("code", "GTS_WE1")
-                .containsEntry("cutoff", "2027-01-11").containsEntry("cutoff_days_left", 18L);
+        assertThat((Map<String, Object>) issuers.get(0).get("guidance")).containsEntry("code", "GTS_WE_P256")
+                .containsEntry("cutoff", "2027-01-12").containsEntry("cutoff_days_left", 19L);
         assertThat((Map<String, Object>) issuers.get(1).get("guidance")).containsEntry("code", "GENERIC");
         List<Map<String, Object>> top = (List<Map<String, Object>>) t.get("top");
         assertThat(top).hasSize(1);
@@ -95,7 +96,7 @@ class PqcRenewalInsightsTest {
         Map<String, Object> b = actions.stream().filter(r -> "b.com".equals(r.get("domain"))).findFirst().orElseThrow();
         assertThat(a).containsEntry("renewal_trap", true).containsEntry("renewed_at", "2026-11-01T10:00:00Z");
         assertThat(b).doesNotContainKey("renewal_trap");
-        assertThat((Map<String, Object>) b.get("issuer_guidance")).containsEntry("code", "GTS_WE1");
+        assertThat((Map<String, Object>) b.get("issuer_guidance")).containsEntry("code", "GTS_WE_P256");
     }
 
     @SuppressWarnings("unchecked")
@@ -142,6 +143,8 @@ class PqcRenewalInsightsTest {
                 .containsEntry("excluded_private", 1).containsEntry("excluded_uploaded", 1);
         assertThat((Map<String, Integer>) lt.get("buckets")).containsEntry("le_100", 2).containsEntry("le_398", 1);
         List<Map<String, Object>> regimes = (List<Map<String, Object>>) lt.get("regimes");
+        // yürürlükteki 200 gün rejimi: b.com (365 gün) rejimden ÖNCE (2026-01-01) düzenlendi, süresi dolana dek geçerli;
+        // yine de "over"da sayılır = sonraki yenilemede 365 günle düzenlenemez (ekran etiketi bunu söyler)
         assertThat(regimes.get(0)).containsEntry("key", "r200").containsEntry("in_force", true)
                 .containsEntry("fits", 2).containsEntry("over", 1);
         assertThat(regimes.get(1)).containsEntry("key", "r100").containsEntry("in_force", false).containsEntry("fits", 2);
@@ -150,14 +153,36 @@ class PqcRenewalInsightsTest {
         assertThat(w).containsEntry("lower_bound", true);
         assertThat(((Number) w.get("r47")).longValue()).isEqualTo(24L);   // 3 bilinen × 8
         Map<String, Object> manual = (Map<String, Object>) lt.get("manual_likely");
-        // b.com: 365 gün (uzun) + geçmişte yenileme yok; a.com: tek yenileme (aralık yok) → tahmin yok
-        assertThat(manual).containsEntry("count", 1).containsEntry("long_validity", 1).containsEntry("no_history", 1);
+        // b.com: 365 gün (uzun); geçmiş penceresi (180 gün) geçerlilikten kısa → "yenileme yok" iddia edilmez.
+        // a.com: tek yenileme (aralık yok) → tahmin yok
+        assertThat(manual).containsEntry("count", 1).containsEntry("long_validity", 1).containsEntry("no_history", 0);
         List<Map<String, Object>> byTeam = (List<Map<String, Object>>) lt.get("by_team");
         assertThat(byTeam).extracting(m -> m.get("team_name")).containsExactly("Alfa", "Beta");
         assertThat(byTeam.get(1)).containsEntry("total", 2).containsEntry("unknown", 1);
         List<Map<String, Object>> top = (List<Map<String, Object>>) lt.get("top");
         assertThat(top).extracting(m -> m.get("domain")).containsExactly("b.com");
         assertThat(top.get(0)).containsEntry("validity_days", 365).containsEntry("cadence_source", "validity");
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("ömür bloğu 'yenileme yok': alan geçerlilik süresi kadar gözlendiyse sayılır, yeni eklenmiş alan sayılmaz")
+    void lifetimeNoHistoryNeedsObservation() {
+        // e.com: 90 günlük, aynı parmak izi 120 gündür görülüyor (pencere 180) → yenileme yok
+        CertificateDto stale = row("e.com", "READY", List.of(), "EE", "R11", 1L, "Alfa", 2,
+                "2026-08-26T00:00:00Z", "2026-11-24T23:59:59Z");
+        // f.com: 90 günlük, 10 gün önce eklendi → henüz beklenmezdi
+        CertificateDto fresh = row("f.com", "READY", List.of(), "FF", "R11", 1L, "Alfa", 2,
+                "2026-12-14T00:00:00Z", "2027-03-13T23:59:59Z");
+        Map<String, List<Object[]>> gs = new HashMap<>();
+        gs.put("e.com", List.<Object[]>of(g("EE", "2026-08-26T00:00:00", "2026-11-24T23:59:59")));
+        gs.put("f.com", List.<Object[]>of(g("FF", "2026-12-14T00:00:00", "2027-03-13T23:59:59")));
+        Map<String, Object> o = PqcOverviewService.build(List.of(stale, fresh), NOW, null, false,
+                new PqcRenewalInsights.History(gs, true, 180));
+        Map<String, Object> manual = (Map<String, Object>) ((Map<String, Object>) o.get("lifetime")).get("manual_likely");
+        assertThat(manual).containsEntry("count", 1).containsEntry("no_history", 1).containsEntry("long_validity", 0);
+        List<Map<String, Object>> top = (List<Map<String, Object>>) ((Map<String, Object>) o.get("lifetime")).get("top");
+        assertThat(top).extracting(m -> m.get("domain")).containsExactly("e.com");
     }
 
     @SuppressWarnings("unchecked")
@@ -231,26 +256,29 @@ class PqcRenewalInsightsTest {
     @DisplayName("sertifika penceresi özeti: kapsamdaki satır (büyük/küçük harf duyarsız), tuzak + rehber + ömür; bulunamazsa null")
     void certInsight() {
         CertificateService cs = mock(CertificateService.class);
-        when(cs.getAllLatestForTeams(any())).thenReturn(rows());
+        when(cs.getAllLatest()).thenReturn(rows());
         PqcOverviewService s = new PqcOverviewService(cs);
         RenewalForecastService rf = mock(RenewalForecastService.class);
-        when(rf.sharedRenewalGroups()).thenReturn(groups());
+        when(rf.renewalGroupsForDomain(anyString())).thenAnswer(inv -> groups().get(inv.<String>getArgument(0)));
         s.renewalForecast = rf;
         Map<String, Object> m = s.certInsight(List.of(1L), "A.COM", null);
         Map<String, Object> trap = (Map<String, Object>) m.get("trap");
         assertThat(trap).containsEntry("state", "TRAP").containsEntry("renewed_at", "2026-11-01T10:00:00Z")
                 .containsEntry("history_readable", true);
-        assertThat((Map<String, Object>) trap.get("guidance")).containsEntry("code", "GTS_WE1");
+        assertThat((Map<String, Object>) trap.get("guidance")).containsEntry("code", "GTS_WE_P256");
         Map<String, Object> lt = (Map<String, Object>) m.get("lifetime");
         assertThat(lt).containsEntry("validity_days", 90).containsEntry("known", true);
         assertThat(m).containsEntry("history_available", true);
         assertThat(s.certInsight(List.of(1L), "yok.com", null)).isNull();
         assertThat(s.certInsight(List.of(1L), "a.com", 8443)).isNull();
         assertThat(s.certInsight(List.of(1L), " ", null)).isNull();
+        // pencere kurum geneli grup sorgusunu tetiklemez — yalnız alanın grupları istenir
+        verify(rf, never()).sharedRenewalGroups();
+        verify(rf, atLeastOnce()).renewalGroupsForDomain("a.com");
 
         // geçmiş okunamaz → durum bilinmiyor, asla tuzak değil
         reset(rf);
-        when(rf.sharedRenewalGroups()).thenThrow(new RuntimeException("down"));
+        when(rf.renewalGroupsForDomain(anyString())).thenThrow(new RuntimeException("down"));
         Map<String, Object> u = s.certInsight(List.of(1L), "a.com", 443);
         assertThat((Map<String, Object>) u.get("trap")).containsEntry("state", "UNKNOWN")
                 .containsEntry("history_readable", false);
@@ -259,5 +287,24 @@ class PqcRenewalInsightsTest {
         Map<String, Object> d = bare.certInsight(null, "d.com", null);
         assertThat((Map<String, Object>) d.get("trap")).containsEntry("state", "NOT_CANDIDATE").containsEntry("guidance", null);
         assertThat(d).containsEntry("history_available", false);
+    }
+
+    @Test
+    @DisplayName("sertifika penceresi kapsamı SY ∪ UG: UG takımı görür, kapsam dışı takım ve boş kapsam null (aynı 404)")
+    void certInsightScopeUg() {
+        List<CertificateDto> list = rows();
+        list.get(0).setOwnerTeamIds(List.of(1L, 7L));        // a.com: SY 1, UG 7
+        CertificateService cs = mock(CertificateService.class);
+        when(cs.getAllLatest()).thenReturn(list);
+        PqcOverviewService s = new PqcOverviewService(cs);
+        assertThat(s.certInsight(List.of(7L), "a.com", null)).isNotNull();   // UG
+        assertThat(s.certInsight(List.of(1L), "a.com", null)).isNotNull();   // SY
+        assertThat(s.certInsight(List.of(9L), "a.com", null)).isNull();      // kapsam dışı
+        assertThat(s.certInsight(List.of(), "a.com", null)).isNull();        // boş kapsam
+        assertThat(s.certInsight(null, "a.com", null)).isNotNull();          // kurum geneli
+        // sahip listesi yoksa (eski satır) SY takımı karar verir
+        assertThat(s.certInsight(List.of(2L), "c.com", null)).isNotNull();
+        assertThat(s.certInsight(List.of(7L), "c.com", null)).isNull();
+        verify(cs, never()).getAllLatestForTeams(any());
     }
 }

@@ -77,11 +77,44 @@ public class RenewalForecastService {
     /** Boşaltma sayacı — okuma sürerken gelen boşaltmadan SONRA eski sonucun yazılmasını önler. */
     private final java.util.concurrent.atomic.AtomicLong renewalGeneration = new java.util.concurrent.atomic.AtomicLong();
 
+    /** Grup sorgusunun sorgu zaman aşımı (sn) — kilit / yavaş disk okuma isteği sınırsız tutmasın (2026-12-24, K-C). */
+    static final int GROUPS_QUERY_TIMEOUT_SECONDS = 15;
+    /** Süren okumaya katılan çağrının en çok bekleyeceği süre (ms); dolunca "okunamadı" (sınırsız bekleme yok). */
+    static final long GROUPS_JOIN_WAIT_MS = 5_000L;
+    /** Başarısız okumanın hatırlandığı süre (ms): bu sürede yeni çağrı sorgu açmadan "okunamadı" alır. */
+    static final long GROUPS_FAILURE_MEMO_MS = 10_000L;
+
+    /**
+     * Tek uçuş (2026-12-24, K-C): aynı anda gelen çağrılar TEK sorguyu paylaşır; ilk çağıran kendi iş parçacığında okur,
+     * ötekiler {@link #GROUPS_JOIN_WAIT_MS} kadar bekler. Boşaltma olayı süren okumayı bu alandan ayırır (yeni çağrılar
+     * taze sorgu açar; süren okumanın sonucu bekleyenlerine döner ama saklanmaz).
+     */
+    private final Object groupsLock = new Object();
+    private java.util.concurrent.CompletableFuture<Map<String, List<Object[]>>> groupsInFlight;   // groupsLock altında
+    private volatile long groupsFailedAtMs;
+    private volatile String groupsFailure;
+    private volatile JdbcTemplate timedJdbc;
+    /** Test kancası: bellek / hata hatırlama saati. */
+    java.util.function.LongSupplier groupsClock = System::currentTimeMillis;
+
     /** Sertifika önbellekleri boşaltıldı (bu pod ya da öteki pod'un yayını) → yenileme grupları yeniden okunur. */
     @org.springframework.context.event.EventListener
     public void onCertificateCachesEvicted(CertificateService.CachesEvictedEvent event) {
         renewalGeneration.incrementAndGet();
         renewalGroupsCache = null;
+        synchronized (groupsLock) {
+            groupsInFlight = null;   // süren okuma bekleyenlerine döner, yeni çağrı taze okur
+        }
+    }
+
+    /** Sorgu zaman aşımlı şablon (paylaşılan şablon değişmez); veri kaynağı yoksa (birim testi) aynı şablon. */
+    private JdbcTemplate timedJdbc() {
+        JdbcTemplate t = timedJdbc;
+        if (t == null) {
+            t = com.sitemonitor.service.evalstate.EvalStateSql.withQueryTimeout(jdbc, GROUPS_QUERY_TIMEOUT_SECONDS);
+            timedJdbc = t;
+        }
+        return t;
     }
 
     /** Tier → lead gün. Ayar boş/0 ise genel varsayılana (o da boşsa 14) düşer. */
@@ -347,16 +380,71 @@ public class RenewalForecastService {
         return renewalGroups();
     }
 
+    private boolean groupsFresh(RenewalGroups cached, long now) {
+        return renewalsCacheMs > 0 && cached != null && now >= cached.atMs() && now - cached.atMs() < renewalsCacheMs;
+    }
+
     private Map<String, List<Object[]>> renewalGroups() {
-        long now = System.currentTimeMillis();
+        long now = groupsClock.getAsLong();
         RenewalGroups cached = renewalGroupsCache;
-        if (renewalsCacheMs > 0 && cached != null && now >= cached.atMs() && now - cached.atMs() < renewalsCacheMs) {
-            return cached.byDomain();
+        if (groupsFresh(cached, now)) return cached.byDomain();
+        long failedAt = groupsFailedAtMs;
+        if (failedAt > 0 && now >= failedAt && now - failedAt < GROUPS_FAILURE_MEMO_MS) {
+            throw new org.springframework.dao.DataAccessResourceFailureException(
+                    "Yenileme grupları kısa süre önce okunamadı (" + groupsFailure + ")");
         }
-        long generation = renewalGeneration.get();
+        java.util.concurrent.CompletableFuture<Map<String, List<Object[]>>> flight;
+        boolean owner = false;
+        synchronized (groupsLock) {
+            cached = renewalGroupsCache;   // çift kontrol: kilit beklerken başkası yazmış olabilir
+            if (groupsFresh(cached, groupsClock.getAsLong())) return cached.byDomain();
+            if (groupsInFlight == null) {
+                groupsInFlight = new java.util.concurrent.CompletableFuture<>();
+                owner = true;
+            }
+            flight = groupsInFlight;
+        }
+        if (owner) {
+            long generation = renewalGeneration.get();
+            try {
+                Map<String, List<Object[]>> result = loadRenewalGroups();
+                if (renewalsCacheMs > 0 && renewalGeneration.get() == generation) {
+                    renewalGroupsCache = new RenewalGroups(now, result);
+                }
+                groupsFailedAtMs = 0L;
+                flight.complete(result);
+                return result;
+            } catch (RuntimeException | Error e) {
+                groupsFailure = e.getClass().getSimpleName();
+                groupsFailedAtMs = Math.max(1L, groupsClock.getAsLong());
+                flight.completeExceptionally(e);
+                throw e;
+            } finally {
+                synchronized (groupsLock) {
+                    if (groupsInFlight == flight) groupsInFlight = null;
+                }
+            }
+        }
+        try {
+            return flight.get(GROUPS_JOIN_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            throw new org.springframework.dao.DataAccessResourceFailureException(
+                    "Yenileme grupları hâlâ okunuyor (" + GROUPS_JOIN_WAIT_MS + " ms beklendi)");
+        } catch (java.util.concurrent.ExecutionException e) {
+            Throwable c = e.getCause();
+            if (c instanceof RuntimeException re) throw re;
+            throw new org.springframework.dao.DataAccessResourceFailureException(
+                    "Yenileme grupları okunamadı (" + (c == null ? "?" : c.getClass().getSimpleName()) + ")");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new org.springframework.dao.DataAccessResourceFailureException("Yenileme grupları beklenirken kesildi");
+        }
+    }
+
+    private Map<String, List<Object[]>> loadRenewalGroups() {
         String since = ISO.format(Instant.now().minus(GROUP_WINDOW_DAYS, ChronoUnit.DAYS));   // önceki sertifika da görünsün
         Map<String, List<Object[]>> byDomain = new HashMap<>();
-        jdbc.query("SELECT domain, fingerprint, MIN(checked_at) AS first_seen, MAX(not_after) AS not_after "
+        timedJdbc().query("SELECT domain, fingerprint, MIN(checked_at) AS first_seen, MAX(not_after) AS not_after "
                 + "FROM certificate_checks WHERE checked_at >= ? AND fingerprint IS NOT NULL AND fingerprint <> '' "
                 + "GROUP BY domain, fingerprint", rs -> {
             String dom = rs.getString("domain");
@@ -369,8 +457,29 @@ public class RenewalForecastService {
             groups.sort(Comparator.comparing(g -> String.valueOf(g[1])));
             sorted.put(e.getKey(), java.util.Collections.unmodifiableList(groups));
         }
-        Map<String, List<Object[]>> result = java.util.Collections.unmodifiableMap(sorted);
-        if (renewalsCacheMs > 0 && renewalGeneration.get() == generation) renewalGroupsCache = new RenewalGroups(now, result);
-        return result;
+        return java.util.Collections.unmodifiableMap(sorted);
+    }
+
+    /**
+     * TEK alanın grupları (2026-12-24, K-C — sertifika penceresi): kurum belleği tazeyse ondan (sorgu yok), değilse yalnız o
+     * alanın dar sorgusu ({@code domain = ?}, zaman aşımlı) — pencere her açılışta kurum geneli sorguyu tetiklemez. Liste
+     * {@code first_seen} sıralı; alan görülmediyse boş. Okuma hatası fırlar.
+     */
+    public List<Object[]> renewalGroupsForDomain(String domain) {
+        if (domain == null || domain.isBlank()) return List.of();
+        RenewalGroups cached = renewalGroupsCache;
+        if (groupsFresh(cached, groupsClock.getAsLong())) {
+            List<Object[]> g = cached.byDomain().get(domain);
+            return g == null ? List.of() : g;
+        }
+        String since = ISO.format(Instant.now().minus(GROUP_WINDOW_DAYS, ChronoUnit.DAYS));
+        List<Object[]> out = new ArrayList<>();
+        timedJdbc().query("SELECT fingerprint, MIN(checked_at) AS first_seen, MAX(not_after) AS not_after "
+                + "FROM certificate_checks WHERE domain = ? AND checked_at >= ? AND fingerprint IS NOT NULL AND fingerprint <> '' "
+                + "GROUP BY fingerprint", rs -> {
+            out.add(new Object[]{rs.getString("fingerprint"), rs.getString("first_seen"), rs.getString("not_after")});
+        }, domain, since);
+        out.sort(Comparator.comparing(g -> String.valueOf(g[1])));
+        return java.util.Collections.unmodifiableList(out);
     }
 }

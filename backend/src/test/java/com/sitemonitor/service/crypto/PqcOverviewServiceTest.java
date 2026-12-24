@@ -362,7 +362,7 @@ class PqcOverviewServiceTest {
         assertThat((Map<String, Object>) none.get("pinned_affected")).containsEntry("count", 1);
         Map<String, Object> row0 = ((List<Map<String, Object>>) none.get("top")).get(0);
         assertThat(row0).doesNotContainKey("renewal_trap").containsEntry("ssl_pinned_affected", true);
-        assertThat((Map<String, Object>) row0.get("issuer_guidance")).containsEntry("code", PqcIssuerGuidance.GTS_WE1);
+        assertThat((Map<String, Object>) row0.get("issuer_guidance")).containsEntry("code", PqcIssuerGuidance.GTS_WE_P256);
 
         Map<String, List<Object[]>> groups = new java.util.HashMap<>();
         groups.put("tuzak.com", List.of(new Object[]{"AA", "2026-08-01T00:00:00Z", "2026-11-29T23:59:59Z"},

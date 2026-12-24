@@ -4,7 +4,7 @@ import path from 'node:path'
 import {
   CUTOFF_DANGER_DAYS, GUIDANCE_CODES, LIFETIME_BUCKETS, LIFETIME_REGIMES, MANUAL_REASONS, TRAP_STATES,
   cutoffDaysText, cutoffTone, guidanceOf, guidanceText, insightView, lifetimeTone, lifetimeView, parseInsight,
-  pinnedView, presentationRenewal, regimeInForce, renewalSheets, rowBadges, trapView,
+  pinnedView, presentationRenewal, regimeInForce, renewalSheets, renewalsOf, renewalsText, rowBadges, trapView,
 } from '../components/pqc/pqcRenewalModel.js'
 import { TR } from '../i18n/tr.js'
 import { EN } from '../i18n/en.js'
@@ -37,7 +37,9 @@ describe('Java sabitleriyle aynı listeler', () => {
     const src = java('PqcIssuerGuidance.java')
     const m = src.match(/CODES = List\.of\(([^)]*)\)/)
     expect(m[1].split(',').map((s) => constOf(src, s.trim()))).toEqual(GUIDANCE_CODES)
-    expect(src).toMatch(/GTS_WE1_CUTOFF = LocalDate\.of\(2027, 1, 11\)/)
+    // İlk GÜVENLİ gün (Mozilla bug 2104141: WE1–WE5 en geç 2027-01-11'de duruyor)
+    expect(src).toMatch(/GTS_WE_P256_SAFE_FROM = LocalDate\.of\(2027, 1, 12\)/)
+    for (const n of ['we1', 'we2', 'we3', 'we4', 'we5']) expect(src).toContain(`"${n}"`)
   })
   it('LIFETIME_REGIMES / BUCKETS / MANUAL_REASONS = PqcLifetime', () => {
     const src = java('PqcLifetime.java')
@@ -59,7 +61,7 @@ describe('dinamik anahtarlar iki dilde var', () => {
       ...['INTERMEDIATE', 'ROOT', 'BOTH'].map((r) => `pqp.kc.ring.${r}`),
       ...TRAP_STATES.filter((s) => s !== 'NOT_CANDIDATE').map((s) => `pqp.kc.cert.trap.${s}`),
       ...GUIDANCE_CODES.map((c) => `pqp.kc.guide.${c}`),
-      'pqp.kc.cutoffDays', 'pqp.kc.cutoffDays.one', 'pqp.kc.cutoffToday', 'pqp.kc.cutoffPassed',
+      'pqp.kc.cutoffDays', 'pqp.kc.cutoffDays.one', 'pqp.kc.cutoffToday', 'pqp.kc.cutoffPassed', 'pqp.kc.cert.renewals',
     ]
     for (const k of keys) {
       expect(TR[k], k).toBeTruthy()
@@ -72,34 +74,45 @@ describe('rehber', () => {
   it('guidanceOf: tanınmayan kod GENERIC, geçersiz tarih null', () => {
     expect(guidanceOf(null)).toBeNull()
     expect(guidanceOf({ code: 'XYZ' }).code).toBe('GENERIC')
-    expect(guidanceOf({ code: 'GTS_WE1', cutoff: 'bad', cutoff_days_left: 18 })).toMatchObject({ cutoff: null, daysLeft: 18 })
+    expect(guidanceOf({ code: 'GTS_WE1' }).code).toBe('GENERIC')
+    expect(guidanceOf({ code: 'GTS_WE_P256', cutoff: 'bad', cutoff_days_left: 19 })).toMatchObject({ cutoff: null, daysLeft: 19 })
   })
-  it('kesim tonu ve metni', () => {
+  it('ilk güvenli gün tonu ve metni: gün kala henüz güvenli değil, o gün ve sonrası yönlendirici (tehlike değil)', () => {
     expect(cutoffTone(null)).toBe('neutral')
-    expect(cutoffTone(CUTOFF_DANGER_DAYS)).toBe('danger')
-    expect(cutoffTone(-3)).toBe('danger')
     expect(cutoffTone(30)).toBe('warning')
+    expect(cutoffTone(CUTOFF_DANGER_DAYS)).toBe('danger')
+    expect(cutoffTone(1)).toBe('danger') // eski kesim günü (2027-01-11): yenileme hâlâ WE serisinden gelebilir
+    expect(cutoffTone(0)).toBe('action')
+    expect(cutoffTone(-3)).toBe('action')
     expect(cutoffDaysText(t, null)).toBeNull()
-    expect(cutoffDaysText(t, 18)).toBe('18 gün kaldı')
-    expect(cutoffDaysText(t, 1)).toBe('1 gün kaldı')
-    expect(cutoffDaysText(t, 0)).toBe('bugün')
-    expect(cutoffDaysText(t, -2)).toMatch(/geçti/)
+    expect(cutoffDaysText(t, 19)).toBe('henüz güvenli değil — 19 gün kaldı')
+    expect(cutoffDaysText(t, 1)).toBe('henüz güvenli değil — yarından itibaren güvenli')
+    expect(cutoffDaysText(t, 0)).toBe('bugünden itibaren güvenli — şimdi yenileyin')
+    expect(cutoffDaysText(t, -2)).toBe('Kesim geçti — şimdi yenileyin')
+    expect(cutoffDaysText(tOf(EN), -2)).toBe('Cut-off passed — renew now')
+    expect(cutoffDaysText(tOf(EN), 0)).not.toMatch(/passed|geçti/)
   })
-  it('guidanceText: WE1 sonraki ara sertifikaları + tarihi söyler, genel metin ham kod içermez', () => {
-    const g = { code: 'GTS_WE1', cutoff: '2027-01-11', next: 'WE6–WE10' }
-    expect(guidanceText(t, g, () => '11 Ocak 2027')).toContain('WE6–WE10')
-    expect(guidanceText(t, g, () => '11 Ocak 2027')).toContain('11 Ocak 2027')
+  it('guidanceText: WE1–WE5 sonraki ara sertifikaları + ilk güvenli günü söyler ("itibaren"), genel metin ham kod içermez', () => {
+    const g = { code: 'GTS_WE_P256', cutoff: '2027-01-12', next: 'WE6–WE10' }
+    const tr = guidanceText(t, g, () => '12 Ocak 2027')
+    expect(tr).toContain('WE6–WE10')
+    expect(tr).toContain('WE1–WE5')
+    expect(tr).toContain('12 Ocak 2027 tarihinden itibaren')
+    expect(tr).not.toMatch(/ya da sonrasında/)
+    const en = guidanceText(tOf(EN), g, () => '12 January 2027')
+    expect(en).toContain('from 12 January 2027 on')
+    expect(en).not.toMatch(/on or after/)
     expect(guidanceText(tOf(EN), { code: 'GENERIC' })).not.toMatch(/GENERIC|pqp\./)
   })
 })
 
 const trapBlock = (over = {}) => ({
   status: 'ok', history_days: 180, candidates: 5, count: 2, unknown: 1, not_renewed: 2, not_latest: 0,
-  by_issuer: [{ issuer: 'WE1', candidates: 4, traps: 2, guidance: { code: 'GTS_WE1', cutoff: '2027-01-11', cutoff_days_left: 18 } }],
+  by_issuer: [{ issuer: 'WE1', candidates: 4, traps: 2, guidance: { code: 'GTS_WE_P256', cutoff: '2027-01-12', cutoff_days_left: 19 } }],
   by_issuer_total: 3,
   top: [{ domain: 'a.example.com', port: 443, team_id: 1, team_name: 'Takım', tier: 1, issuer_cn: 'WE1',
     renewed_at: '2026-11-01T08:00:00Z', previous_not_after: '2026-12-01T00:00:00Z', not_after: '2027-02-01T00:00:00Z',
-    guidance: { code: 'GTS_WE1' }, ssl_pinned: true }],
+    guidance: { code: 'GTS_WE_P256' }, ssl_pinned: true }],
   top_total: 2, top_truncated: true,
   ...over,
 })
@@ -146,7 +159,8 @@ const lifeBlock = (over = {}) => ({
   { team_id: 2, team_name: 'B', total: 2, unknown: 2, fits: { r200: 0, r100: 0, r47: 0 }, manual_likely: 0,
     workload: { current: 0, r200: 0, r100: 0, r47: 0 } }],
   top: [{ domain: 'm.example', port: 443, team_id: 1, team_name: 'A', tier: 2, validity_days: 397, bucket: 'le_398',
-    cadence_days: 365, cadence_source: 'history', manual_reasons: ['LONG_VALIDITY', 'BOGUS'], renewals: 1 }],
+    cadence_days: 365, cadence_source: 'history', manual_reasons: ['LONG_VALIDITY', 'BOGUS'],
+    renewals: { current: 1, r200: 2, r100: 4, r47: 8 } }],
   top_total: 5, top_truncated: false,
   ...over,
 })
@@ -160,7 +174,20 @@ describe('lifetimeView / lifetimeTone', () => {
     expect(v.regimes.find((r) => r.key === 'r100')).toMatchObject({ fits: 2, over: 6, inForce: false })
     expect(v.byTeam[1]).toMatchObject({ known: 0, workload: null, fits: null, lowerBound: true })
     expect(v.top[0].reasons).toEqual(['LONG_VALIDITY'])
+    expect(v.top[0].renewals).toEqual({ current: 1, r200: 2, r100: 4, r47: 8 })
     expect(lifetimeTone(v)).toBe('warning')
+  })
+  it('yenileme haritası: sunucunun haritası okunur; sayı / dizi / boş → null (eski yanıt)', () => {
+    expect(renewalsOf({ current: 0.9, r200: 2, r100: 4, r47: 8 })).toEqual({ current: 0.9, r200: 2, r100: 4, r47: 8 })
+    expect(renewalsOf({ current: 3.2 })).toEqual({ current: 3.2, r200: null, r100: null, r47: null })
+    expect(renewalsOf(1)).toBeNull()
+    expect(renewalsOf([1, 2])).toBeNull()
+    expect(renewalsOf({})).toBeNull()
+    expect(renewalsOf(null)).toBeNull()
+    expect(renewalsText(t, renewalsOf({ current: 0.9, r200: 2, r100: 4, r47: 8 })))
+      .toBe('Yılda yenileme: bugün ~0.9 · 200 günle 2 · 100 günle 4 · 47 günle 8')
+    expect(renewalsText(t, renewalsOf({ current: 3.2 }))).toContain('200 günle —')
+    expect(renewalsText(t, null)).toBeNull()
   })
   it('hiç ölçülen yok → iş yükü / sığma / elle null, ton nötr (asla yeşil)', () => {
     const v = lifetimeView({ lifetime: lifeBlock({ considered: 3, unknown: 3 }) })
@@ -195,13 +222,14 @@ describe('rowBadges / parseInsight / insightView', () => {
   it('insightView: aday değil + sabitleme yok + ömür bilinmiyor → null; yüklenen → null', () => {
     expect(insightView({ trap: { state: 'NOT_CANDIDATE' }, pinning: { affected: false }, lifetime: { known: false } })).toBeNull()
     expect(insightView({ uploaded: true, trap: { state: 'TRAP' } })).toBeNull()
-    const v = insightView({ trap: { state: 'TRAP', renewed_at: '2026-11-01T00:00:00Z', guidance: { code: 'GTS_WE1' } },
+    const v = insightView({ trap: { state: 'TRAP', renewed_at: '2026-11-01T00:00:00Z', guidance: { code: 'GTS_WE_P256' } },
       pinning: { pinned: true, affected: true },
       lifetime: { known: true, validity_days: 90, bucket: 'le_100', fits: { r200: true, r100: true, r47: false }, cadence_days: 60,
-        cadence_source: 'history', manual_reasons: [] } })
+        cadence_source: 'history', manual_reasons: [], renewals: { current: 6.1, r200: 2, r100: 4, r47: 8 } } })
     expect(v.trap).toMatchObject({ state: 'TRAP', renewedAt: '2026-11-01T00:00:00Z' })
     expect(v.pinning).toEqual({ pinned: true })
     expect(v.lifetime.fits).toEqual({ r200: true, r100: true, r47: false })
+    expect(v.lifetime.renewals).toEqual({ current: 6.1, r200: 2, r100: 4, r47: 8 })
   })
 })
 

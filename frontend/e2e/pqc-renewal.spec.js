@@ -15,24 +15,24 @@ function kcOverview() {
   return pqcOverview({
     top: base.top.map((r, i) => (i === 0 ? {
       ...r, renewal_trap: true, renewed_at: '2026-11-03T07:00:00Z', ssl_pinned_affected: true,
-      issuer_guidance: { code: 'GTS_WE1', issuer: 'WE1', cutoff: '2027-01-11', cutoff_days_left: 18, next: 'WE6–WE10' },
+      issuer_guidance: { code: 'GTS_WE_P256', issuer: 'WE1', cutoff: '2027-01-12', cutoff_days_left: 19, next: 'WE6–WE10' },
     } : r)),
     pinned_affected: { count: 1, truncated: false, top: [{ domain: PQC_LONG_DOMAIN, port: 443, team_id: 41, team_name: PQC_TEAM_LONG,
       issuer_cn: 'WE1', chrome_p256_ca_link: 'INTERMEDIATE' }] },
     renewal_trap: {
       status: 'ok', history_days: 180, candidates: 3, count: 2, unknown: 1, not_renewed: 0, not_latest: 0,
       by_issuer: [
-        { issuer: 'WE1', candidates: 2, traps: 2, guidance: { code: 'GTS_WE1', cutoff: '2027-01-11', cutoff_days_left: 18, next: 'WE6–WE10' } },
+        { issuer: 'WE1', candidates: 2, traps: 2, guidance: { code: 'GTS_WE_P256', cutoff: '2027-01-12', cutoff_days_left: 19, next: 'WE6–WE10' } },
         { issuer: 'Kurumsal Örnek Güvenli Sunucu Sertifika Otoritesi ECC 2023 – Uzun Ad', candidates: 1, traps: 0, guidance: { code: 'GENERIC' } },
       ],
       by_issuer_total: 2,
       top: [
         { domain: PQC_LONG_DOMAIN, port: 443, team_id: 41, team_name: PQC_TEAM_LONG, tier: 1, issuer_cn: 'WE1',
           renewed_at: '2026-11-03T07:00:00Z', previous_not_after: '2026-12-10T00:00:00Z', not_after: '2027-02-01T00:00:00Z',
-          guidance: { code: 'GTS_WE1', cutoff: '2027-01-11', cutoff_days_left: 18, next: 'WE6–WE10' }, ssl_pinned: true },
+          guidance: { code: 'GTS_WE_P256', cutoff: '2027-01-12', cutoff_days_left: 19, next: 'WE6–WE10' }, ssl_pinned: true },
         { domain: 'odeme.example.com', port: 8443, team_id: 7, team_name: 'Ödeme Sistemleri', tier: 2, issuer_cn: 'WE1',
           renewed_at: '2026-10-20T07:00:00Z', previous_not_after: '2026-11-25T00:00:00Z', not_after: '2027-01-18T00:00:00Z',
-          guidance: { code: 'GTS_WE1', cutoff: '2027-01-11', cutoff_days_left: 18, next: 'WE6–WE10' }, ssl_pinned: false },
+          guidance: { code: 'GTS_WE_P256', cutoff: '2027-01-12', cutoff_days_left: 19, next: 'WE6–WE10' }, ssl_pinned: false },
       ],
       top_total: 2, top_truncated: false,
     },
@@ -55,12 +55,13 @@ function kcOverview() {
         { team_id: null, team_name: null, total: 7, unknown: 1, fits: { r200: 4, r100: 3, r47: 0 }, manual_likely: 2,
           workload: { current: 15, r200: 20, r100: 24, r47: 48 } },
       ],
-      top: Array.from({ length: 12 }, (_, i) => ({
+      top: Array.from({ length: 30 }, (_, i) => ({
         domain: i === 0 ? PQC_LONG_DOMAIN : `elle-${i}.example.com`, port: 443, team_id: 41, team_name: PQC_TEAM_LONG, tier: 1,
         validity_days: 397, bucket: 'le_398', cadence_days: 365, cadence_source: 'history',
-        manual_reasons: i % 3 === 0 ? ['LONG_VALIDITY', 'IRREGULAR'] : ['LONG_VALIDITY'], renewals: 1,
+        manual_reasons: i % 3 === 0 ? ['LONG_VALIDITY', 'IRREGULAR'] : ['LONG_VALIDITY'],
+        renewals: { current: 1, r200: 2, r100: 4, r47: 8 },
       })),
-      top_total: 10, top_truncated: false,
+      top_total: 30, top_truncated: false,
     },
   })
 }
@@ -79,8 +80,8 @@ for (const vp of VIEWPORTS) {
       await expect(trap).toHaveAttribute('data-tone', 'warning')
       await expect(trap.locator('[data-slot="pqp-kc-trap-row"]')).toHaveCount(2)
       await expect(trap.locator('[data-slot="pqp-kc-issuer"]').first()).toContainText('WE6–WE10')
-      await expect(trap.locator('[data-slot="pqp-kc-issuer"]').first()).toContainText('11 January 2027')
-      await expect(trap.locator('[data-slot="pqp-kc-cutoff"]').first()).toContainText('18 days left')
+      await expect(trap.locator('[data-slot="pqp-kc-issuer"]').first()).toContainText('12 January 2027')
+      await expect(trap.locator('[data-slot="pqp-kc-cutoff"]').first()).toContainText('not safe yet — 19 days to go')
       await expect(trap.locator('[data-slot="pqp-kc-pinned"]')).toBeVisible()
       await trap.scrollIntoViewIfNeeded()
       await checkLayout(page, `${vp.name} tuzak kartı`, '[data-slot="pqp-kc-trap"]')
@@ -93,9 +94,16 @@ for (const vp of VIEWPORTS) {
       await expect(life.getByText(UG_LONG).first()).toBeVisible()
       const layout = await life.locator('[data-layout]').first().getAttribute('data-layout')
       expect(layout).toBe(vp.width >= 1280 ? 'table' : 'cards')
-      await expect(life.locator('[data-slot="pqp-kc-manual-row"]')).toHaveCount(10)
-      await life.locator('[data-slot="pqp-kc-manual-toggle"]').click()
-      await expect(life.locator('[data-slot="pqp-kc-manual-row"]')).toHaveCount(12)
+      // Standart sayfalama (panel, 25'ten fazla satırda çubuk): 30 kayıt → 25 + ikinci sayfada 5.
+      await expect(life.locator('[data-slot="pqp-kc-manual-row"]')).toHaveCount(25)
+      await expect(life.locator('[data-slot="pqp-kc-manual-renewals"]').first()).toContainText('at 47 days 8')
+      const pager = life.locator('[data-slot="pagination-bar"]')
+      await expect(pager).toBeVisible()
+      await pager.scrollIntoViewIfNeeded()
+      await checkLayout(page, `${vp.name} ömür kartı sayfalama`, '[data-slot="pqp-kc-lifetime"]')
+      await pager.getByRole('button', { name: /next/i }).first().click()
+      await expect(life.locator('[data-slot="pqp-kc-manual-row"]')).toHaveCount(5)
+      await expect(life.locator('[data-slot="pqp-kc-manual-row"]').first()).toContainText('elle-25.example.com')
       await life.scrollIntoViewIfNeeded()
       await checkLayout(page, `${vp.name} ömür kartı`, '[data-slot="pqp-kc-lifetime"]')
 
@@ -152,10 +160,10 @@ for (const vp of VIEWPORTS) {
         body: JSON.stringify({ success: true, data: {
           domain: CERT_DOMAINS.healthy, port: 443, uploaded: false, history_available: true,
           trap: { state: 'TRAP', renewed_at: '2026-11-03T07:00:00Z', issuer_cn: 'WE1', history_days: 180, history_readable: true,
-            guidance: { code: 'GTS_WE1', cutoff: '2027-01-11', cutoff_days_left: 18, next: 'WE6–WE10' } },
+            guidance: { code: 'GTS_WE_P256', cutoff: '2027-01-12', cutoff_days_left: 19, next: 'WE6–WE10' } },
           pinning: { pinned: true, affected: true },
           lifetime: { known: true, validity_days: 90, bucket: 'le_100', fits: { r200: true, r100: true, r47: false },
-            cadence_days: 60, cadence_source: 'history', manual_reasons: [], renewals: 3, history_days: 180, history_readable: true },
+            cadence_days: 60, cadence_source: 'history', manual_reasons: [], renewals: { current: 6.1, r200: 2, r100: 4, r47: 8 }, history_days: 180, history_readable: true },
         } }),
       }))
       await page.goto('/?tab=dashboard')
@@ -165,6 +173,7 @@ for (const vp of VIEWPORTS) {
       await expect(kc.locator('[data-slot="pqc-cert-kc-trap"]')).toHaveAttribute('data-state', 'TRAP')
       await expect(kc.locator('[data-slot="pqc-cert-kc-pinned"]')).toBeVisible()
       await expect(kc.locator('[data-slot="pqc-cert-kc-fit"][data-fits="false"]')).toHaveCount(1)
+      await expect(kc.locator('[data-slot="pqc-cert-kc-renewals"]')).toContainText('today ~6.1')
       await kc.scrollIntoViewIfNeeded()
       await checkLayout(page, `${vp.name} sertifika penceresi`, '[data-slot="pqc-cert-kc"]')
       expect(reqs.filter((r) => r.path === '/api/pqc/cert-insight')).toHaveLength(1)

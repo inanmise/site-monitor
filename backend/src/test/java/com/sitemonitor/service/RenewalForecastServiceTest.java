@@ -198,4 +198,146 @@ class RenewalForecastServiceTest {
         service.renewals(List.of("a.example.com"), Map.of(), Map.of("default", 14));
         org.mockito.Mockito.verify(jdbc, org.mockito.Mockito.times(4)).query(anyString(), any(RowCallbackHandler.class), any(Object[].class));
     }
+
+    /** Tek satırlık grup okuması saplaması; {@code calls} her sorguda artar, {@code beforeRows} sorgunun içinde çalışır. */
+    private void stubGroups(java.util.concurrent.atomic.AtomicInteger calls, Runnable beforeRows) {
+        doAnswer(inv -> {
+            calls.incrementAndGet();
+            if (beforeRows != null) beforeRows.run();
+            RowCallbackHandler h = inv.getArgument(1);
+            ResultSet rs = mock(ResultSet.class);
+            when(rs.getString("domain")).thenReturn("a.example.com");
+            when(rs.getString("fingerprint")).thenReturn("F1");
+            when(rs.getString("first_seen")).thenReturn("2026-12-01T00:00:00");
+            when(rs.getString("not_after")).thenReturn("2027-03-01T00:00:00");
+            h.processRow(rs);
+            return null;
+        }).when(jdbc).query(anyString(), any(RowCallbackHandler.class), any(Object[].class));
+    }
+
+    @Test
+    @DisplayName("K-C inceleme 2026-12-24: aynı anda gelen N çağrı TEK grup sorgusu paylaşır (bellek kapalıyken de)")
+    void renewalGroupsSingleFlight() throws Exception {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "renewalsCacheMs", 0L);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        stubGroups(calls, () -> {
+            started.countDown();
+            try {
+                if (!release.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("bırakılmadı");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+        });
+        int n = 8;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(n);
+        try {
+            List<Thread> threads = new java.util.concurrent.CopyOnWriteArrayList<>();
+            List<java.util.concurrent.Future<Map<String, List<Object[]>>>> futures = new java.util.ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                futures.add(pool.submit(() -> {
+                    threads.add(Thread.currentThread());
+                    return service.sharedRenewalGroups();
+                }));
+            }
+            assertThat(started.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            // tüm çağıranlar bekleyene dek (sahip mandalda, ötekiler paylaşılan sonuçta) — en çok 5 sn
+            long deadline = System.currentTimeMillis() + 5_000L;
+            while (System.currentTimeMillis() < deadline) {
+                boolean allWaiting = threads.size() == n && threads.stream().allMatch(t ->
+                        t.getState() == Thread.State.WAITING || t.getState() == Thread.State.TIMED_WAITING);
+                if (allWaiting) break;
+                Thread.sleep(10);
+            }
+            release.countDown();
+            Map<String, List<Object[]>> first = futures.get(0).get(10, java.util.concurrent.TimeUnit.SECONDS);
+            for (java.util.concurrent.Future<Map<String, List<Object[]>>> f : futures) {
+                assertThat(f.get(10, java.util.concurrent.TimeUnit.SECONDS)).isSameAs(first);
+            }
+            assertThat(calls.get()).isEqualTo(1);
+            assertThat(first.get("a.example.com")).hasSize(1);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("K-C inceleme 2026-12-24: okuma hatası ~10 sn hatırlanır (yeni sorgu yok), sonra yeniden denenir")
+    void renewalGroupsFailureIsRemembered() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "renewalsCacheMs", 900_000L);
+        java.util.concurrent.atomic.AtomicLong clock = new java.util.concurrent.atomic.AtomicLong(1_000_000L);
+        service.groupsClock = clock::get;
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean fail = new java.util.concurrent.atomic.AtomicBoolean(true);
+        stubGroups(calls, () -> {
+            if (fail.get()) throw new org.springframework.dao.QueryTimeoutException("yavaş");
+        });
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(service::sharedRenewalGroups)
+                .isInstanceOf(org.springframework.dao.QueryTimeoutException.class);
+        clock.addAndGet(5_000L);
+        org.assertj.core.api.Assertions.assertThatThrownBy(service::sharedRenewalGroups)
+                .isInstanceOf(org.springframework.dao.DataAccessResourceFailureException.class);
+        assertThat(calls.get()).isEqualTo(1);
+
+        fail.set(false);
+        clock.addAndGet(RenewalForecastService.GROUPS_FAILURE_MEMO_MS);
+        assertThat(service.sharedRenewalGroups().get("a.example.com")).hasSize(1);
+        assertThat(calls.get()).isEqualTo(2);
+        service.sharedRenewalGroups();   // başarı hatırlanır, hata izi silindi
+        assertThat(calls.get()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("K-C inceleme 2026-12-24: okuma sürerken önbellek boşaltılırsa sonuç çağırana döner ama saklanmaz")
+    void evictionDuringReadIsNotStored() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "renewalsCacheMs", 900_000L);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        stubGroups(calls, () -> {
+            if (calls.get() == 1) service.onCertificateCachesEvicted(new CertificateService.CachesEvictedEvent());
+        });
+        assertThat(service.sharedRenewalGroups().get("a.example.com")).hasSize(1);
+        assertThat(service.sharedRenewalGroups().get("a.example.com")).hasSize(1);
+        assertThat(calls.get()).isEqualTo(2);   // ilk sonuç saklanmadı; ikincisi saklandı
+        service.sharedRenewalGroups();
+        assertThat(calls.get()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("K-C inceleme 2026-12-24: tek alan grupları — kurum belleği tazeyse sorgusuz, değilse yalnız o alanın dar sorgusu")
+    void renewalGroupsForDomain() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "renewalsCacheMs", 900_000L);
+        List<String> sqls = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<Object> firstParams = new java.util.concurrent.CopyOnWriteArrayList<>();
+        doAnswer(inv -> {
+            String sql = inv.getArgument(0);
+            sqls.add(sql);
+            firstParams.add(inv.getArguments().length > 2 ? inv.getArguments()[2] : null);
+            RowCallbackHandler h = inv.getArgument(1);
+            ResultSet rs = mock(ResultSet.class);
+            when(rs.getString("domain")).thenReturn("a.example.com");
+            when(rs.getString("fingerprint")).thenReturn("F2", "F1");
+            when(rs.getString("first_seen")).thenReturn("2026-12-01T00:00:00", "2026-09-01T00:00:00");
+            when(rs.getString("not_after")).thenReturn("2027-03-01T00:00:00", "2026-12-05T00:00:00");
+            h.processRow(rs);
+            h.processRow(rs);
+            return null;
+        }).when(jdbc).query(anyString(), any(RowCallbackHandler.class), any(Object[].class));
+
+        List<Object[]> narrow = service.renewalGroupsForDomain("a.example.com");
+        assertThat(sqls).hasSize(1);
+        assertThat(sqls.get(0)).contains("domain = ?").contains("GROUP BY fingerprint");
+        assertThat(firstParams.get(0)).isEqualTo("a.example.com");
+        assertThat(narrow).extracting(g -> g[0]).containsExactly("F1", "F2");   // ilk görülmeye göre sıralı
+
+        service.sharedRenewalGroups();   // kurum belleği doldu
+        assertThat(sqls).hasSize(2);
+        service.renewalGroupsForDomain("a.example.com");
+        assertThat(service.renewalGroupsForDomain("yok.example.com")).isEmpty();
+        assertThat(service.renewalGroupsForDomain(" ")).isEmpty();
+        assertThat(sqls).hasSize(2);     // taze bellekten, sorgu yok
+    }
 }
