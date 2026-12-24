@@ -44,7 +44,12 @@ export function resolveLimits(server) {
   return out
 }
 
-export const FREQUENCIES = Object.freeze(['DAILY', 'WEEKLY', 'MONTHLY'])
+export const FREQUENCIES = Object.freeze(['DAILY', 'WEEKLY', 'MONTHLY', 'ONCE'])
+/** Günlük görev koşulları (N-A, 2026-12-24) — sunucu `OnCallRoutineCodes.CONDITIONS` ile aynı sıra. */
+export const CONDITIONS = Object.freeze(['AFTER_HOLIDAY', 'AFTER_CRITICAL_ALERT', 'AFTER_MAINTENANCE', 'MAINTENANCE_DAY'])
+/** Tek seferlik görevin günü en çok bugünden bu kadar gün sonra olabilir (sunucu `ONCE_MAX_AHEAD_DAYS`). */
+export const ONCE_MAX_AHEAD_DAYS = 366
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
 export const MONTHLY_RULES = Object.freeze(['FIRST_WORKDAY', 'LAST_WORKDAY', 'DAY', 'NTH_WEEKDAY'])
 export const WEEKDAYS = Object.freeze([1, 2, 3, 4, 5, 6, 7])
 export const NTHS = Object.freeze([1, 2, 3, 4, 5])
@@ -102,6 +107,14 @@ const intOrNull = (v) => {
   return Number.isInteger(n) ? n : null
 }
 const hmOrNull = (v) => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null)
+/** `yyyy-MM-dd` gün metni (gerçek takvim günü) ya da null. */
+const dayOrNull = (v) => {
+  if (typeof v !== 'string' || !DAY_RE.test(v.trim())) return null
+  const d = v.trim()
+  const [y, m, dd] = d.split('-').map(Number)
+  const t = new Date(Date.UTC(y, m - 1, dd))
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === dd ? d : null
+}
 
 /** Görev başına en çok ilgili kişi (sunucu OnCallRoutineCodes.MAX_TASK_CONTACTS). */
 export const TASK_CONTACTS_MAX = 10
@@ -145,6 +158,8 @@ export function normalizeTask(t) {
     nth: intOrNull(t?.nth),
     window_from: hmOrNull(t?.window_from),
     window_to: hmOrNull(t?.window_to),
+    once_date: dayOrNull(t?.once_date),
+    condition: CONDITIONS.includes(t?.condition) ? t.condition : null,
     ...(contacts.length ? { contact_user_ids: contacts } : {}),
     // Paket A kalite alanları (yalnız tanımlı olanlar — eski görevler birebir aynı kalır)
     ...qualityDraftOf(t),
@@ -212,6 +227,9 @@ export function toWire(tpl) {
         nth: rule === 'NTH_WEEKDAY' ? intOrNull(t.nth) : null,
         window_from: hmOrNull(t.window_from),
         window_to: hmOrNull(t.window_to),
+        // N-A: yalnız varsa — tek seferlik olmayan / koşulsuz görevin biçimi eskisiyle birebir
+        ...(f === 'ONCE' && dayOrNull(t.once_date) ? { once_date: dayOrNull(t.once_date) } : {}),
+        ...(f === 'DAILY' && CONDITIONS.includes(t.condition) ? { condition: t.condition } : {}),
         ...(contactIdsOf(t).length ? { contact_user_ids: contactIdsOf(t) } : {}),
         ...qualityWire(t),
       }
@@ -247,6 +265,26 @@ export function countTasks(tpl) {
 export function countActive(tpl) {
   let n = 0
   for (const s of tpl?.sections || []) for (const t of s.tasks || []) if (t.active !== false) n += 1
+  return n
+}
+
+/**
+ * Etkin görev / bölüm sınırına sayılan görev sayıları (sunucu `OnCallRoutineTemplate.countsTowardLimits` ile AYNI kural,
+ * 2026-12-24): günü düzenleme penceresinden ({@link SPENT_ONCE_DAYS} gün) eski tek seferlik görev sayılmaz — o gün artık
+ * değiştirilemez, görev bir daha gelmez. Toplam görev sınırı her görevi sayar. `today` okunamazsa her görev sayılır.
+ */
+export function countActiveLimited(tpl, today = istanbulToday()) {
+  let active = 0
+  for (const s of tpl?.sections || []) {
+    for (const t of s.tasks || []) if (t.active !== false && !isSpentOnce(t, today)) active += 1
+  }
+  return active
+}
+
+/** Bölüm sınırına sayılan görev sayısı (aynı kural). */
+export function sectionLimitedCount(tasks, today = istanbulToday()) {
+  let n = 0
+  for (const t of tasks || []) if (!isSpentOnce(t, today)) n += 1
   return n
 }
 
@@ -336,11 +374,100 @@ export function removeTask(tpl, taskId) {
   return mapSections(tpl, (s) => ((s.tasks || []).some((t) => t.id === taskId) ? { ...s, tasks: s.tasks.filter((t) => t.id !== taskId) } : s))
 }
 
-/** Görevi kendi bölümünde bir yukarı / aşağı taşır. */
-export function moveTask(tpl, taskId, dir) {
+/**
+ * Görevi kendi bölümünde bir yukarı / aşağı taşır. `today` verilirse günü geçmiş tek seferlik görevler (listede
+ * görünmez, ayrı katlanır grupta durur) atlanır: görev bir sonraki GÖRÜNEN komşusuyla yer değiştirir.
+ */
+export function moveTask(tpl, taskId, dir, today = null) {
   const loc = locateTask(tpl, taskId)
   if (!loc) return tpl
-  return updateSection(tpl, loc.sectionId, (s) => ({ tasks: moveInList(s.tasks, loc.index, dir) }))
+  if (!today) return updateSection(tpl, loc.sectionId, (s) => ({ tasks: moveInList(s.tasks, loc.index, dir) }))
+  return updateSection(tpl, loc.sectionId, (s) => {
+    const list = s.tasks || []
+    let j = loc.index + dir
+    while (j >= 0 && j < list.length && isPastOnce(list[j], today)) j += dir
+    if (j < 0 || j >= list.length) return { tasks: list }
+    const out = [...list]
+    out[loc.index] = list[j]
+    out[j] = list[loc.index]
+    return { tasks: out }
+  })
+}
+
+// ── Tek seferlik görevler (N-A, 2026-12-24) ────────────────────────────────────────────────────────────────────────
+
+/** İstanbul'da bugünün takvim günü (`yyyy-MM-dd`); tarayıcı saat diliminden bağımsız. */
+export function istanbulToday(now = new Date()) {
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(now)
+  const g = (k) => p.find((x) => x.type === k)?.value
+  return `${g('year')}-${g('month')}-${g('day')}`
+}
+
+/** `yyyy-MM-dd` + n gün (UTC hesabı — saat dilimi kayması yok); okunamazsa null. */
+export function addDaysIso(day, n) {
+  const d = dayOrNull(day)
+  if (!d) return null
+  const [y, m, dd] = d.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, dd + n)).toISOString().slice(0, 10)
+}
+
+/** Günü geçmiş tek seferlik görev mi (düzenleyicide ayrı, katlanır grupta durur). */
+export function isPastOnce(task, today) {
+  if (task?.frequency !== 'ONCE' || !dayOrNull(today)) return false
+  const d = dayOrNull(task.once_date)
+  return d != null && d < today
+}
+
+/**
+ * Şablon kaydı yanıtının uyarıları (`data.warnings[].code`, sunucu `OnCallRoutineCodes.WARN_*`; kodlar kalıcı) → çeviri
+ * anahtarları. Kayıt geçmiştir; uyarı yalnız söylenir (ör. tatil takvimi okunamadığı için tek seferlik görevin günü tatil
+ * denetimi yapılmadan kaydedildi). Bilinmeyen kod atlanır, her anahtar bir kez.
+ */
+export const SAVE_WARNING_KEYS = Object.freeze({ ONCE_HOLIDAY_UNCHECKED: 'or.tpl.onceHolidayUnchecked' })
+
+export function saveWarningKeys(data) {
+  const out = []
+  for (const w of Array.isArray(data?.warnings) ? data.warnings : []) {
+    const k = SAVE_WARNING_KEYS[w?.code]
+    if (k && !out.includes(k)) out.push(k)
+  }
+  return out
+}
+
+/** Tek seferlik görevin sınırlara sayılmadığı yaş (sunucu `EDIT_WINDOW_DAYS`; günü bundan eskiyse değiştirilemez). */
+export const SPENT_ONCE_DAYS = 7
+
+/**
+ * Sınırlara sayılmayan ("tükenmiş") tek seferlik görev mi: günü `today − SPENT_ONCE_DAYS`'ten önce. Sunucu kuralının
+ * aynası (`OnCallRoutineTemplate.countsTowardLimits`); günü okunamayan görev sayılır (tükenmiş sayılmaz).
+ */
+export function isSpentOnce(task, today) {
+  if (task?.frequency !== 'ONCE') return false
+  const cut = addDaysIso(today, -SPENT_ONCE_DAYS)
+  const d = dayOrNull(task.once_date)
+  return cut != null && d != null && d < cut
+}
+
+/** `dd.MM.yyyy` gösterimi; okunamazsa ham değer. */
+export function dayText(day) {
+  const d = dayOrNull(day)
+  return d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}` : strOr(day)
+}
+
+/**
+ * "Yalnız bugün" hızlı ekleme (gün sayfası): şablonun sonundaki bölüme (ya da `sectionId`) bugüne ait tek seferlik görev
+ * ekler. Kayıt normal şablon kaydından geçer (sürüm denetimi, geçmiş, denetim). Sonuç: `{ template, id }`.
+ */
+export function addTodayTask(tpl, { title, today, required = true, sectionId = null, taken }) {
+  const sections = tpl?.sections || []
+  const target = sections.find((s) => s.id === sectionId) || sections[sections.length - 1]
+  if (!target) return null
+  const ids = taken || collectIds(tpl)
+  const id = newId('t', ids)
+  const task = normalizeTask({ id, title: singleLine(title).trim(), required: required !== false, active: true,
+    frequency: 'ONCE', once_date: today })
+  return { template: updateSection(tpl, target.id, (s) => ({ tasks: [...(s.tasks || []), task] })), id, sectionId: target.id }
 }
 
 /**
@@ -362,6 +489,9 @@ export function moveTaskTo(tpl, taskId, targetSectionId, beforeTaskId = null) {
 /** Sıklık değişimi: yeni sıklığın varsayılan parametreleri, ötekiler temizlenir. */
 export function withFrequency(task, frequency) {
   if (!FREQUENCIES.includes(frequency)) return task
+  if (frequency === 'ONCE') {
+    return { ...task, frequency, weekday: null, monthly_rule: null, month_day: null, nth: null, condition: null }
+  }
   if (frequency === 'WEEKLY') {
     return { ...task, frequency, weekday: WEEKDAYS.includes(task.weekday) ? task.weekday : DEFAULT_WEEKDAY, monthly_rule: null, month_day: null, nth: null }
   }
@@ -492,14 +622,15 @@ function checkWindow(errors, prefix, from, to) {
  * required }` (`required` = yalnız "boş bırakılamaz"; arayüz bunları ancak kayıt denemesinden sonra gösterir).
  * `signalKeys` verilirse bilinmeyen sayaç da hatadır.
  */
-export function validateTemplate(tpl, limits = DEFAULT_LIMITS, { signalKeys = null } = {}) {
+export function validateTemplate(tpl, limits = DEFAULT_LIMITS, { signalKeys = null, today = istanbulToday() } = {}) {
   const L = resolveLimits(limits)
   const errors = {}
   const sections = tpl?.sections || []
   if (sections.length === 0) errors.template = err('or.tpl.v.sectionsMin', [], true)
   else if (sections.length > L.sections) errors.template = err('or.tpl.v.sectionsMax', [L.sections, sections.length])
   const total = countTasks(tpl)
-  const active = countActive(tpl)
+  // günü düzenleme penceresinden eski tek seferlik görev etkin / bölüm sınırına sayılmaz (sunucunun kuralı)
+  const active = countActiveLimited(tpl, today)
   const links = countLinks(tpl)
   if (!errors.template && total > L.tasks) errors.template = err('or.tpl.v.tasksMax', [L.tasks, total])
   if (!errors.template && active > L.active_tasks) errors.template = err('or.tpl.v.activeMax', [L.active_tasks, active])
@@ -514,7 +645,8 @@ export function validateTemplate(tpl, limits = DEFAULT_LIMITS, { signalKeys = nu
     checkTitle(errors, `${sp}.title`, s.title, L.section_title)
     checkWindow(errors, sp, s.window_from, s.window_to)
     const tasks = s.tasks || []
-    if (tasks.length > L.tasks_per_section) errors[`${sp}.tasks`] = err('or.tpl.v.sectionTasksMax', [L.tasks_per_section, tasks.length])
+    const counted = sectionLimitedCount(tasks, today)
+    if (counted > L.tasks_per_section) errors[`${sp}.tasks`] = err('or.tpl.v.sectionTasksMax', [L.tasks_per_section, counted])
     for (const t of tasks) {
       if (!ID_RE.test(strOr(t.id)) || seen.has(t.id)) badIds = true
       seen.add(t.id)
@@ -523,6 +655,7 @@ export function validateTemplate(tpl, limits = DEFAULT_LIMITS, { signalKeys = nu
       if (lf(t.description).trim().length > L.description) errors[`${tp}.description`] = err('or.tpl.v.tooLong', [L.description])
       const f = t.frequency
       if (!FREQUENCIES.includes(f)) errors[`${tp}.frequency`] = err('or.tpl.v.frequency', [], true)
+      else if (f === 'ONCE' && !dayOrNull(t.once_date)) errors[`${tp}.once_date`] = err('or.tpl.v.onceDate', [], true)
       else if (f === 'WEEKLY' && !WEEKDAYS.includes(intOrNull(t.weekday))) errors[`${tp}.weekday`] = err('or.tpl.v.weekday', [], true)
       else if (f === 'MONTHLY') {
         const rule = t.monthly_rule
@@ -702,19 +835,19 @@ export function applyImport(draft, sections, mode = 'append', taken = new Set())
 }
 
 /** Birleşmiş şablonun sınır sorunları (içe aktar düğmesi bunlarla kilitlenir). `[{ k, a }]`. */
-export function importLimitProblems(tpl, limits = DEFAULT_LIMITS) {
+export function importLimitProblems(tpl, limits = DEFAULT_LIMITS, { today = istanbulToday() } = {}) {
   const L = resolveLimits(limits)
   const out = []
   const sections = tpl?.sections || []
   if (sections.length > L.sections) out.push(err('or.tpl.v.sectionsMax', [L.sections, sections.length]))
   const total = countTasks(tpl)
   if (total > L.tasks) out.push(err('or.tpl.v.tasksMax', [L.tasks, total]))
-  const active = countActive(tpl)
+  const active = countActiveLimited(tpl, today)
   if (active > L.active_tasks) out.push(err('or.tpl.v.activeMax', [L.active_tasks, active]))
   const links = countLinks(tpl)
   if (links > L.links_total) out.push(err('or.tpl.v.linksTotal', [L.links_total, links]))
   for (const s of sections) {
-    const n = (s.tasks || []).length
+    const n = sectionLimitedCount(s.tasks, today)
     if (n > L.tasks_per_section) { out.push(err('or.tpl.v.sectionTasksMax', [L.tasks_per_section, n])); break }
   }
   return out
@@ -761,6 +894,8 @@ export function frequencyLabel(t, f) {
     }
     return `${t('or.freq.MONTHLY')} · ${t(`or.monthly.${f.monthly_rule || 'FIRST_WORKDAY'}`)}`
   }
+  if (f.frequency === 'ONCE') return `${t('or.freq.ONCE')} · ${f.once_date ? dayText(f.once_date) : '?'}`
+  if (CONDITIONS.includes(f.condition)) return `${t('or.freq.DAILY')} · ${t(`or.cond.${f.condition}`)}`
   return t('or.freq.DAILY')
 }
 

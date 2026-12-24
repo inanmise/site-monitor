@@ -796,7 +796,7 @@ public class OnCallRoutineNotifier {
 
         // Sayfa (bugün, açık görünüm) — bekleyen sayılar
         List<Row> rows = store.items(c.teamId(), OnCallRoutinePlan.periodsSeenFrom(today));
-        OnCallRoutinePlan.Sheet sheet = OnCallRoutinePlan.sheet(c.template(), c.settings(), c.holidays(), today, rows, false);
+        OnCallRoutinePlan.Sheet sheet = c.sheetOn(c.template(), today, day, rows, false);
         Responsible resp = null;
         AppUser user = null;
         int queued = 0;

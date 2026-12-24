@@ -39,7 +39,9 @@ const nz = (v) => (v === undefined || v === '' ? null : v)
 
 /** Görevin sıklık imzası — yalnız o sıklığın kullandığı parametreler. */
 export function frequencyOf(task) {
-  const f = ['DAILY', 'WEEKLY', 'MONTHLY'].includes(task?.frequency) ? task.frequency : 'DAILY'
+  const f = ['DAILY', 'WEEKLY', 'MONTHLY', 'ONCE'].includes(task?.frequency) ? task.frequency : 'DAILY'
+  // N-A (2026-12-24): tek seferlik görevin günü ve günlük görevin koşulu sıklık imzasının parçasıdır
+  if (f === 'ONCE') return { frequency: f, once_date: nz(task.once_date) }
   if (f === 'WEEKLY') return { frequency: f, weekday: nz(task.weekday) ?? 5 }
   if (f === 'MONTHLY') {
     const rule = nz(task.monthly_rule) ?? 'FIRST_WORKDAY'
@@ -47,7 +49,9 @@ export function frequencyOf(task) {
     if (rule === 'NTH_WEEKDAY') return { frequency: f, monthly_rule: rule, nth: nz(task.nth), weekday: nz(task.weekday) }
     return { frequency: f, monthly_rule: rule }
   }
-  return { frequency: f }
+  const cond = ['AFTER_HOLIDAY', 'AFTER_CRITICAL_ALERT', 'AFTER_MAINTENANCE', 'MAINTENANCE_DAY'].includes(task?.condition)
+    ? task.condition : null
+  return cond ? { frequency: f, condition: cond } : { frequency: f }
 }
 
 const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b)

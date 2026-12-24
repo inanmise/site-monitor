@@ -195,7 +195,35 @@ public final class OnCallRoutineCodes {
     public static final String KIND_WEEK = "WEEK";
     public static final String KIND_MONTH = "MONTH";
     public static final List<String> PERIOD_KINDS = List.of("DAY", "WEEK", "MONTH");
-    public static final List<String> FREQUENCIES = List.of("DAILY", "WEEKLY", "MONTHLY");
+    /**
+     * Sıklıklar (sıra kalıcı). {@code ONCE} (2026-12-24, N-A): tek seferlik görev — yalnız {@code once_date} günü (İstanbul) planlanır,
+     * dönem türü DAY. Eski pod {@code ONCE}'u tanımaz: esnek okumada görevi düşürür (bkz. CLAUDE.md).
+     */
+    public static final List<String> FREQUENCIES = List.of("DAILY", "WEEKLY", "MONTHLY", "ONCE");
+    public static final String FREQ_ONCE = "ONCE";
+
+    /**
+     * Koşullu günlük görev (2026-12-24, N-A; adlar kalıcı). Yalnız {@code DAILY} görevde: görev iş günü ancak koşul tutuyorsa gelir.
+     * {@code AFTER_HOLIDAY} bir ya da daha çok resmî tatilden sonraki ilk iş günü; {@code AFTER_CRITICAL_ALERT} takımın önceki takvim
+     * gününde açılmış KRİTİK alarmı; {@code AFTER_MAINTENANCE} önceki iş gününün başından bu yana biten takım bakım penceresi;
+     * {@code MAINTENANCE_DAY} ("yalnız bakım günleri") takım bakım penceresinin o İstanbul gününe değdiği iş günleri.
+     */
+    public static final List<String> CONDITIONS = List.of("AFTER_HOLIDAY", "AFTER_CRITICAL_ALERT", "AFTER_MAINTENANCE", "MAINTENANCE_DAY");
+    public static final String COND_AFTER_HOLIDAY = "AFTER_HOLIDAY";
+    public static final String COND_AFTER_CRITICAL_ALERT = "AFTER_CRITICAL_ALERT";
+    public static final String COND_AFTER_MAINTENANCE = "AFTER_MAINTENANCE";
+    public static final String COND_MAINTENANCE_DAY = "MAINTENANCE_DAY";
+    /** Koşul durumu (telde {@code condition_state}): tuttu / tutmadı / okunamadı. Bilinmeyen = görev gösterilir ama zorunlu değil. */
+    public static final String COND_YES = "Y";
+    public static final String COND_NO = "N";
+    public static final String COND_UNKNOWN = "U";
+    /** Tek seferlik görevin tarihi bugünden en çok bu kadar gün ileride olabilir (kayıtta denetlenir). */
+    public static final int ONCE_MAX_AHEAD_DAYS = 366;
+    /**
+     * Şablon kaydı yanıtındaki uyarı (2026-12-24, N-A düzeltme): tatil takvimi okunamadığı için tek seferlik görevin günü
+     * tatil denetimi yapılmadan kabul edildi (kayıt engellenmez, kalıcı kod).
+     */
+    public static final String WARN_ONCE_HOLIDAY_UNCHECKED = "ONCE_HOLIDAY_UNCHECKED";
     public static final List<String> MONTHLY_RULES = List.of("FIRST_WORKDAY", "LAST_WORKDAY", "DAY", "NTH_WEEKDAY");
 
     /** Sıklık → dönem türü. */

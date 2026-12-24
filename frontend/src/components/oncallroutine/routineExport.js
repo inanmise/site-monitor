@@ -20,7 +20,7 @@ import { DAY_STATUSES, ITEM_STATES, PERIOD_KINDS, SEVERITIES, isIsoDate, istanbu
  * başlatamadı), `NETWORK_ERROR`.
  */
 
-const FREQUENCIES = ['DAILY', 'WEEKLY', 'MONTHLY']
+const FREQUENCIES = ['DAILY', 'WEEKLY', 'MONTHLY', 'ONCE']
 const PROBLEM_STATUSES = ['OPEN', 'RESOLVED']
 
 const finite = (v) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))
