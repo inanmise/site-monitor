@@ -173,4 +173,24 @@ describe('Haftalık e-posta gönderim logu — pencere', () => {
       expect(row.querySelector(`[data-slot="${s}"]`).className).toContain('[overflow-wrap:anywhere]')
     }
   })
+
+  it('ayrıntı penceresinde uzun alıcı adresleri rozette KIRPILMAZ (2026-12-24 — iç span truncate idi)', async () => {
+    const LONG_TO = 'cok-uzun-bir-takim-adresi.dijital-kanallar-odeme-sistemleri@ornek-kurum.com.tr'
+    const LONG_CC = 'mudur.ve.lider.adresleri.bolum-yonetimi@ornek-kurum.com.tr'
+    const item = { id: 1, sent_at: '2026-09-28T07:30:00', team: 'Ödeme', to: LONG_TO, cc: LONG_CC, subject: 'Rapor', status: 'SENT', trigger: 'WEEKLY_AVAILABILITY', html: '<p>r</p>' }
+    api.admin.getWeeklyAvailHistory.mockResolvedValue({ success: true, data: [item] })
+    api.admin.getWeeklyAvailHistoryItem.mockResolvedValue({ success: true, data: item })
+    render(<Harness />)
+    await waitFor(() => expect(dataRows()).toHaveLength(1))
+    fireEvent.click(dataRows()[0])
+    const detail = await waitFor(() => { const el = document.querySelector('[data-slot="wa-detail"]'); expect(el).not.toBeNull(); return el })
+    for (const addr of [LONG_TO, LONG_CC]) {
+      const span = within(detail).getByText(addr)
+      expect(span.className).not.toMatch(/\btruncate\b/)
+      expect(span.className).toContain('[overflow-wrap:anywhere]')
+      const badge = span.closest('[data-slot="badge"]')
+      expect(badge.className).toContain('whitespace-normal')
+      expect(badge.className).toContain('overflow-visible')
+    }
+  })
 })
