@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-24T20:01:29Z",
+  "generatedAt": "2026-12-24T20:53:17Z",
   "repo": "inanmise/site-monitor",
-  "count": 942,
+  "count": 943,
   "releases": [
+    {
+      "version": "20.272.0",
+      "tag": "v20.272.0",
+      "releasedAt": "2026-12-24T20:53:09Z",
+      "commit": "59d6e056e0ed5b608509c212d99619136e92737f",
+      "prevVersion": "20.271.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "kuantum",
+          "breaking": false,
+          "sha": "2682c7c4",
+          "subject": "K-C inceleme düzeltmeleri — GTS WE1–WE5 ilk güvenli gün, geçmiş tek uçuş, sayfalama"
+        },
+        {
+          "type": "feat",
+          "scope": "kuantum",
+          "breaking": false,
+          "sha": "3fc95a87",
+          "subject": "yenileme tuzağı ve sertifika ömrü hazırlığı (paket K-C)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.271.0",
       "tag": "v20.271.0",

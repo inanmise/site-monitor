@@ -341,4 +341,47 @@ class PqcOverviewServiceTest {
         assertThat(failed.get(0)).containsEntry("domain", "f08.example.com").containsEntry("team_name", "Alfa");
         assertThat(failed).extracting(m -> m.get("domain")).doesNotContain("yuklenen");
     }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("paket K-C: geçmiş yoksa tuzak / ömür blokları yazılmaz, satır biçimi aynen; geçmişle TRAP satırı işaretlenir")
+    void renewalTrapAndLifetimeBlocks() {
+        CertificateDto trap = row("tuzak.com", "CRITICAL", List.of("CHROME_P256_CA"), 1L, "Alfa", 1, true, "x25519",
+                "AFFECTED", List.of("CN=WE1"));
+        trap.setFingerprint("BB");
+        trap.setIssuerCn("WE1");
+        trap.setSslPinning(true);
+        trap.setNotBefore("2026-11-01T00:00:00Z");
+        trap.setNotAfter("2027-01-29T23:59:59Z");
+        CertificateDto up = row("yuklenen.com", "NOT_APPLICABLE", List.of(), 1L, "Alfa", 1, null, null, null, null);
+        up.setVia(com.sitemonitor.service.CertificateHealthRules.VIA_UPLOAD);
+        Instant now = Instant.parse("2026-12-24T09:00:00Z");
+
+        Map<String, Object> none = PqcOverviewService.build(List.of(trap, up), now, null, false, null);
+        assertThat(none).doesNotContainKeys("renewal_trap", "lifetime");
+        assertThat((Map<String, Object>) none.get("pinned_affected")).containsEntry("count", 1);
+        Map<String, Object> row0 = ((List<Map<String, Object>>) none.get("top")).get(0);
+        assertThat(row0).doesNotContainKey("renewal_trap").containsEntry("ssl_pinned_affected", true);
+        assertThat((Map<String, Object>) row0.get("issuer_guidance")).containsEntry("code", PqcIssuerGuidance.GTS_WE_P256);
+
+        Map<String, List<Object[]>> groups = new java.util.HashMap<>();
+        groups.put("tuzak.com", List.of(new Object[]{"AA", "2026-08-01T00:00:00Z", "2026-11-29T23:59:59Z"},
+                new Object[]{"BB", "2026-11-02T08:00:00Z", "2027-01-29T23:59:59Z"}));
+        Map<String, Object> o = PqcOverviewService.build(List.of(trap, up), now, null, false,
+                new PqcRenewalInsights.History(groups, true, 180));
+        Map<String, Object> rt = (Map<String, Object>) o.get("renewal_trap");
+        assertThat(rt).containsEntry("status", "ok").containsEntry("count", 1).containsEntry("history_days", 180);
+        Map<String, Object> topRow = ((List<Map<String, Object>>) o.get("top")).get(0);
+        assertThat(topRow).containsEntry("renewal_trap", true).containsEntry("renewed_at", "2026-11-02T08:00:00Z");
+        Map<String, Object> life = (Map<String, Object>) o.get("lifetime");
+        assertThat(life).containsEntry("considered", 1).containsEntry("excluded_uploaded", 1);
+
+        Map<String, Object> unread = PqcOverviewService.build(List.of(trap), now, null, false,
+                PqcRenewalInsights.History.unavailable(180));
+        assertThat((Map<String, Object>) unread.get("renewal_trap")).containsEntry("status", "unavailable")
+                .containsEntry("count", null);
+        assertThat(((List<Map<String, Object>>) unread.get("top")).get(0)).doesNotContainKey("renewal_trap");
+        assertThat(PqcOverviewService.historyUnavailable(unread)).isTrue();
+        assertThat(PqcOverviewService.historyUnavailable(o)).isFalse();
+    }
 }

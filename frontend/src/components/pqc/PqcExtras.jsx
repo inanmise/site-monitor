@@ -19,6 +19,7 @@ import {
   TREND_LEVELS, catalogInfo, cbomOutcome, expiryCalendar, exportSheets, num, presentationModel, sampleRows, trendDelta,
   trendPoints,
 } from './pqcPageModel.js'
+import { presentationRenewal, renewalSheets } from './pqcRenewalModel.js'
 
 /**
  * Kuantum Geçişi sayfası ek kartları (paket D2, 2026-12-11): kritik sertifikaların yenileme takvimi, günlük eğilim
@@ -256,9 +257,11 @@ export function ExportMenu({ data, scope = 'mine' }) {
       }
       const mod = await importWithDeadline(() => import('./pqcExport.js'))
       let ok
-      if (kind === 'presentation') ok = await mod.exportPqcPresentation(presentationModel(data), t, lang)
-      else {
-        const sheets = exportSheets(data, t)
+      if (kind === 'presentation') {
+        ok = await mod.exportPqcPresentation({ ...presentationModel(data), renewal: presentationRenewal(data) }, t, lang)
+      } else {
+        // Paket K-C: yenileme tuzağı + ömür sayfaları ek (blok yoksa null — sayfa yok)
+        const sheets = { ...exportSheets(data, t), ...renewalSheets(data, t) }
         ok = kind === 'xlsx' ? mod.exportPqcXlsx(sheets, t) : await mod.exportPqcPdf(sheets, t)
       }
       if (ok === false) toast.error(t('pqp.x.failed'))
