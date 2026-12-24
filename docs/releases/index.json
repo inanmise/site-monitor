@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-24T08:12:56Z",
+  "generatedAt": "2026-12-24T10:00:19Z",
   "repo": "inanmise/site-monitor",
-  "count": 934,
+  "count": 935,
   "releases": [
+    {
+      "version": "20.266.2",
+      "tag": "v20.266.2",
+      "releasedAt": "2026-12-24T10:00:12Z",
+      "commit": "66467e64a96dc98766c6afc0d889105d50b814ee",
+      "prevVersion": "20.266.1",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "tls",
+          "breaking": false,
+          "sha": "66467e64",
+          "subject": "\"OCSP zımbalama\" yerine yerleşik terim \"OCSP stapling\"; durum Açık / Kapalı"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.266.1",
       "tag": "v20.266.1",
