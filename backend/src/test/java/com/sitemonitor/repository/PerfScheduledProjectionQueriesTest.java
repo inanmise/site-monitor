@@ -32,6 +32,9 @@ class PerfScheduledProjectionQueriesTest {
     @Autowired CertificateInventoryRepository inventory;
     @Autowired AlertEventRepository alerts;
     @Autowired PortMonitorRepository ports;
+    @Autowired DnsMonitorRepository dnsMonitors;
+    @Autowired LatestCheckRepository latest;
+    @Autowired jakarta.persistence.EntityManagerFactory emf;
 
     // İşlem dışı (NOT_SUPPORTED) yazılan satırlar geri alınmaz — sonda da temizlenir; aynı H2 bağlamını paylaşan sonraki depo
     // testleri (alarm sayımları) fazladan satır görmesin (CI 2026-11-06)
@@ -40,6 +43,8 @@ class PerfScheduledProjectionQueriesTest {
     void clean() {
         alerts.deleteAll();
         ports.deleteAll();
+        dnsMonitors.deleteAll();
+        latest.deleteAll();
         inventory.deleteAll();
     }
 
@@ -170,5 +175,60 @@ class PerfScheduledProjectionQueriesTest {
         List<String> now = ports.findOrphanCheckKeys();
         assertThat(now).doesNotHaveDuplicates();
         assertThat(new HashSet<>(now)).isEqualTo(old).containsExactlyInAnyOrder("h1", "h2");
+    }
+
+    @Test
+    @DisplayName("Türev satır okuması (2026-12-25): yalnız o alan adı / host, büyük-küçük harf duyarsız, bağımsız satır hariç")
+    void derivedRowsByDomainAndHost() {
+        PortMonitor derived = port("a.example.test", 443, true, null);
+        PortMonitor upper = port("A.EXAMPLE.TEST", 8443, true, null);
+        PortMonitor alone = port("a.example.test", 22, true, null);
+        alone.setStandalone(true);
+        ports.save(alone);
+        port("b.example.test", 443, true, null);
+        assertThat(ports.findDerivedByHostIgnoreCase("a.Example.test")).extracting(PortMonitor::getId)
+                .containsExactly(derived.getId(), upper.getId());
+
+        com.sitemonitor.model.DnsMonitor d1 = dns("a.example.test", false);
+        com.sitemonitor.model.DnsMonitor d2 = dns("A.Example.Test", false);
+        dns("a.example.test", true);
+        dns("c.example.test", false);
+        assertThat(dnsMonitors.findDerivedByDomainIgnoreCase("a.example.TEST"))
+                .extracting(com.sitemonitor.model.DnsMonitor::getId).containsExactly(d1.getId(), d2.getId());
+    }
+
+    private com.sitemonitor.model.DnsMonitor dns(String domain, boolean standalone) {
+        com.sitemonitor.model.DnsMonitor m = new com.sitemonitor.model.DnsMonitor();
+        m.setName(domain);
+        m.setDomain(domain);
+        m.setRecordType("A");
+        m.setStandalone(standalone);
+        return dnsMonitors.save(m);
+    }
+
+    @Test
+    @DisplayName("Bayat tarama okuması (2026-12-25): findDomainsCheckedSince yalnız alan adı dizesi döner, tam varlık yüklemez")
+    void domainsCheckedSinceIsNarrow() {
+        lc("taze.example.test", "2026-12-25T10:00:00");
+        lc("sinirda.example.test", "2026-12-25T09:00:00");
+        lc("bayat.example.test", "2026-12-24T08:00:00");
+        lc("hic.example.test", null);
+
+        org.hibernate.stat.Statistics st = emf.unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        st.setStatisticsEnabled(true);
+        st.clear();
+        Set<String> fresh = latest.findDomainsCheckedSince("2026-12-25T09:00:00");
+        long loaded = st.getEntityLoadCount();
+        st.setStatisticsEnabled(false);
+
+        assertThat(fresh).containsExactlyInAnyOrder("taze.example.test", "sinirda.example.test");
+        assertThat(loaded).as("tam LatestCheck varlığı yüklenmemeli").isZero();
+    }
+
+    private void lc(String domain, String checkedAt) {
+        com.sitemonitor.model.LatestCheck l = new com.sitemonitor.model.LatestCheck();
+        l.setDomain(domain);
+        l.setCheckedAt(checkedAt);
+        latest.save(l);
     }
 }

@@ -266,6 +266,21 @@ public interface WeeklyReportRepository extends JpaRepository<WeeklyReport, Long
     @Query("UPDATE WeeklyReport r SET r.editingHeartbeat = :at WHERE r.id = :id AND r.editingUserId = :userId")
     int touchEditingLock(@Param("id") Long id, @Param("userId") Long userId, @Param("at") String at);
 
+    /**
+     * Hafta etiketi onarımı (açılış, 2026-12-25): yalnız kimlik + yıl + hafta + etiket — {@code content_json} (rapor
+     * gövdesi, rapor başına onlarca KB) her pod açılışında okunmaz. Kimlik sırasıyla.
+     */
+    @Query("SELECT r.id, r.reportYear, r.weekNo, r.weekLabel FROM WeeklyReport r"
+            + " WHERE r.reportYear IS NOT NULL AND r.weekNo IS NOT NULL ORDER BY r.id ASC")
+    List<Object[]> findWeekLabelRows();
+
+    /** Hafta etiketini YALNIZ farklıysa yazar — başka kolona dokunmaz (eşzamanlı içerik / durum yazımı korunur). */
+    @Modifying
+    @Transactional
+    @Query("UPDATE WeeklyReport r SET r.weekLabel = :label"
+            + " WHERE r.id = :id AND (r.weekLabel IS NULL OR r.weekLabel <> :label)")
+    int updateWeekLabelIfDifferent(@Param("id") Long id, @Param("label") String label);
+
     /** Kendi kilidini bırak — başkasının kilidine dokunmaz. */
     @Modifying
     @Transactional

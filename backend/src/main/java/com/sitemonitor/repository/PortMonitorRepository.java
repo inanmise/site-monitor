@@ -18,6 +18,14 @@ public interface PortMonitorRepository extends JpaRepository<PortMonitor, Long> 
     @Query("SELECT m.teamId, COUNT(m) FROM PortMonitor m WHERE m.active = true AND m.teamId IS NOT NULL GROUP BY m.teamId")
     List<Object[]> countActiveByTeam();
 
+    /**
+     * Envanter takım değişiminde türev satırlar (2026-12-25 perf): yalnız o host'un (büyük-küçük harf duyarsız)
+     * BAĞIMSIZ OLMAYAN satırları — {@code findAll()} yerine (bkz. {@code DnsMonitorRepository#findDerivedByDomainIgnoreCase}).
+     */
+    @Query("SELECT m FROM PortMonitor m WHERE LOWER(m.host) = LOWER(:host)"
+            + " AND (m.standalone IS NULL OR m.standalone = false) ORDER BY m.id ASC")
+    List<PortMonitor> findDerivedByHostIgnoreCase(@Param("host") String host);
+
     List<PortMonitor> findByActiveTrue();
 
     /** Öksüz alarm temizliğinin kimlik kümesi (2026-11-06, performans PF3 #3): TÜM izlemelerin host'ları (SİLİNMİŞ standalone satır hariç — silinen izlemenin açık alarmı öksüz sayılır) — tam varlık

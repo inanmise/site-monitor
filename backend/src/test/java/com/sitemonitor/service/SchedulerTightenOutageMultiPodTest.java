@@ -90,8 +90,8 @@ class SchedulerTightenOutageMultiPodTest {
             return out;
         });
         // Bayat tur: sağlıklılar taze, hatalılar 65 dk'dan eski
-        when(latestRepo.findByCheckedAtGreaterThanEqual(anyString()))
-                .thenReturn(Set.of(latest.get("ok1.example.com"), latest.get("ok2.example.com")));
+        when(latestRepo.findDomainsCheckedSince(anyString()))
+                .thenReturn(Set.of("ok1.example.com", "ok2.example.com"));
     }
 
     @AfterEach

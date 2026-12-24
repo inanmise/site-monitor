@@ -2695,9 +2695,8 @@ public class SchedulerService {
     private void checkStaleInventoryRound() {
         int staleMin = appSettings.getInt("site.monitor.scheduler.stale-minutes", staleMinutes);
         String cutoff = ISO.format(Instant.now().minus(staleMin, ChronoUnit.MINUTES));
-        Set<String> freshDomains = latestCheckRepo.findByCheckedAtGreaterThanEqual(cutoff).stream()
-                .map(lc -> lc.getDomain())
-                .collect(Collectors.toSet());
+        // Dar okuma (2026-12-25 inceleme): yalnız alan adları — tam LatestCheck satırları değil.
+        Set<String> freshDomains = new HashSet<>(latestCheckRepo.findDomainsCheckedSince(cutoff));
 
         // 2026-09-12: alan başına sıklık — 65 dk'dır kontrol edilmeyen GÜNLÜK alan bayat DEĞİLDİR; aynı
         // süzgeç (dueForScheduledSweep) uygulanmazsa saatlik süpürmenin atladığı alanı 5 dk sonra stale

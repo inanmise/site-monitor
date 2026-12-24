@@ -2150,7 +2150,7 @@ class SchedulerServiceTest {
         CertificateInventory hourly = new CertificateInventory(); hourly.setDomain("hourly.example.com"); hourly.setPort(443); hourly.setActive(true); hourly.setTimeoutSeconds(7);
         when(inventoryRepo.findByActiveTrueOrderByDomainAsc()).thenReturn(List.of(daily, hourly));
         // 65 dk penceresinde hiçbiri taze değil (her ikisi de 3 sa önce kontrol edildi)
-        when(latestCheckRepo.findByCheckedAtGreaterThanEqual(anyString())).thenReturn(java.util.Set.of());
+        when(latestCheckRepo.findDomainsCheckedSince(anyString())).thenReturn(java.util.Set.of());
         seedLatest("daily.example.com", java.time.Duration.ofHours(3));
         Map<String, Object> ok = Map.of("domain", "hourly.example.com", "status", "valid");
         when(checkerService.checkAsync(anyString(), anyInt(), anyBoolean(), any(), any()))

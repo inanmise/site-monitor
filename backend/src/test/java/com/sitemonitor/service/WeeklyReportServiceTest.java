@@ -1697,4 +1697,23 @@ class WeeklyReportServiceTest {
         assertThat(WeeklyReportService.imageRefSince(null)).isEmpty();
         assertThat(WeeklyReportService.imageRefSince("bozuk")).isEmpty();
     }
+
+    @Test
+    @DisplayName("backfillWeekLabels: dar satırlar okunur (findAll / içerik yok), yalnız farklı etiket hedefli ve koşullu yazılır")
+    void backfillWeekLabels_narrowRowsTargetedWrites() {
+        String ok10 = WeeklyReportService.computeWeekLabel(2026, 10);
+        when(reportRepo.findWeekLabelRows()).thenReturn(java.util.List.<Object[]>of(
+                new Object[]{1L, 2026, 10, ok10},
+                new Object[]{2L, 2026, 11, "2026-W11 (eski Pzt–Cum)"},
+                new Object[]{3L, 2026, 12, null}));
+        when(reportRepo.updateWeekLabelIfDifferent(anyLong(), anyString())).thenReturn(1);
+
+        service.backfillWeekLabels();
+
+        verify(reportRepo, never()).findAll();
+        verify(reportRepo, never()).save(any());
+        verify(reportRepo).updateWeekLabelIfDifferent(2L, WeeklyReportService.computeWeekLabel(2026, 11));
+        verify(reportRepo).updateWeekLabelIfDifferent(3L, WeeklyReportService.computeWeekLabel(2026, 12));
+        verify(reportRepo, never()).updateWeekLabelIfDifferent(eq(1L), anyString());
+    }
 }

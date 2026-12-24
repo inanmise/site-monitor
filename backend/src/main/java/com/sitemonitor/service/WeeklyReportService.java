@@ -2748,15 +2748,19 @@ public class WeeklyReportService {
      * yeniden hesaplayıp DEĞİŞENLERİ kaydeder — mevcut raporlar da yeni gösterime uyar. Idempotent:
      * ilk açılıştan sonra hepsi eşleşir → yazma yok. Başarısızlık raporu engellemez (best-effort).
      */
-    @org.springframework.transaction.annotation.Transactional
     @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
     public void backfillWeekLabels() {
         try {
             int fixed = 0;
-            for (WeeklyReport r : reportRepo.findAll()) {
-                if (r.getReportYear() == null || r.getWeekNo() == null) continue;
-                String want = computeWeekLabel(r.getReportYear(), r.getWeekNo());
-                if (!want.equals(r.getWeekLabel())) { r.setWeekLabel(want); reportRepo.save(r); fixed++; }
+            // Dar okuma (2026-12-25): eskiden findAll() her pod açılışında TÜM raporları içerikleriyle (content_json)
+            // tek işlemde belleğe alıyordu — açılış ve hazır olma süresi rapor geçmişiyle büyüyordu. Yazım hedefli ve
+            // koşullu: yalnız week_label, yalnız farklıysa (iki pod aynı anda açılsa da tek yazım).
+            for (Object[] row : reportRepo.findWeekLabelRows()) {
+                if (row == null || row.length < 4 || !(row[0] instanceof Number id)
+                        || !(row[1] instanceof Number year) || !(row[2] instanceof Number week)) continue;
+                String want = computeWeekLabel(year.intValue(), week.intValue());
+                if (want.equals(row[3])) continue;
+                fixed += reportRepo.updateWeekLabelIfDifferent(id.longValue(), want);
             }
             if (fixed > 0) log.info("Weekly report week_label backfill: {} etiket Pzt–Paz'a güncellendi", fixed);
         } catch (Exception e) {
