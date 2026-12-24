@@ -49,38 +49,43 @@ export default function PqcBadge({ cert, rowLabel, onOpenDetail, triggerClassNam
       <PopoverContent side="bottom" align="start" sideOffset={6} collisionPadding={8}
         aria-label={t('pqc.title')} data-slot="pqc-detail" data-level={level}
         onClick={stop} onKeyDown={stop}
-        className="z-(--z-menu) w-[min(22rem,calc(100vw-1.5rem))] p-0 text-left">
-        <div className="flex items-start gap-3 border-b px-3 py-2.5">
-          <span aria-hidden="true"
-            className={cn('flex size-11 shrink-0 items-center justify-center rounded-lg border', PQC_TONE[level])}>
-            <Atom className="size-5" />
-          </span>
-          <div className="min-w-0">
-            <p className="m-0 text-sm font-semibold">{t('pqc.title')}</p>
-            <p className="m-0 mt-0.5 text-xs font-semibold">{t(`pqc.level.${level}`)}</p>
-            <p className="m-0 mt-0.5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{t(`pqc.desc.${level}`)}</p>
+        className="z-(--z-menu) flex max-h-(--radix-popover-content-available-height) w-[min(22rem,calc(100vw-1.5rem))] flex-col overflow-hidden p-0 text-left">
+        {/* Uzun içerik (telefon, alt kenara yakın kart, çok neden) gövdede kayar — pencere ekrandan taşmaz
+            (2026-12-24, mweb incelemesi; TlsVersionsStrip kalıbı). Klavyeyle de kaydırılabilsin diye odaklanabilir. */}
+        <div data-slot="pqc-detail-body" tabIndex={0} role="group" aria-label={t('pqc.title')}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset">
+          <div className="flex items-start gap-3 border-b px-3 py-2.5">
+            <span aria-hidden="true"
+              className={cn('flex size-11 shrink-0 items-center justify-center rounded-lg border', PQC_TONE[level])}>
+              <Atom className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <p className="m-0 text-sm font-semibold">{t('pqc.title')}</p>
+              <p className="m-0 mt-0.5 text-xs font-semibold">{t(`pqc.level.${level}`)}</p>
+              <p className="m-0 mt-0.5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{t(`pqc.desc.${level}`)}</p>
+            </div>
+          </div>
+          <div className="flex flex-col gap-1 px-3 py-2.5">
+            {reasons.length === 0 ? (
+              <p className="m-0 text-xs leading-relaxed text-muted-foreground">{t('pqc.noReasons')}</p>
+            ) : (
+              <>
+                <p className="m-0 text-xs font-semibold">{t('pqc.why')}</p>
+                <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                  {reasons.map((code) => (
+                    <li key={code} data-slot="pqc-reason" data-code={code}
+                      className="flex min-w-0 items-start gap-1.5 text-xs leading-relaxed">
+                      <span aria-hidden="true" className="mt-1.5 size-1.5 shrink-0 rounded-full bg-current opacity-70" />
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{t(`pqc.reason.${code}`)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
           </div>
         </div>
-        <div className="flex flex-col gap-1 px-3 py-2.5">
-          {reasons.length === 0 ? (
-            <p className="m-0 text-xs leading-relaxed text-muted-foreground">{t('pqc.noReasons')}</p>
-          ) : (
-            <>
-              <p className="m-0 text-xs font-semibold">{t('pqc.why')}</p>
-              <ul className="m-0 flex list-none flex-col gap-1 p-0">
-                {reasons.map((code) => (
-                  <li key={code} data-slot="pqc-reason" data-code={code}
-                    className="flex min-w-0 items-start gap-1.5 text-xs leading-relaxed">
-                    <span aria-hidden="true" className="mt-1.5 size-1.5 shrink-0 rounded-full bg-current opacity-70" />
-                    <span className="min-w-0 [overflow-wrap:anywhere]">{t(`pqc.reason.${code}`)}</span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </div>
         {onOpenDetail && (
-          <div className="border-t px-3 py-2">
+          <div className="shrink-0 border-t px-3 py-2">
             <Button type="button" variant="outline" size="sm" className="max-md:h-10 pointer-coarse:h-10" data-slot="pqc-open"
               onClick={(e) => { stop(e); setOpen(false); onOpenDetail() }}>
               {t('pqc.openDetail')} <ChevronRight aria-hidden="true" />

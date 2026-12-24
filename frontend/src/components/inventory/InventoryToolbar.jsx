@@ -205,9 +205,10 @@ export default function InventoryToolbar({
               const label = chipText(chip)
               return (
                 // Dokunmatikte çip 40 px boy, kaldır (×) düğmesi 40 px hedef — fare görünümü (28 / 24 px) değişmez.
-                <Badge key={`${chip.key}:${chip.value}`} variant="secondary" data-slot="inv-chip" data-key={chip.key} className="h-7 max-w-full gap-0.5 pr-0.5 pl-2.5 font-normal text-foreground pointer-coarse:h-10">
-                  <span className="max-w-[16rem] min-w-0 truncate" title={label}>{label}</span>
-                  <Button type="button" variant="ghost" size="icon-xs" className="size-6 rounded-full text-muted-foreground hover:text-foreground pointer-coarse:size-10"
+                // Etiket KESİLMEZ, sarar (2026-12-24, mweb incelemesi) — çok satırda köşe `rounded-md` (yuvarlak köşe kırpmasın).
+                <Badge key={`${chip.key}:${chip.value}`} variant="secondary" data-slot="inv-chip" data-key={chip.key} className="h-auto min-h-7 max-w-full gap-0.5 overflow-visible rounded-md py-0.5 pr-0.5 pl-2.5 font-normal whitespace-normal text-foreground pointer-coarse:min-h-10 pointer-coarse:py-0">
+                  <span data-slot="filter-chip-label" className="min-w-0 text-left [overflow-wrap:anywhere]">{label}</span>
+                  <Button type="button" variant="ghost" size="icon-xs" className="size-6 shrink-0 rounded-full text-muted-foreground hover:text-foreground pointer-coarse:size-10"
                     onClick={() => onFilters(removeFilterChip(filters, chip))} aria-label={t('inv.chipRemove', label)}>
                     <X aria-hidden="true" className="size-3" />
                   </Button>

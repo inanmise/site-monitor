@@ -162,9 +162,10 @@ export default function NavUser({
   /** Telefon sayfasından eylem: önce sayfa kapanır, sonra eylem (gezinme çekmeceyi Nav'da kapatır). */
   const pick = (fn) => () => { setSheetOpen(false); fn?.() }
 
+  // Ad ve takım adı KESİLMEZ, sarar (2026-12-24, mweb incelemesi: dokunmatikte `title` açılmaz, uzun AD adı kayboluyordu).
   const teamLine = multiTeam
-    ? <span className="flex min-w-0 items-center gap-1 truncate text-xs text-muted-foreground" title={myTeams.map((tm) => tm.name).join(', ')}><Users className="size-3 shrink-0" aria-hidden="true" /> {t('nav.teamsCount', myTeams.length)}</span>
-    : teamName ? <span className="truncate text-xs text-muted-foreground">{teamName}</span> : null
+    ? <span data-slot="user-menu-team-line" className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground [overflow-wrap:anywhere]" title={myTeams.map((tm) => tm.name).join(', ')}><Users className="size-3 shrink-0" aria-hidden="true" /> {t('nav.teamsCount', myTeams.length)}</span>
+    : teamName ? <span data-slot="user-menu-team-line" className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{teamName}</span> : null
 
   // ── Başlık kartı (iki yüzey de aynı) ──
   const header = (
@@ -173,14 +174,14 @@ export default function NavUser({
       <div className="flex items-center gap-3">
         <UserAvatar username={username} profile={profile} className="size-11 text-sm" />
         <div className="grid min-w-0 flex-1 leading-tight">
-          <span className="truncate text-[15px] font-semibold text-foreground">{fullName}</span>
-          {secondary && <span className="truncate text-xs text-muted-foreground">{secondary}</span>}
+          <span data-slot="user-menu-name" className="min-w-0 text-[15px] font-semibold text-foreground [overflow-wrap:anywhere]">{fullName}</span>
+          {secondary && <span className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{secondary}</span>}
         </div>
       </div>
       {(role || teamName) && (
         <div className="flex flex-wrap items-center gap-1.5">
           {role && <SystemRoleBadge role={systemRole} className="h-5 px-1.5 text-[10px]">{role}</SystemRoleBadge>}
-          {teamName && <TeamBadge teamId={primaryTeam?.id} teamName={teamName} size={12} />}
+          {teamName && <TeamBadge teamId={primaryTeam?.id} teamName={teamName} size={12} wrap className="max-w-full" />}
         </div>
       )}
       {prevLogin && (
@@ -201,11 +202,13 @@ export default function NavUser({
       className={cn('rounded-lg border border-sidebar-border/80 bg-background/60 hover:bg-sidebar-accent',
         'dark:bg-sidebar-accent/40 dark:hover:bg-sidebar-accent',
         'data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground',
-        'group-data-[collapsible=icon]:border-0 group-data-[collapsible=icon]:bg-transparent')}>
+        'group-data-[collapsible=icon]:border-0 group-data-[collapsible=icon]:bg-transparent',
+        // Ad sarınca kart uzar (sabit 48 px değil); simge kipinde 32 px kare kalır
+        'h-auto min-h-12 group-data-[collapsible=icon]:min-h-0')}>
       <UserAvatar username={username} profile={profile} className="size-8 text-xs" />
       <span className="grid min-w-0 flex-1 text-left leading-tight">
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-sm font-medium text-sidebar-accent-foreground">{fullName}</span>
+        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <span data-slot="user-menu-trigger-name" className="min-w-0 text-sm font-medium text-sidebar-accent-foreground [overflow-wrap:anywhere]">{fullName}</span>
           {role && <SystemRoleBadge role={systemRole} className="h-4 shrink-0 px-1.5 text-[10px]">{role}</SystemRoleBadge>}
         </span>
         {teamLine}

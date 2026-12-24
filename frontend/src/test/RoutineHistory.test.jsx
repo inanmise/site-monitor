@@ -36,7 +36,7 @@ import HistoryView, {
   MAX_RANGE_DAYS, presetOf, resolveRange, summarizeDays, validateRange,
 } from '../components/oncallroutine/HistoryView.jsx'
 import RoutineHeatmap, {
-  buildYearGrid, cellSizeFor, isFutureDay, monthLabelCols, normalizeStatus, statusSwatch,
+  buildYearGrid, cellSizeFor, heatmapMode, isFutureDay, monthLabelCols, normalizeStatus, statusSwatch,
 } from '../components/oncallroutine/RoutineHeatmap.jsx'
 import { TR } from '../i18n/tr.js'
 
@@ -242,6 +242,41 @@ describe('Geçmiş görünümü', () => {
     expect(onOpenDay).toHaveBeenLastCalledWith('2026-11-06')
     // Açıklama ay görünümünde de var
     expect(document.querySelector('[data-slot="or-heat-legend"]')).toBeTruthy()
+  })
+
+  // 2026-12-24 mweb: dokunmatik cihazda yıl ızgarasının 10 px hücreleri dokunulamaz — genişlik ne olursa olsun
+  // ay görünümü (≥ 40 px gün hedefleri). Fare + geniş kap ızgarada kalır.
+  it('heatmapMode: dokunmatikte her genişlikte ay; farede ölçülemeyen ya da geniş kap ızgara, dar kap ay', () => {
+    expect(heatmapMode(0, false)).toBe('grid')
+    expect(heatmapMode(1200, false)).toBe('grid')
+    expect(heatmapMode(400, false)).toBe('month')
+    expect(heatmapMode(0, true)).toBe('month')
+    expect(heatmapMode(1200, true)).toBe('month')
+    expect(heatmapMode(400, true)).toBe('month')
+  })
+
+  it('dokunmatik işaretçide geniş kapta da ay görünümü çizilir (yıl ızgarası yok)', async () => {
+    widthBox.w = 1200
+    const original = window.matchMedia
+    // setup.js matchMedia'yı yazılabilir (configurable değil) tanımlar → düz atama
+    window.matchMedia = (query) => ({
+      matches: query === '(pointer: coarse)',
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })
+    try {
+      render(<Harness />)
+      await waitFor(() => expect(heatmap()?.getAttribute('data-mode')).toBe('month'))
+      expect(document.querySelector('[data-slot="month-calendar"]')).toBeTruthy()
+      expect(document.querySelector('[data-slot="or-heat-cell"]')).toBeNull()
+    } finally {
+      window.matchMedia = original
+    }
   })
 
   it('okunamayan geçmiş → tehlike bloğu (asla "kayıt yok") + Tekrar dene yeniden okur', async () => {

@@ -267,7 +267,7 @@ export default function CertificatesTable({ onRowClick, refreshKey, onCheckNow, 
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button type="button" variant="ghost" size="sm" title={t('tbl.filterTitle')} data-active={filters.status ? 'true' : undefined}
-                  className={cn('-ml-2 h-7 gap-1 px-2 font-medium text-muted-foreground', filters.status && 'text-primary hover:text-primary')}>
+                  className={cn('-ml-2 h-7 gap-1 px-2 font-medium text-muted-foreground pointer-coarse:h-10', filters.status && 'text-primary hover:text-primary')}>
                   {t('tbl.colStatus')}
                   {filters.status && <span className="font-semibold"> · {activeStatusLabel}</span>}
                   <ChevronDown aria-hidden="true" className="size-3 opacity-70" />
@@ -300,7 +300,7 @@ export default function CertificatesTable({ onRowClick, refreshKey, onCheckNow, 
     return (
       <TableHead key={key} data-col={key} className={headCls} aria-sort={on ? (sortDir === 'desc' ? 'descending' : 'ascending') : 'none'}>
         <Button type="button" variant="ghost" size="sm" onClick={() => headerSort(c.sort)}
-          className="-ml-2 h-7 gap-1 px-2 font-medium whitespace-nowrap text-muted-foreground hover:text-foreground">
+          className="-ml-2 h-7 gap-1 px-2 font-medium whitespace-nowrap text-muted-foreground hover:text-foreground pointer-coarse:h-10">
           {t(c.labelKey)} {on ? (sortDir === 'desc' ? <ArrowDown aria-hidden="true" className="size-3" /> : <ArrowUp aria-hidden="true" className="size-3" />) : null}
         </Button>
       </TableHead>

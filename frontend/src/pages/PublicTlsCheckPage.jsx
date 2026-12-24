@@ -93,18 +93,28 @@ export default function PublicTlsCheckPage() {
 
   return (
     <div data-slot="public-check-page" className="relative isolate flex min-h-dvh flex-col overflow-x-hidden bg-background text-foreground">
-      <header className="flex items-center justify-between gap-3 px-4 py-3 sm:px-8 sm:py-5">
-        <a href="/" className="inline-flex min-h-10 min-w-0 items-center gap-2 rounded-md font-semibold tracking-tight outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+      {/* Başlık (2026-12-24, mweb incelemesi): 360 px'te iki büyük düğme + ad satırı taşıyor, kök `overflow-x-hidden`
+          "Giriş" düğmesini kesiyordu. Satır sarar; uygulama adı kesilmez (sarar); telefonda dil düğmesi yalnız simge
+          (erişilebilir adı sr-only metin), giriş düğmesi kısa etiket. */}
+      <header data-slot="pcheck-header" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 sm:px-8 sm:py-5">
+        <a href="/" data-slot="pcheck-brand" className="inline-flex min-h-10 min-w-0 items-center gap-2 rounded-md font-semibold tracking-tight outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
           <BrandLogo status="ok" size={32} />
-          <span className="truncate">{appName}</span>
+          <span data-slot="pcheck-app-name" className="min-w-0 text-left [overflow-wrap:anywhere]">{appName}</span>
         </a>
-        <div className="flex items-center gap-1">
-          <Button type="button" variant="ghost" size="lg" onClick={toggle} disabled={!!pending} data-slot="pcheck-lang">
+        <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
+          <Button type="button" variant="ghost" size="lg" onClick={toggle} disabled={!!pending} data-slot="pcheck-lang"
+            className="max-sm:w-10 max-sm:px-0 max-sm:has-[>svg]:px-0">
             {pending ? <Spinner size={16} inline label={t('nav.langLoading')} /> : <Globe aria-hidden="true" />}
-            {lang === 'tr' ? 'English' : 'Türkçe'}
+            <span className="max-sm:sr-only">{lang === 'tr' ? 'English' : 'Türkçe'}</span>
           </Button>
-          <Button asChild variant="outline" size="lg">
-            <a href="/" data-slot="pcheck-login"><LogIn aria-hidden="true" />{t('pcheck.login', appName)}</a>
+          {/* Uzun uygulama adında geniş etiket de sarar (sabit 40 px değil, en az 40 px) — 640–760 px arasında taşmaz */}
+          <Button asChild variant="outline" size="lg" className="h-auto min-h-10 max-w-full py-1.5 whitespace-normal max-sm:has-[>svg]:px-3">
+            <a href="/" data-slot="pcheck-login">
+              <LogIn aria-hidden="true" />
+              {/* Erişilebilir ad görünen etiketten gelir (görünmeyen span display:none — ad ile etiket eşleşir) */}
+              <span className="min-w-0 text-left [overflow-wrap:anywhere] max-sm:hidden">{t('pcheck.login', appName)}</span>
+              <span className="sm:hidden">{t('pcheck.loginShort')}</span>
+            </a>
           </Button>
         </div>
       </header>
