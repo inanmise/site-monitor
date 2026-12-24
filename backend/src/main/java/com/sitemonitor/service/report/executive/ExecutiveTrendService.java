@@ -44,8 +44,14 @@ public class ExecutiveTrendService {
         this.summaryService = summaryService;
     }
 
-    /** Ay satırı: değerler (metrik → sayı ya da null) + kaynak ({@code snapshot} | {@code live} | {@code none}). */
-    public record Row(String month, String source, Map<String, Number> values) { }
+    /**
+     * Ay satırı: değerler (metrik → sayı ya da null) + kaynak ({@code snapshot} | {@code live} | {@code none}).
+     * {@code alarmsPurged}: canlı hesaplanan ayın alarm kayıtları saklama süresiyle silinmiş — alarm / MTTA / MTTR null
+     * (asla "0 alarm"), eğilim bunu notla söyler (2026-12-24).
+     */
+    public record Row(String month, String source, Map<String, Number> values, boolean alarmsPurged) {
+        public Row(String month, String source, Map<String, Number> values) { this(month, source, values, false); }
+    }
 
     /**
      * Eğilim: {@code end} dahil geriye {@value #MONTHS} TAMAMLANMIŞ ay (bu ay ya da gelecek → son tamamlanan ay), eskiden
@@ -61,21 +67,38 @@ public class ExecutiveTrendService {
     }
 
     private Map<String, Object> cached(ExecutiveSummaryService svc, Long teamId, YearMonth e) {
+        return cached(svc, teamId, e, null);
+    }
+
+    private Map<String, Object> cached(ExecutiveSummaryService svc, Long teamId, YearMonth e, Map<String, Object> shared) {
         String key = (teamId == null ? "org" : "team:" + teamId) + "|" + e;
-        return memo.get(key, MEMO_TTL_MS, false, () -> build(svc, teamId, e));
+        return memo.get(key, MEMO_TTL_MS, false, () -> build(svc, teamId, e, shared));
     }
 
     /** Yalnız ay satırları (eğilim bölümü): {@code end} dahil geriye {@value #MONTHS} ay, verilen ay olduğu gibi. */
     public List<Row> rows(Long teamId, YearMonth end) {
+        return rows(teamId, end, null);
+    }
+
+    /**
+     * {@link #rows(Long, YearMonth)} — koşunun paylaşılan belleğiyle (2026-12-24): yönetici özeti koşusu (kurum + N takım)
+     * eğilimi bölüm bağlamının haritasıyla kurar; kurum geneli ham veri (envanter, ayların alarm / saatlik satırları)
+     * koşu başına BİR kez okunur, takım başına yeniden değil. null → bu kuruluşa özel harita.
+     */
+    public List<Row> rows(Long teamId, YearMonth end, Map<String, Object> shared) {
         ExecutiveSummaryService svc = summaryService.getObject();
-        Object r = cached(svc, teamId, end).get("rows_internal");
+        Object r = cached(svc, teamId, end, shared).get("rows_internal");
         @SuppressWarnings("unchecked") List<Row> rows = r instanceof List<?> l ? (List<Row>) l : List.of();
         return rows;
     }
 
     Map<String, Object> build(ExecutiveSummaryService svc, Long teamId, YearMonth end) {
+        return build(svc, teamId, end, null);
+    }
+
+    Map<String, Object> build(ExecutiveSummaryService svc, Long teamId, YearMonth end, Map<String, Object> runShared) {
         List<Row> rows = new ArrayList<>();
-        Map<String, Object> shared = svc.newRunShared();
+        Map<String, Object> shared = runShared == null ? svc.newRunShared() : runShared;
         for (int i = MONTHS - 1; i >= 0; i--) {
             YearMonth m = end.minusMonths(i);
             rows.add(row(svc, teamId, m, shared));
@@ -93,6 +116,7 @@ public class ExecutiveTrendService {
             w.put("month", r.month());
             w.put("source", r.source());
             for (String k : METRICS) w.put(k, r.values().get(k));
+            if (r.alarmsPurged()) w.put("alarms_purged", true);
             wire.add(w);
         }
         out.put("months", wire);
@@ -116,16 +140,18 @@ public class ExecutiveTrendService {
                     snap.section(DataQualitySection.KEY));
             return new Row(m.toString(), "snapshot", v);
         }
+        boolean purged = false;
         try {
             Map<String, SectionResult> live = svc.computeOnly(m, teamId,
                     Set.of(AvailabilitySection.KEY, AlarmNoiseSection.KEY), shared);
             fill(v, live.get(AvailabilitySection.KEY), live.get(AlarmNoiseSection.KEY), null, null, null);
+            purged = AlarmNoiseSection.isPurged(live.get(AlarmNoiseSection.KEY));
         } catch (RuntimeException e) {
             log.warn("Yönetici özeti eğilimi: {} canlı hesaplanamadı: {}", m, e.toString());
         }
         boolean any = false;
         for (Number n : v.values()) if (n != null) { any = true; break; }
-        return new Row(m.toString(), any ? "live" : "none", v);
+        return new Row(m.toString(), any ? "live" : "none", v, purged);
     }
 
     static void fill(Map<String, Number> v, SectionResult avail, SectionResult noise, SectionResult renew,

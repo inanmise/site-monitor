@@ -60,6 +60,11 @@ public class PqcBulkScanService {
     public static final int LIST_LIMIT = 20;
     static final int PRUNE_BATCH = 200;
     static final String RATE_SCOPE = "pqc-bulk-scan";
+    /**
+     * Her deyimin sorgu zaman aşımı (sn, 2026-12-24 prod kapısı): koordinatörün nabız / sonuç / bitiş yazımları ve okuma
+     * uçları bir kilit beklemesinde havuzun soket süresince asılı kalmasın. Ayrı şablon, aynı veri kaynağı (işlemlere katılır).
+     */
+    static final int QUERY_TIMEOUT_SECONDS = 15;
 
     public static final String RUNNING = "RUNNING";
     public static final String DONE = "DONE";
@@ -96,8 +101,13 @@ public class PqcBulkScanService {
     boolean enabled = true;
 
     public PqcBulkScanService(JdbcTemplate jdbc, PqcHostProbe probe) {
-        this.jdbc = jdbc;
+        this.jdbc = com.sitemonitor.service.evalstate.EvalStateSql.withQueryTimeout(jdbc, QUERY_TIMEOUT_SECONDS);
         this.probe = probe;
+    }
+
+    /** Test dikişi: deyimlerin sorgu zaman aşımı (sn); paylaşılan şablonda -1. */
+    int queryTimeoutSeconds() {
+        return jdbc.getQueryTimeout();
     }
 
     /**

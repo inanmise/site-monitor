@@ -345,6 +345,13 @@ public class OnCallRoutineNotifier {
 
     void handleCompletion(DayRow d, Instant now) {
         int seq = d.completionSeq();
+        // Gün artık tamamlanmış değil (prod kapısı 2026-12-24): bildirim gitmeden yeniden açıldı ya da açıldıktan sonra
+        // gün sonunda INCOMPLETE kapandı — bu tamamlama eskidi, gönderilmez; işaret ilerler (yeniden tamamlanırsa
+        // completion_seq artar ve yeni bildirim ayrı gider). Yeniden deneme yolu da aynı kuralı okur.
+        if (!OnCallRoutineCodes.completed(d.status())) {
+            store.markNotified(d.id(), seq);
+            return;
+        }
         String ref = d.day() + "#" + seq;
         Long teamId = d.teamId();
         NoticeRow existing = store.notice(teamId, OnCallRoutineCodes.NOTICE_COMPLETE, ref);

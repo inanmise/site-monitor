@@ -581,8 +581,11 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
                 if (prior.getTeamId() != null) rowTeam = prior.getTeamId();
                 PushI18n.ForwardOwner owner = PushI18n.forwardOwnerOf(prior.getMessage());
                 message = messages.computeIfAbsent("fwd|" + lang + "|" + (owner == null ? "" : owner.plural() + "|" + owner.label()),
-                        k -> PushText.truncate(PushText.pushSafe(PushI18n.forwardPrefixFor(owner, lang)
-                                + phaseMessage(event, trigger, ctx, lang)), maxMessageChars()));
+                        k -> {
+                            String prefix = PushI18n.forwardPrefixFor(owner, lang);
+                            return PushText.truncate(PushText.pushSafe(prefix
+                                    + phaseMessage(event, trigger, ctx, lang, prefixReserve(prefix))), maxMessageChars());
+                        });
                 rowBatch = batchId + "-f" + rowTeam;
             } else {
                 message = messages.computeIfAbsent(lang, l -> buildMessage(event, trigger, ctx, l));
@@ -2597,7 +2600,8 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
                     : new BaseStatus(overCap(capBypass(level), since)).skip(r.username(), r.skipReason()).of(r.username());
             String lang = r.lang();
             String prefix = "en".equals(lang) ? "On call: " : "Nöbetçisiniz: ";
-            String message = PushText.truncate(PushText.pushSafe(prefix + phaseMessage(event, trigger, contextOf(event), lang)), maxMessageChars());
+            String message = PushText.truncate(PushText.pushSafe(prefix
+                    + phaseMessage(event, trigger, contextOf(event), lang, prefixReserve(prefix))), maxMessageChars());
             UserPushDelivery d = row(event, trigger, dedupeKey, teamId, family, r.username(), r.displayName(),
                     message, status, ISO.format(Instant.now()), lang);
             d.setSamePersonUsername(chosen);
@@ -2895,8 +2899,11 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
                 String status = chosen != null ? STATUS_SKIPPED_SAME_PERSON : base.of(r.username());
                 String lang = r.lang();
                 String message = messages.computeIfAbsent(t.recipientTeamId() + "|" + lang,
-                        k -> PushText.truncate(PushText.pushSafe(PushI18n.forwardPrefix(t.ownerTeamNames(), lang)
-                                + phaseMessage(event, trigger, ctx, lang)), maxMessageChars()));
+                        k -> {
+                            String prefix = PushI18n.forwardPrefix(t.ownerTeamNames(), lang);
+                            return PushText.truncate(PushText.pushSafe(prefix
+                                    + phaseMessage(event, trigger, ctx, lang, prefixReserve(prefix))), maxMessageChars());
+                        });
                 UserPushDelivery d = row(event, trigger, key, t.recipientTeamId(), family, r.username(), r.displayName(),
                         message, status, now, lang);
                 d.setSamePersonUsername(chosen);
@@ -3446,30 +3453,53 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
      * geldiği görünsün. Sahip, nöbetçi ve iletim push'ları AYNI metni alır (inceleme 2026-11-19: yalnız sahip push'u taşıyordu).
      */
     String phaseMessage(AlertEvent event, String trigger, Map<String, Object> ctx, String lang) {
+        return phaseMessage(event, trigger, ctx, lang, 0);
+    }
+
+    /**
+     * Önekli yollar (iletim, nöbetçi) için: {@code reserve} = metnin ÖNÜNE eklenecek önekin uzunluğu — arıza sınıfı soneki
+     * önekle birlikte tavana sığacak şekilde yer ayrılır (2026-12-24; önek sonradan eklenip kırpılınca sonek kesiliyordu).
+     */
+    String phaseMessage(AlertEvent event, String trigger, Map<String, Object> ctx, String lang, int reserve) {
         String raw = rawMessage(event, trigger, ctx, lang);
         String msg = "ACK_EXPIRED".equals(trigger) ? PushI18n.ackExpiredPrefix(lang) + raw : raw;
-        return withFailureClassSuffix(msg, event, trigger, ctx, lang);
+        return withFailureClassSuffix(msg, event, trigger, ctx, lang, reserve);
     }
 
     /**
      * Arıza sınıfı (İ1 madde 6, 2026-12-03): ayar açık + açılış / tırmanma / yeniden uyarı / elle gönderim + bilinen
      * {@code failure_reason} → metnin SONUNA kısa etiket (" · TLS — güven zinciri"). Etiketin sığması için gövde önce
-     * tavana göre kısaltılır (önekli yollar — eskalasyon, iletim — kendi kırpmalarında sonu yine kesebilir). Bağlantı yok,
+     * tavana göre kısaltılır (önekli yollar — iletim, nöbetçi — önek uzunluğunu {@code reserve} ile ayırır). Bağlantı yok,
      * serbest metin yok (katalog etiketi + doldurulmuş sayı). Ayar kapalı / kod yok → {@code msg} AYNEN döner.
      */
     String withFailureClassSuffix(String msg, AlertEvent event, String trigger, Map<String, Object> ctx, String lang) {
+        return withFailureClassSuffix(msg, event, trigger, ctx, lang, 0);
+    }
+
+    String withFailureClassSuffix(String msg, AlertEvent event, String trigger, Map<String, Object> ctx, String lang,
+                                  int reserve) {
         if (msg == null || event == null || ctx == null || "RESOLVE".equals(trigger) || TRIGGER_ACK.equals(trigger)) return msg;
         if (!EscalationService.failureClassType(event.getAlertType()) || !failureClassOn()) return msg;
         com.sitemonitor.service.failure.FailureClassText.Text t =
                 com.sitemonitor.service.failure.FailureClassText.fromContext(ctx, lang);
         if (t == null || t.label() == null || t.label().isBlank()) return msg;
         String suffix = PushText.pushSafe(" · " + t.label());
-        int max = maxMessageChars();
+        int max = maxMessageChars() - Math.max(0, reserve);   // önekin yeri ayrılır
         String body = PushText.pushSafe(msg);
         if (body == null) return msg;
         if (suffix.length() + 20 > max) return msg;   // etiket gövdeye yer bırakmıyor — eklenmez
         if (body.length() + 1 + suffix.length() > max) body = PushText.truncate(body, max - suffix.length() - 1);
-        return body + " " + suffix;
+        return body + " " + suffix;   // pushSafe soneki kırptı ("· etiket") → tek boşluk: "gövde · etiket"
+    }
+
+    /**
+     * Önekin son metindeki uzunluğu: {@code pushSafe} sondaki boşluğu kırpar ve bazı karakterleri çevirir; önek gövdeyle
+     * birleşince sondaki boşluk KALIR — "x" eki bunu ölçer. Arıza sınıfı soneki için ayrılacak yer (2026-12-24).
+     */
+    static int prefixReserve(String prefix) {
+        if (prefix == null || prefix.isEmpty()) return 0;
+        String safe = PushText.pushSafe(prefix + "x");
+        return safe == null ? 0 : Math.max(0, safe.length() - 1);
     }
 
     private boolean failureClassOn() {

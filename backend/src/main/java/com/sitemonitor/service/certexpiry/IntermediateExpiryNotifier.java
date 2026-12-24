@@ -147,6 +147,16 @@ public class IntermediateExpiryNotifier {
     static final String SQL_RETRY_CLOSE =
             "UPDATE cert_intermediate_notices SET state = ?, detail = ?, finished_at = ? "
             + "WHERE domain = ? AND serial_key = ? AND state = 'RETRY' AND claimed_at = ?";
+    /**
+     * Gönderime geçmeden beklenmeyen hata (2026-12-24): yeniden denemeye sahiplenilen satır önceki deneme sayısı ve
+     * zamanıyla RETRY'a geri döner (bir sonraki tur yeniden dener; SENDING'de kalıp bir saat sonra UNKNOWN olmaz).
+     */
+    static final String SQL_RELEASE_RETRY =
+            "UPDATE cert_intermediate_notices SET state = 'RETRY', attempts = ?, claimed_at = ? "
+            + "WHERE domain = ? AND serial_key = ? AND state = 'SENDING' AND claimed_at = ?";
+    /** Aynı durumda bu turda yeni sahiplenilen satır silinir — sonraki tur sıfırdan sahiplenir. */
+    static final String SQL_RELEASE_NEW =
+            "DELETE FROM cert_intermediate_notices WHERE domain = ? AND serial_key = ? AND state = 'SENDING' AND claimed_at = ?";
 
     private static final DateTimeFormatter ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -263,16 +273,24 @@ public class IntermediateExpiryNotifier {
         Map<Candidate, Map<Long, Delivery>> previous = new HashMap<>();
         Map<Long, String> teamNames = new HashMap<>();
 
-        int retried = claimRetries(now, claimedAt, targets, previous, teamNames);
-
+        // Adaylar sahiplenmeden ÖNCE okunur (2026-12-24): okuma hatasında hiçbir satır SENDING'e alınmamış olur.
         List<Candidate> candidates = candidates(threshold, now);
         List<Candidate> teamless = new ArrayList<>();
-        int claimed = 0, already = 0;
-        for (Candidate c : candidates) {
-            if (!claim(c, threshold, claimedAt)) { already++; continue; }
-            claimed++;
-            Set<Long> owners = owners(c);
-            if (owners.isEmpty()) teamless.add(c); else targets.put(c, owners);
+        List<Claimed> undo = new ArrayList<>();
+        int retried, claimed = 0, already = 0;
+        try {
+            retried = claimRetries(now, claimedAt, targets, previous, teamNames, undo);
+            for (Candidate c : candidates) {
+                if (!claim(c, threshold, claimedAt)) { already++; continue; }
+                undo.add(new Claimed(c.domain(), c.serialKey(), 0, null));
+                claimed++;
+                Set<Long> owners = owners(c);
+                if (owners.isEmpty()) teamless.add(c); else targets.put(c, owners);
+            }
+        } catch (RuntimeException e) {
+            // Gönderime geçilmedi: sahiplenilen satırlar geri bırakılır (yeniden deneme → RETRY, yeni → silinir).
+            releaseClaims(undo, claimedAt);
+            throw e;
         }
         if (targets.isEmpty() && teamless.isEmpty()) return new Result(0, already, 0, stale, false, retried, 0);
 
@@ -398,6 +416,30 @@ public class IntermediateExpiryNotifier {
      */
     int claimRetries(Instant now, String claimedAt, Map<Candidate, Set<Long>> targets,
                      Map<Candidate, Map<Long, Delivery>> previous, Map<Long, String> teamNames) {
+        return claimRetries(now, claimedAt, targets, previous, teamNames, null);
+    }
+
+    /** Bu turda sahiplenilen satır: {@code prevClaimedAt} null = yeni sahiplenme; değilse yeniden denemenin önceki hâli. */
+    record Claimed(String domain, String serial, int prevAttempts, String prevClaimedAt) { }
+
+    /** Gönderime geçmeden hata: her satır kendi koşullu sorgusuyla geri bırakılır; biri yazılamazsa diğerleri yine denenir. */
+    private void releaseClaims(List<Claimed> undo, String claimedAt) {
+        for (Claimed c : undo) {
+            try {
+                if (c.prevClaimedAt() == null) {
+                    jdbc.update(SQL_RELEASE_NEW, c.domain(), c.serial(), claimedAt);
+                } else {
+                    jdbc.update(SQL_RELEASE_RETRY, c.prevAttempts(), c.prevClaimedAt(), c.domain(), c.serial(), claimedAt);
+                }
+            } catch (RuntimeException e) {
+                // Geri bırakılamadı: satır SENDING kalır → bir saat sonra UNKNOWN + iz (yeniden gönderilmez)
+                log.warn("Ara sertifika bildirimi sahiplenmesi geri bırakılamadı ({} / {}): {}", c.domain(), c.serial(), e.toString());
+            }
+        }
+    }
+
+    int claimRetries(Instant now, String claimedAt, Map<Candidate, Set<Long>> targets,
+                     Map<Candidate, Map<Long, Delivery>> previous, Map<Long, String> teamNames, List<Claimed> undo) {
         List<Map<String, Object>> rows;
         try {
             rows = jdbc.queryForList(SQL_RETRY_DUE, ISO.format(now.minusMillis(RETRY_GAP_MS)));
@@ -445,6 +487,7 @@ public class IntermediateExpiryNotifier {
             int claimed = jdbc.update(SQL_RETRY_CLAIM, attempts + 1, claimedAt, clip(SchedulerService.instanceId(), 100),
                     domain, serial, seenAt);
             if (claimed != 1) continue;   // başka pod aldı / durum değişti
+            if (undo != null) undo.add(new Claimed(domain, serial, attempts, seenAt));
             Long team = r.get("team_id") instanceof Number t ? t.longValue() : null;
             Long ug = r.get("ug_team_id") instanceof Number u ? u.longValue() : null;
             String subject = r.get("intermediate_subject") == null ? null : String.valueOf(r.get("intermediate_subject"));

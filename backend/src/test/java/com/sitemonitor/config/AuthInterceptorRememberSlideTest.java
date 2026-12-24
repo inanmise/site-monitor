@@ -153,6 +153,31 @@ class AuthInterceptorRememberSlideTest {
     }
 
     @Test
+    @DisplayName("prod kapısı 2026-12-24: çerezle geri dönüşte istekteki kimliksiz oturumun kimliği değişir — eski (yerleştirilmiş) kimlik kimlik doğrulanmış oturuma dönüşmez")
+    void restoreChangesExistingAnonymousSessionId() throws Exception {
+        MockHttpSession planted = new MockHttpSession();
+        String plantedId = planted.getId();
+        MockHttpServletRequest req = new MockHttpServletRequest();
+        req.setRequestURI("/api/certificates");
+        req.setSession(planted);
+        req.setCookies(new Cookie(RememberMeService.COOKIE_NAME, "tok"));
+        AppUser u = new AppUser();
+        u.setUsername("alice");
+        u.setActive(true);
+        when(rememberMeService.validate(eq("tok"), any())).thenReturn(Optional.of("alice"));
+        when(userService.findByUsername("alice")).thenReturn(Optional.of(u));
+        when(userService.checkLockout("alice")).thenReturn(new UserService.LockoutStatus(false, 0));
+        when(rememberMeService.slide("tok", "alice")).thenReturn(OptionalLong.empty());
+
+        assertThat(interceptor.preHandle(req, new MockHttpServletResponse(), new Object())).isTrue();
+
+        String authId = req.getSession(false).getId();
+        assertThat(authId).isNotEqualTo(plantedId);
+        verify(userService).recordSuccessfulLogin(eq("alice"), eq(authId), any(), eq(UserService.LoginMethod.REMEMBER_ME));
+        verify(userService, never()).recordSuccessfulLogin(any(), eq(plantedId), any(), any());
+    }
+
+    @Test
     @DisplayName("pasif hesabın çerezi: uzatılmaz, belirteçler silinir")
     void inactiveCookieNeverSlides() throws Exception {
         MockHttpServletRequest req = new MockHttpServletRequest();

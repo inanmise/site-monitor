@@ -11,6 +11,9 @@ public interface OnCallReminderPrefRepository extends JpaRepository<OnCallRemind
     /** Zamanlanmış turun ucuz kapısı: kimse açmadıysa kilit / hesap yok. */
     boolean existsByEnabledTrue();
 
-    /** Açık tercihler (sınırlı sayfa — tur başına tavan). */
-    List<OnCallReminderPref> findByEnabledTrueOrderByUserIdAsc(Pageable page);
+    /**
+     * Açık tercihler, verilen kullanıcı kimliğinden SONRAKİLER (anahtar kümesi sayfası). Tur başına tavanı aşan kayıtlar
+     * pod başına imleçle sonraki turlarda okunur — 1000'den fazla tercihte sondakiler de okunur.
+     */
+    List<OnCallReminderPref> findByEnabledTrueAndUserIdGreaterThanOrderByUserIdAsc(Long afterUserId, Pageable page);
 }

@@ -209,6 +209,23 @@ class AlertNoiseBacktestServiceTest {
     }
 
     @Test
+    @DisplayName("takımsız izleme: yalnız tüm izlemeyi gören oturuma çözülür, kapsamlı oturuma 404")
+    void teamlessMonitorFollowsSeesAllMonitoring() {
+        when(ownership.monitorsOn(any(), anyInt())).thenReturn(List.of(
+                new AlertKeyOwnershipService.KeyMonitor(URL, "http", 1L, "Takımsız", null, true)));
+        // Genel görüntüleyen / 7/24: takımsız izleme çözülür
+        AlertNoiseBacktestService.Target t = svc.resolve("http", URL, null, team -> false, true);
+        assertThat(t).isNotNull();
+        assertThat(t.id()).isEqualTo(1L);
+        assertThat(svc.resolve("http", URL, 1L, team -> false, true)).isNotNull();
+        // Kapsamlı oturum: takımsız izleme görülmez
+        assertThat(svc.resolve("http", URL, null, team -> true, false)).isNull();
+        assertThat(svc.resolve("http", URL, 1L, team -> true, false)).isNull();
+        // Eski 4'lü çağrı: takımsız izleme görülmez (bugünkü davranış)
+        assertThat(svc.resolve("http", URL, null, team -> true)).isNull();
+    }
+
+    @Test
     @DisplayName("ping: yavaşlık desteklenmez, ICMP ölçülemeyen satır dışarıda")
     void pingNoSlowAndMeasuredOnly() {
         jdbc.update("INSERT INTO ping_monitors VALUES (3, 0, 30)");

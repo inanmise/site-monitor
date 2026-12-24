@@ -399,6 +399,11 @@ public class ExecutiveSummaryDeliveryService {
         } catch (RuntimeException e) {
             log.warn("Yönetici özeti: gözden geçirme turu yarıda kaldı: {}", e.toString());
         }
+        try {
+            retryReviewed();   // gözden geçirilmiş ayların kurtarma / yeniden denemesi — telafi penceresinden bağımsız
+        } catch (RuntimeException e) {
+            log.warn("Yönetici özeti: gözden geçirilmiş aylar yeniden denenemedi: {}", e.toString());
+        }
         boolean orgOn = settings.enabled();
         boolean teamsOn = teamsAvailable() && teamService.anyEnabled();
         if (!orgOn && !teamsOn) return new Result("DISABLED", null, 0, 0, null);
@@ -907,6 +912,102 @@ public class ExecutiveSummaryDeliveryService {
         trace(slot, "—", row.getSubject(), null, "SKIPPED: " + why, TRIGGER);
     }
 
+    /**
+     * Gözden geçirilmiş (onaylanmış / kendiliğinden bırakılmış) ayların kurtarma ve yeniden denemesi (prod kapısı
+     * 2026-12-24). Bırakma çoğu kez telafi penceresinden ({@value #CATCH_UP_HOURS} sa) SONRA olur (bekleme
+     * {@value #REVIEW_AUTO_SEND_DAYS} gün); pencereye bağlı telafi bu satırları hiç görmediği için FAILED kalan ay bir daha
+     * denenmiyor, yarıda kalan SENDING hiç kapanmıyordu. Burada PENCEREDEN BAĞIMSIZ: yarıda kalan SENDING
+     * {@link #recoverStaleSending} kurallarıyla kapatılır (hiç dilim gitmediyse saklı özetle yeniden gönderilir, sonuç
+     * bilinmiyorsa yeniden gönderilmez), FAILED satır {@value #MAX_ATTEMPTS} denemeye kadar saklı özetle yeniden gönderilir
+     * (deneme aralığı {@link #MIN_RECLAIM_SPACING}). Kapsamı kapatılmış ay gönderilmez; bırakmadan bu yana
+     * {@value #CATCH_UP_HOURS} saatten eski satıra dokunulmaz (eski bir ay birden gönderilmesin). Dönen: işlenen satır.
+     */
+    int retryReviewed() {
+        Instant now = summaryService.now();
+        List<String> statuses = List.of(ExecutiveReportRow.SENDING, ExecutiveReportRow.FAILED);
+        List<String> states = List.of(REVIEW_APPROVED, REVIEW_AUTO);
+        int done = 0;
+        try {
+            if (settings.enabled()) {
+                for (ExecutiveSummaryReport row : reportRepo.findByStatusInAndReviewStateIn(statuses, states)) {
+                    if (retryReviewedRow(orgSlot, row, now)) done++;
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("Yönetici özeti: gözden geçirilmiş aylar yeniden denenemedi (kurum): {}", e.toString());
+        }
+        if (!teamsAvailable()) return done;
+        try {
+            List<ExecutiveSummaryTeamReport> rows = teamReportRepo.findByStatusInAndReviewStateIn(statuses, states);
+            if (rows.isEmpty()) return done;
+            Map<Long, String> names;
+            try {
+                names = summaryService.teamNames();
+            } catch (RuntimeException e) {
+                names = Map.of();
+            }
+            Set<Long> enabled = new java.util.HashSet<>(teamService.enabledTeamIds());
+            for (ExecutiveSummaryTeamReport row : rows) {
+                if (!enabled.contains(row.getTeamId())) continue;   // kapsam kapalı — gönderilmez
+                if (retryReviewedRow(teamSlot(row.getTeamId(), names.get(row.getTeamId())), row, now)) done++;
+            }
+        } catch (RuntimeException e) {
+            log.warn("Yönetici özeti: gözden geçirilmiş aylar yeniden denenemedi (takımlar): {}", e.toString());
+        }
+        return done;
+    }
+
+    /** Tek gözden geçirilmiş satır (sınıf belgesi {@link #retryReviewed}). İşlendiyse true. */
+    private boolean retryReviewedRow(Slot slot, ExecutiveReportRow row, Instant now) {
+        String state = row.getReviewState();
+        if (!REVIEW_APPROVED.equals(state) && !REVIEW_AUTO.equals(state)) return false;
+        if (!atWithin(row.getReviewedAt(), now, Duration.ofHours(CATCH_UP_HOURS))) return false;
+        YearMonth month;
+        try {
+            month = YearMonth.of(row.getReportYear(), row.getReportMonth());
+        } catch (RuntimeException e) {
+            return false;
+        }
+        String trigger = row.getTriggerKind() != null && row.getTriggerKind().startsWith("REVIEW_")
+                ? row.getTriggerKind() : "REVIEW_AUTO";
+        if (ExecutiveReportRow.SENDING.equals(row.getStatus())) {
+            if (!staleSending(row, now)) return false;   // hâlâ sürüyor
+            recoverStaleSending(slot, row, month, () -> resendReviewed(slot, row, month, trigger));
+            return true;
+        }
+        if (!ExecutiveReportRow.FAILED.equals(row.getStatus())) return false;
+        if (attempts(row) >= MAX_ATTEMPTS || claimedWithin(row, now, MIN_RECLAIM_SPACING)) return false;
+        resendReviewed(slot, row, month, trigger);
+        return true;
+    }
+
+    /** FAILED gözden geçirilmiş satırı koşullu yeniden talep eder (deneme + 1) ve saklı özetle gönderir. */
+    private Result resendReviewed(Slot slot, ExecutiveReportRow row, YearMonth month, String trigger) {
+        int prev = attempts(row);
+        if (prev >= MAX_ATTEMPTS) return new Result(ExecutiveReportRow.FAILED, month.toString(), 0, 0, "attempts");
+        String claimedAt = UTC_ISO.format(summaryService.now());
+        int n;
+        try {
+            if (row.getAttempts() == null) {
+                row.setAttempts(0);
+                slot.saveAndFlush(row);
+            }
+            n = slot.reclaim(row.getId(), ExecutiveReportRow.FAILED, prev, prev + 1, claimedAt, trigger, "system");
+        } catch (RuntimeException e) {
+            log.warn("Aylık yönetici özeti {} ({}): gözden geçirilmiş ay yeniden talep edilemedi: {}", month, slot.label(), e.toString());
+            return new Result(ExecutiveReportRow.FAILED, month.toString(), 0, 0, "claim");
+        }
+        if (n != 1) return new Result("NOT_CLAIMED", month.toString(), 0, 0, null);
+        row.setStatus(ExecutiveReportRow.SENDING);
+        row.setAttempts(prev + 1);
+        row.setClaimedAt(claimedAt);
+        row.setTriggerKind(trigger);
+        row.setActor("system");
+        log.info("Aylık yönetici özeti {} ({}): gözden geçirilmiş ay yeniden deneniyor ({}/{})", month, slot.label(), prev + 1,
+                MAX_ATTEMPTS);
+        return sendStoredSummary(slot, row, month, trigger);
+    }
+
     /** Gözden geçirilen ayı koşullu talep edip saklı özetle (+ güncel not) gönderir. */
     private Result sendReviewed(Slot slot, ExecutiveReportRow row, YearMonth month, String triggerKind, String actor,
                                 String state) {
@@ -929,6 +1030,14 @@ public class ExecutiveSummaryDeliveryService {
                         slot.label());
             } catch (RuntimeException ignored) { /* denetim gönderimi durdurmaz */ }
         }
+        return sendStoredSummary(slot, row, month, triggerKind);
+    }
+
+    /**
+     * Talep edilmiş (SENDING) gözden geçirilmiş ayı saklı özetle (+ güncel not) kapsamın GÜNCEL alıcılarına gönderir — onay /
+     * kendiliğinden bırakma ve yeniden deneme ({@link #retryReviewed}) ortak yolu.
+     */
+    private Result sendStoredSummary(Slot slot, ExecutiveReportRow row, YearMonth month, String triggerKind) {
         ExecutiveSummary summary = ExecutiveSummaryService.fromJson(row.getSummaryJson());
         if (summary == null) {
             try {
@@ -1127,7 +1236,11 @@ public class ExecutiveSummaryDeliveryService {
 
     /** Talep anı {@code window}'dan yeni mi (talep anı yoksa / okunamazsa hayır). */
     static boolean claimedWithin(ExecutiveReportRow row, Instant now, Duration window) {
-        String at = row.getClaimedAt();
+        return atWithin(row.getClaimedAt(), now, window);
+    }
+
+    /** UTC {@code yyyy-MM-ddTHH:mm:ss} anı {@code window}'dan yeni mi (yoksa / okunamazsa hayır). */
+    static boolean atWithin(String at, Instant now, Duration window) {
         if (at == null || at.isBlank()) return false;
         try {
             Instant claimed = java.time.LocalDateTime.parse(at.length() > 19 ? at.substring(0, 19) : at).toInstant(java.time.ZoneOffset.UTC);

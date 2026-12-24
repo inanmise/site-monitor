@@ -45,14 +45,15 @@ class PublicTlsCheckControllerTest {
     @ParameterizedTest
     @ValueSource(strings = {"127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",
             "0.0.0.0", "192.0.2.1", "198.18.0.1", "240.0.0.1", "224.0.0.1", "::1", "fe80::1", "fd00::1",
-            "::ffff:10.0.0.1", "64:ff9b::a00:1", "2002:a00:1::1", "2001:db8::1"})
+            "::ffff:10.0.0.1", "64:ff9b::a00:1", "2002:a00:1::1", "2001:db8::1",
+            "2001::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "2001:10::1", "2001:1f:ffff::1", "2001:20::1", "2001:2f::1"})
     @DisplayName("public olmayan adresler reddedilir")
     void nonPublic(String ip) throws Exception {
         assertThat(PublicTlsCheckController.nonPublicReason(InetAddress.getByName(ip))).isNotNull();
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"1.1.1.1", "142.250.0.1", "2606:4700::1111"})
+    @ValueSource(strings = {"1.1.1.1", "142.250.0.1", "2606:4700::1111", "2001:4860:4860::8888", "2001:30::1"})
     @DisplayName("public adresler geçer")
     void isPublic(String ip) throws Exception {
         assertThat(PublicTlsCheckController.nonPublicReason(InetAddress.getByName(ip))).isNull();
@@ -312,6 +313,110 @@ class PublicTlsCheckControllerTest {
         assertThat(c.inFlightIps()).isZero();
         c.leaveIp("203.0.113.1");
         assertThat(c.inFlightIps()).isZero();
+    }
+
+    @Test
+    @DisplayName("2026-12-24 prod kapısı: Teredo (2001::/32) ve ORCHID (2001:10::/28, 2001:20::/28) adresleri reddedilir")
+    void teredoAndOrchidRejected() throws Exception {
+        assertThat(PublicTlsCheckController.nonPublicReason(InetAddress.getByName("2001:0:4136:e378:8000:63bf:3fff:fdd2")))
+                .isEqualTo("teredo");
+        assertThat(PublicTlsCheckController.nonPublicReason(InetAddress.getByName("2001:10::1"))).isEqualTo("orchid");
+        assertThat(PublicTlsCheckController.nonPublicReason(InetAddress.getByName("2001:2f:ffff::1"))).isEqualTo("orchid");
+        // İç adres izni açıkken de reddedilir (iç aralık nedeni değil).
+        PublicTlsCheckController c = controller(mock(CertificateCheckerService.class), "2001::1");
+        ResponseEntity<Map<String, Object>> r = c.check("teredo.example", null, new MockHttpServletRequest());
+        assertThat(r.getStatusCode().value()).isEqualTo(403);
+        assertThat(r.getBody()).containsEntry("code", "NOT_PUBLIC");
+    }
+
+    @Test
+    @DisplayName("2026-12-24 prod kapısı: takılan DNS çözümlemesi süre sınırında kesilir; IP yuvası ve izin bırakılır")
+    void blockingResolverIsBoundedAndReleased() throws Exception {
+        CertificateCheckerService checker = mock(CertificateCheckerService.class);
+        java.util.concurrent.CountDownLatch hang = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        PublicTlsCheckController c = blockingController(checker, 8, hang, calls);
+        c.resolveTimeoutMs = 300;
+        try {
+            long t0 = System.nanoTime();
+            ResponseEntity<Map<String, Object>> r = c.check("slow.example", null, new MockHttpServletRequest());
+            long tookMs = (System.nanoTime() - t0) / 1_000_000L;
+            assertThat(r.getStatusCode().value()).isEqualTo(422);
+            assertThat(r.getBody()).containsEntry("code", "UNRESOLVABLE");
+            assertThat(tookMs).isLessThan(5_000L);
+            assertThat(calls.get()).isEqualTo(1);
+            assertThat(c.inFlightIps()).isZero();
+            assertThat(c.availablePermits()).isEqualTo(8);
+            verify(checker, never()).checkPinned(anyString(), anyInt(), any(), any(), anyInt());
+        } finally {
+            hang.countDown();
+        }
+    }
+
+    @Test
+    @DisplayName("2026-12-24 prod kapısı: kapılar çözümlemeden önce — yuvası dolu IP ve dolu izin DNS'e hiç ulaşmaz")
+    void gatesAreCheckedBeforeResolve() throws Exception {
+        CertificateCheckerService checker = mock(CertificateCheckerService.class);
+        java.util.concurrent.CountDownLatch hang = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+
+        // (a) IP başına yuva dolu → 429, resolver çağrılmaz.
+        PublicTlsCheckController c = blockingController(checker, 8, hang, calls);
+        assertThat(c.enterIp("127.0.0.1")).isTrue();
+        assertThat(c.enterIp("127.0.0.1")).isTrue();
+        ResponseEntity<Map<String, Object>> busyIp = c.check("a.example", null, new MockHttpServletRequest());
+        assertThat(busyIp.getStatusCode().value()).isEqualTo(429);
+        assertThat(calls.get()).isZero();
+        c.leaveIp("127.0.0.1");
+        c.leaveIp("127.0.0.1");
+
+        // (b) Pod geneli izin dolu (tek izin, ilk istek DNS'te takılı) → ikinci IP 503 BUSY, resolver yalnız bir kez.
+        PublicTlsCheckController one = blockingController(checker, 1, hang, calls);
+        one.resolveTimeoutMs = 20_000;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            MockHttpServletRequest first = new MockHttpServletRequest();
+            first.setRemoteAddr("198.51.100.1");
+            java.util.concurrent.Future<ResponseEntity<Map<String, Object>>> a =
+                    pool.submit(() -> one.check("b.example", null, first));
+            long deadline = System.currentTimeMillis() + 10_000;
+            while (calls.get() < 1 && System.currentTimeMillis() < deadline) Thread.sleep(10);
+            assertThat(calls.get()).isEqualTo(1);
+
+            MockHttpServletRequest second = new MockHttpServletRequest();
+            second.setRemoteAddr("198.51.100.2");
+            ResponseEntity<Map<String, Object>> r = one.check("c.example", null, second);
+            assertThat(r.getStatusCode().value()).isEqualTo(503);
+            assertThat(r.getBody()).containsEntry("code", "BUSY");
+            assertThat(calls.get()).isEqualTo(1);
+            assertThat(one.inFlightIps()).isEqualTo(1);              // yalnız ilk IP'nin yuvası
+
+            hang.countDown();
+            assertThat(a.get(20, java.util.concurrent.TimeUnit.SECONDS).getStatusCode().value()).isEqualTo(422);
+            assertThat(one.inFlightIps()).isZero();
+            assertThat(one.availablePermits()).isEqualTo(1);
+        } finally {
+            hang.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    /** Çözümlemesi {@code hang} açılana dek takılan, sonra çözülemeyen ad bildiren denetleyici. */
+    private static PublicTlsCheckController blockingController(CertificateCheckerService checker, int maxConcurrent,
+                                                               java.util.concurrent.CountDownLatch hang,
+                                                               java.util.concurrent.atomic.AtomicInteger calls) {
+        return new PublicTlsCheckController(checker, null, maxConcurrent) {
+            @Override
+            InetAddress[] resolve(String host) throws java.net.UnknownHostException {
+                calls.incrementAndGet();
+                try {
+                    hang.await(30, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                throw new java.net.UnknownHostException(host);
+            }
+        };
     }
 
     private static PublicTlsCheckController controller(CertificateCheckerService checker, String... ips) {

@@ -109,6 +109,12 @@ public class FlapDigestJob {
     static final String RECIPIENTS_UNREADABLE = "FAILED: alıcılar okunamadı";
     static final String STATUS_RESULT_UNKNOWN =
             "FAILED: sonuç bilinmiyor — titreşim özetini gönderen pod yarıda durdu; yeniden gönderilmedi";
+    /** Sahipliği okunamayan açılışın saati en çok bu kadar tur bekler (pod belleği); sonra okunabilenler gönderilir. */
+    static final int OWNER_READ_MAX_TRIES = 6;
+    /** Deneme sayacının en çok anahtarı (pod belleği; aşılırsa temizlenir — en kötü bir saat birkaç tur fazla bekler). */
+    static final int OWNER_READ_TRIES_KEYS = 500;
+    static final String STATUS_OWNER_UNREAD =
+            "FAILED: alarm sahipliği okunamadı — titreşim özetine girmedi (" + OWNER_READ_MAX_TRIES + " denemede)";
 
     static final String SQL_CLAIM =
             "INSERT INTO alert_flap_digests (team_id, hour_key, state, alert_count, claimed_at) VALUES (?, ?, 'SENDING', ?, ?)";
@@ -173,6 +179,8 @@ public class FlapDigestJob {
 
     /** Fren kapalıyken bekleyen özet denetiminin son anı (pod belleği). */
     private volatile long lastOffCheckMs = Long.MIN_VALUE / 2;
+    /** Saat anahtarı → sahiplik okumasının başarısız tur sayısı (pod belleği; saat kapanınca silinir). */
+    private final Map<String, Integer> ownerReadTries = new java.util.concurrent.ConcurrentHashMap<>();
 
     @Scheduled(initialDelayString = "${site.monitor.alerts.flap.digest-initial-delay-ms:240000}",
             fixedDelayString = "${site.monitor.alerts.flap.digest-tick-ms:300000}")
@@ -228,15 +236,31 @@ public class FlapDigestJob {
                 continue;
             }
             Map<Long, List<AlertEvent>> byTeam = new LinkedHashMap<>();
+            List<AlertEvent> ownerUnread = new ArrayList<>();
             for (AlertEvent e : events) {
                 Set<Long> owners;
                 try {
                     owners = AlertOwnership.ownerTeamIds(e, inventoryRepo);
                 } catch (RuntimeException ex) {
                     log.debug("Titreşim özeti: alarm #{} sahipliği okunamadı: {}", e.getId(), ex.toString());
+                    ownerUnread.add(e);
                     continue;
                 }
                 for (Long t : owners) byTeam.computeIfAbsent(t, k -> new ArrayList<>()).add(e);
+            }
+            // Sahipliği okunamayan açılış (prod kapısı 2026-12-24): saat bu turda HİÇ sahiplenilmez ve kapanmaz — o açılışın
+            // takımı bu turda başka açılışlar için sahiplenilseydi sonraki turda takım satırı zaten olur ve açılış özete hiç
+            // girmezdi. Pod başına OWNER_READ_MAX_TRIES deneme; sonra okunabilenler gönderilir, düşen her açılışa FAILED izi.
+            boolean dropUnread = false;
+            if (!ownerUnread.isEmpty()) {
+                int tries = ownerReadTries.merge(hourKey, 1, Integer::sum);
+                if (ownerReadTries.size() > OWNER_READ_TRIES_KEYS) ownerReadTries.clear();
+                if (tries < OWNER_READ_MAX_TRIES) {
+                    log.warn("Titreşim özeti: {} saatinde {} açılışın sahipliği okunamadı — saat sonraki turda yeniden ({}/{})",
+                            hourKey, ownerUnread.size(), tries, OWNER_READ_MAX_TRIES);
+                    continue;
+                }
+                dropUnread = true;
             }
             String hourLabel = hour.format(HOUR_LABEL) + "–" + hour.plusHours(1).format(DateTimeFormatter.ofPattern("HH:mm"));
             for (var entry : byTeam.entrySet()) {
@@ -269,6 +293,12 @@ public class FlapDigestJob {
                 alerts += Math.min(rows.size(), MAX_PER_TEAM);
                 finish(teamId, hourKey, claimedAt, state, detail, ISO.format(now));
             }
+            if (dropUnread) {
+                traceOwnerUnread(ownerUnread, hourLabel);
+                log.warn("Titreşim özeti: {} saatinde {} açılışın sahipliği {} denemede okunamadı — özete girmedi, iz yazıldı",
+                        hourKey, ownerUnread.size(), OWNER_READ_MAX_TRIES);
+            }
+            ownerReadTries.remove(hourKey);
             // Saatin bütün sahip takımları sahiplenildi (bu turda ya da önce): saat işlendi — bir daha okunmaz (sahipsiz
             // açılışların saati de böylece kapanır).
             markHourDone(hourKey, events.size(), ISO.format(now));
@@ -461,6 +491,23 @@ public class FlapDigestJob {
             if (!logs.isEmpty()) notificationLogRepo.saveAll(logs);
         } catch (RuntimeException ex) {
             log.warn("Titreşim özeti günlük satırları yazılamadı: {}", ex.getMessage());
+        }
+    }
+
+    /** Sahipliği deneme tavanına dek okunamayıp özete giremeyen her açılışa bir FAILED iz satırı (kayıp sessiz değil). */
+    void traceOwnerUnread(List<AlertEvent> rows, String hourLabel) {
+        List<NotificationLog> out = new ArrayList<>();
+        String sentAt = ISO.format(Instant.now());
+        String subject = AlertNoiseMails.flapSubject(null, hourLabel, rows.size());
+        for (AlertEvent e : rows) {
+            NotificationLog n = base(sentAt, "Sahip takım okunamadı", "", subject, STATUS_OWNER_UNREAD);
+            n.setAlertEventId(e.getId());
+            out.add(n);
+        }
+        try {
+            if (!out.isEmpty()) notificationLogRepo.saveAll(out);
+        } catch (RuntimeException ex) {
+            log.warn("Titreşim özeti sahiplik izi yazılamadı: {}", ex.getMessage());
         }
     }
 

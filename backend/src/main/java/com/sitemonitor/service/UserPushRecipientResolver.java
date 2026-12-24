@@ -263,8 +263,19 @@ public class UserPushRecipientResolver {
         return new ArrayList<>(out.values());
     }
 
+    /**
+     * Doğrudan push alıcısının kişisel kuralı (opt-out HARİÇ — çağıran {@code DirectRecipient.optOut} ile ayrı taşır):
+     * tercih ({@link #preferenceSkip}: aile / seviye / susturma), sonra kişisel sessiz saat; geçerse null. Sıra
+     * {@link #resolve(Long, String)} ile aynıdır.
+     */
+    public static String personalSkip(AppUser u, String level, java.util.Collection<String> families, java.time.Instant now) {
+        String s = preferenceSkip(u, level, families, now);
+        if (s != null) return s;
+        return personalQuietBlocks(u, level, now) ? SKIPPED_USER_QUIET_HOURS : null;
+    }
+
     /** {@code AppUserRepository.findPushPrefRowsByUpperUsernames} satırı → yalnız bu alanları taşıyan geçici kullanıcı. */
-    static AppUser pushPrefUser(Object[] r) {
+    public static AppUser pushPrefUser(Object[] r) {
         AppUser u = new AppUser();
         u.setUsername((String) r[0]);
         u.setDisplayName((String) r[1]);

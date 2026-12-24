@@ -289,6 +289,23 @@ class EscalationNoiseTest {
         assertThat(service.anyDeliveredNotification(701L)).isTrue();
     }
 
+    @Test
+    @DisplayName("prod kapısı 2026-12-24: Teams Workflows 202 ACCEPTED webhook satırı teslim sayılır")
+    void acceptedWebhookCountsAsDelivered() {
+        NotificationLog accepted = new NotificationLog();
+        accepted.setTrigger("INITIAL");
+        accepted.setEmailStatus("SKIPPED: alıcı yok");
+        accepted.setWebhookStatus(WebhookService.STATUS_ACCEPTED);
+        when(notificationLogRepo.findByAlertEventIdOrderBySentAtDesc(702L)).thenReturn(List.of(accepted));
+        assertThat(service.anyDeliveredNotification(702L)).isTrue();
+        NotificationLog failed = new NotificationLog();
+        failed.setTrigger("INITIAL");
+        failed.setEmailStatus("SKIPPED: alıcı yok");
+        failed.setWebhookStatus("FAILED: HTTP 500");
+        when(notificationLogRepo.findByAlertEventIdOrderBySentAtDesc(703L)).thenReturn(List.of(failed));
+        assertThat(service.anyDeliveredNotification(703L)).isFalse();
+    }
+
     // ── §14 titreşim freni — açılış dalı ──────────────────────────────────────────────────────────────────
 
     private Map<String, Object> httpCtx() {

@@ -973,10 +973,24 @@ public class UserService {
         return k.isEmpty() || PLACEHOLDER_PASSWORDS.contains(k);
     }
 
-    /** Yer tutucu parola listesi (tek seferlik açılış denetimi BCrypt ile karşılaştırır). */
+    /**
+     * Yer tutucu parola listesi (tek seferlik açılış denetimi BCrypt ile karşılaştırır). 2026-12-24 prod kapısı:
+     * {@link #PLACEHOLDER_PASSWORDS}'tan TÜRETİLİR (elle yazılmış ayrı liste {@code REPLACEME} / küçük harf
+     * {@code replace_me} / {@code change-me} gibi {@link #isPlaceholderPassword}'ün kabul ettiği biçimleri kaçırıyordu):
+     * her anahtarın büyük ve küçük harf hâli × {@code _} ve {@code -} yazımı, + boş parola; sıra sabit, tekrar yok.
+     * Karışık harf ({@code Change_Me}) BCrypt ile sayılamaz — bilinçli sınır.
+     */
     static java.util.List<String> placeholderPasswordsForCheck() {
-        return java.util.List.of("REPLACE_ME", "REPLACE_WITH_STRONG_PASSWORD", "CHANGE_ME", "CHANGEME",
-                "change-me-strong-password", "");
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        for (String key : new java.util.TreeSet<>(PLACEHOLDER_PASSWORDS)) {
+            for (String c : java.util.List.of(key, key.toLowerCase(java.util.Locale.ROOT))) {
+                out.add(c);
+                out.add(c.replace('_', '-'));
+            }
+        }
+        out.add("change-me-strong-password");   // Helm values.yaml örneği (türetilen listede de var — açıkça kilitli)
+        out.add("");
+        return java.util.List.copyOf(out);
     }
 
     /** BCrypt eşleşmesi (tek seferlik açılış denetimi için); hash boş / bozuksa {@code false}. */

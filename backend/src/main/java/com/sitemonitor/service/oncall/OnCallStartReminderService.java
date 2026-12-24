@@ -85,6 +85,12 @@ public class OnCallStartReminderService {
     Clock clock = Clock.systemUTC();
     private volatile boolean closing;
     private volatile long lastPruneMs;
+    /**
+     * Tercih okuma imleci (pod belleği): bir tur en çok {@link #MAX_PREFS_PER_TICK} tercih okur; sayfa dolduysa sonraki tur
+     * son kullanıcı kimliğinden devam eder, dolmadıysa başa döner. Böylece tavanı aşan tercihler de birkaç turda bir
+     * okunur (hatırlatma penceresi ≥ 15 dk, tur 60 sn). Pod ölünce sıfırlanır — talep satırı aynı dilimi iki kez göndermez.
+     */
+    private volatile long prefCursor = Long.MIN_VALUE;
 
     public OnCallStartReminderService(OnCallReminderPrefRepository prefs, OnCallStartReminderRepository reminders,
                                       OnCallService onCall, AppUserRepository users, TeamRepository teams,
@@ -181,17 +187,25 @@ public class OnCallStartReminderService {
         prune(now);
         List<OnCallReminderPref> list;
         try {
-            list = prefs.findByEnabledTrueOrderByUserIdAsc(PageRequest.of(0, MAX_PREFS_PER_TICK));
+            list = prefs.findByEnabledTrueAndUserIdGreaterThanOrderByUserIdAsc(prefCursor, PageRequest.of(0, MAX_PREFS_PER_TICK));
         } catch (RuntimeException e) {
             log.warn("Nöbet hatırlatma tercihleri okunamadı — tur atlandı: {}", e.toString());
             return new TickResult(0, 0, 0, unknown);
         }
+        // Sayfa dolduysa sonraki tur son kimlikten devam eder; dolmadıysa başa döner. İmleç yalnız tur bu sayfayı gerçekten
+        // işlediğinde ilerler (kişiler / çizelgeler okunamazsa aynı sayfa sonraki turda yeniden denenir).
+        long nextCursor = list.size() >= MAX_PREFS_PER_TICK && list.get(list.size() - 1) != null
+                && list.get(list.size() - 1).getUserId() != null
+                ? list.get(list.size() - 1).getUserId() : Long.MIN_VALUE;
         List<OnCallReminderPref> wanted = new java.util.ArrayList<>();
         for (OnCallReminderPref p : list) {
             if (p == null || p.getUserId() == null || !MINUTES.contains(p.getMinutesBefore())) continue;
             if (Boolean.TRUE.equals(p.getPush()) || Boolean.TRUE.equals(p.getMail())) wanted.add(p);
         }
-        if (wanted.isEmpty()) return new TickResult(0, 0, 0, unknown);
+        if (wanted.isEmpty()) {
+            prefCursor = nextCursor;
+            return new TickResult(0, 0, 0, unknown);
+        }
         Map<Long, Recipient> people;
         OnCallService.PersonalContext ctx;
         try {
@@ -222,7 +236,10 @@ public class OnCallStartReminderService {
                 candidates.add(new Candidate(u, p, slot));
             }
         }
-        if (candidates.isEmpty()) return new TickResult(0, 0, 0, unknown);
+        if (candidates.isEmpty()) {
+            prefCursor = nextCursor;
+            return new TickResult(0, 0, 0, unknown);
+        }
         // Pasif ya da silinmiş takımın dilimine hatırlatma yok (inceleme #7) — aday takımlar tek okumayla
         Map<Long, Team> teamById = new HashMap<>();
         try {
@@ -233,6 +250,9 @@ public class OnCallStartReminderService {
             log.warn("Nöbet hatırlatması için takımlar okunamadı — tur atlandı: {}", e.toString());
             return new TickResult(0, 0, 0, unknown);
         }
+        // İmleç ancak bütün okumalar (kişiler, çizelgeler, takımlar) başarılıysa ilerler (2026-12-24 inceleme): takımlar
+        // okunamazsa aynı sayfa sonraki turda yeniden denenir. Gönderim döngüsünün kendisi talep satırlarıyla korunur.
+        prefCursor = nextCursor;
         Map<Long, java.util.Optional<Long>> openByTeam = new HashMap<>();
         for (Candidate c : candidates) {
             if (closing || (scheduler != null && scheduler.sideJobsStopping())) break;

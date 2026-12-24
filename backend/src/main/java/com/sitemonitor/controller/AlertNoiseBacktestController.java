@@ -85,7 +85,8 @@ public class AlertNoiseBacktestController {
         final String fType = type;
         AlertNoiseBacktestService.Target t;
         try {
-            t = service.resolve(fType, target, monitorId, team -> SessionScope.canViewMonitoring(session, team));
+            t = service.resolve(fType, target, monitorId, team -> SessionScope.canViewMonitoring(session, team),
+                    SessionScope.seesAllMonitoring(session));
         } catch (Exception e) {
             log.warn("Gürültü geri-testi: izleme okunamadı: {}", e.getClass().getSimpleName());
             return unavailable();

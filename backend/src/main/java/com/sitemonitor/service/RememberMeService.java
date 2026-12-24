@@ -123,25 +123,32 @@ public class RememberMeService {
         }
     }
 
-    /** Yeni bitiş: şimdi + TTL, tavan açıksa oluşturulma + tavanı aşmaz. Oluşturulma okunamazsa ilk bitiş − TTL kullanılır. */
+    /**
+     * Yeni bitiş: şimdi + TTL, tavan açıksa oluşturulma + tavanı aşmaz. Tavan açıkken oluşturulma okunamıyorsa (tarihsiz
+     * eski satır) UZATILMAZ — mevcut bitiş döner (2026-12-24 prod kapısı): eski yedek "ilk bitiş − TTL" her uzatmadan sonra
+     * İLERİ kayıyordu (bitiş değişince türetilen oluşturulma da değişir), tavan hiç dolmuyor, belirteç sonsuza dek uzuyordu.
+     * Böyle bir satır ilk bitişinde düşer; kullanıcı bir kez yeniden girer (yeni satır oluşturulma damgasıyla yazılır).
+     */
     long slideTarget(RememberMeToken t, long now) {
         long target = now + ttlSeconds;
         if (maxLifetimeSeconds > 0) {
-            long created = createdEpoch(t);
+            Long created = createdEpoch(t);
+            if (created == null) return t.getExpiresAt();
             target = Math.min(target, created + maxLifetimeSeconds);
         }
         return target;
     }
 
-    private long createdEpoch(RememberMeToken t) {
+    /** Oluşturulma anı (epoch sn); boş / okunamayan damga → {@code null}. */
+    private static Long createdEpoch(RememberMeToken t) {
         String c = t.getCreatedAt();
-        if (c != null && !c.isBlank()) {
-            try {
-                return java.time.LocalDateTime.parse(c.length() > 19 ? c.substring(0, 19) : c)
-                        .toEpochSecond(java.time.ZoneOffset.UTC);
-            } catch (Exception ignored) { /* aşağıdaki yedek */ }
+        if (c == null || c.isBlank()) return null;
+        try {
+            return java.time.LocalDateTime.parse(c.length() > 19 ? c.substring(0, 19) : c)
+                    .toEpochSecond(java.time.ZoneOffset.UTC);
+        } catch (Exception e) {
+            return null;
         }
-        return t.getExpiresAt() - ttlSeconds;   // tarihsiz eski satır: hiç uzatılmamıştır, ilk bitiş − TTL = oluşturulma
     }
 
     /**

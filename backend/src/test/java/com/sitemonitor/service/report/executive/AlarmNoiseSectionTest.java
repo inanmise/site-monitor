@@ -5,6 +5,7 @@ import com.sitemonitor.service.AlertNoiseService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -122,5 +123,55 @@ class AlarmNoiseSectionTest {
         assertThat(AlarmNoiseSection.median(List.of(3.0, 1.0, 2.0))).isEqualTo(2.0);
         assertThat(AlarmNoiseSection.median(List.of(4.0, 1.0, 2.0, 3.0))).isEqualTo(2.5);
         assertThat(AlarmNoiseSection.median(List.of())).isNull();
+    }
+
+    /** Alarm saklama günü 365 olan bölüm (2026-12-24). */
+    private AlarmNoiseSection withRetention(int days) {
+        AlarmNoiseSection s = new AlarmNoiseSection(repo);
+        s.retentionService = mock(com.sitemonitor.service.retention.RetentionService.class);
+        when(s.retentionService.effectiveDays(any())).thenReturn(days);
+        return s;
+    }
+
+    @Test
+    @DisplayName("saklama süresi dolmuş ay (kesimden önce başlayan): VERİ YOK + RETENTION, 'hiç alarm yok' SORUNSUZ değil, sorgu yok")
+    void purgedMonthIsNoData() {
+        // NOW 2026-10-10, 365 gün → kesim 2025-10-10T09:00Z; Ekim 2025 kesimden önce başlıyor (kısmen silinmiş)
+        AlarmNoiseSection s = withRetention(365);
+        for (YearMonth m : List.of(YearMonth.of(2025, 9), YearMonth.of(2025, 10))) {
+            SectionResult r = s.compute(ctx(m, NOW, 99.9, 30, List.of(), Map.of(), Map.of()));
+            assertThat(r.status()).isEqualTo(SectionResult.NO_DATA);
+            assertThat(verdictCodes(r)).containsExactly("RETENTION");
+            assertThat(kpi(r, "total_alarms").value()).isNull();
+            assertThat(kpi(r, "mtta").value()).isNull();
+            assertThat(kpi(r, "mttr").value()).isNull();
+            assertThat(AlarmNoiseSection.isPurged(r)).isTrue();
+        }
+        verifyNoInteractions(repo);
+    }
+
+    @Test
+    @DisplayName("önceki ay kesimden önce başlıyorsa karşılaştırma yapılmaz (eksik sayıyla '%X artış' denmez) + PREV_RETENTION notu")
+    void prevMonthPurgedNoComparison() {
+        when(repo.findExecutiveRows(anyString(), anyString())).thenReturn(List.<Object[]>of(ev("a.com", "HTTP_DOWN",
+                "HIGH", "2025-11-05T10:00:00", "2025-11-05T10:30:00", true, false, true, "2025-11-05T10:05:00", 1L)));
+        SectionResult r = withRetention(365).compute(ctx(YearMonth.of(2025, 11), NOW, 99.9, 30, List.of(), Map.of(),
+                Map.of(1L, "Takım A")));
+        assertThat(r.status()).isNotEqualTo(SectionResult.NO_DATA);
+        assertThat(kpi(r, "total_alarms").value()).isEqualTo(1);
+        assertThat(kpi(r, "total_alarms").delta()).isNull();
+        assertThat(verdictCodes(r)).startsWith("TOTAL");
+        assertThat(noteCodes(r)).contains("PREV_RETENTION");
+        verify(repo, never()).countCreatedBetween(anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("saklama servisi yok (elle kurulan bölüm) → sınır yok, bugünkü davranış")
+    void noRetentionServiceNoLimit() {
+        when(repo.findExecutiveRows(anyString(), anyString())).thenReturn(List.of());
+        when(repo.countCreatedBetween(anyString(), anyString())).thenReturn(0L);
+        SectionResult r = section.compute(ctx(YearMonth.of(2024, 1), NOW, 99.9, 30, List.of(), Map.of(), Map.of()));
+        assertThat(r.status()).isEqualTo(SectionResult.OK);
+        assertThat(verdictCodes(r)).containsExactly("NONE");
     }
 }

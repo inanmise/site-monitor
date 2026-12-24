@@ -1,6 +1,7 @@
 # Trivy istisnaları — yayın güvenlik kapısı (2026-11-16).
 #
-# release.yml ve docker-build.yml imajı HIGH / CRITICAL bulguda DURDURUR (exit-code 1, ignore-unfixed). Bu dosya
+# release.yml ve docker-build.yml imajı HIGH / CRITICAL bulguda DURDURUR (ignore-unfixed; 2026-11-17'den beri Trivy
+# exit-code 0 + JSON koşar, kararı scripts/trivy-gate.mjs verir: bulgu da Trivy'nin kendi hatası da durdurur). Bu dosya
 # bilinçli istisnaların TEK yeridir. Her istisna:
 #   1. YOL KAPSAMLI olmalı (`paths`): aynı CVE başka bir dosyada çıkarsa yine durdurur;
 #   2. SON TARİHLİ olmalı (`expired_at`): tarih geçince istisna kendiliğinden düşer ve yayın yeniden durur —

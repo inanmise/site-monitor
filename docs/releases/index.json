@@ -1,9 +1,65 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-24T14:51:16Z",
+  "generatedAt": "2026-12-24T16:25:53Z",
   "repo": "inanmise/site-monitor",
-  "count": 938,
+  "count": 939,
   "releases": [
+    {
+      "version": "20.269.1",
+      "tag": "v20.269.1",
+      "releasedAt": "2026-12-24T16:25:46Z",
+      "commit": "bb4cc7b4ff7445e4609de6b1aec063152534af14",
+      "prevVersion": "20.269.0",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 4,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 1,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "bildirim",
+          "breaking": false,
+          "sha": "bb4cc7b4",
+          "subject": "inceleme — eski pano görüntüsü sınırlı, ulaşılamayan sorumlu takıma düşer, hatırlatma imleci"
+        },
+        {
+          "type": "fix",
+          "scope": "bağımlılık",
+          "breaking": false,
+          "sha": "9b8c7c77",
+          "subject": "dompurify 3.5.2 (GHSA-qm7q-q8h9-jg8q, GHSA-hrxw-jjj6-2g2j), cross-spawn 7.1.2 — yalnız kilit dosyası"
+        },
+        {
+          "type": "docs",
+          "scope": "claude",
+          "breaking": false,
+          "sha": "4880f4cd",
+          "subject": "prod kapısı B notları"
+        },
+        {
+          "type": "fix",
+          "scope": "güvenlik",
+          "breaking": false,
+          "sha": "9d2f758e",
+          "subject": "prod kapısı B — /check çözümleme sırası, zaman aşımları, sızıntı ve oturum düzeltmeleri"
+        },
+        {
+          "type": "fix",
+          "scope": "bildirim",
+          "breaking": false,
+          "sha": "2a36c6bf",
+          "subject": "prod kapısı — bildirim, yönetici özeti ve nöbet düzeltmeleri; dağıtım belgeleri güncel"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.269.0",
       "tag": "v20.269.0",

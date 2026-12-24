@@ -104,14 +104,21 @@ public class DomainExpirationsSection implements ExecutiveSummarySection {
         int w30 = d30, w60 = d30 + d60, w90 = d30 + d60 + d90;
         if (doms.isEmpty()) {
             b.status(NO_DATA).verdict("NO_DOMAINS", T_NEUTRAL, "İzlenen aktif alan adı yok.");
+        } else if (unknown == doms.size()) {
+            // Hiçbir bitiş tarihi bilinmiyor (2026-12-24): "30 gün içinde bitecek yok" diye SORUNSUZ görünmez
+            b.status(NO_DATA).verdict("ALL_UNKNOWN", T_NEUTRAL, "İzlenen " + doms.size()
+                    + " alan adının hiçbirinin bitiş tarihi bilinmiyor.", doms.size());
         } else {
-            b.status(expired > 0 ? CRITICAL : w30 > 0 ? ATTENTION : OK);
+            b.status(expired > 0 ? CRITICAL : w30 > 0 || unknown > 0 ? ATTENTION : OK);
             if (expired > 0) {
                 b.verdict("EXPIRED", T_BAD, expired + " alan adının kaydı dolmuş ve hâlâ izlemede.", expired);
             }
             if (w30 > 0) {
                 b.verdict("WITHIN30", T_WARN, w30 + " alan adının kaydı 30 gün içinde bitiyor; acil " + urgent
                         + " kaydın " + urgentPlanned + " tanesinin yenileme planı var.", w30, urgent, urgentPlanned);
+            } else if (expired == 0 && unknown > 0) {
+                b.verdict("UNKNOWN", T_WARN, unknown + " alan adının bitiş tarihi bilinmiyor; tarihi bilinenlerde "
+                        + "önümüzdeki 30 gün içinde kayıt bitişi yok (90 gün içinde " + w90 + ").", unknown, w90);
             } else if (expired == 0) {
                 b.verdict("CLEAR30", T_OK, "Önümüzdeki 30 gün içinde kaydı bitecek alan adı yok; 90 gün içinde "
                         + w90 + ".", w90);

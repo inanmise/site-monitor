@@ -343,6 +343,16 @@ class UnreachedAlertNetTest {
     }
 
 
+    @Test
+    @DisplayName("teslim kanıtı: Teams Workflows 202 ACCEPTED webhook satırı teslim sayılır (prod kapısı 2026-12-24)")
+    void acceptedWebhookIsDelivered() {
+        UnreachedAlertNet.Evidence ev = UnreachedAlertNet.evaluate(List.<Object[]>of(
+                new Object[]{1L, "SKIPPED: alıcı yok", com.sitemonitor.service.WebhookService.STATUS_ACCEPTED, "INITIAL"}),
+                List.of(), NOW);
+        assertThat(ev.verdict()).isEqualTo(UnreachedAlertNet.Verdict.DELIVERED);
+        assertThat(ev.reasons()).isEmpty();
+    }
+
     // ── inceleme 2026-12-03 düzeltmeleri ─────────────────────────────────────────────────────────────────
 
     @Test

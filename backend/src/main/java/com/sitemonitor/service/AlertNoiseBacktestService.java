@@ -90,11 +90,19 @@ public class AlertNoiseBacktestService {
      * IDOR: başka hedefin izlemesi bu uçtan okunamaz). Hata = istisna.
      */
     public Target resolve(String type, String target, Long monitorId, Predicate<Long> canViewTeam) {
+        return resolve(type, target, monitorId, canViewTeam, false);
+    }
+
+    /**
+     * {@code teamlessVisible}: takımsız izleme yalnız TÜM izlemeyi gören oturuma açıktır (genel görüntüleyici / 7/24 —
+     * {@code SessionScope.seesAllMonitoring}; liste uçlarının kuralı, 2026-12-24). Kapsamlı oturum için takımsız = 404.
+     */
+    public Target resolve(String type, String target, Long monitorId, Predicate<Long> canViewTeam, boolean teamlessVisible) {
         if (!SPECS.containsKey(type) || target == null || target.isBlank()) return null;
         for (AlertKeyOwnershipService.KeyMonitor km : ownership.monitorsOn(List.of(target), 50)) {
             if (!type.equals(km.type()) || km.id() == null) continue;
             if (monitorId != null && !monitorId.equals(km.id())) continue;
-            if (km.teamId() == null || !canViewTeam.test(km.teamId())) continue;
+            if (km.teamId() == null ? !teamlessVisible : !canViewTeam.test(km.teamId())) continue;
             return new Target(type, km.id(), km.name(), km.teamId(), km.active());
         }
         return null;

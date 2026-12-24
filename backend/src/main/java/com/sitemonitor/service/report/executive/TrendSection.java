@@ -34,7 +34,8 @@ public class TrendSection implements ExecutiveSummarySection {
 
     @Override
     public SectionResult compute(ExecutiveSummaryContext ctx) {
-        List<ExecutiveTrendService.Row> rows = trendService.rows(ctx.scopeTeamId(), ctx.month());
+        // Koşunun paylaşılan haritası (2026-12-24): kurum + takımlar aynı koşuda ayların kurum geneli ham verisini bir kez okur
+        List<ExecutiveTrendService.Row> rows = trendService.rows(ctx.scopeTeamId(), ctx.month(), ctx.sharedMap());
         return evaluate(ctx.month(), rows, ctx.teamScoped());
     }
 
@@ -49,6 +50,7 @@ public class TrendSection implements ExecutiveSummarySection {
         String firstMonth = null;
         long alarmSum = 0;
         int alarmMonths = 0;
+        int purgedMonths = 0;
         List<Map<String, Object>> table = new ArrayList<>();
         for (ExecutiveTrendService.Row r : rows) {
             if (!"none".equals(r.source())) withData++;
@@ -57,6 +59,7 @@ public class TrendSection implements ExecutiveSummarySection {
                 if (firstAvail == null) { firstAvail = a.doubleValue(); firstMonth = r.month(); }
                 lastAvail = a.doubleValue();
             }
+            if (r.alarmsPurged()) purgedMonths++;
             Number al = r.values().get("alarms");
             if (al != null) { alarmSum += al.longValue(); alarmMonths++; }
             Map<String, Object> row = new LinkedHashMap<>();
@@ -115,6 +118,10 @@ public class TrendSection implements ExecutiveSummarySection {
                 + "sayıları canlı hesaplanır, yenileme, TLS ve veri kalitesi yalnız rapordan gelir. Boş hücre veri yok demektir.");
         b.note("QUARTER_AVERAGE", "Çeyrek erişilebilirliği ayların ortalamasıdır (ölçüm ağırlıklı değildir); alarm toplamı "
                 + "yalnız çeyreğin bütün aylarının verisi varsa verilir.");
+        if (purgedMonths > 0) {
+            b.note("ALARMS_RETENTION", purgedMonths + " ayın alarm kayıtları saklama süresi dolduğu için silindi; o aylarda "
+                    + "alarm, MTTA ve MTTR boş gösterilir (sıfır değil).", purgedMonths);
+        }
         if (team) b.note("TEAM_SCOPE", "Takımın 12 aylık eğilimi: her ay takımın kendi raporundan ya da takım "
                 + "kapsamıyla canlı hesaplanır.");
         return b.build();

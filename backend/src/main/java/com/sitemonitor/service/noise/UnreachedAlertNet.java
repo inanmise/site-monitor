@@ -19,6 +19,7 @@ import com.sitemonitor.service.SecretMask;
 import com.sitemonitor.service.StormService;
 import com.sitemonitor.service.SystemMaintenanceService;
 import com.sitemonitor.service.UserPushService;
+import com.sitemonitor.service.WebhookService;
 import com.sitemonitor.service.mail.AlertNoiseMails;
 import com.sitemonitor.service.mail.MailDoc;
 import com.sitemonitor.service.oncall.OnCallService;
@@ -220,7 +221,8 @@ public class UnreachedAlertNet {
             if (trigger != null && IGNORED_TRIGGERS.contains(trigger)) continue;
             String es = str(r, 1), ws = str(r, 2);
             if (es != null && es.startsWith("SENT")) return new Evidence(Verdict.DELIVERED, List.of());
-            if (ws != null && ws.startsWith("SENT")) return new Evidence(Verdict.DELIVERED, List.of());
+            // 202 "ACCEPTED" (Teams Workflows) da teslime verildi sayılır — akış çalışmadan döner ama alarm kanala ulaştı.
+            if (ws != null && (ws.startsWith("SENT") || WebhookService.handedOver(ws))) return new Evidence(Verdict.DELIVERED, List.of());
             if (es != null && es.startsWith("QUEUED")) wait = true;
             if ("QUIET_HOURS".equals(trigger)) quietDeferred = true;
             if ("QUIET_DIGEST".equals(trigger)) digestSeen = true;

@@ -311,4 +311,75 @@ class FlapDigestJobTest {
         assertThat(digestLogs()).singleElement().extracting(NotificationLog::getEmailStatus).isEqualTo(FlapDigestJob.SKIP_TEAM_INACTIVE);
         assertThat(mails.get()).isZero();
     }
+
+    // ── prod kapısı 2026-12-24: sahipliği okunamayan açılış saati kapatmaz ────────────────────────────────
+
+    private FlapDigestJob jobWithInventory(CertificateInventoryRepository inv) {
+        @SuppressWarnings("unchecked")
+        ObjectProvider<SchedulerService> sp = mock(ObjectProvider.class);
+        FlapDigestJob j = new FlapDigestJob(jdbc, settings, alerts, inv, teams, escalation, email, logs, sp);
+        j.setPush(push);
+        j.setSystemMaintenance(sysMaint);
+        return j;
+    }
+
+    private AlertEvent suppressedInventoryRouted(String createdAtUtc) {
+        AlertEvent e = new AlertEvent();
+        e.setDomain("portal.example.com");
+        e.setAlertType("ACCESSIBILITY");
+        e.setAlertLevel("HIGH");
+        e.setMessage("erişilemiyor");
+        e.setTeamId(teamId);
+        e.setCreatedAt(createdAtUtc);
+        e.setResolved(false);
+        e = alerts.save(e);
+        alerts.setFlapBrake(e.getId(), FlapBrake.SUPPRESSED);
+        return e;
+    }
+
+    @Test
+    @DisplayName("prod kapısı: sahipliği okunamayan açılış varken saat sahiplenilmez/kapanmaz; sonraki sağlıklı turda özete girer")
+    void ownerReadFailureKeepsHourOpen() {
+        AlertEvent a = suppressed("2026-12-03T09:20:00");
+        AlertEvent b = suppressedInventoryRouted("2026-12-03T09:30:00");
+        CertificateInventoryRepository inv = mock(CertificateInventoryRepository.class);
+        when(inv.findByDomain(anyString()))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("db yok"))
+                .thenReturn(java.util.Optional.empty());
+        FlapDigestJob j = jobWithInventory(inv);
+        FlapDigestJob.Result r1 = j.runOnce(NOW);
+        assertThat(r1.digests()).isZero();
+        assertThat(mails.get()).isZero();
+        assertThat(state("2026-12-03T12")).isNull();
+        assertThat(j.pendingHours(NOW)).hasSize(1);
+        FlapDigestJob.Result r2 = j.runOnce(NOW);
+        assertThat(r2.digests()).isEqualTo(1);
+        assertThat(mails.get()).isEqualTo(1);
+        assertThat(state("2026-12-03T12")).isEqualTo(FlapDigestJob.ST_SENT);
+        assertThat(digestLogs()).extracting(NotificationLog::getAlertEventId).containsExactlyInAnyOrder(a.getId(), b.getId());
+        assertThat(j.pendingHours(NOW)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("prod kapısı: sahiplik deneme tavanında okunabilenler gönderilir, düşen açılışa FAILED iz, saat kapanır")
+    void ownerReadFailureCapWritesTrace() {
+        AlertEvent a = suppressed("2026-12-03T09:20:00");
+        AlertEvent b = suppressedInventoryRouted("2026-12-03T09:30:00");
+        CertificateInventoryRepository inv = mock(CertificateInventoryRepository.class);
+        when(inv.findByDomain(anyString())).thenThrow(new org.springframework.dao.DataAccessResourceFailureException("db yok"));
+        FlapDigestJob j = jobWithInventory(inv);
+        for (int i = 1; i < FlapDigestJob.OWNER_READ_MAX_TRIES; i++) {
+            j.runOnce(NOW);
+            assertThat(mails.get()).as("tur %d", i).isZero();
+            assertThat(state("2026-12-03T12")).isNull();
+        }
+        j.runOnce(NOW);
+        assertThat(mails.get()).isEqualTo(1);
+        assertThat(state("2026-12-03T12")).isEqualTo(FlapDigestJob.ST_SENT);
+        assertThat(digestLogs()).filteredOn(l -> a.getId().equals(l.getAlertEventId()))
+                .singleElement().extracting(NotificationLog::getEmailStatus).asString().startsWith("SENT");
+        assertThat(digestLogs()).filteredOn(l -> b.getId().equals(l.getAlertEventId()))
+                .singleElement().extracting(NotificationLog::getEmailStatus).isEqualTo(FlapDigestJob.STATUS_OWNER_UNREAD);
+        assertThat(j.pendingHours(NOW)).isEmpty();
+    }
 }

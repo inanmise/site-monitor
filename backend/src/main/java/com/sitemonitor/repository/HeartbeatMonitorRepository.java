@@ -21,6 +21,12 @@ public interface HeartbeatMonitorRepository extends JpaRepository<HeartbeatMonit
     /** Genel ping yolunun deyim zaman aşımı (ms) — kilit beklemesi istek iş parçacığını tutmasın. */
     String PING_QUERY_TIMEOUT_MS = "5000";
 
+    /**
+     * Süpürme (lider) okumalarının deyim zaman aşımı (ms) — kaçırılan dönem tekillik okuması, çapa yeniden okuması ve
+     * alım sessizliği korumasının "son sinyal" okuması süpürme iş parçacığını sınırsız tutmasın (2026-12-24 prod kapısı).
+     */
+    String SWEEP_QUERY_TIMEOUT_MS = "10000";
+
     /** Takım başına AKTİF izleme sayısı (takım sayaçları): {@code [Long teamId, Long count]}. */
     @Query("SELECT m.teamId, COUNT(m) FROM HeartbeatMonitor m WHERE m.active = true AND m.teamId IS NOT NULL GROUP BY m.teamId")
     List<Object[]> countActiveByTeam();
@@ -170,6 +176,7 @@ public interface HeartbeatMonitorRepository extends JpaRepository<HeartbeatMonit
      * yazmadan önce bakar: turun okuduğu çapa arada değiştiyse (sinyal geldi / yeniden kuruldu) satır yazılmaz, sonraki tur
      * yeniden karar verir.
      */
+    @QueryHints(@jakarta.persistence.QueryHint(name = "jakarta.persistence.query.timeout", value = SWEEP_QUERY_TIMEOUT_MS))
     @Query("SELECT m.lastTerminalMs, m.armedMs FROM HeartbeatMonitor m WHERE m.id = :id")
     List<Object[]> anchorOf(@Param("id") Long id);
 

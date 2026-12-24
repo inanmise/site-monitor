@@ -93,7 +93,7 @@ public final class OnCallRoutineReportCodes {
     // ── Hata kodları — kalıcı ────────────────────────────────────────────────────────────────────
     public static final List<String> ERROR_CODES = List.of(
             "ROUTINE_MANAGER_FORBIDDEN", "AUDIT_REPORT_TOO_LARGE", "AUDIT_REPORT_BUSY", "VERIFY_INPUT_INVALID",
-            "VERIFY_FILE_TOO_LARGE");
+            "VERIFY_FILE_TOO_LARGE", "ROUTINE_MANAGER_UNAVAILABLE");
 
     // ── Denetim kaydı türleri (REPORT kategorisi) ────────────────────────────────────────────────
     public static final String AUDIT_AUDIT_REPORT = "ONCALL_ROUTINE_AUDIT_REPORT";

@@ -141,8 +141,12 @@ public class CertificateExpirySection implements ExecutiveSummarySection {
 
         if (certs.isEmpty()) {
             b.status(NO_DATA).verdict("NO_CERTS", T_NEUTRAL, "İzlenen aktif sertifika yok.");
+        } else if (all.unknown == certs.size()) {
+            // Hiçbir bitiş tarihi bilinmiyor (2026-12-24): "30 gün içinde bitecek yok" diye SORUNSUZ görünmez
+            b.status(NO_DATA).verdict("ALL_UNKNOWN", T_NEUTRAL, "İzlenen " + certs.size()
+                    + " sertifikanın hiçbirinin bitiş tarihi bilinmiyor.", certs.size());
         } else {
-            b.status(all.expired > 0 ? CRITICAL : all.within30() > 0 ? ATTENTION : OK);
+            b.status(all.expired > 0 ? CRITICAL : all.within30() > 0 || all.unknown > 0 ? ATTENTION : OK);
             if (all.expired > 0) {
                 b.verdict("EXPIRED", T_BAD, all.expired + " sertifikanın süresi dolmuş ve hâlâ izlemede.", all.expired);
             }
@@ -150,6 +154,10 @@ public class CertificateExpirySection implements ExecutiveSummarySection {
                 b.verdict("WITHIN30", T_WARN, all.within30() + " sertifika 30 gün içinde bitiyor; acil "
                         + urgent + " kaydın " + urgentPlanned + " tanesinin yenileme planı var.",
                         all.within30(), urgent, urgentPlanned);
+            } else if (all.expired == 0 && all.unknown > 0) {
+                b.verdict("UNKNOWN", T_WARN, all.unknown + " sertifikanın bitiş tarihi bilinmiyor; tarihi bilinenlerde "
+                        + "önümüzdeki 30 gün içinde bitiş yok (90 gün içinde " + all.within90() + ").",
+                        all.unknown, all.within90());
             } else if (all.expired == 0) {
                 b.verdict("CLEAR30", T_OK, "Önümüzdeki 30 gün içinde süresi dolacak sertifika yok; 90 gün içinde "
                         + all.within90() + ".", all.within90());

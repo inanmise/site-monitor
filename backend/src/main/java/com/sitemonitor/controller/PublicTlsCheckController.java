@@ -51,6 +51,8 @@ import java.util.regex.Pattern;
  *       iç adrese yönlendirilemez;</li>
  *   <li>IP başına dakikada {@code rate-per-minute} istek (kümede ortak sayaç), pod başına {@code max-concurrent} eşzamanlı
  *       kontrol; hiçbir şey veritabanına yazılmaz; yanıt yalnız izin listesindeki alanları taşır ({@link #PUBLIC_FIELDS}).</li>
+ *   <li>IP başına yuva ve pod izni ad çözümlemesinden ÖNCE alınır; çözümleme sınırlı bir havuzda en çok
+ *       {@link #RESOLVE_TIMEOUT_MS} bekler (2026-12-24 prod kapısı).</li>
  * </ul>
  * Kapalıyken ({@code site.monitor.public-check.enabled=false}) 404.
  */
@@ -119,11 +121,32 @@ public class PublicTlsCheckController {
     static final int MAX_IN_FLIGHT_PER_IP = 2;
     private final java.util.concurrent.ConcurrentHashMap<String, Integer> inFlight = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /**
+     * Ad çözümlemesinin üst sınırı (2026-12-24 prod kapısı): {@code InetAddress.getAllByName} kendi başına sınırsız bekleyebilir
+     * ve kesilemez. Çözümleme ayrı, sınırlı bir havuzda koşar; istek en çok bu kadar bekler, sonra "çözümlenemedi" yanıtı döner.
+     */
+    static final long RESOLVE_TIMEOUT_MS = 4_000L;
+    /** Test dikişi: çözümleme bekleme sınırı. */
+    long resolveTimeoutMs = RESOLVE_TIMEOUT_MS;
+    /**
+     * Çözümleme havuzu: en çok {@link #RESOLVE_THREADS} daemon iş parçacığı, kuyruksuz. Takılı kalan çözümlemeler bir
+     * iş parçacığını tutmaya devam eder; havuz doluysa yeni istek beklemeden "meşgul" yanıtı alır (sınırsız büyüme yok).
+     */
+    static final int RESOLVE_THREADS = 16;
+    private final java.util.concurrent.ThreadPoolExecutor resolvePool;
+
     public PublicTlsCheckController(CertificateCheckerService checker, ClientIpResolver ipResolver,
                                     @Value("${site.monitor.public-check.max-concurrent:8}") int maxConcurrent) {
         this.checker = checker;
         this.ipResolver = ipResolver;
         this.concurrency = new Semaphore(Math.max(1, Math.min(maxConcurrent, 64)));
+        java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
+        this.resolvePool = new java.util.concurrent.ThreadPoolExecutor(0, RESOLVE_THREADS, 30L,
+                java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.SynchronousQueue<>(), r -> {
+                    Thread t = new Thread(r, "public-check-dns-" + seq.incrementAndGet());
+                    t.setDaemon(true);
+                    return t;
+                }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
     }
 
     @Autowired(required = false)
@@ -241,25 +264,8 @@ public class PublicTlsCheckController {
             }
         }
 
-        List<String> ips;
-        try {
-            ips = publicAddresses(host);
-        } catch (UnknownHostException e) {
-            // Proxy yolunda ad yerelde çözülemeyebilir (kurum DNS'i dış adları çözmüyor): CONNECT adla gider, proxy kendi
-            // çözer ve kendi politikasını uygular. Doğrudan yolda çözülemeyen ad denetlenemez.
-            if (proxy == null) {
-                return fail(HttpStatus.UNPROCESSABLE_ENTITY, "UNRESOLVABLE", Msg.t(
-                        "Alan adı çözümlenemedi.", "The domain name could not be resolved."));
-            }
-            ips = List.of();
-        } catch (IllegalArgumentException e) {
-            return fail(HttpStatus.FORBIDDEN, "NOT_PUBLIC", allowInternal
-                    ? Msg.t("Bu adres denetlenemez (loopback, link-local ya da ayrılmış aralık).",
-                            "This address can't be checked (loopback, link-local or a reserved range).")
-                    : Msg.t("Bu denetleyici yalnız internete açık (public) adresleri kontrol eder.",
-                            "This checker only tests publicly routable addresses."));
-        }
-
+        // Kapılar ad çözümlemesinden ÖNCE (2026-12-24 prod kapısı): IP başına süren denetim yuvası ve pod geneli izin
+        // alınmadan sunucuya DNS sorgusu yaptırılamaz; ikisi de aynı finally'de bırakılır.
         if (!enterIp(ip)) {
             return fail(HttpStatus.TOO_MANY_REQUESTS, "RATE_LIMITED", Msg.t(
                     "Aynı anda en çok " + MAX_IN_FLIGHT_PER_IP + " denetim çalıştırılabilir — süren denetim bitince yeniden deneyin.",
@@ -267,12 +273,30 @@ public class PublicTlsCheckController {
         }
         if (!concurrency.tryAcquire()) {
             leaveIp(ip);
-            return fail(HttpStatus.SERVICE_UNAVAILABLE, "BUSY", Msg.t(
-                    "Denetleyici şu an meşgul — birkaç saniye sonra yeniden deneyin.",
-                    "The checker is busy — retry in a few seconds."));
+            return busy();
         }
+        List<String> ips;
         Map<String, Object> raw;
         try {
+            try {
+                ips = publicAddressesBounded(host);
+            } catch (UnknownHostException e) {
+                // Proxy yolunda ad yerelde çözülemeyebilir (kurum DNS'i dış adları çözmüyor): CONNECT adla gider, proxy kendi
+                // çözer ve kendi politikasını uygular. Doğrudan yolda çözülemeyen (ya da süresinde çözülemeyen) ad denetlenemez.
+                if (proxy == null) {
+                    return fail(HttpStatus.UNPROCESSABLE_ENTITY, "UNRESOLVABLE", Msg.t(
+                            "Alan adı çözümlenemedi.", "The domain name could not be resolved."));
+                }
+                ips = List.of();
+            } catch (IllegalArgumentException e) {
+                return fail(HttpStatus.FORBIDDEN, "NOT_PUBLIC", allowInternal
+                        ? Msg.t("Bu adres denetlenemez (loopback, link-local ya da ayrılmış aralık).",
+                                "This address can't be checked (loopback, link-local or a reserved range).")
+                        : Msg.t("Bu denetleyici yalnız internete açık (public) adresleri kontrol eder.",
+                                "This checker only tests publicly routable addresses."));
+            } catch (java.util.concurrent.RejectedExecutionException e) {
+                return busy();
+            }
             // "default" TLS kipi: tarayıcı gibi TLS 1.3 dâhil en iyisini anlaşır (izleme taramasının "browser" kipi TLS 1.2'ye zorlar).
             raw = proxy != null
                     ? checker.checkViaProxy(host, PORT, proxy, "default", timeoutSeconds)
@@ -363,6 +387,42 @@ public class PublicTlsCheckController {
         return out;
     }
 
+    /**
+     * {@link #publicAddresses} — ama çözümleme {@link #resolvePool} üzerinde ve en çok {@link #resolveTimeoutMs} bekleyerek.
+     * Süre dolarsa iş iptal edilir (kesilemeyen çözümleme iş parçacığını tutmaya devam eder; havuz sınırlı) ve
+     * {@link UnknownHostException} atılır. Havuz doluysa {@link java.util.concurrent.RejectedExecutionException}.
+     */
+    List<String> publicAddressesBounded(String host) throws UnknownHostException {
+        java.util.concurrent.Future<List<String>> f = resolvePool.submit(() -> publicAddresses(host));
+        try {
+            return f.get(Math.max(1L, resolveTimeoutMs), java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (java.util.concurrent.TimeoutException e) {
+            f.cancel(true);
+            throw new UnknownHostException(host);
+        } catch (InterruptedException e) {
+            f.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new UnknownHostException(host);
+        } catch (java.util.concurrent.ExecutionException e) {
+            Throwable c = e.getCause();
+            if (c instanceof UnknownHostException u) throw u;
+            if (c instanceof IllegalArgumentException iae) throw iae;
+            if (c instanceof SecurityException) throw new UnknownHostException(host);
+            if (c instanceof RuntimeException re) throw re;
+            throw new UnknownHostException(host);
+        }
+    }
+
+    /** Test dikişi: çözümleme havuzunda şu an çalışan iş sayısı. */
+    int activeResolves() {
+        return resolvePool.getActiveCount();
+    }
+
+    /** Test dikişi: pod genelindeki boş izin sayısı. */
+    int availablePermits() {
+        return concurrency.availablePermits();
+    }
+
     InetAddress[] resolve(String host) throws UnknownHostException {
         return InetAddress.getAllByName(host);
     }
@@ -398,6 +458,11 @@ public class PublicTlsCheckController {
             if (v4Embedded) return "ipv4-embedded";
             if (h0 == 0x00 || h0 == 0x01) return "reserved";            // ::/8 (NAT64 64:ff9b::/96 dâhil) ve 100::/8
             if (h0 == 0x20 && h1 == 0x02) return "6to4";                // iç IPv4'e tünel olabilir
+            if (h0 == 0x20 && h1 == 0x01) {
+                int h2 = b[2] & 0xFF, h3 = b[3] & 0xFF;
+                if (h2 == 0x00 && h3 == 0x00) return "teredo";          // 2001:0000::/32 — iç IPv4'e tünel olabilir
+                if (h2 == 0x00 && ((h3 & 0xF0) == 0x10 || (h3 & 0xF0) == 0x20)) return "orchid"; // 2001:10::/28, 2001:20::/28
+            }
             return null;
         }
         return "unknown";
@@ -410,6 +475,12 @@ public class PublicTlsCheckController {
         } catch (Exception e) {
             return request.getRemoteAddr();
         }
+    }
+
+    private static ResponseEntity<Map<String, Object>> busy() {
+        return fail(HttpStatus.SERVICE_UNAVAILABLE, "BUSY", Msg.t(
+                "Denetleyici şu an meşgul — birkaç saniye sonra yeniden deneyin.",
+                "The checker is busy — retry in a few seconds."));
     }
 
     private static ResponseEntity<Map<String, Object>> fail(HttpStatus status, String code, String message) {

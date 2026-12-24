@@ -465,8 +465,8 @@ public final class HttpApiRules {
                     if ("CONTAINS".equals(r.op()) && t.contains(r.value())) return null;
                 }
                 String first = values.get(0) == null ? "" : values.get(0).trim();
-                return r.name() + " başlığı \"" + clip(first) + "\" (beklenen " + ("EQ".equals(r.op()) ? "= " : "içerir ")
-                        + "\"" + clip(r.value()) + "\")";
+                return r.name() + " başlığı \"" + clip(headerText(r.name(), first)) + "\" (beklenen " + ("EQ".equals(r.op()) ? "= " : "içerir ")
+                        + "\"" + clip(headerText(r.name(), r.value())) + "\")";
             }
             case "FINAL_URL": {
                 if (KeywordRequestRules.finalUrlMatches(resp.finalUri(), r.value(), resp.monitorUrl())) return null;
@@ -539,6 +539,23 @@ public final class HttpApiRules {
         }
     }
 
+    /** Değeri ASLA yazılmayan başlıklar (oturum çerezi, kimlik bilgisi, API anahtarı) — küçük harf. */
+    static final java.util.Set<String> SECRET_HEADERS = java.util.Set.of(
+            "cookie", "set-cookie", "authorization", "proxy-authorization", "x-api-key", "www-authenticate", "proxy-authenticate");
+
+    /**
+     * Başlık değerinin hata / özet metnindeki hâli (2026-12-24 prod kapısı): hata metni kontrol geçmişine, karta ve alarm
+     * postasına gider. Hassas başlık adı ({@link #SECRET_HEADERS} ya da {@link SecretMask#isSensitive} — token, secret,
+     * password, api-key …) → değer hiç yazılmaz ({@link SecretMask#MASK}); diğerleri {@link SecretMask#maskTokens}'tan geçer
+     * (değerin içindeki JWT / {@code token=} / {@code password=} maskelenir).
+     */
+    static String headerText(String name, String value) {
+        if (value == null || value.isEmpty()) return value;
+        String n = name == null ? "" : name.trim().toLowerCase(Locale.ROOT);
+        if (SECRET_HEADERS.contains(n) || SecretMask.isSensitive(n)) return SecretMask.MASK;
+        return SecretMask.maskTokens(value);
+    }
+
     /** Kuralın kısa tanımı (posta / değerlendirme hatası). */
     public static String describe(Rule r) {
         return switch (r.kind()) {
@@ -559,8 +576,8 @@ public final class HttpApiRules {
             Rule r = rules.get(i);
             switch (r.kind()) {
                 case "HEADER" -> b.append(r.name()).append(" başlığı ").append(switch (r.op()) {
-                    case "EQ" -> "= \"" + clip(r.value()) + "\"";
-                    case "CONTAINS" -> "içerir \"" + clip(r.value()) + "\"";
+                    case "EQ" -> "= \"" + clip(headerText(r.name(), r.value())) + "\"";
+                    case "CONTAINS" -> "içerir \"" + clip(headerText(r.name(), r.value())) + "\"";
                     default -> "var";
                 });
                 case "FINAL_URL" -> b.append("son adres ").append(clip(SecretMask.maskUrlQuery(r.value()))).append(" ile başlar");
