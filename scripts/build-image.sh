@@ -8,8 +8,8 @@
 #   ./scripts/build-image.sh --registry ghcr.io/your-org --push
 #
 # Branch → Image tag mapping:
-#   master          → site-monitor:1.0.0, site-monitor:latest
-#   release/v1.0.0  → site-monitor:1.0.0-rc, site-monitor:staging
+#   main / master   → site-monitor:<VERSION>, site-monitor:latest   (main = this repo's default branch)
+#   release/*       → site-monitor:<VERSION>-rc, site-monitor:staging
 #   develop         → site-monitor:develop-<sha>, site-monitor:develop
 #   feature/*       → site-monitor:feature-<sha>  (local only)
 #
@@ -24,12 +24,18 @@ REGISTRY="${REGISTRY:-}"
 IMAGE_NAME="site-monitor"
 PUSH=false
 
-for arg in "$@"; do
-  case $arg in
+# while + shift: a "for arg" loop never advances past a shifted value, so "--push --registry X" read the wrong word.
+while [ $# -gt 0 ]; do
+  case "$1" in
     --push)       PUSH=true ;;
-    --registry=*) REGISTRY="${arg#*=}" ;;
-    --registry)   shift; REGISTRY="$1" ;;
+    --registry=*) REGISTRY="${1#*=}" ;;
+    --registry)
+      if [ $# -lt 2 ]; then echo "--registry needs a value" >&2; exit 2; fi
+      shift
+      REGISTRY="$1"
+      ;;
   esac
+  shift
 done
 
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
@@ -41,7 +47,7 @@ VERSION=$(cat VERSION | tr -d '[:space:]')
 TAGS=()
 
 case "$BRANCH" in
-  master)
+  main|master)
     TAGS+=("${VERSION}" "latest")
     ENV_VALUES="helm/site-monitor/environments/master.yaml"
     ;;

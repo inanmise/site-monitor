@@ -51,8 +51,8 @@ NS=… REL=… TARGETS="host:port …" [TLS_TARGETS="host:443 …"] bash scripts
 
 ### Docker / image
 ```
-docker-compose up -d                          # local stack (app on :8080)
-./scripts/build-image.ps1                     # branch-aware tags (master→VERSION+latest, develop→develop-<sha>+develop, release/*→VERSION-rc+staging)
+docker-compose up -d                          # local stack: app on :8080 + PostgreSQL 16 (needs DB_PASSWORD in .env)
+./scripts/build-image.ps1                     # branch-aware tags (main/master→VERSION+latest, develop→develop-<sha>+develop, release/*→VERSION-rc+staging)
 ./scripts/build-image.ps1 -Registry ghcr.io/your-org -Push
 ```
 
