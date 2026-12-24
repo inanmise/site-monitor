@@ -926,6 +926,25 @@ class TechErrorIncidentImportServiceTest {
                 .isEqualTo(sourceFp(TechErrorIncidentMapper.Source.of(incidents.findById(a.getId()).orElseThrow()), parts));
     }
 
+    @Test
+    @DisplayName("tüm açıklama parçaları seçilerek içe alma (2026-12-24 hata): bağ satırı yazılır, parçalar tam saklanır,"
+            + " senkron aynı parçalarla izler — eskiden parts sütunu 60 karakterdi ve içe alma VALUE_TOO_LONG ile düşüyordu")
+    void allPartsImportAndSync() {
+        TechErrorReport r = report(1);
+        IncidentRecord a = simple(1, "Ödeme");
+        var out = importer.importIncidents(r.getId(), r.getVersion(),
+                new Request("issues", List.of(a.getId()), PARTS, false), 7L, "x", ALL);
+        String iid = (String) out.imported().get(0).get("issue_id");
+        TechErrorReportIncident l = link(r.getId());
+        assertThat(l.getParts()).isEqualTo(String.join(",", PARTS));
+        assertThat(l.getParts().length()).isGreaterThan(60);
+        assertThat(topic(r.getId(), iid).description()).contains("**Olay bilgileri**").contains("Teknik hata adedi: **1.250**");
+
+        incidentService.update(a.getId(), new HashMap<>(Map.of("affected_customers", 450)), "olayci");
+        assertThat(topic(r.getId(), iid).description()).contains("Etkilenen müşteri: 450");
+        assertThat(link(r.getId()).getParts()).isEqualTo(String.join(",", PARTS));
+    }
+
     // ── İnceleme düzeltmeleri (2026-11-20) ───────────────────────────────────────────────────────────
 
     private void assertNotWritten(Long reportId, TechErrorReport before, String issueId, String topicName) {
