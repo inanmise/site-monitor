@@ -100,9 +100,11 @@ function LevelChangesCard({ scope = 'mine', lang }) {
           { signal: ac.signal })
       } catch {
         res = { success: false, status: 0 }
+      } finally {
+        // Yalnız GÜNCEL okuma bayrağı indirir: yerine geçen yeni okuma sürerken bayrak açık kalır
+        if (alive && my === seq.current) setRefreshing(false)
       }
       if (!alive || my !== seq.current) return
-      setRefreshing(false)
       ctrl.current = null
       const p = parseList(res)
       if (p.ok) {
