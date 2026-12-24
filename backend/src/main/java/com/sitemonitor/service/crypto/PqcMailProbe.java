@@ -1,9 +1,11 @@
 package com.sitemonitor.service.crypto;
 
+import com.sitemonitor.service.AppSettingsService;
 import com.sitemonitor.service.ProxySettings;
 import com.sitemonitor.service.SecretMask;
 import com.sitemonitor.service.SsrfGuard;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.xbill.DNS.DClass;
@@ -43,7 +45,14 @@ import java.util.function.LongSupplier;
  * <p>Her MX sunucusu {@link SsrfGuard} ile ayrı doğrulanır, doğrulanan adrese bağlanılır. SMTP asla HTTP vekiliyle
  * gönderilmez (vekil isteyen kayıt → {@link PqcProtocols#F_PROXY}). MX'ler sırayla ölçülür; her biri ancak kalan süre
  * {@code 2 × zaman aşımı + 0,5 sn}'yi karşılıyorsa başlar (yoksa {@link PqcProtocols#F_TIME}). Ek MX sunucusu çağıranın ana
- * bilgisayar sınırından düşülür ({@code grant}; ilk MX girdinin kendi yuvasıdır) — dolarsa {@link PqcProtocols#F_HOST_LIMIT}.
+ * bilgisayar sınırından düşülür ({@code grant}; gerçekten ölçülen ilk MX girdinin kendi yuvasıdır) — dolarsa
+ * {@link PqcProtocols#F_HOST_LIMIT}. {@value #MAX_MX}'dan çok MX varsa ölçülmeyenler bilinmeyen sayılır (asla
+ * {@code PQ_HYBRID}).
+ *
+ * <p>MX araması her çağrıda KENDİ çözümleyicisini kurar (paylaşılan nesnede zaman aşımı yarışı yok): DNS izlemesinin ana
+ * sorgusuyla aynı sunucular (sistem DNS yapılandırması) ve uygulamanın {@code site.monitor.dns.query-timeout-ms} ayarı
+ * (çağrının sınırının yarısını aşmaz); bütün bekleme yine çağrının sınırıyla kesilir. {@code site.monitor.dns.resolvers}
+ * kullanılmaz — o liste yayılım karşılaştırması içindir (varsayılanı genel DNS sunucuları; iç alan adının MX'ini bilmez).
  */
 @Slf4j
 @Service
@@ -78,13 +87,27 @@ public class PqcMailProbe {
 
     private final SsrfGuard ssrf;
     private final ProxySettings proxy;
-    MxResolver resolver = PqcMailProbe::dnsLookup;
+    MxResolver resolver = this::dnsLookup;
     SmtpProbe smtp = PqcMailProbe::smtpProbe;
     LongSupplier clock = System::currentTimeMillis;
+    /** Çağrı başına çözümleyici (testler sahte verir); verilen sunucu başı zaman aşımıyla kurulur. */
+    ResolverFactory resolverFactory = PqcMailProbe::systemResolver;
+    private AppSettingsService appSettings;
+
+    /** MX araması için çağrı başına yeni çözümleyici. */
+    @FunctionalInterface
+    interface ResolverFactory {
+        Resolver create(Duration perServerTimeout) throws Exception;
+    }
 
     public PqcMailProbe(SsrfGuard ssrf, ProxySettings proxy) {
         this.ssrf = ssrf;
         this.proxy = proxy;
+    }
+
+    @Autowired(required = false)
+    void setAppSettings(AppSettingsService appSettings) {
+        this.appSettings = appSettings;
     }
 
     int timeoutMs() {
@@ -126,7 +149,6 @@ public class PqcMailProbe {
             if ((stop != null && stop.getAsBoolean()) || Thread.currentThread().isInterrupted()) reason = PqcProtocols.F_TIME;
             else if (deadlineMs - clock.getAsLong() < 2L * to + 500) reason = PqcProtocols.F_TIME;
             else if (!first && grant != null && !grant.getAsBoolean()) reason = PqcProtocols.F_HOST_LIMIT;
-            first = false;
             if (reason != null) {
                 row.put("verdict", PqcProtocols.UNKNOWN);
                 row.put("failure", null);
@@ -135,6 +157,8 @@ public class PqcMailProbe {
                 unknown++;
                 continue;
             }
+            // girdinin kendi yuvası yalnız GERÇEKTEN ölçülen ilk MX'e; atlanan MX yuva harcamaz
+            first = false;
             Map<String, Object> one = probeHost(host, useProxy, to);
             row.putAll(one);
             rows.add(row);
@@ -143,6 +167,8 @@ public class PqcMailProbe {
             else if (PqcProtocols.CLASSIC_ONLY.equals(v)) classic++;
             else unknown++;
         }
+        // MAX_MX'ten çok MX: listelenmeyen (hiç ölçülmeyen) MX'ler de bilinmeyen — on hibrit asla yeşil sayılmaz
+        unknown += Math.max(0, mx.total() - mx.hosts().size());
         String verdict = aggregate(pq, classic, unknown);
         Map<String, Object> m = PqcProtocols.unmeasured(PqcHostList.KIND_MAIL, domain, PqcHostList.SMTP_PORT,
                 pq + classic > 0 ? "ok" : "error", null);
@@ -222,26 +248,34 @@ public class PqcMailProbe {
 
     // ── MX araması ───────────────────────────────────────────────────────────────────────────────────────────────
 
-    private static volatile Resolver shared;
-
-    private static Resolver resolver() throws java.net.UnknownHostException {
-        Resolver r = shared;
-        if (r == null) {
-            synchronized (PqcMailProbe.class) {
-                r = shared;
-                if (r == null) { r = new ExtendedResolver(); shared = r; }
-            }
-        }
+    /** Sistem DNS sunucuları (DNS izlemesinin ana sorgusuyla aynı); her çağrıda yeni nesne, kendi zaman aşımıyla. */
+    private static Resolver systemResolver(Duration perServerTimeout) throws Exception {
+        ExtendedResolver r = new ExtendedResolver();
+        r.setTimeout(perServerTimeout);
         return r;
     }
 
+    /** SAF: sunucu başı zaman aşımı — uygulama ayarı, en az 500 ms, çağrı sınırının yarısını aşmaz. */
+    static long perServerTimeoutMs(int appQueryTimeoutMs, int callTimeoutMs) {
+        long half = Math.max(500L, callTimeoutMs / 2L);
+        return Math.max(500L, Math.min(Math.max(500L, appQueryTimeoutMs), half));
+    }
+
+    private int appQueryTimeoutMs() {
+        if (appSettings == null) return 2000;
+        try {
+            return appSettings.getInt("site.monitor.dns.query-timeout-ms", 2000);
+        } catch (RuntimeException e) {
+            return 2000;
+        }
+    }
+
     /** dnsjava ile MX araması; bütün bekleme {@code timeoutMs} ile sınırlı ({@code sendAsync … get}). */
-    static MxLookup dnsLookup(String domain, int timeoutMs) {
+    MxLookup dnsLookup(String domain, int timeoutMs) {
         try {
             Name name = Name.fromString(domain.endsWith(".") ? domain : domain + ".");
             Message query = Message.newQuery(Record.newRecord(name, Type.MX, DClass.IN));
-            Resolver r = resolver();
-            r.setTimeout(Duration.ofMillis(Math.max(500, timeoutMs / 2)));
+            Resolver r = resolverFactory.create(Duration.ofMillis(perServerTimeoutMs(appQueryTimeoutMs(), timeoutMs)));
             Message resp = r.sendAsync(query).toCompletableFuture().get(Math.max(500, timeoutMs), TimeUnit.MILLISECONDS);
             if (resp.getRcode() == Rcode.NXDOMAIN) return new MxLookup(PqcProtocols.F_NO_DOMAIN, List.of(), 0);
             if (resp.getRcode() != Rcode.NOERROR) return new MxLookup(PqcProtocols.F_MX_LOOKUP_FAILED, List.of(), 0);

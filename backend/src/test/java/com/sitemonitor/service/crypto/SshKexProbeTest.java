@@ -210,6 +210,27 @@ class SshKexProbeTest {
         assertThat(SshKexProbe.names(ascii("a,,b"), 0, 4)).isNull();
     }
 
+    @Test
+    @DisplayName("Kuantum adı 64. addan sonra (70. sırada) olsa da bulunur → PQ_HYBRID; tutulan kex listesi yine 64")
+    void pqNameBeyondStoredNames() throws Exception {
+        StringBuilder csv = new StringBuilder();
+        for (int i = 1; i <= 69; i++) csv.append(i == 1 ? "" : ",").append("alg").append(i);
+        csv.append(",mlkem768x25519-sha256,curve25519-sha256,mlkem768x25519-sha256");
+        byte[] kexinit = packet(kexinitPayload(csv.toString(), "ssh-ed25519", "aes128-ctr", "hmac-sha2-256"));
+        SshKexProbe.Result r = read(concat(ascii(OPENSSH), kexinit));
+        assertThat(r.verdict()).isEqualTo(PqcProtocols.PQ_HYBRID);
+        assertThat(r.pqKex()).containsExactly("mlkem768x25519-sha256");
+        assertThat(r.kex()).hasSize(SshKexProbe.MAX_NAMES).doesNotContain("mlkem768x25519-sha256");
+
+        List<String> pq = new java.util.ArrayList<>();
+        byte[] b = ascii(csv.toString());
+        assertThat(SshKexProbe.names(b, 0, b.length, pq)).hasSize(SshKexProbe.MAX_NAMES);
+        assertThat(pq).containsExactly("mlkem768x25519-sha256");
+        // ikinci liste (anahtar türleri) kuantum adı aranmaz: oradaki ad karar değiştirmez
+        byte[] hostOnly = packet(kexinitPayload("curve25519-sha256", "mlkem768x25519-sha256", "aes128-ctr", "hmac-sha2-256"));
+        assertThat(read(concat(ascii(OPENSSH), hostOnly)).verdict()).isEqualTo(PqcProtocols.CLASSIC_ONLY);
+    }
+
     // ---- gerçek soket -------------------------------------------------------------------------------
 
     private static SshKexProbe.Result probeLocal(ServerSocket ss, int timeoutMs) {

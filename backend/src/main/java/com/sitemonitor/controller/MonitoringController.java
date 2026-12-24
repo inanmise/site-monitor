@@ -3128,6 +3128,10 @@ public class MonitoringController {
                                 "SSH kuantum denetimi bu sunucuda şu an kullanılamıyor; biraz sonra yeniden deneyin.",
                                 "The SSH quantum check is not available on this server right now; try again shortly.")));
             }
+            // izlemenin KENDİ vekil kararı (port denetiminin kuralı: AUTO / ON / OFF + NO_PROXY) — vekil gerekiyorsa SSH
+            // ölçülmez (PROXY), bağlanılmaz; IP sürümü (v4 / v6 / auto) adres seçimini süzer
+            com.sitemonitor.service.ProxyPolicyService.Decision pd = portChecker.proxyDecision(m.getHost(), m.getProtocol(), m.getUseProxy());
+            boolean viaProxy = pd != null && pd.viaProxy();
             String user = actor(session);
             com.sitemonitor.service.crypto.SshPqService.Gate gate = sshPq.acquire(user);
             switch (gate) {
@@ -3144,13 +3148,7 @@ public class MonitoringController {
                     return ResponseEntity.status(429).header("Retry-After", String.valueOf(wait)).body(b);
                 }
                 case BUSY -> {
-                    Map<String, Object> b = new LinkedHashMap<>();
-                    b.put("success", false);
-                    b.put("code", "PQC_SSH_BUSY");
-                    b.put("error", com.sitemonitor.util.Msg.t("Sunucu şu an başka SSH denetimleri koşuyor; birkaç saniye sonra yeniden deneyin.",
-                            "The server is running other SSH checks right now; try again in a few seconds."));
-                    b.put("retry_after_seconds", 5);
-                    return ResponseEntity.status(429).header("Retry-After", "5").body(b);
+                    return sshPqBusy();
                 }
                 case CLOSING -> {
                     return ResponseEntity.status(503).header("Retry-After", "10").body(Map.<String, Object>of("success", false,
@@ -3160,18 +3158,36 @@ public class MonitoringController {
                 }
                 default -> { }
             }
+            Map<String, Object> r;
             try {
                 // denetim dış bağlantıdan ÖNCE (testPort deseni): "kim sunucuya nereye bağlanmasını söyledi"
                 auditService.recordAction("PQC_SSH_CHECK", session, "PORT_MONITOR", String.valueOf(m.getId()),
                         AuditDetail.of("host", m.getHost(), "port", m.getPort()), null);
-                Map<String, Object> r = new LinkedHashMap<>(sshPq.probeManual(m.getHost(), m.getPort(), false));
-                r.put("checked_at", ISO.format(Instant.now()));
-                r.put("monitor_id", m.getId());
-                return ok(r);
-            } finally {
+            } catch (RuntimeException e) {
                 sshPq.release();
+                throw e;
             }
+            try {
+                // pod yuvasını probeManual bırakır (ölçüm iş parçacığı gerçekten bitince)
+                r = new LinkedHashMap<>(sshPq.probeManual(m.getHost(), m.getPort(), viaProxy, m.getIpVersion()));
+            } catch (com.sitemonitor.service.crypto.SshPqService.BusyException busy) {
+                return sshPqBusy();
+            }
+            r.put("checked_at", ISO.format(Instant.now()));
+            r.put("monitor_id", m.getId());
+            return ok(r);
         }).orElse(notFound(com.sitemonitor.util.Msg.t("Port izlemesi bulunamadı", "Port monitor not found")));
+    }
+
+    /** 429 PQC_SSH_BUSY — pod'un elle SSH denetim yuvaları dolu. */
+    private static ResponseEntity<Map<String, Object>> sshPqBusy() {
+        Map<String, Object> b = new LinkedHashMap<>();
+        b.put("success", false);
+        b.put("code", "PQC_SSH_BUSY");
+        b.put("error", com.sitemonitor.util.Msg.t("Sunucu şu an başka SSH denetimleri koşuyor; birkaç saniye sonra yeniden deneyin.",
+                "The server is running other SSH checks right now; try again in a few seconds."));
+        b.put("retry_after_seconds", 5);
+        return ResponseEntity.status(429).header("Retry-After", "5").body(b);
     }
 
     /** Kaydetmeden canli kontrol — formdaki tip/expect/sendData ile bir kez calistirir; ne dondugunu + alarm

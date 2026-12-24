@@ -54,9 +54,11 @@ public final class SshKexProbe {
     static final int MAX_LINE_BYTES = 1024;
     static final int MAX_PACKET = 256 * 1024;
     static final int MAX_SKIPPED_PACKETS = 4;
-    /** Bir ad listesinde tutulan en çok ad (fazlası okunur, tutulmaz). */
+    /** Bir ad listesinde tutulan en çok ad (fazlası okunur, tutulmaz; kuantum adları yine de TÜM listede aranır). */
     static final int MAX_NAMES = 64;
     static final int MAX_NAME = 128;
+    private static final int PQ_MIN_LEN = PQ_KEX.stream().mapToInt(String::length).min().orElse(1);
+    private static final int PQ_MAX_LEN = PQ_KEX.stream().mapToInt(String::length).max().orElse(MAX_NAME);
     static final int MAX_SOFTWARE = 100;
 
     private static final int MSG_IGNORE = 2;
@@ -193,20 +195,20 @@ public final class SshKexProbe {
         int p = off + 1 + 16;
         if (p > end) return Result.failed(PqcProtocols.F_BAD_PACKET, id.software, id.protoVersion);
         List<List<String>> lists = new ArrayList<>();
+        // kuantum adı listenin HERHANGİ bir yerinde olabilir: ilk listede (kex) tutulan 64 adın ötesi de taranır
+        List<String> pq = new ArrayList<>();
         for (int i = 0; i < 6; i++) {
             if (p + 4 > end) return Result.failed(PqcProtocols.F_BAD_PACKET, id.software, id.protoVersion);
             long n = ((buf[p] & 0xFFL) << 24) | ((buf[p + 1] & 0xFFL) << 16) | ((buf[p + 2] & 0xFFL) << 8) | (buf[p + 3] & 0xFFL);
             p += 4;
             if (n > end - p) return Result.failed(PqcProtocols.F_BAD_PACKET, id.software, id.protoVersion);
-            List<String> names = names(buf, p, (int) n);
+            List<String> names = names(buf, p, (int) n, i == 0 ? pq : null);
             if (names == null) return Result.failed(PqcProtocols.F_BAD_PACKET, id.software, id.protoVersion);
             lists.add(names);
             p += (int) n;
         }
         List<String> kex = new ArrayList<>();
         for (String k : lists.get(0)) if (!PSEUDO.contains(k)) kex.add(k);
-        List<String> pq = new ArrayList<>();
-        for (String k : kex) if (PQ_KEX.contains(k)) pq.add(k);
         Set<String> weak = new LinkedHashSet<>();
         for (List<String> l : lists) for (String a : l) if (WEAK.contains(a)) weak.add(a);
         String verdict = !pq.isEmpty() ? PqcProtocols.PQ_HYBRID : kex.isEmpty() ? PqcProtocols.UNKNOWN : PqcProtocols.CLASSIC_ONLY;
@@ -217,6 +219,14 @@ public final class SshKexProbe {
 
     /** Ad listesi: virgüllü US-ASCII adlar (0x21–0x7E); boş liste geçerli. Bozuk → null. */
     static List<String> names(byte[] buf, int off, int len) {
+        return names(buf, off, len, null);
+    }
+
+    /**
+     * Ad listesi; ilk {@value #MAX_NAMES} ad tutulur. {@code pqOut} verilirse listedeki HER ad (tutulmayanlar dahil)
+     * {@link #PQ_KEX} ile karşılaştırılır, bulunanlar bir kez ve sırayla eklenir.
+     */
+    static List<String> names(byte[] buf, int off, int len, List<String> pqOut) {
         List<String> out = new ArrayList<>();
         if (len == 0) return out;
         int start = off;
@@ -229,7 +239,15 @@ public final class SshKexProbe {
                     int c = buf[k] & 0xFF;
                     if (c < 0x21 || c > 0x7E) return null;
                 }
-                if (out.size() < MAX_NAMES) out.add(new String(buf, start, n, StandardCharsets.US_ASCII));
+                String name = null;
+                if (out.size() < MAX_NAMES) {
+                    name = new String(buf, start, n, StandardCharsets.US_ASCII);
+                    out.add(name);
+                }
+                if (pqOut != null && n >= PQ_MIN_LEN && n <= PQ_MAX_LEN) {
+                    if (name == null) name = new String(buf, start, n, StandardCharsets.US_ASCII);
+                    if (PQ_KEX.contains(name) && !pqOut.contains(name)) pqOut.add(name);
+                }
                 start = i + 1;
             }
         }

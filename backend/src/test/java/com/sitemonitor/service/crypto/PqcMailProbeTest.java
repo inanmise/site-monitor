@@ -210,4 +210,101 @@ class PqcMailProbeTest {
         assertThat(PqcMailProbe.aggregate(0, 0, 3)).isEqualTo(PqcProtocols.UNKNOWN);
         assertThat(PqcMailProbe.aggregate(0, 0, 0)).isEqualTo(PqcProtocols.UNKNOWN);
     }
+
+    @Test
+    @DisplayName("10'dan çok MX: ölçülmeyen MX'ler bilinmeyen sayılır — 11 MX'in ilk 10'u hibrit → PARTIAL (asla PQ_HYBRID)")
+    void unlistedMxCountAsUnknown() {
+        List<String> ten = new ArrayList<>();
+        for (int i = 1; i <= 10; i++) ten.add("mx" + i + ".example.com");
+        probe.resolver = (d, to) -> new PqcMailProbe.MxLookup("OK", ten, 11);
+        probe.smtp = (a, sni, to) -> { probed.add(sni); return detail(PqKeyExchangeProbe.Result.SUPPORTED, null); };
+        Map<String, Object> m = probe.probe("example.com", false, 600_000, null, null);
+        assertThat(probed).hasSize(10);
+        assertThat(m.get("mail_verdict")).isEqualTo(PqcProtocols.PARTIAL);
+        assertThat(m.get("mx_measured")).isEqualTo(10);
+        assertThat(m.get("mx_truncated")).isEqualTo(true);
+        assertThat(m.get("status")).isEqualTo("ok");
+        // tam 10 MX (kesilmemiş) hepsi hibrit → PQ_HYBRID kalır
+        probe.resolver = (d, to) -> new PqcMailProbe.MxLookup("OK", ten, 10);
+        assertThat(probe.probe("example.com", false, 600_000, null, null).get("mail_verdict")).isEqualTo(PqcProtocols.PQ_HYBRID);
+    }
+
+    @Test
+    @DisplayName("Atlanan ilk MX yuva harcamaz: ilk MX durdurulursa ikincisi girdinin kendi yuvasıyla, ancak üçüncüsü yuva ister")
+    void skippedFirstMxDoesNotConsumeTheOwnSlot() {
+        probe.resolver = (d, to) -> new PqcMailProbe.MxLookup("OK", List.of("a.example.com", "b.example.com", "c.example.com"), 3);
+        probe.smtp = (a, sni, to) -> { probed.add(sni); return detail(PqKeyExchangeProbe.Result.SUPPORTED, null); };
+        AtomicInteger stops = new AtomicInteger();
+        AtomicInteger grants = new AtomicInteger();
+        Map<String, Object> m = probe.probe("example.com", false, 60_000,
+                () -> { grants.incrementAndGet(); return true; }, () -> stops.getAndIncrement() == 0);
+        assertThat(rows(m).get(0).get("not_scanned")).isEqualTo(PqcProtocols.F_TIME);
+        assertThat(probed).containsExactly("b.example.com", "c.example.com");
+        assertThat(grants.get()).isEqualTo(1);
+    }
+
+    static org.xbill.DNS.Message mxAnswer(String... targets) throws Exception {
+        org.xbill.DNS.Message resp = new org.xbill.DNS.Message();
+        resp.getHeader().setRcode(org.xbill.DNS.Rcode.NOERROR);
+        int pri = 10;
+        for (String t : targets) {
+            resp.addRecord(new org.xbill.DNS.MXRecord(org.xbill.DNS.Name.fromString("example.com."), org.xbill.DNS.DClass.IN,
+                    300, pri, org.xbill.DNS.Name.fromString(t)), org.xbill.DNS.Section.ANSWER);
+            pri += 10;
+        }
+        return resp;
+    }
+
+    @Test
+    @DisplayName("MX araması her çağrıda KENDİ çözümleyicisini kurar; sunucu başı süre uygulama ayarından, çağrı sınırının yarısını aşmaz")
+    void resolverIsPerCallWithAppTimeout() throws Exception {
+        List<org.xbill.DNS.Resolver> made = new ArrayList<>();
+        List<java.time.Duration> timeouts = new ArrayList<>();
+        org.xbill.DNS.Message answer = mxAnswer("mx2.example.com.", "mx1.example.com.");
+        probe.resolverFactory = t -> {
+            org.xbill.DNS.Resolver r = mock(org.xbill.DNS.Resolver.class);
+            when(r.sendAsync(org.mockito.ArgumentMatchers.any(org.xbill.DNS.Message.class)))
+                    .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(answer));
+            made.add(r);
+            timeouts.add(t);
+            return r;
+        };
+        // ayar yok → 2 sn (8 sn sınırın yarısını aşmaz)
+        PqcMailProbe.MxLookup a = probe.dnsLookup("example.com", 8_000);
+        assertThat(a.status()).isEqualTo("OK");
+        assertThat(a.hosts()).containsExactly("mx2.example.com", "mx1.example.com");
+        com.sitemonitor.service.AppSettingsService settings = mock(com.sitemonitor.service.AppSettingsService.class);
+        when(settings.getInt(eq("site.monitor.dns.query-timeout-ms"), org.mockito.ArgumentMatchers.anyInt())).thenReturn(3_000);
+        probe.setAppSettings(settings);
+        probe.dnsLookup("example.com", 8_000);
+        probe.dnsLookup("example.com", 2_000);
+        assertThat(made).hasSize(3);
+        assertThat(made.get(0)).isNotSameAs(made.get(1));
+        assertThat(made.get(1)).isNotSameAs(made.get(2));
+        assertThat(timeouts).containsExactly(java.time.Duration.ofMillis(2_000), java.time.Duration.ofMillis(3_000),
+                java.time.Duration.ofMillis(1_000));
+        // hiç yanıt vermeyen çözümleyici: bekleme çağrının sınırıyla kesilir
+        probe.resolverFactory = t -> {
+            org.xbill.DNS.Resolver r = mock(org.xbill.DNS.Resolver.class);
+            when(r.sendAsync(org.mockito.ArgumentMatchers.any(org.xbill.DNS.Message.class)))
+                    .thenReturn(new java.util.concurrent.CompletableFuture<>());
+            return r;
+        };
+        long t0 = System.nanoTime();
+        assertThat(probe.dnsLookup("example.com", 500).status()).isEqualTo(PqcProtocols.F_MX_LOOKUP_FAILED);
+        assertThat(java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)).isLessThan(5_000);
+        // kurulamayan çözümleyici → arama başarısız (istisna sızmaz)
+        probe.resolverFactory = t -> { throw new java.net.UnknownHostException("yapılandırma yok"); };
+        assertThat(probe.dnsLookup("example.com", 500).status()).isEqualTo(PqcProtocols.F_MX_LOOKUP_FAILED);
+    }
+
+    @Test
+    @DisplayName("Sunucu başı süre: ayar, en az 500 ms, çağrı sınırının yarısını aşmaz")
+    void perServerTimeoutRule() {
+        assertThat(PqcMailProbe.perServerTimeoutMs(2_000, 8_000)).isEqualTo(2_000);
+        assertThat(PqcMailProbe.perServerTimeoutMs(6_000, 8_000)).isEqualTo(4_000);
+        assertThat(PqcMailProbe.perServerTimeoutMs(100, 8_000)).isEqualTo(500);
+        assertThat(PqcMailProbe.perServerTimeoutMs(2_000, 600)).isEqualTo(500);
+        assertThat(PqcMailProbe.perServerTimeoutMs(-5, 500)).isEqualTo(500);
+    }
 }
