@@ -88,10 +88,22 @@ public class ProxySettings {
     public java.net.Socket openConnectTunnel(String targetHost, int targetPort, int timeoutMs,
                                              java.util.function.Consumer<java.net.Socket> onSocket) throws java.io.IOException {
         if (!enabled()) throw new java.io.IOException("vekil tanımlı değil");
+        return openTunnel(host, port, user, pass, targetHost, targetPort, timeoutMs, onSocket);
+    }
+
+    /**
+     * VERİLEN vekil ucunda {@code CONNECT} tüneli (2026-12-24 güvenlik incelemesi): herkese açık TLS denetleyicisinin
+     * kendi statik proxy'si — sunucunun {@code site.monitor.proxy.*} kimlik bilgisi oraya ASLA gitmez ({@code user} null).
+     * Davranış örnek metotla aynı (bayt bayt yanıt okuma, tavanlı başlıklar).
+     */
+    public static java.net.Socket openTunnel(String proxyHost, int proxyPort, String user, String pass,
+                                             String targetHost, int targetPort, int timeoutMs,
+                                             java.util.function.Consumer<java.net.Socket> onSocket) throws java.io.IOException {
+        if (proxyHost == null || proxyHost.isBlank() || proxyPort <= 0) throw new java.io.IOException("vekil tanımlı değil");
         java.net.Socket raw = new java.net.Socket();
         if (onSocket != null) onSocket.accept(raw);
         try {
-            raw.connect(new java.net.InetSocketAddress(host, port), timeoutMs);
+            raw.connect(new java.net.InetSocketAddress(proxyHost, proxyPort), timeoutMs);
             raw.setSoTimeout(timeoutMs);
             String crlf = "\r\n";
             StringBuilder req = new StringBuilder()

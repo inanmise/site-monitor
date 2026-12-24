@@ -177,3 +177,20 @@ export function changeModel(row, t, limit = 4) {
     : parsed ? Object.keys(parsed).map((f) => ({ key: f, label: fieldLabel(t, f), diff: false, full: `${fieldLabel(t, f)}: ${formatValue(t, parsed[f])}` })) : []
   return { parsed, diff, all, chips: all.slice(0, limit), more: Math.max(0, all.length - limit) }
 }
+
+/**
+ * "Etkin erişim" sekmesi çizilsin mi (2026-12-24 güvenlik): sunucu (`GET /api/admin/users/{id}/effective-access`)
+ * global görücüye ya da `/impact` ile AYNI yazma kapısına izin verir — hedefin birincil takımını YÖNETEN
+ * (`manage_team_ids`) ve hedef USER / TEAM_ADMIN. Bu paneli yönetici (`isAdmin`) açar; global yönetici her kullanıcıyı
+ * görür, kapsamlı müdür yalnız yönettiği takımın USER / TEAM_ADMIN kişisini. Kapsam bilinmiyorsa (eski sunucu, görüntü
+ * gelmedi) çizilmez — basılıp 403 yiyen sekme yok; asıl karar yine sunucunun.
+ */
+export const EFFECTIVE_ACCESS_SCOPED_ROLES = ['USER', 'TEAM_ADMIN']
+export function canSeeEffectiveAccess({ isAdmin, globalAdmin, scope, user }) {
+  if (!isAdmin) return false
+  if (globalAdmin) return true
+  if (!user || !EFFECTIVE_ACCESS_SCOPED_ROLES.includes(user.system_role)) return false
+  const ids = scope && Array.isArray(scope.manage_team_ids) ? scope.manage_team_ids : null
+  if (!ids || user.team_id == null || user.team_id === '') return false
+  return ids.some((x) => String(x) === String(user.team_id))
+}
