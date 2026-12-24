@@ -46,6 +46,13 @@ public class OnCallRoutineManagerService {
 
     final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
     private volatile Snapshot cached;
+    /** Boş bellekte hesap kilidini bekleme sınırı (PublicPqcSummaryController deseni); dolunca null → çağıran 503. */
+    static final long LOCK_WAIT_MS = 2_500L;
+    /** Başarısız hesap bu süre hatırlanır — veritabanı kesintisinde her istek yeniden hesaplamaya kalkmaz. */
+    static final long FAILURE_BACKOFF_MS = 10_000L;
+    /** Kilit bekleme sınırı (testlerde kısaltılır). */
+    long lockWaitMs = LOCK_WAIT_MS;
+    private volatile long failedAt = Long.MIN_VALUE;
 
     public OnCallRoutineManagerService(OnCallRoutineService svc, OnCallRoutineStore store, OnCallRoutineReportStore reports) {
         this.svc = svc;
@@ -75,22 +82,39 @@ public class OnCallRoutineManagerService {
      * Önbellekli kurum verisi. {@code maxAgeMs} = kabul edilen en eski hesap; eksik parçalı hesap ayrıca
      * {@link OnCallRoutineReportCodes#MANAGER_FRESH_MIN_MS}'den eski değilse kullanılır. Tek hesap aynı anda; başka bir istek
      * hesaplarken eldeki (eski) anlık görüntü varsa BEKLEMEDEN o döner (2026-12-11 inceleme, başarım — yanıt kendi
-     * {@code as_of}'unu taşır); hiç görüntü yoksa beklenir (her ifade 15 sn sınırlı).
+     * {@code as_of}'unu taşır); hiç görüntü yoksa kilit en çok {@link #LOCK_WAIT_MS} beklenir (2026-12-24: sınırsız
+     * {@code lock()} istek iş parçacıklarını kilitlenen bir hesabın arkasında bekletiyordu) — alınamazsa {@code null}.
+     * Başarısız hesap {@link #FAILURE_BACKOFF_MS} boyunca hatırlanır; o sürede ve hesap hata verdiğinde de eldeki (eski)
+     * görüntü, o da yoksa {@code null} döner. {@code null} = "okunamadı" — çağıran 503 verir, asla boş pano uydurulmaz.
      */
     public Snapshot snapshot(long maxAgeMs) {
         Snapshot c = cached;
         long now = clock.getAsLong();
         if (usable(c, now, maxAgeMs)) return c;
-        if (c != null) {
-            if (!lock.tryLock()) return c;
-        } else {
-            lock.lock();
+        boolean locked;
+        try {
+            locked = c != null ? lock.tryLock()
+                    : lock.tryLock(Math.max(0, lockWaitMs), java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return c;
         }
+        if (!locked) return c;
         try {
             c = cached;
             now = clock.getAsLong();
             if (usable(c, now, maxAgeMs)) return c;
-            Snapshot s = compute();
+            long since = now - failedAt;
+            if (failedAt != Long.MIN_VALUE && since >= 0 && since < FAILURE_BACKOFF_MS) return c;
+            Snapshot s;
+            try {
+                s = compute();
+            } catch (RuntimeException e) {
+                failedAt = now;
+                log.warn("Nöbet rutini yönetici panosu hesaplanamadı: {}", e.getClass().getSimpleName());
+                return c;
+            }
+            failedAt = Long.MIN_VALUE;
             cached = s;
             return s;
         } finally {

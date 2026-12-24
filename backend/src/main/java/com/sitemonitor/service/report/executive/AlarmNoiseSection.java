@@ -5,14 +5,19 @@ import com.sitemonitor.repository.AlertEventRepository;
 import com.sitemonitor.service.AlertNoiseService;
 import com.sitemonitor.service.AlertOwnership;
 import com.sitemonitor.service.MonitorTypeCatalog;
+import com.sitemonitor.service.retention.RetentionCatalog;
+import com.sitemonitor.service.retention.RetentionPolicy;
+import com.sitemonitor.service.retention.RetentionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -84,18 +89,77 @@ public class AlarmNoiseSection implements ExecutiveSummarySection {
 
     @Override
     public SectionResult compute(ExecutiveSummaryContext ctx) {
+        // Saklama sınırı (2026-12-24): çözülmüş alarmlar alarm saklama süresi dolunca silinir. Ay başı kesimden önceyse
+        // ayın alarmları kısmen / tamamen yok — sıfır satır "hiç alarm açılmadı" diye SORUNSUZ görünmesin.
+        int days = alertRetentionDays();
+        Instant cutoff = retentionCutoff(ctx.now(), days);
+        if (purged(ctx.from(), cutoff)) return purgedResult(days);
         // Okuma hatası bölümü ERROR yapar (2026-10-12) — önceki ay / envanter düşerse karşılaştırma ya da takım eşlemesi
         // sessizce eksik kalıp gönderilen ay o görüntüyle kapanmasın; zamanlanmış gönderim yeniden dener.
         List<Ev> events = rows(ctx, ctx.fromIso(), ctx.toIso());
         Long prev;
-        if (ctx.teamScoped()) {
+        boolean prevPurged = purged(ctx.prevFrom(), cutoff);
+        if (prevPurged) {
+            prev = null;                                        // önceki ay eksik — karşılaştırma yapılmaz
+        } else if (ctx.teamScoped()) {
             long n = 0;
             for (Ev e : rows(ctx, ctx.prevFromIso(), ctx.fromIso())) if (inScope(ctx, e)) n++;
             prev = n;
         } else {
             prev = alertRepo.countCreatedBetween(ctx.prevFromIso(), ctx.fromIso());
         }
-        return evaluate(ctx, events, prev);
+        return evaluate(ctx, events, prev, prevPurged ? days : 0);
+    }
+
+    /** Alarm saklama politikası ({@link RetentionCatalog}): çözülmüş alarmlar {@code resolved_at} yaşıyla silinir. */
+    static final String RETENTION_POLICY = "alert-events";
+
+    /** Saklama gününün kaynağı — yoksa (elle kurulan testler) sınır yok. */
+    @Autowired(required = false)
+    RetentionService retentionService;
+
+    /** Alarm olaylarının ETKİN saklama günü; 0 = sınır yok (servis yok). Okunamazsa politika varsayılanı. */
+    int alertRetentionDays() {
+        if (retentionService == null) return 0;
+        RetentionPolicy p = RetentionCatalog.byId(RETENTION_POLICY).orElse(null);
+        if (p == null) return 0;
+        try {
+            return Math.max(0, retentionService.effectiveDays(p));
+        } catch (RuntimeException e) {
+            return p.defaultDays();
+        }
+    }
+
+    /** Kesim anı = şimdi − gün; gün ≤ 0 → sınır yok (null). */
+    static Instant retentionCutoff(Instant now, int days) {
+        return days <= 0 || now == null ? null : now.minus(days, ChronoUnit.DAYS);
+    }
+
+    /** Dönem kesimden önce mi başlıyor (o dönemin çözülmüş alarmları silinmiş olabilir). */
+    static boolean purged(Instant periodStart, Instant cutoff) {
+        return cutoff != null && periodStart != null && periodStart.isBefore(cutoff);
+    }
+
+    /** Bölüm sonucu saklama süresi nedeniyle "değer yok" mu ({@link #purgedResult} — eğilim bu ayı notla söyler). */
+    static boolean isPurged(SectionResult r) {
+        if (r == null) return false;
+        for (SectionResult.Verdict v : r.verdicts()) if ("RETENTION".equals(v.code())) return true;
+        return false;
+    }
+
+    /** Ayın alarm kayıtları saklama süresi nedeniyle eksik: değer yok (asla "0 alarm"), tablolar boş. */
+    static SectionResult purgedResult(int days) {
+        SectionResult.Builder b = SectionResult.builder(KEY, ORDER, TITLE).headlineKpi("total_alarms");
+        b.status(NO_DATA).verdict("RETENTION", T_NEUTRAL, "Bu ayın alarm kayıtları saklama süresi (" + days
+                + " gün) dolduğu için kısmen ya da tamamen silindi; alarm sayıları ve süreler gösterilmez.", days);
+        b.kpi(new Kpi("total_alarms", "Açılan alarm", null, "int", T_NEUTRAL, null, List.of(), null, null, null));
+        b.kpi(new Kpi("mtta", "Ortalama sahiplenme süresi (MTTA)", null, "minutes", T_NEUTRAL, null, List.of(),
+                null, null, null));
+        b.kpi(new Kpi("mttr", "Ortalama çözüm süresi (MTTR)", null, "minutes", T_NEUTRAL, null, List.of(),
+                null, null, null));
+        b.note("RETENTION", "Çözülmüş alarmlar " + days + " gün sonra silinir (Ayarlar → Veri Saklama); bu ayın sayıları "
+                + "artık eksik olurdu.", days);
+        return b.build();
     }
 
     /** {@code [from, to)} içinde açılan alarmlar — kurum geneli, koşu boyu paylaşılır (takım süzmesi çağıranda). */
@@ -140,6 +204,11 @@ public class AlarmNoiseSection implements ExecutiveSummarySection {
     }
 
     SectionResult evaluate(ExecutiveSummaryContext ctx, List<Ev> events, Long prevCount) {
+        return evaluate(ctx, events, prevCount, 0);
+    }
+
+    /** @param prevPurgedDays &gt; 0 → önceki ayın kayıtları saklama süresiyle eksik (karşılaştırma yapılmadı notu). */
+    SectionResult evaluate(ExecutiveSummaryContext ctx, List<Ev> events, Long prevCount, int prevPurgedDays) {
         boolean teamScope = ctx.teamScoped();
         SectionResult.Builder b = SectionResult.builder(KEY, ORDER, TITLE).headlineKpi("total_alarms");
         Map<String, Long> domainTeam = new java.util.HashMap<>();
@@ -335,6 +404,10 @@ public class AlarmNoiseSection implements ExecutiveSummarySection {
                         + AlertNoiseService.FLAP_MAX_AVG_MINUTES + " dk. Sessiz kapanışlar (silme / duraklatma) MTTR'a girmez.",
                 AlertNoiseService.FLAP_MIN_ALERTS, AlertNoiseService.FLAP_MAX_AVG_MINUTES);
         if (silent > 0) b.note("SILENT", silent + " alarm sessiz kapandı (kurtarma sayılmadı).", silent);
+        if (prevPurgedDays > 0) {
+            b.note("PREV_RETENTION", "Geçen ayın alarm kayıtları saklama süresi (" + prevPurgedDays
+                    + " gün) dolduğu için eksik; geçen ayla karşılaştırma yapılmadı.", prevPurgedDays);
+        }
         if (teamScope) {
             b.note("TEAM_SCOPE", "Takımın alarmları: takıma damgalı alarmlar ile takımın sorumlu (SY) ya da uygulama "
                     + "geliştirici (UG) olduğu envanter kayıtlarının sertifika, erişim ve envanterden türeyen Port/DNS "

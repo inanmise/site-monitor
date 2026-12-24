@@ -191,6 +191,37 @@ class OnCallRoutineJobTest {
     }
 
     @Test
+    @DisplayName("prod kapısı 2026-12-24: bildirim gitmeden gün yeniden açıldı → tamamlama bildirimi gönderilmez, işaret ilerler")
+    void reopenedBeforeNoticeSendsNothing() {
+        TeamCtx c = completedThursday();
+        rig.svc.reopenDay(c, THU, rig.store.day(TEAM, "2026-11-26").version(), B);
+        Instant now = THU_0930.plusSeconds(60);
+        notifier(now).sendPendingCompletions(now, () -> false);
+        assertThat(mails.get()).isZero();
+        verify(push, never()).enqueueTeamNoticeLocalized(anyLong(), anyString(), anyString(), anyString(), anyString(), any(),
+                anyString(), any());
+        assertThat(rig.store.notice(TEAM, OnCallRoutineCodes.NOTICE_COMPLETE, "2026-11-26#1")).isNull();
+        assertThat(rig.store.day(TEAM, "2026-11-26").notifiedSeq()).isEqualTo(1);
+        assertThat(ourLogs(DONE_TRIGGER)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("prod kapısı 2026-12-24: yeniden açılıp gün sonunda INCOMPLETE kapanan güne tamamlama bildirimi gitmez")
+    void closedIncompleteAfterReopenSendsNothing() {
+        TeamCtx c = completedThursday();
+        rig.svc.reopenDay(c, THU, rig.store.day(TEAM, "2026-11-26").version(), B);
+        jdbc.update("UPDATE oncall_routine_days SET status = 'INCOMPLETE' WHERE team_id = ? AND routine_day = ?", TEAM, "2026-11-26");
+        Instant now = THU_0930.plusSeconds(120);
+        notifier(now).sendPendingCompletions(now, () -> false);
+        assertThat(mails.get()).isZero();
+        assertThat(rig.store.notice(TEAM, OnCallRoutineCodes.NOTICE_COMPLETE, "2026-11-26#1")).isNull();
+        assertThat(rig.store.day(TEAM, "2026-11-26").notifiedSeq()).isEqualTo(1);
+        // ikinci tur: aday kalmadı
+        notifier(now).sendPendingCompletions(now, () -> false);
+        assertThat(mails.get()).isZero();
+    }
+
+    @Test
     @DisplayName("SENDING'de kalan sahiplenme 15 dk sonra UNKNOWN + TEK 'sonuç bilinmiyor' izi; asla yeniden gönderilmez")
     void staleSendingBecomesUnknownOnce() {
         completedThursday();

@@ -359,6 +359,71 @@ class OnCallRoutineReportH2Test {
         assertThat(m.snapshot(60_000)).isNotSameAs(s1);
     }
 
+    @Test
+    @DisplayName("yönetici panosu: görüntü yokken kilit sınırlı beklenir — başka hesap sürerken null (çağıran 503), asılı kalmaz")
+    void managerNoSnapshotLockWaitIsBounded() throws Exception {
+        fixture();
+        OnCallRoutineManagerService m = new OnCallRoutineManagerService(svc, rig.store, reports);
+        m.lockWaitMs = 200;
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(1);
+        Thread other = new Thread(() -> {
+            m.lock.lock();
+            try {
+                held.countDown();
+                done.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            } finally {
+                m.lock.unlock();
+            }
+        });
+        other.start();
+        try {
+            assertThat(held.await(10, TimeUnit.SECONDS)).isTrue();
+            long t0 = System.nanoTime();
+            assertThat(m.snapshot(60_000)).isNull();
+            assertThat(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t0)).isLessThan(3_000);
+        } finally {
+            done.countDown();
+            other.join(10_000);
+        }
+        assertThat(m.snapshot(60_000)).isNotNull();   // kilit boşalınca hesaplanır
+    }
+
+    @Test
+    @DisplayName("yönetici panosu: hesap hatası null döner ve geri çekilme süresince yeniden hesaplanmaz; sonra yeniden denenir")
+    void managerComputeFailureBacksOff() {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        boolean[] failing = { true };
+        OnCallRoutineManagerService m = new OnCallRoutineManagerService(svc, rig.store, reports) {
+            @Override
+            Snapshot compute() {
+                calls.incrementAndGet();
+                if (failing[0]) throw new org.springframework.dao.DataAccessResourceFailureException("db kapalı");
+                return new Snapshot(clock.getAsLong(), Instant.EPOCH, LocalDate.parse("2026-11-26"), List.of(), false,
+                        false, false, false, false, List.of());
+            }
+        };
+        long[] now = { 1_000_000L };
+        m.clock = () -> now[0];
+        assertThat(m.snapshot(60_000)).isNull();
+        assertThat(calls.get()).isEqualTo(1);
+        now[0] += OnCallRoutineManagerService.FAILURE_BACKOFF_MS - 1;
+        assertThat(m.snapshot(60_000)).isNull();      // geri çekilme: hesap denenmez
+        assertThat(calls.get()).isEqualTo(1);
+        failing[0] = false;
+        now[0] += 2;
+        OnCallRoutineManagerService.Snapshot s = m.snapshot(60_000);
+        assertThat(s).isNotNull();
+        assertThat(calls.get()).isEqualTo(2);
+        // Sonraki hata eldeki (eski) görüntüyü bozmaz: eskiyince hesap hata verse de o döner
+        failing[0] = true;
+        now[0] += 120_000;
+        assertThat(m.snapshot(60_000)).isSameAs(s);
+        assertThat(calls.get()).isEqualTo(3);
+    }
+
     EmailNotificationService failingMail(String status) {
         EmailNotificationService mail = mock(EmailNotificationService.class);
         when(mail.sendHtml(any(), any(), anyString(), anyString(), anyString(), any(), anyBoolean(), anyList())).thenReturn(status);

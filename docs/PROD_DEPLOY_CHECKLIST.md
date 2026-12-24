@@ -646,9 +646,16 @@ Prod 20.185'ten eskiyse geçerlidir (satırın sürümünden eskiyse o satır). 
                        '2026-10-23-audit-chain-restart',
                        '2026-11-06-redundant-index-cleanup', '2026-10-31-holiday-calendar-seed',
                        '2026-11-14-ad-org-role-lock-repair', '2026-10-18-tech-error-outage-sentence',
-                       '2026-11-15-holiday-calendar-10y')
+                       '2026-11-15-holiday-calendar-10y', '2026-11-19-derived-monitor-orphan-cleanup',
+                       '2026-11-26-availability-rollup-recompute', '2026-11-26-bootstrap-admin-placeholder-password',
+                       '2026-12-03-availability-maintenance-backfill', '2026-12-03-cert-last-known-backfill')
    ORDER BY applied_at;
   ```
+  Uzun sürebilenler: `2026-11-26-availability-rollup-recompute` (erişilebilirlik özetini haftalık dilimlerle yeniden hesaplar,
+  15 dk sonra başlar, saatlik turlarla birkaç saat sürebilir; başka sürümde pod yaşarken bekler) ve
+  `2026-12-03-availability-maintenance-backfill` (20 dk sonra). `2026-11-26-bootstrap-admin-placeholder-password`, bootstrap
+  `admin` hesabının parolası bir yer tutucuysa (`REPLACE_ME`, `CHANGE_ME` …) o hesaba "parolayı değiştir" zorunluluğu koyar —
+  prod'da bu hesabı kullanan varsa önceden haber verin.
 
 ### 20.209 → 20.211 — bir kerelik
 Prod 20.211'den eskiyse geçerlidir. Ayrıntı: [`CHANGELOG.md`](../CHANGELOG.md). Kapı raporu:
@@ -787,6 +794,29 @@ görünmez; içe aktarılmış revizyon 24 panellerinin yeni ikisi "veri yok" g�
 
 **Geri alma:** eski sürüm `cleanup` kontrolünü bilmez; `watchdog_state` tablosundaki satırı kalır, okunmaz.
 
+### Varsayılanı açık gelen özellikler — prod kararı (2026-12-24 prod kapısı) — bir kerelik
+Bu özellikler Helm değeri olmadan da AÇIK gelir. Prod'da istenmiyorsa `config.extraEnv` ile kapatın (master.yaml).
+
+**Öncesi**
+- [ ] **Herkese açık `/check` sayfası** (oturumsuz SSL / TLS / kuantum denetleyicisi): varsayılan AÇIK
+      (`PUBLIC_CHECK_ENABLED=true`) ve **iç adresleri de denetler** (`PUBLIC_CHECK_ALLOW_INTERNAL=true`: RFC 1918 / ULA /
+      CGNAT). Route / NetScaler internetten erişilebiliyorsa en az `PUBLIC_CHECK_ALLOW_INTERNAL=false` yapın (yoksa iç ağın
+      443 portları dışarıdan yoklanabilir); sayfa hiç istenmiyorsa `PUBLIC_CHECK_ENABLED=false` (bütün `/check` uçları 404).
+      Kurum geneli kuantum özeti (yalnız sayılar) Ayarlar → Genel → `site.monitor.public-check.pqc-summary` ile kapatılır.
+      Ayrıntı: [`RUNBOOK.md` → Herkese açık /check sayfası](RUNBOOK.md#herkese-açık-check-sayfası).
+- [ ] **Gece AD hesap eşitlemesi:** LDAP etkin + sunucu + arama tabanı doluysa her gece 02:30'da koşar
+      (`AD_SYNC_ENABLED=true`) ve AD'de kapalı / bulunmayan / süresi dolmuş hesapları OTOMATİK pasife alır (eşik:
+      `AD_SYNC_MAX_DEACTIVATE_PCT` 10 / `…_MIN` 5 aşılırsa tur durur, kimse değişmez). İlk geceden ÖNCE Kullanıcılar →
+      "AD eşitlemesi" kartından **kuru çalıştırma** yapın ve listeyi okuyun; LDAP bind hesabının tüm kullanıcıları
+      okuyabildiğini doğrulayın. İstenmiyorsa `AD_SYNC_ENABLED=false`. Ayrıntı:
+      [`RUNBOOK.md` → Gece AD hesap eşitlemesi](RUNBOOK.md#gece-ad-hesap-eşitlemesi-kişi-yaşam-döngüsü).
+- [ ] **Beni hatırla:** çerez her kullanımda 7 gün uzar ama oluşturulduğu andan en fazla **30 gün** yaşar
+      (`REMEMBER_MAX_LIFETIME_SECONDS=2592000`, 0 = sınırsız). Boşta otomatik çıkış çerezi silmez (girişte "Devam et");
+      elle "Çıkış yap" siler. AD hesabı kapatılan kişi çerezle giremez (AD'ye sorulur, AD yanıt vermezse son 24 saatte
+      doğrulanmış olmalı).
+
+**Geri alma:** eski sürümler bu ayarları bilir ya da yok sayar; kayıtlı bir değer kalırsa zararsızdır.
+
 ### Kapsam ve sürüm
 - [ ] Dağıtılan şey **tag'lenmiş sürüm** (`git checkout v$VERSION`); çalışma ağacındaki commit'lenmemiş iş
       bu dağıtıma dahil değildir.
@@ -796,9 +826,14 @@ görünmez; içe aktarılmış revizyon 24 panellerinin yeni ikisi "veri yok" g�
 - [ ] **[ENGEL] İmaj açılış testi:** `release.yml`'in `v$VERSION` koşusunda **image-boot-test** işi yeşil (yayından SONRA koşar;
       kırmızıysa sürüm yine yayınlanmıştır ama imaj prod'a gitmez). Artefakt `image-boot-log`'da: `[K6] ✅ k6 bulundu — sürüm
       v2.4.0` (2026-11-20 terfisinden beri; `[K6] aday k6 …` satırı yok), `[K6] İşlem sertleştirmesi uygulandı`, "Şema yamaları: … 0 başarısız", taşınan sayfa dosyaları (`carried`).
-- [ ] **Trivy raporu okundu:** aynı koşunun `release` işinde "Trivy image scan" adımı (HIGH / CRITICAL, düzeltmesi olanlar;
-      adım bilinçli olarak engellemez). Yeni bir CRITICAL varsa dağıtım kararı güvenlik ekibiyle verilir.
-- [ ] Prod'un şu anki sürümünden `$VERSION`'a kadar [`CHANGELOG.md`](../CHANGELOG.md) okundu; özellikle
+- [ ] **Trivy kapısı:** 2026-11-16'dan beri `release` işi HIGH / CRITICAL bulguda (düzeltmesi olanlar) imajı İTMEDEN durur
+      (`scripts/trivy-gate.mjs`); sürüm yayınlandıysa kapı geçmiştir. İstisnalar yalnız `.trivyignore.yaml`'dadır: şu an tek
+      blok k6 2.4.0 (`usr/bin/k6`, 4 CVE, **son tarih 2027-01-31**). O tarihe kadar k6 yeni sürüm çıkarmazsa yayın yeniden
+      durur — tarihi gerekçesiyle yenilemek ya da k6'yı yükseltmek gerekir ([`RUNBOOK.md` → Yayın güvenlik kapısı
+      (Trivy)](RUNBOOK.md#yayın-güvenlik-kapısı-trivy)).
+- [ ] Prod'un şu anki sürümünden `$VERSION`'a kadar [`CHANGELOG.md`](../CHANGELOG.md) okundu (20.218.0'dan sonraki sürümlerin
+      commit bazında listesi: `docs/releases/index.json` ya da Yardım → Yenilikler; bu belgedeki "bir kerelik" bölümleri
+      davranış değişikliklerini sürüm sürüm verir); özellikle
       **⚠ Davranış**, **Yeni yapılandırma** ve **Operatör notu** işaretli satırlar. Örnek: v20.72.0'dan beri
       envanter erişilebilirlik (HTTP) süpürmesi **5 dk → 60 dk** — kullanıcılara duyurulmalı.
 
@@ -1313,7 +1348,8 @@ seçildi. Ayrıntı: RUNBOOK → "k6 sürüm geçişi (2.3 → 2.4, aday ikili)"
       (elle başka bir yol girilmediyse); "Adayı etkin yap" ve "Yedeğe geri dön" kapalı — beklenen.
 - [ ] Bir senaryo izlemesinde **Şimdi kontrol et** → kontrol geçmişindeki yeni satır `k6 v2.4.0`. İlk saat: senaryo alarm
       sayısı ve "Senaryo yavaş" alarmları önceki günle aynı; yeni ERROR'larda "did not finish" arayın (bilinen fark).
-- [ ] Release koşusunda Trivy raporu: `usr/bin/k6` bulgusu 0 (`.trivyignore.yaml`'da istisna kalmadı).
+- [ ] Release koşusunda Trivy kapısı geçti. Terfi anında `usr/bin/k6` için istisna yoktu; 2026-12-23'ten beri k6 2.4.0'ın
+      4 Go CVE'si için `.trivyignore.yaml`'da son tarihli (2027-01-31) bir istisna bloğu var (yukarıda "Kapsam ve sürüm").
 
 ### Geri alma
 - [ ] **Hedef 20.212 – 20.217:** o imajlarda `/usr/bin/k6` = 2.3.0, `/opt/k6-candidate/k6` = gerçek 2.4.0 adayı. Kayıtlı etkin

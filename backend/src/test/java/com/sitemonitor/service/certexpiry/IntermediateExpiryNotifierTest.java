@@ -425,6 +425,76 @@ class IntermediateExpiryNotifierTest {
                 .singleElement().satisfies(l -> assertThat(l.getRecipientName()).isEqualTo("Takım 1"));
     }
 
+    /** Birinci turda alıcılar okunamaz → a.example.com satırı RETRY (deneme 1); satırın {state, attempts, claimed_at}'i. */
+    private Map<String, Object> retryRowAfterFirstRun() {
+        when(escalation.teamEmailsForMonitor(1L, null)).thenThrow(new IllegalStateException("db"));
+        latest("a.example.com", chain("AB"), 5, "valid");
+        inv("a.example.com", 1L, null, true);
+        notifier().runOnce(NOW);
+        Map<String, Object> row = claimRow("a.example.com");
+        assertThat(row).containsEntry("STATE", "RETRY").containsEntry("ATTEMPTS", 1);
+        return row;
+    }
+
+    private Map<String, Object> claimRow(String domain) {
+        return jdbc.queryForMap("SELECT state, attempts, claimed_at FROM cert_intermediate_notices WHERE domain = ?", domain);
+    }
+
+    @SuppressWarnings("unchecked")
+    private ObjectProvider<SchedulerService> provider() {
+        return mock(ObjectProvider.class);
+    }
+
+    @Test
+    @DisplayName("2026-12-24: aday okuması hata verirse yeniden deneme satırı SENDING'de kalmaz — RETRY, deneme ve zaman aynen")
+    void candidatesFailureKeepsRetryRow() {
+        Map<String, Object> before = retryRowAfterFirstRun();
+        IntermediateExpiryNotifier failing = new IntermediateExpiryNotifier(jdbc, settings, escalation, email, logRepo,
+                teamRepo, inventoryRepo, provider()) {
+            @Override
+            List<Candidate> candidates(int threshold, Instant now) {
+                throw new org.springframework.dao.DataAccessResourceFailureException("db");
+            }
+        };
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> failing.runOnce(NOW.plusSeconds(31 * 60)))
+                .isInstanceOf(org.springframework.dao.DataAccessResourceFailureException.class);
+        assertThat(claimRow("a.example.com")).isEqualTo(before);
+        assertThat(sends()).isZero();
+    }
+
+    @Test
+    @DisplayName("2026-12-24: sahiplenme sırasında hata → yeniden deneme RETRY'a döner, bu turda yeni sahiplenilen satır silinir")
+    void claimFailureReleasesClaimedRows() {
+        Map<String, Object> before = retryRowAfterFirstRun();
+        latest("b.example.com", chain("BC"), 5, "valid");
+        latest("c.example.com", chain("CD"), 5, "valid");
+        inv("b.example.com", 1L, null, true);
+        inv("c.example.com", 1L, null, true);
+        IntermediateExpiryNotifier failing = new IntermediateExpiryNotifier(jdbc, settings, escalation, email, logRepo,
+                teamRepo, inventoryRepo, provider()) {
+            @Override
+            boolean claim(Candidate c, int threshold, String claimedAt) {
+                if ("c.example.com".equals(c.domain())) throw new org.springframework.dao.DataAccessResourceFailureException("db");
+                return super.claim(c, threshold, claimedAt);
+            }
+        };
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> failing.runOnce(NOW.plusSeconds(31 * 60)))
+                .isInstanceOf(org.springframework.dao.DataAccessResourceFailureException.class);
+        assertThat(claimRow("a.example.com")).isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM cert_intermediate_notices WHERE domain IN ('b.example.com', 'c.example.com')",
+                Integer.class)).isZero();
+        assertThat(sends()).isZero();
+
+        // Sonraki tur (alıcılar okunabilir): üç ara sertifika da normal yoldan bildirilir
+        org.mockito.Mockito.doReturn(List.of("sy@example.com")).when(escalation).teamEmailsForMonitor(1L, null);
+        IntermediateExpiryNotifier.Result r = notifier().runOnce(NOW.plusSeconds(32 * 60));
+        assertThat(r.retried()).isEqualTo(1);
+        assertThat(r.claimed()).isEqualTo(2);
+        assertThat(notice("a.example.com")).containsEntry("STATE", "SENT");
+        assertThat(notice("b.example.com")).containsEntry("STATE", "SENT");
+        assertThat(notice("c.example.com")).containsEntry("STATE", "SENT");
+    }
+
     @Test
     @DisplayName("M3: ara sertifika yeniden denemeden önce dolduysa ya da envanter pasifleştiyse yeniden denenmez, iz kalır")
     void retryClosedWhenExpiredOrInactive() {

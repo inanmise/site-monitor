@@ -1467,4 +1467,55 @@ class ReminderServiceH2Test {
         assertThat(notices.findAll()).filteredOn(n -> "ESCALATE".equals(n.getKind()))
                 .extracting(ReminderNotice::getRefKey).containsExactly("esc:2027-03-10T09:00");
     }
+
+    // ── prod kapısı 2026-12-24: kişisel push kuralları doğrudan alıcıya uygulanır ──────────────────
+
+    @SuppressWarnings("unchecked")
+    List<UserPushService.DirectRecipient> lastDirect() {
+        ArgumentCaptor<List<UserPushService.DirectRecipient>> rec = ArgumentCaptor.forClass(List.class);
+        verify(push, org.mockito.Mockito.atLeastOnce()).enqueueDirectLocalized(rec.capture(), any(), anyString(), anyString(),
+                anyString(), any(), any(), anyString());
+        return rec.getValue();
+    }
+
+    @Test
+    @DisplayName("prod kapısı: push'u ertelemiş (susturmuş) sahibe hatırlatma push'u SKIPPED_USER_SNOOZE nedeniyle iletilir")
+    void snoozedOwnerPushSkipped() {
+        AppUser a = users.findById(alice).orElseThrow();
+        a.setPushSnoozeUntil("2027-03-09T00:00:00");
+        a.setPushSnoozeCritical(false);
+        users.save(a);
+        create(member(alice), "owner_type", "USER", "title", "Fatura", "due_at", "2027-03-02T11:30:00", "lead_days", List.of());
+        setNow(ist("2027-03-02T14:30"));
+        notifier.tick(now);
+        List<UserPushService.DirectRecipient> rec = lastDirect();
+        assertThat(rec).singleElement().satisfies(r -> {
+            assertThat(r.username()).isEqualTo("alice");
+            assertThat(r.skipReason()).isEqualTo(com.sitemonitor.service.UserPushRecipientResolver.SKIPPED_USER_SNOOZE);
+        });
+    }
+
+    @Test
+    @DisplayName("prod kapısı: en düşük push seviyesi CRITICAL olan sahibe UYARI ön bildirimi SKIPPED_USER_LEVEL ile iletilir")
+    void minLevelCriticalSkipsWarningPreWarning() {
+        AppUser a = users.findById(alice).orElseThrow();
+        a.setPushMinLevel("CRITICAL");
+        users.save(a);
+        create(member(alice), "owner_type", "USER", "title", "Lisans", "due_at", "2027-03-08T11:30:00", "lead_days", List.of(7));
+        setNow(ist("2027-03-01T14:30"));
+        notifier.tick(now);
+        assertThat(notices.findAll()).extracting(ReminderNotice::getRefKey).singleElement().asString().startsWith("pre:");
+        List<UserPushService.DirectRecipient> rec = lastDirect();
+        assertThat(rec).singleElement().extracting(UserPushService.DirectRecipient::skipReason)
+                .isEqualTo(com.sitemonitor.service.UserPushRecipientResolver.SKIPPED_USER_LEVEL);
+    }
+
+    @Test
+    @DisplayName("prod kapısı: tercihi olmayan sahibe push kuralsız gider (atlama nedeni yok — bugünkü davranış)")
+    void ownerWithoutPreferencesHasNoSkip() {
+        create(member(alice), "owner_type", "USER", "title", "Fatura", "due_at", "2027-03-02T11:30:00", "lead_days", List.of());
+        setNow(ist("2027-03-02T14:30"));
+        notifier.tick(now);
+        assertThat(lastDirect()).singleElement().extracting(UserPushService.DirectRecipient::skipReason).isNull();
+    }
 }

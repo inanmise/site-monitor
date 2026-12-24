@@ -108,4 +108,8 @@ public interface ExecutiveSummaryReportRepository extends JpaRepository<Executiv
 
     /** Gözden geçirme bekleyen ya da onaydan sonra gönderiliyor görünen satırlar (kendiliğinden gönderim / kurtarma turu). */
     List<ExecutiveSummaryReport> findByStatusIn(java.util.Collection<String> statuses);
+
+    /** Gözden geçirilmiş (onaylanmış / kendiliğinden bırakılmış) ayların kurtarma / yeniden deneme turu (prod kapısı 2026-12-24). */
+    List<ExecutiveSummaryReport> findByStatusInAndReviewStateIn(java.util.Collection<String> statuses,
+                                                                java.util.Collection<String> reviewStates);
 }

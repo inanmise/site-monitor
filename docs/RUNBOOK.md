@@ -510,6 +510,27 @@ Kontrol: kurum ağından `curl -s -o /dev/null -w "%{http_code}\n" https://<host
 Prometheus"). Yine de `/metrics*` yollarını kenarda engelleyin: belirteçli uç kaba kuvvete karşı hız sınırlıdır ama kurum
 ağına açık olması gerekmez; Prometheus pod IP'sinden küme içinden kazımaya devam eder.
 
+## Herkese açık /check sayfası
+
+`/check` oturum istemeyen bir SSL / TLS / kuantum denetleyicisidir (giriş sayfasındaki "Hızlı kontrol" bağlantısı).
+Helm değeri yoktur, varsayılan değerleri şunlardır:
+
+| Ortam değişkeni | Varsayılan | Anlamı |
+|---|---|---|
+| `PUBLIC_CHECK_ENABLED` | `true` | `false` → sayfa ve bütün `/check` uçları 404 |
+| `PUBLIC_CHECK_ALLOW_INTERNAL` | `true` | iç adresler (RFC 1918 / ULA / CGNAT) de denetlenebilir; loopback, link-local, metadata ve ayrılmış aralıklar her zaman reddedilir |
+| `PUBLIC_CHECK_RATE_PER_MINUTE` | `10` | istemci IP'si başına dakikalık sınır (küme genelinde) |
+| `PUBLIC_CHECK_MAX_CONCURRENT` | `8` | pod başına eşzamanlı denetim; ayrıca IP başına en çok 2 |
+| `PUBLIC_CHECK_TIMEOUT_SECONDS` | `8` | bağlantı zaman aşımı (denetimin toplam üst sınırı 30 sn) |
+
+- **İnternete açılacaksa** en az `PUBLIC_CHECK_ALLOW_INTERNAL=false` yapın (`config.extraEnv`). Yoksa dışarıdan biri iç ağın
+  443 portlarını bu sayfa üzerinden yoklayabilir. İstenmiyorsa `PUBLIC_CHECK_ENABLED=false`.
+- Herkese açık modda yan istek yapılmaz: OCSP / CRL sorulmaz (iptal durumu "denetlenmedi" görünür), HSTS isteği yalnız
+  doğrulanmış adrese gider, sunucunun vekil kimlik bilgileri kullanılmaz.
+- Kurum geneli kuantum özeti (yalnız sayılar, ad / alan adı yok): Ayarlar → Genel → `site.monitor.public-check.pqc-summary`
+  (kapalıysa `/api/public/pqc-summary` 404).
+- Kontrol: `curl -s -o /dev/null -w "%{http_code}\n" https://<host>/check` → açıksa 200, kapalıysa 404.
+
 ## Sayfa kaynak analizi
 
 Sayfa Bütünlüğü izlemesinin detayındaki **Kaynak analizi** sekmesi yalnız kullanıcı isteyince çalışır: izlemenin sayfası

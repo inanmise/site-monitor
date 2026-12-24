@@ -317,7 +317,7 @@ class OnCallStartReminderServiceTest {
         s.setScheduler(sch);
         s.scheduledTick();
         verify(p).existsByEnabledTrue();
-        verify(p, never()).findByEnabledTrueOrderByUserIdAsc(any());
+        verify(p, never()).findByEnabledTrueAndUserIdGreaterThanOrderByUserIdAsc(any(), any());
         verifyNoInteractions(r, oc, sch);
     }
 
@@ -345,6 +345,34 @@ class OnCallStartReminderServiceTest {
         verify(oc, org.mockito.Mockito.times(1)).personalContext(any());
         verify(oc, never()).personalSlots(anyLong(), any(), any());
         verify(teams, org.mockito.Mockito.times(1)).findAllById(any());
+    }
+
+    @Test
+    @DisplayName("tavanı aşan tercihler: 1001. tercih (kişi 10) imleçle sonraki turda okunur ve hatırlatılır")
+    void prefsBeyondTickCapReadOnLaterTick() {
+        // 1000 dolgu tercihi (kimlikleri kişi 10'dan KÜÇÜK) + kişi 10 → kişi 10 sıradaki 1001. tercih
+        List<OnCallReminderPref> filler = new ArrayList<>();
+        for (long id = -OnCallStartReminderService.MAX_PREFS_PER_TICK; id < 0; id++) {
+            OnCallReminderPref p = new OnCallReminderPref();
+            p.setUserId(id);
+            p.setEnabled(true);
+            p.setMinutesBefore(60);
+            p.setPush(true);
+            p.setMail(false);
+            filler.add(p);
+        }
+        prefs.saveAll(filler);
+        pref(true, 60, true, false);
+        Instant now = START.minusSeconds(30 * 60);
+        OnCallStartReminderService s = pod(now);
+        assertThat(s.tick(now).sent()).isZero();                       // ilk tur: ilk 1000 tercih (dolgular)
+        assertThat(pushTexts).isEmpty();
+        assertThat(s.tick(now.plusSeconds(60)).sent()).isEqualTo(1);   // sonraki tur: imleçten sonraki kişi 10
+        assertThat(pushKeys).containsExactly("oncall-start:5:10:2026-12-07T06:00:00");
+        // Sayfa dolmadığı için imleç başa döner; üçüncü tur yine baştan okur (aynı dilim tekrar gönderilmez)
+        assertThat(s.tick(now.plusSeconds(120)).sent()).isZero();
+        assertThat(s.tick(now.plusSeconds(180)).sent()).isZero();
+        assertThat(pushKeys).hasSize(1);
     }
 
     @Test

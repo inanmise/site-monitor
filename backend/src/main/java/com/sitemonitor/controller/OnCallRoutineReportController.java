@@ -144,7 +144,22 @@ public class OnCallRoutineReportController {
         Set<Long> allowed = managerTeams(session);
         boolean f = "1".equals(fresh) || "true".equalsIgnoreCase(fresh);
         long maxAge = f ? OnCallRoutineReportCodes.MANAGER_FRESH_MIN_MS : OnCallRoutineReportCodes.MANAGER_CACHE_MS;
-        Map<String, Object> data = manager.view(manager.snapshot(maxAge), allowed);
+        OnCallRoutineManagerService.Snapshot snap = manager.snapshot(maxAge);
+        if (snap == null) {
+            // Hiç görüntü yok ve hesap kilidi sınırlı bekleme içinde alınamadı ya da hesap okunamadı (2026-12-24): 503 —
+            // boş pano ("takım yok") uydurulmaz; ön yüz "okunamadı + yeniden dene" gösterir.
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("success", false);
+            body.put("code", "ROUTINE_MANAGER_UNAVAILABLE");
+            body.put("error", Msg.t(
+                    "Yönetici panosu şu an hesaplanamadı. Birkaç saniye sonra yeniden deneyin.",
+                    "The manager board could not be computed right now. Try again in a few seconds."));
+            String rid = org.slf4j.MDC.get("requestId");
+            if (rid != null) body.put("request_id", rid);
+            body.put("retry_after_seconds", 5);
+            return ResponseEntity.status(503).header(HttpHeaders.RETRY_AFTER, "5").body(body);
+        }
+        Map<String, Object> data = manager.view(snap, allowed);
         data.put("scope", allowed == null ? "all" : "teams");
         return OnCallRoutineController.ok(data);
     }
