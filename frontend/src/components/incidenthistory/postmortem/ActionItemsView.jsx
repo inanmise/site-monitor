@@ -12,6 +12,7 @@ import { Button } from '@/components/shadcn/button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/shadcn/input-group'
 import { cn } from '@/lib/utils'
 import { ActionRow } from './ActionItemParts.jsx'
+import OpenActionsAnalysis from './OpenActionsAnalysis.jsx'
 
 const PAGE = 50
 const STATUS_VALUES = ['open', 'done', 'all']
@@ -23,8 +24,9 @@ const TOUCH = 'pointer-coarse:h-10'
  * yalnız bana atananlar, yalnız gecikmişler, arama (aksiyon / olay / sahip); URL `ih_astatus`, `ih_amine`, `ih_aover`,
  * `ih_aq`. Sayaç kutucukları tıklanınca süzer. Size atanan aksiyonun durumunu burada değiştirebilirsiniz; diğer
  * düzenlemeler olayın postmortem penceresinde. Sıra: son tarihi yakın olan üstte, tarihsizler sonda.
+ * Başta "Açık aksiyon maddeleri analizi" (OpenActionsAnalysis, 2026-12-24) — `teams` kapsam seçicisini besler.
  */
-export default function ActionItemsView({ onOpenIncident }) {
+export default function ActionItemsView({ onOpenIncident, teams = [] }) {
   const t = useT()
   const toast = useToast()
   const [status, setStatus] = useState(() => (STATUS_VALUES.includes(readUrlParam('ih_astatus')) ? readUrlParam('ih_astatus') : 'open'))
@@ -139,6 +141,8 @@ export default function ActionItemsView({ onOpenIncident }) {
 
   return (
     <div data-slot="pm-actions-view" className="flex min-w-0 flex-col gap-4">
+      {/* Açık aksiyon maddeleri analizi (2026-12-24): eğilim, kapanma süresi, eşiği aşan maddeler — listenin üstünde */}
+      <OpenActionsAnalysis teams={teams} onOpenIncident={onOpenIncident} />
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         {kpi('open', totals.open, ListChecks, status === 'open' && !mine && !overdue, () => { setStatus('open'); setMine(false); setOverdue(false) }, 'bg-primary/10 text-primary')}
         {kpi('overdue', totals.overdue, CalendarX2, overdue, () => { setStatus('open'); setOverdue((v) => !v) }, 'bg-destructive/10 text-destructive')}

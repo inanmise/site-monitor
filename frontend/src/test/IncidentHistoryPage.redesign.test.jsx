@@ -91,6 +91,8 @@ const flush = (ms = 0) => act(() => new Promise((r) => setTimeout(r, ms)))
 const lastListArgs = () => api.incidents.list.mock.calls.at(-1)?.[0] ?? {}
 
 beforeEach(() => {
+  // "Ayrıntılı döküm ve trend" artık varsayılan AÇIK (2026-12-24); bu dosyanın testleri kapalı başlayıp şeridi açar
+  localStorage.setItem('sm.ih.analysisOpen', '0')
   vi.clearAllMocks()
   window.history.replaceState({}, '', '/?tab=incident-history')
   perms.view = true; perms.manage = true; perms.del = true

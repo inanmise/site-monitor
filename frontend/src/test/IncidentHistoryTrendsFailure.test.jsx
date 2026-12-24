@@ -39,6 +39,8 @@ const flush = () => act(() => new Promise((r) => setTimeout(r, 0)))
 
 describe('Olay Geçmişi — özet okunamadı (UIA-G8)', () => {
   beforeEach(() => {
+    // "Ayrıntılı döküm ve trend" artık varsayılan AÇIK (2026-12-24); bu dosyanın testleri kapalı başlayıp şeridi açar
+    localStorage.setItem('sm.ih.analysisOpen', '0')
     vi.clearAllMocks()
     window.history.replaceState(null, '', '/')
     api.incidents.list.mockResolvedValue({ success: true, data: [], total: 0, page: 0, size: 50 })

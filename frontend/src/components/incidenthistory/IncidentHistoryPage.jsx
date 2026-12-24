@@ -20,6 +20,7 @@ import CollapsibleSection from '../ui/CollapsibleSection.jsx'
 import { Spinner } from '../ui/Progress.jsx'
 import MonitorStatsBar from '../MonitorStatsBar.jsx'
 import { Button } from '@/components/shadcn/button'
+import { Card } from '@/components/shadcn/card'
 import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-select'
 import { cn } from '@/lib/utils'
 import HistoryHeader from './HistoryHeader.jsx'
@@ -37,10 +38,13 @@ import { historySheet, historyExportName } from './historyExport.js'
 import SegmentedControl from '../ui/SegmentedControl.jsx'
 import PostmortemModal from './postmortem/PostmortemModal.jsx'
 import ActionItemsView from './postmortem/ActionItemsView.jsx'
+import { OpenActionsTile } from './postmortem/OpenActionsAnalysis.jsx'
 import {
   EMPTY_FORM, DETAIL_KEY, LEGACY_DETAIL_KEY, FILTER_DEFAULTS, filtersFromUrl, filtersToUrl, initialDetailId, serverParams,
   localDayToUtcIso, activeFilters, patchFilters, isCardActive, applyCardFilter, toggleDayFilter, dailySeries, trendWindow,
   changedKeys, olderRecord, MARKDOWN_KEYS, SORT_KEY, DEFAULT_SORT, sortFromUrl, trendParams, advancedCount,
+  readAnalysisOpen, writeAnalysisOpen, readTrendMode, writeTrendMode, monthlyWindow, monthlySeries, selectedMonthOf,
+  toggleMonthFilter, monthKeys, MONTHLY_TREND_MONTHS, MONTH_PICKER_MONTHS,
 } from './incidentHistoryModel.js'
 import {
   quickInitial, nowMinuteIso, duplicateForm, mergeFull, keepMarkdown, markdownOmitted, pageKeyEligible,
@@ -172,7 +176,16 @@ export default function IncidentHistoryPage() {
   const [trendDays, setTrendDays] = useState(30)
   const [trendDaily, setTrendDaily] = useState([])
   const trendDailySeq = useRef(0)
-  const [showSummary, setShowSummary] = useState(false)
+  // "Ayrıntılı döküm ve trend" (2026-12-24, görünürlük): varsayılan AÇIK; açık / kapalı seçimi tarayıcıda hatırlanır
+  // (`sm.ih.analysisOpen` — kişisel değil, düzen tercihi; depolama kapalıysa her açılışta açık).
+  const [showSummary, setShowSummaryState] = useState(readAnalysisOpen)
+  const setShowSummary = useCallback((next) => { setShowSummaryState(!!next); writeAnalysisOpen(!!next) }, [])
+  // Trend kipi: günlük | aylık (son 12 İstanbul ayı); seçim tarayıcıda hatırlanır (`sm.ih.trendMode`)
+  const [trendMode, setTrendModeState] = useState(readTrendMode)
+  const setTrendMode = useCallback((m) => { const v = m === 'monthly' ? 'monthly' : 'daily'; setTrendModeState(v); writeTrendMode(v) }, [])
+  // Aylık seri: status idle | loading | ok | failed; `daily` = sunucunun günlük satırları (aya katlanmadan önce)
+  const [trendMonthly, setTrendMonthly] = useState({ status: 'idle', daily: [], capped: false })
+  const trendMonthlySeq = useRef(0)
   const [channelOpts, setChannelOpts] = useState([])
   const [domainOpts, setDomainOpts] = useState([])
   const [errorCodeOpts, setErrorCodeOpts] = useState([])
@@ -273,6 +286,32 @@ export default function IncidentHistoryPage() {
     } catch { /* sessiz — grafik boş kalır */ }
   }, [trendDays, dailyKey, allowView]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Aylık trend (2026-12-24): son 12 İstanbul ayı (bu ay dahil, bugüne dek) — günlük satırlar okunup tarayıcıda aya
+  // katlanır (`monthlySeries`). Tablonun tarih süzgecinden bağımsız, öteki süzgeçlere göre (günlük trendle aynı kural).
+  // Okunamazsa "okunamadı + yeniden dene" (asla boş grafik / 0); yalnız EN SON isteğin yanıtı uygulanır.
+  const loadTrendMonthly = useCallback(async () => {
+    if (!allowView) return
+    const w = monthlyWindow(MONTHLY_TREND_MONTHS)
+    if (!w) return
+    const my = ++trendMonthlySeq.current
+    setTrendMonthly((prev) => ({ ...prev, status: prev.status === 'ok' ? 'ok' : 'loading', refreshing: true }))
+    try {
+      const since = localDayToUtcIso(w.since, false)
+      const until = localDayToUtcIso(w.until, true)
+      const res = dailyQ.extra
+        ? await api.incidents.trends({ ...dailyQ.params, since, until, view: 'daily' })
+        : await api.incidents.trends(since, until, { view: 'daily' })
+      if (my !== trendMonthlySeq.current) return
+      if (res?.success && Array.isArray(res.data?.daily)) {
+        setTrendMonthly({ status: 'ok', daily: res.data.daily, capped: res.data?.daily_capped === true, refreshing: false })
+      } else {
+        setTrendMonthly({ status: 'failed', daily: [], capped: false, refreshing: false })
+      }
+    } catch {
+      if (my === trendMonthlySeq.current) setTrendMonthly({ status: 'failed', daily: [], capped: false, refreshing: false })
+    }
+  }, [dailyKey, allowView]) // eslint-disable-line react-hooks/exhaustive-deps
+
   /** Seçenek listelerini okur (verilen tipler; varsayılan hepsi). En az biri okunduysa true. */
   const loadOptions = useCallback(async (types = OPTION_TYPES) => {
     if (!allowView) return false
@@ -315,7 +354,9 @@ export default function IncidentHistoryPage() {
   useEffect(() => { load() }, [load])
   useEffect(() => { loadTrends() }, [loadTrends])
   // Günlük trend yalnız "Ayrıntılı döküm" açıkken okunur (sayfa açılışında tek trends isteği — "Hızlı Giriş", 2026-11-20)
-  useEffect(() => { if (showSummary) loadTrendDaily() }, [loadTrendDaily, showSummary])
+  useEffect(() => { if (showSummary && trendMode === 'daily') loadTrendDaily() }, [loadTrendDaily, showSummary, trendMode])
+  // Aylık seri yalnız bölüm açık VE aylık kip seçiliyken okunur (süzgeç değişince yeniden)
+  useEffect(() => { if (showSummary && trendMode === 'monthly') loadTrendMonthly() }, [loadTrendMonthly, showSummary, trendMode])
   useEffect(() => { loadOptions(['CHANNEL']) }, [loadOptions])
   useEffect(() => { loadTeams() }, [loadTeams])
   useEffect(() => { loadFilterTeams() }, [loadFilterTeams])
@@ -329,8 +370,9 @@ export default function IncidentHistoryPage() {
 
   const refreshAll = useCallback(() => {
     load(); loadTrends()
-    if (showSummary) loadTrendDaily()
-  }, [load, loadTrends, loadTrendDaily, showSummary])
+    if (showSummary && trendMode === 'daily') loadTrendDaily()
+    if (showSummary && trendMode === 'monthly') loadTrendMonthly()
+  }, [load, loadTrends, loadTrendDaily, loadTrendMonthly, showSummary, trendMode])
   const loadRef = useRef(load)
   loadRef.current = load
 
@@ -459,6 +501,8 @@ export default function IncidentHistoryPage() {
   }, [allowView])
 
   const dailyChart = useMemo(() => dailySeries(trendDaily, trendDays), [trendDaily, trendDays])
+  const monthlyChart = useMemo(() => monthlySeries(trendMonthly.daily, MONTHLY_TREND_MONTHS), [trendMonthly.daily])
+  const monthOptions = useMemo(() => monthKeys(MONTH_PICKER_MONTHS).slice().reverse(), [])
   const settled = loadedKey === requestKey
   // Gösterge yalnız GÖRÜNÜMÜ bayat bir yükleme ~180 ms'yi aşarsa (hızlı yanıtta ekran yanıp sönmez).
   const busy = useDelayedFlag(loading && !settled, 180)
@@ -500,6 +544,9 @@ export default function IncidentHistoryPage() {
   const onCard = (kind) => setFilters((f) => applyCardFilter(f, kind))
   const isActive = (kind) => isCardActive(kind, effFilters)
   const toggleDay = (day) => setFilters((f) => toggleDayFilter(f, day))
+  // Ay seçimi (çubuk ya da seçici) listeyi o İstanbul ayına süzer; aynı aya yeniden tıklamak / "Tüm aylar" temizler
+  const toggleMonth = (month) => setFilters((f) => toggleMonthFilter(f, month))
+  const pickMonth = (month) => setFilters((f) => (month ? (selectedMonthOf(f) === month ? f : toggleMonthFilter(f, month)) : toggleMonthFilter(f, '')))
 
   // ── Kayıt eylemleri ──
   // Açılan kayıt yedeğe de yazılır: liste yeniden yüklenip kayıt süzgeçten düşse bile ayrıntı açık kalır.
@@ -730,6 +777,7 @@ export default function IncidentHistoryPage() {
   ].map(([k, v, cls, kind, Icon]) => ({ key: kind, label: t('inc.' + k), value: sum ? (v ?? 0) : (trendsFailed ? '—' : v ?? 0), cls, Icon, hint: t('inc.filterByCard') }))
   const activeKind = statItems.find((it) => isActive(it.key))?.key ?? null
   const selectedDay = filters.since && filters.since === filters.until ? filters.since : null
+  const selectedMonth = selectedMonthOf(filters)
 
   // Süzgeç takım listesi: `/incidents/teams` okunduysa ve boş değilse o (okuma kapsamı), yoksa formun listesi (bugünkü
   // davranış — boş yanıt "takım yok" değil, bilinmeyen sayılır; formun listesi de kapsamla süzülmüştür)
@@ -795,15 +843,27 @@ export default function IncidentHistoryPage() {
           options={[{ value: 'incidents', label: t('pm.viewIncidents'), icon: ListChecks }, { value: 'actions', label: t('pm.viewActions'), icon: ClipboardList }]} />
       </div>
 
-      {view === 'actions' ? <ActionItemsView onOpenIncident={openIncidentById} /> : (<>
+      {view === 'actions' ? <ActionItemsView onOpenIncident={openIncidentById} teams={baseTeams} /> : (<>
 
-      {/* Ayrıntılı döküm + günlük trend — projenin tek katlanır şeridi (ui/CollapsibleSection); varsayılan kapalı */}
+      {/* Açık aksiyon maddeleri — kısa giriş kutucuğu (2026-12-24); "Analize git" aksiyonlar görünümüne geçer */}
+      <OpenActionsTile onGo={() => setView('actions')} />
+
+      {/* Ayrıntılı döküm + trend — projenin tek katlanır şeridi (ui/CollapsibleSection); varsayılan AÇIK, seçim hatırlanır */}
       <CollapsibleSection open={showSummary} onOpenChange={setShowSummary} icon={BarChart3} label={t('inc.analysis')}
         hint={t('inc.analysisHint')} toggleLabel={showSummary ? t('inc.analysisHide') : t('inc.analysisShow')}
         contentClassName="mt-3 flex min-w-0 flex-col gap-3">
         <MonitorStatsBar items={statItems} activeFilter={activeKind} onStatClick={onCard} />
-        <HistoryBreakdown trends={trends} failed={trendsFailed} onFilter={filterFromBreakdown} onCard={onCard} />
-        <HistoryTrendChart data={dailyChart} days={trendDays} onDays={setTrendDays} selectedDay={selectedDay} onDayClick={toggleDay} />
+        <Card data-slot="ih-breakdown-card" className="min-w-0 gap-3 px-3 py-3 sm:px-4">
+          <div className="min-w-0">
+            <h3 className="m-0 text-sm font-semibold">{t('inc.bd.title')}</h3>
+            <p className="m-0 text-xs text-muted-foreground">{t('inc.bd.subtitle')}</p>
+          </div>
+          <HistoryBreakdown trends={trends} failed={trendsFailed} onFilter={filterFromBreakdown} onCard={onCard} />
+        </Card>
+        <HistoryTrendChart data={dailyChart} days={trendDays} onDays={setTrendDays} selectedDay={selectedDay} onDayClick={toggleDay}
+          mode={trendMode} onMode={setTrendMode}
+          monthly={{ status: trendMonthly.status, data: monthlyChart, capped: trendMonthly.capped, onRetry: loadTrendMonthly }}
+          selectedMonth={selectedMonth} onMonthClick={toggleMonth} onMonthPick={pickMonth} monthOptions={monthOptions} />
       </CollapsibleSection>
 
       <HistoryToolbar filters={filters} qApplied={qTerm} onQuery={(v) => setFilters((f) => patchFilters(f, { q: v }))}

@@ -21,4 +21,12 @@ public interface TeamRepository extends JpaRepository<Team, Long> {
     @org.springframework.data.jpa.repository.Query(
             "SELECT t FROM Team t WHERE t.quietStart IS NOT NULL AND t.quietEnd IS NOT NULL")
     List<Team> findQuietConfigured();
+
+    /**
+     * Açık aksiyon serisinin müdürlük kuralı (2026-12-24): takımların [id, ad, müdür id, lider id] satırları — tek dar
+     * sorgu, takım varlığı yüklenmez.
+     */
+    @org.springframework.data.jpa.repository.Query(
+            "SELECT t.id, t.name, t.managerId, t.leaderId FROM Team t WHERE t.id IN :ids")
+    List<Object[]> findOwnerRowsByIds(@org.springframework.data.repository.query.Param("ids") java.util.Collection<Long> ids);
 }

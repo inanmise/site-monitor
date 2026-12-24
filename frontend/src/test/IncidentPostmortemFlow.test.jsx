@@ -59,6 +59,9 @@ beforeEach(() => {
   } }))
   apiMock.incidents.actions = vi.fn(() => Promise.resolve({ success: true, data: { items: [ACTION], total: 1, page: 0, size: 50, totals: { open: 4, overdue: 1, mine: 2 } } }))
   apiMock.incidents.updateAction = vi.fn((id, body) => Promise.resolve({ success: true, data: { ...ACTION, ...body } }))
+  // Açık aksiyon analizi (2026-12-24) bu dosyanın konusu değil: eski sunucu gibi 404 → bölüm "bu sürüm gösteremiyor",
+  // kendi "Yeniden dene" düğmesi yok (aksiyon listesinin yeniden dene düğmesiyle karışmaz); ana sayfa kutucuğu çizilmez
+  apiMock.incidents.actionsOpenSeries = vi.fn(() => Promise.resolve({ success: false, status: 404 }))
 })
 afterEach(() => { window.history.replaceState({}, '', '/') })
 
