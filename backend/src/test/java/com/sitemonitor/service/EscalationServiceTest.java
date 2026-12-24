@@ -2222,12 +2222,13 @@ class EscalationServiceTest {
         service.resolveOrphanedDbQueryAlerts(none);
         service.resolveOrphanedDomainMonAlerts(none);
         service.resolveOrphanedPortAlerts(none);
+        service.resolveOrphanedHeartbeatAlerts(none);
 
         verify(alertEventRepo, never()).findAllOpenOrderBySeverity();
         @SuppressWarnings("unchecked")
         org.mockito.ArgumentCaptor<java.util.Collection<String>> cap = org.mockito.ArgumentCaptor.forClass(java.util.Collection.class);
-        verify(alertEventRepo, org.mockito.Mockito.times(9)).findOpenDomainsByAlertTypes(cap.capture());
-        // Her tür kümesi eski Java süzgecinin (isPing/isKeyword+Aux/HTTP/isPage/isPageSpeed/isScripted/isDbQuery/isDomainMon/Port)
+        verify(alertEventRepo, org.mockito.Mockito.times(10)).findOpenDomainsByAlertTypes(cap.capture());
+        // Her tür kümesi eski Java süzgecinin (isPing/isKeyword+Aux/HTTP/isPage/isPageSpeed/isScripted/isDbQuery/isDomainMon/Port/isHeartbeat)
         // tam karşılığı — eksik tür = o türün öksüz alarmı hiç kapanmaz.
         assertThat(cap.getAllValues()).extracting(c -> new java.util.TreeSet<>(c).toString()).containsExactly(
                 "[PING_DOWN, PING_SLOW]",
@@ -2238,14 +2239,16 @@ class EscalationServiceTest {
                 "[SCRIPTED_FAIL, SCRIPTED_SLOW]",
                 "[DBQUERY_FAIL, DBQUERY_SLOW, DBQUERY_THRESHOLD]",
                 "[DOMAINMON_BLACKLIST, DOMAINMON_CHANGED, DOMAINMON_EXPIRY, DOMAINMON_STATUS, DOMAINMON_TRANSFER_LOCK, DOMAINMON_UNKNOWN]",
-                "[PORT_DOWN, PORT_SLOW]");
+                "[PORT_DOWN, PORT_SLOW]",
+                "[HEARTBEAT_FAIL, HEARTBEAT_LATE, HEARTBEAT_OVERRUN]");
         for (java.util.Collection<String> types : cap.getAllValues()) {
             for (String t : types) {
                 boolean predicate = t.startsWith("PING_") || t.startsWith("PORT_")
                         || EscalationService.TYPE_KEYWORD.equals(t) || EscalationService.isKeywordAux(t)
                         || t.startsWith("HTTP_") || EscalationService.TYPE_DOMAIN_EXPIRY.equals(t)
                         || EscalationService.isPage(t) || EscalationService.isPageSpeed(t) || EscalationService.isScripted(t)
-                        || EscalationService.isDbQuery(t) || EscalationService.isDomainMon(t);
+                        || EscalationService.isDbQuery(t) || EscalationService.isDomainMon(t)
+                        || EscalationService.isHeartbeat(t);
                 assertThat(predicate).as(t).isTrue();
             }
         }

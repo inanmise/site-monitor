@@ -128,6 +128,48 @@ class TeamAccessExpiryNoticeServiceTest {
     }
 
     @Test
+    void passiveOrDeletedOrAddresslessRecipients_skippedWithTrace_activeOneStillMailed() {
+        // Takım 1'i yönetenler: 10 pasif lider, 12 adressiz TEAM_ADMIN, 13 etkin TEAM_ADMIN; 20 pasif alan kişi; 99 silinmiş.
+        when(q.allUsers()).thenReturn(List.of(
+                new UserRow(10, "N10", "Pasif Lider", "lider@x.com", "TEAM_ADMIN", "LDAP", false, 1L, null, null, null, null),
+                new UserRow(12, "N12", "Adressiz Yönetici", "  ", "TEAM_ADMIN", "LDAP", true, 1L, null, null, null, null),
+                new UserRow(13, "N13", "Etkin Yönetici", "etkin@x.com", "TEAM_ADMIN", "LDAP", true, 1L, null, null, null, null),
+                new UserRow(20, "N20", "Pasif Alan", "alan@x.com", "USER", "LDAP", false, 2L, null, null, null, null),
+                new UserRow(30, "admin", "Kurulum", "admin@x.com", "ADMIN", "LOCAL", true, null, null, null, null, null)));
+        grant(1, 1, "TEAM", 2L, null, "EDIT", NOW.plus(5, ChronoUnit.DAYS));
+        grant(2, 1, "USER", null, 20L, "VIEW", NOW.plus(1, ChronoUnit.DAYS));
+        grant(3, 1, "USER", null, 99L, "VIEW", NOW.plus(1, ChronoUnit.DAYS));
+
+        TeamAccessExpiryNoticeService.Result r = svc.run();
+
+        assertThat(r.claimed()).isEqualTo(3);
+        assertThat(r.mails()).isEqualTo(1);                   // yalnız etkin, adresi olan yönetici
+        ArgumentCaptor<String[]> to = ArgumentCaptor.forClass(String[].class);
+        ArgumentCaptor<String> html = ArgumentCaptor.forClass(String.class);
+        verify(email, times(1)).sendHtml(to.capture(), any(), any(), html.capture(), any(), any(), anyBoolean(), any());
+        assertThat(to.getValue()).containsExactly("etkin@x.com");
+        assertThat(html.getValue()).contains("Silinmiş kullanıcı").contains("Pasif Alan");
+        verify(email, never()).sendHtml(argThat(a -> a != null && a.length == 1
+                        && ("lider@x.com".equals(a[0]) || "alan@x.com".equals(a[0]) || "admin@x.com".equals(a[0]))),
+                any(), any(), any(), any(), any(), anyBoolean(), any());
+
+        ArgumentCaptor<NotificationLog> log = ArgumentCaptor.forClass(NotificationLog.class);
+        verify(logs, times(5)).save(log.capture());
+        assertThat(log.getAllValues()).extracting(n -> n.getRecipientRole() + "|" + n.getRecipientName() + "|"
+                        + n.getEmailStatus())
+                .containsExactlyInAnyOrder(
+                        "TEAM_MANAGER|Pasif Lider|SKIPPED: pasif kullanıcı",
+                        "TEAM_MANAGER|Adressiz Yönetici|SKIPPED: e-posta adresi yok",
+                        "TEAM_MANAGER|Etkin Yönetici|SENT",
+                        "GRANTEE|Pasif Alan|SKIPPED: pasif kullanıcı",
+                        "GRANTEE|-|SKIPPED: kullanıcı yok");
+        assertThat(log.getAllValues()).allSatisfy(n -> assertThat(n.getTrigger()).isEqualTo(TeamAccessExpiryNoticeService.TRIGGER));
+        // Atlanan alıcılar da paylaşımı sahiplenmiş sayar: aynı gün yeniden denenmez (bir kez kuralı).
+        assertThat(svc.run().claimed()).isZero();
+        verify(email, times(1)).sendHtml(any(), any(), any(), any(), any(), any(), anyBoolean(), any());
+    }
+
+    @Test
     void mutedMaintenance_noClaim_traceRow_thenSentWhenUnmuted() {
         grant(1, 1, "TEAM", 2L, null, "EDIT", NOW.plus(3, ChronoUnit.DAYS));
         SystemMaintenanceService sm = mock(SystemMaintenanceService.class);

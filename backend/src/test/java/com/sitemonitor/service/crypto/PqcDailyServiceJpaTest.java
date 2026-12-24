@@ -61,7 +61,9 @@ class PqcDailyServiceJpaTest {
         when(certService.getAllLatestForTeams(null)).thenReturn(List.of(
                 row("a", "CRITICAL", 1L), row("b", "RISK", 1L), row("c", "READY", 2L),
                 row("d", null, null), row("e", "NOT_APPLICABLE", 2L)));
-        Instant now = Instant.now();
+        // Tek sabit gün (İstanbul öğlesi): yazım ve karşılaştırma aynı güne bakar — gece yarısı yarışı yok.
+        LocalDate today = LocalDate.now(ZoneId.of("Europe/Istanbul"));
+        Instant now = today.atTime(12, 0).atZone(ZoneId.of("Europe/Istanbul")).toInstant();
         assertThat(svc.snapshotWritten(now)).isFalse();
         assertThat(svc.writeDailySnapshot(now)).isEqualTo(4);   // 0, 1, 2, -1
         svc.writeDailySnapshot(now);                             // no-op
@@ -74,7 +76,7 @@ class PqcDailyServiceJpaTest {
         assertThat(p.get(0)).containsEntry("CRITICAL", 1).containsEntry("RISK", 1).containsEntry("READY", 1)
                 .containsEntry("UNKNOWN", 1).containsEntry("NOT_APPLICABLE", 1)
                 .containsEntry("score", 41);   // paket F2: floor(100 × (1 + 0,25) / 3)
-        assertThat(org.get("collecting_since")).isEqualTo(LocalDate.now(ZoneId.of("Europe/Istanbul")).toString());
+        assertThat(org.get("collecting_since")).isEqualTo(today.toString());
 
         // kapsamlı: takım 1 + 2 toplamı; takımsız (-1) dahil değil
         Map<String, Object> mine = svc.series(List.of(1L, 2L), 30);
@@ -109,11 +111,16 @@ class PqcDailyServiceJpaTest {
     @DisplayName("400 günden eski satır her yazımda silinir")
     void prune() {
         when(certService.getAllLatestForTeams(null)).thenReturn(List.of());
-        String old = LocalDate.now(ZoneId.of("Europe/Istanbul")).minusDays(PqcDailyService.KEEP_DAYS + 1L).toString();
+        LocalDate today = LocalDate.now(ZoneId.of("Europe/Istanbul"));
+        String old = today.minusDays(PqcDailyService.KEEP_DAYS + 1L).toString();
+        String edge = today.minusDays(PqcDailyService.KEEP_DAYS).toString();   // sınırdaki gün kalır
         jdbc.update("INSERT INTO pqc_daily(snap_day, team_key, critical_count, risk_count, partial_count, ready_count, "
                 + "unknown_count, na_count, created_at) VALUES (?, 0, 1, 0, 0, 0, 0, 0, 'x')", old);
-        svc.writeDailySnapshot(Instant.now());
+        jdbc.update("INSERT INTO pqc_daily(snap_day, team_key, critical_count, risk_count, partial_count, ready_count, "
+                + "unknown_count, na_count, created_at) VALUES (?, 0, 1, 0, 0, 0, 0, 0, 'x')", edge);
+        svc.writeDailySnapshot(today.atTime(12, 0).atZone(ZoneId.of("Europe/Istanbul")).toInstant());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pqc_daily WHERE snap_day = ?", Integer.class, old)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pqc_daily WHERE snap_day = ?", Integer.class, edge)).isEqualTo(1);
     }
     /** İfade sayacı — hazırlanan ve düz ifadeler (sabit sorgu sayısı kanıtı). */
     static final class CountingDataSource extends org.springframework.jdbc.datasource.DelegatingDataSource {

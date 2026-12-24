@@ -60,7 +60,7 @@ describe('SmartDateTimeField — ileri kip', () => {
     render(<Harness presetMode="future" initial={toIso(L(2026, 12, 10, 9, 0))} />)
     const ctx = document.querySelector('[data-slot="smart-datetime-context"]')
     expect(ctx.textContent).toContain('geçmişte kalıyor')
-    expect(ctx.dataset.warn).toBeDefined()
+    expect(ctx.dataset.warn).toBe('true')
   })
 
   it('okunamayan metin ileri örneklerle açıklanır', () => {
