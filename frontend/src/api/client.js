@@ -1339,6 +1339,15 @@ export const api = {
       q.set('size', String(size))
       return request(`/pqc/level-changes?${q.toString()}`, { withStatus: true, timeoutMs: 20000, ...opts })
     },
+    // Paket K-C (2026-12-24): tek sertifikanın yenileme tuzağı + ömür bilgisi (sertifika penceresi). Kapsam özetle aynı;
+    // bulunamayan / kapsam dışı sertifika 404 PQC_CERT_NOT_FOUND, eski pod 404 NOT_FOUND / 405 döner.
+    certInsight: ({ scope = 'all', domain, port = null } = {}, opts = {}) => {
+      const q = new URLSearchParams()
+      if (scope === 'all') q.set('scope', 'all')
+      q.set('domain', String(domain || ''))
+      if (port != null) q.set('port', String(port))
+      return request(`/pqc/cert-insight?${q.toString()}`, { withStatus: true, timeoutMs: 20000, ...opts })
+    },
     // Paket B (2026-12-11): toplu tarama (kişisel) + tedarikçi izleme listesi (takım). Eski pod 404 / 405 döner.
     bulkList: (opts = {}) => request('/pqc/bulk-scans', { withStatus: true, timeoutMs: 20000, ...opts }),
     bulkStart: (body) => request('/pqc/bulk-scans', { method: 'POST', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: 30000 }),

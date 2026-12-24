@@ -314,6 +314,45 @@ public class PqcController {
         return ResponseEntity.ok(Map.of("success", true, "data", data));
     }
 
+    /** Sertifika penceresi özetinde kabul edilen en uzun alan adı (DNS sınırı). */
+    static final int CERT_INSIGHT_MAX_DOMAIN = 253;
+
+    /**
+     * Sertifika penceresinin kuantum bölümü (2026-12-24, paket K-C): {@code GET /api/pqc/cert-insight?scope=&domain=&port=}
+     * — tek kaydın "yenilendi, hâlâ etkilenen" hükmü, veren CA rehberi, sabitleme uyarısı ve ömür hazırlığı. Kapı ve kapsam
+     * {@link #overview} ile AYNI (kayıt sayfanın önbellekli listesinden; görülmeyen kayıt 404 {@code PQC_CERT_NOT_FOUND}).
+     * Salt okunur, denetim kaydı yok.
+     */
+    @GetMapping("/cert-insight")
+    public ResponseEntity<Map<String, Object>> certInsight(@RequestParam(defaultValue = "mine") String scope,
+                                                           @RequestParam(value = "domain", required = false) String domain,
+                                                           @RequestParam(value = "port", required = false) String port,
+                                                           HttpSession session) {
+        permissionService.require(session, "inventory.list", "view");
+        String dom = domain == null ? "" : domain.trim();
+        if (dom.isEmpty()) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("domain",
+                    Msg.t("Alan adı gerekli.", "The domain is required."));
+        }
+        if (dom.length() > CERT_INSIGHT_MAX_DOMAIN) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("domain",
+                    Msg.t("Alan adı çok uzun.", "The domain is too long."));
+        }
+        Integer p = port == null || port.isBlank() ? null : boundedInt(port, 0, 1, 65535, "port",
+                Msg.t("Port 1 ile 65535 arasında olmalı.", "The port must be between 1 and 65535."));
+        boolean all = inventoryVisibility != null && inventoryVisibility.wantsAll(session, scope);
+        List<Long> teams = all ? null : SessionScope.monitoringViewTeamIds(session);
+        Map<String, Object> found = overviewService.certInsight(teams, dom, p);
+        if (found == null) {
+            return ResponseEntity.status(404).body(Map.of("success", false, "code", "PQC_CERT_NOT_FOUND",
+                    "error", Msg.t("Sertifika bulunamadı ya da görme yetkiniz yok.",
+                            "The certificate was not found or you may not see it.")));
+        }
+        Map<String, Object> data = new java.util.LinkedHashMap<>(found);
+        data.put("scope", all ? "all" : "mine");
+        return ResponseEntity.ok(Map.of("success", true, "data", data));
+    }
+
     /** Boş → varsayılan; yalnız ASCII rakam ve aralık içi; aksi hâlde 400 alan hatası. */
     static int boundedInt(String raw, int def, int min, int max, String field, String message) {
         if (raw == null || raw.isBlank()) return def;
