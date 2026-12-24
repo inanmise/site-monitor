@@ -29,6 +29,7 @@ import PqcSimulateCard from './PqcSimulateCard.jsx'
 import { ActionSortSwitch, HndlSummary, PriorityBadges, TeamRanking } from './PqcPriorityParts.jsx'
 import PqcWeeklyButton from './weekly/PqcWeeklyButton.jsx'
 import LevelChangesCard from './levelChanges/LevelChangesCard.jsx'
+import { LifetimeCard, RenewalRowBadges, RenewalTrapCard } from './PqcRenewalCards.jsx'
 import { LC_DOMAIN_KEY } from './levelChanges/levelChangesModel.js'
 import {
   PaceCard, PriorityBubbleCard, ReasonImpactCard, TeamHeatmap, TeamScoreTrendCard, TileSpark, useSeriesRead,
@@ -139,6 +140,9 @@ const MemoTierCard = memo(TierCard)
 const MemoTeamsCard = memo(TeamsCard)
 const MemoPrivatePkiCard = memo(PrivatePkiCard)
 const MemoActionsCard = memo(ActionsCard)
+// Paket K-C: yenileme tuzağı + sertifika ömrü hazırlığı (blok yoksa — eski sunucu — kart çizilmez)
+const MemoRenewalTrapCard = memo(RenewalTrapCard)
+const MemoLifetimeCard = memo(LifetimeCard)
 const MemoSimulateCard = memo(PqcSimulateCard)
 const MemoPaceCard = memo(PaceCard)
 const MemoReasonImpactCard = memo(ReasonImpactCard)
@@ -364,6 +368,8 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
             <MemoTeamScoreTrendCard scope={shownScope} lang={lang} />
           )}
           <MemoPrivatePkiCard data={data} lang={lang} t={t} />
+          <MemoRenewalTrapCard data={data} lang={lang} t={t} />
+          <MemoLifetimeCard data={data} lang={lang} t={t} />
           <MemoActionsCard data={viewData} lang={lang} t={t} scope={shownScope} onGo={go} canPlan={canPlan} onPlan={openPlan} />
           <MemoSimulateCard data={data} scope={shownScope} lang={lang} />
         </>
@@ -917,6 +923,7 @@ function ActionsCard({ data, lang, t, scope, onGo, canPlan = () => false, onPlan
                     <span data-slot="pqp-action-reasons" className="text-xs [overflow-wrap:anywhere]">{why.join(' ')}</span>
                   )}
                   <PriorityBadges row={r} t={t} lang={lang} />
+                  <RenewalRowBadges row={r} t={t} lang={lang} />
                   {planSupported && known && (
                     <PqcPlanBlock variant="row" plan={planOf(r, known)} level={r.level} canPlan={canPlan(r)}
                       onPlan={() => onPlan?.(r)} domain={r.domain} />
