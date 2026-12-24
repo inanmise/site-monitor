@@ -71,6 +71,8 @@ export default function WatchdogSection({ t, data, error, canAct, globalAdmin, o
     return <AlertBanner tone="danger" role="alert" title={t('wd.loadError')} className="mb-0">{typeof error === 'string' ? error : t('wd.loadErrorBody')}</AlertBanner>
   }
   if (!data) return null
+  // Okunmuş veri varken sonraki okuma düştüyse söylenir (inceleme 2026-12-24) — eski veri "güncel" gibi durmaz
+  const stale = !!error
   const checks = Array.isArray(data.checks) ? data.checks : []
   const ch = data.channels || {}
   const publicUrl = `${window.location.origin}/api/public/health/watchdog`
@@ -134,6 +136,11 @@ export default function WatchdogSection({ t, data, error, canAct, globalAdmin, o
         </div>
       </div>
 
+      {stale && (
+        <div data-slot="watchdog-stale">
+          <AlertBanner tone="warning" role="status" title={t('wd.loadError')} className="mb-0">{t('health.staleData')}</AlertBanner>
+        </div>
+      )}
       {data.enabled === false && <AlertBanner tone="warning" title={t('wd.disabledTitle')} className="mb-0">{t('wd.disabledBody')}</AlertBanner>}
       {data.enabled !== false && data.stale && (
         <AlertBanner tone="danger" role="alert" title={t('wd.staleTitle')} className="mb-0">{t('wd.staleBody')}</AlertBanner>

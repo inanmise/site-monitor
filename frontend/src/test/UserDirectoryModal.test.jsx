@@ -395,6 +395,13 @@ describe('UserActivityPanel — dizin bağlantıları ve takım sütunları', ()
     await waitFor(() => expect(api.admin.terminateUserSession).toHaveBeenCalledWith('bob', 'terk edilmiş oturum'))
     await waitFor(() => expect(onTerminated).toHaveBeenCalled())
   })
+  it('global yönetici ama sonlandırma izni kapalı (canTerminate=false): dizin ayrıntısında "Oturumu sonlandır" YOK', async () => {
+    renderPanel({ canTerminate: false })
+    fireEvent.click(document.querySelector('[data-hero-live]'))
+    await screen.findByText(/Kullanıcı Dizini · 5|User Directory · 5/)
+    fireEvent.click(rowsOf()[1])
+    expect(within(detail()).queryByRole('button', { name: /Oturumu sonlandır|End session/ })).toBeNull()
+  })
   it('giriş KPI modalında takım + tarayıcı sütunu; anomali bölümünde takım sütunu; sayfa kullanımı pay hücresi ayrı etiket', async () => {
     renderPanel()
     fireEvent.click(document.querySelector('[data-kpi="logins"]'))

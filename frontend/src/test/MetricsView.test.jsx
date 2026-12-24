@@ -115,6 +115,9 @@ describe('MetricsView', () => {
     expect(pods.getAttribute('data-tone')).toBe('neutral')
     expect(pods).toHaveTextContent(/could not be read|okunamadı/)
     expect(screen.queryByText(/no samples yet|henüz örnek yok/)).toBeNull()
+    // Hata bandındaki "Tekrar dene" dokunmatikte 40 px (inceleme 2026-12-24)
+    const retry = within(screen.getByRole('alert')).getAllByRole('button').find((b) => /Tekrar dene|Try again/.test(b.textContent))
+    expect(retry.className).toContain('pointer-coarse:h-10')
   })
 
   it('durmuş pod (dağıtım) uyarı değil: nötr rozet, kutucuk yeşil', async () => {

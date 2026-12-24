@@ -41,7 +41,7 @@ export { TOUR_STATES, mergeDirectory, directoryMatches, directoryCsv } from './d
  * Ek istek yok: veri `data.login_status` + `data.active_users`; eylemler mevcut uçlar (tur sıfırlama, kilit açma) ve
  * panelin geri çağrıları (`onUser` giriş geçmişi penceresi, `onTerminate` gerekçeli sonlandırma, `onRefresh`).
  */
-export default function UserDirectoryModal({ data, initial = {}, isAdmin, globalAdmin, username, refreshing = false, onClose, onUser, onTerminate, onRefresh }) {
+export default function UserDirectoryModal({ data, initial = {}, isAdmin, globalAdmin, canTerminate, username, refreshing = false, onClose, onUser, onTerminate, onRefresh }) {
   const t = useT()
   const toast = useToast()
   const width = useViewportWidth()
@@ -68,7 +68,7 @@ export default function UserDirectoryModal({ data, initial = {}, isAdmin, global
   const pager = usePagination(rows, { listKey: 'uact-directory', preset: 'modal', resetDeps: [f, sort] })
   const selected = selKey ? (all.find((r) => userKey(r) === selKey) || null) : null
   // identityMasked: giriş IP'leri bu görüntüleyiciye gelmedi (sunucu bayrağı, 2026-09-28c) → ayrıntıda "Gizli"
-  const ctx = { isAdmin, globalAdmin, username, identityMasked: data?.identity_masked === true }
+  const ctx = { isAdmin, globalAdmin, canTerminate, username, identityMasked: data?.identity_masked === true }
 
   const openDetail = (r) => setSelKey(userKey(r))
   async function run(row, doneLabel, failLabel, fn) {

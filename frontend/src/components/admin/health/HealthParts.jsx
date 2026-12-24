@@ -154,7 +154,7 @@ export function SectionError({ t, onRetry, description }) {
   return (
     <StatusBlock tone="danger" title={t('health.loadErrorTitle')} description={description || t('health.sectionFailed')}
       className="py-6" role="alert"
-      actions={onRetry && <Button type="button" variant="secondary" size="sm" onClick={onRetry}>{t('db.retry')}</Button>} />
+      actions={onRetry && <Button type="button" variant="secondary" size="sm" className="pointer-coarse:h-10" onClick={onRetry}>{t('db.retry')}</Button>} />
   )
 }
 

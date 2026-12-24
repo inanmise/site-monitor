@@ -16,6 +16,7 @@ import { navigateTo } from '../../utils/navigate.js'
 import { alertNavParams } from './alerts/alertHistoryModel.js'
 import { mailPreviewSrcDoc, mailLogoVariant } from '../../utils/mailPreview.js'
 import { csvRows } from '../../utils/csv.js'
+import { downloadBlob } from '../../utils/csvExport.js'
 import ModalShell from '../ui/ModalShell.jsx'
 import PaginationBar from '../ui/PaginationBar.jsx'
 import { useServerPagination } from '../../hooks/useServerPagination.js'
@@ -136,6 +137,8 @@ export default function SmtpLogView({ onBack, initial, globalAdmin: globalAdminP
   const detail = detailRes && detailId != null && String(detailRes.id) === String(detailId) ? detailRes.data : null
   const [busy, setBusy] = useState(false)
   const reqRef = useRef(0)
+  // Ekrandaki satırların ait olduğu sorgu (süzgeç + sayfa) — başka sorgunun okuması düşerse eski satırlar kalmaz
+  const okKeyRef = useRef(null)
 
   // Sayfalama standardı (2026-09-26): süzgeç değişince sayfa 1 (değer karşılaştırmalı), `m_page`/`m_ps` adresi kanca
   // okur/yazar (ps listeye karşı doğrulanır), toplam gelince `m_page=99` son sayfaya çekilir. API 0-tabanlı.
@@ -168,20 +171,29 @@ export default function SmtpLogView({ onBack, initial, globalAdmin: globalAdminP
     const my = ++reqRef.current
     if (!silent) setLoading(true)
     const params = buildParams()
+    // Anahtar SÜZGEÇ durumundan (canlı `from` her çağrıda kayar — sessiz tazeleme aynı sorgu sayılmalı)
+    const key = JSON.stringify([f, apiPage, size])
+    // İnceleme 2026-12-24: süzgeç / sayfa değişip okuma düşerse ÖNCEKİ süzgecin satırları "yeni sonuç" gibi kalıyordu —
+    // aynı sorgunun sessiz tazelemesi düşerse son veri (uyarıyla) kalır, başka sorgununki temizlenir
+    const fail = (msg) => {
+      setError(msg)
+      if (okKeyRef.current !== key) { setSummary(null); setRows({ items: [], total: 0 }); setTotal(0) }
+    }
     try {
       const [s, r] = await Promise.all([
         api.admin.smtpLog.summary(params),
         api.admin.smtpLog.search({ ...params, page: apiPage, size }),
       ])
       if (my !== reqRef.current) return
-      if (!s?.success || !r?.success) { setError(s?.error || r?.error || t('mon.loadError')); return }
+      if (!s?.success || !r?.success) { fail(s?.error || r?.error || t('mon.loadError')); return }
+      okKeyRef.current = key
       setSummary(s.data); setRows({ items: r.data || [], total: Number(r.total) || 0 }); setTotal(Number(r.total) || 0); setError(null); setUpdatedAt(new Date())
     } catch (e) {
-      if (my === reqRef.current) setError(String(e?.message || e))
+      if (my === reqRef.current) fail(String(e?.message || e))
     } finally {
       if (my === reqRef.current) setLoading(false)
     }
-  }, [buildParams, apiPage, size, t, setTotal])
+  }, [buildParams, f, apiPage, size, t, setTotal])
   useEffect(() => { load() }, [load])
   useVisibleInterval(() => load(true), REFRESH_MS, false)   // görünürken 60 sn'de bir sessiz tazeleme
 
@@ -238,10 +250,9 @@ export default function SmtpLogView({ onBack, initial, globalAdmin: globalAdminP
       const body = (r.data || []).map((x) => [formatDate(x.sent_at), x.team_name || '', x.domain || '', x.recipient_name || '', x.recipient_email || '', x.subject || '',
         triggerLabel(x.trigger, t), t((STATUS_META[x.kind] ?? STATUS_META.UNKNOWN).key), x.error_class ? t(`sml.cls.${x.error_class}`) : '', x.error || '', x.sender_email || '', x.cc || ''])
       const csv = '﻿' + csvRows([head, ...body])
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
-      const url = URL.createObjectURL(blob)
-      const el = document.createElement('a'); el.href = url; el.download = `smtp-gonderim-logu-${new Date().toISOString().slice(0, 10)}.csv`; document.body.appendChild(el); el.click(); el.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      // Ortak indirici (Safari / iPad'de de başlar; URL 60 sn tutulur) — başlamadıysa başarı denmez (inceleme 2026-12-24)
+      const ok = downloadBlob(`smtp-gonderim-logu-${new Date().toISOString().slice(0, 10)}.csv`, new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+      if (!ok) { toast.error(t('sml.downloadFailed')); return }
       toast.success(r.capped ? t('sml.exportCapped', r.count) : t('sml.exported', r.count))
     } catch (e) { toast.error(String(e?.message || e)) } finally { setBusy(false) }
   }
@@ -294,7 +305,13 @@ export default function SmtpLogView({ onBack, initial, globalAdmin: globalAdminP
           <Button type="button" variant="secondary" onClick={exportCsv} disabled={busy || rows.total === 0}><Download size={14} /> {t('sml.exportCsv')}</Button>
         </>} />
 
-      {error && <AlertBanner tone="danger" title={t('mon.loadError')}>{error}</AlertBanner>}
+      {/* Okunmuş veri varken tazeleme düştüyse bant (+ yeniden dene); hiç veri yoksa aşağıdaki liste bloğu söyler */}
+      {error && summary && (
+        <AlertBanner tone="danger" title={t('mon.loadError')}
+          actions={<Button type="button" variant="outline" size="sm" onClick={() => load()} className="pointer-coarse:h-10" data-slot="sml-retry">{t('pl.retry')}</Button>}>
+          {error}
+        </AlertBanner>
+      )}
 
       {/* Süzgeç çubuğu */}
       <Card className="min-w-0 gap-2.5 px-3.5 py-3 shadow-none">
@@ -363,7 +380,7 @@ export default function SmtpLogView({ onBack, initial, globalAdmin: globalAdminP
       {/* Kırılımlar — kartlar ALT ALTA (2026-09-21: yan yana 280 px kartta ad sütunu harf harf kırılıyordu) */}
       <div className="grid grid-cols-1 gap-3" data-testid="sml-breakdowns">
         <LogCard title={t('sml.byTeam')}>
-          {teams.length === 0 ? <div className={EMPTY}>{t('sml.noData')}</div> : (
+          {!summary && error ? <div className={EMPTY}>{t('sml.unreadable')}</div> : teams.length === 0 ? <div className={EMPTY}>{t('sml.noData')}</div> : (
             <Table className="table-fixed text-[0.82em]">
               <TableHeader><TableRow>
                 <TableHead className={MINI_TH}>{t('sml.colTeam')}</TableHead><TableHead className={cn(MINI_TH, MINI_NUM)}>{t('sml.kpiTotal')}</TableHead>
@@ -387,7 +404,7 @@ export default function SmtpLogView({ onBack, initial, globalAdmin: globalAdminP
           )}
         </LogCard>
         <LogCard title={t('sml.byErrorClass')}>
-          {(summary?.error_classes || []).length === 0 ? <div className={EMPTY}>{t('sml.noFailures')}</div> : (
+          {!summary && error ? <div className={EMPTY}>{t('sml.unreadable')}</div> : (summary?.error_classes || []).length === 0 ? <div className={EMPTY}>{t('sml.noFailures')}</div> : (
             <ul className="flex list-none flex-col gap-1.5">
               {(summary.error_classes).map((c) => {
                 const max = Math.max(...summary.error_classes.map((y) => y.count), 1)
@@ -409,7 +426,7 @@ export default function SmtpLogView({ onBack, initial, globalAdmin: globalAdminP
           )}
         </LogCard>
         <LogCard title={t('sml.topRecipients')}>
-          {(summary?.top_recipients || []).length === 0 ? <div className={EMPTY}>{t('sml.noData')}</div> : (
+          {!summary && error ? <div className={EMPTY}>{t('sml.unreadable')}</div> : (summary?.top_recipients || []).length === 0 ? <div className={EMPTY}>{t('sml.noData')}</div> : (
             <Table className="table-fixed text-[0.82em]">
               <TableHeader><TableRow>
                 <TableHead className={MINI_TH}>{t('health.smtpLogRecipient')}</TableHead><TableHead className={cn(MINI_TH, MINI_NUM)}>{t('sml.kpiTotal')}</TableHead>
@@ -430,7 +447,7 @@ export default function SmtpLogView({ onBack, initial, globalAdmin: globalAdminP
           )}
         </LogCard>
         <LogCard title={t('sml.topDomains')}>
-          {(summary?.top_domains || []).length === 0 ? <div className={EMPTY}>{t('sml.noData')}</div> : (
+          {!summary && error ? <div className={EMPTY}>{t('sml.unreadable')}</div> : (summary?.top_domains || []).length === 0 ? <div className={EMPTY}>{t('sml.noData')}</div> : (
             <Table className="table-fixed text-[0.82em]">
               <TableHeader><TableRow>
                 <TableHead className={MINI_TH}>{t('health.smtpLogDomain')}</TableHead><TableHead className={cn(MINI_TH, MINI_NUM)}>{t('sml.kpiTotal')}</TableHead>
@@ -454,7 +471,11 @@ export default function SmtpLogView({ onBack, initial, globalAdmin: globalAdminP
 
       {/* Tablo */}
       <Card className="gap-0 overflow-hidden p-0 shadow-none">
-        {loading && !summary ? <LoadingBlock label={t('sys.loading')} fullWidth /> : rows.total === 0 ? (
+        {error && !summary ? (
+          // Okuma düştü: "kayıt yok" DEĞİL (inceleme 2026-12-24) — hata + yeniden dene
+          <StatusBlock tone="danger" icon={Mail} title={t('sml.loadFailedTitle')} description={error}
+            actions={<Button type="button" variant="outline" onClick={() => load()} className="pointer-coarse:h-10" data-slot="sml-retry">{t('pl.retry')}</Button>} />
+        ) : loading && !summary ? <LoadingBlock label={t('sys.loading')} fullWidth /> : rows.total === 0 ? (
           <StatusBlock tone="neutral" icon={Mail} title={t('health.smtpLogNoMatch')} description={activeCount > 0 ? t('sml.noMatchHint') : t('sml.noRowsHint')} />
         ) : (
           <Table data-testid="sml-table" className="text-[0.85em]">

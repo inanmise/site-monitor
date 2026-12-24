@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react'
 import { Activity, ChevronRight, Database, Globe, HeartPulse, Plug, Radar, Rocket, Server, TrendingUp, Users, Zap } from 'lucide-react'
 import { api } from '../../api/client'
+import { errorInfoOf } from '../../utils/errorMessages.js'
 import { formatPercent } from '../../i18n/dateLocale.js'
 import { useT } from '../../i18n/index.jsx'
 import { useDialog } from '../ui/Dialog.jsx'
@@ -14,7 +15,7 @@ import AlertBanner from '../ui/AlertBanner.jsx'
 import LazySection from '../ui/LazySection.jsx'
 import { Button } from '@/components/shadcn/button'
 import { Card } from '@/components/shadcn/card'
-import { SECTION_KEYS, deriveOverall, deriveKpis, sectionLevels, executorStats, poolStats, relTime, formatDurationShort, scanPollStep } from './health/healthModel.js'
+import { SECTION_KEYS, deriveOverall, deriveKpis, sectionLevels, executorStats, poolStats, heartbeatState, relTime, formatDurationShort, scanPollStep } from './health/healthModel.js'
 import { HealthSection, HealthSkeleton } from './health/HealthParts.jsx'
 import { HealthStatusBanner, HealthStickyBar, HealthKpiGrid } from './health/HealthStatusBanner.jsx'
 import SystemSection from './health/SystemSection.jsx'
@@ -96,7 +97,13 @@ export default function SystemHealth({ systemRole, globalAdmin: globalAdminProp,
   const [watchdog, setWatchdog] = useState(null)           // kendi kendini izleme (2026-10-11)
   const [watchdogError, setWatchdogError] = useState(null)
   const canActSystem = canExecRes('system_health.actions')
-  const [loadErrors, setLoadErrors] = useState({ health: false, metrics: false, http: false, users: false })
+  // İnceleme 2026-12-24: global-yalnız eylemler sunucunun matris yetkisini de ister (SmtpLogView / PushLogView ile aynı kural)
+  // — yetkisi kapatılmış global yönetici 403 alacağı düğmeyi görmez.
+  const canForceRun = !!globalAdmin && canExecRes('scheduler.run')
+  const canForceRelease = !!globalAdmin && canExecRes('system_health.scheduler_lock')
+  const canRefreshHeartbeat = !!globalAdmin && canActSystem
+  const canTerminateSession = !!globalAdmin && canExecRes('system_health.terminate')
+  const [loadErrors, setLoadErrors] = useState({ health: false, metrics: false, http: false, users: false, watchdog: false })
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [paused, setPaused] = useState(false)
@@ -146,6 +153,8 @@ export default function SystemHealth({ systemRole, globalAdmin: globalAdminProp,
   const [smtpInitial, setSmtpInitial] = useState(null)
   const [pushPeriod, setPushPeriod] = useState('7d')
   const [pushKpi, setPushKpi] = useState(null)
+  const [pushKpiFailed, setPushKpiFailed] = useState(false)   // özet okunamadı (null = henüz gelmedi ile ayrılır)
+  const loadPushKpiRef = useRef(null)                          // refreshNow, aşağıda tanımlanan özet yükleyicisini çağırır
   const [pushInitial, setPushInitial] = useState(null)
 
   // Veritabanı analitiği: pencere (1/7/30) + payload — bölüm açılınca / pencere değişince
@@ -181,7 +190,14 @@ export default function SystemHealth({ systemRole, globalAdmin: globalAdminProp,
     return () => window.removeEventListener('sm:tab-params', on)
   }, [])
 
+  // Bayat yanıt koruması (inceleme 2026-12-24): yavaş bir tur, sonra başlayan turun (ya da tarama hızlı yoklamasının) verisini
+  // EZMEZ. `loadSeq` = tam tur; `healthSeq` = sağlık verisini yazan HER istek (tam tur, hızlı yoklama, havuz tazeleme) — yalnız
+  // EN SON başlayan isteğin sağlık yanıtı uygulanır.
+  const loadSeq = useRef(0)
+  const healthSeq = useRef(0)
   const load = useCallback(async () => {
+    const my = ++loadSeq.current
+    const healthTok = ++healthSeq.current
     // allSettled: bir uç çökse de diğerleri yüklensin; her bölüm kendi hatasını loadErrors üzerinden gösterir.
     const [healthRes, metricsRes, httpRes, uactRes, cfgRes, wdRes] = await Promise.allSettled([
       api.admin.getSystemHealth(),
@@ -192,32 +208,48 @@ export default function SystemHealth({ systemRole, globalAdmin: globalAdminProp,
       globalAdmin ? api.admin.getConfigHealth() : Promise.resolve(null),
       api.admin.getWatchdog(),
     ])
-    const errs = { health: false, metrics: false, http: false, users: false }
+    if (my !== loadSeq.current) return   // daha yeni bir tur başladı — sonucu onun yazılır (geç gelen eski tur değil)
+    const errs = { health: false, metrics: false, http: false, users: false, watchdog: false }
+    let anyOk = false
     if (healthRes.status === 'fulfilled' && healthRes.value?.success) {
-      setHealth(healthRes.value.data); setPoolLastRefreshed(new Date())
+      anyOk = true
+      if (healthTok === healthSeq.current) { setHealth(healthRes.value.data); setPoolLastRefreshed(new Date()) }
     } else { errs.health = true }
     if (metricsRes.status === 'fulfilled' && metricsRes.value?.success) {
+      anyOk = true
       setMetrics(metricsRes.value.data)
       setMetricsPod(metricsRes.value.served_by_pod || metricsRes.value.served_by || null)
     } else errs.metrics = true
-    if (httpRes.status === 'fulfilled' && httpRes.value?.success) setHttpMetrics(httpRes.value.data)
+    if (httpRes.status === 'fulfilled' && httpRes.value?.success) { anyOk = true; setHttpMetrics(httpRes.value.data) }
     else errs.http = true
     if (canViewUserActivity) {
-      if (uactRes.status === 'fulfilled' && uactRes.value?.success) setUserActivity(uactRes.value.data)
+      if (uactRes.status === 'fulfilled' && uactRes.value?.success) { anyOk = true; setUserActivity(uactRes.value.data) }
       else errs.users = true
     }
     if (globalAdmin && cfgRes.status === 'fulfilled' && cfgRes.value?.success) {
       const checks = cfgRes.value.data?.checks
       setConfigChecks(Array.isArray(checks) ? checks : null)
     }
-    if (wdRes.status === 'fulfilled' && wdRes.value?.success) { setWatchdog(wdRes.value.data); setWatchdogError(null) }
-    else setWatchdogError(wdRes.status === 'fulfilled' ? (wdRes.value?.error || true) : (wdRes.reason?.message || true))
+    if (wdRes.status === 'fulfilled' && wdRes.value?.success) { anyOk = true; setWatchdog(wdRes.value.data); setWatchdogError(null) }
+    else {
+      // Uç yok (eski sürüm) ya da yetkisiz → bölüm yok. Başka her hata (ağ, 5xx) GÖRÜNÜR: bölüm hata bandıyla çizilir, genel
+      // bant ve "yüklenemedi" şeridi söyler (inceleme 2026-12-24 — eskiden bölüm sessizce kayboluyordu).
+      const st = wdRes.status === 'fulfilled' ? errorInfoOf(wdRes.value)?.status : undefined
+      if (st === 403 || st === 404 || st === 405) { setWatchdog(null); setWatchdogError(null) }
+      else {
+        errs.watchdog = true
+        setWatchdogError(wdRes.status === 'fulfilled' ? (wdRes.value?.error || true) : (wdRes.reason?.message || true))
+      }
+    }
     setLoadErrors(errs)
-    setLastChecked(new Date())
+    // "Son kontrol" yalnız en az bir parça gerçekten okunduysa ilerler — her şey düştüyse eski zaman kalır
+    if (anyOk) setLastChecked(new Date())
     setLoading(false)
   }, [canViewUserActivity, globalAdmin])
 
-  useVisibleInterval(load, paused ? 0 : 30000)   // gizli sekmede polling durur; Duraklat → aralık kapanır
+  // Gizli sekmede polling durur; Duraklat → aralık kapanır. Alt görünüm (SMTP / push günlüğü, metrikler) açıkken ana sayfanın
+  // 6 uçlu turu da durur (görünmeyen sayfa için yük yok); dönüşte aralık yeniden kurulur ve hemen bir tur atılır.
+  useVisibleInterval(load, paused || view ? 0 : 30000)
   useEffect(() => () => {                         // scan fast-poll + watchdog temizliği
     if (fastPollRef.current) { clearTimeout(fastPollRef.current.timer); fastPollRef.current = null }   // uçuştaki yanıt da yok sayılır
     if (watchdogRef.current) clearTimeout(watchdogRef.current)
@@ -225,7 +257,8 @@ export default function SystemHealth({ systemRole, globalAdmin: globalAdminProp,
 
   const refreshNow = useCallback(async () => {
     setRefreshing(true)
-    try { await load() } finally { setRefreshing(false) }
+    // Push özeti ayrı yüklenir; "Tekrar dene" / "Yenile" onu da tazeler (okunamadıysa bant söyler)
+    try { await Promise.all([load(), loadPushKpiRef.current?.()]) } finally { setRefreshing(false) }
   }, [load])
 
   // Hata YUTULMAZ (2026-09-26): reddedilen istek panelde bant + "Tekrar dene" olarak görünür.
@@ -254,9 +287,12 @@ export default function SystemHealth({ systemRole, globalAdmin: globalAdminProp,
 
   const refreshPool = useCallback(async () => {
     setPoolCardRefreshing(true)
+    const tok = ++healthSeq.current
     try {
       const res = await api.admin.getSystemHealth()
-      if (res?.success) { setHealth((prev) => ({ ...prev, ...res.data })); setPoolLastRefreshed(new Date()) }
+      if (res?.success) {
+        if (tok === healthSeq.current) { setHealth((prev) => ({ ...prev, ...res.data })); setPoolLastRefreshed(new Date()) }
+      }
       else setMsg(res?.error || t('sys.error'))
     } catch (e) { setMsg(e?.message || t('sys.error')) } finally { setPoolCardRefreshing(false) }
   }, [t])
@@ -305,11 +341,13 @@ export default function SystemHealth({ systemRole, globalAdmin: globalAdminProp,
     try {
       const ms = pushPeriod === '24h' ? 24 * 3600e3 : pushPeriod === '30d' ? 30 * 86400e3 : 7 * 86400e3
       const r = await api.admin.pushLog.summary({ from: new Date(Date.now() - ms).toISOString().slice(0, 19) })
-      if (seq === pushKpiSeq.current) setPushKpi(r?.success ? (r.data?.kpi || {}) : null)
-    } catch { if (seq === pushKpiSeq.current) setPushKpi(null) }
+      if (seq === pushKpiSeq.current) { setPushKpi(r?.success ? (r.data?.kpi || {}) : null); setPushKpiFailed(!r?.success) }
+    } catch { if (seq === pushKpiSeq.current) { setPushKpi(null); setPushKpiFailed(true) } }
   }, [pushPeriod])
-  useEffect(() => { loadPushKpi() }, [loadPushKpi])
-  useVisibleInterval(loadPushKpi, 60_000, false)
+  loadPushKpiRef.current = loadPushKpi
+  // Alt görünüm açıkken özet de beklemede (ana sayfa görünmüyor); dönüşte hemen okunur.
+  useEffect(() => { if (!view) loadPushKpi() }, [loadPushKpi, view])
+  useVisibleInterval(loadPushKpi, view ? 0 : 60_000, false)
 
   const closeSubView = useCallback(() => {
     setView(null); setSmtpInitial(null); setPushInitial(null); setMetricsInitial({ range: '', pod: '' })
@@ -334,10 +372,11 @@ export default function SystemHealth({ systemRole, globalAdmin: globalAdminProp,
     if (!await showConfirm({ title: t('sys.forceRelease'), message: t('sys.lockReleaseConfirm'), confirmText: t('sys.forceRelease'), variant: 'danger' })) return
     setReleasing(true)
     // try/finally ŞART: request() ağ hatasında THROW eder; bayrak temizlenmezse düğme remount'a kadar kilitli kalır.
+    // Sunucunun açıklayıcı iletisi gösterilir (inceleme 2026-12-24: eskiden her retti genel "hata" iletisiyle yutuyordu).
     try {
       const res = await api.admin.forceReleaseLock()
-      setMsg(res?.success ? t('sys.lockReleased') : t('sys.error'))
-    } catch { setMsg(t('sys.error')) }
+      setMsg(res?.success ? t('sys.lockReleased') : (res?.error || t('sys.error')))
+    } catch (e) { setMsg(e?.message || t('sys.error')) }
     finally { setReleasing(false) }
     load()
   }
@@ -359,10 +398,11 @@ export default function SystemHealth({ systemRole, globalAdmin: globalAdminProp,
     const step = async () => {
       if (!alive()) return
       let res = null
+      const tok = ++healthSeq.current   // bu yanıt, ondan önce başlamış bir tam turun geç gelen sağlık verisini geçersiz kılar
       try { res = await api.admin.getSystemHealth() } catch { res = null }
       if (!alive()) return
       if (res?.success) {
-        setHealth(res.data)
+        if (tok === healthSeq.current) setHealth(res.data)
         // Tamamlandı: kümede canlı kilit görüldü ve bitti VEYA kümenin son koşusu değişti (hızlı tarama)
         const step = scanPollStep(pollState.current, res.data, prevScan)
         pollState.current = { seenLive: step.seenLive, baseline: step.baseline }
@@ -391,14 +431,13 @@ export default function SystemHealth({ systemRole, globalAdmin: globalAdminProp,
   }
 
   // ── Türetimler (saf model) ──
-  const overall = useMemo(() => deriveOverall({ health, httpMetrics, pushKpi, smtpPeriod, configChecks, loadErrors, watchdog }),
-    [health, httpMetrics, pushKpi, smtpPeriod, configChecks, loadErrors, watchdog])
+  const overallLoadErrors = useMemo(() => ({ ...loadErrors, push: pushKpiFailed }), [loadErrors, pushKpiFailed])
+  const overall = useMemo(() => deriveOverall({ health, httpMetrics, pushKpi, smtpPeriod, configChecks, loadErrors: overallLoadErrors, watchdog }),
+    [health, httpMetrics, pushKpi, smtpPeriod, configChecks, overallLoadErrors, watchdog])
   const kpis = useMemo(() => (health ? deriveKpis({ health, httpMetrics, metrics, metricsPod, pushKpi, smtpPeriod, configChecks }) : null),
     [health, httpMetrics, metrics, metricsPod, pushKpi, smtpPeriod, configChecks])
   const levels = useMemo(() => sectionLevels(overall.reasons), [overall])
   const sectionLabel = useCallback((key) => t(SECTION_META[key]?.label || key), [t])
-
-  if (loading && !health) return <HealthSkeleton label={t('sys.loading')} />
 
   if (view === 'smtp') {
     return (
@@ -428,18 +467,23 @@ export default function SystemHealth({ systemRole, globalAdmin: globalAdminProp,
     )
   }
 
+  // İskelet alt görünümlerden SONRA (inceleme 2026-12-24): `?view=smtp` derin bağlantısı ana sayfanın 6 uçlu turunu beklemez.
+  if (loading && !health) return <HealthSkeleton label={t('sys.loading')} />
+
   const failedSections = Object.entries(loadErrors).filter(([, v]) => v)
     .map(([k]) => t(`health.part${k.charAt(0).toUpperCase() + k.slice(1)}`))
 
   // Kapalı bölüm özetleri (başlık ipucu)
   const ex = executorStats(health?.executor_pool)
   const pl = poolStats(health?.pool, health?.db_ms)
+  const hbState = heartbeatState(health?.heartbeat)
   const summaries = {
     sys: [health?.build?.version && `v${health.build.version}`, health?.build?.environment, health?.memory && `${t('sys.memTitle')} ${formatPercent(health.memory.used_pct)}`].filter(Boolean).join(' · '),
     sched: [health?.scheduler?.running ? t('sys.running') : t('sys.idle'), relTime(health?.scheduler?.next_run, t), ex && t('health.queueShort', ex.queue, ex.cap)].filter(Boolean).join(' · '),
     db: pl ? [`${pl.active} / ${pl.max}`, pl.ms != null && `${pl.ms} ms`].filter(Boolean).join(' · ') : '',
     integrations: kpis ? t('health.kpiIntegrationsSub', kpis.integrations.ok, kpis.integrations.total) : '',
-    heartbeat: health?.heartbeat ? (health.heartbeat.minutes_since >= 0 ? t('health.hbMinutes').replace('{n}', health.heartbeat.minutes_since) : t('health.hbAlarm')) : '',
+    heartbeat: health?.heartbeat ? (hbState.minutes != null ? t('health.hbMinutes').replace('{n}', hbState.minutes)
+      : hbState.level === 'down' ? t('health.hbAlarm') : t('health.hbUnknown')) : '',
     http: httpMetrics?.summary ? [`${Number(httpMetrics.summary.total_requests ?? 0).toLocaleString()} ${t('http.totalReqs').toLowerCase()}`, `${formatPercent(httpMetrics.summary.error_rate_pct ?? 0)} ${t('http.errorRate').toLowerCase()}`, `${httpMetrics.summary.avg_ms ?? 0} ms`].join(' · ') : '',
     users: '', releases: '', dbgrowth: '',
     watchdog: watchdog ? (watchdog.enabled === false ? t('wd.status.DISABLED')
@@ -466,7 +510,7 @@ export default function SystemHealth({ systemRole, globalAdmin: globalAdminProp,
     sys: () => <SystemSection t={t} health={health} metrics={metrics} metricsPod={metricsPod} metricsError={loadErrors.metrics} onRetry={refreshNow}
       onOpenChart={setModalChart} onOpenMetrics={openMetricsView} />,
     sched: () => (
-      <SchedulerSection t={t} health={health} isAdmin={globalAdmin} poolLastRefreshed={poolLastRefreshed} poolRefreshing={poolCardRefreshing} onRefreshPool={refreshPool}
+      <SchedulerSection t={t} health={health} isAdmin={globalAdmin} canForceRun={canForceRun} canForceRelease={canForceRelease} poolLastRefreshed={poolLastRefreshed} poolRefreshing={poolCardRefreshing} onRefreshPool={refreshPool}
         triggering={triggering} onForceRun={handleForceRun} releasing={releasing} onForceRelease={handleForceRelease} />
     ),
     db: () => (
@@ -486,14 +530,14 @@ export default function SystemHealth({ systemRole, globalAdmin: globalAdminProp,
         onOpenSmtp={openSmtpModal} onOpenPush={openPushView} onOpenWeeklyLogs={() => setWaLogsModal(true)} />
     ),
     heartbeat: () => (
-      <HeartbeatSection t={t} heartbeat={health?.heartbeat} isAdmin={globalAdmin} refreshing={hbRefreshing} onRefresh={refreshHeartbeat} onOpenHistory={() => setHbModalOpen(true)} />
+      <HeartbeatSection t={t} heartbeat={health?.heartbeat} canRefresh={canRefreshHeartbeat} refreshing={hbRefreshing} onRefresh={refreshHeartbeat} onOpenHistory={() => setHbModalOpen(true)} />
     ),
     http: () => <HttpSection t={t} httpMetrics={httpMetrics} error={loadErrors.http} onRetry={refreshNow}
       onOpenExplorer={(focus) => setHttpExp(focus && typeof focus === 'object' && !('nativeEvent' in focus) ? focus : {})} />,
     users: () => (
       <LazySection sectionKey="users">
         <UserActivityPanel data={userActivity} error={loadErrors.users} refreshing={uactRefreshing} onRefresh={refreshUserActivity}
-          isAdmin={isAdmin} globalAdmin={!!globalAdmin} canAck={canActUserActivity} username={username} onTerminated={refreshUserActivity} />
+          isAdmin={isAdmin} globalAdmin={!!globalAdmin} canTerminate={canTerminateSession} canAck={canActUserActivity} username={username} onTerminated={refreshUserActivity} />
       </LazySection>
     ),
     releases: () => (
@@ -503,7 +547,7 @@ export default function SystemHealth({ systemRole, globalAdmin: globalAdminProp,
     ),
   }
   const visible = ORDER.filter((k) => (k === 'users' ? canViewUserActivity : k === 'releases' ? canViewReleases
-    : k === 'watchdog' ? watchdog != null : true))   // yetkisiz (403) ya da hiç yüklenemediyse bölüm yok
+    : k === 'watchdog' ? (watchdog != null || !!watchdogError) : true))   // uç yok / yetkisiz → bölüm yok; okuma hatası GÖRÜNÜR
 
   return (
     <div data-slot="system-health" className="flex flex-col gap-3 py-1">
@@ -513,7 +557,7 @@ export default function SystemHealth({ systemRole, globalAdmin: globalAdminProp,
 
       {failedSections.length > 0 && !loading && (
         <AlertBanner tone="danger" role="alert" title={t('health.loadErrorTitle')} className="mb-0"
-          actions={<Button type="button" variant="secondary" size="sm" onClick={refreshNow}>{t('err.reload')}</Button>}>
+          actions={<Button type="button" variant="secondary" size="sm" className="pointer-coarse:h-10" onClick={refreshNow}>{t('err.reload')}</Button>}>
           {failedSections.join(', ')}.
         </AlertBanner>
       )}

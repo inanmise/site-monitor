@@ -241,13 +241,14 @@ export function facetOptions(rows, now = Date.now()) {
  * YALNIZ global admin; kişi kendi oturumunu sonlandıramaz. Oturum sonlandırma da YALNIZ global admin (20.165.1, UIA-D1:
  * `SystemController.terminateSession` → `requireAdmin` = `SessionScope.isGlobalAdmin`; kapsamlı müdüre düğme 403'tü).
  */
-export function rowActions(r, { isAdmin = false, globalAdmin = false, username = '' } = {}) {
+export function rowActions(r, { isAdmin = false, globalAdmin = false, canTerminate, username = '' } = {}) {
   const self = !!username && userKey(r) === String(username).toLowerCase()
   return {
     self,
     openAdmin: !!isAdmin,
     mail: !!r.email,
-    terminate: !!globalAdmin && !!r.online && !self,
+    // canTerminate = global yönetici VE matris izni (system_health.terminate) — verilmezse eski kural (globalAdmin)
+    terminate: !!(canTerminate ?? globalAdmin) && !!r.online && !self,
     tourReset: !!isAdmin && r.user_id != null && (r.tour_status || 'none') !== 'none',
     unlock: !!globalAdmin && !!r.permanent_lock && r.user_id != null,
   }

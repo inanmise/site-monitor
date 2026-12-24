@@ -15,6 +15,7 @@ import { useToast } from '../ui/Toast.jsx'
 import { navigateTo } from '../../utils/navigate.js'
 import { alertNavParams } from './alerts/alertHistoryModel.js'
 import { csvRows } from '../../utils/csv.js'
+import { downloadBlob } from '../../utils/csvExport.js'
 import PaginationBar from '../ui/PaginationBar.jsx'
 import { useServerPagination } from '../../hooks/useServerPagination.js'
 import SearchableSelect from '../ui/SearchableSelect.jsx'
@@ -98,6 +99,8 @@ export default function PushLogView({ onBack, initial, globalAdmin: globalAdminP
   const [bdOpen, setBdOpen] = useState(true)
   const [bdTab, setBdTab] = useState('team')
   const reqRef = useRef(0)
+  // Ekrandaki satırların ait olduğu sorgu (süzgeç + sayfa) — başka sorgunun okuması düşerse eski satırlar kalmaz
+  const okKeyRef = useRef(null)
   const listRef = useRef(null)   // kırılım rakamı / grafik tıklanınca listeye kaydır
 
   // Sayfalama standardı (2026-09-26): süzgeç değişince sayfa 1 (değer karşılaştırmalı), `p_page`/`p_ps` adresi kanca
@@ -127,14 +130,22 @@ export default function PushLogView({ onBack, initial, globalAdmin: globalAdminP
     const my = ++reqRef.current
     if (!silent) setLoading(true)
     const params = buildParams()
+    // Anahtar SÜZGEÇ durumundan (canlı `from` her çağrıda kayar — sessiz tazeleme aynı sorgu sayılmalı)
+    const key = JSON.stringify([f, apiPage, size])
+    // İnceleme 2026-12-24: başka sorgunun (süzgeç / sayfa) okuması düşerse önceki satırlar temizlenir; aynı sorgununki kalır
+    const fail = (msg) => {
+      setError(msg)
+      if (okKeyRef.current !== key) { setSummary(null); setRows({ items: [], total: 0 }); setTotal(0) }
+    }
     try {
       const [s, r] = await Promise.all([api.admin.pushLog.summary(params), api.admin.pushLog.search({ ...params, page: apiPage, size })])
       if (my !== reqRef.current) return
-      if (!s?.success || !r?.success) { setError(s?.error || r?.error || t('mon.loadError')); return }
+      if (!s?.success || !r?.success) { fail(s?.error || r?.error || t('mon.loadError')); return }
+      okKeyRef.current = key
       setSummary(s.data); setRows({ items: r.data || [], total: Number(r.total) || 0 }); setTotal(Number(r.total) || 0); setError(null); setUpdatedAt(new Date())
-    } catch (e) { if (my === reqRef.current) setError(String(e?.message || e)) }
+    } catch (e) { if (my === reqRef.current) fail(String(e?.message || e)) }
     finally { if (my === reqRef.current) setLoading(false) }
-  }, [buildParams, apiPage, size, t, setTotal])
+  }, [buildParams, f, apiPage, size, t, setTotal])
   useEffect(() => { load() }, [load])
   useVisibleInterval(() => load(true), REFRESH_MS, false)
 
@@ -189,9 +200,9 @@ export default function PushLogView({ onBack, initial, globalAdmin: globalAdminP
       const body = (r.data || []).map((x) => [formatDate(x.at), x.team_name || '', x.display_name || '', x.username || '', [x.monitor_type, x.monitor_name].filter(Boolean).join(' '), x.alert_level || '',
         triggerLabel(x.trigger, t), statusLabel(x.kind, t), x.http_status ?? '', x.attempts ?? '', x.error_class ? t(`pl.cls.${x.error_class}`) : '', x.error || '', x.notification_id || '', x.batch_id || ''])
       const csv = '﻿' + csvRows([head, ...body])
-      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-      const el = document.createElement('a'); el.href = url; el.download = `webhook-push-logu-${new Date().toISOString().slice(0, 10)}.csv`; document.body.appendChild(el); el.click(); el.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      // Ortak indirici — başlamadıysa başarı denmez (inceleme 2026-12-24)
+      const ok = downloadBlob(`webhook-push-logu-${new Date().toISOString().slice(0, 10)}.csv`, new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+      if (!ok) { toast.error(t('sml.downloadFailed')); return }
       toast.success(r.capped ? t('sml.exportCapped', r.count) : t('sml.exported', r.count))
     } catch (e) { toast.error(String(e?.message || e)) } finally { setBusy(false) }
   }
@@ -279,7 +290,7 @@ export default function PushLogView({ onBack, initial, globalAdmin: globalAdminP
           <Button type="button" variant="outline" onClick={exportCsv} disabled={busy || rows.total === 0} className="pointer-coarse:h-10"><Download aria-hidden="true" /> {t('sml.exportCsv')}</Button>
         </>} />
 
-      {error && (
+      {error && summary && (
         <AlertBanner tone="danger" title={t('mon.loadError')} className="mb-0"
           actions={<Button type="button" variant="outline" size="sm" onClick={() => load()} className="pointer-coarse:h-10">{t('pl.retry')}</Button>}>
           {error}
@@ -426,7 +437,11 @@ export default function PushLogView({ onBack, initial, globalAdmin: globalAdminP
             )}
           </div>
           <div ref={measureRef} className="@container/pl min-w-0">
-            {loading && !summary ? <LoadingBlock label={t('sys.loading')} fullWidth /> : rows.total === 0 ? (
+            {error && !summary ? (
+              // Okuma düştü: "kayıt yok" DEĞİL (inceleme 2026-12-24) — hata + yeniden dene
+              <StatusBlock tone="danger" icon={Webhook} title={t('sml.loadFailedTitle')} description={error}
+                actions={<Button type="button" variant="outline" onClick={() => load()} className="pointer-coarse:h-10">{t('pl.retry')}</Button>} />
+            ) : loading && !summary ? <LoadingBlock label={t('sys.loading')} fullWidth /> : rows.total === 0 ? (
               <StatusBlock tone="neutral" icon={Webhook} title={t('health.smtpLogNoMatch')} description={activeCount > 0 ? t('sml.noMatchHint') : t('pl.noRowsHint')}
                 actions={activeCount > 0 ? <Button type="button" variant="outline" onClick={clearAll}>{t('pl.clearAll')}</Button> : null} />
             ) : tableMode ? (

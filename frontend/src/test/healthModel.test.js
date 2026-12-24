@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   deriveOverall, deriveKpis, sectionLevels, integrationList, pushStats, smtpStats, executorStats, poolStats,
-  worstLevel, formatDurationShort, relTime, SECTION_KEYS, scanPollStep, clusterModel, SCAN_KINDS, POD_STATE_TONE, cacheBusStale,
+  worstLevel, formatDurationShort, relTime, SECTION_KEYS, scanPollStep, clusterModel, SCAN_KINDS, POD_STATE_TONE, cacheBusStale, heartbeatState,
 } from '../components/admin/health/healthModel.js'
 
 /**
@@ -98,7 +98,8 @@ describe('healthModel — entegrasyonlar', () => {
     expect(pushStats(PUSH_OK)).toMatchObject({ rate: 98.8, level: 'ok', attempted: 243 })
     expect(pushStats({ sent: 8, failed: 2 })).toMatchObject({ rate: 80, level: 'down' })
     expect(pushStats({ sent: 93, failed: 7 })).toMatchObject({ rate: 93, level: 'warn' })
-    expect(pushStats(null)).toMatchObject({ rate: null, level: 'unknown', queued: 0 })
+    // İnceleme 2026-12-24: özet okunamadı / gelmedi → adetler BİLİNMİYOR (eskiden "0 kuyrukta" basılıyordu)
+    expect(pushStats(null)).toMatchObject({ rate: null, level: 'unknown', queued: null, sent: null, failed: null, unavailable: true })
     expect(pushStats({ sent: 1, failed: 0, pending: 2, blocked: 1 }).queued).toBe(3)
   })
 
@@ -107,7 +108,8 @@ describe('healthModel — entegrasyonlar', () => {
     expect(smtpStats(CLEAN.smtp, '1d')).toMatchObject({ rate: 93.5, level: 'warn', rateTone: 'down' })
     expect(smtpStats({ periods: { '1d': { rate: 50, alarm: true } } }, '1d')).toMatchObject({ rate: 50, level: 'down' })
     expect(smtpStats({ rate: 93.5, alarm: true, sent: 290, attempted: 310 }, '7d')).toMatchObject({ level: 'warn', rateTone: 'down', sent: 290 })
-    expect(smtpStats(undefined, '7d')).toMatchObject({ rate: 100, level: 'ok' })
+    // İnceleme 2026-12-24: özet HİÇ yoksa bilinmiyor — eskiden "%100 / ok" (yeşil) sabitleniyordu
+    expect(smtpStats(undefined, '7d')).toMatchObject({ rate: null, level: 'unknown', unavailable: true })
   })
 
   it('liste sırası ve seviyeleri: RDAP yedeği warn, NONE down, ağ alarmı down, haftalık kapalı off, temizlik beklemede off, LDAP yalnız config-health ile', () => {
@@ -177,8 +179,9 @@ describe('healthModel — KPI sayıları', () => {
     expect(k.memory).toBeNull()
     expect(k.httpMs).toMatchObject({ value: null, level: 'unknown', series: [] })
     expect(k.uptime.level).toBe('unknown')
-    // smtp ok (varsayılan %100) sayılır; push unknown ve weekly off sayılmaz
-    expect(k.integrations).toMatchObject({ ok: 1, total: 1 })
+    // İnceleme 2026-12-24: SMTP özeti yok → bilinmiyor (eskiden "%100 ok" sayılıyordu); push unknown, weekly off sayılmaz.
+    // Hiçbiri okunamadı → kutucuk BİLİNMİYOR, yeşil değil
+    expect(k.integrations).toMatchObject({ ok: 0, total: 0, level: 'unknown' })
   })
 
   it('yürütücü ve havuz eşikleri', () => {
@@ -368,5 +371,62 @@ describe('İnceleme H1 / H2 / H4 / H5 (2026-10-23)', () => {
     expect(clusterModel({ ...base, scheduler: { ...base.scheduler, held_locks: [{ name: 'watchdog', state: 'HELD' }] } }).level).toBe('ok')
     expect(clusterModel({ ...base, scheduler: { ...base.scheduler, held_locks: [{ name: 'watchdog', state: 'LOST' }] } }))
       .toMatchObject({ level: 'warn', lostLocks: 1 })
+  })
+})
+
+// İnceleme 2026-12-24 (Sistem Sağlığı kod incelemesi): bilinmeyen asla yeşil değil, okunamayan parça bantta söylenir
+describe('healthModel — inceleme 2026-12-24', () => {
+  it('heartbeatState: alan yok / okunamadı → bilinmiyor; alarm → kritik; dakika yok → bilinmiyor', () => {
+    expect(heartbeatState(undefined)).toEqual({ level: 'unknown', minutes: null, unreadable: false })
+    expect(heartbeatState({ error: 'boom' })).toEqual({ level: 'unknown', minutes: null, unreadable: true })
+    expect(heartbeatState({ alarm: true, minutes_since: 12 })).toMatchObject({ level: 'down', minutes: 12 })
+    expect(heartbeatState({ alarm: true })).toMatchObject({ level: 'down', minutes: null })
+    expect(heartbeatState({ alarm: false, minutes_since: -1 })).toMatchObject({ level: 'unknown', minutes: null })
+    expect(heartbeatState({ alarm: false, minutes_since: 3 })).toEqual({ level: 'ok', minutes: 3, unreadable: false })
+  })
+
+  it('okunamayan heartbeat genel bantta KRİTİK değil "veri alınamadı" (uyarı); KPI kutucuğu bilinmiyor, "alarm" yazılmaz', () => {
+    const o = deriveOverall({ health: { ...CLEAN, heartbeat: { error: 'boom' } }, httpMetrics: HTTP_OK, pushKpi: PUSH_OK })
+    expect(o.level).toBe('warn')
+    expect(o.reasons).toContainEqual(expect.objectContaining({ code: 'loadPart', section: 'heartbeat', args: ['heartbeat'] }))
+    expect(o.reasons.map((r) => r.code)).not.toContain('hbAlarm')
+    const k = deriveKpis({ health: { ...CLEAN, heartbeat: { error: 'boom' } }, httpMetrics: HTTP_OK, pushKpi: PUSH_OK })
+    expect(k.uptime).toMatchObject({ level: 'unknown', hbLevel: 'unknown', hbMinutes: -1 })
+  })
+
+  it('watchdog ve push özeti okunamadıysa bant "sağlıklı" demez — ilgili bölüme "veri alınamadı"', () => {
+    const o = deriveOverall({ health: CLEAN, httpMetrics: HTTP_OK, pushKpi: PUSH_OK, loadErrors: { watchdog: true, push: true } })
+    expect(o.level).toBe('warn')
+    expect(o.reasons.filter((r) => r.code === 'loadPart').map((r) => [r.args[0], r.section]))
+      .toEqual(expect.arrayContaining([['watchdog', 'watchdog'], ['push', 'integrations']]))
+  })
+
+  it('entegrasyon kutucuğu: okunamayan sayılmaz ama söylenir; hiçbiri okunmadıysa bilinmiyor (yeşil değil)', () => {
+    const k = deriveKpis({ health: { ...CLEAN, smtp: { error: 'x' } }, httpMetrics: HTTP_OK, pushKpi: null })
+    expect(k.integrations).toMatchObject({ ok: 4, total: 4, unknown: 2, level: 'unknown' })
+    expect(deriveKpis({ health: CLEAN, httpMetrics: HTTP_OK, pushKpi: PUSH_OK }).integrations).toMatchObject({ unknown: 0, level: 'ok' })
+    // uyarı / kritik bir entegrasyon bilinmeyenden önce gelir
+    expect(deriveKpis({ health: { ...CLEAN, network: { alarm: true } }, httpMetrics: HTTP_OK, pushKpi: null }).integrations.level).toBe('down')
+  })
+
+  it('uptime kutucuğu: işaretsiz susan pod → uyarı (bant ile aynı karar)', () => {
+    expect(deriveKpis({ health: { ...CLEAN, heartbeat: { ...CLEAN.heartbeat, pods_silent: 1 } }, httpMetrics: HTTP_OK, pushKpi: PUSH_OK }).uptime.level).toBe('warn')
+    expect(deriveKpis({ health: { ...CLEAN, heartbeat: { ...CLEAN.heartbeat, pods_silent: 0 } }, httpMetrics: HTTP_OK, pushKpi: PUSH_OK }).uptime.level).toBe('ok')
+    expect(deriveKpis({ health: { ...CLEAN, heartbeat: { ...CLEAN.heartbeat, alarm: true, pods_silent: 1 } }, httpMetrics: HTTP_OK, pushKpi: PUSH_OK }).uptime.level).toBe('down')
+  })
+
+  it('kıvılcım serisi: eksik nokta 0 değil boşluk (null)', () => {
+    const k = deriveKpis({ health: CLEAN, httpMetrics: { ...HTTP_OK, history: [{ avg_ms: 100 }, {}, { avg_ms: 'x' }, { avg_ms: 0 }] },
+      metrics: [{ heap_pct: 40 }, { heap_pct: null }], pushKpi: PUSH_OK })
+    expect(k.httpMs.series).toEqual([{ v: 100 }, { v: null }, { v: null }, { v: 0 }])
+    expect(k.memory.series).toEqual([{ v: 40 }, { v: null }])
+  })
+
+  it('poolStats: kart rozetleri modelin doluluk / süre seviyesinden — %80 tam uyarı, 200 ms sağlıklı, süre yoksa bilinmiyor', () => {
+    expect(poolStats({ active: 24, max_size: 30, waiting: 0 }, 10)).toMatchObject({ pct: 80, occLevel: 'warn', msLevel: 'ok', level: 'warn' })
+    expect(poolStats({ active: 3, max_size: 30, waiting: 0 }, 250)).toMatchObject({ occLevel: 'ok', msLevel: 'ok', level: 'ok' })
+    expect(poolStats({ active: 3, max_size: 30, waiting: 2 }, 10)).toMatchObject({ occLevel: 'warn' })
+    expect(poolStats({ active: 3, max_size: 30, waiting: 0 }, -1)).toMatchObject({ msLevel: 'down' })
+    expect(poolStats({ active: 3, max_size: 30, waiting: 0 }, undefined)).toMatchObject({ msLevel: 'unknown', level: 'ok' })
   })
 })

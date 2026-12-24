@@ -127,7 +127,7 @@ export default function DbGrowthSection({ isAdmin = false }) {
       {toolbar}
       {error && (
         <AlertBanner tone="warning" className="mb-0"
-          actions={<Button type="button" size="sm" variant="secondary" onClick={() => load(true)}>{t('db.retry')}</Button>}>
+          actions={<Button type="button" size="sm" variant="secondary" className="pointer-coarse:h-10" onClick={() => load(true)}>{t('db.retry')}</Button>}>
           {t('dbg.refreshFailed')}
         </AlertBanner>
       )}

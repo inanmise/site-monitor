@@ -10,7 +10,9 @@ export function checkState(c) {
   if (c.last_result === 'PROBLEM') return 'watch'
   if (c.last_result === 'UNKNOWN') return 'unknown'
   if (c.last_result === 'NA') return 'na'
-  return 'ok'
+  // Yeşil yalnız kanıtla (inceleme 2026-12-24): durum da son sonuç da yoksa bilinmiyor
+  if (c.status === 'OK' || c.last_result === 'OK') return 'ok'
+  return 'unknown'
 }
 
 /** Durum → ToneBadge tonu. Kritik sorun kırmızı, diğer sorun turuncu. */
