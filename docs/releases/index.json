@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-24T01:01:11Z",
+  "generatedAt": "2026-12-24T05:38:04Z",
   "repo": "inanmise/site-monitor",
-  "count": 930,
+  "count": 931,
   "releases": [
+    {
+      "version": "20.264.1",
+      "tag": "v20.264.1",
+      "releasedAt": "2026-12-24T05:37:55Z",
+      "commit": "453fc5899a66f904996d07cf9ec18db28503e82e",
+      "prevVersion": "20.264.0",
+      "bump": "patch",
+      "breaking": false,
+      "counts": {
+        "feat": 0,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": null,
+          "breaking": false,
+          "sha": "453fc589",
+          "subject": "docker-compose'a PostgreSQL, imaj betiklerinde main dalı, güncel QUICKSTART ve açıklamalar"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.264.0",
       "tag": "v20.264.0",

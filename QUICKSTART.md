@@ -1,12 +1,20 @@
 <img src="branding/assets/logo-ok-64.png" width="64" alt="SiteMonitor logosu">
 
-# SSL/TLS Sertifika İzleme Sistemi — Hızlı Başlangıç
+# SiteMonitor — Hızlı Başlangıç
+
+SiteMonitor; sertifikaları, web sitelerini ve servisleri izler (HTTP, anahtar kelime, ping, port,
+DNS, alan adı, sayfa bütünlüğü, sayfa hızı, k6 sentetik senaryo, veritabanı sorgusu, nabız) ve
+sorun olduğunda takımı uyarır. Bu sayfa uygulamayı yerelde birkaç dakikada açmak içindir; ayrıntılar
+[README.md](README.md) dosyasındadır.
 
 ## Gereksinimler
 
-- Java 25
-- Maven 3.9+
-- Node.js 24 (CI ve Docker build ile aynı major)
+Aşağıdaki iki yoldan birini seçin.
+
+| Yol | Gerekenler |
+|---|---|
+| Docker ile deneme | Docker ve Docker Compose |
+| Geliştirme | JDK 25, Maven 3.9+, Node.js 26 (npm ile), PostgreSQL |
 
 ---
 
@@ -16,144 +24,169 @@
 cp .env.example .env
 ```
 
-`.env` dosyasını açın ve en az parolayı değiştirin:
+`.env` dosyası git'e girmez. Açın ve en azından şunları değiştirin:
 
 ```
 SITE_MONITOR_USERNAME=admin
-SITE_MONITOR_PASSWORD=guclu-parola-girin
+SITE_MONITOR_PASSWORD=<güçlü-bir-parola>
+DB_PASSWORD=<veritabanı-parolası>
 ```
+
+Paylaşılan bir ortamda `SITE_MONITOR_SECRET_KEY` değerini de verin: en az 32 rastgele karakter
+(ör. `openssl rand -base64 32`). Veritabanındaki gizli değerleri şifreler; kurulduktan sonra
+değiştirilmez, değişirse kayıtlı parolalar okunamaz.
 
 ---
 
-## 2. Domain Listesi
+## 2. Uygulamayı başlatma
 
-`sertifikaListesi.txt` dosyasına izlenecek domain'leri ekleyin:
-
-```
-google.com
-github.com
-api.example.com:8443
-internal.app.com
-```
-
----
-
-## 3. Uygulamayı Başlatma
-
-### Seçenek A — Doğrudan (Geliştirme)
-
-**Backend** (terminal 1):
+### Seçenek A — Docker Compose (en hızlısı)
 
 ```bash
-cd backend
-mvn spring-boot:run
+docker compose up -d --build
 ```
 
-**Frontend** (terminal 2):
+Compose, uygulamayı ve bir PostgreSQL 16 veritabanını birlikte başlatır. Veritabanı adı, kullanıcısı
+ve parolası `.env` içindeki `DB_NAME`, `DB_USER`, `DB_PASSWORD` değerlerinden gelir. İlk derleme
+birkaç dakika sürer.
 
-```bash
-cd frontend
-npm install
-npm run dev
-```
+Tarayıcıda açın: **http://localhost:8080**
 
-Tarayıcıda açın: **http://localhost:5173**
+Durdurmak için `docker compose down`. Veriler `pgdata` biriminde kalır; birimi de silmek için
+`docker compose down --volumes`.
 
-### Seçenek B — Docker Compose
+### Seçenek B — Geliştirme
 
-```bash
-docker-compose up -d
+1. Boş bir veritabanı oluşturun (adlar örnektir):
+
+   ```sql
+   CREATE USER certmonitor WITH PASSWORD '<yerel-parola>';
+   CREATE DATABASE certmonitor OWNER certmonitor;
+   ```
+
+   Tablolar ilk açılışta kendiliğinden oluşur.
+
+2. Arka uç (terminal 1). `local-pg` profili bağlantıyı `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`,
+   `DB_PASSWORD` değişkenlerinden alır. `mvn spring-boot:run`, `.env` dosyasını okumaz; değerleri
+   kabukta verin:
+
+   ```bash
+   cd backend
+   SPRING_PROFILES_ACTIVE=local-pg DB_PASSWORD='<yerel-parola>' mvn spring-boot:run
+   ```
+
+   PowerShell'de:
+
+   ```powershell
+   cd backend
+   $env:SPRING_PROFILES_ACTIVE = "local-pg"; $env:DB_PASSWORD = "<yerel-parola>"
+   mvn spring-boot:run
+   ```
+
+3. Ön yüz (terminal 2):
+
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
+
+Tarayıcıda açın: **http://localhost:5173** (Vite, `/api` isteklerini `:8080`'e yönlendirir).
+
+### Seçenek C — Windows'ta tek port
+
+[`start-local.ps1`](start-local.ps1), `.env` dosyasını okur, derlenmiş jar'ı başlatır ve `/health`
+yanıt verene kadar bekler:
+
+```powershell
+mvn -f backend/pom.xml package -DskipTests
+cd frontend; npm install; npm run build; cd ..
+.\start-local.ps1
 ```
 
 Tarayıcıda açın: **http://localhost:8080**
 
-### Seçenek C — Başlatma Betikleri
-
-**Windows:**
-```
-START.bat
-```
-
-**Linux/Mac:**
-```bash
-chmod +x START.sh && ./START.sh
-```
-
 ---
 
-## 4. Giriş
+## 3. Giriş
 
 | Alan | Değer |
 |------|-------|
 | Kullanıcı adı | `.env` içindeki `SITE_MONITOR_USERNAME` |
 | Parola | `.env` içindeki `SITE_MONITOR_PASSWORD` |
 
-Varsayılan (yerel geliştirme): `user` / `changeme-local-dev`
+- Bu değerler verilmezse `application.properties` içindeki yerel geliştirme varsayılanları
+  kullanılır; paylaşılan hiçbir ortamda bunları bırakmayın.
+- Parola boşsa ya da `.env.example` içindeki gibi bilinen bir yer tutucuysa ilk girişte parolayı
+  değiştirmeniz istenir. Parola 6–64 karakter olmalıdır.
+- Arayüz İngilizce açılır; dili arayüzden Türkçeye çevirebilirsiniz, seçim saklanır.
 
 ---
 
-## 5. İlk Kontrol
+## 4. İlk izleme
 
-Giriş yaptıktan sonra **"Şimdi Kontrol Et"** düğmesine basın. Sonuçlar birkaç saniye içinde Dashboard'da görünür.
+- **Sertifika:** Sertifika Panosu'nda **Domain Ekle** ile alan adını (gerekirse portunu) girin.
+  Sertifika taraması her saat başı çalışır; beklemeden görmek için **Şimdi Kontrol Et**'e basın.
+- **Diğer izlemeler:** Soldaki menüden bir izleme türünü açın (ör. HTTP, Ping, Port) ve
+  **İlk izlemeni ekle** ile başlayın. Her izleme kendi kontrol aralığıyla çalışır.
+- **Uyarılar:** Alarmların kime gideceğini Yönetim bölümündeki takım e-postası, bildirim grupları ve
+  eskalasyon kişileri belirler.
 
----
-
-## Dashboard Sekmeleri
-
-| Sekme | İçerik |
-|-------|--------|
-| Dashboard | Özet istatistikler, kritik sertifikalar |
-| Uyarılar | WARNING / HIGH / CRITICAL durumdaki sertifikalar |
-| Tüm Sertifikalar | Filtreli ve sıralanabilir tam tablo |
-| Admin | Envanter, eşikler, eskalasyon kişileri, uyarı geçmişi |
+Her ekranın ayrıntılı anlatımı uygulamanın **Yardım** sayfasındaki kullanım kılavuzundadır.
 
 ---
 
-## API'ye Doğrudan Erişim
+## API'ye doğrudan erişim
 
-API HTTP Basic (`curl -u`) **desteklemez** — oturum çereziyle çalışır (`-u` ile her istek 401 döner).
-Önce giriş yapıp çerezi saklayın, sonraki isteklerde gönderin:
+API, HTTP Basic (`curl -u`) **desteklemez**; oturum çereziyle çalışır. Önce giriş yapıp çerezi
+saklayın, sonraki isteklerde gönderin:
 
 ```bash
-# Giriş — oturum çerezini cookies.txt'ye yazar
+# Giriş — oturum çerezini cookies.txt dosyasına yazar
 curl -c cookies.txt -H 'Content-Type: application/json' \
   -d '{"username":"admin","password":"<parola>"}' http://localhost:8080/api/login
 
-# Tüm sertifikaları al
+# Tüm sertifikalar
 curl -b cookies.txt http://localhost:8080/api/certificates
 
-# Uyarılı sertifikaları al
+# Uyarıdaki sertifikalar
 curl -b cookies.txt http://localhost:8080/api/warnings
 
-# Belirli domain'i hemen kontrol et
-curl -b cookies.txt http://localhost:8080/api/check/google.com
+# Envanterdeki bir alan adını hemen kontrol et
+curl -b cookies.txt http://localhost:8080/api/check/example.com
 
-# Zamanlayıcıyı hemen çalıştır
+# Sertifika taramasını hemen başlat (yönetici)
 curl -b cookies.txt -X POST http://localhost:8080/api/scheduler/run
 
-# İstatistikleri al
+# İstatistikler
 curl -b cookies.txt http://localhost:8080/api/stats
 ```
 
----
-
-## Kontrol Sıklığı
-
-Sertifika taraması her saat başı tetiklenir (`SCHEDULER_CRON`, varsayılan `0 0 * * * *`); her domain kendi
-**kontrol sıklığına** (Envanter → Düzenle: saatlik / 6 sa / 12 sa / günlük / haftalık) göre sıraya girer.
-Eski `site.monitor.check.hour` / `check.minute` ayarları artık yoktur.
+- Bir kullanıcının aynı anda tek oturumu olur. Hesap başka yerde açıksa giriş 409 döner; diğer
+  oturumu kapatıp girmek için gövdeye `"force_login":"true"` ekleyin.
+- Parola değişikliği bekleyen bir hesap, parolasını değiştirene kadar diğer uçlara erişemez.
 
 ---
 
-## Sorun Giderme
+## Kontrol sıklığı
+
+Sertifika taraması her saat başı tetiklenir (`SCHEDULER_CRON`, varsayılan `0 0 * * * *`). Her alan
+adı, envanterdeki **kontrol sıklığına** (saatlik, 6 saat, 12 saat, günlük, haftalık) göre sıraya
+girer. Diğer izleme türleri formdaki kontrol aralığını kullanır.
+
+---
+
+## Sorun giderme
 
 | Sorun | Çözüm |
 |-------|-------|
-| Port 8080 meşgul | `server.port=8081` ayarı |
-| Dashboard boş | "Şimdi Kontrol Et" düğmesine basın |
-| E-posta gitmiyor | `SITE_MONITOR_EMAIL_ENABLED=true`, SMTP ayarlarını kontrol edin |
-| Sertifika okunamıyor | Ağ/güvenlik duvarı erişimini kontrol edin |
+| `required variable DB_PASSWORD is missing a value` (Compose) | `.env` dosyasını oluşturup `DB_PASSWORD` verin |
+| Port 8080 meşgul | Geliştirmede `SERVER_PORT=8081` verin; Compose'da `docker-compose.yml` içindeki port eşlemesini değiştirin |
+| Arka uç veritabanına bağlanamıyor | `DB_*` değerlerini ve PostgreSQL'in çalıştığını kontrol edin |
+| Pano boş | Önce bir alan adı ya da izleme ekleyin |
+| E-posta gitmiyor | `SITE_MONITOR_EMAIL_ENABLED=true` verin ve SMTP ayarlarını Ayarlar'dan kontrol edin |
+| Sertifika okunamıyor | Ağ, vekil sunucu (`HTTP_PROXY_HOST` / `HTTP_PROXY_PORT`) ve güvenlik duvarı erişimini kontrol edin |
 
 ---
 
-Daha fazla bilgi için **README.md** dosyasına bakın.
+Daha fazla bilgi için [README.md](README.md) dosyasına bakın.

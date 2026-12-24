@@ -278,7 +278,7 @@ Sürümler [`backend/pom.xml`](backend/pom.xml), [`frontend/package.json`](front
 ├── perf/                     k6 duman yük testi
 ├── branding/                 logo ve marka varlıkları
 ├── Dockerfile                çok aşamalı imaj (frontend → backend → çalışma zamanı)
-├── docker-compose.yml        tek servisli yerel imaj denemesi
+├── docker-compose.yml        yerel imaj denemesi (uygulama + PostgreSQL)
 ├── start-local.ps1           Windows: paketlenmiş jar'ı .env ile başlatır
 ├── VERSION                   tek sürüm kaynağı
 └── CHANGELOG.md, TESTING.md, WHITEPAPER.md, WHITEPAPER.en.md, CLAUDE.md
@@ -389,12 +389,18 @@ cd frontend; npm run build; cd ..
 docker compose up -d --build     # ya da: docker-compose up -d --build
 ```
 
-[`docker-compose.yml`](docker-compose.yml) yalnızca uygulama servisini içerir; **veritabanı
-servisi yoktur.** `.env` içinde erişilebilir bir PostgreSQL için `DB_URL`,
-`SPRING_DATASOURCE_USERNAME` ve `SPRING_DATASOURCE_PASSWORD` verin (konteyner içinden ana
-makinedeki veritabanına `localhost` ile erişilemez). Kök dosya sistemi salt okunurdur; dosya
-günlükleri için `LOG_DIR=/tmp/logs` vermeniz önerilir. Uygulama `http://localhost:8080`
-adresinden açılır.
+[`docker-compose.yml`](docker-compose.yml) uygulamayı ve bir PostgreSQL 16 servisini birlikte
+başlatır. Önce `.env` dosyasını oluşturun (`cp .env.example .env`) ve en azından `DB_PASSWORD` ile
+yönetici parolasını değiştirin; `DB_PASSWORD` verilmezse Compose başlamaz.
+
+- `DB_NAME`, `DB_USER` ve `DB_PASSWORD` hem veritabanını kurar hem de uygulamanın bağlantısını
+  verir. `.env` içindeki `DB_HOST` / `DB_PORT` burada kullanılmaz; uygulama her zaman Compose'daki
+  veritabanına bağlanır.
+- Veritabanı portu ana makineye açılmaz, yerelde çalışan bir PostgreSQL ile çakışmaz.
+- Veriler `pgdata` adlı Docker biriminde kalır; `docker compose down --volumes` birimi de siler.
+- Kök dosya sistemi salt okunurdur; dosya günlükleri `/tmp/logs` altına yazılır.
+
+Uygulama `http://localhost:8080` adresinden açılır. İlk derleme birkaç dakika sürer.
 
 ### 7. İlk giriş
 
@@ -600,9 +606,9 @@ Ortam değişkeni yalnızca açılış varsayılanıdır; arayüzden kaydedilen 
 ./scripts/build-image.sh --registry ghcr.io/<owner> --push
 ```
 
-Betikler dala göre etiket verir: `master` → `VERSION` + `latest`, `release/*` → `VERSION-rc` +
-`staging`, `develop` → `develop-<sha>` + `develop`, diğer dallar → `<dal>-<sha>`. Resmî prod imajı
-yerelde değil, `release.yml` tarafından üretilir.
+Betikler dala göre etiket verir: `main` (ya da eski adıyla `master`) → `VERSION` + `latest`,
+`release/*` → `VERSION-rc` + `staging`, `develop` → `develop-<sha>` + `develop`, diğer dallar →
+`<dal>-<sha>`. Resmî prod imajı yerelde değil, `release.yml` tarafından üretilir.
 
 İmaj; frontend derlemesi, Spring Boot jar'ı ve k6 ikilisini içerir, `appuser` (UID 1000) olarak
 koşar, salt okunur kök dosya sistemiyle çalışacak biçimde hazırlanmıştır. Bir önceki sürümün

@@ -174,7 +174,7 @@ RUN /usr/bin/k6 version | grep -q "v${K6_VERSION} " \
 RUN chown root:root /usr/bin/k6 && chmod 0111 /usr/bin/k6
 
 LABEL org.opencontainers.image.title="Site Monitor" \
-      org.opencontainers.image.description="SSL/TLS Certificate Monitoring System" \
+      org.opencontainers.image.description="Site and service monitoring: certificates, uptime, synthetic checks, alerting" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.created="${BUILD_DATE}" \
       org.opencontainers.image.revision="${GIT_COMMIT}" \

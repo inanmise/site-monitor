@@ -9,7 +9,7 @@
 #
 # Previous releases' page files (2026-10-23, multi-pod release 2b · MP-47): the image also carries the own assets of
 # the last releases (Dockerfile PREVIOUS_IMAGE) so a rolling update does not serve a blank page. With -Registry the
-# previous image defaults to this branch's moving tag in that registry (master → latest, release/* → staging,
+# previous image defaults to this branch's moving tag in that registry (main / master → latest, release/* → staging,
 # develop → develop), digest-pinned; -PreviousImage <ref> picks another one (e.g. the image running in prod),
 # -NoPrevious builds without it (like a local build). Not readable → built without carried files (warning).
 # ─────────────────────────────────────────────────────────────────────────────
@@ -35,7 +35,7 @@ $Tags        = @()
 $EnvValues   = ""
 
 switch -Wildcard ($Branch) {
-    "master" {
+    { $_ -eq "main" -or $_ -eq "master" } {
         $Tags      = @($Version, "latest")
         $EnvValues = "helm/site-monitor/environments/master.yaml"
     }

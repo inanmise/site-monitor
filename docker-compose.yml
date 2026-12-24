@@ -1,4 +1,28 @@
+# Yerel deneme yığını: uygulama + PostgreSQL.
+#   cp .env.example .env        # sonra .env içinde DB_PASSWORD ve yönetici parolasını değiştirin
+#   docker compose up -d --build
+#   http://localhost:8080
+# DB_NAME / DB_USER / DB_PASSWORD hem veritabanı servisini kurar hem de uygulamanın bağlantısını verir (Compose bu
+# değerleri aynı .env dosyasından okur). Veritabanı portu dışarı açılmaz, ana makinedeki bir PostgreSQL ile çakışmaz.
+# Veriler "pgdata" adlı birimde kalır; birimi silmek için: docker compose down --volumes
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: "${DB_NAME:-certmonitor}"
+      POSTGRES_USER: "${DB_USER:-certmonitor}"
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?DB_PASSWORD .env icinde verilmeli (cp .env.example .env)}"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+
   site-monitor:
     build:
       context: .
@@ -17,8 +41,18 @@ services:
       - ./data:/app/data
     env_file:
       - .env
+    # environment, env_file'daki aynı adlı değerleri ezer: uygulama her zaman bu dosyadaki veritabanına bağlanır
+    # (.env'deki DB_HOST=localhost konteyner içinde ana makineyi değil konteynerin kendisini gösterirdi).
     environment:
-      - SPRING_PROFILES_ACTIVE=default
+      SPRING_PROFILES_ACTIVE: "default"
+      DB_URL: "jdbc:postgresql://postgres:5432/${DB_NAME:-certmonitor}"
+      SPRING_DATASOURCE_USERNAME: "${DB_USER:-certmonitor}"
+      SPRING_DATASOURCE_PASSWORD: "${DB_PASSWORD:?DB_PASSWORD .env icinde verilmeli (cp .env.example .env)}"
+      # Kök dosya sistemi salt okunur; dosya günlükleri yazılabilir tmpfs'e gider.
+      LOG_DIR: "/tmp/logs"
+    depends_on:
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
@@ -31,3 +65,6 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+
+volumes:
+  pgdata:
