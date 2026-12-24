@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -105,6 +106,50 @@ class UserLifecycleControllerTest {
         assertThatThrownBy(() -> c.impact("5", plainUser())).isInstanceOf(SecurityException.class);
         assertThatThrownBy(() -> c.impact("999", globalAdmin())).isInstanceOf(NoSuchElementException.class);
         verify(impact, never()).analyze(any());
+    }
+
+    static MockHttpSession teamAdmin(List<Long> view, List<Long> manage) {
+        MockHttpSession s = new MockHttpSession();
+        s.setAttribute("systemRole", "TEAM_ADMIN");
+        s.setAttribute("username", "lider");
+        s.setAttribute("viewTeamIds", view);
+        s.setAttribute("manageTeamIds", manage);
+        return s;
+    }
+
+    @Test
+    void effectiveAccess_globalViewersOrTeamManagersOnly() {
+        when(privileged.effectiveAccess(anyLong())).thenReturn(Map.of("user", Map.of()));
+        // 2026-12-24 güvenlik: hedefin takımını GÖREN ama yönetmeyen USER / TEAM_ADMIN reddedilir (403)
+        assertThatThrownBy(() -> c.effectiveAccess("5", plainUser())).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> c.effectiveAccess("5", teamAdmin(List.of(1L, 3L), List.of(3L))))
+                .isInstanceOf(SecurityException.class);
+        // görmediği takımın kullanıcısı: varlık sızmasın (404)
+        assertThatThrownBy(() -> c.effectiveAccess("7", plainUser())).isInstanceOf(NoSuchElementException.class);
+        // yöneten ama ADMIN / AUDIT hedefi: yalnız global
+        assertThatThrownBy(() -> c.effectiveAccess("6", scopedManager(List.of(1L)))).isInstanceOf(SecurityException.class);
+        verify(privileged, never()).effectiveAccess(anyLong());
+
+        // yöneten müdür ve yöneten TEAM_ADMIN geçer — users.crud/edit sorulur
+        assertThat(c.effectiveAccess("5", scopedManager(List.of(1L))).getStatusCode().value()).isEqualTo(200);
+        assertThat(c.effectiveAccess("5", teamAdmin(List.of(1L), List.of(1L))).getStatusCode().value()).isEqualTo(200);
+        // (3: ADMIN hedefi reddinden önce de izin soruldu)
+        verify(perms, times(3)).require(any(jakarta.servlet.http.HttpSession.class), eq("users.crud"), eq("edit"));
+
+        // global yönetici ve AUDIT her kullanıcıyı (ADMIN / AUDIT hedefi dâhil) görür — users.list/view sorulur
+        assertThat(c.effectiveAccess("6", globalAdmin()).getStatusCode().value()).isEqualTo(200);
+        assertThat(c.effectiveAccess("7", audit()).getStatusCode().value()).isEqualTo(200);
+        verify(perms, times(2)).require(any(jakarta.servlet.http.HttpSession.class), eq("users.list"), eq("view"));
+        verify(privileged, times(4)).effectiveAccess(anyLong());
+    }
+
+    @Test
+    void effectiveAccess_managerWithoutUserWritePermission_refused() {
+        org.mockito.Mockito.doThrow(new SecurityException("izin yok")).when(perms)
+                .require(any(jakarta.servlet.http.HttpSession.class), eq("users.crud"), eq("edit"));
+        assertThatThrownBy(() -> c.effectiveAccess("5", teamAdmin(List.of(1L), List.of(1L))))
+                .isInstanceOf(SecurityException.class);
+        verify(privileged, never()).effectiveAccess(anyLong());
     }
 
     @Test
