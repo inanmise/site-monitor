@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-24T20:53:17Z",
+  "generatedAt": "2026-12-24T21:49:28Z",
   "repo": "inanmise/site-monitor",
-  "count": 943,
+  "count": 944,
   "releases": [
+    {
+      "version": "20.273.0",
+      "tag": "v20.273.0",
+      "releasedAt": "2026-12-24T21:49:18Z",
+      "commit": "fdbefee0ad69831f700a13d266ee7651f9ece67a",
+      "prevVersion": "20.272.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "nobet",
+          "breaking": false,
+          "sha": "34eeff8b",
+          "subject": "esnek görevler bağımsız inceleme düzeltmeleri"
+        },
+        {
+          "type": "feat",
+          "scope": "nöbet-rutinleri",
+          "breaking": false,
+          "sha": "684bba5a",
+          "subject": "esnek görevler — tek seferlik, koşullu ve bakım gününe bağlı görevler (N-A)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.272.0",
       "tag": "v20.272.0",

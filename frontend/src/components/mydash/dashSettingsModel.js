@@ -9,6 +9,7 @@
  */
 
 import { statDef } from './statDefs.js'
+import { NOTE_TYPE, QUICK_LINKS_TYPE, normalizeLinks, normalizeNote } from './personalModel.js'
 
 /** Kutu adı üst sınırı (kod noktası) — UserPreferencesService.MAX_WIDGET_TITLE ile aynı. */
 export const TITLE_MAX = 60
@@ -328,11 +329,14 @@ export function settingsLost(sentDoc, savedDoc) {
     if (!s) continue
     if (normalizeTitle(w.title) && !normalizeTitle(s.title)) lost.add('title')
     if (normalizeThresholds(w.type, w.thresholds) && !normalizeThresholds(s.type, s.thresholds)) lost.add('thresholds')
+    // P-B: not / bağlantı listesi gönderildi ama dönmedi (eski sürüm sunucu bilinmeyen alanı atar)
+    if (w.type === NOTE_TYPE && normalizeNote(w.note) && !normalizeNote(s.note)) lost.add('note')
+    if (w.type === QUICK_LINKS_TYPE && normalizeLinks(w.links) && !normalizeLinks(s.links)) lost.add('links')
   }
   if (DASH_RANGES.includes(sentDoc.range) && !DASH_RANGES.includes(savedDoc.range)) lost.add('range')
   if (refreshSecOf(sentDoc.refreshSec) != null && refreshSecOf(savedDoc.refreshSec) == null) lost.add('refresh')
   if (Array.isArray(sentDoc.phoneWidgets) && !Array.isArray(savedDoc.phoneWidgets)) lost.add('phone')
-  return ['title', 'thresholds', 'range', 'refresh', 'phone'].filter((k) => lost.has(k))
+  return ['title', 'thresholds', 'note', 'links', 'range', 'refresh', 'phone'].filter((k) => lost.has(k))
 }
 
 /** Pano aralığını izleyen ve panoda bulunan kutular (sıra = pano sırası, tür başına bir kez). */
@@ -351,5 +355,5 @@ export function rangeFollowers(widgets) {
 export function docPersonalized(doc) {
   if (!doc || typeof doc !== 'object') return false
   if (DASH_RANGES.includes(doc.range) || doc.refreshSec != null || Array.isArray(doc.phoneWidgets)) return true
-  return Array.isArray(doc.widgets) && doc.widgets.some((w) => w && (w.title != null || w.thresholds != null))
+  return Array.isArray(doc.widgets) && doc.widgets.some((w) => w && (w.title != null || w.thresholds != null || w.note != null || w.links != null))
 }

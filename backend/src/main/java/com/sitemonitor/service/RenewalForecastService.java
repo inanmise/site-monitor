@@ -232,7 +232,11 @@ public class RenewalForecastService {
         out.put("data_as_of", dataAsOf);
         out.put("generated_at", ISO.format(Instant.now()));
         out.put("renewals", renewals(certs.stream().map(c -> (String) c.get("domain")).toList(), inv, lead));
-        out.put("domains", domainExpiries(canView));   // alan adı (registrar) bitişleri — ayrı seri (2026-09-22, F)
+        // alan adı (registrar) bitişleri — ayrı seri (2026-09-22, F). Okunamazsa (2026-12-25, P-B incelemesi) liste BOŞ kalır
+        // (eski istemciler kırılmasın) ve ekleyici domains_error=true yazılır: "plan yok" ile "okunamadı" ayrılır.
+        DomainSection ds = domainExpiries(canView);
+        out.put("domains", ds.rows());
+        if (ds.failed()) out.put("domains_error", true);
         return out;
     }
 
@@ -268,9 +272,11 @@ public class RenewalForecastService {
      * Kaynak: aktif alan adı izlemeleri + her birinin son kontrolü. Sertifika modeline karıştırılmaz (parmak izi, issuer,
      * tier-lead sözleşmesi yok); arayüz ayrı panelde çizer. Görünürlük: izlemenin takımı canView'dan geçmeli.
      */
-    private List<Map<String, Object>> domainExpiries(Predicate<Long> canView) {
+    record DomainSection(List<Map<String, Object>> rows, boolean failed) {}
+
+    private DomainSection domainExpiries(Predicate<Long> canView) {
         List<Map<String, Object>> out = new ArrayList<>();
-        if (domainMonitorRepo == null || domainCheckRepo == null) return out;
+        if (domainMonitorRepo == null || domainCheckRepo == null) return new DomainSection(out, false);
         try {
             Map<Long, com.sitemonitor.model.DomainCheck> latest = new HashMap<>();
             for (com.sitemonitor.model.DomainCheck c : domainCheckRepo.findLatestPerMonitor())
@@ -304,8 +310,9 @@ public class RenewalForecastService {
             out.sort(java.util.Comparator.comparing((Map<String, Object> r) -> r.get("days_remaining") == null ? Integer.MAX_VALUE : (Integer) r.get("days_remaining")));
         } catch (Exception e) {
             log.warn("Vade takvimi alan adı bölümü üretilemedi: {}", e.getMessage());
+            return new DomainSection(new ArrayList<>(), true);
         }
-        return out;
+        return new DomainSection(out, false);
     }
 
     static Instant parseUtc(String ts) {   // paket içi: CertRenewalPlanService.isDone aynı ayrıştırıcıyı kullanır (H paketi)

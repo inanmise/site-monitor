@@ -109,10 +109,12 @@ function StatBody({ stat, tv }) {
  * rozet + `data-tone` ile — kartta renkli sol şerit YOK (ürün kuralı).
  *
  * `frame` (sayfadan): { widget, edit, tv, index, count, onMove, onResize, onRemove, dnd } — kutu bileşeni kendi
- * başlık bilgisini ekleyip buraya yayar.
+ * başlık bilgisini ekleyip buraya yayar. `onRetry` (isteğe bağlı, P-B): ilk yükleme hatasında "Yeniden dene" düğmesi
+ * (`onRetry(true)` = taze okuma); TV'de çizilmez.
  */
 export default function WidgetCard({
   frame, Icon, title, description, tone = 'muted', toneLabel, tab, tabParams, loading, error, at, children, className, stat, forceStat = false,
+  onRetry,
 }) {
   const t = useT()
   const { widget, edit, tv, canPrev, canNext, onMove, onResize, onRemove, onStyle, onScope, onSettings, dnd } = frame
@@ -269,6 +271,10 @@ export default function WidgetCard({
               <span className="min-w-0 [overflow-wrap:anywhere]">
                 <span className="block font-medium">{t('mydash.loadFailed')}</span>
                 {error && error !== 'error' && <span className="block text-xs text-muted-foreground">{error}</span>}
+                {onRetry && !tv && (
+                  <Button type="button" variant="outline" size="sm" className="mt-2 pointer-coarse:h-10" onClick={() => onRetry(true)}
+                    data-slot="mydash-widget-retry">{t('hist.retry')}</Button>
+                )}
               </span>
             </div>
           ) : statOn ? (
