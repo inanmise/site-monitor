@@ -71,6 +71,108 @@ public interface DbConnectionProfileRepository extends JpaRepository<DbConnectio
     @Query("UPDATE DbConnectionProfile p SET p.passwordEnc = :enc WHERE p.id = :id")
     int updatePasswordEnc(@Param("id") Long id, @Param("enc") String enc);
 
+    // ── V-A güvenli bağlantı: kimlik doğrulama devresi (küme geneli — durum satırda, koşullu UPDATE) ────────────────────
+
+    /** Ardışık DB_AUTH: sayaç + 1 (devre kapalıyken). 1 = yazıldı. */
+    @Transactional
+    @Modifying
+    @Query("UPDATE DbConnectionProfile p SET p.authFailCount = COALESCE(p.authFailCount, 0) + 1 "
+         + "WHERE p.id = :id AND p.authBreakerOpenAt IS NULL")
+    int noteAuthFail(@Param("id") Long id);
+
+    /** Eşiğe ulaşan sayaç devreyi AÇAR — yalnız bir çağrı 1 döner (denetim satırını o yazar). */
+    @Transactional
+    @Modifying
+    @Query("UPDATE DbConnectionProfile p SET p.authBreakerOpenAt = :at, p.authBreakerProbeAt = NULL "
+         + "WHERE p.id = :id AND p.authBreakerOpenAt IS NULL AND COALESCE(p.authFailCount, 0) >= :threshold")
+    int openAuthBreaker(@Param("id") Long id, @Param("at") String at, @Param("threshold") int threshold);
+
+    /** Giriş başarılı (devre kapalıyken): ardışık sayaç sıfırlanır — yalnız sayaç > 0 iken yazar. */
+    @Transactional
+    @Modifying
+    @Query("UPDATE DbConnectionProfile p SET p.authFailCount = 0 WHERE p.id = :id AND p.authBreakerOpenAt IS NULL "
+         + "AND p.authFailCount IS NOT NULL AND p.authFailCount <> 0")
+    int resetAuthFails(@Param("id") Long id);
+
+    /** Devreyi KAPATIR (başarılı bağlantı denemesi / parola değişimi / başarılı yoklama). 1 = bu çağrı kapattı. */
+    @Transactional
+    @Modifying
+    @Query("UPDATE DbConnectionProfile p SET p.authBreakerOpenAt = NULL, p.authBreakerProbeAt = NULL, p.authFailCount = 0 "
+         + "WHERE p.id = :id AND p.authBreakerOpenAt IS NOT NULL")
+    int closeAuthBreaker(@Param("id") Long id);
+
+    /** İlk yarı açık yoklama sahiplenmesi: açık devre + henüz yoklanmamış. İki pod'dan yalnız biri 1 alır. */
+    @Transactional
+    @Modifying
+    @Query("UPDATE DbConnectionProfile p SET p.authBreakerProbeAt = :at WHERE p.id = :id "
+         + "AND p.authBreakerOpenAt = :openAt AND p.authBreakerProbeAt IS NULL")
+    int claimFirstAuthProbe(@Param("id") Long id, @Param("openAt") String openAt, @Param("at") String at);
+
+    /** Sonraki yoklama sahiplenmesi: önceki yoklama damgası okunduğu gibi duruyorsa. */
+    @Transactional
+    @Modifying
+    @Query("UPDATE DbConnectionProfile p SET p.authBreakerProbeAt = :at WHERE p.id = :id "
+         + "AND p.authBreakerOpenAt = :openAt AND p.authBreakerProbeAt = :seen")
+    int claimNextAuthProbe(@Param("id") Long id, @Param("openAt") String openAt, @Param("seen") String seen,
+                           @Param("at") String at);
+
+    // ── V-A: bağlantı başına günlük çalıştırma sınırı (İstanbul günü, atomik) ───────────────────────────────────────
+
+    /**
+     * Bugünün sayacına bir çalıştırma ekler — sınır doluysa YAZMAZ (0 döner). Gün değiştiyse sayaç 1'den başlar. SET
+     * ifadeleri satırın ESKİ değerlerini okur (SQL standardı; PostgreSQL ve H2), koşullu UPDATE satır kilidiyle atomiktir.
+     */
+    @Transactional
+    @Modifying
+    @Query("UPDATE DbConnectionProfile p SET p.runsToday = CASE WHEN p.runsDay = :today "
+         + "THEN COALESCE(p.runsToday, 0) + 1 ELSE 1 END, p.runsDay = :today WHERE p.id = :id "
+         + "AND (p.runsDay IS NULL OR p.runsDay <> :today OR COALESCE(p.runsToday, 0) < :limit)")
+    int countRun(@Param("id") Long id, @Param("today") String today, @Param("limit") int limit);
+
+    // ── V-A: veritabanı hesabının parola süresi ──────────────────────────────────────────────────────────────────
+
+    /** Okunan parola süresi (durum + bitiş + okunma anı) — yalnız bu kolonlar. */
+    @Transactional
+    @Modifying
+    @Query("UPDATE DbConnectionProfile p SET p.passwordExpiryState = :state, p.passwordExpiresAt = :expiresAt, "
+         + "p.passwordExpiryCheckedAt = :checkedAt WHERE p.id = :id")
+    int recordPasswordExpiry(@Param("id") Long id, @Param("state") String state, @Param("expiresAt") String expiresAt,
+                             @Param("checkedAt") String checkedAt);
+
+    /** Uyarı adayları (dar satır): {@code [id, teamId, name, dbType, host, port, databaseName, passwordExpiresAt,
+     * pwNoticeExpiresAt, pwNoticeThreshold, pwNoticeState]} — bitişi {@code :until}'den önce olan EXPIRES hesaplar. */
+    @Query("SELECT p.id, p.teamId, p.name, p.dbType, p.host, p.port, p.databaseName, p.passwordExpiresAt, "
+         + "p.pwNoticeExpiresAt, p.pwNoticeThreshold, p.pwNoticeState FROM DbConnectionProfile p "
+         + "WHERE p.passwordExpiryState = 'EXPIRES' AND p.passwordExpiresAt IS NOT NULL AND p.passwordExpiresAt <= :until "
+         + "ORDER BY p.id")
+    List<Object[]> findPasswordNoticeCandidates(@Param("until") String until);
+
+    /**
+     * Eşik bildirimini SAHİPLENİR (göndermeden önce): aynı bitiş değeri için bu eşik ya da daha sıkısı henüz
+     * sahiplenilmediyse ve süren bir gönderim yoksa. 1 = bu çağrı gönderir.
+     */
+    @Transactional
+    @Modifying
+    @Query("UPDATE DbConnectionProfile p SET p.pwNoticeExpiresAt = :exp, p.pwNoticeThreshold = :threshold, "
+         + "p.pwNoticeState = 'SENDING', p.pwNoticeAt = :at WHERE p.id = :id AND p.passwordExpiryState = 'EXPIRES' "
+         + "AND p.passwordExpiresAt = :exp AND (p.pwNoticeState IS NULL OR p.pwNoticeState <> 'SENDING') "
+         + "AND (p.pwNoticeExpiresAt IS NULL OR p.pwNoticeExpiresAt <> :exp OR p.pwNoticeThreshold IS NULL "
+         + "OR p.pwNoticeThreshold > :threshold)")
+    int claimPasswordNotice(@Param("id") Long id, @Param("exp") String exp, @Param("threshold") int threshold,
+                            @Param("at") String at);
+
+    /** Gönderim sonucu — yalnız bu sahiplenmenin (damga eşleşir) SENDING satırına. */
+    @Transactional
+    @Modifying
+    @Query("UPDATE DbConnectionProfile p SET p.pwNoticeState = :state WHERE p.id = :id AND p.pwNoticeState = 'SENDING' "
+         + "AND p.pwNoticeAt = :claimAt")
+    int finishPasswordNotice(@Param("id") Long id, @Param("claimAt") String claimAt, @Param("state") String state);
+
+    /** Eskimiş SENDING sahiplenmeleri: {@code [id, teamId, name, pwNoticeAt, pwNoticeThreshold]}. */
+    @Query("SELECT p.id, p.teamId, p.name, p.pwNoticeAt, p.pwNoticeThreshold FROM DbConnectionProfile p "
+         + "WHERE p.pwNoticeState = 'SENDING' AND p.pwNoticeAt < :cutoff ORDER BY p.id")
+    List<Object[]> findStalePasswordNotices(@Param("cutoff") String cutoff);
+
     /** Takım taşıma (TeamAdminService.moveAll) — bağlantılar izlemelerle birlikte taşınır. Çağıranda @Transactional. */
     @Modifying
     @Query("UPDATE DbConnectionProfile p SET p.teamId = :to WHERE p.teamId = :from")

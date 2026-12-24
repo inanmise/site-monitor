@@ -70,6 +70,10 @@ public class DbQueryCheckerService {
     public static final String DB_GUARD_REJECTED = "DB_GUARD_REJECTED", DB_PROFILE_MISSING = "DB_PROFILE_MISSING",
             DB_PROFILE_OTHER_TEAM = "DB_PROFILE_OTHER_TEAM", DB_SECRET_UNREADABLE = "DB_SECRET_UNREADABLE",
             DB_BUSY = "DB_BUSY",
+            /** V-A: kimlik doğrulama devresi açık — bağlanılmadı (CONFIG; kesinti sınıfı DEĞİL). Kalıcı kod. */
+            DB_AUTH_BREAKER_OPEN = DbConnectionGuard.DB_AUTH_BREAKER_OPEN,
+            /** V-A: bağlantının günlük çalıştırma sınırı doldu — çalıştırma ATLANDI. Kalıcı kod. */
+            DB_DAILY_LIMIT = DbConnectionGuard.DB_DAILY_LIMIT,
             /** SKIPPED kodu: SiteMonitor'ün kendi tarafında beklenmeyen hata (izlenen veritabanının suçu değil — alarm yok). */
             DB_INTERNAL = "DB_INTERNAL";
 
@@ -211,6 +215,15 @@ public class DbQueryCheckerService {
         this.runner = runner;
         this.settings = settings;
     }
+
+    /**
+     * Bağlantı koruması (V-A): kimlik doğrulama devresi, günlük çalıştırma sınırı, parola süresi kaydı. Yokken (elle kurulan
+     * testler) davranış öncekiyle birebir aynıdır.
+     */
+    private DbConnectionGuard connGuard;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setConnectionGuard(DbConnectionGuard connGuard) { this.connGuard = connGuard; }
 
     /** Akıllı kural geçmişinin okunacağı veritabanı (Spring; testler / elle kurulum da) — zaman aşımlı kopya saklanır. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -409,12 +422,22 @@ public class DbQueryCheckerService {
         boolean checkPrivileges = !WRITABLE_OFF.equals(writableMode());
         DbQueryRunner.ConnectionTest t;
         try {
+            // V-A: bağlantı denemesi devre AÇIKKEN de yapılır (parolanın düzeldiğini gösteren yol) ama günlük sınıra sayılır
+            if (connGuard != null && profile.getId() != null && !connGuard.countRun(profile))
+                return new DbQueryRunner.ConnectionTest(false, 0, null, msgDailyLimit(profile), DB_DAILY_LIMIT);
             t = runner.test(spec.withAppName(APP_NAME_TEST), checkPrivileges);
         } finally {
             lease.release();
         }
         if (t == null) t = new DbQueryRunner.ConnectionTest(false, 0, null, null, DbQueryErrors.DB_DRIVER);
         if (t.privileges() != null && t.privileges().checked()) notePrivileges(profile, t.privileges());
+        if (connGuard != null && profile.getId() != null && passwordOverride == null) {
+            // Kayıtlı parolayla deneme: başarı devreyi kapatır, DB_AUTH sayaca eklenir. Formdaki yeni (kaydedilmemiş)
+            // parolanın sonucu kayıtlı parolanın durumu hakkında bir şey söylemez — dokunulmaz.
+            connGuard.afterAttempt(profile, t.ok() ? null : t.failureReason(),
+                    DbConnectionGuard.loginWorked(t.ok(), t.failureReason()), false, "connection_test");
+            if (t.passwordExpiry() != null) connGuard.recordExpiry(profile.getId(), t.passwordExpiry());
+        }
         if (profile.getId() != null && passwordOverride == null) {
             String at = nowIso();
             try {
@@ -506,10 +529,14 @@ public class DbQueryCheckerService {
         } catch (SecretUnreadableException e) {
             return new PlanVerdict(true, "UNKNOWN", null, null, msgSecretUnreadable());
         }
+        if (connGuard != null && DbConnectionGuard.breakerOpen(profile))
+            return new PlanVerdict(true, "UNKNOWN", null, null, msgBreakerOpen(profile));
         Lease lease = acquire(profile.getId(), interactiveWaitMs);
         if (lease == null) return new PlanVerdict(true, "UNKNOWN", null, null, msgBusy());
         DbQueryRunner.PlanResult p;
         try {
+            if (connGuard != null && !connGuard.countRun(profile))
+                return new PlanVerdict(true, "UNKNOWN", null, null, msgDailyLimit(profile));
             p = runner.plan(spec.withAppName(APP_NAME_TEST), sql, Math.min(maxTimeout(), DEFAULT_TIMEOUT));
         } finally {
             lease.release();
@@ -561,7 +588,18 @@ public class DbQueryCheckerService {
                 profile.getMssqlInstance(), profile.getUsername(), password, profile.getSslMode(),
                 Boolean.TRUE.equals(profile.getMssqlEncrypt()), Boolean.TRUE.equals(profile.getMssqlTrustServerCertificate()),
                 Math.max(1_000, Math.min(30_000, connectMs)), DbConnectionSpec.DEFAULT_APP_NAME,
-                type == DbType.ORACLE && Boolean.TRUE.equals(profile.getOracleTcps()));
+                type == DbType.ORACLE && Boolean.TRUE.equals(profile.getOracleTcps()), haOf(profile, type, port));
+    }
+
+    /** Okuma kopyası / yüksek erişilebilirlik ayarları (V-A); kayıtlı değer gevşek okunur (bozuk ek sunucu düşer). */
+    static DbConnectionHa haOf(DbConnectionProfile profile, DbType type, int port) {
+        List<DbConnectionHa.HostPort> extras = type == DbType.MSSQL ? List.of()
+                : DbConnectionHa.parseLenient(profile.getExtraHosts(), port);
+        String target = type == DbType.POSTGRESQL ? profile.getPgTargetServerType() : null;
+        Boolean readOnly = type == DbType.MSSQL ? profile.getMssqlReadOnlyIntent() : null;
+        boolean multiSubnet = type == DbType.MSSQL && Boolean.TRUE.equals(profile.getMssqlMultiSubnetFailover());
+        if (extras.isEmpty() && target == null && readOnly == null && !multiSubnet) return DbConnectionHa.NONE;
+        return new DbConnectionHa(extras, target, readOnly, multiSubnet);
     }
 
     // ── Akış ─────────────────────────────────────────────────────────────────
@@ -612,6 +650,20 @@ public class DbQueryCheckerService {
             return fail(m, DB_SECRET_UNREADABLE, msgSecretUnreadable(), p.getId(), null);
         }
 
+        // V-A kimlik doğrulama devresi: açıkken bağlanılmaz (hesap kilitlenmesin). Zamanlanmış çalıştırma / teyit bir FAIL
+        // satırı yazar (açık DBQUERY_FAIL sürer); elle "Şimdi kontrol et" ve deneme ATLANIR (kodlu ret — bir şey çalışmaz).
+        // Zamanlanmış çalıştırma, bekleme dolduysa ve sahiplenmeyi kazanırsa TEK yarı açık yoklama yapar.
+        boolean probe = false;
+        if (connGuard != null) {
+            DbConnectionGuard.Gate gate = connGuard.gate(p, run == Run.SCHEDULED && recordHealth);
+            if (gate == DbConnectionGuard.Gate.BLOCKED) {
+                if (recordHealth && run != Run.MANUAL)
+                    return fail(m, DB_AUTH_BREAKER_OPEN, msgBreakerOpen(p), p.getId(), null);
+                return skipped(m, p.getId(), DB_AUTH_BREAKER_OPEN, msgBreakerOpen(p));
+            }
+            probe = gate == DbConnectionGuard.Gate.PROBE;
+        }
+
         int timeout = clampInt(m.getQueryTimeoutSeconds() == null ? DEFAULT_TIMEOUT : m.getQueryTimeoutSeconds(),
                 MIN_TIMEOUT, Math.max(MIN_TIMEOUT, maxTimeout()));
         int maxRows = clampInt(m.getMaxRows() == null ? DEFAULT_MAX_ROWS : m.getMaxRows(), 1,
@@ -624,12 +676,15 @@ public class DbQueryCheckerService {
         boolean wantClock = false;
         for (DbQueryRules.Rule r : rules) if (DbQueryRules.KIND_FRESHNESS.equals(r.kind())) wantClock = true;
         boolean refuseWritable = mustCheckWritable(p);
-        DbQueryRunner.RunOptions opts = new DbQueryRunner.RunOptions(discard, wantClock, refuseWritable);
+        boolean readExpiry = recordHealth && connGuard != null && connGuard.needsExpiryRead(p);
+        DbQueryRunner.RunOptions opts = new DbQueryRunner.RunOptions(discard, wantClock, refuseWritable, readExpiry);
 
         Lease lease = reserved != null ? reserved : acquire(p.getId(), waitMs);
         if (lease == null) return skipped(m, p.getId(), DB_BUSY, msgBusy());
         DbQueryRunner.QueryResult qr;
         try {
+            // V-A günlük sınır: bağlantı açacak her çalıştırma sayılır (atomik, küme geneli); doluysa ATLANIR
+            if (connGuard != null && !connGuard.countRun(p)) return skipped(m, p.getId(), DB_DAILY_LIMIT, msgDailyLimit(p));
             qr = runner.run(spec, m.getSqlText(), timeout, maxRows, opts);
         } finally {
             lease.release();
@@ -640,6 +695,12 @@ public class DbQueryCheckerService {
         String at = nowIso();
         String hash = sqlHash(m.getSqlText());
         if (recordHealth) recordUse(p.getId(), at, qr);
+        if (connGuard != null) {
+            connGuard.afterAttempt(p, qr.ok() ? null : qr.failureReason(),
+                    DbConnectionGuard.loginWorked(qr.ok(), qr.failureReason()), probe,
+                    probe ? "probe" : recordHealth ? run.name().toLowerCase(Locale.ROOT) : "query_test");
+            if (readExpiry && qr.passwordExpiry() != null) connGuard.recordExpiry(p.getId(), qr.passwordExpiry());
+        }
         if (!qr.ok())
             return new Result(STATUS_FAIL, DbQueryEvaluator.LEVEL_NONE, qr.durationMs(), null, false, List.of(), List.of(),
                     List.of(), List.of(), false, List.of(), null, false, qr.error(), qr.failureReason(), at,
@@ -1148,5 +1209,27 @@ public class DbQueryCheckerService {
                 "Too many database queries are running right now; this run was skipped · The concurrency limit for the "
                         + "server or the connection is full · The next run will try again by itself; if you ran it by hand, "
                         + "try again in a few seconds.");
+    }
+
+    /** V-A: devre açık — kaç kez reddedildiğini ve ne yapılacağını söyler (alarm postasında da bu metin görünür). */
+    static String msgBreakerOpen(DbConnectionProfile p) {
+        int n = p == null || p.getAuthFailCount() == null || p.getAuthFailCount() < 1 ? 0 : p.getAuthFailCount();
+        String nTr = n > 0 ? n + " kez " : "art arda ", nEn = n > 0 ? n + " times " : "repeatedly ";
+        return Msg.t("Veritabanı parolayı " + nTr + "reddetti; kimlik doğrulama devresi açık — bağlantı denenmedi · "
+                        + "Hesabın kilitlenmemesi için bu bağlantıyla çalıştırmalar durduruldu · Bağlantının parolasını "
+                        + "düzeltin, sonra \"Bağlantıyı dene\" ile sınayın.",
+                "The database rejected the password " + nEn + "; the authentication breaker is open — no connection was "
+                        + "attempted · Runs on this connection are paused so the account is not locked · Fix the "
+                        + "connection's password, then test the connection.");
+    }
+
+    /** V-A: günlük çalıştırma sınırı doldu. */
+    static String msgDailyLimit(DbConnectionProfile p) {
+        Integer limit = DbConnectionGuard.limitOf(p);
+        String l = limit == null ? "" : " (" + limit + ")";
+        return Msg.t("Bağlantının günlük çalıştırma sınırı doldu" + l + " · Bugün bu bağlantıyla yeni çalıştırma yapılmaz; "
+                        + "sayaç gece yarısı (İstanbul) sıfırlanır · Gerekiyorsa bağlantıda günlük sınırı yükseltin.",
+                "The connection's daily run limit is reached" + l + " · No new run is made on this connection today; the "
+                        + "counter resets at midnight (Istanbul) · Raise the daily limit on the connection if needed.");
     }
 }

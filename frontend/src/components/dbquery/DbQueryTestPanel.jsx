@@ -37,7 +37,8 @@ export default function DbQueryTestPanel({ result, plan = null, onColumnAction =
   if (!result && !plan) return null
   const failedCall = result && result.status == null && (result.error || result.code)
   // Bekleme (429 RATE_LIMITED — 10 sn oturum beklemesi ya da saatlik deneme sınırı, K3): hata değil, bilgi tonu
-  const waiting = failedCall && result.code === 'RATE_LIMITED'
+  // V-A: bağlantının günlük sınırı doldu (429 DBQUERY_DAILY_LIMIT) da bekleme — hiçbir şey çalışmadı, kota iade edildi
+  const waiting = failedCall && (result.code === 'RATE_LIMITED' || result.code === 'DBQUERY_DAILY_LIMIT')
   const tone = waiting ? 'info' : failedCall ? 'danger'
     : result?.status === 'FAIL' ? 'danger'
     : result?.status === 'BREACH' ? 'warning'
@@ -57,7 +58,9 @@ export default function DbQueryTestPanel({ result, plan = null, onColumnAction =
       className="mt-3 flex min-w-0 flex-col gap-2.5 rounded-lg border bg-muted/30 px-3.5 py-3">
       {result && (
         <AlertBanner tone={tone} icon={Icon}
-          title={waiting ? t('dbq.test.waitTitle') : failedCall ? t('dbq.test.callFailed') : t(checkStatusLabelKey(result))}>
+          title={waiting ? t(result.code === 'DBQUERY_DAILY_LIMIT' ? 'dbq.test.limitTitle' : 'dbq.test.waitTitle')
+            : failedCall ? t(result.code === 'DBQUERY_AUTH_BREAKER_OPEN' ? 'dbq.test.breakerTitle' : 'dbq.test.callFailed')
+            : t(checkStatusLabelKey(result))}>
           {failedCall ? (
             <span className="[overflow-wrap:anywhere]">
               {result.error}

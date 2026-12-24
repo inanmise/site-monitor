@@ -71,7 +71,8 @@ public class DbConnectionProfileController {
     private com.sitemonitor.service.dbquery.DbQueryTestQuota testQuota;
 
     /** Denemeyi YÜRÜTMEYEN sonuçlar — saatlik hak geri verilir (motor meşgul, parola çözülemedi, bağlantı yok). */
-    static final java.util.Set<String> NOT_EXECUTED = java.util.Set.of("DB_BUSY", "DB_SECRET_UNREADABLE", "DB_PROFILE_MISSING");
+    static final java.util.Set<String> NOT_EXECUTED = java.util.Set.of("DB_BUSY", "DB_SECRET_UNREADABLE", "DB_PROFILE_MISSING",
+            com.sitemonitor.service.dbquery.DbConnectionGuard.DB_DAILY_LIMIT);
 
     @ExceptionHandler(DbQueryApiException.class)
     public ResponseEntity<Map<String, Object>> onApiError(DbQueryApiException e) {
@@ -218,6 +219,9 @@ public class DbConnectionProfileController {
         // dbq2 A3: adım adım teşhis — her zaman altı adım; deneme çalıştırıcıya ulaşmadıysa (meşgul, parola çözülemedi …)
         // hepsi "atlandı", neden yukarıdaki hata alanlarında
         out.put("steps", DbConnectionSteps.toApi(t == null ? null : t.steps()));
+        // V-A: hesabın parola süresi (okunamadı / okunmadı = null — "bilinmiyor", asla "süresiz" değil)
+        out.put("password_expiry", t == null ? null
+                : com.sitemonitor.service.dbquery.DbPasswordExpiry.toApi(t.passwordExpiry(), Instant.now()));
         return out;
     }
 

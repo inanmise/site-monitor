@@ -125,6 +125,13 @@ public class DbQueryMonitor implements MonitorAlertPrefs, MonitorSchedule, NocTa
     private String skippedSince;
 
     /**
+     * Son atlanmanın nedeni (2026-12-24, V-A): DB_BUSY | DB_DAILY_LIMIT | DB_INTERNAL … — bir çalıştırma gerçekleşince null.
+     * Günlük bağlantı sınırına takılan izleme kartta yeşil görünmesin diye ayrı durumla gösterilir.
+     */
+    @Column(name = "skip_reason", length = 32, insertable = false, updatable = false)
+    private String skipReason;
+
+    /**
      * Ardışık YAPILANDIRMA sorunuyla değerlendirilemeyen zamanlanmış çalıştırma sayısı (r177, H-2) — kolon yok / sayı değil /
      * zaman damgası değil … {@code site.monitor.dbquery.unknown-alert-runs}'a ulaşınca {@code DBQUERY_FAIL}
      * ({@code DB_RULE_UNEVALUABLE}) alarmı. Yalnız zamanlayıcının hedefli UPDATE'leri yazar (varlık kaydı ezmez); null = 0.

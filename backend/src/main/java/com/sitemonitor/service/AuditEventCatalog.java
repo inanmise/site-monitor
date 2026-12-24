@@ -115,6 +115,8 @@ public final class AuditEventCatalog {
             "CONTACT_UPDATE",
             "CONTACT_WEBHOOK_TEST",
             "CRYPTO_INVENTORY_EXPORT",    // kripto envanteri / PQC hazırlık raporu XLSX/PDF/CSV dışa aktarıldı (2026-10-10)
+            "DBQUERY_CONNECTION_BREAKER_CLOSE", // V-A: bağlantı kimlik devresi kapandı (başarılı deneme / parola değişti / yoklama)
+            "DBQUERY_CONNECTION_BREAKER_OPEN",  // V-A: parola art arda reddedildi — bağlantı durduruldu (hesap kilitlenmesin)
             "DBQUERY_CONNECTION_CREATE",  // veritabanı sorgu izlemesi: takım bağlantısı eklendi (2026-10-31) — parola YOK
             "DBQUERY_CONNECTION_DELETE",  // takım bağlantısı silindi
             "DBQUERY_CONNECTION_TEST",    // bağlantı denendi (kayıtlı ya da kaydetmeden) — sonuç ve hata kodu

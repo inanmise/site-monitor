@@ -948,6 +948,8 @@ public class UserPushService implements com.sitemonitor.service.forward.ForwardP
             // TLS notu düşüşü "CERT" türüyle gelir (TlsGradeDropNotifier) — sertifika ailesidir (L-P1)
             // Kuantum geçişi geri sayım / gerileme bildirimi "PQC" türüyle gelir (PqcNoticeService) — sertifika ailesidir
             case "CERTIFICATE", "CERT", "PQC" -> List.of("cert");
+            // Veritabanı bağlantısı parola bitiş bildirimi "DBQUERY" türüyle gelir (DbPasswordExpiryNotifier)
+            case "DBQUERY" -> List.of("dbquery");
             default -> null;
         };
     }

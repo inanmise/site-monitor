@@ -5,10 +5,14 @@
 //   • jdbc:oracle:thin:[kullanıcı/parola]@//h:p/servis · @h:p:SID · @h:p/servis · @tcps://h:p/servis · @(DESCRIPTION=…)
 //   • anahtar=değer; (ADO.NET / Npgsql / ODP.NET: Server=…;Database=…;User Id=…  ·  Host=…;Port=…;Database=…)
 //   • h:p/db · h:p · h/db (tür yok — porttan TÜR ÖNERİSİ)
+// V-A (2026-12-24): çoklu sunucu — PostgreSQL `h1:p1,h2:p2` (JDBC / URI / Npgsql Host) ve Oracle `(ADDRESS_LIST=…)` /
+// `h1,h2:p/servis` ilk sunucuyu ana sunucuya, kalanları (en çok MAX_EXTRA_HOSTS) "Ek sunucular" alanına yazar;
+// PostgreSQL `targetServerType` / `target_session_attrs` / Npgsql `Target Session Attributes` → hedef sunucu türü;
+// SQL Server `applicationIntent` / `multiSubnetFailover` → iki anahtar.
 // Kesin kural: dizedeki PAROLA asla alanlara taşınmaz (yalnız `hadPassword` bayrağı — çağıran uyarır ve kutuyu temizler).
 // Doğrusal tarama: girdi önce `MAX_CONN_STRING` ile sınırlanır, iç içe nicelik içeren düzenli ifade yok.
 
-import { DEFAULT_PORT, ORACLE_TCPS_PORT, PG_SSL_MODES, changeDbType, setOracleTcps } from './connectionModel.js'
+import { DEFAULT_PORT, MAX_EXTRA_HOSTS, ORACLE_TCPS_PORT, PG_SSL_MODES, changeDbType, setOracleTcps } from './connectionModel.js'
 
 /** Yapıştırılan dizenin üst sınırı (karakter) — daha uzunu ayrıştırılmaz. */
 export const MAX_CONN_STRING = 2000
@@ -18,13 +22,14 @@ export const MAX_CONN_STRING = 2000
 export const PASTE_ERRORS = Object.freeze(['EMPTY', 'TOO_LONG', 'UNRECOGNIZED', 'NO_HOST', 'UNSAFE'])
 /** Not kodları (`dbq.conn.paste.note.<KOD>`) — alan doldurulmadı ya da varsayıma gidildi. */
 export const PASTE_NOTES = Object.freeze(['MULTI_HOST', 'SSL_MODE_IGNORED', 'PORT_INVALID', 'ENCRYPT_IGNORED', 'DESCRIPTION_PARTIAL',
-  'INSTANCE_NEEDS_PORT'])
+  'INSTANCE_NEEDS_PORT', 'EXTRA_HOSTS_PARTIAL', 'TARGET_TYPE_IGNORED'])
 /** Değer taşıyan notlar — değer güvenle gösterilemiyorsa (`value` null) metnin değersiz biçimi `dbq.conn.paste.noteNoValue.<KOD>`. */
 export const VALUED_NOTES = Object.freeze(['PORT_INVALID', 'SSL_MODE_IGNORED', 'ENCRYPT_IGNORED'])
 
 /** Doldurulabilen form alanları — "şunlar dolduruldu" listesinin sırası. */
 export const FILLABLE = Object.freeze(['db_type', 'host', 'port', 'mssql_instance', 'database_name', 'oracle_mode', 'oracle_tcps',
-  'username', 'ssl_mode', 'mssql_encrypt', 'mssql_trust_server_certificate'])
+  'username', 'ssl_mode', 'mssql_encrypt', 'mssql_trust_server_certificate', 'extra_hosts', 'pg_target_server_type',
+  'mssql_read_only_intent', 'mssql_multi_subnet_failover'])
 
 /** Porttan tür tahmini (yalnız ÖNERİ — tür değiştirilmez). */
 const PORT_TYPE = { 5432: 'POSTGRESQL', 1433: 'MSSQL', 1521: 'ORACLE', [ORACLE_TCPS_PORT]: 'ORACLE' }
@@ -101,6 +106,55 @@ function hostPort(text, notes, { sep = ':', multi = ',' } = {}) {
     return { host: hostOf(s.slice(0, i)), port: portOf(s.slice(i + 1), notes) }
   }
   return { host: hostOf(s), port: null }
+}
+
+/**
+ * V-A: virgülle ayrılmış sunucu listesi ("h1:5432,h2:5433", "[::1]:5432,db2") → ilk sunucu + en çok MAX_EXTRA_HOSTS ek
+ * sunucu (`h[:p]`, IPv6 köşeli ayraçlı — sunucunun "Ek sunucular" biçimi). Okunamayan (geçersiz ad / port) ya da sınırı aşan
+ * ek sunucu ALINMAZ ve `partial` işaretlenir (not `EXTRA_HOSTS_PARTIAL`; ek sunucuların port notları ana port notuyla
+ * karışmasın diye ayrı tutulur). Doğrusal: girdi zaten MAX_CONN_STRING ile sınırlı.
+ */
+function splitHostList(text, notes) {
+  const parts = String(text ?? '').split(',').map((p) => p.trim()).filter(Boolean)
+  if (!parts.length) return { host: null, port: null, extras: [], partial: false }
+  const first = hostPort(parts[0], notes, { multi: null })
+  const extras = []
+  let partial = false
+  for (const part of parts.slice(1)) {
+    if (extras.length >= MAX_EXTRA_HOSTS) { partial = true; break }
+    const own = []
+    const { host, port } = hostPort(part, own, { multi: null })
+    if (!host || own.length) { partial = true; continue }
+    const h = host.includes(':') ? `[${host}]` : host
+    extras.push(port != null ? `${h}:${port}` : h)
+  }
+  return { host: first.host, port: first.port, extras, partial }
+}
+
+/** Ek sunucuları alanlara yazar (boş liste yazılmaz) ve okunamayan / fazla ek sunucu için not düşer. */
+function applyExtras(r, list) {
+  if (list.extras.length) r.fields.extra_hosts = list.extras.join(', ')
+  if (list.partial) r.notes.push({ code: 'EXTRA_HOSTS_PARTIAL' })
+}
+
+/**
+ * PostgreSQL hedef sunucu türü (pgjdbc `targetServerType`, libpq `target_session_attrs`, Npgsql `Target Session
+ * Attributes`) → formun dört değerinden biri. Eşanlamlılar (master / read-write → primary, slave / standby / read-only →
+ * secondary, preferSlave / prefer-standby → preferSecondary) çevrilir; karşılığı olmayan (preferPrimary …) ya da tanınmayan
+ * değer alan doldurmaz, değersiz not düşülür (değer parola parçası olabilir — D3).
+ */
+const PG_TARGET_ALIASES = Object.freeze({
+  any: 'any', primary: 'primary', master: 'primary', readwrite: 'primary',
+  secondary: 'secondary', slave: 'secondary', standby: 'secondary', readonly: 'secondary',
+  prefersecondary: 'preferSecondary', preferslave: 'preferSecondary', preferstandby: 'preferSecondary',
+})
+function pgTargetOf(v, notes) {
+  const s = String(v ?? '').trim()
+  if (!s) return undefined
+  const key = s.toLowerCase().replace(/[-_\s]/g, '')
+  if (Object.prototype.hasOwnProperty.call(PG_TARGET_ALIASES, key)) return PG_TARGET_ALIASES[key]
+  notes.push({ code: 'TARGET_TYPE_IGNORED' })
+  return undefined
 }
 
 /**
@@ -235,10 +289,11 @@ function parsePgUrl(rest, r) {
     if (USER_FROM_INFO_BAD.test(user)) return result({ error: 'UNSAFE', hadPassword: true })
     setIf(r.fields, 'username', user)
   }
-  const { host, port } = hostPort(hp, r.notes)
-  if (!host) return result({ error: 'NO_HOST', hadPassword: r.hadPassword })
-  r.fields.host = host
-  setIf(r.fields, 'port', port)
+  const list = splitHostList(hp, r.notes)
+  if (!list.host) return result({ error: 'NO_HOST', hadPassword: r.hadPassword })
+  r.fields.host = list.host
+  setIf(r.fields, 'port', list.port)
+  applyExtras(r, list)
   setIf(r.fields, 'database_name', db)
   const p = params(query, '&')
   if ('password' in p) { r.hadPassword = true; addSecret(r, p.password) }
@@ -246,6 +301,8 @@ function parsePgUrl(rest, r) {
   const ssl = sslModeOf(p.sslmode ? decode(p.sslmode) : '', r.notes)
   if (ssl) r.fields.ssl_mode = ssl
   else if (!p.sslmode && (p.ssl === 'true' || p.ssl === '1')) r.fields.ssl_mode = 'require'
+  const targetType = p.targetservertype ?? p.target_session_attrs
+  if (targetType != null) setIf(r.fields, 'pg_target_server_type', pgTargetOf(decode(targetType), r.notes))
   return { ...r, ok: true, db_type: 'POSTGRESQL', typeSource: 'explicit' }
 }
 
@@ -261,6 +318,14 @@ function applyMssqlProps(p, r) {
   if (p.trustservercertificate != null) {
     const b = boolOf(p.trustservercertificate, r.notes)
     if (b !== undefined) r.fields.mssql_trust_server_certificate = b
+  }
+  // V-A: okuma amaçlı bağlantı (Always On okunabilir ikincil) ve çok alt ağlı yük devretme dinleyicisi
+  const intent = String(p.applicationintent ?? '').trim().toLowerCase()
+  if (intent === 'readonly') r.fields.mssql_read_only_intent = true
+  else if (intent === 'readwrite') r.fields.mssql_read_only_intent = false
+  if (p.multisubnetfailover != null) {
+    const b = boolOf(p.multisubnetfailover, r.notes)
+    if (b !== undefined) r.fields.mssql_multi_subnet_failover = b
   }
 }
 
@@ -331,8 +396,33 @@ function parseJtds(rest, r) {
 // ── Oracle ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=h)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=s)))" → alanlar. Yalnız ilk
- * HOST / PORT / PROTOCOL ve SERVICE_NAME ya da SID okunur; birden çok ADDRESS → MULTI_HOST notu.
+ * V-A: tanımdaki TÜM `(HOST=…)` adresleri, her biri kendinden sonraki ilk `(PORT=…)` ile (sonraki HOST'a kadar) — en çok
+ * 1 + MAX_EXTRA_HOSTS + 1 adres okunur (fazlası yalnız "fazla var" bilgisidir). Doğrusal `indexOf` taraması.
+ */
+function oracleAddresses(s, up) {
+  const out = []
+  let at = up.indexOf('(HOST=')
+  while (at >= 0 && out.length <= MAX_EXTRA_HOSTS + 1) {
+    const from = at + 6
+    const end = s.indexOf(')', from)
+    if (end < 0) break
+    const next = up.indexOf('(HOST=', end)
+    const portAt = up.indexOf('(PORT=', end)
+    let port = null
+    if (portAt >= 0 && (next < 0 || portAt < next)) {
+      const pe = s.indexOf(')', portAt + 6)
+      if (pe > portAt + 6) port = s.slice(portAt + 6, pe)
+    }
+    out.push({ host: s.slice(from, end), port })
+    at = next
+  }
+  return out
+}
+
+/**
+ * "(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=h)(PORT=1521))(CONNECT_DATA=(SERVICE_NAME=s)))" → alanlar. İlk HOST / PORT
+ * ana sunucudur; PROTOCOL ve SERVICE_NAME ya da SID okunur. V-A: birden çok ADDRESS (ADDRESS_LIST, FAILOVER) → servis adı
+ * kipinde ve TCP'de kalanlar "Ek sunucular"a; SID ya da TCPS'te (sunucu ek sunucu kabul etmez) yalnız ilki + MULTI_HOST notu.
  */
 function parseOracleDescriptor(desc, r) {
   const s = desc.replace(/\s+/g, '')
@@ -344,12 +434,11 @@ function parseOracleDescriptor(desc, r) {
     return end > from ? s.slice(from, end) : null
   }
   const up = s.toUpperCase()
-  const first = up.indexOf('(HOST=')
-  if (first >= 0 && up.indexOf('(HOST=', first + 1) >= 0) r.notes.push({ code: 'MULTI_HOST' })
-  const host = hostOf(pick('HOST'))
+  const addresses = oracleAddresses(s, up)
+  const host = hostOf(addresses[0]?.host ?? pick('HOST'))
   if (!host) return result({ error: 'NO_HOST', hadPassword: r.hadPassword })
   r.fields.host = host
-  setIf(r.fields, 'port', portOf(pick('PORT'), r.notes))
+  setIf(r.fields, 'port', portOf(addresses[0]?.port ?? pick('PORT'), r.notes))
   const proto = (pick('PROTOCOL') || '').toUpperCase()
   if (proto === 'TCPS') r.fields.oracle_tcps = true
   else if (proto === 'TCP') r.fields.oracle_tcps = false
@@ -358,6 +447,13 @@ function parseOracleDescriptor(desc, r) {
   if (service) { r.fields.database_name = service; r.fields.oracle_mode = 'SERVICE' }
   else if (sid) { r.fields.database_name = sid; r.fields.oracle_mode = 'SID' }
   else r.notes.push({ code: 'DESCRIPTION_PARTIAL' })
+  if (addresses.length > 1) {
+    if (proto === 'TCPS' || !service) r.notes.push({ code: 'MULTI_HOST' })
+    else {
+      const list = addresses.slice(1).map((a) => (a.port != null ? `${a.host}:${a.port}` : a.host)).join(',')
+      applyExtras(r, splitHostList(`${host},${list}`, []))
+    }
+  }
   return { ...r, ok: true, db_type: 'ORACLE', typeSource: 'explicit' }
 }
 
@@ -393,12 +489,17 @@ function parseOracleThin(rest, r) {
   // "h:p/servis" · "h/servis" · "h:p:SID"
   const slash = s.indexOf('/')
   if (slash >= 0) {
-    const { host, port } = hostPort(s.slice(0, slash), r.notes)
-    if (!host) return result({ error: 'NO_HOST', hadPassword: r.hadPassword })
-    r.fields.host = host
-    setIf(r.fields, 'port', port)
+    // EZConnect Plus "h1:1521,h2:1521/servis" (V-A): TCPS'te ek sunucu yok — yalnız ilki + MULTI_HOST notu
+    const hostsText = s.slice(0, slash)
+    const tcps = r.fields.oracle_tcps === true
+    const list = tcps ? { ...hostPort(hostsText, r.notes), extras: [], partial: false } : splitHostList(hostsText, r.notes)
+    if (!list.host) return result({ error: 'NO_HOST', hadPassword: r.hadPassword })
+    r.fields.host = list.host
+    setIf(r.fields, 'port', list.port)
     const service = s.slice(slash + 1).split(':')[0]
     if (service) { r.fields.database_name = service; r.fields.oracle_mode = 'SERVICE' }
+    if (service) applyExtras(r, list)
+    else if (list.extras.length) r.notes.push({ code: 'MULTI_HOST' })
   } else {
     const parts = s.split(':')
     const host = hostOf(parts[0])
@@ -418,14 +519,17 @@ function parseKeyValue(s, r) {
   const server = p.server ?? p.datasource ?? p.address ?? p.addr ?? p.networkaddress
   if (p.host != null) {
     // Npgsql: Host=…;Port=…;Database=…;Username=…;SSL Mode=…
-    const { host, port } = hostPort(p.host, r.notes)
-    if (!host) return result({ error: 'NO_HOST', hadPassword: r.hadPassword })
-    r.fields.host = host
-    setIf(r.fields, 'port', p.port ? portOf(p.port, r.notes) : port)
+    const list = splitHostList(p.host, r.notes)
+    if (!list.host) return result({ error: 'NO_HOST', hadPassword: r.hadPassword })
+    r.fields.host = list.host
+    setIf(r.fields, 'port', p.port ? portOf(p.port, r.notes) : list.port)
+    applyExtras(r, list)
     setIf(r.fields, 'database_name', p.database)
     setIf(r.fields, 'username', p.username ?? p.userid ?? p.user ?? p.uid)
     const ssl = sslModeOf(p.sslmode, r.notes)
     if (ssl) r.fields.ssl_mode = ssl
+    const targetType = p.targetsessionattributes ?? p.targetservertype
+    if (targetType != null) setIf(r.fields, 'pg_target_server_type', pgTargetOf(targetType, r.notes))
     return { ...r, ok: true, db_type: 'POSTGRESQL', typeSource: 'explicit' }
   }
   if (server == null) return result({ error: 'UNRECOGNIZED', hadPassword: r.hadPassword })
@@ -529,6 +633,7 @@ function leaksCredential(out, secrets) {
   if (typeof f.database_name === 'string' && /[@]/.test(f.database_name)) return true
   if (typeof f.mssql_instance === 'string' && /[@/:]/.test(f.mssql_instance)) return true
   if (typeof f.username === 'string' && /[/:;]/.test(f.username)) return true
+  if (typeof f.extra_hosts === 'string' && /[@/;]/.test(f.extra_hosts)) return true
   const values = [
     ...Object.values(f).filter((v) => typeof v === 'string'),
     ...(out.notes || []).map((n) => n?.value).filter((v) => typeof v === 'string' && v),
@@ -575,7 +680,12 @@ export function parseConnectionString(raw) {
 /** Alanın hangi türe ait olduğu — türü tutmayan alan uygulanmaz. */
 const FIELD_TYPE = {
   ssl_mode: 'POSTGRESQL', mssql_instance: 'MSSQL', mssql_encrypt: 'MSSQL', mssql_trust_server_certificate: 'MSSQL',
-  oracle_mode: 'ORACLE', oracle_tcps: 'ORACLE',
+  oracle_mode: 'ORACLE', oracle_tcps: 'ORACLE', pg_target_server_type: 'POSTGRESQL', mssql_read_only_intent: 'MSSQL',
+  mssql_multi_subnet_failover: 'MSSQL', extra_hosts: ['POSTGRESQL', 'ORACLE'],
+}
+const fieldFitsType = (key, type) => {
+  const ft = FIELD_TYPE[key]
+  return !ft || (Array.isArray(ft) ? ft.includes(type) : ft === type)
 }
 
 /**
@@ -603,7 +713,7 @@ export function applyConnectionString(form, parsed) {
   const patch = {}
   for (const key of FILLABLE) {
     if (key === 'db_type' || key === 'oracle_tcps' || !(key in f)) continue
-    if (FIELD_TYPE[key] && FIELD_TYPE[key] !== type) continue
+    if (!fieldFitsType(key, type)) continue
     const v = key === 'port' ? String(f.port) : f[key]
     patch[key] = v
     filled.push(key)
@@ -614,6 +724,11 @@ export function applyConnectionString(form, parsed) {
   if (parsed.clearPort && type === 'MSSQL' && !('port' in patch)) {
     const current = String(next.port ?? '').trim()
     if (!current || current === String(DEFAULT_PORT.MSSQL)) patch.port = ''
+  }
+  // V-A: ek sunucusuz yeni hedef yapıştırıldı — eski sunucunun ek sunucuları yeni ana sunucuya ait değil, boşaltılır
+  if ('host' in patch && !('extra_hosts' in patch) && fieldFitsType('extra_hosts', type) && String(next.extra_hosts ?? '').trim()) {
+    patch.extra_hosts = ''
+    filled.push('extra_hosts')
   }
   next = { ...next, ...patch }
   const order = (k) => FILLABLE.indexOf(k)

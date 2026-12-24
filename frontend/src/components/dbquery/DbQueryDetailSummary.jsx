@@ -6,7 +6,7 @@ import AlertBanner from '../ui/AlertBanner.jsx'
 import { Badge } from '@/components/shadcn/badge'
 import { cn } from '@/lib/utils'
 import { RuleResultsList } from './buildingBlocks.jsx'
-import { dbTypeLabel, failureKey, istanbulTime, scheduleSummary, unevaluatedRules, untilText } from './dbqueryPageModel.js'
+import { countText, dailyLimitSkipped, dbTypeLabel, failureKey, istanbulTime, scheduleSummary, unevaluatedRules, untilText } from './dbqueryPageModel.js'
 import { resultNoteText } from './RuleResultsList.jsx'
 
 const SECTION = 'flex min-w-0 flex-col gap-1.5 rounded-lg border bg-muted/20 px-3.5 py-3'
@@ -44,6 +44,18 @@ export default function DbQueryDetailSummary({ monitor: m }) {
             <span className="flex flex-col gap-1 [overflow-wrap:anywhere]">
               {m.error && <span>{m.error}</span>}
               {failKey && <span className="text-xs">{t(`${failKey}.fix`)}</span>}
+            </span>
+          </AlertBanner>
+        </div>
+      )}
+
+      {dailyLimitSkipped(m) && (
+        // V-A: bağlantının günlük çalıştırma sınırı doldu — zamanlanmış çalıştırmalar atlanıyor (alarm açılmaz, satır yazılmaz)
+        <div data-slot="dbq-detail-daily-limit">
+          <AlertBanner tone="warning" icon={AlertTriangle} title={t('dbq.fail.DB_DAILY_LIMIT')}>
+            <span className="flex flex-col gap-1 [overflow-wrap:anywhere]">
+              <span>{countText(t, 'dbq.card.dailyLimit', Number(m.skipped_runs))}</span>
+              <span className="text-xs">{t('dbq.fail.DB_DAILY_LIMIT.fix')}</span>
             </span>
           </AlertBanner>
         </div>

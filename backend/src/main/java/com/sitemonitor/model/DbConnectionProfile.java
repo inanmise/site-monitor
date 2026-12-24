@@ -89,6 +89,29 @@ public class DbConnectionProfile {
     @Column(name = "oracle_tcps")
     private Boolean oracleTcps;
 
+    /**
+     * Yedek / ek sunucular (2026-12-24, V-A): PostgreSQL ve Oracle (yalnız SERVICE kipi) için virgülle ayrılmış
+     * {@code host:port} listesi, en çok 4. Her ad SsrfGuard'dan geçer ve bağlantı doğrulanan IP'ye kilitlenir.
+     */
+    @Column(name = "extra_hosts", length = 600)
+    private String extraHosts;
+
+    /** Yalnız PostgreSQL: any (varsayılan) | primary | preferSecondary | secondary. */
+    @Column(name = "pg_target_server_type", length = 20)
+    private String pgTargetServerType;
+
+    /** Yalnız MSSQL: {@code applicationIntent=ReadOnly} gönder. null = açık (bugünkü davranış). */
+    @Column(name = "mssql_read_only_intent")
+    private Boolean mssqlReadOnlyIntent;
+
+    /** Yalnız MSSQL: çok alt ağlı devretme — doğrulanan adreslerden ulaşılanı seç ({@code multiSubnetFailover=true}). */
+    @Column(name = "mssql_multi_subnet_failover")
+    private Boolean mssqlMultiSubnetFailover;
+
+    /** Günlük bağlantı sınırı (İstanbul günü, tüm çalıştırma türleri); null = sınırsız. */
+    @Column(name = "max_runs_per_day")
+    private Integer maxRunsPerDay;
+
     /** Bağlanma zaman aşımı (ms, 1000–30000; varsayılan 10000). */
     @Column(name = "connect_timeout_ms")
     private Integer connectTimeoutMs = 10000;
@@ -138,6 +161,52 @@ public class DbConnectionProfile {
      */
     @Column(name = "last_privileges_json", columnDefinition = "TEXT", updatable = false)
     private String lastPrivilegesJson;
+
+    // ── Parola reddi devre kesicisi, parola son kullanma, günlük sayaç (V-A; yalnız hedefli UPDATE yazar) ─────────
+
+    /** Art arda DB_AUTH ile biten bağlantı sayısı (devre kapalıyken sayılır). */
+    @Column(name = "auth_fail_count", updatable = false)
+    private Integer authFailCount;
+
+    /** Devre kesicinin açıldığı an (null = kapalı). */
+    @Column(name = "auth_breaker_open_at", length = 30, updatable = false)
+    private String authBreakerOpenAt;
+
+    /** Yarı açık tek deneme hakkını alan çalıştırmanın anı (iki pod aynı anda denemesin). */
+    @Column(name = "auth_breaker_probe_at", length = 30, updatable = false)
+    private String authBreakerProbeAt;
+
+    /** EXPIRES | NEVER | UNKNOWN (null = hiç okunmadı). */
+    @Column(name = "password_expiry_state", length = 12, updatable = false)
+    private String passwordExpiryState;
+
+    /** Hesap parolasının bitiş anı (UTC ISO, yalnız EXPIRES). */
+    @Column(name = "password_expires_at", length = 30, updatable = false)
+    private String passwordExpiresAt;
+
+    @Column(name = "password_expiry_checked_at", length = 30, updatable = false)
+    private String passwordExpiryCheckedAt;
+
+    /** Günlük sayacın İstanbul günü (yyyy-MM-dd). */
+    @Column(name = "runs_day", length = 10, updatable = false)
+    private String runsDay;
+
+    @Column(name = "runs_today", updatable = false)
+    private Integer runsToday;
+
+    /** Parola son kullanma bildirimi talebi: hangi bitiş anı, hangi eşik (14 / 3 / 1), durum, talep anı. */
+    @Column(name = "pw_notice_expires_at", length = 30, updatable = false)
+    private String pwNoticeExpiresAt;
+
+    @Column(name = "pw_notice_threshold", updatable = false)
+    private Integer pwNoticeThreshold;
+
+    /** SENDING | SENT | PARTIAL | SKIPPED | FAILED | UNKNOWN. */
+    @Column(name = "pw_notice_state", length = 12, updatable = false)
+    private String pwNoticeState;
+
+    @Column(name = "pw_notice_at", length = 30, updatable = false)
+    private String pwNoticeAt;
 
     @Column(name = "created_at", length = 30)
     private String createdAt;

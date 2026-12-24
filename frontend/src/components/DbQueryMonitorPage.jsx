@@ -60,7 +60,8 @@ import {
 } from './dbquery/buildingBlocks.jsx'
 import {
   DB_TYPES, DEFAULT_SCHEDULE, breachLevelKey, changedFieldGroups, checkStatusKey, checkStatusLabelKey, columnsFrom, dbTypeLabel,
-  dbqueryStatusKey, dbqueryStatusLabelKey, durationText, metricValueText, planCheckAvailable, rateLimitText, retryAfterOf, rowCountText,
+  NO_RETRY_HINT_CODES, dbqueryStatusKey, dbqueryStatusLabelKey, durationText, metricValueText, planCheckAvailable, rateLimitText,
+  retryAfterOf, rowCountText,
   scheduleFromRow, sectionErrorCounts, serverFieldErrors, splitFieldErrors, warningsOf,
 } from './dbquery/dbqueryPageModel.js'
 import { WARNING_CODES, countTrapIndexes, defaultNewRule, primaryValueColumn, ruleFromColumn } from './dbquery/ruleSuggest.js'
@@ -640,8 +641,10 @@ export default function DbQueryMonitorPage({ systemRole, teamId, teamName, myTea
         }
         // Bekleme (429 RATE_LIMITED): sunucu iletisi olduğu gibi — ek "N sn sonra" cümlesi yok (K3, DÜŞÜK 5)
         const limited = res?.code === 'RATE_LIMITED'
+        // Bağlantı korumaları (V-A): devre açık / günlük sınır — sunucu iletisi ne yapılacağını der; bekleme süresi eklenmez
+        const noWait = limited || NO_RETRY_HINT_CODES.includes(res?.code)
         setTestResult({ error: limited ? rateLimitText(res, t, 'dbq.test.failedGeneric') : (res?.error || t('dbq.test.failedGeneric')),
-          code: res?.code || null, retryAfter: limited ? null : retryAfterOf(res) })
+          code: res?.code || null, retryAfter: noWait ? null : retryAfterOf(res) })
       }
     } catch (e) {
       if (my === testSeq.current) setTestResult({ error: e?.message || t('dbq.test.failedGeneric'), code: 'NETWORK_ERROR' })
@@ -791,7 +794,7 @@ export default function DbQueryMonitorPage({ systemRole, teamId, teamName, myTea
         setHistReload(k => k + 1)
         return { ok: true, data: res.data }
       }
-      const wait = retryAfterOf(res)
+      const wait = NO_RETRY_HINT_CODES.includes(res?.code) ? null : retryAfterOf(res)
       // Sunucu iletisi zaten "N sn sonra yeniden deneyin" der — arkasına ikinci bekleme cümlesi eklenmez (DÜŞÜK 5)
       const msg = res?.code === 'DBQUERY_BUSY' ? t('dbq.page.busy')
         : res?.error ? res.error

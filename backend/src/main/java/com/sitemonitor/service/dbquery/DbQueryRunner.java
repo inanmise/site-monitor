@@ -145,11 +145,17 @@ public class DbQueryRunner {
      * @param refuseWritable önce hesap yetkisini denetle; yazabilen / yönetici hesapsa kullanıcının sorgusu ÇALIŞMAZ
      *                       ({@value DbQueryErrors#DB_ACCOUNT_WRITABLE}); denetim okunamazsa engellemez
      */
-    public record RunOptions(Set<String> discardColumns, boolean dbClock, boolean refuseWritable) {
-        public static final RunOptions DEFAULT = new RunOptions(Set.of(), false, false);
+    public record RunOptions(Set<String> discardColumns, boolean dbClock, boolean refuseWritable,
+                             boolean readPasswordExpiry) {
+        public static final RunOptions DEFAULT = new RunOptions(Set.of(), false, false, false);
 
         public RunOptions {
             discardColumns = discardColumns == null ? Set.of() : discardColumns;
+        }
+
+        /** r177 biçimi (parola süresi okunmaz). */
+        public RunOptions(Set<String> discardColumns, boolean dbClock, boolean refuseWritable) {
+            this(discardColumns, dbClock, refuseWritable, false);
         }
     }
 
@@ -170,9 +176,18 @@ public class DbQueryRunner {
     public record QueryResult(boolean ok, long durationMs, int rowCount, boolean rowCountCapped, List<Column> columns,
                               List<List<Object>> rows, boolean valuesTruncated, String error, String failureReason,
                               String serverVersion, DbClock dbClock, DbAccountPrivileges.Result privileges,
-                              java.util.Map<Integer, List<Long>> instants) {
+                              java.util.Map<Integer, List<Long>> instants, DbPasswordExpiry.Result passwordExpiry) {
         public QueryResult {
             instants = instants == null ? java.util.Map.of() : instants;
+        }
+
+        /** r177 ikinci tur biçimi (parola süresi okunmadı — V-A öncesi). */
+        public QueryResult(boolean ok, long durationMs, int rowCount, boolean rowCountCapped, List<Column> columns,
+                           List<List<Object>> rows, boolean valuesTruncated, String error, String failureReason,
+                           String serverVersion, DbClock dbClock, DbAccountPrivileges.Result privileges,
+                           java.util.Map<Integer, List<Long>> instants) {
+            this(ok, durationMs, rowCount, rowCountCapped, columns, rows, valuesTruncated, error, failureReason,
+                    serverVersion, dbClock, privileges, instants, null);
         }
 
         /** Eski on alanlı biçim (veritabanı saati ve yetki denetimi yok). */
@@ -180,7 +195,7 @@ public class DbQueryRunner {
                            List<List<Object>> rows, boolean valuesTruncated, String error, String failureReason,
                            String serverVersion) {
             this(ok, durationMs, rowCount, rowCountCapped, columns, rows, valuesTruncated, error, failureReason,
-                    serverVersion, null, null, null);
+                    serverVersion, null, null, null, null);
         }
 
         /** r177 ilk tur biçimi (an kanalı yok). */
@@ -188,7 +203,7 @@ public class DbQueryRunner {
                            List<List<Object>> rows, boolean valuesTruncated, String error, String failureReason,
                            String serverVersion, DbClock dbClock, DbAccountPrivileges.Result privileges) {
             this(ok, durationMs, rowCount, rowCountCapped, columns, rows, valuesTruncated, error, failureReason,
-                    serverVersion, dbClock, privileges, null);
+                    serverVersion, dbClock, privileges, null, null);
         }
     }
 
@@ -198,15 +213,22 @@ public class DbQueryRunner {
      *                   ulaşmadıysa null (API altı adımı {@code skip} yazar)
      */
     public record ConnectionTest(boolean ok, long durationMs, String serverVersion, String error, String failureReason,
-                                 DbAccountPrivileges.Result privileges, List<DbConnectionSteps.Step> steps) {
+                                 DbAccountPrivileges.Result privileges, List<DbConnectionSteps.Step> steps,
+                                 DbPasswordExpiry.Result passwordExpiry) {
         public ConnectionTest(boolean ok, long durationMs, String serverVersion, String error, String failureReason) {
-            this(ok, durationMs, serverVersion, error, failureReason, DbAccountPrivileges.Result.NOT_CHECKED, null);
+            this(ok, durationMs, serverVersion, error, failureReason, DbAccountPrivileges.Result.NOT_CHECKED, null, null);
+        }
+
+        /** dbq2 biçimi (parola süresi okunmadı — V-A öncesi). */
+        public ConnectionTest(boolean ok, long durationMs, String serverVersion, String error, String failureReason,
+                              DbAccountPrivileges.Result privileges, List<DbConnectionSteps.Step> steps) {
+            this(ok, durationMs, serverVersion, error, failureReason, privileges, steps, null);
         }
 
         /** r177 biçimi (adımlar yok). */
         public ConnectionTest(boolean ok, long durationMs, String serverVersion, String error, String failureReason,
                               DbAccountPrivileges.Result privileges) {
-            this(ok, durationMs, serverVersion, error, failureReason, privileges, null);
+            this(ok, durationMs, serverVersion, error, failureReason, privileges, null, null);
         }
     }
 
@@ -371,6 +393,13 @@ public class DbQueryRunner {
                             msgAccountWritable(), DbQueryErrors.DB_ACCOUNT_WRITABLE, s.version, null, privileges);
                 }
             }
+            // Hesabın parola süresi (V-A): günün ilk başarılı çalıştırmasında, kullanıcının sorgusundan ÖNCE — sınırlı, asla
+            // fırlatmaz; okunamazsa "bilinmiyor" (çalıştırmayı engellemez)
+            DbPasswordExpiry.Result expiry = null;
+            if (opts.readPasswordExpiry()) {
+                expiry = passwordExpiry.read(s.conn, spec.type(), java.time.LocalDate.now(DbPasswordExpiry.ORG_ZONE));
+                if (expiry == null) expiry = DbPasswordExpiry.Result.UNKNOWN_RESULT;
+            }
             DbClock clock = opts.dbClock() ? dbClock(s, spec.type()) : null;
             String exec = tagged(spec, DbQuerySqlGuard.executableSql(sql, spec.type()));
             try (Statement st = s.conn.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)) {
@@ -383,7 +412,7 @@ public class DbQueryRunner {
                     Read r = read(rs, limit, opts.discardColumns());
                     long ms = elapsedMs(t0);
                     return new QueryResult(true, ms, r.count, r.capped, List.copyOf(r.columns), r.rows, r.truncated,
-                            null, null, s.version, clock, privileges, r.instants());
+                            null, null, s.version, clock, privileges, r.instants(), expiry);
                 }
             }
         } catch (Throwable e) {
@@ -495,15 +524,18 @@ public class DbQueryRunner {
         // 1. DNS — SSRF denetimi (engelli hedef / çözülemeyen ad)
         long d0 = System.nanoTime();
         List<InetAddress> addrs;
+        Endpoint ep;
         try {
             addrs = resolve(spec);
+            ep = endpoint(spec, addrs);
         } catch (Throwable e) {
             QueryResult f = failed(spec, e, DbQueryErrors.Phase.CONNECT, false, 0, null);
             steps.add(new DbConnectionSteps.Step(DbConnectionSteps.DNS, DbConnectionSteps.FAIL, elapsedMs(d0), f.failureReason(), f.error()));
             return stepsFailed(t0, null, f, steps);
         }
-        InetAddress ip = addrs.get(0);
-        String shownIp = DbJdbcUrls.bareAddress(ip) + (addrs.size() > 1 ? " (+" + (addrs.size() - 1) + ")" : "");
+        InetAddress ip = ep.ip();
+        String shownIp = DbJdbcUrls.bareAddress(ip) + (addrs.size() > 1 ? " (+" + (addrs.size() - 1) + ")" : "")
+                + (ep.extras().isEmpty() ? "" : " · +" + ep.extras().size() + " ek sunucu");
         steps.add(new DbConnectionSteps.Step(DbConnectionSteps.DNS, DbConnectionSteps.OK, elapsedMs(d0), null, shownIp));
         // 2. TCP — porta düz bağlantı (ret / zaman aşımı / yol yok ayrı kod; üst düzey DB_UNREACHABLE)
         long c0 = System.nanoTime();
@@ -514,7 +546,7 @@ public class DbQueryRunner {
         }
         String address = DbJdbcUrls.hostLiteral(ip) + ":" + spec.port();
         try {
-            tcp.connect(ip, spec.port(), tcpTimeoutMs(spec));
+            address = tcpFirstReachable(spec, ep);
         } catch (Throwable e) {
             String code = DbConnectionSteps.tcpCode(e);
             String msg = DbQueryErrors.mask(DbConnectionSteps.tcpMessage(code, address), spec);
@@ -528,7 +560,7 @@ public class DbQueryRunner {
         long l0 = System.nanoTime();
         Session s;
         try {
-            s = login(spec, ip, TEST_TIMEOUT_SECONDS);
+            s = login(spec, ep, TEST_TIMEOUT_SECONDS);
         } catch (Throwable e) {
             return loginFailed(t0, l0, spec, e, steps);
         }
@@ -561,17 +593,26 @@ public class DbQueryRunner {
         // deneme yine başarılıdır, adımlar yine tam altı (yetki = uyarı CHECK_FAILED), ikinci bir "query" adımı yazılmaz.
         long p0 = System.nanoTime();
         DbAccountPrivileges.Result priv;
+        DbPasswordExpiry.Result expiry = null;
         try {
             priv = privileges ? privilegeCheck.check(s.conn, spec.type()) : DbAccountPrivileges.Result.NOT_CHECKED;
             if (priv == null) priv = privileges ? PRIVILEGES_FAILED : DbAccountPrivileges.Result.NOT_CHECKED;
         } catch (Throwable e) {
             log.debug("Bağlantı denemesi: yetki denetimi düştü — {}", e.getClass().getSimpleName());
             priv = PRIVILEGES_FAILED;
+        }
+        long privMs = elapsedMs(p0);
+        // Parola süresi (V-A) — AYRI try: okunamazsa "bilinmiyor", deneme sonucu bozulmaz
+        try {
+            expiry = passwordExpiry.read(s.conn, spec.type(), java.time.LocalDate.now(DbPasswordExpiry.ORG_ZONE));
+        } catch (Throwable e) {
+            log.debug("Bağlantı denemesi: parola süresi okunamadı — {}", e.getClass().getSimpleName());
         } finally {
             s.close();
         }
-        steps.add(DbConnectionSteps.privileges(priv, privileges ? elapsedMs(p0) : null));
-        return new ConnectionTest(true, ms, s.version, null, null, priv, DbConnectionSteps.completed(steps));
+        if (expiry == null) expiry = DbPasswordExpiry.Result.UNKNOWN_RESULT;
+        steps.add(DbConnectionSteps.privileges(priv, privileges ? privMs : null));
+        return new ConnectionTest(true, ms, s.version, null, null, priv, DbConnectionSteps.completed(steps), expiry);
     }
 
     /** Yetki denetimi düştü: denetlendi, salt-okurluk bilinmiyor ({@code CHECK_FAILED} — engellemez). */
@@ -584,6 +625,13 @@ public class DbQueryRunner {
     }
 
     PrivilegeCheck privilegeCheck = DbAccountPrivileges::check;
+
+    /** Parola süresi okuması (V-A; testte değiştirilebilir). Asla fırlatmaz; okunamazsa null. */
+    interface PasswordExpiryRead {
+        DbPasswordExpiry.Result read(Connection c, DbType type, java.time.LocalDate today);
+    }
+
+    PasswordExpiryRead passwordExpiry = DbPasswordExpiry::read;
 
     /** TCP adımının bağlantı zaman aşımı — sürücüyle aynı sınır (1–30 sn, varsayılan 10 sn). */
     static int tcpTimeoutMs(DbConnectionSpec spec) {
@@ -719,7 +767,7 @@ public class DbQueryRunner {
 
     private Session open(DbConnectionSpec spec, int timeoutSeconds) throws SQLException {
         if (spec == null || spec.type() == null) throw new InvalidSpecException("bağlantı türü yok");
-        Session s = login(spec, resolve(spec).get(0), timeoutSeconds);
+        Session s = login(spec, endpoint(spec, resolve(spec)), timeoutSeconds);
         try {
             setupSession(s, spec.type(), timeoutSeconds);
             return s;
@@ -736,11 +784,85 @@ public class DbQueryRunner {
         return addrs;
     }
 
+    /**
+     * Bağlanılacak uç (V-A): birincil adres + doğrulanmış ek sunucular. Her ek sunucu AYRICA SSRF denetiminden geçer;
+     * çözülemeyen ek sunucu atlanır (devretme listesinde yok sayılır), ENGELLİ bir ek sunucu bağlantının tamamını düşürür
+     * (yasak hedefe asla yönlendirilmez). MSSQL çok alt ağlı devretmede birincil adın çözdüğü adreslerden (≤ 8) ilk
+     * erişilebilen paralel, sınırlı TCP yoklamasıyla seçilir; hiçbiri yanıt vermezse ilk adres (sürücü kendi hatasını verir).
+     */
+    record Endpoint(InetAddress ip, List<DbJdbcUrls.Extra> extras) {}
+
+    static final int MAX_FAILOVER_ADDRESSES = 8;
+
+    private Endpoint endpoint(DbConnectionSpec spec, List<InetAddress> addrs) {
+        InetAddress primary = addrs.get(0);
+        DbConnectionHa ha = spec.ha();
+        if (spec.type() == DbType.MSSQL) {
+            if (!ha.mssqlMultiSubnetFailover() || addrs.size() < 2) return new Endpoint(primary, List.of());
+            return new Endpoint(firstReachable(addrs, spec), List.of());
+        }
+        if (ha.extraHosts().isEmpty()) return new Endpoint(primary, List.of());
+        List<DbJdbcUrls.Extra> extras = new ArrayList<>(ha.extraHosts().size());
+        for (DbConnectionHa.HostPort hp : ha.extraHosts()) {
+            if (extras.size() >= DbConnectionHa.MAX_EXTRA_HOSTS) break;
+            List<InetAddress> a;
+            try {
+                a = ssrf.validate(hp.host());
+            } catch (SsrfGuard.UnresolvableHostException e) {
+                continue;   // çözülemeyen ek sunucu: listede yok sayılır
+            }
+            if (a == null || a.isEmpty()) continue;
+            extras.add(new DbJdbcUrls.Extra(hp, a.get(0)));
+        }
+        return new Endpoint(primary, List.copyOf(extras));
+    }
+
+    /** MSSQL çok alt ağlı devretme: ilk TCP'den yanıt veren adres (paralel, sınırlı). */
+    private InetAddress firstReachable(List<InetAddress> addrs, DbConnectionSpec spec) {
+        List<InetAddress> cand = addrs.subList(0, Math.min(addrs.size(), MAX_FAILOVER_ADDRESSES));
+        int timeoutMs = tcpTimeoutMs(spec);
+        java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
+        try {
+            List<java.util.concurrent.Callable<InetAddress>> tasks = new ArrayList<>(cand.size());
+            for (InetAddress a : cand) tasks.add(() -> { tcp.connect(a, spec.port(), timeoutMs); return a; });
+            return ex.invokeAny(tasks, timeoutMs + 1_000L, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return cand.get(0);
+        } catch (Exception e) {
+            return cand.get(0);
+        } finally {
+            ex.shutdownNow();
+        }
+    }
+
+    /**
+     * Bağlantı denemesinin TCP adımı: birincil, sonra sırayla ek sunucular — ilk açılan adresi döndürür; hepsi düşerse
+     * BİRİNCİLİN hatası fırlatılır (kod / ileti birincile göre).
+     */
+    private String tcpFirstReachable(DbConnectionSpec spec, Endpoint ep) throws Exception {
+        int timeoutMs = tcpTimeoutMs(spec);
+        try {
+            tcp.connect(ep.ip(), spec.port(), timeoutMs);
+            return DbJdbcUrls.hostLiteral(ep.ip()) + ":" + spec.port();
+        } catch (Exception first) {
+            for (DbJdbcUrls.Extra e : ep.extras()) {
+                try {
+                    tcp.connect(e.ip(), e.hostPort().port(), timeoutMs);
+                    return DbJdbcUrls.hostLiteral(e.ip()) + ":" + e.hostPort().port();
+                } catch (Exception ignored) {
+                    // sonraki ek sunucu
+                }
+            }
+            throw first;
+        }
+    }
+
     /** Sürücü bağlantısı (TLS + oturum açma) + bekçi + sunucu sürümü; oturum kurulumu ({@link #setupSession}) çağıranda. */
-    private Session login(DbConnectionSpec spec, InetAddress ip, int timeoutSeconds) throws SQLException {
+    private Session login(DbConnectionSpec spec, Endpoint ep, int timeoutSeconds) throws SQLException {
         DbJdbcUrls.Target target;
         try {
-            target = DbJdbcUrls.build(spec, ip, timeoutSeconds);
+            target = DbJdbcUrls.build(spec, ep.ip(), ep.extras(), timeoutSeconds);
         } catch (IllegalArgumentException e) {
             throw new InvalidSpecException(e.getMessage());
         }

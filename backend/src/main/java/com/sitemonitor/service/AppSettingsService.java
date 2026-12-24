@@ -419,6 +419,8 @@ public class AppSettingsService {
                     "Saat dilimi tanınmadı — Europe/Istanbul ya da UTC gibi bir IANA dilim adı yazın.",
                     "Unknown time zone — enter an IANA zone name such as Europe/Istanbul or UTC."));
         }
+        // Veritabanı bağlantı kimlik devresi (V-A, 2026-12-24): eşik 1–20, bekleme 0–1440 dk — alan hatası TAM anahtar.
+        com.sitemonitor.service.dbquery.DbConnectionGuard.validateSetting(s.key(), val);
         // Nabız izleme (2026-11-26): tam sayı ayarlarının kayıt aralığı — alan hatası TAM anahtar (okumada ayrıca sıkıştırılır).
         validateHeartbeatRange(s.key(), val);
         // Kendi kendini izleme (2026-10-11): aralıklar ve alıcı biçimleri — hangi uçtan yazılırsa yazılsın aynı kural.

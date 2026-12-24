@@ -261,6 +261,9 @@ public final class AppSettingsCatalog {
         new Setting("site.monitor.dbquery.unknown-alert-runs",         "dbquery", Type.INT),
         new Setting("site.monitor.dbquery.writable-account-mode",      "dbquery", Type.ENUM, List.of("OFF", "WARN", "BLOCK")),
         new Setting("site.monitor.dbquery.local-timezone",             "dbquery", Type.STRING),
+        // V-A (2026-12-24): bağlantı kimlik doğrulama devresi — art arda reddedilen parola eşiği ve yarı açık yoklama beklemesi
+        new Setting("site.monitor.dbquery.auth-breaker-threshold",     "dbquery", Type.INT),
+        new Setting("site.monitor.dbquery.auth-breaker-cooldown-minutes", "dbquery", Type.INT),
         // Saklama (RetentionCatalog dbquery-checks / dbquery-alert-rows) — saklama anahtarı olarak kendiliğinden GLOBAL_ONLY.
         new Setting("site.monitor.metrics.dbquery.retention-days",     "dbquery", Type.INT),
         new Setting("site.monitor.dbquery.alert-rows.retention-days",  "dbquery", Type.INT),
@@ -1039,6 +1042,9 @@ public final class AppSettingsCatalog {
         "site.monitor.dbquery.unknown-alert-runs",
         "site.monitor.dbquery.writable-account-mode",
         "site.monitor.dbquery.local-timezone",
+        // V-A: kimlik devresi eşiği / beklemesi — gevşetmek hedef veritabanında hesap kilitlenmesine yol açar (kurum geneli)
+        "site.monitor.dbquery.auth-breaker-threshold",
+        "site.monitor.dbquery.auth-breaker-cooldown-minutes",
         // Nabız izleme (2026-11-26): alım anahtarı (kapatılınca tüm takımların işleri 503 alır), tür alarm anahtarı, kümelik oran
         // sınırları (gevşetmek ortak uç noktayı yorar; daraltmak işleri reddeder), ileti uzunluğu, alım sessizliği koruması
         // (kapatılınca ağ geçidi koptuğunda tüm takımlar sahte gecikme alarmı alır) ve anahtar örtüşme tavanı — kurum geneli.

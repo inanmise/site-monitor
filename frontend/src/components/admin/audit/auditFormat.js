@@ -167,6 +167,9 @@ const SPECIAL = {
   SECRET_REENCRYPT: 'audit.ev.SECRET_REENCRYPT',   // gizli anahtar döndürme (2026-10-11)
   SCRIPTED_SECRET_REVEAL: 'audit.ev.SCRIPTED_SECRET_REVEAL',   // sentetik izlemenin gizli env değeri gösterildi (2026-10-19)
   // Nabız izleme (2026-11-26): anahtar üretme / yenileme ve önceki anahtarı erken kapatma — '_ROTATE' eylem eki yok
+  // Veritabanı bağlantı kimlik devresi (V-A, 2026-12-24) — '_OPEN' / '_CLOSE' eylem eki yok
+  DBQUERY_CONNECTION_BREAKER_OPEN: 'audit.ev.DBQUERY_CONNECTION_BREAKER_OPEN',
+  DBQUERY_CONNECTION_BREAKER_CLOSE: 'audit.ev.DBQUERY_CONNECTION_BREAKER_CLOSE',
   HEARTBEAT_KEY_ROTATE: 'audit.ev.HEARTBEAT_KEY_ROTATE',
   HEARTBEAT_KEY_PREVIOUS_REVOKE: 'audit.ev.HEARTBEAT_KEY_PREVIOUS_REVOKE',
   USER_PROVISION_FROM_AD: 'audit.ev.USER_PROVISION_FROM_AD',   // AD'den kullanıcı çekme (2026-11-11)

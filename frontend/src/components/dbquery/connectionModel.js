@@ -12,6 +12,15 @@ export const PG_WEAK_SSL = Object.freeze(['disable', 'prefer'])
 export const ORACLE_MODES = ['SERVICE', 'SID']
 export const HEALTH_STATES = ['ok', 'failing', 'untested', 'unused']
 export const CONNECT_TIMEOUT = { min: 1000, max: 30000, def: 10000 }
+/** V-A: PostgreSQL hedef sunucu türü (sunucu `DbConnectionHa.TARGET_SERVER_TYPES`, aynı sıra). Boş = sürücü varsayılanı (any). */
+export const PG_TARGET_SERVER_TYPES = Object.freeze(['any', 'primary', 'preferSecondary', 'secondary'])
+/** V-A: ek sunucu üst sınırı (sunucu `DbConnectionHa.MAX_EXTRA_HOSTS`) — PostgreSQL ve Oracle (servis adı kipi). */
+export const MAX_EXTRA_HOSTS = 4
+/** V-A: günlük çalıştırma sınırı üst değeri (sunucu `DbConnectionGuard.MAX_RUNS_PER_DAY`). */
+export const MAX_RUNS_PER_DAY = 100000
+/** V-A: parola süresi uyarı / tehlike eşiği (gün) — sunucunun bildirim eşikleri 14 / 3 / 1. */
+export const PASSWORD_WARN_DAYS = 14
+export const PASSWORD_DANGER_DAYS = 3
 const DB_NAME = /^[A-Za-z0-9_.$#-]{1,128}$/
 
 /** Sağlık durumu — sunucunun dört değerinden biri; başka her şey (yok, okunamadı) "unknown". */
@@ -41,6 +50,8 @@ export function emptyForm(teamId = null, dbType = 'POSTGRESQL') {
     oracle_mode: 'SERVICE', mssql_instance: '', username: '', password: '', password_set: false, password_clear: false,
     ssl_mode: 'require', mssql_encrypt: true, mssql_trust_server_certificate: false, oracle_tcps: false,
     connect_timeout_ms: String(CONNECT_TIMEOUT.def), description: '',
+    extra_hosts: '', pg_target_server_type: '', mssql_read_only_intent: true, mssql_multi_subnet_failover: false,
+    max_runs_per_day: '',
   }
 }
 
@@ -66,6 +77,11 @@ export function formFromProfile(p) {
     oracle_tcps: p?.oracle_tcps === true,
     connect_timeout_ms: p?.connect_timeout_ms != null ? String(p.connect_timeout_ms) : f.connect_timeout_ms,
     description: p?.description ?? '',
+    extra_hosts: typeof p?.extra_hosts === 'string' ? p.extra_hosts.split(',').map((h) => h.trim()).filter(Boolean).join(', ') : '',
+    pg_target_server_type: PG_TARGET_SERVER_TYPES.includes(p?.pg_target_server_type) ? p.pg_target_server_type : '',
+    mssql_read_only_intent: p?.mssql_read_only_intent !== false,
+    mssql_multi_subnet_failover: p?.mssql_multi_subnet_failover === true,
+    max_runs_per_day: p?.max_runs_per_day != null ? String(p.max_runs_per_day) : '',
   }
 }
 
@@ -204,14 +220,21 @@ export function payloadFromForm(form, { withId = false } = {}) {
     team_id: form.team_id, name: String(form.name || '').trim(), db_type: t, host: String(form.host || '').trim(),
     port: intOrNull(form.port), database_name: String(form.database_name || '').trim(), username: String(form.username || '').trim(),
     connect_timeout_ms: intOrNull(form.connect_timeout_ms), description: String(form.description || '').trim(),
+    max_runs_per_day: intOrNull(form.max_runs_per_day),
   }
   if (t === 'ORACLE') { body.oracle_mode = form.oracle_mode; body.oracle_tcps = !!form.oracle_tcps }
   if (t === 'MSSQL') {
     body.mssql_instance = String(form.mssql_instance || '').trim()
     body.mssql_encrypt = !!form.mssql_encrypt
     body.mssql_trust_server_certificate = !!form.mssql_trust_server_certificate
+    body.mssql_read_only_intent = form.mssql_read_only_intent !== false
+    body.mssql_multi_subnet_failover = !!form.mssql_multi_subnet_failover
   }
-  if (t === 'POSTGRESQL') body.ssl_mode = form.ssl_mode
+  if (t === 'POSTGRESQL') {
+    body.ssl_mode = form.ssl_mode
+    body.pg_target_server_type = PG_TARGET_SERVER_TYPES.includes(form.pg_target_server_type) ? form.pg_target_server_type : null
+  }
+  if (t === 'POSTGRESQL' || t === 'ORACLE') body.extra_hosts = normalizeExtraHosts(form.extra_hosts)
   if (form.password) body.password = form.password
   if (form.password_clear && !form.password) body.password_clear = true
   if (withId && form.id != null) body.id = form.id
@@ -224,7 +247,8 @@ export function payloadFromForm(form, { withId = false } = {}) {
  * temizler) ve kayıtlı parola yeni hedefe gitmez kuralı (`password`) sunucuda tetiklenir.
  */
 export const TARGET_KEYS = Object.freeze(['db_type', 'host', 'port', 'database_name', 'oracle_mode', 'mssql_instance', 'username',
-  'ssl_mode', 'mssql_encrypt', 'mssql_trust_server_certificate', 'oracle_tcps'])
+  'ssl_mode', 'mssql_encrypt', 'mssql_trust_server_certificate', 'oracle_tcps',
+  'extra_hosts', 'pg_target_server_type', 'mssql_read_only_intent', 'mssql_multi_subnet_failover'])
 
 /**
  * Düzenleme gövdesi (DÜŞÜK 7, "yalnız değişen alanlar"): yüklenen hâlden DEĞİŞEN alanlar; hedef alanlarından biri
@@ -273,7 +297,87 @@ export function validateConnection(form) {
   const ct = intOrNull(form.connect_timeout_ms)
   if (ct == null) out.connect_timeout_ms = 'timeout_required'
   else if (!Number.isInteger(ct) || ct < CONNECT_TIMEOUT.min || ct > CONNECT_TIMEOUT.max) out.connect_timeout_ms = 'timeout_range'
+  if (form.db_type === 'POSTGRESQL' || form.db_type === 'ORACLE') {
+    const e = extraHostsProblem(form.extra_hosts)
+    if (e) out.extra_hosts = e
+    else if (form.db_type === 'ORACLE' && String(form.extra_hosts || '').trim()) {
+      if (form.oracle_tcps) out.extra_hosts = 'extra_hosts_tcps'
+      else if (form.oracle_mode === 'SID') out.extra_hosts = 'extra_hosts_sid'
+    }
+  }
+  const lim = intOrNull(form.max_runs_per_day)
+  if (lim != null && (!Number.isInteger(lim) || lim < 1 || lim > MAX_RUNS_PER_DAY)) out.max_runs_per_day = 'runs_range'
   return out
+}
+
+// ── V-A: ek sunucular (okuma kopyası / yük devretme) ─────────────────────────────────────────────────────────────
+
+/** Virgül / satır sonu / noktalı virgülle ayrılmış listeyi sunucunun biçimine çevirir (boş = null). */
+export function normalizeExtraHosts(raw) {
+  const parts = String(raw ?? '').slice(0, 4000).split(/[,;\n\r]+/).map((p) => p.trim()).filter(Boolean)
+  return parts.length ? parts.join(',') : null
+}
+
+const HOST_PART = /^(?:[A-Za-z0-9._-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\])$/
+
+/** İstemci ön denetimi (`dbq.conn.v.<kod>`); asıl doğrulayıcı sunucudur (SSRF, tekrar, port). */
+export function extraHostsProblem(raw) {
+  const csv = normalizeExtraHosts(raw)
+  if (!csv) return null
+  const parts = csv.split(',')
+  if (parts.length > MAX_EXTRA_HOSTS) return 'extra_hosts_many'
+  for (const p of parts) {
+    let host = p, port = null
+    if (p.startsWith('[')) {
+      const close = p.indexOf(']')
+      if (close < 2) return 'extra_hosts_invalid'
+      host = p.slice(0, close + 1)
+      const rest = p.slice(close + 1)
+      if (rest) { if (!rest.startsWith(':')) return 'extra_hosts_invalid'; port = rest.slice(1) }
+    } else {
+      const c = p.indexOf(':')
+      if (c >= 0 && p.indexOf(':', c + 1) >= 0) return 'extra_hosts_invalid'
+      if (c >= 0) { host = p.slice(0, c); port = p.slice(c + 1) }
+    }
+    if (!HOST_PART.test(host)) return 'extra_hosts_invalid'
+    if (port != null && (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535)) return 'extra_hosts_invalid'
+  }
+  return null
+}
+
+// ── V-A: kimlik doğrulama devresi, parola süresi, bugünkü çalıştırma (sağlık `auth_breaker`, `password_expiry`, `runs`) ──
+
+/** Devre: `open` (ad, ret sayısı), `closed` (sayaç > 0 ise `counting`), `absent` (alan yok — eski sunucu: hiçbir şey çizilmez). */
+export function breakerView(profile) {
+  const b = profile?.health?.auth_breaker
+  if (!b || typeof b !== 'object') return { state: 'absent' }
+  const count = Number.isFinite(Number(b.fail_count)) ? Number(b.fail_count) : 0
+  if (b.open === true) return { state: 'open', count, openAt: b.open_at || null, probeAt: b.probe_at || null }
+  return { state: count > 0 ? 'counting' : 'closed', count }
+}
+
+/**
+ * Parola süresi → `{state, tone, days}`: `never` (süresiz — açıkça söylenir, nötr), `expired` (geçmiş — tehlike), `expires`
+ * (≤ 3 gün tehlike, ≤ 14 gün uyarı, sonrası nötr), `unknown` (okunamadı / hiç okunmadı — nötr, asla yeşil değil), `absent`.
+ */
+export function passwordExpiryView(profile) {
+  const e = profile?.health?.password_expiry
+  if (!e || typeof e !== 'object') return { state: 'absent' }
+  if (e.state === 'NEVER') return { state: 'never', tone: 'muted', checkedAt: e.checked_at || null }
+  const days = Number(e.days_left)
+  if (e.state !== 'EXPIRES' || e.days_left == null || !Number.isFinite(days)) return { state: 'unknown', tone: 'muted', checkedAt: e.checked_at || null }
+  const tone = days <= PASSWORD_DANGER_DAYS ? 'danger' : days <= PASSWORD_WARN_DAYS ? 'warning' : 'muted'
+  return { state: days < 0 ? 'expired' : 'expires', tone, days, expiresAt: e.expires_at || null, checkedAt: e.checked_at || null }
+}
+
+/** Bugünkü çalıştırma: `{limit, today, reached}`; sınır yoksa `limit` null ve `today` bilinmeyebilir (null — asla 0 sayılmaz). */
+export function runsTodayView(profile) {
+  const r = profile?.health?.runs
+  if (!r || typeof r !== 'object') return { state: 'absent' }
+  const limit = Number.isInteger(r.limit) ? r.limit : null
+  const today = Number.isInteger(r.today) ? r.today : null
+  if (limit == null) return { state: 'unlimited', today }
+  return { state: r.reached === true || (today != null && today >= limit) ? 'reached' : 'counting', limit, today }
 }
 
 /** Sunucu yanıtındaki alan hataları → `{ alan: ileti }` (VALIDATION_FAILED `fields` / `field` + `error`). */

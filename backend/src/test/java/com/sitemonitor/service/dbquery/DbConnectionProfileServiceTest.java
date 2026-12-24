@@ -326,4 +326,135 @@ class DbConnectionProfileServiceTest {
                 .isNull();
         assertThat(DbConnectionProfileService.health(repo.findById(id).orElseThrow(), false).get("privileges")).isNull();
     }
+
+    // ── V-A: okuma kopyası / HA alanları, günlük sınır, parola süresi + devre görünümü ─────────────────────────────
+
+    private static void assertField(Runnable r, String field) {
+        assertThatThrownBy(r::run).isInstanceOfSatisfying(DbQueryApiException.class, e -> {
+            assertThat(e.status()).isEqualTo(400);
+            assertThat(e.fields()).containsKey(field);
+        });
+    }
+
+    @Test
+    @DisplayName("V-A: ek sunucu / hedef sunucu türü / günlük sınır alan hatası; geçerli değerler biçimlenip saklanır, API'de türüne göre döner")
+    void va_haFieldsValidatedAndStored() {
+        Map<String, Object> bad = createBody("POSTGRESQL", "PG HA");
+        bad.put("extra_hosts", "db2.sirket.local:5432, bozuk host!");
+        assertField(() -> service.create(bad, admin(), "admin", "Yönetici"), "extra_hosts");
+        Map<String, Object> dup = createBody("POSTGRESQL", "PG HA");
+        dup.put("extra_hosts", "db1.sirket.local");   // ana sunucuyla aynı (varsayılan port)
+        assertField(() -> service.create(dup, admin(), "admin", "Yönetici"), "extra_hosts");
+        Map<String, Object> many = createBody("POSTGRESQL", "PG HA");
+        many.put("extra_hosts", "a1.local,a2.local,a3.local,a4.local,a5.local");
+        assertField(() -> service.create(many, admin(), "admin", "Yönetici"), "extra_hosts");
+        Map<String, Object> tst = createBody("POSTGRESQL", "PG HA");
+        tst.put("pg_target_server_type", "master");
+        assertField(() -> service.create(tst, admin(), "admin", "Yönetici"), "pg_target_server_type");
+        Map<String, Object> lim = createBody("POSTGRESQL", "PG HA");
+        lim.put("max_runs_per_day", 0);
+        assertField(() -> service.create(lim, admin(), "admin", "Yönetici"), "max_runs_per_day");
+        Map<String, Object> blocked = createBody("POSTGRESQL", "PG HA");
+        blocked.put("extra_hosts", "metadata.internal");
+        org.mockito.Mockito.doThrow(new SsrfGuard.BlockedException("yasak")).when(ssrf).validate("metadata.internal");
+        assertField(() -> service.create(blocked, admin(), "admin", "Yönetici"), "extra_hosts");
+
+        Map<String, Object> good = createBody("POSTGRESQL", "PG HA");
+        good.put("extra_hosts", " db2.sirket.local:5433 ,db3.sirket.local ");
+        good.put("pg_target_server_type", "PREFERSECONDARY");
+        good.put("max_runs_per_day", 200);
+        DbConnectionProfile pg = service.create(good, admin(), "admin", "Yönetici");
+        assertThat(pg.getExtraHosts()).isEqualTo("db2.sirket.local:5433,db3.sirket.local:5432");
+        assertThat(pg.getPgTargetServerType()).isEqualTo("preferSecondary");
+        assertThat(pg.getMaxRunsPerDay()).isEqualTo(200);
+        Map<String, Object> api = DbConnectionProfileService.toApi(pg, "T", true, List.of(), List.of());
+        assertThat(api.get("extra_hosts")).isEqualTo("db2.sirket.local:5433,db3.sirket.local:5432");
+        assertThat(api.get("mssql_read_only_intent")).isNull();
+        assertThat(api.get("max_runs_per_day")).isEqualTo(200);
+
+        Map<String, Object> ms2 = createBody("MSSQL", "MS HA");
+        ms2.put("extra_hosts", "db2.sirket.local");   // MSSQL'de ek sunucu yok (dinleyici adı kullanılır) — saklanmaz
+        ms2.put("mssql_read_only_intent", false);
+        ms2.put("mssql_multi_subnet_failover", true);
+        DbConnectionProfile msp = service.create(ms2, admin(), "admin", "Yönetici");
+        Map<String, Object> msApi = DbConnectionProfileService.toApi(msp, "T", true, List.of(), List.of());
+        assertThat(msApi.get("mssql_read_only_intent")).isEqualTo(false);
+        assertThat(msApi.get("mssql_multi_subnet_failover")).isEqualTo(true);
+        assertThat(msApi.get("extra_hosts")).isNull();
+        assertThat(msp.getExtraHosts()).isNull();
+    }
+
+    @Test
+    @DisplayName("V-A: HA hedef alanı değişince kayıtlı parola yeniden istenir; günlük sınır değişimi istemez; parola değişince devre kapanır")
+    void va_haTargetChangeRequiresPassword_limitDoesNot() {
+        DbConnectionProfile p = saved(1L, "enc:v1:ESKI");
+        long id = p.getId();
+        when(monitorRepo.findByProfileId(id)).thenReturn(List.of());
+        DbConnectionGuard guard = org.mockito.Mockito.mock(DbConnectionGuard.class);
+        Object target = org.springframework.test.util.AopTestUtils.getTargetObject(service);
+        org.springframework.test.util.ReflectionTestUtils.setField(target, "connGuard", guard);
+        try {
+            Map<String, Object> ha = new LinkedHashMap<>();
+            ha.put("extra_hosts", "db-orders-2.internal");
+            assertField(() -> service.update(id, ha, admin(), "admin", "Yönetici"), "password");
+            Map<String, Object> tst = new LinkedHashMap<>();
+            tst.put("pg_target_server_type", "secondary");
+            assertField(() -> service.update(id, tst, admin(), "admin", "Yönetici"), "password");
+
+            Map<String, Object> lim = new LinkedHashMap<>();
+            lim.put("max_runs_per_day", 50);
+            service.update(id, lim, admin(), "admin", "Yönetici");
+            assertThat(repo.findById(id).orElseThrow().getMaxRunsPerDay()).isEqualTo(50);
+            lim.put("max_runs_per_day", null);   // sınır kaldırılır
+            service.update(id, lim, admin(), "admin", "Yönetici");
+            assertThat(repo.findById(id).orElseThrow().getMaxRunsPerDay()).isNull();
+            org.mockito.Mockito.verify(guard, org.mockito.Mockito.never()).onPasswordChanged(anyLong());
+
+            ha.put("password", "yeni-parola");
+            service.update(id, ha, admin(), "admin", "Yönetici");
+            assertThat(repo.findById(id).orElseThrow().getExtraHosts()).isEqualTo("db-orders-2.internal:5432");
+            org.mockito.Mockito.verify(guard).onPasswordChanged(id);
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(target, "connGuard", null);
+        }
+    }
+
+    @Test
+    @DisplayName("V-A: sağlık görünümü — devre, parola süresi (bilinmiyor ≠ süresiz), bugünkü sayı (sınır yokken bilinmez, 0 değil)")
+    void va_healthViews() {
+        DbConnectionProfile p = saved(1L, "enc:v1:X");
+        Map<String, Object> h = DbConnectionProfileService.health(p, true);
+        @SuppressWarnings("unchecked") Map<String, Object> br = (Map<String, Object>) h.get("auth_breaker");
+        assertThat(br.get("open")).isEqualTo(false);
+        @SuppressWarnings("unchecked") Map<String, Object> pe = (Map<String, Object>) h.get("password_expiry");
+        assertThat(pe.get("state")).isEqualTo(DbPasswordExpiry.UNKNOWN);
+        @SuppressWarnings("unchecked") Map<String, Object> runs = (Map<String, Object>) h.get("runs");
+        assertThat(runs.get("today")).as("sınır yokken sayaç yazılmaz → bilinmez").isNull();
+        assertThat(runs.get("limit")).isNull();
+
+        java.time.Instant now = java.time.Instant.parse("2026-12-24T09:00:00Z");
+        p.setAuthBreakerOpenAt("2026-12-24T08:00:00");
+        p.setAuthFailCount(3);
+        p.setPasswordExpiryState(DbPasswordExpiry.EXPIRES);
+        p.setPasswordExpiresAt("2026-12-27T09:00:00");
+        p.setMaxRunsPerDay(10);
+        p.setRunsDay("2026-12-24");
+        p.setRunsToday(10);
+        assertThat(DbConnectionProfileService.authBreaker(p).get("open")).isEqualTo(true);
+        assertThat(DbConnectionProfileService.authBreaker(p).get("fail_count")).isEqualTo(3);
+        Map<String, Object> exp = DbConnectionProfileService.passwordExpiry(p, now);
+        assertThat(exp.get("state")).isEqualTo(DbPasswordExpiry.EXPIRES);
+        assertThat(exp.get("days_left")).isEqualTo(3L);
+        Map<String, Object> rv = DbConnectionProfileService.runsView(p, now);
+        assertThat(rv.get("today")).isEqualTo(10);
+        assertThat(rv.get("reached")).isEqualTo(true);
+        p.setRunsDay("2026-12-23");   // dünün sayacı bugünü etkilemez
+        assertThat(DbConnectionProfileService.runsView(p, now).get("today")).isEqualTo(0);
+        assertThat(DbConnectionProfileService.runsView(p, now).get("reached")).isEqualTo(false);
+        p.setPasswordExpiryState(DbPasswordExpiry.EXPIRES);
+        p.setPasswordExpiresAt("bozuk");
+        assertThat(DbConnectionProfileService.passwordExpiry(p, now).get("state")).isEqualTo(DbPasswordExpiry.UNKNOWN);
+        p.setPasswordExpiryState(DbPasswordExpiry.NEVER);
+        assertThat(DbConnectionProfileService.passwordExpiry(p, now).get("state")).isEqualTo(DbPasswordExpiry.NEVER);
+    }
 }

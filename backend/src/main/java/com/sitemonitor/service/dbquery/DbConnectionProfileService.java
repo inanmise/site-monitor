@@ -88,6 +88,12 @@ public class DbConnectionProfileService {
 
     void setJdbc(JdbcTemplate jdbc) { this.jdbc = jdbc; }
 
+    /** V-A: kimlik devresi + günlük sınır + parola süresi (yokken — elle kurulan testler — atlanır). */
+    @Autowired(required = false)
+    private DbConnectionGuard connGuard;
+
+    void setConnectionGuard(DbConnectionGuard guard) { this.connGuard = guard; }
+
     // ── Kapsam ───────────────────────────────────────────────────────────────
 
     /** Bağlantıyı GÖREBİLİR mi — kendi kapsamı ya da takımı işletebilme; paylaşım ve 7/24 AÇMAZ. */
@@ -186,7 +192,17 @@ public class DbConnectionProfileService {
         DbConnectionProfile saved = repo.save(p);
         // Parola varlık kaydıyla YAZILMAZ (updatable = false, inceleme 2026-10-31 D4) — yalnız gerçekten değiştiyse (yeni değer ya
         // da temizleme) hedefli UPDATE; değişmediyse araya giren yeniden şifreleme (anahtar döndürme) korunur.
-        if (!Objects.equals(before.getPasswordEnc(), next.getPasswordEnc())) repo.updatePasswordEnc(id, next.getPasswordEnc());
+        boolean passwordChanged = !Objects.equals(before.getPasswordEnc(), next.getPasswordEnc());
+        if (passwordChanged) repo.updatePasswordEnc(id, next.getPasswordEnc());
+        // V-A: parola değişti — kimlik devresi kapanır, sayaç sıfırlanır, parola süresi yeniden okunur
+        if (passwordChanged && connGuard != null) connGuard.onPasswordChanged(id);
+        else if (accountChanged(before, next) && before.getPasswordExpiryState() != null) {
+            // Hesap / hedef değişti (parolasız bağlantı): eski hesabın parola süresi bu bağlantıyı tanımlamaz
+            repo.recordPasswordExpiry(id, null, null, null);
+            saved.setPasswordExpiryState(null);
+            saved.setPasswordExpiresAt(null);
+            saved.setPasswordExpiryCheckedAt(null);
+        }
         // r177 (Ö-1): hesap / hedef değişti — eski hesabın yetki özeti bu bağlantıyı TANIMLAMAZ (yazabilen hesap kipi onu okur);
         // bir sonraki "Bağlantıyı dene" yeniden yazar
         if (accountChanged(before, next) && before.getLastPrivilegesJson() != null) {
@@ -296,6 +312,13 @@ public class DbConnectionProfileService {
         m.put("oracle_tcps", DbType.ORACLE.name().equals(p.getDbType()) ? Boolean.TRUE.equals(p.getOracleTcps()) : null);
         m.put("connect_timeout_ms", p.getConnectTimeoutMs());
         m.put("description", p.getDescription());
+        // V-A: okuma kopyası / yüksek erişilebilirlik + günlük çalıştırma sınırı
+        DbType apiType = DbType.parse(p.getDbType());
+        m.put("extra_hosts", apiType == DbType.POSTGRESQL || apiType == DbType.ORACLE ? p.getExtraHosts() : null);
+        m.put("pg_target_server_type", apiType == DbType.POSTGRESQL ? p.getPgTargetServerType() : null);
+        m.put("mssql_read_only_intent", apiType == DbType.MSSQL ? !Boolean.FALSE.equals(p.getMssqlReadOnlyIntent()) : null);
+        m.put("mssql_multi_subnet_failover", apiType == DbType.MSSQL ? Boolean.TRUE.equals(p.getMssqlMultiSubnetFailover()) : null);
+        m.put("max_runs_per_day", DbConnectionGuard.limitOf(p));
         // r177: bağlantı güvenliği uyarıları (kod listesi kalıcı — ön yüz dbq.conn.sec.<KOD>)
         m.put("security_warnings", securityWarnings(p));
         m.put("created_at", p.getCreatedAt());
@@ -337,7 +360,52 @@ public class DbConnectionProfileService {
         h.put("state", healthState(p, used));
         // r177 (Ö-1): son bağlantı denemesinin hesap yetkisi özeti — {checked, read_only, findings, checked_at}; yoksa null
         h.put("privileges", DbAccountPrivileges.fromJson(p.getLastPrivilegesJson()));
+        // V-A: kimlik doğrulama devresi, hesabın parola süresi, bugünkü çalıştırma sayısı
+        h.put("auth_breaker", authBreaker(p));
+        h.put("password_expiry", passwordExpiry(p, Instant.now()));
+        h.put("runs", runsView(p, Instant.now()));
         return h;
+    }
+
+    /** Kimlik devresi özeti: {@code open} (devre açık mı), {@code fail_count}, {@code open_at}, {@code probe_at}. */
+    static Map<String, Object> authBreaker(DbConnectionProfile p) {
+        Map<String, Object> b = new LinkedHashMap<>();
+        b.put("open", DbConnectionGuard.breakerOpen(p));
+        b.put("fail_count", p.getAuthFailCount() == null ? 0 : p.getAuthFailCount());
+        b.put("open_at", p.getAuthBreakerOpenAt());
+        b.put("probe_at", p.getAuthBreakerProbeAt());
+        return b;
+    }
+
+    /**
+     * Parola süresi özeti: {@code state} EXPIRES | NEVER | UNKNOWN (hiç okunmadı / okunamadı = UNKNOWN — "süresiz" değil),
+     * {@code expires_at}, {@code days_left} (İstanbul takvim günü; geçmişse negatif), {@code checked_at}.
+     */
+    static Map<String, Object> passwordExpiry(DbConnectionProfile p, Instant now) {
+        Map<String, Object> e = new LinkedHashMap<>();
+        String state = p.getPasswordExpiryState();
+        if (!DbPasswordExpiry.EXPIRES.equals(state) && !DbPasswordExpiry.NEVER.equals(state)) state = DbPasswordExpiry.UNKNOWN;
+        Instant exp = DbPasswordExpiry.EXPIRES.equals(state) ? DbConnectionGuard.parse(p.getPasswordExpiresAt()) : null;
+        if (DbPasswordExpiry.EXPIRES.equals(state) && exp == null) state = DbPasswordExpiry.UNKNOWN;
+        e.put("state", state);
+        e.put("expires_at", exp == null ? null : p.getPasswordExpiresAt());
+        e.put("days_left", exp == null ? null : DbPasswordExpiry.daysLeft(exp, now));
+        e.put("checked_at", p.getPasswordExpiryCheckedAt());
+        return e;
+    }
+
+    /** Bugünkü (İstanbul) çalıştırma sayısı ve sınır — sayaç başka güne aitse 0; sınır yoksa {@code limit} null. */
+    static Map<String, Object> runsView(DbConnectionProfile p, Instant now) {
+        Map<String, Object> r = new LinkedHashMap<>();
+        String today = java.time.LocalDate.ofInstant(now, DbPasswordExpiry.ORG_ZONE).toString();
+        Integer limit = DbConnectionGuard.limitOf(p);
+        int count = today.equals(p.getRunsDay()) && p.getRunsToday() != null ? p.getRunsToday() : 0;
+        r.put("day", today);
+        // Sınır yokken sayaç yazılmaz — bugünkü sayı bilinmez (null; asla 0 değil)
+        r.put("today", limit == null && !today.equals(p.getRunsDay()) ? null : count);
+        r.put("limit", limit);
+        r.put("reached", limit != null && count >= limit);
+        return r;
     }
 
     /** Bağlantı güvenliği uyarı kodları (r177, H-3) — kalıcı. */
@@ -566,6 +634,15 @@ public class DbConnectionProfileService {
             p.setConnectTimeoutMs(v == null || v.toString().isBlank() ? null : intOf(v));
         }
         if (body.containsKey("description")) p.setDescription(trimOrNull(body.get("description")));
+        // V-A: okuma kopyası / yüksek erişilebilirlik + günlük sınır (doğrulama validate'te)
+        if (body.containsKey("extra_hosts")) p.setExtraHosts(extraHostsRaw(body.get("extra_hosts")));
+        if (body.containsKey("pg_target_server_type")) p.setPgTargetServerType(trimOrNull(body.get("pg_target_server_type")));
+        if (body.get("mssql_read_only_intent") instanceof Boolean b) p.setMssqlReadOnlyIntent(b);
+        if (body.get("mssql_multi_subnet_failover") instanceof Boolean b) p.setMssqlMultiSubnetFailover(b);
+        if (body.containsKey("max_runs_per_day")) {
+            Object v = body.get("max_runs_per_day");
+            p.setMaxRunsPerDay(v == null || v.toString().isBlank() ? null : intOf(v));
+        }
 
         DbType type = DbType.parse(p.getDbType());
         if (type != null) {
@@ -589,6 +666,12 @@ public class DbConnectionProfileService {
             }
             if (type != DbType.ORACLE) p.setOracleTcps(null);
             else if (p.getOracleTcps() == null) p.setOracleTcps(false);
+            if (type != DbType.POSTGRESQL && type != DbType.ORACLE) p.setExtraHosts(null);
+            if (type != DbType.POSTGRESQL) p.setPgTargetServerType(null);
+            if (type != DbType.MSSQL) {
+                p.setMssqlReadOnlyIntent(null);
+                p.setMssqlMultiSubnetFailover(null);
+            }
             if (type != DbType.POSTGRESQL) p.setSslMode(null);
             // r177 (H-3): YENİ bağlantının varsayılanı "require" (şifresiz olmaz); var olan "prefer" kayıtları korunur
             // (sağlık panelinde "şifresiz bağlantıya düşebilir" uyarısı — securityWarnings)
@@ -674,9 +757,118 @@ public class DbConnectionProfileService {
             errs.put("description", Msg.t("Açıklama en çok " + MAX_DESCRIPTION + " karakter olabilir.",
                     "The description can be at most " + MAX_DESCRIPTION + " characters."));
         }
+        validateHa(p, type, before, errs);
+        Integer runsLimit = p.getMaxRunsPerDay();
+        if (runsLimit != null && (runsLimit < 1 || runsLimit > DbConnectionGuard.MAX_RUNS_PER_DAY)) {
+            errs.put("max_runs_per_day", Msg.t("Günlük çalıştırma sınırı 1–" + DbConnectionGuard.MAX_RUNS_PER_DAY
+                            + " arasında bir tam sayı olmalı; sınır istemiyorsanız alanı boş bırakın.",
+                    "The daily run limit must be a whole number between 1 and " + DbConnectionGuard.MAX_RUNS_PER_DAY
+                            + "; leave it empty for no limit."));
+        }
         if (!errs.isEmpty()) {
             throw DbQueryApiException.validation(Msg.t("Bağlantı kaydedilemedi: işaretli alanları düzeltin.",
                     "The connection couldn't be saved: fix the marked fields."), errs);
+        }
+    }
+
+    /** Saklama sınırı: ek sunucu listesi (kolon 600). */
+    static final int MAX_EXTRA_HOSTS_CHARS = 600;
+
+    /** Gövdedeki ek sunucular: metin (virgüllü) ya da metin listesi → kırpılmış ham metin (boş = null). */
+    static String extraHostsRaw(Object raw) {
+        if (raw == null) return null;
+        if (raw instanceof Collection<?> c) {
+            List<String> parts = new ArrayList<>();
+            int n = 0;
+            for (Object o : c) {
+                if (++n > DbConnectionHa.MAX_EXTRA_HOSTS * 4) break;
+                String t = o == null ? "" : o.toString().trim();
+                if (!t.isEmpty()) parts.add(t);
+            }
+            return parts.isEmpty() ? null : String.join(",", parts);
+        }
+        String s = raw.toString();
+        if (s.length() > MAX_EXTRA_HOSTS_CHARS * 2) s = s.substring(0, MAX_EXTRA_HOSTS_CHARS * 2);
+        s = s.replace('\n', ',').replace('\r', ',').trim();
+        // ardışık / uçtaki virgüller (satır sonlarından) temizlenir
+        StringBuilder b = new StringBuilder();
+        for (String part : s.split(",", DbConnectionHa.MAX_EXTRA_HOSTS * 8 + 1)) {
+            String t = part.trim();
+            if (t.isEmpty()) continue;
+            if (b.length() > 0) b.append(',');
+            b.append(t);
+        }
+        return b.length() == 0 ? null : b.toString();
+    }
+
+    /**
+     * V-A ayarlarını doğrular ve ek sunucu listesini normal biçime çevirir: en çok {@value DbConnectionHa#MAX_EXTRA_HOSTS}
+     * ek sunucu (ad ya da IP, isteğe bağlı port); Oracle'da yalnız servis adı kipi ve düz TCP; her YENİ ad ağ politikasından
+     * (SSRF) geçer; PostgreSQL hedef sunucu türü listeden.
+     */
+    private void validateHa(DbConnectionProfile p, DbType type, DbConnectionProfile before, Map<String, String> errs) {
+        String raw = p.getExtraHosts();
+        if (raw != null && (type == DbType.POSTGRESQL || type == DbType.ORACLE)) {
+            int defPort = p.getPort() != null && p.getPort() > 0 && p.getPort() <= 65535 ? p.getPort() : type.defaultPort();
+            String err = null;
+            List<DbConnectionHa.HostPort> hosts = List.of();
+            try {
+                hosts = DbConnectionHa.parseStrict(raw, defPort);
+            } catch (IllegalArgumentException e) {
+                String m = String.valueOf(e.getMessage());
+                if ("too_many".equals(m)) err = Msg.t("En çok " + DbConnectionHa.MAX_EXTRA_HOSTS + " ek sunucu girebilirsiniz.",
+                        "You can enter at most " + DbConnectionHa.MAX_EXTRA_HOSTS + " extra servers.");
+                else err = Msg.t("Ek sunucular 'ad:port' biçiminde, virgülle ayrılmış olmalı (IPv6 köşeli parantezle: [::1]:5432). Hatalı parça: "
+                                + (m.startsWith("invalid:") ? m.substring(8) : "boş"),
+                        "Extra servers must be 'name:port', separated by commas (IPv6 in brackets: [::1]:5432). Invalid part: "
+                                + (m.startsWith("invalid:") ? m.substring(8) : "empty"));
+            }
+            if (err == null && type == DbType.ORACLE) {
+                if (Boolean.TRUE.equals(p.getOracleTcps())) err = Msg.t(
+                        "Ek sunucu listesi Oracle TCPS ile kullanılamaz — düz TCP ile kullanın ya da listeyi boşaltın.",
+                        "The extra server list can't be used with Oracle TCPS — use plain TCP or clear the list.");
+                else if (DbConnectionProfile.ORACLE_SID.equals(p.getOracleMode())) err = Msg.t(
+                        "Ek sunucu listesi yalnız Oracle servis adı kipinde kullanılabilir (SID kipinde yük devretme adresi kurulamaz).",
+                        "The extra server list works only in Oracle service-name mode (SID mode can't build a failover address).");
+            }
+            Set<String> seen = new java.util.HashSet<>();
+            if (p.getHost() != null && p.getPort() != null) seen.add(p.getHost().toLowerCase(Locale.ROOT) + ":" + p.getPort());
+            Set<String> beforeHosts = new java.util.HashSet<>();
+            if (before != null && before.getExtraHosts() != null) {
+                for (DbConnectionHa.HostPort h : DbConnectionHa.parseLenient(before.getExtraHosts(), defPort)) beforeHosts.add(h.host());
+            }
+            for (DbConnectionHa.HostPort h : err == null ? hosts : List.<DbConnectionHa.HostPort>of()) {
+                if (!validHostSyntax(h.host()) || h.port() < 1 || h.port() > 65535) {
+                    err = Msg.t("Ek sunucu geçersiz: '" + h + "'. Ad ya da IP adresi ve 1–65535 arası port girin.",
+                            "Invalid extra server: '" + h + "'. Enter a name or IP address and a port between 1 and 65535.");
+                    break;
+                }
+                if (!seen.add(h.host() + ":" + h.port())) {
+                    err = Msg.t("Ek sunucu listesinde tekrar var ya da ana sunucuyla aynı: '" + h + "'.",
+                            "The extra server list repeats a server or the main server: '" + h + "'.");
+                    break;
+                }
+                boolean sameAsMain = p.getHost() != null && h.host().equalsIgnoreCase(p.getHost());
+                if (!sameAsMain && !beforeHosts.contains(h.host())) {
+                    String blocked = ssrfBlock(h.host());
+                    if (blocked != null) { err = blocked; break; }
+                }
+            }
+            if (err == null) {
+                String norm = DbConnectionHa.format(hosts);
+                if (norm != null && norm.length() > MAX_EXTRA_HOSTS_CHARS) err = Msg.t(
+                        "Ek sunucu listesi en çok " + MAX_EXTRA_HOSTS_CHARS + " karakter olabilir.",
+                        "The extra server list can be at most " + MAX_EXTRA_HOSTS_CHARS + " characters.");
+                else p.setExtraHosts(norm);
+            }
+            if (err != null) errs.put("extra_hosts", err);
+        }
+        if (type == DbType.POSTGRESQL && p.getPgTargetServerType() != null) {
+            String t = new DbConnectionHa(List.of(), p.getPgTargetServerType(), null, false).effectiveTargetServerType();
+            if (t == null) errs.put("pg_target_server_type", Msg.t(
+                    "Hedef sunucu türü any, primary, preferSecondary ya da secondary olmalı.",
+                    "The target server type must be any, primary, preferSecondary or secondary."));
+            else p.setPgTargetServerType(t);
         }
     }
 
@@ -719,7 +911,13 @@ public class DbConnectionProfileService {
                 || !Objects.equals(before.getPort(), next.getPort())
                 || !Objects.equals(before.getDatabaseName(), next.getDatabaseName())
                 || !Objects.equals(before.getUsername(), next.getUsername())
-                || !Objects.equals(before.getPasswordEnc(), next.getPasswordEnc());
+                || !Objects.equals(before.getPasswordEnc(), next.getPasswordEnc())
+                || !Objects.equals(normHosts(before.getExtraHosts()), normHosts(next.getExtraHosts()));
+    }
+
+    /** Ek sunucu listesini karşılaştırma için normal biçime çevirir (büyük-küçük harf duyarsız; boş = ""). */
+    static String normHosts(String csv) {
+        return csv == null ? "" : csv.trim().toLowerCase(Locale.ROOT);
     }
 
     /**
@@ -743,6 +941,14 @@ public class DbConnectionProfileService {
         }
         // Oracle TCPS kapatıldı (r177): şifreli bağlantı düz TCP'ye iniyor — kayıtlı parola düz metin hatta gönderilmez
         if (Boolean.TRUE.equals(before.getOracleTcps()) && !Boolean.TRUE.equals(next.getOracleTcps())) out.add("oracle_tcps");
+        // V-A: hedef kümesini değiştiren yüksek erişilebilirlik ayarları — bağlantı başka bir sunucuya gidebilir
+        if (!Objects.equals(normHosts(before.getExtraHosts()), normHosts(next.getExtraHosts()))) out.add("extra_hosts");
+        if (!Objects.equals(before.getPgTargetServerType(), next.getPgTargetServerType())) out.add("pg_target_server_type");
+        if (!Boolean.FALSE.equals(before.getMssqlReadOnlyIntent()) != !Boolean.FALSE.equals(next.getMssqlReadOnlyIntent())
+                && DbType.MSSQL.name().equals(next.getDbType())) out.add("mssql_read_only_intent");
+        if (Boolean.TRUE.equals(before.getMssqlMultiSubnetFailover()) != Boolean.TRUE.equals(next.getMssqlMultiSubnetFailover())) {
+            out.add("mssql_multi_subnet_failover");
+        }
         return out;
     }
 
@@ -854,6 +1060,11 @@ public class DbConnectionProfileService {
         to.setOracleTcps(from.getOracleTcps());
         to.setConnectTimeoutMs(from.getConnectTimeoutMs());
         to.setDescription(from.getDescription());
+        to.setExtraHosts(from.getExtraHosts());
+        to.setPgTargetServerType(from.getPgTargetServerType());
+        to.setMssqlReadOnlyIntent(from.getMssqlReadOnlyIntent());
+        to.setMssqlMultiSubnetFailover(from.getMssqlMultiSubnetFailover());
+        to.setMaxRunsPerDay(from.getMaxRunsPerDay());
     }
 
     /** Denetim ayrıntısı için parolasız özet (parola ASLA — yalnız "değişti" bilgisi). */
@@ -875,6 +1086,11 @@ public class DbConnectionProfileService {
         m.put("oracle_tcps", p.getOracleTcps());
         m.put("connect_timeout_ms", p.getConnectTimeoutMs());
         m.put("description", p.getDescription());
+        m.put("extra_hosts", p.getExtraHosts());
+        m.put("pg_target_server_type", p.getPgTargetServerType());
+        m.put("mssql_read_only_intent", p.getMssqlReadOnlyIntent());
+        m.put("mssql_multi_subnet_failover", p.getMssqlMultiSubnetFailover());
+        m.put("max_runs_per_day", p.getMaxRunsPerDay());
         return m;
     }
 

@@ -22,6 +22,8 @@ export function dbqueryStatusKey(m) {
   if (!m) return 'unknown'
   const s = m.status
   if (s === 'FAIL') return 'down'
+  // V-A: günlük sınıra takılıp atlanan izleme — son sonuç OK olsa da bugün ölçülmüyor; asla 'up' değil
+  if (dailyLimitSkipped(m)) return 'unknown'
   if (s === 'BREACH') return m.breach_level === 'CRITICAL' ? 'down' : 'warn'
   if (s === 'OK') return m.slow ? 'warn' : 'up'
   // UNKNOWN (2.A): en az bir kural değerlendirilemedi, karar ihlal değil — nötr; asla 'up' değil
@@ -32,6 +34,7 @@ export function dbqueryStatusKey(m) {
 export function dbqueryStatusLabelKey(m) {
   const s = m?.status
   if (s === 'FAIL') return 'dbq.status.fail'
+  if (dailyLimitSkipped(m)) return 'dbq.status.dailyLimit'
   if (s === 'BREACH') return m.breach_level === 'CRITICAL' ? 'dbq.status.breachCritical' : 'dbq.status.breachWarning'
   if (s === 'OK') return m.slow ? 'dbq.status.slow' : 'dbq.status.ok'
   if (s === 'UNKNOWN') return 'dbq.status.unevaluated'
@@ -66,7 +69,20 @@ export const FAILURE_CODES = Object.freeze([
   'DB_GUARD_REJECTED', 'DB_PROFILE_MISSING', 'DB_PROFILE_OTHER_TEAM', 'DB_SECRET_UNREADABLE', 'DB_BUSY',
   // 2.B: yazma / yönetici yetkili hesap (ayar BLOCK) — kayıt ve çalıştırma reddedilir
   'DB_ACCOUNT_WRITABLE',
+  // V-A (2026-12-24): parola art arda reddedildi — devre açık, bağlanılmadı; bağlantının günlük çalıştırma sınırı doldu
+  'DB_AUTH_BREAKER_OPEN', 'DB_DAILY_LIMIT',
 ])
+
+/**
+ * V-A: zamanlanmış çalıştırma bağlantının günlük sınırına takılıp ATLANDI mı (`skip_reason` DB_DAILY_LIMIT + `skipped_runs` > 0).
+ * Böyle bir izleme kartta "sağlıklı" (yeşil) gösterilmez: sorgu bugün çalışmıyor, sonucu bilinmiyor.
+ */
+export function dailyLimitSkipped(m) {
+  return m?.skip_reason === 'DB_DAILY_LIMIT' && Number(m?.skipped_runs) > 0
+}
+
+/** Elle "Şimdi kontrol et" / deneme reddinin bekleme süresi gösterilmeyen kodları (sunucu iletisi zaten ne yapılacağını der). */
+export const NO_RETRY_HINT_CODES = Object.freeze(['DBQUERY_DAILY_LIMIT', 'DBQUERY_AUTH_BREAKER_OPEN'])
 /**
  * Neden kodu → `dbq.fail.<KOD>` (başlık) ve `dbq.fail.<KOD>.fix` (ne yapılmalı). Bilinmeyen kod `OTHER`'a düşer —
  * ham kod kullanıcıya açıklama olarak gösterilmez (yalnız "Teknik ayrıntı" satırında). Kod yoksa null.
