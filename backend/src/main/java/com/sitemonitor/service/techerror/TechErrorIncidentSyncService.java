@@ -219,7 +219,7 @@ public class TechErrorIncidentSyncService {
             for (TechErrorReportIncident l : chunk) {
                 IncidentRecord e = incs.get(l.getIncidentId());
                 if (e == null || !Objects.equals(e.getTeamId(), r.getTeamId())) continue;
-                if (!l.getSourceFp().equals(sourceFp(TechErrorIncidentMapper.Source.of(e)))) return true;
+                if (!l.getSourceFp().equals(sourceFp(TechErrorIncidentMapper.Source.of(e), parseCsv(l.getParts(), PARTS)))) return true;
             }
         }
         return false;
@@ -380,7 +380,7 @@ public class TechErrorIncidentSyncService {
             // Yetişme yalnız BAYAT bağı işler: olayın updated_at'i ya da eşleme kaynağının izi değişti (updated_at SANİYE
             // çözünürlüklü — aynı saniyedeki ikinci düzenleme yalnız kaynak izinden görünür). Olayla gelen senkron (AUTO)
             // bayat görünmese de işler. Yazım yine yalnız izi değişen gruba yapılır.
-            String srcFp = sourceFp(TechErrorIncidentMapper.Source.of(inc));
+            String srcFp = sourceFp(TechErrorIncidentMapper.Source.of(inc), parseCsv(link.getParts(), PARTS));
             boolean stale = !Objects.equals(inc.getUpdatedAt(), link.getIncidentUpdatedAt())
                     || (link.getSourceFp() != null && !link.getSourceFp().equals(srcFp));
             if (mode == Mode.CATCH_UP && !stale) continue;

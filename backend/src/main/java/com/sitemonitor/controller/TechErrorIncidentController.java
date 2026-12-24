@@ -219,7 +219,7 @@ public class TechErrorIncidentController {
         List<String> parts = null;
         Object rp = b.get("parts");
         if (rp != null) {
-            if (!(rp instanceof List<?> pl) || pl.size() > 8) throw badParts();
+            if (!(rp instanceof List<?> pl) || pl.size() > TechErrorIncidentLinks.PARTS.size() * 2) throw badParts();
             LinkedHashSet<String> ps = new LinkedHashSet<>();
             for (Object o : pl) {
                 if (!(o instanceof String p) || !TechErrorIncidentLinks.PARTS.contains(p)) throw badParts();
@@ -243,8 +243,8 @@ public class TechErrorIncidentController {
 
     private static FieldValidationException badParts() {
         return new FieldValidationException("parts", Msg.t(
-                "Açıklama parçaları okunamadı: rca, impact, resolution, technical değerlerinden seçin.",
-                "The description parts couldn't be read: choose from rca, impact, resolution, technical."));
+                "Açıklama parçaları okunamadı: " + String.join(", ", TechErrorIncidentLinks.PARTS) + " değerlerinden seçin.",
+                "The description parts couldn't be read: choose from " + String.join(", ", TechErrorIncidentLinks.PARTS) + "."));
     }
 
     static Long parseVersion(Map<String, Object> body) {

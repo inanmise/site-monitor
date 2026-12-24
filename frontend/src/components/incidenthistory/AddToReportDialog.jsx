@@ -13,15 +13,19 @@ import { Skeleton } from '@/components/shadcn/skeleton'
 import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-select'
 import { issueOptions, issueLegacy, monthName, LIMITS } from '../techerror/techErrorModel.js'
 import {
-  DEFAULT_PARTS, closedMonths, compareMonths, failureMessage, importFailure, incidentDefaultMonth, issueSections, linksIndex, monthValue,
-  parseMonthValue, positiveId, readFailureKind, reportFrozen, reportOfMonth, reportParams, reportableChannels,
+  PARTS_STORAGE_KEY, closedMonths, compareMonths, failureMessage, importFailure, incidentDefaultMonth, issueSections, linksIndex,
+  loadStoredParts, monthValue, orderParts, parseMonthValue, positiveId, readFailureKind, reportFrozen, reportOfMonth, reportParams,
+  reportableChannels, storeParts,
 } from '../techerror/incidents/incidentImportModel.js'
+import IncidentPartsPicker from '../techerror/incidents/IncidentPartsPicker.jsx'
+import { personalKey } from '../../utils/personalStorage.js'
 
 /**
  * OLAY KAYDINDAN RAPORA (2026-11-20, ters giriş): olay ayrıntısındaki "Teknik hata raporuna ekle". Kullanıcı rapor
  * yazabildiği bir kanal (olayın takımının kanalları — sunucu adayları kanalın takımındaki olaylarla sınırlar) ve KAPANMIŞ bir
  * ay seçer (varsayılan: olay bittiyse başladığı ay). O ayın raporu varsa ona eklenir, yoksa var olan uçla oluşturulur; olay
- * varsayılan açıklama parçalarıyla (kök neden, iş etkisi, çözüm) içe alınır ve rapora gidilir (`te_view`, `te_ch`, `te_rep`).
+ * kullanıcının seçtiği açıklama bölümleriyle (varsayılan kök neden, iş etkisi, çözüm; son seçim kişisel depoda `sm.te.incParts` —
+ * kanal raporundaki "Olay kaydından al" ile ortak) içe alınır ve rapora gidilir (`te_view`, `te_ch`, `te_rep`).
  *
  * <p>Okuma hatası "kanal yok" demez (tehlike bloğu + yeniden dene). Rapor yazma isteği sonucu bilinmiyorsa (ağ / zaman aşımı)
  * körlemesine yinelenmez: "Raporu aç" ile denetlenir.
@@ -47,6 +51,12 @@ export default function AddToReportDialog({ incident, onClose }) {
   const [sectionId, setSectionId] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)        // { message, reportId? } — pencere içinde
+  // Açıklamaya alınacak bölümler: son seçim kişisel depodan (iki pencere ortak), değişince yazılır
+  const [parts, setParts] = useState(() => new Set(loadStoredParts(personalKey(PARTS_STORAGE_KEY))))
+  function changeParts(next) {
+    setParts(next)
+    storeParts(personalKey(PARTS_STORAGE_KEY), [...next])
+  }
   const targetSeq = useRef(0)
 
   // Kanallar (modül genel görünümü): olayın takımının, rapor yazılabilen etkin kanalları
@@ -146,7 +156,7 @@ export default function AddToReportDialog({ incident, onClose }) {
       if (fresh.data.can_edit === false) { setError({ message: t('inc.toReport.cannotEdit'), reportId }); return }
       const res = await api.techErrors.importIncidents(reportId, {
         version: fresh.data.report.version, section_id: sectionId, incident_ids: [Number(incident.id)],
-        parts: [...DEFAULT_PARTS], images: allowImages,
+        parts: orderParts([...parts]), images: allowImages,
       })
       if (res?.success) {
         toast.success(t('inc.toReport.done'))
@@ -251,7 +261,8 @@ export default function AddToReportDialog({ incident, onClose }) {
             </div>
             <TargetInfo target={target} sections={sections} sectionId={sectionId} onSection={setSectionId} full={full}
               already={already} frozen={frozen} cannotEdit={cannotEdit} allowImages={allowImages} onRetry={loadTarget}
-              onOpenReport={() => target.report && openReport(target.report.id, channelId)} />
+              onOpenReport={() => target.report && openReport(target.report.id, channelId)}
+              parts={parts} onParts={changeParts} disabled={busy} />
           </>
         )}
       </div>
@@ -260,7 +271,8 @@ export default function AddToReportDialog({ incident, onClose }) {
 }
 
 /** Seçilen ayın raporu: var / oluşturulacak, bölüm seçimi, engeller (dolu, zaten alındı, salt okunur), dondurma uyarısı. */
-function TargetInfo({ target, sections, sectionId, onSection, full, already, frozen, cannotEdit, allowImages, onRetry, onOpenReport }) {
+function TargetInfo({ target, sections, sectionId, onSection, full, already, frozen, cannotEdit, allowImages, onRetry, onOpenReport,
+  parts, onParts, disabled }) {
   const t = useT()
   if (target.loading) {
     return (
@@ -297,9 +309,12 @@ function TargetInfo({ target, sections, sectionId, onSection, full, already, fro
           </NativeSelect>
         </div>
       )}
-      <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-        {allowImages ? t('inc.toReport.partsImages') : t('inc.toReport.parts')}
-      </p>
+      <IncidentPartsPicker value={parts} onChange={onParts} idPrefix="inc-to-report-part" disabled={disabled} />
+      {allowImages && (
+        <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="inc-to-report-images">
+          {t('inc.toReport.imagesNote')}
+        </p>
+      )}
       {already && (
         <AlertBanner tone="info" title={t('inc.toReport.alreadyTitle')}
           actions={<Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-10" onClick={onOpenReport}

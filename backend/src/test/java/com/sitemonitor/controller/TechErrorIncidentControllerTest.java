@@ -288,6 +288,30 @@ class TechErrorIncidentControllerTest {
     }
 
     @Test
+    @DisplayName("olay bilgileri parçaları (2026-12-24): 13 parçanın hepsi kabul, kanonik değerlerle servise; listenin üst sınırı")
+    void factPartsAccepted() throws Exception {
+        stubImport();
+        String all = "[\"rca\",\"impact\",\"resolution\",\"technical\",\"errors\",\"customers\",\"timeline\",\"outage\","
+                + "\"classification\",\"services\",\"codes\",\"types\",\"sla\"]";
+        mvc.perform(post(BASE + "/reports/100/incident-imports").session(member()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"version\":4,\"section_id\":\"issues\",\"incident_ids\":[7],\"parts\":" + all + "}"))
+                .andExpect(status().isOk());
+        ArgumentCaptor<TechErrorIncidentImportService.Request> req = ArgumentCaptor.forClass(TechErrorIncidentImportService.Request.class);
+        verify(importer).importIncidents(eq(100L), eq(4L), req.capture(), any(), any(), any());
+        assertThat(req.getValue().parts()).containsExactlyElementsOf(com.sitemonitor.service.techerror.TechErrorIncidentLinks.PARTS);
+
+        // Listenin uzunluğu sınırlı (parça sayısının iki katı); bilinmeyen olay bilgisi adı reddedilir
+        String tooMany = "[" + String.join(",", java.util.Collections.nCopies(27, "\"rca\"")) + "]";
+        for (String body : List.of(tooMany, "[\"errors\",\"budget\"]")) {
+            mvc.perform(post(BASE + "/reports/100/incident-imports").session(member()).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"version\":4,\"section_id\":\"issues\",\"incident_ids\":[7],\"parts\":" + body + "}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.field").value("parts"))
+                    .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("sla")));
+        }
+    }
+
+    @Test
     @DisplayName("servis kodları yanıta taşınır: INCIDENT_NOT_FOUND / INCIDENT_OTHER_TEAM / SECTION_FULL 400 (alan incident_ids),"
             + " INCIDENT_ALREADY_IMPORTED 409 (+ incident_id), eski sürüm 409 CONCURRENT_MODIFICATION")
     void serviceCodes() throws Exception {

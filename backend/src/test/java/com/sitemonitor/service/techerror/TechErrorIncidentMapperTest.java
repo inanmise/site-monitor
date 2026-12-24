@@ -278,7 +278,122 @@ class TechErrorIncidentMapperTest {
         assertThat(NOTE_CODES).containsExactly("topic_clipped", "description_clipped", "started_before_month",
                 "date_outside_month", "time_unknown", "outage_id_missing", "will_be_hidden", "value_refused", "image_skipped");
         assertThat(GROUPS).containsExactly("topic", "description", "date", "time", "errors", "outage", "impact");
-        assertThat(PARTS).containsExactly("rca", "impact", "resolution", "technical");
+        assertThat(TEXT_PARTS).containsExactly("rca", "impact", "resolution", "technical");
+        assertThat(FACT_PARTS).containsExactly("errors", "customers", "timeline", "outage", "classification", "services",
+                "codes", "types", "sla");
+        assertThat(PARTS).containsExactly("rca", "impact", "resolution", "technical", "errors", "customers", "timeline",
+                "outage", "classification", "services", "codes", "types", "sla");
+        assertThat(DEFAULT_PARTS).containsExactly("rca", "impact", "resolution");
+    }
+
+    // ── Olay bilgileri (2026-12-24) ──────────────────────────────────────────────────────────────────
+
+    /** Bütün olay bilgisi alanları dolu kaynak (UTC metin; Istanbul = +3). */
+    private static Source rich() {
+        return new Source(7L, "Ödeme API kesintisi", "2026-11-05T07:00:00", "2026-11-05T09:15:00", 1250L, true, "INC-42", 320,
+                "Disk doldu", null, null, null, "u", "2026-11-05T07:10:00", null, 4800, "CRITICAL", "RESOLVED", "NETWORK",
+                "odeme.example.com", "Mobil, Mobil ,Web", "Ödeme, Kart", "PayApp", "core-db", "E-500", "F-12", "CH-3",
+                "Gecikme,Kesinti", "kart,odeme", true, 12.5);
+    }
+
+    @Test
+    @DisplayName("olay bilgileri: seçilenler açıklamanın başında madde listesi (TR), sonra metin bölümleri; sayılar dil biçiminde")
+    void factsBlockTurkish() {
+        Result r = TechErrorIncidentMapper.map(rich(), issues(TR), TR, NOV, PARTS, "i-x");
+        assertThat(r.issue().description()).isEqualTo(String.join("\n",
+                "**Olay bilgileri**",
+                "- Teknik hata adedi: **1.250**",
+                "- Etkilenen müşteri: 320 · Etkilenen işlem: 4.800",
+                "- Oluş: 05.11.2026 10:00 · Tespit: 05.11.2026 10:10 · Çözülme: 05.11.2026 12:15 · Süre: 2 sa 15 dk",
+                "- Kesinti kaynaklı: Evet (Kesinti ID: INC-42)",
+                "- Önem: Kritik · Durum: Çözüldü · Kategori: Ağ",
+                "- Servis / Domain: odeme.example.com · Kanal: Mobil, Web · Etkilenen servisler: Ödeme, Kart · "
+                        + "Etkilenen uygulama: PayApp · Etkilenen sistemler: core-db",
+                "- Hata kodu: E-500 · Fonksiyon kodu: F-12 · Kanal kodu: CH-3",
+                "- Problem tipi: Gecikme, Kesinti · Etiketler: kart, odeme",
+                "- SLA ihlal edildi · Hata bütçesi tüketimi: %12,5",
+                "",
+                "**Kök neden**",
+                "Disk doldu"));
+        strictValid(r, issues(TR), TR);
+        // Teknik hata adedi konunun sayı alanına da yazılır (olay bilgisi seçilse de seçilmese de)
+        assertThat(r.issue().errors()).isEqualTo(1250L);
+    }
+
+    @Test
+    @DisplayName("olay bilgileri İngilizce; yalnız seçilen parçalar yazılır, seçim sırası değil sunucu sırası")
+    void factsBlockEnglish() {
+        Result r = TechErrorIncidentMapper.map(rich(), issues(EN), EN, NOV, List.of(P_SLA, P_ERRORS, P_OUTAGE), "i-x");
+        assertThat(r.issue().description()).isEqualTo(String.join("\n",
+                "**Incident facts**",
+                "- Technical errors: **1,250**",
+                "- Outage-related: Yes (Outage ID: INC-42)",
+                "- SLA breached · Error budget burn: 12.5%"));
+    }
+
+    @Test
+    @DisplayName("değeri olmayan olay bilgisi satır yazmaz; hiçbiri yoksa blok da yok; bilinmeyen kod yazılmaz")
+    void factsWithoutValues() {
+        Source empty = new Source(1L, "K", null, null, null, null, null, null, null, null, null, null, "u", null, null, null,
+                "BOGUS", "?", "", " ", ",, ,", null, null, null, "  ", null, null, null, null, false, null);
+        assertThat(TechErrorIncidentMapper.map(empty, issues(TR), TR, NOV, FACT_PARTS, "i-x").issue().description()).isEmpty();
+        // Kesinti Hayır ise yazılır; SLA ihlali yokken "ihlal yok" iddia edilmez
+        Source no = new Source(1L, "K", "2026-11-05T07:00:00", null, null, false, null, 0, null, null, null, null, "u");
+        assertThat(TechErrorIncidentMapper.map(no, issues(TR), TR, NOV, List.of(P_OUTAGE, P_CUSTOMERS, P_SLA, P_TIMELINE), "i-x")
+                .issue().description()).isEqualTo(String.join("\n",
+                "**Olay bilgileri**",
+                "- Etkilenen müşteri: 0",
+                "- Oluş: 05.11.2026 10:00 · Çözülme: henüz çözülmedi",
+                "- Kesinti kaynaklı: Hayır"));
+    }
+
+    @Test
+    @DisplayName("zaman çizelgesi yazıldıysa 'Başlangıç' satırı tekrar yazılmaz; ayın öncesinde başlama notu yine düşer")
+    void timelineReplacesStartedLine() {
+        Source s = new Source(1L, "Konu", "2026-10-20T10:00:00", "2026-11-02T08:00:00", null, null, null, null,
+                "Kök", null, null, null, "u");
+        Result plain = map(s);
+        assertThat(plain.issue().description()).startsWith("Başlangıç: 20.10.2026 13:00");
+        Result withTimeline = TechErrorIncidentMapper.map(s, issues(TR), TR, NOV, List.of(P_TIMELINE, P_RCA), "i-x");
+        assertThat(withTimeline.issue().description())
+                .doesNotContain("Başlangıç:")
+                .startsWith("**Olay bilgileri**\n- Oluş: 20.10.2026 13:00 · Çözülme: 02.11.2026 11:00 · Süre: 12 gün 22 sa");
+        assertThat(withTimeline.notes()).contains(N_STARTED_BEFORE_MONTH);
+    }
+
+    @Test
+    @DisplayName("metin değerleri tek satır, kalın işaretleri etkisiz, 300 karakterde kırpılır")
+    void factValuesAreNeutralAndClipped() {
+        assertThat(TechErrorIncidentMapper.value("**kalın**\nsatır")).doesNotContain("**").doesNotContain("\n");
+        assertThat(TechErrorIncidentMapper.value("   ")).isNull();
+        assertThat(TechErrorIncidentMapper.value("x ".repeat(400))).hasSizeLessThanOrEqualTo(TechErrorIncidentMapper.MAX_FACT_VALUE)
+                .endsWith("…");
+        assertThat(TechErrorIncidentMapper.list(" a, b ,a,, c ")).isEqualTo("a, b, c");
+        assertThat(TechErrorIncidentMapper.list(" , ,")).isNull();
+        assertThat(TechErrorIncidentMapper.durationText(0, false)).isEqualTo("0 dk");
+        assertThat(TechErrorIncidentMapper.durationText(1500, true)).isEqualTo("1 d 1 h");
+        assertThat(TechErrorIncidentMapper.durationText(1441, false)).isEqualTo("1 gün 1 dk");
+    }
+
+    @Test
+    @DisplayName("kaynak izi: olay bilgisi seçmeyen bağın izi eskisiyle aynı; seçilen bilginin alanı değişince iz değişir")
+    void sourceFingerprintFollowsSelectedFacts() {
+        Source a = rich();
+        String legacy = sourceFp(a);
+        assertThat(sourceFp(a, null)).isEqualTo(legacy);
+        assertThat(sourceFp(a, DEFAULT_PARTS)).isEqualTo(legacy);
+        assertThat(sourceFp(a, TEXT_PARTS)).isEqualTo(legacy);
+        // Seçili olay bilgisi izi uzatır
+        assertThat(sourceFp(a, List.of(P_CODES))).isNotEqualTo(legacy);
+        Source codeChanged = new Source(7L, a.title(), a.occurredAt(), a.resolvedAt(), a.techErrorCount(), a.outageRelated(),
+                a.outageId(), a.affectedCustomers(), a.rcaSummary(), a.businessImpact(), a.resolutionSteps(), a.description(),
+                a.updatedAt(), a.detectedAt(), a.durationMinutes(), a.affectedTransactions(), a.severity(), a.status(),
+                a.category(), a.service(), a.channel(), a.affectedServices(), a.affectedApp(), a.affectedSystems(), "E-999",
+                a.functionCode(), a.channelCode(), a.problemTypes(), a.tags(), a.slaBreached(), a.errorBudgetBurnPct());
+        // Seçilmemiş bilginin alanı değişince iz aynı (boşuna "olay değişti" yok), seçilince farklı
+        assertThat(sourceFp(codeChanged, DEFAULT_PARTS)).isEqualTo(legacy);
+        assertThat(sourceFp(codeChanged, List.of(P_CODES))).isNotEqualTo(sourceFp(a, List.of(P_CODES)));
+        assertThat(sourceFp(codeChanged, List.of(P_SLA))).isEqualTo(sourceFp(a, List.of(P_SLA)));
     }
 
     @Test

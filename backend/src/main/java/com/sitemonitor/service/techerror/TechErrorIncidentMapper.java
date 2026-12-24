@@ -39,14 +39,35 @@ public final class TechErrorIncidentMapper {
     static final int MAX_TOPIC = TechErrorValues.MAX_TOPIC;
     private static final DateTimeFormatter DMY_HM = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
 
-    /** Eşlemenin girdisi (olay kaydının ilgili alanları). */
+    /**
+     * Eşlemenin girdisi (olay kaydının ilgili alanları). İlk 13 bileşen eşlemenin alan gruplarını besler; sonrakiler
+     * (2026-12-24) yalnız "Olay bilgileri" parçalarının satırlarını ({@link TechErrorIncidentLinks#FACT_PARTS}).
+     */
     public record Source(Long id, String title, String occurredAt, String resolvedAt, Long techErrorCount, Boolean outageRelated,
                          String outageId, Integer affectedCustomers, String rcaSummary, String businessImpact,
-                         String resolutionSteps, String description, String updatedAt) {
+                         String resolutionSteps, String description, String updatedAt,
+                         String detectedAt, Integer durationMinutes, Integer affectedTransactions, String severity, String status,
+                         String category, String service, String channel, String affectedServices, String affectedApp,
+                         String affectedSystems, String errorCode, String functionCode, String channelCode, String problemTypes,
+                         String tags, Boolean slaBreached, Double errorBudgetBurnPct) {
+
+        /** Eski 13 bileşenli kurucu (olay bilgileri alanları boş). */
+        public Source(Long id, String title, String occurredAt, String resolvedAt, Long techErrorCount, Boolean outageRelated,
+                      String outageId, Integer affectedCustomers, String rcaSummary, String businessImpact,
+                      String resolutionSteps, String description, String updatedAt) {
+            this(id, title, occurredAt, resolvedAt, techErrorCount, outageRelated, outageId, affectedCustomers, rcaSummary,
+                    businessImpact, resolutionSteps, description, updatedAt, null, null, null, null, null, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null);
+        }
+
         public static Source of(IncidentRecord e) {
             return new Source(e.getId(), e.getTitle(), e.getOccurredAt(), e.getResolvedAt(), e.getTechErrorCount(),
                     e.getOutageRelated(), e.getOutageId(), e.getAffectedCustomers(), e.getRcaSummary(), e.getBusinessImpact(),
-                    e.getResolutionSteps(), e.getDescription(), e.getUpdatedAt());
+                    e.getResolutionSteps(), e.getDescription(), e.getUpdatedAt(), e.getDetectedAt(), e.getDurationMinutes(),
+                    e.getAffectedTransactions(), e.getSeverity(), e.getStatus(), e.getCategory(), e.getService(),
+                    e.getChannel(), e.getAffectedServices(), e.getAffectedApp(), e.getAffectedSystems(), e.getErrorCode(),
+                    e.getFunctionCode(), e.getChannelCode(), e.getProblemTypes(), e.getTags(), e.getSlaBreached(),
+                    e.getErrorBudgetBurnPct());
         }
     }
 
@@ -206,12 +227,27 @@ public final class TechErrorIncidentMapper {
 
     record Desc(String text, boolean clipped) { }
 
-    /** Seçilen parçalar sırayla: kalın başlık satırı + dönüştürülmüş metin; 10 000'e satır sınırında kırpılır. */
+    /**
+     * Seçilen parçalar sırayla: önce seçili olay bilgileri tek bir "Olay bilgileri" bloğunda (her parça bir madde satırı,
+     * değeri olmayan parça satır yazmaz), sonra metin parçaları kalın başlık satırı + dönüştürülmüş metinle; 10 000'e satır
+     * sınırında kırpılır. Zaman çizelgesi satırı yazıldıysa "Başlangıç" satırı yazılmaz (oluş zamanı zaten oradadır).
+     */
     static Desc description(Source src, Collection<String> parts, boolean en, String startedLine) {
         Set<String> chosen = parts == null ? new HashSet<>(DEFAULT_PARTS) : new HashSet<>(parts);
         List<String> blocks = new ArrayList<>();
         boolean clipped = false;
-        for (String p : PARTS) {
+        List<String> facts = new ArrayList<>();
+        boolean timelineWritten = false;
+        for (String p : FACT_PARTS) {
+            if (!chosen.contains(p)) continue;
+            String line = factLine(p, src, en);
+            if (line == null) continue;
+            facts.add("- " + line);
+            if (P_TIMELINE.equals(p)) timelineWritten = true;
+        }
+        if (!facts.isEmpty()) blocks.add("**" + (en ? "Incident facts" : "Olay bilgileri") + "**\n" + String.join("\n", facts));
+        if (timelineWritten) startedLine = null;
+        for (String p : TEXT_PARTS) {
             if (!chosen.contains(p)) continue;
             String md = switch (p) {
                 case P_RCA -> src.rcaSummary();
@@ -257,6 +293,155 @@ public final class TechErrorIncidentMapper {
             case P_IMPACT -> en ? "Business impact" : "İş etkisi";
             case P_RESOLUTION -> en ? "Resolution" : "Çözüm";
             default -> en ? "Technical description" : "Teknik açıklama";
+        };
+    }
+
+    /** Olay bilgileri satırında tek bir metin değerinin üst sınırı (alan sütunları en çok 500). */
+    static final int MAX_FACT_VALUE = 300;
+
+    /**
+     * Bir olay bilgileri parçasının madde satırı (başında "- " yok) ya da değeri yoksa {@code null}. Etiketler olay formundaki
+     * adlarla aynı, şablon dilinde; sayılar şablon dilinin biçiminde; metin değerleri tek satır, kalın işaretleri etkisiz.
+     */
+    static String factLine(String part, Source src, boolean en) {
+        String lang = en ? "en" : "tr";
+        List<String> items = new ArrayList<>();
+        switch (part) {
+            case P_ERRORS -> {
+                Long n = src.techErrorCount();
+                if (n != null && n >= 0) items.add((en ? "Technical errors: " : "Teknik hata adedi: ") + "**" + TechErrorFormat.count(n, lang) + "**");
+            }
+            case P_CUSTOMERS -> {
+                Integer c = src.affectedCustomers(), tx = src.affectedTransactions();
+                if (c != null && c >= 0) items.add((en ? "Affected customers: " : "Etkilenen müşteri: ") + TechErrorFormat.count(c, lang));
+                if (tx != null && tx >= 0) items.add((en ? "Affected transactions: " : "Etkilenen işlem: ") + TechErrorFormat.count(tx, lang));
+            }
+            case P_TIMELINE -> {
+                ZonedDateTime occurred = parse(src.occurredAt()), detected = parse(src.detectedAt()), resolved = parse(src.resolvedAt());
+                if (occurred != null) items.add((en ? "Occurred: " : "Oluş: ") + DMY_HM.format(occurred.toLocalDateTime()));
+                if (detected != null) items.add((en ? "Detected: " : "Tespit: ") + DMY_HM.format(detected.toLocalDateTime()));
+                if (resolved != null) items.add((en ? "Resolved: " : "Çözülme: ") + DMY_HM.format(resolved.toLocalDateTime()));
+                else if (occurred != null) items.add(en ? "Resolved: not yet" : "Çözülme: henüz çözülmedi");
+                Integer minutes = src.durationMinutes();
+                if ((minutes == null || minutes < 0) && occurred != null && resolved != null && !resolved.isBefore(occurred)) {
+                    long m = Duration.between(occurred, resolved).toMinutes();
+                    minutes = m > Integer.MAX_VALUE ? null : (int) m;
+                }
+                if (minutes != null && minutes >= 0 && (occurred != null || resolved != null)) {
+                    items.add((en ? "Duration: " : "Süre: ") + durationText(minutes, en));
+                }
+            }
+            case P_OUTAGE -> {
+                if (Boolean.TRUE.equals(src.outageRelated())) {
+                    String id = value(src.outageId());
+                    items.add((en ? "Outage-related: Yes" : "Kesinti kaynaklı: Evet")
+                            + (id == null ? "" : (en ? " (Outage ID: " : " (Kesinti ID: ") + id + ")"));
+                } else if (Boolean.FALSE.equals(src.outageRelated())) {
+                    items.add(en ? "Outage-related: No" : "Kesinti kaynaklı: Hayır");
+                }
+            }
+            case P_CLASSIFICATION -> {
+                String sev = severityText(src.severity(), en), st = statusText(src.status(), en), cat = categoryText(src.category(), en);
+                if (sev != null) items.add((en ? "Severity: " : "Önem: ") + sev);
+                if (st != null) items.add((en ? "Status: " : "Durum: ") + st);
+                if (cat != null) items.add((en ? "Category: " : "Kategori: ") + cat);
+            }
+            case P_SERVICES -> {
+                add(items, en ? "Service / Domain" : "Servis / Domain", list(src.service()));
+                add(items, en ? "Channel" : "Kanal", list(src.channel()));
+                add(items, en ? "Affected services" : "Etkilenen servisler", list(src.affectedServices()));
+                add(items, en ? "Affected application" : "Etkilenen uygulama", list(src.affectedApp()));
+                add(items, en ? "Affected systems" : "Etkilenen sistemler", list(src.affectedSystems()));
+            }
+            case P_CODES -> {
+                add(items, en ? "Error code" : "Hata kodu", value(src.errorCode()));
+                add(items, en ? "Function code" : "Fonksiyon kodu", value(src.functionCode()));
+                add(items, en ? "Channel code" : "Kanal kodu", value(src.channelCode()));
+            }
+            case P_TYPES -> {
+                add(items, en ? "Problem types" : "Problem tipi", list(src.problemTypes()));
+                add(items, en ? "Tags" : "Etiketler", list(src.tags()));
+            }
+            case P_SLA -> {
+                // SLA sütunu varsayılanı false: "ihlal yok" kanıtlanamaz, yalnız ihlal yazılır (olay e-postasının kuralı)
+                if (Boolean.TRUE.equals(src.slaBreached())) items.add(en ? "SLA breached" : "SLA ihlal edildi");
+                Double b = src.errorBudgetBurnPct();
+                if (b != null && Double.isFinite(b) && b >= 0) {
+                    items.add((en ? "Error budget burn: " : "Hata bütçesi tüketimi: ") + TechErrorFormat.percent(b, en));
+                }
+            }
+            default -> { }
+        }
+        return items.isEmpty() ? null : String.join(" · ", items);
+    }
+
+    private static void add(List<String> items, String label, String value) {
+        if (value != null) items.add(label + ": " + value);
+    }
+
+    /** Tek satırlık metin değeri (kalın işaretleri etkisiz, ≤ {@link #MAX_FACT_VALUE}); boşsa {@code null}. */
+    static String value(String raw) {
+        if (raw == null) return null;
+        String v = TechErrorSummary.neutral(TechErrorTemplate.line(raw)).strip();
+        if (v.isEmpty()) return null;
+        return v.length() > MAX_FACT_VALUE ? clipWords(v, MAX_FACT_VALUE) : v;
+    }
+
+    /** Virgüllü liste değeri: öğeler kırpılır, boşlar ve tekrarlar atılır, ", " ile birleşir; boşsa {@code null}. */
+    static String list(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        int n = 0;
+        for (String part : raw.split(",", 101)) {
+            if (++n > 100) break;
+            String v = part.strip();
+            if (!v.isEmpty()) out.add(v);
+        }
+        return out.isEmpty() ? null : value(String.join(", ", out));
+    }
+
+    /** Süre metni: "1 gün 2 sa 15 dk" / "1 d 2 h 15 min" — sıfır parçalar yazılmaz, 0 → "0 dk". */
+    static String durationText(int minutes, boolean en) {
+        int d = minutes / (24 * 60), h = (minutes % (24 * 60)) / 60, m = minutes % 60;
+        List<String> p = new ArrayList<>();
+        if (d > 0) p.add(d + (en ? " d" : " gün"));
+        if (h > 0) p.add(h + (en ? " h" : " sa"));
+        if (m > 0 || p.isEmpty()) p.add(m + (en ? " min" : " dk"));
+        return String.join(" ", p);
+    }
+
+    static String severityText(String code, boolean en) {
+        if (code == null) return null;
+        return switch (code.strip().toUpperCase(Locale.ROOT)) {
+            case "CRITICAL" -> en ? "Critical" : "Kritik";
+            case "HIGH" -> en ? "High" : "Yüksek";
+            case "MEDIUM" -> en ? "Medium" : "Orta";
+            case "LOW" -> en ? "Low" : "Düşük";
+            default -> null;
+        };
+    }
+
+    static String statusText(String code, boolean en) {
+        if (code == null) return null;
+        return switch (code.strip().toUpperCase(Locale.ROOT)) {
+            case "OPEN" -> en ? "Open" : "Açık";
+            case "INVESTIGATING" -> en ? "Investigating" : "İnceleniyor";
+            case "MITIGATED" -> en ? "Mitigated" : "Hafifletildi";
+            case "RESOLVED" -> en ? "Resolved" : "Çözüldü";
+            default -> null;
+        };
+    }
+
+    static String categoryText(String code, boolean en) {
+        if (code == null) return null;
+        return switch (code.strip().toUpperCase(Locale.ROOT)) {
+            case "DATABASE" -> en ? "Database" : "Veritabanı";
+            case "NETWORK" -> en ? "Network" : "Ağ";
+            case "CERTIFICATE" -> en ? "Certificate" : "Sertifika";
+            case "APPLICATION" -> en ? "Application" : "Uygulama";
+            case "INFRASTRUCTURE" -> en ? "Infrastructure" : "Altyapı";
+            case "OTHER" -> en ? "Other" : "Diğer";
+            default -> null;
         };
     }
 

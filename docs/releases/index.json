@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-24T06:19:08Z",
+  "generatedAt": "2026-12-24T07:13:20Z",
   "repo": "inanmise/site-monitor",
-  "count": 932,
+  "count": 933,
   "releases": [
+    {
+      "version": "20.266.0",
+      "tag": "v20.266.0",
+      "releasedAt": "2026-12-24T07:13:12Z",
+      "commit": "38b168ed569fd963cebfa3f5e1a7be887a071d44",
+      "prevVersion": "20.265.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "feat",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "38b168ed",
+          "subject": "olay kaydından alırken teknik hata adedi ve diğer olay bilgileri açıklamaya seçilerek eklenir"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.265.0",
       "tag": "v20.265.0",
