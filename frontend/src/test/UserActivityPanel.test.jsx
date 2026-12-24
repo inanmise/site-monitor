@@ -97,6 +97,19 @@ describe('UserActivityPanel', () => {
     expect(th.getAttribute('aria-sort')).toMatch(/ascending|descending/)
   })
 
+  // İnceleme 2026-12-24: sunucu global yönetici + system_health.terminate/execute ister — matris izni kapalı global yönetici
+  // ne tabloda ne ayrıntı penceresinde "Sonlandır" görür (sayfa `canTerminate` verir).
+  it('global yönetici ama sonlandırma izni kapalı (canTerminate=false): tabloda ve ayrıntıda "Sonlandır" YOK', async () => {
+    renderPanel({ globalAdmin: true, canTerminate: false })
+    const table = screen.getByTestId('uact-sessions')
+    expect(within(table).queryByRole('button', { name: /^(Sonlandır|Terminate)$/ })).toBeNull()
+    const bobRow = [...table.querySelectorAll('tbody tr')].find((tr) => tr.textContent.includes('bob'))
+    fireEvent.click(within(bobRow).getByRole('button', { name: /Detay|Details/ }))
+    const dlg = await screen.findByRole('dialog')
+    await waitFor(() => expect(api.admin.getUserTimeline).toHaveBeenCalled())
+    expect(within(dlg).queryByRole('button', { name: /Sonlandır|Terminate/ })).toBeNull()
+  })
+
   it('kapsamlı müdür (isAdmin, globalAdmin değil): oturum tablosunda "Sonlandır" YOK (sunucu 403 verirdi)', () => {
     renderPanel()
     const table = screen.getByTestId('uact-sessions')

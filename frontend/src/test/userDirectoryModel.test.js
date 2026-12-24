@@ -153,6 +153,14 @@ describe('rowActions — yetki matrisi (2026-09-20 dizinindekiyle aynı)', () =>
     expect(rowActions(bob, ctx)).toMatchObject({ openAdmin: true, terminate: false, tourReset: true, unlock: false })
     expect(rowActions(dave, ctx)).toMatchObject({ unlock: false, tourReset: false, terminate: false, mail: false })
   })
+  // İnceleme 2026-12-24: sayfa matris iznini (system_health.terminate/execute) `canTerminate` ile verir — global yönetici olsa da
+  // izin kapalıysa sonlandırma yok; verilmezse (eski çağıran) eski kural: global yönetici.
+  it('canTerminate=false: global yönetici olsa da çevrimiçi satırda sonlandırma YOK; verilmezse global yönetici kuralı', () => {
+    const online = { ...bob, online: true }
+    expect(rowActions(online, { isAdmin: true, globalAdmin: true, canTerminate: false, username: 'admin' }).terminate).toBe(false)
+    expect(rowActions(online, { isAdmin: true, globalAdmin: true, canTerminate: true, username: 'admin' }).terminate).toBe(true)
+    expect(rowActions(online, { isAdmin: true, globalAdmin: true, username: 'admin' }).terminate).toBe(true)
+  })
   it('global admin kilit açar; kendi oturumunu sonlandıramaz (harf duyarsız)', () => {
     const ctx = { isAdmin: true, globalAdmin: true, username: 'ADMIN' }
     expect(rowActions(dave, ctx).unlock).toBe(true)

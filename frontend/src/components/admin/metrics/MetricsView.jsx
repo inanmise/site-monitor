@@ -171,7 +171,7 @@ export default function MetricsView({ onBack, initial }) {
 
       {(failed.overview || failed.series) && (
         <AlertBanner tone="danger" role="alert" className="mb-0" title={t('mx.loadError')}
-          actions={<Button type="button" variant="secondary" size="sm" onClick={() => load()}>{t('mx.retry')}</Button>}>
+          actions={<Button type="button" variant="secondary" size="sm" className="pointer-coarse:h-10" onClick={() => load()}>{t('mx.retry')}</Button>}>
           {[failed.overview && t('mx.part.overview'), failed.series && t('mx.part.series')].filter(Boolean).join(', ')}.
           {keptOld ? ` ${t('mx.keptOld')}` : ''}
         </AlertBanner>

@@ -86,11 +86,13 @@ export default function IntegrationsSection({
       )
       case 'push': return (
         <>
+          {/* Özet okunamadıysa sayılar "—" (inceleme 2026-12-24: bilinmiyor rozetinin altında 0 / 0 yazıyordu) */}
+          {d.unavailable && <div data-slot="push-unavailable"><AlertBanner tone="warning" className="mb-0">{t('health.statsUnavailable')}</AlertBanner></div>}
           <PeriodPicker t={t} value={pushPeriod} onChange={onPushPeriod} keys={['24h', '7d', '30d']} labelOf={(p) => t(`sml.range.${p}`)} />
           <KvList>
-            <dt>{t('health.smtpSent')}</dt><dd>{d.sent} / {d.attempted}</dd>
-            <dt>{t('health.statusFailed')}</dt><dd className={d.failed > 0 ? ERR_T : undefined}>{d.failed}</dd>
-            <dt>{t('pl.cardQueued')}</dt><dd className={d.queued > 0 ? WARN_T : undefined}>{d.queued}</dd>
+            <dt>{t('health.smtpSent')}</dt><dd data-slot="push-sent">{d.unavailable ? '—' : `${d.sent} / ${d.attempted}`}</dd>
+            <dt>{t('health.statusFailed')}</dt><dd className={d.failed > 0 ? ERR_T : undefined}>{d.failed ?? '—'}</dd>
+            <dt>{t('pl.cardQueued')}</dt><dd className={d.queued > 0 ? WARN_T : undefined}>{d.queued ?? '—'}</dd>
             <dt>{t('health.smtpRate')}</dt><dd className={LEVEL_T[it.level]}>{d.rate == null ? '—' : formatPercent(d.rate)}</dd>
           </KvList>
           <CardCta icon={Webhook} label={t('pl.cardHint')} badge={t(`sml.range.${pushPeriod}`)} onClick={onOpenPush} />

@@ -236,16 +236,17 @@ export default function WeeklyAvailLogsModal({ t, onClose }) {
                 onClick={() => setOpenId(r.id)}
                 onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setOpenId(r.id) } }}>
                 <TableCell className="px-3 py-2.5 font-mono text-xs whitespace-nowrap text-muted-foreground" title={formatDate(r.sent_at)}>{timeOf(r.sent_at)}</TableCell>
-                <TableCell className="px-3 py-2.5"><span className="block truncate font-medium" title={r.team || ''}>{r.team || '—'}</span></TableCell>
-                <TableCell className="px-3 py-2.5">
-                  <span className="block truncate text-xs" title={r.to || ''}>{to[0] || '—'}{to.length > 1 && <span className="text-muted-foreground"> {t('waLogs.more', to.length - 1)}</span>}</span>
-                  {r.cc && <span className="block truncate text-[11px] text-muted-foreground" title={r.cc}>CC: {r.cc}</span>}
+                {/* Adlar / adresler / konu sararak TAM görünür (inceleme 2026-12-24 — truncate yok; tablo table-fixed, genişlik taşmaz) */}
+                <TableCell className="px-3 py-2.5 whitespace-normal"><span className="block font-medium [overflow-wrap:anywhere]" data-slot="wa-team">{r.team || '—'}</span></TableCell>
+                <TableCell className="px-3 py-2.5 whitespace-normal">
+                  <span className="block text-xs [overflow-wrap:anywhere]" data-slot="wa-to">{to[0] || '—'}{to.length > 1 && <span className="text-muted-foreground"> {t('waLogs.more', to.length - 1)}</span>}</span>
+                  {r.cc && <span className="block text-[11px] text-muted-foreground [overflow-wrap:anywhere]" data-slot="wa-cc">CC: {r.cc}</span>}
                 </TableCell>
-                <TableCell className="hidden px-3 py-2.5 @4xl/wa:table-cell"><span className="block truncate text-xs text-muted-foreground" title={r.subject || ''}>{r.subject || '—'}</span></TableCell>
+                <TableCell className="hidden px-3 py-2.5 whitespace-normal @4xl/wa:table-cell"><span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="wa-subject">{r.subject || '—'}</span></TableCell>
                 <TableCell className="px-3 py-2.5"><WaTypeBadge row={r} t={t} /></TableCell>
-                <TableCell className="overflow-hidden px-3 py-2.5">
+                <TableCell className="px-3 py-2.5 whitespace-normal">
                   <WaStatusBadge row={r} t={t} short />
-                  {err && <span className="mt-1 block truncate text-[11px] text-destructive" title={err}>{err}</span>}
+                  {err && <span className="mt-1 block text-[11px] text-destructive [overflow-wrap:anywhere]" data-slot="wa-err">{err}</span>}
                 </TableCell>
                 <TableCell className="px-2 py-2.5 text-right"><ChevronRight aria-hidden="true" className="ml-auto size-4 text-muted-foreground" /></TableCell>
               </TableRow>
@@ -280,12 +281,12 @@ export default function WeeklyAvailLogsModal({ t, onClose }) {
                       <span className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">{r.team || '—'}</span>
                       <WaStatusBadge row={r} t={t} short />
                     </span>
-                    <span className="min-w-0 truncate text-xs text-muted-foreground">{to[0] || '—'}{to.length > 1 && ` ${t('waLogs.more', to.length - 1)}`}</span>
-                    {err && <span className="min-w-0 truncate text-[11px] text-destructive">{err}</span>}
-                    <span className="flex min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
+                    <span className="min-w-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="wa-to">{to[0] || '—'}{to.length > 1 && ` ${t('waLogs.more', to.length - 1)}`}</span>
+                    {err && <span className="min-w-0 text-[11px] text-destructive [overflow-wrap:anywhere]" data-slot="wa-err">{err}</span>}
+                    <span className="flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                       <span className="font-mono">{timeOf(r.sent_at)}</span>
                       <WaTypeBadge row={r} t={t} />
-                      {r.subject && <span className="min-w-0 truncate">{r.subject}</span>}
+                      {r.subject && <span className="min-w-0 [overflow-wrap:anywhere]" data-slot="wa-subject">{r.subject}</span>}
                     </span>
                   </Button>
                 </li>

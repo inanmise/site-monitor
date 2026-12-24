@@ -66,13 +66,13 @@ function RefreshChip({ t, lastChecked, paused, onTogglePause, onRefresh, refresh
       </Badge>
       <span className="flex shrink-0 items-center gap-1.5">
         <SimpleTooltip content={paused ? t('health.resume') : t('health.pause')}>
-          <Button type="button" variant="outline" size={compact ? 'icon-sm' : 'icon'} onClick={onTogglePause} aria-pressed={paused}
+          <Button type="button" variant="outline" size={compact ? 'icon-sm' : 'icon'} className="pointer-coarse:size-10" onClick={onTogglePause} aria-pressed={paused}
             aria-label={paused ? t('health.resume') : t('health.pause')}>
             {paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
           </Button>
         </SimpleTooltip>
         <SimpleTooltip content={t('health.refreshNow')}>
-          <Button type="button" variant="outline" size={compact ? 'icon-sm' : 'icon'} onClick={onRefresh} disabled={refreshing}
+          <Button type="button" variant="outline" size={compact ? 'icon-sm' : 'icon'} className="pointer-coarse:size-10" onClick={onRefresh} disabled={refreshing}
             aria-label={t('health.refreshNow')} aria-busy={refreshing || undefined}>
             <RefreshCw aria-hidden="true" className={cn(refreshing && 'animate-spin motion-reduce:animate-none')} />
           </Button>
@@ -122,7 +122,7 @@ export function HealthStatusBanner({ t, level, reasons, lastChecked, paused, onT
                   <li key={`${r.code}-${i}`} className="flex min-w-0 items-center justify-between gap-2 text-sm">
                     <span className="min-w-0 break-words">{reasonText(r, t)}</span>
                     {r.section && onGoSection && (
-                      <Button type="button" variant="ghost" size="sm" className="h-8 shrink-0 gap-1 px-2 text-xs" data-slot="reason-go"
+                      <Button type="button" variant="ghost" size="sm" className="h-8 shrink-0 gap-1 px-2 text-xs pointer-coarse:h-10" data-slot="reason-go"
                         onClick={() => onGoSection(r.section)} aria-label={t('health.sectionShow', sectionLabel(r.section))}>
                         <span className="hidden sm:inline">{sectionLabel(r.section)}</span><ChevronRight aria-hidden="true" />
                       </Button>
@@ -161,7 +161,9 @@ export function HealthKpiGrid({ t, kpis, onGoSection, sectionLabel }) {
   if (!kpis) return null
   const tone = (level) => KPI_TONE[level]
   const hb = kpis.uptime
-  const hbText = hb.hbMinutes >= 0 ? t('health.hbMinutes').replace('{n}', hb.hbMinutes) : t('health.hbAlarm')
+  // Bilinmeyen sinyal "alarm" yazmaz (inceleme 2026-12-24): okunamadı / alan yok → "Bilinmiyor"
+  const hbText = hb.hbMinutes >= 0 ? t('health.hbMinutes').replace('{n}', hb.hbMinutes)
+    : hb.hbLevel === 'down' ? t('health.hbAlarm') : t('health.hbUnknown')
   const sch = kpis.scheduler
   const ex = kpis.executor
   const db = kpis.db
@@ -193,7 +195,11 @@ export function HealthKpiGrid({ t, kpis, onGoSection, sectionLabel }) {
       value: kpis.memory ? formatPercent(kpis.memory.pct) : '—', sub: kpis.memory ? `${kpis.memory.usedMb} / ${kpis.memory.maxMb} MB` : '—',
       spark: kpis.memory?.series, color: '#10b981' },
     { key: 'integrations', section: 'integrations', icon: Plug, label: t('health.kpiIntegrations'), tone: tone(ints.level), scope: 'cluster',
-      value: `${ints.ok} / ${ints.total}`, sub: t('health.kpiIntegrationsSub', ints.ok, ints.total) },
+      // Okunamayan entegrasyon sayılmaz ama söylenir; hiçbiri okunamadıysa değer "—" (asla "0 / 0" yeşil değil)
+      value: ints.total > 0 ? `${ints.ok} / ${ints.total}` : '—',
+      sub: ints.unknown > 0
+        ? (ints.total > 0 ? `${t('health.kpiIntegrationsSub', ints.ok, ints.total)} · ${t('health.kpiIntegrationsUnknown', ints.unknown)}` : t('health.kpiIntegrationsUnknown', ints.unknown))
+        : t('health.kpiIntegrationsSub', ints.ok, ints.total) },
   ]
   const httpOther = pods.http && pods.health && pods.http !== pods.health
   return (
