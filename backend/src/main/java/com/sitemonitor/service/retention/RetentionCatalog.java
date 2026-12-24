@@ -878,7 +878,7 @@ public final class RetentionCatalog {
         orphan("tls-profiles-orphan", "tls_profiles",
                 "NOT EXISTS (SELECT 1 FROM certificate_inventory i WHERE i.domain = tls_profiles.domain)",
                 DataClass.OPERATIONAL,
-                "Alan adı başına TLS profili (kabul edilen protokol sürümleri, OCSP zımbalama, zayıf takım kabulü — günlük "
+                "Alan adı başına TLS profili (kabul edilen protokol sürümleri, OCSP stapling desteği, zayıf takım kabulü — günlük "
                 + "yoklama). Envanterden silinen alan adının satırı burada temizlenir; aksi hâlde alan adı kadar satır."),
         info("password-history", "password_history", Mode.EXTERNAL, DataClass.PERSONAL,
                 "UserService her şifre değişiminde kullanıcı başına son N kayda kırpar → kullanıcı başına sınırlı."),
