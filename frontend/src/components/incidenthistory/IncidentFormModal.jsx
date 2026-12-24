@@ -860,30 +860,30 @@ export default function IncidentFormModal({
     clearServerError('team_id')
   }
   const titleField = (
-    <TextInput label={t('inc.fTitle')} req full name="title" value={form.title} autoFocus={creating} error={err('title')}
+    <TextInput label={t('inc.fTitle')} help="inc.help.title" req full name="title" value={form.title} autoFocus={creating} error={err('title')}
       placeholder={t('inc.titlePlaceholder')} onChange={(v) => set('title', v)} />
   )
   const occurredField = (
     <div data-date-field="occurred_at" className="min-w-0">
-      <DateInput label={t('inc.fOccurredAt')} req name="occurred_at" value={form.occurred_at} error={err('occurred_at')} hint={t('sdt.hint')}
+      <DateInput label={t('inc.fOccurredAt')} help="inc.help.occurredAt" req name="occurred_at" value={form.occurred_at} error={err('occurred_at')} hint={t('sdt.hint')}
         onProblem={dateProblem('occurred_at')} onChange={(v) => set('occurred_at', v)} />
     </div>
   )
   const teamField = (
-    <SelectInput label={t('inc.fTeam')} req name="team_id" value={form.team_id != null ? String(form.team_id) : ''} options={teamOptions}
+    <SelectInput label={t('inc.fTeam')} help="inc.help.team" req name="team_id" value={form.team_id != null ? String(form.team_id) : ''} options={teamOptions}
       error={err('team_id')} onChange={setTeam} />
   )
   const severityField = (
-    <SelectInput label={t('inc.fSeverity')} name="severity" value={form.severity} error={err('severity')}
+    <SelectInput label={t('inc.fSeverity')} help="inc.help.severity" name="severity" value={form.severity} error={err('severity')}
       onChange={(v) => set('severity', v)} options={opts(SEVERITIES, 'inc.sev')} />
   )
   const statusField = (
-    <SelectInput label={t('inc.fStatus')} name="status" value={form.status} error={err('status')}
+    <SelectInput label={t('inc.fStatus')} help="inc.help.status" name="status" value={form.status} error={err('status')}
       onChange={(v) => set('status', v)} options={opts(STATUSES, 'inc.st')} />
   )
   const mailBox = (
     <div className="rounded-lg border bg-card p-3 sm:p-4">
-      <CheckInput label={t('inc.sendMail')} hint={t('inc.sendMailHint')} checked={!!form.send_notification}
+      <CheckInput label={t('inc.sendMail')} help="inc.help.sendMail" hint={t('inc.sendMailHint')} checked={!!form.send_notification}
         onChange={(v) => set('send_notification', v)} />
       <p className="m-0 flex items-start gap-2 text-xs text-muted-foreground">
         <Info aria-hidden="true" className="mt-px size-3.5 shrink-0" />
@@ -1007,9 +1007,9 @@ export default function IncidentFormModal({
               {teamField}
               {severityField}
               {statusField}
-              <SelectInput label={t('inc.fCategory')} name="category" value={form.category} error={err('category')}
+              <SelectInput label={t('inc.fCategory')} help="inc.help.category" name="category" value={form.category} error={err('category')}
                 onChange={(v) => set('category', v)} options={opts(CATEGORIES, 'inc.cat')} />
-              <CreatableMultiSelect label={t('inc.fProblemType')} name="problem_types" value={form.problem_types} options={PROBLEM_TYPES}
+              <CreatableMultiSelect label={t('inc.fProblemType')} help="inc.help.problemTypes" name="problem_types" value={form.problem_types} options={PROBLEM_TYPES}
                 error={err('problem_types')} onChange={(v) => set('problem_types', v)} placeholder={t('inc.selectProblemType')} />
             </div>
             {nudgesBlock}
@@ -1017,17 +1017,17 @@ export default function IncidentFormModal({
               <FieldLegend className="mb-2 text-sm font-semibold">{t('inc.timelineLegend')}</FieldLegend>
               <div className={GRID}>
                 <div data-date-field="detected_at" className="min-w-0">
-                  <DateInput label={t('inc.fDetectedAt')} name="detected_at" value={form.detected_at} min={form.occurred_at || undefined}
+                  <DateInput label={t('inc.fDetectedAt')} help="inc.help.detectedAt" name="detected_at" value={form.detected_at} min={form.occurred_at || undefined}
                     minLabel={t('inc.fOccurredAt')} error={err('detected_at')} onProblem={dateProblem('detected_at')}
                     anchor={form.occurred_at || undefined} anchorLabel={t('inc.fOccurredAt')} onChange={(v) => set('detected_at', v)} />
                 </div>
                 <div data-date-field="resolved_at" className="min-w-0">
-                  <DateInput label={t('inc.fResolvedAt')} name="resolved_at" value={form.resolved_at} min={form.detected_at || form.occurred_at || undefined}
+                  <DateInput label={t('inc.fResolvedAt')} help="inc.help.resolvedAt" name="resolved_at" value={form.resolved_at} min={form.detected_at || form.occurred_at || undefined}
                     minLabel={form.detected_at ? t('inc.fDetectedAt') : t('inc.fOccurredAt')} onProblem={dateProblem('resolved_at')}
                     anchor={form.occurred_at || undefined} anchorLabel={t('inc.fOccurredAt')}
                     error={err('resolved_at')} onChange={(v) => set('resolved_at', v)} />
                 </div>
-                <TextInput label={t('inc.fDuration')} type="number" name="duration_minutes" value={form.duration_minutes} disabled={autoDuration}
+                <TextInput label={t('inc.fDuration')} help="inc.help.duration" type="number" name="duration_minutes" value={form.duration_minutes} disabled={autoDuration}
                   hint={autoDuration ? t('inc.durationAuto') : t('inc.durationManual')} error={err('duration_minutes')}
                   onChange={(v) => set('duration_minutes', v)} />
               </div>
@@ -1038,43 +1038,43 @@ export default function IncidentFormModal({
             {focusServerError('impact')}
             {sectionHead('impact')}
             <div className={GRID}>
-              <CreatableMultiSelect label={t('inc.fChannel')} name="channel" value={form.channel} options={options.channel || []}
+              <CreatableMultiSelect label={t('inc.fChannel')} help="inc.help.channel" name="channel" value={form.channel} options={options.channel || []}
                 error={err('channel')} onChange={(v) => set('channel', v)} placeholder={t('inc.selectChannel')}
                 onCreate={(v) => onAddOption('CHANNEL', v)} onDelete={(v) => onDeleteOption('CHANNEL', v)} />
-              <CreatableMultiSelect label={t('inc.fService')} name="service" value={form.service} options={options.domain || []}
+              <CreatableMultiSelect label={t('inc.fService')} help="inc.help.service" name="service" value={form.service} options={options.domain || []}
                 error={err('service')} onChange={(v) => set('service', v)} placeholder={t('inc.selectService')}
                 onCreate={(v) => onAddOption('DOMAIN', v)} onDelete={(v) => onDeleteOption('DOMAIN', v)} />
-              <TextInput label={t('inc.fAffected')} name="affected_services" value={form.affected_services} error={err('affected_services')}
+              <TextInput label={t('inc.fAffected')} help="inc.help.affectedServices" name="affected_services" value={form.affected_services} error={err('affected_services')}
                 onChange={(v) => set('affected_services', v)} />
-              <TextInput label={t('inc.fAffectedApp')} name="affected_app" value={form.affected_app} error={err('affected_app')}
+              <TextInput label={t('inc.fAffectedApp')} help="inc.help.affectedApp" name="affected_app" value={form.affected_app} error={err('affected_app')}
                 onChange={(v) => set('affected_app', v)} />
-              <TextInput label={t('inc.fAffectedSystems')} name="affected_systems" value={form.affected_systems} error={err('affected_systems')}
+              <TextInput label={t('inc.fAffectedSystems')} help="inc.help.affectedSystems" name="affected_systems" value={form.affected_systems} error={err('affected_systems')}
                 onChange={(v) => set('affected_systems', v)} />
-              <TextInput label={t('inc.fAffectedCustomers')} type="number" name="affected_customers" value={form.affected_customers} error={err('affected_customers')}
+              <TextInput label={t('inc.fAffectedCustomers')} help="inc.help.affectedCustomers" type="number" name="affected_customers" value={form.affected_customers} error={err('affected_customers')}
                 onChange={(v) => set('affected_customers', v)} />
-              <TextInput label={t('inc.fAffectedTransactions')} type="number" name="affected_transactions" value={form.affected_transactions} error={err('affected_transactions')}
+              <TextInput label={t('inc.fAffectedTransactions')} help="inc.help.affectedTransactions" type="number" name="affected_transactions" value={form.affected_transactions} error={err('affected_transactions')}
                 onChange={(v) => set('affected_transactions', v)} />
               {/* Teknik hata adedi (2026-11-20): metin kutusu + sayısal tuş takımı — yazılan metin olduğu gibi tutulur ki
                   "1.250" / "12,5" sessizce boşa dönmesin, alanın altında nedeni yazsın. Boş = bilinmiyor. */}
-              <TextInput label={t('inc.fTechFaultCount')} name="tech_error_count" inputMode="numeric" autoComplete="off"
+              <TextInput label={t('inc.fTechFaultCount')} help="inc.help.techErrCount" name="tech_error_count" inputMode="numeric" autoComplete="off"
                 value={form.tech_error_count} error={err('tech_error_count')} hint={t('inc.techFaultCountHint')}
                 onChange={(v) => set('tech_error_count', v)} />
-              <TextInput label={t('inc.fErrorBudget')} type="number" name="error_budget_burn_pct" value={form.error_budget_burn_pct} error={err('error_budget_burn_pct')}
+              <TextInput label={t('inc.fErrorBudget')} help="inc.help.budgetBurn" type="number" name="error_budget_burn_pct" value={form.error_budget_burn_pct} error={err('error_budget_burn_pct')}
                 onChange={(v) => set('error_budget_burn_pct', v)} />
               <div className="flex items-end">
-                <CheckInput label={t('inc.fSla')} hint={t('inc.slaHint')} name="sla_breached" error={err('sla_breached')}
+                <CheckInput label={t('inc.fSla')} help="inc.help.sla" hint={t('inc.slaHint')} name="sla_breached" error={err('sla_breached')}
                   checked={form.sla_breached} onChange={(v) => set('sla_breached', v)} />
               </div>
               {/* Kesinti kaynaklı mı? — üç durumlu (Evet / Hayır / seçilmemiş = bilinmiyor). Kesinti ID yalnız Evet'te. */}
-              <YesNoInput label={t('inc.fOutageRelated')} name="outage_related" value={form.outage_related}
+              <YesNoInput label={t('inc.fOutageRelated')} help="inc.help.outageRelated" name="outage_related" value={form.outage_related}
                 hint={t('inc.outageRelatedHint')} error={err('outage_related')}
                 yesLabel={t('inc.outageYes')} noLabel={t('inc.outageNo')} onChange={setOutageRelated} />
               {form.outage_related === true && (
-                <TextInput label={t('inc.fOutageId')} name="outage_id" autoComplete="off" value={form.outage_id}
+                <TextInput label={t('inc.fOutageId')} help="inc.help.outageId" name="outage_id" autoComplete="off" value={form.outage_id}
                   error={err('outage_id')} hint={t('inc.outageIdHint')} placeholder={t('inc.outageIdPlaceholder')}
                   onChange={(v) => set('outage_id', v)} />
               )}
-              <MdArea label={t('inc.fBusinessImpact')} hint={t('inc.businessImpactHint')} {...mdProps('business_impact')} />
+              <MdArea label={t('inc.fBusinessImpact')} help="inc.help.businessImpact" hint={t('inc.businessImpactHint')} {...mdProps('business_impact')} />
             </div>
           </TabsContent>
 
@@ -1082,15 +1082,15 @@ export default function IncidentFormModal({
             {focusServerError('codes')}
             {sectionHead('codes')}
             <div className={GRID}>
-              <CreatableSelect label={t('inc.fErrorCode')} name="error_code" error={err('error_code')} value={form.error_code} options={options.errorCode || []}
+              <CreatableSelect label={t('inc.fErrorCode')} help="inc.help.faultCode" name="error_code" error={err('error_code')} value={form.error_code} options={options.errorCode || []}
                 onChange={(v) => set('error_code', v)} onCreate={(v) => onAddOption('ERROR_CODE', v)} onDelete={(v) => onDeleteOption('ERROR_CODE', v)} />
-              <CreatableSelect label={t('inc.fFunctionCode')} name="function_code" error={err('function_code')} value={form.function_code} options={options.functionCode || []}
+              <CreatableSelect label={t('inc.fFunctionCode')} help="inc.help.functionCode" name="function_code" error={err('function_code')} value={form.function_code} options={options.functionCode || []}
                 onChange={(v) => set('function_code', v)} onCreate={(v) => onAddOption('FUNCTION_CODE', v)} onDelete={(v) => onDeleteOption('FUNCTION_CODE', v)} />
-              <CreatableSelect label={t('inc.fChannelCode')} name="channel_code" error={err('channel_code')} value={form.channel_code} options={options.channelCode || []}
+              <CreatableSelect label={t('inc.fChannelCode')} help="inc.help.channelCode" name="channel_code" error={err('channel_code')} value={form.channel_code} options={options.channelCode || []}
                 onChange={(v) => set('channel_code', v)} onCreate={(v) => onAddOption('CHANNEL_CODE', v)} onDelete={(v) => onDeleteOption('CHANNEL_CODE', v)} />
-              <TagField label={t('inc.fTags')} name="tags" error={err('tags')} value={form.tags} onChange={(v) => set('tags', v)} />
+              <TagField label={t('inc.fTags')} help="inc.help.tags" name="tags" error={err('tags')} value={form.tags} onChange={(v) => set('tags', v)} />
               {/* Runbook bağlantısı ("Hızlı Giriş", 2026-11-20): yalnız http(s); ayrıntıda yeni sekmede açılan bağlantı olur */}
-              <TextInput label={t('inc.fRunbookUrl')} full type="url" inputMode="url" autoComplete="off" name="runbook_url"
+              <TextInput label={t('inc.fRunbookUrl')} help="inc.help.runbookUrl" full type="url" inputMode="url" autoComplete="off" name="runbook_url"
                 value={form.runbook_url} error={err('runbook_url')} hint={t('inc.runbookUrlHint')} placeholder={t('inc.runbookUrlPlaceholder')}
                 onChange={(v) => set('runbook_url', v)} />
             </div>
@@ -1100,9 +1100,9 @@ export default function IncidentFormModal({
             {focusServerError('rca')}
             {sectionHead('rca')}
             <div className="grid grid-cols-1">
-              <MdArea label={t('inc.fRca')} hint={t('inc.rcaHint')} {...mdProps('rca_summary')} />
-              <MdArea label={t('inc.fDescription')} {...mdProps('description')} />
-              <MdArea label={t('inc.fResolution')} {...mdProps('resolution_steps')} />
+              <MdArea label={t('inc.fRca')} help="inc.help.rca" hint={t('inc.rcaHint')} {...mdProps('rca_summary')} />
+              <MdArea label={t('inc.fDescription')} help="inc.help.description" {...mdProps('description')} />
+              <MdArea label={t('inc.fResolution')} help="inc.help.resolution" {...mdProps('resolution_steps')} />
             </div>
           </TabsContent>
 

@@ -3,6 +3,7 @@ import { X, RefreshCw } from 'lucide-react'
 import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
 import Field, { FieldError } from '../ui/Field.jsx'
+import HelpTip from '../ui/HelpTip.jsx'
 import SmartDateTimeField from '../ui/SmartDateTimeField.jsx'
 import SearchableSelect from '../ui/SearchableSelect.jsx'
 import MarkdownEditor from '../ui/MarkdownEditor.jsx'
@@ -33,10 +34,10 @@ export const FULL = 'col-span-full'
  * tür varsayılanının yerine geçer (ör. metin kutusunda sayısal tuş takımı). İkisi de verilmezse çıktı eskisiyle aynıdır.
  */
 export function TextInput({
-  label, value, onChange, disabled, type = 'text', req, full, error, hint, autoFocus, placeholder, name, inputMode, autoComplete,
+  label, value, onChange, disabled, type = 'text', req, full, error, hint, autoFocus, placeholder, name, inputMode, autoComplete, help,
 }) {
   return (
-    <Field label={label} required={req} className={full ? FULL : undefined} error={error} hint={hint} name={name}>
+    <Field label={label} required={req} className={full ? FULL : undefined} error={error} hint={hint} name={name} help={help}>
       {({ id, describedBy, invalid }) => (
         <Input id={id} type={type} value={value ?? ''} disabled={disabled} autoFocus={autoFocus} placeholder={placeholder}
           aria-describedby={describedBy} aria-invalid={invalid} aria-required={req || undefined}
@@ -55,10 +56,10 @@ const YES_NO_ITEM = 'px-4 max-sm:min-h-10 pointer-coarse:min-h-10'
  * basmak seçimi KALDIRIR (null) — bilinmeyen "Hayır" değildir, ayrı bir durumdur. Grup adını alan etiketinden alır
  * (`aria-labelledby`), ipucu ve hata `aria-describedby` ile bağlıdır; telefonda ve dokunmatikte hedef ≥ 40 px.
  */
-export function YesNoInput({ label, value, onChange, disabled, hint, error, name, yesLabel, noLabel, full }) {
+export function YesNoInput({ label, value, onChange, disabled, hint, error, name, yesLabel, noLabel, full, help }) {
   const answer = value === true ? 'yes' : value === false ? 'no' : ''
   return (
-    <Field label={label} className={full ? FULL : undefined} hint={hint} error={error} name={name}>
+    <Field label={label} className={full ? FULL : undefined} hint={hint} error={error} name={name} help={help}>
       {({ labelId, describedBy }) => (
         <ToggleGroup type="single" variant="outline" disabled={disabled} value={answer} data-answer={answer || 'unknown'}
           aria-labelledby={labelId} aria-describedby={describedBy} className="w-fit max-w-full"
@@ -76,9 +77,9 @@ export function YesNoInput({ label, value, onChange, disabled, hint, error, name
  * ("16.11 14:30", "dün 09:00", "şimdi"), hızlı seçim çipleri, ay / yıl açılır takvim + saat / dakika listeleri. `anchor`
  * (tespit / çözüm zamanı için oluş zamanı) verilirse çipler "+N dk" olur ve altında "<anchorLabel> zamanından N sonra" yazar.
  */
-export function DateInput({ label, value, onChange, disabled, req, min, minLabel, error, hint, anchor, anchorLabel, onProblem, name }) {
+export function DateInput({ label, value, onChange, disabled, req, min, minLabel, error, hint, anchor, anchorLabel, onProblem, name, help }) {
   return (
-    <Field label={label} required={req} error={error} hint={hint} name={name}>
+    <Field label={label} required={req} error={error} hint={hint} name={name} help={help}>
       {({ id, describedBy, invalid }) => (
         <SmartDateTimeField id={id} value={value} onChange={onChange} disabled={disabled} clearable={!req} min={min}
           minLabel={minLabel} label={label} anchor={anchor} anchorLabel={anchorLabel} invalid={invalid}
@@ -88,9 +89,9 @@ export function DateInput({ label, value, onChange, disabled, req, min, minLabel
   )
 }
 
-export function SelectInput({ label, value, onChange, disabled, options, req, error, hint, name }) {
+export function SelectInput({ label, value, onChange, disabled, options, req, error, hint, name, help }) {
   return (
-    <Field label={label} required={req} error={error} hint={hint} name={name}>
+    <Field label={label} required={req} error={error} hint={hint} name={name} help={help}>
       {({ id, describedBy, invalid }) => (
         // NativeSelect sarmalayıcısı `w-fit` — alanı doldursun diye doğrudan çocuğa w-full
         <div className="*:w-full">
@@ -108,10 +109,10 @@ export function SelectInput({ label, value, onChange, disabled, options, req, er
  * Yönetilen seçim (hata/fonksiyon/kanal kodu) — sabit liste + yeni değer ekleme / silme (creatable). `error` / `name`
  * (2026-11-20): sunucunun alan hatası alanın altında, tetikleyici `aria-invalid` + `aria-describedby` ile bağlı.
  */
-export function CreatableSelect({ label, value, onChange, options, disabled, onCreate, onDelete, hint, error, name }) {
+export function CreatableSelect({ label, value, onChange, options, disabled, onCreate, onDelete, hint, error, name, help }) {
   const opts = [{ value: '', label: '—' }, ...options.map((o) => ({ value: o, label: o }))]
   return (
-    <Field label={label} hint={hint} error={error} name={name}>
+    <Field label={label} hint={hint} error={error} name={name} help={help}>
       {({ id, describedBy, invalid }) => (
         <SearchableSelect id={id} value={value ?? ''} onChange={onChange} disabled={disabled}
           options={opts} creatable={!disabled} onCreate={onCreate} ariaDescribedBy={describedBy} ariaInvalid={invalid}
@@ -152,7 +153,7 @@ const randomHue = () => Math.floor(Math.random() * 360)
  * Çoklu seçim + creatable — değer CSV ('a, b, c'). Seçilenler kaldırılabilir çip; "ekle" tekil SearchableSelect
  * (seçilenler hariç), seçimden sonra boş kalır.
  */
-export function CreatableMultiSelect({ label, value, onChange, options, disabled, onCreate, onDelete, placeholder, full, hint, error, name }) {
+export function CreatableMultiSelect({ label, value, onChange, options, disabled, onCreate, onDelete, placeholder, full, hint, error, name, help }) {
   const t = useT()
   const selected = csvList(value)
   const add = (v) => {
@@ -166,7 +167,7 @@ export function CreatableMultiSelect({ label, value, onChange, options, disabled
       .map((o) => ({ value: o, label: o })),
   ]
   return (
-    <Field label={label} className={full ? FULL : undefined} hint={hint} error={error} name={name}>
+    <Field label={label} className={full ? FULL : undefined} hint={hint} error={error} name={name} help={help}>
       {({ id, describedBy, invalid }) => (
         <div className="flex min-w-0 flex-col gap-1.5">
           {!disabled && (
@@ -192,7 +193,7 @@ export function CreatableMultiSelect({ label, value, onChange, options, disabled
  * Etiket girişi — yazıp Enter (ya da virgül) → RASTGELE renkli çip. Renk eklenince atanır ve oturumda sabit kalır
  * (CSV'ye yazılmaz, her render'da titremez). Odak kaybında yazılan etiket de eklenir.
  */
-export function TagField({ label, value, onChange, disabled, hint, error, name }) {
+export function TagField({ label, value, onChange, disabled, hint, error, name, help }) {
   const t = useT()
   const [text, setText] = useState('')
   const [hues, setHues] = useState({})
@@ -215,7 +216,7 @@ export function TagField({ label, value, onChange, disabled, hint, error, name }
   }
   const remove = (tag) => onChange(tags.filter((x) => x !== tag).join(', '))
   return (
-    <Field label={label} className={FULL} hint={hint ?? (!disabled ? t('inc.tagsHint') : undefined)} error={error} name={name}>
+    <Field label={label} className={FULL} hint={hint ?? (!disabled ? t('inc.tagsHint') : undefined)} error={error} name={name} help={help}>
       {({ id, describedBy, invalid }) => (
         <div className="flex min-w-0 flex-col gap-1.5">
           {!disabled && (
@@ -284,7 +285,7 @@ export async function prepareIncidentImage(file, t) {
  *   - `failed`  — metin okunamadı: alan kilitli (yanlışlıkla boş metin yazılmasın), "yeniden dene" (`onRetry`).
  */
 export function MdArea({
-  label, hint, value, onChange, onUpdate, incidentId, makeUniqueCaption, height = 220, error, name, state = 'ready', onRetry,
+  label, hint, value, onChange, onUpdate, incidentId, makeUniqueCaption, height = 220, error, name, state = 'ready', onRetry, help,
 }) {
   const t = useT()
   const labelId = useId()
@@ -305,7 +306,13 @@ export function MdArea({
     <div role="group" aria-labelledby={labelId} aria-describedby={describedBy} data-slot="ih-md-field"
       data-field={name || undefined} data-invalid={error ? true : undefined} data-state={state}
       className={cn(FULL, 'mb-3.5 flex min-w-0 flex-col gap-1.5')}>
-      <span id={labelId} className="text-sm font-semibold">{label}</span>
+      {help ? (
+        <div data-slot="field-label-row" className="flex min-w-0 flex-wrap items-center gap-x-1">
+          <span id={labelId} className="text-sm font-semibold">{label}</span>
+          <HelpTip helpKey={help} label={typeof label === 'string' ? label : undefined} className="ml-0"
+            ariaLabel={typeof label === 'string' ? t('field.helpAria', label) : undefined} />
+        </div>
+      ) : <span id={labelId} className="text-sm font-semibold">{label}</span>}
       {hint && <span id={hintId} className="-mt-1 text-xs text-muted-foreground">{hint}</span>}
       {state === 'loading' && (
         <div data-slot="ih-md-loading" role="status" className="flex min-w-0 flex-col gap-2 rounded-md border border-dashed px-3 py-3"
@@ -335,7 +342,8 @@ export function MdArea({
   )
 }
 
-export function CheckInput({ label, hint, checked, onChange, disabled, error, name }) {
+export function CheckInput({ label, hint, checked, onChange, disabled, error, name, help }) {
+  const t = useT()
   const id = useId()
   const hintId = useId()
   const errorId = useId()
@@ -348,7 +356,13 @@ export function CheckInput({ label, hint, checked, onChange, disabled, error, na
           aria-invalid={error ? true : undefined} onCheckedChange={(v) => onChange(v === true)} />
       </Label>
       <div className="flex min-w-0 flex-col gap-0.5">
-        <Label htmlFor={id} className="cursor-pointer leading-snug font-medium">{label}</Label>
+        {help ? (
+          <div data-slot="field-label-row" className="flex min-w-0 flex-wrap items-center gap-x-1">
+            <Label htmlFor={id} className="cursor-pointer leading-snug font-medium">{label}</Label>
+            <HelpTip helpKey={help} label={typeof label === 'string' ? label : undefined} className="ml-0"
+              ariaLabel={typeof label === 'string' ? t('field.helpAria', label) : undefined} />
+          </div>
+        ) : <Label htmlFor={id} className="cursor-pointer leading-snug font-medium">{label}</Label>}
         {hint && <span id={hintId} className="text-xs text-muted-foreground">{hint}</span>}
         {error && <FieldError id={errorId}>{error}</FieldError>}
       </div>

@@ -345,6 +345,16 @@ async function settle(page) {
  * sürerken tetikleyiciye basmak Radix'te "dışarı tıklama" sayılır ve menü açılmaz (CI Linux'ta görüldü, 2026-11-26): eski menü
  * tümüyle kapanana ve düğme etkinleşene dek beklenir, menü açılmadıysa yeniden basılır (≤ 30 sn).
  */
+/**
+ * "Ayrıntılı döküm ve trend" bölümünü açar. 2026-12-24'ten beri bölüm VARSAYILAN AÇIK gelir (seçim tarayıcıda
+ * hatırlanır); başlığa körlemesine tıklamak onu KAPATIRDI — yalnız kapalıysa tıklanır.
+ */
+async function openAnalysis(page) {
+  const toggle = page.locator('[data-slot="stats-toggle"]')
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+}
+
 async function openExportMenu(page, fmt) {
   const trigger = page.locator('[data-action="export"]')
   const item = page.locator(`[data-slot="dropdown-menu-content"][data-state="open"] [data-slot="ih-export-${fmt}"]`)
@@ -435,9 +445,14 @@ for (const vp of VIEWPORTS) {
       await mock(page)
       await page.goto('/?tab=incident-history')
       await expect(page.getByText(FULL.title).first()).toBeVisible()
-      // süzgeçsiz eğilim: yalnız tarih parametreleri (bugünkü istek)
+      // bölüm varsayılan açık (2026-12-24) → açılışta özet + günlük grafik istekleri gider
+      await expect(page.locator('[data-slot="stats-toggle"]')).toHaveAttribute('aria-expanded', 'true')
+      await expect.poll(() => trendQueries.some((q) => q.view === 'daily')).toBe(true)
+      // süzgeçsiz eğilim: yalnız tarih parametreleri (+ günlük grafikte view=daily)
       expect(trendQueries.length).toBeGreaterThan(0)
-      for (const q of trendQueries) expect(Object.keys(q).every((k) => k === 'since' || k === 'until')).toBe(true)
+      for (const q of trendQueries) {
+        expect(Object.keys(q).every((k) => k === 'since' || k === 'until' || (k === 'view' && q.view === 'daily'))).toBe(true)
+      }
 
       // 1) arama: çözüm adımlarındaki sözcük ve kayıt numarası
       await search(page, 'havuz')
@@ -492,7 +507,7 @@ for (const vp of VIEWPORTS) {
       await checkLayout(page, note, 'süzgece göre notu', { targets: false })
 
       // ayrıntılı döküm
-      await page.locator('[data-slot="stats-toggle"]').click()
+      await openAnalysis(page)
       const bd = page.locator('[data-slot="ih-breakdown"]')
       await expect(bd).toBeVisible()
       await expect(bd.locator('[data-slot="ih-metric-mttd"] [data-slot="ih-metric-value"]')).not.toHaveText('—')
@@ -635,7 +650,7 @@ for (const vp of VIEWPORTS) {
       await checkLayout(page, band, 'eski sunucu bandı', { targets: false })
       await (await openExportMenu(page, 'csv')).click()
       await expect(page.getByText('Bu sunucu sürümü olay geçmişi dışa aktarımını henüz bilmiyor; dağıtım bitince yeniden deneyin.').first()).toBeVisible()
-      await page.locator('[data-slot="stats-toggle"]').click()
+      await openAnalysis(page)
       const bd = page.locator('[data-slot="ih-breakdown"]')
       await expect(bd).toBeVisible()
       await expect(bd.locator('[data-slot="ih-metric-mttd"] [data-slot="ih-metric-value"]')).toHaveText('—')
@@ -759,7 +774,7 @@ for (const vp of VIEWPORTS) {
       await expect(total).toHaveText('3 kayıt')
 
       // #5 / #6 döküm satırı → liste sayısı satırın sayısına eşit
-      await page.locator('[data-slot="stats-toggle"]').click()
+      await openAnalysis(page)
       const bd = page.locator('[data-slot="ih-breakdown"]')
       await expect(bd).toBeVisible()
       const bdTotal = bd.locator('[data-slot="ih-metric-total"] [data-slot="ih-metric-value"]')
@@ -1049,7 +1064,7 @@ for (const vp of VIEWPORTS) {
 
       // #7 süzgeçli günlük grafik: view=daily + süzgeç + tarih penceresi; döküm kayıt sınırı notu
       await applyTag(page, 'prod')
-      await page.locator('[data-slot="stats-toggle"]').click()
+      await openAnalysis(page)
       await expect.poll(() => trendQueries.some((q) => q.view === 'daily' && q.tag === 'prod' && !!q.since && !!q.until)).toBe(true)
       // özet / döküm isteği hiçbir zaman yalın günlük kipte değil (view yalnız günlük grafikte)
       expect(trendQueries.filter((q) => !q.view).length).toBeGreaterThan(0)

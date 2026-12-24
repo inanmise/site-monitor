@@ -87,6 +87,8 @@ const TRENDS = { summary: { total: 2, open: 1, critical: 1, sla_breached: 1, mtt
   by_severity: { CRITICAL: 1, MEDIUM: 1 }, by_status: { OPEN: 1, RESOLVED: 1 }, daily: [] }
 
 beforeEach(() => {
+  // "Ayrıntılı döküm ve trend" artık varsayılan AÇIK (2026-12-24); bu dosyanın testleri kapalı başlayıp şeridi açar
+  localStorage.setItem('sm.ih.analysisOpen', '0')
   vi.clearAllMocks()
   download.ok = true
   download.calls = []

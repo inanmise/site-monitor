@@ -83,6 +83,8 @@ const optionTypes = () => api.incidents.options.mock.calls.map((c) => c[0])
 const dailyCalls = () => api.incidents.trends.mock.calls.filter(([since, until]) => since && until)
 
 beforeEach(() => {
+  // "Ayrıntılı döküm ve trend" artık varsayılan AÇIK (2026-12-24); bu dosyanın testleri kapalı başlayıp şeridi açar
+  localStorage.setItem('sm.ih.analysisOpen', '0')
   vi.clearAllMocks()
   localStorage.setItem('site-monitor-lang', 'tr')
   window.history.replaceState({}, '', '/?tab=incident-history')

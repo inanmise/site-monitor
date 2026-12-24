@@ -205,6 +205,19 @@ export function localDayToUtcIso(dateStr, endOfDay) {
 }
 
 /**
+ * İstanbul takvim günü → UTC ISO (sabit +03:00, yaz saati yok). Sunucu günlük trendi İstanbul günüyle gruplar; ay seçimi ve
+ * aylık pencere bu sınırlarla istenir ki çubuk sayısı ile liste aynı kümeyi göstersin (tarayıcı saat dilimi ne olursa olsun).
+ * Günün başı = önceki gün 21:00:00Z, sonu = aynı gün 20:59:59Z.
+ */
+export function istanbulDayToUtcIso(dateStr, endOfDay) {
+  if (!dateStr || !DAY_RE.test(String(dateStr).slice(0, 10))) return undefined
+  const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number)
+  const ms = Date.UTC(y, m - 1, d, endOfDay ? 23 : 0, endOfDay ? 59 : 0, endOfDay ? 59 : 0) - 3 * 3600000
+  if (!Number.isFinite(ms)) return undefined
+  return new Date(ms).toISOString().slice(0, 19)
+}
+
+/**
  * Liste isteğinin parametreleri (tarih sınırları UTC'ye; `_preset` yalnız arayüz işaretidir, sunucuya gitmez). Gelişmiş
  * süzgeçler (2026-11-26) sunucu adlarıyla: alan adı → `service_exact` (virgüllü alanda TAM öğe), `problem_type` / `tag` (TAM
  * öğe), `error_code` (tam), "Benim açtıklarım" → `created_by=@me`, `postmortem`. Boş süzgeç gönderilmez (bugünkü sonuç).
@@ -218,8 +231,11 @@ export function serverParams(f) {
     const v = typeof f[k] === 'string' ? f[k].trim() : f[k]
     if (v != null && v !== '') out[k] = v
   }
-  const since = localDayToUtcIso(f.since, false)
-  const until = localDayToUtcIso(f.until, true)
+  // Tam bir ay seçiliyse (aylık trend / ay seçici) sınırlar İstanbul günüdür — çubuk sayısıyla aynı küme; öteki tarih
+  // süzgeçleri bugünkü kuralla (tarayıcı yerel günü) kalır.
+  const toUtc = selectedMonthOf(f) ? istanbulDayToUtcIso : localDayToUtcIso
+  const since = toUtc(f.since, false)
+  const until = toUtc(f.until, true)
   if (since) out.since = since
   if (until) out.until = until
   if (f.slaBreached === true || f.slaBreached === false) out.slaBreached = f.slaBreached
@@ -449,6 +465,146 @@ export function dailySeries(daily, days, now = new Date()) {
 /** Günlük serinin gün aralığı (bugünle biten pencere) — trend isteği için. */
 export function trendWindow(days, now = new Date()) {
   return { since: ymd(new Date(now.getTime() - (days - 1) * 86400000)), until: ymd(now) }
+}
+
+// ── Aylık trend ve ay süzgeci (2026-12-24, "Olay geçmişi görünürlük") ──────────────────────────────────────────
+// Europe/Istanbul sabit UTC+3 (yaz saati yok). Ay sınırları ve "bugün" YEREL saatle (Date#getMonth / setDate) DEĞİL,
+// UTC'ye 3 saat eklenmiş anlık değerin ISO dizesinden okunur — tarayıcının saat dilimi sonucu değiştirmez.
+
+/** İstanbul saat farkı (ms). */
+export const IST_OFFSET_MS = 3 * 3600000
+/** Aylık grafikte gösterilen ay sayısı (bu ay dahil). */
+export const MONTHLY_TREND_MONTHS = 12
+/** Ay seçicisinde sunulan ay sayısı (bu ay dahil). */
+export const MONTH_PICKER_MONTHS = 24
+/** Trend kipleri. */
+export const TREND_MODES = Object.freeze(['daily', 'monthly'])
+
+const MONTH_RE = /^(\d{4})-(\d{2})$/
+
+/** Bir anın İstanbul günü (`yyyy-MM-dd`). */
+export function istanbulDayOf(nowMs = Date.now()) {
+  const ms = Number(nowMs)
+  if (!Number.isFinite(ms)) return null
+  return new Date(ms + IST_OFFSET_MS).toISOString().slice(0, 10)
+}
+
+/** Bir anın İstanbul ayı (`yyyy-MM`). */
+export function istanbulMonthOf(nowMs = Date.now()) {
+  const d = istanbulDayOf(nowMs)
+  return d ? d.slice(0, 7) : null
+}
+
+/** `yyyy-MM` geçerli bir ay mı (ay 01–12). */
+export function isMonthKey(month) {
+  const m = MONTH_RE.exec(String(month ?? ''))
+  if (!m) return false
+  const mm = Number(m[2])
+  return mm >= 1 && mm <= 12
+}
+
+/** Aydan `delta` ay ileri / geri (`yyyy-MM`); tamsayı aritmetiği — takvim nesnesi yok. Geçersiz ay → null. */
+export function shiftMonth(month, delta) {
+  if (!isMonthKey(month) || !Number.isInteger(delta)) return null
+  const [y, m] = month.split('-').map(Number)
+  const idx = y * 12 + (m - 1) + delta
+  const ny = Math.floor(idx / 12)
+  return `${ny}-${pad(idx - ny * 12 + 1)}`
+}
+
+/** Bu aydan geriye `n` ay — ESKİDEN YENİYE (`yyyy-MM`, son öğe bu ay). */
+export function monthKeys(n, nowMs = Date.now()) {
+  const cur = istanbulMonthOf(nowMs)
+  const count = Math.max(0, Math.floor(Number(n) || 0))
+  if (!cur || count === 0) return []
+  const out = []
+  for (let i = count - 1; i >= 0; i--) out.push(shiftMonth(cur, -i))
+  return out
+}
+
+/** Ayın ilk ve son günü (`since` / `until`, `yyyy-MM-dd`). Son gün UTC takviminden (saat dilimsiz). Geçersiz → null. */
+export function monthBounds(month) {
+  if (!isMonthKey(month)) return null
+  const [y, m] = month.split('-').map(Number)
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate()
+  return { since: `${month}-01`, until: `${month}-${pad(last)}` }
+}
+
+/** Aylık trend isteğinin gün aralığı: en eski ayın ilk günü → bugün (İstanbul). */
+export function monthlyWindow(months = MONTHLY_TREND_MONTHS, nowMs = Date.now()) {
+  const keys = monthKeys(months, nowMs)
+  if (!keys.length) return null
+  return { since: `${keys[0]}-01`, until: istanbulDayOf(nowMs) }
+}
+
+/**
+ * Günlük trend satırlarını (sunucu İstanbul günüyle gruplar) İstanbul ayına katlar → son `months` ay, eskiden yeniye.
+ * Olaysız ay 0'dır (okunmuş veride gerçek sayı); pencere dışı satırlar yok sayılır.
+ */
+export function monthlySeries(daily, months = MONTHLY_TREND_MONTHS, nowMs = Date.now()) {
+  const keys = monthKeys(months, nowMs)
+  const by = new Map(keys.map((k) => [k, { month: k, count: 0, critical: 0, high: 0, medium: 0, low: 0 }]))
+  for (const d of Array.isArray(daily) ? daily : []) {
+    const row = by.get(String(d?.day ?? '').slice(0, 7))
+    if (!row) continue
+    row.count += Number(d.count) || 0
+    row.critical += Number(d.critical) || 0
+    row.high += Number(d.high) || 0
+    row.medium += Number(d.medium) || 0
+    row.low += Number(d.low) || 0
+  }
+  return keys.map((k) => by.get(k))
+}
+
+/** Süzgeç tam olarak bir ayı mı kapsıyor (since = ayın ilk günü, until = son günü) → ay; değilse null. */
+export function selectedMonthOf(f) {
+  if (!f?.since || !f?.until) return null
+  const month = String(f.since).slice(0, 7)
+  const b = monthBounds(month)
+  return b && f.since === b.since && f.until === b.until ? month : null
+}
+
+/** Ay seçimi → listeyi o İstanbul ayına süz; aynı ay yeniden seçilirse (ya da boş seçim) süzgeç kalkar. */
+export function toggleMonthFilter(prev, month) {
+  if (!month) {
+    return selectedMonthOf(prev) ? { ...prev, since: '', until: '', _preset: undefined } : prev
+  }
+  const b = monthBounds(month)
+  if (!b) return prev
+  return selectedMonthOf(prev) === month
+    ? { ...prev, since: '', until: '', _preset: undefined }
+    : { ...prev, since: b.since, until: b.until, _preset: undefined }
+}
+
+/** Ay etiketi (yerel ayar ile, ör. "Kas 26" / "Nov 26"); saat dilimsiz (UTC ayın 1'i). */
+export function monthLabel(month, locale = 'tr-TR', { long = false } = {}) {
+  if (!isMonthKey(month)) return String(month ?? '')
+  const [y, m] = month.split('-').map(Number)
+  try {
+    return new Intl.DateTimeFormat(locale, { month: long ? 'long' : 'short', year: long ? 'numeric' : '2-digit', timeZone: 'UTC' })
+      .format(new Date(Date.UTC(y, m - 1, 1)))
+  } catch {
+    return month
+  }
+}
+
+// Görünürlük tercihleri (tarayıcı başına; kişisel veri değil, düzen tercihi) — depolama kapalıysa varsayılan.
+export const ANALYSIS_OPEN_KEY = 'sm.ih.analysisOpen'
+export const TREND_MODE_KEY = 'sm.ih.trendMode'
+
+/** "Ayrıntılı döküm ve trend" açık mı — kayıt yoksa AÇIK (varsayılan). */
+export function readAnalysisOpen() {
+  try { return globalThis.localStorage?.getItem(ANALYSIS_OPEN_KEY) !== '0' } catch { return true }
+}
+export function writeAnalysisOpen(open) {
+  try { globalThis.localStorage?.setItem(ANALYSIS_OPEN_KEY, open ? '1' : '0') } catch { /* depolama kapalı */ }
+}
+/** Trend kipi — kayıt yoksa / tanınmıyorsa günlük. */
+export function readTrendMode() {
+  try { return globalThis.localStorage?.getItem(TREND_MODE_KEY) === 'monthly' ? 'monthly' : 'daily' } catch { return 'daily' }
+}
+export function writeTrendMode(mode) {
+  try { globalThis.localStorage?.setItem(TREND_MODE_KEY, mode === 'monthly' ? 'monthly' : 'daily') } catch { /* depolama kapalı */ }
 }
 
 // ── Form ───────────────────────────────────────────────────────────────────────────────────────────────

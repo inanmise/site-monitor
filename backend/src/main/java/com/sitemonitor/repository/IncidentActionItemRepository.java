@@ -6,8 +6,10 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.QueryHints;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
+import jakarta.persistence.QueryHint;
 
 import java.util.Collection;
 import java.util.List;
@@ -63,6 +65,34 @@ public interface IncidentActionItemRepository extends JpaRepository<IncidentActi
             + " FROM IncidentActionItem a, IncidentRecord r WHERE a.incidentId = r.id" + SCOPE)
     List<Object[]> totals(@Param("scoped") boolean scoped, @Param("scope") Collection<Long> scope, @Param("me") Long me,
                           @Param("today") String today);
+
+    /**
+     * Açık aksiyon serisinin kapsam parçası (2026-12-24): olay kaydı okuma kapsamı = olayın takımı ya da giren takım.
+     * {@link #SCOPE}'tan farkı: aksiyon sahibi istisnası YOK (seri olay kaydı okuma kuralına uyar).
+     */
+    String OPEN_SERIES_SCOPE = " AND (:scoped = false OR r.teamId IN :scope OR r.createdByTeamId IN :scope)";
+
+    /** Açık aksiyon serisi okumasının sorgu zaman aşımı (ms). */
+    String OPEN_SERIES_TIMEOUT_MS = "15000";
+
+    /**
+     * Açık aksiyon serisi (2026-12-24) — TEK dar izdüşüm, gövde / açıklama kolonları taşınmaz. Okunan satırlar: hâlâ açık
+     * (OPEN | IN_PROGRESS), pencere başından sonra kapanan ({@code completed_at >= since}) ya da kapanış anı yazılmamış ama
+     * pencerede güncellenen DONE / CANCELLED. Satır: [aksiyon id, başlık, durum, öncelik, tür, sahip adı, son tarih,
+     * oluşturma, tamamlanma, güncelleme, olay id, olay başlığı, olay anı, olay takımı, olay takım adı, giren takım].
+     * Sınır çağıranın {@link Pageable}'ında (sayım sorgusu yok). Sıra: önce hâlâ açık maddeler, sonra kapananlar; her grupta
+     * en yeni önce — sınıra ulaşılırsa düşen satırlar eski KAPANMIŞ maddelerdir, uzun süredir açık olanlar asla düşmez.
+     */
+    @Query("SELECT a.id, a.title, a.status, a.priority, a.kind, a.ownerName, a.dueDate, a.createdAt, a.completedAt, a.updatedAt,"
+            + " r.id, r.title, r.occurredAt, r.teamId, r.teamName, r.createdByTeamId"
+            + " FROM IncidentActionItem a, IncidentRecord r WHERE a.incidentId = r.id"
+            + OPEN_SERIES_SCOPE
+            + " AND (a.status IN ('OPEN','IN_PROGRESS') OR a.completedAt >= :since"
+            + " OR (a.status IN ('DONE','CANCELLED') AND a.updatedAt >= :since))"
+            + " ORDER BY CASE WHEN a.status IN ('OPEN','IN_PROGRESS') THEN 0 ELSE 1 END, a.id DESC")
+    @QueryHints(@QueryHint(name = "jakarta.persistence.query.timeout", value = OPEN_SERIES_TIMEOUT_MS))
+    List<Object[]> openSeriesRows(@Param("scoped") boolean scoped, @Param("scope") Collection<Long> scope,
+                                  @Param("since") String since, Pageable pageable);
 
     /** Hatırlatma adayları: açık, sahipli, son tarihi {@code maxDue} ya da öncesi. */
     @Query("SELECT a FROM IncidentActionItem a WHERE a.status IN ('OPEN','IN_PROGRESS') AND a.ownerUserId IS NOT NULL"

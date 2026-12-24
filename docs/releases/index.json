@@ -1,9 +1,72 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-24T16:25:53Z",
+  "generatedAt": "2026-12-24T17:47:53Z",
   "repo": "inanmise/site-monitor",
-  "count": 939,
+  "count": 940,
   "releases": [
+    {
+      "version": "20.270.0",
+      "tag": "v20.270.0",
+      "releasedAt": "2026-12-24T17:47:42Z",
+      "commit": "7f5cb07edd3227df7b67efa71f34677dc61a225b",
+      "prevVersion": "20.269.1",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 2,
+        "other": 1
+      },
+      "changes": [
+        {
+          "type": "docs",
+          "scope": "prod-kapısı",
+          "breaking": false,
+          "sha": "7f5cb07e",
+          "subject": "2026-12-24 yayın öncesi kapı raporu — v20.269.1 KOŞULLU GO"
+        },
+        {
+          "type": "test",
+          "scope": "olay-geçmişi",
+          "breaking": false,
+          "sha": "3005b6cd",
+          "subject": "p3 e2e ayrıntılı döküm bölümünü varsayılan açık kabul eder"
+        },
+        {
+          "type": "fix",
+          "scope": "arayüz",
+          "breaking": false,
+          "sha": "0511995b",
+          "subject": "katlanır bölüm etiketi data-slot ile hedeflenir, tablette taşma giderildi"
+        },
+        {
+          "type": "fix",
+          "scope": "olay-geçmişi",
+          "breaking": false,
+          "sha": "97b228fb",
+          "subject": "inceleme — ay süzgeci İstanbul günü, sınırda açık maddeler korunur, kapsamlı kullanıcıya takımsız seçeneği yok"
+        },
+        {
+          "type": "docs",
+          "scope": "claude",
+          "breaking": false,
+          "sha": "7abd2144",
+          "subject": "olay geçmişi görünürlük, aylık trend, alan ipuçları, açık aksiyon analizi"
+        },
+        {
+          "type": "feat",
+          "scope": "olay-geçmişi",
+          "breaking": false,
+          "sha": "a3b1d297",
+          "subject": "döküm ve trend görünür, aylık trend + ay seçimi, alan ipuçları, açık aksiyon analizi"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.269.1",
       "tag": "v20.269.1",
