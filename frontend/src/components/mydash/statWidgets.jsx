@@ -50,7 +50,8 @@ function StatWidget({ type, frame, refreshKey }) {
   const { lang } = useLanguage()
   const def = statDef(type)
   const { data, loading, error, at } = useWidgetData(FETCHERS[def.source], { refreshKey })
-  const r = statReading(type, data)
+  // Kutu başına özel eşik (P-C): yoksa / varsayılanla aynıysa okuma bugünküyle birebir aynı
+  const r = statReading(type, data, undefined, frame?.widget?.thresholds)
   const value = r.value == null ? '—'
     : r.none ? t('mydash.st.none')
       : r.percent ? formatPct(r.value, lang)
@@ -65,7 +66,8 @@ function StatWidget({ type, frame, refreshKey }) {
   return (
     <WidgetCard frame={frame} Icon={ICONS[type]} title={t('mydash.w.' + type)} tab={def.tab} tabParams={def.tabParams} loading={loading}
       error={error} at={at} tone={r.tone} forceStat toneLabel={r.tone !== 'muted' ? t('mydash.st.tone.' + r.tone) : null}
-      stat={{ value, label: t('mydash.st.' + type), sub, onClick, hint: t('mydash.linkHint'), text: !!(r.minutes || r.none) }}>
+      stat={{ value, label: t('mydash.st.' + type), sub, onClick, hint: t('mydash.linkHint'), text: !!(r.minutes || r.none),
+        note: r.thNote ? t(...r.thNote) : null }}>
       {null}
     </WidgetCard>
   )

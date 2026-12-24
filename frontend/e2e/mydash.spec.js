@@ -207,23 +207,40 @@ for (const vp of VIEWPORTS) {
       if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="mydash-page"]'), 'küçük hedef').toEqual([])
       const first = root.locator('[data-slot="mydash-widget"]').first()
       await first.getByRole('button', { name: /one place later|bir sonraya/ }).click()
-      await expect.poll(() => saved.at(-1)?.dashboard?.widgets?.map((w) => w.type).slice(0, 2)).toEqual(['cert_expiring', 'alerts_open'])
-      await root.locator('[data-slot="mydash-widget"][data-type="cert_expiring"]').getByRole('radio', { name: /^(Wide|Geniş)$/ }).click()
-      await expect.poll(() => saved.at(-1)?.dashboard?.widgets?.find((w) => w.type === 'cert_expiring')?.size).toBe('lg')
+      // Telefonda (P-C, 2026-12-24) düzenleme TELEFON düzenini düzenler: sıra / gizleme `phoneWidgets`e yazılır, masaüstü değişmez
+      const phoneTypes = () => { const d = saved.at(-1)?.dashboard; return (d?.phoneWidgets || []).map((id) => d.widgets.find((w) => w.id === id)?.type) }
+      if (vp.width < 768) {
+        await expect.poll(() => phoneTypes().slice(0, 2)).toEqual(['cert_expiring', 'alerts_open'])
+        expect(saved.at(-1).dashboard.widgets.map((w) => w.type).slice(0, 2)).toEqual(['alerts_open', 'cert_expiring'])
+      } else {
+        await expect.poll(() => saved.at(-1)?.dashboard?.widgets?.map((w) => w.type).slice(0, 2)).toEqual(['cert_expiring', 'alerts_open'])
+        await root.locator('[data-slot="mydash-widget"][data-type="cert_expiring"]').getByRole('radio', { name: /^(Wide|Geniş)$/ }).click()
+        await expect.poll(() => saved.at(-1)?.dashboard?.widgets?.find((w) => w.type === 'cert_expiring')?.size).toBe('lg')
+      }
       await root.locator('[data-slot="mydash-widget"][data-type="storms"] [data-slot="mydash-remove"]').click()
       await expect(root.locator('[data-slot="mydash-widget"]')).toHaveCount(6)
-      await expect.poll(() => saved.at(-1)?.dashboard?.widgets?.some((w) => w.type === 'storms')).toBe(false)
+      if (vp.width < 768) {
+        // Telefonda "kaldır" kutuyu yalnız telefonda gizler; gizlenenler bölümünden geri gösterilir
+        await expect.poll(() => phoneTypes().includes('storms')).toBe(false)
+        expect(saved.at(-1).dashboard.widgets.some((w) => w.type === 'storms')).toBe(true)
+        await expect(root.locator('[data-slot="mydash-phone-hidden-item"][data-type="storms"]')).toBeVisible()
+      } else {
+        await expect.poll(() => saved.at(-1)?.dashboard?.widgets?.some((w) => w.type === 'storms')).toBe(false)
+      }
 
-      // Katalog: ekranda sığar, kaldırılan kutu yeniden eklenebilir
+      // Katalog: ekranda sığar, kaldırılan kutu yeniden eklenebilir (telefonda gizlenen kutu panoda durur — katalogda yok)
       await page.locator('[data-slot="mydash-add"]').click()
       const cat = page.locator('[data-slot="mydash-catalog"]')
-      await expect(cat.locator('[data-slot="mydash-catalog-item"][data-type="storms"]')).toBeVisible()
+      await expect(cat.locator('[data-slot="mydash-catalog-item"][data-type="storms"]')).toHaveCount(vp.width < 768 ? 0 : 1)
+      await expect(cat.locator('[data-slot="mydash-catalog-item"][data-type="watchdog"]')).toBeVisible()
       const box = await page.getByRole('dialog').boundingBox()
       expect(box.x).toBeGreaterThanOrEqual(-1)
       expect(box.x + box.width).toBeLessThanOrEqual(vp.width + 1)
       if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="mydash-catalog"]'), 'katalog küçük hedef').toEqual([])
       await cat.locator('[data-slot="mydash-catalog-item"][data-type="watchdog"]').getByRole('button').click()
       await expect.poll(() => saved.at(-1)?.dashboard?.widgets?.at(-1)?.type).toBe('watchdog')
+      // Telefon listesi ayrıyken yeni kutu iki düzene de eklenir
+      if (vp.width < 768) expect(phoneTypes()).toContain('watchdog')
       // Tam sayfa görüntüsü EN SONDA: Chromium'da fullPage çekim dokunmatik öykünmeyi sıfırlıyor (sonraki ölçümler yanılırdı)
       await page.keyboard.press('Escape')
       await page.screenshot({ path: `test-results/mydash-${vp.name}.png`, fullPage: true })
@@ -425,16 +442,25 @@ for (const vp of VIEWPORTS) {
       await expect(trend.locator('[data-slot="mydash-style"]')).toHaveCount(0)
       await expect(fav.locator('[data-slot="mydash-style"]')).toHaveCount(0)
       if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="mydash-page"]'), 'küçük hedef (düzenleme)').toEqual([])
-      // "Kutu ekle" kaldırılan kutuyu adıyla yeniden sunar; eklenince sona gelir ve verisiyle dolar
+      // "Kutu ekle" kaldırılan kutuyu adıyla yeniden sunar; eklenince sona gelir ve verisiyle dolar. Telefonda (P-C) "kaldır" kutuyu
+      // yalnız telefonda gizler — gizlenenler bölümündeki "Telefonda göster" geri getirir
       await fav.locator('[data-slot="mydash-remove"]').click()
       await expect(root.locator('[data-slot="mydash-widget"]')).toHaveCount(2)
-      await page.locator('[data-slot="mydash-add"]').click()
-      const item = page.locator('[data-slot="mydash-catalog-item"][data-type="fav_response"]')
-      await expect(item).toBeVisible()
-      await expect(item).toContainText(/Favourites: response time|Favorilerin yanıt süresi/)
-      await item.getByRole('button').click()
-      await expect.poll(() => saved.at(-1)?.dashboard?.widgets?.map((w) => w.type)).toEqual(['alert_trend', 'availability_week', 'fav_response'])
-      await page.keyboard.press('Escape')
+      if (vp.width < 768) {
+        const hiddenFav = root.locator('[data-slot="mydash-phone-hidden-item"][data-type="fav_response"]')
+        await expect(hiddenFav).toContainText(/Favourites: response time|Favorilerin yanıt süresi/)
+        await hiddenFav.locator('[data-slot="mydash-phone-show"]').click()
+        await expect.poll(() => saved.at(-1)?.dashboard?.phoneWidgets?.at(-1)).toBe('fav-response')
+        expect(saved.at(-1).dashboard.widgets.map((w) => w.type)).toEqual(['alert_trend', 'availability_week', 'fav_response'])
+      } else {
+        await page.locator('[data-slot="mydash-add"]').click()
+        const item = page.locator('[data-slot="mydash-catalog-item"][data-type="fav_response"]')
+        await expect(item).toBeVisible()
+        await expect(item).toContainText(/Favourites: response time|Favorilerin yanıt süresi/)
+        await item.getByRole('button').click()
+        await expect.poll(() => saved.at(-1)?.dashboard?.widgets?.map((w) => w.type)).toEqual(['alert_trend', 'availability_week', 'fav_response'])
+        await page.keyboard.press('Escape')
+      }
       await page.locator('[data-slot="mydash-edit"]').click()
       await expect(fav.locator('[data-slot="mydash-fav-row"]')).toHaveCount(4)
       // Tam sayfa görüntüsü dokunmatik ölçümlerden SONRA (fullPage dokunmatik öykünmeyi sıfırlar)
@@ -795,5 +821,130 @@ test.describe('Panom kutu kapsamı — TV 1920×1080', () => {
         return c.scrollWidth > c.clientWidth + 1 || (cr && (r.right > cr.right + 1 || r.left < cr.left - 1))
       }).map((c) => c.textContent.slice(0, 30)))
     expect(out, 'TV çip taşması').toEqual([])
+  })
+})
+
+// Kişiselleştirme (P-C, 2026-12-24): kutuya özel ad (uzun, sarar) + kendi renk eşiği, pano dönemi (Alarm eğilimi izler),
+// yenileme sıklığı, ayrı telefon düzeni (390'da yalnız telefon sırası; TV her zaman masaüstü düzeni). Ayar penceresi sığar,
+// dokunmatik hedefler ≥ 40 px, kayıt özel adı taşır.
+const CUSTOM_TITLE = 'Ödeme Kanalı Kritik Alarmları (Mobil + İnternet Şubesi / Bireysel)'
+const PERSONAL_DASHBOARD = { v: 1, range: '7d', refreshSec: 120, phoneWidgets: ['w-trend', 'w-crit'], widgets: [
+  { id: 'w-crit', type: 'stat_alarms_critical', size: 'sm', title: CUSTOM_TITLE.slice(0, 60), thresholds: { warn: 1, crit: 5 } },
+  { id: 'w-trend', type: 'alert_trend', size: 'md' },
+  { id: 'w-health', type: 'monitor_health', size: 'sm' },
+] }
+const PERSONAL_TITLE = PERSONAL_DASHBOARD.widgets[0].title
+
+for (const vp of VIEWPORTS) {
+  test.describe(`Panom kişiselleştirme — ${vp.name} ${vp.width}`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch })
+
+    test('özel ad + eşik, pano dönemi, yenileme, telefon düzeni; ayar penceresi sığar ve kaydeder', async ({ page }) => {
+      test.setTimeout(150_000)
+      await mock(page, { dashboard: PERSONAL_DASHBOARD })
+      await page.goto('/?tab=mydash')
+      const root = page.locator('[data-slot="mydash-page"]')
+      const phone = vp.width < 768
+      await expect(root.locator('[data-slot="mydash-widget"]')).toHaveCount(phone ? 2 : 3, { timeout: 20_000 })
+      await expect(root).toHaveAttribute('data-layout', phone ? 'phone' : 'desktop')
+      if (phone) {
+        // Telefonda telefon sırası: önce Alarm eğilimi, izleme sağlığı gizli
+        expect(await root.locator('[data-slot="mydash-widget"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-type'))))
+          .toEqual(['alert_trend', 'stat_alarms_critical'])
+      }
+      const crit = root.locator('[data-slot="mydash-widget"][data-type="stat_alarms_critical"]')
+      await expect(crit.locator('[data-slot="mydash-widget-title"]')).toContainText(PERSONAL_TITLE)
+      await expect(crit).toHaveAttribute('data-tone', 'warning')
+      await expect(crit.locator('[data-slot="mydash-stat-thresholds"]')).toBeVisible()
+      // Pano dönemi: Alarm eğilimi 7 günü ister ve "pano dönemini izliyor" der
+      await expect.poll(() => seriesCalls.includes('trend:7d')).toBe(true)
+      expect(seriesCalls.includes('trend:24h')).toBe(false)
+      await expect(root.locator('[data-slot="mydash-trend-follows"]')).toBeVisible()
+      await expect(root.locator('[data-slot="mydash-range"] [data-value="7d"]')).toHaveAttribute('data-state', 'on')
+      await expect(root.locator('[data-slot="mydash-refresh-interval"]')).toHaveValue('120')
+      await page.waitForTimeout(300)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'yatay taşma').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="mydash-page"]'), 'kırpılan metin').toEqual([])
+      const titleOverflow = await page.evaluate(() => [...document.querySelectorAll('[data-slot="mydash-widget-title"]')].filter((n) => {
+        const r = n.getBoundingClientRect()
+        const card = n.closest('[data-slot="mydash-widget"]').getBoundingClientRect()
+        return n.scrollWidth > n.clientWidth + 1 || r.right > card.right + 1
+      }).map((n) => n.textContent.slice(0, 30)))
+      expect(titleOverflow, 'başlık taşması').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="mydash-settings"]'), 'küçük dokunma hedefi (ayarlar)').toEqual([])
+
+      // Düzenleme: hangi düzenin düzenlendiği söylenir; telefonda "gizle" ve gizlenenler bölümü
+      await root.locator('[data-slot="mydash-edit"]').click()
+      const band = root.locator('[data-slot="mydash-layout-mode"]')
+      await expect(band).toHaveAttribute('data-mode', phone ? 'phone' : 'desktop')
+      await expect(band).toHaveAttribute('data-separate', 'true')
+      if (phone) {
+        await expect(root.locator('[data-slot="mydash-phone-hidden-item"]')).toHaveCount(1)
+        await expect(root.locator('[data-slot="mydash-copy-desktop"]').first()).toBeVisible()
+      }
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="mydash-page"]'), 'küçük dokunma hedefi (düzenleme)').toEqual([])
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'yatay taşma (düzenleme)').toBeLessThanOrEqual(1)
+
+      // Ayar penceresi: sığar, dokunmatik hedefler, ad değişikliği kaydedilir
+      await crit.locator('[data-slot="mydash-widget-settings"]').click()
+      const dlg = page.getByRole('dialog')
+      await expect(dlg.locator('[data-slot="mydash-wset"]')).toBeVisible()
+      await expect(dlg.locator('[data-slot="mydash-wset-th-warn"]')).toHaveValue('1')
+      const box = await dlg.boundingBox()
+      expect(box.x).toBeGreaterThanOrEqual(-1)
+      expect(box.x + box.width).toBeLessThanOrEqual(vp.width + 1)
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[role="dialog"]'), 'küçük dokunma hedefi (pencere)').toEqual([])
+      // Kural dışı eşik → alanın altında hata, kayıt yok
+      await dlg.locator('[data-slot="mydash-wset-th-crit"]').fill('abc')
+      const before = saved.length
+      await dlg.locator('[data-slot="mydash-wset-save"]').click()
+      await expect(dlg.locator('[data-field="th.crit"]')).toContainText(/whole number|tam sayı/)
+      expect(saved.length).toBe(before)
+      await dlg.locator('[data-slot="mydash-wset-th-crit"]').fill('5')
+      await dlg.locator('[data-slot="mydash-wset-title"]').fill('Kritik alarmlar — Ödeme')
+      await dlg.locator('[data-slot="mydash-wset-save"]').click()
+      await expect(dlg).toBeHidden()
+      await expect.poll(() => saved.length).toBeGreaterThan(before)
+      const last = saved[saved.length - 1].dashboard
+      expect(last.widgets.find((x) => x.id === 'w-crit')).toMatchObject({ title: 'Kritik alarmlar — Ödeme', thresholds: { warn: 1, crit: 5 } })
+      expect(last.phoneWidgets).toEqual(['w-trend', 'w-crit'])
+      expect(last.range).toBe('7d')
+      expect(last.refreshSec).toBe(120)
+      await expect(crit.locator('[data-slot="mydash-widget-title"]')).toContainText('Kritik alarmlar — Ödeme')
+
+      // TV her zaman masaüstü düzeni: telefonda gizlenen kutu da TV'de
+      await root.locator('[data-slot="mydash-edit"]').click()
+      await root.locator('[data-slot="mydash-tv-open"]').click()
+      const tv = page.locator('[data-slot="mydash-tv"]')
+      await expect(tv).toBeVisible({ timeout: 20_000 })
+      await expect(tv.locator('[data-slot="mydash-widget"]')).toHaveCount(3)
+      await expect(tv.locator('[data-slot="mydash-widget"][data-type="stat_alarms_critical"] [data-slot="mydash-widget-title"]')).toContainText('Kritik alarmlar — Ödeme')
+    })
+  })
+}
+
+test.describe('Panom kişiselleştirme — TV 1920×1080', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } })
+  test('özel ad ve eşik notu TV hücresine sığar; telefon düzeni TV\'ye uygulanmaz', async ({ page }) => {
+    test.setTimeout(120_000)
+    await mock(page, { dashboard: PERSONAL_DASHBOARD })
+    await page.goto('/?tab=mydash')
+    await expect(page.locator('[data-slot="mydash-widget"]')).toHaveCount(3, { timeout: 20_000 })
+    await page.locator('[data-slot="mydash-tv-open"]').click()
+    const tv = page.locator('[data-slot="mydash-tv"]')
+    await expect(tv).toBeVisible({ timeout: 20_000 })
+    await expect(tv.locator('[data-slot="mydash-widget"]')).toHaveCount(3)
+    const cell = tv.locator('[data-slot="mydash-widget"][data-type="stat_alarms_critical"]')
+    await expect(cell.locator('[data-slot="mydash-widget-title"]')).toContainText(PERSONAL_TITLE)
+    await expect(cell).toHaveAttribute('data-tone', 'warning')
+    await page.waitForTimeout(300)
+    const out = await page.evaluate(() => [...document.querySelectorAll('[data-slot="mydash-tv"] [data-slot="mydash-widget-title"], [data-slot="mydash-tv"] [data-slot="mydash-stat-thresholds"]')]
+      .filter((n) => {
+        const r = n.getBoundingClientRect()
+        const card = n.closest('[data-slot="mydash-widget"]').getBoundingClientRect()
+        return r.width > 0 && (r.right > card.right + 1 || r.left < card.left - 1 || r.bottom > card.bottom + 1)
+      }).map((n) => n.textContent.slice(0, 30)))
+    expect(out, 'TV hücresi taşması').toEqual([])
+    expect(seriesCalls.includes('trend:7d')).toBe(true)
   })
 })
