@@ -33,6 +33,22 @@ public interface MaintenanceWindowRepository extends JpaRepository<MaintenanceWi
     List<MaintenanceWindow> findActiveForTeamOrOrg(@Param("team") Long team, org.springframework.data.domain.Pageable page);
 
     /**
+     * Nöbet rutini bakım koşulları (N-A, inceleme 2026-12-24 #2): takımın ve takımsız "tüm izlemeler" etkin pencerelerinden
+     * {@code [since, until)} aralığına DEĞEBİLECEK olanlar — tekrarlı pencere başlangıcı {@code until}'dan önceyse; tek seferlik
+     * pencere başlangıcı {@code [since, until)} içindeyse (çağıran {@code since}'i en uzun oluşum kadar geri alır). En yeni önce
+     * (id azalan); çağıran tavan + 1 ister, tavan aşılırsa sonucu "bilinmiyor" sayar. {@code start_at} ISO metin ("yyyy-MM-dd…")
+     * — sözlük sırası gün sınırında doğrudur, çağıran iki uca birer gün pay koyar. 5 sn sorgu sınırı.
+     */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("SELECT w FROM MaintenanceWindow w WHERE w.active = true AND (w.teamId = :team"
+            + " OR (w.teamId IS NULL AND w.allMonitors = true)) AND w.startAt < :until"
+            + " AND (w.startAt >= :since OR (w.recurrence IS NOT NULL AND w.recurrence <> 'NONE')) ORDER BY w.id DESC")
+    List<MaintenanceWindow> findActiveForTeamOrOrgTouching(@Param("team") Long team, @Param("since") String since,
+                                                          @Param("until") String until,
+                                                          org.springframework.data.domain.Pageable page);
+
+    /**
      * Duraklat / sürdür (H paketi 2026-11-26): YALNIZ {@code active} + {@code updated_at} — okunan varlığın bütünü
      * kaydedilmez (eşzamanlı düzenleme geri yazılmasın). Durum zaten istenen değerdeyse 0 satır (iz / denetim yok).
      */

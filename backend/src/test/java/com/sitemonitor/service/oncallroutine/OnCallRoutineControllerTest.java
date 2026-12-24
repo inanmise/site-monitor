@@ -850,4 +850,29 @@ class OnCallRoutineControllerTest {
         assertThatThrownBy(() -> ctrl.notes(TEAM, null, null, grant))
                 .satisfies(e -> assertThat(codeOf(e)).isEqualTo("TEAM_NOT_FOUND"));
     }
+
+    @Test
+    @DisplayName("esnek görevler (N-A): tek seferlik görevin geçmiş / iş günü olmayan günü 400 alan hatası; geçerli gün kaydedilir, gün sayfası alanları taşır")
+    void flexibleTasksTemplateAndDayWire() {
+        Map<String, Object> past = new HashMap<>();
+        past.put("version", 0);
+        past.put("template", Map.of("sections", List.of(Map.of("id", "s1", "title", "Sabah", "tasks", List.of(
+                Map.of("id", "d1", "title", "Kuyruklar"),
+                Map.of("id", "o1", "title", "Sertifika yenileme", "frequency", "ONCE", "once_date", "2026-11-20"))))));
+        assertThatThrownBy(() -> ctrl.saveTemplate(TEAM, past, member(12, TEAM, "TEAM_ADMIN"), new MockHttpServletRequest()))
+                .isInstanceOf(FieldValidationException.class)
+                .satisfies(e -> assertThat(((FieldValidationException) e).getFields()).containsKey("template.s1.o1.once_date"));
+        assertThat(rig.store.team(TEAM)).isNull();
+        Map<String, Object> ok = new HashMap<>();
+        ok.put("version", 0);
+        ok.put("template", Map.of("sections", List.of(Map.of("id", "s1", "title", "Sabah", "tasks", List.of(
+                Map.of("id", "d1", "title", "Kuyruklar"),
+                Map.of("id", "o1", "title", "Sertifika yenileme", "frequency", "ONCE", "once_date", "2026-11-26"),
+                Map.of("id", "c1", "title", "Dünkü kritik alarmlar", "condition", "AFTER_CRITICAL_ALERT"))))));
+        Map<String, Object> saved = data(ctrl.saveTemplate(TEAM, ok, member(12, TEAM, "TEAM_ADMIN"), new MockHttpServletRequest()));
+        assertThat(saved).containsEntry("changed", true);
+        String wire = String.valueOf(data(ctrl.day(TEAM, "2026-11-26", member(10, TEAM, "USER"))));
+        assertThat(wire).contains("once_date=2026-11-26").contains("condition=AFTER_CRITICAL_ALERT")
+                .contains("condition_state=U");
+    }
 }

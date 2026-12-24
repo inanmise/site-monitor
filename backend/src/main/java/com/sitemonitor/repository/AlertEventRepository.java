@@ -734,6 +734,27 @@ public interface AlertEventRepository extends JpaRepository<AlertEvent, Long> {
         return Long.compare(ib, ia);
     };
 
+    /**
+     * Nöbet rutini "kritik alarm sonrası" koşulu (2026-12-24, N-A): {@code [start, end)} aralığında AÇILMIŞ ve şu anki seviyesi
+     * {@code CRITICAL} olan alarmlar, takıma ön süzülmüş (damga takım ya da alan adının envanter SY / UG'si — kesin sahiplik
+     * çağıranda {@code AlertOwnership.ownerTeamIds}). Aralık en çok 32 gün; en yeni önce ({@code created_at DESC, id DESC}),
+     * tavan {@code page}; 5 sn sorgu sınırı. Bağlam JSON'u bağımsızlık işareti için gerekir (satırlar az: kritik + takım + gün).
+     */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("""
+            SELECT e.id, e.domain, e.alertType, e.alertLevel, e.teamId, e.createdAt, e.resolvedAt, e.resolved, e.contextJson
+              FROM AlertEvent e
+             WHERE e.alertLevel = 'CRITICAL'
+               AND e.createdAt >= :start AND e.createdAt < :end
+               AND (e.teamId = :team OR EXISTS (
+                       SELECT 1 FROM CertificateInventory ti
+                        WHERE ti.domain = e.domain AND (ti.teamId = :team OR ti.ugTeamId = :team)))
+             ORDER BY e.createdAt DESC, e.id DESC
+            """)
+    List<Object[]> findCriticalOpenedRowsForTeam(@Param("team") Long team, @Param("start") String start,
+                                                 @Param("end") String end, Pageable page);
+
     /** Kesinti adayları, 1. parça: hafta içinde açılanlar ({@link #findWeeklyOutageRows}). */
     @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
             name = "jakarta.persistence.query.timeout", value = "5000"))

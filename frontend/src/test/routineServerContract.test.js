@@ -11,7 +11,7 @@ import {
   SIGNAL_KEYS, SKIP_REASON_MAX, SKIP_REASON_MIN,
 } from '../components/oncallroutine/routineModel.js'
 import {
-  DEFAULT_LIMITS, FREQUENCIES, ID_RE, MONTHLY_RULES, SAVE_SOURCES, SETTINGS_MAX_TIMES,
+  CONDITIONS, DEFAULT_LIMITS, FREQUENCIES, ONCE_MAX_AHEAD_DAYS, ID_RE, MONTHLY_RULES, SAVE_SOURCES, SETTINGS_MAX_TIMES,
 } from '../components/oncallroutine/templateEditorModel.js'
 
 /**
@@ -113,6 +113,8 @@ describe('nöbet rutinleri — sunucu kodları iki yönde eşit', () => {
 
   it('şablon sıklıkları / aylık kurallar / kayıt kaynakları = Java', () => {
     expect([...FREQUENCIES]).toEqual(javaList(CODES_SRC, 'FREQUENCIES'))
+    expect([...CONDITIONS]).toEqual(javaList(CODES_SRC, 'CONDITIONS'))
+    expect(CODES_SRC).toContain(`ONCE_MAX_AHEAD_DAYS = ${ONCE_MAX_AHEAD_DAYS};`)
     expect([...MONTHLY_RULES]).toEqual(javaList(CODES_SRC, 'MONTHLY_RULES'))
     expect([...SAVE_SOURCES]).toEqual(javaList(CODES_SRC, 'TEMPLATE_SOURCES'))
   })

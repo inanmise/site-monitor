@@ -104,6 +104,14 @@ public class OnCallRoutineDay {
     @Column(name = "closed_at", length = 30)
     private String closedAt;
 
+    /**
+     * Koşullu görevlerin bu günkü kararları (2026-12-24, N-A): {@code {"AFTER_HOLIDAY":"Y", …}} (Y / N / U). Maddeleşmede bilinen
+     * geçmiş kararlar, kapanışta hepsi yazılır; kapanış ve istatistik bunu canlı girdinin önüne koyar (geçmiş gün yeniden
+     * üretilebilir). Yalnız depo hedefli UPDATE'le yazar.
+     */
+    @Column(name = "conditions_json", length = 500)
+    private String conditionsJson;
+
     @Column(nullable = false)
     private Integer version = 0;
 
