@@ -12,9 +12,9 @@ import WidgetCard from './WidgetCard.jsx'
 import { useWidgetData } from './useWidgetData.js'
 import { Empty, LINK_RESET, List, More, linkTo, listLimit } from './widgetParts.jsx'
 import {
-  RECENT_CHANGES_MAX, SLOW_POLL_MS, WEEKLY_TEAMS_MAX, durationParts, heartbeatLateSummary, heartbeatTone,
-  maintenanceUpcomingSummary, noisySummary, noisyTarget, planDayText, previousIsoWeek, recentChangesSummary,
-  renewalPlansSummary, renewalTarget, sortWeeklyTeams, startsSoon, weeklyStatusKey, weeklyStatusTone, weeklySummary,
+  NOISY_POLL_MS, RECENT_CHANGES_MAX, SLOW_POLL_MS, durationParts, heartbeatLateSummary, heartbeatTone,
+  maintenanceUpcomingSummary, noisySummary, noisyTarget, planDayText, recentChangesSummary,
+  renewalPlansSummary, renewalTarget, startsSoon, weeklyStatusKey, weeklyStatusTone, weeklySummary,
   weeklyTone,
 } from './newWidgetsModel.js'
 
@@ -30,38 +30,17 @@ import {
 export const fetchHeartbeatLate = async () => {
   const res = await api.monitoring.getHeartbeatMonitors()
   if (!res || res.success === false) return res
-  return { success: true, data: { rows: Array.isArray(res.data) ? res.data : null, silent: res.ingest_silent === true } }
+  // ingest_silent yoksa (eski sürüm) null = bilinmiyor → gri, asla "sessiz değil" yeşili (P-B incelemesi 2026-12-25)
+  const silent = typeof res.ingest_silent === 'boolean' ? res.ingest_silent : null
+  return { success: true, data: { rows: Array.isArray(res.data) ? res.data : null, silent } }
 }
 
 /**
- * Haftalık rapor: "bu hafta" şeridi + en çok {@link WEEKLY_TEAMS_MAX} takımın rapor listesi (bu hafta ve geçen haftanın
- * yılları — ISO hafta yıl sınırında iki yıl). Bir takımın listesi okunamazsa o takımın geçen haftası "okunamadı" olur;
- * şerit okunamazsa yanıt olduğu gibi döner (kutu hata durumunda).
+ * Haftalık rapor: YALNIZ "bu hafta" şeridi (`/api/weekly-reports/this-week`) — bu ve geçen haftanın durumu, kimin
+ * ilerlettiği tek dar sunucu okumasından gelir; rapor listesi (içerik çözümlemeli, takım başına) OKUNMAZ (P-B incelemesi
+ * 2026-12-25). Eski sürüm geçen hafta alanlarını göndermez → kutu "bu sürümde yok" der, tahmin etmez.
  */
-export const fetchWeeklyReport = async () => {
-  const res = await api.weeklyReports.thisWeek()
-  if (!res || res.success === false) return res
-  const d = res.data || {}
-  const teams = Array.isArray(d.teams) ? d.teams : null
-  const year = Number(d.year); const week = Number(d.week)
-  if (!teams || !Number.isInteger(year) || !Number.isInteger(week)) return { success: true, data: { ...d, teams, prev: null, history: {} } }
-  const prev = previousIsoWeek(year, week)
-  if (!prev) return { success: true, data: { ...d, teams, prev: null, history: {} } }
-  const years = [...new Set([year, prev.year])]
-  const history = {}
-  await Promise.all(sortWeeklyTeams(teams).slice(0, WEEKLY_TEAMS_MAX).map(async (tm) => {
-    const key = String(tm.team_id)
-    try {
-      const lists = await Promise.all(years.map((y) => api.weeklyReports.list({ teamId: tm.team_id, year: y })))
-      history[key] = lists.every((r) => r && r.success !== false && Array.isArray(r.data))
-        ? { ok: true, rows: lists.flatMap((r) => r.data) }
-        : { ok: false, rows: [] }
-    } catch {
-      history[key] = { ok: false, rows: [] }
-    }
-  }))
-  return { success: true, data: { ...d, teams, prev, history } }
-}
+export const fetchWeeklyReport = () => api.weeklyReports.thisWeek()
 
 export const fetchRenewalPlans = () => api.getForecast()
 export const fetchRecentChanges = () => api.monitoring.getRecentChanges({ counts: false, size: RECENT_CHANGES_MAX })
@@ -135,12 +114,14 @@ export function HeartbeatLateWidget({ frame, refreshKey }) {
     : !s.known ? null
     : s.failed > 0 ? t('mydash.hb.failCount', s.failed)
     : s.problems > 0 ? t('mydash.hb.lateCount', s.problems)
+    : s.noKey > 0 ? t('mydash.hb.noKeyCount', s.noKey)
     : s.active === 0 ? t('mydash.hb.noneActive')
-    : s.unknownStates > 0 || s.silent ? t('mydash.hb.notCertain')
+    : s.unknownStates > 0 || s.silent !== false ? t('mydash.hb.notCertain')
     : t('mydash.hb.allOnTime')
   const open = linkTo(frame, 'heartbeat')
+  const certain = s.active > 0 && s.unknownStates === 0 && s.noKey === 0 && s.silent === false
   const emptyText = s.active === 0 ? t('mydash.hb.emptyNone')
-    : s.unknownStates > 0 || s.silent ? t('mydash.hb.emptyUncertain') : t('mydash.hb.empty')
+    : certain ? t('mydash.hb.empty') : t('mydash.hb.emptyUncertain')
   return (
     <WidgetCard frame={frame} Icon={HeartPulse} title={t('mydash.w.heartbeat_late')} tab="heartbeat"
       loading={loading} error={hidden || unsupported ? null : error} at={at} onRetry={reload} tone={tone} toneLabel={toneLabel}
@@ -150,9 +131,12 @@ export function HeartbeatLateWidget({ frame, refreshKey }) {
       }}>
       <StateBody hidden={hidden} unsupported={unsupported} known={s.known} empty={s.rows.length === 0} t={t} tv={frame.tv}
         emptyText={emptyText} emptyIcon={HeartPulse}
-        emptyTone={s.active > 0 && s.unknownStates === 0 && !s.silent ? 'success' : 'muted'} />
-      {!hidden && !unsupported && s.known && s.silent && (
+        emptyTone={certain ? 'success' : 'muted'} />
+      {!hidden && !unsupported && s.known && s.silent === true && (
         <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="mydash-hb-silent">{t('mydash.hb.silent')}</p>
+      )}
+      {!hidden && !unsupported && s.known && s.noKey > 0 && (
+        <p className="m-0 text-xs text-amber-700 dark:text-amber-300 [overflow-wrap:anywhere]" data-slot="mydash-hb-nokey">{t('mydash.hb.noKey', s.noKey)}</p>
       )}
       {!hidden && !unsupported && s.known && s.rows.length > 0 && (<>
         <List slot="mydash-hb-list">
@@ -176,12 +160,13 @@ export function HeartbeatLateWidget({ frame, refreshKey }) {
 
 // ── Haftalık rapor ─────────────────────────────────────────────────────────────────────────────────────
 
-function WeekLine({ label, status, who, sentAt, isPast, unknown, t, slot }) {
+function WeekLine({ label, status, who, sentAt, isPast, unknown, oldServer, t, slot }) {
   const key = weeklyStatusKey(status, sentAt)
   return (
-    <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs" data-slot={slot} data-state={unknown ? 'unknown' : status || 'unknown'}>
+    <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs" data-slot={slot}
+      data-state={oldServer ? 'unsupported' : unknown ? 'unknown' : status || 'unknown'}>
       <span className="text-muted-foreground">{label}</span>
-      {unknown ? <span className="text-muted-foreground">{t('mydash.wk.lastUnknown')}</span> : (
+      {unknown ? <span className="text-muted-foreground">{t(oldServer ? 'mydash.wk.lastOldServer' : 'mydash.wk.lastUnknown')}</span> : (
         <ToneBadge tone={key ? weeklyStatusTone(status, isPast) : 'muted'}
           className="h-auto overflow-visible rounded-md whitespace-normal">{key ? t(key) : t('mydash.wk.statusUnknown')}</ToneBadge>
       )}
@@ -227,7 +212,7 @@ export function WeeklyReportWidget({ frame, refreshKey }) {
                   <WeekLine label={t('mydash.wk.thisWeek')} status={r.now.status} who={r.now.who} sentAt={r.now.sentAt}
                     isPast={s.isPast} t={t} slot="mydash-wk-now" />
                   <WeekLine label={t('mydash.wk.lastWeek')} status={r.last.status} who={r.last.who} sentAt={r.last.sentAt}
-                    isPast unknown={r.last.unknown} t={t} slot="mydash-wk-last" />
+                    isPast unknown={r.last.unknown} oldServer={r.last.oldServer} t={t} slot="mydash-wk-last" />
                 </span>
               </RowShell>
             )
@@ -253,12 +238,18 @@ export function RenewalPlansWeekWidget({ frame, refreshKey }) {
     : !s.known ? null
     : s.past > 0 ? t('mydash.rp.pastCount', s.past)
     : s.total > 0 ? t('mydash.rp.count', s.total)
+    : s.domainsUnreadable ? t('mydash.rp.partShort')
     : t('mydash.rp.noneShort')
   return (
     <WidgetCard frame={frame} Icon={CalendarRange} title={t('mydash.w.renewal_plans_week')} tab="forecast"
       loading={loading} error={hidden || unsupported ? null : error} at={at} onRetry={reload} tone={tone} toneLabel={toneLabel}>
       <StateBody hidden={hidden} unsupported={unsupported} known={s.known} empty={s.total === 0} t={t} tv={frame.tv}
-        emptyText={t('mydash.rp.empty')} emptyIcon={CalendarRange} />
+        emptyText={t(s.domainsUnreadable ? 'mydash.rp.emptyCerts' : 'mydash.rp.empty')} emptyIcon={CalendarRange} />
+      {!hidden && !unsupported && s.known && s.domainsUnreadable && (
+        <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="mydash-rp-domains-unreadable">
+          {t('mydash.rp.domainsUnreadable')}
+        </p>
+      )}
       {!hidden && !unsupported && s.known && s.total > 0 && (<>
         <List slot="mydash-rp-list">
           {s.rows.map((r) => {
@@ -320,7 +311,7 @@ export function RecentChangesWidget({ frame, refreshKey }) {
 
 export function NoisyMonitorsWidget({ frame, refreshKey }) {
   const t = useT()
-  const { data, loading, error, at, status, reload } = useWidgetData(fetchNoisyMonitors, { refreshKey, pollMs: SLOW_POLL_MS })
+  const { data, loading, error, at, status, reload } = useWidgetData(fetchNoisyMonitors, { refreshKey, pollMs: NOISY_POLL_MS })
   const { hidden, unsupported } = accessOf(status)
   const s = noisySummary(hidden || unsupported ? null : data)
   const tone = hidden || unsupported || !s.known ? 'muted' : s.rows.length > 0 ? 'info' : 'muted'

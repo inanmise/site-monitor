@@ -282,4 +282,27 @@ class WeeklyReportEnrichmentQueriesTest {
         r.setUpdatedAt(updatedAt);
         return reportRepo.save(r);
     }
+
+    @Test
+    @DisplayName("P-B incelemesi (2026-12-25): findWeekStripRows — yalnız istenen takımların İKİ haftası, yıl sınırı dahil, dar sütunlar")
+    void weekStripRows() {
+        WeeklyReport now = report(2L, 1, "DRAFT", null);
+        now.setReportYear(2027); now.setUpdatedBy("Ayşe"); now.setCreatedBy("Ayşe"); reportRepo.save(now);
+        WeeklyReport prev = report(2L, 53, "APPROVED", null);
+        prev.setApprovedBy("PO"); prev.setSentAt("2026-12-31T10:00:00"); reportRepo.save(prev);
+        report(2L, 52, "APPROVED", null);            // başka hafta → gelmez
+        report(3L, 53, "PENDING_APPROVAL", null);    // istenmeyen takım → gelmez
+        WeeklyReport other = report(4L, 53, "REJECTED", null); other.setUpdatedBy("Can"); reportRepo.save(other);
+
+        List<Object[]> rows = reportRepo.findWeekStripRows(List.of(2L, 4L), 2027, 1, 2026, 53);
+        assertThat(rows).hasSize(3);
+        assertThat(rows).allSatisfy(r -> assertThat(r).hasSize(11));
+        assertThat(rows).extracting(r -> r[0] + "|" + r[1] + "|" + r[2] + "|" + r[4])
+                .containsExactlyInAnyOrder("2|2027|1|DRAFT", "2|2026|53|APPROVED", "4|2026|53|REJECTED");
+        Object[] p = rows.stream().filter(r -> "APPROVED".equals(r[4])).findFirst().orElseThrow();
+        assertThat(p[3]).isEqualTo(prev.getId());
+        assertThat(p[6]).isEqualTo("2026-12-31T10:00:00");
+        assertThat(p[8]).isEqualTo("PO");
+        assertThat(reportRepo.findWeekStripRows(List.of(9L), 2027, 1, 2026, 53)).isEmpty();
+    }
 }

@@ -310,11 +310,18 @@ describe('Panom — Geciken nabızlar', () => {
   })
 
   it('sorun yok + her durum biliniyor → yeşil; alım sessizse ya da durum bilinmiyorsa yeşil değil', async () => {
-    api.monitoring.getHeartbeatMonitors.mockResolvedValue({ success: true, data: [{ id: 1, name: 'A', state: 'UP', active: true }] })
+    api.monitoring.getHeartbeatMonitors.mockResolvedValue({ success: true, ingest_silent: false, data: [{ id: 1, name: 'A', state: 'UP', active: true }] })
     const { unmount } = render(<Shell initial={layout('heartbeat_late')}><MyDashPage /></Shell>)
     await waitFor(() => expect(widget('heartbeat_late')).toHaveAttribute('data-tone', 'success'))
     expect(widget('heartbeat_late')).toHaveTextContent(EN['mydash.hb.empty'])
     unmount(); clearSharedFetches()
+    // ingest_silent alanı yok (eski sürüm) → sessizlik bilinmiyor → gri, "hepsi zamanında" değil
+    api.monitoring.getHeartbeatMonitors.mockResolvedValue({ success: true, data: [{ id: 1, name: 'A', state: 'UP', active: true }] })
+    const r1 = render(<Shell initial={layout('heartbeat_late')}><MyDashPage /></Shell>)
+    await waitFor(() => expect(widget('heartbeat_late')).toHaveTextContent(EN['mydash.hb.emptyUncertain']))
+    expect(widget('heartbeat_late')).toHaveAttribute('data-tone', 'muted')
+    expect(q('heartbeat_late', 'mydash-hb-silent')).toBeNull()
+    r1.unmount(); clearSharedFetches()
     api.monitoring.getHeartbeatMonitors.mockResolvedValue({ success: true, ingest_silent: true, data: [{ id: 1, name: 'A', state: 'UP', active: true }] })
     const r2 = render(<Shell initial={layout('heartbeat_late')}><MyDashPage /></Shell>)
     await waitFor(() => expect(q('heartbeat_late', 'mydash-hb-silent')).not.toBeNull())
@@ -324,6 +331,18 @@ describe('Panom — Geciken nabızlar', () => {
     render(<Shell initial={layout('heartbeat_late')}><MyDashPage /></Shell>)
     await waitFor(() => expect(widget('heartbeat_late')).toHaveTextContent(EN['mydash.hb.emptyUncertain']))
     expect(widget('heartbeat_late')).toHaveAttribute('data-tone', 'muted')
+  })
+
+  it('etkin anahtarsız izleme → turuncu "Anahtarsız", not satırı; yeşil değil', async () => {
+    api.monitoring.getHeartbeatMonitors.mockResolvedValue({ success: true, ingest_silent: false, data: [
+      { id: 1, name: 'A', state: 'UP', active: true }, { id: 2, name: 'B', state: 'NO_KEY', active: true },
+    ] })
+    render(<Shell initial={layout('heartbeat_late')}><MyDashPage /></Shell>)
+    await waitFor(() => expect(q('heartbeat_late', 'mydash-hb-nokey')).not.toBeNull())
+    expect(widget('heartbeat_late')).toHaveAttribute('data-tone', 'warning')
+    expect(widget('heartbeat_late')).toHaveTextContent(EN['mydash.hb.noKeyCount'].replace('{0}', '1'))
+    expect(q('heartbeat_late', 'mydash-hb-nokey')).toHaveTextContent(EN['mydash.hb.noKey'].replace('{0}', '1'))
+    expect(widget('heartbeat_late')).toHaveTextContent(EN['mydash.hb.emptyUncertain'])
   })
 
   it('etkin izleme yok → gri "etkin izleme yok"', async () => {
@@ -337,22 +356,24 @@ describe('Panom — Geciken nabızlar', () => {
 // ── Haftalık rapor ────────────────────────────────────────────────────────────────────────────────────────
 
 describe('Panom — Haftalık rapor', () => {
-  const thisWeek = (teams, over = {}) => ({ success: true, data: { year: 2026, week: 52, due_at: '2026-12-25T17:00:00', is_past: false, teams, ...over } })
+  const thisWeek = (teams, over = {}) => ({ success: true, data: { year: 2026, week: 52, prev_year: 2026, prev_week: 51,
+    due_at: '2026-12-25T17:00:00', is_past: false, teams, ...over } })
 
-  it('bu hafta + geçen hafta (kim) çizilir; iade dikkat ister (kırmızı); satır raporu açar', async () => {
+  it('yalnız /this-week okunur (rapor listesi okunmaz); bu hafta + geçen hafta (kim); iade kırmızı; satır raporu açar', async () => {
     api.weeklyReports.thisWeek.mockResolvedValue(thisWeek([
-      { team_id: 3, team_name: LONG_NAME, status: 'REJECTED', report_id: 90 },
-      { team_id: 4, team_name: 'Altyapı', status: 'APPROVED', report_id: 91, sent_at: '2026-12-23T10:00:00' },
+      { team_id: 3, team_name: LONG_NAME, status: 'REJECTED', report_id: 90, who: 'Mehmet Demir',
+        prev: { status: 'APPROVED', report_id: 80, sent_at: null, who: 'Ayşe Yılmaz' } },
+      { team_id: 4, team_name: 'Altyapı', status: 'APPROVED', report_id: 91, sent_at: '2026-12-23T10:00:00', who: 'PO Kişi',
+        prev: { status: 'MISSING', report_id: null, sent_at: null, who: null } },
     ]))
-    api.weeklyReports.list.mockImplementation(({ teamId }) => Promise.resolve({ success: true, data: teamId === 3
-      ? [{ id: 80, report_year: 2026, week_no: 51, status: 'APPROVED', approved_by: 'Ayşe Yılmaz', submitted_by: 'Mehmet Demir' }]
-      : [] }))
     render(<Shell initial={layout('weekly_report')}><MyDashPage /></Shell>)
     await waitFor(() => expect(qa('weekly_report', 'mydash-wk-row')).toHaveLength(2))
-    expect(api.weeklyReports.list).toHaveBeenCalledWith({ teamId: 3, year: 2026 })
+    expect(api.weeklyReports.thisWeek).toHaveBeenCalled()
+    expect(api.weeklyReports.list).not.toHaveBeenCalled()
     const [first, second] = qa('weekly_report', 'mydash-wk-row')
     expect(first).toHaveAttribute('data-state', 'REJECTED')
     expect(first.querySelector('[data-slot="mydash-wk-team"]')).toHaveTextContent(LONG_NAME)
+    expect(first.querySelector('[data-slot="mydash-wk-now"]')).toHaveTextContent('Mehmet Demir')
     expect(first.querySelector('[data-slot="mydash-wk-last"]')).toHaveTextContent('Ayşe Yılmaz')
     expect(second.querySelector('[data-slot="mydash-wk-last"]')).toHaveAttribute('data-state', 'MISSING')
     expect(widget('weekly_report')).toHaveAttribute('data-tone', 'danger')
@@ -361,14 +382,24 @@ describe('Panom — Haftalık rapor', () => {
     expect(navs.at(-1)).toEqual({ tab: 'weeklyreports', params: { w_id: '90' } })
   })
 
-  it('geçen haftanın listesi okunamazsa "okunamadı" (yanlış "eksik" değil); tüm takımlar onaylıysa yeşil', async () => {
+  it('takımın geçen hafta bilgisi yoksa "okunamadı" (yanlış "eksik" değil); tüm takımlar onaylıysa yeşil', async () => {
     api.weeklyReports.thisWeek.mockResolvedValue(thisWeek([{ team_id: 5, team_name: 'Ağ', status: 'APPROVED', report_id: 7 }]))
-    api.weeklyReports.list.mockResolvedValue(fail(500))
     render(<Shell initial={layout('weekly_report')}><MyDashPage /></Shell>)
     await waitFor(() => expect(qa('weekly_report', 'mydash-wk-row')).toHaveLength(1))
     expect(q('weekly_report', 'mydash-wk-last')).toHaveAttribute('data-state', 'unknown')
     expect(q('weekly_report', 'mydash-wk-last')).toHaveTextContent(EN['mydash.wk.lastUnknown'])
     expect(widget('weekly_report')).toHaveAttribute('data-tone', 'success')
+  })
+
+  it('eski sürüm (prev_year / prev_week yok) → geçen hafta "bu sürümde gösterilmiyor"; ton yalnız bu haftadan', async () => {
+    api.weeklyReports.thisWeek.mockResolvedValue({ success: true, data: { year: 2026, week: 52, due_at: '2026-12-25T17:00:00',
+      is_past: false, teams: [{ team_id: 5, team_name: 'Ağ', status: 'DRAFT', report_id: 7 }] } })
+    render(<Shell initial={layout('weekly_report')}><MyDashPage /></Shell>)
+    await waitFor(() => expect(qa('weekly_report', 'mydash-wk-row')).toHaveLength(1))
+    expect(q('weekly_report', 'mydash-wk-last')).toHaveAttribute('data-state', 'unsupported')
+    expect(q('weekly_report', 'mydash-wk-last')).toHaveTextContent(EN['mydash.wk.lastOldServer'])
+    expect(api.weeklyReports.list).not.toHaveBeenCalled()
+    expect(widget('weekly_report')).toHaveAttribute('data-tone', 'warning')
   })
 
   it('beklenen rapor yok → gri boş durum', async () => {
@@ -410,6 +441,17 @@ describe('Panom — Bu haftanın yenileme planları', () => {
     api.getForecast.mockResolvedValue({ success: true, data: { certs: [], domains: [] } })
     render(<Shell initial={layout('renewal_plans_week')}><MyDashPage /></Shell>)
     await waitFor(() => expect(widget('renewal_plans_week')).toHaveTextContent(EN['mydash.rp.empty']))
+    expect(widget('renewal_plans_week')).toHaveAttribute('data-tone', 'muted')
+  })
+
+  it('alan adı planları okunamadı (domains_error) → "okunamadı" notu, asla "plan yok" değil; gri', async () => {
+    api.getForecast.mockResolvedValue({ success: true, data: { certs: [], domains: [], domains_error: true } })
+    render(<Shell initial={layout('renewal_plans_week')}><MyDashPage /></Shell>)
+    await waitFor(() => expect(q('renewal_plans_week', 'mydash-rp-domains-unreadable')).not.toBeNull())
+    expect(q('renewal_plans_week', 'mydash-rp-domains-unreadable')).toHaveTextContent(EN['mydash.rp.domainsUnreadable'])
+    expect(widget('renewal_plans_week')).toHaveTextContent(EN['mydash.rp.emptyCerts'])
+    expect(widget('renewal_plans_week')).not.toHaveTextContent(EN['mydash.rp.empty'])
+    expect(widget('renewal_plans_week')).toHaveTextContent(EN['mydash.rp.partShort'])
     expect(widget('renewal_plans_week')).toHaveAttribute('data-tone', 'muted')
   })
 })

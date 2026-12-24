@@ -87,6 +87,60 @@ public class AlertNoiseService {
 
     void setAppliedService(AlertNoiseAppliedService appliedService) { this.appliedService = appliedService; }
 
+    /**
+     * Kurum geneli ham okuma belleği (2026-12-25, P-B incelemesi): Kişisel Panom'un "en gürültülü izlemeler" kutusu ve
+     * Alarm Geçmişi'nin gürültü paneli bu ucu yoklar; pencere alarmları + envanter + fırtına sayıları her çağrıda baştan
+     * okunuyordu. Bellek KAPSAMSIZ ham satırları tutar ({@link OrgRows}); kapsam (takım görünürlüğü) ve takım süzgeci her
+     * çağrıda bellekte uygulanır — farklı kapsamdaki iki kullanıcı aynı satırlardan kendi sonucunu üretir. Anahtar = gün
+     * sayısı + pencere başlangıcı (İstanbul günü değişince yeni anahtar). Bir parçası okunamayan (envanter / fırtına)
+     * anlık görüntü SAKLANMAZ (bir sonraki çağrı yeniden okur). {@code 0} = kapalı (elle kurulan testlerin varsayılanı).
+     */
+    @org.springframework.beans.factory.annotation.Value("${site.monitor.alerts.noise-cache-ms:60000}")
+    private long cacheMs = 0;
+    private final com.sitemonitor.util.TtlMemo<OrgRows> orgMemo = new com.sitemonitor.util.TtlMemo<>(16);
+
+    void setCacheMs(long cacheMs) { this.cacheMs = cacheMs; }
+
+    /**
+     * Kapsamsız ham okuma: pencere alarmları (en yeni önce, kararlı), etkin envanterin {@code [alan adı, SY, UG]} satırları,
+     * takım → fırtına sayısı. {@code partial} = envanter ya da fırtına okunamadı (bugünkü gibi boş sayılır, ama saklanmaz).
+     * Paylaşılır — değiştirilmez.
+     */
+    record OrgRows(List<Ev> events, List<Object[]> inventory, Map<Long, Integer> storms, boolean partial) {}
+
+    private OrgRows orgRows(int d, String since) {
+        return orgMemo.get(d + "|" + since, cacheMs, false, () -> readOrgRows(since),
+                r -> r.partial() ? 0L : Long.MAX_VALUE);
+    }
+
+    private OrgRows readOrgRows(String since) {
+        List<Ev> events = new ArrayList<>();
+        for (Object[] r : alertEventRepo.findNoiseRowsSince(since)) {
+            if (r == null || r.length < 9) continue;
+            events.add(Ev.of(r));
+        }
+        events.sort(NEWEST_FIRST);   // kararlı: eski ORDER BY createdAt DESC ile aynı geçiş sırası
+        boolean partial = false;
+        List<Object[]> inventory = List.of();
+        try {
+            inventory = List.copyOf(inventoryRepo.findActiveDomainTeams().stream().filter(Objects::nonNull).toList());
+        } catch (Exception e) {
+            partial = true;
+            log.debug("noise: envanter okunamadı: {}", e.toString());
+        }
+        Map<Long, Integer> storms = new HashMap<>();
+        try {
+            for (Object[] row : stormRepo.lastStormPerTeam(since)) {
+                if (row == null || row.length < 3 || !(row[0] instanceof Number tid) || !(row[2] instanceof Number n)) continue;
+                storms.put(tid.longValue(), n.intValue());
+            }
+        } catch (Exception e) {
+            partial = true;
+            log.debug("noise: fırtına sayısı okunamadı: {}", e.toString());
+        }
+        return new OrgRows(List.copyOf(events), inventory, Map.copyOf(storms), partial);
+    }
+
     /** Hedefe bağlı önerilere {@code applied} ekler (yalnız öneri hedeflerinin açılış anları toplanır — ek sorgu yok). */
     private void annotateApplied(List<Map<String, Object>> sugs, List<Ev> events, String since, Predicate<Long> canViewTeam) {
         if (appliedService == null || sugs.isEmpty()) return;
@@ -149,21 +203,20 @@ public class AlertNoiseService {
     @Transactional(readOnly = true)
     public Map<String, Object> build(int days, Long teamFilter, Predicate<Long> canViewTeam) {
         int d = Math.max(1, Math.min(MAX_DAYS, days));
-        Set<String> domains = new HashSet<>();
-        Map<String, Long> domainTeam = new HashMap<>();
-        Map<String, Long> domainUg = new HashMap<>();
-        loadVisibleInventory(canViewTeam, domains, domainTeam, domainUg, "noise");
-
         // Pencere ile kovalar AYNI takvimden: olaylar UTC kayan pencereden çekilirken kovalar
         // LocalDate.now(IST) ile kuruluyordu ve :81 computeIfPresent kullandığı için haritada
         // olmayan gün SESSİZCE düşüyordu. d=7, 13:00 IST: since = 6 gün önce 10:00Z, kovalar
         // bugün dâhil son 7 IST günü → o gün 10:00Z-21:00Z arasında açılan alarmlar total'e
         // giriyor ama series'ten düşüyordu (KPI 120, kıvılcım çizgisinin toplamı 97).
         String since = ISO.format(LocalDate.now(IST).minusDays(d - 1L).atStartOfDay(IST).toInstant());
+        OrgRows org = orgRows(d, since);   // kurum geneli ham satırlar (bellekli); kapsam aşağıda bellekte
+        Set<String> domains = new HashSet<>();
+        Map<String, Long> domainTeam = new HashMap<>();
+        Map<String, Long> domainUg = new HashMap<>();
+        visibleInventory(org.inventory(), canViewTeam, domains, domainTeam, domainUg);
+
         List<Ev> events = new ArrayList<>();
-        for (Object[] r : alertEventRepo.findNoiseRowsSince(since)) {
-            if (r == null || r.length < 9) continue;
-            Ev e = Ev.of(r);
+        for (Ev e : org.events()) {
             boolean vis = (e.teamId() != null && canViewTeam.test(e.teamId())) || (e.domain() != null && domains.contains(e.domain()));
             if (!vis) continue;
             if (teamFilter != null && !matchesTeam(teamFilter, teamOf(e, domainTeam), e.domain(), domainTeam, domainUg)) continue;
@@ -243,14 +296,8 @@ public class AlertNoiseService {
             }
         }
 
-        // ── Fırtına sayıları (takım başına, pencere) ──
-        Map<Long, Integer> stormsPerTeam = new HashMap<>();
-        try {
-            for (Object[] row : stormRepo.lastStormPerTeam(since)) {
-                if (row == null || row.length < 3 || !(row[0] instanceof Number tid) || !(row[2] instanceof Number n)) continue;
-                stormsPerTeam.put(tid.longValue(), n.intValue());
-            }
-        } catch (Exception e) { log.debug("noise: fırtına sayısı okunamadı: {}", e.toString()); }
+        // ── Fırtına sayıları (takım başına, pencere) — kurum geneli ham okumadan ──
+        Map<Long, Integer> stormsPerTeam = org.storms();
 
         // ── Hedef satırları + desen sınıflandırması ──
         List<Map<String, Object>> top = new ArrayList<>();
@@ -494,18 +541,24 @@ public class AlertNoiseService {
     private void loadVisibleInventory(Predicate<Long> canViewTeam, Set<String> domains, Map<String, Long> domainTeam,
                                       Map<String, Long> domainUg, String where) {
         try {
-            for (Object[] r : inventoryRepo.findActiveDomainTeams()) {
-                if (r == null || r.length < 2) continue;
-                String domain = r[0] == null ? null : String.valueOf(r[0]);
-                Long teamId = r[1] instanceof Number n ? n.longValue() : null;
-                Long ugId = r.length > 2 && r[2] instanceof Number u ? u.longValue() : null;
-                if (canViewTeam.test(teamId) || (ugId != null && canViewTeam.test(ugId))) {
-                    domains.add(domain);
-                    if (teamId != null) domainTeam.put(domain, teamId);
-                    if (ugId != null) domainUg.put(domain, ugId);
-                }
-            }
+            visibleInventory(inventoryRepo.findActiveDomainTeams(), canViewTeam, domains, domainTeam, domainUg);
         } catch (Exception e) { log.debug("{}: envanter okunamadı: {}", where, e.toString()); }
+    }
+
+    /** Envanter satırlarından ({@code [alan adı, SY, UG]}) çağıranın görebildiklerini toplar — SY ya da UG görülebilirse. */
+    private static void visibleInventory(List<Object[]> rows, Predicate<Long> canViewTeam, Set<String> domains,
+                                         Map<String, Long> domainTeam, Map<String, Long> domainUg) {
+        for (Object[] r : rows) {
+            if (r == null || r.length < 2) continue;
+            String domain = r[0] == null ? null : String.valueOf(r[0]);
+            Long teamId = r[1] instanceof Number n ? n.longValue() : null;
+            Long ugId = r.length > 2 && r[2] instanceof Number u ? u.longValue() : null;
+            if (canViewTeam.test(teamId) || (ugId != null && canViewTeam.test(ugId))) {
+                domains.add(domain);
+                if (teamId != null) domainTeam.put(domain, teamId);
+                if (ugId != null) domainUg.put(domain, ugId);
+            }
+        }
     }
 
     /** Takım süzgeci — Alarm Geçmişi listesiyle AYNI: damga / SY (olayın takımı) ya da envanterin UG takımı. */

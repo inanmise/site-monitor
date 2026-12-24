@@ -140,6 +140,22 @@ public interface WeeklyReportRepository extends JpaRepository<WeeklyReport, Long
             + " OR (r.status = 'REJECTED' AND r.rejectedAt >= :since) ORDER BY r.id DESC")
     List<Object[]> findInboxOpenRows(@Param("since") String since, org.springframework.data.domain.Pageable page);
 
+    /**
+     * "Bu hafta" şeridi (2026-12-25, P-B incelemesi): takımların İKİ haftası (bu ISO hafta + bir önceki) TEK dar okumada —
+     * içerik JSON'u, posta durumları, yorum sayıları OKUNMAZ (Kişisel Panom'un haftalık rapor kutusu ve TV duvarı bunu
+     * yoklar). Sütunlar {@code [teamId, reportYear, weekNo, id, status, updatedAt, sentAt, submittedBy, approvedBy,
+     * updatedBy, createdBy]}. Çağıran takım kimliklerini 500'lük dilimlerle verir; 5 sn sorgu sınırı. İndeks
+     * ux_weekly_report_team_week.
+     */
+    @org.springframework.data.jpa.repository.QueryHints(@jakarta.persistence.QueryHint(
+            name = "jakarta.persistence.query.timeout", value = "5000"))
+    @Query("SELECT r.teamId, r.reportYear, r.weekNo, r.id, r.status, r.updatedAt, r.sentAt, r.submittedBy, r.approvedBy,"
+            + " r.updatedBy, r.createdBy FROM WeeklyReport r WHERE r.teamId IN :teamIds"
+            + " AND ((r.reportYear = :y1 AND r.weekNo = :w1) OR (r.reportYear = :y2 AND r.weekNo = :w2))")
+    List<Object[]> findWeekStripRows(@Param("teamIds") java.util.Collection<Long> teamIds,
+                                     @Param("y1") Integer y1, @Param("w1") Integer w1,
+                                     @Param("y2") Integer y2, @Param("w2") Integer w2);
+
     /** PENDING_APPROVAL → APPROVED (uygulama içi onay); belirteç ve kilit temizlenir, iade notu silinir. */
     @Modifying
     @Transactional

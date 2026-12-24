@@ -12,8 +12,13 @@ import { activeToggle, detailKey, isDeleted, linkFor as changeLinkFor, resourceN
 import { noiseMonitorTarget } from '../admin/alerts/noiseModel.js'
 import { zonedMs } from '../../utils/relativeTime.js'
 
-/** Yavaş değişen ağır kaynaklar (gürültü analizi, yenileme takvimi, haftalık rapor geçmişi) en sık 5 dakikada bir okunur. */
+/** Yavaş değişen kaynaklar (yenileme takvimi, haftalık rapor şeridi) en sık 5 dakikada bir okunur. */
 export const SLOW_POLL_MS = 5 * 60_000
+/**
+ * Gürültü analizi (7 günlük alarm okuması + öneriler) en sık 15 dakikada bir okunur — sunucu sonucu 60 sn kurum çapında
+ * önbellekler, ama bir TV duvarı bu kutuyu ayrıca sık okumamalı (P-B incelemesi 2026-12-25).
+ */
+export const NOISY_POLL_MS = 15 * 60_000
 
 const DAY_MS = 86_400_000
 /** Kurum saat dilimi (Europe/Istanbul) — sabit UTC+3, yaz saati yok. */
@@ -28,14 +33,17 @@ const str = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 export const HB_PROBLEM_STATES = Object.freeze(['FAILED', 'OVERRUN', 'LATE'])
 
 /**
- * Nabız izlemeleri özeti: `{ known, rows, problems, failed, active, unknownStates, silent, more }`.
+ * Nabız izlemeleri özeti: `{ known, rows, problems, failed, active, unknownStates, noKey, silent, more }`.
  *  - rows: etkin izlemelerden durumu FAILED / OVERRUN / LATE olanlar, en kötü önce (aynı durumda en eski son süre önce);
  *  - unknownStates: etkin olup durumu bilinmeyen izleme sayısı (varsa "sorun yok" yeşili çizilmez);
- *  - silent: sunucu "alım sessiz" diyorsa (yeni GECİKTİ kararları tutuluyor) — yeşil çizilmez.
+ *  - noKey: etkin olup ANAHTARI olmayan (NO_KEY) izleme sayısı — sinyal alamaz, hiç alarm açmaz; ayrı turuncu sayı,
+ *    asla "zamanında" yeşili (P-B incelemesi 2026-12-25);
+ *  - silent: sunucu "alım sessiz" diyorsa true (yeni GECİKTİ kararları tutuluyor), false = değil, null = sunucu bildirmedi
+ *    (eski sürüm / alan yok) — true ya da null iken yeşil çizilmez.
  */
 export function heartbeatLateSummary(data, limit = 5) {
   const list = asArray(data?.rows)
-  if (!list) return { known: false, rows: [], problems: 0, failed: 0, active: 0, unknownStates: 0, silent: false, more: 0 }
+  if (!list) return { known: false, rows: [], problems: 0, failed: 0, active: 0, unknownStates: 0, noKey: 0, silent: null, more: 0 }
   const active = list.filter((m) => m && m.active !== false)
   const problems = active.filter((m) => HB_PROBLEM_STATES.includes(hbStateOf(m)))
   const rank = (m) => HB_STATES.indexOf(hbStateOf(m))
@@ -50,50 +58,27 @@ export function heartbeatLateSummary(data, limit = 5) {
     failed: problems.filter((m) => hbStateOf(m) === 'FAILED').length,
     active: active.length,
     unknownStates: active.filter((m) => hbStateOf(m) == null).length,
-    silent: data?.silent === true,
+    noKey: active.filter((m) => hbStateOf(m) === 'NO_KEY').length,
+    silent: typeof data?.silent === 'boolean' ? data.silent : null,
     more: Math.max(0, sorted.length - cap),
   }
 }
 
-/** Kutu tonu: başarısız varsa kırmızı, başka sorun turuncu; sorun yoksa YALNIZ her durum biliniyor ve alım sessiz değilse yeşil. */
+/**
+ * Kutu tonu: başarısız varsa kırmızı, başka sorun ya da anahtarsız izleme turuncu; sorun yoksa YALNIZ her durum biliniyor
+ * ve alım kesin sessiz DEĞİLSE (silent === false) yeşil.
+ */
 export function heartbeatTone(s) {
   if (!s.known) return 'muted'
   if (s.failed > 0) return 'danger'
-  if (s.problems > 0) return 'warning'
-  if (s.active === 0 || s.unknownStates > 0 || s.silent) return 'muted'
+  if (s.problems > 0 || s.noKey > 0) return 'warning'
+  if (s.active === 0 || s.unknownStates > 0 || s.silent !== false) return 'muted'
   return 'success'
-}
-
-// ── ISO hafta yardımcıları (haftalık rapor) ─────────────────────────────────────────────────────────
-
-/** Bir UTC gününün ISO haftası: `{ year, week }`. */
-export function isoWeekOf(utcMs) {
-  const d = new Date(utcMs)
-  const day = (d.getUTCDay() + 6) % 7
-  const thursday = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - day + 3)
-  const year = new Date(thursday).getUTCFullYear()
-  const firstThursday = Date.UTC(year, 0, 4)
-  const fd = (new Date(firstThursday).getUTCDay() + 6) % 7
-  const week1Thursday = firstThursday - fd * DAY_MS + 3 * DAY_MS
-  return { year, week: 1 + Math.round((thursday - week1Thursday) / (7 * DAY_MS)) }
-}
-
-/** ISO yılının hafta sayısı (52 ya da 53): 28 Aralık her zaman yılın son haftasındadır. */
-export function isoWeeksInYear(year) {
-  return isoWeekOf(Date.UTC(year, 11, 28)).week
-}
-
-/** Önceki ISO hafta; geçersiz girdi → null. */
-export function previousIsoWeek(year, week) {
-  const y = Number(year); const w = Number(week)
-  if (!Number.isInteger(y) || !Number.isInteger(w) || w < 1 || w > 53) return null
-  if (w > 1) return { year: y, week: w - 1 }
-  return { year: y - 1, week: isoWeeksInYear(y - 1) }
 }
 
 // ── Haftalık rapor ──────────────────────────────────────────────────────────────────────────────────
 
-/** Kutuda gösterilen takım sayısı tavanı — her takım için geçmiş satırları ayrı okunur (istek sayısı sınırlı kalsın). */
+/** Kutuda gösterilen takım sayısı tavanı (yalnız gösterim — veri tek `/this-week` okumasından gelir). */
 export const WEEKLY_TEAMS_MAX = 3
 
 export const WEEKLY_STATUSES = Object.freeze(['MISSING', 'DRAFT', 'REJECTED', 'PENDING_APPROVAL', 'APPROVED'])
@@ -131,49 +116,40 @@ export function weeklyStatusTone(status, isPast) {
   return 'muted'
 }
 
-/** Raporu kimin ilerlettiği (görünen ad): onaylı → onaylayan, onay bekleyen → gönderen, diğerleri → son düzenleyen. */
-export function weeklyWho(row) {
-  if (!row) return null
-  const pick = row.status === 'APPROVED' ? (row.approved_by || row.submitted_by)
-    : row.status === 'PENDING_APPROVAL' ? row.submitted_by
-      : (row.updated_by || row.created_by)
-  const v = str(pick || row.updated_by || row.created_by).trim()
-  return v || null
-}
+const whoOf = (v) => { const x = str(v).trim(); return x || null }
 
 /**
- * Haftalık rapor kutusu özeti. `data` getiricinin birleşik yanıtı: `{ year, week, due_at, is_past, teams, prev, history }`.
- * history: `{ [teamId]: { ok: bool, rows: [] } }` (rapor listesi okunamayan takımda ok=false → geçen hafta "okunamadı").
- * Dönüş: `{ known, dueAt, isPast, rows: [{team_id, team_name, now:{status, who, reportId, sentAt}, last:{status|null,
- * who, reportId, unknown}}], more, attention, missing, approved, total }`.
+ * Haftalık rapor kutusu özeti — YALNIZ `/api/weekly-reports/this-week` yanıtından (rapor listesi okunmaz; P-B incelemesi
+ * 2026-12-25). Yanıt: `{ year, week, due_at, is_past, prev_year, prev_week, teams: [{team_id, team_name, status, report_id,
+ * sent_at, who, prev: {status, report_id, sent_at, who}}] }`. `prev_year` / `prev_week` eski sürümde yoktur → geçen hafta
+ * "bu sürümde yok" (`oldServer`), takımın `prev`'i yoksa "okunamadı" — ikisi de tahmin edilmez; kutu tonu yalnız bu haftaya
+ * bakar.
+ * Dönüş: `{ known, dueAt, isPast, lastSupported, rows: [{team_id, team_name, now:{status, who, reportId, sentAt},
+ * last:{status|null, who, reportId, sentAt, unknown, oldServer}}], more, attention, missing, approved, total }`.
  */
 export function weeklySummary(data) {
   const teams = asArray(data?.teams)
-  if (!teams) return { known: false, rows: [], more: 0, attention: 0, missing: 0, approved: 0, total: 0, dueAt: null, isPast: false }
+  if (!teams) return { known: false, rows: [], more: 0, attention: 0, missing: 0, approved: 0, total: 0, dueAt: null, isPast: false, lastSupported: false }
   const isPast = data?.is_past === true
-  const prev = data?.prev || null
-  const history = data?.history || {}
+  const lastSupported = Number.isInteger(data?.prev_year) && Number.isInteger(data?.prev_week)
   const sorted = sortWeeklyTeams(teams)
   const rows = sorted.slice(0, WEEKLY_TEAMS_MAX).map((tm) => {
-    const h = history[String(tm.team_id)]
-    const ok = h?.ok === true
-    const list = ok ? (asArray(h.rows) || []) : []
-    const nowRow = list.find((r) => Number(r.report_year) === Number(data.year) && Number(r.week_no) === Number(data.week)) || null
-    const lastRow = prev ? list.find((r) => Number(r.report_year) === prev.year && Number(r.week_no) === prev.week) || null : null
+    const p = tm?.prev
+    const lastKnown = lastSupported && p != null && typeof p === 'object' && typeof p.status === 'string'
     return {
       team_id: tm.team_id,
       team_name: tm.team_name,
-      now: { status: tm.status, who: weeklyWho(nowRow), reportId: tm.report_id ?? nowRow?.id ?? null, sentAt: tm.sent_at ?? null },
-      last: ok && prev
-        ? { status: lastRow ? lastRow.status : 'MISSING', who: weeklyWho(lastRow), reportId: lastRow?.id ?? null, sentAt: lastRow?.sent_at ?? null, unknown: false }
-        : { status: null, who: null, reportId: null, sentAt: null, unknown: true },
+      now: { status: tm.status, who: whoOf(tm.who), reportId: tm.report_id ?? null, sentAt: tm.sent_at ?? null },
+      last: lastKnown
+        ? { status: p.status, who: whoOf(p.who), reportId: p.report_id ?? null, sentAt: p.sent_at ?? null, unknown: false, oldServer: false }
+        : { status: null, who: null, reportId: null, sentAt: null, unknown: true, oldServer: !lastSupported },
     }
   })
   const missing = teams.filter((tm) => tm.status === 'MISSING').length
   const approved = teams.filter((tm) => tm.status === 'APPROVED').length
   const attention = teams.filter((tm) => tm.status === 'REJECTED' || (isPast && (tm.status === 'MISSING' || tm.status === 'DRAFT'))).length
   return {
-    known: true, dueAt: data?.due_at || null, isPast, rows,
+    known: true, dueAt: data?.due_at || null, isPast, lastSupported, rows,
     more: Math.max(0, sorted.length - rows.length), attention, missing, approved, total: teams.length,
   }
 }
@@ -210,14 +186,17 @@ const dayOf = (v) => { const s = str(v).slice(0, 10); return DAY_RE.test(s) ? s 
 
 /**
  * Bu İstanbul haftasına tarihli yenileme planları: sertifikalar (`certs`, yenilemesi görülmüş `done` planlar hariç) ve alan
- * adı izlemeleri (`domains`). Dönüş `{ known, rows, more, past, total, week }`; satır `{ kind, key, name, day, team, by, past,
- * today }`, güne göre sıralı. Geçmiş gün (bu hafta, bugünden önce) planı yenilenmemişse `past`.
+ * adı izlemeleri (`domains`). Dönüş `{ known, rows, more, past, total, week, domainsUnreadable }`; satır `{ kind, key, name, day,
+ * team, by, past, today }`, güne göre sıralı. Geçmiş gün (bu hafta, bugünden önce) planı yenilenmemişse `past`.
+ * `domainsUnreadable`: yanıt `domains_error: true` taşıyor (alan adı bölümü okunamadı) — bileşen o kısmı gri "okunamadı" yazar.
  */
 export function renewalPlansSummary(data, now = Date.now(), limit = 6) {
   const certs = asArray(data?.certs)
-  const domains = asArray(data?.domains)
+  // domains_error: alan adı bölümü okunamadı (sunucu boş liste + bayrak döner) → o kısım "okunamadı", asla "plan yok".
+  const domainsUnreadable = data?.domains_error === true
+  const domains = domainsUnreadable ? null : asArray(data?.domains)
   const week = istanbulWeek(now)
-  if (!certs && !domains) return { known: false, rows: [], more: 0, past: 0, total: 0, week }
+  if (!certs && !domains) return { known: false, rows: [], more: 0, past: 0, total: 0, week, domainsUnreadable }
   const inWeek = (day) => day && day >= week.monday && day <= week.sunday
   const items = []
   for (const c of certs || []) {
@@ -235,7 +214,8 @@ export function renewalPlansSummary(data, now = Date.now(), limit = 6) {
   for (const it of items) { it.past = it.day < week.today; it.today = it.day === week.today }
   items.sort((a, b) => a.day.localeCompare(b.day) || a.name.localeCompare(b.name, 'tr'))
   const cap = Math.max(1, limit)
-  return { known: true, rows: items.slice(0, cap), more: Math.max(0, items.length - cap), past: items.filter((i) => i.past).length, total: items.length, week }
+  return { known: true, rows: items.slice(0, cap), more: Math.max(0, items.length - cap), past: items.filter((i) => i.past).length,
+    total: items.length, week, domainsUnreadable }
 }
 
 /** Satırın hedefi: sertifika → Sertifika Panosu kart penceresi; alan adı izlemesi → izleme ayrıntısı. */

@@ -267,6 +267,8 @@ public class UserPreferencesService {
         }
         List<Map<String, Object>> widgets = new ArrayList<>();
         Set<String> ids = new LinkedHashSet<>();
+        Set<String> kept = new LinkedHashSet<>();
+        Set<String> singleSeen = new LinkedHashSet<>();
         for (Object o : list) {
             if (!(o instanceof Map<?, ?> w)) throw bad("Pano kutusu bir nesne olmalı.", "A dashboard widget must be an object.");
             String id = String.valueOf(w.get("id"));
@@ -276,6 +278,10 @@ public class UserPreferencesService {
                 throw bad("Geçersiz pano kutusu.", "Invalid dashboard widget.");
             }
             if (!ids.add(id)) throw bad("Pano kutusu kimliği tekrarlanıyor.", "Duplicate dashboard widget id.");
+            // P-B incelemesi (2026-12-25): not ve hızlı bağlantılar belgede BİRER tane — sonrakiler sessizce düşer (istemci
+            // de ikinciyi eklemez; elle kurulmuş istek bayt tavanını kutu sayısıyla çarpamasın)
+            if (SINGLE_INSTANCE_TYPES.contains(type) && !singleSeen.add(type)) continue;
+            kept.add(id);
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("id", id);
             out.put("type", type);
@@ -306,7 +312,7 @@ public class UserPreferencesService {
         if (m.get("range") instanceof String range && DASHBOARD_RANGES.contains(range)) doc.put("range", range);
         Integer refresh = normalizeRefreshSec(m.get("refreshSec"));
         if (refresh != null) doc.put("refreshSec", refresh);
-        List<String> phone = normalizePhoneWidgets(m.get("phoneWidgets"), ids);
+        List<String> phone = normalizePhoneWidgets(m.get("phoneWidgets"), kept);
         if (phone != null) doc.put("phoneWidgets", phone);
         return doc;
     }
@@ -317,6 +323,8 @@ public class UserPreferencesService {
     public static final String NOTE_TYPE = "note";
     /** Hızlı bağlantılar kutusunun türü; bağlantı listesi yalnız bu türde saklanır. */
     public static final String QUICK_LINKS_TYPE = "quick_links";
+    /** Belgede en çok BİR tane tutulan kutu türleri (sonrakiler düşer). */
+    static final Set<String> SINGLE_INSTANCE_TYPES = Set.of(NOTE_TYPE, QUICK_LINKS_TYPE);
     /** Not en çok bu kadar karakter (kod noktası) — ön yüz personalModel.NOTE_MAX ile aynı. */
     public static final int MAX_NOTE_CHARS = 1000;
     /** Bir kutuda en çok bağlantı — ön yüz personalModel.LINKS_MAX ile aynı. */

@@ -258,6 +258,27 @@ class UserPreferencesServiceTest {
     }
 
     @Test
+    @DisplayName("P-B incelemesi (2026-12-25): belgede BİRER not ve hızlı bağlantılar kutusu — sonrakiler sessizce düşer, telefon listesinden de")
+    void dashboardSingleNoteAndQuickLinks() {
+        var d = savedDashboard(map("widgets", List.of(
+                map("id", "n1", "type", "note", "size", "md", "note", "ilk"),
+                map("id", "q1", "type", "quick_links", "size", "md", "links", List.of(map("label", "A", "tab", "dashboard"))),
+                map("id", "n2", "type", "note", "size", "md", "note", "ikinci"),
+                map("id", "a1", "type", "alerts_open", "size", "sm"),
+                map("id", "q2", "type", "quick_links", "size", "sm", "links", List.of(map("label", "B", "tab", "dashboard"))),
+                map("id", "n3", "type", "note", "size", "sm")),
+                "phoneWidgets", List.of("n2", "a1", "n1", "q2")));
+        var w = widgetsOf(d);
+        assertThat(w).extracting(x -> x.get("id")).containsExactly("n1", "q1", "a1");
+        assertThat(w.get(0)).containsEntry("note", "ilk");
+        assertThat(d.get("phoneWidgets")).isEqualTo(List.of("a1", "n1"));
+        // Kimlik tekrarı düşen kutuda da hata kalır
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> UserPreferencesService.normalizeDashboard(map("widgets", List.of(
+                map("id", "n1", "type", "note", "size", "md"), map("id", "n1", "type", "note", "size", "md")))))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     @DisplayName("P-B: dış adres kuralı — http(s), yazdırılabilir ASCII, kullanıcı bilgisi yok, boş olmayan konak, port 1–5 rakam, ≤ 500")
     void quickLinkUrlRule() {
         for (String ok : List.of("https://example.com", "HTTP://Example.com/x", "https://a.b/c?d=e&f=g#h", "http://[::1]:8080/",

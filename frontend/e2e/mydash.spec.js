@@ -80,17 +80,15 @@ const PB_RESPONSES = {
     { id: 13, name: 'Gece Mutabakat İşi (Kart Ödemeleri / Tahsilat Uzlaşma)', state: 'LATE', active: true, team_name: LONG_TEAM, deadline_at: new Date(Date.now() - 300_000).toISOString() },
     { id: 14, name: 'Saatlik Yedekleme', state: 'UP', active: true, team_name: LONG_TEAM },
   ] }),
-  '/api/weekly-reports/this-week': () => ({ success: true, data: { year: 2026, week: 52, due_at: '2026-12-25T17:00:00', is_past: false, teams: [
-    { team_id: 5, team_name: LONG_TEAM, status: 'DRAFT', report_id: 90, sent_at: null },
-    { team_id: 6, team_name: 'Kart Ödeme Sistemleri ve Uzlaşma Operasyonları Ekibi (Teknoloji)', status: 'APPROVED', report_id: 91, sent_at: '2026-12-23T10:00:00' },
-  ] } }),
-  '/api/weekly-reports': (u) => {
-    const team = Number(u.searchParams.get('teamId'))
-    return { success: true, data: [
-      { id: team * 10, report_year: 2026, week_no: 52, status: team === 5 ? 'DRAFT' : 'APPROVED', updated_by: LONG_PERSON, approved_by: LONG_PERSON },
-      { id: team * 10 + 1, report_year: 2026, week_no: 51, status: 'APPROVED', approved_by: LONG_PERSON, sent_at: '2026-12-18T10:00:00' },
-    ] }
-  },
+  // Haftalık kutu YALNIZ /this-week okur (geçen hafta + kim sunucudan; rapor listesi okunmaz — P-B incelemesi 2026-12-25)
+  '/api/weekly-reports/this-week': () => ({ success: true, data: { year: 2026, week: 52, prev_year: 2026, prev_week: 51,
+    due_at: '2026-12-25T17:00:00', is_past: false, teams: [
+      { team_id: 5, team_name: LONG_TEAM, status: 'DRAFT', report_id: 90, sent_at: null, who: LONG_PERSON,
+        prev: { status: 'APPROVED', report_id: 51, sent_at: '2026-12-18T10:00:00', who: LONG_PERSON } },
+      { team_id: 6, team_name: 'Kart Ödeme Sistemleri ve Uzlaşma Operasyonları Ekibi (Teknoloji)', status: 'APPROVED', report_id: 91,
+        sent_at: '2026-12-23T10:00:00', who: LONG_PERSON, prev: { status: 'MISSING', report_id: null, sent_at: null, who: null } },
+    ] } }),
+  '/api/weekly-reports': () => { weeklyListCalls += 1; return { success: true, data: [] } },
   '/api/forecast': () => ({ success: true, data: {
     certs: [{ domain: 'odeme-onay-servisi.kurumsal-internet-subesi.example.com.tr', renewal_planned_at: PB_TODAY, renewal_plan_state: 'planned', team_name: LONG_TEAM, renewal_planned_by: LONG_PERSON }],
     domains: [{ id: 42, name: 'Kurumsal ana alan adı (Dijital Kanallar)', domain: 'kurumsal-banka.example.com.tr', renewal_planned_at: PB_TODAY, team_name: LONG_TEAM }],
@@ -111,9 +109,11 @@ const PB_RESPONSES = {
 
 let saved = []
 let seriesCalls = []
+let weeklyListCalls = 0
 async function mock(page, { dashboard = null, noc = false, favorites = null, pb = false } = {}) {
   saved = []
   seriesCalls = []
+  weeklyListCalls = 0
   await page.addInitScript(() => {
     try { localStorage.setItem('sm.tour', JSON.stringify({ status: 'dismissed', version: 99 })) } catch { /* yoksay */ }
   })
@@ -1038,6 +1038,8 @@ for (const vp of VIEWPORTS) {
       await expect(w('heartbeat_late').locator('[data-slot="mydash-hb-row"]')).toHaveCount(2)
       await expect(w('heartbeat_late')).toHaveAttribute('data-tone', 'danger')
       await expect(w('weekly_report').locator('[data-slot="mydash-wk-row"]')).toHaveCount(2)
+      await expect(w('weekly_report').locator('[data-slot="mydash-wk-last"]').first()).toContainText(LONG_PERSON)
+      expect(weeklyListCalls, 'haftalık kutu rapor listesini okumaz').toBe(0)
       await expect(w('renewal_plans_week').locator('[data-slot="mydash-rp-row"]')).toHaveCount(2)
       await expect(w('recent_changes').locator('[data-slot="mydash-rc-row"]')).toHaveCount(2)
       await expect(w('noisy_monitors').locator('[data-slot="mydash-nz-row"]')).toHaveCount(2)

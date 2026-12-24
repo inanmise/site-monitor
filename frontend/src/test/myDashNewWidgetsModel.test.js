@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
-  HB_PROBLEM_STATES, MAINT_HORIZON_MS, NOISY_MAX, RECENT_CHANGES_MAX, WEEKLY_TEAMS_MAX, durationParts,
-  heartbeatLateSummary, heartbeatTone, isoWeekOf, isoWeeksInYear, istanbulDayKey, istanbulWeek,
-  maintenanceUpcomingSummary, noisyMonitorTarget, noisySummary, noisyTarget, planDayText, previousIsoWeek,
+  HB_PROBLEM_STATES, MAINT_HORIZON_MS, NOISY_MAX, NOISY_POLL_MS, RECENT_CHANGES_MAX, SLOW_POLL_MS, WEEKLY_TEAMS_MAX,
+  durationParts, heartbeatLateSummary, heartbeatTone, istanbulDayKey, istanbulWeek,
+  maintenanceUpcomingSummary, noisyMonitorTarget, noisySummary, noisyTarget, planDayText,
   recentChangesSummary, renewalPlansSummary, renewalTarget, sortWeeklyTeams, startsSoon, weeklyRank,
-  weeklyStatusKey, weeklyStatusTone, weeklySummary, weeklyTone, weeklyWho,
+  weeklyStatusKey, weeklyStatusTone, weeklySummary, weeklyTone,
 } from '../components/mydash/newWidgetsModel.js'
 
 /** Kişisel Panom yeni veri kutularının saf modeli (P-B, 2026-12-24). Bilinmeyen asla yeşil değil. */
@@ -37,8 +37,8 @@ describe('nabız gecikenler', () => {
   })
 
   it('yalnız gecikme turuncu; sorun yoksa YALNIZ her durum biliniyorsa yeşil', () => {
-    expect(heartbeatTone(heartbeatLateSummary({ rows: [{ id: 1, state: 'LATE', active: true }] }))).toBe('warning')
-    expect(heartbeatTone(heartbeatLateSummary({ rows: [{ id: 1, state: 'UP', active: true }] }))).toBe('success')
+    expect(heartbeatTone(heartbeatLateSummary({ rows: [{ id: 1, state: 'LATE', active: true }], silent: false }))).toBe('warning')
+    expect(heartbeatTone(heartbeatLateSummary({ rows: [{ id: 1, state: 'UP', active: true }], silent: false }))).toBe('success')
     // bilinmeyen durum → gri
     const unknown = heartbeatLateSummary({ rows: [{ id: 1, state: 'UP', active: true }, { id: 2, state: 'YENI', active: true }] })
     expect(unknown.unknownStates).toBe(1)
@@ -47,6 +47,34 @@ describe('nabız gecikenler', () => {
     expect(heartbeatTone(heartbeatLateSummary({ rows: [{ id: 1, state: 'UP', active: true }], silent: true }))).toBe('muted')
     // hiç etkin izleme yok → gri (yeşil değil)
     expect(heartbeatTone(heartbeatLateSummary({ rows: [] }))).toBe('muted')
+  })
+
+  it('alım sessizliği bilinmiyorsa (eski sürüm: alan yok) yeşil değil — P-B incelemesi', () => {
+    const rowsUp = [{ id: 1, state: 'UP', active: true }]
+    for (const silent of [undefined, null, 'false', 0]) {
+      const s = heartbeatLateSummary({ rows: rowsUp, silent })
+      expect(s.silent).toBeNull()
+      expect(heartbeatTone(s)).toBe('muted')
+    }
+    expect(heartbeatLateSummary({ rows: rowsUp, silent: false }).silent).toBe(false)
+    expect(heartbeatLateSummary({ rows: rowsUp, silent: true }).silent).toBe(true)
+  })
+
+  it('etkin anahtarsız (NO_KEY) izleme turuncu ve ayrı sayılır, asla "hepsi zamanında" yeşili değil', () => {
+    const s = heartbeatLateSummary({ rows: [
+      { id: 1, state: 'UP', active: true }, { id: 2, state: 'NO_KEY', active: true },
+      { id: 3, state: 'NO_KEY', active: false },
+    ], silent: false })
+    expect(s.noKey).toBe(1)
+    expect(s.problems).toBe(0)
+    expect(s.unknownStates).toBe(0)
+    expect(heartbeatTone(s)).toBe('warning')
+    // yalnız duraklatılmış anahtarsız → sayılmaz, diğerleri bilinen ve sağlıklı → yeşil
+    const paused = heartbeatLateSummary({ rows: [{ id: 1, state: 'UP', active: true }, { id: 3, state: 'NO_KEY', active: false }], silent: false })
+    expect(paused.noKey).toBe(0)
+    expect(heartbeatTone(paused)).toBe('success')
+    // başarısız varken yine kırmızı
+    expect(heartbeatTone(heartbeatLateSummary({ rows: [{ id: 1, state: 'FAILED', active: true }, { id: 2, state: 'NO_KEY', active: true }] }))).toBe('danger')
   })
 
   it('okunamayan veri bilinmiyor', () => {
@@ -62,52 +90,25 @@ describe('nabız gecikenler', () => {
   })
 })
 
-describe('ISO hafta yardımcıları', () => {
-  it('yıl sınırı', () => {
-    expect(isoWeekOf(Date.UTC(2027, 0, 1))).toEqual({ year: 2026, week: 53 })
-    expect(isoWeekOf(Date.UTC(2021, 0, 4))).toEqual({ year: 2021, week: 1 })
-    expect(isoWeekOf(Date.UTC(2026, 11, 24))).toEqual({ year: 2026, week: 52 })
-    expect(isoWeekOf(Date.UTC(2024, 11, 30))).toEqual({ year: 2025, week: 1 })
-  })
-
-  it('yılın hafta sayısı', () => {
-    expect(isoWeeksInYear(2026)).toBe(53)
-    expect(isoWeeksInYear(2025)).toBe(52)
-    expect(isoWeeksInYear(2020)).toBe(53)
-  })
-
-  it('önceki hafta; geçersiz girdi null', () => {
-    expect(previousIsoWeek(2027, 1)).toEqual({ year: 2026, week: 53 })
-    expect(previousIsoWeek(2026, 1)).toEqual({ year: 2025, week: 52 })
-    expect(previousIsoWeek(2026, 52)).toEqual({ year: 2026, week: 51 })
-    expect(previousIsoWeek('2026', '10')).toEqual({ year: 2026, week: 9 })
-    expect(previousIsoWeek(2026, 0)).toBeNull()
-    expect(previousIsoWeek(2026, 54)).toBeNull()
-    expect(previousIsoWeek('x', 1)).toBeNull()
-    expect(previousIsoWeek(2026, 1.5)).toBeNull()
-  })
-})
-
 describe('haftalık rapor', () => {
+  // Yalnız /this-week yanıtı (P-B incelemesi 2026-12-25): geçen hafta ve "kim" sunucudan gelir, rapor listesi okunmaz.
   const base = {
-    year: 2026, week: 52, due_at: '2026-12-25T15:00:00Z', is_past: false,
+    year: 2026, week: 52, prev_year: 2026, prev_week: 51, due_at: '2026-12-25T15:00:00Z', is_past: false,
     teams: [
-      { team_id: 1, team_name: 'Beta', status: 'APPROVED', report_id: 10, sent_at: '2026-12-23T10:00:00' },
-      { team_id: 2, team_name: 'Alfa', status: 'MISSING', report_id: null },
-      { team_id: 3, team_name: 'Gama', status: 'DRAFT', report_id: 30 },
-      { team_id: 4, team_name: 'Delta', status: 'PENDING_APPROVAL', report_id: 40 },
+      { team_id: 1, team_name: 'Beta', status: 'APPROVED', report_id: 10, sent_at: '2026-12-23T10:00:00', who: 'PO Kişi',
+        prev: { status: 'APPROVED', report_id: 9, sent_at: '2026-12-16T10:00:00', who: 'PO Kişi' } },
+      { team_id: 2, team_name: 'Alfa', status: 'MISSING', report_id: null, who: null,
+        prev: { status: 'APPROVED', report_id: 21, sent_at: null, who: 'Ayşe Yılmaz' } },
+      { team_id: 3, team_name: 'Gama', status: 'DRAFT', report_id: 30, who: '  ' },
+      { team_id: 4, team_name: 'Delta', status: 'PENDING_APPROVAL', report_id: 40, who: 'Ali Kaya',
+        prev: { status: 'MISSING', report_id: null, sent_at: null, who: null } },
     ],
-    prev: { year: 2026, week: 51 },
-    history: {
-      2: { ok: true, rows: [{ id: 21, report_year: 2026, week_no: 51, status: 'APPROVED', approved_by: 'Ayşe Yılmaz', submitted_by: 'Mehmet' }] },
-      3: { ok: false, rows: [] },
-      4: { ok: true, rows: [{ id: 40, report_year: 2026, week_no: 52, status: 'PENDING_APPROVAL', submitted_by: 'Ali Kaya' }] },
-    },
   }
 
-  it('en kötü önce, en çok üç takım, geçen hafta satırları', () => {
+  it('en kötü önce, en çok üç takım, geçen hafta sunucunun prev alanından', () => {
     const s = weeklySummary(base)
     expect(s.known).toBe(true)
+    expect(s.lastSupported).toBe(true)
     expect(s.rows.map((r) => r.team_name)).toEqual(['Alfa', 'Gama', 'Delta'])
     expect(s.rows).toHaveLength(WEEKLY_TEAMS_MAX)
     expect(s.more).toBe(1)
@@ -119,14 +120,25 @@ describe('haftalık rapor', () => {
 
     const [alfa, gama, delta] = s.rows
     expect(alfa.now).toMatchObject({ status: 'MISSING', who: null, reportId: null })
-    expect(alfa.last).toMatchObject({ status: 'APPROVED', who: 'Ayşe Yılmaz', reportId: 21, unknown: false })
-    // geçmiş okunamadı → "bilinmiyor", eksik sayılmaz
-    expect(gama.last).toMatchObject({ status: null, unknown: true })
-    expect(gama.now.reportId).toBe(30)
-    // okunmuş geçmişte geçen hafta satırı yoksa EKSİK
+    expect(alfa.last).toMatchObject({ status: 'APPROVED', who: 'Ayşe Yılmaz', reportId: 21, unknown: false, oldServer: false })
+    // takımın prev alanı yok → "okunamadı", eksik sayılmaz
+    expect(gama.last).toMatchObject({ status: null, unknown: true, oldServer: false })
+    expect(gama.now).toMatchObject({ reportId: 30, who: null })
     expect(delta.last).toMatchObject({ status: 'MISSING', who: null, unknown: false })
     expect(delta.now.who).toBe('Ali Kaya')
     expect(weeklyTone(s)).toBe('warning')
+  })
+
+  it('eski sürüm (prev_year / prev_week yok): geçen hafta "bu sürümde yok", ton yalnız bu haftadan', () => {
+    const old = { ...base, prev_year: undefined, prev_week: undefined }
+    const s = weeklySummary(old)
+    expect(s.lastSupported).toBe(false)
+    expect(s.rows.every((r) => r.last.unknown && r.last.oldServer && r.last.status === null)).toBe(true)
+    expect(weeklyTone(s)).toBe('warning')
+    // eski sürümde takımın prev'i gelse bile kullanılmaz (alan yalnız hafta numarasıyla anlamlı)
+    const allApproved = weeklySummary({ year: 2026, week: 52, teams: [{ team_id: 1, team_name: 'A', status: 'APPROVED', prev: { status: 'MISSING' } }] })
+    expect(allApproved.rows[0].last.oldServer).toBe(true)
+    expect(weeklyTone(allApproved)).toBe('success')
   })
 
   it('son giriş geçtiyse eksik / taslak dikkat ister', () => {
@@ -143,15 +155,15 @@ describe('haftalık rapor', () => {
 
   it('yeşil yalnız TÜM takımlar onaylıysa (görünmeyenler dahil)', () => {
     const all = Array.from({ length: 5 }, (_, i) => ({ team_id: i + 1, team_name: 'T' + i, status: 'APPROVED' }))
-    const s = weeklySummary({ ...base, teams: all, history: {} })
+    const s = weeklySummary({ ...base, teams: all })
     expect(s.more).toBe(2)
     expect(weeklyTone(s)).toBe('success')
-    const mixed = weeklySummary({ ...base, teams: [...all, { team_id: 9, team_name: 'Z', status: 'PENDING_APPROVAL' }], history: {} })
+    const mixed = weeklySummary({ ...base, teams: [...all, { team_id: 9, team_name: 'Z', status: 'PENDING_APPROVAL' }] })
     expect(weeklyTone(mixed)).toBe('muted')
   })
 
   it('bilinmeyen yeni durum yeşil değil', () => {
-    const s = weeklySummary({ ...base, teams: [{ team_id: 1, team_name: 'A', status: 'ARCHIVED' }], history: {} })
+    const s = weeklySummary({ ...base, teams: [{ team_id: 1, team_name: 'A', status: 'ARCHIVED' }] })
     expect(weeklyTone(s)).toBe('muted')
     expect(weeklyStatusKey('ARCHIVED')).toBeNull()
   })
@@ -163,11 +175,6 @@ describe('haftalık rapor', () => {
     expect(none.known).toBe(true)
     expect(none.total).toBe(0)
     expect(weeklyTone(none)).toBe('muted')
-  })
-
-  it('geçen haftanın bilgisi yoksa (prev null) bilinmiyor', () => {
-    const s = weeklySummary({ ...base, prev: null })
-    expect(s.rows.every((r) => r.last.unknown)).toBe(true)
   })
 
   it('durum anahtarları, tonlar ve sıra', () => {
@@ -186,16 +193,6 @@ describe('haftalık rapor', () => {
     expect(weeklyRank('MISSING')).toBeLessThan(weeklyRank('APPROVED'))
     expect(weeklyRank('YENI')).toBe(-1)
     expect(sortWeeklyTeams(null)).toEqual([])
-  })
-
-  it('kim', () => {
-    expect(weeklyWho({ status: 'APPROVED', approved_by: 'A', submitted_by: 'S' })).toBe('A')
-    expect(weeklyWho({ status: 'APPROVED', submitted_by: 'S' })).toBe('S')
-    expect(weeklyWho({ status: 'PENDING_APPROVAL', submitted_by: 'S', updated_by: 'U' })).toBe('S')
-    expect(weeklyWho({ status: 'DRAFT', updated_by: 'U', created_by: 'C' })).toBe('U')
-    expect(weeklyWho({ status: 'DRAFT', created_by: 'C' })).toBe('C')
-    expect(weeklyWho({ status: 'DRAFT', updated_by: '   ' })).toBeNull()
-    expect(weeklyWho(null)).toBeNull()
   })
 })
 
@@ -237,6 +234,22 @@ describe('bu haftanın yenileme planları', () => {
     const capped = renewalPlansSummary(data, now, 2)
     expect(capped.rows).toHaveLength(2)
     expect(capped.more).toBe(2)
+  })
+
+  it('alan adı bölümü okunamadıysa (domains_error) o kısım "okunamadı", asla "plan yok" — P-B incelemesi', () => {
+    const data = { certs: [{ domain: 'odeme.example.com', renewal_planned_at: '2026-12-26', renewal_plan_state: 'planned' }],
+      domains: [], domains_error: true }
+    const s = renewalPlansSummary(data, now)
+    expect(s.known).toBe(true)
+    expect(s.domainsUnreadable).toBe(true)
+    expect(s.total).toBe(1)
+    const none = renewalPlansSummary({ certs: [], domains: [], domains_error: true }, now)
+    expect(none.known).toBe(true)
+    expect(none.total).toBe(0)
+    expect(none.domainsUnreadable).toBe(true)
+    // sertifikalar da yoksa tamamen bilinmiyor
+    expect(renewalPlansSummary({ domains: [], domains_error: true }, now).known).toBe(false)
+    expect(renewalPlansSummary({ certs: [], domains: [] }, now).domainsUnreadable).toBe(false)
   })
 
   it('iki liste de yoksa bilinmiyor; biri varsa okunur', () => {
@@ -289,6 +302,11 @@ describe('son değişiklikler', () => {
 })
 
 describe('en gürültülü izlemeler', () => {
+  it('gürültü analizi en sık 15 dakikada bir okunur (diğer yavaş kutular 5 dk)', () => {
+    expect(NOISY_POLL_MS).toBeGreaterThanOrEqual(15 * 60_000)
+    expect(SLOW_POLL_MS).toBe(5 * 60_000)
+  })
+
   const top = [
     { domain: 'odeme.example.com', type: 'HTTP_DOWN', count: 42, monitor_type: 'http', team_name: 'Ödeme' },
     { domain: '  ', type: 'PING_DOWN', count: 3 },
