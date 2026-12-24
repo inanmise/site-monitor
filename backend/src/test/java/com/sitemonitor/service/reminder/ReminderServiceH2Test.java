@@ -12,6 +12,7 @@ import com.sitemonitor.repository.ReminderNoticeRepository;
 import com.sitemonitor.repository.ReminderRepository;
 import com.sitemonitor.repository.ReminderSubtaskRepository;
 import com.sitemonitor.repository.TeamRepository;
+import com.sitemonitor.config.GlobalExceptionHandler;
 import com.sitemonitor.service.AppSettingsService;
 import com.sitemonitor.service.EmailNotificationService;
 import com.sitemonitor.service.EscalationService;
@@ -482,6 +483,62 @@ class ReminderServiceH2Test {
         setNow(ist("2028-03-05T09:00"));
         notifier.tick(now);
         assertThat(notices.findAll()).filteredOn(n -> ReminderRules.KIND_VALIDITY.equals(n.getKind())).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("geçerlilik: 'geçerli' çapayı bugüne taşır ve soruyu susturur; düzenleme çapaya dokunmaz; 'kaldır' siler")
+    void validityKeepRemoveAndEditKeepsAnchor() {
+        Long id = create(member(alice), "owner_type", "USER", "title", "Lisans sözleşmesi");
+        assertThat(svc.get(member(alice), id).get("validity_due")).isEqualTo(false);
+
+        // Oluşturmadan 365 gün sonra soru açılır; bildirim zinciri de aynı çapadan (val:<oluşturma günü>) sorar.
+        setNow(ist("2028-03-05T09:00"));
+        assertThat(svc.get(member(alice), id).get("validity_due")).isEqualTo(true);
+        notifier.tick(now);
+        assertThat(notices.findAll()).filteredOn(n -> ReminderRules.KIND_VALIDITY.equals(n.getKind()))
+                .extracting(ReminderNotice::getRefKey).containsExactly("val:2027-03-01");
+
+        // Geçersiz seçim alan hatası; hiçbir şey değişmez.
+        assertThatThrownBy(() -> svc.validity(member(alice), id, "belki"))
+                .isInstanceOfSatisfying(GlobalExceptionHandler.FieldValidationException.class,
+                        e -> assertThat(e.getFields()).containsKey("action"));
+        assertThat(reminders.findById(id).orElseThrow().getValidConfirmedAt()).isNull();
+
+        // "Geçerli": çapa bugün, soru kapanır, aynı gün yeni soru bildirimi gitmez.
+        Map<String, Object> kept = svc.validity(member(alice), id, " KEEP ");
+        assertThat(kept.get("validity_due")).isEqualTo(false);
+        assertThat(reminders.findById(id).orElseThrow().getValidConfirmedAt()).isEqualTo("2028-03-05");
+        setNow(ist("2028-03-06T09:00"));
+        notifier.tick(now);
+        assertThat(notices.findAll()).filteredOn(n -> ReminderRules.KIND_VALIDITY.equals(n.getKind())).hasSize(1);
+
+        // Başlık / not düzenlemesi geçerlilik çapasını ne siler ne ileri alır.
+        svc.update(member(alice), id, body("title", "Lisans sözleşmesi (yeni)", "notes", "Tedarikçi değişti", "version", ver(id)));
+        assertThat(reminders.findById(id).orElseThrow().getValidConfirmedAt()).isEqualTo("2028-03-05");
+
+        // Teyitten 365 gün sonra soru yeniden açılır (oluşturma günü değil, teyit günü sayılır).
+        setNow(ist("2029-03-04T09:00"));
+        assertThat(svc.get(member(alice), id).get("validity_due")).isEqualTo(false);
+        setNow(ist("2029-03-05T09:00"));
+        assertThat(svc.get(member(alice), id).get("validity_due")).isEqualTo(true);
+
+        // Başkası (kişisel kayıt) karar veremez; "kaldır" kaydı siler.
+        assertThatThrownBy(() -> svc.validity(member(bob), id, "remove")).isInstanceOf(NoSuchElementException.class);
+        assertThat(reminders.findById(id)).isPresent();
+        assertThat(svc.validity(member(alice), id, "remove")).isNull();
+        assertThat(reminders.findById(id)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("geçerlilik sorusu aylık / tek seferlik tarihli kayıtta bir yıl sonra da açılmaz")
+    void validityNotDueForDatedNonYearly() {
+        Long monthly = create(member(alice), "owner_type", "USER", "title", "Aylık rapor", "due_date", "2027-04-01",
+                "repeat_unit", "MONTH", "repeat_every", 1, "lead_days", List.of());
+        Long yearly = create(member(alice), "owner_type", "USER", "title", "Yıllık lisans", "due_date", "2027-04-01",
+                "repeat_unit", "YEAR", "repeat_every", 1, "lead_days", List.of());
+        setNow(ist("2028-03-05T09:00"));
+        assertThat(svc.get(member(alice), monthly).get("validity_due")).isEqualTo(false);
+        assertThat(svc.get(member(alice), yearly).get("validity_due")).isEqualTo(true);
     }
 
     @Test
