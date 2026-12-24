@@ -937,3 +937,48 @@ describe('DayView — "Sorunlar ve notlar" düğmesi (2026-12-10)', () => {
     expect(slot('or-date-progress')).toBeNull()
   })
 })
+
+describe('DayView — esnek görevler (N-A, 2026-12-24)', () => {
+  it('tek seferlik ve koşullu görev rozetleri; denetlenemeyen koşul notu', async () => {
+    let sheet = withItem(buildDaySheet(), 't-dash', { once_date: TODAY })
+    sheet = withItem(sheet, 't-errors', { condition: 'AFTER_CRITICAL_ALERT', condition_state: 'U', required: false })
+    or().day.mockImplementation(() => Promise.resolve(ok(sheet)))
+    renderDay()
+    await loaded()
+    expect(row(KEY.dash).querySelector('[data-slot="or-task-once"]').textContent).toBe(TR['or.task.once'])
+    const cond = row(KEY.errors).querySelector('[data-slot="or-task-cond"]')
+    expect(cond.dataset.cond).toBe('AFTER_CRITICAL_ALERT')
+    expect(cond.dataset.condState).toBe('U')
+    expect(cond.textContent).toBe(TR['or.task.cond.AFTER_CRITICAL_ALERT'])
+    expect(row(KEY.errors).querySelector('[data-slot="or-task-cond-unknown"]').textContent).toContain(TR['or.task.condUnknown'])
+    // koşulu tutan görevde not yok
+    expect(row(KEY.dash).querySelector('[data-slot="or-task-cond-unknown"]')).toBeNull()
+  })
+
+  it('koşulu tutmuş görev: rozet var, "denetlenemedi" notu yok', async () => {
+    const sheet = withItem(buildDaySheet(), 't-dash', { condition: 'MAINTENANCE_DAY', condition_state: 'Y' })
+    or().day.mockImplementation(() => Promise.resolve(ok(sheet)))
+    renderDay()
+    await loaded()
+    expect(row(KEY.dash).querySelector('[data-slot="or-task-cond"]').dataset.condState).toBe('Y')
+    expect(row(KEY.dash).querySelector('[data-slot="or-task-cond-unknown"]')).toBeNull()
+  })
+
+  it('"Yalnız bugün için görev ekle" yalnız bugün ve şablonu düzenleyebilene', async () => {
+    renderDay()
+    await loaded()
+    expect(slot('or-today-task-open')).not.toBeNull()
+  })
+
+  it('şablonu düzenleyemeyen kişi ve geçmiş gün için düğme yok', async () => {
+    or().day.mockImplementation(() => Promise.resolve(ok(buildDaySheet({ can_edit_template: false }))))
+    const { unmount } = renderDay()
+    await loaded()
+    expect(slot('or-today-task-open')).toBeNull()
+    unmount()
+    or().day.mockImplementation(() => Promise.resolve(ok(buildDaySheet({ date: YESTERDAY }))))
+    renderDay({ date: YESTERDAY })
+    await loaded()
+    expect(slot('or-today-task-open')).toBeNull()
+  })
+})

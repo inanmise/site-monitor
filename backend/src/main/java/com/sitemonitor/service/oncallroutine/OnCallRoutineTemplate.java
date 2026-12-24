@@ -54,12 +54,33 @@ public final class OnCallRoutineTemplate {
     public record Task(String id, String title, String description, List<Link> links, List<String> signals,
                        boolean required, boolean active, String frequency, Integer weekday, String monthlyRule,
                        Integer monthDay, Integer nth, String windowFrom, String windowTo, List<Long> contactUserIds,
-                       OnCallRoutineQuality.Quality quality) {
+                       OnCallRoutineQuality.Quality quality, String onceDate, String condition) {
         public Task {
             links = links == null ? List.of() : List.copyOf(links);
             signals = signals == null ? List.of() : List.copyOf(signals);
             contactUserIds = contactUserIds == null ? List.of() : List.copyOf(contactUserIds);
             if (quality != null && quality.isEmpty()) quality = null;
+            if (onceDate != null && onceDate.isBlank()) onceDate = null;
+            if (condition != null && condition.isBlank()) condition = null;
+        }
+
+        /** Tek seferlik tarih ve koşul alansız görev (2026-12-24 N-A öncesi biçim). */
+        public Task(String id, String title, String description, List<Link> links, List<String> signals,
+                    boolean required, boolean active, String frequency, Integer weekday, String monthlyRule,
+                    Integer monthDay, Integer nth, String windowFrom, String windowTo, List<Long> contactUserIds,
+                    OnCallRoutineQuality.Quality quality) {
+            this(id, title, description, links, signals, required, active, frequency, weekday, monthlyRule, monthDay, nth,
+                    windowFrom, windowTo, contactUserIds, quality, null, null);
+        }
+
+        /** Tek seferlik görevin günü; tek seferlik değilse ya da tarih okunamazsa null. */
+        public java.time.LocalDate onceDay() {
+            if (!OnCallRoutineCodes.FREQ_ONCE.equals(frequency) || onceDate == null) return null;
+            try {
+                return java.time.LocalDate.parse(onceDate);
+            } catch (RuntimeException e) {
+                return null;
+            }
         }
 
         /** Kalite alansız görev (paket A öncesi biçim). */
@@ -230,7 +251,7 @@ public final class OnCallRoutineTemplate {
                                 "A template can have at most " + MAX_LINKS + " links. Remove some links.");
                         t = new Task(t.id(), t.title(), t.description(), List.of(), t.signals(), t.required(), t.active(),
                                 t.frequency(), t.weekday(), t.monthlyRule(), t.monthDay(), t.nth(), t.windowFrom(), t.windowTo(),
-                                t.contactUserIds(), t.quality());
+                                t.contactUserIds(), t.quality(), t.onceDate(), t.condition());
                     }
                     ids.add(t.id());
                     tasks.add(t);
@@ -282,8 +303,8 @@ public final class OnCallRoutineTemplate {
         String freq = str(tm.get("frequency"));
         if (freq == null || freq.isBlank()) freq = "DAILY";
         if (!OnCallRoutineCodes.FREQUENCIES.contains(freq)) {
-            if (strict) throw field(p + "frequency", "Sıklık Günlük, Haftalık ya da Aylık olmalı.",
-                    "The frequency must be Daily, Weekly or Monthly.");
+            if (strict) throw field(p + "frequency", "Sıklık Günlük, Haftalık, Aylık ya da Tek seferlik olmalı.",
+                    "The frequency must be Daily, Weekly, Monthly or One-off.");
             return null;
         }
         Integer weekday = null, monthDay = null, nth = null;
@@ -311,11 +332,48 @@ public final class OnCallRoutineTemplate {
                 if (nth == null || weekday == null) return null;
             }
         }
+        String onceDate = null;
+        if (OnCallRoutineCodes.FREQ_ONCE.equals(freq)) {
+            onceDate = onceDate(tm.get("once_date"), p, strict);
+            // Esnek okumada tarihi okunamayan tek seferlik görev KORUNUR (tarih null → hiçbir gün planlanmaz)
+        }
+        String condition = null;
+        Object condRaw = tm.get("condition");
+        if (condRaw != null && !(condRaw instanceof String cs && cs.isBlank())) {
+            String c = str(condRaw);
+            if (!"DAILY".equals(freq)) {
+                if (strict) throw field(p + "condition", "Koşul yalnız günlük görevlerde kullanılabilir. Sıklığı Günlük yapın ya da koşulu kaldırın.",
+                        "A condition can only be used on daily tasks. Set the frequency to Daily or remove the condition.");
+            } else if (c == null || !OnCallRoutineCodes.CONDITIONS.contains(c)) {
+                if (strict) throw field(p + "condition", "Koşul tanınmadı. Listeden bir koşul seçin ya da \"Her iş günü\" bırakın.",
+                        "The condition is not recognised. Pick one from the list or leave \"Every workday\".");
+            } else {
+                condition = c;
+            }
+        }
         String[] win = window(tm.get("window_from"), tm.get("window_to"), p, strict);
         List<Long> contacts = contacts(tm.get("contact_user_ids"), p, strict);
         OnCallRoutineQuality.Quality quality = OnCallRoutineQuality.parse(tm, p, strict);
         return new Task(tid, title, desc, links, signals, required, activeFlag, freq, weekday, rule, monthDay, nth, win[0], win[1],
-                contacts, quality);
+                contacts, quality, onceDate, condition);
+    }
+
+    /**
+     * Tek seferlik görevin günü {@code yyyy-MM-dd} (gerçek bir gün). Katı okumada eksik / bozuk tarih alan hatası
+     * {@code …once_date}; geçmiş gün / iş günü kuralı KAYITTA servis tarafından denetlenir (takım ayarı + tatil gerekir).
+     */
+    private static String onceDate(Object raw, String p, boolean strict) {
+        String v = str(raw);
+        if (v != null && v.length() == 10) {
+            try {
+                return java.time.LocalDate.parse(v).toString();
+            } catch (RuntimeException ignored) {
+                // aşağıda alan hatası
+            }
+        }
+        if (strict) throw field(p + "once_date", "Tek seferlik görev için bir gün seçin.",
+                "Choose a day for the one-off task.");
+        return null;
     }
 
     /**
@@ -563,6 +621,9 @@ public final class OnCallRoutineTemplate {
         m.put("window_to", k.windowTo());
         // Boşsa yazılmaz (eski şablonların kanonik JSON'u aynı kalır — "değişiklik yok" kararı bozulmaz)
         if (!k.contactUserIds().isEmpty()) m.put("contact_user_ids", new ArrayList<>(k.contactUserIds()));
+        // N-A (2026-12-24): yalnız tanımlıysa yazılır (eski şablonların kanonik JSON'u birebir aynı)
+        if (OnCallRoutineCodes.FREQ_ONCE.equals(k.frequency()) && k.onceDate() != null) m.put("once_date", k.onceDate());
+        if (k.condition() != null) m.put("condition", k.condition());
         // Paket A (2026-12-11): kalite alanları yalnız tanımlıysa yazılır (eski şablonların JSON'u birebir aynı)
         OnCallRoutineQuality.putWire(m, k.quality());
         return m;
@@ -634,6 +695,7 @@ public final class OnCallRoutineTemplate {
         m.put("step", OnCallRoutineQuality.MAX_STEP);
         m.put("unit", OnCallRoutineQuality.MAX_UNIT);
         m.put("measure_text", OnCallRoutineQuality.MAX_MEASURE_TEXT);
+        m.put("once_max_ahead_days", OnCallRoutineCodes.ONCE_MAX_AHEAD_DAYS);
         return m;
     }
 }

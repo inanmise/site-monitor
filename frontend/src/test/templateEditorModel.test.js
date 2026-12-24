@@ -6,6 +6,7 @@ import {
   normalizeSettings, normalizeTemplate, pasteUrlIntoLink, removeSection, removeTask, reidSections, resolveLimits,
   sectionErrorSignatures, settingsPatch, suggestLabel, taskErrorSignature, taskErrorSignatures, taskSummary, toWire, toggleSignal, updateTask, validateSettings,
   validateTemplate, visibleErrors, windowLabel, withFrequency, withMonthlyRule, linkUrlProblem,
+  CONDITIONS as NA_CONDITIONS, addDaysIso, addTodayTask, isPastOnce, istanbulToday, dayText,
 } from '../components/oncallroutine/templateEditorModel.js'
 
 /**
@@ -385,5 +386,103 @@ describe('takım ayarları', () => {
       .toMatchObject({ k: 'or.set.v.timesMax', a: [4] })
     // Değişmeyen bozuk alan yeniden denetlenmez
     expect(validateSettings({ ...base, day_start: 'x' }, { workdays: [1] })).toEqual({})
+  })
+})
+
+// ── N-A (2026-12-24): tek seferlik görevler + koşullu sıklık ───────────────────────────────────────────────────────
+describe('N-A tek seferlik + koşullu görevler', () => {
+  it('normalize: once_date yalnız geçerli gün, condition yalnız bilinen değer', () => {
+    const t = tpl(sec('s-1', 'A', [
+      task('t-1', 'Bir', { frequency: 'ONCE', once_date: '2026-12-25' }),
+      task('t-2', 'İki', { frequency: 'ONCE', once_date: '2026-13-40x' }),
+      task('t-3', 'Üç', { condition: 'AFTER_HOLIDAY' }),
+      task('t-4', 'Dört', { condition: 'BOGUS' }),
+    ]))
+    const [a, b, c, d] = t.sections[0].tasks
+    expect(a).toMatchObject({ frequency: 'ONCE', once_date: '2026-12-25', condition: null })
+    expect(b.once_date).toBeNull()
+    expect(c.condition).toBe('AFTER_HOLIDAY')
+    expect(d.condition).toBeNull()
+    expect(NA_CONDITIONS).toEqual(['AFTER_HOLIDAY', 'AFTER_CRITICAL_ALERT', 'AFTER_MAINTENANCE', 'MAINTENANCE_DAY'])
+  })
+
+  it('toWire: yeni alanlar yalnız gerektiğinde — koşulsuz günlük görevin biçimi eskisiyle aynı', () => {
+    const plain = toWire(tpl(sec('s-1', 'A', [task('t-1', 'Bir')]))).sections[0].tasks[0]
+    expect(plain).not.toHaveProperty('once_date')
+    expect(plain).not.toHaveProperty('condition')
+    const w = toWire(tpl(sec('s-1', 'A', [
+      task('t-1', 'Bir', { frequency: 'ONCE', once_date: '2026-12-25', condition: 'AFTER_HOLIDAY' }),
+      task('t-2', 'İki', { condition: 'MAINTENANCE_DAY' }),
+      task('t-3', 'Üç', { frequency: 'WEEKLY', weekday: 2, condition: 'AFTER_HOLIDAY' }),
+    ]))).sections[0].tasks
+    expect(w[0]).toMatchObject({ frequency: 'ONCE', once_date: '2026-12-25' })
+    expect(w[0]).not.toHaveProperty('condition')
+    expect(w[1]).toMatchObject({ frequency: 'DAILY', condition: 'MAINTENANCE_DAY' })
+    expect(w[2]).not.toHaveProperty('condition')
+  })
+
+  it('kanonik: aynı şablon değişmemiş sayılır, koşul değişimi değişiklik', () => {
+    const a = tpl(sec('s-1', 'A', [task('t-1', 'Bir', { condition: 'AFTER_CRITICAL_ALERT' })]))
+    const b = normalizeTemplate(JSON.parse(JSON.stringify(toWire(a))))
+    expect(isDirty(a, b)).toBe(false)
+    expect(isDirty(a, updateTask(a, 't-1', { condition: 'AFTER_MAINTENANCE' }))).toBe(true)
+    expect(isDirty(a, updateTask(a, 't-1', { condition: null }))).toBe(true)
+  })
+
+  it('withFrequency ONCE haftalık / aylık parametreleri ve koşulu temizler', () => {
+    const base = normalizeTemplate({ sections: [sec('s-1', 'A', [task('t-1', 'Bir', { frequency: 'WEEKLY', weekday: 3, condition: 'AFTER_HOLIDAY' })])] })
+      .sections[0].tasks[0]
+    const once = withFrequency(base, 'ONCE')
+    expect(once).toMatchObject({ frequency: 'ONCE', weekday: null, monthly_rule: null, condition: null })
+  })
+
+  it('doğrulama: ONCE tarihsiz → zorunlu hata (yalnız kayıt denemesinden sonra görünür)', () => {
+    const t = tpl(sec('s-1', 'A', [task('t-1', 'Bir', { frequency: 'ONCE', once_date: null })]))
+    const e = validateTemplate(t)
+    expect(e['template.s-1.t-1.once_date']).toMatchObject({ k: 'or.tpl.v.onceDate', required: true })
+    expect(visibleErrors(e, false)).not.toHaveProperty('template.s-1.t-1.once_date')
+    expect(validateTemplate(updateTask(t, 't-1', { once_date: '2026-12-25' }))).toEqual({})
+  })
+
+  it('geçmiş tek seferlik görev ve tarih yardımcıları', () => {
+    expect(isPastOnce({ frequency: 'ONCE', once_date: '2026-12-23' }, '2026-12-24')).toBe(true)
+    expect(isPastOnce({ frequency: 'ONCE', once_date: '2026-12-24' }, '2026-12-24')).toBe(false)
+    expect(isPastOnce({ frequency: 'DAILY', once_date: '2026-12-01' }, '2026-12-24')).toBe(false)
+    expect(isPastOnce({ frequency: 'ONCE', once_date: null }, '2026-12-24')).toBe(false)
+    expect(addDaysIso('2026-12-31', 1)).toBe('2027-01-01')
+    expect(addDaysIso('2028-02-28', 1)).toBe('2028-02-29')
+    expect(addDaysIso('bozuk', 1)).toBeNull()
+    expect(dayText('2026-12-24')).toBe('24.12.2026')
+    // 2026-12-24 21:30 UTC = İstanbul'da 25 Aralık
+    expect(istanbulToday(new Date('2026-12-24T21:30:00Z'))).toBe('2026-12-25')
+    expect(istanbulToday(new Date('2026-12-24T20:59:00Z'))).toBe('2026-12-24')
+  })
+
+  it('moveTask bugün verilince geçmiş tek seferlik görevi atlar', () => {
+    const t = tpl(sec('s-1', 'A', [
+      task('t-1', 'Bir'), task('t-2', 'Eski', { frequency: 'ONCE', once_date: '2026-01-02' }), task('t-3', 'Üç'),
+    ]))
+    const ids = (x) => x.sections[0].tasks.map((k) => k.id)
+    expect(ids(moveTask(t, 't-1', 1, '2026-12-24'))).toEqual(['t-3', 't-2', 't-1'])
+    expect(ids(moveTask(t, 't-1', 1))).toEqual(['t-2', 't-1', 't-3'])
+  })
+
+  it('addTodayTask son bölüme (ya da seçilene) bugüne ait ONCE görevi ekler', () => {
+    const t = tpl(sec('s-1', 'A', [task('t-1', 'Bir')]), sec('s-2', 'B', []))
+    const r = addTodayTask(t, { title: '  Yedek\nkontrolü ', today: '2026-12-24' })
+    expect(r.sectionId).toBe('s-2')
+    const added = r.template.sections[1].tasks[0]
+    expect(added).toMatchObject({ id: r.id, title: 'Yedek kontrolü', frequency: 'ONCE', once_date: '2026-12-24', required: true })
+    expect(ID_RE.test(r.id)).toBe(true)
+    expect(collectIds(t).has(r.id)).toBe(false)
+    const r2 = addTodayTask(t, { title: 'X', today: '2026-12-24', sectionId: 's-1', required: false })
+    expect(r2.template.sections[0].tasks[1]).toMatchObject({ required: false })
+    expect(addTodayTask(tpl(), { title: 'X', today: '2026-12-24' })).toBeNull()
+  })
+
+  it('frequencyLabel tek seferlik ve koşullu metni verir', () => {
+    expect(frequencyLabel(fakeT, { frequency: 'ONCE', once_date: '2026-12-25' })).toBe('or.freq.ONCE · 25.12.2026')
+    expect(frequencyLabel(fakeT, { frequency: 'ONCE' })).toBe('or.freq.ONCE · ?')
+    expect(frequencyLabel(fakeT, { frequency: 'DAILY', condition: 'AFTER_MAINTENANCE' })).toBe('or.freq.DAILY · or.cond.AFTER_MAINTENANCE')
   })
 })

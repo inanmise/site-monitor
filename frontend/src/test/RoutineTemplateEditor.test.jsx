@@ -18,6 +18,7 @@ import { TR } from '../i18n/tr.js'
 import { hasUnsavedWork, resetUnsavedWorkForTests } from '../utils/unsavedWork.js'
 import { pressMenuTrigger } from './helpers/dropdownMenu.js'
 import RoutineTemplateEditor, { TPL_BACKUP_PREFIX } from '../components/oncallroutine/RoutineTemplateEditor.jsx'
+import { addDaysIso, istanbulToday } from '../components/oncallroutine/templateEditorModel.js'
 
 /**
  * Nöbet rutini ŞABLON DÜZENLEYİCİSİ (2026-11-26): bölüm / görev düzenleme, ↑ ↓ ve "Bölüme taşı", sıklık parametreleri,
@@ -632,5 +633,80 @@ describe('sürüm geçmişi', () => {
     const diff = await waitFor(() => { const d = document.querySelector('[data-slot="or-tpl-ver-diff"]'); expect(d).not.toBeNull(); return d })
     expect(diff.querySelector('[data-slot="or-tpl-ver-change"][data-kind="changed"]')).not.toBeNull()
     expect(document.body.textContent).not.toMatch(/GIZLI|token=/)
+  })
+})
+
+describe('N-A tek seferlik + koşullu görevler', () => {
+  it('koşul seçici: seçilen koşul ipucu metnini değiştirir ve kayda girer', async () => {
+    await mount()
+    const box = taskRow('t-1').querySelector('[data-slot="or-tpl-condition"]')
+    expect(box.dataset.value).toBe('')
+    const sel = box.querySelector('select')
+    fireEvent.change(sel, { target: { value: 'AFTER_MAINTENANCE' } })
+    await waitFor(() => expect(taskRow('t-1').querySelector('[data-slot="or-tpl-condition"]').dataset.value).toBe('AFTER_MAINTENANCE'))
+    expect(taskRow('t-1').querySelector('[data-slot="or-tpl-freq-hint"]').textContent).toBe(TR['or.tpl.condHint.AFTER_MAINTENANCE'])
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(r().saveTemplate).toHaveBeenCalled())
+    expect(lastSaveBody().template.sections[0].tasks[0]).toMatchObject({ frequency: 'DAILY', condition: 'AFTER_MAINTENANCE' })
+    // koşulsuz görevler eskisi gibi alan taşımaz
+    expect(lastSaveBody().template.sections[0].tasks[1]).not.toHaveProperty('condition')
+  })
+
+  it('tek seferlik: tarih alanı çıkar; tarihsiz kayıt engellenir, hata alanın altında', async () => {
+    await mount()
+    const freq = taskRow('t-1').querySelector('[data-slot="or-tpl-frequency"]')
+    fireEvent.click(within(freq).getAllByRole('button')[3])
+    await waitFor(() => expect(taskRow('t-1').querySelector('[data-slot="or-tpl-once-date"]')).not.toBeNull())
+    expect(taskRow('t-1').querySelector('[data-slot="or-tpl-condition"]')).toBeNull()
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(document.querySelector('[data-field="template.s-1.t-1.once_date"]').textContent)
+      .toContain(TR['or.tpl.v.onceDate']))
+    expect(r().saveTemplate).not.toHaveBeenCalled()
+  })
+
+  it('sunucunun tarih alanı hatası (iş günü değil) alanın altında gösterilir', async () => {
+    const future = addDaysIso(istanbulToday(), 20)
+    const tplOnce = JSON.parse(JSON.stringify(TEMPLATE))
+    tplOnce.sections[0].tasks[0] = task('t-1', 'Küme izleme', { frequency: 'ONCE', once_date: future })
+    r().template.mockResolvedValue(loaded({ template: tplOnce }))
+    const msg = 'Sunucu: tek seferlik görevin günü iş günü değil'
+    r().saveTemplate.mockResolvedValueOnce({ success: false, status: 400, code: 'VALIDATION_FAILED', error: msg, field: 'template.s-1.t-1.once_date' })
+    await mount()
+    expect(taskRow('t-1').querySelector('[data-slot="or-tpl-once-date"]')).not.toBeNull()
+    fireEvent.change(titleInput('s-1', 't-1'), { target: { value: 'Küme izleme (bir kez)' } })
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(document.querySelector('[data-field="template.s-1.t-1.once_date"]').textContent).toContain(msg))
+    expect(lastSaveBody().template.sections[0].tasks[0]).toMatchObject({ frequency: 'ONCE', once_date: future })
+  })
+
+  it('günü geçmiş tek seferlik görev etkin listede değil, katlanır grupta; kaldırılınca kayıttan düşer', async () => {
+    const tplPast = JSON.parse(JSON.stringify(TEMPLATE))
+    tplPast.sections[0].tasks.push(task('t-9', 'Geçen haftaki tek seferlik denetim (çok uzun bir görev adı — Dijital Kanallar)',
+      { frequency: 'ONCE', once_date: '2020-01-06' }))
+    r().template.mockResolvedValue(loaded({ template: tplPast }))
+    await mount()
+    expect(taskIds('s-1')).toEqual(['t-1', 't-2', 't-3'])
+    const group = section('s-1').querySelector('[data-slot="or-tpl-past-once"]')
+    expect(group).not.toBeNull()
+    expect(group.textContent).toContain(TR['or.tpl.pastOnce.one'].replace('{0}', '1'))
+    fireEvent.click(group.querySelector('[data-slot="or-tpl-past-once-toggle"]'))
+    const item = await waitFor(() => { const el = group.querySelector('[data-slot="or-tpl-past-once-item"][data-task="t-9"]'); expect(el).not.toBeNull(); return el })
+    expect(item.textContent).toContain('06.01.2020')
+    fireEvent.click(item.querySelector('[data-slot="or-tpl-past-once-remove"]'))
+    await waitFor(() => expect(section('s-1').querySelector('[data-slot="or-tpl-past-once"]')).toBeNull())
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(r().saveTemplate).toHaveBeenCalled())
+    expect(lastSaveBody().template.sections[0].tasks.map((x) => x.id)).toEqual(['t-1', 't-2', 't-3'])
+  })
+
+  it('salt okunur görünümde geçmiş görev kaldırılamaz', async () => {
+    const tplPast = JSON.parse(JSON.stringify(TEMPLATE))
+    tplPast.sections[1].tasks.push(task('t-9', 'Eski', { frequency: 'ONCE', once_date: '2020-01-06' }))
+    r().template.mockResolvedValue(loaded({ template: tplPast, can_edit_template: false }))
+    await mount({ canEdit: false })
+    const group = section('s-2').querySelector('[data-slot="or-tpl-past-once"]')
+    fireEvent.click(group.querySelector('[data-slot="or-tpl-past-once-toggle"]'))
+    await waitFor(() => expect(group.querySelector('[data-slot="or-tpl-past-once-item"]')).not.toBeNull())
+    expect(group.querySelector('[data-slot="or-tpl-past-once-remove"]')).toBeNull()
   })
 })

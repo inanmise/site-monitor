@@ -43,7 +43,7 @@ export const TASKS_TABLE_MIN_PX = 860
 export const PEOPLE_TABLE_MIN_PX = 640
 /** Görev / kişi tabloları standart sayfalamayla (panel ön ayarı) — çubuk yalnız ilk sayfa boyutu aşılınca çizilir. */
 export const LIST_PAGE_MIN = PAGINATION_PRESETS.panel.sizeOptions[0]
-const FREQUENCIES = ['DAILY', 'WEEKLY', 'MONTHLY']
+const FREQUENCIES = ['DAILY', 'WEEKLY', 'MONTHLY', 'ONCE']
 const SEVERITY_ORDER = ['HIGH', 'MEDIUM', 'LOW']
 const SORTS = ['template', 'done_asc', 'missed_desc', 'problems_desc']
 /** KPI kutucuğu → görev süzgeci. */

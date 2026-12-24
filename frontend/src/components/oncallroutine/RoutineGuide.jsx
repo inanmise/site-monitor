@@ -23,6 +23,7 @@ export const GUIDE_SECTIONS = Object.freeze([
   { id: 'template', items: 6 },
   { id: 'weekly', items: 5, example: true },
   { id: 'monthly', items: 4 },
+  { id: 'flexible', items: 6 },
   { id: 'daily', items: 7 },
   { id: 'quality', items: 6 },
   { id: 'handover', items: 4 },

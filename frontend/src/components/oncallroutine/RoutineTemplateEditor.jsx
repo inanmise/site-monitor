@@ -32,8 +32,9 @@ import { errorInfoOf } from '../../utils/errorMessages.js'
 import { isUnsureResult } from '../../utils/unsureResult.js'
 import { hasOpenDialog } from '../techerror/capture/panelWindow.js'
 import { SIGNAL_KEYS, codeOf, errorKey, thrownResult } from './routineModel.js'
+import DateTimeField from '../ui/DateTimeField.jsx'
 import {
-  FREQUENCIES, MONTHLY_RULES, NTHS, WEEKDAYS, addSection, addTask, applyImport, canonicalJson, collectIds, countActive,
+  CONDITIONS, FREQUENCIES, MONTHLY_RULES, ONCE_MAX_AHEAD_DAYS, addDaysIso, dayText, isPastOnce, istanbulToday, NTHS, WEEKDAYS, addSection, addTask, applyImport, canonicalJson, collectIds, countActive,
   countTasks, dirtyCount, emptyTemplate, errorCountsBySection, errorSectionId, errorTaskId, insertTask,
   isSectionLevelKey, istanbulStamp, locateTask, mapServerErrors, moveSection, moveTask, moveTaskTo, normalizeTemplate,
   pasteUrlIntoLink, reidSections, removeSection, removeTask, resolveLimits, sectionErrorSignatures, taskErrorSignatures, taskSummary, toWire,
@@ -114,7 +115,24 @@ function ParamSelect({ name, error, label, value, onChange, disabled, children }
   )
 }
 
-function FrequencyFields({ task, tp, errors, locked, onChange }) {
+/** Tek seferlik görevin günü (yalnız gün; geçmiş gün ve 366 günden ötesi seçilemez — kural sunucuda da denetlenir). */
+function OnceDateField({ name, value, error, today, locked, onChange }) {
+  const t = useT()
+  const id = useId()
+  const past = today && value && value < today
+  return (
+    <div data-field={name} data-slot="or-tpl-once-date" className="flex min-w-[12rem] flex-col gap-1">
+      <Label htmlFor={id} className="text-xs text-muted-foreground">{t('or.tpl.onceDate')}</Label>
+      <DateTimeField dateOnly id={id} value={value || ''} disabled={locked} invalid={!!error}
+        describedBy={error ? `${id}-e` : undefined} placeholder={t('or.tpl.onceDatePh')}
+        min={past ? undefined : today || undefined} max={today ? addDaysIso(today, ONCE_MAX_AHEAD_DAYS) : undefined}
+        onChange={(v) => onChange(v || null)} />
+      <InlineError id={`${id}-e`}>{error}</InlineError>
+    </div>
+  )
+}
+
+function FrequencyFields({ task, tp, errors, locked, onChange, today = null }) {
   const t = useT()
   const err = (k) => errors[`${tp}.${k}`]
   const options = FREQUENCIES.map((f) => ({ value: f, label: t(`or.freq.${f}`), disabled: locked }))
@@ -123,9 +141,22 @@ function FrequencyFields({ task, tp, errors, locked, onChange }) {
     <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
       <div data-slot="or-tpl-frequency" data-field={`${tp}.frequency`} data-value={task.frequency}>
         <SegmentedControl ariaLabel={t('or.tpl.frequency')} value={task.frequency} options={options}
-          onChange={(f) => onChange(withFrequency(task, f), ['frequency', 'weekday', 'monthly_rule', 'month_day', 'nth'])} />
+          onChange={(f) => onChange(withFrequency(task, f), ['frequency', 'weekday', 'monthly_rule', 'month_day', 'nth', 'once_date', 'condition'])} />
         <InlineError>{err('frequency')}</InlineError>
       </div>
+      {task.frequency === 'ONCE' && (
+        <OnceDateField name={`${tp}.once_date`} value={task.once_date} error={err('once_date')} today={today} locked={locked}
+          onChange={(v) => onChange({ ...task, once_date: v }, ['once_date'])} />
+      )}
+      {task.frequency === 'DAILY' && (
+        <div data-slot="or-tpl-condition" data-value={task.condition || ''}>
+          <ParamSelect name={`${tp}.condition`} error={err('condition')} label={t('or.tpl.condition')} value={task.condition || ''}
+            disabled={locked} onChange={(v) => onChange({ ...task, condition: CONDITIONS.includes(v) ? v : null }, ['condition'])}>
+            <NativeSelectOption value="">{t('or.cond.none')}</NativeSelectOption>
+            {CONDITIONS.map((c) => <NativeSelectOption key={c} value={c}>{t(`or.cond.${c}`)}</NativeSelectOption>)}
+          </ParamSelect>
+        </div>
+      )}
       {task.frequency === 'WEEKLY' && (
         <ParamSelect name={`${tp}.weekday`} error={err('weekday')} label={t('or.tpl.weekday')} value={task.weekday ?? 5}
           disabled={locked} onChange={(v) => onChange({ ...task, weekday: Number(v) }, ['weekday'])}>
@@ -164,7 +195,9 @@ function FrequencyFields({ task, tp, errors, locked, onChange }) {
       {FREQUENCIES.includes(task.frequency) && (
         <p data-slot="or-tpl-freq-hint" data-freq={task.frequency}
           className="m-0 basis-full text-xs text-muted-foreground [overflow-wrap:anywhere]">
-          {t(`or.tpl.freqHint.${task.frequency}`)}
+          {task.frequency === 'DAILY' && CONDITIONS.includes(task.condition)
+            ? t(`or.tpl.condHint.${task.condition}`)
+            : t(`or.tpl.freqHint.${task.frequency}`)}
         </p>
       )}
     </div>
@@ -292,7 +325,7 @@ function SignalsPicker({ task, tp, errors, locked, limits, signalDefs, onChange 
  */
 const TaskRow = memo(function TaskRow({
   task, sectionId, index, count, errors, locked, detailsOpen, dropPos, sectionOptions, signalDefs, limits, actions,
-  teamId = null, contactPeople = null,
+  teamId = null, contactPeople = null, today = null,
 }) {
   const t = useT()
   const uid = useId()
@@ -328,7 +361,7 @@ const TaskRow = memo(function TaskRow({
                 className="font-medium" onChange={(e) => onChange({ title: e.target.value }, ['title'])} />
             )}
           </Field>
-          <FrequencyFields task={task} tp={tp} errors={errors} locked={locked} onChange={(next, keys) => onChange(next, keys)} />
+          <FrequencyFields task={task} tp={tp} errors={errors} locked={locked} today={today} onChange={(next, keys) => onChange(next, keys)} />
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             <div className="flex items-center gap-2">
               <Switch id={`${uid}-req`} checked={task.required} disabled={locked} data-slot="or-tpl-required"
@@ -405,7 +438,50 @@ const TaskRow = memo(function TaskRow({
 }, (a, b) => a.task === b.task && a.sectionId === b.sectionId && a.index === b.index && a.count === b.count
   && a.errSig === b.errSig && a.locked === b.locked && a.detailsOpen === b.detailsOpen && a.dropPos === b.dropPos
   && a.sectionOptions === b.sectionOptions && a.signalDefs === b.signalDefs && a.limits === b.limits && a.actions === b.actions
-  && a.teamId === b.teamId && a.contactPeople === b.contactPeople)
+  && a.teamId === b.teamId && a.contactPeople === b.contactPeople && a.today === b.today)
+
+/**
+ * Günü geçmiş tek seferlik görevler (N-A): etkin listede yer almaz, bölümün altında katlanır grupta durur; kaldırılabilir.
+ * Geçmiş kayıtları (gün satırları) şablondan bağımsızdır — kaldırmak geçmişi silmez.
+ */
+function PastOnceGroup({ sectionId, tasks, locked, actions }) {
+  const t = useT()
+  const [open, setOpen] = useState(false)
+  if (!tasks.length) return null
+  return (
+    <Collapsible open={open} onOpenChange={setOpen} data-slot="or-tpl-past-once" className="mt-3 rounded-md border border-dashed border-border">
+      <CollapsibleTrigger asChild>
+        <Button type="button" variant="ghost" data-slot="or-tpl-past-once-toggle"
+          className="h-auto min-h-9 w-full justify-start gap-2 whitespace-normal px-3 py-2 text-left text-sm font-normal text-muted-foreground pointer-coarse:min-h-10">
+          <ChevronRight aria-hidden="true" className={cn('size-4 shrink-0 transition-transform motion-reduce:transition-none', open && 'rotate-90')} />
+          <span className="[overflow-wrap:anywhere]">{t(tasks.length === 1 ? 'or.tpl.pastOnce.one' : 'or.tpl.pastOnce', tasks.length)}</span>
+        </Button>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <p className="m-0 px-3 text-xs text-muted-foreground [overflow-wrap:anywhere]">{t('or.tpl.pastOnceHint')}</p>
+        <ul className="m-0 flex list-none flex-col gap-1 p-2">
+          {tasks.map((task) => {
+            const title = task.title.trim() || t('or.tpl.untitledTask')
+            return (
+              <li key={task.id} data-slot="or-tpl-past-once-item" data-task={task.id}
+                className="flex items-start gap-2 rounded-md px-2 py-1.5 text-sm">
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{title}</span>
+                <Badge variant="outline" className={WRAP_BADGE}>{dayText(task.once_date)}</Badge>
+                {!locked && (
+                  <Button type="button" variant="ghost" size="icon-sm" data-slot="or-tpl-past-once-remove"
+                    className={cn(ICON_BTN, 'text-destructive hover:text-destructive')} aria-label={t('or.tpl.pastOnceRemove', title)}
+                    onClick={() => actions.removeTask(sectionId, task.id)}>
+                    <Trash2 aria-hidden="true" />
+                  </Button>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
 
 /**
  * Bölüm kartı — memo'lu: bir görevde yazarken yalnız o görevin bölümü yeniden çizilir. Hata nesnesinin kimliği her
@@ -415,12 +491,15 @@ const TaskRow = memo(function TaskRow({
 const NO_SIGS = new Map()
 const SectionCard = memo(function SectionCard({
   section, index, count, open, errors, errCount, locked, sectionOptions, signalDefs, limits, actions, details, drop,
-  teamId = null, contactPeople = null, taskSigs = NO_SIGS,
+  teamId = null, contactPeople = null, taskSigs = NO_SIGS, today = null,
 }) {
   const t = useT()
   const sp = `template.${section.id}`
   const title = section.title.trim() || t('or.tpl.untitledSection')
   const tasks = section.tasks || []
+  // N-A: günü geçmiş tek seferlik görevler etkin listede çizilmez (ayrı katlanır grup); hatası olan yine listede kalır
+  const pastOnce = tasks.filter((x) => isPastOnce(x, today) && !taskSigs.get(x.id))
+  const listed = pastOnce.length ? tasks.filter((x) => !pastOnce.includes(x)) : tasks
   const active = tasks.filter((x) => x.active).length
   const win = windowText(t, section.window_from, section.window_to)
   const endDrop = drop?.sectionId === section.id
@@ -481,13 +560,13 @@ const SectionCard = memo(function SectionCard({
               hint={t('or.tpl.sectionWindowHint')} onChange={(p, keys) => actions.patchSection(section.id, p, keys)} />
           </div>
           <InlineError>{errors[`${sp}.tasks`]}</InlineError>
-          {tasks.length > 0 ? (
+          {listed.length > 0 ? (
             <ol data-slot="or-tpl-tasks" className="mt-3 flex flex-col gap-3">
-              {tasks.map((task, i) => (
-                <TaskRow key={task.id} task={task} sectionId={section.id} index={i} count={tasks.length} errors={errors}
+              {listed.map((task, i) => (
+                <TaskRow key={task.id} task={task} sectionId={section.id} index={i} count={listed.length} errors={errors}
                   errSig={taskSigs.get(task.id) || ''} locked={locked} detailsOpen={details.has(task.id)}
                   dropPos={drop?.taskId === task.id ? drop.pos : null} sectionOptions={sectionOptions}
-                  signalDefs={signalDefs} limits={limits} actions={actions} teamId={teamId} contactPeople={contactPeople} />
+                  signalDefs={signalDefs} limits={limits} actions={actions} teamId={teamId} contactPeople={contactPeople} today={today} />
               ))}
             </ol>
           ) : (
@@ -496,6 +575,7 @@ const SectionCard = memo(function SectionCard({
               {t('or.tpl.noTasks')}
             </p>
           )}
+          <PastOnceGroup sectionId={section.id} tasks={pastOnce} locked={locked} actions={actions} />
           {!locked && (
             <div className={cn('mt-3 rounded-md', endDrop && 'outline-2 outline-dashed outline-primary')}
               onDragOver={(e) => actions.dragOverSection(section.id, e)} onDrop={(e) => actions.dropOnSection(section.id, e)}>
@@ -512,7 +592,7 @@ const SectionCard = memo(function SectionCard({
 }, (a, b) => a.section === b.section && a.index === b.index && a.count === b.count && a.open === b.open
   && a.errCount === b.errCount && a.errSig === b.errSig && a.locked === b.locked && a.sectionOptions === b.sectionOptions
   && a.signalDefs === b.signalDefs && a.limits === b.limits && a.actions === b.actions && a.details === b.details
-  && a.drop === b.drop && a.teamId === b.teamId && a.contactPeople === b.contactPeople)
+  && a.drop === b.drop && a.teamId === b.teamId && a.contactPeople === b.contactPeople && a.today === b.today)
 
 // ── Düzenleyici ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -532,6 +612,9 @@ export default function RoutineTemplateEditor({
   const { showConfirm } = useDialog()
   const tRef = useRef(t)
   tRef.current = t
+  // İstanbul günü (N-A tek seferlik görevler): sayfa açıkken gece yarısı geçerse sonraki açılışta güncellenir
+  const [today] = useState(() => istanbulToday())
+  const todayRef = useRef(today)
   const toastRef = useRef(toast)
   toastRef.current = toast
   const confirmRef = useRef(showConfirm)
@@ -783,7 +866,7 @@ export default function RoutineTemplateEditor({
           onAction: () => setDraft((d) => (d ? insertTask(d, loc.sectionId, loc.index, loc.task) : d)),
         })
       },
-      moveTask(taskId, dir) { setDraft((d) => (d ? moveTask(d, taskId, dir) : d)) },
+      moveTask(taskId, dir) { setDraft((d) => (d ? moveTask(d, taskId, dir, todayRef.current) : d)) },
       moveTaskTo(taskId, sectionId, beforeId) {
         setDraft((d) => (d ? moveTaskTo(d, taskId, sectionId, beforeId) : d))
         setCollapsed((c) => { if (!c.has(sectionId)) return c; const n = new Set(c); n.delete(sectionId); return n })
@@ -1291,7 +1374,7 @@ export default function RoutineTemplateEditor({
               <SectionCard key={s.id} section={s} index={i} count={sections.length} open={!collapsed.has(s.id)} errors={errors}
                 errCount={errCounts.get(s.id) || 0} locked={locked} sectionOptions={sectionOptions} signalDefs={signalDefs}
                 limits={limits} actions={actions} details={details} drop={drop} teamId={contactsTeamId} contactPeople={contactPeople}
-                errSig={sectionSigs.get(s.id) || ''} taskSigs={taskSigs} />
+                errSig={sectionSigs.get(s.id) || ''} taskSigs={taskSigs} today={today} />
             ))}
           </div>
           {editable && (
