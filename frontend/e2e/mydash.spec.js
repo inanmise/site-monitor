@@ -628,14 +628,18 @@ test.describe('Panom TV — yoğunluk 1920×1080', () => {
 
 // Küçük duvar ekranları (inceleme 2026-10-13): Çok sık / Sık yoğunlukta 1366 × 768 ve 1280 × 720'de uzun alt satırlı paneller
 // (bakım, olaylar, izleme sağlığı) dahil HİÇBİR kart taşmaz / kırpılmaz, sayfa küçültülmez; panel hücresinde liste gövdesi yok.
+const WALL_TITLE = 'Ödeme ve Kart Kanalı Kritik Alarmları (Mobil + İnternet Şb.)'
 for (const vp of [{ width: 1366, height: 768 }, { width: 1280, height: 720 }, { width: 1440, height: 900, failAlerts: true }]) {
   test.describe(`Panom TV — küçük duvar ${vp.width}×${vp.height}`, () => {
     test.use({ viewport: { width: vp.width, height: vp.height } })
     test('Çok sık ve Sık: taşma, kırpılma, küçültme yok', async ({ page }) => {
       test.setTimeout(120_000)
       const extra = ['maintenance', 'incidents_open', 'monitor_health', 'noc_light', 'storms', 'data_quality']
+      // Kişiselleştirme (P-C inceleme 2026-12-24): 60 karakterlik özel başlık + eşik notu taşan küçük hücreye de sığmalı
+      expect([...WALL_TITLE].length).toBe(60)
+      const personal = (d) => (d.type === 'stat_alarms_critical' ? { title: WALL_TITLE, thresholds: { warn: 2, crit: 5 } } : {})
       const dashboard = { v: 1, widgets: [
-        ...STAT_DEFS.map((d) => ({ id: d.type.replace(/_/g, '-'), type: d.type, size: 'sm' })),
+        ...STAT_DEFS.map((d) => ({ id: d.type.replace(/_/g, '-'), type: d.type, size: 'sm', ...personal(d) })),
         ...extra.map((type) => ({ id: type.replace(/_/g, '-'), type, size: 'md' })),
       ] }
       await mock(page, { dashboard, noc: true })
@@ -652,6 +656,7 @@ for (const vp of [{ width: 1366, height: 768 }, { width: 1280, height: 720 }, { 
       for (const density of ['dense', 'compact']) {
         await tv.locator('[data-slot="mydash-tv-density"]').selectOption(density)
         const pages = Number(await tv.getAttribute('data-pages'))
+        let customSeen = 0
         for (let i = 0; i < pages; i++) {
           await expect(tv).toHaveAttribute('data-page', String(i + 1))
           await page.waitForTimeout(350)
@@ -683,8 +688,16 @@ for (const vp of [{ width: 1366, height: 768 }, { width: 1280, height: 720 }, { 
           expect(await page.evaluate(clipped, '[data-slot="mydash-tv"]'), `${label}: kırpılan metin`).toEqual([])
           if (i === 0) await page.screenshot({ path: `test-results/mydash-tv-small-${vp.width}-${density}.png` })
           if (vp.failAlerts && i === 0) await expect(tv.locator('[data-slot="mydash-widget-failed"][data-short="true"]').first()).toBeVisible()
+          // Özel başlıklı kutu bu sayfadaysa: başlığı tam (kırpma / taşma denetimi yukarıda), eşik notu görünür
+          const custom = tv.locator('[data-slot="mydash-tv-page"][data-active="true"] [data-slot="mydash-widget"][data-type="stat_alarms_critical"]')
+          if (await custom.count()) {
+            customSeen += 1
+            await expect(custom.locator('[data-slot="mydash-widget-title"]')).toContainText(WALL_TITLE)
+            if (!vp.failAlerts) await expect(custom.locator('[data-slot="mydash-stat-thresholds"]')).toBeVisible()
+          }
           if (i < pages - 1) await tv.locator('[data-slot="mydash-tv-next"]').click()
         }
+        expect(customSeen, `${density}: özel başlıklı kutu çizilmedi`).toBe(1)
       }
     })
   })

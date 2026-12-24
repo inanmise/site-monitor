@@ -6,9 +6,10 @@ import Field from '../ui/Field.jsx'
 import { focusFormError } from '../../utils/formErrors.js'
 import { Button } from '@/components/shadcn/button'
 import { Input } from '@/components/shadcn/input'
+import AlertBanner from '../ui/AlertBanner.jsx'
 import {
-  TITLE_MAX, customThresholds, normalizeTitle, sameThresholds, thresholdDefaults, thresholdKind, titleLength, titleProblem,
-  validateThresholdInputs,
+  TITLE_MAX, customThresholds, greenCountRange, normalizeTitle, sameThresholds, thresholdDefaults, thresholdKind,
+  thresholdRuleParts, titleLength, titleProblem, validateThresholdInputs,
 } from './dashSettingsModel.js'
 
 /** Eşik alanlarının etiket / ipucu anahtarları — çeşide göre. */
@@ -66,7 +67,19 @@ export default function WidgetSettingsDialog({ widget, onSubmit, onClose }) {
   }
 
   const resetThresholds = () => { setTh({ warn: '', crit: '' }) }
-  const placeholderOf = (k) => (defaults && defaults[k] != null ? String(defaults[k]) : t('mydash.wset.thNone'))
+  const filled = (k) => String(th[k] ?? '').trim() !== ''
+  // Yer tutucu (inceleme 2026-12-24): iki alan da boşken varsayılan değer (varsayılan kural geçerli); biri doluyken boş alan
+  // KULLANILMAZ — adette "Kullanılmıyor" yazar (varsayılan değeri göstermek yanıltırdı), oranda iki alan birlikte gerekir.
+  const placeholderOf = (k) => {
+    const otherFilled = (TH_FIELDS[kind] || []).some(([key]) => key !== k && filled(key))
+    if (otherFilled) return kind === 'count' ? t('mydash.wset.thNone') : ''
+    return defaults && defaults[k] != null ? String(defaults[k]) : t('mydash.wset.thNone')
+  }
+  // Canlı kural önizlemesi: girilen değerlerle panelin uygulayacağı renk kuralı; değer hatalıyken kural söylenmez
+  const thErrorCount = Object.keys(thCheck.errors).length
+  const ruleParts = kind && !thErrorCount ? thresholdRuleParts(type, thCheck.thresholds) : []
+  const ruleText = ruleParts.map(([key, ...args]) => t(key, ...args)).join(' · ')
+  const greenRange = kind && !thErrorCount ? greenCountRange(type, thCheck.thresholds) : null
   const count = titleLength(title)
 
   return (
@@ -103,6 +116,16 @@ export default function WidgetSettingsDialog({ widget, onSubmit, onClose }) {
                 </Field>
               ))}
             </div>
+            <p className="m-0 mb-2 text-sm [overflow-wrap:anywhere]" role="status" aria-live="polite" data-slot="mydash-wset-rule"
+              data-state={thErrorCount ? 'invalid' : thCheck.thresholds ? 'custom' : 'default'}>
+              {thErrorCount ? t('mydash.wset.ruleInvalid')
+                : t(thCheck.thresholds ? 'mydash.wset.rulePreview' : 'mydash.wset.ruleDefault', ruleText)}
+            </p>
+            {greenRange && (
+              <div data-slot="mydash-wset-green-warn">
+                <AlertBanner tone="warning" className="mb-2">{t('mydash.wset.greenWarn', greenRange)}</AlertBanner>
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" onClick={resetThresholds}
                 disabled={!th.warn && !th.crit} data-slot="mydash-wset-th-reset">

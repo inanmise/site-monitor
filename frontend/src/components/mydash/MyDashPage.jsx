@@ -23,7 +23,7 @@ import {
   widgetScope,
 } from './myDashModel.js'
 import {
-  DASH_RANGES, RANGE_TYPES, REFRESH_SECS, dashSettings, docPersonalized, phoneHidden, phoneOrder, pollMsOf, settingsLost, widgetLabel,
+  DASH_RANGES, PHONE_IDS_MAX, RANGE_TYPES, REFRESH_SECS, dashSettings, docPersonalized, phoneHidden, phoneOrder, pollMsOf, settingsLost, widgetLabel,
 } from './dashSettingsModel.js'
 import { DashPollContext, DashRangeContext } from './dashContext.js'
 import WidgetSettingsDialog from './WidgetSettingsDialog.jsx'
@@ -114,6 +114,9 @@ export default function MyDashPage({ nocConsole = false }) {
     if (scopeGone) setScopeLostShown(true)
     if (lost.length) setLostKinds(lost)
   }, [prefs.dashboard])
+  // Kayıt kalıcı retle düştü (4xx): gönderdiğimiz belge sunucuya hiç yazılmadı — sonraki okuma sunucunun eski belgesini
+  // getirir; bu "eski sürüm alanları düşürdü" DEĞİLDİR, denetim bırakılır (yanlış bant çıkmasın)
+  useEffect(() => { if (prefs.dashboardRejected) sentRef.current = null }, [prefs.dashboardRejected])
   const shown = useMemo(() => visibleWidgets(list, canView), [list, canView])
   // Telefon düzeni (P-C): 768 px altında ızgara telefon sırasıyla ve yalnız telefonda gösterilen kutularla çizilir (alan yoksa
   // masaüstü düzeni). TV her zaman masaüstü düzenini kullanır.
@@ -155,11 +158,13 @@ export default function MyDashPage({ nocConsole = false }) {
   const applyPhone = (ids, message) => apply(list, message, { ...settings, phoneWidgets: ids })
   const hideOnPhone = (w) => applyPhone(phoneBase().filter((id) => id !== w.id), t('mydash.layout.hiddenDone', labelOf(w)))
   const showOnPhone = (w) => applyPhone([...phoneBase().filter((id) => id !== w.id), w.id], t('mydash.layout.shownDone', labelOf(w)))
-  // Yeni eklenen kutu: telefonda düzenlerken (ayrı telefon listesi varken) telefon listesinin sonuna da eklenir
+  // Yeni eklenen kutu: ayrı telefon listesi varken (masaüstünde de, telefonda da eklense) telefon listesinin sonuna da eklenir
+  // (inceleme 2026-12-24); liste PHONE_IDS_MAX'ı aşmaz — sığmayan yeni kutu telefonda gizli bölümde durur
   const withNewOnPhone = (next) => {
-    if (!isPhone || !phoneSeparate) return settings
+    if (!phoneSeparate) return settings
     const old = new Set(list.map((w) => w.id))
-    return { ...settings, phoneWidgets: [...phoneIds, ...next.filter((w) => !old.has(w.id)).map((w) => w.id)] }
+    const added = next.filter((w) => !old.has(w.id)).map((w) => w.id)
+    return { ...settings, phoneWidgets: [...phoneIds, ...added].slice(0, PHONE_IDS_MAX) }
   }
 
   const move = (w, dir) => {
@@ -206,6 +211,10 @@ export default function MyDashPage({ nocConsole = false }) {
     const ok = await showConfirm({ title: t('mydash.resetTitle'), message: t('mydash.resetMsg'),
       confirmText: t('mydash.reset'), cancelText: t('dlg.cancel'), variant: 'warning' })
     if (!ok) return
+    // Sıfırlama kişiselleştirme göndermez: önceki kaydın "düşürüldü mü" denetimi ve bandı bırakılır
+    sentRef.current = null
+    setLostKinds([])
+    setScopeLostShown(false)
     prefs.setDashboard(null)
     setAnnounce(t('mydash.resetDone'))
   }

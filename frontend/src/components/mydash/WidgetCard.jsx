@@ -23,8 +23,16 @@ import { LINK_RESET } from './widgetParts.jsx'
  * yeşil üç dakikaya uzuyordu. Tek seferlik hata (ilk başarısız tur ≈ 60 sn) kutuyu oynatmaz.
  */
 export const STALE_AFTER_MS = 2 * WIDGET_POLL_MS - 15_000
-/** Yoklama aralığına göre bayat eşiği (P-C: pano yenileme sıklığı 30 sn – 5 dk) — 60 sn'de {@link STALE_AFTER_MS}. */
-export function staleAfterMs(pollMs) { return 2 * (pollMs || WIDGET_POLL_MS) - 15_000 }
+/** Bayat eşiğinin yoklama aralığını en çok aşabileceği süre. */
+export const STALE_MAX_EXTRA_MS = 120_000
+/**
+ * Yoklama aralığına göre bayat eşiği (P-C: pano yenileme sıklığı 30 sn – 5 dk) — 60 sn'de {@link STALE_AFTER_MS}. Üst sınır
+ * aralık + 2 dk (inceleme 2026-12-24): 5 dk yenilemede iki tur (≈ 10 dk) eski yeşili çok uzun tutardı — en çok 7 dk.
+ */
+export function staleAfterMs(pollMs) {
+  const p = pollMs || WIDGET_POLL_MS
+  return Math.min(2 * p - 15_000, p + STALE_MAX_EXTRA_MS)
+}
 
 /** Boyut → ızgara açıklığı (kap sorguları; sütun eşikleri myDashModel.columnsFor ile aynı). */
 export const SPAN_CLASS = {

@@ -201,6 +201,55 @@ export function validateThresholdInputs(type, inputs) {
   return { thresholds: customThresholds(type, raw), errors }
 }
 
+/** Adet aralığı metni: "3", "3–4" (dil bağımsız). */
+const rangeText = (lo, hi) => (lo === hi ? String(lo) : `${lo}–${hi}`)
+
+/**
+ * Eşiklerle oluşan renk kuralı — `[anahtar, ...parametreler]` parçaları (sıra: yeşil → turuncu → kırmızı). Panelin
+ * GERÇEKTEN uyguladığı kural (statModel.countToneBy, başarı oranı, en eski alarm) ile birebir; boş alan = o renk kullanılmaz.
+ * `th` null → türün varsayılan eşikleri. Eşik almayan tür → [].
+ */
+export function thresholdRuleParts(type, th) {
+  const kind = thresholdKind(type)
+  if (!kind) return []
+  const e = th || thresholdDefaults(type) || {}
+  if (kind === 'count') {
+    const { warn = null, crit = null } = e
+    const lo = Math.min(...[warn, crit].filter((v) => v != null))
+    if (!Number.isFinite(lo)) return []
+    const parts = [['mydash.wset.rule.green', rangeText(0, lo - 1)]]
+    if (warn != null && (crit == null || crit > warn)) {
+      parts.push(['mydash.wset.rule.amber', crit == null ? `≥ ${warn}` : rangeText(warn, crit - 1)])
+    }
+    if (crit != null) parts.push(['mydash.wset.rule.red', `≥ ${crit}`])
+    return parts
+  }
+  if (kind === 'rate') {
+    if (e.warn == null || e.crit == null) return []
+    const parts = [['mydash.wset.rule.rateGreen', e.warn]]
+    if (e.crit < e.warn) parts.push(['mydash.wset.rule.rateAmber', e.crit])
+    parts.push(['mydash.wset.rule.rateRed', e.crit])
+    return parts
+  }
+  if (kind === 'age') {
+    if (e.crit == null) return []
+    return [['mydash.wset.rule.ageNone'], ['mydash.wset.rule.ageAmber', e.crit], ['mydash.wset.rule.ageRed', e.crit]]
+  }
+  return []
+}
+
+/**
+ * Adet türü panelde SIFIRDAN BÜYÜK değerlerin yeşil göründüğü aralık ("1" / "1–2") ya da null. Varsayılan eşikler (en düşük
+ * sınır 1) hiç yeşil sorun göstermez; özel eşik en düşük sınırı 1'in üstüne çekince pencere kaydı ENGELLEMEDEN uyarır.
+ */
+export function greenCountRange(type, th) {
+  if (thresholdKind(type) !== 'count') return null
+  const e = th || thresholdDefaults(type) || {}
+  const lo = Math.min(...[e.warn, e.crit].filter((v) => v != null))
+  if (!Number.isFinite(lo) || lo <= 1) return null
+  return rangeText(1, lo - 1)
+}
+
 // ── Pano ayarları (aralık, yenileme, telefon düzeni) ─────────────────────────────────────────────────────────────
 
 /** Telefon düzeni kimlikleri → temiz liste ya da null (alan yok / bozuk = telefon masaüstüyle aynı). */
@@ -215,14 +264,21 @@ export function normalizePhoneIds(raw, ids = null) {
   return out
 }
 
+/**
+ * Belgedeki yenileme saniyesi: yalnız JSON SAYISI ve izinli değerlerden biri (sunucuyla birebir —
+ * UserPreferencesService yalnız Number kabul eder; "120" metni düşer); aksi null.
+ */
+export function refreshSecOf(v) {
+  return typeof v === 'number' && REFRESH_SECS.includes(v) ? v : null
+}
+
 /** Belge → pano ayarları `{range, refreshSec, phoneWidgets}` (range null = kutuya göre; phoneWidgets null = masaüstüyle aynı). */
 export function dashSettings(doc) {
   const d = doc && typeof doc === 'object' ? doc : {}
   const ids = Array.isArray(d.widgets) ? new Set(d.widgets.map((w) => String(w?.id ?? ''))) : null
-  const refresh = Number(d.refreshSec)
   return {
     range: DASH_RANGES.includes(d.range) ? d.range : null,
-    refreshSec: REFRESH_SECS.includes(refresh) ? refresh : DEFAULT_REFRESH_SEC,
+    refreshSec: refreshSecOf(d.refreshSec) ?? DEFAULT_REFRESH_SEC,
     phoneWidgets: normalizePhoneIds(d.phoneWidgets, ids),
   }
 }
@@ -274,7 +330,7 @@ export function settingsLost(sentDoc, savedDoc) {
     if (normalizeThresholds(w.type, w.thresholds) && !normalizeThresholds(s.type, s.thresholds)) lost.add('thresholds')
   }
   if (DASH_RANGES.includes(sentDoc.range) && !DASH_RANGES.includes(savedDoc.range)) lost.add('range')
-  if (sentDoc.refreshSec != null && !REFRESH_SECS.includes(Number(savedDoc.refreshSec))) lost.add('refresh')
+  if (refreshSecOf(sentDoc.refreshSec) != null && refreshSecOf(savedDoc.refreshSec) == null) lost.add('refresh')
   if (Array.isArray(sentDoc.phoneWidgets) && !Array.isArray(savedDoc.phoneWidgets)) lost.add('phone')
   return ['title', 'thresholds', 'range', 'refresh', 'phone'].filter((k) => lost.has(k))
 }

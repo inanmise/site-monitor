@@ -47,10 +47,13 @@ const PERMS = { 'alerts.read': { view: true }, 'monitoring.read': { view: true }
 
 const setSpy = vi.fn()
 const setterRef = { current: null }
+const rejectRef = { current: null }
 function Shell({ initial = null, children }) {
   const [dashboard, setDashboard] = useState(initial)
+  const [rejected, setRejected] = useState(0)
   setterRef.current = setDashboard
-  const ctl = { ready: true, status: 'ready', prefs: {}, dashboard, setDashboard: setSpy }
+  rejectRef.current = setRejected
+  const ctl = { ready: true, status: 'ready', prefs: {}, dashboard, setDashboard: setSpy, dashboardRejected: rejected }
   return <UserPrefsContext.Provider value={ctl}>{children}</UserPrefsContext.Provider>
 }
 const widgets = () => [...document.querySelectorAll('[data-slot="mydash-widget"]')]
@@ -305,6 +308,129 @@ describe('Panom — eski sürüm alanları düşürürse', () => {
     await waitFor(() => expect(setSpy).toHaveBeenCalled())
     act(() => setterRef.current?.({ ...lastDoc() }))             // sunucu yanıtı: farklı nesne, aynı içerik
     await new Promise((r) => setTimeout(r, 0))
+    expect(document.querySelector('[data-slot="mydash-settings-lost"]')).toBeNull()
+  })
+})
+
+describe('Panom — bağımsız inceleme düzeltmeleri (2026-12-24)', () => {
+  const THREE = { v: 1, widgets: [
+    { id: 'a', type: 'alerts_open', size: 'md' },
+    { id: 'm', type: 'monitor_health', size: 'md' },
+    { id: 'c', type: 'stat_alarms_critical', size: 'sm' },
+  ] }
+
+  it('ayrı telefon düzeni varken masaüstünde eklenen kutu telefon listesinin sonuna da eklenir ve telefonda görünür', async () => {
+    const { unmount } = render(<Shell initial={{ ...THREE, phoneWidgets: ['c', 'm'] }}><MyDashPage /></Shell>)
+    await waitFor(() => expect(widgets()).toHaveLength(3))
+    expect(document.querySelector('[data-slot="mydash-page"]')).toHaveAttribute('data-layout', 'desktop')
+    fireEvent.click(document.querySelector('[data-slot="mydash-edit"]'))
+    fireEvent.click(document.querySelector('[data-slot="mydash-add"]'))
+    const cat = await screen.findByRole('dialog')
+    fireEvent.click(within(cat).getByRole('button', { name: EN['mydash.addOne'].replace('{0}', EN['mydash.w.stat_alarms_unacked']) }))
+    await waitFor(() => expect(setSpy).toHaveBeenCalled())
+    const saved = lastDoc()
+    const added = saved.widgets.find((w) => w.type === 'stat_alarms_unacked')
+    expect(added).toBeTruthy()
+    expect(saved.phoneWidgets).toEqual(['c', 'm', added.id])
+    unmount()
+
+    window.innerWidth = 390
+    render(<Shell initial={saved}><MyDashPage /></Shell>)
+    await waitFor(() => expect(widgets().map((w) => w.getAttribute('data-type'))).toEqual(['stat_alarms_critical', 'monitor_health', 'stat_alarms_unacked']))
+    expect(document.querySelector('[data-slot="mydash-phone-hidden"]')).toBeNull()
+  })
+
+  it('eşik penceresi: canlı kural önizlemesi, dolu alan varken diğerinin yer tutucusu "Kullanılmıyor", yeşil uyarısı kaydı engellemez', async () => {
+    render(<Shell initial={{ v: 1, widgets: [{ id: 'c', type: 'stat_alarms_critical', size: 'sm' }] }}><MyDashPage /></Shell>)
+    await waitFor(() => expect(widgets()).toHaveLength(1))
+    fireEvent.click(document.querySelector('[data-slot="mydash-edit"]'))
+    fireEvent.click(widget('stat_alarms_critical').querySelector('[data-slot="mydash-widget-settings"]'))
+    const dlg = await screen.findByRole('dialog')
+    const warn = dlg.querySelector('[data-slot="mydash-wset-th-warn"]')
+    const crit = dlg.querySelector('[data-slot="mydash-wset-th-crit"]')
+    const rule = () => dlg.querySelector('[data-slot="mydash-wset-rule"]')
+    const greenWarn = () => dlg.querySelector('[data-slot="mydash-wset-green-warn"]')
+    const g = (v) => EN['mydash.wset.rule.green'].replace('{0}', v)
+    const a = (v) => EN['mydash.wset.rule.amber'].replace('{0}', v)
+    const r = (v) => EN['mydash.wset.rule.red'].replace('{0}', v)
+
+    // Boş alanlar: varsayılan kural (kırmızı ≥ 1), varsayılan değer yer tutucuda, uyarı yok
+    expect(rule()).toHaveAttribute('data-state', 'default')
+    expect(rule()).toHaveTextContent(EN['mydash.wset.ruleDefault'].replace('{0}', `${g('0')} · ${r('≥ 1')}`))
+    expect(crit).toHaveAttribute('placeholder', '1')
+    expect(warn).toHaveAttribute('placeholder', EN['mydash.wset.thNone'])
+    expect(greenWarn()).toBeNull()
+
+    // Yalnız turuncu 3: kırmızı alanı "Kullanılmıyor" der (varsayılan 1 değil), kural canlı, 1–2 yeşil uyarısı
+    fireEvent.change(warn, { target: { value: '3' } })
+    expect(crit).toHaveAttribute('placeholder', EN['mydash.wset.thNone'])
+    expect(rule()).toHaveAttribute('data-state', 'custom')
+    expect(rule()).toHaveTextContent(EN['mydash.wset.rulePreview'].replace('{0}', `${g('0–2')} · ${a('≥ 3')}`))
+    expect(greenWarn()).toHaveTextContent(EN['mydash.wset.greenWarn'].replace('{0}', '1–2'))
+
+    // İkisi dolu: önizleme üç renk
+    fireEvent.change(crit, { target: { value: '5' } })
+    expect(rule()).toHaveTextContent(EN['mydash.wset.rulePreview'].replace('{0}', `${g('0–2')} · ${a('3–4')} · ${r('≥ 5')}`))
+
+    // Hatalı değer: önizleme yerine "düzeltince görünür", uyarı yok
+    fireEvent.change(crit, { target: { value: '1' } })
+    fireEvent.click(within(dlg).getByRole('button', { name: EN['mydash.wset.save'] }))
+    await waitFor(() => expect(rule()).toHaveAttribute('data-state', 'invalid'))
+    expect(rule()).toHaveTextContent(EN['mydash.wset.ruleInvalid'])
+    expect(greenWarn()).toBeNull()
+    expect(setSpy).not.toHaveBeenCalled()
+
+    // Uyarı kaydı engellemez
+    fireEvent.change(crit, { target: { value: '' } })
+    expect(greenWarn()).toBeTruthy()
+    fireEvent.click(within(dlg).getByRole('button', { name: EN['mydash.wset.save'] }))
+    await waitFor(() => expect(setSpy).toHaveBeenCalled())
+    expect(lastDoc().widgets[0].thresholds).toEqual({ warn: 3 })
+  })
+
+  it('kayıt kalıcı retle düşünce (4xx) sunucunun eski belgesi gelse de "eski sürüm" bandı çıkmaz', async () => {
+    render(<Shell initial={{ v: 1, widgets: [{ id: 'c', type: 'stat_alarms_critical', size: 'sm' }] }}><MyDashPage /></Shell>)
+    await waitFor(() => expect(widgets()).toHaveLength(1))
+    const before = { v: 1, widgets: [{ id: 'c', type: 'stat_alarms_critical', size: 'sm' }] }
+    fireEvent.click(document.querySelector('[data-slot="mydash-edit"]'))
+    fireEvent.click(widget('stat_alarms_critical').querySelector('[data-slot="mydash-widget-settings"]'))
+    const dlg = await screen.findByRole('dialog')
+    fireEvent.change(dlg.querySelector('[data-slot="mydash-wset-title"]'), { target: { value: LONG_TITLE } })
+    fireEvent.click(within(dlg).getByRole('button', { name: EN['mydash.wset.save'] }))
+    await waitFor(() => expect(setSpy).toHaveBeenCalledTimes(1))
+    // Kalıcı ret: iyimser belge yerinde kalır, ret sinyali gelir; sonra sekmeler arası okuma sunucunun ESKİ belgesini getirir
+    act(() => rejectRef.current((n) => n + 1))
+    act(() => setterRef.current?.({ ...before }))
+    await new Promise((res) => setTimeout(res, 0))
+    expect(document.querySelector('[data-slot="mydash-settings-lost"]')).toBeNull()
+  })
+
+  it('sıfırla: görünen "eski sürüm" bandı kalkar ve sunucu yanıtı onu geri getirmez', async () => {
+    let respond = null
+    setSpy.mockImplementation((v) => {
+      setterRef.current?.(v)
+      respond = v ? () => setterRef.current?.({ ...v, widgets: v.widgets.map(({ title, ...rest }) => rest) }) : null
+      return true
+    })
+    render(<Shell initial={{ v: 1, widgets: [{ id: 'c', type: 'stat_alarms_critical', size: 'sm' }] }}><MyDashPage /></Shell>)
+    await waitFor(() => expect(widgets()).toHaveLength(1))
+    fireEvent.click(document.querySelector('[data-slot="mydash-edit"]'))
+    fireEvent.click(widget('stat_alarms_critical').querySelector('[data-slot="mydash-widget-settings"]'))
+    const dlg = await screen.findByRole('dialog')
+    fireEvent.change(dlg.querySelector('[data-slot="mydash-wset-title"]'), { target: { value: LONG_TITLE } })
+    fireEvent.click(within(dlg).getByRole('button', { name: EN['mydash.wset.save'] }))
+    await waitFor(() => expect(setSpy).toHaveBeenCalledTimes(1))
+    act(() => respond())
+    await waitFor(() => expect(document.querySelector('[data-slot="mydash-settings-lost"]')).toBeTruthy())
+
+    fireEvent.click(document.querySelector('[data-slot="mydash-reset"]'))
+    const confirm = await screen.findByRole('dialog', { name: EN['mydash.resetTitle'] })
+    fireEvent.click(within(confirm).getByRole('button', { name: EN['mydash.reset'] }))
+    await waitFor(() => expect(document.querySelector('[data-slot="mydash-settings-lost"]')).toBeNull())
+    expect(setSpy).toHaveBeenLastCalledWith(null)
+    // Sunucunun sıfırlama yanıtı (farklı nesne, kişiselleştirmesiz) bandı geri getirmez
+    act(() => setterRef.current?.({ v: 1, widgets: [{ id: 'c', type: 'stat_alarms_critical', size: 'sm' }] }))
+    await new Promise((res) => setTimeout(res, 0))
     expect(document.querySelector('[data-slot="mydash-settings-lost"]')).toBeNull()
   })
 })
