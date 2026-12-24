@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, within, cleanup } from './test-utils.jsx'
 import { EN } from '../i18n/en.js'
-import { monthKeys, istanbulMonthOf } from '../components/incidenthistory/incidentHistoryModel.js'
+import { monthKeys, istanbulMonthOf, istanbulDayToUtcIso, istanbulDayOf } from '../components/incidenthistory/incidentHistoryModel.js'
 
 /**
  * Olay geçmişi görünürlük (2026-12-24): "Ayrıntılı döküm ve trend" varsayılan AÇIK ve seçim tarayıcıda hatırlanır
@@ -44,7 +44,9 @@ const months = () => monthKeys(12)
 const thisMonth = () => istanbulMonthOf(Date.now())
 const toggle = () => document.querySelector('[data-slot="stats-toggle"]')
 const trendCard = () => document.querySelector('[data-slot="incident-trend"]')
-const monthlyCalls = () => api.incidents.trends.mock.calls.filter((c) => typeof c[0] === 'string' && c[0].startsWith(months()[0] + '-01'))
+// Aylık pencere İstanbul günüyle istenir (inceleme 2026-12-24): en eski ayın 1'i = önceki gün 21:00Z
+const monthlySince = () => istanbulDayToUtcIso(months()[0] + '-01', false)
+const monthlyCalls = () => api.incidents.trends.mock.calls.filter((c) => typeof c[0] === 'string' && c[0] === monthlySince())
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -55,7 +57,7 @@ beforeEach(() => {
   api.admin.getTeams.mockResolvedValue({ success: true, data: [] })
   api.incidents.actionsOpenSeries.mockResolvedValue({ success: false, status: 404 })
   api.incidents.trends.mockImplementation((since, until, opts) => {
-    if (opts?.view === 'daily' && typeof since === 'string' && since.startsWith(months()[0] + '-01')) {
+    if (opts?.view === 'daily' && typeof since === 'string' && since === monthlySince()) {
       return Promise.resolve({ success: true, data: { daily: [{ day: `${thisMonth()}-05`, count: 3, critical: 1, high: 1, medium: 1, low: 0 }] } })
     }
     if (opts?.view === 'daily') return Promise.resolve({ success: true, data: { daily: [] } })
@@ -112,6 +114,8 @@ describe('Trend — Günlük | Aylık', () => {
     await waitFor(() => expect(trendCard()).toHaveAttribute('data-mode', 'monthly'))
     expect(localStorage.getItem('sm.ih.trendMode')).toBe('monthly')
     await waitFor(() => expect(monthlyCalls()).toHaveLength(1))
+    expect(monthlyCalls()[0][0]).toMatch(/T21:00:00$/)
+    expect(monthlyCalls()[0][1]).toBe(istanbulDayToUtcIso(istanbulDayOf(Date.now()), true))
     // 12 aylık çubuk verisi; yalnız bu ayda 3 olay
     const probe = await waitFor(() => {
       const el = trendCard().querySelector('[data-slot="bar-probe"]')
@@ -148,7 +152,7 @@ describe('Trend — Günlük | Aylık', () => {
     let fail = true
     const base = api.incidents.trends.getMockImplementation()
     api.incidents.trends.mockImplementation((since, until, opts) => {
-      if (fail && opts?.view === 'daily' && typeof since === 'string' && since.startsWith(months()[0] + '-01')) {
+      if (fail && opts?.view === 'daily' && typeof since === 'string' && since === monthlySince()) {
         return Promise.resolve({ success: false, status: 500, error: 'Sunucu hatası oluştu, birazdan yeniden deneyin.' })
       }
       return base(since, until, opts)

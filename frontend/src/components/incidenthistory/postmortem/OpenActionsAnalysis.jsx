@@ -4,6 +4,7 @@ import { api, formatDate } from '../../../api/client'
 import { useDateLocale, useT } from '../../../i18n/index.jsx'
 import { readUrlParam, useUrlQuerySync } from '../../../hooks/useUrlQuerySync.js'
 import { useElementWidth } from '../../../hooks/useElementWidth.js'
+import { usePermissions } from '../../../contexts/PermissionsProvider.jsx'
 import { usePagination } from '../../../hooks/usePagination.js'
 import SegmentedControl from '../../ui/SegmentedControl.jsx'
 import StatusBlock from '../../ui/StatusBlock.jsx'
@@ -527,6 +528,11 @@ export default function OpenActionsAnalysis({ teams = [], onOpenIncident }) {
   const view = series.view
   const withTeams = team === ALL_TEAMS && (view?.teams?.length ?? 0) > 0
 
+  // Takımsız kayıtları yalnız kurum genelini gören okur (sunucu: seesAllMonitoring ∨ global görüntüleyici). Kapsam
+  // bilinmiyorsa (eski sunucu) bugünkü gibi gösterilir; URL'den seçili geldiyse değer geçerli kalsın diye korunur.
+  const { scope } = usePermissions()
+  const showNoTeam = team === NO_TEAM_KEY || !scope || scope.monitoring_all !== false || scope.global_viewer === true
+
   const teamOptions = useMemo(() => {
     const list = (Array.isArray(teams) ? teams : []).filter((tm) => tm && tm.id != null)
       .map((tm) => ({ id: String(tm.id), name: tm.name || t('oa.teamUnnamed') }))
@@ -566,7 +572,7 @@ export default function OpenActionsAnalysis({ teams = [], onOpenIncident }) {
         )}
         <div data-slot="oa-kpis" className="grid grid-cols-2 gap-2 @2xl/oa:grid-cols-4">
           <Kpi slot="open" icon={ClipboardList} label={t('oa.kpiOpen')} value={whole(view.openNow)} tone="bg-primary/10 text-primary" />
-          <Kpi slot="over" icon={Hourglass} label={t('oa.kpiOver', threshold)} value={whole(view.over?.countTotal)} tone="bg-destructive/10 text-destructive" />
+          <Kpi slot="over" icon={Hourglass} label={t('oa.kpiOver', view.over?.threshold ?? threshold)} value={whole(view.over?.countTotal)} tone="bg-destructive/10 text-destructive" />
           <Kpi slot="mean" icon={TimerReset} label={t('oa.kpiMean')} value={overall?.mean == null ? '—' : t('oa.daysN', one(overall.mean))} tone="bg-muted text-muted-foreground" />
           <Kpi slot="median" icon={TimerReset} label={t('oa.kpiMedian')} value={overall?.median == null ? '—' : t('oa.daysN', one(overall.median))} tone="bg-muted text-muted-foreground" />
         </div>
@@ -607,7 +613,7 @@ export default function OpenActionsAnalysis({ teams = [], onOpenIncident }) {
             className={cn('min-w-[12rem] max-sm:w-full', TOUCH)}>
             <NativeSelectOption value={ALL_TEAMS}>{t('oa.scopeAll')}</NativeSelectOption>
             {teamOptions.map((tm) => <NativeSelectOption key={tm.id} value={tm.id}>{tm.name}</NativeSelectOption>)}
-            <NativeSelectOption value={NO_TEAM_KEY}>{t('oa.scopeNone')}</NativeSelectOption>
+            {showNoTeam && <NativeSelectOption value={NO_TEAM_KEY}>{t('oa.scopeNone')}</NativeSelectOption>}
           </NativeSelect>
         </label>
         <div className="flex min-w-0 flex-col gap-1">

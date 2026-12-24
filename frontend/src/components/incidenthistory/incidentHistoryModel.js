@@ -205,6 +205,19 @@ export function localDayToUtcIso(dateStr, endOfDay) {
 }
 
 /**
+ * İstanbul takvim günü → UTC ISO (sabit +03:00, yaz saati yok). Sunucu günlük trendi İstanbul günüyle gruplar; ay seçimi ve
+ * aylık pencere bu sınırlarla istenir ki çubuk sayısı ile liste aynı kümeyi göstersin (tarayıcı saat dilimi ne olursa olsun).
+ * Günün başı = önceki gün 21:00:00Z, sonu = aynı gün 20:59:59Z.
+ */
+export function istanbulDayToUtcIso(dateStr, endOfDay) {
+  if (!dateStr || !DAY_RE.test(String(dateStr).slice(0, 10))) return undefined
+  const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number)
+  const ms = Date.UTC(y, m - 1, d, endOfDay ? 23 : 0, endOfDay ? 59 : 0, endOfDay ? 59 : 0) - 3 * 3600000
+  if (!Number.isFinite(ms)) return undefined
+  return new Date(ms).toISOString().slice(0, 19)
+}
+
+/**
  * Liste isteğinin parametreleri (tarih sınırları UTC'ye; `_preset` yalnız arayüz işaretidir, sunucuya gitmez). Gelişmiş
  * süzgeçler (2026-11-26) sunucu adlarıyla: alan adı → `service_exact` (virgüllü alanda TAM öğe), `problem_type` / `tag` (TAM
  * öğe), `error_code` (tam), "Benim açtıklarım" → `created_by=@me`, `postmortem`. Boş süzgeç gönderilmez (bugünkü sonuç).
@@ -218,8 +231,11 @@ export function serverParams(f) {
     const v = typeof f[k] === 'string' ? f[k].trim() : f[k]
     if (v != null && v !== '') out[k] = v
   }
-  const since = localDayToUtcIso(f.since, false)
-  const until = localDayToUtcIso(f.until, true)
+  // Tam bir ay seçiliyse (aylık trend / ay seçici) sınırlar İstanbul günüdür — çubuk sayısıyla aynı küme; öteki tarih
+  // süzgeçleri bugünkü kuralla (tarayıcı yerel günü) kalır.
+  const toUtc = selectedMonthOf(f) ? istanbulDayToUtcIso : localDayToUtcIso
+  const since = toUtc(f.since, false)
+  const until = toUtc(f.until, true)
   if (since) out.since = since
   if (until) out.until = until
   if (f.slaBreached === true || f.slaBreached === false) out.slaBreached = f.slaBreached

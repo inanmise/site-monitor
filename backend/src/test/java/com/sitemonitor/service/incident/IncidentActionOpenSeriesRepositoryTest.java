@@ -150,11 +150,11 @@ class IncidentActionOpenSeriesRepositoryTest {
     }
 
     @Test
-    @DisplayName("izdüşüm: açıklar + pencerede kapananlar + kapanışı yazılmamış ama pencerede güncellenenler; 16 kolon, yeni önce")
+    @DisplayName("izdüşüm: açıklar + pencerede kapananlar + kapanışı yazılmamış ama pencerede güncellenenler; 16 kolon, önce açıklar (yeni önce), sonra kapananlar")
     void projectionReadFilter() {
         List<Object[]> rows = actions.openSeriesRows(false, List.of(-1L), since(), PageRequest.of(0, 100));
-        assertThat(rows).extracting(r -> ((Number) r[0]).longValue()).containsExactly(a9, a8, a6, a4, a3, a2, a1);
-        Object[] r1 = rows.get(rows.size() - 1);
+        assertThat(rows).extracting(r -> ((Number) r[0]).longValue()).containsExactly(a9, a3, a2, a1, a8, a6, a4);
+        Object[] r1 = rows.get(3);
         assertThat(r1).hasSize(16);
         assertThat(r1[1]).isEqualTo("Aksiyon OPEN " + daysAgo(90));
         assertThat(r1[2]).isEqualTo("OPEN");
@@ -167,16 +167,19 @@ class IncidentActionOpenSeriesRepositoryTest {
         assertThat(r1[15]).isEqualTo(t1.getId());
         assertThat(rows.stream().flatMap(r -> java.util.Arrays.stream(r)).map(String::valueOf))
                 .noneMatch(v -> v.contains("GİZLİ"));
-        // sınır çağıranın Pageable'ında
+        // sınır çağıranın Pageable'ında — sınırda düşen satırlar kapananlardır, en eski açık madde (a1) asla düşmez
         assertThat(actions.openSeriesRows(false, List.of(-1L), since(), PageRequest.of(0, 2)))
-                .extracting(r -> ((Number) r[0]).longValue()).containsExactly(a9, a8);
+                .extracting(r -> ((Number) r[0]).longValue()).containsExactly(a9, a3);
+        assertThat(actions.openSeriesRows(false, List.of(-1L), since(), PageRequest.of(0, 4)))
+                .extracting(r -> ((Number) r[0]).longValue()).containsExactly(a9, a3, a2, a1);
     }
 
     @Test
     @DisplayName("kapsam parçası: olayın takımı ya da giren takım; aksiyon sahibi istisnası yok")
     void projectionScope() {
         List<Object[]> rows = actions.openSeriesRows(true, List.of(t2.getId()), since(), PageRequest.of(0, 100));
-        assertThat(rows).extracting(r -> ((Number) r[0]).longValue()).containsExactly(a9, a6, a2);
+        // açık maddeler önce (a9, a2), sonra kapanmış (a6) — sınır en eski kapanmışları düşürür
+        assertThat(rows).extracting(r -> ((Number) r[0]).longValue()).containsExactly(a9, a2, a6);
         assertThat(actions.openSeriesRows(true, List.of(-1L), since(), PageRequest.of(0, 100))).isEmpty();
     }
 

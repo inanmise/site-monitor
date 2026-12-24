@@ -80,7 +80,8 @@ public interface IncidentActionItemRepository extends JpaRepository<IncidentActi
      * (OPEN | IN_PROGRESS), pencere başından sonra kapanan ({@code completed_at >= since}) ya da kapanış anı yazılmamış ama
      * pencerede güncellenen DONE / CANCELLED. Satır: [aksiyon id, başlık, durum, öncelik, tür, sahip adı, son tarih,
      * oluşturma, tamamlanma, güncelleme, olay id, olay başlığı, olay anı, olay takımı, olay takım adı, giren takım].
-     * Sınır çağıranın {@link Pageable}'ında (sayım sorgusu yok); en yeni aksiyonlar önce.
+     * Sınır çağıranın {@link Pageable}'ında (sayım sorgusu yok). Sıra: önce hâlâ açık maddeler, sonra kapananlar; her grupta
+     * en yeni önce — sınıra ulaşılırsa düşen satırlar eski KAPANMIŞ maddelerdir, uzun süredir açık olanlar asla düşmez.
      */
     @Query("SELECT a.id, a.title, a.status, a.priority, a.kind, a.ownerName, a.dueDate, a.createdAt, a.completedAt, a.updatedAt,"
             + " r.id, r.title, r.occurredAt, r.teamId, r.teamName, r.createdByTeamId"
@@ -88,7 +89,7 @@ public interface IncidentActionItemRepository extends JpaRepository<IncidentActi
             + OPEN_SERIES_SCOPE
             + " AND (a.status IN ('OPEN','IN_PROGRESS') OR a.completedAt >= :since"
             + " OR (a.status IN ('DONE','CANCELLED') AND a.updatedAt >= :since))"
-            + " ORDER BY a.id DESC")
+            + " ORDER BY CASE WHEN a.status IN ('OPEN','IN_PROGRESS') THEN 0 ELSE 1 END, a.id DESC")
     @QueryHints(@QueryHint(name = "jakarta.persistence.query.timeout", value = OPEN_SERIES_TIMEOUT_MS))
     List<Object[]> openSeriesRows(@Param("scoped") boolean scoped, @Param("scope") Collection<Long> scope,
                                   @Param("since") String since, Pageable pageable);

@@ -3,7 +3,7 @@ import {
   IST_OFFSET_MS, MONTHLY_TREND_MONTHS, MONTH_PICKER_MONTHS, TREND_MODES, istanbulDayOf, istanbulMonthOf, isMonthKey, shiftMonth,
   monthKeys, monthBounds, monthlyWindow, monthlySeries, selectedMonthOf, toggleMonthFilter, monthLabel,
   ANALYSIS_OPEN_KEY, TREND_MODE_KEY, readAnalysisOpen, writeAnalysisOpen, readTrendMode, writeTrendMode,
-  FILTER_DEFAULTS, toggleDayFilter,
+  FILTER_DEFAULTS, toggleDayFilter, istanbulDayToUtcIso, serverParams, localDayToUtcIso,
 } from '../components/incidenthistory/incidentHistoryModel.js'
 
 /**
@@ -120,6 +120,34 @@ describe('ay süzgeci', () => {
   })
   it('geçersiz ay → değişiklik yok', () => {
     expect(toggleMonthFilter(base, '2026-13')).toBe(base)
+  })
+})
+
+describe('İstanbul gün sınırı → UTC (inceleme 2026-12-24)', () => {
+  it('günün başı önceki gün 21:00Z, sonu aynı gün 20:59:59Z; ay ve yıl sınırı', () => {
+    expect(istanbulDayToUtcIso('2026-11-01', false)).toBe('2026-10-31T21:00:00')
+    expect(istanbulDayToUtcIso('2026-11-30', true)).toBe('2026-11-30T20:59:59')
+    expect(istanbulDayToUtcIso('2027-01-01', false)).toBe('2026-12-31T21:00:00')
+    expect(istanbulDayToUtcIso('2028-02-29', true)).toBe('2028-02-29T20:59:59')
+  })
+
+  it('boş / bozuk gün → undefined', () => {
+    expect(istanbulDayToUtcIso('', false)).toBeUndefined()
+    expect(istanbulDayToUtcIso(null, true)).toBeUndefined()
+    expect(istanbulDayToUtcIso('2026-11', false)).toBeUndefined()
+    expect(istanbulDayToUtcIso('x', true)).toBeUndefined()
+  })
+
+  it('seçili ay İstanbul sınırlarıyla istenir (çubukla aynı küme); gün aralığı bugünkü kuralla kalır', () => {
+    const month = toggleMonthFilter({ ...FILTER_DEFAULTS }, '2026-11')
+    const p = serverParams(month)
+    expect(p.since).toBe('2026-10-31T21:00:00')
+    expect(p.until).toBe('2026-11-30T20:59:59')
+    // Tam ay olmayan aralık: tarayıcı yerel günü (testler UTC'de — yerel = UTC)
+    const range = serverParams({ ...FILTER_DEFAULTS, since: '2026-11-02', until: '2026-11-05' })
+    expect(range.since).toBe(localDayToUtcIso('2026-11-02', false))
+    expect(range.until).toBe(localDayToUtcIso('2026-11-05', true))
+    expect(range.since).toBe('2026-11-02T00:00:00')
   })
 })
 

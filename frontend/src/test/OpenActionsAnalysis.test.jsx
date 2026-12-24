@@ -144,6 +144,57 @@ describe('OpenActionsAnalysis — veri', () => {
   })
 })
 
+describe('OpenActionsAnalysis — inceleme düzeltmeleri (2026-12-24)', () => {
+  const withScope = (scope, ui) => {
+    const Ctx = globalThis.__smPermissionsCtx
+    return <Ctx.Provider value={{ perms: {}, scope }}>{ui}</Ctx.Provider>
+  }
+  const options = () => [...slot('oa-scope').querySelectorAll('option')].map((o) => o.value)
+
+  it('kapsamlı kullanıcı "Takımsız" seçeneğini görmez (sunucu takımsız kaydı ona göstermez)', async () => {
+    render(withScope({ monitoring_all: false, global_viewer: false }, <OpenActionsAnalysis teams={[{ id: 7, name: LONG_TEAM }]} />))
+    await waitFor(() => expect(stateOf()).toBe('ok'))
+    expect(options()).toEqual(['all', '7'])
+  })
+
+  it('kurum genelini gören, global görüntüleyici ve kapsamı bilinmeyen oturum "Takımsız"ı görür', async () => {
+    const { unmount } = render(withScope({ monitoring_all: true }, <OpenActionsAnalysis teams={[]} />))
+    await waitFor(() => expect(stateOf()).toBe('ok'))
+    expect(options()).toContain('none')
+    unmount()
+    const r2 = render(withScope({ monitoring_all: false, global_viewer: true }, <OpenActionsAnalysis teams={[]} />))
+    await waitFor(() => expect(stateOf()).toBe('ok'))
+    expect(options()).toContain('none')
+    r2.unmount()
+    render(<OpenActionsAnalysis teams={[]} />)
+    await waitFor(() => expect(stateOf()).toBe('ok'))
+    expect(options()).toContain('none')
+  })
+
+  it('adresten "none" gelen kapsamlı kullanıcıda seçenek korunur (değer geçerli kalır)', async () => {
+    window.history.replaceState({}, '', '/?tab=incident-history&ih_view=actions&ih_oat=none')
+    render(withScope({ monitoring_all: false, global_viewer: false }, <OpenActionsAnalysis teams={[]} />))
+    await waitFor(() => expect(stateOf()).toBe('ok'))
+    expect(slot('oa-scope').value).toBe('none')
+  })
+
+  it('"N günü aşan" göstergesi sunucunun yanıtladığı eşiği yazar', async () => {
+    apiMock.incidents.actionsOpenSeries = vi.fn(() => ok({ over: { ...body().over, threshold: 90 } }))
+    render(<OpenActionsAnalysis teams={[]} />)
+    await waitFor(() => expect(stateOf()).toBe('ok'))
+    const over = document.querySelector('[data-slot="oa-kpi"][data-kind="over"]')
+    expect(over.textContent).toContain(EN['oa.kpiOver'].replace('{0}', '90'))
+  })
+
+  it('takım adları okunamadı notu "Adı okunamayan takım" der, kimlik demez', async () => {
+    apiMock.incidents.actionsOpenSeries = vi.fn(() => ok({ team_names_unreadable: true }))
+    render(<OpenActionsAnalysis teams={[]} />)
+    await waitFor(() => expect(stateOf()).toBe('ok'))
+    expect(EN['oa.teamNamesUnreadable']).toContain(EN['oa.teamUnnamed'])
+    expect(slot('oa-analysis').textContent).toContain(EN['oa.teamNamesUnreadable'])
+  })
+})
+
 describe('OpenActionsAnalysis — durumlar', () => {
   it('yükleniyor: iskelet ve sr durum metni', async () => {
     let resolve

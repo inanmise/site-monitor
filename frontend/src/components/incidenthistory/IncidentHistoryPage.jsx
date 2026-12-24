@@ -41,7 +41,7 @@ import ActionItemsView from './postmortem/ActionItemsView.jsx'
 import { OpenActionsTile } from './postmortem/OpenActionsAnalysis.jsx'
 import {
   EMPTY_FORM, DETAIL_KEY, LEGACY_DETAIL_KEY, FILTER_DEFAULTS, filtersFromUrl, filtersToUrl, initialDetailId, serverParams,
-  localDayToUtcIso, activeFilters, patchFilters, isCardActive, applyCardFilter, toggleDayFilter, dailySeries, trendWindow,
+  localDayToUtcIso, istanbulDayToUtcIso, activeFilters, patchFilters, isCardActive, applyCardFilter, toggleDayFilter, dailySeries, trendWindow,
   changedKeys, olderRecord, MARKDOWN_KEYS, SORT_KEY, DEFAULT_SORT, sortFromUrl, trendParams, advancedCount,
   readAnalysisOpen, writeAnalysisOpen, readTrendMode, writeTrendMode, monthlyWindow, monthlySeries, selectedMonthOf,
   toggleMonthFilter, monthKeys, MONTHLY_TREND_MONTHS, MONTH_PICKER_MONTHS,
@@ -296,8 +296,9 @@ export default function IncidentHistoryPage() {
     const my = ++trendMonthlySeq.current
     setTrendMonthly((prev) => ({ ...prev, status: prev.status === 'ok' ? 'ok' : 'loading', refreshing: true }))
     try {
-      const since = localDayToUtcIso(w.since, false)
-      const until = localDayToUtcIso(w.until, true)
+      // Aylık pencere İstanbul günleriyle istenir: en eski ayın ilk günü çubuğu tarayıcı saat diliminden etkilenmesin.
+      const since = istanbulDayToUtcIso(w.since, false)
+      const until = istanbulDayToUtcIso(w.until, true)
       const res = dailyQ.extra
         ? await api.incidents.trends({ ...dailyQ.params, since, until, view: 'daily' })
         : await api.incidents.trends(since, until, { view: 'daily' })
@@ -502,7 +503,8 @@ export default function IncidentHistoryPage() {
 
   const dailyChart = useMemo(() => dailySeries(trendDaily, trendDays), [trendDaily, trendDays])
   const monthlyChart = useMemo(() => monthlySeries(trendMonthly.daily, MONTHLY_TREND_MONTHS), [trendMonthly.daily])
-  const monthOptions = useMemo(() => monthKeys(MONTH_PICKER_MONTHS).slice().reverse(), [])
+  const currentMonth = monthKeys(1)[0]
+  const monthOptions = useMemo(() => monthKeys(MONTH_PICKER_MONTHS).slice().reverse(), [currentMonth]) // eslint-disable-line react-hooks/exhaustive-deps
   const settled = loadedKey === requestKey
   // Gösterge yalnız GÖRÜNÜMÜ bayat bir yükleme ~180 ms'yi aşarsa (hızlı yanıtta ekran yanıp sönmez).
   const busy = useDelayedFlag(loading && !settled, 180)

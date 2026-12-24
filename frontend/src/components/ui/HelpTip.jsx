@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { CircleHelp } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
+import { cn } from '@/lib/utils'
 import { Button } from '@/components/shadcn/button'
 import {
   Popover,
@@ -59,7 +60,7 @@ export default function HelpTip({ helpKey, label, ariaLabel, className }) {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button asChild variant="ghost" size="icon-xs"
-          className={`relative ml-[5px] size-[18px] cursor-pointer rounded-full align-[-3px] pointer-coarse:after:absolute pointer-coarse:after:-inset-[11px] text-muted-foreground hover:bg-transparent hover:text-primary data-[state=open]:text-primary dark:hover:bg-transparent${className ? ` ${className}` : ""}`}>
+          className={cn('relative ml-[5px] size-[18px] cursor-pointer rounded-full align-[-3px] pointer-coarse:after:absolute pointer-coarse:after:-inset-[11px] text-muted-foreground hover:bg-transparent hover:text-primary data-[state=open]:text-primary dark:hover:bg-transparent', className)}>
           {/* <button> DEĞİL, role="button" taşıyan <span>: tetikleyici çoğu ekranda kontrolü
               SARAN bir <label> içinde duruyor ve <button> "labelable" bir elemandır — etiketin
               kontrolü sessizce bu düğme olur, asıl input ERİŞİLEBİLİR ADINI KAYBEDER ve etikete
