@@ -99,7 +99,7 @@ export function protocolRows(profile) {
   return [row('tls13', 'TLS 1.3', true), row('tls12', 'TLS 1.2', true), row('tls11', 'TLS 1.1', false), row('tls10', 'TLS 1.0', false)]
 }
 
-/** Zımbalama / zayıf takım satırı tonu: istenen değer `want`. */
+/** Stapling / zayıf takım satırı tonu: istenen değer `want`. */
 export function triTone(value, want) {
   if (value !== 'YES' && value !== 'NO') return 'unknown'
   return value === want ? 'ok' : 'bad'

@@ -73,7 +73,18 @@ public enum WatchdogCheck {
             "Veritabanı disk kapasitesine yaklaşıyor ya da büyüme hızıyla yakında dolacak. Sistem Sağlığı → Veritabanı büyümesi'nde "
                     + "hangi tabloların büyüdüğüne ve saklama önerilerine bakın; gerekirse diski büyütün.",
             "The database is close to its disk capacity or will fill up soon at its current growth rate. Check which tables grow and "
-                    + "the retention suggestions under System Health → Database growth; enlarge the disk if needed.");
+                    + "the retention suggestions under System Health → Database growth; enlarge the disk if needed."),
+    /**
+     * Gece temizliği (2026-12-24): son gerçek saklama çalışmasında başarısız politika var ya da 36 saattir çalışmadı (Sistem
+     * Sağlığı kartının kuralı). Legal hold açıkken / hiç çalışmamışken uygulanmaz. Sessizce duran temizlik disk dolunca değil,
+     * ertesi gün bu kontrolle fark edilir.
+     */
+    CLEANUP("cleanup", Severity.MEDIUM,
+            "Gece temizliği", "Nightly cleanup",
+            "Gece veri temizliği başarısız oldu ya da son 36 saatte çalışmadı; eski kayıtlar silinmiyor ve veritabanı büyüyor. "
+                    + "Ayarlar → Veri Saklama'da son çalışmanın hatalı politikalarına ve uygulama günlüğüne bakın.",
+            "The nightly data cleanup failed or has not run in the last 36 hours; old records are not deleted and the database grows. "
+                    + "Check the failed policies of the last run under Settings → Data retention and the application log.");
 
     public enum Severity { CRITICAL, HIGH, MEDIUM }
 

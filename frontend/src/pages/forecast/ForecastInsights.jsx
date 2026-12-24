@@ -8,6 +8,7 @@ import StatusBlock from '../../components/ui/StatusBlock.jsx'
 import TeamBadge from '../../components/ui/TeamBadge.jsx'
 import { ChartContainer, ChartTooltip, ChartTooltipContent, BarChart, Bar, XAxis, YAxis } from '@/components/shadcn/chart'
 import { Badge } from '@/components/shadcn/badge'
+import { BADGE_WRAP, BADGE_TEXT } from '../../components/ui/badgeWrap.js'
 import { Button } from '@/components/shadcn/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/shadcn/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/shadcn/table'
@@ -106,7 +107,7 @@ export default function ForecastInsights({ certs, th, today, range, renewals, te
           <CardContent className="flex min-w-0 flex-col gap-4 px-4 sm:px-6">
             <div className="flex flex-wrap gap-1.5">
               {issuers.length === 0 ? <span className="text-sm text-muted-foreground">—</span>
-                : issuers.map((i) => <Badge key={i.issuer} variant="outline" className="max-w-full font-normal"><b className="text-primary tabular-nums">{i.count}</b> <span className="truncate">{i.issuer}</span></Badge>)}
+                : issuers.map((i) => <Badge key={i.issuer} variant="outline" className={cn(BADGE_WRAP, 'font-normal')}><b className="text-primary tabular-nums">{i.count}</b> <span className={BADGE_TEXT}>{i.issuer}</span></Badge>)}
             </div>
             <div className="min-w-0">
               <div className="mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{t('forecast.coverageTitle')}</div>

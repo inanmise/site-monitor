@@ -5,6 +5,7 @@ import { useId, useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, Filter, SlidersHorizontal, X } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import { Badge } from '@/components/shadcn/badge'
+import { BADGE_WRAP, BADGE_TEXT } from '../ui/badgeWrap.js'
 import { Button } from '@/components/shadcn/button'
 import { Checkbox } from '@/components/shadcn/checkbox'
 import { Input } from '@/components/shadcn/input'
@@ -150,9 +151,10 @@ export function FilterChips({ chips, onClearAll }) {
   return (
     <div className="mb-3 flex flex-wrap items-center gap-1.5" data-slot="mo-chips">
       {chips.map((c) => (
-        <Badge key={c.key} variant="secondary" data-slot="mo-chip" data-chip={c.key} className="h-7 gap-1 pr-0.5 pl-2 font-normal">
+        <Badge key={c.key} variant="secondary" data-slot="mo-chip" data-chip={c.key} className={cn(BADGE_WRAP, 'min-h-7 gap-1 py-0.5 pr-0.5 pl-2 font-normal')}>
           <span className="text-muted-foreground">{c.label}:</span>
-          <span className="max-w-56 truncate font-medium">{c.value}</span>
+          {/* Süzgeç değeri (takım / grup adı) KESİLMEZ — çipin içinde sarar. */}
+          <span className={cn(BADGE_TEXT, 'max-w-56 font-medium')}>{c.value}</span>
           <Button type="button" variant="ghost" size="icon-xs" className="size-6 rounded-full pointer-coarse:size-8"
             aria-label={t('mo.colf.remove', c.label)} onClick={c.onRemove}>
             <X aria-hidden="true" className="size-3" />

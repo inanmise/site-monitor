@@ -237,12 +237,12 @@ export function AlertDetailBody({
           <Fact label={t('alh.fact.type')}><AlertTypeChip type={a.alert_type} className="text-[1em]" /></Fact>
           <Fact label={t('alh.fact.team')}>
             {a.team_id != null
-              ? <TeamBadge teamId={a.team_id} teamName={teamName || undefined} />
+              ? <TeamBadge teamId={a.team_id} teamName={teamName || undefined} wrap />
               : (a.sy_team_name || a.ug_team_name)
                 ? (
                   <span className="flex flex-col gap-1">
-                    {a.sy_team_name && <span className="inline-flex items-center gap-1 text-xs">{t('alh.syTeam')}: <TeamBadge teamId={a.sy_team_id} teamName={a.sy_team_name} size={11} /></span>}
-                    {a.ug_team_name && <span className="inline-flex items-center gap-1 text-xs">{t('alh.ugTeam')}: <TeamBadge teamId={a.ug_team_id} teamName={a.ug_team_name} size={11} /></span>}
+                    {a.sy_team_name && <span className="inline-flex items-center gap-1 text-xs">{t('alh.syTeam')}: <TeamBadge teamId={a.sy_team_id} teamName={a.sy_team_name} size={11} wrap /></span>}
+                    {a.ug_team_name && <span className="inline-flex items-center gap-1 text-xs">{t('alh.ugTeam')}: <TeamBadge teamId={a.ug_team_id} teamName={a.ug_team_name} size={11} wrap /></span>}
                   </span>
                 )
                 : <span className="text-muted-foreground">{t('alh.noTeam')}</span>}

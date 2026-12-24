@@ -1,5 +1,6 @@
 import { MoveRight, Lock } from 'lucide-react'
 import SimpleTooltip from '../ui/SimpleTooltip.jsx'
+import { BADGE_WRAP, BADGE_TEXT } from '../ui/badgeWrap.js'
 import { Badge } from '@/components/shadcn/badge'
 import { cn } from '@/lib/utils'
 
@@ -10,8 +11,8 @@ import { cn } from '@/lib/utils'
  * ve Yönetim Paneli "Değişiklik Geçmişi" (AdminChangeHistory) aynı çipi çizer — üç ekranın aynı değişikliği farklı
  * göstermemesi için (2026-09-26). Veri modeli çağırandan: her ekranın alan sözlüğü ve değer biçimi ayrı.
  *
- * <p>Uzun değer çipte kırpılır; tamamı ipucunda (fare) ve ekranın ayrıntı görünümündeki fark tablosunda (her cihaz —
- * dokunmatikte ipucu açılmaz, zorunlu bilgi ipucuna bırakılmaz). Maskeli değer kilit ikonuyla: "değişti ama
+ * <p>Uzun değer çipte KESİLMEZ, çipin içinde sarar (ad ve uzun metin kuralı); tamamı ayrıca ipucunda (fare) ve ekranın
+ * ayrıntı görünümündeki fark tablosunda. Maskeli değer kilit ikonuyla: "değişti ama
  * göremiyorum" ile "boş" ayrılır. Test kancaları: `data-slot="change-chips"`, çipte `data-chip=<alan>`,
  * kilitte `data-chip-lock`, özet çipte `data-chip-more`.
  *
@@ -29,16 +30,16 @@ export default function ChangeChipList({ entries, more = 0, moreLabel, wrap = fa
       className={cn('flex min-w-0 gap-1', wrap ? 'flex-wrap' : 'flex-wrap md:flex-nowrap', className)}>
       {entries.map(e => (
         <SimpleTooltip key={e.key} content={e.full}>
-          {/* `shrink` + `justify-start`: shadcn Badge `shrink-0` + ortalı — dar tablo hücresinde çip daralamıyor
-              (tablo taşıyordu) ya da daralınca iki ucundan kırpılıyordu; şimdi sondan üç noktayla kırpılır */}
+          {/* Dar tablo hücresinde çip daralır (`BADGE_WRAP`: shrink + min-w-0) ve içerik KESİLMEZ: parçalar satıra sarar
+              (`flex-wrap`), uzun değer kendi içinde sözcük ortasından da sarar. */}
           <Badge variant="outline" data-chip={e.key}
-            className={cn('min-w-0 shrink justify-start gap-1 font-normal', wrap ? 'max-w-full' : 'max-w-[15rem]')}>
-            <span className="shrink-0 font-semibold">{e.label}</span>
+            className={cn(BADGE_WRAP, 'flex-wrap justify-start gap-1 font-normal', wrap ? 'max-w-full' : 'max-w-[15rem]')}>
+            <span className={cn(BADGE_TEXT, 'font-semibold')}>{e.label}</span>
             {e.masked && <Lock data-chip-lock="" aria-hidden="true" className="size-3 shrink-0 text-amber-600 dark:text-amber-400" />}
             {e.diff && <>
-              <span className="min-w-0 truncate text-muted-foreground line-through">{e.from}</span>
+              <span className={cn(BADGE_TEXT, 'text-muted-foreground line-through')}>{e.from}</span>
               <MoveRight aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
-              <span className="min-w-0 truncate text-foreground">{e.to}</span>
+              <span className={cn(BADGE_TEXT, 'text-foreground')}>{e.to}</span>
             </>}
           </Badge>
         </SimpleTooltip>

@@ -160,7 +160,7 @@ export default function OverviewTab({ user, teamName, onUnlock, onUnlocked, glob
           <SectionCard icon={Building2} title={t('ud.secOrg')}>
             <dl className="m-0 grid grid-cols-1 gap-x-4 gap-y-3 @xs:grid-cols-2">
               <Fact label={t('ud.primaryTeam')} wide>
-                {user.team_id != null ? <TeamBadge teamId={user.team_id} teamName={teamName || `#${user.team_id}`} size={12} /> : <Dash />}
+                {user.team_id != null ? <TeamBadge teamId={user.team_id} teamName={teamName || `#${user.team_id}`} size={12} wrap /> : <Dash />}
               </Fact>
               {org}
             </dl>

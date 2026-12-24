@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class TlsGradeRulesTest {
 
-    /** A+ uç: TLS 1.3 + 1.2 açık, 1.0/1.1 kapalı, zımbalama var, zayıf takım yok, AEAD + ECDHE, uzun HSTS. */
+    /** A+ uç: TLS 1.3 + 1.2 açık, 1.0/1.1 kapalı, stapling var, zayıf takım yok, AEAD + ECDHE, uzun HSTS. */
     static LatestCheck perfectCheck() {
         LatestCheck lc = new LatestCheck();
         lc.setDomain("www.example.com");
@@ -94,10 +94,10 @@ class TlsGradeRulesTest {
                 row("HSTS kısa (30 gün) → A", "A", "HSTS_SHORT",
                         (lc, p) -> lc.setHstsPolicy("{\"header\":\"max-age=2592000\",\"max_age\":2592000}")),
                 row("HSTS hiç bakılmadı → A", "A", "HSTS_NOT_CHECKED", (lc, p) -> lc.setHstsStatus(null)),
-                row("zımbalama yok → A", "A", "OCSP_STAPLING_MISSING", (lc, p) -> p.setOcspStapling(TlsProfile.NO)),
+                row("stapling yok → A", "A", "OCSP_STAPLING_MISSING", (lc, p) -> p.setOcspStapling(TlsProfile.NO)),
                 row("profil başarısız → A", "A", "PROFILE_FAILED", (lc, p) -> p.setStatus(TlsProfile.STATUS_FAILED)),
                 row("profilde TLS 1.0 bilinmiyor → A", "A", "PROFILE_PARTIAL", (lc, p) -> p.setTls10(TlsProfile.UNKNOWN)),
-                row("zımbalama bilinmiyor → kesinti YOK (A+)", "A+", null, (lc, p) -> p.setOcspStapling(TlsProfile.UNKNOWN)),
+                row("stapling bilinmiyor → kesinti YOK (A+)", "A+", null, (lc, p) -> p.setOcspStapling(TlsProfile.UNKNOWN)),
                 row("RSA 2048 → yalnız 2030 bilgi notu (A+)", "A+", null,
                         (lc, p) -> { lc.setPublicKeyAlgorithm("RSA"); lc.setPublicKeySize(2048); lc.setSignatureAlgorithm("SHA256withRSA"); }));
     }

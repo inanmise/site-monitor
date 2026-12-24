@@ -630,8 +630,8 @@ Prod 20.185'ten eskiyse geçerlidir (satırın sürümünden eskiyse o satır). 
 - [ ] **(< 20.196)** Sistem Sağlığı → Veritabanı büyümesi → **Kapasite (GiB)** girin (yalnız GLOBAL admin; ya da env
       `DB_CAPACITY_GB`). Girilmezse dolma tahmini yok ve kendi kendini izlemenin "Veritabanı doluluğu" kontrolü "uygulanmaz".
       İlk tahmin en az 7 günlük görüntüden sonra.
-- [ ] Kendi kendini izleme **9 kontrol** gösterir (`check_queue` anahtar kapalıyken "uygulanmaz", `db_capacity` kapasite
-      girilene dek "uygulanmaz"); `curl -s -o /dev/null -w "%{http_code}\n" https://<host>/api/public/health/watchdog` → 200.
+- [ ] Kendi kendini izleme **10 kontrol** gösterir (`check_queue` anahtar kapalıyken "uygulanmaz", `db_capacity` kapasite
+      girilene dek "uygulanmaz", `cleanup` gece temizliği ilk kez çalışana dek "uygulanmaz"); `curl -s -o /dev/null -w "%{http_code}\n" https://<host>/api/public/health/watchdog` → 200.
 - [ ] **Grafana panosu revizyon 18** (`GrafanaDashboardGenerator.DASHBOARD_REVISION`; sayfa hızı, sayfa hızı büyüme eşikleri,
       taban çizgisi benimseme, veritabanı boyutu / dolmaya kalan gün panelleri) — Ayarlar → Grafana panosu → JSON indir ve aynı UID ile içe aktarın.
       İş ölçümleri yalnız `METRICS_EXPORT_TOKEN` tanımlıysa `/metrics/sitemonitor`'dadır.
@@ -774,6 +774,18 @@ göndermez; içe aktarılmış revizyon 23 kuantum panelleri "veri yok" gösteri
 
 **Geri alma:** eski sürüm `data_sensitivity` sütununu okumaz ve yazmaz (değerler kalır); öncelik sırası ve takım sıralaması
 görünmez; içe aktarılmış revizyon 24 panellerinin yeni ikisi "veri yok" gösterir.
+
+### Gece temizliği bekçi kontrolü (2026-12-24) — bir kerelik
+
+**Sonrası**
+- [ ] Kendi kendini izleme yeni **"Gece temizliği"** (`cleanup`) kontrolünü gösterir: son gerçek saklama çalışmasında
+      başarısız politika varsa ya da son çalışma 36 saatten eskiyse, iki ardışık ölçümde doğrulanınca bildirir. Legal hold
+      açıkken ve temizlik hiç çalışmamışken "uygulanmaz".
+- [ ] **Grafana panosu revizyon 25** (`GrafanaDashboardGenerator.DASHBOARD_REVISION`; yalnız "Kendi kendini izleme
+      kontrolleri" panelinin açıklaması yeni kontrolü anar — seri zaten bütün kontrolleri taşır) — Ayarlar → Grafana panosu →
+      JSON indir ve aynı UID ile içe aktarın (isteğe bağlı).
+
+**Geri alma:** eski sürüm `cleanup` kontrolünü bilmez; `watchdog_state` tablosundaki satırı kalır, okunmaz.
 
 ### Kapsam ve sürüm
 - [ ] Dağıtılan şey **tag'lenmiş sürüm** (`git checkout v$VERSION`); çalışma ağacındaki commit'lenmemiş iş

@@ -23,7 +23,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Bir ağ uç noktasının TLS profilini çıkarır (2026-10-10): hangi protokol sürümleri kabul ediliyor, OCSP zımbalama var mı,
+ * Bir ağ uç noktasının TLS profilini çıkarır (2026-10-10): hangi protokol sürümleri kabul ediliyor, OCSP stapling var mı,
  * yalnız zayıf takım önerildiğinde sunucu kabul ediyor mu. Ölçüm {@link TlsHelloProbe} ile — el sıkışması tamamlanmaz,
  * JVM güvenlik ayarlarına dokunulmaz.
  *
@@ -34,7 +34,7 @@ import java.util.Map;
  * ölçülen profil VEKİLİNKİDİR — {@code via} alanı bunu gösterir.
  *
  * <p><b>Sınırlar:</b> yoklama başına {@code site.monitor.tls-profile.probe-timeout-ms} (5 sn), uç başına toplam
- * {@code site.monitor.tls-profile.endpoint-budget-ms} (30 sn); en fazla 5 yoklama (TLS 1.2 + zımbalama, 1.3, 1.1, 1.0, zayıf
+ * {@code site.monitor.tls-profile.endpoint-budget-ms} (30 sn); en fazla 5 yoklama (TLS 1.2 + stapling, 1.3, 1.1, 1.0, zayıf
  * takım). İlk yoklamada bağlantı kurulamazsa geri kalanı denenmez. Hiçbir yoklama tahmin üretmez: cevapsız soru UNKNOWN.
  */
 @Slf4j

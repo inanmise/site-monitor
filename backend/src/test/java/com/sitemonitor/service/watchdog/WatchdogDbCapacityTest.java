@@ -17,7 +17,7 @@ import static org.mockito.Mockito.when;
 /**
  * Kendi kendini izleme "Veritabanı doluluğu" (2026-11-13): kapasite tanımsız / PostgreSQL değil → NA; kullanım ≥ %85 ya da
  * (≥ 7 günlük geçmişle) ≤ 30 gün içinde dolacak → PROBLEM (orta; %95 / 7 gün → yüksek); geçmiş kısa → yalnız kullanım;
- * okunamadı → UNKNOWN. Katalogda SON sırada.
+ * okunamadı → UNKNOWN. Katalogda "Gece temizliği"nden (2026-12-24) hemen önce.
  */
 class WatchdogDbCapacityTest {
 
@@ -46,15 +46,16 @@ class WatchdogDbCapacityTest {
     }
 
     @Test
-    @DisplayName("katalog: anahtar db_capacity, varsayılan orta önem, iki dilde ad; katalogda SON; 9 kontrol")
+    @DisplayName("katalog: anahtar db_capacity, varsayılan orta önem, iki dilde ad; cleanup (2026-12-24) hemen önce; 10 kontrol")
     void catalog() {
         assertThat(WatchdogCheck.byKey("db_capacity")).isEqualTo(WatchdogCheck.DB_CAPACITY);
         assertThat(WatchdogCheck.DB_CAPACITY.severity()).isEqualTo(WatchdogCheck.Severity.MEDIUM);
         assertThat(WatchdogCheck.DB_CAPACITY.labelTr()).isEqualTo("Veritabanı doluluğu");
         assertThat(WatchdogCheck.DB_CAPACITY.labelEn()).isEqualTo("Database capacity");
         WatchdogCheck[] all = WatchdogCheck.values();
-        assertThat(all[all.length - 1]).isEqualTo(WatchdogCheck.DB_CAPACITY);
-        assertThat(all).hasSize(9);
+        assertThat(all[all.length - 2]).isEqualTo(WatchdogCheck.DB_CAPACITY);
+        assertThat(all[all.length - 1]).isEqualTo(WatchdogCheck.CLEANUP);
+        assertThat(all).hasSize(10);
     }
 
     @Test

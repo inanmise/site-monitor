@@ -9,10 +9,10 @@ import lombok.NoArgsConstructor;
 
 /**
  * Bir ağ uç noktasının TLS PROFİLİ (2026-10-10, TLS yapılandırma notu): sunucunun hangi protokol sürümlerini KABUL ETTİĞİ,
- * OCSP zımbalama (stapling) sunup sunmadığı ve zayıf şifre takımı kabul edip etmediği.
+ * OCSP stapling sunup sunmadığı ve zayıf şifre takımı kabul edip etmediği.
  *
  * <p><b>Neden ayrı ölçüm.</b> Saatlik sertifika kontrolü {@code TLS_MODE=browser} ile TLS 1.2'ye sabitli tek bir el
- * sıkışması yapar; anlaşılan sürüm sunucunun en iyisi değildir, TLS 1.0/1.1'in açık olup olmadığını ve zımbalamayı hiç
+ * sıkışması yapar; anlaşılan sürüm sunucunun en iyisi değildir, TLS 1.0/1.1'in açık olup olmadığını ve stapling'i hiç
  * göstermez. Bu satır, günde bir kez çalışan ayrı ve hafif bir yoklamanın ({@code TlsProfileProbeService}: ham ClientHello,
  * el sıkışması TAMAMLANMAZ) sonucudur. JVM'in güvenlik ayarlarına dokunulmaz.
  *

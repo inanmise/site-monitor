@@ -202,7 +202,7 @@ export default function PushLogDetail({ open, detail, t, onClose, onPick, ids = 
                 <dl className="m-0 flex flex-col gap-3">
                   <Field label={t('pl.colUser')}>
                     <UserBadge username={d.username} displayName={d.display_name} inline size="sm" />
-                    {d.team_name && <TeamBadge teamId={d.team_id} teamName={d.team_name} />}
+                    {d.team_name && <TeamBadge teamId={d.team_id} teamName={d.team_name} wrap />}
                   </Field>
                   <Field label={t('pl.colMonitor')}>
                     <TypeBadge>{typeText(d, t)}</TypeBadge><span className="min-w-0 break-words">{d.monitor_name || '—'}</span>

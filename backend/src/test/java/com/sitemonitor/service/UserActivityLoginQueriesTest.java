@@ -66,6 +66,73 @@ class UserActivityLoginQueriesTest {
     }
 
     @Test
+    @DisplayName("dar login ve oturum satırları: gerçek JPQL, varlık sorgusuyla aynı alanlar ve sıra")
+    void narrowLoginAndSessionRows() {
+        Instant base = Instant.parse("2026-12-20T08:00:00Z");
+        AuditLog a1 = ev("alice", "1.1.1.1", "SUCCESS", base);
+        a1.setSessionId("sess-a");
+        a1.setActorTeamId(7L);
+        a1.setActorRole("USER");
+        a1.setIpCountry("TR");
+        a1.setIpCity("Istanbul");
+        a1.setIpOrg("Org");
+        a1.setIpReverseHost("host.example");
+        a1.setUserAgent("UA-1");
+        a1.setAnomalyFlags("OFF_HOURS");
+        repo.save(a1);
+        AuditLog a2 = ev("alice", "1.1.1.2", "SUCCESS", base.plusSeconds(60));     // aynı oturum, daha yeni
+        a2.setSessionId("sess-a");
+        repo.save(a2);
+        AuditLog b1 = ev("bob", "2.2.2.2", "FAILURE", base.plusSeconds(5));
+        b1.setFailureReason("BAD_CREDENTIALS");
+        repo.save(b1);
+        AuditLog b2 = ev("bob", "2.2.2.3", "SUCCESS", base.plusSeconds(10));
+        b2.setSessionId("sess-b");
+        repo.save(b2);
+        AuditLog other = ev("bob", null, "SUCCESS", base.plusSeconds(15));
+        other.setEventType("LOGOUT");                              // tür dışı
+        other.setSessionId("sess-b");
+        repo.save(other);
+        repo.save(ev("carol", "3.3.3.3", "SUCCESS", base.minusSeconds(3600)));     // aralık dışı
+
+        String since = ISO.format(base.minusSeconds(1));
+        List<AuditLog> entities = repo.findLoginEventsSince(TYPES, since);
+        List<Object[]> rows = repo.findLoginRowsSince(TYPES, since);
+        assertThat(rows).hasSize(entities.size()).hasSize(4);
+        for (int i = 0; i < rows.size(); i++) {
+            AuditLog n = UserActivityService.loginRow(rows.get(i));
+            AuditLog e = entities.get(i);
+            assertThat(n).isNotNull();
+            assertThat(n.getId()).isEqualTo(e.getId());
+            assertThat(n.getEventTime()).isEqualTo(e.getEventTime());
+            assertThat(n.getEventType()).isEqualTo(e.getEventType());
+            assertThat(n.getActor()).isEqualTo(e.getActor());
+            assertThat(n.getActorTeamId()).isEqualTo(e.getActorTeamId());
+            assertThat(n.getActorRole()).isEqualTo(e.getActorRole());
+            assertThat(n.getIpAddress()).isEqualTo(e.getIpAddress());
+            assertThat(n.getIpCountry()).isEqualTo(e.getIpCountry());
+            assertThat(n.getIpCity()).isEqualTo(e.getIpCity());
+            assertThat(n.getIpOrg()).isEqualTo(e.getIpOrg());
+            assertThat(n.getIpReverseHost()).isEqualTo(e.getIpReverseHost());
+            assertThat(n.getUserAgent()).isEqualTo(e.getUserAgent());
+            assertThat(n.getOutcome()).isEqualTo(e.getOutcome());
+            assertThat(n.getFailureReason()).isEqualTo(e.getFailureReason());
+            assertThat(n.getAnomalyFlags()).isEqualTo(e.getAnomalyFlags());
+        }
+
+        List<Object[]> sess = repo.findSessionLoginRows(List.of("alice", "bob"), List.of("sess-a", "sess-b"));
+        List<String> keys = new ArrayList<>();
+        for (Object[] r : sess) {
+            AuditLog s = UserActivityService.sessionLoginRow(r);
+            assertThat(s).isNotNull();
+            keys.add(s.getActor() + "|" + s.getSessionId() + "|" + s.getIpAddress());
+        }
+        // yalnız LOGIN satırları (LOGOUT yok); aynı oturumun iki satırı da gelir, en yenisini servis seçer
+        assertThat(keys).containsExactlyInAnyOrder("alice|sess-a|1.1.1.1", "alice|sess-a|1.1.1.2", "bob|sess-b|2.2.2.3");
+        assertThat(repo.findSessionLoginRows(List.of("alice"), List.of("sess-x"))).isEmpty();
+    }
+
+    @Test
     @DisplayName("saat / dakika sayımı: SUBSTRING anahtarı × sonuç, aralık ve tür süzgeci gerçek sorguda")
     void groupedCountsQueries() {
         Instant base = Instant.parse("2026-12-20T20:30:15Z");

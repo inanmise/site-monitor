@@ -100,6 +100,8 @@ public class WatchdogProbes {
     public static final String HOLD_FACT = "awaiting_success";
     /** Dağıtık kontrol kuyruğu (R3-3): en eski bekleyen / değerlendirilmeyen bu kadar ms'den eskiyse sorun (tasarım §7.5). */
     static final long CHECK_QUEUE_LIMIT_MS = 120_000L;
+    /** Gece temizliği (2026-12-24): son gerçek çalışma bu kadar saatten eskiyse sorun — Sistem Sağlığı kartının 36 sa kuralı. */
+    static final long CLEANUP_LIMIT_HOURS = 36;
 
     /** Tek yoklama sonucu. */
     public record Probe(WatchdogCheck check, Result result, String severity, Map<String, Object> facts) {
@@ -146,6 +148,8 @@ public class WatchdogProbes {
     private com.sitemonitor.service.certsweep.CertSweepStore certSweepStore;
     /** Veritabanı büyümesi (2026-11-13): kapasite olguları (5 dk'lık hesap — ucuz). */
     private com.sitemonitor.service.dbgrowth.DbGrowthService dbGrowth;
+    /** Gece temizliği (2026-12-24): son gerçek (dry-run olmayan) saklama çalışması — tek indeksli satır okuması. */
+    private com.sitemonitor.repository.RetentionRunRepository retentionRuns;
 
     @Value("${site.monitor.scheduler.sweep-leader-ttl-ms:180000}")
     private long leaseTtlMs = 180_000;
@@ -190,6 +194,7 @@ public class WatchdogProbes {
     @Autowired(required = false) public void setCertChunking(com.sitemonitor.service.certsweep.CertChunking v) { this.certChunking = v; }
     @Autowired(required = false) public void setCertSweepStore(com.sitemonitor.service.certsweep.CertSweepStore v) { this.certSweepStore = v; }
     @Autowired(required = false) @Lazy public void setDbGrowth(com.sitemonitor.service.dbgrowth.DbGrowthService v) { this.dbGrowth = v; }
+    @Autowired(required = false) public void setRetentionRuns(com.sitemonitor.repository.RetentionRunRepository v) { this.retentionRuns = v; }
 
     /** Tüm kontroller katalog sırasıyla. */
     public List<Probe> runAll(Instant now) {
@@ -210,6 +215,7 @@ public class WatchdogProbes {
                 case CLOCK_SKEW -> clockSkew(now);
                 case CHECK_QUEUE -> checkQueue();
                 case DB_CAPACITY -> dbCapacity();
+                case CLEANUP -> cleanup(now);
             };
         } catch (Exception e) {
             log.warn("Kendi kendini izleme: {} ölçülemedi: {}", c.key(), e.toString());
@@ -613,6 +619,34 @@ public class WatchdogProbes {
         boolean high = c.usedPct() >= DB_CAPACITY_HIGH_PCT || (days != null && days <= DB_CAPACITY_HIGH_DAYS);
         return new Probe(WatchdogCheck.DB_CAPACITY, Result.PROBLEM,
                 (high ? WatchdogCheck.Severity.HIGH : WatchdogCheck.DB_CAPACITY.severity()).name(), f);
+    }
+
+    /**
+     * Gece temizliği (2026-12-24): Sistem Sağlığı "Gece temizliği" kartının kuralı — son GERÇEK çalışmada başarısız politika
+     * var ya da son çalışma {@link #CLEANUP_LIMIT_HOURS} saatten eski → sorun. Legal hold açıkken / hiç çalışmamışken
+     * (yeni kurulum) uygulanmaz; çalışma okunamazsa hata fırlar → bilinmiyor (sayaçlar değişmez). Karar veritabanındaki
+     * çalışma satırından (küme geneli) — değerlendiren pod'un belleğinden değil.
+     */
+    Probe cleanup(Instant now) {
+        com.sitemonitor.repository.RetentionRunRepository repo = retentionRuns;
+        if (repo == null) return Probe.na(WatchdogCheck.CLEANUP, "no_retention");
+        if (settings != null && settings.getBoolean("site.monitor.retention.hold-enabled", false)) {
+            return Probe.na(WatchdogCheck.CLEANUP, "retention_hold");
+        }
+        com.sitemonitor.model.RetentionRun last = repo.findFirstByDryRunFalseOrderByStartedAtDesc().orElse(null);
+        if (last == null || last.getStartedAt() == null) return Probe.na(WatchdogCheck.CLEANUP, "cleanup_never_run");
+        long hours = java.time.Duration.between(
+                java.time.LocalDateTime.parse(last.getStartedAt()).toInstant(java.time.ZoneOffset.UTC), now).toHours();
+        int failed = last.getFailedCount() == null ? 0 : last.getFailedCount();
+        Map<String, Object> f = new LinkedHashMap<>();
+        f.put("last_run", last.getStartedAt());
+        f.put("hours_since", Math.max(0, hours));
+        f.put("failed_count", failed);
+        f.put("total_deleted", last.getTotalDeleted() == null ? 0L : last.getTotalDeleted());
+        f.put("limit_hours", CLEANUP_LIMIT_HOURS);
+        boolean problem = failed > 0 || hours > CLEANUP_LIMIT_HOURS;
+        return new Probe(WatchdogCheck.CLEANUP, problem ? Result.PROBLEM : Result.OK,
+                problem ? WatchdogCheck.CLEANUP.severity().name() : null, f);
     }
 
     /** Canlı (durmayan) işçi sayısı — kayıt önbelleğinden (bellek); önbellek bilinmiyorsa null. */

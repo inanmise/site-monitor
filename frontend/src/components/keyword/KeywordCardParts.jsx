@@ -359,8 +359,9 @@ function RuleBadge({ monitor: m, rule, rowLabel }) {
 }
 
 /**
- * Aranan metin — eş aralıklı çip, « » arasında; boşluklar korunur (sunucu metni birebir arar). Uzunsa iki satırda
- * kırpılır, tamamı dokun-gör balonunda (telefonda da açılır). Kısa çip örtünün altında kalır: tıklamak detayı açar.
+ * Aranan metin — eş aralıklı çip, « » arasında; boşluklar korunur (sunucu metni birebir arar). Uzun metin KESİLMEZ,
+ * çipin içinde sarar; uzunsa ayrıca dokun-gör balonunda da açılır (telefonda da). Kısa çip örtünün altında kalır:
+ * tıklamak detayı açar.
  */
 function KeywordChip({ keyword, regex = false, rowLabel }) {
   const t = useT()
@@ -372,7 +373,7 @@ function KeywordChip({ keyword, regex = false, rowLabel }) {
     <Badge variant="outline" data-slot="keyword-chip" data-regex={regex ? 'true' : undefined}
       className="h-auto max-w-full min-w-0 items-start justify-start gap-1 rounded-md bg-card px-2 py-1 text-left font-mono text-[13px] leading-snug font-semibold whitespace-normal text-foreground shadow-xs">
       <span aria-hidden="true" className="shrink-0 font-normal text-muted-foreground select-none">{open}</span>
-      <span className="line-clamp-2 min-w-0 break-all whitespace-pre-wrap">{text}</span>
+      <span className="min-w-0 break-all whitespace-pre-wrap">{text}</span>
       <span aria-hidden="true" className="shrink-0 font-normal text-muted-foreground select-none">{close}</span>
     </Badge>
   )

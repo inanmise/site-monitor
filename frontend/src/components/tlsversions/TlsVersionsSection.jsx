@@ -38,7 +38,7 @@ function rawProtocol(profile, version) {
  * profil KAPALI dediği hâlde son bağlantı o sürümle kurulduysa (sunucu `conflict`) durum "bilinmiyor" + "profil ile son
  * bağlantı çelişiyor — yeniden ölçün" (asla yeşil değil). Ardından son bağlantı (sürüm + takım — takım yalnız burada,
  * pencere ayrıntısından `negotiated.cipher_suite`; tarayıcı kipinde 1.2'nin en yüksek sürüm olmadığı notu), OCSP
- * zımbalama, zayıf takım, son ölçüm (İstanbul saati + göreli) · yol · profil durumu · elle tarama. Protokol / zımbalama /
+ * stapling, zayıf takım, son ölçüm (İstanbul saati + göreli) · yol · profil durumu · elle tarama. Protokol / stapling /
  * zayıf takım / son bağlantı / son ölçüm satırları ve "Yeniden ölç" düğmesi YALNIZ burada — TLS notu bölümü bu alan
  * gelince onları çizmez (tek düğme, tekrar yok). Eski sunucu alanı göndermezse bölüm çizilmez; elle yüklenen
  * sertifikada sunucu alanı hiç yazmaz.

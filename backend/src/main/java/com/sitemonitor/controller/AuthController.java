@@ -1212,6 +1212,10 @@ public class AuthController {
         // GLOBAL yönetici mi (2026-10-22, hata avı Theme G / K1): arayüzün "yalnız global yönetici" kapıları rol dizesine
         // (systemRole === 'ADMIN') bakıyordu — kapsamlı müdür de ADMIN'dir ve sunucu onu 403'le reddediyordu. Ek alan.
         scope.put("global_admin", SessionScope.isGlobalAdmin(session));
+        // GLOBAL görüntüleyici mi (2026-12-24): global yönetici ∨ kapsamsız AUDIT — kullanıcı ayrıntısının "Etkin erişim"
+        // sekmesini sunucu (UserLifecycleController.effectiveAccess) bu oturuma açar; arayüz rol dizesinden AUDIT'i
+        // ayıramıyordu. Ek alan.
+        scope.put("global_viewer", SessionScope.isGlobalViewer(session));
         // Yönetim kapsamı (İ1 madde 1, 2026-12-03): /me ile AYNI kural ve biçim (global yöneticide yazılmaz) — izleme kartı /
         // ayrıntı / alarm penceresinin "Bakıma al" düğmesi App'ten prop beklemeden bu 60 sn'lik görüntüden karar verir. Ek alan.
         putManageTeamIds(scope, session);

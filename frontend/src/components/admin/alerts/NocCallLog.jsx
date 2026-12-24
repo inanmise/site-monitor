@@ -30,6 +30,7 @@ import {
 } from './nocCallModel.js'
 import { navigateTo } from '../../../utils/navigate.js'
 import { usePermissions } from '../../../contexts/PermissionsProvider.jsx'
+import { BADGE_WRAP, BADGE_TEXT } from '../../ui/badgeWrap.js'
 
 /**
  * 7/24 ARAMA KAYDI arayüzü (2026-09-27; CONTRACT.md "Arama kaydı") — uyarının üzerinden "kim, ne zaman arandı, sonuç, not".
@@ -149,7 +150,7 @@ export function NocOutcomeBadge({ outcome, className }) {
 
 /**
  * Liste satırı / kart göstergesi: "📞 2 arama · son: Ulaşıldı 03:12 · Kişi A" — ikonlu Badge (emoji değil). Kayıt yoksa
- * çizilmez. Uzun ad kırpılır (tam metin `title`'da).
+ * çizilmez. Uzun ad KESİLMEZ, rozetin içinde sarar (tam metin ayrıca `title`'da).
  */
 export function NocCallIndicator({ count, last, className }) {
   const t = useT()
@@ -163,11 +164,11 @@ export function NocCallIndicator({ count, last, className }) {
   const full = last ? `${countText} · ${t('nocCall.indicator.last')}: ${lastText}` : countText
   return (
     <Badge variant="outline" data-slot="noc-call-indicator" data-count={n} title={full}
-      className={cn('max-w-full min-w-0 gap-1 font-normal', className)}>
+      className={cn(BADGE_WRAP, 'gap-1 font-normal', className)}>
       <PhoneCall aria-hidden="true" className="text-muted-foreground" />
       <span className="font-semibold tabular-nums">{countText}</span>
       {last && (
-        <span className="truncate">
+        <span className={BADGE_TEXT}>
           <span aria-hidden="true" className="text-muted-foreground"> · </span>
           <span className="text-muted-foreground">{t('nocCall.indicator.last')}:</span>{' '}
           {m && <m.Icon aria-hidden="true" className={cn('inline size-3', m.ink)} />}{' '}

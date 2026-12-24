@@ -4,6 +4,7 @@ import { useT } from '../../i18n/index.jsx'
 import ToneBadge from '../admin/ToneBadge.jsx'
 import { Spinner } from '../ui/Progress.jsx'
 import { Badge } from '@/components/shadcn/badge'
+import { BADGE_WRAP, BADGE_TEXT } from '../ui/badgeWrap.js'
 import { Button } from '@/components/shadcn/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/shadcn/card'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/shadcn/popover'
@@ -58,8 +59,9 @@ export default function NocGroupCard({ group, readOnly = false, testing = false,
           ) : (
             <>
               {shown.map((e) => (
-                <Badge key={e} variant="outline" className="max-w-full font-normal">
-                  <span className="min-w-0 truncate" title={e}>{e}</span>
+                <Badge key={e} variant="outline" className={`${BADGE_WRAP} font-normal`}>
+                  {/* Uzun adres KESİLMEZ — rozetin içinde sarar. */}
+                  <span className={BADGE_TEXT} title={e}>{e}</span>
                 </Badge>
               ))}
               {rest.length > 0 && (

@@ -6,6 +6,7 @@ import { relativeTime } from '../admin/audit/auditFormat.js'
 import { tagsOf } from '../../utils/monitorFilters.js'
 import { toUtc } from '../../utils/localDay.js'
 import { Badge } from '@/components/shadcn/badge'
+import { BADGE_WRAP, BADGE_TEXT } from '../ui/badgeWrap.js'
 import { MonitorCardMetrics, CARD_LAYER } from '../monitoring/MonitorCard.jsx'
 import SimpleTooltip from '../ui/SimpleTooltip.jsx'
 import HintPopover from '../ui/HintPopover.jsx'
@@ -146,8 +147,9 @@ export function PingTags({ monitor, max = 3 }) {
     <span data-slot="ping-tags" className="flex min-w-0 flex-wrap items-center gap-1">
       <span className="sr-only">{t('ping.card.tags')}</span>
       {shown.map((tag) => (
-        <Badge key={tag} variant="secondary" className="h-5 max-w-40 rounded-md px-1.5 text-[10.5px] font-medium">
-          <span className="truncate">{tag}</span>
+        <Badge key={tag} variant="secondary" className={cn(BADGE_WRAP, 'min-h-5 max-w-40 px-1.5 py-0.5 text-[10.5px] font-medium')}>
+          {/* Uzun etiket KESİLMEZ — rozetin içinde sarar. */}
+          <span className={BADGE_TEXT}>{tag}</span>
         </Badge>
       ))}
       {rest.length > 0 && (

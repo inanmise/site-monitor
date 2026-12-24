@@ -64,8 +64,10 @@ export default function UserDetailPanel({ user, teams = [], isAdmin, globalAdmin
   const canSeeHistory = !!isAdmin && !!globalAdmin
   // Etkin erişim (2026-12-24 güvenlik): sunucu kapısının aynası — global yönetici ya da hedefin takımını YÖNETEN müdür
   // (USER / TEAM_ADMIN hedefi). Geçemeyen için sekme ve istek hiç yok (hata bandı da yok).
-  const { scope } = usePermissions()
-  const canSeeAccess = canSeeEffectiveAccess({ isAdmin, globalAdmin, scope, user })
+  const { scope, canView, loaded: permsLoaded } = usePermissions()
+  const canSeeAccess = canSeeEffectiveAccess({
+    isAdmin, globalAdmin, scope, user, canListUsers: !!permsLoaded && !!canView?.('users.list'),
+  })
   const [tab, setTab] = useState(() => {
     if (initialTab === 'directory') return showDirectory ? 'directory' : 'overview'
     if (initialTab === 'permissions' && !isAdmin) return 'overview'

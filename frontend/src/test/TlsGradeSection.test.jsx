@@ -8,7 +8,7 @@ import TlsGradeSection from '../components/tlsgrade/TlsGradeSection.jsx'
 
 /**
  * Sertifika penceresi → Sağlık → TLS notu bölümü (2026-10-10): not + "Neden?" + tüm nedenler (parametreli neden/çözüm),
- * protokol satırlarının tonu, zımbalama / zayıf takım, düşüş afişi, yeniden tarama (yalnız can_rescan), notlanamayan durum.
+ * protokol satırlarının tonu, stapling / zayıf takım, düşüş afişi, yeniden tarama (yalnız can_rescan), notlanamayan durum.
  */
 const DATA = {
   domain: 'shop.example.com', port: 443, state: 'graded', state_reason: null, grade: 'B',
@@ -87,7 +87,7 @@ describe('TlsGradeSection', () => {
     expect(document.querySelector('[data-slot="tls-proto"]')).toBeNull()
   })
 
-  it('sunucu tls_versions gönderince tekrar yok: protokol / zımbalama / zayıf takım / son tarama satırları ve ikinci düğme çizilmez', async () => {
+  it('sunucu tls_versions gönderince tekrar yok: protokol / stapling / zayıf takım / son tarama satırları ve ikinci düğme çizilmez', async () => {
     const withVersions = {
       ...DATA,
       tls_versions: { '1.0': 'on', '1.1': 'off', '1.2': 'on', '1.3': 'off', status: 'OK', probed_at: '2026-10-10T06:00:00', via: 'direct', ocsp: 'off', weak_cipher: 'off' },

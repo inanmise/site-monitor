@@ -9,6 +9,7 @@ import { LoadingBlock, Spinner } from '../ui/Progress.jsx'
 import ModalShell from '../ui/ModalShell.jsx'
 import StatusBlock from '../ui/StatusBlock.jsx'
 import { useToast } from '../ui/Toast.jsx'
+import { BADGE_WRAP, BADGE_TEXT } from '../ui/badgeWrap.js'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/shadcn/command'
@@ -221,10 +222,11 @@ export default function SchemaDiagramModal({
         </div>
       )}
       {colsLoading && <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Spinner size={12} inline decorative />{t('sql.diag.loadingCols')}</span>}
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex min-w-0 items-center gap-2">
         {focus && (
-          <Badge variant="secondary" data-slot="diagram-focus" className="h-8 gap-1 pr-1 pl-2.5 font-mono text-xs">
-            <span className="max-w-[9rem] truncate">{focus}</span>
+          <Badge variant="secondary" data-slot="diagram-focus" className={`${BADGE_WRAP} min-h-8 gap-1 pr-1 pl-2.5 font-mono text-xs`}>
+            {/* Tablo adı KESİLMEZ — uzun ad rozetin içinde sarar */}
+            <span className={`${BADGE_TEXT} max-w-[14rem]`}>{focus}</span>
             <Button type="button" variant="ghost" size="icon-xs" className="pointer-coarse:size-8" aria-label={t('sql.diag.clearFocus', focus)} onClick={clearFocus}><X /></Button>
           </Badge>
         )}

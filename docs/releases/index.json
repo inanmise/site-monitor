@@ -1,9 +1,37 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-24T10:29:48Z",
+  "generatedAt": "2026-12-24T12:56:15Z",
   "repo": "inanmise/site-monitor",
-  "count": 936,
+  "count": 937,
   "releases": [
+    {
+      "version": "20.268.0",
+      "tag": "v20.268.0",
+      "releasedAt": "2026-12-24T12:56:08Z",
+      "commit": "51b747400e6804e89fcda5ff916f0f528a6e09d8",
+      "prevVersion": "20.267.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 0,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "feat",
+          "scope": "sistem-sağlığı",
+          "breaking": false,
+          "sha": "51b74740",
+          "subject": "gece temizliği bekçi kontrolü, hızlı kullanıcı / oturum sayfası, rozet içi metin kırpılmaz"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.267.0",
       "tag": "v20.267.0",

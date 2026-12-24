@@ -232,6 +232,9 @@ export function deriveOverall({ health, httpMetrics, pushKpi, smtpPeriod = '7d',
     if (h.smtp?.error && !h.smtp?.periods) add('warn', 'loadPart', 'integrations', ['smtp'])
     if (h.lock?.error) add('warn', 'loadPart', 'sched', ['lock'])
     if (h.executor_pool?.error) add('warn', 'loadPart', 'sched', ['executor'])
+    // Gece temizliği / haftalık erişilebilirlik durumu okunamadı (2026-12-24): kart "bilinmiyor" çizer, bant da yeşil kalmaz
+    if (h.cleanup?.error) add('warn', 'loadPart', 'integrations', ['cleanup'])
+    if (h.weekly_availability?.error) add('warn', 'loadPart', 'integrations', ['weekly'])
   }
 
   reasons.sort((a, b) => RANK[b.level] - RANK[a.level])

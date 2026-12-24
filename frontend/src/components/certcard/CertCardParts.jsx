@@ -14,6 +14,7 @@ import KebabMenu from '../ui/KebabMenu.jsx'
 import { ProgressBar, Spinner } from '../ui/Progress.jsx'
 import SimpleTooltip from '../ui/SimpleTooltip.jsx'
 import TeamBadge from '../ui/TeamBadge.jsx'
+import { BADGE_WRAP, BADGE_TEXT } from '../ui/badgeWrap.js'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { cn } from '@/lib/utils'
@@ -271,11 +272,12 @@ export function CertMeta({ cert, rich }) {
       {cert.platform && (
         <Badge variant="outline" data-slot="cert-platform"
           title={`${t('card.platform')}: ${cert.platform_name || cert.platform}${cert.platform_detail ? ` · ${cert.platform_detail}` : ''}`}
-          className={cn(CARD_LAYER, 'h-5 min-w-0 max-w-full gap-1 rounded-md bg-muted/60 px-1.5 text-[11px] font-semibold text-foreground [&>svg]:text-muted-foreground')}>
+          className={cn(CARD_LAYER, BADGE_WRAP, 'min-h-5 gap-1 bg-muted/60 px-1.5 text-[11px] font-semibold text-foreground [&>svg]:text-muted-foreground')}>
           <Layers aria-hidden="true" />
-          <span data-slot="cert-platform-name" className="whitespace-nowrap">{cert.platform_name || cert.platform}</span>
+          {/* Platform adı ve ayrıntısı KESİLMEZ — dar kartta rozetin içinde sarar */}
+          <span data-slot="cert-platform-name" className={BADGE_TEXT}>{cert.platform_name || cert.platform}</span>
           {rich && cert.platform_detail && (
-            <span data-slot="cert-platform-detail" className="min-w-0 truncate font-medium text-muted-foreground">· {cert.platform_detail}</span>
+            <span data-slot="cert-platform-detail" className={cn(BADGE_TEXT, 'font-medium text-muted-foreground')}>· {cert.platform_detail}</span>
           )}
         </Badge>
       )}
@@ -315,11 +317,12 @@ export function CertReasons({ reasons, cert }) {
           <li key={r.key} className="min-w-0">
             <HintPopover content={detail ? `${t(r.hint)}\n${detail}` : t(r.hint)}
               aria-label={t('a11y.rowAction', cert.domain, label)}
-              triggerClassName={cn(CARD_LAYER, TOUCH_CHIP, 'max-w-full rounded-full pointer-coarse:min-h-0')}>
+              triggerClassName={cn(CARD_LAYER, TOUCH_CHIP, 'max-w-full rounded-md pointer-coarse:min-h-0')}>
+              {/* Gerekçe metni KESİLMEZ — dar kartta çip sarar (düz köşe: çok satırda hap köşesi satır uçlarını keser) */}
               <Badge variant="outline" data-slot="cert-reason" data-reason={r.key} data-tone={r.tone}
-                className={cn(CHIP, CHIP_TONE[r.tone])}>
+                className={cn(CHIP, CHIP_TONE[r.tone], BADGE_WRAP, 'min-h-6 py-0.5')}>
                 <Icon aria-hidden="true" />
-                <span className="truncate">{label}</span>
+                <span className={BADGE_TEXT}>{label}</span>
                 <Info aria-hidden="true" className="size-3 opacity-60" />
               </Badge>
             </HintPopover>

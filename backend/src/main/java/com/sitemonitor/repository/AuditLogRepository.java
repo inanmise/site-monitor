@@ -155,6 +155,27 @@ public interface AuditLogRepository extends Repository<AuditLog, Long> {
     @Query("SELECT a FROM AuditLog a WHERE a.eventType IN :types AND a.eventTime >= :since ORDER BY a.eventTime ASC")
     List<AuditLog> findLoginEventsSince(@Param("types") List<String> types, @Param("since") String since);
 
+    /**
+     * Kullanıcı etkinliği özeti (2026-12-24 perf): login satırlarının YALNIZ özetin okuduğu sütunları — tam varlık
+     * (detail / changes TEXT dahil) yüklenmez. Sütun sırası {@code UserActivityService.LOGIN_ROW_COLUMNS} ile aynı:
+     * [0 id, 1 eventTime, 2 eventType, 3 actor, 4 actorTeamId, 5 actorRole, 6 ipAddress, 7 ipCountry, 8 ipCity,
+     * 9 ipOrg, 10 ipReverseHost, 11 userAgent, 12 outcome, 13 failureReason, 14 anomalyFlags].
+     */
+    @Query("SELECT a.id, a.eventTime, a.eventType, a.actor, a.actorTeamId, a.actorRole, a.ipAddress, a.ipCountry,"
+         + " a.ipCity, a.ipOrg, a.ipReverseHost, a.userAgent, a.outcome, a.failureReason, a.anomalyFlags"
+         + " FROM AuditLog a WHERE a.eventType IN :types AND a.eventTime >= :since ORDER BY a.eventTime ASC, a.id ASC")
+    List<Object[]> findLoginRowsSince(@Param("types") List<String> types, @Param("since") String since);
+
+    /**
+     * Aktif oturumların LOGIN satırları TEK sorguda (2026-12-24 perf; eskiden aktif kullanıcı başına bir sorgu).
+     * Eşleştirme (aktör, oturum) çiftiyle Java'da yapılır. Sütunlar: [0 actor, 1 sessionId, 2 eventTime, 3 id,
+     * 4 ipAddress, 5 ipCountry, 6 ipCity, 7 ipOrg, 8 userAgent].
+     */
+    @Query("SELECT a.actor, a.sessionId, a.eventTime, a.id, a.ipAddress, a.ipCountry, a.ipCity, a.ipOrg, a.userAgent"
+         + " FROM AuditLog a WHERE a.eventType = 'LOGIN' AND a.actor IN :actors AND a.sessionId IN :sessionIds")
+    List<Object[]> findSessionLoginRows(@Param("actors") java.util.Collection<String> actors,
+                                        @Param("sessionIds") java.util.Collection<String> sessionIds);
+
     @Query("SELECT a FROM AuditLog a WHERE a.eventType IN :types AND a.eventTime >= :from AND a.eventTime <= :to ORDER BY a.eventTime ASC")
     List<AuditLog> findLoginEventsBetween(@Param("types") List<String> types,
                                           @Param("from") String from, @Param("to") String to);

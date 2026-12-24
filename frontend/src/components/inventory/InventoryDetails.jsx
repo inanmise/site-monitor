@@ -155,10 +155,10 @@ function InventorySummary({ record, teamName, ugTeamName, platformName, compact,
       <dl data-slot="inv-summary-meta" className="m-0 grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 border-t pt-3 @2xl:grid-cols-4">
         {/* Takım adları dar kapta (telefon) tam satır: iki sütunda uzun ad kırpılıyordu */}
         <Fact className="col-span-2 @md:col-span-1" label={t('inv.colTeam')} value={teamName
-          ? <TeamBadge teamId={record.team_id} teamName={teamName} className="-ml-1" />
+          ? <TeamBadge teamId={record.team_id} teamName={teamName} className="-ml-1" wrap />
           : <span className="font-medium text-amber-700 dark:text-amber-400">{t('inv.det.noTeam')}</span>} />
         <Fact className="col-span-2 @md:col-span-1" label={t('inv.colUgTeam')}
-          value={ugTeamName ? <TeamBadge teamId={record.ug_team_id} teamName={ugTeamName} className="-ml-1" /> : null} />
+          value={ugTeamName ? <TeamBadge teamId={record.ug_team_id} teamName={ugTeamName} className="-ml-1" wrap /> : null} />
         <Fact label={t('inv.colContacts')} value={
           <Badge variant="outline" data-slot="inv-contacts-count" data-tone={contactsTone(contactsN, total)} data-count={contactsN}
             className={cn(CHIP, TONE[contactsTone(contactsN, total)])}>

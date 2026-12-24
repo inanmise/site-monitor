@@ -4,12 +4,14 @@ import com.sitemonitor.model.AuditLog;
 import com.sitemonitor.repository.AuditLogRepository;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -49,6 +51,38 @@ public final class AuditLoginStubs {
                 grouped(repo.findLoginEventsBetween(i.getArgument(0), i.getArgument(1), i.getArgument(2)), 13));
         lenient().when(repo.countLoginOutcomesByMinuteBetween(any(), any(), any())).thenAnswer(i ->
                 grouped(repo.findLoginEventsBetween(i.getArgument(0), i.getArgument(1), i.getArgument(2)), 16));
+        // Özet (2026-12-24 perf): pencere + ısı haritaları tek dar okumadan; fikstürün cevabı aynen satıra çevrilir.
+        lenient().when(repo.findLoginRowsSince(any(), any())).thenAnswer(i ->
+                loginRows(repo.findLoginEventsSince(i.getArgument(0), i.getArgument(1))));
+        // Aktif oturumların LOGIN satırları tek sorguda: her (aktör, oturum) çifti için eski kişi başı sorgunun cevabı.
+        lenient().when(repo.findSessionLoginRows(any(), any())).thenAnswer(i -> {
+            Collection<String> actors = i.getArgument(0);
+            Collection<String> sids = i.getArgument(1);
+            List<Object[]> out = new ArrayList<>();
+            for (String a : actors) {
+                for (String s : sids) {
+                    Optional<AuditLog> r = repo.findTopByActorAndSessionIdAndEventTypeOrderByEventTimeDesc(a, s, "LOGIN");
+                    if (r != null && r.isPresent()) {
+                        AuditLog x = r.get();
+                        out.add(new Object[] { a, s, x.getEventTime(), x.getId(), x.getIpAddress(), x.getIpCountry(),
+                                x.getIpCity(), x.getIpOrg(), x.getUserAgent() });
+                    }
+                }
+            }
+            return out;
+        });
+    }
+
+    /** {@code AuditLogRepository#findLoginRowsSince} sütun sırası. */
+    public static List<Object[]> loginRows(List<AuditLog> events) {
+        List<Object[]> out = new ArrayList<>();
+        if (events == null) return out;
+        for (AuditLog a : events) {
+            out.add(new Object[] { a.getId(), a.getEventTime(), a.getEventType(), a.getActor(), a.getActorTeamId(),
+                    a.getActorRole(), a.getIpAddress(), a.getIpCountry(), a.getIpCity(), a.getIpOrg(), a.getIpReverseHost(),
+                    a.getUserAgent(), a.getOutcome(), a.getFailureReason(), a.getAnomalyFlags() });
+        }
+        return out;
     }
 
     /** {@code findLoginEventsForActorSince} sırası: en yeni önce, eşit zamanda büyük id önce. */

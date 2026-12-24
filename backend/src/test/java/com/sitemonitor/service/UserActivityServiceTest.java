@@ -54,6 +54,7 @@ class UserActivityServiceTest {
     void setUp() {
         service = new UserActivityService(auditLogRepo, userRepo, teamRepo, userService, pageUsage, jdbc, appSettings);
         AuditLoginStubs.mirrorLoginWindow(auditLogRepo);   // 2026-12-24 perf: kişiye süzülmüş / gruplanmış sorgular, fikstür aynı
+        UserActivityRows.mirrorFindAll(userRepo);   // 2026-12-24 perf: aktif kullanıcılar da dar satırdan süzülür
     }
 
     private AuditLog ev(String actor, String ip, String outcome, String role, Long teamId,
@@ -82,7 +83,6 @@ class UserActivityServiceTest {
 
     private Map<String, Object> overviewWithWindow(List<AuditLog> window) {
         when(auditLogRepo.findLoginEventsSince(any(), any())).thenReturn(window);
-        when(userRepo.findAllWithActiveSession()).thenReturn(List.of());
         when(teamRepo.findAll()).thenReturn(List.of());
         return service.getOverview();
     }
@@ -298,7 +298,7 @@ class UserActivityServiceTest {
 
         Team teamX = team(10L, "Team X");
         when(auditLogRepo.findLoginEventsSince(any(), any())).thenReturn(List.of());
-        when(userRepo.findAllWithActiveSession()).thenReturn(List.of(alice));
+        when(userRepo.findAll()).thenReturn(List.of(alice));   // aktif kullanıcılar dar satırdan (oturum kimliği olanlar)
         when(userService.hasLiveSession(any())).thenReturn(true);   // canlı oturum filtresi
         when(teamRepo.findAll()).thenReturn(List.of(teamX));
         when(auditLogRepo.findTopByActorAndSessionIdOrderByEventTimeDesc("alice", "SESS-A"))
@@ -320,7 +320,6 @@ class UserActivityServiceTest {
     // role_team testinde teamRepo zaten stub'lı; ortak yardımcıyı tekrar etmemek için ayrı sarmalayıcı
     private Map<String, Object> overviewWithWindow2(List<AuditLog> window) {
         when(auditLogRepo.findLoginEventsSince(any(), any())).thenReturn(window);
-        when(userRepo.findAllWithActiveSession()).thenReturn(List.of());
         return service.getOverview();
     }
 

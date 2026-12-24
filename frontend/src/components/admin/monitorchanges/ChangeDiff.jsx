@@ -3,6 +3,7 @@ import { ArrowDown, ArrowRight, Lock, Minus, Plus } from 'lucide-react'
 import TeamBadge from '../../ui/TeamBadge.jsx'
 import { useTeamDirectory } from '../../ui/TeamDirectory.jsx'
 import ToneBadge from '../ToneBadge.jsx'
+import { BADGE_WRAP, BADGE_TEXT } from '../../ui/badgeWrap.js'
 import { formatValue } from '../../history/changeFields.js'
 import { collapseContext, lineDiff } from '../../../utils/lineDiff.js'
 import { Badge } from '@/components/shadcn/badge'
@@ -44,12 +45,13 @@ function LongText({ text, t }) {
   )
 }
 
-/** Takım kimliği → takım rozeti (üye listesini açar); dizinde yoksa (silinmiş / kapsam dışı) "#id". */
+/** Takım kimliği → takım rozeti (üye listesini açar); dizinde yoksa (silinmiş / kapsam dışı) "#id". Fark kutusu değerin
+ *  TAM hâlidir — uzun takım adı sarar (`wrap`), kesilmez. */
 function TeamValue({ id }) {
   const dir = useTeamDirectory()
   const entry = dir.byId.get(id)
   if (!entry?.name) return <span className="tabular-nums">#{id}</span>
-  return <TeamBadge teamId={id} teamName={entry.name} size={12} />
+  return <TeamBadge teamId={id} teamName={entry.name} size={12} wrap />
 }
 
 /** Tek taraf değeri — türüne göre. */
@@ -78,7 +80,7 @@ function Value({ k, v, kind, t }) {
       return (
         <span className="flex min-w-0 flex-wrap gap-1">
           {v.length === 0 ? <span className="text-muted-foreground italic">{t('chg.valueEmpty')}</span>
-            : v.map((x, i) => <Badge key={i} variant="outline" className="max-w-full font-normal"><span className="truncate">{String(x)}</span></Badge>)}
+            : v.map((x, i) => <Badge key={i} variant="outline" className={cn(BADGE_WRAP, 'font-normal')}><span className={BADGE_TEXT}>{String(x)}</span></Badge>)}
         </span>
       )
     case 'object':
@@ -97,8 +99,8 @@ function ListDelta({ from, to, t }) {
   const { removed, added, kept } = listDelta(from, to)
   const chip = (x, tone, Icon, key) => (
     <ToneBadge key={key} tone={tone} data-list={tone === 'danger' ? 'removed' : tone === 'success' ? 'added' : 'kept'}
-      className="max-w-full gap-0.5 font-normal">
-      {Icon && <Icon aria-hidden="true" />}<span className="truncate">{x}</span>
+      className={cn(BADGE_WRAP, 'gap-0.5 font-normal')}>
+      {Icon && <Icon aria-hidden="true" />}<span className={BADGE_TEXT}>{x}</span>
     </ToneBadge>
   )
   return (

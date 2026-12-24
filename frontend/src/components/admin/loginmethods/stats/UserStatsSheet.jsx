@@ -113,7 +113,7 @@ export default function UserStatsSheet({ username, days, onClose }) {
           <SheetTitle className="text-lg leading-tight break-words">{name || t('lm.stats.user.title')}</SheetTitle>
           <SheetDescription className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <span className="font-mono">{u.username || username}</span>
-            {u.team_name && <TeamBadge teamId={u.team_id} teamName={u.team_name} />}
+            {u.team_name && <TeamBadge teamId={u.team_id} teamName={u.team_name} wrap />}
           </SheetDescription>
           {data && (
             <div className="flex flex-wrap gap-1.5">

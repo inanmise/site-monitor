@@ -34,14 +34,14 @@ import java.util.Map;
  *       ({@code MULTIPLE_SERIOUS}).</li>
  *   <li><b>C</b> — TLS 1.2 yok; yalnız zayıf takım önerildiğinde sunucu kabul ediyor.</li>
  *   <li><b>B</b> — TLS 1.0 ya da 1.1 açık; ileriye dönük gizlilik (PFS) yok; modern istemciye CBC seçiliyor.</li>
- *   <li><b>A</b> (A+ olamaz) — TLS 1.3 yok; HSTS yok / kısa / hiç bakılmadı; OCSP zımbalama yok; TLS profili henüz
+ *   <li><b>A</b> (A+ olamaz) — TLS 1.3 yok; HSTS yok / kısa / hiç bakılmadı; OCSP stapling yok; TLS profili henüz
  *       yoklanmadı / yoklanamadı / eksik kaldı.</li>
  *   <li><b>A+</b> — yukarıdakilerin hiçbiri yok: TLS 1.3 açık, ≥ 180 gün HSTS, protokol profili eksiksiz.</li>
  * </ul>
  * A+ isteğe bağlı bir üst basamaktır (kullanıcı A–F dedi; A+ yalnız KANITLANMIŞ en iyi yapılandırmayı ayırır).
  *
  * <p><b>UNKNOWN, FAIL DEĞİLDİR.</b> Bilinmeyen bir şey not düşürmez; ama A+ bir kanıt ister: TLS 1.3 desteği ve HSTS
- * doğrulanmadan A+ verilmez. Zımbalamanın bilinmemesi (ör. yalnız TLS 1.3 konuşan sunucu, şifreli Certificate) hiçbir
+ * doğrulanmadan A+ verilmez. Stapling'in bilinmemesi (ör. yalnız TLS 1.3 konuşan sunucu, şifreli Certificate) hiçbir
  * şey düşürmez. Elle yüklenen (ağ ucu olmayan) sertifika NOTLANMAZ ({@link #NOT_APPLICABLE}) — ağ notu uydurulmaz.
  *
  * <p>Hükümler {@link CertificateHealthRules}'tan alınır (protokol, şifre kademesi, PFS, imza, anahtar boyu, güvenlik

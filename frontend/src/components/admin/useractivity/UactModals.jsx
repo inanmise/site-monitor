@@ -219,10 +219,10 @@ export function SessionDetailModal({ row, full, isAdmin, globalAdmin, canTermina
         {globalAdmin ? field(t('uact.detailEmployeeId'), u.employee_id, true) : field(t('uact.detailEmployeeId'), t('uact.masked'))}
         {field(t('uact.colRole'), u.system_role)}
         {field(t('uact.detailOrgRole'), u.org_role)}
-        {field(t('uact.colTeam'), u.team_name ? <TeamBadge teamId={u.team_id} teamName={u.team_name} /> : null)}
+        {field(t('uact.colTeam'), u.team_name ? <TeamBadge teamId={u.team_id} teamName={u.team_name} wrap /> : null)}
         {field(t('uact.colAuthSource'), u.auth_source)}
         {field(t('uact.detailTitle'), [u.title, u.department].filter(Boolean).join(' · '))}
-        {field(t('uact.detailExtraTeams'), extraTeams.length > 0 ? <span className="inline-flex flex-wrap gap-1">{extraTeams.map((id) => <TeamBadge key={id} teamId={id} size={11} />)}</span> : null)}
+        {field(t('uact.detailExtraTeams'), extraTeams.length > 0 ? <span className="inline-flex flex-wrap gap-1">{extraTeams.map((id) => <TeamBadge key={id} teamId={id} size={11} wrap />)}</span> : null)}
       </div>
 
       <KvSection>{t('uact.detailAccount')}</KvSection>

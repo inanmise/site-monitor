@@ -40,7 +40,7 @@ const STATE_BADGE = {
  * yeniden ölçün" der (asla yeşil değil). Durum ekran okuyucuya SÖZCÜKLE söylenir (düğme adı).
  *
  * <p>Şerit bir DÜĞMEDİR: dokununca / tıklayınca (fare, klavye, dokunmatik — yalnız-hover bilgi yok) açılır kutu her
- * sürümü sözcükle, son bağlantının sürümünü, OCSP zımbalamayı, zayıf takım kabulünü, sunucunun tercih ettiği takımı,
+ * sürümü sözcükle, son bağlantının sürümünü, OCSP stapling'i, zayıf takım kabulünü, sunucunun tercih ettiği takımı,
  * son ölçümü (İstanbul saati, göreli) ve yolu (vekil / doğrudan) gösterir. Veri SATIRDAN gelir (`tls_versions`,
  * `tls_negotiated`, `tls_versions_unreadable` — liste anlık görüntüsü; ek istek yok; anlaşılan şifre takımı yalnız
  * pencerenin Sağlık sekmesinde). Elle yüklenen ya da alanı olmayan satırda hiçbir şey çizilmez.

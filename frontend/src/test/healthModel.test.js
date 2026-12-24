@@ -238,6 +238,12 @@ describe('healthModel — okunamayan alt yük', () => {
     expect(o.level).toBe('warn')
     expect(o.reasons.filter((r) => r.code === 'loadPart').map((r) => [r.args[0], r.section]))
       .toEqual([['smtp', 'integrations'], ['lock', 'sched'], ['executor', 'sched']])
+    // Gece temizliği / haftalık erişilebilirlik durumu okunamadı (2026-12-24): kart "bilinmiyor", bant da uyarı
+    const c = deriveOverall({ health: { ...CLEAN, cleanup: { alarm: false, error: 'DataAccessException' },
+      weekly_availability: { enabled: true, error: 'x' } }, httpMetrics: HTTP_OK, pushKpi: PUSH_OK })
+    expect(c.level).toBe('warn')
+    expect(c.reasons.filter((r) => r.code === 'loadPart').map((r) => [r.args[0], r.section]))
+      .toEqual([['cleanup', 'integrations'], ['weekly', 'integrations']])
     // Yalnız SMTP: dönem verisi varsa (periods) okunmuş sayılır — sebep yok
     expect(deriveOverall({ health: { ...CLEAN, smtp: { error: 'eski', periods: { '7d': { rate: 100 } } } }, httpMetrics: HTTP_OK, pushKpi: PUSH_OK }).level).toBe('ok')
   })
