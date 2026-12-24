@@ -288,6 +288,15 @@ public class UserPreferencesService {
             if (title != null) out.put("title", title);
             Map<String, Object> thresholds = normalizeWidgetThresholds(type, w.get("thresholds"));
             if (thresholds != null) out.put("thresholds", thresholds);
+            // P-B (2026-12-24): kişisel not / hızlı bağlantılar — yalnız kendi türünde; geçersizse düşer, istek reddedilmez
+            if (NOTE_TYPE.equals(type)) {
+                String note = normalizeWidgetNote(w.get("note"));
+                if (note != null) out.put("note", note);
+            }
+            if (QUICK_LINKS_TYPE.equals(type)) {
+                List<Map<String, Object>> links = normalizeQuickLinks(w.get("links"));
+                if (links != null) out.put("links", links);
+            }
             widgets.add(out);
         }
         Map<String, Object> doc = new LinkedHashMap<>();
@@ -300,6 +309,145 @@ public class UserPreferencesService {
         List<String> phone = normalizePhoneWidgets(m.get("phoneWidgets"), ids);
         if (phone != null) doc.put("phoneWidgets", phone);
         return doc;
+    }
+
+    // ── P-B kişisel not + hızlı bağlantılar (2026-12-24) ────────────────────────────────────────────────────────────
+
+    /** Not kutusunun türü; not metni yalnız bu türde saklanır. */
+    public static final String NOTE_TYPE = "note";
+    /** Hızlı bağlantılar kutusunun türü; bağlantı listesi yalnız bu türde saklanır. */
+    public static final String QUICK_LINKS_TYPE = "quick_links";
+    /** Not en çok bu kadar karakter (kod noktası) — ön yüz personalModel.NOTE_MAX ile aynı. */
+    public static final int MAX_NOTE_CHARS = 1000;
+    /** Bir kutuda en çok bağlantı — ön yüz personalModel.LINKS_MAX ile aynı. */
+    public static final int MAX_QUICK_LINKS = 12;
+    /** Bağlantı adı en çok bu kadar karakter (kutu adı kuralı). */
+    public static final int MAX_LINK_LABEL = 60;
+    /** Dış adres en çok bu kadar karakter. */
+    public static final int MAX_LINK_URL = 500;
+    /** Uygulama içi bağlantıda en çok parametre ve parametre değeri uzunluğu. */
+    public static final int MAX_LINK_PARAMS = 10;
+    public static final int MAX_LINK_PARAM_VALUE = 200;
+
+    /**
+     * Not metni: düz metin, satır sonu (LF; CRLF / CR LF'e çevrilir) ve sekme serbest, başı / sonu kırpılır,
+     * 1..{@value #MAX_NOTE_CHARS} kod noktası; başka kontrol karakteri, satır / paragraf ayırıcı, yön denetimi, BOM ve yarım
+     * vekil yasak (kutu adı kuralı). Geçersiz → null (alan düşer, istek reddedilmez).
+     */
+    static String normalizeWidgetNote(Object raw) {
+        if (!(raw instanceof String s)) return null;
+        if (s.length() > MAX_NOTE_CHARS * 4) return null;
+        String v = s.replace("\r\n", "\n").replace('\r', '\n').strip();
+        if (v.isEmpty() || v.codePointCount(0, v.length()) > MAX_NOTE_CHARS) return null;
+        for (int i = 0; i < v.length(); ) {
+            int cp = v.codePointAt(i);
+            if (cp != '\n' && cp != '\t' && forbiddenTitleChar(cp)) return null;
+            i += Character.charCount(cp);
+        }
+        return v;
+    }
+
+    /**
+     * Hızlı bağlantılar: en çok {@value #MAX_QUICK_LINKS} öğe, her biri {@code {label, tab, params?}} (uygulama içi sekme;
+     * sekme biçimi {@code [a-z][a-z0-9-]}, geçerli sekme listesini ön yüz denetler) ya da {@code {label, url}} (yalnız http(s),
+     * kullanıcı bilgisi yok, yazdırılabilir ASCII). Kural dışı öğe tek başına düşer; liste boş kalırsa alan düşer.
+     */
+    static List<Map<String, Object>> normalizeQuickLinks(Object raw) {
+        if (!(raw instanceof List<?> list) || list.size() > MAX_QUICK_LINKS * 4) return null;
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Object o : list) {
+            if (out.size() >= MAX_QUICK_LINKS) break;
+            Map<String, Object> link = normalizeQuickLink(o);
+            if (link != null) out.add(link);
+        }
+        return out.isEmpty() ? null : out;
+    }
+
+    static Map<String, Object> normalizeQuickLink(Object raw) {
+        if (!(raw instanceof Map<?, ?> m)) return null;
+        String label = normalizeWidgetTitle(m.get("label"));
+        if (label == null) return null;
+        Object tab = m.get("tab");
+        Object url = m.get("url");
+        if ((tab == null) == (url == null)) return null;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("label", label);
+        if (tab instanceof String t) {
+            if (!TAB_ID.matcher(t).matches()) return null;
+            Map<String, Object> params = normalizeLinkParams(m.get("params"));
+            if (params == null) return null;
+            out.put("tab", t);
+            if (!params.isEmpty()) out.put("params", params);
+            return out;
+        }
+        if (url instanceof String u) {
+            String v = u.strip();
+            if (!validLinkUrl(v)) return null;
+            out.put("url", v);
+            return out;
+        }
+        return null;
+    }
+
+    /** Uygulama içi bağlantı parametreleri; kural dışıysa null (bağlantı düşer), yoksa boş harita. */
+    private static Map<String, Object> normalizeLinkParams(Object raw) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (raw == null) return out;
+        if (!(raw instanceof Map<?, ?> m) || m.size() > MAX_LINK_PARAMS) return null;
+        for (Map.Entry<?, ?> e : m.entrySet()) {
+            String k = String.valueOf(e.getKey());
+            if (!PARAM_KEY.matcher(k).matches() || "tab".equals(k)) return null;
+            Object v = e.getValue();
+            if (!(v instanceof String || v instanceof Number || v instanceof Boolean)) return null;
+            String s = String.valueOf(v);
+            if (s.isEmpty() || s.length() > MAX_LINK_PARAM_VALUE) return null;
+            for (int i = 0; i < s.length(); ) {
+                int cp = s.codePointAt(i);
+                if (forbiddenTitleChar(cp)) return null;
+                i += Character.charCount(cp);
+            }
+            out.put(k, s);
+        }
+        return out;
+    }
+
+    /**
+     * Dış bağlantı adresi: {@code http://} ya da {@code https://} ile başlar (büyük / küçük harf serbest), en çok
+     * {@value #MAX_LINK_URL} karakter, yalnız yazdırılabilir ASCII ({@code 0x21..0x7E}, boşluk ve {@code " < > \ `} yok),
+     * yetki bölümü boş değil ve kullanıcı bilgisi ({@code @}) taşımaz, port varsa 1–5 rakam. Ön yüz personalModel aynı kural.
+     */
+    static boolean validLinkUrl(String v) {
+        if (v == null || v.isEmpty() || v.length() > MAX_LINK_URL) return false;
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i);
+            if (c < 0x21 || c > 0x7e || c == '"' || c == '<' || c == '>' || c == '\\' || c == '`') return false;
+        }
+        String lower = v.toLowerCase(java.util.Locale.ROOT);
+        int start;
+        if (lower.startsWith("https://")) start = 8;
+        else if (lower.startsWith("http://")) start = 7;
+        else return false;
+        int end = v.length();
+        for (int i = start; i < v.length(); i++) {
+            char c = v.charAt(i);
+            if (c == '/' || c == '?' || c == '#') { end = i; break; }
+        }
+        String authority = v.substring(start, end);
+        if (authority.isEmpty() || authority.indexOf('@') >= 0) return false;
+        String host = authority;
+        if (authority.startsWith("[")) {
+            int close = authority.indexOf(']');
+            if (close < 2) return false;
+            String rest = authority.substring(close + 1);
+            if (!rest.isEmpty() && !rest.matches(":\\d{1,5}")) return false;
+            return true;
+        }
+        int colon = authority.lastIndexOf(':');
+        if (colon >= 0) {
+            if (!authority.substring(colon + 1).matches("\\d{1,5}")) return false;
+            host = authority.substring(0, colon);
+        }
+        return !host.isEmpty() && host.indexOf(':') < 0;
     }
 
     // ── P-C kişiselleştirme (2026-12-24) ─────────────────────────────────────────────────────────────────────────

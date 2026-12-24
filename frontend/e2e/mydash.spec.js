@@ -53,9 +53,65 @@ const SERIES_DASHBOARD = { v: 1, widgets: [
   { id: 'alert-trend', type: 'alert_trend', size: 'md' }, { id: 'availability-week', type: 'availability_week', size: 'sm' },
   { id: 'fav-response', type: 'fav_response', size: 'md' }] }
 
+// Yeni kutular (P-B, 2026-12-24): not, hızlı bağlantılar ve MEVCUT uçlardan okuyan altı veri kutusu. Uçlar yalnız `pb`
+// seçeneğiyle cevaplanır (diğer testler etkilenmez); gövdeler `data` içinde, nabız listesi düz dizi.
+const PB_TODAY = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10)
+const PB_SOON = () => new Date(Date.now() + 2 * 3_600_000).toISOString()
+const PB_LATER = () => new Date(Date.now() + 3 * 86_400_000).toISOString()
+const PB_NOTE = 'Nöbet devrinde önce ödeme servislerinin sağlık kontrollerine bakılacak.\nYedek iletişim: Kurumsal İnternet Şubesi Operasyon Masası (Dijital Kanallar / Bireysel ve Kurumsal Bankacılık)'
+const PB_URL_LABEL = 'Ödeme ve fatura tahsilat servislerinin durum sayfası'
+const PB_DASHBOARD = { v: 1, widgets: [
+  { id: 'p-note', type: 'note', size: 'md', note: PB_NOTE },
+  { id: 'p-ql', type: 'quick_links', size: 'md', links: [
+    { label: PB_URL_LABEL, url: 'https://durum.example.com.tr/servisler/odeme-ve-fatura-tahsilat-hizmetleri?bolge=istanbul' },
+    { label: 'Nabız izlemeleri', tab: 'heartbeat' },
+    { label: 'Açık alarmlar', tab: 'alerthistory', params: { view: 'open' } },
+  ] },
+  { id: 'p-hb', type: 'heartbeat_late', size: 'md' },
+  { id: 'p-wk', type: 'weekly_report', size: 'md' },
+  { id: 'p-rp', type: 'renewal_plans_week', size: 'md' },
+  { id: 'p-rc', type: 'recent_changes', size: 'md' },
+  { id: 'p-nz', type: 'noisy_monitors', size: 'md' },
+  { id: 'p-mu', type: 'maintenance_upcoming', size: 'md' },
+] }
+const PB_RESPONSES = {
+  '/api/monitoring/heartbeat': () => ({ success: true, ingest_silent: false, data: [
+    { id: 12, name: LONG_MONITOR, state: 'FAILED', active: true, team_name: LONG_TEAM, deadline_at: new Date(Date.now() - 600_000).toISOString() },
+    { id: 13, name: 'Gece Mutabakat İşi (Kart Ödemeleri / Tahsilat Uzlaşma)', state: 'LATE', active: true, team_name: LONG_TEAM, deadline_at: new Date(Date.now() - 300_000).toISOString() },
+    { id: 14, name: 'Saatlik Yedekleme', state: 'UP', active: true, team_name: LONG_TEAM },
+  ] }),
+  '/api/weekly-reports/this-week': () => ({ success: true, data: { year: 2026, week: 52, due_at: '2026-12-25T17:00:00', is_past: false, teams: [
+    { team_id: 5, team_name: LONG_TEAM, status: 'DRAFT', report_id: 90, sent_at: null },
+    { team_id: 6, team_name: 'Kart Ödeme Sistemleri ve Uzlaşma Operasyonları Ekibi (Teknoloji)', status: 'APPROVED', report_id: 91, sent_at: '2026-12-23T10:00:00' },
+  ] } }),
+  '/api/weekly-reports': (u) => {
+    const team = Number(u.searchParams.get('teamId'))
+    return { success: true, data: [
+      { id: team * 10, report_year: 2026, week_no: 52, status: team === 5 ? 'DRAFT' : 'APPROVED', updated_by: LONG_PERSON, approved_by: LONG_PERSON },
+      { id: team * 10 + 1, report_year: 2026, week_no: 51, status: 'APPROVED', approved_by: LONG_PERSON, sent_at: '2026-12-18T10:00:00' },
+    ] }
+  },
+  '/api/forecast': () => ({ success: true, data: {
+    certs: [{ domain: 'odeme-onay-servisi.kurumsal-internet-subesi.example.com.tr', renewal_planned_at: PB_TODAY, renewal_plan_state: 'planned', team_name: LONG_TEAM, renewal_planned_by: LONG_PERSON }],
+    domains: [{ id: 42, name: 'Kurumsal ana alan adı (Dijital Kanallar)', domain: 'kurumsal-banka.example.com.tr', renewal_planned_at: PB_TODAY, team_name: LONG_TEAM }],
+  } }),
+  '/api/monitoring/changes/recent': () => ({ success: true, data: { total: 2, changes: [
+    { seq: 3, kind: 'PING', resource_id: 5, resource_name: LONG_MONITOR, event_type: 'UPDATE', team_name: LONG_TEAM, actor_name: LONG_PERSON, changes: '{"interval":{"from":60,"to":30}}', at: new Date(Date.now() - 900_000).toISOString() },
+    { seq: 1, kind: 'HTTP', resource_id: 9, resource_name: 'Silinen Eski Ödeme Sayfası İzlemesi', event_type: 'DELETE', team_name: LONG_TEAM, actor_name: LONG_PERSON, changes: '{}', at: new Date(Date.now() - 3_600_000).toISOString(), resource_deleted: true },
+  ] } }),
+  '/api/admin/alerts/noise': () => ({ success: true, data: { top: [
+    { domain: 'odeme-onay-servisi.kurumsal-internet-subesi.example.com.tr', type: 'HTTP_SLOW', count: 37, monitor_type: 'http', team_name: LONG_TEAM },
+    { domain: '10.20.30.40', type: 'PING_DOWN', count: 12, monitor_type: 'ping', team_name: LONG_TEAM },
+  ] } }),
+  '/api/monitoring/maintenance': () => ({ success: true, data: [
+    { id: 2, name: 'Ödeme Altyapısı Veritabanı Sürüm Yükseltmesi (Gece Bakım Penceresi / Kart Sistemleri)', next_occurrence: PB_SOON(), duration_minutes: 90, all_monitors: false, target_count: 14, status: 'scheduled', active: true },
+    { id: 3, name: 'Çağrı Merkezi Santral Bakımı', next_occurrence: PB_LATER(), duration_minutes: 1500, all_monitors: true, status: 'scheduled', active: true },
+  ] }),
+}
+
 let saved = []
 let seriesCalls = []
-async function mock(page, { dashboard = null, noc = false, favorites = null } = {}) {
+async function mock(page, { dashboard = null, noc = false, favorites = null, pb = false } = {}) {
   saved = []
   seriesCalls = []
   await page.addInitScript(() => {
@@ -70,7 +126,8 @@ async function mock(page, { dashboard = null, noc = false, favorites = null } = 
         ...(noc ? { noc_operator: true, noc_can_write: true } : {}) }
     } else if (p === '/api/me/permissions') {
       body = { success: true, data: { 'alerts.read': { view: true }, 'monitoring.read': { view: true }, 'oncall.read': { view: true }, 'system_health.read': { view: true }, 'data_quality.view': { view: true },
-        ...(noc ? { 'maintenance.view': { view: true }, 'incidents.view': { view: true } } : {}) } }
+        ...(noc ? { 'maintenance.view': { view: true }, 'incidents.view': { view: true } } : {}),
+        ...(pb ? { 'maintenance.view': { view: true }, 'weekly_reports.read': { view: true }, 'inventory.list': { view: true } } : {}) } }
     } else if (p === '/api/me/preferences') {
       if (req.method() === 'PUT') {
         const b = JSON.parse(req.postData() || '{}')
@@ -142,6 +199,8 @@ async function mock(page, { dashboard = null, noc = false, favorites = null } = 
       body = { success: true, data: { enabled: true, status: 'DEGRADED', stale: false, checks: [{ key: 'push', label: 'Push kuyruğu', status: 'PROBLEM', severity: 'WARNING', detail: 'Kuyrukta 15 dakikadan eski 12 bildirim bekliyor.' }] } }
     } else if (p === '/api/data-quality') {
       body = { success: true, data: { org: { score: 81, band: 'NEEDS_ATTENTION', findings: 34, delta_7d: -2 }, teams: [{ id: 5, name: LONG_TEAM, score: 62, band: 'POOR' }] } }
+    } else if (pb && PB_RESPONSES[p]) {
+      body = PB_RESPONSES[p](new URL(req.url()))
     }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   })
@@ -959,5 +1018,128 @@ test.describe('Panom kişiselleştirme — TV 1920×1080', () => {
       }).map((n) => n.textContent.slice(0, 30)))
     expect(out, 'TV hücresi taşması').toEqual([])
     expect(seriesCalls.includes('trend:7d')).toBe(true)
+  })
+})
+
+// Yeni kutular (P-B, 2026-12-24): sekiz kutu gerçek uzunlukta adlarla; satırlar tıklanır, dış bağlantı yeni sekmede güvenli
+// açılır, düzenlemede hızlı bağlantı eklenir ve kaydedilir. Sayfa taşmaz, metin kırpılmaz, dokunmatik hedefler ≥ 40 px.
+const PB_TYPES = PB_DASHBOARD.widgets.map((w) => w.type)
+for (const vp of VIEWPORTS) {
+  test.describe(`Panom yeni kutular — ${vp.name} ${vp.width}`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch })
+
+    test('sekiz kutu çizilir, sığar; hızlı bağlantı eklenir; satır tıklanır', async ({ page }) => {
+      test.setTimeout(150_000)
+      await mock(page, { dashboard: PB_DASHBOARD, pb: true })
+      await page.goto('/?tab=mydash')
+      const root = page.locator('[data-slot="mydash-page"]')
+      await expect(root.locator('[data-slot="mydash-widget"]')).toHaveCount(PB_TYPES.length, { timeout: 20_000 })
+      const w = (type) => root.locator(`[data-slot="mydash-widget"][data-type="${type}"]`)
+      await expect(w('heartbeat_late').locator('[data-slot="mydash-hb-row"]')).toHaveCount(2)
+      await expect(w('heartbeat_late')).toHaveAttribute('data-tone', 'danger')
+      await expect(w('weekly_report').locator('[data-slot="mydash-wk-row"]')).toHaveCount(2)
+      await expect(w('renewal_plans_week').locator('[data-slot="mydash-rp-row"]')).toHaveCount(2)
+      await expect(w('recent_changes').locator('[data-slot="mydash-rc-row"]')).toHaveCount(2)
+      await expect(w('noisy_monitors').locator('[data-slot="mydash-nz-row"]')).toHaveCount(2)
+      await expect(w('maintenance_upcoming').locator('[data-slot="mydash-mu-row"]')).toHaveCount(2)
+      await expect(w('note').locator('[data-slot="mydash-note-text"]')).toContainText('Yedek iletişim')
+      expect(await w('note').locator('[data-slot="mydash-note-text"]').evaluate((n) => getComputedStyle(n).whiteSpace)).toBe('pre-wrap')
+      // Dış bağlantı: yeni sekme + noopener noreferrer; uygulama içi bağlantılar düğme
+      const ext = w('quick_links').locator('[data-slot="mydash-ql-item"][data-kind="url"] a')
+      await expect(ext).toHaveAttribute('target', '_blank')
+      const rel = await ext.getAttribute('rel')
+      expect(rel).toContain('noopener')
+      expect(rel).toContain('noreferrer')
+      await expect(w('quick_links').locator('[data-slot="mydash-ql-item"][data-kind="tab"] button')).toHaveCount(2)
+      // Hiçbir kutu "bilinmiyor" iken yeşil değildir; okunan veriyle beklenen tonlar
+      await expect(w('maintenance_upcoming')).not.toHaveAttribute('data-failed', 'true')
+      await page.waitForTimeout(300)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'yatay taşma').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="mydash-page"]'), 'kırpılan metin').toEqual([])
+      const overflow = await page.evaluate(() => [...document.querySelectorAll('[data-slot="mydash-widget"]')]
+        .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.getAttribute('data-type')))
+      expect(overflow, 'kutu içi taşma').toEqual([])
+      if (vp.touch) {
+        expect(await page.evaluate(smallTargets, '[data-slot="mydash-page"]'), 'küçük dokunma hedefi').toEqual([])
+        const smallLinks = await page.evaluate(() => [...document.querySelectorAll('[data-slot="mydash-ql-item"] a')]
+          .filter((a) => a.getBoundingClientRect().height < 39.5).map((a) => a.textContent.slice(0, 30)))
+        expect(smallLinks, 'küçük bağlantı').toEqual([])
+      }
+      await page.screenshot({ path: `test-results/mydash-pb-${vp.width}.png`, fullPage: false })
+
+      // Düzenleme: hızlı bağlantılar ayar penceresi sığar; yeni dış bağlantı eklenip kaydedilir
+      await root.locator('[data-slot="mydash-edit"]').click()
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="mydash-page"]'), 'küçük hedef (düzenleme)').toEqual([])
+      await expect(w('quick_links').locator('[data-slot="mydash-ql-item"] a, [data-slot="mydash-ql-item"] button')).toHaveCount(0)
+      await w('quick_links').locator('[data-slot="mydash-widget-settings"]').click()
+      const dlg = page.getByRole('dialog')
+      await expect(dlg.locator('[data-slot="mydash-ql-editor"]')).toBeVisible()
+      await expect(dlg.locator('[data-slot="mydash-ql-row"]')).toHaveCount(3)
+      const box = await dlg.boundingBox()
+      expect(box.x).toBeGreaterThanOrEqual(-1)
+      expect(box.x + box.width).toBeLessThanOrEqual(vp.width + 1)
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[role="dialog"]'), 'küçük dokunma hedefi (pencere)').toEqual([])
+      await dlg.locator('[data-slot="mydash-ql-add"]').click()
+      const row = dlg.locator('[data-slot="mydash-ql-row"]').nth(3)
+      await row.locator('[data-slot="mydash-ql-kind-url"]').click()
+      await row.locator('[data-slot="mydash-ql-label"]').fill('Olay yönetimi wiki sayfası')
+      await row.locator('[data-slot="mydash-ql-url"]').fill('https://wiki.example.com.tr/olay-yonetimi')
+      const before = saved.length
+      await dlg.locator('[data-slot="mydash-wset-save"]').click()
+      await expect(dlg).toBeHidden()
+      await expect.poll(() => saved.length).toBeGreaterThan(before)
+      const links = saved.at(-1).dashboard.widgets.find((x) => x.id === 'p-ql').links
+      expect(links).toHaveLength(4)
+      expect(links[3]).toMatchObject({ label: 'Olay yönetimi wiki sayfası', url: 'https://wiki.example.com.tr/olay-yonetimi' })
+      await root.locator('[data-slot="mydash-edit"]').click()
+      await expect(w('quick_links').locator('[data-slot="mydash-ql-item"]')).toHaveCount(4)
+
+      // Satır tıklanır: nabız satırı izleme ayrıntısını açar
+      await w('heartbeat_late').locator('[data-slot="mydash-hb-row"] [data-link="true"]').first().click()
+      await expect.poll(() => new URL(page.url()).searchParams.get('tab')).toBe('heartbeat')
+      expect(new URL(page.url()).searchParams.get('monitor')).toBe('12')
+    })
+  })
+}
+
+test.describe('Panom yeni kutular — TV 1920×1080', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } })
+  test('sekiz kutu sayfalara sığar, kırpılmaz; TV\'de bağlantı yok', async ({ page }) => {
+    test.setTimeout(150_000)
+    await mock(page, { dashboard: PB_DASHBOARD, pb: true })
+    await page.addInitScript(() => { try { localStorage.setItem('sm.mydash.tv', JSON.stringify({ interval: 0, panels: 'stat', density: 'compact' })) } catch { /* yok */ } })
+    await page.goto('/?tab=mydash&md_tv=1')
+    const tv = page.locator('[data-slot="mydash-tv"]')
+    await expect(tv.locator('[data-slot="mydash-widget"]')).toHaveCount(PB_TYPES.length, { timeout: 20_000 })
+    await expect(tv.locator('[data-slot="mydash-widget"][data-type="noisy_monitors"] [data-slot="mydash-nz-row"]')).toHaveCount(2)
+    expect(await tv.locator('[data-link="true"]').count(), 'TV\'de tıklanır satır').toBe(0)
+    expect(await tv.locator('[data-slot="mydash-ql-item"] a').count(), 'TV\'de bağlantı').toBe(0)
+    const pages = Number(await tv.getAttribute('data-pages'))
+    for (let i = 0; i < pages; i++) {
+      await expect(tv).toHaveAttribute('data-page', String(i + 1))
+      await page.waitForTimeout(350)
+      const r = await page.evaluate(() => {
+        const m = document.querySelector('[data-slot="mydash-tv"] main')
+        const g = m.querySelector('[data-slot="mydash-tv-page"][data-active="true"]')
+        const over = []
+        for (const c of g.querySelectorAll('[data-slot="mydash-widget"] [data-slot="card"]')) {
+          const cr = c.getBoundingClientRect()
+          const bad = [...c.querySelectorAll('*')].filter((el) => {
+            if (el.closest('.sr-only')) return false
+            const b = el.getBoundingClientRect()
+            return b.width > 0 && b.height > 0 && (b.bottom > cr.bottom + 1 || b.right > cr.right + 1 || b.top < cr.top - 1 || b.left < cr.left - 1)
+          })
+          if (bad.length) over.push(`${c.closest('[data-slot="mydash-widget"]').getAttribute('data-type')} ${bad[0].tagName}.${bad[0].getAttribute('data-slot') || ''}`)
+        }
+        return { fit: Number(m.getAttribute('data-fit')), clipped: m.hasAttribute('data-clipped'), over }
+      })
+      const label = `s${i + 1}`
+      expect(r.over, `${label}: kart taşması`).toEqual([])
+      expect(r.clipped, `${label}: sayfa kayıyor`).toBe(false)
+      expect(r.fit, `${label}: çok küçültüldü`).toBeGreaterThanOrEqual(0.85)
+      expect(await page.evaluate(clipped, '[data-slot="mydash-tv"]'), `${label}: kırpılan metin`).toEqual([])
+      if (i === 0) await page.screenshot({ path: 'test-results/mydash-pb-tv.png' })
+      if (i < pages - 1) await tv.locator('[data-slot="mydash-tv-next"]').click()
+    }
   })
 })
