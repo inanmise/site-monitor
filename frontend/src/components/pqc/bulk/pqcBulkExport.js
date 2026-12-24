@@ -13,3 +13,15 @@ export function exportBulkXlsx(rows, t) {
   ])
   return downloadBlob(exportFileName('quantum-bulk-scan', 'xlsx'), new Blob([bytes], { type: XLSX_MIME }))
 }
+
+/**
+ * Paket K-B (2026-12-24) — SSH ve e-posta (MX) sonuçlarının Excel'i; satırlar `pqcProtocolModel.protocolExportRows`'tan
+ * gelir (ayrı sayfa, PQC sertifika seviyesi sütunu yok). İndirme başlatılamazsa `false`.
+ */
+export function exportProtocolXlsx(rows, t) {
+  const bytes = buildXlsx([
+    { name: t('pqp.proto.x.sheet'), rows, freezeHeader: true, autoFilter: true,
+      widths: [10, 36, 7, 26, 48, 30, 40, 40, 60, 14] },
+  ])
+  return downloadBlob(exportFileName('quantum-ssh-mail', 'xlsx'), new Blob([bytes], { type: XLSX_MIME }))
+}

@@ -24,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -308,5 +309,113 @@ class PqcBulkScanServiceJpaTest {
         assertThat(jdbc.queryForObject("SELECT status FROM pqc_bulk_scans WHERE id = ?", String.class, id))
                 .isEqualTo(PqcBulkScanService.DONE);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pqc_bulk_results WHERE scan_id = ?", Integer.class, id)).isEqualTo(1);
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("paket K-B: SSH ve e-posta girdileri kendi denetimleriyle ölçülür; level sütunu S:/M:, TLS seviyeleri ayrı sayılır")
+    void sshAndMailEntries() throws Exception {
+        SshPqService ssh = mock(SshPqService.class);
+        when(ssh.probe(anyString(), anyInt(), anyBoolean())).thenAnswer(inv -> {
+            Map<String, Object> m = PqcProtocols.unmeasured(PqcHostList.KIND_SSH, inv.getArgument(0), inv.getArgument(1), "ok", null);
+            m.remove("reason");
+            m.put("ssh_verdict", PqcProtocols.PQ_HYBRID);
+            m.put("pq_kex", List.of("mlkem768x25519-sha256"));
+            return m;
+        });
+        PqcMailProbe mail = mock(PqcMailProbe.class);
+        List<Long> budgets = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<Boolean> grants = new java.util.concurrent.CopyOnWriteArrayList<>();
+        when(mail.probe(anyString(), anyBoolean(), anyLong(), any(), any())).thenAnswer(inv -> {
+            budgets.add(inv.getArgument(2));
+            java.util.function.BooleanSupplier grant = inv.getArgument(3);
+            grants.add(grant.getAsBoolean());
+            Map<String, Object> m = PqcProtocols.unmeasured(PqcHostList.KIND_MAIL, inv.getArgument(0), PqcHostList.SMTP_PORT, "ok", null);
+            m.remove("reason");
+            m.put("mail_verdict", PqcProtocols.CLASSIC_ONLY);
+            m.put("mx_measured", 1);
+            m.put("mx_total", 2);
+            return m;
+        });
+        svc.setSsh(ssh);
+        svc.setMail(mail);
+        PqcBulkScanService.StartResult r = svc.start(7L, "A",
+                "ready.example.com\nssh://bastion.example.com\nmx:example.org\nexample.com:22\n", false);
+        assertThat(r.outcome()).isEqualTo(PqcBulkScanService.Outcome.STARTED);
+        assertThat(r.parsed().entries()).extracting(PqcHostList.Entry::kind)
+                .containsExactly(PqcHostList.KIND_TLS, PqcHostList.KIND_SSH, PqcHostList.KIND_MAIL, PqcHostList.KIND_SSH);
+        long id = r.runningId();
+        Map<String, Object> g = awaitDone(7L, id);
+        assertThat(((Map<String, Object>) g.get("scan")).get("status")).isEqualTo("DONE");
+        List<Map<String, Object>> res = (List<Map<String, Object>>) g.get("results");
+        assertThat(res).hasSize(4);
+        assertThat(res).filteredOn(m -> "bastion.example.com".equals(m.get("host"))).singleElement()
+                .satisfies(m -> {
+                    assertThat(m.get("kind")).isEqualTo(PqcHostList.KIND_SSH);
+                    assertThat(m.get("ssh_verdict")).isEqualTo(PqcProtocols.PQ_HYBRID);
+                    assertThat(m.get("port")).isEqualTo(22);
+                });
+        assertThat(res).filteredOn(m -> "example.org".equals(m.get("host"))).singleElement()
+                .satisfies(m -> assertThat(m.get("mail_verdict")).isEqualTo(PqcProtocols.CLASSIC_ONLY));
+        org.mockito.Mockito.verify(probe).probe("ready.example.com", 443, false);
+        org.mockito.Mockito.verify(probe, org.mockito.Mockito.never()).probe(org.mockito.ArgumentMatchers.eq("bastion.example.com"), anyInt(), anyBoolean());
+        org.mockito.Mockito.verify(ssh).probe("example.com", 22, false);
+        // level sütunu türe göre önekli; TLS seviye sayıları protokol satırlarını içermez
+        assertThat(jdbc.queryForObject("SELECT level FROM pqc_bulk_results WHERE scan_id = ? AND host = 'bastion.example.com'",
+                String.class, id)).isEqualTo("S:PQ_HYBRID");
+        assertThat(jdbc.queryForObject("SELECT level FROM pqc_bulk_results WHERE scan_id = ? AND host = 'example.org'",
+                String.class, id)).isEqualTo("M:CLASSIC_ONLY");
+        assertThat(svc.list(7L)).singleElement().satisfies(s -> {
+            Map<String, Integer> levels = (Map<String, Integer>) s.get("levels");
+            assertThat(levels.values().stream().mapToInt(Integer::intValue).sum()).isEqualTo(1);
+            assertThat(levels.get("READY")).isEqualTo(1);
+            Map<String, Map<String, Integer>> protocols = (Map<String, Map<String, Integer>>) s.get("protocols");
+            assertThat(protocols).containsOnlyKeys(PqcHostList.KIND_SSH, PqcHostList.KIND_MAIL);
+            assertThat(protocols.get(PqcHostList.KIND_SSH).get(PqcProtocols.PQ_HYBRID)).isEqualTo(2);
+            assertThat(protocols.get(PqcHostList.KIND_MAIL).get(PqcProtocols.CLASSIC_ONLY)).isEqualTo(1);
+            assertThat(protocols.get(PqcHostList.KIND_MAIL).get(PqcProtocols.UNKNOWN)).isZero();
+        });
+        // e-posta bütçesi ana bilgisayar tavanının altında; ek MX yuvası havuzdan verildi (200 − 4 hedef)
+        assertThat(budgets).singleElement().satisfies(b -> assertThat(b).isBetween(1L, PqcBulkScanService.HOST_CAP_MS - 5_000L));
+        assertThat(grants).containsExactly(true);
+    }
+
+    @Test
+    @DisplayName("paket K-B: ek MX havuzu tükenince yuva verilmez (havuz 0'ın altına inmez)")
+    void mxPoolSlots() {
+        java.util.concurrent.atomic.AtomicInteger pool = new java.util.concurrent.atomic.AtomicInteger(2);
+        assertThat(PqcBulkScanService.takeSlot(pool)).isTrue();
+        assertThat(PqcBulkScanService.takeSlot(pool)).isTrue();
+        assertThat(PqcBulkScanService.takeSlot(pool)).isFalse();
+        assertThat(pool.get()).isZero();
+        assertThat(PqcBulkScanService.protocolCounts(Map.of("READY", 3, "S:PARTIAL", 1, "M:BOGUS", 2)))
+                .containsOnlyKeys(PqcHostList.KIND_SSH, PqcHostList.KIND_MAIL)
+                .satisfies(m -> {
+                    assertThat(m.get(PqcHostList.KIND_SSH).get(PqcProtocols.PARTIAL)).isEqualTo(1);
+                    assertThat(m.get(PqcHostList.KIND_MAIL).get(PqcProtocols.UNKNOWN)).isEqualTo(2);
+                });
+        assertThat(PqcBulkScanService.protocolCounts(Map.of("READY", 3))).isEmpty();
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("paket K-B: bitmiş taramada ölçülmeyen SSH / e-posta hedefi türüyle 'taranmadı' listelenir (asla yeşil değil)")
+    void notScannedKeepsKind() {
+        AtomicLong now = new AtomicLong(1_000_000_000L);
+        svc.clock = now::get;
+        jdbc.update("INSERT INTO pqc_bulk_scans(owner_user_id, owner_name, active_owner, status, use_proxy, total_count, "
+                + "done_count, invalid_count, targets_json, cancel_requested, pod, created_ms, heartbeat_ms) "
+                + "VALUES (7, 'A', 7, 'RUNNING', FALSE, 2, 0, 0, '[{\"i\":0,\"h\":\"example.org\",\"p\":25,\"k\":\"mail\"},"
+                + "{\"i\":1,\"h\":\"bastion.example.com\",\"p\":22,\"k\":\"ssh\"}]', FALSE, 'pod-x', ?, ?)",
+                now.get(), now.get());
+        long id = jdbc.queryForObject("SELECT id FROM pqc_bulk_scans", Long.class);
+        now.addAndGet(PqcBulkScanService.STALE_MS + 1);
+        Map<String, Object> g = svc.get(7L, id, 0);
+        List<Map<String, Object>> missing = (List<Map<String, Object>>) g.get("not_scanned");
+        assertThat(missing).hasSize(2);
+        assertThat(missing.get(0)).containsEntry("kind", PqcHostList.KIND_MAIL).containsEntry("mail_verdict", PqcProtocols.UNKNOWN)
+                .containsEntry("status", "not_scanned").containsEntry("reason", "stale");
+        assertThat(missing.get(1)).containsEntry("kind", PqcHostList.KIND_SSH).containsEntry("ssh_verdict", PqcProtocols.UNKNOWN)
+                .containsEntry("port", 22);
     }
 }

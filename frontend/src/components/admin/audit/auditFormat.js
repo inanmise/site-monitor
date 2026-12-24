@@ -204,6 +204,7 @@ const SPECIAL = {
   // Kuantum geçişi paket B (2026-12-11)
   PQC_BULK_SCAN_START: 'audit.ev.PQC_BULK_SCAN_START',
   PQC_WATCH_ADD: 'audit.ev.PQC_WATCH_ADD',
+  PQC_SSH_CHECK: 'audit.ev.PQC_SSH_CHECK',
   PQC_WATCH_UPDATE: 'audit.ev.PQC_WATCH_UPDATE',
   PQC_WATCH_DELETE: 'audit.ev.PQC_WATCH_DELETE',
   PQC_CBOM_EXPORT: 'audit.ev.PQC_CBOM_EXPORT',

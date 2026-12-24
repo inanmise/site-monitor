@@ -274,4 +274,92 @@ class PqcWatchServiceJpaTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pqc_watch_hosts WHERE team_id = 902", Integer.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM pqc_watch_daily", Integer.class)).isZero();
     }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    @DisplayName("paket K-B: ssh:// ve mx: girdileri türüyle saklanır, günlük turda kendi denetimiyle ölçülür; karar geçmişte çözülür")
+    void sshAndMailEntries() {
+        SshPqService ssh = mock(SshPqService.class);
+        when(ssh.probe(anyString(), anyInt(), anyBoolean())).thenAnswer(inv -> {
+            probes.computeIfAbsent("ssh:" + inv.getArgument(0), k -> new AtomicInteger()).incrementAndGet();
+            Map<String, Object> m = PqcProtocols.unmeasured(PqcHostList.KIND_SSH, inv.getArgument(0), inv.getArgument(1), "ok", null);
+            m.remove("reason");
+            m.put("ssh_verdict", PqcProtocols.CLASSIC_ONLY);
+            return m;
+        });
+        PqcMailProbe mail = mock(PqcMailProbe.class);
+        when(mail.probe(anyString(), anyBoolean(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any())).thenAnswer(inv -> {
+            probes.computeIfAbsent("mx:" + inv.getArgument(0), k -> new AtomicInteger()).incrementAndGet();
+            Map<String, Object> m = PqcProtocols.unmeasured(PqcHostList.KIND_MAIL, inv.getArgument(0), PqcHostList.SMTP_PORT, "ok", null);
+            m.remove("reason");
+            m.put("mail_verdict", PqcProtocols.PARTIAL);
+            return m;
+        });
+        svc.setSsh(ssh);
+        svc.setMail(mail);
+        Map<String, Object> s1 = svc.add(901L, "ssh://bastion.example.com", false, null, "A").host();
+        assertThat(s1).containsEntry("kind", PqcHostList.KIND_SSH).containsEntry("port", 22);
+        Map<String, Object> s2 = svc.add(901L, "MX:Example.org", false, null, "A").host();
+        assertThat(s2).containsEntry("kind", PqcHostList.KIND_MAIL).containsEntry("host", "example.org").containsEntry("port", 25);
+        // e-posta girdisi TLS "example.org:25" ile aynı satır (takım × ana bilgisayar × port tekil) — açık 409
+        assertThatThrownBy(() -> svc.add(901L, "example.org:25", false, null, "A"))
+                .isInstanceOf(CodedConflictException.class);
+        Map<String, Object> s3 = svc.add(901L, "https://tls22.example.com:22", false, null, "A").host();
+        assertThat(s3).containsEntry("kind", PqcHostList.KIND_TLS).containsEntry("port", 22);
+        // paket öncesi satır: scan_kind NULL + port 22 → SSH ölçülür
+        jdbc.update("INSERT INTO pqc_watch_hosts(team_id, host, port, use_proxy, created_ms, updated_ms) "
+                + "VALUES (901, 'legacy.example.com', 22, FALSE, 1, 1)");
+        assertThat(jdbc.queryForObject("SELECT scan_kind FROM pqc_watch_hosts WHERE host = 'tls22.example.com'", String.class))
+                .isEqualTo(PqcHostList.KIND_TLS);
+
+        PqcWatchService.RunReport r = svc.runDue(NOW, () -> false);
+        assertThat(r.scanned()).isEqualTo(4);
+        assertThat(probes).containsOnlyKeys("ssh:bastion.example.com", "ssh:legacy.example.com", "mx:example.org", "tls22.example.com");
+        assertThat(probes.values()).allSatisfy(c -> assertThat(c.get()).isEqualTo(1));
+
+        List<Map<String, Object>> hosts = (List<Map<String, Object>>) svc.list(List.of(901L), null, NOW).get("hosts");
+        assertThat(hosts).filteredOn(h -> "bastion.example.com".equals(h.get("host"))).singleElement().satisfies(h -> {
+            assertThat(h.get("kind")).isEqualTo(PqcHostList.KIND_SSH);
+            assertThat(h.get("last_level")).isNull();
+            assertThat(h.get("last_verdict")).isEqualTo(PqcProtocols.CLASSIC_ONLY);
+            assertThat((List<Map<String, Object>>) h.get("history")).singleElement().satisfies(d -> {
+                assertThat(d.get("verdict")).isEqualTo(PqcProtocols.CLASSIC_ONLY);
+                assertThat(d.get("kind")).isEqualTo(PqcHostList.KIND_SSH);
+                assertThat(d.get("level")).isNull();
+            });
+        });
+        assertThat(hosts).filteredOn(h -> "example.org".equals(h.get("host"))).singleElement()
+                .satisfies(h -> assertThat(h.get("last_verdict")).isEqualTo(PqcProtocols.PARTIAL));
+        assertThat(hosts).filteredOn(h -> "legacy.example.com".equals(h.get("host"))).singleElement()
+                .satisfies(h -> assertThat(h.get("kind")).isEqualTo(PqcHostList.KIND_SSH));
+        assertThat(hosts).filteredOn(h -> "tls22.example.com".equals(h.get("host"))).singleElement().satisfies(h -> {
+            assertThat(h.get("kind")).isEqualTo(PqcHostList.KIND_TLS);
+            assertThat(h.get("last_level")).isEqualTo("RISK");
+            assertThat(h.get("last_verdict")).isNull();
+        });
+        assertThat(jdbc.queryForObject("SELECT level FROM pqc_watch_daily d JOIN pqc_watch_hosts h ON h.id = d.host_id "
+                + "WHERE h.host = 'example.org'", String.class)).isEqualTo("M:PARTIAL");
+    }
+
+    @Test
+    @DisplayName("paket K-B: karar değişikliği yalnız aynı türün ölçülmüş günleri arasında; bilinmeyen karar karşılaştırılmaz")
+    void protocolChange() {
+        Map<String, Object> classic = Map.of("day", "2027-01-13", "status", "OK", "verdict", "CLASSIC_ONLY", "kind", "ssh");
+        Map<String, Object> hybrid = Map.of("day", "2027-01-14", "status", "OK", "verdict", "PQ_HYBRID", "kind", "ssh");
+        assertThat(PqcWatchService.change(List.of(classic, hybrid))).containsEntry("direction", "better")
+                .containsEntry("from", "CLASSIC_ONLY").containsEntry("to", "PQ_HYBRID").containsEntry("kind", "ssh");
+        assertThat(PqcWatchService.change(List.of(hybrid, Map.of("day", "2027-01-15", "status", "OK", "verdict", "PARTIAL",
+                "kind", "ssh")))).containsEntry("direction", "worse");
+        // eski TLS günü ↔ yeni SSH günü karşılaştırılmaz
+        assertThat(PqcWatchService.change(List.of(Map.of("day", "2027-01-13", "status", "OK", "level", "READY"), hybrid))).isNull();
+        // bilinmeyen karar (ölçüldü ama UNKNOWN) yön üretmez
+        assertThat(PqcWatchService.change(List.of(classic, Map.of("day", "2027-01-14", "status", "OK", "verdict", "UNKNOWN",
+                "kind", "ssh")))).isNull();
+        assertThat(PqcWatchService.effectiveKind(null, 22)).isEqualTo(PqcHostList.KIND_SSH);
+        assertThat(PqcWatchService.effectiveKind(null, 443)).isEqualTo(PqcHostList.KIND_TLS);
+        assertThat(PqcWatchService.effectiveKind("bogus", 25)).isEqualTo(PqcHostList.KIND_TLS);
+        assertThat(PqcWatchService.storedKind(PqcHostList.KIND_TLS, 22)).isEqualTo(PqcHostList.KIND_TLS);
+        assertThat(PqcWatchService.storedKind(PqcHostList.KIND_TLS, 443)).isNull();
+    }
 }

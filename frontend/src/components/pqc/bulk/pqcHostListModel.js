@@ -12,6 +12,21 @@ export const MAX_INPUT_CHARS = 64000
 export const MAX_LINES = 2000
 export const MAX_LINE_CHARS = 300
 export const DEFAULT_PORT = 443
+export const SSH_PORT = 22
+export const SMTP_PORT = 25
+
+// Paket K-B (2026-12-24): girdi türü — Java `PqcHostList.KINDS` (sıra kalıcı).
+export const KIND_TLS = 'tls'
+export const KIND_SSH = 'ssh'
+export const KIND_MAIL = 'mail'
+export const KINDS = [KIND_TLS, KIND_SSH, KIND_MAIL]
+
+/** Tekrar anahtarı — Java `PqcHostList.keyOf`. */
+export function keyOf(kind, host, port) {
+  if (kind === KIND_SSH) return `ssh:${host}:${port}`
+  if (kind === KIND_MAIL) return `mx:${host}`
+  return `${host}:${port}`
+}
 
 export const E_INVALID_HOST = 'INVALID_HOST'
 export const E_INVALID_PORT = 'INVALID_PORT'
@@ -21,8 +36,16 @@ export const E_LINE_TOO_LONG = 'LINE_TOO_LONG'
 export const E_LIMIT = 'LIMIT'
 export const ERROR_CODES = [E_INVALID_HOST, E_INVALID_PORT, E_IPV6, E_WILDCARD, E_LINE_TOO_LONG, E_LIMIT]
 
-const SKIP = Object.freeze({ host: null, port: 0, error: null })
-const err = (code) => ({ host: null, port: 0, error: code })
+const SKIP = Object.freeze({ host: null, port: 0, error: null, kind: null })
+const err = (code) => ({ host: null, port: 0, error: code, kind: null })
+
+function isIpv4Literal(h) {
+  for (let i = 0; i < h.length; i++) {
+    const c = h[i]
+    if (c !== '.' && (c < '0' || c > '9')) return false
+  }
+  return true
+}
 
 function isAscii(s) {
   for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 0x7f) return false
@@ -84,7 +107,7 @@ function toAscii(host) {
   }
 }
 
-/** Tek satır → { host, port, error } (host + error ikisi null = atlanan satır). */
+/** Tek satır → { host, port, error, kind } (host + error ikisi null = atlanan satır). */
 export function parseLine(raw) {
   if (raw == null) return SKIP
   let s = cleanText(raw)
@@ -107,8 +130,11 @@ export function parseLine(raw) {
     if (s === '') return SKIP
   }
   const lower = s.toLowerCase()
-  if (lower.startsWith('https://')) s = s.slice(8)
-  else if (lower.startsWith('http://')) s = s.slice(7)
+  let kind = null // null = porta göre (22 → ssh, başka → tls)
+  if (lower.startsWith('https://')) { s = s.slice(8); kind = KIND_TLS }
+  else if (lower.startsWith('http://')) { s = s.slice(7); kind = KIND_TLS }
+  else if (lower.startsWith('ssh://')) { s = s.slice(6); kind = KIND_SSH }
+  else if (lower.startsWith('mx:')) { s = cleanText(s.slice(3)); kind = KIND_MAIL }
   else if (s.includes('://')) return err(E_INVALID_HOST)
   let cut = s.length
   for (const c of ['/', '?', '#']) {
@@ -122,7 +148,8 @@ export function parseLine(raw) {
   let colons = 0
   for (let i = 0; i < s.length; i++) if (s[i] === ':') colons++
   if (colons > 1) return err(E_IPV6)
-  let port = DEFAULT_PORT
+  if (kind === KIND_MAIL && colons > 0) return err(E_INVALID_PORT)
+  let port = kind === KIND_SSH ? SSH_PORT : kind === KIND_MAIL ? SMTP_PORT : DEFAULT_PORT
   let host = s
   if (colons === 1) {
     const c = s.indexOf(':')
@@ -144,11 +171,13 @@ export function parseLine(raw) {
   // Java IDN STD3: boşluk / alt çizgi gibi karakterler reddedilir — ASCII ad için doğrulama aynı denetimle yapılır
   const ascii = toAscii(host)
   if (!ascii || !validHostname(ascii)) return err(E_INVALID_HOST)
-  return { host: ascii, port, error: null }
+  if (kind === KIND_MAIL && isIpv4Literal(ascii)) return err(E_INVALID_HOST)
+  if (kind == null) kind = port === SSH_PORT ? KIND_SSH : KIND_TLS
+  return { host: ascii, port, error: null, kind }
 }
 
 /**
- * Bütün metin → { entries[{line, host, port}], errors[{line, text, code}], duplicates, linesTruncated }.
+ * Bütün metin → { entries[{line, host, port, kind}], errors[{line, text, code}], duplicates, linesTruncated }.
  * Aynı ad:port bir kez; {@link MAX_HOSTS} sonrası `LIMIT`, {@link MAX_LINES} satırdan fazlası okunmaz.
  */
 export function parseHostList(text) {
@@ -178,12 +207,12 @@ export function parseHostList(text) {
     if (one.error) {
       errors.push({ line: lineNo, text: shown, code: one.error })
     } else {
-      const key = `${one.host}:${one.port}`
+      const key = keyOf(one.kind, one.host, one.port)
       if (seen.has(key)) duplicates++
       else {
         seen.add(key)
         if (entries.length >= MAX_HOSTS) errors.push({ line: lineNo, text: shown, code: E_LIMIT })
-        else entries.push({ line: lineNo, host: one.host, port: one.port })
+        else entries.push({ line: lineNo, host: one.host, port: one.port, kind: one.kind })
       }
     }
     if (nl < 0) break

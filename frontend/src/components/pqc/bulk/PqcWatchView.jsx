@@ -22,6 +22,8 @@ import { PQC_LEVELS, PQC_TONE } from '../pqcModel.js'
 import { MAX_HOSTS } from './pqcHostListModel.js'
 import { historyStrip, isUnsupported, stripCellKind, watchScanRequest, watchSummary } from './pqcBulkModel.js'
 import { mergeTeams } from './PqcAddInventoryDialog.jsx'
+import { VERDICT_STRIP, VERDICT_TONE, failureKey, failureOf, hostLabel, isProtocolRow, normalizeVerdict } from './pqcProtocolModel.js'
+import { KindChip, VerdictBadge } from './PqcProtocolParts.jsx'
 import { isUnsureResult } from '../../../utils/unsureResult.js'
 
 /** Liste tablosu ancak kapsayıcı bu genişlikteyse; altında kartlar (jsdom genişliği 0 → tablo). */
@@ -176,11 +178,17 @@ function Summary({ hosts, t, truncated = false }) {
     { key: 'total', label: t('pqw.tile.total'), value: truncated ? t('pqw.atLeast', s.total) : s.total, tone: '' },
     ...PQC_LEVELS.filter((l) => l !== 'NOT_APPLICABLE' && l !== 'UNKNOWN')
       .map((l) => ({ key: l, label: t(`pqc.short.${l}`), value: s.levels[l], tone: s.levels[l] > 0 ? PQC_TONE[l] : '' })),
+    // paket K-B: SSH / e-posta satırları kendi kararlarıyla (hibrit / kısmi / yalnız klasik) — seviye kutucuklarına girmez
+    ...(s.protocol > 0 ? ['PQ_HYBRID', 'PARTIAL', 'CLASSIC_ONLY']
+      .filter((v) => v !== 'PARTIAL' || s.verdicts.PARTIAL > 0)
+      .map((v) => ({ key: `proto-${v}`, label: t(`pqw.tile.proto.${v}`), value: s.verdicts[v],
+        tone: s.verdicts[v] > 0 ? VERDICT_TONE[v] : '' })) : []),
     { key: 'unmeasured', label: t('pqw.tile.unmeasured'), value: s.unmeasured + s.levels.UNKNOWN, tone: '' },
     { key: 'worse', label: t('pqw.tile.worse'), value: s.worse, tone: s.worse > 0 ? PQC_TONE.CRITICAL : '' },
   ]
   return (
-    <div className="grid grid-cols-2 gap-2 @md/pqw:grid-cols-4 @3xl/pqw:grid-cols-7" data-slot="pqw-tiles">
+    <div className={cn('grid grid-cols-2 gap-2 @md/pqw:grid-cols-4', s.protocol > 0 ? '@3xl/pqw:grid-cols-5' : '@3xl/pqw:grid-cols-7')}
+      data-slot="pqw-tiles">
       {tiles.map((x) => (
         <div key={x.key} data-slot="pqw-tile" data-key={x.key} className={cn('rounded-lg border p-3', x.tone)}>
           <div className="text-xs [overflow-wrap:anywhere]">{x.label}</div>
@@ -242,7 +250,13 @@ function AddForm({ teams, t, onAdded }) {
           <div className="flex flex-col gap-1" data-field="host">
             <Label htmlFor="pqw-add-host">{t('pqw.host')}</Label>
             <Input id="pqw-add-host" value={host} onChange={(e) => setHost(e.target.value)} placeholder="partner.example.com:443"
-              aria-invalid={!!errors.host || undefined} data-slot="pqw-add-host" spellCheck={false} />
+              aria-invalid={!!errors.host || undefined} data-slot="pqw-add-host" spellCheck={false} aria-describedby="pqw-add-host-hint" />
+            <p id="pqw-add-host-hint" className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="pqw-add-host-hint">
+              {t('pqw.addHint')}
+            </p>
+            {/^\s*ssh:\/\//i.test(host) && (
+              <p className="m-0 text-xs text-foreground [overflow-wrap:anywhere]" data-slot="pqw-add-ssh-note">{t('pqb.sshNote')}</p>
+            )}
             {errors.host && <p role="alert" className="m-0 text-sm text-destructive [overflow-wrap:anywhere]" data-slot="pqw-add-host-error">{errors.host}</p>}
           </div>
           <div className="flex flex-col gap-1 @2xl/pqw:col-span-2" data-field="note">
@@ -285,7 +299,8 @@ function HostList({ hosts, today, days, t, actions }) {
           </TableHeader>
           <TableBody>
             {hosts.map((h) => (
-              <TableRow key={h.id} data-slot="pqw-row" data-level={h.last_level || 'none'}>
+              <TableRow key={h.id} data-slot="pqw-row" data-level={h.last_level || 'none'} data-kind={rowKind(h)}
+                data-verdict={rowVerdict(h) || undefined}>
                 <TableCell className="whitespace-normal [overflow-wrap:anywhere]"><HostName h={h} t={t} /></TableCell>
                 <TableCell className="whitespace-normal [overflow-wrap:anywhere]">{h.team_name || t('pqw.teamUnnamed')}</TableCell>
                 <TableCell className="whitespace-normal"><LastLevel h={h} t={t} /></TableCell>
@@ -299,7 +314,8 @@ function HostList({ hosts, today, days, t, actions }) {
       ) : (
         <ul className="m-0 grid list-none gap-2 p-0 @xl/pqw:grid-cols-2" data-slot="pqw-cards">
           {hosts.map((h) => (
-            <li key={h.id} data-slot="pqw-card" data-level={h.last_level || 'none'} className="flex min-w-0 flex-col gap-2 rounded-lg border bg-card p-3">
+            <li key={h.id} data-slot="pqw-card" data-level={h.last_level || 'none'} data-kind={rowKind(h)}
+              data-verdict={rowVerdict(h) || undefined} className="flex min-w-0 flex-col gap-2 rounded-lg border bg-card p-3">
               <div className="flex min-w-0 items-start gap-2">
                 <div className="min-w-0 flex-1"><HostName h={h} t={t} /></div>
                 <RowMenu h={h} t={t} actions={actions} />
@@ -315,10 +331,25 @@ function HostList({ hosts, today, days, t, actions }) {
   )
 }
 
+/** Satırın denetim türü (eski sunucu `kind` göndermez → TLS). */
+function rowKind(h) {
+  return isProtocolRow(h) ? h.kind : 'tls'
+}
+
+/** Protokol satırının son kararı (yalnız başarılı ölçümde; yoksa null). */
+function rowVerdict(h) {
+  if (!isProtocolRow(h) || h.last_status !== 'OK' || !h.last_verdict) return null
+  return normalizeVerdict(h.last_verdict)
+}
+
 function HostName({ h, t }) {
+  const proto = isProtocolRow(h)
   return (
-    <div className="flex min-w-0 flex-col">
-      <span className="font-medium [overflow-wrap:anywhere]">{h.host}{Number(h.port) !== 443 ? `:${h.port}` : ''}</span>
+    <div className="flex min-w-0 flex-col items-start gap-0.5">
+      {proto && <KindChip kind={h.kind} t={t} />}
+      <span className="font-medium [overflow-wrap:anywhere]" data-slot="pqw-host">
+        {proto ? hostLabel(h) : `${h.host}${Number(h.port) !== 443 ? `:${h.port}` : ''}`}
+      </span>
       {h.use_proxy && <span className="text-xs text-muted-foreground">{t('pqw.viaProxy')}</span>}
       {h.note && <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="pqw-note">{h.note}</span>}
     </div>
@@ -326,6 +357,7 @@ function HostName({ h, t }) {
 }
 
 function LastLevel({ h, t }) {
+  if (isProtocolRow(h)) return <LastVerdict h={h} t={t} />
   if (h.last_status !== 'OK' || !h.last_level) {
     const key = h.last_status ? `pqw.status.${['ERROR', 'TIMEOUT', 'INTERRUPTED', 'SCANNING'].includes(h.last_status) ? h.last_status : 'ERROR'}` : 'pqw.notYet'
     return <span className="text-sm text-muted-foreground" data-slot="pqw-last" data-state="unmeasured">{t(key)}</span>
@@ -339,12 +371,29 @@ function LastLevel({ h, t }) {
   )
 }
 
+/** Paket K-B: SSH / e-posta satırının son kararı; ölçülemediyse nedeni (asla yeşil değil). */
+function LastVerdict({ h, t }) {
+  const v = rowVerdict(h)
+  if (!h.last_status || h.last_status !== 'OK') {
+    const key = h.last_status ? `pqw.status.${['ERROR', 'TIMEOUT', 'INTERRUPTED', 'SCANNING'].includes(h.last_status) ? h.last_status : 'ERROR'}` : 'pqw.notYet'
+    return <span className="text-sm text-muted-foreground" data-slot="pqw-last" data-state="unmeasured">{t(key)}</span>
+  }
+  const f = h.last && typeof h.last === 'object' ? failureOf({ ...h.last, kind: h.kind }) : null
+  return (
+    <div className="flex flex-col gap-0.5" data-slot="pqw-last" data-state={v && v !== 'UNKNOWN' ? 'ok' : 'unmeasured'} data-verdict={v || 'UNKNOWN'}>
+      <VerdictBadge verdict={v || 'UNKNOWN'} t={t} short />
+      {f && <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="pqw-last-failure">{t(failureKey(f))}</span>}
+      {h.last_scan_at && <span className="text-xs text-muted-foreground">{formatDate(h.last_scan_at)}</span>}
+    </div>
+  )
+}
+
 function Change({ h, t }) {
   const c = h.change
   if (!c) return <span className="text-sm text-muted-foreground" data-slot="pqw-change" data-dir="none">—</span>
   const worse = c.direction === 'worse'
   const Icon = worse ? ArrowDownRight : ArrowUpRight
-  const lvl = (l) => t(`pqc.short.${PQC_LEVELS.includes(l) ? l : 'UNKNOWN'}`)
+  const lvl = (l) => (c.kind ? t(`pqp.proto.short.${normalizeVerdict(l)}`) : t(`pqc.short.${PQC_LEVELS.includes(l) ? l : 'UNKNOWN'}`))
   return (
     <span data-slot="pqw-change" data-dir={c.direction}
       className={cn('inline-flex flex-wrap items-center gap-1 text-sm', worse ? 'text-destructive' : 'text-foreground')}>
@@ -357,14 +406,15 @@ function Change({ h, t }) {
 const Strip = memo(function Strip({ h, today, days, t }) {
   const cells = historyStrip(h.history, today, days)
   if (!cells.length) return <span className="text-sm text-muted-foreground">—</span>
-  const label = (c) => `${c.day}: ${c.level ? t(`pqc.short.${c.level}`) : c.status ? t(`pqw.status.${['ERROR', 'TIMEOUT', 'INTERRUPTED', 'SCANNING'].includes(c.status) ? c.status : 'ERROR'}`) : t('pqw.noData')}`
+  const label = (c) => `${c.day}: ${c.level ? t(`pqc.short.${c.level}`) : c.verdict ? t(`pqp.proto.short.${c.verdict}`)
+    : c.status ? t(`pqw.status.${['ERROR', 'TIMEOUT', 'INTERRUPTED', 'SCANNING'].includes(c.status) ? c.status : 'ERROR'}`) : t('pqw.noData')}`
   return (
     <div className="flex h-6 w-full min-w-0 gap-px" role="img" data-slot="pqw-strip"
-      aria-label={t('pqw.stripAria', h.host, cells.filter((c) => c.level).length, cells.length)}>
+      aria-label={t('pqw.stripAria', isProtocolRow(h) ? hostLabel(h) : h.host, cells.filter((c) => c.level || c.verdict).length, cells.length)}>
       {cells.map((c) => (
         <span key={c.day} title={label(c)} data-slot="pqw-cell" data-day={c.day} data-level={c.level || 'none'}
-          data-kind={stripCellKind(c)}
-          className={cn('min-w-0 flex-1 rounded-[2px]', c.level ? STRIP_TONE[c.level]
+          data-verdict={c.verdict || undefined} data-kind={stripCellKind(c)}
+          className={cn('min-w-0 flex-1 rounded-[2px]', c.level ? STRIP_TONE[c.level] : c.verdict ? VERDICT_STRIP[c.verdict]
             : stripCellKind(c) === 'running' ? 'bg-muted-foreground/30' : c.status ? 'bg-warning/50' : 'bg-muted')} />
       ))}
     </div>

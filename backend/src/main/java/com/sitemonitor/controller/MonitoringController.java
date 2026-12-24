@@ -119,6 +119,10 @@ public class MonitoringController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.service.AlertEventFieldWriter alertFieldWriter;
 
+    /** SSH kuantum denetimi (2026-12-24, kuantum geçişi paket K-B) — isteğe bağlı: @WebMvcTest diliminde yoktur (503). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.crypto.SshPqService sshPq;
+
     /**
      * Sentetik izlemenin adı değişince açık alarmının anahtarı ({@code domain} = ad) yeni ada taşınır — R2b · F'den beri yalnız
      * {@code domain} kolonu, yalnız alarm hâlâ AÇIKSA: okunan alarm bütünüyle kaydedilirdi; okumadan sonra kapanmış alarm
@@ -3084,6 +3088,90 @@ public class MonitoringController {
             return ok(enrichPort(m, check, certificateService.domainTeamNameMap(), teamNameMap(),
                     alertEventRepo.findOpenAlert(m.getHost(), EscalationService.TYPE_PORT_DOWN).orElse(null)));
         }).orElse(notFound("Port monitor not found"));
+    }
+
+    /** SSH kuantum denetimi açılabilen port izlemesi: port 22, ham TCP (TCP / BANNER). */
+    static boolean sshPqEligible(PortMonitor m) {
+        if (m == null || m.getPort() == null || m.getPort() != com.sitemonitor.service.crypto.PqcHostList.SSH_PORT) return false;
+        String p = m.getProtocol() == null ? "TCP" : m.getProtocol().trim().toUpperCase(java.util.Locale.ROOT);
+        return "TCP".equals(p) || "BANNER".equals(p);
+    }
+
+    /**
+     * Port 22 izlemesinde SSH kuantum (hibrit anahtar değişimi) denetimi (2026-12-24, kuantum geçişi paket K-B): YALNIZ
+     * istenince — zamanlanmış tur yok, alarm yok, kontrol geçmişi satırı yok, hiçbir şey saklanmaz. Kimlik doğrulama
+     * YAPILMAZ: tanıtım satırı + sunucunun ilk ikili paketi (KEXINIT) okunur, bağlantı kapanır (sunucu günlüğüne
+     * "kimlik doğrulamadan önce kapandı" satırı düşer). Kapı "Şimdi kontrol et" ile aynı ({@code monitoring.trigger}
+     * execute + çalıştırma kapsamı; görünmeyen izleme 404). Kişi başına dakikada 6, pod başına aynı anda 4.
+     */
+    @PostMapping("/port/{id}/ssh-pq")
+    public ResponseEntity<Map<String, Object>> portSshPq(@PathVariable Long id, HttpSession session) {
+        permissionService.require(session, "monitoring.trigger", "execute");
+        return findLivePort(id).map(m -> {
+            Long team = effectiveTeam(m.getHost(), m.getStandalone(), m.getTeamId());
+            ResponseEntity<Map<String, Object>> hiddenResp = hiddenMonitor(session, team);
+            if (hiddenResp != null) return hiddenResp;
+            if (!canExecuteTeam(session, team)) {
+                return forbidden(com.sitemonitor.util.Msg.t("Bu izleme üzerinde yetkiniz yok", "You have no permission on this monitor"));
+            }
+            if (!sshPqEligible(m)) {
+                Map<String, Object> b = new LinkedHashMap<>();
+                b.put("success", false);
+                b.put("code", "PQC_SSH_NOT_SSH_PORT");
+                b.put("error", com.sitemonitor.util.Msg.t("SSH kuantum denetimi yalnız port 22'deki TCP / BANNER izlemelerinde açılır.",
+                        "The SSH quantum check is available only on TCP / BANNER monitors on port 22."));
+                return ResponseEntity.badRequest().body(b);
+            }
+            if (sshPq == null) {
+                return ResponseEntity.status(503).header("Retry-After", "10").body(Map.<String, Object>of("success", false,
+                        "code", "PQC_SSH_UNAVAILABLE", "error", com.sitemonitor.util.Msg.t(
+                                "SSH kuantum denetimi bu sunucuda şu an kullanılamıyor; biraz sonra yeniden deneyin.",
+                                "The SSH quantum check is not available on this server right now; try again shortly.")));
+            }
+            String user = actor(session);
+            com.sitemonitor.service.crypto.SshPqService.Gate gate = sshPq.acquire(user);
+            switch (gate) {
+                case RATE_LIMITED -> {
+                    long wait = sshPq.retryAfterSeconds(user);
+                    Map<String, Object> b = new LinkedHashMap<>();
+                    b.put("success", false);
+                    b.put("code", "RATE_LIMITED");
+                    b.put("error", com.sitemonitor.util.Msg.t("Dakikada en çok " + com.sitemonitor.service.crypto.SshPqService.MANUAL_PER_MINUTE
+                                    + " SSH denetimi yapabilirsiniz; " + wait + " sn sonra yeniden deneyin.",
+                            "You can run at most " + com.sitemonitor.service.crypto.SshPqService.MANUAL_PER_MINUTE
+                                    + " SSH checks a minute; try again in " + wait + " s."));
+                    b.put("retry_after_seconds", wait);
+                    return ResponseEntity.status(429).header("Retry-After", String.valueOf(wait)).body(b);
+                }
+                case BUSY -> {
+                    Map<String, Object> b = new LinkedHashMap<>();
+                    b.put("success", false);
+                    b.put("code", "PQC_SSH_BUSY");
+                    b.put("error", com.sitemonitor.util.Msg.t("Sunucu şu an başka SSH denetimleri koşuyor; birkaç saniye sonra yeniden deneyin.",
+                            "The server is running other SSH checks right now; try again in a few seconds."));
+                    b.put("retry_after_seconds", 5);
+                    return ResponseEntity.status(429).header("Retry-After", "5").body(b);
+                }
+                case CLOSING -> {
+                    return ResponseEntity.status(503).header("Retry-After", "10").body(Map.<String, Object>of("success", false,
+                            "code", "PQC_SSH_UNAVAILABLE", "error", com.sitemonitor.util.Msg.t(
+                                    "SSH kuantum denetimi şu an başlatılamıyor (sunucu yeniden başlıyor); biraz sonra yeniden deneyin.",
+                                    "The SSH quantum check cannot be started right now (the server is restarting); try again shortly.")));
+                }
+                default -> { }
+            }
+            try {
+                // denetim dış bağlantıdan ÖNCE (testPort deseni): "kim sunucuya nereye bağlanmasını söyledi"
+                auditService.recordAction("PQC_SSH_CHECK", session, "PORT_MONITOR", String.valueOf(m.getId()),
+                        AuditDetail.of("host", m.getHost(), "port", m.getPort()), null);
+                Map<String, Object> r = new LinkedHashMap<>(sshPq.probeManual(m.getHost(), m.getPort(), false));
+                r.put("checked_at", ISO.format(Instant.now()));
+                r.put("monitor_id", m.getId());
+                return ok(r);
+            } finally {
+                sshPq.release();
+            }
+        }).orElse(notFound(com.sitemonitor.util.Msg.t("Port izlemesi bulunamadı", "Port monitor not found")));
     }
 
     /** Kaydetmeden canli kontrol — formdaki tip/expect/sendData ile bir kez calistirir; ne dondugunu + alarm

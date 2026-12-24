@@ -1,12 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import { javaStringTable, readJavaMain, readJavaTest } from './helpers/javaTable.js'
 import {
-  ERROR_CODES, MAX_HOSTS, MAX_INPUT_CHARS, MAX_LINES, MAX_LINE_CHARS, parseHostList, parseLine,
+  ERROR_CODES, KINDS, MAX_HOSTS, MAX_INPUT_CHARS, MAX_LINES, MAX_LINE_CHARS, parseHostList, parseLine,
 } from '../components/pqc/bulk/pqcHostListModel.js'
 import {
   CHAIN_VALUES, END_REASONS, KEX_VALUES, SCAN_STATUSES, WATCH_STATUSES, addOutcome, canAddToInventory, chainKey,
   countLevels, exportRows, filterSort, historyStrip, inventoryBody, isUnsupported, kexKey, mergeResults, normalizeView,
-  progressPct, toCsv, watchSummary, whyKey,
+  progressPct, splitResults, toCsv, watchSummary, whyKey,
 } from '../components/pqc/bulk/pqcBulkModel.js'
 
 /**
@@ -50,6 +50,23 @@ describe('pqcHostListModel — Java ikiziyle aynı', () => {
       expect({ input, host: one.host, port: one.host == null ? null : String(one.port), error: one.error })
         .toEqual({ input, host, port, error })
     }
+  })
+
+  it('KIND_TABLE satırları (paket K-B) aynı sonucu verir', () => {
+    const rows = javaStringTable(JAVA_TEST, 'KIND_TABLE')
+    expect(rows.length).toBeGreaterThan(15)
+    for (const [input, host, port, kind, error] of rows) {
+      const one = parseLine(input)
+      expect({ input, host: one.host, port: one.host == null ? null : String(one.port), kind: one.kind, error: one.error })
+        .toEqual({ input, host, port, kind, error })
+    }
+    expect(KINDS).toEqual(javaList(HOST_LIST, 'KINDS').map((c) => ({ KIND_TLS: 'tls', KIND_SSH: 'ssh', KIND_MAIL: 'mail' })[c] || c))
+  })
+
+  it('tür anahtarları çakışmaz (paket K-B)', () => {
+    const p = parseHostList('example.com:22\nssh://example.com\nhttps://example.com:22\nmx:example.com\nexample.com:25\nMX:EXAMPLE.com\n')
+    expect(p.entries.map((e) => e.kind)).toEqual(['ssh', 'tls', 'mail', 'tls'])
+    expect(p.duplicates).toBe(2)
   })
 
   it('liste: yinelenen sayılır, sınır üstü LIMIT, boş metin boş', () => {
@@ -97,6 +114,20 @@ describe('pqcBulkModel', () => {
   it('seviye sayıları: bilinmeyen seviye UNKNOWN, sıfırlar dâhil', () => {
     const c = countLevels(rows)
     expect(c).toEqual({ CRITICAL: 1, RISK: 0, PARTIAL: 0, READY: 1, UNKNOWN: 2, NOT_APPLICABLE: 0 })
+  })
+
+  it('paket K-B: SSH / e-posta satırı seviyeye sayılmaz, TLS dışa aktarımına girmez; ayırma sırayı korur', () => {
+    const proto = [{ i: 4, kind: 'ssh', host: 'git.example.com', port: 22, status: 'ok', ssh_verdict: 'CLASSIC_ONLY' },
+      { i: 5, kind: 'mail', host: 'example.com', port: 25, status: 'timeout', mail_verdict: 'UNKNOWN' }]
+    expect(countLevels([...rows, ...proto])).toEqual(countLevels(rows))
+    const split = splitResults([rows[0], proto[0], rows[1], proto[1]])
+    expect(split.tls.map((r) => r.i)).toEqual([0, 1])
+    expect(split.proto.map((r) => r.i)).toEqual([4, 5])
+    const t = (k) => k
+    expect(exportRows([...rows, ...proto], t)).toHaveLength(rows.length + 1)
+    // Türkçe büyük harf araması ("I") düz küçük harfli adı bulur
+    expect(filterSort([{ i: 9, host: 'mail.example.com', port: 443, status: 'ok', level: 'READY' }], { q: 'MAIL' })
+      .map((r) => r.i)).toEqual([9])
   })
 
   it('süz + sırala: en kötü önce, hazır bilinmeyenden sonra; ad / gün sıralaması', () => {
@@ -166,9 +197,17 @@ describe('pqcBulkModel', () => {
       { day: '2026-12-11', status: 'ERROR', level: 'UNKNOWN' },
     ], '2026-12-11', 3)
     expect(strip).toEqual([
-      { day: '2026-12-09', status: null, level: null },
-      { day: '2026-12-10', status: 'OK', level: 'RISK' },
-      { day: '2026-12-11', status: 'ERROR', level: null },
+      { day: '2026-12-09', status: null, level: null, verdict: null, kind: null },
+      { day: '2026-12-10', status: 'OK', level: 'RISK', verdict: null, kind: null },
+      { day: '2026-12-11', status: 'ERROR', level: null, verdict: null, kind: null },
+    ])
+    // paket K-B: SSH / e-posta günü karar taşır, asla seviye sayılmaz; tanınmayan karar bilinmiyor
+    expect(historyStrip([
+      { day: '2026-12-10', status: 'OK', level: null, verdict: 'CLASSIC_ONLY', kind: 'ssh' },
+      { day: '2026-12-11', status: 'OK', level: 'READY', verdict: 'WEIRD', kind: 'mail' },
+    ], '2026-12-11', 2)).toEqual([
+      { day: '2026-12-10', status: 'OK', level: null, verdict: 'CLASSIC_ONLY', kind: 'ssh' },
+      { day: '2026-12-11', status: 'OK', level: null, verdict: 'UNKNOWN', kind: 'mail' },
     ])
     expect(historyStrip([], 'kötü', 3)).toEqual([])
     // ay sınırı
@@ -187,5 +226,20 @@ describe('pqcBulkModel', () => {
     expect(s.levels.CRITICAL).toBe(1)
     expect(s.unmeasured).toBe(2)
     expect(s.worse).toBe(1)
+    expect(s.protocol).toBe(0)
+  })
+
+  it('özet (paket K-B): SSH / e-posta satırı seviyeye değil karara sayılır; bilinmeyen karar ölçülmemiş', () => {
+    const s = watchSummary([
+      { kind: 'ssh', last_status: 'OK', last_verdict: 'PQ_HYBRID' },
+      { kind: 'mail', last_status: 'OK', last_verdict: 'PARTIAL', last_level: 'READY' },
+      { kind: 'ssh', last_status: 'OK', last_verdict: 'UNKNOWN' },
+      { kind: 'ssh', last_status: 'ERROR', last_verdict: null },
+      { last_status: 'OK', last_level: 'READY' },
+    ])
+    expect(s.protocol).toBe(4)
+    expect(s.verdicts).toEqual({ PQ_HYBRID: 1, PARTIAL: 1, CLASSIC_ONLY: 0, UNKNOWN: 0 })
+    expect(s.unmeasured).toBe(2)
+    expect(s.levels.READY).toBe(1)
   })
 })
