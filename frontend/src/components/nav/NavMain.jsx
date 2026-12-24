@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/shadcn/dropdown-menu'
 import { cn } from '@/lib/utils'
-import { NAV_ITEM, NAV_SUB_ITEM, NAV_SUB_GROUP, NAV_SECTION_OPEN, NAV_GROUP_LABEL } from './navStyles.js'
+import { NAV_ITEM, NAV_SUB_ITEM, NAV_SUB_GROUP, NAV_SECTION_OPEN, NAV_GROUP_LABEL, ACTIVE_TILE } from './navStyles.js'
 import { OpenAlertBadge, CountPill, tabSummary, topLevel } from './NavAlertBadge.jsx'
 
 /**
@@ -149,7 +149,7 @@ function NavSubGroup({ group, open, onToggle, activeTab, onSelect, alertCounts, 
         <CollapsibleTrigger asChild>
           <SidebarMenuSubButton as="button" type="button" data-nav-subgroup-trigger={group.key}
             data-contains-active={containsActive || undefined}
-            className={cn(NAV_SUB_GROUP, containsActive && '[&>svg:first-child]:bg-primary/15 [&>svg:first-child]:text-primary')}>
+            className={cn(NAV_SUB_GROUP, containsActive && ACTIVE_TILE)}>
             {GroupIcon ? <GroupIcon aria-hidden="true" /> : null}
             <span className="min-w-0 flex-1 text-left leading-snug whitespace-normal [overflow-wrap:anywhere]">{label}</span>
             {total.count > 0 && !open && (
@@ -264,7 +264,7 @@ function NavSection({ section, activeTab, open, onToggle, onSelect, collapsed, a
   const own = sectionItemBadge(section)
   // Etkin sekmeyi içeren bölümün kutucuğu boyalı (açıkken çocuk zaten vurgulu; kapalıyken "buradasın" izi)
   const buttonClass = cn(NAV_ITEM, NAV_SECTION_OPEN,
-    containsActive && '[&>svg:first-child]:bg-primary/15 [&>svg:first-child]:text-primary')
+    containsActive && ACTIVE_TILE)
 
   return (
     <SidebarMenuItem>
