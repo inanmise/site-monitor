@@ -289,18 +289,19 @@ for (const vp of VIEWPORTS) {
       await expect(toggle).toHaveAttribute('aria-expanded', 'false')
       await toggle.click()
       const ex = form.locator('[data-slot="dbq-conn-examples"]')
-      await expect(ex.locator('[data-slot="dbq-conn-example"]')).toHaveCount(2)
+      // PostgreSQL: SSL zorunlu, sertifika doğrulanır, okuma kopyası (V-A)
+      await expect(ex.locator('[data-slot="dbq-conn-example"]')).toHaveCount(3)
       await expect(ex.locator('[data-slot="dbq-conn-guide"]')).toContainText('Alan alan ne yazılır')
-      await expect(ex.getByRole('button', { name: /^Bağlantı dizesini kopyala: / })).toHaveCount(2)
+      await expect(ex.getByRole('button', { name: /^Bağlantı dizesini kopyala: / })).toHaveCount(3)
       await check(page, 'bağlantı örnekleri: PostgreSQL', msel)
       // SQL Server: adlandırılmış örnek kendi portuyla
       await form.getByRole('button', { name: 'SQL Server', exact: true }).click()
       await expect(ex).toHaveAttribute('data-type', 'MSSQL')
       await expect(ex.locator('[data-id="mssql-named"] [data-field="port"]')).toContainText('14331')
       await check(page, 'bağlantı örnekleri: SQL Server', msel)
-      // Oracle: üç örnek (servis adı, SID, TCPS)
+      // Oracle: dört örnek (servis adı, SID, TCPS, yük devretme adres listesi — V-A)
       await form.getByRole('button', { name: 'Oracle', exact: true }).click()
-      await expect(ex.locator('[data-slot="dbq-conn-example"]')).toHaveCount(3)
+      await expect(ex.locator('[data-slot="dbq-conn-example"]')).toHaveCount(4)
       await ex.locator('[data-id="ora-tcps"]').scrollIntoViewIfNeeded()
       await check(page, 'bağlantı örnekleri: Oracle', msel)
       // Örnek dize "Bağlantı dizesinden doldur" kutusuna yapıştırılınca formu doldurur
@@ -310,6 +311,80 @@ for (const vp of VIEWPORTS) {
       await expect(form.getByRole('textbox', { name: /^Sunucu/ })).toHaveValue('ora-scan.example.com')
       await expect(form.getByRole('textbox', { name: /^Servis adı/ })).toHaveValue('ORCLPDB1.example.com')
       await page.screenshot({ path: test.info().outputPath(`dbq-conn-examples-${vp.name}.png`), fullPage: false })
+    })
+
+    test('V-A güvenli bağlantılar: devre / parola / günlük sınır rozetleri, sağlık satırları, okuma kopyası alanları; sığar', async ({ page }) => {
+      test.setTimeout(150_000)
+      await routes(page)
+      const guarded = [
+        { ...CONNS[0], max_runs_per_day: 500, mssql_read_only_intent: true, mssql_multi_subnet_failover: true,
+          health: { ...CONNS[0].health,
+            auth_breaker: { open: true, fail_count: 3, open_at: '2026-12-24T06:00:00', probe_at: '2026-12-24T07:00:00' },
+            password_expiry: { state: 'EXPIRES', expires_at: '2026-12-26T00:00:00', days_left: 2, checked_at: '2026-12-24T05:00:00' },
+            runs: { day: '2026-12-24', today: 500, limit: 500, reached: true } } },
+        { ...CONNS[1], pg_target_server_type: 'preferSecondary',
+          extra_hosts: 'pg-rapor-replika-02.dc2.example.com.tr:5432,pg-rapor-replika-03.dc3.example.com.tr:5432',
+          health: { state: 'untested', auth_breaker: { open: false, fail_count: 1 },
+            password_expiry: { state: 'NEVER', checked_at: '2026-12-24T05:00:00' }, runs: { day: '2026-12-24', today: 12, limit: null, reached: false } } },
+      ]
+      // Sonra kaydedilen rota önce eşleşir: bu testin bağlantı listesi ve "dene" yanıtı (günlük sınır doldu — çalışmadı)
+      await page.route((u) => new URL(u).pathname === '/api/monitoring/dbquery/connections', json({ success: true, data: guarded }))
+      await page.route((u) => /\/api\/monitoring\/dbquery\/connections\/\d+\/test$/.test(new URL(u).pathname), json({ success: true, data: {
+        ok: false, error: 'Bu bağlantının bugünkü çalıştırma sınırı (500) doldu; deneme yapılmadı. Sınır İstanbul gece yarısı sıfırlanır.',
+        failure_reason: 'DB_DAILY_LIMIT' } }))
+      await page.goto('/?tab=dbquery')
+      await expect(page.locator('.upt-grid > [data-slot="card"]').first()).toBeVisible({ timeout: 20_000 })
+      await page.locator('[data-slot="dbq-open-connections"]').click()
+      const mgr = page.locator('[data-slot="dbq-conn-manager"]')
+      await expect(mgr).toBeVisible()
+      const msel = '[role="dialog"]:has([data-slot="dbq-conn-manager"])'
+      // Liste: yalnız dikkat isteyen durumlar rozet olur (devre açık, parola ≤ 3 gün, sınır doldu); ikinci bağlantıda rozet yok
+      const row = mgr.locator('[data-slot="dbq-conn-row"][data-id="41"], [data-slot="dbq-conn-card"][data-id="41"]').first()
+      await expect(row.locator('[data-slot="dbq-conn-breaker-badge"][data-state="open"]')).toContainText('3')
+      await expect(row.locator('[data-slot="dbq-conn-pwexp-badge"][data-state="expires"]')).toBeVisible()
+      await expect(row.locator('[data-slot="dbq-conn-runs-badge"][data-state="reached"]')).toBeVisible()
+      const row2 = mgr.locator('[data-slot="dbq-conn-row"][data-id="42"], [data-slot="dbq-conn-card"][data-id="42"]').first()
+      await expect(row2.locator('[data-slot="dbq-conn-guard-badges"]')).toHaveCount(0)
+      await check(page, 'V-A bağlantı listesi', msel)
+      // Ayrıntı: üç sağlık satırı + "dene" günlük sınırda çalışmaz (uyarı, hata değil)
+      const asTable = (await mgr.locator('[data-slot="dbq-conn-table"]').count()) > 0
+      await row.getByRole('button', { name: asTable ? LONG_CONN : 'Ayrıntı', exact: true }).click()
+      await expect(mgr.locator('[data-slot="dbq-conn-breaker"][data-state="open"]')).toContainText('Parolayı düzeltin')
+      await expect(mgr.locator('[data-slot="dbq-conn-pwexp"][data-tone="danger"]')).toBeVisible()
+      await expect(mgr.locator('[data-slot="dbq-conn-runs"][data-state="reached"]')).toContainText('500')
+      await mgr.getByRole('button', { name: 'Bağlantıyı dene' }).click()
+      await expect(mgr.locator('[data-slot="dbq-conn-test"][data-limit="true"]')).toContainText('deneme yapılmadı')
+      await check(page, 'V-A bağlantı ayrıntısı', msel)
+      await page.screenshot({ path: test.info().outputPath(`dbq-va-detail-${vp.name}.png`), fullPage: false })
+      // Yeni bağlantı: okuma kopyası / yük devretme bölümü türe göre
+      await mgr.getByRole('button', { name: 'Listeye dön' }).first().click()
+      await mgr.locator('[data-slot="dbq-conn-new"]').click()
+      const form = mgr.locator('[data-slot="dbq-conn-form"]')
+      await expect(form).toBeVisible()
+      const ha = form.locator('[data-slot="dbq-conn-ha"]')
+      await expect(ha).toHaveAttribute('data-type', 'POSTGRESQL')
+      await form.getByLabel('Ek sunucular').fill('pg-rapor-replika-02.dc2.example.com.tr:5432,pg-rapor-replika-03.dc3.example.com.tr:5433')
+      await form.getByLabel('Hedef sunucu türü').selectOption('secondary')
+      await form.getByLabel('Günlük çalıştırma sınırı').fill('2000')
+      await ha.scrollIntoViewIfNeeded()
+      await check(page, 'V-A form: PostgreSQL ek sunucular', msel)
+      await form.locator('[data-slot="dbq-conn-examples-toggle"]').click()
+      await expect(form.locator('[data-slot="dbq-conn-example"][data-id="pg-replica"]')).toBeVisible()
+      await check(page, 'V-A form: PostgreSQL okuma kopyası örneği', msel)
+      await form.getByRole('button', { name: 'SQL Server', exact: true }).click()
+      await expect(ha).toHaveAttribute('data-type', 'MSSQL')
+      await expect(ha.getByRole('switch', { name: /Okuma amaçlı bağlan/ })).toBeChecked()
+      await ha.getByRole('switch', { name: /Çok alt ağlı yük devretme/ }).click()
+      await expect(ha.getByRole('switch', { name: /Çok alt ağlı yük devretme/ })).toBeChecked()
+      await expect(form.locator('[data-slot="dbq-conn-example"][data-id="mssql-ag"]')).toBeVisible()
+      await ha.scrollIntoViewIfNeeded()
+      await check(page, 'V-A form: SQL Server anahtarları', msel)
+      await form.getByRole('button', { name: 'Oracle', exact: true }).click()
+      await expect(ha).toHaveAttribute('data-type', 'ORACLE')
+      await expect(form.locator('[data-slot="dbq-conn-example"][data-id="ora-failover"]')).toBeVisible()
+      await ha.scrollIntoViewIfNeeded()
+      await check(page, 'V-A form: Oracle yük devretme', msel)
+      await page.screenshot({ path: test.info().outputPath(`dbq-va-form-${vp.name}.png`), fullPage: false })
     })
 
     test('bağlantılar: dizeden doldurma, adım adım teşhis, sağlık kartı, "Bu bağlantıdan yeni"', async ({ page }) => {

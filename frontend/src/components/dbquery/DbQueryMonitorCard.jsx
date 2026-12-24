@@ -1,4 +1,4 @@
-import { AlertTriangle, CalendarClock, CircleHelp, DatabaseZap, Rows3, Timer, Unplug } from 'lucide-react'
+import { AlertTriangle, CalendarClock, CircleHelp, DatabaseZap, Gauge, Rows3, Timer, Unplug } from 'lucide-react'
 import { formatDateSec } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
 import { relativeTime } from '../admin/audit/auditFormat.js'
@@ -14,7 +14,8 @@ import {
   MonitorCardRich, MonitorCardPending, MonitorAlarmIcon, CARD_LAYER, CARD_COPY,
 } from '../monitoring/MonitorCard.jsx'
 import {
-  breachLevelKey, dbTypeLabel, durationText, istanbulTime, metricValueText, rowCountText, scheduleSummary, unevaluatedRules, untilText,
+  breachLevelKey, countText, dailyLimitSkipped, dbTypeLabel, durationText, istanbulTime, metricValueText, rowCountText, scheduleSummary,
+  unevaluatedRules, untilText,
 } from './dbqueryPageModel.js'
 import { resultNoteText } from './RuleResultsList.jsx'
 import ValueTrend from './ValueTrend.jsx'
@@ -93,6 +94,13 @@ export default function DbQueryMonitorCard({
                 </p>
               )}
               {m.status === 'UNKNOWN' && <UnevaluatedNote monitor={m} />}
+              {dailyLimitSkipped(m) && (
+                // V-A: bağlantının günlük sınırı doldu — zamanlanmış çalıştırmalar atlanıyor (alarm yok, satır yok); asla yeşil değil
+                <p data-slot="dbq-daily-limit" className="mb-2.5 flex min-w-0 items-start gap-1.5 text-xs leading-snug text-amber-700 dark:text-amber-300">
+                  <Gauge aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{countText(t, 'dbq.card.dailyLimit', Number(m.skipped_runs))}</span>
+                </p>
+              )}
               {!m.last_check && <MonitorCardPending slot="dbq-pending" />}
               <Metrics monitor={m} />
               <p data-slot="dbq-schedule" className="mb-2 flex min-w-0 items-start gap-1.5 text-xs text-muted-foreground">

@@ -22,6 +22,7 @@ import { useToast } from '../ui/Toast.jsx'
 import { Spinner } from '../ui/Progress.jsx'
 import { useElementWidth } from '../../hooks/useElementWidth.js'
 import ConnectionForm from './ConnectionForm.jsx'
+import { BreakerFact, ConnectionGuardBadges, PasswordExpiryFact, RunsTodayFact } from './ConnectionGuardParts.jsx'
 import { DbTypeBadge, HealthBadge } from './dbqueryParts.jsx'
 import { ConnectionHealthCard, ConnectionSteps, ConnectionUsedBy, useConnectionHealth } from './ConnectionDiagnostics.jsx'
 import ToneBadge from '../admin/ToneBadge.jsx'
@@ -255,7 +256,9 @@ function ListView({ t, load, teams, team, setTeam, canEdit, teamName, onReload, 
                     </div>
                   </TableCell>
                   <TableCell className="align-top font-mono text-xs whitespace-normal [overflow-wrap:anywhere]">{serverLabel(p)}</TableCell>
-                  <TableCell className="align-top whitespace-normal"><HealthBadge profile={p} /></TableCell>
+                  <TableCell className="align-top whitespace-normal">
+                    <span className="flex flex-col items-start gap-1"><HealthBadge profile={p} /><ConnectionGuardBadges profile={p} /></span>
+                  </TableCell>
                   <TableCell className="align-top text-sm whitespace-normal tabular-nums">
                     <span className="flex flex-col items-start gap-1">{countText(t, 'dbq.conn.usedCount', (p.used_by || []).length)}<UnusedBadge t={t} p={p} /></span>
                   </TableCell>
@@ -282,6 +285,7 @@ function ListView({ t, load, teams, team, setTeam, canEdit, teamName, onReload, 
                   <div className="flex flex-wrap items-center gap-1.5">
                     <DbTypeBadge type={p.db_type} />
                     <HealthBadge profile={p} />
+                    <ConnectionGuardBadges profile={p} className="contents" />
                     <span className="text-xs text-muted-foreground">{countText(t, 'dbq.conn.usedCount', (p.used_by || []).length)}</span>
                     <UnusedBadge t={t} p={p} />
                   </div>
@@ -358,7 +362,7 @@ function DetailView({ t, p, editable, inUse, inUseMessage, onBack, onEdit, onDel
       <div className="flex min-w-0 flex-col gap-1">
         <h3 className="m-0 text-base font-semibold [overflow-wrap:anywhere]">{p.name}</h3>
         <div className="flex flex-wrap items-center gap-1.5">
-          <DbTypeBadge type={p.db_type} /><HealthBadge profile={p} />
+          <DbTypeBadge type={p.db_type} /><HealthBadge profile={p} /><ConnectionGuardBadges profile={p} className="contents" />
           {!editable && <Badge variant="outline" className="font-normal text-muted-foreground">{t('dbq.conn.readOnly')}</Badge>}
         </div>
         <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{serverLabel(p)}</span>
@@ -392,6 +396,10 @@ function DetailView({ t, p, editable, inUse, inUseMessage, onBack, onEdit, onDel
           <Fact label={t('dbq.conn.h.lastOk')}>{when(h.last_ok_at)}</Fact>
           <Fact label={t('dbq.conn.h.avgDuration')}>{h.last_duration_ms != null ? t('dbq.conn.ms', h.last_duration_ms) : t('dbq.conn.h.unknownValue')}</Fact>
           <Fact label={t('dbq.conn.h.lastProblemAt')}>{h.last_error_at ? when(h.last_error_at) : t('dbq.conn.h.noProblem')}</Fact>
+          {/* V-A: parola reddi koruması, hesap parolası süresi, bugünkü çalıştırma (alan yoksa satır yok) */}
+          {h.auth_breaker && <Fact label={t('dbq.conn.h.breaker')} className={h.auth_breaker.open === true ? 'sm:col-span-2' : undefined}><BreakerFact profile={p} /></Fact>}
+          {h.password_expiry && <Fact label={t('dbq.conn.h.passwordExpiry')}><PasswordExpiryFact profile={p} /></Fact>}
+          {h.runs && <Fact label={t('dbq.conn.h.runsToday')}><RunsTodayFact profile={p} /></Fact>}
           {privilegeState(h.privileges) !== 'absent' && (
             // Son testin hesap yetkisi özeti (2.B — sunucu hedefli UPDATE ile yazar; alan yoksa satır yok)
             <Fact label={t('dbq.conn.h.privileges')} className="sm:col-span-2">
@@ -540,6 +548,14 @@ function TestOutcome({ t, res }) {
   }
   const blocked = d?.failure_reason === 'DB_ACCOUNT_WRITABLE' || res?.code === 'DB_ACCOUNT_WRITABLE'
   const msg = d?.error || res?.error || res?.message || t('dbq.conn.testFailedBody')
+  // V-A: günlük çalıştırma sınırı doldu — deneme ÇALIŞMADI (hata değil; saatlik kota iade edildi)
+  if (d?.failure_reason === 'DB_DAILY_LIMIT') {
+    return (
+      <AlertBanner tone="warning" title={t('dbq.conn.testLimitTitle')} className="mb-0">
+        <span data-slot="dbq-conn-test" data-ok="false" data-limit="true" className="[overflow-wrap:anywhere]">{msg}</span>
+      </AlertBanner>
+    )
+  }
   return (
     <AlertBanner tone="danger"
       title={blocked ? t('dbq.conn.testBlockedTitle') : t('dbq.conn.testFailTitle')} className="mb-0">

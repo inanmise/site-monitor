@@ -12,7 +12,8 @@ const FIELD_LABEL = {
   db_type: 'dbq.conn.dbType', host: 'dbq.conn.host', port: 'dbq.conn.port', database_name: 'dbq.conn.database',
   mssql_instance: 'dbq.conn.instance', username: 'dbq.conn.username', ssl_mode: 'dbq.conn.sslMode',
   mssql_encrypt: 'dbq.conn.encrypt', mssql_trust_server_certificate: 'dbq.conn.trustCert', oracle_mode: 'dbq.conn.oracleMode',
-  oracle_tcps: 'dbq.conn.tcps',
+  oracle_tcps: 'dbq.conn.tcps', extra_hosts: 'dbq.conn.extraHosts', pg_target_server_type: 'dbq.conn.targetType',
+  mssql_read_only_intent: 'dbq.conn.readOnlyIntent', mssql_multi_subnet_failover: 'dbq.conn.multiSubnet',
 }
 
 /** Değeri güvenle gösterilemeyen not (`value` null — parola parçası olabilecek metin, Y1) metnin değersiz biçimiyle yazılır. */

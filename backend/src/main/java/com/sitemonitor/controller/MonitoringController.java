@@ -391,6 +391,9 @@ public class MonitoringController {
     private DbQueryCheckerService dbQueryChecker;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.service.dbquery.HolidayCalendarService holidayCalendar;
+    /** V-A bağlantı koruması (kimlik doğrulama devresi + günlük sınır); yokken (dilimli testler) ön kontrol yapılmaz. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.dbquery.DbConnectionGuard dbConnectionGuard;
     /** "Sorguyu dene" + "Maliyeti denetle" saatlik KÜME sayacı (inceleme 2026-10-31, K3) — dilimli testlerde yok (sınır yok). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.service.dbquery.DbQueryTestQuota dbQueryTestQuota;
@@ -7708,6 +7711,8 @@ public class MonitoringController {
                     "Bu izleme için çok sık elle kontrol; " + wait + " sn sonra yeniden deneyin.",
                     "Too many manual checks for this monitor; try again in " + wait + " s."), wait);
         }
+        // V-A: devre açık / günlük sınır dolu → kodlu ret, hiçbir şey çalışmaz, saatlik hak harcanmaz
+        dbqConnectionGate(m.getProfileId() == null ? null : dbQueryConnRepo().findById(m.getProfileId()).orElse(null));
         // Kullanıcı başına KÜME çapında saatlik sınır (inceleme ikinci tur, O-3): elle kontrolün yanıtı da kural değerlerini
         // (rule_results) taşır — "Sorguyu dene" ve "Maliyeti denetle" ile AYNI sayaç; EXECUTE paylaşımıyla tetikleyen de sayılır.
         // İzleme damgası sayaçtan SONRA yazılır: sınır doluysa izleme beklemesi hiç başlamaz.
@@ -7718,6 +7723,7 @@ public class MonitoringController {
         if (result != null && DbQueryCheckerService.STATUS_SKIPPED.equals(String.valueOf(result.get("status")))) {
             dbQueryManualTriggerAt.remove(id, nowMs);
             dbqHourlyRefund(quotaTicket);
+            dbqSkippedRefusal(result.get("failure_reason"), result.get("error"));
             throw DbQueryApiException.tooMany("DBQUERY_BUSY", com.sitemonitor.util.Msg.t(
                     "Veritabanı şu an başka sorguları çalıştırıyor (eşzamanlılık sınırı dolu); kontrol yapılmadı. Birkaç saniye sonra yeniden deneyin.",
                     "The database is busy with other queries (concurrency limit reached); the check didn't run. Try again in a few seconds."), 10);
@@ -7761,6 +7767,7 @@ public class MonitoringController {
         draft.setMailIncludeRows(false);
         List<Map<String, Object>> violations = dbqGuard(draft, profile, true, errs);
         throwDbqErrors(errs, violations, null);
+        dbqConnectionGate(profile);
         dbqCooldown(session, DBQUERY_TEST_AT, DBQUERY_TEST_COOLDOWN_SECONDS);
         var quotaTicket = dbqHourlyQuota(session, DBQUERY_TEST_AT);
         auditService.recordAction("MONITOR_TEST", session, "DBQUERY_MONITOR", "test",
@@ -7772,6 +7779,7 @@ public class MonitoringController {
             // Deneme YÜRÜTÜLMEDİ (izin alınamadı): oturum beklemesi ve saatlik hak geri verilir (D-5)
             session.removeAttribute(DBQUERY_TEST_AT);
             dbqHourlyRefund(quotaTicket);
+            dbqSkippedRefusal(r.failureReason(), r.error());
             throw DbQueryApiException.tooMany("DBQUERY_BUSY", com.sitemonitor.util.Msg.t(
                     "Veritabanı şu an başka sorguları çalıştırıyor (eşzamanlılık sınırı dolu); deneme yapılmadı. Birkaç saniye sonra yeniden deneyin.",
                     "The database is busy with other queries (concurrency limit reached); the test didn't run. Try again in a few seconds."), 10);
@@ -7904,6 +7912,7 @@ public class MonitoringController {
         if (sql.isBlank()) errs.put("sql_text", com.sitemonitor.util.Msg.t("Denetlenecek sorguyu yazın.", "Write the query to check."));
         List<Map<String, Object>> violations = sql.isBlank() ? null : dbqGuard(probe, profile, true, errs);
         throwDbqErrors(errs, violations, null);
+        dbqConnectionGate(profile);
         dbqCooldown(session, DBQUERY_PLAN_AT, DBQUERY_PLAN_COOLDOWN_SECONDS);
         dbqHourlyQuota(session, DBQUERY_PLAN_AT);
         auditService.recordAction("MONITOR_TEST", session, "DBQUERY_MONITOR", "test",
@@ -8559,6 +8568,46 @@ public class MonitoringController {
     private DbConnectionProfileRepository dbQueryConnRepo() {
         if (dbConnectionRepo == null) throw dbqUnavailable();
         return dbConnectionRepo;
+    }
+
+    /**
+     * V-A ön kontrolü (saatlik haktan ÖNCE): bağlantının kimlik doğrulama devresi açıksa 409 {@code DBQUERY_AUTH_BREAKER_OPEN},
+     * günlük çalıştırma sınırı doluysa 429 {@code DBQUERY_DAILY_LIMIT} (Retry-After = İstanbul gece yarısı). Kesin karar
+     * çalıştırıcıdadır; bu kontrol kullanıcıya hiçbir şey çalışmadan net bir yanıt verir.
+     */
+    private void dbqConnectionGate(DbConnectionProfile p) {
+        if (p == null || dbConnectionGuard == null) return;
+        if (com.sitemonitor.service.dbquery.DbConnectionGuard.breakerOpen(p)) throw dbqBreakerRefusal(p.getAuthFailCount());
+        if (dbConnectionGuard.limitReached(p)) throw dbqDailyLimitRefusal(com.sitemonitor.service.dbquery.DbConnectionGuard.limitOf(p));
+    }
+
+    /** Çalıştırıcı ATLADI (yarış: ön kontrolden sonra devre açıldı / sınır doldu) — kodlu ret; diğer nedenler çağırana kalır. */
+    private void dbqSkippedRefusal(Object reason, Object error) {
+        if (com.sitemonitor.service.dbquery.DbConnectionGuard.DB_AUTH_BREAKER_OPEN.equals(reason)) throw dbqBreakerRefusal(null);
+        if (com.sitemonitor.service.dbquery.DbConnectionGuard.DB_DAILY_LIMIT.equals(reason)) throw dbqDailyLimitRefusal(null);
+    }
+
+    private static DbQueryApiException dbqBreakerRefusal(Integer count) {
+        String n = count == null || count < 1 ? "" : " (" + count + ")";
+        Map<String, Object> extra = new LinkedHashMap<>();
+        if (count != null && count > 0) extra.put("auth_fail_count", count);
+        return DbQueryApiException.conflict("DBQUERY_AUTH_BREAKER_OPEN", null, com.sitemonitor.util.Msg.t(
+                "Bağlantının parolası art arda reddedildi" + n + "; kimlik doğrulama devresi açık — hiçbir şey çalıştırılmadı · "
+                        + "Hesabın kilitlenmemesi için bu bağlantı yeniden denenmiyor · Bağlantıda parolayı düzeltin, sonra "
+                        + "\"Bağlantıyı dene\" ile sınayın.",
+                "The connection's password was rejected repeatedly" + n + "; the authentication breaker is open — nothing "
+                        + "was run · The connection is not retried so the account is not locked · Fix the password on the "
+                        + "connection, then test the connection."), extra);
+    }
+
+    private DbQueryApiException dbqDailyLimitRefusal(Integer limit) {
+        long wait = dbConnectionGuard == null ? 3600 : dbConnectionGuard.secondsToMidnight();
+        String l = limit == null ? "" : " (" + limit + ")";
+        return DbQueryApiException.tooMany("DBQUERY_DAILY_LIMIT", com.sitemonitor.util.Msg.t(
+                "Bağlantının günlük çalıştırma sınırı doldu" + l + "; hiçbir şey çalıştırılmadı · Sayaç gece yarısı "
+                        + "(İstanbul) sıfırlanır · Gerekiyorsa bağlantıda günlük sınırı yükseltin.",
+                "The connection's daily run limit is reached" + l + "; nothing was run · The counter resets at midnight "
+                        + "(Istanbul) · Raise the daily limit on the connection if needed."), wait);
     }
 
     private DbQueryCheckerService dbqChecker() {
@@ -9487,6 +9536,7 @@ public class MonitoringController {
         item.put("next_run_at",           m.getNextRunAt());
         // Ardışık atlanan çalışma (izin / meşguliyet) — 600 sn'yi aşan atlama genel bakışta "gecikmiş" sayılır
         item.put("skipped_runs",          m.getSkippedRuns() == null ? 0 : m.getSkippedRuns());
+        item.put("skip_reason",           m.getSkipReason());
         item.put("skipped_since",         m.getSkippedSince());
         item.put("mail_include_rows",     !Boolean.FALSE.equals(m.getMailIncludeRows()));
         item.put("mail_columns",          dbqJsonList(m.getMailColumnsJson()));

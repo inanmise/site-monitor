@@ -52,7 +52,26 @@ public class DbQueryMonitorSchemaPatch {
             new String[]{"dbquery_monitors", "mail_columns_mode", "VARCHAR(10)"},
             new String[]{"dbquery_monitors", "unknown_runs", "INTEGER"},
             new String[]{"db_connection_profiles", "oracle_tcps", "BOOLEAN"},
-            new String[]{"db_connection_profiles", "last_privileges_json", "TEXT"});
+            new String[]{"db_connection_profiles", "last_privileges_json", "TEXT"},
+            // V-A (güvenli bağlantı): hepsi boş olabilir — null = bugünkü davranış (devre kapalı, sınır yok, ek sunucu yok)
+            new String[]{"dbquery_monitors", "skip_reason", "VARCHAR(32)"},
+            new String[]{"db_connection_profiles", "extra_hosts", "VARCHAR(600)"},
+            new String[]{"db_connection_profiles", "pg_target_server_type", "VARCHAR(20)"},
+            new String[]{"db_connection_profiles", "mssql_read_only_intent", "BOOLEAN"},
+            new String[]{"db_connection_profiles", "mssql_multi_subnet_failover", "BOOLEAN"},
+            new String[]{"db_connection_profiles", "max_runs_per_day", "INTEGER"},
+            new String[]{"db_connection_profiles", "auth_fail_count", "INTEGER"},
+            new String[]{"db_connection_profiles", "auth_breaker_open_at", "VARCHAR(30)"},
+            new String[]{"db_connection_profiles", "auth_breaker_probe_at", "VARCHAR(30)"},
+            new String[]{"db_connection_profiles", "password_expiry_state", "VARCHAR(12)"},
+            new String[]{"db_connection_profiles", "password_expires_at", "VARCHAR(30)"},
+            new String[]{"db_connection_profiles", "password_expiry_checked_at", "VARCHAR(30)"},
+            new String[]{"db_connection_profiles", "runs_day", "VARCHAR(10)"},
+            new String[]{"db_connection_profiles", "runs_today", "INTEGER"},
+            new String[]{"db_connection_profiles", "pw_notice_expires_at", "VARCHAR(30)"},
+            new String[]{"db_connection_profiles", "pw_notice_threshold", "INTEGER"},
+            new String[]{"db_connection_profiles", "pw_notice_state", "VARCHAR(12)"},
+            new String[]{"db_connection_profiles", "pw_notice_at", "VARCHAR(30)"});
 
     @EventListener(ApplicationReadyEvent.class)
     public void onReady() {

@@ -10117,7 +10117,7 @@ public class SchedulerService {
         }
         List<Map.Entry<com.sitemonitor.model.DbQueryMonitor, java.util.function.Supplier<Map<String, Object>>>> started =
                 admitDbQueryRuns(due);
-        int checked = 0, skipped = 0;
+        int checked = 0, skipped = 0, limited = 0;
         List<MonitoringOutageService.SweepItem> fail = new ArrayList<>();
         List<MonitoringOutageService.SweepItem> threshold = new ArrayList<>();
         List<MonitoringOutageService.SweepItem> slow = new ArrayList<>();
@@ -10125,6 +10125,14 @@ public class SchedulerService {
             com.sitemonitor.model.DbQueryMonitor m = entry.getKey();
             try {
                 Map<String, Object> r = entry.getValue().get();
+                if (Boolean.TRUE.equals(r.get("skipped"))
+                        && com.sitemonitor.service.dbquery.DbConnectionGuard.DB_DAILY_LIMIT.equals(r.get("failure_reason"))) {
+                    // V-A: bağlantının günlük sınırı doldu — dönem bilerek atlanır (yeniden deneme YOK, satır / alarm yok);
+                    // izleme satırı nedeni taşır (kart "günlük sınır doldu" der, asla yeşil değil)
+                    noteDbQueryLimited(m);
+                    limited++;
+                    continue;
+                }
                 if (Boolean.TRUE.equals(r.get("skipped"))) {
                     // Altyapı atlaması (izin yok / iç hata) hedefin arızası DEĞİL: satır / alarm yok, dönem korunur.
                     noteDbQuerySkipped(m);
@@ -10141,6 +10149,9 @@ public class SchedulerService {
         if (skipped > 0)
             log.info("Veritabanı sorgu sweep: {} kontrol eşzamanlılık sınırı nedeniyle bu tur ATLANDI — sonraki tıkta yeniden "
                     + "denenecek (site.monitor.dbquery.max-concurrency / per-connection-concurrency)", skipped);
+        if (limited > 0)
+            log.info("Veritabanı sorgu sweep: {} kontrol bağlantının günlük çalıştırma sınırı dolduğu için ATLANDI — sayaç "
+                    + "gece yarısı (İstanbul) sıfırlanır", limited);
         feedDbQuerySweep(fail, threshold, slow);
         log.debug("Veritabanı sorgu kontrolleri tamam: {} izleme", checked);
     }
@@ -10223,6 +10234,21 @@ public class SchedulerService {
             if (m.getSkippedSince() == null) m.setSkippedSince(now);
         } catch (Exception e) {
             log.debug("Sorgu izlemesinin atlanma sayacı yazılamadı ({}): {}", m.getName(), e.toString());
+        }
+    }
+
+    /** V-A: günlük sınır nedeniyle atlanan dönem — yeniden dene girişi YOK; ardışık atlama + neden izleme satırına yazılır. */
+    private void noteDbQueryLimited(com.sitemonitor.model.DbQueryMonitor m) {
+        Long id = m.getId();
+        if (id == null) return;
+        dbQueryRetry.remove(id);
+        try {
+            String now = ISO.format(Instant.ofEpochMilli(scheduleClock.getAsLong()));
+            dbQueryMonitorRepo.markDbQuerySkippedFor(id, now, com.sitemonitor.service.dbquery.DbConnectionGuard.DB_DAILY_LIMIT);
+            m.setSkippedRuns((m.getSkippedRuns() == null ? 0 : m.getSkippedRuns()) + 1);
+            if (m.getSkippedSince() == null) m.setSkippedSince(now);
+        } catch (Exception e) {
+            log.debug("Sorgu izlemesinin günlük sınır atlaması yazılamadı ({}): {}", m.getName(), e.toString());
         }
     }
 

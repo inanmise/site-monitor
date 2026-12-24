@@ -6,6 +6,9 @@
  * doldurur — kapı `dbqConnectionExamples.test.js`. Alan değerleri sunucunun KAYIT kurallarına uyar
  * (`DbConnectionProfileService` sınırları ve desenleri; aşağıdaki `RULES`).
  *
+ * V-A (2026-12-24): yüksek erişilebilirlik senaryoları — PostgreSQL okuma kopyası (çoklu sunucu + hedef sunucu türü),
+ * SQL Server Always On dinleyicisi (okuma amaçlı + çok alt ağlı yük devretme), Oracle yük devretme adres listesi.
+ *
  * SQL Server adlandırılmış örnek: sunucu sürücüye portu HER ZAMAN verir ve sürücü port verildiğinde örnek adını kullanmaz
  * (portNumber önceliklidir; SQL Browser / UDP 1434 sorgusu yapılmaz) — bu yüzden örnek o örneğin KENDİ TCP portunu taşır.
  */
@@ -50,6 +53,12 @@ export const CONNECTION_EXAMPLES = Object.freeze({
         username: 'sitemonitor_ro' }),
       conn: 'postgresql://sitemonitor_ro@pg-rapor-01.example.com:5432/odeme?sslmode=verify-full',
     }),
+    Object.freeze({
+      id: 'pg-replica',
+      fields: Object.freeze({ host: 'pg-rapor-01.example.com', port: 5432, extra_hosts: 'pg-rapor-02.example.com:5432',
+        database_name: 'odeme', ssl_mode: 'require', pg_target_server_type: 'preferSecondary', username: 'sitemonitor_ro' }),
+      conn: 'jdbc:postgresql://pg-rapor-01.example.com:5432,pg-rapor-02.example.com:5432/odeme?sslmode=require&targetServerType=preferSecondary&user=sitemonitor_ro',
+    }),
   ]),
   MSSQL: Object.freeze([
     Object.freeze({
@@ -63,6 +72,12 @@ export const CONNECTION_EXAMPLES = Object.freeze({
       fields: Object.freeze({ host: 'sql-prod-01.example.com', port: 14331, mssql_instance: 'SQL01', database_name: 'RaporDB',
         mssql_encrypt: true, username: 'sitemonitor_ro' }),
       conn: 'Server=sql-prod-01.example.com\\SQL01,14331;Database=RaporDB;User Id=sitemonitor_ro;Encrypt=True',
+    }),
+    Object.freeze({
+      id: 'mssql-ag',
+      fields: Object.freeze({ host: 'sql-ag-listener.example.com', port: 1433, database_name: 'OdemeDB', mssql_encrypt: true,
+        mssql_read_only_intent: true, mssql_multi_subnet_failover: true, username: 'sitemonitor_ro' }),
+      conn: 'jdbc:sqlserver://sql-ag-listener.example.com:1433;databaseName=OdemeDB;encrypt=true;applicationIntent=ReadOnly;multiSubnetFailover=true;user=sitemonitor_ro',
     }),
   ]),
   ORACLE: Object.freeze([
@@ -83,12 +98,19 @@ export const CONNECTION_EXAMPLES = Object.freeze({
         database_name: 'ORCLPDB1.example.com' }),
       conn: 'jdbc:oracle:thin:@tcps://ora-scan.example.com:2484/ORCLPDB1.example.com',
     }),
+    Object.freeze({
+      id: 'ora-failover',
+      fields: Object.freeze({ host: 'ora-db01.example.com', port: 1521, extra_hosts: 'ora-db02.example.com:1521', oracle_mode: 'SERVICE',
+        oracle_tcps: false, database_name: 'ORCLPDB1.example.com' }),
+      conn: 'jdbc:oracle:thin:@(DESCRIPTION=(ADDRESS_LIST=(FAILOVER=on)(ADDRESS=(PROTOCOL=TCP)(HOST=ora-db01.example.com)(PORT=1521))(ADDRESS=(PROTOCOL=TCP)(HOST=ora-db02.example.com)(PORT=1521)))(CONNECT_DATA=(SERVICE_NAME=ORCLPDB1.example.com)))',
+    }),
   ]),
 })
 
 /** Örnek alanlarının gösterim sırası (formdaki sırayla). */
-export const EXAMPLE_FIELD_ORDER = Object.freeze(['host', 'port', 'mssql_instance', 'oracle_mode', 'oracle_tcps', 'database_name',
-  'ssl_mode', 'mssql_encrypt', 'mssql_trust_server_certificate', 'username'])
+export const EXAMPLE_FIELD_ORDER = Object.freeze(['host', 'port', 'extra_hosts', 'mssql_instance', 'oracle_mode', 'oracle_tcps',
+  'database_name', 'ssl_mode', 'pg_target_server_type', 'mssql_encrypt', 'mssql_trust_server_certificate', 'mssql_read_only_intent',
+  'mssql_multi_subnet_failover', 'username'])
 
 /** Türün örnekleri (bilinmeyen tür → boş liste). */
 export function examplesFor(type) {
@@ -125,6 +147,15 @@ export function valueFitsRule(field, value) {
     case 'database_name': return s.length <= RULES.databaseMax && RULES.objectName.test(s)
     case 'mssql_instance': return s.length <= RULES.instanceMax && RULES.instance.test(s)
     case 'username': return s.length <= RULES.usernameMax && !RULES.usernameForbidden.test(s)
+    case 'extra_hosts': {
+      const parts = s.split(',').map((x) => x.trim())
+      return parts.length <= 4 && parts.every((x) => {
+        const c = x.lastIndexOf(':')
+        const host = c > 0 ? x.slice(0, c) : x
+        const port = c > 0 ? Number(x.slice(c + 1)) : 1
+        return valueFitsRule('host', host) && Number.isInteger(port) && port >= 1 && port <= 65535
+      })
+    }
     default: return true
   }
 }

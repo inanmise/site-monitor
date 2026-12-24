@@ -9421,6 +9421,121 @@ class MonitoringControllerTest {
         verify(schedulerService, never()).evaluateDbQueryNow(any(), any());
     }
 
+    // ── V-A: bağlantı koruması — kimlik doğrulama devresi + günlük çalıştırma sınırı (kodlu ret, saatlik hak harcanmaz) ──
+
+    private com.sitemonitor.service.dbquery.DbConnectionGuard installDbqGuard() {
+        MonitoringController controller = org.springframework.test.util.AopTestUtils.getTargetObject(
+                applicationContext.getBean(MonitoringController.class));
+        var guard = new com.sitemonitor.service.dbquery.DbConnectionGuard(dbConnectionRepo, appSettings);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "dbConnectionGuard", guard);
+        return guard;
+    }
+
+    private void removeDbqGuard() {
+        MonitoringController controller = org.springframework.test.util.AopTestUtils.getTargetObject(
+                applicationContext.getBean(MonitoringController.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "dbConnectionGuard", null);
+    }
+
+    @Test
+    @DisplayName("V-A: devre açık → /test, /plan-check ve elle kontrol 409 DBQUERY_AUTH_BREAKER_OPEN (+ red sayısı); motor ve saatlik hak HİÇ çağrılmaz")
+    void dbquery_breakerOpen_refusesBeforeQuota() throws Exception {
+        var conn = dbqConn(5L, 1L);
+        conn.setAuthBreakerOpenAt("2026-12-24T08:00:00");
+        conn.setAuthFailCount(4);
+        when(dbConnectionRepo.findById(5L)).thenReturn(Optional.of(conn));
+        when(dbQueryMonitorRepo.findById(50L)).thenReturn(Optional.of(dbqMonitor(50L, 1L, 5L)));
+        when(appSettings.getInt(eq("site.monitor.dbquery.manual-cooldown-seconds"), anyInt())).thenReturn(20);
+        installDbqGuard();
+        var json = org.springframework.http.MediaType.APPLICATION_JSON;
+        MockHttpSession s = session("ADMIN");
+        try (DbqEngine engine = DbqEngine.ok()) {
+            mvc.perform(post("/api/monitoring/dbquery/test").session(s).contentType(json)
+                            .content("{\"profile_id\":5,\"sql_text\":\"SELECT COUNT(*) FROM orders\",\"rules\":[]}"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("DBQUERY_AUTH_BREAKER_OPEN"))
+                    .andExpect(jsonPath("$.auth_fail_count").value(4))
+                    .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("parolayı düzeltin")));
+            assertThat(s.getAttribute(MonitoringController.DBQUERY_TEST_AT)).as("oturum beklemesi başlamaz").isNull();
+            mvc.perform(post("/api/monitoring/dbquery/plan-check").session(s).contentType(json)
+                            .content("{\"profile_id\":5,\"sql\":\"SELECT COUNT(*) FROM orders\"}"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("DBQUERY_AUTH_BREAKER_OPEN"));
+            mvc.perform(post("/api/monitoring/dbquery/50/check").session(s))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("DBQUERY_AUTH_BREAKER_OPEN"));
+        } finally {
+            removeDbqGuard();
+        }
+        org.mockito.Mockito.verifyNoInteractions(dbQueryTestQuota);
+        verify(dbQueryChecker, never()).test(any(), any());
+        verify(dbQueryChecker, never()).planCheck(any(), any());
+        verify(schedulerService, never()).triggerDbQueryCheck(any());
+    }
+
+    @Test
+    @DisplayName("V-A: günlük sınır dolu → 429 DBQUERY_DAILY_LIMIT + Retry-After (İstanbul gece yarısı); motor ve saatlik hak çağrılmaz")
+    void dbquery_dailyLimit_refusesBeforeQuota() throws Exception {
+        var guard = installDbqGuard();
+        var conn = dbqConn(5L, 1L);
+        conn.setMaxRunsPerDay(3);
+        conn.setRunsDay(guard.today());
+        conn.setRunsToday(3);
+        when(dbConnectionRepo.findById(5L)).thenReturn(Optional.of(conn));
+        when(dbQueryMonitorRepo.findById(50L)).thenReturn(Optional.of(dbqMonitor(50L, 1L, 5L)));
+        when(appSettings.getInt(eq("site.monitor.dbquery.manual-cooldown-seconds"), anyInt())).thenReturn(20);
+        var json = org.springframework.http.MediaType.APPLICATION_JSON;
+        try (DbqEngine engine = DbqEngine.ok()) {
+            var res = mvc.perform(post("/api/monitoring/dbquery/test").session(session("ADMIN")).contentType(json)
+                            .content("{\"profile_id\":5,\"sql_text\":\"SELECT COUNT(*) FROM orders\",\"rules\":[]}"))
+                    .andExpect(status().is(429))
+                    .andExpect(jsonPath("$.code").value("DBQUERY_DAILY_LIMIT"))
+                    .andExpect(jsonPath("$.error").value(org.hamcrest.Matchers.containsString("(3)")))
+                    .andReturn();
+            long retry = Long.parseLong(res.getResponse().getHeader("Retry-After"));
+            assertThat(retry).isBetween(1L, 86_400L);
+            mvc.perform(post("/api/monitoring/dbquery/50/check").session(session("ADMIN")))
+                    .andExpect(status().is(429))
+                    .andExpect(jsonPath("$.code").value("DBQUERY_DAILY_LIMIT"));
+        } finally {
+            removeDbqGuard();
+        }
+        org.mockito.Mockito.verifyNoInteractions(dbQueryTestQuota);
+        verify(dbQueryChecker, never()).test(any(), any());
+        verify(schedulerService, never()).triggerDbQueryCheck(any());
+    }
+
+    @Test
+    @DisplayName("V-A: ön kontrolden SONRA çalıştırıcı devre / sınır nedeniyle atladı → kodlu ret, saatlik hak geri verilir")
+    void dbquery_runnerSkippedForGuard_codedRefusalAndRefund() throws Exception {
+        when(dbConnectionRepo.findById(5L)).thenReturn(Optional.of(dbqConn(5L, 1L)));
+        when(dbQueryMonitorRepo.findById(50L)).thenReturn(Optional.of(dbqMonitor(50L, 1L, 5L)));
+        when(appSettings.getInt(eq("site.monitor.dbquery.manual-cooldown-seconds"), anyInt())).thenReturn(20);
+        var ticket = org.mockito.Mockito.mock(com.sitemonitor.service.dbquery.DbQueryTestQuota.Ticket.class);
+        when(dbQueryTestQuota.consume(any())).thenReturn(ticket);
+        var skipped = org.mockito.Mockito.mock(com.sitemonitor.service.dbquery.DbQueryCheckerService.Result.class);
+        when(skipped.status()).thenReturn("SKIPPED");
+        when(skipped.failureReason()).thenReturn("DB_DAILY_LIMIT");
+        when(dbQueryChecker.test(any(), any())).thenReturn(skipped);
+        when(schedulerService.triggerDbQueryCheck(any()))
+                .thenReturn(java.util.Map.of("status", "SKIPPED", "failure_reason", "DB_AUTH_BREAKER_OPEN"));
+        installDbqGuard();
+        var json = org.springframework.http.MediaType.APPLICATION_JSON;
+        try (DbqEngine engine = DbqEngine.ok()) {
+            mvc.perform(post("/api/monitoring/dbquery/test").session(session("ADMIN")).contentType(json)
+                            .content("{\"profile_id\":5,\"sql_text\":\"SELECT COUNT(*) FROM orders\",\"rules\":[]}"))
+                    .andExpect(status().is(429))
+                    .andExpect(jsonPath("$.code").value("DBQUERY_DAILY_LIMIT"));
+            mvc.perform(post("/api/monitoring/dbquery/50/check").session(session("ADMIN")))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("DBQUERY_AUTH_BREAKER_OPEN"));
+        } finally {
+            removeDbqGuard();
+        }
+        verify(dbQueryTestQuota, org.mockito.Mockito.times(2)).refund(ticket);
+        verify(schedulerService, never()).evaluateDbQueryNow(any(), any());
+    }
+
     // ── r177: uyarılar, mail kolonu kipi, yazabilen hesap, sayaç, eşik çizgileri, geriye dönük deneme ─────────────────
 
     private static com.sitemonitor.service.dbquery.DbQueryRules.Rule dbqRowCountRule() {

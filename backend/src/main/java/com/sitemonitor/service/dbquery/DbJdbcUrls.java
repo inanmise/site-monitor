@@ -44,6 +44,12 @@ final class DbJdbcUrls {
     /** @param host sertifikada beklenen ad (URL'deki HOST); @param pinned yalnız buna çözülür (SSRF denetiminden geçmiş IP). */
     record OracleTcps(String host, InetAddress pinned) {}
 
+    /**
+     * Doğrulanmış ek sunucu (V-A): kullanıcının yazdığı ad + port ve SsrfGuard'ın doğruladığı ilk IP. Bağlantı adresi
+     * yalnız bu IP'dir (ad yeniden çözülmez).
+     */
+    record Extra(DbConnectionHa.HostPort hostPort, InetAddress ip) {}
+
     private DbJdbcUrls() {}
 
     /**
@@ -51,6 +57,16 @@ final class DbJdbcUrls {
      * @param timeoutSeconds sorgu zaman aşımı (okuma zaman aşımı bunun 10 sn fazlası)
      */
     static Target build(DbConnectionSpec spec, InetAddress ip, int timeoutSeconds) {
+        return build(spec, ip, java.util.List.of(), timeoutSeconds);
+    }
+
+    /**
+     * Ek sunuculu hedef (V-A): PostgreSQL çok adresli URL + {@code targetServerType}; Oracle {@code ADDRESS_LIST}
+     * ({@code FAILOVER=on}); MSSQL ek sunucu almaz (çok alt ağlı devretmede adres çağıranda seçilir). Her ek adres doğrulanmış
+     * IP'ye kilitlidir — PostgreSQL verify-full'da ad URL'de kalır, soket fabrikası ad → IP eşlemesiyle yalnız o IP'ye bağlanır.
+     */
+    static Target build(DbConnectionSpec spec, InetAddress ip, java.util.List<Extra> extras, int timeoutSeconds) {
+        java.util.List<Extra> more = extras == null ? java.util.List.of() : extras;
         if (spec == null || spec.type() == null) throw new IllegalArgumentException("bağlantı türü yok");
         if (spec.port() < 1 || spec.port() > 65_535) throw new IllegalArgumentException("geçersiz port");
         int connectMs = clamp(spec.connectTimeoutMs() <= 0 ? 10_000 : spec.connectTimeoutMs(), 1_000, 30_000);
@@ -60,13 +76,14 @@ final class DbJdbcUrls {
         if (spec.username() != null) p.setProperty("user", spec.username());
         if (spec.password() != null) p.setProperty("password", spec.password());
         return switch (spec.type()) {
-            case POSTGRESQL -> postgres(spec, ip, p, connectSec, readSec);
+            case POSTGRESQL -> postgres(spec, ip, more, p, connectSec, readSec);
             case MSSQL -> mssql(spec, ip, p, connectSec, readSec);
-            case ORACLE -> oracle(spec, ip, p, connectMs, readSec);
+            case ORACLE -> oracle(spec, ip, more, p, connectMs, readSec);
         };
     }
 
-    private static Target postgres(DbConnectionSpec spec, InetAddress ip, Properties p, int connectSec, int readSec) {
+    private static Target postgres(DbConnectionSpec spec, InetAddress ip, java.util.List<Extra> extras, Properties p,
+                                   int connectSec, int readSec) {
         String db = requireName(spec.database(), true);
         String ssl = spec.sslMode() == null || spec.sslMode().isBlank() ? "prefer"
                 : spec.sslMode().trim().toLowerCase(Locale.ROOT);
@@ -76,13 +93,23 @@ final class DbJdbcUrls {
         boolean verifyFull = ssl.equals("verify-full");
         boolean verifyChain = verifyFull || ssl.equals("verify-ca");
         String host = verifyFull ? requireHostName(spec.host()) : hostLiteral(ip);
-        String url = "jdbc:postgresql://" + host + ":" + spec.port() + "/"
-                + URLEncoder.encode(db, StandardCharsets.UTF_8);
-        if (verifyFull) {
-            // Ad URL'de kalır (sertifika adı + SNI), ama bağlantı YALNIZ doğrulanmış IP'ye gider — DNS yeniden bağlama kapalı
-            p.setProperty("socketFactory", PinnedAddressSocketFactory.class.getName());
-            p.setProperty(PinnedAddressSocketFactory.ARG, bareAddress(ip));
+        StringBuilder hosts = new StringBuilder(host).append(':').append(spec.port());
+        StringBuilder map = new StringBuilder(bareHost(host).toLowerCase(Locale.ROOT)).append('=').append(bareAddress(ip));
+        for (Extra e : extras) {
+            String h = verifyFull ? requireHostName(e.hostPort().host()) : hostLiteral(e.ip());
+            if (e.hostPort().port() < 1 || e.hostPort().port() > 65_535) throw new IllegalArgumentException("geçersiz port");
+            hosts.append(',').append(h).append(':').append(e.hostPort().port());
+            map.append(',').append(bareHost(h).toLowerCase(Locale.ROOT)).append('=').append(bareAddress(e.ip()));
         }
+        String url = "jdbc:postgresql://" + hosts + "/" + URLEncoder.encode(db, StandardCharsets.UTF_8);
+        if (verifyFull) {
+            // Ad URL'de kalır (sertifika adı + SNI), ama bağlantı YALNIZ doğrulanmış IP'ye gider — DNS yeniden bağlama kapalı.
+            // Ek sunucu varsa argüman ad → IP eşlemesi; tek sunucuda eski biçim (yalnız IP).
+            p.setProperty("socketFactory", PinnedAddressSocketFactory.class.getName());
+            p.setProperty(PinnedAddressSocketFactory.ARG, extras.isEmpty() ? bareAddress(ip) : map.toString());
+        }
+        String target = spec.ha().effectiveTargetServerType();
+        if (target != null) p.setProperty("targetServerType", target);
         p.setProperty("loginTimeout", String.valueOf(connectSec));
         p.setProperty("connectTimeout", String.valueOf(connectSec));
         p.setProperty("socketTimeout", String.valueOf(readSec));
@@ -109,7 +136,9 @@ final class DbJdbcUrls {
         p.setProperty("loginTimeout", String.valueOf(connectSec));
         p.setProperty("socketTimeout", String.valueOf(readSec * 1_000));
         p.setProperty("lockTimeout", "2000");
-        p.setProperty("applicationIntent", "ReadOnly");
+        // Okuma yönlendirme niyeti (V-A): null / açık = bugünkü davranış; yalnız açıkça kapatılırsa gönderilmez
+        if (spec.ha().readOnlyIntent()) p.setProperty("applicationIntent", "ReadOnly");
+        if (spec.ha().mssqlMultiSubnetFailover()) p.setProperty("multiSubnetFailover", "true");
         p.setProperty("applicationName", spec.safeAppName());
         p.setProperty("encrypt", String.valueOf(spec.mssqlEncrypt()));
         p.setProperty("trustServerCertificate", String.valueOf(spec.mssqlTrustServerCertificate()));
@@ -125,18 +154,34 @@ final class DbJdbcUrls {
         return new Target("jdbc:sqlserver://", p);
     }
 
-    private static Target oracle(DbConnectionSpec spec, InetAddress ip, Properties p, int connectMs, int readSec) {
+    private static Target oracle(DbConnectionSpec spec, InetAddress ip, java.util.List<Extra> extras, Properties p,
+                                 int connectMs, int readSec) {
         String name = requireName(spec.database(), false);
         boolean sid = "SID".equalsIgnoreCase(spec.oracleMode() == null ? "" : spec.oracleMode().trim());
         String data = sid ? "(SID=" + name + ")" : "(SERVICE_NAME=" + name + ")";
         boolean tcps = spec.oracleTcps();
         // TCPS (r177): HOST = sunucu ADI (sertifika DN / SAN eşleşmesi) — çözüm kurucuda doğrulanmış IP'ye kilitlenir
         String host = tcps ? bareHost(requireHostName(spec.host())) : ip.getHostAddress();
-        String url = "jdbc:oracle:thin:@(DESCRIPTION=(CONNECT_TIMEOUT=" + Math.max(1, connectMs / 1_000)
-                + ")(ADDRESS=(PROTOCOL=" + (tcps ? "TCPS" : "TCP") + ")(HOST=" + host + ")(PORT=" + spec.port()
-                + "))(CONNECT_DATA=" + data + ")"
+        String address = "(ADDRESS=(PROTOCOL=" + (tcps ? "TCPS" : "TCP") + ")(HOST=" + host + ")(PORT=" + spec.port() + "))";
+        if (!extras.isEmpty()) {
+            // Devretme listesi (V-A): yalnız TCP + SERVICE kipi (kayıtta doğrulanır); her adres doğrulanmış IP literali
+            if (tcps || sid) throw new IllegalArgumentException("ek sunucu yalnız TCP + servis adıyla");
+            StringBuilder list = new StringBuilder("(ADDRESS_LIST=(FAILOVER=on)(LOAD_BALANCE=off)").append(address);
+            for (Extra e : extras) {
+                if (e.hostPort().port() < 1 || e.hostPort().port() > 65_535) throw new IllegalArgumentException("geçersiz port");
+                list.append("(ADDRESS=(PROTOCOL=TCP)(HOST=").append(bareAddress(e.ip())).append(")(PORT=")
+                        .append(e.hostPort().port()).append("))");
+            }
+            address = list.append(')').toString();
+        }
+        // Oracle Net CONNECT_TIMEOUT ADRES BAŞINA uygulanır: devretme listesinde süre adres sayısına bölünür (alt sınır
+        // ORACLE_MIN_ADDRESS_CONNECT_MS) ve yeniden deneme kapatılır — bağlanma N × süreye uzamasın (inceleme 2026-12-24).
+        // Tek adreste süre ve URL bugünküyle aynı.
+        int perAddressMs = oraclePerAddressConnectMs(connectMs, 1 + extras.size());
+        String url = "jdbc:oracle:thin:@(DESCRIPTION=(CONNECT_TIMEOUT=" + Math.max(1, perAddressMs / 1_000)
+                + ")" + (extras.isEmpty() ? "" : "(RETRY_COUNT=0)") + address + "(CONNECT_DATA=" + data + ")"
                 + (tcps ? "(SECURITY=(SSL_SERVER_DN_MATCH=TRUE))" : "") + ")";
-        p.setProperty("oracle.net.CONNECT_TIMEOUT", String.valueOf(connectMs));
+        p.setProperty("oracle.net.CONNECT_TIMEOUT", String.valueOf(perAddressMs));
         p.setProperty("oracle.jdbc.ReadTimeout", String.valueOf(readSec * 1_000));
         p.setProperty("v$session.program", spec.safeAppName());
         if (tcps) {
@@ -144,6 +189,18 @@ final class DbJdbcUrls {
             return new Target(url, p, new OracleTcps(host, ip));
         }
         return new Target(url, p);
+    }
+
+    /** Oracle devretme listesinde adres başına bağlanma süresinin alt sınırı (ms). */
+    static final int ORACLE_MIN_ADDRESS_CONNECT_MS = 2_000;
+
+    /**
+     * Oracle devretme listesinde adres başına bağlanma süresi: toplam süre / adres sayısı, en az
+     * {@link #ORACLE_MIN_ADDRESS_CONNECT_MS} (ama tek adreste toplam süreden fazla değil). Tek adres → toplam süre.
+     */
+    static int oraclePerAddressConnectMs(int connectMs, int addresses) {
+        if (addresses <= 1) return connectMs;
+        return Math.min(connectMs, Math.max(ORACLE_MIN_ADDRESS_CONNECT_MS, connectMs / addresses));
     }
 
     /** Ad doğrulamasının köşeli parantezsiz biçimi (IPv6 sertifika eşleşmesi düz yazımla yapılır). */
