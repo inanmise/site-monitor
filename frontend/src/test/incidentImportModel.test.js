@@ -13,7 +13,10 @@ import {
   parseUtcText, istanbulYearMonthOf, incidentYearMonth, monthValue, parseMonthValue, compareMonths, closedMonths,
   incidentDefaultMonth, incidentTimeLabel, canReportOn, reportableChannels, reportOfMonth, issueSections,
   reportParams, incidentParams, usageRows,
+  candidateDuration, hasCandidateDetails, CHANNEL_STORAGE_PREFIX, CHANNEL_MAX, channelStorageKey, loadStoredChannel, storeChannel,
+  channelKey, matchChannel, channelOptions, initialChannelChoice, resolveChannel,
 } from '../components/techerror/incidents/incidentImportModel.js'
+import { PERSONAL_PREFIXES } from '../utils/personalStorage.js'
 
 /**
  * Olay kaydından anomali konusu — saf model (2026-11-20). Sözleşme `olay-ice-alma-api.md`: grup / parça / not / durum adları
@@ -535,5 +538,156 @@ describe('incidentImportModel — parça seçimini saklama', () => {
     const broken = { getItem: () => { throw new Error('denied') }, setItem: () => { throw new Error('quota') } }
     expect(() => storeParts('k', ['rca'], broken)).not.toThrow()
     expect(loadStoredParts('k', broken)).toEqual([...DEFAULT_PARTS])
+  })
+})
+
+describe('incidentImportModel — kanal süzgeci ve ayrıntılar (2026-12-25)', () => {
+  function mem(init = {}) {
+    const m = new Map(Object.entries(init))
+    return {
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem: (k, v) => { m.set(k, String(v)) },
+      dump: () => Object.fromEntries(m),
+    }
+  }
+
+  it('candidateRow: yeni alanlar yalnız değer varken; boş metin null; Kesinti ID yalnız "Evet" iken', () => {
+    const r = candidateRow({ id: 4, outage_related: true, outage_id: ' INC-1 ', service: 'Ödeme', affected_services: 'EFT, FAST',
+      affected_app: 'Mobil uygulama', affected_systems: 'Core', category: 'NETWORK', error_code: 'E1', function_code: 'F2',
+      channel_code: 'C3', problem_types: 'Zaman aşımı', detected_at: '2026-09-12T11:05:00', duration_minutes: 90.7,
+      description_excerpt: 'İlk satır', rca_excerpt: 'Kök neden' })
+    expect(r).toMatchObject({ outageId: 'INC-1', service: 'Ödeme', affectedServices: 'EFT, FAST', affectedApp: 'Mobil uygulama',
+      affectedSystems: 'Core', category: 'NETWORK', errorCode: 'E1', functionCode: 'F2', channelCode: 'C3', problemTypes: 'Zaman aşımı',
+      detectedAt: '2026-09-12T11:05:00', durationMinutes: 90, descriptionExcerpt: 'İlk satır', rcaExcerpt: 'Kök neden' })
+    const empty = candidateRow({ id: 5, outage_related: false, outage_id: 'INC-2', service: '  ', duration_minutes: -3, error_code: 7 })
+    expect(empty).toMatchObject({ outageId: null, service: null, durationMinutes: null, errorCode: null, category: null })
+    expect(candidateRow({ id: 6, outage_id: 'X' }).outageId).toBeNull()
+    expect(candidateRow({ id: 7, duration_minutes: 'abc' }).durationMinutes).toBeNull()
+    expect(candidateRow({ id: 8, duration_minutes: 0 }).durationMinutes).toBe(0)
+  })
+
+  it('candidateDuration: kayıtlı süre önce, yoksa oluş → çözülme (aşağı yuvarlama), süren olay null (0 değil)', () => {
+    expect(candidateDuration(candidateRow({ id: 1, duration_minutes: 45 }))).toBe(45)
+    expect(candidateDuration(candidateRow({ id: 1, occurred_at: '2026-09-12T11:00:00', resolved_at: '2026-09-12T12:30:59' }))).toBe(90)
+    expect(candidateDuration(candidateRow({ id: 1, occurred_at: '2026-09-12T11:00:00' }))).toBeNull()
+    expect(candidateDuration(null)).toBeNull()
+  })
+
+  it('hasCandidateDetails: ayrıntı alanlarından biri varsa true; kanal / servis tek başına ayrıntı sayılmaz', () => {
+    expect(hasCandidateDetails(candidateRow({ id: 1, channel: 'Mobil', service: 'Ödeme' }))).toBe(false)
+    for (const [k, v] of [['category', 'NETWORK'], ['error_code', 'E'], ['function_code', 'F'], ['channel_code', 'C'],
+      ['problem_types', 'P'], ['detected_at', '2026-09-12T11:00:00'], ['affected_app', 'A'], ['affected_systems', 'S'],
+      ['description_excerpt', 'D'], ['rca_excerpt', 'R']]) {
+      expect(hasCandidateDetails(candidateRow({ id: 1, [k]: v })), k).toBe(true)
+    }
+    expect(hasCandidateDetails(null)).toBe(false)
+  })
+
+  it('candidatesFrom: kanal listesi, kesik bayrağı ve raporun kanal eşleşmesi; eski sunucu → null', () => {
+    const c = candidatesFrom({ success: true, data: { items: [], total: 0,
+      channels: [{ name: ' Mobil ', count: 3 }, { name: '', count: 2 }, { name: 'Web', count: 'x' }, null, { count: 1 }],
+      channels_truncated: true, report_channel_match: 'Mobil' } })
+    expect(c.channels).toEqual([{ name: 'Mobil', count: 3 }, { name: 'Web', count: null }])
+    expect(c.channelsTruncated).toBe(true)
+    expect(c.reportChannelMatch).toBe('Mobil')
+    const old = candidatesFrom({ success: true, data: { items: [], total: 0 } })
+    expect(old.channels).toBeNull()
+    expect(old.channelsTruncated).toBe(false)
+    expect(old.reportChannelMatch).toBeNull()
+  })
+
+  it('depo anahtarı kişisel önekte; kimliksiz kanal hatırlanmaz', () => {
+    expect(CHANNEL_STORAGE_PREFIX).toBe('sm.te.incChan.')
+    expect(PERSONAL_PREFIXES).toContain(CHANNEL_STORAGE_PREFIX)
+    expect(channelStorageKey(12)).toBe('sm.te.incChan.12')
+    expect(channelStorageKey('12')).toBe('sm.te.incChan.12')
+    expect(channelStorageKey(null)).toBeNull()
+    expect(channelStorageKey(0)).toBeNull()
+  })
+
+  it('kanal seçimi saklama: null = seçilmedi, "" = tüm kanallar; bozuk / uzun değer seçilmemiş sayılır; hata yutulur', () => {
+    expect(CHANNEL_MAX).toBe(200)
+    expect(loadStoredChannel('k', mem())).toBeNull()
+    expect(loadStoredChannel(null, mem({ k: '"x"' }))).toBeNull()
+    expect(loadStoredChannel('k', mem({ k: '{bad' }))).toBeNull()
+    expect(loadStoredChannel('k', mem({ k: '5' }))).toBeNull()
+    expect(loadStoredChannel('k', mem({ k: JSON.stringify('x'.repeat(201)) }))).toBeNull()
+    const st = mem()
+    storeChannel('k', '', st)
+    expect(loadStoredChannel('k', st)).toBe('')
+    storeChannel('k', '  Mobil  ', st)
+    expect(loadStoredChannel('k', st)).toBe('Mobil')
+    storeChannel(null, 'x', st)
+    const broken = { getItem: () => { throw new Error('denied') }, setItem: () => { throw new Error('quota') } }
+    expect(() => storeChannel('k', 'x', broken)).not.toThrow()
+    expect(loadStoredChannel('k', broken)).toBeNull()
+  })
+
+  it('kanal eşleşmesi Türkçe harf katlamalı ve büyük/küçük duyarsız (sunucunun kuralı)', () => {
+    const channels = [{ name: 'İnternet Şubesi', count: 4 }, { name: 'Mobil', count: 1 }]
+    expect(channelKey('  İNTERNET şubesi ')).toBe(channelKey('internet Şubesi'))
+    expect(matchChannel(channels, 'internet şubesi')).toEqual(channels[0])
+    expect(matchChannel(channels, 'Web')).toBeNull()
+    expect(matchChannel(null, 'Mobil')).toBeNull()
+    expect(matchChannel(channels, '')).toBeNull()
+  })
+
+  it('channelOptions: seçili kanal listede yoksa sona eklenir; varsa liste aynen', () => {
+    const channels = [{ name: 'Mobil', count: 1 }]
+    expect(channelOptions(channels, 'mobil')).toBe(channels)
+    expect(channelOptions(channels, '')).toBe(channels)
+    expect(channelOptions(channels, 'Web')).toEqual([...channels, { name: 'Web', count: 0 }])
+    expect(channelOptions(null, 'Web')).toEqual([{ name: 'Web', count: 0 }])
+  })
+
+  it('initialChannelChoice: hatırlanan seçim ("" dahil) > raporun kanal adı > tümü', () => {
+    expect(initialChannelChoice('Web', 'Mobil')).toEqual({ channel: 'Web', source: 'stored' })
+    expect(initialChannelChoice('', 'Mobil')).toEqual({ channel: '', source: 'stored' })
+    expect(initialChannelChoice(null, ' Mobil ')).toEqual({ channel: 'Mobil', source: 'auto' })
+    expect(initialChannelChoice(null, '   ')).toEqual({ channel: '', source: 'none' })
+    expect(initialChannelChoice(null, 'x'.repeat(250)).channel).toHaveLength(200)
+  })
+
+  it('resolveChannel: doğruluk tablosu', () => {
+    const ch = [{ name: 'Mobil', count: 2 }]
+    // eski sunucu: süzgeç yok, seçim tümüne döner, not yok
+    expect(resolveChannel({ channel: 'Mobil', source: 'auto', channels: null })).toEqual({ channel: '', note: false, changed: true })
+    expect(resolveChannel({ channel: '', source: 'none', channels: null })).toEqual({ channel: '', note: false, changed: false })
+    // tüm kanallar seçili: değişmez
+    expect(resolveChannel({ channel: '', source: 'stored', channels: ch })).toEqual({ channel: '', note: false, changed: false })
+    // kanalda olay var: kalır
+    expect(resolveChannel({ channel: 'mobil', source: 'auto', channels: ch })).toEqual({ channel: 'mobil', note: false, changed: false })
+    // ön seçimin olayı yok: tümüne düşer + not
+    expect(resolveChannel({ channel: 'Web', source: 'auto', channels: ch })).toEqual({ channel: '', note: true, changed: true })
+    // hatırlanan seçimin olayı yok, raporun kanalı farklı ve eşleşiyor: rapor kanalına geçer (not yok)
+    expect(resolveChannel({ channel: 'Web', source: 'stored', channels: ch, reportMatch: 'Mobil' }))
+      .toEqual({ channel: 'Mobil', note: false, changed: true })
+    // hatırlanan seçim = raporun kanalı ama olayı yok: tümüne + not
+    expect(resolveChannel({ channel: 'Web', source: 'stored', channels: ch, reportMatch: 'web' }))
+      .toEqual({ channel: '', note: true, changed: true })
+    // kesik liste: aramasız toplam > 0 ya da bilinmiyor → kalır; arama yazılmış → kalır; toplam 0 → düşer
+    expect(resolveChannel({ channel: 'Web', source: 'auto', channels: ch, channelsTruncated: true, total: 3 }).changed).toBe(false)
+    expect(resolveChannel({ channel: 'Web', source: 'auto', channels: ch, channelsTruncated: true, total: undefined }).changed).toBe(false)
+    expect(resolveChannel({ channel: 'Web', source: 'auto', channels: ch, channelsTruncated: true, total: 0, query: 'x' }).changed).toBe(false)
+    expect(resolveChannel({ channel: 'Web', source: 'auto', channels: ch, channelsTruncated: true, total: 0 }))
+      .toEqual({ channel: '', note: true, changed: true })
+  })
+
+  it('istemcinin kanal sınırı sunucuyla aynı', () => {
+    const src = readJavaMain('service/techerror/TechErrorIncidentImportService.java')
+    const m = src.match(/MAX_CHANNEL_PARAM\s*=\s*(\d+)/)
+    expect(m && Number(m[1])).toBe(CHANNEL_MAX)
+  })
+
+  it('yeni ekran metinlerinin TR + EN karşılığı var', () => {
+    const keys = ['te.inc.channel', 'te.inc.channelAll', 'te.inc.channelOpt', 'te.inc.channelOpt.one', 'te.inc.channelHint',
+      'te.inc.channelShowAll', 'te.inc.channelNoMatch', 'te.inc.channelTruncated', 'te.inc.emptyChannel', 'te.inc.details',
+      'te.inc.detailsFor', 'te.inc.fact.channel', 'te.inc.fact.service', 'te.inc.fact.affectedServices', 'te.inc.fact.duration',
+      'te.inc.fact.outageYesId', 'te.inc.d.category', 'te.inc.d.ecode', 'te.inc.d.fcode', 'te.inc.d.ccode', 'te.inc.d.problemTypes',
+      'te.inc.d.detected', 'te.inc.d.affectedApp', 'te.inc.d.affectedSystems', 'te.inc.d.description', 'te.inc.d.rca']
+    for (const k of keys) {
+      expect(TR[k], k).toBeTruthy()
+      expect(EN[k], k).toBeTruthy()
+    }
   })
 })

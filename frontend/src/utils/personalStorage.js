@@ -26,7 +26,7 @@
  * (oturum-kesintisi yedeği tam da bunun için) korunur ({@link claimPersonalStorage}). Kardeş desen: `inbox-seen:<kullanıcı>`.
  */
 export const OWNER_KEY = 'sm.storage.owner'
-export const PERSONAL_PREFIXES = ['sm.palette.recent', 'sm.dexp.recent', 'wr.draft.', 'sm.te.draft.', 'sm.te.tpl.', 'sm.te.open.', 'sm.te.seqfill', 'sm.te.incParts', 'sm.te.preview', 'sm.activity.', 'sm.sql.tabs', 'sm.noc.noAsk', 'sm.gaps.state', 'sm.gaps.session', 'sm.ih.draft.', 'sm.or.', 'sm.notify.', 'sm.views.migrated', 'sm.stats.open.', 'sm.mydash.active', 'sm.mydash.tvBoards']
+export const PERSONAL_PREFIXES = ['sm.palette.recent', 'sm.dexp.recent', 'wr.draft.', 'sm.te.draft.', 'sm.te.tpl.', 'sm.te.open.', 'sm.te.seqfill', 'sm.te.incParts', 'sm.te.incChan.', 'sm.te.preview', 'sm.activity.', 'sm.sql.tabs', 'sm.noc.noAsk', 'sm.gaps.state', 'sm.gaps.session', 'sm.ih.draft.', 'sm.or.', 'sm.notify.', 'sm.views.migrated', 'sm.stats.open.', 'sm.mydash.active', 'sm.mydash.tvBoards']
 
 function store() {
   try { return globalThis.localStorage || null } catch { return null }

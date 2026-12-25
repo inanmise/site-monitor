@@ -2627,7 +2627,8 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
         <IncidentImportDialog open reportId={reportId} sections={issueSectionsForImport} initialSectionId={importFor}
           counts={issueCountsBySection(draft)} importedIds={linkIndex.incidentIds}
           period={report ? { year: report.year, month: report.month } : null}
-          onClose={() => setImportFor(null)} onImport={runImport} onReportStale={reloadAfterImportRace} />
+          onClose={() => setImportFor(null)} onImport={runImport} onReportStale={reloadAfterImportRace}
+          channelId={channel?.id ?? null} channelName={channel?.name || ''} />
       )}
       {/* Gönderim penceresi (R18 / C13): eski onay sorusunun metni + bu gönderime ek Bilgi (CC); yalnız gönderebilen açar */}
       <SendDialog open={sendDialog != null} busy={busy === 'send'} serverError={sendDialog?.error || null}

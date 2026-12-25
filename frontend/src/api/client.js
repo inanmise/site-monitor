@@ -1696,10 +1696,12 @@ export const api = {
      * kilitlemesin); `page` 0 tabanlı. Eski pod bu yollara 405 ya da kodsuz / genel (`NOT_FOUND`) 404 döner — çağıran "bu
      * sürümde yok" der; KODLU 404 (`INCIDENT_NOT_FOUND`, `INCIDENT_LINK_NOT_FOUND`) eski pod değildir (incidentImportModel).
      */
-    incidentCandidates: (reportId, { q = '', page = 0, size = 10, overlap = false } = {}, { signal } = {}) => {
+    // `channel` (2026-12-25): olay kanalı süzgeci (bütün CSV öğesi, Türkçe harf katlamalı); boş = tümü. Eski pod yok sayar.
+    incidentCandidates: (reportId, { q = '', page = 0, size = 10, overlap = false, channel = '' } = {}, { signal } = {}) => {
       const qs = new URLSearchParams({ page: String(page), size: String(size) })
       if (q) qs.set('q', q)
       if (overlap) qs.set('overlap', 'true')
+      if (channel) qs.set('channel', channel)
       return request(`/tech-error-reports/reports/${encodeURIComponent(reportId)}/incident-candidates?${qs.toString()}`,
         { withStatus: true, timeoutMs: 30_000, ...(signal ? { signal } : {}) })
     },
