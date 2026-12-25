@@ -678,26 +678,27 @@ class TechErrorReportPdfWriterTest {
         var m = com.sitemonitor.service.mail.TechErrorReportMail.build(in, "https://sm.example", "mobil.pdf");
         assertThat(m.html()).contains("Yönetici Özeti").contains("<strong>%0,42</strong>");
         assertThat(m.text()).contains("teknik hata oranı %0,42 olarak").doesNotContain("**");
-        assertThat(m.html().indexOf("Yönetici Özeti")).isLessThan(m.html().indexOf("ekip girmiştir"));
+        // 2026-12-25: kapanış notu yok ("adetleri ekip girmiştir …" satırı kaldırıldı)
+        assertThat(m.html()).doesNotContain("ekip girmiştir");
     }
 
     @Test
-    @DisplayName("2026-10-16: oranlar hesaplanıyorsa PDF ve e-posta notu bunu söyler; e-posta kutucuklarında girilen adetler + otomatik oranlar")
-    void computedRatesNoteAndMailStats() throws IOException {
+    @DisplayName("2026-12-25: PDF ve e-postada kapanış notu yok (oran hesaplansa da hesaplanmasa da); e-posta kutucuklarında girilen adetler + otomatik oranlar")
+    void noClosingNoteAndMailStats() throws IOException {
         Template ct = TechErrorTemplate.defaults("tr");
         TechErrorValues.Values cv = com.sitemonitor.service.techerror.TechErrorCalc.apply(ct, TechErrorValues.normalize(
                 Map.of("fields", Map.of("total-tx", 1000, "error-count", 5, "quota-count", 1)), ct), null);
         TechErrorPdfInput in = new TechErrorPdfInput(ct, cv, "Mobil", "Takım", 2026, 9, null, null, Map.of());
-        assertThat(text(TechErrorReportPdfWriter.render(in)).replaceAll("[\\s\\u00a0]+", " "))
-                .contains("oranlar bu adetlerden Site Monitor tarafından hesaplanmıştır").doesNotContain("sistem hesaplamaz");
+        assertNoClosingNote(text(TechErrorReportPdfWriter.render(in)));
         var m = com.sitemonitor.service.mail.TechErrorReportMail.build(in, null, "mobil.pdf");
         // S5 (2026-10-17): kutucuklar özetin başında, gösterge bölümleri PDF'teki gibi gövdede (oranlar bölümü dahil). 2026-10-18:
         // özette yazılan değer (kota oranı cümlede, adetler kutucukta) gösterge bölümünde tekrar basılmaz; yazılmayanlar basılır
-        assertThat(m.html()).contains("Adetleri ekip girmiştir; oranları Site Monitor bu adetlerden hesaplamıştır.")
+        assertThat(m.html())
                 .contains("data-slot=\"te-tiles\"").contains("Toplam işlem adedi").contains("Teknik hata oranı").contains("Kota hatası adedi")
                 .contains("teknik hataların <strong>%20</strong> kadarını").doesNotContain("Kota hatalarının teknik hatalara oranı")
-                .contains("data-slot=\"te-values\"").contains("Map yapılmamış hataların teknik hatalara oranı")
-                .doesNotContain("bu rakamları hesaplamaz");
+                .contains("data-slot=\"te-values\"").contains("Map yapılmamış hataların teknik hatalara oranı");
+        assertNoClosingNote(m.html());
+        assertNoClosingNote(m.text());
         // Kutucuksuz özet (takım listeyi boşalttı): şerit yok; cümlede yazılan değerler yine tekrar edilmez, kutucuktan gelen
         // (cümlesi olmayan) değer artık gösterge bölümünde
         Template noTiles = new Template(ct.lang(), ct.title(), ct.sections().stream()
@@ -706,19 +707,30 @@ class TechErrorReportPdfWriterTest {
                 null, null, Map.of()), null, "mobil.pdf");
         assertThat(nt.html()).doesNotContain("te-tiles").doesNotContain("Kota hatalarının teknik hatalara oranı").doesNotContain("Toplam işlem adedi")
                 .contains("toplam işlem adedi <strong>1.000</strong>").contains("Kritik fonksiyonların SLA oranı");
-        // Şablonda oran formülü var ama bu ay hiçbiri hesaplanamadı (adet girilmemiş; oran elle) → eski not (inceleme 2026-10-16)
+        // Şablonda oran formülü var ama bu ay hiçbiri hesaplanamadı (adet girilmemiş; oran elle): eski "sistem hesaplamaz" notu da yok
         TechErrorPdfInput none = input("tr", Map.of());
-        assertThat(text(TechErrorReportPdfWriter.render(none))).contains("sistem hesaplamaz");
-        assertThat(com.sitemonitor.service.mail.TechErrorReportMail.build(none, null, "m.pdf").html())
-                .contains("Site Monitor bu rakamları hesaplamaz.");
-        // Hesaplanan alanı olmayan (eski) şablon: eski not
+        assertNoClosingNote(text(TechErrorReportPdfWriter.render(none)));
+        assertNoClosingNote(com.sitemonitor.service.mail.TechErrorReportMail.build(none, null, "m.pdf").html());
+        // Hesaplanan alanı olmayan (eski) şablon: not yok
         Template d = TechErrorTemplate.defaults("tr");
         Template old = new Template(d.lang(), d.title(), d.sections().stream().filter(s -> !"rates".equals(s.id())).toList());
         TechErrorPdfInput oldIn = new TechErrorPdfInput(old, TechErrorValues.normalize(Map.of(), old), "Mobil", "Takım", 2026, 9,
                 null, null, Map.of());
-        assertThat(text(TechErrorReportPdfWriter.render(oldIn))).contains("sistem hesaplamaz");
-        assertThat(com.sitemonitor.service.mail.TechErrorReportMail.build(oldIn, null, "m.pdf").html())
-                .contains("Değerleri ekip girmiştir; Site Monitor bu rakamları hesaplamaz.");
+        assertNoClosingNote(text(TechErrorReportPdfWriter.render(oldIn)));
+        assertNoClosingNote(com.sitemonitor.service.mail.TechErrorReportMail.build(oldIn, null, "m.pdf").html());
+        // İngilizce şablon da aynı
+        TechErrorPdfInput en = input("en", Map.of());
+        assertNoClosingNote(text(TechErrorReportPdfWriter.render(en)));
+        assertNoClosingNote(com.sitemonitor.service.mail.TechErrorReportMail.build(en, null, "m.pdf").html());
+    }
+
+    /** 2026-12-25: kaldırılan kapanış notunun hiçbir biçimi (TR / EN, hesaplanan / hesaplanmayan) çıktıda yok. */
+    static void assertNoClosingNote(String out) {
+        String flat = out.replaceAll("[\\s\\u00a0]+", " ");
+        assertThat(flat).doesNotContain("ekip girmiştir").doesNotContain("Site Monitor tarafından hesaplanmıştır")
+                .doesNotContain("bu adetlerden hesaplamıştır").doesNotContain("sistem hesaplamaz")
+                .doesNotContain("bu rakamları hesaplamaz").doesNotContain("entered by the team")
+                .doesNotContain("calculated by Site Monitor").doesNotContain("does not calculate");
     }
 
     @Test
@@ -1832,8 +1844,8 @@ class TechErrorReportPdfWriterTest {
             // Oranların etiketleri hiçbir yerde (özet cümleleri kendi sözcükleriyle yazar)
             assertThat(s).doesNotContain(en ? "Share of unmapped errors in technical errors" : "Map yapılmamış hataların teknik hatalara oranı")
                     .doesNotContain(en ? "Change compared with the previous month" : "Önceki aya göre değişim oranı");
-            // Yöntem notu aynen
-            assertThat(s).contains(en ? "the rates were calculated by Site Monitor from those counts" : "oranlar bu adetlerden Site Monitor tarafından hesaplanmıştır");
+            // Kapanış (yöntem) notu yok (2026-12-25)
+            assertNoClosingNote(s);
         }
     }
 

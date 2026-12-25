@@ -91,7 +91,6 @@ class TechErrorReportMailTest {
         int rates = html.indexOf("Mobil Kanalı — Eylül 2026 Oranları (otomatik)");
         int issues = html.indexOf("Anormal Artış Gösteren Hatalar");
         int charts = html.indexOf("12 Aylık Özetler - Yıllık Göstergeler");
-        int note = html.indexOf("Adetleri ekip girmiştir");
         assertThat(band).isLessThan(summary);
         assertThat(summary).isLessThan(tiles);
         assertThat(data).as("Verileri: her değeri özette — bölüm basılmaz").isEqualTo(-1);
@@ -100,10 +99,13 @@ class TechErrorReportMailTest {
         assertThat(tiles).isLessThan(moved);
         assertThat(moved).as("not özetin sonunda, anomalilerden önce").isLessThan(issues);
         assertThat(issues).isLessThan(charts);
-        assertThat(charts).isLessThan(note);
+        // 2026-12-25 (kullanıcı isteği): kapanış notu yok — "adetleri ekip girmiştir; oranları Site Monitor hesaplamıştır"
+        // satırı kaldırıldı; posta raporun son bölümüyle biter
+        assertThat(html).doesNotContain("ekip girmiştir").doesNotContain("bu adetlerden hesaplamıştır")
+                .doesNotContain("bu rakamları hesaplamaz");
         // 2026-11-19 (kullanıcı isteği): posta ÇERÇEVESİZ — tepede logo + "Teknik hata raporu" etiketi taşıyan başlık satırı
         // yok (kartın ilk içeriği lacivert band), altta düğme / "Neden bu e-postayı aldınız?" / meta satırı yok: raporun
-        // kapanış notu gövdenin SON bloğudur, ardından yalnız kapanış etiketleri gelir
+        // son bölümü gövdenin SON bloğudur, ardından yalnız kapanış etiketleri gelir
         assertThat(html).doesNotContain("cid:" + BrandMailAssets.CID).doesNotContain("width=\"32\" height=\"32\"")
                 .doesNotContain("Neden bu e-postayı aldınız?").doesNotContain("takımının adresi olduğu")
                 .doesNotContain("Teknik hata raporlarını aç").doesNotContain("tab=channelreports")
@@ -112,12 +114,9 @@ class TechErrorReportMailTest {
         int cardOpen = html.indexOf("class=\"card\"");
         assertThat(html.substring(cardOpen, band)).as("kart ile band arasında başlık satırı yok")
                 .doesNotContain("<img").doesNotContain("border-bottom:1px solid");
-        String afterNote = html.substring(html.indexOf("</p>", note));
-        assertThat(MSO.matcher(afterNote).replaceAll("").replaceAll("<[^>]+>", "").strip())
-                .as("kapanış notundan sonra görünür metin yok").isEmpty();
         assertThat(b.mail().text()).doesNotContain("Neden bu e-postayı aldınız?").doesNotContain("\n--\n")
                 .doesNotContain("Teknik hata raporlarını aç").doesNotContain("sm.example");
-        assertThat(b.mail().text().strip()).endsWith("Adetleri ekip girmiştir; oranları Site Monitor bu adetlerden hesaplamıştır.");
+        assertThat(b.mail().text()).doesNotContain("ekip girmiştir").doesNotContain("Site Monitor bu adetlerden");
         // Map / kota açıklaması "Verileri" bölümünün alanı (7. sürüm): ayrı bölüm başlığı yok, alanın adıyla basılır (Verileri
         // çözülünce özetin sonunda — 2026-10-18)
         assertThat(html).doesNotContain("Map Yapılmamış Hatalar").contains("Map yapılmamış hatalar hakkında açıklama").contains("<strong>kodlar</strong>");
@@ -310,7 +309,7 @@ class TechErrorReportMailTest {
     // ── Çerçevesiz posta: başlık satırı, düğme ve dipnot yok (2026-11-19) ───────────────────────────
 
     @Test
-    @DisplayName("çerçevesiz posta (kullanıcı isteği 2026-11-19): logo + etiket başlığı yok, 'neden aldınız' dipnotu / meta satırı / 'raporları aç' düğmesi yok — onay durumu ne olursa olsun, TR + EN, PDF ekli ya da eksiz; kartın dört köşesi gövde hücresinde; rapor kapanış notuyla biter")
+    @DisplayName("çerçevesiz posta (kullanıcı isteği 2026-11-19): logo + etiket başlığı yok, 'neden aldınız' dipnotu / meta satırı / 'raporları aç' düğmesi yok — onay durumu ne olursa olsun, TR + EN, PDF ekli ya da eksiz; kartın dört köşesi gövde hücresinde; kapanış notu yok (2026-12-25)")
     void bareMailHasNoHeaderFooterOrButton() {
         TechErrorPdfInput.Provenance approved = new TechErrorPdfInput.Provenance("Ayşe Yılmaz", Instant.parse("2026-09-03T11:05:00Z"),
                 null, null, "approved", "Mehmet PO", Instant.parse("2026-09-06T07:00:00Z"));
@@ -334,10 +333,12 @@ class TechErrorReportMailTest {
                             .doesNotContain("border-radius:0 0 " + MailTokens.RADIUS_CARD + "px");
                     assertThat(text).as(lang).doesNotContain("Neden bu e-postayı aldınız?").doesNotContain("\n--\n")
                             .doesNotContain("sm.example").doesNotContain("Mehmet PO");
-                    // rapor kapanış notuyla biter (PDF'in son satırıyla aynı anlam)
-                    assertThat(text.strip()).as(lang).endsWith(lang.equals("en")
-                            ? "Counts were entered by the team; Site Monitor calculated the rates from those counts."
-                            : "Adetleri ekip girmiştir; oranları Site Monitor bu adetlerden hesaplamıştır.");
+                    // kapanış notu yok (2026-12-25, kullanıcı isteği): TR / EN, hesaplanan ya da hesaplanmayan biçimi
+                    for (String out : List.of(html, text)) {
+                        assertThat(out).as(lang).doesNotContain("ekip girmiştir").doesNotContain("bu rakamları hesaplamaz")
+                                .doesNotContain("entered by the team").doesNotContain("calculated the rates")
+                                .doesNotContain("does not calculate");
+                    }
                 }
             }
         }

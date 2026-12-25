@@ -130,23 +130,6 @@ public final class TechErrorCalc {
     }
 
     /**
-     * Bu raporda en az bir oran GERÇEKTEN hesaplandı mı (PDF / e-posta notu "oranları Site Monitor hesapladı" der): muaf
-     * olmayan, formülü kullanılabilen ve sonucu çıkan bir oran alanı. Geçen ayı isteyen değişim / artış bakılmaz — elle
-     * girilmiş olabilir (ilk rapor). {@code fields} raporun değerleri.
-     */
-    public static boolean anyRatioComputed(Template t, Map<String, Object> fields) {
-        if (t == null || fields == null) return false;
-        Map<String, Field> byId = new HashMap<>();
-        for (Field f : t.allFields()) byId.put(f.id(), f);
-        for (Field f : t.allFields()) {
-            if (f.calc() == null || !"ratio".equals(f.calc().kind()) || TechErrorTemplate.exempt(f, fields)) continue;
-            Result r = result(f, byId, fields, null);
-            if (r != null && r.status() == Status.OK) return true;
-        }
-        return false;
-    }
-
-    /**
      * Şablondaki tüm hesaplanan alanları uygular: OK → hesaplanan değer (virgülden sonra 2 hane), boş sonuç → değer kaldırılır, formül kullanılamıyorsa (MANUAL / BAD_REF) girilen değer kalır. Muaf
      * hesaplanan alan hesaplanmaz (değeri zaten saklanmaz). Sorgu yapmaz; geçen ay {@code previous} ile gelir.
      */

@@ -3,7 +3,6 @@ package com.sitemonitor.service.mail;
 import com.sitemonitor.service.EmailNotificationService.InlineImage;
 import com.sitemonitor.service.mail.MailKit.Cell;
 import com.sitemonitor.service.mail.MailKit.Col;
-import com.sitemonitor.service.techerror.TechErrorCalc;
 import com.sitemonitor.service.techerror.TechErrorFormat;
 import com.sitemonitor.service.techerror.TechErrorPdfInput;
 import com.sitemonitor.service.techerror.TechErrorIssueText;
@@ -34,7 +33,7 @@ import java.util.Map;
  * özeti (renkli kutucuklar iyi yeşil / kötü kırmızı / nötr mavi + cümleler + gömülü bölümlerin açıklamaları), gösterge
  * bölümleri (değer kutucukları, uzun açıklamalar), anomali konuları (dikkat turuncusu sayaçlı kartlar), metin bölümleri,
  * tablolar, görseller (≤ {@link TechErrorMailImages#MAX_WIDTH} px CID gömülü, bütçeyi aşan ya da okunamayan görsel "PDF
- * ekinde" kutusu; tam çözünürlük PDF ekinde), trend bölümleri için PDF notu; kapanış notu. Düz metin eşi her blokla
+ * ekinde" kutusu; tam çözünürlük PDF ekinde), trend bölümleri için PDF notu; kapanış notu yok (2026-12-25). Düz metin eşi her blokla
  * birlikte üretilir (MailDoc). Değeri yönetici özetinde gösterilen alan gösterge bölümünde tekrar basılmaz — PDF ile aynı
  * kural ({@link TechErrorSummary#shownValues}, 2026-10-18); bütün değerleri özette olan bölüm hiç basılmaz, dolu notları
  * özetin sonunda ({@link TechErrorSummary#plan}). Tablo tabanlı, Outlook hayalet tabloları, renkli sol şerit yok, dış görsel URL'si yok
@@ -90,8 +89,8 @@ public final class TechErrorReportMail {
      * <p>Posta ÇERÇEVESİZDİR (2026-11-19, kullanıcı isteği: "tepede Site Monitor logosu ve sağ üst köşede 'Teknik hata
      * raporu' ibaresi olmasın"; "en altında 'bu mail neden geldi', düğme gibi ibareler olmasın — raporun bittiği yer mail de
      * bitsin"): {@link MailDoc#bare()} — logo + etiket taşıyan başlık satırı yok, "Neden bu e-postayı aldınız?" / meta alt
-     * bilgisi yok, "Teknik hata raporlarını aç" düğmesi yok. Kart lacivert kapak bandıyla başlar, raporun kendi kapanış
-     * notuyla (PDF'in son satırıyla aynı anlam) biter. Teslim yolu (takım / yönetici / onay isteği) gövdeyi DEĞİŞTİRMEZ —
+     * bilgisi yok, "Teknik hata raporlarını aç" düğmesi yok. Kart lacivert kapak bandıyla başlar, raporun son bölümüyle
+     * biter (kapanış notu yok, 2026-12-25). Teslim yolu (takım / yönetici / onay isteği) gövdeyi DEĞİŞTİRMEZ —
      * onay isteğinin tek farkı baştaki onay kartıdır ({@code intro}). {@code appUrl} artık gövdede kullanılmaz (düğme
      * kalktı); imza, çağıranlar için korunur.
      */
@@ -137,14 +136,8 @@ public final class TechErrorReportMail {
                 default -> { }
             }
         }
-        if (TechErrorCalc.anyRatioComputed(in.template(), in.values().fields())) {
-            d.note(en ? "Counts were entered by the team; Site Monitor calculated the rates from those counts."
-                    : "Adetleri ekip girmiştir; oranları Site Monitor bu adetlerden hesaplamıştır.");
-        } else {
-            d.note(en ? "Figures were entered by the team; Site Monitor does not calculate them."
-                    : "Değerleri ekip girmiştir; Site Monitor bu rakamları hesaplamaz.");
-        }
-        // Kapanış notu raporun SON satırıdır: ardından düğme, "neden aldınız" ya da meta satırı gelmez (2026-11-19)
+        // Rapor son bölümüyle biter: kapanış notu yok (2026-12-25, kullanıcı isteği — "adetleri ekip girmiştir" satırı
+        // kaldırıldı); ardından düğme, "neden aldınız" ya da meta satırı da gelmez (2026-11-19)
         List<InlineImage> inline = new ArrayList<>();
         for (TechErrorMailImages.Prepared p : imgs.embedded().values()) inline.add(p.inline());
         MailDoc.Mail mail = d.build();
