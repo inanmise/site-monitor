@@ -65,6 +65,32 @@ public interface LoginIssueReportRepository extends JpaRepository<LoginIssueRepo
             """)
     List<Object[]> countMineByStatus(@Param("username") String usernameLower);
 
+    /**
+     * "Bu girişi ben yapmadım" (2026-12-25, inceleme IA): kullanıcının AYNI denetim satırı için daha önce açtığı bildirim
+     * ({@code linkedReference = 'audit#<id>'}) — yalnız kimlik + zaman (referans kodu için), en yenisi önce. Uç aynı
+     * satırın tekrar bildirilmesinde yeni kayıt / posta üretmez, bu satırın referansını döner.
+     */
+    @Query("""
+            SELECT r.id, r.reportedAt FROM LoginIssueReport r
+             WHERE LOWER(r.username) = :username
+               AND r.source = 'USER_REPORT'
+               AND r.linkedReference = :ref
+             ORDER BY r.id DESC
+            """)
+    List<Object[]> findLoginDisputeRefs(@Param("username") String usernameLower,
+                                        @Param("ref") String ref,
+                                        Pageable pageable);
+
+    /** Kullanıcının {@code since}'ten bu yana açtığı "bu girişi ben yapmadım" bildirimlerinin sayısı (saatlik sınır). */
+    @Query("""
+            SELECT COUNT(r) FROM LoginIssueReport r
+             WHERE LOWER(r.username) = :username
+               AND r.source = 'USER_REPORT'
+               AND r.linkedReference LIKE 'audit#%'
+               AND r.reportedAt >= :since
+            """)
+    long countLoginDisputesSince(@Param("username") String usernameLower, @Param("since") String since);
+
     /** Durum kırılımı (opsiyonel tarih aralığı) — sayaç kartları için. */
     @Query("""
             SELECT r.status, COUNT(r) FROM LoginIssueReport r
