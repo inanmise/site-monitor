@@ -843,7 +843,8 @@ class TechErrorReportPdfWriterTest {
         assertThat(toneOf(html, "Kritik fonksiyonların SLA oranı")).isEqualTo("bad");
         assertThat(toneOf(html, "Toplam işlem adedi")).isEqualTo("neutral");
         assertThat(toneOf(html, "Map yapılmamış hata adedi")).isEqualTo("unknown");
-        assertThat(html).contains("▲ +200 (+%25)").contains("▼ −0,1 puan").contains("▲ +0,1 puan · hedef %99,95");
+        assertThat(html).contains("▲ +200 (+%25)").contains("▼ −0,1 puan").contains("▲ +0,1 puan").contains("\">hedef %99,95")
+                .contains("data-slot=\"te-tile-delta\"").contains("data-slot=\"te-tile-target\"").contains("tutturulamadı");
         assertThat(m.text()).contains("Toplam işlem adedi: 1.000 (▲ +200 (+%25))")
                 .contains("Kritik fonksiyonların SLA oranı: %99,9 (▲ +0,1 puan · hedef %99,95)")
                 .contains("Map yapılmamış hata adedi: —");

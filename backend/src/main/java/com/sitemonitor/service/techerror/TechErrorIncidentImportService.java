@@ -95,16 +95,40 @@ public class TechErrorIncidentImportService {
 
     // ── Adaylar ──────────────────────────────────────────────────────────────────────────────────────
 
-    /**
-     * Raporun takımının olay kayıtları: ayında başlamış olanlar; {@code overlap} ile ayrıca DAHA ÖNCE başlamış ve ay içinde /
-     * sonra çözülmüş ya da hâlâ açık olanlar. Başlıkta Türkçe harf duyarsız arama; en yeni önce; okunamayan olay listelenmez.
-     */
+    /** Kanal süzgeci / kanal yüzü sınırları (2026-12-25). */
+    static final int MAX_CHANNEL_PARAM = 200;
+    static final int MAX_CHANNEL_FACETS = 100;
+    /** Satır başına okunan kanal öğesi (CSV) üst sınırı — sütun 500 karakter, bozuk veride döngüyü sınırlar. */
+    static final int MAX_CHANNEL_TOKENS = 50;
+    /** Ayrıntıdaki açıklama / kök neden özetinin üst sınırı (düz metin, karakter). */
+    static final int EXCERPT_CHARS = 300;
+
+    /** Geriye uyumlu imza (kanal süzgeci yok). */
     public Map<String, Object> candidates(TechErrorReport r, String q, Integer page, Integer size, boolean overlap,
                                           BiPredicate<Long, Long> canRead) {
+        return candidates(r, q, page, size, overlap, null, canRead);
+    }
+
+    /**
+     * Raporun takımının olay kayıtları: ayında başlamış olanlar; {@code overlap} ile ayrıca DAHA ÖNCE başlamış ve ay içinde /
+     * sonra çözülmüş ya da hâlâ açık olanlar. Arama Türkçe harf duyarsız: başlık, kanal, servis ve hata / fonksiyon / kanal
+     * kodu. {@code channel}: olay kanalı CSV öğesiyle TAM eşleşme (Türkçe harf duyarsız; boş = süzgeç yok). En yeni önce;
+     * okunamayan olay listelenmez. Yanıtta {@code channels} (okunabilen aday kapsamının kanal öğeleri, adetle — arama ve kanal
+     * süzgecinden bağımsız) ve {@code report_channel_match} (rapor kanalının adıyla eşleşen öğe ya da null). Sabit sorgu sayısı:
+     * aday taraması + gösterilen sayfanın ayrıntısı + bağlar.
+     */
+    public Map<String, Object> candidates(TechErrorReport r, String q, Integer page, Integer size, boolean overlap,
+                                          String channel, BiPredicate<Long, Long> canRead) {
         String query = q == null ? "" : q.strip();
         if (query.length() > MAX_QUERY) {
             throw new FieldValidationException("q", Msg.t("Arama en çok 200 karakter olabilir. Kısaltıp yeniden deneyin.",
                     "The search can be at most 200 characters. Shorten it and try again."));
+        }
+        String channelFilter = channel == null ? "" : channel.strip();
+        if (channelFilter.length() > MAX_CHANNEL_PARAM) {
+            throw new FieldValidationException("channel", Msg.t(
+                    "Kanal süzgeci en çok 200 karakter olabilir. Listeden bir kanal seçin ya da süzgeci kaldırın.",
+                    "The channel filter can be at most 200 characters. Pick a channel from the list or clear the filter."));
         }
         int sz = size == null ? DEFAULT_PAGE_SIZE : Math.max(1, Math.min(MAX_PAGE_SIZE, size));
         int pg = page == null ? 0 : Math.max(0, Math.min(page, 10_000));
@@ -119,19 +143,35 @@ public class TechErrorIncidentImportService {
                 PageRequest.of(0, MAX_CANDIDATE_ROWS + 1));
         boolean truncated = rows.size() > MAX_CANDIDATE_ROWS;
         String needle = query.isEmpty() ? null : KeywordFold.fold(query);
+        String channelKey = channelFilter.isEmpty() ? null : KeywordFold.fold(channelFilter);
+        // Kanal yüzü: anahtar (katlanmış) → [görünen ad (ilk görülen = en yeni olayın yazımı), adet]
+        Map<String, Object[]> facet = new LinkedHashMap<>();
         List<IncidentRecordRepository.ImportCandidate> hits = new ArrayList<>();
         for (int k = 0; k < rows.size() && k < MAX_CANDIDATE_ROWS; k++) {
             var c = rows.get(k);
             if (!canRead.test(c.getTeamId(), c.getCreatedByTeamId())) continue;
-            if (needle != null && (c.getTitle() == null || !KeywordFold.fold(c.getTitle()).contains(needle))) continue;
+            Map<String, String> tokens = channelTokens(c.getChannel());
+            for (Map.Entry<String, String> t : tokens.entrySet()) {
+                Object[] f = facet.computeIfAbsent(t.getKey(), key -> new Object[]{t.getValue(), 0});
+                f[1] = (Integer) f[1] + 1;
+            }
+            if (channelKey != null && !tokens.containsKey(channelKey)) continue;
+            if (needle != null && !matchesSearch(c, needle)) continue;
             hits.add(c);
         }
         Set<Long> imported = new HashSet<>();
         for (TechErrorReportIncident l : links.findByReportIdOrderByIdAsc(r.getId())) imported.add(l.getIncidentId());
-        List<Map<String, Object>> items = new ArrayList<>();
         int fromIdx = (int) Math.min((long) pg * sz, hits.size());
-        for (int k = fromIdx; k < Math.min(hits.size(), fromIdx + sz); k++) {
-            var c = hits.get(k);
+        List<IncidentRecordRepository.ImportCandidate> pageRows = hits.subList(fromIdx, Math.min(hits.size(), fromIdx + sz));
+        Map<Long, IncidentRecordRepository.ImportCandidateDetail> details = new HashMap<>();
+        if (!pageRows.isEmpty()) {
+            List<Long> ids = new ArrayList<>(pageRows.size());
+            for (var c : pageRows) ids.add(c.getId());
+            for (var d : incidents.findImportCandidateDetails(ids)) details.put(d.getId(), d);
+        }
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (var c : pageRows) {
+            var d = details.get(c.getId());
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", c.getId());
             m.put("title", c.getTitle());
@@ -144,8 +184,33 @@ public class TechErrorIncidentImportService {
             m.put("outage_related", c.getOutageRelated());
             m.put("affected_customers", c.getAffectedCustomers());
             m.put("imported", imported.contains(c.getId()));
+            m.put("service", blankToNull(c.getService()));
+            m.put("affected_services", blankToNull(c.getAffectedServices()));
+            m.put("error_code", blankToNull(c.getErrorCode()));
+            m.put("function_code", blankToNull(c.getFunctionCode()));
+            m.put("channel_code", blankToNull(c.getChannelCode()));
+            m.put("outage_id", Boolean.TRUE.equals(c.getOutageRelated()) ? blankToNull(c.getOutageId()) : null);
+            m.put("detected_at", blankToNull(c.getDetectedAt()));
+            m.put("duration_minutes", c.getDurationMinutes());
+            m.put("category", d == null ? null : blankToNull(d.getCategory()));
+            m.put("affected_app", d == null ? null : blankToNull(d.getAffectedApp()));
+            m.put("affected_systems", d == null ? null : blankToNull(d.getAffectedSystems()));
+            m.put("problem_types", d == null ? null : blankToNull(d.getProblemTypes()));
+            m.put("description_excerpt", d == null ? null : excerpt(d.getDescriptionHead()));
+            m.put("rca_excerpt", d == null ? null : excerpt(d.getRcaHead()));
             items.add(m);
         }
+        List<Object[]> facetRows = new ArrayList<>(facet.values());
+        facetRows.sort((a, b) -> {
+            int byCount = Integer.compare((Integer) b[1], (Integer) a[1]);
+            return byCount != 0 ? byCount : KeywordFold.fold((String) a[0]).compareTo(KeywordFold.fold((String) b[0]));
+        });
+        List<Map<String, Object>> channels = new ArrayList<>();
+        for (int k = 0; k < facetRows.size() && k < MAX_CHANNEL_FACETS; k++) {
+            channels.add(Map.of("name", facetRows.get(k)[0], "count", facetRows.get(k)[1]));
+        }
+        String reportChannel = reportChannelName(r);
+        Object[] match = reportChannel == null ? null : facet.get(KeywordFold.fold(reportChannel.strip()));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("items", items);
         out.put("total", hits.size());
@@ -153,7 +218,80 @@ public class TechErrorIncidentImportService {
         out.put("size", sz);
         out.put("period", Map.of("year", ym.getYear(), "month", ym.getMonthValue()));
         out.put("truncated", truncated);
+        out.put("channels", channels);
+        out.put("channels_truncated", facetRows.size() > MAX_CHANNEL_FACETS);
+        out.put("report_channel_match", match == null ? null : match[0]);
+        out.put("channel", channelFilter.isEmpty() ? null : channelFilter);
         return out;
+    }
+
+    /**
+     * Olay kanalının CSV öğeleri: virgülle ayrılır, kırpılır, boşlar atılır; anahtar Türkçe harf duyarsız katlama, değer ilk
+     * görülen yazım. En çok {@value #MAX_CHANNEL_TOKENS} öğe.
+     */
+    static Map<String, String> channelTokens(String csv) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (csv == null || csv.isBlank()) return out;
+        for (String part : csv.split(",")) {                              // sütun ≤ 500 karakter: parça sayısı sınırlı
+            if (out.size() >= MAX_CHANNEL_TOKENS) break;
+            String t = part.strip();
+            if (t.isEmpty()) continue;
+            out.putIfAbsent(KeywordFold.fold(t), t);
+        }
+        return out;
+    }
+
+    /** Arama: başlık, kanal, servis ve hata / fonksiyon / kanal kodunda (Türkçe harf duyarsız) geçer mi. */
+    static boolean matchesSearch(IncidentRecordRepository.ImportCandidate c, String needle) {
+        for (String v : new String[]{c.getTitle(), c.getChannel(), c.getService(), c.getErrorCode(), c.getFunctionCode(),
+                c.getChannelCode()}) {
+            if (v != null && KeywordFold.fold(v).contains(needle)) return true;
+        }
+        return false;
+    }
+
+    /** Rapor kanalının adı (okunamazsa null — kanal ön seçimi yapılmaz, liste yine döner). */
+    private String reportChannelName(TechErrorReport r) {
+        if (r.getChannelId() == null) return null;
+        try {
+            String n = reports.channel(r.getChannelId()).getName();
+            return n == null || n.isBlank() ? null : n;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s;
+    }
+
+    /**
+     * Markdown ön ekinden düz metin özet: {@link com.sitemonitor.service.incident.IncidentExportRows#plainText} (görsel atılır,
+     * kalın işaretleri kalkar), boş satırlar atılır, satırlar korunur; en çok {@value #EXCERPT_CHARS} karakter, sözcük sınırında
+     * "…" ile (vekil çifti bölünmez). Boş → null.
+     */
+    static String excerpt(String markdownHead) {
+        String plain = com.sitemonitor.service.incident.IncidentExportRows.plainText(markdownHead);
+        if (plain == null) return null;
+        StringBuilder b = new StringBuilder();
+        for (String line : plain.split("\n", 200)) {
+            String t = line.strip();
+            if (t.isEmpty()) continue;
+            if (b.length() > 0) b.append('\n');
+            b.append(t);
+            if (b.length() > EXCERPT_CHARS) break;
+        }
+        if (b.length() == 0) return null;
+        if (b.length() <= EXCERPT_CHARS) return b.toString();
+        int cut = EXCERPT_CHARS;
+        int space = -1;
+        for (int k = cut; k > cut - 40 && k > 0; k--) {
+            char ch = b.charAt(k);
+            if (ch == ' ' || ch == '\n') { space = k; break; }
+        }
+        if (space > 0) cut = space;
+        if (cut > 0 && Character.isHighSurrogate(b.charAt(cut - 1))) cut--;
+        return b.substring(0, cut).strip() + "…";
     }
 
     static String utcText(Instant i) {

@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useStickyBottomBar } from '../../hooks/useStickyBottomBar.js'
 import {
-  ArrowDown, ArrowUp, BookmarkPlus, Braces, ChevronDown, CircleAlert, FileSearch, History, Import,
-  LibraryBig, ListPlus, Plus, RefreshCw, RotateCcw, Save, ScrollText, Trash2, TriangleAlert, Undo2,
+  ArrowDown, ArrowUp, BookmarkPlus, Braces, ChevronDown, CircleAlert, Eye, FileSearch, History, Import,
+  LibraryBig, ListPlus, PackagePlus, Plus, RefreshCw, RotateCcw, Save, ScrollText, Trash2, TriangleAlert, Undo2,
 } from 'lucide-react'
 import { api } from '../../api/client'
 import { useUnsavedWork } from '../../utils/unsavedWork.js'
@@ -29,18 +29,23 @@ import {
 } from '@/components/shadcn/dropdown-menu'
 import { cn } from '@/lib/utils'
 import {
-  allFields, allSectionsOpen, allSlots, calcFieldsUsing, calcInput, calcRatioRef, calcRefIssues, canonicalTemplate, COLUMN_TYPES,
+  allFields, allSlots, calcFieldsUsing, calcInput, calcRatioRef, calcRefIssues, canonicalTemplate, COLUMN_TYPES,
   BETTER, calcNumber, pruneRemovedTiles, tileSectionsUsing,
   embeddedSections, errorCountsBySection, FIELD_TYPES, hostOf, imageRows, insertToken, LIMITS, move, newId, newSection,
   pruneRemovedTrendRefs, resolvePlaceholders, resolveTextPlaceholders, sanitizeHosts, sanitizeSkipRefs, stableJson,
   summaryLineIssues, summaryLinePreview, summaryLinesUsing, summaryRefs, templateErrors, templateErrorSection, trendableFields,
   trendRefs, trendSectionsUsing, withoutHost, withoutSkip, DEFAULT_RATIO_OF, ISSUE_LIMITS, ISSUE_OPTION_LABELS, issueLegacy,
-  issueOptions, ratioOfWarning, ratioSectionsUsing,
+  issueOptions, isSectionOpen, ratioOfWarning, ratioSectionsUsing,
 } from './techErrorModel.js'
 import { storageOwner } from '../../utils/personalStorage.js'
 import { downloadBlob } from '../../utils/csvExport.js'
 import TemplateVersionsDialog from './TemplateVersions.jsx'
 import TemplateImportDialog from './TemplateImport.jsx'
+import {
+  DuplicateMenu, ReorderHandle, ReorderItem, ReorderSection, TemplateOpsContext, TemplateOpsLive, useListReorder, useTemplateOps,
+} from './TemplateReorder.jsx'
+import { moveTo } from './templateEditOps.js'
+import LazyTemplateDialog from './templateEditorLazy.jsx'
 import { DefaultBadge, SaveToLibraryDialog, useTeamLibrary } from './TemplateLibrary.jsx'
 import { LIBRARY_NAME_MAX } from './templateLibraryModel.js'
 import { BADGE_WRAP } from '../ui/badgeWrap.js'
@@ -125,8 +130,12 @@ function dropTplBackup(id) {
  */
 export const TplClientErrorContext = createContext(null)
 
+/** Tek açık bölüm (2026-12-25): bütün bölümler tek grup — biri açılınca öteki kapanır (rapor düzenleyiciyle aynı kural). */
+const TPL_SECTION_OPEN_OPTS = Object.freeze({ single: () => 'sections' })
+
 export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
   const t = useT()
+  const { lang: uiLang } = useLanguage()
   const stickyBarRef = useStickyBottomBar()
   const toast = useToast()
   const { showConfirm } = useDialog()
@@ -142,6 +151,11 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
   const versionsBtnRef = useRef(null)
   const [importOpen, setImportOpen] = useState(false)
   const importBtnRef = useRef(null)
+  // Paket D (2026-12-25): form önizlemesi (herkes) ve başka kanaldan tek bölüm (yalnız düzenleyen) — tembel pencereler
+  const [formPreviewOpen, setFormPreviewOpen] = useState(false)
+  const formPreviewBtnRef = useRef(null)
+  const [sectionImportOpen, setSectionImportOpen] = useState(false)
+  const sectionImportBtnRef = useRef(null)
   // Takım şablon kütüphanesi (2026-10-18, D17): taslağı kütüphaneye kaydet + "Varsayılana dön" menüsünde kütüphane kayıtları.
   // Menü ilk açılınca okunur (her açılışta tazelenir)
   const [saveLibOpen, setSaveLibOpen] = useState(false)
@@ -265,8 +279,22 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
   // tarayıcıda hatırlanır (`sm.te.open.t.<kanal>`). Kimlik listesi yalnız bölüm kümesi / sırası değişince yeni dizi
   const sectionIdsKey = JSON.stringify((draft?.sections || []).map((s) => s.id))
   const sectionIds = useMemo(() => JSON.parse(sectionIdsKey), [sectionIdsKey])
-  const openState = useSectionOpenState(sectionOpenKey('t', channelId), sectionIds)
-  const { openMany, setAll } = openState
+  // TEK AÇIK BÖLÜM (2026-12-25, kullanıcı isteği — rapordaki kuralın aynısı): bir bölüm açılınca öteki kapanır.
+  // Birden çok bölüm açılmak istendiğinde (kayıt / PDF / kütüphane reddi, yeni hata) listedeki İLKİ açılır — liste
+  // ekran sırasına dizilir ki ilk hatalı bölüm açılsın
+  const openState = useSectionOpenState(sectionOpenKey('t', channelId), sectionIds, TPL_SECTION_OPEN_OPTS)
+  const { openMany, setAll: setAllSections } = openState
+  const sectionIdsRef = useRef(sectionIds)
+  sectionIdsRef.current = sectionIds
+  const openStateRef = useRef(openState.state)
+  openStateRef.current = openState.state
+  const inSectionOrder = useCallback((list) => {
+    const order = new Map(sectionIdsRef.current.map((id, i) => [id, i]))
+    return [...list].sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity))
+  }, [])
+  const openErrorSections = useCallback((errs, d) => {
+    openMany(inSectionOrder([...errorCountsBySection(errs, (k) => templateErrorSection(k, d)).keys()]))
+  }, [openMany, inSectionOrder])
   // Bölüm başına hatalı alan sayısı (yalnız kayıt denemesinden sonra — shownErrors ile aynı kural). Map yalnız sayılar
   // değişince yenilenir: her tuşta yeni nesne olsa bağlam tüketen her kart yeniden çizilirdi
   const invalidKey = useMemo(() => {
@@ -278,14 +306,17 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
   const sectionNumbers = useMemo(() => new Map(sectionIds.map((id, i) => [id, i + 1])), [sectionIds])
   const openValue = useSectionOpenValue(openState, invalidCounts, null, sectionNumbers)
   // YENİ hata alan bölüm kendiliğinden açılır (önceden hatalı olup kullanıcının kapattığı bölüm, hata sürdükçe kapalı
-  // kalır — başlıkta sayı görünür; kaydet denemesi onu yine açar)
+  // kalır — başlıkta sayı görünür; kaydet denemesi onu yine açar). Tek açık kural: yalnız HİÇBİR bölüm açık değilken
+  // ekran sırasındaki ilk yeni hatalı bölüm açılır; bir bölüm açıkken (kullanıcı orada çalışıyor) elinden alınmaz
   const erroredRef = useRef(new Set())
   useEffect(() => {
     const now = new Set(invalidCounts.keys())
     const fresh = [...now].filter((id) => !erroredRef.current.has(id))
     erroredRef.current = now
-    if (fresh.length) openMany(fresh)
-  }, [invalidCounts, openMany])
+    if (!fresh.length) return
+    if (sectionIdsRef.current.some((id) => isSectionOpen(openStateRef.current, id))) return
+    openMany(inSectionOrder(fresh))
+  }, [invalidCounts, openMany, inSectionOrder])
   // Kullanıcının EKLEDİĞİ bölüm açık gelir; yükleme / vazgeç / kayıt yanıtı / varsayılana dönüş / yedekten ya da
   // sürümden yükleme (hepsi gen'i artırır) ile gelen bölümler kapalı kalır
   const seenSections = useRef({ gen: null, ids: [] })
@@ -296,7 +327,17 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
     const added = sectionIds.filter((id) => !prev.ids.includes(id))
     if (added.length) openMany(added)
   }, [gen, sectionIds, openMany])
-  const allOpen = allSectionsOpen(openState.state, sectionIds)
+  // Açık bölüm (gösterimdeki durum) ve "Tümünü kapat": odak az önce açık olan bölümün başlık düğmesine gider (düğme bu
+  // çizimde kalkar — odak gövdeye düşmesin)
+  const openSectionId = sectionIds.find((id) => isSectionOpen(openState.state, id)) ?? null
+  const closeAllSections = useCallback(() => {
+    const open = sectionIdsRef.current.find((id) => isSectionOpen(openStateRef.current, id))
+    const card = open
+      ? [...(globalThis.document?.querySelectorAll?.('[data-section][data-open]') || [])].find((el) => el.getAttribute('data-section') === open)
+      : null
+    card?.querySelector?.('[data-slot="te-section-toggle"]')?.focus?.()
+    setAllSections(false)
+  }, [setAllSections])
 
   // Her değişiklikten sonra geçersiz kalan "Hayır cevabında sorma" bağları kalkar (soru silindi / türü değişti); silinen
   // alan otomatik trend seçimlerinden de düşer (silme onayında söylenir); silinen özetin kartında gösterilen bölümler
@@ -304,13 +345,18 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
   // Silinen alan özet kutucuklarından da düşer (2026-10-17, 4b; silme onayında söylenir)
   const update = (fn) => setDraft((d) => (d ? sanitizeSkipRefs(sanitizeHosts(pruneRemovedTiles(d, pruneRemovedTrendRefs(d, fn(d))), d)) : d))
   const updateSection = (id, fn) => update((d) => ({ ...d, sections: d.sections.map((s) => (s.id === id ? fn(s) : s)) }))
+  // Sürükle / klavyeyle sıralama + kopyalama (paket D): güncel taslak ve duyuru adları ref'lerden okunur
+  const draftRef = useRef(null)
+  draftRef.current = draft
+  const labelsRef = useRef(null)
+  const ops = useTemplateOps({ draftRef, update, canEdit, locked, openMany, labelsRef })
 
   async function save() {
     if (!draft || saving) return
     if (Object.keys(errors).length) {
       setShowErrors(true)
       // Hatalı alanı olan her bölüm açılır — kullanıcı arada kapatmış olsa da (başlık kartı zaten hep açık)
-      openMany([...errorCountsBySection(errors, (k) => templateErrorSection(k, draft)).keys()])
+      openErrorSections(errors, draft)
       toast.error(t('te.tpl.fixErrors'))
       return
     }
@@ -353,7 +399,7 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
     if (!draft || previewing || saving) return
     if (canEdit && Object.keys(errors).length) {
       setShowErrors(true)
-      openMany([...errorCountsBySection(errors, (k) => templateErrorSection(k, draft)).keys()])
+      openErrorSections(errors, draft)
       toast.error(t('te.tpl.previewFixErrors'))
       return
     }
@@ -496,7 +542,7 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
     if (!draft || saving) return
     if (Object.keys(errors).length) {
       setShowErrors(true)
-      openMany([...errorCountsBySection(errors, (k) => templateErrorSection(k, draft)).keys()])
+      openErrorSections(errors, draft)
       toast.error(t('te.lib.fixErrors'))
       return
     }
@@ -527,6 +573,10 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
   // Uzun metin (cümle önizlemesi) başlık sınırıyla (300) kesilmesin
   const resolveLong = (p) => resolveTextPlaceholders(p, channel?.name, previewPeriod.year, previewPeriod.month, draft.lang)
   const slotCount = allSlots(draft).length
+  labelsRef.current = {
+    section: (x) => String(resolve(x?.title || '') ?? '').trim() || t('te.tpl.untitledSection'),
+    item: (list, it) => String(resolve(it?.label || '') ?? '').trim() || t(list === 'fields' ? 'te.tpl.field' : 'te.tpl.slot'),
+  }
 
   return (
     <div className="flex flex-col gap-4" data-slot="te-template-editor">
@@ -570,7 +620,7 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
           {t('te.ver.currentInfo', base.version ?? '—')}
         </p>
         <div className="flex flex-wrap items-center gap-2">
-          {sectionIds.length > 0 && <ExpandAllButton allOpen={allOpen} onToggle={setAll} />}
+          {openSectionId != null && <ExpandAllButton allOpen onToggle={closeAllSections} />}
           <Button ref={versionsBtnRef} type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" data-slot="te-versions-open"
             onClick={() => setVersionsOpen(true)}>
             <History aria-hidden="true" /> {t('te.ver.open')}
@@ -582,6 +632,11 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
               ? <RefreshCw aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
               : <FileSearch aria-hidden="true" />}
             {previewing ? t('te.tpl.previewPdfBusy') : t('te.tpl.previewPdf')}
+          </Button>
+          {/* Form önizlemesi (paket D): taslak şablon rapor düzenleyicisi gibi çizilir; girişler kaydedilmez, salt okuyan da açar */}
+          <Button ref={formPreviewBtnRef} type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10"
+            data-slot="te-tpl-form-preview" onClick={() => setFormPreviewOpen(true)}>
+            <Eye aria-hidden="true" /> {t('te.tplx.prev.open')}
           </Button>
           {/* Başka kanaldan şablon al (2026-10-17): yalnız düzenleyebilen; kayıt sürerken kapalı */}
           {canEdit && (
@@ -604,6 +659,13 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
       {canEdit && (
         <TemplateImportDialog channelId={channelId} draftLang={draft?.lang || 'tr'} open={importOpen} onClose={() => setImportOpen(false)}
           onLoad={importTemplate} returnFocusRef={importBtnRef} />
+      )}
+      <LazyTemplateDialog kind="formPreview" open={formPreviewOpen} onClose={() => setFormPreviewOpen(false)} draft={draft}
+        channelName={channel?.name} period={previewPeriod} uiLang={uiLang} returnFocusRef={formPreviewBtnRef} />
+      {canEdit && (
+        <LazyTemplateDialog kind="sectionImport" open={sectionImportOpen} onClose={() => setSectionImportOpen(false)} channelId={channelId}
+          channelName={channel?.name} draft={draft} period={previewPeriod} onInsert={(tpl, id, title) => ops.importSection(tpl, id, title)}
+          returnFocusRef={sectionImportBtnRef} />
       )}
       {canEdit && channel?.team_id != null && (
         <SaveToLibraryDialog open={saveLibOpen} teamId={channel.team_id} teamName={channel.team_name} draft={draft}
@@ -649,9 +711,12 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
             </Card>
           </fieldset>
 
+          <TemplateOpsLive ops={ops} />
+          <TemplateOpsContext.Provider value={ops}>
           <SectionOpenContext.Provider value={openValue}>
             {draft.sections.map((s, i) => (
               <TplClientErrorContext.Provider key={`${s.id}:${gen}`} value={setClientError}>
+              <ReorderSection id={s.id}>
               <SectionCard section={s} index={i} count={draft.sections.length} errors={shownErrors} slotCount={slotCount}
                 draft={draft} resolve={resolve} resolveLong={resolveLong} locked={locked}
                 onChange={(fn) => updateSection(s.id, fn)}
@@ -684,11 +749,14 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
                     variant: 'danger', confirmText: t('te.delete'), cancelText: t('te.cancel') })
                   if (ok) update((d) => ({ ...d, sections: d.sections.filter((x) => x.id !== s.id) }))
                 }} />
+              </ReorderSection>
               </TplClientErrorContext.Provider>
             ))}
           </SectionOpenContext.Provider>
+          </TemplateOpsContext.Provider>
 
           {canEdit && (
+            <div className="flex flex-wrap items-center gap-2" data-slot="te-tpl-section-add-row">
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button type="button" variant="outline" className="w-fit pointer-coarse:min-h-10"
@@ -709,6 +777,13 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
                 })}
               </DropdownMenuContent>
             </DropdownMenu>
+            {/* Başka kanaldan tek bölüm (paket D): taslağın sonuna, taze kimliklerle; kayıt sürerken ve bölüm sınırında kapalı */}
+            <Button ref={sectionImportBtnRef} type="button" variant="outline" className="w-fit pointer-coarse:min-h-10"
+              disabled={saving || draft.sections.length >= LIMITS.sections} data-slot="te-tpl-import-section"
+              onClick={() => setSectionImportOpen(true)}>
+              <PackagePlus aria-hidden="true" /> {t('te.tplx.imp.open')}
+            </Button>
+            </div>
           )}
         </div>
 
@@ -902,7 +977,7 @@ function SectionCard({ section: s, index, count, errors, slotCount, draft, resol
   // Anomali bölümünün pay alanı şablonda yok / sayı değil: uyarı başlıkta da (kapalı bölümde görünsün — inceleme 2026-10-18)
   const ratioWarn = s.kind === 'issues' ? ratioOfWarning(draft, s) : null
   return (
-    <CollapsibleCard sectionId={s.id} slot="te-tpl-section" title={heading} copyText="" kind={s.kind}
+    <CollapsibleCard sectionId={s.id} slot="te-tpl-section" title={heading} copyText="" kind={s.kind} wrapHeaderEnd
       toggleLabel={(
         <>
           {heading}{' '}
@@ -924,8 +999,12 @@ function SectionCard({ section: s, index, count, errors, slotCount, draft, resol
         </>
       )}
       headerEnd={(
-        <MoveButtons index={index} count={count} onMove={onMove} label={s.title || kindName} disabled={locked}
-          onRemove={onRemove} removeLabel={t('te.tpl.removeSectionAria', s.title || kindName)} />
+        <div className="flex shrink-0 items-center gap-0.5">
+          <ReorderHandle group="section" id={s.id} label={heading} />
+          <MoveButtons index={index} count={count} onMove={onMove} label={s.title || kindName} disabled={locked}
+            onRemove={onRemove} removeLabel={t('te.tpl.removeSectionAria', s.title || kindName)} />
+          <DuplicateMenu group="section" id={s.id} label={heading} />
+        </div>
       )}
       cardProps={{ 'data-kind': s.kind, 'data-field': `section:${s.id}` }}>
       <fieldset disabled={locked} className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
@@ -1027,14 +1106,20 @@ function FieldsEditor({ section: s, errors, draft, onChange }) {
     <div className="flex flex-col gap-2">
       <ol className="flex flex-col gap-3">
         {fields.map((f, i) => (
-          <li key={f.id} className={TPL_ITEM} data-slot="te-tpl-field" data-field={`field:${f.id}`}>
+          <ReorderItem key={f.id} group="fields" id={f.id} className={TPL_ITEM} data-slot="te-tpl-field" data-field={`field:${f.id}`}>
             {/* Taşıma düğmeleri kendi satırında: telefonda alanların üstüne binmesin (2026-10-13 e2e) */}
             <div className={TPL_ITEM_HEAD}>
-              <span className={TPL_ITEM_TITLE}>{t('te.tpl.fieldN', i + 1)}</span>
-              <MoveButtons index={i} count={fields.length} label={f.label || t('te.tpl.field')}
-                onMove={(d) => onChange((x) => ({ ...x, fields: move(x.fields, i, d) }))}
-                onRemove={fields.length > 1 ? () => removeField(f) : null}
-                removeLabel={t('te.tpl.removeFieldAria', f.label || '')} />
+              <div className="flex min-w-0 items-center gap-1">
+                <ReorderHandle group="fields" id={f.id} label={f.label || t('te.tpl.field')} />
+                <span className={TPL_ITEM_TITLE}>{t('te.tpl.fieldN', i + 1)}</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-0.5">
+                <MoveButtons index={i} count={fields.length} label={f.label || t('te.tpl.field')}
+                  onMove={(d) => onChange((x) => ({ ...x, fields: move(x.fields, i, d) }))}
+                  onRemove={fields.length > 1 ? () => removeField(f) : null}
+                  removeLabel={t('te.tpl.removeFieldAria', f.label || '')} />
+                <DuplicateMenu group="fields" id={f.id} label={f.label || t('te.tpl.field')} />
+              </div>
             </div>
             <div>
               <div className="grid min-w-0 gap-2 md:grid-cols-[minmax(0,1fr)_11rem]">
@@ -1075,7 +1160,7 @@ function FieldsEditor({ section: s, errors, draft, onChange }) {
               </div>
             </div>
             {errors[`field:${f.id}`] && <p className="mt-1 text-sm text-destructive" role="alert">{t(errors[`field:${f.id}`])}</p>}
-          </li>
+          </ReorderItem>
         ))}
       </ol>
       <Button type="button" variant="outline" size="sm" className="w-fit pointer-coarse:min-h-10"
@@ -1282,13 +1367,19 @@ function SlotsEditor({ section: s, errors, draft, slotCount, resolve = (x) => x,
     <div className="flex flex-col gap-2">
       <ol className="flex flex-col gap-3">
         {slots.map((sl, i) => (
-          <li key={sl.id} className={TPL_ITEM} data-slot="te-tpl-slot" data-field={`slot:${sl.id}`}>
+          <ReorderItem key={sl.id} group="slots" id={sl.id} className={TPL_ITEM} data-slot="te-tpl-slot" data-field={`slot:${sl.id}`}>
             <div className={TPL_ITEM_HEAD}>
-              <span className={TPL_ITEM_TITLE}>{t('te.tpl.slotN', i + 1)}</span>
-              <MoveButtons index={i} count={slots.length} label={sl.label || t('te.tpl.slot')}
-                onMove={(d) => onChange((x) => ({ ...x, slots: move(x.slots, i, d) }))}
-                onRemove={slots.length > 1 ? () => onChange((x) => ({ ...x, slots: x.slots.filter((y) => y.id !== sl.id) })) : null}
-                removeLabel={t('te.tpl.removeSlotAria', sl.label || '')} />
+              <div className="flex min-w-0 items-center gap-1">
+                <ReorderHandle group="slots" id={sl.id} label={sl.label || t('te.tpl.slot')} />
+                <span className={TPL_ITEM_TITLE}>{t('te.tpl.slotN', i + 1)}</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-0.5">
+                <MoveButtons index={i} count={slots.length} label={sl.label || t('te.tpl.slot')}
+                  onMove={(d) => onChange((x) => ({ ...x, slots: move(x.slots, i, d) }))}
+                  onRemove={slots.length > 1 ? () => onChange((x) => ({ ...x, slots: x.slots.filter((y) => y.id !== sl.id) })) : null}
+                  removeLabel={t('te.tpl.removeSlotAria', sl.label || '')} />
+                <DuplicateMenu group="slots" id={sl.id} label={sl.label || t('te.tpl.slot')} />
+              </div>
             </div>
             <div>
               <div className="grid min-w-0 gap-2 md:grid-cols-[minmax(0,1fr)_auto]">
@@ -1313,7 +1404,7 @@ function SlotsEditor({ section: s, errors, draft, slotCount, resolve = (x) => x,
               </div>
             </div>
             {errors[`slot:${sl.id}`] && <p className="mt-1 text-sm text-destructive" role="alert">{t(errors[`slot:${sl.id}`])}</p>}
-          </li>
+          </ReorderItem>
         ))}
       </ol>
       <div className="flex flex-wrap items-center gap-2">
@@ -1556,6 +1647,23 @@ function TilesEditor({ section: s, draft, resolve, onChange }) {
     return out
   })
   const headId = `te-tiles-${s.id}`
+  const tileGroup = `tiles:${s.id}`
+  const tileName = (tid) => {
+    const f = byId.get(tid)
+    return f ? resolve(f.label) : t('te.sum.removedField')
+  }
+  // Basılı tutup sürükleme + klavye: yalnız bu bölümün kutucuk listesi içinde
+  useListReorder({
+    group: tileGroup,
+    ids: tiles,
+    onMoveTo: (from, to) => onChange((x) => {
+      const cur = x.tiles || []
+      const next = moveTo(cur, from, to)
+      return next === cur ? x : { ...x, tiles: next }
+    }),
+    itemLabel: tileName,
+    listLabel: t('te.tpl.tiles'),
+  })
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-dashed border-border/60 p-2.5" data-slot="te-tpl-tiles">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -1570,18 +1678,22 @@ function TilesEditor({ section: s, draft, resolve, onChange }) {
           {tiles.map((tid, i) => {
             const f = byId.get(tid)
             // Şablonda olmayan alanın ham kimliği gösterilmez (inceleme 2026-10-17)
-            const name = f ? resolve(f.label) : t('te.sum.removedField')
+            const name = tileName(tid)
             const usable = !!f && (f.type === 'number' || f.type === 'percent')
             return (
-              <li key={tid} className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border/60 bg-muted/30 px-2 py-1"
+              <ReorderItem key={tid} group={tileGroup} id={tid}
+                className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border/60 bg-muted/30 px-2 py-1"
                 data-slot="te-tpl-tile" data-tile={tid}>
-                <span className="min-w-0 text-sm [overflow-wrap:anywhere]">
-                  <span className="me-1 text-xs text-muted-foreground">{i + 1}.</span>{name}
-                  {!usable && <span className="ms-1 text-xs text-amber-800 dark:text-amber-300">{t('te.tpl.tileUnusable')}</span>}
+                <span className="flex min-w-0 items-center gap-1">
+                  <ReorderHandle group={tileGroup} id={tid} label={name} />
+                  <span className="min-w-0 text-sm [overflow-wrap:anywhere]">
+                    <span className="me-1 text-xs text-muted-foreground">{i + 1}.</span>{name}
+                    {!usable && <span className="ms-1 text-xs text-amber-800 dark:text-amber-300">{t('te.tpl.tileUnusable')}</span>}
+                  </span>
                 </span>
                 <MoveButtons index={i} count={tiles.length} label={name} onMove={(d) => setTiles(move(tiles, i, d))}
                   onRemove={() => setTiles(tiles.filter((x) => x !== tid))} removeLabel={t('te.tpl.removeTileAria', name)} />
-              </li>
+              </ReorderItem>
             )
           })}
         </ol>
@@ -1679,6 +1791,20 @@ function SummaryLinesEditor({ section: s, errors, draft, resolve, resolveLong = 
     onChange((x) => ({ ...x, lines: [...(x.lines || []), ''] }))
     focusLine(lineId)
   }
+  const lineGroup = `lines:${s.id}`
+  // Basılı tutup sürükleme + klavye: kimlik listesi (ids.current) cümlelerle birlikte taşınır (moveLine ile aynı kural)
+  useListReorder({
+    group: lineGroup,
+    ids: () => ids.current.slice(),
+    onMoveTo: (from, to) => {
+      const next = moveTo(ids.current, from, to)
+      if (next === ids.current) return
+      ids.current = next
+      onChange((x) => ({ ...x, lines: moveTo(x.lines || [], from, to) }))
+    },
+    itemLabel: (lineId) => t('te.tpl.lineN', indexOf(lineId) + 1),
+    listLabel: t('te.tplx.listLines'),
+  })
   const remember = (lineId) => (e) => { caret.current[lineId] = e.target.selectionStart }
   const placeholders = draft.lang === 'en'
     ? [['{channel}', 'te.tpl.insertChannel'], ['{month}', 'te.tpl.insertMonth'], ['{year}', 'te.tpl.insertYear']]
@@ -1698,9 +1824,13 @@ function SummaryLinesEditor({ section: s, errors, draft, resolve, resolveLong = 
           const errId = err ? `${id}-e` : undefined
           const open = choice?.lineId === lineId
           return (
-            <li key={lineId} className={TPL_ITEM} data-slot="te-tpl-line" data-line-id={lineId} data-field={`line:${s.id}:${i}`}>
+            <ReorderItem key={lineId} group={lineGroup} id={lineId} className={TPL_ITEM} data-slot="te-tpl-line" data-line-id={lineId}
+              data-field={`line:${s.id}:${i}`}>
               <div className={TPL_ITEM_HEAD}>
-                <label htmlFor={id} className={TPL_ITEM_TITLE}>{t('te.tpl.lineN', i + 1)}</label>
+                <div className="flex min-w-0 items-center gap-1">
+                  <ReorderHandle group={lineGroup} id={lineId} label={t('te.tpl.lineN', i + 1)} />
+                  <label htmlFor={id} className={TPL_ITEM_TITLE}>{t('te.tpl.lineN', i + 1)}</label>
+                </div>
                 <MoveButtons index={i} count={lines.length} label={t('te.tpl.lineN', i + 1)}
                   onMove={(d) => moveLine(lineId, d)}
                   onRemove={lines.length > 1 ? () => removeLine(lineId) : null}
@@ -1828,7 +1958,7 @@ function SummaryLinesEditor({ section: s, errors, draft, resolve, resolveLong = 
                 </div>
               )}
               {err && <p id={errId} className="m-0 mt-1 text-sm text-destructive" role="alert">{t(err)}</p>}
-            </li>
+            </ReorderItem>
           )
         })}
       </ol>
@@ -1881,6 +2011,32 @@ function TableEditor({ section: s, errors, draft, resolve, onChange }) {
   }
   const colName = (c, i) => resolve(c.label || '') || t('te.tpl.columnN', i + 1)
   const rowName = (r, i) => resolve(r.label || '') || t('te.tpl.rowN', i + 1)
+  const colGroup = `cols:${s.id}`
+  const rowGroup = `rows:${s.id}`
+  // Basılı tutup sürükleme + klavye: sütunlar ve satırlar ayrı listeler (biri ötekine bırakılamaz)
+  const nameIn = (list, nameOf) => (id) => {
+    const i = list.findIndex((x) => x.id === id)
+    return i < 0 ? '' : nameOf(list[i], i)
+  }
+  const moveListTo = (key) => (from, to) => onChange((x) => {
+    const cur = x[key] || []
+    const next = moveTo(cur, from, to)
+    return next === cur ? x : { ...x, [key]: next }
+  })
+  useListReorder({
+    group: colGroup,
+    ids: cols.map((c) => c.id),
+    onMoveTo: moveListTo('columns'),
+    itemLabel: nameIn(cols, colName),
+    listLabel: t('te.tpl.columns'),
+  })
+  useListReorder({
+    group: rowGroup,
+    ids: rows.map((r) => r.id),
+    onMoveTo: moveListTo('rows'),
+    itemLabel: nameIn(rows, rowName),
+    listLabel: t('te.tpl.rows'),
+  })
   return (
     <div ref={root} className="flex flex-col gap-4">
     <TablePreview cols={cols} rows={rows} resolve={resolve} title={resolve(s.title || '')} />
@@ -1889,9 +2045,13 @@ function TableEditor({ section: s, errors, draft, resolve, onChange }) {
         <p className="text-sm font-semibold">{t('te.tpl.columns')} <span className="font-normal text-muted-foreground">{t('te.tpl.columnCount', cols.length, LIMITS.columns)}</span></p>
         <ol className="flex flex-col gap-3">
           {cols.map((c, i) => (
-            <li key={c.id} className={TPL_ITEM} data-slot="te-tpl-column" data-item={c.id} data-field={`col:${s.id}:${c.id}`}>
+            <ReorderItem key={c.id} group={colGroup} id={c.id} className={TPL_ITEM} data-slot="te-tpl-column" data-item={c.id}
+              data-field={`col:${s.id}:${c.id}`}>
               <div className={TPL_ITEM_HEAD}>
-                <span className={TPL_ITEM_TITLE}>{t('te.tpl.columnN', i + 1)}</span>
+                <div className="flex min-w-0 items-center gap-1">
+                  <ReorderHandle group={colGroup} id={c.id} label={colName(c, i)} />
+                  <span className={TPL_ITEM_TITLE}>{t('te.tpl.columnN', i + 1)}</span>
+                </div>
                 <MoveButtons index={i} count={cols.length} label={colName(c, i)}
                   onMove={(d) => {
                     onChange((x) => ({ ...x, columns: move(x.columns, i, d) }))
@@ -1921,7 +2081,7 @@ function TableEditor({ section: s, errors, draft, resolve, onChange }) {
                 </div>
               </div>
               {errors[`col:${s.id}:${c.id}`] && <p id={`${cid('col', c.id)}-e`} className="mt-1 text-sm text-destructive" role="alert">{t(errors[`col:${s.id}:${c.id}`])}</p>}
-            </li>
+            </ReorderItem>
           ))}
         </ol>
         <Button type="button" variant="outline" size="sm" className="w-fit pointer-coarse:min-h-10" disabled={cols.length >= LIMITS.columns}
@@ -1934,9 +2094,13 @@ function TableEditor({ section: s, errors, draft, resolve, onChange }) {
         <p className="text-sm font-semibold">{t('te.tpl.rows')} <span className="font-normal text-muted-foreground">{t('te.tpl.rowCount', rows.length, LIMITS.rows)}</span></p>
         <ol className="flex flex-col gap-3">
           {rows.map((r, i) => (
-            <li key={r.id} className={cn(TPL_ITEM, r.group && 'bg-muted/60')} data-slot="te-tpl-row" data-item={r.id} data-field={`row:${s.id}:${r.id}`}>
+            <ReorderItem key={r.id} group={rowGroup} id={r.id} className={cn(TPL_ITEM, r.group && 'bg-muted/60')} data-slot="te-tpl-row"
+              data-item={r.id} data-field={`row:${s.id}:${r.id}`}>
               <div className={TPL_ITEM_HEAD}>
-                <span className={TPL_ITEM_TITLE}>{t('te.tpl.rowN', i + 1)}</span>
+                <div className="flex min-w-0 items-center gap-1">
+                  <ReorderHandle group={rowGroup} id={r.id} label={rowName(r, i)} />
+                  <span className={TPL_ITEM_TITLE}>{t('te.tpl.rowN', i + 1)}</span>
+                </div>
                 <MoveButtons index={i} count={rows.length} label={rowName(r, i)}
                   onMove={(d) => {
                     onChange((x) => ({ ...x, rows: move(x.rows, i, d) }))
@@ -1971,7 +2135,7 @@ function TableEditor({ section: s, errors, draft, resolve, onChange }) {
                 </label>
               </div>
               {errors[`row:${s.id}:${r.id}`] && <p id={`${cid('row', r.id)}-e`} className="mt-1 text-sm text-destructive" role="alert">{t(errors[`row:${s.id}:${r.id}`])}</p>}
-            </li>
+            </ReorderItem>
           ))}
         </ol>
         <Button type="button" variant="outline" size="sm" className="w-fit pointer-coarse:min-h-10" disabled={rows.length >= LIMITS.rows}

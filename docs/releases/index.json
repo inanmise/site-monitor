@@ -1,9 +1,128 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-25T10:51:03Z",
+  "generatedAt": "2026-12-25T19:09:45Z",
   "repo": "inanmise/site-monitor",
-  "count": 949,
+  "count": 950,
   "releases": [
+    {
+      "version": "20.279.0",
+      "tag": "v20.279.0",
+      "releasedAt": "2026-12-25T19:09:34Z",
+      "commit": "8b09e9e92ac417b85f254c6fd544aa044c93459f",
+      "prevVersion": "20.278.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 9,
+        "fix": 3,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 2
+      },
+      "changes": [
+        {
+          "type": "feat",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "8b09e9e9",
+          "subject": "şablon düzenleyicide tek açık bölüm"
+        },
+        {
+          "type": "fix",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "c5ded3eb",
+          "subject": "olay içe alma kanal anahtarı sayfalama kapısına uyar"
+        },
+        {
+          "type": "fix",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "8989c9ca",
+          "subject": "görsel düzenleme kaydında işlem bayrağı finally ile temizlenir"
+        },
+        {
+          "type": "feat",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "64423882",
+          "subject": "olay içe alma penceresinde kanal süzgeci ve ayrıntı"
+        },
+        {
+          "type": "feat",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "12f903ce",
+          "subject": "yönetici özeti kutucuklarının yeni tasarımı"
+        },
+        {
+          "type": "feat",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "20dd25b4",
+          "subject": "rapor bölümleri tek açık"
+        },
+        {
+          "type": "test",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "1a83a41d",
+          "subject": "başka kanaldan bölüm testi yeni bağ kuralına uyarlandı"
+        },
+        {
+          "type": "feat",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "359ceda6",
+          "subject": "şablon düzenleyicide basılı tutup sürükleyerek sıralama (fare + dokunmatik)"
+        },
+        {
+          "type": "test",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "3e255f8f",
+          "subject": "Git odak testinde yük altı bekleme süresi"
+        },
+        {
+          "type": "fix",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "37bac483",
+          "subject": "inceleme düzeltmeleri — yazar geçmişi, onay isteği kilidi, doluluk kuralı, görsel düzenleme, şablon bağları"
+        },
+        {
+          "type": "feat",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "486bad26",
+          "subject": "şablon düzenleyicide sürükle-bırak, kopyalama, başka kanaldan bölüm ve form önizlemesi"
+        },
+        {
+          "type": "feat",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "a991d307",
+          "subject": "karşılaştırma ve gözden geçirme (B paketi)"
+        },
+        {
+          "type": "feat",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "c0eb9e44",
+          "subject": "hızlı ilerleme — sıradaki boş alan, ilerleme çubuğu, alan arama, kanal hazırlık yüzdesi, ayın raporlarını toplu açma"
+        },
+        {
+          "type": "feat",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "73792eca",
+          "subject": "yüklenen görselde bulanıklaştırma, kutu, ok ve yazı ile düzenleme"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.278.0",
       "tag": "v20.278.0",

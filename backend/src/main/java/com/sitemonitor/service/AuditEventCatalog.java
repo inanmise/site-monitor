@@ -419,6 +419,9 @@ public final class AuditEventCatalog {
             "TECH_ERROR_REPORT_APPROVAL_REQUEST", // PO onayına gönderildi (2026-10-17, S6)
             "TECH_ERROR_REPORT_APPROVE",  // PO onayladı → yöneticilere gönderim (via=app | email_token)
             "TECH_ERROR_REPORT_REJECT",   // PO reddetti (not)
+            "TECH_ERROR_REVIEW_NOTE_ADD",     // PO onay beklerken bölüme / alana not düştü (taslak; UX paket B, 2026-12-25)
+            "TECH_ERROR_REVIEW_NOTE_DELETE",  // PO kendi taslak notunu sildi
+            "TECH_ERROR_REVIEW_NOTE_RESOLVE", // takım gönderilmiş bölüm notunu çözüldü işaretledi
             "TECH_ERROR_APPROVAL_LINK_DENIED", // onay bağlantısı geçersiz / süresi dolmuş / bakım
             "TECH_ERROR_APPROVAL_LINK_NOT_NEEDED", // onay bağlantısı açıldı ama kanalın onay akışı kaldırılmış (nötr bilgi, 2026-10-18)
             "TECH_ERROR_SETTINGS_SAVE",   // modül görünürlüğü (takım listesi) kaydedildi

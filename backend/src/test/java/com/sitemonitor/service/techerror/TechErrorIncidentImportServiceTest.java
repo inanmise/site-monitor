@@ -869,6 +869,152 @@ class TechErrorIncidentImportServiceTest {
                 .satisfies(e -> assertThat(((FieldValidationException) e).getFields()).containsKey("q"));
     }
 
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> itemsOf(Map<String, Object> page) {
+        return (List<Map<String, Object>>) page.get("items");
+    }
+
+    private IncidentRecord withChannel(IncidentRecord e, String channel, String service, String errorCode) {
+        e.setChannel(channel);
+        e.setService(service);
+        e.setErrorCode(errorCode);
+        return incidents.save(e);
+    }
+
+    @Test
+    @DisplayName("kanal süzgeci (2026-12-25): CSV öğesi TAM eşleşme, Türkçe harf duyarsız; kanal yüzü okunabilen kapsamdan adetle"
+            + " (arama / süzgeçten bağımsız, adet sırası); rapor kanalı eşleşmesi; 200 karakterden uzun süzgeç 400 field=channel")
+    void candidatesChannelFilterAndFacet() {
+        TechErrorReport r = report(1);                                       // kanal adı "Mobil 1"
+        IncidentRecord a = withChannel(incident(1, "Ödeme gecikti", "2026-11-03T07:00:00", null, 5L, null, null, null, "x"),
+                "MOBİL 1, İnternet Şubesi", "Ödeme", "E-1");
+        IncidentRecord b = withChannel(incident(1, "Kart hatası", "2026-11-04T07:00:00", null, 5L, null, null, null, "x"),
+                "mobil 1", null, null);
+        IncidentRecord c = withChannel(incident(1, "Şube yavaş", "2026-11-05T07:00:00", null, 5L, null, null, null, "x"),
+                "İnternet Şubesi", null, null);
+        IncidentRecord d = withChannel(incident(1, "Mobil 10 kesinti", "2026-11-06T07:00:00", null, 5L, null, null, null, "x"),
+                "Mobil 10", null, null);
+        incident(1, "Kanalsız", "2026-11-07T07:00:00", null, 5L, null, null, null, "x");
+
+        Map<String, Object> all = importer.candidates(fresh(r.getId()), null, 0, 20, false, null, ALL);
+        assertThat(itemsOf(all)).hasSize(5);
+        @SuppressWarnings("unchecked") List<Map<String, Object>> facet = (List<Map<String, Object>>) all.get("channels");
+        // "mobil 1" (2) ve "internet şubesi" (2) önce; aynı adette katlanmış ada göre; ilk görülen yazım = en yeni olayınki
+        assertThat(facet).extracting(m -> m.get("name")).containsExactly("İnternet Şubesi", "mobil 1", "Mobil 10");
+        assertThat(facet).extracting(m -> m.get("count")).containsExactly(2, 2, 1);
+        assertThat(all).containsEntry("report_channel_match", "mobil 1").containsEntry("channels_truncated", false);
+
+        Map<String, Object> mobile = importer.candidates(fresh(r.getId()), null, 0, 20, false, "  MOBIL 1 ", ALL);
+        assertThat(itemsOf(mobile)).extracting(m -> m.get("id")).containsExactly(b.getId(), a.getId());   // "Mobil 10" değil
+        assertThat(mobile).containsEntry("total", 2).containsEntry("channel", "MOBIL 1");
+        @SuppressWarnings("unchecked") List<Map<String, Object>> facet2 = (List<Map<String, Object>>) mobile.get("channels");
+        assertThat(facet2).hasSize(3);                                       // süzgeç yüzü daraltmaz
+
+        assertThat(itemsOf(importer.candidates(fresh(r.getId()), null, 0, 20, false, "Yok", ALL))).isEmpty();
+        assertThat(itemsOf(importer.candidates(fresh(r.getId()), null, 0, 20, false, "", ALL))).hasSize(5);
+        // okunamayan olay yüzde de sayılmaz
+        Map<String, Object> none = importer.candidates(fresh(r.getId()), null, 0, 20, false, null, NONE);
+        assertThat((List<?>) none.get("channels")).isEmpty();
+        assertThat(none.get("report_channel_match")).isNull();
+        assertThat(c.getId()).isNotNull();
+        assertThat(d.getId()).isNotNull();
+
+        assertThatThrownBy(() -> importer.candidates(fresh(r.getId()), null, 0, 20, false, "x".repeat(201), ALL))
+                .isInstanceOf(FieldValidationException.class)
+                .satisfies(e -> assertThat(((FieldValidationException) e).getFields()).containsKey("channel"));
+    }
+
+    @Test
+    @DisplayName("arama (2026-12-25): başlık yanında kanal, servis ve hata / fonksiyon / kanal kodu; Türkçe harf duyarsız")
+    void candidatesSearchFields() {
+        TechErrorReport r = report(1);
+        IncidentRecord byChannel = withChannel(incident(1, "Birinci", "2026-11-03T07:00:00", null, 1L, null, null, null, "x"),
+                "İNTERNET", null, null);
+        IncidentRecord byService = withChannel(incident(1, "İkinci", "2026-11-04T07:00:00", null, 1L, null, null, null, "x"),
+                null, "Kredi Kartı Servisi", null);
+        IncidentRecord byCode = withChannel(incident(1, "Üçüncü", "2026-11-05T07:00:00", null, 1L, null, null, null, "x"),
+                null, null, "ERR-4711");
+        IncidentRecord byFn = incident(1, "Dördüncü", "2026-11-06T07:00:00", null, 1L, null, null, null, "x");
+        byFn.setFunctionCode("FN-55");
+        byFn.setChannelCode("CH-9");
+        byFn = incidents.save(byFn);
+        incident(1, "Beşinci", "2026-11-07T07:00:00", null, 1L, null, null, null, "x");
+
+        assertThat(itemsOf(importer.candidates(fresh(r.getId()), "internet", 0, 20, false, null, ALL)))
+                .extracting(m -> m.get("id")).containsExactly(byChannel.getId());
+        assertThat(itemsOf(importer.candidates(fresh(r.getId()), "KART", 0, 20, false, null, ALL)))
+                .extracting(m -> m.get("id")).containsExactly(byService.getId());
+        assertThat(itemsOf(importer.candidates(fresh(r.getId()), "err-47", 0, 20, false, null, ALL)))
+                .extracting(m -> m.get("id")).containsExactly(byCode.getId());
+        assertThat(itemsOf(importer.candidates(fresh(r.getId()), "fn-55", 0, 20, false, null, ALL)))
+                .extracting(m -> m.get("id")).containsExactly(byFn.getId());
+        assertThat(itemsOf(importer.candidates(fresh(r.getId()), "ch-9", 0, 20, false, null, ALL)))
+                .extracting(m -> m.get("id")).containsExactly(byFn.getId());
+    }
+
+    @Test
+    @DisplayName("aday satırı ayrıntısı (2026-12-25): kısa alanlar + açıklama / kök neden özeti (düz metin, ≤ 300 karakter, görsel"
+            + " ve kalın işareti yok); boş alan null (0 değil); kesinti kaynaklı değilse kesinti kimliği yok")
+    void candidateRowDetails() {
+        TechErrorReport r = report(1);
+        IncidentRecord e = incident(1, "Ayrıntılı", "2026-11-03T07:00:00", "2026-11-03T09:00:00", 1250L, true, "INC-9", 320,
+                "**Disk** doldu.\n\n![ekran](/api/incidents/images/5)\n\nGünlük döndürme kapalıydı.");
+        e.setDescription("# Belirti\n\n" + "Uzun açıklama sözcüğü ".repeat(40));
+        e.setService("Ödeme");
+        e.setAffectedServices("Havale, EFT");
+        e.setAffectedApp("Mobil uygulama");
+        e.setAffectedSystems("Çekirdek bankacılık");
+        e.setCategory("INFRA");
+        e.setErrorCode("E-1");
+        e.setFunctionCode("F-2");
+        e.setChannelCode("C-3");
+        e.setProblemTypes("Erişim, Performans");
+        e.setDetectedAt("2026-11-03T07:10:00");
+        e.setDurationMinutes(120);
+        e.setChannel("Mobil 1");
+        incidents.save(e);
+        IncidentRecord bare = incident(1, "Yalın", "2026-11-04T07:00:00", null, null, false, "INC-X", null, null);
+
+        List<Map<String, Object>> items = itemsOf(importer.candidates(fresh(r.getId()), null, 0, 20, false, null, ALL));
+        Map<String, Object> m = items.stream().filter(x -> e.getId().equals(x.get("id"))).findFirst().orElseThrow();
+        assertThat(m).containsEntry("service", "Ödeme").containsEntry("affected_services", "Havale, EFT")
+                .containsEntry("affected_app", "Mobil uygulama").containsEntry("affected_systems", "Çekirdek bankacılık")
+                .containsEntry("category", "INFRA").containsEntry("error_code", "E-1").containsEntry("function_code", "F-2")
+                .containsEntry("channel_code", "C-3").containsEntry("problem_types", "Erişim, Performans")
+                .containsEntry("outage_id", "INC-9").containsEntry("detected_at", "2026-11-03T07:10:00")
+                .containsEntry("duration_minutes", 120).containsEntry("tech_error_count", 1250L)
+                .containsEntry("affected_customers", 320);
+        String rca = (String) m.get("rca_excerpt");
+        assertThat(rca).isEqualTo("Disk doldu.\nGünlük döndürme kapalıydı.");
+        String desc = (String) m.get("description_excerpt");
+        assertThat(desc).startsWith("Belirti\nUzun açıklama").endsWith("…");
+        assertThat(desc.length()).isLessThanOrEqualTo(TechErrorIncidentImportService.EXCERPT_CHARS + 1);
+
+        Map<String, Object> y = items.stream().filter(x -> bare.getId().equals(x.get("id"))).findFirst().orElseThrow();
+        assertThat(y.get("outage_id")).isNull();
+        assertThat(y.get("tech_error_count")).isNull();
+        assertThat(y.get("affected_customers")).isNull();
+        assertThat(y.get("rca_excerpt")).isNull();
+        assertThat(y.get("service")).isNull();
+        assertThat(y.get("duration_minutes")).isNull();
+    }
+
+    @Test
+    @DisplayName("özet ve kanal öğesi yardımcıları: boş → null, satır korunur, vekil çifti bölünmez; CSV öğesi kırpılır, tekrar sayılmaz")
+    void excerptAndTokenHelpers() {
+        assertThat(TechErrorIncidentImportService.excerpt(null)).isNull();
+        assertThat(TechErrorIncidentImportService.excerpt("   \n ")).isNull();
+        assertThat(TechErrorIncidentImportService.excerpt("a\n\n\nb")).isEqualTo("a\nb");
+        String emoji = "x".repeat(299) + "\uD83D\uDE00" + " sonra";
+        String out = TechErrorIncidentImportService.excerpt(emoji);
+        assertThat(out).endsWith("…");
+        assertThat(Character.isHighSurrogate(out.charAt(out.length() - 2))).isFalse();
+        assertThat(TechErrorIncidentImportService.channelTokens(" Mobil ,, mobil,İnternet "))
+                .containsExactly(Map.entry("mobil", "Mobil"), Map.entry("internet", "İnternet"));
+        assertThat(TechErrorIncidentImportService.channelTokens(null)).isEmpty();
+        assertThat(TechErrorIncidentImportService.channelTokens(",".repeat(400) + "a")).containsExactly(Map.entry("a", "a"));
+    }
+
     @Test
     @DisplayName("kullanıldığı raporlar: olayın bağlı olduğu, bakanın okuyabildiği raporlar (kanal, takım adı, dönem, konu, durum)")
     void usage() {
