@@ -188,6 +188,62 @@ public class CertificateDto {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private String pqStarttls;
 
+    /**
+     * Derin kuantum ölçümü (2026-12-25, paket K-A) — grup matrisi ({@code PqGroupMatrix}), HelloRetryRequest ve düğüm
+     * (yük dengeleyici arkasındaki her adres) sonucu. YALNIZ sertifika penceresinin yolları ({@code /history} ilk satırı,
+     * {@code /check-preview}) yazar; liste satırı şişmez (NON_NULL, orada hiç yazılmaz). Ham değerler {@link #pqDeepRaw}.
+     */
+    @JsonProperty("pq_groups")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private java.util.Map<String, Object> pqGroups;
+
+    @JsonProperty("pq_hrr")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Boolean pqHrr;
+
+    @JsonProperty("pq_nodes")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private java.util.Map<String, Object> pqNodes;
+
+    @JsonProperty("pq_deep_at")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String pqDeepAt;
+
+    /** Ölçüm {@code PqDeepFacts.DEEP_MAX_AGE_DAYS} günden eski → hükme girmez (yalnız bilgi). */
+    @JsonProperty("pq_deep_stale")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Boolean pqDeepStale;
+
+    /** Saklanan derin ölçüm (JSON'a yazılmaz; Kuantum Geçişi sayfasının grup / düğüm dağılımı okur). */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private PqDeepRaw pqDeepRaw;
+
+    /** Hükme giren derin gerçekler (JSON'a yazılmaz; {@link #applyPqcDetail} kullanır). */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private com.sitemonitor.service.crypto.PqcReadiness.Deep pqDeepFacts = com.sitemonitor.service.crypto.PqcReadiness.Deep.NONE;
+
+    /** {@code latest_checks.pq_groups / pq_nodes / pq_deep_at} ham değerleri. */
+    public record PqDeepRaw(String groupsJson, String nodesJson, String measuredAt) {}
+
+    /**
+     * Derin ölçümü yanıt alanlarına yazar ve hükme girecek gerçekleri hesaplar ({@link #applyPqcDetail} öncesinde
+     * çağrılır). Ölçüm yok → hiçbir alan yazılmaz. Bu nesneyi döner.
+     */
+    public CertificateDto applyPqDeep(String groupsJson, String nodesJson, String measuredAt) {
+        java.time.Instant now = java.time.Instant.now();
+        com.sitemonitor.service.crypto.PqGroupMatrix.Result g = com.sitemonitor.service.crypto.PqGroupMatrix.Result.parse(groupsJson);
+        com.sitemonitor.service.crypto.PqDeepFacts.Nodes n = com.sitemonitor.service.crypto.PqDeepFacts.Nodes.parse(nodesJson);
+        this.pqDeepRaw = groupsJson == null && nodesJson == null ? null : new PqDeepRaw(groupsJson, nodesJson, measuredAt);
+        this.pqGroups = g == null ? null : g.asMap();
+        this.pqHrr = g == null ? null : g.hrr();
+        this.pqNodes = n == null ? null : n.asMap();
+        this.pqDeepAt = (g == null && n == null) || measuredAt == null || measuredAt.isBlank() ? null : measuredAt.trim();
+        this.pqDeepStale = this.pqDeepAt == null ? null
+                : (com.sitemonitor.service.crypto.PqDeepFacts.fresh(measuredAt, now) ? null : Boolean.TRUE);
+        this.pqDeepFacts = com.sitemonitor.service.crypto.PqDeepFacts.deep(groupsJson, nodesJson, measuredAt, now);
+        return this;
+    }
+
     /** Saklanan uyum değeri → yanıt değeri (yalnız ok / failed; diğerleri null). */
     public static String knownHelloCompat(String raw) {
         if (raw == null) return null;
@@ -266,7 +322,8 @@ public class CertificateDto {
         this.tls13Supported = tls13;
         this.pqKexGroup = group == null || group.isBlank() ? null : group.trim();
         com.sitemonitor.service.crypto.PqcReadiness.Result r = com.sitemonitor.service.crypto.PqcReadiness.evaluate(
-                chromeP256Ca, pqKeyExchange, tls13, getPublicKeyAlgorithm(), getPublicKeySize(), manual, pqHelloCompat);
+                chromeP256Ca, pqKeyExchange, tls13, getPublicKeyAlgorithm(), getPublicKeySize(), manual, pqHelloCompat,
+                manual || pqDeepFacts == null ? com.sitemonitor.service.crypto.PqcReadiness.Deep.NONE : pqDeepFacts);
         this.pqcLevel = r.level();
         this.pqcReasons = r.reasons();
         return this;
@@ -585,9 +642,17 @@ public class CertificateDto {
         // Paket F4 (2026-12-12): büyük ClientHello uyumu + STARTTLS lehçesi — yalnız bilinen değer (NON_NULL, liste şişmez).
         dto.pqHelloCompat = uploaded ? null : knownHelloCompat(c.getPqHelloCompat());
         dto.pqStarttls = uploaded || c.getPqStarttls() == null || c.getPqStarttls().isBlank() ? null : c.getPqStarttls().trim();
+        // Paket K-A (2026-12-25): saklanan derin ölçüm (taslak grup, düğümler) — 8 günden eskiyse hükme girmez.
+        com.sitemonitor.service.crypto.PqcReadiness.Deep deep = uploaded
+                ? com.sitemonitor.service.crypto.PqcReadiness.Deep.NONE
+                : com.sitemonitor.service.crypto.PqDeepFacts.deep(c.getPqGroups(), c.getPqNodes(), c.getPqDeepAt(),
+                        java.time.Instant.now());
+        dto.pqDeepFacts = deep;
+        dto.pqDeepRaw = uploaded || (c.getPqGroups() == null && c.getPqNodes() == null) ? null
+                : new PqDeepRaw(c.getPqGroups(), c.getPqNodes(), c.getPqDeepAt());
         com.sitemonitor.service.crypto.PqcReadiness.Result pqc = com.sitemonitor.service.crypto.PqcReadiness.evaluate(
                 c.getChromeP256Ca(), c.getPqKeyExchange(), c.getTls13Supported(), c.getPublicKeyAlgorithm(),
-                c.getPublicKeySize(), uploaded, dto.pqHelloCompat);
+                c.getPublicKeySize(), uploaded, dto.pqHelloCompat, deep);
         dto.pqcLevel = pqc.level();
         dto.pqcReasons = pqc.reasons().isEmpty() ? null : pqc.reasons();
         // Ham girdiler (paket F2): JSON'a yazılmaz, sunucu tarafı kuantum özetleri okur (bkz. pqcInputs).

@@ -168,6 +168,13 @@ public class PqcBulkScanService {
     // ── Başlatma ─────────────────────────────────────────────────────────────────────────────────────────────────
 
     public StartResult start(long ownerId, String ownerName, String text, boolean useProxy) {
+        return start(ownerId, ownerName, text, useProxy, false);
+    }
+
+    /**
+     * @param nodes paket K-A: her A/AAAA adresini ayrıca ölç (yük dengeleyici düğümleri; vekilden geçen kayıtta yapılmaz)
+     */
+    public StartResult start(long ownerId, String ownerName, String text, boolean useProxy, boolean nodes) {
         PqcHostList.Parsed parsed = PqcHostList.parse(text);
         if (!enabled || closing) return new StartResult(Outcome.CLOSING, null, parsed, 0, null);
         if (parsed.entries().isEmpty()) return new StartResult(Outcome.NO_HOSTS, null, parsed, 0, null);
@@ -215,7 +222,7 @@ public class PqcBulkScanService {
         }
         localCancel.put(id, Boolean.FALSE);
         try {
-            coordinators.execute(() -> coordinate(id, targets));
+            coordinators.execute(() -> coordinate(id, targets, nodes));
         } catch (RejectedExecutionException e) {
             localCancel.remove(id);
             podSlots.release();
@@ -267,6 +274,10 @@ public class PqcBulkScanService {
     // ── Koşturma (başlatan pod, tek koordinatör iş parçacığı) ─────────────────────────────────────────────────────
 
     void coordinate(long id, List<PqcScanRunner.Target> targets) {
+        coordinate(id, targets, false);
+    }
+
+    void coordinate(long id, List<PqcScanRunner.Target> targets, boolean nodes) {
         AtomicInteger done = new AtomicInteger();
         long[] lastBeat = {clock.getAsLong()};
         boolean[] lost = {false};
@@ -286,7 +297,7 @@ public class PqcBulkScanService {
                     if (jdbc.update(SQL_HEARTBEAT, now, done.get(), id) == 0) { lost[0] = true; return true; }
                 }
                 return false;
-            }, t -> probeTarget(t, deadline, mxPool, halted), (t, res) -> {
+            }, t -> probeTarget(t, deadline, mxPool, halted, nodes), (t, res) -> {
                 saveResult(id, t, res);
                 done.incrementAndGet();
             }, clock);
@@ -317,6 +328,11 @@ public class PqcBulkScanService {
      */
     Map<String, Object> probeTarget(PqcScanRunner.Target t, long scanDeadline, AtomicInteger mxPool,
                                     java.util.function.BooleanSupplier halted) {
+        return probeTarget(t, scanDeadline, mxPool, halted, false);
+    }
+
+    Map<String, Object> probeTarget(PqcScanRunner.Target t, long scanDeadline, AtomicInteger mxPool,
+                                    java.util.function.BooleanSupplier halted, boolean nodes) {
         String k = t.kind();
         if (PqcHostList.KIND_SSH.equals(k)) {
             return ssh == null ? PqcProtocols.unmeasured(k, t.host(), t.port(), "error", "probe_failed")
@@ -327,7 +343,8 @@ public class PqcBulkScanService {
             long budget = Math.min(HOST_CAP_MS - 5_000L, scanDeadline - clock.getAsLong());
             return mail.probe(t.host(), t.useProxy(), budget, () -> takeSlot(mxPool), halted);
         }
-        return probe.probe(t.host(), t.port(), t.useProxy());
+        // nodes kapalıyken eski 3'lü çağrı (paket K-A öncesi davranış; düğüm ölçümü istenmedi)
+        return nodes ? probe.probe(t.host(), t.port(), t.useProxy(), true) : probe.probe(t.host(), t.port(), t.useProxy());
     }
 
     /** SAF: havuzdan bir yuva (0'ın altına inmez). */

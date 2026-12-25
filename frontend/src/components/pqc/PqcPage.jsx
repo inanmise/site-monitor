@@ -25,6 +25,7 @@ import PqcFixDialog from './PqcFixDialog.jsx'
 import { fixInputFromRow } from './pqcFixModel.js'
 import { CatalogNote, ExpiryCard, ExportMenu, TREND_SHARED_DAYS, TrendCard } from './PqcExtras.jsx'
 import PqcPlanBlock from './PqcPlanBlock.jsx'
+import PqGroupsCard from './PqGroupsCard.jsx'
 import PqcSimulateCard from './PqcSimulateCard.jsx'
 import { ActionSortSwitch, HndlSummary, PriorityBadges, TeamRanking } from './PqcPriorityParts.jsx'
 import PqcWeeklyButton from './weekly/PqcWeeklyButton.jsx'
@@ -135,6 +136,7 @@ const MemoTrendCard = memo(TrendCard)
 const MemoExpiryCard = memo(ExpiryCard)
 const MemoReasonsCard = memo(ReasonsCard)
 const MemoKexCard = memo(KexCard)
+const MemoPqGroupsCard = memo(PqGroupsCard)
 const MemoChainCard = memo(ChainCard)
 const MemoTierCard = memo(TierCard)
 const MemoTeamsCard = memo(TeamsCard)
@@ -354,6 +356,7 @@ function PqcOverview({ switcher = null, canPlanRow = null }) {
           <div className="grid min-w-0 gap-4 @3xl/pqp:grid-cols-2">
             <MemoReasonsCard data={data} lang={lang} t={t} />
             <MemoKexCard data={data} lang={lang} t={t} />
+            <MemoPqGroupsCard data={data} lang={lang} />
             <MemoChainCard data={data} lang={lang} t={t} />
             <MemoTierCard data={data} lang={lang} t={t} />
           </div>
@@ -625,6 +628,11 @@ function PrivatePkiCard({ data, lang, t }) {
         ) : (
           <>
             <p data-slot="pqp-private-total" className="text-sm">{t('pqp.privTotal', fmtNum(v.total, lang))}</p>
+            {v.pqSigned > 0 && (
+              <p data-slot="pqp-private-pqsigned" className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                {t('pqp.privPqSignedTotal', fmtNum(v.pqSigned, lang))}
+              </p>
+            )}
             <ul className="grid gap-2 @3xl/pqp:grid-cols-2">
               {v.groups.map((g) => (
                 <li key={g.key} data-slot="pqp-private-group" className="flex min-w-0 flex-col gap-1.5 rounded-lg border p-3">
@@ -634,6 +642,14 @@ function PrivatePkiCard({ data, lang, t }) {
                     </span>
                     <span className="shrink-0 tabular-nums text-muted-foreground">{t('pqp.privCount', fmtNum(g.count, lang))}</span>
                   </div>
+                  {g.pqSigned > 0 && (
+                    <span className="flex">
+                      <Badge variant="secondary" data-slot="pqp-private-group-pqsigned"
+                        className="h-auto gap-1 rounded-md font-normal whitespace-normal [overflow-wrap:anywhere]">
+                        <Atom className="size-3" aria-hidden="true" />{t('pqp.privPqSigned', fmtNum(g.pqSigned, lang))}
+                      </Badge>
+                    </span>
+                  )}
                   {(g.teams.length > 0 || g.teamless > 0) && (
                     <span data-slot="pqp-private-teams" className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
                       {[...g.teams,

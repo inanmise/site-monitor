@@ -159,7 +159,8 @@ describe('pqcBulkModel', () => {
   it('dışa aktarım: başlık + çevrilmiş hücreler, CSV formül koruması', () => {
     const t = (k) => k
     const out = exportRows(rows, t)
-    expect(out[0]).toHaveLength(14)
+    expect(out[0]).toHaveLength(15)
+    expect(out[0][14]).toBe('pqb.x.deep')
     expect(out).toHaveLength(5)
     expect(out[1][0]).toBe('a.example.com')
     expect(out[1][2]).toBe('pqc.level.CRITICAL')

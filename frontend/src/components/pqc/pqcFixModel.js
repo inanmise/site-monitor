@@ -22,6 +22,9 @@ export const REASON_TARGET = {
   CHAIN_UNKNOWN: 'config',
   PRIVATE_PKI: 'ca',
   LARGE_HELLO_DROPPED: 'config',
+  PQ_DRAFT_GROUP: 'config',
+  PQ_NODE_NOT_READY: 'config',
+  PQ_NODE_UNMEASURED: 'config',
 }
 
 /** P-256 halkası (sunucu `ChromeP256CaRule.LINK_*`). */

@@ -33,6 +33,7 @@ import {
 import { PROTO_KINDS, PROTO_VERDICTS, VERDICT_TONE } from './pqcProtocolModel.js'
 import PqcAddInventoryDialog from './PqcAddInventoryDialog.jsx'
 import PqcProtocolResults from './PqcProtocolResults.jsx'
+import PqDeepLine from '../PqDeepLine.jsx'
 
 /** Sonuç tablosu ancak kapsayıcı bu genişlikteyse; altında kartlar (jsdom genişliği 0 → tablo). */
 export const PQB_TABLE_MIN_PX = 760
@@ -56,6 +57,7 @@ export default function PqcBulkView({ switcher = null, writeTeams = null, prefil
   const [list, setList] = useState({ state: 'loading', scans: [], limits: null, canStart: false })
   const [text, setText] = useState('')
   const [useProxy, setUseProxy] = useState(false)
+  const [nodes, setNodes] = useState(false)
   const [starting, setStarting] = useState(false)
   const [startError, setStartError] = useState(null)
   const [activeId, setActiveId] = useState(null)
@@ -106,7 +108,7 @@ export default function PqcBulkView({ switcher = null, writeTeams = null, prefil
     setStarting(true)
     setStartError(null)
     let res
-    try { res = await api.pqc.bulkStart({ text, use_proxy: useProxy }) } catch { res = null } finally { setStarting(false) }
+    try { res = await api.pqc.bulkStart(nodes ? { text, use_proxy: useProxy, nodes: true } : { text, use_proxy: useProxy }) } catch { res = null } finally { setStarting(false) }
     if (res?.success && res.data?.scan?.id) {
       setActiveId(res.data.scan.id)
       setPrefillMixed(null)
@@ -191,6 +193,10 @@ export default function PqcBulkView({ switcher = null, writeTeams = null, prefil
                 <Checkbox checked={useProxy} onCheckedChange={(v) => { setUseProxy(v === true); setPrefillMixed(null) }} data-slot="pqb-proxy" />
                 {t('pqb.useProxy')}
               </Label>
+              <Label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm font-normal">
+                <Checkbox checked={nodes} onCheckedChange={(v) => setNodes(v === true)} data-slot="pqb-nodes" />
+                {t('pqb.nodes')}
+              </Label>
               <Button className="ms-auto" data-slot="pqb-start" onClick={start}
                 disabled={starting || tooLong || parsed.entries.length === 0 || !!running}
                 aria-busy={starting || undefined}>
@@ -202,6 +208,9 @@ export default function PqcBulkView({ switcher = null, writeTeams = null, prefil
                 className="m-0 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning [overflow-wrap:anywhere]">
                 {t('pqb.prefillMixed', prefillMixed.proxied, prefillMixed.total)}
               </p>
+            )}
+            {nodes && (
+              <p className="m-0 text-sm text-muted-foreground [overflow-wrap:anywhere]" data-slot="pqb-nodes-note">{t('pqb.nodesNote')}</p>
             )}
             {running && <p className="m-0 text-sm text-muted-foreground" data-slot="pqb-running-note">{t('pqb.runningNote')}</p>}
             {startError && (
@@ -640,7 +649,10 @@ const ResultRow = memo(function ResultRow({ r, t, lang, canAdd, checked, onToggl
       <TableCell className="whitespace-normal">
         <PqcBadge cert={{ pqc_level: levelOf(r), pqc_reasons: r.reasons, domain: label }} rowLabel={label} />
       </TableCell>
-      <TableCell className="whitespace-normal text-sm [overflow-wrap:anywhere]">{kexText(r, t)}</TableCell>
+      <TableCell className="whitespace-normal text-sm [overflow-wrap:anywhere]">
+        {kexText(r, t)}
+        {r.status === 'ok' && <PqDeepLine row={r} t={t} className="mt-1" />}
+      </TableCell>
       <TableCell className="whitespace-normal text-sm">{r.status === 'ok' && r.chrome_p256 ? t(chainKey(r.chrome_p256)) : '—'}</TableCell>
       <TableCell className="whitespace-normal text-sm [overflow-wrap:anywhere]">
         {certText(r, t, lang)}<Unmeasured r={r} t={t} />
@@ -663,7 +675,11 @@ const ResultCard = memo(function ResultCard({ r, t, lang, canAdd, checked, onTog
         <PqcBadge cert={{ pqc_level: levelOf(r), pqc_reasons: r.reasons, domain: label }} rowLabel={label} />
       </div>
       <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">{t('pqb.col.kex')}</dt><dd className="m-0 [overflow-wrap:anywhere]">{kexText(r, t)}</dd>
+        <dt className="text-muted-foreground">{t('pqb.col.kex')}</dt>
+        <dd className="m-0 [overflow-wrap:anywhere]">
+          {kexText(r, t)}
+          {r.status === 'ok' && <PqDeepLine row={r} t={t} className="mt-1" />}
+        </dd>
         <dt className="text-muted-foreground">{t('pqb.col.chain')}</dt>
         <dd className="m-0">{r.status === 'ok' && r.chrome_p256 ? t(chainKey(r.chrome_p256)) : '—'}</dd>
         <dt className="text-muted-foreground">{t('pqb.col.cert')}</dt>

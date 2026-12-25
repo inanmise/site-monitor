@@ -25,6 +25,7 @@ import { mergeTeams } from './PqcAddInventoryDialog.jsx'
 import { VERDICT_STRIP, VERDICT_TONE, failureKey, failureOf, hostLabel, isProtocolRow, normalizeVerdict } from './pqcProtocolModel.js'
 import { KindChip, VerdictBadge } from './PqcProtocolParts.jsx'
 import { isUnsureResult } from '../../../utils/unsureResult.js'
+import PqDeepLine from '../PqDeepLine.jsx'
 
 /** Liste tablosu ancak kapsayıcı bu genişlikteyse; altında kartlar (jsdom genişliği 0 → tablo). */
 export const PQW_TABLE_MIN_PX = 900
@@ -366,6 +367,7 @@ function LastLevel({ h, t }) {
   return (
     <div className="flex flex-col gap-0.5" data-slot="pqw-last" data-state="ok">
       <Badge variant="outline" className={cn('w-fit rounded-md whitespace-normal', PQC_TONE[level])}>{t(`pqc.short.${level}`)}</Badge>
+      {h.last && typeof h.last === 'object' && <PqDeepLine row={h.last} t={t} />}
       {h.last_scan_at && <span className="text-xs text-muted-foreground">{formatDate(h.last_scan_at)}</span>}
     </div>
   )

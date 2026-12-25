@@ -51,6 +51,21 @@ public final class PqKeyExchangeProbe {
     static final int GROUP_SECP256R1 = 0x0017;
     static final int GROUP_SECP384R1 = 0x0018;
 
+    /*
+     * Paket K-A (2026-12-24) grup matrisi kodları — IANA "TLS Supported Groups" kaydından doğrulandı
+     * (https://www.iana.org/assignments/tls-parameters, grup tablosu):
+     *   0x11EB SecP256r1MLKEM768, 0x11EC X25519MLKEM768, 0x11ED SecP384r1MLKEM1024 — RFC 10024
+     *          (yayımlanmış draft-ietf-tls-ecdhe-mlkem); anahtar payı sırası: P-256 noktası (65 B) ‖ ML-KEM-768 ek (1184 B),
+     *          ML-KEM-768 ek ‖ X25519 (32 B), P-384 noktası (97 B) ‖ ML-KEM-1024 ek (1568 B).
+     *   0x0202 MLKEM1024 (saf ML-KEM) — draft-ietf-tls-mlkem; anahtar payı = ML-KEM-1024 ek (1568 B).
+     *   0x6399 X25519Kyber768Draft00 (IANA'da OBSOLETE) — draft-tls-westerbaan-xyber768d00-02; anahtar payı sırası
+     *          X25519 (32 B) ‖ Kyber768 açık anahtarı (1184 B; ML-KEM-768 ek ile aynı yapı ve uzunluk).
+     */
+    static final int GROUP_SECP256R1MLKEM768 = 0x11EB;
+    static final int GROUP_SECP384R1MLKEM1024 = 0x11ED;
+    static final int GROUP_MLKEM1024 = 0x0202;
+    static final int GROUP_X25519KYBER768DRAFT00 = 0x6399;
+
     static final int MLKEM768_EK_LEN = 1184;
     static final int X25519_PUB_LEN = 32;
 
@@ -245,7 +260,7 @@ public final class PqKeyExchangeProbe {
         };
     }
 
-    private static void closeQuietly(Socket s) {
+    static void closeQuietly(Socket s) {
         if (s == null) return;
         try {
             s.close();
@@ -273,7 +288,12 @@ public final class PqKeyExchangeProbe {
     }
 
     /** Sunucunun ilk cevabı: gövde ya da başarısızlık nedeni ({@link #F_NO_ANSWER} / {@link #F_ALERT} / {@link #F_BAD_REPLY}). */
-    record Reply(byte[] body, String failure) {}
+    record Reply(byte[] body, String failure, int alert) {
+        /** Alert açıklaması olmadan (−1). */
+        Reply(byte[] body, String failure) {
+            this(body, failure, -1);
+        }
+    }
 
     static Reply readReply(DataInputStream in) throws IOException {
         ByteArrayOutputStream hs = new ByteArrayOutputStream();
@@ -291,7 +311,8 @@ public final class PqKeyExchangeProbe {
             if (len <= 0 || len > 18_432) return new Reply(null, F_BAD_REPLY);
             byte[] frag = new byte[len];
             in.readFully(frag);
-            if (type == 0x15) return new Reply(null, F_ALERT);
+            // Paket K-A: alert açıklaması (ikinci bayt) grup matrisi için saklanır (40 / 70 / 71 = "desteklemiyor")
+            if (type == 0x15) return new Reply(null, F_ALERT, frag.length >= 2 ? frag[1] & 0xFF : -1);
             if (type != 0x16) return new Reply(null, F_BAD_REPLY);
             hs.write(frag);
             byte[] buf = hs.toByteArray();
@@ -380,7 +401,7 @@ public final class PqKeyExchangeProbe {
         return clientHello(sni, u16s(GROUP_X25519, GROUP_SECP256R1, GROUP_SECP384R1), GROUP_X25519, x25519);
     }
 
-    private static byte[] clientHello(String sni, byte[] groups, int shareGroup, byte[] share) {
+    static byte[] clientHello(String sni, byte[] groups, int shareGroup, byte[] share) {
         ByteArrayOutputStream ext = new ByteArrayOutputStream();
         if (sni != null && !sni.isBlank() && !IP_LITERAL.matcher(sni).matches()) {
             byte[] name = sni.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.US_ASCII);
@@ -471,7 +492,7 @@ public final class PqKeyExchangeProbe {
         return o.toByteArray();
     }
 
-    private static byte[] u16s(int... v) {
+    static byte[] u16s(int... v) {
         byte[] b = new byte[v.length * 2];
         for (int i = 0; i < v.length; i++) {
             b[2 * i] = (byte) (v[i] >>> 8);
@@ -485,7 +506,7 @@ public final class PqKeyExchangeProbe {
         o.write(v & 0xFF);
     }
 
-    private static int u16(byte[] b, int p) {
+    static int u16(byte[] b, int p) {
         return ((b[p] & 0xFF) << 8) | (b[p + 1] & 0xFF);
     }
 
