@@ -21,6 +21,7 @@ import {
 import { RichText, RichTextarea } from './RichText.jsx'
 import { periodLabel, CopyTextButton } from './TechErrorParts.jsx'
 import { CollapsibleCard } from './SectionCollapse.jsx'
+import FieldAuthorLine from './review/FieldAuthorLine.jsx'
 import { scaleConfirmed, scaleWarning } from './readinessModel.js'
 import { PASTE_MAX_CHARS, isGridText, parseGrid, planTablePaste } from './tablePasteModel.js'
 
@@ -450,6 +451,8 @@ export function MetricField({ field: f, values, resolve, uiLang, previous, readO
         </p>
       )}
       <PreviousHint field={f} prev={previous?.fields?.[f.id]} cur={v} previous={previous} uiLang={uiLang} t={t} />
+      {/* Gözden geçirme (B): alanı son değiştiren — bağlamdan okur, bilinmiyorsa çizilmez (memo imzası değişmez) */}
+      {!computed && <FieldAuthorLine k={`f:${f.id}`} />}
       {!computed && (
         <ScaleHint id={scaleId} field={f} cur={v} prev={previous?.fields?.[f.id]} curUnit={values.units?.[f.id] ?? null}
           prevUnit={previous?.units?.[f.id] ?? null} uiLang={uiLang} t={t} label={resolve(f.label)} scaleOk={values.scale_ok}

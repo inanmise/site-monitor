@@ -32,6 +32,15 @@ public interface TechErrorReportEventRepository extends JpaRepository<TechErrorR
             + "AND e.kind IN ('CREATE', 'TEMPLATE_REFRESH') ORDER BY e.reportId, e.id DESC")
     List<Object[]> templateEventsFor(@Param("reportIds") Collection<Long> reportIds);
 
+    /**
+     * "Son değiştiren" (2026-12-25, UX paket B): alan değiştiren olayların dar sütunları, en yeni önce — [an, tür, aktör adı,
+     * aktör kimliği, ayrıntı JSON]. Tek sorgu, sayfa ile sınırlı ({@code idx_tere_report}).
+     */
+    @Query("SELECT e.eventAt, e.kind, e.actorName, e.actorId, e.detailJson FROM TechErrorReportEvent e "
+            + "WHERE e.reportId = :reportId AND e.kind IN ('VALUES', 'INCIDENT_IMPORT', 'INCIDENT_SYNC', 'IMAGE_ADD', "
+            + "'IMAGE_REPLACE', 'IMAGE_DELETE', 'CREATE') ORDER BY e.id DESC")
+    List<Object[]> authorRowsNewestFirst(@Param("reportId") Long reportId, Pageable page);
+
     /** Raporun ilk kayıtlı olayının anı (geçmişin ne zamandan beri tutulduğu); hiç yoksa null. */
     @Query("SELECT MIN(e.eventAt) FROM TechErrorReportEvent e WHERE e.reportId = :reportId")
     Instant firstEventAt(@Param("reportId") Long reportId);

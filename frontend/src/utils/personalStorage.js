@@ -18,6 +18,7 @@
  *     damgası; `sm.views.migrated` — eski görünüm kayıtlarının taşındığı listeler (2026-12-03, D2; aynalı, girişte geri gelir)
  *   - `sm.stats.open.<sayfa>` — sayfanın İstatistikler şeridini açık / kapalı bıraktığı seçim (2026-12-25; yalnız bu tarayıcı)
  *   - `sm.mydash.active` / `sm.mydash.tvBoards` — Kişisel Panom'da açık pano ve TV'de dönülecek panolar (2026-12-25, P-A)
+ *   - `sm.te.preview` — teknik hata raporu düzenleyicisinde canlı önizleme bölmesi açık mı (UX paket B, 2026-12-25)
  *
  * Kural: anahtarlar kullanıcıya göre ayrılır ({@link personalKey}: `<taban>:<kullanıcı>`) ve çıkışta (elle ya da
  * boşta kalma) hepsi silinir ({@link clearPersonalStorage}). Sahip `sm.storage.owner`'da tutulur: oturum düşüp
@@ -25,7 +26,7 @@
  * (oturum-kesintisi yedeği tam da bunun için) korunur ({@link claimPersonalStorage}). Kardeş desen: `inbox-seen:<kullanıcı>`.
  */
 export const OWNER_KEY = 'sm.storage.owner'
-export const PERSONAL_PREFIXES = ['sm.palette.recent', 'sm.dexp.recent', 'wr.draft.', 'sm.te.draft.', 'sm.te.tpl.', 'sm.te.open.', 'sm.te.seqfill', 'sm.te.incParts', 'sm.activity.', 'sm.sql.tabs', 'sm.noc.noAsk', 'sm.gaps.state', 'sm.gaps.session', 'sm.ih.draft.', 'sm.or.', 'sm.notify.', 'sm.views.migrated', 'sm.stats.open.', 'sm.mydash.active', 'sm.mydash.tvBoards']
+export const PERSONAL_PREFIXES = ['sm.palette.recent', 'sm.dexp.recent', 'wr.draft.', 'sm.te.draft.', 'sm.te.tpl.', 'sm.te.open.', 'sm.te.seqfill', 'sm.te.incParts', 'sm.te.preview', 'sm.activity.', 'sm.sql.tabs', 'sm.noc.noAsk', 'sm.gaps.state', 'sm.gaps.session', 'sm.ih.draft.', 'sm.or.', 'sm.notify.', 'sm.views.migrated', 'sm.stats.open.', 'sm.mydash.active', 'sm.mydash.tvBoards']
 
 function store() {
   try { return globalThis.localStorage || null } catch { return null }
