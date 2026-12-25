@@ -1,9 +1,65 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-25T07:28:48Z",
+  "generatedAt": "2026-12-25T10:51:03Z",
   "repo": "inanmise/site-monitor",
-  "count": 948,
+  "count": 949,
   "releases": [
+    {
+      "version": "20.278.0",
+      "tag": "v20.278.0",
+      "releasedAt": "2026-12-25T10:50:54Z",
+      "commit": "4b636f984312f9029a7403831d742fc0b59abd8b",
+      "prevVersion": "20.277.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 2,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 1
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "d9a3ae5f",
+          "subject": "rapor kapanış notu kaldırıldı"
+        },
+        {
+          "type": "feat",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "7d10635a",
+          "subject": "kesinti kaynaklı teknik hata adedi anomali konularından otomatik"
+        },
+        {
+          "type": "fix",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "4b753d27",
+          "subject": "birim sorusu onaylanabilir, onaylanan soru eksik sayılmaz"
+        },
+        {
+          "type": "feat",
+          "scope": "teknik-hata",
+          "breaking": false,
+          "sha": "a2e048ad",
+          "subject": "anomali konularında tek açık konu ve numaralı bölüm başlık bandı"
+        },
+        {
+          "type": "test",
+          "scope": "e2e",
+          "breaking": false,
+          "sha": "f44883a0",
+          "subject": "canlı kanal raporu testi kanal notları kartını 'Tümünü aç' denetiminden ayırır"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.277.0",
       "tag": "v20.277.0",

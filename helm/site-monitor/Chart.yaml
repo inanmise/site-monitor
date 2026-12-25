@@ -2,8 +2,8 @@ apiVersion: v2
 name: sitemonitor-chart
 description: Site and service monitoring (certificates, HTTP, keyword, ping, port, DNS, domain, page, page speed, k6 synthetic, database query, heartbeat) with alerting, escalation, on-call and multi-pod HA support.
 type: application
-version: 20.277.0
-appVersion: "20.277.0"
+version: 20.278.0
+appVersion: "20.278.0"
 keywords:
   - monitoring
   - uptime
