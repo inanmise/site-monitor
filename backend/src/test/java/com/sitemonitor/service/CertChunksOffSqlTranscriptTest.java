@@ -89,7 +89,7 @@ class CertChunksOffSqlTranscriptTest {
      * Bayat süpürmesinin kesim zamanı duvar saatinden gelir ({@code Instant.now() − stale-minutes}, 20.170.0 ile aynı); iki koşu
      * saniye sınırına denk gelirse değer bir saniye farklı olur — yalnız bu bağımsız değişken eşitlenir.
      */
-    static final Pattern STALE_CUTOFF = Pattern.compile("findByCheckedAtGreaterThanEqual\\(\"[^\"]*\"\\)");
+    static final Pattern STALE_CUTOFF = Pattern.compile("findDomainsCheckedSince\\(\"[^\"]*\"\\)");
 
     record Out(List<String> sql, List<String> mocks, List<String> settingsReads, List<String> logs) {}
 
@@ -261,7 +261,7 @@ class CertChunksOffSqlTranscriptTest {
             List<String> args = new ArrayList<>();
             for (Object a : inv.getArguments()) args.add(norm(R34CertRig.canon(a, Set.of())));
             String call = owner.get(inv) + "." + inv.getMethod().getName() + "(" + String.join(", ", args) + ")";
-            out.add(STALE_CUTOFF.matcher(call).replaceAll("findByCheckedAtGreaterThanEqual(\"<cutoff>\")"));
+            out.add(STALE_CUTOFF.matcher(call).replaceAll("findDomainsCheckedSince(\"<cutoff>\")"));
         }
         return out;
     }

@@ -18,6 +18,15 @@ public interface DnsMonitorRepository extends JpaRepository<DnsMonitor, Long> {
     @Query("SELECT m.teamId, COUNT(m) FROM DnsMonitor m WHERE m.active = true AND m.teamId IS NOT NULL GROUP BY m.teamId")
     List<Object[]> countActiveByTeam();
 
+    /**
+     * Envanter takım değişiminde türev satırlar (2026-12-25 perf): yalnız o alan adının (büyük-küçük harf duyarsız)
+     * BAĞIMSIZ OLMAYAN satırları. Eskiden {@code findAll()} her takım değişiminde tüm DNS izlemelerini okuyordu —
+     * toplu takım aktarımı / CSV içe aktarımında satır sayısı × tablo boyu varlık.
+     */
+    @Query("SELECT m FROM DnsMonitor m WHERE LOWER(m.domain) = LOWER(:domain)"
+            + " AND (m.standalone IS NULL OR m.standalone = false) ORDER BY m.id ASC")
+    List<DnsMonitor> findDerivedByDomainIgnoreCase(@Param("domain") String domain);
+
     List<DnsMonitor> findByActiveTrue();
 
     /** Çok pod Sürüm 3-3 (paket B): dağıtık kontrol gönderiminin HAFİF okuması — aktif izlemelerin [id, aralık (sn), bağımsız, alan adı] (betik /

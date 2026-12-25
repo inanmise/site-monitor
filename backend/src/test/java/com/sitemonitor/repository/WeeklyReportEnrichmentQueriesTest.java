@@ -305,4 +305,28 @@ class WeeklyReportEnrichmentQueriesTest {
         assertThat(p[8]).isEqualTo("PO");
         assertThat(reportRepo.findWeekStripRows(List.of(9L), 2027, 1, 2026, 53)).isEmpty();
     }
+
+    @Test
+    @DisplayName("findWeekLabelRows dar (4 sütun, içerik yok); updateWeekLabelIfDifferent yalnız farklıysa 1 satır, başka kolona dokunmaz")
+    void weekLabelBackfillQueries() {
+        WeeklyReport a = report(2L, 40, "DRAFT", null);
+        a.setContentJson("{\"x\":1}");
+        a = reportRepo.save(a);
+        List<Object[]> rows = reportRepo.findWeekLabelRows();
+        assertThat(rows).hasSize(1);
+        assertThat(rows.get(0)).hasSize(4);
+        assertThat(((Number) rows.get(0)[0]).longValue()).isEqualTo(a.getId());
+        assertThat(((Number) rows.get(0)[1]).intValue()).isEqualTo(2026);
+        assertThat(((Number) rows.get(0)[2]).intValue()).isEqualTo(40);
+        assertThat(rows.get(0)[3]).isEqualTo("W40");
+
+        assertThat(reportRepo.updateWeekLabelIfDifferent(a.getId(), "W40")).as("aynı etiket").isZero();
+        assertThat(reportRepo.updateWeekLabelIfDifferent(a.getId(), "2026-W40 (yeni)")).isEqualTo(1);
+        assertThat(reportRepo.updateWeekLabelIfDifferent(a.getId(), "2026-W40 (yeni)")).as("ikinci kez").isZero();
+        WeeklyReport db = reportRepo.findById(a.getId()).orElseThrow();
+        assertThat(db.getWeekLabel()).isEqualTo("2026-W40 (yeni)");
+        assertThat(db.getContentJson()).isEqualTo("{\"x\":1}");
+        assertThat(db.getVersion()).isEqualTo(3);
+        assertThat(db.getStatus()).isEqualTo("DRAFT");
+    }
 }

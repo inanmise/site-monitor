@@ -46,7 +46,9 @@ public class DerivedMonitorTeamSync {
         if (domain == null || domain.isBlank()) return 0;
         int n = 0;
 
-        for (var m : dnsMonitorRepo.findAll()) {
+        // Hedefli okuma (2026-12-25 perf): eskiden iki tablonun TAMAMI (findAll) okunuyordu — toplu takım aktarımında ya
+        // da CSV içe aktarımında her satır için. Java tarafı süzgeç savunma olarak kalır (aynı kural).
+        for (var m : dnsMonitorRepo.findDerivedByDomainIgnoreCase(domain)) {
             if (Boolean.TRUE.equals(m.getStandalone())) continue;      // envanterden bağımsız
             if (!domain.equalsIgnoreCase(m.getDomain())) continue;
             if (java.util.Objects.equals(m.getTeamId(), newTeamId)) continue;
@@ -54,7 +56,7 @@ public class DerivedMonitorTeamSync {
             dnsMonitorRepo.save(m);
             n++;
         }
-        for (var m : portMonitorRepo.findAll()) {
+        for (var m : portMonitorRepo.findDerivedByHostIgnoreCase(domain)) {
             if (Boolean.TRUE.equals(m.getStandalone())) continue;
             if (!domain.equalsIgnoreCase(m.getHost())) continue;
             if (java.util.Objects.equals(m.getTeamId(), newTeamId)) continue;

@@ -52,8 +52,8 @@ class DerivedMonitorTeamSyncTest {
     @Test
     @DisplayName("türev DNS ve Port satırları yeni takıma taşınır")
     void syncsDerivedRowsOfBothTypes() {
-        when(dnsMonitorRepo.findAll()).thenReturn(List.of(dns(1, "a.example.com", 5L, false)));
-        when(portMonitorRepo.findAll()).thenReturn(List.of(port(2, "a.example.com", 5L, false)));
+        when(dnsMonitorRepo.findDerivedByDomainIgnoreCase("a.example.com")).thenReturn(List.of(dns(1, "a.example.com", 5L, false)));
+        when(portMonitorRepo.findDerivedByHostIgnoreCase("a.example.com")).thenReturn(List.of(port(2, "a.example.com", 5L, false)));
 
         int n = sync.syncTeam("a.example.com", 9L);
 
@@ -65,8 +65,8 @@ class DerivedMonitorTeamSyncTest {
     @Test
     @DisplayName("STANDALONE satıra DOKUNULMAZ — takımı kullanıcının kendi seçimidir")
     void leavesStandaloneRowsAlone() {
-        when(dnsMonitorRepo.findAll()).thenReturn(List.of(dns(1, "a.example.com", 5L, true)));
-        when(portMonitorRepo.findAll()).thenReturn(List.of(port(2, "a.example.com", 5L, true)));
+        when(dnsMonitorRepo.findDerivedByDomainIgnoreCase("a.example.com")).thenReturn(List.of(dns(1, "a.example.com", 5L, true)));
+        when(portMonitorRepo.findDerivedByHostIgnoreCase("a.example.com")).thenReturn(List.of(port(2, "a.example.com", 5L, true)));
 
         assertThat(sync.syncTeam("a.example.com", 9L)).isZero();
 
@@ -77,8 +77,8 @@ class DerivedMonitorTeamSyncTest {
     @Test
     @DisplayName("BAŞKA domain'in satırına dokunulmaz")
     void onlyTouchesTheGivenDomain() {
-        when(dnsMonitorRepo.findAll()).thenReturn(List.of(dns(1, "other.example.com", 5L, false)));
-        when(portMonitorRepo.findAll()).thenReturn(List.of());
+        when(dnsMonitorRepo.findDerivedByDomainIgnoreCase("a.example.com")).thenReturn(List.of(dns(1, "other.example.com", 5L, false)));
+        when(portMonitorRepo.findDerivedByHostIgnoreCase("a.example.com")).thenReturn(List.of());
 
         assertThat(sync.syncTeam("a.example.com", 9L)).isZero();
         verify(dnsMonitorRepo, never()).save(any());
@@ -87,8 +87,8 @@ class DerivedMonitorTeamSyncTest {
     @Test
     @DisplayName("takım zaten doğruysa gereksiz yazma yapılmaz")
     void skipsRowsAlreadyOnTheTargetTeam() {
-        when(dnsMonitorRepo.findAll()).thenReturn(List.of(dns(1, "a.example.com", 9L, false)));
-        when(portMonitorRepo.findAll()).thenReturn(List.of());
+        when(dnsMonitorRepo.findDerivedByDomainIgnoreCase("a.example.com")).thenReturn(List.of(dns(1, "a.example.com", 9L, false)));
+        when(portMonitorRepo.findDerivedByHostIgnoreCase("a.example.com")).thenReturn(List.of());
 
         assertThat(sync.syncTeam("a.example.com", 9L)).isZero();
         verify(dnsMonitorRepo, never()).save(any());
@@ -99,6 +99,17 @@ class DerivedMonitorTeamSyncTest {
     void blankDomainIsANoOp() {
         assertThat(sync.syncTeam(null, 9L)).isZero();
         assertThat(sync.syncTeam("  ", 9L)).isZero();
+        org.mockito.Mockito.verifyNoInteractions(dnsMonitorRepo, portMonitorRepo);
+    }
+
+    @Test
+    @DisplayName("tabloların TAMAMI okunmaz (2026-12-25 perf): yalnız o alan adının türev satırları sorulur")
+    void neverReadsWholeTables() {
+        when(dnsMonitorRepo.findDerivedByDomainIgnoreCase("A.Example.com")).thenReturn(List.of(dns(1, "a.example.com", 5L, false)));
+        when(portMonitorRepo.findDerivedByHostIgnoreCase("A.Example.com")).thenReturn(List.of(port(2, "a.example.com", 5L, false)));
+
+        assertThat(sync.syncTeam("A.Example.com", 9L)).isEqualTo(2);
+
         verify(dnsMonitorRepo, never()).findAll();
         verify(portMonitorRepo, never()).findAll();
     }

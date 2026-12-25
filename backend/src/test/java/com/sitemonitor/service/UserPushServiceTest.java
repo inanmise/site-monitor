@@ -1715,4 +1715,30 @@ class UserPushServiceTest {
         org.mockito.Mockito.verifyNoInteractions(inv);
         assertThat(asked.get()).isZero();
     }
+
+    // ── Zaman aşımı ayarı sunucuda sınırlı (2026-12-25 inceleme) ─────────────────────────────
+
+    @Test
+    @DisplayName("2026-12-25: zaman aşımı ayarı 0 / eksi kaydedilse de push GİDER (varsayılana döner) — "
+            + "Duration.ofSeconds(0) HttpRequest.timeout'ta istisna atıp kurumun tüm push'larını durduruyordu")
+    void zeroOrNegativeTimeout_pushStillGoes() throws Exception {
+        startServer();
+        when(appSettings.getInt(eq("site.monitor.userpush.timeout-connect-seconds"), any(Integer.class))).thenReturn(0);
+        when(appSettings.getInt(eq("site.monitor.userpush.timeout-total-seconds"), any(Integer.class))).thenReturn(-5);
+
+        UserPushService.DirectResult r = service.sendDirect("N00001", "Başlık", "mesaj");
+
+        assertThat(r.ok()).as("hata: %s", r.error()).isTrue();
+        assertThat(receivedBodies).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("2026-12-25: zaman aşımı sınırı — geçersiz → varsayılan, üst sınırın üstü → üst sınır (formla aynı 30 / 60)")
+    void timeoutClampRule() {
+        assertThat(UserPushService.clampTimeout(0, 3, UserPushService.MAX_CONNECT_TIMEOUT_SEC)).isEqualTo(3);
+        assertThat(UserPushService.clampTimeout(-1, 5, UserPushService.MAX_TOTAL_TIMEOUT_SEC)).isEqualTo(5);
+        assertThat(UserPushService.clampTimeout(7, 3, UserPushService.MAX_CONNECT_TIMEOUT_SEC)).isEqualTo(7);
+        assertThat(UserPushService.clampTimeout(86_400, 3, UserPushService.MAX_CONNECT_TIMEOUT_SEC)).isEqualTo(30);
+        assertThat(UserPushService.clampTimeout(86_400, 5, UserPushService.MAX_TOTAL_TIMEOUT_SEC)).isEqualTo(60);
+    }
 }

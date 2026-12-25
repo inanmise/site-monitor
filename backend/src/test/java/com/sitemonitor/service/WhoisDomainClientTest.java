@@ -181,4 +181,33 @@ class WhoisDomainClientTest {
         assertThat(WhoisDomainClient.port43TotalMs(8_000)).isEqualTo(30_000L);
         assertThat(WhoisDomainClient.port43TotalMs(30_000)).isEqualTo(60_000L);
     }
+
+    @Test
+    @DisplayName("2026-12-25: kayıtlı negatif / 0 WHOIS zaman aşımı sorguyu düşürmez — 1–30 sn'ye kısılır")
+    void query_negativeTimeoutSetting_stillQueries() throws Exception {
+        when(appSettings.getInt("site.monitor.domain.whois-timeout-ms", 8000)).thenReturn(-1);
+        String body = "Domain Name: example.com\r\n";
+        try (java.net.ServerSocket ss = new java.net.ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress())) {
+            Thread t = new Thread(() -> {
+                try (java.net.Socket s = ss.accept()) {
+                    s.getInputStream().read(new byte[256]);
+                    s.getOutputStream().write(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                } catch (java.io.IOException ignored) { /* istemci erken kapattı */ }
+            });
+            t.setDaemon(true);
+            t.start();
+            String raw = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(15),
+                    () -> client.query(java.net.InetAddress.getLoopbackAddress().getHostAddress(), ss.getLocalPort(), "example.com"));
+            assertThat(raw).isEqualTo(body);
+        }
+    }
+
+    @Test
+    @DisplayName("2026-12-25: whoisTimeoutMs — 1000 ile 30000 arasına kısar")
+    void whoisTimeoutRule() {
+        assertThat(WhoisDomainClient.whoisTimeoutMs(-5)).isEqualTo(1000);
+        assertThat(WhoisDomainClient.whoisTimeoutMs(0)).isEqualTo(1000);
+        assertThat(WhoisDomainClient.whoisTimeoutMs(8000)).isEqualTo(8000);
+        assertThat(WhoisDomainClient.whoisTimeoutMs(600_000)).isEqualTo(30000);
+    }
 }

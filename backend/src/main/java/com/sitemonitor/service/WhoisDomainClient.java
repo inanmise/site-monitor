@@ -114,15 +114,30 @@ public class WhoisDomainClient {
 
     /** Ham port-43 WHOIS sorgusu. */
     String query(String server, String domain) throws Exception {
-        int timeout = appSettings.getInt("site.monitor.domain.whois-timeout-ms", 8000);
+        return query(server, 43, domain);
+    }
+
+    /** {@link #query(String, String)} — bağlanılacak port açık (test). */
+    String query(String server, int port, String domain) throws Exception {
+        int timeout = whoisTimeoutMs(appSettings.getInt("site.monitor.domain.whois-timeout-ms", 8000));
         try (Socket sock = new Socket()) {
-            sock.connect(new InetSocketAddress(server, 43), timeout);
+            sock.connect(new InetSocketAddress(server, port), timeout);
             sock.setSoTimeout(timeout);
             OutputStream os = sock.getOutputStream();
             os.write((domain + "\r\n").getBytes(StandardCharsets.US_ASCII));
             os.flush();
             return readPort43(sock, timeout, port43TotalMs(timeout));
         }
+    }
+
+    /**
+     * Kayıtlı WHOIS zaman aşımı → güvenli değer (2026-12-25 inceleme): 1–30 sn, {@link TrWebWhoisClient}'ın aynı anahtar için
+     * kullandığı aralık. Ayar kaydı aralık denetlemez: negatif değer {@code Socket.connect}'te
+     * {@link IllegalArgumentException} atıp HER port-43 sorgusunu düşürüyordu; 0 bağlantıyı işletim sistemi sınırına dek
+     * bekletiyordu; çok büyük değer sıralı günlük alan adı süpürmesini alan başına dakikalarca tutuyordu.
+     */
+    static int whoisTimeoutMs(int v) {
+        return Math.max(1000, Math.min(v, 30000));
     }
 
     // ── Port-43 okumasının TOPLAM süresi (2026-10-08, "zaman aşımı olmayan servis çağrısı" denetimi) ─────────────
