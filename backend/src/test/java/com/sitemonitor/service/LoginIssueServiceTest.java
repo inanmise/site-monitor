@@ -432,4 +432,24 @@ class LoginIssueServiceTest {
         service.purge(12L);
         verify(commentRepo).deleteByReportId(12L);
     }
+
+    @Test
+    @DisplayName("inceleme IA (2026-12-25): önceki şüpheli giriş bildirimi kırpılmış + küçük harfli adla aranır, referans kodu satırdan kurulur; okuma hatası boş / 0 döner")
+    void loginDisputeHelpers() {
+        when(reportRepo.findLoginDisputeRefs(eq("n12345"), eq("audit#42"), any()))
+                .thenReturn(List.<Object[]>of(new Object[] { 7L, "2026-12-25T10:00:00" }));
+        assertThat(service.findLoginDisputeRef("  N12345 ", 42L)).contains("LIR-2026-000007");
+        assertThat(service.findLoginDisputeRef("N12345", 43L)).isEmpty();
+        assertThat(service.findLoginDisputeRef("  ", 42L)).isEmpty();
+
+        when(reportRepo.countLoginDisputesSince(eq("n12345"), anyString())).thenReturn(4L);
+        assertThat(service.countLoginDisputesSince("N12345", java.time.Duration.ofHours(1))).isEqualTo(4L);
+
+        when(reportRepo.findLoginDisputeRefs(eq("n99999"), anyString(), any()))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("db"));
+        when(reportRepo.countLoginDisputesSince(eq("n99999"), anyString()))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("db"));
+        assertThat(service.findLoginDisputeRef("N99999", 42L)).isEmpty();
+        assertThat(service.countLoginDisputesSince("N99999", java.time.Duration.ofHours(1))).isZero();
+    }
 }
