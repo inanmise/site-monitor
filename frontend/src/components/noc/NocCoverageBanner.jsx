@@ -7,6 +7,7 @@ import AlertBanner from '../ui/AlertBanner.jsx'
 import { Button } from '@/components/shadcn/button'
 import { uncoveredActiveCount, unwrap } from './nocModel.js'
 import { NOC_COVERAGE_EVENT } from '../../utils/nocCoverageEvent.js'
+import { onSessionReset } from '../../utils/sessionResetBus.js'
 
 /** Oturum boyunca gizleme anahtarı (sessionStorage — kişisel kolaylık; okunamazsa şerit yine çalışır). */
 export const DISMISS_KEY = 'sm.noc.bannerDismissed'
@@ -23,6 +24,12 @@ const ADOPT_MS = 60_000
 // Kapsam değişti (aç/kapa, toplu, izleme formu, 7/24 ayarları — utils/nocCoverageEvent): şerit o an Pano'da DEĞİLKEN de
 // önbellek düşer; Pano'ya dönüşte bayat sayı (5 dk'ya dek) gösterilmez. Açık şerit ayrıca kendi dinleyicisiyle tazelenir.
 try { window.addEventListener(NOC_COVERAGE_EVENT, resetNocBannerCache) } catch { /* window yok */ }
+// Oturum sıfırlandı (çıkış, hareketsizlik çıkışı, aynı sekmede başka kullanıcı — 2026-12-25): önceki kullanıcının kapsamına
+// ait özet (ve uçuştaki isteği) yeni kullanıcıya gösterilmez; "oturum boyunca gizle" seçimi de yalnız o oturumundur.
+onSessionReset(() => {
+  resetNocBannerCache()
+  try { sessionStorage.removeItem(DISMISS_KEY) } catch { /* depolama yok */ }
+})
 
 function readDismissed() {
   try { return sessionStorage.getItem(DISMISS_KEY) === '1' } catch { return false }

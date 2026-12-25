@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useId } from 'react'
+import { useState, useEffect, useCallback, useId, useRef } from 'react'
 import { CalendarClock, Send, Eye, PlayCircle, FileText } from 'lucide-react'
 import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
@@ -89,6 +89,8 @@ export default function CertInventoryReportSettings() {
   const [testEmail, setTestEmail] = useState('')
   const [result, setResult] = useState(null)
   const [history, setHistory] = useState(null)
+  const [historyError, setHistoryError] = useState(null)   // okunamadı → hata + yeniden dene (sonsuz yükleniyor değil)
+  const historySeq = useRef(0)
   const [viewer, setViewer] = useState(null)
   const blockedId = useId()   // "Şimdi çalıştır" devre dışıyken görünür neden metni
   // Bildirim tonu sonuca göre: gönderildi = başarı, başarısız = hata, kuyruk / atlandı / alıcı yok = bilgi
@@ -126,9 +128,22 @@ export default function CertInventoryReportSettings() {
 
   useEffect(() => { load() }, [load])
 
-  useEffect(() => {
-    api.admin.getCertInvReportHistory(24).then(r => { if (r?.success) setHistory(r.data) }).catch(() => {})
-  }, [])
+  // Arşiv okuması (2026-12-25): başarısız yanıt / ağ hatası ekranı "yükleniyor"da bırakmaz — hata + "Yeniden dene";
+  // daha önce okunmuş liste varsa korunur, üstünde "tazelenemedi" uyarısı çıkar. Sıra numarası geç yanıtı düşürür
+  // (açılış okuması ile "Şimdi çalıştır" sonrası tazeleme yarışırsa eski liste yeni listeyi ezmez).
+  const loadHistory = useCallback(async () => {
+    const seq = ++historySeq.current
+    try {
+      const r = await api.admin.getCertInvReportHistory(24)
+      if (seq !== historySeq.current) return
+      if (r?.success) { setHistory(Array.isArray(r.data) ? r.data : []); setHistoryError(null) }
+      else setHistoryError(r?.error || t('cir.historyLoadFailed'))
+    } catch (e) {
+      if (seq === historySeq.current) setHistoryError(e?.message || t('cir.historyLoadFailed'))
+    }
+  }, [t])
+
+  useEffect(() => { loadHistory() }, [loadHistory])
 
   async function toggleEnabled(next) {
     setStatus(s => ({ ...s, enabled: next }))          // optimistik
@@ -193,7 +208,7 @@ export default function CertInventoryReportSettings() {
         setResult({ ...res.data, outcome: o })
         toastFor(o, o.cls === 'sent' ? t('cir.runDone', res.data?.rows ?? 0, res.data?.findings ?? 0) : o.text)
         load()
-        api.admin.getCertInvReportHistory(24).then(r => { if (r?.success) setHistory(r.data) }).catch(() => {})
+        loadHistory()
       } else toast.error(res?.error || t('cir.actionFailed'))
     } catch (e) {
       toast.error(e?.message || t('cir.actionFailed'))
@@ -368,8 +383,19 @@ export default function CertInventoryReportSettings() {
       </SettingsSection>
 
       {/* ── Gönderim arşivi ── */}
-      <SettingsSection title={t('cir.historyTitle')}>
-        {!history ? <LoadingBlock label={t('settings.loading')} size={16} />
+      <SettingsSection title={t('cir.historyTitle')} contentClassName="flex flex-col gap-3">
+        {historyError && (
+          <div data-slot="cir-history-error" data-stale={history ? 'true' : 'false'}>
+            <AlertBanner tone={history ? 'warning' : 'danger'} className="mb-0"
+              actions={(
+                <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" onClick={loadHistory}
+                  data-action="cir-history-retry">{t('hist.retry')}</Button>
+              )}>
+              {history ? t('cir.historyRefreshFailed', historyError) : historyError}
+            </AlertBanner>
+          </div>
+        )}
+        {!history ? (!historyError && <LoadingBlock label={t('settings.loading')} size={16} />)
           : history.length === 0 ? <StatusBlock title={t('cir.historyEmpty')} /> : (
           <div className="overflow-hidden rounded-lg border">
             <Table data-testid="cir-history">
