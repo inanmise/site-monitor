@@ -1595,6 +1595,21 @@ export const api = {
     requestApproval: (id) => request(`/tech-error-reports/reports/${id}/approval/request`, { method: 'POST', withStatus: true, timeoutMs: REPORT_TIMEOUT_MS }),
     decideApproval: (id, body) => request(`/tech-error-reports/reports/${id}/approval/decide`,
       { method: 'POST', body: JSON.stringify(body), withStatus: true, timeoutMs: REPORT_TIMEOUT_MS }),
+    // Karşılaştırma ve gözden geçirme (UX paket B, 2026-12-25): alan başına son değiştiren + PO bölüm notları.
+    // Eski pod 404 / 405 döner → arayüz bu parçaları gizler. `signal` ile iptal edilebilir.
+    fieldAuthors: (id, { signal } = {}) => request(`/tech-error-reports/reports/${id}/field-authors`,
+      { withStatus: true, timeoutMs: 30_000, ...(signal ? { signal } : {}) }),
+    reviewNotes: (id, { signal } = {}) => request(`/tech-error-reports/reports/${id}/review-notes`,
+      { withStatus: true, timeoutMs: 30_000, ...(signal ? { signal } : {}) }),
+    addReviewNote: (id, body) => request(`/tech-error-reports/reports/${id}/review-notes`,
+      { method: 'POST', body: JSON.stringify(body), withStatus: true }),
+    deleteReviewNote: (id, noteId) => request(`/tech-error-reports/reports/${id}/review-notes/${noteId}`,
+      { method: 'DELETE', withStatus: true }),
+    resolveReviewNote: (id, noteId) => request(`/tech-error-reports/reports/${id}/review-notes/${noteId}/resolve`,
+      { method: 'POST', withStatus: true }),
+    // "Değişiklik iste" = ret yolu + taslak notlar; karar e-postası gider — uzun sürebilir
+    requestChanges: (id, body) => request(`/tech-error-reports/reports/${id}/approval/request-changes`,
+      { method: 'POST', body: JSON.stringify(body || {}), withStatus: true, timeoutMs: REPORT_TIMEOUT_MS }),
     /**
      * PDF'i indirir (e-posta ekinin aynısı); blob — hata JSON sayfasına götürmesin, kullanıcıya söylensin. İndirme
      * `utils/csvExport.downloadBlob` ile (inceleme 2026-10-18): bağlantı DOM'a eklenip tıklanır, adres 60 sn tutulur —

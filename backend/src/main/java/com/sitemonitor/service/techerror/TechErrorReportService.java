@@ -102,6 +102,10 @@ public class TechErrorReportService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     TechErrorIncidentLinkHooks incidentLinks;
 
+    /** PO bölüm notları (UX paket B, 2026-12-25): rapor / kanal silinince aynı işlemde silinir (yoksa saklama kuralı temizler). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    com.sitemonitor.repository.TechErrorReviewNoteRepository reviewNotes;
+
     public TechErrorReportService(TechErrorChannelRepository channels, TechErrorReportRepository reports,
                                   TechErrorReportImageRepository images, AppUserRepository users,
                                   TechErrorHistoryService history) {
@@ -476,6 +480,9 @@ public class TechErrorReportService {
             history.deleteForReports(ids);
             if (approvalTokens != null) for (Long rid : ids) approvalTokens.deleteByReportId(rid);
             if (incidentLinks != null) incidentLinks.deleteForReports(ids);
+            if (reviewNotes != null) {
+                for (int i = 0; i < ids.size(); i += 500) reviewNotes.deleteAllForReports(ids.subList(i, Math.min(ids.size(), i + 500)));
+            }
         }
         history.deleteForChannel(ch.getId());
         if (reminders != null) reminders.deleteByChannel(ch.getId());
@@ -925,6 +932,7 @@ public class TechErrorReportService {
         history.deleteForReport(r.getId());
         if (approvalTokens != null) approvalTokens.deleteByReportId(r.getId());
         if (incidentLinks != null) incidentLinks.deleteForReport(r.getId());
+        if (reviewNotes != null) reviewNotes.deleteAllForReport(r.getId());
         int n = reports.deleteIfAllowed(r.getId(), onlyUnsent, now().minus(TechErrorReportSender.STALE_CLAIM));
         if (n == 0) {
             // İşlem geri alınır (görseller de) — sebep: gönderildi ya da gönderiliyor
@@ -1474,6 +1482,8 @@ public class TechErrorReportService {
                     r.getReportYear(), r.getReportMonth(), t.lang()));
         }
         if (img.getFileName() != null) m.put("file_name", img.getFileName());
+        // Yuvanın kimliği (2026-12-25, UX paket B): "son değiştiren" satırı görsel yuvasını bununla bulur.
+        m.put("slot_id", img.getSlotId());
         m.put("width", img.getWidth());
         m.put("height", img.getHeight());
         m.put("size_bytes", img.getSizeBytes());

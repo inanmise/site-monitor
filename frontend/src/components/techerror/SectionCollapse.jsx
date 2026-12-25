@@ -9,6 +9,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { cn } from '@/lib/utils'
 import { useT } from '../../i18n/index.jsx'
 import { CopyTextButton } from './TechErrorParts.jsx'
+import SectionReviewSlot, { SectionReviewBadge } from './review/SectionReviewNotes.jsx'
+import { ReviewNotesContext } from './review/reviewContext.js'
 import {
   OPEN_STATE_MAX_IDS, OPEN_TOPICS_MAX_IDS, isSectionOpen, parseOpenState, pruneOpenState, singleOpenPerGroup, topicSectionOf,
   withSectionOpen, withSectionsClosed, withSectionsOpened, withSingleOpen, withSingleOpenMany,
@@ -268,6 +270,9 @@ export function CollapsibleCard({
   const open = ctx ? ctx.isOpen(sectionId) : true
   const invalid = ctx && !open ? ctx.invalidCount(sectionId) : 0
   const ready = ctx && !open && typeof ctx.readyCount === 'function' ? ctx.readyCount(sectionId) : 0
+  // Gözden geçirme (B): kapalı bölümün başlığında açık PO notu sayısı (bağlam yoksa 0 — şablon düzenleyicisi, kanal notları)
+  const reviewCtx = useContext(ReviewNotesContext)
+  const reviewOpen = ctx && !open && sectionId != null ? (reviewCtx?.bySection?.get(sectionId)?.open?.length || 0) : 0
   const readyCheck = ready > 0 && typeof ctx.readyCheck === 'function' ? Math.min(ready, ctx.readyCheck(sectionId)) : 0
   const setOpen = ctx?.setOpen
   const copy = copyText === undefined ? title : copyText
@@ -305,7 +310,10 @@ export function CollapsibleCard({
           )}
           {(meta || hint) && <div className={cn(SUB, 'ps-4')}>{meta}{hint}</div>}
         </CardHeader>
-        <CardContent className={cn(CONTENT, contentClassName)}>{children}</CardContent>
+        <CardContent className={cn(CONTENT, contentClassName)}>
+          {sectionId != null && <SectionReviewSlot sectionId={sectionId} />}
+          {children}
+        </CardContent>
       </Card>
     )
   }
@@ -327,10 +335,11 @@ export function CollapsibleCard({
               </CollapsibleTrigger>
             </h3>,
           )}
-          {(invalid > 0 || ready > 0 || meta || (open && hint)) && (
+          {(invalid > 0 || ready > 0 || meta || (open && hint) || reviewOpen > 0) && (
             <div className={cn(SUB, 'ps-10')}>
-              {(invalid > 0 || ready > 0) && (
+              {(invalid > 0 || ready > 0 || reviewOpen > 0) && (
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {reviewOpen > 0 && <SectionReviewBadge sectionId={sectionId} />}
                   {invalid > 0 && (
                     <Badge variant="destructive" className="w-fit rounded-md overflow-visible whitespace-normal" data-slot="te-section-invalid">
                       {t('te.sec.invalid', invalid)}
@@ -352,7 +361,11 @@ export function CollapsibleCard({
         </CardHeader>
         <CollapsibleContent forceMount ref={contentRef} data-slot="te-section-content"
           className={supportsUntilFound() ? undefined : 'data-[state=closed]:hidden'}>
-          <CardContent className={cn(CONTENT, contentClassName)}>{children}</CardContent>
+          <CardContent className={cn(CONTENT, contentClassName)}>
+            {/* Gözden geçirme (B): bölüm düzeyinde son değiştiren + açık PO notları; sağlayıcı yoksa hiçbir şey çizmez */}
+            {sectionId != null && <SectionReviewSlot sectionId={sectionId} />}
+            {children}
+          </CardContent>
         </CollapsibleContent>
       </Card>
     </Collapsible>

@@ -4995,3 +4995,286 @@ test.describe('Kanal teknik hata raporları — performans (4× CPU)', () => {
     expect(max(listTasks), 'liste araması: en uzun görev (ms)').toBeLessThan(3000)
   })
 })
+
+// Karşılaştırma ve gözden geçirme (B, 2026-12-25): "Geçen ay | Bu ay" paneli, alan başına "son değiştiren", PO'nun bölüm
+// notları + "Değişiklik iste" ve geniş ekranda canlı önizleme. Sahte sunucu mock()'un ÜSTÜNE kayıtlı (sonra eklenen yol önce
+// eşleşir): yazarlar, not listesi, not ekleme / çözme ve değişiklik isteği uçları.
+const REVIEW_NOTE_TEXT = 'Teknik hata oranı geçen aya göre düştü; düşüşün nedeni (yeni sürüm ya da kampanya bitişi) özet cümlesine eklenmeli, aksi hâlde yönetim yanlış yorumlayabilir.'
+
+function reviewListing(st) {
+  const open = st.notes.filter((n) => n.submitted_at && !n.resolved_at)
+  return {
+    notes: st.notes, open_count: open.length, open_sections: [...new Set(open.map((n) => n.section_id))],
+    draft_count: st.notes.filter((n) => !n.submitted_at && !n.resolved_at).length, capped: false, max_note: 1000, max_drafts: 50,
+    ...st.flags,
+  }
+}
+
+async function reviewMock(page, st) {
+  await page.route((u) => /^\/api\/tech-error-reports\/reports\/100\/(field-authors|review-notes|approval\/request-changes)/.test(new URL(u).pathname),
+    async (route) => {
+      const req = route.request()
+      const p = new URL(req.url()).pathname
+      const ok = (data) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data }) })
+      if (p.endsWith('/field-authors')) { st.authorGets++; return ok(st.authors) }
+      if (p.endsWith('/approval/request-changes') && req.method() === 'POST') {
+        st.requests.push(req.postDataJSON())
+        const now = new Date().toISOString()
+        let sent = 0
+        st.notes = st.notes.map((n) => (!n.submitted_at && !n.resolved_at ? (sent++, { ...n, submitted_at: now, draft: false }) : n))
+        st.flags = { ...st.flags, can_add: false, can_request_changes: false }
+        st.onRequest?.()
+        return ok({ state: 'rejected', review_notes: sent, approval: { state: 'rejected' }, review: reviewListing(st) })
+      }
+      const resolve = p.match(/\/review-notes\/(\d+)\/resolve$/)
+      if (resolve && req.method() === 'POST') {
+        const id = Number(resolve[1])
+        st.resolves.push(id)
+        st.notes = st.notes.map((n) => (n.id === id ? { ...n, resolved_at: new Date().toISOString(), resolved_by_name: 'Ekip Üyesi' } : n))
+        return ok({ ...reviewListing(st), changed: true })
+      }
+      if (p.endsWith('/review-notes') && req.method() === 'POST') {
+        const body = req.postDataJSON()
+        st.adds.push(body)
+        st.notes = [...st.notes, { id: 100 + st.adds.length, section_id: body.section_id, field_id: body.field_id, note: body.note,
+          author_name: LONG_PERSON, created_at: new Date().toISOString(), submitted_at: null, resolved_at: null, resolved_by_name: null,
+          draft: true, own: true }]
+        return ok(reviewListing(st))
+      }
+      if (p.endsWith('/review-notes') && req.method() === 'GET') { st.noteGets++; return ok(reviewListing(st)) }
+      return route.fallback()
+    })
+}
+
+function reviewState(notes, flags) {
+  const at = new Date(Date.now() - 2 * 3600_000).toISOString()
+  return {
+    notes, flags, adds: [], resolves: [], requests: [], authorGets: 0, noteGets: 0, onRequest: null,
+    authors: { keys: {
+      'f:error-rate': { by_name: LONG_PERSON, at, system: false },
+      'x:trend-note': { by_name: LONG_PERSON, at, system: false },
+    }, capped: false, recorded_since: null },
+  }
+}
+
+for (const vp of VIEWPORTS) {
+  test.describe(`Kanal teknik hata raporları — karşılaştırma ve gözden geçirme (B) — ${vp.name} ${vp.width}`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch })
+
+    const settle = (loc) => loc.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => null))))
+
+    async function open(page, st) {
+      await mock(page)
+      await reviewMock(page, st)
+      await page.addInitScript(() => {
+        try { sessionStorage.setItem('sm.gaps.prompted', 'demo'); localStorage.setItem('site-monitor-lang', 'tr') } catch { /* yoksay */ }
+      })
+      await page.goto('/?tab=channelreports&te_view=report&te_ch=10&te_rep=100')
+      const editor = page.locator('[data-slot="te-report"]')
+      await expect(editor).toBeVisible({ timeout: 20_000 })
+      return editor
+    }
+
+    test('takım görünümü: açık PO notu + özet bandı + son değiştiren; "Çözüldü" bir kez gider; geçen ayla karşılaştırma paneli sığar, kesilmez', async ({ page }) => {
+      test.setTimeout(120_000)
+      const st = reviewState([{ id: 7, section_id: 'summary', field_id: 'error-rate', note: REVIEW_NOTE_TEXT, author_name: LONG_PERSON,
+        created_at: '2026-10-03T08:00:00Z', submitted_at: '2026-10-03T08:05:00Z', resolved_at: null, resolved_by_name: null,
+        draft: false, own: false }], { is_approver: false, can_add: false, can_request_changes: false, can_resolve: true })
+      const editor = await open(page, st)
+
+      // Özet bandı: PO bir bölümde değişiklik istedi + bölüme git düğmesi
+      const summary = page.locator('[data-slot="te-review-summary"]')
+      await expect(summary).toContainText('PO bir bölümde değişiklik istedi', { timeout: 20_000 })
+      await expect(summary).toHaveAttribute('data-count', '1')
+      await expect(page.locator('[data-slot="te-review-jump"]')).toHaveCount(1)
+      await expect(page.locator('[data-slot="te-review-jump"]')).toHaveAttribute('data-section', 'summary')
+      // Bölümün başında not: alan adı + tam metin; araç çubuğu (PO değil) yok
+      const note = editor.locator('[data-slot="te-section-review"][data-section="summary"] [data-slot="te-review-note"]')
+      await expect(note).toHaveCount(1)
+      await expect(note).toHaveAttribute('data-state', 'open')
+      await expect(note.locator('[data-slot="te-review-note-field"]')).toHaveText('Alan: Teknik hata oranı')
+      await expect(note.locator('[data-slot="te-review-note-text"]')).toHaveText(REVIEW_NOTE_TEXT)
+      await expect(page.locator('[data-slot="te-review-toolbar"]')).toHaveCount(0)
+      // Son değiştiren: alan altında ve metin bölümünün başında (uzun AD adı sararak tam)
+      const fa = editor.locator('[data-slot="te-field-author"][data-key="f:error-rate"]')
+      await expect(fa).toContainText(`Son değişiklik: ${LONG_PERSON}`)
+      await expect(fa).toContainText('sa önce')
+      await expect(editor.locator('[data-slot="te-section-review"][data-section="trend-note"] [data-slot="te-field-author"]')).toContainText(LONG_PERSON)
+      // Geniş olmayan ekranda canlı önizleme anahtarı yok
+      await expect(page.locator('[data-slot="te-preview-toggle"]')).toHaveCount(0)
+      await page.waitForTimeout(300)
+      expect(await page.evaluate(overflowX), 'yatay taşma (notlar)').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="te-review-tools"]'), 'kırpılan metin (özet bandı)').toEqual([])
+      expect(await page.evaluate(clipped, '[data-slot="te-section-review"][data-section="summary"]'), 'kırpılan metin (bölüm notu)').toEqual([])
+      for (const sel of ['[data-slot="te-field-author"][data-key="f:error-rate"]', '[data-slot="te-review-note"]']) {
+        const box = await page.locator(sel).first().boundingBox()
+        expect(box.x + box.width, `${sel} ekranda`).toBeLessThanOrEqual(vp.width + 1)
+      }
+      if (vp.touch) {
+        expect(await page.evaluate(smallTargets, '[data-slot="te-review-tools"]'), 'küçük hedef (özet bandı)').toEqual([])
+        expect(await page.evaluate(smallTargets, '[data-slot="te-section-review"][data-section="summary"]'), 'küçük hedef (bölüm notu)').toEqual([])
+      }
+      await page.screenshot({ path: `test-results/te-review-team-${vp.name}.png` })
+
+      // "Çözüldü olarak işaretle": bir istek, not ve özet bandı kalkar
+      await note.locator('[data-slot="te-review-resolve"]').click()
+      await expect.poll(() => st.resolves).toEqual([7])
+      await expect(page.locator('[data-slot="te-review-summary"]')).toHaveCount(0)
+      await expect(editor.locator('[data-slot="te-review-note"]')).toHaveCount(0)
+      expect(st.resolves, 'çözme bir kez gider').toHaveLength(1)
+
+      // Geçen ay | Bu ay: 9 gösterge alanı, geçen ayı olan 2; teknik hata oranı %0,5 → %0,42 iyileşme
+      await page.locator('[data-slot="te-compare-open"]').click()
+      const sheet = page.locator('[data-slot="te-compare"]')
+      await expect(sheet).toBeVisible()
+      await settle(sheet)
+      const body = sheet.locator('[data-slot="te-compare-body"]')
+      await expect(body).toHaveAttribute('data-layout', vp.width < 700 ? 'cards' : 'table')
+      await expect(sheet.locator('[data-slot="te-compare-row"]')).toHaveCount(9)
+      await expect(sheet.locator('[data-slot="te-compare-summary"]')).toHaveText('9 alan · 1 değişti · 1 iyileşti · 0 kötüleşti')
+      await expect(sheet.locator('[data-slot="te-compare-missing"]')).toContainText('7 alanın geçen ay değeri yok')
+      const er = sheet.locator('[data-slot="te-compare-row"][data-field="error-rate"]')
+      await expect(er).toHaveAttribute('data-tone', 'better')
+      await expect(er.locator('[data-slot="te-compare-prev"]')).toContainText('0,5')
+      await expect(er.locator('[data-slot="te-compare-cur"]')).toContainText('0,42')
+      await expect(sheet.locator('[data-slot="te-compare-row"][data-field="total-tx"]')).toHaveAttribute('data-tone', 'neutral')
+      const sb = await sheet.boundingBox()
+      expect(sb.x, 'panel solda taşmaz').toBeGreaterThanOrEqual(-1)
+      expect(sb.x + sb.width, 'panel sağda taşmaz').toBeLessThanOrEqual(vp.width + 1)
+      expect(await sheet.evaluate((el) => {
+        const b = el.querySelector('[data-slot="te-compare-body"]')
+        return b.scrollWidth - b.clientWidth
+      }), 'karşılaştırma gövdesi yatay kaymaz').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="te-compare"]'), 'kırpılan metin (karşılaştırma)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-compare"]'), 'küçük hedef (karşılaştırma)').toEqual([])
+      await page.screenshot({ path: `test-results/te-review-compare-${vp.name}.png` })
+      await page.keyboard.press('Escape')
+      await expect(sheet).toBeHidden()
+      await expect(page.locator('[data-slot="te-compare-open"]')).toBeFocused()
+    })
+
+    test('PO görünümü: taslak not + "Bu bölüme not ekle" + "Değişiklik iste (2 not)"; istek gider, notlar açık kalır; pencereler sığar', async ({ page }) => {
+      test.setTimeout(120_000)
+      const st = reviewState([{ id: 11, section_id: 'trend-note', field_id: null, note: 'Grafik açıklamasına kesinti günlerini ekleyin.',
+        author_name: LONG_PERSON, created_at: '2026-10-03T08:00:00Z', submitted_at: null, resolved_at: null, resolved_by_name: null,
+        draft: true, own: true }], { is_approver: true, can_add: true, can_request_changes: true, can_resolve: false })
+      const execChannel = { ...REPORT.channel, approval_required: true, executive_count: 2, executive_emails: 'ceo@example.com, cto@example.com' }
+      const detail = { required: true, executive_count: 2, executive_emails: ['ceo@example.com', 'cto@example.com'],
+        approvers: [{ name: LONG_PERSON, has_email: true }], requested_by_name: 'Ekip Üyesi', decided_by_name: null,
+        can_request: false, is_approver: true, can_decide: true, can_send_executive: false }
+      await mock(page)
+      reportOverride = { ...REPORT, channel: execChannel, approval_detail: detail,
+        report: { ...REPORT.report, approval: { state: 'pending', raw_state: 'PENDING', stale: false, requested_at: '2026-10-03T07:00:00Z' } } }
+      st.onRequest = () => {
+        reportOverride = { ...reportOverride, approval_detail: { ...detail, can_decide: false, decided_by_name: LONG_PERSON },
+          report: { ...REPORT.report, approval: { state: 'rejected', raw_state: 'REJECTED', stale: false, requested_at: '2026-10-03T07:00:00Z' } } }
+      }
+      await reviewMock(page, st)
+      await page.addInitScript(() => {
+        try { sessionStorage.setItem('sm.gaps.prompted', 'demo'); localStorage.setItem('site-monitor-lang', 'tr') } catch { /* yoksay */ }
+      })
+      await page.goto('/?tab=channelreports&te_view=report&te_ch=10&te_rep=100')
+      const editor = page.locator('[data-slot="te-report"]')
+      await expect(editor).toBeVisible({ timeout: 20_000 })
+
+      const toolbar = page.locator('[data-slot="te-review-toolbar"]')
+      await expect(toolbar).toBeVisible({ timeout: 20_000 })
+      await expect(toolbar.locator('[data-slot="te-review-draft-count"]')).toHaveText('1 taslak not henüz gönderilmedi.')
+      await expect(toolbar.locator('[data-slot="te-review-request"]')).toHaveText(/Değişiklik iste \(1 not\)/)
+      const draft = editor.locator('[data-slot="te-section-review"][data-section="trend-note"] [data-slot="te-review-note"]')
+      await expect(draft).toHaveAttribute('data-state', 'draft')
+      await expect(draft.locator('[data-slot="te-review-draft-badge"]')).toBeVisible()
+      await expect(draft.locator('[data-slot="te-review-resolve"]')).toHaveCount(0)
+      await page.waitForTimeout(300)
+      expect(await page.evaluate(overflowX), 'yatay taşma (PO araçları)').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="te-review-tools"]'), 'kırpılan metin (PO araçları)').toEqual([])
+      if (vp.touch) {
+        expect(await page.evaluate(smallTargets, '[data-slot="te-review-tools"]'), 'küçük hedef (PO araçları)').toEqual([])
+        expect(await page.evaluate(smallTargets, '[data-slot="te-section-review"][data-section="trend-note"]'), 'küçük hedef (taslak)').toEqual([])
+      }
+
+      // Bölüme not ekle: bölüm seçili gelir, alan seçilir, taslak eklenir
+      await editor.locator('[data-slot="te-section-review"][data-section="summary"] [data-slot="te-review-add-section"]').click()
+      const addDlg = page.locator('[data-slot="te-review-add-dialog"]')
+      await expect(addDlg).toBeVisible()
+      await settle(addDlg)
+      await expect(addDlg.locator('[data-slot="te-review-section-select"]')).toHaveValue('summary')
+      await addDlg.locator('[data-slot="te-review-field-select"]').selectOption('error-rate')
+      const ab = await addDlg.boundingBox()
+      expect(ab.x, 'not penceresi solda taşmaz').toBeGreaterThanOrEqual(-1)
+      expect(ab.x + ab.width, 'not penceresi sağda taşmaz').toBeLessThanOrEqual(vp.width + 1)
+      expect(await page.evaluate(clipped, '[data-slot="te-review-add-dialog"]'), 'kırpılan metin (not penceresi)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-review-add-dialog"]'), 'küçük hedef (not penceresi)').toEqual([])
+      await addDlg.locator('[data-slot="te-review-note-input"]').fill('Oran düşüşünün nedenini yazın.')
+      await addDlg.locator('[data-slot="te-review-add-confirm"]').click()
+      await expect(addDlg).toBeHidden()
+      expect(st.adds).toEqual([{ section_id: 'summary', field_id: 'error-rate', note: 'Oran düşüşünün nedenini yazın.' }])
+      await expect(toolbar.locator('[data-slot="te-review-request"]')).toHaveText(/Değişiklik iste \(2 not\)/)
+      await expect(editor.locator('[data-slot="te-section-review"][data-section="summary"] [data-slot="te-review-note"]')).toHaveAttribute('data-state', 'draft')
+
+      // Değişiklik iste: iki taslak gider; not zorunlu değil
+      await toolbar.locator('[data-slot="te-review-request"]').click()
+      const reqDlg = page.locator('[data-slot="te-review-request-dialog"]')
+      await expect(reqDlg).toBeVisible()
+      await settle(reqDlg)
+      await expect(reqDlg.locator('[data-slot="te-review-request-drafts"]')).toContainText('2 taslak not gönderilecek:')
+      const rb = await reqDlg.boundingBox()
+      expect(rb.x + rb.width, 'istek penceresi sağda taşmaz').toBeLessThanOrEqual(vp.width + 1)
+      expect(await page.evaluate(clipped, '[data-slot="te-review-request-dialog"]'), 'kırpılan metin (istek penceresi)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-review-request-dialog"]'), 'küçük hedef (istek penceresi)').toEqual([])
+      await page.screenshot({ path: `test-results/te-review-request-${vp.name}.png` })
+      await reqDlg.locator('[data-slot="te-review-request-confirm"]').click()
+      await expect(reqDlg).toBeHidden()
+      expect(st.requests).toEqual([{ note: null }])
+      await expect(page.getByText('Değişiklik istendi; rapor notlarla birlikte takıma geri gönderildi.')).toBeVisible()
+      // Notlar artık açık; özet bandı iki bölümü sayar, araç çubuğu kalkar
+      await expect(page.locator('[data-slot="te-review-summary"]')).toHaveAttribute('data-count', '2', { timeout: 20_000 })
+      await expect(page.locator('[data-slot="te-review-toolbar"]')).toHaveCount(0)
+      await expect(editor.locator('[data-slot="te-review-note"][data-state="open"]')).toHaveCount(2)
+      await page.waitForTimeout(800)
+      expect(await page.evaluate(overflowX), 'yatay taşma (istek sonrası)').toBeLessThanOrEqual(1)
+    })
+  })
+}
+
+test.describe('Kanal teknik hata raporları — karşılaştırma ve gözden geçirme (B) — canlı önizleme 1600', () => {
+  test.use({ viewport: { width: 1600, height: 900 } })
+
+  test('geniş ekranda canlı önizleme anahtarı; açınca bölme taslağı izler, yeniden yüklemede açık kalır; sayfa taşmaz', async ({ page }) => {
+    test.setTimeout(120_000)
+    await mock(page)
+    await page.addInitScript(() => {
+      try { sessionStorage.setItem('sm.gaps.prompted', 'demo'); localStorage.setItem('site-monitor-lang', 'tr') } catch { /* yoksay */ }
+    })
+    await page.goto('/?tab=channelreports&te_view=report&te_ch=10&te_rep=100')
+    const editor = page.locator('[data-slot="te-report"]')
+    await expect(editor).toBeVisible({ timeout: 20_000 })
+    const toggle = page.locator('[data-slot="te-preview-toggle"]')
+    await expect(toggle).toBeVisible()
+    await expect(page.locator('[data-slot="te-preview-pane"]')).toHaveCount(0)
+    await toggle.click()
+    const pane = page.locator('[data-slot="te-preview-pane"]')
+    await expect(pane.locator('[data-slot="te-live"]')).toBeVisible({ timeout: 20_000 })
+    await expect(pane.locator('[data-slot="te-live-approx"]')).toHaveText('Yaklaşık')
+    await expect(pane.locator('[data-slot="te-live-row"][data-field="error-rate"]')).toContainText('0,42')
+    // Taslak yazılınca bölme yazma durduktan sonra güncellenir
+    const total = editor.locator('[data-section="summary"]').getByLabel('Toplam işlem adedi', { exact: true })
+    await total.fill('1500')
+    await expect(pane.locator('[data-slot="te-live-row"][data-field="total-tx"]')).toContainText('1.500', { timeout: 5_000 })
+    const pb = await pane.boundingBox()
+    expect(pb.x + pb.width, 'bölme ekranda').toBeLessThanOrEqual(1601)
+    expect(pb.width, 'bölme makul genişlikte').toBeGreaterThan(300)
+    await page.waitForTimeout(300)
+    expect(await page.evaluate(overflowX), 'yatay taşma (önizleme açık)').toBeLessThanOrEqual(1)
+    expect(await page.evaluate(clipped, '[data-slot="te-preview-pane"]'), 'kırpılan metin (önizleme)').toEqual([])
+    expect(await page.evaluate(() => localStorage.getItem('sm.te.preview'))).toBe('1')
+    await page.screenshot({ path: 'test-results/te-live-preview-1600.png' })
+    await page.reload()
+    await expect(editor).toBeVisible({ timeout: 20_000 })
+    await expect(page.locator('[data-slot="te-preview-pane"] [data-slot="te-live"]')).toBeVisible({ timeout: 20_000 })
+    await expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await toggle.click()
+    await expect(page.locator('[data-slot="te-preview-pane"]')).toHaveCount(0)
+    expect(await page.evaluate(() => localStorage.getItem('sm.te.preview'))).toBeNull()
+  })
+})

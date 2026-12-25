@@ -34,6 +34,10 @@ import { MetricsBlock, PendingInputContext, SummaryBlock, TableBlock, TextBlock 
 import { IssuesBlock } from './ReportIssues.jsx'
 import { StatusBadge, fmtDateTime, periodLabel, CopyTextButton } from './TechErrorParts.jsx'
 import ApprovalCard from './ApprovalCard.jsx'
+// Karşılaştırma ve gözden geçirme (B, 2026-12-25): geçen ay | bu ay, son değiştiren, PO bölüm notları, canlı önizleme
+import CompareButton from './compare/CompareButton.jsx'
+import { ReportReviewProvider, ReportReviewTools } from './review/ReportReview.jsx'
+import PreviewLayout from './preview/PreviewLayout.jsx'
 import MailPreviewDialog from './MailPreviewDialog.jsx'
 import SendDialog from './SendDialog.jsx'
 import {
@@ -1610,6 +1614,9 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
   const textOnChange = useLatestCallback(setText)
   const textOnClear = useLatestCallback(clearText)
   const cellOnChange = useLatestCallback(setCell)
+  // B paketi: karşılaştırma açılış anında taslağı (canlı hesapla) okur; gözden geçirme işlemi raporu taslağı koruyarak yeniler
+  const getCompareValues = useLatestCallback(() => shownValues)
+  const reviewOnChanged = useLatestCallback(() => load({ keepDraft: true }))
   // Kanal notları kartının "Not yaz / Notu düzenle" bağlantısı: ayrılma kapısından geçer (kaydedilmemiş iş sorulur); kimliği
   // sabit — kart yazarken yeniden çizilmez
   const openChannelNotes = useLatestCallback(() => leave(() => onOpenNotes?.(data?.channel?.id)))
@@ -2306,6 +2313,8 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
                 )}
               </span>
             )}
+            <CompareButton template={tpl} data={data} getValues={getCompareValues} resolve={resolve} uiLang={uiLang}
+              period={periodLabel(report, t)} prevPeriod={data.previous ? periodLabel(data.previous, t) : null} />
             <Button ref={historyBtnRef} type="button" variant="ghost" size="sm" className="pointer-coarse:min-h-10" data-slot="te-history-open"
               onClick={() => setHistoryOpen(true)}>
               <History aria-hidden="true" /> {t('te.hist.open')}
@@ -2336,9 +2345,12 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
           approval={report.approval} />
       </header>
 
+      <ReportReviewProvider reportId={reportId} version={report.version ?? null} approval={report.approval} detail={approvalDetail}
+        template={tpl} resolve={resolve} uiLang={uiLang} readOnly={readOnly} onChanged={reviewOnChanged} openSection={openSection}>
       <ApprovalCard reportId={reportId} detail={approvalDetail} approval={report.approval} uiLang={uiLang} busy={busy}
         onBusy={setBusy} onRequest={requestApproval} onChanged={() => load({ keepDraft: true })}
         sentAt={report.last_sent_at} sentTo={report.last_sent_to} reportStatus={report.status} />
+      <ReportReviewTools />
 
       {state.error && (
         <AlertBanner tone="danger" title={t('te.reloadFailed')}
@@ -2453,6 +2465,8 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
       <ImageFillProvider sections={sections} images={images} readOnly={readOnly} onOpenSection={openSection} resolve={resolve}
         prev={prevImages}>
       {/* Bölüm kartları arası boşluk (2026-12-25, başlık bandı): sayfanın genel aralığından büyük — kartlar gözle ayrışsın */}
+      <PreviewLayout values={shownValues} template={tpl} previous={data.previous} images={images} channelName={channel?.name}
+        year={report?.year} month={report?.month} resolve={resolve} resolveText={resolveText} title={resolve(tpl.title)}>
       <div className="flex flex-col gap-6" data-slot="te-sections">
       {sections.map((s) => {
         const key = `${s.id}:${gen}`
@@ -2501,11 +2515,13 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
           errors={fieldErrors} onText={textOnChange} />
       })}
       </div>
+      </PreviewLayout>
       </ImageFillProvider>
       </IncidentOpContext.Provider>
       </PendingInputContext.Provider>
       </TopicOpenContext.Provider>
       </SectionOpenContext.Provider>
+      </ReportReviewProvider>
 
       {mailPreviewOpen && (
         <MailPreviewDialog reportId={reportId} reportVersion={report.version ?? null} contentRev={previewRev} open
