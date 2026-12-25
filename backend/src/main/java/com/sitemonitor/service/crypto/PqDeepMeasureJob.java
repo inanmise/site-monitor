@@ -35,8 +35,10 @@ import java.util.Objects;
  * Sonuç {@code latest_checks.pq_groups / pq_nodes / pq_deep_at} sütunlarına HEDEFLİ güncellemeyle yazılır (saatlik kontrolün
  * tüm-varlık kaydı bu sütunlara dokunmaz).
  *
- * <p>Küme güvenliği: yan iş + {@code scheduler_lock} {@value #LOCK}; her uç ayrıca {@code pq_deep_at} üzerinde koşullu
- * sahiplenilir (iki pod / iki tur aynı ucu aynı gün iki kez ölçmez). Tur başına en çok {@link #MAX_PER_TICK} uç ve
+ * <p>Küme güvenliği: yan iş + {@code scheduler_lock} {@value #LOCK}; her uç ayrıca AYRI bir sahiplenme damgası
+ * ({@code pq_deep_claim_at}) üzerinde koşullu sahiplenilir (iki pod / iki tur aynı ucu aynı gün iki kez ölçmez). Ölçüm
+ * zamanı {@code pq_deep_at} yalnız sonuçla yazılır: ölçüm sürerken ya da başarısız olunca eski veri eski kalır (8 günden
+ * eskisi hükme girmez). Tur başına en çok {@link #MAX_PER_TICK} uç ve
  * {@link #TICK_BUDGET_MS} süre; kapanış başlayınca yeni uç başlatılmaz. Hiçbir şey bildirmez, alarm açmaz.
  */
 @Service
@@ -66,7 +68,8 @@ public class PqDeepMeasureJob {
             + "JOIN latest_checks l ON l.domain = i.domain "
             + "WHERE i.active = TRUE AND (i.cert_source IS NULL OR i.cert_source <> 'MANUAL') "
             + "AND (l.status IS NULL OR l.status <> 'error') "
-            + "AND (l.pq_deep_at IS NULL OR l.pq_deep_at < ?) ORDER BY l.domain LIMIT ?";
+            + "AND (l.pq_deep_at IS NULL OR l.pq_deep_at < ?) "
+            + "AND (l.pq_deep_claim_at IS NULL OR l.pq_deep_claim_at < ?) ORDER BY l.domain LIMIT ?";
 
     private static final DateTimeFormatter ISO =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
@@ -146,7 +149,7 @@ public class PqDeepMeasureJob {
             Object tls = rs.getObject(5);
             due.add(new Target(rs.getString(1), rs.getInt(2) > 0 ? rs.getInt(2) : 443, rs.getBoolean(3),
                     rs.getString(4), tls instanceof Boolean b ? b : null));
-        }, cutoff, Math.max(1, maxPerTick));
+        }, cutoff, cutoff, Math.max(1, maxPerTick));
         long deadline = System.currentTimeMillis() + TICK_BUDGET_MS;
         boolean nodes = nodesEnabled();
         int measured = 0;
@@ -155,20 +158,22 @@ public class PqDeepMeasureJob {
         for (Target t : due) {
             if (closing || (s != null && s.sideJobsStopping())) break;
             if (System.currentTimeMillis() > deadline - GROUPS_BUDGET_MS) break;
+            // Önceki hüküm sahiplenmeden ÖNCE okunur (kart listesinin şu an gösterdiği; değişim → önbellek düşürülür).
+            PqcReadiness.Deep before = deepOf(t.domain(), now);
             String stamp = ISO.format(Instant.now());
             if (latestRepo.claimPqDeep(t.domain(), stamp, cutoff) != 1) {
                 claimedElsewhere++;
                 continue;
             }
             try {
-                PqcReadiness.Deep before = deepOf(t.domain(), now);
                 Measured m = measure(t, nodes);
                 store(t.domain(), m);
                 measured++;
                 if (!before.equals(PqDeepFacts.deep(m.groups().json(), m.nodes() == null ? null : m.nodes().json(),
                         m.measuredAt(), Instant.now()))) changed = true;
             } catch (RuntimeException e) {
-                // Sahiplenme damgası kalır: bu uç bugün yeniden denenmez (sonraki gün tekrar). Sınıf adı yalnız günlükte.
+                // Sahiplenme damgası kalır: bu uç bugün yeniden denenmez (sonraki gün tekrar); ölçüm zamanı değişmez, eski
+                // veri eski kalır. Sınıf adı yalnız günlükte.
                 log.debug("Derin PQ ölçümü başarısız ({}): {}", SecretMask.logUrl(t.domain()), e.getClass().getSimpleName());
             }
         }

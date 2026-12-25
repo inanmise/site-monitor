@@ -144,9 +144,16 @@ public class LatestCheck {
     @Column(columnDefinition = "TEXT", insertable = false, updatable = false)
     private String pqNodes;
 
-    /** Derin ölçümün UTC zamanı (aynı zamanda günlük işin sahiplenme damgası); null = hiç ölçülmedi. */
+    /** Derin ölçümün GERÇEK UTC zamanı (yalnız ölçüm sonucuyla yazılır); null = hiç ölçülmedi. */
     @Column(length = 30, insertable = false, updatable = false)
     private String pqDeepAt;
+
+    /**
+     * Günlük derin ölçüm işinin sahiplenme damgası (UTC). {@link #pqDeepAt}'ten AYRI tutulur: sahiplenme eski ölçümü taze
+     * göstermez, başarısız bir ölçüm tazeliği yenilemez. Yalnız {@code LatestCheckRepository#claimPqDeep} yazar.
+     */
+    @Column(length = 30, insertable = false, updatable = false)
+    private String pqDeepClaimAt;
 
     /** Uygulama katmanı sağlık kontrolleri — modal açılışında DEĞİL, kullanıcı isteğiyle koşar
      *  (K3/K4). Durum kısa bir etiket ("CLEAN"/"MIXED"/"ENABLED"/"MISSING"/"UNKNOWN"), yanında
