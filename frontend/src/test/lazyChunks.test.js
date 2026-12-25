@@ -431,4 +431,13 @@ describe('tembel parça kapısı — açılış paketi ve ekran ön-yükleme gra
     expect(users).toEqual([])
     expect(hasDynamic('components/heartbeat/HeartbeatGuideButton.jsx', dynamicPathRe('HeartbeatUsageGuide'))).toBe(true)
   })
+
+  it('Kanal raporu görsel düzenleyicisi (2026-12-25, C): pencere yalnız "Düzenle" ile import(); çizim modülleri annotate/ dışından statik alınmaz', () => {
+    const users = FILES.filter(({ src }) => staticImports(src).some((s) => /(^|\/)ImageAnnotateDialog(\.jsx)?$/.test(s))).map((x) => x.rel)
+    expect(users).toEqual([])
+    expect(hasDynamic('components/techerror/ReportImages.jsx', dynamicPathRe('annotate/ImageAnnotateDialog'))).toBe(true)
+    const outside = FILES.filter(({ rel: r, src }) => !r.startsWith('components/techerror/annotate/')
+      && staticImports(src).some((s) => /(^|\/)annotate\/(annotateModel|annotateCanvas|annotateRender)(\.js)?$/.test(s))).map((x) => x.rel)
+    expect(outside).toEqual([])
+  })
 })

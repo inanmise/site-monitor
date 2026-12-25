@@ -5129,3 +5129,160 @@ for (const vp of VIEWPORTS) {
     })
   })
 }
+
+// Görsel düzenleme (2026-12-25, paket C): yuvadaki görsel tarayıcıda düzenlenir (bulanıklaştırma / kapatma / kutu / ok / yazı),
+// ÖZGÜN çözünürlükte tek görsele yassılaştırılıp yuvanın olağan yükleme yolundan gider. Gerçek tuvalde: bulanıklaştırılan
+// bölge 16 px'lik tekdüze bloklardan oluşur (en az biri iki rengin ortalaması — geri döndürülemez), kutu kırmızı ve kendi
+// sınırları içinde; bölge dışı özgün kalır. "Geri al" özgün görseli yeniden yükler.
+for (const vp of VIEWPORTS) {
+  test.describe(`Kanal teknik hata raporları — görsel düzenleme (C) — ${vp.name} ${vp.width}`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch })
+
+    test('görsel düzenleme (C): bulanıklaştırma + kırmızı kutu özgün çözünürlükte PNG olarak yüklenir, Geri al özgünü geri yükler; sığar', async ({ page }) => {
+      test.setTimeout(150_000)
+      await mock(page)
+      await page.addInitScript(() => {
+        try { sessionStorage.setItem('sm.gaps.prompted', 'demo'); localStorage.setItem('site-monitor-lang', 'tr') } catch { /* yoksay */ }
+      })
+      const SRC_W = 800
+      const SRC_H = 400
+      const SOURCE = stripedPng(SRC_W, SRC_H)
+      const ON = [20, 90, 200]
+      const OFF = [240, 240, 240]
+      reportOverride = { ...REPORT, images: [{ id: 61, slot_id: 'monthly-tx', file_name: 'eylul-aylik-islem.png', content_type: 'image/png',
+        width: SRC_W, height: SRC_H, size_bytes: SOURCE.length }] }
+      let sourceReads = 0
+      await page.route((u) => new URL(u).pathname === '/api/tech-error-reports/images/61', async (route) => {
+        sourceReads++
+        await route.fulfill({ status: 200, contentType: 'image/png', body: SOURCE })
+      })
+      const settle = (loc) => loc.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => null))))
+      const editor = page.locator('[data-slot="te-report"]')
+      const slot = editor.locator('[data-slot-id="monthly-tx"]')
+
+      await page.goto('/?tab=channelreports&te_view=report&te_ch=10&te_rep=100')
+      await expect(slot.locator('[data-slot="te-image"]')).toBeVisible({ timeout: 20_000 })
+      const edit = slot.locator('[data-slot="te-image-edit"]')
+      await expect(edit).toBeVisible()
+      await expect(edit).toHaveAccessibleName(/^Düzenle: /)
+      // Ana eylem ızgarası değişmez (Görsel yükle · Ekrandan al · Panodan yapıştır · Kaldır) — Düzenle onun dışında
+      await expect(slot.locator('[data-slot="te-image-main-actions"] [data-slot="te-image-edit"]')).toHaveCount(0)
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-report"] [data-slot-id="monthly-tx"]'), 'küçük hedef (yuva)').toEqual([])
+      expect(await page.evaluate(clipped, '[data-slot="te-report"] [data-slot-id="monthly-tx"]'), 'kırpılan metin (yuva)').toEqual([])
+
+      await edit.click()
+      const dlg = page.locator('[data-slot="te-ann-dialog"]')
+      await expect(dlg).toBeVisible()
+      const stage = dlg.locator('[data-slot="te-ann-stage"]')
+      await expect(stage).toHaveAttribute('data-source', `${SRC_W}x${SRC_H}`, { timeout: 15_000 })
+      await expect(stage).toHaveAttribute('data-count', '0')
+      await expect(dlg.locator('[data-slot="te-ann-tool"]')).toHaveAttribute('data-tool', 'pixelate')
+      await settle(dlg)
+      const db = await dlg.boundingBox()
+      expect(db.x, 'pencere solda taşmaz').toBeGreaterThanOrEqual(-1)
+      expect(db.x + db.width, 'pencere sağda taşmaz').toBeLessThanOrEqual(vp.width + 1)
+      expect(await page.evaluate(clipped, '[data-slot="te-ann-dialog"]'), 'kırpılan metin (düzenleyici)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-ann-dialog"]'), 'küçük hedef (düzenleyici)').toEqual([])
+
+      // Kaynak koordinatından ekran noktasına (sahne ölçeği = sahne genişliği / kaynak genişliği)
+      const drag = async (from, to) => {
+        await stage.scrollIntoViewIfNeeded()
+        const b = await stage.boundingBox()
+        const k = b.width / SRC_W
+        const pt = (p) => [b.x + p[0] * k, b.y + p[1] * k]
+        await page.mouse.move(...pt(from))
+        await page.mouse.down()
+        await page.mouse.move(...pt([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2]), { steps: 4 })
+        await page.mouse.move(...pt(to), { steps: 4 })
+        await page.mouse.up()
+      }
+      const rectOf = async () => (await stage.getAttribute('data-selected-rect')).split(',').map(Number)
+
+      // ── Bulanıklaştırma (varsayılan araç) ─────────────────────────────────────────────────────────────────────────
+      await drag([40, 40], [330, 220])
+      await expect(stage).toHaveAttribute('data-count', '1')
+      const [px, py, pw, ph] = await rectOf()
+      expect(pw, 'bulanık bölge genişliği').toBeGreaterThan(200)
+      expect(ph, 'bulanık bölge yüksekliği').toBeGreaterThan(120)
+
+      // ── Kırmızı kutu ─────────────────────────────────────────────────────────────────────────────────────────────
+      await dlg.locator('[data-slot="te-ann-tool"]').getByRole('button', { name: 'Kutu' }).click()
+      await expect(dlg.locator('[data-slot="te-ann-tool"]')).toHaveAttribute('data-tool', 'box')
+      await dlg.locator('[data-slot="te-ann-color"]').getByRole('button', { name: 'Kırmızı' }).click()
+      await expect(dlg.locator('[data-slot="te-ann-color"]')).toHaveAttribute('data-color', 'red')
+      await drag([440, 90], [740, 330])
+      await expect(stage).toHaveAttribute('data-count', '2')
+      const [bx, by, bw, bh] = await rectOf()
+      expect(bw, 'kutu genişliği').toBeGreaterThan(220)
+      expect(await page.evaluate(clipped, '[data-slot="te-ann-dialog"]'), 'kırpılan metin (işaretli)').toEqual([])
+      await dlg.screenshot({ path: `test-results/te-annotate-${vp.name}.png` })
+
+      // ── Kaydet → yuvanın olağan yükleme yolu (tek yükleme, düzenlenmiş ad, PNG) ──────────────────────────────────
+      await dlg.locator('[data-slot="te-ann-save"]').click()
+      await expect.poll(() => uploads.length, { timeout: 20_000 }).toBe(1)
+      await expect(dlg).toBeHidden({ timeout: 10_000 })
+      const body = uploadBodies[0]
+      expect(body.includes(Buffer.from('filename="eylul-aylik-islem-duzenlendi.png"')), 'düzenlenmiş dosya adı').toBe(true)
+      expect(body.includes(Buffer.from('Content-Type: image/png')), 'PNG kaynak PNG olarak gider').toBe(true)
+      const out = decodePng(body)
+      expect(out, 'yüklenen PNG çözülür').not.toBeNull()
+      expect([out.w, out.h], 'özgün çözünürlük').toEqual([SRC_W, SRC_H])
+
+      // Bulanık bölge: bölgenin sol üst köşesine hizalı 16 px'lik bloklar TEKDÜZE; en az biri iki rengin ortalaması
+      const BLOCK = 16
+      const same = (a, b, tol = 0) => a.every((v, i) => Math.abs(v - b[i]) <= tol)
+      let blocks = 0
+      let mixed = 0
+      const nonUniform = []
+      for (let y0 = py; y0 + BLOCK <= py + ph - 2; y0 += BLOCK) {
+        for (let x0 = px; x0 + BLOCK <= px + pw - 2; x0 += BLOCK) {
+          const ref = out.px(x0, y0)
+          blocks++
+          if (!same(ref, ON, 3) && !same(ref, OFF, 3)) mixed++
+          let ok = true
+          for (let y = y0; y < y0 + BLOCK && ok; y++) {
+            for (let x = x0; x < x0 + BLOCK; x++) {
+              if (!same(out.px(x, y), ref)) { ok = false; break }
+            }
+          }
+          if (!ok) nonUniform.push(`${x0},${y0}`)
+        }
+      }
+      expect(blocks, 'denetlenen blok').toBeGreaterThan(80)
+      expect(nonUniform, 'tekdüze olmayan blok').toEqual([])
+      expect(mixed, 'iki rengin ortalaması olan blok (geri döndürülemez)').toBeGreaterThan(5)
+      // Bölge dışı özgün kalır (dama tahtası rengi)
+      const srcColor = (x, y) => ((Math.floor(x / 40) + Math.floor(y / 40)) % 2 === 0 ? ON : OFF)
+      for (const [x, y] of [[10, 10], [20, 380], [380, 300], [790, 10], [790, 390]]) {
+        expect(out.px(x, y), `özgün piksel ${x},${y}`).toEqual(srcColor(x, y))
+      }
+      // Kırmızı kutu: kenarlarda tam kırmızı pikseller, hepsi kutunun içinde
+      const RED = [220, 38, 38]
+      let reds = 0
+      const outside = []
+      for (let y = 0; y < SRC_H; y++) {
+        for (let x = 0; x < SRC_W; x++) {
+          if (!same(out.px(x, y), RED, 2)) continue
+          reds++
+          if (x < bx - 2 || x > bx + bw + 2 || y < by - 2 || y > by + bh + 2) outside.push(`${x},${y}`)
+        }
+      }
+      expect(reds, 'kutu kenarındaki kırmızı piksel').toBeGreaterThan(1.5 * (bw + bh))
+      expect(outside.slice(0, 5), 'kutu dışındaki kırmızı piksel').toEqual([])
+      // Kutunun içi özgün kalır (kenarlardan uzak bir nokta)
+      expect(out.px(bx + 60, by + 60), 'kutunun içi').toEqual(srcColor(bx + 60, by + 60))
+
+      // ── Geri al: özgün görsel aynen yeniden yüklenir ─────────────────────────────────────────────────────────────
+      const undo = page.locator('[data-slot="toast-action"]').filter({ hasText: 'Geri al' })
+      await expect(undo).toBeVisible()
+      await undo.click()
+      await expect.poll(() => uploads.length, { timeout: 20_000 }).toBe(2)
+      expect(uploadBodies[1].includes(Buffer.from('filename="eylul-aylik-islem.png"')), 'özgün dosya adı').toBe(true)
+      const back = decodePng(uploadBodies[1])
+      expect([back.w, back.h], 'özgün çözünürlük (geri al)').toEqual([SRC_W, SRC_H])
+      expect(back.px(px + 5, py + 5), 'bulanık bölge özgününe döndü').toEqual(srcColor(px + 5, py + 5))
+      expect(sourceReads, 'özgün görsel düzenleme için okundu').toBeGreaterThan(0)
+      expect(await page.evaluate(overflowX), 'yatay taşma').toBeLessThanOrEqual(1)
+    })
+  })
+}
