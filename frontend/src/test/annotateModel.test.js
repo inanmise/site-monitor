@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  COLORS, COVER_COLOR, DRAW_TOOLS, EDIT_JPEG_QUALITY, HISTORY_MAX, MAX_TEXT_CHARS, TOOLS, arrowGeometry, boundsOf, canRedo, canUndo,
+  COLORS, COVER_COLOR, DRAW_TOOLS, EDIT_JPEG_QUALITIES, EDIT_JPEG_QUALITY, EDIT_MAX_BYTES, HISTORY_MAX, centeredSize, createCentered,
+  exceedsUploadLimit, keyResize, nextJpegQuality, MAX_TEXT_CHARS, TOOLS, arrowGeometry, boundsOf, canRedo, canUndo,
   cleanText, colorHex, createArrow, createHistory, createRect, createText, defaultsFor, dropBlankText, editedFileName,
   exportTypeFor, handleAt, handlesFor, hasChanges, hitTest, hitsAnnotation, intRect, isBlankText, keyStep, moveAnnotation,
   pixelateImageData, pushHistory, redoHistory, removeAnnotation, renderable, replaceAnnotation, resizeAnnotation,
@@ -8,7 +9,7 @@ import {
 } from '../components/techerror/annotate/annotateModel.js'
 import { renderAnnotations, textBackground } from '../components/techerror/annotate/annotateRender.js'
 
-// Görsel düzenleme (2026-12-25, paket C) — saf model: işaretler kaynak pikselinde, pikselleştirme geri dönülemez.
+// Görsel düzenleme (2026-12-25, paket C) — saf model: işaretler kaynak pikselinde, pikselleştirme kayıplı (iri blok).
 const W = 1600
 const H = 900
 const measure = (text, size) => String(text).length * size * 0.5
@@ -26,12 +27,12 @@ describe('annotateModel — sabitler ve varsayılanlar', () => {
   })
 
   it('defaultsFor: büyük görselde kalın çizgi / iri blok, küçük görselde taban değerler', () => {
-    expect(defaultsFor(W, H)).toEqual({ stroke: 5, textSize: 36, block: 27, minRect: 16 })
-    expect(defaultsFor(200, 100)).toEqual({ stroke: 2, textSize: 14, block: 16, minRect: 4 })
-    // 4K ekran görüntüsü: blok 64, yazı 86
-    expect(defaultsFor(3840, 2160)).toEqual({ stroke: 11, textSize: 86, block: 64, minRect: 16 })
+    expect(defaultsFor(W, H)).toEqual({ stroke: 5, textSize: 36, block: 40, minRect: 16 })
+    expect(defaultsFor(200, 100)).toEqual({ stroke: 2, textSize: 14, block: 24, minRect: 4 })
+    // 4K ekran görüntüsü: blok 96 (uzun kenarın kırkta biri), yazı 86
+    expect(defaultsFor(3840, 2160)).toEqual({ stroke: 11, textSize: 86, block: 96, minRect: 16 })
     // Bozuk ölçü → 1 × 1
-    expect(defaultsFor(NaN, undefined)).toEqual({ stroke: 2, textSize: 14, block: 16, minRect: 4 })
+    expect(defaultsFor(NaN, undefined)).toEqual({ stroke: 2, textSize: 14, block: 24, minRect: 4 })
   })
 
   it('textSizeFor: temel boyun katı, en az 8', () => {
@@ -48,7 +49,7 @@ describe('annotateModel — işaret üretimi', () => {
     const box = createRect('box', 'a1', { x: 500, y: 400 }, { x: 100, y: 100 }, W, H)
     expect(box).toEqual({ id: 'a1', kind: 'box', x: 100, y: 100, w: 400, h: 300, color: '#dc2626', stroke: 5 })
     const pix = createRect('pixelate', 'a2', { x: 10, y: 10 }, { x: 2000, y: 2000 }, W, H)
-    expect(pix).toEqual({ id: 'a2', kind: 'pixelate', x: 10, y: 10, w: 1590, h: 890, block: 27 })
+    expect(pix).toEqual({ id: 'a2', kind: 'pixelate', x: 10, y: 10, w: 1590, h: 890, block: 40 })
     const cov = createRect('cover', 'a3', { x: 0, y: 0 }, { x: 5, y: 5 }, W, H)
     // Çok küçük sürükleme: en az minRect (16) kenar
     expect(cov).toEqual({ id: 'a3', kind: 'cover', x: 0, y: 0, w: 16, h: 16, color: '#000000' })
@@ -252,7 +253,7 @@ describe('annotateModel — değişiklik ve geçmiş', () => {
   })
 })
 
-describe('annotateModel — pikselleştirme geri döndürülemez', () => {
+describe('annotateModel — pikselleştirme kayıplı', () => {
   function rgba(w, h, fn) {
     const d = new Uint8ClampedArray(w * h * 4)
     for (let y = 0; y < h; y += 1) {
@@ -323,6 +324,63 @@ describe('annotateModel — dışa aktarma kararı', () => {
     expect(editedFileName('', 'image/png')).toBe('gorsel-duzenlendi.png')
     expect(editedFileName('çşğ.png', 'image/webp')).toBe('csg-duzenlendi.png')
     expect(editedFileName('x'.repeat(200), 'image/png')).toBe(`${'x'.repeat(80)}-duzenlendi.png`)
+  })
+
+  it('JPEG kalitesi 5 MB üstünde 0,95 → 0,9 → 0,85 → 0,8 adımlarıyla düşer; PNG ve sınır altı dokunulmaz', () => {
+    expect(EDIT_MAX_BYTES).toBe(5 * 1024 * 1024)
+    expect(EDIT_JPEG_QUALITIES).toEqual([0.95, 0.9, 0.85, 0.8])
+    const big = EDIT_MAX_BYTES + 1
+    expect(nextJpegQuality('image/jpeg', big, 0.95)).toBe(0.9)
+    expect(nextJpegQuality('image/jpeg', big, 0.9)).toBe(0.85)
+    expect(nextJpegQuality('image/jpeg', big, 0.85)).toBe(0.8)
+    // En düşük basamakta durur (sınırsız döngü yok)
+    expect(nextJpegQuality('image/jpeg', big, 0.8)).toBeNull()
+    expect(nextJpegQuality('image/jpeg', EDIT_MAX_BYTES, 0.95)).toBeNull()
+    expect(nextJpegQuality('image/png', big, 0.95)).toBeNull()
+    expect(nextJpegQuality('image/jpeg', NaN, 0.95)).toBeNull()
+    expect(nextJpegQuality('image/jpeg', big, 0.5)).toBeNull()
+  })
+
+  it('exceedsUploadLimit: yalnız 5 MB üstü dosya', () => {
+    expect(exceedsUploadLimit({ size: EDIT_MAX_BYTES + 1 })).toBe(true)
+    expect(exceedsUploadLimit({ size: EDIT_MAX_BYTES })).toBe(false)
+    expect(exceedsUploadLimit(null)).toBe(false)
+    expect(exceedsUploadLimit({})).toBe(false)
+  })
+})
+
+describe('annotateModel — klavyeyle ekleme ve boyutlandırma', () => {
+  it('centeredSize: kısa kenarın dörtte biri, en az minRect, en çok kısa kenar', () => {
+    expect(centeredSize(W, H, 16)).toBe(225)
+    expect(centeredSize(40, 20, 16)).toBe(16)
+    expect(centeredSize(10, 8, 16)).toBe(8)
+    expect(centeredSize(NaN, NaN, undefined)).toBe(1)
+  })
+
+  it('createCentered: dikdörtgen türleri ortada kare, ok karenin köşegeni; yazı / seç için null', () => {
+    const opts = { minRect: 16, color: '#2563eb', stroke: 5, block: 40 }
+    expect(createCentered('cover', 'c1', W, H, opts)).toEqual({ id: 'c1', kind: 'cover', x: 688, y: 338, w: 225, h: 225, color: '#000000' })
+    expect(createCentered('pixelate', 'c2', W, H, opts)).toEqual({ id: 'c2', kind: 'pixelate', x: 688, y: 338, w: 225, h: 225, block: 40 })
+    expect(createCentered('box', 'c3', W, H, opts)).toMatchObject({ kind: 'box', x: 688, y: 338, w: 225, h: 225, color: '#2563eb', stroke: 5 })
+    expect(createCentered('arrow', 'c4', W, H, opts)).toMatchObject({ kind: 'arrow', x1: 688, y1: 563, x2: 913, y2: 338 })
+    expect(createCentered('text', 'c5', W, H, opts)).toBeNull()
+    expect(createCentered('select', 'c6', W, H, opts)).toBeNull()
+    // Küçük görsel: görselin içinde kalır
+    const tiny = createCentered('cover', 'c7', 10, 8, { minRect: 16 })
+    expect(tiny.x).toBeGreaterThanOrEqual(0)
+    expect(tiny.x + tiny.w).toBeLessThanOrEqual(10)
+    expect(tiny.y + tiny.h).toBeLessThanOrEqual(8)
+  })
+
+  it('keyResize: dikdörtgende sağ alt köşe, okta bitiş ucu; sol üst sabit, görselin içinde, yazı aynen', () => {
+    const r = { id: 'r', kind: 'box', x: 100, y: 100, w: 200, h: 100, color: '#dc2626', stroke: 5 }
+    expect(keyResize(r, 10, 0, W, H, 16)).toMatchObject({ x: 100, y: 100, w: 210, h: 100 })
+    expect(keyResize(r, 0, -500, W, H, 16)).toMatchObject({ x: 100, y: 100, w: 200, h: 16 })
+    expect(keyResize(r, 5000, 0, W, H, 16)).toMatchObject({ x: 100, w: 1500 })
+    const ar = { id: 'o', kind: 'arrow', x1: 10, y1: 10, x2: 50, y2: 50 }
+    expect(keyResize(ar, 10, -10, W, H, 16)).toMatchObject({ x1: 10, y1: 10, x2: 60, y2: 40 })
+    const tx = { id: 't', kind: 'text', x: 0, y: 0, w: 10, h: 10, text: 'a', size: 20 }
+    expect(keyResize(tx, 10, 10, W, H, 16)).toBe(tx)
   })
 })
 

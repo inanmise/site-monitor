@@ -127,9 +127,36 @@ public class TechErrorReviewNoteService {
         return notes.save(n);
     }
 
-    /** Yazarın kendi taslağını siler; 0 satır = başkasının, gönderilmiş ya da yok. */
+    /**
+     * Onay isteği sahiplenmesi: kazanan, yeniden gönderim mi (aynı içerik için bekleyen istek — taslaklar korunur).
+     */
+    public record RequestClaim(boolean won, boolean resend) {}
+
+    /**
+     * Onay isteğini sahiplenir ve (yeniden gönderim değilse) önceki isteğin gönderilmemiş taslak notlarını siler — TEK işlemde,
+     * rapor satır kilidi İLK iş alınarak (inceleme 2026-12-25). Taslak ekleme ({@link #add}) aynı kilidi önce aldığından:
+     * sahiplenmeden önce yazılmış her taslak eski (eskimiş) isteğe aittir ve silinir; sahiplenme commit olduktan sonra eklenen
+     * yeni turun taslağı dokunulmaz kalır. Sahiplenme kaybederse (409) hiçbir taslak silinmez. Yeniden gönderim (aynı içerik için
+     * bekleyen istek, hatırlatma) aynı istektir — taslaklar korunur. {@code resend} kilitten SONRA okunan satırdan karar verilir.
+     */
+    @Transactional
+    public RequestClaim claimRequest(Long reportId, long rev, Instant at, Long by, Instant resendBefore) {
+        reports.lockRow(reportId);
+        TechErrorReport r = service.report(reportId);
+        boolean resend = "PENDING".equals(r.getApprovalState()) && r.getApprovalRev() != null && r.getApprovalRev() == rev;
+        if (reports.requestApproval(reportId, rev, at, by, resendBefore) == 0) return new RequestClaim(false, resend);
+        if (!resend) notes.deleteDrafts(reportId);
+        return new RequestClaim(true, resend);
+    }
+
+    /**
+     * Yazarın kendi taslağını siler; 0 satır = başkasının, gönderilmiş ya da yok. Rapor satır kilidi önce alınır — kararla
+     * ({@link #submitDrafts}) aynı anda silinen taslak e-postada "gönderildi" diye listelenmesin.
+     */
+    @Transactional
     public boolean deleteOwnDraft(Long reportId, Long noteId, Long authorId) {
         if (authorId == null) return false;
+        reports.lockRow(reportId);
         return notes.deleteOwnDraft(noteId, reportId, authorId) > 0;
     }
 
@@ -149,18 +176,22 @@ public class TechErrorReviewNoteService {
 
     /**
      * Ret kazandı: taslaklar gönderilir. Dönüş: e-posta satırları (bölüm başlığı / alan etiketi çözülmüş, şablon sırasında).
-     * Okuma + güncelleme sırası: önce taslaklar okunur, sonra güncellenir — kararla aynı anda yeni taslak eklenemez (durum artık
-     * REJECTED, ekleme satır kilidinden sonra reddeder).
+     * Rapor satır kilidi İLK iş alınır (inceleme 2026-12-25), sonra taslaklar okunur ve güncellenir — okuma ile güncelleme
+     * arasında ekleme / silme olamaz (ikisi de aynı kilidi önce alır; durum artık REJECTED olduğundan ekleme 409 döner).
      */
+    @Transactional
     public List<MailLine> submitDrafts(TechErrorReport r, String channelName, Instant at) {
+        reports.lockRow(r.getId());
         List<TechErrorReviewNote> drafts = notes.drafts(r.getId());
         if (drafts.isEmpty()) return List.of();
         notes.submitDrafts(r.getId(), at);
         return mailLines(r, channelName, drafts);
     }
 
-    /** Onay kazandı: taslaklar silinir, önceki turların açık notları kapanır. */
+    /** Onay kazandı: taslaklar silinir, önceki turların açık notları kapanır (rapor satır kilidi altında, tek işlemde). */
+    @Transactional
     public void onApproved(Long reportId, Long byId, String byName, Instant at) {
+        reports.lockRow(reportId);
         notes.deleteDrafts(reportId);
         notes.resolveAllOpen(reportId, at, byId, fit(byName, 200));
     }

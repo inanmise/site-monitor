@@ -9,7 +9,7 @@ import { Button } from '@/components/shadcn/button'
 import { isUnsureResult } from '../../../utils/unsureResult.js'
 import { FieldAuthorsContext, ReviewNotesContext, ReviewToolsContext } from './reviewContext.js'
 import {
-  ORPHAN_SECTION, approvalFingerprint, draftCount, notesBySection, openSectionIds, reviewUnsupported,
+  ORPHAN_SECTION, approvalFingerprint, draftCount, notesBySection, openSectionIds, reviewForbidden, reviewUnsupported,
   sectionAuthorKeys, sectionTitleOf,
 } from './reviewModel.js'
 
@@ -26,8 +26,8 @@ export const AUTHORS_RELOAD_DELAY_MS = 1500
  *
  * <p>Okumalar: yazarlar rapor açılınca, sonra her kayıttan (sürüm değişince) `AUTHORS_RELOAD_DELAY_MS` sonra; notlar
  * açılışta, onay süreci değişince (istek / karar / bayatlama) ve kayıttan sonra. Her okuma sıra numarası + iptal ile;
- * eski sunucu (404 / 405) ya da erişim yok (403) → özellik çizilmez; geçici hata → son bilinen durum kalır (notlarda
- * küçük bir "okunamadı" bandı).
+ * eski sunucu (404 / 405) → özellik çizilmez; erişim yok (403) → "yetkiniz yok" notu, okuma kapanmaz (sonraki tetikte
+ * yeniden denenir); geçici hata → son bilinen durum kalır (notlarda küçük bir "okunamadı" bandı).
  */
 export function ReportReviewProvider({ reportId, version, approval, detail, template, resolve, uiLang, readOnly,
   onChanged, openSection, children }) {
@@ -35,7 +35,7 @@ export function ReportReviewProvider({ reportId, version, approval, detail, temp
   const toast = useToast()
   const [authors, setAuthors] = useState(null)
   const [listing, setListing] = useState(null)
-  const [notesState, setNotesState] = useState('loading')   // loading | ok | failed | off
+  const [notesState, setNotesState] = useState('loading')   // loading | ok | failed | off | forbidden
   const [busyId, setBusyId] = useState(null)
   const [dialog, setDialog] = useState(null)                // null | { kind: 'add', sectionId } | { kind: 'request' }
   const onChangedRef = useRef(onChanged)
@@ -61,6 +61,8 @@ export function ReportReviewProvider({ reportId, version, approval, detail, temp
     } else if (reviewUnsupported(res)) {
       authorsOff.current = true
       setAuthors(null)
+    } else if (reviewForbidden(res)) {
+      setAuthors(null)                                       // kapanmaz: sonraki tetikte yeniden denenir
     }
     // geçici hata: son bilinen yazarlar kalır (yoksa hiçbir satır çizilmez)
   }, [reportId])
@@ -81,6 +83,9 @@ export function ReportReviewProvider({ reportId, version, approval, detail, temp
       notesOff.current = true
       setListing(null)
       setNotesState('off')
+    } else if (reviewForbidden(res)) {
+      setListing(null)                                       // kapanmaz: sonraki tetikte yeniden denenir
+      setNotesState('forbidden')
     } else {
       setNotesState('failed')
     }
@@ -263,6 +268,16 @@ export const ReportReviewTools = memo(function ReportReviewTools() {
   const t = useT()
   const ctx = useContext(ReviewToolsContext)
   if (!ctx || ctx.state === 'off') return null
+  if (ctx.state === 'forbidden') {
+    return (
+      <div className="flex flex-col gap-3" data-slot="te-review-tools">
+        <Alert variant="default" className="mb-0" data-slot="te-review-forbidden">
+          <MessageSquareWarning aria-hidden="true" />
+          <AlertTitle className="line-clamp-none [overflow-wrap:anywhere]">{t('te.rev.noPermission')}</AlertTitle>
+        </Alert>
+      </div>
+    )
+  }
   const { openIds, bySection, drafts, canAdd, canRequest, template, resolve, onAdd, onRequest, onJump } = ctx
   const orphan = bySection.get(ORPHAN_SECTION)?.open || []
   const sectionCount = openIds.filter((id) => id !== ORPHAN_SECTION).length + (orphan.length ? 1 : 0)

@@ -3,12 +3,15 @@
  * yazı ekleme. Hassas bilgiyi kapatmak için. İşlem tarayıcıda yapılır, görsel sunucuya düzenlenmiş hâliyle gider.").
  *
  * <p>İşaretler HER ZAMAN kaynak piksellerinde tutulur (görselin gerçek çözünürlüğü); ekrandaki çizim yalnız ölçekle
- * çarpılır. Liste sırası çizim sırasıdır (sonraki üsttedir). Pikselleştirme GERİ DÖNÜLMEZDİR: bölge, bölgenin sol üst
- * köşesine hizalı bloklara bölünür ve her blok tek renge (ortalamaya) boyanır — dışa aktarılan dosyada bloğun içindeki
- * özgün piksellerden hiçbiri kalmaz. DOM / tuval yok — tamamı birim testli (`annotateModel.test.js`).
+ * çarpılır. Liste sırası çizim sırasıdır (sonraki üsttedir). Pikselleştirme KAYIPLIDIR ama "geri çıkarılamaz" değildir:
+ * bölge, bölgenin sol üst köşesine hizalı bloklara bölünür ve her blok tek renge (ortalamaya) boyanır — dışa aktarılan
+ * dosyada bloğun içindeki özgün piksellerden hiçbiri kalmaz; yine de kısa, bilinen yazı tipindeki metin (parola, anahtar,
+ * kimlik numarası) blok ortalamalarından tahminle geri bulunabilir (Depix türü saldırı). Bu yüzden blok iri tutulur ve
+ * arayüz böyle bilgiler için düz "Kapat" aracını önerir. DOM / tuval yok — tamamı birim testli (`annotateModel.test.js`).
  */
 
 import { HANDLES, drawRect, moveRect, resizeRect } from '../capture/captureModel.js'
+import { SERVER_IMAGE } from '../imagePrep.js'
 
 /** Araçlar (sıra = araç çubuğu sırası). */
 export const TOOLS = Object.freeze(['pixelate', 'cover', 'box', 'arrow', 'text', 'select'])
@@ -32,6 +35,28 @@ export const TEXT_SIZES = Object.freeze([
 ])
 /** JPEG kaynak düzenlenince yine JPEG'e bu kaliteyle yazılır (yükleme hattının kalitesiyle aynı). */
 export const EDIT_JPEG_QUALITY = 0.95
+/**
+ * JPEG çıktı sunucu sınırını (`SERVER_IMAGE.maxBytes`, 5 MB) aşarsa sırayla denenen kaliteler. Çözünürlük değişmez; en
+ * düşük kalitede de aşarsa dosya böyle verilir ve yuvanın hazırlama yolu (`prepareImage`) boyutu küçültür.
+ */
+export const EDIT_JPEG_QUALITIES = Object.freeze([EDIT_JPEG_QUALITY, 0.9, 0.85, 0.8])
+/** Düzenlenmiş dosyanın sunucu sınırı (yuvanın hazırlama yolu bunun üstünü küçültür). */
+export const EDIT_MAX_BYTES = SERVER_IMAGE.maxBytes
+
+/**
+ * JPEG çıktının bir sonraki denenecek kalitesi: dosya sınırı aşıyorsa ve sırada daha düşük kalite varsa o, aksi hâlde
+ * `null` (PNG'de hep `null` — PNG kayıpsızdır, kalite yok).
+ */
+export function nextJpegQuality(type, size, quality) {
+  if (type !== 'image/jpeg' || !(finite(size) > EDIT_MAX_BYTES)) return null
+  const i = EDIT_JPEG_QUALITIES.indexOf(quality)
+  return i >= 0 && i < EDIT_JPEG_QUALITIES.length - 1 ? EDIT_JPEG_QUALITIES[i + 1] : null
+}
+
+/** Dışa aktarılan dosya sunucu sınırını aşıyor mu (yüklenirken boyutu küçültülecek)? */
+export function exceedsUploadLimit(file) {
+  return finite(file?.size) > EDIT_MAX_BYTES
+}
 /** Geri al adımı tavanı. */
 export const HISTORY_MAX = 100
 /** Bir görselde en çok işaret (çizim maliyeti sınırlı kalsın). */
@@ -52,7 +77,8 @@ export function isRectKind(kind) {
 
 /**
  * Görselin boyuna göre varsayılanlar: çizgi kalınlığı, yazı temel boyu, pikselleştirme bloğu, en küçük işaret kenarı.
- * Büyük ekran görüntüsünde 2 px'lik çizgi ya da 8 px'lik blok görünmez kalırdı.
+ * Büyük ekran görüntüsünde 2 px'lik çizgi ya da 8 px'lik blok görünmez kalırdı. Blok bilerek İRİ (en az 24 px, uzun
+ * kenarın kırkta biri): küçük blokta harf şekilleri ortalamalardan tahmin edilebilir (Depix türü geri bulma).
  */
 export function defaultsFor(W, H) {
   const w = Math.max(1, finite(W, 1))
@@ -62,7 +88,7 @@ export function defaultsFor(W, H) {
   return {
     stroke: Math.max(2, Math.round(short / 200)),
     textSize: clamp(Math.round(short / 25), 14, 160),
-    block: Math.max(16, Math.round(long / 60)),
+    block: Math.max(24, Math.round(long / 40)),
     minRect: clamp(Math.round(short / 50), 4, 16),
   }
 }
@@ -207,6 +233,46 @@ export function createArrow(id, p1, p2, W, H, opts = {}) {
   }
 }
 
+/**
+ * Klavyeyle eklenen işaretin kenarı: görselin kısa kenarının dörtte biri (en az `minRect`, en çok kısa kenar).
+ */
+export function centeredSize(W, H, minRect) {
+  const w = Math.max(1, finite(W, 1))
+  const h = Math.max(1, finite(H, 1))
+  const short = Math.min(w, h)
+  const min = Math.max(1, finite(minRect, defaultsFor(w, h).minRect))
+  return clamp(Math.round(short / 4), Math.min(min, short), short)
+}
+
+/**
+ * Klavye (Enter / "Ortaya ekle") ile görselin ORTASINA yeni işaret (WCAG 2.1.1: fare olmadan da eklenebilsin).
+ * Dikdörtgen türleri: kısa kenarın dörtte biri kadar kare; ok: o karenin sol altından sağ üstüne. Görselin içinde kalır.
+ * Yazı için `createText` kullanılır (ölçüsü yazıya göre) — burada `null` döner.
+ */
+export function createCentered(kind, id, W, H, opts = {}) {
+  const w = Math.max(1, finite(W, 1))
+  const h = Math.max(1, finite(H, 1))
+  const s = centeredSize(w, h, opts.minRect)
+  const x1 = clamp(Math.round((w - s) / 2), 0, Math.max(0, w - s))
+  const y1 = clamp(Math.round((h - s) / 2), 0, Math.max(0, h - s))
+  const x2 = x1 + s
+  const y2 = y1 + s
+  if (kind === 'arrow') return createArrow(id, { x: x1, y: y2 }, { x: x2, y: y1 }, w, h, opts)
+  if (isRectKind(kind)) return createRect(kind, id, { x: x1, y: y1 }, { x: x2, y: y2 }, w, h, opts)
+  return null
+}
+
+/**
+ * Klavyeyle boyutlandırma (Shift+Alt+ok): dikdörtgende sağ alt köşe ("se"), okta bitiş ucu oynar; sol / üst kenar sabit.
+ * Yazı boyu araç çubuğundan değişir — burada aynen döner.
+ */
+export function keyResize(a, dx, dy, W, H, minRect) {
+  if (!a) return a
+  if (a.kind === 'arrow') return resizeAnnotation(a, 'end', dx, dy, W, H, minRect)
+  if (isRectKind(a.kind)) return resizeAnnotation(a, 'se', dx, dy, W, H, minRect)
+  return a
+}
+
 /** Yazı kutusunu görselin içine yerleştirir (kutu görselden büyükse sol / üst kenara dayanır). */
 export function placeText(a, W, H) {
   return {
@@ -320,7 +386,8 @@ export function intRect(r, W, H) {
 /**
  * Pikselleştirme (yerinde): `data` = bölgenin RGBA pikselleri (`width` × `height`, ör. `getImageData` ile alınmış bölge).
  * Bölge sol üst köşesine hizalı `block` × `block` karelere bölünür; her karenin bütün pikselleri karenin ortalamasına
- * boyanır (renk alfa ağırlıklı — saydam pikselin rengi ortalamayı kirletmez). Geri döndürülemez: kare içinde tek değer kalır.
+ * boyanır (renk alfa ağırlıklı — saydam pikselin rengi ortalamayı kirletmez). Kayıplı: kare içinde tek değer kalır (özgün pikseller
+ * dosyada yoktur; kısa metin yine de ortalamalardan tahmin edilebilir — hassas bilgi için düz kaplama).
  */
 export function pixelateImageData(data, width, height, block) {
   const w = Math.max(0, Math.floor(finite(width)))

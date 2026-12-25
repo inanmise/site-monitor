@@ -2,7 +2,9 @@
 // yuvası kopyalama ve başka kanaldan TEK bölüm alma. Saf işlevler — yalnız taslağı değiştirir, kaydetmez; sunucu kaydı yine
 // doğrular. Kimlikler şablon genelinde tekildir ve ASLA yeniden kullanılmaz (`newId`): silinmiş bir alanın kimliği yeni bir
 // alana verilirse eski raporların değerleri / görselleri ona bağlanırdı.
-import { LIMITS, allFields, allSlots, canonicalTemplate, newId, summaryRefs } from './techErrorModel.js'
+import {
+  LIMITS, allFields, allSlots, calcInput, calcRatioRef, canonicalTemplate, effectiveBetter, effectiveTarget, newId, summaryRefs,
+} from './techErrorModel.js'
 
 /** Sunucunun şablon JSON sınırı (TechErrorTemplate.MAX_JSON_CHARS = 64 * 1024). */
 export const TEMPLATE_MAX_CHARS = 64 * 1024
@@ -151,7 +153,7 @@ export function rewriteLine(line, mapId) {
   let out = str
   for (let i = refs.length - 1; i >= 0; i--) {
     const r = refs[i]
-    const next = mapId(r.id, 'line')
+    const next = mapId(r.id, 'line', { ref: r.kind, choice: r.yes != null })
     if (next == null) return null
     if (next === r.id) continue
     const prefix = `{${r.kind}:`
@@ -166,8 +168,9 @@ export function rewriteLine(line, mapId) {
 }
 
 /**
- * Bölümün başvurularını `mapId(id, kind)` ile yeniden yazar (`kind`: skip, calc, line, tile, series, ratio, host);
- * null dönen başvuru düşer ve `dropped` listesine yazılır (alan bağı / hesap kaldırılır, cümle düşer …).
+ * Bölümün başvurularını `mapId(id, kind, ctx)` ile yeniden yazar (`kind`: skip, calc, line, tile, series, ratio, host;
+ * `ctx`: hesapta `{ calc: tür, key }`, cümlede `{ ref: f|d|t|dt, choice }`); null dönen başvuru düşer ve `dropped` listesine
+ * yazılır (alan bağı / hesap kaldırılır, cümle düşer …).
  */
 export function rewriteSectionRefs(section, mapId, dropped = []) {
   const out = { ...section }
@@ -187,7 +190,7 @@ export function rewriteSectionRefs(section, mapId, dropped = []) {
         let missing = null
         for (const k of keys) {
           if (typeof c[k] !== 'string' || c[k] === '') continue
-          const n = mapId(c[k], 'calc')
+          const n = mapId(c[k], 'calc', { calc: f.calc.kind, key: k })
           if (n == null) { missing = c[k]; break }
           c[k] = n
         }
@@ -301,6 +304,24 @@ export function duplicateItem(draft, list, itemId, { now, rand } = {}) {
   return sizeChecked({ draft: withSection(draft, at.sectionIndex, { ...sec, [list]: items }), id })
 }
 
+/** Hesap başvurusu sunucu kuralına uyuyor mu: oran → sayı (hesapsız ya da konulardan toplam), değişim / artış → hesapsız
+ * sayı, karşılaştırma → şablonda hedefi ve yönü olan yüzde (TechErrorCalc.ratioRef / input / result). */
+function calcRefFits(f, calcKind) {
+  if (calcKind === 'compare') return f.type === 'percent' && effectiveTarget(f, null) != null && effectiveBetter(f) !== 'none'
+  if (calcKind === 'ratio') return calcRatioRef(f)
+  return calcInput(f)
+}
+
+/** Özet cümlesi başvurusu: seçim yalnız evet/hayırda, uzun açıklama özete girmez, fark sayı / yüzdede, hedef ve hedefe
+ * uzaklık hedefli yüzdede (techErrorModel.summaryLineIssues ile aynı kural). */
+function lineRefFits(f, ctx) {
+  if (f.type === 'textarea') return false
+  if (ctx?.choice && f.type !== 'yesno') return false
+  if (ctx?.ref === 'd') return f.type === 'number' || f.type === 'percent'
+  if (ctx?.ref === 't' || ctx?.ref === 'dt') return effectiveTarget(f, null) != null
+  return true
+}
+
 /**
  * Başka kanalın şablonundaki TEK bölümü taslağın sonuna ekler. Bölüm ve her öğesi YENİ kimlik alır (kanallar varsayılan
  * şablondan geldiğinde kimlikler çakışır); bölüm içi başvurular yeni kimliklere bağlanır. Dışarıya başvuru yalnız bu
@@ -319,20 +340,25 @@ export function importSection(draft, srcTemplate, srcSectionId, { now, rand } = 
   const targetFields = new Map(allFields(draft).map((f) => [f.id, f]))
   const srcFields = new Map(allFields(srcTemplate).map((f) => [f.id, f]))
   const relinked = []
-  const relinkable = (ref, kind) => {
+  // Sunucunun kuralları (TechErrorTemplate.resolveSkipRefs / trendable, TechErrorCalc.input / ratioRef / compare,
+  // TechErrorSummary): uymayan bağ kopyalanmaz, düşer. Kaynak şablonda OLMAYAN alana başvuru (kaynakta zaten kopuk)
+  // taslaktaki aynı kimlikli bambaşka bir alana bağlanmaz.
+  const relinkable = (ref, kind, ctx) => {
     if (kind === 'host') return (draft.sections || []).some((s) => s.id === ref && s.kind === 'summary')
     const tf = targetFields.get(ref)
-    if (!tf) return false
     const sf = srcFields.get(ref)
-    if (sf && sf.type !== tf.type) return false
-    if (kind === 'skip') return tf.type === 'yesno' && !tf.calc?.kind
+    if (!tf || !sf || sf.type !== tf.type) return false
+    if (kind === 'skip') return tf.type === 'yesno' && !tf.calc?.kind && !tf.skip_if_no
     if (kind === 'ratio') return tf.type === 'number'
+    if (kind === 'calc') return calcRefFits(tf, ctx?.calc)
+    if (kind === 'line') return lineRefFits(tf, ctx)
+    if (kind === 'tile' || kind === 'series') return tf.type === 'number' || tf.type === 'percent'
     return true
   }
   const dropped = []
-  const copy = withFreshIds(rewriteSectionRefs(src, (ref, kind) => {
+  const copy = withFreshIds(rewriteSectionRefs(src, (ref, kind, ctx) => {
     if (map.has(ref)) return map.get(ref)
-    if (!relinkable(ref, kind)) return null
+    if (!relinkable(ref, kind, ctx)) return null
     if (!relinked.some((r) => r.ref === ref)) {
       const target = kind === 'host' ? draft.sections.find((s) => s.id === ref) : targetFields.get(ref)
       relinked.push({ kind, ref, label: (kind === 'host' ? target?.title : target?.label) || ref })

@@ -22,6 +22,7 @@ import TechErrorReportsPage from '../components/techerror/TechErrorReportsPage.j
 import CompareButton from '../components/techerror/compare/CompareButton.jsx'
 import CompareSheet from '../components/techerror/compare/CompareSheet.jsx'
 import FieldAuthorLine from '../components/techerror/review/FieldAuthorLine.jsx'
+import { ReportReviewProvider, ReportReviewTools } from '../components/techerror/review/ReportReview.jsx'
 import { FieldAuthorsContext } from '../components/techerror/review/reviewContext.js'
 import PreviewLayout from '../components/techerror/preview/PreviewLayout.jsx'
 import { PREVIEW_STORAGE_KEY } from '../components/techerror/preview/previewModel.js'
@@ -335,6 +336,47 @@ describe('PO bölüm notları ve "değişiklik iste" (B)', () => {
     expect(slot('te-review-tools')).toBeNull()
     expect(slots('te-review-note')).toHaveLength(0)
     expect(slots('te-review-add-section')).toHaveLength(0)
+  })
+})
+
+describe('PO notları — erişim yok (403), inceleme 2026-12-25', () => {
+  const provider = (props) => (
+    <ReportReviewProvider reportId="100" version={1} template={TEMPLATE} resolve={(x) => x} uiLang="tr" {...props}>
+      <ReportReviewTools />
+    </ReportReviewProvider>
+  )
+
+  it('403: eski sunucu gibi susmaz, "yetkiniz yok" notu; onay süreci değişince yeniden okunur', async () => {
+    te().reviewNotes.mockResolvedValueOnce({ success: false, status: 403, code: 'FORBIDDEN', error: 'yok' })
+    te().reviewNotes.mockResolvedValue({ success: true, data: listing({ notes: [OPEN_NOTE] }) })
+    const { rerender } = render(provider({ approval: { state: 'none' } }))
+    const note = await waitFor(() => { const n = slot('te-review-forbidden'); expect(n).not.toBeNull(); return n })
+    expect(note).toHaveTextContent('PO değişiklik notlarını görme yetkiniz yok')
+    expect(slot('te-review-failed')).toBeNull()
+    const calls = te().reviewNotes.mock.calls.length
+    rerender(provider({ approval: { state: 'pending', requested_at: '2026-12-25T08:00:00Z', rev: 3 } }))
+    await waitFor(() => expect(te().reviewNotes.mock.calls.length).toBeGreaterThan(calls))
+    await waitFor(() => expect(slot('te-review-summary')).not.toBeNull())
+    expect(slot('te-review-forbidden')).toBeNull()
+  })
+
+  it('403: "son değiştiren" okuması kapanmaz, kayıttan sonra yeniden denenir', async () => {
+    te().fieldAuthors.mockResolvedValue({ success: false, status: 403, code: 'FORBIDDEN', error: 'yok' })
+    const { rerender } = render(provider({}))
+    await waitFor(() => expect(te().fieldAuthors).toHaveBeenCalled())
+    const calls = te().fieldAuthors.mock.calls.length
+    rerender(provider({ version: 2 }))
+    await waitFor(() => expect(te().fieldAuthors.mock.calls.length).toBeGreaterThan(calls), { timeout: 4000 })
+  })
+
+  it('eski sunucu (404) "son değiştiren" okumasını kapatır: kayıttan sonra yeniden sorulmaz', async () => {
+    te().fieldAuthors.mockResolvedValue({ success: false, status: 404, code: 'NOT_FOUND', error: 'yok' })
+    const { rerender } = render(provider({}))
+    await waitFor(() => expect(te().fieldAuthors).toHaveBeenCalled())
+    const calls = te().fieldAuthors.mock.calls.length
+    rerender(provider({ version: 2 }))
+    await new Promise((r) => setTimeout(r, 1800))
+    expect(te().fieldAuthors.mock.calls.length).toBe(calls)
   })
 })
 

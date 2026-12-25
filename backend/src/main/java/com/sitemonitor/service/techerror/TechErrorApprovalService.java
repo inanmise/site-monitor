@@ -327,8 +327,20 @@ public class TechErrorApprovalService {
         Instant now = service.now();
         // Aynı içerik için bekleyen istek varken kazanan UPDATE = yeniden gönderim (10 dk'dan eski istek — hatırlatma); push metni
         // ve tekilleştirme anahtarı ayrı (2026-10-18)
-        boolean resend = "PENDING".equals(fresh.getApprovalState()) && fresh.getApprovalRev() != null && fresh.getApprovalRev() == rev;
-        if (reports.requestApproval(fresh.getId(), rev, now, by, now.minus(RESEND_AFTER)) == 0) {
+        boolean resend;
+        boolean won;
+        TechErrorReviewNoteService rn = reviewNotes;
+        if (rn != null) {
+            // Sahiplenme + eski isteğin taslak notlarını silme TEK işlemde, rapor satır kilidi altında (inceleme 2026-12-25):
+            // taslak ekleme de önce aynı kilidi aldığından yeni turun taslağı silinmez, kaybeden sahiplenme taslağa dokunmaz.
+            TechErrorReviewNoteService.RequestClaim claim = rn.claimRequest(fresh.getId(), rev, now, by, now.minus(RESEND_AFTER));
+            won = claim.won();
+            resend = claim.resend();
+        } else {
+            resend = "PENDING".equals(fresh.getApprovalState()) && fresh.getApprovalRev() != null && fresh.getApprovalRev() == rev;
+            won = reports.requestApproval(fresh.getId(), rev, now, by, now.minus(RESEND_AFTER)) != 0;
+        }
+        if (!won) {
             TechErrorReport again = service.report(fresh.getId());
             long againRev = again.getContentRev() == null ? 0L : again.getContentRev();
             if ("PENDING".equals(again.getApprovalState()) && again.getApprovalRev() != null && again.getApprovalRev() == againRev) {

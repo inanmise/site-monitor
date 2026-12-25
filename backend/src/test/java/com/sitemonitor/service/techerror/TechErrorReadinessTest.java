@@ -54,8 +54,8 @@ class TechErrorReadinessTest {
         { "metin ve uzun metin alanları sayılmaz", "{'fields':{'note':'açıklama','src':'kaynak'}}", "", null, "0", "9" },
         { "bir yuvada görsel; şablonda olmayan yuva sayılmaz", "{}", "s1,zz", null, "1", "9" },
         { "hepsi dolu", "{'fields':{'tx':1000,'err':5,'had':true,'oe':2,'chg':3.5,'ois':0,'unc':7}}", "s1,s2", null, "9", "9" },
-        { "kesinti Evet, ID yok: ID sayılır; adedi olmayan kesinti konusu toplamı EKSİK bırakır (hesaplı, sayılmaz)",
-          "{'issues':{'iss':[{'id':'k1','topic':'A','outage':true}]}}", "", null, "0", "9" },
+        { "kesinti Evet, ID yok: ID sayılır; adedi olmayan kesinti konusu toplamı düzeltilecek girdi → boş sayılır",
+          "{'issues':{'iss':[{'id':'k1','topic':'A','outage':true}]}}", "", null, "0", "10" },
         { "kesinti Evet, ID ve adet var: ID dolu, toplam hesaplanır",
           "{'issues':{'iss':[{'id':'k1','topic':'A','outage':true,'outage_id':'INC-1','errors':5}]}}", "", null, "1", "9" },
         { "saat aralığı ve tarih: üçü de dolu",
@@ -68,6 +68,8 @@ class TechErrorReadinessTest {
           "{'issues':{'iss2':[{'id':'x','topic':'B','outage':true,'start':'09:00','end':'10:00'}]}}", "", null, "0", "9" },
         { "kesinti Hayır cevaplı konu: ID istenmez", "{'issues':{'iss':[{'id':'k1','topic':'A','outage':false}]}}", "", null, "0", "9" },
         { "hesabı kullanılamayan oranın yazılı değeri sayılmaz (formül eksik → sistemin işi)", "{'fields':{'rate':5}}", "", null, "0", "9" },
+        { "bölen 0 ama hata var: oran düzeltilecek girdi, boş sayılır (hazırlık listesiyle aynı)", "{'fields':{'tx':0,'err':5}}", "", null, "2", "10" },
+        { "0 ÷ 0: doğru girdinin sonucu, oran sayılmaz", "{'fields':{'tx':0,'err':0}}", "", null, "2", "9" },
     };
 
     static Template template() {

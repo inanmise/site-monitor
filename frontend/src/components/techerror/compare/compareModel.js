@@ -76,7 +76,8 @@ export function buildCompareRows(template, values, previous, lang, resolve = (x)
       }
       const tone = f.type === 'yesno' ? 'neutral' : rowTone(f, delta)
       counts.rows++
-      if (prev == null && !prevExempt) counts.missingPrev++
+      // Bu ay muaf olan alanın ("... hayır ise sorma") geçen ay değeri eksik sayılmaz — bu ay da sorulmuyor (inceleme 2026-12-25)
+      if (prev == null && !prevExempt && !curExempt) counts.missingPrev++
       if (changed) counts.changed++
       if (tone === 'better') counts.better++
       if (tone === 'worse') counts.worse++

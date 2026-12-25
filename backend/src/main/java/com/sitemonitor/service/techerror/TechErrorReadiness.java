@@ -23,7 +23,9 @@ import java.util.Set;
  *   <li><b>Rakam alanları</b> — {@code metrics} bölümlerinin (özet kartına gömülenler dahil) {@code number} / {@code percent} /
  *       {@code yesno} alanları; muaf alan ("Hayır ise sorma") sayılmaz; OTOMATİK hesaplanan alan (formülü kullanılabilir:
  *       durumu {@code MANUAL} / {@code BAD_REF} DIŞINDA) sayılmaz — onu kullanıcı doldurmaz; {@code MANUAL} / {@code BAD_REF}
- *       alan elle girilir, sayılır. Dolu = değer var (boş metin dolu değildir).</li>
+ *       alan elle girilir, sayılır. Formülü DÜZELTİLEBİLİR bir nedenle sonuç vermeyen alan ({@link #fixable}: bölen 0 ama
+ *       hata var, negatif, aralık dışı, adedi boş kesinti konusu) hazırlık listesindeki gibi BOŞ sayılır (toplama girer, dolu
+ *       değildir) — yüzde 100 ile "N boş alan" asla birlikte görünmez. Dolu = değer var (boş metin dolu değildir).</li>
  *   <li><b>Görsel yuvaları</b> — {@code images} bölümlerinin yuvaları; dolu = o yuvada görsel var. Konu görselleri isteğe
  *       bağlıdır, sayılmaz.</li>
  *   <li><b>Konuların zorunlu cevapları</b> — "Kesinti kaynaklı mı?" Evet ise Kesinti ID (1); geçerli bir saat girilmişse
@@ -74,7 +76,15 @@ public final class TechErrorReadiness {
                     for (Field f : s.fields() == null ? List.<Field>of() : s.fields()) {
                         if (f == null || !FIGURE_TYPES.contains(f.type())) continue;
                         if (TechErrorTemplate.exempt(f, fields)) continue;
-                        if (f.calc() != null && computed(statuses.get(f.id()))) continue;
+                        if (f.calc() != null) {
+                            TechErrorCalc.Status st = statuses.get(f.id());
+                            // Düzeltilebilir sonuçsuzluk (girdi yanlış): hazırlık listesindeki gibi BOŞ sayılır, asla dolu değil
+                            if (fixable(f, st, fields)) {
+                                total++;
+                                continue;
+                            }
+                            if (computed(st)) continue;
+                        }
                         total++;
                         if (!blank(fields.get(f.id()))) filled++;
                     }
@@ -122,6 +132,23 @@ public final class TechErrorReadiness {
      */
     static boolean computed(TechErrorCalc.Status st) {
         return st != null && st != TechErrorCalc.Status.MANUAL && st != TechErrorCalc.Status.BAD_REF;
+    }
+
+    /**
+     * Hesaplanan alanın sonuçsuzluğu "düzeltilecek bir girdi" mi (istemcide {@code readinessModel.fixableCalc}, aynı kural):
+     * anomali konularından toplamın {@code MISSING}'i (kesinti kaynaklı bir konunun adedi boş); {@code NEGATIVE} /
+     * {@code RANGE}; {@code ZERO} yalnız oranda ve pay (num − minus) sıfırdan farklıyken (bölen 0 ama hata var). 0 ÷ 0 ile
+     * değişim / artışın {@code ZERO}'su doğru girdinin sonucudur. Girdiler kullanıcının girdiği değerlerdir.
+     */
+    static boolean fixable(Field f, TechErrorCalc.Status st, Map<String, Object> fields) {
+        if (st == null || f == null || f.calc() == null) return false;
+        if (st == TechErrorCalc.Status.MISSING) return TechErrorCalc.issueSumField(f);
+        if (st == TechErrorCalc.Status.NEGATIVE || st == TechErrorCalc.Status.RANGE) return true;
+        if (st != TechErrorCalc.Status.ZERO || !"ratio".equals(f.calc().kind())) return false;
+        Double num = f.calc().num() == null ? null : TechErrorValues.number(fields.get(f.calc().num()));
+        if (num == null) return false;
+        Double minus = f.calc().minus() == null ? null : TechErrorValues.number(fields.get(f.calc().minus()));
+        return num - (minus == null ? 0d : minus) != 0d;
     }
 
     static boolean blank(Object v) {

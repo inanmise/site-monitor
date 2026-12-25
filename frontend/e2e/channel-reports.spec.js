@@ -5132,7 +5132,7 @@ for (const vp of VIEWPORTS) {
 
 // Görsel düzenleme (2026-12-25, paket C): yuvadaki görsel tarayıcıda düzenlenir (bulanıklaştırma / kapatma / kutu / ok / yazı),
 // ÖZGÜN çözünürlükte tek görsele yassılaştırılıp yuvanın olağan yükleme yolundan gider. Gerçek tuvalde: bulanıklaştırılan
-// bölge 16 px'lik tekdüze bloklardan oluşur (en az biri iki rengin ortalaması — geri döndürülemez), kutu kırmızı ve kendi
+// bölge 24 px'lik tekdüze bloklardan oluşur (en az biri iki rengin ortalaması — ayrıntı kaybolur), kutu kırmızı ve kendi
 // sınırları içinde; bölge dışı özgün kalır. "Geri al" özgün görseli yeniden yükler.
 for (const vp of VIEWPORTS) {
   test.describe(`Kanal teknik hata raporları — görsel düzenleme (C) — ${vp.name} ${vp.width}`, () => {
@@ -5228,8 +5228,9 @@ for (const vp of VIEWPORTS) {
       expect(out, 'yüklenen PNG çözülür').not.toBeNull()
       expect([out.w, out.h], 'özgün çözünürlük').toEqual([SRC_W, SRC_H])
 
-      // Bulanık bölge: bölgenin sol üst köşesine hizalı 16 px'lik bloklar TEKDÜZE; en az biri iki rengin ortalaması
-      const BLOCK = 16
+      // Bulanık bölge: bölgenin sol üst köşesine hizalı 24 px'lik bloklar TEKDÜZE (800 px kaynakta defaultsFor: max(24, 800/40));
+      // en az biri iki rengin ortalaması
+      const BLOCK = 24
       const same = (a, b, tol = 0) => a.every((v, i) => Math.abs(v - b[i]) <= tol)
       let blocks = 0
       let mixed = 0
@@ -5248,9 +5249,9 @@ for (const vp of VIEWPORTS) {
           if (!ok) nonUniform.push(`${x0},${y0}`)
         }
       }
-      expect(blocks, 'denetlenen blok').toBeGreaterThan(80)
+      expect(blocks, 'denetlenen blok').toBeGreaterThan(40)
       expect(nonUniform, 'tekdüze olmayan blok').toEqual([])
-      expect(mixed, 'iki rengin ortalaması olan blok (geri döndürülemez)').toBeGreaterThan(5)
+      expect(mixed, 'iki rengin ortalaması olan blok (ayrıntı kaybolur)').toBeGreaterThan(5)
       // Bölge dışı özgün kalır (dama tahtası rengi)
       const srcColor = (x, y) => ((Math.floor(x / 40) + Math.floor(y / 40)) % 2 === 0 ? ON : OFF)
       for (const [x, y] of [[10, 10], [20, 380], [380, 300], [790, 10], [790, 390]]) {

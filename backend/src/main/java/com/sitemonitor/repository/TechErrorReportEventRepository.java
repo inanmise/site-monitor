@@ -37,7 +37,7 @@ public interface TechErrorReportEventRepository extends JpaRepository<TechErrorR
      * aktör kimliği, ayrıntı JSON]. Tek sorgu, sayfa ile sınırlı ({@code idx_tere_report}).
      */
     @Query("SELECT e.eventAt, e.kind, e.actorName, e.actorId, e.detailJson FROM TechErrorReportEvent e "
-            + "WHERE e.reportId = :reportId AND e.kind IN ('VALUES', 'INCIDENT_IMPORT', 'INCIDENT_SYNC', 'IMAGE_ADD', "
+            + "WHERE e.reportId = :reportId AND e.kind IN ('VALUES', 'TEMPLATE_REFRESH', 'INCIDENT_IMPORT', 'INCIDENT_SYNC', 'IMAGE_ADD', "
             + "'IMAGE_REPLACE', 'IMAGE_DELETE', 'CREATE') ORDER BY e.id DESC")
     List<Object[]> authorRowsNewestFirst(@Param("reportId") Long reportId, Pageable page);
 

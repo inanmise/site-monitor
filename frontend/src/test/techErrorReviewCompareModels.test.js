@@ -4,7 +4,7 @@ import {
 } from '../components/techerror/compare/compareModel.js'
 import {
   ORPHAN_SECTION, approvalFingerprint, draftCount, isDraft, isOpen, newestAuthor, noteFieldLabel, noteSectionOptions,
-  noteTargetSection, notesBySection, openSectionIds, reviewUnsupported, sectionAuthorKeys, sectionTitleOf,
+  noteTargetSection, notesBySection, openSectionIds, reviewForbidden, reviewUnsupported, sectionAuthorKeys, sectionTitleOf,
 } from '../components/techerror/review/reviewModel.js'
 import {
   PREVIEW_MAX_ROWS, PREVIEW_MIN_PX, PREVIEW_STORAGE_KEY, buildPreview, hasPreviewable, previewAvailable, readPreviewPref,
@@ -102,6 +102,17 @@ describe('compareModel', () => {
     expect(m.counts.changed).toBe(0)
   })
 
+  it('bu ay muaf alanın geçen ay boşluğu eksik sayılmaz (inceleme 2026-12-25)', () => {
+    // Bu ay "Dönemde kesinti oldu mu?" = Hayır → kesinti kaynaklı alan bu ay MUAF; geçen ay değeri yok
+    const m = buildCompareRows(TPL, { fields: { 'had-outage': false, 'total-tx': 5 } }, { fields: {} }, 'tr')
+    const rows = m.groups.flatMap((g) => g.rows)
+    const oe = rows.find((r) => r.id === 'outage-errors')
+    expect(oe.curExempt).toBe(true)
+    expect(oe.prevExempt).toBe(false)
+    expect(oe.tone).toBe('neutral')
+    expect(m.counts.missingPrev).toBe(rows.length - 1)
+  })
+
   it('kısaltma birimi taşınır, karşılaştırılabilir alan denetimi', () => {
     const m = buildCompareRows(TPL, { fields: { 'total-tx': 4.4e9 }, units: { 'total-tx': 9 } },
       { fields: { 'total-tx': 4e9 }, units: { 'total-tx': 9 } }, 'tr')
@@ -170,7 +181,11 @@ describe('reviewModel', () => {
   it('eski sunucu / erişim yok ayrımı ve onay parmak izi', () => {
     expect(reviewUnsupported({ status: 404 })).toBe(true)
     expect(reviewUnsupported({ status: 405 })).toBe(true)
-    expect(reviewUnsupported({ status: 403 })).toBe(true)
+    // 403 eski sunucu değildir: ayrı "yetkiniz yok" durumu (inceleme 2026-12-25)
+    expect(reviewUnsupported({ status: 403 })).toBe(false)
+    expect(reviewForbidden({ status: 403 })).toBe(true)
+    expect(reviewForbidden({ status: 404 })).toBe(false)
+    expect(reviewForbidden(null)).toBe(false)
     expect(reviewUnsupported({ status: 500 })).toBe(false)
     expect(reviewUnsupported(null)).toBe(false)
     expect(approvalFingerprint(null, null)).toBe('')
@@ -252,6 +267,20 @@ describe('previewModel', () => {
     expect(p.sections[0]).toMatchObject({ manual: true, text: 'elle **metin**', blocks: [] })
     expect(p.sections[1].rows).toHaveLength(PREVIEW_MAX_ROWS)
     expect(p.sections[1].more).toBe(3)
+  })
+
+  it('boş ya da yalnız boşluklu elle metin otomatik özet sayılır (inceleme 2026-12-25)', () => {
+    const tpl = { sections: [{ id: 's', kind: 'summary', title: 'Özet', lines: ['Toplam {f:n}'] },
+      { id: 'm', kind: 'metrics', title: 'Veriler', fields: [{ id: 'n', label: 'Toplam', type: 'number' }] }] }
+    for (const blank of ['', '   ', '\n\t ']) {
+      const p = buildPreview({ template: tpl, values: { fields: { n: 5 }, texts: { s: blank } } })
+      const sum = p.sections.find((x) => x.id === 's')
+      expect(sum.manual).toBe(false)
+      expect(sum.text).toBe('')
+      expect(sum.blocks.length).toBeGreaterThan(0)
+    }
+    const kept = buildPreview({ template: tpl, values: { fields: { n: 5 }, texts: { s: ' elle ' } } })
+    expect(kept.sections.find((x) => x.id === 's')).toMatchObject({ manual: true, text: ' elle ', blocks: [] })
   })
 
   it('şablon yoksa boş; önizlenebilirlik', () => {

@@ -297,6 +297,58 @@ class TechErrorReviewNoteServiceTest {
     }
 
     @Test
+    @DisplayName("yeniden onaya gönderim (inceleme 2026-12-25): eskimiş isteğin taslakları yeni istekte silinir; aynı içerik için hatırlatma taslakları korur; kaybeden istek (409) taslağa dokunmaz")
+    void newRequestDropsStaleDrafts() {
+        TechErrorChannel ch = channel();
+        // 1) Kaybeden istek: aynı içerik, 10 dakika dolmadı → 409 APPROVAL_PENDING, taslak yerinde
+        TechErrorReport r = pending(ch, 9);
+        reviewNotes.add(r.getId(), "summary", null, "Bekleyen not", po1.getId(), "PO Bir");
+        assertThatThrownBy(() -> approvals.request(service.report(r.getId()), ch, team, tech.getId()))
+                .isInstanceOf(CodedConflictException.class).extracting(TechErrorReviewNoteServiceTest::code).isEqualTo("APPROVAL_PENDING");
+        assertThat(reviewNotes.drafts(r.getId())).extracting(TechErrorReviewNote::getNote).containsExactly("Bekleyen not");
+
+        // 2) Hatırlatma (aynı içerik, 10 dakikadan eski istek): aynı istek — taslak korunur
+        service.useClock(Clock.fixed(Instant.parse("2026-10-13T09:00:00Z").plus(TechErrorApprovalService.RESEND_AFTER).plusSeconds(60), ZoneOffset.UTC));
+        approvals.request(service.report(r.getId()), ch, team, tech.getId());
+        assertThat(service.report(r.getId()).getApprovalState()).isEqualTo("PENDING");
+        assertThat(reviewNotes.drafts(r.getId())).extracting(TechErrorReviewNote::getNote).containsExactly("Bekleyen not");
+
+        // 3) İçerik değişti (istek eskidi), ekip yeniden onaya gönderdi: eski isteğin taslağı yeni turda görünmez
+        TechErrorReport changed = service.saveValues(r.getId(), service.report(r.getId()).getVersion(),
+                Map.of("fields", Map.of("total-tx", 4321)), tech.getId());
+        assertThat(TechErrorReviewNoteService.isStale(service.report(r.getId()))).isTrue();
+        approvals.request(changed, ch, team, tech.getId());
+        assertThat(TechErrorReviewNoteService.isStale(service.report(r.getId()))).isFalse();
+        assertThat(reviewNotes.drafts(r.getId())).isEmpty();
+        // Yeni turda eklenen taslak yerinde kalır ve ret ile yalnız o gönderilir
+        reviewNotes.add(r.getId(), "summary", null, "Yeni tur notu", po2.getId(), "PO İki");
+        TechErrorApprovalService.Decision d = approvals.decide(service.report(r.getId()), ch, team, po2.getId(), false, "Düzeltin", "app");
+        assertThat(d.reviewNotes()).isEqualTo(1);
+        assertThat(reviewNotes.list(r.getId()).notes()).extracting(TechErrorReviewNote::getNote).containsExactly("Yeni tur notu");
+    }
+
+    @Test
+    @DisplayName("sahiplenme doğrudan: kaybeden çağrı taslak silmez; yeniden gönderim bayrağı kilitten sonra okunan satırdan")
+    void claimRequestDirect() {
+        TechErrorChannel ch = channel();
+        TechErrorReport r = pending(ch, 9);
+        reviewNotes.add(r.getId(), "summary", null, "Not", po1.getId(), "PO Bir");
+        TechErrorReport now = service.report(r.getId());
+        long rev = now.getContentRev() == null ? 0L : now.getContentRev();
+        Instant at = service.now();
+        // Aynı rev, istek taze → kaybeder, resend=true (bekleyen aynı içerik), taslak yerinde
+        TechErrorReviewNoteService.RequestClaim lost = reviewNotes.claimRequest(r.getId(), rev, at, tech.getId(), at.minus(TechErrorApprovalService.RESEND_AFTER));
+        assertThat(lost.won()).isFalse();
+        assertThat(lost.resend()).isTrue();
+        assertThat(reviewNotes.drafts(r.getId())).hasSize(1);
+        // Yanlış rev (içerik o değil) → kaybeder, resend=false, taslak yine yerinde
+        TechErrorReviewNoteService.RequestClaim wrongRev = reviewNotes.claimRequest(r.getId(), rev + 5, at, tech.getId(), at.minus(TechErrorApprovalService.RESEND_AFTER));
+        assertThat(wrongRev.won()).isFalse();
+        assertThat(wrongRev.resend()).isFalse();
+        assertThat(reviewNotes.drafts(r.getId())).hasSize(1);
+    }
+
+    @Test
     @DisplayName("silme: yalnız yazarın kendi TASLAĞI; başkasının taslağı ve gönderilmiş not silinmez")
     void deleteOwnDraftOnly() {
         TechErrorChannel ch = channel();
@@ -431,6 +483,86 @@ class TechErrorReviewNoteServiceTest {
         assertThat(fa.keys().get("i:issues:k1").byName()).as("konu görseli konuyu da günceller").isEqualTo("PO İki");
         assertThat(fa.keys().get("img:iss:issues:k1:1")).isNotNull();
         assertThat(fa.keys().values()).allSatisfy(a -> assertThat(a.system()).isFalse());
+        assertThat(fa.incomplete()).as("her olayın ayrıntısı tam").isFalse();
+    }
+
+    @Test
+    @DisplayName("son değiştiren: ayrıntısı eksik içerik olayı (more / unavailable / şablon yenileme) daha eski yazarları göstermez")
+    void fieldAuthorsStopAtIncompleteContentEvent() {
+        TechErrorChannel ch = channel();
+        // 1) "more" taşıyan değer olayı: kendi satırları geçerli, daha eski alanlar bilinmiyor
+        TechErrorReport r = service.createReport(ch, 2026, 9, tech.getId());
+        service.saveValues(r.getId(), r.getVersion(), Map.of("fields", Map.of("total-tx", 1000)), tech.getId());
+        TechErrorReport fresh = service.report(r.getId());
+        history.record(fresh, "VALUES", po1.getId(), fresh.getVersion(),
+                Map.of("changes", List.of(Map.of("key", "f:error-count", "op", "set")), "more", 3),
+                Instant.parse("2026-10-13T10:00:00Z"));
+        TechErrorHistoryService.FieldAuthors fa = history.fieldAuthors(r.getId());
+        assertThat(fa.keys().get("f:error-count").byName()).isEqualTo("PO Bir");
+        assertThat(fa.keys()).as("daha eski olay sayılmaz").doesNotContainKey("f:total-tx");
+        assertThat(fa.incomplete()).isTrue();
+
+        // 2) unavailable: aynı kural
+        TechErrorReport r2 = service.createReport(ch, 2026, 8, tech.getId());
+        service.saveValues(r2.getId(), r2.getVersion(), Map.of("fields", Map.of("total-tx", 1000)), tech.getId());
+        TechErrorReport fresh2 = service.report(r2.getId());
+        history.record(fresh2, "VALUES", po1.getId(), fresh2.getVersion(),
+                Map.of("unavailable", true, "changes", List.of()), Instant.parse("2026-10-13T10:00:00Z"));
+        TechErrorHistoryService.FieldAuthors fa2 = history.fieldAuthors(r2.getId());
+        assertThat(fa2.keys()).doesNotContainKey("f:total-tx");
+        assertThat(fa2.incomplete()).isTrue();
+
+        // 3) şablon yenileme (ayrıntısında değişen alan yok): daha eski hiçbir yazar alınmaz, sonraki olaylar alınır
+        TechErrorReport r3 = service.createReport(ch, 2026, 7, tech.getId());
+        service.saveValues(r3.getId(), r3.getVersion(), Map.of("fields", Map.of("total-tx", 1000)), tech.getId());
+        TechErrorReport fresh3 = service.report(r3.getId());
+        history.record(fresh3, "TEMPLATE_REFRESH", po2.getId(), fresh3.getVersion(),
+                Map.of("template_version", 2, "removed_values", 0, "removed_images", 0), Instant.parse("2026-10-13T10:00:00Z"));
+        history.record(fresh3, "VALUES", po1.getId(), fresh3.getVersion(),
+                Map.of("changes", List.of(Map.of("key", "f:error-count", "op", "set"))), Instant.parse("2026-10-13T11:00:00Z"));
+        TechErrorHistoryService.FieldAuthors fa3 = history.fieldAuthors(r3.getId());
+        assertThat(fa3.keys().get("f:error-count").byName()).as("yenilemeden sonraki olay").isEqualTo("PO Bir");
+        assertThat(fa3.keys()).doesNotContainKey("f:total-tx");
+        assertThat(fa3.incomplete()).isTrue();
+        assertThat(fa3.recordedSince()).as("kayıt başlangıcı yine en eski olay").isEqualTo(Instant.parse("2026-10-13T09:00:00Z"));
+
+        // 4) anahtarsız değişiklik satırı (özellik öncesi olay) de eksik sayılır
+        TechErrorReport r4 = service.createReport(ch, 2026, 6, tech.getId());
+        service.saveValues(r4.getId(), r4.getVersion(), Map.of("fields", Map.of("total-tx", 1000)), tech.getId());
+        TechErrorReport fresh4 = service.report(r4.getId());
+        history.record(fresh4, "VALUES", po1.getId(), fresh4.getVersion(),
+                Map.of("changes", List.of(Map.of("label", "Teknik hata", "op", "set"))), Instant.parse("2026-10-13T10:00:00Z"));
+        TechErrorHistoryService.FieldAuthors fa4 = history.fieldAuthors(r4.getId());
+        assertThat(fa4.keys()).doesNotContainKey("f:total-tx");
+        assertThat(fa4.incomplete()).isTrue();
+    }
+
+    @Test
+    @DisplayName("son değiştiren: yuvası yazılmamış eski görsel olayı daha eski görsel / konu yazarlarını göstermez; konu silme süpürmesi dondurmaz")
+    void fieldAuthorsOldImageEvents() throws Exception {
+        TechErrorChannel ch = channel();
+        TechErrorReport r = service.createReport(ch, 2026, 9, tech.getId());
+        service.saveValues(r.getId(), r.getVersion(), Map.of("fields", Map.of("total-tx", 1000),
+                "issues", Map.of("issues", List.of(Map.of("id", "k1", "topic", "Kart", "title_auto", true, "errors", 3)))), tech.getId());
+        service.upload(r.getId(), "sla-shot-1", TechErrorImageValidatorTest.png(400, 200), "sla.png", tech.getId());
+        TechErrorReport fresh = service.report(r.getId());
+        history.record(fresh, "IMAGE_ADD", po1.getId(), fresh.getVersion(),
+                Map.of("slot", "SLA ekran görüntüsü", "file", "eski.png"), Instant.parse("2026-10-13T10:00:00Z"));
+        TechErrorHistoryService.FieldAuthors fa = history.fieldAuthors(r.getId());
+        assertThat(fa.keys().get("f:total-tx").byName()).as("değer yazarı yine bilinir").isEqualTo("Teknik");
+        assertThat(fa.keys()).as("hangi yuvanın değiştiği bilinmiyor").doesNotContainKey("img:sla-shot-1");
+        assertThat(fa.keys()).as("konu görseli olabilir").doesNotContainKey("i:issues:k1");
+        assertThat(fa.incomplete()).isTrue();
+
+        // Yetim konu görseli süpürmesi (yuva yazmaz, reason=topic_removed) eksik sayılmaz
+        TechErrorReport r2 = service.createReport(ch, 2026, 8, tech.getId());
+        service.upload(r2.getId(), "sla-shot-1", TechErrorImageValidatorTest.png(400, 200), "sla.png", tech.getId());
+        TechErrorReport fresh2 = service.report(r2.getId());
+        history.record(fresh2, "IMAGE_DELETE", null, fresh2.getVersion(),
+                Map.of("slot", "Konu görseli", "reason", "topic_removed"), Instant.parse("2026-10-13T10:00:00Z"));
+        TechErrorHistoryService.FieldAuthors fa2 = history.fieldAuthors(r2.getId());
+        assertThat(fa2.keys().get("img:sla-shot-1").byName()).isEqualTo("Teknik");
+        assertThat(fa2.incomplete()).isFalse();
     }
 
     @Test

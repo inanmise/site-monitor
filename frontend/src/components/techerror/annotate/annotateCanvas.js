@@ -4,7 +4,7 @@
  * tuvalden geçerken düşer). Saf kurallar `annotateModel.js`, çizim `annotateRender.js`.
  */
 
-import { EDIT_JPEG_QUALITY, editedFileName, exportTypeFor, textFont } from './annotateModel.js'
+import { EDIT_JPEG_QUALITY, editedFileName, exportTypeFor, nextJpegQuality, textFont } from './annotateModel.js'
 import { renderAnnotations } from './annotateRender.js'
 
 /** Çözme / dışa aktarma hatası: `key` = i18n anahtarının son parçası (`te.ann.err.<key>`). */
@@ -152,7 +152,10 @@ function toBlob(canvas, type, quality) {
 }
 
 /**
- * Düzenlenmiş görseli özgün çözünürlükte dosyaya döker. PNG kaynak → PNG, JPEG kaynak → JPEG (kalite 0,95).
+ * Düzenlenmiş görseli özgün çözünürlükte dosyaya döker. PNG kaynak → PNG, JPEG kaynak → JPEG (kalite 0,95; dosya
+ * sunucu sınırını aşarsa 0,9 → 0,85 → 0,8 denenir — `EDIT_JPEG_QUALITIES`, en çok 4 kodlama). Çözünürlük burada hiç
+ * değişmez: en düşük kalitede de aşan JPEG ya da aşan PNG böyle verilir, yuvanın hazırlama yolu boyutunu küçültür
+ * (pencere bunu kaydederken söyler — `exceedsUploadLimit`).
  * Bir pikselleştirme bölgesi uygulanamazsa dosya ÜRETİLMEZ (hassas bölge açık kalırdı).
  */
 export async function exportImage(decoded, list, { type, fileName } = {}) {
@@ -174,7 +177,13 @@ export async function exportImage(decoded, list, { type, fileName } = {}) {
     ctx.drawImage(decoded.source, 0, 0, W, H)
     const r = renderAnnotations(ctx, list, { k: 1, cw: W, ch: H })
     if (r.failed) throw new AnnotateError('pixelate')
-    const blob = await toBlob(c, outType, outType === 'image/jpeg' ? EDIT_JPEG_QUALITY : undefined)
+    let quality = outType === 'image/jpeg' ? EDIT_JPEG_QUALITY : undefined
+    let blob = await toBlob(c, outType, quality)
+    // Sınırlı döngü: kalite listesi sonlu, her adım bir sonraki (daha düşük) kaliteye geçer
+    for (let next = nextJpegQuality(outType, blob.size, quality); next != null; next = nextJpegQuality(outType, blob.size, quality)) {
+      quality = next
+      blob = await toBlob(c, outType, quality)
+    }
     return new File([blob], editedFileName(fileName, outType), { type: outType, lastModified: Date.now() })
   } finally {
     c.width = 0

@@ -212,7 +212,7 @@ class TechErrorReviewControllerTest {
         keys.put("f:total-tx", new TechErrorHistoryService.FieldAuthor("Ayşe Yılmaz", Instant.parse("2026-10-13T09:00:00Z"), false));
         keys.put("x:notes", new TechErrorHistoryService.FieldAuthor("SiteMonitor", Instant.parse("2026-10-13T08:00:00Z"), true));
         when(history.fieldAuthors(100L)).thenReturn(new TechErrorHistoryService.FieldAuthors(keys, true,
-                Instant.parse("2026-10-01T00:00:00Z")));
+                Instant.parse("2026-10-01T00:00:00Z"), true));
         for (MockHttpSession s : List.of(member(), audit(), grantee(false))) {
             mvc.perform(get(BASE + "100/field-authors").session(s))
                     .andExpect(status().isOk())
@@ -221,7 +221,8 @@ class TechErrorReviewControllerTest {
                     .andExpect(jsonPath("$.data.keys['x:notes'].system").value(true))
                     .andExpect(jsonPath("$.data.keys['x:notes'].by_name").doesNotExist())
                     .andExpect(jsonPath("$.data.capped").value(true))
-                    .andExpect(jsonPath("$.data.recorded_since").value("2026-10-01T00:00:00Z"));
+                    .andExpect(jsonPath("$.data.recorded_since").value("2026-10-01T00:00:00Z"))
+                    .andExpect(jsonPath("$.data.incomplete").value(true));
         }
         mvc.perform(get(BASE + "200/field-authors").session(member())).andExpect(status().isNotFound());
         verify(history, never()).fieldAuthors(200L);
@@ -381,6 +382,10 @@ class TechErrorReviewControllerTest {
         mvc.perform(delete(BASE + "100/review-notes/7").session(audit())).andExpect(status().isForbidden());
         mvc.perform(delete(BASE + "200/review-notes/7").session(po())).andExpect(status().isNotFound());
         verify(notes, never()).deleteOwnDraft(eq(200L), anyLong(), anyLong());
+        // Okuma izni yoksa raporun varlığı bile söylenmez, silme hiç denenmez (inceleme 2026-12-25)
+        when(permissions.allows(any(HttpSession.class), eq("tech_error_reports.read"), eq("view"))).thenReturn(false);
+        mvc.perform(delete(BASE + "100/review-notes/9").session(po())).andExpect(status().isForbidden());
+        verify(notes, never()).deleteOwnDraft(eq(100L), eq(9L), anyLong());
     }
 
     // ── Çözüldü ──────────────────────────────────────────────────────────────────────────────────────

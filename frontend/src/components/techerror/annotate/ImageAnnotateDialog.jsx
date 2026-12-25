@@ -7,12 +7,16 @@
  * (hazırlama, kilit çakışması yeniden denemesi, öteki pencereye haber, "Geri al"). `onSave` `{ ok: true }` dönerse
  * pencereyi üst kapatır; `{ ok: false, message }` dönerse pencere AÇIK kalır ve düzenleme kaybolmaz.
  *
- * Araçlar: bulanıklaştır (iri bloklu pikselleştirme — geri döndürülemez), düz kapat (siyah dolgu), kutu, ok, yazı, seç.
+ * Araçlar: bulanıklaştır (iri bloklu pikselleştirme — kayıplı; parola / anahtar gibi bilgi için arayüz "Kapat"ı önerir),
+ * düz kapat (siyah dolgu), kutu, ok, yazı, seç.
  * Seçili işaret taşınır / tutamakla boyutlandırılır / silinir; geri al – yinele (Ctrl/⌘+Z, Ctrl+Y, Ctrl+Shift+Z).
- * Önizleme kutuya sığar (büyütme yok); kaydedilen dosya ÖZGÜN çözünürlüktedir (PNG → PNG, JPEG → JPEG).
+ * Klavye: sahnede Enter (ya da "Ortaya ekle") seçili araçla ortaya işaret ekler; ok tuşları taşır, Shift+Alt+ok boyutlandırır.
+ * Önizleme kutuya sığar (büyütme yok); kaydedilen dosya ÖZGÜN çözünürlüktedir (PNG → PNG, JPEG → JPEG). JPEG sunucu sınırını
+ * (5 MB) aşarsa kalite 0,95 → 0,8 adımlarıyla düşürülür; yine aşarsa (ya da PNG aşarsa) yuvanın hazırlama yolu boyutu
+ * küçültür — pencere kaydederken bunu söyler.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { EyeOff, Grid3x3, MousePointer2, MoveUpRight, RefreshCw, Redo2, Save, Square, Trash2, Type, Undo2, X } from 'lucide-react'
+import { EyeOff, Grid3x3, MousePointer2, MoveUpRight, RefreshCw, Redo2, Save, Square, SquarePlus, Trash2, Type, Undo2, X } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/shadcn/dialog'
 import { Button } from '@/components/shadcn/button'
 import { Input } from '@/components/shadcn/input'
@@ -20,15 +24,16 @@ import { Switch } from '@/components/shadcn/switch'
 import { Label } from '@/components/shadcn/label'
 import { cn } from '@/lib/utils'
 import { useT } from '../../../i18n/index.jsx'
+import { useToast } from '../../ui/Toast.jsx'
 import AlertBanner from '../../ui/AlertBanner.jsx'
 import SegmentedControl from '../../ui/SegmentedControl.jsx'
 import { PHONE_FULLSCREEN } from '../../ui/modalClasses.js'
 import { DRAG_THRESHOLD, fitScale, toSourcePoint } from '../capture/captureModel.js'
 import {
-  COLORS, MAX_ANNOTATIONS, MAX_TEXT_CHARS, TEXT_SIZES, boundsOf, canRedo, canUndo, colorHex, createArrow, createHistory, createRect,
-  createText, defaultsFor, dropBlankText, handleAt, handlesFor, hasChanges, hitTest, isBlankText, keyStep,
-  moveAnnotation, pushHistory, redoHistory, removeAnnotation, renderable, replaceAnnotation, resizeAnnotation,
-  textSizeFor, undoHistory, updateText,
+  COLORS, EDIT_MAX_BYTES, MAX_ANNOTATIONS, MAX_TEXT_CHARS, TEXT_SIZES, boundsOf, canRedo, canUndo, colorHex, createArrow,
+  createCentered, createHistory, createRect, createText, defaultsFor, dropBlankText, exceedsUploadLimit, handleAt, handlesFor,
+  hasChanges, hitTest, isBlankText, keyResize, keyStep, moveAnnotation, pushHistory, redoHistory, removeAnnotation, renderable,
+  replaceAnnotation, resizeAnnotation, textSizeFor, undoHistory, updateText,
 } from './annotateModel.js'
 import { AnnotateError, decodeImage, drawPreview, exportImage, makePreviewBase, measureText } from './annotateCanvas.js'
 
@@ -51,6 +56,7 @@ function isTextField(el) {
 
 export default function ImageAnnotateDialog({ file, image, label, onSave, onClose, returnFocusRef }) {
   const t = useT()
+  const toast = useToast()
   const helpId = useId()
   const [decoded, setDecoded] = useState(null)
   const [decodeError, setDecodeError] = useState(null)
@@ -173,6 +179,22 @@ export default function ImageAnnotateDialog({ file, image, label, onSave, onClos
     return `a${idRef.current}`
   }
 
+  /** Yeni işareti listenin sonuna ekler ve seçer (önceki boş yazı iz bırakmadan düşer). */
+  const appendSelected = (a, coalesce = null) => {
+    const prev = selectedRef.current
+    setHist((h) => {
+      const cleaned = prev && prev !== a.id ? dropBlankText(h, prev) : h
+      return pushHistory(cleaned, [...cleaned.present, a], { coalesce })
+    })
+    selectedRef.current = a.id
+    setSelectedId(a.id)
+  }
+
+  const focusTextInputSoon = () => {
+    // Yazı kutusu yeni çizilecek: odak bir sonraki karede
+    setTimeout(() => { if (aliveRef.current) textInputRef.current?.focus?.() }, 0)
+  }
+
   const srcPoint = (e) => {
     const b = stageRef.current?.getBoundingClientRect?.()
     const s = b && b.width > 0 && W > 0 ? b.width / W : (scale || 1)
@@ -263,15 +285,8 @@ export default function ImageAnnotateDialog({ file, image, label, onSave, onClos
         const a = createText(id, d.start, '', W, H, {
           size: textSizeFor(defaults.textSize, textSize), color: colorHex(color), bg: textBg, measure: measureText,
         })
-        const prev = selectedRef.current
-        setHist((h) => {
-          const cleaned = prev ? dropBlankText(h, prev) : h
-          return pushHistory(cleaned, [...cleaned.present, a], { coalesce: `text:${id}` })
-        })
-        selectedRef.current = id
-        setSelectedId(id)
-        // Yazı kutusu yeni çizilecek: odak bir sonraki karede
-        setTimeout(() => { if (aliveRef.current) textInputRef.current?.focus?.() }, 0)
+        appendSelected(a, `text:${id}`)
+        focusTextInputSoon()
       } else if (d.mode === 'draw') {
         // Sürüklenmeden dokunuş: altındaki işareti seçer (silmek / taşımak için), boşa dokunuş seçimi kaldırır
         selectId(hitTest(d.startList, d.start, d.tol))
@@ -366,8 +381,43 @@ export default function ImageAnnotateDialog({ file, image, label, onSave, onClos
     else if (next === 'text' && selected && selected.kind !== 'text') selectId(null)
   }
 
+  /**
+   * Klavye (Enter) ya da "Ortaya ekle" ile seçili araçta görselin ORTASINA işaret ekler ve seçer (WCAG 2.1.1).
+   * Yazı aracında işaretçi yolundaki gibi yazı alanına odaklanılır. Dönüş: işaret eklendi mi.
+   */
+  const addCentered = () => {
+    if (!interactive || !defaults || tool === 'select') return false
+    if (histRef.current.present.length >= MAX_ANNOTATIONS) { setLimitHit(true); return false }
+    const id = nextId()
+    if (tool === 'text') {
+      const opts = { size: textSizeFor(defaults.textSize, textSize), color: colorHex(color), bg: textBg, measure: measureText }
+      const probe = createText(id, { x: 0, y: 0 }, '', W, H, opts)
+      const a = createText(id, { x: Math.round((W - probe.w) / 2), y: Math.round((H - probe.h) / 2) }, '', W, H, opts)
+      appendSelected(a, `text:${id}`)
+      focusTextInputSoon()
+      return true
+    }
+    const a = createCentered(tool, id, W, H,
+      { minRect: defaults.minRect, color: colorHex(color), stroke: defaults.stroke, block: defaults.block })
+    if (!a) return false
+    appendSelected(a)
+    return true
+  }
+
+  const addCenteredFromButton = () => {
+    const added = addCentered()
+    // Ok tuşları hemen işlesin diye odak sahneye (yazıda odak yazı alanına gider)
+    if (added && tool !== 'text') stageRef.current?.focus?.({ preventScroll: true })
+  }
+
   const onStageKeyDown = (e) => {
     if (!interactive) return
+    if (e.key === 'Enter' && e.target === e.currentTarget && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (tool === 'select') return
+      e.preventDefault()
+      if (!e.repeat) addCentered()
+      return
+    }
     const sel = histRef.current.present.find((a) => a.id === selectedRef.current)
     if ((e.key === 'Delete' || e.key === 'Backspace') && sel) {
       e.preventDefault()
@@ -375,6 +425,13 @@ export default function ImageAnnotateDialog({ file, image, label, onSave, onClos
       return
     }
     const dir = ARROW_KEYS[e.key]
+    if (dir && sel && defaults && e.shiftKey && e.altKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault()
+      const step = keyStep(scale, true)
+      const next = keyResize(sel, dir[0] * step, dir[1] * step, W, H, defaults.minRect)
+      if (next !== sel) commit((l) => replaceAnnotation(l, next), { coalesce: `key-resize:${sel.id}` })
+      return
+    }
     if (dir && sel && defaults && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault()
       const step = keyStep(scale, e.shiftKey)
@@ -433,6 +490,8 @@ export default function ImageAnnotateDialog({ file, image, label, onSave, onClos
       try {
         out = await exportImage(decoded, current, { type: file?.type || image?.content_type, fileName: image?.file_name || file?.name })
         exportRef.current = { list: current, file: out }
+        // Özgün çözünürlük sunucu sınırını aşıyor: yuvanın hazırlama yolu küçültecek — kullanıcı önceden bilsin
+        if (exceedsUploadLimit(out)) toast.info(t('te.ann.oversize', Math.round(EDIT_MAX_BYTES / (1024 * 1024))))
       } catch (e) {
         savingRef.current = false
         if (!aliveRef.current) return
@@ -533,6 +592,11 @@ export default function ImageAnnotateDialog({ file, image, label, onSave, onClos
                 <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10"
                   disabled={!interactive || !selected} onClick={deleteSelected} data-slot="te-ann-delete">
                   <Trash2 aria-hidden="true" /> {t('te.ann.delete')}
+                </Button>
+                <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10"
+                  disabled={!interactive || tool === 'select'} onClick={addCenteredFromButton}
+                  data-slot="te-ann-add-center" title={t('te.ann.addCenterHint')}>
+                  <SquarePlus aria-hidden="true" /> {t('te.ann.addCenter')}
                 </Button>
               </div>
             </div>

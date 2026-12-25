@@ -101,12 +101,20 @@ export function draftCount(notes) {
 }
 
 /**
- * Eski sunucu ya da erişim yok: 404 / 405 / 403 → özellik çizilmez (hata gösterilmez); öteki hatalar okunamadı.
- * `res` = `withStatus` cevabı.
+ * Eski sunucu: 404 / 405 → özellik çizilmez (hata gösterilmez); öteki hatalar okunamadı. 403 ayrı bir durumdur
+ * (`reviewForbidden`). `res` = `withStatus` cevabı.
  */
 export function reviewUnsupported(res) {
   const s = res?.status
-  return s === 404 || s === 405 || s === 403
+  return s === 404 || s === 405
+}
+
+/**
+ * Erişim yok (403): "yetkiniz yok" notu çizilir; okuma KAPANMAZ — rapor değişince, kayıttan ve onay süreci değişince
+ * yeniden denenir (yetki sonradan verilebilir; inceleme 2026-12-25).
+ */
+export function reviewForbidden(res) {
+  return res?.status === 403
 }
 
 /** Onay sürecinin parmak izi — değişince notlar yeniden okunur (istek / karar / bayatlama). */

@@ -5,13 +5,15 @@
  * Doluluk Java ikiziyle AYNI kuraldır (`service/techerror/TechErrorReadiness.java`) ve tek doğruluk tablosunu paylaşır
  * (`TechErrorReadinessTest.PROGRESS_TABLE` — `techErrorProgressModel.test.js` Java kaynağından okur):
  *   - `metrics` bölümlerinin number / percent / yesno alanları (gömülenler dahil); muaf alan sayılmaz; formülü kullanılabilen
- *     hesaplanan alan sayılmaz (MANUAL / BAD_REF elle girilir, sayılır); dolu = boş olmayan değer;
+ *     hesaplanan alan sayılmaz (MANUAL / BAD_REF elle girilir, sayılır); sonucu "düzeltilecek girdi" olan hesaplı alan
+ *     (`readinessModel.fixableCalc` — hazırlık listesiyle aynı kural) BOŞ sayılır, asla dolu değil; dolu = boş olmayan değer;
  *   - `images` bölümlerinin yuvaları (konu görselleri isteğe bağlı, sayılmaz); dolu = yuvada görsel var;
  *   - konuların zorunlu cevapları: Kesinti Evet → Kesinti ID; geçerli bir saat girildiyse başlangıç + bitiş, ikisi varsa tarih.
  * Görseller bilinmiyorsa (`images` dizi değil) ölçü bilinmez → null: yüzde gösterilmez, asla "tamam" denmez.
  */
 import { CALC_MANUAL, fieldExempt, issueOptions, issueTime, isRealDate } from '../techErrorModel.js'
 import { foldSearchText } from '../../../utils/monitorFilters.js'
+import { fixableCalc } from '../readinessModel.js'
 
 /** Sayılan rakam alanı türleri (Java `TechErrorReadiness.FIGURE_TYPES`). */
 export const PROGRESS_FIGURE_TYPES = ['number', 'percent', 'yesno']
@@ -46,6 +48,11 @@ export function reportProgress({ template, values, calc, images }) {
         if (!f || !PROGRESS_FIGURE_TYPES.includes(f.type)) continue
         if (fieldExempt(f, fields)) continue
         const res = f.calc ? calc?.[f.id] : null
+        // Düzeltilebilir sonuçsuzluk (girdi yanlış): hazırlık listesindeki gibi boş sayılır
+        if (res && fixableCalc(f, res, fields)) {
+          total++
+          continue
+        }
         if (res && !CALC_MANUAL.has(res.status)) continue
         total++
         if (!isBlank(fields[f.id])) filled++

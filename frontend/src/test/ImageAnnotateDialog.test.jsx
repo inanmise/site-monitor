@@ -85,7 +85,11 @@ describe('görsel düzenleme penceresi', () => {
     expect(decodeMock).toHaveBeenCalledTimes(1)
     expect(decodeMock.mock.calls[0][0]).toBeInstanceOf(File)
     // Bulanıklaştırma görsele işlenir notu her zaman görünür
-    expect(document.querySelector('[data-slot="te-ann-note"]')).toHaveTextContent('geri çıkarılamaz')
+    // Bulanıklaştırma kayıplıdır ama "geri döndürülemez" denmez; hassas bilgi için "Kapat" önerilir
+    const note = document.querySelector('[data-slot="te-ann-note"]')
+    expect(note).toHaveTextContent('kayıplıdır')
+    expect(note).toHaveTextContent('“Kapat”')
+    expect(note).not.toHaveTextContent('geri çıkarılamaz')
   })
 
   it('sürükleyerek bulanıklaştırma alanı çizilir, seçilir; Kaydet açılır', async () => {
@@ -145,6 +149,81 @@ describe('görsel düzenleme penceresi', () => {
     // Taşıma + silme tek tek geri alınabilir
     fireEvent.keyDown(stage, { key: 'z', ctrlKey: true })
     expect(stage).toHaveAttribute('data-count', '1')
+  })
+
+  it('klavye: sahnede Enter seçili araçla ortaya işaretleme ekler ve seçer; Shift+Alt+ok boyutlandırır', async () => {
+    const { stage } = await setup()
+    expect(stage.getAttribute('aria-describedby') || '').not.toBe('')
+    fireEvent.keyDown(stage, { key: 'Enter' })
+    expect(stage).toHaveAttribute('data-count', '1')
+    expect(stage).toHaveAttribute('data-selected', 'pixelate')
+    // Kısa kenarın dörtte biri (400 / 4 = 100), ortada
+    expect(stage).toHaveAttribute('data-selected-rect', '350,150,100,100')
+    expect(saveButton()).toBeEnabled()
+    fireEvent.keyDown(stage, { key: 'ArrowRight', shiftKey: true, altKey: true })
+    expect(stage).toHaveAttribute('data-selected-rect', '350,150,110,100')
+    fireEvent.keyDown(stage, { key: 'ArrowDown', shiftKey: true, altKey: true })
+    expect(stage).toHaveAttribute('data-selected-rect', '350,150,110,110')
+    // Düz ok hâlâ taşır
+    fireEvent.keyDown(stage, { key: 'ArrowLeft' })
+    expect(stage).toHaveAttribute('data-selected-rect', '349,150,110,110')
+    // Basılı tutulan Enter ikinci işaretleme eklemez; ikinci basış ekler
+    fireEvent.keyDown(stage, { key: 'Enter', repeat: true })
+    expect(stage).toHaveAttribute('data-count', '1')
+    fireEvent.keyDown(stage, { key: 'Enter' })
+    expect(stage).toHaveAttribute('data-count', '2')
+    // Boyutlandırma tek adımda geri alınabilir
+    fireEvent.keyDown(stage, { key: 'z', ctrlKey: true })
+    expect(stage).toHaveAttribute('data-count', '1')
+  })
+
+  it('klavye: Seç aracında Enter bir şey eklemez; "Ortaya ekle" düğmesi aynı işi yapar ve Seç aracında kapalıdır', async () => {
+    const { stage } = await setup()
+    const addBtn = document.querySelector('[data-slot="te-ann-add-center"]')
+    expect(addBtn).toHaveTextContent('Ortaya ekle')
+    expect(addBtn).toBeEnabled()
+    fireEvent.click(toolButton('Kutu'))
+    fireEvent.click(addBtn)
+    expect(stage).toHaveAttribute('data-count', '1')
+    expect(stage).toHaveAttribute('data-selected', 'box')
+    expect(stage).toHaveAttribute('data-selected-rect', '350,150,100,100')
+    await waitFor(() => expect(document.activeElement).toBe(stage))
+    fireEvent.click(toolButton('Seç'))
+    expect(addBtn).toBeDisabled()
+    fireEvent.keyDown(stage, { key: 'Enter' })
+    expect(stage).toHaveAttribute('data-count', '1')
+  })
+
+  it('klavye: yazı aracında Enter ortaya yazı ekler ve dokunmadaki gibi yazı alanını açıp odaklar', async () => {
+    const { stage } = await setup()
+    fireEvent.click(toolButton('Yazı'))
+    stage.focus()
+    fireEvent.keyDown(stage, { key: 'Enter' })
+    const input = await screen.findByRole('textbox', { name: 'Yazı' })
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    expect(stage).toHaveAttribute('data-selected', 'text')
+    fireEvent.change(input, { target: { value: 'Gizlendi' } })
+    expect(stage).toHaveAttribute('data-count', '1')
+    expect(saveButton()).toBeEnabled()
+  })
+
+  it('düzenlenmiş görsel 5 MB sınırını aşarsa kaydederken küçültüleceği söylenir', async () => {
+    const big = { name: 'out-aylik-grafik.png', type: 'image/png', size: 6 * 1024 * 1024 }
+    exportMock.mockImplementation(async () => big)
+    const { stage, onSave } = await setup()
+    drag(stage, [100, 100], [300, 200])
+    await act(async () => { fireEvent.click(saveButton()) })
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    expect(onSave.mock.calls[0][0]).toBe(big)
+    await screen.findByText(/5 MB sınırını aşıyor; yüklenirken boyutu küçültülecek/)
+  })
+
+  it('5 MB altındaki görsel için küçültme notu çıkmaz', async () => {
+    const { stage, onSave } = await setup()
+    drag(stage, [100, 100], [300, 200])
+    await act(async () => { fireEvent.click(saveButton()) })
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText(/sınırını aşıyor/)).toBeNull()
   })
 
   it('kutu aracı renk seçenekleriyle çizer; seçili kutunun rengi değiştirilebilir; Seç aracıyla taşınır', async () => {

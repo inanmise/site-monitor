@@ -151,7 +151,8 @@ export function buildPreview({ template, values, previous = null, images = [], c
     if (s.kind === 'summary') {
       const tiles = summaryTiles(template, s, fields, targets, prevFields, channelName, year, month, units)
       const override = texts[s.id]
-      const manual = override != null
+      // Boş elle metin otomatik demektir (sunucu boş geçersiz kılmayı saklamaz ve okurken yok sayar — TechErrorValues)
+      const manual = typeof override === 'string' && override.trim() !== ''
       const blocks = manual ? [] : summaryBlocks(template, s, fields, texts, channelName, year, month, prevFields, targets, units)
       out.sections.push({ id: s.id, kind: 'summary', title, tiles, manual, text: manual ? String(override) : '', blocks })
       continue

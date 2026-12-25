@@ -414,9 +414,19 @@ public class TechErrorHistoryService {
      * Rapor alanlarının son değiştirenleri. Anahtarlar: {@code f:<alan>} (değer / hedef / birim onayı), {@code x:<bölüm>}
      * (metin bölümü), {@code s:<bölüm>} (özet metni), {@code t:<bölüm>} (tablo — herhangi bir hücre), {@code i:<bölüm>:<konu>}
      * (anomali konusu — herhangi bir parçası ya da görseli), {@code img:<yuva>} (görsel yuvası). {@code capped}: okuma sınırına
-     * ulaşıldı — daha eski olaylar okunmadı; {@code recordedSince}: okunan en eski olayın anı.
+     * ulaşıldı — daha eski olaylar okunmadı; {@code recordedSince}: okunan en eski olayın anı; {@code incomplete}: içeriği
+     * değiştiren bir olay hangi anahtarları değiştirdiğini tam söylemiyordu (şablon uyarlaması, kesilmiş / okunamayan
+     * değişiklik listesi, anahtarsız eski satır) — o olaydan eskilerden YENİ anahtar alınmadı (inceleme 2026-12-25: daha
+     * eski bir yazar yanlışlıkla "son değiştiren" görünürdü; görülmemiş anahtar = bilinmiyor).
      */
-    public record FieldAuthors(Map<String, FieldAuthor> keys, boolean capped, Instant recordedSince) { }
+    public record FieldAuthors(Map<String, FieldAuthor> keys, boolean capped, Instant recordedSince, boolean incomplete) {
+        public FieldAuthors(Map<String, FieldAuthor> keys, boolean capped, Instant recordedSince) {
+            this(keys, capped, recordedSince, false);
+        }
+    }
+
+    /** İçeriği değiştiren olay türleri: bunlardan biri hangi anahtarları değiştirdiğini tam söylemiyorsa yürüyüş durur. */
+    static final java.util.Set<String> CONTENT_KINDS = java.util.Set.of("VALUES", "TEMPLATE_REFRESH", "INCIDENT_IMPORT", "INCIDENT_SYNC");
 
     /**
      * En yeni olaydan geriye yürür; her anahtarda en yeni değişiklik kazanır. TEK sorgu (dar sütunlar), her olayın
@@ -426,6 +436,8 @@ public class TechErrorHistoryService {
         List<Object[]> rows = events.authorRowsNewestFirst(reportId, PageRequest.of(0, AUTHOR_SCAN));
         Map<String, FieldAuthor> out = new LinkedHashMap<>();
         Instant since = null;
+        boolean frozenAll = false;   // içerik olayı eksik: daha eski olaydan hiçbir yeni anahtar alınmaz
+        boolean frozenImages = false; // yuvası yazılmamış (eski) görsel olayı: daha eski görsel / konu anahtarı alınmaz
         for (Object[] row : rows) {
             Instant at = row[0] instanceof Instant i ? i : null;
             String kind = row[1] == null ? "" : row[1].toString();
@@ -433,34 +445,58 @@ public class TechErrorHistoryService {
             Long actor = row[3] instanceof Number n ? Long.valueOf(n.longValue()) : null;
             String json = row[4] == null ? null : row[4].toString();
             if (at != null && (since == null || at.isBefore(since))) since = at;
-            if ("CREATE".equals(kind) || at == null || json == null || json.isBlank()) continue;
+            if (frozenAll || "CREATE".equals(kind)) continue;
+            boolean content = CONTENT_KINDS.contains(kind);
+            boolean image = kind.startsWith("IMAGE_");
+            if (at == null || json == null || json.isBlank()) {
+                if (content) frozenAll = true;
+                else if (image) frozenImages = true;
+                continue;
+            }
             Map<String, Object> detail;
             try {
                 detail = JSON.readValue(json, new TypeReference<LinkedHashMap<String, Object>>() { });
             } catch (Exception ex) {
+                if (content) frozenAll = true;
+                else if (image) frozenImages = true;
                 continue;
             }
             boolean system = actor == null;
             String who = name == null || name.isBlank() ? null : name;
             FieldAuthor author = new FieldAuthor(who, at, system);
-            if (kind.startsWith("IMAGE_")) {
+            if (image) {
                 Object slot = detail.get("slot_id");
                 if (slot instanceof String sid && !sid.isBlank()) {
+                    if (frozenImages) continue;
                     out.putIfAbsent("img:" + sid, author);
                     TechErrorTemplate.IssueSlot is = TechErrorTemplate.parseIssueSlot(sid);
                     if (is != null) out.putIfAbsent("i:" + is.sectionId() + ":" + is.issueId(), author);
+                } else if (!"topic_removed".equals(detail.get("reason"))) {
+                    // Yuvası yazılmamış görsel olayı (özellik öncesi): hangi yuva / konu değişti bilinmiyor
+                    frozenImages = true;
                 }
                 continue;
             }
+            if (!content) continue;
             Object changes = detail.get("changes");
-            if (!(changes instanceof List<?> list)) continue;
-            for (Object c : list) {
-                if (!(c instanceof Map<?, ?> m)) continue;
-                String key = authorKey(m.get("key") instanceof String k ? k : null);
-                if (key != null) out.putIfAbsent(key, author);
+            boolean partial = Boolean.TRUE.equals(detail.get("unavailable"))
+                    || (detail.get("more") instanceof Number more && more.longValue() > 0)
+                    || !(changes instanceof List<?>);
+            if (changes instanceof List<?> list) {
+                for (Object c : list) {
+                    if (!(c instanceof Map<?, ?> m)) { partial = true; continue; }
+                    Object rawKey = m.get("key");
+                    if (!(rawKey instanceof String k) || k.isBlank()) { partial = true; continue; }
+                    String key = authorKey(k);
+                    if (key == null) continue;   // konu sırası gibi tek anahtara bağlanmayan satır
+                    // Konu anahtarı: daha yeni, yuvası yazılmamış bir görsel olayı hangi konuya dokundu bilinmiyor
+                    if (frozenImages && key.startsWith("i:")) continue;
+                    out.putIfAbsent(key, author);
+                }
             }
+            if (partial) frozenAll = true;
         }
-        return new FieldAuthors(out, rows.size() >= AUTHOR_SCAN, since);
+        return new FieldAuthors(out, rows.size() >= AUTHOR_SCAN, since, frozenAll || frozenImages);
     }
 
     /**

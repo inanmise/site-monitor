@@ -231,6 +231,7 @@ describe('başka kanaldan bölüm alma', () => {
       { id: 'iss', kind: 'issues', title: 'Konular', ratio_of: 'errs' },
       { id: 'iss2', kind: 'issues', title: 'Konular 2', ratio_of: 'nope' },
       { id: 'tr', kind: 'trend', title: 'Trend', series: ['total', 'nope'] },
+      { id: 'mx', kind: 'metrics', title: 'Kaynak hatalar', fields: [{ id: 'errs', label: 'Hatalar', type: 'number' }] },
     ],
   })
 
@@ -285,7 +286,7 @@ describe('başka kanaldan bölüm alma', () => {
     const r = importSection(d, SRC(), 'm1', det())
     expect(r.draft.sections.at(-1).fields[5].skip_if_no).toBeUndefined()
     const src = SRC()
-    src.sections[1].fields.push({ id: 'errs', label: 'Hatalar (metin)', type: 'text' })
+    src.sections.at(-1).fields[0].type = 'text'
     const r2 = importSection(TPL(), src, 'iss', det())
     expect(r2.draft.sections.at(-1).ratio_of).toBeUndefined()
   })
@@ -294,6 +295,109 @@ describe('başka kanaldan bölüm alma', () => {
     const r = importSection(TPL(), { ...SRC(), lang: 'en' }, 'tr', det())
     expect(r.draft.sections.at(-1).series).toEqual(['total'])
     expect(r.langDiffers).toBe(true)
+  })
+
+  // İnceleme 2026-12-25: bağlar sunucunun kurallarına uymalı — uymayan bağ kopyalanmaz, düşer
+  const withSrc = (sections) => ({ lang: 'tr', sections })
+  const lastFields = (r) => r.draft.sections.at(-1).fields
+
+  it('"Hayır\'da sorma" zincirlenmez: kendi bağı olan evet/hayır alanına bağlanmaz', () => {
+    const src = withSrc([
+      { id: 'a', kind: 'metrics', title: 'A', fields: [{ id: 'ext', label: 'Ext', type: 'yesno' }] },
+      { id: 'b', kind: 'metrics', title: 'B', fields: [{ id: 'sk', label: 'Bağlı', type: 'number', skip_if_no: 'ext' }] },
+    ])
+    const d = TPL()
+    d.sections[1].fields.push({ id: 'ext', label: 'Ext soru', type: 'yesno', skip_if_no: 'had' })
+    const r = importSection(d, src, 'b', det())
+    expect(lastFields(r)[0].skip_if_no).toBeUndefined()
+    expect(r.dropped).toEqual([expect.objectContaining({ kind: 'skip', ref: 'ext' })])
+    // Bağsız evet/hayır hedefe bağlanır
+    const ok = TPL()
+    ok.sections[1].fields.push({ id: 'ext', label: 'Ext soru', type: 'yesno' })
+    const r2 = importSection(ok, src, 'b', det())
+    expect(lastFields(r2)[0].skip_if_no).toBe('ext')
+    expect(r2.relinked).toEqual([expect.objectContaining({ kind: 'skip', ref: 'ext' })])
+  })
+
+  it('hesap bağı: değişim hesapsız sayıya, oran konulardan toplanan sayıya da, karşılaştırma hedefli yüzdeye', () => {
+    const src = withSrc([
+      {
+        id: 'a', kind: 'metrics', title: 'A', fields: [
+          { id: 'errs', label: 'Hata', type: 'number' },
+          { id: 'rate', label: 'Oran', type: 'percent', target: 1, better: 'lower' },
+        ],
+      },
+      {
+        id: 'b', kind: 'metrics', title: 'B', fields: [
+          { id: 'chg', label: 'Değişim', type: 'percent', calc: { kind: 'change', of: 'errs' } },
+          { id: 'rt', label: 'Pay', type: 'percent', calc: { kind: 'ratio', num: 'errs', den: 'errs' } },
+          { id: 'cmp', label: 'Hedefte mi', type: 'yesno', calc: { kind: 'compare', of: 'rate' } },
+        ],
+      },
+    ])
+    // Hedefte "errs" konulardan toplanır, "rate" hedefsiz → değişim ve karşılaştırma düşer, oran kalır
+    const d = TPL()
+    d.sections[1].fields[1] = { id: 'errs', label: 'Hata adedi', type: 'number', calc: { kind: 'issue_sum' } }
+    d.sections[2].fields[0] = { id: 'rate', label: 'Hata oranı', type: 'percent' }
+    const r = importSection(d, src, 'b', det())
+    const [chg, rt, cmp] = lastFields(r)
+    expect(chg.calc).toBeUndefined()
+    expect(rt.calc).toEqual({ kind: 'ratio', num: 'errs', den: 'errs' })
+    expect(cmp.calc).toBeUndefined()
+    expect(r.dropped.map((x) => `${x.kind}:${x.ref}`).sort()).toEqual(['calc:errs', 'calc:rate'])
+    // Hesaplı sayıya oran da bağlanmaz (yalnız konulardan toplam istisna)
+    const d2 = TPL()
+    d2.sections[1].fields[1] = { id: 'errs', label: 'Hata adedi', type: 'number', calc: { kind: 'change', of: 'total' } }
+    expect(lastFields(importSection(d2, src, 'b', det()))[1].calc).toBeUndefined()
+    // Hesapsız sayı + hedefli yüzde → üçü de bağlanır; yönü "yok" olan hedefli yüzdeye karşılaştırma bağlanmaz
+    const d3 = TPL()
+    d3.sections[2].fields[0] = { id: 'rate', label: 'Hata oranı', type: 'percent', target: 2, better: 'lower' }
+    const r3 = importSection(d3, src, 'b', det())
+    expect(lastFields(r3).map((f) => f.calc?.kind)).toEqual(['change', 'ratio', 'compare'])
+    const d4 = TPL()
+    d4.sections[2].fields[0] = { id: 'rate', label: 'Hata oranı', type: 'percent', target: 2, better: 'none' }
+    expect(lastFields(importSection(d4, src, 'b', det()))[2].calc).toBeUndefined()
+  })
+
+  it('özet cümlesi ve kutucuk: seçim evet/hayırda, hedef hedefli yüzdede, uzun açıklama ve metin kutucuğu düşer', () => {
+    const src = withSrc([
+      {
+        id: 'a', kind: 'metrics', title: 'A', fields: [
+          { id: 'total', label: 'Toplam', type: 'number' },
+          { id: 'rate', label: 'Oran', type: 'percent', target: 1 },
+          { id: 'note', label: 'Not', type: 'textarea' },
+          { id: 'kod', label: 'Kod', type: 'text' },
+        ],
+      },
+      {
+        id: 'sum', kind: 'summary', title: 'Özet', lines: [
+          'Seçim {f:total?var|yok}.', 'Hedef {t:rate}.', 'Uzaklık {dt:rate}.', 'Not {f:note}.', 'Fark {d:kod}.', 'Toplam {f:total}.',
+        ], tiles: ['total', 'kod'],
+      },
+    ])
+    const d = TPL()
+    d.sections[1].fields.push({ id: 'note', label: 'Not', type: 'textarea' }, { id: 'kod', label: 'Kod', type: 'text' })
+    d.sections[2].fields[0] = { id: 'rate', label: 'Hata oranı', type: 'percent' }
+    const r = importSection(d, src, 'sum', det())
+    const copy = r.draft.sections.at(-1)
+    expect(copy.lines).toEqual(['Toplam {f:total}.'])
+    expect(copy.tiles).toEqual(['total'])
+    // Hedefli yüzdede hedef cümleleri kalır
+    const d2 = TPL()
+    d2.sections[2].fields[0] = { id: 'rate', label: 'Hata oranı', type: 'percent', target: 3 }
+    expect(importSection(d2, src, 'sum', det()).draft.sections.at(-1).lines).toEqual(['Hedef {t:rate}.', 'Uzaklık {dt:rate}.', 'Toplam {f:total}.'])
+  })
+
+  it('kaynak şablonda olmayan alana başvuru aynı kimlikli hedef alana bağlanmaz', () => {
+    const src = withSrc([
+      { id: 'sum', kind: 'summary', title: 'Özet', lines: ['Hata {f:errs}.'], tiles: ['errs'] },
+      { id: 'tr', kind: 'trend', title: 'Trend', series: ['errs'] },
+    ])
+    const r = importSection(TPL(), src, 'sum', det())
+    expect(r.draft.sections.at(-1).lines).toEqual([])
+    expect(r.draft.sections.at(-1).tiles).toEqual([])
+    expect(r.relinked).toEqual([])
+    expect(importSection(TPL(), src, 'tr', det()).draft.sections.at(-1).series).toEqual([])
   })
 
   it('sınırlar ve eksik bölüm', () => {

@@ -94,6 +94,8 @@ public class TechErrorReviewController {
         data.put("keys", keys);
         data.put("capped", fa.capped());
         data.put("recorded_since", iso(fa.recordedSince()));
+        // Bir olayın ayrıntısı eksikti: daha eski olaylardan gelen yazarlar bilinçli olarak gösterilmez (inceleme 2026-12-25)
+        data.put("incomplete", fa.incomplete());
         return ok(data);
     }
 
