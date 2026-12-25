@@ -1286,6 +1286,16 @@ export const api = {
     // `opts.timeoutMs`: çağıranın süre sınırı (eksikler penceresi 20 sn; yoksa okuma varsayılanı)
     team: (key, fresh = false, opts = {}) => request(`/data-quality/teams/${encodeURIComponent(key)}${fresh === true ? '?fresh=1' : ''}`, opts),
   },
+  // Kişisel Panom takım panoları (P-A, 2026-12-25): yönetici kendi panolarından birini takımına yayımlar; üyeler
+  // salt okunur sekme görür. Eski pod 404 / 405 döner (sekme hiç çizilmez) — `withStatus` ile ayrılır.
+  mydash: {
+    teamDashboards: (opts = {}) => request('/mydash/team-dashboards', { withStatus: true, timeoutMs: 20000, ...opts }),
+    publishTeamDashboard: (teamId, body) => request(`/mydash/team-dashboards/${encodeURIComponent(teamId)}`,
+      { method: 'PUT', body: JSON.stringify(body), withStatus: true }),
+    unpublishTeamDashboard: (teamId, version) => request(
+      `/mydash/team-dashboards/${encodeURIComponent(teamId)}${version != null ? `?version=${encodeURIComponent(version)}` : ''}`,
+      { method: 'DELETE', withStatus: true }),
+  },
   /**
    * Kripto envanteri / PQC hazırlık (2026-10-10) — Zayıf Algoritma sayfasının sekmesi; `weak_algo.read` + görüş kapsamı.
    * Sunucu 120 sn paylaşır, `fresh=true` (Yenile) belleği en fazla 5 sn'de bir atlar. `auditExport` dışa aktarım

@@ -86,6 +86,10 @@ public class AdminController {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.service.reminder.ReminderService reminderService;
 
+    /** Takım panosu (Kişisel Panom P-A, 2026-12-25): takım silinince yayındaki pano onaydan sonra silinir. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.TeamDashboardService teamDashboardService;
+
     /**
      * Hatırlanan girişler (2026-10-22, hata avı AUTH-1 / AUTH-10) — kullanıcı silinince ve yönetici parolayı sıfırlayınca
      * token'lar silinir. Alan enjeksiyonu + isteğe bağlı: {@code @RequiredArgsConstructor} imzası değişmez.
@@ -4368,6 +4372,7 @@ public class AdminController {
         }
         if (onCallRoutineService != null) onCallRoutineService.deleteForTeam(id);   // kendi try'ı: hata = WARN, yetim kuralı temizler
         if (reminderService != null) reminderService.deleteForTeam(id);   // kendi try'ı: hata = WARN, yetim kuralı temizler
+        if (teamDashboardService != null) teamDashboardService.deleteForTeam(id);   // takım panosu (P-A): onaydan sonra, kendi işleminde
         int grantsRemoved = teamAccessGrants != null ? teamAccessGrants.deleteForTeam(id) : 0;   // sahibi ya da alıcısı bu takım
         if (grantsRemoved > 0) auditService.recordAction("TEAM_ACCESS_GRANT_DELETE", session, request, "TEAM", id.toString(),
                 com.sitemonitor.service.AuditDetail.of("cascade", "team_delete", "count", grantsRemoved));

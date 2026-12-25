@@ -97,7 +97,7 @@ class PermissionCatalogTest {
             assertThat(m.get("view")).as(role).isTrue();
             assertThat(m.get("edit")).as(role + " yazamaz").isFalse();
         }
-        assertThat(PermissionCatalog.USER_VIEW_ONLY).containsExactly("alerts.forwards");
+        assertThat(PermissionCatalog.USER_VIEW_ONLY).containsExactlyInAnyOrder("alerts.forwards", "mydash.team_publish");
         assertThat(PermissionCatalog.NOC_OPERATOR_GRANTS).noneMatch(g -> g.startsWith("alerts.forwards"));
         // USER'ın diğer kaynakları değişmedi (yalnız okuma istisnası başka satıra sızmaz)
         assertThat(PermissionCatalog.defaultsFor("USER").get("teams.sharing").get("view")).isFalse();

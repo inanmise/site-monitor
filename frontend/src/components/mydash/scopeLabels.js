@@ -16,15 +16,21 @@ export function scopeTypeLabel(t, key) {
 
 /**
  * Kutunun kapsam çipleri: önce takımlar (adıyla; ad okunamadıysa "adı okunamayan takım", takım listesi okunurken
- * "yükleniyor"), sonra türler. Kimlik asla çıplak gösterilmez.
+ * "yükleniyor"; kişinin görmediği takım "görünmüyor"), sonra türler. Kimlik asla çıplak gösterilmez.
  */
-export function scopeChipsOf(scope, { t, teamNames, teamsState }) {
+export function scopeChipsOf(scope, { t, teamNames, teamsState, visibleIds = null }) {
   if (!scope) return []
   const chips = []
   for (const id of scope.team_ids || []) {
     const name = teamNames?.get(Number(id))
-    chips.push({ key: 't' + id, kind: 'team',
-      label: name || (teamsState === 'loading' ? t('mydash.wscope.teamLoading') : t('mydash.wscope.teamUnnamed')) })
+    const label = name || (teamsState === 'loading' ? t('mydash.wscope.teamLoading') : t('mydash.wscope.teamUnnamed'))
+    // P-A (2026-12-25): içe alınan / takımdan kopyalanan panoda kişinin GÖRMEDİĞİ takım "görünmüyor" diye söylenir (kutu o
+    // takımı göstermez — sunucu kapsamı görüş alanıyla keser). Yalnız takım listesi okunduysa (`visibleIds` verildiyse).
+    if (visibleIds instanceof Set && !visibleIds.has(Number(id))) {
+      chips.push({ key: 't' + id, kind: 'team', hidden: true, label: t('mydash.wscope.teamNotVisible', label) })
+      continue
+    }
+    chips.push({ key: 't' + id, kind: 'team', label })
   }
   for (const k of scope.types || []) chips.push({ key: 'y' + k, kind: 'type', label: scopeTypeLabel(t, k) })
   return chips

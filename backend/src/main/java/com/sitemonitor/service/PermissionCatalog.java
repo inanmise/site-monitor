@@ -63,6 +63,11 @@ public final class PermissionCatalog {
         // (ekle / düzenle / kaldır) ayrı satır; uç ayrıca paylaşan takımı YÖNETMEYİ ister (SessionScope.canManage).
         r("teams.sharing",      "management", VIEW),
         r("teams.sharing",      "management", EDIT),
+        // Takım panosu (Kişisel Panom P-A, 2026-12-25): okuma = üyesi olduğu takımların yayındaki panolarını ek sekme
+        // olarak görmek; yazma = yönettiği takıma kendi panolarından birini yayınlamak / yayından kaldırmak (uç ayrıca
+        // SessionScope.canManage ister). Varsayılan: ADMIN + TEAM_ADMIN okur + yazar, USER ve AUDIT yalnız okur.
+        r("mydash.team_publish", "management", VIEW),
+        r("mydash.team_publish", "management", EDIT),
         r("users.list",         "management", VIEW),
         r("users.crud",         "management", EDIT),
         r("users.actions",      "management", EXECUTE),
@@ -265,6 +270,7 @@ public final class PermissionCatalog {
             "oncall.read", "oncall.manage",   // kendi takımının nöbet çizelgesi (2026-10-11)
             "teams.sharing",   // kendi takımının erişim paylaşımları (2026-10-12)
             "alerts.forwards", // kendi takımının alarm iletimleri (2026-11-05; uç ayrıca canManage)
+            "mydash.team_publish", // kendi takımına pano yayınlama (2026-12-25; uç ayrıca canManage)
             "users.list", "users.crud", "users.actions",
             "alerts.read", "alerts.actions",
             "system_health.read",
@@ -381,8 +387,9 @@ public final class PermissionCatalog {
     /**
      * USER'ın YALNIZ okuma satırını aldığı iki satırlı kaynaklar (yazma satırı kapalı). {@code alerts.forwards} (2026-11-05):
      * takım üyesi kendi takımının alarm iletimlerini ve takımına iletilenleri görür; eklemek / değiştirmek takımı yönetenin işi.
+     * {@code mydash.team_publish} (2026-12-25): üye takım panosunu görür; yayınlamak takımı yönetenin işi.
      */
-    static final Set<String> USER_VIEW_ONLY = Set.of("alerts.forwards");
+    static final Set<String> USER_VIEW_ONLY = Set.of("alerts.forwards", "mydash.team_publish");
 
     /**
      * AUDIT'in salt-okunurluk kuralının TEK bilinçli istisna listesi (yazma eylemi taşıyan kaynaklar).
