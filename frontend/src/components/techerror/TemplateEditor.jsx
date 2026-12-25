@@ -29,7 +29,7 @@ import {
 } from '@/components/shadcn/dropdown-menu'
 import { cn } from '@/lib/utils'
 import {
-  allFields, allSectionsOpen, allSlots, calcFieldsUsing, calcInput, calcRefIssues, canonicalTemplate, COLUMN_TYPES,
+  allFields, allSectionsOpen, allSlots, calcFieldsUsing, calcInput, calcRatioRef, calcRefIssues, canonicalTemplate, COLUMN_TYPES,
   BETTER, calcNumber, pruneRemovedTiles, tileSectionsUsing,
   embeddedSections, errorCountsBySection, FIELD_TYPES, hostOf, imageRows, insertToken, LIMITS, move, newId, newSection,
   pruneRemovedTrendRefs, resolvePlaceholders, resolveTextPlaceholders, sanitizeHosts, sanitizeSkipRefs, stableJson,
@@ -1089,14 +1089,14 @@ function withoutCalc(field) {
 }
 
 /**
- * Tür değişince yeni türle uyumsuz otomatik hesap düşer (oran / değişim yüzde, artış ve hedef karşılaştırması evet/hayır
- * alanında); hedef yalnız yüzdede, "daha iyi" yönü yalnız sayı / yüzdede kalır (4b).
+ * Tür değişince yeni türle uyumsuz otomatik hesap düşer (oran / değişim yüzde, artış ve hedef karşılaştırması evet/hayır,
+ * anomali konularından toplam sayı alanında); hedef yalnız yüzdede, "daha iyi" yönü yalnız sayı / yüzdede kalır (4b).
  */
 function withType(field, type) {
   let next = { ...field, type }
   const k = field?.calc?.kind
-  const yesNoKind = k === 'increase' || k === 'compare'
-  if (k && (yesNoKind ? type !== 'yesno' : type !== 'percent')) next = withoutCalc(next)
+  const kindType = k === 'increase' || k === 'compare' ? 'yesno' : k === 'issue_sum' ? 'number' : 'percent'
+  if (k && type !== kindType) next = withoutCalc(next)
   if (type !== 'percent') delete next.target
   if (type !== 'percent' && type !== 'number') delete next.better
   return next
@@ -1165,14 +1165,24 @@ function TargetEditor({ field, error, onChange }) {
  * Otomatik hesap (2026-10-16, kullanıcı isteği: "yüzdeleri kullanıcı değil sistem hesaplasın"): yüzde alanında oran
  * ((pay − düşülen) ÷ payda × 100) ya da önceki aya göre değişim; evet/hayır alanında önceki aya göre artış. Seçilen
  * alan raporda sorulmaz, girilen adetlerden hesaplanır. Formüldeki alanlar şablonun hesaplanmayan SAYI alanları;
- * şablonda olmayan / uygun olmayan başvuru kaydı engellemez (raporda alan elle girilir) — burada uyarılır.
+ * şablonda olmayan / uygun olmayan başvuru kaydı engellemez (raporda alan elle girilir) — burada uyarılır. Sayı
+ * alanında (2026-12-25) yalnız "anomali konularından toplam": kesinti kaynaklı konuların teknik hata adetleri
+ * toplanır; oranın payı / paydası bu alan olabilir.
  */
 function CalcEditor({ field, draft, error, onChange }) {
   const t = useT()
-  if (field.type !== 'percent' && field.type !== 'yesno') return null
+  if (field.type !== 'percent' && field.type !== 'yesno' && field.type !== 'number') return null
   const c = field.calc || {}
-  const kinds = field.type === 'yesno' ? ['increase', 'compare'] : ['ratio', 'change']
+  const asksOutage = (draft?.sections || []).some((s) => s.kind === 'issues' && issueOptions(s, draft?.lang).askOutage)
+  // Sayı alanında kutu yalnız "kesinti kaynaklı mı?" soran bir anomali bölümü varken (ya da hesap zaten tanımlıyken) çıkar:
+  // aksi hâlde her adet alanına anlamsız bir "Otomatik hesap: Yok" kutusu düşerdi
+  if (field.type === 'number' && c.kind !== 'issue_sum' && !asksOutage) return null
+  // Sayı alanı (2026-12-25): yalnız "anomali konularından toplam" — kesinti kaynaklı konuların teknik hata adetleri
+  const kinds = field.type === 'yesno' ? ['increase', 'compare'] : field.type === 'number' ? ['issue_sum'] : ['ratio', 'change']
   const inputs = allFields(draft).filter((x) => calcInput(x) && x.id !== field.id)
+  // Oranın payı / paydası anomali konularından toplanan alan da olabilir (önce hesaplanır)
+  const ratioInputs = allFields(draft).filter((x) => calcRatioRef(x) && x.id !== field.id)
+  const noOutageSection = c.kind === 'issue_sum' && !asksOutage
   // Hedef karşılaştırması (4b): şablonda hedefi olan yüzde alanları (hesaplanan da olabilir)
   const targetsPct = allFields(draft).filter((x) => x.type === 'percent' && x.id !== field.id && calcNumber(x.target) != null)
   const name = (x) => x.label || t('te.tpl.field')
@@ -1206,7 +1216,7 @@ function CalcEditor({ field, draft, error, onChange }) {
             const kind = e.target.value
             if (!kind) { onChange(null); return }
             // Karşılaştırmanın 'of'u hedefli yüzde, artış / değişiminki adet: tür değişince seçim sıfırlanır
-            onChange(kind === 'ratio' ? { kind, num: c.num, minus: c.minus, den: c.den }
+            onChange(kind === 'issue_sum' ? { kind } : kind === 'ratio' ? { kind, num: c.num, minus: c.minus, den: c.den }
               : { kind, of: (kind === 'compare') === (c.kind === 'compare') ? c.of : undefined })
           }}>
           <NativeSelectOption value="">{t('te.tpl.calcNone')}</NativeSelectOption>
@@ -1215,14 +1225,18 @@ function CalcEditor({ field, draft, error, onChange }) {
       </div>
       {c.kind === 'ratio' && (
         <div className="grid min-w-0 gap-2 sm:grid-cols-3">
-          {picker('num', t('te.tpl.calcNum'))}
-          {picker('minus', t('te.tpl.calcMinus'), true)}
-          {picker('den', t('te.tpl.calcDen'))}
+          {picker('num', t('te.tpl.calcNum'), false, ratioInputs)}
+          {picker('minus', t('te.tpl.calcMinus'), true, ratioInputs)}
+          {picker('den', t('te.tpl.calcDen'), false, ratioInputs)}
         </div>
       )}
       {(c.kind === 'change' || c.kind === 'increase') && picker('of', t('te.tpl.calcOf'))}
       {c.kind === 'compare' && picker('of', t('te.tpl.calcOfTarget'), false, targetsPct)}
-      {c.kind && <p className="text-xs text-muted-foreground">{t(c.kind === 'compare' ? 'te.tpl.calcCompareHint' : 'te.tpl.calcHint')}</p>}
+      {c.kind && <p className="text-xs text-muted-foreground">{t(c.kind === 'compare' ? 'te.tpl.calcCompareHint'
+        : c.kind === 'issue_sum' ? 'te.tpl.calcIssueSumHint' : 'te.tpl.calcHint')}</p>}
+      {noOutageSection && (
+        <p className="text-xs text-amber-800 dark:text-amber-300" data-slot="te-tpl-calc-issue-sum-warn">{t('te.tpl.calcIssueSumNoSection')}</p>
+      )}
       {issues.map((x) => (
         <p key={x.id} className="text-xs text-amber-800 dark:text-amber-300 [overflow-wrap:anywhere]" data-slot="te-tpl-calc-issue">
           {t(`te.tpl.calcRef.${x.status}`, x.field?.label || x.id)}

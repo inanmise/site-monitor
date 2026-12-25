@@ -68,7 +68,9 @@ public final class TechErrorSampleValues {
         // 1. Sayı girdileri (formülsüz sayı alanları): özetten taban değer; yalnız payda olan kök büyük
         Map<String, Long> counts = new LinkedHashMap<>();
         for (Field f : all) {
-            if (!TechErrorCalc.input(f)) continue;
+            // Anomali konularından toplanan adet (2026-12-25) de taban değer alır: oran tutarlılığı ona da uygulanır, örnek
+            // kesinti kaynaklı konunun adedi bu değer olur (toplam = bu değer)
+            if (!TechErrorCalc.ratioRef(f)) continue;
             int h = hash(f.id());
             counts.put(f.id(), root(f.id(), all) ? 1_000_000L + (h % 500) * 1_000L : 1_000L + (h % 49_000));
         }
@@ -96,7 +98,7 @@ public final class TechErrorSampleValues {
         Map<String, Object> fields = new LinkedHashMap<>();
         Map<String, Object> prev = new LinkedHashMap<>();
         for (Field f : all) {
-            if (f.calc() != null) continue;                     // hesaplanır (aşağıda TechErrorCalc.apply)
+            if (f.calc() != null && !TechErrorCalc.issueSumField(f)) continue;   // hesaplanır (aşağıda TechErrorCalc.apply)
             // Geçen ay: kimliğe göre %2–8 düşük (hepsi aynı oranda düşseydi oranların farkı hep 0 çıkardı)
             double lower = 0.92 + (hash(f.id()) % 7) / 100.0;
             switch (f.type()) {
@@ -126,6 +128,13 @@ public final class TechErrorSampleValues {
         raw.put("fields", fields);
         Map<String, Object> issues = new LinkedHashMap<>();
         Map<String, Object> tables = new LinkedHashMap<>();
+        // Anomali konularından toplanan ilk alanın örnek değeri: kesinti sorusunu soran İLK bölümün konusu kesinti kaynaklı
+        // ve adedi bu değer, diğer bölümlerin konuları kesinti kaynaklı değil — toplam örnek değere eşit kalır
+        Long sumTarget = null;
+        for (Field f : all) {
+            if (TechErrorCalc.issueSumField(f) && counts.get(f.id()) != null) { sumTarget = counts.get(f.id()); break; }
+        }
+        boolean outageGiven = false;
         for (Section s : t.sections()) {
             if ("issues".equals(s.kind())) {
                 Map<String, Object> issue = new LinkedHashMap<>();
@@ -136,13 +145,15 @@ public final class TechErrorSampleValues {
                         ? "What happened, where and whom it affected — sample text.\n- Impact: sample point\n- Fix: **sample** point"
                         : "Ne oldu, nerede, kimleri etkiledi — örnek metin.\n- Etki: örnek madde\n- Çözüm: **örnek** madde");
                 issue.put("customers", 1_250);
-                issue.put("errors", 3_400);
+                boolean outageTopic = sumTarget == null || (s.opts().askOutage() && !outageGiven);
+                issue.put("errors", sumTarget != null && outageTopic && s.opts().askOutage() ? Math.max(1L, sumTarget) : 3_400);
                 // Anomali cevapları (2026-10-18) — yalnız bölümde sorulanlar okunur (hoşgörülü okuma gerisini düşürür)
                 if (period != null) issue.put("date", period.atDay(Math.min(12, period.lengthOfMonth())).toString());
                 issue.put("start", "14:00");
                 issue.put("end", "15:30");
-                issue.put("outage", Boolean.TRUE);
-                issue.put("outage_id", "INC-0001");
+                issue.put("outage", outageTopic);
+                if (outageTopic) issue.put("outage_id", "INC-0001");
+                if (outageTopic && s.opts().askOutage()) outageGiven = true;
                 issue.put("impact", Boolean.TRUE);
                 issues.put(s.id(), List.of(issue));
             } else if ("table".equals(s.kind())) {

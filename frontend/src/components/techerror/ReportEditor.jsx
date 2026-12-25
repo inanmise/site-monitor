@@ -54,8 +54,8 @@ import { applyCarryOver, carrySource, carryTopicIds } from './carryOverModel.js'
 import { ImageFillProvider } from './ImageFill.jsx'
 import { PREV_READ_TIMEOUT_MS, createPrevReportLoader } from './prevReportLoader.js'
 import {
-  allFields, allSectionsOpen, applyCalc, calcResults, canonicalValues, dropIssueCaptions, embeddedSections, errorCountsBySection, hostOf,
-  normalizeValues, parseIssueSlot, reportErrorSection, reportErrorTopic, fieldExempt, issueDisplayTitle, issueImageAlive, issueOptions,
+  allFields, allSectionsOpen, applyCalc, calcResultsWithSum, canonicalValues, dropIssueCaptions, embeddedSections, errorCountsBySection, hostOf,
+  normalizeValues, parseIssueSlot, reportErrorSection, reportErrorTopic, fieldExempt, issueDisplayTitle, issueImageAlive, issueOptions, issueSumResult,
   issueLegacy, issueValidation, monthName, outageAnswerConflict, resolvePlaceholders,
   resolveTextPlaceholders, revertInvalidValues, savedTopicOpenIds, stableJson, topicOpenId, trendRefs,
 } from './techErrorModel.js'
@@ -1546,13 +1546,21 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
   const prevFields = data?.previous?.fields || null
   // Raporun o aya özel hedefleri (4b) hedef karşılaştırmasını etkiler
   const draftTargets = draft?.targets
-  const calc = useMemo(() => calcResults(tpl, draft?.fields, prevFields, draftTargets), [tpl, draft?.fields, prevFields, draftTargets])
+  // Anomali konularından toplam (2026-12-25): kesinti kaynaklı konuların teknik hata adetleri "kesinti kaynaklı teknik hata
+  // adedi"ne canlı yazılır. Sonuç değerce kararlı tutulur — konu başlığı / açıklaması yazılırken hesap nesnesi değişmez
+  const issueSumSig = useMemo(() => JSON.stringify(issueSumResult(tpl, draft?.issues)), [tpl, draft?.issues])
+  const issueSum = useMemo(() => JSON.parse(issueSumSig), [issueSumSig])
+  const calc = useMemo(() => calcResultsWithSum(tpl, draft?.fields, prevFields, draftTargets, issueSum),
+    [tpl, draft?.fields, prevFields, draftTargets, issueSum])
   const shownFields = useMemo(() => applyCalc(tpl, draft?.fields, prevFields, calc, draftTargets),
     [tpl, draft?.fields, prevFields, calc, draftTargets])
   const shownValues = useMemo(() => (draft && shownFields !== draft.fields ? { ...draft, fields: shownFields } : draft),
     [draft, shownFields])
   const viewTargets = viewDraft?.targets
-  const viewCalc = useMemo(() => calcResults(tpl, viewDraft?.fields, prevFields, viewTargets), [tpl, viewDraft?.fields, prevFields, viewTargets])
+  const viewIssueSumSig = useMemo(() => JSON.stringify(issueSumResult(tpl, viewDraft?.issues)), [tpl, viewDraft?.issues])
+  const viewIssueSum = useMemo(() => JSON.parse(viewIssueSumSig), [viewIssueSumSig])
+  const viewCalc = useMemo(() => calcResultsWithSum(tpl, viewDraft?.fields, prevFields, viewTargets, viewIssueSum),
+    [tpl, viewDraft?.fields, prevFields, viewTargets, viewIssueSum])
   const viewShownFields = useMemo(() => applyCalc(tpl, viewDraft?.fields, prevFields, viewCalc, viewTargets),
     [tpl, viewDraft?.fields, prevFields, viewCalc, viewTargets])
   const viewShownValues = useMemo(() => (viewDraft && viewShownFields !== viewDraft.fields ? { ...viewDraft, fields: viewShownFields } : viewDraft),

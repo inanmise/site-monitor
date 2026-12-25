@@ -76,7 +76,7 @@ class TechErrorCountsInFiguresMigrationTest {
             // Anomali soruları (2026-10-18) bu göçten sonra gelir: sonuç onların öncesindeki varsayılan, ardından bugünkü
             assertThat(TechErrorTemplate.toJson(m)).as(lang).isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeAnomaly(lang)));
             assertThat(TechErrorTemplate.toJson(TechErrorAnomalyFieldsMigration.migrate(m).orElseThrow())).as(lang)
-                    .isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults(lang)));
+                    .isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeOutageErrorsSum(lang)));
             TechErrorTemplate.normalize(TechErrorTemplate.toMap(m));                     // katı doğrulamadan geçer
             assertThat(section(m, "unmapped")).isNull();
             assertThat(section(m, "quota")).isNull();
@@ -99,6 +99,9 @@ class TechErrorCountsInFiguresMigrationTest {
             Template outaged = TechErrorOutageSentenceMigration.migrate(anomaly).orElseThrow();
             assertThat(TechErrorTestTemplates.summaryLines(outaged)).as(lang).containsOnlyOnce(outageLine);
             assertThat(TechErrorTemplate.toJson(outaged)).as(lang + " zincir (kesinti dahil)")
+                    .isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeOutageErrorsSum(lang)));
+            // … → kesinti adedi toplamı (2026-12-25) = bugünkü varsayılan, bayt bayt
+            assertThat(TechErrorTemplate.toJson(TechErrorOutageErrorsSumMigration.migrate(outaged).orElseThrow())).as(lang + " zincir (toplam dahil)")
                     .isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults(lang)));
             assertThat(TechErrorOutageSentenceMigration.migrate(outaged)).as(lang + " kesinti ikinci kez").isEmpty();
         }

@@ -1885,6 +1885,49 @@ class TechErrorReportPdfWriterTest {
         }
     }
 
+    @Test
+    @DisplayName("2026-12-25: kesinti kaynaklı teknik hata adedi anomali konularından toplanır — PDF ve e-postadaki kesinti cümlesi TOPLAMI yazar (girilen değer yok sayılır, rapora alınmayan konu da sayılır)")
+    void issueSumFeedsOutageSentence() throws IOException {
+        for (String lang : List.of("tr", "en")) {
+            boolean en = "en".equals(lang);
+            Template base = TechErrorTemplate.defaults(lang);
+            List<TechErrorTemplate.Section> secs = new ArrayList<>();
+            for (var sec : base.sections()) {
+                if ("issues".equals(sec.kind())) {
+                    var o = sec.opts();                               // "müşteri etkisi yoksa konuyu rapora alma"
+                    sec = sec.withOptions(new TechErrorTemplate.IssueOptions(o.askTime(), o.timeLabel(), o.askOutage(), o.outageLabel(),
+                            o.outageIdLabel(), o.askImpact(), o.impactLabel(), "hide_topic", o.allowImages(), o.ratioOf()));
+                }
+                secs.add(sec);
+            }
+            Template t = new Template(base.lang(), base.title(), secs);
+            Map<String, Object> f = new HashMap<>();
+            f.put("total-tx", 1_000_000);
+            f.put("error-count", 5_000);
+            f.put("had-outage", true);
+            f.put("outage-errors", 400_000_000);                      // istemcinin değeri — toplam onun yerine geçer
+            List<Object> issues = List.of(
+                    Map.of("id", "a", "topic", "Kart", "title_auto", true, "errors", 1_200, "outage", true, "outage_id", "INC-1",
+                            "impact", true, "customers", 10),
+                    Map.of("id", "b", "topic", "Limit", "title_auto", true, "errors", 300, "outage", true, "outage_id", "INC-2",
+                            "impact", false),                         // PDF / e-postaya girmez ama toplama sayılır
+                    Map.of("id", "c", "topic", "Diğer", "title_auto", true, "errors", 9_999, "outage", false));
+            TechErrorValues.Values v = com.sitemonitor.service.techerror.TechErrorCalc.apply(t,
+                    TechErrorValues.normalize(Map.of("fields", f, "issues", Map.of("issues", issues)), t), Map.of());
+            assertThat(v.fields()).as(lang).containsEntry("outage-errors", 1_500L).containsEntry("outage-share", 30L);
+            TechErrorPdfInput in = new TechErrorPdfInput(t, v, "Mobil", "Dijital Kanallar", 2026, 9, "Ayşe Yılmaz",
+                    Instant.parse("2026-10-02T06:30:00Z"), Map.of());
+            String sentence = en ? "1,500 technical errors were caused by outages" : "Teknik hataların 1.500 adedi kesinti kaynaklı";
+            String pdf = body(TechErrorReportPdfWriter.render(in));
+            assertThat(pdf).as(lang).contains(sentence).doesNotContain(en ? "400,000,000" : "400.000.000")
+                    .doesNotContain("INC-2");                                  // gizlenen konu basılmaz (yine de toplandı)
+            var m = com.sitemonitor.service.mail.TechErrorReportMail.buildFull(in, com.sitemonitor.service.mail.TechErrorMailImages.Result.empty(),
+                    null, "m.pdf").mail();
+            assertThat(m.text()).as(lang).contains(sentence);
+            assertThat(m.html()).as(lang).contains(en ? "1,500" : "1.500").doesNotContain(en ? "400,000,000" : "400.000.000");
+        }
+    }
+
     /** Kesinti cümlesi göçünden ÖNCE açılmış rapor: kopyalanmış şablonun özetinde kesinti cümlesi yok (bugünkü varsayılan − cümle). */
     static Template withoutOutageLine(String lang) {
         Template d = TechErrorTemplate.defaults(lang);

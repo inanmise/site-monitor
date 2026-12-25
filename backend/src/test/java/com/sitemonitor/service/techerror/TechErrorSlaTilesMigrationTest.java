@@ -95,7 +95,7 @@ class TechErrorSlaTilesMigrationTest {
                     .isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeAnomaly(lang)));
             Template anomaly = TechErrorAnomalyFieldsMigration.migrate(counted).orElseThrow();
             assertThat(TechErrorTemplate.toJson(anomaly)).as(lang + " zincir")
-                    .isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults(lang)));
+                    .isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeOutageErrorsSum(lang)));
             // Kesinti cümlesi adımı AÇIKÇA (son inceleme 2026-10-18): bugünkü SLA göçü güncel cümleleri (kesinti cümlesi dahil)
             // yazar → kesinti adımı dokunmaz; 2026-10-18 öncesi SLA çıktısı (cümlesiz) adetler → anomali → kesinti ile bugüne gelir
             String outageLine = "en".equals(lang) ? TechErrorTemplate.OUTAGE_LINE_EN : TechErrorTemplate.OUTAGE_LINE_TR;
@@ -107,6 +107,9 @@ class TechErrorSlaTilesMigrationTest {
             assertThat(TechErrorTestTemplates.summaryLines(historicAnomaly)).as(lang).doesNotContain(outageLine);
             Template outaged = TechErrorOutageSentenceMigration.migrate(historicAnomaly).orElseThrow();
             assertThat(TechErrorTemplate.toJson(outaged)).as(lang + " zincir (kesinti dahil)")
+                    .isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeOutageErrorsSum(lang)));
+            // … → kesinti adedi toplamı (2026-12-25) = bugünkü varsayılan, bayt bayt
+            assertThat(TechErrorTemplate.toJson(TechErrorOutageErrorsSumMigration.migrate(outaged).orElseThrow())).as(lang + " zincir (toplam dahil)")
                     .isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults(lang)));
         }
         assertThat(TechErrorSlaTilesMigration.migrate(TechErrorTemplate.defaults("tr"))).isEmpty();

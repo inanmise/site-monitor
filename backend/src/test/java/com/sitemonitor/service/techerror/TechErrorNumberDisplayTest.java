@@ -79,6 +79,9 @@ class TechErrorNumberDisplayTest {
             { "number", "-", "-", null, "false" },                     // bilinmeyen 0 değildir
             { "number", "-", "-", "s:0", "false" },
             { "number", "-", "ratio", "n:0", "false" },              // otomatik hesaplanan alan hiç
+            { "number", "-", "issue_sum", "n:0", "true" },           // anomali konularından toplanan adet de bir adettir (2026-12-25)
+            { "number", "higher", "issue_sum", "n:0", "false" },
+            { "number", "-", "issue_sum", "n:3", "false" },
             { "percent", "-", "-", "n:0", "false" },
             { "percent", "lower", "-", "n:0", "false" },
             { "yesno", "-", "-", "b:false", "false" },
@@ -258,7 +261,7 @@ class TechErrorNumberDisplayTest {
     void zeroTruthTable() {
         for (String[] row : ZERO_TABLE) {
             String better = "-".equals(row[1]) ? null : row[1];
-            Calc calc = "-".equals(row[2]) ? null : Calc.ratio("a", null, "b");
+            Calc calc = "-".equals(row[2]) ? null : "issue_sum".equals(row[2]) ? Calc.issueSum() : Calc.ratio("a", null, "b");
             Field f = new Field("x", "X", row[0], null, null, calc, null, better);
             assertThat(TechErrorFormat.zeroOk(f, cellValue(row[3]))).as(String.join(" ", java.util.Arrays.asList(row)))
                     .isEqualTo(Boolean.parseBoolean(row[4]));

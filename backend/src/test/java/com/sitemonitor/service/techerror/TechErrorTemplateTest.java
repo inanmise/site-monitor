@@ -40,7 +40,12 @@ class TechErrorTemplateTest {
                 org.assertj.core.groups.Tuple.tuple("quota-count", "number", "Kota hatası adedi"),
                 org.assertj.core.groups.Tuple.tuple("quota-note", "textarea", "Kota hataları hakkında açıklama"));
         // 2026-10-17 (4b): "SLA hedefin üstünde mi?" hedefle otomatik (kullanıcı kararı: alanda hedef + otomatik hesap); diğerleri elle
-        assertThat(t.sections().get(1).fields()).filteredOn(f -> !"sla-above".equals(f.id())).allMatch(f -> f.calc() == null);
+        // 2026-12-25: "Kesinti kaynaklı teknik hata adedi" anomali konularından toplanır (kesinti kaynaklı konuların adetleri)
+        assertThat(t.sections().get(1).fields()).filteredOn(f -> !"sla-above".equals(f.id()) && !"outage-errors".equals(f.id()))
+                .allMatch(f -> f.calc() == null);
+        var outageErrors = t.sections().get(1).fields().stream().filter(f -> "outage-errors".equals(f.id())).findFirst().orElseThrow();
+        assertThat(outageErrors.calc()).isEqualTo(TechErrorTemplate.Calc.issueSum());
+        assertThat(outageErrors.skipIfNo()).isEqualTo("had-outage");
         var slaRate = t.sections().get(1).fields().stream().filter(f -> "sla-rate".equals(f.id())).findFirst().orElseThrow();
         assertThat(slaRate.target()).isEqualTo(99.95);
         assertThat(slaRate.better()).isEqualTo("higher");

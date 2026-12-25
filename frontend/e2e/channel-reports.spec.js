@@ -443,6 +443,36 @@ const ANOMALY_REPORT = {
     title_auto: true, description: 'Servis yanıt süresi uzadı; **önbellek** yenilendi.', date: '2026-09-12', start: '14:00', end: '15:30',
     errors: 1700, outage: true, outage_id: 'INC-2026-0915-MOBIL-LIMIT-SORGU-ZAMAN-ASIMI', impact: true, customers: 320 }] }, texts: {} },
 }
+// Kesinti kaynaklı teknik hata adedi anomali konularından (2026-12-25, `issue_sum`): kesinti kaynaklı işaretli konuların
+// teknik hata adetleri toplanır; alan salt okunur, oranlar ondan hesaplanır
+const ISSUE_SUM_TEMPLATE = {
+  v: 1, lang: 'tr', title: '{kanal} Kanalı Teknik Hata Mesajları - {ay} {yil}',
+  sections: [
+    { id: 'summary', kind: 'metrics', title: '{kanal} Kanalı — {ay} {yil} Verileri', fields: [
+      { id: 'total-tx', label: 'Toplam işlem adedi', type: 'number' },
+      { id: 'error-count', label: 'Ay içindeki teknik hata adedi', type: 'number' },
+      { id: 'had-outage', label: 'Dönemde kesinti oldu mu?', type: 'yesno' },
+      { id: 'outage-errors', label: 'Kesinti kaynaklı teknik hata adedi', type: 'number', skip_if_no: 'had-outage', calc: { kind: 'issue_sum' } },
+    ] },
+    { id: 'rates', kind: 'metrics', title: '{kanal} Kanalı — {ay} {yil} Oranları (otomatik)', fields: [
+      { id: 'error-rate-excl', label: 'Kesinti günleri hariç teknik hata oranı', type: 'percent',
+        calc: { kind: 'ratio', num: 'error-count', minus: 'outage-errors', den: 'total-tx' } },
+      { id: 'outage-share', label: 'Kesinti kaynaklı hataların teknik hatalara oranı', type: 'percent',
+        calc: { kind: 'ratio', num: 'outage-errors', den: 'error-count' } },
+    ] },
+    ANOMALY_ISSUES,
+  ],
+}
+const ISSUE_SUM_REPORT = {
+  ...REPORT, template: ISSUE_SUM_TEMPLATE, trend: undefined,
+  values: { fields: { 'total-tx': 10000000, 'error-count': 50000, 'had-outage': true, 'outage-errors': 1700 },
+    issues: { issues: [
+      { id: 'k1', topic: LONG_TOPIC, title: '', title_auto: true, description: '', errors: 1700, outage: true,
+        outage_id: 'INC-2026-0915-MOBIL-LIMIT-SORGU-ZAMAN-ASIMI', impact: false },
+      { id: 'k2', topic: 'Para Transferi', title: '', title_auto: true, description: '', errors: 900, outage: false, impact: false },
+    ] }, texts: {} },
+  previous: { id: 90, year: 2026, month: 8, fields: {} },
+}
 let reportOverride = null
 // Ekrandan görsel alma (2026-10-18): yüklenen görseller raporun okumasına girer (sunucu gibi) — Görsel paneli ile düzenleyici
 // arasındaki eşitleme gerçek yeniden okumayla sınanır. Yalnız açan test açar.
@@ -1667,6 +1697,67 @@ for (const vp of VIEWPORTS) {
       await expect(editor.locator('[data-field="values.quota-count"] [data-slot="te-calc-derived"]')).toContainText(/%0,47|0\.47%/)
       await expect(editor.getByLabel('Kota hatalarının teknik hatalara oranı', { exact: true })).toHaveText(/^(%0,47|0\.47%)$/)
       await page.screenshot({ path: `test-results/channel-reports-calc-${vp.name}.png` })
+    })
+
+    test('kesinti kaynaklı adet anomali konularından (2026-12-25): kesinti kaynaklı konuların adetleri toplanır, salt okunur, oranlar ondan; konu adedi değişince anında; şablonda hesap seçimi; sığar, kesilmez, dokunma hedefleri', async ({ page }) => {
+      test.setTimeout(120_000)
+      await mock(page)
+      await page.addInitScript(() => { try { localStorage.setItem('site-monitor-lang', 'tr') } catch { /* yoksay */ } })
+      reportOverride = JSON.parse(JSON.stringify(ISSUE_SUM_REPORT))
+      templateOverride = ISSUE_SUM_TEMPLATE
+      await page.goto('/?tab=channelreports&te_view=report&te_ch=10&te_rep=100')
+      const editor = page.locator('[data-slot="te-report"]')
+      const sum = editor.getByLabel('Kesinti kaynaklı teknik hata adedi', { exact: true })
+      // Yalnız kesinti kaynaklı konu (k1, 1.700) toplanır; k2 (kesinti kaynaklı değil, 900) girmez; alan yazılamaz
+      await expect(sum).toHaveText('1.700', { timeout: 20_000 })
+      const sumField = editor.locator('[data-field="values.outage-errors"]')
+      await expect(sumField.locator('input')).toHaveCount(0)
+      await expect(sumField.locator('[data-slot="te-calc-note"]')).toContainText('kesinti kaynaklı konunun teknik hata adedi (1 konu)')
+      await expect(editor.getByLabel('Kesinti günleri hariç teknik hata oranı', { exact: true })).toHaveText('%0,48')
+      await expect(editor.getByLabel('Kesinti kaynaklı hataların teknik hatalara oranı', { exact: true })).toHaveText('%3,4')
+      const k1 = editor.locator('[data-slot="te-issue"][data-issue="k1"]')
+      const k2 = editor.locator('[data-slot="te-issue"][data-issue="k2"]')
+      await expect(k1.locator('[data-slot="te-issue-sum-note"]')).toContainText('“Kesinti kaynaklı teknik hata adedi” alanına otomatik eklenir.')
+      await expect(k2.locator('[data-slot="te-issue-sum-note"]')).toHaveCount(0)
+      await page.waitForTimeout(300)
+      expect(await page.evaluate(overflowX), 'yatay taşma (konu toplamı)').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="te-report"]'), 'kırpılan metin (konu toplamı)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-report"]'), 'küçük hedef (konu toplamı)').toEqual([])
+      // Hesap kutusu kartın içinde
+      const box = await sumField.locator('[data-slot="te-calc"]').boundingBox()
+      const card = await editor.locator('[data-slot="te-metrics"][data-section="summary"]').boundingBox()
+      expect(box.x + box.width, 'hesap kutusu kartın içinde').toBeLessThanOrEqual(card.x + card.width + 1)
+
+      // Konu adedi değişince toplam ve oranlar anında güncellenir
+      await k1.getByLabel('Bu konudan kaynaklı teknik hata adedi', { exact: true }).fill('2.500')
+      await expect(sum).toHaveText('2.500')
+      await expect(editor.getByLabel('Kesinti kaynaklı hataların teknik hatalara oranı', { exact: true })).toHaveText('%5')
+      await page.locator('[data-slot="te-save"]').click()
+      await expect.poll(() => savedReport?.values?.issues?.issues?.find((x) => x.id === 'k1')?.errors).toBe(2500)
+
+      // İkinci konu kesinti kaynaklı işaretlenince toplama girer; not onun da altında çıkar
+      await k2.locator('[data-slot="te-issue-outage"]').getByRole('radio', { name: 'Evet' }).click()
+      await expect(sum).toHaveText('3.400')
+      await expect(sumField.locator('[data-slot="te-calc-note"]')).toContainText('(2 konu)')
+      await expect(editor.getByLabel('Kesinti kaynaklı hataların teknik hatalara oranı', { exact: true })).toHaveText('%6,8')
+      await expect(k2.locator('[data-slot="te-issue-sum-note"]')).toBeVisible()
+      await page.waitForTimeout(300)
+      expect(await page.evaluate(overflowX), 'yatay taşma (iki konu)').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="te-report"]'), 'kırpılan metin (iki konu)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-report"]'), 'küçük hedef (iki konu)').toEqual([])
+      await page.screenshot({ path: `test-results/channel-reports-issue-sum-${vp.name}.png` })
+
+      // Şablon düzenleyici: sayı alanında "Anomali konularından toplam" seçili, açıklaması görünür; uyarı yok
+      await page.goto('/?tab=channelreports&te_view=channel&te_ch=10&te_tab=template')
+      const tplEditor = page.locator('[data-slot="te-template-editor"]')
+      const tplField = tplEditor.locator('[data-slot="te-tpl-field"][data-field="field:outage-errors"]')
+      await expect(tplField.locator('[data-slot="te-tpl-calc"] select').first()).toHaveValue('issue_sum', { timeout: 20_000 })
+      await expect(tplField).toContainText('kesinti kaynaklı işaretli anomali konularının teknik hata adetleri toplanır')
+      await expect(tplField.locator('[data-slot="te-tpl-calc-issue-sum-warn"]')).toHaveCount(0)
+      await page.waitForTimeout(200)
+      expect(await page.evaluate(overflowX), 'yatay taşma (şablon toplam)').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="te-template-editor"]'), 'kırpılan metin (şablon toplam)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-template-editor"]'), 'küçük hedef (şablon toplam)').toEqual([])
     })
 
     test('kısaltılmış sayı ve sıfır işareti (2026-10-18): "4.4G" yazılır, kaydedilir, yeniden açılınca "4,4G" + tam sayı altında; 0 adet yanında yeşil tik; sığar, kesilmez, dokunma hedefleri', async ({ page }) => {
