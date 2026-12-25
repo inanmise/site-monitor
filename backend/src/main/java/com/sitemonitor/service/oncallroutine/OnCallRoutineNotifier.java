@@ -919,7 +919,8 @@ public class OnCallRoutineNotifier {
         for (Map.Entry<LocalDate, List<ShiftSlot>> e : byDay.entrySet()) {
             LocalDate d = e.getKey();
             DayRow day = store.day(c.teamId(), d.toString());
-            if (day != null && OnCallRoutineCodes.completed(day.status())) continue;
+            // Tamamlanmış ya da kapanmış (INCOMPLETE / MISSED) güne vardiya hatırlatması gitmez (2026-12-25 inceleme)
+            if (day != null && !OnCallRoutineCodes.DAY_OPEN.equals(day.status())) continue;
             List<ShiftSlot> open = new ArrayList<>();
             Map<String, NoticeRow> retries = new HashMap<>();
             for (ShiftSlot ss : e.getValue()) {
@@ -1055,7 +1056,8 @@ public class OnCallRoutineNotifier {
         boolean shifted = t != null && !t.shifts().isEmpty();
         int n = 0;
         for (Item i : sheet.items()) {
-            if (i.removed() || i.resolved()) continue;
+            // Kapanışta MISSED yazılmış görev artık bekleyen değildir (2026-12-25 inceleme: kapanmış güne hatırlatma gitmez)
+            if (i.removed() || i.resolved() || OnCallRoutineCodes.MISSED.equals(i.state())) continue;
             switch (s.kind()) {
                 case OnCallRoutineCodes.NOTICE_REMINDER -> {
                     if (i.required() && (!shifted || OnCallRoutineService.shiftOf(t, i) == null)) n++;
@@ -1302,7 +1304,7 @@ public class OnCallRoutineNotifier {
             if (!c.workday(d)) continue;
             DayRow r = byDay.get(d.toString());
             // Bitmemiş gün (devir günü hâlâ sürüyor) özete girmez — yarım günden "kaçırıldı" sayılmasın
-            if (!OnCallRoutineService.daySettled(r, d, settledAt)) continue;
+            if (!OnCallRoutineService.daySettled(c.template(), r, d, settledAt)) continue;
             workdays++;
             String status = r == null ? OnCallRoutineCodes.DAY_NONE : r.status();
             if (r != null && OnCallRoutineCodes.completed(r.status())) completed++;
@@ -1605,39 +1607,67 @@ public class OnCallRoutineNotifier {
         return true;
     }
 
-    /** Yönetici e-postasının içeriği: günün sayaçları + kaçırılan görevler (en çok {@link OnCallRoutineCodes#MANAGER_MAX_ROWS}). */
+    /**
+     * Yönetici e-postasının içeriği: günün sayaçları + kaçırılan görevler (en çok {@link OnCallRoutineCodes#MANAGER_MAX_ROWS}).
+     * Liste günün sayfasından kurulur (2026-12-25 inceleme): yalnız zorunlu, kaldırılmamış ve MISSED olan günlük görevler —
+     * kapanış isteğe bağlı ve kaldırılmış görevleri de MISSED yazar, onlar sayılmaz. Toplam = gün satırının bekleyen sayısı
+     * (kapanış R(D)'den yazar; dört göz onayı bekleyenler de içinde — listede yoktur, "+N daha" olarak görünür). Şablon =
+     * günün KAPANDIĞI andaki sürüm ({@code template_version}); vardiya adı / saati / sorumlusu kapanış anındaki gibidir,
+     * sonradan kaldırılan vardiya da adıyla yazılır. Sürüm okunamazsa güncel şablon.
+     */
     OnCallRoutineDayMail.Manager managerInfo(TeamCtx c, DayRow d, LocalDate date, boolean toLeader) {
-        OnCallRoutineTemplate.Template t = c.template();
+        OnCallRoutineTemplate.Template t = templateOfDay(c, d);
         boolean shifted = t != null && !t.shifts().isEmpty();
         Map<String, Responsible> shiftResp = Map.of();
         if (shifted) {
             try {
-                shiftResp = svc.shiftResponsibles(c, date);
+                shiftResp = svc.shiftResponsibles(c, date, t.shifts());
             } catch (RuntimeException e) {
                 log.debug("Nöbet rutini yönetici bildirimi: vardiya sorumluları okunamadı (takım {}): {}", c.teamId(), e.toString());
             }
         }
+        List<Row> rows = store.itemsOfPeriod(c.teamId(), OnCallRoutineCodes.KIND_DAY, d.day());
+        OnCallRoutinePlan.Sheet sheet = c.sheetOn(t, date, d, rows, false);
         List<OnCallRoutineDayMail.Missed> missed = new ArrayList<>();
-        int total = 0;
-        for (Row r : store.itemsOfPeriod(c.teamId(), OnCallRoutineCodes.KIND_DAY, d.day())) {
-            if (!OnCallRoutineCodes.MISSED.equals(r.state())) continue;
-            total++;
+        int listed = 0;
+        for (Item i : OnCallRoutineService.requiredDay(sheet)) {
+            if (!OnCallRoutineCodes.MISSED.equals(i.state())) continue;
+            listed++;
             if (missed.size() >= OnCallRoutineCodes.MANAGER_MAX_ROWS) continue;
             String shiftName = null;
             String responsible = d.responsibleName();
             if (shifted) {
-                OnCallRoutineTemplate.Located k = t.find(r.taskId());
-                OnCallRoutineTemplate.Shift sh = k == null ? null : t.shift(k.task().shiftId());
+                String sid = OnCallRoutineService.shiftOf(t, i);
+                OnCallRoutineTemplate.Shift sh = sid == null ? null : t.shift(sid);
                 if (sh != null) {
                     shiftName = sh.name() + " (" + sh.start() + "–" + sh.end() + ")";
                     Responsible sr = shiftResp.get(sh.id());
                     responsible = sr == null ? null : sr.name();
                 }
             }
-            missed.add(new OnCallRoutineDayMail.Missed(r.sectionTitle(), r.title(), shiftName, responsible));
+            missed.add(new OnCallRoutineDayMail.Missed(i.sectionTitle(), i.title(), shiftName, responsible));
         }
+        // Eski satır (bekleyen sayısı yazılmamış) ya da tutarsızlık: listeden az gösterilmez
+        int total = d.pendingCount() == null ? listed : Math.max(d.pendingCount(), listed);
         return new OnCallRoutineDayMail.Manager(c.teamName(), c.teamId(), date, d.status(), nz(d.requiredCount()), nz(d.doneCount()),
                 nz(d.skippedCount()), total, d.responsibleName(), missed, shifted, toLeader, baseUrl());
+    }
+
+    /** Günün kapandığı andaki şablon sürümü (gün satırındaki {@code template_version}); okunamazsa takımın güncel şablonu. */
+    OnCallRoutineTemplate.Template templateOfDay(TeamCtx c, DayRow d) {
+        Integer v = d == null ? null : d.templateVersion();
+        if (v != null && v > 0 && v.intValue() != c.templateVersion()) {
+            try {
+                OnCallRoutineStore.VersionRow row = store.version(c.teamId(), v);
+                if (row != null && row.templateJson() != null) {
+                    return OnCallRoutineTemplate.readStored(row.templateJson()).template();
+                }
+            } catch (RuntimeException e) {
+                log.debug("Nöbet rutini yönetici bildirimi: günün şablon sürümü okunamadı (takım {} sürüm {}): {}", c.teamId(), v,
+                        e.toString());
+            }
+        }
+        return c.template();
     }
 
     static boolean activeUser(AppUser u) {

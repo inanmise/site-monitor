@@ -1589,7 +1589,8 @@ public class OnCallRoutineController {
         Perms p = perms(session, c);
         requireWork(c, p);
         requireConfigured(c);
-        LocalDate first = svc.assignmentFirstDay(c, scope, key);
+        // Vardiyası şablondan kaldırılmış devralma da silinebilir (2026-12-25 inceleme)
+        LocalDate first = svc.assignmentFirstDay(c, scope, key, false);
         var existing = svc.assignment(c.teamId(), scope, key);
         boolean deleted = false;
         if (existing != null) {
