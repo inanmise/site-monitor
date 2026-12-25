@@ -609,6 +609,10 @@ public final class RetentionCatalog {
                 "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = team_guides.team_id)", DataClass.OPERATIONAL,
                 "Takım × izleme ailesi çalışma kılavuzu (İ3 §13): takım silinince aynı anda silinir; silme hatası ya da eski bir "
                 + "sürümün takım silmesi yetim satır bırakırsa burada temizlenir."),
+        orphan("team-dashboards-orphan", "team_dashboards",
+                "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = team_dashboards.team_id)", DataClass.OPERATIONAL,
+                "Takım panosu (Kişisel Panom, 2026-12-25): takım silinince onaydan sonra kendi işleminde silinir; silme hatası "
+                + "ya da eski bir sürümün takım silmesi yetim satır bırakırsa burada temizlenir."),
         orphan("oncall-weekly-notices-orphan", "oncall_weekly_notices",
                 "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = oncall_weekly_notices.team_id)", DataClass.OPERATIONAL,
                 "Haftalık nöbet bildirimi gönderim kaydı: takım silinince OnCallService aynı anda siler; silme hatası ya da "

@@ -247,6 +247,8 @@ public final class AuditEventCatalog {
             "MONITOR_TEST",
             "MONITOR_TRIGGER",
             "MONITOR_UPDATE",
+            "MYDASH_TEAM_PUBLISH",     // Kişisel Panom: takım panosu yayınlandı / güncellendi (P-A, 2026-12-25)
+            "MYDASH_TEAM_UNPUBLISH",   // Kişisel Panom: takım panosu yayından kaldırıldı (P-A, 2026-12-25)
             "NOC_CALL_LIST_UPDATE",
             "NOC_CALL_LOG_ADD",
             "NOC_CALL_LOG_DELETE",
@@ -532,6 +534,7 @@ public final class AuditEventCatalog {
         if (t.startsWith("ONCALL_")) return TEAM;                   // nöbet çizelgesi (2026-10-11) — takım düzeni
         // Alarm iletimi (2026-11-05) — erişim paylaşımı (TEAM_ACCESS_GRANT_*) ile aynı kova; ALERT_ (olay) kuralından ÖNCE
         if (t.startsWith("ALERT_FORWARD_")) return TEAM;
+        if (t.startsWith("MYDASH_TEAM_")) return TEAM;               // takım panosu yayını (P-A, 2026-12-25)
         if (t.startsWith("NOC_CALL_LOG")) return INCIDENT;          // uyarı üzerinden arama kaydı (ALERT_* ile aynı yer)
         // 7/24 izleme ekibi takımları (2026-10-04): kimin TÜM izlemeleri göreceğini belirler — erişim/yetki değişikliği
         if (t.equals("NOC_TEAMS_UPDATE")) return PERMISSION;
