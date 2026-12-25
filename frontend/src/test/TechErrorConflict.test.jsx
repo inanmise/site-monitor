@@ -94,6 +94,35 @@ describe('kayıt çakışması — yeniden okuma', () => {
     expect(te().report).toHaveBeenLastCalledWith('100', { timeoutMs: CONFLICT_READ_TIMEOUT_MS })
   })
 
+  it('"Şablonun son hâlini uygula" 409 alır ve yeniden okuma REDDEDİLİRSE: "kim" satırı yok, uyarı çıkar, otomatik kayıt durur', async () => {
+    const withUpdate = reportResponse({ template_update: { differs: true, lost_values: 0, lost_images: 0 } })
+    te().report.mockResolvedValueOnce(withUpdate).mockResolvedValueOnce(withUpdate)
+      .mockRejectedValue(new TypeError('Failed to fetch'))
+    te().refreshTemplate.mockResolvedValue(conflict409)
+    render(<TechErrorReportsPage />)
+    await screen.findByRole('heading', { name: TITLE })
+    fireEvent.click(await screen.findByRole('button', { name: 'Şablonun son hâlini uygula' }))
+    const dlg = await screen.findByRole('dialog', { name: 'Şablonun son hâli uygulansın mı?' })
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Uygula' }))
+    await waitFor(() => expect(te().refreshTemplate).toHaveBeenCalledWith('100', 4))
+    expect(await screen.findByText('Rapor siz düzenlerken değişti')).toBeInTheDocument()
+    expect(te().report).toHaveBeenLastCalledWith('100', { timeoutMs: CONFLICT_READ_TIMEOUT_MS })
+    expect(banner()).toHaveAttribute('data-known', 'false')
+    expect(banner().querySelector('[data-slot="te-conflict-who"]')).toBeNull()
+    // Otomatik kayıt durur: alan değişip sekme gizlense de istek gitmez; durum satırı bunu söyler
+    fireEvent.change(field(), { target: { value: '7' } })
+    expect(document.querySelector('[data-slot="te-save-status"]')).toHaveTextContent('otomatik kayıt durdu')
+    try {
+      Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+      await new Promise((r) => setTimeout(r, 30))
+      expect(te().saveReport).not.toHaveBeenCalled()
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+    }
+    expect(field()).toHaveValue('7')
+  })
+
   it('yeniden okunamazsa uyarı "kim" satırı olmadan çıkar', async () => {
     te().report.mockResolvedValueOnce(reportResponse()).mockResolvedValue({ success: false, status: 503, error: 'Sunucu yanıt vermiyor; birkaç dakika sonra deneyin.' })
     te().saveReport.mockResolvedValue(conflict409)

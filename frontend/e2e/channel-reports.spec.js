@@ -4834,9 +4834,9 @@ test.describe('Kanal teknik hata raporları — performans (4× CPU)', () => {
     const max = (a) => Math.round(a.reduce((m, x) => Math.max(m, x.dur), 0))
     console.log(`PERF list: ${listTasks.length} long tasks, total ${sum(listTasks)} ms, max ${max(listTasks)} ms`)
     console.log(`PERF editor: ${edTasks.length} long tasks, total ${sum(edTasks)} ms, max ${max(edTasks)} ms`)
-    // Bekçi (inceleme 2026-12-25): düzeltmeden önce liste 8 harfte toplam ≈ 15,7 sn, tek görev ≈ 3,3 sn uzun görev
-    // üretiyordu (geliştirme sunucusu, 4× CPU). Sınırlar ölçülen değerin yarısı — ağır CI makinesine pay bırakır
-    expect(sum(listTasks), 'liste araması: toplam uzun görev (ms)').toBeLessThan(7800)
-    expect(max(listTasks), 'liste araması: en uzun görev (ms)').toBeLessThan(1600)
+    // Bekçi (inceleme 2026-12-25, yerel 4× CPU, geliştirme sunucusu): düzeltmeden önce toplam 15 671 ms / en uzun 3272 ms,
+    // sonra 3167 ms / 397 ms. Sınırlar düzeltilmiş hâlin ~4 / ~7 katı (2 vCPU CI'a pay) ama düzeltmesizin altında kalır.
+    expect(sum(listTasks), 'liste araması: toplam uzun görev (ms)').toBeLessThan(12000)
+    expect(max(listTasks), 'liste araması: en uzun görev (ms)').toBeLessThan(3000)
   })
 })
