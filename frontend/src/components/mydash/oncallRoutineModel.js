@@ -63,16 +63,17 @@ export function progressOf(row) {
 /**
  * Yanıt → kutu özeti. `known` false = yanıt okunamadı / biçimi bilinmiyor (kutu gri, asla "takımın yok" demez).
  * @returns {{ known: boolean, teams: object[], more: number, tone: string, total: number, overdue: number, pending: number,
- *            problems: number, responsibleTeams: number, handoverPending: number }}
+ *            problems: number, responsibleTeams: number, handoverPending: number, assigned: number }}
  */
 export function routineSummary(data, max = ROUTINE_WIDGET_MAX_TEAMS) {
   const rows = Array.isArray(data?.teams) ? data.teams.filter((r) => r && typeof r === 'object' && r.team_id != null) : null
   if (!rows) {
-    return { known: false, teams: [], more: 0, tone: 'muted', total: 0, overdue: 0, pending: 0, problems: 0, responsibleTeams: 0, handoverPending: 0 }
+    return { known: false, teams: [], more: 0, tone: 'muted', total: 0, overdue: 0, pending: 0, problems: 0, responsibleTeams: 0, handoverPending: 0, assigned: 0 }
   }
-  // Nöbetçisi olduğum takımlar önce; sonra sunucu sırası (kararlı)
+  // Nöbetçisi olduğum takımlar önce, sonra bana görev atanmış takımlar (N-C); sonra sunucu sırası (kararlı)
+  const rank = (r) => (r.responsible_me === true ? 0 : (num(r.assigned_to_me) ?? 0) > 0 ? 1 : 2)
   const ordered = rows.map((r, i) => ({ r, i }))
-    .sort((a, b) => (a.r.responsible_me === true ? 0 : 1) - (b.r.responsible_me === true ? 0 : 1) || a.i - b.i)
+    .sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i)
     .map((x) => x.r)
   const limit = Math.max(0, Number(max) || 0)
   const shown = ordered.slice(0, limit).map((r) => ({ ...r, tone: teamTone(r), pct: progressOf(r), code: statusCode(r) }))
@@ -95,5 +96,6 @@ export function routineSummary(data, max = ROUTINE_WIDGET_MAX_TEAMS) {
     problems: sum('problems_open'),
     responsibleTeams: shown.filter((r) => r.responsible_me === true).length,
     handoverPending: shown.filter((r) => r.handover_pending_ack === true).length,
+    assigned: sum('assigned_to_me'),
   }
 }

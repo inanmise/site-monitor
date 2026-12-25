@@ -5,7 +5,8 @@
  * kalıcıdır (`s-…` / `t-…`), eşleştirme kimlikle yapılır. Sonuç: bölümler ve görevler için eklenen / silinen / adı
  * değişen / taşınan, görevlerde sıklık, zorunlu, etkin, açıklama, zaman aralığı, bağlantılar, canlı sayaçlar ve "İlgili kişiler"
  * (`contact_user_ids`, 2026-12-02: eklenen / çıkarılan kişi SAYISI; adı bilinen kişiler — çağıranın verdiği `names` haritası —
- * adlarıyla, bilinmeyenler yalnız sayıyla).
+ * adlarıyla, bilinmeyenler yalnız sayıyla). N-C (2026-12-24): vardiyalar (eklenen / silinen / adı ya da saati değişen) ve
+ * görevin vardiya bağı ile varsayılan sorumlusu (`shift_id`, `assignee_user_id`; sorumlu adı yine `names` haritasından).
  *
  * <p>GİZLİLİK: bağlantılar yalnız ETİKET + ANA MAKİNE (host) olarak döner — tam adres asla (bağlantılarda belirteç
  * olabilir; sürüm geçmişi takımın herkesine açık). "Taşındı": ortak öğelerin sırası en uzun artan alt dizi (LIS) ile
@@ -112,8 +113,9 @@ function emptyDiff() {
     sections: { added: [], removed: [], renamed: [], moved: [], window: [] },
     tasks: {
       added: [], removed: [], renamed: [], moved: [], frequency: [], required: [], active: [], description: [],
-      window: [], links: [], signals: [], contacts: [], quality: [],
+      window: [], links: [], signals: [], contacts: [], quality: [], shift: [], assignee: [],
     },
+    shifts: { added: [], removed: [], renamed: [], time: [] },
     count: 0,
   }
 }
@@ -128,6 +130,39 @@ function contactKeys(task) {
     if (k) out.add(k)
   }
   return out
+}
+
+/** Şablonun vardiyaları: kimlik → `{ name, start, end }` (bozuk / kimliksiz satır düşer). */
+function shiftsOf(tpl) {
+  const out = new Map()
+  for (const h of Array.isArray(tpl?.shifts) ? tpl.shifts : []) {
+    if (!h || typeof h !== 'object' || typeof h.id !== 'string' || !h.id) continue
+    if (!out.has(h.id)) out.set(h.id, { name: str(h.name).trim(), start: str(h.start).trim(), end: str(h.end).trim() })
+  }
+  return out
+}
+
+/** Görevin vardiya kimliği — yalnız günlük / tek seferlik görevde anlamlı (sunucu başka sıklıkta düşürür). */
+function shiftOfTask(task) {
+  const f = ['DAILY', 'WEEKLY', 'MONTHLY', 'ONCE'].includes(task?.frequency) ? task.frequency : 'DAILY'
+  if (f !== 'DAILY' && f !== 'ONCE') return null
+  const v = task?.shift_id
+  return typeof v === 'string' && v.trim() ? v.trim() : null
+}
+
+/** Vardiya görünümü (`null` = bütün gün; şablonda yoksa yalnız kimlik bilinmez → ad boş). */
+function shiftView(map, id) {
+  if (!id) return null
+  const h = map.get(id)
+  return h ? { id, name: h.name, start: h.start, end: h.end } : { id, name: '', start: '', end: '' }
+}
+
+/** Varsayılan sorumlunun anahtarı (opak kimlik metni; yoksa null). */
+function assigneeKey(task) {
+  const v = task?.assignee_user_id
+  if (v == null || (typeof v !== 'string' && typeof v !== 'number')) return null
+  const k = String(v).trim()
+  return k || null
 }
 
 /**
@@ -154,6 +189,19 @@ export function diffTemplates(prev, next, { names = null } = {}) {
   for (const id of movedAmong(ps.map((s) => s.id), ns.map((s) => s.id))) {
     d.sections.moved.push({ id, title: titleOf(nsById.get(id)) })
   }
+
+  // ── Vardiyalar (N-C) ──
+  const prevShifts = shiftsOf(prev)
+  const nextShifts = shiftsOf(next)
+  for (const [id, h] of nextShifts) {
+    const p = prevShifts.get(id)
+    if (!p) { d.shifts.added.push({ id, name: h.name, start: h.start, end: h.end }); continue }
+    if (p.name !== h.name) d.shifts.renamed.push({ id, from: p.name, to: h.name })
+    if (p.start !== h.start || p.end !== h.end) {
+      d.shifts.time.push({ id, name: h.name, from: { start: p.start, end: p.end }, to: { start: h.start, end: h.end } })
+    }
+  }
+  for (const [id, p] of prevShifts) if (!nextShifts.has(id)) d.shifts.removed.push({ id, name: p.name, start: p.start, end: p.end })
 
   // ── Görevler ──
   const pTasks = new Map()      // id → { task, sectionId }
@@ -202,6 +250,18 @@ export function diffTemplates(prev, next, { names = null } = {}) {
           id: t.id, title, added: cAdd.length, removed: cRem.length, added_names: named(cAdd), removed_names: named(cRem),
         })
       }
+      // N-C: vardiya bağı ve varsayılan sorumlu (vardiya etiketi kendi şablonundan; boş = "Bütün gün")
+      const pShift = shiftOfTask(p)
+      const nShift = shiftOfTask(t)
+      if (pShift !== nShift) {
+        d.tasks.shift.push({ id: t.id, title, from: shiftView(prevShifts, pShift), to: shiftView(nextShifts, nShift) })
+      }
+      const pa = assigneeKey(p)
+      const na = assigneeKey(t)
+      if (pa !== na) {
+        const nameOf = (k) => (k && names && typeof names.get === 'function' ? names.get(k) || null : null)
+        d.tasks.assignee.push({ id: t.id, title, from_set: !!pa, to_set: !!na, from_name: nameOf(pa), to_name: nameOf(na) })
+      }
       const pq = qualityWire(p)
       const nq = qualityWire(t)
       const parts = QUALITY_PARTS.filter((k) => !sameJson(pq[k] ?? null, nq[k] ?? null))
@@ -226,7 +286,7 @@ export function diffTemplates(prev, next, { names = null } = {}) {
   }
 
   let count = 0
-  for (const group of [d.sections, d.tasks]) for (const list of Object.values(group)) count += list.length
+  for (const group of [d.sections, d.tasks, d.shifts]) for (const list of Object.values(group)) count += list.length
   d.count = count
   return d
 }
@@ -234,7 +294,8 @@ export function diffTemplates(prev, next, { names = null } = {}) {
 /** Farkın kategori başına sayısı (liste özeti için) ve boş mu. */
 export function diffCounts(diff) {
   const out = {}
-  for (const [scope, group] of Object.entries(diff?.sections ? { sections: diff.sections, tasks: diff.tasks } : {})) {
+  const groups = diff?.sections ? { sections: diff.sections, tasks: diff.tasks, ...(diff.shifts ? { shifts: diff.shifts } : {}) } : {}
+  for (const [scope, group] of Object.entries(groups)) {
     for (const [k, list] of Object.entries(group)) out[`${scope}.${k}`] = list.length
   }
   return out

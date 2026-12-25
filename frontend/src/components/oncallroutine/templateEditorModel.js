@@ -30,6 +30,8 @@ export const DEFAULT_LIMITS = Object.freeze({
   signals_per_task: 4,
   url: 2000,
   label: 200,
+  shifts: 4,
+  shift_name: 40,
 })
 
 /** Sunucu `limits` nesnesini varsayılanlarla birleştirir (yalnız pozitif tam sayılar alınır). */
@@ -62,6 +64,7 @@ const SECTION_PROPS = new Set(['title', 'window_from', 'window_to', 'tasks'])
 
 /** Bölümün / görevin şablon kimliklerinin tamamı. */
 export function collectIds(tpl, into = new Set()) {
+  for (const h of tpl?.shifts || []) if (h?.id) into.add(h.id)
   for (const s of tpl?.sections || []) {
     if (s?.id) into.add(s.id)
     for (const t of s?.tasks || []) if (t?.id) into.add(t.id)
@@ -84,7 +87,7 @@ function rand4() {
  * sonek). Üretilen kimlik kümeye EKLENİR — aynı oturumda ikinci kez verilmez.
  */
 export function newId(prefix, taken = new Set()) {
-  const p = prefix === 's' ? 's' : 't'
+  const p = prefix === 's' || prefix === 'h' ? prefix : 't'
   for (let i = 0; i < 50; i++) {
     const id = `${p}-${Date.now().toString(36)}${rand4()}`
     if (!taken.has(id) && ID_RE.test(id)) { taken.add(id); return id }
@@ -161,9 +164,43 @@ export function normalizeTask(t) {
     once_date: dayOrNull(t?.once_date),
     condition: CONDITIONS.includes(t?.condition) ? t.condition : null,
     ...(contacts.length ? { contact_user_ids: contacts } : {}),
+    // N-C (2026-12-24): vardiya ve varsayılan sorumlu yalnız tanımlıysa taşınır (vardiyasız şablon birebir aynı)
+    ...(shiftIdOf(t) ? { shift_id: shiftIdOf(t) } : {}),
+    ...(assigneeOf(t) != null ? { assignee_user_id: assigneeOf(t) } : {}),
     // Paket A kalite alanları (yalnız tanımlı olanlar — eski görevler birebir aynı kalır)
     ...qualityDraftOf(t),
   }
+}
+
+/** Görevin vardiya kimliği (boş / metin değil → null). */
+export function shiftIdOf(t) {
+  const v = t?.shift_id
+  return typeof v === 'string' && v.trim() ? v.trim() : null
+}
+
+/** Görevin varsayılan sorumlusu (opak kimlik — sayıya ÇEVRİLMEZ; boş → null). */
+export function assigneeOf(t) {
+  const v = t?.assignee_user_id
+  if (typeof v === 'number') return Number.isFinite(v) && v > 0 ? v : null
+  if (typeof v === 'string') return v.trim() ? v.trim() : null
+  return null
+}
+
+/** Vardiya biçimi (eksik alanlar boş metin). */
+export function normalizeShift(h) {
+  return { id: strOr(h?.id), name: strOr(h?.name), start: strOr(h?.start), end: strOr(h?.end) }
+}
+
+/** Vardiya gece yarısını geçiyor mu (bitiş ≤ başlangıç; ikisi de geçerli saat olmalı). */
+export function shiftCrossesMidnight(h) {
+  const s = hmOrNull(h?.start)
+  const e = hmOrNull(h?.end)
+  return !!(s && e && HM_RE.test(s) && HM_RE.test(e) && e <= s)
+}
+
+/** Görevin vardiyası seçilebilir mi (sunucu kuralı: yalnız günlük ve tek seferlik görevler). */
+export function shiftAllowed(frequency) {
+  return frequency === 'DAILY' || frequency === 'ONCE'
 }
 
 export function normalizeSection(s) {
@@ -179,7 +216,8 @@ export function normalizeSection(s) {
 /** Sunucu şablonunu düzenlenebilir biçime getirir; null / bozuk → boş şablon. */
 export function normalizeTemplate(tpl) {
   const sections = Array.isArray(tpl?.sections) ? tpl.sections.filter((s) => s && typeof s === 'object') : []
-  return { v: 1, sections: sections.map(normalizeSection) }
+  const shifts = Array.isArray(tpl?.shifts) ? tpl.shifts.filter((h) => h && typeof h === 'object').map(normalizeShift) : []
+  return { v: 1, sections: sections.map(normalizeSection), ...(shifts.length ? { shifts } : {}) }
 }
 
 export function emptyTemplate() {
@@ -231,11 +269,21 @@ export function toWire(tpl) {
         ...(f === 'ONCE' && dayOrNull(t.once_date) ? { once_date: dayOrNull(t.once_date) } : {}),
         ...(f === 'DAILY' && CONDITIONS.includes(t.condition) ? { condition: t.condition } : {}),
         ...(contactIdsOf(t).length ? { contact_user_ids: contactIdsOf(t) } : {}),
+        // N-C: vardiya yalnız günlük / tek seferlik görevde; varsayılan sorumlu yalnız seçildiyse
+        ...(shiftAllowed(f) && shiftIdOf(t) ? { shift_id: shiftIdOf(t) } : {}),
+        ...(assigneeOf(t) != null ? { assignee_user_id: assigneeOf(t) } : {}),
         ...qualityWire(t),
       }
     }),
   }))
-  return { v: 1, sections }
+  const shifts = (tpl?.shifts || []).map((h) => ({
+    id: h.id,
+    name: singleLine(h.name).trim(),
+    start: strOr(h.start).trim(),
+    end: strOr(h.end).trim(),
+  }))
+  // vardiyasız şablonun biçimi eskisiyle birebir (anahtar yazılmaz — sunucu kanonik JSON'u da yazmaz)
+  return shifts.length ? { v: 1, sections, shifts } : { v: 1, sections }
 }
 
 /** Kanonik JSON (kaydedilmemiş değişiklik denetimi). */
@@ -493,11 +541,12 @@ export function withFrequency(task, frequency) {
     return { ...task, frequency, weekday: null, monthly_rule: null, month_day: null, nth: null, condition: null }
   }
   if (frequency === 'WEEKLY') {
-    return { ...task, frequency, weekday: WEEKDAYS.includes(task.weekday) ? task.weekday : DEFAULT_WEEKDAY, monthly_rule: null, month_day: null, nth: null }
+    // N-C: vardiya yalnız günlük / tek seferlik görevde anlamlı — haftalık / aylıkta düşer
+    return { ...task, frequency, weekday: WEEKDAYS.includes(task.weekday) ? task.weekday : DEFAULT_WEEKDAY, monthly_rule: null, month_day: null, nth: null, shift_id: null }
   }
   if (frequency === 'MONTHLY') {
     const rule = MONTHLY_RULES.includes(task.monthly_rule) ? task.monthly_rule : 'FIRST_WORKDAY'
-    return withMonthlyRule({ ...task, frequency }, rule)
+    return withMonthlyRule({ ...task, frequency, shift_id: null }, rule)
   }
   return { ...task, frequency, weekday: null, monthly_rule: null, month_day: null, nth: null }
 }
@@ -688,7 +737,122 @@ export function validateTemplate(tpl, limits = DEFAULT_LIMITS, { signalKeys = nu
     }
   }
   if (badIds && !errors.template) errors.template = err('or.tpl.v.ids')
+  validateShifts(errors, tpl, L)
   return errors
+}
+
+/**
+ * Vardiya kuralları (N-C, sunucu `OnCallRoutineTemplate.shifts` aynası): ≤ `limits.shifts`, ad 1–`shift_name` tek satır,
+ * başlangıç / bitiş SS:dd ve farklı; başlangıca göre sıralı listede yalnız SON vardiya gece yarısını geçebilir, ardışık
+ * vardiyalar çakışmaz, gece yarısını geçen son vardiyanın bitişi ilk vardiyanın başlangıcını geçmez. Görevin vardiyası
+ * (yalnız günlük / tek seferlik görevde) şablonda bulunmalı.
+ */
+function validateShifts(errors, tpl, L) {
+  const shifts = tpl?.shifts || []
+  if (shifts.length > L.shifts) errors['template.shifts'] = err('or.tpl.v.shiftsMax', [L.shifts])
+  const ids = new Set()
+  const ok = []
+  for (const h of shifts) {
+    const id = strOr(h.id)
+    if (!ID_RE.test(id) || ids.has(id)) {
+      if (!errors['template.shifts']) errors['template.shifts'] = err('or.tpl.v.ids')
+      continue
+    }
+    ids.add(id)
+    const p = `template.shifts.${id}`
+    const name = strOr(h.name)
+    if (/[\r\n]/.test(name)) errors[`${p}.name`] = err('or.tpl.v.singleLine')
+    else if (!name.trim()) errors[`${p}.name`] = err('or.tpl.v.required', [], true)
+    else if (name.trim().length > L.shift_name) errors[`${p}.name`] = err('or.tpl.v.tooLong', [L.shift_name])
+    const s = strOr(h.start).trim()
+    const e = strOr(h.end).trim()
+    if (!s) errors[`${p}.start`] = err('or.tpl.v.required', [], true)
+    else if (!HM_RE.test(s)) errors[`${p}.start`] = err('or.tpl.v.time')
+    if (!e) errors[`${p}.end`] = err('or.tpl.v.required', [], true)
+    else if (!HM_RE.test(e)) errors[`${p}.end`] = err('or.tpl.v.time')
+    else if (s && HM_RE.test(s) && s === e) errors[`${p}.end`] = err('or.tpl.v.shiftSameTime')
+    if (HM_RE.test(s) && HM_RE.test(e) && s !== e) ok.push({ id, name: name.trim(), start: s, end: e })
+  }
+  ok.sort((a, b) => (a.start === b.start ? (a.id < b.id ? -1 : 1) : (a.start < b.start ? -1 : 1)))
+  ok.forEach((h, i) => {
+    const p = `template.shifts.${h.id}`
+    const crosses = h.end <= h.start
+    if (crosses && i !== ok.length - 1) {
+      errors[`${p}.end`] = errors[`${p}.end`] || err('or.tpl.v.shiftMidnight')
+      return
+    }
+    const prev = i > 0 ? ok[i - 1] : null
+    if (prev && prev.end > h.start && prev.end > prev.start) {
+      errors[`${p}.start`] = errors[`${p}.start`] || err('or.tpl.v.shiftOverlap', [prev.name || '—'])
+    }
+    if (crosses && ok.length > 1 && h.end > ok[0].start) {
+      errors[`${p}.end`] = errors[`${p}.end`] || err('or.tpl.v.shiftWrapOverlap')
+    }
+  })
+  for (const sec of tpl?.sections || []) {
+    for (const t of sec.tasks || []) {
+      const sid = shiftIdOf(t)
+      if (!sid || !shiftAllowed(t.frequency)) continue
+      if (!ids.has(sid)) errors[`template.${sec.id}.${t.id}.shift_id`] = err('or.tpl.v.shiftMissing')
+    }
+  }
+}
+
+// ── Vardiya işlemleri (N-C) ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** Yeni vardiya ekler (boş ad, önerilen saatler: son vardiyanın bitişinden başlar). Sınır doluysa şablon değişmez. */
+export function addShift(tpl, taken, limits = DEFAULT_LIMITS) {
+  const L = resolveLimits(limits)
+  const list = tpl?.shifts || []
+  if (list.length >= L.shifts) return { template: tpl, id: null }
+  const last = list[list.length - 1]
+  const start = last && HM_RE.test(strOr(last.end).trim()) && !shiftCrossesMidnight(last) ? last.end.trim() : (list.length ? '' : '08:00')
+  const shift = { id: newId('h', taken), name: '', start, end: '' }
+  return { template: { ...tpl, shifts: [...list, shift] }, id: shift.id }
+}
+
+export function updateShift(tpl, shiftId, patch) {
+  return { ...tpl, shifts: (tpl?.shifts || []).map((h) => (h.id === shiftId ? { ...h, ...patch } : h)) }
+}
+
+/** Vardiyaya bağlı görev sayısı (silme onayında söylenir). */
+export function tasksInShift(tpl, shiftId) {
+  let n = 0
+  for (const s of tpl?.sections || []) for (const t of s.tasks || []) if (shiftIdOf(t) === shiftId) n += 1
+  return n
+}
+
+/** Vardiyayı siler; ona bağlı görevler "Bütün gün" olur (vardiya alanı düşer). Son vardiya giderse anahtar da düşer. */
+export function removeShift(tpl, shiftId) {
+  const shifts = (tpl?.shifts || []).filter((h) => h.id !== shiftId)
+  const sections = (tpl?.sections || []).map((s) => ({
+    ...s,
+    tasks: (s.tasks || []).map((t) => {
+      if (shiftIdOf(t) !== shiftId) return t
+      const rest = { ...t }
+      delete rest.shift_id
+      return rest
+    }),
+  }))
+  const out = { ...tpl, sections }
+  if (shifts.length) out.shifts = shifts
+  else delete out.shifts
+  return out
+}
+
+/** Vardiyayı bir yukarı (−1) / aşağı (+1) taşır (yalnız görünüm sırası; sunucu başlangıca göre sıralar). */
+export function moveShift(tpl, shiftId, dir) {
+  const list = tpl?.shifts || []
+  const i = list.findIndex((h) => h.id === shiftId)
+  return { ...tpl, shifts: moveInList(list, i, dir) }
+}
+
+/** Vardiya etiketi: "Sabah (08:00–16:00)"; ad boşsa yalnız saat. */
+export function shiftLabel(h) {
+  if (!h) return ''
+  const time = `${strOr(h.start).trim() || '—'}–${strOr(h.end).trim() || '—'}`
+  const name = singleLine(h.name).trim()
+  return name ? `${name} (${time})` : time
 }
 
 /** Gösterilecek hatalar: geçersiz içerik her zaman, "boş" hataları yalnız kayıt denemesinden sonra. */
@@ -927,6 +1091,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
     sla: { enabled: false, high_hours: 4, medium_hours: 24, low_hours: 72 },
     recurring: { enabled: false, count: 3, days: 30 },
   },
+  channel_summary: false,
+  manager_notice: false,
 })
 
 /**
@@ -1019,6 +1185,8 @@ export function normalizeSettings(raw) {
     completion_notice: notice('completion_notice'),
     handover_notice: notice('handover_notice'),
     problems: normalizeProblems(r.problems),
+    channel_summary: boolOr(r.channel_summary, d.channel_summary),
+    manager_notice: boolOr(r.manager_notice, d.manager_notice),
     ...(templates.length ? { message_templates: templates } : {}),
   }
 }
@@ -1044,7 +1212,7 @@ export function settingsPatch(base, form) {
   const b = canonSettings(normalizeSettings(base))
   const f = canonSettings(form || {})
   const out = {}
-  for (const k of ['enabled', 'workdays', 'skip_holidays', 'day_start']) {
+  for (const k of ['enabled', 'workdays', 'skip_holidays', 'day_start', 'channel_summary', 'manager_notice']) {
     if (JSON.stringify(f[k]) !== JSON.stringify(b[k])) out[k] = f[k]
   }
   for (const k of ['reminders', ...NOTICE_KEYS]) {

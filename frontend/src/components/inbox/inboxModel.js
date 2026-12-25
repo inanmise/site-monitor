@@ -1,4 +1,4 @@
-import { Bell, Siren, CheckCircle2, Wrench, CalendarDays, ClipboardX, FileCheck2, Undo2, ListTodo, UserRoundCheck, Forward, AlarmClock } from 'lucide-react'
+import { Bell, Siren, CheckCircle2, Wrench, CalendarDays, ClipboardX, FileCheck2, Undo2, ListTodo, UserRoundCheck, Forward, AlarmClock, ClipboardCheck } from 'lucide-react'
 
 /**
  * Bildirim kutusu modeli (2026-09-26, v3 yeniden tasarım) — saf yardımcılar, React yok.
@@ -26,6 +26,8 @@ export const KIND_META = {
   forward_received:   { icon: Forward,        tile: 'bg-violet-500/15 text-violet-700 dark:text-violet-300' },
   // Hatırlatmalar (2026-12-11): günü gelen / geçen hatırlatmam
   reminder_due:       { icon: AlarmClock,     tile: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' },
+  // Nöbet rutini (2026-12-25, N-C): bugün bana atanmış, bekleyen rutin görevleri (`sub` = görev sayısı)
+  routine_assigned:   { icon: ClipboardCheck, tile: 'bg-primary/10 text-primary' },
 }
 
 /**
@@ -33,7 +35,7 @@ export const KIND_META = {
  * kaynağını okur). "Görevlerim" sekmesi / Panom "Bana düşenler" kutusu bunları ve kişiye düşen haftalık rapor işlerini
  * ({@link TASK_VIEW_KINDS}) listeler.
  */
-export const TASK_KINDS = Object.freeze(['approval_pending', 'action_overdue', 'oncall_upcoming', 'forward_received', 'reminder_due'])
+export const TASK_KINDS = Object.freeze(['approval_pending', 'action_overdue', 'oncall_upcoming', 'forward_received', 'reminder_due', 'routine_assigned'])
 /** "Görevlerim" görünümü: yeni görev türleri + haftalık rapor işleri (yazılacak / onayımı bekleyen / iade edilen). */
 export const TASK_VIEW_KINDS = Object.freeze(new Set([...TASK_KINDS, 'weekly_due', 'weekly_approval', 'weekly_rejected']))
 export const isTaskItem = (it) => Boolean(it && TASK_VIEW_KINDS.has(it.kind))
@@ -48,9 +50,17 @@ export function taskKindName(t, kind) {
     case 'oncall_upcoming': return t('inbox.taskKind.oncall_upcoming')
     case 'forward_received': return t('inbox.taskKind.forward_received')
     case 'reminder_due': return t('inbox.taskKind.reminder_due')
+    case 'routine_assigned': return t('inbox.taskKind.routine_assigned')
     default: return t('inbox.taskKind.other')
   }
 }
+/** Rutin görev sayısı (`sub`) → "3 görev" / "1 görev"; okunamazsa yazılmaz. */
+export function routineCountText(sub, t) {
+  const n = Number.parseInt(String(sub ?? ''), 10)
+  if (!Number.isFinite(n) || n < 1) return null
+  return n === 1 ? t('inbox.routineTasks.one', n) : t('inbox.routineTasks', n)
+}
+
 /** Okunamayan türlerin tekilleştirilmiş, okunur listesi. */
 export const unreadableTaskNames = (t, kinds) => [...new Set((kinds || []).map((k) => taskKindName(t, k)))].join(', ')
 const DEFAULT_META = { icon: Bell, tile: 'bg-muted text-muted-foreground' }

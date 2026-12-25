@@ -40,7 +40,8 @@ final class OnCallRoutineTestRig {
             "oncall_routine_problem_comments", "oncall_routine_problem_images", "oncall_routine_problems",
             "oncall_routine_item_images",
             "oncall_routine_items", "oncall_routine_events", "oncall_routine_notices", "oncall_routine_handovers",
-            "oncall_routine_assignments", "oncall_routine_days", "oncall_routine_template_versions", "oncall_routine_teams");
+            "oncall_routine_assignments", "oncall_routine_shift_notes", "oncall_routine_days", "oncall_routine_template_versions",
+            "oncall_routine_teams");
 
     /** Pazartesi 2026-11-23 09:00 İstanbul. */
     static final Instant MON_0900 = Instant.parse("2026-11-23T06:00:00Z");

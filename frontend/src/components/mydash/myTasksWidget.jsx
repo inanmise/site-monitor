@@ -4,7 +4,7 @@ import { useT, useDateLocale } from '../../i18n/index.jsx'
 import WidgetCard from './WidgetCard.jsx'
 import { useWidgetData } from './useWidgetData.js'
 import { Empty, List, More, Row, linkTo, listLimit } from './widgetParts.jsx'
-import { dayText, isTaskItem, kindMeta, relativeTime, unreadableTaskNames } from '../inbox/inboxModel.js'
+import { dayText, isTaskItem, kindMeta, relativeTime, routineCountText, unreadableTaskNames } from '../inbox/inboxModel.js'
 import { alertTypeLabel } from '../../utils/alertTypeMeta.js'
 import { Button } from '@/components/shadcn/button'
 
@@ -45,6 +45,11 @@ function subText(it, t, locale) {
   if (it.kind === 'approval_pending') return it.sub ? t('inbox.reportPeriod', it.sub) : null
   // Hatırlatmanın `sub`'ı bitiş GÜNÜ (yyyy-MM-dd) — ham ISO gösterilmez, dilde biçimlenir (2026-12-24)
   if (it.kind === 'reminder_due') return dayText(it.sub, locale) ? t('inbox.dueOn', dayText(it.sub, locale)) : null
+  // Nöbet rutini (2026-12-25, N-C): `sub` görev sayısı, gün `at`ten
+  if (it.kind === 'routine_assigned') {
+    const day = dayText(it.at, locale)
+    return [routineCountText(it.sub, t), day ? t('inbox.routineDay', day) : null].filter(Boolean).join(' · ') || null
+  }
   return it.sub || null
 }
 

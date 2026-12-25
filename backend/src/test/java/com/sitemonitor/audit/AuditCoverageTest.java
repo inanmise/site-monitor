@@ -157,6 +157,8 @@ class AuditCoverageTest {
         EXEMPT.put("OnCallRoutineController#setItemState", "Nöbet rutini görev işareti: " + routine);
         EXEMPT.put("OnCallRoutineController#bulkItemState", "Nöbet rutini toplu işaret (bölümü tamamla / geri al): " + routine);
         EXEMPT.put("OnCallRoutineController#saveItemNote", "Nöbet rutini görev notu: " + routine);
+        EXEMPT.put("OnCallRoutineController#saveShiftNote", "Nöbet rutini vardiya devir notu (N-C): " + routine);
+        EXEMPT.put("OnCallRoutineController#assignTask", "Nöbet rutini görev ataması (N-C; atayan + an olay satırında): " + routine);
         EXEMPT.put("OnCallRoutineController#setItemStep", "Nöbet rutini görev adımı işareti (paket A): " + routine);
         EXEMPT.put("OnCallRoutineController#approveItem", "Nöbet rutini dört göz onayı (paket A; onaylayan + an satırda ve "
                 + "ITEM_APPROVED olayında): " + routine);

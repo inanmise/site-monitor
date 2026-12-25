@@ -633,6 +633,10 @@ public final class RetentionCatalog {
         age("oncall-routine-handovers", "oncall_routine_handovers", "created_at",
                 "site.monitor.oncall-routine.retention-days", 730, 90, false, DataClass.PERSONAL,
                 "Nöbet devirleri: dönem başına TEK satır — sonraki nöbetçiye not, devir özeti, onaylayanın adı."),
+        age("oncall-routine-shift-notes", "oncall_routine_shift_notes", "created_at",
+                "site.monitor.oncall-routine.retention-days", 730, 90, false, DataClass.PERSONAL,
+                "Nöbet rutini vardiya devir notları: gün × vardiya başına TEK satır — vardiyanın sorumlusunun sonraki "
+                + "vardiyaya kısa notu ve yazanın adı."),
         age("oncall-routine-assignments", "oncall_routine_assignments", "created_at",
                 "site.monitor.oncall-routine.retention-days", 730, 90, false, DataClass.OPERATIONAL,
                 "Nöbet rutini devralmaları: gün ya da dönem için sorumluyu değiştiren kayıtlar (yalnız rutin sorumlusu; "
@@ -663,6 +667,9 @@ public final class RetentionCatalog {
         orphan("oncall-routine-handovers-orphan", "oncall_routine_handovers",
                 "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = oncall_routine_handovers.team_id)", DataClass.PERSONAL,
                 "Nöbet devirleri: takımı silinmiş satır burada temizlenir."),
+        orphan("oncall-routine-shift-notes-orphan", "oncall_routine_shift_notes",
+                "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = oncall_routine_shift_notes.team_id)", DataClass.PERSONAL,
+                "Nöbet rutini vardiya devir notları: takımı silinmiş satır burada temizlenir."),
         orphan("oncall-routine-assignments-orphan", "oncall_routine_assignments",
                 "NOT EXISTS (SELECT 1 FROM teams t WHERE t.id = oncall_routine_assignments.team_id)", DataClass.OPERATIONAL,
                 "Nöbet rutini devralmaları: takımı silinmiş satır burada temizlenir."),

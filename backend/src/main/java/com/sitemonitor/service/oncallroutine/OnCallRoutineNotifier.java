@@ -9,12 +9,15 @@ import com.sitemonitor.repository.TeamRepository;
 import com.sitemonitor.service.AppSettingsService;
 import com.sitemonitor.service.EmailNotificationService;
 import com.sitemonitor.service.EscalationService;
+import com.sitemonitor.service.NotificationGroupService;
 import com.sitemonitor.service.SchedulerService;
 import com.sitemonitor.service.SecretMask;
 import com.sitemonitor.service.SystemMaintenanceService;
 import com.sitemonitor.service.UserPushRecipientResolver;
 import com.sitemonitor.service.UserPushService;
+import com.sitemonitor.service.WebhookService;
 import com.sitemonitor.service.mail.MailDoc;
+import com.sitemonitor.service.mail.OnCallRoutineDayMail;
 import com.sitemonitor.service.mail.OnCallRoutineMail;
 import com.sitemonitor.service.oncallroutine.OnCallRoutineCalendar.Period;
 import com.sitemonitor.service.oncallroutine.OnCallRoutinePlan.Item;
@@ -39,10 +42,12 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -89,6 +94,9 @@ public class OnCallRoutineNotifier {
     @Autowired(required = false) SystemMaintenanceService systemMaintenance;
     @Autowired(required = false) AppSettingsService appSettings;
     @Autowired(required = false) OnCallRoutineVisibility visibility;
+    /** Gün özeti kanalı (2026-12-24, N-C): takımın bildirim grubu kanalı — İ3 kuralı ({@link NotificationGroupService#webhookFor}). */
+    @Autowired(required = false) NotificationGroupService notificationGroups;
+    @Autowired(required = false) WebhookService webhookService;
 
     Clock clock = Clock.systemUTC();
 
@@ -206,7 +214,12 @@ public class OnCallRoutineNotifier {
                         break;
                     }
                 }
-                if (!traced) saveLog(trigger, teamName(r.teamId()), List.of(), subject, FAILED_UNKNOWN, null);
+                if (traced) continue;
+                if (OnCallRoutineCodes.NOTICE_DAY_SUMMARY.equals(r.kind())) {
+                    saveChannelLog(teamName(r.teamId()), subject, FAILED_UNKNOWN, null);
+                } else {
+                    saveLog(trigger, teamName(r.teamId()), List.of(), subject, FAILED_UNKNOWN, null);
+                }
             }
         } catch (RuntimeException e) {
             log.debug("Nöbet rutini: yarıda kalan bildirim satırları okunamadı: {}", e.toString());
@@ -217,6 +230,8 @@ public class OnCallRoutineNotifier {
     /** Bildirim türünün {@code notification_logs} tetiği (iz araması ve yazımı aynı tetikle; inceleme 2026-12-11 B5). */
     static String triggerOf(String kind) {
         if (OnCallRoutineCodes.NOTICE_HANDOVER.equals(kind)) return OnCallRoutineCodes.TRIGGER_HANDOVER;
+        if (OnCallRoutineCodes.NOTICE_DAY_SUMMARY.equals(kind)) return OnCallRoutineCodes.TRIGGER_SUMMARY;
+        if (OnCallRoutineCodes.NOTICE_MANAGER.equals(kind)) return OnCallRoutineCodes.TRIGGER_MANAGER;
         if (OnCallRoutineCodes.NOTICE_SLA_MANAGER.equals(kind) || OnCallRoutineCodes.NOTICE_SLA.equals(kind)) {
             return OnCallRoutineCodes.TRIGGER_SLA;
         }
@@ -238,6 +253,12 @@ public class OnCallRoutineNotifier {
                 int seq = p.length > 1 ? Integer.parseInt(p[1]) : 1;
                 LocalDate date = LocalDate.parse(p[0]);
                 return OnCallRoutineMail.completionSubject(completionStub(teamName(r.teamId()), date, d, seq), false);
+            }
+            if (OnCallRoutineCodes.NOTICE_DAY_SUMMARY.equals(r.kind())) {
+                return OnCallRoutineDayMail.summarySubject(teamName(r.teamId()), LocalDate.parse(r.refKey()));
+            }
+            if (OnCallRoutineCodes.NOTICE_MANAGER.equals(r.kind())) {
+                return OnCallRoutineDayMail.managerSubject(teamName(r.teamId()), LocalDate.parse(r.refKey()), false);
             }
             if (OnCallRoutineCodes.NOTICE_HANDOVER.equals(r.kind())) {
                 HandoverRow h = store.handover(r.teamId(), r.refKey());
@@ -287,6 +308,16 @@ public class OnCallRoutineNotifier {
                 }
             } catch (RuntimeException e) {
                 log.debug("Nöbet rutini: SLA konu biçimi çözülemedi ({}): {}", r.refKey(), e.toString());
+            }
+            return out;
+        }
+        if (OnCallRoutineCodes.NOTICE_MANAGER.equals(r.kind())) {
+            // yöneticiye giden e-posta kişinin push diliyle (EN) de olabilir
+            try {
+                String en = OnCallRoutineDayMail.managerSubject(teamName(r.teamId()), LocalDate.parse(r.refKey()), true);
+                if (!out.contains(en)) out.add(en);
+            } catch (RuntimeException e) {
+                log.debug("Nöbet rutini: yönetici konu biçimi çözülemedi ({}): {}", r.refKey(), e.toString());
             }
             return out;
         }
@@ -721,8 +752,16 @@ public class OnCallRoutineNotifier {
         OnCallRoutineSettings.Reminders rem = c.settings().reminders();
         // Pasif takıma hatırlatma yok (tamamlama / devir bildirimleri de pasif takımda SKIPPED)
         if (!rem.enabled() || !c.enabled() || !c.configured() || !c.teamActive()) return 0;   // silinmiş rutin: c.enabled() false
+        if (!visible(c.teamId())) return 0;
+        // Vardiyalı şablon (2026-12-24, N-C): her vardiyanın sorumlusuna vardiya bitiminden 30 dk önce kendi bekleyen
+        // görevleri; gün hatırlatmaları (16:30 / 17:30) yalnız vardiyaya bağlı OLMAYAN görevleri sayar.
+        int shiftQueued = c.template().shifts().isEmpty() ? 0 : shiftReminders(c, now);
+        return shiftQueued + dayReminders(c, now, rem);
+    }
+
+    private int dayReminders(TeamCtx c, Instant now, OnCallRoutineSettings.Reminders rem) {
         LocalDate today = OnCallRoutineCalendar.localDate(now);
-        if (!c.workday(today) || c.paused(today) || !visible(c.teamId())) return 0;
+        if (!c.workday(today) || c.paused(today)) return 0;
 
         // Hangi yuvalar şu an açık? (Önce saf hesap — gün satırı yalnız açık yuva varken okunur: her takım × her dakika bir
         // sorgu değil; inceleme 2026-12-24)
@@ -802,7 +841,7 @@ public class OnCallRoutineNotifier {
         int queued = 0;
         String at = OnCallRoutineStore.ts(now);
         for (Slot s : open) {
-            int n = pendingFor(sheet, s, today);
+            int n = pendingFor(sheet, s, today, c.template());
             if (n <= 0) continue;   // bekleyen yok → push da satır da yok (yuva sessiz geçer)
             if (resp == null) {
                 resp = svc.responsible(c, today);
@@ -844,6 +883,122 @@ public class OnCallRoutineNotifier {
     }
 
     record Slot(String kind, String ref, String hhmm, String sectionId, boolean firstSlot) { }
+
+    /** Vardiya hatırlatma yuvası: hangi günün vardiyası, anı. */
+    private record ShiftSlot(Slot slot, LocalDate day, Instant at) { }
+
+    /**
+     * Vardiya hatırlatmaları (2026-12-24, N-C): her vardiyanın sorumlusuna, vardiya bitiminden 30 dk önce (vardiya bundan
+     * kısaysa başlangıcında), o vardiyaya bağlı bekleyen zorunlu günlük görevleri varsa push. Gece yarısını geçen son vardiya
+     * dünün vardiyasıdır. Sahiplenme / yeniden deneme / bakım / silinme kuralları gün hatırlatmasıyla aynı; sorumlu
+     * {@link OnCallRoutineService#shiftResponsibles} (gün &gt; vardiya &gt; hafta devralması &gt; vardiya başındaki nöbetçi).
+     */
+    int shiftReminders(TeamCtx c, Instant now) {
+        LocalDate today = OnCallRoutineCalendar.localDate(now);
+        List<ShiftSlot> due = new ArrayList<>();
+        for (LocalDate d : List.of(today.minusDays(1), today)) {
+            boolean yesterday = d.isBefore(today);
+            for (OnCallRoutineTemplate.Shift sh : c.template().shifts()) {
+                if (yesterday && !sh.crossesMidnight()) continue;
+                Instant start = OnCallRoutineService.shiftStart(d, sh);
+                Instant slot = OnCallRoutineService.shiftEnd(d, sh).minus(OnCallRoutineCodes.SHIFT_REMINDER_LEAD);
+                if (slot.isBefore(start)) slot = start;
+                if (!inWindow(now, slot, OnCallRoutineCodes.REMINDER_CATCHUP_MIN)) continue;
+                if (!c.workday(d) || c.paused(d)) continue;
+                String hhmm = LocalTime.ofInstant(slot, OnCallRoutineCodes.TZ).toString();
+                due.add(new ShiftSlot(new Slot(OnCallRoutineCodes.NOTICE_SHIFT_REMINDER, OnCallRoutineCodes.shiftKey(d, sh.id()),
+                        hhmm, sh.id(), false), d, slot));
+            }
+        }
+        if (due.isEmpty()) return 0;
+        Instant restored = c.row() == null ? null : c.row().restoredInstant();
+        String at = OnCallRoutineStore.ts(now);
+        int queued = 0;
+        Map<LocalDate, List<ShiftSlot>> byDay = new LinkedHashMap<>();
+        for (ShiftSlot ss : due) byDay.computeIfAbsent(ss.day(), k -> new ArrayList<>()).add(ss);
+        for (Map.Entry<LocalDate, List<ShiftSlot>> e : byDay.entrySet()) {
+            LocalDate d = e.getKey();
+            DayRow day = store.day(c.teamId(), d.toString());
+            if (day != null && OnCallRoutineCodes.completed(day.status())) continue;
+            List<ShiftSlot> open = new ArrayList<>();
+            Map<String, NoticeRow> retries = new HashMap<>();
+            for (ShiftSlot ss : e.getValue()) {
+                NoticeRow prior = store.notice(c.teamId(), ss.slot().kind(), ss.slot().ref());
+                if (prior == null) {
+                    open.add(ss);
+                } else if (reminderRetryDue(prior, now)) {
+                    open.add(ss);
+                    retries.put(ss.slot().ref(), prior);
+                }
+            }
+            if (restored != null) {
+                List<ShiftSlot> live = new ArrayList<>();
+                for (ShiftSlot ss : open) {
+                    if (!ss.at().isBefore(restored)) {
+                        live.add(ss);
+                        continue;
+                    }
+                    NoticeRow prior = retries.get(ss.slot().ref());
+                    if (prior != null) {
+                        store.giveUpRetry(prior.id(), prior.status(), prior.attempts(), OnCallRoutineCodes.REMINDER_MAX_ATTEMPTS);
+                    } else {
+                        store.claim(c.teamId(), ss.slot().kind(), ss.slot().ref(), OnCallRoutineCodes.N_SKIPPED, "ROUTINE_DELETED",
+                                null, at, SchedulerService.instanceId());
+                    }
+                }
+                open = live;
+            }
+            if (open.isEmpty()) continue;
+            if (muted()) {
+                log.info("Nöbet rutini vardiya hatırlatması sistem bakımı nedeniyle atlandı (takım {}, {} yuva)", c.teamName(),
+                        open.size());
+                return queued;
+            }
+            List<Row> rows = store.items(c.teamId(), OnCallRoutinePlan.periodsSeenFrom(d));
+            OnCallRoutinePlan.Sheet sheet = c.sheetOn(c.template(), d, day, rows, false);
+            Map<String, Responsible> resp = null;
+            Map<Long, AppUser> userCache = new HashMap<>();
+            for (ShiftSlot ss : open) {
+                Slot s = ss.slot();
+                int n = pendingFor(sheet, s, d, c.template());
+                if (n <= 0) continue;
+                if (resp == null) resp = svc.shiftResponsibles(c, d);
+                Responsible r = resp.getOrDefault(s.sectionId(), Responsible.none());
+                AppUser user = r.userId() == null ? null
+                        : userCache.computeIfAbsent(r.userId(), id -> users.findById(id).orElse(null));
+                NoticeRow prior = retries.get(s.ref());
+                boolean noResponsible = r.userId() == null || user == null;
+                if (prior != null && (noResponsible || Boolean.FALSE.equals(user.getActive()))) {
+                    store.giveUpRetry(prior.id(), prior.status(), prior.attempts(), OnCallRoutineCodes.REMINDER_MAX_ATTEMPTS);
+                    continue;
+                }
+                if (noResponsible) {
+                    store.claim(c.teamId(), s.kind(), s.ref(), OnCallRoutineCodes.N_SKIPPED, "NO_RESPONSIBLE", null, at,
+                            SchedulerService.instanceId());
+                    continue;
+                }
+                if (Boolean.FALSE.equals(user.getActive())) {
+                    store.claim(c.teamId(), s.kind(), s.ref(), OnCallRoutineCodes.N_SKIPPED, "RESPONSIBLE_INACTIVE", user.getId(),
+                            at, SchedulerService.instanceId());
+                    continue;
+                }
+                Long id;
+                int attempt;
+                if (prior != null) {
+                    if (store.reclaim(prior.id(), prior.status(), prior.attempts(), at, SchedulerService.instanceId()) != 1) continue;
+                    id = prior.id();
+                    attempt = prior.attempts() + 1;
+                } else {
+                    id = store.claim(c.teamId(), s.kind(), s.ref(), OnCallRoutineCodes.N_SENDING, null, user.getId(), at,
+                            SchedulerService.instanceId());
+                    attempt = 1;
+                }
+                if (id == null) continue;
+                queued += sendReminder(c, s, n, user, id, at, now, attempt);
+            }
+        }
+        return queued;
+    }
 
     /**
      * Hatırlatma yuvasının ilk denemesi geçici bir hatayla bitti mi (FAILED; kişisel tercih atlamaları SKIPPED yazılır, buraya
@@ -889,12 +1044,25 @@ public class OnCallRoutineNotifier {
 
     /** Yuvanın koşulu: REMINDER = bekleyen zorunlu; SECTION = bölümün bekleyen zorunlu günlükleri; DUE = bugün son günü bekleyen. */
     static int pendingFor(OnCallRoutinePlan.Sheet sheet, Slot s, LocalDate today) {
+        return pendingFor(sheet, s, today, null);
+    }
+
+    /**
+     * {@code t} vardiyalıysa REMINDER yalnız vardiyaya bağlı olmayan görevleri sayar; SHIFT_REM = o vardiyanın
+     * ({@code s.sectionId()}) bekleyen zorunlu günlük görevleri.
+     */
+    static int pendingFor(OnCallRoutinePlan.Sheet sheet, Slot s, LocalDate today, OnCallRoutineTemplate.Template t) {
+        boolean shifted = t != null && !t.shifts().isEmpty();
         int n = 0;
         for (Item i : sheet.items()) {
             if (i.removed() || i.resolved()) continue;
             switch (s.kind()) {
                 case OnCallRoutineCodes.NOTICE_REMINDER -> {
-                    if (i.required()) n++;
+                    if (i.required() && (!shifted || OnCallRoutineService.shiftOf(t, i) == null)) n++;
+                }
+                case OnCallRoutineCodes.NOTICE_SHIFT_REMINDER -> {
+                    if (shifted && i.required() && s.sectionId() != null
+                            && s.sectionId().equals(OnCallRoutineService.shiftOf(t, i))) n++;
                 }
                 case OnCallRoutineCodes.NOTICE_SECTION -> {
                     if (i.required() && OnCallRoutineCodes.KIND_DAY.equals(i.periodKind()) && s.sectionId().equals(i.sectionId())) n++;
@@ -944,6 +1112,14 @@ public class OnCallRoutineNotifier {
                     tr = OnCallRoutineMail.pushDue(team, n, false, limit);
                     en = OnCallRoutineMail.pushDue(team, n, true, limit);
                     key = "or-due:" + c.teamId() + ":" + s.ref();
+                }
+                case OnCallRoutineCodes.NOTICE_SHIFT_REMINDER -> {
+                    OnCallRoutineTemplate.Shift sh = s.sectionId() == null ? null : c.template().shift(s.sectionId());
+                    String from = sh == null ? null : sh.start();
+                    String to = sh == null ? null : sh.end();
+                    tr = OnCallRoutineDayMail.pushShift(team, from, to, n, false, limit);
+                    en = OnCallRoutineDayMail.pushShift(team, from, to, n, true, limit);
+                    key = "or-shift:" + c.teamId() + ":" + s.ref();
                 }
                 default -> {
                     tr = OnCallRoutineMail.pushReminder(team, n, s.firstSlot(), false, limit);
@@ -1171,6 +1347,329 @@ public class OnCallRoutineNotifier {
         return new OnCallRoutineMail.Handover(c.teamName(), c.teamId(), prev.first(), prev.last(), svc.responsibleNames(c, prev),
                 next.name(), workdays, completed, skippedItems, missedItems, openTotal, days, items, open,
                 h == null ? null : h.note(), notes, baseUrl());
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════════════════════
+    // Gün özeti (Teams / Slack kanalı) ve yönetici bildirimi (2026-12-24, N-C)
+    // ═══════════════════════════════════════════════════════════════════════════════════════════
+
+    static final String SKIP_NO_CHANNEL = "SKIPPED: takımın bildirim grubu kanalı (Teams / Slack) yok";
+    static final String SKIP_NO_MANAGER = "SKIPPED: takımın yöneticisi ya da lideri yok";
+    static final String SKIP_MANAGER_INACTIVE = "SKIPPED: yönetici ve lider pasif ya da silinmiş";
+    static final String SKIP_MANAGER_NO_EMAIL = "SKIPPED: yöneticinin e-posta adresi yok";
+    /** Pod belleği sınırı — dolarsa temizlenir (yalnız "karar verilmiş" önbelleği; karar claim satırındadır). */
+    static final int DAY_NOTICE_CACHE_MAX = 20_000;
+
+    /** Bildirim satırı bulunmuş (karar verilmiş) gün bildirimleri: {@code takım:tür:gün}. Her turda satır okumasını önler. */
+    private final Set<String> decidedDayNotices = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Kesinleşmiş günlerin bildirimleri: kanal özeti (takım ayarı {@code channel_summary}) ve INCOMPLETE / MISSED kapanışta
+     * yöneticiye e-posta ({@code manager_notice}). İkisi de kapalıysa sorgu YOK (bugünkü davranış). Son
+     * {@link OnCallRoutineCodes#DAY_NOTICE_LOOKBACK_DAYS} günün satırları tek sorguyla okunur; kararından bu yana
+     * {@link OnCallRoutineCodes#DAY_NOTICE_WINDOW} geçmiş gün bildirilmez. Her bildirim takım × gün başına bir kez (claim).
+     * Dönen: bu turda verilen karar sayısı. Fırlatmaz.
+     */
+    public int dayNotices(TeamCtx c, Instant now) {
+        OnCallRoutineSettings.Settings st = c.settings();
+        boolean summary = st != null && st.channelSummary();
+        boolean manager = st != null && st.managerNotice();
+        if ((!summary && !manager) || !c.configured()) return 0;
+        LocalDate today = OnCallRoutineCalendar.localDate(now);
+        List<DayRow> days;
+        try {
+            days = store.days(c.teamId(), today.minusDays(OnCallRoutineCodes.DAY_NOTICE_LOOKBACK_DAYS).toString(), today.toString());
+        } catch (RuntimeException e) {
+            log.debug("Nöbet rutini gün bildirimleri: gün satırları okunamadı (takım {}): {}", c.teamId(), e.toString());
+            return 0;
+        }
+        int n = 0;
+        for (DayRow d : days) {
+            boolean completed = OnCallRoutineCodes.completed(d.status());
+            boolean failed = OnCallRoutineCodes.DAY_INCOMPLETE.equals(d.status()) || OnCallRoutineCodes.DAY_MISSED.equals(d.status());
+            if (!completed && !failed) continue;
+            Instant decided = parseStamp(completed ? d.completedAt() : d.closedAt());
+            if (decided == null || now.isAfter(decided.plus(OnCallRoutineCodes.DAY_NOTICE_WINDOW))) continue;
+            try {
+                if (summary && daySummary(c, d, decided, now)) n++;
+            } catch (RuntimeException e) {
+                log.warn("Nöbet rutini gün özeti değerlendirilemedi (takım {}, {}): {}", c.teamId(), d.day(), e.toString());
+            }
+            try {
+                if (manager && failed && managerNotice(c, d, decided, now)) n++;
+            } catch (RuntimeException e) {
+                log.warn("Nöbet rutini yönetici bildirimi değerlendirilemedi (takım {}, {}): {}", c.teamId(), d.day(), e.toString());
+            }
+        }
+        return n;
+    }
+
+    private boolean decidedBefore(Long teamId, String kind, String day) {
+        String key = teamId + ":" + kind + ":" + day;
+        if (decidedDayNotices.contains(key)) return true;
+        if (store.notice(teamId, kind, day) == null) return false;
+        rememberDecided(key);
+        return true;
+    }
+
+    private void rememberDecided(String key) {
+        if (decidedDayNotices.size() >= DAY_NOTICE_CACHE_MAX) decidedDayNotices.clear();
+        decidedDayNotices.add(key);
+    }
+
+    /** Ortak karar kapıları (silinmiş rutin, pasif takım, gizli modül, bakım). null = gönderime geç; değilse karar verildi mi. */
+    private Boolean dayNoticeGate(TeamCtx c, String kind, String day, Instant decided, Instant now, String subject,
+                                  boolean channel) {
+        String at = OnCallRoutineStore.ts(now);
+        if (suppressedByDeletion(c, decided)) return dayDecision(c, kind, day, "ROUTINE_DELETED", subject, SKIP_ROUTINE_DELETED, at, channel);
+        if (!c.teamActive()) return dayDecision(c, kind, day, "TEAM_INACTIVE", subject, SKIP_TEAM_INACTIVE, at, channel);
+        if (!visible(c.teamId())) return dayDecision(c, kind, day, "MODULE_HIDDEN", subject, SKIP_MODULE_HIDDEN, at, channel);
+        if (muted()) {
+            Instant windowEnd = decided.plus(OnCallRoutineCodes.DAY_NOTICE_WINDOW);
+            if (!now.isBefore(windowEnd.minus(WINDOW_END_SLACK))) {
+                return dayDecision(c, kind, day, "MAINTENANCE", subject, SKIP_MAINTENANCE, at, channel);
+            }
+            return false;   // pencere içinde bakım bitince yeniden denenir (claim yok)
+        }
+        return null;
+    }
+
+    /** SKIPPED kararı: claim kazanan TEK iz yazar. */
+    private boolean dayDecision(TeamCtx c, String kind, String day, String reason, String subject, String trace, String at,
+                                boolean channel) {
+        Long id = store.claim(c.teamId(), kind, day, OnCallRoutineCodes.N_SKIPPED, reason, null, at, SchedulerService.instanceId());
+        rememberDecided(c.teamId() + ":" + kind + ":" + day);
+        if (id == null) return false;
+        if (channel) saveChannelLog(c.teamName(), subject, trace, null);
+        else saveLog(OnCallRoutineCodes.TRIGGER_MANAGER, c.teamName(), List.of(), subject, trace, null);
+        return true;
+    }
+
+    /**
+     * Gün özetini takımın bildirim grubu kanalına (Teams / Slack) yollar. Kanal: İ3 kuralı ({@code webhookFor(takım, null)} —
+     * grup takımın e-postasını gerçekten alıyorsa). Kanal yok → SKIPPED NO_CHANNEL izi. 202 ACCEPTED "kuyruğa alındı,
+     * teslim doğrulanamadı" olarak dürüstçe yazılır (teslim edildi sayılmaz ama yeniden de denenmez); FAILED yeniden denenmez.
+     */
+    boolean daySummary(TeamCtx c, DayRow d, Instant decided, Instant now) {
+        Long teamId = c.teamId();
+        String day = d.day();
+        if (decidedBefore(teamId, OnCallRoutineCodes.NOTICE_DAY_SUMMARY, day)) return false;
+        LocalDate date = LocalDate.parse(day);
+        String subject = OnCallRoutineDayMail.summarySubject(c.teamName(), date);
+        Boolean gate = dayNoticeGate(c, OnCallRoutineCodes.NOTICE_DAY_SUMMARY, day, decided, now, subject, true);
+        if (gate != null) return gate;
+        NotificationGroupService.GroupWebhook gw;
+        try {
+            gw = notificationGroups == null ? null : notificationGroups.webhookFor(teamId, null);
+        } catch (RuntimeException e) {
+            log.debug("Nöbet rutini gün özeti: kanal okunamadı (takım {}): {} — sonraki turda yeniden denenir", teamId, e.toString());
+            return false;
+        }
+        String at = OnCallRoutineStore.ts(now);
+        if (gw == null || webhookService == null) {
+            return dayDecision(c, OnCallRoutineCodes.NOTICE_DAY_SUMMARY, day, "NO_CHANNEL", subject, SKIP_NO_CHANNEL, at, true);
+        }
+        Long id = store.claim(teamId, OnCallRoutineCodes.NOTICE_DAY_SUMMARY, day, OnCallRoutineCodes.N_SENDING, null, null, at,
+                SchedulerService.instanceId());
+        rememberDecided(teamId + ":" + OnCallRoutineCodes.NOTICE_DAY_SUMMARY + ":" + day);
+        if (id == null) return false;
+        String text = null;
+        String status;
+        try {
+            Integer open;
+            try {
+                open = store.countProblems(teamId, OnCallRoutineCodes.PROBLEM_OPEN);
+            } catch (RuntimeException e) {
+                open = null;   // bilinmiyor — metin "açık sorun" sayısını yazmaz
+            }
+            text = OnCallRoutineDayMail.summaryText(new OnCallRoutineDayMail.Summary(c.teamName(), teamId, date, d.status(),
+                    nz(d.requiredCount()), nz(d.doneCount()), nz(d.skippedCount()), open, baseUrl()));
+            if (gw.url() == null) {
+                status = EscalationService.STATUS_GROUP_WEBHOOK_UNREADABLE;
+            } else {
+                try {
+                    status = WebhookService.statusOf(webhookService.send(gw.type(), gw.url(), subject, text,
+                            OnCallRoutineDayMail.summaryLevel(d.status())));
+                } catch (RuntimeException e) {
+                    status = "FAILED: " + channelError(e, gw.url());
+                    log.warn("Nöbet rutini gün özeti kanala gönderilemedi (takım {}, grup {}): {}", teamId, gw.groupId(),
+                            channelError(e, gw.url()));
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("Nöbet rutini gün özeti hazırlanamadı (takım {}): {}", teamId, e.toString());
+            Long trace = saveChannelLog(c.teamName(), subject,
+                    "FAILED: gün özeti hazırlanamadı (" + e.getClass().getSimpleName() + ")", text);
+            store.finishNotice(id, at, OnCallRoutineCodes.N_FAILED, "ERROR", null, null, 0, e.getClass().getSimpleName(),
+                    OnCallRoutineStore.ts(now()), trace);
+            return true;
+        }
+        String name = EscalationService.GROUP_WEBHOOK_NAME_PREFIX + (gw.groupName() == null ? "#" + gw.groupId() : gw.groupName());
+        Long trace = saveChannelLog(name, subject, status, text);
+        boolean handed = WebhookService.handedOver(status);
+        store.finishNotice(id, at, handed ? OnCallRoutineCodes.N_SENT : OnCallRoutineCodes.N_FAILED, handed ? null : "ERROR",
+                clip(status, LOG_FIELD_MAX), null, 0, null, OnCallRoutineStore.ts(now()), trace);
+        log.info("Nöbet rutini gün özeti: takım={} gün={} kanal durumu={}", c.teamName(), day, status);
+        return true;
+    }
+
+    /** Kanal hata metni — adres (gizli) ASLA geçmez: tam adres maskelenir, metin kısaltılır. */
+    static String channelError(Throwable e, String url) {
+        String m = e == null ? null : e.getMessage();
+        if (m == null || m.isBlank()) m = e == null ? "?" : e.getClass().getSimpleName();
+        if (url != null && !url.isBlank()) m = m.replace(url.trim(), WebhookService.maskUrl(url));
+        return m.length() > 200 ? m.substring(0, 200) + "…" : m;
+    }
+
+    /**
+     * Kapanış işi günü INCOMPLETE / MISSED kapattığında takım yöneticisine (yoksa / pasifse lidere) e-posta: kaçırılan görevler
+     * ve sorumlusu (vardiyalıysa vardiya vardiya). Takım × gün bir kez; claim gönderimden ÖNCE; bayat SENDING → UNKNOWN
+     * (yeniden gönderilmez, {@link #sweepStale}); bakımda claim yok (pencere sonunda SKIPPED); her karar bir günlük satırı.
+     */
+    boolean managerNotice(TeamCtx c, DayRow d, Instant decided, Instant now) {
+        Long teamId = c.teamId();
+        String day = d.day();
+        if (decidedBefore(teamId, OnCallRoutineCodes.NOTICE_MANAGER, day)) return false;
+        LocalDate date = LocalDate.parse(day);
+        String subject = OnCallRoutineDayMail.managerSubject(c.teamName(), date, false);
+        Boolean gate = dayNoticeGate(c, OnCallRoutineCodes.NOTICE_MANAGER, day, decided, now, subject, false);
+        if (gate != null) return gate;
+        String at = OnCallRoutineStore.ts(now);
+        Team team;
+        AppUser manager;
+        AppUser leader;
+        try {
+            team = teams.findById(teamId).orElse(null);
+            manager = team == null || team.getManagerId() == null ? null : users.findById(team.getManagerId()).orElse(null);
+            leader = team == null || team.getLeaderId() == null ? null : users.findById(team.getLeaderId()).orElse(null);
+        } catch (RuntimeException e) {
+            log.debug("Nöbet rutini yönetici bildirimi: alıcı okunamadı (takım {}): {} — sonraki turda yeniden denenir", teamId,
+                    e.toString());
+            return false;
+        }
+        if (team == null) return dayDecision(c, OnCallRoutineCodes.NOTICE_MANAGER, day, "NO_TEAM", subject, SKIP_NO_TEAM, at, false);
+        AppUser u;
+        boolean toLeader;
+        if (activeUser(manager)) {
+            u = manager;
+            toLeader = false;
+        } else if (activeUser(leader)) {
+            u = leader;
+            toLeader = true;
+        } else {
+            boolean anyone = manager != null || leader != null;
+            return dayDecision(c, OnCallRoutineCodes.NOTICE_MANAGER, day, anyone ? "RECIPIENT_INACTIVE" : "NO_MANAGER", subject,
+                    anyone ? SKIP_MANAGER_INACTIVE : SKIP_NO_MANAGER, at, false);
+        }
+        Long id = store.claim(teamId, OnCallRoutineCodes.NOTICE_MANAGER, day, OnCallRoutineCodes.N_SENDING, null, u.getId(), at,
+                SchedulerService.instanceId());
+        rememberDecided(teamId + ":" + OnCallRoutineCodes.NOTICE_MANAGER + ":" + day);
+        if (id == null) return false;
+        boolean en = "en".equalsIgnoreCase(u.getPushLang());
+        subject = OnCallRoutineDayMail.managerSubject(c.teamName(), date, en);   // iz GÖNDERİLEN konuyla (421 eşlemesi)
+        String mailStatus;
+        List<String> to = List.of();
+        String html = null;
+        try {
+            String addr = u.getEmail() == null ? null : u.getEmail().trim();
+            if (addr == null || addr.isEmpty() || !addr.contains("@") || email == null) {
+                mailStatus = SKIP_MANAGER_NO_EMAIL;
+            } else {
+                to = List.of(addr);
+                MailDoc.Mail m = OnCallRoutineDayMail.manager(managerInfo(c, d, date, toLeader), en);
+                html = m.html();
+                String st;
+                try {
+                    st = email.sendHtml(new String[] {addr}, null, subject, m.html(), m.text(), null, false, null);
+                } catch (RuntimeException e) {
+                    st = "FAILED: " + e.getClass().getSimpleName();
+                    log.warn("Nöbet rutini yönetici e-postası gönderilemedi (takım {}): {}", c.teamName(), e.toString());
+                }
+                mailStatus = st == null ? "FAILED: sonuç yok" : st;
+                log.info("Nöbet rutini yönetici e-postası: takım={} gün={} alıcı={} durum={}", c.teamName(), day,
+                        SecretMask.maskEmails(to), mailStatus);
+            }
+        } catch (RuntimeException e) {
+            log.warn("Nöbet rutini yönetici bildirimi hazırlanamadı (takım {}): {}", c.teamName(), e.toString());
+            Long trace = saveLog(OnCallRoutineCodes.TRIGGER_MANAGER, personName(u, c.teamName()), List.of(), subject,
+                    "FAILED: yönetici bildirimi hazırlanamadı (" + e.getClass().getSimpleName() + ")", null);
+            store.finishNotice(id, at, OnCallRoutineCodes.N_FAILED, "ERROR", null, null, 0, e.getClass().getSimpleName(),
+                    OnCallRoutineStore.ts(now()), trace);
+            return true;
+        }
+        Outcome out = mailOutcomeOf(mailStatus);
+        String status = finalStatus(out, Outcome.OFF);
+        Long trace = saveLog(OnCallRoutineCodes.TRIGGER_MANAGER, personName(u, c.teamName()), to, subject, mailStatus, html);
+        store.finishNotice(id, at, status, OnCallRoutineCodes.N_SKIPPED.equals(status) ? "NO_RECIPIENT" : null,
+                clip(mailStatus, LOG_FIELD_MAX), null, 0, null, OnCallRoutineStore.ts(now()), trace);
+        return true;
+    }
+
+    /** Yönetici e-postasının içeriği: günün sayaçları + kaçırılan görevler (en çok {@link OnCallRoutineCodes#MANAGER_MAX_ROWS}). */
+    OnCallRoutineDayMail.Manager managerInfo(TeamCtx c, DayRow d, LocalDate date, boolean toLeader) {
+        OnCallRoutineTemplate.Template t = c.template();
+        boolean shifted = t != null && !t.shifts().isEmpty();
+        Map<String, Responsible> shiftResp = Map.of();
+        if (shifted) {
+            try {
+                shiftResp = svc.shiftResponsibles(c, date);
+            } catch (RuntimeException e) {
+                log.debug("Nöbet rutini yönetici bildirimi: vardiya sorumluları okunamadı (takım {}): {}", c.teamId(), e.toString());
+            }
+        }
+        List<OnCallRoutineDayMail.Missed> missed = new ArrayList<>();
+        int total = 0;
+        for (Row r : store.itemsOfPeriod(c.teamId(), OnCallRoutineCodes.KIND_DAY, d.day())) {
+            if (!OnCallRoutineCodes.MISSED.equals(r.state())) continue;
+            total++;
+            if (missed.size() >= OnCallRoutineCodes.MANAGER_MAX_ROWS) continue;
+            String shiftName = null;
+            String responsible = d.responsibleName();
+            if (shifted) {
+                OnCallRoutineTemplate.Located k = t.find(r.taskId());
+                OnCallRoutineTemplate.Shift sh = k == null ? null : t.shift(k.task().shiftId());
+                if (sh != null) {
+                    shiftName = sh.name() + " (" + sh.start() + "–" + sh.end() + ")";
+                    Responsible sr = shiftResp.get(sh.id());
+                    responsible = sr == null ? null : sr.name();
+                }
+            }
+            missed.add(new OnCallRoutineDayMail.Missed(r.sectionTitle(), r.title(), shiftName, responsible));
+        }
+        return new OnCallRoutineDayMail.Manager(c.teamName(), c.teamId(), date, d.status(), nz(d.requiredCount()), nz(d.doneCount()),
+                nz(d.skippedCount()), total, d.responsibleName(), missed, shifted, toLeader, baseUrl());
+    }
+
+    static boolean activeUser(AppUser u) {
+        return u != null && !Boolean.FALSE.equals(u.getActive());
+    }
+
+    private static String personName(AppUser u, String fallback) {
+        if (u == null) return fallback;
+        if (u.getDisplayName() != null && !u.getDisplayName().isBlank()) return u.getDisplayName();
+        return u.getUsername() == null ? fallback : u.getUsername();
+    }
+
+    /** Kanal kararının günlük satırı: e-posta sütunu SKIPPED (SMTP istatistiği saymaz), kanal sonucu webhook sütununda. */
+    Long saveChannelLog(String name, String subject, String webhookStatus, String message) {
+        try {
+            NotificationLog n = new NotificationLog();
+            n.setAlertEventId(0L);
+            n.setSentAt(OnCallRoutineStore.ts(now()));
+            n.setRecipientName(name);
+            n.setRecipientEmail("");
+            n.setRecipientRole("TEAM");
+            n.setSubject(subject);
+            n.setMessage(message);
+            n.setEmailStatus("SKIPPED");
+            n.setWebhookStatus(webhookStatus);
+            n.setTrigger(OnCallRoutineCodes.TRIGGER_SUMMARY);
+            NotificationLog saved = notificationLogs.save(n);
+            return saved == null ? null : saved.getId();
+        } catch (RuntimeException e) {
+            log.warn("Nöbet rutini kanal günlüğü yazılamadı: {}", e.toString());
+            return null;
+        }
     }
 
     // ── Günlük ───────────────────────────────────────────────────────────────────────────────

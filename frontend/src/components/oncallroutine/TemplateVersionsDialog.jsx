@@ -66,6 +66,19 @@ export function contactParts(t, x) {
   return [...side('+', x.added_names, x.added), ...side('−', x.removed_names, x.removed)]
 }
 
+/** Vardiya bağı metni: "Sabah (08:00–16:00)"; null = bütün gün; şablonda olmayan vardiya "silinmiş vardiya". */
+export function shiftText(t, x) {
+  if (!x) return t('or.shift.wholeDay')
+  if (!x.name && !x.start) return t('or.tpl.ver.shiftGone')
+  return t('or.shift.label', x.name || '—', x.start || '—', x.end || '—')
+}
+
+/** Varsayılan sorumlu metni: ad, adı bilinmeyen kişi ya da "atanmamış". */
+export function assigneeText(t, set, name) {
+  if (!set) return t('or.tpl.ver.assigneeNone')
+  return name || t('or.tpl.ver.assigneeUnknown')
+}
+
 /** Farkı okunur satırlara çevirir. */
 export function DiffView({ diff }) {
   const t = useT()
@@ -123,12 +136,34 @@ export function DiffView({ diff }) {
         {t('or.tpl.ver.taskQuality', x.title, x.parts.map((k) => t(`or.q.part.${k}`)).join(' · '))}
       </DiffLine>
     )),
+    ...(tk.shift || []).map((x) => (
+      <DiffLine key={`tsh-${x.id}`} kind="changed">{t('or.tpl.ver.taskShift', x.title, shiftText(t, x.from), shiftText(t, x.to))}</DiffLine>
+    )),
+    ...(tk.assignee || []).map((x) => (
+      <DiffLine key={`tas-${x.id}`} kind="changed">
+        {t('or.tpl.ver.taskAssignee', x.title, assigneeText(t, x.from_set, x.from_name), assigneeText(t, x.to_set, x.to_name))}
+      </DiffLine>
+    )),
   ]
-  if (!sectionRows.length && !taskRows.length) {
+  const sh = diff.shifts || { added: [], removed: [], renamed: [], time: [] }
+  const hm = (x) => `${x?.start || '—'}–${x?.end || '—'}`
+  const shiftRows = [
+    ...sh.added.map((x) => <DiffLine key={`ha-${x.id}`} kind="added">{t('or.tpl.ver.shiftAdded', x.name || '—', hm(x))}</DiffLine>),
+    ...sh.removed.map((x) => <DiffLine key={`hr-${x.id}`} kind="removed">{t('or.tpl.ver.shiftRemoved', x.name || '—', hm(x))}</DiffLine>),
+    ...sh.renamed.map((x) => <DiffLine key={`hn-${x.id}`} kind="changed">{t('or.tpl.ver.shiftRenamed', x.from || '—', x.to || '—')}</DiffLine>),
+    ...sh.time.map((x) => <DiffLine key={`ht-${x.id}`} kind="changed">{t('or.tpl.ver.shiftTime', x.name || '—', hm(x.from), hm(x.to))}</DiffLine>),
+  ]
+  if (!sectionRows.length && !taskRows.length && !shiftRows.length) {
     return <p data-slot="or-tpl-ver-nodiff" className="text-sm text-muted-foreground">{t('or.tpl.ver.noDiff')}</p>
   }
   return (
     <div data-slot="or-tpl-ver-diff" className="flex flex-col gap-3">
+      {shiftRows.length > 0 && (
+        <div>
+          <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('or.tpl.ver.shifts')}</h4>
+          <ul className="divide-y divide-border">{shiftRows}</ul>
+        </div>
+      )}
       {sectionRows.length > 0 && (
         <div>
           <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('or.tpl.ver.sections')}</h4>

@@ -9,7 +9,7 @@
 import { memo, useEffect, useId, useRef, useState } from 'react'
 import {
   CircleCheck, ExternalLink, StickyNote, TriangleAlert, History, PencilLine, SkipForward, Eraser, CircleAlert, Clock3,
-  Undo2, Ban, ListChecks,
+  Undo2, Ban, ListChecks, UserRound, UserRoundPlus,
 } from 'lucide-react'
 import { Checkbox } from '@/components/shadcn/checkbox'
 import { Button } from '@/components/shadcn/button'
@@ -25,6 +25,7 @@ import SignalChips from './SignalChips.jsx'
 import TaskNote from './TaskNote.jsx'
 import { PersonName } from './routineUi.jsx'
 import ProblemComposer from './ProblemComposer.jsx'
+import TaskAssignPanel from './TaskAssignPanel.jsx'
 import { QualityMeta, TaskQualityPanel } from './quality/TaskQuality.jsx'
 import { doneNeedsPanel, keepQualityPanelOpen, qualityOfItem, stepsProgress } from './quality/taskQualityModel.js'
 
@@ -116,6 +117,8 @@ function TaskRowImpl({
   item, today, nowMs, contextDate, teamId, editable, canShare = false, canEditTemplate = false, signals = null, signalsLoading = false, showSignals = true,
   panel = null, onToggle, onSkip, onPanel, onNoteSaved, onClearNote, onProblemCreated, onImagesDone, onHistory,
   onEditTemplate, onQuality = null,
+  // N-C: vardiya etiketi (görev bir vardiyaya bağlıysa), görevi kişiye atama ve paylaşılan kişi okuyucusu
+  shiftLabel = null, onAssign = null, loadPeople = null,
 }) {
   const t = useT()
   const uid = useId()
@@ -218,8 +221,14 @@ function TaskRowImpl({
     canTouch && (skipped || missed) && { label: t('or.task.markPending'), icon: <Undo2 aria-hidden="true" />, onClick: () => onToggle(item, 'PENDING') },
     canTouch && hasNote && { label: t('or.task.clearNote'), icon: <Eraser aria-hidden="true" />, onClick: () => onClearNote(item) },
     onHistory && { label: t('or.task.history'), icon: <History aria-hidden="true" />, onClick: () => onHistory(item) },
+    canTouch && onAssign && !item.removed && { label: t('or.assignTask.menu'), icon: <UserRoundPlus aria-hidden="true" />, onClick: () => onPanel(key, 'assign') },
     canEditTemplate && !item.removed && { label: t('or.task.editTemplate'), icon: <PencilLine aria-hidden="true" />, onClick: () => onEditTemplate(item) },
   ].filter(Boolean)
+  const assignee = item.assignee || null
+  const assigneeMark = !assignee ? null
+    : assignee.deleted ? t('or.assignTask.deleted')
+      : assignee.active === false ? t('or.assignTask.passive')
+        : assignee.member === false ? t('or.assignTask.notMember') : null
 
   return (
     <li data-slot="or-task" data-key={key} data-state={item.state} data-overdue={overdue || undefined}
@@ -275,6 +284,26 @@ function TaskRowImpl({
                 className={cn('h-auto rounded-md px-1.5 text-[11px] font-normal whitespace-normal',
                   item.condition_state === 'U' && 'border-warning/60')}>
                 {t(`or.task.cond.${item.condition}`)}
+              </Badge>
+            )}
+            {shiftLabel && item.shift_id && (
+              <Badge variant="outline" data-slot="or-task-shift" data-shift={item.shift_id}
+                className="h-auto gap-1 rounded-md px-1.5 text-[11px] font-normal whitespace-normal">
+                <Clock3 aria-hidden="true" className="size-3 shrink-0" />
+                <span className="[overflow-wrap:anywhere]">{shiftLabel}</span>
+              </Badge>
+            )}
+            {assignee && (
+              <Badge variant={assignee.is_me ? 'secondary' : 'outline'} data-slot="or-task-assignee"
+                data-me={assignee.is_me ? 'true' : 'false'} data-source={assignee.source || undefined}
+                data-warn={assigneeMark ? 'true' : undefined}
+                className={cn('h-auto gap-1 rounded-md px-1.5 text-[11px] font-normal whitespace-normal',
+                  assignee.is_me && 'font-medium', assigneeMark && 'border-warning/60')}>
+                <UserRound aria-hidden="true" className="size-3 shrink-0" />
+                <span className="[overflow-wrap:anywhere]">
+                  {assignee.is_me ? t('or.assignTask.toYou') : t('or.assignTask.to', assignee.name || t('or.resp.unknownPerson'))}
+                  {assigneeMark && ` · ${assigneeMark}`}
+                </span>
               </Badge>
             )}
             {item.snapshot_differs && (
@@ -487,6 +516,12 @@ function TaskRowImpl({
         <div className="mt-2 @md:ml-8" data-slot="or-task-panel">
           <TaskNote teamId={teamId} contextDate={contextDate} item={item} readOnly={!canTouch} canShare={canShare}
             onSaved={(data) => onNoteSaved(key, data)} onClose={() => onPanel(key, null)} />
+        </div>
+      )}
+
+      {panel === 'assign' && canTouch && onAssign && (
+        <div className="mt-2 @md:ml-8" data-slot="or-task-panel">
+          <TaskAssignPanel item={item} loadPeople={loadPeople} onAssign={onAssign} onClose={() => onPanel(key, null)} />
         </div>
       )}
 

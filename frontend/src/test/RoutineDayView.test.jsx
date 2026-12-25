@@ -43,7 +43,7 @@ vi.mock('../api/client', () => ({
       day: vi.fn(), signals: vi.fn(), setItemState: vi.fn(), bulkItemState: vi.fn(), saveItemNote: vi.fn(),
       events: vi.fn(), reopenDay: vi.fn(), completeDay: vi.fn(), template: vi.fn(), people: vi.fn(), assign: vi.fn(),
       clearAssignment: vi.fn(), saveDayNote: vi.fn(), saveHandoverNote: vi.fn(), ackHandover: vi.fn(), problems: vi.fn(),
-      calendar: vi.fn(),
+      calendar: vi.fn(), assignTask: vi.fn(), saveShiftNote: vi.fn(),
       problemImageUrl: (id, imageId) => `/api/oncall-routines/problems/${id}/images/${imageId}`,
     },
   }),
@@ -56,6 +56,7 @@ import { TR } from '../i18n/tr.js'
 import { notesBadgeCount } from '../components/oncallroutine/routineNotesModel.js'
 import { LANG_STORAGE_KEY } from '../i18n/dateLocale.js'
 import { expectWraps } from './helpers/cardWrap.js'
+import { pressMenuTrigger } from './helpers/dropdownMenu.js'
 import {
   KEY, LONG_TITLE, ME, OTHER, TEAM_ID, TEAM_NAME, TODAY, YESTERDAY,
   buildCompletedSheet, buildDaySheet, buildSignals, buildTemplateResponse, deferred, fail, ok, serverItem, sixLinks,
@@ -64,7 +65,7 @@ import {
 
 const or = () => api.oncallRoutines
 const OR_FNS = ['day', 'signals', 'setItemState', 'bulkItemState', 'saveItemNote', 'events', 'reopenDay', 'completeDay',
-  'template', 'people', 'assign', 'clearAssignment', 'saveDayNote', 'saveHandoverNote', 'ackHandover', 'problems', 'calendar']
+  'template', 'people', 'assign', 'clearAssignment', 'saveDayNote', 'saveHandoverNote', 'ackHandover', 'problems', 'calendar', 'assignTask', 'saveShiftNote']
 const tr = (k, ...a) => TR[k].replace(/\{(\d+)\}/g, (_, i) => String(a[Number(i)] ?? ''))
 const slot = (name, root = document) => root.querySelector(`[data-slot="${name}"]`)
 const row = (key) => document.querySelector(`[data-slot="or-task"][data-key="${key}"]`)
@@ -980,5 +981,66 @@ describe('DayView — esnek görevler (N-A, 2026-12-24)', () => {
     renderDay({ date: YESTERDAY })
     await loaded()
     expect(slot('or-today-task-open')).toBeNull()
+  })
+})
+
+describe('DayView — vardiyalar ve görev ataması (N-C)', () => {
+  const SHIFTS = [{
+    id: 'sabah', name: 'Sabah', start: '08:00', end: '16:00', crosses_midnight: false,
+    responsible: { user_id: ME.user_id, name: ME.name, is_me: true, active: true, source: 'SCHEDULE' },
+    current: true, total: 1, pending: 1, note: { note: '', note_version: 0 }, can_write_note: true, previous_note: null,
+  }]
+  const sheetWith = (assignee) => withItem(buildDaySheet({ shifts: SHIFTS }), 't-dash', { shift_id: 'sabah', assignee })
+
+  it('vardiyasız gün: vardiya kartı ve vardiya çipi yok', async () => {
+    renderDay()
+    await loaded()
+    expect(slot('or-shifts')).toBeNull()
+    expect(row(KEY.dash).querySelector('[data-slot="or-task-shift"]')).toBeNull()
+    expect(row(KEY.dash).querySelector('[data-slot="or-task-assignee"]')).toBeNull()
+  })
+
+  it('vardiya kartı + görevde vardiya çipi ve "Sana atandı"; menüden başka kişiye atanır, satır sunucu yanıtıyla güncellenir', async () => {
+    or().day.mockImplementation(() => Promise.resolve(ok(sheetWith({ user_id: ME.user_id, name: ME.name, active: true, member: true, is_me: true, source: 'template' }))))
+    or().people.mockImplementation(() => Promise.resolve(ok([
+      { user_id: ME.user_id, name: ME.name, is_me: true }, { user_id: OTHER.user_id, name: OTHER.name, is_me: false },
+    ])))
+    renderDay()
+    await loaded()
+    expect(slot('or-shifts')).not.toBeNull()
+    const r = row(KEY.dash)
+    expect(r.querySelector('[data-slot="or-task-shift"]').dataset.shift).toBe('sabah')
+    const chipEl = r.querySelector('[data-slot="or-task-assignee"]')
+    expect(chipEl.dataset.me).toBe('true')
+    expect(chipEl.textContent).toContain(TR['or.assignTask.toYou'])
+
+    pressMenuTrigger(within(r).getByRole('button', { name: `${LONG_TITLE} — ${TR['or.task.more']}` }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: TR['or.assignTask.menu'] }))
+    const panel = await waitFor(() => { const p = row(KEY.dash).querySelector('[data-slot="or-task-assign"]'); expect(p).not.toBeNull(); return p })
+    await waitFor(() => expect(within(panel).getByRole('combobox')).toBeTruthy())
+    fireEvent.mouseDown(within(panel).getByRole('combobox'))
+    // Gün sayfasında aynı ad başka yerlerde de geçer (işaretleyen, devir notu): yalnız seçenek listesindekini al
+    const opt = screen.getAllByText(OTHER.name).map(el => el.closest('[role="option"]')).find(Boolean)
+    fireEvent.mouseDown(opt); fireEvent.click(opt)
+    or().assignTask.mockResolvedValueOnce(ok({ changed: true, item: serverItem('t-dash', {
+      shift_id: 'sabah', assignee: { user_id: OTHER.user_id, name: OTHER.name, active: true, member: true, is_me: false, source: 'day' },
+    }, sheetWith(null)) }))
+    fireEvent.click(within(panel).getByRole('button', { name: TR['or.assignTask.save'] }))
+    await waitFor(() => expect(or().assignTask).toHaveBeenCalledWith(TEAM_ID, expect.objectContaining({
+      date: TODAY, task_id: 't-dash', period_kind: 'DAY', user_id: OTHER.user_id,
+    })))
+    await waitFor(() => expect(row(KEY.dash).querySelector('[data-slot="or-task-assignee"]').dataset.me).toBe('false'))
+    expect(row(KEY.dash).querySelector('[data-slot="or-task-assignee"]').textContent).toContain(OTHER.name)
+    expect(toastMock.success).toHaveBeenCalledWith(TR['or.assignTask.saved'])
+    expect(refreshRoutineBadge).toHaveBeenCalled()
+  })
+
+  it('pasif / takımdan ayrılmış atanan: çipte uyarı (asla sessiz)', async () => {
+    or().day.mockImplementation(() => Promise.resolve(ok(sheetWith({ user_id: OTHER.user_id, name: OTHER.name, active: false, member: false, is_me: false, source: 'template' }))))
+    renderDay()
+    await loaded()
+    const chipEl = row(KEY.dash).querySelector('[data-slot="or-task-assignee"]')
+    expect(chipEl.dataset.warn).toBe('true')
+    expect(chipEl.textContent).toContain(TR['or.assignTask.passive'])
   })
 })

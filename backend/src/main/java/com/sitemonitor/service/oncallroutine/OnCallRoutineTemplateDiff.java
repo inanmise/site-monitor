@@ -18,7 +18,17 @@ public final class OnCallRoutineTemplateDiff {
 
     private OnCallRoutineTemplateDiff() {}
 
-    public record Summary(int sections, int tasks, int active, int added, int removed, int changed, int moved) {
+    /**
+     * {@code shifts} / {@code shiftsChanged} (N-C, 2026-12-24): vardiya sayısı (sonraki şablon) ve vardiya listesinin
+     * değişip değişmediği — telde YALNIZ iki şablondan biri vardiya tanımlıyorsa yazılır (vardiyasız şablonun özeti eskisiyle
+     * bayt bayt aynı).
+     */
+    public record Summary(int sections, int tasks, int active, int added, int removed, int changed, int moved, int shifts,
+                          boolean shiftsChanged, boolean shiftsKnown) {
+        public Summary(int sections, int tasks, int active, int added, int removed, int changed, int moved) {
+            this(sections, tasks, active, added, removed, changed, moved, 0, false, false);
+        }
+
         public Map<String, Object> toMap() {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("sections", sections);
@@ -28,6 +38,10 @@ public final class OnCallRoutineTemplateDiff {
             m.put("removed", removed);
             m.put("changed", changed);
             m.put("moved", moved);
+            if (shiftsKnown) {
+                m.put("shifts", shifts);
+                m.put("shifts_changed", shiftsChanged);
+            }
             return m;
         }
     }
@@ -50,7 +64,10 @@ public final class OnCallRoutineTemplateDiff {
             if (!o.sectionId().equals(n.sectionId()) || o.index() != n.index()) moved++;
         }
         for (String id : old.keySet()) if (!now.containsKey(id)) removed++;
-        return new Summary(a.sections().size(), a.taskCount(), a.activeCount(), added, removed, changed, moved);
+        Template b = before == null ? Template.empty() : before;
+        boolean anyShifts = !a.shifts().isEmpty() || !b.shifts().isEmpty();
+        return new Summary(a.sections().size(), a.taskCount(), a.activeCount(), added, removed, changed, moved,
+                a.shifts().size(), !a.shifts().equals(b.shifts()), anyShifts);
     }
 
     private static Map<String, Pos> index(Template t) {
