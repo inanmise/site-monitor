@@ -81,7 +81,7 @@ describe('kısayol bağlamları', () => {
       const grp = document.querySelector('[data-group="te-editor"]')
       expect(grp).not.toBeNull()
       expect([...grp.querySelectorAll('[data-slot="shortcut-row"]')].map((r) => r.getAttribute('data-shortcut')))
-        .toEqual(['te-save', 'te-section-next', 'te-section-prev'])
+        .toEqual(['te-save', 'te-section-next', 'te-section-prev', 'te-next-empty'])
       expect(screen.getByRole('heading', { name: /rapor düzenleyicisi|report editor/i })).toBeInTheDocument()
     } finally {
       off()

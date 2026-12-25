@@ -4995,3 +4995,137 @@ test.describe('Kanal teknik hata raporları — performans (4× CPU)', () => {
     expect(max(listTasks), 'liste araması: en uzun görev (ms)').toBeLessThan(3000)
   })
 })
+
+// Hızlı ilerleme (2026-12-25, A paketi): kanal listesinde dönem raporunun doluluğu, "bu ayın tüm raporlarını aç" penceresi,
+// düzenleyicide doluluk çubuğu, "sıradaki boş alan" (düğme + Alt+N) ve alan arama. Rapor açma ucu (POST /reports) ana sahte
+// sunucuda yok: `mock()`tan SONRA kaydedilir (Playwright son kaydedilen yolu önce dener), diğer istekler `fallback()` ile düşer.
+for (const vp of VIEWPORTS) {
+  test.describe(`hızlı ilerleme (A) — ${vp.name} ${vp.width}`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.touch, isMobile: vp.touch })
+
+    const touchHeight = async (loc) => (await loc.boundingBox())?.height ?? 0
+
+    test('kanal listesinde doluluk; bu ayın tüm raporlarını aç penceresi sığar ve raporları açar', async ({ page }) => {
+      test.setTimeout(120_000)
+      await page.addInitScript(() => { try { localStorage.setItem('site-monitor-lang', 'tr') } catch { /* yoksay */ } })
+      await mock(page)
+      const creates = []
+      await page.route('**/api/tech-error-reports/reports', async (route) => {
+        const req = route.request()
+        if (req.method() !== 'POST') return route.fallback()
+        const b = JSON.parse(req.postData() || '{}')
+        creates.push(b)
+        // Sunucu gibi: eşzamanlı açılmış rapor 409 REPORT_EXISTS + report_id; diğeri yeni raporun kimliği
+        if (b.channel_id === 30) {
+          return route.fulfill({ status: 409, contentType: 'application/json',
+            body: JSON.stringify({ success: false, code: 'REPORT_EXISTS', error: 'Bu dönemin raporu zaten var.', report_id: 300 }) })
+        }
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: { id: 500 + b.channel_id } }) })
+      })
+      const withReport = channel(10, LONG_CHANNEL)
+      overviewOverride = [
+        { ...withReport, sort_order: 1, period_report: { ...withReport.period_report, readiness: { filled: 7, total: 12 } } },
+        { ...channel(20, 'POS'), sort_order: 2 },
+        { ...channel(30, LONG_CHANNEL_2), sort_order: 3 },
+        { ...channel(40, 'Kiosk'), sort_order: 4, active: false },
+      ]
+      await page.goto('/?tab=channelreports')
+      const meter = page.locator('[data-slot="te-channel-readiness"]')
+      await expect(meter).toHaveCount(1, { timeout: 20_000 })
+      await expect(meter).toHaveAttribute('data-percent', '58')
+      await expect(meter.locator('[data-slot="te-channel-readiness-text"]')).toHaveText('Doluluk %58 · 7 / 12')
+      // Rapor açılmamış kanallarda doluluk yok (bilinmiyor ≠ %0)
+      const rows = page.locator('[data-slot="te-channel-card"], [data-slot="te-channel-row"]')
+      await expect(rows).toHaveCount(4)
+      const pos = rows.filter({ has: page.locator('[data-slot="te-channel-name"]', { hasText: /^POS$/ }) })
+      await expect(pos).toHaveCount(1)
+      await expect(pos.locator('[data-slot="te-channel-readiness"]')).toHaveCount(0)
+
+      const open = page.locator('[data-slot="te-bulkopen-open"]')
+      await expect(open).toHaveAttribute('data-count', '2')
+      await expect(open).toHaveText('Tüm Eylül 2026 raporlarını aç (2)')
+      expect(await page.evaluate(overflowX), 'yatay taşma (liste)').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="te-channels"]'), 'kırpılan metin (liste)').toEqual([])
+      if (vp.touch) {
+        expect(await page.evaluate(smallTargets, '[data-slot="te-channels"]'), 'küçük hedef (liste)').toEqual([])
+        expect(await touchHeight(open), 'toplu açma düğmesi (dokunmatik)').toBeGreaterThanOrEqual(39.5)
+      }
+
+      await open.click()
+      const dlg = page.locator('[data-slot="te-bulkopen"]')
+      await expect(dlg).toHaveAttribute('data-phase', 'preview')
+      await expect(page.locator('[data-slot="te-bulkopen-create-item"]')).toHaveCount(2)
+      await expect(page.locator('[data-slot="te-bulkopen-skip-count"][data-reason="exists"]')).toContainText('1')
+      await expect(page.locator('[data-slot="te-bulkopen-skip-count"][data-reason="inactive"]')).toContainText('1')
+      await expect(page.locator('[data-slot="te-bulkopen-carry"]')).toBeVisible()
+      expect(await page.evaluate(overflowX), 'yatay taşma (pencere)').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[role="dialog"]'), 'kırpılan metin (önizleme)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[role="dialog"]'), 'küçük hedef (önizleme)').toEqual([])
+      const box = await page.locator('[role="dialog"]').boundingBox()
+      expect(box.x, 'pencere solda taşmaz').toBeGreaterThanOrEqual(-0.5)
+      expect(box.x + box.width, 'pencere sağda taşmaz').toBeLessThanOrEqual(vp.width + 0.5)
+
+      await page.locator('[data-slot="te-bulkopen-start"]').click()
+      await expect(dlg).toHaveAttribute('data-phase', 'done', { timeout: 20_000 })
+      await expect(page.locator('[data-slot="te-bulkopen-row"][data-channel="20"]')).toHaveAttribute('data-state', 'done')
+      await expect(page.locator('[data-slot="te-bulkopen-row"][data-channel="30"]')).toHaveAttribute('data-state', 'exists')
+      await expect(page.locator('[data-slot="te-bulkopen-summary"]')).toContainText('1 açıldı · 1 zaten vardı · 0 açılamadı')
+      expect(creates.map((c) => c.channel_id).sort()).toEqual([20, 30])
+      expect(creates.every((c) => c.year === 2026 && c.month === 9)).toBe(true)
+      expect(await page.evaluate(overflowX), 'yatay taşma (sonuç)').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[role="dialog"]'), 'kırpılan metin (sonuç)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[role="dialog"]'), 'küçük hedef (sonuç)').toEqual([])
+      await page.locator('[data-slot="te-bulkopen-close"]').click()
+      await expect(dlg).toHaveCount(0)
+    })
+
+    test('düzenleyicide doluluk çubuğu, sıradaki boş alan (düğme + Alt+N) ve alan arama', async ({ page }) => {
+      test.setTimeout(120_000)
+      await page.addInitScript(() => { try { localStorage.setItem('site-monitor-lang', 'tr') } catch { /* yoksay */ } })
+      await mock(page)
+      await page.goto('/?tab=channelreports&te_view=report&te_ch=10&te_rep=100')
+      const prog = page.locator('[data-slot="te-progress"]')
+      await expect(prog).toBeVisible({ timeout: 20_000 })
+      await expect(prog).toHaveAttribute('data-state', 'partial')
+      await expect(prog.locator('[data-slot="te-progress-text"]')).toContainText('Doluluk:')
+      await expect(prog.locator('[data-slot="te-progress-pct"]')).toBeVisible()
+
+      const next = page.locator('[data-slot="te-next-empty"]')
+      const search = page.locator('[data-slot="te-field-search"]')
+      await expect(next).toBeVisible()
+      expect(Number(await next.getAttribute('data-count')), 'boş alan sayısı').toBeGreaterThan(0)
+      expect(await page.evaluate(overflowX), 'yatay taşma (düzenleyici)').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="te-progress"]'), 'kırpılan metin (doluluk)').toEqual([])
+      if (vp.touch) {
+        expect(await touchHeight(next), 'sıradaki boş alan (dokunmatik)').toBeGreaterThanOrEqual(39.5)
+        expect(await touchHeight(search), 'alan arama (dokunmatik)').toBeGreaterThanOrEqual(39.5)
+      }
+
+      // Düğme: odak sıradaki boş alana (bir değer alanı) gider
+      const focusedField = () => page.evaluate(() => document.activeElement?.closest('[data-field]')?.getAttribute('data-field') ?? null)
+      await next.click()
+      await expect.poll(focusedField, { timeout: 10_000 }).toMatch(/^values\./)
+      const first = await focusedField()
+      // Alt+N (yazı alanı dışında): bir sonraki boş alana geçer
+      await page.evaluate(() => document.activeElement?.blur())
+      await page.keyboard.press('Alt+KeyN')
+      await expect.poll(focusedField, { timeout: 10_000 }).not.toBe(first)
+      expect(await focusedField(), 'Alt+N bir değer alanına gider').toMatch(/^values\./)
+
+      // Alan arama: Türkçe katlanmış aranır, seçilen alan açılır ve odaklanır
+      await search.click()
+      const input = page.locator('[data-slot="te-field-search-input"]')
+      await expect(input).toBeVisible()
+      await input.fill('sla oran')
+      const option = page.locator('[data-slot="te-field-search-option"]').filter({ hasText: 'Kritik fonksiyonların SLA oranı' })
+      await expect(option).toHaveCount(1)
+      expect(await page.evaluate(overflowX), 'yatay taşma (arama)').toBeLessThanOrEqual(1)
+      const pop = await page.locator('[data-slot="popover-content"]').boundingBox()
+      if (pop) expect(pop.x + pop.width, 'arama kutusu sağda taşmaz').toBeLessThanOrEqual(vp.width + 0.5)
+      if (vp.touch) expect(await touchHeight(option), 'arama seçeneği (dokunmatik)').toBeGreaterThanOrEqual(39.5)
+      await option.click()
+      await expect(page.locator('[data-slot="te-report"] [data-section="summary"]')
+        .getByLabel('Kritik fonksiyonların SLA oranı', { exact: true })).toBeFocused({ timeout: 10_000 })
+    })
+  })
+}

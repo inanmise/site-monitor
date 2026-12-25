@@ -48,6 +48,9 @@ import {
   approvalLockFingerprint, approvalLockState, isBlankReport, readinessCounts, readinessKey, readinessTarget, reportReadiness,
 } from './readinessModel.js'
 import TemplateLossList, { hasLossLists } from './TemplateLossList.jsx'
+// Hızlı ilerleme (2026-12-25, A paketi): doluluk çubuğu, sıradaki boş alana git (Alt+N), alan arama
+import { FieldSearch, NextEmptyButton, ReportProgress, useNextEmpty } from './progress/ReportProgressParts.jsx'
+import { emptyNavItems, isNextEmptyShortcut, progressView, reportProgress, searchEntries } from './progress/progressModel.js'
 // Kanal notları kartı (2026-11-20): hafif kabuk — görüntüleyici (react-markdown) kart İLK açıldığında tembel yüklenir
 import ChannelNotesCard from './notes/ChannelNotesCard.jsx'
 // Aylık tekrarı azaltma (2026-11-20, C paketi): geçen aydan getir, sıralı doldurma, geçen ayın görseli, toplu bırakma
@@ -1650,6 +1653,11 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
     recipientsReady?.approvalRequired, recipientsReady?.approverCount, recipientsReady?.teamEmailCount, recipientsReady?.teamEmailSet])
   const readinessRef = useRef(readiness)
   readinessRef.current = readiness
+  // Doluluk (A paketi): dolu / toplam — görsel listesi okunamadıysa bilinmez (yüzde yok, asla yeşil değil)
+  const progress = useMemo(() => (data && draft ? reportProgress({ template: tpl, values: draft, calc, images }) : null),
+    [data, draft, tpl, calc, images])
+  const pView = progressView(progress, readiness)
+  const navCount = useMemo(() => emptyNavItems(readiness).length, [readiness])
   const readyKey = readinessKey(readiness?.bySection, readiness?.checkBySection)
   const readyCounts = useMemo(() => readinessCounts(readyKey), [readyKey])
   // Başlık bandının numarası (2026-12-25): kartların ekrandaki sırası — gömülü bölüm ve hiçbir şey çizmeyen trend listede
@@ -2100,6 +2108,22 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
     if (item.kind === 'topic') setShowRequired(true)
     setGoTarget({ selector: target.selector, tries: 0, fromSheet: readyOpen })
   })
+  // Sıradaki boş alan (A paketi): hazırlık modelinin boş maddelerinde sırayla gezer, sonda başa döner — "Git" ile aynı yol
+  const goNextEmpty = useNextEmpty({ readinessRef, onGo: goToReady })
+  // Alan arama (A paketi): bölüm / alan / görsel yuvası / konu — yalnız ekranda kartı olan bölümler; seçilen hedefe "Git" yolu
+  const getSearchEntries = useLatestCallback(() => {
+    const shown = new Set(sectionIds)
+    return searchEntries(tpl, draft, {
+      resolve,
+      topicTitle: (s, i, n) => resolve(issueDisplayTitle(i, s.item_title)) || t('te.iss.topicN', n + 1),
+    }).filter((e) => shown.has(e.target.sectionId))
+  })
+  const goToSearchTarget = useLatestCallback((target) => {
+    if (!target) return
+    if (target.sectionId) openMany([target.sectionId])
+    if (target.topic) openTopicsMany([topicOpenId(target.topic[0], target.topic[1])])
+    setGoTarget({ selector: target.selector, tries: 0, fromSheet: false })
+  })
   useEffect(() => {
     if (!goTarget) return undefined
     const el = globalThis.document?.querySelector(goTarget.selector)
@@ -2115,7 +2139,8 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
       } catch { /* jsdom */ }
       // Odak: kendisi odaklanabilir kap (görsel yuvası) → içindeki ilk etkin giriş → programla odaklanabilir kap (uyarı satırı)
       // (seçici listesi belge sırasındaki İLK eşleşmeyi döndürür — etiketin kopyala düğmesi girişten önce gelir: önce girişler)
-      const focusable = (el.matches?.('[tabindex]:not([tabindex="-1"])') ? el
+      // (hedefin KENDİSİ giriş / düğme olabilir — alan aramasının konu girişi, bölüm başlığı düğmesi)
+      const focusable = (el.matches?.('[tabindex]:not([tabindex="-1"]), input:not([type="hidden"]):not(:disabled), textarea:not(:disabled), button:not(:disabled), [role="radio"]:not(:disabled)') ? el
         : el.querySelector('input:not([type="hidden"]):not(:disabled), textarea:not(:disabled):not(.hidden), [role="radio"]:not(:disabled)'))
         || (el.hasAttribute?.('tabindex') ? el : null)
         || [...el.querySelectorAll('button:not(:disabled)')].find((b) => !b.closest('[data-slot="te-copy"]'))
@@ -2174,6 +2199,7 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
     lockedNotice: () => toast.info(t('te.lock.blockedAction')),
     blocked: () => hasAny(pendingRef.current) || hasAny(clientErrorsRef.current),
     reveal: () => { revealErrors(); toast.error(t('te.fixFieldErrors')) },
+    nextEmpty: readOnly ? null : goNextEmpty,
   }
   const rootRef = useRef(null)
   useEffect(() => registerShortcutContext(TE_EDITOR_CONTEXT), [])
@@ -2199,6 +2225,13 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
           else if (k2.blocked()) k2.reveal()        // yalnız yarım / geçersiz yazım: kaydedilecek bir şey yok ama söylenir
           if (inEditor && ae.isConnected && typeof ae.focus === 'function') ae.focus({ preventScroll: true })
         }, 0)
+        return
+      }
+      // Alt+N: sıradaki boş alana git (A paketi) — yazı alanı DIŞINDA
+      if (isNextEmptyShortcut(e)) {
+        if (hasOpenOverlay(document) || isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return
+        e.preventDefault()
+        k.nextEmpty?.()
         return
       }
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (key === 'ArrowDown' || key === 'ArrowUp')) {
@@ -2289,6 +2322,8 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
           <div className="flex flex-wrap items-center gap-2">
             {/* Hazırlık çipi (B1): "Görsel 12/15 · 2 boş alan · 1 uyarı" — tıklanınca panel */}
             {readiness && <ReadinessChip ref={readyChipRef} readiness={readiness} onOpen={() => setReadyOpen(true)} />}
+            {readiness && !readOnly && <NextEmptyButton count={navCount} onNext={goNextEmpty} />}
+            {sectionIds.length > 0 && <FieldSearch getEntries={getSearchEntries} onPick={goToSearchTarget} />}
             {sectionIds.length > 0 && (
               <ExpandAllButton allOpen={allSectionsOpen(openState.state, sectionIds)} onToggle={openState.setAll} />
             )}
@@ -2312,6 +2347,7 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
             </Button>
           </div>
         </div>
+        {data && draft && <ReportProgress state={pView.state} percent={pView.percent} filled={pView.filled} total={pView.total} />}
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <StatusBadge status={report.status} sendState={report.last_send_status} />
           {/* Yalnız paylaşımla görülen raporda rozet tıklanmaz: üye penceresi sahip takımın kişilerini gösterirdi */}

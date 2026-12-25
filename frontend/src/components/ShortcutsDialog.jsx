@@ -102,6 +102,7 @@ export default function ShortcutsDialog({ open, onClose, tabs = [] }) {
           { id: 'te-save', label: t('shortcuts.teSave'), chords: [[MOD, 'S']] },
           { id: 'te-section-next', label: t('shortcuts.teSectionNext'), chords: [[ALT, '↓']] },
           { id: 'te-section-prev', label: t('shortcuts.teSectionPrev'), chords: [[ALT, '↑']] },
+          { id: 'te-next-empty', label: t('shortcuts.teNextEmpty'), chords: [[ALT, 'N']] },
         ],
       },
       // Haftalık rapor düzenleyicisi (2026-11-26, P11): yalnız rapor düzenlenebilirken
