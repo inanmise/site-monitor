@@ -68,11 +68,13 @@ public class TechErrorIncidentController {
                                                           @RequestParam(required = false) Integer page,
                                                           @RequestParam(required = false) Integer size,
                                                           @RequestParam(required = false) Boolean overlap,
+                                                          @RequestParam(required = false) String channel,
                                                           HttpSession session) {
         requireWrite(session);
         requireIncidents(session);
         TechErrorReport r = writableReport(id, session);
-        return ok(importer.candidates(r, q, page, size, Boolean.TRUE.equals(overlap), reports.incidentReader(session)));
+        return ok(importer.candidates(r, q, page, size, Boolean.TRUE.equals(overlap), channel,
+                reports.incidentReader(session)));
     }
 
     @PostMapping("/reports/{id}/incident-imports/preview")

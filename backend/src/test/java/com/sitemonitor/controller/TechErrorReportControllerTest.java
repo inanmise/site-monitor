@@ -189,6 +189,31 @@ class TechErrorReportControllerTest {
     }
 
     @Test
+    @DisplayName("UX A (2026-12-25): dönem raporunun doluluk ölçüsü period_report.readiness olarak eklenir; ölçüsüz kanalda alan yok; kapsam değişmez")
+    void overviewCarriesPeriodReadiness() throws Exception {
+        report(100, 10, A, null);
+        report(200, 20, B, null);
+        when(service.periodRows(any(), any())).thenAnswer(inv -> {
+            java.util.Collection<?> ids = inv.getArgument(0);
+            Map<Long, com.sitemonitor.repository.TechErrorReportRepository.Row> m = new java.util.HashMap<>();
+            if (ids.contains(10L)) m.put(10L, TechErrorReportController.rowOf(reports.get(0)));
+            if (ids.contains(20L)) m.put(20L, TechErrorReportController.rowOf(reports.get(1)));
+            return m;
+        });
+        when(service.periodReadiness(any(), any())).thenReturn(
+                Map.of(10L, new com.sitemonitor.service.techerror.TechErrorReadiness.Progress(3, 8)));
+        mvc.perform(get("/api/tech-error-reports/overview").session(user("USER", A, List.of())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.channels.length()").value(1))
+                .andExpect(jsonPath("$.data.channels[0].period_report.readiness.filled").value(3))
+                .andExpect(jsonPath("$.data.channels[0].period_report.readiness.total").value(8));
+        mvc.perform(get("/api/tech-error-reports/overview").session(audit()))
+                .andExpect(jsonPath("$.data.channels[?(@.id == 20)].period_report.id").value(200))
+                .andExpect(jsonPath("$.data.channels[?(@.id == 20)].period_report.readiness").doesNotExist());
+        verify(service, org.mockito.Mockito.atLeastOnce()).periodReadiness(any(), eq(YearMonth.of(2026, 9)));
+    }
+
+    @Test
     @DisplayName("2026-11-17 perf: kanal satırı şablonu her çağrıda ayrıştırmaz (kanal + sürüm + metin önbelleği); değerler eski yolla birebir")
     void overviewParsesTemplateOncePerChannelVersion() throws Exception {
         TechErrorTemplate.Template en = TechErrorTemplate.defaults("en");

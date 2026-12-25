@@ -62,9 +62,22 @@ public final class TechErrorApprovalMail {
         return TechErrorReportMail.buildFull(in, prepared, appUrl, fileName, intro);
     }
 
+    /** PO'nun bir bölüme düştüğü not (2026-12-25, UX paket B): bölüm başlığı, (varsa) alan etiketi, metin — çözülmüş. */
+    public record ReviewLine(String section, String field, String note) { }
+
     /** Karar postası (isteyene). {@code sendState}: SENT | QUEUED | SKIPPED | FAILED | <hata kodu>; red için null. */
     public static MailDoc.Mail decision(String title, boolean en, boolean approved, String note, String deciderName,
                                         String sendState, List<String> sentTo, String appUrl, Long reportId, Long channelId) {
+        return decision(title, en, approved, note, deciderName, sendState, sentTo, appUrl, reportId, channelId, List.of());
+    }
+
+    /**
+     * {@link #decision(String, boolean, boolean, String, String, String, List, String, Long, Long)} + PO'nun bölüm notları
+     * ("Değişiklik iste"): reddin altında "İstenen değişiklikler" kartı, bölüm bölüm. Not yoksa çıktı bugünküyle aynı.
+     */
+    public static MailDoc.Mail decision(String title, boolean en, boolean approved, String note, String deciderName,
+                                        String sendState, List<String> sentTo, String appUrl, Long reportId, Long channelId,
+                                        List<ReviewLine> reviewLines) {
         MailDoc d = MailDoc.create(decisionSubject(title, en, approved)).wide()
                 .preheader(en ? (approved ? "Approved by " : "Rejected by ") + nz(deciderName) : nz(deciderName) + (approved ? " onayladı" : " reddetti"))
                 .kicker(en ? "Technical error report · approval" : "Teknik hata raporu · onay");
@@ -86,6 +99,26 @@ public final class TechErrorApprovalMail {
                     : "Rapor taslağa döndü. Nota göre düzeltip yeniden onaya gönderin.");
         }
         if (note != null && !note.isBlank()) d.card(en ? "Note" : "Not", null, MailKit.escBr(note), note);
+        if (!approved && reviewLines != null && !reviewLines.isEmpty()) {
+            StringBuilder html = new StringBuilder();
+            StringBuilder text = new StringBuilder();
+            String last = null;
+            for (ReviewLine l : reviewLines) {
+                String sec = nz(l.section());
+                if (!sec.equals(last)) {
+                    if (last != null) { html.append("<br>"); text.append('\n'); }
+                    html.append("<strong>").append(MailKit.esc(sec)).append("</strong><br>");
+                    text.append(sec).append('\n');
+                    last = sec;
+                }
+                String head = l.field() == null || l.field().isBlank() ? "" : l.field().trim() + ": ";
+                html.append("• ").append(MailKit.esc(head)).append(MailKit.escBr(nz(l.note()))).append("<br>");
+                text.append("• ").append(head).append(nz(l.note())).append('\n');
+            }
+            d.card(en ? "Requested changes" : "İstenen değişiklikler",
+                    en ? "Notes the PO added to the sections of the report." : "PO'nun raporun bölümlerine düştüğü notlar.",
+                    html.toString(), text.toString().trim());
+        }
         String url = reportUrl(appUrl, channelId, reportId);
         if (url != null) d.button(url, en ? "Open the report →" : "Raporu aç →");
         String why = en ? "You received this e-mail because you submitted the report for approval in Site Monitor."

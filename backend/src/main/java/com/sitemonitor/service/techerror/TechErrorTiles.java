@@ -40,11 +40,29 @@ public final class TechErrorTiles {
      * mu; {@code zero} sıfır adet işareti (2026-10-18).
      */
     public record Tile(String id, String label, String value, String delta, String dir, String tone, String target, Boolean met,
-                       boolean zero) {
+                       boolean zero, String deltaTone) {
         /** Sıfır işaretsiz (2026-10-18 öncesi imza). */
         public Tile(String id, String label, String value, String delta, String dir, String tone, String target, Boolean met) {
-            this(id, label, value, delta, dir, tone, target, met, false);
+            this(id, label, value, delta, dir, tone, target, met, false, null);
         }
+
+        /** Fark tonu olmadan (2026-12-25 öncesi imza). */
+        public Tile(String id, String label, String value, String delta, String dir, String tone, String target, Boolean met,
+                    boolean zero) {
+            this(id, label, value, delta, dir, tone, target, met, zero, null);
+        }
+    }
+
+    /**
+     * Fark rozetinin tonu (2026-12-25, kutucuk yeniden tasarımı): fark yoksa null; "daha iyi" yönü yok ya da değişim yok →
+     * {@code neutral}; değişim "daha iyi" yönündeyse {@code good}, tersiyse {@code bad}. Kutucuğun kendi tonundan bağımsızdır —
+     * hedefli bir alan hedefi tutturmuş (yeşil) ama geçen aya göre kötüleşmiş (kırmızı fark) olabilir. İstemci aynası
+     * {@code techErrorModel.summaryTiles} {@code deltaTone}.
+     */
+    public static String deltaTone(String dir, String better) {
+        if (dir == null) return null;
+        if ("none".equals(better) || "flat".equals(dir)) return "neutral";
+        return "up".equals(dir) == "higher".equals(better) ? "good" : "bad";
     }
 
     public static List<Tile> build(Template t, Section s, Values v, Map<String, Object> previous, String channel, int year, int month) {
@@ -92,7 +110,8 @@ public final class TechErrorTiles {
                 else tone = "up".equals(d.dir()) == "higher".equals(better) ? "good" : "bad";
             }
             out.add(new Tile(id, label == null ? "" : label, value, d == null ? null : d.text(), d == null ? null : d.dir(), tone,
-                    target == null ? null : TechErrorFormat.percent(target, en), met, TechErrorFormat.zeroOk(t, f, cur)));
+                    target == null ? null : TechErrorFormat.percent(target, en), met, TechErrorFormat.zeroOk(t, f, cur),
+                    deltaTone(d == null ? null : d.dir(), better)));
         }
         return out;
     }
