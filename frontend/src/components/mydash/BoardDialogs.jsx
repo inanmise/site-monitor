@@ -10,6 +10,7 @@ import { Textarea } from '@/components/shadcn/textarea'
 import { NativeSelect, NativeSelectOption } from '@/components/shadcn/native-select'
 import { copyText } from '../../utils/copyText.js'
 import { IMPORT_MAX_BYTES, MAX_DASHBOARDS, NAME_MAX, nameProblem, normalizeName, parseImport, shareUrl, shareValue } from './dashboardsModel.js'
+import { personalContentOf } from './personalModel.js'
 
 const nameLength = (s) => [...String(s ?? '').trim()].length
 
@@ -101,6 +102,10 @@ export function ImportDialog({ linkResult = null, knownType, teamCheck, onSubmit
     if (res !== false) onClose()
   }
   const widgetCount = result?.ok ? (result.board.body.widgets || []).length : 0
+  // Eklemeden önce panonun taşıdığı kişisel içerik görünür (inceleme 2026-12-25): hızlı bağlantıların etiketi + hedefi (dış
+  // adresin konağı / Site Monitor sayfası) ve "not içeriyor" — paylaşılan bağlantı başka birinden gelir
+  const personal = useMemo(() => (result?.ok ? personalContentOf(result.board.body) : { hasNote: false, links: [] }), [result])
+  const tabName = (tab, known) => (known ? t(`meta.tab.${tab}.title`) : tab)
   return (
     <ModalShell open onClose={onClose} title={t(fromLink ? 'mydash.import.linkTitle' : 'mydash.import.title')} icon={Upload} size="md" scrollBody
       footer={(
@@ -173,6 +178,28 @@ export function ImportDialog({ linkResult = null, knownType, teamCheck, onSubmit
                 {t(hidden.state === 'failed' ? 'mydash.import.teamsUnchecked' : 'mydash.import.teamsChecking')}
               </p>
             )}
+            {personal.links.length > 0 && (
+              <div className="flex min-w-0 flex-col gap-1" data-slot="mydash-import-links">
+                <p className="m-0 text-sm font-medium">
+                  <Link2 className="mr-1 inline size-4 align-text-bottom" aria-hidden="true" />{t('mydash.import.links', personal.links.length)}
+                </p>
+                <ul className="m-0 flex min-w-0 list-none flex-col gap-1 p-0">
+                  {personal.links.map((l, i) => (
+                    <li key={i} className="min-w-0 text-sm [overflow-wrap:anywhere]" data-slot="mydash-import-link" data-kind={l.kind}>
+                      <span className="font-medium">{l.label}</span>
+                      <span className="text-muted-foreground">
+                        {' — '}{l.kind === 'url' ? l.host : t('mydash.import.linkTab', tabName(l.tab, l.known))}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {personal.hasNote && (
+              <p className="m-0 text-sm text-amber-800 dark:text-amber-300 [overflow-wrap:anywhere]" data-slot="mydash-import-note">
+                {t('mydash.import.hasNote')}
+              </p>
+            )}
             <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{t('mydash.import.asNew')}</p>
           </div>
         )}
@@ -240,8 +267,12 @@ export function ShareDialog({ exported, onExport, onClose }) {
  * onun yerini alır (sürüm denetimli — arada başkası değiştirdiyse 409: kim / ne zaman söylenir, liste yenilenir).
  * `onPublish({teamId, name, version})` → istek yanıtı; pencere sonucu kendi gösterir.
  */
-export function PublishDialog({ boardName, manageable = [], onPublish, onClose, onDone, onStale }) {
+export function PublishDialog({ boardName, body = null, manageable = [], onPublish, onClose, onDone, onStale }) {
   const t = useT()
+  // Yayımlama gövdenin TAMAMINI kopyalar (inceleme 2026-12-25): not metni, hızlı bağlantılar, kutu adları ve kapsam takımları
+  // takımın her üyesine görünür — pano not / bağlantı taşıyorsa ayrıca uyarılır
+  const personal = useMemo(() => personalContentOf(body), [body])
+  const hasPersonal = personal.hasNote || personal.links.length > 0
   const teamSelId = useId()
   const teams = useMemo(() => manageable.filter((m) => m && Number.isInteger(Number(m.team_id))), [manageable])
   const [teamId, setTeamId] = useState(() => (teams[0] ? String(teams[0].team_id) : ''))
@@ -307,6 +338,14 @@ export function PublishDialog({ boardName, manageable = [], onPublish, onClose, 
           )}
         </Field>
         <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]">{t('mydash.team.publishNote')}</p>
+        <p className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="mydash-publish-copies">
+          {t('mydash.team.publishCopies')}
+        </p>
+        {hasPersonal && (
+          <div data-slot="mydash-publish-personal">
+            <AlertBanner tone="warning" className="mb-0">{t('mydash.team.publishPersonal')}</AlertBanner>
+          </div>
+        )}
         {error && (
           <div data-slot="mydash-publish-error" data-conflict={error.conflict ? 'true' : undefined}>
             <AlertBanner tone={error.tone} className="mb-0">{error.text}</AlertBanner>

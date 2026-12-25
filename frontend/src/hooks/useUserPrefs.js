@@ -88,7 +88,7 @@ export function tapStorage(storage, onWrite) {
 /**
  * Eşitleme motoru — React'ten bağımsız (birim testte sahte zamanlayıcıyla sınanır). `save(patch, opts)` PUT'u yapar,
  * `onSaved(doc)` sunucunun döndürdüğü belgeyi (henüz gönderilmemiş açık seçimler üstüne yazılmış hâliyle) bildirir.
- * `onRejected(keys)` kalıcı (4xx) retle düşen üst düzey anahtarları bildirir (yeniden gönderilmezler).
+ * `onRejected(keys, res)` kalıcı (4xx) retle düşen üst düzey anahtarları ve sunucu yanıtını bildirir (yeniden gönderilmezler).
  */
 export function createPrefsEngine({ storage, debounceMs = 1000, save, onSaved = () => {}, onRejected = () => {} }) {
   let ready = false
@@ -165,7 +165,7 @@ export function createPrefsEngine({ storage, debounceMs = 1000, save, onSaved = 
       }
       const status = Number(res?.status)
       const permanent = !threw && status >= 400 && status < 500
-      if (permanent) { try { onRejected(Object.keys(sentTop)) } catch { /* bildirim hatası kaydı etkilemez */ } return }
+      if (permanent) { try { onRejected(Object.keys(sentTop), res) } catch { /* bildirim hatası kaydı etkilemez */ } return }
       // Geçici hata: gönderilemeyen girdiler (daha yenisi yoksa) kuyruğa döner; bir SONRAKİ değişiklikle gider.
       for (const [k, v] of sentLocal) if (!dirty.has(k)) dirty.set(k, v)
       for (const [k, v] of Object.entries(sentTop)) if (!(k in pendingTop)) pendingTop[k] = v
@@ -259,7 +259,8 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
   const [state, setState] = useState(IDLE)
   // Panom belgesinin kaydı kalıcı retle düştüğünde artan sayaç (P-C inceleme 2026-12-24): Panom "eski sunucu alanları
   // düşürdü" denetimini bırakır — reddedilen kayıt sonraki okumada sunucunun eski belgesini getirir, bu "düşürme" değildir.
-  const [dashboardRejected, setDashboardRejected] = useState(0)
+  // `code` / `status` = son reddin sunucu yanıtı (Panom bildirimi: PREFERENCES_TOO_LARGE ↔ eski sunucu biçimi reddi).
+  const [dashboardReject, setDashboardReject] = useState({ n: 0, code: null, status: null })
   const prefsRef = useRef({})
   const engineRef = useRef(null)
   const canMigrateRef = useRef(canMigrate)
@@ -284,7 +285,12 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
         // Diğer sekmelere "belge değişti" (storage olayı) — aynalanan anahtar değil, sunucuya gitmez
         try { safeStorage()?.setItem(PREFS_REV_KEY, String(Date.now())) } catch { /* kapalı depo: odak yenilemesi yeter */ }
       },
-      onRejected: (keys) => { if (alive && keys.includes('dashboard')) setDashboardRejected((n) => n + 1) },
+      onRejected: (keys, res) => {
+        if (!alive || !keys.includes('dashboard')) return
+        const code = typeof res?.code === 'string' ? res.code : null
+        const status = Number.isFinite(Number(res?.status)) ? Number(res.status) : null
+        setDashboardReject((r) => ({ n: r.n + 1, code, status }))
+      },
     })
     engineRef.current = engine
 
@@ -414,7 +420,10 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
     dashboard: state.prefs.dashboard && typeof state.prefs.dashboard === 'object' ? state.prefs.dashboard : null,
     setDashboard: (v) => setTop('dashboard', v || null),
     /** Panom kaydı kalıcı retle düştükçe artar (P-C) — 0 = hiç reddedilmedi. */
-    dashboardRejected,
+    dashboardRejected: dashboardReject.n,
+    /** Son Panom reddinin sunucu kodu / HTTP durumu (null = bilinmiyor). */
+    dashboardRejectCode: dashboardReject.code,
+    dashboardRejectStatus: dashboardReject.status,
     viewsFor: (listKey) => viewsOf(state.prefs.savedViews, listKey),
     /** → { full, replaced } ya da null. */
     saveView: (listKey, name, params) => {
@@ -468,7 +477,7 @@ export function useUserPrefsController(user, { debounceMs = 1000, canMigrate = n
       return Promise.race([engine.flushNow({ keepalive: true }), new Promise((r) => { timer = setTimeout(r, FLUSH_TIMEOUT_MS) })])
         .finally(() => clearTimeout(timer))
     },
-  }), [ready, user, state.status, state.prefs, state.hydratedKeys, favorites, favSet, setTop, dashboardRejected])
+  }), [ready, user, state.status, state.prefs, state.hydratedKeys, favorites, favSet, setTop, dashboardReject])
 }
 
 const NOOP = Object.freeze({
@@ -476,7 +485,7 @@ const NOOP = Object.freeze({
   isFavorite: () => false, toggleFavorite: () => null, renameFavorite: () => false, landingTab: null, setLandingTab: () => false,
   landingTabPhone: null, setLandingTabPhone: () => false,
   defaultViewFor: () => null, setDefaultView: () => null, adoptLegacyViews: () => false, legacyViewsAllowed: true,
-  dashboard: null, setDashboard: () => false, dashboardRejected: 0,
+  dashboard: null, setDashboard: () => false, dashboardRejected: 0, dashboardRejectCode: null, dashboardRejectStatus: null,
   viewsFor: () => [], saveView: () => null, renameView: () => null, deleteView: () => null, flush: () => null,
 })
 

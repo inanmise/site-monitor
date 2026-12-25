@@ -7,6 +7,7 @@ import com.sitemonitor.util.Msg;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -48,6 +49,24 @@ public class TeamDashboardService {
 
     @Autowired(required = false)
     private PlatformTransactionManager txm;
+
+    /**
+     * Takım satırı kilidi için (inceleme 2026-12-25): yayın / kaldırma önce {@code teams} satırını kilitler — takım taşıma
+     * ({@code TeamAdminService.moveAll}) iki takımın satırını işlemin başında aynı yolla kilitler. Böylece taşıma "hedefte pano
+     * var mı?" sayımı ile UPDATE arasında eşzamanlı ilk yayın hedefe satır ekleyemez (birincil anahtar çakışması tüm taşımayı
+     * düşürürdü); yayın taşıma bitene dek bekler ve taşınan panoyu görür (sürüm uyuşmazlığı → CONFLICT). Yoksa (birim testi)
+     * kilit alınmaz.
+     */
+    @Autowired(required = false)
+    private JdbcTemplate jdbc;
+
+    /** Testler için: takım satırı kilidinin kullanacağı şablon. */
+    public void setJdbc(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+
+    private void lockTeamRow(Long teamId) {
+        if (jdbc == null || teamId == null) return;
+        jdbc.queryForList("SELECT id FROM teams WHERE id = ? FOR UPDATE", Long.class, teamId);
+    }
 
     public enum Kind { SAVED, UNCHANGED, CONFLICT, NOT_FOUND, DELETED }
 
@@ -108,6 +127,7 @@ public class TeamDashboardService {
                     "Pano çok büyük (en çok " + (MAX_LAYOUT_BYTES / 1024) + " KB)",
                     "The dashboard is too large (max " + (MAX_LAYOUT_BYTES / 1024) + " KB)"));
         }
+        lockTeamRow(teamId);
         TeamDashboard cur = repo.findById(teamId).orElse(null);
         if (expectedVersion != wireVersion(cur)) return new Outcome(Kind.CONFLICT, cur, false);
         if (cur != null && json.equals(cur.getLayoutJson()) && name.equals(cur.getName())) {
@@ -126,6 +146,7 @@ public class TeamDashboardService {
     /** Yayından kaldırır. {@code expectedVersion} null = sürüm sorulmaz; verilmiş ve uyuşmuyorsa {@link Kind#CONFLICT}. */
     @Transactional
     public Outcome unpublish(Long teamId, Long expectedVersion) {
+        lockTeamRow(teamId);
         TeamDashboard cur = repo.findById(teamId).orElse(null);
         if (cur == null) return new Outcome(Kind.NOT_FOUND, null, false);
         if (expectedVersion != null && expectedVersion != wireVersion(cur)) return new Outcome(Kind.CONFLICT, cur, false);

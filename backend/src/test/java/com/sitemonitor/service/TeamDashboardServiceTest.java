@@ -1,21 +1,32 @@
 package com.sitemonitor.service;
 
 import com.sitemonitor.config.GlobalExceptionHandler;
+import com.sitemonitor.model.Team;
 import com.sitemonitor.model.TeamDashboard;
 import com.sitemonitor.repository.TeamDashboardRepository;
+import com.sitemonitor.repository.TeamRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import javax.sql.DataSource;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -34,6 +45,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class TeamDashboardServiceTest {
 
     @Autowired TeamDashboardRepository repo;
+    @Autowired TeamRepository teamRepo;
+    @Autowired DataSource dataSource;
+    @Autowired PlatformTransactionManager txm;
     TeamDashboardService service;
 
     @BeforeEach
@@ -140,5 +154,51 @@ class TeamDashboardServiceTest {
         assertThat(TeamDashboardService.wireVersion(null)).isZero();
         row.setVersion(4L);
         assertThat(TeamDashboardService.wireVersion(row)).isEqualTo(5L);
+    }
+
+    @Test
+    @DisplayName("inceleme: yayın önce TAKIM SATIRINI kilitler — taşıma (takım satırları kilitli) bitene dek bekler, taşınan panoyu görür → CONFLICT, PK çakışması yok")
+    void publishWaitsForTeamRowLockHeldByMove() throws Exception {
+        Team t = new Team();
+        t.setName("Kilit ekibi " + System.nanoTime());
+        t.setActive(true);
+        Long teamId = teamRepo.saveAndFlush(t).getId();
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        service.setJdbc(jdbc);
+        TransactionTemplate tx = new TransactionTemplate(txm);
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            // "taşıma": hedef takım satırını kilitler, kaynağın panosunu hedefe geçirir (henüz onaylanmadı)
+            Future<?> mover = pool.submit(() -> tx.executeWithoutResult(st -> {
+                jdbc.queryForList("SELECT id FROM teams WHERE id = ? FOR UPDATE", Long.class, teamId);
+                jdbc.update("INSERT INTO team_dashboards (team_id, name, layout_json, published_by_name, published_at, version) "
+                        + "VALUES (?, ?, ?, ?, ?, 0)", teamId, "Taşınan pano",
+                        "{\"v\":1,\"widgets\":[{\"id\":\"w1\",\"type\":\"oncall\",\"size\":\"sm\"}]}", "Ayşe Yılmaz",
+                        "2026-12-25T08:00:00");
+                locked.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }));
+            assertThat(locked.await(5, TimeUnit.SECONDS)).isTrue();
+            Future<TeamDashboardService.Outcome> pub = pool.submit(() ->
+                    tx.execute(st -> service.publish(teamId, "Yeni pano", layout("storms"), 0L, "Mehmet Kaya")));
+            Thread.sleep(300);
+            assertThat(pub.isDone()).as("yayın takım satırı kilidinde beklemeli").isFalse();
+            release.countDown();
+            mover.get(10, TimeUnit.SECONDS);
+            TeamDashboardService.Outcome out = pub.get(10, TimeUnit.SECONDS);
+            assertThat(out.kind()).isEqualTo(TeamDashboardService.Kind.CONFLICT);
+            assertThat(repo.findById(teamId).orElseThrow().getName()).isEqualTo("Taşınan pano");
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+            repo.deleteAll();
+            teamRepo.deleteById(teamId);
+        }
     }
 }

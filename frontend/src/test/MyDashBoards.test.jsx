@@ -42,12 +42,18 @@ const BASE_PERMS = { 'alerts.read': { view: true }, 'monitoring.read': { view: t
 
 const setSpy = vi.fn()
 const setterRef = { current: null }
+const rejectRef = { current: null }
 function Shell({ initial = null, children }) {
   const [dashboard, setDashboard] = useState(initial)
+  const [reject, setReject] = useState({ n: 0, code: null, status: null })
   setterRef.current = setDashboard
-  const ctl = { ready: true, status: 'ready', prefs: {}, hydratedKeys: null, dashboard, setDashboard: setSpy }
+  rejectRef.current = setReject
+  const ctl = { ready: true, status: 'ready', prefs: {}, hydratedKeys: null, dashboard, setDashboard: setSpy,
+    dashboardRejected: reject.n, dashboardRejectCode: reject.code, dashboardRejectStatus: reject.status }
   return <UserPrefsContext.Provider value={ctl}>{children}</UserPrefsContext.Provider>
 }
+/** Kaydın sunucuda kalıcı retle düşmesi (useUserPrefs denetleyicisinin sinyali). */
+const rejectSave = (code, status = 400) => act(() => rejectRef.current((r) => ({ n: r.n + 1, code, status })))
 
 const ids = () => [...document.querySelectorAll('[data-slot="mydash-widget"]')].map((el) => el.getAttribute('data-type'))
 const lastDoc = () => setSpy.mock.calls.at(-1)[0]
@@ -201,6 +207,94 @@ describe('Panom — birden çok pano', () => {
     act(() => setterRef.current({ v: 1, widgets: [{ id: 'activity', type: 'activity', size: 'md' }] }))
     await waitFor(() => expect(document.querySelector('[data-slot="mydash-boards-lost"]')).toHaveTextContent(EN['mydash.boards.lost']))
     expect(setSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('varsayılan ilk pano + yeni pano: gönderilen belgede ilk panonun widgets dizisi var (eski pod 400 vermesin)', async () => {
+    render(<Shell initial={null}><MyDashPage /></Shell>)
+    await waitFor(() => expect(ids().length).toBeGreaterThan(0))
+    const shownDefault = ids()
+    await menuAction('board-new')
+    const dlg = await screen.findByRole('dialog', { name: EN['mydash.boards.newTitle'] })
+    fireEvent.change(within(dlg).getByRole('textbox', { name: new RegExp('^' + EN['mydash.boards.nameLabel']) }), { target: { value: 'Gece' } })
+    fireEvent.click(within(dlg).getByRole('button', { name: EN['mydash.boards.create'] }))
+    const doc = lastDoc()
+    expect(Array.isArray(doc.widgets)).toBe(true)
+    expect(doc.widgets.map((w) => w.type)).toEqual(shownDefault)
+    expect(doc.dashboards).toHaveLength(1)
+  })
+
+  it('kayıt kalıcı retle (400) düşerse görünür bant; 64 KB kodu boyut bandını açar; 401 bant açmaz', async () => {
+    render(<Shell initial={null}><MyDashPage /></Shell>)
+    await waitFor(() => expect(ids().length).toBeGreaterThan(0))
+    await menuAction('board-new')
+    const dlg = await screen.findByRole('dialog', { name: EN['mydash.boards.newTitle'] })
+    fireEvent.change(within(dlg).getByRole('textbox', { name: new RegExp('^' + EN['mydash.boards.nameLabel']) }), { target: { value: 'Gece' } })
+    fireEvent.click(within(dlg).getByRole('button', { name: EN['mydash.boards.create'] }))
+    rejectSave('VALIDATION_FAILED')
+    await waitFor(() => expect(document.querySelector('[data-slot="mydash-save-rejected"]')).toHaveTextContent(EN['mydash.boards.saveRejected']))
+    // Sonraki okuma sunucunun eski belgesini getirir: "eski sürüm düşürdü" bandı ÇIKMAZ (ret ayrı söylendi)
+    act(() => setterRef.current(null))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(document.querySelector('[data-slot="mydash-boards-lost"]')).toBeNull()
+    fireEvent.click(within(document.querySelector('[data-slot="mydash-save-rejected"]')).getByRole('button', { name: EN['mydash.close'] }))
+    expect(document.querySelector('[data-slot="mydash-save-rejected"]')).toBeNull()
+
+    rejectSave('PREFERENCES_TOO_LARGE')
+    await waitFor(() => expect(document.querySelector('[data-slot="mydash-size-refused"]')).toHaveTextContent(EN['mydash.boards.sizeRefused']))
+    expect(document.querySelector('[data-slot="mydash-save-rejected"]')).toBeNull()
+
+    rejectSave('UNAUTHORIZED', 401)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(document.querySelector('[data-slot="mydash-save-rejected"]')).toBeNull()
+  })
+
+  it('yayımla: tüm gövdenin kopyalandığı söylenir; not / hızlı bağlantı varsa ayrıca uyarılır', async () => {
+    perm.value = { ...BASE_PERMS, 'mydash.team_publish': { view: true } }
+    api.mydash.teamDashboards.mockResolvedValue({ success: true, data: { can_publish: true, items: [],
+      manageable: [{ team_id: 5, team_name: LONG_TEAM, published: false, version: 0 }] } })
+    const withNote = { v: 1, widgets: [
+      { id: 'activity', type: 'activity', size: 'md' },
+      { id: 'note', type: 'note', size: 'md', note: 'Nöbet telefonu 0555 000 00 00' },
+    ] }
+    const { unmount } = render(<Shell initial={withNote}><MyDashPage /></Shell>)
+    await waitFor(() => expect(ids()).toContain('note'))
+    await waitFor(() => expect(api.mydash.teamDashboards).toHaveBeenCalled())
+    await menuAction('team-publish')
+    let dlg = await screen.findByRole('dialog', { name: EN['mydash.team.publishTitle'] })
+    expect(dlg.querySelector('[data-slot="mydash-publish-copies"]')).toHaveTextContent(EN['mydash.team.publishCopies'])
+    expect(dlg.querySelector('[data-slot="mydash-publish-personal"]')).toHaveTextContent(EN['mydash.team.publishPersonal'])
+    unmount()
+
+    render(<Shell initial={{ v: 1, widgets: [{ id: 'activity', type: 'activity', size: 'md' }] }}><MyDashPage /></Shell>)
+    await waitFor(() => expect(ids()).toEqual(['activity']))
+    await waitFor(() => expect(api.mydash.teamDashboards).toHaveBeenCalledTimes(2))
+    await menuAction('team-publish')
+    dlg = await screen.findByRole('dialog', { name: EN['mydash.team.publishTitle'] })
+    expect(dlg.querySelector('[data-slot="mydash-publish-copies"]')).not.toBeNull()
+    expect(dlg.querySelector('[data-slot="mydash-publish-personal"]')).toBeNull()
+  })
+
+  it('içe aktarma önizlemesi hızlı bağlantıların etiketini + hedef konağını ve "not içeriyor"u gösterir', async () => {
+    const exported = exportBoard('Paylaşılan', { v: 1, widgets: [
+      { id: 'quick-links', type: 'quick_links', size: 'md', links: [
+        { label: 'Şirket içi wiki — uzun etiketli bağlantı', url: 'https://wiki.ornek-kurum.example.com/a?b=1' },
+        { label: 'Alarm geçmişi', tab: 'alerthistory' },
+      ] },
+      { id: 'note', type: 'note', size: 'md', note: 'Gizli not' },
+    ] })
+    const sv = shareValue(exported)
+    expect(sv.ok).toBe(true)
+    window.history.replaceState({}, '', '/?tab=mydash&md_import=' + sv.value)
+    render(<Shell initial={{ v: 1, widgets: [{ id: 'activity', type: 'activity', size: 'md' }] }}><MyDashPage /></Shell>)
+    const dlg = await screen.findByRole('dialog', { name: EN['mydash.import.linkTitle'] })
+    const rows = [...dlg.querySelectorAll('[data-slot="mydash-import-link"]')]
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toHaveTextContent('Şirket içi wiki — uzun etiketli bağlantı')
+    expect(rows[0]).toHaveTextContent('wiki.ornek-kurum.example.com')
+    expect(rows[0].textContent).not.toContain('b=1')
+    expect(rows[1]).toHaveAttribute('data-kind', 'tab')
+    expect(rows[1]).toHaveTextContent(EN['mydash.import.linkTab'].replace('{0}', EN['meta.tab.alerthistory.title']))
+    expect(dlg.querySelector('[data-slot="mydash-import-note"]')).toHaveTextContent(EN['mydash.import.hasNote'])
   })
 
   it('paylaşım bağlantısı (md_import): eklemeden önce sorar; "yeni pano olarak ekle" ek panoyu kaydeder, adres temizlenir', async () => {

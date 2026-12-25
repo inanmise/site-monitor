@@ -240,6 +240,27 @@ export function linkHost(url) {
 }
 
 /**
+ * Pano gövdesinin kişisel içeriği (inceleme 2026-12-25 — yayımlama / içe aktarma uyarıları): metni dolu bir not kutusu var mı
+ * ve hızlı bağlantılar (etiket + hedef: dış adresin konağı ya da Site Monitor sekmesi). Kural kutu çiziminin kuralıyla aynı
+ * ({@link normalizeNote}, {@link normalizeLinks}); geçersiz satır atlanır. Gövde okunamazsa boş sonuç.
+ */
+export function personalContentOf(body) {
+  const widgets = Array.isArray(body?.widgets) ? body.widgets : []
+  let hasNote = false
+  const links = []
+  for (const w of widgets) {
+    if (!w || typeof w !== 'object') continue
+    if (w.type === NOTE_TYPE && normalizeNote(w.note)) hasNote = true
+    if (w.type !== QUICK_LINKS_TYPE) continue
+    for (const l of normalizeLinks(w.links) || []) {
+      if (l.url) links.push({ label: l.label, kind: 'url', host: linkHost(l.url) })
+      else links.push({ label: l.label, kind: 'tab', tab: l.tab, known: isLinkableTab(l.tab) })
+    }
+  }
+  return { hasNote, links }
+}
+
+/**
  * Düzenleme penceresinin taslak satırı → `{link}` ya da `{errors: {label?, target?}}`. Taslak:
  * `{label, kind: 'tab'|'url', tab, params, url}`. `origin` verilirse kendi uygulama adresi sekme bağlantısına çevrilir.
  */

@@ -10,7 +10,7 @@
  */
 
 import { forbiddenCp } from './dashSettingsModel.js'
-import { MAX_WIDGETS, SIZES, normalizeLayout, normalizeScope, toDoc } from './myDashModel.js'
+import { MAX_WIDGETS, SIZES, defaultLayout, normalizeLayout, normalizeScope, toDoc } from './myDashModel.js'
 import { dashSettings } from './dashSettingsModel.js'
 
 export const MAIN_ID = 'main'
@@ -19,6 +19,8 @@ export const NAME_MAX = 40
 export const TEAM_PREFIX = 'team-'
 /** Tercih belgesinin üst sınırı (sunucu UserPreferencesService.MAX_BYTES ile aynı, UTF-8 JSON). */
 export const DOC_MAX_BYTES = 64 * 1024
+/** Sunucunun 64 KB aşımı ret kodu (UserPreferencesService.PREFERENCES_TOO_LARGE ile aynı). */
+export const PREFERENCES_TOO_LARGE = 'PREFERENCES_TOO_LARGE'
 /** İçe aktarılan dosyanın üst sınırı. */
 export const IMPORT_MAX_BYTES = 64 * 1024
 /** Geri al yığını pano başına en çok bu kadar adım (yalnız bellekte). */
@@ -130,12 +132,18 @@ function stripBody(body) {
  * Parçalar → sunucuya gidecek belge. Ek pano yok, ilk panoya ad verilmemiş ve bilinen kimlik yoksa çıktı bugünkü TEK pano
  * belgesiyle birebir aynıdır (eski testler ve eski pod için). `main` null + başka bir şey yoksa null (varsayılan düzen).
  * Ek pano listesi gönderildiğinde `known` da gönderilir (bayat kayıt koruması).
+ *
+ * <p>İlk pano varsayılan düzende (`main` null) ama liste gönderiliyorsa ilk panonun gövdesi YAZILIR (`defaultMain` —
+ * sayfa izleyicinin varsayılan düzenini verir; yoksa tüm varsayılan kutular): `widgets` her zaman bir dizidir. Önceki
+ * sürümün podu `widgets` olmayan belgeyi kalıcı 400 ile reddeder; yeni pano sessizce kaybolurdu (inceleme 2026-12-25).
  */
-export function composeDoc({ main = null, mainName = null, extras = [], active = null, known = [] } = {}) {
+export function composeDoc({ main = null, mainName = null, extras = [], active = null, known = [], defaultMain = null } = {}) {
   const name = normalizeName(mainName)
   const needsList = extras.length > 0 || known.length > 0 || !!name
   if (!main && !needsList) return null
-  const doc = main ? stripBody(main) : { v: 1 }
+  const base = main || (defaultMain && Array.isArray(defaultMain.widgets) ? defaultMain : toDoc(defaultLayout(() => true), null))
+  const doc = stripBody(base)
+  if (!Array.isArray(doc.widgets)) doc.widgets = []
   if (!needsList) return doc
   if (name) doc.name = name
   if (active && ID_RE.test(active)) doc.active = active

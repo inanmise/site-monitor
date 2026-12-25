@@ -626,6 +626,9 @@ public class TeamAdminService {
             jdbc.update("UPDATE pqc_watch_daily SET team_id = ? WHERE team_id = ?", to, from);
             // Takım panosu (P-A, 2026-12-25): hedefte yayındaki pano yoksa kaynağınki hedefe geçer; varsa HEDEFİNKİ kalır,
             // kaynağınki silinir ve team_dashboard_kept olarak sayılır (takım başına tek pano — birincil anahtar takım).
+            // Sayım ile UPDATE arası yarışsız: iki takımın satırı işlemin başında kilitli (planDocumentMove) ve yayın /
+            // kaldırma da önce takım satırını kilitler (TeamDashboardService.lockTeamRow) — hedefe eşzamanlı ilk yayın
+            // taşıma bitene dek bekler, birincil anahtar çakışması taşımayı düşürmez (inceleme 2026-12-25).
             if (count("SELECT COUNT(*) FROM team_dashboards WHERE team_id = ?", from) > 0) {
                 if (count("SELECT COUNT(*) FROM team_dashboards WHERE team_id = ?", to) > 0) {
                     jdbc.update("DELETE FROM team_dashboards WHERE team_id = ?", from);
