@@ -33165,7 +33165,7 @@ export const TR = {
   "te.inc.channelOpt": "{0} ({1} olay)",
   "te.inc.channelOpt.one": "{0} ({1} olay)",
   "te.inc.channelHint": "Raporun kanalına ait olaylar ön seçilir; seçiminiz bu kanalın raporları için hatırlanır.",
-  "te.inc.channelShowAll": "Tüm kanalları göster",
+  "te.inc.channelAllChannels": "Tüm kanalları göster",
   "te.inc.channelNoMatch": "Bu dönemde “{0}” kanalına ait olay kaydı bulunamadı; tüm kanalların olayları gösteriliyor.",
   "te.inc.channelTruncated": "Kanal listesi en çok olay kaydı olan ilk {0} kanalı gösterir.",
   "te.inc.emptyChannel": "“{0}” kanalında bu süzgeçlerle eşleşen olay kaydı yok. Tüm kanalları gösterebilirsiniz.",

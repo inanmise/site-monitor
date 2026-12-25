@@ -681,7 +681,7 @@ describe('incidentImportModel — kanal süzgeci ve ayrıntılar (2026-12-25)', 
 
   it('yeni ekran metinlerinin TR + EN karşılığı var', () => {
     const keys = ['te.inc.channel', 'te.inc.channelAll', 'te.inc.channelOpt', 'te.inc.channelOpt.one', 'te.inc.channelHint',
-      'te.inc.channelShowAll', 'te.inc.channelNoMatch', 'te.inc.channelTruncated', 'te.inc.emptyChannel', 'te.inc.details',
+      'te.inc.channelAllChannels', 'te.inc.channelNoMatch', 'te.inc.channelTruncated', 'te.inc.emptyChannel', 'te.inc.details',
       'te.inc.detailsFor', 'te.inc.fact.channel', 'te.inc.fact.service', 'te.inc.fact.affectedServices', 'te.inc.fact.duration',
       'te.inc.fact.outageYesId', 'te.inc.d.category', 'te.inc.d.ecode', 'te.inc.d.fcode', 'te.inc.d.ccode', 'te.inc.d.problemTypes',
       'te.inc.d.detected', 'te.inc.d.affectedApp', 'te.inc.d.affectedSystems', 'te.inc.d.description', 'te.inc.d.rca']

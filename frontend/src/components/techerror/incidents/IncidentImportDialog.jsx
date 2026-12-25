@@ -524,7 +524,7 @@ export default function IncidentImportDialog({ open, reportId, sections, initial
                     data-kind="channel" role="status">
                     <p className="m-0 text-sm text-muted-foreground [overflow-wrap:anywhere]">{t('te.inc.emptyChannel', channel)}</p>
                     <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" onClick={() => changeChannel('')}
-                      data-slot="te-inc-empty-all">{t('te.inc.channelShowAll')}</Button>
+                      data-slot="te-inc-empty-all">{t('te.inc.channelAllChannels')}</Button>
                   </div>
                 ) : (
                   <p className="m-0 rounded-md border border-dashed p-3 text-sm text-muted-foreground [overflow-wrap:anywhere]"
@@ -692,7 +692,7 @@ function ChannelFilter({ facet, channel, onChange }) {
         {channel && (
           <Button type="button" variant="outline" className="shrink-0 pointer-coarse:min-h-10" onClick={() => onChange('')}
             data-slot="te-inc-channel-all">
-            {t('te.inc.channelShowAll')}
+            {t('te.inc.channelAllChannels')}
           </Button>
         )}
       </div>

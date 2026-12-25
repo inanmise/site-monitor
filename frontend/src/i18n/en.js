@@ -33132,7 +33132,7 @@ export const EN = {
   "te.inc.channelOpt": "{0} ({1} incidents)",
   "te.inc.channelOpt.one": "{0} ({1} incident)",
   "te.inc.channelHint": "Incidents of the report's channel are preselected; your choice is remembered for this channel's reports.",
-  "te.inc.channelShowAll": "Show all channels",
+  "te.inc.channelAllChannels": "Show all channels",
   "te.inc.channelNoMatch": "No incident record of the “{0}” channel was found in this period; incidents of all channels are shown.",
   "te.inc.channelTruncated": "The channel list shows the first {0} channels with the most incident records.",
   "te.inc.emptyChannel": "No incident record in the “{0}” channel matches these filters. You can show all channels.",
