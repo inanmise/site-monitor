@@ -1,9 +1,51 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-24T22:23:06Z",
+  "generatedAt": "2026-12-24T22:55:42Z",
   "repo": "inanmise/site-monitor",
-  "count": 945,
+  "count": 946,
   "releases": [
+    {
+      "version": "20.275.0",
+      "tag": "v20.275.0",
+      "releasedAt": "2026-12-24T22:55:34Z",
+      "commit": "442e6c08810a48171ab78b70fc6ea4b006eaf6a4",
+      "prevVersion": "20.274.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "dbquery",
+          "breaking": false,
+          "sha": "85994db0",
+          "subject": "parola süresi kolonları SQL Playground hassas kolon kararına eklendi"
+        },
+        {
+          "type": "fix",
+          "scope": "dbquery",
+          "breaking": false,
+          "sha": "1037a945",
+          "subject": "güvenli bağlantı inceleme düzeltmeleri (V-A)"
+        },
+        {
+          "type": "feat",
+          "scope": "dbquery",
+          "breaking": false,
+          "sha": "4dacad55",
+          "subject": "güvenli bağlantılar — parola reddi devresi, parola süresi uyarısı, okuma kopyası / yük devretme, günlük çalıştırma sınırı"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.274.0",
       "tag": "v20.274.0",
