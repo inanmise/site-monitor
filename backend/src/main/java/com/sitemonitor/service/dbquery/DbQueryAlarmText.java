@@ -223,6 +223,7 @@ public final class DbQueryAlarmText {
             case "ORACLE" -> "Oracle";
             case "MSSQL" -> "Microsoft SQL Server";
             case "POSTGRESQL" -> "PostgreSQL";
+            case "MYSQL" -> "MySQL / MariaDB";
             default -> dbType;
         };
     }

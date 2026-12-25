@@ -2,13 +2,43 @@
 // dbquery-api.md §2. Kesin kurallar: parola ASLA gösterilmez / doldurulmaz (API yalnız `password_set` döner); boş parola
 // "değişmez" demektir; bilinmeyen sağlık durumu asla yeşil değildir.
 
-export const DB_TYPES = ['POSTGRESQL', 'MSSQL', 'ORACLE']
-export const DEFAULT_PORT = { POSTGRESQL: 5432, MSSQL: 1433, ORACLE: 1521 }
+export const DB_TYPES = ['POSTGRESQL', 'MSSQL', 'ORACLE', 'MYSQL']
+export const DEFAULT_PORT = { POSTGRESQL: 5432, MSSQL: 1433, ORACLE: 1521, MYSQL: 3306 }
 /** Oracle TCPS (TLS) varsayılan portu (2.B). */
 export const ORACLE_TCPS_PORT = 2484
 export const PG_SSL_MODES = ['disable', 'prefer', 'require', 'verify-full']
 /** Şifresiz bağlantıya düşebilen / şifresiz kipler (2.B uyarısı). YENİ bağlantının varsayılanı `require`. */
 export const PG_WEAK_SSL = Object.freeze(['disable', 'prefer'])
+/**
+ * V-B (2026-12-25): MySQL / MariaDB TLS kipleri (sunucu `DbJdbcUrls.MYSQL_SSL_MODES`, aynı sıra) — MariaDB Connector/J
+ * `sslMode`. `verify-full` (varsayılan) zinciri VE ana bilgisayar adını doğrular; `verify-ca` yalnız zinciri; `trust`
+ * şifreler ama sertifikayı doğrulamaz; `disable` şifresiz.
+ */
+export const MYSQL_SSL_MODES = Object.freeze(['disable', 'trust', 'verify-ca', 'verify-full'])
+export const MYSQL_DEFAULT_SSL = 'verify-full'
+/** MySQL'de şifresiz / doğrulamasız kipler (formda uyarı). */
+export const MYSQL_WEAK_SSL = Object.freeze(['disable', 'trust'])
+/** Türün TLS kipleri (TLS kipi seçimi yalnız PostgreSQL ve MySQL'de var; diğerleri boş). */
+export function sslModesOf(dbType) {
+  if (dbType === 'MYSQL') return MYSQL_SSL_MODES
+  if (dbType === 'POSTGRESQL') return PG_SSL_MODES
+  return []
+}
+/** Türün yeni bağlantı varsayılan TLS kipi (PostgreSQL `require`, MySQL `verify-full`). */
+export function defaultSslOf(dbType) {
+  return dbType === 'MYSQL' ? MYSQL_DEFAULT_SSL : 'require'
+}
+/** Bu kip bu türde zayıf mı (şifresiz ya da doğrulamasız — uyarı gösterilir). */
+export function weakSsl(dbType, mode) {
+  if (dbType === 'MYSQL') return MYSQL_WEAK_SSL.includes(mode)
+  if (dbType === 'POSTGRESQL') return PG_WEAK_SSL.includes(mode)
+  return false
+}
+/** MySQL veritabanı adı üst sınırı (sunucu `DbJdbcUrls.MYSQL_MAX_DB`). */
+export const MYSQL_MAX_DB = 64
+const MYSQL_DB_NAME = /^[A-Za-z0-9_$-]{1,64}$/
+/** Varsayılan veritabanı olamayan MySQL / MariaDB sistem şemaları (sunucu `DbJdbcUrls.MYSQL_SYSTEM_DATABASES`). */
+export const MYSQL_SYSTEM_DATABASES = Object.freeze(['mysql', 'sys'])
 export const ORACLE_MODES = ['SERVICE', 'SID']
 export const HEALTH_STATES = ['ok', 'failing', 'untested', 'unused']
 export const CONNECT_TIMEOUT = { min: 1000, max: 30000, def: 10000 }
@@ -32,7 +62,7 @@ export function healthState(profile) {
 /** Rozet tonu — yalnız sunucunun "ok" dediği yeşil; bilinmeyen nötr (asla yeşil değil). */
 export const HEALTH_TONE = { ok: 'success', failing: 'danger', untested: 'warning', unused: 'muted', unknown: 'muted' }
 
-/** "db.example.com:5432/orders" · MSSQL örneği "db\\SQL01:1433/orders" · Oracle SID "db:1521:ORCL". */
+/** "db.example.com:5432/orders" · MSSQL örneği "db\\SQL01:1433/orders" · Oracle SID "db:1521:ORCL" · MySQL veritabanısız "db:3306". */
 export function serverLabel(p) {
   if (!p) return ''
   const host = p.host || '?'
@@ -48,7 +78,7 @@ export function emptyForm(teamId = null, dbType = 'POSTGRESQL') {
   return {
     id: null, team_id: teamId, name: '', db_type: dbType, host: '', port: String(DEFAULT_PORT[dbType]), database_name: '',
     oracle_mode: 'SERVICE', mssql_instance: '', username: '', password: '', password_set: false, password_clear: false,
-    ssl_mode: 'require', mssql_encrypt: true, mssql_trust_server_certificate: false, oracle_tcps: false,
+    ssl_mode: defaultSslOf(dbType), mssql_encrypt: true, mssql_trust_server_certificate: false, oracle_tcps: false,
     connect_timeout_ms: String(CONNECT_TIMEOUT.def), description: '',
     extra_hosts: '', pg_target_server_type: '', mssql_read_only_intent: true, mssql_multi_subnet_failover: false,
     max_runs_per_day: '',
@@ -71,7 +101,7 @@ export function formFromProfile(p) {
     password: '',
     password_set: p?.password_set === true,
     password_clear: false,
-    ssl_mode: PG_SSL_MODES.includes(p?.ssl_mode) ? p.ssl_mode : f.ssl_mode,
+    ssl_mode: sslModesOf(f.db_type).includes(p?.ssl_mode) ? p.ssl_mode : f.ssl_mode,
     mssql_encrypt: p?.mssql_encrypt !== false,
     mssql_trust_server_certificate: p?.mssql_trust_server_certificate === true,
     oracle_tcps: p?.oracle_tcps === true,
@@ -108,11 +138,17 @@ function defaultPortOf(form) {
   return form.db_type === 'ORACLE' && form.oracle_tcps ? ORACLE_TCPS_PORT : DEFAULT_PORT[form.db_type]
 }
 
-/** DB türü değişimi: port, türün varsayılanıysa yeni türün varsayılanına geçer (elle yazılan port korunur). */
+/**
+ * DB türü değişimi: port, türün varsayılanıysa yeni türün varsayılanına geçer (elle yazılan port korunur). TLS kipi yeni
+ * türde geçerli değilse (PostgreSQL `require` ↔ MySQL `verify-full`) yeni türün varsayılanına döner; iki türde de geçerli
+ * kip (`disable`, `verify-full`) korunur.
+ */
 export function changeDbType(form, dbType) {
   if (form.db_type === dbType) return form
   const wasDefault = !form.port || form.port === String(defaultPortOf(form))
-  const next = { ...form, db_type: dbType }
+  const modes = sslModesOf(dbType)
+  const ssl = modes.length && !modes.includes(form.ssl_mode) ? defaultSslOf(dbType) : form.ssl_mode
+  const next = { ...form, db_type: dbType, ssl_mode: ssl }
   return { ...next, port: wasDefault ? String(defaultPortOf(next)) : form.port }
 }
 
@@ -137,9 +173,9 @@ export function setOracleTcps(form, on) {
 
 /** Sunucunun kalıcı bulgu kodları (`dbq.conn.priv.<KOD>`). */
 export const PRIVILEGE_CODES = Object.freeze(['SUPERUSER', 'CAN_WRITE_TABLES', 'CAN_CREATE', 'DB_OWNER', 'DATA_WRITER', 'DDL_ADMIN',
-  'CAN_EXECUTE', 'DBA_ROLE', 'ANY_PRIVILEGE', 'CHECK_FAILED', 'PUBLIC_SCHEMA_CREATE'])
+  'CAN_EXECUTE', 'DBA_ROLE', 'ANY_PRIVILEGE', 'CHECK_FAILED', 'PUBLIC_SCHEMA_CREATE', 'FILE_ACCESS', 'ADMIN_PRIVILEGE', 'ROLE_GRANT'])
 /** Yalnız BİLGİ olan yetki kodları (sunucu `INFO_CODES`): hesabı "yazabilen" yapmaz, BLOCK'ta engellemez. */
-export const INFO_PRIVILEGE_CODES = Object.freeze(['PUBLIC_SCHEMA_CREATE'])
+export const INFO_PRIVILEGE_CODES = Object.freeze(['PUBLIC_SCHEMA_CREATE', 'ROLE_GRANT'])
 export const isInfoPrivilege = (code) => INFO_PRIVILEGE_CODES.includes(code)
 
 /**
@@ -183,6 +219,14 @@ export function readOnlyAccountScript(dbType, t) {
       `GRANT SELECT ON OBJECT::${obj} TO sitemonitor_ro;   -- ${only}`,
       'DENY INSERT, UPDATE, DELETE, ALTER, EXECUTE TO sitemonitor_ro;',
       `-- ${t('dbq.conn.dba.mssqlNote')}`,
+    ].join('\n')
+  }
+  if (dbType === 'MYSQL') {
+    return [
+      `-- ${t('dbq.conn.dba.head', 'MySQL / MariaDB')}`,
+      `CREATE USER 'sitemonitor_ro'@'%' IDENTIFIED BY '${pw}' REQUIRE SSL WITH MAX_USER_CONNECTIONS 4;`,
+      `GRANT SELECT ON ${db}.${t('dbq.conn.dba.ph.table')} TO 'sitemonitor_ro'@'%';   -- ${only}`,
+      `-- ${t('dbq.conn.dba.mysqlNote')}`,
     ].join('\n')
   }
   if (dbType === 'ORACLE') {
@@ -230,6 +274,7 @@ export function payloadFromForm(form, { withId = false } = {}) {
     body.mssql_read_only_intent = form.mssql_read_only_intent !== false
     body.mssql_multi_subnet_failover = !!form.mssql_multi_subnet_failover
   }
+  if (t === 'MYSQL') body.ssl_mode = form.ssl_mode
   if (t === 'POSTGRESQL') {
     body.ssl_mode = form.ssl_mode
     body.pg_target_server_type = PG_TARGET_SERVER_TYPES.includes(form.pg_target_server_type) ? form.pg_target_server_type : null
@@ -288,7 +333,12 @@ export function validateConnection(form) {
   if (port == null) out.port = 'port_required'
   else if (!Number.isInteger(port) || port < 1 || port > 65535) out.port = 'port_range'
   const db = String(form.database_name || '').trim()
-  if (!db) out.database_name = form.db_type === 'ORACLE' ? 'service_required' : 'database_required'
+  // MySQL / MariaDB'de veritabanı adı isteğe bağlı (sorgu `şema.tablo` yazabilir); yazılırsa sunucu kuralı
+  if (form.db_type === 'MYSQL') {
+    if (db && !MYSQL_DB_NAME.test(db)) out.database_name = 'database_invalid_mysql'
+    else if (db && MYSQL_SYSTEM_DATABASES.includes(db.toLowerCase())) out.database_name = 'database_system'
+  }
+  else if (!db) out.database_name = form.db_type === 'ORACLE' ? 'service_required' : 'database_required'
   else if (!DB_NAME.test(db)) out.database_name = 'database_invalid'
   if (form.db_type === 'MSSQL' && form.mssql_instance && !/^[A-Za-z0-9_$#-]{1,64}$/.test(String(form.mssql_instance).trim())) {
     out.mssql_instance = 'instance_invalid'

@@ -97,7 +97,8 @@ export function maskSqlLiterals(sql) {
     const c = s[i], d = s[i + 1]
     if (c === '-' && d === '-') { const e = s.indexOf('\n', i); const end = e < 0 ? s.length : e; blank(i, end); i = end; continue }
     if (c === '/' && d === '*') { const e = s.indexOf('*/', i + 2); const end = e < 0 ? s.length : e + 2; blank(i, end); i = end; continue }
-    if (c === "'" || c === '"' || c === '[') {
+    // ` = MySQL / MariaDB tırnaklı adı (öteki lehçelerde geçersiz; maskelemek zararsız)
+    if (c === "'" || c === '"' || c === '[' || c === '`') {
       const close = c === '[' ? ']' : c
       let j = i + 1
       while (j < s.length) {
@@ -143,11 +144,13 @@ const ORACLE_PLAIN = /^[A-Z][A-Z0-9_$#]*$/
 /**
  * Kolon adı → türün kuralıyla (O3): SQL Server HER ZAMAN köşeli ayraç; PostgreSQL yalnız küçük harfli sade ad tırnaksız
  * (`CustomerId` → `"CustomerId"`); Oracle yalnız büyük harfli sade ad tırnaksız (`created_at` → `"created_at"`); ayrılmış
- * sözcük her türde tırnaklı. Tür bilinmiyorsa sade ad dışında çift tırnak.
+ * sözcük her türde tırnaklı. MySQL / MariaDB (V-B) HER ZAMAN ters tırnak — çift tırnak orada ANSI_QUOTES kapalıyken bir
+ * dize sabitidir (oturum sql_mode'u ANSI_QUOTES'u siler). Tür bilinmiyorsa sade ad dışında çift tırnak.
  */
 export function quoteColumn(name, dbType) {
   const s = String(name)
   if (dbType === 'MSSQL') return `[${s.replace(/]/g, ']]')}]`
+  if (dbType === 'MYSQL') return '`' + s.replace(/`/g, '``') + '`'
   const reserved = RESERVED.has(s.toUpperCase())
   const plain = dbType === 'POSTGRESQL' ? PG_PLAIN.test(s) : dbType === 'ORACLE' ? ORACLE_PLAIN.test(s) : SIMPLE_IDENT.test(s)
   if (plain && !reserved) return s

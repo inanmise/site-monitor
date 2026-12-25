@@ -18,6 +18,14 @@ import java.util.Locale;
  *       kurar, yani veritabanı da aynı okur.</li>
  *   <li>Oracle: {@code q'[…]'} / {@code Nq'…'} alternatif tırnak; {@code @} (veritabanı bağlantısı) bir simgedir.</li>
  *   <li>MSSQL: {@code […]} tanımlayıcı ({@code ]]} kaçışı); {@code @} ve {@code #} sözcük karakteridir.</li>
+ *   <li>MySQL / MariaDB (2026-12-24, V-B): {@code '…'} VE {@code "…"} metindir ({@code ANSI_QUOTES} çalıştırıcıda
+ *       kapatılır) ve ters bölü kaçıştır ({@code NO_BACKSLASH_ESCAPES} kapatılır — veritabanı da aynı okur);
+ *       {@code `…`} tanımlayıcı ({@code ``} kaçışı); {@code #} satır yorumu; {@code --} yalnız ardından boşluk / denetim
+ *       karakteri / metin sonu gelirse yorumdur (yoksa iki eksi simgesi); her iki satır yorumu YALNIZ {@code \n} ile
+ *       biter; blok yorum iç içe DEĞİLDİR; çalıştırılabilir yorumlar ({@code /*! … *}{@code /}, {@code /*M! … *}{@code /})
+ *       ve iyileştirici ipuçları ({@code /*+ … *}{@code /}) {@code SQL_EXECUTABLE_COMMENT} ile reddedilir; {@code $}
+ *       ve {@code #} sözcük karakteri değildir; metin / ad / yorum dışındaki ASCII olmayan boşluk reddedilir (MySQL onu
+ *       ad karakteri sayar).</li>
  * </ul>
  * Kapanmayan tırnak / yorum ve görünmez denetim / biçim karakterleri (sağdan sola çevirme, sıfır genişlikli boşluk …
  * "Trojan source") hata olarak döner. Ayrıca ayrıştırıcıya (JSqlParser) verilecek NÖTR metni üretir: aynı uzunlukta,
@@ -42,8 +50,9 @@ public final class SqlLexer {
     }
 
     /**
-     * @param error       null = başarılı; aksi halde SQL_CONTROL_CHAR | SQL_UNTERMINATED
-     * @param errorDetail SQL_UNTERMINATED için ne kapanmadı: string | comment | identifier
+     * @param error       null = başarılı; aksi halde SQL_CONTROL_CHAR | SQL_UNTERMINATED | SQL_EXECUTABLE_COMMENT (MySQL)
+     * @param errorDetail SQL_UNTERMINATED için ne kapanmadı: string | comment | identifier;
+     *                    SQL_EXECUTABLE_COMMENT için tür: version ({@code /*!}) | mariadb ({@code /*M!}) | hint ({@code /*+})
      * @param errorPos    hatanın kaynak dizini
      * @param maxDepth    en derin parantez düzeyi
      * @param neutral     ayrıştırıcıya gidecek nötr metin (kaynakla AYNI uzunlukta)
@@ -61,23 +70,50 @@ public final class SqlLexer {
         int[] lineStarts = lineStarts(s);
         char[] neutral = s.toCharArray();
         List<Token> out = new ArrayList<>();
-        boolean nestedComments = type != DbType.ORACLE;
+        boolean mysql = type == DbType.MYSQL;
+        boolean nestedComments = type != DbType.ORACLE && !mysql;
         int depth = 0, maxDepth = 0;
         int i = 0;
         while (i < n) {
             char c = s.charAt(i);
             if (c == '\n' || c == '\r') { i++; continue; }
+            // MySQL ASCII olmayan boşluğu (NBSP …) ad karakteri sayar → biz ayırıcı sayarsak iki görüş ayrışır: reddet
+            if (mysql && c > 0x7F && isSpace(c))
+                return fail(out, "SQL_CONTROL_CHAR", null, i, maxDepth, neutral, lineStarts);
             if (isSpace(c)) { neutral[i] = ' '; i++; continue; }
             if (isControlOrFormat(c)) return fail(out, "SQL_CONTROL_CHAR", null, i, maxDepth, neutral, lineStarts);
             char c1 = i + 1 < n ? s.charAt(i + 1) : 0;
             char c2 = i + 2 < n ? s.charAt(i + 2) : 0;
 
             // ── yorumlar ─────────────────────────────────────────────
-            if (c == '-' && c1 == '-') {
+            if (c == '/' && c1 == '/') {
+                // "//" dört sunucunun hiçbirinde yorum değildir (iki bölü simgesi; sunucu sözdizimi hatası verir), ama
+                // JSqlParser satır yorumu sayar → arkasındaki kod ayrıştırıcıdan saklanırdı. İlk eğik çizgi nötr metinde
+                // boşluk olur (ayrıştırıcı içeriği görür, AST kuralları uygulanır).
+                neutral[i] = ' ';
+                out.add(new Token(Kind.SYMBOL, "/", null, i, i + 1));
+                i++;
+                continue;
+            }
+            if (mysql && c == '-' && c1 == '-' && !(i + 2 >= n || isMysqlCommentSpace(c2))) {
+                // MySQL: "--" ardından boşluk / denetim karakteri yoksa yorum DEĞİL, iki eksi simgesidir (1--1 = 1 - -1).
+                // JSqlParser "--"yu her zaman yorum sayar → ilk eksi nötr metinde boşluk olur (ayrıştırıcı içeriği görür).
+                neutral[i] = ' ';
+                out.add(new Token(Kind.SYMBOL, "-", null, i, i + 1));
+                i++;
+                continue;
+            }
+            if ((c == '-' && c1 == '-') || (mysql && c == '#')) {
                 int j = i;
-                while (j < n && s.charAt(j) != '\n' && s.charAt(j) != '\r') {
+                while (j < n && s.charAt(j) != '\n' && (mysql || s.charAt(j) != '\r')) {
                     if (isControlOrFormat(s.charAt(j)) && s.charAt(j) != '\t')
                         return fail(out, "SQL_CONTROL_CHAR", null, j, maxDepth, neutral, lineStarts);
+                    if (mysql && s.charAt(j) == '\r') {
+                        // MySQL satır yorumu yalnız \n'de biter; CRLF'de iki görüş aynı yere varır. Tek başına \r'de bir
+                        // sunucu sürümü yorumu bitirirse arkasındaki kod bizden saklanırdı → belirsiz, reddet.
+                        if (j + 1 < n && s.charAt(j + 1) == '\n') break;
+                        return fail(out, "SQL_CONTROL_CHAR", null, j, maxDepth, neutral, lineStarts);
+                    }
                     neutral[j] = ' ';
                     j++;
                 }
@@ -85,6 +121,14 @@ public final class SqlLexer {
                 continue;
             }
             if (c == '/' && c1 == '*') {
+                if (mysql) {
+                    char c3 = i + 3 < n ? s.charAt(i + 3) : 0;
+                    String kind = c2 == '!' ? "version"
+                            : (c2 == 'M' || c2 == 'm') && c3 == '!' ? "mariadb"
+                            : c2 == '+' ? "hint" : null;
+                    if (kind != null)
+                        return fail(out, "SQL_EXECUTABLE_COMMENT", kind, i, maxDepth, neutral, lineStarts);
+                }
                 int end = blockCommentEnd(s, i, nestedComments);
                 if (end < 0) return fail(out, "SQL_UNTERMINATED", "comment", i, maxDepth, neutral, lineStarts);
                 for (int j = i; j < end; j++) {
@@ -102,8 +146,15 @@ public final class SqlLexer {
             int strEnd = -2;          // -2 = metin değil; -1 = kapanmadı
             boolean exotic = false;   // nötr metinde düz 'xx…' yapılır
             if (c == '\'') {
-                strEnd = quotedEnd(s, i + 1, '\'', false);
+                strEnd = quotedEnd(s, i + 1, '\'', mysql);
+                exotic = mysql;   // MySQL: ters bölü kaçışlı → ayrıştırıcı farklı okumasın diye düz 'xx…'
+            } else if (mysql && c == '"') {
+                strEnd = quotedEnd(s, i + 1, '"', true);
+                exotic = true;
             } else if ((c == 'N' || c == 'n') && c1 == '\'') {
+                strEnd = quotedEnd(s, i + 2, '\'', mysql);
+                exotic = true;
+            } else if (mysql && (c == 'B' || c == 'b' || c == 'X' || c == 'x') && c1 == '\'') {
                 strEnd = quotedEnd(s, i + 2, '\'', false);
                 exotic = true;
             } else if (type == DbType.POSTGRESQL && (c == 'E' || c == 'e') && c1 == '\'') {
@@ -146,6 +197,7 @@ public final class SqlLexer {
             int qStart = -1, qContent = -1;
             char qClose = 0;
             if (c == '"') { qStart = i; qContent = i + 1; qClose = '"'; }
+            else if (mysql && c == '`') { qStart = i; qContent = i + 1; qClose = '`'; }
             else if (type == DbType.MSSQL && c == '[') { qStart = i; qContent = i + 1; qClose = ']'; }
             else if (type == DbType.POSTGRESQL && (c == 'U' || c == 'u') && c1 == '&' && c2 == '"') {
                 qStart = i; qContent = i + 3; qClose = '"';
@@ -163,6 +215,14 @@ public final class SqlLexer {
                 if (qContent == i + 3) {   // U&"…" → ayrıştırıcı düz "…" görsün (aynı uzunluk)
                     neutral[i] = ' ';
                     neutral[i + 1] = ' ';
+                }
+                if (qClose == '`') {       // MySQL `…` → ayrıştırıcı düz "…" görsün; içteki tırnaklar x (aynı uzunluk)
+                    neutral[i] = '"';
+                    neutral[end - 1] = '"';
+                    for (int j = i + 1; j < end - 1; j++) {
+                        char cj = s.charAt(j);
+                        if (cj == '"' || cj == '`') neutral[j] = 'x';
+                    }
                 }
                 out.add(new Token(Kind.QUOTED, s.substring(i, end), inner.toUpperCase(Locale.ROOT), i, end));
                 i = end;
@@ -310,6 +370,14 @@ public final class SqlLexer {
         return Character.getType(c) == Character.FORMAT;
     }
 
+    /**
+     * MySQL "--" yorumunun üçüncü karakteri: boşluk, sekme, satır sonu ya da bir denetim karakteri (MySQL
+     * {@code my_isspace || my_iscntrl}). Metin sonu çağıran tarafta ayrıca yorum sayılır.
+     */
+    private static boolean isMysqlCommentSpace(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c < 0x20 || c == 0x7F;
+    }
+
     /** Metin içinde serbest olan denetim karakterleri: sekme ve satır sonu. */
     private static boolean isAllowedInString(char c) { return c == '\t' || c == '\n' || c == '\r'; }
 
@@ -319,8 +387,10 @@ public final class SqlLexer {
     }
 
     private static boolean isWordPart(char c, DbType type) {
-        if (Character.isLetterOrDigit(c) || c == '_' || c == '$') return true;
-        if (c == '#') return type != DbType.POSTGRESQL;
+        if (Character.isLetterOrDigit(c) || c == '_') return true;
+        // MySQL: $ belirsiz (MySQL 9 dolar tırnağı / eski ad karakteri) → simge, denetim ayrıca reddeder; # yorum başlatır
+        if (c == '$') return type != DbType.MYSQL;
+        if (c == '#') return type != DbType.POSTGRESQL && type != DbType.MYSQL;
         return c == '@' && type == DbType.MSSQL;
     }
 

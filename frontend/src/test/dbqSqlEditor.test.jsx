@@ -212,6 +212,27 @@ describe('SqlEditor — düzenleme', () => {
     expect(document.querySelector('[data-field="sql_text"]')).not.toBeNull()
   })
 
+  it('V-B: MySQL ipucu + örnek (ters tırnak, LIMIT) yalnız MySQL türünde; yürütülebilir yorum ihlali kendi başlığıyla', async () => {
+    const { rerender, unmount } = render(<SqlEditor value="a" onChange={() => {}} dbType="MYSQL" />)
+    const ex = document.querySelector('[data-slot="dbq-sql-mysql-example"]')
+    expect(ex.textContent).toContain('`status`')
+    expect(ex.textContent).toContain('LIMIT 100')
+    expect(document.querySelector('[data-slot="dbq-sql-nolock-example"]')).toBeNull()
+    rerender(<SqlEditor value="a" onChange={() => {}} dbType="POSTGRESQL" />)
+    expect(document.querySelector('[data-slot="dbq-sql-mysql-example"]')).toBeNull()
+    unmount()
+    api.monitoring.dbQuerySqlCheck.mockResolvedValue({ success: true, data: { ok: false, tables: [], violations: [
+      { code: 'SQL_EXECUTABLE_COMMENT', token: '/*!', message: 'yürütülebilir yorum', line: 1, column: 8 },
+    ] } })
+    render(<Harness dbType="MYSQL" />)
+    fireEvent.change(ta(), { target: { value: 'SELECT /*!50000 SLEEP(5) */ 1' } })
+    await waitFor(() => expect(guard().getAttribute('data-status')).toBe('rejected'), { timeout: 2000 })
+    const v = document.querySelector('[data-slot="dbq-sql-violation"]')
+    expect(v.getAttribute('data-code')).toBe('SQL_EXECUTABLE_COMMENT')
+    expect(v.textContent).toContain('Çalıştırılabilir açıklama')
+    expect(v.textContent).not.toContain('Sorgu kurala uymuyor')
+  })
+
   it('alan hatası düzenleyicinin altında', () => {
     render(<SqlEditor value="" onChange={() => {}} dbType="ORACLE" fieldError="Sorgu zorunludur" />)
     expect(screen.getByText('Sorgu zorunludur')).toBeInTheDocument()

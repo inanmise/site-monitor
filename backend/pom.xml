@@ -149,6 +149,14 @@
             <artifactId>mssql-jdbc</artifactId>
             <scope>runtime</scope>
         </dependency>
+        <!-- MySQL / MariaDB (dbquery 4. veritabanı türü, 2026-12-24 kullanıcı kararı V-B): MariaDB Connector/J
+             (LGPL-2.1; MySQL 8'e de bağlanır). MySQL Connector/J (GPL) EKLENMEZ. Sürüm açıkça sabit (BOM ile aynı);
+             çalışma anında DriverManager + JDBC URL; derleme bağımlılığı yalnız ince bir soket fabrikası arayüzü için. -->
+        <dependency>
+            <groupId>org.mariadb.jdbc</groupId>
+            <artifactId>mariadb-java-client</artifactId>
+            <version>3.5.11</version>
+        </dependency>
         <!-- SQL ayrıştırıcı — izleme sorgusunun yalnız SELECT olduğunu AST düzeyinde doğrular (DbQuerySqlGuard). -->
         <dependency>
             <groupId>com.github.jsqlparser</groupId>

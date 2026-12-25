@@ -6,7 +6,7 @@ import {
   CONNECTION_EXAMPLES, EXAMPLE_FIELD_ORDER, RULES, examplesFor, placeholdersFor, valueFitsRule,
 } from '../components/dbquery/connectionExamples.js'
 import { parseConnectionString, FILLABLE } from '../components/dbquery/connectionString.js'
-import { DB_TYPES, DEFAULT_PORT, ORACLE_TCPS_PORT, PG_SSL_MODES, ORACLE_MODES } from '../components/dbquery/connectionModel.js'
+import { DB_TYPES, DEFAULT_PORT, ORACLE_TCPS_PORT, ORACLE_MODES, sslModesOf } from '../components/dbquery/connectionModel.js'
 import { TR } from '../i18n/tr.js'
 import { EN } from '../i18n/en.js'
 
@@ -22,7 +22,7 @@ describe('bağlantı örnekleri', () => {
       for (const ex of examplesFor(type)) ids.push(ex.id)
     }
     expect(new Set(ids).size).toBe(ids.length)
-    expect(examplesFor('MYSQL')).toEqual([])
+    expect(DB_TYPES).toContain('MYSQL')
   })
 
   it('her örnek dizesi ayrıştırıcıdan geçer: tür doğru, örneğin alanlarının hepsi aynı değerle dolar, parola yok', () => {
@@ -60,9 +60,9 @@ describe('bağlantı örnekleri', () => {
   it('değerler sunucu kurallarına uyar; kipler / SSL bilinen değerler; varsayılan portlar tutarlı', () => {
     for (const type of DB_TYPES) {
       for (const ex of examplesFor(type)) {
-        for (const [k, v] of Object.entries(ex.fields)) expect(valueFitsRule(k, v), `${ex.id}.${k}=${v}`).toBe(true)
+        for (const [k, v] of Object.entries(ex.fields)) expect(valueFitsRule(k, v, type), `${ex.id}.${k}=${v}`).toBe(true)
         expect(ex.fields.host).toMatch(/\.example\.com$/)
-        if (ex.fields.ssl_mode) expect(PG_SSL_MODES).toContain(ex.fields.ssl_mode)
+        if (ex.fields.ssl_mode) expect(sslModesOf(type), ex.id).toContain(ex.fields.ssl_mode)
         if (ex.fields.oracle_mode) expect(ORACLE_MODES).toContain(ex.fields.oracle_mode)
       }
       expect(examplesFor(type)[0].fields.port, `${type} ilk örnek varsayılan port`).toBe(DEFAULT_PORT[type])
@@ -83,7 +83,7 @@ describe('bağlantı örnekleri', () => {
     const src = fs.readFileSync(path.join(REPO_ROOT,
       'backend/src/main/java/com/sitemonitor/service/dbquery/DbConnectionProfileService.java'), 'utf8')
     const pattern = (name) => {
-      const m = src.match(new RegExp(`\\b${name}\\s*=\\s*Pattern\\.compile\\("([^"]+)"\\)`))
+      const m = src.match(new RegExp(`\\b${name}\\s*=\\s*Pattern\\.compile\\("([^"]+)"`))
       expect(m, `${name} deseni`).toBeTruthy()
       return m[1].replace(/\\\\/g, '\\')
     }
@@ -92,12 +92,21 @@ describe('bağlantı örnekleri', () => {
     expect(`^${pattern('IPV6')}$`).toBe(RULES.ipv6.source)
     expect(charClass(pattern('DATABASE'))).toBe(charClass(RULES.objectName.source))
     expect(charClass(pattern('INSTANCE'))).toBe(charClass(RULES.instance.source))
+    expect(charClass(pattern('MYSQL_DATABASE'))).toBe(charClass(RULES.mysqlDatabase.source))
     const max = (n) => Number(src.match(new RegExp(`\\b${n}\\s*=\\s*(\\d+)`))[1])
     expect(RULES.hostMax).toBe(max('MAX_HOST'))
     expect(RULES.databaseMax).toBe(max('MAX_DATABASE'))
     expect(RULES.instanceMax).toBe(max('MAX_INSTANCE'))
     expect(RULES.usernameMax).toBe(max('MAX_USERNAME'))
     expect(RULES.nameMax).toBe(max('MAX_NAME'))
+    const jdbc = fs.readFileSync(path.join(REPO_ROOT,
+      'backend/src/main/java/com/sitemonitor/service/dbquery/DbJdbcUrls.java'), 'utf8')
+    expect(RULES.mysqlDatabaseMax).toBe(Number(jdbc.match(/\bMYSQL_MAX_DB\s*=\s*(\d+)/)[1]))
+    // MySQL veritabanı adında nokta / # yok
+    expect(valueFitsRule('database_name', 'odeme.db', 'MYSQL')).toBe(false)
+    expect(valueFitsRule('database_name', 'odeme#1', 'MYSQL')).toBe(false)
+    expect(valueFitsRule('database_name', 'odeme_db-1', 'MYSQL')).toBe(true)
+    expect(valueFitsRule('database_name', 'a'.repeat(65), 'MYSQL')).toBe(false)
     // Sunucunun reddettiği değerleri örnek kapısı da reddeder (gelecekte "SQL.01" / "db_01" örneği eklenirse kapı düşer)
     expect(valueFitsRule('mssql_instance', 'SQL.01')).toBe(false)
     expect(valueFitsRule('mssql_instance', 'SQL_01$')).toBe(true)
@@ -125,6 +134,7 @@ describe('bağlantı örnekleri', () => {
     expect(placeholdersFor('MSSQL')).toMatchObject({ host: 'sql-prod-01.example.com', database_name: 'OdemeDB', mssql_instance: 'SQL01' })
     expect(placeholdersFor('ORACLE', 'SERVICE').database_name).toBe('ORCLPDB1.example.com')
     expect(placeholdersFor('ORACLE', 'SID').database_name).toBe('ORCL')
+    expect(placeholdersFor('MYSQL')).toMatchObject({ host: 'mysql-rapor-01.example.com', database_name: 'odeme', username: 'sitemonitor_ro' })
     expect(placeholdersFor('X')).toEqual({})
   })
 

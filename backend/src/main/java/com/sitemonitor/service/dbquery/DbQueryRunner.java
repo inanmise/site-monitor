@@ -438,6 +438,8 @@ public class DbQueryRunner {
     static final String MSSQL_CLOCK = "SELECT SYSUTCDATETIME(), DATEPART(TZOFFSET, SYSDATETIMEOFFSET())";
     static final String ORACLE_CLOCK = "SELECT SYS_EXTRACT_UTC(SYSTIMESTAMP), EXTRACT(TIMEZONE_HOUR FROM SYSTIMESTAMP), "
             + "EXTRACT(TIMEZONE_MINUTE FROM SYSTIMESTAMP) FROM dual";
+    /** MySQL / MariaDB: UTC anı + oturum saat diliminin UTC'den farkı (dakika; ikisi de ifadenin başlangıç anı). */
+    static final String MYSQL_CLOCK = "SELECT UTC_TIMESTAMP(6), TIMESTAMPDIFF(MINUTE, UTC_TIMESTAMP(), NOW())";
 
     /**
      * Veritabanı saati (sınıf belgesi {@link DbClock}) — kullanıcının sorgusundan ÖNCE, aynı salt-okur oturumda. Okunamazsa
@@ -453,6 +455,7 @@ public class DbQueryRunner {
                 case POSTGRESQL -> PG_CLOCK;
                 case MSSQL -> MSSQL_CLOCK;
                 case ORACLE -> ORACLE_CLOCK;
+                case MYSQL -> MYSQL_CLOCK;
             };
             try (Statement st = s.conn.createStatement()) {
                 s.stmt = st;
@@ -466,7 +469,7 @@ public class DbQueryRunner {
                             int off = rs.getInt(2);
                             yield now == null ? null : new DbClock(now.toInstant(), java.time.ZoneOffset.ofTotalSeconds(off));
                         }
-                        case MSSQL -> {
+                        case MSSQL, MYSQL -> {
                             java.time.LocalDateTime utc = rs.getObject(1, java.time.LocalDateTime.class);
                             int minutes = rs.getInt(2);
                             yield utc == null ? null : new DbClock(utc.toInstant(java.time.ZoneOffset.UTC),
@@ -673,7 +676,8 @@ public class DbQueryRunner {
 
     /**
      * Maliyet ön kontrolü (sorgu ÇALIŞTIRILMAZ): PostgreSQL {@code EXPLAIN (FORMAT JSON)} → Total Cost / Plan Rows; MSSQL
-     * {@code SET SHOWPLAN_XML ON} → StatementSubTreeCost / StatementEstRows (en büyük ifade); Oracle desteklenmez.
+     * {@code SET SHOWPLAN_XML ON} → StatementSubTreeCost / StatementEstRows (en büyük ifade); MySQL / MariaDB
+     * {@code EXPLAIN FORMAT=JSON} → query_cost / cost, en büyük satır tahmini ({@link #parseMysqlPlan}); Oracle desteklenmez.
      * Çağıran sorguyu önce güvenlik denetiminden geçirir.
      */
     public PlanResult plan(DbConnectionSpec spec, String sql, int timeoutSeconds) {
@@ -697,6 +701,19 @@ public class DbQueryRunner {
                     try (ResultSet rs = st.executeQuery("EXPLAIN (FORMAT JSON) " + tagged(spec, exec))) {
                         if (!rs.next()) return new PlanResult(true, false, null, null, null);
                         return parsePgPlan(clip(rs.getString(1), MAX_PLAN_CHARS));
+                    }
+                }
+            }
+            if (spec.type() == DbType.MYSQL) {
+                // EXPLAIN sorguyu çalıştırmaz; yine de salt-okur, süre sınırlı oturumda (eski sürümlerde türetilmiş tablo
+                // EXPLAIN sırasında doldurulabilir — oturum sınırları onu da keser)
+                try (Statement st = s.conn.createStatement()) {
+                    s.stmt = st;
+                    st.setEscapeProcessing(false);
+                    st.setQueryTimeout(timeout);
+                    try (ResultSet rs = st.executeQuery("EXPLAIN FORMAT=JSON " + tagged(spec, exec))) {
+                        if (!rs.next()) return new PlanResult(true, false, null, null, null);
+                        return parseMysqlPlan(clip(rs.getString(1), MAX_PLAN_CHARS));
                     }
                 }
             }
@@ -804,6 +821,8 @@ public class DbQueryRunner {
     private Endpoint endpoint(DbConnectionSpec spec, List<InetAddress> addrs) {
         InetAddress primary = addrs.get(0);
         DbConnectionHa ha = spec.ha();
+        // MySQL / MariaDB: ek sunucu yok (devretme listesi bu türde desteklenmez) — yalnız birincil adres
+        if (spec.type() == DbType.MYSQL) return new Endpoint(primary, List.of());
         if (spec.type() == DbType.MSSQL) {
             if (!ha.mssqlMultiSubnetFailover() || addrs.size() < 2) return new Endpoint(primary, List.of());
             return new Endpoint(firstReachable(addrs, spec), List.of());
@@ -902,7 +921,99 @@ public class DbQueryRunner {
                 exec(s, "SET DEADLOCK_PRIORITY LOW");
             }
             case ORACLE -> exec(s, "SET TRANSACTION READ ONLY");
+            case MYSQL -> setupMysql(s, timeoutSeconds);
         }
+    }
+
+    /**
+     * MySQL / MariaDB oturumu (SİSTEMİN ifadeleri): önce {@code sql_mode}'dan sözcük çözümlemesini değiştiren kipler
+     * düşürülür — {@code NO_BACKSLASH_ESCAPES} ters bölüyü kaçış saymaz, {@code ANSI_QUOTES} çift tırnağı ad yapar; ikisi de
+     * güvenlik denetiminin sözcük ayrıştırıcısıyla sunucunun aynı metni FARKLI bölmesine (denetimi atlatmaya) yol açardı.
+     * Sonra READ COMMITTED, salt-okur oturum + işlem, 2 sn kilit bekleme ({@code innodb_lock_wait_timeout} satır kilidi,
+     * {@code lock_wait_timeout} üst veri kilidi) ve tür ayrımlı ifade süre sınırı (MySQL {@code max_execution_time} ms,
+     * MariaDB {@code max_statement_time} sn; değişken yoksa JDBC sorgu zaman aşımı yine geçerli). Okunamayan / geçersiz
+     * {@code sql_mode} → oturum kurulamaz (sorgu çalışmaz).
+     */
+    static void setupMysql(Session s, int timeoutSeconds) throws SQLException {
+        String mode = readSqlMode(s);
+        String clean = cleanSqlMode(mode);
+        if (clean == null) throw new SQLException("Oturumun sql_mode değeri okunamadı");
+        if (!clean.equals(mode)) exec(s, "SET SESSION sql_mode = '" + clean + "'");
+        s.conn.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+        exec(s, "SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED");
+        exec(s, "SET SESSION TRANSACTION READ ONLY");
+        exec(s, "SET SESSION innodb_lock_wait_timeout = 2");
+        exec(s, "SET SESSION lock_wait_timeout = 2");
+        long seconds = Math.max(1, timeoutSeconds);
+        String mysqlLimit = "SET SESSION max_execution_time = " + seconds * 1_000L;
+        String mariaLimit = "SET SESSION max_statement_time = " + seconds;
+        boolean maria = isMariaDb(s.version);
+        if (!trySessionVar(s, maria ? mariaLimit : mysqlLimit)) trySessionVar(s, maria ? mysqlLimit : mariaLimit);
+        exec(s, "START TRANSACTION READ ONLY");
+    }
+
+    /** Sunucu sürüm metninde MariaDB izi (ürün adı ya da sürüm soneki); bilinmiyorsa false (MySQL değişkeni önce denenir). */
+    static boolean isMariaDb(String version) {
+        return version != null && version.toLowerCase(java.util.Locale.ROOT).contains("mariadb");
+    }
+
+    /** Bilinmeyen sistem değişkeni (1193) → false; başka her hata yayılır (oturum kurulamaz). */
+    private static boolean trySessionVar(Session s, String sql) throws SQLException {
+        try {
+            exec(s, sql);
+            return true;
+        } catch (SQLException e) {
+            if (e.getErrorCode() == MYSQL_UNKNOWN_VARIABLE) return false;
+            throw e;
+        }
+    }
+
+    static final int MYSQL_UNKNOWN_VARIABLE = 1193;
+    /** {@code sql_mode} metni sınırı (sunucunun izin verdiği tüm kiplerin toplamından çok daha uzun). */
+    static final int MAX_SQL_MODE_CHARS = 2_000;
+    /** Sözcük çözümlemesini değiştiren kipler (ve onları içeren eski bileşik kipler) — oturumdan düşürülür. */
+    static final java.util.Set<String> UNSAFE_SQL_MODES = java.util.Set.of("NO_BACKSLASH_ESCAPES", "ANSI_QUOTES", "ANSI",
+            "DB2", "MAXDB", "MSSQL", "ORACLE", "POSTGRESQL", "MYSQL323", "MYSQL40");
+
+    private static String readSqlMode(Session s) throws SQLException {
+        try (Statement st = s.conn.createStatement()) {
+            s.stmt = st;
+            st.setEscapeProcessing(false);
+            st.setQueryTimeout(SETUP_TIMEOUT_SECONDS);
+            try (ResultSet rs = st.executeQuery("SELECT @@SESSION.sql_mode")) {
+                if (!rs.next()) throw new SQLException("Oturumun sql_mode değeri okunamadı");
+                String v = rs.getString(1);
+                return v == null ? "" : v;
+            }
+        }
+    }
+
+    /**
+     * Güvensiz kipler düşürülmüş {@code sql_mode}; değer beklenen biçimde değilse (yalnız {@code [A-Z0-9_]} adlar, virgülle)
+     * null. Sıra korunur; eşleşme büyük harfe çevrilerek yapılır.
+     */
+    static String cleanSqlMode(String mode) {
+        if (mode == null || mode.length() > MAX_SQL_MODE_CHARS) return null;
+        if (mode.isEmpty()) return "";
+        StringBuilder out = new StringBuilder();
+        int start = 0, n = mode.length();
+        while (start <= n) {
+            int comma = mode.indexOf(',', start);
+            int end = comma < 0 ? n : comma;
+            String name = mode.substring(start, end).trim().toUpperCase(java.util.Locale.ROOT);
+            if (name.isEmpty()) return null;
+            for (int i = 0; i < name.length(); i++) {
+                char ch = name.charAt(i);
+                if (!((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_')) return null;
+            }
+            if (!UNSAFE_SQL_MODES.contains(name)) {
+                if (!out.isEmpty()) out.append(',');
+                out.append(name);
+            }
+            if (comma < 0) break;
+            start = comma + 1;
+        }
+        return out.toString();
     }
 
     private static void exec(Session s, String sql) throws SQLException {
@@ -1156,6 +1267,74 @@ public class DbQueryRunner {
         }
     }
 
+    /** EXPLAIN FORMAT=JSON gezisinde en çok düğüm (sınırlı; daha büyük plan kısmen okunur). */
+    static final int MAX_PLAN_NODES = 20_000;
+
+    /**
+     * MySQL / MariaDB {@code EXPLAIN FORMAT=JSON}: maliyet = MySQL {@code query_block.cost_info.query_cost}, yoksa MariaDB
+     * 11+ {@code query_block.cost}, yoksa MySQL yeni biçim {@code estimated_total_cost}, yoksa (UNION) ağaçtaki tüm
+     * {@code query_cost} toplamı; satır = ağaçtaki en büyük {@code rows_produced_per_join} / {@code estimated_rows} /
+     * MariaDB {@code rows}. Maliyet bulunamazsa (MariaDB 10.x) ok=false → karar "bilinmiyor" (kayıt engellenmez).
+     */
+    static PlanResult parseMysqlPlan(String json) {
+        if (json == null) return new PlanResult(true, false, null, null, null);
+        try {
+            JsonNode root = JSON.readTree(json);
+            if (root == null || !root.isObject()) return new PlanResult(true, false, null, null, null);
+            JsonNode qb = root.path("query_block");
+            Double cost = planNumber(qb.path("cost_info").path("query_cost"));
+            if (cost == null) cost = planNumber(qb.path("cost"));
+            if (cost == null) cost = planNumber(root.path("estimated_total_cost"));
+            Double rows = null, costSum = null;
+            java.util.ArrayDeque<JsonNode> todo = new java.util.ArrayDeque<>();
+            todo.add(root);
+            int seen = 0;
+            while (!todo.isEmpty() && seen < MAX_PLAN_NODES) {
+                JsonNode n = todo.poll();
+                seen++;
+                if (n.isObject()) {
+                    for (var it = n.properties().iterator(); it.hasNext(); ) {
+                        var e = it.next();
+                        String k = e.getKey();
+                        JsonNode v = e.getValue();
+                        if ("rows_produced_per_join".equals(k) || "estimated_rows".equals(k) || "rows".equals(k)) {
+                            Double d = planNumber(v);
+                            if (d != null && (rows == null || d > rows)) rows = d;
+                        } else if ("query_cost".equals(k)) {
+                            Double d = planNumber(v);
+                            if (d != null) costSum = costSum == null ? d : costSum + d;
+                        }
+                        if (v.isContainerNode()) todo.add(v);
+                    }
+                } else if (n.isArray()) {
+                    for (JsonNode c : n) if (c.isContainerNode()) todo.add(c);
+                }
+            }
+            if (cost == null) cost = costSum;
+            return new PlanResult(true, cost != null, cost, rows, null);
+        } catch (Exception e) {
+            return new PlanResult(true, false, null, null, null);
+        }
+    }
+
+    /** Sayı ya da sayı metni ("1.25"); sonlu değilse / bozuksa null. */
+    private static Double planNumber(JsonNode v) {
+        if (v == null || v.isMissingNode() || v.isNull()) return null;
+        double d;
+        if (v.isNumber()) {
+            d = v.asDouble();
+        } else if (v.isTextual() && v.textValue().length() <= 40) {
+            try {
+                d = Double.parseDouble(v.textValue().trim());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        } else {
+            return null;
+        }
+        return Double.isFinite(d) && d >= 0 ? d : null;
+    }
+
     /** SHOWPLAN XML'inden en büyük StatementSubTreeCost / StatementEstRows (doğrusal; XML ayrıştırıcısı yok → XXE yok). */
     static PlanResult parseShowplan(String xml) {
         if (xml == null) return new PlanResult(true, false, null, null, null);
@@ -1206,10 +1385,15 @@ public class DbQueryRunner {
                     "Connecting to this server is not allowed · A network safety rule (internal network / local address / "
                     + "cloud metadata) blocks the target · Review the allowed targets with your administrator.");
             case DbQueryErrors.DB_DRIVER -> e instanceof InvalidSpecException
-                    ? Msg.t("Bağlantı tanımı geçersiz (" + e.getMessage() + ") · Veritabanı / servis adı yalnız harf, rakam, "
+                    ? (type == DbType.MYSQL
+                    ? Msg.t("Bağlantı tanımı geçersiz (" + e.getMessage() + ") · MySQL / MariaDB veritabanı adı yalnız harf, "
+                    + "rakam, '_', '$', '-' içerebilir (en çok 64) · Bağlantıyı düzeltin.", "The connection definition is invalid ("
+                    + e.getMessage() + ") · A MySQL / MariaDB database name may contain only letters, digits, '_', '$', '-' "
+                    + "(at most 64) · Fix the connection.")
+                    : Msg.t("Bağlantı tanımı geçersiz (" + e.getMessage() + ") · Veritabanı / servis adı yalnız harf, rakam, "
                     + "'_', '.', '$', '#', '-' içerebilir · Bağlantıyı düzeltin.", "The connection definition is invalid ("
                     + e.getMessage() + ") · Database / service names may contain only letters, digits, '_', '.', '$', '#', "
-                    + "'-' · Fix the connection.")
+                    + "'-' · Fix the connection."))
                     : Msg.t("Veritabanı sürücüsü çalışmadı (" + raw + ") · Sürücü eksik ya da bağlantı "
                     + "biçimini kabul etmedi · Yöneticinize bildirin.", "The database driver failed ("
                     + raw + ") · The driver is missing or rejected the connection format · Tell your "

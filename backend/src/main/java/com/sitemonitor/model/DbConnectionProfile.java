@@ -27,7 +27,7 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 public class DbConnectionProfile {
 
-    public static final String ORACLE = "ORACLE", MSSQL = "MSSQL", POSTGRESQL = "POSTGRESQL";
+    public static final String ORACLE = "ORACLE", MSSQL = "MSSQL", POSTGRESQL = "POSTGRESQL", MYSQL = "MYSQL";
     public static final String ORACLE_SERVICE = "SERVICE", ORACLE_SID = "SID";
 
     @Id
@@ -41,7 +41,7 @@ public class DbConnectionProfile {
     @Column(nullable = false, length = 120)
     private String name;
 
-    /** {@link #ORACLE} | {@link #MSSQL} | {@link #POSTGRESQL}. */
+    /** {@link #ORACLE} | {@link #MSSQL} | {@link #POSTGRESQL} | {@link #MYSQL} (MySQL ve MariaDB). */
     @Column(name = "db_type", nullable = false, length = 12)
     private String dbType;
 
@@ -51,7 +51,7 @@ public class DbConnectionProfile {
     @Column(nullable = false)
     private Integer port;
 
-    /** PostgreSQL / MSSQL veritabanı adı ya da Oracle servis adı / SID. */
+    /** PostgreSQL / MSSQL / MySQL veritabanı adı (MySQL'de isteğe bağlı) ya da Oracle servis adı / SID. */
     @Column(name = "database_name", length = 128)
     private String databaseName;
 

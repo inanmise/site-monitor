@@ -68,6 +68,20 @@ import java.util.concurrent.TimeoutException;
  * kendi (otonom) işlemiyle yazabilir; sayısal bir ölçüm de az sayıda bit taşıyan bir veri kanalı olabilir. Bu yüzden izleme
  * hesabı EN AZ AYRICALIKLI, EXECUTE yetkisi OLMAYAN salt-okur bir hesap OLMALIDIR — denetim bu yetki sınırının yerini
  * tutmaz.
+ *
+ * <p><b>MySQL / MariaDB (V-B, 2026-12-24):</b> sözcük katmanı MySQL lehçesini bilir — ters tırnaklı adlar, {@code #} satır
+ * yorumu, {@code --} yalnız ardından boşluk / satır sonu gelince yorum, metinlerde ters bölü kaçışı (çalıştırıcı oturumda
+ * {@code NO_BACKSLASH_ESCAPES} ve {@code ANSI_QUOTES}'u kaldırır, böylece sunucu metni bizimle aynı okur), iç içe olmayan
+ * blok yorum. Çalıştırılabilir yorumlar ({@code /*!…}, {@code /*M!…}) ve iyileştirici ipuçları ({@code /*+…}) reddedilir
+ * ({@link #SQL_EXECUTABLE_COMMENT}). Ek yasaklar: bekletme / kilit / çoğaltma bekleme fonksiyonları ({@code SLEEP},
+ * {@code BENCHMARK}, {@code GET_LOCK}, {@code IS_FREE_LOCK}, {@code MASTER_POS_WAIT} …), {@code LOAD_FILE},
+ * {@code INTO OUTFILE / DUMPFILE / @değişken}, {@code LOCK IN SHARE MODE}, {@code FOR UPDATE / SHARE}, {@code :=} değişken
+ * ataması, {@code PROCEDURE ANALYSE}, nitelikli (başka şemadaki / {@code sys} şemasındaki) saklı fonksiyon çağrısı,
+ * {@code sys} / {@code mysql} sistem şemalarından okuma ve ters tırnak dışındaki {@code $}. {@code HANDLER}, {@code SET}, {@code LOAD DATA}, {@code CALL}, {@code DO},
+ * {@code PREPARE} / {@code EXECUTE} zaten genel kurallarla reddedilir. {@code FEDERATED} bir tablo motorudur — SELECT'ten
+ * yeni uzak bağlantı açılamaz; var olan bir FEDERATED tablo okunabilir (hesabın yetkisi sınırlar). Tek parçalı bir saklı
+ * fonksiyon ({@code SELECT benim_fn()}) yerleşik fonksiyondan ayırt edilemez — oturum salt-okur işlemde çalıştığı için yazamaz,
+ * ama yine de hesap EXECUTE yetkisi olmayan salt-okur bir hesap OLMALIDIR.
  */
 public final class DbQuerySqlGuard {
 
@@ -80,12 +94,18 @@ public final class DbQuerySqlGuard {
             SQL_INTO = "SQL_INTO", SQL_FORBIDDEN_FUNCTION = "SQL_FORBIDDEN_FUNCTION", SQL_LOCK_HINT = "SQL_LOCK_HINT",
             SQL_MSSQL_NOLOCK_REQUIRED = "SQL_MSSQL_NOLOCK_REQUIRED", SQL_UNPARSABLE = "SQL_UNPARSABLE",
             /** Oracle {@code tablo@bağlantı}, MSSQL dört parçalı ad (bağlı sunucu) — uzak okuma denetlenemez. */
-            SQL_REMOTE_OBJECT = "SQL_REMOTE_OBJECT";
+            SQL_REMOTE_OBJECT = "SQL_REMOTE_OBJECT",
+            /**
+             * MySQL / MariaDB çalıştırılabilir yorumu ({@code /*!…*}{@code /}, {@code /*M!…*}{@code /}) ya da iyileştirici
+             * ipucu ({@code /*+…*}{@code /}) — sunucu bunların içini SQL olarak ÇALIŞTIRIR (V-B, 2026-12-24).
+             */
+            SQL_EXECUTABLE_COMMENT = "SQL_EXECUTABLE_COMMENT";
 
     /** Tüm kodlar (ön yüz çeviri anahtarları {@code dbq.guard.<CODE>} bununla eşleşir). */
     public static final List<String> CODES = List.of(SQL_EMPTY, SQL_TOO_LONG, SQL_CONTROL_CHAR, SQL_UNTERMINATED,
             SQL_MULTIPLE_STATEMENTS, SQL_NOT_SELECT, SQL_FORBIDDEN_KEYWORD, SQL_LOCKING_CLAUSE, SQL_INTO,
-            SQL_FORBIDDEN_FUNCTION, SQL_LOCK_HINT, SQL_MSSQL_NOLOCK_REQUIRED, SQL_UNPARSABLE, SQL_REMOTE_OBJECT);
+            SQL_FORBIDDEN_FUNCTION, SQL_LOCK_HINT, SQL_MSSQL_NOLOCK_REQUIRED, SQL_UNPARSABLE, SQL_REMOTE_OBJECT,
+            SQL_EXECUTABLE_COMMENT);
 
     /** {@code SQL_UNPARSABLE} belirteci: ayrıştırma zaman / izin sınırına takıldı (sorgu kötü değil — "şimdilik atla"). */
     public static final String TOKEN_TIMEOUT = "TIMEOUT";
@@ -99,7 +119,8 @@ public final class DbQuerySqlGuard {
     /**
      * @param code    kalıcı kod (SQL_EMPTY, SQL_TOO_LONG, SQL_CONTROL_CHAR, SQL_UNTERMINATED, SQL_MULTIPLE_STATEMENTS,
      *                SQL_NOT_SELECT, SQL_FORBIDDEN_KEYWORD, SQL_LOCKING_CLAUSE, SQL_INTO, SQL_FORBIDDEN_FUNCTION,
-     *                SQL_LOCK_HINT, SQL_MSSQL_NOLOCK_REQUIRED, SQL_UNPARSABLE, SQL_REMOTE_OBJECT)
+     *                SQL_LOCK_HINT, SQL_MSSQL_NOLOCK_REQUIRED, SQL_UNPARSABLE, SQL_REMOTE_OBJECT,
+     *                SQL_EXECUTABLE_COMMENT)
      * @param token   ihlale yol açan sözcük / fonksiyon / tablo (yoksa null)
      * @param message kullanıcıya gösterilecek açıklama (Msg.t — istek dilinde)
      * @param line    1 tabanlı satır (bilinmiyorsa null)
@@ -199,6 +220,23 @@ public final class DbQuerySqlGuard {
     /** Tam ad eşleşmesiyle yasak kısa / genel fonksiyon adları (önek olsalar yanlış pozitif verirdi). */
     static final Set<String> FORBIDDEN_FN_EXACT = Set.of(
             "SLEEP", "BENCHMARK", "GET_LOCK", "RELEASE_LOCK", "LOAD_FILE", "URITYPE", "HTP", "HTF");
+
+    /**
+     * Yalnız MySQL / MariaDB'de tam adla yasak fonksiyonlar: kilit, çoğaltma bekleme (sorguyu süresiz bekletir) ve bilinen
+     * işletim sistemi komut UDF'leri. {@code SLEEP}, {@code BENCHMARK}, {@code GET_LOCK}, {@code RELEASE_LOCK},
+     * {@code LOAD_FILE} her lehçede yasaktır ({@link #FORBIDDEN_FN_EXACT}).
+     */
+    static final Set<String> MYSQL_FORBIDDEN_FN = Set.of(
+            "IS_FREE_LOCK", "IS_USED_LOCK", "RELEASE_ALL_LOCKS", "MASTER_POS_WAIT", "SOURCE_POS_WAIT",
+            "WAIT_FOR_EXECUTED_GTID_SET", "WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS", "MASTER_GTID_WAIT", "SYS_EXEC", "SYS_EVAL",
+            "SYS_GET", "SYS_SET", "LASTVAL");
+
+    /**
+     * MySQL / MariaDB'de tablo / görünüm olarak OKUNMAYAN sistem şemaları: {@code sys} (yardımcı görünümleri yetki ve ayar
+     * bilgisi açar, saklı yordamları oturum ayarı değiştirir) ve {@code mysql} (kullanıcı / yetki / parola özeti tabloları).
+     * {@code information_schema} ve {@code performance_schema} serbesttir (DBA şablonları onları okur).
+     */
+    static final Set<String> MYSQL_SYSTEM_SCHEMAS = Set.of("SYS", "MYSQL");
 
     /** Nitelikli adın HERHANGİ bir parçasında yasak paket önekleri ({@code SYS.DBMS_LOCK.SLEEP}). */
     private static final List<String> FORBIDDEN_PACKAGE_PREFIXES = List.of("DBMS_", "UTL_", "OWA_");
@@ -308,6 +346,12 @@ public final class DbQuerySqlGuard {
             if (SQL_UNTERMINATED.equals(lx.error()))
                 return single(SQL_UNTERMINATED, null, msgUnterminated(lx.errorDetail(), pos(lx.errorPos())),
                         line(lx.errorPos()), col(lx.errorPos()));
+            if (SQL_EXECUTABLE_COMMENT.equals(lx.error()))
+                return single(SQL_EXECUTABLE_COMMENT, null, msgExecutableComment(lx.errorDetail(), pos(lx.errorPos())),
+                        line(lx.errorPos()), col(lx.errorPos()));
+            if (lx.error() != null)   // bilinmeyen sözcük katmanı hatası: asla "temiz" sayılmaz
+                return single(SQL_UNPARSABLE, null, msgUnparsable(pos(lx.errorPos()), null), line(lx.errorPos()),
+                        col(lx.errorPos()));
             tk = lx.tokens();
             if (tk.isEmpty()) return single(SQL_EMPTY, null, msgEmpty(), null, null);
             consumed = new boolean[tk.size()];
@@ -356,6 +400,15 @@ public final class DbQuerySqlGuard {
                 if (consumed[i]) continue;
                 SqlLexer.Token t = tk.get(i);
                 if (t.kind() == SqlLexer.Kind.SYMBOL) {
+                    if (type == DbType.MYSQL && t.isSymbol(':')) {
+                        consumed[i] = true;
+                        add(SQL_FORBIDDEN_KEYWORD, ":=", msgMysqlAssign(pos(t.start())), t.start());
+                        continue;
+                    }
+                    if (type == DbType.MYSQL && t.isSymbol('$')) {
+                        add(SQL_FORBIDDEN_KEYWORD, "$", msgMysqlDollar(pos(t.start())), t.start());
+                        continue;
+                    }
                     if (type == DbType.ORACLE && t.isSymbol('@')) {
                         String name = (i > 0 && tk.get(i - 1).isName() ? tk.get(i - 1).text() : "")
                                 + "@" + (i + 1 < n && tk.get(i + 1).isName() ? tk.get(i + 1).text() : "");
@@ -389,6 +442,17 @@ public final class DbQuerySqlGuard {
                         continue;
                     }
                 }
+                if (type == DbType.MYSQL && "LOCK".equals(u) && i + 3 < n && tk.get(i + 1).isWord("IN")
+                        && tk.get(i + 2).isWord("SHARE") && tk.get(i + 3).isWord("MODE")) {
+                    for (int j = i; j <= i + 3; j++) consumed[j] = true;
+                    add(SQL_LOCKING_CLAUSE, "LOCK IN SHARE MODE", msgLocking("LOCK IN SHARE MODE", pos(t.start())),
+                            t.start());
+                    continue;
+                }
+                if (type == DbType.MYSQL && "PROCEDURE".equals(u)) {
+                    add(SQL_FORBIDDEN_KEYWORD, u, msgKeyword(u, pos(t.start())), t.start());
+                    continue;
+                }
                 if ("NEXT".equals(u) && i + 2 < n && tk.get(i + 1).isWord("VALUE") && tk.get(i + 2).isWord("FOR")) {
                     consumed[i + 1] = consumed[i + 2] = true;
                     add(SQL_FORBIDDEN_FUNCTION, "NEXT VALUE FOR", msgSequence("NEXT VALUE FOR", pos(t.start())), t.start());
@@ -407,6 +471,10 @@ public final class DbQuerySqlGuard {
                     add(SQL_FORBIDDEN_KEYWORD, u, msgKeyword(u, pos(t.start())), t.start());
                     continue;
                 }
+                // MySQL dizin ipucu: "USE INDEX (…)" / "USE KEY (…)" — USE komutu tek deyim kuralı ve SELECT / WITH
+                // başlangıcı yüzünden zaten çalışamaz; ipucu yalnız plan seçer, veri değiştirmez, kilit almaz.
+                if (type == DbType.MYSQL && "USE".equals(u) && i + 1 < n
+                        && (tk.get(i + 1).isWord("INDEX") || tk.get(i + 1).isWord("KEY"))) continue;
                 if (SOFT.contains(u) && softTriggered(i)) {
                     add(SQL_FORBIDDEN_KEYWORD, u, msgSoftKeyword(u, pos(t.start())), t.start());
                     continue;
@@ -453,7 +521,8 @@ public final class DbQuerySqlGuard {
             }
             String last = t.upper();
             String shown = sql.substring(tk.get(j).start(), t.end());
-            boolean forbidden = FORBIDDEN_FN_EXACT.contains(last);
+            boolean forbidden = FORBIDDEN_FN_EXACT.contains(last)
+                    || (type == DbType.MYSQL && MYSQL_FORBIDDEN_FN.contains(last));
             for (String p : FORBIDDEN_FN_PREFIXES) if (last.startsWith(p)) { forbidden = true; break; }
             for (String part : parts)
                 for (String p : FORBIDDEN_PACKAGE_PREFIXES) if (part.startsWith(p)) { forbidden = true; break; }
@@ -472,6 +541,8 @@ public final class DbQuerySqlGuard {
                     add(SQL_FORBIDDEN_FUNCTION, shown, msgMssqlUdf(shown, pos(tk.get(j).start())), tk.get(j).start());
             } else if (parts.size() >= 2 && type == DbType.ORACLE) {
                 add(SQL_FORBIDDEN_FUNCTION, shown, msgOraclePackage(shown, pos(tk.get(j).start())), tk.get(j).start());
+            } else if (parts.size() >= 2 && type == DbType.MYSQL) {
+                add(SQL_FORBIDDEN_FUNCTION, shown, msgMysqlQualified(shown, pos(tk.get(j).start())), tk.get(j).start());
             }
         }
 
@@ -669,6 +740,15 @@ public final class DbQuerySqlGuard {
                 List<String> parts = splitName(ref.table().getFullyQualifiedName());
                 if (ref.cte()) continue;
                 if (tables.size() < MAX_TABLES && normalized != null && !normalized.isEmpty()) tables.add(normalized);
+                if (type == DbType.MYSQL && parts.size() >= 2) {
+                    String schema = unquote(parts.get(parts.size() - 2)).toUpperCase(Locale.ROOT);
+                    if (MYSQL_SYSTEM_SCHEMAS.contains(schema)) {
+                        String shown = ref.table().getFullyQualifiedName();
+                        int p = positionOfName(parts.get(parts.size() - 2), 0);
+                        Integer src = p >= 0 ? tk.get(p).start() : null;
+                        add(SQL_FORBIDDEN_KEYWORD, shown, msgMysqlSystemSchema(shown, src == null ? "" : pos(src)), src);
+                    }
+                }
                 if (type != DbType.MSSQL) continue;
                 String shown = ref.table().getFullyQualifiedName();
                 int p = positionOfName(parts.isEmpty() ? shown : parts.get(parts.size() - 1), nameSearchFrom);
@@ -1152,6 +1232,48 @@ public final class DbQuerySqlGuard {
                         + "göründüğünden farklı çalışmasına yol açabilir · Sorguyu düz metin olarak yeniden yazın ya da yapıştırın.",
                 "The query contains an invisible control or formatting character" + at + " · Such characters can make "
                         + "the query run differently from how it looks · Retype or paste the query as plain text.");
+    }
+
+    private static String msgExecutableComment(String kind, String at) {
+        boolean hint = "hint".equals(kind);
+        return Msg.t((hint ? "İyileştirici ipucu (/*+ … */) kullanılamaz" : "Çalıştırılabilir yorum (/*! … */) kullanılamaz")
+                        + at + " · MySQL / MariaDB bu yorumların içini SQL olarak çalıştırır; içerik denetlenemez · Yorumu "
+                        + "kaldırın ya da düz bir yorum (/* … */) olarak yazın.",
+                (hint ? "An optimizer hint (/*+ … */) is not allowed" : "An executable comment (/*! … */) is not allowed")
+                        + at + " · MySQL / MariaDB runs the inside of such comments as SQL; it cannot be checked · Remove "
+                        + "the comment or write it as a plain comment (/* … */).");
+    }
+
+    private static String msgMysqlAssign(String at) {
+        return Msg.t("Değişken ataması (:=) kullanılamaz" + at + " · Atama oturum durumunu değiştirir; izleme sorgusu yalnız "
+                        + "okumalı · Atamayı kaldırın.",
+                "Variable assignment (:=) is not allowed" + at + " · An assignment changes session state; a monitoring "
+                        + "query must only read · Remove the assignment.");
+    }
+
+    private static String msgMysqlDollar(String at) {
+        return Msg.t("MySQL'de '$' yalnız ters tırnaklı ad içinde kullanılabilir" + at + " · Ters tırnak dışındaki '$' "
+                        + "denetimde güvenle okunamaz · Adı ters tırnakla yazın (`ad$1`).",
+                "In MySQL '$' may only be used inside a backtick-quoted name" + at + " · An unquoted '$' cannot be read "
+                        + "safely by the check · Quote the name with backticks (`name$1`).");
+    }
+
+    private static String msgMysqlSystemSchema(String name, String at) {
+        return Msg.t("'" + clip(name, 80) + "' okunamaz" + at + " · MySQL / MariaDB sys ve mysql şemaları kullanıcı, yetki ve "
+                        + "sunucu ayarı bilgisi taşır; izleme sorgusu bunlara dokunmamalı · Uygulama tablolarını ya da "
+                        + "information_schema / performance_schema görünümlerini kullanın.",
+                "'" + clip(name, 80) + "' cannot be read" + at + " · The MySQL / MariaDB sys and mysql schemas hold user, "
+                        + "privilege and server setting data; a monitoring query must not touch them · Use the "
+                        + "application tables or the information_schema / performance_schema views.");
+    }
+
+    private static String msgMysqlQualified(String fn, String at) {
+        return Msg.t("Nitelikli fonksiyon çağrısı '" + clip(fn, 80) + "' kullanılamaz" + at + " · Başka bir şemadaki (sys "
+                        + "dahil) saklı fonksiyon ne yaptığı bilinmeden çalışır · Yerleşik bir fonksiyon kullanın ya da "
+                        + "değeri bir tablodan / görünümden okuyun.",
+                "The qualified function call '" + clip(fn, 80) + "' is not allowed" + at + " · A stored function in "
+                        + "another schema (sys included) runs without its effect being known · Use a built-in function or "
+                        + "read the value from a table or view.");
     }
 
     private static String msgUnterminated(String what, String at) {

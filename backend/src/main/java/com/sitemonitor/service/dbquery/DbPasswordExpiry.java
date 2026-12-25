@@ -20,6 +20,8 @@ import java.time.ZoneId;
  *       bitiş değeri günden güne kaymasın (bildirim "bitiş değeri başına bir kez").</li>
  *   <li>Oracle: {@code user_users.expiry_date} — NULL = süresiz. DATE saat dilimi taşımaz; İstanbul saati sayılır (eşikler gün
  *       ölçeğinde, birkaç saatlik fark önemsiz).</li>
+ *   <li>MySQL / MariaDB (2026-12-25, V-B): bitiş tarihi {@code mysql.user.password_last_changed} + ömür gerektirir; o tablo
+ *       ek yetki ister (salt-okur hesapta yoktur). Tahmin yürütülmez: her zaman {@link #UNKNOWN} — sorgu gönderilmez.</li>
  * </ul>
  *
  * Okuma hatası = bilinmiyor (null) — hiçbir zaman çalıştırmayı / denemeyi engellemez. PostgreSQL'de başarısız ifade işlemi
@@ -68,6 +70,8 @@ public final class DbPasswordExpiry {
     /** Hesabın parola bitişini okur; okunamazsa null (bilinmiyor — çağıran yazmaz). Asla fırlatmaz. */
     static Result read(Connection c, DbType type, LocalDate today) {
         if (c == null || type == null) return null;
+        // Ek yetki olmadan okunamaz → bilinmiyor (sorgu yok, oturum etkilenmez)
+        if (type == DbType.MYSQL) return Result.UNKNOWN_RESULT;
         java.sql.Savepoint sp = null;
         boolean ok = false;
         try {
@@ -76,6 +80,7 @@ public final class DbPasswordExpiry {
                 case POSTGRESQL -> PG_SQL;
                 case MSSQL -> MSSQL_SQL;
                 case ORACLE -> ORACLE_SQL;
+                case MYSQL -> throw new IllegalStateException("MySQL parola bitişi okunmaz");
             };
             try (Statement st = c.createStatement()) {
                 st.setEscapeProcessing(false);
@@ -94,6 +99,7 @@ public final class DbPasswordExpiry {
                             yield fromMssql(rs.wasNull() ? null : v, today);
                         }
                         case ORACLE -> fromOracle(row, row ? rs.getObject(1, LocalDateTime.class) : null);
+                        case MYSQL -> Result.UNKNOWN_RESULT;
                     };
                     ok = true;
                     return r;

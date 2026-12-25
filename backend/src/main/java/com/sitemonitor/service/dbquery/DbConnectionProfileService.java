@@ -58,12 +58,15 @@ public class DbConnectionProfileService {
             MAX_PASSWORD = 512, MAX_DESCRIPTION = 500, MAX_INSTANCE = 64;
     public static final int MIN_CONNECT_MS = 1_000, MAX_CONNECT_MS = 30_000, DEFAULT_CONNECT_MS = 10_000;
     public static final List<String> PG_SSL_MODES = List.of("disable", "prefer", "require", "verify-full");
+    /** V-B: MySQL / MariaDB TLS kipleri, zayıftan güçlüye (MariaDB Connector/J {@code sslMode}). */
+    public static final List<String> MYSQL_SSL_MODES = DbJdbcUrls.MYSQL_SSL_MODES;
     /** "Kullanılan tablolar" listesinin tavanı (izlemelerin sorgularından birleşik). */
     static final int MAX_TABLES_USED = 100;
 
     private static final Pattern HOSTNAME = Pattern.compile("[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?");
     private static final Pattern IPV6 = Pattern.compile("[0-9A-Fa-f:.]{2,45}");
     private static final Pattern DATABASE = Pattern.compile("[A-Za-z0-9_.$#-]{1,128}");
+    private static final Pattern MYSQL_DATABASE = Pattern.compile("[A-Za-z0-9_$-]{1," + DbJdbcUrls.MYSQL_MAX_DB + "}");
     private static final Pattern INSTANCE = Pattern.compile("[A-Za-z0-9_$#-]{1,64}");
     private static final DateTimeFormatter ISO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss").withZone(ZoneOffset.UTC);
 
@@ -435,6 +438,13 @@ public class DbConnectionProfileService {
                 case "require" -> out.add(SEC_SSL_NOT_VERIFIED);
                 default -> { }
             }
+        } else if (t == DbType.MYSQL) {
+            String ssl = p.getSslMode() == null ? DbJdbcUrls.MYSQL_DEFAULT_SSL : p.getSslMode().toLowerCase(Locale.ROOT);
+            switch (ssl) {
+                case "disable" -> out.add(SEC_SSL_DISABLED);
+                case "trust" -> out.add(SEC_SSL_NOT_VERIFIED);
+                default -> { }
+            }
         } else if (t == DbType.MSSQL) {
             if (Boolean.FALSE.equals(p.getMssqlEncrypt())) out.add(SEC_MSSQL_UNENCRYPTED);
             else if (Boolean.TRUE.equals(p.getMssqlTrustServerCertificate())) out.add(SEC_MSSQL_TRUST_SERVER_CERT);
@@ -675,7 +685,10 @@ public class DbConnectionProfileService {
                 p.setMssqlReadOnlyIntent(null);
                 p.setMssqlMultiSubnetFailover(null);
             }
-            if (type != DbType.POSTGRESQL) p.setSslMode(null);
+            if (type == DbType.MYSQL) {
+                // V-B: MySQL / MariaDB TLS kipi — yeni bağlantının (ve boş değerin) varsayılanı doğrulayan "verify-full"
+                if (p.getSslMode() == null) p.setSslMode(DbJdbcUrls.MYSQL_DEFAULT_SSL);
+            } else if (type != DbType.POSTGRESQL) p.setSslMode(null);
             // r177 (H-3): YENİ bağlantının varsayılanı "require" (şifresiz olmaz); var olan "prefer" kayıtları korunur
             // (sağlık panelinde "şifresiz bağlantıya düşebilir" uyarısı — securityWarnings)
             else if (p.getSslMode() == null) p.setSslMode(create ? "require" : "prefer");
@@ -706,8 +719,8 @@ public class DbConnectionProfileService {
         }
         DbType type = DbType.parse(p.getDbType());
         if (type == null) {
-            errs.put("db_type", Msg.t("Veritabanı türü seçin: Oracle, Microsoft SQL Server ya da PostgreSQL.",
-                    "Choose a database type: Oracle, Microsoft SQL Server or PostgreSQL."));
+            errs.put("db_type", Msg.t("Veritabanı türü seçin: Oracle, Microsoft SQL Server, PostgreSQL ya da MySQL / MariaDB.",
+                    "Choose a database type: Oracle, Microsoft SQL Server, PostgreSQL or MySQL / MariaDB."));
         }
         String host = p.getHost();
         if (host == null || host.isBlank()) {
@@ -726,6 +739,14 @@ public class DbConnectionProfileService {
         if (db == null || db.isBlank()) {
             if (type == DbType.ORACLE) errs.put("database_name", Msg.t("Oracle servis adını ya da SID'yi girin.", "Enter the Oracle service name or SID."));
             else if (type == DbType.POSTGRESQL) errs.put("database_name", Msg.t("Veritabanı adını girin.", "Enter the database name."));
+        } else if (type == DbType.MYSQL) {
+            // V-B: MySQL veritabanı adı JDBC adresinin yol kısmına girer — dar küme (nokta, '#', '/' yok), en çok 64 karakter
+            if (!MYSQL_DATABASE.matcher(db).matches()) errs.put("database_name", Msg.t(
+                    "MySQL / MariaDB veritabanı adı yalnız harf, rakam ve _ $ - içerebilir (en çok 64 karakter); boş bırakılabilir.",
+                    "The MySQL / MariaDB database name can only contain letters, digits and _ $ - (at most 64 characters); it may be left empty."));
+            else if (DbJdbcUrls.isMysqlSystemDatabase(db)) errs.put("database_name", Msg.t(
+                    "mysql ve sys sistem şemaları varsayılan veritabanı olamaz · Bu şemalar kullanıcı, yetki ve sunucu ayarı bilgisi taşır · Uygulamanın veritabanını yazın ya da boş bırakın.",
+                    "The mysql and sys system schemas cannot be the default database · They hold user, privilege and server setting data · Enter the application database or leave it empty."));
         } else if (!DATABASE.matcher(db).matches()) {
             errs.put("database_name", Msg.t("Veritabanı adı yalnız harf, rakam ve _ . $ # - içerebilir (en çok 128 karakter).",
                     "The database name can only contain letters, digits and _ . $ # - (at most 128 characters)."));
@@ -750,6 +771,10 @@ public class DbConnectionProfileService {
         if (type == DbType.POSTGRESQL && p.getSslMode() != null && !PG_SSL_MODES.contains(p.getSslMode())) {
             errs.put("ssl_mode", Msg.t("SSL kipi disable, prefer, require ya da verify-full olmalı.",
                     "The SSL mode must be disable, prefer, require or verify-full."));
+        }
+        if (type == DbType.MYSQL && p.getSslMode() != null && !MYSQL_SSL_MODES.contains(p.getSslMode())) {
+            errs.put("ssl_mode", Msg.t("SSL kipi disable, trust, verify-ca ya da verify-full olmalı.",
+                    "The SSL mode must be disable, trust, verify-ca or verify-full."));
         }
         Integer ct = p.getConnectTimeoutMs();
         if (ct == null || ct < MIN_CONNECT_MS || ct > MAX_CONNECT_MS) {
@@ -937,7 +962,8 @@ public class DbConnectionProfileService {
         if (!Objects.equals(before.getOracleMode(), next.getOracleMode())) out.add("oracle_mode");
         if (!Objects.equals(before.getMssqlInstance(), next.getMssqlInstance())) out.add("mssql_instance");
         if (!Objects.equals(before.getUsername(), next.getUsername())) out.add("username");
-        if (sslRank(next.getSslMode()) < sslRank(before.getSslMode())) out.add("ssl_mode");
+        if (Objects.equals(before.getDbType(), next.getDbType())
+                && sslRank(next.getDbType(), next.getSslMode()) < sslRank(before.getDbType(), before.getSslMode())) out.add("ssl_mode");
         if (!Boolean.FALSE.equals(before.getMssqlEncrypt()) && Boolean.FALSE.equals(next.getMssqlEncrypt())) out.add("mssql_encrypt");
         if (!Boolean.TRUE.equals(before.getMssqlTrustServerCertificate()) && Boolean.TRUE.equals(next.getMssqlTrustServerCertificate())) {
             out.add("mssql_trust_server_certificate");
@@ -960,6 +986,20 @@ public class DbConnectionProfileService {
         if (mode == null) return 1;
         int i = PG_SSL_MODES.indexOf(mode.toLowerCase(Locale.ROOT));
         return i < 0 ? 1 : i;
+    }
+
+    /**
+     * Türe göre SSL kipinin gücü (V-B): MySQL / MariaDB disable 0 < trust 1 < verify-ca 2 < verify-full 3 (boş = verify-full,
+     * sürücünün bu kayıtta kullandığı değer; bilinmeyen = 0 — en zayıf sayılır, gevşetme sayılır). Diğer türler PostgreSQL
+     * sırası ({@link #sslRank(String)}; MSSQL / Oracle'da kip saklanmaz — iki taraf da null, değişiklik görünmez).
+     */
+    static int sslRank(String dbType, String mode) {
+        if (DbType.MYSQL.name().equals(dbType)) {
+            if (mode == null || mode.isBlank()) return MYSQL_SSL_MODES.indexOf(DbJdbcUrls.MYSQL_DEFAULT_SSL);
+            int i = MYSQL_SSL_MODES.indexOf(mode.toLowerCase(Locale.ROOT));
+            return Math.max(i, 0);
+        }
+        return sslRank(mode);
     }
 
     /** Tür değişince kullanan her izlemenin sorgusu yeni türle geçerli olmalı (ör. MSSQL'de NOLOCK zorunlu). */
