@@ -2112,6 +2112,9 @@ export function calcRefIssues(template, field) {
  * olmayan / muaf alan çizilmez; değeri boş alan "—" ve `unknown`; ton: hedefli alan hedefi tutturdu mu (good / bad),
  * hedefsiz alan "daha iyi" yönüne göre önceki aya karşı (iyileşme good, kötüleşme bad; yön yok / geçen ay yok / değişim yok
  * neutral). `fields` hesaplar uygulanmış değerler olmalı.
+ * `deltaTone` (2026-12-25, yönetici özeti tasarımı): önceki aya göre farkın kendi yönü — "daha iyi" yönü olan alanda
+ * iyileşme good, kötüleşme bad; yön yok / değişim yok neutral; fark yoksa null. Hedefli alanda ana ton hedefe göre
+ * kalır, fark rozeti bağımsız renklenir (sunucudaki `Tile.deltaTone` ile aynı kural).
  */
 export function summaryTiles(template, section, fields, targets, previous, channel, year, month, units = null) {
   const out = []
@@ -2143,8 +2146,11 @@ export function summaryTiles(template, section, fields, targets, previous, chann
       if (better === 'none' || !d || d.dir === 'flat') tone = 'neutral'
       else tone = (d.dir === 'up') === (better === 'higher') ? 'good' : 'bad'
     }
+    const deltaTone = !d ? null
+      : (better === 'none' || d.dir === 'flat') ? 'neutral'
+        : ((d.dir === 'up') === (better === 'higher') ? 'good' : 'bad')
     out.push({ id, label, value, delta: d ? d.text : null, dir: d ? d.dir : null, tone,
-      target: target == null ? null : formatPercent(target, lang), met, zero: zeroOk(f, cur, tplFields) })
+      target: target == null ? null : formatPercent(target, lang), met, zero: zeroOk(f, cur, tplFields), deltaTone })
   }
   return out
 }

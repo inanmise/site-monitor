@@ -6,7 +6,8 @@
 // taşma yok), açıklamada madde / kalın araç çubuğu ve önizleme; şablonda özet cümlesi ve tablo düzenleme.
 // 2026-10-15 (Faz C): otomatik trend grafikleri sığar, çubuk etiketleri üst üste binmez, ilk ay / Ocak altında yıl;
 // büyük görsel tarayıcıda yuva ölçüsüne küçültülüp yüklenir (gerçek canvas), PDF yüklenmez.
-// 2026-10-16: bölümler katlanır (kapalı başlar, açılan hatırlanır, "Tümünü aç"); rapor 30 sn'de bir ve sekme gizlenince
+// 2026-10-16: bölümler katlanır (kapalı başlar, açılan hatırlanır; 2026-12-25: rapor düzenleyicide tek açık bölüm, yalnız
+// "Tümünü kapat" — şablon düzenleyicide "Tümünü aç" kalır); rapor 30 sn'de bir ve sekme gizlenince
 // otomatik kaydedilir (`auto: true`, sessiz; hatalı alan saklı değerinde gider). Akordeonla ilgisi olmayan testler
 // bölümleri açık tohumlar (`seedOpenSections`).
 // 2026-10-17 (8. sürüm): kanal listesi — dönem kartları süzgeç, arama / sıralama, geniş kapta tablo, telefonda kart, sayfalama
@@ -1627,6 +1628,15 @@ for (const vp of VIEWPORTS) {
       const sla = card.locator('[data-slot="te-tile"][data-tile="sla-rate"]')
       await expect(sla).toHaveAttribute('data-tone', 'bad')
       await expect(sla).toContainText(/(hedef|target) %99,95/)
+      // Yeni tasarım (2026-12-25): fark rozeti kendi tonunu taşır, hedef satırı tutturuldu / tutturulamadı der
+      const txDelta = card.locator('[data-slot="te-tile"][data-tile="total-tx"] [data-slot="te-tile-delta"]')
+      await expect(txDelta).toHaveAttribute('data-delta-tone', 'neutral')
+      await expect(txDelta).toHaveAttribute('data-dir', 'up')
+      await expect(sla.locator('[data-slot="te-tile-met"]')).toHaveAttribute('data-met', 'false')
+      const clippedLabels = await card.locator('[data-slot="te-tile-label"], [data-slot="te-tile-sub"]').evaluateAll(
+        (els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent))
+      expect(clippedLabels, 'kutucuk etiketi / alt satırı kesilmez').toEqual([])
+      await card.locator('[data-slot="te-tiles"]').screenshot({ path: `test-results/channel-reports-tiles-${vp.name}.png` })
       // Kutucuklar özet kartının içinde; geniş ekranda yan yana, telefonda alt alta; metin kesilmez
       const cb = await card.boundingBox()
       const boxes = await tiles.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height } }))
@@ -2455,9 +2465,9 @@ for (const vp of VIEWPORTS) {
       await expect.poll(() => sends).toBe(1)
 
       // Bölüm kartı yeniden tasarımı (2026-10-17): TÜM bölümler açıkken tek çerçeve + başlık ayracı — yatay taşma, kırpılan
-      // metin, küçük dokunma hedefi yok (tohum bölümleri açık getirir; kapalı kaldıysa gezinme satırındaki "Tümünü aç")
-      const allBtn = editor.locator('[data-slot="te-report-nav"] [data-slot="te-sections-all"]')
-      if (/Tümünü aç|Expand all/.test(await allBtn.innerText())) await allBtn.click()
+      // metin, küçük dokunma hedefi yok. Kullanıcı artık tek bölüm açar (2026-12-25); tüm içerikleri birlikte ölçebilmek için
+      // tohum ({all:true}) bölümleri açık getirir ve kayıt / gönderim bu durumu yazmaz. Gezinme satırında yalnız "Tümünü kapat"
+      await expect(editor.locator('[data-slot="te-report-nav"] [data-slot="te-sections-all"]')).toHaveText(/Tümünü kapat|Collapse all/)
       await expect(editor.locator('[data-section][data-open="false"]')).toHaveCount(0)
       await page.waitForTimeout(300)
       expect(await page.evaluate(overflowX), 'yatay taşma (rapor, hepsi açık)').toBeLessThanOrEqual(1)
@@ -3905,18 +3915,32 @@ for (const vp of VIEWPORTS) {
       await expect(total).toBeVisible()
       await expect(editor.locator('[data-section="exec"]')).toHaveAttribute('data-open', 'false')
 
-      // "Tümünü aç" (rapor gezinme satırında) hepsini açar; düğme "Tümünü kapat" olur; taşma / kırpılma / küçük hedef yok
+      // Tek açık bölüm (2026-12-25, kullanıcı isteği): başka bölüm açılınca öncekiler kapanır; gezinme satırında yalnız
+      // "Tümünü kapat" var (bir bölüm açıkken), "Tümünü aç" yok
       const all = editor.locator('[data-slot="te-report-nav"] [data-slot="te-sections-all"]')
-      await expect(all).toHaveText(/Tümünü aç|Expand all/)
-      await all.click()
-      await expect(editor.locator('[data-section][data-open="true"]')).toHaveCount(sectionCount)
       await expect(all).toHaveText(/Tümünü kapat|Collapse all/)
-      for (const c of await contents.all()) await expect(c).toBeVisible()
-      expect(JSON.parse(await page.evaluate(() => localStorage.getItem('sm.te.open.r.100')))).toEqual({ all: true })
+      const execToggle = editor.locator('[data-section="exec"] [data-slot="te-section-toggle"]')
+      await execToggle.click()
+      await expect(editor.locator('[data-section="exec"]')).toHaveAttribute('data-open', 'true')
+      await expect(editor.locator('[data-section="summary"]')).toHaveAttribute('data-open', 'false')
+      await expect(editor.locator('[data-section][data-open="true"]')).toHaveCount(1)
+      await expect(summaryToggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(total).toBeHidden()
+      expect(JSON.parse(await page.evaluate(() => localStorage.getItem('sm.te.open.r.100')))).toEqual({ ids: ['exec'] })
       await page.waitForTimeout(300)
-      expect(await page.evaluate(overflowX), 'yatay taşma (hepsi açık)').toBeLessThanOrEqual(1)
-      expect(await page.evaluate(clipped, '[data-slot="te-report"]'), 'kırpılan metin (hepsi açık)').toEqual([])
-      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-report"]'), 'küçük hedef (hepsi açık)').toEqual([])
+      expect(await page.evaluate(headerProblems, { root: '[data-slot="te-report"]', touch: vp.touch }),
+        'bölüm başlıkları (biri açık)').toEqual([])
+      expect(await page.evaluate(overflowX), 'yatay taşma (bir bölüm açık)').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="te-report"]'), 'kırpılan metin (bir bölüm açık)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-report"]'), 'küçük hedef (bir bölüm açık)').toEqual([])
+      // "Tümünü kapat": hepsi kapanır, odak az önce açık olan bölümün başlık düğmesinde kalır, düğme kalkar
+      await all.click()
+      await expect(editor.locator('[data-section][data-open="true"]')).toHaveCount(0)
+      await expect(execToggle).toBeFocused()
+      await expect(all).toHaveCount(0)
+      // Kayıt adımları için Özet yeniden açılır
+      await summaryToggle.click()
+      await expect(total).toBeVisible()
 
       // (4) Otomatik kayıt: sekme gizlenince (visibilitychange → hidden) kaydedilmemiş değişiklik sessizce kaydedilir
       const status = page.locator('[data-slot="te-save-status"]')
@@ -3944,12 +3968,15 @@ for (const vp of VIEWPORTS) {
       await outage.fill('412')
       await outage.fill('412x')
       await expect(outage).toHaveAttribute('aria-invalid', 'true')
-      await editor.locator('[data-section="unmapped"]').getByLabel('Map yapılmamış hata adedi', { exact: true }).fill('3340')
-      await expect(status).toContainText(/hatalı alanlar dışındakiler otomatik kaydedilir|everything except the invalid fields is saved automatically/)
-      // Hatalı alanlı bölüm kapatılınca başlığında kaç alanın düzeltilmesi gerektiği görünür
-      await summaryToggle.click()
+      // Başka bölüm açılınca hatalı alanlı bölüm kapanır; başlığında kaç alanın düzeltilmesi gerektiği görünür
+      const unmappedToggle = editor.locator('[data-section="unmapped"] [data-slot="te-section-toggle"]')
+      const unmappedCount = editor.locator('[data-section="unmapped"]').getByLabel('Map yapılmamış hata adedi', { exact: true })
+      await unmappedToggle.click()
+      await expect(editor.locator('[data-section="unmapped"]')).toHaveAttribute('data-open', 'true')
       await expect(editor.locator('[data-section="summary"]')).toHaveAttribute('data-open', 'false')
       await expect(editor.locator('[data-section="summary"] [data-slot="te-section-invalid"]')).toHaveText(/^(1 alan düzeltilmeli|1 field\(s\) need fixing)$/)
+      await unmappedCount.fill('3340')
+      await expect(status).toContainText(/hatalı alanlar dışındakiler otomatik kaydedilir|everything except the invalid fields is saved automatically/)
       expect(await page.evaluate(overflowX), 'yatay taşma (hatalı bölüm kapalı)').toBeLessThanOrEqual(1)
       await hideTab()
       await expect.poll(() => autoSaves.length).toBe(2)
@@ -3957,9 +3984,12 @@ for (const vp of VIEWPORTS) {
       expect(autoSaves[1].values.fields, 'hatalı alan saklı değerinde (kayıtlı değil)').not.toHaveProperty('outage-errors')
       await expect(status).toHaveAttribute('data-auto', 'ok')
       await expect(status).toContainText(/hatalı alanlar dışındakiler|everything except the invalid fields/)
+      // Otomatik kayıt açık bölümü (Map) kullanıcının elinden almaz
+      await expect(editor.locator('[data-section="unmapped"]')).toHaveAttribute('data-open', 'true')
 
-      // Düzeltilen alan bir sonraki otomatik kayıtla gider
+      // Düzeltilen alan bir sonraki otomatik kayıtla gider (Özet açılınca Map kapanır)
       await summaryToggle.click()
+      await expect(editor.locator('[data-section="unmapped"]')).toHaveAttribute('data-open', 'false')
       await expect(editor.locator('[data-section="summary"] [data-slot="te-section-invalid"]')).toHaveCount(0)
       await outage.fill('412')
       await expect(outage).not.toHaveAttribute('aria-invalid', 'true')
@@ -3969,7 +3999,8 @@ for (const vp of VIEWPORTS) {
       await expect(status).toHaveText(/(Tüm değişiklikler kaydedildi · otomatik kayıt|All changes saved · saved automatically at) \d/)
 
       // Elle "Kaydet": gövdede `auto` yok, son otomatik kaydın sürümüyle gider, bildirim çıkar
-      await editor.locator('[data-section="unmapped"]').getByLabel('Map yapılmamış hata adedi', { exact: true }).fill('3341')
+      await unmappedToggle.click()
+      await unmappedCount.fill('3341')
       await page.locator('[data-slot="te-save"]').click()
       await expect.poll(() => savedReport?.version).toBe(7)
       expect(savedReport).not.toHaveProperty('auto')

@@ -159,7 +159,7 @@ describe('katlanır anomali konuları', () => {
     expect(stored()).toEqual({ ids: [] })
   })
 
-  it('tek açık konu: bir konuyu açmak öbürünü kapatır; "Tüm konuları aç" yok; "Tüm konuları kapat" yalnız açık konu varken, odağı az önce açık olan konuya bırakır; bölümlerin "Tümünü aç / kapat"ı konulara dokunmaz', async () => {
+  it('tek açık konu: bir konuyu açmak öbürünü kapatır; "Tüm konuları aç" yok; "Tüm konuları kapat" yalnız açık konu varken, odağı az önce açık olan konuya bırakır; bölümlerin "Tümünü kapat"ı konulara dokunmaz', async () => {
     te().report.mockResolvedValue(respond([K1, K2]))
     render(<TechErrorReportsPage />)
     await screen.findByRole('heading', { name: TITLE })
@@ -173,12 +173,13 @@ describe('katlanır anomali konuları', () => {
     expect(cardOf('k1')).toHaveAttribute('data-open', 'false')
     expect(stored()).toEqual({ ids: ['issues:k2'] })
     expect(screen.queryByRole('button', { name: 'Tüm konuları aç' })).toBeNull()
-    // Bölümlerin "Tümünü kapat"ı konuların kaydını değiştirmez; "Tümünü aç" konuları açmaz
+    // Bölümlerin "Tümünü kapat"ı konuların kaydını değiştirmez; bölüm yeniden açılınca konuların durumu korunur
     const topicsState = localStorage.getItem(KEY)
     fireEvent.click(screen.getByRole('button', { name: 'Tümünü kapat' }))
     expect(document.querySelector('[data-slot="te-issues"]')).toHaveAttribute('data-open', 'false')
     expect(localStorage.getItem(KEY)).toBe(topicsState)
-    fireEvent.click(screen.getByRole('button', { name: 'Tümünü aç' }))
+    fireEvent.click(document.querySelector('[data-slot="te-issues"] [data-slot="te-section-toggle"]'))
+    expect(document.querySelector('[data-slot="te-issues"]')).toHaveAttribute('data-open', 'true')
     expect(cardOf('k1')).toHaveAttribute('data-open', 'false')
     expect(cardOf('k2')).toHaveAttribute('data-open', 'true')
     // "Tüm konuları kapat": hepsi kapanır, düğme kalkar, odak az önce açık olan konunun başlığına (gövdeye düşmez)

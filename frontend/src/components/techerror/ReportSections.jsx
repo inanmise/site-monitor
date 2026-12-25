@@ -1,5 +1,5 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState, memo } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, CircleCheck, CircleDashed, PenLine, TriangleAlert, Wand2 } from 'lucide-react'
+import { Activity, Check, ChevronDown, CircleCheck, CircleDashed, Minus, PenLine, Target, TrendingDown, TrendingUp, TriangleAlert, Wand2, X } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import { useDialog } from '../ui/Dialog.jsx'
 import { useElementWidth } from '../../hooks/useElementWidth.js'
@@ -749,48 +749,103 @@ function SummaryBlockImpl({ section, template, values, channelName, year, month,
   )
 }
 
-/** Kutucuk tonu → zemin / yazı (PDF ve e-posta ile aynı palet: iyi yeşil, kötü kırmızı, nötr mavi, bilinmeyen gri). */
+/**
+ * Kutucuk tonu → çerçeve / hafif zemin / ton simgesi (2026-12-25, yönetici sunumu yeniden tasarımı). Renk yalnız çerçeve,
+ * zemin tonu ve simgede; METİN her zaman ön plan rengi (başarı jetonu açık temada metin kontrastını tutmaz). Ton adı ekran
+ * okuyucuya ayrıca söylenir; bilinmeyen asla yeşil değildir. Sol renkli şerit yok (proje kuralı).
+ */
 const TILE_TONE = {
-  good: 'border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-50',
-  bad: 'border-red-300 bg-red-50 text-red-950 dark:border-red-800 dark:bg-red-950/60 dark:text-red-50',
-  neutral: 'border-blue-300 bg-blue-50 text-blue-950 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-50',
-  unknown: 'border-border bg-muted/40 text-muted-foreground',
+  good: { box: 'border-success/40 bg-success/5', icon: 'bg-success/10 text-success', Icon: CircleCheck },
+  bad: { box: 'border-destructive/40 bg-destructive/5', icon: 'bg-destructive/10 text-destructive', Icon: TriangleAlert },
+  neutral: { box: 'border-border bg-card', icon: 'bg-muted text-muted-foreground', Icon: Activity },
+  unknown: { box: 'border-dashed border-border bg-muted/30', icon: 'bg-muted text-muted-foreground', Icon: CircleDashed },
+}
+
+/** Fark rozetinin tonu (`deltaTone`: daha iyi yöne → iyi, kötü yöne → kötü, yön yok / değişim yok → nötr). */
+const DELTA_TONE = {
+  good: { chip: 'bg-success/10', icon: 'text-success' },
+  bad: { chip: 'bg-destructive/10', icon: 'text-destructive' },
+  neutral: { chip: 'bg-muted', icon: 'text-muted-foreground' },
+}
+
+function DeltaIcon({ dir, className }) {
+  if (dir === 'up') return <TrendingUp aria-hidden="true" className={className} />
+  if (dir === 'down') return <TrendingDown aria-hidden="true" className={className} />
+  return <Minus aria-hidden="true" className={className} />
 }
 
 /**
- * Yönetici özetinin RENKLİ KUTUCUKLARI (2026-10-17, 4b; kullanıcı kararı "hedef + yön"): şablonun seçtiği en çok 6 gösterge
- * — değer, önceki aya göre fark (ok + metin) ve varsa hedef. Ton `summaryTiles`tan gelir (PDF / e-posta ile aynı kural);
- * renk tek başına anlam taşımaz: ton adı ekran okuyucuya ayrıca söylenir. Telefonda tek, 640+ iki, 1024+ üç kolon.
+ * Yönetici özetinin GÖSTERGE KUTUCUKLARI (2026-10-17, 4b; kullanıcı kararı "hedef + yön"; 2026-12-25 yönetici sunumu
+ * tasarımı): şablonun seçtiği en çok 6 gösterge — üstte etiket + ton simgesi, büyük değer, önceki aya göre fark rozeti
+ * (yön oku + farkın iyi / kötü tonu) ve varsa hedef çipi + "tutturuldu / tutturulamadı". Ton `summaryTiles`tan gelir
+ * (PDF / e-posta ile aynı kural); renk tek başına anlam taşımaz: ton adı, hedef sonucu ve fark yönü sözle de söylenir.
+ * Telefonda tek, 640+ iki, 1024+ üç kolon.
  */
 function SummaryTiles({ tiles, t }) {
   if (!tiles.length) return null
   return (
-    <ul className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2 lg:grid-cols-3" data-slot="te-tiles" aria-label={t('te.tile.title')}>
-      {tiles.map((x) => (
-        <li key={x.id} className={cn('flex min-w-0 flex-col gap-0.5 rounded-lg border px-3 py-2', TILE_TONE[x.tone] || TILE_TONE.unknown)}
-          data-slot="te-tile" data-tile={x.id} data-tone={x.tone}>
-          <span className="text-xs font-medium leading-snug [overflow-wrap:anywhere]">{x.label}</span>
-          <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xl font-bold leading-tight tabular-nums [overflow-wrap:anywhere]"
-            data-slot="te-tile-value">
-            <span className="min-w-0 [overflow-wrap:anywhere]">{x.value}</span>
-            {x.zero && <ZeroOkMark className="size-5" />}
-          </span>
-          {(x.delta || x.target) && (
-            <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs [overflow-wrap:anywhere]" data-slot="te-tile-sub">
-              {x.delta && (
-                <span className="inline-flex items-center gap-0.5">
-                  {x.dir === 'up' && <ArrowUp aria-hidden="true" className="size-3.5 shrink-0" />}
-                  {x.dir === 'down' && <ArrowDown aria-hidden="true" className="size-3.5 shrink-0" />}
-                  <span className="sr-only">{t('te.tile.prev')} </span>
-                  {x.delta}
-                </span>
-              )}
-              {x.target && <span>{x.delta ? '· ' : ''}{t('te.tile.target', x.target)}</span>}
+    <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 lg:grid-cols-3" data-slot="te-tiles" aria-label={t('te.tile.title')}>
+      {tiles.map((x) => {
+        const tone = TILE_TONE[x.tone] || TILE_TONE.unknown
+        const ToneIcon = tone.Icon
+        const dTone = DELTA_TONE[x.deltaTone] || DELTA_TONE.neutral
+        const unknown = !TILE_TONE[x.tone] || x.tone === 'unknown'
+        return (
+          <li key={x.id} className={cn('flex min-w-0 flex-col gap-3 rounded-xl border p-4 shadow-xs', tone.box)}
+            data-slot="te-tile" data-tile={x.id} data-tone={x.tone}>
+            <div className="flex min-w-0 items-start justify-between gap-3">
+              <span className="min-w-0 text-sm font-medium leading-snug text-muted-foreground [overflow-wrap:anywhere]" data-slot="te-tile-label">
+                {x.label}
+              </span>
+              <span className={cn('inline-flex size-8 shrink-0 items-center justify-center rounded-lg', tone.icon)} aria-hidden="true"
+                data-slot="te-tile-icon">
+                <ToneIcon className="size-4" />
+              </span>
+            </div>
+            <span className={cn('flex min-w-0 flex-wrap items-center gap-x-2 text-3xl font-semibold leading-none tracking-tight tabular-nums [overflow-wrap:anywhere]',
+              unknown ? 'text-muted-foreground' : 'text-foreground')} data-slot="te-tile-value">
+              <span className="min-w-0 [overflow-wrap:anywhere]">{x.value}</span>
+              {x.zero && <ZeroOkMark className="size-6" />}
             </span>
-          )}
-          <span className="sr-only">{t(`te.tile.tone.${x.tone}`)}</span>
-        </li>
-      ))}
+            {(x.delta || x.target) && (
+              <span className="flex min-w-0 flex-col gap-2 text-xs" data-slot="te-tile-sub">
+                {x.delta && (
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className={cn('inline-flex min-w-0 items-center gap-1 rounded-md px-1.5 py-0.5 font-medium tabular-nums text-foreground [overflow-wrap:anywhere]', dTone.chip)}
+                      data-slot="te-tile-delta" data-delta-tone={x.deltaTone || 'neutral'} data-dir={x.dir || 'flat'}>
+                      <DeltaIcon dir={x.dir} className={cn('size-3.5 shrink-0', dTone.icon)} />
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{x.delta}</span>
+                    </span>
+                    <span className="text-muted-foreground">{t('te.tile.prev')}</span>
+                  </span>
+                )}
+                {x.target && (
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="inline-flex min-w-0 items-center gap-1 rounded-md border border-border bg-background/60 px-1.5 py-0.5 text-muted-foreground [overflow-wrap:anywhere]"
+                      data-slot="te-tile-target">
+                      <Target aria-hidden="true" className="size-3.5 shrink-0" />
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{t('te.tile.target', x.target)}</span>
+                    </span>
+                    {x.met === true && (
+                      <span className="inline-flex items-center gap-1 font-medium text-foreground" data-slot="te-tile-met" data-met="true">
+                        <Check aria-hidden="true" className="size-3.5 shrink-0 text-success" />
+                        {t('te.tile.met')}
+                      </span>
+                    )}
+                    {x.met === false && (
+                      <span className="inline-flex items-center gap-1 font-medium text-foreground" data-slot="te-tile-met" data-met="false">
+                        <X aria-hidden="true" className="size-3.5 shrink-0 text-destructive" />
+                        {t('te.tile.missed')}
+                      </span>
+                    )}
+                  </span>
+                )}
+              </span>
+            )}
+            <span className="sr-only">{t(`te.tile.tone.${x.tone}`)}</span>
+          </li>
+        )
+      })}
     </ul>
   )
 }

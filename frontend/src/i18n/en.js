@@ -28110,6 +28110,8 @@ export const EN = {
   'te.tile.tone.unknown': "unknown",
   'te.tile.target': "target {0}",
   'te.tile.prev': "vs previous month",
+  'te.tile.met': "met",
+  'te.tile.missed': "missed",
   'te.target.month': "This month's target (%)",
   'te.target.hint': "Template target {0}; leave it empty to use that. A target entered here applies only to this report and shows in the change history.",
   'te.calc.formulaCompare': "Calculated: “{0}” is compared with the target {1} ({2})",

@@ -545,34 +545,60 @@ public final class TechErrorReportPdfWriter implements AutoCloseable {
         c.y -= 10;
     }
 
-    // ── Kutucuk şeridi (2026-10-17, 4b) ─────────────────────────────────────────────────────────────
-    private static final float TILE_H = 58f;
-    /** Sıfır işaretinin çapı (2026-10-18): 14 pt değerin büyük harf yüksekliği kadar; kutucukta 13 pt değere göre. */
+    // ── Kutucuk şeridi (2026-10-17, 4b; yeni görünüm 2026-12-25) ───────────────────────────────────
+    private static final float TILE_H = 64f;
+    /** Kutucuğun üst kenarındaki ton bandı (sol şerit değil — kartlarda renkli sol şerit yasak). */
+    private static final float TILE_BAND = 2.5f;
+    private static final float TILE_PAD = 9f;
+    private static final float TILE_VALUE = 15f;
+    /** Sıfır işaretinin çapı (2026-10-18): 14 pt değerin büyük harf yüksekliği kadar; kutucukta 15 pt değere göre. */
     static final float ZERO_D = 10f;
     static final float ZERO_D_TILE = 9.5f;
     /** Değer ile işaret arası. */
     static final float ZERO_GAP = 4f;
-    private static final float[] GOOD_BG = { 220 / 255f, 252 / 255f, 231 / 255f };
-    private static final float[] GOOD_FG = { 22 / 255f, 101 / 255f, 52 / 255f };
-    private static final float[] BAD_BG = { 254 / 255f, 226 / 255f, 226 / 255f };
-    private static final float[] BAD_FG = { 153 / 255f, 27 / 255f, 27 / 255f };
-    private static final float[] NEUTRAL_BG = { 219 / 255f, 234 / 255f, 254 / 255f };
-    private static final float[] NEUTRAL_FG = { 30 / 255f, 58 / 255f, 138 / 255f };
+    private static final float[] GOOD_BG = { 240 / 255f, 253 / 255f, 244 / 255f };   // green-50
+    private static final float[] GOOD_LINE = { 134 / 255f, 239 / 255f, 172 / 255f }; // green-300
+    private static final float[] GOOD_BAND = { 22 / 255f, 163 / 255f, 74 / 255f };   // green-600
+    private static final float[] BAD_BG = { 254 / 255f, 242 / 255f, 242 / 255f };    // red-50
+    private static final float[] BAD_LINE = { 252 / 255f, 165 / 255f, 165 / 255f };  // red-300
+    private static final float[] BAD_BAND = { 220 / 255f, 38 / 255f, 38 / 255f };    // red-600
+    private static final float[] SOFT_LINE = { 203 / 255f, 213 / 255f, 225 / 255f }; // slate-300
+    /** Fark rozeti: {zemin, yazı}. Yeşil yazı green-800 — sıfır işaretinin yeşilinden (ZERO_OK) ayrı tutulur. */
+    private static final float[] DELTA_GOOD_BG = { 220 / 255f, 252 / 255f, 231 / 255f };
+    private static final float[] DELTA_GOOD_FG = { 22 / 255f, 101 / 255f, 52 / 255f };
+    private static final float[] DELTA_BAD_BG = { 254 / 255f, 226 / 255f, 226 / 255f };
+    private static final float[] DELTA_BAD_FG = { 153 / 255f, 27 / 255f, 27 / 255f };
+    private static final float[] DELTA_NEUTRAL_BG = { 241 / 255f, 245 / 255f, 249 / 255f };
+    private static final float[] DELTA_NEUTRAL_FG = { 71 / 255f, 85 / 255f, 105 / 255f };
 
-    /** Ton → {zemin, yazı}: iyi yeşil, kötü kırmızı, nötr mavi, bilinmeyen gri (kullanıcı kararı 2026-10-16 renk paleti). */
+    /**
+     * Ton → {zemin, çerçeve, üst bant}: iyi yeşil, kötü kırmızı, nötr beyaz + gri çerçeve, bilinmeyen gri zemin
+     * (2026-12-25 görünüm: yazılar renkten bağımsız koyu; durum çerçeve + bant + ekran okuyucusuz da okunan metinle).
+     */
     static float[][] tileColors(String tone) {
-        return switch (tone) {
-            case "good" -> new float[][] { GOOD_BG, GOOD_FG };
-            case "bad" -> new float[][] { BAD_BG, BAD_FG };
-            case "neutral" -> new float[][] { NEUTRAL_BG, NEUTRAL_FG };
-            default -> new float[][] { ZEBRA, MUTED };
+        return switch (tone == null ? "" : tone) {
+            case "good" -> new float[][] { GOOD_BG, GOOD_LINE, GOOD_BAND };
+            case "bad" -> new float[][] { BAD_BG, BAD_LINE, BAD_BAND };
+            case "neutral" -> new float[][] { WHITE, RULE, LABEL };
+            default -> new float[][] { ZEBRA, RULE, SOFT_LINE };
+        };
+    }
+
+    /** Fark tonu → {rozet zemini, yazı/ok rengi}; tonsuz fark nötr. */
+    static float[][] deltaColors(String deltaTone) {
+        return switch (deltaTone == null ? "" : deltaTone) {
+            case "good" -> new float[][] { DELTA_GOOD_BG, DELTA_GOOD_FG };
+            case "bad" -> new float[][] { DELTA_BAD_BG, DELTA_BAD_FG };
+            default -> new float[][] { DELTA_NEUTRAL_BG, DELTA_NEUTRAL_FG };
         };
     }
 
     /**
-     * Yönetici özetinin başındaki renkli kutucuklar: satırda 3 (1–2 kutucukta o kadar), her kutuda etiket (en çok 2 satır),
-     * kalın değer, altta önceki aya göre fark (üçgen + metin) ve varsa hedef. Zemin ve yazı rengi tondan; renk tek bilgi
-     * taşıyıcısı değildir — ok üçgeni ve metin aynı şeyi söyler.
+     * Yönetici özetinin başındaki kutucuklar (2026-12-25 görünüm): satırda 3 (1–2 kutucukta o kadar); her kutu ton zemini,
+     * ince ton çerçevesi ve üst kenarda ton bandı taşır. İçerik: gri etiket (en çok 2 satır), büyük koyu değer (+ sıfır
+     * işareti), altta fark rozeti (fark tonuna göre yeşil / kırmızı / gri; ok çizimdir, metinde yok) ve varsa "hedef %x".
+     * Renk tek bilgi taşıyıcısı değildir — ok ve metin aynı şeyi söyler. Metin sırası etiket → değer → fark → hedef
+     * (PDF metin çıkarımı bu sırayı okur).
      */
     private void tiles(List<com.sitemonitor.service.techerror.TechErrorTiles.Tile> tiles) throws IOException {
         int perRow = Math.min(3, tiles.size());
@@ -585,29 +611,45 @@ public final class TechErrorReportPdfWriter implements AutoCloseable {
                 var tile = tiles.get(i + j);
                 float[][] col = tileColors(tile.tone());
                 float x = MARGIN + j * (w + GAP);
-                c.rect(x, top - TILE_H, w, TILE_H, col[0]);
-                List<String> label = c.wrapCell(tile.label(), w - 14, c.regular, 7.5f, 2);
-                float ly = top - 11;
+                float bottom = top - TILE_H;
+                c.rect(x, bottom, w, TILE_H, col[0]);
+                c.strokeRect(x, bottom, w, TILE_H, col[1]);
+                c.rect(x, top - TILE_BAND, w, TILE_BAND, col[2]);
+                float inner = w - 2 * TILE_PAD;
+                List<String> label = c.wrapCell(tile.label(), inner, c.regular, 7.5f, 2);
+                float ly = top - TILE_BAND - 10;
                 for (String l : label) {
-                    c.text(c.regular, 7.5f, x + 7, ly, l, col[1]);
+                    c.text(c.regular, 7.5f, x + TILE_PAD, ly, l, LABEL);
                     ly -= 9;
                 }
                 float tick = tile.zero() ? ZERO_D_TILE + ZERO_GAP : 0;
-                String value = c.clip(tile.value(), w - 14 - tick, c.bold, 13f);
-                c.text(c.bold, 13f, x + 7, top - TILE_H + 20, value, col[1]);
-                if (tile.zero()) c.zeroTick(x + 7 + c.width(value, c.bold, 13f) + ZERO_GAP, top - TILE_H + 19.5f, ZERO_D_TILE);
-                StringBuilder sub = new StringBuilder();
-                float sx = x + 7;
-                if (tile.dir() != null && !"flat".equals(tile.dir())) {
-                    c.triangle(sx, top - TILE_H + 8.5f, 5f, "up".equals(tile.dir()), col[1]);
-                    sx += 7.5f;
+                String value = c.clip(tile.value(), inner - tick, c.bold, TILE_VALUE);
+                float vy = bottom + 23;
+                c.text(c.bold, TILE_VALUE, x + TILE_PAD, vy, value, INK);
+                if (tile.zero()) c.zeroTick(x + TILE_PAD + c.width(value, c.bold, TILE_VALUE) + ZERO_GAP, vy - 0.5f, ZERO_D_TILE);
+                float sx = x + TILE_PAD;
+                float sy = bottom + 9;
+                float right = x + w - TILE_PAD;
+                if (tile.delta() != null) {
+                    float[][] dc = deltaColors(tile.deltaTone());
+                    boolean arrow = tile.dir() != null && !"flat".equals(tile.dir());
+                    float arrowW = arrow ? 7f : 0f;
+                    String delta = c.clip(tile.delta(), Math.max(10f, right - sx - 8 - arrowW), c.bold, 7.5f);
+                    float pill = c.width(delta, c.bold, 7.5f) + 8 + arrowW;
+                    c.rect(sx, sy - 3, pill, 11.5f, dc[0]);
+                    float tx = sx + 4;
+                    if (arrow) {
+                        c.triangle(tx, sy - 0.5f, 5f, "up".equals(tile.dir()), dc[1]);
+                        tx += arrowW;
+                    }
+                    c.text(c.bold, 7.5f, tx, sy, delta, dc[1]);
+                    sx += pill;
                 }
-                if (tile.delta() != null) sub.append(tile.delta());
                 if (tile.target() != null) {
-                    if (!sub.isEmpty()) sub.append(" · ");
-                    sub.append(en ? "target " : "hedef ").append(tile.target());
+                    String target = (tile.delta() != null ? " · " : "") + (en ? "target " : "hedef ") + tile.target();
+                    float tx = tile.delta() != null ? sx + 2 : sx;
+                    if (right - tx > 12) c.text(c.regular, 7.5f, tx, sy, c.clip(target, right - tx, c.regular, 7.5f), LABEL);
                 }
-                if (!sub.isEmpty()) c.text(c.regular, 7.5f, sx, top - TILE_H + 8, c.clip(sub.toString(), w - 14 - (sx - x - 7), c.regular, 7.5f), col[1]);
             }
             c.y -= TILE_H + GAP;
         }

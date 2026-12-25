@@ -63,9 +63,9 @@ import { applyCarryOver, carrySource, carryTopicIds } from './carryOverModel.js'
 import { ImageFillProvider } from './ImageFill.jsx'
 import { PREV_READ_TIMEOUT_MS, createPrevReportLoader } from './prevReportLoader.js'
 import {
-  allFields, allSectionsOpen, applyCalc, calcResultsWithSum, canonicalValues, dropIssueCaptions, embeddedSections, errorCountsBySection, hostOf,
+  allFields, applyCalc, calcResultsWithSum, canonicalValues, dropIssueCaptions, embeddedSections, errorCountsBySection, hostOf,
   normalizeValues, parseIssueSlot, reportErrorSection, reportErrorTopic, fieldExempt, issueDisplayTitle, issueImageAlive, issueOptions, issueSumResult,
-  issueLegacy, issueValidation, monthName, outageAnswerConflict, resolvePlaceholders,
+  isSectionOpen, issueLegacy, issueValidation, monthName, outageAnswerConflict, resolvePlaceholders,
   resolveTextPlaceholders, revertInvalidValues, savedTopicOpenIds, stableJson, topicOpenId, topicSectionOf, trendRefs,
 } from './techErrorModel.js'
 import { storageOwner } from '../../utils/personalStorage.js'
@@ -130,6 +130,9 @@ const INC_BLOCK_KEYS = Object.freeze({
   server: 'te.inc.block.server',
 })
 const NO_LINKS_SRC = Object.freeze({})
+// Tek açık bölüm (2026-12-25, kullanıcı isteği): rapor düzenleyicisinde aynı anda yalnız BİR bölüm açık; birini açmak
+// ötekini kapatır. Kanal notları kartı ayrı kayıtta, anomali konuları kendi kuralında (bölüm başına tek açık konu)
+const SECTION_OPEN_OPTS = Object.freeze({ single: () => 'sections' })
 
 /**
  * Çakışma durumu (2026-11-20, A5): `false` yok; `true` var ama kim / ne zaman bilinmiyor; nesne `{ by, at }` — rapor arada
@@ -930,7 +933,14 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
       } else if (res?.code === 'VALIDATION_FAILED' && res?.field) {
         setServerErrors((e) => ({ ...e, [res.field]: res.error }))
         if (auto) { autoBlocked.current = sentJson; setAutoInfo({ at: Date.now(), ok: false, blocked: true }) }
-        else toast.error(res.error)
+        else {
+          // Elle kayıt: sunucunun işaretlediği alanın bölümü (ve konusu) açılır — tek açık kural, açık bölümün yerine geçer
+          const sid = reportErrorSection(res.field, tpl)
+          if (sid) openMany([sid])
+          const tk = reportErrorTopic(res.field, draftRef.current?.issues)
+          if (tk) openTopicsMany([tk])
+          toast.error(res.error)
+        }
       } else if (auto) {
         // İstemci kaynaklı ret (4xx) aynı içerikle yinelenmez; sunucu / ağ hatası / zaman aşımı artan aralıkla denenir
         const status = errorInfoOf(res)?.status
@@ -1634,7 +1644,29 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
     .filter((s) => s.kind !== 'trend'
       || trendRefs(tpl, s).some((r) => r.status === 'ok' && !fieldExempt(r.field, draftFields)))
     .map((s) => s.id), [sections, tpl, draftFields])
-  const openState = useSectionOpenState(sectionOpenKey('r', reportId), sectionIds)
+  const openState = useSectionOpenState(sectionOpenKey('r', reportId), sectionIds, SECTION_OPEN_OPTS)
+  // Birden çok bölüm açılmak istendiğinde (hatalar, geçen aydan getir) tek açık kuralı LİSTEDEKİ İLKİNİ açar — liste
+  // ekran sırasına dizilir ki ilk hatalı / ilk etkilenen bölüm açılsın
+  const sectionIdsRef = useRef(sectionIds)
+  sectionIdsRef.current = sectionIds
+  const openStateRef = useRef(openState.state)
+  openStateRef.current = openState.state
+  const inSectionOrder = useCallback((list) => {
+    const order = new Map(sectionIdsRef.current.map((id, i) => [id, i]))
+    return [...list].sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity))
+  }, [])
+  // Açık bölüm (tek açık kural — gösterimdeki durum) ve "Tümünü kapat": odak az önce açık olan bölümün başlık düğmesine
+  // gider (düğme bu çizimde kalkar — odak gövdeye düşmesin)
+  const openSectionId = sectionIds.find((id) => isSectionOpen(openState.state, id)) ?? null
+  const { setAll: setAllSections } = openState
+  const closeAllSections = useCallback(() => {
+    const open = sectionIdsRef.current.find((id) => isSectionOpen(openStateRef.current, id))
+    const card = open
+      ? [...(globalThis.document?.querySelectorAll?.('[data-section][data-open]') || [])].find((el) => el.getAttribute('data-section') === open)
+      : null
+    card?.querySelector?.('[data-slot="te-section-toggle"]')?.focus?.()
+    setAllSections(false)
+  }, [setAllSections])
   const countsKey = useMemo(() => [...errorCountsBySection(countedErrors, (k) => reportErrorSection(k, tpl))]
     .map(([id, n]) => `${id}:${n}`).join('|'), [countedErrors, tpl])
   const invalidCounts = useMemo(() => new Map(countsKey ? countsKey.split('|').map((p) => {
@@ -1672,15 +1704,20 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
   const sectionNoKey = JSON.stringify(sectionIds)
   const sectionNumbers = useMemo(() => new Map(JSON.parse(sectionNoKey).map((id, i) => [id, i + 1])), [sectionNoKey])
   const sectionCtx = useSectionOpenValue(openState, invalidCounts, readyCounts, sectionNumbers)
-  // Hata YENİ gelen bölüm kendiliğinden açılır (sunucunun alan hatası, kapalı bölümdeki bağlı alan)
+  // Hata YENİ gelen bölüm kendiliğinden açılır (sunucunun alan hatası, kapalı bölümdeki bağlı alan). Tek açık kural:
+  // yalnız HİÇBİR bölüm açık değilken ekran sırasındaki ilk yeni hatalı bölüm açılır; bir bölüm açıkken (kullanıcı orada
+  // yazıyor ya da okuyor — otomatik kaydın alan hatası da gelebilir) o bölüm elinden alınmaz, yeni hata kapalı başlıkta
+  // "geçersiz" rozetiyle görünür. Kaydet / PDF / gönder reddinde `revealErrors` açık bölümü yine değiştirir (kullanıcı istedi)
   const errSections = useRef(new Set())
   const { openMany } = openState
   useEffect(() => {
     const now = new Set(invalidCounts.keys())
     const fresh = [...now].filter((id) => !errSections.current.has(id))
     errSections.current = now
-    if (fresh.length) openMany(fresh)
-  }, [invalidCounts, openMany])
+    if (!fresh.length) return
+    if (sectionIdsRef.current.some((id) => isSectionOpen(openStateRef.current, id))) return
+    openMany(inSectionOrder(fresh))
+  }, [invalidCounts, openMany, inSectionOrder])
 
   // Katlanır anomali konuları (2026-10-18, kullanıcı isteği): bölümlerinkiyle aynı yapı, AYRI kayıt (`sm.te.open.ri.<rapor>`,
   // kimlik `<bölüm>:<konu>`) — bölüm "Tümünü aç"ı konulara dokunmaz. Var olan konular kapalı başlar; yeni konu açık gelir
@@ -1751,7 +1788,8 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
       const tk = reportErrorTopic(k, draftRef.current?.issues)
       if (tk) topicIds.add(tk)
     }
-    if (ids.size) openMany([...ids])
+    // Tek açık bölüm: ekran sırasındaki ilk hatalı bölüm açılır, ötekiler kapalı başlıkta "geçersiz" rozetiyle kalır
+    if (ids.size) openMany(inSectionOrder(ids))
     // Tek açık konu: her bölümün EKRAN sırasındaki ilk hatalı konusu açılır; öteki hatalı konular kapalı başlıkta kırmızı rozetle
     if (topicIds.size) openTopicsMany(inScreenOrder(topicIds))
   }
@@ -1878,7 +1916,10 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
       // Etkilenen bölümler anında güncel taslakla çizilsin (ötekiler ertelenmiş taslakla — yazma maliyeti kuralı)
       for (const sid of sids) markHot(sid)
       setDraft((d) => applyCarryOver(d, plan, picks, opts).values)
-      openMany([...sids])
+      // Tek açık bölüm: yeni konu eklendiyse odağın gideceği bölüm, yoksa ekran sırasındaki ilk etkilenen bölüm açılır
+      const order = inSectionOrder(sids)
+      const first = pre.added.length ? pre.added[0].sectionId : order[0]
+      openMany([first, ...order.filter((sid) => sid !== first)])
       if (pre.added.length) {
         openTopicsMany(pre.added.map((a) => topicOpenId(a.sectionId, a.issueId)))
         setFocusAfter({ sid: pre.added[0].sectionId, iid: pre.added[0].issueId, tries: 0 })
@@ -2331,8 +2372,9 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
             {readiness && <ReadinessChip ref={readyChipRef} readiness={readiness} onOpen={() => setReadyOpen(true)} />}
             {readiness && !readOnly && <NextEmptyButton count={navCount} onNext={goNextEmpty} />}
             {sectionIds.length > 0 && <FieldSearch getEntries={getSearchEntries} onPick={goToSearchTarget} />}
-            {sectionIds.length > 0 && (
-              <ExpandAllButton allOpen={allSectionsOpen(openState.state, sectionIds)} onToggle={openState.setAll} />
+            {/* Tek açık bölüm: "Tümünü aç" yok — yalnız açık bir bölüm varken "Tümünü kapat" görünür */}
+            {openSectionId != null && (
+              <ExpandAllButton allOpen onToggle={closeAllSections} />
             )}
             {/* Geçen aydan getir (C1): yalnız düzenleyebilene; kapalıysa nedeni yanında (işlem sürerken yalnız kapalı) */}
             {!readOnly && (
