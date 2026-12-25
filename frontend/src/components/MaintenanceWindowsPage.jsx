@@ -98,17 +98,22 @@ export default function MaintenanceWindowsPage({ systemRole, teamId, teamName, g
   // Kalan süre / "sıradaki" metinleri sekme görünürken 30 sn'de bir tazelenir (yeni istek yok).
   useVisibleInterval(() => setNow(Date.now()), 30_000, false)
 
+  // Sıra numarası: bir eylemden sonraki yeniden okuma ile önceki (yavaş) okuma yarışırsa EN SON istenen yanıt kazanır —
+  // eskisi yeni listenin üstüne yazamaz (duraklatılan pencere yeniden "planlı" görünmez).
+  const loadSeq = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     setLoading(true)
     setError(null)
     try {
       const res = await api.monitoring.maintenance.list()
+      if (seq !== loadSeq.current) return
       if (res?.success) { setRows(res.data ?? []); setNow(Date.now()) }
       else setError(res?.error || true)
     } catch (e) {
-      setError(e?.message || true)
+      if (seq === loadSeq.current) setError(e?.message || true)
     } finally {
-      setLoading(false)
+      if (seq === loadSeq.current) setLoading(false)
     }
   }, [])
   useEffect(() => { load() }, [load])
@@ -150,7 +155,7 @@ export default function MaintenanceWindowsPage({ systemRole, teamId, teamName, g
   // 91 günlük aralığın tamamı (2026-10-09: 40'ta kesiliyordu → GÜNLÜK pencere takvimde ~10 gün sonra kayboluyordu).
   const calEvents = useMemo(() => (view !== 'calendar' ? [] : rows.flatMap((w) => occurrences(w, now - 30 * DAY_MS, now + 60 * DAY_MS, { limit: 92 }).map((o) => ({
     date: toIso(o.start), label: w.name, title: `${w.name} · ${range(o.start, o.end, w.timezone)}`,
-    tone: o.start <= now && o.end > now ? 'warn' : 'info', onClick: canManage ? () => openEdit(w) : undefined,
+    tone: o.start <= now && o.end > now ? 'warn' : 'info', onClick: canManage && w.can_edit !== false ? () => openEdit(w) : undefined,
   })))), [view, rows, now, range, canManage])   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Eylemler ────────────────────────────────────────────────────────────────

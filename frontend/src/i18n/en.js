@@ -474,6 +474,7 @@ export const EN = {
   'mtp.clearAll': 'Clear all',
   'mtp.noMatch': 'No monitor in this type matches.',
   'mtp.noMonitors': 'No monitors available to pick.',
+  'mtp.notListed': 'not in the list — the monitor may have been deleted or renamed',
   'mtp.hint': '"Select every …" adds the monitors that exist RIGHT NOW; monitors created after the window is saved are not covered. To silence a type\'s future monitors too, use the "All monitors" box on the window.',
   'mw.nameRequired': 'Name is required',
   'mw.startRequired':'Start time is required',

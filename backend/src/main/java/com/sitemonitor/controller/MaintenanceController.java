@@ -135,8 +135,16 @@ public class MaintenanceController {
         List<MaintenanceWindow> visible = repo.findAllByOrderByStartAtDesc().stream()
                 .filter(w -> canSeeWindow(session, w.getTeamId(), w.getAllMonitors())).toList();
         Map<Long, Map<String, Object>> verifies = lastVerifies(visible);
+        // Satır başına düğme bayrakları: yazma uçlarının KENDİ kapısı (izin + pencerenin sahibini yönetme). Görünürlük
+        // daha geniştir ("tüm izlemeler", takımsız, 7/24 operatörü) — bayraksız arayüz bu pencerelerde 403 alan
+        // Düzenle / Duraklat / Şimdi bitir / Sil gösteriyordu. Kapsam denetimi (requireWindowScope) kayıtta ayrıca koşar.
+        boolean mayEdit = permissionService.allows(session, "maintenance.manage", "edit");
+        boolean mayDelete = permissionService.allows(session, "maintenance.delete", "execute");
         List<Map<String, Object>> data = visible.stream().map(w -> {
             Map<String, Object> m = dto(w, now);
+            boolean owns = SessionScope.canManage(session, w.getTeamId());
+            m.put("can_edit", mayEdit && owns);
+            m.put("can_delete", mayDelete && owns);
             if (verifies != null && Boolean.TRUE.equals(w.getVerifyAtEnd())) m.put("last_verify", verifies.get(w.getId()));
             if (verifies == null && Boolean.TRUE.equals(w.getVerifyAtEnd())) m.put("last_verify_error", true);
             return m;
@@ -517,6 +525,13 @@ public class MaintenanceController {
         String rec = w.getRecurrence() == null ? "NONE" : w.getRecurrence();
         if ("WEEKLY".equals(rec) && !hasAnyDayOfWeek(w.getDaysOfWeek()))
             throw new IllegalArgumentException("Haftalık bakım için en az bir gün seçin");
+        // Aylık: ayın günü 1–31 (boş = 1). 0 / negatif gün sunucu motorunda hiçbir güne uymaz (sessizce inert pencere)
+        // ama istemci takvimi onu 1'i gibi gösteriyordu — iki taraf ayrışmasın diye kayıtta reddedilir.
+        if ("MONTHLY".equals(rec) && w.getDayOfMonth() != null && (w.getDayOfMonth() < 1 || w.getDayOfMonth() > 31)) {
+            throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("dayOfMonth",
+                    com.sitemonitor.util.Msg.t("Aylık bakım için ayın günü 1 ile 31 arasında olmalı.",
+                            "For a monthly window the day of the month must be between 1 and 31."));
+        }
         // "Tüm izlemeler" penceresinin bitişte doğrulanması kurumun her izlemesini bir anda yokladığı için reddedilir (İ2 §10)
         if (Boolean.TRUE.equals(w.getVerifyAtEnd()) && Boolean.TRUE.equals(w.getAllMonitors())) {
             throw new com.sitemonitor.config.GlobalExceptionHandler.FieldValidationException("verifyAtEnd",

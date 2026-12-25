@@ -39,7 +39,11 @@ export function formFromWindow(w) {
   const rec = w.recurrence && w.recurrence !== 'NONE' ? w.recurrence : null
   return {
     name: w.name || '', description: w.description || '', allMonitors: !!w.all_monitors,
-    targets: (w.targets || []).map((x) => (x.type && x.type !== '?' ? `${x.type}:${x.target}` : x.target)).filter(Boolean),
+    // Türü bilinmeyen (eski kayıt `{type:'?'}`) hedef de `?:hedef` kimliğiyle taşınır: çıplak hedef bir URL ise
+    // targetObjs ilk ':' işaretinden bölüp `{type:'https', target:'//…'}` yazıyordu → herhangi bir kayıtta alarm anahtarı
+    // değişiyor, pencere o URL'yi artık susturmuyordu.
+    targets: (w.targets || []).filter((x) => x && x.target != null && String(x.target) !== '')
+      .map((x) => `${x.type && x.type !== '?' ? x.type : '?'}:${x.target}`),
     timezone: w.timezone || DEFAULT_TZ, mode: rec ? 'recurring' : 'once',
     startAt: w.start_at || '', endAt: start != null ? toIso(start + dur * 60_000) : '', durationMinutes: dur,
     recurrence: rec || 'WEEKLY',

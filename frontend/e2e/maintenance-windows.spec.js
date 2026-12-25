@@ -20,7 +20,7 @@ const WINDOWS = [
     created_by: 'demo', next_occurrence: ahead(40) },
 ]
 
-async function mockMaintenance(page, { globalAdmin = true } = {}) {
+async function mockMaintenance(page, { globalAdmin = true, windows = WINDOWS } = {}) {
   const sink = { posts: [], puts: [], paused: [], deleted: [] }
   await mockApi(page, { role: 'ADMIN', globalAdmin })
   await page.route((u) => new URL(u).pathname.startsWith('/api/monitoring/maintenance'), async (route) => {
@@ -28,7 +28,7 @@ async function mockMaintenance(page, { globalAdmin = true } = {}) {
     const p = new URL(req.url()).pathname
     const m = req.method()
     let mt
-    if (p === '/api/monitoring/maintenance' && m === 'GET') return route.fulfill(json({ success: true, data: WINDOWS }))
+    if (p === '/api/monitoring/maintenance' && m === 'GET') return route.fulfill(json({ success: true, data: windows }))
     if (p === '/api/monitoring/maintenance' && m === 'POST') {
       sink.posts.push(JSON.parse(req.postData() || '{}'))
       return route.fulfill(json({ success: true, data: { id: 99 } }))
@@ -36,6 +36,10 @@ async function mockMaintenance(page, { globalAdmin = true } = {}) {
     if ((mt = p.match(/^\/api\/monitoring\/maintenance\/(\d+)\/pause$/)) && m === 'POST') {
       sink.paused.push(Number(mt[1]))
       return route.fulfill(json({ success: true }))
+    }
+    if ((mt = p.match(/^\/api\/monitoring\/maintenance\/(\d+)$/)) && m === 'PUT') {
+      sink.puts.push({ id: Number(mt[1]), body: JSON.parse(req.postData() || '{}') })
+      return route.fulfill(json({ success: true, data: {} }))
     }
     if ((mt = p.match(/^\/api\/monitoring\/maintenance\/(\d+)$/)) && m === 'DELETE') {
       sink.deleted.push(Number(mt[1]))
@@ -162,6 +166,39 @@ for (const vp of GATE_VIEWPORTS) {
       await expect.poll(() => sink.posts.length, { timeout: 15_000 }).toBe(1)
       expect(sink.posts[0].allMonitors).toBe(false)
       expect(sink.posts[0].targets).toHaveLength(1)
+    })
+    test('hata avı: yazamadığı pencerede yazma düğmesi yok; listede olmayan eski hedef kayıtta korunur', async ({ page }) => {
+      test.setTimeout(120_000)
+      const foreign = { ...WINDOWS[0], id: 7, name: 'Başka takımın süren veritabanı bakımı (Kurumsal Ödeme Altyapısı)', status: 'active',
+        start_at: ahead(-0.3), next_occurrence: null, team_id: 9, can_edit: false, can_delete: false }
+      const own = { ...WINDOWS[0], id: 8, name: 'Kendi takımımın süren bakımı', status: 'active', start_at: ahead(-0.5), next_occurrence: null,
+        targets: [{ type: '?', target: 'https://eski-sistem.example.com/odeme/servis/saglik-kontrolu' }, WINDOWS[0].targets[0]], target_count: 2,
+        can_edit: true, can_delete: true }
+      const sink = await mockMaintenance(page, { windows: [foreign, own] })
+      await page.goto('/?tab=maintenance')
+      const ownCard = page.locator('[data-slot="mw-active-card"][data-id="8"]')
+      const foreignCard = page.locator('[data-slot="mw-active-card"][data-id="7"]')
+      await expect(ownCard).toBeVisible({ timeout: 60_000 })
+      await expect(foreignCard).toBeVisible()
+      await expect(foreignCard.getByRole('button')).toHaveCount(0)
+      await expect(page.getByRole('button', { name: `${foreign.name} — Edit`, exact: true })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: `${foreign.name} — Delete`, exact: true })).toHaveCount(0)
+      await expectLayout(page, '[data-slot="maintenance-page"]', { touch: vp.touch, label: `bakım şeridi @${vp.name}` })
+
+      await ownCard.getByRole('button', { name: /Edit/ }).click()
+      const dlg = page.getByRole('dialog', { name: /Edit/ })
+      await expect(dlg).toBeVisible()
+      const chip = dlg.locator('[data-unlisted="true"]')
+      await expect(chip).toHaveCount(1)
+      await expect(chip).toContainText('https://eski-sistem.example.com/odeme/servis/saglik-kontrolu')
+      await expectLayout(page, '[role="dialog"]', { touch: vp.touch, label: `bakım düzenleme @${vp.name}` })
+      await dlg.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect.poll(() => sink.puts.length, { timeout: 15_000 }).toBe(1)
+      expect(sink.puts[0].id).toBe(8)
+      expect(sink.puts[0].body.targets.map(({ type, target }) => ({ type, target }))).toEqual([
+        { type: '?', target: 'https://eski-sistem.example.com/odeme/servis/saglik-kontrolu' },
+        { type: 'http', target: MONITORS.http[0].url },
+      ])
     })
   })
 }
