@@ -81,31 +81,36 @@ describe('anomali kartı memo', () => {
     expect(screen.getAllByLabelText('Konu').map((i) => i.value)).toEqual(['Kart 2', 'Fatura 2'])
   })
 
-  it('katlanır konular (2026-10-18): bir konuyu açıp kapatmak ve açık konuya yazmak öbür (kapalı) konunun kartını çizmez', async () => {
-    // Yalnız ilk konu açık; ikincisi kapalı (kayıtlı açık küme)
+  it('katlanır konular (2026-10-18) + tek açık konu (2026-12-25): bir konuyu açıp kapatmak ve açık konuya yazmak öbür (kapalı) konuların kartını çizmez; bir konuyu açmak yalnız açılan ve kapanan kartı çizer', async () => {
+    // Yalnız ilk konu açık; ikinci ve üçüncü kapalı (kayıtlı açık küme)
     localStorage.setItem('sm.te.open.ri.100', JSON.stringify({ ids: ['issues:k1'] }))
     te().report.mockResolvedValue(reportResponse({ template: TPL, values: { fields: { 'error-count': 5000 },
-      issues: { issues: [topic('k1', 'Kart'), topic('k2', 'Fatura')] }, texts: {} } }))
+      issues: { issues: [topic('k1', 'Kart'), topic('k2', 'Fatura'), topic('k3', 'Havale')] }, texts: {} } }))
     render(<TechErrorReportsPage />)
     await screen.findByRole('heading', { name: TITLE })
-    await waitFor(() => expect(renders.get('iss:issues:k2:1')).toBeGreaterThan(0))
+    await waitFor(() => expect(renders.get('iss:issues:k3:1')).toBeGreaterThan(0))
     const toggle = (iid) => document.querySelector(`[data-slot="te-issue"][data-issue="${iid}"] [data-slot="te-issue-toggle"]`)
     expect(toggle('k2')).toHaveAttribute('aria-expanded', 'false')
     const k2Before = renders.get('iss:issues:k2:1')
-    // Açık konuya yazmak kapalı konuyu çizmez
+    const k3Before = renders.get('iss:issues:k3:1')
+    // Açık konuya yazmak kapalı konuları çizmez
     const first = document.getElementById('te-iss-issues-k1-topic')
     for (const v of ['K', 'Ka', 'Kar', 'Kart 2']) fireEvent.change(first, { target: { value: v } })
     expect(renders.get('iss:issues:k2:1')).toBe(k2Before)
-    // İlk konuyu kapatıp açmak ikinciyi çizmez; ikinciyi açmak birinciyi çizmez
+    expect(renders.get('iss:issues:k3:1')).toBe(k3Before)
+    // İlk konuyu kapatıp açmak ötekileri çizmez
     fireEvent.click(toggle('k1'))
     fireEvent.click(toggle('k1'))
     expect(renders.get('iss:issues:k2:1')).toBe(k2Before)
-    const k1Now = renders.get('iss:issues:k1:1')
+    expect(renders.get('iss:issues:k3:1')).toBe(k3Before)
+    // İkinciyi açmak (tek açık: birinci kapanır) yalnız bu ikisini çizer — üçüncü çizilmez
     fireEvent.click(toggle('k2'))
     expect(toggle('k2')).toHaveAttribute('aria-expanded', 'true')
-    expect(renders.get('iss:issues:k1:1')).toBe(k1Now)
+    expect(toggle('k1')).toHaveAttribute('aria-expanded', 'false')
     expect(renders.get('iss:issues:k2:1')).toBeGreaterThan(k2Before)
+    expect(renders.get('iss:issues:k3:1')).toBe(k3Before)
   })
+
   it('olay kaydına bağlı konular (2026-11-20): yazmak ve bir konunun bağını koparmak öbür bağlı konunun kartını çizmez', async () => {
     const lnk = (iid, id) => ({ section_id: 'issues', issue_id: iid, incident_id: id, state: 'ok', title: `Olay ${id}`, status: 'RESOLVED',
       occurred_at: '2026-09-12T11:00:00', pinned: [], notes: [], synced_at: '2026-10-01T08:00:00', incident_updated_at: '2026-09-30T08:00:00' })

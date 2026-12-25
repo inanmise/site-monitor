@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useStickyBottomBar } from '../../hooks/useStickyBottomBar.js'
 import {
-  ArrowDown, ArrowUp, BookmarkPlus, Braces, ChartColumn, ChevronDown, CircleAlert, FileSearch, FileText, Gauge, History, Import,
-  LibraryBig, ListPlus, Plus, RefreshCw, RotateCcw, Save, ScrollText, Table2, Trash2, TrendingUp, TriangleAlert, Undo2,
+  ArrowDown, ArrowUp, BookmarkPlus, Braces, ChevronDown, CircleAlert, FileSearch, History, Import,
+  LibraryBig, ListPlus, Plus, RefreshCw, RotateCcw, Save, ScrollText, Trash2, TriangleAlert, Undo2,
 } from 'lucide-react'
 import { api } from '../../api/client'
 import { useUnsavedWork } from '../../utils/unsavedWork.js'
@@ -43,12 +43,14 @@ import TemplateVersionsDialog from './TemplateVersions.jsx'
 import TemplateImportDialog from './TemplateImport.jsx'
 import { DefaultBadge, SaveToLibraryDialog, useTeamLibrary } from './TemplateLibrary.jsx'
 import { LIBRARY_NAME_MAX } from './templateLibraryModel.js'
+import { BADGE_WRAP } from '../ui/badgeWrap.js'
 import { NumberInput } from './ReportSections.jsx'
 import {
-  CollapsibleCard, ExpandAllButton, SectionOpenContext, sectionOpenKey, useSectionOpenState, useSectionOpenValue,
+  CollapsibleCard, ExpandAllButton, SECTION_KIND_ICONS, SectionOpenContext, sectionOpenKey, useSectionOpenState, useSectionOpenValue,
 } from './SectionCollapse.jsx'
 
-const KIND_ICON = { metrics: Gauge, issues: TriangleAlert, text: FileText, images: ChartColumn, summary: ScrollText, table: Table2, trend: TrendingUp }
+// Bölüm türünün simgesi rapor düzenleyicisinin başlık bandıyla ORTAK (2026-12-25, SectionCollapse.SECTION_KIND_ICONS)
+const KIND_ICON = SECTION_KIND_ICONS
 // "Bölüm ekle" menüsünün sırası (raporun doğal akışı: özet → göstergeler → konular → tablo → metin → grafikler)
 const ADD_KINDS = ['summary', 'metrics', 'issues', 'table', 'text', 'images', 'trend']
 
@@ -272,7 +274,9 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
     return JSON.stringify([...errorCountsBySection(errors, (k) => templateErrorSection(k, draft))])
   }, [showErrors, errors, draft])
   const invalidCounts = useMemo(() => new Map(invalidKey ? JSON.parse(invalidKey) : []), [invalidKey])
-  const openValue = useSectionOpenValue(openState, invalidCounts)
+  // Başlık bandının numarası (2026-12-25): şablondaki bölüm sırası (gömülü bölüm de şablonda ayrı karttır)
+  const sectionNumbers = useMemo(() => new Map(sectionIds.map((id, i) => [id, i + 1])), [sectionIds])
+  const openValue = useSectionOpenValue(openState, invalidCounts, null, sectionNumbers)
   // YENİ hata alan bölüm kendiliğinden açılır (önceden hatalı olup kullanıcının kapattığı bölüm, hata sürdükçe kapalı
   // kalır — başlıkta sayı görünür; kaydet denemesi onu yine açar)
   const erroredRef = useRef(new Set())
@@ -890,7 +894,6 @@ function MoveButtons({ index, count, onMove, label, onRemove, removeLabel, disab
  */
 function SectionCard({ section: s, index, count, errors, slotCount, draft, resolve, resolveLong, locked, onChange, onMove, onRemove }) {
   const t = useT()
-  const Icon = KIND_ICON[s.kind] || FileText
   const err = errors[`section:${s.id}`]
   const titleId = `te-sec-${s.id}`
   const kindName = t(`te.kind.${s.kind}`)
@@ -899,21 +902,22 @@ function SectionCard({ section: s, index, count, errors, slotCount, draft, resol
   // Anomali bölümünün pay alanı şablonda yok / sayı değil: uyarı başlıkta da (kapalı bölümde görünsün — inceleme 2026-10-18)
   const ratioWarn = s.kind === 'issues' ? ratioOfWarning(draft, s) : null
   return (
-    <CollapsibleCard sectionId={s.id} slot="te-tpl-section" title={heading} copyText=""
+    <CollapsibleCard sectionId={s.id} slot="te-tpl-section" title={heading} copyText="" kind={s.kind}
       toggleLabel={(
         <>
           {heading}{' '}
-          <Badge variant="secondary" className="ms-1 rounded-md overflow-visible align-middle" data-slot="te-tpl-section-kind">
-            <Icon aria-hidden="true" className="size-3" /> {kindName}
+          {/* Tür simgesi başlık bandının başında (numaranın yanında) — rozette yalnız türün adı */}
+          <Badge variant="secondary" className={`ms-1 align-middle ${BADGE_WRAP}`} data-slot="te-tpl-section-kind">
+            {kindName}
           </Badge>
           {host && (
-            <Badge variant="outline" className="ms-1 rounded-md overflow-visible align-middle" data-slot="te-tpl-section-hosted">
+            <Badge variant="outline" className={`ms-1 align-middle ${BADGE_WRAP}`} data-slot="te-tpl-section-hosted">
               <ScrollText aria-hidden="true" className="size-3" /> {t('te.tpl.hostBadge')}
             </Badge>
           )}
           {ratioWarn && (
             <Badge variant="outline" data-slot="te-tpl-section-ratio-warn"
-              className="ms-1 rounded-md overflow-visible align-middle border-amber-300 text-amber-900 dark:border-amber-800 dark:text-amber-200">
+              className={`ms-1 align-middle ${BADGE_WRAP} border-amber-300 text-amber-900 dark:border-amber-800 dark:text-amber-200`}>
               <TriangleAlert aria-hidden="true" className="size-3" /> {t('te.tpl.anomaly.ratioWarnBadge')}
             </Badge>
           )}

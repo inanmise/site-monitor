@@ -1257,6 +1257,12 @@ for (const vp of VIEWPORTS) {
         .map((f) => { const s = getComputedStyle(f); return `${s.borderTopWidth}/${s.paddingTop}/${s.marginLeft}` })
         .filter((v) => v !== '0px/0px/0px'))
       expect(fieldsetFrames, 'fieldset kenarlığı / boşluğu (şablon)').toEqual([])
+      // Numaralı başlık bandı (2026-12-25): şablon bölümleri de 1..n numaralı ve tür bilgili
+      const tplNos = await page.locator('[data-slot="te-tpl-section"] [data-section-no]')
+        .evaluateAll((els) => els.map((e) => e.getAttribute('data-section-no')))
+      expect(tplNos.length, 'numaralı şablon bölümü').toBeGreaterThan(1)
+      expect(tplNos, 'şablon numaraları 1..n').toEqual(tplNos.map((_, i) => String(i + 1)))
+      await expect(page.locator('[data-slot="te-tpl-section"]:not([data-section-kind])')).toHaveCount(0)
       await page.screenshot({ path: `test-results/channel-reports-template-${vp.name}.png` })
       // Tam sayfa görüntüsü EN SONDA (dokunmatik öykünmeyi sıfırlar)
       await page.screenshot({ path: `test-results/te-sections-template-${vp.name}.png`, fullPage: true })
@@ -1970,7 +1976,7 @@ for (const vp of VIEWPORTS) {
       await page.screenshot({ path: `test-results/channel-reports-incident-${vp.name}.png` })
     })
 
-    test('konu akordiyonu (2026-10-18): var olan konular kapalı, çipler başlıkta; tıklama + klavye; yeni konu açık ve odakta; Kaydet geçersiz alanlı kapalı konuyu açar; tüm konuları aç / kapat; sığar, kesilmez, dokunma hedefleri', async ({ page }) => {
+    test('konu akordiyonu (2026-10-18, tek açık konu 2026-12-25): var olan konular kapalı, çipler başlıkta; biri açılınca öbürü kapanır; tıklama + klavye; yeni konu açık ve odakta; Kaydet yalnız ilk geçersiz konuyu açar; tüm konuları kapat; numaralı başlık bandı; sığar, kesilmez, dokunma hedefleri', async ({ page }) => {
       test.setTimeout(150_000)
       // Bölümler açık (kullanıcı daha önce açmış), konular KAPALI — akordeonun kendisi sınanıyor
       await mock(page, { openTopics: false })
@@ -1996,6 +2002,37 @@ for (const vp of VIEWPORTS) {
       await expect(second.locator('[data-slot="te-issue-chips"]')).toContainText('Kesinti değil')
       await expect(first.locator('[data-slot="te-issue-content"]')).toBeHidden()
       await expect(first.getByLabel('Konu', { exact: true })).toBeHidden()
+      // Hiç konu açık değilken "Tüm konuları kapat" çizilmez; "Tüm konuları aç" artık yok (tek açık konu)
+      const all = issues.locator('[data-slot="te-issues-all"]')
+      await expect(all).toHaveCount(0)
+      await expect(issues.getByRole('button', { name: /Tüm konuları aç/ })).toHaveCount(0)
+
+      // Numaralı başlık bandı (2026-12-25): bölüm kartları 1, 2, … numaralı ve tür simgeli; kartlar arası boşluk büyük;
+      // kanal notları kartı numarasız; renkli sol şerit yok
+      const sectionsBox = editor.locator('[data-slot="te-sections"]')
+      const nos = await sectionsBox.locator('[data-section-no]').evaluateAll((els) => els.map((e) => e.getAttribute('data-section-no')))
+      expect(nos.length, 'numaralı bölüm var').toBeGreaterThan(1)
+      expect(nos, 'numaralar ekran sırasıyla 1..n').toEqual(nos.map((_, i) => String(i + 1)))
+      // Rakam CSS ile çizilir (::before) — görünür ve kutuda; düğmenin metni yalnız başlık
+      const drawn = await sectionsBox.locator('[data-section-no]').evaluateAll((els) => els.map((e) => {
+        const r = e.getBoundingClientRect()
+        return `${getComputedStyle(e, '::before').content}|${r.width > 15 && r.height > 15}`
+      }))
+      expect(drawn, 'numara çizilir').toEqual(nos.map((n) => `"${n}"|true`))
+      await expect(issues).toHaveAttribute('data-section-kind', 'issues')
+      await expect(issues.locator('[data-slot="te-section-kind-icon"]').first()).toBeVisible()
+      await expect(editor.locator('[data-slot="te-notes-card"] [data-section-no]')).toHaveCount(0)
+      const band = await page.evaluate(() => {
+        const out = { stripes: [], gaps: [] }
+        for (const c of document.querySelectorAll('[data-slot="te-report"] [data-section][data-open]')) {
+          if (parseFloat(getComputedStyle(c).borderLeftWidth) > 1.5) out.stripes.push(c.dataset.section)
+        }
+        const kids = [...document.querySelectorAll('[data-slot="te-sections"] > *')].filter((k) => k.getBoundingClientRect().height > 0)
+        for (let i = 1; i < kids.length; i++) out.gaps.push(Math.round(kids[i].getBoundingClientRect().top - kids[i - 1].getBoundingClientRect().bottom))
+        return out
+      })
+      expect(band.stripes, 'renkli sol şerit yok').toEqual([])
+      for (const g of band.gaps) expect(g, 'bölüm kartları arası boşluk').toBeGreaterThanOrEqual(20)
       await page.waitForTimeout(300)
       expect(await page.evaluate(overflowX), 'yatay taşma (kapalı konular)').toBeLessThanOrEqual(1)
       expect(await page.evaluate(clipped, '[data-slot="te-issues"]'), 'kırpılan metin (kapalı konular)').toEqual([])
@@ -2015,27 +2052,37 @@ for (const vp of VIEWPORTS) {
       expect(removeBox.x + removeBox.width, 'sil düğmesi kartın içinde').toBeLessThanOrEqual(cardBox.x + cardBox.width + 1)
       if (vp.width >= 1280) expect(Math.abs(removeBox.y - tBox.y), 'geniş ekranda tek satır').toBeLessThanOrEqual(4)
 
-      // Tıklama açar; içerik görünür; açık konu bu rapor için hatırlanır
+      // Tıklama açar; içerik görünür; açık konu bu rapor için hatırlanır; "Tüm konuları kapat" görünür
       await toggle(first).click()
       await expect(first).toHaveAttribute('data-open', 'true')
       await expect(first.getByLabel('Konu', { exact: true })).toBeVisible()
-      // Klavye: odaktaki düğmede Enter açar, Boşluk kapatır
+      await expect(all).toHaveText(/Tüm konuları kapat/)
+      // Klavye: odaktaki düğmede Enter açar (öbür konu KAPANIR — tek açık konu), Boşluk kapatır
       await toggle(second).focus()
       await page.keyboard.press('Enter')
       await expect(second).toHaveAttribute('data-open', 'true')
+      await expect(first).toHaveAttribute('data-open', 'false')
+      await expect.poll(() => page.evaluate(() => localStorage.getItem('sm.te.open.ri.100'))).toBe(JSON.stringify({ ids: ['issues:k2'] }))
       await page.keyboard.press('Space')
       await expect(second).toHaveAttribute('data-open', 'false')
-      await expect.poll(() => page.evaluate(() => localStorage.getItem('sm.te.open.ri.100'))).toBe(JSON.stringify({ ids: ['issues:k1'] }))
+      await expect.poll(() => page.evaluate(() => localStorage.getItem('sm.te.open.ri.100'))).toBe(JSON.stringify({ ids: [] }))
+      await expect(all).toHaveCount(0)
 
-      // Yeni konu açık gelir, odak Konu alanında; öteki konuların durumu değişmez
+      // Yeni konu açık gelir, odak Konu alanında; öteki konular kapalı
+      await toggle(first).click()
+      await expect(first).toHaveAttribute('data-open', 'true')
       await editor.locator('[data-slot="te-add-issue"]').click()
       const fresh = editor.locator('[data-slot="te-issue"]').nth(2)
       await expect(fresh).toHaveAttribute('data-open', 'true')
       await expect(fresh.getByLabel('Konu', { exact: true })).toBeFocused()
+      await expect(first).toHaveAttribute('data-open', 'false')
       await expect(second).toHaveAttribute('data-open', 'false')
       await fresh.getByLabel('Konu', { exact: true }).fill('Mobil Giriş')
 
       // Geçersiz alanlı konu kapatılınca rozet; Kaydet konuyu açar, alanın altında ileti, kayıt GİTMEZ
+      await toggle(first).click()
+      await expect(first).toHaveAttribute('data-open', 'true')
+      await expect(fresh).toHaveAttribute('data-open', 'false')
       await first.getByLabel('Kesinti ID', { exact: true }).fill('')
       await toggle(first).click()
       await expect(first).toHaveAttribute('data-open', 'false')
@@ -2049,18 +2096,17 @@ for (const vp of VIEWPORTS) {
       expect(savedReport, 'geçersiz alanla kayıt gitmez').toBeNull()
       await first.getByLabel('Kesinti ID', { exact: true }).fill('INC-2026-0915')
 
-      // Tüm konuları aç / kapat: yalnız konular; bölüm açık kalır
-      const all = issues.locator('[data-slot="te-issues-all"]')
-      await expect(all).toHaveText(/Tüm konuları aç/)
-      await all.click()
-      for (const c of [first, second, fresh]) await expect(c).toHaveAttribute('data-open', 'true')
+      // Tüm konuları kapat: yalnız konular; bölüm açık kalır; düğme kalkar, odak açık olan konunun başlığına döner
+      for (const c of [second, fresh]) await expect(c).toHaveAttribute('data-open', 'false')
       await expect(all).toHaveText(/Tüm konuları kapat/)
       await page.waitForTimeout(300)
-      expect(await page.evaluate(overflowX), 'yatay taşma (açık konular)').toBeLessThanOrEqual(1)
-      expect(await page.evaluate(clipped, '[data-slot="te-issues"]'), 'kırpılan metin (açık konular)').toEqual([])
-      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-issues"]'), 'küçük hedef (açık konular)').toEqual([])
+      expect(await page.evaluate(overflowX), 'yatay taşma (açık konu)').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="te-issues"]'), 'kırpılan metin (açık konu)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-issues"]'), 'küçük hedef (açık konu)').toEqual([])
       await all.click()
       for (const c of [first, second, fresh]) await expect(c).toHaveAttribute('data-open', 'false')
+      await expect(all).toHaveCount(0)
+      await expect(toggle(first)).toBeFocused()
       await expect(issues).toHaveAttribute('data-open', 'true')
       await page.screenshot({ path: `test-results/channel-reports-topic-accordion-${vp.name}.png`, fullPage: true })
     })
@@ -2195,7 +2241,7 @@ for (const vp of VIEWPORTS) {
       await actionBar.evaluate((el) => el.scrollIntoView({ block: 'end' }))
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
       await page.waitForTimeout(300)
-      const lastSection = editor.locator(':scope > [data-slot^="te-"]:has([data-slot="te-section-toggle"])').last()
+      const lastSection = editor.locator('[data-slot="te-sections"]')
       const lastBox = await lastSection.boundingBox()
       const barBox = await actionBar.boundingBox()
       expect(lastBox, 'son bölüm kartı ölçülür').not.toBeNull()

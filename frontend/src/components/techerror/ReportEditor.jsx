@@ -57,7 +57,7 @@ import {
   allFields, allSectionsOpen, applyCalc, calcResults, canonicalValues, dropIssueCaptions, embeddedSections, errorCountsBySection, hostOf,
   normalizeValues, parseIssueSlot, reportErrorSection, reportErrorTopic, fieldExempt, issueDisplayTitle, issueImageAlive, issueOptions,
   issueLegacy, issueValidation, monthName, outageAnswerConflict, resolvePlaceholders,
-  resolveTextPlaceholders, revertInvalidValues, savedTopicOpenIds, stableJson, topicOpenId, trendRefs,
+  resolveTextPlaceholders, revertInvalidValues, savedTopicOpenIds, stableJson, topicOpenId, topicSectionOf, trendRefs,
 } from './techErrorModel.js'
 import { storageOwner } from '../../utils/personalStorage.js'
 import { errorInfoOf } from '../../utils/errorMessages.js'
@@ -1625,7 +1625,11 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
     const i = p.lastIndexOf(':')
     return [p.slice(0, i), Number(p.slice(i + 1))]
   }) : []), [readyKey])
-  const sectionCtx = useSectionOpenValue(openState, invalidCounts, readyCounts)
+  // Başlık bandının numarası (2026-12-25): kartların ekrandaki sırası — gömülü bölüm ve hiçbir şey çizmeyen trend listede
+  // yok, numarası da yok. Yalnız bölüm listesi değişince yeni Map (her tuşta değil)
+  const sectionNoKey = JSON.stringify(sectionIds)
+  const sectionNumbers = useMemo(() => new Map(JSON.parse(sectionNoKey).map((id, i) => [id, i + 1])), [sectionNoKey])
+  const sectionCtx = useSectionOpenValue(openState, invalidCounts, readyCounts, sectionNumbers)
   // Hata YENİ gelen bölüm kendiliğinden açılır (sunucunun alan hatası, kapalı bölümdeki bağlı alan)
   const errSections = useRef(new Set())
   const { openMany } = openState
@@ -1666,16 +1670,31 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
     return { counts, keys }
   }, [topicErrKey])
   const topicCtx = useSectionOpenValue(topicOpen, topicErrors.counts)
+  // Tek açık konu (2026-12-25): bir bölümde birden çok konu açılmak istendiğinde (hatalı konular) EKRAN sırasındaki ilki açılır
+  const topicKeysRef = useRef(topicKeys)
+  topicKeysRef.current = topicKeys
+  const inScreenOrder = useCallback((list) => {
+    const at = new Map(topicKeysRef.current.map((k, i) => [k, i]))
+    return [...list].sort((a, b) => (at.get(a) ?? Infinity) - (at.get(b) ?? Infinity))
+  }, [])
   // Hata kümesine YENİ anahtar eklenen konu kendiliğinden açılır (sunucunun alan hatası, kaydın reddettiği alan) — kullanıcının
-  // kapattığı, hatası zaten görünen konu her çizimde yeniden açılmaz
+  // kapattığı, hatası zaten görünen konu her çizimde yeniden açılmaz. Tek açık kuralı: bölümün öteki konusu kapanır; ancak
+  // kullanıcı o anda aynı bölümün BAŞKA (açık) konusunda yazıyorsa o bölümde hiçbir şey açılmaz (yazdığı konu elinden
+  // alınmasın) — hatalı konu kapalı başlığında kırmızı rozetle görünür
   const errTopicKeys = useRef(new Set())
   const openTopicsMany = topicOpen.openMany
   useEffect(() => {
     const fresh = new Set()
     for (const [k, tk] of topicErrors.keys) if (!errTopicKeys.current.has(k)) fresh.add(tk)
     errTopicKeys.current = new Set(topicErrors.keys.keys())
-    if (fresh.size) openTopicsMany([...fresh])
-  }, [topicErrors, openTopicsMany])
+    if (!fresh.size) return
+    const active = globalThis.document?.activeElement
+    const typingIn = active?.closest?.('[data-slot="te-issue"]')
+    const typingSid = typingIn?.closest?.('[data-slot="te-issues"]')?.getAttribute('data-section')
+    const typingTk = typingIn && typingSid ? topicOpenId(typingSid, typingIn.getAttribute('data-issue')) : null
+    const list = inScreenOrder(fresh).filter((tk) => !typingTk || tk === typingTk || topicSectionOf(tk) !== typingSid)
+    if (list.length) openTopicsMany(list)
+  }, [topicErrors, openTopicsMany, inScreenOrder])
   /**
    * Kaydı / PDF'i durduran hatalı alanların bölümlerini ve KONULARINI açar (kullanıcı kapatmış olabilir); zorunlu anomali
    * alanları da görünür.
@@ -1691,7 +1710,8 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
       if (tk) topicIds.add(tk)
     }
     if (ids.size) openMany([...ids])
-    if (topicIds.size) openTopicsMany([...topicIds])
+    // Tek açık konu: her bölümün EKRAN sırasındaki ilk hatalı konusu açılır; öteki hatalı konular kapalı başlıkta kırmızı rozetle
+    if (topicIds.size) openTopicsMany(inScreenOrder(topicIds))
   }
 
   // Konu görseli yüklemeden önce (2026-10-18): konu sunucuda kayıtlı değilse rapor kaydedilir — kaydedilmemiş konunun görseli
@@ -2405,6 +2425,8 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
           görsel bölümleri yeniden çizilmez */}
       <ImageFillProvider sections={sections} images={images} readOnly={readOnly} onOpenSection={openSection} resolve={resolve}
         prev={prevImages}>
+      {/* Bölüm kartları arası boşluk (2026-12-25, başlık bandı): sayfanın genel aralığından büyük — kartlar gözle ayrışsın */}
+      <div className="flex flex-col gap-6" data-slot="te-sections">
       {sections.map((s) => {
         const key = `${s.id}:${gen}`
         // Özet kartına gömülü bölüm o kartın içinde çizilir (aşağıda SummaryBlock)
@@ -2450,6 +2472,7 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
         return <TextBlock key={key} section={s} values={vals} resolve={resolve} resolveText={resolveText} readOnly={readOnly}
           errors={fieldErrors} onText={textOnChange} />
       })}
+      </div>
       </ImageFillProvider>
       </IncidentOpContext.Provider>
       </PendingInputContext.Provider>
