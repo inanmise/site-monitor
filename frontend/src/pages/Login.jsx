@@ -109,19 +109,15 @@ export default function Login({ onLogin, sessionExpired = false, accountInactive
   }, [])
   useVisibleInterval(loadStats, STATS_POLL_MS)
 
-  // Bakım durumu: açılışta + dakikada bir (bakım biterse kart kendiliğinden kalkar). Hata kartı bozmaz.
-  useEffect(() => {
-    let alive = true
-    const load = async () => {
-      try {
-        const r = await api.getSystemMaintenanceStatus?.()
-        if (alive && r?.success && r.data && typeof r.data === 'object' && !Array.isArray(r.data)) setMaint(r.data)
-      } catch { /* bakım bilgisi olmadan da giriş çalışır */ }
-    }
-    load()
-    const id = setInterval(load, MAINT_POLL_MS)
-    return () => { alive = false; clearInterval(id) }
+  // Bakım durumu: açılışta + dakikada bir (bakım biterse kart kendiliğinden kalkar). Hata kartı bozmaz. İstatistiklerle
+  // aynı yoklama (2026-12-25): gizli sekmede durur, dönünce bir kez tazeler; bir önceki istek bitmeden yenisi atılmaz.
+  const loadMaint = useCallback(async () => {
+    try {
+      const r = await api.getSystemMaintenanceStatus?.()
+      if (aliveRef.current && r?.success && r.data && typeof r.data === 'object' && !Array.isArray(r.data)) setMaint(r.data)
+    } catch { /* bakım bilgisi olmadan da giriş çalışır */ }
   }, [])
+  useVisibleInterval(loadMaint, MAINT_POLL_MS)
 
   // Giriş yöntemleri: yalnız yapılandırma (hangi kod yöntemi açık, süreler). Okunamazsa yalnız şifre formu çizilir.
   useEffect(() => {

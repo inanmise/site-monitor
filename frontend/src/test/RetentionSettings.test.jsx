@@ -162,6 +162,31 @@ describe('RetentionSettings', () => {
     expect(document.querySelector('.audit-diff-to').textContent).toBe('365')
   })
 
+  it('değişiklik geçmişi okunamazsa sonsuz "yükleniyor" değil hata + Yeniden dene gösterir (2026-12-25)', async () => {
+    api.admin.getRetentionChanges
+      .mockResolvedValueOnce({ success: false, error: 'Geçmiş sunucuda okunamadı, sonra yeniden deneyin.' })
+      .mockRejectedValueOnce(new Error('Bağlantı kesildi; ağınızı denetleyip yeniden deneyin.'))
+    render(<RetentionSettings />)
+    const bar = (await screen.findByText(/change history|değişiklik geçmişi/i)).closest('[data-slot="stats-toggle"]')
+    fireEvent.click(bar)
+
+    // 1) Başarısız yanıt → hata bloğu, yükleniyor yok
+    await waitFor(() => expect(document.querySelector('[data-slot="ret-changes-error"]')).not.toBeNull())
+    expect(screen.getByText('Geçmiş sunucuda okunamadı, sonra yeniden deneyin.')).toBeInTheDocument()
+    expect(document.querySelector('.ret-loading')).toBeNull()
+
+    // 2) Yeniden dene → ağ hatası da görünür hata olur
+    fireEvent.click(document.querySelector('[data-action="ret-changes-retry"]'))
+    expect(await screen.findByText('Bağlantı kesildi; ağınızı denetleyip yeniden deneyin.')).toBeInTheDocument()
+    expect(document.querySelector('.ret-loading')).toBeNull()
+
+    // 3) Yeniden dene → başarılı yanıt satırları çizer
+    fireEvent.click(document.querySelector('[data-action="ret-changes-retry"]'))
+    expect(await screen.findByText('ADMIN')).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="ret-changes-error"]')).toBeNull()
+    expect(api.admin.getRetentionChanges).toHaveBeenCalledTimes(3)
+  })
+
   it('dry-run HİÇBİR silme çağrısı yapmaz', async () => {
     render(<RetentionSettings />)
     fireEvent.click(await screen.findByRole('button', { name: /dry-run/i }))

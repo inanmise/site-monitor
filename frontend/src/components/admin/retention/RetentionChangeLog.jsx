@@ -3,15 +3,31 @@ import { formatDateSec } from '../../../api/client'
 import { useT } from '../../../i18n/index.jsx'
 import { LoadingBlock } from '../../ui/Progress.jsx'
 import MaskedValue from '../../ui/MaskedValue.jsx'
+import AlertBanner from '../../ui/AlertBanner.jsx'
+import { Button } from '@/components/shadcn/button'
 
 /**
  * "Kim, ne zaman, hangi politikayı, hangi değerden hangi değere çekti."
  * Kaynak audit_log (hash-zinciri korumalı); kendi uç noktasından okunur çünkü denetim uçları
  * audit_log.read ister, bu sayfa settings.retention ile açılır — ikisi ayrık.
  */
-export default function RetentionChangeLog({ rows, compact }) {
+export default function RetentionChangeLog({ rows, compact, error = null, onRetry }) {
   const t = useT()
 
+  // Okunamayan geçmiş "yükleniyor" ya da "değişiklik yok" diye gösterilmez (2026-12-25)
+  if (!rows && error) {
+    return (
+      <div data-slot="ret-changes-error">
+        <AlertBanner tone="danger" className="mb-0"
+          actions={onRetry && (
+            <Button type="button" variant="outline" size="sm" className="pointer-coarse:h-10" onClick={onRetry}
+              data-action="ret-changes-retry">{t('hist.retry')}</Button>
+          )}>
+          {error}
+        </AlertBanner>
+      </div>
+    )
+  }
   if (!rows) return <LoadingBlock label={t('settings.loading')} className="ret-loading" size={16} />
   if (rows.length === 0) return <p className="field-hint">{t('ret.changesEmpty')}</p>
 
