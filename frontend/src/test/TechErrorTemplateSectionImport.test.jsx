@@ -37,7 +37,13 @@ const POS_TEMPLATE = {
       { id: 'pos-gap', label: 'Gap rate', type: 'percent', calc: { kind: 'ratio', num: 'pos-count', den: 'pos-all' } },
     ] },
     { id: 'exec-summary', kind: 'summary', title: 'Executive summary', lines: ['Terminal count {f:pos-count}.'] },
-    { id: 'pos-all-sec', kind: 'metrics', title: 'Totals', fields: [{ id: 'pos-all', label: 'All terminals', type: 'number' }] },
+    // total-tx ve sla-above kaynakta da var (bölüm dışı, aynı tür) → bu şablondaki eşlerine bağlanır; pos-all bu şablonda yok →
+    // hesap kaldırılır. Kaynakta hiç olmayan alana başvuru (2026-12-25 kuralı) bağlanmaz, kaldırılır.
+    { id: 'pos-all-sec', kind: 'metrics', title: 'Totals', fields: [
+      { id: 'pos-all', label: 'All terminals', type: 'number' },
+      { id: 'total-tx', label: 'Total transactions', type: 'number' },
+      { id: 'sla-above', label: 'Above SLA?', type: 'yesno' },
+    ] },
     { id: 'pos-note', kind: 'text', title: 'POS notes', text: 'Card terminal notes.' },
   ],
 }
