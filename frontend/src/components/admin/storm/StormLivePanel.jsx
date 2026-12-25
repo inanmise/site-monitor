@@ -43,7 +43,7 @@ export default function StormLivePanel() {
         <Badge variant="outline" className="gap-1">{t('sf.kpi.near')}: <b className="tabular-nums">{n(totals.near)}</b></Badge>
         <Badge variant="outline" className="gap-1">{t('sf.kpi.open')}: <b className="tabular-nums">{n(totals.open_storms)}</b></Badge>
         <div className="ml-auto flex gap-1">
-          <Button type="button" size="sm" variant="ghost" className="pointer-coarse:h-10" onClick={() => load(true)} aria-label={t('sf.refresh')} title={t('sf.refresh')}><RefreshCw aria-hidden="true" /></Button>
+          <Button type="button" size="sm" variant="ghost" className="pointer-coarse:size-10" onClick={() => load(true)} aria-label={t('sf.refresh')} title={t('sf.refresh')}><RefreshCw aria-hidden="true" /></Button>
           <Button type="button" size="sm" variant="outline" className="pointer-coarse:h-10" onClick={() => navigateTo('storms')}>
             <ExternalLink aria-hidden="true" />{t('sf.settings.openPage')}
           </Button>

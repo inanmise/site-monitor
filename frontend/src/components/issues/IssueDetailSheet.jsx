@@ -191,7 +191,7 @@ export default function IssueDetailSheet({ id, source = 'mine', onClose, onChang
           <div className="flex min-w-0 items-start justify-between gap-3">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <SheetTitle className="font-mono text-base tracking-wide">{d?.refCode || `#${id}`}</SheetTitle>
-              {d?.refCode && <CopyButton value={d.refCode} variant="ghost" buttonSize="icon-sm" label={t('issues.copyRef', d.refCode)} copiedLabel={t('irf.copied')} className="text-muted-foreground" />}
+              {d?.refCode && <CopyButton value={d.refCode} variant="ghost" buttonSize="icon-sm" label={t('issues.copyRef', d.refCode)} copiedLabel={t('irf.copied')} className="text-muted-foreground pointer-coarse:size-10" />}
               {d && <IssueStatusBadge status={d.status} />}
             </div>
             <SheetClose asChild>
@@ -246,7 +246,7 @@ export default function IssueDetailSheet({ id, source = 'mine', onClose, onChang
                   <div className="min-w-0 overflow-hidden rounded-lg border bg-muted/40">
                     <div className="flex items-center justify-between gap-2 border-b px-3 py-1.5">
                       <span className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><TriangleAlert aria-hidden="true" className="size-3.5" />{t('loginIssues.errorText')}</span>
-                      <CopyButton value={d.errorText} variant="ghost" buttonSize="icon-xs" size={12} label={t('issues.copyError')} copiedLabel={t('irf.copied')} />
+                      <CopyButton value={d.errorText} variant="ghost" buttonSize="icon-xs" size={12} label={t('issues.copyError')} copiedLabel={t('irf.copied')} className="pointer-coarse:size-10" />
                     </div>
                     <pre data-slot="issue-error-text" className="m-0 max-h-56 overflow-auto px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{d.errorText}</pre>
                   </div>

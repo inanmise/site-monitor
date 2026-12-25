@@ -71,11 +71,11 @@ export default function InventoryHygieneBand({ data, overlaps, active, onSelect,
                 {codes.map((k) => (
                   <Toggle key={k} variant="outline" size="sm" data-hygiene-code={k} pressed={active === k}
                     onPressedChange={() => onSelect(active === k ? '' : k)} title={t('inv.hyShow')}
-                    className="h-auto gap-1.5 rounded-full px-2.5 py-1 text-[.85em] font-normal text-foreground data-[state=on]:border-primary data-[state=on]:bg-primary/10 data-[state=on]:text-foreground">
+                    className="h-auto gap-1.5 rounded-full px-2.5 py-1 text-[.85em] font-normal text-foreground data-[state=on]:border-primary data-[state=on]:bg-primary/10 data-[state=on]:text-foreground pointer-coarse:min-h-10">
                     <b className={cn('text-[1.05em]', BAD_CODES.has(k) ? 'text-destructive' : 'text-amber-700 dark:text-amber-400')}>{counts[k]}</b> {t(`inv.hy.${k}`)}
                   </Toggle>
                 ))}
-                {active && <Button type="button" variant="secondary" size="sm" onClick={() => onSelect('')}>{t('inv.filterClear')}</Button>}
+                {active && <Button type="button" variant="secondary" size="sm" className="pointer-coarse:h-10" onClick={() => onSelect('')}>{t('inv.filterClear')}</Button>}
               </div>
               <p className="mt-2 text-[.8em] text-muted-foreground">{t('inv.hyHint')}</p>
             </div>

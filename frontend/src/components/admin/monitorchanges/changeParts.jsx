@@ -161,7 +161,7 @@ export function IpCopy({ ip, t, className, masked = false }) {
   return (
     <Button type="button" variant="ghost" size="xs" title={t('chg.ipTitle')}
       aria-label={copied ? t('chg.ipCopied') : t('chg.ipCopyLabel', ip)}
-      className={cn('h-auto gap-1 px-1 py-0.5 font-mono font-normal text-muted-foreground hover:text-primary', className)}
+      className={cn('h-auto gap-1 px-1 py-0.5 font-mono font-normal text-muted-foreground hover:text-primary pointer-coarse:min-h-10', className)}
       onClick={onCopy}>
       {ip}{copied ? <Check aria-hidden="true" className="size-3 text-success" /> : <Copy aria-hidden="true" className="size-3" />}
     </Button>

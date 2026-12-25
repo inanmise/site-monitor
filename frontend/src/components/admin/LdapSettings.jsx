@@ -262,7 +262,7 @@ export default function LdapSettings() {
             <NativeSelectOption value="memberOf">{t('ldap.searchByMemberOf')}</NativeSelectOption>
             <NativeSelectOption value="_raw_">{t('ldap.searchByRaw')}</NativeSelectOption>
           </NativeSelect>
-          <Input type="text" value={queryName} aria-label={t('ldap.lookupQuery')} className="min-w-0 flex-1"
+          <Input type="text" value={queryName} aria-label={t('ldap.lookupQuery')} className="min-w-0 sm:flex-1"
             placeholder={queryAttr === '_raw_' ? t('ldap.lookupRawPlaceholder')
               : queryAttr === 'memberOf' ? t('ldap.lookupMemberOfPlaceholder')
               : t('ldap.lookupPlaceholder')}

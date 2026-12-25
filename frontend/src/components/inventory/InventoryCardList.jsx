@@ -74,7 +74,7 @@ export default function InventoryCardList({
                     <Button type="button" variant="link" data-inv-domain="true" onClick={() => onShow(r)}
                       // `shrink`: Button tabanı `shrink-0` taşır → uzun alan adı satırı tek parça kalıp kartı telefonda 260 px
                       // taşırıyordu (e2e responsive domains@phone/tablet, 2026-09-27); break-all ancak daralabilirse işler.
-                      className="h-auto min-w-0 shrink p-0 text-left text-[1.02em] font-bold break-all whitespace-normal text-foreground">
+                      className="h-auto min-w-0 shrink p-0 text-left text-[1.02em] font-bold break-all whitespace-normal text-foreground pointer-coarse:min-h-10">
                       {r.domain}
                     </Button>
                     {port !== 443 && <Badge variant="outline" className="px-1.5 font-mono text-[.72em] text-muted-foreground">:{port}</Badge>}

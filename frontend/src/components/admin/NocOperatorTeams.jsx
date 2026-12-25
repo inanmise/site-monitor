@@ -170,7 +170,7 @@ export default function NocOperatorTeams({ readOnly = false }) {
             </AlertBanner>
 
             {/* Seçici tetiği telefonda 40 px dokunma hedefi (PickerTrigger varsayılanı 36 px) */}
-            <div className="flex max-w-3xl min-w-0 flex-col gap-2 [&_[role=combobox]]:h-10 sm:[&_[role=combobox]]:h-9">
+            <div className="flex max-w-3xl min-w-0 flex-col gap-2 [&_[role=combobox]]:h-10 sm:pointer-fine:[&_[role=combobox]]:h-9">
               <Field label={t('noc.ot.pickLabel')} hint={readOnly ? t('noc.ot.roHint') : t('noc.ot.pickHint', max)}>
                 {({ id }) => (
                   <MultiTeamSelect id={id} value={draft} options={options} disabled={readOnly || saving} searchThreshold={1}

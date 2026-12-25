@@ -34,7 +34,7 @@ function VersionCell({ row, t }) {
         {[v.uploaded_at ? dateOnly(v.uploaded_at) : null, v.uploaded_by_name].filter(Boolean).join(' · ') || '—'}
       </span>
       {v.file_name && (
-        <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground" title={v.file_name}>
+        <span className="min-w-0 font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
           {v.file_name}{v.file_format ? ` (${v.file_format})` : ''}
         </span>
       )}
@@ -88,7 +88,7 @@ export default function ManualCertList({ rows, onOpen, onRenew, onDownload, onEd
                       <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
                         <Button type="button" variant="link" onClick={() => onOpen(r)}
                           aria-label={t('a11y.rowAction', r.domain, t('mcert.act.open'))}
-                          className="h-auto min-w-0 shrink p-0 text-left text-[1.02em] font-bold break-all whitespace-normal text-foreground">
+                          className="h-auto min-w-0 shrink p-0 text-left text-[1.02em] font-bold break-all whitespace-normal text-foreground pointer-coarse:min-h-10">
                           {r.domain}
                         </Button>
                         <ManualCertBadge version={r.current_version?.version} uploadedAt={r.current_version?.uploaded_at} rowLabel={r.domain} />
@@ -163,9 +163,9 @@ export default function ManualCertList({ rows, onOpen, onRenew, onDownload, onEd
                         {/* Paylaşımla görülen satır (2026-10-12) "başka takımın salt okunur kaydı" değildir: eylemleri satır bayraklarından */}
                         {r.can_manage === false && r.shared_access !== true && <ReadOnlyBadge compact teamId={r.team_id} teamName={r.team_name} />}
                       </span>
-                      {r.subject && <span className="mt-0.5 block truncate text-xs text-muted-foreground" title={r.subject}>{r.subject}</span>}
+                      {r.subject && <span className="mt-0.5 block text-xs text-muted-foreground [overflow-wrap:anywhere]">{r.subject}</span>}
                       {/* Veren sütunu yalnız çok geniş ekranda; altında satırın içinde (eylem sütunu kaydırmaya kaçmasın) */}
-                      {r.issuer && <span className="block truncate text-xs text-muted-foreground 2xl:hidden" title={r.issuer}>{t('mcert.entry.chainIssuer', r.issuer)}</span>}
+                      {r.issuer && <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere] 2xl:hidden">{t('mcert.entry.chainIssuer', r.issuer)}</span>}
                     </TableCell>
                     <TableCell className="hidden max-w-[16rem] px-3 py-2.5 align-top whitespace-normal 2xl:table-cell">
                       <span className="line-clamp-2 text-sm break-words" title={r.issuer || ''}>{r.issuer || '—'}</span>

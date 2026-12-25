@@ -312,22 +312,22 @@ export default function WeakAlgorithmReport() {
     const name = (label) => t('a11y.rowAction', label, row.domain)
     return (
       <div className="flex flex-wrap gap-1.5">
-        <Button type="button" variant="secondary" size="sm" onClick={() => checkNow(row.domain)}
+        <Button type="button" variant="secondary" size="sm" className="pointer-coarse:h-10" onClick={() => checkNow(row.domain)}
           disabled={!!busy[row.domain]} aria-busy={busy[row.domain] === 'check' || undefined} aria-label={name(t('wa.actCheck'))}>
           {busy[row.domain] === 'check' ? <Spinner size={13} inline decorative /> : <RefreshCw size={13} />} {t('wa.actCheck')}
         </Button>
         {canManage && (
           <>
-            <Button type="button" variant="secondary" size="sm" onClick={() => notify(row)}
+            <Button type="button" variant="secondary" size="sm" className="pointer-coarse:h-10" onClick={() => notify(row)}
               disabled={!!busy[row.domain] || !row.team_id} aria-busy={busy[row.domain] === 'notify' || undefined}
               aria-label={name(row.team_id ? t('wa.actNotify') : `${t('wa.actNotify')} (${t('wa.noTeam')})`)}>
               {busy[row.domain] === 'notify' ? <Spinner size={13} inline decorative /> : <BellRing size={13} />} {t('wa.actNotify')}
             </Button>
             {row.exception
-              ? <Button type="button" variant="secondary" size="sm" onClick={() => clearException(row.domain)} aria-label={name(t('wa.exceptionClear'))}>
+              ? <Button type="button" variant="secondary" size="sm" className="pointer-coarse:h-10" onClick={() => clearException(row.domain)} aria-label={name(t('wa.exceptionClear'))}>
                   <ClipboardX size={13} /> {t('wa.exceptionClear')}
                 </Button>
-              : <Button type="button" variant="secondary" size="sm" onClick={() => setExModal({ domain: row.domain, existing: null })} aria-label={name(t('wa.actException'))}>
+              : <Button type="button" variant="secondary" size="sm" className="pointer-coarse:h-10" onClick={() => setExModal({ domain: row.domain, existing: null })} aria-label={name(t('wa.actException'))}>
                   <ClipboardCheck size={13} /> {t('wa.actException')}
                 </Button>}
           </>
@@ -361,10 +361,10 @@ export default function WeakAlgorithmReport() {
           <span className="text-muted-foreground">· {t('wa.latestCheck', scan.latest_checked_at ? formatDateSec(scan.latest_checked_at) : '—')}</span>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="secondary" size="sm" onClick={load} disabled={loading} aria-busy={loading || undefined}>
+          <Button type="button" variant="secondary" size="sm" className="pointer-coarse:h-10" onClick={load} disabled={loading} aria-busy={loading || undefined}>
             {loading ? <Spinner size={13} inline decorative /> : <RefreshCw size={13} />} {t('wa.refresh')}
           </Button>
-          <Button type="button" variant="secondary" size="sm" onClick={exportCsv}>
+          <Button type="button" variant="secondary" size="sm" className="pointer-coarse:h-10" onClick={exportCsv}>
             <Download size={13} /> {t('wa.exportCsv')}
           </Button>
         </div>
@@ -627,9 +627,9 @@ export default function WeakAlgorithmReport() {
                 {canManage && (
                   <TableCell className={TD}>
                     <div className="flex flex-wrap gap-1.5">
-                      <Button type="button" variant="secondary" size="sm" onClick={() => setExModal({ domain: e.domain, existing: e })}
+                      <Button type="button" variant="secondary" size="sm" className="pointer-coarse:h-10" onClick={() => setExModal({ domain: e.domain, existing: e })}
                         aria-label={t('a11y.rowAction', t('wa.exceptionEdit'), e.domain)}><ClipboardCheck size={13} /> {t('wa.exceptionEdit')}</Button>
-                      <Button type="button" variant="secondary" size="sm" onClick={() => clearException(e.domain)}
+                      <Button type="button" variant="secondary" size="sm" className="pointer-coarse:h-10" onClick={() => clearException(e.domain)}
                         aria-label={t('a11y.rowAction', t('wa.exceptionClear'), e.domain)}><ClipboardX size={13} /> {t('wa.exceptionClear')}</Button>
                     </div>
                   </TableCell>

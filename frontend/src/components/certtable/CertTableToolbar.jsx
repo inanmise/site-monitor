@@ -44,7 +44,7 @@ import { cn } from '@/lib/utils'
  *  mweb incelemesi): yükseklik içerikten (`min-h-*`), çok satırda `rounded-md`; telefon / dokunmatikte en az 40 px. */
 const CHIP = 'h-auto max-w-full gap-1 overflow-visible rounded-md border-primary bg-primary/10 px-2.5 py-0.5 text-[.82em] font-semibold whitespace-normal text-primary shadow-none hover:bg-primary/20 hover:text-primary dark:border-primary dark:bg-primary/15 dark:hover:bg-primary/25 max-md:min-h-10 pointer-coarse:min-h-10'
 /** Bas-bırak süzgeç: basılıyken birincil dolgu; sayaç rozeti içinde. */
-const TOGGLE_CHIP = 'h-9 gap-1.5 rounded-md px-3 text-[.86em] font-medium data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:[&_[data-slot=badge]]:bg-primary-foreground/20 data-[state=on]:[&_[data-slot=badge]]:text-primary-foreground'
+const TOGGLE_CHIP = 'h-9 pointer-coarse:h-10 gap-1.5 rounded-md px-3 text-[.86em] font-medium data-[state=on]:border-primary data-[state=on]:bg-primary data-[state=on]:text-primary-foreground data-[state=on]:[&_[data-slot=badge]]:bg-primary-foreground/20 data-[state=on]:[&_[data-slot=badge]]:text-primary-foreground'
 /** Facet kutusu: küçük büyük-harf başlık + kontrol. */
 const FACET = 'flex min-w-0 flex-col gap-1'
 const FACET_LABEL = 'text-[10.5px] font-bold tracking-[.06em] text-muted-foreground uppercase'
@@ -135,7 +135,7 @@ export default function CertTableToolbar({
     <div data-slot="ct-facets" className={cn('grid gap-3', mobile ? 'grid-cols-1' : 'grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(170px,1fr))]')}>
       <div className={FACET}>
         <Label htmlFor="ct-f-team" className={FACET_LABEL}>{t('tbl.facetTeam')}</Label>
-        <SearchableSelect id="ct-f-team" value={filters.team} onChange={(v) => set('team', v)} options={teamOpts} />
+        <SearchableSelect id="ct-f-team" value={filters.team} onChange={(v) => set('team', v)} options={teamOpts} wrapLabels />
       </div>
       <div className={FACET}>
         <Label htmlFor="ct-f-window" className={FACET_LABEL}>{t('tbl.facetWindow')}</Label>
@@ -167,7 +167,7 @@ export default function CertTableToolbar({
       </div>
       <div className={FACET}>
         <Label htmlFor="ct-f-sort" className={FACET_LABEL}>{t('tbl.facetSort')}</Label>
-        <SearchableSelect id="ct-f-sort" value={sortBy} onChange={onSort} options={sortOptions} />
+        <SearchableSelect id="ct-f-sort" value={sortBy} onChange={onSort} options={sortOptions} wrapLabels />
       </div>
       {/* Bas-bırak süzgeçler masaüstünde KENDİ satırında (tam genişlik, etiket solda) — dar ızgara hücresinde alt alta
           düşüyorlardı; telefonda Sheet'te facet'lerin altında. */}

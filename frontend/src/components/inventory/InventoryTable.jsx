@@ -184,7 +184,7 @@ export function ContactsCell({ r, t }) {
 export function TagChip({ tag, onClick }) {
   return (
     <Button type="button" variant="outline" size="xs" data-inv-tag={tag} onClick={(e) => { e.stopPropagation(); onClick?.(e) }}
-      className="h-auto rounded-full px-1.5 py-px text-[.74em] font-normal text-muted-foreground shadow-none hover:border-primary hover:bg-transparent hover:text-primary dark:hover:bg-transparent">
+      className="relative h-auto rounded-full px-1.5 py-px text-[.74em] font-normal text-muted-foreground shadow-none hover:border-primary hover:bg-transparent hover:text-primary dark:hover:bg-transparent pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2.5">
       {tag}
     </Button>
   )
@@ -194,7 +194,7 @@ export function TagChip({ tag, onClick }) {
 export function GroupChip({ name, onClick }) {
   return (
     <Button type="button" variant="outline" size="xs" data-inv-group={name} onClick={(e) => { e.stopPropagation(); onClick?.(e) }}
-      className="h-auto gap-1 rounded-full px-1.5 py-px text-[.74em] font-medium text-foreground shadow-none hover:border-primary hover:bg-transparent hover:text-primary dark:hover:bg-transparent has-[>svg]:px-1.5">
+      className="relative h-auto gap-1 rounded-full px-1.5 py-px text-[.74em] font-medium text-foreground shadow-none hover:border-primary hover:bg-transparent hover:text-primary dark:hover:bg-transparent has-[>svg]:px-1.5 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-2.5">
       <FolderOpen aria-hidden="true" className="size-3" />{name}
     </Button>
   )
