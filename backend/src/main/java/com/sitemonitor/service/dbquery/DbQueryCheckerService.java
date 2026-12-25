@@ -599,7 +599,7 @@ public class DbQueryCheckerService {
 
     /** Okuma kopyası / yüksek erişilebilirlik ayarları (V-A); kayıtlı değer gevşek okunur (bozuk ek sunucu düşer). */
     static DbConnectionHa haOf(DbConnectionProfile profile, DbType type, int port) {
-        List<DbConnectionHa.HostPort> extras = type == DbType.MSSQL ? List.of()
+        List<DbConnectionHa.HostPort> extras = type == DbType.MSSQL || type == DbType.MYSQL ? List.of()
                 : DbConnectionHa.parseLenient(profile.getExtraHosts(), port);
         String target = type == DbType.POSTGRESQL ? profile.getPgTargetServerType() : null;
         Boolean readOnly = type == DbType.MSSQL ? profile.getMssqlReadOnlyIntent() : null;
@@ -1215,9 +1215,9 @@ public class DbQueryCheckerService {
     }
 
     private static String msgUnknownType() {
-        return Msg.t("Bağlantının veritabanı türü tanınmıyor · Desteklenen türler: Oracle, MSSQL, PostgreSQL · Bağlantıyı "
+        return Msg.t("Bağlantının veritabanı türü tanınmıyor · Desteklenen türler: Oracle, MSSQL, PostgreSQL, MySQL / MariaDB · Bağlantıyı "
                         + "düzeltin.",
-                "The connection's database type is not recognised · Supported types: Oracle, MSSQL, PostgreSQL · Fix the "
+                "The connection's database type is not recognised · Supported types: Oracle, MSSQL, PostgreSQL, MySQL / MariaDB · Fix the "
                         + "connection.");
     }
 

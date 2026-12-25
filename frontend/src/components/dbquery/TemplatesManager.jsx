@@ -177,7 +177,8 @@ export default function TemplatesManager({ open, onOpenChange, teamId, teams = [
                   <p className="m-0 text-xs text-muted-foreground">{t('dbq.tpl.builtinManagerHint')}</p>
                 </div>
                 <SegmentedControl value={builtinType} onChange={setBuiltinType} ariaLabel={t('dbq.conn.dbType')}
-                  className="w-full sm:w-auto" itemClassName="flex-1 sm:flex-none"
+                  className="grid w-full grid-cols-2 sm:w-auto sm:grid-cols-4"
+                  itemClassName="h-auto min-h-7 w-full min-w-0 whitespace-normal py-1 leading-tight pointer-coarse:h-auto pointer-coarse:min-h-10"
                   options={DB_TYPES.map((d) => ({ value: d, label: t(`dbq.conn.type.${d}`) }))} />
               </div>
               <ul className="m-0 flex list-none flex-col gap-2 p-0">
@@ -274,7 +275,8 @@ function EditView({ tpl, onCancel, onSaved, dirtyRef }) {
         </Field>
         <div className="mb-3.5 flex flex-col gap-1.5" data-field="db_type">
           <span className="text-sm font-semibold">{t('dbq.conn.dbType')}</span>
-          <SegmentedControl value={f.db_type} ariaLabel={t('dbq.conn.dbType')} className="w-full" itemClassName="flex-1"
+          <SegmentedControl value={f.db_type} ariaLabel={t('dbq.conn.dbType')} className="grid w-full grid-cols-2"
+            itemClassName="h-auto min-h-7 w-full min-w-0 whitespace-normal py-1 leading-tight pointer-coarse:h-auto pointer-coarse:min-h-10"
             onChange={(v) => !saving && set({ db_type: v })} options={DB_TYPES.map((d) => ({ value: d, label: t(`dbq.conn.type.${d}`) }))} />
         </div>
       </div>

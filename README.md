@@ -813,3 +813,7 @@ Daha fazlası: [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
 
 Bu depoda bir lisans dosyası yoktur. SiteMonitor kuruma özel, dahili bir projedir; kaynak kodu
 izin alınmadan kopyalanamaz, dağıtılamaz ya da kurum dışında kullanılamaz.
+
+Üçüncü taraf bileşen notu: Veritabanı sorgu izlemenin MySQL / MariaDB bağlantıları için **MariaDB Connector/J**
+(sürüm `backend/pom.xml`'de sabit) kullanılır; lisansı **LGPL-2.1**'dir. Sürücü değiştirilmeden, ayrı bir kütüphane olarak
+kullanılır. GPL lisanslı MySQL Connector/J bilinçli olarak eklenmemiştir.

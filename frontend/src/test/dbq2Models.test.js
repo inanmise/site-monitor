@@ -49,7 +49,7 @@ describe('dinamik i18n anahtarları (A1–B5) iki dilde de var', () => {
     ;['empty', 'tooLong', 'duplicate'].forEach((p) => both(`dbq.bulk.problem.${p}`))
     ;['ok', 'okResolved', 'unknown', 'skipped', 'pending'].forEach((p) => both(`dbq.bulk.status.${p}`))
     for (const k of DBA_KEYS) {
-      ;['name', 'desc', 'purpose', 'rule', 'priv.POSTGRESQL', 'priv.MSSQL', 'priv.ORACLE'].forEach((f) => both(`dbq.btpl.${k}.${f}`))
+      ;['name', 'desc', 'purpose', 'rule', 'priv.POSTGRESQL', 'priv.MSSQL', 'priv.ORACLE', 'priv.MYSQL'].forEach((f) => both(`dbq.btpl.${k}.${f}`))
     }
     both('dbq.btpl.replica_lag.rule2')
   })
@@ -267,6 +267,17 @@ describe('güvenli düzeltme (B2)', () => {
     expect(quoteColumn('a"b', 'ORACLE')).toBe('"a""b"')
   })
 
+  it('V-B: MySQL — kolonlar hep ters tırnakla; ters tırnaklı tablo adı maskelenir', () => {
+    const cols = [{ name: 'id' }, { name: 'order' }, { name: 'a`b' }]
+    expect(selectStarFix('SELECT * FROM `siparis` WHERE durum = 0', cols, 'MYSQL').sql)
+      .toBe('SELECT `id`, `order`, `a``b` FROM `siparis` WHERE durum = 0')
+    expect(quoteColumn('customer_id', 'MYSQL')).toBe('`customer_id`')
+    expect(quoteColumn('x`y', 'MYSQL')).toBe('`x``y`')
+    // Ters tırnaklı adın içindeki JOIN / virgül tablo listesi sayılmaz
+    expect(maskSqlLiterals('SELECT `JOIN, x` FROM t')).not.toMatch(/JOIN|,/)
+    expect(selectStarFix('SELECT * FROM `a,b`', cols, 'MYSQL')).not.toBeNull()
+  })
+
   it('quoteColumn türün kuralıyla (O3): MSSQL hep köşeli; PG yalnız küçük harfli sade ad; Oracle yalnız büyük harfli sade ad; ayrılmış sözcük tırnaklı', () => {
     expect(quoteColumn('id', 'MSSQL')).toBe('[id]')
     expect(quoteColumn('customer_id', 'POSTGRESQL')).toBe('customer_id')
@@ -472,9 +483,9 @@ describe('toplu oluşturma modeli (B4)', () => {
 })
 
 describe('hazır DBA şablonları (B5)', () => {
-  it('5 şablon × 3 tür: yalnız SELECT, MSSQL\'de her FROM / JOIN satırında NOLOCK, geçerli kurallar, yetki + aralık', () => {
+  it('5 şablon × 4 tür: yalnız SELECT, MSSQL\'de her FROM / JOIN satırında NOLOCK, geçerli kurallar, yetki + aralık', () => {
     expect(DBA_KEYS).toEqual(['replica_lag', 'blocked_sessions', 'long_transactions', 'database_size', 'failed_jobs'])
-    for (const type of ['POSTGRESQL', 'MSSQL', 'ORACLE']) {
+    for (const type of ['POSTGRESQL', 'MSSQL', 'ORACLE', 'MYSQL']) {
       const list = dbaTemplates(tTR, type)
       expect(list).toHaveLength(5)
       for (const tpl of list) {

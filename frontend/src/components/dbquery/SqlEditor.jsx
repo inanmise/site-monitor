@@ -34,6 +34,13 @@ const MSSQL_EXAMPLE = [
   "WHERE o.status = 'FAILED'",
 ].join('\n')
 
+const MYSQL_EXAMPLE = [
+  'SELECT o.`id`, o.`status`, o.created_at',
+  'FROM odeme.siparis o',
+  "WHERE o.`status` = 'FAILED'",
+  'LIMIT 100',
+].join('\n')
+
 /** İhlal listesinin içerik anahtarı (aynı ihlaller yeni dizide gelirse durum değişmesin). */
 const vKey = (list) => (list || []).map((v) => `${v?.code}:${v?.line}:${v?.column}:${v?.token}`).join('|')
 
@@ -315,6 +322,16 @@ export default function SqlEditor({ value, onChange, dbType, fieldError, violati
           <pre data-slot="dbq-sql-nolock-example"
             className="mt-2 mb-0 overflow-x-auto rounded-md border bg-muted/50 px-3 py-2 font-mono text-xs leading-5 whitespace-pre text-foreground">
             {MSSQL_EXAMPLE}
+          </pre>
+        </AlertBanner>
+      )}
+
+      {dbType === 'MYSQL' && (
+        <AlertBanner tone="info" icon={Info} title={t('dbq.sql.mysqlTitle')} className="mb-0">
+          <p className="m-0">{t('dbq.sql.mysqlBody')}</p>
+          <pre data-slot="dbq-sql-mysql-example"
+            className="mt-2 mb-0 overflow-x-auto rounded-md border bg-muted/50 px-3 py-2 font-mono text-xs leading-5 whitespace-pre text-foreground">
+            {MYSQL_EXAMPLE}
           </pre>
         </AlertBanner>
       )}

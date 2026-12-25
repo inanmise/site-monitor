@@ -18,8 +18,8 @@ import { placeholdersFor } from './connectionExamples.js'
 import SegmentedControl from '../ui/SegmentedControl.jsx'
 import { dateLocale } from '../../i18n/dateLocale.js'
 import {
-  CONNECT_TIMEOUT, DB_TYPES, DEFAULT_PORT, MAX_EXTRA_HOSTS, MAX_RUNS_PER_DAY, ORACLE_MODES, ORACLE_TCPS_PORT, PG_SSL_MODES,
-  PG_TARGET_SERVER_TYPES, PG_WEAK_SSL, changeDbType, instanceOnDefaultPort, readOnlyAccountScript, setOracleTcps,
+  CONNECT_TIMEOUT, DB_TYPES, DEFAULT_PORT, MAX_EXTRA_HOSTS, MAX_RUNS_PER_DAY, ORACLE_MODES, ORACLE_TCPS_PORT,
+  PG_TARGET_SERVER_TYPES, sslModesOf, weakSsl, changeDbType, instanceOnDefaultPort, readOnlyAccountScript, setOracleTcps,
 } from './connectionModel.js'
 
 const CONTROL = 'h-9 w-full pointer-coarse:h-10'
@@ -70,15 +70,15 @@ export default function ConnectionForm({ form, onChange, errors = {}, disabled =
       {/* Bağlantı örnekleri + "Alan alan ne yazılır" (2026-11-05) — kapalı başlar, seçili türe göre */}
       <ConnectionExamples type={type} oracleMode={form.oracle_mode} oracleTcps={!!form.oracle_tcps} showPasteHint={showPaste} />
 
-      <div className={GRID}>
-        {field('name', t('dbq.conn.name'), { placeholder: t('dbq.conn.ph.name') }, { required: true })}
-        <div className="mb-3.5 flex flex-col gap-1.5" data-field="db_type">
-          <span className="text-sm font-semibold">{t('dbq.conn.dbType')} <span data-slot="field-required" className="text-destructive">*</span></span>
-          <SegmentedControl value={type} ariaLabel={t('dbq.conn.dbType')} className="w-full" itemClassName="flex-1"
-            onChange={(v) => !disabled && onChange(changeDbType(form, v))}
-            options={DB_TYPES.map((d) => ({ value: d, label: t(`dbq.conn.type.${d}`), disabled }))} />
-          {errors.db_type && <p className="m-0 text-xs text-destructive">{errors.db_type}</p>}
-        </div>
+      {field('name', t('dbq.conn.name'), { placeholder: t('dbq.conn.ph.name') }, { required: true })}
+      {/* Tür seçici kendi satırında (V-B, 2026-12-25): dört tür telefonda 2 + 2, geniş ekranda tek sıra; ad sararak tam görünür. */}
+      <div className="mb-3.5 flex flex-col gap-1.5" data-field="db_type">
+        <span className="text-sm font-semibold">{t('dbq.conn.dbType')} <span data-slot="field-required" className="text-destructive">*</span></span>
+        <SegmentedControl value={type} ariaLabel={t('dbq.conn.dbType')} className="grid w-full grid-cols-2 sm:grid-cols-4"
+          itemClassName="h-auto min-h-7 w-full min-w-0 whitespace-normal py-1 leading-tight pointer-coarse:h-auto pointer-coarse:min-h-10"
+          onChange={(v) => !disabled && onChange(changeDbType(form, v))}
+          options={DB_TYPES.map((d) => ({ value: d, label: t(`dbq.conn.type.${d}`), disabled }))} />
+        {errors.db_type && <p className="m-0 text-xs text-destructive">{errors.db_type}</p>}
       </div>
 
       <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-[minmax(0,1fr)_9rem]">
@@ -120,26 +120,30 @@ export default function ConnectionForm({ form, onChange, errors = {}, disabled =
       <div className={GRID}>
         {field('database_name',
           type === 'ORACLE' ? t(form.oracle_mode === 'SID' ? 'dbq.conn.sid' : 'dbq.conn.serviceName') : t('dbq.conn.database'),
-          { className: cn(CONTROL, 'font-mono'), placeholder: ph.database_name }, { required: true, hint: t('dbq.conn.databaseHint') })}
-        {type === 'POSTGRESQL' && (
+          { className: cn(CONTROL, 'font-mono'), placeholder: ph.database_name },
+          // MySQL / MariaDB'de veritabanı isteğe bağlı (V-B): boşsa sorgu veritabanı.tablo yazar
+          { required: type !== 'MYSQL', hint: t(type === 'MYSQL' ? 'dbq.conn.databaseHintMysql' : 'dbq.conn.databaseHint') })}
+        {sslModesOf(type).length > 0 && (
           <Field label={t('dbq.conn.sslMode')} name="ssl_mode" error={errors.ssl_mode} hint={t(`dbq.conn.sslHint.${form.ssl_mode}`)} className={FULL_SELECT}>
             {({ id, describedBy, invalid }) => (
               <NativeSelect id={id} aria-describedby={describedBy} aria-invalid={invalid} disabled={disabled} className={CONTROL}
                 value={form.ssl_mode} onChange={(e) => set({ ssl_mode: e.target.value })}>
-                {PG_SSL_MODES.map((m) => <NativeSelectOption key={m} value={m}>{m}</NativeSelectOption>)}
+                {sslModesOf(type).map((m) => <NativeSelectOption key={m} value={m}>{m}</NativeSelectOption>)}
               </NativeSelect>
             )}
           </Field>
         )}
       </div>
 
-      {type === 'POSTGRESQL' && PG_WEAK_SSL.includes(form.ssl_mode) && (
+      {weakSsl(type, form.ssl_mode) && (
         // `prefer` sunucu desteklemezse ŞİFRESİZ bağlantıya düşer; `disable` hiç şifrelemez (2.B) — kimlik bilgisi ve alarm
-        // satırları ağda açık akabilir. Yeni bağlantının varsayılanı `require`.
+        // satırları ağda açık akabilir. Yeni bağlantının varsayılanı `require`. MySQL / MariaDB (V-B): `disable` ve `trust`
+        // (şifreli, sertifika doğrulanmaz) zayıf; yeni bağlantının varsayılanı `verify-full`.
         <p data-slot="dbq-conn-ssl-weak" data-mode={form.ssl_mode}
           className="mb-3.5 mt-0 flex items-start gap-1.5 rounded-md border border-amber-500/40 bg-amber-500/5 px-2.5 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
           <ShieldAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
-          <span className="[overflow-wrap:anywhere]">{t(form.ssl_mode === 'disable' ? 'dbq.conn.sslWeak.disable' : 'dbq.conn.sslWeak.prefer')}</span>
+          <span className="[overflow-wrap:anywhere]">{t(type === 'MYSQL' ? `dbq.conn.sslWeak.mysql.${form.ssl_mode}`
+            : form.ssl_mode === 'disable' ? 'dbq.conn.sslWeak.disable' : 'dbq.conn.sslWeak.prefer')}</span>
         </p>
       )}
 
@@ -164,6 +168,8 @@ export default function ConnectionForm({ form, onChange, errors = {}, disabled =
 
       {/* Okuma kopyası / yük devretme (V-A, 2026-12-24): PostgreSQL ve Oracle ek sunucular, PostgreSQL hedef türü, SQL Server
           salt-okur yönlendirme + çok alt ağ. Her ek sunucu ağ politikasından geçer; bu alanların değişmesi parolayı yeniden ister. */}
+      {/* MySQL / MariaDB'de (V-B) ek sunucu / yük devretme alanı yok — bölüm çizilmez. */}
+      {type !== 'MYSQL' && (
       <div data-slot="dbq-conn-ha" data-type={type} className="mb-3.5 flex flex-col gap-1 rounded-md border p-3">
         <span className="text-sm font-semibold">{t('dbq.conn.ha.title')}</span>
         <p className="m-0 mb-2 text-xs text-muted-foreground">{t(`dbq.conn.ha.intro.${type}`)}</p>
@@ -199,6 +205,7 @@ export default function ConnectionForm({ form, onChange, errors = {}, disabled =
           </>
         )}
       </div>
+      )}
 
       <div className={GRID}>
         {field('username', t('dbq.conn.username'), { placeholder: ph.username }, { required: true, hint: t('dbq.conn.usernameHint') })}

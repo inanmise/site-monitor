@@ -106,7 +106,27 @@ const TABLE = [
   ['türsüz sorgu parametresi atılır', 'db.example.com:5432/orders?sslmode=require', { ok: true, fields: { database_name: 'orders' } }],
   ['tırnaklı', '"jdbc:postgresql://db:5432/x"', { ok: true, fields: { host: 'db', port: 5432, database_name: 'x' } }],
   ['boş', '   ', { ok: false, error: 'EMPTY' }],
-  ['tanınmayan şema', 'mysql://u:p@h/db', { ok: false, error: 'UNRECOGNIZED', hadPassword: true }],
+  ['tanınmayan şema', 'mongodb://u:p@h/db', { ok: false, error: 'UNRECOGNIZED', hadPassword: true }],
+  ['V-B: MySQL X protokolü tanınmaz', 'mysqlx://db1:33060/x', { ok: false, error: 'UNRECOGNIZED' }],
+  ['V-B: jdbc:mysql tam', 'jdbc:mysql://mysql-rapor-01.example.com:3306/odeme?sslMode=VERIFY_IDENTITY&user=sitemonitor_ro',
+    { ok: true, db_type: 'MYSQL', typeSource: 'explicit', hadPassword: false,
+      fields: { host: 'mysql-rapor-01.example.com', port: 3306, database_name: 'odeme', username: 'sitemonitor_ro', ssl_mode: 'verify-full' } }],
+  ['V-B: jdbc:mariadb verify-ca', 'jdbc:mariadb://mariadb-01.example.com:3306/stok?sslMode=verify-ca&user=ro',
+    { ok: true, db_type: 'MYSQL', fields: { host: 'mariadb-01.example.com', port: 3306, database_name: 'stok', ssl_mode: 'verify-ca' } }],
+  ['V-B: mysql:// kullanıcılı', 'mysql://sitemonitor_ro@mysql-rapor-01.example.com:3306/odeme',
+    { ok: true, db_type: 'MYSQL', hadPassword: false, fields: { username: 'sitemonitor_ro', host: 'mysql-rapor-01.example.com', port: 3306, database_name: 'odeme' } }],
+  ['V-B: MySQL sslMode=DISABLED → disable', 'jdbc:mysql://db1:3306/x?sslMode=DISABLED', { ok: true, fields: { ssl_mode: 'disable' } }],
+  ['V-B: MariaDB sslMode=trust', 'jdbc:mariadb://db1/x?sslMode=trust', { ok: true, fields: { ssl_mode: 'trust' } }],
+  ['V-B: MySQL useSSL=false → disable', 'jdbc:mysql://db1/x?useSSL=false', { ok: true, fields: { ssl_mode: 'disable' } }],
+  ['V-B: MySQL useSSL + verifyServerCertificate=false → trust', 'jdbc:mysql://db1/x?useSSL=true&verifyServerCertificate=false',
+    { ok: true, fields: { ssl_mode: 'trust' } }],
+  ['V-B: MySQL PREFERRED desteklenmez + not', 'jdbc:mysql://db1:3306/x?sslMode=PREFERRED',
+    { ok: true, notes: ['SSL_MODE_IGNORED'], noFields: ['ssl_mode'] }],
+  ['V-B: MySQL çoklu sunucu → ilki + not (ek sunucu yok)', 'jdbc:mysql://db1:3306,db2:3306/x',
+    { ok: true, notes: ['MULTI_HOST'], noFields: ['extra_hosts'], fields: { host: 'db1', port: 3306 } }],
+  ['V-B: MySQL key=value Port=3306', 'Server=db1;Port=3306;Database=x;Uid=ro;Pwd=abc;SslMode=Required',
+    { ok: true, db_type: 'MYSQL', hadPassword: true, fields: { host: 'db1', port: 3306, database_name: 'x', username: 'ro', ssl_mode: 'trust' } }],
+  ['V-B: türsüz 3306 → MySQL önerisi', 'db1:3306/x', { ok: true, db_type: 'MYSQL', typeSource: 'port', fields: { host: 'db1', port: 3306, database_name: 'x' } }],
   ['tanınmayan jdbc', 'jdbc:db2:server:50000/x', { ok: false, error: 'UNRECOGNIZED' }],
   ['metin', 'bu bir bağlantı dizesi değil', { ok: false, error: 'UNRECOGNIZED' }],
 ]
@@ -186,6 +206,14 @@ const SECRET_TABLE = [
     { ok: true, fields: { username: 'u', host: 'h1', extra_hosts: 'h2' } }],
   ['V-A: EZConnect Plus parola + çoklu sunucu', 'scott/Tgr,2026@o1:1521,o2:1521/SVC', 'Tgr,2026',
     { ok: true, db_type: 'ORACLE', fields: { username: 'scott', host: 'o1', database_name: 'SVC' } }],
+  ['V-B: mysql:// parolada /', 'mysql://app:s3cr/et@db1:3306/x', 's3cr/et',
+    { ok: true, db_type: 'MYSQL', fields: { username: 'app', host: 'db1', port: 3306, database_name: 'x' } }],
+  ['V-B: mysql:// parolada @ ve /', 'mysql://app:p@ss/w0rd@db1:3306/x', 'p@ss/w0rd',
+    { ok: true, db_type: 'MYSQL', fields: { username: 'app', host: 'db1', port: 3306, database_name: 'x' } }],
+  ['V-B: jdbc:mariadb kullanıcı:parola@', 'jdbc:mariadb://u:pa/ss99@db1/x', 'pa/ss99',
+    { ok: true, db_type: 'MYSQL', fields: { username: 'u', host: 'db1', database_name: 'x' } }],
+  ['V-B: jdbc:mysql sorgu parolası', 'jdbc:mysql://db1/x?user=a&password=Secret99', 'Secret99',
+    { ok: true, db_type: 'MYSQL', fields: { host: 'db1', database_name: 'x', username: 'a' } }],
 ]
 
 /** Parolanın kendisi ve ≥ 4 karakterlik parçaları — hiçbir alanda / not değerinde olmamalı. */
@@ -332,6 +360,19 @@ describe('applyConnectionString — forma uygulama', () => {
     expect(ms.form).toMatchObject({ mssql_read_only_intent: true, mssql_multi_subnet_failover: true })
     const ora = applyConnectionString({ ...emptyForm(3, 'ORACLE') }, parseConnectionString('jdbc:oracle:thin:@//o1:1521,o2:1521/svc'))
     expect(ora.form.extra_hosts).toBe('o2:1521')
+  })
+
+  it('V-B: MySQL — tür değişir, varsayılan port 3306, TLS kipi yalnız MySQL kip listesindeyse uygulanır, ek sunucu yazılmaz', () => {
+    const my = applyConnectionString(base, parseConnectionString('jdbc:mysql://db1/odeme?sslMode=VERIFY_CA'))
+    expect(my.typeChanged).toBe(true)
+    expect(my.form).toMatchObject({ db_type: 'MYSQL', port: '3306', host: 'db1', database_name: 'odeme', ssl_mode: 'verify-ca' })
+    expect(my.form.password).toBe('yazilan')
+    // PostgreSQL kipi (require) MySQL formuna, MySQL kipi (trust) PostgreSQL formuna yazılmaz
+    const pgOnMy = applyConnectionString(my.form, { ...parseConnectionString('jdbc:postgresql://db2/x?sslmode=require'), db_type: 'MYSQL' })
+    expect(pgOnMy.form.ssl_mode).toBe('verify-ca')
+    const multi = applyConnectionString(my.form, parseConnectionString('jdbc:mysql://db7:3306,db8:3306/x'))
+    expect(multi.form.extra_hosts ?? '').toBe('')
+    expect(multi.form.host).toBe('db7')
   })
 
   it('başarısız ayrıştırma formu değiştirmez', () => {
