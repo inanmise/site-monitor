@@ -226,6 +226,24 @@ describe('tema kontrast kapısı (WCAG 2.1)', () => {
         expect(bad).toEqual([])
       })
 
+      // Kanal teknik hata raporu bölüm kartının başlık bandı (2026-12-25): `bg-muted/60` kartın üstünde. Başlık metni,
+      // ipucu metni ve tür simgesi (muted-foreground) bandın üstünde okunmalı; numara kutusu primary-foreground / primary
+      // (yukarıdaki metin çiftleri)
+      it('kanal raporu bölüm başlık bandı (muted %60 kart üstünde): metin ≥ 4.5:1, numara kutusu ≥ 3:1', () => {
+        const card = over(color('--card'), { r: 255, g: 255, b: 255, a: 1 })
+        const m = color('--muted')
+        const band = over({ ...m, a: m.a * 0.6 }, card)
+        const bad = []
+        for (const k of ['--foreground', '--card-foreground', '--muted-foreground']) {
+          const ratio = contrast(color(k), band)
+          if (ratio < 4.5) bad.push(`${k} / bant = ${ratio.toFixed(2)}`)
+        }
+        // Numara kutusu (bg-primary) bandın üstünde grafik olarak ayrışmalı (WCAG 1.4.11, ≥ 3:1)
+        const tile = contrast(color('--primary'), band)
+        if (tile < 3) bad.push(`--primary / bant = ${tile.toFixed(2)}`)
+        expect(bad).toEqual([])
+      })
+
       it('durum renkleri (başarı / uyarı / hata / bilgi) birbirinden ayırt edilebilir (ton farkı ≥ 30°)', () => {
         const keys = ['--success', '--warning', '--danger', '--info']
         const hues = keys.map((k) => hue(color(k)))

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
-import { NotebookText, PencilLine, RefreshCw } from 'lucide-react'
+import { PencilLine, RefreshCw } from 'lucide-react'
 import { api } from '../../../api/client'
 import { useLanguage, useT } from '../../../i18n/index.jsx'
 import { Button } from '@/components/shadcn/button'
@@ -135,7 +135,6 @@ function ChannelNotesCard({ reportId, channelId, meta, canEdit = false, onEdit =
   return (
     <SectionOpenContext.Provider value={openValue}>
       <CollapsibleCard sectionId={CARD_ID} slot="te-notes-card" title={t('te.note.card.title')} copyText=""
-        icon={<NotebookText aria-hidden="true" className="mt-[3px] size-4 shrink-0 text-muted-foreground" />}
         hint={<p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">{t('te.note.card.hint')}</p>}
         // `data-state` Radix Collapsible'ındır (open / closed) — kartın not durumu kendi özniteliğinde
         cardProps={{ 'data-note-state': state, 'data-kind': kind }}>

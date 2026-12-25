@@ -1,5 +1,4 @@
 import { memo, useEffect, useId, useState } from 'react'
-import { TrendingUp } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
 import { useElementWidth } from '../../hooks/useElementWidth.js'
 import { CollapsibleCard } from './SectionCollapse.jsx'
@@ -63,7 +62,6 @@ function TrendBlockImpl({ section, template, trend, draftFields: liveFields, res
   const unavailable = !trend || trend.unavailable === true
   return (
     <CollapsibleCard sectionId={section.id} slot="te-trend" title={resolve(section.title)}
-      icon={<TrendingUp aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
       hint={<p className="text-sm text-muted-foreground">{t('te.trend.hint')}</p>}>
         {unavailable ? (
           <p className="m-0 text-sm text-destructive" role="alert" data-slot="te-trend-unavailable">{t('te.trend.unavailable')}</p>

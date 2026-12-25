@@ -219,3 +219,69 @@ describe('CollapsibleCard (sağlayıcısız)', () => {
     expect(screen.getByText('İçerik A')).toBeInTheDocument()
   })
 })
+
+// Numaralı başlık bandı (2026-12-25, kullanıcı isteği: "bölümler arası geçişler aynı gibi gözüküyor; ayrıştırma göz ile zor"):
+// başlık soluk bir bantta; kartın ekrandaki sırası küçük bir numara kutusunda (sağlayıcının `numbers` Map'inden; yoksa
+// numara yok — gömülü bölüm, kanal notu); türün simgesi; açık kartın çerçevesi belirgin. Numara ve simge erişilebilir adda yok.
+function NumberedHarness({ numbers }) {
+  const open = useSectionOpenState(sectionOpenKey('r', 7), ['m', 'i', 'n'])
+  const value = useSectionOpenValue(open, null, null, numbers)
+  return (
+    <SectionOpenContext.Provider value={value}>
+      <CollapsibleCard sectionId="m" slot="te-metrics" title="Mobil Kanalı Verileri"><p>İçerik M</p></CollapsibleCard>
+      <CollapsibleCard sectionId="i" slot="te-issues" title="Anormal Artış Gösteren Hatalar"><p>İçerik I</p></CollapsibleCard>
+      <CollapsibleCard sectionId="n" slot="te-notes-card" title="Kanal notları"><p>İçerik N</p></CollapsibleCard>
+    </SectionOpenContext.Provider>
+  )
+}
+
+describe('CollapsibleCard — numaralı başlık bandı', () => {
+  it('numara kutusu (data-section-no) sağlayıcının sırasıyla; tür kartta (data-section-kind) ve simgede; numara listede olmayan kartta yok; erişilebilir ad yalnız başlık', () => {
+    render(<NumberedHarness numbers={new Map([['m', 1], ['i', 2]])} />)
+    const no = (id) => card(id).querySelector('[data-section-no]')
+    expect(no('m')).toHaveAttribute('data-section-no', '1')
+    // Rakam CSS ile çizilir (::before — attr(data-section-no)); DOM metni değil: düğmenin metni yalnız başlık
+    expect(no('m').textContent).toBe('')
+    expect(no('m').className).toContain('before:content-[attr(data-section-no)]')
+    expect(toggle('m')).toHaveTextContent(/^Mobil Kanalı Verileri$/)
+    expect(no('m')).toHaveAttribute('aria-hidden', 'true')
+    expect(no('i')).toHaveAttribute('data-section-no', '2')
+    // Kanal notu kartı numarasız (sağlayıcının listesinde yok), ama bant ve simgesi var
+    expect(no('n')).toBeNull()
+    expect(card('m')).toHaveAttribute('data-section-kind', 'metrics')
+    expect(card('i')).toHaveAttribute('data-section-kind', 'issues')
+    expect(card('n')).toHaveAttribute('data-section-kind', 'notes')
+    for (const id of ['m', 'i', 'n']) {
+      const icon = card(id).querySelector('[data-slot="te-section-kind-icon"]')
+      expect(icon).not.toBeNull()
+      expect(icon).toHaveAttribute('aria-hidden', 'true')
+    }
+    // Düğmenin adı yalnız bölüm adı — numara ve simge okunmaz
+    expect(screen.getByRole('button', { name: 'Mobil Kanalı Verileri' })).toBe(toggle('m'))
+    expect(screen.getByRole('button', { name: 'Anormal Artış Gösteren Hatalar' })).toBe(toggle('i'))
+    // Numara ve simge h3 içinde, düğmenin önünde değil; sol renkli şerit yok
+    expect(toggle('m').contains(no('m'))).toBe(true)
+    expect(card('m').className).not.toMatch(/border-l-|before:/)
+  })
+
+  it('numara Map verilmezse hiçbir kartta numara yok; bant açılınca da kalır, kapalıyken alt köşeleri de yuvarlak', () => {
+    render(<NumberedHarness numbers={null} />)
+    expect(document.querySelector('[data-section-no]')).toBeNull()
+    const header = card('m').querySelector('[data-slot="card-header"]')
+    expect(header.className).toMatch(/bg-muted\/60/)
+    expect(header.className).toMatch(/rounded-b-/)
+    fireEvent.click(toggle('m'))
+    expect(card('m')).toHaveAttribute('data-open', 'true')
+    expect(card('m').querySelector('[data-slot="card-header"]').className).not.toMatch(/rounded-b-/)
+    expect(card('m').className).toMatch(/data-\[open=true\]:border-foreground\/20/)
+  })
+
+  it('sağlayıcısız kartta da tür simgesi ve data-section-kind var; açık `kind` slot eşlemesini ezer; numara yok', () => {
+    render(
+      <CollapsibleCard sectionId="x" slot="te-sec-x" kind="images" title="Grafikler"><p>İçerik X</p></CollapsibleCard>,
+    )
+    expect(card('x')).toHaveAttribute('data-section-kind', 'images')
+    expect(card('x').querySelector('[data-slot="te-section-kind-icon"]')).not.toBeNull()
+    expect(card('x').querySelector('[data-section-no]')).toBeNull()
+  })
+})

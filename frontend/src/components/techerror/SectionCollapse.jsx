@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronRight, ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
+import {
+  ChevronRight, ChevronsDownUp, ChevronsUpDown, FileText, Gauge, Images, NotebookText, ScrollText, Table2, TrendingUp, TriangleAlert,
+} from 'lucide-react'
 import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import { Card, CardContent, CardHeader } from '@/components/shadcn/card'
@@ -8,8 +10,8 @@ import { cn } from '@/lib/utils'
 import { useT } from '../../i18n/index.jsx'
 import { CopyTextButton } from './TechErrorParts.jsx'
 import {
-  OPEN_STATE_MAX_IDS, OPEN_TOPICS_MAX_IDS, isSectionOpen, parseOpenState, pruneOpenState, withSectionOpen, withSectionsClosed,
-  withSectionsOpened,
+  OPEN_STATE_MAX_IDS, OPEN_TOPICS_MAX_IDS, isSectionOpen, parseOpenState, pruneOpenState, singleOpenPerGroup, topicSectionOf,
+  withSectionOpen, withSectionsClosed, withSectionsOpened, withSingleOpen, withSingleOpenMany,
 } from './techErrorModel.js'
 
 /**
@@ -32,9 +34,10 @@ export const TopicOpenContext = createContext(null)
 
 /**
  * Konuların açık kümesinin seçenekleri (inceleme 2026-10-19): tavan = bir raporda olabilecek en çok konu, her yazımda raporda
- * olmayan konular düşer — 65. konuyu açmak en eski açık konuyu sessizce kapatmaz.
+ * olmayan konular düşer — 65. konuyu açmak en eski açık konuyu sessizce kapatmaz. `single` (2026-12-25, kullanıcı isteği):
+ * bir anomali bölümünde aynı anda tek konu açık — grup = konunun bölümü (techErrorModel.withSingleOpen).
  */
-export const TOPIC_OPEN_OPTS = Object.freeze({ max: OPEN_TOPICS_MAX_IDS, prune: true })
+export const TOPIC_OPEN_OPTS = Object.freeze({ max: OPEN_TOPICS_MAX_IDS, prune: true, single: topicSectionOf })
 
 /** Kişisel kayıt anahtarı: `r` rapor, `t` şablon (kanal). */
 export const sectionOpenKey = (kind, id) => `sm.te.open.${kind}.${id}`
@@ -62,8 +65,12 @@ export function rememberSectionsOpen(kind, id, value) {
  * `ids`'te yok) açılması arınmaya takılmaz. `opts.keep` (konular, inceleme 2026-10-19): arınmada `ids`'e EK olarak korunan
  * kimlikler — kayıtlı raporun konuları; daha az konulu bir yedek taslak gösterilirken yapılan yazım, kayıtlı konuların açık
  * kaydını silmesin (Vazgeç'ten sonra kapalı görünüyorlardı). "Hepsi açık" iken kapatma yalnız `ids`'e bakar (`keep` değil).
+ * `opts.single` (konular, 2026-12-25): kimlik → grup işlevi; verilirse bir grupta tek açık kimlik (açmak grubun ötekilerini
+ * kapatır, `openMany` her gruptan listedeki İLKİNİ açar). Eski kaydın bir grupta birden çok kimliği GÖSTERİMDE ve ilk
+ * yazımda birine iner ({@link singleOpenPerGroup}: `ids` ∪ `keep`'te duranların en sondaki — okuma anında değil, o an kimlik
+ * listesi henüz boş olabilir).
  */
-export function useSectionOpenState(storageKey, ids, { max = OPEN_STATE_MAX_IDS, prune = false, keep = null } = {}) {
+export function useSectionOpenState(storageKey, ids, { max = OPEN_STATE_MAX_IDS, prune = false, keep = null, single = null } = {}) {
   const [st, setSt] = useState(() => ({ key: storageKey, state: readOpenState(storageKey, max) }))
   let current = st
   if (st.key !== storageKey) {
@@ -72,30 +79,44 @@ export function useSectionOpenState(storageKey, ids, { max = OPEN_STATE_MAX_IDS,
   }
   const idsRef = useRef(ids)
   idsRef.current = ids
-  const optsRef = useRef({ max, prune, keep })
-  optsRef.current = { max, prune, keep }
+  const optsRef = useRef({ max, prune, keep, single })
+  optsRef.current = { max, prune, keep, single }
   const update = useCallback((fn) => setSt((cur) => {
-    const { prune: doPrune, keep: kept } = optsRef.current
+    const { prune: doPrune, keep: kept, single: g } = optsRef.current
     const known = doPrune && kept?.length ? [...(idsRef.current || []), ...kept] : idsRef.current
-    const base = doPrune ? pruneOpenState(cur.state, known) : cur.state
+    const pruned = doPrune ? pruneOpenState(cur.state, known) : cur.state
+    // Tek açık: eski kaydın çoklu grubu gösterimdeki kuralla aynı kimliğe iner (ilk yazımda kalıcı olur)
+    const base = g ? singleOpenPerGroup(pruned, g, new Set([...(idsRef.current || []), ...(kept || [])])) : pruned
     const next = fn(base)
     if (next === cur.state) return cur
     writeOpenState(cur.key, next)
     return { key: cur.key, state: next }
   }), [])
-  const setOpen = useCallback((id, open) => update((s) => withSectionOpen(s, id, open, idsRef.current, optsRef.current.max)), [update])
-  const openMany = useCallback((list) => update((s) => withSectionsOpened(s, list, optsRef.current.max)), [update])
+  const setOpen = useCallback((id, open) => update((s) => {
+    const { max: m, single: g } = optsRef.current
+    return g ? withSingleOpen(s, id, open, idsRef.current, g, m) : withSectionOpen(s, id, open, idsRef.current, m)
+  }), [update])
+  const openMany = useCallback((list) => update((s) => {
+    const { max: m, single: g } = optsRef.current
+    return g ? withSingleOpenMany(s, list, idsRef.current, g, m) : withSectionsOpened(s, list, m)
+  }), [update])
   // Yalnız verilenleri kapatır (bir anomali bölümünün "Tüm konuları kapat"ı — öteki bölümün konuları açık kalır)
   const closeMany = useCallback((list) => update((s) => withSectionsClosed(s, list, idsRef.current)), [update])
   const setAll = useCallback((open) => update(() => (open ? { all: true, ids: [] } : { all: false, ids: [] })), [update])
-  return { state: current.state, setOpen, openMany, closeMany, setAll }
+  // Gösterilen durum: tek açık kuralında eski kaydın çoklu grubu birine iner (raporda duran konular öncelikli). Kimlik
+  // listesi her çizimde yeni dizi — anahtar metniyle bellekte tutulur, aynı kaydı her çizimde yeni nesneye çevirmez
+  const knownKey = single ? [...(ids || []), ...(keep || [])].join('\n') : ''
+  const shown = useMemo(() => (single
+    ? singleOpenPerGroup(current.state, single, new Set(knownKey ? knownKey.split('\n') : []))
+    : current.state), [current.state, single, knownKey])
+  return { state: shown, setOpen, openMany, closeMany, setAll }
 }
 
 /**
  * Sağlayıcı değeri: açık mı, aç / kapat, kapalı başlıkta gösterilecek hatalı alan sayısı. `invalidCounts` (Map) yalnız
  * hata kümesi değişince yeni nesne olmalı — her tuşta değil (görsel bölümleri yeniden çizilmesin).
  */
-export function useSectionOpenValue(open, invalidCounts, readyCounts = null) {
+export function useSectionOpenValue(open, invalidCounts, readyCounts = null, numbers = null) {
   const { state, setOpen, openMany, closeMany } = open
   return useMemo(() => ({
     isOpen: (id) => isSectionOpen(state, id),
@@ -114,8 +135,26 @@ export function useSectionOpenValue(open, invalidCounts, readyCounts = null) {
       const x = readyCounts?.get(id)
       return typeof x === 'number' ? 0 : (x?.check || 0)
     },
-  }), [state, setOpen, openMany, closeMany, invalidCounts, readyCounts])
+    // Bölüm numarası (2026-12-25, başlık bandı): kartların ekrandaki sırası (1, 2, 3…); Map'te olmayan kartın numarası yok
+    // (gömülü bölüm, kanal notları). `numbers` de yalnız bölüm listesi değişince yeni Map olmalı
+    sectionNo: (id) => numbers?.get(id) ?? null,
+  }), [state, setOpen, openMany, closeMany, invalidCounts, readyCounts, numbers])
 }
+
+/**
+ * Bölüm türünün başlık bandındaki simgesi (2026-12-25) — rapor ve şablon düzenleyicisi AYNI simgeyi kullanır (şablonun
+ * "Bölüm ekle" menüsü de). `notes` = kanal notları kartı.
+ */
+export const SECTION_KIND_ICONS = Object.freeze({
+  summary: ScrollText, metrics: Gauge, issues: TriangleAlert, text: FileText, table: Table2, images: Images,
+  trend: TrendingUp, notes: NotebookText,
+})
+
+/** Kartın türü verilmediyse `data-slot`'undan (her bölüm bileşeni kendi kalıcı slot'unu taşır). */
+const SLOT_KIND = Object.freeze({
+  'te-summary': 'summary', 'te-metrics': 'metrics', 'te-issues': 'issues', 'te-text': 'text', 'te-table': 'table',
+  'te-images': 'images', 'te-trend': 'trend', 'te-panel-issue-images': 'issues', 'te-notes-card': 'notes',
+})
 
 let untilFound = null
 export function supportsUntilFound() {
@@ -147,19 +186,36 @@ export function useUntilFound(contentRef, open, onFound) {
 
 /*
  * GÖRÜNÜM (2026-10-17, kullanıcı geri bildirimi: "açılan bölümün etrafını çevreleyen çizgi kötü görüntü veriyor"):
- * bölüm başına TEK sakin çerçeve — `rounded-xl border-border bg-card`, gölge yok. Başlık satırı baştan sona aç / kapat
- * hedefidir (düğme h3'ün İÇİNDE kalır — WAI akordeon deseni; ok önde, metin sarar), vurgu ve odak halkası metin kutusunu
- * değil satırı çevreler; kopyalama ikonu ile taşı / sil düğmeleri satırın sağında, düğmenin DIŞINDA. Açık bölümde başlık
- * ile gövde arasında yalnız bir ayraç çizgisi (`border-t` gövdede); gövde kartın yüzeyinde durur. Kapalı bölüm başlık +
- * rozet satırı olarak okunur, boş kutu değil. Yalnız jeton renkleri (sekiz tema, `dark:` yok).
+ * bölüm başına TEK sakin çerçeve — `rounded-xl border-border bg-card`. Başlık satırı baştan sona aç / kapat hedefidir
+ * (düğme h3'ün İÇİNDE kalır — WAI akordeon deseni; ok önde, metin sarar), vurgu ve odak halkası metin kutusunu değil satırı
+ * çevreler; kopyalama ikonu ile taşı / sil düğmeleri satırın sağında, düğmenin DIŞINDA. Açık bölümde başlık ile gövde
+ * arasında yalnız bir ayraç çizgisi (`border-t` gövdede); gövde kartın yüzeyinde durur.
+ *
+ * NUMARALI BAŞLIK BANDI (2026-12-25, kullanıcı isteği: "bölümler arası geçişler aynı gibi gözüküyor, ayrıştırma göz ile
+ * zor"): başlık (rozet / ipucu satırı dahil) sakin bir bant — `bg-muted/60` (sekiz temada metin ≥ 4,5:1, themeContrast) —;
+ * bandın başında bölümün NUMARASI (`bg-primary` küçük kutu, ekrandaki kart sırası; gömülü bölüm ve kanal notları
+ * numarasız) ve bölüm TÜRÜNÜN simgesi. Açık kart çerçevesi belirginleşir (`border-foreground/20` + hafif gölge); kartlar
+ * arası boşluk düzenleyicide büyür (gap-6). Renkli SOL ŞERİT YOK (proje kuralı). Yalnız jeton renkleri (`dark:` yok).
  */
-const CARD = 'gap-0 border-border py-0 shadow-none'
+const CARD = 'gap-0 border-border py-0 shadow-none data-[open=true]:border-foreground/20 data-[open=true]:shadow-sm'
 // `items-stretch`: shadcn CardHeader taşıdığı `items-start` flex-col'da satırı İÇERİĞE büzüyordu (inceleme 2026-10-17:
-// kısa başlıkta düğme, vurgu ve taşı / sil düğmeleri metnin yanında kalıyordu) — satır kartın tam genişliği
-const HEADER = 'flex flex-col items-stretch gap-0 px-0'
+// kısa başlıkta düğme, vurgu ve taşı / sil düğmeleri metnin yanında kalıyordu) — satır kartın tam genişliği.
+// Bant kartın içinde: kartın 1 px çerçevesi kadar küçük köşe yarıçapı (Card `overflow-hidden` taşımaz)
+const HEADER = 'flex flex-col items-stretch gap-0 px-0 bg-muted/60 rounded-t-[calc(var(--radius-xl)-1px)]'
+/** Kapalı kartta bant kartın tamamı — alt köşeler de yuvarlak. */
+const HEADER_CLOSED = 'rounded-b-[calc(var(--radius-xl)-1px)]'
 const CONTENT = 'border-t px-4 pb-4 pt-4'
 /** Başlık satırının iç boşluğu (6 px): düğmenin vurgu dikdörtgeni ve odak halkası kartın kenarından içeride kalır. */
 const ROW = 'flex items-start gap-1 p-1.5'
+/**
+ * Bölüm numarası kutusu: 22 px (başlık satırının yüksekliği — çok satırlı başlıkta İLK satırla hizalı). Ekran okuyucuya
+ * okunmaz (`aria-hidden`): düğmenin erişilebilir adı başlıkla aynı kalır. Rakam `data-section-no`'dan CSS ile çizilir
+ * (`::before`), DOM metni değildir: düğmenin metni (textContent — kopyalama, sayfada bul, testler) yalnız başlıktır.
+ */
+const NUMBER = 'inline-flex size-[1.375rem] shrink-0 items-center justify-center rounded-md bg-primary text-xs font-semibold'
+  + ' leading-none tabular-nums text-primary-foreground before:content-[attr(data-section-no)]'
+/** Tür simgesi: okla aynı hizada (dekoratif). */
+const KIND_ICON = 'mt-[3px] size-4 shrink-0 text-muted-foreground'
 /** Aç / kapat düğmesi: satırın tamamı; `px-2.5` + satır boşluğu = 16 px → ok gövdenin sol kenarıyla (`px-4`) hizalı. */
 const TOGGLE = 'h-auto min-h-0 w-full items-start justify-start gap-2 whitespace-normal rounded-lg px-2.5 py-2.5 text-left'
   + ' text-base font-semibold leading-snug text-foreground has-[>svg]:px-2.5 pointer-coarse:min-h-10'
@@ -170,6 +226,17 @@ const TOGGLE = 'h-auto min-h-0 w-full items-start justify-start gap-2 whitespace
 const SIDE = 'flex min-h-[2.625rem] shrink-0 items-center'
 /** Başlığın altındaki rozet / ipucu: ok (16 px) + aralık (8 px) kadar içeride → başlık METNİYLE hizalı (`ps-10`). */
 const SUB = 'flex flex-col gap-1.5 pb-3 pe-4'
+
+/** Bandın başındaki numara + tür simgesi. Çağıran `icon` verdiyse (ör. kanal notları) tür simgesinin yerine o çizilir. */
+function BandLead({ number, kind, icon }) {
+  const Icon = icon ? null : SECTION_KIND_ICONS[kind]
+  return (
+    <>
+      {number != null && <span aria-hidden="true" className={NUMBER} data-section-no={number} />}
+      {icon ?? (Icon ? <Icon aria-hidden="true" className={KIND_ICON} data-slot="te-section-kind-icon" /> : null)}
+    </>
+  )
+}
 
 /**
  * Kapalı bölüm başlığındaki hazırlık rozetinin metni: eksik (boş alan / yuva / konu cevabı) ile uyarı (B2 sorusu, eksik
@@ -188,10 +255,12 @@ export function sectionReadyText(t, missing, check) {
  * içerik. `titleId` (2026-11-20, A7): başlık metninin kimliği — bölümün içindeki tablo / liste adını buradan alır
  * (`aria-labelledby`). `meta` (2026-11-20, B1): başlığın altında her zaman görünen küçük içerik (rozet) — kapalıyken de.
  * Hazırlık rehberinin bölüm rozeti bağlamdan (`readyCount`) gelir: bölümde eksik / uyarı varsa kapalı başlıkta "N eksik".
+ * `number` / `kind` (2026-12-25, başlık bandı): bölüm numarası (verilmezse bağlamdan — `sectionNo`) ve türü (verilmezse
+ * `slot`'tan); kart `data-section-kind`, numara kutusu `data-section-no` taşır.
  */
 export function CollapsibleCard({
   sectionId, slot, title, copyText, toggleLabel, icon = null, hint = null, headerEnd = null, headerClassName,
-  contentClassName, children, cardProps, titleId, meta = null,
+  contentClassName, children, cardProps, titleId, meta = null, number, kind,
 }) {
   const ctx = useContext(SectionOpenContext)
   const t = useT()
@@ -204,6 +273,9 @@ export function CollapsibleCard({
   const copy = copyText === undefined ? title : copyText
   // `data-slot={undefined}` Card'ın kendi data-slot'unu siler (proje sıfırlaması `[data-slot] { border: 0 }`)
   const slotAttr = slot ? { 'data-slot': slot } : {}
+  const no = number !== undefined ? number : (typeof ctx?.sectionNo === 'function' ? ctx.sectionNo(sectionId) : null)
+  const sectionKind = kind || SLOT_KIND[slot] || null
+  const kindAttr = sectionKind ? { 'data-section-kind': sectionKind } : {}
 
   // Yerleşim etkisi: kapalı bölüm ilk çizimde bir kare bile görünmesin (desteklenen tarayıcıda CSS sınıfı kullanılmıyor)
   const onFound = useMemo(() => (setOpen ? () => setOpen(sectionId, true) : null), [setOpen, sectionId])
@@ -223,11 +295,11 @@ export function CollapsibleCard({
 
   if (!ctx) {
     return (
-      <Card className={CARD} {...slotAttr} data-section={sectionId} {...cardProps}>
+      <Card className={CARD} {...slotAttr} data-section={sectionId} {...kindAttr} {...cardProps}>
         <CardHeader className={cn(HEADER, headerClassName)}>
           {titleRow(
             <h3 className="flex min-w-0 flex-1 items-start gap-2 px-2.5 py-2.5 text-base font-semibold leading-snug">
-              {icon}
+              <BandLead number={no} kind={sectionKind} icon={icon} />
               <span id={titleId} className="min-w-0 flex-1 [overflow-wrap:anywhere]">{toggleLabel ?? title}</span>
             </h3>,
           )}
@@ -240,8 +312,8 @@ export function CollapsibleCard({
 
   return (
     <Collapsible open={open} onOpenChange={(o) => setOpen(sectionId, o)} asChild>
-      <Card className={CARD} {...slotAttr} data-section={sectionId} data-open={open ? 'true' : 'false'} {...cardProps}>
-        <CardHeader className={cn(HEADER, headerClassName)}>
+      <Card className={CARD} {...slotAttr} data-section={sectionId} data-open={open ? 'true' : 'false'} {...kindAttr} {...cardProps}>
+        <CardHeader className={cn(HEADER, !open && HEADER_CLOSED, headerClassName)}>
           {titleRow(
             <h3 className="min-w-0 flex-1 text-base font-semibold leading-snug">
               <CollapsibleTrigger asChild>
@@ -249,7 +321,7 @@ export function CollapsibleCard({
                   <ChevronRight aria-hidden="true"
                     className={cn('mt-[3px] size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none',
                       open && 'rotate-90')} />
-                  {icon}
+                  <BandLead number={no} kind={sectionKind} icon={icon} />
                   <span id={titleId} className="min-w-0 flex-1 [overflow-wrap:anywhere]">{toggleLabel ?? title}</span>
                 </Button>
               </CollapsibleTrigger>

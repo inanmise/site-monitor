@@ -2670,6 +2670,77 @@ export function topicOpenId(sectionId, issueId) {
   return `${sectionId}:${issueId}`
 }
 
+// ── Tek açık konu (2026-12-25, kullanıcı isteği: "eklenen maddelerden bir tanesi açılınca diğerleri kapansın") ──────────
+//
+// Bir anomali bölümünde aynı anda EN ÇOK BİR konu açıktır; konu açmak o bölümün öteki konularını kapatır. Bölümler birbirinden
+// bağımsızdır (grup = konu kimliğinin bölüm kısmı, {@link topicSectionOf}). Yükleme kuralı ({@link singleOpenPerGroup}):
+// eski sürümün (ya da testin) bir bölüm için birden çok açık konu tutan kimlik listesinde, o bölümün RAPORDA DURAN konuları
+// içinden listede EN SONDA olanı — en son açılanı (açılan kimlik hep sona eklenir) — açık görünür, ötekiler kapalı; silinmiş
+// konuların eski kimlikleri gerçek konuyu geçmez (raporda duran yoksa en sondaki). Kural kayıt OKUNURKEN değil gösterimde ve
+// ilk yazımda uygulanır (rapor yüklenmeden kimlik listesi boştur — erken indirme gerçek konuyu yitirirdi). "Hepsi açık"
+// kaydını uygulama konular için hiç yazmaz (yalnız test tohumu); ilk işleme dek olduğu gibi kalır.
+
+/** Konu açık-küme kimliğinin BÖLÜMÜ (`<bölüm>:<konu>` → `<bölüm>`; iki kimlikte de ':' yok). */
+export function topicSectionOf(id) {
+  const s = String(id ?? '')
+  const i = s.indexOf(':')
+  return i > 0 ? s.slice(0, i) : s
+}
+
+/**
+ * Her gruptan en çok BİR kimlik bırakır: kayıtta en SONDA duranı (en son açılan). `known` (Set, isteğe bağlı) verilirse
+ * grupta `known`'da olan kimlik varken yalnız onların en sondaki seçilir (silinmiş konunun eski kimliği gerçek konuyu
+ * geçmez); grupta hiçbiri yoksa en sondaki. "Hepsi açık" dokunulmaz. Değişiklik yoksa AYNI nesne.
+ */
+export function singleOpenPerGroup(state, groupOf, known = null) {
+  if (!state || state.all || state.ids.length < 2) return state
+  const last = new Map()
+  const lastKnown = new Map()
+  for (const id of state.ids) {
+    const g = groupOf(id)
+    last.set(g, id)
+    if (known?.has(id)) lastKnown.set(g, id)
+  }
+  for (const [g, id] of lastKnown) last.set(g, id)
+  if (last.size === state.ids.length) return state
+  const keep = new Set(last.values())
+  return { all: false, ids: state.ids.filter((x) => keep.has(x)) }
+}
+
+/**
+ * Tek açık kuralıyla aç / kapat: açılan kimlik grubunun öteki kimliklerini kapatır (öteki gruplara dokunmaz); kapatma
+ * {@link withSectionOpen} ile aynı. "Hepsi açık" iken: zaten listede olan kimliği açmak değişiklik değildir; listede
+ * olmayan (yeni eklenen) kimlik açılınca küme açık listeye çevrilir — öteki grupların kimlikleri olduğu gibi kalır, bu
+ * grupta yalnız açılan. Değişiklik yoksa AYNI nesne.
+ */
+export function withSingleOpen(state, id, open, allIds, groupOf, max = OPEN_STATE_MAX_IDS) {
+  if (!open) return withSectionOpen(state, id, false, allIds, max)
+  const g = groupOf(id)
+  if (state.all) {
+    if ((allIds || []).includes(id)) return state
+    return { all: false, ids: [...(allIds || []).filter((x) => groupOf(x) !== g), id].slice(-max) }
+  }
+  const rest = state.ids.filter((x) => x !== id && groupOf(x) !== g)
+  if (rest.length === state.ids.length - 1 && state.ids.includes(id)) return state
+  return { all: false, ids: [...rest, id].slice(-max) }
+}
+
+/**
+ * Verilen kimlikleri tek açık kuralıyla açar: her gruptan listede İLK geçeni (çağıran sırayı belirler — ilk hatalı konu).
+ * Değişiklik yoksa AYNI nesne.
+ */
+export function withSingleOpenMany(state, ids, allIds, groupOf, max = OPEN_STATE_MAX_IDS) {
+  const seen = new Set()
+  let s = state
+  for (const id of ids || []) {
+    const g = groupOf(id)
+    if (seen.has(g)) continue
+    seen.add(g)
+    s = withSingleOpen(s, id, true, allIds, groupOf, max)
+  }
+  return s
+}
+
 /**
  * Rapor ekranındaki bir hata anahtarının KONUSU (açık-küme kimliği; yoksa null). İstemci `issue:<b>:<k>:<alan>`, sunucu
  * `issues.<b>.<k>.<alan>` ve eski sunucunun sıra numaralı `issues.<b>.<n>`'i (n → taslaktaki n. konu, `issues` ile çözülür).
