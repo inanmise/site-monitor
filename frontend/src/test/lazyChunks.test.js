@@ -425,4 +425,10 @@ describe('tembel parça kapısı — açılış paketi ve ekran ön-yükleme gra
       .map((x) => x.rel).sort()
     expect(catalogUsers).toEqual(['components/pqc/PqcFixGuide.jsx'])
   })
+
+  it('Nabız kullanım kılavuzu (2026-12-25): kılavuz penceresi yalnız "Nasıl kullanılır?" düğmesinden import() ile', () => {
+    const users = FILES.filter(({ src }) => staticImports(src).some((s) => /(^|\/)HeartbeatUsageGuide(\.jsx)?$/.test(s))).map((x) => x.rel)
+    expect(users).toEqual([])
+    expect(hasDynamic('components/heartbeat/HeartbeatGuideButton.jsx', dynamicPathRe('HeartbeatUsageGuide'))).toBe(true)
+  })
 })

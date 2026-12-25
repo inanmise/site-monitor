@@ -202,17 +202,25 @@ class HeartbeatPostgresTest {
         HeartbeatMonitor m = repo.save(monitor("it-hb-key-" + UUID.randomUUID()));
         try {
             String h1 = HeartbeatKeys.hash(HeartbeatKeys.newKey()), h2 = HeartbeatKeys.hash(HeartbeatKeys.newKey());
-            assertThat(repo.setFirstKey(m.getId(), h1, "…aaaa", "2027-01-15T08:00:00", "Test", 77_000L)).isEqualTo(1);
+            assertThat(repo.setFirstKey(m.getId(), h1, "enc:v1:bir", "…aaaa", "2027-01-15T08:00:00", "Test", 77_000L)).isEqualTo(1);
             HeartbeatMonitor first = repo.findById(m.getId()).orElseThrow();
+            assertThat(first.getKeyEnc()).as("görüntüleme kopyası özetle aynı UPDATE'te").isEqualTo("enc:v1:bir");
             assertThat(first.getArmedMs()).as("ilk anahtar izlemeyi yeniden kurar").isEqualTo(77_000L);
             assertThat(first.getDueMs()).isNull();
-            assertThat(repo.setFirstKey(m.getId(), h2, "…bbbb", "2027-01-15T08:00:00", "Test", 88_000L)).isZero();
+            assertThat(repo.setFirstKey(m.getId(), h2, "enc:v1:iki", "…bbbb", "2027-01-15T08:00:00", "Test", 88_000L)).isZero();
             assertThat(repo.findById(m.getId()).orElseThrow().getArmedMs()).as("ikinci deneme yazmaz").isEqualTo(77_000L);
-            assertThat(repo.rotateKeyIfHash(m.getId(), h2, h2, "…bbbb", "2027-01-15T09:00:00", "Test", h1, 99L))
+            assertThat(repo.rotateKeyIfHash(m.getId(), h2, h2, "enc:v1:iki", "…bbbb", "2027-01-15T09:00:00", "Test", h1, 99L))
                     .as("okunan özet değişmiş").isZero();
-            assertThat(repo.rotateKeyIfHash(m.getId(), h1, h2, "…bbbb", "2027-01-15T09:00:00", "Test", h1, 99L)).isEqualTo(1);
+            assertThat(repo.findById(m.getId()).orElseThrow().getKeyEnc()).as("kaybeden CAS kopyayı yazmaz").isEqualTo("enc:v1:bir");
+            assertThat(repo.rotateKeyIfHash(m.getId(), h1, h2, "enc:v1:iki", "…bbbb", "2027-01-15T09:00:00", "Test", h1, 99L)).isEqualTo(1);
             HeartbeatMonitor r = repo.findById(m.getId()).orElseThrow();
             assertThat(r.getKeyHash()).isEqualTo(h2);
+            assertThat(r.getKeyEnc()).isEqualTo("enc:v1:iki");
+            // Şifreleyici yokken (null) kopya NULL yazılır — PostgreSQL null bağlamayı kabul eder
+            String h3 = HeartbeatKeys.hash(HeartbeatKeys.newKey());
+            assertThat(repo.rotateKeyIfHash(m.getId(), h2, h3, null, "…cccc", "2027-01-15T10:00:00", "Test", null, null)).isEqualTo(1);
+            assertThat(repo.findById(m.getId()).orElseThrow().getKeyEnc()).isNull();
+            assertThat(repo.rotateKeyIfHash(m.getId(), h3, h2, "enc:v1:iki", "…bbbb", "2027-01-15T11:00:00", "Test", h1, 99L)).isEqualTo(1);
             assertThat(r.getPrevKeyHash()).isEqualTo(h1);
             assertThat(r.getPrevKeyExpiresMs()).isEqualTo(99L);
             assertThat(repo.revokePreviousKey(m.getId())).isEqualTo(1);

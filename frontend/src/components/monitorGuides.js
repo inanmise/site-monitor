@@ -800,15 +800,16 @@ Nabız izlemesi **pasiftir**: SiteMonitor hiçbir yere bağlanmaz. Zamanlanmış
 - **Tolerans** — Beklenen andan sonra sinyalin gelmesi için tanınan süre (30 sn – 24 sa; varsayılan 5 dk). Süre dolunca **Gecikti** alarmı açılır.
 - **En uzun çalışma süresi** — İsteğe bağlı. İş başlarken \`/start\` gönderiyorsa ve bu süre içinde bitiş sinyali gelmezse **Süre aşımı** alarmı açılır.
 
-### Anahtar — yalnız bir kez gösterilir
-- Kaydettiğinizde SiteMonitor işe özel bir **anahtar** üretir ve **yalnız bir kez** gösterir. Kopyalayın ve işin çalıştığı sunucuda saklayın (ör. izinleri 600 olan bir dosyada ya da \`SM_HEARTBEAT_KEY\` ortam değişkeninde). Pencere kapandıktan sonra anahtar bir daha görüntülenemez.
+### Anahtar
+- Kaydettiğinizde SiteMonitor işe özel bir **anahtar** üretir ve gösterir. Kopyalayın ve işin çalıştığı sunucuda saklayın (ör. izinleri 600 olan bir dosyada ya da \`SM_HEARTBEAT_KEY\` ortam değişkeninde).
+- Yeni anahtarlar şifreli saklanır: izlemenin **kendi takımında** izlemeyi yönetebilenler anahtarı **Bağlantı** sekmesindeki **Anahtarı göster** ile yeniden görebilir (30 sn sonra kendiliğinden gizlenir; her görüntüleme denetim kaydına yazılır ve dakika / saat başına sınırlıdır). Bu özellikten önce üretilen bir anahtar gösterilemez — bir kez yenileyin.
 - Anahtar \`X-Heartbeat-Key\` başlığıyla gönderilir; **adrese yazılmaz** (adreste anahtar olan istek reddedilir).
-- Anahtarı kaybederseniz ya da sızdığını düşünürseniz **Anahtarı yenile**: yenisi üretilir, eskisi hemen ya da seçtiğiniz süre (1 saat / 1 gün) sonra geçersiz olur. Yalnız izlemenin kendi takımı yenileyebilir.
+- Anahtar sızdıysa **Anahtarı yenile**: yenisi üretilir, eskisi hemen ya da seçtiğiniz süre (1 saat / 1 gün) sonra geçersiz olur. Yalnız izlemenin kendi takımı yenileyebilir.
 
 ### Sinyal gönderme
-- **Başarı**: \`POST <adres>\` — **Başarısız**: \`POST <adres>/fail\` (gövdeye kısa bir hata metni ekleyebilirsiniz; en çok 8 KB) — **Başladı**: \`POST <adres>/start\`.
-- İsteğe bağlı başlıklar: \`X-Heartbeat-Exit-Code\` (çıkış kodu), \`X-Heartbeat-Run-Id\` (aynı çalışmanın başlangıç ve bitişini eşler).
-- **Bağlantı** sekmesinde bash, sarmalayıcı betik ve PowerShell örnekleri hazırdır; kopyalayıp kullanabilirsiniz.
+- **Başarı**: \`POST <adres>\` (ya da \`<adres>/success\`) — **Başarısız**: \`POST <adres>/fail\` (gövdeye kısa bir hata metni ekleyebilirsiniz; en çok 8 KB) — **Başladı**: \`POST <adres>/start\`. Yalnız POST kabul edilir.
+- İsteğe bağlı başlıklar: \`X-Heartbeat-Exit-Code\` (çıkış kodu; başarı adresinde 0 dışındaki değer hata sayılır), \`X-Heartbeat-Run-Id\` (aynı çalışmanın başlangıç ve bitişini eşler). Aynı alanlar JSON gövdede de (\`message\`, \`run_id\`, \`exit_code\`) gönderilebilir.
+- **Bağlantı** sekmesinde kabuk (curl, wget, sarmalayıcı), Windows (PowerShell, CMD, Görev Zamanlayıcı), programlama dilleri (Python, Node.js, Java, C#, Go, PHP, Ruby) ve zamanlayıcı / CI (cron, systemd, Kubernetes, Jenkins, GitLab, GitHub Actions, Ansible, Docker) örnekleri hazırdır. Sayfa başlığındaki **Nasıl kullanılır?** tüm istek / yanıt başvurusunu ve sorun gidermeyi açar.
 - **İzinli kaynaklar** — İsteğe bağlı IP / CIDR listesi (en çok 20). Doluysa yalnız bu adreslerden gelen sinyal kabul edilir.
 
 ### Durumlar
@@ -842,15 +843,16 @@ Open the form with **+ New Monitor**.
 - **Grace** — How long after the expected moment the signal may still arrive (30 s – 24 h; 5 min by default). When it runs out, a **Late** alert opens.
 - **Maximum runtime** — Optional. When the job sends \`/start\` and no end signal arrives within this time, an **Overrun** alert opens.
 
-### Key — shown only once
-- When you save, SiteMonitor generates a **key** for the job and shows it **only once**. Copy it and keep it on the server that runs the job (e.g. in a file with permissions 600, or in the \`SM_HEARTBEAT_KEY\` environment variable). Once the window is closed, the key can't be shown again.
+### Key
+- When you save, SiteMonitor generates a **key** for the job and shows it. Copy it and keep it on the server that runs the job (e.g. in a file with permissions 600, or in the \`SM_HEARTBEAT_KEY\` environment variable).
+- New keys are stored encrypted: people of the monitor's **own team** who can manage it can view the key again with **Show key** on the **Connection** tab (it hides itself after 30 s; every view is written to the audit log and limited per minute / hour). A key generated before this feature can't be shown — rotate it once.
 - The key is sent in the \`X-Heartbeat-Key\` header; it is **never put in the address** (a request with the key in the address is refused).
-- If you lose the key or think it leaked, use **Rotate key**: a new one is generated and the old one stops working at once or after the period you choose (1 hour / 1 day). Only the monitor's own team can rotate it.
+- If the key leaked, use **Rotate key**: a new one is generated and the old one stops working at once or after the period you choose (1 hour / 1 day). Only the monitor's own team can rotate it.
 
 ### Sending signals
-- **Success**: \`POST <address>\` — **Failure**: \`POST <address>/fail\` (you may put a short error text in the body; up to 8 KB) — **Started**: \`POST <address>/start\`.
-- Optional headers: \`X-Heartbeat-Exit-Code\` (exit code), \`X-Heartbeat-Run-Id\` (pairs the start and the end of one run).
-- The **Connection** tab has ready-made bash, wrapper-script and PowerShell examples to copy.
+- **Success**: \`POST <address>\` (or \`<address>/success\`) — **Failure**: \`POST <address>/fail\` (you may put a short error text in the body; up to 8 KB) — **Started**: \`POST <address>/start\`. Only POST is accepted.
+- Optional headers: \`X-Heartbeat-Exit-Code\` (exit code; on the success address any value other than 0 counts as a failure), \`X-Heartbeat-Run-Id\` (pairs the start and the end of one run). The same fields can go in a JSON body (\`message\`, \`run_id\`, \`exit_code\`).
+- The **Connection** tab has ready-made examples for the shell (curl, wget, a wrapper), Windows (PowerShell, CMD, Task Scheduler), languages (Python, Node.js, Java, C#, Go, PHP, Ruby) and schedulers / CI (cron, systemd, Kubernetes, Jenkins, GitLab, GitHub Actions, Ansible, Docker). **How to use** in the page header opens the full request / response reference and troubleshooting.
 - **Allowed sources** — An optional list of IP addresses / CIDR ranges (up to 20). When set, only signals from these addresses are accepted.
 
 ### States

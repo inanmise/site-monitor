@@ -12827,6 +12827,9 @@ public class MonitoringController {
         item.put("ping_url", hbPingUrl(m.getPublicId()));
         item.put("has_key", m.getKeyHash() != null);
         item.put("key_hint", m.getKeyHint());
+        // Anahtar yeniden görüntülenebilir mi (2026-12-25): şifreli kopya var. Bu sürümden önce üretilen anahtarın kopyası yok —
+        // bir kez yenilenince görüntülenebilir. Kopyanın KENDİSİ hiçbir yanıtta yok (@JsonIgnore, yalnız …/key/reveal çözer).
+        item.put("key_viewable", m.getKeyHash() != null && m.getKeyEnc() != null && !m.getKeyEnc().isBlank());
         item.put("key_created_at", m.getKeyCreatedAt());
         item.put("key_created_by_name", m.getKeyCreatedByName());
         Long prevExp = m.getPrevKeyExpiresMs();
@@ -12875,7 +12878,8 @@ public class MonitoringController {
 
     /**
      * Satır bayrakları: ortak üç bayrak ({@code withCheckFlag}) + {@code can_check} HER ZAMAN false (pasif tür, tetik yok) +
-     * {@code can_rotate_key} = anahtar ucunun kapısı ({@code monitoring.crud/edit} + KENDİ kapsam — paylaşım / 7/24 açmaz).
+     * {@code can_rotate_key} = anahtar ucunun kapısı ({@code monitoring.crud/edit} + KENDİ kapsam — paylaşım / 7/24 açmaz);
+     * {@code can_reveal_key} = aynı kapı + izlemenin bir anahtarı var ({@code HeartbeatKeyRevealController.canReveal}).
      */
     private List<Map<String, Object>> withHeartbeatFlags(HttpSession session, List<Map<String, Object>> rows) {
         withCheckFlag(session, rows);
@@ -12884,7 +12888,9 @@ public class MonitoringController {
             Object t = row.get("team_id");
             Long team = t instanceof Number n ? Long.valueOf(n.longValue()) : null;
             row.put("can_check", false);
-            row.put("can_rotate_key", perm && SessionScope.canOperateTeamOwn(session, team));
+            boolean own = HeartbeatKeyRevealController.canReveal(session, perm, team);   // yenileme = gösterme kapısı
+            row.put("can_rotate_key", own);
+            row.put("can_reveal_key", own && Boolean.TRUE.equals(row.get("has_key")));
         }
         return rows;
     }
@@ -12996,6 +13002,7 @@ public class MonitoringController {
             key = com.sitemonitor.service.heartbeat.HeartbeatKeys.newKey();
             m.setKeyHash(com.sitemonitor.service.heartbeat.HeartbeatKeys.hash(key));
             m.setKeyHint(com.sitemonitor.service.heartbeat.HeartbeatKeys.hint(key));
+            m.setKeyEnc(hbEncKey(key));   // yeniden görüntüleme için şifreli kopya (alım YALNIZ özeti karşılaştırır)
             m.setKeyCreatedAt(hbIso(nowMs));
             m.setKeyCreatedByName(hbActorName(session));
         }
@@ -13014,7 +13021,7 @@ public class MonitoringController {
         out.put("warnings", com.sitemonitor.service.heartbeat.HeartbeatSchedule.warnings(
                 com.sitemonitor.service.heartbeat.HeartbeatSchedule.specOf(saved),
                 saved.getGraceSeconds() == null ? HeartbeatMonitor.DEFAULT_GRACE_SECONDS : saved.getGraceSeconds()));
-        if (key != null) out.put("key", key);   // YALNIZ bu yanıtta, bir kez
+        if (key != null) out.put("key", key);   // bu yanıtta; sonra yalnız POST …/key/reveal ile (yenileme yetkisi)
         return hbNoStore(out);
     }
 
@@ -13101,8 +13108,9 @@ public class MonitoringController {
      * Sinyal anahtarını üretir (ilk anahtar) ya da yeniler. Yalnız izlemenin KENDİ takımı ({@code canOperateTeamOwn}; paylaşım ve
      * 7/24 açmaz → 403 {@code HEARTBEAT_KEY_OWN_TEAM}). Gövde {@code {overlap_minutes: 0|60|1440, expected_hint?}}: örtüşme
      * süresince ESKİ anahtar da geçer (işler sırayla güncellensin); {@code expected_hint} pencere açıldığındaki ipucudur — o
-     * arada başkası yenilediyse 409 {@code HEARTBEAT_KEY_CHANGED}. Yazım CAS'tır (eski özet hâlâ yerindeyse). Anahtar yanıtta
-     * BİR KEZ döner (no-store); denetim kaydında yalnız ipucu, örtüşme ve "ilk mi" — anahtar / özet ASLA.
+     * arada başkası yenilediyse 409 {@code HEARTBEAT_KEY_CHANGED}. Yazım CAS'tır (eski özet hâlâ yerindeyse); aynı UPDATE anahtarın
+     * SecretCipher ile şifreli kopyasını ({@code key_enc}) da yazar — anahtar sonradan {@code POST …/key/reveal} ile aynı yetkiyle
+     * yeniden görüntülenebilir. Yanıt no-store; denetim kaydında yalnız ipucu, örtüşme ve "ilk mi" — anahtar / özet ASLA.
      */
     @PostMapping("/heartbeat/{id}/key")
     public ResponseEntity<Map<String, Object>> rotateHeartbeatKey(@PathVariable Long id,
@@ -13130,9 +13138,10 @@ public class MonitoringController {
         String by = hbActorName(session);
         String oldHint = m.getKeyHint();
         Long prevExpires = !first && overlap > 0 ? nowMs + overlap * 60_000L : null;
+        String enc = hbEncKey(key);
         int changed = first
-                ? repo.setFirstKey(id, hash, hint, at, by, nowMs)
-                : repo.rotateKeyIfHash(id, m.getKeyHash(), hash, hint, at, by, prevExpires == null ? null : m.getKeyHash(), prevExpires);
+                ? repo.setFirstKey(id, hash, enc, hint, at, by, nowMs)
+                : repo.rotateKeyIfHash(id, m.getKeyHash(), hash, enc, hint, at, by, prevExpires == null ? null : m.getKeyHash(), prevExpires);
         if (changed == 0) {
             String current = repo.findById(id).map(HeartbeatMonitor::getKeyHint).orElse(null);
             throw hbKeyChanged(current);
@@ -13148,12 +13157,28 @@ public class MonitoringController {
                 hbBefore, hbAfter, first ? "Anahtar oluşturuldu" : "Anahtar yenilendi", session);
         HeartbeatMonitor fresh = repo.findById(id).orElse(m);
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("key", key);   // YALNIZ bu yanıtta, bir kez
+        out.put("key", key);   // bu yanıtta; sonra yalnız POST …/key/reveal ile (yenileme yetkisi)
         out.put("key_hint", hint);
         out.put("key_created_at", at);
         out.put("prev_key_expires_at", hbIso(prevExpires));
         out.put("data", hbRow(session, fresh));
         return hbNoStore(out);
+    }
+
+    /**
+     * Anahtarın yeniden görüntüleme kopyası ({@code key_enc}, SecretCipher {@code enc:v1:}). Şifreleme olmazsa (anahtar yok /
+     * şifreleyici hatası) {@code null} — anahtar yine çalışır, yalnız sonradan görüntülenemez (yenilenince düzelir). Anahtar
+     * hiçbir günlüğe yazılmaz (yalnız istisna sınıfı).
+     */
+    private String hbEncKey(String key) {
+        if (key == null || secretCipher == null) return null;
+        try {
+            return secretCipher.encrypt(key);
+        } catch (RuntimeException e) {
+            log.warn("Nabız anahtarının görüntüleme kopyası şifrelenemedi — anahtar çalışır, yeniden görüntülenemez: {}",
+                    e.getClass().getSimpleName());
+            return null;
+        }
     }
 
     /** Örtüşme süresi (dk): 0 / 60 / 1440 ve {@code site.monitor.heartbeat.max-key-overlap-hours} (0–168) altında; aksi 400. */

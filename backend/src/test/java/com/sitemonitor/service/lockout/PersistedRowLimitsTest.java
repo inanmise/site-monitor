@@ -83,6 +83,22 @@ class PersistedRowLimitsTest {
     }
 
     @Test
+    @DisplayName("Nabız anahtarı gösterimi (2026-12-25): yalnız HEARTBEAT_KEY_REVEAL sayılır; k6 gösterimleri ayrı pencere")
+    void heartbeatKeyReveals_separateFromSecretReveals() {
+        reveal(7L, "ALICE", NOW - 5_000L);   // k6 gizli değer — nabız sayımına girmez
+        for (long ago : new long[] {NOW - 3_000_000L, NOW - 30_000L, NOW - 2_000L}) {
+            jdbc.update("INSERT INTO audit_log (event_type, event_time, actor, actor_id, outcome) VALUES (?, ?, 'ALICE', 7, 'SUCCESS')",
+                    PersistedRowLimits.EVENT_HEARTBEAT_KEY_REVEAL, ISO.format(Instant.ofEpochMilli(ago)));
+        }
+        PersistedRowLimits.Window hb = limits.heartbeatKeyReveals(7L, "ALICE", NOW, 60_000L, 3_600_000L);
+        assertThat(hb.hour()).isEqualTo(3);
+        assertThat(hb.minute()).isEqualTo(2);
+        assertThat(hb.minuteOldestMs()).isEqualTo(NOW - 30_000L);
+        assertThat(limits.secretReveals(7L, "ALICE", NOW, 60_000L, 3_600_000L).hour()).isEqualTo(1);
+        assertThat(limits.heartbeatKeyReveals(null, null, NOW, 60_000L, 3_600_000L)).isNull();
+    }
+
+    @Test
     @DisplayName("Kimliksiz oturum: kullanıcı adıyla sayılır; hiç kimlik yoksa null (yalnız pod sınırı)")
     void secretReveals_byActorName() {
         reveal(null, "LEGACY", NOW - 5_000L);

@@ -2259,6 +2259,9 @@ public class SchedulerService {
         patch("ALTER TABLE oncall_routine_assignments ALTER COLUMN scope_key TYPE VARCHAR(60)");
         patch("ALTER TABLE oncall_routine_items ADD COLUMN assignee_id BIGINT");
         patch("ALTER TABLE oncall_routine_items ADD COLUMN assignee_name VARCHAR(200)");
+        // Nabız anahtarı yeniden görülebilir (2026-12-25): güncel anahtarın SecretCipher kopyası. NULL = eski anahtar
+        // (bir kez yenilenince görülebilir olur); yalnız anahtar CAS'ları yazar.
+        patch("ALTER TABLE heartbeat_monitors ADD COLUMN key_enc TEXT");
 
         // ── Filtrelenen alanlara eksik indeksler (2026-10-08 denetimi) — ERTELENMİŞ kurulum ──
         // Büyük, sürekli büyüyen tablolarda (uptime_checks, audit_log, activity_log, alert_events, push / bildirim

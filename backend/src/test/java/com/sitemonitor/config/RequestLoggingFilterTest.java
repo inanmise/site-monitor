@@ -361,7 +361,10 @@ class RequestLoggingFilterTest {
         String responseBody = "{\"success\":true,\"key\":\"" + key + "\"}";
         for (String uri : new String[] { "/api/public/heartbeat/hb_abcdefghijklmnopqrstuv",
                 "/api/public/heartbeat/hb_abcdefghijklmnopqrstuv/fail", "/api/monitoring/heartbeat",
-                "/api/monitoring/heartbeat/7/key", "/api;x=1/monitoring/heartbeat/7/key" }) {
+                "/api/monitoring/heartbeat/7/key", "/api;x=1/monitoring/heartbeat/7/key",
+                // 2026-12-25: anahtarı yeniden göster — yanıt anahtarın kendisini taşır
+                "/api/monitoring/heartbeat/7/key/reveal", "/api//monitoring/Heartbeat/7/key/reveal",
+                "/api/%6Donitoring/heartbeat/7/key/reveal" }) {
             assertThat(RequestLoggingFilter.bodyNeverLogged(new MockHttpServletRequest("POST", uri))).as(uri).isTrue();
             appender.list.clear();
             MockHttpServletRequest req = new MockHttpServletRequest("POST", uri);
