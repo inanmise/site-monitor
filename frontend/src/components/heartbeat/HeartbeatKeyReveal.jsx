@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { Eye, EyeOff, Loader2 } from 'lucide-react'
+import { Eye, EyeOff } from 'lucide-react'
 import { api } from '../../api/client'
 import { useT } from '../../i18n/index.jsx'
 import AlertBanner from '../ui/AlertBanner.jsx'
+import { Spinner } from '../ui/Progress.jsx'
 import { Button } from '@/components/shadcn/button'
 import { Checkbox } from '@/components/shadcn/checkbox'
 import { Label } from '@/components/shadcn/label'
@@ -14,6 +15,16 @@ import { errorTextKey, isGone, isOldServer } from './heartbeatModel.js'
 export const KEY_REVEAL_TTL_MS = 30_000
 
 const IDLE = Object.freeze({ phase: 'idle' })
+
+/**
+ * Gösterilen değerin hangi anahtara ait olduğunu söyleyen kimlik (saf — test edilir): izleme + anahtar ipucu + oluşturulma
+ * zamanı + anahtar var mı. Anahtar yenilenince (ya da ilk kez oluşturulunca) değişir; kanca gösterilen değeri o anda düşürür
+ * (eski, belki artık geçersiz anahtar ekranda ve örneklerde kalmasın).
+ */
+export function revealKeyIdentity(m) {
+  if (m == null || m.id == null) return ''
+  return [String(m.id), m.has_key === true ? '1' : '0', m.key_hint ?? '', m.key_created_at ?? ''].join('|')
+}
 
 /**
  * Sunucu yanıtını ekrandaki duruma çevirir (saf — test edilir). Anahtar YALNIZ başarılı yanıtta ve metin olarak kabul edilir.
@@ -40,18 +51,21 @@ export function revealOutcome(res, t) {
  *
  * <p>Değer YALNIZ bu kancanın durumunda yaşar — taslağa, yerel depoya, URL'ye, tosta yazılmaz. 30 sn sonra, pencere odağı
  * kaybedilince (`blur`), sekme gizlenince (`visibilitychange`), sayfadan çıkılınca (`pagehide`), bileşen kalkınca ya da başka
- * izlemeye geçilince gizlenir. Gizlendikten sonra gelen geç yanıt atılır (sıra numarası); süren istek iptal edilir.
+ * izlemeye geçilince ya da anahtar yenilenince (`keyIdentity` değişir — {@link revealKeyIdentity}) gizlenir. Gizlendikten
+ * sonra gelen geç yanıt atılır (sıra numarası); süren istek iptal edilir.
  */
-export function useHeartbeatKeyReveal(monitorId) {
+export function useHeartbeatKeyReveal(monitorId, keyIdentity = '') {
   const t = useT()
   const [state, setState] = useState(IDLE)
-  const [forId, setForId] = useState(monitorId)
+  const resetKey = `${monitorId ?? ''}#${keyIdentity ?? ''}`
+  const [forKey, setForKey] = useState(resetKey)
   const seq = useRef(0)
   const ctrl = useRef(null)
 
-  // Başka izlemeye geçiş: değer hemen düşer (render sırasında ayarlanır — etkide sıfırlamak ilk tıklamayı geri alabilir)
-  if (forId !== monitorId) {
-    setForId(monitorId)
+  // Başka izlemeye geçiş ya da anahtar yenilendi: değer hemen düşer (render sırasında ayarlanır — etkide sıfırlamak ilk
+  // tıklamayı geri alabilir)
+  if (forKey !== resetKey) {
+    setForKey(resetKey)
     setState(IDLE)
   }
 
@@ -62,12 +76,13 @@ export function useHeartbeatKeyReveal(monitorId) {
     setState(IDLE)
   }, [])
 
-  // İzleme değişince / bileşen kalkınca süren isteği bırak, geç yanıtı yok say
+  // İzleme / anahtar değişince ya da bileşen kalkınca süren isteği bırak, geç yanıtı yok say (yenilemeden önce başlamış bir
+  // gösterme isteği ESKİ anahtarı getirebilir)
   useEffect(() => () => {
     seq.current += 1
     ctrl.current?.abort()
     ctrl.current = null
-  }, [monitorId])
+  }, [resetKey])
 
   const active = state.phase === 'shown' || state.phase === 'loading'
   useEffect(() => {
@@ -142,7 +157,7 @@ export function HeartbeatKeyRevealSection({ monitor: m, reveal: r, useInExamples
         <div>
           <Button type="button" variant="outline" size="sm" data-slot="hbm-key-show" className="pointer-coarse:h-10"
             disabled={state.phase === 'loading'} aria-busy={state.phase === 'loading' || undefined} onClick={r?.reveal}>
-            {state.phase === 'loading' ? <Loader2 aria-hidden="true" className="animate-spin" /> : <Eye aria-hidden="true" />}
+            {state.phase === 'loading' ? <Spinner decorative size={16} /> : <Eye aria-hidden="true" />}
             {t('hbm.key.show')}
           </Button>
         </div>

@@ -7,7 +7,7 @@ import { Badge } from '@/components/shadcn/badge'
 import { Button } from '@/components/shadcn/button'
 import HeartbeatExamples, { CodeBlock } from './HeartbeatExamples.jsx'
 import HeartbeatGuideButton from './HeartbeatGuideButton.jsx'
-import { HeartbeatKeyRevealSection, useHeartbeatKeyReveal } from './HeartbeatKeyReveal.jsx'
+import { HeartbeatKeyRevealSection, revealKeyIdentity, useHeartbeatKeyReveal } from './HeartbeatKeyReveal.jsx'
 import HeartbeatSendMethods from './HeartbeatSendMethods.jsx'
 import { absolutePingUrl, errorTextKey, isOldServer, overlapActive } from './heartbeatModel.js'
 
@@ -33,7 +33,8 @@ export default function HeartbeatConnectionTab({ monitor: m, onRotate, onChanged
   const url = absolutePingUrl(m?.ping_url)
   const canRotate = m?.can_rotate_key === true
   const sources = Array.isArray(m?.allowed_sources) ? m.allowed_sources.filter(Boolean) : []
-  const reveal = useHeartbeatKeyReveal(m?.id)
+  // Anahtar yenilenince (ipucu / oluşturulma zamanı değişir) gösterilen eski değer ve örneklerdeki kopyası hemen düşer
+  const reveal = useHeartbeatKeyReveal(m?.id, revealKeyIdentity(m))
   const [keyInExamples, setKeyInExamples] = useState(false)
   // Değer gizlenince örnekler kendiliğinden ortam değişkenine döner (render sırasında ayarlanır)
   if (keyInExamples && reveal.state.phase !== 'shown') setKeyInExamples(false)
@@ -111,7 +112,7 @@ export default function HeartbeatConnectionTab({ monitor: m, onRotate, onChanged
         {canRotate ? (
           <div>
             <Button type="button" variant={m?.has_key ? 'outline' : 'default'} size="sm" data-slot="hbm-conn-rotate" className="pointer-coarse:h-10"
-              onClick={() => onRotate?.(m)}>
+              onClick={() => { reveal.hide(); onRotate?.(m) }}>
               <RefreshCw aria-hidden="true" />{m?.has_key ? t('hbm.conn.rotate') : t('hbm.card.createKey')}
             </Button>
           </div>
