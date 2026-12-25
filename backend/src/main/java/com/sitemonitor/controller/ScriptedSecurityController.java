@@ -37,7 +37,15 @@ public class ScriptedSecurityController {
 
     @GetMapping("/file-read-report")
     public ResponseEntity<Map<String, Object>> fileReadReport(HttpSession session) {
-        SessionScope.requireNotScopedAdmin(session, PERMISSION);
+        // 2026-12-25 (test boşluğu incelemesi): eskiden yalnız kapsamlı müdür reddediliyordu — system_health.read USER
+        // varsayılanında olduğu için her USER / TEAM_ADMIN TÜM takımların dosya okuyan izleme ve şablon adlarını + takım
+        // kimliklerini okuyabiliyordu. Belgelenen kural (CLAUDE.md, PROD_DEPLOY_CHECKLIST "genel yönetici oturumuyla"):
+        // yalnız global yönetici.
+        if (!SessionScope.isGlobalAdmin(session)) {
+            throw new SecurityException(com.sitemonitor.util.Msg.t(
+                    "Dosya okuma raporunu yalnız global yöneticiler görebilir.",
+                    "Only global administrators can view the file-read report."));
+        }
         permissionService.require(session, PERMISSION, "view");
         List<ScriptedFileReadAudit.Finding> findings = audit.scan();
         List<ScriptedFileReadAudit.Finding> templates = audit.scanTemplates();
