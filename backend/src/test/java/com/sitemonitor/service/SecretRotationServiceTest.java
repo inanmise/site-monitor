@@ -50,6 +50,8 @@ class SecretRotationServiceTest {
         // Veritabanı sorgu izlemesi bağlantı parolası (2026-10-31)
         jdbc.execute("CREATE TABLE db_connection_profiles (id BIGINT PRIMARY KEY, name VARCHAR(120), password_enc TEXT)");
         jdbc.execute("CREATE TABLE notification_groups (id BIGINT PRIMARY KEY, name VARCHAR(120), webhook_url_enc TEXT)");
+        // Nabız izleme sinyal anahtarı (2026-12-25 — yeniden görüntülenebilir anahtar)
+        jdbc.execute("CREATE TABLE heartbeat_monitors (id BIGINT PRIMARY KEY, name VARCHAR(200), key_enc TEXT)");
         oldCipher = SecretCipherRotationTest.cipher(OLD, null);
         rotating = SecretCipherRotationTest.cipher(NEW, OLD);
         svc = new SecretRotationService(jdbc, rotating);
@@ -329,5 +331,18 @@ class SecretRotationServiceTest {
         assertThat(newOnly.decrypt(jdbc.queryForObject("SELECT webhook_url_enc FROM notification_groups WHERE id = 4", String.class)))
                 .isEqualTo(url);
         assertThat(loc(svc.status(), "notification_group_webhook")).containsEntry("previous", 0).containsEntry("current", 1);
+    }
+
+    @Test
+    @DisplayName("nabız sinyal anahtarı (2026-12-25): önceki anahtardaki değer yeni anahtarla yeniden yazılır, izleme adıyla sayılır")
+    void heartbeatKeyIsRotated() {
+        String key = "hbk_ornekAnahtarDegeri0123456789abcdefghijk";
+        jdbc.update("INSERT INTO heartbeat_monitors VALUES (5, 'Gece yedeği', ?)", oldCipher.encrypt(key));
+        assertThat(loc(svc.status(), "heartbeat_key")).containsEntry("previous", 1).containsEntry("rows", 1);
+        svc.reencrypt("admin");
+        SecretCipher newOnly = SecretCipherRotationTest.cipher(NEW, null);
+        assertThat(newOnly.decrypt(jdbc.queryForObject("SELECT key_enc FROM heartbeat_monitors WHERE id = 5", String.class)))
+                .isEqualTo(key);
+        assertThat(loc(svc.status(), "heartbeat_key")).containsEntry("previous", 0).containsEntry("current", 1);
     }
 }

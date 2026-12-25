@@ -997,9 +997,128 @@ Diğer türlerin tersine **pasiftir**: Site Monitor hiçbir yere bağlanmaz. Zam
 
 **Tolerans ve en uzun çalışma süresi.** **Tolerans** (30 saniye – 24 saat, varsayılan 5 dakika) beklenen andan sonra sinyalin gelmesi için tanınan süredir; dolunca **"Nabız Gecikti"** alarmı açılır. İsteğe bağlı **en uzun çalışma süresi**, işi başlarken `/start` gönderen işler içindir: bu süre içinde bitiş sinyali gelmezse **"İş Süresi Aşıldı"** alarmı açılır. Son andan önce başlayan bir çalışma bu süre içinde biterse sonucu geç sayılmaz. İş başarısız bittiğini `/fail` ile bildirirse **"Zamanlanmış İş Başarısız"** alarmı açılır. Bunlar iş alarmlarıdır, erişilebilirlik kesintisi sayılmaz.
 
-**Anahtar yalnız bir kez gösterilir.** İzlemeyi kaydettiğinizde Site Monitor işe özel bir anahtar üretir ve **yalnız bir kez** gösterir; pencere kapanınca bir daha görülemez (ekranda yalnız son dört karakteri durur). Anahtarı işin sunucusunda saklayın (ör. izinleri 600 olan bir dosyada ya da `SM_HEARTBEAT_KEY` ortam değişkeninde). Anahtar `X-Heartbeat-Key` başlığıyla gönderilir; adrese yazılmış bir anahtar reddedilir. Anahtarı kaybederseniz ya da sızdığını düşünürseniz **Anahtarı yenile**: yenisi üretilir, eskisi hemen ya da seçtiğiniz süre (1 saat / 1 gün) sonunda geçersiz olur. Anahtarı yalnız izlemenin kendi takımı üretip yenileyebilir; erişim paylaşımıyla düzenleyen bir kişi yenileyemez. Anahtarsız kaydedilen bir izlemede beklenti, ilk anahtarın üretildiği andan başlar.
+**Anahtar.** İzlemeyi kaydettiğinizde Site Monitor işe özel bir anahtar üretir ve bir pencerede gösterir. Anahtarı işin sunucusunda saklayın (ör. izinleri 600 olan bir dosyada ya da `SM_HEARTBEAT_KEY` ortam değişkeninde). Kaybederseniz izlemenin kendi takımında izlemeyi düzenleyebilen biri **Bağlantı** sekmesindeki **Anahtarı göster** ile anahtarı yeniden görebilir: değer 30 saniye sonra, pencereden ayrılınca ya da sekme gizlenince kendiliğinden gizlenir, her gösterim denetim kaydına yazılır ve kısa sürede çok sık gösterim (dakikada 10, saatte 30) bir süre engellenir. İsterseniz gösterilen anahtarı örneklere de yazdırabilirsiniz; zamanlayıcı ve CI örnekleri anahtarı yine gizli bilgiden okur. Erişim paylaşımıyla düzenleyen bir kişi ya da 7/24 ekibi anahtarı göremez. Bu özellikten önce üretilmiş bir anahtar saklanmadığı için gösterilemez; bir kez yenilediğinizde yenisi görülebilir. Anahtar `X-Heartbeat-Key` başlığıyla gönderilir; adrese yazılmış bir anahtar reddedilir. Anahtarın sızdığını düşünürseniz **Anahtarı yenile**: yenisi üretilir, eskisi hemen ya da seçtiğiniz süre (1 saat / 1 gün) sonunda geçersiz olur. Anahtarı yalnız izlemenin kendi takımı üretip yenileyebilir. Anahtarsız kaydedilen bir izlemede beklenti, ilk anahtarın üretildiği andan başlar.
 
-**Sinyal gönderme.** Başarı için `POST <adres>`, başarısızlık için `POST <adres>/fail` (gövdeye en çok 8 KB kısa bir hata metni eklenebilir), başlangıç için `POST <adres>/start`. İsteğe bağlı başlıklar `X-Heartbeat-Exit-Code` (çıkış kodu) ve `X-Heartbeat-Run-Id` (aynı çalışmanın başlangıcını ve bitişini eşler; her çalışmada farklı bir değer önerilir, ör. tarih — aynı değer yarım periyot içinde yeniden gelirse tekrar gönderim sayılır ve bir kez kaydedilir, sonraki çalışmada ise yeni çalışmadır). **Bağlantı** sekmesinde bash, sarmalayıcı betik, PowerShell ve cron örnekleri hazırdır. **İzinli kaynaklar** (en çok 20 IP adresi ya da CIDR aralığı) doluysa yalnız bu adreslerden gelen sinyal kabul edilir.
+**Sinyal gönderme.** Sayfa başlığındaki **Nasıl kullanılır?** düğmesi ve izlemenin **Bağlantı** sekmesi bu bölümün tamamını, izlemenin gerçek adresiyle hazır örnekleri ve kopyala düğmelerini içerir. Kısaca:
+
+| Ne zaman | İstek |
+|---|---|
+| İş başlarken (isteğe bağlı) | `POST <adres>/start` |
+| İş başarıyla bitince | `POST <adres>` (ya da `<adres>/success`) |
+| İş başarısız bitince | `POST <adres>/fail` |
+
+- **Yöntem:** yalnız `POST`; başka bir yöntem `405` döner.
+- **Adres:** `https://<sitemonitor>/api/public/heartbeat/<kimlik>` — kimlik `hb_` ile başlar ve gizli değildir; adresi Bağlantı sekmesinden kopyalayın.
+- **`X-Heartbeat-Key`** (zorunlu): anahtar. Asla adrese yazmayın — adreste anahtar görülen istek `400 HEARTBEAT_KEY_IN_URL` ile reddedilir ve hiçbir şey kaydedilmez; o anahtarı yenileyin.
+- **`X-Heartbeat-Run-Id`** (isteğe bağlı, en çok 64 karakter): aynı çalışmanın başlangıcını ve bitişini eşler. Her çalışmada farklı bir değer önerilir, ör. tarih — aynı değer yarım periyot içinde yeniden gelirse tekrar gönderim sayılır ve bir kez kaydedilir, sonraki çalışmada ise yeni çalışmadır.
+- **`X-Heartbeat-Exit-Code`** (isteğe bağlı): işin çıkış kodu; başarı adresine sıfır dışı bir kod gelirse sinyal **başarısız** sayılır.
+- **Gövde** (isteğe bağlı, en çok 8 KB): düz metin (ileti olur) ya da JSON `{"message": "…", "run_id": "…", "exit_code": 0}`. Başlıktaki ve gövdedeki değerler çelişirse istek reddedilir. İletideki anahtar, parola ve belirteç benzeri değerler maskelenerek saklanır.
+
+**İzinli kaynaklar** (en çok 20 IP adresi ya da CIDR aralığı) doluysa yalnız bu adreslerden gelen sinyal kabul edilir.
+
+Yanıtlar (`200` dışındaki her yanıtın gövdesinde `code` ve açıklama vardır):
+
+| Yanıt | Kod | Ne yapmalı |
+|---|---|---|
+| 200 | — | Kaydedildi. Gövdede `signal`, `duplicate` (tekrar gönderim, ikinci kez sayılmadı), `paused`, `received_at`, `next_expected_at`, `deadline_at`. |
+| 400 | `HEARTBEAT_KEY_IN_URL` | Anahtarı adresten çıkarıp başlığa taşıyın ve anahtarı yenileyin (adres günlüklere yazılmış olabilir). |
+| 400 | `VALIDATION_FAILED` | Çalışma kimliği, çıkış kodu ya da gövde biçimi hatalı; yanıttaki alan adına bakın. |
+| 401 | `HEARTBEAT_KEY_MISSING` | `X-Heartbeat-Key` başlığı yok; anahtarı başlıkta gönderin. |
+| 401 | `HEARTBEAT_UNAUTHORIZED` | Anahtar yanlış ya da süresi dolmuş, adres yanlış ya da izlemenin anahtarı yok (hepsi aynı yanıt); anahtarı ve adresi denetleyin. |
+| 403 | `HEARTBEAT_SOURCE_DENIED` | İşin IP adresi izlemenin izinli kaynaklarında yok; listeye ekleyin. |
+| 404 | `HEARTBEAT_UNKNOWN_SIGNAL` | Adresin sonundaki ek tanınmıyor; yalnız `/start`, `/fail`, `/success` geçerlidir. |
+| 405 | `METHOD_NOT_ALLOWED` | `POST` kullanın. |
+| 413 | `PAYLOAD_TOO_LARGE` | Gövde 8 KB'tan büyük; iletiyi kısaltın. |
+| 429 | `RATE_LIMITED` | Çok sık gönderim (adres başına ya da izleme başına dakikalık sınır) ya da çok sayıda yanlış anahtar denemesi; `Retry-After` kadar bekleyin, sinyali sık bir yeniden deneme döngüsüne koymayın. |
+| 503 | `HEARTBEAT_DISABLED` | Sinyal alımı yönetici tarafından kapatılmış. |
+| 503 | `LOCK_CONFLICT`, `DB_UNAVAILABLE` | Geçici sorun; birkaç saniye sonra yeniden deneyin (`curl --retry` yeter). |
+
+**Gönderim yöntemleri.** Bağlantı sekmesinde ve kılavuzda 23 hazır örnek vardır; hepsi anahtarı `X-Heartbeat-Key` başlığında yollar, her denemede en çok 10 saniye bekler, en çok iki kez yeniden dener ve sinyal gönderilemese de işi durdurmaz ya da başarısız yapmaz. Zamanlayıcı ve CI örnekleri anahtarı bir ortam değişkeninden ya da gizli bilgiden okur — anahtarı crontab'a ya da işlem hattı dosyasına yazmayın.
+
+| Ortam | Hazır örnekler |
+|---|---|
+| Kabuk | curl (bash), wget (BusyBox), sarmalayıcı betik (başlangıç + sonuç, `trap`) |
+| Windows | PowerShell 5.1, PowerShell 7, CMD (curl.exe), Görev Zamanlayıcı |
+| Programlama dilleri | Python (urllib / requests), Node.js 18+, Java 11+, C# / .NET, Go, PHP (cURL), Ruby |
+| Zamanlayıcı ve CI | cron, systemd zamanlayıcı, Kubernetes CronJob, Jenkins, GitLab CI, GitHub Actions, Ansible, Docker / compose |
+
+Önerilen kabuk betiği (başlangıç, çalışma kimliği ve çıkış koduyla):
+
+```bash
+URL="https://<sitemonitor>/api/public/heartbeat/<id>"
+RUN="$(date +%Y%m%d%H%M%S)"
+hb() { curl -fsS -m 10 --connect-timeout 5 --retry 2 --retry-delay 2 -X POST -H "X-Heartbeat-Key: ${SM_HEARTBEAT_KEY}" -H "X-Heartbeat-Run-Id: $RUN" "$@" >/dev/null 2>&1 || true; }
+hb "$URL/start"
+/opt/jobs/backup.sh; rc=$?   # asıl iş
+hb -H "X-Heartbeat-Exit-Code: $rc" "$URL"   # 0 = başarı, başka = hata
+exit $rc
+```
+
+Windows PowerShell 5.1:
+
+```powershell
+# Windows PowerShell 5.1 — başlangıç, sonra başarı ya da hata
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$url = 'https://<sitemonitor>/api/public/heartbeat/<id>'
+$h = @{ 'X-Heartbeat-Key' = $env:SM_HEARTBEAT_KEY; 'X-Heartbeat-Run-Id' = (Get-Date -Format 'yyyyMMddHHmmss') }
+function Send-Heartbeat($suffix, $message) {
+  for ($i = 0; $i -lt 3; $i++) {
+    try {
+      Invoke-RestMethod -Method Post -Uri ($url + $suffix) -Headers $h -Body $message -ContentType 'text/plain; charset=utf-8' -TimeoutSec 10 | Out-Null
+      return
+    } catch { Start-Sleep -Seconds 2 }
+  }
+}
+Send-Heartbeat '/start' $null
+try {
+  & C:\jobs\backup.ps1
+  if ($LASTEXITCODE) { throw "exit $LASTEXITCODE" }
+  Send-Heartbeat '' $null
+} catch {
+  # hata iletisi gövdede gider (en çok 8 KB)
+  Send-Heartbeat '/fail' $_.Exception.Message
+}
+```
+
+Kubernetes CronJob (anahtar bir Secret'tan okunur):
+
+```yaml
+# kubectl create secret generic sitemonitor-heartbeat --from-file=key=./hb.key   (anahtar dosyadan)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: job
+              image: registry.example.com/backup:1.0   # imajda curl olmalı
+              env:
+                - name: SM_URL
+                  value: "https://<sitemonitor>/api/public/heartbeat/<id>"
+                - name: SM_HEARTBEAT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: sitemonitor-heartbeat
+                      key: key
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  hb() { curl -fsS -m 10 --connect-timeout 5 --retry 2 --retry-delay 2 -X POST -H "X-Heartbeat-Key: $SM_HEARTBEAT_KEY" -H "X-Heartbeat-Run-Id: $HOSTNAME" "$@" >/dev/null 2>&1 || true; }
+                  hb "$SM_URL/start"
+                  /app/backup.sh; rc=$?
+                  hb -H "X-Heartbeat-Exit-Code: $rc" "$SM_URL"
+                  exit $rc
+```
+
+İlk sinyali denemek için `curl -i -m 10 -X POST -H "X-Heartbeat-Key: ${SM_HEARTBEAT_KEY}" "<adres>"` komutunu işin sunucusunda çalıştırın: `200` ve bir sonraki beklenen an dönmeli, sinyal birkaç saniye içinde **Sinyaller** sekmesinde görünür. Vekil sunucu arkasındaysanız `curl -x` ya da `HTTPS_PROXY`, kurumsal sertifika için `--cacert` ekleyin; işin sunucusunun saati önemli değildir (zamanı Site Monitor kaydeder).
 
 **Durumlar.** Kart ve ayrıntı penceresi sunucunun durumunu gösterir: **Zamanında**, **Çalışıyor** (iş başladı, bitiş bekleniyor), **İlk sinyal bekleniyor**, **Gecikti**, **Başarısız**, **Süre aşımı**, **Anahtar yok** (iş sinyal gönderemez, alarm açılmaz; kart **Anahtar oluştur** önerir) ve **Duraklatıldı**. Bilinmeyen bir durum asla yeşil gösterilmez. Kartın altındaki şerit son 24 saatin sinyallerini saat saat gösterir: sinyal gelmeyen saat gridir (günde bir çalışan bir işte olağandır), sorunlu saat kırmızı, zamanında olan yeşildir. Yanında son 30 günün **zamanında oranı** durur: kaçırılan her beklenen an orana bir kez girer (uzun bir kesintide ilk 100 dönem), geç gelen sonuç aynı dönemi ikinci kez saymaz, duraklatılmış izlemeye gelen sinyal sayılmaz.
 
@@ -1451,7 +1570,7 @@ HTTP / Website, Port, Ping, DNS, Keyword, Sayfa Bütünlüğü, Sayfa Hızı ve 
 
 **Port İzleme vekil üzerinden.** Port formundaki **Kurumsal vekil** alanı varsayılan olarak **Doğrudan**dır; mevcut izlemelerin yolu değişmez. **Her zaman vekil üzerinden** ya da **Envanterle aynı** seçilirse TCP, TLS, HTTP ve Banner kontrolleri kurumsal vekilin `CONNECT` tüneliyle yapılır; sonuç hedefe *vekilin ağından* erişilebildiğini gösterir ve yanıt süresine vekil geçişi eklenir. Vekiller tünele yalnız izin verdikleri portlarda izin verir: form, **vekil üzerinden denetlenebilen portları** her zaman gösterir (varsayılan 443, 8443; Ayarlar → İzleme → *Vekilin CONNECT izni verdiği portlar*). Vekil seçiliyken listede olmayan bir port yazılırsa ya da tür **UDP** seçilirse form uyarır: UDP HTTP vekilinden geçemez ve her zaman doğrudan yapılır. Vekil bir tüneli reddederse kontrol "port kapalı" değil, **"vekil tüneli reddetti"** hatasıyla (izinli portlar mesajda) sonuçlanır.
 
-**Nabız İzleme.** Bu sekme aynı düzeni izler ama tür pasif olduğu için **Şimdi Kontrol Et** yoktur: durum yalnız işin gönderdiği sinyallerle değişir. Kartta son sinyal, sıradaki beklenen an (ve en geç saati) ve son çalışma süresi, altta son 24 saatin sinyal şeridi durur. Ayrıntı penceresinde **Sinyaller**, **Zaman çizelgesi**, **Bağlantı** (sinyal adresi, anahtar ve örnekler) ve **Grafik** sekmeleri vardır. Kaydettiğiniz anda gösterilen anahtarı kopyalamayı unutmayın; bir daha gösterilmez. Ayrıntı için bkz. [10.12 Nabız İzleme](#1012-nabiz-izleme).
+**Nabız İzleme.** Bu sekme aynı düzeni izler ama tür pasif olduğu için **Şimdi Kontrol Et** yoktur: durum yalnız işin gönderdiği sinyallerle değişir. Kartta son sinyal, sıradaki beklenen an (ve en geç saati) ve son çalışma süresi, altta son 24 saatin sinyal şeridi durur. Ayrıntı penceresinde **Sinyaller**, **Zaman çizelgesi**, **Bağlantı** (sinyal adresi, anahtar ve örnekler) ve **Grafik** sekmeleri vardır. Kaydettiğiniz anda gösterilen anahtarı kopyalayın; kaybederseniz izlemenin kendi takımı Bağlantı sekmesindeki **Anahtarı göster** ile yeniden görebilir. Sayfa başlığındaki **Nasıl kullanılır?** düğmesi sinyalin nasıl gönderileceğini örneklerle anlatır. Ayrıntı için bkz. [10.12 Nabız İzleme](#1012-nabiz-izleme).
 
 Bir monitöre tıkladığınızda sekmeli detay penceresi açılır:
 

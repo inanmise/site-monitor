@@ -2252,6 +2252,9 @@ public class SchedulerService {
         // Nöbet rutini aylık raporu: geçici hatada sınırlı yeniden deneme sayacı (2026-12-11 inceleme #3)
         patch("ALTER TABLE oncall_routine_monthly_reports ADD COLUMN attempts INTEGER");
         patch("ALTER TABLE oncall_routine_monthly_reports ADD COLUMN mail_subject VARCHAR(255)");
+        // Nabız anahtarı yeniden görülebilir (2026-12-25): güncel anahtarın SecretCipher kopyası. NULL = eski anahtar
+        // (bir kez yenilenince görülebilir olur); yalnız anahtar CAS'ları yazar.
+        patch("ALTER TABLE heartbeat_monitors ADD COLUMN key_enc TEXT");
 
         // ── Filtrelenen alanlara eksik indeksler (2026-10-08 denetimi) — ERTELENMİŞ kurulum ──
         // Büyük, sürekli büyüyen tablolarda (uptime_checks, audit_log, activity_log, alert_events, push / bildirim

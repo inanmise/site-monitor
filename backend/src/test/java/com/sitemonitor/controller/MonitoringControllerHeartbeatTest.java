@@ -229,6 +229,7 @@ class MonitoringControllerHeartbeatTest {
     @Test
     @DisplayName("oluşturma: anahtar YALNIZ bu yanıtta bir kez döner (no-store); saklanan özet anahtarın özetidir, yanıtta / denetimde özet yok")
     void create_returnsKeyOnceNoStore() throws Exception {
+        when(secretCipher.encrypt(anyString())).thenReturn("enc:v1:olusturma-kopyasi");
         MvcResult r = postJson("/api/monitoring/heartbeat", "{" + CREATE_BASE + "}", admin());
         assertThat(r.getResponse().getStatus()).isEqualTo(200);
         assertThat(r.getResponse().getHeader("Cache-Control")).isEqualTo("no-store");
@@ -244,6 +245,11 @@ class MonitoringControllerHeartbeatTest {
         assertThat(m.getPublicId()).startsWith(HeartbeatKeys.PUBLIC_ID_PREFIX);
         assertThat(m.getArmedMs()).isNotNull();
         assertThat(m.getKeyCreatedByName()).isEqualTo("Yönetici Kişi");
+        // Yeniden görüntüleme kopyası (2026-12-25): bu anahtarın şifrelisi saklanır, yanıtta / denetimde YOK
+        assertThat(m.getKeyEnc()).isEqualTo("enc:v1:olusturma-kopyasi");
+        verify(secretCipher).encrypt(key);
+        assertThat(body).doesNotContain("enc:v1:olusturma-kopyasi");
+        assertThat((Boolean) com.jayway.jsonpath.JsonPath.read(body, "$.data.key_viewable")).isTrue();
         // Özet hiçbir yanıtta yok; satır bayrakları: pasif tür → can_check false
         assertThat(body).doesNotContain(m.getKeyHash());
         assertThat((Boolean) com.jayway.jsonpath.JsonPath.read(body, "$.data.has_key")).isTrue();
@@ -255,7 +261,23 @@ class MonitoringControllerHeartbeatTest {
         ArgumentCaptor<String> changes = ArgumentCaptor.forClass(String.class);
         verify(auditService).recordAction(eq("MONITOR_CREATE"), any(HttpSession.class), eq("HEARTBEAT_MONITOR"), eq("77"),
                 eq("gece-yedegi"), changes.capture());
-        assertThat(String.valueOf(changes.getValue())).doesNotContain(key).doesNotContain(m.getKeyHash());
+        assertThat(String.valueOf(changes.getValue())).doesNotContain(key).doesNotContain(m.getKeyHash())
+                .doesNotContain("enc:v1:olusturma-kopyasi");
+    }
+
+    @Test
+    @DisplayName("oluşturma: şifreleyici hata verirse anahtar yine üretilir, yalnız görüntüleme kopyası yok (key_viewable=false)")
+    void create_encryptFails_keyStillWorks() throws Exception {
+        when(secretCipher.encrypt(anyString())).thenThrow(new IllegalStateException("anahtar yok"));
+        MvcResult r = postJson("/api/monitoring/heartbeat", "{" + CREATE_BASE + "}", admin());
+        assertThat(r.getResponse().getStatus()).isEqualTo(200);
+        String body = r.getResponse().getContentAsString();
+        ArgumentCaptor<HeartbeatMonitor> saved = ArgumentCaptor.forClass(HeartbeatMonitor.class);
+        verify(heartbeatMonitorRepo).save(saved.capture());
+        assertThat(saved.getValue().getKeyHash()).isNotNull();
+        assertThat(saved.getValue().getKeyEnc()).isNull();
+        assertThat((String) com.jayway.jsonpath.JsonPath.read(body, "$.data.key")).startsWith(HeartbeatKeys.KEY_PREFIX);
+        assertThat((Boolean) com.jayway.jsonpath.JsonPath.read(body, "$.data.key_viewable")).isFalse();
     }
 
     @Test
@@ -332,6 +354,8 @@ class MonitoringControllerHeartbeatTest {
                 .andExpect(jsonPath("$.data[0].can_edit").value(true))
                 .andExpect(jsonPath("$.data[0].can_delete").value(false))
                 .andExpect(jsonPath("$.data[0].can_rotate_key").value(true))
+                .andExpect(jsonPath("$.data[0].can_reveal_key").value(true))
+                .andExpect(jsonPath("$.data[0].key_viewable").value(false))   // bu sürümden önceki anahtar: kopya yok
                 .andExpect(jsonPath("$.data[0].has_key").value(true))
                 .andExpect(jsonPath("$.data[0].key_hint").value("hbk_…ab12"))
                 .andExpect(jsonPath("$.data[0].state").value("WAITING"))
@@ -375,6 +399,7 @@ class MonitoringControllerHeartbeatTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].can_edit").value(true))
                 .andExpect(jsonPath("$.data[0].can_rotate_key").value(false))
+                .andExpect(jsonPath("$.data[0].can_reveal_key").value(false))
                 .andExpect(jsonPath("$.data[0].routing_locked").value(true));
     }
 
@@ -483,7 +508,8 @@ class MonitoringControllerHeartbeatTest {
     void rotate_ownTeam_casAuditHistory() throws Exception {
         HeartbeatMonitor m = mon(7L, 5L);
         when(heartbeatMonitorRepo.findById(7L)).thenReturn(Optional.of(m));
-        when(heartbeatMonitorRepo.rotateKeyIfHash(eq(7L), eq("saklanan-ozet-7"), anyString(), anyString(), anyString(),
+        when(secretCipher.encrypt(anyString())).thenReturn("enc:v1:sifreli-kopya");
+        when(heartbeatMonitorRepo.rotateKeyIfHash(eq(7L), eq("saklanan-ozet-7"), anyString(), any(), anyString(), anyString(),
                 anyString(), eq("saklanan-ozet-7"), anyLong())).thenReturn(1);
         MvcResult r = postJson("/api/monitoring/heartbeat/7/key", "{\"overlap_minutes\":60,\"expected_hint\":\"hbk_…ab12\"}", admin());
         assertThat(r.getResponse().getStatus()).isEqualTo(200);
@@ -495,8 +521,11 @@ class MonitoringControllerHeartbeatTest {
         assertThat((String) com.jayway.jsonpath.JsonPath.read(body, "$.data.prev_key_expires_at")).isNotNull();
         assertThat(body).doesNotContain("saklanan-ozet-7");
         // Yeni özet CAS'a gerçekten bu anahtarın özeti olarak gitti
+        // Aynı CAS anahtarın şifreli görüntüleme kopyasını da yazar (2026-12-25); şifreleyiciye giden düz metin bu anahtar
         verify(heartbeatMonitorRepo).rotateKeyIfHash(eq(7L), eq("saklanan-ozet-7"), eq(HeartbeatKeys.hash(key)),
-                eq(HeartbeatKeys.hint(key)), anyString(), eq("Yönetici Kişi"), eq("saklanan-ozet-7"), anyLong());
+                eq("enc:v1:sifreli-kopya"), eq(HeartbeatKeys.hint(key)), anyString(), eq("Yönetici Kişi"), eq("saklanan-ozet-7"), anyLong());
+        verify(secretCipher).encrypt(key);
+        assertThat(body).doesNotContain("enc:v1:sifreli-kopya");
 
         ArgumentCaptor<String> changes = ArgumentCaptor.forClass(String.class);
         verify(auditService).recordAction(eq("HEARTBEAT_KEY_ROTATE"), any(HttpSession.class), eq("HEARTBEAT_MONITOR"),
@@ -518,7 +547,7 @@ class MonitoringControllerHeartbeatTest {
     @DisplayName("anahtar yenileme: araya başkası girdiyse (CAS 0 satır) 409 HEARTBEAT_KEY_CHANGED + güncel ipucu")
     void rotate_casLost_409() throws Exception {
         when(heartbeatMonitorRepo.findById(7L)).thenReturn(Optional.of(mon(7L, 5L)));
-        when(heartbeatMonitorRepo.rotateKeyIfHash(anyLong(), anyString(), anyString(), anyString(), anyString(), anyString(),
+        when(heartbeatMonitorRepo.rotateKeyIfHash(anyLong(), anyString(), anyString(), any(), anyString(), anyString(), anyString(),
                 any(), any())).thenReturn(0);
         MvcResult r = postJson("/api/monitoring/heartbeat/7/key", "{\"overlap_minutes\":0}", admin());
         assertThat(r.getResponse().getStatus()).isEqualTo(409);
@@ -534,7 +563,7 @@ class MonitoringControllerHeartbeatTest {
         when(heartbeatMonitorRepo.findById(7L)).thenReturn(Optional.of(mon(7L, 5L)));
         MvcResult r = postJson("/api/monitoring/heartbeat/7/key", "{\"overlap_minutes\":0,\"expected_hint\":\"hbk_…zzzz\"}", admin());
         assertThat(r.getResponse().getStatus()).isEqualTo(409);
-        verify(heartbeatMonitorRepo, never()).rotateKeyIfHash(anyLong(), anyString(), anyString(), anyString(), anyString(),
+        verify(heartbeatMonitorRepo, never()).rotateKeyIfHash(anyLong(), anyString(), anyString(), any(), anyString(), anyString(),
                 anyString(), any(), any());
     }
 
@@ -545,9 +574,9 @@ class MonitoringControllerHeartbeatTest {
         MvcResult r = postJson("/api/monitoring/heartbeat/7/key", "{\"overlap_minutes\":0}", grantEditOn2());
         assertThat(r.getResponse().getStatus()).isEqualTo(403);
         assertThat(r.getResponse().getContentAsString()).contains("HEARTBEAT_KEY_OWN_TEAM");
-        verify(heartbeatMonitorRepo, never()).rotateKeyIfHash(anyLong(), anyString(), anyString(), anyString(), anyString(),
+        verify(heartbeatMonitorRepo, never()).rotateKeyIfHash(anyLong(), anyString(), anyString(), any(), anyString(), anyString(),
                 anyString(), any(), any());
-        verify(heartbeatMonitorRepo, never()).setFirstKey(anyLong(), anyString(), anyString(), anyString(), anyString(), anyLong());
+        verify(heartbeatMonitorRepo, never()).setFirstKey(anyLong(), anyString(), any(), anyString(), anyString(), anyString(), anyLong());
     }
 
     @Test
@@ -557,18 +586,18 @@ class MonitoringControllerHeartbeatTest {
         m.setKeyHash(null);
         m.setKeyHint(null);
         when(heartbeatMonitorRepo.findById(7L)).thenReturn(Optional.of(m));
-        when(heartbeatMonitorRepo.setFirstKey(eq(7L), anyString(), anyString(), anyString(), anyString(), anyLong())).thenReturn(1);
+        when(heartbeatMonitorRepo.setFirstKey(eq(7L), anyString(), any(), anyString(), anyString(), anyString(), anyLong())).thenReturn(1);
         MvcResult r = postJson("/api/monitoring/heartbeat/7/key", "{\"overlap_minutes\":1440}", member5());
         assertThat(r.getResponse().getStatus()).isEqualTo(200);
         String body = r.getResponse().getContentAsString();
         assertThat((Object) com.jayway.jsonpath.JsonPath.read(body, "$.data.prev_key_expires_at")).isNull();
-        verify(heartbeatMonitorRepo, never()).rotateKeyIfHash(anyLong(), anyString(), anyString(), anyString(), anyString(),
+        verify(heartbeatMonitorRepo, never()).rotateKeyIfHash(anyLong(), anyString(), anyString(), any(), anyString(), anyString(),
                 anyString(), any(), any());
         verify(monitorHistory).record(eq(MonitorHistoryService.HEARTBEAT), eq(7L), anyString(), anyLong(),
                 eq(MonitorHistoryService.UPDATE), any(), any(), eq("Anahtar oluşturuldu"), any(HttpSession.class));
         // İnceleme 2026-12-03: ilk anahtar izlemeyi ŞİMDİ yeniden kurar (eski oluşturma çapası sahte LATE açmasın)
         long before = System.currentTimeMillis() - 60_000L, after = System.currentTimeMillis() + 60_000L;
-        verify(heartbeatMonitorRepo).setFirstKey(eq(7L), anyString(), anyString(), anyString(), anyString(),
+        verify(heartbeatMonitorRepo).setFirstKey(eq(7L), anyString(), any(), anyString(), anyString(), anyString(),
                 org.mockito.ArgumentMatchers.longThat(v -> v >= before && v <= after));
     }
 
@@ -582,7 +611,7 @@ class MonitoringControllerHeartbeatTest {
         when(appSettings.getInt(eq("site.monitor.heartbeat.max-key-overlap-hours"), anyInt())).thenReturn(1);
         MvcResult over = postJson("/api/monitoring/heartbeat/7/key", "{\"overlap_minutes\":1440}", admin());
         assertThat(over.getResponse().getStatus()).isEqualTo(400);
-        verify(heartbeatMonitorRepo, never()).rotateKeyIfHash(anyLong(), anyString(), anyString(), anyString(), anyString(),
+        verify(heartbeatMonitorRepo, never()).rotateKeyIfHash(anyLong(), anyString(), anyString(), any(), anyString(), anyString(),
                 anyString(), any(), any());
     }
 

@@ -153,24 +153,21 @@ describe('sinyal adresi ve örnekler', () => {
     expect(absolutePingUrl('https://sm.example.com/api/public/heartbeat/abc', 'https://x')).toEqual({ url: 'https://sm.example.com/api/public/heartbeat/abc', relative: false })
     expect(absolutePingUrl('', 'https://x')).toEqual({ url: '', relative: false })
   })
-  it('anahtar verilmedikçe örnekler yalnız ortam değişkeni yer tutucusu taşır', () => {
+  it('anahtar verilmedikçe hiçbir örnekte açık anahtar yok (ayrıntılı kapı: heartbeatExamples.test.js)', () => {
     const ex = buildExamples('https://sm.example.com/api/public/heartbeat/abc')
-    for (const [name, text] of Object.entries(ex)) {
-      expect(text, name).not.toMatch(/hbk_/)
-      expect(text, name).toContain(KEY_ENV)
-    }
+    for (const [name, text] of Object.entries(ex)) expect(text, name).not.toMatch(/hbk_/)
     expect(ex.bash).toContain('X-Heartbeat-Key: ${SM_HEARTBEAT_KEY}')
     expect(ex.powershell).toContain('$env:SM_HEARTBEAT_KEY')
     expect(ex.wrapper).toContain('"$URL/start"')
     expect(ex.wrapper).toContain('"$URL/fail"')
-    expect(ex.powershellFail).toContain("/fail'")
     expect(ex.cron).toMatch(/chmod 600/)
+    expect(ex.bash).toContain(KEY_ENV)
   })
-  it('açılış penceresi için anahtar gömülür (yalnız o an); adres yoksa yer tutucu', () => {
+  it('istenince anahtar gömülür; adres yoksa yer tutucu adres', () => {
     const ex = buildExamples(null, 'hbk_ONCE')
     expect(ex.bash).toContain('X-Heartbeat-Key: hbk_ONCE')
     expect(ex.powershell).toContain("'hbk_ONCE'")
-    expect(ex.bash).toContain('<ping_url>')
+    expect(ex.bash).toContain('https://<sitemonitor>/api/public/heartbeat/<id>')
   })
 })
 

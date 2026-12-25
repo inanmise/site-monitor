@@ -851,12 +851,22 @@ Ingress) `X-Forwarded-For`'u kendisi yazmalıdır: kenarı atlayıp pod'a / yön
 başlıkta taklit edebilir; kenar başlığı hiç yazmazsa bütün nabız trafiği tek adresten (kenarın) geliyor görünür — IP başına
 sınır (`ip-per-minute`) tüm işleri tek kovada sayar ve izinli kaynak listesi işe yaramaz.
 
-**Anahtar.** Yalnız oluştururken ve yenilerken **bir kez** gösterilir; sunucuda yalnız SHA-256 özeti tutulur, kimse sonradan
-göremez. Kaybolduysa izleme → Bağlantı → **Anahtarı yenile**: örtüşme "hemen" / "1 saat" / "24 saat" (`max-key-overlap-hours`
-24) seçilir; örtüşmede eski anahtar da kabul edilir, "Önceki anahtarı şimdi bitir" süreyi kapatır. Yenilemeyi yalnız izlemenin
+**Anahtar.** Oluştururken ve yenilerken penceresinde gösterilir. Sunucu alımda yalnız SHA-256 özetini karşılaştırır; anahtarın
+kendisi ayrıca `SITE_MONITOR_SECRET_KEY` ile şifreli saklanır (`heartbeat_monitors.key_enc`, döndürme konumu `heartbeat_key`)
+ki izlemenin KENDİ takımı (izlemeyi düzenleyebilen) sonradan izleme → Bağlantı → **Anahtarı göster** ile yeniden görebilsin
+(2026-12-25): değer 30 sn sonra, pencere odağı kaybolunca ya da sekme gizlenince gizlenir; kişi başına dakikada 10, saatte 30
+(küme geneli) — aşılınca 429; her gösterim `HEARTBEAT_KEY_REVEAL` güvenlik denetim kaydıdır (anahtar yazılmaz). Erişim paylaşımı
+ve 7/24 operatörlüğü göremez (403 `HEARTBEAT_KEY_OWN_TEAM`). Bu sürümden önce üretilmiş anahtar saklanmadığı için gösterilemez
+(409 `HEARTBEAT_KEY_NOT_STORED`): bir kez yenileyin. `SITE_MONITOR_SECRET_KEY` önceki anahtar tanımlanmadan değiştirilirse
+saklı anahtar okunamaz (409 `HEARTBEAT_KEY_UNREADABLE`) — işlerin anahtarı yine çalışır (alım özeti okur), yalnız gösterilemez;
+yenileyin ya da "Anahtar döndürme" adımıyla yeniden şifreleyin. Önceki anahtar (örtüşme) gösterilemez. Kaybolduysa ve
+göremiyorsanız izleme → Bağlantı → **Anahtarı yenile**: örtüşme "hemen" / "1 saat" / "24 saat" (`max-key-overlap-hours` 24)
+seçilir; örtüşmede eski anahtar da kabul edilir, "Önceki anahtarı şimdi bitir" süreyi kapatır. Yenilemeyi yalnız izlemenin
 KENDİ takımı yapabilir (erişim paylaşımı ve 7/24 değil). Denetim kaydı: `HEARTBEAT_KEY_ROTATE` / `HEARTBEAT_KEY_PREVIOUS_REVOKE`
 (ipucu ve örtüşme; anahtar / özet asla). CSV içe aktarılan izleme **duraklatılmış ve anahtarsız** oluşur; anahtarı üretip
-etkinleştirmek gerekir. Anahtar günlüklere yazılmaz (`X-Heartbeat-Key` maskelenir, gövdeler hiç loglanmaz).
+etkinleştirmek gerekir. Anahtar günlüklere yazılmaz (`X-Heartbeat-Key` maskelenir, gövdeler hiç loglanmaz; gösterme ucunun
+yanıtı da). Sayfa başlığındaki **Nasıl kullanılır?** penceresi istek / yanıt başvurusunu ve 23 gönderim örneğini (kabuk,
+Windows, diller, zamanlayıcı ve CI) içerir.
 
 **Zamanlama.** "Aralık" (son sonuçtan itibaren her N dakika / saat) ya da cron (Europe/Istanbul), + izinli pencereler,
 engelli aralıklar, tatiller, ek atlanacak günler. Son an = beklenen an + tolerans (`grace`, varsayılan 5 dk). Cron'da sinyal

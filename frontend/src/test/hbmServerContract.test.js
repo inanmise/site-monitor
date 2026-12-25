@@ -19,6 +19,7 @@ const ingest = readJavaMain('service/heartbeat/HeartbeatIngestService.java')
 const model = readJavaMain('model/HeartbeatMonitor.java')
 const ctl = readJavaMain('controller/MonitoringController.java')
 const ping = readJavaMain('controller/HeartbeatPingController.java')
+const reveal = readJavaMain('controller/HeartbeatKeyRevealController.java')
 
 const listOf = (src, name) => {
   const m = new RegExp(`${name}\\s*=\\s*List\\.of\\(([^)]*)\\)`).exec(src)
@@ -50,7 +51,7 @@ describe('nabız — sunucu sözleşmesi (Java kaynağı okunur)', () => {
   })
 
   it('her uç hata kodu sunucuda tanımlı (alım ucu + anahtar uçları) — hayalet kod yok', () => {
-    const javaCodes = new Set([...`${ingest}\n${ctl}`.matchAll(/"(HEARTBEAT_[A-Z_]+)"/g)].map((m) => m[1]))
+    const javaCodes = new Set([...`${ingest}\n${ctl}\n${reveal}`.matchAll(/"(HEARTBEAT_[A-Z_]+)"/g)].map((m) => m[1]))
     for (const c of ERROR_CODES) expect(javaCodes.has(c), `${c} sunucuda yok`).toBe(true)
     // alım ucunun tüm HEARTBEAT_* kodları istemcide açıklanır (ham kod ekrana düşmez)
     const ingestCodes = [...ingest.matchAll(/CODE_[A-Z_]+\s*=\s*"(HEARTBEAT_[A-Z_]+)"/g)].map((m) => m[1])

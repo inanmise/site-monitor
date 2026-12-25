@@ -94,6 +94,8 @@ public class SecretRotationService {
                     "Veritabanı bağlantısı — parola", "Database connection — password"),
             new Location("notification_group_webhook", "notification_groups", "webhook_url_enc", Kind.VALUE, "name", null, false,
                     "Bildirim grubu — Teams / Slack kanal adresi", "Notification group — Teams / Slack channel address"),
+            new Location("heartbeat_key", "heartbeat_monitors", "key_enc", Kind.VALUE, "name", null, false,
+                    "Nabız izleme — sinyal anahtarı", "Heartbeat monitor — signal key"),
             new Location("scripted_env", "scripted_monitors", "env_json", Kind.JSON_SECRETS, "name", null, false,
                     "Senaryolu izleme — gizli ortam değişkenleri", "Scripted monitor — secret environment variables"),
             new Location("scripted_versions", "scripted_script_versions", "env_json", Kind.JSON_SECRETS, "version", null, false,

@@ -166,6 +166,7 @@ public final class AuditEventCatalog {
             "GUIDE_LINK_DELETE",
             "GUIDE_LINK_UPDATE",
             "HEARTBEAT_KEY_PREVIOUS_REVOKE", // nabız izleme: yenilemeden sonra hâlâ geçerli ESKİ anahtar hemen kapatıldı (2026-11-26)
+            "HEARTBEAT_KEY_REVEAL",       // nabız izleme: sinyal anahtarı yeniden gösterildi (2026-12-25) — yalnız ipucu, anahtar ASLA
             "HEARTBEAT_KEY_ROTATE",       // nabız izleme: sinyal anahtarı üretildi / yenilendi — ipucu + örtüşme süresi; anahtar / özet ASLA
             "HOLIDAY_CALENDAR_SAVE",      // kurum tatil / özel gün takvimi kaydedildi (veritabanı sorgu izlemesi, 2026-10-31)
             "HTTP_DIAGNOSTICS_RUN",       // HTTP izlemesinde uçtan uca tanılama çalıştırıldı (2026-10-02)
@@ -503,6 +504,7 @@ public final class AuditEventCatalog {
         // Gizli env değerinin gösterilmesi (2026-10-19) bir izleme düzenlemesi değil, sır erişimidir — SCRIPTED_DRAFT
         // kuralından ÖNCE (denetçi onu "Güvenlik" grubunda arar)
         if (t.equals("SCRIPTED_SECRET_REVEAL")) return SECURITY;
+        if (t.equals("HEARTBEAT_KEY_REVEAL")) return SECURITY;   // bir sırrın açılması — güvenlik izi (2026-12-25)
 
         if (t.startsWith("LOGIN") || t.equals("LOGOUT") || t.equals("ACCOUNT_LOCKED")
                 || t.startsWith("SESSION_") || t.startsWith("REMEMBER_TOKEN")

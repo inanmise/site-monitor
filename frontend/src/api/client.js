@@ -3763,6 +3763,11 @@ export const api = {
     }),
     // Yenileme sonrası örtüşmeyi (eski anahtarın geçerlilik süresini) hemen bitirir
     revokePreviousHeartbeatKey: (id) => request(`/monitoring/heartbeat/${id}/key/previous`, { method: 'DELETE', withStatus: true }),
+    // Anahtarı YENİDEN göster (2026-12-25): yenileme yetkisi (kendi takım). POST + no-store; { key, key_hint, created_at }
+    // yalnız çağıranın bileşen durumunda yaşar. 404 HEARTBEAT_NO_KEY, 409 HEARTBEAT_KEY_NOT_STORED | _UNREADABLE, 429.
+    revealHeartbeatKey:      (id, { signal } = {}) => request(`/monitoring/heartbeat/${id}/key/reveal`, {
+      method: 'POST', withStatus: true, timeoutMs: 20_000, ...(signal ? { signal } : {}),
+    }),
     // Zamanlama önizlemesi (dbquery gövdesi + grace_seconds) → next[] + deadlines[]; 20 sn'de yanıt yoksa "bilinmiyor"
     heartbeatSchedulePreview: (schedule, { signal } = {}) => request('/monitoring/heartbeat/schedule-preview', {
       method: 'POST', body: JSON.stringify(schedule), withStatus: true, timeoutMs: 20_000, ...(signal ? { signal } : {}),

@@ -147,15 +147,19 @@ public interface HeartbeatMonitorRepository extends JpaRepository<HeartbeatMonit
 
     // ── Anahtar (koşullu — eşzamanlı döndürme 409) ───────────────────────────
 
-    /** Var olan anahtarı döndür (CAS: anahtar okunduğundan beri değişmediyse). */
+    /**
+     * Var olan anahtarı döndür (CAS: anahtar okunduğundan beri değişmediyse). {@code enc} = yeni anahtarın SecretCipher kopyası
+     * (null = görüntülenemez); özetle AYNI deyimde yazılır — eski anahtarın kopyası asla yeni özetin yanında kalmaz.
+     */
     @Transactional
     @Modifying
-    @Query(value = "UPDATE heartbeat_monitors SET key_hash = :hash, key_hint = :hint, key_created_at = :at, "
+    @Query(value = "UPDATE heartbeat_monitors SET key_hash = :hash, key_enc = :enc, key_hint = :hint, key_created_at = :at, "
          + "key_created_by_name = :by, prev_key_hash = :prevHash, prev_key_expires_ms = :prevExpires "
          + "WHERE id = :id AND key_hash = :old", nativeQuery = true)
     int rotateKeyIfHash(@Param("id") Long id, @Param("old") String oldHash, @Param("hash") String hash,
-                        @Param("hint") String hint, @Param("at") String createdAt, @Param("by") String createdBy,
-                        @Param("prevHash") String prevHash, @Param("prevExpires") Long prevExpiresMs);
+                        @Param("enc") String keyEnc, @Param("hint") String hint, @Param("at") String createdAt,
+                        @Param("by") String createdBy, @Param("prevHash") String prevHash,
+                        @Param("prevExpires") Long prevExpiresMs);
 
     /**
      * İlk anahtar (CAS: hâlâ anahtarsız). PostgreSQL türsüz {@code :old IS NULL}'u tiplendiremediği için ayrı deyim. Aynı
@@ -165,10 +169,10 @@ public interface HeartbeatMonitorRepository extends JpaRepository<HeartbeatMonit
      */
     @Transactional
     @Modifying
-    @Query(value = "UPDATE heartbeat_monitors SET key_hash = :hash, key_hint = :hint, key_created_at = :at, "
+    @Query(value = "UPDATE heartbeat_monitors SET key_hash = :hash, key_enc = :enc, key_hint = :hint, key_created_at = :at, "
          + "key_created_by_name = :by, prev_key_hash = NULL, prev_key_expires_ms = NULL, armed_ms = :armed, due_ms = NULL "
          + "WHERE id = :id AND key_hash IS NULL", nativeQuery = true)
-    int setFirstKey(@Param("id") Long id, @Param("hash") String hash, @Param("hint") String hint,
+    int setFirstKey(@Param("id") Long id, @Param("hash") String hash, @Param("enc") String keyEnc, @Param("hint") String hint,
                     @Param("at") String createdAt, @Param("by") String createdBy, @Param("armed") long armedMs);
 
     /**

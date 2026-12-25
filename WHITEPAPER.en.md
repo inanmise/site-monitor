@@ -858,9 +858,128 @@ Unlike the other types it is **passive**: Site Monitor connects to nothing. Each
 
 **Grace period and maximum runtime.** The **grace period** (30 seconds – 24 hours, 5 minutes by default) is how long after the expected moment the signal may still arrive; when it runs out, a **"Heartbeat Late"** alert opens. The optional **maximum runtime** is for jobs that send `/start` when they begin: if no end signal arrives within that time, a **"Job Overran Its Runtime"** alert opens. A run that started before the deadline and ends within that time does not make its result late. If the job reports a failure with `/fail`, a **"Scheduled Job Failed"** alert opens. These are job alerts; they do not count as availability outages.
 
-**The key is shown only once.** When you save the monitor, Site Monitor generates a key for the job and shows it **only once**; once the window is closed it can't be seen again (only its last four characters stay on screen). Keep the key on the job's server (for example in a file with permissions 600 or in the `SM_HEARTBEAT_KEY` environment variable). The key goes in the `X-Heartbeat-Key` header; a key put in the address is refused. If you lose the key or think it leaked, use **Rotate key**: a new one is generated and the old one stops working at once or after the period you choose (1 hour / 1 day). Only the monitor's own team can create or rotate the key; someone editing through an access share can't. For a monitor saved without a key, the schedule starts when its first key is created.
+**Key.** When you save the monitor, Site Monitor generates a key for the job and shows it in a window. Keep the key on the job's server (for example in a file with permissions 600 or in the `SM_HEARTBEAT_KEY` environment variable). If you lose it, someone in the monitor's own team who can edit the monitor can view it again with **Show key** on the **Connection** tab: the value hides itself after 30 seconds, when you leave the window or when the tab is hidden, every view is written to the audit log, and viewing it too often in a short while (10 a minute, 30 an hour) is blocked for a while. You can also have the shown key written into the examples; the scheduler and CI examples still read it from a secret. Someone editing through an access share and the 24/7 team can't see the key. A key generated before this feature was not stored and can't be shown; rotate it once and the new one can be viewed. The key goes in the `X-Heartbeat-Key` header; a key put in the address is refused. If you think the key leaked, use **Rotate key**: a new one is generated and the old one stops working at once or after the period you choose (1 hour / 1 day). Only the monitor's own team can create or rotate the key. For a monitor saved without a key, the schedule starts when its first key is created.
 
-**Sending signals.** For success send `POST <address>`, for a failure `POST <address>/fail` (a short error text of up to 8 KB may go in the body), for the start `POST <address>/start`. The optional headers are `X-Heartbeat-Exit-Code` (exit code) and `X-Heartbeat-Run-Id` (pairs the start and the end of one run; a different value for every run is recommended, for example the date — the same value sent again within half a period is a retry and is recorded once, while in the next run it is a new run). The **Connection** tab has ready-made bash, wrapper-script, PowerShell and cron examples. When **Allowed sources** (up to 20 IP addresses or CIDR ranges) is set, only signals from these addresses are accepted.
+**Sending signals.** The **How to use** button in the page header and the monitor's **Connection** tab hold everything in this section, with ready-made examples that use the monitor's real address and copy buttons. In short:
+
+| When | Request |
+|---|---|
+| When the job starts (optional) | `POST <address>/start` |
+| When the job ends successfully | `POST <address>` (or `<address>/success`) |
+| When the job fails | `POST <address>/fail` |
+
+- **Method:** `POST` only; any other method returns `405`.
+- **Address:** `https://<sitemonitor>/api/public/heartbeat/<id>` — the id starts with `hb_` and is not secret; copy the address from the Connection tab.
+- **`X-Heartbeat-Key`** (required): the key. Never put it in the address — a request whose address carries a key is refused with `400 HEARTBEAT_KEY_IN_URL` and nothing is recorded; rotate that key.
+- **`X-Heartbeat-Run-Id`** (optional, up to 64 characters): pairs the start and the end of one run. A different value for every run is recommended, for example the date — the same value sent again within half a period is a retry and is recorded once, while in the next run it is a new run.
+- **`X-Heartbeat-Exit-Code`** (optional): the job's exit code; a non-zero code sent to the success address makes the signal a **failure**.
+- **Body** (optional, up to 8 KB): plain text (becomes the message) or JSON `{"message": "…", "run_id": "…", "exit_code": 0}`. If the header and the body disagree, the request is refused. Key-, password- and token-like values in the message are stored masked.
+
+When **Allowed sources** (up to 20 IP addresses or CIDR ranges) is set, only signals from these addresses are accepted.
+
+Responses (every response other than `200` carries a `code` and a description in its body):
+
+| Response | Code | What to do |
+|---|---|---|
+| 200 | — | Recorded. The body has `signal`, `duplicate` (a retry, not counted twice), `paused`, `received_at`, `next_expected_at`, `deadline_at`. |
+| 400 | `HEARTBEAT_KEY_IN_URL` | Remove the key from the address, send it in the header and rotate the key (the address may be in logs). |
+| 400 | `VALIDATION_FAILED` | The run id, exit code or body format is wrong; see the field name in the response. |
+| 401 | `HEARTBEAT_KEY_MISSING` | There is no `X-Heartbeat-Key` header; send the key in the header. |
+| 401 | `HEARTBEAT_UNAUTHORIZED` | The key is wrong or expired, the address is wrong or the monitor has no key (all give the same answer); check the key and the address. |
+| 403 | `HEARTBEAT_SOURCE_DENIED` | The job's IP address is not in the monitor's allowed sources; add it. |
+| 404 | `HEARTBEAT_UNKNOWN_SIGNAL` | The suffix at the end of the address is unknown; only `/start`, `/fail` and `/success` are valid. |
+| 405 | `METHOD_NOT_ALLOWED` | Use `POST`. |
+| 413 | `PAYLOAD_TOO_LARGE` | The body is larger than 8 KB; shorten the message. |
+| 429 | `RATE_LIMITED` | Sent too often (a per-address or per-monitor minute limit) or too many wrong keys tried; wait as long as `Retry-After` says and don't put the signal into a tight retry loop. |
+| 503 | `HEARTBEAT_DISABLED` | Signal intake has been switched off by an administrator. |
+| 503 | `LOCK_CONFLICT`, `DB_UNAVAILABLE` | A temporary problem; retry after a few seconds (`curl --retry` is enough). |
+
+**Sending methods.** The Connection tab and the guide have 23 ready-made examples; all of them send the key in the `X-Heartbeat-Key` header, wait at most 10 seconds per try, retry at most twice and never stop or fail the job when a signal can't be sent. The scheduler and CI examples read the key from an environment variable or a secret — don't write the key into a crontab or a pipeline file.
+
+| Environment | Ready-made examples |
+|---|---|
+| Shell | curl (bash), wget (BusyBox), wrapper script (start + result, `trap`) |
+| Windows | PowerShell 5.1, PowerShell 7, CMD (curl.exe), Task Scheduler |
+| Languages | Python (urllib / requests), Node.js 18+, Java 11+, C# / .NET, Go, PHP (cURL), Ruby |
+| Schedulers & CI | cron, systemd timer, Kubernetes CronJob, Jenkins, GitLab CI, GitHub Actions, Ansible, Docker / compose |
+
+Recommended shell script (with start, run id and exit code):
+
+```bash
+URL="https://<sitemonitor>/api/public/heartbeat/<id>"
+RUN="$(date +%Y%m%d%H%M%S)"
+hb() { curl -fsS -m 10 --connect-timeout 5 --retry 2 --retry-delay 2 -X POST -H "X-Heartbeat-Key: ${SM_HEARTBEAT_KEY}" -H "X-Heartbeat-Run-Id: $RUN" "$@" >/dev/null 2>&1 || true; }
+hb "$URL/start"
+/opt/jobs/backup.sh; rc=$?   # the real job
+hb -H "X-Heartbeat-Exit-Code: $rc" "$URL"   # 0 = success, other = failure
+exit $rc
+```
+
+Windows PowerShell 5.1:
+
+```powershell
+# Windows PowerShell 5.1 — start, then success or fail
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$url = 'https://<sitemonitor>/api/public/heartbeat/<id>'
+$h = @{ 'X-Heartbeat-Key' = $env:SM_HEARTBEAT_KEY; 'X-Heartbeat-Run-Id' = (Get-Date -Format 'yyyyMMddHHmmss') }
+function Send-Heartbeat($suffix, $message) {
+  for ($i = 0; $i -lt 3; $i++) {
+    try {
+      Invoke-RestMethod -Method Post -Uri ($url + $suffix) -Headers $h -Body $message -ContentType 'text/plain; charset=utf-8' -TimeoutSec 10 | Out-Null
+      return
+    } catch { Start-Sleep -Seconds 2 }
+  }
+}
+Send-Heartbeat '/start' $null
+try {
+  & C:\jobs\backup.ps1
+  if ($LASTEXITCODE) { throw "exit $LASTEXITCODE" }
+  Send-Heartbeat '' $null
+} catch {
+  # the failure message goes in the body (8 KB at most)
+  Send-Heartbeat '/fail' $_.Exception.Message
+}
+```
+
+Kubernetes CronJob (the key is read from a Secret):
+
+```yaml
+# kubectl create secret generic sitemonitor-heartbeat --from-file=key=./hb.key   (key from a file)
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup
+spec:
+  schedule: "0 2 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: job
+              image: registry.example.com/backup:1.0   # the image needs curl
+              env:
+                - name: SM_URL
+                  value: "https://<sitemonitor>/api/public/heartbeat/<id>"
+                - name: SM_HEARTBEAT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: sitemonitor-heartbeat
+                      key: key
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  hb() { curl -fsS -m 10 --connect-timeout 5 --retry 2 --retry-delay 2 -X POST -H "X-Heartbeat-Key: $SM_HEARTBEAT_KEY" -H "X-Heartbeat-Run-Id: $HOSTNAME" "$@" >/dev/null 2>&1 || true; }
+                  hb "$SM_URL/start"
+                  /app/backup.sh; rc=$?
+                  hb -H "X-Heartbeat-Exit-Code: $rc" "$SM_URL"
+                  exit $rc
+```
+
+To test the first signal, run `curl -i -m 10 -X POST -H "X-Heartbeat-Key: ${SM_HEARTBEAT_KEY}" "<address>"` on the job's server: it should return `200` and the next expected moment, and the signal shows on the **Signals** tab within seconds. Behind a proxy add `curl -x` or `HTTPS_PROXY`, and `--cacert` for a corporate certificate; the job server's clock does not matter (Site Monitor records the time).
 
 **States.** The card and the detail window show the server's state: **On time**, **Running** (the job started, its end is awaited), **Waiting for the first signal**, **Late**, **Failed**, **Overrun**, **No key** (the job can't send signals and no alert opens; the card offers **Create key**) and **Paused**. An unknown state is never shown in green. The strip at the bottom of the card shows the last 24 hours of signals hour by hour: an hour without a signal is grey (normal for a job that runs once a day), an hour with a problem is red, an on-time hour is green. Next to it is the **on-time rate** of the last 30 days: every missed expected moment counts once (the first 100 periods of a long outage), a late result never counts its period a second time, and signals sent to a paused monitor are not counted.
 
@@ -1312,7 +1431,7 @@ In HTTP / Website, Port, Ping, DNS, Keyword, Page Integrity, Page Speed and Synt
 
 **Port monitoring through the proxy.** The **Corporate proxy** field on the Port form is **Direct** by default, so existing monitors keep their route. Choose **Always via proxy** or **Same as inventory** and TCP, TLS, HTTP and Banner checks run through the corporate proxy `CONNECT` tunnel; the result then shows the target is reachable *from the proxy network*, and the response time includes the proxy hop. Proxies only open tunnels to the ports they allow, so the form always lists the **ports that can be checked through the proxy** (443 and 8443 by default; see Settings → Monitoring → *Ports the proxy allows CONNECT to*). With the proxy selected, the form warns you if the port is not on that list or if the type is **UDP**: UDP cannot go through an HTTP proxy and always runs directly. If the proxy refuses a tunnel, the check fails with **"proxy refused the tunnel"** (with the allowed ports in the message) rather than reporting the port as closed.
 
-**Heartbeat Monitoring.** This tab follows the same layout, but because the type is passive there is no **Check Now**: the state changes only with the signals the job sends. A card shows the last signal, the next expected moment (with its latest time) and the last run time, with the signal strip of the last 24 hours underneath. The detail window has **Signals**, **Timeline**, **Connection** (signal address, key and examples) and **Chart** tabs. Remember to copy the key shown when you save; it is never shown again. For details, see [10.12 Heartbeat Monitoring](#1012-heartbeat-monitoring).
+**Heartbeat Monitoring.** This tab follows the same layout, but because the type is passive there is no **Check Now**: the state changes only with the signals the job sends. A card shows the last signal, the next expected moment (with its latest time) and the last run time, with the signal strip of the last 24 hours underneath. The detail window has **Signals**, **Timeline**, **Connection** (signal address, key and examples) and **Chart** tabs. Copy the key shown when you save; if you lose it, the monitor's own team can view it again with **Show key** on the Connection tab. The **How to use** button in the page header explains with examples how to send the signal. For details, see [10.12 Heartbeat Monitoring](#1012-heartbeat-monitoring).
 
 Clicking a monitor opens a tabbed detail window:
 

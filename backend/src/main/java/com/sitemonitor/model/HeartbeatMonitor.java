@@ -19,8 +19,11 @@ import java.time.format.DateTimeFormatter;
  * <p><b>Ad</b> TÜM takımlarda tekildir (büyük-küçük harf duyarsız; PostgreSQL {@code ux_hbm_name_lower}) — alarm anahtarı
  * ({@code AlertEvent.domain}) addır (dbquery emsali).
  *
- * <p><b>Anahtar</b> yalnız SHA-256 özetiyle saklanır ({@code key_hash}; asla {@code *_enc} — tersine çevrilemez, şifre çözme
- * konumu değildir, {@code SecretRotationService} kapsamı dışı). Anahtar kolonları ve canlı durum kolonları varlık kaydıyla
+ * <p><b>Anahtar</b> alımda yalnız SHA-256 özetiyle karşılaştırılır ({@code key_hash}; genel yolda şifre çözme YOK). Anahtarı
+ * yenileme yetkisi olan kişi sonradan yeniden görebilsin diye (2026-12-25, kullanıcı isteği) GÜNCEL anahtar ayrıca
+ * SecretCipher ile şifreli saklanır ({@code key_enc}, {@code SecretRotationService} konumu {@code heartbeat_key}); yalnız
+ * {@code POST …/key/reveal} çözer, hiçbir liste / ayrıntı / CSV / geçmiş / denetim kaydı taşımaz. Önceki anahtar yalnız özetle
+ * kalır. Anahtar kolonları ve canlı durum kolonları varlık kaydıyla
  * YAZILMAZ ({@code updatable = false}): yalnız hedefli koşullu UPDATE'ler yazar ({@code HeartbeatMonitorRepository}) — bayat
  * okunan bir varlığın kaydı sinyal durumunu ya da döndürülmüş anahtarı geri yazamaz.
  *
@@ -32,7 +35,7 @@ import java.time.format.DateTimeFormatter;
        uniqueConstraints = @UniqueConstraint(name = "ux_hbm_public_id", columnNames = "public_id"))
 @Data
 @NoArgsConstructor
-@ToString(exclude = {"keyHash", "prevKeyHash"})
+@ToString(exclude = {"keyHash", "keyEnc", "prevKeyHash"})
 public class HeartbeatMonitor implements MonitorAlertPrefs, MonitorSchedule, NocTarget, PlannedSchedule {
 
     public static final String MODE_INTERVAL = "INTERVAL", MODE_CRON = "CRON";
@@ -129,6 +132,15 @@ public class HeartbeatMonitor implements MonitorAlertPrefs, MonitorSchedule, Noc
 
     @Column(name = "key_created_by_name", updatable = false)
     private String keyCreatedByName;
+
+    /**
+     * GÜNCEL anahtarın SecretCipher ({@code enc:v1:}) şifreli kopyası — yalnız {@code POST …/key/reveal} çözer. Ekleme (oluşturma)
+     * ve {@code key_hash}'i yazan AYNI hedefli CAS UPDATE'leri yazar; null = bu özellikten önce üretilmiş anahtar (yeniden
+     * görmek için bir kez yenilenmeli). Asla serileştirilmez.
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "key_enc", columnDefinition = "TEXT", updatable = false)
+    private String keyEnc;
 
     /** Döndürme örtüşmesi: önceki anahtarın özeti ve geçerlilik sonu (epoch ms). */
     @Column(name = "prev_key_hash", length = 64, insertable = false, updatable = false)
