@@ -7,7 +7,7 @@
 // 2026-10-15 (Faz C): otomatik trend grafikleri sığar, çubuk etiketleri üst üste binmez, ilk ay / Ocak altında yıl;
 // büyük görsel tarayıcıda yuva ölçüsüne küçültülüp yüklenir (gerçek canvas), PDF yüklenmez.
 // 2026-10-16: bölümler katlanır (kapalı başlar, açılan hatırlanır; 2026-12-25: rapor düzenleyicide tek açık bölüm, yalnız
-// "Tümünü kapat" — şablon düzenleyicide "Tümünü aç" kalır); rapor 30 sn'de bir ve sekme gizlenince
+// "Tümünü kapat"; şablon düzenleyicide de aynı kural); rapor 30 sn'de bir ve sekme gizlenince
 // otomatik kaydedilir (`auto: true`, sessiz; hatalı alan saklı değerinde gider). Akordeonla ilgisi olmayan testler
 // bölümleri açık tohumlar (`seedOpenSections`).
 // 2026-10-17 (8. sürüm): kanal listesi — dönem kartları süzgeç, arama / sıralama, geniş kapta tablo, telefonda kart, sayfalama
@@ -1274,9 +1274,10 @@ for (const vp of VIEWPORTS) {
       if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-tpl-toolbar"]'), 'küçük hedef (araç çubuğu)').toEqual([])
 
       // Bölüm kartı yeniden tasarımı (2026-10-17): TÜM bölümler açıkken tek çerçeve + başlık ayracı; öge kartları yumuşak —
-      // yatay taşma, kırpılan metin, küçük dokunma hedefi yok (tohum bölümleri açık getirir; kapalı kaldıysa "Tümünü aç")
+      // yatay taşma, kırpılan metin, küçük dokunma hedefi yok (tohum `{all:true}` bölümlerin hepsini açık getirir — tek açık
+      // kuralı eski kaydı olduğu gibi gösterir; araç çubuğunda yalnız "Tümünü kapat" var)
       const tplAll = page.locator('[data-slot="te-tpl-toolbar"] [data-slot="te-sections-all"]')
-      if (/Tümünü aç|Expand all/.test(await tplAll.innerText())) await tplAll.click()
+      await expect(tplAll).toHaveText(/Tümünü kapat|Collapse all/)
       await expect(page.locator('[data-slot="te-tpl-section"][data-open="false"]')).toHaveCount(0)
       await page.waitForTimeout(300)
       expect(await page.evaluate(overflowX), 'yatay taşma (şablon, hepsi açık)').toBeLessThanOrEqual(1)
@@ -4009,7 +4010,8 @@ for (const vp of VIEWPORTS) {
       await expect(status).toHaveText(/^(Tüm değişiklikler kaydedildi|All changes saved)$/)
       expect(autoSaves).toHaveLength(3)
 
-      // (5) Şablon düzenleyicisi: bölümler kapalı başlar, araç çubuğundaki "Tümünü aç" hepsini açar
+      // (5) Şablon düzenleyicisi (2026-12-25): bölümler kapalı başlar, "Tümünü aç" yok; bir bölüm açılınca öteki kapanır,
+      // "Tümünü kapat" yalnız bir bölüm açıkken görünür
       await page.goto('/?tab=channelreports&te_view=channel&te_ch=10&te_tab=template')
       const tplEditor = page.locator('[data-slot="te-template-editor"]')
       const tplCards = tplEditor.locator('[data-slot="te-tpl-section"]')
@@ -4017,21 +4019,43 @@ for (const vp of VIEWPORTS) {
       await expect(tplEditor.locator('[data-slot="te-tpl-section"][data-open="true"]')).toHaveCount(0)
       const sumLine = tplEditor.locator('[data-slot="te-tpl-section"][data-kind="summary"] textarea').first()
       await expect(sumLine).toBeHidden()
+      const tplAll = tplEditor.locator('[data-slot="te-tpl-toolbar"] [data-slot="te-sections-all"]')
+      await expect(tplAll).toHaveCount(0)
       await page.waitForTimeout(200)
       expect(await page.evaluate(headerProblems, { root: '[data-slot="te-template-editor"]', touch: vp.touch }),
         'şablon bölüm başlıkları (kapalı)').toEqual([])
       expect(await page.evaluate(overflowX), 'yatay taşma (şablon, kapalı)').toBeLessThanOrEqual(1)
-      const tplAll = tplEditor.locator('[data-slot="te-tpl-toolbar"] [data-slot="te-sections-all"]')
-      await expect(tplAll).toHaveText(/Tümünü aç|Expand all/)
-      await tplAll.click()
-      await expect(tplEditor.locator('[data-slot="te-tpl-section"][data-open="true"]')).toHaveCount(sectionCount)
-      await expect(tplAll).toHaveText(/Tümünü kapat|Collapse all/)
+      const tplIds = await tplCards.evaluateAll((els) => els.map((el) => el.getAttribute('data-section')))
+      expect(tplIds).toHaveLength(sectionCount)
+      const sumId = await tplEditor.locator('[data-slot="te-tpl-section"][data-kind="summary"]').first().getAttribute('data-section')
+      const tplToggle = (id) => tplEditor.locator(`[data-slot="te-tpl-section"][data-section="${id}"] [data-slot="te-section-toggle"]`)
+      await tplToggle(sumId).click()
+      await expect(tplEditor.locator(`[data-slot="te-tpl-section"][data-section="${sumId}"]`)).toHaveAttribute('data-open', 'true')
+      await expect(tplEditor.locator('[data-slot="te-tpl-section"][data-open="true"]')).toHaveCount(1)
       await expect(sumLine).toBeVisible()
-      expect(JSON.parse(await page.evaluate(() => localStorage.getItem('sm.te.open.t.10')))).toEqual({ all: true })
-      await page.waitForTimeout(300)
-      expect(await page.evaluate(overflowX), 'yatay taşma (şablon, hepsi açık)').toBeLessThanOrEqual(1)
-      expect(await page.evaluate(clipped, '[data-slot="te-template-editor"]'), 'kırpılan metin (şablon, hepsi açık)').toEqual([])
-      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-template-editor"]'), 'küçük hedef (şablon, hepsi açık)').toEqual([])
+      await expect(tplAll).toHaveText(/Tümünü kapat|Collapse all/)
+      expect(JSON.parse(await page.evaluate(() => localStorage.getItem('sm.te.open.t.10')))).toEqual({ ids: [sumId] })
+      // Her bölüm sırayla açılır: yalnız o açık kalır; her açık bölümde taşma / kırpma / küçük hedef yok
+      for (const id of tplIds) {
+        const card = tplEditor.locator(`[data-slot="te-tpl-section"][data-section="${id}"]`)
+        // Zaten açık olana tıklamak onu kapatır (özet bölümü az önce açıldı) — yalnız kapalıyı aç
+        if ((await card.getAttribute('data-open')) !== 'true') await tplToggle(id).click()
+        await expect(card).toHaveAttribute('data-open', 'true')
+        await expect(tplEditor.locator('[data-slot="te-tpl-section"][data-open="true"]')).toHaveCount(1)
+        if (id !== sumId) await expect(sumLine).toBeHidden()
+        await page.waitForTimeout(150)
+        expect(await page.evaluate(overflowX), `yatay taşma (şablon, ${id} açık)`).toBeLessThanOrEqual(1)
+        expect(await page.evaluate(clipped, '[data-slot="te-template-editor"]'), `kırpılan metin (şablon, ${id} açık)`).toEqual([])
+        if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-template-editor"]'), `küçük hedef (şablon, ${id} açık)`).toEqual([])
+      }
+      const lastId = tplIds[tplIds.length - 1]
+      expect(JSON.parse(await page.evaluate(() => localStorage.getItem('sm.te.open.t.10')))).toEqual({ ids: [lastId] })
+      // "Tümünü kapat": hepsi kapanır, odak az önce açık olan bölümün başlık düğmesinde kalır, düğme kalkar
+      await tplAll.click()
+      await expect(tplEditor.locator('[data-slot="te-tpl-section"][data-open="true"]')).toHaveCount(0)
+      await expect(tplToggle(lastId)).toBeFocused()
+      await expect(tplAll).toHaveCount(0)
+      expect(JSON.parse(await page.evaluate(() => localStorage.getItem('sm.te.open.t.10')))).toEqual({ ids: [] })
       // Tam sayfa görüntüsü EN SONDA (dokunmatik öykünmeyi sıfırlar)
       await page.screenshot({ path: `test-results/channel-reports-sections-${vp.name}.png`, fullPage: true })
     })

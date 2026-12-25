@@ -29,13 +29,13 @@ import {
 } from '@/components/shadcn/dropdown-menu'
 import { cn } from '@/lib/utils'
 import {
-  allFields, allSectionsOpen, allSlots, calcFieldsUsing, calcInput, calcRatioRef, calcRefIssues, canonicalTemplate, COLUMN_TYPES,
+  allFields, allSlots, calcFieldsUsing, calcInput, calcRatioRef, calcRefIssues, canonicalTemplate, COLUMN_TYPES,
   BETTER, calcNumber, pruneRemovedTiles, tileSectionsUsing,
   embeddedSections, errorCountsBySection, FIELD_TYPES, hostOf, imageRows, insertToken, LIMITS, move, newId, newSection,
   pruneRemovedTrendRefs, resolvePlaceholders, resolveTextPlaceholders, sanitizeHosts, sanitizeSkipRefs, stableJson,
   summaryLineIssues, summaryLinePreview, summaryLinesUsing, summaryRefs, templateErrors, templateErrorSection, trendableFields,
   trendRefs, trendSectionsUsing, withoutHost, withoutSkip, DEFAULT_RATIO_OF, ISSUE_LIMITS, ISSUE_OPTION_LABELS, issueLegacy,
-  issueOptions, ratioOfWarning, ratioSectionsUsing,
+  issueOptions, isSectionOpen, ratioOfWarning, ratioSectionsUsing,
 } from './techErrorModel.js'
 import { storageOwner } from '../../utils/personalStorage.js'
 import { downloadBlob } from '../../utils/csvExport.js'
@@ -129,6 +129,9 @@ function dropTplBackup(id) {
  * Değer `(anahtar, i18n anahtarı | null)` bildiren bir işlevdir.
  */
 export const TplClientErrorContext = createContext(null)
+
+/** Tek açık bölüm (2026-12-25): bütün bölümler tek grup — biri açılınca öteki kapanır (rapor düzenleyiciyle aynı kural). */
+const TPL_SECTION_OPEN_OPTS = Object.freeze({ single: () => 'sections' })
 
 export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
   const t = useT()
@@ -276,8 +279,22 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
   // tarayıcıda hatırlanır (`sm.te.open.t.<kanal>`). Kimlik listesi yalnız bölüm kümesi / sırası değişince yeni dizi
   const sectionIdsKey = JSON.stringify((draft?.sections || []).map((s) => s.id))
   const sectionIds = useMemo(() => JSON.parse(sectionIdsKey), [sectionIdsKey])
-  const openState = useSectionOpenState(sectionOpenKey('t', channelId), sectionIds)
-  const { openMany, setAll } = openState
+  // TEK AÇIK BÖLÜM (2026-12-25, kullanıcı isteği — rapordaki kuralın aynısı): bir bölüm açılınca öteki kapanır.
+  // Birden çok bölüm açılmak istendiğinde (kayıt / PDF / kütüphane reddi, yeni hata) listedeki İLKİ açılır — liste
+  // ekran sırasına dizilir ki ilk hatalı bölüm açılsın
+  const openState = useSectionOpenState(sectionOpenKey('t', channelId), sectionIds, TPL_SECTION_OPEN_OPTS)
+  const { openMany, setAll: setAllSections } = openState
+  const sectionIdsRef = useRef(sectionIds)
+  sectionIdsRef.current = sectionIds
+  const openStateRef = useRef(openState.state)
+  openStateRef.current = openState.state
+  const inSectionOrder = useCallback((list) => {
+    const order = new Map(sectionIdsRef.current.map((id, i) => [id, i]))
+    return [...list].sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity))
+  }, [])
+  const openErrorSections = useCallback((errs, d) => {
+    openMany(inSectionOrder([...errorCountsBySection(errs, (k) => templateErrorSection(k, d)).keys()]))
+  }, [openMany, inSectionOrder])
   // Bölüm başına hatalı alan sayısı (yalnız kayıt denemesinden sonra — shownErrors ile aynı kural). Map yalnız sayılar
   // değişince yenilenir: her tuşta yeni nesne olsa bağlam tüketen her kart yeniden çizilirdi
   const invalidKey = useMemo(() => {
@@ -289,14 +306,17 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
   const sectionNumbers = useMemo(() => new Map(sectionIds.map((id, i) => [id, i + 1])), [sectionIds])
   const openValue = useSectionOpenValue(openState, invalidCounts, null, sectionNumbers)
   // YENİ hata alan bölüm kendiliğinden açılır (önceden hatalı olup kullanıcının kapattığı bölüm, hata sürdükçe kapalı
-  // kalır — başlıkta sayı görünür; kaydet denemesi onu yine açar)
+  // kalır — başlıkta sayı görünür; kaydet denemesi onu yine açar). Tek açık kural: yalnız HİÇBİR bölüm açık değilken
+  // ekran sırasındaki ilk yeni hatalı bölüm açılır; bir bölüm açıkken (kullanıcı orada çalışıyor) elinden alınmaz
   const erroredRef = useRef(new Set())
   useEffect(() => {
     const now = new Set(invalidCounts.keys())
     const fresh = [...now].filter((id) => !erroredRef.current.has(id))
     erroredRef.current = now
-    if (fresh.length) openMany(fresh)
-  }, [invalidCounts, openMany])
+    if (!fresh.length) return
+    if (sectionIdsRef.current.some((id) => isSectionOpen(openStateRef.current, id))) return
+    openMany(inSectionOrder(fresh))
+  }, [invalidCounts, openMany, inSectionOrder])
   // Kullanıcının EKLEDİĞİ bölüm açık gelir; yükleme / vazgeç / kayıt yanıtı / varsayılana dönüş / yedekten ya da
   // sürümden yükleme (hepsi gen'i artırır) ile gelen bölümler kapalı kalır
   const seenSections = useRef({ gen: null, ids: [] })
@@ -307,7 +327,17 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
     const added = sectionIds.filter((id) => !prev.ids.includes(id))
     if (added.length) openMany(added)
   }, [gen, sectionIds, openMany])
-  const allOpen = allSectionsOpen(openState.state, sectionIds)
+  // Açık bölüm (gösterimdeki durum) ve "Tümünü kapat": odak az önce açık olan bölümün başlık düğmesine gider (düğme bu
+  // çizimde kalkar — odak gövdeye düşmesin)
+  const openSectionId = sectionIds.find((id) => isSectionOpen(openState.state, id)) ?? null
+  const closeAllSections = useCallback(() => {
+    const open = sectionIdsRef.current.find((id) => isSectionOpen(openStateRef.current, id))
+    const card = open
+      ? [...(globalThis.document?.querySelectorAll?.('[data-section][data-open]') || [])].find((el) => el.getAttribute('data-section') === open)
+      : null
+    card?.querySelector?.('[data-slot="te-section-toggle"]')?.focus?.()
+    setAllSections(false)
+  }, [setAllSections])
 
   // Her değişiklikten sonra geçersiz kalan "Hayır cevabında sorma" bağları kalkar (soru silindi / türü değişti); silinen
   // alan otomatik trend seçimlerinden de düşer (silme onayında söylenir); silinen özetin kartında gösterilen bölümler
@@ -326,7 +356,7 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
     if (Object.keys(errors).length) {
       setShowErrors(true)
       // Hatalı alanı olan her bölüm açılır — kullanıcı arada kapatmış olsa da (başlık kartı zaten hep açık)
-      openMany([...errorCountsBySection(errors, (k) => templateErrorSection(k, draft)).keys()])
+      openErrorSections(errors, draft)
       toast.error(t('te.tpl.fixErrors'))
       return
     }
@@ -369,7 +399,7 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
     if (!draft || previewing || saving) return
     if (canEdit && Object.keys(errors).length) {
       setShowErrors(true)
-      openMany([...errorCountsBySection(errors, (k) => templateErrorSection(k, draft)).keys()])
+      openErrorSections(errors, draft)
       toast.error(t('te.tpl.previewFixErrors'))
       return
     }
@@ -512,7 +542,7 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
     if (!draft || saving) return
     if (Object.keys(errors).length) {
       setShowErrors(true)
-      openMany([...errorCountsBySection(errors, (k) => templateErrorSection(k, draft)).keys()])
+      openErrorSections(errors, draft)
       toast.error(t('te.lib.fixErrors'))
       return
     }
@@ -590,7 +620,7 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
           {t('te.ver.currentInfo', base.version ?? '—')}
         </p>
         <div className="flex flex-wrap items-center gap-2">
-          {sectionIds.length > 0 && <ExpandAllButton allOpen={allOpen} onToggle={setAll} />}
+          {openSectionId != null && <ExpandAllButton allOpen onToggle={closeAllSections} />}
           <Button ref={versionsBtnRef} type="button" variant="outline" size="sm" className="pointer-coarse:min-h-10" data-slot="te-versions-open"
             onClick={() => setVersionsOpen(true)}>
             <History aria-hidden="true" /> {t('te.ver.open')}
