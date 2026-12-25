@@ -2263,6 +2263,11 @@ export const api = {
       assign: (teamId, body) => write(`${team(teamId)}/assignments`, 'POST', body),
       clearAssignment: (teamId, scope, key) =>
         write(`${team(teamId)}/assignments/${encodeURIComponent(scope)}/${encodeURIComponent(key)}`, 'DELETE'),
+      // N-C (2026-12-24): vardiya devir notu `{note, note_version}` ve göreve kişi atama `{date, task_id, period_kind, period_key,
+      // user_id (opak; boş = kimse) | reset: true}`. Eski sunucu → 404 / 405.
+      saveShiftNote: (teamId, date, shiftId, body) =>
+        write(`${team(teamId)}/days/${encodeURIComponent(date)}/shifts/${encodeURIComponent(shiftId)}/note`, 'PUT', body),
+      assignTask: (teamId, body) => write(`${team(teamId)}/items/assignee`, 'PUT', body),
       calendar: (teamId, { from, to, signal } = {}) => read(`${team(teamId)}/calendar${qs({ from, to })}`, { signal }),
       // "Sorunlar ve notlar" paneli (2026-12-10): seçili gün ya da en çok 7 günlük aralığın notları ve sorunları (salt okunur)
       notes: (teamId, { from, to, signal } = {}) => read(`${team(teamId)}/notes${qs({ from, to })}`, { signal }),

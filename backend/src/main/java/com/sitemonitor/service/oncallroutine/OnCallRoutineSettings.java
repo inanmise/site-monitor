@@ -75,11 +75,19 @@ public final class OnCallRoutineSettings {
 
     public record Settings(boolean enabled, List<Integer> workdays, boolean skipHolidays, String dayStart,
                            Reminders reminders, Notice completionNotice, Notice handoverNotice, List<String> messageTemplates,
-                           ProblemRules problems) {
+                           ProblemRules problems, boolean channelSummary, boolean managerNotice) {
         public Settings {
             workdays = workdays == null ? List.of() : List.copyOf(workdays);
             messageTemplates = messageTemplates == null ? List.of() : List.copyOf(messageTemplates);
             if (problems == null) problems = defaultProblems();
+        }
+
+        /** Kanal özeti ve müdür bildirimi kapalı (2026-12-24 N-C öncesi biçim). */
+        public Settings(boolean enabled, List<Integer> workdays, boolean skipHolidays, String dayStart,
+                        Reminders reminders, Notice completionNotice, Notice handoverNotice, List<String> messageTemplates,
+                        ProblemRules problems) {
+            this(enabled, workdays, skipHolidays, dayStart, reminders, completionNotice, handoverNotice, messageTemplates,
+                    problems, false, false);
         }
 
         /** Sorun ayarları varsayılan (paket B öncesi biçim). */
@@ -142,7 +150,8 @@ public final class OnCallRoutineSettings {
         Notice h = notice(m.get("handover_notice"), d.handoverNotice());
         List<String> templates = templatesOrNull(m.get("message_templates"), false);
         return new Settings(enabled, workdays, skip, dayStart, r, c, h, templates == null ? List.of() : templates,
-                lenientProblems(m.get("problems")));
+                lenientProblems(m.get("problems")), Boolean.TRUE.equals(m.get("channel_summary")),
+                Boolean.TRUE.equals(m.get("manager_notice")));
     }
 
     /** Sorun ayarları esnek okuma: aralık dışı sayı → varsayılan. */
@@ -262,7 +271,11 @@ public final class OnCallRoutineSettings {
             templates = parsed;
         }
         ProblemRules problems = applyProblems(s.problems(), patch);
-        return new Settings(enabled, workdays, skip, dayStart, r, c, h, templates, problems);
+        boolean channelSummary = patch.containsKey("channel_summary")
+                ? bool(patch.get("channel_summary"), "settings.channel_summary") : s.channelSummary();
+        boolean managerNotice = patch.containsKey("manager_notice")
+                ? bool(patch.get("manager_notice"), "settings.manager_notice") : s.managerNotice();
+        return new Settings(enabled, workdays, skip, dayStart, r, c, h, templates, problems, channelSummary, managerNotice);
     }
 
     /**
@@ -469,6 +482,9 @@ public final class OnCallRoutineSettings {
         m.put("handover_notice", noticeWire(s.handoverNotice()));
         if (!s.messageTemplates().isEmpty()) m.put("message_templates", new ArrayList<>(s.messageTemplates()));
         m.put("problems", problemsWire(s.problems()));
+        // N-C (2026-12-24): gün özeti kanala, tamamlanmayan gün için müdür bildirimi — varsayılan kapalı
+        m.put("channel_summary", s.channelSummary());
+        m.put("manager_notice", s.managerNotice());
         return m;
     }
 
@@ -503,6 +519,9 @@ public final class OnCallRoutineSettings {
     public static String toJson(Settings s) {
         Map<String, Object> m = toWire(s);
         if (defaultProblems().equals(s.problems())) m.remove("problems");
+        // N-C: kapalıyken YAZILMAZ (eski belgeler birebir aynı kalır)
+        if (!s.channelSummary()) m.remove("channel_summary");
+        if (!s.managerNotice()) m.remove("manager_notice");
         return JSON.writeValueAsString(m);
     }
 }

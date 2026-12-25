@@ -25,11 +25,12 @@ import { PersonName, serverText } from './routineUi.jsx'
 
 const OnCallScheduleModal = lazy(() => import('../admin/oncall/OnCallScheduleModal.jsx'))
 
-const SOURCE_TONE = {
+export const SOURCE_TONE = {
   SCHEDULE: 'text-muted-foreground',
   OVERRIDE: 'border-primary/30 bg-primary/10 text-primary',
   TAKEOVER_DAY: 'border-primary/30 bg-primary/10 text-primary',
   TAKEOVER_WEEK: 'border-primary/30 bg-primary/10 text-primary',
+  TAKEOVER_SHIFT: 'border-primary/30 bg-primary/10 text-primary',
   NONE: 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200',
 }
 
@@ -195,12 +196,20 @@ export default function ResponsibleCard({ teamId, teamName, sheet, member = fals
   )
 }
 
-function AssignDialog({ date, weekKey, loadPeople, busy, onClose, onAssign }) {
+/**
+ * Başkasını ata penceresi. `scopes` verilirse (N-C vardiya devri: tek seçenek) kapsam seçici yalnız birden çok seçenekte
+ * çizilir; verilmezse gün / hafta.
+ */
+export function AssignDialog({ date, weekKey, loadPeople, busy, onClose, onAssign, scopes = null, title = null }) {
   const t = useT()
   const [list, setList] = useState(null)
   const [failed, setFailed] = useState(null)
   const [user, setUser] = useState('')
-  const [scope, setScope] = useState('DAY')
+  const scopeOptions = scopes || [
+    { value: 'DAY', label: t('or.resp.scopeDay', shortDate(date, true)) },
+    ...(weekKey ? [{ value: 'WEEK', label: t('or.resp.scopeWeek') }] : []),
+  ]
+  const [scope, setScope] = useState(scopeOptions[0]?.value || 'DAY')
   const [note, setNote] = useState('')
   const [err, setErr] = useState(null)
   const [noteErr, setNoteErr] = useState(null)
@@ -222,7 +231,7 @@ function AssignDialog({ date, weekKey, loadPeople, busy, onClose, onAssign }) {
     })
   }
   return (
-    <ModalShell open onClose={onClose} title={t('or.resp.assignTitle')} icon={UserRoundPlus} size="sm" busy={busy}
+    <ModalShell open onClose={onClose} title={title || t('or.resp.assignTitle')} icon={UserRoundPlus} size="sm" busy={busy}
       className={PHONE_FULLSCREEN}
       footer={(
         <div className="flex flex-wrap justify-end gap-2">
@@ -243,14 +252,14 @@ function AssignDialog({ date, weekKey, loadPeople, busy, onClose, onAssign }) {
           ) : !failed ? <Spinner /> : null}
           {err && <p className="m-0 text-xs text-destructive" role="alert">{err}</p>}
         </div>
-        <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium">{t('or.resp.scope')}</span>
-          <SegmentedControl value={scope} onChange={setScope} ariaLabel={t('or.resp.scope')}
-            options={[
-              { value: 'DAY', label: t('or.resp.scopeDay', shortDate(date, true)) },
-              ...(weekKey ? [{ value: 'WEEK', label: t('or.resp.scopeWeek') }] : []),
-            ]} />
-        </div>
+        {scopeOptions.length > 1 ? (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm font-medium">{t('or.resp.scope')}</span>
+            <SegmentedControl value={scope} onChange={setScope} ariaLabel={t('or.resp.scope')} options={scopeOptions} />
+          </div>
+        ) : scopeOptions[0]?.label ? (
+          <p className="m-0 text-sm text-muted-foreground [overflow-wrap:anywhere]" data-slot="or-assign-scope">{scopeOptions[0].label}</p>
+        ) : null}
         <div className="flex flex-col gap-1.5">
           <label htmlFor="or-assign-note" className="text-sm font-medium">{t('or.resp.noteLabel')}</label>
           <Input id="or-assign-note" value={note} maxLength={200} onChange={(e) => { setNote(e.target.value); setNoteErr(null) }}

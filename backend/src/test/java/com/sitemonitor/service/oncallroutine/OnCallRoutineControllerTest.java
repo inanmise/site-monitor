@@ -337,6 +337,79 @@ class OnCallRoutineControllerTest {
     }
 
     @Test
+    @DisplayName("vardiya + görev ataması (N-C): vardiya devralması, görevi üyeye / kimseye / şablona dön, üye olmayan 400, /me sayısı, devir notu kuralları")
+    @SuppressWarnings("unchecked")
+    void shiftsAndTaskAssignment() {
+        rig.at(OnCallRoutineTestRig.MON_0900);
+        rig.saveTemplate(OnCallRoutineShiftsH2Test.shiftTemplate(11L));
+        rig.at(OnCallRoutineTestRig.THU_0930);
+        rig.person(99L, "N99", "Dışarıdan", true, false);
+        MockHttpSession a = member(10L, TEAM, "USER");
+
+        // vardiya devralması
+        Map<String, Object> take = new HashMap<>();
+        take.put("scope", "SHIFT");
+        take.put("key", "2026-11-26~sabah");
+        take.put("user_id", 10);
+        Map<String, Object> taken = data(ctrl.assign(TEAM, take, a, new MockHttpServletRequest()));
+        // `responsible` = günün sorumlusu (vardiya devralması onu değiştirmez); vardiyanınki `shift_responsible`
+        assertThat(taken).containsEntry("shift_id", "sabah");
+        assertThat((Map<String, Object>) taken.get("responsible")).containsEntry("source", "NONE");
+        Map<String, Object> resp = (Map<String, Object>) taken.get("shift_responsible");
+        assertThat(resp).containsEntry("source", "TAKEOVER_SHIFT").containsEntry("is_me", true);
+        List<Map<String, Object>> shifts = (List<Map<String, Object>>) data(ctrl.day(TEAM, "2026-11-26", a)).get("shifts");
+        assertThat(shifts).extracting(x -> x.get("id")).containsExactly("sabah", "aksam");
+        assertThat((Map<String, Object>) shifts.get(0).get("responsible")).containsEntry("source", "TAKEOVER_SHIFT");
+        assertThat(shifts.get(0)).containsEntry("can_write_note", true);
+        assertThat(shifts.get(1)).containsEntry("can_write_note", false);
+
+        // görevi üyeye ata
+        Map<String, Object> asg = tick("d1", "DONE");
+        asg.remove("state");
+        asg.put("user_id", 11);
+        Map<String, Object> out = data(ctrl.assignTask(TEAM, asg, a));
+        assertThat(out).containsEntry("changed", true);
+        assertThat((Map<String, Object>) ((Map<String, Object>) out.get("item")).get("assignee"))
+                .containsEntry("source", "day").containsEntry("name", "Kişi B");
+        Map<String, Object> me11 = data(ctrl.me(member(11L, TEAM, "USER")));
+        assertThat(me11).containsEntry("assigned_total", 2);   // d1 (gün) + d3 (şablon varsayılanı)
+
+        // üye olmayan → 400 ASSIGNEE_NOT_MEMBER, hiçbir şey yazılmaz
+        asg.put("user_id", 99);
+        assertThatThrownBy(() -> ctrl.assignTask(TEAM, asg, a))
+                .isInstanceOf(FieldValidationException.class)
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("ASSIGNEE_NOT_MEMBER"));
+
+        // kimseye: atama kalkar, öğe "assignee_cleared" taşır
+        Map<String, Object> nobody = tick("d3", "DONE");
+        nobody.remove("state");
+        nobody.put("user_id", null);
+        Map<String, Object> cleared = (Map<String, Object>) data(ctrl.assignTask(TEAM, nobody, a)).get("item");
+        assertThat(cleared.get("assignee")).isNull();
+        assertThat(cleared).containsEntry("assignee_cleared", true);
+        // şablona dön
+        Map<String, Object> reset = tick("d3", "DONE");
+        reset.remove("state");
+        reset.put("reset", true);
+        Map<String, Object> back = (Map<String, Object>) data(ctrl.assignTask(TEAM, reset, a)).get("item");
+        assertThat((Map<String, Object>) back.get("assignee")).containsEntry("source", "template");
+        assertThat(back).doesNotContainKey("assignee_cleared");
+        // AUDIT atayamaz
+        assertThatThrownBy(() -> ctrl.assignTask(TEAM, reset, global("AUDIT"))).isInstanceOf(SecurityException.class);
+
+        // devir notu: vardiya sorumlusu yazar; bilinmeyen vardiya 404; sorumlu olmayan üye yazamaz
+        Map<String, Object> note = new HashMap<>();
+        note.put("note", "Kuyruk 2'de birikme var, takipte.");
+        note.put("note_version", 0);
+        Map<String, Object> saved = data(ctrl.saveShiftNote(TEAM, "2026-11-26", "sabah", note, a));
+        assertThat(saved).containsEntry("changed", true);
+        assertThatThrownBy(() -> ctrl.saveShiftNote(TEAM, "2026-11-26", "gece", note, a))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("SHIFT_NOT_FOUND"));
+        assertThatThrownBy(() -> ctrl.saveShiftNote(TEAM, "2026-11-26", "aksam", note, a))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("SHIFT_NOTE_NOT_ALLOWED"));
+    }
+
+    @Test
     @DisplayName("devralma notu: tek sınır 200 (kolon) — 201–300 karakter 400 alan 'note', hiçbir şey yazılmaz; 200 kabul, kesilmeden saklanır")
     void assignmentNoteLimit() {
         configure();

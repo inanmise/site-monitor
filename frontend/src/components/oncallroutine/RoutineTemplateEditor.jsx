@@ -39,11 +39,13 @@ import {
   isSectionLevelKey, istanbulStamp, locateTask, mapServerErrors, moveSection, moveTask, moveTaskTo, normalizeTemplate,
   pasteUrlIntoLink, reidSections, removeSection, removeTask, resolveLimits, sectionErrorSignatures, taskErrorSignatures, taskSummary, toWire,
   toggleSignal, updateSection, updateTask, validateTemplate, visibleErrors, windowLabel, withFrequency, withMonthlyRule,
+  addShift, assigneeOf, moveShift, removeShift, shiftAllowed, shiftIdOf, tasksInShift, updateShift,
 } from './templateEditorModel.js'
 import WikiImportDialog from './WikiImportDialog.jsx'
 import TemplateVersionsDialog from './TemplateVersionsDialog.jsx'
 import TaskContactsPicker from './share/TaskContactsPicker.jsx'
 import TaskQualityEditor from './quality/TaskQualityEditor.jsx'
+import { TaskAssigneeField, TaskShiftSelect, TemplateShiftsEditor } from './TemplateShiftsEditor.jsx'
 
 /**
  * NÖBET RUTİNİ ŞABLON DÜZENLEYİCİSİ (2026-11-26, `or_view=template`; sayfa bunu tembel yükler). Takımın kontrol listesi:
@@ -141,7 +143,7 @@ function FrequencyFields({ task, tp, errors, locked, onChange, today = null }) {
     <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
       <div data-slot="or-tpl-frequency" data-field={`${tp}.frequency`} data-value={task.frequency}>
         <SegmentedControl ariaLabel={t('or.tpl.frequency')} value={task.frequency} options={options}
-          onChange={(f) => onChange(withFrequency(task, f), ['frequency', 'weekday', 'monthly_rule', 'month_day', 'nth', 'once_date', 'condition'])} />
+          onChange={(f) => onChange(withFrequency(task, f), ['frequency', 'weekday', 'monthly_rule', 'month_day', 'nth', 'once_date', 'condition', 'shift_id'])} />
         <InlineError>{err('frequency')}</InlineError>
       </div>
       {task.frequency === 'ONCE' && (
@@ -325,10 +327,15 @@ function SignalsPicker({ task, tp, errors, locked, limits, signalDefs, onChange 
  */
 const TaskRow = memo(function TaskRow({
   task, sectionId, index, count, errors, locked, detailsOpen, dropPos, sectionOptions, signalDefs, limits, actions,
-  teamId = null, contactPeople = null, today = null,
+  teamId = null, contactPeople = null, today = null, shiftOptions = NO_SHIFTS,
 }) {
   const t = useT()
   const uid = useId()
+  const shiftId = shiftIdOf(task)
+  // N-C: vardiya seçici yalnız şablonda vardiya varken ve görev günlük / tek seferlikken; seçili ama artık geçersiz değer
+  // (vardiya silindi) hatasıyla görünür kalır
+  const showShift = shiftAllowed(task.frequency) && (shiftOptions.length > 0 || !!shiftId)
+  const assignee = assigneeOf(task)
   const tp = `template.${sectionId}.${task.id}`
   const title = task.title.trim() || t('or.tpl.untitledTask')
   const summary = taskSummary(task)
@@ -362,6 +369,10 @@ const TaskRow = memo(function TaskRow({
             )}
           </Field>
           <FrequencyFields task={task} tp={tp} errors={errors} locked={locked} today={today} onChange={(next, keys) => onChange(next, keys)} />
+          {showShift && (
+            <TaskShiftSelect name={`${tp}.shift_id`} value={shiftId} options={shiftOptions} error={errors[`${tp}.shift_id`]}
+              locked={locked} onChange={(v) => onChange({ shift_id: v }, ['shift_id'])} />
+          )}
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             <div className="flex items-center gap-2">
               <Switch id={`${uid}-req`} checked={task.required} disabled={locked} data-slot="or-tpl-required"
@@ -409,6 +420,7 @@ const TaskRow = memo(function TaskRow({
           {summary.window && <Badge variant="outline" className={WRAP_BADGE}>{windowText(t, task.window_from, task.window_to)}</Badge>}
           {summary.contacts > 0 && <Badge variant="outline" className={WRAP_BADGE} data-slot="or-tpl-contacts-badge">{t(summary.contacts === 1 ? 'or.tpl.sumContacts.one' : 'or.tpl.sumContacts', summary.contacts)}</Badge>}
           {summary.quality && <Badge variant="outline" className={WRAP_BADGE} data-slot="or-tpl-quality-badge">{t('or.q.tpl.badge')}</Badge>}
+          {assignee != null && <Badge variant="outline" className={WRAP_BADGE} data-slot="or-tpl-assignee-badge">{t('or.assignTask.badge')}</Badge>}
         </div>
         <CollapsibleContent forceMount hidden={!detailsOpen} data-slot="or-tpl-task-body"
           className="mt-2 grid grid-cols-1 gap-3 border-t border-border pt-3 @lg:grid-cols-2">
@@ -430,6 +442,10 @@ const TaskRow = memo(function TaskRow({
                 error={errors[`${tp}.contact_user_ids`]} onChange={(ids) => onChange({ contact_user_ids: ids }, ['contact_user_ids'])} />
             </div>
           )}
+          {teamId != null && (
+            <TaskAssigneeField teamId={teamId} name={`${tp}.assignee_user_id`} value={assignee} known={contactPeople} locked={locked}
+              error={errors[`${tp}.assignee_user_id`]} onChange={(v) => onChange({ assignee_user_id: v }, ['assignee_user_id'])} />
+          )}
           <TaskQualityEditor task={task} tp={tp} errors={errors} locked={locked} signalDefs={signalDefs} onChange={onChange} />
         </CollapsibleContent>
       </Collapsible>
@@ -438,7 +454,7 @@ const TaskRow = memo(function TaskRow({
 }, (a, b) => a.task === b.task && a.sectionId === b.sectionId && a.index === b.index && a.count === b.count
   && a.errSig === b.errSig && a.locked === b.locked && a.detailsOpen === b.detailsOpen && a.dropPos === b.dropPos
   && a.sectionOptions === b.sectionOptions && a.signalDefs === b.signalDefs && a.limits === b.limits && a.actions === b.actions
-  && a.teamId === b.teamId && a.contactPeople === b.contactPeople && a.today === b.today)
+  && a.teamId === b.teamId && a.contactPeople === b.contactPeople && a.today === b.today && a.shiftOptions === b.shiftOptions)
 
 /**
  * Günü geçmiş tek seferlik görevler (N-A): etkin listede yer almaz, bölümün altında katlanır grupta durur; kaldırılabilir.
@@ -489,9 +505,10 @@ function PastOnceGroup({ sectionId, tasks, locked, actions }) {
  * bölümün ve görevlerinin gösterdiği hatalar da aynıdır (`taskSigs` de bu yüzden karşılaştırılmaz).
  */
 const NO_SIGS = new Map()
+const NO_SHIFTS = []
 const SectionCard = memo(function SectionCard({
   section, index, count, open, errors, errCount, locked, sectionOptions, signalDefs, limits, actions, details, drop,
-  teamId = null, contactPeople = null, taskSigs = NO_SIGS, today = null,
+  teamId = null, contactPeople = null, taskSigs = NO_SIGS, today = null, shiftOptions = NO_SHIFTS,
 }) {
   const t = useT()
   const sp = `template.${section.id}`
@@ -566,7 +583,8 @@ const SectionCard = memo(function SectionCard({
                 <TaskRow key={task.id} task={task} sectionId={section.id} index={i} count={listed.length} errors={errors}
                   errSig={taskSigs.get(task.id) || ''} locked={locked} detailsOpen={details.has(task.id)}
                   dropPos={drop?.taskId === task.id ? drop.pos : null} sectionOptions={sectionOptions}
-                  signalDefs={signalDefs} limits={limits} actions={actions} teamId={teamId} contactPeople={contactPeople} today={today} />
+                  signalDefs={signalDefs} limits={limits} actions={actions} teamId={teamId} contactPeople={contactPeople} today={today}
+                  shiftOptions={shiftOptions} />
               ))}
             </ol>
           ) : (
@@ -592,7 +610,8 @@ const SectionCard = memo(function SectionCard({
 }, (a, b) => a.section === b.section && a.index === b.index && a.count === b.count && a.open === b.open
   && a.errCount === b.errCount && a.errSig === b.errSig && a.locked === b.locked && a.sectionOptions === b.sectionOptions
   && a.signalDefs === b.signalDefs && a.limits === b.limits && a.actions === b.actions && a.details === b.details
-  && a.drop === b.drop && a.teamId === b.teamId && a.contactPeople === b.contactPeople && a.today === b.today)
+  && a.drop === b.drop && a.teamId === b.teamId && a.contactPeople === b.contactPeople && a.today === b.today
+  && a.shiftOptions === b.shiftOptions)
 
 // ── Düzenleyici ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -661,6 +680,8 @@ export default function RoutineTemplateEditor({
   const editable = !!canEdit && meta?.canEditTemplate !== false
   const locked = !editable || saving
   const limits = useMemo(() => resolveLimits(meta?.limits), [meta?.limits])
+  const limitsRef = useRef(limits)
+  limitsRef.current = limits
   const signalDefs = useMemo(() => {
     const defs = Array.isArray(meta?.signalDefs) && meta.signalDefs.length
       ? meta.signalDefs.filter((d) => d && typeof d.key === 'string')
@@ -872,6 +893,40 @@ export default function RoutineTemplateEditor({
         setCollapsed((c) => { if (!c.has(sectionId)) return c; const n = new Set(c); n.delete(sectionId); return n })
       },
       moveSection(sectionId, dir) { setDraft((d) => (d ? moveSection(d, sectionId, dir) : d)) },
+      // N-C vardiyaları
+      addShift() {
+        const cur = draftRef.current
+        if (!cur) return
+        const r = addShift(cur, usedIds.current, limitsRef.current)
+        if (!r.id) return
+        setDraft(r.template)
+        clearServer(['template.shifts'])
+        focusField(`template.shifts.${r.id}.name`)
+      },
+      patchShift(shiftId, patch, keys = []) {
+        setDraft((d) => (d ? updateShift(d, shiftId, patch) : d))
+        clearServer(['template.shifts', ...keys.map((k) => `template.shifts.${shiftId}.${k}`)])
+      },
+      moveShift(shiftId, dir) { setDraft((d) => (d ? moveShift(d, shiftId, dir) : d)) },
+      async removeShift(shiftId) {
+        const cur = draftRef.current
+        const h = (cur?.shifts || []).find((x) => x.id === shiftId)
+        if (!h) return
+        const tt = tRef.current
+        const n = tasksInShift(cur, shiftId)
+        const name = (h.name || '').trim() || tt('or.shift.untitled')
+        if (n > 0) {
+          const ok = await confirmRef.current({
+            title: tt('or.shift.deleteTitle'),
+            message: tt(n === 1 ? 'or.shift.deleteBody.one' : 'or.shift.deleteBody', name, n),
+            confirmText: tt('or.shift.deleteConfirm'),
+            variant: 'danger',
+          })
+          if (!ok) return
+        }
+        setDraft((d) => (d ? removeShift(d, shiftId) : d))
+        clearServer([`template.shifts.${shiftId}`, 'template.shifts'])
+      },
       async removeSection(sectionId) {
         const cur = draftRef.current
         const sec = cur?.sections.find((s) => s.id === sectionId)
@@ -981,6 +1036,18 @@ export default function RoutineTemplateEditor({
     try { el.focus({ preventScroll: true }) } catch { /* odaklanamaz */ }
   })
 
+  // Vardiya seçenekleri (N-C): yalnız kimlik / ad / saat değişince yeni dizi (memo'lu görev satırları her tuşta çizilmesin)
+  const shiftOptionsKey = JSON.stringify((draft?.shifts || []).map((h) => [h.id, h.name, h.start, h.end]))
+  const shiftOptions = useMemo(
+    () => JSON.parse(shiftOptionsKey).map(([id, name, start, end]) => ({ id, name: String(name || '').trim(), start, end })),
+    [shiftOptionsKey],
+  )
+  const shiftTaskCountsKey = JSON.stringify((draft?.sections || []).flatMap((s) => (s.tasks || []).map((x) => shiftIdOf(x) || '')))
+  const shiftTaskCounts = useMemo(() => {
+    const m = new Map()
+    for (const id of JSON.parse(shiftTaskCountsKey)) if (id) m.set(id, (m.get(id) || 0) + 1)
+    return m
+  }, [shiftTaskCountsKey])
   const sectionOptionsKey = JSON.stringify((draft?.sections || []).map((s) => [s.id, s.title]))
   const sectionOptions = useMemo(
     () => JSON.parse(sectionOptionsKey).map(([id, title]) => ({ id, title: String(title || '').trim() })),
@@ -1370,12 +1437,16 @@ export default function RoutineTemplateEditor({
         </Empty>
       ) : (
         <>
+          {(editable || (draft.shifts || []).length > 0) && (
+            <TemplateShiftsEditor shifts={draft.shifts || NO_SHIFTS} errors={errors} locked={locked} limits={limits} actions={actions}
+              taskCounts={shiftTaskCounts} />
+          )}
           <div data-slot="or-tpl-sections" className="flex flex-col gap-3">
             {sections.map((s, i) => (
               <SectionCard key={s.id} section={s} index={i} count={sections.length} open={!collapsed.has(s.id)} errors={errors}
                 errCount={errCounts.get(s.id) || 0} locked={locked} sectionOptions={sectionOptions} signalDefs={signalDefs}
                 limits={limits} actions={actions} details={details} drop={drop} teamId={contactsTeamId} contactPeople={contactPeople}
-                errSig={sectionSigs.get(s.id) || ''} taskSigs={taskSigs} today={today} />
+                errSig={sectionSigs.get(s.id) || ''} taskSigs={taskSigs} today={today} shiftOptions={shiftOptions} />
             ))}
           </div>
           {editable && (

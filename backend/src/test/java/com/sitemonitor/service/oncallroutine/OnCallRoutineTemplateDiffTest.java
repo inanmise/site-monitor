@@ -50,4 +50,21 @@ class OnCallRoutineTemplateDiffTest {
         assertThat(s.removed()).isZero();
         assertThat(OnCallRoutineTemplateDiff.summary(after, after).changed()).isZero();
     }
+
+    @Test
+    @DisplayName("vardiya: vardiyasız iki şablonun özeti eskisiyle aynı anahtarlar; vardiya eklenince sayı + değişti bayrağı; görevin vardiyası / sorumlusu değişiklik sayılır")
+    void shiftsAndAssignee() {
+        Template plain = t(List.of(Map.of("id", "s1", "title", "A", "tasks", List.of(Map.of("id", "a", "title", "Bir")))));
+        assertThat(OnCallRoutineTemplateDiff.summary(plain, plain).toMap()).doesNotContainKeys("shifts", "shifts_changed");
+        Template withShifts = OnCallRoutineTemplate.parseStrict(Map.of(
+                "shifts", List.of(Map.of("id", "sab", "name", "Sabah", "start", "08:00", "end", "16:00")),
+                "sections", List.of(Map.of("id", "s1", "title", "A", "tasks", List.of(
+                        Map.of("id", "a", "title", "Bir", "shift_id", "sab", "assignee_user_id", 5))))));
+        Summary s = OnCallRoutineTemplateDiff.summary(plain, withShifts);
+        assertThat(s.toMap()).containsEntry("shifts", 1).containsEntry("shifts_changed", true);
+        assertThat(s.changed()).isEqualTo(1);
+        Summary same = OnCallRoutineTemplateDiff.summary(withShifts, withShifts);
+        assertThat(same.toMap()).containsEntry("shifts_changed", false);
+        assertThat(same.changed()).isZero();
+    }
 }

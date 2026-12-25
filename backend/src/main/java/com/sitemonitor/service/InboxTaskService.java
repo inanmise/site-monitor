@@ -49,7 +49,7 @@ public class InboxTaskService {
 
     /** Görev türleri — kalıcı adlar (istemci {@code inboxModel.TASK_KINDS} ile aynı). */
     public static final List<String> KINDS = List.of("approval_pending", "action_overdue", "oncall_upcoming", "forward_received",
-            "reminder_due");
+            "reminder_due", "routine_assigned");
 
     private final JdbcTemplate jdbc;
 
@@ -62,6 +62,9 @@ public class InboxTaskService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.sitemonitor.service.reminder.ReminderService reminders;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.sitemonitor.service.oncallroutine.OnCallRoutineService routines;
+
     public InboxTaskService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
@@ -70,6 +73,7 @@ public class InboxTaskService {
     void setApprovals(TechErrorApprovalService a) { this.approvals = a; }
     void setOncall(OnCallService o) { this.oncall = o; }
     void setReminders(com.sitemonitor.service.reminder.ReminderService r) { this.reminders = r; }
+    void setRoutines(com.sitemonitor.service.oncallroutine.OnCallRoutineService r) { this.routines = r; }
 
     /**
      * Kişi bağlamı. {@code memberTeamIds}: kişinin üye olduğu takımlar (birincil + ek). Bayraklar oturumdaki izinlerdir:
@@ -80,11 +84,18 @@ public class InboxTaskService {
      */
     public record Context(Long userId, Collection<Long> memberTeamIds, boolean approvals, boolean actions, boolean oncall,
                           boolean forwards, java.util.function.Predicate<Long> canReadAlertTeam, boolean seesAllAlerts,
-                          boolean reminders) {
+                          boolean reminders, boolean routines) {
         /** Hatırlatmalar öncesi biçim (2026-12-11) — hatırlatma görevi istenmez. */
         public Context(Long userId, Collection<Long> memberTeamIds, boolean approvals, boolean actions, boolean oncall,
                        boolean forwards, java.util.function.Predicate<Long> canReadAlertTeam, boolean seesAllAlerts) {
-            this(userId, memberTeamIds, approvals, actions, oncall, forwards, canReadAlertTeam, seesAllAlerts, false);
+            this(userId, memberTeamIds, approvals, actions, oncall, forwards, canReadAlertTeam, seesAllAlerts, false, false);
+        }
+
+        /** Nöbet rutini atamaları öncesi biçim (2026-12-24) — atanmış rutin görevi istenmez. */
+        public Context(Long userId, Collection<Long> memberTeamIds, boolean approvals, boolean actions, boolean oncall,
+                       boolean forwards, java.util.function.Predicate<Long> canReadAlertTeam, boolean seesAllAlerts,
+                       boolean reminders) {
+            this(userId, memberTeamIds, approvals, actions, oncall, forwards, canReadAlertTeam, seesAllAlerts, reminders, false);
         }
 
         public Context {
@@ -120,7 +131,32 @@ public class InboxTaskService {
         if (ctx.actions()) out.addAll(actionItems(ctx, failed));
         if (ctx.oncall()) out.addAll(oncallItems(ctx, now, failed));
         if (ctx.reminders()) out.addAll(reminderItems(ctx, now, failed));
+        if (ctx.routines()) out.addAll(routineItems(ctx, failed));
         return new Outcome(out, failed);
+    }
+
+    // ── Bana atanmış nöbet rutini görevleri (N-C, 2026-12-24) ─────────────────────────────────────────
+
+    List<InboxService.Item> routineItems(Context ctx, List<String> failed) {
+        if (routines == null || ctx.memberTeamIds().isEmpty()) return List.of();
+        try {
+            List<InboxService.Item> out = new ArrayList<>();
+            for (var r : routines.assignedTasksFor(ctx.userId(), ctx.memberTeamIds(), MAX_PER_KIND)) {
+                String day = r.date().toString();
+                Map<String, Object> params = new LinkedHashMap<>();
+                params.put("or_team", String.valueOf(r.teamId()));
+                params.put("or_view", "today");
+                // Anahtar sayıyı da taşır: atama değişince satır yeniden "okunmadı" olur
+                out.add(new InboxService.Item("routine-assigned:" + r.teamId() + ":" + day + ":" + r.count(), "routine_assigned",
+                        "WARNING", r.teamName(), String.valueOf(r.count()), day + "T00:00:00", "oncallroutines", params)
+                        .withTeam(r.teamId(), r.teamName()));
+            }
+            return out;
+        } catch (Exception e) {
+            log.debug("inbox görevleri: atanmış rutin görevleri düştü: {}", e.toString());
+            failed.add("routine_assigned");
+            return List.of();
+        }
     }
 
     // ── Onayımı bekleyen raporlar ─────────────────────────────────────────────────────────────────────

@@ -62,8 +62,16 @@ public final class OnCallRoutinePlan {
      * onayı, tiklenen adımlar (JSON). Eski satırlarda hepsi null.
      */
     public record RowExtra(String qualityJson, String measureValue, Boolean measureAlert, String verifiedSignal,
-                           Long verifiedValue, Long approvedById, String approvedByName, String approvedAt, String stepsJson) {
-        public static final RowExtra EMPTY = new RowExtra(null, null, null, null, null, null, null, null, null);
+                           Long verifiedValue, Long approvedById, String approvedByName, String approvedAt, String stepsJson,
+                           Long assigneeId, String assigneeName) {
+        public static final RowExtra EMPTY = new RowExtra(null, null, null, null, null, null, null, null, null, null, null);
+
+        /** N-C öncesi biçim (atanan yok). */
+        public RowExtra(String qualityJson, String measureValue, Boolean measureAlert, String verifiedSignal,
+                        Long verifiedValue, Long approvedById, String approvedByName, String approvedAt, String stepsJson) {
+            this(qualityJson, measureValue, measureAlert, verifiedSignal, verifiedValue, approvedById, approvedByName, approvedAt,
+                    stepsJson, null, null);
+        }
     }
 
     /** Sayfadaki bir görev (sanal ya da maddeleşmiş). */

@@ -335,6 +335,15 @@ public class OnCallRoutineJob {
                 log.warn("Nöbet devri değerlendirilemedi (takım {}): {}", c.teamId(), e.toString());
             }
         }
+        // Gün özeti (kanal) + yönetici bildirimi (2026-12-24, N-C): yalnız takım ayarı açıksa; kapanıştan SONRA (aynı tur)
+        for (TeamCtx c : ctxs) {
+            if (stopping()) break;
+            try {
+                notifier.dayNotices(c, now);
+            } catch (RuntimeException e) {
+                log.warn("Nöbet rutini gün bildirimleri değerlendirilemedi (takım {}): {}", c.teamId(), e.toString());
+            }
+        }
         return new int[] {reminders, closedDays, periods, handovers};
     }
 

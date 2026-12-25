@@ -2252,6 +2252,11 @@ public class SchedulerService {
         // Nöbet rutini aylık raporu: geçici hatada sınırlı yeniden deneme sayacı (2026-12-11 inceleme #3)
         patch("ALTER TABLE oncall_routine_monthly_reports ADD COLUMN attempts INTEGER");
         patch("ALTER TABLE oncall_routine_monthly_reports ADD COLUMN mail_subject VARCHAR(255)");
+        // Nöbet rutini vardiyaları ve görev ataması (2026-12-24, N-C): vardiya devralma anahtarı <gün>~<vardiya> 10 karakteri
+        // aşar (büyütmek tabloyu yeniden yazmaz); görev satırının o günkü atananı (NULL = şablon varsayılanı, 0 = kimse).
+        patch("ALTER TABLE oncall_routine_assignments ALTER COLUMN scope_key TYPE VARCHAR(60)");
+        patch("ALTER TABLE oncall_routine_items ADD COLUMN assignee_id BIGINT");
+        patch("ALTER TABLE oncall_routine_items ADD COLUMN assignee_name VARCHAR(200)");
 
         // ── Filtrelenen alanlara eksik indeksler (2026-10-08 denetimi) — ERTELENMİŞ kurulum ──
         // Büyük, sürekli büyüyen tablolarda (uptime_checks, audit_log, activity_log, alert_events, push / bildirim

@@ -240,6 +240,40 @@ class InboxTaskServiceTest {
         verifyNoInteractions(quiet);
     }
 
+    @Test
+    @DisplayName("bana atanmış rutin görevi: takım başına bir satır, anahtar sayıyı taşır; okunamazsa tür okunamadı; izinsiz sorgu yok")
+    void routineAssignedItems() {
+        com.sitemonitor.service.oncallroutine.OnCallRoutineService rs =
+                mock(com.sitemonitor.service.oncallroutine.OnCallRoutineService.class);
+        LocalDate today = LocalDate.now(ZoneId.of("Europe/Istanbul"));
+        when(rs.assignedTasksFor(any(), any(), org.mockito.ArgumentMatchers.anyInt())).thenReturn(List.of(
+                new com.sitemonitor.service.oncallroutine.OnCallRoutineService.AssignedRow(7L, "Ödeme Kanalları Ekibi", today, 3)));
+        svc.setRoutines(rs);
+        InboxTaskService.Context withRoutines = new InboxTaskService.Context(42L, List.of(7L), false, false, false, false,
+                t -> false, false, false, true);
+        List<InboxService.Item> items = svc.items(withRoutines);
+        assertThat(items).hasSize(1);
+        InboxService.Item it = items.get(0);
+        assertThat(it.kind()).isEqualTo("routine_assigned");
+        assertThat(it.key()).isEqualTo("routine-assigned:7:" + today + ":3");
+        assertThat(it.sub()).isEqualTo("3");
+        assertThat(it.at()).isEqualTo(today + "T00:00:00");
+        assertThat(it.tab()).isEqualTo("oncallroutines");
+        assertThat(it.params()).containsEntry("or_team", "7").containsEntry("or_view", "today");
+        assertThat(InboxTaskService.KINDS).contains("routine_assigned");
+
+        when(rs.assignedTasksFor(any(), any(), org.mockito.ArgumentMatchers.anyInt())).thenThrow(new RuntimeException("db down"));
+        InboxTaskService.Outcome failed = svc.read(withRoutines);
+        assertThat(failed.items()).isEmpty();
+        assertThat(failed.unreadable()).containsExactly("routine_assigned");
+
+        com.sitemonitor.service.oncallroutine.OnCallRoutineService quiet =
+                mock(com.sitemonitor.service.oncallroutine.OnCallRoutineService.class);
+        svc.setRoutines(quiet);
+        assertThat(svc.read(ctx(false, false, false)).unreadable()).isEmpty();
+        verifyNoInteractions(quiet);
+    }
+
     private static com.sitemonitor.model.Reminder reminder(Long id, String title, String due, String time, boolean flagged) {
         com.sitemonitor.model.Reminder r = new com.sitemonitor.model.Reminder();
         r.setId(id);

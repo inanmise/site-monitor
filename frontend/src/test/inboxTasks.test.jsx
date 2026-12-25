@@ -22,7 +22,7 @@ import { api } from '../api/client'
 import { EN } from '../i18n/en.js'
 import { TR } from '../i18n/tr.js'
 import InboxBell from '../components/InboxBell.jsx'
-import { KIND_META, TASK_KINDS, TASK_VIEW_KINDS, isInfoOnly, isTaskItem } from '../components/inbox/inboxModel.js'
+import { KIND_META, TASK_KINDS, TASK_VIEW_KINDS, isInfoOnly, isTaskItem, routineCountText } from '../components/inbox/inboxModel.js'
 import { UserPrefsContext } from '../hooks/useUserPrefs.js'
 import MyDashPage from '../components/mydash/MyDashPage.jsx'
 import { DEFAULT_TYPES, NOC_PRESET, STAT_PRESET, WIDGET_CATALOG, addableTypes } from '../components/mydash/myDashModel.js'
@@ -226,6 +226,23 @@ describe('Panom — Bana düşenler', () => {
     await waitFor(() => expect(widget()?.querySelector('[data-slot="mydash-task"]')?.textContent).toMatch(/SSL sözleşmesi yenile/))
     const row = widget().querySelector('[data-slot="mydash-task"]')
     expect(row.textContent).toMatch(/Due: 24 Dec 2026/)
+    expect(row.textContent).not.toContain('2026-12-24')
+  })
+
+  it('rutin ataması satırı: görev sayısı + gün okunur, ham ISO yok; tek görev tekil (N-C)', async () => {
+    api.me.inbox.mockResolvedValue({ success: true, data: [
+      { key: 'routine-assigned:7:2026-12-24:3', kind: 'routine_assigned', level: 'INFO', title: 'Ödeme Kanalları Ekibi',
+        sub: '3', at: '2026-12-24T00:00:00', tab: 'oncallroutines', params: { or_team: '7', or_view: 'today' } },
+    ] })
+    render(<Shell><MyDashPage /></Shell>)
+    await waitFor(() => expect(widget()?.querySelector('[data-slot="mydash-task"]')?.textContent).toMatch(/Ödeme Kanalları Ekibi/))
+    const row = widget().querySelector('[data-slot="mydash-task"]')
+    expect(row.textContent).toMatch(/3 pending tasks/)
+    const tt = (k, n) => `${k}:${n}`
+    expect(routineCountText('1', tt)).toBe('inbox.routineTasks.one:1')
+    expect(routineCountText('0', tt)).toBeNull()
+    expect(routineCountText('x', tt)).toBeNull()
+    expect(row.textContent).toMatch(/24 Dec 2026/)
     expect(row.textContent).not.toContain('2026-12-24')
   })
 })

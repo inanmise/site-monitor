@@ -674,6 +674,9 @@ public class OnCallRoutineService {
                 new Progress(0, 0, 0, 0, 0, 0), problemsOpen));
         m.put("week", weekBlock(c, d, today, nowLocal));
         m.put("groups", groups(c, sheet, d, today, nowLocal, p.me(), byItem));
+        // N-C: vardiyalar (yalnız şablonda vardiya varsa — vardiyasız takımın teli eskisiyle aynı)
+        List<Map<String, Object>> shiftBlock = shiftsBlock(c, p, sheet, d, today, now);
+        if (shiftBlock != null) m.put("shifts", shiftBlock);
         m.put("previous_workday", previousWorkday(c, d, today, nowLocal));
         List<ProblemRow> open = store.openProblems(c.teamId(), MAX_OPEN_PROBLEMS);
         m.put("open_problems", problemsWire(c, p, open, today));
@@ -726,6 +729,8 @@ public class OnCallRoutineService {
             if (kind != null) kind.computeIfAbsent(sid, k -> new ArrayList<>()).add(i);
         }
         List<Map<String, Object>> out = new ArrayList<>();
+        List<Item> allItems = new ArrayList<>();
+        List<Map<String, Object>> allWires = new ArrayList<>();
         for (Map.Entry<String, Map<String, List<Item>>> g : byKind.entrySet()) {
             if (g.getValue().isEmpty()) continue;
             String kind = g.getKey();
@@ -754,6 +759,8 @@ public class OnCallRoutineService {
                     if (i.overdue(today, nowLocal)) overdue = true;
                     iw.add(OnCallRoutineWire.item(i, d, today, nowLocal, me, byItem, imgs));
                 }
+                allItems.addAll(items);
+                allWires.addAll(iw);
                 sm.put("overdue", overdue);
                 sm.put("pending", pending);
                 sm.put("items", iw);
@@ -762,6 +769,8 @@ public class OnCallRoutineService {
             gm.put("sections", secs);
             out.add(gm);
         }
+        // N-C: vardiya + atanan alanları tek toplu okumayla (atananı olan görev yoksa sorgu yok)
+        annotateItems(c, allItems, allWires, me);
         return out;
     }
 
@@ -1316,8 +1325,29 @@ public class OnCallRoutineService {
     // Genel bakış / kişisel özet
     // ═══════════════════════════════════════════════════════════════════════════════════════════
 
+    /**
+     * {@code assigneesPending} (N-C): bugün bekleyen (çözülmemiş, kaldırılmamış) ve bir üyeye atanmış görevlerin atananları
+     * (görev anahtarı → kullanıcı kimliği) — "bana atananlar" sayısı oturuma göre süzülür.
+     */
     public record TodaySummary(LocalDate date, boolean workday, String status, Progress progress, int problemsOpen,
-                               Responsible responsible, boolean handoverPendingAck) { }
+                               Responsible responsible, boolean handoverPendingAck, Map<String, Long> assigneesPending) {
+        public TodaySummary {
+            assigneesPending = assigneesPending == null ? Map.of() : Map.copyOf(assigneesPending);
+        }
+
+        public TodaySummary(LocalDate date, boolean workday, String status, Progress progress, int problemsOpen,
+                            Responsible responsible, boolean handoverPendingAck) {
+            this(date, workday, status, progress, problemsOpen, responsible, handoverPendingAck, Map.of());
+        }
+
+        /** Bu kişiye atanmış bekleyen görev sayısı. */
+        public int assignedTo(Long userId) {
+            if (userId == null) return 0;
+            int n = 0;
+            for (Long v : assigneesPending.values()) if (userId.equals(v)) n++;
+            return n;
+        }
+    }
 
     /** Takımların bugünkü özeti (sabit sorgu sayısı). Yalnız yapılandırılmış + etkin takımlar. */
     public Map<Long, TodaySummary> todaySummaries(List<TeamCtx> ctxs) {
@@ -1353,8 +1383,42 @@ public class OnCallRoutineService {
             Progress pg = OnCallRoutinePlan.progress(s, today, nowLocal);
             HandoverRow h = hand.get(c.teamId());
             boolean pendingAck = prevKey.containsKey(c.teamId()) && (h == null || h.ackAt() == null);
-            out.put(c.teamId(), new TodaySummary(today, c.workday(today), wireStatus(c, today, row, today), pg,
-                    problems.getOrDefault(c.teamId(), 0), resp.getOrDefault(c.teamId(), Responsible.none()), pendingAck));
+            Map<String, Long> assigned = new HashMap<>();
+            String st = wireStatus(c, today, row, today);
+            if (c.workday(today) && (OnCallRoutineCodes.DAY_OPEN.equals(st) || OnCallRoutineCodes.DAY_NONE.equals(st))) {
+                for (Item i : s.items()) {
+                    if (i.removed() || i.resolved()) continue;
+                    Assignee a = assigneeOf(c.template(), i);
+                    if (a != null) assigned.put(i.key(), a.userId());
+                }
+            }
+            out.put(c.teamId(), new TodaySummary(today, c.workday(today), st, pg,
+                    problems.getOrDefault(c.teamId(), 0), resp.getOrDefault(c.teamId(), Responsible.none()), pendingAck,
+                    assigned));
+        }
+        return out;
+    }
+
+    /** Bir kişiye BUGÜN atanmış, bekleyen görev sayısı (N-C, bildirim kutusu "Görevlerim"). */
+    public record AssignedRow(Long teamId, String teamName, LocalDate date, int count) { }
+
+    /**
+     * Kişiye bugün atanmış bekleyen görevler takım takım (N-C). Yalnız modülün açık olduğu, kurulu + etkin + silinmemiş
+     * takımlar (ada göre ilk {@code maxTeams}); sayımı {@link #todaySummaries} yapar (sabit sorgu sayısı).
+     */
+    public List<AssignedRow> assignedTasksFor(Long userId, Collection<Long> teamIds, int maxTeams) {
+        if (userId == null || teamIds == null || teamIds.isEmpty()) return List.of();
+        Set<Long> ids = new LinkedHashSet<>();
+        for (Long t : teamIds) if (t != null && OnCallRoutineVisibility.visible(t)) ids.add(t);
+        if (ids.isEmpty()) return List.of();
+        List<TeamCtx> ctxs = liveCtxsByName(ids, maxTeams);
+        Map<Long, TodaySummary> sums = todaySummaries(ctxs);
+        List<AssignedRow> out = new ArrayList<>();
+        for (TeamCtx c : ctxs) {
+            TodaySummary s = sums.get(c.teamId());
+            if (s == null) continue;
+            int n = s.assignedTo(userId);
+            if (n > 0) out.add(new AssignedRow(c.teamId(), c.teamName(), s.date(), n));
         }
         return out;
     }
@@ -1444,6 +1508,8 @@ public class OnCallRoutineService {
             if (expectedVersion == null || row.templateVersion() != expectedVersion) {
                 throw templateConflict(row.templateVersion(), row.templateUpdatedByName(), row.templateUpdatedAt());
             }
+            // N-C: yeni / değişen varsayılan atanan etkin takım üyesi olmalı (eski, değişmeyen değer kaydı kilitlemez)
+            checkDefaultAssignees(teamId, t, old.unreadable() ? null : old.template());
             int active = t.activeCount();
             Settings s = OnCallRoutineSettings.read(row.settingsJson());
             List<String> unchecked = checkOnceDates(t, old.unreadable() ? null : old.template(), s, today(),
@@ -1864,7 +1930,10 @@ public class OnCallRoutineService {
         Set<Long> ids = new LinkedHashSet<>();
         if (t != null) {
             for (OnCallRoutineTemplate.Section s : t.sections()) {
-                for (OnCallRoutineTemplate.Task task : s.tasks()) ids.addAll(task.contactUserIds());
+                for (OnCallRoutineTemplate.Task task : s.tasks()) {
+                    ids.addAll(task.contactUserIds());
+                    if (task.assigneeUserId() != null) ids.add(task.assigneeUserId());   // N-C: varsayılan atanan
+                }
             }
         }
         List<Map<String, Object>> out = new ArrayList<>();
@@ -2200,8 +2269,8 @@ public class OnCallRoutineService {
         Map<String, Object> m = new LinkedHashMap<>();
         if (taskId != null) {
             Item i = s.find(kind, periodKey, taskId);
-            m.put("item", i == null ? null : OnCallRoutineWire.item(i, d, today, nowLocal, p.me(), byItem,
-                    imagesFor(List.of(i))));
+            m.put("item", i == null ? null : annotatedItem(c, i, OnCallRoutineWire.item(i, d, today, nowLocal, p.me(), byItem,
+                    imagesFor(List.of(i))), p.me()));
         }
         m.put("progress", OnCallRoutineWire.progress(OnCallRoutinePlan.progress(s, today, nowLocal),
                 store.countProblems(c.teamId(), OnCallRoutineCodes.PROBLEM_OPEN)));
@@ -2218,8 +2287,8 @@ public class OnCallRoutineService {
         DayRow row = store.day(c.teamId(), d.toString());
         Sheet s = sheet(c, d, row, store.items(c.teamId(), OnCallRoutinePlan.periodsSeenFrom(d)), today);
         Item i = s.find(kind, periodKey, taskId);
-        return i == null ? null : OnCallRoutineWire.item(i, d, today, nowLocal(), p.me(), store.openProblemsByItem(c.teamId()),
-                imagesFor(List.of(i)));
+        return i == null ? null : annotatedItem(c, i, OnCallRoutineWire.item(i, d, today, nowLocal(), p.me(),
+                store.openProblemsByItem(c.teamId()), imagesFor(List.of(i))), p.me());
     }
 
     // ── Paket A (2026-12-11): adımlar, dört göz onayı, kanıt görselleri ──────────────────────────
@@ -3127,11 +3196,23 @@ public class OnCallRoutineService {
     // Devralma
     // ═══════════════════════════════════════════════════════════════════════════════════════════
 
-    /** Anahtar doğrulaması: DAY = tarih, WEEK = devir dönemi anahtarı; [bugün − 7, bugün + 56]. İlk günü döner. */
+    /**
+     * Anahtar doğrulaması: DAY = tarih, WEEK = devir dönemi anahtarı, SHIFT = {@code <tarih>~<vardiya>} (vardiya şablonda
+     * olmalı); [bugün − 7, bugün + 56]. İlk günü döner.
+     */
     public LocalDate assignmentFirstDay(TeamCtx c, String scope, String key) {
+        String dateKey = key;
+        if (OnCallRoutineCodes.SCOPE_SHIFT.equals(scope)) {
+            if (key == null || key.length() < 12 || key.length() > 60 || key.indexOf('~') != 10) {
+                throw OnCallRoutineErrors.field("key", "Vardiya devralmasında anahtar yyyy-AA-gg~vardiya biçiminde olmalı.",
+                        "For a shift take-over the key must be yyyy-MM-dd~shift.");
+            }
+            dateKey = key.substring(0, 10);
+            if (c.template().shift(key.substring(11)) == null) throw OnCallRoutineErrors.shiftNotFound();
+        }
         LocalDate d;
         try {
-            d = LocalDate.parse(key == null ? "" : key);
+            d = LocalDate.parse(dateKey == null ? "" : dateKey);
         } catch (RuntimeException e) {
             throw OnCallRoutineErrors.field("key", "Anahtar yyyy-AA-gg biçiminde bir tarih olmalı.", "The key must be a yyyy-MM-dd date.");
         }
@@ -3148,8 +3229,8 @@ public class OnCallRoutineService {
                         + p.key() + ").", "For a week take-over the key must be the first day of the handover period ("
                         + p.key() + ").");
             }
-        } else if (!"DAY".equals(scope)) {
-            throw OnCallRoutineErrors.field("scope", "Kapsam DAY ya da WEEK olmalı.", "The scope must be DAY or WEEK.");
+        } else if (!"DAY".equals(scope) && !OnCallRoutineCodes.SCOPE_SHIFT.equals(scope)) {
+            throw OnCallRoutineErrors.field("scope", "Kapsam DAY, WEEK ya da SHIFT olmalı.", "The scope must be DAY, WEEK or SHIFT.");
         }
         return d;
     }
@@ -3192,6 +3273,366 @@ public class OnCallRoutineService {
     public String personName(Long userId) {
         Person p = persons(List.of(userId)).get(userId);
         return p == null ? null : p.name();
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════════════════════
+    // Vardiyalar ve görev ataması (N-C, 2026-12-24)
+    // ═══════════════════════════════════════════════════════════════════════════════════════════
+
+    /**
+     * Vardiyaların sorumluları (şablon sırasında); şablonda vardiya yoksa boş. Öncelik: GÜN devralması (bütün vardiyalar)
+     * &gt; VARDİYA devralması &gt; HAFTA devralması &gt; vardiya BAŞINDAKİ nöbetçi (çizelge / değişiklik; {@code slotsOfTeamAt}
+     * kuralı) &gt; yok. Takımdan ayrılmış devralan yok sayılır, bir alt kaynağa düşülür. Sabit sorgu: devralmalar, kişiler,
+     * üyelik (yalnız devralma varsa), nöbet dilimleri.
+     */
+    public Map<String, Responsible> shiftResponsibles(TeamCtx c, LocalDate d) {
+        Map<String, Responsible> out = new LinkedHashMap<>();
+        List<OnCallRoutineTemplate.Shift> shifts = c.template().shifts();
+        if (shifts.isEmpty()) return out;
+        String dayKey = d.toString();
+        String periodKey = c.period(d).key().toString();
+        Set<String> keys = new LinkedHashSet<>(List.of(dayKey, periodKey));
+        for (OnCallRoutineTemplate.Shift sh : shifts) keys.add(OnCallRoutineCodes.shiftKey(d, sh.id()));
+        AssignmentRow day = null;
+        AssignmentRow week = null;
+        Map<String, AssignmentRow> byShift = new HashMap<>();
+        for (AssignmentRow a : store.assignmentsOf(List.of(c.teamId()), keys)) {
+            if (OnCallRoutineCodes.SCOPE_DAY.equals(a.scope()) && dayKey.equals(a.scopeKey())) day = a;
+            else if (OnCallRoutineCodes.SCOPE_WEEK.equals(a.scope()) && periodKey.equals(a.scopeKey())) week = a;
+            else if (OnCallRoutineCodes.SCOPE_SHIFT.equals(a.scope())) byShift.put(a.scopeKey(), a);
+        }
+        Set<Long> userIds = new HashSet<>();
+        if (day != null) userIds.add(day.userId());
+        if (week != null) userIds.add(week.userId());
+        for (AssignmentRow a : byShift.values()) userIds.add(a.userId());
+        Map<Long, Person> people = persons(userIds);
+        Map<Long, Set<Long>> memberOf = userIds.isEmpty() ? new HashMap<>() : memberships(Set.of(c.teamId()));
+        Map<String, AssignmentRow> ignored = new HashMap<>();
+        Map<String, Instant> needSlot = new LinkedHashMap<>();
+        for (OnCallRoutineTemplate.Shift sh : shifts) {
+            String sid = sh.id();
+            Responsible r = takeover(day, people, memberOf, OnCallRoutineCodes.RESP_TAKEOVER_DAY, sid, ignored);
+            if (r == null) {
+                r = takeover(byShift.get(OnCallRoutineCodes.shiftKey(d, sid)), people, memberOf,
+                        OnCallRoutineCodes.RESP_TAKEOVER_SHIFT, sid, ignored);
+            }
+            if (r == null) r = takeover(week, people, memberOf, OnCallRoutineCodes.RESP_TAKEOVER_WEEK, sid, ignored);
+            if (r != null) {
+                out.put(sid, r.withIgnored(ignored.get(sid)));
+                continue;
+            }
+            if (c.scheduleEnabled()) needSlot.put(sid, OnCallRoutineCalendar.at(d, LocalTime.parse(sh.start())));
+        }
+        if (!needSlot.isEmpty() && onCall != null) {
+            try {
+                Map<Instant, OnCallService.OnCallPerson> slots = onCall.slotsOfTeamAt(c.teamId(), needSlot.values());
+                for (Map.Entry<String, Instant> e : needSlot.entrySet()) {
+                    OnCallService.OnCallPerson p = slots.get(e.getValue());
+                    if (p == null) continue;
+                    String name = p.displayName() == null || p.displayName().isBlank() ? p.username() : p.displayName();
+                    out.put(e.getKey(), new Responsible(p.userId(), name, p.username(), p.active(),
+                            p.override() ? OnCallRoutineCodes.RESP_OVERRIDE : OnCallRoutineCodes.RESP_SCHEDULE, null));
+                }
+            } catch (RuntimeException ex) {
+                log.debug("Vardiya nöbet dilimleri okunamadı (sorumlu atanmamış görünür): {}", ex.toString());
+            }
+        }
+        for (OnCallRoutineTemplate.Shift sh : shifts) {
+            out.putIfAbsent(sh.id(), Responsible.none());
+            AssignmentRow ig = ignored.get(sh.id());
+            if (ig != null) out.computeIfPresent(sh.id(), (k, r) -> r.withIgnored(ig));
+        }
+        return out;
+    }
+
+    /** Geçerli devralmadan sorumlu; geçersizse (takımdan ayrılmış) {@code ignored}'a yazar ve null döner. */
+    private static Responsible takeover(AssignmentRow a, Map<Long, Person> people, Map<Long, Set<Long>> memberOf,
+                                        String source, String slot, Map<String, AssignmentRow> ignored) {
+        if (a == null) return null;
+        if (takeoverValid(a, people, memberOf)) return fromPerson(people.get(a.userId()), source, a);
+        ignored.putIfAbsent(slot, a);
+        return null;
+    }
+
+    /** Vardiyanın {@code d} günündeki başlangıç / bitiş anları (son vardiya gece yarısını geçebilir → bitiş ertesi gün). */
+    static Instant shiftStart(LocalDate d, OnCallRoutineTemplate.Shift sh) {
+        return OnCallRoutineCalendar.at(d, LocalTime.parse(sh.start()));
+    }
+
+    static Instant shiftEnd(LocalDate d, OnCallRoutineTemplate.Shift sh) {
+        return OnCallRoutineCalendar.at(sh.crossesMidnight() ? d.plusDays(1) : d, LocalTime.parse(sh.end()));
+    }
+
+    /** Görevin bağlı olduğu vardiya (yalnız günlük görev ve şablonda var olan vardiya; yoksa null = bütün gün). */
+    static String shiftOf(Template t, Item i) {
+        if (t == null || i == null || !OnCallRoutineCodes.KIND_DAY.equals(i.periodKind())) return null;
+        OnCallRoutineTemplate.Located loc = t.find(i.taskId());
+        if (loc == null || loc.task().shiftId() == null) return null;
+        return t.shift(loc.task().shiftId()) == null ? null : loc.task().shiftId();
+    }
+
+    /**
+     * Görevin geçerli atananı: günlük atama (satırda; 0 = kimse) ya da şablonun varsayılanı. {@code source} = "day" /
+     * "template"; atanmamışsa null.
+     */
+    record Assignee(Long userId, String source) { }
+
+    static Assignee assigneeOf(Template t, Item i) {
+        Long day = i.row() == null ? null : i.row().ex().assigneeId();
+        if (day != null) {
+            return day == OnCallRoutineCodes.ASSIGNEE_NOBODY ? null : new Assignee(day, OnCallRoutineCodes.ASSIGNEE_DAY);
+        }
+        OnCallRoutineTemplate.Located loc = t == null ? null : t.find(i.taskId());
+        Long def = loc == null ? null : loc.task().assigneeUserId();
+        return def == null ? null : new Assignee(def, OnCallRoutineCodes.ASSIGNEE_TEMPLATE);
+    }
+
+    /**
+     * Görev tel biçimlerine vardiya ({@code shift_id}) ve atanan ({@code assignee}) alanlarını ekler — SABİT sorgu: atananı
+     * olan görev varsa bir kişi + bir üyelik okuması (yoksa hiç). Üyelik okunamazsa {@code member: null} (bilinmiyor).
+     */
+    void annotateItems(TeamCtx c, List<Item> items, List<Map<String, Object>> wires, Long me) {
+        Template t = c.template();
+        Map<Item, Assignee> who = new HashMap<>();
+        Set<Long> ids = new HashSet<>();
+        for (Item i : items) {
+            Assignee a = assigneeOf(t, i);
+            if (a != null) {
+                who.put(i, a);
+                ids.add(a.userId());
+            }
+        }
+        Map<Long, Person> people = ids.isEmpty() ? Map.of() : safePersons(ids);
+        Map<Long, Set<Long>> memberOf = ids.isEmpty() ? Map.of() : memberships(Set.of(c.teamId()));
+        for (int k = 0; k < items.size() && k < wires.size(); k++) {
+            Item i = items.get(k);
+            Map<String, Object> w = wires.get(k);
+            if (w == null) continue;
+            w.put("shift_id", shiftOf(t, i));
+            Assignee a = who.get(i);
+            if (a == null) {
+                w.put("assignee", null);
+                // Gün için "kimseye atanmasın" seçildiyse (şablon varsayılanı bastırıldı) arayüz "varsayılana dön" sunabilsin
+                if (i.row() != null && Objects.equals(i.row().ex().assigneeId(), OnCallRoutineCodes.ASSIGNEE_NOBODY)) {
+                    w.put("assignee_cleared", true);
+                }
+                continue;
+            }
+            Person per = people == null ? null : people.get(a.userId());
+            Map<String, Object> am = new LinkedHashMap<>();
+            am.put("user_id", a.userId());
+            am.put("name", per == null ? null : per.name());
+            am.put("active", per != null && per.active());
+            am.put("deleted", people != null && per == null);
+            Boolean member = memberOf == null ? null
+                    : memberOf.getOrDefault(a.userId(), Set.of()).contains(c.teamId());
+            am.put("member", member);
+            am.put("is_me", me != null && me.equals(a.userId()));
+            am.put("source", a.source());
+            w.put("assignee", am);
+        }
+    }
+
+    /** Kişi okuması; hata → null (ad bilinmiyor; görev yine çizilir). */
+    private Map<Long, Person> safePersons(Collection<Long> ids) {
+        try {
+            return persons(ids);
+        } catch (RuntimeException e) {
+            log.debug("Atanan kişiler okunamadı: {}", e.toString());
+            return null;
+        }
+    }
+
+    /** Tek görevin tel biçimi + vardiya / atanan alanları. */
+    Map<String, Object> annotatedItem(TeamCtx c, Item i, Map<String, Object> w, Long me) {
+        if (i == null || w == null) return w;
+        List<Map<String, Object>> one = new ArrayList<>();
+        one.add(w);
+        annotateItems(c, List.of(i), one, me);
+        return w;
+    }
+
+    /**
+     * Gün sayfasının vardiya bloğu (yalnız şablonda vardiya varsa; yoksa null — tel alanı yazılmaz). Her vardiya: kimlik,
+     * ad, saat, sorumlu, kendi devir notu, önceki vardiyanın notu (ilk vardiya için önceki günün son vardiyası), bekleyen
+     * görev sayısı, şu an sürüyor mu. Sabit sorgu: sorumlular + notlar (iki gün) birer kez.
+     */
+    List<Map<String, Object>> shiftsBlock(TeamCtx c, Perms p, Sheet sheet, LocalDate d, LocalDate today, Instant now) {
+        List<OnCallRoutineTemplate.Shift> shifts = c.template().shifts();
+        if (shifts.isEmpty()) return null;
+        Map<String, Responsible> resp = shiftResponsibles(c, d);
+        Map<String, OnCallRoutineStore.ShiftNoteRow> notes = new HashMap<>();
+        for (OnCallRoutineStore.ShiftNoteRow r : store.shiftNotes(c.teamId(), List.of(d.toString(), d.minusDays(1).toString()))) {
+            notes.put(r.day() + "|" + r.shiftId(), r);
+        }
+        Map<String, Integer> pending = new HashMap<>();
+        Map<String, Integer> total = new HashMap<>();
+        for (Item i : sheet.items()) {
+            String sid = shiftOf(c.template(), i);
+            if (sid == null || i.removed()) continue;
+            total.merge(sid, 1, Integer::sum);
+            if (!i.resolved()) pending.merge(sid, 1, Integer::sum);
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        OnCallRoutineTemplate.Shift prev = null;
+        for (OnCallRoutineTemplate.Shift sh : shifts) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", sh.id());
+            m.put("name", sh.name());
+            m.put("start", sh.start());
+            m.put("end", sh.end());
+            m.put("crosses_midnight", sh.crossesMidnight());
+            Responsible r = resp.getOrDefault(sh.id(), Responsible.none());
+            m.put("responsible", responsibleWire(c, r, p.me()));
+            m.put("current", !now.isBefore(shiftStart(d, sh)) && now.isBefore(shiftEnd(d, sh)));
+            m.put("total", total.getOrDefault(sh.id(), 0));
+            m.put("pending", pending.getOrDefault(sh.id(), 0));
+            m.put("note", shiftNoteWire(notes.get(d + "|" + sh.id())));
+            boolean mineOrManager = p.canWork() && (p.canManage() || (p.me() != null && p.me().equals(r.userId())));
+            m.put("can_write_note", mineOrManager && c.workday(d) && inWindow(d, today) && !c.deleted());
+            Map<String, Object> pv = null;
+            OnCallRoutineStore.ShiftNoteRow pr = null;
+            String prevName = null;
+            String prevId = null;
+            if (prev != null) {
+                pr = notes.get(d + "|" + prev.id());
+                prevName = prev.name();
+                prevId = prev.id();
+            } else {
+                OnCallRoutineTemplate.Shift last = shifts.get(shifts.size() - 1);
+                pr = notes.get(d.minusDays(1) + "|" + last.id());
+                prevName = last.name();
+                prevId = last.id();
+            }
+            if (pr != null && pr.note() != null && !pr.note().isBlank()) {
+                pv = new LinkedHashMap<>(shiftNoteWire(pr));
+                pv.put("shift_id", prevId);
+                pv.put("shift_name", prevName);
+                pv.put("day", pr.day());
+            }
+            m.put("previous_note", pv);
+            out.add(m);
+            prev = sh;
+        }
+        return out;
+    }
+
+    static Map<String, Object> shiftNoteWire(OnCallRoutineStore.ShiftNoteRow r) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("note", r == null || r.note() == null ? "" : r.note());
+        m.put("note_version", r == null ? 0 : r.noteVersion());
+        m.put("note_by_name", r == null ? null : r.noteByName());
+        m.put("note_at", r == null ? null : OnCallRoutineWire.z(r.noteAt()));
+        return m;
+    }
+
+    /**
+     * Vardiya devir notu: yalnız o vardiyanın sorumlusu ya da takım yöneticisi; iş günü, düzenleme penceresi; iyimser
+     * kilit ({@code note_version}). Kilit sırası takım → not satırı.
+     */
+    public NoteResult saveShiftNote(TeamCtx c, Perms p, LocalDate d, String shiftId, String note, int noteVersion, Actor a) {
+        OnCallRoutineTemplate.Shift sh = c.template().shift(shiftId);
+        if (sh == null) throw OnCallRoutineErrors.shiftNotFound();
+        checkDayWrite(c, d, today());
+        if (!c.workday(d)) throw OnCallRoutineErrors.notWorkday();
+        if (!p.canManage()) {
+            Responsible r = shiftResponsibles(c, d).getOrDefault(shiftId, Responsible.none());
+            if (p.me() == null || !p.me().equals(r.userId())) throw OnCallRoutineErrors.shiftNoteNotAllowed();
+        }
+        Instant now = now();
+        String at = OnCallRoutineStore.ts(now);
+        String value = note == null || note.isEmpty() ? null : note;
+        store.ensureShiftNote(c.teamId(), d.toString(), shiftId, now);
+        return tx.execute(st -> {
+            lockLiveTeam(c.teamId());
+            OnCallRoutineStore.ShiftNoteRow row = store.lockShiftNote(c.teamId(), d.toString(), shiftId);
+            if (row == null) throw OnCallRoutineErrors.shiftNotFound();
+            if (Objects.equals(row.note(), value)) return new NoteResult(false, shiftNoteWire(row));
+            if (row.noteVersion() != noteVersion) throw OnCallRoutineErrors.noteChanged(shiftNoteWire(row));
+            int n = store.saveShiftNote(row.id(), row.noteVersion(), value, a.id(), a.name(), at);
+            if (n != 1) throw OnCallRoutineErrors.noteChanged(shiftNoteWire(store.lockShiftNote(c.teamId(), d.toString(), shiftId)));
+            Map<String, Object> det = new LinkedHashMap<>();
+            det.put("shift_id", shiftId);
+            det.put("shift_name", sh.name());
+            det.put("length", value == null ? 0 : value.length());
+            event(c.teamId(), d.toString(), OnCallRoutineCodes.EV_SHIFT_NOTE, null, null, a, at, det);
+            return new NoteResult(true, shiftNoteWire(store.lockShiftNote(c.teamId(), d.toString(), shiftId)));
+        });
+    }
+
+    /**
+     * Görevi bu dönem için bir üyeye atar ({@code assigneeId} &gt; 0), kimseye atamaz ({@link OnCallRoutineCodes#ASSIGNEE_NOBODY})
+     * ya da şablonun varsayılanına döndürür ({@code null}). Atama işareti ENGELLEMEZ (herkes tikleyebilir). Kapanmış günün
+     * günlük görevi değişmez. Değişiklik yoksa {@code false}.
+     */
+    public boolean assignTask(TeamCtx c, LocalDate d, String taskId, String kind, String periodKey, Long assigneeId,
+                              String assigneeName, Actor a) {
+        checkDayWrite(c, d, today());
+        Instant now = now();
+        String at = OnCallRoutineStore.ts(now);
+        Row existing = store.item(c.teamId(), kind, periodKey, taskId);
+        Item planned = plannedItem(c, d, taskId, kind, periodKey, existing);
+        ensureDayRow(c, d, now);
+        Boolean changed = tx.execute(st -> {
+            lockLiveTeam(c.teamId());
+            DayRow day = store.lockDay(c.teamId(), d.toString());
+            if (OnCallRoutineCodes.KIND_DAY.equals(kind) && day != null && OnCallRoutineCodes.completed(day.status())) {
+                throw OnCallRoutineErrors.dayCompleted(dayBrief(day));
+            }
+            if (planned != null) {
+                store.insertItemIfAbsent(c.teamId(), planned, OnCallRoutineCodes.PENDING, OnCallRoutineCodes.SRC_TOUCH,
+                        c.templateVersion(), now);
+            }
+            Row row = store.lockItem(c.teamId(), kind, periodKey, taskId);
+            if (row == null) throw OnCallRoutineErrors.taskNotFound();
+            if (Objects.equals(row.ex().assigneeId(), assigneeId)) return false;
+            String name = assigneeId == null || assigneeId == OnCallRoutineCodes.ASSIGNEE_NOBODY ? null
+                    : OnCallRoutineStore.fit(assigneeName, 200);
+            store.setItemAssignee(row.id(), assigneeId, name, at);
+            Map<String, Object> det = new LinkedHashMap<>();
+            det.put("title", row.title());
+            det.put("assignee_name", name);
+            det.put("mode", assigneeId == null ? OnCallRoutineCodes.ASSIGNEE_TEMPLATE
+                    : assigneeId == OnCallRoutineCodes.ASSIGNEE_NOBODY ? "nobody" : OnCallRoutineCodes.ASSIGNEE_DAY);
+            event(c.teamId(), d.toString(), OnCallRoutineCodes.EV_TASK_ASSIGN, taskId, null, a, at, det);
+            return true;
+        });
+        return Boolean.TRUE.equals(changed);
+    }
+
+    /** Şablonun varsayılan atananları (yalnız ETKİN takım üyesi kabul edilir; değişmeyen eski değer yeniden denetlenmez). */
+    void checkDefaultAssignees(Long teamId, Template t, Template old) {
+        Map<String, Long> before = new HashMap<>();
+        if (old != null) {
+            for (OnCallRoutineTemplate.Section s : old.sections()) {
+                for (OnCallRoutineTemplate.Task k : s.tasks()) {
+                    if (k.assigneeUserId() != null) before.put(k.id(), k.assigneeUserId());
+                }
+            }
+        }
+        Map<String, String> fields = new LinkedHashMap<>();
+        Map<String, Long> wanted = new LinkedHashMap<>();
+        for (OnCallRoutineTemplate.Section s : t.sections()) {
+            for (OnCallRoutineTemplate.Task k : s.tasks()) {
+                Long id = k.assigneeUserId();
+                if (id == null || id.equals(before.get(k.id()))) continue;
+                String f = "template." + s.id() + "." + k.id() + ".assignee_user_id";
+                fields.put(f, k.id());
+                wanted.put(f, id);
+            }
+        }
+        if (wanted.isEmpty()) return;
+        Set<Long> members = new HashSet<>();
+        for (Object[] r : users.findActiveMemberRowsOfTeams(List.of(teamId))) {
+            if (r != null && r[0] instanceof Number n) members.add(n.longValue());
+        }
+        for (Map.Entry<String, Long> e : wanted.entrySet()) {
+            if (!members.contains(e.getValue())) {
+                throw OnCallRoutineErrors.field(e.getKey(),
+                        "Varsayılan sorumlu bu takımın etkin bir üyesi değil. Listeden takım üyesi birini seçin.",
+                        "The default assignee isn't an active member of this team. Pick a team member from the list.");
+            }
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════════════════════════════

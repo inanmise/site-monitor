@@ -25,6 +25,9 @@ function TeamRow({ r, t, onClick }) {
   const required = Number(r.required)
   const resolved = Number(r.resolved)
   const known = Number.isFinite(required) && Number.isFinite(resolved) && required > 0
+  // N-C (2026-12-25): bana atanmış bekleyen görevler (sorumlu olmasam da); alan yok (eski sunucu) = rozet yok
+  const assignedRaw = Number(r.assigned_to_me)
+  const assigned = Number.isFinite(assignedRaw) && assignedRaw > 0 ? Math.floor(assignedRaw) : 0
   const facts = []
   if (r.workday === false || r.code === 'NOT_WORKDAY') {
     const holiday = r.non_workday_reason === 'HOLIDAY' && typeof r.holiday_name === 'string' && r.holiday_name.trim()
@@ -42,8 +45,14 @@ function TeamRow({ r, t, onClick }) {
         {facts.length > 0 && (
           <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="mydash-or-facts">{facts.join(' · ')}</span>
         )}
-        {(r.responsible_me === true || r.handover_pending_ack === true) && (
+        {(r.responsible_me === true || r.handover_pending_ack === true || assigned > 0) && (
           <span className="mt-1 flex flex-wrap gap-1">
+            {assigned > 0 && (
+              <Badge variant="outline" data-slot="mydash-or-assigned" data-count={assigned}
+                className={cn(TONE_CLASS.warning, 'h-auto overflow-visible rounded-md whitespace-normal')}>
+                {t(assigned === 1 ? 'mydash.or.assignedToMe.one' : 'mydash.or.assignedToMe', assigned)}
+              </Badge>
+            )}
             {r.responsible_me === true && (
               <Badge variant="outline" data-slot="mydash-or-me"
                 className={cn(TONE_CLASS.info, 'h-auto overflow-visible rounded-md whitespace-normal')}>{t('mydash.or.youOnCall')}</Badge>

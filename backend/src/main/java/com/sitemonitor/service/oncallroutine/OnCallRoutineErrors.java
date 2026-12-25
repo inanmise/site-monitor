@@ -185,6 +185,20 @@ public final class OnCallRoutineErrors {
                 "You can't assign the routine to someone else: while the team has an on-call schedule only a team manager can. You can take it over yourself."));
     }
 
+    /** Vardiya şablonda yok (N-C, 2026-12-24): şablon değişmiş ya da kimlik bozuk. */
+    public static CodedNotFoundException shiftNotFound() {
+        return new CodedNotFoundException("SHIFT_NOT_FOUND", Msg.t(
+                "Vardiya şablonda yok; şablon bu arada değişmiş olabilir. Sayfayı yenileyip güncel vardiyayı seçin.",
+                "The shift isn't in the template; the template may have changed meanwhile. Reload the page and pick a current shift."));
+    }
+
+    /** Vardiya devir notunu yalnız o vardiyanın sorumlusu ya da takım yöneticisi yazar. */
+    public static CodedForbiddenException shiftNoteNotAllowed() {
+        return new CodedForbiddenException("SHIFT_NOTE_NOT_ALLOWED", Msg.t(
+                "Vardiya devir notunu yalnız o vardiyanın sorumlusu ya da takım yöneticisi yazabilir.",
+                "Only the shift's responsible person or a team manager can write the shift handover note."));
+    }
+
     public static FieldValidationException assigneeNotMember() {
         return new FieldValidationException("ASSIGNEE_NOT_MEMBER", "user_id", Msg.t(
                 "Seçilen kişi bu takımın etkin bir üyesi değil. Listeden takım üyesi birini seçin.",

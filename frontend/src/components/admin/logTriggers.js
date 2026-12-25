@@ -35,6 +35,9 @@ const SMTP_KEYS = {
   ONCALL_ROUTINE_PROBLEM_REPLY: 'logtrig.ONCALL_ROUTINE_PROBLEM_REPLY',
   ONCALL_ROUTINE_PROBLEM_ASSIGNED: 'logtrig.ONCALL_ROUTINE_PROBLEM_ASSIGNED',
   ONCALL_ROUTINE_SLA: 'logtrig.ONCALL_ROUTINE_SLA',   // paket B (2026-12-11): sorun çözüm süresi aşıldı
+  // Paket N-C (2026-12-25): gün sonu Teams / Slack özeti (bildirim grubu kanalı) ve eksik / kaçan gün müdür postası
+  ONCALL_ROUTINE_SUMMARY: 'logtrig.ONCALL_ROUTINE_SUMMARY',
+  ONCALL_ROUTINE_MANAGER: 'logtrig.ONCALL_ROUTINE_MANAGER',
   // Kişi yaşam döngüsü (Y2, 2026-12-03): AD eşitlemesi bildirimi, paylaşım süresi hatırlatması, test postaları
   AD_ACCOUNT_SYNC: 'logtrig.AD_ACCOUNT_SYNC',
   TEAM_ACCESS_EXPIRY: 'logtrig.TEAM_ACCESS_EXPIRY',
