@@ -288,9 +288,14 @@ export function PublishDialog({ boardName, body = null, manageable = [], onPubli
     setBusy(true)
     setError(null)
     let res = null
-    try { res = await onPublish({ teamId: Number(team.team_id), name: normalizeName(name), version: Number(team.version) || 0 }) } catch { res = null }
+    try {
+      res = await onPublish({ teamId: Number(team.team_id), name: normalizeName(name), version: Number(team.version) || 0 })
+    } catch {
+      res = null
+    } finally {
+      if (aliveRef.current) setBusy(false)
+    }
     if (!aliveRef.current) return
-    setBusy(false)
     if (res?.success) { onDone?.(res, team); onClose(); return }
     if (res?.code === 'CONCURRENT_MODIFICATION') {
       onStale?.()
