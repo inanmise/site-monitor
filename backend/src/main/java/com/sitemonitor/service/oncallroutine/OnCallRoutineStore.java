@@ -744,7 +744,7 @@ public class OnCallRoutineStore {
             + "section_title, description, links_json, signals, required, frequency, window_from, window_to, state, state_by_id, "
             + "state_by_name, state_at, skip_reason, note, note_version, note_by_name, note_at, template_version, version, "
             + "quality_json, measure_value, measure_alert, verified_signal, verified_value, approved_by_id, approved_by_name, "
-            + "approved_at, steps_json, assignee_id, assignee_name";
+            + "approved_at, steps_json, assignee_id, assignee_name, evidence_json, signals_json";
 
     private static final RowMapper<OnCallRoutinePlan.Row> ITEM = (rs, n) -> new OnCallRoutinePlan.Row(lng(rs, "id"),
             rs.getString("task_id"), rs.getString("section_id"), rs.getString("period_kind"), rs.getString("period_key"),
@@ -768,12 +768,14 @@ public class OnCallRoutineStore {
         String st = rs.getString("steps_json");
         Long asg = lng(rs, "assignee_id");
         String asgName = rs.getString("assignee_name");
+        String ev = rs.getString("evidence_json");
+        String sig = rs.getString("signals_json");
         if (q == null && mv == null && ma == null && vs == null && vv == null && ab == null && an == null && aa == null
-                && st == null && asg == null && asgName == null) {
+                && st == null && asg == null && asgName == null && ev == null && sig == null) {
             return null;
         }
         Boolean alert = ma == null ? null : (ma instanceof Boolean b ? b : Boolean.valueOf(String.valueOf(ma)));
-        return new OnCallRoutinePlan.RowExtra(q, mv, alert, vs, vv, ab, an, aa, st, asg, asgName);
+        return new OnCallRoutinePlan.RowExtra(q, mv, alert, vs, vv, ab, an, aa, st, asg, asgName, ev, sig);
     }
 
     /** Takımın verilen dönemlerdeki satırları. */
@@ -861,15 +863,33 @@ public class OnCallRoutineStore {
         TickQuality t = q == null ? TickQuality.NONE : q;
         return jdbc.update("UPDATE oncall_routine_items SET state = ?, state_by_id = ?, state_by_name = ?, state_at = ?, "
                 + "skip_reason = ?, measure_value = ?, measure_alert = ?, verified_signal = ?, verified_value = ?, "
-                + "approved_by_id = NULL, approved_by_name = NULL, approved_at = NULL, version = version + 1, updated_at = ? "
-                + "WHERE id = ? AND version = ?",
+                + "signals_json = ?, approved_by_id = NULL, approved_by_name = NULL, approved_at = NULL, "
+                + "version = version + 1, updated_at = ? WHERE id = ? AND version = ?",
                 state, byId, fit(byName, 200), at, fit(skipReason, 300), fit(t.measureValue(), 500), t.measureAlert(),
-                t.verifiedSignal(), t.verifiedValue(), at, id, expectedVersion);
+                t.verifiedSignal(), t.verifiedValue(), t.signalsJson(), at, id, expectedVersion);
     }
 
-    /** "Yapıldı" tikinin kalite alanları (yoksa hepsi null). */
-    public record TickQuality(String measureValue, Boolean measureAlert, String verifiedSignal, Long verifiedValue) {
-        public static final TickQuality NONE = new TickQuality(null, null, null, null);
+    /**
+     * "Yapıldı" tikinin kalite alanları (yoksa hepsi null). {@code signalsJson} (2026-12-25, N-B) = tik anındaki sinyal
+     * değerleri; her durum değişiminde yeniden yazılır (yapıldı dışındaki durumlarda null).
+     */
+    public record TickQuality(String measureValue, Boolean measureAlert, String verifiedSignal, Long verifiedValue,
+                              String signalsJson) {
+        public static final TickQuality NONE = new TickQuality(null, null, null, null, null);
+
+        /** N-B öncesi biçim (tik anı sinyalleri yok). */
+        public TickQuality(String measureValue, Boolean measureAlert, String verifiedSignal, Long verifiedValue) {
+            this(measureValue, measureAlert, verifiedSignal, verifiedValue, null);
+        }
+    }
+
+    /**
+     * Görevin izleme kanıtını yazar (2026-12-25, N-B): hedefli UPDATE, sürüm ARTMAZ (eşzamanlı tik bozulmaz); satır kilitliyken
+     * çağrılır. 0 satır = satır yok.
+     */
+    public int setItemEvidence(Long id, String evidenceJson, String at) {
+        return jdbc.update("UPDATE oncall_routine_items SET evidence_json = ?, updated_at = ? WHERE id = ?",
+                evidenceJson, at, id);
     }
 
     /** Dört göz onayı / geri alma — sürüm CAS'ı ile (satır kilitliyken çağrılır). */
@@ -1725,11 +1745,13 @@ public class OnCallRoutineStore {
     public List<Object[]> exportItems(Long teamId, String from, String to, int limit) {
         return jdbc.query("SELECT due_day, period_kind, period_key, section_title, title, state, state_by_name, state_at, "
                 + "skip_reason, note, measure_value, measure_alert, verified_signal, verified_value, approved_by_name, "
-                + "approved_at, steps_json FROM oncall_routine_items WHERE team_id = ? AND due_day >= ? AND due_day <= ? "
+                + "approved_at, steps_json, evidence_json, signals_json FROM oncall_routine_items WHERE team_id = ? "
+                + "AND due_day >= ? AND due_day <= ? "
                 + "ORDER BY due_day, id LIMIT ?", (rs, n) -> new Object[] {rs.getString(1), rs.getString(2), rs.getString(3),
                 rs.getString(4), rs.getString(5), rs.getString(6), rs.getString(7), rs.getString(8), rs.getString(9),
                 rs.getString(10), rs.getString(11), rs.getObject(12), rs.getString(13), lng(rs, "verified_value"),
-                rs.getString(15), rs.getString(16), rs.getString(17)}, teamId, from, to, limit);
+                rs.getString(15), rs.getString(16), rs.getString(17), rs.getString(18), rs.getString(19)},
+                teamId, from, to, limit);
     }
 
     /**

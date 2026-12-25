@@ -75,11 +75,19 @@ public final class OnCallRoutineSettings {
 
     public record Settings(boolean enabled, List<Integer> workdays, boolean skipHolidays, String dayStart,
                            Reminders reminders, Notice completionNotice, Notice handoverNotice, List<String> messageTemplates,
-                           ProblemRules problems, boolean channelSummary, boolean managerNotice) {
+                           ProblemRules problems, boolean channelSummary, boolean managerNotice, boolean autoComplete) {
         public Settings {
             workdays = workdays == null ? List.of() : List.copyOf(workdays);
             messageTemplates = messageTemplates == null ? List.of() : List.copyOf(messageTemplates);
             if (problems == null) problems = defaultProblems();
+        }
+
+        /** Otomatik tamamlama kapalı (2026-12-25 N-B öncesi biçim). */
+        public Settings(boolean enabled, List<Integer> workdays, boolean skipHolidays, String dayStart,
+                        Reminders reminders, Notice completionNotice, Notice handoverNotice, List<String> messageTemplates,
+                        ProblemRules problems, boolean channelSummary, boolean managerNotice) {
+            this(enabled, workdays, skipHolidays, dayStart, reminders, completionNotice, handoverNotice, messageTemplates,
+                    problems, channelSummary, managerNotice, false);
         }
 
         /** Kanal özeti ve müdür bildirimi kapalı (2026-12-24 N-C öncesi biçim). */
@@ -151,7 +159,7 @@ public final class OnCallRoutineSettings {
         List<String> templates = templatesOrNull(m.get("message_templates"), false);
         return new Settings(enabled, workdays, skip, dayStart, r, c, h, templates == null ? List.of() : templates,
                 lenientProblems(m.get("problems")), Boolean.TRUE.equals(m.get("channel_summary")),
-                Boolean.TRUE.equals(m.get("manager_notice")));
+                Boolean.TRUE.equals(m.get("manager_notice")), Boolean.TRUE.equals(m.get("auto_complete")));
     }
 
     /** Sorun ayarları esnek okuma: aralık dışı sayı → varsayılan. */
@@ -275,7 +283,10 @@ public final class OnCallRoutineSettings {
                 ? bool(patch.get("channel_summary"), "settings.channel_summary") : s.channelSummary();
         boolean managerNotice = patch.containsKey("manager_notice")
                 ? bool(patch.get("manager_notice"), "settings.manager_notice") : s.managerNotice();
-        return new Settings(enabled, workdays, skip, dayStart, r, c, h, templates, problems, channelSummary, managerNotice);
+        boolean autoComplete = patch.containsKey("auto_complete")
+                ? bool(patch.get("auto_complete"), "settings.auto_complete") : s.autoComplete();
+        return new Settings(enabled, workdays, skip, dayStart, r, c, h, templates, problems, channelSummary, managerNotice,
+                autoComplete);
     }
 
     /**
@@ -485,6 +496,8 @@ public final class OnCallRoutineSettings {
         // N-C (2026-12-24): gün özeti kanala, tamamlanmayan gün için müdür bildirimi — varsayılan kapalı
         m.put("channel_summary", s.channelSummary());
         m.put("manager_notice", s.managerNotice());
+        // N-B (2026-12-25): bağlı izlemesi sağlıklı görevi otomatik tamamlama — varsayılan kapalı
+        m.put("auto_complete", s.autoComplete());
         return m;
     }
 
@@ -522,6 +535,7 @@ public final class OnCallRoutineSettings {
         // N-C: kapalıyken YAZILMAZ (eski belgeler birebir aynı kalır)
         if (!s.channelSummary()) m.remove("channel_summary");
         if (!s.managerNotice()) m.remove("manager_notice");
+        if (!s.autoComplete()) m.remove("auto_complete");
         return JSON.writeValueAsString(m);
     }
 }

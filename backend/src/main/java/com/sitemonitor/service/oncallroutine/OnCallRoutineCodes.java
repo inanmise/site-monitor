@@ -115,7 +115,8 @@ public final class OnCallRoutineCodes {
             "ROUTINE_NOT_DELETED", "SHARE_SOURCE_NOT_FOUND", "SHARE_NO_RECIPIENT", "COMMENT_NOT_FOUND",
             "MESSAGE_TEMPLATES_MANAGER_ONLY", "EVIDENCE_REQUIRED", "VERIFY_NOT_MET", "VERIFY_UNAVAILABLE",
             "APPROVAL_SAME_PERSON", "APPROVAL_NOT_ALLOWED", "APPROVAL_NOT_NEEDED", "STEP_NOT_FOUND",
-            "ITEM_IMAGE_LIMIT", "SHIFT_NOT_FOUND", "SHIFT_NOTE_NOT_ALLOWED");
+            "ITEM_IMAGE_LIMIT", "SHIFT_NOT_FOUND", "SHIFT_NOTE_NOT_ALLOWED", "TASK_MONITOR_MISSING",
+            "MONITOR_CHECK_NOT_ALLOWED");
 
     // ── Olay türleri (§2.9) ──────────────────────────────────────────────────────────────────────
     public static final String EV_ITEM_DONE = "ITEM_DONE";
@@ -156,6 +157,9 @@ public final class OnCallRoutineCodes {
     /** Vardiya devir notu ve görevi üyeye atama (2026-12-24, N-C). */
     public static final String EV_SHIFT_NOTE = "SHIFT_NOTE";
     public static final String EV_TASK_ASSIGN = "TASK_ASSIGN";
+    /** Görevden izleme kontrolü kanıtı ve otomatik tamamlama (2026-12-25, N-B). */
+    public static final String EV_ITEM_EVIDENCE = "ITEM_EVIDENCE";
+    public static final String EV_ITEM_AUTO_DONE = "ITEM_AUTO_DONE";
 
     public static final List<String> EVENT_KINDS = List.of(
             "ITEM_DONE", "ITEM_PENDING", "ITEM_SKIPPED", "ITEM_NOTE", "SECTION_DONE", "PROBLEM_OPEN", "PROBLEM_UPDATE",
@@ -163,7 +167,7 @@ public final class OnCallRoutineCodes {
             "DAY_REOPEN", "DAY_NOTE", "DAY_CLOSE", "HANDOVER_NOTE", "HANDOVER_ACK", "TAKEOVER", "TAKEOVER_CLEAR",
             "ROUTINE_DELETE", "ROUTINE_RESTORE", "ROUTINE_START_FRESH", "SHARE", "PROBLEM_ASSIGN", "PROBLEM_COMMENT",
             "PROBLEM_COMMENT_DELETE", "ITEM_APPROVED", "ITEM_UNAPPROVED", "ITEM_IMAGE", "PROBLEM_LINK", "SHIFT_NOTE",
-            "TASK_ASSIGN");
+            "TASK_ASSIGN", "ITEM_EVIDENCE", "ITEM_AUTO_DONE");
 
     // ── Gün durumları (§1.6) ─────────────────────────────────────────────────────────────────────
     public static final String DAY_OPEN = "OPEN";

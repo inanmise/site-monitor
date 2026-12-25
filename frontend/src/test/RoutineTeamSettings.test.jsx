@@ -344,6 +344,33 @@ describe('sorun yönetimi (paket B)', () => {
   })
 })
 
+describe('izlemeyle otomatik tamamlama (N-B)', () => {
+  it('eski sunucu (alan yok): anahtar çizilmez', async () => {
+    await mount()
+    expect($('or-set-auto')).toBeNull()
+    expect($('or-set-auto-complete')).toBeNull()
+  })
+
+  it('alan gelince varsayılan KAPALI görünür; açılınca yalnız o alan gider', async () => {
+    r().template.mockResolvedValue(loaded({ settings: { ...SETTINGS, auto_complete: false } }))
+    await mount()
+    const ac = $('or-set-auto-complete')
+    expect(ac.getAttribute('aria-checked')).toBe('false')
+    expect($('or-set-auto').textContent).toContain(TR['or.set.autoCompleteHint'])
+    fireEvent.click(ac)
+    fireEvent.click(saveBtn())
+    await waitFor(() => expect(r().saveSettings).toHaveBeenCalled())
+    expect(lastBody()).toEqual({ version: 3, settings: { auto_complete: true } })
+  })
+
+  it('salt okunur kullanıcıda anahtar kilitli', async () => {
+    r().template.mockResolvedValue(loaded({ settings: { ...SETTINGS, auto_complete: true } }))
+    await mount({ canEdit: false })
+    expect($('or-set-auto-complete').getAttribute('aria-checked')).toBe('true')
+    expect($('or-set-auto-complete').disabled).toBe(true)
+  })
+})
+
 describe('gün özeti ve yönetici bildirimi (N-C)', () => {
   it('eski sunucu (alanlar yok): iki anahtar çizilmez', async () => {
     await mount()

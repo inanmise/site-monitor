@@ -1,9 +1,51 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-25T21:23:32Z",
+  "generatedAt": "2026-12-25T23:08:57Z",
   "repo": "inanmise/site-monitor",
-  "count": 951,
+  "count": 952,
   "releases": [
+    {
+      "version": "20.281.0",
+      "tag": "v20.281.0",
+      "releasedAt": "2026-12-25T23:08:46Z",
+      "commit": "3751317f9fe916a95c9aa66928b40e43623342fd",
+      "prevVersion": "20.280.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 2,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "nobet",
+          "breaking": false,
+          "sha": "3751317f",
+          "subject": "kılavuzda marka yazımı \"Site Monitor\" (otomatik tamamlama paragrafı)"
+        },
+        {
+          "type": "fix",
+          "scope": "nobet-rutini",
+          "breaking": false,
+          "sha": "4af05f28",
+          "subject": "okunamayan kontrol zamanı \"Şimdi kontrol et\" kanıtı sayılmaz"
+        },
+        {
+          "type": "feat",
+          "scope": "nobet-rutini",
+          "breaking": false,
+          "sha": "490479a9",
+          "subject": "göreve bağlı izleme kanıtı, tik anı sayaçları ve isteğe bağlı otomatik tamamlama"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.280.0",
       "tag": "v20.280.0",

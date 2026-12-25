@@ -43,6 +43,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 
 /**
@@ -118,6 +119,15 @@ public class OnCallRoutineAuditReportService {
      * aşıldıysa ayrıca sayım yapılmaz — "en az N kayıt" denir).
      */
     public Built build(TeamCtx c, LocalDate from, LocalDate to, Actor actor) throws IOException {
+        return build(c, from, to, actor, null);
+    }
+
+    /**
+     * {@code allows} (N-B, 2026-12-25): raporu ALANIN izinleri — tik anı sayaçlarından göremediği gizlenir, izleme okuma izni
+     * yoksa kanıtın izleme adı / özeti yazılmaz. {@code null} = saklandığı gibi (testler).
+     */
+    public Built build(TeamCtx c, LocalDate from, LocalDate to, Actor actor, BiPredicate<String, String> allows)
+            throws IOException {
         validateRange(from, to, svc.today());
         String f = from.toString();
         String t = to.toString();
@@ -142,7 +152,7 @@ public class OnCallRoutineAuditReportService {
         String rangeLabel = DAY.format(from) + " – " + DAY.format(to);
 
         List<TrailRow> rows = new ArrayList<>(items.size());
-        for (TrailItem i : items) rows.add(trailRow(i));
+        for (TrailItem i : items) rows.add(trailRow(i, allows));
         List<ProblemLine> plines = new ArrayList<>(problems.size());
         for (ProblemRow p : problems) plines.add(problemLine(p));
         List<DayLine> days = dayLines(events, notes);
@@ -345,6 +355,10 @@ public class OnCallRoutineAuditReportService {
     }
 
     static TrailRow trailRow(TrailItem i) {
+        return trailRow(i, null);
+    }
+
+    static TrailRow trailRow(TrailItem i, BiPredicate<String, String> allows) {
         String period = switch (nz(i.periodKind())) {
             case "WEEK" -> "Hafta " + day(i.periodKey());
             case "MONTH" -> "Ay " + nz(i.periodKey());
@@ -366,6 +380,16 @@ public class OnCallRoutineAuditReportService {
         if (i.approvedBy() != null && !i.approvedBy().isBlank()) {
             if (!detail.isEmpty()) detail.append(" · ");
             detail.append("Onaylayan: ").append(i.approvedBy()).append(", ").append(minute(i.approvedAt()));
+        }
+        String ev = evidenceText(i.evidenceJson(), allows);
+        if (ev != null) {
+            if (!detail.isEmpty()) detail.append(" · ");
+            detail.append(ev);
+        }
+        String sig = signalsText(i.signalsJson(), allows);
+        if (sig != null) {
+            if (!detail.isEmpty()) detail.append(" · ");
+            detail.append("Tik anında: ").append(sig);
         }
         return new TrailRow(day(i.day()), period, task, stateLabel(i.state()), nz(i.stateBy()), minute(i.stateAt()), detail.toString());
     }
@@ -496,6 +520,54 @@ public class OnCallRoutineAuditReportService {
         return new ProblemLine(day(p.day()), task, severityLabel(p.severity()), "RESOLVED".equals(p.status()) ? "Çözüldü" : "Açık",
                 opened, resolved, text.toString());
     }
+
+    /** Kanıt satırı (N-B): "Kanıt: <izleme> — <durum>, <an> (kişi) — <özet>"; okuma izni yoksa yalnız durum + an. */
+    static String evidenceText(String json, BiPredicate<String, String> allows) {
+        Map<String, Object> ev = OnCallRoutineEvidence.read(json);
+        if (ev.isEmpty()) return null;
+        boolean may = OnCallRoutineEvidence.mayRead(ev.get("monitor_type"), allows);
+        StringBuilder b = new StringBuilder(Boolean.TRUE.equals(ev.get("auto")) ? "Kanıt (otomatik): " : "Kanıt: ");
+        if (may && ev.get("monitor_name") instanceof String n && !n.isBlank()) b.append(n.trim()).append(" — ");
+        b.append(evidenceStatusLabel(ev.get("status")));
+        Object at = ev.get("checked_at") != null ? ev.get("checked_at") : ev.get("at");
+        b.append(", ").append(minute(at instanceof String s ? s : null));
+        if (ev.get("by_name") instanceof String by && !by.isBlank()) b.append(" (").append(by.trim()).append(')');
+        if (may && ev.get("summary") instanceof String sm && !sm.isBlank()) b.append(" — ").append(sm.trim());
+        return b.toString();
+    }
+
+    static String evidenceStatusLabel(Object s) {
+        return switch (OnCallRoutineEvidence.status(s)) {
+            case "up" -> "sağlıklı";
+            case "down" -> "sorunlu";
+            case "warn" -> "uyarı";
+            default -> "bilinmiyor";
+        };
+    }
+
+    /** Tik anı sayaçları (N-B): "3 açık alarm, 0 düşük izleme, açık olay: bilinmiyor". */
+    static String signalsText(String json, BiPredicate<String, String> allows) {
+        List<Map<String, Object>> w = OnCallRoutineEvidence.signalsWire(json, allows);
+        if (w == null) return null;
+        List<String> parts = new ArrayList<>();
+        for (Map<String, Object> s : w) {
+            String label = SIGNAL_LABELS.getOrDefault(String.valueOf(s.get("key")), String.valueOf(s.get("key")));
+            if (Boolean.TRUE.equals(s.get("hidden"))) parts.add(label + ": gizli");
+            else if (s.get("value") instanceof Number n) {
+                parts.add(label + ": " + n.longValue() + (Boolean.TRUE.equals(s.get("partial")) ? " (en az)" : ""));
+            } else parts.add(label + ": bilinmiyor");
+        }
+        return parts.isEmpty() ? null : String.join(", ", parts);
+    }
+
+    static final Map<String, String> SIGNAL_LABELS = Map.of(
+            "open_alerts", "açık alarm",
+            "down_monitors", "sorunlu izleme",
+            "stale_monitors", "gecikmiş izleme",
+            "open_incidents", "açık olay",
+            "open_postmortems", "açık postmortem",
+            "overdue_actions", "geciken aksiyon",
+            "expiring_certs", "biten sertifika");
 
     static String stateLabel(String s) {
         return switch (nz(s)) {

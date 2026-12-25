@@ -40,7 +40,7 @@ class OnCallRoutineReportControllerSlotsTest {
         when(svc.today()).thenReturn(LocalDate.parse("2026-11-26"));
         when(svc.ctx(anyLong())).thenReturn(mock(OnCallRoutineService.TeamCtx.class));
         OnCallRoutineAuditReportService audits = mock(OnCallRoutineAuditReportService.class);
-        when(audits.build(any(), any(), any(), any())).thenReturn(new OnCallRoutineAuditReportService.Built(
+        when(audits.build(any(), any(), any(), any(), any())).thenReturn(new OnCallRoutineAuditReportService.Built(
                 "ORA-20261126-ABCDEF12", new byte[] { 37, 80, 68, 70 }, "r.pdf", "ab".repeat(32), "cd".repeat(32), 1, 0));
         PermissionService perms = mock(PermissionService.class);
         when(perms.allows(any(jakarta.servlet.http.HttpSession.class), anyString(), anyString())).thenReturn(true);
@@ -58,13 +58,13 @@ class OnCallRoutineReportControllerSlotsTest {
             assertThat(busy.getStatusCode().value()).isEqualTo(429);
             assertThat(((Map<?, ?>) busy.getBody()).get("code")).isEqualTo("AUDIT_REPORT_BUSY");
         }
-        verify(audits, never()).build(any(), any(), any(), any());
+        verify(audits, never()).build(any(), any(), any(), any(), any());
 
         // Yuvalar boşalınca rapor üretilir: önceki reddedilenler dakikalık hakkı yememiştir
         c.auditSlots.release(OnCallRoutineReportCodes.AUDIT_POD_SLOTS);
         ResponseEntity<?> ok = c.auditTrail(7L, "2026-11-20", "2026-11-26", s, new MockHttpServletRequest());
         assertThat(ok.getStatusCode().value()).isEqualTo(200);
-        verify(audits, times(1)).build(any(), any(), any(), any());
+        verify(audits, times(1)).build(any(), any(), any(), any(), any());
         assertThat(c.auditSlots.availablePermits()).isEqualTo(OnCallRoutineReportCodes.AUDIT_POD_SLOTS);
     }
 

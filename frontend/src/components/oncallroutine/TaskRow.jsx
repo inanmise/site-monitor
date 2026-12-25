@@ -28,6 +28,7 @@ import ProblemComposer from './ProblemComposer.jsx'
 import TaskAssignPanel from './TaskAssignPanel.jsx'
 import { QualityMeta, TaskQualityPanel } from './quality/TaskQuality.jsx'
 import { doneNeedsPanel, keepQualityPanelOpen, qualityOfItem, stepsProgress } from './quality/taskQualityModel.js'
+import TaskMonitorEvidence, { SignalsAtTick } from './TaskMonitorEvidence.jsx'
 
 /** Bağlantı etiketi boşsa adresin sunucu + yolu (sorgu dizesi gösterilmez). */
 export function linkLabel(link) {
@@ -390,6 +391,8 @@ function TaskRowImpl({
             <div className="mt-2"><SignalChips keys={sigKeys} signals={signals} loading={signalsLoading} /></div>
           )}
 
+          {item.monitor && <TaskMonitorEvidence item={item} today={today} editable={canTouch} onQuality={onQuality} />}
+
           <div id={metaId} data-slot="or-task-meta" className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
             {done && (
               <span className="inline-flex flex-wrap items-center gap-1 text-success">
@@ -399,6 +402,7 @@ function TaskRowImpl({
                 {item.state_at && <span className="tabular-nums text-muted-foreground">· {hmOf(item.state_at)}</span>}
               </span>
             )}
+            {done && Array.isArray(item.signals_at_tick) && item.signals_at_tick.length > 0 && <SignalsAtTick list={item.signals_at_tick} />}
             {skipped && (
               <span className="inline-flex flex-wrap items-center gap-1.5">
                 <Badge variant="warning" className="h-auto min-h-5 rounded-md px-1.5 text-[11px] whitespace-normal">{t('or.task.skipped')}</Badge>
