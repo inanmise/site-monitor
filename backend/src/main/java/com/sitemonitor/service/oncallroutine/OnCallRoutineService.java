@@ -82,6 +82,17 @@ public class OnCallRoutineService {
     /** Saat (testlerde sabitlenir). */
     Clock clock = Clock.systemUTC();
 
+    /** Bildirim kutusu "Görevlerim" — kişiye atanmış görevler pod belleği ömrü (2026-12-25 inceleme). */
+    static final long ASSIGNED_MEMO_MS = 30_000L;
+    /** Bellek ömrü (ms); 0 = kapalı (test donanımı kapatır). */
+    long assignedMemoMs = ASSIGNED_MEMO_MS;
+    /**
+     * Anahtar = kişi + görünür takım kümesi + üst sınır + İstanbul günü; hata saklanmaz, sınırlı (2 000 anahtar). Her
+     * {@code /api/me/inbox} yoklamasında takım bağlamları yeniden kurulmasın — en çok 30 sn bayat (tik / atama sonrası).
+     */
+    private final com.sitemonitor.util.TtlMemo<List<AssignedRow>> assignedMemo =
+            new com.sitemonitor.util.TtlMemo<>(2_000, () -> clock.millis());
+
     public OnCallRoutineService(OnCallRoutineStore store, TeamRepository teams, AppUserRepository users,
                                 PlatformTransactionManager txm) {
         this.store = store;
@@ -1159,13 +1170,50 @@ public class OnCallRoutineService {
     }
 
     /**
-     * Gün devir özetine girer mi: tamamlanmış ya da kapanma zamanı (ertesi gün 00:30, İstanbul) gelmiş. Devir saati gün
+     * Gün devir özetine girer mi: tamamlanmış, kapanmış ya da kapanma zamanı ({@link #dayCloseAt}) gelmiş. Devir saati gün
      * başlangıcından geç olan rotasyonda devir günü önceki döneme aittir ama devir anında hâlâ sürer — özete girmez
-     * ({@code open_days} sayılır), işaretlenmeye devam eder.
+     * ({@code open_days} sayılır), işaretlenmeye devam eder. Gece yarısını geçen son vardiyası süren gün de henüz bitmemiştir.
      */
-    public static boolean daySettled(DayRow r, LocalDate d, Instant now) {
-        if (r != null && OnCallRoutineCodes.completed(r.status())) return true;
-        return !now.isBefore(OnCallRoutineCalendar.at(d.plusDays(1), OnCallRoutineJob.CLOSE_AFTER));
+    public static boolean daySettled(Template t, DayRow r, LocalDate d, Instant now) {
+        if (r != null && (OnCallRoutineCodes.completed(r.status()) || OnCallRoutineCodes.DAY_INCOMPLETE.equals(r.status())
+                || OnCallRoutineCodes.DAY_MISSED.equals(r.status()))) {
+            return true;
+        }
+        return !now.isBefore(dayCloseAt(t, d));
+    }
+
+    /**
+     * Günün kapanma anı (2026-12-25 inceleme — TEK kural): vardiyasız şablonda ertesi gün 00:30 (İstanbul; önceki kural,
+     * birebir); vardiyalı şablonda max(ertesi gün 00:30, son vardiyanın bitişi + {@link OnCallRoutineCodes#SHIFT_CLOSE_GRACE}) —
+     * gece yarısını geçen son vardiya ertesi gün biter (22:00–06:00 → ertesi gün 06:30). Günün kapanma zamanının geldiğine
+     * karar veren her yol bunu okur: gün kapanışı ({@code OnCallRoutineJob.closeDue} / {@code stillPending}), borç günleri
+     * ({@code owedDue}), devir kapanışı ve devir özeti ({@link #daySettled}). Şablon = takımın GÜNCEL şablonu (kapanış her tur
+     * gün gün sorulur, sürüm okumak tur başına sorgu demektir): kapanmamış günün vardiyası sonradan silinirse gün 00:30
+     * kuralına döner.
+     */
+    public static Instant dayCloseAt(Template t, LocalDate d) {
+        Instant close = OnCallRoutineCalendar.at(d.plusDays(1), OnCallRoutineJob.CLOSE_AFTER);
+        if (t == null || t.shifts() == null || t.shifts().isEmpty()) return close;
+        for (OnCallRoutineTemplate.Shift sh : t.shifts()) {
+            Instant end = shiftEnd(d, sh).plus(OnCallRoutineCodes.SHIFT_CLOSE_GRACE);
+            if (end.isAfter(close)) close = end;
+        }
+        return close;
+    }
+
+    /**
+     * Günün bittiği an (geç tamamlama kararı): vardiyasız şablonda ertesi gün 00:00 (önceki "geçmiş gün" kuralı, birebir);
+     * vardiyalı şablonda max(ertesi gün 00:00, son vardiyanın bitişi) — gece vardiyası sabah 05:50'de günü tamamlarsa geç
+     * sayılmaz.
+     */
+    public static Instant dayEndAt(Template t, LocalDate d) {
+        Instant end = OnCallRoutineCalendar.at(d.plusDays(1), LocalTime.MIDNIGHT);
+        if (t == null || t.shifts() == null || t.shifts().isEmpty()) return end;
+        for (OnCallRoutineTemplate.Shift sh : t.shifts()) {
+            Instant e = shiftEnd(d, sh);
+            if (e.isAfter(end)) end = e;
+        }
+        return end;
     }
 
     public HandoverSummary handoverSummary(TeamCtx c, Period prev) {
@@ -1177,7 +1225,7 @@ public class OnCallRoutineService {
         for (LocalDate x : prev.days()) {
             if (!c.workday(x)) continue;
             DayRow r = byDay.get(x.toString());
-            if (!daySettled(r, x, now)) {
+            if (!daySettled(c.template(), r, x, now)) {
                 openDays++;
                 continue;
             }
@@ -1404,13 +1452,19 @@ public class OnCallRoutineService {
 
     /**
      * Kişiye bugün atanmış bekleyen görevler takım takım (N-C). Yalnız modülün açık olduğu, kurulu + etkin + silinmemiş
-     * takımlar (ada göre ilk {@code maxTeams}); sayımı {@link #todaySummaries} yapar (sabit sorgu sayısı).
+     * takımlar (ada göre ilk {@code maxTeams}); sayımı {@link #todaySummaries} yapar (sabit sorgu sayısı). Sonuç pod
+     * belleğinde {@link #ASSIGNED_MEMO_MS} tutulur (modül görünürlüğü anahtardadır — gizlenen takım hemen düşer).
      */
     public List<AssignedRow> assignedTasksFor(Long userId, Collection<Long> teamIds, int maxTeams) {
         if (userId == null || teamIds == null || teamIds.isEmpty()) return List.of();
-        Set<Long> ids = new LinkedHashSet<>();
+        Set<Long> ids = new java.util.TreeSet<>();
         for (Long t : teamIds) if (t != null && OnCallRoutineVisibility.visible(t)) ids.add(t);
         if (ids.isEmpty()) return List.of();
+        String key = userId + "|" + ids + "|" + maxTeams + "|" + today();
+        return assignedMemo.get(key, assignedMemoMs, false, () -> List.copyOf(computeAssigned(userId, ids, maxTeams)));
+    }
+
+    private List<AssignedRow> computeAssigned(Long userId, Set<Long> ids, int maxTeams) {
         List<TeamCtx> ctxs = liveCtxsByName(ids, maxTeams);
         Map<Long, TodaySummary> sums = todaySummaries(ctxs);
         List<AssignedRow> out = new ArrayList<>();
@@ -2982,7 +3036,9 @@ public class OnCallRoutineService {
             boolean partial = pg.skipped() > 0 || pg.awaitingApproval() > 0;
             String status = partial ? OnCallRoutineCodes.DAY_COMPLETED_PARTIAL : OnCallRoutineCodes.DAY_COMPLETED;
             int probs = store.countProblemsOnDay(c.teamId(), d.toString());
-            boolean late = d.isBefore(today) || OnCallRoutineCodes.DAY_INCOMPLETE.equals(day.status())
+            // Geç = günün bittiği an geçti (vardiyasız: ertesi gün 00:00 — önceki "geçmiş gün" kuralı; gece yarısını geçen son
+            // vardiyada o vardiyanın bitişi, 2026-12-25 inceleme) ya da gün kapanmıştı
+            boolean late = !now.isBefore(dayEndAt(c.template(), d)) || OnCallRoutineCodes.DAY_INCOMPLETE.equals(day.status())
                     || OnCallRoutineCodes.DAY_MISSED.equals(day.status());
             DayRow fresh = store.lockDay(c.teamId(), d.toString());
             // Geçmiş gün: satırdaki sorumlu anlık görüntüsü korunur (bugünün çözümlemesiyle ezilmez — inceleme #11); bugün
@@ -3201,6 +3257,14 @@ public class OnCallRoutineService {
      * olmalı); [bugün − 7, bugün + 56]. İlk günü döner.
      */
     public LocalDate assignmentFirstDay(TeamCtx c, String scope, String key) {
+        return assignmentFirstDay(c, scope, key, true);
+    }
+
+    /**
+     * {@code requireShift} false = SHIFT anahtarındaki vardiyanın şablonda olması aranmaz (2026-12-25 inceleme): vardiyası
+     * sonradan kaldırılmış devralma da SİLİNEBİLSİN (DELETE yolu); kaydetme yolu vardiyayı her zaman arar.
+     */
+    public LocalDate assignmentFirstDay(TeamCtx c, String scope, String key, boolean requireShift) {
         String dateKey = key;
         if (OnCallRoutineCodes.SCOPE_SHIFT.equals(scope)) {
             if (key == null || key.length() < 12 || key.length() > 60 || key.indexOf('~') != 10) {
@@ -3208,7 +3272,7 @@ public class OnCallRoutineService {
                         "For a shift take-over the key must be yyyy-MM-dd~shift.");
             }
             dateKey = key.substring(0, 10);
-            if (c.template().shift(key.substring(11)) == null) throw OnCallRoutineErrors.shiftNotFound();
+            if (requireShift && c.template().shift(key.substring(11)) == null) throw OnCallRoutineErrors.shiftNotFound();
         }
         LocalDate d;
         try {
@@ -3286,9 +3350,13 @@ public class OnCallRoutineService {
      * üyelik (yalnız devralma varsa), nöbet dilimleri.
      */
     public Map<String, Responsible> shiftResponsibles(TeamCtx c, LocalDate d) {
+        return shiftResponsibles(c, d, c.template().shifts());
+    }
+
+    /** {@link #shiftResponsibles(TeamCtx, LocalDate)} — verilen vardiyalarla (ör. günün kapandığı andaki şablon sürümünden). */
+    public Map<String, Responsible> shiftResponsibles(TeamCtx c, LocalDate d, List<OnCallRoutineTemplate.Shift> shifts) {
         Map<String, Responsible> out = new LinkedHashMap<>();
-        List<OnCallRoutineTemplate.Shift> shifts = c.template().shifts();
-        if (shifts.isEmpty()) return out;
+        if (shifts == null || shifts.isEmpty()) return out;
         String dayKey = d.toString();
         String periodKey = c.period(d).key().toString();
         Set<String> keys = new LinkedHashSet<>(List.of(dayKey, periodKey));
@@ -3390,6 +3458,9 @@ public class OnCallRoutineService {
     /**
      * Görev tel biçimlerine vardiya ({@code shift_id}) ve atanan ({@code assignee}) alanlarını ekler — SABİT sorgu: atananı
      * olan görev varsa bir kişi + bir üyelik okuması (yoksa hiç). Üyelik okunamazsa {@code member: null} (bilinmiyor).
+     * Anahtarlar yalnız gerektiğinde yazılır (2026-12-25 inceleme): {@code shift_id} şablonda vardiya varsa, {@code assignee}
+     * şablonda varsayılan atanan ya da sayfada gün ataması varsa — vardiyasız / atamasız takımın tel biçimi eskisiyle aynıdır
+     * (arayüz eksik anahtarı {@code null} okur).
      */
     void annotateItems(TeamCtx c, List<Item> items, List<Map<String, Object>> wires, Long me) {
         Template t = c.template();
@@ -3404,14 +3475,16 @@ public class OnCallRoutineService {
         }
         Map<Long, Person> people = ids.isEmpty() ? Map.of() : safePersons(ids);
         Map<Long, Set<Long>> memberOf = ids.isEmpty() ? Map.of() : memberships(Set.of(c.teamId()));
+        boolean shifted = t != null && !t.shifts().isEmpty();
+        boolean assigning = !who.isEmpty() || templateAssigns(t) || anyDayAssignment(items);
         for (int k = 0; k < items.size() && k < wires.size(); k++) {
             Item i = items.get(k);
             Map<String, Object> w = wires.get(k);
             if (w == null) continue;
-            w.put("shift_id", shiftOf(t, i));
+            if (shifted) w.put("shift_id", shiftOf(t, i));
             Assignee a = who.get(i);
             if (a == null) {
-                w.put("assignee", null);
+                if (assigning) w.put("assignee", null);
                 // Gün için "kimseye atanmasın" seçildiyse (şablon varsayılanı bastırıldı) arayüz "varsayılana dön" sunabilsin
                 if (i.row() != null && Objects.equals(i.row().ex().assigneeId(), OnCallRoutineCodes.ASSIGNEE_NOBODY)) {
                     w.put("assignee_cleared", true);
@@ -3431,6 +3504,25 @@ public class OnCallRoutineService {
             am.put("source", a.source());
             w.put("assignee", am);
         }
+    }
+
+    /** Şablonda varsayılan atananı olan görev var mı. */
+    static boolean templateAssigns(Template t) {
+        if (t == null) return false;
+        for (OnCallRoutineTemplate.Section s : t.sections()) {
+            for (OnCallRoutineTemplate.Task k : s.tasks()) {
+                if (k.assigneeUserId() != null) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Sayfada gün ataması (kişi ya da "kimseye") yapılmış görev var mı. */
+    private static boolean anyDayAssignment(List<Item> items) {
+        for (Item i : items) {
+            if (i.row() != null && i.row().ex().assigneeId() != null) return true;
+        }
+        return false;
     }
 
     /** Kişi okuması; hata → null (ad bilinmiyor; görev yine çizilir). */

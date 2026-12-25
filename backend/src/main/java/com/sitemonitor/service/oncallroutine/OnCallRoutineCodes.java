@@ -373,6 +373,11 @@ public final class OnCallRoutineCodes {
     public static final java.time.Duration DAY_NOTICE_WINDOW = java.time.Duration.ofHours(24);
     /** Vardiya hatırlatması vardiya bitiminden bu kadar önce (vardiya daha kısaysa başlangıcında). */
     public static final java.time.Duration SHIFT_REMINDER_LEAD = java.time.Duration.ofMinutes(30);
+    /**
+     * Vardiyalı günün kapanması son vardiyanın bitişinden bu kadar sonra (2026-12-25 inceleme): gün max(ertesi gün 00:30, son
+     * vardiya bitişi + bu süre) anında kapanır — gece yarısını geçen vardiya sürerken görevleri kaçırıldı yazılmaz.
+     */
+    public static final java.time.Duration SHIFT_CLOSE_GRACE = java.time.Duration.ofMinutes(30);
     /** Yönetici e-postasında en çok kaçırılan görev satırı. */
     public static final int MANAGER_MAX_ROWS = 50;
 }

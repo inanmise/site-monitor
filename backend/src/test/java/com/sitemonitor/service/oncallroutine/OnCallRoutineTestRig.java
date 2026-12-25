@@ -81,6 +81,8 @@ final class OnCallRoutineTestRig {
         this.svc = new OnCallRoutineService(store, teams, users, txm);
         this.shares = new OnCallRoutineShareStore(jdbc);
         this.svc.shareStore = shares;
+        // "Görevlerim" belleği kapalı: testler atama / tik sonrası sonucu hemen okur
+        this.svc.assignedMemoMs = 0;
         at(THU_0930);
         team(TEAM, TEAM_NAME, true);
         when(teams.findById(any())).thenAnswer(i -> Optional.ofNullable(teamRows.get((Long) i.getArgument(0))));

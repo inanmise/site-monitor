@@ -158,10 +158,16 @@ describe('metin', () => {
     const maxShifts = tpl.match(/MAX_SHIFTS\s*=\s*(\d+)/)[1]
     const noteMax = codes.match(/SHIFT_NOTE_MAX\s*=\s*(\d+)/)[1]
     const lead = codes.match(/SHIFT_REMINDER_LEAD\s*=\s*java\.time\.Duration\.ofMinutes\((\d+)\)/)[1]
+    const grace = codes.match(/SHIFT_CLOSE_GRACE\s*=\s*java\.time\.Duration\.ofMinutes\((\d+)\)/)[1]
+    const close = JOB_SRC.match(/CLOSE_AFTER = LocalTime\.of\((\d+), (\d+)\)/)
+    const hm = `${close[1].padStart(2, '0')}:${close[2].padStart(2, '0')}`
     for (const dict of [TR, EN]) {
       expect(dict['or.guide.s.shifts.1']).toContain(maxShifts)
       expect(dict['or.guide.s.shifts.4']).toContain(noteMax)
       expect(dict['or.guide.s.shifts.4']).toContain(lead)
+      // gün kapanışı: max(ertesi gün CLOSE_AFTER, son vardiya bitişi + SHIFT_CLOSE_GRACE) — OnCallRoutineService.dayCloseAt
+      expect(dict['or.guide.s.shifts.2']).toContain(hm)
+      expect(dict['or.guide.s.shifts.2']).toContain(grace)
     }
   })
 

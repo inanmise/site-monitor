@@ -410,6 +410,30 @@ class OnCallRoutineControllerTest {
     }
 
     @Test
+    @DisplayName("vardiyası şablondan kaldırılan SHIFT devralması silinebilir (2026-12-25 inceleme); yeni devralma ise 404")
+    void removedShiftTakeoverCanBeCleared() {
+        rig.at(OnCallRoutineTestRig.MON_0900);
+        rig.saveTemplate(OnCallRoutineShiftsH2Test.shiftTemplate(null));
+        rig.at(OnCallRoutineTestRig.THU_0930);
+        MockHttpSession a = member(10L, TEAM, "USER");
+        Map<String, Object> take = new HashMap<>();
+        take.put("scope", "SHIFT");
+        take.put("key", "2026-11-26~aksam");
+        take.put("user_id", 10);
+        data(ctrl.assign(TEAM, take, a, new MockHttpServletRequest()));
+
+        // "aksam" vardiyası şablondan kalkar
+        rig.saveTemplate(OnCallRoutineShiftsH2Test.sabahOnlyTemplate());
+        assertThatThrownBy(() -> ctrl.assign(TEAM, take, a, new MockHttpServletRequest()))
+                .satisfies(e -> assertThat(codeOf(e)).isEqualTo("SHIFT_NOT_FOUND"));
+
+        Map<String, Object> cleared = data(ctrl.clearAssignment(TEAM, "SHIFT", "2026-11-26~aksam", a,
+                new MockHttpServletRequest()));
+        assertThat(cleared).containsEntry("deleted", true);
+        assertThat(auditCount(OnCallRoutineCodes.AUDIT_TAKEOVER_CLEAR)).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("devralma notu: tek sınır 200 (kolon) — 201–300 karakter 400 alan 'note', hiçbir şey yazılmaz; 200 kabul, kesilmeden saklanır")
     void assignmentNoteLimit() {
         configure();

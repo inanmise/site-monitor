@@ -281,6 +281,24 @@ class OnCallRoutineShiftsH2Test {
         assertThat(rig.svc.shiftResponsibles(c, THU)).isEmpty();
         Map<String, Object> day = rig.svc.day(c, new Perms(true, true, false, true, 10L, (a, b) -> false), THU);
         assertThat(day).doesNotContainKey("shifts");
+        // 2026-12-25 inceleme: vardiyasız / atamasız şablonda öğeye shift_id ve assignee anahtarı hiç yazılmaz
+        assertThat(itemOf(day, "d1")).isNotNull().doesNotContainKeys("shift_id", "assignee");
+        assertThat(itemOf(day, "opt")).isNotNull().doesNotContainKeys("shift_id", "assignee");
+    }
+
+    @Test
+    @DisplayName("vardiyalı ama atamasız şablon: shift_id yazılır, assignee anahtarı yazılmaz; günlük atama gelince yazılır")
+    void shiftedWithoutAssignmentKeys() {
+        TeamCtx c = shiftedThursday();
+        Perms pa = new Perms(true, true, false, true, 10L, (a, b) -> false);
+        Map<String, Object> day = rig.svc.day(c, pa, THU);
+        assertThat(itemOf(day, "d1")).containsEntry("shift_id", "sabah").doesNotContainKey("assignee");
+        assertThat(itemOf(day, "d3")).containsKey("shift_id").doesNotContainKey("assignee");
+        assertThat(itemOf(day, "d3").get("shift_id")).isNull();
+        assertThat(rig.svc.assignTask(c, THU, "d1", "DAY", "2026-11-26", 21L, "Zeynep Kaya", A)).isTrue();
+        day = rig.svc.day(rig.ctx(), pa, THU);
+        assertThat(itemOf(day, "d3")).containsKey("assignee");
+        assertThat(itemOf(day, "d3").get("assignee")).isNull();
     }
 
     // ═══════════════════════════════════════════════════════════════════════════════════════════
@@ -644,5 +662,269 @@ class OnCallRoutineShiftsH2Test {
         assertThat(ourLogs(OnCallRoutineCodes.TRIGGER_MANAGER).stream()
                 .filter(l -> l.getEmailStatus() != null && l.getEmailStatus().startsWith("FAILED: sonuç bilinmiyor")).count())
                 .isEqualTo(1);
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════════════════════
+    // Gece yarısını geçen vardiya: gün kapanışı vardiya bitişini bekler (2026-12-25 inceleme)
+    // ═══════════════════════════════════════════════════════════════════════════════════════════
+
+    /** Perşembe 23:00 İstanbul. */
+    static final Instant THU_2300 = Instant.parse("2026-11-26T20:00:00Z");
+    /** Cuma 00:29 / 00:31 / 02:00 / 03:00 / 05:00 / 05:31 / 06:29 / 06:31 / 06:45 İstanbul. */
+    static final Instant FRI_0029 = Instant.parse("2026-11-26T21:29:00Z");
+    static final Instant FRI_0031 = Instant.parse("2026-11-26T21:31:00Z");
+    static final Instant FRI_0200 = Instant.parse("2026-11-26T23:00:00Z");
+    static final Instant FRI_0300 = Instant.parse("2026-11-27T00:00:00Z");
+    static final Instant FRI_0500 = Instant.parse("2026-11-27T02:00:00Z");
+    static final Instant FRI_0531 = Instant.parse("2026-11-27T02:31:00Z");
+    static final Instant FRI_0629 = Instant.parse("2026-11-27T03:29:00Z");
+    static final Instant FRI_0631 = Instant.parse("2026-11-27T03:31:00Z");
+    static final Instant FRI_0645 = Instant.parse("2026-11-27T03:45:00Z");
+
+    /** Gündüz 08:00–22:00 + gece 22:00–06:00 (gece yarısını geçer); üç zorunlu görev gece vardiyasında. */
+    static Map<String, Object> nightTemplate() {
+        return Map.of(
+                "shifts", List.of(
+                        Map.of("id", "gun", "name", "Gündüz", "start", "08:00", "end", "22:00"),
+                        Map.of("id", "gece", "name", "Gece", "start", "22:00", "end", "06:00")),
+                "sections", List.of(Map.of("id", "s1", "title", "Gece kontrolleri", "tasks", List.of(
+                        Map.of("id", "n1", "title", "Kuyruklar", "shift_id", "gece"),
+                        Map.of("id", "n2", "title", "Yedek işleri", "shift_id", "gece"),
+                        Map.of("id", "n3", "title", "Toplu işler", "shift_id", "gece")))));
+    }
+
+    /** Yalnız sabah vardiyası (akşam vardiyası kaldırılmış hâli; d2 bütün güne geçer). */
+    static Map<String, Object> sabahOnlyTemplate() {
+        return Map.of(
+                "shifts", List.of(Map.of("id", "sabah", "name", "Sabah", "start", "08:00", "end", "16:00")),
+                "sections", List.of(Map.of("id", "s1", "title", "Kontroller", "tasks", List.of(
+                        Map.of("id", "d1", "title", "Kuyruklar", "shift_id", "sabah"),
+                        Map.of("id", "d2", "title", "Yedek işleri"),
+                        Map.of("id", "d3", "title", "Sertifika uyarıları")))));
+    }
+
+    /** Rutin Perşembe başlar (önceki günler kapanış adayı değildir). */
+    TeamCtx nightThursday() {
+        rig.at(THU_0930);
+        rig.saveTemplate(nightTemplate());
+        return rig.ctx();
+    }
+
+    OnCallRoutineJob job(Instant now) {
+        rig.at(now);
+        OnCallRoutineJob j = new OnCallRoutineJob(rig.store, rig.svc, notifier(now));
+        j.clock = Clock.fixed(now, ZoneOffset.UTC);
+        return j;
+    }
+
+    OnCallRoutineJob.TickResult tick(Instant now) {
+        return job(now).tick(now);
+    }
+
+    String thuStatus() {
+        OnCallRoutineStore.DayRow r = rig.store.day(TEAM, THU.toString());
+        return r == null ? null : r.status();
+    }
+
+    @Test
+    @DisplayName("kapanış anı: vardiyasız / gece yarısından önce biten şablon D+1 00:30; gece yarısını geçen son vardiya bitiş + 30 dk")
+    void dayCloseAtRule() {
+        Instant fri0030 = Instant.parse("2026-11-26T21:30:00Z");
+        assertThat(OnCallRoutineService.dayCloseAt(null, THU)).isEqualTo(fri0030);
+        rig.at(MON_0900);
+        rig.saveTemplate(OnCallRoutineTestRig.template());
+        assertThat(OnCallRoutineService.dayCloseAt(rig.ctx().template(), THU)).as("vardiyasız").isEqualTo(fri0030);
+        rig.saveTemplate(shiftTemplate(null));
+        assertThat(OnCallRoutineService.dayCloseAt(rig.ctx().template(), THU))
+                .as("akşam 23:30'da biter: +30 dk = 00:00 < 00:30").isEqualTo(fri0030);
+        rig.saveTemplate(Map.of(
+                "shifts", List.of(
+                        Map.of("id", "sabah", "name", "Sabah", "start", "08:00", "end", "16:00"),
+                        Map.of("id", "aksam", "name", "Akşam", "start", "16:00", "end", "00:10")),
+                "sections", List.of(Map.of("id", "s1", "title", "Kontroller", "tasks", List.of(
+                        Map.of("id", "d1", "title", "Kuyruklar", "shift_id", "aksam"))))));
+        assertThat(OnCallRoutineService.dayCloseAt(rig.ctx().template(), THU))
+                .as("00:10'da biten akşam: 00:40").isEqualTo(Instant.parse("2026-11-26T21:40:00Z"));
+        rig.saveTemplate(nightTemplate());
+        TeamCtx c = rig.ctx();
+        assertThat(OnCallRoutineService.dayCloseAt(c.template(), THU)).as("06:00'da biten gece: 06:30")
+                .isEqualTo(Instant.parse("2026-11-27T03:30:00Z"));
+        assertThat(OnCallRoutineJob.closeAt(c, THU)).as("iş aynı yardımcıyı kullanır").isEqualTo(Instant.parse("2026-11-27T03:30:00Z"));
+    }
+
+    @Test
+    @DisplayName("vardiyasız şablon: gün hâlâ D+1 00:30'da kapanır (değişmez)")
+    void shiftlessStillClosesAt0030() {
+        rig.at(THU_0930);
+        rig.saveTemplate(OnCallRoutineTestRig.template());
+        assertThat(tick(FRI_0029).closedDays()).isZero();
+        assertThat(rig.store.day(TEAM, THU.toString())).isNull();
+        assertThat(tick(FRI_0031).closedDays()).isEqualTo(1);
+        assertThat(thuStatus()).isEqualTo(OnCallRoutineCodes.DAY_MISSED);
+    }
+
+    @Test
+    @DisplayName("gece vardiyası (22:00–06:00) eksik: 00:31 ve 03:00'te kapanmaz, yönetici e-postası yok; gece işaretlenebilir; "
+            + "05:30 vardiya hatırlatması gider; 06:31'de bir kez INCOMPLETE kapanır ve bir e-posta")
+    void nightShiftIncompleteClosesAfterShiftEnd() {
+        nightThursday();
+        enable("manager_notice");
+        rig.teamRows.get(TEAM).setManagerId(30L);
+
+        assertThat(tick(FRI_0031).closedDays()).as("gece vardiyası sürüyor").isZero();
+        assertThat(thuStatus()).isNotIn(OnCallRoutineCodes.DAY_MISSED, OnCallRoutineCodes.DAY_INCOMPLETE);
+        assertThat(mails.get()).isZero();
+        assertThat(rig.store.notice(TEAM, OnCallRoutineCodes.NOTICE_MANAGER, THU.toString())).isNull();
+
+        // gece vardiyası gün kapanmadan işaretleyebilir
+        rig.at(FRI_0200);
+        rig.svc.applyState(rig.ctx(), THU, "n1", "DAY", THU.toString(), "DONE", null, null, A, true);
+        assertThat(tick(FRI_0300).closedDays()).isZero();
+        assertThat(thuStatus()).isEqualTo(OnCallRoutineCodes.DAY_OPEN);
+        assertThat(mails.get()).isZero();
+
+        // 05:30 — vardiya bitişinden 30 dk önce sorumluya (Kişi B) 2 bekleyen görev
+        tick(FRI_0531);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<UserPushService.DirectRecipient>> who = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<UserPushService.LocalizedText> text = ArgumentCaptor.forClass(UserPushService.LocalizedText.class);
+        verify(push, times(1)).enqueueDirectLocalized(who.capture(), eq(TEAM), eq(OnCallRoutineCodes.TRIGGER_REMINDER), anyString(),
+                anyString(), anyString(), text.capture(), eq("or-shift:7:2026-11-26~gece"));
+        assertThat(who.getValue()).extracting(UserPushService.DirectRecipient::username).containsExactly("N11");
+        assertThat(text.getValue().tr()).isEqualTo("Ödeme Sistemleri - 22:00-06:00 vardiyasında 2 görev bekliyor");
+        assertThat(thuStatus()).isEqualTo(OnCallRoutineCodes.DAY_OPEN);
+
+        assertThat(tick(FRI_0629).closedDays()).as("06:30'dan önce").isZero();
+        assertThat(mails.get()).isZero();
+
+        assertThat(tick(FRI_0631).closedDays()).isEqualTo(1);
+        assertThat(thuStatus()).isEqualTo(OnCallRoutineCodes.DAY_INCOMPLETE);
+        assertThat(mails.get()).isEqualTo(1);
+        assertThat(mailTo).containsExactly("n30@example.com");
+        assertThat(mailHtml.get(0)).contains("2 görev yapılmadı").contains("Yedek işleri").contains("Toplu işler")
+                .contains("Gece (22:00–06:00)").doesNotContain(">Kuyruklar<");
+        assertThat(rig.store.notice(TEAM, OnCallRoutineCodes.NOTICE_MANAGER, THU.toString()).status())
+                .isEqualTo(OnCallRoutineCodes.N_SENT);
+
+        assertThat(tick(FRI_0645).closedDays()).as("ikinci tur yeniden kapatmaz").isZero();
+        assertThat(mails.get()).isEqualTo(1);
+        verify(push, times(1)).enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(),
+                anyString());
+    }
+
+    @Test
+    @DisplayName("gece vardiyası tamamlanmış: 00:31'de kanal özeti yok; 05:30'da hatırlatma yok; 06:31'de bir kez COMPLETED ve tek kanal gönderisi")
+    void nightShiftAllDoneAutoCompletesAfterShiftEnd() {
+        TeamCtx c = nightThursday();
+        enable("channel_summary");
+        when(groups.webhookFor(eq(TEAM), isNull()))
+                .thenReturn(new NotificationGroupService.GroupWebhook(5L, "Ödeme Kanal", TEAM, GROUP_URL, "TEAMS", List.of()));
+        when(webhooks.send(anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn("SENT");
+        rig.at(THU_2300);
+        for (String t : List.of("n1", "n2", "n3")) rig.svc.applyState(rig.ctx(), THU, t, "DAY", THU.toString(), "DONE", null, null, A, true);
+
+        assertThat(tick(FRI_0031).closedDays()).isZero();
+        assertThat(thuStatus()).isEqualTo(OnCallRoutineCodes.DAY_OPEN);
+        verify(webhooks, never()).send(anyString(), anyString(), anyString(), anyString(), anyString());
+
+        tick(FRI_0531);
+        verify(push, never()).enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(),
+                anyString());
+
+        assertThat(tick(FRI_0631).closedDays()).isEqualTo(1);
+        assertThat(thuStatus()).isEqualTo(OnCallRoutineCodes.DAY_COMPLETED);
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(webhooks, times(1)).send(eq("TEAMS"), eq(GROUP_URL), anyString(), body.capture(), eq("INFO"));
+        assertThat(body.getValue()).contains("3/3 görev tamamlandı");
+        assertThat(tick(FRI_0645).closedDays()).isZero();
+        verify(webhooks, times(1)).send(anyString(), anyString(), anyString(), anyString(), anyString());
+        assertThat(c.teamId()).isEqualTo(TEAM);
+    }
+
+    @Test
+    @DisplayName("önceden kapanmış (INCOMPLETE) ya da tamamlanmış güne 05:30 vardiya hatırlatması gitmez; MISSED bekliyor sayılmaz")
+    void noShiftReminderForClosedDay() {
+        TeamCtx c = nightThursday();
+        rig.at(FRI_0500);
+        assertThat(rig.svc.closeDay(c, THU)).isTrue();   // ör. eski sürüm pod'u 00:30'da kapatmış
+        assertThat(thuStatus()).isIn(OnCallRoutineCodes.DAY_MISSED, OnCallRoutineCodes.DAY_INCOMPLETE);
+        rig.at(FRI_0531);
+        assertThat(notifier(FRI_0531).reminders(rig.ctx(), FRI_0531)).isZero();
+        verify(push, never()).enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(),
+                anyString());
+        assertThat(rig.store.notice(TEAM, OnCallRoutineCodes.NOTICE_SHIFT_REMINDER, "2026-11-26~gece")).isNull();
+
+        // tamamlanmış gün
+        clean();
+        c = nightThursday();
+        rig.at(THU_2300);
+        for (String t : List.of("n1", "n2", "n3")) rig.svc.applyState(rig.ctx(), THU, t, "DAY", THU.toString(), "DONE", null, null, A, true);
+        rig.svc.completeDay(rig.ctx(), THU, rig.store.day(TEAM, THU.toString()).version(), null, null, A);
+        rig.at(FRI_0531);
+        assertThat(notifier(FRI_0531).reminders(rig.ctx(), FRI_0531)).isZero();
+        verify(push, never()).enqueueDirectLocalized(anyList(), anyLong(), anyString(), anyString(), anyString(), anyString(), any(),
+                anyString());
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════════════════════
+    // Yönetici e-postası: yalnız zorunlu kaçırılanlar; günün şablon sürümü (2026-12-25 inceleme)
+    // ═══════════════════════════════════════════════════════════════════════════════════════════
+
+    @Test
+    @DisplayName("yönetici e-postası: 1 zorunlu + 2 isteğe bağlı kaçırılan → toplam 1, listede 1 satır")
+    void managerMailCountsRequiredOnly() {
+        rig.at(Instant.parse("2026-11-24T06:00:00Z"));
+        rig.saveTemplate(Map.of("sections", List.of(Map.of("id", "s1", "title", "Kontroller", "tasks", List.of(
+                Map.of("id", "r1", "title", "Zorunlu kuyruk kontrolü"),
+                Map.of("id", "o1", "title", "İsteğe bağlı birinci bakış", "required", false),
+                Map.of("id", "o2", "title", "İsteğe bağlı ikinci bakış", "required", false))))));
+        rig.at(THU_0930);
+        TeamCtx c = rig.ctx();
+        assertThat(rig.svc.closeDay(c, WED)).isTrue();
+        assertThat(rig.store.itemsOfPeriod(TEAM, OnCallRoutineCodes.KIND_DAY, WED.toString()))
+                .as("kapanış isteğe bağlıları da MISSED yazar").hasSize(3)
+                .allSatisfy(r -> assertThat(r.state()).isEqualTo(OnCallRoutineCodes.MISSED));
+        enable("manager_notice");
+        rig.teamRows.get(TEAM).setManagerId(30L);
+        Instant now = THU_0930.plus(Duration.ofMinutes(1));
+        assertThat(notifier(now).dayNotices(rig.ctx(), now)).isEqualTo(1);
+        assertThat(mails.get()).isEqualTo(1);
+        assertThat(mailHtml.get(0)).contains("1 görev yapılmadı").contains("Gün kapandığında 1 görev")
+                .contains("Zorunlu kuyruk kontrolü").doesNotContain("İsteğe bağlı birinci bakış")
+                .doesNotContain("İsteğe bağlı ikinci bakış").doesNotContain("daha — Site Monitor");
+    }
+
+    @Test
+    @DisplayName("yönetici e-postası günün KAPANDIĞI andaki şablonu okur: kapanıştan sonra kaldırılan vardiya adıyla görünür")
+    void managerMailUsesDaysTemplateVersion() {
+        missedWednesday();
+        rig.saveTemplate(sabahOnlyTemplate());   // akşam vardiyası kaldırıldı, d2 bütün güne geçti
+        enable("manager_notice");
+        rig.teamRows.get(TEAM).setManagerId(30L);
+        Instant now = THU_0930.plus(Duration.ofMinutes(1));
+        assertThat(notifier(now).dayNotices(rig.ctx(), now)).isEqualTo(1);
+        assertThat(mailHtml.get(0)).contains("Akşam (16:00–23:30)").contains("Sabah (08:00–16:00)").contains("Kişi B")
+                .contains("Yedek işleri");
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════════════════════
+    // "Görevlerim" belleği (2026-12-25 inceleme)
+    // ═══════════════════════════════════════════════════════════════════════════════════════════
+
+    @Test
+    @DisplayName("Görevlerim belleği: 30 sn içinde aynı kişi × takım kümesi yeniden hesaplanmaz; süre dolunca güncel sonuç")
+    void assignedTasksMemo() {
+        rig.at(MON_0900);
+        rig.saveTemplate(shiftTemplate(11L));
+        rig.at(THU_0930);
+        TeamCtx c = rig.ctx();
+        rig.svc.assignedMemoMs = OnCallRoutineService.ASSIGNED_MEMO_MS;
+        assertThat(rig.svc.assignedTasksFor(11L, List.of(TEAM), 10)).hasSize(1);
+        assertThat(rig.svc.assignTask(c, THU, "d3", "DAY", THU.toString(), OnCallRoutineCodes.ASSIGNEE_NOBODY, null, A)).isTrue();
+        rig.at(THU_0930.plusSeconds(20));
+        assertThat(rig.svc.assignedTasksFor(11L, List.of(TEAM), 10)).as("bellekten").hasSize(1);
+        assertThat(rig.svc.assignedTasksFor(11L, List.of(TEAM, 999L), 10)).as("başka takım kümesi = başka anahtar").isEmpty();
+        rig.at(THU_0930.plusSeconds(31));
+        assertThat(rig.svc.assignedTasksFor(11L, List.of(TEAM), 10)).as("süre doldu").isEmpty();
     }
 }
