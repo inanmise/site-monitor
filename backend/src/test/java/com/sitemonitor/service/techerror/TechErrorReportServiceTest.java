@@ -49,6 +49,7 @@ class TechErrorReportServiceTest {
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean TechErrorHistoryService history;
     @Autowired com.sitemonitor.repository.TechErrorReportEventRepository events;
     @Autowired com.sitemonitor.repository.TechErrorTemplateVersionRepository versions;
+    @Autowired jakarta.persistence.EntityManagerFactory emf;
 
     @BeforeEach
     void clean() {
@@ -2209,5 +2210,99 @@ class TechErrorReportServiceTest {
         // 7 argümanlı eski çağrı = extra null: ayrıntı eskisiyle aynı (yalnız state + reason)
         assertThat(sends.get(2).getDetailJson()).contains("\"state\":\"SKIPPED\"").contains("\"reason\":\"MAIL_OFF\"")
                 .doesNotContain("dropped_recipients").doesNotContain("recipient_count");
+    }
+
+    // ── UX paketi A (2026-12-25): kanal listesinde dönem raporunun doluluk ölçüsü ───────────────────
+
+    private TechErrorReadiness.Progress expectedProgress(TechErrorReport r, java.util.Set<String> slots) {
+        TechErrorReport fresh = reports.findById(r.getId()).orElseThrow();
+        Template t = TechErrorTemplate.fromStored(fresh.getTemplateJson());
+        return TechErrorReadiness.progress(t, TechErrorValues.fromStored(fresh.getValuesJson(), t), null, slots);
+    }
+
+    @Test
+    @DisplayName("UX A: doluluk ölçüsü saf sınıfla aynı; görsel ve değer sayılır; önbellek içerik değişince yenilenir; rapor sayısından bağımsız sabit sorgu")
+    void periodReadinessBatchedAndMemoised() throws Exception {
+        service.resetReadinessMemo();
+        java.time.YearMonth sep = java.time.YearMonth.of(2026, 9);
+        TechErrorChannel a = channel(1, "Mobil");
+        TechErrorChannel b = channel(1, "POS");
+        TechErrorChannel c = channel(1, "ATM");
+        TechErrorReport ra = service.createReport(a, 2026, 9, 7L);
+        TechErrorReport rb = service.createReport(b, 2026, 9, 7L);
+        service.createReport(c, 2026, 8, 7L);                       // yalnız geçen ay → bu dönemde ölçü yok
+        service.upload(rb.getId(), "monthly-tx", TechErrorImageValidatorTest.png(400, 200), "a.png", 7L);
+
+        List<Long> ids = List.of(a.getId(), b.getId(), c.getId());
+        org.hibernate.stat.Statistics st = emf.unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        st.setStatisticsEnabled(true);
+        try {
+            var rows = service.periodRows(ids, sep);
+            st.clear();
+            Map<Long, TechErrorReadiness.Progress> m = service.periodReadiness(rows, sep);
+            assertThat(st.getPrepareStatementCount()).as("geçen ay + metin + yuva: üç sorgu").isLessThanOrEqualTo(3);
+            assertThat(m).containsOnlyKeys(a.getId(), b.getId());
+            assertThat(m.get(a.getId())).isEqualTo(expectedProgress(ra, java.util.Set.of()));
+            assertThat(m.get(b.getId())).isEqualTo(expectedProgress(rb, java.util.Set.of("monthly-tx")));
+            assertThat(m.get(b.getId()).filled()).isEqualTo(m.get(a.getId()).filled() + 1);
+            assertThat(m.get(a.getId()).total()).isPositive();
+
+            // Önbellek: içerik değişmeden ikinci okuma yalnız geçen ayın satırlarını sorar
+            st.clear();
+            assertThat(service.periodReadiness(service.periodRows(ids, sep), sep)).isEqualTo(m);
+            assertThat(st.getPrepareStatementCount()).isLessThanOrEqualTo(2);   // dönem satırları + geçen ay
+
+            // İçerik değişince (değer kaydı) anahtar değişir, yeni değer sayılır
+            TechErrorReport fresh = reports.findById(ra.getId()).orElseThrow();
+            service.saveValues(ra.getId(), fresh.getVersion(), Map.of("fields", Map.of("total-tx", 1000)), 8L);
+            Map<Long, TechErrorReadiness.Progress> m2 = service.periodReadiness(service.periodRows(ids, sep), sep);
+            assertThat(m2.get(a.getId())).isEqualTo(expectedProgress(ra, java.util.Set.of()));
+            assertThat(m2.get(a.getId()).filled()).isEqualTo(m.get(a.getId()).filled() + 1);
+        } finally {
+            st.setStatisticsEnabled(false);
+        }
+        assertThat(service.periodReadiness(Map.of(), sep)).isEmpty();
+        assertThat(service.periodReadiness(null, sep)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("UX A: 60 dönem raporu dilimlerle okunur — sorgu sayısı rapor sayısıyla büyümez (dilim başına iki)")
+    void periodReadinessChunked() {
+        service.resetReadinessMemo();
+        java.time.YearMonth sep = java.time.YearMonth.of(2026, 9);
+        List<Long> ids = new ArrayList<>();
+        for (int i = 0; i < 60; i++) {
+            TechErrorChannel ch = channel(i < 30 ? 1 : 2, "Kanal " + i);
+            service.createReport(ch, 2026, 9, 7L);
+            ids.add(ch.getId());
+        }
+        org.hibernate.stat.Statistics st = emf.unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        st.setStatisticsEnabled(true);
+        try {
+            var rows = service.periodRows(ids, sep);
+            st.clear();
+            Map<Long, TechErrorReadiness.Progress> m = service.periodReadiness(rows, sep);
+            assertThat(m).hasSize(60);
+            assertThat(st.getPrepareStatementCount()).as("geçen ay 1 + iki dilim × 2").isLessThanOrEqualTo(5);
+        } finally {
+            st.setStatisticsEnabled(false);
+        }
+    }
+
+    @Test
+    @DisplayName("UX A: önbellek anahtarı rapor + içerik sayacı + geçen ayın raporu")
+    void readinessKeyRule() {
+        assertThat(TechErrorReportService.readinessKey(rowStub(5L, 2L), null)).startsWith("5:2:").endsWith("|-");
+        assertThat(TechErrorReportService.readinessKey(rowStub(5L, 2L), rowStub(4L, 9L)))
+                .isNotEqualTo(TechErrorReportService.readinessKey(rowStub(5L, 2L), rowStub(4L, 10L)));
+        assertThat(TechErrorReportService.readinessKey(rowStub(5L, 2L), null))
+                .isNotEqualTo(TechErrorReportService.readinessKey(rowStub(5L, 3L), null));
+    }
+
+    private static TechErrorReportRepository.Row rowStub(Long id, Long rev) {
+        TechErrorReportRepository.Row r = org.mockito.Mockito.mock(TechErrorReportRepository.Row.class);
+        org.mockito.Mockito.when(r.getId()).thenReturn(id);
+        org.mockito.Mockito.when(r.getContentRev()).thenReturn(rev);
+        return r;
     }
 }

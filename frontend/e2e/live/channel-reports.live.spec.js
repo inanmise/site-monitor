@@ -3,8 +3,9 @@
 // çizilir, büyük görsel GERÇEK tarayıcı canvas'ında küçültülüp GERÇEK sunucu doğrulayıcısından geçer, PDF üretilir,
 // şablonda trend seçimi kaydedilir. Hiçbir şey gönderilmez (e-posta yok). Sonda kanal (raporları, görselleri, geçmişi
 // ile) KALICI silinir — yalnız `e2e-live-` önekli kanal.
-// 2026-10-16: bölümler katlanır (kapalı başlar) — içeriğe dokunan adımlar önce "Tümünü aç"ar (`expandAllSections`); rapor
+// 2026-10-16: bölümler katlanır (kapalı başlar) — içeriğe dokunan adımlar önce tüm bölümleri açar (`expandAllSections`); rapor
 // otomatik kaydedilir (30 sn / sekme gizlenince), elle Kaydet zaten kapalıysa o PUT beklenir.
+// 2026-12-25: rapor ve şablon düzenleyicide tek açık bölüm ("Tümünü aç" yok) — açık durum kaydı tohumlanır.
 import zlib from 'node:zlib'
 import {
   test, expect, liveGate, liveRequest, openApp, apiCall, apiGet, expectCleanText, expectFits, stopwatch, LIVE_PREFIX,
@@ -54,15 +55,18 @@ const reportUrl = () => `/?tab=channelreports&te_view=report&te_ch=${state.chann
 
 /**
  * Katlanır bölümler (2026-10-16): rapor ve şablon bölümleri kapalı başlar (açılanlar yalnız bu tarayıcı bağlamında
- * hatırlanır — her test yeni bağlam). Bölüm içeriğine dokunan / onu ölçen adım önce kullanıcı gibi "Tümünü aç"a basar;
- * düğme zaten "Tümünü kapat" ise dokunulmaz. `root`: `[data-slot="te-report"]` ya da `[data-slot="te-template-editor"]`.
+ * hatırlanır — her test yeni bağlam). Bölüm içeriğine dokunan / onu ölçen adım önce tüm bölümleri açar.
+ * Tek açık bölüm kuralı (2026-12-25, rapor ve şablon düzenleyici): "Tümünü aç" yoktur; açık durum kaydı `{all: true}`
+ * tohumlanır (ilk aç / kapa tıklamasına dek geçerli) ve sayfa yenilenir — rapor `sm.te.open.r.<rapor>`, şablon
+ * `sm.te.open.t.<kanal>`. `root`: `[data-slot="te-report"]` ya da `[data-slot="te-template-editor"]`.
  */
 async function expandAllSections(page, root) {
-  const btn = page.locator(`${root} [data-slot="te-sections-all"]`)
-  await expect(btn).toBeVisible({ timeout: 30_000 })
-  if (/Tümünü aç/.test(await btn.innerText())) await btn.click()
-  await expect(btn).toContainText('Tümünü kapat')
-  // Kanal notları kartı (2026-11-20) kendi açık durumunu tutar, içeriği ilk açılışta okunur — "Tümünü aç" onu açmaz.
+  const key = root.includes('te-report') ? `sm.te.open.r.${state.reports.cur}` : `sm.te.open.t.${state.channelId}`
+  await page.evaluate((k) => localStorage.setItem(k, JSON.stringify({ all: true })), key)
+  await page.reload()
+  await expect(page.locator(`${root} [data-section]`).first()).toBeVisible({ timeout: 30_000 })
+  if (!root.includes('te-report')) await expect(page.locator(`${root} [data-slot="te-sections-all"]`)).toContainText('Tümünü kapat')
+  // Kanal notları kartı (2026-11-20) kendi açık durumunu tutar, içeriği ilk açılışta okunur — bölüm kuralına girmez.
   await expect(page.locator(`${root} [data-section][data-open="false"]:not([data-slot="te-notes-card"])`)).toHaveCount(0)
 }
 

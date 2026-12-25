@@ -39,7 +39,8 @@ const PRIVATE_PKI = {
 
 describe('paket F4 — sözleşmeler', () => {
   it('yeni neden listenin sonunda, yapılandırma hedefli, TR/EN metinleri var', () => {
-    expect(PQC_REASONS.at(-1)).toBe('LARGE_HELLO_DROPPED')
+    // paket K-A (2026-12-25) sonrasına üç neden ekledi; F4'ün nedeni onlardan önce kalır
+    expect(PQC_REASONS.indexOf('LARGE_HELLO_DROPPED')).toBe(PQC_REASONS.indexOf('PQ_DRAFT_GROUP') - 1)
     expect(REASON_TARGET.LARGE_HELLO_DROPPED).toBe('config')
     for (const dict of [TR, EN]) {
       for (const k of ['pqc.reason.LARGE_HELLO_DROPPED', 'pqc.fix.reason.LARGE_HELLO_DROPPED.why',

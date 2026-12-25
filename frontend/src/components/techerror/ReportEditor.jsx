@@ -34,6 +34,10 @@ import { MetricsBlock, PendingInputContext, SummaryBlock, TableBlock, TextBlock 
 import { IssuesBlock } from './ReportIssues.jsx'
 import { StatusBadge, fmtDateTime, periodLabel, CopyTextButton } from './TechErrorParts.jsx'
 import ApprovalCard from './ApprovalCard.jsx'
+// Karşılaştırma ve gözden geçirme (B, 2026-12-25): geçen ay | bu ay, son değiştiren, PO bölüm notları, canlı önizleme
+import CompareButton from './compare/CompareButton.jsx'
+import { ReportReviewProvider, ReportReviewTools } from './review/ReportReview.jsx'
+import PreviewLayout from './preview/PreviewLayout.jsx'
 import MailPreviewDialog from './MailPreviewDialog.jsx'
 import SendDialog from './SendDialog.jsx'
 import {
@@ -48,6 +52,9 @@ import {
   approvalLockFingerprint, approvalLockState, isBlankReport, readinessCounts, readinessKey, readinessTarget, reportReadiness,
 } from './readinessModel.js'
 import TemplateLossList, { hasLossLists } from './TemplateLossList.jsx'
+// Hızlı ilerleme (2026-12-25, A paketi): doluluk çubuğu, sıradaki boş alana git (Alt+N), alan arama
+import { FieldSearch, NextEmptyButton, ReportProgress, useNextEmpty } from './progress/ReportProgressParts.jsx'
+import { emptyNavItems, isNextEmptyShortcut, progressView, reportProgress, searchEntries } from './progress/progressModel.js'
 // Kanal notları kartı (2026-11-20): hafif kabuk — görüntüleyici (react-markdown) kart İLK açıldığında tembel yüklenir
 import ChannelNotesCard from './notes/ChannelNotesCard.jsx'
 // Aylık tekrarı azaltma (2026-11-20, C paketi): geçen aydan getir, sıralı doldurma, geçen ayın görseli, toplu bırakma
@@ -56,9 +63,9 @@ import { applyCarryOver, carrySource, carryTopicIds } from './carryOverModel.js'
 import { ImageFillProvider } from './ImageFill.jsx'
 import { PREV_READ_TIMEOUT_MS, createPrevReportLoader } from './prevReportLoader.js'
 import {
-  allFields, allSectionsOpen, applyCalc, calcResultsWithSum, canonicalValues, dropIssueCaptions, embeddedSections, errorCountsBySection, hostOf,
+  allFields, applyCalc, calcResultsWithSum, canonicalValues, dropIssueCaptions, embeddedSections, errorCountsBySection, hostOf,
   normalizeValues, parseIssueSlot, reportErrorSection, reportErrorTopic, fieldExempt, issueDisplayTitle, issueImageAlive, issueOptions, issueSumResult,
-  issueLegacy, issueValidation, monthName, outageAnswerConflict, resolvePlaceholders,
+  isSectionOpen, issueLegacy, issueValidation, monthName, outageAnswerConflict, resolvePlaceholders,
   resolveTextPlaceholders, revertInvalidValues, savedTopicOpenIds, stableJson, topicOpenId, topicSectionOf, trendRefs,
 } from './techErrorModel.js'
 import { storageOwner } from '../../utils/personalStorage.js'
@@ -123,6 +130,9 @@ const INC_BLOCK_KEYS = Object.freeze({
   server: 'te.inc.block.server',
 })
 const NO_LINKS_SRC = Object.freeze({})
+// Tek açık bölüm (2026-12-25, kullanıcı isteği): rapor düzenleyicisinde aynı anda yalnız BİR bölüm açık; birini açmak
+// ötekini kapatır. Kanal notları kartı ayrı kayıtta, anomali konuları kendi kuralında (bölüm başına tek açık konu)
+const SECTION_OPEN_OPTS = Object.freeze({ single: () => 'sections' })
 
 /**
  * Çakışma durumu (2026-11-20, A5): `false` yok; `true` var ama kim / ne zaman bilinmiyor; nesne `{ by, at }` — rapor arada
@@ -923,7 +933,14 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
       } else if (res?.code === 'VALIDATION_FAILED' && res?.field) {
         setServerErrors((e) => ({ ...e, [res.field]: res.error }))
         if (auto) { autoBlocked.current = sentJson; setAutoInfo({ at: Date.now(), ok: false, blocked: true }) }
-        else toast.error(res.error)
+        else {
+          // Elle kayıt: sunucunun işaretlediği alanın bölümü (ve konusu) açılır — tek açık kural, açık bölümün yerine geçer
+          const sid = reportErrorSection(res.field, tpl)
+          if (sid) openMany([sid])
+          const tk = reportErrorTopic(res.field, draftRef.current?.issues)
+          if (tk) openTopicsMany([tk])
+          toast.error(res.error)
+        }
       } else if (auto) {
         // İstemci kaynaklı ret (4xx) aynı içerikle yinelenmez; sunucu / ağ hatası / zaman aşımı artan aralıkla denenir
         const status = errorInfoOf(res)?.status
@@ -1610,6 +1627,9 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
   const textOnChange = useLatestCallback(setText)
   const textOnClear = useLatestCallback(clearText)
   const cellOnChange = useLatestCallback(setCell)
+  // B paketi: karşılaştırma açılış anında taslağı (canlı hesapla) okur; gözden geçirme işlemi raporu taslağı koruyarak yeniler
+  const getCompareValues = useLatestCallback(() => shownValues)
+  const reviewOnChanged = useLatestCallback(() => load({ keepDraft: true }))
   // Kanal notları kartının "Not yaz / Notu düzenle" bağlantısı: ayrılma kapısından geçer (kaydedilmemiş iş sorulur); kimliği
   // sabit — kart yazarken yeniden çizilmez
   const openChannelNotes = useLatestCallback(() => leave(() => onOpenNotes?.(data?.channel?.id)))
@@ -1624,7 +1644,29 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
     .filter((s) => s.kind !== 'trend'
       || trendRefs(tpl, s).some((r) => r.status === 'ok' && !fieldExempt(r.field, draftFields)))
     .map((s) => s.id), [sections, tpl, draftFields])
-  const openState = useSectionOpenState(sectionOpenKey('r', reportId), sectionIds)
+  const openState = useSectionOpenState(sectionOpenKey('r', reportId), sectionIds, SECTION_OPEN_OPTS)
+  // Birden çok bölüm açılmak istendiğinde (hatalar, geçen aydan getir) tek açık kuralı LİSTEDEKİ İLKİNİ açar — liste
+  // ekran sırasına dizilir ki ilk hatalı / ilk etkilenen bölüm açılsın
+  const sectionIdsRef = useRef(sectionIds)
+  sectionIdsRef.current = sectionIds
+  const openStateRef = useRef(openState.state)
+  openStateRef.current = openState.state
+  const inSectionOrder = useCallback((list) => {
+    const order = new Map(sectionIdsRef.current.map((id, i) => [id, i]))
+    return [...list].sort((a, b) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity))
+  }, [])
+  // Açık bölüm (tek açık kural — gösterimdeki durum) ve "Tümünü kapat": odak az önce açık olan bölümün başlık düğmesine
+  // gider (düğme bu çizimde kalkar — odak gövdeye düşmesin)
+  const openSectionId = sectionIds.find((id) => isSectionOpen(openState.state, id)) ?? null
+  const { setAll: setAllSections } = openState
+  const closeAllSections = useCallback(() => {
+    const open = sectionIdsRef.current.find((id) => isSectionOpen(openStateRef.current, id))
+    const card = open
+      ? [...(globalThis.document?.querySelectorAll?.('[data-section][data-open]') || [])].find((el) => el.getAttribute('data-section') === open)
+      : null
+    card?.querySelector?.('[data-slot="te-section-toggle"]')?.focus?.()
+    setAllSections(false)
+  }, [setAllSections])
   const countsKey = useMemo(() => [...errorCountsBySection(countedErrors, (k) => reportErrorSection(k, tpl))]
     .map(([id, n]) => `${id}:${n}`).join('|'), [countedErrors, tpl])
   const invalidCounts = useMemo(() => new Map(countsKey ? countsKey.split('|').map((p) => {
@@ -1650,6 +1692,11 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
     recipientsReady?.approvalRequired, recipientsReady?.approverCount, recipientsReady?.teamEmailCount, recipientsReady?.teamEmailSet])
   const readinessRef = useRef(readiness)
   readinessRef.current = readiness
+  // Doluluk (A paketi): dolu / toplam — görsel listesi okunamadıysa bilinmez (yüzde yok, asla yeşil değil)
+  const progress = useMemo(() => (data && draft ? reportProgress({ template: tpl, values: draft, calc, images }) : null),
+    [data, draft, tpl, calc, images])
+  const pView = progressView(progress, readiness)
+  const navCount = useMemo(() => emptyNavItems(readiness).length, [readiness])
   const readyKey = readinessKey(readiness?.bySection, readiness?.checkBySection)
   const readyCounts = useMemo(() => readinessCounts(readyKey), [readyKey])
   // Başlık bandının numarası (2026-12-25): kartların ekrandaki sırası — gömülü bölüm ve hiçbir şey çizmeyen trend listede
@@ -1657,15 +1704,20 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
   const sectionNoKey = JSON.stringify(sectionIds)
   const sectionNumbers = useMemo(() => new Map(JSON.parse(sectionNoKey).map((id, i) => [id, i + 1])), [sectionNoKey])
   const sectionCtx = useSectionOpenValue(openState, invalidCounts, readyCounts, sectionNumbers)
-  // Hata YENİ gelen bölüm kendiliğinden açılır (sunucunun alan hatası, kapalı bölümdeki bağlı alan)
+  // Hata YENİ gelen bölüm kendiliğinden açılır (sunucunun alan hatası, kapalı bölümdeki bağlı alan). Tek açık kural:
+  // yalnız HİÇBİR bölüm açık değilken ekran sırasındaki ilk yeni hatalı bölüm açılır; bir bölüm açıkken (kullanıcı orada
+  // yazıyor ya da okuyor — otomatik kaydın alan hatası da gelebilir) o bölüm elinden alınmaz, yeni hata kapalı başlıkta
+  // "geçersiz" rozetiyle görünür. Kaydet / PDF / gönder reddinde `revealErrors` açık bölümü yine değiştirir (kullanıcı istedi)
   const errSections = useRef(new Set())
   const { openMany } = openState
   useEffect(() => {
     const now = new Set(invalidCounts.keys())
     const fresh = [...now].filter((id) => !errSections.current.has(id))
     errSections.current = now
-    if (fresh.length) openMany(fresh)
-  }, [invalidCounts, openMany])
+    if (!fresh.length) return
+    if (sectionIdsRef.current.some((id) => isSectionOpen(openStateRef.current, id))) return
+    openMany(inSectionOrder(fresh))
+  }, [invalidCounts, openMany, inSectionOrder])
 
   // Katlanır anomali konuları (2026-10-18, kullanıcı isteği): bölümlerinkiyle aynı yapı, AYRI kayıt (`sm.te.open.ri.<rapor>`,
   // kimlik `<bölüm>:<konu>`) — bölüm "Tümünü aç"ı konulara dokunmaz. Var olan konular kapalı başlar; yeni konu açık gelir
@@ -1736,7 +1788,8 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
       const tk = reportErrorTopic(k, draftRef.current?.issues)
       if (tk) topicIds.add(tk)
     }
-    if (ids.size) openMany([...ids])
+    // Tek açık bölüm: ekran sırasındaki ilk hatalı bölüm açılır, ötekiler kapalı başlıkta "geçersiz" rozetiyle kalır
+    if (ids.size) openMany(inSectionOrder(ids))
     // Tek açık konu: her bölümün EKRAN sırasındaki ilk hatalı konusu açılır; öteki hatalı konular kapalı başlıkta kırmızı rozetle
     if (topicIds.size) openTopicsMany(inScreenOrder(topicIds))
   }
@@ -1863,7 +1916,10 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
       // Etkilenen bölümler anında güncel taslakla çizilsin (ötekiler ertelenmiş taslakla — yazma maliyeti kuralı)
       for (const sid of sids) markHot(sid)
       setDraft((d) => applyCarryOver(d, plan, picks, opts).values)
-      openMany([...sids])
+      // Tek açık bölüm: yeni konu eklendiyse odağın gideceği bölüm, yoksa ekran sırasındaki ilk etkilenen bölüm açılır
+      const order = inSectionOrder(sids)
+      const first = pre.added.length ? pre.added[0].sectionId : order[0]
+      openMany([first, ...order.filter((sid) => sid !== first)])
       if (pre.added.length) {
         openTopicsMany(pre.added.map((a) => topicOpenId(a.sectionId, a.issueId)))
         setFocusAfter({ sid: pre.added[0].sectionId, iid: pre.added[0].issueId, tries: 0 })
@@ -2100,6 +2156,22 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
     if (item.kind === 'topic') setShowRequired(true)
     setGoTarget({ selector: target.selector, tries: 0, fromSheet: readyOpen })
   })
+  // Sıradaki boş alan (A paketi): hazırlık modelinin boş maddelerinde sırayla gezer, sonda başa döner — "Git" ile aynı yol
+  const goNextEmpty = useNextEmpty({ readinessRef, onGo: goToReady })
+  // Alan arama (A paketi): bölüm / alan / görsel yuvası / konu — yalnız ekranda kartı olan bölümler; seçilen hedefe "Git" yolu
+  const getSearchEntries = useLatestCallback(() => {
+    const shown = new Set(sectionIds)
+    return searchEntries(tpl, draft, {
+      resolve,
+      topicTitle: (s, i, n) => resolve(issueDisplayTitle(i, s.item_title)) || t('te.iss.topicN', n + 1),
+    }).filter((e) => shown.has(e.target.sectionId))
+  })
+  const goToSearchTarget = useLatestCallback((target) => {
+    if (!target) return
+    if (target.sectionId) openMany([target.sectionId])
+    if (target.topic) openTopicsMany([topicOpenId(target.topic[0], target.topic[1])])
+    setGoTarget({ selector: target.selector, tries: 0, fromSheet: false })
+  })
   useEffect(() => {
     if (!goTarget) return undefined
     const el = globalThis.document?.querySelector(goTarget.selector)
@@ -2115,7 +2187,8 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
       } catch { /* jsdom */ }
       // Odak: kendisi odaklanabilir kap (görsel yuvası) → içindeki ilk etkin giriş → programla odaklanabilir kap (uyarı satırı)
       // (seçici listesi belge sırasındaki İLK eşleşmeyi döndürür — etiketin kopyala düğmesi girişten önce gelir: önce girişler)
-      const focusable = (el.matches?.('[tabindex]:not([tabindex="-1"])') ? el
+      // (hedefin KENDİSİ giriş / düğme olabilir — alan aramasının konu girişi, bölüm başlığı düğmesi)
+      const focusable = (el.matches?.('[tabindex]:not([tabindex="-1"]), input:not([type="hidden"]):not(:disabled), textarea:not(:disabled), button:not(:disabled), [role="radio"]:not(:disabled)') ? el
         : el.querySelector('input:not([type="hidden"]):not(:disabled), textarea:not(:disabled):not(.hidden), [role="radio"]:not(:disabled)'))
         || (el.hasAttribute?.('tabindex') ? el : null)
         || [...el.querySelectorAll('button:not(:disabled)')].find((b) => !b.closest('[data-slot="te-copy"]'))
@@ -2174,6 +2247,7 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
     lockedNotice: () => toast.info(t('te.lock.blockedAction')),
     blocked: () => hasAny(pendingRef.current) || hasAny(clientErrorsRef.current),
     reveal: () => { revealErrors(); toast.error(t('te.fixFieldErrors')) },
+    nextEmpty: readOnly ? null : goNextEmpty,
   }
   const rootRef = useRef(null)
   useEffect(() => registerShortcutContext(TE_EDITOR_CONTEXT), [])
@@ -2199,6 +2273,13 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
           else if (k2.blocked()) k2.reveal()        // yalnız yarım / geçersiz yazım: kaydedilecek bir şey yok ama söylenir
           if (inEditor && ae.isConnected && typeof ae.focus === 'function') ae.focus({ preventScroll: true })
         }, 0)
+        return
+      }
+      // Alt+N: sıradaki boş alana git (A paketi) — yazı alanı DIŞINDA
+      if (isNextEmptyShortcut(e)) {
+        if (hasOpenOverlay(document) || isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return
+        e.preventDefault()
+        k.nextEmpty?.()
         return
       }
       if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (key === 'ArrowDown' || key === 'ArrowUp')) {
@@ -2289,8 +2370,11 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
           <div className="flex flex-wrap items-center gap-2">
             {/* Hazırlık çipi (B1): "Görsel 12/15 · 2 boş alan · 1 uyarı" — tıklanınca panel */}
             {readiness && <ReadinessChip ref={readyChipRef} readiness={readiness} onOpen={() => setReadyOpen(true)} />}
-            {sectionIds.length > 0 && (
-              <ExpandAllButton allOpen={allSectionsOpen(openState.state, sectionIds)} onToggle={openState.setAll} />
+            {readiness && !readOnly && <NextEmptyButton count={navCount} onNext={goNextEmpty} />}
+            {sectionIds.length > 0 && <FieldSearch getEntries={getSearchEntries} onPick={goToSearchTarget} />}
+            {/* Tek açık bölüm: "Tümünü aç" yok — yalnız açık bir bölüm varken "Tümünü kapat" görünür */}
+            {openSectionId != null && (
+              <ExpandAllButton allOpen onToggle={closeAllSections} />
             )}
             {/* Geçen aydan getir (C1): yalnız düzenleyebilene; kapalıysa nedeni yanında (işlem sürerken yalnız kapalı) */}
             {!readOnly && (
@@ -2306,12 +2390,15 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
                 )}
               </span>
             )}
+            <CompareButton template={tpl} data={data} getValues={getCompareValues} resolve={resolve} uiLang={uiLang}
+              period={periodLabel(report, t)} prevPeriod={data.previous ? periodLabel(data.previous, t) : null} />
             <Button ref={historyBtnRef} type="button" variant="ghost" size="sm" className="pointer-coarse:min-h-10" data-slot="te-history-open"
               onClick={() => setHistoryOpen(true)}>
               <History aria-hidden="true" /> {t('te.hist.open')}
             </Button>
           </div>
         </div>
+        {data && draft && <ReportProgress state={pView.state} percent={pView.percent} filled={pView.filled} total={pView.total} />}
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <StatusBadge status={report.status} sendState={report.last_send_status} />
           {/* Yalnız paylaşımla görülen raporda rozet tıklanmaz: üye penceresi sahip takımın kişilerini gösterirdi */}
@@ -2336,9 +2423,12 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
           approval={report.approval} />
       </header>
 
+      <ReportReviewProvider reportId={reportId} version={report.version ?? null} approval={report.approval} detail={approvalDetail}
+        template={tpl} resolve={resolve} uiLang={uiLang} readOnly={readOnly} onChanged={reviewOnChanged} openSection={openSection}>
       <ApprovalCard reportId={reportId} detail={approvalDetail} approval={report.approval} uiLang={uiLang} busy={busy}
         onBusy={setBusy} onRequest={requestApproval} onChanged={() => load({ keepDraft: true })}
         sentAt={report.last_sent_at} sentTo={report.last_sent_to} reportStatus={report.status} />
+      <ReportReviewTools />
 
       {state.error && (
         <AlertBanner tone="danger" title={t('te.reloadFailed')}
@@ -2453,6 +2543,8 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
       <ImageFillProvider sections={sections} images={images} readOnly={readOnly} onOpenSection={openSection} resolve={resolve}
         prev={prevImages}>
       {/* Bölüm kartları arası boşluk (2026-12-25, başlık bandı): sayfanın genel aralığından büyük — kartlar gözle ayrışsın */}
+      <PreviewLayout values={shownValues} template={tpl} previous={data.previous} images={images} channelName={channel?.name}
+        year={report?.year} month={report?.month} resolve={resolve} resolveText={resolveText} title={resolve(tpl.title)}>
       <div className="flex flex-col gap-6" data-slot="te-sections">
       {sections.map((s) => {
         const key = `${s.id}:${gen}`
@@ -2501,11 +2593,13 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
           errors={fieldErrors} onText={textOnChange} />
       })}
       </div>
+      </PreviewLayout>
       </ImageFillProvider>
       </IncidentOpContext.Provider>
       </PendingInputContext.Provider>
       </TopicOpenContext.Provider>
       </SectionOpenContext.Provider>
+      </ReportReviewProvider>
 
       {mailPreviewOpen && (
         <MailPreviewDialog reportId={reportId} reportVersion={report.version ?? null} contentRev={previewRev} open
@@ -2533,7 +2627,8 @@ export default function ReportEditor({ reportId, onBack, onOpenTemplate, onOpenN
         <IncidentImportDialog open reportId={reportId} sections={issueSectionsForImport} initialSectionId={importFor}
           counts={issueCountsBySection(draft)} importedIds={linkIndex.incidentIds}
           period={report ? { year: report.year, month: report.month } : null}
-          onClose={() => setImportFor(null)} onImport={runImport} onReportStale={reloadAfterImportRace} />
+          onClose={() => setImportFor(null)} onImport={runImport} onReportStale={reloadAfterImportRace}
+          channelId={channel?.id ?? null} channelName={channel?.name || ''} />
       )}
       {/* Gönderim penceresi (R18 / C13): eski onay sorusunun metni + bu gönderime ek Bilgi (CC); yalnız gönderebilen açar */}
       <SendDialog open={sendDialog != null} busy={busy === 'send'} serverError={sendDialog?.error || null}

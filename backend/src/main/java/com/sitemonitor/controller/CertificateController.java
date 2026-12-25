@@ -492,8 +492,35 @@ public class CertificateController {
         // AYNI kural (CertificateHealthRules). Arayüz ikinci bir kural yazmıyor: eskiden istemci jokeri gevşek
         // eşliyordu (*.example.com → a.b.example.com "kapsanıyor"), kart aynı sertifikaya "Güvensiz" derken.
         // El sıkışması olmayan hata sonucunda değerlendirme EKLENMEZ (ölçülmemişi hükme çevirmeyiz).
-        if (!"error".equals(result.get("status"))) putPreviewAssessment(domain, result);
+        // Paket K-A (2026-12-25): saklanan derin kuantum ölçümü (grup matrisi, HRR, düğümler) — canlı önizleme bunu
+        // ölçmez; envanter satırının son ölçümü eklenir, hüküm ona göre (taslak grup, düğümler). Ölçüm düğmesi yetkisi.
+        com.sitemonitor.service.crypto.PqcReadiness.Deep deep = com.sitemonitor.service.crypto.PqcReadiness.Deep.NONE;
+        if (inv.isPresent()) {
+            try {
+                var lc = latestCheckRepo.findById(domain).orElse(null);
+                if (lc != null) deep = putPqDeep(result, lc.getPqGroups(), lc.getPqNodes(), lc.getPqDeepAt());
+            } catch (RuntimeException e) {
+                log.debug("Önizleme için derin kuantum ölçümü okunamadı ({}): {}", domain, e.getMessage());
+            }
+            result.put("pq_deep_can_measure", PqDeepController.canMeasure(permissionService, session, inv.get()));
+        }
+        if (!"error".equals(result.get("status"))) putPreviewAssessment(domain, result, deep);
         return ok(Map.of("success", true, "data", result, "timestamp", now()));
+    }
+
+    /**
+     * Saklanan derin ölçümü önizleme haritasına yazar ({@code pq_groups}, {@code pq_hrr}, {@code pq_nodes},
+     * {@code pq_deep_at}, {@code pq_deep_stale}) ve hükme girecek gerçekleri döner. Ölçüm yok → hiçbir anahtar.
+     */
+    static com.sitemonitor.service.crypto.PqcReadiness.Deep putPqDeep(Map<String, Object> result, String groupsJson,
+                                                                       String nodesJson, String measuredAt) {
+        com.sitemonitor.dto.CertificateDto d = new com.sitemonitor.dto.CertificateDto().applyPqDeep(groupsJson, nodesJson, measuredAt);
+        if (d.getPqGroups() != null) result.put("pq_groups", d.getPqGroups());
+        if (d.getPqHrr() != null) result.put("pq_hrr", d.getPqHrr());
+        if (d.getPqNodes() != null) result.put("pq_nodes", d.getPqNodes());
+        if (d.getPqDeepAt() != null) result.put("pq_deep_at", d.getPqDeepAt());
+        if (d.getPqDeepStale() != null) result.put("pq_deep_stale", d.getPqDeepStale());
+        return d.getPqDeepFacts();
     }
 
     /**
@@ -502,6 +529,12 @@ public class CertificateController {
      * "Güvensiz" rozetiyle aynı liste (HOSTNAME_MISMATCH / UNTRUSTED_CA).
      */
     static void putPreviewAssessment(String domain, Map<String, Object> result) {
+        putPreviewAssessment(domain, result, com.sitemonitor.service.crypto.PqcReadiness.Deep.NONE);
+    }
+
+    /** {@link #putPreviewAssessment(String, Map)} + saklanan derin kuantum gerçekleri (paket K-A). */
+    static void putPreviewAssessment(String domain, Map<String, Object> result,
+                                     com.sitemonitor.service.crypto.PqcReadiness.Deep deep) {
         List<String> san = result.get("san") instanceof List<?> l
                 ? l.stream().filter(String.class::isInstance).map(String.class::cast).toList()
                 : List.of();
@@ -521,7 +554,7 @@ public class CertificateController {
         a.put("key_size", CertificateHealthRules.keySizeStatus(keyAlg, keySize).name());
         result.put("assessment", a);
         result.put("security_flags", CertificateHealthRules.securityFlags(domain, san, trust));
-        putPqcReadiness(result, false);
+        putPqcReadiness(result, false, deep);
     }
 
     /**
@@ -530,6 +563,12 @@ public class CertificateController {
      * bunu okur. Yüklenen sertifikada anahtar değişimi ölçülemez ({@code NOT_APPLICABLE}). Hiçbir şey yazmaz.
      */
     static void putPqcReadiness(Map<String, Object> result, boolean manual) {
+        putPqcReadiness(result, manual, com.sitemonitor.service.crypto.PqcReadiness.Deep.NONE);
+    }
+
+    /** {@link #putPqcReadiness(Map, boolean)} + derin gerçekler (taslak grup, düğümler; paket K-A). */
+    static void putPqcReadiness(Map<String, Object> result, boolean manual,
+                                com.sitemonitor.service.crypto.PqcReadiness.Deep deep) {
         com.sitemonitor.service.crypto.PqcReadiness.Result p = com.sitemonitor.service.crypto.PqcReadiness.evaluate(
                 result.get("chrome_p256_ca") instanceof String s ? s : null,
                 result.get("pq_key_exchange") instanceof String s ? s : null,
@@ -537,9 +576,13 @@ public class CertificateController {
                 result.get("public_key_algorithm") instanceof String s ? s : null,
                 result.get("public_key_size") instanceof Number n ? Integer.valueOf(n.intValue()) : null,
                 manual,
-                result.get("pq_hello_compat") instanceof String s ? s : null);
+                result.get("pq_hello_compat") instanceof String s ? s : null,
+                deep == null ? com.sitemonitor.service.crypto.PqcReadiness.Deep.NONE : deep);
         result.put("pqc_level", p.level());
         if (!p.reasons().isEmpty()) result.put("pqc_reasons", p.reasons());
+        // Paket K-A: yaprağın imzası ML-DSA / SLH-DSA mı (imzalayan CA'nın anahtarı) — yalnız bilgi
+        com.sitemonitor.service.crypto.PqSignatureAlgs.put(result,
+                result.get("signature_algorithm") instanceof String s ? s : null);
     }
 
     // NOT: eski /api/activity (yalnız sertifika, run-id gruplu) → yeni birleşik ActivityController devraldı

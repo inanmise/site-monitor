@@ -7,6 +7,7 @@
  * yalnız camelCase'e çevrilir, derinliğe göre sıralanır, açılışta seçilecek düğüm ve geçerlilik tonu bulunur.
  * Metinler bileşende `t()` ile kurulur (model `t` almaz).
  */
+import { pqSignatureOf } from '../pqc/pqDeepModel.js'
 
 /** Konu / düzenleyen ad parçalarının gösterim sırası (tarayıcının "Details" bölmesi gibi). */
 export const NAME_PARTS = Object.freeze(['cn', 'o', 'ou', 'l', 'st', 'c'])
@@ -65,6 +66,8 @@ export function normalizeNode(raw, index = 0) {
     // Ağ sertifikası (2026-10-12): düğüm sunucudan mı geldi, kök güven deposundan mı bulundu (manuelde yok → null)
     source: r.source === 'server' || r.source === 'trust_store' ? r.source : null,
     trustStore: r.trust_store === 'system' || r.trust_store === 'corporate' ? r.trust_store : null,
+    // Paket K-A: ML-DSA / SLH-DSA imzası (yalnız bilgi; yoksa null)
+    pqSig: pqSignatureOf(r),
   }
   node.label = nodeLabel(node)
   return node

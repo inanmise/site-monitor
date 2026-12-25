@@ -9,7 +9,7 @@ import { exportFileName } from '../../stats/statsExportModel.js'
 export function exportBulkXlsx(rows, t) {
   const bytes = buildXlsx([
     { name: t('pqb.x.sheet'), rows, freezeHeader: true, autoFilter: true,
-      widths: [36, 7, 16, 50, 8, 14, 18, 16, 30, 22, 8, 14, 16, 40] },
+      widths: [36, 7, 16, 50, 8, 14, 18, 16, 30, 22, 8, 14, 16, 40, 50] },
   ])
   return downloadBlob(exportFileName('quantum-bulk-scan', 'xlsx'), new Blob([bytes], { type: XLSX_MIME }))
 }

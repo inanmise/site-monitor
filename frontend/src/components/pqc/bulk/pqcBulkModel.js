@@ -5,6 +5,7 @@ import { PQC_LEVELS, reasonTexts } from '../pqcModel.js'
 import { csvCell, csvNumber } from '../../../utils/csv.js'
 import { isProtocolRow, normalizeVerdict, scanLine } from './pqcProtocolModel.js'
 import { foldSearchText } from '../../../utils/monitorFilters.js'
+import { deepText } from '../pqDeepModel.js'
 
 /** Seviye sırası (küçük = kötü). Bilinmeyen / uygulanmaz en sonda — "sorun yok" sayılmaz, ayrı süzülür. */
 export const LEVEL_RANK = { CRITICAL: 0, RISK: 1, PARTIAL: 2, UNKNOWN: 3, READY: 4, NOT_APPLICABLE: 5 }
@@ -120,7 +121,7 @@ export function unmeasuredKey(r) {
 export function exportRows(results, t) {
   const head = [t('pqb.x.host'), t('pqb.x.port'), t('pqb.x.level'), t('pqb.x.reasons'), t('pqb.x.tls13'),
     t('pqb.x.pqKex'), t('pqb.x.group'), t('pqb.x.chain'), t('pqb.x.issuer'), t('pqb.x.notAfter'), t('pqb.x.days'),
-    t('pqb.x.key'), t('pqb.x.status'), t('pqb.x.problem')]
+    t('pqb.x.key'), t('pqb.x.status'), t('pqb.x.problem'), t('pqb.x.deep')]
   const yn = (v) => (v === true ? t('pqb.yes') : v === false ? t('pqb.no') : '')
   const rows = filterSort((results || []).filter((r) => !isProtocolRow(r)), { sort: 'level' }).map((r) => [
     r.host, r.port, t(`pqc.level.${levelOf(r)}`),
@@ -130,6 +131,7 @@ export function exportRows(results, t) {
     Number.isFinite(r.days_remaining) ? r.days_remaining : '',
     r.key_alg ? `${r.key_alg}${r.key_size ? ` ${r.key_size}` : ''}` : '',
     unmeasuredKey(r) ? t(unmeasuredKey(r)) : t('pqb.res.ok'), r.error || '',
+    r.status === 'ok' ? deepText(r, t) : '',
   ])
   return [head, ...rows]
 }
