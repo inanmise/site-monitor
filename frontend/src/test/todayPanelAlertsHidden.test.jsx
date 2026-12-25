@@ -20,7 +20,8 @@ const CERTS = { count: 1, expired: 0, items: [{ domain: 'soon.example.com', days
 const ALERTS = { count: 2, critical: 1, items: [{ id: 9, domain: 'down.example.com', type: 'HTTP_DOWN', level: 'CRITICAL', acknowledged: false }] }
 
 describe('TodayPanel — alarm görünmezliği (alerts.visible=false)', () => {
-  beforeEach(() => { vi.clearAllMocks(); try { localStorage.clear() } catch { /* yok */ } })
+  // 2026-12-25: seçim yoksa konu varken panel AÇIK başlar — bu testler kapalı başlıktan açar, seçim "kapalı" tohumlanır
+  beforeEach(() => { vi.clearAllMocks(); try { localStorage.clear(); localStorage.setItem('today-panel-open', 'false') } catch { /* yok */ } })
 
   it('visible=false → alarm kartı yok, toplam yalnız diğer kartlar, "Sorun yok" şeridinde alarm adı yok', async () => {
     api.me.today.mockResolvedValue({ success: true, data: { certs: CERTS, alerts: { ...ALERTS, visible: false }, ...MON } })

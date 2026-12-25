@@ -26,9 +26,11 @@ describe('TodayPanel', () => {
     } })
     const onOpen = vi.fn(); const nav = vi.fn()
     window.addEventListener('sm:navigate', nav)
+    // 2026-12-25: seçim yoksa konu varken AÇIK açılır — bu test kapalı başlıktan açmayı sınar, seçim "kapalı" tohumlanır
+    try { localStorage.setItem('today-panel-open', 'false') } catch { /* yok */ }
     render(<TodayPanel onOpenDomain={onOpen} />)
     await screen.findByText(/4 konu ilgi bekliyor|4 items need attention/)
-    // Varsayılan KAPALI: özet satırı görünür, kartlar açılınca gelir
+    // Saklı seçim KAPALI: özet satırı görünür, kartlar açılınca gelir
     expect(document.querySelector('[data-slot="today-grid"]')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Sizin için|For you/ }))
     expect(screen.getByText(/1 tanesi DOLMUŞ|1 already EXPIRED/)).toBeInTheDocument()
@@ -62,6 +64,7 @@ describe('TodayPanel', () => {
       alerts: { count: 0, items: [] }, ...EMPTY_MON, weekly: { count: 0, missing: 0, items: [] },
     } }))
     const onOpen = vi.fn()
+    try { localStorage.setItem('today-panel-open', 'false') } catch { /* yok */ }   // kapalıdan açılır (2026-12-25)
     render(<TodayPanel onOpenDomain={onOpen} />)
     await screen.findByText(/23 konu ilgi bekliyor|23 items need attention/)
     fireEvent.click(screen.getByRole('button', { name: /Sizin için|For you/ }))
@@ -86,7 +89,11 @@ describe('TodayPanel', () => {
     await screen.findByText(/Bugün ilgilenilecek bir şey yok|Nothing needs attention today/)
     expect(document.querySelector('[data-slot="today-grid"]')).toBeNull()
     const head = screen.getByRole('button', { name: /Sizin için|For you/ })
-    expect(head).toHaveAttribute('aria-expanded', 'false')   // varsayılan kapalı
+    expect(head).toHaveAttribute('aria-expanded', 'false')   // hepsi temizken varsayılan kapalı (2026-12-25 kuralı)
+    // Başlık rozeti yeşil ✓ 0; kapalı başlıkta çip yok (sayılacak konu yok)
+    expect(document.querySelector('[data-slot="today-badge"]')).toHaveAttribute('data-tone', 'success')
+    expect(document.querySelector('[data-slot="today-badge"]').textContent).toBe('0')
+    expect(document.querySelector('[data-slot="stats-toggle-summary"]')).toBeNull()
     fireEvent.click(head)
     expect(head).toHaveAttribute('aria-expanded', 'true')
     expect(localStorage.getItem('today-panel-open')).toBe('true')

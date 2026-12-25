@@ -13274,6 +13274,8 @@ export const EN = {
   'today.title': 'For you — today',
   'today.clear': 'Nothing needs attention today',
   'today.summary': '{0} items need attention',
+  // Overflow of the closed-header summary chips (2026-12-25, ui/SectionSummaryChips)
+  'stats.chipsMore': '+{0} more',
   'today.go': 'See all',
   'today.goPage': 'Open the page',
   'today.search': 'Search this list…',
