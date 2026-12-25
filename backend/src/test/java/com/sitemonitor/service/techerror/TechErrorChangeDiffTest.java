@@ -323,9 +323,14 @@ class TechErrorChangeDiffTest {
         assertThat(customers.op()).isEqualTo("clear");
         Change caption = find(r, "Görsel 1 açıklaması");
         assertThat(caption.after()).isEqualTo("Hata grafiği");
-        assertThat(r.changes()).extracting(Change::key).allMatch(k -> k.startsWith("i:issues:k1:")).doesNotContain("i:issues:k1:share");
-        assertThat(r.changes()).hasSize(7);
-        assertThat(r.changes()).allMatch(c -> "Kart Limiti: Hata Artışı".equals(c.subject()));
+        // Anomali konularından toplam (2026-12-25): konu kesinti kaynaklı olunca varsayılan şablonun "kesinti kaynaklı teknik
+        // hata adedi" alanı toplanır — hesaplanan değer de (oranlar gibi) bir alan satırıdır
+        Change sum = r.changes().stream().filter(c -> "f:outage-errors".equals(c.key())).findFirst().orElseThrow();
+        assertThat(sum.after()).isEqualTo("100");
+        List<Change> topicRows = r.changes().stream().filter(c -> !"f:outage-errors".equals(c.key())).toList();
+        assertThat(topicRows).extracting(Change::key).allMatch(k -> k.startsWith("i:issues:k1:")).doesNotContain("i:issues:k1:share");
+        assertThat(topicRows).hasSize(7);
+        assertThat(topicRows).allMatch(c -> "Kart Limiti: Hata Artışı".equals(c.subject()));
 
         // Pay yalnız türetilir: toplam değişince konunun satırı yok
         Values b2 = values(Map.of("fields", Map.of("error-count", 1000), "issues", Map.of("issues", List.of(topic("errors", 10)))), TR);

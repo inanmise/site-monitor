@@ -678,26 +678,27 @@ class TechErrorReportPdfWriterTest {
         var m = com.sitemonitor.service.mail.TechErrorReportMail.build(in, "https://sm.example", "mobil.pdf");
         assertThat(m.html()).contains("Yönetici Özeti").contains("<strong>%0,42</strong>");
         assertThat(m.text()).contains("teknik hata oranı %0,42 olarak").doesNotContain("**");
-        assertThat(m.html().indexOf("Yönetici Özeti")).isLessThan(m.html().indexOf("ekip girmiştir"));
+        // 2026-12-25: kapanış notu yok ("adetleri ekip girmiştir …" satırı kaldırıldı)
+        assertThat(m.html()).doesNotContain("ekip girmiştir");
     }
 
     @Test
-    @DisplayName("2026-10-16: oranlar hesaplanıyorsa PDF ve e-posta notu bunu söyler; e-posta kutucuklarında girilen adetler + otomatik oranlar")
-    void computedRatesNoteAndMailStats() throws IOException {
+    @DisplayName("2026-12-25: PDF ve e-postada kapanış notu yok (oran hesaplansa da hesaplanmasa da); e-posta kutucuklarında girilen adetler + otomatik oranlar")
+    void noClosingNoteAndMailStats() throws IOException {
         Template ct = TechErrorTemplate.defaults("tr");
         TechErrorValues.Values cv = com.sitemonitor.service.techerror.TechErrorCalc.apply(ct, TechErrorValues.normalize(
                 Map.of("fields", Map.of("total-tx", 1000, "error-count", 5, "quota-count", 1)), ct), null);
         TechErrorPdfInput in = new TechErrorPdfInput(ct, cv, "Mobil", "Takım", 2026, 9, null, null, Map.of());
-        assertThat(text(TechErrorReportPdfWriter.render(in)).replaceAll("[\\s\\u00a0]+", " "))
-                .contains("oranlar bu adetlerden Site Monitor tarafından hesaplanmıştır").doesNotContain("sistem hesaplamaz");
+        assertNoClosingNote(text(TechErrorReportPdfWriter.render(in)));
         var m = com.sitemonitor.service.mail.TechErrorReportMail.build(in, null, "mobil.pdf");
         // S5 (2026-10-17): kutucuklar özetin başında, gösterge bölümleri PDF'teki gibi gövdede (oranlar bölümü dahil). 2026-10-18:
         // özette yazılan değer (kota oranı cümlede, adetler kutucukta) gösterge bölümünde tekrar basılmaz; yazılmayanlar basılır
-        assertThat(m.html()).contains("Adetleri ekip girmiştir; oranları Site Monitor bu adetlerden hesaplamıştır.")
+        assertThat(m.html())
                 .contains("data-slot=\"te-tiles\"").contains("Toplam işlem adedi").contains("Teknik hata oranı").contains("Kota hatası adedi")
                 .contains("teknik hataların <strong>%20</strong> kadarını").doesNotContain("Kota hatalarının teknik hatalara oranı")
-                .contains("data-slot=\"te-values\"").contains("Map yapılmamış hataların teknik hatalara oranı")
-                .doesNotContain("bu rakamları hesaplamaz");
+                .contains("data-slot=\"te-values\"").contains("Map yapılmamış hataların teknik hatalara oranı");
+        assertNoClosingNote(m.html());
+        assertNoClosingNote(m.text());
         // Kutucuksuz özet (takım listeyi boşalttı): şerit yok; cümlede yazılan değerler yine tekrar edilmez, kutucuktan gelen
         // (cümlesi olmayan) değer artık gösterge bölümünde
         Template noTiles = new Template(ct.lang(), ct.title(), ct.sections().stream()
@@ -706,19 +707,30 @@ class TechErrorReportPdfWriterTest {
                 null, null, Map.of()), null, "mobil.pdf");
         assertThat(nt.html()).doesNotContain("te-tiles").doesNotContain("Kota hatalarının teknik hatalara oranı").doesNotContain("Toplam işlem adedi")
                 .contains("toplam işlem adedi <strong>1.000</strong>").contains("Kritik fonksiyonların SLA oranı");
-        // Şablonda oran formülü var ama bu ay hiçbiri hesaplanamadı (adet girilmemiş; oran elle) → eski not (inceleme 2026-10-16)
+        // Şablonda oran formülü var ama bu ay hiçbiri hesaplanamadı (adet girilmemiş; oran elle): eski "sistem hesaplamaz" notu da yok
         TechErrorPdfInput none = input("tr", Map.of());
-        assertThat(text(TechErrorReportPdfWriter.render(none))).contains("sistem hesaplamaz");
-        assertThat(com.sitemonitor.service.mail.TechErrorReportMail.build(none, null, "m.pdf").html())
-                .contains("Site Monitor bu rakamları hesaplamaz.");
-        // Hesaplanan alanı olmayan (eski) şablon: eski not
+        assertNoClosingNote(text(TechErrorReportPdfWriter.render(none)));
+        assertNoClosingNote(com.sitemonitor.service.mail.TechErrorReportMail.build(none, null, "m.pdf").html());
+        // Hesaplanan alanı olmayan (eski) şablon: not yok
         Template d = TechErrorTemplate.defaults("tr");
         Template old = new Template(d.lang(), d.title(), d.sections().stream().filter(s -> !"rates".equals(s.id())).toList());
         TechErrorPdfInput oldIn = new TechErrorPdfInput(old, TechErrorValues.normalize(Map.of(), old), "Mobil", "Takım", 2026, 9,
                 null, null, Map.of());
-        assertThat(text(TechErrorReportPdfWriter.render(oldIn))).contains("sistem hesaplamaz");
-        assertThat(com.sitemonitor.service.mail.TechErrorReportMail.build(oldIn, null, "m.pdf").html())
-                .contains("Değerleri ekip girmiştir; Site Monitor bu rakamları hesaplamaz.");
+        assertNoClosingNote(text(TechErrorReportPdfWriter.render(oldIn)));
+        assertNoClosingNote(com.sitemonitor.service.mail.TechErrorReportMail.build(oldIn, null, "m.pdf").html());
+        // İngilizce şablon da aynı
+        TechErrorPdfInput en = input("en", Map.of());
+        assertNoClosingNote(text(TechErrorReportPdfWriter.render(en)));
+        assertNoClosingNote(com.sitemonitor.service.mail.TechErrorReportMail.build(en, null, "m.pdf").html());
+    }
+
+    /** 2026-12-25: kaldırılan kapanış notunun hiçbir biçimi (TR / EN, hesaplanan / hesaplanmayan) çıktıda yok. */
+    static void assertNoClosingNote(String out) {
+        String flat = out.replaceAll("[\\s\\u00a0]+", " ");
+        assertThat(flat).doesNotContain("ekip girmiştir").doesNotContain("Site Monitor tarafından hesaplanmıştır")
+                .doesNotContain("bu adetlerden hesaplamıştır").doesNotContain("sistem hesaplamaz")
+                .doesNotContain("bu rakamları hesaplamaz").doesNotContain("entered by the team")
+                .doesNotContain("calculated by Site Monitor").doesNotContain("does not calculate");
     }
 
     @Test
@@ -1832,8 +1844,8 @@ class TechErrorReportPdfWriterTest {
             // Oranların etiketleri hiçbir yerde (özet cümleleri kendi sözcükleriyle yazar)
             assertThat(s).doesNotContain(en ? "Share of unmapped errors in technical errors" : "Map yapılmamış hataların teknik hatalara oranı")
                     .doesNotContain(en ? "Change compared with the previous month" : "Önceki aya göre değişim oranı");
-            // Yöntem notu aynen
-            assertThat(s).contains(en ? "the rates were calculated by Site Monitor from those counts" : "oranlar bu adetlerden Site Monitor tarafından hesaplanmıştır");
+            // Kapanış (yöntem) notu yok (2026-12-25)
+            assertNoClosingNote(s);
         }
     }
 
@@ -1882,6 +1894,49 @@ class TechErrorReportPdfWriterTest {
             String html = m.html();
             assertThat(html).as(lang + " değer kutucuğu yok").doesNotContain("data-slot=\"te-values\"").contains("data-slot=\"te-tiles\"")
                     .contains("<strong>E-1042</strong>");
+        }
+    }
+
+    @Test
+    @DisplayName("2026-12-25: kesinti kaynaklı teknik hata adedi anomali konularından toplanır — PDF ve e-postadaki kesinti cümlesi TOPLAMI yazar (girilen değer yok sayılır, rapora alınmayan konu da sayılır)")
+    void issueSumFeedsOutageSentence() throws IOException {
+        for (String lang : List.of("tr", "en")) {
+            boolean en = "en".equals(lang);
+            Template base = TechErrorTemplate.defaults(lang);
+            List<TechErrorTemplate.Section> secs = new ArrayList<>();
+            for (var sec : base.sections()) {
+                if ("issues".equals(sec.kind())) {
+                    var o = sec.opts();                               // "müşteri etkisi yoksa konuyu rapora alma"
+                    sec = sec.withOptions(new TechErrorTemplate.IssueOptions(o.askTime(), o.timeLabel(), o.askOutage(), o.outageLabel(),
+                            o.outageIdLabel(), o.askImpact(), o.impactLabel(), "hide_topic", o.allowImages(), o.ratioOf()));
+                }
+                secs.add(sec);
+            }
+            Template t = new Template(base.lang(), base.title(), secs);
+            Map<String, Object> f = new HashMap<>();
+            f.put("total-tx", 1_000_000);
+            f.put("error-count", 5_000);
+            f.put("had-outage", true);
+            f.put("outage-errors", 400_000_000);                      // istemcinin değeri — toplam onun yerine geçer
+            List<Object> issues = List.of(
+                    Map.of("id", "a", "topic", "Kart", "title_auto", true, "errors", 1_200, "outage", true, "outage_id", "INC-1",
+                            "impact", true, "customers", 10),
+                    Map.of("id", "b", "topic", "Limit", "title_auto", true, "errors", 300, "outage", true, "outage_id", "INC-2",
+                            "impact", false),                         // PDF / e-postaya girmez ama toplama sayılır
+                    Map.of("id", "c", "topic", "Diğer", "title_auto", true, "errors", 9_999, "outage", false));
+            TechErrorValues.Values v = com.sitemonitor.service.techerror.TechErrorCalc.apply(t,
+                    TechErrorValues.normalize(Map.of("fields", f, "issues", Map.of("issues", issues)), t), Map.of());
+            assertThat(v.fields()).as(lang).containsEntry("outage-errors", 1_500L).containsEntry("outage-share", 30L);
+            TechErrorPdfInput in = new TechErrorPdfInput(t, v, "Mobil", "Dijital Kanallar", 2026, 9, "Ayşe Yılmaz",
+                    Instant.parse("2026-10-02T06:30:00Z"), Map.of());
+            String sentence = en ? "1,500 technical errors were caused by outages" : "Teknik hataların 1.500 adedi kesinti kaynaklı";
+            String pdf = body(TechErrorReportPdfWriter.render(in));
+            assertThat(pdf).as(lang).contains(sentence).doesNotContain(en ? "400,000,000" : "400.000.000")
+                    .doesNotContain("INC-2");                                  // gizlenen konu basılmaz (yine de toplandı)
+            var m = com.sitemonitor.service.mail.TechErrorReportMail.buildFull(in, com.sitemonitor.service.mail.TechErrorMailImages.Result.empty(),
+                    null, "m.pdf").mail();
+            assertThat(m.text()).as(lang).contains(sentence);
+            assertThat(m.html()).as(lang).contains(en ? "1,500" : "1.500").doesNotContain(en ? "400,000,000" : "400.000.000");
         }
     }
 

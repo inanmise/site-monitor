@@ -94,7 +94,10 @@ describe('metin yardımcıları (saf)', () => {
     const x = r({ empty: 1, emptySlots: 2, warnings: 1, items: [1, 2, 3, 4] })
     expect(readinessConfirmText(x, t, 'send'))
       .toBe('te.ready.confirmSend(4,te.ready.empty.one(1), te.ready.emptySlots(2), te.ready.warnings.one(1))')
-    expect(readinessConfirmText(r({ warnings: 1, items: [1] }), t, 'approval')).toBe('te.ready.confirmApproval.one(te.ready.warnings.one(1))')
+    // Yalnız uyarı kalmışsa "eksik" denmez (B2 onayı, 2026-12-25)
+    expect(readinessConfirmText(r({ warnings: 1, items: [1] }), t, 'approval')).toBe('te.ready.confirmApprovalCheck.one()')
+    expect(readinessConfirmText(r({ empty: 1, warnings: 1, items: [1, 2] }), t, 'approval'))
+      .toBe('te.ready.confirmApproval(2,te.ready.empty.one(1), te.ready.warnings.one(1))')
   })
 
   it('B4 liste metinleri: tür, sayı, adsız; eski sunucu listesizse liste yok', () => {

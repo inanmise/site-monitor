@@ -6,8 +6,10 @@ import { channel, overview, reportResponse, templateResponse, TEMPLATE, openAllS
 // Katlanır anomali konuları (2026-10-18, kullanıcı isteği: "Anormal Artış Gösteren Hatalar altında eklenen konu ve başlıklar da
 // kendi içinde akordiyon gibi açılıp kapanabilsin"): var olan konular KAPALI başlar, başlık satırı konunun başlığını ve özet
 // çiplerini taşır; yeni konu açık gelir ve odak ilk alanına geçer; açık konular bu rapor için hatırlanır (`sm.te.open.ri.<rapor>`,
-// bölüm kaydından ayrı); hatası olan konu açılır, kapalıyken rozet; "Tüm konuları aç / kapat" bölümlere dokunmaz; salt okunur da
-// açıp kapatır; sayfada bul kapalı konuyu açar; içerik kapalıyken de kurulu kalır.
+// bölüm kaydından ayrı); hatası olan konu açılır, kapalıyken rozet; salt okunur da açıp kapatır; sayfada bul kapalı konuyu açar;
+// içerik kapalıyken de kurulu kalır. TEK AÇIK KONU (2026-12-25, kullanıcı isteği: "bir tanesi açılınca diğerleri kapansın"):
+// konu açmak bölümün öteki konularını kapatır; "Tüm konuları aç" yok, "Tüm konuları kapat" yalnız açık konu varken; birden çok
+// hatalı konuda yalnız ilki açılır; eski çoklu kayıt yüklemede birine iner (raporda duranların en son açılanı).
 const { withApiFallback } = await vi.hoisted(() => import('./apiMock.js'))
 vi.mock('../api/client', () => ({
   formatDate: (s) => s ?? '',
@@ -121,12 +123,16 @@ describe('katlanır anomali konuları', () => {
     expect(screen.getByRole('textbox', { name: 'Konu' })).toHaveValue('Kart Limiti')
     expect(stored()).toEqual({ ids: ['issues:k1'] })
     expect(localStorage.getItem('sm.te.open.r.100')).toBe(sectionsBefore)
-    // Klavye: odaktaki düğmede Enter açar, Boşluk kapatır
+    // Klavye: odaktaki düğmede Enter açar (tek açık: k1 kapanır), Boşluk kapatır
     toggleOf('k2').focus()
     await user.keyboard('{Enter}')
     expect(toggleOf('k2')).toHaveAttribute('aria-expanded', 'true')
+    expect(toggleOf('k1')).toHaveAttribute('aria-expanded', 'false')
+    expect(stored()).toEqual({ ids: ['issues:k2'] })
     await user.keyboard(' ')
     expect(toggleOf('k2')).toHaveAttribute('aria-expanded', 'false')
+    expect(stored()).toEqual({ ids: [] })
+    fireEvent.click(toggleOf('k1'))
     expect(stored()).toEqual({ ids: ['issues:k1'] })
 
     unmount()
@@ -153,31 +159,50 @@ describe('katlanır anomali konuları', () => {
     expect(stored()).toEqual({ ids: [] })
   })
 
-  it('"Tüm konuları aç / kapat" yalnız bu bölümün konularını değiştirir; bölümlerin "Tümünü aç / kapat"ı konulara dokunmaz', async () => {
+  it('tek açık konu: bir konuyu açmak öbürünü kapatır; "Tüm konuları aç" yok; "Tüm konuları kapat" yalnız açık konu varken, odağı az önce açık olan konuya bırakır; bölümlerin "Tümünü aç / kapat"ı konulara dokunmaz', async () => {
     te().report.mockResolvedValue(respond([K1, K2]))
     render(<TechErrorReportsPage />)
     await screen.findByRole('heading', { name: TITLE })
-    const all = document.querySelector('[data-slot="te-issues-all"]')
-    expect(all).toHaveTextContent('Tüm konuları aç')
-    fireEvent.click(all)
-    expect(cardOf('k1')).toHaveAttribute('data-open', 'true')
-    expect(cardOf('k2')).toHaveAttribute('data-open', 'true')
+    // Hiç açık konu yokken araç düğmesi yok; "Tüm konuları aç" hiçbir durumda yok
+    expect(document.querySelector('[data-slot="te-issues-all"]')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Tüm konuları aç' })).toBeNull()
+    fireEvent.click(toggleOf('k1'))
     expect(document.querySelector('[data-slot="te-issues-all"]')).toHaveTextContent('Tüm konuları kapat')
-    // Bölümler hâlâ açık; bölümlerin "Tümünü kapat"ı konuların kaydını değiştirmez
+    fireEvent.click(toggleOf('k2'))
+    expect(cardOf('k2')).toHaveAttribute('data-open', 'true')
+    expect(cardOf('k1')).toHaveAttribute('data-open', 'false')
+    expect(stored()).toEqual({ ids: ['issues:k2'] })
+    expect(screen.queryByRole('button', { name: 'Tüm konuları aç' })).toBeNull()
+    // Bölümlerin "Tümünü kapat"ı konuların kaydını değiştirmez; "Tümünü aç" konuları açmaz
     const topicsState = localStorage.getItem(KEY)
     fireEvent.click(screen.getByRole('button', { name: 'Tümünü kapat' }))
     expect(document.querySelector('[data-slot="te-issues"]')).toHaveAttribute('data-open', 'false')
     expect(localStorage.getItem(KEY)).toBe(topicsState)
     fireEvent.click(screen.getByRole('button', { name: 'Tümünü aç' }))
-    expect(cardOf('k1')).toHaveAttribute('data-open', 'true')
+    expect(cardOf('k1')).toHaveAttribute('data-open', 'false')
     expect(cardOf('k2')).toHaveAttribute('data-open', 'true')
-    // Biri kapalıyken düğme "aç" der; "Tüm konuları kapat" hepsini kapatır
-    fireEvent.click(toggleOf('k2'))
-    expect(document.querySelector('[data-slot="te-issues-all"]')).toHaveTextContent('Tüm konuları aç')
-    fireEvent.click(document.querySelector('[data-slot="te-issues-all"]'))
-    fireEvent.click(document.querySelector('[data-slot="te-issues-all"]'))
+    // "Tüm konuları kapat": hepsi kapanır, düğme kalkar, odak az önce açık olan konunun başlığına (gövdeye düşmez)
+    fireEvent.click(screen.getByRole('button', { name: 'Tüm konuları kapat' }))
     expect(cardOf('k1')).toHaveAttribute('data-open', 'false')
     expect(cardOf('k2')).toHaveAttribute('data-open', 'false')
+    expect(document.querySelector('[data-slot="te-issues-all"]')).toBeNull()
+    expect(document.activeElement).toBe(toggleOf('k2'))
+    expect(stored()).toEqual({ ids: [] })
+  })
+
+  it('eski kayıt (bir bölümde iki açık konu) yüklemede birine iner: en son açılan açık; ilk yazımda kalıcı olur', async () => {
+    localStorage.setItem(KEY, JSON.stringify({ ids: ['issues:k2', 'issues:k1'] }))
+    te().report.mockResolvedValue(respond([K1, K2]))
+    render(<TechErrorReportsPage />)
+    await screen.findByRole('heading', { name: TITLE })
+    expect(cardOf('k1')).toHaveAttribute('data-open', 'true')
+    expect(cardOf('k2')).toHaveAttribute('data-open', 'false')
+    // Okuma kaydı değiştirmez; ilk yazım tek açık kuralıyla yazar
+    expect(stored()).toEqual({ ids: ['issues:k2', 'issues:k1'] })
+    fireEvent.click(toggleOf('k2'))
+    expect(cardOf('k2')).toHaveAttribute('data-open', 'true')
+    expect(cardOf('k1')).toHaveAttribute('data-open', 'false')
+    expect(stored()).toEqual({ ids: ['issues:k2'] })
   })
 
   it('hatası olan konu açılış anında açık; kapatılınca rozet sayar; Kaydet konuyu (ve bölümünü) açar ve kaydetmez', async () => {
@@ -202,12 +227,31 @@ describe('katlanır anomali konuları', () => {
     expect(te().saveReport).not.toHaveBeenCalled()
   })
 
+  it('iki hatalı konuda yalnız İLKİ açılır, ikincisi kapalı başlıkta kırmızı rozetle; Kaydet yine yalnız ilkini açar', async () => {
+    te().report.mockResolvedValue(respond([{ ...K1, outage_id: '' }, { ...K2, outage: true, outage_id: '' }]))
+    render(<TechErrorReportsPage />)
+    await screen.findByRole('heading', { name: TITLE })
+    await waitFor(() => expect(cardOf('k1')).toHaveAttribute('data-open', 'true'))
+    expect(cardOf('k2')).toHaveAttribute('data-open', 'false')
+    expect(cardOf('k2').querySelector('[data-slot="te-issue-invalid"]')).toHaveTextContent('1 alan düzeltilmeli')
+    fireEvent.click(toggleOf('k1'))
+    expect(cardOf('k1')).toHaveAttribute('data-open', 'false')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Toplam işlem adedi' }), { target: { value: '125000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }))
+    await waitFor(() => expect(cardOf('k1')).toHaveAttribute('data-open', 'true'))
+    expect(cardOf('k2')).toHaveAttribute('data-open', 'false')
+    expect(cardOf('k2').querySelector('[data-slot="te-issue-invalid"]')).toHaveTextContent('1 alan düzeltilmeli')
+    expect(te().saveReport).not.toHaveBeenCalled()
+  })
+
   it('sunucunun konu alanı hatası kapalı konuyu açar (yalnız o konuyu)', async () => {
     te().report.mockResolvedValue(respond([K1, K2]))
     te().saveReport.mockResolvedValue({ success: false, code: 'VALIDATION_FAILED', field: 'issues.issues.k2.topic',
       error: '2. başlık: konu en çok 200 karakter olabilir; kısaltın.' })
     render(<TechErrorReportsPage />)
     await screen.findByRole('heading', { name: TITLE })
+    // Kullanıcı k1'i açmıştı; hatalı k2 açılınca (tek açık) k1 kapanır
+    fireEvent.click(toggleOf('k1'))
     fireEvent.change(screen.getByRole('textbox', { name: 'Toplam işlem adedi' }), { target: { value: '125000' } })
     fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }))
     await waitFor(() => expect(cardOf('k2')).toHaveAttribute('data-open', 'true'))
@@ -215,17 +259,22 @@ describe('katlanır anomali konuları', () => {
     expect(await screen.findByText('2. başlık: konu en çok 200 karakter olabilir; kısaltın.', { selector: '[role="alert"]' })).toBeVisible()
   })
 
-  it('salt okunur kullanıcı da açıp kapatır: ekle / taşı / sil yok, "Tüm konuları aç" var', async () => {
+  it('salt okunur kullanıcı da aynı kuralla açıp kapatır: ekle / taşı / sil yok; açık konu varken "Tüm konuları kapat" var', async () => {
     te().report.mockResolvedValue(respond([K1, K2], { can_edit: false }))
     render(<TechErrorReportsPage />)
     await screen.findByRole('heading', { name: TITLE })
     expect(screen.queryByRole('button', { name: 'Başlık ekle' })).toBeNull()
     expect(cardOf('k1').querySelector('[data-slot="te-issue-remove"]')).toBeNull()
+    expect(document.querySelector('[data-slot="te-issues-toolbar"]')).toBeNull()
     fireEvent.click(toggleOf('k1'))
     expect(cardOf('k1')).toHaveAttribute('data-open', 'true')
     expect(screen.getByRole('textbox', { name: 'Konu' })).toBeDisabled()
-    fireEvent.click(document.querySelector('[data-slot="te-issues-all"]'))
+    fireEvent.click(toggleOf('k2'))
     expect(cardOf('k2')).toHaveAttribute('data-open', 'true')
+    expect(cardOf('k1')).toHaveAttribute('data-open', 'false')
+    fireEvent.click(screen.getByRole('button', { name: 'Tüm konuları kapat' }))
+    expect(cardOf('k2')).toHaveAttribute('data-open', 'false')
+    expect(document.querySelector('[data-slot="te-issues-toolbar"]')).toBeNull()
   })
 
   it('sayfada bul (beforematch) kapalı konuyu açar; kapatılan konuda yarım yazılmış metin ve değer korunur (içerik kurulu)', async () => {
@@ -245,7 +294,7 @@ describe('katlanır anomali konuları', () => {
     expect(screen.getByRole('textbox', { name: 'Konu' })).toHaveValue('Fatura Ödeme Servisi')
   })
 
-  it('inceleme 2026-10-19: açık konu kaydı raporda OLMAYAN konulardan arınır — 64 eski kimlikle dolu kayıtta yeni konu açmak en eski AÇIK konuyu sessizce kapatmaz', async () => {
+  it('inceleme 2026-10-19 + tek açık konu: silinmiş konuların eski kimlikleri (kayıtta daha sonda dursalar da) gerçek açık konuyu geçmez; ilk yazımda düşer', async () => {
     const stale = Array.from({ length: 63 }, (_, i) => `issues:silinen${i}`)
     localStorage.setItem(KEY, JSON.stringify({ ids: ['issues:k1', ...stale] }))
     te().report.mockResolvedValue(respond([K1, K2]))
@@ -254,29 +303,29 @@ describe('katlanır anomali konuları', () => {
     expect(toggleOf('k1')).toHaveAttribute('aria-expanded', 'true')
     fireEvent.click(toggleOf('k2'))
     expect(toggleOf('k2')).toHaveAttribute('aria-expanded', 'true')
-    expect(toggleOf('k1')).toHaveAttribute('aria-expanded', 'true')
-    expect(stored()).toEqual({ ids: ['issues:k1', 'issues:k2'] })
+    expect(toggleOf('k1')).toHaveAttribute('aria-expanded', 'false')
+    expect(stored()).toEqual({ ids: ['issues:k2'] })
   })
 
-  it('inceleme 2026-10-19: tavan bir raporun en çok konusu — 70 gerçek konu (üç bölüm) birlikte açık kalır; aynı çizimde eklenen konu (henüz listede yok) açılır; Vazgeç ile kalkan konu bir sonraki yazımda düşer', () => {
+  it('inceleme 2026-10-19 + tek açık konu: üç bölümde 70 konu sırayla açılınca her bölümde yalnız son açılan kalır; aynı çizimde eklenen konu (henüz listede yok) açılır; Vazgeç ile kalkan konu bir sonraki yazımda düşer', () => {
     localStorage.removeItem('sm.te.open.ri.555')
     const ids = Array.from({ length: 70 }, (_, i) => `b${Math.floor(i / 30)}:t${i}`)
     const { result, rerender } = renderHook(({ list }) => useSectionOpenState('sm.te.open.ri.555', list, TOPIC_OPEN_OPTS),
       { initialProps: { list: ids } })
     for (const id of ids) act(() => result.current.setOpen(id, true))
-    expect(result.current.state.ids).toEqual(ids)
-    // Yeni konu: taslağa aynı olayda eklendi, kimlik listesi henüz eski — arınma onu düşürmez
+    expect(result.current.state.ids).toEqual(['b0:t29', 'b1:t59', 'b2:t69'])
+    // Yeni konu: taslağa aynı olayda eklendi, kimlik listesi henüz eski — arınma onu düşürmez; bölümünün öbürü kapanır
     act(() => result.current.setOpen('b2:yeni', true))
-    expect(result.current.state.ids).toHaveLength(71)
-    expect(result.current.state.ids.at(-1)).toBe('b2:yeni')
+    expect(result.current.state.ids).toEqual(['b0:t29', 'b1:t59', 'b2:yeni'])
+    // Sonraki çizimde konu listeye girer (gerçek akış); ilk bölümde başka konu açılınca o bölümün öbürü kapanır
+    rerender({ list: [...ids, 'b2:yeni'] })
+    act(() => result.current.setOpen(ids[0], true))
+    expect(result.current.state.ids).toEqual(['b1:t59', 'b2:yeni', 'b0:t0'])
     // Vazgeç: ilk konu taslaktan kalktı; sonraki yazım (başka bir konuyu kapatmak) onun kimliğini de düşürür
     rerender({ list: [...ids.slice(1), 'b2:yeni'] })
-    act(() => result.current.setOpen(ids[5], false))
-    expect(result.current.state.ids).toHaveLength(69)
-    expect(result.current.state.ids).not.toContain(ids[0])
-    expect(result.current.state.ids).not.toContain(ids[5])
-    expect(result.current.state.ids).toContain('b2:yeni')
-    expect(JSON.parse(localStorage.getItem('sm.te.open.ri.555'))).toEqual({ ids: result.current.state.ids })
+    act(() => result.current.setOpen('b1:t59', false))
+    expect(result.current.state.ids).toEqual(['b2:yeni'])
+    expect(JSON.parse(localStorage.getItem('sm.te.open.ri.555'))).toEqual({ ids: ['b2:yeni'] })
   })
 
   it('inceleme 2026-10-19: arınma taslak ∪ kayıtlı rapor kümesine karşı — keep\'teki (kayıtlı) konunun açık kaydı daha az konulu taslakta yapılan yazımda düşmez; ikisinde de olmayan düşer', () => {
@@ -291,19 +340,25 @@ describe('katlanır anomali konuları', () => {
     expect(result.current.state.ids).toEqual(['issues:k1'])
   })
 
-  it('inceleme 2026-10-19: daha az konulu yedek taslak geri yüklenip bir konu açılıp kapanınca kayıtlı konuların açık kaydı silinmez — "Değişiklikleri geri al"dan sonra açık görünürler', async () => {
-    localStorage.setItem(KEY, JSON.stringify({ ids: ['issues:k1', 'issues:k2'] }))
+  it('inceleme 2026-10-19: daha az konulu yedek taslak geri yüklenip öteki bölümde bir konu kapanınca kayıtlı konunun açık kaydı silinmez — "Değişiklikleri geri al"dan sonra açık görünür', async () => {
+    // Tek açık konu kuralında aynı bölümde ikinci konuyu açmak öbürünü kapatır — yazım öteki anomali bölümünde yapılır
+    const ISSUES2 = { ...ISSUES, id: 'issues2', title: 'Diğer Hata Artışları', ratio_of: undefined }
+    const TPL2 = { ...TPL, sections: [...TPL.sections, ISSUES2] }
+    const M1 = { id: 'm1', topic: 'Havale', title: '', title_auto: true, description: '', errors: 12 }
+    localStorage.setItem(KEY, JSON.stringify({ ids: ['issues:k2', 'issues2:m1'] }))
     localStorage.setItem('sm.te.draft.100', JSON.stringify({ version: 4, at: Date.now(),
-      values: { fields: { 'error-count': 5000 }, issues: { issues: [{ ...K1, topic: 'Kart Limiti (yedek)' }] }, texts: {} } }))
-    te().report.mockResolvedValue(respond([K1, K2]))
+      values: { fields: { 'error-count': 5000 }, issues: { issues: [{ ...K1, topic: 'Kart Limiti (yedek)' }], issues2: [M1] }, texts: {} } }))
+    te().report.mockResolvedValue(reportResponse({ template: TPL2,
+      values: { fields: { 'error-count': 5000 }, issues: { issues: [K1, K2], issues2: [M1] }, texts: {} } }))
     render(<TechErrorReportsPage />)
     await screen.findByRole('heading', { name: TITLE })
     await waitFor(() => expect(toggleOf('k2')).toHaveAttribute('aria-expanded', 'true'))
+    expect(toggleOf('m1')).toHaveAttribute('aria-expanded', 'true')
     fireEvent.click(await screen.findByRole('button', { name: 'Geri yükle' }))
     await waitFor(() => expect(cardOf('k2')).toBeNull())
-    // Yedekte olmayan kayıtlı konu (k2) taslakta yok; k1'i kapatmak bir YAZIM — k2'nin açık kaydı kalmalı
-    fireEvent.click(toggleOf('k1'))
-    await waitFor(() => expect(toggleOf('k1')).toHaveAttribute('aria-expanded', 'false'))
+    // Yedekte olmayan kayıtlı konu (k2) taslakta yok; m1'i kapatmak bir YAZIM — k2'nin açık kaydı kalmalı
+    fireEvent.click(toggleOf('m1'))
+    await waitFor(() => expect(toggleOf('m1')).toHaveAttribute('aria-expanded', 'false'))
     expect(stored()).toEqual({ ids: ['issues:k2'] })
     // Vazgeç: kayıtlı taslak geri gelir, k2 AÇIK
     fireEvent.pointerDown(screen.getByRole('button', { name: /Diğer işlemler/ }), { button: 0, pointerType: 'mouse' })

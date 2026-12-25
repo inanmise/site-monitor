@@ -42,6 +42,12 @@ export function readinessSummaryText(r, t) {
  */
 export function readinessConfirmText(r, t, kind) {
   if (!r || r.items.length === 0) return null
+  // Yalnız uyarı kalmışsa (boş alan / yuva / konu cevabı yok) "eksik" denmez (B2 onayı, 2026-12-25)
+  if (onlyChecks(r)) {
+    const w = r.items.length
+    if (w === 1) return t(kind === 'approval' ? 'te.ready.confirmApprovalCheck.one' : 'te.ready.confirmSendCheck.one')
+    return t(kind === 'approval' ? 'te.ready.confirmApprovalCheck' : 'te.ready.confirmSendCheck', w)
+  }
   const parts = []
   if (r.empty > 0) parts.push(t(r.empty === 1 ? 'te.ready.empty.one' : 'te.ready.empty', r.empty))
   const slots = Number(r.emptySlots) || 0
@@ -52,6 +58,16 @@ export function readinessConfirmText(r, t, kind) {
   // Tekil anahtar sayıyı metinde taşır; yer tutucular {0}'dan başlar (i18n eşlik kapısı)
   if (n === 1) return t(kind === 'approval' ? 'te.ready.confirmApproval.one' : 'te.ready.confirmSend.one', list)
   return t(kind === 'approval' ? 'te.ready.confirmApproval' : 'te.ready.confirmSend', n, list)
+}
+
+/** Raporda yalnız uyarı mı kaldı (boş rakam / konu cevabı ve boş görsel yuvası yok)? */
+function onlyChecks(r) {
+  return !!r && r.items.length > 0 && !(r.empty > 0) && !(Number(r.emptySlots) > 0)
+}
+
+/** Gönderim penceresindeki hazırlık kutusunun başlığı: yalnız uyarı kalmışsa "kontrol edilecek noktalar". */
+export function readinessConfirmTitle(r, t) {
+  return onlyChecks(r) ? t('te.ready.confirmTitleCheck') : t('te.ready.confirmTitle')
 }
 
 /** Başlıktaki hazırlık çipi: tıklanınca panel açılır. Ton yalnız her şey biliniyor ve kalem yokken "tamam". */

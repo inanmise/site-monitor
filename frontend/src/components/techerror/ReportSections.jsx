@@ -16,12 +16,12 @@ import {
   abbreviable, abbreviationExp, formatAbbreviated, hasAbbreviation, isAmbiguousB, isIncompleteNumber, tableUnitKey, zeroOk,
   parseNumber, summaryAutoText, summaryBlocks, summaryLinePreview, summaryLineStatus,
   summaryTiles, effectiveTarget, effectiveBetter, calcNumber,
-  resolveTextPlaceholders, richBlank, tableCellKey, tableMinWidth,
+  resolveTextPlaceholders, richBlank, scaleOkValue, tableCellKey, tableMinWidth,
 } from './techErrorModel.js'
 import { RichText, RichTextarea } from './RichText.jsx'
 import { periodLabel, CopyTextButton } from './TechErrorParts.jsx'
 import { CollapsibleCard } from './SectionCollapse.jsx'
-import { scaleWarning } from './readinessModel.js'
+import { scaleConfirmed, scaleWarning } from './readinessModel.js'
 import { PASTE_MAX_CHARS, isGridText, parseGrid, planTablePaste } from './tablePasteModel.js'
 
 /**
@@ -182,21 +182,40 @@ function SectionShell({ title, children, slot, sectionId, hint, titleId }) {
  * Otomatik hesaplanan alanın ÇIKTISI (2026-10-16): kullanıcı girmez, adetlerden hesaplanır. `<output>` etikete bağlıdır
  * (ekran okuyucu alan adını okur); sonuç yoksa "—" ve altında nedeni.
  */
-function CalcOutput({ id, field, res, uiLang, describedBy, t }) {
+function CalcOutput({ id, field, res, uiLang, describedBy, zero = false, t }) {
+  // Adet alanı (anomali konularından toplam, 2026-12-25) sayı olarak, diğerleri yüzde / evet-hayır
   const shown = res.status !== 'OK' ? '—'
-    : field.type === 'yesno' ? (res.value ? t('te.yes') : t('te.no')) : formatPercent(res.value, uiLang)
+    : field.type === 'yesno' ? (res.value ? t('te.yes') : t('te.no'))
+      : field.type === 'number' ? formatNumber(res.value, uiLang) : formatPercent(res.value, uiLang)
+  const zeroId = zero ? `${id}-z` : undefined
   return (
     <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-2 rounded-md border border-dashed bg-muted/40 px-3 py-1.5 pointer-coarse:min-h-10"
       data-slot="te-calc" data-status={res.status}>
-      <output id={id} aria-describedby={describedBy} className="text-base font-semibold tabular-nums">{shown}</output>
+      <output id={id} aria-describedby={[describedBy, zeroId].filter(Boolean).join(' ') || undefined}
+        className="text-base font-semibold tabular-nums">{shown}</output>
+      {zero && <ZeroOkMark id={zeroId} className="size-4" />}
       <Badge variant="secondary" className="rounded-md overflow-visible">{t('te.calc.auto')}</Badge>
     </div>
   )
 }
 
+/** Anomali konularından toplamın notu: kaç konu toplandı, hangi konunun adedi eksik, neden elle girilir. */
+function issueSumNoteText(res, t) {
+  switch (res.status) {
+    case 'OK': return t(res.count === 1 ? 'te.calc.issueSum.one' : 'te.calc.issueSum', res.count)
+    case 'MISSING': {
+      const names = (res.missingTopics || []).map((x) => x.title || t('te.iss.topicN', x.index))
+      return t('te.calc.issueSumMissing', names.length ? names.join(', ') : (res.missing || []).join(', '))
+    }
+    case 'RANGE': return t('te.calc.range')
+    default: return t(res.reason === 'no_question' ? 'te.calc.issueSumNoQuestion' : 'te.calc.issueSumManual')
+  }
+}
+
 /** Hesabın açıklaması (formül) ya da neden boş / elle olduğu — alan adları raporun şablon diliyle çözülür. */
 function calcNoteText(field, res, label, previous, t, compare = null) {
   const c = field.calc
+  if (c?.kind === 'issue_sum') return issueSumNoteText(res, t)
   const period = periodLabel(previous, t)
   switch (res.status) {
     case 'OK':
@@ -242,17 +261,55 @@ function PreviousHint({ field, prev, cur, previous, uiLang, t }) {
 /**
  * B2 (2026-11-20) — birim / büyüklük sorusu: bu ayın değeri geçen ayınkinin ≥ 10 katı ya da ≤ 1/10'u (ikisi de sıfırdan
  * farklı). Soru biçiminde, kaydı engellemez; değerler kendi yazımlarıyla ("4,4M", "44M"). Hesaplanan alan sorulmaz.
+ *
+ * Onay (2026-12-25, kullanıcı isteği: "onaylanacak bir yer yok, eksik yer var gibi gösteriyor"): "Evet, doğru" soruyu
+ * kapatır — taslağa `scale_ok[alan] = "<bu ay>|<geçen ay>"` yazılır, hazırlık bu soruyu artık saymaz; yerine sakin bir
+ * "Onaylandı" satırı ve "Onayı geri al". Değer (ya da geçen ayın değeri) değişince onay tutmaz, soru geri gelir. Salt
+ * okunur görünümde ve onay sürecinde kilitli raporda düğme yoktur (soru ya da onay satırı yalnız okunur). `id` yalnız
+ * metne bağlıdır: girişin açıklaması soruyu / onayı okur, düğme adını değil.
  */
-function ScaleHint({ id, field, cur, prev, curUnit, prevUnit, uiLang, t }) {
+function ScaleHint({ id, field, cur, prev, curUnit, prevUnit, uiLang, t, label, scaleOk, readOnly, onScaleOk }) {
   const w = scaleWarning(field, cur, prev)
   if (!w) return null
   const yesNo = (b) => (b ? t('te.yes') : t('te.no'))
+  const prevText = formatValue(field, prev, uiLang, yesNo, prevUnit)
+  const curText = formatValue(field, cur, uiLang, yesNo, curUnit)
+  const canAct = !readOnly && typeof onScaleOk === 'function'
+  if (scaleConfirmed(field.id, cur, prev, scaleOk)) {
+    return (
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5" data-slot="te-scale" data-state="confirmed">
+        <p id={id} className="m-0 flex min-w-0 items-start gap-1.5 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+          data-slot="te-scale-confirmed">
+          <CircleCheck aria-hidden="true" className="mt-px size-3.5 shrink-0" />
+          <span>{t('te.ready.scaleConfirmed', prevText, curText)}</span>
+        </p>
+        {canAct && (
+          <Button type="button" variant="link" size="xs" data-slot="te-scale-unconfirm"
+            className="h-auto min-h-6 whitespace-normal px-1 text-left text-xs pointer-coarse:min-h-10"
+            onClick={() => onScaleOk(field.id, null)}>
+            {t('te.ready.scaleUnconfirm')}
+          </Button>
+        )}
+      </div>
+    )
+  }
   return (
-    <p id={id} className="flex items-start gap-1.5 rounded-md border border-warning/60 bg-warning/10 px-2 py-1 text-xs [overflow-wrap:anywhere]"
-      data-slot="te-scale-warn" data-dir={w.dir}>
-      <TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0 text-warning" />
-      <span>{t('te.ready.scale', formatValue(field, prev, uiLang, yesNo, prevUnit), formatValue(field, cur, uiLang, yesNo, curUnit))}</span>
-    </p>
+    <div className="flex min-w-0 flex-col gap-1.5 rounded-md border border-warning/60 bg-warning/10 px-2 py-1.5" data-slot="te-scale"
+      data-state="ask">
+      <p id={id} className="m-0 flex items-start gap-1.5 text-xs [overflow-wrap:anywhere]" data-slot="te-scale-warn" data-dir={w.dir}>
+        <TriangleAlert aria-hidden="true" className="mt-px size-3.5 shrink-0 text-warning" />
+        <span>{t('te.ready.scale', prevText, curText)}</span>
+      </p>
+      {canAct && (
+        <Button type="button" variant="outline" size="sm" data-slot="te-scale-confirm"
+          aria-label={t('te.ready.scaleConfirmAria', label)}
+          className="h-auto min-h-8 self-start whitespace-normal text-left pointer-coarse:min-h-10"
+          onClick={() => onScaleOk(field.id, scaleOkValue(calcNumber(cur), calcNumber(prev)))}>
+          <CircleCheck aria-hidden="true" />
+          {t('te.ready.scaleConfirm')}
+        </Button>
+      )}
+    </div>
   )
 }
 
@@ -280,7 +337,7 @@ export function OutageConflictBanner({ count, label, where }) {
 }
 
 export function MetricField({ field: f, values, resolve, uiLang, previous, readOnly, errors, onField, onFieldError, templateFields,
-  calc = null, onTarget = null, outageConflict = 0 }) {
+  calc = null, onTarget = null, outageConflict = 0, onScaleOk = null }) {
   const t = useT()
   const all = templateFields || []
   const labelOf = (fid) => resolve(all.find((x) => x.id === fid)?.label || fid)
@@ -307,7 +364,8 @@ export function MetricField({ field: f, values, resolve, uiLang, previous, readO
   const targetErr = errors[`targets.${f.id}`]
   let control
   if (computed) {
-    control = <CalcOutput id={id} field={f} res={res} uiLang={uiLang} describedBy={describedBy} t={t} />
+    control = <CalcOutput id={id} field={f} res={res} uiLang={uiLang} describedBy={describedBy} t={t}
+      zero={res.status === 'OK' && zeroOk(f, res.value, all)} />
   } else if (f.type === 'number' || f.type === 'percent') {
     control = (
       <NumberInput id={id} value={v ?? null} lang={uiLang} percent={f.type === 'percent'} negative={f.type === 'percent'}
@@ -394,7 +452,8 @@ export function MetricField({ field: f, values, resolve, uiLang, previous, readO
       <PreviousHint field={f} prev={previous?.fields?.[f.id]} cur={v} previous={previous} uiLang={uiLang} t={t} />
       {!computed && (
         <ScaleHint id={scaleId} field={f} cur={v} prev={previous?.fields?.[f.id]} curUnit={values.units?.[f.id] ?? null}
-          prevUnit={previous?.units?.[f.id] ?? null} uiLang={uiLang} t={t} />
+          prevUnit={previous?.units?.[f.id] ?? null} uiLang={uiLang} t={t} label={resolve(f.label)} scaleOk={values.scale_ok}
+          readOnly={readOnly} onScaleOk={onScaleOk} />
       )}
       {err && <p id={errId} className="text-sm text-destructive" role="alert">{err}</p>}
     </div>
@@ -416,10 +475,10 @@ function metricFieldSig(p) {
     ? derivedRates(p.templateFields || [], id).map((d) => [d.id, fieldExempt(d, v.fields), c?.[d.id] ?? null])
     : null
   return JSON.stringify([v.fields?.[id] ?? null, v.units?.[id] ?? null, v.targets?.[id] ?? null, cmp ? v.targets?.[cmp] ?? null : null,
-    p.errors?.[`values.${id}`] ?? null, p.errors?.[`targets.${id}`] ?? null, c?.[id] ?? null, derived])
+    p.errors?.[`values.${id}`] ?? null, p.errors?.[`targets.${id}`] ?? null, c?.[id] ?? null, derived, v.scale_ok?.[id] ?? null])
 }
 const METRIC_FIELD_REF_PROPS = ['field', 'resolve', 'uiLang', 'previous', 'readOnly', 'onField', 'onFieldError', 'templateFields',
-  'onTarget', 'outageConflict']
+  'onTarget', 'outageConflict', 'onScaleOk']
 export function sameMetricFieldProps(a, b) {
   for (const k of METRIC_FIELD_REF_PROPS) if (a[k] !== b[k]) return false
   return metricFieldSig(a) === metricFieldSig(b)
@@ -453,12 +512,12 @@ export function MetricFieldsGrid({ section, values, templateFields, columns = 3,
 }
 
 function MetricsBlockImpl({ section, values, resolve, uiLang, previous, readOnly, errors, onField, onFieldError, templateFields,
-  calc = null, onTarget = null, outageConflict = 0 }) {
+  calc = null, onTarget = null, outageConflict = 0, onScaleOk = null }) {
   return (
     <SectionShell title={resolve(section.title)} slot="te-metrics" sectionId={section.id}>
       <MetricFieldsGrid section={section} values={values} resolve={resolve} uiLang={uiLang} previous={previous} readOnly={readOnly}
         errors={errors} onField={onField} onFieldError={onFieldError} templateFields={templateFields} calc={calc} onTarget={onTarget}
-        outageConflict={outageConflict} />
+        outageConflict={outageConflict} onScaleOk={onScaleOk} />
     </SectionShell>
   )
 }
@@ -513,7 +572,7 @@ function focusValueField(fieldId) {
  */
 function SummaryBlockImpl({ section, template, values, channelName, year, month, resolve, readOnly, errors, onText, onClearText,
   embedded = [], fieldValues = null, uiLang, previous, onField, onFieldError, templateFields, calc = null, onTarget = null,
-  outageConflict = 0 }) {
+  outageConflict = 0, onScaleOk = null }) {
   const t = useT()
   const { showConfirm } = useDialog()
   // Kesinti cevabı konularla çelişiyorsa (Hayır + kesinti kaynaklı konu) özet metni "kesinti yaşanmamıştır" der — kartta bant;
@@ -678,7 +737,7 @@ function SummaryBlockImpl({ section, template, values, channelName, year, month,
               </div>
               <MetricFieldsGrid section={e} values={fieldValues || values} resolve={resolve} uiLang={uiLang} previous={previous} readOnly={readOnly}
                 errors={errors} onField={onField} onFieldError={onFieldError} templateFields={templateFields} calc={calc} columns={2}
-                onTarget={onTarget} outageConflict={outageConflict} />
+                onTarget={onTarget} outageConflict={outageConflict} onScaleOk={onScaleOk} />
             </div>
           ))}
         </div>

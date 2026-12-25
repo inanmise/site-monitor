@@ -1,6 +1,6 @@
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowDown, ArrowUp, CalendarClock, ChevronRight, EyeOff, FileText, Hash, ImageIcon, Import, Link2, Plus, ScrollText, Tag, Trash2,
+  ArrowDown, ArrowUp, CalendarClock, ChevronRight, ChevronsDownUp, EyeOff, FileText, Hash, ImageIcon, Import, Link2, Plus, ScrollText, Tag, Trash2,
   TriangleAlert, Users, Wand2, Zap,
 } from 'lucide-react'
 import { useT } from '../../i18n/index.jsx'
@@ -18,14 +18,14 @@ import { cn } from '@/lib/utils'
 import { NumberInput, PendingInputContext, issueErrorKey } from './ReportSections.jsx'
 import { RichText, RichTextarea } from './RichText.jsx'
 import { CopyTextButton } from './TechErrorParts.jsx'
-import { CollapsibleCard, ExpandAllButton, TopicOpenContext, supportsUntilFound, useUntilFound } from './SectionCollapse.jsx'
+import { CollapsibleCard, TopicOpenContext, supportsUntilFound, useUntilFound } from './SectionCollapse.jsx'
 import { ImageSlotTile } from './ReportImages.jsx'
 import { CaptureSessionChip, CaptureStopNotice, useCaptureScope } from './capture/CaptureParts.jsx'
 import { postImagesChanged } from './capture/imageSync.js'
 import { IncidentOpContext, IncidentSourceBar, PinnedMarker } from './incidents/IncidentLinkParts.jsx'
 import { canWriteFromIncident } from './incidents/incidentImportModel.js'
 import {
-  ISSUE_IMAGES, ISSUE_LIMITS, LIMITS, allFields, formatCount, formatPercent, issueDayLabel, issueDisplayTitle, issueHidden,
+  ISSUE_IMAGES, ISSUE_LIMITS, LIMITS, allFields, calcIssueSumField, fieldExempt, formatCount, formatPercent, issueDayLabel, issueDisplayTitle, issueHidden,
   issueLeadText, issueLegacy, issueOptions, issueRangeLabel, issueShare, issueSlotId, issueUnitKey, move, newIssue, reportMonthBounds,
   resolveIssueTitle, topicOpenId,
 } from './techErrorModel.js'
@@ -57,9 +57,11 @@ const EMPTY = Object.freeze([])
  * başlığını ve özet çiplerini taşır (kapalı konu da ne olduğunu söyler). Yeni eklenen konu AÇIK gelir ve odak ilk alanına
  * (Konu) geçer. İçerik kapalıyken de kurulu kalır (yarım yazılmış metin, odak, yarım girdiler, görsel yuvaları korunur). Hata
  * kümesine YENİ anahtar eklenen konu kendiliğinden açılır (düzenleyici); kapalı konuda hatalı alan sayısı rozetle görünür.
- * "Tüm konuları aç / kapat" yalnız bu bölümün konularını değiştirir; bölümlerin "Tümünü aç"ı konulara dokunmaz. Salt okunur
- * kullanıcı da açıp kapatabilir. Açık durum kartlara DEĞER olarak (`open`, `invalid`) ve sabit `onToggle` ile verilir: bir
- * konuyu açmak ya da yazmak öbür kartları çizdirmez.
+ * TEK AÇIK KONU (2026-12-25, kullanıcı isteği: "bir tanesi açılınca diğerleri kapansın"): bir konuyu açmak bu bölümün öteki
+ * konularını kapatır (öteki anomali bölümlerine dokunmaz — TOPIC_OPEN_OPTS.single). "Tüm konuları aç" yok; "Tüm konuları
+ * kapat" yalnız bu bölümde açık konu varken görünür ve odağı az önce açık olan konunun başlığına bırakır. Bölümlerin
+ * "Tümünü aç"ı konulara dokunmaz. Salt okunur kullanıcı da aynı kuralla açıp kapatabilir. Açık durum kartlara DEĞER olarak
+ * (`open`, `invalid`) ve sabit `onToggle` ile verilir: bir konuyu açmak yalnız açılan ve kapanan kartı çizdirir.
  */
 function IssuesBlockImpl({ section, template, list = EMPTY, units = null, shownFields, resolve, uiLang, readOnly, errors, onIssuesUpdate,
   onFieldError, onUnit = null, reportId, images = EMPTY, onImagesChange, period, beforeIssueUpload, captureNotice = false,
@@ -73,11 +75,10 @@ function IssuesBlockImpl({ section, template, list = EMPTY, units = null, shownF
   const { locked: incidentLocked } = useContext(IncidentOpContext)
   const topics = useContext(TopicOpenContext)
   const setTopicOpen = topics?.setOpen
-  const openTopics = topics?.openMany
   const closeTopics = topics?.closeMany
   // Sabit: kart memo'su açma / kapamada başka kartı çizmesin
   const onToggle = useCallback((iid, o) => setTopicOpen?.(topicOpenId(sid, iid), o), [setTopicOpen, sid])
-  // Yeni konu: açık gelir, odak ilk alanına (Konu) — kart çizildikten sonra (açık durum aynı çizimde uygulanır)
+  // Yeni konu: açık gelir (tek açık kuralı — bölümün öteki konusu kapanır), odak ilk alanına (Konu) — kart çizildikten sonra
   const [focusTopic, setFocusTopic] = useState(null)
   useEffect(() => {
     if (!focusTopic) return
@@ -88,7 +89,16 @@ function IssuesBlockImpl({ section, template, list = EMPTY, units = null, shownF
     try { el.scrollIntoView?.({ block: 'center' }) } catch { /* yok */ }
   }, [focusTopic, list, sid])
   const topicKeys = list.map((i) => topicOpenId(sid, i.id))
-  const allTopicsOpen = !topics || topicKeys.every((k) => topics.isOpen(k))
+  // Tek açık konu (2026-12-25): bu bölümde açık konu varken "Tüm konuları kapat" görünür
+  const openIdx = topics ? topicKeys.findIndex((k) => topics.isOpen(k)) : -1
+  const topicListRef = useRef(null)
+  function closeAllTopics() {
+    // Odak az önce açık olan konunun başlık düğmesine (düğme bu çizimde kalkar — odak gövdeye düşmesin)
+    const iid = openIdx >= 0 ? list[openIdx]?.id : null
+    const li = iid ? [...(topicListRef.current?.children || [])].find((el) => el.getAttribute('data-issue') === iid) : null
+    li?.querySelector('[data-slot="te-issue-toggle"]')?.focus?.()
+    closeTopics?.(topicKeys)
+  }
   function addTopic() {
     const fresh = newIssue(list)
     onIssuesUpdate(sid, (l) => [...l, fresh])
@@ -218,7 +228,7 @@ function IssuesBlockImpl({ section, template, list = EMPTY, units = null, shownF
           <span className="[overflow-wrap:anywhere]">{t('te.inc.linksUnknown')}</span>
         </p>
       )}
-      <ol className="m-0 flex list-none flex-col gap-3 p-0">
+      <ol ref={topicListRef} className="m-0 flex list-none flex-col gap-3 p-0">
         {list.map((iss, idx) => {
           const tk = topicKeys[idx]
           const open = topics ? topics.isOpen(tk) : true
@@ -240,7 +250,7 @@ function IssuesBlockImpl({ section, template, list = EMPTY, units = null, shownF
           )
         })}
       </ol>
-      {(!readOnly || (topics && list.length > 0)) && (
+      {(!readOnly || openIdx >= 0) && (
         <div className="flex flex-wrap items-center gap-2" data-slot="te-issues-toolbar">
           {!readOnly && (
             <Button type="button" variant="outline" className="w-fit pointer-coarse:min-h-10" disabled={list.length >= LIMITS.issues}
@@ -257,10 +267,13 @@ function IssuesBlockImpl({ section, template, list = EMPTY, units = null, shownF
               <Import aria-hidden="true" /> {t('te.inc.open')}
             </Button>
           )}
-          {/* Yalnız bu bölümün konuları (bölümlerin "Tümünü aç"ından bağımsız); salt okunurda da */}
-          {topics && list.length > 0 && (
-            <ExpandAllButton allOpen={allTopicsOpen} slot="te-issues-all" expandKey="te.iss.expandAll" collapseKey="te.iss.collapseAll"
-              className="h-9 pointer-coarse:min-h-10" onToggle={(o) => (o ? openTopics?.(topicKeys) : closeTopics?.(topicKeys))} />
+          {/* Yalnız bu bölümün konuları (bölümlerin "Tümünü aç"ından bağımsız); salt okunurda da. Tek açık konu kuralında
+              yalnız kapatma anlamlı (2026-12-25) */}
+          {openIdx >= 0 && (
+            <Button type="button" variant="outline" size="sm" className="h-9 w-fit pointer-coarse:min-h-10" onClick={closeAllTopics}
+              data-slot="te-issues-all">
+              <ChevronsDownUp aria-hidden="true" /> {t('te.iss.collapseAll')}
+            </Button>
           )}
           {!readOnly && canImport && list.length >= LIMITS.issues && (
             <p id={`te-inc-full-${sid}`} className="m-0 basis-full text-xs text-muted-foreground [overflow-wrap:anywhere]"
@@ -471,6 +484,9 @@ const IssueCard = memo(function IssueCard({ section, template, opts, legacy, iss
   const share = issueShare(section, iss, template, shownFields)
   const totalField = opts.ratioOf ? allFields(template).find((f) => f.id === opts.ratioOf) : null
   const totalLabel = resolve(totalField?.label || opts.ratioOf || '')
+  // Anomali konularından toplam (2026-12-25): kesinti kaynaklı konunun adedi "kesinti kaynaklı teknik hata adedi"ne eklenir
+  const sumField = !legacy && opts.askOutage && iss.outage === true
+    ? allFields(template).find((f) => calcIssueSumField(f) && !fieldExempt(f, shownFields)) || null : null
   // Kısaltmayla girilmiş adet (2026-10-18): "1,25M" çipte ve giriş metninde de "1,25M"; pay SAYIYLA (issueShare)
   const lead = legacy ? '' : issueLeadText(section, iss, share?.status === 'OK' ? share.value : null, tplLang, resolve, errorsUnit, customersUnit)
   const isHidden = issueHidden(section, iss, tplLang)
@@ -540,9 +556,10 @@ const IssueCard = memo(function IssueCard({ section, template, opts, legacy, iss
   }
   if (isHidden) chips.push({ key: 'hidden', icon: EyeOff, tone: 'muted', text: t('te.iss.chip.hidden') })
 
-  const numberField = (key, label, extra = {}) => {
+  const numberField = (key, label, extra = {}, note = null) => {
     const fe = err(key)
     const errId = fe ? `${base}-${key}-e` : undefined
+    const noteId = note ? `${base}-${key}-n` : undefined
     return (
       <div className="flex min-w-0 flex-col gap-1.5" data-field={fieldKey(key)} ref={key === 'customers' ? customersRef : undefined}
         {...extra}>
@@ -551,7 +568,8 @@ const IssueCard = memo(function IssueCard({ section, template, opts, legacy, iss
           <CopyTextButton text={resolve(label)} />
         </div>
         <NumberInput id={`${base}-${key}`} value={iss[key] ?? null} lang={uiLang} disabled={readOnly}
-          invalid={fe || legacyErr ? true : undefined} describedBy={errId || (legacyErr ? `${base}-e` : undefined)}
+          invalid={fe || legacyErr ? true : undefined}
+          describedBy={[errId || (legacyErr ? `${base}-e` : undefined), noteId].filter(Boolean).join(' ') || undefined}
           // Kısaltma üssü (2026-10-18): "1,25M" kayıtta da kısaltmasıyla kalır; sıfır işareti konu adedinde YOK (karar)
           unit={onUnit ? (key === 'errors' ? errorsUnit : customersUnit) : undefined}
           onChange={(n, exp) => {
@@ -559,6 +577,9 @@ const IssueCard = memo(function IssueCard({ section, template, opts, legacy, iss
             onUnit?.(issueUnitKey(sid, iid, key), n == null ? null : exp)
           }} pendingKey={fieldKey(key)}
           onError={(k) => onFieldError(fieldKey(key), k ? t(k) : null)} />
+        {note && (
+          <p id={noteId} className="m-0 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-slot="te-issue-sum-note">{note}</p>
+        )}
         <FieldError id={errId} text={fe} />
       </div>
     )
@@ -728,7 +749,7 @@ const IssueCard = memo(function IssueCard({ section, template, opts, legacy, iss
         <Group icon={Hash} title={t('te.iss.groupCount')} slot="te-issue-count"
           marker={(legacy || !opts.askImpact) ? markers('errors', 'impact') : markers('errors')}>
           <div className={cn('grid gap-3', (shareBlock || (legacy || !opts.askImpact)) && 'sm:grid-cols-2')}>
-            {numberField('errors', section.errors_label)}
+            {numberField('errors', section.errors_label, {}, sumField ? t('te.iss.addsToSum', resolve(sumField.label)) : null)}
             {shareBlock}
             {(legacy || !opts.askImpact) && numberField('customers', section.customers_label)}
           </div>

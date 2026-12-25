@@ -151,7 +151,11 @@ class TechErrorSummaryEmbedMigrationTest {
                 Template chained = TechErrorCountsInFiguresMigration.migrate(m).orElseThrow();
                 assertThat(TechErrorTemplate.toJson(chained)).as(lang + " zincir").isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeAnomaly(lang)));
                 // … → anomali soruları (2026-10-18) = bugünkü varsayılan
-                assertThat(TechErrorTemplate.toJson(TechErrorAnomalyFieldsMigration.migrate(chained).orElseThrow())).as(lang + " zincir")
+                Template anomaly = TechErrorAnomalyFieldsMigration.migrate(chained).orElseThrow();
+                assertThat(TechErrorTemplate.toJson(anomaly)).as(lang + " zincir")
+                        .isEqualTo(TechErrorTemplate.toJson(TechErrorTestTemplates.beforeOutageErrorsSum(lang)));
+                // … → kesinti adedi toplamı (2026-12-25) = bugünkü varsayılan
+                assertThat(TechErrorTemplate.toJson(TechErrorOutageErrorsSumMigration.migrate(anomaly).orElseThrow())).as(lang + " zincir (toplam dahil)")
                         .isEqualTo(TechErrorTemplate.toJson(TechErrorTemplate.defaults(lang)));
             }
         }

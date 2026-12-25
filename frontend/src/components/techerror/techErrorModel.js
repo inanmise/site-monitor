@@ -209,6 +209,35 @@ function roundDigits({ int, frac }, scale) {
   return { int: i, frac: f.slice(0, end) }
 }
 
+/** Birim onayının (B2, 2026-12-25) en uzun metni — sunucudaki TechErrorScaleCheck.MAX_CHARS ile aynı. */
+export const SCALE_OK_MAX_CHARS = 100
+const SCALE_OK_SHAPE = /^-?\d+(?:\.\d+)?\|-?\d+(?:\.\d+)?$/
+
+/**
+ * Birim onayında saklanan sayının KANONİK metni — Java TechErrorScaleCheck.text ile birebir (tek doğruluk tablosu
+ * TechErrorScaleCheckTest.TEXT_TABLE): 6 ondalığa yarım yukarı, sondaki sıfırlar atılır, gruplama / üs yok, "-0" yok.
+ * Sayı değilse null.
+ */
+export function scaleText(x) {
+  if (typeof x !== 'number' || !Number.isFinite(x)) return null
+  if (x === 0) return '0'
+  const { int, frac } = roundDigits(shiftedDigits(x, 0), 6)
+  if (int === '0' && !frac) return '0'
+  return `${x < 0 ? '-' : ''}${int}${frac ? `.${frac}` : ''}`
+}
+
+/** "bu ay|geçen ay" onay metni (ikisi de sayıyken); aksi null. */
+export function scaleOkValue(cur, prev) {
+  const c = scaleText(cur)
+  const p = scaleText(prev)
+  return c != null && p != null ? `${c}|${p}` : null
+}
+
+/** Saklanan onay girdisinin biçimi doğru mu (dizgi, ≤ 100 karakter, "sayı|sayı")? */
+export function scaleOkWellFormed(s) {
+  return typeof s === 'string' && s.length <= SCALE_OK_MAX_CHARS && SCALE_OK_SHAPE.test(s)
+}
+
 /**
  * Basamakları dilin ondalık ayracıyla birleştirir — binlik GRUPLAMASI YOK (inceleme 2026-10-18: harften önceki gruplanmış
  * kısım "4.400M" geri okununca 4,4 milyon olurdu).
@@ -278,7 +307,8 @@ export function compactQlik(a, lang) {
  * alan çizilmez). Anomali konusunun adedinde işaret YOK (2026-10-18 kararı: PDF / e-posta da çizmiyordu).
  */
 export function zeroOk(field, v, fields = null) {
-  if (!field || field.type !== 'number' || field.calc?.kind) return false
+  // Otomatik hesaplanan alanda işaret yok — anomali konularından toplanan adet (issue_sum, 2026-12-25) hariç: o da bir adettir
+  if (!field || field.type !== 'number' || (field.calc?.kind && field.calc.kind !== CALC_ISSUE_SUM)) return false
   if (effectiveBetter(field) === 'higher') return false
   return zeroCount(v) && !rateBaseOnly(fields, field.id)
 }
@@ -1519,6 +1549,9 @@ export function normalizeValues(values) {
     targets: { ...(values?.targets || {}) },
     // Kısaltmayla girilmiş sayıların üssü (2026-10-18): anahtar alan kimliği / issues.… / tables.…
     units: { ...(values?.units || {}) },
+    // Birim sorusu onayları (2026-12-25): alan kimliği → "<bu ay>|<geçen ay>" (scaleOkValue); taslakta kalmazsa yüklenen
+    // onay kaybolur ve soru geri gelir
+    scale_ok: { ...(values?.scale_ok || {}) },
   }
 }
 
@@ -1626,6 +1659,25 @@ export function canonicalValues(v, template = null) {
     if (n != null && abbreviable(n, e)) units[k] = e
   }
   if (Object.keys(units).length) out.units = units
+  // Birim onayı (B2, 2026-12-25): sunucudaki TechErrorScaleCheck.filter ile aynı süzgeç — biçimi doğru, şablonda sayı /
+  // yüzde olan ve bu ayın KANONİK değeriyle başlayan girdiler (geçen ay yarısını okurken scaleConfirmed denetler); girdi
+  // sayısı alan sayısını aşarsa hepsi düşer; boşsa anahtar hiç yazılmaz (onaysız raporun belgesi öncekiyle aynı)
+  const rawScale = v?.scale_ok
+  if (rawScale && typeof rawScale === 'object' && !Array.isArray(rawScale)) {
+    const entries = Object.entries(rawScale)
+    const tplFields = template ? allFields(template) : null
+    const scaleOk = {}
+    if (!tplFields || entries.length <= tplFields.length) {
+      for (const [k, s] of entries) {
+        if (!scaleOkWellFormed(s)) continue
+        if (tplFields && !tplFields.some((f) => f.id === k && (f.type === 'number' || f.type === 'percent'))) continue
+        const n = out.fields[k]
+        if (typeof n !== 'number' || !s.startsWith(`${scaleText(n)}|`)) continue
+        scaleOk[k] = s
+      }
+    }
+    if (Object.keys(scaleOk).length) out.scale_ok = scaleOk
+  }
   return out
 }
 
@@ -1760,7 +1812,12 @@ export function formatBytes(n, lang) {
 // hesaplar ve saklar (istemcinin oranı yok sayılır); burada aynı kural YAZARKEN gösterilir — taslağa yazılmaz. Doğruluk
 // tablosu TechErrorCalcTest.TABLE (JS testi Java kaynağından okur).
 
-export const CALC_KINDS = ['ratio', 'change', 'increase', 'compare']
+export const CALC_KINDS = ['ratio', 'change', 'increase', 'compare', 'issue_sum']
+/**
+ * Anomali konularından toplam (2026-12-25, TechErrorTemplate.ISSUE_SUM): yalnız SAYI alanında, başvurusuz — kesinti kaynaklı
+ * ("Evet") konuların teknik hata adetleri toplanır; her şeyden ÖNCE hesaplanır, oranlar onu girdi olarak kullanabilir.
+ */
+export const CALC_ISSUE_SUM = 'issue_sum'
 /** "Daha iyi" yönü (2026-10-17, 4b; TechErrorTemplate.BETTER). */
 export const BETTER = ['lower', 'higher', 'none']
 /** Formül kullanılamıyor — alan elle girilir (geçen ayın raporu / değeri yok; başvurulan alan uygun değil). */
@@ -1771,9 +1828,22 @@ export function calcInput(field) {
   return !!field && field.type === 'number' && !field.calc?.kind
 }
 
+/** Anomali konularından toplanan sayı alanı (TechErrorCalc.issueSumField). */
+export function calcIssueSumField(field) {
+  return !!field && field.type === 'number' && field.calc?.kind === CALC_ISSUE_SUM
+}
+
+/**
+ * Oran (`ratio`) başvurusu olabilecek alan (TechErrorCalc.ratioRef): girdi alanı ya da anomali konularından toplanan alan —
+ * toplam önce hesaplandığı için oran zinciri yalnız ondan beslenebilir; değişim / artış / karşılaştırma beslenemez.
+ */
+export function calcRatioRef(field) {
+  return calcInput(field) || calcIssueSumField(field)
+}
+
 /** Hesabın başvurduğu alan kimlikleri, sırayla (boşlar atlanır). */
 export function calcRefs(calc) {
-  if (!calc?.kind) return []
+  if (!calc?.kind || calc.kind === CALC_ISSUE_SUM) return []
   const list = calc.kind === 'ratio' ? [calc.num, calc.minus, calc.den] : [calc.of]
   return list.filter((x) => typeof x === 'string' && x !== '')
 }
@@ -1782,6 +1852,7 @@ export function calcRefs(calc) {
 export function canonCalc(calc) {
   if (!calc?.kind) return undefined
   const out = { kind: calc.kind }
+  if (calc.kind === CALC_ISSUE_SUM) return out
   for (const k of calc.kind === 'ratio' ? ['num', 'minus', 'den'] : ['of']) {
     if (typeof calc[k] === 'string' && calc[k] !== '') out[k] = calc[k]
   }
@@ -1793,6 +1864,8 @@ export function calcShapeError(field) {
   const c = field?.calc
   if (!c?.kind) return null
   if (!CALC_KINDS.includes(c.kind)) return 'te.err.calcKind'
+  // Anomali konularından toplam: yalnız sayı alanında, başvurusuz (sunucunun katı kuralı)
+  if (c.kind === CALC_ISSUE_SUM) return field.type !== 'number' ? 'te.err.calcIssueSumType' : null
   const percentKind = c.kind !== 'increase' && c.kind !== 'compare'
   if (percentKind ? field.type !== 'percent' : field.type !== 'yesno') return 'te.err.calcType'
   const need = c.kind === 'ratio' ? [c.num, c.den] : [c.of]
@@ -1864,6 +1937,8 @@ export function calcResult(field, byId, fields, previous, targets = null) {
   const c = field?.calc
   if (!c?.kind) return null
   const res = (status, value = null, missing = []) => ({ status, value, missing })
+  // Anomali konularından toplam konuları ister (calcResults / issueSumResult); konusuz çağrıda elle (sunucu ile aynı)
+  if (c.kind === CALC_ISSUE_SUM) return res('MANUAL')
   if (c.kind === 'compare') {
     // Hedef karşılaştırması (2026-10-17, 4b): hedefi olan yüzde alanı (hesaplanan da olabilir — `fields` 1. geçişin sonucu);
     // yön alanın "daha iyi"si: yüksek iyi → ≥, düşük iyi → ≤ (eşitlik tutturuldu)
@@ -1883,7 +1958,7 @@ export function calcResult(field, byId, fields, previous, targets = null) {
     const missing = []
     for (let i = 0; i < refs.length; i++) {
       if (!refs[i]) continue
-      if (!calcInput(byId.get(refs[i]))) return res('BAD_REF')
+      if (!calcRatioRef(byId.get(refs[i]))) return res('BAD_REF')
       v[i] = calcNumber(fields?.[refs[i]])
       if (v[i] == null) missing.push(refs[i])
     }
@@ -1904,19 +1979,77 @@ export function calcResult(field, byId, fields, previous, targets = null) {
 }
 
 /**
- * Şablondaki tüm hesaplanan alanların sonuçları `{ [id]: result }`. Muaf alanların ("Hayır" cevabı) değeri girdi sayılmaz
- * (sunucu onları saklamaz); muaf hesaplanan alan sonuç almaz.
+ * Anomali konularından toplam (2026-12-25; TechErrorCalc.issueSum, ortak doğruluk tablosu TechErrorCalcTest.ISSUE_SUM_TABLE):
+ * kesinti sorusunu soran BÜTÜN anomali bölümlerinde cevabı "Evet" olan konuların teknik hata adetleri toplanır ("Hayır" /
+ * cevapsız sayılmaz; "konuyu rapora alma" ile PDF'e girmeyen konu da sayılır). `{ status, value, missing, count }`:
+ * OK (toplam) | MISSING (kesinti kaynaklı bir konunun adedi yok — `missing` konu kimlikleri; kısmi toplam asla) | RANGE |
+ * MANUAL (soran bölüm yok ya da kesinti kaynaklı konu yok — alan elle girilir). `count` = sayılan konu sayısı.
+ * `issues` = `{ [bölüm kimliği]: konular }` (taslak).
  */
-export function calcResults(template, fields, previous, targets = null) {
+export function issueSumResult(template, issues) {
+  const res = (status, value = null, missing = [], count = 0, extra = null) => ({ status, value, missing, count, ...extra })
+  if (!template) return res('MANUAL', null, [], 0, { reason: 'no_question' })
+  let asked = false
+  let count = 0
+  let sum = 0
+  const missing = []
+  // Adedi olmayan konuların gösterilen adları (not "şu konuların adedi yok" der); başlıksız konu sırasıyla anılır
+  const missingTopics = []
+  for (const s of template.sections || []) {
+    if (s?.kind !== 'issues' || !issueOptions(s, template.lang).askOutage) continue
+    asked = true
+    const list = issues?.[s.id]
+    if (!Array.isArray(list)) continue
+    list.forEach((i, idx) => {
+      if (!i || i.outage !== true) return
+      count += 1
+      const e = calcNumber(i.errors)
+      if (e == null) {
+        missing.push(i.id)
+        missingTopics.push({ id: i.id, title: issueDisplayTitle(i, s.item_title) || null, index: idx + 1 })
+      } else sum += e
+    })
+  }
+  if (!asked) return res('MANUAL', null, [], 0, { reason: 'no_question' })
+  if (count === 0) return res('MANUAL', null, [], 0, { reason: 'no_outage_topic' })
+  if (missing.length) return res('MISSING', null, missing, count, { missingTopics })
+  if (!Number.isFinite(sum) || sum > LIMITS.maxNumber) return res('RANGE', null, [], count)
+  return res('OK', sum, [], count)
+}
+
+/**
+ * Şablondaki tüm hesaplanan alanların sonuçları `{ [id]: result }`. Muaf alanların ("Hayır" cevabı) değeri girdi sayılmaz
+ * (sunucu onları saklamaz); muaf hesaplanan alan sonuç almaz. `issues` (taslağın konuları) verilirse anomali konularından
+ * toplanan alan önce hesaplanır; verilmezse elle (MANUAL — girilen değer kalır, sunucunun konusuz çağrısı gibi).
+ */
+export function calcResults(template, fields, previous, targets = null, issues = undefined) {
+  const sum = issues === undefined ? null : issueSumResult(template, issues)
+  return calcResultsWithSum(template, fields, previous, targets, sum)
+}
+
+/**
+ * `calcResults`'ın önceden hesaplanmış konu toplamıyla hâli (editör toplamı kararlı tutar: konunun başlığı yazılırken sonuç
+ * değişmez, hesap nesnesi de değişmez). `sum` null → anomali toplamı elle (MANUAL).
+ */
+export function calcResultsWithSum(template, fields, previous, targets = null, sum = null) {
   const all = allFields(template)
   const out = {}
   if (!all.some((f) => f.calc?.kind)) return out
   const byId = new Map(all.map((f) => [f.id, f]))
   const inputs = { ...(fields || {}) }
   for (const f of all) if (fieldExempt(f, fields)) delete inputs[f.id]
+  // 0. geçiş: anomali konularından toplam — her şeyden önce; oranlar onun değerini girdi olarak görür
+  const manualSum = { status: 'MANUAL', value: null, missing: [], count: 0 }
+  for (const f of all) {
+    if (!calcIssueSumField(f) || fieldExempt(f, fields)) continue
+    if (sum == null) sum = manualSum
+    out[f.id] = sum
+    if (sum.status === 'OK') inputs[f.id] = sum.value
+    else if (!CALC_MANUAL.has(sum.status)) delete inputs[f.id]
+  }
   // 1. geçiş: oran / değişim / artış; 2. geçiş: hedef karşılaştırması — hesaplanmış yüzdeyi de görür (sunucu ile aynı sıra)
   for (const f of all) {
-    if (!f.calc?.kind || f.calc.kind === 'compare' || fieldExempt(f, fields)) continue
+    if (!f.calc?.kind || f.calc.kind === 'compare' || f.calc.kind === CALC_ISSUE_SUM || fieldExempt(f, fields)) continue
     out[f.id] = calcResult(f, byId, inputs, previous, targets)
   }
   const applied = { ...inputs }
@@ -1935,8 +2068,8 @@ export function calcResults(template, fields, previous, targets = null) {
  * Hesaplanan alanlar uygulanmış değerler — yalnız GÖSTERİM (özet önizlemesi, trend grafiğinin bu ayı); taslağa yazılmaz,
  * kaydedilen değeri sunucu hesaplar. Formül kullanılamayan alanda girilen değer kalır. Hesap yoksa AYNI nesne.
  */
-export function applyCalc(template, fields, previous, results = null, targets = null) {
-  const r = results || calcResults(template, fields, previous, targets)
+export function applyCalc(template, fields, previous, results = null, targets = null, issues = undefined) {
+  const r = results || calcResults(template, fields, previous, targets, issues)
   const ids = Object.keys(r)
   if (!ids.length) return fields
   const out = { ...(fields || {}) }
@@ -1967,7 +2100,9 @@ export function calcRefIssues(template, field) {
     const f = byId.get(id) || null
     // Hedef karşılaştırması (4b): şablonda HEDEFİ olan bir yüzde alanı (hesaplanan olabilir)
     if (compare) return { id, field: f, status: !f ? 'missing' : f.type !== 'percent' ? 'notPercent' : effectiveTarget(f, null) == null ? 'noTarget' : 'ok' }
-    return { id, field: f, status: !f ? 'missing' : f.type !== 'number' ? 'notNumber' : f.calc?.kind ? 'computed' : 'ok' }
+    // Oran, anomali konularından toplanan alana başvurabilir (önce hesaplanır); diğer türler hesaplanan alana başvuramaz
+    const computed = f?.calc?.kind && !(field?.calc?.kind === 'ratio' && calcIssueSumField(f))
+    return { id, field: f, status: !f ? 'missing' : f.type !== 'number' ? 'notNumber' : computed ? 'computed' : 'ok' }
   }).filter((x) => x.status !== 'ok')
 }
 
@@ -2617,6 +2752,77 @@ export function withSectionsClosed(state, ids, allIds) {
 /** Konunun açık-küme kimliği: `<bölüm>:<konu>`. */
 export function topicOpenId(sectionId, issueId) {
   return `${sectionId}:${issueId}`
+}
+
+// ── Tek açık konu (2026-12-25, kullanıcı isteği: "eklenen maddelerden bir tanesi açılınca diğerleri kapansın") ──────────
+//
+// Bir anomali bölümünde aynı anda EN ÇOK BİR konu açıktır; konu açmak o bölümün öteki konularını kapatır. Bölümler birbirinden
+// bağımsızdır (grup = konu kimliğinin bölüm kısmı, {@link topicSectionOf}). Yükleme kuralı ({@link singleOpenPerGroup}):
+// eski sürümün (ya da testin) bir bölüm için birden çok açık konu tutan kimlik listesinde, o bölümün RAPORDA DURAN konuları
+// içinden listede EN SONDA olanı — en son açılanı (açılan kimlik hep sona eklenir) — açık görünür, ötekiler kapalı; silinmiş
+// konuların eski kimlikleri gerçek konuyu geçmez (raporda duran yoksa en sondaki). Kural kayıt OKUNURKEN değil gösterimde ve
+// ilk yazımda uygulanır (rapor yüklenmeden kimlik listesi boştur — erken indirme gerçek konuyu yitirirdi). "Hepsi açık"
+// kaydını uygulama konular için hiç yazmaz (yalnız test tohumu); ilk işleme dek olduğu gibi kalır.
+
+/** Konu açık-küme kimliğinin BÖLÜMÜ (`<bölüm>:<konu>` → `<bölüm>`; iki kimlikte de ':' yok). */
+export function topicSectionOf(id) {
+  const s = String(id ?? '')
+  const i = s.indexOf(':')
+  return i > 0 ? s.slice(0, i) : s
+}
+
+/**
+ * Her gruptan en çok BİR kimlik bırakır: kayıtta en SONDA duranı (en son açılan). `known` (Set, isteğe bağlı) verilirse
+ * grupta `known`'da olan kimlik varken yalnız onların en sondaki seçilir (silinmiş konunun eski kimliği gerçek konuyu
+ * geçmez); grupta hiçbiri yoksa en sondaki. "Hepsi açık" dokunulmaz. Değişiklik yoksa AYNI nesne.
+ */
+export function singleOpenPerGroup(state, groupOf, known = null) {
+  if (!state || state.all || state.ids.length < 2) return state
+  const last = new Map()
+  const lastKnown = new Map()
+  for (const id of state.ids) {
+    const g = groupOf(id)
+    last.set(g, id)
+    if (known?.has(id)) lastKnown.set(g, id)
+  }
+  for (const [g, id] of lastKnown) last.set(g, id)
+  if (last.size === state.ids.length) return state
+  const keep = new Set(last.values())
+  return { all: false, ids: state.ids.filter((x) => keep.has(x)) }
+}
+
+/**
+ * Tek açık kuralıyla aç / kapat: açılan kimlik grubunun öteki kimliklerini kapatır (öteki gruplara dokunmaz); kapatma
+ * {@link withSectionOpen} ile aynı. "Hepsi açık" iken: zaten listede olan kimliği açmak değişiklik değildir; listede
+ * olmayan (yeni eklenen) kimlik açılınca küme açık listeye çevrilir — öteki grupların kimlikleri olduğu gibi kalır, bu
+ * grupta yalnız açılan. Değişiklik yoksa AYNI nesne.
+ */
+export function withSingleOpen(state, id, open, allIds, groupOf, max = OPEN_STATE_MAX_IDS) {
+  if (!open) return withSectionOpen(state, id, false, allIds, max)
+  const g = groupOf(id)
+  if (state.all) {
+    if ((allIds || []).includes(id)) return state
+    return { all: false, ids: [...(allIds || []).filter((x) => groupOf(x) !== g), id].slice(-max) }
+  }
+  const rest = state.ids.filter((x) => x !== id && groupOf(x) !== g)
+  if (rest.length === state.ids.length - 1 && state.ids.includes(id)) return state
+  return { all: false, ids: [...rest, id].slice(-max) }
+}
+
+/**
+ * Verilen kimlikleri tek açık kuralıyla açar: her gruptan listede İLK geçeni (çağıran sırayı belirler — ilk hatalı konu).
+ * Değişiklik yoksa AYNI nesne.
+ */
+export function withSingleOpenMany(state, ids, allIds, groupOf, max = OPEN_STATE_MAX_IDS) {
+  const seen = new Set()
+  let s = state
+  for (const id of ids || []) {
+    const g = groupOf(id)
+    if (seen.has(g)) continue
+    seen.add(g)
+    s = withSingleOpen(s, id, true, allIds, groupOf, max)
+  }
+  return s
 }
 
 /**

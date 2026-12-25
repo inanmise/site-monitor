@@ -20,7 +20,8 @@ import { MAX_EXTRA_CC, MAX_EXTRA_CC_INPUT, parseExtraCc } from './sendModel.js'
  * `onConfirm(extraCc)`: `extraCc` boşsa `''` — çağıran gövdesiz eski isteği atar.
  *
  * `readinessText` (2026-11-20, B1): raporun hazırlık özeti ("Raporda 3 eksik var … — yine de gönderebilirsiniz"); yalnız
- * bilgi, "Gönder" açık kalır.
+ * bilgi, "Gönder" açık kalır. `readinessTitle`: kutunun başlığı (yalnız uyarı kalmışsa "kontrol edilecek noktalar" —
+ * B2 onayı, 2026-12-25); verilmezse "Raporda eksikler var".
  *
  * `failure` (inceleme 2026-10-18): `{ kind: 'retry' | 'unsure', title, message, details, check? }` — yeniden denenebilir
  * gönderim hatası (PDF sırası dolu, kişi başı sınır) pencerenin İÇİNDE gösterilir; pencere açık kalır, yazılan ek Bilgi
@@ -41,7 +42,7 @@ import { MAX_EXTRA_CC, MAX_EXTRA_CC_INPUT, parseExtraCc } from './sendModel.js'
  * (`onRecheck`). Çağıran durumu çözünce bandı değiştirir (gitmemişse `retry`) ya da pencereyi kapatır.
  */
 export default function SendDialog({ open, title, message, busy, serverError, failure = null, onConfirm, onCancel, onEdit, onRecheck = null, initialCc = '',
-  readinessText = null }) {
+  readinessText = null, readinessTitle = null }) {
   const t = useT()
   const [value, setValue] = useState('')
   const [clientError, setClientError] = useState(null)
@@ -105,7 +106,7 @@ export default function SendDialog({ open, title, message, busy, serverError, fa
           {/* Hazırlık özeti (2026-11-20, B1): raporda eksik / uyarı varsa söylenir — gönderimi ENGELLEMEZ */}
           {readinessText && (
             <div data-slot="te-send-readiness">
-              <AlertBanner tone="info" title={t('te.ready.confirmTitle')}>{readinessText}</AlertBanner>
+              <AlertBanner tone="info" title={readinessTitle || t('te.ready.confirmTitle')}>{readinessText}</AlertBanner>
             </div>
           )}
           <Field label={t('te.send.ccLabel')} hint={t('te.send.ccHint', MAX_EXTRA_CC)} error={error} name="extra_cc">

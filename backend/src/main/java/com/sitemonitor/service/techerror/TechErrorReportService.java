@@ -719,6 +719,14 @@ public class TechErrorReportService {
         return new RefreshResult(saved, Math.max(0, removedValues), removedImages);
     }
 
+    /** Sayılar sayısal olarak karşılaştırılır (girilen 1500 ile hesaplanan 1500L aynıdır); diğerleri equals. */
+    static boolean sameValue(Object a, Object b) {
+        Double x = TechErrorValues.number(a);
+        Double y = TechErrorValues.number(b);
+        if (x != null && y != null && a instanceof Number && b instanceof Number) return x.doubleValue() == y.doubleValue();
+        return java.util.Objects.equals(a, b);
+    }
+
     /** Şablonun son hâli uygulanırsa kaybolacak değer ve görsel sayısı + şablon farklı mı (salt okuma). */
     public Map<String, Object> refreshPreview(TechErrorReport r, TechErrorChannel ch) {
         Template next = TechErrorTemplate.fromStored(ch.getTemplateJson());
@@ -741,7 +749,7 @@ public class TechErrorReportService {
         for (var f : next.allFields()) {
             if (f.calc() == null) continue;
             Object was = carried.fields().get(f.id());
-            if (was != null && !java.util.Objects.equals(was, after.fields().get(f.id()))) recalculated++;
+            if (was != null && !sameValue(was, after.fields().get(f.id()))) recalculated++;
         }
         out.put("recalculated", recalculated);
         // Yeni şablonla PDF / e-postadan DÜŞECEK konu sayısı (inceleme 2026-10-18): "konuyu rapora alma" + müşteri etkisi Hayır —
@@ -1735,7 +1743,9 @@ public class TechErrorReportService {
         }
         // Kısaltma üssü (2026-10-18): yalnız değeri taşınan sayı yerinde kalır (aynı kimlik + tür; muaf / düşen değerle düşer)
         Values carried = new Values(fields, issues, texts, tables, targets);
-        return new Values(fields, issues, texts, tables, targets, TechErrorValues.units(before.units(), next, carried));
+        // B2 birim sorusunun onayı (2026-12-25): yalnız değeri aynı kimlik + türle taşınan sayı / yüzde alanında kalır
+        return new Values(fields, issues, texts, tables, targets, TechErrorValues.units(before.units(), next, carried),
+                TechErrorScaleCheck.filter(before.scaleOk(), next, fields));
     }
 
     /** Liste başlığı için kopyanın başlık kalıbı + dili (sütun sınırına sığdırılır). */

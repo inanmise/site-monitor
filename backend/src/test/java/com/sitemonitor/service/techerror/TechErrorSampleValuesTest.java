@@ -79,6 +79,13 @@ class TechErrorSampleValuesTest {
         for (Field x : t.allFields()) byId.put(x.id(), x);
         for (Field x : t.allFields()) {
             if (x.calc() == null) continue;
+            if (TechErrorCalc.issueSumField(x)) {
+                // 2026-12-25: anomali toplamı örnek konudan hesaplanır — örnek kesinti kaynaklı konunun adedi = alanın değeri
+                TechErrorCalc.Result sum = TechErrorCalc.issueSum(t, s.values().issues());
+                assertThat(sum.status()).as(x.id()).isEqualTo(TechErrorCalc.Status.OK);
+                assertThat(((Number) sum.value()).longValue()).as(x.id()).isEqualTo(((Number) f.get(x.id())).longValue());
+                continue;
+            }
             TechErrorCalc.Result r = TechErrorCalc.result(x, byId, f, s.previous());
             assertThat(r.status()).as(x.id()).isEqualTo(TechErrorCalc.Status.OK);
             if ("ratio".equals(x.calc().kind())) {
@@ -165,6 +172,10 @@ class TechErrorSampleValuesTest {
         TechErrorSampleValues.Sample ds = TechErrorSampleValues.build(d, "tr");
         for (Field x : d.allFields()) {
             if (x.calc() == null) continue;
+            if (TechErrorCalc.issueSumField(x)) {
+                assertThat(TechErrorCalc.issueSum(d, ds.values().issues()).status()).as(x.id()).isEqualTo(TechErrorCalc.Status.OK);
+                continue;
+            }
             TechErrorCalc.Result r = TechErrorCalc.result(x, dById, ds.values().fields(), ds.previous());
             assertThat(r.status()).as(x.id()).isEqualTo(TechErrorCalc.Status.OK);
         }

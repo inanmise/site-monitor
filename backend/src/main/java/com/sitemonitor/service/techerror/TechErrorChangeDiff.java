@@ -140,6 +140,17 @@ public final class TechErrorChangeDiff {
                                 b == null ? null : TechErrorFormat.value(f, b, lang),
                                 a == null ? null : TechErrorFormat.value(f, a, lang), null, null).keyed("g:" + f.id(), b, a));
                     }
+                    // B2 birim sorusunun onayı (2026-12-25): "<alan> — birim onayı" satırı. Rakam değişip onay düştüyse
+                    // satır yazılmaz (rakamın kendi satırı yeter; onay o rakam için verilmişti)
+                    for (Field f : s.fields()) {
+                        String b = before.scaleOk().get(f.id()), a = after.scaleOk().get(f.id());
+                        if (Objects.equals(b, a)) continue;
+                        boolean valueSame = same(before.fields().get(f.id()), after.fields().get(f.id()));
+                        if (a == null && !valueSame) continue;
+                        String label = res(f.label(), channel, year, month, lang) + " — " + (en ? "unit confirmation" : "birim onayı");
+                        c.add(new Change(section, label, "text", op(b, a), scaleText(f, b, lang, en), scaleText(f, a, lang, en),
+                                null, null).keyed("k:" + f.id(), b, a));
+                    }
                 }
                 case "issues" -> issues(c, s, section, before.issues().get(s.id()), after.issues().get(s.id()), en, lang,
                         channel, year, month, before, after);
@@ -343,6 +354,15 @@ public final class TechErrorChangeDiff {
 
     private static String op(Object b, Object a) {
         return b == null ? "set" : a == null ? "clear" : "change";
+    }
+
+    /** Birim onayının görünen metni: "Onaylandı: geçen ay X, bu ay Y" (yoksa {@code null}). */
+    private static String scaleText(Field f, String v, String lang, boolean en) {
+        if (v == null) return null;
+        Double cur = TechErrorScaleCheck.part(v, 0), prev = TechErrorScaleCheck.part(v, 1);
+        if (cur == null || prev == null) return en ? "Confirmed" : "Onaylandı";
+        String c = TechErrorFormat.value(f, cur, lang), p = TechErrorFormat.value(f, prev, lang);
+        return en ? "Confirmed: last month " + p + ", this month " + c : "Onaylandı: geçen ay " + p + ", bu ay " + c;
     }
 
     /** Sayılar değerle karşılaştırılır (5 ile 5.0 aynı); diğerleri eşitlikle. */

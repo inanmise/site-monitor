@@ -62,7 +62,8 @@ async function expandAllSections(page, root) {
   await expect(btn).toBeVisible({ timeout: 30_000 })
   if (/Tümünü aç/.test(await btn.innerText())) await btn.click()
   await expect(btn).toContainText('Tümünü kapat')
-  await expect(page.locator(`${root} [data-section][data-open="false"]`)).toHaveCount(0)
+  // Kanal notları kartı (2026-11-20) kendi açık durumunu tutar, içeriği ilk açılışta okunur — "Tümünü aç" onu açmaz.
+  await expect(page.locator(`${root} [data-section][data-open="false"]:not([data-slot="te-notes-card"])`)).toHaveCount(0)
 }
 
 async function saveValues(request, id, fields) {

@@ -409,4 +409,63 @@ class TechErrorValuesTest {
                 .isInstanceOf(FieldValidationException.class)
                 .satisfies(e -> assertThat(((FieldValidationException) e).getFields()).containsKey(field));
     }
+
+    @Test
+    @DisplayName("2026-12-25 (B2 onayı): scale_ok yalnız değeri olan, muaf olmayan sayı / yüzde alanında ve şimdiki değerle; geçersiz kayıt 400 değil sessizce düşer; yoksa yazılmaz; saklıda aynı süzgeç; şablon yenilemede değerle taşınır; kullanılabilir hesabı olan alanınki düşer")
+    void scaleOkIsFilteredSilently() {
+        Template ut = unitTemplate();
+        Map<String, Object> fields = new java.util.LinkedHashMap<>();
+        fields.put("total", 9000);
+        fields.put("rate", 4.2);
+        fields.put("q", false);
+        fields.put("outage", 50);                                  // q = Hayır → muaf (değer de düşer)
+        fields.put("note", "metin");
+        Map<String, Object> scale = new java.util.LinkedHashMap<>();
+        scale.put("total", "9000|900");
+        scale.put("rate", "4.2|0.42");
+        scale.put("outage", "50|5");                               // muaf: düşer
+        scale.put("note", "1|2");                                  // metin: düşer
+        scale.put("ghost", "1|2");                                 // şablonda yok: düşer
+        Values v = TechErrorValues.normalize(Map.of("fields", fields, "scale_ok", scale), ut);
+        assertThat(v.scaleOk()).containsExactly(Map.entry("total", "9000|900"), Map.entry("rate", "4.2|0.42"));
+        assertThat(TechErrorValues.toMap(v)).containsKey("scale_ok");
+        assertThat(TechErrorValues.fromStored(TechErrorValues.toJson(v), ut).scaleOk()).isEqualTo(v.scaleOk());
+        // Bozuk girdi 400 değil: harita olmayan, dizgi olmayan, 100 karakterden uzun, eski rakamla yazılmış onay düşer
+        for (Object bad : java.util.Arrays.asList("9000|900", List.of("9000|900"), 9000, null)) {
+            Map<String, Object> raw = new java.util.HashMap<>();
+            raw.put("fields", Map.of("total", 9000));
+            raw.put("scale_ok", bad);
+            assertThat(TechErrorValues.normalize(raw, ut).scaleOk()).as(String.valueOf(bad)).isEmpty();
+        }
+        assertThat(TechErrorValues.normalize(Map.of("fields", Map.of("total", 9000), "scale_ok", Map.of("total", 9000)), ut).scaleOk()).isEmpty();
+        assertThat(TechErrorValues.normalize(Map.of("fields", Map.of("total", 9000), "scale_ok", Map.of("total", "9".repeat(60) + "|" + "9".repeat(41))), ut)
+                .scaleOk()).isEmpty();
+        assertThat(TechErrorValues.normalize(Map.of("fields", Map.of("total", 9001), "scale_ok", Map.of("total", "9000|900")), ut).scaleOk()).isEmpty();
+        // Onaysız belge: anahtar hiç yazılmaz (önceki sürümle bayt bayt aynı JSON)
+        assertThat(TechErrorValues.toJson(TechErrorValues.normalize(Map.of("fields", Map.of("total", 5)), ut)))
+                .isEqualTo("{\"fields\":{\"total\":5},\"issues\":{},\"texts\":{}}");
+        // Saklı: bozuk onay kaydı okutmayı bozmaz
+        Values stored = TechErrorValues.fromStored("{\"fields\":{\"total\":9000},\"scale_ok\":{\"total\":\"x\"}}", ut);
+        assertThat(stored.scaleOk()).isEmpty();
+        assertThat(stored.fields()).containsEntry("total", 9000L);
+        // Değeri silinen alanın onayı sahipsiz kalmaz
+        assertThat(v.withFields(Map.of("rate", 4.2)).scaleOk()).containsOnlyKeys("rate");
+        assertThat(Values.empty().scaleOk()).isEmpty();
+
+        // Şablon yenileme: aynı kimlik + tür → onay kalır; türü değişen alanın değeri ve onayı düşer
+        Template next = TechErrorTemplate.normalize(Map.of("lang", "tr", "title", "{kanal}", "sections", List.of(
+                Map.of("id", "m", "kind", "metrics", "title", "M", "fields", List.of(
+                        Map.of("id", "total", "label", "Toplam", "type", "number"),
+                        Map.of("id", "rate", "label", "Oran", "type", "number"))))));
+        Values carried = TechErrorReportService.carry(v, ut, next);
+        assertThat(carried.scaleOk()).containsExactly(Map.entry("total", "9000|900"));
+
+        // Kullanılabilir otomatik hesabı olan alan sorulmaz → onayı düşer; elle girilen alanınki kalır
+        Template d = TechErrorTemplate.defaults("tr");
+        Map<String, Object> df = new java.util.LinkedHashMap<>(Map.of("total-tx", 1000, "error-count", 50, "error-rate", 5));
+        Values dv = TechErrorValues.normalize(Map.of("fields", df,
+                "scale_ok", Map.of("error-rate", "5|0.5", "error-count", "50|5")), d);
+        assertThat(dv.scaleOk()).containsOnlyKeys("error-rate", "error-count");
+        assertThat(TechErrorCalc.apply(d, dv, null).scaleOk()).containsExactly(Map.entry("error-count", "50|5"));
+    }
 }

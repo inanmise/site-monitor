@@ -946,6 +946,69 @@ class TechErrorReportServiceTest {
     }
 
     @Test
+    @DisplayName("2026-12-25: kesinti kaynaklı teknik hata adedi anomali konularından toplanır — kayıt istemcinin değerini yok sayar, adedi eksik konu değeri boşaltır, kesinti konusu yoksa girilen değer kalır; PDF girdisi CANLI toplar; şablon yenileme eski girilen değeri toplamla değiştirir (recalculated)")
+    void issueSumOnSaveRefreshAndLivePdf() throws Exception {
+        TechErrorChannel ch = channel(1, "Mobil");
+        TechErrorReport r = service.createReport(ch, 2026, 9, 7L);
+        Map<String, Object> f = new HashMap<>(Map.of("total-tx", 100000, "error-count", 5000, "had-outage", true, "outage-errors", 999));
+        TechErrorReport s1 = service.saveValues(r.getId(), r.getVersion(), Map.of("fields", f, "issues", Map.of("issues", List.of(
+                topicRaw("k1", "errors", 1200, "outage", true, "outage_id", "INC-1"),
+                topicRaw("k2", "errors", 50, "outage", false),
+                topicRaw("k3", "errors", 300, "outage", true, "outage_id", "INC-2")))), 7L);
+        Template t = TechErrorTemplate.fromStored(s1.getTemplateJson());
+        Map<String, Object> stored = TechErrorValues.fromStored(s1.getValuesJson(), t).fields();
+        assertThat(stored).containsEntry("outage-errors", 1500L)
+                .containsEntry("outage-share", 30L)
+                .containsEntry("error-rate-excl", 3.5);
+
+        // Kesinti kaynaklı bir konunun adedi yok → değer (ve ona bağlı oranlar) boşalır; kısmi toplam asla
+        TechErrorReport s2 = service.saveValues(r.getId(), s1.getVersion(), Map.of("fields", f, "issues", Map.of("issues", List.of(
+                topicRaw("k1", "errors", 1200, "outage", true, "outage_id", "INC-1"),
+                topicRaw("k3", "outage", true, "outage_id", "INC-2")))), 7L);
+        assertThat(TechErrorValues.fromStored(s2.getValuesJson(), t).fields())
+                .doesNotContainKeys("outage-errors", "outage-share", "error-rate-excl");
+
+        // Kesinti kaynaklı konu yok → ELLE: girilen değer saklanır, oranlar onunla hesaplanır
+        TechErrorReport s3 = service.saveValues(r.getId(), s2.getVersion(), Map.of("fields", f, "issues", Map.of("issues", List.of(
+                topicRaw("k2", "errors", 50, "outage", false)))), 7L);
+        assertThat(s3.getValuesJson()).contains("\"outage-errors\":999");
+        assertThat(TechErrorValues.fromStored(s3.getValuesJson(), t).fields()).containsEntry("outage-share", 19.98);
+
+        // PDF / e-posta girdisi CANLI toplar (saklanan değer bayatsa bile)
+        TechErrorReport s4 = service.saveValues(r.getId(), s3.getVersion(), Map.of("fields", f, "issues", Map.of("issues", List.of(
+                topicRaw("k1", "errors", 1200, "outage", true, "outage_id", "INC-1"),
+                topicRaw("k3", "errors", 300, "outage", true, "outage_id", "INC-2")))), 7L);
+        TechErrorReport stale = reports.findById(r.getId()).orElseThrow();
+        stale.setValuesJson(stale.getValuesJson().replace("\"outage-errors\":1500", "\"outage-errors\":1"));
+        reports.saveAndFlush(stale);
+        assertThat(stale.getValuesJson()).contains("\"outage-errors\":1");
+        var in = service.pdfInput(reports.findById(r.getId()).orElseThrow(), ch, "Dijital");
+        assertThat(in.values().fields()).containsEntry("outage-errors", 1500L).containsEntry("outage-share", 30L);
+        assertThat(s4.getVersion()).isNotNull();
+        assertThat(TechErrorReportService.sameValue(1500, 1500L)).isTrue();
+        assertThat(TechErrorReportService.sameValue(1500, 1501L)).isFalse();
+
+        // Eski şablonla açılmış rapor (hesapsız alan, elle 777) → şablon yenilemede toplam gelir, onayda "yeniden hesaplanan"
+        TechErrorChannel old = service.createChannel(1L, "POS", null,
+                TechErrorTestTemplates.withoutOutageErrorsSum(TechErrorTemplate.defaults("tr")), 7L);
+        TechErrorReport o = service.createReport(old, 2026, 9, 7L);
+        Map<String, Object> of = new HashMap<>(f);
+        of.put("outage-errors", 777);
+        TechErrorReport os = service.saveValues(o.getId(), o.getVersion(), Map.of("fields", of, "issues", Map.of("issues", List.of(
+                topicRaw("k1", "errors", 1200, "outage", true, "outage_id", "INC-1")))), 7L);
+        assertThat(os.getValuesJson()).contains("\"outage-errors\":777");
+        service.saveTemplate(old.getId(), 1, TechErrorTemplate.defaults("tr"), 7L);
+        TechErrorChannel fresh = service.channel(old.getId());
+        // outage-errors (777 → 1200) ve ona bağlı oranlar yeniden hesaplanır
+        assertThat((Integer) service.refreshPreview(reports.findById(o.getId()).orElseThrow(), fresh).get("recalculated"))
+                .isGreaterThanOrEqualTo(1);
+        service.refreshTemplate(o.getId(), os.getVersion(), 7L);
+        var refreshed = reports.findById(o.getId()).orElseThrow();
+        assertThat(TechErrorValues.fromStored(refreshed.getValuesJson(), TechErrorTemplate.fromStored(refreshed.getTemplateJson())).fields())
+                .containsEntry("outage-errors", 1200L);
+    }
+
+    @Test
     @DisplayName("2026-10-17 (4b): raporun o aya özel SLA hedefi saklanır ve karşılaştırmayı ezer; kaldırılınca şablon hedefi; şablon yenilemede taşınır; PDF girdisi geçen ayın değerlerini taşır (kutucuk farkı), ilk ayda yok")
     void targetsSavedCarriedAndPreviousForTiles() {
         TechErrorChannel ch = channel(1, "Mobil");
@@ -1036,6 +1099,41 @@ class TechErrorReportServiceTest {
         var refreshed = reports.findById(sep.getId()).orElseThrow();
         var rv = TechErrorValues.fromStored(refreshed.getValuesJson(), TechErrorTemplate.fromStored(refreshed.getTemplateJson()));
         assertThat(rv.units()).containsExactly(Map.entry("total-tx", 9), Map.entry("unmapped-count", 3));
+    }
+
+    @Test
+    @DisplayName("2026-12-25 (B2 onayı): birim sorusunun onayı kaydedilip yeniden okunur; yalnız onay değişikliği de kayıttır (sürüm + \"birim onayı\" geçmiş satırı); rakam değişince eski onay saklanmaz; hesaplı oranınki saklanmaz")
+    void scaleConfirmationSavedAndInvalidated() {
+        TechErrorChannel ch = channel(1, "Mobil");
+        TechErrorReport sep = service.createReport(ch, 2026, 9, 7L);
+        Map<String, Object> f = new HashMap<>(Map.of("total-tx", 1_000_000, "error-count", 90_000));
+        TechErrorReport s1 = service.saveValues(sep.getId(), sep.getVersion(), Map.of("fields", f), 7L);
+        // Yalnız onay eklendi: görünen bir değişiklik — sürüm artar, geçmişe "birim onayı" satırı yazılır
+        TechErrorReport s2 = service.saveValues(sep.getId(), s1.getVersion(),
+                Map.of("fields", f, "scale_ok", Map.of("error-count", "90000|9000")), 7L);
+        assertThat(s2.getVersion()).isGreaterThan(s1.getVersion());
+        Template t = TechErrorTemplate.fromStored(s2.getTemplateJson());
+        assertThat(TechErrorValues.fromStored(s2.getValuesJson(), t).scaleOk()).containsExactly(Map.entry("error-count", "90000|9000"));
+        assertThat(String.valueOf(TechErrorHistoryService.detail(eventsOf(sep.getId()).get(0))))
+                .contains("birim onayı").contains("geçen ay 9.000").contains("bu ay 90.000");
+        // Aynı onay yeniden: değişiklik yok, yazılmaz
+        TechErrorReport same = service.saveValues(sep.getId(), s2.getVersion(),
+                Map.of("fields", f, "scale_ok", Map.of("error-count", "90000|9000")), 7L);
+        assertThat(same.getVersion()).isEqualTo(s2.getVersion());
+        // Rakam değişti, istemci eski onayı göndermeye devam etse de saklanmaz (onay o rakam içindi); ayrı onay satırı yok
+        Map<String, Object> f2 = new HashMap<>(Map.of("total-tx", 1_000_000, "error-count", 95_000));
+        TechErrorReport s3 = service.saveValues(sep.getId(), s2.getVersion(),
+                Map.of("fields", f2, "scale_ok", Map.of("error-count", "90000|9000")), 7L);
+        assertThat(TechErrorValues.fromStored(s3.getValuesJson(), t).scaleOk()).isEmpty();
+        assertThat(String.valueOf(TechErrorHistoryService.detail(eventsOf(sep.getId()).get(0)))).doesNotContain("birim onayı");
+        // Kullanılabilir hesabı olan oran alanının onayı saklanmaz (oranı sistem hesaplar, soru sorulmaz)
+        TechErrorReport s4 = service.saveValues(sep.getId(), s3.getVersion(),
+                Map.of("fields", f2, "scale_ok", Map.of("error-count", "95000|9000", "error-rate", "9.5|0.9")), 7L);
+        assertThat(TechErrorValues.fromStored(s4.getValuesJson(), t).scaleOk()).containsOnlyKeys("error-count");
+        // Onayı geri al: anahtar düşer, belge onaysız hâle döner
+        TechErrorReport s5 = service.saveValues(sep.getId(), s4.getVersion(), Map.of("fields", f2), 7L);
+        assertThat(s5.getVersion()).isGreaterThan(s4.getVersion());
+        assertThat(s5.getValuesJson()).doesNotContain("scale_ok");
     }
 
     // ── Değişiklik ve sürüm geçmişi (2026-10-14, Faz B) ──────────────────────────────────────────────

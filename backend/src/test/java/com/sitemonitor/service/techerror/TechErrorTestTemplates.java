@@ -76,7 +76,7 @@ public final class TechErrorTestTemplates {
      * ({@link TechErrorAnomalyFieldsMigration}) bunu bugünkü varsayılana çevirir.
      */
     public static Template beforeAnomaly(String lang) {
-        Template d = TechErrorTemplate.defaults(lang);
+        Template d = beforeOutageErrorsSum(lang);
         List<Section> out = new ArrayList<>();
         for (Section s : d.sections()) out.add("issues".equals(s.kind()) ? s.withOptions(null) : s);
         return TechErrorTemplate.normalize(TechErrorTemplate.toMap(new Template(d.lang(), d.title(), List.copyOf(out))));
@@ -102,6 +102,42 @@ public final class TechErrorTestTemplates {
             }
         }
         return TechErrorTemplate.normalize(TechErrorTemplate.toMap(new Template(t.lang(), t.title(), List.copyOf(out))));
+    }
+
+    /**
+     * Kesinti adedi toplamı göçü ({@link TechErrorOutageErrorsSumMigration}, 2026-12-25) ÖNCESİ: {@code outage-errors} alanının
+     * {@code issue_sum} hesabı kaldırılır, başka hiçbir şey değişmez. Üretimde hesap zincirin EN SONUNDA eklendi: eski göçlerin
+     * (oran → … → kesinti cümlesi) o günkü çıktısı hesapsızdı — zincir testleri bu adımı AÇIKÇA bu hâlden geçirir.
+     */
+    public static Template withoutOutageErrorsSum(Template t) {
+        List<Section> out = new ArrayList<>();
+        for (Section s : t.sections()) {
+            if (s.fields() == null || s.fields().isEmpty()) { out.add(s); continue; }
+            List<Field> fields = new ArrayList<>();
+            for (Field f : s.fields()) {
+                boolean sum = f.calc() != null && TechErrorTemplate.ISSUE_SUM.equals(f.calc().kind());
+                fields.add(sum ? f.withCalc(null) : f);
+            }
+            out.add(s.withFields(List.copyOf(fields)));
+        }
+        return TechErrorTemplate.normalize(TechErrorTemplate.toMap(new Template(t.lang(), t.title(), List.copyOf(out))));
+    }
+
+    /** Aynı şablon, anomali bölümlerinde "Kesinti kaynaklı mı?" sorusu KAPALI (diğer sorular aynı). */
+    public static Template withoutOutageQuestion(Template t) {
+        List<Section> out = new ArrayList<>();
+        for (Section s : t.sections()) {
+            if (!"issues".equals(s.kind())) { out.add(s); continue; }
+            TechErrorTemplate.IssueOptions o = s.opts();
+            out.add(s.withOptions(new TechErrorTemplate.IssueOptions(o.askTime(), o.timeLabel(), false, null, null,
+                    o.askImpact(), o.impactLabel(), o.noImpactDisplay(), o.allowImages(), o.ratioOf())));
+        }
+        return new Template(t.lang(), t.title(), List.copyOf(out));
+    }
+
+    /** Bugünkü varsayılan, kesinti adedi toplamı göçü ÖNCESİ hâliyle (eski göç zincirlerinin çıktısı). */
+    public static Template beforeOutageErrorsSum(String lang) {
+        return withoutOutageErrorsSum(TechErrorTemplate.defaults(lang));
     }
 
     /** Bir şablonun özet cümleleri (tüm özet bölümleri, sırayla). */

@@ -9,7 +9,8 @@
 //     kullanılabilir ama DÜZELTİLEBİLİR bir nedenle sonuç vermiyorsa (ZERO: bölen 0 iken pay 0 değil, NEGATIVE: çıkan sayı
 //     büyük, RANGE: aralık dışı) "sonuç yok" diye sayılır. 0 ÷ 0 (hatasız ay: teknik hata 0 → map / kota / kesinti payı) ve
 //     değişim / artış alanlarının ZERO'su (geçen ay 0) doğru girdinin sonucudur — sayılmaz (inceleme 2026-11-20).
-//     MISSING (girdisi boş) sayılmaz: girdinin kendisi zaten boş alan sayılır.
+//     MISSING (girdisi boş) sayılmaz: girdinin kendisi zaten boş alan sayılır — anomali konularından toplam hariç
+//     (kesinti kaynaklı konunun boş adedi başka yerde sayılmaz, 2026-12-25).
 //   - Boş görsel yuvası: şablonun görsel bölümlerindeki yuvalar (konu görselleri isteğe bağlı — sayılmaz).
 //   - Anomali konusu: zorunlu cevabı boş (Kesinti ID, saat aralığının eksik ucu, aralığın tarihi) — issueValidation.
 //   - Uyarılar: eksik rakam yüzünden özete girmeyen cümle, geçen aya göre ×10 / ÷10 farklı rakam (B2), konuların hata
@@ -19,8 +20,8 @@
 //   - Bilinmeyen (ör. görsel listesi / alıcı sayısı okunamadı, şablon yok) "hazır" sayılmaz: `known` false.
 
 import {
-  CALC_MANUAL, allFields, calcNumber, fieldExempt, hostOf, issueOptions, issueValidation, outageAnswerConflict, OUTAGE_FIELD,
-  summaryLineStatus,
+  CALC_MANUAL, allFields, calcIssueSumField, calcNumber, fieldExempt, hostOf, issueOptions, issueValidation, outageAnswerConflict,
+  OUTAGE_FIELD, scaleOkValue, summaryLineStatus,
 } from './techErrorModel.js'
 
 /** Hazırlıkta sayılan rakam türleri (metin / uzun açıklama isteğe bağlı sayılır). */
@@ -60,6 +61,17 @@ export function fieldScaleWarning(field, fields, previousFields, calc) {
 }
 
 /**
+ * B2 onayı (2026-12-25): kullanıcı bu soruyu "Evet, doğru" ile kapatmış mı? Onay `values.scale_ok[alan]` = "bu ay|geçen ay"
+ * kanonik metni olarak saklanır; yalnız ŞU ANKİ iki değer tam bu metni veriyorsa geçerlidir — rakamlardan biri değişince
+ * (ya da geçen ayın raporu düzeltilince) soru geri gelir. `scaleWarning` saf kalır; ipucu ve hazırlık bunu birlikte sorar.
+ */
+export function scaleConfirmed(fieldId, cur, prev, scaleOk) {
+  if (!fieldId || !scaleOk || typeof scaleOk !== 'object') return false
+  const want = scaleOkValue(calcNumber(cur), calcNumber(prev))
+  return want != null && scaleOk[fieldId] === want
+}
+
+/**
  * B2 — anomali konularının teknik hata adetleri toplamı, bölümün "tüm teknik hatalar" alanının (`ratio_of`) değerini aşıyor
  * mu? `{ sum, total, ref }` ya da null (pay sorulmuyor, toplam alanı yok / sayı değil / muaf / boş, hiçbir konuda adet yok).
  */
@@ -88,6 +100,8 @@ const isBlank = (v) => v == null || (typeof v === 'string' && v.trim() === '')
  * (bölen 0 ama hata var: girdi yanlış); 0 ÷ 0 ve değişim / artışın ZERO'su doğru girdinin sonucudur.
  */
 export function fixableCalc(field, res, fields) {
+  // Anomali konularından toplamın MISSING'i: kesinti kaynaklı bir konunun adedi boş — o adet başka yerde sayılmaz (2026-12-25)
+  if (res?.status === 'MISSING' && calcIssueSumField(field)) return true
   if (!res || !READY_FIXABLE_CALC.includes(res.status)) return false
   if (res.status !== 'ZERO') return true
   const c = field?.calc
@@ -154,7 +168,7 @@ export function reportReadiness({ template, values, fields = null, calc = null, 
   const unknown = []
   const sections = Array.isArray(template?.sections) ? template.sections : null
   if (!sections || sections.length === 0) {
-    return { known: false, unknown: ['template'], items, empty: 0, emptySlots: 0, warnings: 0, images: null, bySection: {}, ready: false }
+    return { known: false, unknown: ['template'], items, empty: 0, emptySlots: 0, warnings: 0, images: null, bySection: {}, checkBySection: {}, ready: false }
   }
   const v = values || {}
   const shown = fields || v.fields || {}
@@ -190,7 +204,8 @@ export function reportReadiness({ template, values, fields = null, calc = null, 
           items.push({ kind: 'field', severity: 'empty', sectionId: nav, fieldId: f.id, label: f.label || '', reason: 'empty' })
         } else {
           const w = fieldScaleWarning(f, v.fields, previousFields, c)
-          if (w) {
+          // Onaylanmış soru (B2 onayı) sayılmaz — çip, bölüm rozeti, panel ve gönderim özeti birlikte düşer
+          if (w && !scaleConfirmed(f.id, v.fields?.[f.id], previousFields?.[f.id], v.scale_ok)) {
             items.push({ kind: 'scale', severity: 'warning', sectionId: nav, fieldId: f.id, label: f.label || '', dir: w.dir,
               cur: calcNumber(v.fields?.[f.id]), prev: calcNumber(previousFields?.[f.id]) })
           }
@@ -207,7 +222,8 @@ export function reportReadiness({ template, values, fields = null, calc = null, 
         if (st.state === 'missing' && st.missing.length > 0) {
           // "Git" girilecek alana gider: eksik rakam hesaplanan bir alansa onun ilk boş GİRDİSİ (hesap çıktısına odak olmaz)
           const first = st.missing[0].id
-          const targetFieldId = c[first]?.missing?.[0] || first
+          // Konu toplamının eksikleri konu kimlikleridir (alan değil): o zaman alanın kendisine gidilir
+          const targetFieldId = (!calcIssueSumField(st.missing[0]) && c[first]?.missing?.[0]) || first
           items.push({ kind: 'line', severity: 'warning', sectionId: s.id, index: st.index,
             fieldIds: st.missing.map((f) => f.id), labels: st.missing.map((f) => f.label || ''),
             targetFieldId, fieldSectionId: navOfField.get(targetFieldId) || navOfField.get(first) || s.id })
@@ -247,8 +263,10 @@ export function reportReadiness({ template, values, fields = null, calc = null, 
     }
   }
 
-  // Boş görsel yuvaları ayrı sayılır: çip onları "Görsel 12/15" oranıyla söyler, "boş alan" sayısına katmaz
+  // Boş görsel yuvaları ayrı sayılır: çip onları "Görsel 12/15" oranıyla söyler, "boş alan" sayısına katmaz.
+  // `checkBySection`: bölümdeki UYARI sayısı (B2 onayı, 2026-12-25) — yalnız uyarısı kalan bölümün rozeti "eksik" demesin
   const bySection = {}
+  const checkBySection = {}
   let empty = 0
   let emptySlots = 0
   let warnings = 0
@@ -256,19 +274,41 @@ export function reportReadiness({ template, values, fields = null, calc = null, 
     if (it.severity !== 'empty') warnings++
     else if (it.kind === 'slot') emptySlots++
     else empty++
-    if (it.sectionId) bySection[it.sectionId] = (bySection[it.sectionId] || 0) + 1
+    if (it.sectionId) {
+      bySection[it.sectionId] = (bySection[it.sectionId] || 0) + 1
+      if (it.severity !== 'empty') checkBySection[it.sectionId] = (checkBySection[it.sectionId] || 0) + 1
+    }
   }
   const known = unknown.length === 0
   return {
     known, unknown, items, empty, emptySlots, warnings,
     images: slotTotal > 0 ? { filled: imageKnown ? slotFilled : null, total: slotTotal } : null,
-    bySection, ready: known && items.length === 0,
+    bySection, checkBySection, ready: known && items.length === 0,
   }
 }
 
-/** Bölüm → kalem sayısı eşlemesinin anahtar metni (Map kimliği yalnız sayılar değişince değişsin). */
-export function readinessKey(bySection) {
-  return Object.entries(bySection || {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, n]) => `${k}:${n}`).join('|')
+/**
+ * Bölüm → kalem sayısı eşlemesinin anahtar metni (Map kimliği yalnız sayılar değişince değişsin). `checkBySection`
+ * verilirse uyarısı olan bölüm `bölüm:toplam/uyarı` yazılır (uyarısız bölüm eskisi gibi `bölüm:toplam`).
+ */
+export function readinessKey(bySection, checkBySection = null) {
+  return Object.entries(bySection || {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, n]) => {
+    const c = Number(checkBySection?.[k]) || 0
+    return c > 0 ? `${k}:${n}/${c}` : `${k}:${n}`
+  }).join('|')
+}
+
+/** readinessKey metnini bölüm → `{ n, check }` Map'ine çevirir (bölüm rozeti için). */
+export function readinessCounts(key) {
+  const out = new Map()
+  if (!key) return out
+  for (const p of key.split('|')) {
+    const i = p.lastIndexOf(':')
+    if (i <= 0) continue
+    const [n, c] = p.slice(i + 1).split('/')
+    out.set(p.slice(0, i), { n: Number(n) || 0, check: Number(c) || 0 })
+  }
+  return out
 }
 
 /** Çipin tonu: `ok` yalnız her şey biliniyor ve kalem yokken; bilinmiyorsa `unknown` (asla yeşil değil); aksi `warn`. */

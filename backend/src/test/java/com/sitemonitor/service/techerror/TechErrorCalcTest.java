@@ -84,6 +84,37 @@ class TechErrorCalcTest {
             { "compare:a", "b=percent@99.95@higher", "b=99.9", "-", "BAD_REF", "" },
     };
 
+    /**
+     * Anomali konularından toplam ({@code issue_sum}, 2026-12-25) — istemci aynası {@code techErrorModel.issueSumResult}
+     * için TEK doğruluk tablosu (JS testi bu dosyadan okur; {@link #TABLE}'dan SONRA durmalı — JS ilk "TABLE = {" bloğunu
+     * okur). { anomali bölümleri, konular, durum, değer, eksik konular }.
+     * Bölüm: {@code s1=ask} (kesinti sorusu açık), {@code s1=noask} (kapalı), sonuna {@code +hide} = "müşteri etkisi yoksa
+     * konuyu rapora alma". Konu: {@code bölüm:kimlik=kesinti/adet[/i0]} — kesinti y (Evet) | n (Hayır) | u (cevapsız),
+     * adet boş = girilmemiş, {@code i0} = müşteri etkisi yok.
+     */
+    static final String[][] ISSUE_SUM_TABLE = {
+            { "s1=ask", "s1:a=y/1200,s1:b=y/300,s1:c=n/5000", "OK", "1500", "" },
+            // cevapsız konu sayılmaz
+            { "s1=ask", "s1:a=y/1200,s1:b=u/700", "OK", "1200", "" },
+            // kesinti kaynaklı konunun adedi boş → kısmi toplam YOK, değer kaldırılır
+            { "s1=ask", "s1:a=y/1200,s1:b=y/", "MISSING", "", "b" },
+            { "s1=ask", "s1:a=y/,s1:b=y/", "MISSING", "", "a,b" },
+            // kesinti kaynaklı konu yok → elle (girilen değer kalır)
+            { "s1=ask", "s1:a=n/1200,s1:b=u/", "MANUAL", "", "" },
+            { "s1=ask", "", "MANUAL", "", "" },
+            // hiçbir bölüm kesinti sorusunu sormuyor / anomali bölümü yok → elle
+            { "s1=noask", "s1:a=y/1200", "MANUAL", "", "" },
+            { "", "", "MANUAL", "", "" },
+            // birden çok bölüm: soran bütün bölümler toplanır, sormayanlar sayılmaz (adedi boş olsa da)
+            { "s1=ask,s2=ask", "s1:a=y/1200,s2:b=y/300", "OK", "1500", "" },
+            { "s1=ask,s2=noask", "s1:a=y/100,s2:b=y/900", "OK", "100", "" },
+            { "s1=ask,s2=noask", "s1:a=y/5,s2:b=y/", "OK", "5", "" },
+            // PDF'e girmeyen konu (müşteri etkisi yok + "konuyu rapora alma") SAYILIR
+            { "s1=ask+hide", "s1:a=y/1200/i0,s1:b=y/300", "OK", "1500", "" },
+            { "s1=ask", "s1:a=y/0", "OK", "0", "" },
+            { "s1=ask", "s1:a=y/999999999999999,s1:b=y/2", "RANGE", "", "" },
+    };
+
     static Calc calcOf(String spec) {
         String[] p = spec.split(":", 2);
         if (!"ratio".equals(p[0])) return new Calc(p[0], null, null, null, p[1]);
@@ -135,6 +166,136 @@ class TechErrorCalcTest {
     static Template tpl() {
         return TechErrorTemplate.defaults("tr");
     }
+
+    /** {@link #ISSUE_SUM_TABLE} bölüm tanımından şablon: varsayılan anomali bölümünün kopyaları, kimlik ve sorular değişir. */
+    static Template issueSumTemplate(String spec) {
+        Template base = TechErrorTemplate.defaults("tr");
+        TechErrorTemplate.Section issues = base.sections().stream().filter(x -> "issues".equals(x.kind())).findFirst().orElseThrow();
+        List<TechErrorTemplate.Section> out = new ArrayList<>();
+        out.add(base.sections().stream().filter(x -> "summary".equals(x.id())).findFirst().orElseThrow());
+        if (!spec.isEmpty()) {
+            for (String part : spec.split(",")) {
+                String[] p = part.split("=", 2);
+                boolean ask = p[1].startsWith("ask");
+                boolean hide = p[1].endsWith("+hide");
+                TechErrorTemplate.IssueOptions o = TechErrorTemplate.IssueOptions.defaults(false);
+                o = new TechErrorTemplate.IssueOptions(o.askTime(), o.timeLabel(), ask, o.outageLabel(), o.outageIdLabel(),
+                        o.askImpact(), o.impactLabel(), hide ? "hide_topic" : o.noImpactDisplay(), o.allowImages(), o.ratioOf());
+                out.add(new TechErrorTemplate.Section(p[0], "issues", issues.title(), issues.fields(), issues.slots(),
+                        issues.itemTitle(), issues.descriptionLabel(), issues.customersLabel(), issues.errorsLabel(),
+                        issues.text(), issues.lines(), issues.columns(), issues.rows(), issues.host(), issues.tiles(), o));
+            }
+        }
+        return new Template(base.lang(), base.title(), out);
+    }
+
+    /** {@link #ISSUE_SUM_TABLE} konu tanımı → bölüm kimliğine göre konular. */
+    static Map<String, List<TechErrorValues.Issue>> issueSumTopics(String spec) {
+        Map<String, List<TechErrorValues.Issue>> out = new LinkedHashMap<>();
+        if (spec.isEmpty()) return out;
+        for (String part : spec.split(",")) {
+            String[] sp = part.split(":", 2);
+            String[] kv = sp[1].split("=", 2);
+            String[] a = kv[1].split("/", -1);
+            Boolean outage = switch (a[0]) { case "y" -> Boolean.TRUE; case "n" -> Boolean.FALSE; default -> null; };
+            Number errors = a[1].isEmpty() ? null : Long.valueOf(a[1]);
+            Boolean impact = a.length > 2 && "i0".equals(a[2]) ? Boolean.FALSE : null;
+            out.computeIfAbsent(sp[0], k -> new ArrayList<>()).add(new TechErrorValues.Issue(kv[0], "Konu " + kv[0], null, true,
+                    null, null, errors, null, null, null, false, outage, Boolean.TRUE.equals(outage) ? "INC-" + kv[0] : null,
+                    impact, Map.of(), null));
+        }
+        return out;
+    }
+
+    @Test
+    @DisplayName("2026-12-25 doğruluk tablosu (anomali toplamı): yalnız kesinti kaynaklı konular, eksik adet kısmi toplam değil, "
+            + "kesinti sorusu yoksa elle, birden çok bölüm, PDF'e girmeyen konu sayılır")
+    void issueSumTruthTable() {
+        assertThat(ISSUE_SUM_TABLE.length).isGreaterThanOrEqualTo(10);
+        for (String[] row : ISSUE_SUM_TABLE) {
+            Result r = TechErrorCalc.issueSum(issueSumTemplate(row[0]), issueSumTopics(row[1]));
+            String label = String.join(" | ", row);
+            assertThat(r.status()).as(label).isEqualTo(Status.valueOf(row[2]));
+            if (row[3].isEmpty()) assertThat(r.value()).as(label).isNull();
+            else assertThat(((Number) r.value()).doubleValue()).as(label).isEqualTo(Double.parseDouble(row[3]));
+            assertThat(r.missing()).as(label).containsExactlyElementsOf(row[4].isEmpty() ? List.of() : List.of(row[4].split(",")));
+        }
+        // Konusuz çağrı (tek alan sonucu) her zaman elle — toplam yalnız uygulamada hesaplanır
+        Field sum = tpl().allFields().stream().filter(TechErrorCalc::issueSumField).findFirst().orElseThrow();
+        assertThat(TechErrorCalc.result(sum, Map.of(), Map.of(), null).status()).isEqualTo(Status.MANUAL);
+    }
+
+    static Values issueValues(Map<String, Object> fields, String topics) {
+        return new Values(fields, issueSumTopics(topics), Map.of());
+    }
+
+    @Test
+    @DisplayName("2026-12-25 uygulama (varsayılan şablon): kesinti kaynaklı adet konulardan toplanır, girilen değer yok sayılır; "
+            + "kesinti hariç oran ve kesinti payı toplamı okur")
+    void issueSumApplied() {
+        Map<String, Object> f = new HashMap<>(Map.of("total-tx", 100000, "error-count", 2000, "had-outage", true,
+                "outage-errors", 99));
+        TechErrorCalc.Applied a = TechErrorCalc.applyDetailed(tpl(),
+                issueValues(f, "issues:a=y/1200,issues:b=y/300,issues:c=n/5000"), null);
+        Map<String, Object> out = a.values().fields();
+        assertThat(out.get("outage-errors")).isEqualTo(1500L);
+        assertThat(a.statuses().get("outage-errors")).isEqualTo(Status.OK);
+        // (2000 − 1500) ÷ 100000 × 100 = 0,5 ; 1500 ÷ 2000 × 100 = 75
+        assertThat(((Number) out.get("error-rate-excl")).doubleValue()).isEqualTo(0.5);
+        assertThat(((Number) out.get("outage-share")).doubleValue()).isEqualTo(75.0);
+    }
+
+    @Test
+    @DisplayName("2026-12-25: kesinti kaynaklı konu yoksa elle — girilen değer kalır ve oranlar onu okur")
+    void issueSumManualKeepsTyped() {
+        Map<String, Object> f = new HashMap<>(Map.of("total-tx", 100000, "error-count", 2000, "had-outage", true,
+                "outage-errors", 400));
+        TechErrorCalc.Applied a = TechErrorCalc.applyDetailed(tpl(), issueValues(f, "issues:a=n/1200,issues:b=u/"), null);
+        assertThat(a.statuses().get("outage-errors")).isEqualTo(Status.MANUAL);
+        assertThat(a.values().fields().get("outage-errors")).isEqualTo(400);
+        assertThat(((Number) a.values().fields().get("outage-share")).doubleValue()).isEqualTo(20.0);
+        // Kesinti sorusu kapalı şablon da elle
+        Template noAsk = TechErrorTestTemplates.withoutOutageQuestion(tpl());
+        TechErrorCalc.Applied b = TechErrorCalc.applyDetailed(noAsk, issueValues(f, "issues:a=y/1200"), null);
+        assertThat(b.statuses().get("outage-errors")).isEqualTo(Status.MANUAL);
+        assertThat(b.values().fields().get("outage-errors")).isEqualTo(400);
+    }
+
+    @Test
+    @DisplayName("2026-12-25: adedi boş kesinti kaynaklı konu → değer kaldırılır, oranlar da boş (kısmi toplam yazılmaz)")
+    void issueSumMissingRemovesValue() {
+        Map<String, Object> f = new HashMap<>(Map.of("total-tx", 100000, "error-count", 2000, "had-outage", true,
+                "outage-errors", 400));
+        TechErrorCalc.Applied a = TechErrorCalc.applyDetailed(tpl(), issueValues(f, "issues:a=y/1200,issues:b=y/"), null);
+        assertThat(a.statuses().get("outage-errors")).isEqualTo(Status.MISSING);
+        assertThat(a.values().fields()).doesNotContainKey("outage-errors").doesNotContainKey("outage-share")
+                .doesNotContainKey("error-rate-excl");
+        assertThat(a.values().fields()).containsKey("error-rate");
+    }
+
+    @Test
+    @DisplayName("2026-12-25: 'Dönemde kesinti oldu mu?' Hayır → kesinti adedi muaf, hesaplanmaz (konular kesinti kaynaklı olsa da)")
+    void issueSumExempt() {
+        Map<String, Object> f = new HashMap<>(Map.of("total-tx", 100000, "error-count", 2000, "had-outage", false,
+                "outage-errors", 400));
+        TechErrorCalc.Applied a = TechErrorCalc.applyDetailed(tpl(), issueValues(f, "issues:a=y/1200"), null);
+        assertThat(a.values().fields()).doesNotContainKey("outage-errors").doesNotContainKey("outage-share");
+        assertThat(a.statuses()).doesNotContainKey("outage-errors");
+    }
+
+    @Test
+    @DisplayName("2026-12-25: zincir istisnası yalnız orana — değişim / artış / karşılaştırma toplam alanına başvuramaz")
+    void issueSumChainOnlyForRatio() {
+        Field sum = new Field("s", "s", "number", null, null, Calc.issueSum());
+        Map<String, Field> byId = new HashMap<>(Map.of("s", sum, "b", new Field("b", "b", "number", null, null, null)));
+        Field ratio = new Field("r", "r", "percent", null, null, Calc.ratio("s", null, "b"));
+        assertThat(TechErrorCalc.result(ratio, byId, Map.of("s", 5, "b", 100), null).status()).isEqualTo(Status.OK);
+        Field change = new Field("c", "c", "percent", null, null, Calc.change("s"));
+        assertThat(TechErrorCalc.result(change, byId, Map.of("s", 5), Map.of("s", 4)).status()).isEqualTo(Status.BAD_REF);
+        Field inc = new Field("i", "i", "yesno", null, null, Calc.increase("s"));
+        assertThat(TechErrorCalc.result(inc, byId, Map.of("s", 5), Map.of("s", 4)).status()).isEqualTo(Status.BAD_REF);
+    }
+
 
     @Test
     @DisplayName("uygulama (varsayılan şablon): oranlar adetlerden; istemcinin gönderdiği oran yok sayılır; eksik girdide oran boş")
@@ -226,6 +387,12 @@ class TechErrorCalcTest {
         // Gidiş-dönüş: JSON'da yalnız dolu anahtarlar
         assertThat(TechErrorTemplate.toJson(t)).contains("\"calc\":{\"kind\":\"ratio\",\"num\":\"a\",\"den\":\"b\"}");
         assertThat(TechErrorTemplate.fromStored(TechErrorTemplate.toJson(t)).allFields().get(2).calc()).isEqualTo(Calc.ratio("a", null, "b"));
+        // 2026-12-25 anomali toplamı: sayı alanında geçerli, başvurusuz (yazılan başvurular düşer), JSON'da yalnız tür
+        Template sumT = TechErrorTemplate.normalize(oneField(Map.of("id", "r", "label", "R", "type", "number",
+                "calc", Map.of("kind", "issue_sum", "of", "a"))));
+        assertThat(sumT.allFields().get(2).calc()).isEqualTo(Calc.issueSum());
+        assertThat(TechErrorTemplate.toJson(sumT)).contains("\"calc\":{\"kind\":\"issue_sum\"}");
+        assertThat(TechErrorTemplate.fromStored(TechErrorTemplate.toJson(sumT)).allFields().get(2).calc()).isEqualTo(Calc.issueSum());
         // Boş tür = elle
         assertThat(TechErrorTemplate.normalize(oneField(Map.of("id", "r", "label", "R", "type", "percent",
                 "calc", Map.of("kind", "")))).allFields().get(2).calc()).isNull();
@@ -238,6 +405,9 @@ class TechErrorCalcTest {
                 Map.of("id", "r", "label", "R", "type", "percent", "calc", Map.of("kind", "ratio", "num", "r", "den", "b")),
                 Map.of("id", "r", "label", "R", "type", "percent", "calc", Map.of("kind", "ratio", "num", "A B", "den", "b")),
                 Map.of("id", "r", "label", "R", "type", "percent", "calc", Map.of("kind", "sum", "num", "a", "den", "b")),
+                // 2026-12-25: anomali toplamı yalnız sayı alanında
+                Map.of("id", "r", "label", "R", "type", "percent", "calc", Map.of("kind", "issue_sum")),
+                Map.of("id", "r", "label", "R", "type", "yesno", "calc", Map.of("kind", "issue_sum")),
                 Map.of("id", "r", "label", "R", "type", "percent", "calc", "ratio"));
         for (Map<String, Object> field : bad) {
             assertThatThrownBy(() -> TechErrorTemplate.normalize(oneField(field))).as(field.toString())
@@ -304,9 +474,15 @@ class TechErrorCalcTest {
             for (Field f : t.allFields()) byId.put(f.id(), f);
             List<Field> calcs = t.allFields().stream().filter(f -> f.calc() != null).toList();
             // 2026-10-17 (4b): "SLA hedefin üstünde mi?" hedef karşılaştırmasıyla otomatik (Verileri bölümünde, oranlardan önce)
-            assertThat(calcs).extracting(Field::id).containsExactly("sla-above", "error-rate", "error-rate-excl", "unmapped-rate",
-                    "quota-rate", "outage-share", "tx-increase", "tx-increase-pct");
+            // 2026-12-25: "Kesinti kaynaklı teknik hata adedi" anomali konularından toplanır (Verileri bölümünde, ilk hesap)
+            assertThat(calcs).extracting(Field::id).containsExactly("outage-errors", "sla-above", "error-rate", "error-rate-excl",
+                    "unmapped-rate", "quota-rate", "outage-share", "tx-increase", "tx-increase-pct");
             for (Field f : calcs) {
+                if (TechErrorCalc.issueSumField(f)) {
+                    assertThat(f.type()).as(lang + " " + f.id()).isEqualTo("number");
+                    assertThat(f.calc().refs()).as(lang + " " + f.id()).isEmpty();
+                    continue;
+                }
                 if ("compare".equals(f.calc().kind())) {
                     // Karşılaştırma hedefi olan bir yüzde alanına başvurur (hesaplanan olabilir) — "girdi" kuralı ona uygulanmaz
                     Field of = byId.get(f.calc().of());
@@ -314,7 +490,9 @@ class TechErrorCalcTest {
                     assertThat(TechErrorTemplate.effectiveTarget(of, Map.of())).as(lang + " " + f.id()).isNotNull();
                     continue;
                 }
-                assertThat(f.calc().refs()).as(lang + " " + f.id()).allMatch(r -> TechErrorCalc.input(byId.get(r)));
+                // Oran, anomali toplamı alanına başvurabilir (zincir istisnası — toplam her şeyden önce hesaplanır)
+                assertThat(f.calc().refs()).as(lang + " " + f.id()).allMatch(r -> "ratio".equals(f.calc().kind())
+                        ? TechErrorCalc.ratioRef(byId.get(r)) : TechErrorCalc.input(byId.get(r)));
             }
             // Özet cümleleri yeni oranlara bağlı
             String lines = String.join("\n", t.sections().get(0).lines());

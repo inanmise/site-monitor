@@ -177,7 +177,8 @@ public final class TechErrorReportPdfWriter implements AutoCloseable {
                 default -> text(in, s);
             }
         }
-        closing(in);
+        // Kapanış notu yok (2026-12-25, kullanıcı isteği): rapor son bölümüyle biter — "adetleri ekip girmiştir; oranları
+        // Site Monitor hesaplamıştır" satırı PDF'ten ve postadan kaldırıldı
         // Sayfa numaraları ancak şimdi bellidir: ayrılan içindekiler satırlarına yazılır (sayfa eklenmez, sıra değişmez)
         if (tocRows != null) fillToc(tocRows);
         c.outline(marks);
@@ -1013,20 +1014,6 @@ public final class TechErrorReportPdfWriter implements AutoCloseable {
         c.y = top - capH - imgH - 18;
     }
 
-    private void closing(TechErrorPdfInput in) throws IOException {
-        c.y -= 4;
-        if (com.sitemonitor.service.techerror.TechErrorCalc.anyRatioComputed(in.template(), in.values().fields())) {
-            // 2026-10-16: bu raporda oran adetlerden hesaplandı — "sistem hesaplamaz" demek yanıltırdı
-            note(en
-                    ? "Counts in this report were entered by the " + nz(in.teamName()) + " team in Site Monitor; the rates were calculated by Site Monitor from those counts."
-                    : "Bu rapordaki adetler " + nz(in.teamName()) + " takımı tarafından Site Monitor'de girilmiştir; oranlar bu adetlerden Site Monitor tarafından hesaplanmıştır.");
-        } else {
-            note(en
-                    ? "Figures in this report were entered by the " + nz(in.teamName()) + " team in Site Monitor; the system does not calculate them."
-                    : "Bu rapordaki değerler " + nz(in.teamName()) + " takımı tarafından Site Monitor'de girilmiştir; sistem hesaplamaz.");
-        }
-    }
-
     // ── Yardımcılar ──────────────────────────────────────────────────────────────────────────────────
 
     private void sectionTitle(String title) throws IOException {
@@ -1114,10 +1101,6 @@ public final class TechErrorReportPdfWriter implements AutoCloseable {
             b.append(p.trim());
         }
         return b.toString();
-    }
-
-    private static String nz(String s) {
-        return s == null || s.isBlank() ? "—" : s;
     }
 
     @Override

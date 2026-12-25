@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useStickyBottomBar } from '../../hooks/useStickyBottomBar.js'
 import {
-  ArrowDown, ArrowUp, BookmarkPlus, Braces, ChartColumn, ChevronDown, CircleAlert, FileSearch, FileText, Gauge, History, Import,
-  LibraryBig, ListPlus, Plus, RefreshCw, RotateCcw, Save, ScrollText, Table2, Trash2, TrendingUp, TriangleAlert, Undo2,
+  ArrowDown, ArrowUp, BookmarkPlus, Braces, ChevronDown, CircleAlert, FileSearch, History, Import,
+  LibraryBig, ListPlus, Plus, RefreshCw, RotateCcw, Save, ScrollText, Trash2, TriangleAlert, Undo2,
 } from 'lucide-react'
 import { api } from '../../api/client'
 import { useUnsavedWork } from '../../utils/unsavedWork.js'
@@ -29,7 +29,7 @@ import {
 } from '@/components/shadcn/dropdown-menu'
 import { cn } from '@/lib/utils'
 import {
-  allFields, allSectionsOpen, allSlots, calcFieldsUsing, calcInput, calcRefIssues, canonicalTemplate, COLUMN_TYPES,
+  allFields, allSectionsOpen, allSlots, calcFieldsUsing, calcInput, calcRatioRef, calcRefIssues, canonicalTemplate, COLUMN_TYPES,
   BETTER, calcNumber, pruneRemovedTiles, tileSectionsUsing,
   embeddedSections, errorCountsBySection, FIELD_TYPES, hostOf, imageRows, insertToken, LIMITS, move, newId, newSection,
   pruneRemovedTrendRefs, resolvePlaceholders, resolveTextPlaceholders, sanitizeHosts, sanitizeSkipRefs, stableJson,
@@ -43,12 +43,14 @@ import TemplateVersionsDialog from './TemplateVersions.jsx'
 import TemplateImportDialog from './TemplateImport.jsx'
 import { DefaultBadge, SaveToLibraryDialog, useTeamLibrary } from './TemplateLibrary.jsx'
 import { LIBRARY_NAME_MAX } from './templateLibraryModel.js'
+import { BADGE_WRAP } from '../ui/badgeWrap.js'
 import { NumberInput } from './ReportSections.jsx'
 import {
-  CollapsibleCard, ExpandAllButton, SectionOpenContext, sectionOpenKey, useSectionOpenState, useSectionOpenValue,
+  CollapsibleCard, ExpandAllButton, SECTION_KIND_ICONS, SectionOpenContext, sectionOpenKey, useSectionOpenState, useSectionOpenValue,
 } from './SectionCollapse.jsx'
 
-const KIND_ICON = { metrics: Gauge, issues: TriangleAlert, text: FileText, images: ChartColumn, summary: ScrollText, table: Table2, trend: TrendingUp }
+// Bölüm türünün simgesi rapor düzenleyicisinin başlık bandıyla ORTAK (2026-12-25, SectionCollapse.SECTION_KIND_ICONS)
+const KIND_ICON = SECTION_KIND_ICONS
 // "Bölüm ekle" menüsünün sırası (raporun doğal akışı: özet → göstergeler → konular → tablo → metin → grafikler)
 const ADD_KINDS = ['summary', 'metrics', 'issues', 'table', 'text', 'images', 'trend']
 
@@ -272,7 +274,9 @@ export default function TemplateEditor({ channelId, onDirtyChange, onSaved }) {
     return JSON.stringify([...errorCountsBySection(errors, (k) => templateErrorSection(k, draft))])
   }, [showErrors, errors, draft])
   const invalidCounts = useMemo(() => new Map(invalidKey ? JSON.parse(invalidKey) : []), [invalidKey])
-  const openValue = useSectionOpenValue(openState, invalidCounts)
+  // Başlık bandının numarası (2026-12-25): şablondaki bölüm sırası (gömülü bölüm de şablonda ayrı karttır)
+  const sectionNumbers = useMemo(() => new Map(sectionIds.map((id, i) => [id, i + 1])), [sectionIds])
+  const openValue = useSectionOpenValue(openState, invalidCounts, null, sectionNumbers)
   // YENİ hata alan bölüm kendiliğinden açılır (önceden hatalı olup kullanıcının kapattığı bölüm, hata sürdükçe kapalı
   // kalır — başlıkta sayı görünür; kaydet denemesi onu yine açar)
   const erroredRef = useRef(new Set())
@@ -890,7 +894,6 @@ function MoveButtons({ index, count, onMove, label, onRemove, removeLabel, disab
  */
 function SectionCard({ section: s, index, count, errors, slotCount, draft, resolve, resolveLong, locked, onChange, onMove, onRemove }) {
   const t = useT()
-  const Icon = KIND_ICON[s.kind] || FileText
   const err = errors[`section:${s.id}`]
   const titleId = `te-sec-${s.id}`
   const kindName = t(`te.kind.${s.kind}`)
@@ -899,21 +902,22 @@ function SectionCard({ section: s, index, count, errors, slotCount, draft, resol
   // Anomali bölümünün pay alanı şablonda yok / sayı değil: uyarı başlıkta da (kapalı bölümde görünsün — inceleme 2026-10-18)
   const ratioWarn = s.kind === 'issues' ? ratioOfWarning(draft, s) : null
   return (
-    <CollapsibleCard sectionId={s.id} slot="te-tpl-section" title={heading} copyText=""
+    <CollapsibleCard sectionId={s.id} slot="te-tpl-section" title={heading} copyText="" kind={s.kind}
       toggleLabel={(
         <>
           {heading}{' '}
-          <Badge variant="secondary" className="ms-1 rounded-md overflow-visible align-middle" data-slot="te-tpl-section-kind">
-            <Icon aria-hidden="true" className="size-3" /> {kindName}
+          {/* Tür simgesi başlık bandının başında (numaranın yanında) — rozette yalnız türün adı */}
+          <Badge variant="secondary" className={`ms-1 align-middle ${BADGE_WRAP}`} data-slot="te-tpl-section-kind">
+            {kindName}
           </Badge>
           {host && (
-            <Badge variant="outline" className="ms-1 rounded-md overflow-visible align-middle" data-slot="te-tpl-section-hosted">
+            <Badge variant="outline" className={`ms-1 align-middle ${BADGE_WRAP}`} data-slot="te-tpl-section-hosted">
               <ScrollText aria-hidden="true" className="size-3" /> {t('te.tpl.hostBadge')}
             </Badge>
           )}
           {ratioWarn && (
             <Badge variant="outline" data-slot="te-tpl-section-ratio-warn"
-              className="ms-1 rounded-md overflow-visible align-middle border-amber-300 text-amber-900 dark:border-amber-800 dark:text-amber-200">
+              className={`ms-1 align-middle ${BADGE_WRAP} border-amber-300 text-amber-900 dark:border-amber-800 dark:text-amber-200`}>
               <TriangleAlert aria-hidden="true" className="size-3" /> {t('te.tpl.anomaly.ratioWarnBadge')}
             </Badge>
           )}
@@ -1089,14 +1093,14 @@ function withoutCalc(field) {
 }
 
 /**
- * Tür değişince yeni türle uyumsuz otomatik hesap düşer (oran / değişim yüzde, artış ve hedef karşılaştırması evet/hayır
- * alanında); hedef yalnız yüzdede, "daha iyi" yönü yalnız sayı / yüzdede kalır (4b).
+ * Tür değişince yeni türle uyumsuz otomatik hesap düşer (oran / değişim yüzde, artış ve hedef karşılaştırması evet/hayır,
+ * anomali konularından toplam sayı alanında); hedef yalnız yüzdede, "daha iyi" yönü yalnız sayı / yüzdede kalır (4b).
  */
 function withType(field, type) {
   let next = { ...field, type }
   const k = field?.calc?.kind
-  const yesNoKind = k === 'increase' || k === 'compare'
-  if (k && (yesNoKind ? type !== 'yesno' : type !== 'percent')) next = withoutCalc(next)
+  const kindType = k === 'increase' || k === 'compare' ? 'yesno' : k === 'issue_sum' ? 'number' : 'percent'
+  if (k && type !== kindType) next = withoutCalc(next)
   if (type !== 'percent') delete next.target
   if (type !== 'percent' && type !== 'number') delete next.better
   return next
@@ -1165,14 +1169,24 @@ function TargetEditor({ field, error, onChange }) {
  * Otomatik hesap (2026-10-16, kullanıcı isteği: "yüzdeleri kullanıcı değil sistem hesaplasın"): yüzde alanında oran
  * ((pay − düşülen) ÷ payda × 100) ya da önceki aya göre değişim; evet/hayır alanında önceki aya göre artış. Seçilen
  * alan raporda sorulmaz, girilen adetlerden hesaplanır. Formüldeki alanlar şablonun hesaplanmayan SAYI alanları;
- * şablonda olmayan / uygun olmayan başvuru kaydı engellemez (raporda alan elle girilir) — burada uyarılır.
+ * şablonda olmayan / uygun olmayan başvuru kaydı engellemez (raporda alan elle girilir) — burada uyarılır. Sayı
+ * alanında (2026-12-25) yalnız "anomali konularından toplam": kesinti kaynaklı konuların teknik hata adetleri
+ * toplanır; oranın payı / paydası bu alan olabilir.
  */
 function CalcEditor({ field, draft, error, onChange }) {
   const t = useT()
-  if (field.type !== 'percent' && field.type !== 'yesno') return null
+  if (field.type !== 'percent' && field.type !== 'yesno' && field.type !== 'number') return null
   const c = field.calc || {}
-  const kinds = field.type === 'yesno' ? ['increase', 'compare'] : ['ratio', 'change']
+  const asksOutage = (draft?.sections || []).some((s) => s.kind === 'issues' && issueOptions(s, draft?.lang).askOutage)
+  // Sayı alanında kutu yalnız "kesinti kaynaklı mı?" soran bir anomali bölümü varken (ya da hesap zaten tanımlıyken) çıkar:
+  // aksi hâlde her adet alanına anlamsız bir "Otomatik hesap: Yok" kutusu düşerdi
+  if (field.type === 'number' && c.kind !== 'issue_sum' && !asksOutage) return null
+  // Sayı alanı (2026-12-25): yalnız "anomali konularından toplam" — kesinti kaynaklı konuların teknik hata adetleri
+  const kinds = field.type === 'yesno' ? ['increase', 'compare'] : field.type === 'number' ? ['issue_sum'] : ['ratio', 'change']
   const inputs = allFields(draft).filter((x) => calcInput(x) && x.id !== field.id)
+  // Oranın payı / paydası anomali konularından toplanan alan da olabilir (önce hesaplanır)
+  const ratioInputs = allFields(draft).filter((x) => calcRatioRef(x) && x.id !== field.id)
+  const noOutageSection = c.kind === 'issue_sum' && !asksOutage
   // Hedef karşılaştırması (4b): şablonda hedefi olan yüzde alanları (hesaplanan da olabilir)
   const targetsPct = allFields(draft).filter((x) => x.type === 'percent' && x.id !== field.id && calcNumber(x.target) != null)
   const name = (x) => x.label || t('te.tpl.field')
@@ -1206,7 +1220,7 @@ function CalcEditor({ field, draft, error, onChange }) {
             const kind = e.target.value
             if (!kind) { onChange(null); return }
             // Karşılaştırmanın 'of'u hedefli yüzde, artış / değişiminki adet: tür değişince seçim sıfırlanır
-            onChange(kind === 'ratio' ? { kind, num: c.num, minus: c.minus, den: c.den }
+            onChange(kind === 'issue_sum' ? { kind } : kind === 'ratio' ? { kind, num: c.num, minus: c.minus, den: c.den }
               : { kind, of: (kind === 'compare') === (c.kind === 'compare') ? c.of : undefined })
           }}>
           <NativeSelectOption value="">{t('te.tpl.calcNone')}</NativeSelectOption>
@@ -1215,14 +1229,18 @@ function CalcEditor({ field, draft, error, onChange }) {
       </div>
       {c.kind === 'ratio' && (
         <div className="grid min-w-0 gap-2 sm:grid-cols-3">
-          {picker('num', t('te.tpl.calcNum'))}
-          {picker('minus', t('te.tpl.calcMinus'), true)}
-          {picker('den', t('te.tpl.calcDen'))}
+          {picker('num', t('te.tpl.calcNum'), false, ratioInputs)}
+          {picker('minus', t('te.tpl.calcMinus'), true, ratioInputs)}
+          {picker('den', t('te.tpl.calcDen'), false, ratioInputs)}
         </div>
       )}
       {(c.kind === 'change' || c.kind === 'increase') && picker('of', t('te.tpl.calcOf'))}
       {c.kind === 'compare' && picker('of', t('te.tpl.calcOfTarget'), false, targetsPct)}
-      {c.kind && <p className="text-xs text-muted-foreground">{t(c.kind === 'compare' ? 'te.tpl.calcCompareHint' : 'te.tpl.calcHint')}</p>}
+      {c.kind && <p className="text-xs text-muted-foreground">{t(c.kind === 'compare' ? 'te.tpl.calcCompareHint'
+        : c.kind === 'issue_sum' ? 'te.tpl.calcIssueSumHint' : 'te.tpl.calcHint')}</p>}
+      {noOutageSection && (
+        <p className="text-xs text-amber-800 dark:text-amber-300" data-slot="te-tpl-calc-issue-sum-warn">{t('te.tpl.calcIssueSumNoSection')}</p>
+      )}
       {issues.map((x) => (
         <p key={x.id} className="text-xs text-amber-800 dark:text-amber-300 [overflow-wrap:anywhere]" data-slot="te-tpl-calc-issue">
           {t(`te.tpl.calcRef.${x.status}`, x.field?.label || x.id)}

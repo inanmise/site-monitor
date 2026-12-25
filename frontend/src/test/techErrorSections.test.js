@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import {
   LIMITS, OPEN_STATE_MAX_IDS, OPEN_TOPICS_MAX_IDS, allSectionsOpen, dropIssueCaptions, errorCountsBySection, isSectionOpen,
-  parseOpenState, pruneOpenState, reportErrorSection, reportErrorTopic, revertInvalidValues, savedTopicOpenIds, templateErrorSection, topicOpenId,
-  withSectionOpen, withSectionsClosed, withSectionsOpened,
+  parseOpenState, pruneOpenState, reportErrorSection, reportErrorTopic, revertInvalidValues, savedTopicOpenIds, singleOpenPerGroup,
+  templateErrorSection, topicOpenId, topicSectionOf, withSectionOpen, withSectionsClosed, withSectionsOpened, withSingleOpen,
+  withSingleOpenMany,
 } from '../components/techerror/techErrorModel.js'
 
 // Katlanır bölümler + otomatik kayıt (2026-10-16): hata anahtarı → bölüm eşlemesi, otomatik kayıtta geçersiz alanların
@@ -383,5 +384,59 @@ describe('katlanır anomali konuları — saf model', () => {
     expect(dropIssueCaptions(v, [{ sectionId: 'baska', issueId: 'k1', n: 1 }])).toBe(v)
     expect(dropIssueCaptions(v, [])).toBe(v)
     expect(dropIssueCaptions(null, [{ sectionId: 'iss', issueId: 'k1', n: 1 }])).toBeNull()
+  })
+})
+
+// Tek açık konu (2026-12-25, kullanıcı isteği: "eklenen maddelerden bir tanesi açılınca diğerleri kapansın"): bir anomali
+// bölümünde aynı anda en çok bir konu açık; bölümler birbirinden bağımsız; eski çoklu kayıt birine iner.
+describe('tek açık konu — saf model', () => {
+  const g = topicSectionOf
+  it('topicSectionOf: kimliğin bölüm kısmı; iki nokta yoksa kimliğin kendisi', () => {
+    expect(topicSectionOf('iss:k1')).toBe('iss')
+    expect(topicSectionOf('iss2:k1')).toBe('iss2')
+    expect(topicSectionOf('yalniz')).toBe('yalniz')
+    expect(topicSectionOf(null)).toBe('')
+  })
+
+  it('singleOpenPerGroup: grupta en SONDA duran kalır; öteki grup bağımsız; değişiklik yoksa / hepsi açıksa AYNI nesne', () => {
+    const s = { all: false, ids: ['a:k1', 'b:m1', 'a:k2', 'a:k3'] }
+    expect(singleOpenPerGroup(s, g)).toEqual({ all: false, ids: ['b:m1', 'a:k3'] })
+    const one = { all: false, ids: ['a:k1', 'b:m1'] }
+    expect(singleOpenPerGroup(one, g)).toBe(one)
+    const all = { all: true, ids: [] }
+    expect(singleOpenPerGroup(all, g)).toBe(all)
+    const empty = { all: false, ids: [] }
+    expect(singleOpenPerGroup(empty, g)).toBe(empty)
+  })
+
+  it('singleOpenPerGroup: `known` verilirse silinmiş konunun eski kimliği gerçek konuyu geçmez; grupta bilinen yoksa en sondaki', () => {
+    const s = { all: false, ids: ['a:k1', 'a:silinen1', 'a:silinen2', 'b:eski1', 'b:eski2'] }
+    expect(singleOpenPerGroup(s, g, new Set(['a:k1', 'a:k2']))).toEqual({ all: false, ids: ['a:k1', 'b:eski2'] })
+    // Bilinen iki konu: en sondaki (en son açılan)
+    expect(singleOpenPerGroup({ all: false, ids: ['a:k2', 'a:k1'] }, g, new Set(['a:k1', 'a:k2'])).ids).toEqual(['a:k1'])
+  })
+
+  it('withSingleOpen: açmak grubun ötekilerini kapatır, öteki gruba dokunmaz; kapatma eski kural; değişiklik yoksa AYNI nesne', () => {
+    const s = { all: false, ids: ['a:k1', 'b:m1'] }
+    expect(withSingleOpen(s, 'a:k2', true, [], g)).toEqual({ all: false, ids: ['b:m1', 'a:k2'] })
+    expect(withSingleOpen(s, 'a:k1', true, [], g)).toBe(s)
+    expect(withSingleOpen(s, 'a:k1', false, [], g)).toEqual({ all: false, ids: ['b:m1'] })
+    expect(withSingleOpen(s, 'a:k9', false, [], g)).toBe(s)
+  })
+
+  it('withSingleOpen: "hepsi açık"ken listede olanı açmak değişiklik değil; yeni kimlik açılınca o grupta yalnız o, öteki gruplar açık kalır', () => {
+    const all = { all: true, ids: [] }
+    const ids = ['a:k1', 'a:k2', 'b:m1']
+    expect(withSingleOpen(all, 'a:k1', true, ids, g)).toBe(all)
+    expect(withSingleOpen(all, 'a:yeni', true, ids, g)).toEqual({ all: false, ids: ['b:m1', 'a:yeni'] })
+  })
+
+  it('withSingleOpenMany: her gruptan listedeki İLKİ açılır (çağıran ekran sırası verir); boş liste AYNI nesne', () => {
+    const s = { all: false, ids: [] }
+    expect(withSingleOpenMany(s, ['a:k2', 'b:m3', 'a:k1', 'b:m1'], [], g)).toEqual({ all: false, ids: ['a:k2', 'b:m3'] })
+    expect(withSingleOpenMany(s, [], [], g)).toBe(s)
+    // Zaten açık olan ilk konu: grubun öteki açık konusu kapanmaz, çünkü zaten tek
+    const open = { all: false, ids: ['a:k2'] }
+    expect(withSingleOpenMany(open, ['a:k2', 'a:k3'], [], g)).toBe(open)
   })
 })

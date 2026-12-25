@@ -87,7 +87,7 @@ final class TechErrorIncidentWriter {
         }
         Map<String, List<Issue>> copy = new LinkedHashMap<>();
         for (var e : issues.entrySet()) if (!e.getValue().isEmpty()) copy.put(e.getKey(), List.copyOf(e.getValue()));
-        return new Values(v.fields(), copy, v.texts(), v.tables(), v.targets(), units);
+        return new Values(v.fields(), copy, v.texts(), v.tables(), v.targets(), units, v.scaleOk());
     }
 
     /** Değerlerin konu listelerinin değiştirilebilir kopyası. */

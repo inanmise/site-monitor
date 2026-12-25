@@ -443,6 +443,36 @@ const ANOMALY_REPORT = {
     title_auto: true, description: 'Servis yanıt süresi uzadı; **önbellek** yenilendi.', date: '2026-09-12', start: '14:00', end: '15:30',
     errors: 1700, outage: true, outage_id: 'INC-2026-0915-MOBIL-LIMIT-SORGU-ZAMAN-ASIMI', impact: true, customers: 320 }] }, texts: {} },
 }
+// Kesinti kaynaklı teknik hata adedi anomali konularından (2026-12-25, `issue_sum`): kesinti kaynaklı işaretli konuların
+// teknik hata adetleri toplanır; alan salt okunur, oranlar ondan hesaplanır
+const ISSUE_SUM_TEMPLATE = {
+  v: 1, lang: 'tr', title: '{kanal} Kanalı Teknik Hata Mesajları - {ay} {yil}',
+  sections: [
+    { id: 'summary', kind: 'metrics', title: '{kanal} Kanalı — {ay} {yil} Verileri', fields: [
+      { id: 'total-tx', label: 'Toplam işlem adedi', type: 'number' },
+      { id: 'error-count', label: 'Ay içindeki teknik hata adedi', type: 'number' },
+      { id: 'had-outage', label: 'Dönemde kesinti oldu mu?', type: 'yesno' },
+      { id: 'outage-errors', label: 'Kesinti kaynaklı teknik hata adedi', type: 'number', skip_if_no: 'had-outage', calc: { kind: 'issue_sum' } },
+    ] },
+    { id: 'rates', kind: 'metrics', title: '{kanal} Kanalı — {ay} {yil} Oranları (otomatik)', fields: [
+      { id: 'error-rate-excl', label: 'Kesinti günleri hariç teknik hata oranı', type: 'percent',
+        calc: { kind: 'ratio', num: 'error-count', minus: 'outage-errors', den: 'total-tx' } },
+      { id: 'outage-share', label: 'Kesinti kaynaklı hataların teknik hatalara oranı', type: 'percent',
+        calc: { kind: 'ratio', num: 'outage-errors', den: 'error-count' } },
+    ] },
+    ANOMALY_ISSUES,
+  ],
+}
+const ISSUE_SUM_REPORT = {
+  ...REPORT, template: ISSUE_SUM_TEMPLATE, trend: undefined,
+  values: { fields: { 'total-tx': 10000000, 'error-count': 50000, 'had-outage': true, 'outage-errors': 1700 },
+    issues: { issues: [
+      { id: 'k1', topic: LONG_TOPIC, title: '', title_auto: true, description: '', errors: 1700, outage: true,
+        outage_id: 'INC-2026-0915-MOBIL-LIMIT-SORGU-ZAMAN-ASIMI', impact: false },
+      { id: 'k2', topic: 'Para Transferi', title: '', title_auto: true, description: '', errors: 900, outage: false, impact: false },
+    ] }, texts: {} },
+  previous: { id: 90, year: 2026, month: 8, fields: {} },
+}
 let reportOverride = null
 // Ekrandan görsel alma (2026-10-18): yüklenen görseller raporun okumasına girer (sunucu gibi) — Görsel paneli ile düzenleyici
 // arasındaki eşitleme gerçek yeniden okumayla sınanır. Yalnız açan test açar.
@@ -1257,6 +1287,12 @@ for (const vp of VIEWPORTS) {
         .map((f) => { const s = getComputedStyle(f); return `${s.borderTopWidth}/${s.paddingTop}/${s.marginLeft}` })
         .filter((v) => v !== '0px/0px/0px'))
       expect(fieldsetFrames, 'fieldset kenarlığı / boşluğu (şablon)').toEqual([])
+      // Numaralı başlık bandı (2026-12-25): şablon bölümleri de 1..n numaralı ve tür bilgili
+      const tplNos = await page.locator('[data-slot="te-tpl-section"] [data-section-no]')
+        .evaluateAll((els) => els.map((e) => e.getAttribute('data-section-no')))
+      expect(tplNos.length, 'numaralı şablon bölümü').toBeGreaterThan(1)
+      expect(tplNos, 'şablon numaraları 1..n').toEqual(tplNos.map((_, i) => String(i + 1)))
+      await expect(page.locator('[data-slot="te-tpl-section"]:not([data-section-kind])')).toHaveCount(0)
       await page.screenshot({ path: `test-results/channel-reports-template-${vp.name}.png` })
       // Tam sayfa görüntüsü EN SONDA (dokunmatik öykünmeyi sıfırlar)
       await page.screenshot({ path: `test-results/te-sections-template-${vp.name}.png`, fullPage: true })
@@ -1669,6 +1705,67 @@ for (const vp of VIEWPORTS) {
       await page.screenshot({ path: `test-results/channel-reports-calc-${vp.name}.png` })
     })
 
+    test('kesinti kaynaklı adet anomali konularından (2026-12-25): kesinti kaynaklı konuların adetleri toplanır, salt okunur, oranlar ondan; konu adedi değişince anında; şablonda hesap seçimi; sığar, kesilmez, dokunma hedefleri', async ({ page }) => {
+      test.setTimeout(120_000)
+      await mock(page)
+      await page.addInitScript(() => { try { localStorage.setItem('site-monitor-lang', 'tr') } catch { /* yoksay */ } })
+      reportOverride = JSON.parse(JSON.stringify(ISSUE_SUM_REPORT))
+      templateOverride = ISSUE_SUM_TEMPLATE
+      await page.goto('/?tab=channelreports&te_view=report&te_ch=10&te_rep=100')
+      const editor = page.locator('[data-slot="te-report"]')
+      const sum = editor.getByLabel('Kesinti kaynaklı teknik hata adedi', { exact: true })
+      // Yalnız kesinti kaynaklı konu (k1, 1.700) toplanır; k2 (kesinti kaynaklı değil, 900) girmez; alan yazılamaz
+      await expect(sum).toHaveText('1.700', { timeout: 20_000 })
+      const sumField = editor.locator('[data-field="values.outage-errors"]')
+      await expect(sumField.locator('input')).toHaveCount(0)
+      await expect(sumField.locator('[data-slot="te-calc-note"]')).toContainText('kesinti kaynaklı konunun teknik hata adedi (1 konu)')
+      await expect(editor.getByLabel('Kesinti günleri hariç teknik hata oranı', { exact: true })).toHaveText('%0,48')
+      await expect(editor.getByLabel('Kesinti kaynaklı hataların teknik hatalara oranı', { exact: true })).toHaveText('%3,4')
+      const k1 = editor.locator('[data-slot="te-issue"][data-issue="k1"]')
+      const k2 = editor.locator('[data-slot="te-issue"][data-issue="k2"]')
+      await expect(k1.locator('[data-slot="te-issue-sum-note"]')).toContainText('“Kesinti kaynaklı teknik hata adedi” alanına otomatik eklenir.')
+      await expect(k2.locator('[data-slot="te-issue-sum-note"]')).toHaveCount(0)
+      await page.waitForTimeout(300)
+      expect(await page.evaluate(overflowX), 'yatay taşma (konu toplamı)').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="te-report"]'), 'kırpılan metin (konu toplamı)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-report"]'), 'küçük hedef (konu toplamı)').toEqual([])
+      // Hesap kutusu kartın içinde
+      const box = await sumField.locator('[data-slot="te-calc"]').boundingBox()
+      const card = await editor.locator('[data-slot="te-metrics"][data-section="summary"]').boundingBox()
+      expect(box.x + box.width, 'hesap kutusu kartın içinde').toBeLessThanOrEqual(card.x + card.width + 1)
+
+      // Konu adedi değişince toplam ve oranlar anında güncellenir
+      await k1.getByLabel('Bu konudan kaynaklı teknik hata adedi', { exact: true }).fill('2.500')
+      await expect(sum).toHaveText('2.500')
+      await expect(editor.getByLabel('Kesinti kaynaklı hataların teknik hatalara oranı', { exact: true })).toHaveText('%5')
+      await page.locator('[data-slot="te-save"]').click()
+      await expect.poll(() => savedReport?.values?.issues?.issues?.find((x) => x.id === 'k1')?.errors).toBe(2500)
+
+      // İkinci konu kesinti kaynaklı işaretlenince toplama girer; not onun da altında çıkar
+      await k2.locator('[data-slot="te-issue-outage"]').getByRole('radio', { name: 'Evet' }).click()
+      await expect(sum).toHaveText('3.400')
+      await expect(sumField.locator('[data-slot="te-calc-note"]')).toContainText('(2 konu)')
+      await expect(editor.getByLabel('Kesinti kaynaklı hataların teknik hatalara oranı', { exact: true })).toHaveText('%6,8')
+      await expect(k2.locator('[data-slot="te-issue-sum-note"]')).toBeVisible()
+      await page.waitForTimeout(300)
+      expect(await page.evaluate(overflowX), 'yatay taşma (iki konu)').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="te-report"]'), 'kırpılan metin (iki konu)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-report"]'), 'küçük hedef (iki konu)').toEqual([])
+      await page.screenshot({ path: `test-results/channel-reports-issue-sum-${vp.name}.png` })
+
+      // Şablon düzenleyici: sayı alanında "Anomali konularından toplam" seçili, açıklaması görünür; uyarı yok
+      await page.goto('/?tab=channelreports&te_view=channel&te_ch=10&te_tab=template')
+      const tplEditor = page.locator('[data-slot="te-template-editor"]')
+      const tplField = tplEditor.locator('[data-slot="te-tpl-field"][data-field="field:outage-errors"]')
+      await expect(tplField.locator('[data-slot="te-tpl-calc"] select').first()).toHaveValue('issue_sum', { timeout: 20_000 })
+      await expect(tplField).toContainText('kesinti kaynaklı işaretli anomali konularının teknik hata adetleri toplanır')
+      await expect(tplField.locator('[data-slot="te-tpl-calc-issue-sum-warn"]')).toHaveCount(0)
+      await page.waitForTimeout(200)
+      expect(await page.evaluate(overflowX), 'yatay taşma (şablon toplam)').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="te-template-editor"]'), 'kırpılan metin (şablon toplam)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-template-editor"]'), 'küçük hedef (şablon toplam)').toEqual([])
+    })
+
     test('kısaltılmış sayı ve sıfır işareti (2026-10-18): "4.4G" yazılır, kaydedilir, yeniden açılınca "4,4G" + tam sayı altında; 0 adet yanında yeşil tik; sığar, kesilmez, dokunma hedefleri', async ({ page }) => {
       test.setTimeout(120_000)
       await mock(page)
@@ -1970,7 +2067,7 @@ for (const vp of VIEWPORTS) {
       await page.screenshot({ path: `test-results/channel-reports-incident-${vp.name}.png` })
     })
 
-    test('konu akordiyonu (2026-10-18): var olan konular kapalı, çipler başlıkta; tıklama + klavye; yeni konu açık ve odakta; Kaydet geçersiz alanlı kapalı konuyu açar; tüm konuları aç / kapat; sığar, kesilmez, dokunma hedefleri', async ({ page }) => {
+    test('konu akordiyonu (2026-10-18, tek açık konu 2026-12-25): var olan konular kapalı, çipler başlıkta; biri açılınca öbürü kapanır; tıklama + klavye; yeni konu açık ve odakta; Kaydet yalnız ilk geçersiz konuyu açar; tüm konuları kapat; numaralı başlık bandı; sığar, kesilmez, dokunma hedefleri', async ({ page }) => {
       test.setTimeout(150_000)
       // Bölümler açık (kullanıcı daha önce açmış), konular KAPALI — akordeonun kendisi sınanıyor
       await mock(page, { openTopics: false })
@@ -1996,6 +2093,37 @@ for (const vp of VIEWPORTS) {
       await expect(second.locator('[data-slot="te-issue-chips"]')).toContainText('Kesinti değil')
       await expect(first.locator('[data-slot="te-issue-content"]')).toBeHidden()
       await expect(first.getByLabel('Konu', { exact: true })).toBeHidden()
+      // Hiç konu açık değilken "Tüm konuları kapat" çizilmez; "Tüm konuları aç" artık yok (tek açık konu)
+      const all = issues.locator('[data-slot="te-issues-all"]')
+      await expect(all).toHaveCount(0)
+      await expect(issues.getByRole('button', { name: /Tüm konuları aç/ })).toHaveCount(0)
+
+      // Numaralı başlık bandı (2026-12-25): bölüm kartları 1, 2, … numaralı ve tür simgeli; kartlar arası boşluk büyük;
+      // kanal notları kartı numarasız; renkli sol şerit yok
+      const sectionsBox = editor.locator('[data-slot="te-sections"]')
+      const nos = await sectionsBox.locator('[data-section-no]').evaluateAll((els) => els.map((e) => e.getAttribute('data-section-no')))
+      expect(nos.length, 'numaralı bölüm var').toBeGreaterThan(1)
+      expect(nos, 'numaralar ekran sırasıyla 1..n').toEqual(nos.map((_, i) => String(i + 1)))
+      // Rakam CSS ile çizilir (::before) — görünür ve kutuda; düğmenin metni yalnız başlık
+      const drawn = await sectionsBox.locator('[data-section-no]').evaluateAll((els) => els.map((e) => {
+        const r = e.getBoundingClientRect()
+        return `${getComputedStyle(e, '::before').content}|${r.width > 15 && r.height > 15}`
+      }))
+      expect(drawn, 'numara çizilir').toEqual(nos.map((n) => `"${n}"|true`))
+      await expect(issues).toHaveAttribute('data-section-kind', 'issues')
+      await expect(issues.locator('[data-slot="te-section-kind-icon"]').first()).toBeVisible()
+      await expect(editor.locator('[data-slot="te-notes-card"] [data-section-no]')).toHaveCount(0)
+      const band = await page.evaluate(() => {
+        const out = { stripes: [], gaps: [] }
+        for (const c of document.querySelectorAll('[data-slot="te-report"] [data-section][data-open]')) {
+          if (parseFloat(getComputedStyle(c).borderLeftWidth) > 1.5) out.stripes.push(c.dataset.section)
+        }
+        const kids = [...document.querySelectorAll('[data-slot="te-sections"] > *')].filter((k) => k.getBoundingClientRect().height > 0)
+        for (let i = 1; i < kids.length; i++) out.gaps.push(Math.round(kids[i].getBoundingClientRect().top - kids[i - 1].getBoundingClientRect().bottom))
+        return out
+      })
+      expect(band.stripes, 'renkli sol şerit yok').toEqual([])
+      for (const g of band.gaps) expect(g, 'bölüm kartları arası boşluk').toBeGreaterThanOrEqual(20)
       await page.waitForTimeout(300)
       expect(await page.evaluate(overflowX), 'yatay taşma (kapalı konular)').toBeLessThanOrEqual(1)
       expect(await page.evaluate(clipped, '[data-slot="te-issues"]'), 'kırpılan metin (kapalı konular)').toEqual([])
@@ -2015,27 +2143,37 @@ for (const vp of VIEWPORTS) {
       expect(removeBox.x + removeBox.width, 'sil düğmesi kartın içinde').toBeLessThanOrEqual(cardBox.x + cardBox.width + 1)
       if (vp.width >= 1280) expect(Math.abs(removeBox.y - tBox.y), 'geniş ekranda tek satır').toBeLessThanOrEqual(4)
 
-      // Tıklama açar; içerik görünür; açık konu bu rapor için hatırlanır
+      // Tıklama açar; içerik görünür; açık konu bu rapor için hatırlanır; "Tüm konuları kapat" görünür
       await toggle(first).click()
       await expect(first).toHaveAttribute('data-open', 'true')
       await expect(first.getByLabel('Konu', { exact: true })).toBeVisible()
-      // Klavye: odaktaki düğmede Enter açar, Boşluk kapatır
+      await expect(all).toHaveText(/Tüm konuları kapat/)
+      // Klavye: odaktaki düğmede Enter açar (öbür konu KAPANIR — tek açık konu), Boşluk kapatır
       await toggle(second).focus()
       await page.keyboard.press('Enter')
       await expect(second).toHaveAttribute('data-open', 'true')
+      await expect(first).toHaveAttribute('data-open', 'false')
+      await expect.poll(() => page.evaluate(() => localStorage.getItem('sm.te.open.ri.100'))).toBe(JSON.stringify({ ids: ['issues:k2'] }))
       await page.keyboard.press('Space')
       await expect(second).toHaveAttribute('data-open', 'false')
-      await expect.poll(() => page.evaluate(() => localStorage.getItem('sm.te.open.ri.100'))).toBe(JSON.stringify({ ids: ['issues:k1'] }))
+      await expect.poll(() => page.evaluate(() => localStorage.getItem('sm.te.open.ri.100'))).toBe(JSON.stringify({ ids: [] }))
+      await expect(all).toHaveCount(0)
 
-      // Yeni konu açık gelir, odak Konu alanında; öteki konuların durumu değişmez
+      // Yeni konu açık gelir, odak Konu alanında; öteki konular kapalı
+      await toggle(first).click()
+      await expect(first).toHaveAttribute('data-open', 'true')
       await editor.locator('[data-slot="te-add-issue"]').click()
       const fresh = editor.locator('[data-slot="te-issue"]').nth(2)
       await expect(fresh).toHaveAttribute('data-open', 'true')
       await expect(fresh.getByLabel('Konu', { exact: true })).toBeFocused()
+      await expect(first).toHaveAttribute('data-open', 'false')
       await expect(second).toHaveAttribute('data-open', 'false')
       await fresh.getByLabel('Konu', { exact: true }).fill('Mobil Giriş')
 
       // Geçersiz alanlı konu kapatılınca rozet; Kaydet konuyu açar, alanın altında ileti, kayıt GİTMEZ
+      await toggle(first).click()
+      await expect(first).toHaveAttribute('data-open', 'true')
+      await expect(fresh).toHaveAttribute('data-open', 'false')
       await first.getByLabel('Kesinti ID', { exact: true }).fill('')
       await toggle(first).click()
       await expect(first).toHaveAttribute('data-open', 'false')
@@ -2049,18 +2187,17 @@ for (const vp of VIEWPORTS) {
       expect(savedReport, 'geçersiz alanla kayıt gitmez').toBeNull()
       await first.getByLabel('Kesinti ID', { exact: true }).fill('INC-2026-0915')
 
-      // Tüm konuları aç / kapat: yalnız konular; bölüm açık kalır
-      const all = issues.locator('[data-slot="te-issues-all"]')
-      await expect(all).toHaveText(/Tüm konuları aç/)
-      await all.click()
-      for (const c of [first, second, fresh]) await expect(c).toHaveAttribute('data-open', 'true')
+      // Tüm konuları kapat: yalnız konular; bölüm açık kalır; düğme kalkar, odak açık olan konunun başlığına döner
+      for (const c of [second, fresh]) await expect(c).toHaveAttribute('data-open', 'false')
       await expect(all).toHaveText(/Tüm konuları kapat/)
       await page.waitForTimeout(300)
-      expect(await page.evaluate(overflowX), 'yatay taşma (açık konular)').toBeLessThanOrEqual(1)
-      expect(await page.evaluate(clipped, '[data-slot="te-issues"]'), 'kırpılan metin (açık konular)').toEqual([])
-      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-issues"]'), 'küçük hedef (açık konular)').toEqual([])
+      expect(await page.evaluate(overflowX), 'yatay taşma (açık konu)').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-slot="te-issues"]'), 'kırpılan metin (açık konu)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-slot="te-issues"]'), 'küçük hedef (açık konu)').toEqual([])
       await all.click()
       for (const c of [first, second, fresh]) await expect(c).toHaveAttribute('data-open', 'false')
+      await expect(all).toHaveCount(0)
+      await expect(toggle(first)).toBeFocused()
       await expect(issues).toHaveAttribute('data-open', 'true')
       await page.screenshot({ path: `test-results/channel-reports-topic-accordion-${vp.name}.png`, fullPage: true })
     })
@@ -2195,7 +2332,7 @@ for (const vp of VIEWPORTS) {
       await actionBar.evaluate((el) => el.scrollIntoView({ block: 'end' }))
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
       await page.waitForTimeout(300)
-      const lastSection = editor.locator(':scope > [data-slot^="te-"]:has([data-slot="te-section-toggle"])').last()
+      const lastSection = editor.locator('[data-slot="te-sections"]')
       const lastBox = await lastSection.boundingBox()
       const barBox = await actionBar.boundingBox()
       expect(lastBox, 'son bölüm kartı ölçülür').not.toBeNull()
@@ -4434,7 +4571,7 @@ for (const vp of VIEWPORTS) {
       await expect(chip).toHaveAttribute('data-tone', 'warn')
       await expect(editor.locator('[data-section="summary"] [data-slot="te-section-ready"]')).toHaveText('7 eksik')
       await expect(editor.locator('[data-section="charts"] [data-slot="te-section-ready"]')).toHaveText('3 eksik')
-      await expect(editor.locator('[data-section="exec"] [data-slot="te-section-ready"]')).toHaveText('2 eksik')
+      await expect(editor.locator('[data-section="exec"] [data-slot="te-section-ready"]')).toHaveText('2 kontrol edilecek')
       await page.waitForTimeout(300)
       expect(await page.evaluate(overflowX), 'yatay taşma (hazırlık çipi)').toBeLessThanOrEqual(1)
       expect(await page.evaluate(clipped, '[data-slot="te-report"]'), 'kırpılan metin (çip / rozetler)').toEqual([])
@@ -4467,6 +4604,24 @@ for (const vp of VIEWPORTS) {
       await expect(scale).toHaveText('Geçen ay 1.000.000 idi, bu ay 1.000 — birim doğru mu?')
       await expect(chip).toHaveText('Görsel 0/3 · 7 boş alan · 2 uyarı')
       expect(await page.evaluate(clipped, '[data-field="values.total-tx"]'), 'kırpılan metin (birim sorusu)').toEqual([])
+      // B2 onayı (2026-12-25): "Evet, doğru" soruyu onaylı satıra çevirir, çip onu saymaz; "Onayı geri al" geri getirir
+      const totalField = editor.locator('[data-field="values.total-tx"]')
+      const confirmBtn = totalField.getByRole('button', { name: 'Doğru, onaylıyorum: Toplam işlem adedi' })
+      await expect(confirmBtn).toHaveText('Evet, doğru')
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-field="values.total-tx"]'), 'küçük hedef (birim sorusu)').toEqual([])
+      await confirmBtn.click()
+      const confirmed = totalField.locator('[data-slot="te-scale-confirmed"]')
+      await expect(confirmed).toContainText('Onaylandı: geçen ay 1.000.000, bu ay 1.000')
+      await expect(scale).toHaveCount(0)
+      await expect(chip).toHaveText('Görsel 0/3 · 7 boş alan · 1 uyarı')
+      await page.waitForTimeout(200)
+      expect(await page.evaluate(overflowX), 'yatay taşma (birim onayı)').toBeLessThanOrEqual(1)
+      expect(await page.evaluate(clipped, '[data-field="values.total-tx"]'), 'kırpılan metin (birim onayı)').toEqual([])
+      if (vp.touch) expect(await page.evaluate(smallTargets, '[data-field="values.total-tx"]'), 'küçük hedef (birim onayı)').toEqual([])
+      await page.screenshot({ path: `test-results/te-scale-confirmed-${vp.name}.png` })
+      await totalField.getByRole('button', { name: 'Onayı geri al' }).click()
+      await expect(scale).toHaveText('Geçen ay 1.000.000 idi, bu ay 1.000 — birim doğru mu?')
+      await expect(chip).toHaveText('Görsel 0/3 · 7 boş alan · 2 uyarı')
       await total.fill('1250000')
       await expect(scale).toHaveCount(0)
 
