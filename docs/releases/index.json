@@ -1,9 +1,44 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-25T19:09:45Z",
+  "generatedAt": "2026-12-25T21:23:32Z",
   "repo": "inanmise/site-monitor",
-  "count": 950,
+  "count": 951,
   "releases": [
+    {
+      "version": "20.280.0",
+      "tag": "v20.280.0",
+      "releasedAt": "2026-12-25T21:23:25Z",
+      "commit": "04eb0d248e943712f96f56eabf68517408a75d6f",
+      "prevVersion": "20.279.0",
+      "bump": "minor",
+      "breaking": false,
+      "counts": {
+        "feat": 1,
+        "fix": 1,
+        "perf": 0,
+        "refactor": 0,
+        "docs": 0,
+        "other": 0
+      },
+      "changes": [
+        {
+          "type": "fix",
+          "scope": "kuantum",
+          "breaking": false,
+          "sha": "6aa7a3c1",
+          "subject": "derin ölçüm sahiplenmesi ayrı sütunda — eski veri ölçülürken taze görünmez"
+        },
+        {
+          "type": "feat",
+          "scope": "kuantum",
+          "breaking": false,
+          "sha": "87a441ac",
+          "subject": "geniş PQ ölçümü — grup matrisi, Kyber taslağı + HRR, düğümler, PQ imza (K-A)"
+        }
+      ],
+      "truncated": false,
+      "omitted": 0
+    },
     {
       "version": "20.279.0",
       "tag": "v20.279.0",
