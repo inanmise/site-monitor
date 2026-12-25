@@ -113,6 +113,7 @@ public class PqcBulkController {
             detail.put("hosts", r.parsed().entries().size());
             detail.put("invalid", r.parsed().errors().size());
             detail.put("duplicates", r.parsed().duplicates());
+            detail.put("kinds", kindCounts(r.parsed()));
             detail.put("use_proxy", useProxy);
             auditService.recordAction("PQC_BULK_SCAN_START", session, "PQC_BULK_SCAN",
                     r.scan() == null ? null : String.valueOf(r.scan().get("id")), toJson(detail), null);
@@ -273,6 +274,7 @@ public class PqcBulkController {
     static Map<String, Object> parsedDto(PqcHostList.Parsed p) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("hosts", p.entries().size());
+        m.put("kinds", kindCounts(p));
         m.put("duplicates", p.duplicates());
         m.put("lines_truncated", p.linesTruncated());
         List<Map<String, Object>> errs = new ArrayList<>();
@@ -289,12 +291,21 @@ public class PqcBulkController {
         return m;
     }
 
+    /** Paket K-B: türe göre girdi sayıları (tls / ssh / mail; sıfırlar dahil). */
+    static Map<String, Integer> kindCounts(PqcHostList.Parsed p) {
+        Map<String, Integer> m = new LinkedHashMap<>();
+        for (String k : PqcHostList.KINDS) m.put(k, 0);
+        for (PqcHostList.Entry e : p.entries()) m.merge(e.kind() == null ? PqcHostList.KIND_TLS : e.kind(), 1, Integer::sum);
+        return m;
+    }
+
     private void audit(String type, HttpSession session, Map<String, Object> host) {
         if (auditService == null || host == null) return;
         Map<String, Object> d = new LinkedHashMap<>();
         d.put("team_id", host.get("team_id"));
         d.put("host", host.get("host"));
         d.put("port", host.get("port"));
+        if (host.get("kind") != null) d.put("kind", host.get("kind"));
         auditService.recordAction(type, session, "PQC_WATCH_HOST", String.valueOf(host.get("id")), toJson(d), null);
     }
 

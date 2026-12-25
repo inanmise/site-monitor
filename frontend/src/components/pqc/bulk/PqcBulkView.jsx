@@ -27,9 +27,12 @@ import { PQC_LEVELS, PQC_TONE } from '../pqcModel.js'
 import { MAX_HOSTS, MAX_INPUT_CHARS, parseHostList } from './pqcHostListModel.js'
 import {
   GONE_AFTER, MAX_FILE_BYTES, POLL_MAX_MS, POLL_MS, RESULT_SORTS, canAddToInventory, countLevels, exportRows, filterSort,
-  chainKey, endKey, statusKey, isUnsupported, kexKey, levelOf, mergeResults, progressPct, toCsv, unmeasuredKey, whyKey,
+  chainKey, endKey, statusKey, isUnsupported, kexKey, levelOf, mergeResults, progressPct, splitResults, toCsv, unmeasuredKey,
+  whyKey,
 } from './pqcBulkModel.js'
+import { PROTO_KINDS, PROTO_VERDICTS, VERDICT_TONE } from './pqcProtocolModel.js'
 import PqcAddInventoryDialog from './PqcAddInventoryDialog.jsx'
+import PqcProtocolResults from './PqcProtocolResults.jsx'
 
 /** Sonuç tablosu ancak kapsayıcı bu genişlikteyse; altında kartlar (jsdom genişliği 0 → tablo). */
 export const PQB_TABLE_MIN_PX = 760
@@ -175,7 +178,7 @@ export default function PqcBulkView({ switcher = null, writeTeams = null, prefil
             <Label htmlFor="pqb-text">{t('pqb.textLabel')}</Label>
             <Textarea id="pqb-text" data-slot="pqb-text" rows={8} value={text} spellCheck={false}
               aria-invalid={tooLong || undefined} aria-describedby="pqb-preview"
-              placeholder={'example.com\nshop.example.com:8443\n10.20.30.40'}
+              placeholder={'example.com\nshop.example.com:8443\n10.20.30.40\nssh://git.example.com\nmx:example.com'}
               onChange={(e) => setText(e.target.value)} className="font-mono text-sm" />
             <Preview id="pqb-preview" parsed={parsed} tooLong={tooLong} t={t} />
             <div className="flex flex-wrap items-center gap-3">
@@ -225,8 +228,19 @@ export default function PqcBulkView({ switcher = null, writeTeams = null, prefil
   )
 }
 
+function kindCounts(entries) {
+  const c = { tls: 0, ssh: 0, mail: 0 }
+  for (const e of entries) {
+    const k = e.kind === 'ssh' || e.kind === 'mail' ? e.kind : 'tls'
+    c[k] += 1
+  }
+  return c
+}
+
 function Preview({ id, parsed, tooLong, t }) {
   const errs = parsed.errors
+  const kinds = kindCounts(parsed.entries)
+  const protocol = kinds.ssh > 0 || kinds.mail > 0
   return (
     <div id={id} data-slot="pqb-preview" aria-live="polite" className="flex flex-col gap-1 text-sm">
       <p className="m-0">
@@ -234,6 +248,21 @@ function Preview({ id, parsed, tooLong, t }) {
         {errs.length > 0 && <span className="text-destructive"> · {t('pqb.preview.errors', errs.length)}</span>}
         {parsed.duplicates > 0 && <span className="text-muted-foreground"> · {t('pqb.preview.dups', parsed.duplicates)}</span>}
       </p>
+      {protocol && (
+        <p className="m-0 text-muted-foreground" data-slot="pqb-kind-counts" data-tls={kinds.tls} data-ssh={kinds.ssh} data-mail={kinds.mail}>
+          {t('pqb.preview.kindCounts', kinds.tls, kinds.ssh, kinds.mail)}
+        </p>
+      )}
+      {kinds.ssh > 0 && (
+        <p className="m-0 rounded-md border border-primary/30 bg-primary/5 px-2 py-1.5 text-foreground [overflow-wrap:anywhere]" data-slot="pqb-ssh-note">
+          {t('pqb.sshNote')}
+        </p>
+      )}
+      {kinds.mail > 0 && (
+        <p className="m-0 rounded-md border border-primary/30 bg-primary/5 px-2 py-1.5 text-foreground [overflow-wrap:anywhere]" data-slot="pqb-mail-note">
+          {t('pqb.mailNote')}
+        </p>
+      )}
       {tooLong && <p role="alert" className="m-0 text-destructive" data-slot="pqb-too-long">{t('pqb.preview.tooLong', MAX_INPUT_CHARS)}</p>}
       {parsed.linesTruncated && <p className="m-0 text-warning" data-slot="pqb-lines-cut">{t('pqb.preview.linesCut')}</p>}
       {errs.length > 0 && (
@@ -289,6 +318,12 @@ function RecentScans({ scans, activeId, onOpen, t }) {
                       {t(`pqc.short.${l}`)} {s.levels[l]}
                     </Badge>
                   ))}
+                  {PROTO_KINDS.flatMap((k) => PROTO_VERDICTS.filter((v) => (s.protocols?.[k]?.[v] ?? 0) > 0).map((v) => (
+                    <Badge key={`${k}-${v}`} variant="outline" data-slot="pqb-recent-proto" data-kind={k} data-verdict={v}
+                      className={cn('rounded-md overflow-visible whitespace-normal text-[11px]', VERDICT_TONE[v])}>
+                      {t(`pqp.proto.kind.${k}`)} · {t(`pqp.proto.short.${v}`)} {s.protocols[k][v]}
+                    </Badge>
+                  )))}
                 </span>
               </Button>
             </li>
@@ -417,9 +452,22 @@ function ActiveScan({ id, t, lang, writeTeams, onFinished, canStart }) {
             {t('pqb.endedNote', t(endKey(scan.end_reason)))}
           </p>
         )}
-        <Results results={results} t={t} lang={lang} writeTeams={writeTeams} canAdd={canStart} complete={complete} />
+        <ScanResults results={results} t={t} lang={lang} writeTeams={writeTeams} canAdd={canStart} complete={complete} />
       </CardContent>
     </Card>
+  )
+}
+
+/** Paket K-B: TLS sonuçları ile SSH / e-posta sonuçları ayrı bölümlerde (farklı kararlar, ayrı dışa aktarım). */
+function ScanResults({ results, t, lang, writeTeams, canAdd, complete }) {
+  const { tls, proto } = useMemo(() => splitResults(results), [results])
+  return (
+    <>
+      {(tls.length > 0 || proto.length === 0) && (
+        <Results results={tls} t={t} lang={lang} writeTeams={writeTeams} canAdd={canAdd} complete={complete} />
+      )}
+      {proto.length > 0 && <PqcProtocolResults results={proto} t={t} />}
+    </>
   )
 }
 

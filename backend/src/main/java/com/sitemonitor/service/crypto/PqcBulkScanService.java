@@ -44,6 +44,13 @@ import java.util.function.LongSupplier;
  * trafik), pod başına {@value #MAX_PER_POD} eşzamanlı tarama, tarama başına {@value #CONCURRENCY} paralel ölçüm, ana
  * bilgisayar başına {@value #HOST_CAP_MS} ms, bütün tarama {@value #DEADLINE_MS} ms. {@code ContextClosedEvent} sonrası
  * yeni tarama başlamaz, koşanlar ilk dilimde durur ve {@code INTERRUPTED / SHUTDOWN} yazar.
+ *
+ * <p><b>SSH ve e-posta (paket K-B, 2026-12-24).</b> Satır {@code ssh://host[:port]} (ya da çıplak {@code host:22}) ise
+ * {@link SshPqService} anahtar değişimini, {@code mx:alanadi} ise {@link PqcMailProbe} alan adının MX sunucularının
+ * STARTTLS SMTP anahtar değişimini ölçer. Sonuç satırı {@link PqcProtocols} sözlüğüyle yazılır; seviye sütunu bir
+ * önek ({@code S:} / {@code M:}) taşır, böylece TLS seviye sayımları bu satırları saymaz. Bir alan adının ilk MX
+ * sunucusundan sonraki her MX, taramanın ana bilgisayar sınırından ({@value PqcHostList#MAX_HOSTS}) bir yer tüketir;
+ * kalmayınca o MX {@code HOST_LIMIT} ile ölçülmeden listelenir. Hiçbiri sertifikanın PQC seviyesini değiştirmez.
  */
 @Slf4j
 @Service
@@ -84,6 +91,9 @@ public class PqcBulkScanService {
 
     private final JdbcTemplate jdbc;
     private final PqcHostProbe probe;
+    /** Paket K-B: SSH ve e-posta (MX) sondaları; yoksa (elle kurulan testler) o türler "ölçülemedi" yazılır. */
+    private SshPqService ssh;
+    private PqcMailProbe mail;
     private com.sitemonitor.service.lockout.RateLimitCounterService limiter;
     private final Semaphore podSlots = new Semaphore(MAX_PER_POD);
     private final ExecutorService coordinators = Executors.newCachedThreadPool(r -> {
@@ -117,6 +127,16 @@ public class PqcBulkScanService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setDbClock(com.sitemonitor.service.checks.DbClock dbClock) {
         if (dbClock != null) this.clock = dbClock::nowMs;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSsh(SshPqService ssh) {
+        this.ssh = ssh;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMail(PqcMailProbe mail) {
+        this.mail = mail;
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -180,7 +200,7 @@ public class PqcBulkScanService {
         List<PqcScanRunner.Target> targets = new ArrayList<>();
         for (int i = 0; i < parsed.entries().size(); i++) {
             PqcHostList.Entry e = parsed.entries().get(i);
-            targets.add(new PqcScanRunner.Target(i, e.host(), e.port(), useProxy));
+            targets.add(new PqcScanRunner.Target(i, e.host(), e.port(), useProxy, e.kind()));
         }
         try {
             id = insert(ownerId, ownerName, useProxy, targets, parsed.errors().size(), now);
@@ -212,6 +232,7 @@ public class PqcBulkScanService {
             m.put("i", t.index());
             m.put("h", t.host());
             m.put("p", t.port());
+            if (PqcProtocols.isProtocol(t.kind())) m.put("k", t.kind());
             tj.add(m);
         }
         String targetsJson = JSON.writeValueAsString(tj);
@@ -252,17 +273,20 @@ public class PqcBulkScanService {
         PqcScanRunner.End end = PqcScanRunner.End.STOPPED;
         String status = INTERRUPTED;
         String reason = "ERROR";
+        // MX genişlemesi ana bilgisayar sınırından düşer (paket K-B): ek MX sunucuları için ortak havuz
+        AtomicInteger mxPool = new AtomicInteger(Math.max(0, PqcHostList.MAX_HOSTS - targets.size()));
         try {
             long deadline = clock.getAsLong() + DEADLINE_MS;
+            java.util.function.BooleanSupplier halted = () -> closing || Boolean.TRUE.equals(localCancel.get(id));
             end = PqcScanRunner.run(targets, CONCURRENCY, deadline, HOST_CAP_MS, () -> {
-                if (closing || Boolean.TRUE.equals(localCancel.get(id))) return true;
+                if (halted.getAsBoolean()) return true;
                 long now = clock.getAsLong();
                 if (now - lastBeat[0] >= HEARTBEAT_MS) {
                     lastBeat[0] = now;
                     if (jdbc.update(SQL_HEARTBEAT, now, done.get(), id) == 0) { lost[0] = true; return true; }
                 }
                 return false;
-            }, t -> probe.probe(t.host(), t.port(), t.useProxy()), (t, res) -> {
+            }, t -> probeTarget(t, deadline, mxPool, halted), (t, res) -> {
                 saveResult(id, t, res);
                 done.incrementAndGet();
             }, clock);
@@ -287,6 +311,30 @@ public class PqcBulkScanService {
         log.info("Kuantum toplu taraması #{} bitti: {} ({}), {}/{} ana bilgisayar", id, status, reason, done.get(), targets.size());
     }
 
+    /**
+     * Türüne göre ölçüm (paket K-B). E-posta girdisi ana bilgisayar tavanından 5 sn önce ve tarama bitişinden önce
+     * kendini bitirir; ek MX sunucuları {@code mxPool}'dan yuva alır.
+     */
+    Map<String, Object> probeTarget(PqcScanRunner.Target t, long scanDeadline, AtomicInteger mxPool,
+                                    java.util.function.BooleanSupplier halted) {
+        String k = t.kind();
+        if (PqcHostList.KIND_SSH.equals(k)) {
+            return ssh == null ? PqcProtocols.unmeasured(k, t.host(), t.port(), "error", "probe_failed")
+                    : ssh.probe(t.host(), t.port(), t.useProxy());
+        }
+        if (PqcHostList.KIND_MAIL.equals(k)) {
+            if (mail == null) return PqcProtocols.unmeasured(k, t.host(), t.port(), "error", "probe_failed");
+            long budget = Math.min(HOST_CAP_MS - 5_000L, scanDeadline - clock.getAsLong());
+            return mail.probe(t.host(), t.useProxy(), budget, () -> takeSlot(mxPool), halted);
+        }
+        return probe.probe(t.host(), t.port(), t.useProxy());
+    }
+
+    /** SAF: havuzdan bir yuva (0'ın altına inmez). */
+    static boolean takeSlot(AtomicInteger pool) {
+        return pool.getAndUpdate(v -> v > 0 ? v - 1 : 0) > 0;
+    }
+
     private boolean cancelRequested(long id) {
         try {
             Boolean b = jdbc.queryForObject("SELECT cancel_requested FROM pqc_bulk_scans WHERE id = ?", Boolean.class, id);
@@ -298,7 +346,9 @@ public class PqcBulkScanService {
 
     void saveResult(long scanId, PqcScanRunner.Target t, Map<String, Object> res) {
         String json = JSON.writeValueAsString(res);
-        String level = res.get("level") instanceof String s ? s : PqcReadiness.UNKNOWN;
+        String level = PqcProtocols.isProtocol(t.kind())
+                ? PqcProtocols.levelColumn(t.kind(), PqcProtocols.verdictOf(res))
+                : res.get("level") instanceof String s ? s : PqcReadiness.UNKNOWN;
         String status = res.get("status") instanceof String s ? s : "error";
         jdbc.update(SQL_RESULT, scanId, t.index(), t.host(), t.port(), level, status, json, clock.getAsLong());
     }
@@ -326,8 +376,30 @@ public class PqcBulkScanService {
             Map<String, Integer> levels = new LinkedHashMap<>();
             for (String l : PqcReadiness.LEVELS) levels.put(l, c.getOrDefault(l, 0));
             r.put("levels", levels);
+            r.put("protocols", protocolCounts(c));
         }
         return rows;
+    }
+
+    /**
+     * SAF (paket K-B): {@code level} sütunu sayılarından SSH / e-posta karar sayıları. Yalnız satırı olan türler yazılır
+     * (TLS-only taramada boş harita); her türde bütün kararlar sıfır dahil.
+     */
+    static Map<String, Map<String, Integer>> protocolCounts(Map<String, Integer> byLevel) {
+        Map<String, Map<String, Integer>> out = new LinkedHashMap<>();
+        for (var e : byLevel.entrySet()) {
+            String kind = PqcProtocols.kindOfColumn(e.getKey());
+            if (kind == null) continue;
+            Map<String, Integer> m = out.computeIfAbsent(kind, k -> {
+                Map<String, Integer> z = new LinkedHashMap<>();
+                for (String v : PqcProtocols.VERDICTS) z.put(v, 0);
+                return z;
+            });
+            m.merge(PqcProtocols.verdictOfColumn(e.getKey()), e.getValue(), Integer::sum);
+        }
+        Map<String, Map<String, Integer>> ordered = new LinkedHashMap<>();
+        for (String k : List.of(PqcHostList.KIND_SSH, PqcHostList.KIND_MAIL)) if (out.containsKey(k)) ordered.put(k, out.get(k));
+        return ordered;
     }
 
     /** Tek tarama (yalnız sahibi; yoksa null) + {@code after}'dan sonraki sonuç satırları. */
@@ -370,7 +442,9 @@ public class PqcBulkScanService {
                 if (i < 0 || doneIdx.contains(i)) continue;
                 String h = String.valueOf(t.get("h"));
                 int p = t.get("p") instanceof Number n ? n.intValue() : PqcHostList.DEFAULT_PORT;
-                Map<String, Object> m = PqcHostProbe.unmeasured(h, p, "not_scanned", why);
+                String k = t.get("k") instanceof String ks && PqcProtocols.isProtocol(ks) ? ks : PqcHostList.KIND_TLS;
+                Map<String, Object> m = PqcProtocols.isProtocol(k) ? PqcProtocols.unmeasured(k, h, p, "not_scanned", why)
+                        : PqcHostProbe.unmeasured(h, p, "not_scanned", why);
                 m.put("i", i);
                 missing.add(m);
             }

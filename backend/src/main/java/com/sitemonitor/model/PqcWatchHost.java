@@ -38,6 +38,13 @@ public class PqcWatchHost {
     @Column(name = "port", nullable = false)
     private Integer port;
 
+    /**
+     * Ölçüm türü (2026-12-24, paket K-B): {@code ssh} / {@code mail} (MX) açıkça; {@code tls} yalnız port 22'deki açık
+     * TLS girdisi için; NULL = port 22 ise SSH, değilse TLS (paket B satırları). Yalnız ekleme yazar.
+     */
+    @Column(name = "scan_kind", length = 8)
+    private String scanKind;
+
     @Column(name = "use_proxy", nullable = false)
     private Boolean useProxy;
 

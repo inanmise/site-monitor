@@ -31,7 +31,7 @@ import SearchableSelect from './ui/SearchableSelect.jsx'
 import NotifyChannels from './ui/NotifyChannels.jsx'
 import IntervalSlider from './ui/IntervalSlider.jsx'
 import TagInput from './ui/TagInput.jsx'
-import { Plug, Trash2, FlaskConical, AlertTriangle, Network, Check, X, Pause, ChevronDown, BellDot, Copy, Stethoscope } from 'lucide-react'
+import { Plug, Trash2, FlaskConical, AlertTriangle, Network, Check, X, Pause, ChevronDown, BellDot, Copy, Stethoscope, Atom } from 'lucide-react'
 import { duplicateName } from '../utils/duplicateName.js'
 import { usePagination } from '../hooks/usePagination.js'
 import { useUrlQuerySync, readUrlParam, readUrlInt, readSearchParam } from '../hooks/useUrlQuerySync.js'
@@ -72,11 +72,14 @@ import {
 import { cn } from '@/lib/utils'
 import { MON_ACT, MON_ACT_TONE } from './ui/CheckRunning.jsx'
 import { useCardHandlers } from '../hooks/useCardHandlers.js'
+import { sshPqEligible } from './pqc/bulk/pqcProtocolModel.js'
 const ResponseTimeChart = lazy(() => import('./ResponseTimeChart.jsx'))
 const MonitorNotes = lazy(() => import('./MonitorNotes.jsx'))
 const ChangeHistoryTab = lazy(() => import('./history/ChangeHistoryTab.jsx'))
 // Uçtan uca tanılama penceresi (2026-10-05) — tembel: giriş paketi büyümez
 const NetDiagnoseDialog = lazy(() => import('./diagnose/NetDiagnoseDialog.jsx'))
+// Kuantum paket K-B (2026-12-24): port 22'de istenince SSH PQ anahtar değişimi denetimi — tembel pencere
+const PortSshPqDialog = lazy(() => import('./port/PortSshPqDialog.jsx'))
 
 const INTERVALS = [
   { value: 30,    labelKey: 'port.iv30s' },
@@ -167,6 +170,8 @@ export default function PortMonitorPage({ systemRole, teamId, teamName, myTeams 
     const runId = readUrlInt('ptdx', null), monitorId = readUrlInt('monitor', null)
     return runId && monitorId ? { monitorId, runId, initialRunId: runId } : null
   })
+  // Kuantum paket K-B (2026-12-24): açık SSH PQ denetimi penceresinin izleme kimliği | null (asla kendiliğinden açılmaz)
+  const [sshPqFor, setSshPqFor] = useState(null)
   const [summary, setSummary] = useState({ total: 0, down: 0 })   // CheckHistoryTab onCounts besler
   const [modal, setModal] = useState(null)
   const fe = useFormErrors(modal)   // doğrulama hataları alanın altında + ilk hatalıya kaydırma (2026-09-30)
@@ -288,7 +293,7 @@ export default function PortMonitorPage({ systemRole, teamId, teamName, myTeams 
     setPortDx((cur) => (cur && cur.monitorId === m?.id ? cur : null))   // derin bağlantının kayıtlı çalıştırması yalnız KENDİ izlemesinde
   }
 
-  function closeModal() { setSelected(null); setPortDx(null) }
+  function closeModal() { setSelected(null); setPortDx(null); setSshPqFor(null) }
   /** Tanılama penceresini aç — başlangıç ekranıyla (koşu kullanıcı "Tanılamayı başlat"a basınca). */
   function openDiagnose(m) { if (m) setPortDx({ monitorId: m.id, runId: null, initialRunId: null }) }
 
@@ -908,6 +913,15 @@ export default function PortMonitorPage({ systemRole, teamId, teamName, myTeams 
                   <Stethoscope size={13} aria-hidden="true" />
                 </Button>
               )}
+              {/* Kuantum paket K-B: port 22 (TCP / BANNER) izlemesinde İSTENİNCE SSH PQ anahtar değişimi denetimi — tetik
+                  ucunun kapısıyla aynı (`can_check`); hiçbir şey saklanmaz, alarm üretmez */}
+              {sshPqEligible(selected) && canCheckRow(selected) && (
+                <Button type="button" variant="outline" size="icon-sm" data-slot="sshpq-open"
+                  className={cn(MON_ACT, 'pointer-coarse:size-10', MON_ACT_TONE.edit)}
+                  onClick={() => setSshPqFor(selected.id)} title={t('sshpq.open')} aria-label={t('sshpq.open')}>
+                  <Atom size={13} aria-hidden="true" />
+                </Button>
+              )}
               <BaselineControl type="port" monitor={selected} name={selected.name || (selected.host + ':' + selected.port)} canManage={canManageRow(selected)} />
               <CopyLinkButton iconOnly variant="outline" />
             </MonitorModalActions>
@@ -993,6 +1007,12 @@ export default function PortMonitorPage({ systemRole, teamId, teamName, myTeams 
               <NetDiagnoseDialog type="port" monitor={selected} initialRunId={portDx.initialRunId}
                 onRunChange={(runId) => setPortDx((cur) => (cur ? { ...cur, runId } : cur))}
                 onClose={() => setPortDx(null)} />
+            </Suspense>
+          )}
+
+          {sshPqFor === selected.id && sshPqEligible(selected) && canCheckRow(selected) && (
+            <Suspense fallback={null}>
+              <PortSshPqDialog monitor={selected} onClose={() => setSshPqFor(null)} />
             </Suspense>
           )}
 

@@ -141,6 +141,8 @@ class MonitoringControllerTest {
     @MockitoBean com.sitemonitor.service.dbquery.HolidayCalendarService holidayCalendar;
     /** "Sorguyu dene" / "Maliyeti denetle" saatlik küme sayacı (inceleme 2026-10-31, K3) — sahte: varsayılan "sınır yok". */
     @MockitoBean com.sitemonitor.service.dbquery.DbQueryTestQuota dbQueryTestQuota;
+    /** SSH kuantum denetimi (kuantum geçişi paket K-B, 2026-12-24) — isteğe bağlı alan; dilimde sahte. */
+    @MockitoBean com.sitemonitor.service.crypto.SshPqService sshPqService;
 
     @BeforeEach
     void stubTeamMap() {
@@ -11604,5 +11606,140 @@ class MonitoringControllerTest {
         assertThat(MonitoringController.changedKeyValues("{\"name\":{\"from\":\"a\"}}", "host")).isEmpty();
         assertThat(MonitoringController.changedKeyValues("{bozuk", "host")).isEmpty();
         assertThat(MonitoringController.changedKeyValues(null, "host")).isEmpty();
+    }
+
+    @org.junit.jupiter.api.Nested
+    @DisplayName("SSH kuantum denetimi (paket K-B): yalnız istenince, port 22 TCP / BANNER, hiçbir şey saklanmaz")
+    class SshPqEndpoint {
+
+        private com.sitemonitor.model.PortMonitor port(int portNo, String protocol, Long teamId) {
+            com.sitemonitor.model.PortMonitor m = new com.sitemonitor.model.PortMonitor();
+            m.setId(31L); m.setName("bastion"); m.setHost("bastion.example.test"); m.setPort(portNo);
+            m.setProtocol(protocol); m.setTeamId(teamId); m.setStandalone(true);
+            when(portMonitorRepo.findById(31L)).thenReturn(Optional.of(m));
+            return m;
+        }
+
+        @Test
+        @DisplayName("başarı: kapı geçer, denetim dış bağlantıdan önce yazılır; yuvayı ölçüm bırakır (denetleyici değil); kontrol satırı yazılmaz")
+        void success() throws Exception {
+            com.sitemonitor.model.PortMonitor m = port(22, "TCP", 1L);
+            m.setIpVersion("v4");
+            when(sshPqService.acquire("u")).thenReturn(com.sitemonitor.service.crypto.SshPqService.Gate.OK);
+            java.util.Map<String, Object> r = new java.util.LinkedHashMap<>();
+            r.put("kind", "ssh"); r.put("ssh_verdict", "PQ_HYBRID"); r.put("status", "ok");
+            when(sshPqService.probeManual("bastion.example.test", 22, false, "v4")).thenReturn(r);
+            mvc.perform(post("/api/monitoring/port/31/ssh-pq").session(session("ADMIN")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.ssh_verdict").value("PQ_HYBRID"))
+                    .andExpect(jsonPath("$.data.monitor_id").value(31))
+                    .andExpect(jsonPath("$.data.checked_at").exists());
+            org.mockito.InOrder order = org.mockito.Mockito.inOrder(auditService, sshPqService);
+            order.verify(auditService).recordAction(eq("PQC_SSH_CHECK"), any(jakarta.servlet.http.HttpSession.class),
+                    eq("PORT_MONITOR"), eq("31"), anyString(), isNull());
+            order.verify(sshPqService).probeManual("bastion.example.test", 22, false, "v4");
+            verify(sshPqService, never()).release();
+            verify(portCheckRepo, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("izlemenin kendi vekil kararı (port denetiminin kuralı) geçirilir: vekil → viaProxy true; IP sürümü de")
+        void monitorProxyDecisionAndIpVersionPassed() throws Exception {
+            com.sitemonitor.model.PortMonitor m = port(22, "TCP", 1L);
+            m.setUseProxy("ON");
+            m.setIpVersion("v6");
+            when(portChecker.proxyDecision("bastion.example.test", "TCP", "ON"))
+                    .thenReturn(new com.sitemonitor.service.ProxyPolicyService.Decision(true, "monitor", true, false));
+            when(sshPqService.acquire("u")).thenReturn(com.sitemonitor.service.crypto.SshPqService.Gate.OK);
+            java.util.Map<String, Object> r = new java.util.LinkedHashMap<>();
+            r.put("kind", "ssh"); r.put("ssh_verdict", "UNKNOWN"); r.put("ssh_failure", "PROXY");
+            when(sshPqService.probeManual("bastion.example.test", 22, true, "v6")).thenReturn(r);
+            mvc.perform(post("/api/monitoring/port/31/ssh-pq").session(session("ADMIN")))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.ssh_failure").value("PROXY"));
+            verify(sshPqService).probeManual("bastion.example.test", 22, true, "v6");
+            // NO_PROXY / OFF: karar doğrudan → viaProxy false
+            when(portChecker.proxyDecision("bastion.example.test", "TCP", "ON"))
+                    .thenReturn(new com.sitemonitor.service.ProxyPolicyService.Decision(false, "no_proxy", true, true));
+            when(sshPqService.probeManual("bastion.example.test", 22, false, "v6")).thenReturn(r);
+            mvc.perform(post("/api/monitoring/port/31/ssh-pq").session(session("ADMIN"))).andExpect(status().isOk());
+            verify(sshPqService).probeManual("bastion.example.test", 22, false, "v6");
+        }
+
+        @Test
+        @DisplayName("ölçüm havuzu reddederse (BusyException) → 429 PQC_SSH_BUSY + Retry-After; denetleyici yuvayı ikinci kez bırakmaz")
+        void poolRejectedIsBusy() throws Exception {
+            port(22, "TCP", 1L);
+            when(sshPqService.acquire("u")).thenReturn(com.sitemonitor.service.crypto.SshPqService.Gate.OK);
+            when(sshPqService.probeManual(anyString(), anyInt(), anyBoolean(), any()))
+                    .thenThrow(new com.sitemonitor.service.crypto.SshPqService.BusyException());
+            mvc.perform(post("/api/monitoring/port/31/ssh-pq").session(session("ADMIN")))
+                    .andExpect(status().isTooManyRequests()).andExpect(header().string("Retry-After", "5"))
+                    .andExpect(jsonPath("$.code").value("PQC_SSH_BUSY"));
+            verify(sshPqService, never()).release();
+        }
+
+        @Test
+        @DisplayName("BANNER protokolü de açılır; denetim kaydı yazılamazsa yuva bırakılır, ölçüm başlamaz")
+        void bannerAndReleaseWhenAuditFails() throws Exception {
+            port(22, "BANNER", 1L);
+            when(sshPqService.acquire("u")).thenReturn(com.sitemonitor.service.crypto.SshPqService.Gate.OK);
+            org.mockito.Mockito.doThrow(new IllegalStateException("x")).when(auditService).recordAction(eq("PQC_SSH_CHECK"),
+                    any(jakarta.servlet.http.HttpSession.class), anyString(), any(), any(), any());
+            try {
+                mvc.perform(post("/api/monitoring/port/31/ssh-pq").session(session("ADMIN")));
+            } catch (Exception ignored) {
+                // hata işleyicisine düşmese de önemli olan yuvanın bırakılması
+            }
+            verify(sshPqService).release();
+            verify(sshPqService, never()).probeManual(anyString(), anyInt(), anyBoolean(), any());
+        }
+
+        @Test
+        @DisplayName("port 22 dışı ya da HTTP protokolü → 400 PQC_SSH_NOT_SSH_PORT; yuva alınmaz")
+        void notSshPort() throws Exception {
+            port(443, "TCP", 1L);
+            mvc.perform(post("/api/monitoring/port/31/ssh-pq").session(session("ADMIN")))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PQC_SSH_NOT_SSH_PORT"));
+            port(22, "HTTP", 1L);
+            mvc.perform(post("/api/monitoring/port/31/ssh-pq").session(session("ADMIN")))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PQC_SSH_NOT_SSH_PORT"));
+            verify(sshPqService, never()).acquire(anyString());
+            assertThat(MonitoringController.sshPqEligible(null)).isFalse();
+        }
+
+        @Test
+        @DisplayName("görünmeyen izleme 404, görünen ama çalıştırılamayan 403; yok 404; denetim yazılmaz")
+        void scope() throws Exception {
+            port(22, "TCP", 2L);
+            MockHttpSession u = sessionWithTeam("USER", 1L);
+            u.setAttribute("viewTeamIds", List.of(1L));
+            mvc.perform(post("/api/monitoring/port/31/ssh-pq").session(u)).andExpect(status().isNotFound());
+            u.setAttribute(SessionScope.ATTR_GRANT_VIEW, new java.util.ArrayList<>(List.of(2L)));
+            mvc.perform(post("/api/monitoring/port/31/ssh-pq").session(u)).andExpect(status().isForbidden());
+            when(portMonitorRepo.findById(99L)).thenReturn(Optional.empty());
+            mvc.perform(post("/api/monitoring/port/99/ssh-pq").session(session("ADMIN"))).andExpect(status().isNotFound());
+            verify(sshPqService, never()).probeManual(anyString(), anyInt(), anyBoolean(), any());
+            verify(auditService, never()).recordAction(eq("PQC_SSH_CHECK"), any(jakarta.servlet.http.HttpSession.class),
+                    anyString(), any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("dakika sınırı 429 RATE_LIMITED + Retry-After, pod yuvası dolu 429 PQC_SSH_BUSY, kapanış 503")
+        void limits() throws Exception {
+            port(22, "TCP", 1L);
+            when(sshPqService.acquire("u")).thenReturn(com.sitemonitor.service.crypto.SshPqService.Gate.RATE_LIMITED);
+            when(sshPqService.retryAfterSeconds("u")).thenReturn(41L);
+            mvc.perform(post("/api/monitoring/port/31/ssh-pq").session(session("ADMIN")))
+                    .andExpect(status().isTooManyRequests()).andExpect(header().string("Retry-After", "41"))
+                    .andExpect(jsonPath("$.code").value("RATE_LIMITED")).andExpect(jsonPath("$.retry_after_seconds").value(41));
+            when(sshPqService.acquire("u")).thenReturn(com.sitemonitor.service.crypto.SshPqService.Gate.BUSY);
+            mvc.perform(post("/api/monitoring/port/31/ssh-pq").session(session("ADMIN")))
+                    .andExpect(status().isTooManyRequests()).andExpect(jsonPath("$.code").value("PQC_SSH_BUSY"));
+            when(sshPqService.acquire("u")).thenReturn(com.sitemonitor.service.crypto.SshPqService.Gate.CLOSING);
+            mvc.perform(post("/api/monitoring/port/31/ssh-pq").session(session("ADMIN")))
+                    .andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("PQC_SSH_UNAVAILABLE"));
+            verify(sshPqService, never()).probeManual(anyString(), anyInt(), anyBoolean(), any());
+            verify(sshPqService, never()).release();
+        }
     }
 }

@@ -25,6 +25,12 @@ import java.util.Set;
  *   <li>aynı {@code host:port} bir kez sayılır (tekrarlar sayılır, hata değildir);</li>
  *   <li>en çok {@value #MAX_HOSTS} geçerli girdi; fazlası {@value #E_LIMIT}.</li>
  * </ul>
+ *
+ * <p><b>Tür (2026-12-24, paket K-B).</b> Her girdinin bir türü vardır ({@link #KINDS}): {@code tls} (varsayılan),
+ * {@code ssh} ({@code ssh://ad[:port]} ya da düz {@code ad:22}; varsayılan port 22 — kimlik doğrulama YOK, yalnız anahtar
+ * değişimi listesi okunur) ve {@code mail} ({@code mx:alan.adı} — MX kayıtları aranır, her MX sunucusunda port 25 STARTTLS;
+ * port yazılamaz, IP adresi geçersizdir). {@code https://ad:22} açıkça TLS'tir. Tekrar anahtarı türe göredir
+ * ({@link Entry#key()}).
  */
 public final class PqcHostList {
 
@@ -36,6 +42,14 @@ public final class PqcHostList {
     public static final int MAX_LINES = 2_000;
     public static final int MAX_LINE_CHARS = 300;
     public static final int DEFAULT_PORT = 443;
+    public static final int SSH_PORT = 22;
+    public static final int SMTP_PORT = 25;
+
+    public static final String KIND_TLS = "tls";
+    public static final String KIND_SSH = "ssh";
+    public static final String KIND_MAIL = "mail";
+    /** Girdi türleri (kalıcı; arayüz {@code pqb.kind.<tür>}). */
+    public static final List<String> KINDS = List.of(KIND_TLS, KIND_SSH, KIND_MAIL);
 
     public static final String E_INVALID_HOST = "INVALID_HOST";
     public static final String E_INVALID_PORT = "INVALID_PORT";
@@ -48,8 +62,10 @@ public final class PqcHostList {
     public static final List<String> ERROR_CODES = List.of(E_INVALID_HOST, E_INVALID_PORT, E_IPV6, E_WILDCARD,
             E_LINE_TOO_LONG, E_LIMIT);
 
-    public record Entry(int line, String host, int port) {
-        public String key() { return host + ":" + port; }
+    public record Entry(int line, String host, int port, String kind) {
+        /** TLS girdisi (paket B biçimi). */
+        public Entry(int line, String host, int port) { this(line, host, port, KIND_TLS); }
+        public String key() { return keyOf(kind, host, port); }
     }
 
     public record LineError(int line, String text, String code) {}
@@ -58,10 +74,19 @@ public final class PqcHostList {
     public record Parsed(List<Entry> entries, List<LineError> errors, int duplicates, boolean linesTruncated) {}
 
     /** Tek bir satırın sonucu: girdi ya da hata kodu (null + null = atlanan satır). */
-    public record One(String host, int port, String error) {
-        static One skip() { return new One(null, 0, null); }
-        static One err(String code) { return new One(null, 0, code); }
+    public record One(String host, int port, String error, String kind) {
+        /** TLS sonucu (paket B biçimi). */
+        public One(String host, int port, String error) { this(host, port, error, host == null ? null : KIND_TLS); }
+        static One skip() { return new One(null, 0, null, null); }
+        static One err(String code) { return new One(null, 0, code, null); }
         public boolean skipped() { return host == null && error == null; }
+    }
+
+    /** SAF: tekrar anahtarı — TLS {@code ad:port} (paket B ile aynı), SSH {@code ssh:ad:port}, e-posta {@code mx:ad}. */
+    public static String keyOf(String kind, String host, int port) {
+        if (KIND_SSH.equals(kind)) return "ssh:" + host + ":" + port;
+        if (KIND_MAIL.equals(kind)) return "mx:" + host;
+        return host + ":" + port;
     }
 
     private PqcHostList() {}
@@ -92,13 +117,13 @@ public final class PqcHostList {
             if (one.error() != null) {
                 errors.add(new LineError(lineNo, shown, one.error()));
             } else {
-                String key = one.host() + ":" + one.port();
+                String key = keyOf(one.kind(), one.host(), one.port());
                 if (!seen.add(key)) {
                     duplicates++;
                 } else if (entries.size() >= MAX_HOSTS) {
                     errors.add(new LineError(lineNo, shown, E_LIMIT));
                 } else {
-                    entries.add(new Entry(lineNo, one.host(), one.port()));
+                    entries.add(new Entry(lineNo, one.host(), one.port(), one.kind()));
                 }
             }
             if (nl < 0) break;
@@ -134,8 +159,11 @@ public final class PqcHostList {
             if (s.isEmpty()) return One.skip();
         }
         String lower = s.toLowerCase(Locale.ROOT);
-        if (lower.startsWith("https://")) s = s.substring(8);
-        else if (lower.startsWith("http://")) s = s.substring(7);
+        String kind = null;                              // null = porta göre (22 → ssh, başka → tls)
+        if (lower.startsWith("https://")) { s = s.substring(8); kind = KIND_TLS; }
+        else if (lower.startsWith("http://")) { s = s.substring(7); kind = KIND_TLS; }
+        else if (lower.startsWith("ssh://")) { s = s.substring(6); kind = KIND_SSH; }
+        else if (lower.startsWith("mx:")) { s = strip(s.substring(3)); kind = KIND_MAIL; }
         else if (s.contains("://")) return One.err(E_INVALID_HOST);
         int cut = s.length();
         for (char c : new char[] {'/', '?', '#'}) {
@@ -149,7 +177,8 @@ public final class PqcHostList {
         int colons = 0;
         for (int i = 0; i < s.length(); i++) if (s.charAt(i) == ':') colons++;
         if (colons > 1) return One.err(E_IPV6);
-        int port = DEFAULT_PORT;
+        if (KIND_MAIL.equals(kind) && colons > 0) return One.err(E_INVALID_PORT);   // MX denetimi hep port 25
+        int port = KIND_SSH.equals(kind) ? SSH_PORT : KIND_MAIL.equals(kind) ? SMTP_PORT : DEFAULT_PORT;
         String host = s;
         if (colons == 1) {
             int c = s.indexOf(':');
@@ -175,7 +204,17 @@ public final class PqcHostList {
             return One.err(E_INVALID_HOST);
         }
         if (!validHostname(ascii)) return One.err(E_INVALID_HOST);
-        return new One(ascii, port, null);
+        if (KIND_MAIL.equals(kind) && isIpv4Literal(ascii)) return One.err(E_INVALID_HOST);   // MX araması ada yapılır
+        if (kind == null) kind = port == SSH_PORT ? KIND_SSH : KIND_TLS;
+        return new One(ascii, port, null, kind);
+    }
+
+    private static boolean isIpv4Literal(String h) {
+        for (int i = 0; i < h.length(); i++) {
+            char c = h.charAt(i);
+            if (c != '.' && (c < '0' || c > '9')) return false;
+        }
+        return true;
     }
 
     /**

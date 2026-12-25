@@ -76,6 +76,57 @@ class PqcHostListTest {
         }
     }
 
+    /**
+     * Paket K-B (2026-12-24): girdi TÜRÜ. Sütunlar: girdi, ad, port, tür, hata kodu. Ön yüz ikizi aynı tabloyu okur
+     * ({@code pqcBulkModels.test.js}).
+     */
+    static final String[][] KIND_TABLE = {
+            {"example.com", "example.com", "443", "tls", null},
+            {"example.com:22", "example.com", "22", "ssh", null},
+            {"ssh://Git.Example.com", "git.example.com", "22", "ssh", null},
+            {"SSH://git.example.com:2222", "git.example.com", "2222", "ssh", null},
+            {"ssh://git.example.com:22/path", "git.example.com", "22", "ssh", null},
+            {"ssh://user@git.example.com", null, null, null, "INVALID_HOST"},
+            {"ssh://git.example.com:0", null, null, null, "INVALID_PORT"},
+            {"https://example.com:22", "example.com", "22", "tls", null},
+            {"http://example.com:22/", "example.com", "22", "tls", null},
+            {"mx:Example.COM", "example.com", "25", "mail", null},
+            {"MX: posta.example.com.", "posta.example.com", "25", "mail", null},
+            {"mx:example.com/x", "example.com", "25", "mail", null},
+            {"mx:example.com:25", null, null, null, "INVALID_PORT"},
+            {"mx:10.0.0.1", null, null, null, "INVALID_HOST"},
+            {"mx:*.example.com", null, null, null, "WILDCARD"},
+            {"mx:", null, null, null, "INVALID_HOST"},
+            {"mx:münchen.de", "xn--mnchen-3ya.de", "25", "mail", null},
+            {"mx:example.com,Takım A", "example.com", "25", "mail", null},
+            {"example.com:25", "example.com", "25", "tls", null},
+            {"10.0.0.1:22", "10.0.0.1", "22", "ssh", null},
+            {"smtp://example.com", null, null, null, "INVALID_HOST"},
+    };
+
+    @Test
+    void kindTable() {
+        for (String[] row : KIND_TABLE) {
+            PqcHostList.One one = PqcHostList.parseLine(row[0]);
+            assertThat(one.host()).as(row[0]).isEqualTo(row[1]);
+            assertThat(one.host() == null ? null : String.valueOf(one.port())).as(row[0]).isEqualTo(row[2]);
+            assertThat(one.kind()).as(row[0]).isEqualTo(row[3]);
+            assertThat(one.error()).as(row[0]).isEqualTo(row[4]);
+        }
+    }
+
+    @Test
+    void kindKeysDoNotCollide() {
+        PqcHostList.Parsed p = PqcHostList.parse("example.com:22\nssh://example.com\nhttps://example.com:22\n"
+                + "mx:example.com\nexample.com:25\nMX:EXAMPLE.com\n");
+        assertThat(p.entries()).extracting(PqcHostList.Entry::key)
+                .containsExactly("ssh:example.com:22", "example.com:22", "mx:example.com", "example.com:25");
+        assertThat(p.entries()).extracting(PqcHostList.Entry::kind).containsExactly("ssh", "tls", "mail", "tls");
+        assertThat(p.duplicates()).isEqualTo(2);
+        assertThat(new PqcHostList.Entry(1, "a.example.com", 443).kind()).isEqualTo("tls");
+        assertThat(PqcHostList.KINDS).containsExactly("tls", "ssh", "mail");
+    }
+
     @Test
     void longLineIsAnErrorNotAScan() {
         String raw = "a".repeat(PqcHostList.MAX_LINE_CHARS + 1) + ".com";

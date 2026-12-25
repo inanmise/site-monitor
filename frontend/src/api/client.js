@@ -3497,6 +3497,18 @@ export const api = {
         dl.done()
       }
     },
+    // Kuantum paket K-B (2026-12-24): port 22 izlemesinde istenince SSH PQ anahtar değişimi denetimi. Kimlik doğrulama YOK,
+    // hiçbir şey saklanmaz, alarm üretmez. Sunucu en çok 2 × zaman aşımı + 10 sn (≤ 130 sn) bekler; istemci 150 sn.
+    portSshPq: async (id, { signal } = {}) => {
+      const dl = deadlineSignal(signal, 150000)
+      try {
+        return await request(`/monitoring/port/${id}/ssh-pq`, {
+          method: 'POST', withStatus: true, timeoutMs: 150000, ...(dl.signal ? { signal: dl.signal } : {}),
+        })
+      } finally {
+        dl.done()
+      }
+    },
     portDiagnoseHistory: (id) => request(`/monitoring/port/${id}/diagnose/history`, { withStatus: true }),
     portDiagnoseRun: (id, runId) => request(`/monitoring/port/${id}/diagnose/history/${encodeURIComponent(runId)}`, { withStatus: true }),
 

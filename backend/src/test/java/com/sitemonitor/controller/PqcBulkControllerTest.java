@@ -202,4 +202,23 @@ class PqcBulkControllerTest {
         mvc.perform(post("/api/pqc/watch").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"team_id\":4,\"host\":\"b.example.com\"}").session(s)).andExpect(status().isForbidden());
     }
+
+    @Test
+    @DisplayName("paket K-B: ayrıştırma özeti ve başlatma denetimi türe göre sayıları taşır (sıfırlar dahil)")
+    void startCarriesKinds() throws Exception {
+        List<PqcHostList.Entry> e = List.of(new PqcHostList.Entry(1, "a.example.com", 443, PqcHostList.KIND_TLS),
+                new PqcHostList.Entry(2, "b.example.com", 22, PqcHostList.KIND_SSH),
+                new PqcHostList.Entry(3, "c.example.com", 22, PqcHostList.KIND_SSH));
+        PqcHostList.Parsed p = new PqcHostList.Parsed(e, List.of(), 0, false);
+        when(bulk.start(eq(7L), any(), anyString(), anyBoolean())).thenReturn(new PqcBulkScanService.StartResult(
+                PqcBulkScanService.Outcome.STARTED, new LinkedHashMap<>(Map.of("id", 9L)), p, 0, 9L));
+        mvc.perform(post("/api/pqc/bulk-scans").contentType(MediaType.APPLICATION_JSON).content("{\"text\":\"x\"}")
+                        .session(session("USER", List.of(4L), "edit")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.parsed.kinds.tls").value(1))
+                .andExpect(jsonPath("$.data.parsed.kinds.ssh").value(2))
+                .andExpect(jsonPath("$.data.parsed.kinds.mail").value(0));
+        verify(auditService).recordAction(eq("PQC_BULK_SCAN_START"), any(HttpSession.class), eq("PQC_BULK_SCAN"), eq("9"),
+                argThat((String d) -> d.contains("\"ssh\":2") && d.contains("\"mail\":0")), isNull());
+    }
 }

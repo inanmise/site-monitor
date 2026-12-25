@@ -531,6 +531,26 @@ Helm değeri yoktur, varsayılan değerleri şunlardır:
   (kapalıysa `/api/public/pqc-summary` 404).
 - Kontrol: `curl -s -o /dev/null -w "%{http_code}\n" https://<host>/check` → açıksa 200, kapalıysa 404.
 
+## Kuantum geçişi — SSH ve e-posta denetimi
+
+Kuantum Geçişi → Toplu tarama ve Tedarikçi sunucuları SSH sunucularının ve e-posta (MX) sunucularının kuantum sonrası
+anahtar değişimini de ölçer; port 22 izlemesinin ayrıntı penceresinde istenince çalışan bir SSH denetimi vardır. Hiçbiri
+zamanlanmış otomatik tarama değildir, alarm açmaz, sertifikanın kuantum seviyesini değiştirmez.
+
+- **Mevcut kayıtlar için davranış değişikliği:** port 22'deki tedarikçi satırları (boş `scan_kind`) ve toplu tarama
+  listesindeki çıplak `host:22` girdisi artık **SSH** olarak ölçülür. Port 22'de gerçekten TLS konuşan bir servis için
+  `https://host:22` yazın; e-posta için `mx:alanadi`, başka porttaki SSH için `ssh://host:2222`.
+- SSH sondası kimlik doğrulaması yapmaz: kimlik satırını ve ilk KEXINIT paketini okuyup bağlantıyı kapatır. Hedef sunucu
+  günlüğünde "kimlik doğrulamadan önce kapatılan bağlantı" satırı görünür — güvenlik ekibine haber verin.
+- HTTP vekili üzerinden geçmesi gereken kayıt SSH / SMTP ile **ölçülmez** (sonuç "Ölçülmedi: bu bağlantı vekil
+  sunucudan geçerdi", bilinmiyor). Port penceresi izlemenin kendi vekil kararını (Otomatik / Açık / Kapalı, NO_PROXY dahil) ve IP sürümünü
+  kullanır; doğrulanmış adresler sırayla denenir.
+- MX kayıtları uygulama podunun sistem DNS sunucularından okunur (`site.monitor.dns.query-timeout-ms` süresiyle);
+  yayılım karşılaştırması listesi (`site.monitor.dns.resolvers`) kullanılmaz. En çok 10 MX ölçülür; fazlası ölçülmemiş
+  sayılır ve sonuç en iyi ihtimalle "Kısmen hazır" olur.
+- Sınırlar: port penceresi kişi başına dakikada 6, pod başına aynı anda 4 denetim (429 `RATE_LIMITED` /
+  `PQC_SSH_BUSY`); toplu taramada ek MX sunucuları taramanın 200 ana bilgisayar sınırından düşer.
+
 ## Sayfa kaynak analizi
 
 Sayfa Bütünlüğü izlemesinin detayındaki **Kaynak analizi** sekmesi yalnız kullanıcı isteyince çalışır: izlemenin sayfası

@@ -3,6 +3,8 @@
 
 import { PQC_LEVELS, reasonTexts } from '../pqcModel.js'
 import { csvCell, csvNumber } from '../../../utils/csv.js'
+import { isProtocolRow, normalizeVerdict, scanLine } from './pqcProtocolModel.js'
+import { foldSearchText } from '../../../utils/monitorFilters.js'
 
 /** Seviye sırası (küçük = kötü). Bilinmeyen / uygulanmaz en sonda — "sorun yok" sayılmaz, ayrı süzülür. */
 export const LEVEL_RANK = { CRITICAL: 0, RISK: 1, PARTIAL: 2, UNKNOWN: 3, READY: 4, NOT_APPLICABLE: 5 }
@@ -35,15 +37,27 @@ export function levelOf(r) {
   return l && PQC_LEVELS.includes(l) ? l : 'UNKNOWN'
 }
 
-/** Seviye sayıları — her seviye anahtarı (sıfırlar dâhil). */
+/**
+ * Seviye sayıları — her seviye anahtarı (sıfırlar dâhil). Paket K-B: SSH / e-posta satırlarının PQC sertifika seviyesi
+ * YOK (kendi kararları var) — seviye sayımına karışmaz.
+ */
 export function countLevels(results) {
   const out = Object.fromEntries(PQC_LEVELS.map((l) => [l, 0]))
-  for (const r of results || []) out[levelOf(r)] += 1
+  for (const r of results || []) if (!isProtocolRow(r)) out[levelOf(r)] += 1
   return out
 }
 
+/** Paket K-B: sonuçları TLS (sertifika) ve protokol (SSH / e-posta) satırlarına ayır — sıra korunur. */
+export function splitResults(results) {
+  const tls = []
+  const proto = []
+  for (const r of results || []) (isProtocolRow(r) ? proto : tls).push(r)
+  return { tls, proto }
+}
+
+// Türkçe büyük / küçük harf ve aksanlar eşit (İ I ı i) — düz tr-TR küçültme "MAIL"i "maıl" yapar (paket K-B düzeltmesi).
 function fold(s) {
-  return String(s || '').toLocaleLowerCase('tr-TR')
+  return foldSearchText(s || '')
 }
 
 /**
@@ -108,7 +122,7 @@ export function exportRows(results, t) {
     t('pqb.x.pqKex'), t('pqb.x.group'), t('pqb.x.chain'), t('pqb.x.issuer'), t('pqb.x.notAfter'), t('pqb.x.days'),
     t('pqb.x.key'), t('pqb.x.status'), t('pqb.x.problem')]
   const yn = (v) => (v === true ? t('pqb.yes') : v === false ? t('pqb.no') : '')
-  const rows = filterSort(results, { sort: 'level' }).map((r) => [
+  const rows = filterSort((results || []).filter((r) => !isProtocolRow(r)), { sort: 'level' }).map((r) => [
     r.host, r.port, t(`pqc.level.${levelOf(r)}`),
     reasonTexts(t, r.reasons).join('; '),
     yn(r.tls13), r.pq_kex ? t(kexKey(r.pq_kex)) : '', r.pq_group || '',
@@ -134,7 +148,7 @@ export function toCsv(rows) {
  * uğrayan / taranmayan sunucu önerilmez). Alan adı envanter anahtarına uymayan (IP) satır da eklenebilir.
  */
 export function canAddToInventory(r) {
-  return !!r && r.status === 'ok' && typeof r.host === 'string' && r.host.length > 0 && r.host.length <= 253
+  return !!r && !isProtocolRow(r) && r.status === 'ok' && typeof r.host === 'string' && r.host.length > 0 && r.host.length <= 253
 }
 
 /**
@@ -145,7 +159,8 @@ export function watchScanRequest(hosts, max) {
   const list = (Array.isArray(hosts) ? hosts : []).slice(0, max)
   const proxied = list.filter((h) => h?.use_proxy === true).length
   return {
-    text: list.map((h) => (Number(h.port) === 443 ? h.host : `${h.host}:${h.port}`)).join('\n'),
+    // paket K-B: satırın türü korunur (ssh://, mx:, port 22'de TLS https://) — sunucunun ayrıştırıcısıyla aynı sözdizimi
+    text: list.map(scanLine).join('\n'),
     useProxy: list.length > 0 && proxied === list.length,
     mixed: proxied > 0 && proxied < list.length,
     proxied,
@@ -188,7 +203,15 @@ export function historyStrip(history, today, days = 30) {
     const dt = new Date(Date.UTC(y, m - 1, d - i))
     const key = dt.toISOString().slice(0, 10)
     const row = byDay.get(key)
-    out.push({ day: key, status: row?.status ?? null, level: row?.status === 'OK' ? levelOf(row) : null })
+    // paket K-B: protokol günü (SSH / e-posta) seviye değil karar taşır — ayrı alan, asla seviye sayılmaz
+    const proto = row?.kind === 'ssh' || row?.kind === 'mail'
+    out.push({
+      day: key,
+      status: row?.status ?? null,
+      level: row?.status === 'OK' && !proto ? levelOf(row) : null,
+      verdict: row?.status === 'OK' && proto ? normalizeVerdict(row.verdict) : null,
+      kind: proto ? row.kind : null,
+    })
   }
   return out
 }
@@ -200,21 +223,33 @@ export function historyStrip(history, today, days = 30) {
 export function stripCellKind(c) {
   if (c?.status === 'SCANNING') return 'running'
   if (c?.level) return 'level'
+  if (c?.verdict) return 'verdict'
   if (c?.status) return 'failed'
   return 'none'
 }
 
-/** Tedarikçi listesi özet kutucukları: seviye sayıları (son ölçüme göre), ölçülmemiş ve kötüleşen sayısı. */
+/**
+ * Tedarikçi listesi özet kutucukları: seviye sayıları (son ölçüme göre), ölçülmemiş ve kötüleşen sayısı. Paket K-B:
+ * SSH / e-posta satırları seviye sayımına girmez; kararları `verdicts`'te (sıfırlar dâhil), `protocol` = satır sayısı.
+ * Kararı bilinmeyen protokol satırı ölçülmemiş sayılır (asla "hibrit").
+ */
 export function watchSummary(hosts) {
   const levels = Object.fromEntries(PQC_LEVELS.map((l) => [l, 0]))
+  const verdicts = { PQ_HYBRID: 0, PARTIAL: 0, CLASSIC_ONLY: 0, UNKNOWN: 0 }
   let unmeasured = 0
   let worse = 0
+  let protocol = 0
   for (const h of hosts || []) {
-    if (h.last_status === 'OK' && h.last_level) levels[levelOf({ level: h.last_level })] += 1
+    if (isProtocolRow(h)) {
+      protocol += 1
+      const v = h.last_status === 'OK' && h.last_verdict ? normalizeVerdict(h.last_verdict) : null
+      if (v && v !== 'UNKNOWN') verdicts[v] += 1
+      else unmeasured += 1
+    } else if (h.last_status === 'OK' && h.last_level) levels[levelOf({ level: h.last_level })] += 1
     else unmeasured += 1
     if (h.change?.direction === 'worse') worse += 1
   }
-  return { total: (hosts || []).length, levels, unmeasured, worse }
+  return { total: (hosts || []).length, levels, unmeasured, worse, protocol, verdicts }
 }
 
 /** PQ anahtar değişimi değerleri = Java `PqKeyExchangeProbe.Result`; zincir = `ChromeP256CaRule` sonuçları. */

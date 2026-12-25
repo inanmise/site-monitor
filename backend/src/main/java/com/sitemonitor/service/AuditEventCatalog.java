@@ -288,6 +288,7 @@ public final class AuditEventCatalog {
             "PQC_CBOM_EXPORT",     // kuantum geçişi CBOM'u (CycloneDX) dışa aktarıldı (yalnız sayılar; 2026-12-12)
             "PQC_WEEKLY_SETTINGS_SAVE", // kuantum haftalık takım özeti ayarı değişti (paket G1, 2026-12-12)
             "PQC_VENDOR_UPDATE",   // tedarikçi takibi talebi kaydedildi (alan adı, durum, değişen alan adları; 2026-12-12)
+            "PQC_SSH_CHECK",       // port 22 izlemesinde SSH kuantum denetimi istendi (ana bilgisayar + port; paket K-B, 2026-12-24)
             "REMINDER_CREATE",   // hatırlatmalar (2026-12-11)
             "REMINDER_UPDATE",   // hatırlatmalar (2026-12-11)
             "REMINDER_DELETE",   // hatırlatmalar (2026-12-11)

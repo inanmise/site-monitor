@@ -40,6 +40,11 @@ import java.util.function.LongSupplier;
  * (kendi talep anı). 30 dk'dan eski {@code SCANNING} (pod öldü) {@code INTERRUPTED} kapanır ve sonraki saatlik turda
  * koşullu UPDATE ile yeniden talep edilir (günde en çok saat sayısı kadar). Tur başına ≤ {@value #MAX_PER_RUN} ana
  * bilgisayar, ≤ {@value #RUN_DEADLINE_MS} ms, {@value #CONCURRENCY} paralel ölçüm.
+ *
+ * <p><b>Türler (paket K-B, 2026-12-24).</b> Girdi TLS (sertifika + anahtar değişimi), SSH ({@code ssh://} ya da port 22 —
+ * yalnız tanıtım satırı + KEXINIT, kimlik doğrulama YOK) ya da e-posta ({@code mx:alanadı} — MX sunucularında port 25
+ * STARTTLS) olabilir. Protokol kararları {@code level} sütunlarına {@code S:} / {@code M:} önekiyle yazılır (TLS
+ * seviye sayımlarına karışmaz); API'de {@code last_verdict} / günlük {@code verdict} olarak çözülür.
  */
 @Slf4j
 @Service
@@ -72,6 +77,8 @@ public class PqcWatchService {
 
     private final JdbcTemplate jdbc;
     private final PqcHostProbe probe;
+    private SshPqService ssh;
+    private PqcMailProbe mail;
     volatile boolean closing;
     LongSupplier clock = System::currentTimeMillis;
 
@@ -86,6 +93,42 @@ public class PqcWatchService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setDbClock(com.sitemonitor.service.checks.DbClock dbClock) {
         if (dbClock != null) this.clock = dbClock::nowMs;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSsh(SshPqService ssh) {
+        this.ssh = ssh;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setMail(PqcMailProbe mail) {
+        this.mail = mail;
+    }
+
+    /** SAF (paket K-B): saklanan tür + port → ölçüm türü (NULL = port 22 ise SSH, değilse TLS). */
+    static String effectiveKind(String stored, int port) {
+        if (stored != null && PqcHostList.KINDS.contains(stored)) return stored;
+        return port == PqcHostList.SSH_PORT ? PqcHostList.KIND_SSH : PqcHostList.KIND_TLS;
+    }
+
+    /** SAF: eklemede saklanacak tür — SSH / e-posta açıkça, TLS yalnız port 22'de (port kuralını ezmek için), yoksa NULL. */
+    static String storedKind(String kind, int port) {
+        if (PqcHostList.KIND_SSH.equals(kind) || PqcHostList.KIND_MAIL.equals(kind)) return kind;
+        return port == PqcHostList.SSH_PORT ? PqcHostList.KIND_TLS : null;
+    }
+
+    /** Satıra tür + seviye / karar alanlarını yazar ({@code level} sütunu protokol kararıysa {@code last_level} null). */
+    private static void putKindFields(Map<String, Object> m, String storedKind, int port, String levelCol) {
+        String kind = effectiveKind(storedKind, port);
+        m.put("kind", kind);
+        String verdict = PqcProtocols.verdictOfColumn(levelCol);
+        if (verdict != null || PqcProtocols.isProtocol(kind)) {
+            m.put("last_level", null);
+            m.put("last_verdict", verdict);
+        } else {
+            m.put("last_level", levelCol);
+            m.put("last_verdict", null);
+        }
     }
 
     /** Ekleme: takım satırı kilidi + sayım + ekleme tek işlemde (yoksa — elle kurulan testler — işlemsiz). */
@@ -137,7 +180,7 @@ public class PqcWatchService {
             where.append(" AND h.team_id = ?");
             args.add(teamFilter);
         }
-        List<Map<String, Object>> hosts = jdbc.query("SELECT h.id, h.team_id, h.host, h.port, h.use_proxy, h.note, "
+        List<Map<String, Object>> hosts = jdbc.query("SELECT h.id, h.team_id, h.host, h.port, h.scan_kind, h.use_proxy, h.note, "
                 + "h.created_ms, h.created_by_name, h.updated_ms, h.last_scan_ms, h.last_status, h.last_level, "
                 + "h.last_result_json, t.name AS team_name FROM pqc_watch_hosts h LEFT JOIN teams t ON t.id = h.team_id"
                 + where + " ORDER BY t.name, h.host, h.port, h.id LIMIT " + (LIST_MAX + 1), (rs, i) -> {
@@ -155,7 +198,7 @@ public class PqcWatchService {
                     boolean hasLast = !rs.wasNull();
                     m.put("last_scan_at", hasLast ? iso(last, false) : null);
                     m.put("last_status", rs.getString("last_status"));
-                    m.put("last_level", rs.getString("last_level"));
+                    putKindFields(m, rs.getString("scan_kind"), rs.getInt("port"), rs.getString("last_level"));
                     m.put("last", hasLast ? PqcBulkScanService.readMap(rs.getString("last_result_json")) : null);
                     return m;
                 }, args.toArray());
@@ -194,7 +237,13 @@ public class PqcWatchService {
                         Map<String, Object> d = new LinkedHashMap<>();
                         d.put("day", rs.getString("scan_day"));
                         d.put("status", rs.getString("status"));
-                        d.put("level", rs.getString("level"));
+                        String col = rs.getString("level");
+                        String verdict = PqcProtocols.verdictOfColumn(col);
+                        d.put("level", verdict == null ? col : null);
+                        if (verdict != null) {
+                            d.put("verdict", verdict);
+                            d.put("kind", PqcProtocols.kindOfColumn(col));
+                        }
                         out.computeIfAbsent(rs.getLong("host_id"), k -> new ArrayList<>()).add(d);
                     }, args.toArray());
         }
@@ -209,19 +258,33 @@ public class PqcWatchService {
         Map<String, Object> newer = null;
         for (int i = days.size() - 1; i >= 0; i--) {
             Map<String, Object> d = days.get(i);
-            if (!OK.equals(d.get("status")) || d.get("level") == null) continue;
+            if (!OK.equals(d.get("status")) || valueOf(d) == null) continue;
             if (newer == null) { newer = d; continue; }
-            if (!d.get("level").equals(newer.get("level"))) {
+            // paket K-B: tür değişmişse (eski TLS günü ↔ yeni SSH günü) karşılaştırılmaz
+            if (!java.util.Objects.equals(d.get("kind"), newer.get("kind"))) return null;
+            String from = valueOf(d);
+            String to = valueOf(newer);
+            if (!from.equals(to)) {
+                boolean proto = newer.get("kind") != null;
+                if (proto && (PqcProtocols.rank(from) == 9 || PqcProtocols.rank(to) == 9)) return null;
                 Map<String, Object> c = new LinkedHashMap<>();
                 c.put("day", newer.get("day"));
-                c.put("from", d.get("level"));
-                c.put("to", newer.get("level"));
-                c.put("direction", rank((String) newer.get("level")) < rank((String) d.get("level")) ? "worse" : "better");
+                c.put("from", from);
+                c.put("to", to);
+                if (proto) c.put("kind", newer.get("kind"));
+                boolean worse = proto ? PqcProtocols.rank(to) < PqcProtocols.rank(from) : rank(to) < rank(from);
+                c.put("direction", worse ? "worse" : "better");
                 return c;
             }
             return null;
         }
         return null;
+    }
+
+    /** Günün karşılaştırılan değeri: protokol günü kararı, TLS günü seviyesi. */
+    private static String valueOf(Map<String, Object> d) {
+        Object v = d.get("kind") != null ? d.get("verdict") : d.get("level");
+        return v instanceof String s ? s : null;
     }
 
     /** Seviye sırası (küçük = kötü); bilinmeyen en sonda. */
@@ -273,7 +336,7 @@ public class PqcWatchService {
         try {
             jdbc.update(con -> {
                 PreparedStatement ps = con.prepareStatement("INSERT INTO pqc_watch_hosts(team_id, host, port, use_proxy, note, "
-                        + "created_ms, created_by_name, updated_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", new String[] {"id"});
+                        + "created_ms, created_by_name, updated_ms, scan_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", new String[] {"id"});
                 ps.setLong(1, teamId);
                 ps.setString(2, one.host());
                 ps.setInt(3, one.port());
@@ -282,12 +345,14 @@ public class PqcWatchService {
                 ps.setLong(6, now);
                 ps.setString(7, name);
                 ps.setLong(8, now);
+                ps.setString(9, storedKind(one.kind(), one.port()));
                 return ps;
             }, kh);
         } catch (DataIntegrityViolationException dup) {
             throw new com.sitemonitor.config.GlobalExceptionHandler.CodedConflictException("PQC_WATCH_EXISTS",
                     Msg.t("Bu ana bilgisayar takımın listesinde zaten var: ", "This host is already on the team's list: ")
-                            + one.host() + ":" + one.port());
+                            + (PqcHostList.KIND_MAIL.equals(one.kind()) ? "mx:" + one.host() + " (" + one.host() + ":"
+                            + one.port() + ")" : one.host() + ":" + one.port()));
         }
         Number key = kh.getKey();
         return new Saved(key == null ? null : row(key.longValue()), true);
@@ -321,8 +386,8 @@ public class PqcWatchService {
 
     /** Tek kayıt (takım kimliği dahil) — yoksa null. */
     public Map<String, Object> row(long id) {
-        List<Map<String, Object>> rows = jdbc.query("SELECT id, team_id, host, port, use_proxy, note FROM pqc_watch_hosts "
-                + "WHERE id = ?", (rs, i) -> {
+        List<Map<String, Object>> rows = jdbc.query("SELECT id, team_id, host, port, use_proxy, note, scan_kind "
+                + "FROM pqc_watch_hosts WHERE id = ?", (rs, i) -> {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("id", rs.getLong(1));
                     m.put("team_id", rs.getLong(2));
@@ -330,6 +395,7 @@ public class PqcWatchService {
                     m.put("port", rs.getInt(4));
                     m.put("use_proxy", rs.getBoolean(5));
                     m.put("note", rs.getString(6));
+                    m.put("kind", effectiveKind(rs.getString(7), rs.getInt(4)));
                     return m;
                 }, id);
         return rows.isEmpty() ? null : rows.get(0);
@@ -356,14 +422,16 @@ public class PqcWatchService {
             case PqcHostList.E_WILDCARD -> Msg.t("Joker (*) ad ölçülemez; gerçek bir ana bilgisayar adı yazın.",
                     "A wildcard (*) name cannot be measured; enter a real host name.");
             case PqcHostList.E_LINE_TOO_LONG -> Msg.t("Satır çok uzun.", "The line is too long.");
-            default -> Msg.t("Geçerli bir ana bilgisayar adı yazın (örnek: api.ornek.com ya da api.ornek.com:8443).",
-                    "Enter a valid host name (example: api.example.com or api.example.com:8443).");
+            default -> Msg.t("Geçerli bir ana bilgisayar adı yazın (örnek: api.ornek.com, api.ornek.com:8443, "
+                            + "ssh://sunucu.ornek.com ya da mx:ornek.com).",
+                    "Enter a valid host name (example: api.example.com, api.example.com:8443, ssh://server.example.com "
+                            + "or mx:example.com).");
         };
     }
 
     // ── Günlük iş ────────────────────────────────────────────────────────────────────────────────────────────────
 
-    static final String SQL_DUE = "SELECT h.id, h.team_id, h.host, h.port, h.use_proxy FROM pqc_watch_hosts h "
+    static final String SQL_DUE = "SELECT h.id, h.team_id, h.host, h.port, h.use_proxy, h.scan_kind FROM pqc_watch_hosts h "
             + "LEFT JOIN pqc_watch_daily d ON d.host_id = h.id AND d.scan_day = ? "
             + "WHERE d.id IS NULL OR d.status = 'INTERRUPTED' ORDER BY h.id LIMIT " + MAX_PER_RUN;
     static final String SQL_ANY_DUE = "SELECT h.id FROM pqc_watch_hosts h "
@@ -396,7 +464,7 @@ public class PqcWatchService {
         jdbc.update(SQL_SETTLE, now, now - STALE_MS);
         String today = day(now);
         List<Object[]> due = jdbc.query(SQL_DUE, (rs, i) -> new Object[] {rs.getLong(1), rs.getLong(2), rs.getString(3),
-                rs.getInt(4), rs.getBoolean(5)}, today);
+                rs.getInt(4), rs.getBoolean(5), effectiveKind(rs.getString(6), rs.getInt(4))}, today);
         if (due.isEmpty()) {
             pruneOld(now);
             return new RunReport(0, 0, 0, PqcScanRunner.End.COMPLETE);
@@ -405,7 +473,7 @@ public class PqcWatchService {
         Map<Integer, Object[]> byIndex = new HashMap<>();
         for (int i = 0; i < due.size(); i++) {
             Object[] d = due.get(i);
-            targets.add(new PqcScanRunner.Target(i, (String) d[2], (Integer) d[3], (Boolean) d[4]));
+            targets.add(new PqcScanRunner.Target(i, (String) d[2], (Integer) d[3], (Boolean) d[4], (String) d[5]));
             byIndex.put(i, d);
         }
         String pod = SchedulerService.instanceId();
@@ -413,14 +481,18 @@ public class PqcWatchService {
         Map<Integer, Long> claims = new ConcurrentHashMap<>();
         Set<Integer> finished = Collections.synchronizedSet(new HashSet<>());
         int[] skipped = {0};
-        PqcScanRunner.End end = PqcScanRunner.run(targets, CONCURRENCY, now + RUN_DEADLINE_MS, HOST_CAP_MS,
-                () -> closing || (stop != null && stop.getAsBoolean()),
+        // MX genişlemesi tur sınırından düşer (paket K-B): ek MX sunucuları için ortak havuz
+        java.util.concurrent.atomic.AtomicInteger mxPool =
+                new java.util.concurrent.atomic.AtomicInteger(Math.max(0, MAX_PER_RUN - due.size()));
+        BooleanSupplier halted = () -> closing || (stop != null && stop.getAsBoolean());
+        long runDeadline = now + RUN_DEADLINE_MS;
+        PqcScanRunner.End end = PqcScanRunner.run(targets, CONCURRENCY, runDeadline, HOST_CAP_MS, halted,
                 t -> {
                     Object[] d = byIndex.get(t.index());
                     long claimAt = clock.getAsLong();
                     if (!claim((Long) d[0], (Long) d[1], today, claimAt, claimedBy)) return null;
                     claims.put(t.index(), claimAt);
-                    return probe.probe(t.host(), t.port(), t.useProxy());
+                    return probeTarget(t, runDeadline, mxPool, halted);
                 },
                 (t, res) -> {
                     Long claimAt = claims.get(t.index());
@@ -445,6 +517,22 @@ public class PqcWatchService {
         return new RunReport(due.size(), scanned, skipped[0], end);
     }
 
+    /** Türüne göre ölçüm (paket K-B); sonda yoksa (elle kurulan testler) "ölçülemedi". */
+    Map<String, Object> probeTarget(PqcScanRunner.Target t, long runDeadline, java.util.concurrent.atomic.AtomicInteger mxPool,
+                                    BooleanSupplier halted) {
+        String k = t.kind();
+        if (PqcHostList.KIND_SSH.equals(k)) {
+            return ssh == null ? PqcProtocols.unmeasured(k, t.host(), t.port(), "error", "probe_failed")
+                    : ssh.probe(t.host(), t.port(), t.useProxy());
+        }
+        if (PqcHostList.KIND_MAIL.equals(k)) {
+            if (mail == null) return PqcProtocols.unmeasured(k, t.host(), t.port(), "error", "probe_failed");
+            long budget = Math.min(HOST_CAP_MS - 5_000L, runDeadline - clock.getAsLong());
+            return mail.probe(t.host(), t.useProxy(), budget, () -> PqcBulkScanService.takeSlot(mxPool), halted);
+        }
+        return probe.probe(t.host(), t.port(), t.useProxy());
+    }
+
     /** Talep: yeni gün satırı ekle, ya da yarıda kalmış (INTERRUPTED) satırı koşullu olarak yeniden al. */
     boolean claim(long hostId, long teamId, String today, long claimAt, String by) {
         try {
@@ -458,8 +546,12 @@ public class PqcWatchService {
 
     void finish(long hostId, String today, long claimAt, Map<String, Object> res) {
         String status = statusOf(res);
-        String level = res.get("level") instanceof String s ? s : PqcReadiness.UNKNOWN;
-        String reasons = res.get("reasons") instanceof List<?> l ? String.join(",", l.stream().map(String::valueOf).toList()) : null;
+        Object kind = res.get("kind");
+        boolean proto = kind instanceof String ks && PqcProtocols.isProtocol(ks);
+        String level = proto ? PqcProtocols.levelColumn((String) kind, PqcProtocols.verdictOf(res))
+                : res.get("level") instanceof String s ? s : PqcReadiness.UNKNOWN;
+        String reasons = proto ? null
+                : res.get("reasons") instanceof List<?> l ? String.join(",", l.stream().map(String::valueOf).toList()) : null;
         if (reasons != null && reasons.length() > 200) reasons = reasons.substring(0, 200);
         long at = clock.getAsLong();
         try {

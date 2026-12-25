@@ -33,7 +33,22 @@ import java.util.function.LongSupplier;
 @Slf4j
 public final class PqcScanRunner {
 
-    public record Target(int index, String host, int port, boolean useProxy) {}
+    /**
+     * @param kind {@link PqcHostList#KIND_TLS} / {@link PqcHostList#KIND_SSH} / {@link PqcHostList#KIND_MAIL} (paket K-B);
+     *             null = TLS (eski çağıranlar)
+     */
+    public record Target(int index, String host, int port, boolean useProxy, String kind) {
+        public Target(int index, String host, int port, boolean useProxy) {
+            this(index, host, port, useProxy, PqcHostList.KIND_TLS);
+        }
+    }
+
+    /** Ölçülemeyen hedefin türüne uygun boş sonucu (TLS → seviye alanları, SSH / e-posta → protokol alanları). */
+    static Map<String, Object> unmeasured(Target t, String status, String reason) {
+        return PqcProtocols.isProtocol(t.kind())
+                ? PqcProtocols.unmeasured(t.kind(), t.host(), t.port(), status, reason)
+                : PqcHostProbe.unmeasured(t.host(), t.port(), status, reason);
+    }
 
     @FunctionalInterface
     public interface Probe { Map<String, Object> run(Target t); }
@@ -91,7 +106,7 @@ public final class PqcScanRunner {
                         running.put(f, t);
                     } catch (RejectedExecutionException e) {
                         queued.remove(t.index());
-                        sink.accept(t, PqcHostProbe.unmeasured(t.host(), t.port(), "not_scanned", "rejected"));
+                        sink.accept(t, unmeasured(t, "not_scanned", "rejected"));
                     }
                 }
                 Future<Map<String, Object>> done;
@@ -111,7 +126,7 @@ public final class PqcScanRunner {
                             res = done.get();
                         } catch (ExecutionException | InterruptedException e) {
                             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-                            res = PqcHostProbe.unmeasured(t.host(), t.port(), "error", "probe_failed");
+                            res = unmeasured(t, "error", "probe_failed");
                         }
                         sink.accept(t, res);
                     }
@@ -128,7 +143,7 @@ public final class PqcScanRunner {
                         f.cancel(true);
                         started.remove(t.index());
                         it.remove();
-                        sink.accept(t, PqcHostProbe.unmeasured(t.host(), t.port(), "timeout", "host_cap"));
+                        sink.accept(t, unmeasured(t, "timeout", "host_cap"));
                     }
                 }
             }

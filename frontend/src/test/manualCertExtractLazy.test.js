@@ -100,7 +100,7 @@ describe('manuel sertifika ayıklayıcısı — tembel parça kapısı', () => {
     expect(FILES.filter(({ src }) => staticImports(src).some((s) => /pqcBulkExport(\.js)?$/.test(s))).map((x) => x.rel),
       'kuantum toplu tarama dışa aktarımı statik içe aktarılmaz').toEqual([])
     expect(FILES.filter(({ src }) => /import\(\s*'\.\/pqcBulkExport\.js'\s*\)/.test(src)).map((x) => x.rel))
-      .toEqual(['components/pqc/bulk/PqcBulkView.jsx'])
+      .toEqual(['components/pqc/bulk/PqcBulkView.jsx', 'components/pqc/bulk/PqcProtocolResults.jsx'])
     expect(FILES.filter(({ src }) => staticImports(src).some((s) => /routineExport(\.js)?$/.test(s))).map((x) => x.rel),
       'nöbet rutini dışa aktarımı statik içe aktarılmaz').toEqual([])
     expect(FILES.filter(({ src }) => /import\(\s*'\.\/routineExport\.js'\s*\)/.test(src)).map((x) => x.rel))
